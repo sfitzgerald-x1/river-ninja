@@ -37,8 +37,11 @@ export class PlayerAbilities {
   private roarAt = -Infinity;
   private roaring = false;
   private braceDepth = 0;
-  private roarChest = new T.Quaternion();
-  private roarHead = new T.Quaternion();
+  private airBrace = 0;
+  private torso: { bone: T.Object3D; displayed: T.Quaternion; target: T.Quaternion }[];
+  private sleeve = new T.Vector3();
+  private wrist = new T.Vector3();
+  private extended = false;
   private roarLeft = new T.Vector3();
   private roarRight = new T.Vector3();
   private roarBlade = new T.Quaternion();
@@ -61,10 +64,18 @@ export class PlayerAbilities {
   launching = false;
 
   constructor(private bones: Record<string, T.Object3D>) {
-    this.joints = [
+    const torso = [
       bones.spine_01,
       bones.spine_02,
+      bones.spine_03,
+      bones.neck_01,
       bones.Head,
+      bones.clavicle_l,
+      bones.clavicle_r,
+    ];
+    this.torso = torso.map((bone) => ({ bone, displayed: new T.Quaternion(), target: new T.Quaternion() }));
+    this.joints = [
+      ...torso,
       bones.thigh_l,
       bones.calf_l,
       bones.foot_l,
@@ -74,7 +85,6 @@ export class PlayerAbilities {
       bones.upperarm_l,
       bones.lowerarm_l,
       bones.hand_l,
-      bones.clavicle_r,
       bones.upperarm_r,
       bones.lowerarm_r,
       bones.hand_r,
@@ -119,6 +129,11 @@ export class PlayerAbilities {
     rig.parts.handL.matrixWorld.copy(this.gripL);
     rig.parts.handR.matrixWorld.copy(this.gripR);
     rig.parts.sword.matrixWorld.copy(this.weapon);
+    if (this.extended) {
+      this.bones.lowerarm_r.position.copy(this.sleeve);
+      this.bones.hand_r.position.copy(this.wrist);
+      this.extended = false;
+    }
     for (let i = 0; i < this.joints.length; i++) this.joints[i].quaternion.copy(this.saved[i]);
     this.applied = false;
   }
@@ -329,7 +344,15 @@ export class PlayerAbilities {
     const settle = smoothstep(0.43, 0.53, t);
     this.braceDepth = plant * (0.105 * guard + 0.14 * brace) * (1 - settle) + 0.105 * stance * settle;
     if (this.braceDepth > 0) this.sink(rig, ik, this.braceDepth);
-    this.rotate(this.bones.spine_01, 0.15 * gather - (0.99 - 0.21 * plant) * flare, 0.16 * gather - 0.17 * flare);
+    // Coil forward in flight: the first overhead strike lands in front
+    // of the knees, out of reach from the planted, backward arch.
+    const pitch = T.MathUtils.lerp(-0.79 + 0.11 * plant, 0.46, this.airBrace);
+    this.rotate(
+      this.bones.spine_01,
+      0.15 * gather + pitch * flare,
+      0.16 * gather + (0.12 + 0.54 * this.airBrace) * flare,
+    );
+    this.rotate(this.bones.clavicle_r, 0, 0.85 * flare);
     this.rotate(this.bones.Head, 0.12 * gather - 0.16 * flare, 0);
     const { handR, handL, sword } = rig.parts;
     const y = 0.13 * (1 - plant);
@@ -353,39 +376,65 @@ export class PlayerAbilities {
     this.roarBlade.setFromUnitVectors(this.right.set(0, 0, 1), this.dir);
     this.roarLeft.setFromMatrixPosition(handL.matrixWorld);
     this.roarRight.setFromMatrixPosition(handR.matrixWorld);
-    this.bones.spine_01.getWorldQuaternion(this.roarChest);
-    this.roarHead.copy(this.bones.Head.quaternion);
+    for (const j of this.torso) j.bone.getWorldQuaternion(j.displayed).normalize();
     this.goal.copy(this.roarRight).addScaledVector(this.dir, 0.076 * this.roarSize);
     sword.matrixWorld.compose(this.goal, this.roarBlade, this.left.setScalar(this.roarSize));
   }
-  // Start on the last displayed chest even when startup fell entirely
-  // between renders. At contact only the torso may still be catching up;
-  // fit the arms back to the attack's grips and keep its exact blade.
-  private drawFromRoar(rig: Rig, ik: Contacts, weight: number, contact: boolean) {
-    const { spine_01: spine, Head } = this.bones;
-    const { handR, handL, sword } = rig.parts;
-    // Unload the deep brace on impact; keep only the usual guard depth
-    // so the sword hand can still reach a high, extended strike.
-    const depth = contact ? Math.min(0.105, this.braceDepth) : this.braceDepth;
-    if (depth) this.sink(rig, ik, weight * depth);
-    spine.getWorldQuaternion(this.q).slerp(this.roarChest, weight);
-    if (contact) {
-      // An aerial cut can turn almost opposite the brace. Counter-turn
-      // above the waist so the shoulder stays within reach of the grip.
-      const upper = this.bones.spine_02;
-      upper.getWorldQuaternion(this.turn).premultiply(this.q.invert()).rotateTowards(upper.quaternion, 0.7);
-      upper.quaternion.copy(this.turn);
-      this.q.invert();
+  // Measure in rig space, before changing any parent. One fraction for
+  // the entire chain keeps a turn from piling up on the neck or escaping
+  // through a clavicle. The moving clip remains the target through contact.
+  private carryTorso(dt: number, entering: boolean) {
+    let angle = 0;
+    for (const j of this.torso) {
+      j.bone.getWorldQuaternion(j.target).normalize();
+      angle = Math.max(angle, j.displayed.angleTo(j.target));
     }
-    spine.quaternion.copy(spine.parent!.getWorldQuaternion(this.turn).invert()).multiply(this.q);
-    Head.quaternion.slerp(this.roarHead, weight);
-    spine.updateMatrixWorld(true);
+    // Entry dt may cover the entire missing draw. Spend at most 4.3°
+    // there, then 13.8° per frame (or less on high-refresh displays).
+    const limit = entering ? 0.075 : 0.24 * Math.min(1, 60 * dt);
+    if (angle <= limit) {
+      for (const j of this.torso) j.displayed.copy(j.target);
+      return false;
+    }
+    const step = limit / angle;
+    for (const { bone, displayed, target } of this.torso) {
+      displayed.slerp(target, step);
+      bone.quaternion.copy(bone.parent!.getWorldQuaternion(this.turn).invert()).multiply(displayed);
+    }
+    this.bones.spine_01.updateMatrixWorld(true);
+    return true;
+  }
+  // The authored grip may already be at full extension while the shoulder
+  // is still turning. Give just the missing reach to the two sleeve links,
+  // never to the blade, torso, or foot solver. Undo it before the next mix.
+  private grip(rig: Rig, ik: Contacts) {
+    const { upperarm_r: shoulder, lowerarm_r: elbow, hand_r: hand } = this.bones;
+    const goal = this.goal.setFromMatrixPosition(this.gripR);
+    const distance = this.pivot.setFromMatrixPosition(shoulder.matrixWorld).distanceTo(goal);
+    const reach = (elbow.position.length() + hand.position.length()) * rig.scene.scale.x;
+    const length = (distance + 0.001) / reach;
+    if (length > 1) {
+      this.extended = true;
+      this.sleeve.copy(elbow.position);
+      this.wrist.copy(hand.position);
+      elbow.position.multiplyScalar(length);
+      hand.position.multiplyScalar(length);
+      elbow.updateMatrixWorld(true);
+    }
+    this.gripR.decompose(this.before, this.q, this.left);
+    ik.reachJoint(hand, goal, false, undefined, this.q);
+    if (this.extended) {
+      this.dir.set(1, length, 1);
+      rig.parts.upperR.matrixWorld.scale(this.dir);
+      rig.parts.armR.matrixWorld.scale(this.dir);
+    }
+  }
+  private drawFromRoar(rig: Rig, ik: Contacts, weight: number, contact: boolean) {
+    const { handR, handL, sword } = rig.parts;
+    const depth = contact ? Math.min(0.105, this.braceDepth) : this.braceDepth;
+    if (depth && weight) this.sink(rig, ik, weight * depth);
     if (contact) {
-      this.goal.setFromMatrixPosition(this.gripR);
-      // Spend the reach in the shoulder first, not the whole torso.
-      this.leanToReach(handR, this.bones.clavicle_r, rig.scene.scale.x);
-      this.leanToReach(handR, this.bones.spine_02, rig.scene.scale.x);
-      ik.reachJoint(handR, this.goal);
+      this.grip(rig, ik);
       ik.reachJoint(handL, this.goal.setFromMatrixPosition(this.gripL));
       sword.matrixWorld.copy(this.weapon);
       return;
@@ -450,42 +499,53 @@ export class PlayerAbilities {
       a === 'dropAttack' ||
       a === 'dropLand' ||
       a === 'throw';
-    let draw = 0;
-    if (
-      this.roaring &&
-      v.berserk &&
-      (contact || v.attackPhase === 'startup' || a === 'chargeWindup' || (cut && !v.attackPhase))
-    ) {
-      // Only time since the first *displayed* attack counts. Follow a
-      // faster swing clock, but don't spend a skipped startup on entry.
-      if (!Number.isFinite(this.drawAt)) {
-        this.drawAt = this.now;
-        this.drawStart = v.animTime;
-      }
-      const elapsed = Math.max(this.now - this.drawAt, v.animTime - this.drawStart);
-      const duration = a === 'sprintAttack' || a === 'heavyAttack' ? 0.09 : 0.058;
-      draw = 1 - smoothstep(-0.012, duration, elapsed);
-    }
+    const attacking = contact || !!v.attackPhase || a === 'chargeWindup' || cut;
+    const entering = this.roaring && !!v.berserk && attacking;
+    if (entering) {
+      this.drawAt = this.now;
+      this.drawStart = v.animTime;
+    } else if (!v.berserk || (!attacking && !(free && ready))) this.drawAt = -Infinity;
+    const carrying = Number.isFinite(this.drawAt);
     if (!free || !ready) this.roarAt = -Infinity;
-    this.roaring = draw > 0 || (free && ready && this.roarAge >= 0 && this.roarAge < 0.53);
+    const air = v.grounded ? 0 : 1;
+    this.airBrace = this.roaring ? T.MathUtils.clamp(air, this.airBrace - dt * 6, this.airBrace + dt * 6) : air;
+    this.roaring = free && ready && this.roarAge >= 0 && this.roarAge < 0.53;
     const rage = this.stance > 0 && (moving || this.roaring) && !rig.motion?.rolling && v.height > 1.35;
     // On a return from an attack, let the outgoing arm blend carry the
     // first frame. The five-second flag still cuts the stance immediately.
     this.stanceTime = moving && rage && !blink && !fire ? this.stanceTime + dt : 0;
     const follow = v.berserk && v.attackPhase === 'recovery' && cut && v.animProgress > 0.4 && v.animProgress < 0.94;
-    if (!blink && !fire && !rage && !follow && !draw) return;
+    if (!blink && !fire && !rage && !follow && !carrying) return;
     for (let i = 0; i < this.joints.length; i++) this.saved[i].copy(this.joints[i].quaternion);
     this.applied = true;
     const { sword, handR, handL } = rig.parts;
     this.weapon.copy(sword.matrixWorld);
     this.gripL.copy(handL.matrixWorld);
     this.gripR.copy(handR.matrixWorld);
-    if (draw) return this.drawFromRoar(rig, ik, draw, contact);
     if (this.roaring) return this.roar(v, rig, ik);
-    if (follow) {
-      this.follow(v, rig);
+    if (carrying && attacking && !follow) {
+      // Weapon reveal tracks the combat clock. The spine has its own
+      // display budget even when startup was skipped or ran at 2×.
+      const elapsed = Math.max(this.now - this.drawAt, v.animTime - this.drawStart);
+      const duration = a === 'sprintAttack' || a === 'heavyAttack' ? 0.09 : 0.058;
+      const draw = v.attackPhase === 'recovery' ? 0 : 1 - smoothstep(-0.012, duration, elapsed);
+      if (this.carryTorso(dt, entering) || draw) this.drawFromRoar(rig, ik, draw, contact);
       return;
     }
+    if (follow) this.follow(v, rig);
+    if (carrying) {
+      // Finish easing against the actual follow-through or outgoing gait,
+      // rather than releasing any remaining angle at the end of contact.
+      this.delta.copy(sword.matrixWorld);
+      this.before.setFromMatrixPosition(handR.matrixWorld);
+      if (!this.carryTorso(dt, entering) && !attacking) this.drawAt = -Infinity;
+      if (!rage) {
+        this.goal.setFromMatrixPosition(handR.matrixWorld).sub(this.before);
+        sword.matrixWorld.copy(this.delta).setPosition(this.goal.add(this.pivot.setFromMatrixPosition(this.delta)));
+        return;
+      }
+    }
+    if (follow) return;
     // Wrist IK refreshes child world matrices. Preserve the actual sheathe
     // scale and grip offset, including partial blends out of a weapon clip.
     this.before.setFromMatrixPosition(this.gripR);

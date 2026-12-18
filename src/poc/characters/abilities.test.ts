@@ -453,7 +453,8 @@ it.each([30, 60, 144])('opens Berserk on the +150 ms eruption without stopping t
   }
 });
 
-it.each(rates)('carries Berserk into directional cuts and missed sprint and aerial draws at %i Hz', (hz) => {
+const draws = rates.flatMap((hz) => [false, true].map((skip) => ({ hz, skip })));
+it.each(draws)('carries the Berserk torso through attacks at $hz Hz (skip startup: $skip)', ({ hz, skip }) => {
   for (const rate of [1, 2] as const) {
     for (const [key, anim] of [
       ['forward', 'lunge'],
@@ -461,22 +462,29 @@ it.each(rates)('carries Berserk into directional cuts and missed sprint and aeri
       ['right', 'wideSlash'],
       ['sprint', 'sprintAttack'],
       ['jump', 'airSwipe'],
+      ['attack', 'swipe'],
+      ['heavy', 'heavyAttack'],
     ] as const) {
       const { sim, player, actor } = range();
       const control = new Rig(renderer['library']!, 'player');
-      const chest = new Quaternion();
+      const chain = ['spine_01', 'spine_02', 'spine_03', 'neck_01', 'Head', 'clavicle_l', 'clavicle_r'].map((name) => ({
+        name,
+        previous: new Quaternion(),
+      }));
       const tip = new Vector3();
-      const skip = key === 'sprint' || key === 'jump';
-      const context = `${anim} at ${rate}×, ${hz} Hz`;
+      const context = `${anim} at ${rate}×, ${hz} Hz, ${skip ? 'missed draw' : 'full startup'}`;
       let frame = 0,
         last = -1,
         entered = false,
         hit = false;
       // Trigger on tick 33; interrupt on the +150 ms beat. Replay the combat
       // clock at double speed without doubling the display or ability clock.
-      for (let tick = 0; tick <= 53; tick++) {
+      // Include the heavy's longer wind-up and the last active frame.
+      for (let tick = 0; tick <= (key === 'heavy' ? 75 : 57); tick++) {
         const jump = key === 'jump' && tick === 27;
-        const held: Action[] = key === 'sprint' ? ['forward', 'sprint'] : jump || (!skip && tick >= 42) ? [key] : [];
+        const directional = key === 'forward' || key === 'back' || key === 'right';
+        const held: Action[] =
+          key === 'sprint' ? ['forward', 'sprint'] : jump || (directional && tick >= 42) ? [key] : [];
         // Keep the source swing unbuffed so these two recordings remain
         // exactly 1× and 2× even when combat itself accelerates Berserk.
         if (tick === 33)
@@ -486,7 +494,8 @@ it.each(rates)('carries Berserk into directional cuts and missed sprint and aeri
             pos: player.pos,
             dir: player.view().vel,
           });
-        sim.step(scriptedInput(held, jump ? ['jump'] : tick === 42 ? ['attack'] : []), FIXED_DT);
+        const strike = key === 'heavy' ? 'heavy' : 'attack';
+        sim.step(scriptedInput(held, jump ? ['jump'] : tick === 42 ? [strike] : []), FIXED_DT);
         if (tick > 42 && rate === 2) sim.step(scriptedInput(held), FIXED_DT);
         const v = { ...player.view(), berserk: tick >= 33, attackRate: rate };
         for (; frame * 60 < (tick + 1) * hz; frame++) {
@@ -497,28 +506,48 @@ it.each(rates)('carries Berserk into directional cuts and missed sprint and aeri
           renderer.sync([v], dt, time);
           control.pose(v, dt, dt, time);
           const { rig } = actor();
-          const q = rig.parts.chest.getWorldQuaternion(new Quaternion());
+          // The pelvis is animated independently: measure in rig space,
+          // including first contact and the frames after the weapon blend.
+          for (const { name, previous } of chain) {
+            const q = rig['nodes'][name].getWorldQuaternion(new Quaternion()).normalize();
+            if (tick >= 42 && v.attackPhase) {
+              const limit = entered ? Math.min(0.25, 15 / hz) : 0.1;
+              expect(previous.angleTo(q), `${context}, ${name} ${v.attackPhase} tick ${tick}`).toBeLessThan(limit);
+            }
+            previous.copy(q);
+          }
           const next = new Vector3(0, 0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
           if (tick >= 42 && !entered) {
             expect(v.anim, context).toBe(anim);
             expect(v.attackPhase, context).toBe(skip ? 'active' : 'startup');
-            expect(chest.angleTo(q), context).toBeLessThan(0.2);
             if (!skip) expect(tip.distanceTo(next), context).toBeLessThan(0.16);
             entered = true;
+          }
+          if (tick >= 42 && v.attackPhase !== 'active') {
+            for (const name of ['lowerarm_r', 'hand_r']) {
+              expect(rig['nodes'][name].position.equals(control['nodes'][name].position), context).toBe(true);
+            }
           }
           if (v.attackPhase === 'active') {
             // A hidden or partially drawn sword can agree with a second
             // delayed rig and still miss. Check real reach and grip as well.
             const hand = new Vector3().setFromMatrixPosition(rig.parts.handR.matrixWorld);
-            expect(next.distanceTo(hand), context).toBeGreaterThan(anim === 'airSwipe' ? 0.7 : 0.9);
+            const shortBlade = anim === 'airSwipe' || anim === 'swipe';
+            expect(next.distanceTo(hand), context).toBeGreaterThan(shortBlade ? 0.7 : 0.9);
             expect(rig.parts.sword.matrixWorld.elements, context).toEqual(control.parts.sword.matrixWorld.elements);
+            for (const foot of ['footL', 'footR'] as const) {
+              const pos = new Vector3().setFromMatrixPosition(rig.parts[foot].matrixWorld);
+              expect(
+                pos.distanceTo(new Vector3().setFromMatrixPosition(control.parts[foot].matrixWorld)),
+                context,
+              ).toBeLessThan(0.002);
+            }
             expect(
               hand.distanceTo(new Vector3().setFromMatrixPosition(control.parts.handR.matrixWorld)),
               context,
             ).toBeLessThan(0.002);
             hit = true;
           }
-          chest.copy(q);
           tip.copy(next);
         }
       }
@@ -546,9 +575,15 @@ it('ages a skipped Berserk windup from the event and yields to the first sprint 
     }
     if (v.attackPhase === 'active') {
       expect(v.anim).toBe('sprintAttack');
-      for (const key of ['handL', 'handR', 'sword', 'hood'] as const) {
+      // The hood and free arm can still be catching up. The strike and
+      // the foot plants must already match the uninterrupted attack.
+      for (const key of ['sword', 'footL', 'footR'] as const) {
         expect(rig.parts[key].matrixWorld.elements).toEqual(control.parts[key].matrixWorld.elements);
       }
+      const wrist = new Vector3().setFromMatrixPosition(rig.parts.handR.matrixWorld);
+      expect(wrist.distanceTo(new Vector3().setFromMatrixPosition(control.parts.handR.matrixWorld))).toBeLessThan(
+        0.002,
+      );
       active = true;
     }
   }
