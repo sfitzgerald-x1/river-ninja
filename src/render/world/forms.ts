@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { Decor, Fall, Solid, Zone } from '../../core/contract';
 import { Rng } from '../../core/math';
-import { boulder } from './boulder';
+import { boulder, roundBoulder } from './boulder';
 import { Architecture } from './architecture';
 import { portalPosts } from './portal';
 import { Strokes } from './trees';
@@ -187,7 +187,8 @@ export class Forms extends Architecture {
     else if (s.material === 'rock') {
       // A high outcrop can still be reached from a neighbouring ledge.
       // Bevel only below the contact plane, never the landing itself.
-      this.add(boulder(w,h,d,s.id,'landing'),shale,0,0,0,1,1,1);
+      const g=s.shape==='cylinder' ? roundBoulder(Math.min(w,d)*.5,h,s.id) : boulder(w,h,d,s.id,'landing');
+      this.add(g,shale,0,0,0,1,1,1);g.dispose();
     } else if (s.material === 'earth') {
       const g = new T.BoxGeometry(w, h, d, Math.min(28, Math.ceil(w * .65) + 2), Math.min(12, Math.ceil(h * .65) + 1), Math.min(28, Math.ceil(d * .65) + 2));
       const p = g.attributes.position;
@@ -273,6 +274,7 @@ export class Forms extends Architecture {
   moss(s: Solid, field?: Heightfield) {
     const { min, max } = s.box, w=max.x-min.x, d=max.z-min.z;
     if(s.group===2003 || s.tag==='stepping-stone' || Math.min(w,d)<.84 || max.y-min.y<.7) return;
+    if(s.shape==='cylinder') return this.roundMoss(s,field);
     const bank=s.tag==='outcrop'||s.tag==='rock';
     if(bank && field) this.bank(s,field);
     const r=new Rng(s.id*313+11);
@@ -362,6 +364,40 @@ export class Forms extends Architecture {
     this.yaw=0;
   }
 
+  private roundMoss(s:Solid,field?:Heightfield) {
+    const {min,max}=s.box, r=new Rng(s.id*3769);
+    const radius=Math.min(max.x-min.x,max.z-min.z)*.5;
+    const cx=(min.x+max.x)*.5,cz=(min.z+max.z)*.5;
+    const f=new Strokes(false,r);
+    this.origin.set(0,0,0);this.yaw=0;this.scale=1;
+    const phase=r.range(0,6.28);
+    for(let a=0;a<6.28;a+=.12/radius) {
+      const x=Math.sin(a),z=Math.cos(a), mass=.48+.29*Math.sin(3*a+phase)+.23*Math.cos(7*a-phase);
+      if(mass<.24) continue;
+      const root=new T.Vector3(cx+x*(radius-.037),max.y,cz+z*(radius-.037));
+      const width=Math.min(.23,radius*.28)*mass;
+      f.pad(root,width+.024,r.range(.05,.21)*mass,width+.024,moss,7);
+      const run=Math.min((max.y-min.y)*.83,mass**3*r.range(.85,2.39));
+      for(let u=0;u<run;u+=.106) {
+        const q=width*(1-.64*u/run);
+        const p=root.clone().add(new T.Vector3(.061*x+.09*z*Math.sin(u*6),-u,.061*z-.09*x*Math.sin(u*6)));
+        f.pad(p,q,.13,q,moss,6);
+        const end=p.clone().add(new T.Vector3(.126*x,-.19,.126*z));
+        f.blade(p,end,1.57-a,.078,moss);
+      }
+      if(!field || r.next()>.37) continue;
+      const foot=new T.Vector3(cx+x*(radius+.09),0,cz+z*(radius+.09));
+      foot.y=field.height(foot.x,foot.z);
+      if(foot.y<min.y-.1 || foot.y>max.y-.4) continue;
+      for(let k=-4;k<=4;k++) {
+        const b=a+.29*k, len=r.range(.24,.62);
+        const tip=foot.clone().add(new T.Vector3(len*Math.sin(b),.37*len,len*Math.cos(b)));
+        f.blade(foot,tip,1.57-b,.058,moss);
+      }
+    }
+    const g=f.finish();this.add(g,moss,0,0,0,1,1,1);g.dispose();
+  }
+
   /** Slate flakes, moss and wind-blown reeds on the shoulders of a spill.
    * Follow the bank instead of constructing a false ledge over the plunge. */
   spillBanks({lip,dir,halfWidth}:Fall,field:Heightfield) {
@@ -441,6 +477,23 @@ export class Forms extends Architecture {
     // No tall spalls in physics-clear space. Follow the actual grade at
     // every vertex (the downhill edge can be well below its centre).
     const start = this.points.length;
+    if(s.shape==='cylinder') {
+      const radius=Math.min(w,d)*.5;
+      for(let j=0;j<6;j++) {
+        const a=r.range(0,6.28);
+        for(let k=0;k<6;k++) {
+          const angle=a+r.range(-.4,.4), range=radius+r.next()**2*.77;
+          const x=min.x+w*.5+Math.sin(angle)*range,z=min.z+d*.5+Math.cos(angle)*range;
+          const y=field.height(x,z);
+          if(y<min.y-.1 || y>max.y-.24) continue;
+          const size=r.range(.15,.69), first=this.points.length;
+          this.add(stone,shale,x,y,z,size,size*.48,size*.72,r.range(-.34,.34));
+          for(let i=first;i<this.points.length;i+=3) this.points[i+1]=
+            field.height(this.points[i],this.points[i+2])+Math.min(.135,this.points[i+1]-y);
+        }
+      }
+      return;
+    }
     if (s.tag==='rock' || s.tag==='outcrop') {
       for (const x of [min.x,max.x]) for (const z of [min.z,max.z]) {
         const y=field.height(x,z);

@@ -1,6 +1,36 @@
 import * as T from 'three';
 import { Rng } from '../../core/math';
 
+/** A circle, never its bounding box. The last ring is tangent to the
+ * complete collision disc (polygon excess < 3 mm); carve only below it. */
+export function roundBoulder(radius:number,h:number,seed:number) {
+  const r=new Rng(seed), phase=r.range(0,Math.PI*2);
+  const sides=Math.max(32,Math.ceil(Math.PI/Math.acos(radius/(radius+.003))));
+  const points:number[]=[], patina:number[]=[], index:number[]=[];
+  const cap=radius/Math.cos(Math.PI/sides), cut=Math.min(.031,radius*.12);
+  const rings=[0,.24,.49,.63,.72,.91,1];
+  for(let row=0;row<rings.length;row++) for(let i=0;i<sides;i++) {
+    const t=rings[row], a=i*2*Math.PI/sides;
+    const vein=.5+.25*Math.cos(5*a+phase)+.25*Math.sin(a*11-phase);
+    const y=h*(t+Math.sin(Math.PI*t)*(.068*Math.sin(3*a+phase)+.043*vein));
+    const angle=a+Math.sin(t*Math.PI)*.39*Math.sin(a*2+phase)/sides;
+    const pinch=[.53,.17,.59,.21,.89,.41,0][row];
+    const d=t===1 ? cap : radius-cut*(pinch*.64+vein*.27+r.next()*.09);
+    const x=Math.cos(angle)*d,z=Math.sin(angle)*d;
+    points.push(x,y,z);
+    patina.push((.24+.69*vein)*[.63,.86,.38,1,.16,.79,.62][row],.5+x/(2*cap),.5+z/(2*cap));
+    const j=row*sides+i,k=row*sides+(i+1)%sides;
+    if(row) index.push(j-sides,j,k,j-sides,k,k-sides);
+    if(t===1) index.push(j,sides*rings.length,k);
+    if(!row) index.push(j,k,sides*rings.length+1);
+  }
+  points.push(0,h,0,0,0,0);patina.push(.51,.5,.5,.16,.5,.5);
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(points,3));
+  g.setAttribute('patina',new T.Float32BufferAttribute(patina,3));
+  return g.setIndex(index);
+}
+
 /** Loose stones can tilt freely. On a landing only the *colour* of the
  * fracture continues across the floor: no overlapping faces at feet height. */
 export function boulder(w: number, h: number, d: number, seed: number, shape: 'landing' | 'loose') {
