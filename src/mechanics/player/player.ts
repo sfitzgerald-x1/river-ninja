@@ -426,7 +426,7 @@ export class Player implements PlayerActor {
     const m = this.body;
     m.checkpoint = this.respawnPoint;
     const safe = m.safeReturn(ctx.physics);
-    if (safe) return m.reset(safe, ctx.physics);
+    if (safe) return m.reset(safe, ctx.physics, m.yaw, true); // (M-RETURN 4: the validated pose as is — no second placement)
     // nothing validates anywhere (shore, last safe ground, checkpoint and spawn, each with its rings) — a level bug: the
     // player STAYS where he is; only the hazard zones that enclose him now are suppressed until he has left each (new
     // hazards stay active); one dev warning

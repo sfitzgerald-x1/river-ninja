@@ -7,7 +7,7 @@ import type { Level, Solid, Zone } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { flatLevel } from './kickkit';
-import { rig } from './testkit';
+import { rig, type Rig } from './testkit';
 
 const POOL = 2; // the hazard pool: x, z ∈ [−2, 2]
 const pool = (): Zone => ({ id: 991, kind: 'deepWater', box: box3(-POOL, -2, -POOL, POOL, 0.3, POOL) }) as Zone;
@@ -201,4 +201,84 @@ describe('M-RETURN 3: a return pose physics accepts; a failed return breaks the 
     }
     expect(acted, 'the new hazard was processed (its own failed return suppressed it)').toBe(true);
   });
+});
+
+describe('M-RETURN 4: a valid return is found before any suppression; the return pose is not placed twice', () => {
+  const sup = (r: Rig) => (r.p as unknown as { suppressed: Set<number> }).suppressed;
+  it('the designer spawn (−14, 0, 0) on broad 6 m terrain, the player starting inside a kill volume, no other anchor: returned to (−14, 6.0, 0), the volume NOT suppressed, a second entry returns him again', () => {
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.terrain = terrainFromFn(-40, -40, 0.5, 161, 161, (x) => (x <= -10 ? 6 : 0));
+      l.zones = [{ id: 997, kind: 'killVolume', box: box3(-4, -1, -4, 4, 4, 6) } as Zone];
+      l.spawns.player = { x: -14, y: 0, z: 0 };
+      l.checkpoints = [];
+    };
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, level: lvl });
+    r.step({});
+    expect(r.p.pos.x).toBeCloseTo(-14, 0);
+    expect(r.p.pos.y).toBeGreaterThan(5.9);
+    expect(r.p.pos.y).toBeLessThan(6.1);
+    expect(sup(r).size).toBe(0);
+    // walk east off the plateau and back into the volume: it acts again (another return, never inside it for long)
+    r.run(90, {});
+    const hp = r.p.hud().hp;
+    let acted = false;
+    let inside = 0;
+    for (let i = 0; i < 240 && !acted; i++) {
+      r.step({ yaw: Math.PI / 2, down: ['forward'] });
+      if (r.p.hud().hp < hp) acted = true; // (the volume acted again: a pip and a return)
+      if (r.sim.physics.inZone(r.p.bounds(), 'killVolume')) inside++;
+    }
+    expect(acted).toBe(true);
+    expect(sup(r).size).toBe(0);
+    expect(r.sim.physics.inZone(r.p.bounds(), 'killVolume')).toBe(false);
+    expect(inside).toBeLessThanOrEqual(1);
+  });
+  it('flat ground: a valid pad centred at (1.145, 0) between the sampled ring points is found (refined search) — no suppression', () => {
+    const R = 0.35, m = 0.5, H = R + m + 0.04, cx = 1.145;
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.zones = [
+        { id: 9971, kind: 'killVolume', box: box3(-10, -1, -10, cx - H, 3, 10) },
+        { id: 9972, kind: 'killVolume', box: box3(cx + H, -1, -10, 10, 3, 10) },
+        { id: 9973, kind: 'killVolume', box: box3(cx - H, -1, H, cx + H, 3, 10) },
+        { id: 9974, kind: 'killVolume', box: box3(cx - H, -1, -10, cx + H, 3, -H) },
+      ] as Zone[];
+      l.spawns.player = { x: 0, y: 0, z: 0 };
+      l.checkpoints = [];
+    };
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, level: lvl });
+    r.step({});
+    expect(sup(r).size).toBe(0);
+    expect(Math.abs(r.p.pos.x - cx)).toBeLessThan(0.05);
+    expect(Math.abs(r.p.pos.z)).toBeLessThan(0.05);
+    expect(r.sim.physics.inZone(r.p.bounds(), 'killVolume')).toBe(false);
+  });
+  for (const [name, solids, terrain] of [
+    ['a 0.3 m kerb', [{ id: 9981, box: box3(-10, -1, -10, 10, 0.3, 2), material: 'stone' } as Solid], null],
+    ['stairs (0.2 m risers)', Array.from({ length: 6 }, (_, k) => ({ id: 9982 + k, box: box3(-10, -1, -10 + 2 * k, 10, 0.2 * (6 - k), 2), material: 'stone' }) as Solid), null],
+    ['the toe of a 49° slope', [], (_x: number, z: number) => (z < -2 ? (-2 - z) * Math.tan((49 * Math.PI) / 180) : 0)],
+  ] as const)
+    it(`${name}: the first idle tick after a return moves the feet ≤ 3 mm`, () => {
+      const lvl = (l: Level) => {
+        flatLevel(solids as unknown as Solid[])(l);
+        if (terrain) l.terrain = terrainFromFn(-20, -20, 0.25, 161, 161, terrain);
+        l.zones = [{ id: 9990, kind: 'killVolume', box: box3(-10, -1, 3.5, 10, 3, 10) } as Zone];
+      };
+      const r = rig({ x: 0, y: 2, z: 1 }, { yaw: 0, level: lvl });
+      r.run(30, {});
+      const hp = r.p.hud().hp;
+      let after: number | null = null;
+      for (let i = 0; i < 120 && after === null; i++) {
+        r.step({ yaw: 0, down: ['forward'] });
+        if (r.p.hud().hp < hp) {
+          // (the return happened on this step: the next idle step must not move the validated pose)
+          const at = { ...r.p.pos };
+          r.step({});
+          after = Math.hypot(r.p.pos.x - at.x, r.p.pos.y - at.y, r.p.pos.z - at.z);
+        }
+      }
+      expect(after, 'a return happened').not.toBe(null);
+      expect(after!).toBeLessThanOrEqual(0.003);
+    });
 });
