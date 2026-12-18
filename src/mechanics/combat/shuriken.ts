@@ -24,6 +24,9 @@ const SHURIKEN_KNOCKBACK = 2.5;
 /** Spin rate of the view (rad/s); arrows do not spin. */
 const SPIN_RATE = 30;
 /** |vel| of a stuck arrow's view: the flight direction, for the renderer's pose (see the header). */
+/** Kinds that tumble in flight (spin) and kinds that stick point-first (the view keeps their flight direction). */
+const SPINNING = new Set<ProjectileView['kind']>(['shuriken', 'cleaver']);
+const POINTED = new Set<ProjectileView['kind']>(['arrow', 'kunai', 'fireBolt']);
 export const STUCK_DIR_SPEED = 1e-3;
 /** Life comparisons tolerate float accumulation (a 1.6 s arrow flies exactly 96 steps, never a 97th). */
 const LIFE_EPS = 1e-9;
@@ -61,7 +64,9 @@ export class Shuriken implements Cuttable {
   private readonly flatTime: number;
   private readonly life: number;
   readonly radius: number;
-  readonly kind: 'shuriken' | 'arrow';
+  /** Any ProjectileView kind (shuriken, kunai, arrow, cleaver, fireBolt, …): the thrower passes the kind, its radius and
+   *  hit kind; the flight rules (dodgeable, cuttable, sticks in solids) are the same for all. */
+  readonly kind: ProjectileView['kind'];
   /** Bodies that evaded it (i-frames): it passes through them for the rest of its flight. */
   private readonly passed = new Set<number>();
   /** Flight direction at the moment it stuck (arrow view). */
@@ -78,7 +83,8 @@ export class Shuriken implements Cuttable {
     this.flatTime = spec.flatTime ?? COMBAT.shurikenFlatTime;
     this.life = spec.life ?? COMBAT.shurikenLife;
     this.radius = spec.radius ?? COMBAT.shurikenRadius;
-    this.kind = spec.kind ?? 'shuriken';
+    // (typed through ProjectileView: shared's ShurikenSpec.kind may widen to every contract kind without touching this)
+    this.kind = ((spec as { kind?: ProjectileView['kind'] }).kind ?? 'shuriken') as ProjectileView['kind'];
   }
 
   alive(): boolean {
@@ -186,7 +192,7 @@ export class Shuriken implements Cuttable {
     this.pos.x = next.x;
     this.pos.y = next.y;
     this.pos.z = next.z;
-    if (this.kind === 'shuriken') this.spin += SPIN_RATE * dt;
+    if (SPINNING.has(this.kind)) this.spin += SPIN_RATE * dt;
     if (this.age >= this.life - LIFE_EPS) this.live = false;
   }
 
@@ -219,7 +225,7 @@ export class Shuriken implements Cuttable {
   view(): ProjectileView {
     const vel = !this.stuck
       ? { ...this.vel }
-      : this.kind === 'arrow'
+      : POINTED.has(this.kind)
         ? { x: this.stuckDir.x * STUCK_DIR_SPEED, y: this.stuckDir.y * STUCK_DIR_SPEED, z: this.stuckDir.z * STUCK_DIR_SPEED }
         : { x: 0, y: 0, z: 0 };
     return { id: this.id, kind: this.kind, owner: this.spec.faction, pos: { ...this.pos }, vel, spin: this.spin, stuck: this.stuck };

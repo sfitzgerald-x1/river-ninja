@@ -12,7 +12,7 @@ const tree = (x: number, z: number, bamboo = false) => ({
 });
 
 function release(meshes: T.InstancedMesh[]) {
-  for (const m of meshes) m.dispose();
+  for (const m of meshes) { m.customDepthMaterial?.dispose(); m.dispose(); }
   for (const g of new Set(meshes.map(m => m.geometry))) g.dispose();
   for (const material of new Set(meshes.map(m => m.material as T.Material))) material.dispose();
 }
@@ -50,9 +50,23 @@ it.each([.06,.09,.125])('keeps a single cane within 1 cm of the entire %s m radi
   g.dispose(); release(batches.meshes);
 });
 
-it('matches real valley bamboo including the 1822 contact, with exactly one visible stem per collider',()=>{
-  const solids=buildRiverValley().solids.filter(s=>s.material==='bamboo' && s.tag==='trunk');
-  expect(solids.length).toBeGreaterThan(0);
+it('draws one stem per authored cane, with or without legacy valley colliders',()=>{
+  const level=buildRiverValley();
+  level.decor=level.decor.filter(d=>d.kind==='bamboo');
+  level.zones=[];
+  const solids=level.solids.filter(s=>s.material==='bamboo' && s.tag==='trunk');
+  expect(level.decor.length).toBeGreaterThan(0);
+  for (const entries of [solids,[]]) {
+    const grove=new Grove({...level,solids:entries});
+    expect(grove.stems).toHaveLength(level.decor.length);
+    for (const {pos,scale} of level.decor) {
+      // Bounds can also include a leaning crown. Match the actual root.
+      const root=grove.stems.find(s=>Math.abs(s.transform.elements[12]-pos.x)<.001 && Math.abs(s.transform.elements[14]-pos.z)<.001);
+      expect(root?.bamboo).toBe(true);
+      if (!entries.length) expect(root!.transform.elements[0]).toBeCloseTo(.1+.07*scale,5);
+    }
+    release(grove.meshes);
+  }
   // Replay World 1ed6939 even when a newer valley replaces fat canes.
   solids.push({ id:1822, material:'bamboo', tag:'trunk', shape:'cylinder',
     box:box3(33.754,4.389,39.704,35.126,12.939,41.076) });
