@@ -1137,7 +1137,33 @@ export class BanditKing implements BossActor {
     for (const s of t.querySolids(probe)) if (s.box.max.y <= fromY + 1e-4 && s.box.max.y > y) y = s.box.max.y;
     return y;
   }
+  /**
+   * His clearance box with feet at `feetY`: the SAME head height as bounds() (feet + KING_H); only the floor is lifted
+   * by a small tolerance, so the ground he stands on never counts (K8b.7).
+   */
+  private clearanceBox(x: number, feetY: number, z: number): Box3 {
+    const b = bodyBox({ pos: { x, y: feetY, z }, radius: KING_R, height: KING_H });
+    return { min: { x: b.min.x, y: b.min.y + 0.02, z: b.min.z }, max: { ...b.max } };
+  }
+  /** Where the obstacle that stopped him is: its nearest point at his chest / head height (or the riser's top edge). */
+  private noteWallPoint(ctx: SimContext, at: Vec3, f: Vec3, box: Box3 | null, riseY: number): void {
+    const chestY = at.y + KING_AI.eyeHeight * 0.6;
+    const lead = { x: at.x + f.x * KING_R, z: at.z + f.z * KING_R };
+    let best: Vec3 | null = null;
+    let bestD = Infinity;
+    if (box)
+      for (const sd of ctx.physics.querySolids(box)) {
+        const q = { x: clamp(lead.x, sd.box.min.x, sd.box.max.x), y: clamp(chestY, sd.box.min.y, sd.box.max.y), z: clamp(lead.z, sd.box.min.z, sd.box.max.z) };
+        const d = Math.hypot(q.x - lead.x, q.y - chestY, q.z - lead.z);
+        if (d < bestD) {
+          bestD = d;
+          best = q;
+        }
+      }
+    this.wallPoint = best ?? { x: lead.x, y: Math.max(riseY, at.y + 0.2), z: lead.z };
+  }
   private travelLimit(ctx: SimContext, from: Vec3, f: Vec3, len: number, maxDrop: number): { dist: number; why: 'free' | 'wall' | 'edge' | 'line'; y: number } {
+    this.wallPoint = null;
     let at = { ...from };
     let dist = 0;
     while (dist < len - 1e-9) {
@@ -1150,10 +1176,16 @@ export class BanditKing implements BossActor {
       const gy = Math.max(g.y, at.y - maxDrop);
       // a rise taller than a step is a wall; else the FULL-HEIGHT body must fit at the RESOLVED feet height (K8b.6:
       // never a shortened box — a kerb that lifts him under a beam stops him at the last clear pose)
-      if (g.y - at.y > MOVE.stepHeight + 1e-3) return { dist, why: 'wall', y: at.y };
-      const ny = g.y >= at.y - maxDrop ? g.y : gy;
-      if (!ctx.physics.isFree(bodyBox({ pos: { x: nx, y: Math.max(ny, g.y) + 0.02, z: nz }, radius: KING_R, height: KING_H - 0.04 })))
+      if (g.y - at.y > MOVE.stepHeight + 1e-3) {
+        this.noteWallPoint(ctx, at, f, null, g.y);
         return { dist, why: 'wall', y: at.y };
+      }
+      const ny = g.y >= at.y - maxDrop ? g.y : gy;
+      const box = this.clearanceBox(nx, Math.max(ny, g.y), nz);
+      if (!ctx.physics.isFree(box)) {
+        this.noteWallPoint(ctx, at, f, box, g.y);
+        return { dist, why: 'wall', y: at.y };
+      }
       if (!supportedAt(ctx.physics, at, nx, nz, KING_R, KING_H, maxDrop)) return { dist, why: 'edge', y: at.y };
       // and half his footprint ahead (a bank's lip: never his centre onto its slope)
       const ah = ctx.physics.groundHeight(nx + f.x * KING_R * 0.6, nz + f.z * KING_R * 0.6, at.y + MOVE.stepHeight + 0.05);
@@ -1193,7 +1225,7 @@ export class BanditKing implements BossActor {
     this.pos = { x: this.pos.x + f.x * lim.dist, y: lim.y, z: this.pos.z + f.z * lim.dist };
     const gs = this.footSupport(ctx, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05);
     // the height snap never bypasses the clearance check: only to a height where his full body fits
-    if (Number.isFinite(gs) && Math.abs(gs - this.pos.y) <= KING_AI.chargeMaxDrop && ctx.physics.isFree(bodyBox({ pos: { x: this.pos.x, y: gs + 0.02, z: this.pos.z }, radius: KING_R, height: KING_H - 0.04 }))) this.pos.y = gs;
+    if (Number.isFinite(gs) && Math.abs(gs - this.pos.y) <= KING_AI.chargeMaxDrop && ctx.physics.isFree(this.clearanceBox(this.pos.x, gs, this.pos.z))) this.pos.y = gs;
     this.chargeLeft -= lim.dist;
     this.vel = { x: f.x * K.charge.speed, y: 0, z: f.z * K.charge.speed };
     // BODY CONTACT (K8b.1): his actual footprint swept along this step's travel — a hit needs the target's centre within
@@ -1224,7 +1256,8 @@ export class BanditKing implements BossActor {
       this.setState('stun', K.charge.wallStun);
       this.wallStunCount++;
       ctx.events.emit('shake', { trauma: 0.5 });
-      ctx.events.emit('wallContact', { id: this.id, pos: { ...this.pos }, normal: { x: -f.x, y: 0, z: -f.z } });
+      // the effect's origin is the CONTACT: the point of what stopped him nearest his leading surface (K8b.7)
+      ctx.events.emit('wallContact', { id: this.id, pos: this.wallPoint ? { ...this.wallPoint } : { x: this.pos.x + f.x * KING_R, y: this.pos.y + KING_AI.eyeHeight * 0.6, z: this.pos.z + f.z * KING_R }, normal: { x: -f.x, y: 0, z: -f.z } });
       return;
     }
     // the run's end, its line out of the arena, or a LEDGE / hazard ahead (a plain stop at the edge: he never goes over,
@@ -1478,7 +1511,7 @@ export class BanditKing implements BossActor {
     const n = Math.ceil(KING_AI.leapFlight / ctx.dt) * 2;
     for (let k = 1; k <= n; k++) {
       const p = this.arcPoint(a, b, k / n);
-      if (!ctx.physics.isFree(bodyBox({ pos: { x: p.x, y: p.y + 0.02, z: p.z }, radius: KING_R, height: KING_H - 0.04 }))) return false;
+      if (!ctx.physics.isFree(this.clearanceBox(p.x, p.y, p.z))) return false;
     }
     if (hazardFor(ctx.physics, b, KING_R, KING_H)) return false;
     return true;
@@ -1538,6 +1571,8 @@ export class BanditKing implements BossActor {
   teeterCount = 0;
   /** Where this step began, and its dt: the view publishes the executed velocity from them. */
   private stepFrom: Vec3 | null = null;
+  /** The contact point of the obstacle that last stopped a sweep (the wallContact origin). */
+  private wallPoint: Vec3 | null = null;
   private stepDt = 0;
   /** K8b.2: the flurry cannot reach from here (he repositions to flankGoal, re-picked every second). */
   private flurryBlocked = false;
