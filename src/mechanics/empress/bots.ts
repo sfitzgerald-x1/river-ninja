@@ -59,6 +59,8 @@ export interface FightResult {
   heavyTellsInFire: number;
   /** Closest gap between two damaging hits on the player from different attackers (s). */
   closestGap: number;
+  /** Guard strikes STARTED (heavy tells) in the fight. */
+  guardStrikes: number;
 }
 
 export interface FightOptions {
@@ -70,6 +72,8 @@ export interface FightOptions {
   /** Bot strategy vs the guards: 'hunt' (v1: walk up to the nearest guard and bait it) or 'escort' (default since the
    *  H-ESCORT footwork: leave the holding guards alone, punish a guard only right after its strike, play her). */
   guardPlay?: 'hunt' | 'escort';
+  /** MEASUREMENT ONLY: a guard's strike costs 1 pip instead of 2 (the hit's damage is halved on its way into the player). */
+  guardPip1?: boolean;
   /** MEASUREMENT ONLY (R5): ESCORT guard stats — hp 120 (a fresh Health), poise 45 at the start (the heavy refills to its
    *  own HEAVY.poise after a stagger: the module has no per-spawn override yet). */
   escort?: boolean;
@@ -127,7 +131,14 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   const slow = kind === 'decent';
   w.sim.events.on('enemyTelegraph', (e) => o.trace?.(`  TELL ${w.sim.time.toFixed(2)} ${e.enemyId} ${e.kind} ${e.duration.toFixed(2)} d=${distXZ(p.pos, w.enemies.find((x) => x.id === e.enemyId)!.pos).toFixed(1)}`));
   let heavyTellsInFire = 0;
+  let guardStrikes = 0;
+  if (o.guardPip1) {
+    const pl = p as unknown as { receiveHit(h: { attackerId: number; damage: number }, c: unknown): unknown };
+    const orig = pl.receiveHit.bind(pl);
+    pl.receiveHit = (h, c) => orig(h.attackerId !== E.id && h.damage >= 2 ? { ...h, damage: 1 } : h, c);
+  }
   w.sim.events.on('enemyTelegraph', (e) => {
+    if (e.enemyId !== E.id) guardStrikes++;
     if (e.enemyId !== E.id && (E.effects.length > 0 || E.boltIds().length > 0)) heavyTellsInFire++;
   });
   const dmgHits: { t: number; by: number }[] = [];
@@ -521,6 +532,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     hopsPerMin: (E.stats.hops / Math.max(1e-9, t)) * 60,
     punished,
     heavyTellsInFire,
+    guardStrikes,
     closestGap: (() => {
       let g = Infinity;
       for (let i = 0; i < dmgHits.length; i++) for (let j = i + 1; j < dmgHits.length; j++) if (dmgHits[i].by !== dmgHits[j].by) g = Math.min(g, Math.abs(dmgHits[i].t - dmgHits[j].t));

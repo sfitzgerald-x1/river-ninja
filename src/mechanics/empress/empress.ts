@@ -515,7 +515,11 @@ export class EmpressActor implements BossActor {
         break;
       case 'descend':
         kinematic = true;
-        this.levH = Math.max(0, this.levH * (1 - this.actT / EMPRESS_AI.descend));
+        // ease-in (accelerating, like a fall) from the height she held: levH = from × (1 − t²) over EMPRESS_AI.descend
+        {
+          const t = clamp(this.actT / EMPRESS_AI.descend, 0, 1);
+          this.levH = this.descendFrom * (1 - t * t);
+        }
         this.pos.y = this.baseY + this.levH;
         if (this.actT >= EMPRESS_AI.descend - 1e-9) {
           this.levH = 0;
@@ -1085,6 +1089,8 @@ export class EmpressActor implements BossActor {
     return true;
   }
   private levTarget = 0;
+  /** The hover height she descends from (the descent's ease starts there). */
+  private descendFrom = 0;
   private charge = 0;
 
   private landDelay(p: Pattern, P: Vec3): number {
@@ -1136,6 +1142,7 @@ export class EmpressActor implements BossActor {
         }
         this.castCd = TUNE.castCooldown;
         this.castsDone++;
+        this.descendFrom = this.levH;
         this.setAct('descend');
       }
     }

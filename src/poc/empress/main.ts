@@ -220,6 +220,7 @@ pocOverlay('The Dragon Empress', [
 
 // ------------------------------------------------------------------ loop
 const prevPos = new Map<number, Vec3>();
+let lastIgnite = -1;
 const loop = new Loop({
   step(dt) {
     const i = input.sample(dt);
@@ -240,8 +241,13 @@ const loop = new Loop({
     if (freeze === 'charge' && d.act === 'charge' && d.actT > 0.6) frozen = true;
     // a guard holding off in its 5–6.5 m band while she casts (escort footwork)
     if (freeze === 'band' && (d.act === 'charge' || d.act === 'cast') && heavies.some((h) => h.alive() && sim.actors.includes(h) && Math.hypot(h.pos.x - player.pos.x, h.pos.z - player.pos.z) >= 4.8 && Math.hypot(h.pos.x - player.pos.x, h.pos.z - player.pos.z) <= 6.7 && h.view().anim !== 'windup')) frozen = true;
+    // ?ignite=1 (screenshots): a patch of her fire lit under the player every 3 s (the edge case without waiting for a cast)
+    if (params.get('ignite') === '1' && empress.debug().engaged && Math.floor(sim.time / 3) !== lastIgnite && !fire.burns(sim.context(emptyInput(), FIXED_DT), player.pos, 'player')) {
+      lastIgnite = Math.floor(sim.time / 3);
+      fire.ignite(sim.context(emptyInput(), FIXED_DT), { ownerId: empress.id, faction: 'enemy', pos: { ...player.pos }, radius: 1.6, duration: 4, hitKind: 'enemyFire' });
+    }
     // the player inside burning ground, a guard waiting at its edge
-    if (freeze === 'edge' && fire.burns(sim.context(emptyInput(), FIXED_DT), player.pos, 'player') && heavies.some((h) => h.alive() && sim.actors.includes(h) && Math.hypot(h.pos.x - player.pos.x, h.pos.z - player.pos.z) < 4.5)) frozen = true;
+    if (freeze === 'edge' && fire.burns(sim.context(emptyInput(), FIXED_DT), player.pos, 'player') && heavies.some((h) => h.alive() && sim.actors.includes(h) && Math.hypot(h.pos.x - player.pos.x, h.pos.z - player.pos.z) < 4 && !fire.burns(sim.context(emptyInput(), FIXED_DT), h.pos, 'player'))) frozen = true;
     // levitating with a guard mid-strike (R2 still allows one before her release − 0.6 s)
     if (freeze === 'guard' && (d.act === 'rise' || d.act === 'charge') && heavies.some((h) => h.alive() && sim.actors.includes(h) && (h.view().anim === 'attack' || (h.view().anim === 'windup' && h.view().animProgress > 0.6)))) frozen = true;
     if (freeze === 'line' && empress.effects.some((e) => e.kind === 'line')) frozen = true;
