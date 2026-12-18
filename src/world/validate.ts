@@ -1,0 +1,414 @@
+// validateLevel: human-readable problems with a Level; [] = valid. Rules: docs/mechanics/plan.md §6 + the world brief.
+import type { Fort, Level, River, Solid } from '../core/contract';
+import type { Box3, Vec3 } from '../core/math';
+import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
+import { bodyBox, PhysicsWorld } from '../core/physics';
+import { BODY, ENVELOPE, FEET_LIFT, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP } from './metrics';
+import { DEEP_MIN, RiverIndex, WADE_MAX } from './water';
+
+const MAX_GRID = 4096;
+/** Surface gradient (m/m) above which the deep-water check also runs on a 0.125 m grid. */
+const FINE_GRADIENT = 0.2;
+const fmt = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(2)}, ${p.z.toFixed(1)})`;
+const sizeOk = (b: Box3) => b.max.x > b.min.x && b.max.y > b.min.y && b.max.z > b.min.z && [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].every(Number.isFinite);
+const insideBox = (outer: Box3, inner: Box3, eps = 1e-3) =>
+  inner.min.x >= outer.min.x - eps &&
+  inner.min.y >= outer.min.y - eps &&
+  inner.min.z >= outer.min.z - eps &&
+  inner.max.x <= outer.max.x + eps &&
+  inner.max.y <= outer.max.y + eps &&
+  inner.max.z <= outer.max.z + eps;
+
+export interface ValidateOptions {
+  /** Skip the O(n²) solid-gap check (large hand-made test levels). */
+  skipGaps?: boolean;
+}
+
+export function validateLevel(level: Level, opts: ValidateOptions = {}): string[] {
+  const out: string[] = [];
+  const t = level.terrain;
+
+  // ------------------------------------------------------------------ terrain
+  if (!t || t.cols < 2 || t.rows < 2) return ['terrain: needs at least 2 × 2 vertices'];
+  if (t.cols > MAX_GRID || t.rows > MAX_GRID) out.push(`terrain: ${t.cols} × ${t.rows} exceeds the ${MAX_GRID} × ${MAX_GRID} budget`);
+  if (t.heights.length !== t.cols * t.rows) return [...out, `terrain: heights.length ${t.heights.length} != cols × rows ${t.cols * t.rows}`];
+  if (!(t.cellSize > 0)) return [...out, `terrain: cellSize ${t.cellSize} must be > 0`];
+  if (t.heights.some((h) => !Number.isFinite(h))) return [...out, 'terrain: non-finite height'];
+  if (t.paint && t.paint.length !== t.heights.length) out.push(`terrain: paint.length ${t.paint.length} != heights.length ${t.heights.length}`);
+  const tMaxX = t.originX + (t.cols - 1) * t.cellSize;
+  const tMaxZ = t.originZ + (t.rows - 1) * t.cellSize;
+  const B = level.bounds;
+  if (!sizeOk(B)) return [...out, 'bounds: empty or non-finite'];
+  if (B.min.x < t.originX || B.min.z < t.originZ || B.max.x > tMaxX || B.max.z > tMaxZ) out.push(`bounds: x ${B.min.x}…${B.max.x}, z ${B.min.z}…${B.max.z} must lie inside the terrain x ${t.originX}…${tMaxX}, z ${t.originZ}…${tMaxZ}`);
+  let tMin = Infinity;
+  for (const h of t.heights) tMin = Math.min(tMin, h);
+
+  // ------------------------------------------------------------------ ids
+  const uniq = (kind: string, ids: number[]) => {
+    const seen = new Set<number>();
+    for (const id of ids) {
+      if (seen.has(id)) out.push(`${kind}: duplicate id ${id}`);
+      seen.add(id);
+    }
+  };
+  uniq('solid', level.solids.map((s) => s.id));
+  uniq('zone', level.zones.map((z) => z.id));
+  uniq('decor', level.decor.map((d) => d.id));
+  uniq('enemy spawn', level.spawns.enemies.map((e) => e.id));
+  uniq('fort', level.forts.map((f) => f.id));
+  uniq('checkpoint', level.checkpoints.map((c) => c.id));
+
+  // ------------------------------------------------------------------ boxes
+  for (const s of level.solids) if (!sizeOk(s.box)) out.push(`solid ${s.id}: empty or non-finite box`);
+  for (const z of level.zones) if (!sizeOk(z.box)) out.push(`zone ${z.id} (${z.kind}): empty or non-finite box`);
+  for (const s of level.solids)
+    if (s.box.max.x < B.min.x || s.box.min.x > B.max.x || s.box.max.z < B.min.z || s.box.min.z > B.max.z) out.push(`solid ${s.id}: lies outside level.bounds`);
+
+  // killVolume below everything, spanning the bounds
+  const kills = level.zones.filter((z) => z.kind === 'killVolume');
+  if (!kills.length) out.push('zones: no killVolume below the level');
+  else if (!kills.some((k) => k.box.min.x <= B.min.x && k.box.max.x >= B.max.x && k.box.min.z <= B.min.z && k.box.max.z >= B.max.z && k.box.max.y < tMin))
+    out.push(`zones: no killVolume spans the bounds below the lowest terrain (${tMin.toFixed(2)})`);
+
+  if (out.some((s) => s.startsWith('solid') && s.includes('empty'))) return out;
+  const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
+  const hf = phys.terrain;
+
+  // ------------------------------------------------------------------ solids: grounding + wedge gaps
+  for (const s of level.solids) {
+    const b = s.box;
+    // crates standing on the terrain (not stacked) are load-bearing too
+    const standingCrate = s.tag === 'crate' && b.min.y <= Math.max(hf.height(b.min.x, b.min.z), hf.height(b.max.x, b.max.z), hf.height(b.min.x, b.max.z), hf.height(b.max.x, b.min.z)) + 0.05;
+    if (!s.tag || (!GROUNDED_TAGS.has(s.tag) && !standingCrate)) continue;
+    if (s.tag === 'trunk' && b.max.y - b.min.y < Math.max(b.max.x - b.min.x, b.max.z - b.min.z)) continue; // a fallen (horizontal) trunk
+    let minT = Infinity;
+    const sx = Math.max(1, Math.ceil((b.max.x - b.min.x) / 2));
+    const sz = Math.max(1, Math.ceil((b.max.z - b.min.z) / 2));
+    for (let i = 0; i <= sx; i++)
+      for (let j = 0; j <= sz; j++) minT = Math.min(minT, hf.height(b.min.x + ((b.max.x - b.min.x) * i) / sx, b.min.z + ((b.max.z - b.min.z) * j) / sz));
+    if (b.min.y > minT - MIN_SINK + 0.02) out.push(`solid ${s.id} (${s.tag}): bottom ${b.min.y.toFixed(2)} must be sunk ≥ ${MIN_SINK} m below the terrain under it (lowest ${minT.toFixed(2)})`);
+  }
+  if (!opts.skipGaps) out.push(...gapProblems(level.solids, phys));
+
+  // ------------------------------------------------------------------ actors on the ground
+  const rivers = level.rivers.filter((r) => r.points.length >= 2 && r.widths.length === r.points.length && r.surfaceY.length === r.points.length).map((r) => new RiverIndex(r));
+  const surfaceAt = (x: number, z: number): number | null => {
+    let s: number | null = null;
+    for (const ri of rivers) {
+      const v = ri.surfaceAt(x, z);
+      if (v !== null && (s === null || v > s)) s = v;
+    }
+    return s;
+  };
+  /** A body standing at p: on the ground under its centre (± 0.05 m), with clearance, out of deep water and hazards. */
+  const onGround = (what: string, p: Vec3, radius: number, clearance: number) => {
+    if (!Number.isFinite(p.x + p.y + p.z)) return out.push(`${what}: non-finite position`);
+    if (!boxContainsXZ(B, p.x, p.z) || p.y < B.min.y || p.y > B.max.y) return out.push(`${what} ${fmt(p)}: outside level.bounds`);
+    const g = phys.groundHeight(p.x, p.z, p.y + 0.05).y;
+    const terrain = hf.height(p.x, p.z);
+    if (p.y < terrain - 0.01) out.push(`${what} ${fmt(p)}: below the terrain (${terrain.toFixed(2)})`);
+    else if (Math.abs(p.y - (g + FEET_LIFT)) > 0.05) out.push(`${what} ${fmt(p)}: not resting on the ground under its centre (ground ${g.toFixed(2)}, feet must be ground + ${FEET_LIFT} ± 0.05)`);
+    const body = box3(p.x - radius, p.y, p.z - radius, p.x + radius, p.y + clearance, p.z + radius);
+    if (!phys.isFree(body)) {
+      const hit = phys.querySolids(body);
+      out.push(`${what} ${fmt(p)}: no ${clearance} m clearance — ${hit.length ? `overlaps solid ${hit[0].id}${hit[0].tag ? ` (${hit[0].tag})` : ''}` : 'the terrain under its footprint is higher than its feet'}`);
+    }
+    const surface = surfaceAt(p.x, p.z);
+    if (surface !== null && surface - p.y > WADE_MAX) out.push(`${what} ${fmt(p)}: stands in ${(surface - p.y).toFixed(2)} m of water (max ${WADE_MAX})`);
+    if (level.zones.some((z) => (z.kind === 'deepWater' || z.kind === 'killVolume') && boxesOverlap(z.box, body))) out.push(`${what} ${fmt(p)}: inside a hazard zone`);
+    return 0;
+  };
+  onGround('player start', level.spawns.player, BODY.player.radius, ENVELOPE.standClearance);
+  for (const c of level.checkpoints) onGround(`checkpoint ${c.id}`, c.pos, BODY.player.radius, ENVELOPE.standClearance);
+
+  // ------------------------------------------------------------------ enemies, squads, patrols
+  const groups = new Map<number, number>();
+  for (const e of level.spawns.enemies) {
+    if (!Number.isInteger(e.id) || e.id < 2 || e.id > 9999) out.push(`enemy ${e.id}: id must be an integer in 2…9999 (1 is the player)`);
+    const size = e.kind === 'shogun' ? BODY.shogun : BODY.ninja;
+    const clear = Math.max(size.height, ENVELOPE.standClearance);
+    onGround(`${e.kind} ${e.id}`, e.pos, size.radius, clear);
+    if (e.kind === 'ninja') groups.set(e.groupId, (groups.get(e.groupId) ?? 0) + 1);
+    if (e.patrol) {
+      if (e.patrol.length < 2) out.push(`${e.kind} ${e.id}: patrol needs ≥ 2 points`);
+      e.patrol.forEach((p, i) => onGround(`${e.kind} ${e.id} patrol[${i}]`, p, size.radius, clear));
+      const pts = e.patrol.length > 2 ? [...e.patrol, e.patrol[0]] : e.patrol;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const why = patrolSegmentProblem(phys, pts[i], pts[i + 1], size.radius, size.height);
+        if (why) out.push(`${e.kind} ${e.id}: patrol leg ${i} ${fmt(pts[i])} → ${fmt(pts[i + 1])} ${why}`);
+      }
+    }
+  }
+  for (const [g, n] of groups) if (n < 3 || n > 5) out.push(`ninja group ${g}: ${n} ninjas (squads are 3–5)`);
+
+  // ------------------------------------------------------------------ forts
+  for (const e of level.spawns.enemies) {
+    if (e.kind !== 'shogun') continue;
+    const f = level.forts.find((ff) => ff.id === e.fortId);
+    if (e.fortId === undefined) out.push(`shogun ${e.id}: has no fortId`);
+    else if (!f) out.push(`shogun ${e.id}: fortId ${e.fortId} names no fort`);
+    else if (f.bossSpawnId !== e.id) out.push(`shogun ${e.id}: fort ${f.id} names boss ${f.bossSpawnId}, not this shogun`);
+  }
+  for (const f of level.forts) {
+    const boss = level.spawns.enemies.find((e) => e.id === f.bossSpawnId);
+    if (!boss) out.push(`fort ${f.id}: bossSpawnId ${f.bossSpawnId} names no enemy spawn`);
+    else if (boss.kind !== 'shogun' || boss.fortId !== f.id) out.push(`fort ${f.id}: boss ${boss.id} must be a shogun with fortId ${f.id}`);
+    const c = f.courtyard;
+    if (!insideBox(f.bounds, c)) out.push(`fort ${f.id}: courtyard must lie inside its bounds`);
+    if (c.max.x - c.min.x < 30 || c.max.z - c.min.z < 30) out.push(`fort ${f.id}: courtyard ${(c.max.x - c.min.x).toFixed(1)} × ${(c.max.z - c.min.z).toFixed(1)} m is smaller than 30 × 30`);
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let x = c.min.x; x <= c.max.x + 1e-6; x += 2)
+      for (let z = c.min.z; z <= c.max.z + 1e-6; z += 2) {
+        const h = hf.height(x, z);
+        lo = Math.min(lo, h);
+        hi = Math.max(hi, h);
+      }
+    if (hi - lo > 0.6) out.push(`fort ${f.id}: courtyard is not flat (terrain ${lo.toFixed(2)}…${hi.toFixed(2)}, allowed ± 0.3)`);
+    const floorY = hf.height((c.min.x + c.max.x) / 2, (c.min.z + c.max.z) / 2);
+    if (
+      !level.zones.some(
+        (z) => z.kind === 'fortInterior' && z.box.min.x <= c.min.x + 0.01 && z.box.max.x >= c.max.x - 0.01 && z.box.min.z <= c.min.z + 0.01 && z.box.max.z >= c.max.z - 0.01 && z.box.min.y <= floorY + 0.1 && z.box.max.y >= floorY + 3,
+      )
+    )
+      out.push(`fort ${f.id}: courtyard (floor ${floorY.toFixed(2)}) is not covered in 3D by a fortInterior zone (x/z over the courtyard, floor … floor + 3 m)`);
+    out.push(...enclosureProblems(f, floorY, phys));
+    if (boss && !(boxContainsXZ(c, boss.pos.x, boss.pos.z) && boss.pos.y >= c.min.y && boss.pos.y <= c.max.y)) out.push(`fort ${f.id}: shogun ${boss.id} stands outside the courtyard`);
+    if (!f.entrances.length) out.push(`fort ${f.id}: no entrances`);
+    f.entrances.forEach((e, i) => {
+      if (!sizeOk(e)) return out.push(`fort ${f.id}: entrance ${i} is empty`);
+      const hit = phys.querySolids(e);
+      if (hit.length) out.push(`fort ${f.id}: entrance ${i} is blocked by solid ${hit[0].id}${hit[0].tag ? ` (${hit[0].tag})` : ''}`);
+      return 0;
+    });
+  }
+
+  // ------------------------------------------------------------------ rivers
+  level.rivers.forEach((r, ri) => {
+    if (r.points.length < 2) return out.push(`river ${ri}: needs ≥ 2 points`);
+    if (r.widths.length !== r.points.length || r.surfaceY.length !== r.points.length) return out.push(`river ${ri}: points / widths / surfaceY lengths differ (${r.points.length}/${r.widths.length}/${r.surfaceY.length})`);
+    for (let i = 0; i < r.points.length - 1; i++) {
+      const a = r.points[i];
+      const b = r.points[i + 1];
+      const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 2));
+      for (let k = 0; k <= n; k++) {
+        const x = a.x + ((b.x - a.x) * k) / n;
+        const z = a.y + ((b.y - a.y) * k) / n;
+        if (!boxContainsXZ(B, x, z)) continue;
+        const s = r.surfaceY[i] + ((r.surfaceY[i + 1] - r.surfaceY[i]) * k) / n;
+        if (hf.height(x, z) >= s) {
+          out.push(`river ${ri}: terrain ${hf.height(x, z).toFixed(2)} at (${x.toFixed(1)}, ${z.toFixed(1)}) is not below the surface ${s.toFixed(2)}`);
+          k = n;
+          i = r.points.length;
+        }
+      }
+    }
+    out.push(...waterHazardProblems(ri, r, level, phys, B));
+    return 0;
+  });
+
+  // ------------------------------------------------------------------ decor rests on the ground
+  for (const d of level.decor) {
+    if (!boxContainsXZ(B, d.pos.x, d.pos.z)) {
+      out.push(`decor ${d.id} (${d.kind}): outside level.bounds`);
+      continue;
+    }
+    if (!(d.scale > 0)) out.push(`decor ${d.id} (${d.kind}): scale must be > 0`);
+    if (d.kind === 'boat') {
+      const sY = surfaceAt(d.pos.x, d.pos.z);
+      if (sY === null || Math.abs(d.pos.y - sY) > 0.3) out.push(`decor ${d.id} (boat) ${fmt(d.pos)}: must float on a river (surface ${sY === null ? 'none' : sY.toFixed(2)})`);
+      continue;
+    }
+    if (d.kind === 'mist') continue;
+    const terrain = hf.height(d.pos.x, d.pos.z);
+    const g = phys.groundHeight(d.pos.x, d.pos.z, d.pos.y + 0.05).y;
+    if (d.pos.y < terrain - 0.6 || d.pos.y > g + 0.1) out.push(`decor ${d.id} (${d.kind}) ${fmt(d.pos)}: not on the ground (terrain ${terrain.toFixed(2)}, ground ${g.toFixed(2)})`);
+  }
+  return out;
+}
+
+/** Walkable straight line between two patrol points (1 m samples). */
+function patrolSegmentProblem(phys: PhysicsWorld, a: Vec3, b: Vec3, radius: number, height: number): string | null {
+  const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.5));
+  let prev = a.y - FEET_LIFT;
+  for (let k = 1; k <= n; k++) {
+    const x = a.x + ((b.x - a.x) * k) / n;
+    const z = a.z + ((b.z - a.z) * k) / n;
+    const g = phys.groundHeight(x, z, prev + ENVELOPE.autoStep + 0.01);
+    if (g.y - prev > ENVELOPE.autoStep + 0.01) return `climbs ${(g.y - prev).toFixed(2)} m at (${x.toFixed(1)}, ${z.toFixed(1)})`;
+    if (prev - g.y > 1) return `drops ${(prev - g.y).toFixed(2)} m at (${x.toFixed(1)}, ${z.toFixed(1)})`;
+    if (!g.solid && phys.terrain.slopeDeg(x, z) > ENVELOPE.walkSlopeDeg) return `crosses a ${phys.terrain.slopeDeg(x, z).toFixed(0)}° slope at (${x.toFixed(1)}, ${z.toFixed(1)})`;
+    const hit = phys.querySolids(box3(x - radius, g.y + ENVELOPE.autoStep, z - radius, x + radius, g.y + height, z + radius));
+    if (hit.length) return `is blocked by solid ${hit[0].id}${hit[0].tag ? ` (${hit[0].tag})` : ''} at (${x.toFixed(1)}, ${z.toFixed(1)})`;
+    const w = phys.waterAt(x, z);
+    if (w && w.surfaceY - g.y > WADE_MAX) return `wades ${(w.surfaceY - g.y).toFixed(2)} m deep water at (${x.toFixed(1)}, ${z.toFixed(1)})`;
+    prev = g.y;
+  }
+  return null;
+}
+
+/** Pairs of solids leaving an empty gap 0 < gap < MIN_SOLID_GAP a body could wedge into. */
+function gapProblems(solids: Solid[], phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  const G = MIN_SOLID_GAP;
+  for (const a of solids) {
+    const near = phys.querySolids(box3(a.box.min.x - G, a.box.min.y - G, a.box.min.z - G, a.box.max.x + G, a.box.max.y + G, a.box.max.z + G));
+    for (const b of near) {
+      if (b.id <= a.id) continue;
+      const gap = boxGap(a.box, b.box);
+      if (!gap) continue;
+      // something else fills the gap (e.g. a deck between rails and pillars)?
+      if (phys.querySolids(gap.region).some((s) => s !== a && s !== b)) continue;
+      // the gap is buried in the terrain?
+      const r = gap.region;
+      if (r.max.y <= Math.min(phys.terrain.height(r.min.x, r.min.z), phys.terrain.height(r.max.x, r.max.z))) continue;
+      out.push(`solids ${a.id}${a.tag ? ` (${a.tag})` : ''} and ${b.id}${b.tag ? ` (${b.tag})` : ''}: ${gap.size.toFixed(2)} m ${gap.axis} gap (bodies wedge in gaps < ${G} m)`);
+    }
+  }
+  return out;
+}
+
+function boxGap(a: Box3, b: Box3): { axis: 'x' | 'y' | 'z'; size: number; region: Box3 } | null {
+  const ov = (k: 'x' | 'y' | 'z') => Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k]);
+  const sep = (k: 'x' | 'y' | 'z') => Math.max(a.min[k], b.min[k]) - Math.min(a.max[k], b.max[k]);
+  for (const k of ['x', 'y', 'z'] as const) {
+    const others = (['x', 'y', 'z'] as const).filter((o) => o !== k);
+    if (others.some((o) => ov(o) <= 0.05)) continue;
+    const g = sep(k);
+    if (g > 1e-3 && g < MIN_SOLID_GAP) {
+      const region = box3(0, 0, 0, 0, 0, 0);
+      for (const o of ['x', 'y', 'z'] as const) {
+        if (o === k) {
+          region.min[o] = Math.min(a.max[o], b.max[o]);
+          region.max[o] = Math.max(a.min[o], b.min[o]);
+        } else {
+          region.min[o] = Math.max(a.min[o], b.min[o]);
+          region.max[o] = Math.min(a.max[o], b.max[o]);
+        }
+      }
+      return { axis: k, size: g, region };
+    }
+  }
+  return null;
+}
+
+
+/** Walls around the courtyard: just outside each courtyard edge, at 1 m and 3 m above the floor, there must be a climbable
+ *  solid at least 3.5 m tall, or a declared entrance (gate opening). */
+function enclosureProblems(f: Fort, floorY: number, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  const c = f.courtyard;
+  const o = 0.4;
+  const sides: [string, (t: number) => [number, number], number][] = [
+    ['-z', (t) => [c.min.x + t, c.min.z - o], c.max.x - c.min.x],
+    ['+z', (t) => [c.min.x + t, c.max.z + o], c.max.x - c.min.x],
+    ['-x', (t) => [c.min.x - o, c.min.z + t], c.max.z - c.min.z],
+    ['+x', (t) => [c.max.x + o, c.min.z + t], c.max.z - c.min.z],
+  ];
+  for (const [name, at, len] of sides) {
+    for (let t = 0; t <= len + 1e-6; t += 0.5) {
+      const [x, z] = at(t);
+      let open: string | null = null;
+      for (const dy of [1, 3]) {
+        const p = { x, y: floorY + dy, z };
+        if (f.entrances.some((e) => p.x >= e.min.x && p.x <= e.max.x && p.y >= e.min.y && p.y <= e.max.y && p.z >= e.min.z && p.z <= e.max.z)) continue;
+        const wall = phys.querySolids(box3(x - 0.01, p.y - 0.01, z - 0.01, x + 0.01, p.y + 0.01, z + 0.01)).find((s) => s.box.max.y >= floorY + 3.5);
+        if (!wall) open = 'open';
+        else if (!wall.climbable) open = `solid ${wall.id} is not climbable`;
+        if (open) break;
+      }
+      if (open) {
+        out.push(`fort ${f.id}: enclosure broken on the ${name} side at (${x.toFixed(1)}, ${z.toFixed(1)}): ${open === 'open' ? 'no wall and no declared entrance' : open}`);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Deep-water hazards vs depth, tested with real bodies: a 0.7 × 0.7 × 1.7 m body standing on the riverbed (1 m grid over
+ * the channel) must touch no 'deepWater' zone where its feet are < 0.8 m under the surface, and must touch one where
+ * they are ≥ 1.5 m under it.
+ */
+function waterHazardProblems(ri: number, r: River, level: Level, phys: PhysicsWorld, B: Box3): string[] {
+  const out: string[] = [];
+  const idx = new RiverIndex(r);
+  const deep = level.zones.filter((z) => z.kind === 'deepWater');
+  const hw = Math.max(...r.widths) / 2;
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let z0 = Infinity;
+  let z1 = -Infinity;
+  for (const p of r.points) {
+    x0 = Math.min(x0, p.x - hw);
+    x1 = Math.max(x1, p.x + hw);
+    z0 = Math.min(z0, p.y - hw);
+    z1 = Math.max(z1, p.y + hw);
+  }
+  x0 = Math.max(x0, B.min.x + 1);
+  x1 = Math.min(x1, B.max.x - 1);
+  z0 = Math.max(z0, B.min.z + 1);
+  z1 = Math.min(z1, B.max.z - 1);
+  const rad = BODY.player.radius;
+  let shallowBad = 0;
+  let deepBad = 0;
+  // bucket the hazard boxes on a 4 m grid (a body only meets boxes in its own bucket)
+  const G = 4;
+  const buckets = new Map<number, { id: number; box: Box3 }[]>();
+  const key = (cx: number, cz: number) => (cx + 4096) * 8192 + (cz + 4096);
+  for (const d of deep)
+    for (let cx = Math.floor((d.box.min.x - rad) / G); cx <= Math.floor((d.box.max.x + rad) / G); cx++)
+      for (let cz = Math.floor((d.box.min.z - rad) / G); cz <= Math.floor((d.box.max.z + rad) / G); cz++) {
+        const k = key(cx, cz);
+        let a = buckets.get(k);
+        if (!a) buckets.set(k, (a = []));
+        a.push(d);
+      }
+  const probe = (x: number, z: number) => {
+    const s = idx.sample(x, z);
+    if (!s || s.dist > s.halfWidth) return;
+    const res = bodyInWater(phys, buckets.get(key(Math.floor(x / G), Math.floor(z / G))) ?? [], x, z, s.surfaceY, rad);
+    if (!res) return;
+    if (res.depth < WADE_MAX && res.zone && shallowBad++ < 3) out.push(`river ${ri}: a body wading ${res.depth.toFixed(2)} m deep at (${x}, ${z}) touches deepWater zone ${res.zone}`);
+    if (res.depth >= DEEP_MIN && !res.zone && deepBad++ < 3) out.push(`river ${ri}: a body standing ${res.depth.toFixed(2)} m deep at (${x}, ${z}) touches no deepWater zone`);
+  };
+  // coarse pass: 1 m grid over the whole channel
+  for (let z = Math.ceil(z0); z <= z1; z += 1) for (let x = Math.ceil(x0); x <= x1; x += 1) probe(x, z);
+  // fine pass: 0.125 m grid where the surface changes fast (falls and their feet), ± one segment
+  const steep = new Set<number>();
+  for (let i = 0; i < r.points.length - 1; i++) {
+    const len = Math.hypot(r.points[i + 1].x - r.points[i].x, r.points[i + 1].y - r.points[i].y) || 1;
+    if (Math.abs(r.surfaceY[i + 1] - r.surfaceY[i]) / len > FINE_GRADIENT) for (const j of [i - 1, i, i + 1]) if (j >= 0 && j < r.points.length - 1) steep.add(j);
+  }
+  for (const i of steep) {
+    const a = r.points[i];
+    const b = r.points[i + 1];
+    const m = Math.max(r.widths[i], r.widths[i + 1]) / 2 + 1;
+    const fx0 = Math.max(Math.min(a.x, b.x) - m, B.min.x + 1);
+    const fx1 = Math.min(Math.max(a.x, b.x) + m, B.max.x - 1);
+    const fz0 = Math.max(Math.min(a.y, b.y) - m, B.min.z + 1);
+    const fz1 = Math.min(Math.max(a.y, b.y) + m, B.max.z - 1);
+    for (let z = Math.ceil(fz0 * 8) / 8; z <= fz1; z += 0.125) for (let x = Math.ceil(fx0 * 8) / 8; x <= fx1; x += 0.125) probe(x, z);
+  }
+  return out;
+}
+
+/** A standing body at x/z on the bed: its depth under `surfaceY` and the deepWater zone it touches (null if none); null when it cannot stand there. */
+export function bodyInWater(phys: PhysicsWorld, deep: { id: number; box: Box3 }[], x: number, z: number, surfaceY: number, radius = BODY.player.radius): { depth: number; zone: number | null } | null {
+  const r = radius * 0.9;
+  let feet = -Infinity;
+  for (const [dx, dz] of [
+    [0, 0],
+    [-r, -r],
+    [r, -r],
+    [-r, r],
+    [r, r],
+  ])
+    feet = Math.max(feet, phys.terrain.height(x + dx, z + dz));
+  if (phys.terrain.slopeDeg(x, z) > 50) return null; // nobody stands on the face of a waterfall
+  const body = bodyBox({ pos: { x, y: feet, z }, radius, height: BODY.player.height });
+  if (phys.querySolids(body).length) return null; // a rock / pillar / bridge occupies the spot
+  const zone = deep.find((d) => boxesOverlap(d.box, body));
+  return { depth: surfaceY - feet, zone: zone ? zone.id : null };
+}
