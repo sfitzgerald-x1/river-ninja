@@ -50,7 +50,7 @@ renderer interfaces (`WorldRenderer`, `PostProcessor`, `CharacterRenderer`, `Vfx
 | Enemy AI & stealth (Opus) | `src/mechanics/enemies/**`, `pages/enemies.html`, `src/poc/enemies/**` |
 | Shogun boss & fort (Opus) | `src/mechanics/boss/**`, `pages/boss.html`, `src/poc/boss/**` |
 | World construction (Opus) | `src/world/**`, `pages/world.html`, `src/poc/world/**` |
-| World art / art direction (Astra) | `src/render/world/**`, `src/render/ink/**` (shared ink shaders/materials/post), `docs/art/**`, `pages/world-art.html`, `src/poc/world-art/**` |
+| World art / art direction (Astra) | `src/render/world/**`, `public/nature/**` + `scripts/build-nature.mjs` (CC0 tree models, see below), `src/render/ink/**` (shared ink shaders/materials/post), `docs/art/**`, `pages/world-art.html`, `src/poc/world-art/**` |
 | Characters & scarf (Astra) | `src/render/characters/**`, `public/models/**` (built by captain's `scripts/build-models.mjs`; ask to change the clip list), `pages/characters.html`, `src/poc/characters/**` |
 | VFX & HUD (Astra) | `src/render/vfx/**`, `src/ui/**`, `pages/vfx.html`, `src/poc/vfx/**` |
 
@@ -99,3 +99,12 @@ path(s), contract changes you need (exact diff), known gaps, next steps.
 `clips.json` (every kept clip's duration in seconds — mechanics tune attack windows to these), `LICENSE-UAL.txt`.
 Load in the browser with `GLTFLoader` from `three/examples/jsm/loaders/GLTFLoader.js` at `/models/<file>`.
 Bones: `root, pelvis, spine_01..03, neck_01, Head, clavicle_l/r, upperarm_l/r, lowerarm_l/r, hand_l/r, thigh_l/r, calf_l/r, foot_l/r, ball_l/r` (+ fingers).
+
+## Tree models (user: "the trees are like rectangular planks, they should be more realistic")
+
+Source: Quaternius **Stylized Nature MegaKit** (CC0 1.0), raw glTF downloaded to `../river-ninja-assets/nature/`
+(Pine_1–5, GiantPine_1–3, CherryBlossom_1–5, TwistedTree_1–3, CommonTree_1–3 + bark/leaf textures, `License_Source.txt`).
+Upstream: https://raw.githubusercontent.com/tilakpatell/tilakverse-assets/HEAD/quaternius/stylized-nature-megakit/glTF/
+World art owns turning these into an optimized runtime set in `public/nature/` via `scripts/build-nature.mjs`
+(GLB, quantized/meshopt, textures ≤ 512 px, credit file) and rendering them in the ink style.
+
