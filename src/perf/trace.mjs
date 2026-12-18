@@ -17,18 +17,12 @@ export function analyzeTrace(path, { longMs = 33, top = 15 } = {}) {
   console.log(`rAF callbacks: ${rafs.length}, over ${longMs} ms: ${long.length}`);
 
   // GC
-  const gcNames = new Set(['MinorGC', 'MajorGC', 'V8.GC_SCAVENGER', 'V8.GCScavenger', 'V8.GCFinalizeMC', 'V8.GCIncrementalMarking', 'V8.GCFinalizeMCReduceMemory', 'BlinkGC.AtomicPhase']);
   const gcs = main.filter((e) => e.ph === 'X' && (e.name === 'MinorGC' || e.name === 'MajorGC'));
   const inLong = (ts) => long.some(([a, b]) => ts >= a && ts <= b);
   const gcSum = (k) => gcs.filter((e) => e.name === k).reduce((s, e) => s + e.dur / 1000, 0);
   const minors = gcs.filter((e) => e.name === 'MinorGC');
   const majors = gcs.filter((e) => e.name === 'MajorGC');
   console.log(`GC: ${minors.length} minor (${fmt(gcSum('MinorGC'))} ms total, max ${fmt(Math.max(0, ...minors.map((e) => e.dur / 1000)))} ms), ${majors.length} major (${fmt(gcSum('MajorGC'))} ms, max ${fmt(Math.max(0, ...majors.map((e) => e.dur / 1000)))} ms); in long frames: ${gcs.filter((e) => inLong(e.ts)).length}`);
-  void gcNames;
-
-  // compile / upload work on the main thread inside long frames (GPU-process work is separate; shows as frame gaps)
-  const interesting = ['CompileScript', 'v8.compile', 'V8.CompileCode', 'Decode Image', 'Decode LazyPixelRef', 'GPUTask', 'ParseHTML', 'EvaluateScript', 'v8.compileModule', 'FunctionCall', 'TimerFire', 'EventDispatch'];
-  void interesting;
 
   // CPU profile → self time per function
   const nodes = new Map();
@@ -60,6 +54,15 @@ export function analyzeTrace(path, { longMs = 33, top = 15 } = {}) {
     return `${cf.functionName || '(anon)'} ${url}${url ? ':' + ((cf.lineNumber ?? 0) + 1) : ''}`;
   };
   const self = new Map();
+  const via = new Map(); // self function → (first game-source caller up the stack → ms)
+  const gameCaller = (id) => {
+    for (let cur = parentOf.get(id); cur != null; cur = parentOf.get(cur)) {
+      const n = nodes.get(cur);
+      const url = n?.callFrame?.url ?? '';
+      if (/\/src\//.test(url) && !/perf\/instrument/.test(url)) return label(n);
+    }
+    return '(no game frame)';
+  };
   const selfLong = new Map();
   const fileLong = new Map();
   let li = 0;
@@ -71,6 +74,12 @@ export function analyzeTrace(path, { longMs = 33, top = 15 } = {}) {
     const k = label(n);
     if (k.startsWith('(idle)') || k.startsWith('(program)')) continue;
     self.set(k, (self.get(k) ?? 0) + dt);
+    if (!/\/src\//.test(k)) {
+      const m = via.get(k) ?? new Map();
+      const c = gameCaller(id);
+      m.set(c, (m.get(c) ?? 0) + dt);
+      via.set(k, m);
+    }
     while (li < long.length && long[li][1] < ts) li++;
     if (li < long.length && ts >= long[li][0] && ts <= long[li][1]) {
       selfLong.set(k, (selfLong.get(k) ?? 0) + dt);
@@ -91,6 +100,11 @@ export function analyzeTrace(path, { longMs = 33, top = 15 } = {}) {
     for (const [k, v] of [...m].sort((a, b) => b[1] - a[1]).slice(0, top)) console.log(`  ${fmt(v, 1).padStart(8)} ms  ${k}`);
   };
   print('hottest functions (self time, whole run):', self);
+  console.log('library hot spots by the game code that called them (whole run):');
+  for (const [k, v] of [...self].filter(([k]) => via.has(k)).sort((a, b) => b[1] - a[1]).slice(0, 6)) {
+    const callers = [...via.get(k)].sort((a, b) => b[1] - a[1]).slice(0, 4);
+    console.log(`  ${fmt(v, 0)} ms ${k.split(' ')[0]} ← ${callers.map(([c, ms]) => `${c} ${fmt(ms, 0)}`).join(' · ')}`);
+  }
   print(`hottest functions inside frames > ${longMs} ms (self):`, selfLong);
   print(`game modules on the stack inside frames > ${longMs} ms (inclusive):`, fileLong);
 }

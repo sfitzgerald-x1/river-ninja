@@ -96,8 +96,14 @@ export class Probe {
     if (info) {
       const progs = info.programs?.length ?? 0;
       const tex = info.memory.textures;
-      if (this.lastPrograms >= 0 && progs > this.lastPrograms)
-        this.events.push({ frame: this.count, t: now, kind: 'program', detail: `+${progs - this.lastPrograms} programs (${progs}) ${this.where}`, ms: frameMs });
+      if (this.lastPrograms >= 0 && progs > this.lastPrograms) {
+        // name the new programs (three appends them): material type / ShaderMaterial name
+        const names = (info.programs ?? []).slice(this.lastPrograms).map((p) => {
+          const g = p as { name?: string; type?: string };
+          return `${g.type ?? '?'}${g.name ? ':' + g.name : ''}`;
+        });
+        this.events.push({ frame: this.count, t: now, kind: 'program', detail: `+${progs - this.lastPrograms} programs (${progs}: ${names.join(', ')}) ${this.where}`, ms: frameMs });
+      }
       if (this.lastTextures >= 0 && tex > this.lastTextures)
         this.events.push({ frame: this.count, t: now, kind: 'texture', detail: `+${tex - this.lastTextures} textures (${tex}) ${this.where}`, ms: frameMs });
       this.lastPrograms = progs;

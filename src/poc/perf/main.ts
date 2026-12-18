@@ -12,12 +12,15 @@ import { PerfOverlay } from '../../perf/overlay';
 import { Probe } from '../../perf/probe';
 import { buildReport, framesCsv, type PerfReport } from '../../perf/report';
 import { Rail, lookAround, type RailPoint } from '../../perf/route';
+import { stressFoliage } from '../../perf/stress';
 
 const q = new URLSearchParams(location.search);
 const scripted = q.has('run');
 const speed = Number(q.get('speed') ?? 9);
 const look = Number(q.get('look') ?? 1);
 const tail = Number(q.get('tail') ?? 2); // seconds held at the route's end
+const foliage = q.has('foliage') ? Number(q.get('foliage') || 1) : 0; // synthetic dense foliage (density knob)
+const levelName = q.get('level') === 'ascent' ? 'ascent' : 'valley';
 
 const probe = new Probe();
 const cap = instrument(probe);
@@ -30,6 +33,7 @@ const perf = {
   load: {} as Record<string, number>,
   csv: () => '',
   gpu: '',
+  level: {} as { stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
 };
 (window as unknown as { __perf: typeof perf }).__perf = perf;
 
@@ -51,7 +55,7 @@ pocOverlay('River Ninja — performance probe', [
   'The real game, instrumented: frame time + CPU per system (sim/player, AI, physics, characters, world, VFX, HUD, scene render, post) and GPU time per pass',
   'Graph (bottom left): stacked CPU bars per system, black line = frame time, guides at 16.7 / 33 / 50 ms, red ticks = hitches',
   'Play as normal: W A S D · Space · Shift · left click · E · Q — see the game\'s pause sheet (Tab)',
-  '<b>?run=1</b> scripted run along the route (camera follow + look-around) · <b>&speed=</b>m/s · <b>&look=0</b> no look-around · <b>?level=ascent</b>',
+  '<b>&foliage=1</b> adds synthetic dense foliage along the route (density knob) · <b>?run=1</b> scripted run along the route (camera follow + look-around) · <b>&speed=</b>m/s · <b>&look=0</b> no look-around · <b>?level=ascent</b>',
   'Headless benchmark: <code>node src/perf/bench.mjs</code> (ANGLE Metal, 1920×1080)',
 ]);
 
@@ -76,6 +80,13 @@ function gpuName(): string {
 void (async () => {
   const nav = performance.timeOrigin;
   void nav;
+  const route = await routeFor(levelName);
+  if (foliage > 0)
+    cap.beforeWorldInit = (level) => {
+      const t = performance.now();
+      perf.level.stress = stressFoliage(level, cap.sim!.physics, route, { density: foliage });
+      probe.note(`stress foliage +${perf.level.stress.added} decor in ${(performance.now() - t).toFixed(0)} ms`);
+    };
   const t0 = performance.now();
   await import('../../game/main');
   cap.bootedAt = performance.now();
@@ -84,6 +95,10 @@ void (async () => {
   perf.gpu = gpuName();
   const sim = cap.sim;
   if (!sim) throw new Error('perf: the game never created a Sim');
+  const byKind: Record<string, number> = {};
+  const stress = perf.level.stress;
+  for (const d of sim.level.decor) byKind[d.kind] = (byKind[d.kind] ?? 0) + 1;
+  perf.level = { decor: sim.level.decor.length, solids: sim.level.solids.length, zones: sim.level.zones.length, actors: sim.actors.length, byKind, stress };
   await new Promise<void>((res) => sim.events.on('playerSpawn', (e) => e.reason === 'start' && res()));
   cap.spawnAt = performance.now();
   perf.load.firstFrameMs = cap.firstFrameAt;
@@ -91,8 +106,7 @@ void (async () => {
   probe.note('spawn (interactive)');
   if (!scripted) return;
 
-  const levelName = q.get('level') === 'ascent' ? 'ascent' : 'valley';
-  const rail = new Rail(await routeFor(levelName));
+  const rail = new Rail(route);
   cap.invulnerable = true;
   const player = cap.player!;
   const startFrame = probe.frame;
@@ -149,7 +163,7 @@ void (async () => {
     for (const e of whereByFrame) if (e.frame <= f) w = e.where;
     return w;
   };
-  const report = buildReport(probe, startFrame, end, `${levelName} run @ ${speed} m/s, ${innerWidth}×${innerHeight}×${devicePixelRatio}`, where);
+  const report = buildReport(probe, startFrame, end, `${levelName}${foliage ? ` +foliage×${foliage}` : ''} run @ ${speed} m/s, ${innerWidth}×${innerHeight}×${devicePixelRatio}`, where);
   report.heap.allocMBps = (probe.allocMB - allocStart) / Math.max(0.001, report.durationS);
   perf.report = report;
   perf.csv = () => framesCsv(probe, startFrame, end);

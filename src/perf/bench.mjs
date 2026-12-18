@@ -33,6 +33,7 @@ const out = resolve(opt('--out', join(process.env.TMPDIR || '/tmp', 'rn-perf')))
 const shotAt = Number(opt('--shot-at', '25')); // seconds of play before the overlay screenshot
 const runs = Number(opt('--runs', '1'));
 const extra = opt('--query', '');
+const foliage = opt('--foliage', '');
 const trace = flag('--trace');
 const unlimited = flag('--unlimited');
 const base = process.env.PERF_BASE || 'http://127.0.0.1:5189/';
@@ -44,6 +45,7 @@ if (unlimited) launchArgs.push('--disable-gpu-vsync', '--disable-frame-rate-limi
 const fmt = (v, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : '—');
 
 for (let run = 1; run <= runs; run++) {
+  const tag = `${level}${foliage ? '-foliage' + foliage : ''}${runs > 1 ? '-' + run : ''}`;
   const browser = await chromium.launch({ headless: true, args: launchArgs });
   const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 });
   const page = await ctx.newPage();
@@ -53,7 +55,7 @@ for (let run = 1; run <= runs; run++) {
   let closing = false;
   browser.on('disconnected', () => closing || console.error('bench: the browser disconnected'));
   page.on('console', (m) => m.type() === 'error' && !m.text().startsWith('Failed to load resource') && errors.push(m.text()));
-  const url = new URL(`pages/perf.html?run=1&speed=${speed}${level === 'ascent' ? '&level=ascent' : ''}${extra ? '&' + extra : ''}`, base).href;
+  const url = new URL(`pages/perf.html?run=1&speed=${speed}${level === 'ascent' ? '&level=ascent' : ''}${foliage ? '&foliage=' + foliage : ''}${extra ? '&' + extra : ''}`, base).href;
   if (trace)
     await browser.startTracing(page, {
       path: join(out, `trace-${level}.json`),
@@ -79,15 +81,15 @@ for (let run = 1; run <= runs; run++) {
     if (!shot && st.spawn && Date.now() - t0 > 4000) {
       const est = await page.evaluate(() => window.__perf.probe.count);
       if (est > 60 * shotAt) {
-        await page.screenshot({ path: join(out, `overlay-${level}.png`) });
+        await page.screenshot({ path: join(out, `overlay-${tag}.png`) });
         shot = true;
       }
     }
     if (Date.now() - t0 > 15 * 60 * 1000) throw new Error('bench: timed out');
     await new Promise((r) => setTimeout(r, 500));
   }
-  if (!shot) await page.screenshot({ path: join(out, `overlay-${level}.png`) });
-  const res = await page.evaluate(() => ({ report: window.__perf.report, load: window.__perf.load, gpu: window.__perf.gpu, error: window.__perf.error, csv: window.__perf.csv(), nav: performance.getEntriesByType('navigation')[0]?.toJSON?.() }));
+  if (!shot) await page.screenshot({ path: join(out, `overlay-${tag}.png`) });
+  const res = await page.evaluate(() => ({ report: window.__perf.report, load: window.__perf.load, gpu: window.__perf.gpu, level: window.__perf.level, error: window.__perf.error, csv: window.__perf.csv(), nav: performance.getEntriesByType('navigation')[0]?.toJSON?.() }));
   if (trace) await browser.stopTracing();
   closing = true;
   await browser.close();
@@ -96,14 +98,16 @@ for (let run = 1; run <= runs; run++) {
     process.exit(1);
   }
   const r = res.report;
-  const tag = `${level}${runs > 1 ? '-' + run : ''}`;
-  writeFileSync(join(out, `report-${tag}.json`), JSON.stringify({ url, gpu: res.gpu, load: res.load, unlimited, ...r }, null, 1));
+  writeFileSync(join(out, `report-${tag}.json`), JSON.stringify({ url, gpu: res.gpu, load: res.load, level: res.level, unlimited, ...r }, null, 1));
   writeFileSync(join(out, `frames-${tag}.csv`), res.csv);
   const f = r.frames;
   const st = r.steady;
   const sy = r.systems;
   console.log(`\n== ${r.label}  [${res.gpu}]  ${unlimited ? 'uncapped' : 'vsync'}  ${fmt(r.durationS)} s, ${f.frames} frames  (wall ${fmt((Date.now() - navStart) / 1000)} s)`);
   console.log(`load: module ${fmt(res.load.moduleStartMs, 0)} ms → booted ${fmt(res.load.bootedMs, 0)} ms → first frame ${fmt(res.load.firstFrameMs, 0)} ms → interactive ${fmt(res.load.interactiveMs, 0)} ms (from navigation start)`);
+  const lv = res.level ?? {};
+  if (lv.stress) console.log(`synthetic foliage: +${lv.stress.added} (${Object.entries(lv.stress.byKind).map(([k, v]) => `${k} ${v}`).join(', ')})`);
+  console.log(`level: ${lv.decor} decor (${Object.entries(lv.byKind ?? {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ')}), ${lv.solids} solids, ${lv.zones} zones, ${lv.actors} actors`);
   console.log(`frame  mean ${fmt(f.mean)}  p95 ${fmt(f.p95)}  p99 ${fmt(f.p99)}  max ${fmt(f.max)} ms   >33 ms: ${f.over33}  >50 ms: ${f.over50}   fps ${fmt(f.fps)}`);
   console.log(`steady (after 2 s) mean ${fmt(st.mean)}  p95 ${fmt(st.p95)}  p99 ${fmt(st.p99)}  max ${fmt(st.max)}   >33: ${st.over33}  >50: ${st.over50}`);
   console.log('system      mean    p95    p99    max   (ms per frame)');
@@ -123,5 +127,5 @@ for (let run = 1; run <= runs; run++) {
     const { analyzeTrace } = await import('./trace.mjs');
     analyzeTrace(join(out, `trace-${level}.json`));
   }
-  console.log(`report: ${join(out, `report-${tag}.json`)}  screenshot: ${join(out, `overlay-${level}.png`)}`);
+  console.log(`report: ${join(out, `report-${tag}.json`)}  screenshot: ${join(out, `overlay-${tag}.png`)}`);
 }

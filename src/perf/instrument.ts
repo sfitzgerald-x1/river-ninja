@@ -3,7 +3,7 @@
 // entry module runs. Each wrapper adds its wall time to a Probe channel. Call `instrument()` once, then
 // `await import('../game/main')`.
 import type * as THREE from 'three';
-import type { Actor, HitResult } from '../core/contract';
+import type { Actor, HitResult, Level } from '../core/contract';
 import { ThirdPersonCamera, type FollowOptions } from '../core/camera';
 import { Loop, type LoopHooks } from '../core/loop';
 import { PhysicsWorld } from '../core/physics';
@@ -40,6 +40,8 @@ export interface Captured {
   driver: Driver | null;
   /** a driver hook threw: it is detached (the game keeps running) and the error is reported here */
   driverError(e: unknown): void;
+  /** called with the level just before the world renderer builds it (the stress generator adds decor here) */
+  beforeWorldInit?: (level: Level) => void;
   onDriverError?: (e: unknown) => void;
 }
 
@@ -207,6 +209,7 @@ export function instrument(probe: Probe): Captured {
   InkWorldRenderer.prototype.init = function (this: InkWorldRenderer, level, scene, renderer, events) {
     cap.scene = scene;
     if (cap.renderer !== renderer) instrumentRenderer(renderer);
+    cap.beforeWorldInit?.(level);
     const t0 = now();
     origInit.call(this, level, scene, renderer, events);
     probe.note(`world.init ${(now() - t0).toFixed(0)} ms`);
