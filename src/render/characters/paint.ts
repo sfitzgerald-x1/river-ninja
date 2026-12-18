@@ -50,18 +50,50 @@ export function washes(map: T.Texture) {
     flash: { value: 0 },
     fade: { value: 1 },
     charge: { value: 0 },
+    phantom: { value: 0 },
+    presence: { value: 1 },
+    portal: { value: new T.Vector3() },
   };
 }
 export type Washes = ReturnType<typeof washes>;
+
+// Collapse narrow, offset strips around the vertical cut. Use the same
+// actor-relative coordinates on the skin, costume, outline and world-space silk.
+export const peel = `
+  uniform float presence;
+  uniform vec3 portal;
+  varying vec3 strip;
+  vec4 dissolve(vec4 mv){
+    strip=mv.xyz-(viewMatrix*vec4(portal,1.)).xyz;
+    if(presence<1.){
+      float phase=1.-presence;
+      float turn=phase*(1.8+strip.y*2.7);
+      float curl=sin(strip.y*13.+turn+strip.z*3.);
+      vec2 radial=mat2(cos(turn),sin(turn),-sin(turn),cos(turn))*strip.xz;
+      mv.xz+=mix(strip.xz,radial,phase)*(1.-phase*.79)-strip.xz;
+      mv.x+=phase*strip.y*.16+phase*(1.-phase)*.22*curl;
+      mv.y+=phase*(.034*curl-strip.y*.19);
+    }
+    return mv;
+  }
+`;
 
 // Paint in display values; convert to linear for the shared compositor. Ordered
 // coverage keeps hidden characters translucent without exposing the inside hull.
 export const common = `
   #include <fog_pars_fragment>
   uniform sampler2D brush;
-  uniform float flash,fade,charge;
+  uniform float flash,fade,charge,presence,phantom;
+  varying vec3 strip;
   varying vec2 st;
   void finishInk(vec3 pigment){
+    if(presence<1.){
+      vec2 uv=vec2(strip.x*.16+strip.z*.07,strip.y*.49-strip.x*.17);
+      vec4 ink=texture2D(brush,uv,-1.4);
+      float cut=.28*min(length(strip.xz),1.)+.16*abs(strip.y)+.39*ink.b+.21*ink.r+.18*ink.a;
+      if(cut>presence) discard;
+      pigment=mix(pigment,vec3(.033,.012,.017),smoothstep(0.,.36,1.-presence));
+    }
     if (fade<1.0 && fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711,.00584))))>fade) discard;
     gl_FragColor=sRGBTransferEOTF(vec4(mix(clamp(pigment,0.,1.),vec3(1.,.95,.83),flash),1.));
     #include <colorspace_fragment>
@@ -80,6 +112,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
     vertexShader: `
       #include <fog_pars_vertex>
       #include <skinning_pars_vertex>
+      ${peel}
       uniform mat4 sockets[${joints.length}];
       varying vec3 rest;
       uniform float charge;
@@ -114,7 +147,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           float drag=smoothstep(-.1,.83,-n.y-.64*n.z);
           p+=norm*(swatch.z*(pressure*(.22+.78*tip)+.82*drag)+glow*.033)*jitter;
         #endif
-        vec4 mvPosition=modelViewMatrix*vec4(p,1.);
+        vec4 mvPosition=dissolve(modelViewMatrix*vec4(p,1.));
         grazing=abs(dot(normalize(normalMatrix*norm),normalize(mvPosition.xyz)));
         gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
@@ -176,6 +209,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
             col=mix(carbon,col,.28+.63*bloom);
             col+=vec3(.084,.082,.079)*bloom*(.24+.76*v)*(1.-pool);
           }
+          if(k==1.) col*=mix(vec3(1.),vec3(.55,.32,.6),phantom);
           if(k==3.) col=vec3(.024,.017,.024)+grain*.014;
           if(k==4.) col=paper;
           if(k==5. || k==6.) col=mix(col,vec3(1.,.94,.61),charge);

@@ -2,6 +2,8 @@ import * as T from 'three';
 import type { CharacterKind, CharacterView, CharacterRenderer, ProjectileView } from '../../core/contract';
 import { clamp } from '../../core/math';
 import { model } from './model';
+import { arrowGeometry } from './bow';
+import { unravel } from './unravel';
 import { brushTexture, paint, washes } from './paint';
 import { Rig } from './pose';
 import { loadLibrary, type Library } from './library';
@@ -16,10 +18,12 @@ class ActorInk {
   private traces: Traces;
   private toes?: ToeInk;
   private wash;
+  private ribbons?: ReturnType<typeof unravel>;
   private neck = new T.Vector3();
   private coats: T.ShaderMaterial[];
   constructor(
     readonly kind: CharacterKind,
+    readonly variant: CharacterView['ninjaClass'],
     lib: Library,
     g: T.BufferGeometry,
     brush: T.Texture,
@@ -45,10 +49,19 @@ class ActorInk {
       this.toes = new ToeInk();
       this.root.add(this.toes.mesh);
     }
+    if (variant === 'phantom') {
+      this.ribbons = unravel(this.wash);
+      this.root.add(this.ribbons);
+    }
     scene.add(this.root, this.scarf.mesh);
   }
   update(v: CharacterView, dt: number, time: number) {
-    this.root.visible = this.scarf.mesh.visible = !(v.anim === 'dead' && v.animTime > 3);
+    const presence = clamp(v.presence ?? 1, 0, 1);
+    this.wash.presence.value = presence;
+    if (this.ribbons) this.ribbons.visible = presence > 0 && presence < 1;
+    this.wash.phantom.value = this.variant === 'phantom' ? 1 : 0;
+    this.wash.portal.value.set(v.pos.x, v.pos.y + 1.05, v.pos.z);
+    this.root.visible = this.scarf.mesh.visible = presence > 0 && !(v.anim === 'dead' && v.animTime > 3);
     if (!this.root.visible) return;
     this.rig.pose(v, dt);
     this.root.position.copy(v.pos);
@@ -64,6 +77,10 @@ class ActorInk {
     this.scarf.update(v, this.neck, this.rig.yaw, dt, time);
     this.traces.update(v, this.rig, this.root, time);
     this.toes?.update(v, this.rig, this.root, time);
+    if (presence < 1) {
+      this.traces.mesh.visible = false;
+      if (this.toes) this.toes.mesh.visible = false;
+    }
   }
   dispose() {
     this.root.removeFromParent();
@@ -71,6 +88,8 @@ class ActorInk {
     this.scarf.dispose();
     this.traces.dispose();
     this.toes?.dispose();
+    this.ribbons?.geometry.dispose();
+    this.ribbons?.material.dispose();
     this.coats.forEach((m) => m.dispose());
   }
 }
@@ -95,11 +114,12 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private scene!: T.Scene;
   private brush = brushTexture();
   private actors = new Map<number, ActorInk>();
-  private shapes = new Map<CharacterKind, T.BufferGeometry>();
+  private shapes = new Map<string, T.BufferGeometry>();
   private stars = new Map<number, T.Group>();
   private actorIDs = new Set<number>();
   private projectileIDs = new Set<number>();
   private star = throwingStar();
+  private arrow = arrowGeometry();
   private dart = new T.OctahedronGeometry(1).scale(0.063, 0.025, 0.204);
   private smear = new T.ConeGeometry(0.073, 0.72, 6).rotateX(-Math.PI * 0.5).translate(0, 0, -0.36);
   private black = new T.MeshBasicMaterial({ color: 0x100e13 });
@@ -125,11 +145,13 @@ export class InkCharacterRenderer implements CharacterRenderer {
     for (const v of views) {
       seen.add(v.id);
       let actor = this.actors.get(v.id);
-      if (!actor || actor.kind !== v.kind) {
+      const variant = v.kind === 'ninja' ? (v.ninjaClass ?? 'blade') : undefined;
+      if (!actor || actor.kind !== v.kind || actor.variant !== variant) {
         actor?.dispose();
-        const shape = this.shapes.get(v.kind) ?? model(v.kind);
-        this.shapes.set(v.kind, shape);
-        actor = new ActorInk(v.kind, this.library, shape, this.brush, this.scene);
+        const key = variant ?? v.kind;
+        const shape = this.shapes.get(key) ?? model(v.kind, variant);
+        this.shapes.set(key, shape);
+        actor = new ActorInk(v.kind, variant, this.library, shape, this.brush, this.scene);
         this.actors.set(v.id, actor);
       }
       actor.update(v, dt, time);
@@ -155,12 +177,13 @@ export class InkCharacterRenderer implements CharacterRenderer {
       g.position.copy(p.pos);
       if (this.dir.copy(p.vel).lengthSq() > 0.001) g.quaternion.setFromUnitVectors(this.axis, this.dir.normalize());
       const body = g.children[0] as T.Mesh;
-      const dart = p.kind === 'kunai';
-      body.geometry = dart ? this.dart : this.star;
+      const arrow = p.kind === 'arrow';
+      const dart = p.kind === 'kunai' || arrow;
+      body.geometry = arrow ? this.arrow : dart ? this.dart : this.star;
       body.material = p.owner === 'enemy' ? this.red : this.black;
       if (!p.stuck || g.children[1].visible || dart)
         body.rotation.set(dart ? 0 : p.stuck ? 1.28 : 0.38, 0, p.spin, 'ZXY');
-      g.children[1].visible = !p.stuck;
+      g.children[1].visible = !p.stuck && !arrow;
     }
     for (const [id, g] of this.stars)
       if (!seen.has(id)) {
@@ -178,7 +201,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.stars.clear();
     this.shapes.forEach((g) => g.dispose());
     this.shapes.clear();
-    for (const asset of [this.star, this.dart, this.smear, this.brush, this.black, this.red, this.wash])
+    for (const asset of [this.star, this.dart, this.arrow, this.smear, this.brush, this.black, this.red, this.wash])
       asset.dispose();
   }
 }

@@ -25,6 +25,17 @@ export class Motion {
   private brake = 0;
   private absorb = 0;
   private roll = Infinity;
+  private inherited = -1;
+  private begin = 0;
+  get continuing() {
+    return this.inherited >= 0;
+  }
+  dodgeFraction(p: number) {
+    return clamp((p - this.begin) / Math.max(0.001, 1 - this.begin), 0, 1);
+  }
+  dodgePhase(p: number) {
+    return this.continuing ? this.inherited + (0.74 - this.inherited) * this.dodgeFraction(p) : 0.74 * p;
+  }
   intensity = 0;
   get rolling() {
     return this.roll < rollDuration;
@@ -64,6 +75,13 @@ export class Motion {
       speed = Math.hypot(x, z);
     const known = Number.isFinite(this.vx) && dt < 0.15;
     const a = v.anim;
+    // A dodge owns the motor immediately, but continues the already visible
+    // roll from its last displayed phase, even if this tick skipped ahead.
+    if (a !== 'dodge' || !known) this.inherited = -1;
+    else if (this.rolling) {
+      this.inherited = this.rollPhase;
+      this.begin = v.animProgress;
+    }
     const red = v.kind === 'ninja';
     const strength = red ? 0.74 : 1;
     // Differentiate velocity, not facing: locking on or moving the camera

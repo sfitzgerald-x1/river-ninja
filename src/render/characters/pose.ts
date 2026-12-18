@@ -5,6 +5,8 @@ import { joints, type Joint } from './model';
 import type { Library } from './library';
 import { enemyTime, swipeTime } from './strikes';
 import { Motion } from './motion';
+import { Climb } from './climb';
+import { Bow } from './bow';
 
 const actions: Partial<Record<AnimState, string>> = {
   walk: 'Walk_Loop',
@@ -95,6 +97,9 @@ export class Rig {
   readonly body: T.SkinnedMesh;
   readonly mixer: T.AnimationMixer;
   private active?: T.AnimationAction;
+  private pitch?: T.AnimationAction;
+  private bow?: Bow;
+  private climb = new Climb();
   // Blend from the last displayed local pose, including any unfinished fade.
   // Dropping the oldest mixer action on walk → run → sprint caused a one-frame snap.
   private blend: { bone: T.Bone; from: T.Quaternion; pos: T.Vector3; raw: T.Quaternion; rawPos: T.Vector3 }[];
@@ -240,7 +245,7 @@ export class Rig {
         else reserve(bone, 0.1);
       }
       for (const joint of joints) {
-        if (joint === 'sword') continue;
+        if (joint === 'sword' || !this.parts[joint]) continue;
         if (joint === 'hood') reserve(this.parts.hood, 0.74);
         else if (joint === 'neck') reserve(this.parts.neck, 0.53);
         else if (joint.startsWith('upper')) reserve(this.parts[joint], 0.37);
@@ -248,6 +253,7 @@ export class Rig {
         else reserve(this.parts[joint], 0.17);
       }
     }
+    for (const key of ['bow', 'topString', 'bottomString', 'arrow'] as const) this.parts[key] = new T.Object3D();
     this.matrices = joints.map((j) => this.parts[j].matrixWorld);
   }
   private choose(v: CharacterView, right: boolean) {
@@ -256,12 +262,14 @@ export class Rig {
     if (a === 'swipe') return light[v.comboIndex % 3];
     if (a === 'wallRun' || a === 'wallJump')
       return a === 'wallRun' ? `WallRun_${right ? 'R' : 'L'}_Loop` : `WallRun_Jump_${right ? 'R' : 'L'}`;
-    if (a === 'climb') {
-      const d = v.climbDir;
-      if (!d || Math.hypot(d.x, d.y) < 0.1) return 'Climb_Idle_Loop';
-      if (Math.abs(d.x) > Math.abs(d.y)) return d.x > 0 ? 'Climb_Right_Loop' : 'Climb_Left_Loop';
-      return d.y > 0 ? 'Climb_Up_Loop' : 'Climb_Down_Loop';
+    if (this.climb.clip) return this.climb.clip;
+    if (v.ninjaClass === 'archer') {
+      if (a === 'windup' && v.telegraph !== 'slash') return v.animProgress < 0.48 ? 'Bow_Notch' : 'Bow_Aim_Neutral';
+      if (a === 'throw') return v.comboIndex > 0 ? 'Bow_RapidShoot_Loop' : 'Bow_Shoot';
+      if (a === 'recover' && this.active?.getClip().name.startsWith('Bow_')) return 'Bow_Shoot';
     }
+    if (v.ninjaClass === 'phantom' && ((a === 'windup' && v.telegraph !== 'throw') || a === 'attack'))
+      return (this.strike = 'Sword_Dash');
     if (a === 'throw' && v.kind === 'player') {
       // Combat overrides anim, but not the motor's posture or velocity.
       const speed = Math.hypot(v.vel.x, v.vel.z);
@@ -277,7 +285,7 @@ export class Rig {
       const hint = v.telegraph;
       if (!hint) this.strike = 'Sword_Heavy_A';
       else if (hint === 'slash') this.strike = this.boss ? 'Sword_UpperCut' : 'Sword_Heavy_A';
-      else this.strike = actions[hint]!;
+      else this.strike = actions[hint as AnimState] ?? 'Sword_Heavy_A';
     }
     if (a === 'attack') this.strike = this.boss ? 'Sword_UpperCut' : 'Sword_Heavy_A';
     if (a === 'sweep' || a === 'slam' || a === 'thrust') this.strike = actions[a]!;
@@ -294,11 +302,17 @@ export class Rig {
     let seconds = v.animTime * (this.boss ? 0.77 : 1);
     const layer = a === 'throw' && v.kind === 'player';
     const striking = a === 'attack' || a === 'sweep' || a === 'slam' || a === 'thrust' || (a === 'throw' && !layer);
-    if ((!layer && timed.has(a)) || (a === 'alerted' && this.boss)) {
+    if (this.climb.clip) seconds = this.climb.sample * clip.duration;
+    else if (name.startsWith('Bow_')) {
+      if (name === 'Bow_Notch') seconds = p * clip.duration;
+      else if (a === 'windup') seconds = 0;
+      else if (name === 'Bow_RapidShoot_Loop') seconds = p * clip.duration;
+      else seconds = (a === 'recover' ? 0.55 + 0.45 * p : 0.55 * p) * clip.duration;
+    } else if ((!layer && timed.has(a)) || (a === 'alerted' && this.boss)) {
       let t = p;
       if (a === 'swipe' || a === 'airSwipe') t = swipeTime(p, v.comboIndex, a === 'airSwipe');
       if (a === 'windup' || striking || a === 'recover') t = enemyTime(name, a, p);
-      if (a === 'dodge') t *= 0.74;
+      if (a === 'dodge') t = this.motion?.dodgePhase(p) ?? t * 0.74;
       if (a === 'chargeSpin') t = 0.35 + p * 0.65;
       seconds = t * clip.duration;
     } else if (a === 'chargeWindup') seconds = clip.duration * (0.17 + 0.21 * v.charge);
@@ -321,9 +335,12 @@ export class Rig {
       // not a transition: never blend a right-hand plant into a left one.
       const swapped = a === 'wallRun' && this.active?.getClip().name.startsWith('WallRun_');
       this.fade = this.active && dt > 0 && !striking && !swapped ? 0 : 1;
+      this.pitch?.stop();
+      this.pitch = undefined;
       this.active?.stop();
       this.active = this.mixer.clipAction(clip).reset().play();
       this.active.paused = true;
+      this.active.weight = 1;
     }
     const rate = gait[name];
     if (rate) {
@@ -339,6 +356,22 @@ export class Rig {
       name.endsWith('_Loop') || (name === 'Sword_Idle' && a !== 'alerted')
         ? seconds % clip.duration
         : Math.min(seconds, clip.duration - 1e-5);
+    if (name === 'Bow_Aim_Neutral' || (name.startsWith('Bow_') && a === 'throw')) {
+      const pitch = v.aim?.y ?? 0;
+      const target = this.lib.clips.get(pitch > 0 ? 'Bow_Aim_Up' : 'Bow_Aim_Down')!;
+      if (this.pitch?.getClip() !== target) {
+        this.pitch?.stop();
+        this.pitch = this.mixer.clipAction(target).reset().play();
+        this.pitch.paused = true;
+      }
+      const w = clamp(Math.abs(pitch) / 0.55, 0, 1) * (a === 'throw' ? 1 - p : 1);
+      act.weight = 1 - w;
+      this.pitch.weight = w;
+    } else if (this.pitch) {
+      this.pitch.stop();
+      this.pitch = undefined;
+      act.weight = 1;
+    }
     this.mixer.update(0);
     this.blended = this.fade < 1;
     if (this.blended) {
@@ -388,7 +421,7 @@ export class Rig {
     } else {
       for (const key in c) {
         const bone = this.nodes[(key.startsWith('hand') ? 'lowerarm_' : 'calf_') + key.at(-1)];
-        this.moveBone(bone, axis, r - this.support(c[key], axis));
+        this.moveBone(bone, axis, r - this.climb.clearance(key) - this.support(c[key], axis));
       }
     }
   }
@@ -461,6 +494,7 @@ export class Rig {
     }
   }
   pose(v: CharacterView, dt: number) {
+    this.climb.restore();
     this.motion?.restore();
     this.motion?.update(v, dt);
     for (const [bone, pos] of this.restore) bone.position.copy(pos);
@@ -485,9 +519,12 @@ export class Rig {
     this.yaw = v.yaw;
     if (n && (run || climb)) this.yaw = yawOf(n) + (run ? ((right ? -1 : 1) * Math.PI) / 2 : Math.PI);
     if (a === 'throw' && v.aim && (v.kind !== 'player' || Math.hypot(v.vel.x, v.vel.z) < 0.3)) this.yaw = yawOf(v.aim);
+    if (v.ninjaClass === 'archer' && a === 'windup' && v.aim) this.yaw = yawOf(v.aim);
+    this.climb.update(v, this.yaw);
     this.scene.scale.setScalar(this.scale);
     this.animate(v, dt, right);
     this.drawn =
+      v.ninjaClass !== 'archer' &&
       (armed.has(a) || this.boss) &&
       a !== 'dead' &&
       a !== 'assassinated' &&
@@ -495,7 +532,7 @@ export class Rig {
     if (this.boss && a === 'alerted') this.roar(v.animProgress);
     // Raise the leading shoulder without lifting the kicking feet clear of the water.
     if (a === 'swim') this.tilt(-0.13 * this.fade, 0.06 * this.fade);
-    this.scene.position.set(0, this.boss ? 0.035 : 0, 0);
+    this.scene.position.set(0, this.boss ? 0.035 : 0, 0).add(this.climb.offset);
     if (this.boss) {
       this.scene.scale.x *= 0.79;
       this.scene.scale.z *= 0.82;
@@ -504,7 +541,7 @@ export class Rig {
     this.parts.sash.rotation.x = a === 'swim' ? -1.52 : -0.26;
     this.scene.updateMatrixWorld(true);
     if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded);
-    if (this.motion?.rolling) {
+    if (this.motion?.rolling || this.motion?.continuing) {
       const lower = Math.min(
         this.parts.hood.matrixWorld.elements[13] - 0.2,
         this.parts.hips.matrixWorld.elements[13] - 0.115,
@@ -520,23 +557,29 @@ export class Rig {
       // crown height relative to the planted sole before applying compression.
       const high = this.parts.hood.matrixWorld.elements[13] + 0.19 + foot;
       const squeeze = high > v.height ? v.height / high : 1;
-      this.scene.scale.y *= squeeze;
-      this.scene.position.y = foot * squeeze;
+      const blend = this.motion?.continuing ? Math.min(1, this.motion.dodgeFraction(v.animProgress) * 4) : 1;
+      this.scene.scale.y *= 1 + blend * (squeeze - 1);
+      this.scene.position.y += blend * ((this.scene.position.y + foot) * squeeze - this.scene.position.y);
       this.scene.updateMatrixWorld(true);
     }
-    if (n && (climb || run)) this.fitWall(v, right);
-    else if (a === 'vault' || a === 'mantle' || (a === 'slam' && !this.boss)) {
+    this.climb.fit(v, this.nodes, this.fade);
+    if ((n && (climb || run)) || a === 'climb') this.fitWall(v, right);
+    else if (a === 'vault' || (a === 'mantle' && !this.climb.clip) || (a === 'slam' && !this.boss)) {
       const foot = this.support(this.lib.sole, this.wallAxis.copy(up).negate());
       this.scene.position.y = Math.min(0, foot + 0.065);
       this.scene.updateMatrixWorld(true);
     }
-    if (a === 'throw' && v.aim) this.groundedAim(v);
+    if (a === 'throw' && v.aim && v.ninjaClass !== 'archer') this.groundedAim(v);
     if (v.height < 1.35) this.parts.sash.matrixWorld.makeScale(0, 0, 0);
     if (a === 'slide')
       for (const j of ['hips', 'thighR', 'thighL', 'armR', 'armL'] as const)
         this.parts[j].matrixWorld.makeScale(0, 0, 0);
     if (this.drawn) this.blade();
     else this.parts.sword.matrixWorld.makeScale(0, 0, 0);
+    if (v.ninjaClass === 'archer') {
+      this.parts.sash.matrixWorld.makeScale(0, 0, 0);
+      (this.bow ??= new Bow()).pose(v, this.parts);
+    }
     if (this.boss && this.drawn) this.fitReach();
   }
   dispose() {

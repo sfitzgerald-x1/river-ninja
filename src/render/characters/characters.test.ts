@@ -251,7 +251,7 @@ describe('3D character renderer', () => {
   it('shares UAL tracks but isolates mixers, skinning, and progress on concurrent strikes', () => {
     const a = new Rig(library, 'player'),
       b = new Rig(library, 'ninja');
-    expect(library.clips.size).toBe(88);
+    expect(library.clips.size).toBe(94);
     expect(a.body.skeleton).not.toBe(b.body.skeleton);
     expect(a.body.skeleton.bones[0]).not.toBe(b.body.skeleton.bones[0]);
     expect(a.mixer).not.toBe(b.mixer);
@@ -406,6 +406,35 @@ describe('3D character renderer', () => {
     rig.pose(v, FIXED_DT);
     expect(rig.motion!.rolling).toBe(false);
     rig.dispose();
+  });
+  it.each([4, 8, 12, 16, 20, 24])('continues the visual landing roll when dodging on tick %i', (tick) => {
+    const r = new Rig(library, 'player'),
+      v = hero();
+    v.anim = 'fall';
+    v.grounded = false;
+    v.vel.z = 12;
+    v.vel.y = -21;
+    r.pose(v, FIXED_DT);
+    v.anim = 'land';
+    v.grounded = true;
+    v.vel.y = 0;
+    r.pose(v, FIXED_DT);
+    v.anim = 'sprint';
+    for (let i = 0; i < tick; i++) r.pose(v, FIXED_DT);
+    const phase = r.motion!.rollPhase;
+    const hood = r.parts.hood.matrixWorld.clone(),
+      toe = r.parts.footR.matrixWorld.clone();
+    v.anim = 'dodge';
+    v.height = 1.05;
+    v.animProgress = 0.04;
+    r.pose(v, FIXED_DT);
+    expect(r.motion!.dodgePhase(0.04)).toBeCloseTo(phase, 6);
+    const pos = (m: T.Matrix4) => new T.Vector3().setFromMatrixPosition(m);
+    expect(pos(hood).distanceTo(pos(r.parts.hood.matrixWorld))).toBeLessThan(0.01);
+    expect(pos(toe).distanceTo(pos(r.parts.footR.matrixWorld))).toBeLessThan(0.01);
+    expect(r.motion!.dodgePhase(0.5)).toBeGreaterThan(phase);
+    expect(r.motion!.dodgePhase(1)).toBeCloseTo(0.74);
+    r.dispose();
   });
   it('keeps both feet on the uninterrupted sprint cycle throughout a moving throw', () => {
     const v = hero(),
@@ -662,6 +691,142 @@ describe('3D character renderer', () => {
       expect.soft(Math.abs(sole), a).toBeLessThan(0.045);
     }
   });
+  it.each([
+    [0, 1, 'handR', 'footL'],
+    [0, -1, 'handL', 'footR'],
+    [1, 0, 'handL', 'footR'],
+    [-1, 0, 'handR', 'footL'],
+  ] as const)('anchors opposite contacts while travelling (%s, %s) and stops at idle', (x, y, hand, foot) => {
+    const r = new Rig(library, 'player'),
+      v = hero();
+    v.anim = 'climb';
+    v.grounded = false;
+    v.wallNormal = { x: 0, y: 0, z: -1 };
+    v.vel = { x, y, z: 0 };
+    v.climbDir = { x: -x, y };
+    const at = (key: typeof hand | typeof foot) =>
+      new T.Vector3().setFromMatrixPosition(r.parts[key].matrixWorld).add(v.pos);
+    r.pose(v, 0);
+    const wrist = at(hand),
+      toe = at(foot);
+    for (let i = 1; i <= 12; i++) {
+      const d = ((y ? 0.53 : 0.36) * i) / 12;
+      v.pos.x = x * d;
+      v.pos.y = y * d;
+      v.animTime += 0.38;
+      r.pose(v, 1 / 60);
+      expect(at(hand).distanceTo(wrist)).toBeLessThan(0.025);
+      expect(at(foot).distanceTo(toe)).toBeLessThan(0.025);
+    }
+    // Stick still held against a blocked face: zero velocity must win.
+    v.vel.x = v.vel.y = 0;
+    for (let i = 0; i < 10; i++) r.pose(v, 1 / 60);
+    const idle = at(hand);
+    v.animTime += 17;
+    r.pose(v, 1 / 60);
+    expect(at(hand).distanceTo(idle)).toBeLessThan(1e-6);
+    r.dispose();
+  });
+  it('keeps distance phase through repeated poses and extends off the face during a leap', () => {
+    const v = hero(),
+      r = new Rig(library, 'player');
+    v.anim = 'climb';
+    v.vel.y = 4.2;
+    v.grounded = false;
+    r.pose(v, 0);
+    v.pos.y = 0.22;
+    r.pose(v, 1 / 60);
+    const ref = r.parts.handL.matrixWorld.clone();
+    v.animTime = 33;
+    r.pose(v, 1 / 60);
+    expect(r.parts.handL.matrixWorld.elements).toEqual(ref.elements);
+    v.vel.y = 10;
+    v.pos.y += 0.15;
+    r.pose(v, 1 / 60);
+    const low = r.parts.hips.matrixWorld.elements[13];
+    v.vel.y = 7;
+    v.pos.y += 0.56;
+    r.pose(v, 1 / 60);
+    expect(r.parts.hips.matrixWorld.elements[13] - low).toBeGreaterThan(0.18);
+    expect(r.parts.hips.matrixWorld.elements[14]).toBeLessThan(0);
+    r.dispose();
+  });
+  it('holds the ledge with both hands as the torso comes up', () => {
+    const r = new Rig(library, 'player'),
+      v = hero();
+    v.anim = 'ledgeHang';
+    v.grounded = false;
+    v.wallNormal = { x: 0, y: 0, z: -1 };
+    r.pose(v, 0);
+    const low = r.parts.hood.matrixWorld.elements[13];
+    v.anim = 'mantle';
+    for (let i = 0; i <= 7; i++) {
+      const p = (v.animProgress = i / 20);
+      v.pos.y = p * p * (3 - 2 * p) * 2.64;
+      r.pose(v, 1 / 60);
+      for (const hand of [r.parts.handL, r.parts.handR])
+        expect(Math.abs(hand.matrixWorld.elements[13] + v.pos.y - 1.735)).toBeLessThan(0.025);
+    }
+    expect(r.parts.hood.matrixWorld.elements[13] + v.pos.y - low).toBeGreaterThan(0.45);
+    r.dispose();
+  });
+  it('holds the archery draw at aim pitch and releases the arrow with the string', () => {
+    const r = new Rig(library, 'ninja'),
+      v = hero();
+    v.kind = 'ninja';
+    v.ninjaClass = 'archer';
+    v.anim = 'windup';
+    v.telegraph = 'throw';
+    const heights = [];
+    for (const y of [-0.55, 0, 0.55]) {
+      v.aim = { x: 0, y, z: Math.sqrt(1 - y * y) };
+      v.animProgress = 0.71;
+      r.pose(v, 0);
+      const drawn = r.parts.handL.matrixWorld.clone();
+      heights.push(drawn.elements[13]);
+      v.animProgress = 1;
+      r.pose(v, 0);
+      expect(r.parts.handL.matrixWorld.elements).toEqual(drawn.elements);
+      expect(r.parts.arrow.matrixWorld.determinant()).toBeGreaterThan(0.8);
+      expect(r.parts.topString.matrixWorld.elements[14]).toBeLessThan(r.parts.bow.matrixWorld.elements[14] - 0.48);
+      expect(r.drawn).toBe(false);
+    }
+    expect(heights[2] - heights[1]).toBeGreaterThan(0.25);
+    expect(heights[1] - heights[0]).toBeGreaterThan(0.25);
+    v.anim = 'throw';
+    v.animProgress = 0.4;
+    r.pose(v, 1 / 60);
+    expect(r.parts.arrow.matrixWorld.determinant()).toBe(0);
+    for (const a of ['recover', 'windup', 'throw', 'recover', 'idle'] as const) {
+      v.anim = a;
+      v.comboIndex = 1;
+      r.pose(v, 1 / 60);
+    }
+    r.dispose();
+  });
+  it('dissolves costume, skin and scarf together and swaps class on a reused ID', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene(),
+      v = hero();
+    renderer.init(scene);
+    await renderer.ready;
+    v.kind = 'ninja';
+    v.ninjaClass = 'phantom';
+    for (const p of [1, 0.53, 0, 0.27, 1]) {
+      v.presence = p;
+      renderer.sync([v], 1 / 60, 1 - p);
+      expect(scene.children.every((c) => c.visible === p > 0)).toBe(true);
+      scene.traverse((o) => {
+        if (o instanceof T.Mesh && o.material.uniforms?.presence) expect(o.material.uniforms.presence.value).toBe(p);
+      });
+    }
+    const phantom = scene.getObjectByName('ninja');
+    v.ninjaClass = 'archer';
+    renderer.sync([v], 1 / 60, 2);
+    expect(scene.getObjectByName('ninja')).not.toBe(phantom);
+    expect(scene.children.length).toBe(2);
+    renderer.dispose();
+  });
   it('removes stale IDs, handles kind changes, and disposes all scene objects', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene(),
@@ -687,6 +852,14 @@ describe('3D character renderer', () => {
     renderer.syncProjectiles([{ ...star, kind: 'kunai', owner: 'enemy', stuck: true }], 0, 0);
     expect(shape.geometry).not.toBe(geometry);
     expect(shape.material).not.toBe(material);
+    renderer.syncProjectiles(
+      [{ ...star, kind: 'arrow', owner: 'enemy', vel: { x: 1, y: 0, z: 0 }, stuck: true }],
+      0,
+      0,
+    );
+    shape.geometry.computeBoundingBox();
+    expect(shape.geometry.boundingBox!.min.z).toBeLessThan(-0.85);
+    expect(shape.geometry.boundingBox!.max.z).toBeCloseTo(0, 1);
     expect(scene.children[2].children[1].visible).toBe(false);
     expect(scene.children.length).toBe(3);
     renderer.syncProjectiles([], 0, 0);

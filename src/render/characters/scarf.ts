@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { BODY_SIZE, type CharacterView } from '../../core/contract';
 import { clamp, smoothstep } from '../../core/math';
-import { common, type Washes } from './paint';
+import { common, peel, type Washes } from './paint';
 
 const count = 27;
 const ribbonCount = 2 * count - 1;
@@ -45,8 +45,9 @@ export class Scarf {
         varying vec2 st;
         attribute vec3 along;
         uniform float width;
+        ${peel}
         void main(){
-          vec4 mvPosition=modelViewMatrix*vec4(position,1.);
+          vec4 mvPosition=dissolve(modelViewMatrix*vec4(position,1.));
           vec3 tangent=mat3(modelViewMatrix)*along;
           vec3 normal=normalize(cross(tangent,mvPosition.xyz)+vec3(.00001,0.,0.));
           float taper=(.76+.21*sin(uv.x*10.))*(1.-.73*smoothstep(.56,1.,uv.x));
@@ -91,7 +92,7 @@ export class Scarf {
   update(v: CharacterView, neck: T.Vector3, yaw: number, dt: number, time: number) {
     const pts = this.points,
       prev = this.old;
-    const len = v.kind === 'shogun' ? 2.96 : v.kind === 'player' ? 3.04 : 2.53;
+    const len = v.kind === 'shogun' ? 2.96 : v.kind === 'player' ? 3.04 : v.ninjaClass === 'phantom' ? 3.37 : 2.53;
     const rest = len / (count - 1),
       speed = Math.hypot(v.vel.x, v.vel.z);
     const wind = clamp(speed / 8, 0, 1);
