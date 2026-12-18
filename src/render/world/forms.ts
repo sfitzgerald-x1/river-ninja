@@ -663,7 +663,7 @@ export class Forms extends Architecture {
 
   /** Twisting ribs wrap the physical bole rather than substituting a bent
    * collider. Extend the flare past it only in the top 10 cm of soil. */
-  cherry(d: Decor, radius: number, ground: Heightfield) {
+  cherry(d: Decor, radius: number, ground: Heightfield, glade=false) {
     const r=new Rng(d.seed), g=new Strokes(true,r);
     const {x,y,z}=d.pos;
     this.origin.copy(d.pos); this.scale=1; this.yaw=0;
@@ -678,12 +678,14 @@ export class Forms extends Architecture {
         if(j) g.stem(previous,p,width*1.09,width,'#362c2c',7);
         previous=p;
       }
-      const root=r.range(1.6,3.4)*radius;
+      const root=(glade?r.range(3.6,6.1):r.range(1.6,3.4))*radius;
       for(let j=0;j<=12;j++) {
-        const t=j/12, angle=a+.12*Math.sin(t*4.5), distance=radius*.66+root*t;
+        const t=j/12, angle=a+(glade ? .17*Math.sin(t*8+a) : .12*Math.sin(t*4.5));
+        const distance=radius*.66+root*t;
         const dx=distance*Math.cos(angle), dz=distance*Math.sin(angle);
         const dy=ground.height(x+dx,z+dz)-y;
-        const p=new T.Vector3(dx,dy-.05-.05*t,dz);
+        const lift=glade ? -.06+.037*t-.05*t**5+.022*Math.sin(14*t+a) : -.05-.05*t;
+        const p=new T.Vector3(dx,dy+lift,dz);
         if(j) g.stem(previous,p,.155*(1-t)+.023,.153*(1-t)+.01,'#392a26',7);
         previous=p;
       }

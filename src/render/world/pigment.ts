@@ -188,6 +188,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             return vec3(.57,.57,.515)*shade;
           }
         #endif
+        #ifdef GLADE
+          uniform vec4 glade;
+        #endif
         uniform bool rawContact;
         uniform vec4 bounds;
       #endif
@@ -304,6 +307,28 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         float level=clamp(.67+light*.56-(1.-shadow.g)*.73,0.,1.);
         #ifdef TERRAIN
           vec3 paperInk=loadInk(p*.155,col,col*vec3(.52,.60,.74),level,(1.-facing)*slope);
+          #ifdef GLADE
+            // A broken wash of spent petals; folds in the turf catch the
+            // same long bands as the loose petals in the wind buffer.
+            vec2 root=p.xz-glade.xy;
+            if(dot(root,root)<96.) {
+              float shade=1.-smoothstep(2.,9.7,length(root)+1.7*grain);
+              float drift=root.y-.57*sin(root.x*1.25)+.36*root.x;
+              float swath=smoothstep(.02,.66,cos(2.5*drift)*.41+grain+.73*(fine.g-.5)+.12);
+              paperInk*=1.-shade*vec3(.19,.33,.17);
+              paperInk=mix(paperInk,vec3(.77,.29,.32)*(.87+.44*grain),.68*shade*swath);
+            }
+            vec2 ash=p.xz-glade.zw;
+            if(dot(ash,ash)<25.) {
+              float r=length(ash)+.58*grain+.25*(fine.g-.5);
+              float ring=smoothstep(1.27,1.68,r)*(1.-smoothstep(2.,2.48,r));
+              float worn=1.-smoothstep(1.3,3.68,r);
+              vec3 earth=mix(vec3(.064,.031,.029),vec3(.39,.208,.099),smoothstep(.49,1.78,r));
+              float scuff=1.-smoothstep(.015,.1,abs(r-2.36+.09*fine.r));
+              paperInk=mix(paperInk,earth*(.63+.92*grain+.45*pool+.52*ring),.91*worn);
+              paperInk*=1.-.36*scuff*smoothstep(.34,.6,fine.g);
+            }
+          #endif
         #else
           if (finish>8.5) col.r=.165;
           float grey=dot(col,vec3(.27,.63,.10));
