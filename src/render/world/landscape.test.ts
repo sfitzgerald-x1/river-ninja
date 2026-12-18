@@ -1,0 +1,183 @@
+import * as T from 'three';
+import { expect, it } from 'vitest';
+import { box3 } from '../../core/math';
+import { solidOverlaps } from '../../core/physics';
+import { terrainFromFn, Heightfield } from '../../core/terrain';
+import { Forms } from './forms';
+import { buildRiverValley } from '../../world';
+import { surveyDensity, surveyFog } from './sky';
+import { vineRoutes, vines } from './vines';
+
+it('keeps playable boulder tops flush, including the four collision corners', () => {
+  const mat = new T.MeshBasicMaterial();
+  for (const [w,h,d] of [[2,2.4,3],[1.5,.5,1.5],[11,1.85,.8]]) {
+    const f = new Forms();
+    f.solid({ id:89, box:box3(0,0,0,w,h,d), material:'rock', tag:'rock' });
+    const mesh = f.mesh(mat), ray = new T.Raycaster(new T.Vector3(), new T.Vector3(0,-1,0));
+    const pos = mesh.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      expect(pos.getX(i)).toBeGreaterThanOrEqual(-.1);
+      expect(pos.getX(i)).toBeLessThanOrEqual(w+.1);
+      expect(pos.getZ(i)).toBeGreaterThanOrEqual(-.1);
+      expect(pos.getZ(i)).toBeLessThanOrEqual(d+.1);
+    }
+    for (const x of [.001,.123,.5,.999]) for (const z of [.001,.26,.5,.999]) {
+      ray.ray.origin.set(x*w,h+1,z*d);
+      expect(ray.intersectObject(mesh)[0].distance).toBeCloseTo(1,5);
+    }
+    mesh.geometry.dispose();
+  }
+  mat.dispose();
+});
+
+it.each([90,93])('keeps rock %i within 4 cm at every face, including corner approaches', id => {
+  const f=new Forms(), box=box3(-1,-.6,-1.5,1,1.8,1.5);
+  f.solid({id,box,material:'rock',tag:'rock'});
+  const material=new T.MeshBasicMaterial(), mesh=f.mesh(material), ray=new T.Raycaster();
+  for (const sign of [-1,1]) for (const axis of ['x','z'] as const) {
+    const along=axis==='x'?'z':'x';
+    const face=box.max[axis]*sign;
+    ray.ray.direction.set(0,0,0)[axis]=-sign;
+    for (let i=0;i<=16;i++) for (let j=0;j<=10;j++) {
+      ray.ray.origin[axis]=face+sign;
+      ray.ray.origin[along]=box.max[along]*(i/8-1);
+      ray.ray.origin.y=.005+j*.179;
+      const hit=ray.intersectObject(mesh)[0];
+      expect(Math.abs(hit.distance-1)).toBeLessThan(.04);
+    }
+  }
+  mesh.geometry.dispose(); material.dispose();
+});
+
+it('caps spalls at ankle height throughout physics-clear player footprints beside vault rock 93', () => {
+  const rock={id:93,box:box3(-1.5,-.6,-1.5,1.5,1.1,1.5),material:'rock' as const,tag:'rock'};
+  const field=new Heightfield(terrainFromFn(-6,-6,1,13,13,(x,z)=>x*.09-z*.1));
+  const f=new Forms(); f.scree(rock,field);
+  const g=f.geometry(), p=g.attributes.position;
+  let samples=0;
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i),z=p.getZ(i),ground=field.height(x,z);
+    const dx=Math.abs(x)>1.5?Math.sign(x)*.35:0, dz=Math.abs(z)>1.5?Math.sign(z)*.35:0;
+    const feet=box3(x+dx-.35,ground,z+dz-.35,x+dx+.35,ground+1.8,z+dz+.35);
+    if(solidOverlaps(rock,feet)) continue;
+    samples++;
+    expect(p.getY(i)-ground).toBeLessThan(.15);
+  }
+  expect(samples).toBeGreaterThan(50);
+  g.dispose();
+});
+
+it('keeps loose stones below 14 cm on valley hillsides, including the reported 2618 footprint', () => {
+  const level=buildRiverValley(), field=new Heightfield(level.terrain), f=new Forms();
+  const rocks=level.decor.filter(d=>d.kind==='rock');
+  // Also replay the old position when level revisions move or renumber that decor.
+  rocks.push({kind:'rock', id:2618, seed:20731942, yaw:.246, scale:2.424, pos:{x:166.319,y:55.308,z:-246.359}});
+  for(const d of rocks) f.decor(d,field);
+  const g=f.geometry(), p=g.attributes.position, index=g.index!;
+  let highest=0;
+  const a=new T.Vector3(), b=new T.Vector3(), c=new T.Vector3(), center=new T.Vector3();
+  for(let i=0;i<index.count;i+=3) {
+    a.fromBufferAttribute(p,index.getX(i)); b.fromBufferAttribute(p,index.getX(i+1)); c.fromBufferAttribute(p,index.getX(i+2));
+    for(const v of [a,b,c,center.copy(a).add(b).add(c).divideScalar(3)]) highest=Math.max(highest,v.y-field.height(v.x,v.z));
+  }
+  expect(highest).toBeGreaterThan(.01);
+  expect(highest).toBeLessThan(.14);
+  g.dispose();
+});
+
+it('embeds each piece of scree in sloped terrain', () => {
+  const terrain = new Heightfield(terrainFromFn(-8,-8,1,20,20,(x,z) => x*.34-z*.12));
+  const f = new Forms();
+  f.scree({ id:77, box:box3(-3,-4,-3,3,4,3), material:'rock', tag:'cliff' },terrain);
+  const g = f.geometry(), p = g.attributes.position;
+  expect(p.count).toBeGreaterThan(0);
+  for (let i=0; i<p.count; i+=12) {
+    const offsets = Array.from({length:12},(_,j) => p.getY(i+j) - terrain.height(p.getX(i+j),p.getZ(i+j)));
+    expect(Math.min(...offsets)).toBeLessThan(0);
+    expect(Math.max(...offsets)).toBeGreaterThan(0);
+  }
+  g.dispose();
+});
+
+it('routes thin vine solids as single winding lines, not timber, anchors or duplicate zones', () => {
+  const solid = { id:31, material:'vine' as const, climbable:true, box:box3(0,0,0,3,7,.16) };
+  const wall = { id:32, material:'stone' as const, box:box3(-1,-1,-2,4,8,0) };
+  const zone = { id:33, kind:'climb' as const, tag:'vine', box:box3(-.1,0,-.1,3.1,7,.8) };
+  const adjacent = { ...zone, id:34, box:box3(3,0,0,6,7,.8) };
+  const only = vineRoutes([solid,wall], []);
+  expect(only.hanging).toEqual([solid]);
+  expect(only.walls).toEqual([wall]);
+  expect(vineRoutes([solid,wall],[zone,adjacent]).hanging).toEqual([solid,adjacent]);
+  const g = vines(only.hanging,only.walls);
+  g.computeBoundingBox();
+  expect(g.boundingBox!.max.y).toBeGreaterThan(6.95);
+  expect(g.boundingBox!.min.y).toBeLessThan(.05);
+  const p = g.attributes.position, c = g.attributes.color;
+  let leaves = 0;
+  for (let i = 0; i < p.count; i++) if (c.getY(i) > c.getX(i) && p.getZ(i) > 0) leaves++;
+  expect(leaves).toBeGreaterThan(150);
+  expect(leaves).toBeLessThan(500);
+  // At each height one narrow line of bark, not parallel hanging strands.
+  const rows = Array.from({length:28},()=>[] as number[]);
+  for(let i=0;i<p.count;i++) if(c.getX(i)>c.getY(i)) {
+    rows[Math.max(0,Math.min(27,Math.floor(p.getY(i)*4)))].push(p.getX(i));
+  }
+  for(const row of rows) {
+    expect(row.length).toBeGreaterThan(0);
+    expect(Math.max(...row)-Math.min(...row)).toBeLessThan(.48);
+  }
+  const far = vines(only.hanging,only.walls,false);
+  expect(far.index!.count).toBeLessThan(g.index!.count*.86);
+  // Each distant point must be an actual near point, including both ends
+  // of every strand and the tips of the leaves attached to it.
+  const xyz = (a: T.BufferAttribute | T.InterleavedBufferAttribute, i: number) => `${a.getX(i)},${a.getY(i)},${a.getZ(i)}`;
+  const nearPoints = new Set(Array.from({length:p.count}, (_,i) => xyz(p,i)));
+  const q = far.attributes.position;
+  expect(Array.from({length:q.count}, (_,i) => nearPoints.has(xyz(q,i))).every(Boolean)).toBe(true);
+  far.dispose(); g.dispose();
+});
+
+it.each(['x','z'] as const)('anchors vine stems against either %s wall and reaches the bottom', axis => {
+  for (const sign of [-1,1]) {
+    const box = axis === 'x' ? box3(0,0,0,.8,15,3) : box3(0,0,0,3,15,.8);
+    const wall = box3(-3,-1,-3,6,15,6);
+    if (sign < 0) wall.max[axis] = 0; else wall.min[axis] = .8;
+    const g = vines([{id:2,kind:'climb',tag:'vine',box}], [{id:4,box:wall,material:'rock'}]);
+    g.computeBoundingBox();
+    const {min,max} = g.boundingBox!;
+    expect(min.y).toBeLessThan(.05);
+    expect(max.y).toBeGreaterThan(14.95);
+    const p = g.attributes.position;
+    expect(axis === 'x' ? p.getX(0) : p.getZ(0)).toBeCloseTo(sign < 0 ? 0 : .8, 0);
+    const center = g.boundingBox!.getCenter(new T.Vector3());
+    expect((center[axis]-.4)*sign).toBeGreaterThan(0);
+    g.dispose();
+  }
+});
+
+it('respects viewer fog until reset, then restores gameplay density on descent', () => {
+  const base = .00408, fog = new T.FogExp2('#fff', base), update = surveyFog(fog);
+  fog.density = base*.12;
+  update(560);
+  update(150);
+  expect(fog.density).toBe(base*.12);
+  fog.density = base;
+  update(560);
+  expect(fog.density).toBe(surveyDensity(base,560));
+  update(3);
+  expect(fog.density).toBe(base);
+});
+
+it('thins survey mist without compounding it or affecting normal camera heights', () => {
+  const base = .00408;
+  expect(surveyDensity(base,560)).toBeCloseTo(base*.12,4);
+  expect(surveyDensity(base,3,true)).toBe(base*.12);
+  expect(surveyDensity(base,560,false)).toBe(base);
+  for (const h of [-8,3,25,65]) expect(surveyDensity(base,h)).toBe(base);
+  let last = base;
+  for (let h=75; h<600; h++) {
+    const next = surveyDensity(base,h);
+    expect(next).toBeLessThanOrEqual(last);
+    last = next;
+  }
+});

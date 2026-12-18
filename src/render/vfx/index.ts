@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { CharacterView, GameEvents, GroundSampler, ProjectileView, ScreenProjector, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
-import { clamp, Rng, type Vec3 } from '../../core/math';
+import { clamp, forwardFromYaw, Rng, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
 import { crescent, finisher, glint, mark, portalFlick } from './brush';
 import { Batch, Stamp } from './ink';
@@ -14,11 +14,11 @@ const ink = new T.Color('#0d0e12'), red = new T.Color(P.enemyRed), gold = new T.
 const paper = new T.Color('#fff9e3'), blue = new T.Color(P.washDeep), mist = new T.Color(P.washLight);
 const pink = new T.Color('#ff3926');
 const indigo = new T.Color('#102d68'), cobalt = new T.Color('#2d85dc');
-type Type = 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+type Type = 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
   life = 0; age = 0; id = 0; radius = 1; arc = 0; power = 0; count = 0;
-  pos = new T.Vector3(); normal = new T.Vector3(); dir = new T.Vector3();
+  pos = new T.Vector3(); normal = new T.Vector3(); dir = new T.Vector3(); from = new T.Vector3();
   color = ink;
 }
 const ghostPose = [
@@ -112,9 +112,10 @@ export class InkVfx implements VfxSystem {
       const j = (this.next + i) % this.strokes.length, old = this.strokes[j];
       if (!old.life) { slot = j; break; }
       if (markSlot < 0 && old.type === 'mark') markSlot = j;
-      if (slot < 0 && old.type !== 'charge' && old.type !== 'tell' && old.type !== 'mark' && old.type !== 'appear' && old.type !== 'spawn') slot = j;
+      if (slot < 0 && old.type !== 'charge' && old.type !== 'tell' && old.type !== 'mark' && old.type !== 'appear'
+          && old.type !== 'spawn' && old.type !== 'dive' && old.type !== 'window') slot = j;
     }
-    if (slot < 0 && (type === 'appear' || type === 'spawn')) slot = markSlot;
+    if (slot < 0 && (type === 'appear' || type === 'spawn' || type === 'dive' || type === 'window')) slot = markSlot;
     const s = slot < 0 ? this.dropped : this.strokes[slot];
     if (slot >= 0) this.next = (slot + 1) % this.strokes.length;
     s.type = type; s.life = life; s.age = s.count = s.power = s.arc = 0; s.radius = 1; s.color = ink; s.id = id;
@@ -169,6 +170,7 @@ export class InkVfx implements VfxSystem {
     if (e.killed) {
       this.cancel('mark', e.targetId); this.cancel('tell', e.targetId); this.cancel('charge', e.targetId);
       this.cancel('appear', e.targetId); this.cancel('vanish', e.targetId);
+      this.cancel('window', e.targetId); this.cancel('dive', e.targetId);
     }
     const color = actor?.kind === 'shogun' ? gold : actor?.kind === 'player' || e.targetId === 1 ? ink : red;
     const power = e.killed ? 1.65 : e.heavy ? 1.3 : 1;
@@ -334,7 +336,28 @@ export class InkVfx implements VfxSystem {
       }
     }
   }
+  private dropImpact(e: GameEvents['dropImpact']) {
+    this.cancel('dive', e.ownerId);
+    const high = unit(e.height / 9);
+    const s = this.stroke('impact', e.pos, (e.hit ? 0.39 : 0.23) + 0.16 * high, e.ownerId);
+    this.ground(s, 0.055); s.arc = this.rand.next() * tau;
+    // A miss stays low and dry. No scarlet shock front or hit glint.
+    s.color = e.hit ? red : ink;
+    s.radius = e.radius * (e.hit ? 1 : 0.44 + 0.16 * high);
+    s.power = (0.35 + 0.65 * high) * (e.hit ? 1 : 0.48);
+    this.shake(0.18 + 0.42 * s.power);
+    for (let i = 0; i < 15 + 64 * s.power; i++) {
+      this.v.copy(s.dir).applyAxisAngle(s.normal, i * 2.4);
+      const color = e.hit && i % 4 === 0 ? red : ink;
+      const f = this.particle(s.pos, i % 3 ? Stamp.Bead : Stamp.Brush, color, this.rand.range(0.036, 0.118), 0.4);
+      f.pos.addScaledVector(this.v, 0.32); f.stretch = this.rand.range(1.7, 4.3);
+      f.vel.copy(this.v).multiplyScalar(s.radius * this.rand.range(1.6, 4.2));
+      f.vel.addScaledVector(s.normal, this.rand.range(1, 3) + s.power * 4); f.gravity = 24; f.depthGuard = true;
+    }
+    this.scatter(s.pos, s.normal, 12, 0.53 + 0.49 * s.power, 0.85, ink, Stamp.Mist, true);
+  }
   private swipe(e: GameEvents['swipe']) {
+    this.cancel('window', e.ownerId);
     const s = this.stroke('swipe', e.pos, e.air || e.comboIndex === 2 ? 0.39 : 0.33, e.ownerId);
     s.normal.copy(e.planeNormal).normalize();
     if (s.normal.lengthSq() < 0.01) s.normal.copy(up);
@@ -342,6 +365,7 @@ export class InkVfx implements VfxSystem {
     if (s.dir.lengthSq() < 0.0001) s.dir.copy(Math.abs(s.normal.x) < 0.9 ? right : front).projectOnPlane(s.normal);
     s.dir.normalize(); s.arc = e.arc * (e.comboIndex % 2 ? -1 : 1); s.radius = e.radius;
     s.power = e.air ? 1.23 : e.comboIndex === 2 ? 1.16 : 1;
+    if (e.timed) { s.color = gold; s.power *= 1.16; }
   }
   attach(bus: EventBus<GameEvents>) {
     for (const unsub of this.off) unsub();
@@ -351,7 +375,7 @@ export class InkVfx implements VfxSystem {
         this.cancel('spawn', -1);
         const s = this.stroke('spawn', e.pos, e.duration);
         this.ground(s, 0.035);
-        s.dir.set(Math.sin(e.yaw), 0, Math.cos(e.yaw));
+        s.dir.copy(forwardFromYaw(e.yaw));
       }),
       bus.on('teleport', e => {
         this.cancel('mark', e.actorId);
@@ -360,8 +384,21 @@ export class InkVfx implements VfxSystem {
         const s = this.stroke(e.phase, e.phase === 'appear' ? e.to : e.from, e.duration, e.actorId);
         s.pos.y += 1.05;
       }),
+      bus.on('teleportCancelled', e => {
+        this.cancel('appear', e.actorId); this.cancel('vanish', e.actorId); this.cancel('tell', e.actorId);
+      }),
+      bus.on('dropStart', e => {
+        this.cancel('window', e.ownerId); this.cancel('dive', e.ownerId);
+        const s = this.stroke('dive', e.to, e.duration, e.ownerId);
+        this.ground(s, 0.057); s.from.copy(e.from); s.radius = e.radius;
+      }),
+      bus.on('dropImpact', e => this.dropImpact(e)),
+      bus.on('swipeWindow', e => {
+        this.cancel('window', e.ownerId); this.stroke('window', up, e.duration, e.ownerId);
+      }),
       bus.on('swipe', e => this.swipe(e)),
       bus.on('chargeStart', e => {
+        this.cancel('window', e.ownerId);
         this.cancel('charge', e.ownerId); this.stroke('charge', e.pos, Infinity, e.ownerId);
       }),
       bus.on('chargeRelease', e => {
@@ -399,6 +436,7 @@ export class InkVfx implements VfxSystem {
       }),
       bus.on('wallContact', e => this.scatter(e.pos, e.normal, 14, 2.2, 0.075, ink, Stamp.Shard)),
       bus.on('dodge', e => {
+        this.cancel('window', e.id);
         this.kick(e.pos, e.dir, 1.32, e.air);
         const s = this.stroke('dodge', e.pos, 0.22, e.id); s.dir.copy(e.dir); s.power = e.air ? 1 : 0;
       }),
@@ -596,9 +634,70 @@ export class InkVfx implements VfxSystem {
     if (reserve) py = Math.min(py, h - Math.min(0.46 * h, reserve + 12 * scale));
     portalFlick(c, px, py, Math.atan2(dy, dx), t, scale);
   }
+  private dive(s: Stroke, t: number) {
+    const actor = this.actor(s.id);
+    if (actor && (actor.hp <= 0 || actor.anim === 'hurt' || actor.anim === 'dropLand')) { s.life = 0; return; }
+    // Two broken brush pulls mark the actual reach on the landing plane.
+    const r = s.radius, turn = t * 3.2;
+    this.arc(s, r, turn, tau, 0.12, 0.04, 0.91, ink);
+    this.arc(s, r, turn + 2.9, 5.7, 0.04, 0.04, 0.91, paper, 0.014);
+    this.arc(s, r * (0.48 + t * 0.48), turn + 1.8, 5.8, 0.16, 0.06, 1, red, 0.022);
+    const head = this.p.copy(s.from).lerp(s.pos, t);
+    if (actor) head.copy(actor.pos);
+    head.y += 0.67;
+    const depth = this.depth(head);
+    if (depth < 0.65) return;
+    // Pull a dry brush behind the actual feet; never draw a stripe through the
+    // near plane on a steep camera. The ring remains readable straight down.
+    const axis = this.v.subVectors(s.from, head); axis.y += 1.24;
+    const length = Math.min(axis.length() * 1.37, 4.8, depth * 0.78);
+    axis.normalize(); this.tangent.crossVectors(this.towardEye, axis).normalize();
+    head.addScaledVector(axis, 0.46 * length).addScaledVector(this.towardEye, -0.35);
+    // Split the pull into two dry ink hairs and a red core. Leave space for the scarf.
+    for (let side = -1; side <= 1; side += 2) {
+      head.addScaledVector(this.tangent, 0.34 * side);
+      this.m.makeBasis(axis, this.tangent, this.towardEye).scale(this.scale.set(length * (1 + 0.12 * side), 0.18, 1)).setPosition(head);
+      this.stamps!.add(this.m, ink, 0.95, Stamp.Brush);
+      head.addScaledVector(this.tangent, -0.34 * side);
+    }
+    this.m.makeBasis(axis, this.tangent, this.towardEye).scale(this.scale.set(length, 0.81, 1)).setPosition(head);
+    this.stamps!.add(this.m, ink, 0.92, Stamp.Brush);
+    head.addScaledVector(this.tangent, 0.13);
+    this.m.makeBasis(axis, this.tangent, this.towardEye).scale(this.scale.set(length * 0.95, 0.24, 1)).setPosition(head);
+    this.stamps!.add(this.m, red, 1, Stamp.Brush);
+    while (s.count < t * 34) {
+      const f = this.particle(head, Stamp.Brush, s.count++ % 5 ? ink : red, this.rand.range(0.03, 0.085), 0.24);
+      f.pos.addScaledVector(axis, this.rand.range(-0.43, 0.39) * length).addScaledVector(this.tangent, this.rand.range(-0.54, 0.54));
+      f.vel.copy(axis).multiplyScalar(this.rand.range(1.2, 4.4)).addScaledVector(this.tangent, this.rand.range(-1.5, 1.5));
+      f.depthGuard = true; f.stretch = 3.1;
+    }
+  }
   private drawStroke(s: Stroke, time: number, dt: number) {
     const t = s.age / s.life, fade = 1 - t, p = this.p;
     switch (s.type) {
+      case 'dive': this.dive(s, t); break;
+      case 'impact': {
+        const r = s.radius * (1 - 0.84 * fade ** 4), lift = s.power * fade;
+        this.arc(s, r, s.arc, tau, 0.16 + 0.2 * s.power, lift * 0.55, fade, ink, 0, s.normal, s.dir, true);
+        this.arc(s, r * 1.06, s.arc + 3, tau, 0.065, lift * 0.17, fade, ink);
+        if (s.color === red) {
+          this.arc(s, r * 0.94, s.arc + 2, 5.9, 0.17, lift, fade, red, 0.04);
+          this.arc(s, r, s.arc + 1, 5.2, 0.068, lift * 1.2, fade, paper, 0.075);
+        }
+        break;
+      }
+      case 'window': {
+        const a = this.actor(s.id);
+        if (!a || a.hp <= 0 || a.anim === 'hurt' || a.anim === 'dodge' || a.anim === 'airDash') { s.life = 0; break; }
+        // Always on the player's sword side in screen space, distinct from the crimson enemy tell.
+        p.copy(a.pos).addScaledVector(this.horizontal, 0.54).addScaledVector(this.towardEye, 0.38);
+        p.y += a.height * 0.6;
+        const span = Math.min(0.97 + 0.65 * Math.sin(Math.PI * t), Math.max(0, this.depth(p) * 0.52 / this.portalZoom));
+        this.billboard(p, Stamp.Star, span * 1.24, span, 0, ink, 1);
+        this.glint(p, span, gold);
+        this.billboard(p, Stamp.Brush, span * 1.5, span * 0.053, 0.13, paper, 1);
+        break;
+      }
       case 'spawn': this.entrance(s, t); break;
       case 'appear': case 'vanish': this.portal(s, t); break;
       case 'crush': {
@@ -616,7 +715,9 @@ export class InkVfx implements VfxSystem {
         const a = unit(2.12 * fade), lift = 0.8 * s.power;
         // One saturated crescent, a split dry tail, and a hair of paper against dark foliage.
         this.arc(s, radius, start, span, 0.4 * s.power, lift, a, ink, 0, s.normal, s.dir, true);
-        this.arc(s, radius * 1.02, start - span * 0.06, span * 0.97, 0.058, 0.11, a, ink, -0.08);
+        const timed = s.color === gold;
+        this.arc(s, radius * (timed ? 1.09 : 1.02), start - span * 0.06, span * 0.97, timed ? 0.11 : 0.058, 0.11, a, s.color, -0.08);
+        if (timed) this.arc(s, radius * 1.045, start + span * 0.16, span * 0.95, 0.055, 0.1, a, gold, 0.18);
         this.arc(s, radius * 1.01, start + span * 0.07, span * 0.9, 0.058, 0.09, a, paper, -0.14);
         this.arc(s, radius * 0.86, start - span * 0.12, span, 0.34, lift * 1.29, fade * 0.57, ink, 0.07);
         // Emit along the newly traversed portion, independent of frame rate.
@@ -785,7 +886,8 @@ export class InkVfx implements VfxSystem {
       const s = this.strokes[i];
       if (!s.life) continue;
       const portal = s.type === 'appear' || s.type === 'vanish';
-      s.age += s.type === 'trail' || s.type === 'tell' || portal || s.type === 'spawn' ? simDt : dt;
+      const timed = s.type === 'trail' || s.type === 'tell' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive';
+      s.age += timed ? simDt : dt;
       // Resolve live shots against snapshots before applying any event-only timeout:
       // even a throw without a kind can turn out to be a long-flying arrow.
       if (s.age >= s.life && !(s.type === 'trail' && projectiles)) {
