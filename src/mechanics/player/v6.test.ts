@@ -52,9 +52,10 @@ describe('item 5: a grounded player is never lifted onto a CLIMBABLE wall withou
         const { onTopOnce, seen } = glance(h, false, deg, false);
         expect(onTopOnce, seen.join('>')).toBe(true);
       });
-      it(`climbable ${h} m wall, ${deg}° with Space pressed during the run: ends on top`, () => {
-        const { onTopOnce, seen } = glance(h, true, deg, true);
-        expect(onTopOnce, seen.join('>')).toBe(true);
+      it(`climbable ${h} m wall, ${deg}° with Space pressed during the run: a KICK away (v3.1, plan §10.4) — no ledge grab from it`, () => {
+        const { r, seen } = glance(h, true, deg, true);
+        expect(r.events('jump').some((e) => e.kind === 'wall'), seen.join('>')).toBe(true);
+        expect(seen).not.toContain('ledgeHang');
       });
     }
   for (const climbable of [true, false])
