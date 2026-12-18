@@ -4,6 +4,7 @@ import { LevelBuilder } from './builder';
 import { fort } from './fort';
 import type { Side } from './structures';
 import { TerrainComposer } from './terrain';
+import { walksOutOfFort } from './testkit';
 import { validateLevel } from './validate';
 
 function fortLevel(gate: Side, towers: boolean) {
@@ -30,7 +31,7 @@ function fortLevel(gate: Side, towers: boolean) {
 
 describe('fort generator', () => {
   for (const gate of ['-z', '+z', '-x', '+x'] as Side[])
-    for (const towers of [true, false])
+    for (const towers of [true, false]) {
       it(`S7: gate ${gate}, ${towers ? 'with' : 'without'} towers — valid, bounds hold every fort solid`, () => {
         const { r, level } = fortLevel(gate, towers);
         expect(validateLevel(level)).toEqual([]);
@@ -43,4 +44,16 @@ describe('fort generator', () => {
         expect(level.solids.filter((s) => s.tag === 'fort-wall').every((s) => s.climbable && s.group === f.id)).toBe(true);
         expect(level.solids.some((s) => s.tag === 'gate')).toBe(true);
       });
+
+      it(`Fort.gate, gate ${gate}, ${towers ? 'with' : 'without'} towers — plugs the opening: closed, the courtyard is sealed; open, it walks out`, () => {
+        const { r, level } = fortLevel(gate, towers);
+        const f = r.fort;
+        expect(f.gate).toEqual(f.entrances[0]);
+        const g = f.gate!;
+        expect(Math.min(g.max.x - g.min.x, g.max.z - g.min.z)).toBeGreaterThanOrEqual(0.5);
+        const boss = level.spawns.enemies.find((e) => e.id === f.bossSpawnId)!;
+        expect(walksOutOfFort(level, f, boss.pos, true), 'gate closed').toBe(false);
+        expect(walksOutOfFort(level, f, boss.pos, false), 'gate open').toBe(true);
+      });
+    }
 });
