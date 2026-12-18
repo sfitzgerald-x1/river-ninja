@@ -228,7 +228,13 @@ function view(kind: CharacterKind, i: number): CharacterView {
     : { x: [-2.55, -0.523, 2.212][i], y: 0, z: 0 };
   const low = ['crouch', 'slide', 'sneak'].includes(anim);
   const at = t % (b ? 1.85 : 1.19);
-  const wallNormal = anim === 'wallRun' ? r : { x: -f.x, y: 0, z: -f.z };
+  const wallNormal =
+    anim === 'wallRun'
+      ? r
+      : ['wallRunUp', 'wallSlide', 'wallJump', 'climb', 'ledgeHang'].includes(anim)
+        ? { x: -f.x, y: 0, z: -f.z }
+        : null;
+  const tells = b ? (['sweep', 'slam', 'thrust', 'slash'] as const) : (['slash', 'throw'] as const);
   if (anim === 'airSwipe') pos.y = 0.43 + 0.15 * Math.sin(Math.min(at / 1.02, 1) * Math.PI);
   return {
     id: i + 1,
@@ -237,6 +243,8 @@ function view(kind: CharacterKind, i: number): CharacterView {
     vel: { x: f.x * speed, y: running && phase < 0.85 ? 7 * (0.85 - 2 * phase) : 0, z: f.z * speed },
     yaw,
     anim,
+    telegraph:
+      anim === 'windup' && kind !== 'player' ? tells[Math.floor(t / (b ? 1.85 : 1.19)) % tells.length] : undefined,
     animTime: anim === 'dead' ? at : t,
     animProgress: Math.min(1, at / (b && anim !== 'alerted' ? 1.56 : 1.02)),
     comboIndex: Math.floor(t / 1.19) % 3,
@@ -279,11 +287,12 @@ function frame(now: number) {
   }
   shade.forEach((s, i) => (s.visible = !contact && !!views[i] && (running || focus < 0 || focus === i)));
   cast.sync(selected ? [selected] : views, dt, time);
+  const release = (v: CharacterView) => (v.kind === 'player' ? 0.1 / 0.45 : 0);
   const stars = views
-    .filter((v) => v.anim === 'throw' && (!selected || v === selected) && v.animProgress > 0.3)
+    .filter((v) => v.anim === 'throw' && (!selected || v === selected) && v.animProgress >= release(v))
     .map((v) => {
       const f = forwardFromYaw(v.yaw),
-        d = 0.74 + (v.animProgress - 0.3) * 4;
+        d = 0.74 + (v.animProgress - release(v)) * 4;
       return {
         id: v.id,
         kind: 'shuriken' as const,

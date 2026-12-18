@@ -129,7 +129,7 @@ safe ground with the mercy window; dead only at 0 HP.
   state, emits `lockOn`, reports `CombatHud.lockOn` (chest position) and `MotorDirective.targetId`, and sends `faceYaw`
   so the motor strafes. Sprinting or any parkour move keeps the lock but frees the body.
 - **Soft target** (no lock): on every swipe start `pickSoftTarget(wantDir)` — `wantDir` = move input if held, else
-  camera forward — picks the best enemy within 4.5 m and 60°; the swipe `snapYaw`s to it and its forward step
+  camera forward — picks the best enemy within 3.6 m (what the first swipe's step can actually reach) and 60°; the swipe `snapYaw`s to it and its forward step
   (`stepTowardTarget`) stops 1.3 m short. With no target the swipe goes along `wantDir`. This is what makes melee work
   with the mouse only loosely aimed.
 - **Shuriken aim** (`throwDirection`): lock target's chest → else a hostile within 4° of the camera ray (aim assist) →
@@ -254,7 +254,7 @@ doubleJump / fall / wallJump; `wallRun` (along; `wallNormal` set), `wallRunUp`, 
 | Ledge | grab when a solid's top edge is within +0.45 / −0.3 m of the body top and there is room to stand on it. Mantle 0.32 s. Vault: grounded, ≥ 5 m/s, obstacle ≤ 1.25 m with room on top → 0.3 s, speed kept. |
 | Slide | C / Ctrl at ≥ 6 m/s on the ground: speed × 1.15 (cap 15), friction 7, ≤ 0.8 s, body 1.05 m. Space = long jump (speed kept, 11 m/s up). Under a low ceiling it becomes a 3.5 m/s crawl until there is headroom. |
 | Dodge | fires on the Shift press: roll 0.45 s, 12 → 5 m/s (≈ 3.8 m), i-frames 0.03–0.30 s, body 1.05 m; from 0.32 s a jump or an attack may cut its tail (`canStartAttack`: combat starts the action, the motor ends the roll when it sees the directive's `anim`); cooldown 0.6 s from start. Air dash 0.2 s at 16 m/s, gravity off, i-frames 0.02–0.17 s, one per airtime, exits at 60 % speed. |
-| Water | `physics.waterAt`: depth < 0.8 m → wade (speed × 0.6, `splash`); horizontal speed ≥ 10.5 at the surface → run on it for up to 1.6 s at any depth; deeper → swim 3.5 m/s (jump × 0.8). `deepWater` zones while submerged are a hazard. |
+| Water | `physics.waterAt`: depth < 0.8 m → wade (speed × 0.6, no slide, `splash`, noise × 2 even when sneaking). Reaching the surface at ≥ 10.5 m/s → run on the water: ONE 1.6 s budget per departure from dry ground (it keeps counting across surface jumps and re-landings; restored only by dry support or a finished mantle); the skim follows the surface only on gentle slopes (over a waterfall lip you fall; a bank ends it); Shift while skimming = air dash (ends the skim); combat drives are ignored while skimming. Deeper → swim 3.5 m/s at the surface (anim `swim`, Space jumps × 0.8, banks / rocks / ledges / climbable faces get you out; no dodge while swimming; attacks are the ground swipe chain without a step, no pogo). Water never restores the double jump or the air dash by contact: only dry ground, a finished mantle, a climb / ledge hang, or 0.5 s of continuous swimming do. A submerged body swims up, it never pops to the surface. `deepWater` ZONES are the hazard (one pip, return to the nearest safe shoreline within 3 m); plain deep water outside them is swimmable. |
 | Health | 5 pips. Hitstun 0.25 s (heavy 0.4 s), mercy 0.8 s. Regen 1 pip per 4 s after 8 s without damage. Checkpoints (within 3 m) heal fully and set the respawn. |
 | Stealth out | sneak on the ground: 2.2 m/s, body 1.05 m, noise 0. Noise radii: walk 3, run 7, sprint 10, hard landing 8 m (one step). |
 
@@ -321,7 +321,7 @@ lock: Q toggles; maintained every step per §1.3
 
 | Move | Frames (s) | Volume | Damage / poise | Motor directive |
 |---|---|---|---|---|
-| Swipe 1 / 2 | 0.06 / 0.08 / 0.16 (0.18 for swipe 2) | wedge 2.1 m, 140°, ± 1.0 m | 10 / 8 | first step: `snapYaw` to the soft or locked target (else `wantDir`), `setVelXZ` = facing × step (≤ 5 m/s, `stepTowardTarget`); then `moveScale` 0.6, `allowTurn` false, dodge always allowed |
+| Swipe 1 / 2 | 0.06 / 0.08 / 0.16 (0.18 for swipe 2) | wedge 2.1 m, 140°, ± 1.0 m | 10 / 8 | first step: `snapYaw` to the soft or locked target (else `wantDir`), `setVelXZ` = facing × step (≤ 9 m/s, `stepTowardTarget`; knockback 3 so light hits do not push the target out of the combo); then `moveScale` 0.6, `allowTurn` false, dodge always allowed |
 | Swipe 3 (finisher, heavy) | 0.12 / 0.10 / 0.28 | wedge 2.5 m, 110°, ± 1.3 m | 14 / 16, knockback 9 | step ≤ 8 m/s |
 | Air swipe | 0.05 / 0.09 / 0.16 | wedge 2.2 m, 200°, ± 1.3 m | 10 / 8 | `gravityScale` 0.5 while active; on hit pogo `setVelY` 6.5; two per airtime |
 | Charge spin | windup from 0.30 s held, full at 1.0 s; 0.25 active, 0.30 recovery (dodge / jump cancel from 0.12) | sphere 3.0 → 3.8 m in a ± 1.1 m band | 22 → 40 / 30 → 55, knockback 11, heavy at charge ≥ 0.5 | windup: `moveScale` 0.45, `maxSpeed` run; spin: `setVelXZ` facing × 4.5 → 8, `gravityScale` 0.2 |

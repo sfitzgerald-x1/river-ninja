@@ -3,6 +3,7 @@ import { BODY_SIZE, type CharacterKind, type CharacterView, type AnimState } fro
 import { clamp, yawOf } from '../../core/math';
 import { joints, type Joint } from './model';
 import type { Library } from './library';
+import { enemyTime, swipeTime } from './strikes';
 
 const actions: Partial<Record<AnimState, string>> = {
   walk: 'Walk_Loop',
@@ -30,7 +31,7 @@ const actions: Partial<Record<AnimState, string>> = {
   chargeSpin: 'Sword_Heavy_A',
   throw: 'OverhandThrow',
   assassinate: 'Sword_Regular_C',
-  sweep: 'Sword_Heavy_D',
+  sweep: 'Sword_Heavy_A',
   slam: 'Sword_GroundPound',
   thrust: 'Sword_Dash',
   suspicious: 'Idle_LookAround_Loop',
@@ -93,7 +94,12 @@ export class Rig {
   readonly body: T.SkinnedMesh;
   readonly mixer: T.AnimationMixer;
   private active?: T.AnimationAction;
-  private previous?: T.AnimationAction;
+  // Blend from the last displayed local pose, including any unfinished fade.
+  // Dropping the oldest mixer action on walk → run → sprint caused a one-frame snap.
+  private blend: { bone: T.Bone; from: T.Quaternion; pos: T.Vector3; raw: T.Quaternion; rawPos: T.Vector3 }[];
+  private blended = false;
+  private overlay?: { bone: T.Object3D; sample: T.Interpolant; rest: T.Quaternion }[];
+  private layered = false;
   private fade = 0;
   private clock = 0;
   private boss: boolean;
@@ -107,19 +113,47 @@ export class Rig {
   private restore = new Map<T.Object3D, T.Vector3>();
   private shoulder = new T.Quaternion();
   private restoreArm = false;
+  private throwLayer(p: number) {
+    // UAL bones use fixed offsets below the pelvis. Sample absolute local
+    // rotations only on the spine subtree; never pause or restart the gait.
+    const clip = this.lib.clips.get('OverhandThrow')!;
+    if (!this.overlay) {
+      const upper = new Set<string>();
+      this.nodes.spine_01.traverse((o) => upper.add(o.name));
+      this.overlay = [];
+      for (const track of clip.tracks) {
+        const [name, channel] = track.name.split('.');
+        if (channel === 'quaternion' && upper.has(name))
+          this.overlay.push({
+            bone: this.nodes[name],
+            sample: track.InterpolantFactoryMethodLinear(),
+            rest: new T.Quaternion(),
+          });
+      }
+    }
+    const weight = Math.min(1, p / 0.16, (1 - p) / 0.27);
+    for (const { bone, sample, rest } of this.overlay) {
+      rest.copy(bone.quaternion);
+      bone.quaternion.slerp(this.rot.fromArray(sample.evaluate(p * clip.duration)), weight);
+    }
+    this.layered = true;
+  }
   private chestRest = new T.Quaternion();
   private headRest = new T.Quaternion();
-  private restoreRoar = false;
-  // A preparatory dip, a sharp expansion and a long release over phase change.
-  private roar(p: number) {
+  private restoreTorso = false;
+  private tilt(chest: number, head: number) {
     const { spine_01, Head } = this.nodes;
     this.chestRest.copy(spine_01.quaternion);
     this.headRest.copy(Head.quaternion);
-    this.restoreRoar = true;
+    this.restoreTorso = true;
+    spine_01.rotateX(chest);
+    Head.rotateX(head);
+  }
+  // A preparatory dip, a sharp expansion and a long release over phase change.
+  private roar(p: number) {
     const open = Math.sin(Math.PI * clamp((p - 0.16) / 0.84, 0, 1)) ** 0.63;
     const dip = Math.sin(Math.PI * clamp(p / 0.24, 0, 1));
-    spine_01.rotateX(0.16 * dip - 0.33 * open);
-    Head.rotateX(0.13 * dip - open * (0.28 + 0.035 * Math.sin(p * 41)));
+    this.tilt(0.16 * dip - 0.33 * open, 0.13 * dip - open * (0.28 + 0.035 * Math.sin(p * 41)));
   }
   private groundedAim(v: CharacterView) {
     const arm = this.nodes.upperarm_r;
@@ -130,7 +164,9 @@ export class Rig {
     const dir = this.wallAxis.copy(v.aim!).applyAxisAngle(up, -this.yaw);
     const parent = arm.parent!.getWorldQuaternion(this.rot).invert();
     this.rotation.setFromUnitVectors(start.applyQuaternion(parent), dir.applyQuaternion(parent));
-    arm.quaternion.premultiply(this.rotation);
+    const startAim = v.kind === 'player' ? (v.animProgress - 0.12) / 0.1 : 1;
+    const weight = clamp(Math.min(startAim, (0.76 - v.animProgress) / 0.2), 0, 1);
+    arm.quaternion.premultiply(this.rotation).slerp(this.shoulder, 1 - weight);
     arm.updateMatrixWorld(true);
   }
   private rotation = new T.Quaternion();
@@ -149,6 +185,13 @@ export class Rig {
     this.boss = kind === 'shogun';
     this.scale = this.boss ? 1.325 : 0.901;
     for (const bone of body.skeleton.bones) this.nodes[bone.name] = bone;
+    this.blend = body.skeleton.bones.map((bone) => ({
+      bone,
+      from: new T.Quaternion(),
+      pos: new T.Vector3(),
+      raw: new T.Quaternion(),
+      rawPos: new T.Vector3(),
+    }));
     const socket = (name: Joint, parent: string, k = 1, y = 0, z = 0) => {
       const o = new T.Object3D();
       o.name = 'ink_' + name;
@@ -194,7 +237,23 @@ export class Rig {
       if (Math.abs(d.x) > Math.abs(d.y)) return d.x > 0 ? 'Climb_Right_Loop' : 'Climb_Left_Loop';
       return d.y > 0 ? 'Climb_Up_Loop' : 'Climb_Down_Loop';
     }
-    if (a === 'windup') this.strike = this.boss ? 'Sword_Heavy_D' : 'Sword_Heavy_A';
+    if (a === 'throw' && v.kind === 'player') {
+      // Combat overrides anim, but not the motor's posture or velocity.
+      const speed = Math.hypot(v.vel.x, v.vel.z);
+      if (!v.grounded) return v.vel.y > 0 ? actions.jump! : actions.fall!;
+      if (v.height < 1.3) return speed > 0.3 ? actions.sneak! : actions.crouch!;
+      if (speed < 0.3) return 'Idle_Loop';
+      if (speed <= 4) return actions.walk!;
+      return speed > 9.5 || (speed > 8 && this.active?.getClip().name === actions.sprint)
+        ? actions.sprint!
+        : actions.run!;
+    }
+    if (a === 'windup') {
+      const hint = v.telegraph;
+      if (!hint) this.strike = 'Sword_Heavy_A';
+      else if (hint === 'slash') this.strike = this.boss ? 'Sword_UpperCut' : 'Sword_Heavy_A';
+      else this.strike = actions[hint]!;
+    }
     if (a === 'attack') this.strike = this.boss ? 'Sword_UpperCut' : 'Sword_Heavy_A';
     if (a === 'sweep' || a === 'slam' || a === 'thrust') this.strike = actions[a]!;
     if (a === 'windup' || a === 'attack' || a === 'recover') return this.strike;
@@ -208,23 +267,37 @@ export class Rig {
     const p = clamp(v.animProgress, 0, 1),
       speed = Math.hypot(v.vel.x, v.vel.z);
     let seconds = v.animTime * (this.boss ? 0.77 : 1);
-    if (timed.has(a) || (a === 'alerted' && this.boss)) {
+    const layer = a === 'throw' && v.kind === 'player';
+    const striking = a === 'attack' || a === 'sweep' || a === 'slam' || a === 'thrust' || (a === 'throw' && !layer);
+    if ((!layer && timed.has(a)) || (a === 'alerted' && this.boss)) {
       let t = p;
-      if (a === 'windup') t = p * 0.41;
-      if (a === 'attack' || a === 'sweep' || a === 'slam' || a === 'thrust') t = 0.41 + p * 0.315;
-      if (a === 'recover') t = 0.725 + p * 0.275;
+      if (a === 'swipe' || a === 'airSwipe') t = swipeTime(p, v.comboIndex, a === 'airSwipe');
+      if (a === 'windup' || striking || a === 'recover') t = enemyTime(name, a, p);
       if (a === 'dodge') t *= 0.74;
       if (a === 'chargeSpin') t = 0.35 + p * 0.65;
-      if (a === 'throw') t = p < 0.22 ? p * 2.09 : 0.46 + (p - 0.22) * 0.692;
       seconds = t * clip.duration;
     } else if (a === 'chargeWindup') seconds = clip.duration * (0.17 + 0.21 * v.charge);
     const changed = this.active?.getClip() !== clip;
+    if (changed || this.blended) {
+      for (const { bone, from, pos, raw, rawPos } of this.blend) {
+        if (changed) {
+          from.copy(bone.quaternion);
+          pos.copy(bone.position);
+        }
+        if (this.blended) {
+          bone.quaternion.copy(raw);
+          bone.position.copy(rawPos);
+        }
+      }
+    }
     if (changed) {
-      this.previous?.stop();
-      this.previous = this.active;
+      // Switching between opposite walls in a single sample is a teleport,
+      // not a transition: never blend a right-hand plant into a left one.
+      const swapped = a === 'wallRun' && this.active?.getClip().name.startsWith('WallRun_');
+      this.fade = this.active && dt > 0 && !striking && !swapped ? 0 : 1;
+      this.active?.stop();
       this.active = this.mixer.clipAction(clip).reset().play();
       this.active.paused = true;
-      this.fade = this.previous && dt > 0 && !name.startsWith('WallRun') && v.height >= 1.3 ? 0 : 1;
     }
     const rate = gait[name];
     if (rate) {
@@ -233,20 +306,24 @@ export class Rig {
       seconds = this.clock;
     }
     this.fade = Math.min(1, this.fade + dt / (timed.has(a) ? 0.058 : 0.115));
-    if (this.previous) {
-      this.previous.setEffectiveWeight(1 - this.fade);
-      if (this.fade === 1) {
-        this.previous.stop();
-        this.previous = undefined;
-      }
-    }
+    // A delayed render may sample the action for the first time at impact.
+    if (a === 'swipe' || a === 'airSwipe') this.fade = Math.max(this.fade, Math.min(1, p / 0.16));
     const act = this.active!;
-    act.setEffectiveWeight(this.fade);
     act.time =
       name.endsWith('_Loop') || (name === 'Sword_Idle' && a !== 'alerted')
         ? seconds % clip.duration
         : Math.min(seconds, clip.duration - 1e-5);
     this.mixer.update(0);
+    this.blended = this.fade < 1;
+    if (this.blended) {
+      for (const { bone, from, pos, raw, rawPos } of this.blend) {
+        raw.copy(bone.quaternion);
+        rawPos.copy(bone.position);
+        bone.quaternion.slerp(from, 1 - this.fade);
+        bone.position.lerp(pos, 1 - this.fade);
+      }
+    }
+    if (layer) this.throwLayer(p);
   }
   // Compute the contact support point on the actual skinned digits/soles,
   // not at a wrist or ankle. Temporarily translate in parent space and restore
@@ -316,14 +393,18 @@ export class Rig {
   }
   pose(v: CharacterView, dt: number) {
     for (const [bone, pos] of this.restore) bone.position.copy(pos);
-    if (this.restoreRoar) {
+    if (this.restoreTorso) {
       this.nodes.spine_01.quaternion.copy(this.chestRest);
       this.nodes.Head.quaternion.copy(this.headRest);
-      this.restoreRoar = false;
+      this.restoreTorso = false;
     }
     if (this.restoreArm) {
       this.nodes.upperarm_r.quaternion.copy(this.shoulder);
       this.restoreArm = false;
+    }
+    if (this.layered) {
+      for (const { bone, rest } of this.overlay!) bone.quaternion.copy(rest);
+      this.layered = false;
     }
     const n = v.wallNormal,
       a = v.anim;
@@ -332,24 +413,37 @@ export class Rig {
     const right = !!n && n.x * Math.cos(v.yaw) - n.z * Math.sin(v.yaw) > 0;
     this.yaw = v.yaw;
     if (n && (run || climb)) this.yaw = yawOf(n) + (run ? ((right ? -1 : 1) * Math.PI) / 2 : Math.PI);
-    if (a === 'throw' && v.aim) this.yaw = yawOf(v.aim);
+    if (a === 'throw' && v.aim && (v.kind !== 'player' || Math.hypot(v.vel.x, v.vel.z) < 0.3)) this.yaw = yawOf(v.aim);
     this.animate(v, dt, right);
-    this.drawn = (armed.has(a) || this.boss) && a !== 'dead' && a !== 'assassinated';
+    this.drawn =
+      (armed.has(a) || this.boss) &&
+      a !== 'dead' &&
+      a !== 'assassinated' &&
+      !(a === 'windup' && v.telegraph === 'throw');
     if (this.boss && a === 'alerted') this.roar(v.animProgress);
+    // Raise the leading shoulder without lifting the kicking feet clear of the water.
+    if (a === 'swim') this.tilt(-0.13 * this.fade, 0.06 * this.fade);
+    if (a === 'waterSkim') {
+      const lean = 0.14 * clamp(v.animTime / 0.1, 0, 1);
+      this.tilt(lean, -lean * 0.65);
+    }
     this.scene.position.set(0, this.boss ? 0.035 : 0, 0);
     this.scene.scale.setScalar(this.scale);
     if (this.boss) {
       this.scene.scale.x *= 0.853;
       this.scene.scale.z *= 0.926;
     }
-    this.parts.sash.rotation.x = v.height < 1.35 ? 0.62 : -0.26;
+    // Stow the sheath along the thigh rather than sticking out of the river.
+    this.parts.sash.rotation.x = a === 'swim' ? -1.52 : -0.26;
     this.scene.updateMatrixWorld(true);
     if (v.height < 1.35) {
-      const high = this.parts.hood.matrixWorld.elements[13] + 0.186;
-      if (high > v.height) this.scene.scale.y *= v.height / high;
-      this.scene.updateMatrixWorld(true);
       const foot = this.support(this.lib.sole, this.wallAxis.copy(up).negate());
-      this.scene.position.y = foot;
+      // During a slide blend a bent knee can dip below the floor. Measure
+      // crown height relative to the planted sole before applying compression.
+      const high = this.parts.hood.matrixWorld.elements[13] + 0.19 + foot;
+      const squeeze = high > v.height ? v.height / high : 1;
+      this.scene.scale.y *= squeeze;
+      this.scene.position.y = foot * squeeze;
       this.scene.updateMatrixWorld(true);
     }
     if (n && (climb || run)) this.fitWall(v, right);
@@ -358,7 +452,7 @@ export class Rig {
       this.scene.position.y = Math.min(0, foot + 0.065);
       this.scene.updateMatrixWorld(true);
     }
-    if (a === 'throw' && v.aim && v.animProgress >= 0.18 && v.animProgress < 0.6) this.groundedAim(v);
+    if (a === 'throw' && v.aim) this.groundedAim(v);
     if (v.height < 1.35) this.parts.sash.matrixWorld.makeScale(0, 0, 0);
     if (a === 'slide')
       for (const j of ['hips', 'thighR', 'thighL', 'armR', 'armL'] as const)

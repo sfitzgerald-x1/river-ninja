@@ -168,6 +168,9 @@ describe('hit volumes', () => {
     const o2 = p.center();
     expect(targetsInWedge(cx, facingWedge(o2, p.yaw, 3.6, 140, 1.0), hostileTo('player'))).toEqual([d]);
     expect(targetsInSphere(cx, o2, 3.8, hostileTo('player'), { yMin: o2.y - 1.1, yMax: o2.y + 1.1 })).toEqual([d]);
+    // feetMin: only bodies whose FEET are at or above the height (overhead attacks spare bodies standing on the ground)
+    expect(targetsInSphere(cx, o2, 3.8, hostileTo('player'), { feetMin: d.bounds().min.y })).toEqual([d]);
+    expect(targetsInSphere(cx, o2, 3.8, hostileTo('player'), { feetMin: d.bounds().min.y + 0.5 })).toEqual([]);
     expect(targetsInCapsule(cx, o2, { ...o2, x: o2.x + 3 }, 1.2, hostileTo('player'))).toEqual([d]);
     const once = new HitOnce();
     expect(once.first(d.id)).toBe(true);

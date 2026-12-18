@@ -6,6 +6,7 @@ import { pocOverlay } from '../core/canvas';
 import type { CharacterView, GameEvents, HudView } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { Input } from '../core/input';
+import { GateController } from '../core/gates';
 import { Loop } from '../core/loop';
 import { Sim } from '../core/sim';
 import { createStage } from '../core/three';
@@ -14,6 +15,7 @@ import { components } from './registry';
 const stage = createStage();
 const level = components.buildLevel();
 const sim = new Sim(level);
+const gates = new GateController(sim); // fort gates close while a shogun is engaged
 const cam = new ThirdPersonCamera();
 const input = new Input(stage.canvas);
 input.camera = cam;
@@ -26,6 +28,7 @@ cam.snap(player.pos, level.spawns.playerYaw);
 // --- renderers ---------------------------------------------------------------------------------
 const world = components.createWorldRenderer();
 world.init(level, stage.scene, stage.renderer);
+sim.events.on('gate', ({ fortId, closed }) => world.setGateClosed?.(fortId, closed));
 const chars = components.createCharacterRenderer();
 chars.init(stage.scene);
 const vfx = components.createVfx();
@@ -71,6 +74,7 @@ const loop = new Loop({
     }
     for (const a of sim.actors) prevPos.set(a.id, { x: a.pos.x, y: a.pos.y, z: a.pos.z });
     sim.step(i, FIXED_DT * scale);
+    gates.step();
   },
   render(alpha, frameDt) {
     const t = sim.time;
