@@ -16,7 +16,7 @@ export const DEPTH = {
   // distance, so playing in rhythm never connects worse than mashing (footwork.test.ts)
   rhythm: true,
   timedWindowStart: 0.1,
-  timedWindowEnd: 0.22,
+  timedWindowEnd: 0.26, // 0.22 → 0.26 (review): a metronomic 2.8 presses / s lands its third press 0.7 ms past 0.22 (frame quantisation)
   timedStartupMul: 0.6,
   timedDamageMul: 1.25,
   mashStartupExtra: 0.08, // measured: 0.05 left SPAM winning 13/15 on 2 pips (4-squad); 0.08 → 9/15 on 1 pip, DECENT / SKILLED unchanged

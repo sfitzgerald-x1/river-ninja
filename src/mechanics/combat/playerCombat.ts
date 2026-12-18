@@ -12,7 +12,7 @@
 //   null ─attack (buffered)→ swipe[i] ─buffered press from the chain point→ swipe[i+1]           ammo regen
 //   swipe ─finished while the press is still held ≥ chargeHold→ windup ─release→ spin → null
 //   any ─interrupt(hurt | dead | dodge | parkour | respawn)→ null (charge lost)
-import type { Actor, AnimState, ControlCue, ProjectileLike, SimContext } from '../../core/contract';
+import type { Actor, AnimState, CharacterView, ControlCue, ProjectileLike, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, moveDirWorld } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { addScaled3, boxCenter, clamp, distXZ, forwardFromYaw, lerp, yawOf } from '../../core/math';
@@ -22,7 +22,7 @@ import { boxInWedge, clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlane
 import { assassinationSnap, findAssassinationTarget, isUnawareForAssassination, type AssassinationTarget } from '../shared/perception';
 import { canAttackIn, canStartAttack, canThrowIn, FREE, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
 import { angleTo, chestOf, pickLockTarget, pickSoftTarget, stepTowardTarget, throwDirection, yawToward } from '../shared/targeting';
-import { COMBAT, DROP, MOVE, STEALTH } from '../shared/tuning';
+import { ARCHER, COMBAT, DROP, MOVE, NINJA, PHANTOM, STEALTH } from '../shared/tuning';
 import { airUnder, APEX_VY, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP_LAND_ANIM, dropNumbers, LAND_GRAZE, LAUNCH_RISE } from './drop';
 import { DEPTH, stepVelocity, swipeTiming, type SwipeEventExtra, type SwipeRhythm } from './depth';
 import { LockOn } from './lockOn';
@@ -207,7 +207,19 @@ function shapeSwipe(base: SwipeSpec, index: number, air: boolean, rhythm: SwipeR
 /** The cut sweep stops this fraction of a step short of the projectile's first impact (never at / past the surface). */
 const CUT_T_EPS = 1e-4;
 /** CONTROL CUE 'cutArrow': lead time (s) — a projectile reaching the blade's reach within this, a swing now cuts it. */
-const CUT_LEAD = 0.42;
+/**
+ * How far (3D, m) each telegraphed attack kind can reach the player from where the attacker stands (the 'dodge' cue):
+ * melee kinds by their range + lunge, projectiles by their throw / bow range.
+ */
+const TELEGRAPH_REACH: Record<NonNullable<CharacterView['telegraph']>, number> = {
+  slash: NINJA.meleeRange + NINJA.slashLunge * NINJA.slashLungeTime + 0.6,
+  sweep: 4.6,
+  slam: 5.5,
+  thrust: 9.5,
+  leap: PHANTOM.appearDistMax + 1,
+  throw: NINJA.throwRangeMax + 2,
+  shoot: ARCHER.maxRange + 2,
+};
 /** A dive that has not met the ground / water / its target after this long ends (never stuck). */
 const DIVE_MAX_TIME = 3;
 /** D3: how far a moving dive target may pull the landing point away from the ring frozen at the commit (m). */
@@ -268,6 +280,11 @@ export class PlayerCombat implements PlayerCombatModule {
   private drive: { x: number; z: number } | null = null;
   /** The attack press that started the current hold was released THIS step (its time is already in holdT). */
   private releasedNow = false;
+  /**
+   * A charge release that came while its swipe was still running (e.g. a whiff's longer recovery) after the hold had
+   * reached chargeHold: the spin it asked for starts as soon as that swipe ends (never silently lost).
+   */
+  private pendingSpin = false;
   // combat depth (see depth.ts)
   /** Combat's own clock (sum of the step dts). */
   private clock = 0;
@@ -299,8 +316,6 @@ export class PlayerCombat implements PlayerCombatModule {
    * publishes the factor itself) — a host that does not apply hit-stop passes FIXED_DT and nothing is divided.
    */
   private rclock = 0;
-  /** This step's real length (s). */
-  private realDt = FIXED_DT;
   private freezeLeft = 0;
   private freezeScale = 1;
   /** Absolute dodge / jump lock (combat clock): a whiff's or a missed drop's, whatever action runs meanwhile. */
@@ -333,6 +348,7 @@ export class PlayerCombat implements PlayerCombatModule {
     this.ripostePending = false;
     this.kickAt = -Infinity;
     this.dodgeQueued = false;
+    this.pendingSpin = false;
     if (reason === 'dead' || reason === 'respawn') {
       this.lockUntil = -Infinity;
       this.launchY = NaN;
@@ -367,7 +383,6 @@ export class PlayerCombat implements PlayerCombatModule {
     const realDt = scaled ? dt / this.freezeScale : dt;
     if (this.freezeLeft > 0) this.freezeLeft = Math.max(0, this.freezeLeft - realDt);
     this.rclock += realDt;
-    this.realDt = realDt;
     if (Number.isNaN(this.launchY) || motor.grounded || motor.mode === 'swim' || ATTACHED_MODES.includes(motor.mode)) this.launchY = motor.pos.y;
     if (this.bus !== ctx.events) {
       // the perfect-dodge riposte listens for the player's own perfectDodge (emitted while the hit resolves)
@@ -456,7 +471,10 @@ export class PlayerCombat implements PlayerCombatModule {
     if (!jumpCancelled) this.start(ctx, self, motor);
     else if (this.buffer > EPS) this.carryAttack = true;
     if (this.action && this.action !== before) this.action.inRoll = motor.mode === 'dodge';
-    if (!this.holding && this.action?.kind !== 'windup') this.chargeArmed = false;
+    // a release past chargeHold while the swipe still runs: keep the spin for when it ends
+    if (this.releasedNow && this.chargeArmed && this.holdT >= COMBAT.chargeHold - EPS && this.action?.kind === 'swipe') this.pendingSpin = true;
+    if (input.pressed.attack || (this.action && this.action.kind !== 'swipe')) this.pendingSpin = false;
+    if (!this.holding && this.action?.kind !== 'windup' && !this.pendingSpin) this.chargeArmed = false;
     this.chargeNow = this.action?.kind === 'windup' ? chargeFor(this.holdT) : 0;
     const pogo = this.strike(ctx, self, motor);
     this.drive = this.swipeDrive(ctx, self, motor); // after the strike: contact brakes the lunge on the same tick
@@ -481,12 +499,21 @@ export class PlayerCombat implements PlayerCombatModule {
    * (distance first, a line-of-sight ray only for the few candidates in range), ≤ 3 projectiles, pickLockTarget once.
    */
   private affordances(ctx: SimContext, self: PlayerActor, motor: MotorView, d: MotorDirective): ControlCue[] {
+    // every cue reuses the predicate of the action it advertises (a cue that lies teaches the wrong thing — review S5)
     const out: ControlCue[] = [];
     const a = this.action;
     const me = chestOf(self);
-    const free = canStartAttack(motor) && (!a || (a.kind === 'swipe' && !a.air && a.index < 2 && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS));
-    const windowOpen = !!this.window && this.rclock >= this.window.opens - EPS && this.rclock <= this.window.closes + EPS;
-    let inReach = false;
+    // a press now would start a swipe: idle, or a ground swipe at its chain point (the same rule as start())
+    const chainable = !!a && a.kind === 'swipe' && !a.air && a.index < 2 && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS;
+    const free = canStartAttack(motor) && (!a || chainable);
+    // the timed window advertises only while a timed follow-up is actually possible (a chainable swipe, or idle within
+    // the combo with a next step to come)
+    const windowOpen =
+      free && !!this.window && this.rclock >= this.window.opens - EPS && this.rclock <= this.window.closes + EPS && (chainable || (!a && this.nextIndex() > 0));
+    // attack: the target the swipe would really pick, and its body inside the blade's height band
+    const hh = COMBAT.swipes[0].halfHeight;
+    const mt = free ? this.meleeTarget(ctx, self, this.wantDir(ctx)) : null;
+    const strikable = !!mt && mt.bounds().max.y >= me.y - hh && mt.bounds().min.y <= me.y + hh;
     let fight = false;
     let throwable = false;
     let telegraph = false;
@@ -498,47 +525,69 @@ export class PlayerCombat implements PlayerCombatModule {
       const dz = c.z - me.z;
       const h = Math.hypot(dx, dz);
       const d3 = Math.hypot(dx, c.y - me.y, dz);
-      if (h <= 6 && o.awareness() === 'alert') fight = true;
-      if (h <= 5 && o.view().telegraph) telegraph = true;
-      if (d3 > Math.max(COMBAT.lockRange, 25)) continue;
+      const tel = o.view().telegraph;
+      if (d3 > Math.max(COMBAT.lockRange, 25, tel ? TELEGRAPH_REACH[tel] : 0)) continue;
       const seen = ctx.physics.lineOfSight(me, c);
       if (!seen) continue;
-      if (h <= COMBAT.softRange) inReach = true;
+      // charge: an ALERT hostile close, in sight and at the player's level (one a spin could actually meet)
+      if (h <= 6 && Math.abs(c.y - me.y) <= COMBAT.spin.halfHeight + 0.9 && o.awareness() === 'alert') fight = true;
+      // dodge: a wind-up in sight whose attack can reach the player from where it stands
+      if (tel && d3 <= TELEGRAPH_REACH[tel]) telegraph = true;
       if (d3 <= COMBAT.lockRange) lockable++;
       if (d3 <= 25 && angleTo(ctx.input.cameraPos, ctx.input.aimDir, c) <= COMBAT.aimAssistAngle) throwable = true;
     }
-    if ((inReach && free) || windowOpen) out.push('attack');
+    if ((strikable && free) || windowOpen) out.push('attack');
     if (a?.kind === 'windup' || (fight && canStartAttack(motor) && !a)) out.push('charge');
-    if (this.ammo > 0 && canThrowIn(motor.mode) && (throwable || (this.lock.target?.alive() ?? false))) out.push('throw');
+    // throw: the same gates as the action (ammo, mode, cooldown, no throw pending, not mid-assassination)
+    const busy = a?.kind === 'assassinate' || a?.kind === 'plunge';
+    const throwReady = this.ammo > 0 && canThrowIn(motor.mode) && this.throwCd <= EPS && (!this.throwing || this.throwing.released) && !busy;
+    if (throwReady && (throwable || (this.lock.target?.alive() ?? false))) out.push('throw');
     if (!this.lock.target && lockable > 0 && pickLockTarget(ctx, self, ctx.input)) out.push('lockOn');
-    if (this.lock.target && lockable >= 2) out.push('switchTarget');
+    if (this.lock.target && this.lock.switchCandidate(ctx, self)) out.push('switchTarget');
     if (this.assassin && this.action === null) out.push(this.assassin.kind === 'behind' ? 'assassinate' : 'plunge');
     else if (!a && this.dropReady(ctx, self, motor)) out.push('dropAttack');
-    if (this.arrowIncoming(self)) out.push('cutArrow');
+    if (free && this.cutWouldLand(ctx, self, motor)) out.push('cutArrow');
     if (telegraph && d.allowDodge !== false && (motor.mode === 'ground' || motor.mode === 'air' || motor.mode === 'slide')) out.push('dodge');
     return out;
   }
 
-  /** A hostile projectile will pass within the swipe's reach of the chest within the cut lead time (≤ 3 considered). */
-  private arrowIncoming(self: PlayerActor): boolean {
+  /**
+   * cutArrow: a swipe pressed NOW would cut a hostile projectile — the swipe the press would start (its facing from the
+   * soft aim, its own start-up and active frames), the projectile's path over that time (≤ 3 considered), and the cut
+   * point reached before the projectile's first impact (cover, or the player's own body) and in sight of the blade.
+   */
+  private cutWouldLand(ctx: SimContext, self: PlayerActor, motor: MotorView): boolean {
     const list = this.deps.projectiles?.();
     if (!list) return false;
-    const c = chestOf(self);
+    const air = !motor.grounded && motor.mode !== 'swim';
+    const a = this.action;
+    const index = a?.kind === 'swipe' ? a.index + 1 : this.nextIndex();
+    const spec: SwipeSpec = air ? COMBAT.airSwipe : COMBAT.swipes[Math.min(index, 2)];
+    const want = this.wantDir(ctx);
+    const target = this.meleeTarget(ctx, self, want);
+    const yaw = target ? yawToward(motor.pos, target.pos) : yawOf(want);
+    const centre = motor.center();
+    const w = facingWedge(centre, yaw, spec.radius, spec.arcDeg, spec.halfHeight);
+    const bodyR = BODY_SIZE.player.radius;
     let n = 0;
     for (const p of list) {
-      if (!p.alive()) continue;
+      if (!p.alive() || !isCuttable(p)) continue;
       const v = p.view();
       if (v.stuck || v.owner === self.faction) continue;
       if (n++ >= 3) break;
-      const sp2 = v.vel.x * v.vel.x + v.vel.y * v.vel.y + v.vel.z * v.vel.z;
-      if (sp2 < 1e-6) continue;
-      const rx = c.x - v.pos.x;
-      const ry = c.y - v.pos.y;
-      const rz = c.z - v.pos.z;
-      const tClose = (rx * v.vel.x + ry * v.vel.y + rz * v.vel.z) / sp2; // time of closest approach
-      if (tClose <= 0 || tClose > CUT_LEAD) continue;
-      const miss = Math.hypot(rx - v.vel.x * tClose, ry - v.vel.y * tClose, rz - v.vel.z * tClose);
-      if (miss <= COMBAT.swipes[0].radius) return true;
+      const at = (t: number) => ({ x: v.pos.x + v.vel.x * t, y: v.pos.y + v.vel.y * t, z: v.pos.z + v.vel.z * t });
+      const end = spec.startup + spec.active;
+      let reached = false;
+      for (let t = 0; t <= end + 1e-9 && !reached; t += FIXED_DT) {
+        const q = at(t);
+        // it reaches the player's body (or is stopped by cover) before this sample: no cut from here on
+        if (Math.hypot(q.x - centre.x, q.z - centre.z) <= bodyR + p.radius && Math.abs(q.y - centre.y) <= motor.height / 2) reached = true;
+        else if (!ctx.physics.lineOfSight(v.pos, q)) reached = true;
+        else if (t >= spec.startup - EPS) {
+          const r = p.radius;
+          if (boxInWedge({ min: addScaled3(q, { x: 1, y: 1, z: 1 }, -r), max: addScaled3(q, { x: 1, y: 1, z: 1 }, r) }, w) && ctx.physics.lineOfSight(centre, q)) return true;
+        }
+      }
     }
     return false;
   }
@@ -572,11 +621,6 @@ export class PlayerCombat implements PlayerCombatModule {
             a.whiffed = true;
             a.spec = { ...a.spec, recovery: a.spec.recovery + DEPTH.whiffRecoverExtra };
             this.lockUntil = Math.max(this.lockUntil, this.clock - over + DEPTH.whiffDodgeLock);
-          }
-          if (!a.air) {
-            // B. the window for the next combo step opens from the moment the blade finished, on the rhythm clock
-            this.prevActiveEnd = this.rclock - (ctx.dt > 0 ? (over * this.realDt) / ctx.dt : 0);
-            this.window = DEPTH.rhythm && a.index < 2 ? { opens: this.prevActiveEnd + DEPTH.timedWindowStart, closes: this.prevActiveEnd + DEPTH.timedWindowEnd, announced: false } : null;
           }
         }
         if (this.last && this.action === a) this.last.whiffed = a.whiffed;
@@ -843,10 +887,11 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     // charge: the swipe finished and the press that started it is still held (or was released on this very step
     // having reached the threshold: windup + release in one step)
-    if (!a && this.chargeArmed && (this.holding || this.releasedNow) && this.holdT >= COMBAT.chargeHold - EPS) {
+    if (!a && this.chargeArmed && (this.holding || this.releasedNow || this.pendingSpin) && this.holdT >= COMBAT.chargeHold - EPS) {
       this.action = { kind: 'windup', t: 0, first: true };
       ctx.events.emit('chargeStart', { ownerId: self.id, pos: motor.center() });
-      if (this.releasedNow) this.startSpin(ctx, self, motor);
+      if (this.releasedNow || this.pendingSpin) this.startSpin(ctx, self, motor);
+      this.pendingSpin = false;
       return;
     }
     if (this.buffer <= 0) return;
@@ -927,9 +972,11 @@ export class PlayerCombat implements PlayerCombatModule {
     };
     this.last = { rhythm, whiffed: false, air, index };
     if (!air) {
-      // a press before this swipe's blade finishes is a mash (the window opens when it does: see advance())
-      this.prevActiveEnd = Infinity;
-      this.window = null;
+      // B. the window for the NEXT combo step (none after the finisher), on the RHYTHM clock (real seconds): placed from
+      // this swipe's real start by its nominal start-up + active, so a hit-stop freeze during the swing cannot move it —
+      // a metronomic player is judged the same whether the blow connects or not
+      this.prevActiveEnd = this.rclock + spec.startup + spec.active;
+      this.window = DEPTH.rhythm && index < 2 ? { opens: this.prevActiveEnd + DEPTH.timedWindowStart, closes: this.prevActiveEnd + DEPTH.timedWindowEnd, announced: false } : null;
     }
     const dir = forwardFromYaw(yaw);
     const extra: SwipeEventExtra = { rhythm, timed: rhythm === 'timed', riposte: rhythm === 'riposte' };

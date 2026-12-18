@@ -48,19 +48,25 @@ export class LockOn {
     return best;
   }
 
+  /**
+   * Q while locked: the candidate nearest the screen centre when it is clearly (≥ LOCK_SWITCH_MARGIN) nearer the centre
+   * than the current target, else null (Q releases). The 'switchTarget' cue uses this very predicate.
+   */
+  switchCandidate(ctx: SimContext, self: Actor): Actor | null {
+    const cur = this.target;
+    if (!cur) return null;
+    const alt = pickLockTarget(ctx, self, ctx.input, cur);
+    const centre = (a: Actor) => angleTo(ctx.input.cameraPos, ctx.input.aimDir, chestOf(a));
+    return alt && centre(alt) <= centre(cur) - LOCK_SWITCH_MARGIN + 1e-9 ? alt : null;
+  }
+
   update(ctx: SimContext, self: Actor): void {
     // an unlock decided outside update() (death / respawn) goes out first, even if Q relocks on this same step
     if (this.pendingEvent && !this.target) this.set(ctx, null);
     if (ctx.input.pressed.lock) {
       const cur = this.target;
       if (!cur) this.set(ctx, pickLockTarget(ctx, self, ctx.input));
-      else {
-        // Q while locked: switch to the candidate nearest the screen centre when it is clearly (≥ LOCK_SWITCH_MARGIN)
-        // nearer the centre than the current target; otherwise release
-        const alt = pickLockTarget(ctx, self, ctx.input, cur);
-        const centre = (a: Actor) => angleTo(ctx.input.cameraPos, ctx.input.aimDir, chestOf(a));
-        this.set(ctx, alt && centre(alt) <= centre(cur) - LOCK_SWITCH_MARGIN + 1e-9 ? alt : null);
-      }
+      else this.set(ctx, this.switchCandidate(ctx, self)); // a clearly nearer candidate, else release
       return;
     }
     const t = this.target;

@@ -91,7 +91,7 @@ describe('control cues (combat.hud().affordances)', () => {
     expect(cues(w)).not.toContain('throw');
   });
 
-  it('lockOn when unlocked with a target in range; switchTarget when locked with ≥ 2 targets (not with 1)', () => {
+  it('lockOn when unlocked with a target in range; switchTarget exactly when Q would SWITCH (the 5° rule), not merely with 2 targets', () => {
     const w = makeArena(stub, AT(-20, -8), 0, [dummy(50, AT(-20, 0)), dummy(51, AT(-17, 2))]);
     w.settle();
     w.step(look(w, chestOf(w.ds[0])));
@@ -101,8 +101,14 @@ describe('control cues (combat.hud().affordances)', () => {
     w.step(look(w, chestOf(w.ds[0])));
     expect(w.kit.combat.lock.target?.id).toBe(50);
     expect(cues(w)).not.toContain('lockOn');
+    // aim still on the locked target: Q would release, not switch — no cue (the old "≥ 2 targets" rule lied here)
+    expect(cues(w)).not.toContain('switchTarget');
+    // aim on the other one: Q would switch
+    w.step(look(w, chestOf(w.ds[1])));
     expect(cues(w)).toContain('switchTarget');
-    w.ds[1].health.damage(999);
+    w.step(look(w, chestOf(w.ds[1]), [], ['lock']));
+    expect(w.kit.combat.lock.target?.id).toBe(51);
+    w.ds[0].health.damage(999);
     w.step(look(w, chestOf(w.ds[0])));
     expect(cues(w)).not.toContain('switchTarget');
   });
