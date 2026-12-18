@@ -16,7 +16,7 @@ import { deliverHit, EVADED, makeHit } from '../shared/damage';
 import type { MotorView, PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import { ABILITY, COMBAT } from '../shared/tuning';
-import { CUE_FIRE } from './playerCombat';
+import { CUE_FIRE, FINISHER } from './playerCombat';
 import { AT, dummy, makeArena, stepAt, useDepth, wall } from './testing';
 
 const real = (o: PlayerOptions) => createPlayer(o);
@@ -141,6 +141,8 @@ describe('A3 · 2–3: Fire — passed bodies, one deflect, no downed bonus', ()
     expect(hits).toEqual([[51, ABILITY.fire.damage]]);
   });
   it('Fire through ordinary delivery: a knocked-down real blade takes 18 from Fire, and the next sword hit still gets the downed bonus', () => {
+    FINISHER.on = false; // (A10: with the finisher on, the button on a downed blade executes it instead of swinging)
+    try {
     const w = arena();
     const n = createNinja({ id: 950, kind: 'ninja', pos: AT(-20, 2.1), yaw: Math.PI, groupId: 9 } as EnemySpawn, w.sim.level, { shuriken: w.kit.shuriken });
     (n as unknown as { health: { hp: number; max: number } }).health.hp = (n as unknown as { health: { hp: number; max: number } }).health.max = 999;
@@ -156,6 +158,9 @@ describe('A3 · 2–3: Fire — passed bodies, one deflect, no downed bonus', ()
     const dmg = w.events('hit').filter((e) => e.targetId === n.id).map((e) => [e.kind, e.damage]);
     expect(dmg).toContainEqual(['fire', ABILITY.fire.damage]);
     expect(dmg).toContainEqual(['swipe', COMBAT.swipes[0].damage * 1.25]);
+    } finally {
+      FINISHER.on = true;
+    }
   });
 });
 

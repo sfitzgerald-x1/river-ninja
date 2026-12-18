@@ -20,9 +20,10 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { throwShuriken, type EnemyActor, type ShurikenFactory } from '../shared/enemy';
 import { boxInWedge, clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { assassinationSnap, findAssassinationTarget, isMajorEnemy, isUnawareForAssassination, type AssassinationTarget } from '../shared/perception';
-import { canAttackIn, canSlideAttack, canSprintAttack, canStartAttack, canThrowIn, FREE, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
+import { canAttackIn, canSlideAttack, canSprintAttack, canStartAttack, canThrowIn, FREE, isPlayerActor, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
 import { angleTo, chestOf, leadPoint, pickLockTarget, pickSoftTarget, stepTowardTarget, throwAim, throwDirection, yawToward } from '../shared/targeting';
-import { ABILITY, ARCHER, COMBAT, DROP, LAUNCH, MOVE, NINJA, PHANTOM, STEALTH, STROKES } from '../shared/tuning';
+import { ABILITY, ARCHER, COMBAT, DROP, FEEL, LAUNCH, MOVE, NINJA, PHANTOM, REWARD, STEALTH, STROKES } from '../shared/tuning';
+import { finishable, inkSpill, StreakState, type KillHow } from './reward';
 import { AbilityState } from './abilities';
 import { airUnder, APEX_VY, bodyless, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP_LAND_ANIM, dropNumbers, LAND_GRAZE, LAUNCH_RISE } from './drop';
 import { DEPTH, stepDisplacement, stepVelocity, swipeTiming, type SwipeEventExtra, type SwipeRhythm } from './depth';
@@ -69,6 +70,15 @@ export const CUE_FIRE = 'fire' as ControlCue;
 export const CUE_PHASE = 'phase' as ControlCue;
 /** A9: hold R to charge Fire (proposed ControlCue 'fireCharge'). */
 export const CUE_FIRE_CHARGE = 'fireCharge' as ControlCue;
+/** A10: the finisher prompt (proposed ControlCue 'finish'; HudView.prompt 'Finish'). */
+export const CUE_FINISH = 'finish' as ControlCue;
+/** A10: the streak's tier-3 perk (any fodder at or below REWARD.streak.tier3FinishHpFrac is finishable) — kept only if
+ *  the bench shows a masher cannot reach tier 3. */
+export const TIER3_PERK = { on: true };
+/** A10: the finisher itself (tests of what a plain swing does to a downed / launched enemy switch it off). */
+export const FINISHER = { on: true };
+/** Sword hits (the bleeding boss's beads are taken by the sword only). */
+const SWORD_KINDS = new Set(['swipe', 'spin', 'heavy', 'launcher', 'sprintSlash', 'legSweep', 'drop']);
 export const CUE_LAUNCHER: ControlCue = 'launcher';
 const isStroke = (m: SpecialMove | undefined): m is Stroke => m === 'heavy' || m === 'launcher';
 /** The 'heavy' cue shows for an armoured / committed soft or locked target within this (m). */
@@ -219,6 +229,9 @@ interface AssassinAction {
   snapTo: Vec3 | null;
   /** Seconds the plunge before this strike took (0 for 'behind'); reported in animTime. */
   lead: number;
+  /** A10: a FINISHER (the execution of a finishable enemy) rather than an assassination: REWARD.finisher.duration,
+   *  anim 'finisher', protected only while combat's protection window runs. */
+  finisher?: boolean;
 }
 /** Every action records whether it started in the cancellable tail of a dodge roll (see canStartAttack). */
 /** The DROP ATTACK (plan §10.4): a short hang (the tell), a committed dive, the landing (hit or miss recovery). */
@@ -429,6 +442,20 @@ export class PlayerCombat implements PlayerCombatModule {
   private casting: { t: number; dir: Vec3; target: Actor | null; shadow?: boolean; holding: boolean; held: number; level: 1 | 2 | 3 } | null = null;
   /** A9: the last committed Phase step's clock (the motor's stepLockout, mirrored for the cue and the press). */
   private lastStepAt = -Infinity;
+  // ---- A10 the fodder-kill reward
+  readonly streak = new StreakState();
+  /** The player's hits seen on the bus since the last update (kills → streak / spill / heal; sword hits → ink beads). */
+  private readonly hitQueue: { targetId: number; kind: string; killed: boolean; pos: Vec3 }[] = [];
+  /** The player's HP at combat's last look (a drop = damage taken: the streak ends). */
+  private lastHp = NaN;
+  /** The finishable enemy the prompt names this step (null when none, or when an assassination prompt wins). */
+  private finishTarget: Actor | null = null;
+  /** Targets of this run's finishers (their kill is a finisher whatever the hit's kind). */
+  private readonly finisherTargets = new Set<number>();
+  /** Actors already counted as kills (a body that reports `killed` twice scores once). */
+  private readonly killed = new Set<number>();
+  /** When the last PROTECTED finisher began (REWARD.finisher.protectGap). */
+  private lastFinisherAt = -Infinity;
   /** A2 Phase: this step's phaseStep direction (one-shot), and the step whose motor result must still be read. */
   private phaseDir: { x: number; z: number } | null = null;
   private phasePending: { from: Vec3; dir: Vec3; gapOk: boolean; time: number } | null = null;
@@ -509,10 +536,12 @@ export class PlayerCombat implements PlayerCombatModule {
       shuriken: this.ammo,
       shurikenMax: COMBAT.shurikenMax,
       charge: this.chargeNow,
-      prompt: this.assassin && this.action === null ? 'Assassinate' : null,
+      prompt: this.assassin && this.action === null ? 'Assassinate' : this.finishTarget && this.action === null ? ('Finish' as never) : null,
       lockOn: this.lock.target ? (this.lockUnseen && this.lockSeen ? { ...this.lockSeen } : chestOf(this.lock.target)) : null,
       throwTarget: this.throwTargetNow,
       abilities: this.ab.views(),
+      // A10 (proposed HudView.streak): the kill streak — count, tier and the best this run
+      streak: { count: this.streak.count, tier: this.streak.tier, best: this.streak.best },
       // A9 (proposed HudView field): Fire's charge while R is held (the attack rate is CharacterView's: attackRate())
       ...(this.casting?.holding ? { fireCharge: this.fireChargeView() } : {}),
     } as CombatHud & { affordances: ControlCue[] };
@@ -531,6 +560,7 @@ export class PlayerCombat implements PlayerCombatModule {
   refill(): void {
     this.ammo = COMBAT.shurikenMax;
     this.ab.refill();
+    this.lastHp = NaN; // (A10: a restore / resume sets HP — that step's change is not damage)
   }
 
   interrupt(reason: InterruptReason): void {
@@ -583,6 +613,7 @@ export class PlayerCombat implements PlayerCombatModule {
     if (reason === 'dead' || reason === 'respawn') {
       this.lock.drop();
       this.airSwipes = 0;
+      if (reason === 'respawn') this.lastHp = NaN; // (A10: the respawn's HP reset is not damage; the death ended the streak)
       if (reason === 'respawn') {
         this.ammo = COMBAT.shurikenMax;
         this.regenT = 0;
@@ -604,6 +635,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // V3 abilities: clocks — in SIM time since their last tick (the Player skips combat.update while hurt: no clock
     // pauses in hitstun)
     this.advanceClocks(ctx);
+    this.rewards(ctx, self);
     this.phasePending = null; // (an unanswered step — no afterMotor call — never commits)
     if (motor.dodgeInvulnerable || this.clock < this.stepIframesUntil - EPS) this.lastProtectedAt = this.clock;
     if (Number.isNaN(this.launchY) || motor.grounded || motor.mode === 'swim' || ATTACHED_MODES.includes(motor.mode)) this.launchY = motor.pos.y;
@@ -616,6 +648,11 @@ export class PlayerCombat implements PlayerCombatModule {
         this.perfectAt = this.clock;
         this.riposteUsed = false;
         this.ripostePending = false;
+      });
+      // A10: every hit by the player (kills feed the streak, the ink spill and the finisher's heal; sword hits on a
+      // bleeding boss take its beads) — the shuriken's and Fire's land in the projectile pass, after this update
+      ctx.events.on('hit', (e) => {
+        if (e.attackerId === id) this.hitQueue.push({ targetId: e.targetId, kind: e.kind as string, killed: e.killed, pos: { ...e.pos } });
       });
       // hit-stop: the host scales the next steps' dt by `scale` for `duration` real seconds (the rhythm clock undoes it)
       ctx.events.on('timeScale', (e) => {
@@ -759,6 +796,9 @@ export class PlayerCombat implements PlayerCombatModule {
     // ONE predicate for the prompt and for its activation: idle, a mode that can attack, a valid opening
     // (not on a jump-cancel step: the jump keeps priority and E is not replayed afterwards)
     this.assassin = !jumpCancelled && this.action === null ? this.opening(ctx, self, motor) : null;
+    // A10: the FINISHER prompt — only where no assassination prompt shows (assassination keeps priority)
+    // (on the ground only: the execution is rooted — an air attack on a launched enemy stays a juggle)
+    this.finishTarget = FINISHER.on && !jumpCancelled && this.action === null && !this.assassin && !this.casting && motor.grounded && canStartAttack(motor) ? this.findFinishable(ctx, self, motor) : null;
     const attackedBefore = this.lastAttackAt;
     if (!jumpCancelled) this.useAbilities(ctx, self, motor);
     const before = this.action;
@@ -917,6 +957,7 @@ export class PlayerCombat implements PlayerCombatModule {
     if (!this.lock.target && lockable > 0 && pickLockTarget(ctx, self, ctx.input)) out.push('lockOn');
     if (this.lock.target && this.lock.switchCandidate(ctx, self)) out.push('switchTarget');
     if (this.assassin && this.action === null) out.push(this.assassin.kind === 'behind' ? 'assassinate' : 'plunge');
+    else if (this.finishTarget && this.action === null) out.push(CUE_FINISH);
     else if (!a && this.dropReady(ctx, self, motor)) out.push('dropAttack');
     if (free && this.cutWouldLand(ctx, self, motor)) out.push('cutArrow');
     if (telegraph && d.allowDodge !== false && (motor.mode === 'ground' || motor.mode === 'air' || motor.mode === 'slide')) out.push('dodge');
@@ -1113,7 +1154,7 @@ export class PlayerCombat implements PlayerCombatModule {
         return false;
       }
       case 'assassinate':
-        if (a.t >= COMBAT.assassinTime - EPS) this.action = null;
+        if (a.t >= (a.finisher ? REWARD.finisher.duration : COMBAT.assassinTime) - EPS) this.action = null;
         return false;
       case 'drop':
         this.advanceDrop(ctx, self, motor, a);
@@ -1323,6 +1364,11 @@ export class PlayerCombat implements PlayerCombatModule {
         this.lastAttackAt = this.clock; // (S3) the attack starts at the press, not at the impact
       }
       this.assassin = null;
+      return;
+    }
+    // A10: the FINISHER replaces the swing when its prompt shows
+    if (!a && this.finishTarget && input.pressed.attack) {
+      this.startFinisher(ctx, self, motor, this.finishTarget);
       return;
     }
     // the DROP ATTACK: attack pressed in the air with height below (rule 1 b) — before the air swipe (c); the plunge
@@ -2501,6 +2547,7 @@ export class PlayerCombat implements PlayerCombatModule {
    */
   tickClocks(ctx: SimContext): void {
     this.advanceClocks(ctx);
+    if (ctx.player && isPlayerActor(ctx.player)) this.rewards(ctx, ctx.player);
     this.cues = [];
     this.throwTargetNow = null;
   }
@@ -2599,6 +2646,115 @@ export class PlayerCombat implements PlayerCombatModule {
     const T = ABILITY.fire.levelTimes;
     const byTime = held >= T[1] - EPS ? 3 : held >= T[0] - EPS ? 2 : 1;
     return Math.max(1, Math.min(byTime, Math.floor(this.ab.fireCharges + EPS))) as 1 | 2 | 3;
+  }
+
+  // ------------------------------------------------------------------------------------------ A10 the reward
+  /** The game passes the best streak saved with a run (a resume): the HUD's best is never below it. */
+  setStreakBest(n: number): void {
+    this.streak.best = Math.max(this.streak.best, Math.floor(n));
+  }
+
+  /** The finishable enemy in front: within REWARD.finisher.range, inside the soft cone around the camera (or the live
+   *  lock), in sight — the nearest. */
+  private findFinishable(ctx: SimContext, self: PlayerActor, motor: MotorView): Actor | null {
+    const o = motor.center();
+    const tier3 = TIER3_PERK.on && this.streak.tier >= 3;
+    const lt = this.lockLive(ctx);
+    let best: Actor | null = null;
+    let bestD: number = REWARD.finisher.range;
+    for (const a of ctx.actors) {
+      if (a === self || !a.alive() || a.faction === self.faction || cheapBodyless(a)) continue;
+      const c = chestOf(a);
+      const dist = Math.hypot(c.x - o.x, c.z - o.z);
+      if (dist > bestD + EPS) continue;
+      if (a !== lt) {
+        const off = Math.abs(Math.atan2(Math.sin(yawToward(o, c) - ctx.input.cameraYaw), Math.cos(yawToward(o, c) - ctx.input.cameraYaw)));
+        if (off > COMBAT.softHalfAngle + EPS) continue;
+      }
+      if (!finishable(a, tier3) || !ctx.physics.lineOfSight(o, c)) continue;
+      best = a;
+      bestD = dist;
+    }
+    return best;
+  }
+
+  /**
+   * A10 THE FINISHER: the execution — rooted, facing the target, REWARD.finisher.duration; it kills outright (a hit of
+   * kind 'finisher', piercing, for the target's whole health). PROTECTED for REWARD.finisher.protect — only when the
+   * last protected window of ANY kind (a dodge's, a Phase step's, a finisher's) ended at least ABILITY.phase.iframeGap
+   * ago AND the last protected finisher began at least protectGap ago; otherwise it still kills, exposed. After its
+   * protection the dodge waits out the same gap (one rule for all three).
+   */
+  private startFinisher(ctx: SimContext, self: PlayerActor, motor: MotorView, target: Actor): void {
+    this.buffer = 0;
+    this.chargeArmed = false;
+    this.finishTarget = null;
+    this.lastAttackAt = this.clock;
+    const F = REWARD.finisher;
+    const gapOk = !motor.dodgeInvulnerable && this.clock >= this.lastProtectedAt + ABILITY.phase.iframeGap + FIXED_DT - EPS && this.clock >= this.lastFinisherAt + F.protectGap - EPS;
+    if (gapOk) {
+      this.lastFinisherAt = this.clock;
+      this.stepIframesUntil = this.clock + F.protect;
+      this.lastProtectedAt = this.clock;
+      this.dodgeBlockUntil = this.stepIframesUntil + ABILITY.phase.iframeGap;
+    }
+    const yaw = yawToward(motor.pos, target.pos);
+    ctx.events.emit('finisher' as never, { attackerId: self.id, targetId: target.id, pos: boxCenter(target.bounds()) } as never);
+    // (the hit's kind is 'finisher' once shared FEEL has its entry — deliverHit reads FEEL[kind]; until then the
+    // assassination's feel, and the kill is still scored as a finisher through finisherTargets)
+    const kind = ((FEEL as Record<string, unknown>).finisher ? 'finisher' : 'assassination') as HitKind;
+    this.finisherTargets.add(target.id);
+    deliverHit(ctx, target, { ...makeHit(self, target, { kind, damage: Math.max(1, target.hp()) * 4, knockback: 2, heavy: true, lift: 0 }), pierce: true } as HitInfo);
+    this.action = { kind: 'assassinate', t: 0, first: true, yaw, snapTo: null, lead: 0, finisher: true };
+  }
+
+  /** A10, once per combat look (update / tickClocks): damage taken ends the streak; then the player's hits since the
+   *  last look — kills (streak, playerKill, ink spill, a finisher's heal) and sword hits on a bleeding boss. */
+  private rewards(ctx: SimContext, self: PlayerActor): void {
+    const hp = self.hp();
+    const dead = !self.alive() || hp <= 0;
+    if (!Number.isNaN(this.lastHp) && hp < this.lastHp - EPS) this.endStreak(ctx, dead ? 'death' : 'hit');
+    else if (dead) this.endStreak(ctx, 'death');
+    while (this.hitQueue.length) {
+      const h = this.hitQueue.shift()!;
+      const target = ctx.actors.find((a) => a.id === h.targetId) ?? null;
+      // THE BLEEDING BOSS: a sword hit inside a break the player caused takes a bead (the boss decides) → 1 pip
+      // (never at full health: the bead stays on the boss for later)
+      if (!dead && target && SWORD_KINDS.has(h.kind) && self.hp() < self.maxHp() - EPS) {
+        const take = (target as { takeInkBead?: () => boolean }).takeInkBead;
+        if (typeof take === 'function' && take.call(target)) this.heal(ctx, self, REWARD.boss.heal, 'boss');
+      }
+      if (h.killed && !this.killed.has(h.targetId)) {
+        this.killed.add(h.targetId);
+        this.onKill(ctx, self, h);
+      }
+    }
+    this.lastHp = self.hp();
+  }
+
+  private onKill(ctx: SimContext, self: PlayerActor, h: { targetId: number; kind: string; pos: Vec3 }): void {
+    const how: KillHow = h.kind === 'finisher' || this.finisherTargets.has(h.targetId) ? 'finisher' : h.kind === 'assassination' ? 'assassination' : h.kind === 'shuriken' ? 'thrown' : h.kind === 'fire' ? 'fire' : 'hit';
+    const before = this.streak.tier;
+    this.streak.count++;
+    this.streak.best = Math.max(this.streak.best, this.streak.count);
+    const tier = this.streak.tier;
+    ctx.events.emit('playerKill' as never, { targetId: h.targetId, weight: REWARD.streak.weight[before], tier, streak: this.streak.count, how } as never);
+    ctx.events.emit('streak' as never, { count: this.streak.count, tier } as never);
+    const g = inkSpill(this.ab, (how === 'finisher' ? REWARD.spill.finisherMul : 1) * REWARD.streak.spillMul[before]);
+    ctx.events.emit('inkSpill' as never, { pos: h.pos, tier: before, fire: g.fire, phase: g.phase, berserk: g.berserk } as never);
+    if (how === 'finisher') this.heal(ctx, self, REWARD.streak.finisherHeal[before], 'finisher');
+  }
+
+  private heal(ctx: SimContext, self: PlayerActor, pips: number, source: 'finisher' | 'boss'): void {
+    const got = self.heal?.(pips) ?? 0;
+    if (got > 0) ctx.events.emit('heal' as never, { amount: got, source } as never);
+  }
+
+  private endStreak(ctx: SimContext, reason: 'hit' | 'death'): void {
+    if (this.streak.count <= 0) return;
+    ctx.events.emit('streakEnd' as never, { count: this.streak.count, reason } as never);
+    this.streak.count = 0;
+    ctx.events.emit('streak' as never, { count: 0, tier: 0 } as never);
   }
 
   /** A9: HudView.fireCharge — the level the release would cast, progress toward the NEXT level (1 at the top level
@@ -2874,6 +3030,12 @@ export class PlayerCombat implements PlayerCombatModule {
           quiet: true,
           anim: { anim: 'assassinate', time: a.lead + a.t, progress: STRIKE_PROGRESS + (1 - STRIKE_PROGRESS) * clamp(a.t / COMBAT.assassinTime, 0, 1) },
         };
+        if (a.finisher) {
+          // A10: protected only inside combat's window (the last 0.15 s, or the whole of an unprotected finisher, exposed)
+          d.invulnerable = this.clock < this.stepIframesUntil - EPS;
+          d.quiet = false;
+          d.anim = { anim: 'finisher' as AnimState, time: a.t, progress: clamp(a.t / REWARD.finisher.duration, 0, 1) };
+        }
         if (a.first) {
           d.snapYaw = a.yaw;
           if (a.snapTo) d.snapTo = a.snapTo;

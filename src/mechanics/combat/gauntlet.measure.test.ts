@@ -19,7 +19,7 @@ import { describe, expect, it } from 'vitest';
 import { createNinja } from '../enemies';
 import { createPlayer } from '../player';
 import type { PlayerOptions } from '../shared/player';
-import { berserkFireSpamBot, berserkMashBot, berserkThrowSpamBot, decentBot, fireHoldMashBot, gauntletRow, hintFor, runGauntlet, skilledBot, spamBot, stepSpamBot, withAbilities, withAbilityMash } from './bench';
+import { berserkFireSpamBot, berserkMashBot, berserkThrowSpamBot, decentBot, finisherFisherBot, fireHoldMashBot, gauntletRow, hintFor, mash4Bot, rewardRow, runGauntlet, skilledBot, spamBot, stepSpamBot, streakHolderBot, withAbilities, withAbilityMash } from './bench';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const MEASURE = env.MEASURE === '1';
@@ -69,5 +69,20 @@ describe('the gauntlet gates', () => {
     run('SKILLED, no abilities', skilledBot(hintFor()), []);
     console.log(['── A9 GAUNTLET (three 4-squads, 40 distinct seeds, 0–3 frame reaction delay)', ...rows.map(([k, g]) => gauntletRow(k, g))].join('\n'));
     expect(rows).toHaveLength(9);
+  }, 3_600_000);
+  it.runIf(MEASURE && env.A10 === '1')('A10 rows (40 seeds, three-fight gauntlets): the fodder-kill reward — reported, the gates applied by hand', () => {
+    const n = 40;
+    const rows: [string, ReturnType<typeof runGauntlet>][] = [];
+    const run = (name: string, bot: Parameters<typeof runGauntlet>[0]['bot'], abilities: readonly ('berserk' | 'fire' | 'phase')[] = ALL) =>
+      rows.push([name, runGauntlet({ player, enemy: createNinja, bot, abilities, runs: n })]);
+    run('MASHER (button every 4 frames) + all three', withAbilityMash(mash4Bot));
+    run('SPAM + all three (taps)', withAbilityMash(spamBot));
+    run('FINISHER FISHER', finisherFisherBot);
+    run('STREAK HOLDER (decent, safe)', streakHolderBot);
+    run('DECENT + all three', withAbilities(decentBot(hintFor())));
+    run('SKILLED + all three', withAbilities(skilledBot(hintFor())));
+    run('SKILLED, no abilities', skilledBot(hintFor()), []);
+    console.log(['── A10 GAUNTLET (three 4-squads, 40 distinct seeds, 0–3 frame reaction delay)', ...rows.map(([k, g]) => gauntletRow(k, g)), '── A10 reward per row (medians per run)', ...rows.map(([k, g]) => rewardRow(k, g))].join('\n'));
+    expect(rows).toHaveLength(7);
   }, 3_600_000);
 });

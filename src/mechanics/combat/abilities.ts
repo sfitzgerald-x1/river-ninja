@@ -24,6 +24,10 @@ export class AbilityState {
   stillLeft = 0;
   /** The step's blink (presence 0) left (its i-frames are timed on combat's clock). */
   vanishLeft = 0;
+  /** A10 ink spill: Berserk seconds already taken off the CURRENT cooldown (≤ REWARD.spill.berserkCap; reset when a new
+   *  cooldown starts), and the Phase refill banked while the invisibility runs (applied when it ends). */
+  berserkSpillTaken = 0;
+  phaseBank = 0;
 
   unlocked(id: AbilityId): boolean {
     return this.unlockedSet.has(id);
@@ -50,6 +54,8 @@ export class AbilityState {
     this.phaseSince = Infinity;
     this.stillLeft = 0;
     this.vanishLeft = 0;
+    this.berserkSpillTaken = 0;
+    this.phaseBank = 0;
   }
 
   /** Advance every clock by `dt` (sim seconds). */
@@ -103,7 +109,10 @@ export class AbilityState {
     if (this.berserkLeft <= 0 && this.berserkCd > 0) return;
     const was = this.berserkLeft > 0;
     this.berserkLeft = 0;
-    if (was) this.berserkCd = ABILITY.berserk.cooldown;
+    if (was) {
+      this.berserkCd = ABILITY.berserk.cooldown;
+      this.berserkSpillTaken = 0;
+    }
   }
   fireReady(): boolean {
     return this.unlocked('fire') && this.fireCharges >= 1 && this.fireCd <= EPS;
@@ -142,7 +151,12 @@ export class AbilityState {
   }
   /** The invisibility ends (attack, damage, hazard, time): the refill starts NOW (full again `recharge` later). */
   endStill(): void {
-    if (this.stillLeft > 0) this.phaseSince = 0;
+    if (this.stillLeft > 0) {
+      // (A10: ink spill banked while invisible counts toward the refill that starts now)
+      this.phaseSince = Math.min(ABILITY.phase.recharge, this.phaseBank);
+      this.phaseBank = 0;
+      if (this.phaseSince >= ABILITY.phase.recharge - EPS) this.phaseCharge = 1;
+    }
     this.stillLeft = 0;
   }
 

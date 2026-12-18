@@ -896,6 +896,57 @@ export const stepSpamBot: BotMaker = (rng) => {
   };
 };
 
+// ---------------------------------------------------------------------------------------------- A10 reward bots
+/** A10 MASHER: the attack button every 4 frames whenever an enemy is within 3.5 m (a finisher whenever the prompt
+ *  shows: the button IS the finisher there). */
+export const mash4Bot: BotMaker = () => {
+  let lastPress = -Infinity;
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return emptyInput();
+    const press = s.dist(near) <= 3.5 && s.t - lastPress >= 4 * FIXED_DT - 1e-9;
+    if (press) lastPress = s.t;
+    return approach(s, near, press ? ['attack'] : []);
+  };
+};
+/** A10 FINISHER FISHER: fights only to create and take finishers — the heavy to break an enemy, the button on the
+ *  'Finish' prompt at once; otherwise keeps 3 m off and dodges tells (decent timing). */
+export const finisherFisherBot: BotMaker = (rng) => {
+  const decent = decentBot(NO_RHYTHM)(rng);
+  let lastHeavy = -Infinity;
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return emptyInput();
+    if (s.prompt === 'Finish') return s.aim(s.chest(near), [], ['attack']);
+    const i = decent(s);
+    if (i.pressed.dodge) return i;
+    if (s.dist(near) < 2.6 && !THREAT.has(near.anim) && s.t - lastHeavy > 0.9) {
+      lastHeavy = s.t;
+      return s.aim(s.chest(near), [], ['heavy']);
+    }
+    (i.pressed as Record<string, boolean>).attack = false;
+    return i;
+  };
+};
+/** A10 STREAK HOLDER: decent with everything, takes every finisher, and while holding a tier backs off from two or more
+ *  enemies within 3 m (safety first: the streak ends only when hit). */
+export const streakHolderBot: BotMaker = (rng) => {
+  const inner = withAbilities(decentBot(NO_RHYTHM))(rng);
+  let streak = 0;
+  return (s) => {
+    for (const e of s.events) {
+      if ((e.type as string) === 'streak') streak = e.p.count as number;
+    }
+    const near = nearest(s);
+    if (!near) return inner(s);
+    if (s.prompt === 'Finish') return s.aim(s.chest(near), [], ['attack']);
+    const crowd = s.enemies.filter((n) => s.dist(n) < 3).length;
+    if (streak >= REWARD_TIER1 && crowd >= 2) return s.aim(s.chest(near), ['back']);
+    return inner(s);
+  };
+};
+const REWARD_TIER1 = 3;
+
 /**
  * BERSERK → MASH → PHASE AWAY → FIRE (the abilities reviewer's loop): X when ready and mash while it lasts; when it
  * ends, a Phase step straight back (half a charge) and Ink Fire at the nearest; mash again in between. Never dodges.
@@ -1105,6 +1156,8 @@ export interface FightResult {
   phaseBlocked?: number;
   /** A9: damage dealt by source. */
   damage?: { melee: number; shuriken: number; fire: number };
+  /** A10: the reward's numbers. */
+  reward?: RewardStats;
 }
 
 export function fight(o: FightOpts): FightResult {
@@ -1244,7 +1297,47 @@ export function fight(o: FightOpts): FightResult {
     phaseBlocked: (kit.combat as unknown as { ab: { stepsRefunded: number } }).ab.stepsRefunded,
     phaseUses: log.filter((e) => (e.type as string) === 'abilityUsed' && e.p.id === 'phase' && !e.p.to).length,
     damage: damageBySource(log, pid),
+    reward: rewardStats(log, pid, sim.time),
   };
+}
+
+/** A10: the reward's numbers for one fight / gauntlet, from the events. */
+export interface RewardStats {
+  finishers: number;
+  healed: { finisher: number; boss: number };
+  spill: { fire: number; phase: number; berserk: number };
+  bestStreak: number;
+  maxTier: number;
+  /** Seconds spent at tier ≥ 1, ≥ 2 and 3. */
+  tierTime: [number, number, number];
+}
+export function rewardStats(log: readonly { type: string; p: Record<string, unknown>; time: number }[], pid: number, end: number): RewardStats {
+  const out: RewardStats = { finishers: 0, healed: { finisher: 0, boss: 0 }, spill: { fire: 0, phase: 0, berserk: 0 }, bestStreak: 0, maxTier: 0, tierTime: [0, 0, 0] };
+  let tier = 0;
+  let since = 0;
+  const close = (t: number) => {
+    for (let k = 1; k <= 3; k++) if (tier >= k) out.tierTime[k - 1] += t - since;
+    since = t;
+  };
+  for (const e of log) {
+    const t = e.type as string;
+    if (t === 'finisher' && e.p.attackerId === pid) out.finishers++;
+    else if (t === 'heal') {
+      if (e.p.source === 'boss') out.healed.boss += e.p.amount as number;
+      else out.healed.finisher += e.p.amount as number;
+    } else if (t === 'inkSpill') {
+      out.spill.fire += e.p.fire as number;
+      out.spill.phase += e.p.phase as number;
+      out.spill.berserk += e.p.berserk as number;
+    } else if (t === 'streak') {
+      close(e.time);
+      tier = e.p.tier as number;
+      out.maxTier = Math.max(out.maxTier, tier);
+      out.bestStreak = Math.max(out.bestStreak, e.p.count as number);
+    }
+  }
+  close(end);
+  return out;
 }
 
 /** A9: the player's damage dealt by source (hit events): melee (sword, drop, assassination), shuriken, Fire. */
@@ -1320,6 +1413,9 @@ export interface GauntletOpts {
   reactMax?: number;
 }
 export interface GauntletSummary {
+  /** A10: medians per run (finishers, pips healed by source, spill seconds, best streak, time at tiers ≥1/≥2/3), and how
+   *  many runs reached tier 3 / healed more than 4 pips from finishers. */
+  reward: { finishers: number; healedFinisher: number; healedBoss: number; spill: { fire: number; phase: number; berserk: number }; bestStreak: number; tierTime: [number, number, number]; tier3Runs: number; heal4Runs: number; maxHealFinisher: number };
   /** A9: median damage dealt per run by source. */
   damage: { melee: number; shuriken: number; fire: number };
   runs: number;
@@ -1360,9 +1456,27 @@ export function runGauntlet(o: GauntletOpts): GauntletSummary {
     diedIn[f] = (diedIn[f] ?? 0) + 1;
   }
   const dmed = (k: 'melee' | 'shuriken' | 'fire') => med(rs.map((r) => r.damage?.[k] ?? 0));
-  return { damage: { melee: dmed('melee'), shuriken: dmed('shuriken'), fire: dmed('fire') }, runs: n, wins: won.length, clear: med(won.map((r) => r.clear)), pipsLost: med(rs.map((r) => r.pipsLost)), pipsLostOnWins: med(won.map((r) => r.pipsLost)), berserksPerRun: berserks / n, diedIn };
+  const rw = rs.map((r) => r.reward!);
+  const reward = {
+    finishers: med(rw.map((x) => x.finishers)),
+    healedFinisher: med(rw.map((x) => x.healed.finisher)),
+    healedBoss: med(rw.map((x) => x.healed.boss)),
+    spill: { fire: med(rw.map((x) => x.spill.fire)), phase: med(rw.map((x) => x.spill.phase)), berserk: med(rw.map((x) => x.spill.berserk)) },
+    bestStreak: med(rw.map((x) => x.bestStreak)),
+    tierTime: [med(rw.map((x) => x.tierTime[0])), med(rw.map((x) => x.tierTime[1])), med(rw.map((x) => x.tierTime[2]))] as [number, number, number],
+    tier3Runs: rw.filter((x) => x.maxTier >= 3).length,
+    heal4Runs: rw.filter((x) => x.healed.finisher > 4).length,
+    maxHealFinisher: Math.max(0, ...rw.map((x) => x.healed.finisher)),
+  };
+  return {
+    reward, damage: { melee: dmed('melee'), shuriken: dmed('shuriken'), fire: dmed('fire') }, runs: n, wins: won.length, clear: med(won.map((r) => r.clear)), pipsLost: med(rs.map((r) => r.pipsLost)), pipsLostOnWins: med(won.map((r) => r.pipsLost)), berserksPerRun: berserks / n, diedIn };
 }
 /** One printable line for a GauntletSummary. */
 export const gauntletRow = (name: string, g: GauntletSummary): string =>
   `${name.padEnd(36)} ${String(g.wins).padStart(2)}/${g.runs} · clear ${Number.isNaN(g.clear) ? '—' : g.clear.toFixed(2) + ' s'} · pips lost ${g.pipsLost} (wins ${Number.isNaN(g.pipsLostOnWins) ? '—' : g.pipsLostOnWins}) · Berserks / run ${g.berserksPerRun.toFixed(2)} · died in fight ${JSON.stringify(g.diedIn)} · dmg melee/shuriken/fire ${g.damage.melee.toFixed(0)}/${g.damage.shuriken.toFixed(0)}/${g.damage.fire.toFixed(0)}`;
+/** A10: the reward line for a GauntletSummary. */
+export const rewardRow = (name: string, g: GauntletSummary): string => {
+  const r = g.reward;
+  return `${name.padEnd(36)} finishers ${r.finishers} · healed finisher/boss ${r.healedFinisher}/${r.healedBoss} (max ${r.maxHealFinisher}, >4 in ${r.heal4Runs} runs) · spill fire/phase/berserk ${r.spill.fire.toFixed(1)}/${r.spill.phase.toFixed(1)}/${r.spill.berserk.toFixed(1)} s · best streak ${r.bestStreak} · tier 3 in ${r.tier3Runs}/${g.runs} runs · time at tier ≥1/≥2/3 ${r.tierTime.map((t) => t.toFixed(1)).join('/')} s`;
+};
 
