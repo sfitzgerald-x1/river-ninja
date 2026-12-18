@@ -20,7 +20,7 @@
 //   - Wall freshness (plan §2 R1): a wall run, a wall jump and the double-jump refill need a FRESH wall.
 //   - The air dash is restored only by standing on the ground or finishing a mantle (R2).
 import type { AnimState, GameEvents, InputState, Level, SimContext, Solid, SurfaceKind } from '../../core/contract';
-import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, moveDirWorld } from '../../core/contract';
+import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec2, Vec3 } from '../../core/math';
 import { boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
 import { bodyBox, type Contacts, type WallContact } from '../../core/physics';
@@ -65,7 +65,20 @@ export const LOCAL = {
   wadeMinDepth: 0.05,
   /** A jump into a climbable face within this angle of its normal climbs even at sprint speed (lead ruling). */
   climbHeadOnDeg: 30,
+  // --- steep-slope slide (terrain steeper than core's MAX_WALK_SLOPE_DEG under an airborne body) ---
+  /** Coulomb friction along the slope (× normal force): 52° still clearly slides. */
+  steepFriction: 0.3,
+  /** Linear drag on the slide speed, 1/s: sets the terminal speed (≈ 9 m/s on 60°, ≈ 7.6 m/s on 52°). */
+  steepDrag: 2.5,
+  /** Sideways steering acceleration (m/s²) and cap (m/s) while sliding: aim the slide, never climb it. */
+  steepSteerAccel: 10,
+  steepSideMax: 3,
+  /** Sliding scree is audible above this speed (noise radius STEALTH.noiseRun). */
+  steepNoiseSpeed: 3,
 } as const;
+/** Ground contacts whose normal y is below this are too steep to stand on (core's MAX_WALK_SLOPE_DEG): slide. */
+const STEEP_NY = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+
 /** cos(climbHeadOnDeg), with a 1e-9 tolerance so an exact 30° approach is head-on in every orientation (float rounding). */
 const HEAD_ON_COS = Math.cos(LOCAL.climbHeadOnDeg * (Math.PI / 180)) - 1e-9;
 
@@ -260,6 +273,11 @@ export class Motor implements MotorView {
   private takeoffTick = false;
   /** The current wall run (and the airtime after it) started without a jump (ground, slide, walk off an edge). */
   private runFromGround = false;
+  /** Normal of the too-steep terrain the body rested on in the last move (null: none). */
+  private steepN: Vec3 | null = null;
+  /** Sliding down a too-steep slope (mode stays 'air'; view anim 'slide'). */
+  steepSliding = false;
+  private steepS = 0;
   /** Recent shoreline: the last grounded pose that was dry and hazard-free (centre of the hazard-return search). */
   shore: Vec3 = { x: 0, y: 0, z: 0 };
   /** Last checkpoint (set by the Player): a fallback of the validated return search. */
@@ -384,6 +402,9 @@ export class Motor implements MotorView {
     this.jumpAir = false;
     this.runAir = false;
     this.runFromGround = false;
+    this.steepN = null;
+    this.steepSliding = false;
+    this.steepS = 0;
     this.fallT = 0;
     this.vPre = { x: 0, y: 0, z: 0 };
     this.clearQueued();
@@ -1012,6 +1033,35 @@ export class Motor implements MotorView {
     this.airMove(k);
   }
 
+  /**
+   * STEEP-SLOPE SLIDE (lead ruling v2.2): airborne and resting on terrain steeper than core's MAX_WALK_SLOPE_DEG, the
+   * body slides down the fall line — gravity along the surface minus Coulomb friction (steepFriction) and linear drag
+   * (steepDrag) — with no control into the slope and reduced sideways steering (steepSteerAccel, ≤ steepSideMax).
+   * It is not ground: no ground / coyote jump, no roll, no air-resource refresh (a remaining double jump / air dash may
+   * be used); it exits to 'ground' on walkable ground (keeping the downhill momentum; 'slide' with C held) or to plain
+   * air when it leaves the surface. Mode stays 'air' (combat: air actions only); the view shows 'slide'.
+   */
+  private steepSlide(k: Ctl, n: Vec3): void {
+    const dt = this.ctx.dt;
+    const ny = clamp(n.y, 0, 1);
+    const sinT = Math.sqrt(1 - ny * ny);
+    const down = unitXZ({ x: n.x, y: 0, z: n.z }); // horizontal fall line (the normal leans downhill)
+    const side = { x: -down.z, y: 0, z: down.x };
+    if (this.steepS === 0) this.steepS = Math.max(0, dotXZ(this.vel, down)) / Math.max(ny, 0.2); // carry downhill speed in
+    const acc = MOVE.gravity * (sinT - LOCAL.steepFriction * ny) - LOCAL.steepDrag * this.steepS;
+    this.steepS = Math.max(0, this.steepS + acc * dt);
+    let lateral = dotXZ(this.vel, side);
+    const steer = k.wishMag > 0.1 && k.d.allowTurn ? dotXZ(k.wish, side) : 0;
+    if (steer !== 0) lateral += steer * LOCAL.steepSteerAccel * dt;
+    else lateral -= Math.sign(lateral) * Math.min(Math.abs(lateral), LOCAL.steepSteerAccel * dt);
+    lateral = clamp(lateral, -LOCAL.steepSideMax, LOCAL.steepSideMax);
+    const along = this.steepS * ny; // horizontal component of the surface speed
+    this.vel.x = down.x * along + side.x * lateral;
+    this.vel.z = down.z * along + side.z * lateral;
+    this.vel.y = -this.steepS * sinT - 0.5; // follow the surface down (physics keeps the feet on it)
+    if (Math.hypot(this.vel.x, this.vel.z) > 0.3) this.yaw = dampAngle(this.yaw, yawOf(this.vel), MOVE.turnRate, dt); // feet-first down the fall line
+  }
+
   private underDeepWater(): boolean {
     const w = this.ctx.physics.waterAt(this.pos.x, this.pos.z);
     return !!w && w.depth >= MOVE.shallowDepth && this.pos.y < w.surfaceY - 0.02;
@@ -1027,18 +1077,33 @@ export class Motor implements MotorView {
         this.jumpCutArmed = false;
       }
     }
-    this.airControl(k);
+    const sliding = !!this.steepN && this.vel.y <= 0; // resting on a too-steep slope (not rising away from it)
+    if (!sliding) this.steepS = 0;
+    this.steepSliding = sliding;
+    if (sliding) this.steepSlide(k, this.steepN!);
+    else {
+      this.airControl(k);
+      this.vel.y = applyGravity(this.vel.y, this.ctx.dt, input.down.jump, d.gravityScale);
+    }
     if (this.crouched) this.tryStand();
-    this.vel.y = applyGravity(this.vel.y, this.ctx.dt, input.down.jump, d.gravityScale);
     const prevY = this.pos.y;
     this.move(false);
-    if (this.airWater(prevY)) return;
+    if (this.airWater(prevY)) {
+      this.steepSliding = false;
+      return;
+    }
     if (this.grounded) {
+      const fromSlide = this.steepSliding;
+      this.steepSliding = false;
+      this.steepS = 0;
       this.land();
-      if (d.allowParkour && input.down.sneak && this.sneakPressT <= MOVE.jumpBuffer + EPS && this.speedXZ() >= MOVE.slideMinSpeed) this.startSlide();
+      // off a steep slide with C held: keep sliding on the walkable ground below
+      const sneakSlide = input.down.sneak && (fromSlide || this.sneakPressT <= MOVE.jumpBuffer + EPS);
+      if (d.allowParkour && sneakSlide && this.speedXZ() >= MOVE.slideMinSpeed) this.startSlide();
       else this.setMode('ground');
       return;
     }
+    if (this.steepN) this.canCoyote = false; // a too-steep slope is not ground: no coyote / ground jump from it
     if (d.allowParkour) this.airParkour(k);
   }
 
@@ -1215,9 +1280,10 @@ export class Motor implements MotorView {
       this.setMode('ground');
       return;
     }
-    if ((this.runUp || movingUp) && !this.noGrabFromGroundRun(this.attachSolid)) {
+    if (this.runUp || movingUp) {
       const L = this.ledgeAhead(n);
-      if (L && this.tryHang(L, k)) return;
+      // gate on the ledge actually found: it may belong to an ADJACENT (climbable) solid, not the wall being run
+      if (L && !this.noGrabFromGroundRun(L.solid) && this.tryHang(L, k)) return;
     }
     if (!this.touching(n)) {
       if (this.runUp) return this.endRunUp(k);
@@ -1983,11 +2049,6 @@ export class Motor implements MotorView {
 
   // ------------------------------------------------------------------ safe ground (hazard return)
   /**
-   * Is `pos` a valid hazard-return point? The full STANDING body fits there, is supported, stays inside the level
-   * bounds, keeps MOVE.hazardMarginXZ from every 'deepWater' / 'killVolume' zone, and any river there is shallower
-   * than MOVE.shallowDepth.
-   */
-  /**
    * The validated return search (hazards, blocked mantles): the shoreline and rings around it (0.5 m steps out to
    * MOVE.safeReturnRadius), then the last safe ground and its rings, then the checkpoint, then the level spawn — each
    * accepted only at its settled, validated pose. Null when nothing anywhere validates.
@@ -2370,6 +2431,8 @@ export class Motor implements MotorView {
     this.grounded = c.grounded;
     this.groundSolid = c.grounded ? c.groundSolid : null;
     this.walls = c.walls;
+    // resting on terrain too steep to stand on (core reports the contact but does not ground the body)
+    this.steepN = !c.grounded && c.groundSolid === null && c.groundNormal.y < STEEP_NY ? { ...c.groundNormal } : null;
     return c;
   }
 
@@ -2395,7 +2458,9 @@ export class Motor implements MotorView {
     if (!dry && sp < MOVE.skimMinSpeed) this.calmTick(); // standing / wading in water
     if (dry) {
       this.dryReset();
-      if (!ph.inZone(b, 'deepWater') && !ph.inZone(b, 'killVolume')) this.shore = { ...this.pos };
+      // (never on terrain too steep to stand on: core may keep a body snap-grounded running down a steep slope)
+      const walkable = !!this.groundSolid || ph.terrain.normal(this.pos.x, this.pos.z).y >= STEEP_NY;
+      if (walkable && !ph.inZone(b, 'deepWater') && !ph.inZone(b, 'killVolume')) this.shore = { ...this.pos };
     }
     if (this.mode === 'ground') {
       const safe = this.safePose(ph, this.pos);
@@ -2462,6 +2527,7 @@ export class Motor implements MotorView {
         if (sp > MOVE.runSpeed + 1 || (this.sprintLatched && sp > MOVE.runSpeed * 0.95)) return 'sprint';
         return 'run';
       case 'air':
+        if (this.steepSliding) return 'slide';
         if (this.vel.y > 0) return this.lastJump === 'wall' || this.lastJump === 'ledge' ? 'wallJump' : this.lastJump === 'double' ? 'doubleJump' : 'jump';
         return 'fall';
       case 'wallRun':

@@ -92,15 +92,17 @@ function driveAt(deg: number, input: (i: number) => InputSpec, steps = 240, z0 =
   let peak = 0;
   let flips = 0;
   let invalid = 0;
+  let maxZ = -Infinity;
   let prevGrounded = true;
   for (let i = 0; i < steps; i++) {
     r.step(input(i));
     peak = Math.max(peak, r.p.pos.y);
+    maxZ = Math.max(maxZ, r.p.pos.z);
     if (r.p.motor.grounded !== prevGrounded && r.p.pos.z > 9) flips++;
     prevGrounded = r.p.motor.grounded;
     if (!r.sim.physics.isFree(r.p.bounds())) invalid++;
   }
-  return { r, peak, flips, invalid };
+  return { r, peak, flips, invalid, maxZ };
 }
 /** Does core block sustained climbing of a 60° slope (the d591e43 fix)? */
 const CORE_BLOCKS_STEEP = driveAt(60, () => ({ down: ['forward', 'sprint'] }), 180).peak < 1;
@@ -119,9 +121,39 @@ describe.skipIf(!CORE_BLOCKS_STEEP)('steep terrain (needs core slope fix d591e43
   for (const deg of [55, 70])
     for (const [name, input] of INPUTS)
       it(`${name} into a ${deg}° slope: blocked cleanly — no gain above 0.5 m, no ground / air flapping, every pose free`, () => {
-        const { peak, flips, invalid } = driveAt(deg, input);
+        const { peak, flips, invalid, maxZ } = driveAt(deg, input, 240, 7); // start 3 m from the foot
+        expect(maxZ, 'reached the ramp (a "blocked" test must first prove the body got there)').toBeGreaterThanOrEqual(9.5);
         expect(invalid).toBe(0);
         expect(peak, `peak ${peak.toFixed(2)} m`).toBeLessThanOrEqual(0.5);
         expect(flips, `grounded flips ${flips}`).toBeLessThanOrEqual(2);
       });
+});
+
+describe('item 5 (review B1): paired walls — the ledge actually found decides, not the wall being run', () => {
+  // a long wall to run along, ending where an adjacent lower ledge (2.5 m) starts — run along the first, reach the second
+  for (const [src, dst, allowed] of [
+    ['plain', 'climbable', false],
+    ['climbable', 'climbable', false],
+    ['plain', 'plain', true],
+    ['climbable', 'plain', true],
+  ] as const)
+    it(`ground-started run on a ${src} wall into an adjacent ${dst} ledge, no Space: ${allowed ? 'may hang + mantle onto it' : 'never lifted onto it'}`, () => {
+      const solids: Solid[] = [
+        { id: 1210, box: box3(-45, 0, 10, 0.5, 8, 11), material: 'stone', climbable: src === 'climbable' },
+        { id: 1211, box: box3(0.5, 0, 10, 40, 2.5, 11), material: 'stone', climbable: dst === 'climbable' },
+      ];
+      const yaw = Math.PI / 4;
+      const r = rig({ x: -10, y: 0, z: 2 }, { yaw, level: flat(solids) });
+      let ranOn = false;
+      let onLedge = false;
+      const seen: MotorMode[] = [];
+      for (let i = 0; i < 300; i++) {
+        r.step({ down: ['forward', 'sprint'], yaw });
+        if (seen.at(-1) !== r.p.motor.mode) seen.push(r.p.motor.mode);
+        if (r.p.motor.mode === 'wallRun') ranOn = true;
+        if (onTop(r, 2.5, (s) => s.id === 1211)) onLedge = true;
+      }
+      expect(ranOn, 'reached and ran the first wall').toBe(true);
+      expect(onLedge, seen.join('>')).toBe(allowed);
+    });
 });

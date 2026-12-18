@@ -9,7 +9,7 @@ import type { StealthProfile } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
 import { MOVE, PLAYER, PLAYER_ID, STEALTH } from '../shared/tuning';
-import { Motor } from './motor';
+import { LOCAL, Motor } from './motor';
 
 export class Player implements PlayerActor {
   readonly id: number;
@@ -212,6 +212,7 @@ export class Player implements PlayerActor {
       if (m.wading) n *= MOVE.waterNoiseMul; // shallow water is loud, sneaking or not
     } else if (m.mode === 'slide' || m.mode === 'wallRun' || m.mode === 'dodge') n = STEALTH.noiseRun;
     else if (m.mode === 'swim' && sp >= 0.5) n = STEALTH.noiseWalk;
+    else if (m.steepSliding && sp > LOCAL.steepNoiseSpeed) n = STEALTH.noiseRun; // sliding scree is audible
     if (landImpact > STEALTH.noiseLandSpeed) n = Math.max(n, STEALTH.noiseLand);
     return n;
   }
