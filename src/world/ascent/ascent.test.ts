@@ -194,6 +194,39 @@ describe('the ascent (buildAscent)', () => {
     expect(problems).toEqual([]);
   });
 
+  it('each seal is a tall gate: when it opens (bossDefeated) only the leaves (Fort.seal) go — posts and lintel stay, the opening ≥ 2 m wide with ≥ 2.2 m of headroom, and the route walks through it (the real player: ascentDrive)', T, () => {
+    for (const f of level.forts) {
+      const seal = f.seal?.[0];
+      if (!seal) continue;
+      const wide = seal.max.x - seal.min.x >= seal.max.z - seal.min.z;
+      const touch = (b: { min: { x: number; z: number }; max: { x: number; z: number } }) => Math.max(seal.min.x - b.max.x, 0, b.min.x - seal.max.x) <= 0.01 && Math.max(seal.min.z - b.max.z, 0, b.min.z - seal.max.z) <= 0.01;
+      const posts = level.solids.filter((s) => s.tag === 'seal-post' && touch(s.box));
+      const lintel = level.solids.filter((s) => s.tag === 'seal-lintel' && touch(s.box));
+      expect(posts.length, `fort ${f.id}: two posts`).toBe(2);
+      expect(lintel.length, `fort ${f.id}: one lintel`).toBe(1);
+      // nothing but the leaves in the opening: no other solid overlaps the leaves' box
+      const inOpening = level.solids.filter((s) => s.box.min.x < seal.max.x - 0.01 && s.box.max.x > seal.min.x + 0.01 && s.box.min.z < seal.max.z - 0.01 && s.box.max.z > seal.min.z + 0.01 && s.box.min.y < seal.max.y - 0.01 && s.box.max.y > seal.min.y + 0.3 && s.tag !== 'temple-step');
+      expect(inOpening.map((s) => `${s.tag} ${s.id}`), `fort ${f.id}: the opening is clear once the leaves go`).toEqual([]);
+      const width = wide ? seal.max.x - seal.min.x : seal.max.z - seal.min.z;
+      const head = lintel[0].box.min.y - seal.min.y;
+      expect(width).toBeGreaterThanOrEqual(2);
+      expect(head).toBeGreaterThanOrEqual(2.2);
+      // a walk leg of the run crosses the seal's plane within the opening
+      const mid = wide ? (seal.min.z + seal.max.z) / 2 : (seal.min.x + seal.max.x) / 2;
+      const crossed = ASCENT_ROUTE.some((p, i) => {
+        if (i === 0 || p.move !== 'walk') return false;
+        const q = ASCENT_ROUTE[i - 1];
+        const [a, c] = wide ? [q.z - mid, p.z - mid] : [q.x - mid, p.x - mid];
+        if (a * c > 0) return false;
+        const t = a / (a - c || 1);
+        const u = wide ? q.x + (p.x - q.x) * t : q.z + (p.z - q.z) * t;
+        return wide ? u > seal.min.x && u < seal.max.x : u > seal.min.z && u < seal.max.z;
+      });
+      console.log(`gate of fort ${f.id}: opening ${width.toFixed(2)} m × ${head.toFixed(2)} m under the lintel (top ${lintel[0].box.max.y.toFixed(2)}); a walk leg crosses it: ${crossed}`);
+      expect(crossed, `fort ${f.id}: the route walks through`).toBe(true);
+    }
+  });
+
   it('THE HARD LINE\'s solids (the measured lip reach): A3\'s gate cut back to the old seal (top 54.88, no lintel) is caught — the standing wall pair 4.2 m over the floor lands on it', T, () => {
     const l: Level = structuredClone(level);
     const A = arenasOf(l).find((a) => a.stop === 'A3')!;

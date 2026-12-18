@@ -15,7 +15,6 @@ import { roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
 import { ARENAS, BOSS_IDS, buildArenas, keepArenas, setClass } from './arenas';
 import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
-import { MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
@@ -912,6 +911,26 @@ function farBankBeforeReveal(b: LevelBuilder, x: number, z: number): boolean {
   return rx !== null && x < rx;
 }
 
+/** Trees placed before the rocks: any trunk now within 1.2 m of a rock (box to box, x/z) is removed with its decor. */
+function dropCrowdedTrees(b: LevelBuilder): void {
+  const rocks = b.solids.filter((s) => s.tag === 'rock' || s.material === 'rock');
+  if (!rocks.length) return;
+  const gap = (a: Box3, c: Box3) => Math.hypot(Math.max(a.min.x - c.max.x, 0, c.min.x - a.max.x), Math.max(a.min.z - c.max.z, 0, c.min.z - a.max.z));
+  const drop = new Set<number>();
+  for (const t of b.solids) {
+    if (t.tag !== 'trunk') continue;
+    if (rocks.some((r) => r !== t && gap(t.box, r.box) < 1.2)) drop.add(t.id);
+  }
+  if (!drop.size) return;
+  const at = new Set<string>();
+  for (const t of b.solids) if (drop.has(t.id)) at.add(`${Math.round(((t.box.min.x + t.box.max.x) / 2) * 100)},${Math.round(((t.box.min.z + t.box.max.z) / 2) * 100)}`);
+  for (let i = b.solids.length - 1; i >= 0; i--) if (drop.has(b.solids[i].id)) b.solids.splice(i, 1);
+  for (let i = b.decor.length - 1; i >= 0; i--) {
+    const d = b.decor[i];
+    if ((d.kind === 'pine' || d.kind === 'blossom' || d.kind === 'maple') && at.has(`${Math.round(d.pos.x * 100)},${Math.round(d.pos.z * 100)}`)) b.decor.splice(i, 1);
+  }
+}
+
 /** In the reveal's river-bank clearing: the last 20 m of the road, within REVEAL_CLEARING.bank m (+ r) of the bank. */
 function inRevealClearing(b: LevelBuilder, x: number, z: number, r = 0): boolean {
   if (z < REVEAL_CLEARING.z0 - r) return false;
@@ -1189,13 +1208,15 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   const seals: Record<string, Box3 | null> = {};
   for (const q of sealList) {
     const bx = q.box;
+    // (from the layout's shelves, not the noisy ground: the gate is the same on every seed — the closure judges it on
+    // the real terrain)
     let rim = bx.max.y;
     const wide = bx.max.x - bx.min.x >= bx.max.z - bx.min.z;
     for (let t = 0; t <= 1.0001; t += 0.1)
       for (const off of [-1.5, -0.75, 0.75, 1.5]) {
         const x = wide ? bx.min.x + (bx.max.x - bx.min.x) * t : (bx.min.x + bx.max.x) / 2 + off;
         const z = wide ? (bx.min.z + bx.max.z) / 2 + off : bx.min.z + (bx.max.z - bx.min.z) * t;
-        rim = Math.max(rim, b.th(x, z));
+        rim = Math.max(rim, info.shelf(x, z));
       }
     const arena = stopOf(q.arena);
     const g = info.shelfIndex((arena.pad!.x0 + arena.pad!.x1) / 2, (arena.pad!.z0 + arena.pad!.z1) / 2);
@@ -1205,12 +1226,10 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
     for (let dx = -SEAL_RULE.radius; dx <= SEAL_RULE.radius; dx += 1)
       for (let dz = -SEAL_RULE.radius; dz <= SEAL_RULE.radius; dz += 1) {
         if (Math.hypot(dx, dz) > SEAL_RULE.radius) continue;
-        // (walkable ground only: a bank face steeper than the walk limit is slid off, not stood on)
-        // (capped at the floor + SEAL_RULE.ground: higher ground on the arena's side is a hillside the arena's own
-        // containment keeps out of reach — the validator's closure judges the gate either way)
-        if (info.shelfIndex(cx + dx, cz + dz) <= g && b.hf.slopeDeg(cx + dx, cz + dz) <= MAX_WALK_SLOPE_DEG) low = Math.max(low, Math.min(b.th(cx + dx, cz + dz), arena.y + SEAL_RULE.ground));
+        // (the arena side's shelves, to the floor + SEAL_RULE.ground: higher is a hillside its containment keeps away)
+        if (info.shelfIndex(cx + dx, cz + dz) <= g) low = Math.max(low, Math.min(info.shelf(cx + dx, cz + dz), arena.y + SEAL_RULE.ground));
       }
-    const top = r3(Math.ceil(Math.max(rim, low + SEAL_RULE.over) * 10) / 10);
+    const top = r3(Math.ceil(Math.max(rim, low + SEAL_RULE.over) * 2) / 2);
     // the parts: posts 1 m at the span's ends, a 1 m lintel over all, the leaves between the posts — all over the seal's
     // whole footprint (the leaves' top is covered everywhere)
     const L = SEAL_RULE.lintel;
@@ -1321,8 +1340,10 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // natural rock is round (the lead's rule): every rock box the relief, the landform pass and I placed becomes the round
   // solid inscribed in it (runnable / grab faces, seals and ≤ 0.5 m boxes stay)
   const rocksRounded = roundRocks(b);
-  mark('landformRocks+round');
   void rocksRounded;
+  // a tree whose trunk the rocks now crowd (< 1.2 m: a body always passes between) goes, trunk and decor
+  dropCrowdedTrees(b);
+  mark('landformRocks+round');
   // --- hazards: the flowing river (not the pond, not the court's channel), a kill volume under everything
   // (merged: a few large boxes, each ceiling between the wading line and the deep bodies' feet — ascent/hazards.ts)
   for (const box of mergedDeepWater(water.reaches, [water.pond, channel], b.hf, bounds).boxes) b.zone('deepWater', box, 'river');
