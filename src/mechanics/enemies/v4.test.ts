@@ -1531,6 +1531,31 @@ describe('v5.1 — ambush trigger, discovery, evidence order, lethal hits, roste
       expect(n.alive(), k).toBe(true);
     }
   });
+  it('8b (lip 2): the DEFENSIVE BACK-STEP from a lip keeps the plain rule (the inward exception is the push\'s opt-in) — a hop inward travels as before', () => {
+    const w = setup([spawn(900, at(0.29, 3, 0), -PI / 2)], at(-6, 3, -4), flatLevel([solid(box3(-10, 0, -5, 0, 3, 5))]));
+    const n = w.ninjas[0];
+    w.run(0.05);
+    n.pos.x = 0.29;
+    w.step();
+    expect(n['grounded']).toBe(true);
+    const x0 = n.pos.x;
+    const h = makeHit(w.player, n, { kind: 'swipe', damage: 1, knockback: 0 });
+    h.knockback = { x: -1, y: 0, z: 0 }; // the blow comes from the void side (+x): the hop goes inward (−x)
+    deliverHit(w.ctx(), n, h);
+    let ticks = 0;
+    let travel = 0;
+    for (let i = 0; i < 60 && n.debug().action === 'backstep'; i++) {
+      w.player.health.invuln = 5;
+      w.step(emptyInput());
+      ticks++;
+      travel = Math.max(travel, Math.abs(n.pos.x - x0));
+    }
+    if (LOG) console.log(`[lip 2] back-step: ${ticks} ticks, travel ${travel.toFixed(3)} m, feet ${n.pos.y.toFixed(3)}`);
+    expect(ticks).toBeGreaterThan(0);
+    expect(ticks).toBeLessThanOrEqual(3);
+    expect(travel).toBeLessThan(0.03);
+    expect(n.pos.y).toBeGreaterThan(2.9);
+  });
   it('8 (v5.6): a blade held on a 3 m ledge by its footprint (centre 0.29 m past the lip) can be pushed INWARD onto the deck; outward it still stops (drop limit)', () => {
     const push = (dx: number) => {
       const w = setup([spawn(900, at(0.29, 3, 0), PI)], at(-6, 3, -4), flatLevel([solid(box3(-10, 0, -5, 0, 3, 5))]));

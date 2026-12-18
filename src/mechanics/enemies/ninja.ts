@@ -2218,7 +2218,7 @@ export class NinjaActor implements EnemyActor {
     if (step > 0) {
       const rx = pu.dir.x * step;
       const rz = pu.dir.z * step;
-      const r = this.resolvedMove(ctx, rx, rz, TACTICS.pushMaxDrop, pu.support);
+      const r = this.resolvedMove(ctx, rx, rz, TACTICS.pushMaxDrop, pu.support, 0, true);
       if (r) {
         const moved = Math.hypot(r.pos.x - this.pos.x, r.pos.z - this.pos.z);
         this.pos.x = r.pos.x;
@@ -2256,7 +2256,7 @@ export class NinjaActor implements EnemyActor {
    * each axis alone (safe components are kept). Returns the resolved feet position, or null (refused).
    */
   /** (Returns the accepted displacement too: dx, dz — the whole step or one axis of it.) */
-  private resolvedMove(ctx: SimContext, dx: number, dz: number, maxDrop: number, support0: number, vy = 0): { pos: Vec3; dx: number; dz: number } | null {
+  private resolvedMove(ctx: SimContext, dx: number, dz: number, maxDrop: number, support0: number, vy = 0, inwardFromLip = false): { pos: Vec3; dx: number; dz: number } | null {
     const phys = ctx.physics;
     const startBox = bodyBox({ pos: this.pos, radius: R, height: H });
     // the fall column under the body (its footprint down to the ground below it). The START is judged generously (any
@@ -2294,9 +2294,11 @@ export class NinjaActor implements EnemyActor {
       if (touched.length && touched.some((z) => boxesOverlap(end, z)) && exitUnion(end, touched) >= exitUnion(startBox, touched) - 1e-6) return null;
       // support under the body's INNER half (a body whose centre hangs over an edge is not supported there)
       if (Number.isFinite(maxDrop) && support0 - innerSupport(phys, tmp.pos.x, tmp.pos.z, tmp.pos.y + MOVE.stepHeight + 0.05) > maxDrop) {
-        // INWARD from a lip (v5.6): a body held on a ledge by its footprint (its centre past the lip) may move onto
-        // the support — the full-footprint ground is kept and its overlap with that top is kept or grown; any other
-        // move past the drop limit (outward, off the edge) is still refused
+        // INWARD from a lip (v5.6; lip 2: OPT-IN — only the sprint push asks for it, and only from GROUNDED support;
+        // the back-step and every other caller keep the plain rule): a body held on a ledge by its footprint (its
+        // centre past the lip) may move onto the support — the full-footprint ground is kept and its overlap with that
+        // top is kept or grown; any other move past the drop limit (outward, off the edge) is still refused
+        if (!inwardFromLip || !this.grounded) return null;
         const top0 = footprintGround(phys, this.pos);
         const top1 = footprintGround(phys, tmp.pos);
         const inward = Number.isFinite(top0) && support0 - top0 <= maxDrop && top1 >= top0 - 1e-6 && supportOverlap(phys, tmp.pos, top0) >= supportOverlap(phys, this.pos, top0) - 1e-9;
