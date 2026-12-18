@@ -10,6 +10,8 @@ const nodes = () => Array.from({ length: count }, () => new T.Vector3());
 /** World-space Verlet chain. Drag toward a travelling gust keeps a readable S
  * curve even when the camera looks down the length of the sprinting scarf. */
 export class Scarf {
+  // Offset apparent wind for a turn without rotating the actor root.
+  turnLag = 0;
   readonly points = nodes();
   private old = nodes();
   private delta = new T.Vector3();
@@ -19,7 +21,6 @@ export class Scarf {
   private fw = new T.Vector3();
   private right = new T.Vector3();
   private fresh = true;
-  turnLag = 0;
   private gustPhase = 0;
   private rage = 0;
   readonly mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
@@ -127,6 +128,7 @@ export class Scarf {
     return Math.max(0, collar + (head + 0.04 - collar) * rise - p.y);
   }
   update(v: CharacterView, neck: T.Vector3, yaw: number, dt: number, time: number, floor?: T.Plane) {
+    yaw += this.turnLag;
     const pts = this.points,
       prev = this.old;
     const len =
@@ -160,7 +162,7 @@ export class Scarf {
     const halfWidth = this.mesh.material.uniforms.width.value;
     const n = v.wallNormal;
     const plane = n ? n.x * v.pos.x + n.z * v.pos.z - BODY_SIZE[v.kind].radius + halfWidth : 0;
-    this.facing.setFromAxisAngle(T.Object3D.DEFAULT_UP, yaw + this.turnLag);
+    this.facing.setFromAxisAngle(T.Object3D.DEFAULT_UP, yaw);
     const fw = this.fw.set(0, 0, 1).applyQuaternion(this.facing),
       right = this.right.set(-1, 0, 0).applyQuaternion(this.facing);
     const dx = -(fw.x * 0.65 + v.vel.x * 0.083),
