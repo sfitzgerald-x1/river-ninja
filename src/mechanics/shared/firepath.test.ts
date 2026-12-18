@@ -36,6 +36,16 @@ describe('fire path (shared/firepath.ts)', () => {
     expect(fireLeavesPath(w.ctx(), from, to, { rect, candidate: { pos: { ...to }, radius: 1.2 } })).toBe(false);
   });
 
+  it('several candidates together (a fire line) block as their union: a line across the whole rect leaves no route', () => {
+    const w = world();
+    const from = w.ground(-18, 5);
+    const to = w.ground(-12, 5);
+    const line: { pos: Vec3; radius: number }[] = [];
+    for (let z = -2; z <= 12; z += 1.0) line.push({ pos: w.ground(-15, z), radius: 0.9 });
+    expect(fireLeavesPath(w.ctx(), from, to, { rect, candidates: line })).toBe(false);
+    expect(fireLeavesPath(w.ctx(), from, to, { rect, candidates: line.slice(0, 4) })).toBe(true); // a short line is walked round
+  });
+
   it("fire burning the player's feet may be walked out of; a hostile patch he is NOT standing in blocks from the first edge", () => {
     const w = world();
     const from = w.ground(-18, 5);

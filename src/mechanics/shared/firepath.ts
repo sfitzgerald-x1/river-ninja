@@ -19,6 +19,8 @@ export interface FirePathOptions {
   cell?: number;
   /** A patch being considered (centre on the ground, radius): it burns as if lit. */
   candidate?: { pos: Vec3; radius: number } | null;
+  /** Several patches being considered together (a fire line's discs, a fan's patches): each blocks like `candidate`. */
+  candidates?: { pos: Vec3; radius: number }[];
   /** Half-width of the swept player (m). */
   halfWidth?: number;
 }
@@ -34,7 +36,8 @@ export function fireLeavesPath(ctx: SimContext, from: Vec3, to: Vec3, o: FirePat
   const cx = (i: number) => r.x0 + (i + 0.5) * step;
   const cz = (j: number) => r.z0 + (j + 0.5) * step;
   // the CANDIDATE is never "safe" to start in: a candidate over the player's own feet leaves no route
-  if (o.candidate && Math.hypot(from.x - o.candidate.pos.x, from.z - o.candidate.pos.z) <= o.candidate.radius + hw) return false;
+  const cands = [...(o.candidate ? [o.candidate] : []), ...(o.candidates ?? [])];
+  if (cands.some((c) => Math.hypot(from.x - c.pos.x, from.z - c.pos.z) <= c.radius + hw)) return false;
   // the patches that burn the PLAYER (any faction but his) and, among them, those burning his starting feet
   const hostile = fire.views().filter((v) => v.faction !== 'player');
   const covers = (v: { pos: Vec3; radius: number }, p: Vec3) => p.y >= v.pos.y - FIRE.below && p.y <= v.pos.y + FIRE.height && Math.hypot(p.x - v.pos.x, p.z - v.pos.z) <= v.radius;
@@ -42,7 +45,7 @@ export function fireLeavesPath(ctx: SimContext, from: Vec3, to: Vec3, o: FirePat
   const inStart = (p: Vec3) => startPatches.some((v) => covers(v, p));
   /** Burning that blocks always: the candidate, or a hostile patch the player did NOT start in. */
   const blocks = (p: Vec3) => {
-    if (o.candidate && Math.hypot(p.x - o.candidate.pos.x, p.z - o.candidate.pos.z) <= o.candidate.radius + hw) return true;
+    if (cands.some((q) => Math.hypot(p.x - q.pos.x, p.z - q.pos.z) <= q.radius + hw)) return true;
     if (!fire.burns(ctx, p, 'player')) return false; // (water etc.: no patch burns there)
     return hostile.some((v) => !startPatches.includes(v) && covers(v, p));
   };
