@@ -61,8 +61,10 @@ describe('C4: who a throw goes to (the wiring of pickThrowTarget / throwAim)', (
     w.settle();
     w.step(view(w, 0));
     expect(whoAt(w, throwTarget(w))?.id).toBe(50);
+    // (T1.4: beyond range ON the crosshair a straight throw WOULD hit it — the first-contact correction marks what is
+    // really hit; off the crosshair beyond range nothing is picked and nothing is hit)
     for (const [deg, dist] of [
-      [0, COMBAT.throwAutoRange + 3],
+      [4, COMBAT.throwAutoRange + 3],
       [COMBAT.throwAutoConeDeg + 8, 8],
       [180, 6],
     ]) {

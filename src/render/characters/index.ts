@@ -419,16 +419,19 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private offFire?: () => void;
   private offStep?: () => void;
   private offHit?: () => void;
+  private offSwipe?: () => void;
   attach(events: EventBus<GameEvents>, eventTime?: () => number) {
     this.offFire?.();
     this.offStep?.();
     this.offHit?.();
+    this.offSwipe?.();
     // The game can give us the exact end of this step, even when scaled.
     // Event-only viewers assume the first fixed tick since their last pose.
     this.offHit = events.on('hit', (e) => {
       const actor = this.actors.get(e.targetId);
       if (actor && actor.kind !== 'player') actor.hitAt = eventTime?.() ?? this.lastSync + FIXED_DT;
     });
+    this.offSwipe = events.on('swipe', (e) => this.actors.get(e.ownerId)?.rig.swipe(e));
     this.offFire = events.on('abilityUsed', (e) =>
       this.actors.get(e.ownerId)?.rig.abilities?.use(e, eventTime?.() ?? this.lastSync + FIXED_DT),
     );
@@ -550,6 +553,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.offFire?.();
     this.offStep?.();
     this.offHit?.();
+    this.offSwipe?.();
     this.actors.forEach((a) => a.dispose());
     this.actors.clear();
     this.hearths.length = this.lamps.length = 0;
