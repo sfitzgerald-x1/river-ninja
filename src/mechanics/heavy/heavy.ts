@@ -19,7 +19,8 @@ import { angleDiff, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from 
 import { bodyBox, type Body } from '../../core/physics';
 import { hazardAt, NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx } from '../shared/damage';
-import { classVariance, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
+import { classVariance, isBossActor, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
+import { fireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting } from '../shared/perception';
@@ -122,6 +123,12 @@ export class HeavyActor implements EnemyActor {
   private readonly variance: { speed: number; cooldown: number };
   private readonly post: Vec3;
   private readonly postYaw: number;
+  // ESCORT (a living, engaged boss in its squad / fort): hold footwork, token rest, fire discipline (HEAVY.escort)
+  private escortBoss: Actor | null = null;
+  private escortRestUntil = -Infinity;
+  private holdGoal: Vec3 | null = null;
+  private holdGoalAt = -Infinity;
+  private spawnFortId: number | null = null;
 
   private placed = false;
   private grounded = false;
@@ -200,6 +207,7 @@ export class HeavyActor implements EnemyActor {
     this.groupId = spawn.groupId;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
+    this.spawnFortId = spawn.fortId ?? null;
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     this.rng = new Rng((Math.imul(spawn.id, 3266489917) ^ 0x51a3) >>> 0);
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
@@ -452,6 +460,7 @@ export class HeavyActor implements EnemyActor {
     }
     if (this.action === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
     this.perceive(ctx);
+    this.escortBoss = this.aware === 'alert' ? this.findEscortBoss(ctx) : null;
     if (this.shoutIn !== null) {
       this.shoutIn -= dt;
       if (this.shoutIn <= 0) this.shout(ctx);
@@ -674,6 +683,8 @@ export class HeavyActor implements EnemyActor {
       this.wantYaw = want;
       return;
     }
+    // ESCORT footwork (a boss fights beside it): hold the band without a token, rest after a strike, respect fire
+    if (this.escortBoss && this.escort(ctx, p, this.escortBoss, want)) return;
     // the anti-spam shove fires as soon as it is free to act (and the squad admits it)
     if (this.shoveUntil >= ctx.time && dxz <= HEAVY.shove.radius + 0.6 && this.startAttack(ctx, 'shove', p)) return;
     const pick = this.cooldown <= 0 && this.grounded ? this.choose(ctx, p, dxz, off) : null;
@@ -682,6 +693,115 @@ export class HeavyActor implements EnemyActor {
     const tokens = !!this.squad?.melee.has(this.id) || (this.squad?.melee.size ?? 0) < NINJA.meleeTokens;
     const stop = tokens ? HEAVY_AI.engageDistance : HEAVY_AI.holdDistance;
     if (dxz > stop + 0.2 && off < 60) this.moveTo(ctx, this.leashed(tp), stop);
+  }
+
+  // ---------------------------------------------------------------- escort
+  /** A living, ENGAGED boss in its squad (same group) or its fort: then it fights as the boss's escort. */
+  private findEscortBoss(ctx: SimContext): Actor | null {
+    for (const a of ctx.actors) {
+      if (a === this || !a.alive() || a.kind !== 'shogun' || !isBossActor(a)) continue;
+      const info = a.bossInfo();
+      if (!info.boss || !info.engaged) continue;
+      if (a.groupId === this.groupId || (this.spawnFortId !== null && info.fortId === this.spawnFortId)) return a;
+    }
+    return null;
+  }
+  /** Does fire at `q` burn the PLAYER's side (the boss's fire — it does not hurt the escort, but it keeps out of it)? */
+  private burnsPlayerSide(ctx: SimContext, q: Vec3): boolean {
+    return fireField(ctx.physics).burns(ctx, q, 'player');
+  }
+  private playerInFire(ctx: SimContext, p: Actor): boolean {
+    return this.burnsPlayerSide(ctx, p.pos);
+  }
+  /**
+   * One escort step (true = handled): lit under it → walk out; the player in fire → no token, hold ≥ the band (≥
+   * fireClear); no token (or resting after its strike) → hold `holdMin`–`holdMax` m, never inside `crowdMin`; with a
+   * token → the ordinary approach and strike (false).
+   */
+  private escort(ctx: SimContext, p: Actor, boss: Actor, want: number): boolean {
+    const E = HEAVY.escort;
+    const sq = this.squad!;
+    if (this.burnsPlayerSide(ctx, this.pos)) {
+      const out = this.clearOfFire(ctx);
+      if (out) this.moveTo(ctx, out, 0.1);
+      this.wantYaw = want;
+      return true;
+    }
+    if (this.playerInFire(ctx, p)) {
+      this.releaseMelee();
+      this.holdBand(ctx, p, boss);
+      this.wantYaw = want;
+      return true;
+    }
+    const hasToken = sq.melee.has(this.id);
+    if (!hasToken && (ctx.time < this.escortRestUntil || !sq.requestMelee(this.id))) {
+      this.holdBand(ctx, p, boss);
+      this.wantYaw = want;
+      return true;
+    }
+    void E;
+    return false;
+  }
+  /** The nearest point out of player-burning ground (16 bearings × 0.6–4 m), supported and free. */
+  private clearOfFire(ctx: SimContext): Vec3 | null {
+    for (const r of [0.6, 1.2, 2, 3, 4]) {
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * Math.PI * 2;
+        const q = { x: this.pos.x + Math.sin(a) * r, y: this.pos.y, z: this.pos.z + Math.cos(a) * r };
+        if (this.holdPointOk(ctx, q, false)) return q;
+      }
+    }
+    return null;
+  }
+  private holdPointOk(ctx: SimContext, q: Vec3, inLeash = true): boolean {
+    const g = ctx.physics.groundHeight(q.x, q.z, this.pos.y + MOVE.stepHeight + 0.05);
+    if (!Number.isFinite(g.y) || Math.abs(g.y - this.pos.y) > MOVE.stepHeight + 0.05) return false;
+    const at = { x: q.x, y: g.y, z: q.z };
+    if (hazardAt(ctx.physics, at) || this.burnsPlayerSide(ctx, at)) return false;
+    if (inLeash && distXZ(at, this.post) > HEAVY.guardLeash) return false;
+    return ctx.physics.isFree(bodyBox({ pos: { x: at.x, y: at.y + 0.05, z: at.z }, radius: R, height: H - 0.1 }));
+  }
+  /**
+   * HOLD: a point `holdMin`–`holdMax` m from the player, preferring the side between the player and the boss, nearest
+   * to where it stands (no long walks round the player); kept for 0.6 s while it stays valid (no jitter). With no
+   * valid point it stands where it is if that is legal; it never walks closer than `crowdMin`.
+   */
+  private holdBand(ctx: SimContext, p: Actor, boss: Actor): void {
+    const E = HEAVY.escort;
+    const tp = p.pos;
+    const valid = (q: Vec3) => {
+      const d = distXZ(q, tp);
+      return d >= E.holdMin - 0.05 && d <= E.holdMax + 0.05 && this.holdPointOk(ctx, q);
+    };
+    if (!this.holdGoal || ctx.time - this.holdGoalAt > 0.6 || !valid(this.holdGoal)) {
+      const base = Math.atan2(boss.pos.x - tp.x, boss.pos.z - tp.z);
+      const cur = clamp(distXZ(this.pos, tp), E.holdMin, E.holdMax);
+      let best: Vec3 | null = null;
+      let bestScore = Infinity;
+      for (let k = 0; k < 24; k++) {
+        const a = base + ((k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI) / 12;
+        const dev = (Math.ceil(k / 2) * Math.PI) / 12;
+        for (const r of [cur, (E.holdMin + E.holdMax) / 2, E.holdMin, E.holdMax]) {
+          const q = { x: tp.x + Math.sin(a) * r, y: this.pos.y, z: tp.z + Math.cos(a) * r };
+          if (!valid(q)) continue;
+          const score = distXZ(this.pos, q) + dev * 1.5;
+          if (score < bestScore) {
+            bestScore = score;
+            best = q;
+          }
+        }
+      }
+      this.holdGoal = best;
+      this.holdGoalAt = ctx.time;
+    }
+    const d = distXZ(this.pos, tp);
+    if (this.holdGoal && distXZ(this.pos, this.holdGoal) > 0.5) this.moveTo(ctx, this.holdGoal, 0.4);
+    else if (d < E.crowdMin) {
+      // no hold point (cornered): straight away from him, if the ground allows it
+      const l = d || 1;
+      const away = { x: this.pos.x + ((this.pos.x - tp.x) / l) * 1.5, y: this.pos.y, z: this.pos.z + ((this.pos.z - tp.z) / l) * 1.5 };
+      if (this.holdPointOk(ctx, away)) this.moveTo(ctx, away, 0.2);
+    }
   }
 
   /** Range + where the player stands; never the same attack three times running. */
@@ -708,6 +828,7 @@ export class HeavyActor implements EnemyActor {
     const def = HEAVY_ATTACKS[id];
     const landAt = ctx.time + def.telegraph;
     const sq = this.squad!;
+    if (this.escortBoss && this.playerInFire(ctx, p)) return false; // an escort never STARTS a strike on a player in fire
     if (!sq.canSlash(this.id, landAt)) return false;
     if (!sq.requestMelee(this.id)) return false;
     sq.reserveSlash(this.id, landAt);
@@ -762,6 +883,7 @@ export class HeavyActor implements EnemyActor {
         if (this.actionT >= a.recover - 1e-9) {
           const wasShove = a.id === 'shove';
           this.endAction();
+          if (this.escortBoss) this.escortRestUntil = ctx.time + HEAVY.escort.tokenRest; // back to the band before asking again
           this.cooldown = wasShove ? 0 : HEAVY.attackCooldown * this.variance.cooldown;
           // after the shove: follow with a thrust if the range fits (and the squad admits it)
           if (wasShove && p) {
@@ -1081,6 +1203,9 @@ export class HeavyActor implements EnemyActor {
       const nz = this.pos.z + this.vel.z * dt;
       if (!this.supported(ctx, this.pos, nx, nz) && this.supported(ctx, this.pos, this.pos.x, this.pos.z)) {
         this.vel.x = 0;
+        this.vel.z = 0;
+      } else if (this.escortBoss && this.burnsPlayerSide(ctx, { x: nx, y: this.pos.y, z: nz }) && !this.burnsPlayerSide(ctx, this.pos)) {
+        this.vel.x = 0; // an escort waits at the fire's edge
         this.vel.z = 0;
       }
     }
