@@ -18,7 +18,10 @@ import { isPlayerActor } from './player';
 
 export const BODY_WEIGHT: Record<CharacterKind, number> = { player: 1, ninja: 1, shogun: 10 };
 
-const passesThrough = (a: Actor): boolean => isPlayerActor(a) && a.motor.dodgeInvulnerable;
+/** True while `a` ignores body contact both ways (a player in dodge i-frames). Use it when clipping your own planned
+ *  travel (lunges, dashes) against other bodies, so the rule matches applySeparation. */
+export const passesThroughBodies = (a: Actor): boolean => isPlayerActor(a) && a.motor.dodgeInvulnerable;
+const passesThrough = passesThroughBodies;
 
 export interface SeparationOptions {
   /** Fraction of an overlap removed per step by the yielding body (default 1: resolved at once, up to maxSpeed). */

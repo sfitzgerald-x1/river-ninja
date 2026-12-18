@@ -1,23 +1,32 @@
 import * as T from 'three';
 import { pocOverlay } from '../../core/canvas';
 import { BODY_SIZE, CROUCH_HEIGHT, type AnimState, type CharacterKind, type CharacterView } from '../../core/contract';
-import { clamp, forwardFromYaw, rightFromYaw } from '../../core/math';
+import { clamp, forwardFromYaw, rightFromYaw, yawOf } from '../../core/math';
 import { createStage } from '../../core/three';
+import { InkPost } from '../../render/ink';
 import { InkCharacterRenderer } from '../../render/characters';
-import { paper, shadows } from './paper';
+import { contactWall, paper, shadows } from './paper';
 import './style.css';
 
 const stage = createStage(),
   { scene, camera, canvas, renderer } = stage;
+const post = new InkPost();
+let composite = true;
 const cast = new InkCharacterRenderer();
 cast.init(scene);
 const shade = shadows(scene);
+const wall = contactWall(scene);
+scene.add(new T.HemisphereLight(0xfff6e7, 0x8c929e, 1.75));
+const sun = new T.DirectionalLight(0xfff4dc, 1.65);
+sun.position.set(-0.7, 1, 0.1);
+scene.add(sun);
 const help = pocOverlay('Motion controls', [
   'Drag to orbit · Wheel zoom · 1–3 focus · F turn',
   'Q / E pose · R circle · Space jump · Z / X charge · Tab pause',
 ]);
-help.querySelector('.hint')!.innerHTML = 'H: toggle guide　·　<a href="../index.html">All builds</a>';
+help.querySelector('.hint')!.innerHTML = 'V: ink post · C: toggle guide　·　<a href="../index.html">All builds</a>';
 stage.onResize((w, h, dpr) => {
+  post.setSize(w, h, dpr);
   if (scene.background instanceof T.Texture) scene.background.dispose();
   scene.background = paper(w * dpr, h * dpr);
 });
@@ -70,7 +79,14 @@ const select = document.querySelector('select')!,
   charge = document.querySelector('input')!;
 const runButton = document.querySelector('#run')!,
   pauseButton = document.querySelector('#play')!;
-for (const a of states) select.add(new Option(display(a), a));
+const labels: Partial<Record<AnimState, string>> = {
+  swipe: 'Sword combo',
+  chargeSpin: 'Heavy strike',
+  airSwipe: 'Aerial strike',
+  dodge: 'Roll',
+  alerted: 'Alert / roar',
+};
+for (const a of states) select.add(new Option(labels[a] ?? display(a), a));
 let running = false,
   paused = false,
   focus = -1,
@@ -112,6 +128,12 @@ document.querySelector('#prev')!.addEventListener('click', () => change(select.s
 window.addEventListener('keydown', (e) => {
   if (e.repeat && !['KeyX', 'KeyZ'].includes(e.code)) return;
   switch (e.code) {
+    case 'KeyV':
+      composite = !composite;
+      break;
+    case 'KeyC':
+      help.classList.toggle('hidden');
+      break;
     case 'KeyQ':
       change(select.selectedIndex - 1);
       break;
@@ -171,6 +193,7 @@ function view(kind: CharacterKind, i: number): CharacterView {
     ![
       'walk',
       'run',
+      'alerted',
       'windup',
       'attack',
       'slam',
@@ -187,7 +210,7 @@ function view(kind: CharacterKind, i: number): CharacterView {
   const theta = t * 1.42 * (flip ? -1 : 1),
     phase = time - jump;
   if (running) anim = phase < 0.85 ? (phase < 0.425 ? 'jump' : 'fall') : 'sprint';
-  const yaw = (running ? theta + Math.PI / 2 : [0.84, -0.854, -0.558][i]) + flip;
+  const yaw = (running ? theta + Math.PI / 2 : [0.609, -0.39, -0.221][i]) + flip;
   const f = forwardFromYaw(yaw),
     r = rightFromYaw(yaw);
   const speed =
@@ -202,10 +225,11 @@ function view(kind: CharacterKind, i: number): CharacterView {
             : 0;
   const pos = running
     ? { x: 7 * Math.sin(theta), y: Math.max(0, 7 * phase * (0.85 - phase)), z: 7 * Math.cos(theta) }
-    : { x: [-2.712, -0.852, 2.397][i], y: 0, z: 0 };
+    : { x: [-2.55, -0.523, 2.212][i], y: 0, z: 0 };
   const low = ['crouch', 'slide', 'sneak'].includes(anim);
   const at = t % (b ? 1.85 : 1.19);
   const wallNormal = anim === 'wallRun' ? r : { x: -f.x, y: 0, z: -f.z };
+  if (anim === 'airSwipe') pos.y = 0.43 + 0.15 * Math.sin(Math.min(at / 1.02, 1) * Math.PI);
   return {
     id: i + 1,
     kind,
@@ -214,7 +238,7 @@ function view(kind: CharacterKind, i: number): CharacterView {
     yaw,
     anim,
     animTime: anim === 'dead' ? at : t,
-    animProgress: Math.min(1, at / (b ? 1.56 : 1.02)),
+    animProgress: Math.min(1, at / (b && anim !== 'alerted' ? 1.56 : 1.02)),
     comboIndex: Math.floor(t / 1.19) % 3,
     charge: charge.valueAsNumber / 100,
     grounded:
@@ -245,7 +269,15 @@ function frame(now: number) {
   views.forEach((v, i) => {
     shade[i].position.set(v.pos.x, 0, v.pos.z);
   });
-  shade.forEach((s, i) => (s.visible = !!views[i] && (running || focus < 0 || focus === i)));
+  const contact =
+    selected && ['wallRun', 'wallRunUp', 'wallSlide', 'climb'].includes(selected.anim) && selected.wallNormal;
+  wall.visible = !!contact;
+  if (contact) {
+    wall.position.copy(selected.pos).addScaledVector(contact, -BODY_SIZE[selected.kind].radius);
+    wall.position.y += 0.83;
+    wall.rotation.y = yawOf(contact);
+  }
+  shade.forEach((s, i) => (s.visible = !contact && !!views[i] && (running || focus < 0 || focus === i)));
   cast.sync(selected ? [selected] : views, dt, time);
   const stars = views
     .filter((v) => v.anim === 'throw' && (!selected || v === selected) && v.animProgress > 0.3)
@@ -272,18 +304,25 @@ function frame(now: number) {
   camera.fov = 33;
   camera.updateProjectionMatrix();
   const distance =
-    (running ? 6.7 : selected ? (b ? 8.54 : 5.68) : 9.32) *
+    (running ? 5.97 : selected ? (b ? 8.27 : 5.42) : 8.78) *
     zoom *
     Math.max(1, (selected ? 1.04 : 1.72) / camera.aspect);
-  const angle = orbit + (running ? selected.yaw - flip - 1.017 : 0);
+  const angle =
+    orbit +
+    (running
+      ? selected.yaw - flip - 2.205
+      : contact
+        ? wall.rotation.y + (selected.anim === 'wallRun' ? 0.68 : 1.18)
+        : 0);
   camera.position.setFromSphericalCoords(distance, Math.PI / 2 - pitch, angle).add(target);
   camera.lookAt(target);
   shade.forEach((s) => (s.rotation.y = angle));
-  renderer.render(scene, camera);
+  if (composite) post.render(renderer, scene, camera, time);
+  else renderer.render(scene, camera);
   const c = stage.beginOverlay();
   c.textAlign = 'center';
   views.forEach((v, i) => {
-    if (selected && selected !== v) return;
+    if (running || (selected && (selected !== v || zoom < 0.93))) return;
     const p = stage.project(v.pos);
     const x = selected ? stage.width * 0.5 : p.x,
       y = stage.height * (selected ? 0.825 : 0.797);
@@ -298,9 +337,20 @@ function frame(now: number) {
     c.fillStyle = '#ab2316';
     c.font = '11px system-ui';
     c.letterSpacing = '2px';
-    c.fillText(display(v.anim).toUpperCase(), x, y + 24);
+    const action =
+      v.anim === 'swipe'
+        ? `Sword · ${v.comboIndex + 1} / 3`
+        : v.anim === 'alerted' && b
+          ? 'Phase roar'
+          : display(v.anim);
+    c.fillText(action.toUpperCase(), x, y + 24);
     c.letterSpacing = '0px';
   });
   requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
+cast.ready
+  ?.then(() => requestAnimationFrame(frame))
+  .catch((error) => {
+    help.textContent = 'Could not load the UAL character models. Reload to try again.';
+    console.error(error);
+  });
