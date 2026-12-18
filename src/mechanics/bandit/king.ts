@@ -32,7 +32,7 @@ import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, BANDIT_KING, COMBAT, MOVE } from '../shared/tuning';
 import { BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
-import { addActor, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
+import { addActor, KING_OF_SQUAD, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
 
 const K = BANDIT_KING;
 export const KING_R = K.radius;
@@ -307,6 +307,10 @@ export class BanditKing implements BossActor {
   bossInfo(): { name: string; fortId: number; engaged: boolean; phase: 1 | 2 | 3; boss: BossId } {
     return { name: this.name, fortId: this.fortId, engaged: this.engaged, phase: this.phase, boss: this.boss };
   }
+  /** K9: a stun (a wall or a teeter), a poise break or a recovery — his henchmen start no wind-up meanwhile. */
+  inOpening(): boolean {
+    return this.alive() && (this.state === 'stun' || this.state === 'stagger' || this.state === 'recover');
+  }
   currentState(): KingState {
     return this.state;
   }
@@ -539,6 +543,7 @@ export class BanditKing implements BossActor {
     }
     if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
     this.squad.join(this);
+    KING_OF_SQUAD.set(this.squad, this); // K9: his henchmen ask whether he is in an opening
     this.health.tick(dt);
     this.stateTime += dt;
     this.wish = { x: 0, z: 0 };
