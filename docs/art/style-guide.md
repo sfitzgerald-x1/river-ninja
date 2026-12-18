@@ -1,0 +1,11 @@
+# River Ninja · ink in three dimensions
+
+Think of the camera moving into a handscroll. Reserve clear rice paper for the eye to travel across, not just for the sky. Light comes from the pale opening between the ridges. No specular plastic, fluorescent outlines or black wire cages.
+
+* **Paper and pigment.** Start from `core/palette.ts`: warm #f2eee4, paper white #fffaf4, blue-grey #5d7b9b, deep blue #34506e, charcoal #3b3b3e. Lanterns can echo the #f08a4b sun. Use the darkest #151515 for brush tips, contact edges and the hero. No palette edit needed.
+* **Distance.** Paint the sky as layered, wet mountain silhouettes with broken dry white shoulders. The next ridges are actual sloping ground; pool blue along their creases and dissolve them toward paper. Distant contours must lose weight as well as saturation. Let mist move slowly, never across a nearby landing.
+* **Forms.** Two or three matte washes, broken at the terminator, are enough to turn a form. Texture belongs in world space; only the final paper fibres belong on the lens. Taper and split brush marks, vary density, leave holes. Pick out river flow with fine lengthwise blue and white strokes and interrupted cross-ripples.
+* **Traversal.** Match the collision box, especially the flat cap. Separate pale tops from ink-dark edges, notch scalable faces with light dry strokes, and keep overhangs small. Grass describes a hide volume, not a solid. Leave the bottom centre of the chase view quiet. Check against the T overlay in motion and with post off.
+* **Cast.** The player is the blackest connected mass with the brightest vermilion scarf (#d11a14); alternate a sliver of warm paper against dark surroundings. Enemies use #c8231c / #7c0f0b, black scarves. The shogun alone owns #e3b21c / #9a7108 plate and the crescent. Reserve eye-white, gold and red flashes for signals. Avoid filling red architecture near combat.
+
+`createInkMaterial({color, shadowColor?, bands?})` in `src/render/ink` supplies simple banded pigment. `InkPost` owns scene-wide linework, grain and bleed; composite HUD and screen effects afterwards. Neither requires a scene override material. Dispose renderers, post and any owned materials when changing levels.

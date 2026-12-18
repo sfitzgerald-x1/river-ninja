@@ -1,0 +1,38 @@
+import * as T from 'three';
+import { describe, expect, it } from 'vitest';
+import { makeTestLevel } from '../../core/testLevel';
+import { terrainFromFn } from '../../core/terrain';
+import { ground, riverMesh } from './pigment';
+
+// Geometry tests need no WebGL or canvas and protect the renderer → physics alignment.
+describe('ink terrain', () => {
+  it('preserves row-major heights, origin, spacing and up-facing normals', () => {
+    const data = terrainFromFn(-12, 14, 3, 4, 5, (x, z) => x * .2 + z * .11);
+    const { geometry: g } = ground(data, new T.MeshBasicMaterial());
+    const { position, normal } = g.attributes;
+    for (let i = 0; i < position.count; i++) {
+      expect(position.getX(i)).toBe(-12 + (i % 4) * 3);
+      expect(position.getZ(i)).toBe(14 + Math.floor(i / 4) * 3);
+      expect(position.getY(i)).toBeCloseTo(data.heights[i]);
+      expect(normal.getY(i)).toBeGreaterThan(.9);
+    }
+  });
+
+  it('shares bank vertices at bends and preserves widths, levels and flow distance', () => {
+    const level = makeTestLevel();
+    const river = { points: [{ x: 0, y: -3 }, { x: 0, y: 1 }, { x: 3, y: 5 }], widths: [2, 4, 6], surfaceY: [2, 1, -1], flow: 2 };
+    const { geometry: g } = riverMesh(river, new T.Texture(), level.backdrop);
+    const p = g.getAttribute('position');
+    expect(g.index?.count).toBe(12);
+    expect(p.count).toBe(6);
+    for (let i = 0; i < river.points.length; i++) {
+      const a = new T.Vector3().fromBufferAttribute(p, 2 * i);
+      const b = new T.Vector3().fromBufferAttribute(p, 2 * i + 1);
+      expect(a.distanceTo(b)).toBeCloseTo(river.widths[i]);
+      expect(a.y).toBe(river.surfaceY[i]);
+      expect((a.x + b.x) / 2).toBeCloseTo(river.points[i].x);
+      expect((a.z + b.z) / 2).toBeCloseTo(river.points[i].y);
+      expect(g.getAttribute('uv').getY(2 * i)).toBeCloseTo([0, 4, 9][i]);
+    }
+  });
+});
