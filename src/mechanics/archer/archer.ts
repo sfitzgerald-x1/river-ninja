@@ -66,6 +66,8 @@ export const ARCHER_AI = {
   // --- positioning ---
   replan: 0.4, // s between position searches
   flankMinRange: 9, // m: the closest a flank move after two sight-aborted draws goes (ARCHER has no minRange key)
+  watchNear: 1.5, // m: a watch point this close to the lookout keeps the authored anchor → point facing
+  turnaroundLook: 0.5, // s: a patrolling lookout looks along its next leg this long at each end before scanning
   returnStall: 1, // s without progress on the way home → a posted lookout scans where it safely holds
   noiseLook: 3, // s a posted lookout looks toward ordinary noise (footsteps, a sprint, a landing): one bounded look per episode
   postRadius: 2.5, // m (horizontal) round its anchor: a posted lookout's roaming disc (∩ its connected surface)
@@ -212,6 +214,8 @@ export class ArcherActor implements EnemyActor {
   private watch: Vec3[] = [];
   private watchT = 0;
   private watchDirs: number[] | null = null;
+  /** Each scan direction's watch points (same order as watchDirs): its live facing is computed from where it stands. */
+  private watchPts: Vec3[][] = [];
   /** The player was seen on a watched route this step (a lookout spotting what it watches is ready: no flourish). */
   private onRoute = false;
   /** Lookout numbers (ARCHER.watchRange / watchRadius / watchDwell / postDwell); tests may override them to measure. */
@@ -315,7 +319,7 @@ export class ArcherActor implements EnemyActor {
   /** Scan directions: the watch points clustered by bearing from the post (one dwell per direction, not per point). */
   private scanDirs(): number[] {
     if (this.watchDirs) return this.watchDirs;
-    const dirs: { yaw: number; n: number }[] = [];
+    const dirs: { yaw: number; n: number; pts: Vec3[] }[] = [];
     const tol = deg(ARCHER_AI.watchClusterDeg);
     for (const w of this.watch) {
       const y = yawToward(this.post, w);
@@ -323,8 +327,10 @@ export class ArcherActor implements EnemyActor {
       if (d) {
         d.yaw = wrapAngle(d.yaw + wrapAngle(y - d.yaw) / (d.n + 1));
         d.n++;
-      } else dirs.push({ yaw: y, n: 1 });
+        d.pts.push(w);
+      } else dirs.push({ yaw: y, n: 1, pts: [w] });
     }
+    this.watchPts = dirs.map((d) => d.pts);
     return (this.watchDirs = dirs.map((d) => d.yaw));
   }
   /** The lookout scan's real cycle (s): postDwell + watchDwell × clustered directions; 0 without watch points. */
@@ -336,7 +342,9 @@ export class ArcherActor implements EnemyActor {
   scanDirections(): number[] {
     return [...this.scanDirs()];
   }
-  /** The yaw the lookout scan wants at scan time `t` (null: its post yaw). Exposed for tests / the POC. */
+  /** The yaw the lookout scan wants at scan time `t` (null: its post yaw). The authored clusters and dwell order are
+   *  kept, but the active direction is aimed FROM WHERE IT STANDS at the cluster's watch points (a displaced lookout
+   *  still faces its lane); points nearer than `watchNear` keep the authored anchor → point facing. Exposed for tests. */
   scanYaw(t = this.watchT): number | null {
     const dirs = this.scanDirs();
     if (!dirs.length) return null;
@@ -344,7 +352,11 @@ export class ArcherActor implements EnemyActor {
     const cycle = L.postDwell + L.watchDwell * dirs.length;
     const u = ((t % cycle) + cycle) % cycle;
     if (u < L.postDwell) return null;
-    return dirs[Math.min(dirs.length - 1, Math.floor((u - L.postDwell) / L.watchDwell))];
+    const i = Math.min(dirs.length - 1, Math.floor((u - L.postDwell) / L.watchDwell));
+    const pts = this.watchPts[i] ?? [];
+    if (!pts.length) return dirs[i];
+    const c = { x: pts.reduce((a, q) => a + q.x, 0) / pts.length, y: 0, z: pts.reduce((a, q) => a + q.z, 0) / pts.length };
+    return distXZ(this.pos, c) < ARCHER_AI.watchNear ? dirs[i] : yawToward(this.pos, c);
   }
 
   // ---------------------------------------------------------------- Actor basics
@@ -894,7 +906,12 @@ export class ArcherActor implements EnemyActor {
     if (this.routePause > 0) {
       this.routePause -= ctx.dt;
       if (this.routePause <= 0) this.routeIdx = (this.routeIdx + 1) % this.route.length;
-      else this.wantYaw = (this.watch.length ? this.scanYaw() : null) ?? yawToward(this.pos, this.route[(this.routeIdx + 1) % this.route.length]);
+      else {
+        // the patrol's turnaround check first (it looks back along the way it goes next), then the scan for the rest
+        const next = yawToward(this.pos, this.route[(this.routeIdx + 1) % this.route.length]);
+        const paused = ARCHER_AI.patrolPause - this.routePause;
+        this.wantYaw = (this.watch.length && paused >= ARCHER_AI.turnaroundLook ? this.scanYaw() : null) ?? next;
+      }
       return;
     }
     const r = this.moveTo(ctx, this.route[this.routeIdx], NINJA.patrolSpeed * v, 0.2);

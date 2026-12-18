@@ -1517,6 +1517,96 @@ describe('posted lookouts that cannot get home, sit or patrol: the scan clock st
   });
 });
 
+describe('lookout blind spots: a displaced lookout faces its lane; a patrolling lookout keeps its turnaround check', () => {
+  const yawTo = (a: Vec3, b: Vec3) => Math.atan2(b.x - a.x, b.z - a.z);
+  const fwd = (y: number, d: number): Vec3 => ({ x: Math.sin(y) * d, y: 0, z: Math.cos(y) * d });
+  const angle = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+  const setScanT = (a: ArcherActor, t: number) => ((a as unknown as { watchT: number }).watchT = t);
+
+  it('scanYaw aims from where it stands at the lane (a point nearer than 1.5 m keeps the authored facing)', () => {
+    const w = arena([archerSpawn(1011, at(0, 0, 0), 0)], at(0, 0, -60), { player: 'stub' });
+    const a = w.archers[0];
+    const P = at(0.65, 0, -1.6);
+    a.setWatch([P]);
+    setScanT(a, a.lookout.postDwell + 0.1);
+    const authored = a.scanYaw()!;
+    a.pos = at(1.22, 0, 0);
+    expect(angle(a.scanYaw()!, yawTo(a.pos, P))).toBeLessThan(1e-6);
+    expect(angle(a.scanYaw()!, authored)).toBeGreaterThan((40 * PI) / 180);
+    a.pos = at(0.9, 0, -0.4); // 1.24 m from P: authored facing
+    expect(angle(a.scanYaw()!, authored)).toBeLessThan(1e-6);
+  });
+
+  it('a lookout stranded on its 0.6 m-gap pad sees a stationary player in its lane within its normal detection time', () => {
+    const time = (displaced: boolean) => {
+      const level = flatLevel([solid(box3(-2, 0, 16, 2, 3.1, 20)), solid(box3(2.6, 0, 16, 6, 3.1, 20))]);
+      const w = arena([archerSpawn(1012, at(1.2, 3.1, 18), PI)], at(-30, 0, -40), { level, player: 'stub' });
+      const a = w.archers[0];
+      w.run(0.3);
+      const A = { ...a.pos };
+      if (displaced) {
+        a.pos = at(3.8, 3.1, 18);
+        (a as unknown as { returning: boolean }).returning = true;
+        w.run(4); // it walks to the pad's near edge, stalls and holds there
+      }
+      const H = { ...a.pos };
+      // the lane: a point between home and the holding spot, 1.6 m south — east of home, west of the pad
+      const P = at((A.x + (displaced ? H.x : A.x + 1.22)) / 2, 0, A.z - 1.6);
+      a.setWatch([P]);
+      setScanT(a, a.lookout.postDwell + 0.05);
+      w.run(1.5); // settled into that lane's dwell
+      const authored = yawTo(A, P);
+      const live = yawTo(H, P);
+      // the player stands in the lane, 20° beyond the live bearing (outside the authored facing's cone when displaced)
+      const side = displaced ? Math.sign(Math.atan2(Math.sin(live - authored), Math.cos(live - authored))) || 1 : 1;
+      const pp = fwd(live + (side * 20 * PI) / 180, 9);
+      (w.player as { pos: Vec3 }).pos = at(H.x + pp.x, 0, H.z + pp.z);
+      const t0 = w.sim.time;
+      let t = -1;
+      w.run(6, undefined, () => {
+        if (a.awareness() !== 'unaware') t = w.sim.time - t0;
+        return t >= 0;
+      });
+      return { t, held: distXZ(H, A), off: (angle(live, authored) * 180) / PI };
+    };
+    const home = time(false);
+    const pad = time(true);
+    console.log(`displaced lookout: held ${pad.held.toFixed(2)} m off its anchor, lane bearing ${pad.off.toFixed(0)}° from the authored one; noticed after ${pad.t.toFixed(2)} s (at home ${home.t.toFixed(2)} s)`);
+    expect(pad.held).toBeGreaterThan(1);
+    expect(home.t).toBeGreaterThanOrEqual(0);
+    expect(pad.t).toBeGreaterThanOrEqual(0);
+    expect(pad.t).toBeLessThanOrEqual(home.t + 0.5);
+  });
+
+  it('a patrolling lookout still looks back along its next leg at each end: a player on the leg just walked is noticed like by an ordinary patrol', () => {
+    const notice = (watching: boolean) => {
+      // (a posted lookout patrols within its 2.5 m post disc)
+      const w = arena([archerSpawn(1013, at(0, 0, 18), PI / 2, { patrol: [at(2, 0, 18), at(-2, 0, 18)] })], at(-40, 0, -40), { player: 'stub' });
+      const a = w.archers[0];
+      if (watching) a.setWatch([at(0, 0, 32)]); // the lane is north; the patrol runs east – west
+      let t = -1;
+      let t0 = -1;
+      w.run(20, undefined, () => {
+        const paused = (a as unknown as { routePause: number }).routePause > 0;
+        if (t0 < 0 && paused && a.pos.x > 1.5) {
+          t0 = w.sim.time;
+          if (watching) setScanT(a, a.lookout.postDwell + 0.1); // its scan is in the lane's dwell (the worst case)
+          (w.player as { pos: Vec3 }).pos = at(-4, 0, 18); // exposed on the leg it has just walked
+        }
+        if (t0 >= 0 && a.awareness() !== 'unaware') t = w.sim.time - t0;
+        return t >= 0 || (t0 >= 0 && w.sim.time - t0 > 1.4);
+      });
+      return t;
+    };
+    const plain = notice(false);
+    const lookout = notice(true);
+    console.log(`turnaround check at the east end: ordinary patrol ${plain.toFixed(2)} s, patrolling lookout ${lookout.toFixed(2)} s (-1 = not within the 1.4 s exposure)`);
+    expect(plain).toBeGreaterThanOrEqual(0);
+    expect(lookout).toBeGreaterThanOrEqual(0);
+    expect(lookout).toBeLessThanOrEqual(plain + 0.1);
+  });
+});
+
 describe('the LAUNCHER (L, L, H): launched', () => {
   const launchHit = (w: Arena, a: ArcherActor, extra: Record<string, unknown> = {}) =>
     deliverHit(w.ctx(), a, { ...makeHit(w.player, a, { kind: 'swipe', damage: 6, knockback: 1, heavy: true }), launch: LAUNCH.vy, ...extra } as never);
