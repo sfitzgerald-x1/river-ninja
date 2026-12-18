@@ -34,6 +34,14 @@ export const GRAVITY = 32; // m/s², deliberately "gamey" (snappy jumps)
 
 export type Faction = 'player' | 'enemy';
 export type CharacterKind = 'player' | 'ninja' | 'shogun';
+/**
+ * Enemy ninja classes (user, 2026-12-18: "variance and class differences"):
+ *  - 'blade'   — the default red ninja: sword squads (lunge + slash)
+ *  - 'archer'  — ranged: bow (and shurikens), keeps distance, guards climbing routes / wall-walks / perches
+ *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
+ *                (behind / above / flank) to strike — see GameEvents.teleport
+ */
+export type NinjaClass = 'blade' | 'archer' | 'phantom';
 
 // ---------------------------------------------------------------------------
 // Body sizes (vertical capsule, feet at pos). Collision uses an axis-aligned box of
@@ -132,7 +140,7 @@ export interface TerrainData {
 }
 export const MAX_WALK_SLOPE_DEG = 50;
 
-export type SolidMaterial = 'earth' | 'rock' | 'wood' | 'stone' | 'roof' | 'bamboo' | 'plaster';
+export type SolidMaterial = 'earth' | 'rock' | 'wood' | 'stone' | 'roof' | 'bamboo' | 'plaster' | 'vine';
 
 /**
  * A collidable axis-aligned box. Physics is box + heightfield only, for speed and predictability.
@@ -154,6 +162,7 @@ export interface Solid {
 /** Non-solid volumes that change movement, stealth or rendering. */
 export type ZoneKind =
   | 'grass' // tall grass: hides a sneaking player
+  | 'thicket' // dense bamboo / undergrowth: hides the player while inside (sneaking or not; sprinting rustles = noise)
   | 'shadow' // under roofs / dense canopy: reduces enemy vision
   | 'fortInterior' // inside a fort courtyard (boss arena; camera may tighten)
   | 'deepWater' // falling in costs a pip and respawns on safe ground
@@ -182,6 +191,7 @@ export interface River {
 /** Purely visual set-dressing (no collision unless the world builder also adds a Solid). */
 export type DecorKind =
   | 'pine'
+  | 'maple' // autumn maple (orange / red, falling leaves); same nominal size + trunk-collision rule as pine / blossom
   | 'bamboo'
   | 'grass'
   | 'reeds'
@@ -218,6 +228,8 @@ export interface EnemySpawn {
   patrol?: Vec3[];
   /** For shoguns: the fort they guard. */
   fortId?: number;
+  /** For ninjas: their class (default 'blade'). */
+  class?: NinjaClass;
 }
 
 /** A fort: walls the player can scale, roofs, gates, and a courtyard arena where a shogun waits. */
@@ -326,6 +338,10 @@ export type Awareness = 'unaware' | 'suspicious' | 'alert' | 'searching';
 export interface CharacterView {
   id: number;
   kind: CharacterKind;
+  /** Ninja class (archer / phantom look + animations); absent = 'blade'. */
+  ninjaClass?: NinjaClass;
+  /** 0..1 visibility for phantoms mid-teleport (0 = vanished); absent = 1. Renderers dissolve the body into ink. */
+  presence?: number;
   /** Feet position, world (already interpolated for rendering by the game). */
   pos: Vec3;
   vel: Vec3;
@@ -368,7 +384,7 @@ export interface CharacterView {
 
 export interface ProjectileView {
   id: number;
-  kind: 'shuriken' | 'kunai';
+  kind: 'shuriken' | 'kunai' | 'arrow';
   owner: Faction;
   pos: Vec3;
   vel: Vec3;
@@ -431,6 +447,9 @@ export interface GameEvents {
   bossDefeated: { enemyId: number; fortId: number };
   /** The shogun gave up (leash / player death) and walks home: the fort gate re-opens. */
   bossDisengaged: { enemyId: number; fortId: number };
+  /** A phantom ninja vanishes (phase 'vanish' at `from`) and re-appears ('appear' at `to`) through an ink-swipe portal.
+   *  `duration` is the phase length in seconds; VFX draws the swipe/portal, characters dissolve via CharacterView.presence. */
+  teleport: { actorId: number; phase: 'vanish' | 'appear'; from: Vec3; to: Vec3; duration: number };
   /** A fort gate closed (shogun engaged) or opened (defeated / disengaged). Emitted by the gate controller. */
   gate: { fortId: number; closed: boolean };
   playerDamaged: { hp: number; maxHp: number; amount: number };
