@@ -108,6 +108,13 @@ export const LOCAL = {
   steepGuardAhead: 0.15,
   /** A terrain block (core's slope rule stopping a grounded step) keeps the push into it stripped within this (m). */
   terrainBlockRadius: 0.3,
+  /** Pushing within this angle (°) of straight into a remembered terrain block also drops the tangential part. */
+  blockStraightDeg: 20,
+  /** While pressed against a terrain block, the walk anim starts above this speed (m/s) held this long (s). */
+  blockAnimStart: 0.6,
+  blockAnimHold: 0.15,
+  /** Tangential travel in the grounded hysteresis band may not raise the support by more than this (m). */
+  bandRiseTol: 0.005,
 } as const;
 /** Ground contacts whose normal y is below this are too steep to stand on (core's MAX_WALK_SLOPE_DEG): slide. */
 const STEEP_NY = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
@@ -320,6 +327,11 @@ export class Motor implements MotorView {
   /** Core blocked a grounded step at too-steep terrain: its horizontal normal and where (terrainBlockRadius). */
   private terrainBlockN: Vec3 | null = null;
   private terrainBlockAt: Vec3 | null = null;
+  /** Horizontal unit wish direction of the current step (null: no input). */
+  private wishDir: Vec3 | null = null;
+  /** Locomotion anim hysteresis while pressed against a remembered terrain block (S2). */
+  private blockMoving = false;
+  private blockFastT = 0;
   private steepMiss = 0;
   /** Recent shoreline: the last grounded pose that was dry and hazard-free (centre of the hazard-return search). */
   shore: Vec3 = { x: 0, y: 0, z: 0 };
@@ -452,6 +464,8 @@ export class Motor implements MotorView {
     this.steepMiss = 0;
     this.terrainBlockN = null;
     this.terrainBlockAt = null;
+    this.blockMoving = false;
+    this.blockFastT = 0;
     this.fallT = 0;
     this.vPre = { x: 0, y: 0, z: 0 };
     this.clearQueued();
@@ -600,6 +614,7 @@ export class Motor implements MotorView {
       if (into > 0) wish = { x: wish.x + this.lockN.x * into, y: 0, z: wish.z + this.lockN.z * into };
     }
     const k: Ctl = { input, d, wish, wishMag: lenXZ(wish), stick: live ? { ...input.move } : { x: 0, y: 0 } };
+    this.wishDir = k.wishMag > 0.1 ? { x: wish.x / k.wishMag, y: 0, z: wish.z / k.wishMag } : null;
     this.updateSprint(k);
     this.dodgeInvulnerable = false;
     if (this.mode !== 'climb') this.climbDir = null;
@@ -1157,8 +1172,9 @@ export class Motor implements MotorView {
    */
   private refuseSteepUphill(): void {
     if (this.ctx.dt <= 0) return;
-    const n = this.refusedAhead();
-    if (!n) return;
+    const hit = this.refusedAhead();
+    if (!hit) return;
+    const n = hit.n;
     const h = Math.hypot(n.x, n.z);
     if (h < 1e-9) return;
     const ux = -n.x / h; // uphill (the normal leans downhill)
@@ -1172,7 +1188,16 @@ export class Motor implements MotorView {
     // still leads onto refused ground (a curved bank) stops instead
     const sp = Math.hypot(this.vel.x, this.vel.z);
     if (sp < 1e-6 || -(this.vel.x * ux + this.vel.z * uz) > 0.1 * sp) return;
-    if (this.refusedAhead()) this.vel.x = this.vel.z = 0;
+    const again = this.refusedAhead();
+    if (!again) return;
+    // inside the grounded hysteresis band (standing on 50…50.75° after walking down): genuinely tangential travel
+    // stays allowed when both the current and the proposed ground are in the band and the support does not rise (S1);
+    // entry from walkable ground and any climb stay blocked
+    const t = this.ctx.physics.terrain;
+    const band = (y: number) => y >= STEEP_NY - LOCAL.steepGroundHyst && y < STEEP_NY;
+    const rise = this.footprintTerrain(again.x, again.z) - this.footprintTerrain(this.pos.x, this.pos.z);
+    if (band(t.normal(this.pos.x, this.pos.z).y) && band(again.n.y) && rise <= LOCAL.bandRiseTol) return;
+    this.vel.x = this.vel.z = 0;
   }
 
   /**
@@ -1182,7 +1207,7 @@ export class Motor implements MotorView {
    * limit, while the grounding test refuses only steepGroundHyst below it: a margin between "do not walk there" and
    * "not ground", so no step ends on refused ground.
    */
-  private refusedAhead(): Vec3 | null {
+  private refusedAhead(): { n: Vec3; x: number; z: number } | null {
     const sp = Math.hypot(this.vel.x, this.vel.z);
     if (sp < 1e-6) return null;
     const ahead = Math.max(sp * this.ctx.dt, LOCAL.steepGuardAhead);
@@ -1191,9 +1216,11 @@ export class Motor implements MotorView {
     const ph = this.ctx.physics;
     const n = ph.terrain.normal(x, z);
     if (n.y >= STEEP_NY) return null;
+    // terrain far below (a platform edge, a tree perch, a deck gap) is not the next step's support: no guard (B1)
+    if (this.footprintTerrain(x, z) < this.pos.y - MOVE.snapDown) return null;
     const box = ph.groundHeight(x, z, this.pos.y + MOVE.stepHeight);
     if (box.solid && box.y >= this.footprintTerrain(x, z) - LOCAL.steepBoxTol) return null; // a box to step onto
-    return this.steepTerrain(x, z, n, STEEP_NY) ? n : null;
+    return this.steepTerrain(x, z, n, STEEP_NY) ? { n, x, z } : null;
   }
 
   /** Still over the same too-steep terrain, its support within steepGraceGap below the feet (no solid in between). */
@@ -2637,6 +2664,10 @@ export class Motor implements MotorView {
         if (into < 0 && away <= LOCAL.terrainBlockRadius) {
           this.vel.x -= bn.x * into;
           this.vel.z -= bn.z * into;
+          // input nearly straight into the remembered grade: no residual tangent jitter either (S2); deliberate contour
+          // steering (further off the normal) keeps its tangential part
+          const w = this.wishDir;
+          if (w && -(w.x * bn.x + w.z * bn.z) >= Math.cos(LOCAL.blockStraightDeg * DEG)) this.vel.x = this.vel.z = 0;
         } else this.terrainBlockN = this.terrainBlockAt = null;
       }
     } else this.terrainBlockN = this.terrainBlockAt = null;
@@ -2770,6 +2801,17 @@ export class Motor implements MotorView {
         if (this.skidT > 0) return 'skid';
         if (this.skimming) return 'waterSkim';
         if (this.crouched) return sp > MOVE.sneakSpeed + 0.5 ? 'slide' : sp > 0.3 ? 'sneak' : 'crouch'; // fast = still braking
+        if (this.terrainBlockN) {
+          // pressed against a terrain block: start walking only above blockAnimStart sustained blockAnimHold, stop below
+          // 0.3 m/s — no walk ↔ idle flicker from tiny back-and-forth motion (S2)
+          this.blockFastT = sp > LOCAL.blockAnimStart ? this.blockFastT + this.ctx.dt : 0;
+          if (this.blockMoving && sp < 0.3) this.blockMoving = false;
+          else if (!this.blockMoving && this.blockFastT >= LOCAL.blockAnimHold - EPS) this.blockMoving = true;
+          if (!this.blockMoving) return 'idle';
+        } else {
+          this.blockMoving = sp >= 0.3;
+          this.blockFastT = 0;
+        }
         if (sp < 0.3) return 'idle';
         if (sp <= MOVE.walkSpeed + 0.5) return 'walk';
         if (this.sprinting && sp > MOVE.runSpeed) return 'sprint';

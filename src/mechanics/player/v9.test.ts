@@ -2,8 +2,9 @@
 // terrain (no slide ↔ fall flicker), terrain snap-grounding on an unwalkable normal is not ground (S1), C held at the
 // bottom keeps sliding (S2), the slide flag clears on dash / hit / attach (S3). Runs on main's physics as is.
 import { describe, expect, it } from 'vitest';
-import type { Level } from '../../core/contract';
+import type { Level, Solid } from '../../core/contract';
 import { FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
+import { box3, type Vec3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { buildRiverValley } from '../../world';
 import { deliverHit, makeHit } from '../shared/damage';
@@ -329,6 +330,30 @@ describe('re-review B1: a sprint into a steep slide never multiplies speed (slid
 });
 
 // ---------------------------------------------------------------------------------------------- re-review S1 / S1b
+/** Real bank approaches: 1.5 m downhill of 50–63° spots, ≥ 20 m inside the bounds, on dry walkable terrain, facing uphill. */
+function bankStarts(valley: Level): { x: number; y: number; z: number; yaw: number }[] {
+  const base = rig({ x: 0, y: 0, z: 0 }, { level: (l) => Object.assign(l, valley) });
+  const ph = base.sim.physics;
+  const t = ph.terrain;
+  const b = valley.bounds;
+  const starts: { x: number; y: number; z: number; yaw: number }[] = [];
+  for (let z = b.min.z + 20; z < b.max.z - 20; z += 4)
+    for (let x = b.min.x + 20; x < b.max.x - 20; x += 4) {
+      const n = t.normal(x, z);
+      if (n.y >= STEEP_NY || n.y < 0.45) continue;
+      const h = Math.hypot(n.x, n.z);
+      const sx = x + (n.x / h) * 1.5;
+      const sz = z + (n.z / h) * 1.5;
+      if (t.normal(sx, sz).y < STEEP_NY + 0.05) continue;
+      const w = ph.waterAt(sx, sz);
+      if (w && w.surfaceY > t.height(sx, sz)) continue;
+      if (ph.groundHeight(sx, sz).solid) continue;
+      starts.push({ x: sx, y: t.height(sx, sz), z: sz, yaw: Math.atan2(-n.x, -n.z) });
+    }
+  const stride = Math.max(1, Math.floor(starts.length / 80));
+  return starts.filter((_, i) => i % stride === 0).slice(0, 80);
+}
+
 describe('re-review S1: never walk into ground the grounding test refuses (no feet chatter at a ≈ 50° bank)', () => {
   /** Hold `input` for `steps`; count rendered-anim changes and steepSliding flips; check every pose. */
   function hold(r: Rig, input: InputSpec, steps: number) {
@@ -357,44 +382,118 @@ describe('re-review S1: never walk into ground the grounding test refuses (no fe
     expect(t.flips).toBeLessThanOrEqual(2);
     expect(t.invalid).toBe(0);
   });
-  it('≥ 40 real bank approaches from walkable ground, W held toward the grade for 5 s: < 5 % with > 8 transitions (anim or slide), 0 invalid poses', () => {
+  it('≥ 40 real bank approaches from walkable ground, W held toward the grade for 5 s: < 5 % with > 8 transitions (anim or slide), none above 12, 0 invalid poses', () => {
     const valley = buildRiverValley();
-    const base = rig({ x: 0, y: 0, z: 0 }, { level: (l) => Object.assign(l, valley) });
-    const ph = base.sim.physics;
-    const t = ph.terrain;
-    const b = valley.bounds;
-    const starts: { x: number; z: number; yaw: number }[] = [];
-    // (≥ 20 m inside the level bounds: holding W into the world edge is not a bank)
-    for (let z = b.min.z + 20; z < b.max.z - 20; z += 4)
-      for (let x = b.min.x + 20; x < b.max.x - 20; x += 4) {
-        const n = t.normal(x, z);
-        if (n.y >= STEEP_NY || n.y < 0.45) continue; // a bank between ≈ 50° and ≈ 63°
-        const h = Math.hypot(n.x, n.z);
-        const sx = x + (n.x / h) * 1.5; // 1.5 m downhill
-        const sz = z + (n.z / h) * 1.5;
-        if (t.normal(sx, sz).y < STEEP_NY + 0.05) continue;
-        const w = ph.waterAt(sx, sz);
-        if (w && w.surfaceY > t.height(sx, sz)) continue;
-        if (ph.groundHeight(sx, sz).solid) continue;
-        starts.push({ x: sx, z: sz, yaw: Math.atan2(-n.x, -n.z) });
-      }
-    const stride = Math.max(1, Math.floor(starts.length / 80));
-    const pick = starts.filter((_, i) => i % stride === 0).slice(0, 80);
+    const pick = bankStarts(valley);
     expect(pick.length).toBeGreaterThanOrEqual(40);
     let bad = 0;
     let invalid = 0;
+    let worstRun = 0;
     const worst: string[] = [];
     for (const s of pick) {
-      const r = rig({ x: s.x, y: t.height(s.x, s.z), z: s.z }, { yaw: s.yaw, level: (l) => Object.assign(l, valley) });
+      const r = rig({ x: s.x, y: s.y, z: s.z }, { yaw: s.yaw, level: (l) => Object.assign(l, valley) });
       const res = hold(r, { down: ['forward'], yaw: s.yaw }, 300);
       invalid += res.invalid;
+      worstRun = Math.max(worstRun, res.anims, res.flips);
       if (res.anims > 8 || res.flips > 8) {
         bad++;
         worst.push(`(${s.x.toFixed(1)}, ${s.z.toFixed(1)}) anims ${res.anims} flips ${res.flips}`);
       }
     }
-    console.info(`S1 bank group: ${pick.length} approaches, > 8 transitions: ${bad} (${((100 * bad) / pick.length).toFixed(1)} %) ${worst.join('; ')}`);
+    console.info(`S1 bank group: ${pick.length} approaches, > 8 transitions: ${bad} (${((100 * bad) / pick.length).toFixed(1)} %), worst run ${worstRun} ${worst.join('; ')}`);
     expect(bad / pick.length).toBeLessThan(0.05);
+    expect(worstRun, worst.join('; ')).toBeLessThanOrEqual(12);
     expect(invalid).toBe(0);
   }, 300_000);
+  it('S2: pressed against a remembered terrain block at (264.5, −150.0): ≤ 6 anim transitions in 5 s, net displacement ≤ 0.1 m', () => {
+    const valley = buildRiverValley();
+    const s = bankStarts(valley).find((q) => Math.abs(q.x - 264.5) < 0.05 && Math.abs(q.z + 150.013) < 0.05)!;
+    expect(s).toBeTruthy();
+    const r = rig({ x: s.x, y: s.y, z: s.z }, { yaw: s.yaw, level: (l) => Object.assign(l, valley) });
+    r.run(60, { down: ['forward'], yaw: s.yaw }); // reach the bank
+    const p0 = { ...r.p.pos };
+    const res = hold(r, { down: ['forward'], yaw: s.yaw }, 240);
+    const net = Math.hypot(r.p.pos.x - p0.x, r.p.pos.z - p0.z);
+    console.info(`S2 (264.5, −150.0): ${res.anims} anim transitions, net ${net.toFixed(3)} m`);
+    expect(res.anims).toBeLessThanOrEqual(6);
+    expect(net).toBeLessThanOrEqual(0.1);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------- slope guard review
+describe('slope guard review B1: no invisible walls at elevated edges', () => {
+  const ENTRIES: [string, (yaw: number) => (i: number) => InputSpec][] = [
+    ['walk', (yaw) => () => ({ down: ['forward'], yaw })],
+    ['sprint', (yaw) => () => ({ down: ['forward', 'sprint'], yaw })],
+    ['roll', (yaw) => (i) => (i === 0 ? { down: ['forward', 'dodge'], pressed: ['dodge'], yaw } : { down: ['forward'], yaw })],
+  ];
+  const EDGES: [string, Vec3, number, (r: Rig) => boolean][] = [
+    ['cliff 94 heading −Z', { x: 68.918, y: 20, z: -29.3 }, Math.PI, (r) => r.p.pos.z < -29.95],
+    ['cliff 148 heading +X', { x: -10.2, y: 36.161, z: 217.25 }, Math.PI / 2, (r) => r.p.pos.x > -9.55],
+    ['cliff 148 heading −X', { x: -21.3, y: 36.161, z: 217.25 }, -Math.PI / 2, (r) => r.p.pos.x < -21.95],
+  ];
+  for (const [edge, at, yaw, past] of EDGES)
+    for (const [how, input] of ENTRIES)
+      it(`${edge}: ${how} leaves the edge`, () => {
+        const valley = buildRiverValley();
+        const r = rig(at, { yaw, level: (l) => Object.assign(l, valley) });
+        let air = false;
+        const n = r.until(() => {
+          if (!r.p.motor.grounded) air = true;
+          return air && past(r);
+        }, input(yaw), 120);
+        expect(n, `stopped at ${JSON.stringify(r.p.pos)} in ${r.p.motor.mode}`).toBeGreaterThan(0);
+      });
+  /** A 60° slope falling toward −X under a tree perch / a deck with a 4 cm gap. */
+  const sideSlope = (solids: Solid[]) => (l: Level) => {
+    const g = Math.tan((60 * Math.PI) / 180);
+    l.terrain = terrainFromFn(-30, -10, 0.25, 241, 201, (x) => Math.max(0, Math.min(14, (x + 10) * g)));
+    bare(l);
+    l.solids = solids;
+  };
+  for (const [how, input] of ENTRIES)
+    it(`a tree perch over a 60° slope: ${how} leaves it`, () => {
+      // (x −5: mid-slope, terrain ≈ 8.7 m under the 12 m perch top)
+      const perch: Solid = { id: 1501, box: box3(-5.35, 0, 9.65, -4.65, 12, 10.35), material: 'wood', climbable: true, tag: 'trunk' };
+      const r = rig({ x: -5, y: 12, z: 10 }, { yaw: 0, level: sideSlope([perch]) });
+      let air = false;
+      const n = r.until(() => {
+        if (!r.p.motor.grounded) air = true;
+        return air && r.p.pos.z > 10.8;
+      }, input(0), 120);
+      expect(n, `stopped at ${JSON.stringify(r.p.pos)} in ${r.p.motor.mode}`).toBeGreaterThan(0);
+    });
+  for (const [how, input] of ENTRIES)
+    it(`a 4 cm deck gap over a 60° sideways slope: ${how} crosses it`, () => {
+      const deck = (id: number, z0: number, z1: number): Solid => ({ id, box: box3(-2, 13.6, z0, 2, 14, z1), material: 'wood' });
+      const r = rig({ x: 0, y: 14, z: 2 }, { yaw: 0, level: sideSlope([deck(1502, 0, 10), deck(1503, 10.04, 20)]) });
+      const n = r.until(() => r.p.pos.z > 11.5, input(0), 120);
+      expect(n, `stopped at ${JSON.stringify(r.p.pos)} in ${r.p.motor.mode}`).toBeGreaterThan(0);
+      expect(r.p.pos.y).toBeGreaterThan(13.9);
+    });
+});
+
+describe('slope guard review S1: contour travel inside the grounded hysteresis band', () => {
+  for (const deg of [50.1, 50.5, 50.74])
+    it(`after walking down onto a ${deg}° slope, lateral input travels along the contour (no height gain)`, () => {
+      // a plateau (y 12, z > 20) above a slope falling toward −Z at ${deg}°
+      const g = Math.tan((deg * Math.PI) / 180);
+      const lv = (l: Level) => {
+        l.terrain = terrainFromFn(-30, -10, 0.25, 241, 201, (_x, z) => Math.max(0, Math.min(12, 12 - (20 - z) * g)));
+        bare(l);
+      };
+      const r = rig({ x: 0, y: 12, z: 22 }, { yaw: Math.PI, level: lv });
+      r.until(() => r.p.pos.z < 19, { move: { x: 0, y: 0.4 }, yaw: Math.PI }, 200); // walk down onto the slope
+      r.run(3, { yaw: Math.PI });
+      expect(r.p.motor.grounded, `grounded on ${deg}°`).toBe(true);
+      const p0 = { ...r.p.pos };
+      let maxY = p0.y;
+      for (let i = 0; i < 45; i++) {
+        r.step({ move: { x: 1, y: 0 }, yaw: Math.PI });
+        maxY = Math.max(maxY, r.p.pos.y);
+      }
+      const lateral = Math.abs(r.p.pos.x - p0.x);
+      expect(lateral, `lateral ${lateral.toFixed(3)} m`).toBeGreaterThan(1);
+      expect(maxY - p0.y).toBeLessThanOrEqual(0.01);
+    });
 });
