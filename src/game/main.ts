@@ -12,6 +12,8 @@ import { Loop } from '../core/loop';
 import { Sim } from '../core/sim';
 import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
+import { prepareNav } from '../mechanics/enemies';
+import { fireField } from '../mechanics/shared/fire';
 import { components } from './registry';
 import { RunTracker, formatRunTime } from './run';
 
@@ -28,6 +30,10 @@ input.camera = cam;
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
 components.spawnEnemies(sim, level);
+// build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
+prepareNav(sim.physics);
+// burning ground (boss fire, the player's Fire ability): one registry per Sim; the game passes its views to the VFX
+const fire = fireField(sim.physics);
 // The run (user: "You defeat the following bosses in a run without dying."): timer + kills + bosses; a death ends it.
 // The leaderboard is descoped: the end screen offers "Share on X" with the score + a link to the game. The public link
 // is the published River artifact: set VITE_GAME_URL at build time (defaults to this page).
@@ -108,10 +114,10 @@ const prevPos = new Map<number, { x: number; y: number; z: number }>();
 if (!hud) pocOverlay('River Ninja — integrated build', [
   ...components.status(),
   'Click the view to capture the mouse (look around); Esc releases it.',
-  'Move: W A S D · Jump: Space · Shift: dodge roll (keep holding to sprint out of it) · X: sprint (while held) · Sneak: hold Ctrl, or tap C to toggle · C / Ctrl while running: slide',
+  'Move: W A S D · Jump: Space · Shift: dodge roll (keep holding to sprint out of it) · Sneak: hold Ctrl, or tap C to toggle · C / Ctrl while running: slide',
   'Climb: jump onto a wall or tree (W/S/A/D on the wall) — running into one just stops you · run into plain walls to wall-run (never on trees)',
   'Water: sprint onto the river to run on it · swim in deep water (Space jumps out)',
-  'Sword: left click or F (hold to charge spin; strike from behind, unseen, to assassinate) · Shuriken: E (auto-aims)',
+  'Sword: left click (hold to charge spin; strike from behind, unseen, to assassinate) · Shuriken: E (auto-aims) · Abilities: X Berserk · R Fire · F Phase',
   'Lock-on: Q · Pause: Tab or P · Mouse wheel: camera distance',
   'Add ?test=1 to the URL for the greybox test range instead of the river valley.',
 ]);
@@ -183,7 +189,7 @@ const loop = new Loop({
     chars.sync(views, dt, t);
     const projectiles = sim.projectiles.map((p) => p.view());
     chars.syncProjectiles(projectiles, dt, t);
-    vfx?.update(dt, views, t, projectiles);
+    vfx?.update(dt, views, t, projectiles, fire.views());
     world.update(stage.camera, t, dt);
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch

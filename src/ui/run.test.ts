@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { clock, inscription, results, RunInk } from './run';
+import { ABILITY_ORDER } from '../core/contract';
+import { dye } from './crest';
 
 function paper() {
   const lines: string[] = [];
@@ -41,13 +43,29 @@ describe('four-boss scroll', () => {
   });
   it('uses the supplied clock, rounds cooldowns up, and reveals the earned key only after unlock', () => {
     const { c, lines } = paper(), ink = new RunInk();
-    const skills = [true, true, false].map((unlocked, i) => ({ unlocked, cooldown: i === 1 ? 4.1 : 0, cooldownMax: 8 }));
+    const skills = [true, true, false].map((unlocked, i) => ({ id: ABILITY_ORDER[i], unlocked, cooldown: i === 1 ? 4.1 : 0, cooldownMax: 8 }));
     ink.unlock(1); ink.update(0.5); ink.draw(c, 1280, 720, 1, 98.4, 13, skills);
     expect(lines).toContain('01:38'); expect(lines).toContain('13 kills');
-    expect(lines).toContain('V'); expect(lines).toContain('G'); expect(lines).toContain('5');
-    expect(lines).not.toContain('Z'); expect(lines).toContain('NEW ABILITY');
+    expect(lines).toContain('X'); expect(lines).toContain('R'); expect(lines).toContain('5');
+    expect(lines).not.toContain('F'); expect(lines).toContain('NEW ABILITY');
     ink.clear(); lines.length = 0; ink.draw(c, 1280, 720, 1, 0, 0);
     expect(lines).toEqual(['00:00', '0 kills']);
+  });
+  it.each([0, 0.5, 1])('shows %s Phase charge separately from Fire pips and active seconds', charges => {
+    const { c, lines } = paper(), ink = new RunInk();
+    let halves = 0, pips = 0, lit = 0;
+    c.arc = (_, y, r, from, to) => {
+      if (r === 20 && to - from < Math.PI && c.strokeStyle === dye[2]) halves++;
+      if (y === 26 && r === 5) pips++;
+      if (y === 26 && r === 3.4) lit++;
+    };
+    ink.draw(c, 960, 540, 1, undefined, 0, [
+      { id: 'berserk', unlocked: true, cooldown: 0, cooldownMax: 30, active: 4.2 },
+      { id: 'fire', unlocked: true, cooldown: 6.1, cooldownMax: 7, charges: 2, chargesMax: 3 },
+      { id: 'phase', unlocked: true, cooldown: charges === 1 ? 0 : 9, cooldownMax: 10, charges, chargesMax: 1, active: charges ? 0 : 0.3 },
+    ]);
+    expect(halves).toBe(charges * 2); expect([pips, lit]).toEqual([3, 2]);
+    expect(lines).toEqual(charges ? ['5s', 'X', 'R', 'F'] : ['5s', 'X', 'R', '1s', 'F']);
   });
   it('times out both the intro and unlock brush strokes', () => {
     const { c } = paper(); c.save = vi.fn();
