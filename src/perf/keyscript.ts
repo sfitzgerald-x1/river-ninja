@@ -20,8 +20,8 @@ export class KeyScript {
   get clockStart(): number {
     return this.t0;
   }
-  /** One fixed step at sim time `t`; `ready` = gameplay accepts input (the player is out of the spawn-in). A no-op
-   *  once stopped. */
+  /** Before one fixed step that starts at SIM time `t` (sim.time: scaled by hit-stop / slow motion — the clock press
+   *  times are written in); `ready` = gameplay accepts input (the player is out of the spawn-in). A no-op once stopped. */
   step(t: number, ready: boolean): void {
     if (this.stopped || !this.groups.length) return;
     if (this.t0 < 0) {

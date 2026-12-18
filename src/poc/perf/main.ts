@@ -228,14 +228,14 @@ void (async () => {
   sim.events.on('bossEngaged', () => run.active && fight.bossEngaged++);
   // scripted key presses (abilities: X Berserk, R Fire, F Phase), as the keyboard would send them, BEFORE the step's
   // input sample (so each is read by that same step, inside the window); their clock starts once the player has been
-  // out of the spawn-in for a full step (the game ignores input before that)
-  let keyT = 0;
+  // out of the spawn-in for a full step (the game ignores input before that). The clock is SIM time (sim.time, which
+  // hit-stop and slow motion scale, as they scale the hold): a press scheduled at T is sent before the first step
+  // that starts at T or later on that clock, never early on the loop's unscaled one.
   let readySteps = 0;
-  driver.beforeInput = (dt) => {
+  driver.beforeInput = () => {
     if (stopped || run.finished) return;
-    keyT += dt;
     readySteps = (player as { spawning?: boolean }).spawning ? 0 : readySteps + 1;
-    script.step(keyT, readySteps >= 2);
+    script.step(sim.time, readySteps >= 2);
   };
   driver.beforeStep = (sm, dt) => {
     if (stopped || run.finished) return;

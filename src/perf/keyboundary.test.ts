@@ -17,7 +17,10 @@ G.KeyboardEvent ??= class extends Event {
     this.code = init.code ?? '';
   }
 };
-const { Input } = await import('../core/input');
+const { Input, emptyInput } = await import('../core/input');
+const { Sim } = await import('../core/sim');
+const { makeTestLevel } = await import('../core/testLevel');
+const { FIXED_DT } = await import('../core/contract');
 const win = G.window as EventTarget;
 const send = (type: 'keydown' | 'keyup', code: string) => win.dispatchEvent(new (G.KeyboardEvent as typeof KeyboardEvent)(type, { code }));
 
@@ -74,5 +77,32 @@ describe('the attack workload is scoped to the window', () => {
     expect(cap.invulnerable).toBe(false);
     expect(seen).toEqual([true]);
     expect(THREE.Material.prototype.customProgramCacheKey).toBe(ORIG);
+  });
+});
+
+describe('the key clock is SIM time (hit-stop / slow motion scale it)', () => {
+  it('a press at T fires before the first step whose sim time reaches T, even through a 0.1× hit-stop', () => {
+    const sim = new Sim(makeTestLevel());
+    const sent: { type: string; simT: number; loopT: number }[] = [];
+    let loopT = 0;
+    const script = new KeyScript([{ code: 'KeyR', at: 0.5, every: null }], (type) => sent.push({ type, simT: sim.time, loopT }));
+    let t0 = -1;
+    const starts: number[] = [];
+    for (let i = 0; i < 120 && !sent.length; i++) {
+      // a hit-stop: steps 10 … 40 run at 0.1× (the game's scale), the loop's clock does not slow
+      const scale = i >= 10 && i < 40 ? 0.1 : 1;
+      script.step(sim.time, true); // the pre-input hook, on the sim clock
+      if (t0 < 0) t0 = script.clockStart;
+      starts.push(sim.time);
+      sim.step(emptyInput(), FIXED_DT * scale);
+      loopT += FIXED_DT;
+    }
+    expect(sent.length).toBe(1);
+    const fired = sent[0];
+    // the first step starting at sim time ≥ T: this one, not the one before
+    expect(fired.simT - t0).toBeGreaterThanOrEqual(0.5 - 1e-9);
+    expect(starts[starts.length - 2] - t0).toBeLessThan(0.5);
+    // the loop's unscaled clock had passed T long before (the bug: it would have fired ≈ 0.45 s of loop time early)
+    expect(fired.loopT).toBeGreaterThan(0.5 + 0.4);
   });
 });
