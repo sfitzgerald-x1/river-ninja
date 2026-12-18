@@ -252,3 +252,36 @@ describe('v5.2 B3: the air-step count follows the refill rule, not `grounded`', 
     expect(res.every((x) => x === 'applied')).toBe(true);
   });
 });
+
+// v5.3 — review of v5.2: an AIRBORNE Phase step keeps the coyote window exactly (a step never changes which jumps he
+// has). The reviewer's side.cjs: sprint off a 5 m deck; F on the first airborne tick (0.1 s of coyote left).
+describe('v5.3: an airborne step keeps the coyote window', () => {
+  for (const when of [-1, 0, 1, 2])
+    it(when < 0 ? 'control (no step): Space on the first airborne tick is a ground jump' : `F on the first airborne tick, Space ${when} tick(s) later: a GROUND jump, the double kept`, () => {
+      const { combat } = createCombatKit();
+      const r = rig({ x: 0, y: 5, z: -3 }, { combat, settle: 3, level: flatLevel([P(7, -5, -1, -8, 5, 5, 0)]) });
+      (r.p as unknown as { grantAbility(id: string): void }).grantAbility('phase');
+      const m = r.p.body as unknown as M & { lastJump: string | null; coyoteLeft(): number };
+      let left = -1;
+      let done = false;
+      for (let i = 0; i < 100 && !done; i++) {
+        if (left < 0 && m.mode === 'air') left = i;
+        const press = left === i && when >= 0;
+        const j = left >= 0 && i === left + Math.max(0, when);
+        const b: Action[] = [...(press ? (['ability3'] as Action[]) : []), ...(j ? (['jump'] as Action[]) : [])];
+        const before = m.coyoteLeft();
+        r.step({ down: ['forward', 'sprint', ...b], pressed: b });
+        if (press && when > 0) {
+          expect(m.snapResult).toBe('applied');
+          expect(m.coyoteLeft()).toBeCloseTo(Math.max(0, before - 1 / 60), 6); // the window runs on as without the step
+        }
+        if (j) {
+          if (when >= 0) expect(m.snapResult === 'applied' || when > 0).toBe(true);
+          expect(m.lastJump).toBe('ground');
+          expect(m.airJumpAvailable).toBe(true);
+          done = true;
+        }
+      }
+      expect(done).toBe(true);
+    });
+});

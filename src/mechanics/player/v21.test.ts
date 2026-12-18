@@ -5,11 +5,12 @@ import { describe, expect, it } from 'vitest';
 import type { Action, Level, Solid } from '../../core/contract';
 import { box3, Rng } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
+import { deliverHit, makeHit } from '../shared/damage';
 import { FREE, type MotorDirective, type PlayerCombatModule } from '../shared/player';
 import { MOVE } from '../shared/tuning';
 import { alleyWalls, flatLevel, kicksOf, singleWall, sloppyKick } from './kickkit';
 import { LOCAL } from './motor';
-import { rig, type InputSpec, type Rig } from './testkit';
+import { inp, rig, type InputSpec, type Rig } from './testkit';
 
 const MEASURE = !!(globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE;
 const P = (id: number, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, extra: Partial<Solid> = {}): Solid => ({ id, box: box3(x0, y0, z0, x1, y1, z1), material: 'plaster' as Solid['material'], ...extra });
@@ -139,8 +140,16 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
   const phaseAt2 = g.airSteps ? phaseAt + Math.round(rng.range(20, 100)) : -1;
   const phaseYaw2 = g.airSteps ? rng.range(-Math.PI, Math.PI) : 0;
   // (v5.2: the request policy — drawn last; the v5.1 air-step geometries keep their trials under 'random')
-  const POLICIES = ['random', 'every', 'withJump', 'afterKick', 'leaveAttached'] as const;
+  // (v5.3: 'hitMantle' — an enemy slash (knockback 7, a random direction) a random 0–20 ticks into a mantle, then a
+  //  step + Space on the first free-air tick after the hurt)
+  const POLICIES = ['random', 'every', 'withJump', 'afterKick', 'leaveAttached', 'hitMantle'] as const;
   const policy = g.base ? POLICIES[Math.floor(rng.next() * POLICIES.length)] : 'random';
+  const hitDelay = Math.round(rng.range(0, 20));
+  const hitYaw = rng.range(-Math.PI, Math.PI);
+  let mantleAt = -1;
+  let hitDone = false;
+  let freeAfterHit = false;
+  let hitJump = -1;
   let kickedAt = -2;
   let prevMode = '';
   let maxY = 0;
@@ -156,7 +165,22 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
         policy === 'every' ? i >= jumpAt :
         policy === 'afterKick' ? i === kickedAt + 1 :
         policy === 'leaveAttached' ? mm === 'air' && ['mantle', 'ledgeHang', 'climb', 'wallRun', 'wallSlide'].includes(prevMode) :
+        policy === 'hitMantle' ? hitDone && !freeAfterHit && mm === 'air' && prevMode === 'hurt' :
         false; // ('withJump' is set below, on the press tick)
+      if (policy === 'hitMantle') {
+        if (mm === 'mantle' && prevMode !== 'mantle') mantleAt = i;
+        if (!hitDone && mm === 'mantle' && mantleAt >= 0 && i - mantleAt === hitDelay) {
+          hitDone = true;
+          HIT_STATS.hits++;
+          const a = { id: 19, pos: { x: r.p.pos.x - Math.sin(hitYaw), y: r.p.pos.y, z: r.p.pos.z - Math.cos(hitYaw) } };
+          deliverHit(r.sim.context(inp({}), 1 / 60), r.p, makeHit(a as never, r.p, { kind: 'enemySlash', knockback: 7, damage: 1 }));
+        }
+        if (fire) {
+          HIT_STATS.freeSteps++;
+          freeAfterHit = true;
+          hitJump = i;
+        }
+      }
       if (fire) {
         const a = rng.range(-Math.PI, Math.PI);
         phaseReq = { x: Math.sin(a), z: Math.cos(a) };
@@ -193,6 +217,7 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
     const pressed: Action[] = [];
     if (press) pressed.push('jump');
     if (press && onWall) kickedAt = i;
+    if (hitJump === i) press = true; // (Space with the step)
     if (press && g.base && policy === 'withJump') {
       const a = rng.range(-Math.PI, Math.PI);
       phaseReq = { x: Math.sin(a), z: Math.cos(a) };
@@ -211,6 +236,8 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
   return { top: false, maxY };
 }
 
+/** (MEASURE) how often the 'hitMantle' policy actually hit a mantle and then stepped from free air. */
+const HIT_STATS = { hits: 0, freeSteps: 0 };
 describe('budget search (widened)', () => {
   it('always-on subset: 20 seeds per geometry at 7.5 m never top', () => {
     for (const g of GEOS) for (let seed = 1; seed <= 20; seed++) expect(trickster(g, g.never, seed * 7907 + g.name.length).top, `${g.name} seed ${seed}`).toBe(false);
@@ -232,7 +259,7 @@ describe('budget search (widened)', () => {
       }
       rows.push(`${g.name}: tallest edge topped ${tallest ? `${tallest} m` : 'none of 6.5 / 7 / 7.5'} · max feet ${maxY.toFixed(2)} m`);
     }
-    console.info(`widened budget search (1,500 per geometry × height):\n  ${rows.join('\n  ')}`);
+    console.info(`widened budget search (1,500 per geometry × height):\n  ${rows.join('\n  ')}\n  hitMantle policy: ${HIT_STATS.hits} hits during a mantle, ${HIT_STATS.freeSteps} free-air steps + Space after the hurt`);
   }, 3_600_000);
 });
 

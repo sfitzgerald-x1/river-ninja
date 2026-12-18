@@ -825,6 +825,7 @@ export class Motor implements MotorView {
     // v5.2 (review B3): an AIR step is anything but standing on dry ground the refill rule accepts — `grounded` alone is
     // not enough (a skim is grounded; a 5 cm tread touched for one tick is grounded, then gone)
     const airStep = !(this.grounded && this.stood && !this.skimming);
+    const wasGrounded = this.grounded; // (v5.3: an airborne step keeps the coyote window it had — a step never changes the jumps)
     // v5.2 (review B1): a step is taken only from GROUND states, FREE AIR (airborne, not attached) and calm SWIMMING —
     // never while a move lifts him or holds him on geometry (mantle / vault, ledge hang, climb, wall run / cling,
     // hurt): a step out of a mantle kept its partial lift and enabled a double jump from it (an 8.2 m gate topped)
@@ -872,7 +873,7 @@ export class Motor implements MotorView {
           const g = ctx.physics.groundHeight(to.x, to.z, to.y + 0.01);
           if (to.y - g.y > 0.06) {
             this.grounded = false;
-            this.canCoyote = false;
+            if (wasGrounded) this.canCoyote = false; // (a ground step over a drop: no coyote from it; an air step: unchanged)
             if (this.mode === 'ground' || this.mode === 'slide') this.setMode('air');
           }
         }
