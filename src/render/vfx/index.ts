@@ -59,6 +59,8 @@ const roninInk = new T.Color('#4a5a70');
 const masterGold = new T.Color('#e2b24c');
 /** Berserk's activation: its peak (the Characters' brace frame) and the whole beat, in sim seconds. */
 const ragePeak = 0.15, rageStartLife = 0.65;
+/** Slack at the peak: a sim clock summed tick by tick lands at 0.14999999999999947 on the brace tick, not 0.15. */
+const rageEps = 1e-6;
 /** Body checks per frame for all Ink Fire burst masks together: 10 radial steps of a 96-sector mask, shared
  * round-robin (three bursts at once each keep up with their expanding fronts within ~100 ms). */
 const burstChecksPerFrame = 10 * 2 * 96;
@@ -714,11 +716,11 @@ export class InkVfx implements VfxSystem {
     const who = this.actor(s.id);
     const at = who?.pos ?? s.pos, height = who?.height ?? 1.7;
     const foe = this.nearestFoe(who);
-    if (s.age < ragePeak) {
+    if (s.age < ragePeak - rageEps) {
       this.encounters!.rageStart(at, height, s.normal, s.dir, 'gather', s.age / ragePeak, 0, s.arc, foe);
       return;
     }
-    const since = s.age - ragePeak;
+    const since = Math.max(0, s.age - ragePeak);
     this.rage = unit(1 - since / 0.25);
     this.rageKick = 0.5 * unit(1 - since / 0.4);
     this.encounters!.rageStart(at, height, s.normal, s.dir, 'erupt', unit(since / (rageStartLife - ragePeak)), since, s.arc, foe);
@@ -737,10 +739,12 @@ export class InkVfx implements VfxSystem {
     return this.foe;
   }
   /** The sustained aura's size during the activation: swelling to 1.3× at the peak, settling to 1× 0.5 s later. */
-  private rageBoost(id: number) {
+  private rageBoost(id: number, time: number, simDt: number) {
     for (const s of this.strokes) {
       if (!s.life || s.type !== 'rageStart' || s.id !== id) continue;
-      return s.age < ragePeak ? 0.8 + 0.5 * (s.age / ragePeak) : 1 + 0.3 * unit(1 - (s.age - ragePeak) / 0.5);
+      // This frame's age (the strokes age later in the update): from the event stamp when there is one.
+      const age = Number.isNaN(s.born) ? s.age + simDt : Math.max(0, time - s.born);
+      return age < ragePeak - rageEps ? 0.8 + 0.5 * (age / ragePeak) : 1 + 0.3 * unit(1 - Math.max(0, age - ragePeak) / 0.5);
     }
     return 1;
   }
@@ -1776,7 +1780,7 @@ export class InkVfx implements VfxSystem {
       this.scatter(this.p, up, 27, 6.4, 0.074, red, Stamp.Bead, true);
     }
     const player = this.player;
-    if (player?.berserk && !player.phased) this.encounters!.berserk(player.pos, player.height, this.rageBoost(player.id));
+    if (player?.berserk && !player.phased) this.encounters!.berserk(player.pos, player.height, this.rageBoost(player.id, time, simDt));
     // Berserk's end reads: the aura bursts once and is gone (not on death: the death beat owns that moment).
     if (this.raging && player && !player.berserk && player.hp > 0) this.stroke('rageEnd', player.pos, 0.35, player.id);
     this.raging = !!player?.berserk;

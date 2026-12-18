@@ -5,6 +5,8 @@ import { ThirdPersonCamera } from '../../core/camera';
 import { EventBus } from '../../core/events';
 import { v3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
+import { Sim } from '../../core/sim';
+import { FIXED_DT, type Actor } from '../../core/contract';
 import { terrainFromFn } from '../../core/terrain';
 import { InkVfx } from './index';
 import { Stamp } from './ink';
@@ -2089,6 +2091,29 @@ describe('Berserk activation', () => {
     // Then 60 Hz renders: still gathering on tick 8 after the stamp, erupting on tick 9 (stamp + 0.150 s).
     for (let tick = 1; tick <= 9; tick++) {
       vfx.update(1 / 60, [player], stamp + tick / 60);
+      expect(decalsOf(scene).count, `tick ${tick}`).toBe(tick < 9 ? 0 : 10);
+    }
+  });
+  it('erupts on the brace tick with the real Sim clock and the game’s event time (tick 9, not tick 10)', () => {
+    const terrain = terrainFromFn(-8, -8, 1, 17, 17, () => 0);
+    const level = { backdrop: {}, terrain, solids: [], zones: [], rivers: [], decor: [], forts: [], spawns: { enemies: [] } } as unknown as Level;
+    const sim = new Sim(level), { vfx, scene } = harness(), player = runner('idle', 0);
+    let fire = false;
+    sim.add({ id: 1, faction: 'player', update: (ctx: { events: EventBus<GameEvents> }) => {
+      if (fire) { fire = false; ctx.events.emit('abilityUsed', { ownerId: 1, id: 'berserk', pos: player.pos, dir: { x: 0, y: 0, z: 1 } }); }
+    } } as unknown as Actor);
+    const stepDt = FIXED_DT;
+    vfx.attach(sim.events, () => sim.time + stepDt); // exactly as src/game/main.ts
+    // A long run first, so the summed clock carries the game's rounding.
+    for (let i = 0; i < 1237; i++) sim.step(undefined, stepDt);
+    vfx.update(0, [player], sim.time);
+    // A six-tick catch-up frame; Berserk fires on its last tick.
+    for (let tick = 1; tick <= 6; tick++) { fire = tick === 6; sim.step(undefined, stepDt); }
+    vfx.update(6 * stepDt, [player], sim.time);
+    expect(decalsOf(scene).count).toBe(0);
+    for (let tick = 1; tick <= 10; tick++) {
+      sim.step(undefined, stepDt);
+      vfx.update(stepDt, [player], sim.time);
       expect(decalsOf(scene).count, `tick ${tick}`).toBe(tick < 9 ? 0 : 10);
     }
   });
