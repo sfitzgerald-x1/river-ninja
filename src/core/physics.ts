@@ -115,7 +115,10 @@ export interface RayHit {
   t: number;
 }
 
-const CELL = 16;
+/** Broad-phase grid cell (m). 4 m (was 16): dense groves put hundreds of thin trunks in one 16 m cell; measured on the
+ *  valley (seed 1): densest-forest moveAndCollide 12.77 → 1.71 ms / 1,000 steps (same 452 contacts), 20k mixed 3–30 m
+ *  raycasts 64.2 → 59.5 ms (same 7,715 hits), world build ≈ 0.4 ms either way. */
+const CELL = 4;
 const EPS = 0.001;
 /** Max distance per collision sub-step (prevents tunnelling at parkour speeds). */
 const MAX_STEP = 0.2;
@@ -131,6 +134,10 @@ export class PhysicsWorld {
   private dynamic: Solid[] = [];
   private stamp = 0;
   private marks = new WeakMap<Solid, number>();
+  /** Insertion order of static solids: querySolids returns candidates in this order, independent of the grid cell size
+   *  and of how many cells a query spans (tie-breaks between equally near faces must not depend on grid traversal). */
+  private order = new WeakMap<Solid, number>();
+  private nextOrder = 0;
 
   constructor(level: Level) {
     this.level = level;
@@ -143,6 +150,7 @@ export class PhysicsWorld {
   }
 
   private insert(s: Solid): void {
+    if (!this.order.has(s)) this.order.set(s, this.nextOrder++);
     const b = s.box;
     for (let cx = Math.floor(b.min.x / CELL); cx <= Math.floor(b.max.x / CELL); cx++)
       for (let cz = Math.floor(b.min.z / CELL); cz <= Math.floor(b.max.z / CELL); cz++) {
@@ -178,7 +186,8 @@ export class PhysicsWorld {
           if (solidOverlaps(s, b)) out.push(s);
         }
       }
-    for (const s of this.dynamic) if (solidOverlaps(s, b)) out.push(s);
+    if (out.length > 1) out.sort((p, q) => (this.order.get(p) ?? 0) - (this.order.get(q) ?? 0));
+    for (const s of this.dynamic) if (solidOverlaps(s, b)) out.push(s); // dynamic solids follow, in list order
     return out;
   }
 
@@ -453,14 +462,17 @@ export class PhysicsWorld {
     body.pos.y += d;
     const bb = bodyBox(body);
     if (d > 0) {
+      // the LOWEST ceiling above the head wins (never stop at a higher one and end inside a lower neighbour)
+      let ceil: Solid | null = null;
       for (const s of this.querySolids(bb)) {
-        if (s.box.min.y >= prev + body.height - EPS) {
-          body.pos.y = s.box.min.y - body.height - EPS;
-          c.ceiling = s;
-          c.impact.y = body.vel.y;
-          body.vel.y = 0;
-          return;
-        }
+        if (s.box.min.y >= prev + body.height - EPS && (!ceil || s.box.min.y < ceil.box.min.y)) ceil = s;
+      }
+      if (ceil) {
+        body.pos.y = ceil.box.min.y - body.height - EPS;
+        c.ceiling = ceil;
+        c.impact.y = body.vel.y;
+        body.vel.y = 0;
+        return;
       }
       // rising into a slope: never end a step below the terrain
       const up = this.groundUnder(body, body.pos.y + EPS);

@@ -306,3 +306,35 @@ describe('ThirdPersonCamera shake', () => {
     expect(b.target).toEqual(a.target);
   });
 });
+
+describe('broad-phase order independence (review #25)', () => {
+  const lvl = (solids: Level['solids']): Level => ({ ...flat(), solids });
+
+  it('a wall probe straddling two grid cells reports the first-authored of two coplanar faces, not the first cell', () => {
+    // Heron Gate repro shape: a climbable wall (authored first) and a non-climbable gate (authored second) share one
+    // face plane; the body straddles x = 4, a grid-cell boundary. The reported wall must not depend on cell traversal.
+    const w = new PhysicsWorld(
+      lvl([
+        { id: 10, box: box3(4, 0, 5, 8, 6, 6), material: 'stone', climbable: true, tag: 'fort-wall' },
+        { id: 11, box: box3(0, 0, 5, 4, 6, 6), material: 'wood', tag: 'gate' },
+      ]),
+    );
+    const b = body(4, 0.001, 5 - 0.36, 0, 0, 0.5);
+    const c = w.moveAndCollide(b, 1 / 60, { wasGrounded: true });
+    const front = c.walls.find((wc) => wc.normal.z === -1);
+    expect(front?.solid?.id).toBe(10);
+  });
+
+  it('rising under two ceilings stops at the LOWER one (never inside it)', () => {
+    const w = new PhysicsWorld(
+      lvl([
+        { id: 20, box: box3(0, 2.25, -2, 4, 3, 2), material: 'stone' }, // higher ceiling, first grid cell
+        { id: 21, box: box3(4, 2.2, -2, 8, 3, 2), material: 'stone' }, // lower ceiling, next cell
+      ]),
+    );
+    const b = body(4, 0.45, 0, 0, 9, 0);
+    const c = w.moveAndCollide(b, 1 / 60);
+    expect(b.pos.y + b.height).toBeLessThanOrEqual(2.2 + 1e-6);
+    expect(c.ceiling?.id).toBe(21);
+  });
+});
