@@ -14,5 +14,7 @@ for (const p of pages) input[p.replace(/\.html$/, '')] = resolve(root, 'pages', 
 export default defineConfig({
   base: './',
   build: { outDir: 'dist', rollupOptions: { input } },
-  test: { include: ['src/**/*.test.ts'], environment: 'node' },
+  // maxWorkers: locally, cap test parallelism so one full run can't take every core on the shared machine (many agents
+  // run here); CI keeps vitest's default (a higher cap than the runner's cores slows the timed tests past their limits)
+  test: { include: ['src/**/*.test.ts'], environment: 'node', maxWorkers: process.env.CI ? undefined : 6 },
 } as never);

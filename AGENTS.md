@@ -61,6 +61,7 @@ renderer interfaces (`WorldRenderer`, `PostProcessor`, `CharacterRenderer`, `Vfx
 | Characters & scarf (Astra) | `src/render/characters/**`, `public/models/**` (built by captain's `scripts/build-models.mjs`; ask to change the clip list), `pages/characters.html`, `src/poc/characters/**` |
 | VFX & HUD (Astra) | `src/render/vfx/**`, `src/ui/**`, `pages/vfx.html`, `src/poc/vfx/**` |
 | Mobile touch controls (Astra) | `src/ui/touch/**`, `pages/touch.html`, `src/poc/touch/**` |
+| Performance & stutter (Opus) | `src/perf/**`, `pages/perf.html`, `src/poc/perf/**` (profiling harness, budgets, perf CI guards; fixes in other paths go to their owner as exact diffs + numbers) |
 
 Edit only your paths. You may *import* anything already on `main`. Unit tests live next to code as `*.test.ts`.
 
@@ -85,7 +86,7 @@ SHOT_BASE=http://127.0.0.1:<port>/ node scripts/shot.mjs pages/<name>.html shots
 Look at the screenshot (view_image) and confirm it shows what you claim. `shot.mjs` exits non-zero on page errors
 (headless Chromium renders WebGL with SwiftShader — slow but correct). Start the dev server and run shot.mjs in the
 SAME shell command (background processes die when a command ends). Ports: captain 5173, movement 5174, combat 5175,
-enemies 5176, boss 5177, world 5178, world-art 5179, characters 5180, vfx 5181, terrain 5182, touch 5183, archer + empress 5184, bandit 5185 (ronin uses the boss port 5177).
+enemies 5176, boss 5177, world 5178, world-art 5179, characters 5180, vfx 5181, terrain 5182, touch 5183, archer + empress 5184, bandit 5185, perf 5189 (ronin uses the boss port 5177).
 
 ## Git
 
