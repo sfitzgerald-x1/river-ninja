@@ -20,8 +20,10 @@ export function ringOffset(a: AbilityView): number {
  * The red "this will land" pips on the shuriken and Fire buttons: each only while that action can actually go now
  * (a shuriken in hand; a Fire charge ready) and has someone to hit (the throw auto-target, or a lock-on).
  */
-export function throwPips(hud: { shuriken: number; lockOn: unknown; throwTarget?: unknown; abilities?: readonly AbilityView[] }) {
+export function throwPips(hud: { shuriken: number; lockOn: unknown; throwTarget?: unknown; fireTarget?: unknown; abilities?: readonly AbilityView[] }) {
   const target = !!hud.throwTarget || !!hud.lockOn;
+  // Fire follows its own pick when combat publishes one (it differs from the throw's), else the shared one.
+  const fireAim = !!(hud.fireTarget ?? hud.throwTarget) || !!hud.lockOn;
   const fire = hud.abilities?.find(a => a.id === 'fire');
-  return { shuriken: target && hud.shuriken > 0, fire: target && !!fire?.unlocked && !unavailable(fire) };
+  return { shuriken: target && hud.shuriken > 0, fire: fireAim && !!fire?.unlocked && !unavailable(fire) };
 }

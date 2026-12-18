@@ -13,8 +13,6 @@ import { RunInk, results } from './run';
 import { dye } from './crest';
 
 type Ctx = CanvasRenderingContext2D;
-/** The throw auto-target, as mechanics fill it (`HudView.throwTarget`); read optionally until the contract names it. */
-type ThrowTargeted = HudView & { throwTarget?: Vec3 | null };
 const ratio = (a: number, b: number) => b > 0 ? clamp(a / b, 0, 1) : 0;
 const bossFace = 'italic bold 25px "Kaiti SC", "Iowan Old Style", Georgia, serif';
 const smallFace = 'bold 15px "Iowan Old Style", Georgia, serif';
@@ -163,6 +161,8 @@ export class InkHud implements Hud {
   private focus = 0;
   /** The throw-target mark: when it last appeared or jumped to another foe (for its brush-in), and where it was. */
   private aimSince = -1; private aimX = 0; private aimY = 0; private aimZ = 0;
+  /** The same for Fire's own mark, when its pick differs from the throw's. */
+  private fireSince = -1; private fireX = 0; private fireY = 0; private fireZ = 0;
   private lockTarget: number | null = null;
   private portals = new PortalWarnings();
   private bossActor = -1;
@@ -299,7 +299,7 @@ export class InkHud implements Hud {
       }
     }
     // Who a shuriken (E) or Fire (R) would hit right now. A lock-on target wins the throw and keeps its own reticle.
-    const aim = (v as ThrowTargeted).throwTarget;
+    const aim = v.throwTarget;
     if (aim && !v.lockOn) {
       const moved = (aim.x - this.aimX) ** 2 + (aim.y - this.aimY) ** 2 + (aim.z - this.aimZ) ** 2;
       if (this.aimSince < 0 || moved > 1) this.aimSince = time;
@@ -307,6 +307,18 @@ export class InkHud implements Hud {
       const p = project(aim);
       if (p.visible) throwMark(c, p.x, p.y, clamp((time - this.aimSince) / 0.18, 0, 1), height);
     } else this.aimSince = -1;
+    // Fire's own pick, only when it differs from the throw's (a fat bolt can meet another body first) and a Fire
+    // charge is ready now. Projected only when it will be drawn, and only inside the actual viewport.
+    const flame = v.fireTarget;
+    if (flame && !v.lockOn && fireReady(v) && !(aim && near(flame, aim))) {
+      const moved = (flame.x - this.fireX) ** 2 + (flame.y - this.fireY) ** 2 + (flame.z - this.fireZ) ** 2;
+      if (this.fireSince < 0 || moved > 1) this.fireSince = time;
+      this.fireX = flame.x; this.fireY = flame.y; this.fireZ = flame.z;
+      const p = project(flame);
+      if (p.visible && p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height) {
+        fireMark(c, p.x, p.y, clamp((time - this.fireSince) / 0.18, 0, 1), height);
+      }
+    } else this.fireSince = -1;
     if (v.boss) bossBar(c, width, height, v.boss, this.phase, this.phaseTime);
     drawCues(c, width, height, this.cues, v);
     c.restore();
@@ -329,4 +341,40 @@ function throwMark(c: Ctx, x: number, y: number, k: number, height: number) {
   c.fillStyle = P.ink; c.beginPath(); c.arc(0, 0, 6.5, 0, Math.PI * 2); c.fill();
   c.fillStyle = P.scarfRed; c.beginPath(); c.arc(0, 0, 4.2, 0, Math.PI * 2); c.fill();
   c.restore();
+}
+
+/** The same foe: chests within 10 cm. */
+const near = (a: Vec3, b: Vec3) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2 < 0.01;
+/** A Fire charge ready now (a refill timer alone does not count against it while a charge remains). No ability
+ *  system in the view: trust combat, which publishes `fireTarget` only when Fire is ready. */
+function fireReady(v: HudView) {
+  if (!v.abilities) return true;
+  const fire = v.abilities.find(a => a.id === 'fire');
+  if (!fire?.unlocked) return false;
+  return fire.charges !== undefined ? fire.charges >= 1 : fire.cooldown <= 0;
+}
+/** Flame tints for Fire's own mark. */
+const vermilion = '#e8481c', ember = '#ffb23d';
+/**
+ * Fire's own target mark, when it differs from the throw's: two still brackets above and below the foe (the throw
+ * mark's are either side) in vermilion over ink, with an ember flame-tongue at his chest instead of a round pip.
+ * Brushed in the same way, so the two marks read as siblings but never as one another or as the turning lock-on.
+ */
+function fireMark(c: Ctx, x: number, y: number, k: number, height: number) {
+  const r = clamp(height / 26, 20, 34) * 1.12 * (1.5 - 0.5 * k);
+  c.save(); c.translate(x, y); c.globalAlpha = 0.35 + 0.65 * k;
+  c.rotate(Math.PI / 2);
+  for (let i = 0; i < 2; i++) {
+    c.rotate(Math.PI);
+    crescent(c, r + 1.5, -0.5, 1.0, 9, P.ink, 83 + i);
+    crescent(c, r, -0.45, 0.9, 4.2, vermilion, 83 + i);
+  }
+  c.rotate(-Math.PI / 2);
+  // The flame tongue: an ink-edged teardrop pointing up, ember inside.
+  tongue(c, 1.25, P.ink); tongue(c, 0.85, ember);
+  c.restore();
+}
+function tongue(c: Ctx, s: number, color: string) {
+  c.fillStyle = color; c.beginPath();
+  c.moveTo(0, -9 * s); c.quadraticCurveTo(6 * s, -1 * s, 0, 5 * s); c.quadraticCurveTo(-6 * s, -1 * s, 0, -9 * s); c.fill();
 }

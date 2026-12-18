@@ -53,4 +53,11 @@ describe('throw pips', () => {
     expect(throwPips({ shuriken: 0, lockOn: target, throwTarget: null, abilities: [fire({ charges: 0, cooldown: 3 })] }))
       .toEqual({ shuriken: false, fire: false });
   });
+  it('Fire’s pip follows its own pick when combat publishes one, else the shared one', () => {
+    const other = { x: 2, y: 1, z: -6 };
+    expect(throwPips({ shuriken: 0, lockOn: null, throwTarget: null, fireTarget: other, abilities: [fire()] })).toEqual({ shuriken: false, fire: true });
+    expect(throwPips({ shuriken: 3, lockOn: null, throwTarget: target, fireTarget: null, abilities: [fire()] }).fire).toBe(true);
+    expect(throwPips({ shuriken: 3, lockOn: null, throwTarget: null, fireTarget: null, abilities: [fire()] }).fire).toBe(false);
+    expect(throwPips({ shuriken: 3, lockOn: null, throwTarget: target, fireTarget: other, abilities: [fire({ charges: 0, cooldown: 2 })] }).fire).toBe(false);
+  });
 });
