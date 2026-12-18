@@ -5,7 +5,6 @@ import { FIXED_DT, type CharacterView } from '../../core/contract';
 import { harness } from '../../mechanics/boss/testing';
 import { at, setup } from '../../mechanics/boss/master/testkit';
 import { MH } from '../../mechanics/boss/master/master';
-import type { Footwork } from '../../render/characters/guard';
 import { Library } from '../../render/characters/library';
 import { Rig } from '../../render/characters/pose';
 import { Scarf } from '../../render/characters/scarf';
@@ -68,7 +67,7 @@ it('leads a wrapped turn with the eyes, not the belt', () => {
 
 it.each([30, 60, 144])('plants a circling master and transfers through the dash and cut at %i Hz', (hz) => {
   const rig = new Rig(library, 'shogun', 'shogun');
-  const v: CharacterView & { footwork?: Footwork; footworkT?: number } = {
+  const v: CharacterView = {
     ...setup(at(0, 0, -20)).master.view(),
     height: 2.5,
     anim: 'idle',
@@ -83,7 +82,7 @@ it.each([30, 60, 144])('plants a circling master and transfers through the dash 
     crosses = 0,
     contacts = 0;
   const dt = 1 / hz;
-  const phase = (anim: CharacterView['anim'], seconds: number, move?: Footwork) => {
+  const phase = (anim: CharacterView['anim'], seconds: number, move?: CharacterView['footwork']) => {
     const frames = Math.round(seconds * hz);
     for (let i = 1; i <= frames; i++) {
       const p = i / frames;
@@ -153,6 +152,51 @@ it.each([30, 60, 144])('plants a circling master and transfers through the dash 
   expect(crosses).toBeGreaterThan(0);
   expect(contacts).toBeGreaterThan(1.65 * hz);
   rig.dispose();
+});
+
+it.each([30, 60, 144])('keeps the displayed arc when a bound ends between ticks at %i Hz', (hz) => {
+  const dt = 1 / hz;
+  for (const next of ['attack', 'windup', 'recover', 'stagger', 'dodge'] as const) {
+    const rig = new Rig(library, 'shogun', 'shogun');
+    const { footL, footR, hips, hood, sword } = rig.parts;
+    const v = setup(at(0, 0, -20)).master.view();
+    const side = next === 'dodge';
+    const run = next === 'stagger';
+    const dash = !side && !run;
+    Object.assign(v, { height: run ? 2 : 2.5, grounded: true, stance: 'guard', yaw: 0, lookYaw: 0 });
+    let prior: Vector3[] = [];
+    for (let i = -Math.round(0.9 * hz); i < hz * 0.23; i++) {
+      const t = i * dt;
+      const flying = dash && t >= -0.2 && i < 0;
+      v.anim = i >= 0 ? next : side ? 'walk' : flying || run ? 'run' : 'idle';
+      v.telegraph = v.anim === 'windup' ? 'slash' : undefined;
+      v.animTime = i < 0 ? t + 1 : t;
+      v.animProgress = i < 0 ? 0 : t * 2;
+      v.footwork = flying ? 'dashIn' : i >= 0 && side ? 'sidestep' : undefined;
+      // Last hint can be a tick older than the interpolated position.
+      v.footworkT = flying ? Math.floor((t + 0.2) * 60) / 12 : side && i >= 0 ? t / 0.25 : undefined;
+      v.vel.x = side ? (i < 0 ? 4.2 : -8.8) : 0;
+      v.vel.z = flying ? 20 : run && i < 0 ? 5.4 : 0;
+      v.pos.z = dash ? Math.max(0, Math.min(4, 4 + 20 * t)) : Math.min(t, 0) * v.vel.z;
+      v.pos.x += (side && i === 0 ? 4.2 : v.vel.x) * dt;
+      rig.pose(v, dt);
+      const points = [footL, footR, hips, hood].map((p) => new Vector3().setFromMatrixPosition(p.matrixWorld));
+      points.push(new Vector3(0, 0, 1.059 * 1.85).applyMatrix4(sword.matrixWorld));
+      if (dash && i === 0) expect(points[4].distanceTo(prior[4])).toBeLessThan(0.001);
+      if (i >= 0 && !side) {
+        for (let j = 0; j < points.length; j++) {
+          const limit = j < 2 ? 10 : j === 4 ? 24 : 4;
+          expect(points[j].distanceTo(prior[j]) * hz, `${next} frame ${i} joint ${j}`).toBeLessThan(limit);
+        }
+      }
+      if (side && i === Math.floor(0.125 * hz)) {
+        expect(points[3].x - points[2].x).toBeLessThan(-0.04);
+        expect(points[1].y - points[0].y).toBeGreaterThan(0.1);
+      }
+      prior = points;
+    }
+    rig.dispose();
+  }
 });
 
 it.each(['approach', 'chain', 'rush', 'step'] as const)(
@@ -238,6 +282,17 @@ it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the sw
     prior.copy(tip);
     const count = w.events('swipe').length;
     if (count > hits) {
+      if (kind !== 'step') {
+        // In this costume the off-hand palette slot is the tapered ink
+        // continuation of the blade, in the same draw as the steel.
+        const edge = r.parts.offhand.matrixWorld;
+        const end = new Vector3(0, 0, 1).applyMatrix4(edge);
+        const range = w.events('swipe')[hits].p.radius as number;
+        expect(new Vector3().setFromMatrixPosition(edge).distanceTo(tip)).toBeLessThan(0.001);
+        expect(Math.hypot(end.x, end.z)).toBeCloseTo(range, 3);
+        expect(end.z).toBeGreaterThan(range - 0.02);
+        expect(tip.z).toBeGreaterThan(1.77 * size);
+      }
       expect(tip.z, `strike at tick ${tick}`).toBeGreaterThan(1.3);
       expect(tip.y).toBeLessThan(1.5);
       expect(Math.abs(tip.x)).toBeLessThan(0.25);

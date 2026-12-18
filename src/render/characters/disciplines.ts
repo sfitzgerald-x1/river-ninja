@@ -28,22 +28,63 @@ export class Disciplines {
   private slashProgress = -1;
   private slashTime = 0;
   private rising = false;
+  private horizontal = false;
+  extension = 0;
+  private edge = 0;
 
   // All three tells use 'slash'. Measure the duration from two samples:
   // the master's vertical cut takes 0.40 s, counter 0.35 s, chain 0.50 s.
   // The first displayed animTime is zero even when progress is already
   // nonzero. Differences also work with skipped ticks and repeated poses.
-  private readSlash(v: CharacterView) {
+  readSlash(v: CharacterView, dt: number) {
     if (v.anim === 'windup' && v.telegraph === 'slash') {
       const advance = v.animProgress - this.slashProgress;
       if (this.slashProgress < 0 || advance < 0) this.rising = false;
       else if (advance > 0) this.rising = Math.abs((v.animTime - this.slashTime) / advance - 0.4) < 0.02;
       this.slashProgress = v.animProgress;
       this.slashTime = v.animTime;
+      this.horizontal = !this.rising;
     } else {
       this.slashProgress = -1;
       if (v.anim !== 'attack' || v.telegraph) this.rising = false;
+      if (v.anim !== 'attack') this.horizontal = false;
     }
+    // Chain progress restarts on contact. The counter instead reports
+    // progress through recovery, with 125 ms of visible follow-through.
+    if (!this.horizontal) {
+      // The last swipe can be shorter than a full arm return.
+      this.extension = v.anim === 'recover' ? Math.max(0, this.extension - dt * 4.5) : 0;
+      this.edge = 0;
+      return;
+    }
+    const p = v.animProgress;
+    const tail = v.anim === 'attack' && !v.telegraph;
+    const travel = tail
+      ? v.comboIndex === 2
+        ? p
+        : v.animTime / 0.125
+      : v.anim === 'windup'
+        ? 1 - p
+        : Math.min(p, 1 - p);
+    this.extension = 1 - smoothstep(0, tail ? 1.9 : v.anim === 'windup' ? 0.72 : 0.5, travel);
+    this.edge = 1 - smoothstep(0.045, tail ? 0.74 : 0.245, travel);
+  }
+
+  // A single taper from the actual tip to the leading edge of the cut.
+  // Use the free offhand slot in the same costume batch; neither the
+  // steel nor the arm length changes to fake the final span of the arc.
+  inkEdge(steel: T.Matrix4, edge: T.Matrix4, height: number) {
+    if (!this.edge) return edge.makeScale(0, 0, 0);
+    const tip = this.point.set(0, 0, 1.059 * 1.85).applyMatrix4(steel);
+    const d = this.dir.setFromMatrixColumn(steel, 2).normalize();
+    const a = d.x * d.x + d.z * d.z;
+    const b = tip.x * d.x + tip.z * d.z;
+    const range = 1.3 * height;
+    const c = tip.x * tip.x + tip.z * tip.z - range * range;
+    const length = a > 0.5 && c < 0 ? (-b + Math.sqrt(b * b - a * c)) / a : 0;
+    steel.decompose(this.pole, this.rotation, this.dir);
+    const width = this.edge * height * 0.5;
+    edge.compose(tip, this.rotation, this.dir.set(width, width, this.edge * length));
   }
 
   // Place at the grip *after* elbow IK, using the actual reachable wrist.
@@ -175,7 +216,6 @@ export class Disciplines {
     const king = v.boss === 'banditKing',
       empress = v.boss === 'dragonEmpress';
     const preparing = a === 'windup' && v.telegraph === 'rush';
-    if (v.boss === 'shogun') this.readSlash(v);
     if (a === 'sprintAttack' || a === 'slideAttack') return this.cut(v, rig, contacts, k);
     if (a === 'berserk') {
       const gather = smoothstep(0, 0.23, p),
@@ -530,9 +570,9 @@ export class Disciplines {
         handR,
         this.point
           .set(
-            -0.21 + 0.083 * arc,
+            -0.21 + 0.083 * arc + 0.18 * this.extension,
             this.rising ? wristHeight : 1.03 + 0.141 * reach + 0.15 * raise,
-            0.252 + 0.21 * reach - 0.14 * lift,
+            0.252 + 0.21 * reach - 0.14 * lift + 0.43 * this.extension,
           )
           .multiplyScalar(k),
         false,
@@ -546,7 +586,15 @@ export class Disciplines {
       );
       if (a !== 'recover') this.fireRecovery = false;
       const steel = this.fireRecovery ? smoothstep(0, 0.24, p) : 1;
-      this.hold(handR, sword, k * 0.552 * steel, Math.sin(arc), raise, Math.cos(arc), 0.22 + 0.43 * arc);
+      this.hold(
+        handR,
+        sword,
+        k * 0.552 * steel,
+        Math.sin(arc),
+        raise + 0.13 * this.extension,
+        Math.cos(arc),
+        0.22 + 0.43 * arc,
+      );
     } else if (a === 'rush' || preparing || a === 'shadowStep' || a === 'portal') {
       const shadow = a === 'shadowStep' || a === 'portal';
       const plant = a === 'rush' ? (v.plantAt ?? 0) : 0;
@@ -593,7 +641,8 @@ export class Disciplines {
       );
       this.hold(handR, sword, 0.55 * k, -0.12 + 0.12 * lift, 0.25 + 0.73 * lift, 0.95 - 1.18 * lift);
     } else if (rig.guard?.guarding) {
-      const { turn, breath, lateral, forward, cloth, weight, salute, ready, drawBack, intent, launch } = rig.guard;
+      const { turn, breath, lateral, forward, cloth, weight, salute, ready, drawBack, intent, launch, broken } =
+        rig.guard;
       // Guard the line with the point, not a pendulum tied to footfall.
       // Turn the free palm out for balance and trail the grip into a cut.
       const carry = ready * (1 - salute);
@@ -621,7 +670,8 @@ export class Disciplines {
               0.031 * forward +
               (0.1 - 0.014 * breath) * salute +
               0.14 * lift -
-              carry * (0.119 - 0.067 * intent),
+              carry * (0.119 - 0.067 * intent) -
+              0.28 * broken,
             0.248 +
               0.021 * forward +
               0.025 * weight +
@@ -640,7 +690,8 @@ export class Disciplines {
           carry * (-0.42 + 0.53 * drawBack + 0.31 * intent),
         (0.162 + 0.057 * breath - 0.072 * forward + 0.098 * cloth + 0.023 * weight) * (1 - salute) -
           salute -
-          carry * (0.313 + 0.11 * drawBack - 0.22 * intent),
+          carry * (0.313 + 0.11 * drawBack - 0.22 * intent) -
+          0.34 * broken,
         1 - salute - carry * (0.32 + 0.71 * launch),
         0.22 * (1 - salute) + Math.PI * 0.5 * salute,
       );

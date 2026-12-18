@@ -16,7 +16,7 @@ function swingTravel(phase: number) {
   return (u - ramp / 2) / (1 - ramp);
 }
 
-export type Footwork = 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop';
+type Footwork = NonNullable<CharacterView['footwork']>;
 
 class Plant {
   toe = new T.Vector3();
@@ -105,6 +105,7 @@ export class Guard {
   private next = 0;
   private flight?: Footwork;
   private flightT = 0;
+  broken = 0;
   private heading = 0;
   private pursuit = 0;
   private rushFoot = 0;
@@ -131,22 +132,23 @@ export class Guard {
   forward = 0;
   cloth = 0;
 
-  update(v: CharacterView & { footwork?: Footwork; footworkT?: number }, dt: number, scale: number) {
+  update(v: CharacterView, dt: number, scale: number) {
     const master = (this.master = v.boss === 'shogun');
     const speedXZ = Math.hypot(v.vel.x, v.vel.z);
     const move = master ? (v.footwork ?? (v.anim === 'dodge' ? 'sidestep' : undefined)) : undefined;
     const flight = move === 'dashTell' ? undefined : move;
     const stance =
       !!move ||
+      (master && v.grounded && v.anim === 'stagger') ||
       (v.grounded && (v.anim === 'idle' || v.anim === 'walk' || (v.anim === 'run' && (master || speedXZ < 5))));
     // The master can close over a metre during the chain tell. A static
     // brace here would pull the pelvis underground over a locked rear leg.
     if (v.anim === 'windup')
       this.closing =
         master &&
-        v.telegraph === 'slash' &&
-        (speedXZ > 0.4 || !!this.flight || (this.closing && this.prior === 'windup'));
-    else if (v.anim !== 'attack' && v.anim !== 'recover') this.closing = false;
+        (!!this.flight || (this.closing && this.prior === 'windup') || (v.telegraph === 'slash' && speedXZ > 0.4));
+    else if (v.anim === 'attack' || v.anim === 'recover') this.closing ||= !!this.flight;
+    else this.closing = false;
     const active = stance || (this.closing && v.grounded);
     // A dormant spawn reports idle → fall → idle before first contact.
     // Don't spend the one-shot salute on that placement tick.
@@ -171,6 +173,7 @@ export class Guard {
       this.valid &&
       !this.saluting &&
       ((guarding && !this.guarding) ||
+        (master && this.guarding && !guarding && v.anim === 'attack') ||
         (entering &&
           (v.anim === 'windup' ||
             v.anim === 'recover' ||
@@ -180,7 +183,8 @@ export class Guard {
             v.anim === 'sweep')));
     if (this.switching) this.transfer = 0;
     else if (this.transfer < 1) {
-      const seconds = active ? 0.21 : v.anim === 'recover' ? 0.32 : v.anim === 'dodge' ? 0.31 : 0.235;
+      const seconds =
+        active && v.anim !== 'attack' ? 0.21 : v.anim === 'recover' ? 0.32 : v.anim === 'dodge' ? 0.31 : 0.235;
       this.transfer = Math.min(1, this.transfer + dt / seconds);
     }
     const reset = !this.active || this.last.distanceToSquared(v.pos) > 2.25;
@@ -237,6 +241,10 @@ export class Guard {
     // first; the hips don't inherit the absolute look direction.
     if (master) {
       this.ready = reset && !this.recorded ? 1 - this.salute : damp(this.ready, active ? 1 - this.salute : 0, 14, dt);
+      // Poise breaks interrupt a world-space plant. Fold over that same
+      // support rather than standing the master up into Hit_Knockback.
+      const recoil = v.anim === 'stagger' ? 1 - smoothstep(0.71, 1, v.animProgress) : 0;
+      this.broken = damp(this.broken, recoil, 12, dt);
       this.dip = damp(this.dip, move === 'dashTell' ? 1 : 0, 14, dt);
       this.intent = damp(this.intent, v.feint ? 1 : 0, 20, dt);
       this.gaze = damp(this.gaze, clamp(angleDiff(v.yaw, v.lookYaw ?? v.yaw), -0.9, 0.9), 25, dt);
@@ -302,14 +310,21 @@ export class Guard {
       // Position is interpolated one sim tick behind the hints. Complete
       // the last airborne displacement before fixing a world-space sole;
       // even 1 tick at dash speed can otherwise drag the knee 33 cm.
+      const duration = airborne === 'dashIn' ? 0.2 : airborne === 'hop' ? 0.3 : 0.25;
       if (flight) {
-        const across = dx * cos - dz * sin;
+        // A reversed sidestep can still be interpolating *out* of the
+        // previous stalk. Only the motor knows the new direction then.
+        const across = v.footwork || speedXZ > 0 ? v.vel.x * cos - v.vel.z * sin : dx * cos - dz * sin;
         if (!this.heading && Math.abs(across) > 0.0001) this.heading = Math.sign(across);
-        const duration = flight === 'dashIn' ? 0.2 : flight === 'hop' ? 0.3 : 0.25;
         const phase = v.footworkT ?? v.animProgress;
         this.flightT = clamp(this.flightT + dt / duration, phase - FIXED_DT / duration, phase);
+      } else {
+        // Continue the displayed arc even if an attack cancels the hint
+        // before its final sample. Don't drop both toes onto the floor.
+        this.flightT = Math.min(1, this.flightT + dt / duration);
+        if (this.flightT < 1) this.flight = airborne;
       }
-      this.bound(v, airborne, flight ? Math.min(0.97, this.flightT) : 1, scale, dt);
+      this.bound(v, airborne, flight ? Math.min(0.97, this.flightT) : this.flightT, scale, dt);
       return;
     }
     this.launch = damp(this.launch, 0, 23, dt);
@@ -534,7 +549,7 @@ export class Guard {
       const land = smoothstep(0.42, 1, p);
       b.toe.set(s * (0.2 - 0.36 * Math.abs(side) * arc + 0.044 * land), 0, 0.116 + s * (0.129 - drive * 0.49 * tuck));
       b.toe.lerp(b.from, 1 - pass);
-      b.toe.y += Math.min(1, arc * 2) * (0.15 + 0.049 * lead) + arc * (0.125 + 0.047 * lead);
+      b.toe.y += arc * (0.29 + 0.072 * lead);
       b.toe.multiplyScalar(scale).applyAxisAngle(up, v.yaw).add(v.pos);
       b.angle = v.yaw + s * 0.18;
       b.phase = 1;
@@ -592,7 +607,11 @@ export class Guard {
     if (this.switching) this.offGrip.copy(this.lastLeft);
     if (
       this.transfer < 1 &&
-      (this.guarding || this.salute > 0 || this.prior === 'windup' || this.prior === 'recover')
+      (this.guarding ||
+        this.salute > 0 ||
+        this.prior === 'windup' ||
+        this.prior === 'recover' ||
+        this.prior === 'attack')
     ) {
       this.lastLeft.setFromMatrixPosition(left.matrixWorld).lerp(this.offGrip, 1 - smoothstep(0, 1, this.transfer));
       contacts.reachJoint(left, this.lastLeft);
@@ -632,7 +651,7 @@ export class Guard {
     if (this.master) {
       scene.position.x += scale * ready * (0.034 * this.weight + 0.064 * this.side + 0.108 * this.bank);
       scene.position.z += scale * ready * (0.042 * this.drive + 0.067 * this.intent);
-      scene.position.y -= scale * ready * (0.088 + 0.038 * this.glide + 0.031 * brace);
+      scene.position.y -= scale * ready * (0.088 + 0.038 * this.glide + 0.031 * brace + 0.14 * this.broken);
     }
     scene.position.x += scale * (0.036 * this.weight + 0.011 * sway - 0.024 * this.lateral);
     scene.position.z += scale * (0.033 * this.forward + 0.025 * this.breath);
@@ -657,7 +676,9 @@ export class Guard {
         ready * (0.23 - 0.39 * this.side - 0.205 * this.weight),
     );
     const pitch = ready * (0.137 + 0.17 * this.reach + 0.113 * this.intent + 0.22 * this.dip + 0.32 * this.launch);
-    nodes.spine_01.rotateX(0.05 * this.forward + this.lean + (this.master ? 0.033 : 0.019) * this.breath + pitch);
+    nodes.spine_01.rotateX(
+      0.05 * this.forward + this.lean + (this.master ? 0.033 : 0.019) * this.breath + pitch + 0.52 * this.broken,
+    );
     nodes.spine_01.rotateZ(0.043 * this.lateral - 0.019 * this.weight - ready * (0.128 * this.side + 0.52 * this.bank));
     nodes.spine_01.updateMatrixWorld(true);
     this.lead(
@@ -689,7 +710,7 @@ export class Guard {
       // position was already fitted: release that second compression as
       // the elbow comes back into reach, then store the displayed wrist.
       const left = nodes.hand_l.matrixWorld;
-      if ((v.anim === 'recover' || this.guarding) && this.transfer < 1) {
+      if ((v.anim === 'recover' || v.anim === 'attack' || this.guarding) && this.transfer < 1) {
         this.lastLeft.lerp(this.temp.setFromMatrixPosition(left), smoothstep(0, 1, this.transfer));
         left.setPosition(this.lastLeft);
       } else this.lastLeft.setFromMatrixPosition(left);

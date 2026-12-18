@@ -725,6 +725,18 @@ export class Rig {
       const edge = limit * 0.78;
       if (radius <= edge) continue;
       let k = (edge + (limit - edge) * Math.tanh((radius - edge) / (limit - edge))) / radius;
+      // Allow the attacking arm to extend beyond the hurt cylinder, not
+      // just the hilt. Keep the feet, mantle and helmet fitted as usual.
+      if (
+        this.variant === 'shogun' &&
+        this.disciplines?.extension &&
+        (joint === handR ||
+          joint === handR.parent ||
+          joint === handR.parent!.parent ||
+          joint === this.parts.armR ||
+          joint === this.parts.upperR)
+      )
+        k = 1 - (1 - k) * (1 - this.disciplines.extension) ** 2;
       // The guard solves in world space. Ease the radius constraint back
       // in with the support release rather than snapping both shoes inward.
       if (
@@ -1045,6 +1057,18 @@ export class Rig {
       this.scene.updateMatrixWorld(true);
     }
     if (this.guard?.active) this.guard.body(this.scene, this.nodes, this.scale);
+    if (this.variant === 'shogun') {
+      const cut = (this.disciplines ??= new Disciplines());
+      cut.readSlash(v, dt);
+      const lunge = cut.extension;
+      if (lunge) {
+        this.scene.position.z += 0.17 * this.scale * lunge;
+        this.scene.position.y -= 0.042 * this.scale * lunge;
+        this.nodes.spine_01.rotateX(0.32 * lunge);
+        this.nodes.Head.rotateX(-0.27 * lunge);
+        this.scene.updateMatrixWorld(true);
+      }
+    }
     if (this.guard?.planting) this.guard.plant(v, this.scene, this.nodes, this.scale, this.contacts);
     if (cling || (a === 'wallJump' && this.clingYaw !== undefined)) this.kick(v);
     const roll = this.motion?.rolling || a === 'dodge';
@@ -1166,6 +1190,8 @@ export class Rig {
       }
       this.guard.rememberSword(this.parts.handR, this.parts.sword);
     } else this.guard?.sheathe();
+    if (this.variant === 'shogun')
+      this.disciplines!.inkEdge(this.parts.sword.matrixWorld, this.parts.offhand.matrixWorld, v.height);
     if (!this.fall?.active) this.upper?.finish(this, this.contacts);
     this.abilities?.apply(view, this, this.contacts, dt);
     if (this.fall?.active) {
