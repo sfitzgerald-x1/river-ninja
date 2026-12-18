@@ -229,7 +229,8 @@ export type DecorKind =
   | 'bridge'
   | 'mist'
   | 'stoneLantern'
-  | 'fence';
+  | 'fence'
+  | 'routeMarker'; // a platforming line's ink marker (tag 'banner' on a runnable wall, 'flags' across a gap, 'chalk' on a ledge lip); not collidable
 export interface Decor {
   id: number;
   kind: DecorKind;
@@ -313,6 +314,35 @@ export interface Level {
   forts: Fort[];
   checkpoints: Checkpoint[];
   backdrop: Backdrop;
+  /** Optional authored platforming lines (plan §11.11): wall-run / kick / ledge routes into arenas, onto perches, round
+   *  posts, as shortcuts or to an ink cache. Validators reach-check each against MOTOR_REACH. Absent = none. */
+  routes?: ParkourRoute[];
+  /** Optional pickups (ink caches). The game heals the player and emits GameEvents.pickup on touch. Absent = none. */
+  pickups?: Pickup[];
+}
+
+export type ParkourMove = 'wallRun' | 'wallKick' | 'gap' | 'ledge' | 'mantle' | 'vine' | 'runUp' | 'shimmy' | 'drop';
+export interface ParkourRoute {
+  id: number;
+  /** lesson (teach a move early) · entry (into an arena) · opener (a perch above a squad) · flank (round a post) ·
+   *  shortcut (must beat the walked path's par) · cache (ends at a pickup). */
+  kind: 'lesson' | 'entry' | 'opener' | 'flank' | 'shortcut' | 'cache';
+  start: Vec3;
+  end: Vec3;
+  /** The intended moves in order; `solidId` names the solid a move uses (a runnable wall, an intended ledge). */
+  moves: { move: ParkourMove; at: Vec3; solidId?: number }[];
+  /** Expected completion time (s) for a competent player. */
+  par: number;
+  /** True: the only way forward (validators demand 5 / 5 jittered bot passes). Absent = optional. */
+  mandatory?: boolean;
+  /** Fort.id of the arena this line enters, if any. */
+  arena?: number;
+}
+export interface Pickup {
+  id: number;
+  pos: Vec3;
+  /** 'pip': restores one health pip (never above max). */
+  kind: 'pip';
 }
 
 // ---------------------------------------------------------------------------
@@ -442,6 +472,14 @@ export interface CharacterView {
   /** The animProgress (0..1) at which this attack's forward step is complete and the feet are planted (e.g. swipe 1:
    *  0.187, 0.133 on a whiff). Mechanics set it during attacks; Characters plant the feet from here on. Absent = unknown. */
   plantAt?: number;
+  /** Optional body-language hints (the Shogun's fluid footwork; any actor may set them). Absent = derive from yaw /
+   *  velocity. lookYaw: where the head and shoulders face (they lead the hips into a turn); turnDir: an intended turn in
+   *  progress (-1 left / 0 none / 1 right); feint: a half-step that will not commit (renderers play it, VFX must NOT
+   *  telegraph it as an attack); stance: 'guard' (light, breathing, ready) or 'planted' (weight set before a commitment). */
+  lookYaw?: number;
+  turnDir?: -1 | 0 | 1;
+  feint?: boolean;
+  stance?: 'guard' | 'planted';
   /** Charge 0..1 while in chargeWindup. */
   charge: number;
   grounded: boolean;
@@ -691,6 +729,8 @@ export interface GameEvents {
   /** The player (re)enters the world: game start, checkpoint respawn. VFX draws the ink-swipe entrance at `pos`;
    *  the player's CharacterView.presence ramps 0 → 1 over `duration` s (input locked meanwhile). */
   playerSpawn: { pos: Vec3; yaw: number; reason: 'start' | 'respawn'; duration: number };
+  /** The player touched a pickup (Level.pickups) and it took effect (a pip healed). VFX / HUD cue; the pickup is spent. */
+  pickup: { id: number; pos: Vec3; kind: 'pip' };
   lockOn: { targetId: number | null };
   /** A mini-boss's shrine bell was rung: the ability unlocks (and the player is fully healed). */
   abilityUnlocked: { id: AbilityId; pos: Vec3 };
