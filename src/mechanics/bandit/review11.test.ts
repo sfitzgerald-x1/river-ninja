@@ -197,3 +197,74 @@ describe('K8a.5: the chip-timeout reset is LATCHED through the return to camp', 
     expect(k.engaged).toBe(true);
   }, 60_000);
 });
+
+/** The K8a.5 repro up to the chip-timeout reset: the player stands at (0, 0, 21) after arming the deflect. */
+function latchedReset(): { w: World; spot: Vec3 } {
+  const w = setup([...ascentSpawnsK()], at(0, 0, 10), ascentCampLevel(), Math.PI);
+  const k = w.king();
+  const spot = at(0, 0, 21);
+  const hold = () => {
+    Object.assign(w.player.pos, spot);
+    godMode(w);
+  };
+  w.run(0.6, undefined, () => godMode(w));
+  w.run(1.5, undefined, hold);
+  let n = 0;
+  while (!k.deflectArmed && n++ < 10) {
+    shuriken(w);
+    w.run(0.3, undefined, hold);
+  }
+  expect(k.deflectArmed).toBe(true);
+  for (let i = 0; i < Math.round(22 / DT) && !w.events('bossDisengaged').length; i++) {
+    hold();
+    w.step();
+    godMode(w);
+  }
+  expect(w.events('bossDisengaged')).toHaveLength(1);
+  expect(k.resetLatched).toBe(true);
+  return { w, spot };
+}
+
+describe('K8a.6: the latch protects the returning camp, and every exit ends it', () => {
+  it('(a) the reviewer repro: from (0, 0, 21) a shuriken every 6 s at a RETURNING guard — each is cut (no damage, no alert); at 45 s all three sit unaware', () => {
+    const { w, spot } = latchedReset();
+    const hench = w.bandits().filter((b) => b.alive());
+    expect(hench).toHaveLength(3);
+    let cut = 0;
+    for (let i = 0; i < Math.round(45 / DT); i++) {
+      Object.assign(w.player.pos, spot);
+      if (i % Math.round(6 / DT) === 0) {
+        const g = hench[(i / Math.round(6 / DT)) % 3];
+        const r = deliverHit(w.ctx(), g, makeHit(w.player, g, { kind: 'shuriken', damage: 1, knockback: 0 }));
+        if (!r.applied) cut++;
+      }
+      w.step();
+      godMode(w);
+    }
+    console.log(`[k8a.6] slow shurikens at the returning guards: ${cut} cut`);
+    expect(cut).toBeGreaterThanOrEqual(7);
+    expect(w.bandits().filter((b) => b.alive())).toHaveLength(3);
+    for (const h of hench) {
+      expect(h.health.hp).toBe(h.health.max);
+      expect(h.awareness()).toBe('unaware');
+      expect(h.isSeated()).toBe(true);
+    }
+    expect(w.events('bossEngaged')).toHaveLength(1); // the first engagement only
+  }, 60_000);
+
+  it('(b) the BLADE exit: a swipe from just beyond the north edge during his return ends the latch — one new engagement, and no guard keeps ignoring the player outside', () => {
+    const { w } = latchedReset();
+    const k = w.king();
+    const engaged0 = w.events('bossEngaged').length;
+    const edge = at(k.pos.x, 0, 14.4 + 0.6);
+    Object.assign(w.player.pos, edge);
+    deliverHit(w.ctx(), k, makeHit(w.player, k, { kind: 'swipe', damage: 5, knockback: 0 }));
+    expect(k.resetLatched).toBe(false);
+    w.run(3, undefined, () => {
+      Object.assign(w.player.pos, edge);
+      godMode(w);
+    });
+    expect(w.events('bossEngaged').length).toBe(engaged0 + 1);
+    for (const h of w.bandits().filter((b) => b.alive())) expect(!!h.ignorePlayer?.(edge)).toBe(false);
+  }, 60_000);
+});

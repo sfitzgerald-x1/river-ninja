@@ -447,6 +447,9 @@ export class BanditActor implements EnemyActor {
     if (this.dead) return NO_HIT;
     // in the air over the palisade: not there yet — attacks pass through silently (no deflect, no impact)
     if (this.action === 'vault') return EVADED;
+    // standing down after its King's latched reset (K8a.6): a thrown hit from that player outside the arena is cut like
+    // one at the King — no damage, no alert (shared delivery emits `deflect`); attacks from inside are never refused
+    if (hit.kind === 'shuriken' && ctx.player && hit.attackerId === ctx.player.id && this.ignorePlayer?.(ctx.player.pos)) return { applied: false, damage: 0, killed: false };
     // struck in its hiding place (a silent assassination is not a strike): the whole group springs
     if (this.lurking && hit.kind !== 'assassination') {
       this.found = false;
