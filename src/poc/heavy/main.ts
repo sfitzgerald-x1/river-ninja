@@ -20,7 +20,7 @@ import { createNinja } from '../../mechanics/enemies';
 import { createHeavy, isHeavy, type HeavyActor, type HeavyAttack } from '../../mechanics/heavy';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { buildHudView, byClass, spawnEnemies } from '../../mechanics/shared/enemy';
-import { HEAVY } from '../../mechanics/shared/tuning';
+import { HEAVY, AMBUSH } from '../../mechanics/shared/tuning';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
@@ -159,8 +159,8 @@ pocOverlay('Heavy Samurai', [
   'Real player + combat kit, ink characters / VFX / HUD over the greybox test range. Click the view to capture the mouse; Esc releases it.',
   `The HEAVY: slow (walks ${HEAVY.walkSpeed} m/s, turns slowly), armoured (damage × ${HEAVY.damageTaken}, shuriken × ${HEAVY.shurikenTaken}), never flinches, ${HEAVY.hp} HP, poise ${HEAVY.poise}. Every strike costs ${HEAVY.damage} hearts: CLEAVE (${HEAVY.cleave.telegraph} s tell, a narrow overhead line — sidestep), SWEEP (${HEAVY.sweep.telegraph} s, waist-high ${HEAVY.sweep.arcDeg}° — roll through or jump), THRUST (${HEAVY.thrust.telegraph} s, a ${HEAVY.thrust.lunge} m lunge from ${HEAVY.thrust.minRange}–${HEAVY.thrust.maxRange} m — roll sideways).`,
   `Mashing does not work: swipes during its wind-up do not break its poise, and ${HEAVY.spamHits} light hits in ${HEAVY.spamWindow} s get you SHOVED out (${HEAVY.shove.telegraph} s tell, dodgeable). Punish its long recoveries, break its poise with a charge spin (stagger ${HEAVY.staggerTime} s, damage × ${HEAVY.staggeredTaken}), get behind it (it turns slowly), or assassinate it unaware (sneak behind it, or plunge from above).`,
-  'W A S D move (camera-relative) · Space jump · Shift tap: dodge roll (i-frames) · hold Shift or X: sprint · Ctrl hold / C toggle: sneak (E: assassinate from behind / from above) · jump onto walls to climb',
-  'Left click or F: sword (tap = swipe combo; hold, then release = charge spin) · right click or R: shuriken · Q: lock-on',
+  `W A S D move (camera-relative) · Space jump · Shift tap: dodge roll (i-frames) · hold Shift or X: sprint · Ctrl hold / C toggle: sneak (a MAJOR: never assassinated — your first hit from behind, or a drop attack, while it is unaware is an AMBUSH: × ${AMBUSH.damageMul} damage + a poise break) · jump onto walls to climb`,
+  'Left click or F: sword (tap = swipe combo; hold, then release = charge spin; sprinting: rush slash; sliding: leg sweep — buckles it unless it is winding up) · right click, E or R: throw a shuriken · Q: lock-on',
   'T: scenario (one heavy ⇄ the fort gate: two heavies + two blades) · Z: reset · B: greybox characters ⇄ ink · G: (debug) slow motion × 0.2 · F1: debug (attack volumes, poise / spam counter / leash)',
 ]);
 

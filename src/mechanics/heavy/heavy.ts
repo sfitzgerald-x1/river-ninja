@@ -1,6 +1,6 @@
 // The HEAVY samurai (ninja class 'heavy'): a blue-armoured gate guard with a two-handed nōdachi — the enemy that makes
 // spam clicking fail. Slow (walks, never runs, no jumps / climbs), turns slowly, leashed to its post. Armoured: light hits
-// never flinch it; only a poise break (charge spins, finishers, assassinations) staggers it, and then it takes extra
+// never flinch it; only a poise break (charge spins, finishers, an ambush) staggers it, and then it takes extra
 // damage. Three heavy, telegraphed strikes (2 pips each) and an anti-spam SHOVE:
 //
 //   guard / alert ─approach (walk)→ choose by range + where the player stands:
@@ -22,10 +22,11 @@ import { deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx } from '
 import { classVariance, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
-import { assassinationOpening, canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting } from '../shared/perception';
+import { canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
-import { DROP, HEAVY, MOVE, NINJA } from '../shared/tuning';
+import { AMBUSH, COMBAT, DROP, HEAVY, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
+import { hitIs, isAmbushHit } from './ambush';
 
 export const R = HEAVY.radius;
 export const H = HEAVY.height;
@@ -106,6 +107,8 @@ export class HeavyActor implements EnemyActor {
   readonly kind = 'ninja' as const;
   /** Separation weight (shared bodyWeightOf): a blade or the player push it a third as far as one another. */
   readonly bodyWeight = 3;
+  /** A MAJOR enemy (shared isMajorEnemy): never assassinated; the first hit from behind / above while unaware is an AMBUSH. */
+  readonly major = true;
   readonly faction = 'enemy' as const;
   readonly groupId: number;
   readonly health = new Health(HEAVY.hp);
@@ -175,6 +178,10 @@ export class HeavyActor implements EnemyActor {
   private pendingDrop: { ownerId: number; from: Vec3; to: Vec3; radius: number; duration: number } | null = null;
   /** One reaction per dive (owner + origin), and none again until rearmAt after an evasion ends. */
   private lastDive = '';
+  private ambushUsed = false;
+  /** A leg-sweep buckle (a short stagger without the stagger damage multiplier), and the immunity after it. */
+  private buckled = false;
+  private buckleImmuneUntil = -Infinity;
   private evadeRearmAt = -Infinity;
   private unlistenDrop: (() => void) | null = null;
 
@@ -216,9 +223,9 @@ export class HeavyActor implements EnemyActor {
   awareness(): Awareness {
     return this.aware;
   }
-  /** Unaware: sneaking behind it, or a plunge from above, opens an assassination (a kill). Never once it is alert. */
-  canBeAssassinatedBy(attacker: Actor): boolean {
-    return HEAVY.assassinable && this.alive() && isUnawareForAssassination(this.awareness()) && assassinationOpening(attacker, this) !== null;
+  /** A major enemy is never assassinated (see AMBUSH in receiveHit instead). */
+  canBeAssassinatedBy(_attacker: Actor): boolean {
+    return false;
   }
 
   debug(): HeavyDebug {
@@ -289,6 +296,7 @@ export class HeavyActor implements EnemyActor {
   }
   private becomeUnaware(ctx: SimContext): void {
     this.shoveUntil = -Infinity;
+    this.ambushUsed = false; // a new unaware period
     this.releaseMelee();
     this.meter = 0;
     this.stim = null;
@@ -314,17 +322,19 @@ export class HeavyActor implements EnemyActor {
   // ---------------------------------------------------------------- hits: armour + poise, never a flinch
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (this.dead) return NO_HIT;
-    // an assassination on an unaware heavy kills (as ninjas); once alert it cannot happen (canBeAssassinatedBy)
-    if (hit.kind === 'assassination' && isUnawareForAssassination(this.aware)) {
-      const r = this.health.damage(this.health.hp);
-      this.die(true);
-      return { applied: true, damage: r.damage, killed: true };
+    // never assassinated: an 'assassination' hit that still arrives counts as a sword finisher (damage and poise)
+    if (hit.kind === 'assassination') {
+      const f = COMBAT.swipes[2];
+      hit = { ...hit, kind: 'swipe', damage: f.damage, heavy: true, poiseDamage: f.poise } as HitInfo;
     }
+    // AMBUSH: the first player hit (not a shuriken) while unaware, from behind or from above — once per unaware period
+    const ambush = !this.ambushUsed && isUnawareForAssassination(this.aware) && isAmbushHit(ctx, this, hit);
+    if (ambush) this.ambushUsed = true;
     // projectile armour keyed explicitly on the thrown kinds; every other hit (swipe, spin, drop, …) takes the melee value
     const projectile = hit.kind === 'shuriken' || hit.kind === 'enemyShuriken' || hit.kind === 'enemyArrow';
     const armour = projectile ? HEAVY.shurikenTaken : HEAVY.damageTaken;
-    const open = this.action === 'stagger' ? HEAVY.staggeredTaken : 1;
-    const r = this.health.damage(hit.damage * armour * open);
+    const open = this.action === 'stagger' && !this.buckled ? HEAVY.staggeredTaken : 1;
+    const r = this.health.damage(hit.damage * armour * open * (ambush ? AMBUSH.damageMul : 1));
     this.poiseIdle = 0;
     const p = ctx.player;
     const seenAttacker = !!p && p.alive() && p.id === hit.attackerId && distXZ(p.pos, this.pos) <= HEAVY_AI.hitRevealRange;
@@ -334,6 +344,28 @@ export class HeavyActor implements EnemyActor {
       return { applied: true, damage: r.damage, killed: true };
     }
     let staggered = false;
+    if (ambush && AMBUSH.heavyPoiseBreak && this.action !== 'stagger') {
+      // the ambush breaks its poise: its normal stagger
+      this.poise = 0;
+      this.abortAttack();
+      this.action = 'stagger';
+      this.actionT = 0;
+      this.buckled = false;
+      this.lightHits = [];
+      this.shoveUntil = -Infinity;
+      return { applied: true, damage: r.damage, killed: false, staggered: true };
+    }
+    // LEG SWEEP (slide attack): not in a wind-up / strike → it buckles to a knee (KNOCKDOWN.heavyBuckle, anim 'stagger',
+    // normal damage), then heavyImmunity; inside a committed strike: only the hit's poise damage (below)
+    const committedNow = this.action === 'windup' || this.action === 'active';
+    if (hitIs(hit, 'legSweep') && !committedNow && this.action !== 'stagger' && ctx.time >= this.buckleImmuneUntil) {
+      this.abortAttack();
+      this.action = 'stagger';
+      this.actionT = 0;
+      this.buckled = true;
+      this.buckleImmuneUntil = ctx.time + KNOCKDOWN.heavyBuckle + KNOCKDOWN.heavyImmunity;
+      return { applied: true, damage: r.damage, killed: false, staggered: true };
+    }
     // HYPER-ARMOUR on a committed strike: sword swipes (the whole combo, finisher included) during its wind-up / strike
     // take no poise — a masher eats the strike; charge spins and assassinations always do. Poise breaks come from the
     // punish windows (recovery, between attacks) or a spin.
@@ -740,7 +772,12 @@ export class HeavyActor implements EnemyActor {
         break;
       }
       case 'stagger': {
-        if (this.actionT >= HEAVY.staggerTime - 1e-9) {
+        if (this.buckled && this.actionT >= KNOCKDOWN.heavyBuckle - 1e-9) {
+          // a leg-sweep buckle: back up, poise unchanged
+          this.buckled = false;
+          this.endAction();
+          this.cooldown = HEAVY.attackCooldown * this.variance.cooldown;
+        } else if (!this.buckled && this.actionT >= HEAVY.staggerTime - 1e-9) {
           this.poise = HEAVY.poise;
           this.poiseIdle = Infinity;
           this.endAction();
@@ -925,6 +962,7 @@ export class HeavyActor implements EnemyActor {
   private endEvade(ctx: SimContext): void {
     this.evadeTo = null;
     this.evadeRearmAt = ctx.time + HEAVY_AI.evadeRearm;
+    this.lastDive = ''; // a new dive from the same spot after the re-arm is a new dive
   }
 
   private onDropStart(ctx: SimContext, e: { ownerId: number; from: Vec3; to: Vec3; radius: number; duration: number }): void {
@@ -1075,7 +1113,7 @@ export class HeavyActor implements EnemyActor {
       case 'recover':
         return a ? clamp(t / a.recover, 0, 1) : 0;
       case 'stagger':
-        return clamp(t / HEAVY.staggerTime, 0, 1);
+        return clamp(t / (this.buckled ? KNOCKDOWN.heavyBuckle : HEAVY.staggerTime), 0, 1);
       default:
         return this.flourish > 0 ? 1 - this.flourish / HEAVY_AI.alertFlourish : 0;
     }

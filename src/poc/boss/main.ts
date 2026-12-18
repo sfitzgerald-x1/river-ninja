@@ -1,5 +1,5 @@
 // POC: Shogun boss fight in the test range's fort "Test Keep", on the REAL game stack:
-//   createPlayer (parkour motor) + createCombatKit (swipes, charge spin, lock-on, shurikens, assassination),
+//   createPlayer (parkour motor) + createCombatKit (swipes, charge spin, lock-on, shurikens, drop attack),
 //   the shogun via spawnEnemies, ink characters (InkCharacterRenderer), InkVfx and InkHud over the greybox world.
 // B swaps to greybox characters + this POC's own bars / event log; F1 toggles the debug layer (attack volumes, state).
 // All controls are left-hand keys or mouse clicks (user rule).
@@ -24,7 +24,7 @@ import { makeTestLevel } from '../../core/testLevel';
 import { createStage } from '../../core/three';
 import { createShogun, type Shogun } from '../../mechanics/boss';
 import { buildHudView, isBossActor, spawnEnemies } from '../../mechanics/shared/enemy';
-import { SHOGUN } from '../../mechanics/shared/tuning';
+import { SHOGUN, AMBUSH } from '../../mechanics/shared/tuning';
 import { PLAYER_START, TELEPORTS } from './teleports';
 
 const stage = createStage();
@@ -189,8 +189,8 @@ pocOverlay('Shogun Boss', [
   'Real player + combat kit, ink characters / VFX / HUD over the greybox fort. Click the view to capture the mouse; Esc releases it.',
   'W A S D move (camera-relative) · Space jump — jump the sweep and the shockwave ring · run at the fort wall and JUMP onto it to climb · Space on a wall = wall jump',
   'Shift tap: dodge roll (i-frames: roll THROUGH his attacks and his body) · in the air: air dash · Shift hold or X: sprint',
-  `Left click or F: sword (tap = swipe combo; hold, then release = charge spin) · right click or R: shuriken (× ${SHOGUN.shurikenTakenMul} on him) · Q: lock-on`,
-  `C or Ctrl: sneak — E (or click) on the "Assassinate" prompt behind him, or plunging onto him, before he notices = ambush (${Math.round(SHOGUN.ambushDamageFrac * 100)} % once)`,
+  `Left click or F: sword (tap = swipe combo; hold, then release = charge spin; sprinting: rush slash; sliding: leg sweep) · right click, E or R: throw a shuriken (× ${SHOGUN.shurikenTakenMul} on him) · Q: lock-on`,
+  `He is a MAJOR enemy — never assassinated. AMBUSH instead: your first hit from behind him (or a drop attack onto him) while he is still dormant deals × ${AMBUSH.damageMul} damage and × ${AMBUSH.bossPoiseMul} poise, once. C or Ctrl: sneak`,
   `T: teleport (wall top → plunge over his head, still unaware → courtyard → outside → by the south wall to bait a thrust) · 1 / 2 / 3: force phase · G: ghost · Z: reset`,
   'The gate closes behind you when he engages and opens again when he is defeated or disengages (T outside → 6 s leash → he walks home, the gate opens).',
   `Demo attacks now: V slam (${SHOGUN.slam.damage} pips, ${SHOGUN.slam.damageEnraged} when telegraphed in phase 3) · 4 thrust (phase 2+ at ${SHOGUN.thrust.rangeMin}–${SHOGUN.thrust.rangeMax} m; bait him into a wall → wall stun) · 5 anti-air (phase 2+ vs a player above him)`,
