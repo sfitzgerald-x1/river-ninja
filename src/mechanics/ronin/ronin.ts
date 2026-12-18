@@ -29,7 +29,7 @@ import { bodyBox, type Body } from '../../core/physics';
 import { hazardAt, Squad, squadFor, Steering } from '../enemies';
 import { isAmbushHit } from '../heavy/ambush';
 import { cancelInterval, claimTeleportLock, releaseTeleportLock, reserveInterval, teleportLockFree, wantTeleportLock } from '../phantom';
-import { blinkSpotOk, findEvadePoint, findPortal, gateSideOf, groundAt, portalCandidates, type Blinker, type PortalPass } from './blink';
+import { blinkSpotOk, findEvadePoint, findPortal, gateSideOf, handoffGapFor, handoffPoint, portalCandidates, safePointNear, type Blinker, type PortalPass } from './blink';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { fortOf, isEnemyActor, type AlertReason, type BossActor, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
@@ -372,11 +372,9 @@ export class HollowRonin implements BossActor {
   }
   /** He never turns physical closer than this to the player (bodies apart). */
   private handoffGap(ctx: SimContext): number {
-    const p = ctx.player;
-    if (!p) return 0;
-    const b = p.bounds();
-    return R + (b.max.x - b.min.x) / 2 + 0.1;
+    return handoffGapFor(ctx, R);
   }
+
 
   // ---------------------------------------------------------------- safe return
   /** The validated same-side anchor: where he last stood physical and valid, else his post. */
@@ -387,24 +385,7 @@ export class HollowRonin implements BossActor {
    *  never a ray from inside a solid), on the anchor's side of a closed gate, never on top of the player. */
   private safePoint(ctx: SimContext, from?: Vec3): Vec3 | null {
     const a = from ?? this.anchor();
-    const p = ctx.player;
-    const gap = this.handoffGap(ctx);
-    const ok = (q: Vec3) => this.spotOk(ctx, q, { ignore: p ?? undefined, sideRef: a }) && (!p || distXZ(q, p.pos) >= gap);
-    if (ok(a)) return a;
-    // the anchor itself may be covered now (a gate closed over it): then no line FROM it (it would start inside a solid)
-    // — the arena and gate-side rules keep the point on his side — and the rings reach further
-    const anchorFree = this.spotOk(ctx, a, { ignore: p ?? undefined, sideRef: a });
-    const radii = anchorFree ? [1, 2, 3] : [1, 2, 3, 4, 5];
-    for (const r of radii) {
-      for (let k = 0; k < 12; k++) {
-        const ang = (k / 12) * Math.PI * 2;
-        const g = groundAt(ctx, a.x + Math.sin(ang) * r, a.z + Math.cos(ang) * r, a.y + 1.5);
-        if (!g || !ok(g)) continue;
-        if (anchorFree && !ctx.physics.lineOfSight({ x: a.x, y: a.y + 1.0, z: a.z }, { x: g.x, y: g.y + 1.0, z: g.z })) continue;
-        return g;
-      }
-    }
-    return null;
+    return safePointNear(ctx, this.blinker(a), a, this.handoffGap(ctx));
   }
   /** A teleport went bad: cancelled at once; he waits UNSEEN (limbo) until a safe point exists — for at most unseenLimit,
    *  then the encounter resets at his post. Never untargetable for long, never collision inside geometry. */
@@ -436,22 +417,7 @@ export class HollowRonin implements BossActor {
   /** The physical hand-off at `here`: valid for his body, apart from the player — else shifted back along his facing
    *  (away from the player), else null. */
   private handoffAt(ctx: SimContext, here: Vec3, sideRef: Vec3): Vec3 | null {
-    const p = ctx.player;
-    const gap = this.handoffGap(ctx);
-    const ok = (q: Vec3) => this.spotOk(ctx, q, { ignore: p ?? undefined, sideRef }) && (!p || distXZ(q, p.pos) >= gap);
-    if (ok(here)) return here;
-    if (p) {
-      const dx = here.x - p.pos.x;
-      const dz = here.z - p.pos.z;
-      const l = Math.hypot(dx, dz) || 1;
-      for (const extra of [0.1, 0.4, 0.8]) {
-        const k = gap - l + extra;
-        if (k <= 0) continue;
-        const g = groundAt(ctx, here.x + (dx / l) * k, here.z + (dz / l) * k, here.y + 1.0);
-        if (g && ok(g)) return g;
-      }
-    }
-    return null;
+    return handoffPoint(ctx, this.blinker(sideRef), here, this.handoffGap(ctx));
   }
 
   // ---------------------------------------------------------------- engagement
@@ -527,14 +493,15 @@ export class HollowRonin implements BossActor {
   // ---------------------------------------------------------------- hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.alive()) return NO_HIT;
-    // an accepted evade is ATOMIC: from acceptance through arrival nothing lands (the window opens at arrival)
-    if (this.state === 'evade' || this.state === 'limbo') return EVADED;
+    // NO BODY, NO HIT: from the first fade frame of any vanish (evade, step-strike, feint, limbo) until the validated
+    // hand-off, nothing lands — projectiles already in flight and burning-ground ticks included. (An accepted evade is
+    // therefore atomic; the exposed window opens at arrival.)
+    if (this.bodyless() || this.state === 'evade') return EVADED;
     // an UNREACHABLE player cannot hurt him: projectiles are cut out of the air (no evade, no exposure, no damage).
     // The one exception is deliberate: the opening hit on a DORMANT Ronin is the AMBUSH (it lands and engages him) —
     // from then on this rule applies.
     if (hit.kind === 'shuriken' && (this.unreachable || (!this.engaged && this.state !== 'dormant' && this.attackerUnreachable(ctx, hit)))) {
-      ctx.events.emit('deflect', { attackerId: hit.attackerId, targetId: this.id, pos: { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z } });
-      return { applied: false, damage: 0, killed: false };
+      return { applied: false, damage: 0, killed: false }; // cut: shared delivery emits the single `deflect`
     }
     // not physically there (vanishing / gone / early portal): the hit finds nothing
     if (this.presence < 0.5) return EVADED;
@@ -544,6 +511,11 @@ export class HollowRonin implements BossActor {
     // AMBUSH: the first player hit (not a shuriken) on him while dormant, from behind or from above
     const ambush = this.state === 'dormant' && !this.ambushUsed && isAmbushHit(ctx, this, hit);
     if (ambush) this.ambushUsed = true;
+    // the dormant opener from a thrower he cannot reach: the projectile guard arms at once ("every later one is cut")
+    if (this.state === 'dormant' && hit.kind === 'shuriken' && this.attackerUnreachable(ctx, hit)) {
+      this.unreachable = true;
+      this.unreachableT = RONIN_AI.unreachableAfter;
+    }
     // POISED: any hit that would land (not a burning-ground tick) → he evades it, untouched
     if (!ambush && !fireTick && !splash && this.poised()) {
       const src = ctx.actors.find((a) => a.id === hit.attackerId)?.pos ?? hit.pos;
@@ -1363,7 +1335,7 @@ export class HollowRonin implements BossActor {
       height: H,
       hp: this.health.hp,
       maxHp: this.health.max,
-      invulnerable: this.presence < 0.5,
+      invulnerable: this.bodyless() || this.state === 'evade' || this.presence < 0.5,
       hitFlash: this.health.flash01,
       awareness: this.awareness(),
       hidden: false,
@@ -1384,7 +1356,7 @@ export class HollowRonin implements BossActor {
   /** Tests / POC: start `kind` at the player now (squad rules apply; returns whether it started). */
   debugStartAttack(kind: Attack, ctx: SimContext): boolean {
     const p = ctx.player;
-    if (!p || !this.alive()) return false;
+    if (!p || !this.alive() || this.state === 'limbo') return false; // no body yet: refused before anything changes
     this.lastKnown = { ...p.pos };
     this.engage(ctx);
     this.cancelAttack(ctx, 'hit');

@@ -195,3 +195,53 @@ function findPortalBand(ctx: SimContext, b: Blinker, target: Vec3, preferHidden:
   }
   return fallback;
 }
+
+/**
+ * SAFE RETURN (shared by the Ronin and the Shogun master): a free point near `anchor` (where it last stood physical and
+ * valid, or its post) — the anchor itself, else rings of 1–3 m with a clear waist line FROM the anchor; when the anchor
+ * itself is covered (a gate closed over it) no line is drawn from inside the solid and the rings reach 5 m (the gate-
+ * side rule keeps the point on the anchor's side). Never within `gap` of the player.
+ */
+export function safePointNear(ctx: SimContext, b: Blinker, anchor: Vec3, gap: number): Vec3 | null {
+  const p = ctx.player;
+  const ok = (q: Vec3) => blinkSpotOk(ctx, b, q, p ?? undefined) && (!p || distXZ(q, p.pos) >= gap);
+  if (ok(anchor)) return { ...anchor };
+  const anchorFree = blinkSpotOk(ctx, b, anchor, p ?? undefined);
+  for (const r of anchorFree ? [1, 2, 3] : [1, 2, 3, 4, 5]) {
+    for (let k = 0; k < 12; k++) {
+      const ang = (k / 12) * Math.PI * 2;
+      const g = groundAt(ctx, anchor.x + Math.sin(ang) * r, anchor.z + Math.cos(ang) * r, anchor.y + 1.5);
+      if (!g || !ok(g)) continue;
+      if (anchorFree && !ctx.physics.lineOfSight({ x: anchor.x, y: anchor.y + 1.0, z: anchor.z }, { x: g.x, y: g.y + 1.0, z: g.z })) continue;
+      return g;
+    }
+  }
+  return null;
+}
+
+/** The physical hand-off at `here`: valid and at least `gap` from the player — else shifted back along the line from the
+ *  player, else null (the caller aborts to a safe point). */
+export function handoffPoint(ctx: SimContext, b: Blinker, here: Vec3, gap: number): Vec3 | null {
+  const p = ctx.player;
+  const ok = (q: Vec3) => blinkSpotOk(ctx, b, q, p ?? undefined) && (!p || distXZ(q, p.pos) >= gap);
+  if (ok(here)) return here;
+  if (!p) return null;
+  const dx = here.x - p.pos.x;
+  const dz = here.z - p.pos.z;
+  const l = Math.hypot(dx, dz) || 1;
+  for (const extra of [0.1, 0.4, 0.8]) {
+    const k = gap - l + extra;
+    if (k <= 0) continue;
+    const g = groundAt(ctx, here.x + (dx / l) * k, here.z + (dz / l) * k, here.y + 1.0);
+    if (g && ok(g)) return g;
+  }
+  return null;
+}
+
+/** Bodies apart: `radius` + the player's half-width + 0.1 m. */
+export function handoffGapFor(ctx: SimContext, radius: number): number {
+  const p = ctx.player;
+  if (!p) return 0;
+  const bb = p.bounds();
+  return radius + (bb.max.x - bb.min.x) / 2 + 0.1;
+}
