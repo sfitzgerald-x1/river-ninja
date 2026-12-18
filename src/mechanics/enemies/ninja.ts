@@ -59,7 +59,7 @@ export const KNOW = { relayed: 0, hit: 1, heard: 2, sight: 3 } as const;
 const OVERHEAD = JUMP_CLEARANCE + 0.3;
 
 
-type Action = 'none' | 'windup' | 'strike' | 'recover' | 'throwWindup' | 'throwRelease' | 'hurt' | 'stagger' | 'climb' | 'mantle';
+type Action = 'none' | 'windup' | 'strike' | 'recover' | 'throwWindup' | 'throwRelease' | 'hurt' | 'stagger' | 'climbJump' | 'climb' | 'mantle';
 export type NinjaRole = 'none' | 'patrol' | 'guard' | 'return' | 'investigate' | 'search' | 'chase' | 'melee' | 'ring' | 'throw' | 'hold' | 'climb';
 
 export interface NinjaDebug {
@@ -97,6 +97,9 @@ export interface NinjaDebug {
   /** The goal handed to steering on the last step (null: none). */
   goal: Vec3 | null;
   climbBlockedT: number;
+  /** Patrol route (null: guard / gave the route up) and the point it is heading for. */
+  route: Vec3[] | null;
+  routeIdx: number;
   groupId: number;
 }
 
@@ -289,6 +292,8 @@ export class NinjaActor implements EnemyActor {
       flinchImmunity: this.flinchImmunity,
       goal: this.lastGoal ? { ...this.lastGoal } : null,
       climbBlockedT: this.climbBlockedT,
+      route: this.route ? this.route.map((p) => ({ ...p })) : null,
+      routeIdx: this.routeIdx,
       groupId: this.groupId,
     };
   }
@@ -638,7 +643,13 @@ export class NinjaActor implements EnemyActor {
     }
   }
 
+  /** On the way up a face: the hop onto it, the climb, the mantle (hits knock it off; it finishes before searching). */
   private climbing(): boolean {
+    return this.action === 'climbJump' || this.action === 'climb' || this.action === 'mantle';
+  }
+
+  /** Attached to the face (kinematic: no gravity, no steering). */
+  private onFace(): boolean {
     return this.action === 'climb' || this.action === 'mantle';
   }
 
@@ -1054,13 +1065,16 @@ export class NinjaActor implements EnemyActor {
       this.climb = null;
       return false;
     }
+    // climbs start from the AIR (user rule): hop at the foot, attach on contact while airborne (runAction 'climbJump')
     this.pos.x = snap.x;
     this.pos.z = snap.z;
     this.yaw = this.wantYaw = plan.faceYaw;
-    this.vel = { x: 0, y: 0, z: 0 };
-    this.action = 'climb';
+    this.vel = { x: 0, y: NINJA.jumpSpeed, z: 0 };
+    this.grounded = false;
+    this.action = 'climbJump';
     this.actionT = 0;
     this.climbBlockedT = 0;
+    ctx.events.emit('jump', { id: this.id, pos: { ...this.pos }, kind: 'ground' });
     return true;
   }
 
@@ -1215,6 +1229,32 @@ export class NinjaActor implements EnemyActor {
       case 'throwRelease':
         if (t >= NINJA.throwRelease) this.endAction();
         return;
+      case 'climbJump': {
+        // airborne at the column foot: grab the face at the top of the hop (or when it starts to fall)
+        this.role = 'climb';
+        const plan = this.climb;
+        if (!plan) {
+          this.endAction();
+          return;
+        }
+        this.yaw = this.wantYaw = plan.faceYaw;
+        if (this.grounded && t > 0.05) {
+          this.dropOff(ctx, false); // landed without a grab (should not happen): give the column up
+          return;
+        }
+        if (this.vel.y > 0 && t < CLIMB.grabMaxT) return;
+        const block = validateClimb(ctx.physics, plan, this.pos.y, this.bodyTest(ctx));
+        if (block !== null) {
+          this.dropOff(ctx, false);
+          return;
+        }
+        this.pos.x = plan.stand.x;
+        this.pos.z = plan.stand.z;
+        this.vel = { x: 0, y: 0, z: 0 };
+        this.action = 'climb';
+        this.actionT = 0;
+        return;
+      }
       case 'climb': {
         this.role = 'climb';
         const plan = this.climb;
@@ -1377,13 +1417,13 @@ export class NinjaActor implements EnemyActor {
   // ---------------------------------------------------------------- body
   private integrate(ctx: SimContext): void {
     const dt = ctx.dt;
-    if (!this.dead && this.climbing()) {
+    if (!this.dead && this.onFace()) {
       // on the face / over the edge: position is driven by the climb, no gravity, no steering
       this.vel = { x: 0, y: this.action === 'climb' ? CLIMB.speed : 0, z: 0 };
       this.grounded = false;
       return;
     }
-    const rooted = this.dead || this.flourish > 0 || this.action === 'windup' || this.action === 'recover' || this.action === 'throwWindup' || this.action === 'throwRelease';
+    const rooted = this.dead || this.flourish > 0 || this.action === 'climbJump' || this.action === 'windup' || this.action === 'recover' || this.action === 'throwWindup' || this.action === 'throwRelease';
     const reacting = this.action === 'hurt' || this.action === 'stagger';
     if (this.forceVel) {
       this.vel.x = this.forceVel.x;
@@ -1478,7 +1518,8 @@ export class NinjaActor implements EnemyActor {
       case 'mantle':
         return clamp(this.actionT / CLIMB.mantleTime, 0, 1);
       case 'climb':
-        return 0; // looping: animTime
+      case 'climbJump':
+        return 0; // looping / airborne: animTime
       default:
         return this.flourish > 0 ? 1 - this.flourish / NINJA_AI.alertFlourish : 0;
     }
@@ -1500,6 +1541,8 @@ export class NinjaActor implements EnemyActor {
         return 'recover';
       case 'throwRelease':
         return 'throw';
+      case 'climbJump':
+        return 'jump';
       case 'climb':
         return 'climb';
       case 'mantle':

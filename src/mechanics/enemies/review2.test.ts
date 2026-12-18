@@ -151,8 +151,8 @@ describe('B12 — a blocked approach never hogs the climb token', () => {
     const sq = squadFor(w.sim.physics, 1);
     w.run(6, emptyInput(), () => {
       if (second < 0 && w.ninjas[1].view().anim === 'climb') second = w.sim.time - t0;
-      // the token is only ever held by a ninja that is attached (climbing / mantling)
-      for (const id of sq.climbers) expect(['climb', 'mantle'].includes(w.ninjas.find((n) => n.id === id)!.view().anim)).toBe(true);
+      // the token is only ever held by a ninja on its way up: the hop onto the face, the climb, the mantle
+      for (const id of sq.climbers) expect(['jump', 'climb', 'mantle'].includes(w.ninjas.find((n) => n.id === id)!.view().anim)).toBe(true);
     });
     expect(second).toBeGreaterThan(0);
     expect(second).toBeLessThan(6);
@@ -400,5 +400,67 @@ describe('B — the flinch rule (anti-stunlock)', () => {
     light(w, n);
     expect(n.debug().action).toBe('hurt');
     expect(n.debug().holdsClimb).toBe(false);
+  });
+});
+
+describe('climbs start from the AIR (user rule)', () => {
+  it('every climb starts with a hop: jump event, airborne attach (12 m cliff, 8 m fort wall, 5 m wall)', () => {
+    const fixtures: [ReturnType<typeof setup>, string][] = [
+      [setup([spawn(900, at(12, 0, 74), 0)], at(12, 12, 86)), 'cliff'],
+      [setup([spawn(900, at(12, 0, 146), 0)], at(15, 8, 150.75)), 'fort wall'],
+      [setup([spawn(900, at(0, 0, 0), 0)], at(0, 5, 9), flatLevel([WALL()])), '5 m wall'],
+    ];
+    for (const [w, name] of fixtures) {
+      alertAll(w);
+      let attachY = -1;
+      const n = w.ninjas[0];
+      w.run(8, emptyInput(), () => {
+        if (attachY < 0 && n.view().anim === 'climb') attachY = n.pos.y;
+      });
+      // the testkit invariant throws on any attach without a hop; here: it happened, and the column starts in the air
+      expect(w.climbStarts(), name).toBeGreaterThanOrEqual(1);
+      expect(attachY, name).toBeGreaterThan(1.5);
+    }
+  });
+  it('a ninja in a 0.9 m slot flush against the face (no standing room to jump) does not climb', () => {
+    const slotWall = solid(box3(-9, 0, 2.2, 9, 3, 3.1)); // 0.9 m in front of the climbable face at z 4
+    const w = setup([spawn(900, at(0, 0, 3.55), 0)], at(0, 5, 9), flatLevel([WALL(), slotWall]));
+    alertAll(w);
+    const anims = new Set<string>();
+    w.run(6, emptyInput(), () => anims.add(w.ninjas[0].view().anim));
+    expect(anims.has('climb')).toBe(false);
+    expect(w.climbStarts()).toBe(0);
+  });
+  it('tree trunks: a patrol through a dense grove of 0.6–1.1 m trunks keeps looping (never stuck)', () => {
+    const trunks: Solid[] = [];
+    for (let x = -12; x <= 12; x += 3)
+      for (let z = -12; z <= 12; z += 3) {
+        const w = 0.6 + (((x * 7 + z * 13) % 6) + 6) % 6 * 0.1; // 0.6…1.1 m
+        const ox = ((z / 3) % 2) * 1.2; // staggered rows
+        trunks.push(solid(box3(x + ox - w / 2, 0, z - w / 2, x + ox + w / 2, 9, z + w / 2), 'wood'));
+      }
+    const route = [at(-10, 0, -10.5), at(10, 0, 10.5), at(10, 0, -10.5), at(-10, 0, 10.5)];
+    const w = setup([spawn(900, route[0], 0, { patrol: route })], at(-50, 0, -50), flatLevel(trunks));
+    w.sim.player = null;
+    const n = w.ninjas[0];
+    let still = 0;
+    let maxStill = 0;
+    let last = { ...n.pos };
+    let visited = 0;
+    let idx = -1;
+    w.run(90, emptyInput(), () => {
+      const moved = distXZ(n.pos, last) > 0.02;
+      last = { ...n.pos };
+      still = moved ? 0 : still + 1 / 60;
+      maxStill = Math.max(maxStill, still);
+      const d = n.debug();
+      if (d.routeIdx !== idx) {
+        idx = d.routeIdx;
+        visited++;
+      }
+    });
+    expect(n.debug().route).not.toBeNull(); // no point was given up as unreachable
+    expect(visited).toBeGreaterThanOrEqual(8); // two full loops
+    expect(maxStill).toBeLessThan(2.5); // patrol pauses are 1.5 s
   });
 });

@@ -7,6 +7,8 @@ import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { boxesOverlap, distXZ, yawOf } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
+import { applyGravity } from '../shared/kinematics';
+import { NINJA } from '../shared/tuning';
 import { hazardAt, STEER } from './steer';
 
 export const CLIMB = {
@@ -22,10 +24,22 @@ export const CLIMB = {
   approachCap: 4, // s: an approach to the column foot that makes no progress for this long is abandoned…
   retryCooldown: 3, // s: …and that column is rejected, and this ninja may not plan a climb, for this long
   blockedHold: 1, // s a climber blocked by a body below the edge / mid-mantle holds on before dropping off
+  standRoom: 1, // m of free, level standing room in front of the face (climbs start with a hop from there)
+  grabMaxT: 0.6, // s: the airborne hop grabs the face at its apex, at the latest this long after take-off
 } as const;
 
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
+/** Apex (m above take-off) of the ninja's hop at the fixed 60 Hz step (semi-implicit Euler, as integrated). */
+const JUMP_APEX = (() => {
+  let vy: number = NINJA.jumpSpeed;
+  let y = 0;
+  for (let i = 0; i < 240 && vy > 0; i++) {
+    vy = applyGravity(vy, 1 / 60);
+    y += vy / 60;
+  }
+  return y;
+})();
 
 export interface ClimbPlan {
   solidId: number;
@@ -133,6 +147,12 @@ export function findClimb(phys: PhysicsWorld, from: Vec3, target: Vec3, bodies: 
         stand.y = phys.groundHeight(stand.x, stand.z, from.y + 1).y;
         if (top - stand.y < 1) continue;
         if (!phys.isFree(climbBody({ ...stand, y: stand.y + 0.02 })) || hazardAt(phys, stand, STEER.hazardMargin)) continue;
+        // standing room: the strip CLIMB.standRoom deep in front of the face, one body wide, free and level
+        const roomOut = { x: fx + f.n.x * (CLIMB.standRoom + R), y: stand.y, z: fz + f.n.z * (CLIMB.standRoom + R) };
+        const room = union(climbBody({ ...stand, y: stand.y + 0.02 }), climbBody({ ...roomOut, y: stand.y + 0.02 }));
+        if (!phys.isFree(room) || Math.abs(phys.groundHeight(roomOut.x, roomOut.z, stand.y + 0.5).y - stand.y) > 0.3) continue;
+        // jump headroom above the stand spot (the hop's apex + a body)
+        if (!phys.isFree(union(climbBody({ ...stand, y: stand.y + 0.02 }), climbBody({ ...stand, y: stand.y + JUMP_APEX })))) continue;
         const over = { x: fx - f.n.x * (R + CLIMB.inset), y: top + CLIMB.lift, z: fz - f.n.z * (R + CLIMB.inset) };
         const plan: ClimbPlan = { solidId: s.id, stand, faceYaw: yawOf({ x: -f.n.x, y: 0, z: -f.n.z }), normal: { ...f.n }, top, over, key };
         if (validateClimb(phys, plan, stand.y, bodies) !== null) continue;
