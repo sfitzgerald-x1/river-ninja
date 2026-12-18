@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { Guard } from './guard';
+import { PlayerAbilities } from './abilities';
 import { CampSeat } from './camp';
 import { GroundFit } from './ground';
 import { DeathFall } from './fall';
@@ -73,10 +74,9 @@ const actions: Partial<Record<AnimState, string>> = {
 };
 const light = ['Sword_Light_A', 'Sword_Light_B', 'Sword_Light_C'];
 const slideTrim = ['hips', 'thighR', 'thighL', 'armR', 'armL'] as const;
-// A quick Fire shot uses the player's moving throw layer, not the Empress's
-// hovering legs. Airborne casts still use the two-palm aerial release.
+// The cast replaces only the upper body, even in flight. Keep the motor gait.
 function throwing(v: CharacterView) {
-  return v.anim === 'throw' || (v.kind === 'player' && v.anim === 'cast' && v.grounded);
+  return v.anim === 'throw' || (v.kind === 'player' && v.anim === 'cast' && !!v.aim);
 }
 const timed = new Set<AnimState>([
   'sprintAttack',
@@ -174,6 +174,7 @@ export class Rig {
   private iaiLoad = 0;
   readonly silks?: Silks;
   readonly motion?: Motion;
+  readonly abilities?: PlayerAbilities;
   private reach: { joint: T.Object3D; limit: number }[] = [];
   private scale: number;
   private strike = 'Sword_Heavy_A';
@@ -277,6 +278,7 @@ export class Rig {
     for (const bone of body.skeleton.bones) this.nodes[bone.name] = bone;
     if (kind === 'player') {
       this.upper = new UpperBlend(this.nodes.spine_01);
+      this.abilities = new PlayerAbilities(this.nodes);
       this.fall = new DeathFall(body.geometry, geometry);
     }
     if (variant === 'bandit') this.seat = new CampSeat();
@@ -595,7 +597,7 @@ export class Rig {
         bone.position.lerp(pos, 1 - weight);
       }
     }
-    if (layer) this.throwLayer(p);
+    if (layer && a === 'throw') this.throwLayer(p);
     this.motion?.apply(v, act.time / clip.duration, right, this.fade);
   }
   // Compute the contact support point on the actual skinned digits/soles,
@@ -848,6 +850,7 @@ export class Rig {
         pos.copy(bone.position);
       }
     }
+    this.abilities?.restore(this);
     this.upper?.begin(v, this, dt);
     this.contacts.restore();
     this.heavy?.restore();
@@ -1073,7 +1076,7 @@ export class Rig {
       this.scene.position.y = Math.min(0, foot + 0.065);
       this.scene.updateMatrixWorld(true);
     }
-    if (throwing(v) && v.aim) this.groundedAim(v);
+    if (a === 'throw' && v.aim) this.groundedAim(v);
     if (v.height < 1.35 || swept || a === 'slideAttack') this.parts.sash.matrixWorld.makeScale(0, 0, 0);
     if (seated) this.seated(v);
     if (dive) this.plunge(v);
@@ -1150,6 +1153,7 @@ export class Rig {
       this.guard.rememberSword(this.parts.handR, this.parts.sword);
     } else this.guard?.sheathe();
     if (!this.fall?.active) this.upper?.finish(this, this.contacts);
+    this.abilities?.apply(v, this, this.contacts, dt);
     if (this.fall?.active) {
       this.chestRest.copy(this.nodes.spine_01.quaternion);
       this.headRest.copy(this.nodes.Head.quaternion);

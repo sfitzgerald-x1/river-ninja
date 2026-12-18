@@ -1,0 +1,258 @@
+import * as T from 'three';
+import type { CharacterView, GameEvents } from '../../core/contract';
+import { smoothstep } from '../../core/math';
+import type { Contacts } from './contacts';
+import type { Rig } from './pose';
+import { stroke } from './strikes';
+
+const up = T.Object3D.DEFAULT_UP;
+
+// This is the last pose layer, in actor space. Save its input separately:
+// neither the gait mixer nor a new attack should inherit a spent ability.
+export class PlayerAbilities {
+  private joints: T.Object3D[];
+  private saved: T.Quaternion[];
+  private applied = false;
+  private left = new T.Vector3();
+  private right = new T.Vector3();
+  private dir = new T.Vector3();
+  private goal = new T.Vector3();
+  private pole = new T.Vector3();
+  private pivot = new T.Vector3();
+  private q = new T.Quaternion();
+  private turn = new T.Quaternion();
+  private before = new T.Vector3();
+  private weapon = new T.Matrix4();
+  private gripL = new T.Matrix4();
+  private gripR = new T.Matrix4();
+  private delta = new T.Matrix4();
+  private muzzle = new T.Vector3();
+  private aim = new T.Vector3();
+  private release = Infinity;
+  private casting = false;
+  private fired = false;
+  private landing = Infinity;
+  private departed = false;
+  private start = NaN;
+  private duration = 0;
+  private bearing = 0;
+  private stanceTime = 0;
+  readonly from = new T.Vector3();
+  launching = false;
+
+  constructor(private bones: Record<string, T.Object3D>) {
+    this.joints = [
+      bones.spine_01,
+      bones.Head,
+      bones.thigh_l,
+      bones.calf_l,
+      bones.foot_l,
+      bones.thigh_r,
+      bones.calf_r,
+      bones.foot_r,
+      bones.upperarm_l,
+      bones.lowerarm_l,
+      bones.hand_l,
+      bones.upperarm_r,
+      bones.lowerarm_r,
+      bones.hand_r,
+    ];
+    this.saved = this.joints.map(() => new T.Quaternion());
+  }
+  restore(rig: Rig) {
+    if (!this.applied) return;
+    // UpperBlend measures progress against these world sockets before the
+    // next skeleton update. Feed its own grip back, not the overlaid one.
+    rig.parts.handL.matrixWorld.copy(this.gripL);
+    rig.parts.handR.matrixWorld.copy(this.gripR);
+    rig.parts.sword.matrixWorld.copy(this.weapon);
+    for (let i = 0; i < this.joints.length; i++) this.joints[i].quaternion.copy(this.saved[i]);
+    this.applied = false;
+  }
+  use(e: GameEvents['abilityUsed']) {
+    if (e.id !== 'fire') return;
+    // Same point as the VFX release flick and the first 60 Hz bolt. The
+    // motor has already moved by the time the first non-cast view arrives.
+    this.aim.copy(e.dir);
+    this.muzzle.copy(e.pos).addScaledVector(e.dir, 0.4);
+    this.fired = true;
+  }
+  vanish(e: GameEvents['teleport']) {
+    this.from.copy(e.from);
+    this.bearing = Math.atan2(e.to.x - e.from.x, e.to.z - e.from.z);
+    this.duration = e.duration;
+    this.start = NaN;
+    this.departed = true;
+    this.landing = Infinity;
+    this.casting = this.fired = false;
+    this.release = Infinity;
+  }
+  // Both teleport events fire on the same tick. Show the departing crouch
+  // only at the old portal, then leave clear paper. At materialisation the
+  // player may already have run a metre past `to`; use the live root there.
+  blink(v: CharacterView, time: number) {
+    this.launching = false;
+    if (!this.departed) return 0;
+    if (Number.isNaN(this.start)) this.start = time;
+    if (v.presence !== 0 || v.anim === 'dead') {
+      this.departed = false;
+      if (v.presence === undefined || v.presence === 1) this.landing = 0;
+      return 0;
+    }
+    const t = (time - this.start) / this.duration;
+    this.launching = t < 0.62;
+    return 0.97 * (1 - smoothstep(0.1, 0.62, t));
+  }
+  private rotate(spine: T.Object3D, pitch: number, yaw: number) {
+    this.q.copy(spine.parent!.getWorldQuaternion(this.turn)).invert();
+    this.dir.set(1, 0, 0).applyQuaternion(this.q);
+    spine.quaternion.premultiply(this.turn.setFromAxisAngle(this.dir, pitch));
+    this.dir.copy(up).applyQuaternion(this.q);
+    spine.quaternion.premultiply(this.turn.setFromAxisAngle(this.dir, yaw));
+    spine.updateMatrixWorld(true);
+  }
+  // Carry the sword with the entire shoulder turn, including a two-handed
+  // grip. Never retime the active arc or move the feet during recovery.
+  private follow(v: CharacterView, rig: Rig) {
+    const a = v.anim;
+    const p = v.animProgress;
+    const over = smoothstep(0.4, 0.59, p) * (1 - smoothstep(0.61, 0.94, p));
+    const sign = (a === 'swipe' && v.comboIndex % 3 === 1) || a === 'launcher' ? -1 : 1;
+    const spine = this.bones.spine_01;
+    const blade = rig.parts.sword.matrixWorld;
+    this.pivot.setFromMatrixPosition(spine.matrixWorld);
+    const angle = sign * over * (a === 'heavyAttack' ? 0.36 : 0.53);
+    this.rotate(spine, 0, angle);
+    this.delta.makeRotationY(angle);
+    this.delta.setPosition(this.goal.copy(this.pivot).applyMatrix4(this.delta).negate().add(this.pivot));
+    blade.multiplyMatrices(this.delta, this.weapon);
+  }
+  private sink(rig: Rig, ik: Contacts, depth: number) {
+    const { foot_l, foot_r } = this.bones;
+    this.left.setFromMatrixPosition(foot_l.matrixWorld);
+    this.right.setFromMatrixPosition(foot_r.matrixWorld);
+    rig.scene.position.y -= depth;
+    rig.scene.updateMatrixWorld(true);
+    ik.reachJoint(foot_l, this.left, false, this.pole.set(0.46, 0, 1));
+    ik.reachJoint(foot_r, this.right, false, this.pole.set(-0.46, 0, 1));
+  }
+  private arm(ik: Contacts, hand: T.Object3D, weight: number, side: number) {
+    this.goal.lerp(this.pivot.setFromMatrixPosition(hand.matrixWorld), 1 - weight);
+    ik.reachJoint(hand, this.goal, false, this.pole.set(side, -0.55, -0.46));
+  }
+  private fire(v: CharacterView, rig: Rig, ik: Contacts) {
+    const { handR, handL } = rig.parts;
+    const p = this.casting ? v.animProgress : 1;
+    const weight = smoothstep(0, 0.4, p) * (1 - smoothstep(0.035, 0.205, this.casting ? 0 : this.release));
+    const thrust = smoothstep(0.25, 0.78, p);
+    const running = smoothstep(5, 12, Math.hypot(v.vel.x, v.vel.z));
+    // Counter-rotate above the hips during a lateral cast: the right
+    // shoulder has to come around without steering the planted foot.
+    const side = this.dir.copy(this.aim).applyAxisAngle(up, -rig.yaw).x * thrust;
+    this.rotate(
+      this.bones.spine_01,
+      weight * (0.32 - 0.78 * running - 0.42 * Math.abs(side)),
+      weight * (-0.45 + 0.95 * thrust + 0.92 * side),
+    );
+    this.goal.set(0.51, 1.06, -0.23).multiplyScalar(v.height / 1.7);
+    this.arm(ik, handL, weight, 1);
+    if (this.casting) {
+      this.goal.set(0, v.height * 0.6, 0).addScaledVector(this.dir.copy(this.aim).applyAxisAngle(up, -rig.yaw), 0.4);
+    } else {
+      this.goal.copy(this.muzzle);
+      // Push through, then let the running arm swing take over again.
+      this.goal.lerp(
+        this.dir
+          .copy(this.aim)
+          .applyAxisAngle(up, -rig.yaw)
+          .multiplyScalar(0.69)
+          .add(this.pivot.set(0, v.height * 0.63, 0)),
+        smoothstep(0, 0.08, this.release),
+      );
+    }
+    this.goal.lerp(this.pivot.set(-0.44, v.height * 0.72, 0.45), 1 - thrust);
+    // The palm is 8.5 cm along the hand bone, not at its wrist pivot.
+    this.dir.subVectors(this.goal, this.pivot.setFromMatrixPosition(handR.parent!.parent!.matrixWorld)).normalize();
+    this.turn.setFromUnitVectors(up, this.dir);
+    this.goal
+      .addScaledVector(this.dir, -0.085 * rig.scene.scale.x)
+      .lerp(this.pivot.setFromMatrixPosition(handR.matrixWorld), 1 - weight);
+    this.turn.slerp(handR.getWorldQuaternion(this.q), 1 - weight);
+    ik.reachJoint(handR, this.goal, false, this.pole.set(-1, -0.35, -0.6), this.turn);
+  }
+  apply(v: CharacterView, rig: Rig, ik: Contacts, dt: number) {
+    const a = v.anim;
+    const moving = a === 'walk' || a === 'run' || a === 'sprint' || a === 'idle' || a === 'skid';
+    const free =
+      moving || a === 'jump' || a === 'fall' || a === 'land' || a === 'sneak' || a === 'crouch' || a === 'doubleJump';
+    if (a === 'cast' && v.aim) {
+      this.aim.copy(v.aim);
+      this.casting = true;
+      this.release = Infinity;
+    } else {
+      if (this.casting || this.fired) {
+        // Convert exactly once, even across a pause. Do not leave the hand
+        // behind as the runner advances past the world-space launch point.
+        if (this.fired) this.muzzle.sub(v.pos);
+        else
+          this.muzzle
+            .copy(this.aim)
+            .multiplyScalar(0.4)
+            .addScaledVector(up, 0.6 * v.height);
+        this.muzzle.applyAxisAngle(up, -rig.yaw);
+        this.release = 0;
+      } else this.release += dt;
+      if (!free) this.release = Infinity;
+      this.casting = this.fired = false;
+    }
+    const fire = this.casting || this.release < 0.205;
+    const blink = this.launching || (this.landing < 0.21 && free);
+    if (!free) this.landing = Infinity;
+    const rage = v.berserk && moving && !rig.motion?.rolling && v.height > 1.35;
+    // On a return from an attack, let the outgoing arm blend carry the
+    // first frame. The five-second flag still cuts the stance immediately.
+    this.stanceTime = rage && !blink && !fire ? this.stanceTime + dt : 0;
+    const follow =
+      v.berserk &&
+      v.attackPhase === 'recovery' &&
+      (stroke(a) || a === 'swipe' || a === 'airSwipe' || a === 'sprintAttack' || a === 'slideAttack') &&
+      v.animProgress > 0.4 &&
+      v.animProgress < 0.94;
+    if (!blink && !fire && !rage && !follow) return;
+    for (let i = 0; i < this.joints.length; i++) this.saved[i].copy(this.joints[i].quaternion);
+    this.applied = true;
+    const { sword, handR, handL } = rig.parts;
+    this.weapon.copy(sword.matrixWorld);
+    this.gripL.copy(handL.matrixWorld);
+    this.gripR.copy(handR.matrixWorld);
+    if (follow) {
+      this.follow(v, rig);
+      return;
+    }
+    // Wrist IK refreshes child world matrices. Preserve the actual sheathe
+    // scale and grip offset, including partial blends out of a weapon clip.
+    this.before.setFromMatrixPosition(this.gripR);
+    if (fire) this.fire(v, rig, ik);
+    else if (blink) {
+      const launch = this.launching;
+      const weight = launch ? 1 : 1 - smoothstep(0.035, 0.21, this.landing);
+      if (launch) rig.yaw = this.bearing;
+      else this.landing += dt;
+      this.sink(rig, ik, weight * (launch ? 0.24 : 0.28));
+      this.rotate(this.bones.spine_01, weight * 0.49, weight * (launch ? -0.5 : 0.48));
+      this.goal.set(-0.38, launch ? 0.61 : 0.19, launch ? -0.27 : 0.53);
+      this.arm(ik, rig.parts.handR, weight, -1);
+      this.goal.set(0.47, launch ? 0.52 : 0.96, launch ? 0.46 : -0.43);
+      this.arm(ik, rig.parts.handL, weight, 1);
+    } else {
+      const rage = smoothstep(0, 0.12, this.stanceTime);
+      this.sink(rig, ik, rage * 0.105);
+      this.goal.set(-0.49, 0.65, -0.36);
+      this.arm(ik, rig.parts.handR, 0.79 * rage, -1);
+      this.goal.set(0.43, 0.8, 0.48);
+      this.arm(ik, rig.parts.handL, 0.73 * rage, 1);
+    }
+    this.goal.setFromMatrixPosition(handR.matrixWorld).sub(this.before);
+    sword.matrixWorld.copy(this.weapon).setPosition(this.goal.add(this.pivot.setFromMatrixPosition(this.weapon)));
+  }
+}

@@ -3,9 +3,11 @@ import type {
   CharacterKind,
   CharacterView,
   CharacterRenderer,
+  GameEvents,
   GroundSampler,
   ProjectileView,
 } from '../../core/contract';
+import type { EventBus } from '../../core/events';
 import { clamp, smoothstep } from '../../core/math';
 import { Brush, model, type Costume } from './model';
 import { butcher } from './brute';
@@ -157,7 +159,12 @@ class ActorInk {
     // Held Phase reports 0.25 to gameplay, not a quarter-assembled body.
     const heldPhase = this.kind === 'player' && v.phased;
     const fallen = this.kind === 'player' && v.anim === 'dead';
-    const presence = fallen || heldPhase ? 1 : clamp(v.presence ?? 1, 0, 1);
+    const ability = this.rig.abilities;
+    const departing = ability?.launching;
+    const imprint = ability?.blink(v, time) ?? 0;
+    if (departing && !ability.launching) this.scarf.detach();
+    const origin = ability?.launching ? ability.from : v.pos;
+    const presence = fallen || heldPhase ? 1 : imprint || clamp(v.presence ?? 1, 0, 1);
     // Complete the body during the opening stroke. The last stroke of red
     // is the scarf, which continues to unfurl as the entrance closes.
     // The run study keeps the underlying idle/throw pose on a directional
@@ -165,7 +172,7 @@ class ActorInk {
     if (presence === 1) this.blinking = false;
     else if (presence > 0 && presence < this.previousPresence && v.anim !== 'shadowStep') this.blinking = true;
     this.previousPresence = presence;
-    const entering = this.kind === 'player' && presence < 1 && v.anim !== 'shadowStep' && !this.blinking;
+    const entering = this.kind === 'player' && presence < 1 && !imprint && v.anim !== 'shadowStep' && !this.blinking;
     this.wash.presence.value = entering ? Math.min(1, presence / 0.8) : presence;
     const silk = entering ? smoothstep(0.62, 1, presence) : 1;
     this.scarf.mesh.material.uniforms.unfurl.value = silk;
@@ -180,7 +187,8 @@ class ActorInk {
       // without writing any ghost fragments into the contour depth buffer.
       const translucent = this.ghost > 0;
       if (this.coats[0].transparent !== translucent) {
-        for (const m of [...this.coats, this.scarf.mesh.material]) {
+        for (let i = 0; i <= this.coats.length; i++) {
+          const m = this.coats[i] ?? this.scarf.mesh.material;
           m.transparent = translucent;
           m.depthWrite = !translucent;
           m.needsUpdate = true;
@@ -193,7 +201,7 @@ class ActorInk {
     this.wash.updraft.value.set(0, time);
     this.wash.fury.value =
       this.variant === 'banditKing' && (v.hp < 0.33 * v.maxHp || v.anim === 'rush' || v.telegraph === 'rush') ? 1 : 0;
-    this.wash.portal.value.set(v.pos.x, v.pos.y + 1.05, v.pos.z);
+    this.wash.portal.value.set(origin.x, origin.y + 1.05, origin.z);
     this.root.visible = fallen || (presence > 0 && !(v.anim === 'dead' && v.animTime > 3));
     this.scarf.mesh.visible =
       this.root.visible &&
@@ -207,7 +215,7 @@ class ActorInk {
     this.rig.pose(v, dt, clothDt);
     if (floating) this.wash.updraft.value.x = this.rig.silks!.wind;
     this.pelt?.update(this.rig, v, dt, time, clothDt);
-    this.root.position.copy(v.pos);
+    this.root.position.copy(origin);
     this.root.rotation.y = this.rig.yaw;
     const solid = fallen ? 1 : v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
     this.wash.fade.value = solid + (1 - solid) * this.wash.ghost.value;
@@ -351,6 +359,16 @@ export class InkCharacterRenderer implements CharacterRenderer {
       else lib.dispose();
     });
   }
+  private offFire?: () => void;
+  private offStep?: () => void;
+  attach(events: EventBus<GameEvents>) {
+    this.offFire?.();
+    this.offStep?.();
+    this.offFire = events.on('abilityUsed', (e) => this.actors.get(e.ownerId)?.rig.abilities?.use(e));
+    this.offStep = events.on('teleport', (e) => {
+      if (e.phase === 'vanish') this.actors.get(e.actorId)?.rig.abilities?.vanish(e);
+    });
+  }
   private lodFrame = 0;
   sync(views: readonly CharacterView[], dt: number, time: number) {
     if (!this.library) return;
@@ -458,6 +476,8 @@ export class InkCharacterRenderer implements CharacterRenderer {
       }
   }
   dispose() {
+    this.offFire?.();
+    this.offStep?.();
     this.actors.forEach((a) => a.dispose());
     this.actors.clear();
     this.hearths.length = this.lamps.length = 0;

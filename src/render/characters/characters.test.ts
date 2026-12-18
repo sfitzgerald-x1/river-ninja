@@ -2362,7 +2362,7 @@ describe('3D character renderer', () => {
         thrower = new Rig(library, 'player');
       v.anim = 'sprint';
       v.vel.z = 12.5;
-      for (let i = -10; i <= 30; i++) {
+      for (let i = -10; i <= 42; i++) {
         v.animTime = (i + 10) * FIXED_DT;
         run.pose(v, FIXED_DT);
         const throwing = i >= 0 && i < 27;
@@ -2373,14 +2373,21 @@ describe('3D character renderer', () => {
         for (const joint of ['hips', 'footL', 'footR'] as const)
           expect(thrower.parts[joint].matrixWorld.equals(run.parts[joint].matrixWorld)).toBe(true);
         expect(thrower.yaw).toBe(run.yaw);
-        if (i === 6) {
+        if (anim === 'throw' && i === 6) {
           const dir = new T.Vector3()
             .setFromMatrixPosition(thrower.parts.handR.matrixWorld)
             .sub(new T.Vector3().setFromMatrixPosition(thrower.parts.upperR.matrixWorld))
             .normalize();
           expect(dir.dot({ x: 0.6, y: 0, z: 0.8 })).toBeCloseTo(1);
         }
-        if (!throwing) expect(thrower.parts.handR.matrixWorld.equals(run.parts.handR.matrixWorld)).toBe(true);
+        // Fire gathers first, then meets the bolt (not a shoulder ray).
+        // With no event bus the first non-cast view supplies the release.
+        if (anim === 'cast' && i >= 22 && i <= 27) {
+          const palm = new T.Vector3(0, 0.085, 0).applyMatrix4(thrower.parts.handR.matrixWorld);
+          expect(palm.distanceTo(new T.Vector3(0.24, v.height * 0.6, 0.32))).toBeLessThan(0.002);
+        }
+        if (i < 0 || i >= (anim === 'throw' ? 27 : 40))
+          expect(thrower.parts.handR.matrixWorld.equals(run.parts.handR.matrixWorld)).toBe(true);
       }
       thrower.dispose();
       run.dispose();
