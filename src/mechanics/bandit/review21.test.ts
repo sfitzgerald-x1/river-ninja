@@ -178,11 +178,11 @@ describe('K9: no henchman starts a wind-up while the King is in an opening', () 
     expect(k2.inOpening()).toBe(false);
   });
 
-  it('ONE King per group: a second living King registering the same squad is a dev-time error naming both', () => {
+  it('ONE King per group: a second King live in the sim is a duplicate — a dev-time error naming both (inert either way; review22 has the rest)', () => {
     const w = setupReal([kingSpawn(), { ...kingSpawn(), id: 901, pos: at(-4, 0, 6) }, ...ring()], at(0, 0, -6), campLevel());
     expect(() => {
       for (let i = 0; i < 5; i++) w.step();
-    }).toThrow(/two Bandit Kings share squad .*(900.*901|901.*900)/);
+    }).toThrow(/second live Bandit King \(the group's King is 900\) 901 in group/);
   });
 
   it("with the key OFF the fight is byte-identical to main's (pinned fingerprints of three seeded fights)", () => {

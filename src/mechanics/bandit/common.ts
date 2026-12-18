@@ -136,6 +136,46 @@ export function addActor(ctx: SimContext, a: Actor): void {
  */
 export const KING_OF_SQUAD = new WeakMap<object, { readonly id: number; alive(): boolean; inOpening(): boolean }>();
 
+/**
+ * K9.3 — SAME IDS ACROSS A RE-SPAWN (the game's run resume removes an unbeaten boss's group and adds fresh actors WITH
+ * THE SAME SPAWN IDS; an actor removed without `retire` leaves its claims in the squad). A newcomer purges every claim
+ * of a squad member that is no longer in the sim — its slash reservation, its tokens, its roster entry — and the slash
+ * echoes of a King that is gone; only a member that is LIVE and IN THE SIM under the same id makes the newcomer a
+ * DUPLICATE (made inert; `duplicateFound` reports it).
+ */
+export function purgeClaims(sq: Squad, id: number): void {
+  sq.cancelSlash(id);
+  sq.release(id);
+  sq.members.delete(id);
+}
+/** Echo ids a King's SlashEchoes reserve under (see SlashEchoes): -(owner·16 + k + 1). */
+export const echoOwner = (id: number): number => Math.floor((-id - 1) / 16);
+export function purgeStale(sq: Squad, actors: readonly Actor[]): void {
+  const inSim = new Set<unknown>(actors);
+  const ids = new Set(actors.map((a) => a.id));
+  for (const [id, m] of [...sq.members]) {
+    const stale = id < 0 ? !ids.has(echoOwner(id)) : !inSim.has(m);
+    if (stale) purgeClaims(sq, id);
+  }
+}
+/** A King's predecessor under the same id left echoes: they go (the newcomer has reserved none yet). */
+export function purgeEchoesOf(sq: Squad, ownerId: number): void {
+  for (const id of [...sq.members.keys()]) if (id < 0 && echoOwner(id) === ownerId) purgeClaims(sq, id);
+}
+/** Production builds log a duplicate once; dev and tests throw (the duplicate is already inert either way). */
+export const isProduction = (): boolean =>
+  (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.NODE_ENV === 'production' ||
+  (import.meta as unknown as { env?: { PROD?: boolean } }).env?.PROD === true;
+const reportedDuplicates = new Set<string>();
+export function duplicateFound(what: string, id: number, groupId: number): void {
+  const msg = `[bandit] a second live ${what} ${id} in group ${groupId}: the newcomer is inert (the original keeps its squad, tokens and henchmen)`;
+  if (!isProduction()) throw new Error(msg);
+  const key = `${what}:${id}:${groupId}`;
+  if (reportedDuplicates.has(key)) return;
+  reportedDuplicates.add(key);
+  console.warn(msg);
+}
+
 export const CONTACT_SPACING = 0.25;
 const lastContact = new WeakMap<Squad, { t: number; by: number }>();
 /** Bench counters (tests read and reset them). */

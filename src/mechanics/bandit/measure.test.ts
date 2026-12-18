@@ -35,8 +35,11 @@ function summary(name: string, rs: FightResult[]): string {
 /**
  * The boss-one DESIGN gates on the honest bench (bench standard, plan §11.17; Mechanics Lead rulings after K9), each a
  * ROW that runs on its own under the load rule (MEASURE=1 MEASURE_ROW=decent|skilled|spam|camper|panic; all when unset):
- *   decent  — 40 seeds: 28–34 wins, ≤ 8 deaths, median win ≤ 115 s (the bound names the K9 run on pick a7b6e26: 34 wins,
- *             6 deaths, 112.8 s, ruled noise against 110);
+ *   decent  — 40 seeds: 28–34 wins, ≤ 12 deaths, median win ≤ 115 s. Both bounds record accepted runs: the median names
+ *             the K9 run on pick a7b6e26 (34 wins, 6 deaths, 112.8 s, ruled noise against 110); the death bound names
+ *             the K9.2 run on the corrected bench (28 wins, 11 deaths, 103.5 s), accepted by the Mechanics Lead as THE
+ *             BASELINE ON THE HONEST BENCH (the design cap is 8; re-judged with K-FINISH's heals, the chop's ring the
+ *             first lever);
  *   skilled — 20 seeds: ≥ 18 wins, median win 60–110 s, median pips lost (wins) ≤ 2;
  *   spam    — with henchmen, 20 seeds: ≤ 1 win;
  *   camper  — the platform camper, 20 seeds: no clean win;
@@ -44,7 +47,7 @@ function summary(name: string, rs: FightResult[]): string {
  * every row: 0 spacing violations. Fights cap at 180 s (the bench standard): a timeout is neither a win nor a death.
  */
 const GATE = {
-  decent: { seeds: 40, wins: [28, 34], deathsMax: 8, medianWinMax: 115 },
+  decent: { seeds: 40, wins: [28, 34], deathsMax: 12, medianWinMax: 115 },
   skilled: { seeds: 20, winsMin: 18, medianWin: [60, 110], medianPipsMax: 2 },
   spam: { seeds: 20, winsMax: 1 },
   camper: { seeds: 20, cleanWinsMax: 0 },
