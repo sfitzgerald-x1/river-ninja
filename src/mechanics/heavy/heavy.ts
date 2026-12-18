@@ -30,6 +30,7 @@ import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { AMBUSH, COMBAT, DROP, HEAVY, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
 import { isAmbushHit } from './ambush';
+import { BoundsMemo } from '../boss/shared/boundsmemo';
 
 export const R = HEAVY.radius;
 export const H = HEAVY.height;
@@ -227,9 +228,11 @@ export class HeavyActor implements EnemyActor {
   }
 
   // ---------------------------------------------------------------- Actor basics
+  /** An immutable snapshot; the same object may be returned while the actor has not moved. */
   bounds(): Box3 {
-    return bodyBox({ pos: this.pos, radius: R, height: H });
+    return this.boundsMemo.get(this.pos, R, H);
   }
+  private readonly boundsMemo = new BoundsMemo();
   alive(): boolean {
     return !this.dead;
   }
