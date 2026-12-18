@@ -67,12 +67,15 @@ export const CROUCH_HEIGHT = 1.05;
  *  move:     W A S D (gamepad left stick) — CAMERA-RELATIVE
  *  look:     mouse (click the canvas to capture the pointer; Esc releases) / gamepad right stick
  *  jump:     Space            (gamepad A)
- *  dodge:    Shift tap        (gamepad B / RB)  — dodge roll / air dash with i-frames. There is NO block.
+ *  dodge:    Shift tap        (gamepad B)       — dodge roll / air dash with i-frames. There is NO block.
  *  sprint:   Shift hold while moving (motor decides: tap = dodge, hold ≥ 0.2 s = sprint) (gamepad L3)
  *  attack:   left mouse       (gamepad X / RT) — tap: shadow swipe; hold ≥ CHARGE_HOLD then release: circular charge spin.
  *            (F is the Phase ability; X Berserk; R Fire — user design 2026-12-18.)
- *  throw:    E (right mouse also works, untaught) (gamepad Y) — shuriken; auto-aims at the nearest eligible enemy in
- *            range (a lock-on target wins). User: "Maybe e is shuriken".
+ *  heavy:    right mouse      (gamepad RB) — RESERVED for the heavy stroke (inert until combat consumes 'heavy'): the second sword verb: a committed heavy stroke (breaks poise, pierces
+ *            guard). Mixes with light swipes (light→heavy, light-light-heavy launcher); WASD held at a light swipe picks
+ *            a directional stroke (forward thrust / back slash / wide arc). User combat direction 2026-12-18.
+ *  throw:    E (gamepad Y) — shuriken; auto-aims at the nearest eligible enemy in range (a lock-on target wins).
+ *            User: "Maybe e is shuriken".
  *  abilities: X Berserk · R Fire · F Phase (ability1 / 2 / 3; see AbilityId).
  *  ASSASSINATE = attack (left click) when the assassination prompt shows — no separate key (user: "assassinate is
  *            just attack when in the conditions for an assassination"). Never on heavies or bosses (user).
@@ -101,8 +104,10 @@ export type Action =
    *  ability2 = Fire (R), ability3 = Phase (F). Left hand. */
   | 'ability1'
   | 'ability2'
-  | 'ability3';
-export const ACTIONS: readonly Action[] = ['forward', 'back', 'left', 'right', 'jump', 'dodge', 'sprint', 'attack', 'throw', 'interact', 'sneak', 'lock', 'pause', 'debug', 'ability1', 'ability2', 'ability3'];
+  | 'ability3'
+  /** The second sword verb (right mouse; gamepad RB): a committed heavy stroke that pierces guard / armour. */
+  | 'heavy';
+export const ACTIONS: readonly Action[] = ['forward', 'back', 'left', 'right', 'jump', 'dodge', 'sprint', 'attack', 'throw', 'interact', 'sneak', 'lock', 'pause', 'debug', 'ability1', 'ability2', 'ability3', 'heavy'];
 
 /** Per-simulation-step input snapshot. Edge flags (`pressed`/`released`) are true for exactly one sim step. */
 export interface InputState {
@@ -386,7 +391,14 @@ export type AnimState =
   | 'slideAttack' // attack while sliding: a low leg cut
   | 'knockdown' // a light enemy swept off its feet (leg cut): on the ground, cannot act
   | 'getUp' // rising from a knockdown
-  | 'berserk'; // the player's Berserk activation flourish (the live state is CharacterView.berserk)
+  | 'berserk' // the player's Berserk activation flourish (the live state is CharacterView.berserk)
+  // combat variety (user 2026-12-18): the heavy verb, its launcher, directional light strokes
+  | 'heavyAttack' // right-click heavy stroke
+  | 'launcher' // light-light-heavy: a rising stroke that throws a light enemy into the air
+  | 'lunge' // forward-held light: a closing thrust
+  | 'backSlash' // back-held light: a retreating slash (a short hop back)
+  | 'wideSlash' // side-held light: a wide arc for groups
+  | 'launched'; // a light enemy thrown into the air by a launcher (juggle window)
 
 export type Awareness = 'unaware' | 'suspicious' | 'alert' | 'searching';
 
@@ -615,14 +627,16 @@ export type ControlCue =
 // ---------------------------------------------------------------------------
 // EVENTS (mechanics -> VFX / UI / audio / camera). See src/core/events.ts for the bus.
 // ---------------------------------------------------------------------------
-export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'enemyArrow' | 'drop' | 'shogunHeavy' | 'hazard' | 'rush' | 'fire' | 'enemyRush' | 'enemyFire' | 'sprintSlash' | 'legSweep';
+export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'enemyArrow' | 'drop' | 'shogunHeavy' | 'hazard' | 'rush' | 'fire' | 'enemyRush' | 'enemyFire' | 'sprintSlash' | 'legSweep' | 'heavy' | 'launcher';
 export type SurfaceKind = SolidMaterial | 'terrain' | 'grass' | 'water';
 
 export interface GameEvents {
   /** Sword swipe started. The arc lies in the plane through `pos` with normal `planeNormal` (flat swipe: up).
    *  `dir` is the arc's BISECTOR (unit, the centre of the swept wedge); `arc` is the total swept angle (radians);
    *  `radius` its reach. Sweep sense: even comboIndex sweeps right-handed about planeNormal, odd sweeps back. */
-  swipe: { ownerId: number; pos: Vec3; dir: Vec3; planeNormal: Vec3; radius: number; arc: number; comboIndex: number; air: boolean; /** pressed inside a swipeWindow: the stronger timed swipe */ timed?: boolean };
+  swipe: { ownerId: number; pos: Vec3; dir: Vec3; planeNormal: Vec3; radius: number; arc: number; comboIndex: number; air: boolean; /** pressed inside a swipeWindow: the stronger timed swipe */ timed?: boolean;
+    /** Which stroke (absent = an ordinary combo swipe): directional lights, the heavy, the launcher. */
+    style?: 'thrust' | 'back' | 'wide' | 'heavy' | 'launcher' };
   chargeStart: { ownerId: number; pos: Vec3 };
   chargeRelease: { ownerId: number; pos: Vec3; radius: number; charge: number };
   hit: { attackerId: number; targetId: number; pos: Vec3; damage: number; kind: HitKind; dir: Vec3; killed: boolean; heavy: boolean };
@@ -645,6 +659,9 @@ export interface GameEvents {
   enemyTelegraph: { enemyId: number; pos: Vec3; kind: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust' | 'shoot' | 'leap' | 'rush' | 'fire'; duration: number };
   bossEngaged: { enemyId: number; fortId: number; name: string; /** which boss (absent: legacy shogun) */ boss?: BossId };
   bossDefeated: { enemyId: number; fortId: number; boss?: BossId };
+  /** A ground-shaped attack tell VFX draws on the floor (Dragon Empress: a fire line from `a` to `b` with `halfWidth`,
+   *  or a fire ring around `a` with `radius`) for `duration` seconds before it lands. */
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
   bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId };
   /** The shogun gave up (leash / player death) and walks home: the fort gate re-opens. */
@@ -800,6 +817,10 @@ export interface CharacterRenderer {
   /** Create/update/remove one model per view id; advance secondary motion (scarf cloth). Called once per rendered frame. */
   sync(views: readonly CharacterView[], dt: number, time: number): void;
   syncProjectiles(projectiles: readonly ProjectileView[], dt: number, time: number): void;
+  /** Optional: the local ground (terrain or a solid top) under a point, so poses that lie on the ground (knockdown,
+   *  slides, deaths) fit slopes instead of sinking. The sampler allocates its result: call it on state entry or a
+   *  few times per downed body, not per bone per frame. Viewers without a world can skip it (flat ground at y = 0). */
+  setGroundSampler?(sample: GroundSampler): void;
   dispose(): void;
 }
 
