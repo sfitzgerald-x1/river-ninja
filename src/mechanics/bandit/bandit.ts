@@ -25,7 +25,7 @@ import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssa
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { BANDIT, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
-import { ANIM_GET_UP, ANIM_KNOCKDOWN, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint, ambushOf, emitAmbush, type AmbushSpec } from './common';
+import { ANIM_GET_UP, ANIM_KNOCKDOWN, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
 
 export const R = BODY_SIZE.ninja.radius;
 /** A mid-vault retarget's alternate touchdown lies within this (m, horizontal) / VAULT_ALT_DY (m) of the original. */
@@ -39,9 +39,14 @@ export const H = BODY_SIZE.ninja.height;
 const CHEST = 1.15;
 
 /** Bandit behaviour timings / distances not in the shared table. */
+/** Ambush groups (by squad) that have sprung: once per group. */
+const sprungGroups = new WeakSet<object>();
+
 export const BANDIT_AI = {
   // --- the AMBUSH (K8) ---
-  ambushFound: 2, // m: the player this close to a lurking ambusher has FOUND it (the opening: it is still unaware while it rises)
+  ambushFound: 2, // m (XZ): the player this close to a hidden ambusher has FOUND it (it stays passive: the opening)
+  ambushFoundKeep: 3, // m (XZ): …while he stays this close
+  ambushBand: 3, // m: the vertical band of the trigger and of discovery (a route above or below springs nothing)
   ambushRise: 0.6, // s: the tell — it rises out of the bamboo (rustle, 'standUp') before it moves
   ambushNoStrike: 0.8, // s after the spring before its first strike may land
   alertFlourish: 0.4, // s 'alerted' (rooted) on going alert
@@ -239,8 +244,11 @@ export class BanditActor implements EnemyActor {
   updateCount = 0;
   private vaultAborted = false;
   /** The AMBUSH: its road trigger, whether it still lies in wait, and the spring (rise until, no strike before). */
-  private readonly ambush: AmbushSpec | null;
+  private readonly ambush: { at: Vec3; radius: number } | null;
+  private readonly ambushHome: Vec3;
   private lurking: boolean;
+  /** The player found it (within ambushFound; kept while within ambushFoundKeep): passive, and the opening. */
+  private found = false;
   private riseUntil = -Infinity;
   private noStrikeUntil = -Infinity;
   /** Motor rejections fed back to the steerer as blocking contacts (B2). */
@@ -264,7 +272,8 @@ export class BanditActor implements EnemyActor {
     this.rng = new Rng((Math.imul(spawn.id, 2246822519) ^ 0xba4d) >>> 0);
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
     this.variance = classVariance(spawn.id);
-    this.ambush = ambushOf(spawn);
+    this.ambush = spawn.ambush ? { at: { ...spawn.ambush.at }, radius: spawn.ambush.radius } : null;
+    this.ambushHome = { ...spawn.pos };
     this.lurking = !!this.ambush;
     if (this.lurking) this.seated = false;
     void this.deps; // no shurikens: bandits never throw
@@ -433,7 +442,11 @@ export class BanditActor implements EnemyActor {
     if (this.dead) return NO_HIT;
     // in the air over the palisade: not there yet — attacks pass through silently (no deflect, no impact)
     if (this.action === 'vault') return EVADED;
-    if (this.lurking && hit.kind !== 'assassination') this.spring(ctx, 'hit'); // struck in its hiding place: up at once
+    // struck in its hiding place (a silent assassination is not a strike): the whole group springs
+    if (this.lurking && hit.kind !== 'assassination') {
+      this.found = false;
+      this.springGroup(ctx);
+    }
     const silent = hit.kind === 'assassination';
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     const p = ctx.player;
@@ -601,9 +614,11 @@ export class BanditActor implements EnemyActor {
     return this.lurking;
   }
   /**
-   * LYING IN WAIT: still and crouched in its cover, deaf and blind to the player — until he comes within the ambush
-   * radius of its road point (the whole group springs), or walks within ambushFound of it (he FOUND it: it rises
-   * alone, still unaware for its rise — the opening), or it is hit. Then the RISE: ambushRise s of tell before it moves.
+   * LYING IN WAIT (contract `EnemySpawn.ambush`): still and crouched in its cover, blind to sight, ordinary noise and its
+   * group's shouts — until its GROUP springs: the player's feet within `radius` of the road point `at` (horizontally,
+   * within 3 m vertically), or any ambusher of the group hit. A player within 2 m of it has FOUND it: it stays passive
+   * (and assassinable) while he remains within 3 m, and a road trigger does not spring it; it joins the sprung ambush
+   * when he moves away. The RISE: ambushRise s of tell before it moves.
    */
   private lurk(ctx: SimContext): void {
     this.vel.x = 0;
@@ -620,23 +635,45 @@ export class BanditActor implements EnemyActor {
     }
     const p = ctx.player;
     if (!p || !p.alive() || !this.ambush) return;
-    if (distXZ(p.pos, this.ambush.at) <= this.ambush.radius) {
-      // the trigger: every ambusher of the group lying in wait springs together, one tell for the group
-      const group = ctx.actors.filter((a): a is BanditActor => a instanceof BanditActor && a.groupId === this.groupId && a.lurking);
-      for (const b of group) b.spring(ctx, 'trigger', false);
-      emitAmbush(ctx, { groupId: this.groupId, pos: { ...this.ambush.at }, duration: BANDIT_AI.ambushRise });
+    const near = (q: Vec3, r: number) => distXZ(p.pos, q) <= r && Math.abs(p.pos.y - q.y) <= BANDIT_AI.ambushBand;
+    // discovery: found while he stays close (an opening — it stays passive, and assassinable)
+    if (near(this.pos, BANDIT_AI.ambushFound)) this.found = true;
+    else if (this.found && !near(this.pos, BANDIT_AI.ambushFoundKeep)) this.found = false;
+    if (this.found) return;
+    // its group already sprang (it was found meanwhile, or it lay elsewhere): it joins now
+    if (this.squad && sprungGroups.has(this.squad)) {
+      this.spring(ctx, ctx.time);
       return;
     }
-    if (distXZ(p.pos, this.pos) <= BANDIT_AI.ambushFound) this.spring(ctx, 'found');
+    if (near(this.ambush.at, this.ambush.radius)) this.springGroup(ctx);
   }
-  /** Spring the ambush: rise for ambushRise s (the tell; 'found' stays unaware through it), no strike for ambushNoStrike. */
-  spring(ctx: SimContext, why: 'trigger' | 'found' | 'hit', announce = true): void {
+  /**
+   * The group springs (once): every ambush-marked member lying in wait — except one the player has FOUND (it joins
+   * later) — rises; ONE `ambush` event for the cover patch (the centroid of the ambushers' spawns); no strike starts
+   * before ambushNoStrike after it.
+   */
+  springGroup(ctx: SimContext): void {
+    if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
+    if (sprungGroups.has(this.squad)) return;
+    sprungGroups.add(this.squad);
+    const members = ctx.actors.filter((a): a is BanditActor => a instanceof BanditActor && a.groupId === this.groupId && !!a.ambush && !a.dead);
+    const c = { x: 0, y: 0, z: 0 };
+    for (const m of members) {
+      c.x += m.ambushHome.x / members.length;
+      c.y += m.ambushHome.y / members.length;
+      c.z += m.ambushHome.z / members.length;
+    }
+    ctx.events.emit('ambush', { groupId: this.groupId, pos: c, duration: BANDIT_AI.ambushRise });
+    for (const m of members) if (m.lurking && !m.found) m.spring(ctx, ctx.time);
+  }
+  /** This ambusher rises (the tell), its first strike starting no sooner than ambushNoStrike after `eventAt`. */
+  private spring(ctx: SimContext, eventAt: number): void {
     if (!this.lurking || this.dead) return;
     this.lurking = false;
+    this.found = false;
     this.riseUntil = ctx.time + BANDIT_AI.ambushRise;
-    this.noStrikeUntil = ctx.time + BANDIT_AI.ambushNoStrike;
-    if (why !== 'found') this.setAwareness(ctx, 'suspicious', 'boss');
-    if (announce) emitAmbush(ctx, { groupId: this.groupId, pos: { ...this.pos }, duration: BANDIT_AI.ambushRise });
+    this.noStrikeUntil = Math.max(eventAt, ctx.time) + BANDIT_AI.ambushNoStrike;
+    this.setAwareness(ctx, 'suspicious', 'boss');
   }
 
   /** Stand down (the boss reset the arena): forget the fight, walk back to the post (and sit, if it rests). */
@@ -1270,7 +1307,7 @@ export class BanditActor implements EnemyActor {
     const landAt = ctx.time + SWING.telegraph;
     if (ctx.time < this.rearmAt && !sq.melee.has(this.id)) return false;
     if (ctx.time < this.standUpUntil - 1e-9) return false; // S2: a flinch during the stand-up never shortens it
-    if (landAt < this.noStrikeUntil - 1e-9) return false; // an ambusher's first strike lands ≥ ambushNoStrike after its spring
+    if (ctx.time < this.noStrikeUntil - 1e-9) return false; // an ambusher's first strike STARTS ≥ ambushNoStrike after the spring
     const w = windupsOf(sq);
     for (const id of w) if (!sq.members.get(id)?.alive()) w.delete(id);
     if (w.size >= BANDIT.maxWindups) return false;
