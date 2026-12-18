@@ -2,11 +2,16 @@ import * as T from 'three';
 import type { Vec3 } from '../../core/math';
 import type { FireZoneView, GroundSampler } from '../../core/contract';
 import { Batch, Stamp } from './ink';
+import type { CoverReach } from './cover';
 
 const tau = 2 * Math.PI;
 const ink = new T.Color('#1b1315'), smoke = new T.Color('#391b22'), bone = new T.Color('#fff8df');
 const scarlet = new T.Color('#d21e0a'), orange = new T.Color('#ff6721'), ember = new T.Color('#ffce59');
-const crimson = new T.Color('#8e0f1c');
+/** The slam's ink and rim stroke widths, and how far the ribbon shader swells a stroke of width `w`
+ * past its scale (its loaded wave: `load·w·wave·0.038`, wave up to 1.44). */
+const shockInk = 0.34, shockRim = 0.07;
+export const swell = (w: number) => 1 + Math.abs(w) * 1.44 * 0.038;
+const crimson = new T.Color('#8e0f1c'), vermilion = new T.Color('#ff3d12');
 export interface Support { y: number; nx: number; ny: number; nz: number }
 const MARK_INNER = 0.9, MARK_OUTER = 2.5, MARK_SPOKES = 24, MARK_RADII = [MARK_INNER, 1.7, MARK_OUTER];
 // The charge clock's brush layers: width (m), lift along the normal (m), colour.
@@ -420,46 +425,81 @@ export class Encounters {
     }
   }
   /** A boss slam's ground shock: a heavy ink ring racing out to `radius`, a bone-white rim,
-   * radial cracks dragged out from the impact and dust puffs riding the front. */
-  shock(pos: Vec3, normal: Vec3, along: Vec3, radius: number, t: number, seed: number) {
-    const spread = 1 - (1 - t) ** 3, fade = unit(1.5 * (1 - t)), r = Math.max(0.2, radius * spread);
-    this.ring(this.center.copy(pos), r, normal as T.Vector3, along as T.Vector3, seed, tau, -0.34, ink, fade, 0.05);
-    this.ring(this.center, r * 0.97, normal as T.Vector3, along as T.Vector3, seed + 1, tau, 0.07, bone, fade, 0.06);
-    const side = this.side.crossVectors(normal as T.Vector3, along as T.Vector3);
+   * radial cracks dragged out from the impact and dust puffs riding the front. Everything stays
+   * inside `cover`'s reach per sector and inside `radius` at its RENDERED edge (the ribbon shader
+   * swells a stroke past its scale by up to `swell(width)`), so the ink never claims ground the
+   * blast cannot reach: no ring through a wall or a pillar, none past the hit's outer radius. */
+  shock(pos: Vec3, normal: Vec3, along: Vec3, radius: number, t: number, seed: number, cover: CoverReach) {
+    const n = normal as T.Vector3, a = along as T.Vector3;
+    const spread = 1 - (1 - t) ** 3, fade = unit(1.5 * (1 - t));
+    const front = Math.max(0.2, radius * spread) / swell(shockInk); // ink scale; its rendered edge is `edge`
+    const edge = front * swell(shockInk);
+    const side = this.side.crossVectors(n, a);
+    this.center.copy(pos);
+    // The ring: one ribbon arc per run of sectors whose reach covers the rendered edge.
+    const count = cover.sectors, w = cover.width;
+    let dead = -1;
+    for (let k = 0; k < count; k++) if (cover.reach[k] < edge) { dead = k; break; }
+    if (dead < 0) {
+      this.ring(this.center, front, n, a, seed, tau, -shockInk, ink, fade, 0.05);
+      this.ring(this.center, front * 0.97, n, a, seed + 1, tau, shockRim, bone, fade, 0.06);
+    } else {
+      for (let step = 1, start = -1; step <= count; step++) {
+        const k = (dead + step) % count, live = cover.reach[k] >= edge;
+        if (live && start < 0) start = k;
+        if (start >= 0 && (!live || step === count)) {
+          const end = live ? k + 1 : k, arc = (((end - start) % count) + count) % count * w;
+          this.ring(this.center, front, n, a, start * w, arc, -shockInk, ink, fade, 0.05);
+          this.ring(this.center, front * 0.97, n, a, start * w, arc, shockRim, bone, fade, 0.06);
+          start = -1;
+        }
+      }
+    }
     for (let i = 0; i < 9; i++) {
-      // Cracks: fixed angles per slam, reaching most of the way to the front, then drying.
-      const a = seed * 7 + i * tau / 9 + 0.25 * Math.sin(seed * 13 + i * 5);
-      const dir = this.axis.copy(along as T.Vector3).multiplyScalar(Math.cos(a)).addScaledVector(side, Math.sin(a));
-      const len = r * (0.55 + 0.3 * Math.sin(i * 3 + seed)) * unit(t * 5);
-      const mid = this.p.copy(pos).addScaledVector(dir, 0.35 + len / 2).addScaledVector(normal as T.Vector3, 0.04);
-      this.cross.crossVectors(normal as T.Vector3, dir);
-      this.m.makeBasis(dir, this.cross, normal as T.Vector3).scale(this.scale.set(len, 0.09 + 0.05 * (i % 3), 1)).setPosition(mid);
+      // Cracks: fixed angles per slam, reaching most of the way to the front, then drying; each one
+      // stops short of the cover in its direction (and its neighbours', for its width).
+      const angle = seed * 7 + i * tau / 9 + 0.25 * Math.sin(seed * 13 + i * 5);
+      const width = 0.09 + 0.05 * (i % 3);
+      const room = Math.min(cover.reachNear(angle), edge) * 0.97 - 0.35 - width;
+      const len = Math.min(room, front * (0.55 + 0.3 * Math.sin(i * 3 + seed)) * unit(t * 5));
+      if (len <= 0.05) continue;
+      const dir = this.axis.copy(a).multiplyScalar(Math.cos(angle)).addScaledVector(side, Math.sin(angle));
+      const mid = this.p.copy(pos).addScaledVector(dir, 0.35 + len / 2).addScaledVector(n, 0.04);
+      this.cross.crossVectors(n, dir);
+      this.m.makeBasis(dir, this.cross, n).scale(this.scale.set(len, width, 1)).setPosition(mid);
       this.decals.add(this.m, ink, unit(1.8 * (1 - t)), Stamp.Brush);
     }
-    // Dust riding the front of the shock.
+    // Dust riding just behind the front, only where the front is live.
     for (let i = 0; i < 8; i++) {
-      const a = seed * 3 + i * tau / 8;
-      this.p.copy(pos).addScaledVector(along as T.Vector3, r * Math.cos(a)).addScaledVector(side, r * Math.sin(a));
-      this.p.addScaledVector(normal as T.Vector3, 0.3 + 0.4 * t);
-      this.brush(this.p, Stamp.Mist, 1.1 + 0.8 * t, 0.8 + 0.5 * t, a, smoke, 0.55 * fade);
+      const angle = seed * 3 + i * tau / 8;
+      if (cover.reach[cover.sector(angle)] < edge) continue;
+      const r = Math.max(0, edge - 0.5);
+      this.p.copy(pos).addScaledVector(a, r * Math.cos(angle)).addScaledVector(side, r * Math.sin(angle));
+      this.p.addScaledVector(n, 0.3 + 0.3 * t);
+      this.brush(this.p, Stamp.Mist, 0.8 + 0.5 * t, 0.6 + 0.4 * t, angle, smoke, 0.55 * fade);
     }
   }
-  /** The enraged King: red-ink bristles flaring up off his shoulders and crown, behind him,
-   * matching his red eyes. Few, broken strokes, so his tells stay readable through it. */
+  /** The enraged King: broad vermilion bristles flaring up and out from beyond his shoulders, behind
+   * him, each over a darker ink underlay so it reads against bright ground and sky. A few big strokes,
+   * not mist, and none over his head or face, so his red eyes and his tells stay clear. */
   rage(pos: Vec3, height: number) {
     const p = this.center.copy(pos).addScaledVector(this.eye, -0.45);
-    p.y += height * 0.72;
+    p.y += height * 0.6;
     if (this.depth(p) < 0.85) return;
-    const t = this.t, r = height * 0.42;
-    this.brush(p, Stamp.Mist, 2.4 * r, 2.8 * r, 0, crimson, 0.42 + 0.08 * Math.sin(t * 9));
-    for (let i = 0; i < 32; i++) {
-      const u = (t * (1.5 + 0.4 * Math.cos(i * 1.7)) + i * 0.618) % 1;
-      const side = i % 2 ? 1 : -1, spread = 0.35 + 0.65 * ((i * 0.37) % 1);
-      this.p.copy(p).addScaledVector(this.right, side * spread * r * (0.8 + 0.5 * u));
-      this.p.y += (u * 1.25 - 0.25) * r + 0.12 * Math.sin(i * 4 + t * 11);
-      const lean = 1.57 - side * (0.25 + 0.55 * spread * u);
-      const alpha = unit(3 * (1 - u)) * unit(5 * u);
-      this.brush(this.p, Stamp.Brush, r * (0.75 - 0.4 * u), r * (0.1 + 0.05 * (i % 3)), lean, i % 3 ? crimson : ink, alpha);
+    const t = this.t;
+    for (let i = 0; i < 12; i++) {
+      const side = i % 2 ? 1 : -1, rank = (i >> 1) / 5; // 0 low on the arm … 1 up at the shoulder top
+      const u = (t * (1.1 + 0.25 * Math.cos(i * 2.3)) + i * 0.381) % 1; // each stroke's own flare cycle
+      const flare = unit(4 * u) * unit(2.2 * (1 - u));
+      const length = height * (0.26 + 0.14 * (1 - rank)) * (0.75 + 0.35 * flare);
+      const width = height * (0.085 + 0.03 * ((i * 7) % 3) / 2);
+      // Rooted just outside his shoulder silhouette, fanning from out-and-up (low) to steeply up (high).
+      const lean = Math.PI / 2 - side * (1.05 - 0.7 * rank);
+      const out = height * (0.36 + 0.05 * rank) + length * 0.5 * Math.abs(Math.cos(lean));
+      this.p.copy(p).addScaledVector(this.right, side * out);
+      this.p.y += height * (-0.14 + 0.24 * rank) + length * 0.5 * Math.sin(lean) + 0.03 * height * Math.sin(t * 9 + i);
+      this.brush(this.p, Stamp.Brush, length * 1.08, width * 1.35, lean, ink, 0.55 * flare);
+      this.brush(this.p, Stamp.Brush, length, width, lean, vermilion, 0.95 * flare);
     }
   }
   flyingCleaver(pos: Vec3, vel: Vec3) {

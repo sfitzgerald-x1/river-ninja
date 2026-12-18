@@ -686,39 +686,155 @@ describe('four-boss signals', () => {
   describe('Bandit King', () => {
     const king = (anim: CharacterView['anim'], z: number) => ({ ...windup('shogun'), boss: 'banditKing', anim, pos: v3(0, 0, z) } as CharacterView);
     const engage = (bus: EventBus<GameEvents>) => bus.emit('bossEngaged', { enemyId: 2, boss: 'banditKing', name: 'The Bandit King', fortId: 1 });
-    it('lands his leap with an ink shock ring racing out to the landing ring, on simulation time', () => {
-      const { bus, vfx, ribbons } = harness(); engage(bus);
+    const strokesOf = (vfx: InkVfx) => (vfx as unknown as { strokes: { type: string; life: number; age: number; id: number; pos: T.Vector3 }[] }).strokes;
+    const leap = (bus: EventBus<GameEvents>, vfx: InkVfx, radius = 2.6) => {
       vfx.update(0, [king('idle', -8)], 0);
-      // His leap's landing ring is 2.6 m here; let its tell run out before he lands.
-      bus.emit('dropStart', { ownerId: 2, from: v3(0, 0, -8), to: v3(0, 0, -6), duration: 0.6, radius: 2.6 });
+      // His leap's landing ring; let its tell run out before he lands.
+      bus.emit('dropStart', { ownerId: 2, from: v3(0, 0, -8), to: v3(0, 0, -6), duration: 0.6, radius });
       vfx.update(0.7, [king('idle', -8)], 0.7);
       bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 14 });
-      const ring = () => {
-        let widest = 0; const m = new T.Matrix4(), axis = new T.Vector3();
-        for (let i = 0; i < ribbons.count; i++) { ribbons.getMatrixAt(i, m); widest = Math.max(widest, axis.setFromMatrixColumn(m, 0).length()); }
-        return widest;
-      };
-      const slam = () => (vfx as unknown as { strokes: { type: string; life: number; age: number }[] }).strokes.find(s => s.life && s.type === 'slam')!;
+    };
+    /** Every point the ribbon shader can paint for each live ribbon: its swollen wave edge included. */
+    const painted = (ribbons: T.InstancedMesh) => {
+      const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), out: T.Vector3[] = [];
+      for (let i = 0; i < ribbons.count; i++) {
+        ribbons.getMatrixAt(i, m);
+        const start = params.getY(i), arc = params.getZ(i), width = Math.abs(params.getW(i));
+        for (let k = 0; k <= 64; k++) for (const y of [-0.5, 0.5]) {
+          const u = k / 64, load = Math.sin(u * Math.PI);
+          const wave = Math.sin(u * 22 + width) + 0.44 * Math.sin(u * 58);
+          const r = 1 - (0.5 - y) * width + load * width * wave * 0.038, angle = start + arc * u;
+          out.push(new T.Vector3(r * Math.cos(angle), r * Math.sin(angle), 0).applyMatrix4(m));
+        }
+      }
+      return out;
+    };
+    /** Does the XZ segment centre → p cross the box? (slab test) */
+    const blocked = (c: T.Vector3Like, p: T.Vector3Like, b: { min: T.Vector3Like; max: T.Vector3Like }) => {
+      let lo = 0, hi = 1;
+      for (const [o, d, min, max] of [[c.x, p.x - c.x, b.min.x, b.max.x], [c.z, p.z - c.z, b.min.z, b.max.z]]) {
+        if (Math.abs(d) < 1e-12) { if (o < min || o > max) return false; continue; }
+        const t1 = (min - o) / d, t2 = (max - o) / d;
+        lo = Math.max(lo, Math.min(t1, t2)); hi = Math.min(hi, Math.max(t1, t2));
+      }
+      return lo <= hi;
+    };
+    it('lands his leap with an ink shock ring racing out to the landing ring, on simulation time', () => {
+      const { bus, vfx, ribbons } = harness(); engage(bus); leap(bus, vfx);
+      const centre = v3(0, 0, -6);
+      const reach = () => Math.max(...painted(ribbons).map(p => Math.hypot(p.x - centre.x, p.z - centre.z)));
+      const slam = () => strokesOf(vfx).find(s => s.life && s.type === 'slam')!;
       vfx.update(0.05, [king('idle', -6)], 0.75); const early = slam().age;
       vfx.update(0.2, [king('idle', -6)], 0.75); expect(slam().age).toBe(early); // hit-stop: the shock holds
-      vfx.update(0.4, [king('idle', -6)], 1.15); expect(ring()).toBeGreaterThan(2.3); expect(ring()).toBeLessThanOrEqual(2.6);
+      vfx.update(0.4, [king('idle', -6)], 1.15);
+      // The RENDERED edge (the shader's swollen wave) reaches out near the 2.6 m ring, never past it.
+      expect(reach()).toBeGreaterThan(2.3); expect(reach()).toBeLessThanOrEqual(2.6);
       // An ordinary landing (impact 10, no slam) draws no shock ring.
       const other = harness(); engage(other.bus); other.vfx.update(0, [king('idle', -6)], 0);
       other.bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 10 }); other.vfx.update(0.05, [king('idle', -6)], 0.05);
-      const m = new T.Matrix4(), axis = new T.Vector3();
-      for (let i = 0; i < other.ribbons.count; i++) { other.ribbons.getMatrixAt(i, m); expect(axis.setFromMatrixColumn(m, 0).length()).toBeLessThan(2.5); }
+      expect(strokesOf(other.vfx).some(s => s.life && s.type === 'slam')).toBe(false);
+    });
+    it('slams only on the Bandit King’s own leap, consuming that leap’s radius once', () => {
+      const slams = (vfx: InkVfx) => strokesOf(vfx).filter(s => s.life && s.type === 'slam').length;
+      // A hard landing with no King leap behind it: no slam.
+      const a = harness(); engage(a.bus); a.vfx.update(0, [king('idle', -6)], 0);
+      a.bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 14 }); a.vfx.update(0.05, [king('idle', -6)], 0.05);
+      expect(slams(a.vfx)).toBe(0);
+      // The Empress's descent from her levitation (a shogun-kind boss, impact ≈ 16.7), even after a drop of her own.
+      const b = harness(); const empress = { ...windup('shogun'), id: 3, boss: 'dragonEmpress', anim: 'idle', pos: v3(0, 0, -6) } as CharacterView;
+      b.bus.emit('bossEngaged', { enemyId: 3, boss: 'dragonEmpress', name: 'The Dragon Empress', fortId: 2 });
+      b.vfx.update(0, [empress], 0);
+      b.bus.emit('dropStart', { ownerId: 3, from: v3(0, 2.5, -6), to: v3(0, 0, -6), duration: 0.3, radius: 3 });
+      b.vfx.update(0.4, [empress], 0.4);
+      b.bus.emit('land', { id: 3, pos: v3(0, 0, -6), impact: 16.7 }); b.vfx.update(0.05, [empress], 0.45);
+      expect(slams(b.vfx)).toBe(0);
+      // His leap slams once; a second hard landing without a new leap does not.
+      const c = harness(); engage(c.bus); leap(c.bus, c.vfx);
+      c.vfx.update(0.05, [king('idle', -6)], 0.75); expect(slams(c.vfx)).toBe(1);
+      c.vfx.update(0.6, [king('idle', -6)], 1.4); expect(slams(c.vfx)).toBe(0);
+      c.bus.emit('land', { id: 2, pos: v3(0, 0, -6), impact: 14 }); c.vfx.update(0.05, [king('idle', -6)], 1.45);
+      expect(slams(c.vfx)).toBe(0);
+    });
+    it('keeps the slam’s painted ink out of cover and inside its 3 m outer radius', () => {
+      const { bus, vfx, ribbons, scene } = harness(); engage(bus);
+      // A 0.4 m pillar 1.2 m east of where he lands, and a wall 2 m north of it, both in the body band.
+      const pillar = { min: v3(1.2, 0, -6.2), max: v3(1.6, 3, -5.8) }, wall = { min: v3(-4, 0, -9), max: v3(4, 3.2, -8) };
+      vfx.setLevel({ backdrop: {}, solids: [
+        { id: 1, box: pillar, material: 'stone' }, { id: 2, box: wall, material: 'wood' },
+      ] } as unknown as Level);
+      leap(bus, vfx, 3);
+      const centre = v3(0, 0, -6), decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+      const m = new T.Matrix4();
+      for (const [dt, time] of [[0.05, 0.75], [0.15, 0.9], [0.2, 1.1], [0.1, 1.2]]) {
+        vfx.update(dt, [king('idle', -6)], time);
+        const points = painted(ribbons);
+        for (let i = 0; i < decals.count; i++) {
+          decals.getMatrixAt(i, m);
+          for (const [x, y] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) points.push(new T.Vector3(x, y, 0).applyMatrix4(m));
+        }
+        expect(points.length).toBeGreaterThan(0);
+        for (const p of points) {
+          expect(Math.hypot(p.x - centre.x, p.z - centre.z)).toBeLessThanOrEqual(3);
+          expect(blocked(centre, p, pillar)).toBe(false);
+          expect(blocked(centre, p, wall)).toBe(false);
+        }
+      }
+      // Late in the shock the open sides still carry it out near the full 3 m.
+      expect(Math.max(...painted(ribbons).map(p => Math.hypot(p.x - centre.x, p.z - centre.z)))).toBeGreaterThan(2.7);
     });
     it('scuffs the ground every 1.1 m of a charge and bursts off the wall he hits', () => {
       const { bus, vfx, stamps, drops } = harness(); engage(bus);
-      const strokes = (vfx as unknown as { strokes: { type: string; life: number }[] }).strokes;
       vfx.update(0, [king('idle', -14)], 0);
       for (let i = 1; i <= 20; i++) vfx.update(1 / 60, [king('rush', -14 + i * 0.28)], i / 60); // 5.6 m
-      expect(strokes.filter(s => s.life && s.type === 'skid')).toHaveLength(5);
+      expect(strokesOf(vfx).filter(s => s.life && s.type === 'skid')).toHaveLength(5);
       const before = stamps.count + drops.count;
       bus.emit('wallContact', { id: 2, pos: v3(0, 1.2, -8), normal: v3(0, 0, -1) });
       vfx.update(1 / 60, [king('rush', -8.4)], 21 / 60);
       // 44 splinters, 16 plaster chips and 7 dust puffs, against 14 shards for anyone else.
       expect(stamps.count + drops.count - before).toBeGreaterThan(50);
+    });
+    it('places charge scuffs by distance at low frame rates, and only for the King', () => {
+      const { bus, vfx } = harness(); engage(bus);
+      vfx.update(0, [king('idle', -14)], 0);
+      // 17 m/s at 10 FPS: 1.7 m per render, five renders.
+      for (let i = 1; i <= 5; i++) vfx.update(0.1, [king('rush', -14 + i * 1.7)], i / 10);
+      const marks = strokesOf(vfx).filter(s => s.life && s.type === 'skid').map(s => s.pos.z).sort((p, q) => p - q);
+      expect(marks).toHaveLength(7); // 8.5 m / 1.1 m
+      marks.forEach((z, k) => expect(z).toBeCloseTo(-14 + 1.1 * (k + 1), 5));
+      // The Shogun charges with the same 'rush' anim: no scuffs for him.
+      const other = harness();
+      const shogun = (z: number) => ({ ...windup('shogun'), boss: 'shogun', anim: 'rush', pos: v3(0, 0, z) } as CharacterView);
+      other.bus.emit('bossEngaged', { enemyId: 2, boss: 'shogun', name: 'Shogun', fortId: 1 });
+      other.vfx.update(0, [shogun(-14)], 0);
+      for (let i = 1; i <= 5; i++) other.vfx.update(0.1, [shogun(-14 + i * 1.7)], i / 10);
+      expect(strokesOf(other.vfx).some(s => s.life && s.type === 'skid')).toBe(false);
+    });
+    it('clears his slam, scuffs, wall flash and debris when he is defeated, and nobody else’s', () => {
+      const { bus, vfx } = harness(); engage(bus); leap(bus, vfx);
+      vfx.update(0.05, [king('idle', -6)], 0.75);
+      for (let i = 1; i <= 6; i++) vfx.update(1 / 60, [king('rush', -6 + i * 0.3)], 0.75 + i / 60);
+      bus.emit('wallContact', { id: 2, pos: v3(0, 1.2, -4), normal: v3(0, 0, -1) });
+      bus.emit('wallContact', { id: 1, pos: v3(3, 1.2, -4), normal: v3(-1, 0, 0) }); // the player's own
+      vfx.update(1 / 60, [king('rush', -4.2)], 0.9);
+      const flecks = (vfx as unknown as { flecks: { life: number; owner: number }[] }).flecks;
+      const strokes = strokesOf(vfx);
+      expect(strokes.some(s => s.life && s.type === 'slam')).toBe(true);
+      expect(strokes.some(s => s.life && s.type === 'skid')).toBe(true);
+      expect(flecks.filter(f => f.life && f.owner === 2).length).toBeGreaterThan(60);
+      const theirs = flecks.filter(f => f.life && f.owner === -1).length;
+      bus.emit('bossDefeated', { enemyId: 2, fortId: 1, boss: 'banditKing' });
+      expect(strokes.some(s => s.life && s.id === 2 && ['slam', 'skid', 'flash'].includes(s.type))).toBe(false);
+      expect(flecks.some(f => f.life && f.owner === 2)).toBe(false);
+      expect(flecks.filter(f => f.life && f.owner === -1).length).toBe(theirs);
+    });
+    it('draws no frozen cleaver on the results screen, and again after the next run starts', () => {
+      const { bus, vfx, ribbons, stamps } = harness();
+      const axe = { id: 6, pos: v3(0, 1, -4), vel: v3(1), owner: 'enemy' as const, spin: 0, stuck: false, kind: 'cleaver' as const };
+      vfx.update(0.02, [], 1, [axe]); expect(ribbons.count).toBe(5);
+      bus.emit('runEnd', { result: 'dead', rank: null } as unknown as GameEvents['runEnd']);
+      for (let i = 0; i < 3; i++) { vfx.update(0.02, [], 1.02 + i * 0.02, [axe]); expect(ribbons.count + stamps.count).toBe(0); }
+      bus.emit('runStart', {} as GameEvents['runStart']);
+      vfx.update(0.02, [], 1.2, [axe]); expect(ribbons.count).toBe(5);
     });
     it('flares red-ink bristles once he is enraged (phase 3), until the fight ends', () => {
       const { bus, vfx, stamps } = harness(); engage(bus);
@@ -1477,5 +1593,22 @@ describe('InkVfx', () => {
     for (let i = 1; i <= 2; i++) bus.emit('throw', { ownerId: 1, pos, vel: up, projectileId: i });
     bus.emit('projectileImpact', { projectileId: 2, pos, normal: up, onEntity: true });
     vfx.update(0.61, [], 0.62); expect(stamps.count).toBe(1);
+  });
+});
+describe('ground sampler reuse', () => {
+  it('copies every sample before the next call: a sampler that reuses ONE result object', async () => {
+    const { FireTell } = await import('./fireTell');
+    // One shared, mutated result: the height is 0.1·x and the normal tilts with x, like a ramp.
+    const shared = { y: 0, normal: { x: 0, y: 1, z: 0 } };
+    const sample = (x: number) => { shared.y = 0.1 * x; shared.normal = { x: -0.1 * x, y: 1, z: 0 }; return shared; };
+    const tell = new FireTell();
+    tell.start({ ownerId: 2, kind: 'fireRing', a: v3(5, 0.5, 0), radius: 3, duration: 1 }, sample);
+    const profiles = (tell as unknown as { profiles: Float32Array | number[] }).profiles;
+    // Every ray's first profile point is the CENTRE's sample (x = 5 → y 0.5, normal x −0.5), not the last spoke's.
+    for (let i = 0; i < 48; i++) {
+      const j = i * 5 * 4;
+      expect(profiles[j]).toBeCloseTo(0.5, 6);
+      expect(profiles[j + 1]).toBeCloseTo(-0.5, 6);
+    }
   });
 });
