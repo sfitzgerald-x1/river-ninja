@@ -122,7 +122,17 @@ export function resolveSection(sections: readonly RouteSection[], query: string,
   const q = query.toLowerCase();
   const named = sections.filter((s) => s.name.toLowerCase().includes(q));
   if (!named.length) return { error: `no route section matches "${query}"; sections: ${sections.map((s) => s.name).join(' → ')}` };
-  const ahead = named.find((s) => s.from >= start);
+  const ahead = named.find((s) => s.from > start); // (strictly ahead: a run must cover some ground)
   if (!ahead) return { error: `"${query}" (${named.map((s) => `${s.name} @ ${s.from.toFixed(0)} m`).join(', ')}) is not ahead of the run's start (${start.toFixed(0)} m)` };
   return { section: ahead };
+}
+
+/**
+ * One scripted step along the rail: advance `s` by `ds` (clamped to the rail), and when the step reaches or crosses
+ * `entry` (an until-section's entry) stop ON it — the caller applies that pose, then ends the run.
+ */
+export function stepAlong(s: number, ds: number, length: number, entry?: number): { s: number; arriving: boolean } {
+  const next = Math.min(length, s + ds);
+  if (entry !== undefined && next >= entry) return { s: Math.min(entry, length), arriving: true };
+  return { s: next, arriving: false };
 }

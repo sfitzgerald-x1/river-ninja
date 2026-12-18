@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Rail, lookAround, railSections, resolveSection, sectionAt } from './route';
+import { Rail, lookAround, railSections, resolveSection, sectionAt, stepAlong } from './route';
 import { percentile, summarize } from './stats';
 
 describe('frame stats', () => {
@@ -78,5 +78,20 @@ describe('route sections (the ascent route labels each path at its END)', () => 
     expect(resolveSection(secs, 'shrine ALLEY')).toEqual({ section: { name: 'the shrine alley', from: 25, to: 40 } });
     expect(resolveSection(secs, 'nowhere')).toHaveProperty('error');
     expect(resolveSection(secs, 'B', 12)).toHaveProperty('error'); // B's entry (10 m) is behind a start at 12 m
+  });
+});
+
+describe('scripted step to an until-section entry', () => {
+  it('a step that jumps across the entry stops ON it (the pose applied is the entry), not past it or before it', () => {
+    expect(stepAlong(20, 2, 45, 25)).toEqual({ s: 22, arriving: false });
+    expect(stepAlong(24, 3, 45, 25)).toEqual({ s: 25, arriving: true }); // crosses: clamped to the entry
+    expect(stepAlong(20, 50, 45, 25)).toEqual({ s: 25, arriving: true }); // a huge step too
+    expect(stepAlong(23, 2, 45, 25)).toEqual({ s: 25, arriving: true }); // lands exactly on it
+    expect(stepAlong(40, 10, 45)).toEqual({ s: 45, arriving: false }); // no target: clamped to the rail
+  });
+  it('the until resolution needs ground to cover (an entry at the start is not "ahead")', () => {
+    const rail = new Rail([{ x: 0, z: 0, note: 'A' }, { x: 0, z: 10, note: 'A' }, { x: 0, z: 20, note: 'B' }]);
+    expect(resolveSection(railSections(rail), 'B', 10)).toHaveProperty('error');
+    expect(resolveSection(railSections(rail), 'B', 9)).toHaveProperty('section');
   });
 });

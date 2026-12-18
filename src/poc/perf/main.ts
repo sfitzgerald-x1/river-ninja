@@ -11,23 +11,22 @@ import { instrument, type Driver } from '../../perf/instrument';
 import { PerfOverlay } from '../../perf/overlay';
 import { Probe } from '../../perf/probe';
 import { buildReport, framesCsv, type PerfReport } from '../../perf/report';
-import { Rail, lookAround, railSections, resolveSection, sectionAt, type RailPoint } from '../../perf/route';
+import { Rail, lookAround, railSections, resolveSection, sectionAt, stepAlong, type RailPoint } from '../../perf/route';
 import { stressFoliage } from '../../perf/stress';
 import { frames, warmUp, type WarmExtra, type WarmStats } from '../../perf/warmup';
 import { describeError, guardRun, measureWindow } from '../../perf/window';
+import { readRunParams, runDeadline } from '../../perf/params';
 import { InkCharacterRenderer } from '../../render/characters';
 
 const q = new URLSearchParams(location.search);
 const scripted = q.has('run');
-const speed = Number(q.get('speed') ?? 9);
-const look = Number(q.get('look') ?? 1);
-const tail = Number(q.get('tail') ?? 2); // seconds held at the route's end
+// timing inputs, checked up front (a bad one fails the run before its window opens: src/perf/params.ts)
+const { params: runParams, errors: paramErrors } = readRunParams(q);
+const { speed, look, tail, hold, foliage } = runParams;
 // route window: the run starts at the route point nearest the spawn (so ?at=<section> debug starts work), stops on
 // entering a section whose name contains `until`, or — with `hold` seconds — stands at the spawn looking around (a
 // boss arena: the fight comes to the player) instead of running
 const until = q.get('until') ?? '';
-const hold = Number(q.get('hold') ?? 0);
-const foliage = q.has('foliage') ? Number(q.get('foliage') || 1) : 0; // synthetic dense foliage (density knob)
 const levelName = q.get('level') === 'ascent' ? 'ascent' : 'valley';
 const warm = q.get('warm') === '1'; // the load-time GPU warm-up (src/perf/warmup.ts) before the player spawns
 
@@ -160,6 +159,7 @@ void (async () => {
   perf.load.interactiveMs = cap.spawnAt;
   probe.note('spawn (interactive)');
   if (!scripted) return;
+  if (paramErrors.length) throw new Error(`perf: bad run inputs: ${paramErrors.join('; ')}`);
 
   // --- setup (route scan, sections, allocations), done BEFORE the measured window: one frame passes between
   const rail = new Rail(route);
@@ -191,7 +191,7 @@ void (async () => {
     target = { query: until, section: r.section.name, entryAt: r.section.from, reached: false, frame: -1 };
   }
   // the page's own deadline (the CLI has a watchdog; the page alone must not stay pending, e.g. at speed 0)
-  const deadlineS = Number(q.get('deadline') ?? 0) || (hold > 0 ? hold + 60 : Math.min(1800, ((target ? target.entryAt : rail.length) - start) / Math.max(0.5, speed) + tail + 60));
+  const deadlineS = runDeadline(runParams, (target ? target.entryAt : rail.length) - start);
   const startPos = { x: player.pos.x, y: player.pos.y, z: player.pos.z };
   const whereByFrame: { frame: number; where: string }[] = [];
   let rekeys = new Map<unknown, number>();
@@ -217,7 +217,10 @@ void (async () => {
       if (simT >= hold) run.finished = true;
       return;
     }
-    s = Math.min(rail.length, s + speed * dt);
+    // a step that crosses the until-section's entry stops ON the entry: that pose is applied below, then the run ends
+    const step = stepAlong(s, speed * dt, rail.length, target?.entryAt);
+    s = step.s;
+    const arriving = step.arriving;
     if (s >= rail.length) held += dt;
     const sec = sectionAt(sections, s);
     if (sec !== section) {
@@ -225,12 +228,6 @@ void (async () => {
       probe.where = sec.name;
       probe.note(`enter ${sec.name} (${sec.from.toFixed(0)} m)`);
       whereByFrame.push({ frame: probe.frame, where: sec.name });
-    }
-    if (target && s > target.entryAt) {
-      target.reached = true;
-      target.frame = probe.frame;
-      run.finished = true;
-      return;
     }
     const p = rail.sample(s);
     y = sm.physics.groundHeight(p.x, p.z, y + 2.5).y;
@@ -244,6 +241,14 @@ void (async () => {
     // the real player exposes yaw as a getter over its motor body
     const body = (player as unknown as { body?: { yaw?: number } }).body;
     if (body && typeof body.yaw === 'number') body.yaw = p.yaw;
+    if (arriving) {
+      // the player now stands at the section's entry (pose applied above)
+      target!.reached = true;
+      target!.frame = probe.frame;
+      probe.note(`reached the entry of ${target!.section} (${target!.entryAt.toFixed(0)} m)`);
+      run.finished = true;
+      return;
+    }
     if (s >= rail.length && held >= tail) run.finished = true; // tail=0: stop on arrival, not at the start
   };
   driver.beforeFollow = (cam) => {
