@@ -594,22 +594,27 @@ export class PlayerCombat implements PlayerCombatModule {
       // THE OPENERS: the link exists only inside its timed window. A press inside it (after an applied enemy hit) links;
       // an EARLY press — before the window opens, a mash through the slash — forfeits the link and is consumed (it is
       // not kept for the window); a press after the window waits like any press and starts light ONE.
+      // openers 3: once FORFEITED, every click up to the end of what would have been the window is consumed too (it
+      // leaves no buffer — nothing replays as light one after the recovery), and the window's cue is never shown
       const o = this.action;
+      let consumed = false;
       if (o?.kind === 'swipe' && !o.air && isOpener(o.move) && (DEPTH.sprintChain || DEPTH.slideChain)) {
         const w = this.window;
         const inWindow = !!w && opensLink(o) && this.rclock >= w.opens - EPS && this.rclock <= w.closes + EPS;
         const early = !o.activeDone || (!!w && this.rclock < w.opens - EPS);
         if (inWindow && !o.linkForfeit) o.linkPress = true;
-        else if (early) {
+        else if (early || (o.linkForfeit && !(w && this.rclock > w.closes + EPS))) {
           o.linkForfeit = true;
+          if (w) w.announced = true; // (the beat stays for classification; no cue for a window that cannot be used)
           this.buffer = 0;
+          consumed = true;
         }
       }
       // B5: a TIMED press (judged on the real-time rhythm clock) must not expire while the action that holds it runs
       // its course in SIMULATION time (slowed by hit-stop): after a direct drop hit it waits out the landing recovery,
       // before a combo step's chain point it waits for that point — it then starts with its original press time
       const q = this.action;
-      if (DEPTH.rhythm && this.rhythmOfPress() === 'timed') {
+      if (!consumed && DEPTH.rhythm && this.rhythmOfPress() === 'timed') {
         if (q?.kind === 'drop' && q.phase === 'land' && q.hit) this.buffer = Math.max(this.buffer, q.land - q.phaseT + FIXED_DT + EPS);
         else if (q?.kind === 'swipe' && !q.air && q.index < 2) {
           const chainAt = Math.max(COMBAT.comboChainFrom, q.spec.startup + q.spec.active);
@@ -905,7 +910,8 @@ export class PlayerCombat implements PlayerCombatModule {
           // THE OPENERS: a connected sprint / slide attack opens light two's timed window from its real active end
           if (opensLink(a) && DEPTH.rhythm) {
             this.prevActiveEnd = this.rclock - over;
-            this.window = { opens: this.prevActiveEnd + DEPTH.timedWindowStart, closes: this.prevActiveEnd + DEPTH.timedWindowEnd, announced: false };
+            // (an opener already forfeited by an early click never shows the cue)
+            this.window = { opens: this.prevActiveEnd + DEPTH.timedWindowStart, closes: this.prevActiveEnd + DEPTH.timedWindowEnd, announced: !!a.linkForfeit };
           }
         }
         if (this.last && this.action === a) this.last.whiffed = a.whiffed;
