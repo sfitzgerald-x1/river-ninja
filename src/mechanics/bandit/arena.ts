@@ -50,6 +50,10 @@ export function campSolids(): Solid[] {
     S(box3(8.5, 0, -2.5, 10.5, 1.8, -0.8), 'wood', 'crate'), // beside lane E (south side)
     // watch platform (NE corner, flush with the palisade: no nook a body could hide in): a 3 m climbable stack — a perch
     S(box3(11.2, 0, 11.2, 14.4, 3.0, 14.4), 'wood', 'platform', { climbable: true }),
+    // its parapet: the palisade behind the platform rises to 4.6 m (1.6 m above the deck), so a blow on the deck never
+    // carries a body over the camp wall
+    S(box3(11.2, wh, h - t, h, 4.6, h), 'wood', 'palisade'),
+    S(box3(h - t, wh, 11.2, h, 4.6, h - t), 'wood', 'palisade'),
   ];
   return out;
 }

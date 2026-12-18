@@ -332,7 +332,7 @@ describe('the Bandit King: CLEAVER THROW', () => {
 });
 
 describe('the Bandit King: henchmen, waves, enrage', () => {
-  it(`${K.henchmen.start} henchmen from the start (his squad), ${K.henchmen.waveSize} more at 66 % and at 33 % — never more than ${K.henchmen.maxAlive} alive — vaulting in at the camp's entrances, landing inside the courtyard`, () => {
+  it(`${K.henchmen.start} henchmen from the start (his squad), ${K.henchmen.waveSizes[0]} more at 66 % and ${K.henchmen.waveSizes[1]} at 33 % — never more than ${K.henchmen.maxAlive} alive — vaulting in at the camp's entrances, landing inside the courtyard`, () => {
     const lvl = campLevel();
     const w = setup([kingSpawn()], at(0, 0, -10), lvl, 0);
     w.run(0.1);

@@ -25,7 +25,7 @@ import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssa
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { BANDIT, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
-import { ANIM_GET_UP, ANIM_KNOCKDOWN, hazardFor, isLegSweep, standable, supportedAt } from './common';
+import { ANIM_GET_UP, ANIM_KNOCKDOWN, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, vaultPoint } from './common';
 
 export const R = BODY_SIZE.ninja.radius;
 export const H = BODY_SIZE.ninja.height;
@@ -456,6 +456,26 @@ export class BanditActor implements EnemyActor {
     this.flourish = 0;
     ctx.events.emit('jump', { id: this.id, pos: { ...from }, kind: 'ground' });
   }
+  private landingTaken(ctx: SimContext, q: Vec3): boolean {
+    for (const o of ctx.actors) {
+      if (o === this || !o.alive()) continue;
+      const ob = o.bounds();
+      const or = (ob.max.x - ob.min.x) / 2;
+      if (distXZ(o.pos, q) < R + or + 0.05 && Math.abs(o.pos.y - q.y) < 1.8) return true;
+    }
+    return false;
+  }
+  private freeLandingNear(ctx: SimContext, q: Vec3): Vec3 | null {
+    for (const r of [0.6, 0.9, 1.2, 1.5])
+      for (let k = 0; k < 8; k++) {
+        const a = (k / 8) * Math.PI * 2;
+        const spot = standable(ctx.physics, q.x + Math.sin(a) * r, q.z + Math.cos(a) * r, q.y, R, H);
+        if (!spot || Math.abs(spot.y - q.y) > 0.4 || this.landingTaken(ctx, spot) || hazardFor(ctx.physics, spot, R, H)) continue;
+        return spot;
+      }
+    return null;
+  }
+
   /** Stand down (the boss reset the arena): forget the fight, walk back to the post (and sit, if it rests). */
   standDown(ctx: SimContext): void {
     if (this.dead) return;
@@ -496,6 +516,8 @@ export class BanditActor implements EnemyActor {
     this.fleeTo = null;
     this.abortSwing(true);
     this.squad?.cancelSlash(this.id);
+    this.squad?.release(this.id);
+    this.squad?.members.delete(this.id); // S4: a body that left is no squad member
     this.endAction();
     this.dead = true;
     this.gone = true;
@@ -1132,9 +1154,13 @@ export class BanditActor implements EnemyActor {
       case 'vault': {
         const f = clamp(this.actionT / this.actionLen, 0, 1);
         const a = this.vaultFrom!;
+        // never land INSIDE a body (the player walked onto the landing): slide the landing to a free spot nearby
+        if (this.landingTaken(ctx, this.vaultTo!)) {
+          const alt = this.freeLandingNear(ctx, this.vaultTo!);
+          if (alt) this.vaultTo = alt;
+        }
         const b = this.vaultTo!;
-        const arc = 4 * 1.2 * f * (1 - f);
-        this.pos = { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f + arc, z: a.z + (b.z - a.z) * f };
+        this.pos = vaultPoint(a, b, f); // the same arc the King's entry check swept
         this.vel = { x: 0, y: 0, z: 0 };
         if (done) {
           this.pos = { ...b };
@@ -1155,6 +1181,11 @@ export class BanditActor implements EnemyActor {
     if (first) ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, 25), radius: w.radius, arc: w.arc, comboIndex: 0, air: false });
     for (const t of targetsInWedge(ctx, w, hostileTo(this.faction))) {
       if (!this.hitOnce.first(t.id)) continue;
+      // the squad's contact gate (K2 S2): withheld when a squad-mate's strike reached the player within 0.25 s
+      if (t === ctx.player && this.squad) {
+        if (!contactAllowed(this.squad, this.id, ctx.time)) continue;
+        noteContact(this.squad, this.id, ctx.time);
+      }
       deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', damage: SWING.damage, knockback: NINJA.slashKnockback }));
     }
   }

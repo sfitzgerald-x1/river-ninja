@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { BANDIT_KING } from '../shared/tuning';
 import { fight, type BotKind, type FightResult } from './bots';
+import { CONTACT_STATS } from './common';
 
 const MEASURE = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE === '1';
 const SEEDS = MEASURE ? 20 : 3;
@@ -35,7 +36,12 @@ describe(`Bandit King vs bots (real player + kit, toll camp, ${SEEDS} seeded sta
     }
   }, 600000);
 
-  it.runIf(MEASURE)('MEASURE: the table (panic, decent; spacing over every fight)', () => {
+  it.runIf(MEASURE)('MEASURE: the table (panic, decent; spacing over every fight); the platform camper over 10 seeds; contact-gate rate', () => {
     for (const k of ['panic', 'decent'] as BotKind[]) console.log('[king-bots] ' + summary(k, runs(k)));
+    const camp = runs('camper', 10);
+    console.log('[king-bots] ' + summary('camper (watch platform)', camp) + `, clean wins ${camp.filter((r) => r.won && r.pipsLost === 0).length}`);
+    console.log(`[king-bots] contact gate (all fights in this file's worker): ${CONTACT_STATS.withheld} of ${CONTACT_STATS.strikes} player contacts withheld (${((100 * CONTACT_STATS.withheld) / Math.max(1, CONTACT_STATS.strikes)).toFixed(2)} %)`);
+    // a decent player camping the platform does NOT win unhurt
+    expect(camp.filter((r) => r.won && r.pipsLost === 0).length).toBe(0);
   }, 3_600_000);
 });

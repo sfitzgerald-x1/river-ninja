@@ -46,7 +46,7 @@ export function checkBodies(sim: Sim): void {
     if (!a.alive() || a.faction !== 'enemy') continue;
     const v = a.view();
     if (v.ninjaClass !== 'bandit' && v.boss !== 'banditKing') continue;
-    if (v.anim === 'vault') continue; // kinematic hop over the palisade (checked by its own spec)
+    // (vaulting bodies included: the King sweeps the whole vault arc before he admits an entry — K2 B3)
     const b = a.bounds();
     const r = (b.max.x - b.min.x) / 2;
     const inner = bodyBox({ pos: { x: a.pos.x, y: a.pos.y + 0.06, z: a.pos.z }, radius: r - 0.03, height: b.max.y - b.min.y - 0.1 });

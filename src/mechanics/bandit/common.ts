@@ -124,3 +124,34 @@ export function addActor(ctx: SimContext, a: Actor): void {
   if (hook) hook(a);
   else ctx.actors.push(a);
 }
+
+// ------------------------------------------------------------------ the squad's CONTACT gate (K2 S2)
+/**
+ * Slash reservations protect scheduled starts; a target that walks into a wedge late can still take two strikes from two
+ * squad members closer than the spacing. At CONTACT (before the victim's mercy frames), a strike on the player is
+ * WITHHELD when another member's strike reached him within CONTACT_SPACING. One record per squad.
+ */
+export const CONTACT_SPACING = 0.25;
+const lastContact = new WeakMap<Squad, { t: number; by: number }>();
+/** Bench counters (tests read and reset them). */
+export const CONTACT_STATS = { strikes: 0, withheld: 0 };
+export function contactAllowed(sq: Squad, by: number, time: number): boolean {
+  CONTACT_STATS.strikes++;
+  const c = lastContact.get(sq);
+  if (c && c.by !== by && time - c.t < CONTACT_SPACING - 1e-9) {
+    CONTACT_STATS.withheld++;
+    return false;
+  }
+  return true;
+}
+export function noteContact(sq: Squad, by: number, time: number): void {
+  lastContact.set(sq, { t: time, by });
+}
+
+// ------------------------------------------------------------------ the henchman's vault (one arc for the hop and its check)
+export const VAULT_LIFT = 1.2;
+/** Where a vaulting body is at fraction f of its hop from `a` to `b` (a straight line plus a 1.2 m parabolic lift). */
+export function vaultPoint(a: Vec3, b: Vec3, f: number): Vec3 {
+  const arc = 4 * VAULT_LIFT * f * (1 - f);
+  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f + arc, z: a.z + (b.z - a.z) * f };
+}
