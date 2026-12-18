@@ -149,6 +149,18 @@ describe('PhysicsWorld 3D', () => {
     expect(b.pos.z).toBeLessThanOrEqual(14.97 - 0.35 + 1e-6);
   });
 
+  it('a ray aimed exactly along the seam between two coplanar boxes still hits the wall', () => {
+    const l = { ...flat(), solids: [
+      { id: 60, box: box3(-2, 0, 10, 0, 3, 11), material: 'stone' as const },
+      { id: 61, box: box3(0, 0, 10, 2, 3, 11), material: 'stone' as const },
+    ] };
+    const w = new PhysicsWorld(l);
+    const h = w.raycast({ x: 0, y: 1.5, z: 5 }, { x: 0, y: 1.5, z: 10.1 });
+    expect(h).not.toBeNull();
+    expect(h!.point.z).toBeCloseTo(10, 5);
+    expect(w.lineOfSight({ x: 0, y: 1.5, z: 5 }, { x: 0, y: 1.5, z: 10.1 })).toBe(false);
+  });
+
   it('raycasts against boxes and terrain', () => {
     const w = new PhysicsWorld(flat());
     const hit = w.raycast({ x: 0, y: 2, z: 0 }, { x: 10, y: 2, z: 0 });

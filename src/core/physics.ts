@@ -470,9 +470,12 @@ export class PhysicsWorld {
   /** Segment raycast against solids and terrain. */
   raycast(from: Vec3, to: Vec3): RayHit | null {
     const d = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
+    // broad-phase bounds are padded a hair so a zero-width axis-aligned ray exactly on a seam between two coplanar
+    // boxes still collects both candidates (boxesOverlap is strict); the exact segment tests below are unchanged
+    const PAD = 1e-6;
     const q: Box3 = {
-      min: { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), z: Math.min(from.z, to.z) },
-      max: { x: Math.max(from.x, to.x), y: Math.max(from.y, to.y), z: Math.max(from.z, to.z) },
+      min: { x: Math.min(from.x, to.x) - PAD, y: Math.min(from.y, to.y) - PAD, z: Math.min(from.z, to.z) - PAD },
+      max: { x: Math.max(from.x, to.x) + PAD, y: Math.max(from.y, to.y) + PAD, z: Math.max(from.z, to.z) + PAD },
     };
     let best: RayHit | null = null;
     for (const s of this.querySolids(q)) {
