@@ -66,7 +66,9 @@ sim.events.on('playerRespawn', () => playerSpawn('respawn'));
 let paused = false;
 const prevPos = new Map<number, { x: number; y: number; z: number }>();
 
-pocOverlay('River Ninja — integrated build', [
+// The controls are taught in-game by the HUD's contextual ink cues and listed on its pause sheet (Tab / P); the old
+// top-right banner only remains as a fallback when no HUD is wired (greybox stand-in builds).
+if (!hud) pocOverlay('River Ninja — integrated build', [
   ...components.status(),
   'Click the view to capture the mouse (look around); Esc releases it.',
   'Move: W A S D · Jump: Space · Shift: dodge roll (keep holding to sprint out of it) · X: sprint (while held) · Sneak: hold Ctrl, or tap C to toggle · C / Ctrl while running: slide',
@@ -146,7 +148,7 @@ const loop = new Loop({
     else stage.renderer.render(stage.scene, stage.camera);
 
     const ctx = stage.beginOverlay();
-    if (!input.locked() && !paused) {
+    if (!hud && !input.locked() && !paused) {
       ctx.save();
       ctx.font = '15px Georgia, serif';
       ctx.textAlign = 'center';
