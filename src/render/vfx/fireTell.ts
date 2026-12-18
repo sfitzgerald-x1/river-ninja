@@ -5,6 +5,9 @@ import { Batch, Stamp } from './ink';
 const soot = new T.Color('#240f17'), red = new T.Color('#e3310b'), heat = new T.Color('#ffbd42');
 const up = new T.Vector3(0, 1, 0);
 const maxEdges = 48, radialSteps = 4, quarterCap = 5;
+// A straight chord's midpoint sits inside its circle. Centre each brush on the actual damage radius.
+const radialCorrection = 1 / Math.cos(Math.PI / maxEdges);
+export type GroundTell = GameEvents['groundTell'] & { startTime?: number };
 const vectors = (count: number) => Array.from({ length: count }, () => new T.Vector3());
 
 /** A lane lights all at once after a warning. A ring is already dangerous
@@ -13,6 +16,7 @@ export class FireTell {
   owner = -1;
   remaining = 0;
   private duration = 0;
+  private endTime?: number;
   private edges = 0;
   private points = vectors(maxEdges);
   private normals = vectors(maxEdges);
@@ -26,7 +30,7 @@ export class FireTell {
   private across = new T.Vector3(); private normal = new T.Vector3();
   private scale = new T.Vector3(); private m = new T.Matrix4();
 
-  start(e: GameEvents['groundTell'], sample?: GroundSampler) {
+  start(e: GroundTell, sample?: GroundSampler) {
     const { a, b, radius = 0, halfWidth = 0 } = e;
     if (!(e.duration > 0)) return;
     if (e.kind === 'fireRing') {
@@ -77,6 +81,7 @@ export class FireTell {
       }
     }
     this.owner = e.ownerId; this.remaining = this.duration = e.duration;
+    this.endTime = e.startTime === undefined ? undefined : e.startTime + e.duration;
   }
 
   private contract(fraction: number) {
@@ -84,15 +89,17 @@ export class FireTell {
     const mix = fraction * radialSteps - step, data = this.profiles;
     for (let i = 0; i < this.edges; i++) {
       const j = (i * (radialSteps + 1) + step) * 4;
-      const p = this.points[i].copy(this.centre).addScaledVector(this.spoke[i], fraction);
+      const p = this.points[i].copy(this.centre).addScaledVector(this.spoke[i], fraction * radialCorrection);
       p.y = T.MathUtils.lerp(data[j], data[j + 4], mix) + 0.064;
       this.normals[i].fromArray(data, j + 1).lerp(this.normal.fromArray(data, j + 5), mix);
     }
   }
 
-  draw(dt: number, camera: T.PerspectiveCamera, stamps: Batch) {
-    this.remaining = Math.max(0, this.remaining - dt);
-    if (!this.remaining) return;
+  draw(time: number, simDt: number, camera: T.PerspectiveCamera, stamps: Batch) {
+    // Casts can arrive on any tick between renders. Only legacy events need
+    // the old render-to-render simulation delta.
+    this.remaining = this.endTime === undefined ? this.remaining - simDt : Math.min(this.duration, this.endTime - time);
+    if (this.remaining <= 1e-9) { this.remaining = 0; return; }
     const t = 1 - this.remaining / this.duration;
     if (this.diameter) this.contract(this.remaining / this.duration);
     const pressure = 0.68 + t * 0.32, flash = Math.max(0, t * 5 - 4);

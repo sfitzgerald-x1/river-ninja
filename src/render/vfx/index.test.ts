@@ -109,6 +109,36 @@ describe('combat variety', () => {
     expect(sample).toHaveBeenCalledTimes(calls);
     vfx.update(0.1, [], 1.62); expect(stamps.count).toBe(0);
   });
+  it.each([1, 3, 6])('ages only %i ticks of a 100 ms render gap after the ring is released', ticks => {
+    const { bus, vfx, stamps } = harness();
+    const time = 7.1, startTime = time - ticks / 60;
+    vfx.update(0, [], 7);
+    const tell = { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6, startTime } as const;
+    bus.emit('groundTell', tell);
+    const radius = () => {
+      expect(stamps.count).toBeGreaterThan(0);
+      const m = new T.Matrix4(); stamps.getMatrixAt(1, m);
+      return Math.hypot(m.elements[12] - point.x, m.elements[14] - point.z);
+    };
+    vfx.update(0.1, [], time);
+    expect(radius()).toBeCloseTo(8 * (1 - ticks / 60 / tell.duration), 2);
+    vfx.update(0.3, [], time); // hit-stop
+    expect(radius()).toBeCloseTo(8 * (1 - ticks / 60 / tell.duration), 2);
+    const end = startTime + tell.duration;
+    vfx.update(1.5, [], end - 1 / 60); expect(radius()).toBeCloseTo(5 / 60, 2);
+    vfx.update(1 / 60, [], end); expect(stamps.count).toBe(0);
+  });
+  it('a fire lane released between renders stays visible until its own ignition time', () => {
+    const { bus, vfx, stamps } = harness(); vfx.update(0, [], 7);
+    const tell = { ownerId: 2, kind: 'fireLine', startTime: 7.08, duration: 0.5, a: point, b: v3(8, 0, -6), halfWidth: 1.4 } as const;
+    bus.emit('groundTell', tell); vfx.update(0.1, [], 7.1);
+    vfx.update(0.44, [], 7.54); expect(stamps.count).toBeGreaterThan(0);
+    vfx.update(0.04, [], 7.58); expect(stamps.count).toBe(0);
+    // A reused slot must forget its deadline when the next caster has no clock.
+    bus.emit('groundTell', { ownerId: 2, kind: 'fireLine', duration: 0.5, a: point, b: v3(8, 0, -6), halfWidth: 1.4 });
+    vfx.update(0.1, [], 7.68); expect(stamps.count).toBeGreaterThan(0);
+    vfx.update(0.4, [], 8.08); expect(stamps.count).toBe(0);
+  });
   it('tilts the flat of the brush to follow a slope across the lane', () => {
     const { bus, vfx, stamps } = harness();
     const normal = new T.Vector3(0, 1, -0.6).normalize();

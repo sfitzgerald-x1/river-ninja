@@ -1272,7 +1272,7 @@ export class InkVfx implements VfxSystem {
       if (!w.remaining) continue;
       const caster = this.actor(w.owner);
       if (caster && caster.hp <= 0) w.remaining = 0;
-      else w.draw(simDt, this.camera, this.stamps);
+      else w.draw(time, simDt, this.camera, this.stamps);
     }
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.
     for (const id of this.launched) if (this.actor(id)?.anim !== 'launched') this.launched.delete(id);
