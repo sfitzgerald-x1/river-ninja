@@ -112,7 +112,7 @@ cam.snap(player.pos, level.spawns.playerYaw);
 const world = components.createWorldRenderer();
 world.init(level, stage.scene, stage.renderer, sim.events);
 sim.events.on('gate', ({ fortId, closed, seal, closeIn }) =>
-  seal ? world.setSealOpen?.(fortId) : closeIn !== undefined ? world.setGateClosing?.(fortId, closeIn) : world.setGateClosed?.(fortId, closed),
+  seal ? world.setSealOpen?.(fortId) : closeIn !== undefined ? world.setGateClosing?.(fortId, closeIn, sim.time) : world.setGateClosed?.(fortId, closed),
 );
 const chars = components.createCharacterRenderer();
 chars.init(stage.scene);
