@@ -11,6 +11,8 @@ import { BOSS_ID, harness, type Harness } from './testing';
 
 const DT = FIXED_DT;
 const steps = (s: number) => Math.round(s / DT);
+/** Press dodge this many steps before a strike lands so the i-frames (from MOVE.dodgeIFrameStart) already cover it. */
+const DODGE_LEAD = Math.ceil(MOVE.dodgeIFrameStart / DT) + 1;
 /** Boss post (0,0,5) facing −Z (toward the gate): "in front" = smaller z. */
 const inFront = (d: number) => ({ x: 0, y: 0, z: 5 - d });
 
@@ -135,7 +137,7 @@ describe('shogun: sweep', () => {
     const h = harness({ player: inFront(2.5) });
     h.boss.debugStartAttack('sweep', h.ctx());
     const toBoss = yawToward(h.player.pos, h.boss.pos);
-    const press = steps(SHOGUN.sweep.telegraph) - 3;
+    const press = steps(SHOGUN.sweep.telegraph) - DODGE_LEAD;
     h.step(steps(SHOGUN.sweep.telegraph + SHOGUN.sweep.active) + 4, (i) => (i === press ? scriptedInput(['forward'], ['dodge'], [], toBoss) : undefined));
     expect(h.events('dodge')).toHaveLength(1);
     expect(h.events('perfectDodge')).toHaveLength(1);
@@ -227,7 +229,7 @@ describe('shogun: slam and shockwave', () => {
     const h = harness({ player: inFront(2.6) });
     h.boss.debugStartAttack('slam', h.ctx());
     const toBoss = yawToward(h.player.pos, h.boss.pos);
-    const press = steps(SHOGUN.slam.telegraph) - 3;
+    const press = steps(SHOGUN.slam.telegraph) - DODGE_LEAD;
     h.step(steps(SHOGUN.slam.telegraph + SHOGUN.slam.active) + 2, (i) => (i === press ? scriptedInput(['forward'], ['dodge'], [], toBoss) : undefined));
     expect(h.events('perfectDodge')).toHaveLength(1);
     expect(h.player.hp()).toBe(PLAYER.maxHp);
@@ -245,6 +247,53 @@ describe('shogun: slam and shockwave', () => {
     expect(h.boss.debugInfo().rings).toHaveLength(2);
     h.boss.debugStartAttack('sweep', h.ctx());
     expect(h.events('enemyTelegraph').at(-1)?.duration).toBeCloseTo(SHOGUN.sweep.telegraph * SHOGUN.enrageTelegraphMul, 9);
+  });
+});
+
+describe('shogun: animation sync (plan §1.6)', () => {
+  /** Record (anim, animProgress) every step until he is back to approaching. */
+  function trace(h: Harness, max = 600): { anim: string; p: number }[] {
+    const out: { anim: string; p: number }[] = [];
+    for (let i = 0; i < max; i++) {
+      const v = h.boss.view();
+      if (i > 0 && h.boss.currentState() === 'approach') break;
+      out.push({ anim: v.anim, p: v.animProgress });
+      h.step(1);
+    }
+    return out;
+  }
+  function checkStates(t: { anim: string; p: number }[], expected: string[]) {
+    const runs: { anim: string; ps: number[] }[] = [];
+    for (const s of t) {
+      if (runs.length === 0 || runs.at(-1)!.anim !== s.anim) runs.push({ anim: s.anim, ps: [] });
+      runs.at(-1)!.ps.push(s.p);
+    }
+    expect(runs.map((r) => r.anim)).toEqual(expected);
+    for (const r of runs) {
+      expect(r.ps[0]).toBeLessThan(0.1); // starts at 0
+      for (let i = 1; i < r.ps.length; i++) expect(r.ps[i]).toBeGreaterThan(r.ps[i - 1]); // strictly increasing
+      expect(r.ps.at(-1)!).toBeGreaterThan(1 - 1.01 / r.ps.length); // reaches 1 within its last frame
+      expect(r.ps.at(-1)!).toBeLessThanOrEqual(1);
+    }
+  }
+  for (const id of ['sweep', 'slam'] as const) {
+    it(`${id}: animProgress runs 0 → 1 monotonically through windup, ${id} and recover (phase 1 and 3)`, () => {
+      for (const phase of [1, 3] as const) {
+        const h = harness({ player: { x: 12, y: 0, z: 12 } });
+        if (phase === 3) {
+          h.boss.debugForcePhase(3, h.ctx());
+          h.step(steps(1.2));
+        }
+        h.boss.debugStartAttack(id, h.ctx());
+        checkStates(trace(h), ['windup', id, 'recover']);
+      }
+    });
+  }
+  it('stagger and roar report progress 0 → 1 over staggerTime / 1 s', () => {
+    const h = harness({ player: { x: 12, y: 0, z: 12 } });
+    for (let i = 0; i < 13; i++) swipe(h);
+    pure(h, 260); // crosses 60 %: the roar follows the stagger
+    checkStates(trace(h), ['stagger', 'alerted']);
   });
 });
 
