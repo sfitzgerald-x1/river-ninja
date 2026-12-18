@@ -6,10 +6,10 @@ import { BENCH } from '../bench';
 import { checkRoute } from '../route';
 import { ARENAS, arenasOf, bossOf, BOSS_IDS, classOfSpawn } from './arenas';
 import { ASCENT_CHECKPOINTS, ascentSites, buildAscent, GREAT_TREES } from './build';
-import { ASCENT, pathLength, stop } from './layout';
+import { ASCENT, PATH_BASE, pathLength, SNOW, stop } from './layout';
 import { CHANNEL } from './relief';
 import { ASCENT_ROUTE, checkAscentRoute } from './route';
-import { ascentClosure, ascentSealProblems, validateAscent } from './validate';
+import { ascentClosure, ascentSealProblems, legProblems, pathShapeProblems, ROUNDED_PATHS, validateAscent } from './validate';
 
 const T = { timeout: 120_000 };
 const level = buildAscent(1);
@@ -253,5 +253,42 @@ describe('the ascent (buildAscent)', () => {
     expect(bare.terrain.heights).not.toEqual(level.terrain.heights);
     expect(validateAscent(bare)).toEqual([]);
     expect(ascentSites().length).toBeGreaterThan(20);
+  });
+});
+
+describe('the ascent: seasons, trees and rounded paths (cut 1A-2)', () => {
+  it('every tree is one its leg allows; trunks are plain and never climbable — a maple on leg 1, a pine on leg 4 and a climbable trunk are caught', () => {
+    const { problems, table } = legProblems(level);
+    console.log('trees by leg:', JSON.stringify(table));
+    expect(problems).toEqual([]);
+    expect(level.solids.filter((s) => s.tag === 'trunk' && s.climbable)).toEqual([]);
+    expect(level.backdrop.snow).toEqual(SNOW);
+    const clone = JSON.parse(JSON.stringify(level)) as Level;
+    const grove = ASCENT.paths.find((p) => p.id === 'grove')!.points[40];
+    const stair = ASCENT.paths.find((p) => p.id === 'great-stair')!.points[1];
+    const id = Math.max(...clone.decor.map((d) => d.id)) + 1;
+    clone.decor.push({ id, kind: 'maple', pos: { x: grove[0] + 9, y: grove[1], z: grove[2] }, yaw: 0, scale: 1, seed: 0 });
+    clone.decor.push({ id: id + 1, kind: 'pine', pos: { x: stair[0] + 9, y: stair[1], z: stair[2] }, yaw: 0, scale: 1, seed: 0 });
+    const tr = clone.solids.find((s) => s.tag === 'trunk')!;
+    tr.climbable = true;
+    const p = legProblems(clone).problems.join('\n');
+    expect(p).toMatch(/leg 1: .* a maple at/);
+    expect(p).toMatch(/leg 4: .* a pine at/);
+    expect(p).toMatch(new RegExp(`tree trunk ${tr.id} .*climbable`));
+  });
+
+  it('the rounded paths: ≤ 15° per point, radius ≥ 8 m on roads, ≤ 2 m between points on curves, and they meander (rms ≥ 0.25 m, ≤ 1.6 m)', () => {
+    expect(pathShapeProblems()).toEqual([]);
+    for (const id of ROUNDED_PATHS) {
+      const p = ASCENT.paths.find((q) => q.id === id)!;
+      console.log(`path ${id}: ${p.points.length} points, ${pathLength(p).length.toFixed(0)} m`);
+    }
+    // a corner: one point pushed 3 m sideways; a ruler-straight copy of the spline (no meander); a 3 m wander
+    const road = ASCENT.paths.find((q) => q.id === 'grove')!;
+    const corner = { ...road, points: road.points.map((pt, k) => (k === 60 ? ([pt[0] + 3, pt[1], pt[2]] as [number, number, number]) : pt)) };
+    expect(pathShapeProblems([corner]).join('\n')).toMatch(/path 'grove' at .* turns/);
+    expect(pathShapeProblems([{ ...road, points: PATH_BASE.grove }]).join('\n')).toMatch(/it should meander/);
+    const wide = { ...road, points: road.points.map((pt, k) => [pt[0] + 3 * Math.sin(k / 20), pt[1], pt[2]] as [number, number, number]) };
+    expect(pathShapeProblems([wide]).join('\n')).toMatch(/wanders up to .* \(≤ 1\.6\)/);
   });
 });

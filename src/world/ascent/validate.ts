@@ -9,7 +9,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { validateLevel, type ValidateOptions } from '../validate';
 import { arenasOf, classOfSpawn, type ArenaInfo } from './arenas';
 import { GROVES } from './build';
-import { ASCENT, legAt, PATH_BASE, stop } from './layout';
+import { ASCENT, legAt, PATH_BASE, PATH_FIXED, stop } from './layout';
 import { inCorridor } from './relief';
 import { beyondSeal, reachClosure, type Closure, type CNode } from './closure';
 import { lineProblems } from './lines';
@@ -378,7 +378,7 @@ export const ROUNDED_PATHS = ['grove', 'toll-road', 'A1-floor'];
 /** ROUNDED, MEANDERING PATHS: at every interior point the heading changes ≤ 15° and the turn radius is ≥ 8 m on roads
  *  (≥ 3.6 m wide) / 5 m on narrower paths; points ≤ 2 m apart on curves (≤ 6 m on straights); and the path actually
  *  meanders about its control spline (lateral deviation: standard deviation ≥ 0.25 m, maximum ≤ 1.6 m). */
-export function pathShapeProblems(paths = ASCENT.paths.filter((p) => ROUNDED_PATHS.includes(p.id)), base = PATH_BASE): string[] {
+export function pathShapeProblems(paths = ASCENT.paths.filter((p) => ROUNDED_PATHS.includes(p.id)), base = PATH_BASE, fixed = PATH_FIXED): string[] {
   const out: string[] = [];
   for (const p of paths) {
     const P = p.points;
@@ -399,20 +399,29 @@ export function pathShapeProblems(paths = ASCENT.paths.filter((p) => ROUNDED_PAT
     }
     const b = base[p.id];
     if (b && b.length >= 2) {
+      // lateral deviation from the base spline, measured away from the fixed features (± 6 m fade)
+      const arc: number[] = [0];
+      for (let k = 1; k < b.length; k++) arc.push(arc[k - 1] + Math.hypot(b[k][0] - b[k - 1][0], b[k][2] - b[k - 1][2]));
+      const held = (sArc: number) => (fixed[p.id] ?? []).some(([a, c]) => sArc > a - 6 && sArc < c + 6);
       const dev: number[] = [];
+      let maxAll = 0;
       for (const [x, , z] of P) {
         let best = Infinity;
+        let bs = 0;
         for (let k = 1; k < b.length; k++) {
           const dx = b[k][0] - b[k - 1][0];
           const dz = b[k][2] - b[k - 1][2];
           const t = Math.max(0, Math.min(1, ((x - b[k - 1][0]) * dx + (z - b[k - 1][2]) * dz) / (dx * dx + dz * dz || 1)));
-          best = Math.min(best, Math.hypot(b[k - 1][0] + dx * t - x, b[k - 1][2] + dz * t - z));
+          const d = Math.hypot(b[k - 1][0] + dx * t - x, b[k - 1][2] + dz * t - z);
+          if (d < best) (best = d), (bs = arc[k - 1] + t * (arc[k] - arc[k - 1]));
         }
-        dev.push(best);
+        maxAll = Math.max(maxAll, best);
+        if (!held(bs)) dev.push(best);
       }
+      if (dev.length === 0) dev.push(0);
       const mean = dev.reduce((a, v) => a + v, 0) / dev.length;
       const sd = Math.sqrt(dev.reduce((a, v) => a + (v - mean) ** 2, 0) / dev.length + mean * mean);
-      const max = Math.max(...dev);
+      const max = maxAll;
       if (sd < 0.25) out.push(`path '${p.id}': wanders ${sd.toFixed(2)} m (rms) from its spline — it should meander (≥ 0.25)`);
       if (max > 1.6) out.push(`path '${p.id}': wanders up to ${max.toFixed(2)} m from its spline (≤ 1.6)`);
     }

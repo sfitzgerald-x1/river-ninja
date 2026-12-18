@@ -131,7 +131,7 @@ export function spline(ctrl: [number, number, number][]): [number, number, numbe
       return Math.min(d, 2 * Math.PI - d);
     };
     const straight = (i === 0 || turn(p0, p1, p2) < 0.01) && (i + 2 >= ctrl.length || turn(p1, p2, p3) < 0.01);
-    const n = Math.max(1, Math.ceil(L / (straight ? 6 : 2)));
+    const n = Math.max(1, Math.ceil(L / (straight ? 5.5 : 1.6)));
     for (let s = 0; s < n; s++) {
       const t = s / n;
       const cr = (a: number, b: number, c: number, d: number) => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (-a + 3 * b - 3 * c + d) * t * t * t);
@@ -143,6 +143,8 @@ export function spline(ctrl: [number, number, number][]): [number, number, numbe
 }
 /** The control splines the meandered paths wander about (the validator measures the wander against them). */
 export const PATH_BASE: Record<string, [number, number, number][]> = {};
+/** The arc intervals (m along the base spline) where a path's wander is held at zero (fixed features). */
+export const PATH_FIXED: Record<string, [number, number][]> = {};
 
 /** A NATURAL MEANDER on a sampled centreline (the user: "I want it to meander a bit so it looks natural"): a lateral
  *  wander of ≈ ±1 m (three sines of incommensurate wavelengths 9.7 / 15.3 / 23.1 m, phases from the path's id: the same
@@ -160,7 +162,10 @@ export function meander(id: string, pts: [number, number, number][], minR: numbe
   const L = s[s.length - 1];
   const intervals: [number, number][] = [[-1, 0], [L, L + 1], ...fixed];
   const fade = (x: number) => Math.min(1, ...intervals.map(([a, b]) => (x < a ? (a - x) / 6 : x > b ? (x - b) / 6 : 0)));
-  const wave = (x: number) => 0.55 * Math.sin((2 * Math.PI * x) / 9.7 + ph[0]) + 0.3 * Math.sin((2 * Math.PI * x) / 15.3 + ph[1]) + 0.35 * Math.sin((2 * Math.PI * x) / 23.1 + ph[2]);
+  // wavelengths scale with the radius rule (a sine of amplitude A, wavelength λ bends at radius λ² / (4π² A)): 17 / 23 /
+  // 31 m on a road (minR 8), ≈ 13 / 18 / 24 m on a narrow path (minR 5)
+  const kw = Math.sqrt(minR / 8);
+  const wave = (x: number) => 0.5 * Math.sin((2 * Math.PI * x) / (17.3 * kw) + ph[0]) + 0.45 * Math.sin((2 * Math.PI * x) / (23.1 * kw) + ph[1]) + 0.4 * Math.sin((2 * Math.PI * x) / (31.4 * kw) + ph[2]);
   const normal = (k: number) => {
     const a = pts[Math.max(0, k - 1)];
     const b = pts[Math.min(pts.length - 1, k + 1)];
@@ -177,8 +182,8 @@ export function meander(id: string, pts: [number, number, number][], minR: numbe
     });
   let out = build();
   // damp the wander where the bend would be tighter than minR (a few passes, spreading the damping to neighbours)
-  for (let pass = 0; pass < 6; pass++) {
-    let worst = Infinity;
+  for (let pass = 0; pass < 16; pass++) {
+    let bad = false;
     const next = amp.slice();
     for (let k = 1; k + 1 < out.length; k++) {
       const [a, b, c] = [out[k - 1], out[k], out[k + 1]];
@@ -188,13 +193,14 @@ export function meander(id: string, pts: [number, number, number][], minR: numbe
       if (d > Math.PI) d = 2 * Math.PI - d;
       const seg = (Math.hypot(b[0] - a[0], b[2] - a[2]) + Math.hypot(c[0] - b[0], c[2] - b[2])) / 2;
       const R = d < 1e-9 ? Infinity : seg / d;
-      worst = Math.min(worst, R);
-      if (R < minR || d > (15 * Math.PI) / 180) for (let j = Math.max(0, k - 3); j <= Math.min(out.length - 1, k + 3); j++) next[j] *= 0.6;
+      if (R < minR || d > (14.5 * Math.PI) / 180) bad = true;
+      if (R < minR || d > (14.5 * Math.PI) / 180) for (let j = Math.max(0, k - 2); j <= Math.min(out.length - 1, k + 2); j++) next[j] = Math.min(next[j], amp[j] * 0.8);
     }
+    if (!bad) break;
     amp = next;
     out = build();
-    if (worst >= minR) break;
   }
+  PATH_FIXED[id] = intervals.filter(([a, b]) => b > 0 && a < L);
   return out;
 }
 
@@ -216,7 +222,8 @@ function grovePath(): [number, number, number][] {
   for (let k = 1; k < sp.length; k++) arc.push(arc[k - 1] + Math.hypot(sp[k][0] - sp[k - 1][0], sp[k][2] - sp[k - 1][2]));
   const sAt = (z: number) => arc[sp.findIndex((p) => p[2] >= z)];
   const fixed: [number, number][] = [
-    [sAt(-370.1), sAt(-357)],
+    // the straight first leg (the spawn frame looks down it) through the plank bridge
+    [0, sAt(-357)],
     [sAt(-280.8), sAt(-274.8)],
     [sAt(-213), sAt(-207)],
   ];

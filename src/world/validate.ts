@@ -1073,22 +1073,35 @@ export function riverFallProblems(level: Level): string[] {
       if (dy > 1e-6) out.push(`river reach ${ri} segment ${k} at (${r.points[k].x.toFixed(1)}, ${r.points[k].y.toFixed(1)}): rises ${dy.toFixed(2)} m downstream`);
       else if (deg > 10 + 1e-6) out.push(`river reach ${ri} segment ${k} at (${r.points[k].x.toFixed(1)}, ${r.points[k].y.toFixed(1)}): drops at ${deg.toFixed(1)}° (≤ 10°: a steeper drop is a Fall, the reach split at its lip)`);
     }
-  for (let i = 1; i < reaches.length; i++) {
-    const a = reaches[i - 1];
-    const b = reaches[i];
-    const pa = a.points[a.points.length - 1];
-    const pb = b.points[0];
-    const ya = a.surfaceY[a.surfaceY.length - 1];
-    const yb = b.surfaceY[0];
-    if (Math.abs(ya - yb) < 0.5 && Math.hypot(pa.x - pb.x, pa.y - pb.y) < 0.5) continue; // a plain join
-    const near = falls.filter(
-      (f) =>
-        Math.hypot(f.lip.x - pa.x, f.lip.z - pa.y) <= a.widths[a.widths.length - 1] / 2 + 1 &&
-        Math.hypot(f.foot.x - pb.x, f.foot.z - pb.y) <= b.widths[0] / 2 + 1 &&
-        Math.abs(f.lip.y - ya) <= 0.5 &&
-        Math.abs(f.foot.y - yb) <= 0.5,
-    );
-    if (near.length !== 1) out.push(`river: reaches ${i - 1} → ${i} step ${(ya - yb).toFixed(1)} m at (${pa.x.toFixed(1)}, ${pa.y.toFixed(1)}) with ${near.length} matching falls (exactly one)`);
+  // COURSES: reaches join by continuity, never by their order in `level.rivers` (independent rivers may interleave). A
+  // reach's end joins the next reach's start PLAINLY (within its half-width + 1 m in plan, < 0.5 m apart in height) or
+  // through exactly one FALL (lip at the upper end, foot at the lower start, each within half-width + 1 m and 0.5 m).
+  const end = (r: River) => ({ x: r.points[r.points.length - 1].x, z: r.points[r.points.length - 1].y, y: r.surfaceY[r.surfaceY.length - 1], hw: r.widths[r.widths.length - 1] / 2 });
+  const start = (r: River) => ({ x: r.points[0].x, z: r.points[0].y, y: r.surfaceY[0], hw: r.widths[0] / 2 });
+  const used = new Set<number>();
+  for (const [i, ra] of reaches.entries()) {
+    const ea = end(ra);
+    let joined = false;
+    let step: { j: number; dy: number } | null = null;
+    for (const [j, rb] of reaches.entries()) {
+      if (j === i) continue;
+      const sb = start(rb);
+      const d = Math.hypot(ea.x - sb.x, ea.z - sb.z);
+      if (d <= ea.hw + 1 && Math.abs(ea.y - sb.y) < 0.5) {
+        joined = true;
+        continue;
+      }
+      const fs = falls
+        .map((f, fi) => ({ f, fi }))
+        .filter(({ f }) => Math.hypot(f.lip.x - ea.x, f.lip.z - ea.z) <= ea.hw + 1 && Math.abs(f.lip.y - ea.y) <= 0.5 && Math.hypot(f.foot.x - sb.x, f.foot.z - sb.z) <= sb.hw + 1 && Math.abs(f.foot.y - sb.y) <= 0.5);
+      if (fs.length === 1) {
+        joined = true;
+        used.add(fs[0].fi);
+      } else if (fs.length > 1) out.push(`river: reaches ${i} → ${j} at (${ea.x.toFixed(1)}, ${ea.z.toFixed(1)}): ${fs.length} falls join them (exactly one)`);
+      else if (d <= ea.hw + 16 && ea.y - sb.y >= 0.5 && (!step || d < Math.hypot(ea.x - start(reaches[step.j]).x, ea.z - start(reaches[step.j]).z))) step = { j, dy: ea.y - sb.y };
+    }
+    if (!joined && step) out.push(`river: reaches ${i} → ${step.j} step ${step.dy.toFixed(1)} m at (${ea.x.toFixed(1)}, ${ea.z.toFixed(1)}) with 0 matching falls (exactly one)`);
   }
+  for (const [fi, f] of falls.entries()) if (!used.has(fi)) out.push(`river: the fall at (${f.lip.x.toFixed(1)}, ${f.lip.z.toFixed(1)}) joins no two reaches (lip at an upper reach's end, foot at a lower reach's start)`);
   return out;
 }
