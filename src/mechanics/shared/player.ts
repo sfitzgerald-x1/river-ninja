@@ -294,6 +294,14 @@ export interface PlayerCombatModule {
    * exactly once on each such step; `update` advances the clocks itself on the others.
    */
   tickClocks?(ctx: SimContext): void;
+  /**
+   * Optional: called by the Player in the SAME step, right after the motor has consumed this step's directive and
+   * before any later actor updates. `motor` is the motor's view AFTER its step (so `snapResult` answers the
+   * `phaseStep` / `snapTo` just sent). Combat commits a move's cost and effects HERE — the charge, the blink,
+   * i-frames and events of a Phase step only on 'applied' with real displacement; a 'blocked' step changes nothing.
+   * Nothing an ability grants may be published before the motor has answered.
+   */
+  afterMotor?(ctx: SimContext, self: PlayerActor, motor: MotorView): void;
   /** Optional (THE RUN, plan §11): unlock a boss ability (idempotent). */
   grantAbility?(id: AbilityId): void;
   /** Optional: lock every ability again and clear their cooldowns (a new run). */
