@@ -15,6 +15,7 @@ export interface Pose {
   blade?: number;
   rotation: number;
   pivot: number;
+  rollScaleY: number;
 }
 const tau = Math.PI * 2;
 const { sin, cos } = Math;
@@ -73,6 +74,7 @@ export function ninjaPose(v: CharacterView): Pose {
     farArm: [8, -21, 12, -23 + breath],
     rotation: 0,
     pivot: -16,
+    rollScaleY: 1,
   };
   switch (v.anim) {
     case 'walk':
@@ -289,11 +291,36 @@ export function ninjaPose(v: CharacterView): Pose {
       q.farLeg = [12, -3, 21, -1];
       break;
   }
+  if (v.height < 40) lowerPose(q, v);
   return q;
+}
+
+// An action can replace the locomotion label while the motor still uses its low body.
+// Bend the knees and carry the arm gesture down with the collar; keep the hood round.
+function lowerPose(q: Pose, v: CharacterView) {
+  if (v.anim === 'dodge' || v.anim === 'doubleJump') {
+    // Rotate first, then compress the entire swept silhouette about the feet.
+    q.rollScaleY = Math.min(1, v.height / (v.anim === 'dodge' ? 36 : 54));
+    return;
+  }
+  const room = v.height - 19; // painted crown above the neck, including the dry outer edge
+  const oldNeck = q.neck[1];
+  q.neck[1] = Math.max(oldNeck, -room + 0.4 + 0.35 * sin(v.animTime * 3.5 + v.id));
+  const drop = q.neck[1] - oldNeck;
+  if (drop <= 0) return;
+  for (const arm of [q.nearArm, q.farArm]) {
+    arm[1] = clamp(arm[1] + drop, 4 - v.height, -3);
+    arm[3] = clamp(arm[3] + drop, 3 - v.height, -2);
+  }
+  q.hip[1] = Math.max(q.hip[1], q.neck[1] + 4);
+  if (v.anim !== 'slide' && v.anim !== 'skid' && v.anim !== 'sneak') {
+    q.nearLeg = [-9, -6, -15, -1];
+    q.farLeg = [9, -10, 7, -1];
+  }
 }
 
 export function neckOffset(q: Pose, facing: number): Point {
   const x = q.neck[0],
     y = q.neck[1] - q.pivot;
-  return [facing * (x * cos(q.rotation) - y * sin(q.rotation)), q.pivot + x * sin(q.rotation) + y * cos(q.rotation)];
+  return [facing * (x * cos(q.rotation) - y * sin(q.rotation)), (q.pivot + x * sin(q.rotation) + y * cos(q.rotation)) * q.rollScaleY];
 }

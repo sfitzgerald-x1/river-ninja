@@ -6,6 +6,20 @@ import { dot, grad, pigment, ribbon, type Ctx, type Point } from './brush';
 const count = 19;
 const nodes = (): Point[] => Array.from({ length: count }, () => [0, 0]);
 
+function profile(thick: number) {
+  const tail = [1.25, 1.12, 0.92, 0.63, 0];
+  const w = Array.from({ length: count }, (_, i) =>
+    thick * (i < 14 ? 0.79 + i * 0.027 + 0.13 * Math.cos(i * 0.85) : tail[i - 14]),
+  );
+  return {
+    thick, w,
+    fold: w.map((r, i) => r * (0.14 + 0.13 * Math.cos(i * 0.64))),
+    sheen: w.map((r, i) => r * (0.08 + 0.08 * Math.sin(i * 0.6))),
+    rim: w.map((r, i) => r * (0.033 + 0.036 * Math.cos(i * 1.73))),
+  };
+}
+const ninjaCloth = profile(2.92), bossCloth = profile(8.5);
+
 /** Verlet particles in world space. A travelling gust steers the cloth, then the
  * distance constraints keep it together during jumps, reversals and hit-stop. */
 export class Scarf {
@@ -91,49 +105,29 @@ export class Scarf {
           b[0] -= vx * f;
           b[1] -= vy * f;
           if (v.grounded) b[1] = Math.min(v.pos.y - 1.6, b[1]);
+          if (v.height < 40) b[1] = Math.max(v.pos.y - v.height + 6, b[1]);
         }
       }
     }
   }
 
   draw(c: Ctx, v: CharacterView, neck: Point) {
-    const red = v.kind === 'player',
-      thick = v.kind === 'shogun' ? 8.5 : 2.92;
+    const red = v.kind === 'player';
+    const { thick, w, fold, sheen, rim } = v.kind === 'shogun' ? bossCloth : ninjaCloth;
     c.save();
     // Follow the current neck even when drawing a snapshot between simulation steps.
     c.translate(neck[0] - this.points[0][0], neck[1] - this.points[0][1]);
     const pts = this.points,
       a = pts[0],
       b = pts[count - 1];
-    const w = pts.map(
-      (_, i) => thick * (i < 14 ? 0.79 + i * 0.027 + 0.13 * Math.cos(i * 0.85) : [1.25, 1.12, 0.92, 0.63, 0][i - 14]),
-    );
     const dark = red ? '#810d0a' : '#080809',
       light = red ? '#fa3b21' : '#403f42';
     ribbon(c, pts, w, grad(c, ...a, ...b, dark, red ? PALETTE.scarfRed : '#1a1819', red ? '#eb2914' : '#262424'));
-    ribbon(
-      c,
-      pts,
-      w.map((r, i) => r * (0.14 + 0.13 * Math.cos(i * 0.64))),
-      dark,
-      -thick * 0.41,
-    );
-    ribbon(
-      c,
-      pts,
-      w.map((r, i) => r * (0.08 + 0.08 * Math.sin(i * 0.6))),
-      light,
-      thick * 0.52,
-    );
+    ribbon(c, pts, fold, dark, -thick * 0.41);
+    ribbon(c, pts, sheen, light, thick * 0.52);
     ribbon(c, pts, w, pigment(c));
     // A broken outer thread catches the light over dark roofs.
-    ribbon(
-      c,
-      pts,
-      w.map((r, i) => r * (0.033 + 0.036 * Math.cos(i * 1.73))),
-      '#fff0cf85',
-      thick * 0.94,
-    );
+    ribbon(c, pts, rim, '#fff0cf85', thick * 0.94);
     const angle = Math.atan2(b[1] - pts[count - 3][1], b[0] - pts[count - 3][0]);
     c.translate(...b);
     c.rotate(angle);

@@ -43,7 +43,8 @@ export class InkCharacterRenderer implements CharacterRenderer {
     c.scale(v.facing, 1);
     if (q.boss) drawShogun(c, v, q.boss);
     else {
-      const { pivot, rotation } = q.ninja;
+      const { pivot, rotation, rollScaleY } = q.ninja;
+      c.scale(1, rollScaleY);
       c.translate(0, pivot);
       c.rotate(rotation);
       c.translate(0, -pivot);

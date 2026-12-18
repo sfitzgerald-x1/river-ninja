@@ -122,6 +122,13 @@ function adjust(amount: number) {
   zoom = clamp(zoom + amount, 0.5, 2);
   controls();
 }
+const runCycle = 2.6, jumpDuration = 0.8;
+function jumpPhase() {
+  const cycleStart = Math.floor(elapsed / runCycle) * runCycle;
+  // A manual jump replaces the automatic one for every cycle it touches.
+  if (jump >= 0 && jump + jumpDuration > cycleStart) return elapsed - jump;
+  return elapsed - cycleStart - 0.85;
+}
 const actions: Record<string, () => void> = {
   ArrowLeft: () => change(-1),
   ArrowRight: () => change(1),
@@ -139,7 +146,8 @@ const actions: Record<string, () => void> = {
     controls();
   },
   KeyJ: () => {
-    if (run) jump = elapsed;
+    const phase = jumpPhase();
+    if (run && (phase < 0 || phase >= jumpDuration)) jump = elapsed;
   },
   Equal: () => adjust(0.1),
   Minus: () => adjust(-0.1),
@@ -286,18 +294,18 @@ function frame(now: number) {
   names[1].hidden = names[2].hidden = run;
   if (run) {
     const s = Math.min(w / 185, h / 128) * zoom,
-      u = (elapsed / 2.6) % 2;
+      u = (elapsed / runCycle) % 2;
     const v = view('player', 1, (u < 1 ? facing : -facing) as Facing);
     const x = w * (0.5 + facing * (0.5 - Math.abs(u - 1)) * 0.7);
-    const phase = jump >= 0 && elapsed - jump < 0.8 ? elapsed - jump : (elapsed % 2.6) - 0.85;
+    const phase = jumpPhase();
     v.pos.x = x / s;
     // Play the sprint in slow motion, but keep the full-speed velocity for cloth drag.
     v.vel.x = v.facing * 410;
-    if (phase > 0 && phase < 0.8) {
-      v.pos.y = -100 * phase * (0.8 - phase);
-      v.vel.y = 200 * phase - 80;
+    if (phase > 0 && phase < jumpDuration) {
+      v.pos.y = -100 * phase * (jumpDuration - phase);
+      v.vel.y = 200 * phase - 100 * jumpDuration;
       v.grounded = false;
-      v.anim = phase < 0.4 ? 'jump' : 'fall';
+      v.anim = phase < jumpDuration / 2 ? 'jump' : 'fall';
     }
     cast.update([v], dt);
     render(v, x, s, 0);

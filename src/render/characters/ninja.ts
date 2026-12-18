@@ -1,4 +1,5 @@
 import type { CharacterView } from '../../core/contract';
+import { clamp } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
 import { dot, grad, pigment, ribbon, shape, type Ctx, type Point } from './brush';
 import type { Limb, Pose } from './pose';
@@ -106,13 +107,15 @@ function limb(c: Ctx, start: Point, [x, y, ex, ey, toe]: Limb, ink: Inks, leg: b
   c.restore();
 }
 
-function blade(c: Ctx, q: Pose, charge: number, grounded: boolean) {
+function blade(c: Ctx, q: Pose, charge: number, v: CharacterView) {
   if (q.blade === undefined) return;
   c.save();
   c.translate(q.nearArm[2], q.nearArm[3]);
   c.rotate(q.blade);
   // Foreshorten the tip as it swings down towards the near plane.
-  if (grounded && Math.sin(q.blade) > 0) c.scale(Math.min(1, -q.nearArm[3] / (23 * Math.sin(q.blade))), 1);
+  const dy = 23 * Math.sin(q.blade);
+  if (v.grounded && dy > 0) c.scale(Math.min(1, -q.nearArm[3] / dy), 1);
+  if (v.height < 40 && dy < 0) c.scale(clamp((v.height + q.nearArm[3] - 3.5) / -dy, 0, 1), 1);
   if (charge > 0) {
     const glow = c.createRadialGradient(12, 0, 0, 12, 0, 15);
     glow.addColorStop(0, `rgba(255,135,44,${charge})`);
@@ -141,7 +144,7 @@ export function drawNinja(c: Ctx, v: CharacterView, q: Pose) {
   ribbon(c, spine, [5, 3.7, 4.6], pigment(c));
   dot(c, ...hip, 4.2, ink.mid, 3.65);
   limb(c, hip, q.nearLeg, ink, true, true);
-  blade(c, q, v.anim === 'chargeWindup' ? v.charge : 0, v.grounded);
+  blade(c, q, v.anim === 'chargeWindup' ? v.charge : 0, v);
   limb(c, neck, q.nearArm, ink, false, true);
   if (Math.abs(v.vel.x) > 145) {
     const foot = q.nearLeg[2] < q.farLeg[2] ? q.nearLeg : q.farLeg;
