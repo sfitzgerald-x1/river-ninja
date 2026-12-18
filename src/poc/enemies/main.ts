@@ -3,7 +3,7 @@
 // ink VFX (InkVfx) and the ink HUD (InkHud) over the greybox test range; the level's ninja groups + a 4-ninja squad near the
 // spawn + a pair at the cliff foot (climbing pursuers). F1 debug layer (cones, noise ring, labels, slots, tokens).
 // URL options (screenshots): ?spot=0..7 start at a teleport spot · ?alert=<groupId> alert a group at load ·
-// ?view=high raise the camera · ?ghost=1 ghost mode · ?sneak=1 hold sneak · ?chars=grey greybox characters.
+// ?view=high raise the camera · ?view=cliff side camera on the cliff face · ?ghost=1 ghost mode · ?sneak=1 hold sneak · ?chars=grey greybox characters.
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
@@ -68,6 +68,9 @@ if (params.get('view') === 'high') {
   cam.distance = 13;
   cam.pitch = -0.75;
 }
+// ?view=cliff: a fixed side camera off the 12 m cliff (face at z 80, x −30…30), looking along it at the cliff pair —
+// shows a ninja ON the face (screenshots); the player rig keeps following for input
+const viewCliff = params.get('view') === 'cliff';
 const input = new Input(stage.canvas);
 input.camera = cam;
 cam.snap(player.pos, startSpot.yaw);
@@ -345,6 +348,10 @@ const loop = new Loop({
     const pv = views.find((v) => v.id === player.id);
     if (pv) cam.follow(pv.pos, frameDt, sim.physics);
     stage.applyCamera(cam);
+    if (viewCliff) {
+      stage.camera.position.set(26, 7, 70);
+      stage.camera.lookAt(12, 6, 79.5);
+    }
     // shake only the rendered THREE camera: the rig (and so Input.sample's camera fields) never sees it
     const s = trauma * trauma * 0.35;
     const vs = vfx.shakeOffset();

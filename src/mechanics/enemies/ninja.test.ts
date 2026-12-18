@@ -156,7 +156,7 @@ describe('group alert', () => {
     for (let i = 0; i < 120 && spotter.awareness() !== 'alert'; i++) w.step();
     expect(spotter.awareness()).toBe('alert');
     w.run(NINJA.shoutDelay * 0.5);
-    expect(deliverHit(w.ctx(), spotter, makeHit(w.player, spotter, { kind: 'swipe', damage: 99, knockback: 4 })).killed).toBe(true);
+    expect(deliverHit(w.ctx(), spotter, makeHit(w.player, spotter, { kind: 'swipe', damage: NINJA.hp, knockback: 4 })).killed).toBe(true);
     w.run(2);
     expect(w.awarenessOf(901)).toEqual([]);
     expect(w.awarenessOf(902)).toEqual([]);
@@ -198,7 +198,7 @@ describe('assassination', () => {
     expect(n.view().anim).toBe('assassinated');
     expect(w.events('awareness')).toEqual([]);
     expect(other.awareness()).toBe('unaware');
-    expect(n.receiveHit(makeHit(w.player, n, { kind: 'swipe', damage: 10, knockback: 0 }), w.ctx())).toBe(NO_HIT);
+    expect(n.receiveHit(makeHit(w.player, n, { kind: 'swipe', damage: NINJA.hp - 1, knockback: 0 }), w.ctx())).toBe(NO_HIT);
   });
 });
 
@@ -296,7 +296,7 @@ describe('melee', () => {
     for (let i = 0; i < 120 && w.events('enemyTelegraph').length === 0; i++) w.step();
     w.run(0.1);
     expect(n.debug().action).toBe('windup');
-    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 10, knockback: 4 }));
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: NINJA.hp - 1, knockback: 4 }));
     expect(n.debug().action).toBe('hurt');
     expect(squadFor(w.sim.physics, 1).melee.has(n.id)).toBe(false);
     const t0 = w.sim.time;
@@ -314,7 +314,7 @@ describe('melee', () => {
     expect(n.view().anim).toBe('stagger');
     w.run(NINJA.staggerTime * 0.5);
     expect(n.view().anim).toBe('stagger');
-    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 99, knockback: 4 }));
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: NINJA.hp, knockback: 4 }));
     w.run(NINJA.corpseTime + 0.1);
     expect(n.alive()).toBe(false);
     expect(n.view().anim).toBe('dead');

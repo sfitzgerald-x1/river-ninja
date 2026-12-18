@@ -33,6 +33,61 @@ const squad4 = (cx: number, cz: number, g = 10) => [
   spawn(963, at(cx, 0, cz - 3), 0, { groupId: g }),
 ];
 
+const fmt = (t: number) => (t < 0 ? 'never' : t.toFixed(2));
+
+/** A 4-squad on a ring of `radius` around (−10, 10) facing in; the player at the centre shifted by `offset` along x. */
+function goodPlay(radius: number, offset: number) {
+  const cx = -10;
+  const cz = 10;
+  const w = setupReal(
+    [
+      spawn(960, at(cx, 0, cz + radius), PI, { groupId: 10 }),
+      spawn(961, at(cx + radius, 0, cz), -PI / 2, { groupId: 10 }),
+      spawn(962, at(cx - radius, 0, cz), PI / 2, { groupId: 10 }),
+      spawn(963, at(cx, 0, cz - radius), 0, { groupId: 10 }),
+    ],
+    at(cx + offset, 0, cz),
+  );
+  w.run(0.2);
+  const alertAt = w.sim.time;
+  for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+  let swingAt = -1;
+  const rolledFor = new Set<number>();
+  let clear = -1;
+  w.run(60, () => {
+    const t = w.sim.time;
+    const alive = w.ninjas.filter((n) => n.alive());
+    if (!alive.length) {
+      if (clear < 0) clear = t - alertAt;
+      return emptyInput();
+    }
+    for (const n of alive) {
+      const d = n.debug();
+      if (d.action === 'windup' && n.view().animProgress > 0.86 && distXZ(n.pos, w.player.pos) < 3.2 && !rolledFor.has(n.id * 1000 + Math.floor(t))) {
+        rolledFor.add(n.id * 1000 + Math.floor(t));
+        return aimAt(w, chestOf(n), ['forward'], ['dodge']);
+      }
+    }
+    const prey = alive
+      .filter((n) => ['recover', 'hurt', 'stagger', 'throwRelease', 'none'].includes(n.debug().action) && distXZ(n.pos, w.player.pos) < 3)
+      .sort((a, b) => distXZ(a.pos, w.player.pos) - distXZ(b.pos, w.player.pos))[0];
+    if (prey && t - swingAt > 0.12) {
+      swingAt = t;
+      return aimAt(w, chestOf(prey), [], ['attack']);
+    }
+    const tgt = alive.sort((a, b) => distXZ(a.pos, w.player.pos) - distXZ(b.pos, w.player.pos))[0];
+    return distXZ(tgt.pos, w.player.pos) > 2.5 ? aimAt(w, chestOf(tgt), ['forward']) : aimAt(w, chestOf(tgt));
+  });
+  return {
+    clear,
+    dmg: w.events('playerDamaged').reduce((s, e) => s + (e.p.amount as number), 0),
+    deaths: w.events('playerDied').length,
+    perfect: w.events('perfectDodge').length,
+    slashes: w.events('swipe', (p) => p.ownerId !== w.player.id).length,
+    throws: w.events('throw', (p) => p.ownerId !== w.player.id).length,
+  };
+}
+
 describe.skipIf(!on)('measurements (real player)', () => {
   it('perch kill zone: a 4-squad below a NON-climbable 5 m wall, the player throwing shurikens from its top', () => {
     // wall-run wall x 32…34, z 70…100, 5 m, stone (not climbable); the squad stands east of it
@@ -64,16 +119,17 @@ describe.skipIf(!on)('measurements (real player)', () => {
   it('escape upward: the player on the plateau edge above the cliff pair, then walks out of sight', () => {
     const w = setupReal([spawn(970, at(10, 0, 73), 0, { groupId: 11 }), spawn(971, at(15, 0, 72), 0, { groupId: 11 })], at(12, 12, 85), undefined, PI);
     w.run(0.2);
+    const alertAt = w.sim.time;
     for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
     let topAt = -1;
     let firstThrow = -1;
     w.run(8, emptyInput(), () => {
-      if (topAt < 0 && w.ninjas.some((n) => n.pos.y > 11.9)) topAt = w.sim.time;
-      if (firstThrow < 0 && w.events('throw').length) firstThrow = w.sim.time;
+      // completion = the climber standing (grounded) on the plateau
+      if (topAt < 0 && w.ninjas.some((n) => n.pos.y > 11.9 && n.view().grounded)) topAt = w.sim.time - alertAt;
+      if (firstThrow < 0 && w.events('throw').length) firstThrow = w.events('throw')[0].time - alertAt;
     });
     const dmg = w.events('playerDamaged').length;
-    console.log('[escape-up] climber on top after', topAt.toFixed(2), 's · first throw', firstThrow.toFixed(2), 's · player hits taken', dmg);
-    // now the player is ghosted (out of their world) to time the give-up
+    console.log('[escape-up] climber standing on top', topAt.toFixed(2), 's after the alert · first throw', firstThrow.toFixed(2), 's · player hits taken', dmg);
     const t0 = w.sim.time;
     w.sim.player = null;
     let searchAt = -1;
@@ -86,40 +142,22 @@ describe.skipIf(!on)('measurements (real player)', () => {
     expect(true).toBe(true);
   });
 
-  it('a "good play" bot vs the 4-squad: roll through telegraphs, punish recoveries with the combo', () => {
-    const w = setupReal(squad4(-10, 10), at(-10, 0, 10));
-    w.run(0.2);
-    for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
-    let swingAt = -1;
-    let rolledFor = new Set<number>();
-    let clearedAt = -1;
-    w.run(60, () => {
-      const t = w.sim.time;
-      const alive = w.ninjas.filter((n) => n.alive());
-      if (!alive.length) {
-        if (clearedAt < 0) clearedAt = t;
-        return emptyInput();
+  it('a "good play" bot vs the 4-squad (reference fight + layout sweep)', () => {
+    const rows: string[] = [];
+    const ref = goodPlay(3, 0);
+    console.log(`[good-play] reference (radius 3, offset 0): cleared ${fmt(ref.clear)} s after the alert · damage ${ref.dmg} · deaths ${ref.deaths} · perfect dodges ${ref.perfect} · ninja slashes ${ref.slashes} · ninja throws ${ref.throws}`);
+    const clears: number[] = [];
+    const dmgs: number[] = [];
+    for (let r = 3; r <= 5 + 1e-9; r += 0.5)
+      for (const off of [-0.6, 0, 0.6]) {
+        const m = goodPlay(r, off);
+        if (m.clear >= 0) clears.push(m.clear);
+        dmgs.push(m.dmg);
+        rows.push(`r=${r.toFixed(1)} off=${off >= 0 ? '+' : ''}${off.toFixed(1)}: clear ${fmt(m.clear)} s, dmg ${m.dmg}, deaths ${m.deaths}`);
       }
-      // a slash about to land within reach → roll toward that ninja (through it)
-      for (const n of alive) {
-        const d = n.debug();
-        if (d.action === 'windup' && n.view().animProgress > 0.86 && distXZ(n.pos, w.player.pos) < 3.2 && !rolledFor.has(n.id * 1000 + Math.floor(t))) {
-          rolledFor.add(n.id * 1000 + Math.floor(t));
-          return aimAt(w, chestOf(n), ['forward'], ['dodge']);
-        }
-      }
-      // punish: the nearest ninja in recover / hurt / stagger within reach
-      const prey = alive.filter((n) => ['recover', 'hurt', 'stagger', 'throwRelease', 'none'].includes(n.debug().action) && distXZ(n.pos, w.player.pos) < 3).sort((a, b) => distXZ(a.pos, w.player.pos) - distXZ(b.pos, w.player.pos))[0];
-      if (prey && t - swingAt > 0.12) {
-        swingAt = t;
-        return aimAt(w, chestOf(prey), [], ['attack']);
-      }
-      // otherwise close in on the nearest
-      const tgt = alive.sort((a, b) => distXZ(a.pos, w.player.pos) - distXZ(b.pos, w.player.pos))[0];
-      return distXZ(tgt.pos, w.player.pos) > 2.5 ? aimAt(w, chestOf(tgt), ['forward']) : aimAt(w, chestOf(tgt));
-    });
-    const dmg = w.events('playerDamaged').reduce((s, e) => s + (e.p.amount as number), 0);
-    console.log('[good-play] squad cleared after', clearedAt.toFixed(1), 's · damage taken', dmg, '· perfect dodges', w.events('perfectDodge').length, '· player deaths', w.events('playerDied').length, '· ninja slashes', w.events('swipe', (p) => p.ownerId !== w.player.id).length, '· ninja throws', w.events('throw', (p) => p.ownerId !== w.player.id).length);
+    console.log('[sweep]\n' + rows.join('\n'));
+    const med = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+    console.log(`[sweep] cleared ${clears.length}/${rows.length} · median clear ${fmt(med(clears) ?? -1)} s · min ${fmt(Math.min(...clears))} · max ${fmt(Math.max(...clears))} · median damage ${med(dmgs)} · max damage ${Math.max(...dmgs)}`);
     expect(true).toBe(true);
   });
 

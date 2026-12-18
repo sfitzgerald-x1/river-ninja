@@ -1,19 +1,27 @@
 // Climbing pursuers (v2, plan §4): find a climbable face that leads up to where the player stands.
 // A plan = a standing spot at the foot of a Solid.climbable face (≤ CLIMB.searchRadius away), a clear vertical column
-// up the face to its top edge, and a free spot just over the edge to mantle onto. Pure query — the ninja executes it.
+// up the face to its top edge, and a clear horizontal mantle sweep onto a safe landing just over the edge. Every volume
+// the FULL body (radius × height) passes through is validated against solids, hazard zones and living bodies
+// (`validateClimb`); the ninja re-validates before attaching and on every step. Pure queries — the ninja executes it.
 import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { distXZ, yawOf } from '../../core/math';
+import { boxesOverlap, distXZ, yawOf } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
+import { hazardAt, STEER } from './steer';
 
 export const CLIMB = {
   searchRadius: 6, // m: a climbable face must be this close (feet to face)
   speed: 4, // m/s up the face
   mantleTime: 0.5, // s to pull over the top edge
+  mantleStart: 0.6, // m below the top edge where the climb turns into the mantle
   topBelow: 1.0, // the face's top may be this far below the target's feet…
   topAbove: 0.6, // …or this far above
   sideStep: 0.75, // m between candidate columns along a face
   inset: 0.3, // m past the edge the mantle ends (plus the body radius)
+  lift: 0.02, // m the mantling body clears the top surface by
+  approachCap: 4, // s: an approach to the column foot that makes no progress for this long is abandoned…
+  retryCooldown: 3, // s: …and that column is rejected, and this ninja may not plan a climb, for this long
+  blockedHold: 1, // s a climber blocked by a body below the edge / mid-mantle holds on before dropping off
 } as const;
 
 const R = BODY_SIZE.ninja.radius;
@@ -31,10 +39,14 @@ export interface ClimbPlan {
   top: number;
   /** Feet position after the mantle (on top, just past the edge). */
   over: Vec3;
+  /** Identity of the column (for rejection after a failed approach). */
+  key: string;
 }
 
+/** Is a box occupied by a living body that blocks this climber (squad-mates, the player unless dodging)? */
+export type BodyTest = (b: Box3) => boolean;
+
 interface Face {
-  /** Fixed coordinate axis of the face and its value, the outward normal, and the extent along the other axis. */
   axis: 'x' | 'z';
   at: number;
   n: Vec3;
@@ -51,11 +63,51 @@ function faces(b: Box3): Face[] {
   ];
 }
 
+const inflate = (b: Box3, m: number): Box3 => ({ min: { x: b.min.x - m, y: b.min.y - m, z: b.min.z - m }, max: { x: b.max.x + m, y: b.max.y + m, z: b.max.z + m } });
+const union = (a: Box3, b: Box3): Box3 => ({
+  min: { x: Math.min(a.min.x, b.min.x), y: Math.min(a.min.y, b.min.y), z: Math.min(a.min.z, b.min.z) },
+  max: { x: Math.max(a.max.x, b.max.x), y: Math.max(a.max.y, b.max.y), z: Math.max(a.max.z, b.max.z) },
+});
+const HAZARDS = ['deepWater', 'killVolume'] as const;
+const hazardBox = (phys: PhysicsWorld, b: Box3): boolean => HAZARDS.some((k) => phys.inZone(inflate(b, STEER.hazardMargin), k));
+
+/** The full body box with its feet at `feet`. */
+export const climbBody = (feet: Vec3): Box3 => bodyBox({ pos: feet, radius: R, height: H });
+
+/** The vertical column the body sweeps from feet height `fromY` up to the mantle elevation at the stand x/z. */
+export function columnBox(plan: ClimbPlan, fromY: number): Box3 {
+  return union(climbBody({ x: plan.stand.x, y: fromY, z: plan.stand.z }), climbBody({ x: plan.stand.x, y: plan.top + CLIMB.lift, z: plan.stand.z }));
+}
+
+/** The horizontal mantle sweep at the mantle elevation, from the column over the edge to the landing. */
+export function sweepBox(plan: ClimbPlan): Box3 {
+  return union(climbBody({ x: plan.stand.x, y: plan.top + CLIMB.lift, z: plan.stand.z }), climbBody(plan.over));
+}
+
+export type ClimbBlock = 'solid' | 'hazard' | 'body' | null;
+
 /**
- * The best climb from `from` (feet) toward `target` (the player's feet, above), or null: the nearest clear column on a
- * climbable face within CLIMB.searchRadius whose top edge is level with the target (CLIMB.topBelow / topAbove).
+ * Validate the rest of a climb from the body's current feet height `fromY` (stand height when not yet attached):
+ * the column above, the mantle sweep and the landing, for the full body. 'solid' / 'hazard' are permanent (drop the
+ * plan); 'body' is a living actor in the way (hold, then drop).
  */
-export function findClimb(phys: PhysicsWorld, from: Vec3, target: Vec3): ClimbPlan | null {
+export function validateClimb(phys: PhysicsWorld, plan: ClimbPlan, fromY: number, bodies: BodyTest | null, mantling = false): ClimbBlock {
+  const col = mantling ? null : columnBox(plan, fromY + 0.02);
+  const sweep = sweepBox(plan);
+  if ((col && !phys.isFree(col)) || !phys.isFree(sweep)) return 'solid';
+  if (phys.groundHeight(plan.over.x, plan.over.z, plan.top + 0.05).y < plan.top - 0.05) return 'solid';
+  if ((col && hazardBox(phys, col)) || hazardBox(phys, sweep) || hazardAt(phys, plan.over, STEER.hazardMargin)) return 'hazard';
+  if (bodies && ((col && bodies(col)) || bodies(sweep))) return 'body';
+  return null;
+}
+
+/**
+ * The best climb from `from` (feet) toward `target` (the player's feet, above), or null: the nearest column on a
+ * climbable face within CLIMB.searchRadius whose top edge is level with the target (CLIMB.topBelow / topAbove) and
+ * whose stand spot, column, mantle sweep and landing are clear of solids, hazards and living bodies. Columns whose
+ * key is in `rejected` are skipped.
+ */
+export function findClimb(phys: PhysicsWorld, from: Vec3, target: Vec3, bodies: BodyTest | null = null, rejected: ReadonlySet<string> = new Set()): ClimbPlan | null {
   const r = CLIMB.searchRadius + 1;
   const query: Box3 = { min: { x: from.x - r, y: from.y - 1, z: from.z - r }, max: { x: from.x + r, y: target.y + 2, z: from.z + r } };
   let best: ClimbPlan | null = null;
@@ -65,33 +117,35 @@ export function findClimb(phys: PhysicsWorld, from: Vec3, target: Vec3): ClimbPl
     const top = s.box.max.y;
     if (top < target.y - CLIMB.topBelow || top > target.y + CLIMB.topAbove || top <= from.y + 1) continue;
     for (const f of faces(s.box)) {
+      if (f.hi - f.lo < 2 * R) continue;
       const along = f.axis === 'x' ? from.z : from.x;
       const base = Math.min(Math.max(along, f.lo + R), f.hi - R);
-      if (f.hi - f.lo < 2 * R) continue;
       for (let k = 0; k <= 16; k++) {
         const off = k === 0 ? 0 : Math.ceil(k / 2) * CLIMB.sideStep * (k % 2 ? 1 : -1);
         const a = base + off;
         if (a < f.lo + R || a > f.hi - R) continue;
         const fx = f.axis === 'x' ? f.at : a;
         const fz = f.axis === 'x' ? a : f.at;
+        const key = `${s.id}:${f.axis}${f.n.x + f.n.z}:${a.toFixed(2)}`;
+        if (rejected.has(key)) continue;
         const stand = { x: fx + f.n.x * (R + 0.03), y: 0, z: fz + f.n.z * (R + 0.03) };
         if (distXZ(stand, from) > CLIMB.searchRadius) continue;
         stand.y = phys.groundHeight(stand.x, stand.z, from.y + 1).y;
         if (top - stand.y < 1) continue;
-        // a clear column up the face (no ledge overhead) …
-        const column: Box3 = { min: { x: stand.x - R * 0.9, y: stand.y + 0.3, z: stand.z - R * 0.9 }, max: { x: stand.x + R * 0.9, y: top + H, z: stand.z + R * 0.9 } };
-        if (phys.querySolids(column).length > 0) continue;
-        // … and room to stand just over the edge
-        const over = { x: fx - f.n.x * (R + CLIMB.inset), y: top + 0.01, z: fz - f.n.z * (R + CLIMB.inset) };
-        if (!phys.isFree(bodyBox({ pos: over, radius: R * 0.9, height: H - 0.05 }))) continue;
-        if (phys.groundHeight(over.x, over.z, top + 0.05).y < top - 0.05) continue;
+        if (!phys.isFree(climbBody({ ...stand, y: stand.y + 0.02 })) || hazardAt(phys, stand, STEER.hazardMargin)) continue;
+        const over = { x: fx - f.n.x * (R + CLIMB.inset), y: top + CLIMB.lift, z: fz - f.n.z * (R + CLIMB.inset) };
+        const plan: ClimbPlan = { solidId: s.id, stand, faceYaw: yawOf({ x: -f.n.x, y: 0, z: -f.n.z }), normal: { ...f.n }, top, over, key };
+        if (validateClimb(phys, plan, stand.y, bodies) !== null) continue;
         const cost = distXZ(stand, from) + distXZ(over, target) * 0.5;
         if (cost < bestCost) {
           bestCost = cost;
-          best = { solidId: s.id, stand, faceYaw: yawOf({ x: -f.n.x, y: 0, z: -f.n.z }), normal: { ...f.n }, top, over };
+          best = plan;
         }
       }
     }
   }
   return best;
 }
+
+/** A BodyTest over a list of body boxes. */
+export const bodiesIn = (boxes: readonly Box3[]): BodyTest => (b) => boxes.some((o) => boxesOverlap(o, b));

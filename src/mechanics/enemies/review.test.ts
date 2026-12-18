@@ -8,7 +8,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { throwShuriken } from '../shared/enemy';
 import { stubShuriken } from '../shared/testing/stubs';
 import { chestOf } from '../shared/targeting';
-import { NINJA } from '../shared/tuning';
+import { NINJA, PLAYER } from '../shared/tuning';
 import { createNinja, JUMP_CLEARANCE, NINJA_AI, NinjaActor, squadFor } from './index';
 import { at, flatLevel, setup, solid, spawn, zone } from './testkit';
 
@@ -261,7 +261,7 @@ describe('S2 — losing the target cancels the attack', () => {
 
   it('player dead mid-windup', () => {
     const w = duelToTelegraph();
-    deliverHit(w.ctx(), w.player, makeHit({ id: 0, pos: w.player.pos }, w.player, { kind: 'hazard', damage: 99, knockback: 0 }));
+    deliverHit(w.ctx(), w.player, makeHit({ id: 0, pos: w.player.pos }, w.player, { kind: 'hazard', damage: PLAYER.maxHp, knockback: 0 }));
     expect(w.player.alive()).toBe(false);
     w.step();
     expect(w.ninjas[0].debug().action).toBe('none');
@@ -482,7 +482,7 @@ describe('B6 — a hit only reveals where the blow came from', () => {
     const w = setup([spawn(900, at(0, 0, 0), 0)], at(0, 0, -1.5), flatLevel());
     w.run(0.1);
     const n = w.ninjas[0];
-    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 10, knockback: 4 }));
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: NINJA.hp - 1, knockback: 4 }));
     expect(distXZ(n.debug().lastKnown!, w.player.pos)).toBeLessThan(0.05);
   });
 });
@@ -578,7 +578,7 @@ describe('S10 — no living player: no tokens', () => {
       if (how === 'ghost') w.sim.player = null;
       else {
         w.player.health.invuln = 0; // past any mercy window from the fight
-        deliverHit(w.ctx(), w.player, makeHit({ id: 0, pos: w.player.pos }, w.player, { kind: 'hazard', damage: 99, knockback: 0 }));
+        deliverHit(w.ctx(), w.player, makeHit({ id: 0, pos: w.player.pos }, w.player, { kind: 'hazard', damage: PLAYER.maxHp, knockback: 0 }));
         expect(w.player.alive()).toBe(false);
       }
       const t0 = w.sim.time;
@@ -767,7 +767,7 @@ describe('nit — the respawn listener is removed when the ninja dies', () => {
     const level = flatLevel();
     const w = setup([], at(-50, 0, -50), level);
     const n = createNinja(spawn(900, at(0, 0, 0), 0), level, { shuriken: stubShuriken }) as NinjaActor;
-    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 99, knockback: 0 }));
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: NINJA.hp, knockback: 0 }));
     w.sim.add(n);
     w.run(0.2);
     expect(n.alive()).toBe(false);
@@ -779,7 +779,7 @@ describe('nit — the respawn listener is removed when the ninja dies', () => {
     w.run(0.05);
     const n = w.ninjas[0];
     expect(n.listeningForRespawns()).toBe(true);
-    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 99, knockback: 0 }));
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: NINJA.hp, knockback: 0 }));
     expect(n.listeningForRespawns()).toBe(false);
   });
 });

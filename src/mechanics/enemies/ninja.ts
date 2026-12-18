@@ -5,7 +5,7 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, SurfaceKind } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle } from '../../core/math';
+import { boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { deliverHit, Health, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
@@ -15,7 +15,7 @@ import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { assassinationOpening, canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { MOVE, NINJA } from '../shared/tuning';
-import { CLIMB, findClimb, type ClimbPlan } from './climb';
+import { climbBody, CLIMB, findClimb, validateClimb, type BodyTest, type ClimbPlan } from './climb';
 import { squadFor, type Squad } from './squad';
 import { JUMP_CLEARANCE, safeFooting, safeTravel, Steering, type SteerResult } from './steer';
 
@@ -45,7 +45,8 @@ export const NINJA_AI = {
   slashTiltDeg: 15, // swipe event plane tilt (diagonal cut)
   throwAbortCooldown: 1.1, // s before a thrower whose shot was blocked tries again
   perchMarginDeg: 3, // a thrower backs off until a perched player is this far inside the vision cone's vertical limit
-  bodySightRange: 12, // m: a squad-mate's corpse in view this close is discovered
+  bodySightRange: 12,
+  bodyFoundRange: 2, // m: the body alarm needs real arrival within this distance // m: a squad-mate's corpse in view this close is discovered
   bodySearchMul: 2, // a body search lasts NINJA.searchTime × this
   footstepWalk: 0.32,
   footstepRun: 0.24,
@@ -56,6 +57,7 @@ export const KNOW = { relayed: 0, hit: 1, heard: 2, sight: 3 } as const;
 
 /** Rise above which the player counts as "overhead" (out of jump reach). */
 const OVERHEAD = JUMP_CLEARANCE + 0.3;
+
 
 type Action = 'none' | 'windup' | 'strike' | 'recover' | 'throwWindup' | 'throwRelease' | 'hurt' | 'stagger' | 'climb' | 'mantle';
 export type NinjaRole = 'none' | 'patrol' | 'guard' | 'return' | 'investigate' | 'search' | 'chase' | 'melee' | 'ring' | 'throw' | 'hold' | 'climb';
@@ -91,6 +93,10 @@ export interface NinjaDebug {
   holdsClimb: boolean;
   /** Why it last went alert (the awareness event carries no reason in the contract). */
   alertReason: AlertReason | null;
+  flinchImmunity: number;
+  /** The goal handed to steering on the last step (null: none). */
+  goal: Vec3 | null;
+  climbBlockedT: number;
   groupId: number;
 }
 
@@ -161,9 +167,25 @@ export class NinjaActor implements EnemyActor {
   private detourAnchor: Vec3 | null = null;
   private detourBest = 0;
 
+  private episodeReason: AlertReason = 'sight';
+  /** Seconds left in which light hits deal damage but do not interrupt (after a flinch ends: anti-stunlock). */
+  private flinchImmunity = 0;
+  /** Last goal handed to steering this step (debug / tests). */
+  private lastGoal: Vec3 | null = null;
+  /** Sim time this ninja died (corpse age for body discovery). */
+  diedAt: number | null = null;
+  private bodyDiedAt = 0;
+  // climbing: rejected columns (key → until), retry cooldown, approach watchdog, body-blocked hold
+  private readonly climbRejected = new Map<string, number>();
+  private climbRetryUntil = 0;
+  private climbApproachT = 0;
+  private climbBest = Infinity;
+  private climbBlockedT = 0;
+
   // bodies, climbing
   private readonly bodiesSeen = new Set<number>();
   private bodyAt: Vec3 | null = null;
+  private bodyOf: NinjaActor | null = null;
   private alertReason: AlertReason | null = null;
   private climb: ClimbPlan | null = null;
   private mantleFrom: Vec3 | null = null;
@@ -264,16 +286,24 @@ export class NinjaActor implements EnemyActor {
       bodiesSeen: [...this.bodiesSeen],
       holdsClimb: !!this.squad?.climbers.has(this.id),
       alertReason: this.alertReason,
+      flinchImmunity: this.flinchImmunity,
+      goal: this.lastGoal ? { ...this.lastGoal } : null,
+      climbBlockedT: this.climbBlockedT,
       groupId: this.groupId,
     };
   }
 
   // ---------------------------------------------------------------- awareness transitions
-  private setAwareness(ctx: SimContext, level: Awareness): void {
+  /**
+   * Every awareness change carries a reason (contract `awareness.reason`): suspicious / alert carry what caused them;
+   * searching and the return to unaware carry the reason of the episode they end (e.g. 'body': a longer body search).
+   */
+  private setAwareness(ctx: SimContext, level: Awareness, reason: AlertReason): void {
     if (this.aware === level) return;
     this.aware = level;
+    this.episodeReason = reason;
     this.steer.resetEpisode();
-    ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level });
+    ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level, reason });
   }
 
   private startLook(): void {
@@ -282,7 +312,7 @@ export class NinjaActor implements EnemyActor {
     this.lookSide = this.rng.chance(0.5) ? 1 : -1;
   }
 
-  private becomeSuspicious(ctx: SimContext, at: Vec3): void {
+  private becomeSuspicious(ctx: SimContext, at: Vec3, reason: AlertReason): void {
     this.stim = { ...at };
     this.suspTime = 0;
     this.arrived = false;
@@ -290,7 +320,7 @@ export class NinjaActor implements EnemyActor {
     this.suspPause = NINJA_AI.suspiciousPause;
     this.wantYaw = yawToward(this.pos, at);
     this.returning = false;
-    this.setAwareness(ctx, 'suspicious');
+    this.setAwareness(ctx, 'suspicious', reason);
   }
 
   /**
@@ -316,7 +346,7 @@ export class NinjaActor implements EnemyActor {
     if (at) this.wantYaw = yawToward(this.pos, at);
     if (!this.unreachable) this.resetProgress();
     this.returning = false;
-    this.setAwareness(ctx, 'alert');
+    this.setAwareness(ctx, 'alert', reason);
     if (reason !== 'group' && this.shoutIn === null) this.shoutIn = NINJA.shoutDelay;
   }
 
@@ -326,17 +356,18 @@ export class NinjaActor implements EnemyActor {
     this.meter = 0.5;
     this.searchT = this.alertReason === 'body' ? -NINJA.searchTime * (NINJA_AI.bodySearchMul - 1) : 0; // a body: search longer
     this.arrived = false;
-    this.setAwareness(ctx, 'searching');
+    this.setAwareness(ctx, 'searching', this.alertReason ?? this.episodeReason);
   }
 
   private becomeUnaware(ctx: SimContext): void {
     this.releaseTokens();
     this.bodyAt = null;
+    this.bodyOf = null;
     this.meter = 0;
     this.stim = null;
     this.returning = true;
     if (this.route) this.routePause = 0;
-    this.setAwareness(ctx, 'unaware');
+    this.setAwareness(ctx, 'unaware', this.episodeReason);
   }
 
   /**
@@ -368,7 +399,7 @@ export class NinjaActor implements EnemyActor {
       this.arrived = false;
       return;
     }
-    this.becomeSuspicious(ctx, at);
+    this.becomeSuspicious(ctx, at, reason);
   }
 
   // ---------------------------------------------------------------- hits
@@ -377,15 +408,24 @@ export class NinjaActor implements EnemyActor {
     const silent = hit.kind === 'assassination';
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     if (r.killed) {
-      this.die(hit, silent);
+      this.die(hit, silent, ctx.time);
       return { applied: true, damage: r.damage, killed: true };
     }
-    this.interruptAction();
-    this.action = hit.heavy ? 'stagger' : 'hurt';
-    this.actionT = 0;
-    this.vel = { ...hit.knockback };
-    this.grounded = false;
-    this.flourish = 0;
+    // FLINCH RULE (anti-stunlock): heavy hits always stagger (and clear any immunity); any hit knocks a climber off;
+    // a light hit during an active hurt, or within NINJA.hurtImmunity after a flinch ended, deals its damage but does
+    // not interrupt (a wind-up continues and the slash comes out); otherwise a light hit starts a hurt.
+    const climbing = this.climbing();
+    const shrugs = !hit.heavy && !climbing && (this.action === 'hurt' || this.flinchImmunity > 0);
+    if (!shrugs) {
+      if (climbing) this.dropOff(ctx, true);
+      this.interruptAction();
+      this.action = hit.heavy ? 'stagger' : 'hurt';
+      this.actionT = 0;
+      this.flinchImmunity = 0;
+      this.vel = { ...hit.knockback };
+      this.grounded = false;
+      this.flourish = 0;
+    }
     // a surviving hit alerts at once, but it only tells WHERE THE BLOW CAME FROM (B6)
     const origin = this.blowOrigin(hit, ctx);
     this.becomeAlert(ctx, 'hit', origin.pos, null, origin.seen ? KNOW.sight : KNOW.hit);
@@ -415,9 +455,11 @@ export class NinjaActor implements EnemyActor {
     return { pos: { x: hit.pos.x + (back.x - hit.pos.x) * t, y: this.pos.y, z: hit.pos.z + (back.z - hit.pos.z) * t }, seen: false };
   }
 
-  private die(hit: HitInfo, silent: boolean): void {
+  private die(hit: HitInfo, silent: boolean, time: number): void {
     this.interruptAction();
+    this.squad?.releaseClimb(this.id);
     this.dead = true;
+    this.diedAt = time;
     this.stopListening();
     this.assassinated = silent;
     this.shoutIn = null;
@@ -477,6 +519,7 @@ export class NinjaActor implements EnemyActor {
     this.health.tick(dt);
     this.steer.clearOutputs();
     this.steer.tick(dt);
+    this.lastGoal = null;
     this.forceVel = null;
     this.shoutFlash = Math.max(0, this.shoutFlash - dt);
 
@@ -488,6 +531,7 @@ export class NinjaActor implements EnemyActor {
     }
 
     this.meleeRearm = Math.max(0, this.meleeRearm - dt);
+    if (this.action !== 'hurt' && this.action !== 'stagger') this.flinchImmunity = Math.max(0, this.flinchImmunity - dt);
     this.throwCooldown = Math.max(0, this.throwCooldown - dt);
     this.flourish = Math.max(0, this.flourish - dt);
 
@@ -573,7 +617,8 @@ export class NinjaActor implements EnemyActor {
       case 'unaware':
       case 'suspicious':
         if (this.meter >= 1) this.becomeAlert(ctx, 'sight', p.pos, p.vel, KNOW.sight);
-        else if ((s.seen && this.meter >= NINJA.suspiciousAt) || this.heard) this.becomeSuspicious(ctx, p.pos);
+        else if (s.seen && this.meter >= NINJA.suspiciousAt) this.becomeSuspicious(ctx, p.pos, 'sight');
+        else if (this.heard) this.becomeSuspicious(ctx, p.pos, 'noise');
         break;
       case 'alert':
         if (!s.seen && this.heard) {
@@ -603,30 +648,58 @@ export class NinjaActor implements EnemyActor {
    * has not reacted to yet → suspicious, walk to the body, then alert (reason 'body': it shouts) and search it longer.
    */
   private discoverBodies(ctx: SimContext): void {
-    if (this.aware === 'alert') return;
+    if (this.aware === 'alert' || this.bodyAt) return;
+    const sq = this.squad;
+    if (!sq) return;
     const eye = this.eye();
     const f = forwardFromYaw(this.yaw);
-    for (const a of ctx.actors) {
-      if (a === this || a.alive() || !(a instanceof NinjaActor) || a.groupId !== this.groupId || a.corpseExpired() || this.bodiesSeen.has(a.id)) continue;
-      const c = { x: a.pos.x, y: a.pos.y + 0.3, z: a.pos.z };
-      const dx = c.x - eye.x;
-      const dy = c.y - eye.y;
-      const dz = c.z - eye.z;
-      const flat = Math.hypot(dx, dz);
-      if (Math.hypot(dx, dy, dz) > NINJA_AI.bodySightRange) continue;
-      if (flat > 0.3 && (dx * f.x + dz * f.z) / flat < Math.cos(deg(NINJA.visionHalfAngleDeg))) continue;
-      const elev = (Math.atan2(dy, flat) * 180) / Math.PI;
-      if (elev > NINJA.visionUpDeg || elev < -NINJA.visionDownDeg) continue;
-      if (!ctx.physics.lineOfSight(eye, c)) continue;
+    for (const a of sq.members.values()) {
+      if (a === this || a.alive() || !(a instanceof NinjaActor) || a.corpseExpired() || this.bodiesSeen.has(a.id)) continue;
+      if (!this.bodyInView(ctx, a, eye, f)) continue;
       this.bodiesSeen.add(a.id);
       this.bodyAt = { ...a.pos };
-      if (this.aware === 'searching') {
-        this.know(a.pos, null, ctx.time, KNOW.heard);
-        this.searchT = -NINJA.searchTime * (NINJA_AI.bodySearchMul - 1);
-        this.arrived = false;
-      } else this.becomeSuspicious(ctx, a.pos);
+      this.bodyDiedAt = a.diedAt ?? ctx.time;
+      this.bodyOf = a;
+      // a searching ninja keeps searching but goes to the body first (S18); others turn suspicious and walk to it
+      if (this.aware === 'searching') this.arrived = false;
+      else this.becomeSuspicious(ctx, a.pos, 'body');
       return;
     }
+  }
+
+  /** Is this corpse inside the vision cone (and its vertical limits), within range, with a clear line of sight? */
+  private bodyInView(ctx: SimContext, a: NinjaActor, eye: Vec3 = this.eye(), f: Vec3 = forwardFromYaw(this.yaw)): boolean {
+    const c = { x: a.pos.x, y: a.pos.y + 0.3, z: a.pos.z };
+    const dx = c.x - eye.x;
+    const dy = c.y - eye.y;
+    const dz = c.z - eye.z;
+    const flat = Math.hypot(dx, dz);
+    if (Math.hypot(dx, dy, dz) > NINJA_AI.bodySightRange) return false;
+    if (flat > 0.3 && (dx * f.x + dz * f.z) / flat < Math.cos(deg(NINJA.visionHalfAngleDeg))) return false;
+    const elev = (Math.atan2(dy, flat) * 180) / Math.PI;
+    if (elev > NINJA.visionUpDeg || elev < -NINJA.visionDownDeg) return false;
+    return ctx.physics.lineOfSight(eye, c);
+  }
+
+  /**
+   * Walk to a discovered body. Real arrival (steering 'arrived' within NINJA_AI.bodyFoundRange) raises the alarm: alert
+   * ('body', shouts), learning the body position stamped with the TIME OF DEATH (any fresher player observation wins).
+   * An unreachable body only ends the walk (the caller looks around; no shout). Returns true while still walking.
+   */
+  private goToBody(ctx: SimContext): boolean {
+    const at = this.bodyAt!;
+    const r = this.travel(ctx, at, NINJA.investigateSpeed, 0.6, NINJA_AI.investigateCap);
+    if (r === 'moving' || (r === 'blocked' && this.travelT < NINJA_AI.giveUpTime * 0.5)) return true;
+    this.bodyAt = null;
+    const body = this.bodyOf;
+    this.bodyOf = null;
+    if (r === 'arrived' && distXZ(this.pos, at) <= NINJA_AI.bodyFoundRange) {
+      this.becomeAlert(ctx, 'body', at, null, KNOW.relayed, this.bodyDiedAt);
+      return false;
+    }
+    // could not reach it: a still-visible, unexpired corpse keeps it suspicious (no alarm)
+    if (body && !body.corpseExpired() && this.bodyInView(ctx, body) && this.aware === 'suspicious') this.suspTime = 0;
+    return false;
   }
 
   /**
@@ -659,6 +732,7 @@ export class NinjaActor implements EnemyActor {
 
   // ---------------------------------------------------------------- behaviours
   private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
+    this.lastGoal = { ...goal };
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed, arrive, ctx.dt);
     if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
     return r;
@@ -783,15 +857,14 @@ export class NinjaActor implements EnemyActor {
       this.suspPause -= ctx.dt;
       this.wantYaw = yawToward(this.pos, stim);
     } else if (!this.arrived) {
+      if (this.bodyAt) {
+        if (this.goToBody(ctx) || this.aware !== 'suspicious') return;
+        this.arrived = true; // could not reach the body: look around from here, then walk back
+        this.startLook();
+        return;
+      }
       const r = this.travel(ctx, stim, NINJA.investigateSpeed, 0.6, NINJA_AI.investigateCap);
       if (r === 'arrived' || r === 'stuck' || (r === 'blocked' && this.travelT >= NINJA_AI.giveUpTime * 0.5)) {
-        if (this.bodyAt && distXZ(this.bodyAt, stim) < 0.5) {
-          // standing over a squad-mate's body: raise the alarm and search the area (longer than usual)
-          const at = this.bodyAt;
-          this.bodyAt = null;
-          this.becomeAlert(ctx, 'body', at, null, KNOW.heard);
-          return;
-        }
         this.arrived = true; // reached it — or gave up: look around from here, then walk back
         this.startLook();
       }
@@ -804,6 +877,11 @@ export class NinjaActor implements EnemyActor {
 
   private search(ctx: SimContext): void {
     this.role = 'search';
+    if (this.bodyAt) {
+      // a body found while searching: go to it first (the search clock waits); arrival raises the alarm
+      this.goToBody(ctx);
+      return;
+    }
     this.searchT += ctx.dt;
     const lk = this.lastKnown ?? this.post;
     if (!this.arrived) {
@@ -893,12 +971,18 @@ export class NinjaActor implements EnemyActor {
       // ever see — or throw at — a player on a 10 m wall)
       const rise = target.y + 0.85 - (this.pos.y + NINJA.eyeHeight);
       const sightMin = rise > 0 ? rise / Math.tan(deg(NINJA.visionUpDeg - NINJA_AI.perchMarginDeg)) : 0;
-      const bandMin = Math.max(NINJA.throwRangeMin, sightMin);
-      const bandMax = Math.min(Math.max(NINJA.throwRangeMax, bandMin + 2), NINJA.visionRangeAlert - 1);
+      // capped: the whole band (and any goal) stays inside the alert vision range; a perch whose sight angle needs more
+      // is geometrically impossible — stop manufacturing a throw line and let the lost-sight timer run (S19)
+      const cap = NINJA.visionRangeAlert - 1;
+      const impossible = sightMin > cap - 1;
+      const bandMin = Math.min(Math.max(NINJA.throwRangeMin, sightMin), cap - 1);
+      const bandMax = Math.min(Math.max(NINJA.throwRangeMax, bandMin + 2), cap);
       let goal: Vec3 | null = null;
       const away = norm3({ x: this.pos.x - target.x, y: 0, z: this.pos.z - target.z });
-      if (dxz < bandMin) goal = { x: target.x + away.x * (bandMin + 1), y: this.pos.y, z: target.z + away.z * (bandMin + 1) };
-      else if (dxz > bandMax) goal = { x: target.x + away.x * (bandMax - 1), y: this.pos.y, z: target.z + away.z * (bandMax - 1) };
+      const ringAt = (d: number): Vec3 => ({ x: target.x + away.x * d, y: this.pos.y, z: target.z + away.z * d });
+      if (impossible) goal = null;
+      else if (dxz < bandMin) goal = ringAt(Math.min(bandMin + 1, bandMax));
+      else if (dxz > bandMax) goal = ringAt(Math.max(bandMax - 1, bandMin));
       const r = goal ? this.moveTo(ctx, goal, NINJA.chaseSpeed, 0.5) : 'arrived';
       if (r !== 'moving') this.wantYaw = yawToward(this.pos, target);
       const inBand = dxz >= bandMin - 0.5 && dxz <= bandMax + 0.5;
@@ -923,36 +1007,96 @@ export class NinjaActor implements EnemyActor {
   private tryClimb(ctx: SimContext, aim: Vec3): boolean {
     const squad = this.squad!;
     const above = aim.y - this.pos.y > OVERHEAD;
-    if (!above || !this.grounded) {
-      squad.releaseClimb(this.id);
+    if (!above || !this.grounded || ctx.time < this.climbRetryUntil) {
       this.climb = null;
       return false;
     }
-    if (!this.climb || Math.abs(this.climb.top - aim.y) > CLIMB.topBelow + CLIMB.topAbove || distXZ(this.climb.stand, this.pos) > CLIMB.searchRadius + 1) this.climb = findClimb(ctx.physics, this.pos, aim);
-    if (!this.climb) {
-      squad.releaseClimb(this.id);
-      return false;
-    }
-    if (!squad.requestClimb(this.id)) return false;
-    this.role = 'climb';
-    this.throwHold = 0;
-    const plan = this.climb;
-    const r = this.moveTo(ctx, plan.stand, NINJA.chaseSpeed, 0.12);
-    if (r !== 'moving' || distXZ(this.pos, plan.stand) < 0.15) {
-      if (distXZ(this.pos, plan.stand) > 0.6) {
-        // could not reach the foot of the face: give the climb up
-        squad.releaseClimb(this.id);
+    // one climber per squad: while a squad-mate holds the climb token, the others throw / hold
+    for (const id of squad.climbers)
+      if (id !== this.id && squad.members.get(id)?.alive()) {
         this.climb = null;
         return false;
       }
-      this.pos.x = plan.stand.x;
-      this.pos.z = plan.stand.z;
-      this.yaw = this.wantYaw = plan.faceYaw;
-      this.vel = { x: 0, y: 0, z: 0 };
-      this.action = 'climb';
-      this.actionT = 0;
+    for (const [k, until] of this.climbRejected) if (until <= ctx.time) this.climbRejected.delete(k);
+    const bodies = this.bodyTest(ctx);
+    if (!this.climb || Math.abs(this.climb.top - aim.y) > CLIMB.topBelow + CLIMB.topAbove || distXZ(this.climb.stand, this.pos) > CLIMB.searchRadius + 1) {
+      this.climb = findClimb(ctx.physics, this.pos, aim, bodies, new Set(this.climbRejected.keys()));
+      this.climbApproachT = 0;
+      this.climbBest = Infinity;
     }
+    const plan = this.climb;
+    if (!plan) return false;
+    squad.releaseMelee(this.id);
+    squad.releaseThrow(this.id);
+    squad.leaveRing(this.id);
+    this.role = 'climb';
+    this.throwHold = 0;
+    // approach the column foot WITHOUT the token (B12), bounded by a watchdog (progress = the distance shrinking)
+    const d = distXZ(this.pos, plan.stand);
+    this.climbApproachT += ctx.dt;
+    if (d < this.climbBest - NINJA_AI.netProgress) {
+      this.climbBest = d;
+      this.climbApproachT = 0;
+    }
+    if (d > 0.15) {
+      const r = this.moveTo(ctx, plan.stand, NINJA.chaseSpeed, 0.12);
+      if (this.climbApproachT >= CLIMB.approachCap || r === 'blocked') this.rejectClimb(ctx, plan);
+      return true;
+    }
+    // at the foot: re-validate the full body (snap, column, mantle sweep, landing) and only then reserve the token
+    const snap = { x: plan.stand.x, y: this.pos.y, z: plan.stand.z };
+    const box = climbBody({ ...snap, y: snap.y + 0.02 });
+    if (!ctx.physics.isFree(box) || bodies(box) || validateClimb(ctx.physics, plan, this.pos.y, bodies) !== null) {
+      this.rejectClimb(ctx, plan);
+      return false;
+    }
+    if (!squad.requestClimb(this.id)) {
+      this.climb = null;
+      return false;
+    }
+    this.pos.x = snap.x;
+    this.pos.z = snap.z;
+    this.yaw = this.wantYaw = plan.faceYaw;
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.action = 'climb';
+    this.actionT = 0;
+    this.climbBlockedT = 0;
     return true;
+  }
+
+  /** Living bodies that block this climber (squad-mates and the player; a dodging player passes through). */
+  private bodyTest(ctx: SimContext): BodyTest {
+    const boxes: Box3[] = [];
+    for (const a of ctx.actors) if (a !== this && a.alive() && !passesThroughBodies(a)) boxes.push(a.bounds());
+    return (b) => boxes.some((o) => boxesOverlap(o, b));
+  }
+
+  /** Give up on a column: reject it and do not plan another climb for CLIMB.retryCooldown. */
+  private rejectClimb(ctx: SimContext, plan: ClimbPlan): void {
+    this.climbRejected.set(plan.key, ctx.time + CLIMB.retryCooldown);
+    this.climbRetryUntil = ctx.time + CLIMB.retryCooldown;
+    this.climb = null;
+    this.squad?.releaseClimb(this.id);
+  }
+
+  /**
+   * Let go of the wall: a mantle in progress is pulled back over the column (validated free), then the body falls —
+   * no hurt (a hit sets its own). Releases the token and rejects the column for CLIMB.retryCooldown.
+   */
+  private dropOff(ctx: SimContext, byHit: boolean): void {
+    const plan = this.climb;
+    if (plan) {
+      if (this.action === 'mantle') {
+        this.pos.x = plan.stand.x;
+        this.pos.z = plan.stand.z;
+      }
+      this.rejectClimb(ctx, plan);
+      if (!byHit) this.vel = { x: plan.normal.x * 1.5, y: 0, z: plan.normal.z * 1.5 };
+    }
+    this.mantleFrom = null;
+    this.climbBlockedT = 0;
+    this.grounded = false;
+    if (!byHit) this.endAction();
   }
 
   /** Progress bookkeeping toward the player; flips `unreachable` after NINJA_AI.unreachableTime without progress. */
@@ -1011,7 +1155,10 @@ export class NinjaActor implements EnemyActor {
     switch (this.action) {
       case 'hurt':
       case 'stagger':
-        if (t >= (this.action === 'hurt' ? NINJA.hurtTime : NINJA.staggerTime)) this.endAction();
+        if (t >= (this.action === 'hurt' ? NINJA.hurtTime : NINJA.staggerTime)) {
+          this.endAction();
+          this.flinchImmunity = NINJA.hurtImmunity;
+        }
         return;
       case 'windup':
         // track the player only while perceiving him; the lunge goes to the last OBSERVED position
@@ -1076,8 +1223,22 @@ export class NinjaActor implements EnemyActor {
           return;
         }
         this.yaw = this.wantYaw = plan.faceYaw;
-        this.pos.y = Math.min(plan.top, this.pos.y + CLIMB.speed * ctx.dt);
-        if (this.pos.y >= plan.top - 0.6) {
+        // re-validate the rest of the climb every step (B9–B11): solids / hazards → drop; a body → hold below the edge
+        const block = validateClimb(ctx.physics, plan, this.pos.y, this.bodyTest(ctx));
+        if (block === 'solid' || block === 'hazard') {
+          this.dropOff(ctx, false);
+          return;
+        }
+        const edge = plan.top - CLIMB.mantleStart;
+        if (block === 'body') {
+          this.climbBlockedT += ctx.dt;
+          if (this.climbBlockedT >= CLIMB.blockedHold) {
+            this.dropOff(ctx, false);
+            return;
+          }
+        } else this.climbBlockedT = 0;
+        this.pos.y = Math.min(edge, this.pos.y + CLIMB.speed * ctx.dt);
+        if (this.pos.y >= edge - 1e-6 && block === null) {
           this.action = 'mantle';
           this.actionT = 0;
           this.mantleFrom = { ...this.pos };
@@ -1092,12 +1253,27 @@ export class NinjaActor implements EnemyActor {
           this.endAction();
           return;
         }
+        const bodies = this.bodyTest(ctx);
+        const block = validateClimb(ctx.physics, plan, this.pos.y, bodies, true);
+        if (block === 'solid' || block === 'hazard') {
+          this.dropOff(ctx, false);
+          return;
+        }
+        // the next pose of the full body must be free of solids and bodies, and while a body occupies the sweep or the
+        // landing the body never moves over the edge: hold (≤ CLIMB.blockedHold), then drop
         const k = clamp(t / CLIMB.mantleTime, 0, 1);
-        const up = clamp(k * 2, 0, 1); // rise first, then over the edge
-        const over = clamp(k * 2 - 1, 0, 1);
-        this.pos.y = from.y + (plan.over.y - from.y) * up;
-        this.pos.x = from.x + (plan.over.x - from.x) * over;
-        this.pos.z = from.z + (plan.over.z - from.z) * over;
+        const next = this.mantlePose(plan, from, k);
+        const nb = climbBody(next);
+        if (bodies(nb) || !ctx.physics.isFree(nb) || (block === 'body' && k > 0.5)) {
+          this.actionT -= ctx.dt; // hold this pose
+          this.climbBlockedT += ctx.dt;
+          if (this.climbBlockedT >= CLIMB.blockedHold) this.dropOff(ctx, false);
+          return;
+        }
+        this.climbBlockedT = 0;
+        this.pos.x = next.x;
+        this.pos.y = next.y;
+        this.pos.z = next.z;
         if (k >= 1) {
           this.endAction();
           this.grounded = true;
@@ -1112,6 +1288,13 @@ export class NinjaActor implements EnemyActor {
       case 'none':
         return;
     }
+  }
+
+  /** Feet position at mantle progress k: rise at the column first, then move over the edge at the mantle elevation. */
+  private mantlePose(plan: ClimbPlan, from: Vec3, k: number): Vec3 {
+    const up = clamp(k * 2, 0, 1);
+    const over = clamp(k * 2 - 1, 0, 1);
+    return { x: from.x + (plan.over.x - from.x) * over, y: from.y + (plan.over.y - from.y) * up, z: from.z + (plan.over.z - from.z) * over };
   }
 
   /** Telegraph over: snap toward the last observed position, plan a hazard-safe lunge, sweep the wedge. */
