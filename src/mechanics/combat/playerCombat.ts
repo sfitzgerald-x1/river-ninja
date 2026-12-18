@@ -147,6 +147,9 @@ interface SwipeAction {
   activeDone: boolean;
   /** V2.4: the slide cut's body yaw on its first active frame (the wedge's heading is clamped around it). */
   cutYaw0?: number;
+  /** V2.5: the lowest / highest heading offsets used so far in this cut (the whole cut fits one window). */
+  cutLo?: number;
+  cutHi?: number;
   /** A step in another direction than the facing (the wide arc's sidestep, the back slash's hop), and from when (s). */
   stepYaw?: number;
   stepFrom?: number;
@@ -2033,13 +2036,26 @@ export class PlayerCombat implements PlayerCombatModule {
     // V2.3 B3: the slide cut's wedge FOLLOWS THE BODY — on every active frame along the motor's current yaw — V2.4:
     // CLAMPED to ± DEPTH.slideCutTurnMax of the body's yaw on the cut's FIRST active frame (crawl steering under a low
     // ceiling snaps the yaw to the stick; one cut must never sweep the whole ring)
+    // V2.5: the clamp limits the cut's TOTAL span — every heading used so far fits ONE window of that width (once it
+    // has swung the full width one way it cannot come back past the start)
     let yaw = a.yaw;
     if (a.move === 'slide') {
-      if (a.cutYaw0 === undefined && inActive(a.t, a.spec)) a.cutYaw0 = motor.yaw;
+      if (a.cutYaw0 === undefined && inActive(a.t, a.spec)) {
+        a.cutYaw0 = motor.yaw;
+        a.cutLo = 0;
+        a.cutHi = 0;
+      }
       const y0 = a.cutYaw0 ?? motor.yaw;
       const lim = (DEPTH.slideCutTurnMax * Math.PI) / 180;
       const off = Math.atan2(Math.sin(motor.yaw - y0), Math.cos(motor.yaw - y0));
-      yaw = y0 + clamp(off, -lim, lim);
+      const lo = a.cutLo ?? 0;
+      const hi = a.cutHi ?? 0;
+      const used = clamp(off, hi - lim, lo + lim);
+      if (a.cutYaw0 !== undefined) {
+        a.cutLo = Math.min(lo, used);
+        a.cutHi = Math.max(hi, used);
+      }
+      yaw = y0 + used;
     }
     return facingWedge(c, yaw, a.spec.radius, a.spec.arcDeg, a.spec.halfHeight);
   }
