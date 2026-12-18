@@ -114,7 +114,7 @@ describe('sprint', () => {
     expect(r.p.vel.z).toBeCloseTo(MOVE.sprintSpeed, 1);
     expect(r.p.motor.sprinting).toBe(true);
     r.run(30, { down: ['forward'] }); // X released, W still held: no latch
-    expect(r.p.body.sprintLatched).toBe(false);
+    expect(r.p.body.sprintHeld).toBe(false);
     expect(r.p.motor.sprinting).toBe(false);
     expect(r.p.vel.z).toBeCloseTo(MOVE.runSpeed, 1);
   });

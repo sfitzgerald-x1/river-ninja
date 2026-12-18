@@ -1,8 +1,8 @@
 // Test helpers for the player module (not used by game code).
 import type { Action, GameEvents, InputState, Level, Solid } from '../../core/contract';
-import { FIXED_DT } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT, GRAVITY, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
-import type { Vec3 } from '../../core/math';
+import { forwardFromYaw, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
 import type { PlayerCombatModule } from '../shared/player';
@@ -107,4 +107,47 @@ export function reach(r: Rig, cond: () => boolean, s: InputSpec | ((i: number) =
   const k = r.until(cond, s, n);
   if (k < 0) throw new Error(`${what}: not reached in ${n} steps — at ${JSON.stringify(r.p.pos)} (${r.p.motor.mode})`);
   return k;
+}
+
+/**
+ * CORE-ONLY probe (no motor): does core's physics stop a plain grounded body WALKING (1.4 m/s — main's core lets a
+ * slow body step up any slope; a fast one is already stopped at the toe) toward `yaw` from `start` from climbing more
+ * than 1 m? Gates the tests that depend on core's slope fix (d591e43): the motor's own steep-terrain rules (no standing
+ * on unwalkable terrain, v2.2 S1) must not open that gate by themselves.
+ */
+export function coreBlocksClimb(level: (l: Level) => void, start: Vec3, yaw: number, steps = 420, speed = 1.4): boolean {
+  const l = makeTestLevel();
+  level(l);
+  const ph = new Sim(l).physics;
+  const f = forwardFromYaw(yaw);
+  const body = { pos: { ...start }, vel: { x: 0, y: 0, z: 0 }, radius: BODY_SIZE.player.radius, height: BODY_SIZE.player.height };
+  let grounded = true;
+  let peak = start.y;
+  for (let i = 0; i < steps; i++) {
+    body.vel.x = f.x * speed;
+    body.vel.z = f.z * speed;
+    body.vel.y -= GRAVITY * FIXED_DT;
+    const c = ph.moveAndCollide(body, FIXED_DT, { wasGrounded: grounded, stepHeight: 0.4, snapDown: 0.3 });
+    grounded = c.grounded;
+    if (grounded && body.vel.y < 0) body.vel.y = 0;
+    peak = Math.max(peak, body.pos.y);
+  }
+  return peak - start.y < 1;
+}
+
+/**
+ * Is the player standing over terrain really too steep to stand on — the centre normal AND the normal a body radius
+ * uphill are both steeper than MAX_WALK_SLOPE_DEG (a steep centre with the flat top right uphill is a rounded lip the
+ * footprint stands on: the motor counts that as ground)?
+ */
+export function onSteepTerrain(r: Rig): boolean {
+  const t = r.sim.physics.terrain;
+  const { x, z } = r.p.pos;
+  const ny = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+  const n = t.normal(x, z);
+  if (n.y >= ny) return false;
+  const h = Math.hypot(n.x, n.z);
+  if (h < 1e-9) return true;
+  const R = BODY_SIZE.player.radius;
+  return t.normal(x - (n.x / h) * R, z - (n.z / h) * R).y < ny;
 }

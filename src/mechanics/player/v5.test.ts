@@ -6,7 +6,7 @@ import { FIXED_DT } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import type { MotorMode } from '../shared/player';
-import { rig, type InputSpec, type Rig } from './testkit';
+import { rig, type InputSpec, type Rig, onSteepTerrain } from './testkit';
 
 const DT = FIXED_DT;
 const flat = (solids: Solid[]) => (l: Level) => {
@@ -110,32 +110,39 @@ describe('3: a grounded wader on a steep bank keeps the plain body-box hazard te
     l.forts = [];
     l.decor = [];
   };
-  it('walking (7, 35) → (0, 45) into the river (the world repro (7, 265) → (0, 275), shifted): damage only once swimming / sunk, never while grounded', () => {
+  it('walking (7, 35) → (0, 45) into the river (the world repro (7, 265) → (0, 275), shifted): the 73° bank is not ground (v2.2 S1) — the wader slides in; damage only while swimming / sunk, never while grounded', () => {
     const r = rig({ x: 7, y: 0.4, z: 35 }, { level: steep });
     const yaw = Math.atan2(0 - 7, 45 - 35);
-    let groundedWet = 0;
     const atDamage: { mode: MotorMode; grounded: boolean }[] = [];
     // the hazard test runs after the motor step and emits before the return: capture the state it judged
     r.sim.events.on('playerDamaged', () => atDamage.push({ mode: r.p.motor.mode, grounded: r.p.motor.grounded }));
+    let groundedOnSteep = 0;
     for (let i = 0; i < 600 && atDamage.length === 0; i++) {
       r.step({ move: { x: 0, y: 0.35 }, yaw });
-      const w = r.sim.physics.waterAt(r.p.pos.x, r.p.pos.z);
-      if (r.p.motor.grounded && !!w && r.p.pos.y < w.surfaceY) groundedWet++;
+      if (r.p.motor.grounded && !r.p.body.groundSolid && onSteepTerrain(r)) groundedOnSteep++;
     }
-    expect(groundedWet).toBeGreaterThan(0); // the wader did stand on the steep bank with wet feet
+    expect(groundedOnSteep, 'never grounded on the unwalkable bank').toBe(0);
+    expect(atDamage.length, 'sliding into the zoned deep river is the normal hazard result').toBeGreaterThan(0);
     for (const d of atDamage) expect(d.mode === 'swim' || !d.grounded, JSON.stringify(d)).toBe(true);
   });
-  it('standing on the steep bank with wet feet over a deep centre sample is never charged', () => {
-    const r: Rig = rig({ x: 0, y: 0.4, z: 36 }, { level: steep });
-    // walk until grounded with the feet under the surface, then stand there
-    r.until(() => {
-      const w = r.sim.physics.waterAt(r.p.pos.x, r.p.pos.z);
-      return r.p.motor.grounded && !!w && r.p.pos.y < w.surfaceY - 0.02;
-    }, { move: { x: 0, y: 0.3 } }, 400);
+  it('standing GROUNDED with wet feet on a shelf edge over a deep centre sample (centre normal walkable) is never charged', () => {
+    // a shallow shelf (bed −0.1) ending in a one-cell drop to the deep bed: the centre stands over the deep flat bed while
+    // a back corner of the footprint rests on the shelf — grounded, feet 0.1 m under the surface, centre bed 1.6 m deep
+    const shelf = (l: Level) => {
+      steep(l);
+      // fine grid (5 cm) so the drop is one thin cell and the centre normal 0.3 m beyond it is flat
+      l.terrain = terrainFromFn(-10, 30, 0.05, 401, 601, (_x, z) => (z <= 40 ? -0.1 : -1.6));
+    };
+    const r: Rig = rig({ x: 0, y: -0.1, z: 40.3 }, { level: shelf });
+    r.run(5);
+    expect(r.p.pos.z, JSON.stringify(r.p.pos)).toBeCloseTo(40.3, 2);
+    expect(r.p.motor.grounded).toBe(true);
     const w = r.sim.physics.waterAt(r.p.pos.x, r.p.pos.z)!;
     expect(w).toBeTruthy();
+    expect(r.p.pos.y).toBeLessThan(w.surfaceY - 0.02);
     expect(r.sim.physics.groundHeight(r.p.pos.x, r.p.pos.z, r.p.pos.y).y).toBeLessThan(r.p.pos.y - 0.3); // deep centre sample
     r.run(120);
+    expect(r.p.motor.grounded).toBe(true);
     expect(r.events('playerDamaged')).toHaveLength(0);
   });
 });

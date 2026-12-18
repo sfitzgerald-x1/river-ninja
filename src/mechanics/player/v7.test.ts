@@ -1,6 +1,7 @@
-// Movement v2.2: the steep-slope slide (lead ruling). With core's slope fix (d591e43) an airborne body resting on
-// terrain steeper than MAX_WALK_SLOPE_DEG is pinned to the surface without being grounded; the motor slides it down the
-// fall line. Everything here needs that core fix: skipped (by name) while core does not block a 60° slope.
+// Movement v2.2: the steep-slope slide (lead ruling). Core pins an airborne body resting on terrain steeper than
+// MAX_WALK_SLOPE_DEG to the surface without grounding it; the motor slides it down the fall line. Most of this suite runs
+// on main's physics as is; only the "walking up is blocked" cases need core's slope fix (d591e43) and are skipped, by
+// name, while core does not block a 60° slope (the diagonal ones on a separate diagonal probe).
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -8,7 +9,8 @@ import { terrainFromFn } from '../../core/terrain';
 import { buildRiverValley } from '../../world';
 import { FREE, type MotorMode, type PlayerCombatModule } from '../shared/player';
 import { MOVE, PLAYER, STEALTH } from '../shared/tuning';
-import { rig, type InputSpec, type Rig } from './testkit';
+import { expectCleanSlide, watch } from './slidekit';
+import { coreBlocksClimb, rig, type InputSpec } from './testkit';
 
 const DT = FIXED_DT;
 /** Flat ground to z 10, then a slope rising at `deg` up to a plateau at y 12; optional river over z 0…10 (bed −2). */
@@ -26,53 +28,9 @@ const slope =
     l.decor = [];
   };
 /** Does core block sustained climbing of a 60° slope (the d591e43 fix)? */
-function coreBlocksSteep(): boolean {
-  const r = rig({ x: 0, y: 0, z: 7 }, { level: slope(60) });
-  let peak = 0;
-  for (let i = 0; i < 180; i++) {
-    r.step({ down: ['forward', 'sprint'] });
-    peak = Math.max(peak, r.p.pos.y);
-  }
-  return peak < 1;
-}
-const CORE_FIX = coreBlocksSteep();
+const CORE_FIX = coreBlocksClimb(slope(60), { x: 0, y: 0, z: 7 }, 0); // core only (the motor's own steep rules must not open the gate)
 const NEEDS = 'needs core slope fix d591e43 — skipped while core does not block a 60° slope';
 
-interface SlideTrace {
-  r: Rig;
-  maxStill: number; // longest run of steps resting on the slope with ~no speed
-  flips: number;
-  invalid: number;
-  slid: boolean;
-  endedOnGround: number; // step it ended grounded on walkable ground (−1: never)
-  peak: number;
-}
-/** Run `input` and watch the slide: stationary streaks on the slope, grounded flips, invalid poses. */
-function watch(r: Rig, input: (i: number) => InputSpec, steps: number): SlideTrace {
-  let still = 0;
-  let maxStill = 0;
-  let flips = 0;
-  let invalid = 0;
-  let slid = false;
-  let ended = -1;
-  let peak = r.p.pos.y;
-  let prevG = r.p.motor.grounded;
-  for (let i = 0; i < steps; i++) {
-    r.step(input(i));
-    const m = r.p.body;
-    peak = Math.max(peak, r.p.pos.y);
-    if (m.steepSliding) {
-      slid = true;
-      still = Math.hypot(m.vel.x, m.vel.z) < 0.1 && Math.abs(m.vel.y) < 0.6 ? still + 1 : 0;
-      maxStill = Math.max(maxStill, still);
-    } else still = 0;
-    if (m.grounded !== prevG) flips++;
-    prevG = m.grounded;
-    if (!r.sim.physics.isFree(r.p.bounds())) invalid++;
-    if (slid && ended < 0 && m.grounded && r.p.motor.mode === 'ground') ended = i;
-  }
-  return { r, maxStill, flips, invalid, slid, endedOnGround: ended, peak };
-}
 const jumpAtSlope = (deg: number) => {
   const r = rig({ x: 0, y: 0, z: 6 }, { level: slope(deg) });
   return watch(r, (i) => (i === 10 ? { down: ['forward', 'jump'], pressed: ['jump'] } : i < 40 ? { down: ['forward', 'jump'] } : {}), 300);
@@ -91,6 +49,7 @@ describe('steep-slope slide (works on main’s physics as is: core already pins 
       expect(t.r.sim.physics.terrain.normal(t.r.p.pos.x, t.r.p.pos.z).y).toBeGreaterThan(Math.cos((50 * Math.PI) / 180));
       expect(t.r.p.pos.z).toBeLessThan(10.4);
       expect(t.flips).toBeLessThanOrEqual(2);
+      expectCleanSlide(t, `${deg}°`);
     });
   it("while sliding the view reads 'slide' (feet-first down the fall line), grounded false, mode 'air'", () => {
     const r = rig({ x: 0, y: 0, z: 6 }, { level: slope(60) });
@@ -219,16 +178,7 @@ const gully = (l: Level) => {
   l.decor = [];
 };
 const DIAG = Math.PI / 4;
-function diagonalBlocks(): boolean {
-  const r = rig({ x: 4.6, y: 0, z: 4.6 }, { yaw: DIAG, level: diagonal(60) });
-  let peak = 0;
-  for (let i = 0; i < 180; i++) {
-    r.step({ down: ['forward', 'sprint'], yaw: DIAG });
-    peak = Math.max(peak, r.p.pos.y);
-  }
-  return peak < 1;
-}
-const CORE_DIAG = diagonalBlocks();
+const CORE_DIAG = coreBlocksClimb(diagonal(60), { x: 4.6, y: 0, z: 4.6 }, DIAG);
 
 describe('steep-slope slide: more shapes (main’s physics as is)', () => {
   it('zero input after BOTH jumps are spent: the slide reaches walkable ground by itself', () => {
@@ -292,7 +242,7 @@ describe.skipIf(!CORE_FIX)(`walking up a steep slope is blocked (${NEEDS})`, () 
       let maxZ = 0;
       const t = watch(r, (i) => {
         maxZ = Math.max(maxZ, r.p.pos.z);
-        return i >= 0 ? input : input;
+        return input;
       }, 240);
       expect(maxZ, 'reached the ramp').toBeGreaterThanOrEqual(9.5);
       expect(t.peak).toBeLessThanOrEqual(0.5);

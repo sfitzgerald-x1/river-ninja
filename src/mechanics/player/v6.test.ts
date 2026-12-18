@@ -3,10 +3,11 @@
 // blocked — the 55° / 70° cases depend on it and run only where core blocks a 60° slope).
 import { describe, expect, it } from 'vitest';
 import type { Level, Solid } from '../../core/contract';
+import { BODY_SIZE } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import type { MotorMode } from '../shared/player';
-import { onTop, rig, type InputSpec, type Rig } from './testkit';
+import { onTop, rig, type InputSpec, type Rig, coreBlocksClimb } from './testkit';
 
 const flat = (solids: Solid[]) => (l: Level) => {
   l.terrain = terrainFromFn(-60, -60, 2, 61, 61, () => 0);
@@ -105,7 +106,7 @@ function driveAt(deg: number, input: (i: number) => InputSpec, steps = 240, z0 =
   return { r, peak, flips, invalid, maxZ };
 }
 /** Does core block sustained climbing of a 60° slope (the d591e43 fix)? */
-const CORE_BLOCKS_STEEP = driveAt(60, () => ({ down: ['forward', 'sprint'] }), 180).peak < 1;
+const CORE_BLOCKS_STEEP = coreBlocksClimb(slope(60), { x: 0, y: 0, z: 7 }, 0); // core only: the motor's own steep rules must not open the gate
 
 describe('steep terrain: 35° and 45° slopes stay walkable', () => {
   for (const deg of [35, 45])
@@ -150,7 +151,8 @@ describe('item 5 (review B1): paired walls — the ledge actually found decides,
       for (let i = 0; i < 300; i++) {
         r.step({ down: ['forward', 'sprint'], yaw });
         if (seen.at(-1) !== r.p.motor.mode) seen.push(r.p.motor.mode);
-        if (r.p.motor.mode === 'wallRun') ranOn = true;
+        // the run is on the FIRST wall (it spans x ≤ 0.5; the adjacent ledge starts there)
+        if (r.p.motor.mode === 'wallRun' && r.p.pos.x + BODY_SIZE.player.radius <= 0.5) ranOn = true;
         if (onTop(r, 2.5, (s) => s.id === 1211)) onLedge = true;
       }
       expect(ranOn, 'reached and ran the first wall').toBe(true);
