@@ -431,11 +431,11 @@ export class Rig {
       this.closing = this.ground?.approach(v, this.groundSampler) ?? -v.vel.y;
       this.landing += clamp(smoothstep(3, 8, this.closing) - this.landing, -limit, limit);
     } else this.flight = this.landing = 0;
+    if (stroke(a)) seconds = 0.15;
+    else if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
     // The silks supply the breathing motion. Stay on the held shoulder
     // frame across charge resets so the VFX palm does not drift with IK.
-    if (this.silks && name === 'Idle_Loop' && !v.grounded) seconds = 1.35 * 0.77;
-    else if (stroke(a)) seconds = 0.15;
-    else if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
+    else if (this.silks && name === 'Idle_Loop' && !v.grounded) seconds = 1.35 * 0.77;
     else if (a === 'wallCling') seconds = 0;
     // Strike with the hips still low. Slide_Exit ends in a running stride;
     // leave it early and rise onto the same two world-space plants instead.
