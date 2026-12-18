@@ -118,6 +118,27 @@ describe('PhysicsWorld 3D', () => {
     }
   });
 
+  it('raycast never skips a terrain crest that lies between march samples (grid-line crest, flat shots)', () => {
+    // a 1 m ridge on the grid line z = 20, flat elsewhere
+    const l = { ...flat(), solids: [], terrain: terrainFromFn(-40, -40, 1, 81, 81, (_x, z) => (Math.abs(z - 20) < 0.01 ? 1 : 0)) };
+    const w = new PhysicsWorld(l);
+    // both endpoints are above the terrain at their own x/z, the crest between them is not
+    const h = w.raycast({ x: 0.3, y: 0.99, z: 19.7 }, { x: 0.3, y: 0.99, z: 20.4 });
+    expect(h).not.toBeNull();
+    expect(h!.point.z).toBeGreaterThan(19.7);
+    expect(h!.point.z).toBeLessThanOrEqual(20.0001);
+    // diagonal across cells: the bilinear surface can peak inside a cell; a ray grazing just below that peak hits
+    const l2 = { ...flat(), solids: [], terrain: terrainFromFn(-40, -40, 1, 81, 81, (x, z) => ((x === 5 && z === 5) || (x === 6 && z === 6) ? 1 : 0)) };
+    const w2 = new PhysicsWorld(l2);
+    expect(w2.raycast({ x: 5.0, y: 0.95, z: 5.0 - 0.6 }, { x: 5.0, y: 0.95, z: 5.0 + 0.6 })).not.toBeNull();
+    // and a ray above everything still misses
+    expect(w.raycast({ x: 0.3, y: 1.01, z: 19.7 }, { x: 0.3, y: 1.01, z: 20.4 })).toBeNull();
+    // the test level hill: the reviewer's repro (an arrow at 34 m/s across the 5.98 m crest at z = 20)
+    const tl = new PhysicsWorld(makeTestLevel());
+    const from = { x: 34, y: 5.975033, z: 19.72 };
+    if (tl.terrainHeight(34, 20) > from.y) expect(tl.raycast(from, { x: 34, y: from.y, z: 19.72 + 34 / 60 })).not.toBeNull();
+  });
+
   it('raycasts against boxes and terrain', () => {
     const w = new PhysicsWorld(flat());
     const hit = w.raycast({ x: 0, y: 2, z: 0 }, { x: 10, y: 2, z: 0 });

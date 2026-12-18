@@ -140,6 +140,20 @@ export function glint(c: Ctx, x: number, y: number, size: number, color: string)
   c.restore();
 }
 
+/** Two converging slashes, with a paper key line so the warning survives a dark forest. */
+export function portalFlick(c: Ctx, x: number, y: number, angle: number, progress: number, scale: number) {
+  c.save(); c.translate(x, y); c.rotate(angle);
+  const pulse = scale * (0.87 + 0.2 * progress + 0.07 * Math.sin(progress * 13));
+  c.scale(pulse, pulse);
+  for (let side = -1; side <= 1; side += 2) {
+    c.save(); c.rotate(side * 0.52); c.translate(-57, 0);
+    streak(c, 62, 17, P.paper, 57); streak(c, 59, 13, P.ink, 79);
+    c.translate(9, 0); streak(c, 49, 5.5, P.scarfRed, 16); c.restore();
+  }
+  glint(c, -9, 0, 10, P.enemyRed);
+  c.restore();
+}
+
 /** Brush punctuation, deliberately independent of installed fonts. */
 export function mark(c: Ctx, alert: boolean) {
   c.rotate(0.12);
