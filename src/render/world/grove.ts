@@ -4,7 +4,7 @@ import type { CharacterView, Level, Solid, Zone } from '../../core/contract';
 import { Stem } from './stems';
 import { CaneSpring } from './bamboo';
 import { WalkingPaths } from './paths';
-import { Forest, type Sapling, type readForest } from './nature';
+import { crownRange, Forest, type Sapling, type readForest } from './nature';
 import { Rng, type Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
@@ -320,7 +320,8 @@ export class Grove {
       // Match the distance snapshot used to partition stands, even on turns.
       const e = matrix.elements;
       const d2 = (e[12] - this.eye.x) ** 2 + (e[13] - this.eye.y) ** 2 + (e[14] - this.eye.z) ** 2;
-      if (d2 <= horizonDistance ** 2) continue;
+      const range=this.forest ? crownRange(kind,matrix,horizonDistance) : horizonDistance;
+      if (d2 <= range ** 2) continue;
       const mesh = this.horizon.get(kind)!;
       mesh.setMatrixAt(mesh.count++, matrix);
     }

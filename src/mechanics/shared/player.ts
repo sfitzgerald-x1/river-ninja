@@ -52,6 +52,16 @@ export interface MotorView {
   readonly sinceWallKick?: number;
   /** Optional: metres of air under the feet (to terrain / solids), 0 when grounded. */
   readonly airHeight?: number;
+  /**
+   * Optional: the direction the motor is PROPELLING toward this step, from the keys / stick held now — a world-space
+   * unit vector on the ground plane, zero when no direction is held. Combat's directional lights read it at the press.
+   */
+  readonly moveIntent?: { x: number; z: number };
+  /**
+   * Optional: what became of the last step's `snapTo` or `phaseStep` — 'applied' (the body moved; a phase step may
+   * have been shortened) or 'blocked' (nothing moved); absent when neither was asked. Combat refunds a blocked PHASE step.
+   */
+  readonly snapResult?: 'applied' | 'blocked';
   readonly pos: Vec3; // feet
   readonly vel: Vec3;
   /** Body facing yaw. */
@@ -152,14 +162,39 @@ export interface MotorDirective {
    * (the body follows the motion again), so locking on never slows traversal.
    */
   faceYaw?: number;
-  /** One-shot: set the body yaw immediately (swipe start toward the soft/locked target, assassination). */
+  /**
+   * One-shot: set the body yaw immediately (swipe start toward the soft/locked target, assassination). The SLIDE
+   * ignores it: a slide attack strikes along the slide (the body keeps facing its direction of travel).
+   */
   snapYaw?: number;
   /** One-shot: replace horizontal velocity before moving (swipe step, spin drive, plunge steering; ROOTED sends 0,0). */
   setVelXZ?: { x: number; z: number };
   /** One-shot: replace vertical velocity before moving (pogo, plunge). */
   setVelY?: number;
-  /** One-shot: teleport feet here if the body fits (assassination snap, the WARP ability). Motor ignores it when blocked. */
+  /**
+   * One-shot: teleport feet here if the body fits (the ASSASSINATION snap; short and scripted). Applies in ground, air,
+   * slide, dodge and swim; it ENDS climb, hang and wall run into 'air' (no ledge re-grab for MOVE.ledgeRegrabDelay);
+   * velocity is kept. The motor REFUSES ('blocked', nothing moves) a target the body does not fit, one that is more than
+   * MOVE.stepHeight ABOVE the current feet (a snap never grants height), or one more than 4.5 m away on the ground
+   * plane. The PHASE step does NOT use this: see `phaseStep`.
+   */
   snapTo?: Vec3;
+  /**
+   * One-shot: the PHASE step — a unit direction on the ground plane (world space). The MOTOR owns every rule, from
+   * ABILITY.phase, so no caller can ask for an invalid pose:
+   *  - travel is HORIZONTAL, at most `distance`; the whole body is SWEPT along it — the first solid (a closed gate, a
+   *    5 cm panel, a kill volume's face) ends it at the last free point; living bodies are passed through but the END
+   *    is never inside one (shortened to contact − 0.1 m);
+   *  - it never grants height: from the ground the path may follow WALKABLE ground up or down (≤ MAX_WALK_SLOPE_DEG,
+   *    steps ≤ MOVE.stepHeight) and a rise it could not walk ends it like a wall; from the air the feet keep their
+   *    height (it is not a landing: no double-jump, dash, kick-count or lift-budget refresh);
+   *  - the end needs standable, hazard-free ground within `safeDrop` below it (else shortened to the last point that
+   *    has it); never ends in deep water or a kill volume;
+   *  - shortened below `minDistance` → nothing moves.
+   * Result in `MotorView.snapResult`: 'applied' (moved; possibly shortened — read `pos`) or 'blocked' (nothing moved;
+   * combat refunds the half charge). From climb / hang / wall run it ends in 'air' as `snapTo` does.
+   */
+  phaseStep?: { x: number; z: number };
   /** One-shot: start a dodge this step exactly as if the dodge key had just been pressed (combat's late-lock dodge buffer). Subject to `allowDodge`. */
   dodgeNow?: boolean;
   /** Combat-granted invulnerability this step (assassination, warp i-frames, BERSERK: also no hitstun / knockback — the Player skips its hurt reaction entirely while set). */
@@ -176,6 +211,11 @@ export interface MotorDirective {
    * can still land (area attacks, fire): combat ends the phase on the Player's interrupt('hurt').
    */
   phased?: boolean;
+  /**
+   * VANISH this step (the PHASE step's 0.1 s blink): the Player publishes CharacterView.presence 0 and
+   * StealthProfile.untargetable (no body contact), without the still Phase's other rules.
+   */
+  vanish?: boolean;
   /** Extra noise radius this step (sword swing), merged into StealthProfile.noiseRadius by the Player. */
   noise?: number;
   /**
@@ -234,7 +274,8 @@ export interface CombatHud {
   abilities?: AbilityView[];
 }
 
-export type InterruptReason = 'hurt' | 'dead' | 'respawn' | 'dodge' | 'parkour';
+/** 'hazard': the Player was returned to safe ground by a hazard (deep water, kill volume) — it ends a still Phase. */
+export type InterruptReason = 'hurt' | 'dead' | 'respawn' | 'dodge' | 'parkour' | 'hazard';
 
 /** Implemented by src/mechanics/combat. Plugged into the Player actor. */
 export interface PlayerCombatModule {
