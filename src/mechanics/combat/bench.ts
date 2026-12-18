@@ -1559,6 +1559,8 @@ export const withFinisherReceivers =
   (make: EnemyMaker): EnemyMaker =>
   (spawn, level, deps) => {
     const inner = make(spawn, level, deps);
+    // (a REAL E-FINISH receiver — it publishes finishable() and answers `executed` itself — is used as it is)
+    if (typeof (inner as { finishable?: unknown }).finishable === 'function') return inner;
     const recv = inner.receiveHit.bind(inner);
     inner.receiveHit = (hit: HitInfo, ctx: SimContext) => {
       if ((hit.kind as string) !== 'finisher') return recv(hit, ctx);
