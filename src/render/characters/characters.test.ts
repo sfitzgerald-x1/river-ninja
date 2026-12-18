@@ -232,7 +232,8 @@ describe('3D character renderer', () => {
     }
   });
   it('updates King fury and bristle immediately while only the fur links carry hitch debt', async () => {
-    const renderer = new InkCharacterRenderer(), scene = new T.Scene();
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
     renderer.init(scene);
     await renderer.ready;
     const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6, hp: 1, maxHp: 10 };
@@ -2924,6 +2925,58 @@ describe('3D character renderer', () => {
     expect(r.parts.sword.matrixWorld.elements[13]).toBeGreaterThan(0.67);
     r.dispose();
   });
+  it.each([false, true])(
+    'follows the closest hearth in world space (named: %s) and goes dark out of range',
+    async (named) => {
+      const renderer = new InkCharacterRenderer();
+      const scene = new T.Scene();
+      const group = new T.Group();
+      group.position.x = 1;
+      const lamp = new T.PointLight(0xff8034, 8, 5);
+      lamp.position.set(1, 0.7, 0);
+      const other = new T.PointLight(0xffffff, 8, 5);
+      other.position.x = named ? 0 : 3;
+      if (named) lamp.name = 'hearth-light';
+      group.add(other, lamp);
+      scene.add(group);
+      renderer.init(scene);
+      await renderer.ready;
+      const v: CharacterView = {
+        ...hero(),
+        kind: 'ninja',
+        ninjaClass: 'bandit',
+        anim: 'sit',
+        pos: { x: 0, y: 0, z: 0 },
+      };
+      renderer.sync([v], FIXED_DT, 1);
+      const coat = scene.getObjectByName('ninja')!.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+      const light: T.Vector4 = coat.material.uniforms.hearth.value;
+      expect(light.x).toBe(2);
+      expect(light.w).toBeCloseTo(0.84);
+      lamp.intensity = 4;
+      renderer.sync([v], FIXED_DT, 2);
+      expect(light.w).toBeCloseTo(0.42);
+      // The nearest usable fallback must survive init, even if it was visited
+      // before the named lamp. No new traversal when the hearth goes dark.
+      other.position.set(1.5, 0.7, 0);
+      lamp.intensity = 0;
+      renderer.sync([v], FIXED_DT, 3);
+      expect(light.x).toBe(2.5);
+      expect(light.w).toBeCloseTo(0.75);
+      lamp.intensity = 8;
+      lamp.position.z = 10;
+      renderer.sync([v], FIXED_DT, 4);
+      expect(light.w).toBeCloseTo(0.75);
+      lamp.position.z = 0;
+      renderer.sync([v], FIXED_DT, 5);
+      expect(light.x).toBe(2);
+      expect(light.w).toBeCloseTo(0.84);
+      group.position.z = 10;
+      renderer.sync([v], FIXED_DT, 6);
+      expect(light.w).toBe(0);
+      renderer.dispose();
+    },
+  );
   it('keeps the bandit kit and untinted skin from camp sit through combat on a reused blade ID', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();
