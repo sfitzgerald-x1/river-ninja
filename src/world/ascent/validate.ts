@@ -454,10 +454,10 @@ export function sectionProblems(level: Level): string[] {
 export function reliefShapeProblems(level: Level): string[] {
   const info = RELIEF_OF.get(level);
   if (!info) return [];
-  // (cut 1A-2: checked on leg 1, where the carved valley is built; the later legs follow cut by cut. Faces within 4 m of
-  // the level's bounds — the culvert behind the gate — are outside the playable world.)
+  // (the whole map, the terrain's declared features exempt; faces within 4 m of the level's bounds are outside the
+  // playable world)
   const B = level.bounds;
-  const faces = sheerFaces(level, reliefFeatures(info).inFeature).filter((f) => legAt(f.x, f.z) === LEGS[0] && f.x > B.min.x + 4 && f.x < B.max.x - 4 && f.z > B.min.z + 4 && f.z < B.max.z - 4);
+  const faces = sheerFaces(level, reliefFeatures(info).inFeature).filter((f) => f.x > B.min.x + 4 && f.x < B.max.x - 4 && f.z > B.min.z + 4 && f.z < B.max.z - 4);
   return faces.slice(0, 6).map((f) => `relief: a sheer face ${f.h.toFixed(1)} m tall at (${f.x.toFixed(1)}, ${f.z.toFixed(1)}) outside the declared cliffs (> 70°, > 4 m)`).concat(faces.length > 6 ? [`relief: … ${faces.length - 6} more sheer faces`] : []);
 }
 

@@ -3,7 +3,7 @@ import type { Fort, Level, River, Solid } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
 import { bodyBox, PhysicsWorld } from '../core/physics';
-import { BAMBOO, BODY, DECOR_ROCK_MAX_H, DECOR_SIZE, ENVELOPE, FEET_LIFT, greatTrunk, plainTrunk, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
+import { BAMBOO, BODY, DECOR_ROCK_MAX_H, DECOR_SIZE, ENVELOPE, FEET_LIFT, greatTrunk, plainTrunk, RETURN_POSE_MIRROR, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
 import { bambooGroves, buildRiverValley, MAIN_ROUTE, ROOF_ROWS, routeLine, VALLEY_NAME, HOOK_SOLIDS, isThicketGrove, polyDist, valleySites } from './riverValley';
 import { SITE_HEIGHT_TOLERANCE, siteAt, siteDistance, siteTouching, type LandformHook } from './sites';
 import { roofProblems, type RoofRow } from './roofs';
@@ -165,16 +165,36 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
     if (surface !== null && surface - p.y > WADE_MAX) out.push(`${what} ${fmt(p)}: stands in ${(surface - p.y).toFixed(2)} m of water (max ${WADE_MAX})`);
     if (level.zones.some((z) => (z.kind === 'deepWater' || z.kind === 'killVolume') && boxesOverlap(z.box, body))) out.push(`${what} ${fmt(p)}: inside a hazard zone`);
     if (!returnPose) return 0;
-    // A VALID RETURN POSE (the motor's hazard return falls back on the checkpoint, then the spawn): the footprint fully
-    // supported (the ground under its rim varies ≤ the auto-step — no step or cliff edge under it), walkable ground,
-    // no hazard within 0.3 m of the footprint, above the kill cutoff (bounds.min.y + 2)
-    const rim = [[0, 0], ...Array.from({ length: 8 }, (_, i) => [Math.cos((i * Math.PI) / 4) * radius, Math.sin((i * Math.PI) / 4) * radius])].map(([dx, dz]) => phys.groundHeight(p.x + dx, p.z + dz, p.y + ENVELOPE.autoStep + 0.05).y);
-    const spread = Math.max(...rim) - Math.min(...rim);
-    if (spread > ENVELOPE.autoStep + 1e-6) out.push(`${what} ${fmt(p)}: not a return pose — the ground under its footprint varies ${spread.toFixed(2)} m (a step or an edge; ≤ ${ENVELOPE.autoStep})`);
-    if (phys.groundHeight(p.x, p.z, p.y + 0.05).solid === null && hf.slopeDeg(p.x, p.z) > ENVELOPE.walkSlopeDeg + 0.5) out.push(`${what} ${fmt(p)}: not a return pose — stands on a ${hf.slopeDeg(p.x, p.z).toFixed(0)}° slope (walkable ≤ ${ENVELOPE.walkSlopeDeg}°)`);
-    const near = box3(body.min.x - 0.3, body.min.y, body.min.z - 0.3, body.max.x + 0.3, body.max.y, body.max.z + 0.3);
-    if (level.zones.some((z) => (z.kind === 'deepWater' || z.kind === 'killVolume') && boxesOverlap(z.box, near))) out.push(`${what} ${fmt(p)}: not a return pose — a hazard zone within 0.3 m of its footprint`);
-    if (p.y < B.min.y + 2) out.push(`${what} ${fmt(p)}: not a return pose — below the kill cutoff (bounds.min.y + 2)`);
+    // A VALID RETURN POSE, by the motor's own predicates (RETURN_POSE, mirrored in metrics): the standing box inside the
+    // bounds; support sampled at the centre and four corners at ± 0.9 × radius — on a solid the centre within 0.05 of
+    // its top and every sample within 0.3, on terrain a normal y ≥ 0.8 and every sample within 0.5; the feet ≤ 0.4 over
+    // the ground under the centre; the box inflated 0.5 m sideways and 0.1 m down touches no kill volume or deep water;
+    // dry (feet > water + 0.02); feet strictly above bounds.min.y + 2. (The settle tolerance needs a physics step: the
+    // POC's level-health tests cover it.)
+    const R = RETURN_POSE_MIRROR;
+    const f = R.footprint * R.radius;
+    const from = p.y + R.maxLift + 0.05;
+    const samples = [[0, 0], [f, f], [-f, f], [f, -f], [-f, -f]].map(([dx, dz]) => phys.groundHeight(p.x + dx, p.z + dz, from));
+    const top = Math.max(...samples.map((q) => q.y));
+    const onSolid = samples[0].solid !== null;
+    const not = (why: string) => out.push(`${what} ${fmt(p)}: not a return pose — ${why}`);
+    const box = box3(p.x - R.radius, p.y, p.z - R.radius, p.x + R.radius, p.y + R.height, p.z + R.radius);
+    if (box.min.x < B.min.x || box.max.x > B.max.x || box.min.z < B.min.z || box.max.z > B.max.z || box.max.y > B.max.y) not('the standing box leaves the level bounds');
+    if (onSolid && Math.abs(samples[0].y - top) > R.solidCentreTol) not(`on a solid, its centre is ${(top - samples[0].y).toFixed(2)} m under the support top (≤ ${R.solidCentreTol})`);
+    const reach = onSolid ? R.supportReach : R.terrainSampleDrop;
+    const drop = Math.max(...samples.map((q) => top - q.y));
+    if (drop > reach + 1e-6) not(`a footprint sample is ${drop.toFixed(2)} m under the support top (≤ ${reach}: a step or an edge under the feet)`);
+    if (!onSolid) {
+      const deg = hf.slopeDeg(p.x, p.z);
+      const ny = Math.cos((deg * Math.PI) / 180);
+      if (ny < R.terrainNormalY - 1e-6) not(`stands on a ${deg.toFixed(0)}° slope (normal y ${ny.toFixed(2)} < ${R.terrainNormalY})`);
+    }
+    if (p.y - samples[0].y > R.maxLift + 1e-6) not(`the feet are ${(p.y - samples[0].y).toFixed(2)} m over the ground under the centre (≤ ${R.maxLift})`);
+    const haz = box3(box.min.x - R.hazardMarginXZ, box.min.y - R.hazardMarginY, box.min.z - R.hazardMarginXZ, box.max.x + R.hazardMarginXZ, box.max.y, box.max.z + R.hazardMarginXZ);
+    if (level.zones.some((z) => (z.kind === 'deepWater' || z.kind === 'killVolume') && boxesOverlap(z.box, haz))) not(`a hazard zone within ${R.hazardMarginXZ} m of the standing box`);
+    const surf = surfaceAt(p.x, p.z);
+    if (surf !== null && p.y <= surf + R.dryAbove) not(`not dry (water at ${surf.toFixed(2)}, feet ${p.y.toFixed(2)})`);
+    if (!(p.y > B.min.y + R.killCutoffAbove)) not(`at or below the kill cutoff (bounds.min.y + ${R.killCutoffAbove})`);
     return 0;
   };
   // (e) no terrain feature smaller than a footprint: heightfield cells ≥ 0.5 m
@@ -185,7 +205,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
     let lowest = Infinity;
     for (const h of level.terrain.heights) lowest = Math.min(lowest, h);
     for (const sd of level.solids) lowest = Math.min(lowest, sd.box.max.y);
-    if (B.min.y > lowest - 3) out.push(`bounds: min.y ${B.min.y.toFixed(2)} is within 3 m of the lowest ground (${lowest.toFixed(2)}) — the kill cutoff (bounds.min.y + 2) must lie well under every floor`);
+    if (B.min.y > lowest - RETURN_POSE_MIRROR.minBoundsBelowGround) out.push(`bounds: min.y ${B.min.y.toFixed(2)} is within ${RETURN_POSE_MIRROR.minBoundsBelowGround} m of the lowest ground (${lowest.toFixed(2)}) — the kill cutoff (bounds.min.y + 2) must lie well under every floor`);
   }
   onGround('player start', level.spawns.player, BODY.player.radius, ENVELOPE.standClearance, true);
   for (const c of level.checkpoints) onGround(`checkpoint ${c.id}`, c.pos, BODY.player.radius, ENVELOPE.standClearance, true);

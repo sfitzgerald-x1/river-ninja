@@ -557,6 +557,6 @@ describe('return poses (the valley)', () => {
     const m = structuredClone(v);
     const cp = m.checkpoints[2].pos;
     m.zones.push({ id: 99402, kind: 'killVolume', box: box3(cp.x + 0.5, cp.y - 1, cp.z - 1, cp.x + 1.5, cp.y + 2, cp.z + 1) });
-    expect(poses(m).join('\n')).toMatch(/checkpoint .*not a return pose — a hazard zone within 0\.3 m/);
+    expect(poses(m).join('\n')).toMatch(/checkpoint .*not a return pose — a hazard zone within 0\.5 m/);
   }, 120_000);
 });

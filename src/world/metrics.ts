@@ -157,3 +157,22 @@ export const DECOR_SIZE: Record<string, { h: number; w: number }> = {
   bridge: { h: 1.2, w: 4.5 },
   mist: { h: 9, w: 36 },
 };
+
+/** THE MOTOR'S RETURN POSE (mirrors `RETURN_POSE` in src/mechanics/shared/tuning.ts — src/world stays core-only; the POC's
+ *  returnPose test asserts they are equal). The spawn, every checkpoint and every section start must satisfy it: the
+ *  motor's hazard return falls back on them, and a level where none does makes that return lethal. */
+export const RETURN_POSE_MIRROR = {
+  radius: 0.35,
+  height: 1.7,
+  footprint: 0.9,
+  killCutoffAbove: 2,
+  minBoundsBelowGround: 3,
+  supportReach: 0.3,
+  solidCentreTol: 0.05,
+  terrainNormalY: 0.8,
+  terrainSampleDrop: 0.5,
+  maxLift: 0.4,
+  hazardMarginXZ: 0.5,
+  hazardMarginY: 0.1,
+  dryAbove: 0.02,
+} as const;
