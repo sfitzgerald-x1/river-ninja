@@ -50,6 +50,7 @@ export function washes(map: T.Texture) {
     flash: { value: 0 },
     fade: { value: 1 },
     charge: { value: 0 },
+    tension: { value: 0 },
     phantom: { value: 0 },
     presence: { value: 1 },
     portal: { value: new T.Vector3() },
@@ -115,7 +116,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       ${peel}
       uniform mat4 sockets[${joints.length}];
       varying vec3 rest;
-      uniform float charge;
+      uniform float charge, tension;
       attribute vec3 swatch;
       varying vec3 dye,n;
       varying float grazing;
@@ -134,7 +135,11 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           dye.y=SKIN_TINT;
         #else
           mat4 joint=sockets[int(swatch.x)];
-          vec3 p=(joint*vec4(position,1.)).xyz;
+          // A fine stroke is swallowed by the compositor's edge pass. Widen
+          // just the serving near the nock at full tension, not the limb tips.
+          vec3 point=position;
+          if(swatch.y==9. && swatch.z>0.) point.xy*=1.+tension*(1.-smoothstep(.19,.31,position.z))*3.4;
+          vec3 p=(joint*vec4(point,1.)).xyz;
           vec3 norm=normalize(mat3(joint)*normal);
         #endif
         n=mat3(modelMatrix)*norm;
@@ -156,6 +161,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       common +
       inkWash +
       `
+      uniform float tension;
       varying vec3 rest;
       varying vec3 dye,n;
       varying float grazing;
@@ -212,6 +218,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==1.) col*=mix(vec3(1.),vec3(.55,.32,.6),phantom);
           if(k==3.) col=vec3(.024,.017,.024)+grain*.014;
           if(k==4.) col=paper;
+          if(k==9.) col=mix(carbon,vec3(.98,.68,.23)+.09*grain,tension*(1.-smoothstep(.21,.46,rest.z)));
           if(k==5. || k==6.) col=mix(col,vec3(1.,.94,.61),charge);
           if(k==7.) col=vec3(.13,.0,.0)+vec3(.64,.034,.015)*exp(-abs(st.y-.48)*10.);
           finishInk(col);

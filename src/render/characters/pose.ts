@@ -6,7 +6,7 @@ import type { Library } from './library';
 import { enemyTime, swipeTime } from './strikes';
 import { Motion } from './motion';
 import { Contacts } from './contacts';
-import { Bow } from './bow';
+import { Bow, drawingBow } from './bow';
 
 const actions: Partial<Record<AnimState, string>> = {
   walk: 'Walk_Loop',
@@ -267,10 +267,12 @@ export class Rig {
       return a === 'wallRun' ? `WallRun_${right ? 'R' : 'L'}_Loop` : `WallRun_Jump_${right ? 'R' : 'L'}`;
     if (this.contacts.clip) return this.contacts.clip;
     if (v.ninjaClass === 'archer') {
-      if (a === 'bowDraw' || (a === 'windup' && v.telegraph !== 'slash'))
+      if (drawingBow(v) || a === 'bowRelease') {
+        this.strike = 'Idle_Loop'; // recover with the bow lowered
+        if (a === 'bowRelease') return v.comboIndex > 0 ? 'Bow_RapidShoot_Loop' : 'Bow_Shoot';
         return v.animProgress < 0.48 ? 'Bow_Notch' : 'Bow_Aim_Neutral';
-      if (a === 'bowRelease' || a === 'throw') return v.comboIndex > 0 ? 'Bow_RapidShoot_Loop' : 'Bow_Shoot';
-      if (a === 'recover' && this.active?.getClip().name.startsWith('Bow_')) return 'Bow_Shoot';
+      }
+      if (a === 'throw') return (this.strike = 'OverhandThrow');
     }
     if (
       v.ninjaClass === 'phantom' &&
@@ -321,8 +323,8 @@ export class Rig {
       if (name === 'Bow_Notch') seconds = p * clip.duration;
       else if (a === 'windup' || a === 'bowDraw') seconds = 0;
       else if (name === 'Bow_RapidShoot_Loop') seconds = p * clip.duration;
-      else seconds = (a === 'recover' ? 0.55 + 0.45 * p : 0.55 * p) * clip.duration;
-    } else if ((!layer && timed.has(a)) || (a === 'alerted' && this.boss)) {
+      else seconds = 0.55 * p * clip.duration;
+    } else if ((!layer && timed.has(a) && name !== 'Idle_Loop') || (a === 'alerted' && this.boss)) {
       let t = p;
       if (a === 'swipe' || a === 'airSwipe') t = swipeTime(p, v.comboIndex, a === 'airSwipe');
       if (a === 'windup' || striking || a === 'recover') t = enemyTime(name, a, p);
@@ -372,7 +374,7 @@ export class Rig {
       name.endsWith('_Loop') || (name === 'Sword_Idle' && a !== 'alerted')
         ? seconds % clip.duration
         : Math.min(seconds, clip.duration - 1e-5);
-    if (name === 'Bow_Aim_Neutral' || (name.startsWith('Bow_') && (a === 'throw' || a === 'bowRelease'))) {
+    if (name === 'Bow_Aim_Neutral' || (name.startsWith('Bow_') && a === 'bowRelease')) {
       const pitch = v.aim?.y ?? 0;
       const target = this.lib.clips.get(pitch > 0 ? 'Bow_Aim_Up' : 'Bow_Aim_Down')!;
       if (this.pitch?.getClip() !== target) {
@@ -380,7 +382,7 @@ export class Rig {
         this.pitch = this.mixer.clipAction(target).reset().play();
         this.pitch.paused = true;
       }
-      const w = clamp(Math.abs(pitch) / 0.55, 0, 1) * (a === 'throw' || a === 'bowRelease' ? 1 - p : 1);
+      const w = clamp(Math.abs(pitch) / 0.55, 0, 1) * (a === 'bowRelease' ? 1 - p : 1);
       act.weight = 1 - w;
       this.pitch.weight = w;
     } else if (this.pitch) {
@@ -536,8 +538,7 @@ export class Rig {
     this.yaw = v.yaw;
     if (n && (run || climb)) this.yaw = yawOf(n) + (run ? ((right ? -1 : 1) * Math.PI) / 2 : Math.PI);
     if (a === 'throw' && v.aim && (v.kind !== 'player' || Math.hypot(v.vel.x, v.vel.z) < 0.3)) this.yaw = yawOf(v.aim);
-    if (v.ninjaClass === 'archer' && (a === 'windup' || a === 'bowDraw' || a === 'bowRelease') && v.aim)
-      this.yaw = yawOf(v.aim);
+    if (v.ninjaClass === 'archer' && (drawingBow(v) || a === 'bowRelease') && v.aim) this.yaw = yawOf(v.aim);
     this.contacts.update(v, this.yaw);
     this.scene.scale.setScalar(this.scale);
     this.animate(v, dt, right);
@@ -591,12 +592,16 @@ export class Rig {
         this.nodes,
         this.yaw,
         v.grounded &&
+          v.height >= 1.35 &&
           !this.motion?.rolling &&
           (a === 'run' ||
             a === 'sprint' ||
             a === 'skid' ||
+            a === 'walk' ||
+            a === 'idle' ||
             (a === 'throw' && v.kind === 'player' && this.motion!.intensity > 0)),
         this.fade,
+        dt,
       );
     if ((n && (climb || run)) || a === 'climb') this.fitWall(v, right);
     else if (a === 'vault' || (a === 'mantle' && !this.contacts.clip) || (a === 'slam' && !this.boss)) {
@@ -604,7 +609,7 @@ export class Rig {
       this.scene.position.y = Math.min(0, foot + 0.065);
       this.scene.updateMatrixWorld(true);
     }
-    if (a === 'throw' && v.aim && v.ninjaClass !== 'archer') this.groundedAim(v);
+    if (a === 'throw' && v.aim) this.groundedAim(v);
     if (v.height < 1.35) this.parts.sash.matrixWorld.makeScale(0, 0, 0);
     if (a === 'slide')
       for (const j of ['hips', 'thighR', 'thighL', 'armR', 'armL'] as const)

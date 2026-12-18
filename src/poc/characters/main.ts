@@ -365,7 +365,7 @@ function frame(now: number) {
   const stars = views
     .filter((v) => v.anim === 'bowRelease' || (v.anim === 'throw' && v.animProgress >= release(v)))
     .map((v) => {
-      const archer = v.ninjaClass === 'archer';
+      const archer = v.anim === 'bowRelease';
       const f = archer ? v.aim! : forwardFromYaw(v.yaw),
         d = archer ? 0.91 + v.animTime * 12 : 0.74 + (v.animProgress - release(v)) * 4;
       return {
@@ -374,7 +374,7 @@ function frame(now: number) {
         owner: v.kind === 'player' ? ('player' as const) : ('enemy' as const),
         pos: { x: v.pos.x + d * f.x, y: archer ? 1.32 + d * f.y : 1, z: v.pos.z + d * f.z },
         vel: f,
-        spin: time * 23,
+        spin: archer ? 0 : time * 23,
         stuck: v.animProgress === 1,
       };
     });

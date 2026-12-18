@@ -302,6 +302,7 @@ function archer(b: Brush) {
   );
   b.plate(black, 0, 0.16, 0, 0.77, 0.047, 0.72, 1);
   b.plate(red, 0, 0.426, 0, 0.34, 0.046, 0.34, 0.68);
+  const bowSilk = 9;
   b.joint = 'bow';
   for (const sign of [-1, 1]) {
     b.loft(
@@ -323,16 +324,19 @@ function archer(b: Brush) {
   for (const j of ['topString', 'bottomString'] as const) {
     b.joint = j;
     b.loft(
-      black,
+      bowSilk,
       [
-        [0, 0, 0, 0.004],
-        [0, 0, 1, 0.004],
+        [0, 0, 0, 0.005],
+        [0, 0, 0.19, 0.005],
+        [0, 0, 0.31, 0.005],
+        [0, 0, 1, 0.005],
       ],
       6,
       0.001,
     );
   }
   b.joint = 'arrow';
+  b.oval(bowSilk, 0, 0, 0.103, 0.024, 0.026, 0.029, 0, 8);
   b.loft(
     black,
     [

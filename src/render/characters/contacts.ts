@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { BODY_SIZE, type CharacterView } from '../../core/contract';
 import { clamp, smoothstep } from '../../core/math';
+import { align } from './align';
 
 // UAL at ninja scale: 53 cm between alternating vertical grips, 36 cm sideways.
 // The motor owns continuous travel. Sample the performance by *actual* travel,
@@ -38,20 +39,21 @@ export class Contacts {
     this.saved[this.count++].copy(bone.quaternion);
   }
   private readonly stance = [
-    { lock: false, point: new T.Vector3() },
-    { lock: false, point: new T.Vector3() },
+    { lock: false, point: new T.Vector3(), step: 0, braking: false },
+    { lock: false, point: new T.Vector3(), step: 0, braking: false },
   ];
   private readonly origin = new T.Vector3();
   private readonly ankle = new T.Vector3();
   private moving = false;
   // Plant in world XZ, never in the actor's turning frame. Keep the authored
   // vertical roll of the shoe; release on lift, teleport or an unreachable step.
-  plant(v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number, active: boolean, fade: number) {
+  plant(v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number, active: boolean, fade: number, dt: number) {
     const travel = this.origin.distanceToSquared(v.pos);
     this.origin.copy(v.pos);
     this.moving = active && travel <= 1 && (travel > 1e-10 || this.moving);
     if (!this.moving) {
       this.stance[0].lock = this.stance[1].lock = false;
+      this.stance[0].step = this.stance[1].step = 0;
       return;
     }
     const cos = Math.cos(yaw),
@@ -69,33 +71,60 @@ export class Contacts {
         const lift = (0.05 + 0.024 * lead) * step - foot.y;
         if (lift > 0) {
           state.lock = false;
+          state.step = 0;
           this.target.setFromMatrixPosition(ankle.matrixWorld);
           this.target.y += lift;
           this.solve(ankle, this.target);
           continue;
         }
       }
-      if (foot.y > 0.085) {
+      if (foot.y > 0.085 && state.step === 0) {
         state.lock = false;
         continue;
       }
       const x = v.pos.x + foot.x * cos + foot.z * sin,
         z = v.pos.z - foot.x * sin + foot.z * cos;
       if (!state.lock) {
-        if (foot.y < 0.017) {
+        // Carry a braking plant into idle, but don't start new idle locks.
+        if (v.anim === 'idle') continue;
+        // The leading shoe rolls onto its outside edge as the skid settles.
+        const braking = v.anim === 'skid';
+        if (foot.y < (braking && v.vel.x * v.vel.x + v.vel.z * v.vel.z < 5 * 5 ? 0.032 : 0.017)) {
           state.lock = true;
-          state.point.set(x, 0, z);
+          state.braking = braking;
+          state.point.x = x;
+          state.point.z = z;
         }
         continue;
       }
       const dx = state.point.x - x,
         dz = state.point.z - z,
         d2 = dx * dx + dz * dz;
-      const w = (1 - smoothstep(0.022, 0.085, foot.y)) * Math.min(1, 0.214 / Math.sqrt(Math.max(d2, 1e-10)));
-      // Under extreme braking, yield the anchor instead of snapping back to
-      // the uncorrected clip or overextending the knee.
-      if (d2 > 0.214 * 0.214) state.point.set(x + w * dx, 0, z + w * dz);
-      this.target.set((dx * cos - dz * sin) * w, 0, (dx * sin + dz * cos) * w);
+      // A pivot may turn through several gait clips while the toe is down.
+      // If it runs out of reach, lift before releasing its world-space anchor.
+      // Keep the same step clock across skid → walk → run → sprint.
+      let w = 1 - smoothstep(0.032, 0.085, foot.y),
+        dy = 0;
+      // Sprint_Exit leaves the left toe behind the hips. Let the leading
+      // shoe push off first while this foot supports the initial turn.
+      const pivot = state.braking && i === 0 && this.stance[1].lock && this.stance[1].step < 0.19;
+      const reach = pivot ? 0.64 : 0.24;
+      if (state.step > 0 || (d2 > reach * reach && foot.y < 0.032)) {
+        const t = (state.step = Math.min(1, state.step + dt / 0.14));
+        const lift = Math.sin(Math.PI * t);
+        w = 1 - smoothstep(0.11, 1, t);
+        dy = Math.max(0, 0.014 + 0.135 * lift - foot.y);
+        if (t === 1) {
+          state.step = 0;
+          state.braking = false;
+          state.lock = foot.y < 0.017;
+          if (state.lock) {
+            state.point.x = x;
+            state.point.z = z;
+          }
+        }
+      } else if (foot.y < 0.016) dy = 0.016 - foot.y;
+      this.target.set((dx * cos - dz * sin) * w, dy, (dx * sin + dz * cos) * w);
       this.solve(ankle, this.target.add(this.ankle.setFromMatrixPosition(ankle.matrixWorld)));
     }
   }
@@ -189,12 +218,31 @@ export class Contacts {
   private tip = new T.Quaternion();
   private rotate(bone: T.Object3D, from: T.Vector3, to: T.Vector3) {
     bone.parent!.getWorldQuaternion(this.parent).invert();
-    this.q.setFromUnitVectors(
-      from.normalize().applyQuaternion(this.parent),
-      to.normalize().applyQuaternion(this.parent),
-    );
+    align(this.q, from.applyQuaternion(this.parent), to.applyQuaternion(this.parent));
     bone.quaternion.premultiply(this.q);
     bone.updateMatrixWorld(true);
+  }
+  // Law of cosines: write the upper link and reachable endpoint to scratch.
+  // Keeping the triangle math separate from the matrix updates lets the JIT
+  // inline the scalar vector operations without boxing intermediate results.
+  private triangle(goal: T.Vector3) {
+    const a = this.start,
+      b = this.mid;
+    const bend = this.pole.subVectors(b, a);
+    const second = this.delta.subVectors(this.end, b);
+    const l1sq = bend.lengthSq(),
+      l2sq = second.lengthSq();
+    const l1 = Math.sqrt(l1sq),
+      l2 = Math.sqrt(l2sq);
+    const axis = this.axis.subVectors(goal, a);
+    const distance = Math.sqrt(axis.lengthSq());
+    const d = clamp(distance, Math.abs(l1 - l2) + 0.001, l1 + l2 - 0.001);
+    axis.multiplyScalar(1 / (distance || 1));
+    const along = (l1sq - l2sq + d * d) / (2 * d);
+    bend.addScaledVector(axis, -bend.dot(axis));
+    const k = Math.sqrt(Math.max(0, l1sq - along * along) / (bend.lengthSq() || 1));
+    bend.multiplyScalar(k).addScaledVector(axis, along);
+    axis.multiplyScalar(d).add(a);
   }
   private solve(wrist: T.Object3D, goal: T.Vector3) {
     const lower = wrist.parent!,
@@ -206,21 +254,11 @@ export class Contacts {
     const a = this.start.setFromMatrixPosition(upper.matrixWorld),
       b = this.mid.setFromMatrixPosition(lower.matrixWorld),
       c = this.end.setFromMatrixPosition(wrist.matrixWorld);
-    const l1 = a.distanceTo(b),
-      l2 = b.distanceTo(c);
-    const axis = this.axis.subVectors(goal, a);
-    const d = clamp(axis.length(), Math.abs(l1 - l2) + 0.001, l1 + l2 - 0.001);
-    axis.normalize();
-    const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
-    const bend = this.pole.subVectors(b, a);
-    bend
-      .addScaledVector(axis, -bend.dot(axis))
-      .setLength(Math.sqrt(Math.max(0, l1 * l1 - along * along)))
-      .addScaledVector(axis, along);
-    this.rotate(upper, this.delta.subVectors(b, a), bend);
+    this.triangle(goal);
+    this.rotate(upper, this.delta.subVectors(b, a), this.pole);
     b.setFromMatrixPosition(lower.matrixWorld);
     c.setFromMatrixPosition(wrist.matrixWorld);
-    this.rotate(lower, c.sub(b), this.delta.copy(a).addScaledVector(axis, d).sub(b));
+    this.rotate(lower, c.sub(b), this.axis.sub(b));
     wrist.quaternion.copy(lower.getWorldQuaternion(this.parent).invert()).multiply(this.tip);
     wrist.updateMatrixWorld(true);
   }

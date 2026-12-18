@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 import { clamp, damp, smoothstep } from '../../core/math';
+import { align } from './align';
 
 const xAxis = new T.Vector3(1, 0, 0);
 const zAxis = new T.Vector3(0, 0, 1);
@@ -108,21 +109,42 @@ export class Motion {
     item.active = true;
     this.changed[this.count++] = item;
   }
-  private rotate(item: Offset, axis: T.Vector3, angle: number) {
-    if (!angle) return;
+  // Keep floating-point arguments on the rig: V8 otherwise boxes each angle,
+  // direction component and blend weight at non-inlined helper calls.
+  private readonly arc = new Float64Array(4);
+  private angle = 0;
+  private weight = 0;
+  private rotate(item: Offset, axis: T.Vector3) {
+    if (!this.angle) return;
     this.save(item);
     const bone = item.bone;
     const local = this.axis.copy(axis).applyQuaternion(bone.parent!.getWorldQuaternion(this.inv).invert());
-    bone.quaternion.premultiply(this.rot.setFromAxisAngle(local, angle));
+    bone.quaternion.premultiply(this.rot.setFromAxisAngle(local, this.angle));
   }
-  private aim(item: Offset, end: T.Object3D, x: number, y: number, z: number, weight: number) {
+  private aim(item: Offset, end: T.Object3D) {
     this.save(item);
     const bone = item.bone;
     const local = bone.parent!.getWorldQuaternion(this.inv).invert();
-    const direction = this.dir.set(x, y, z).normalize().applyQuaternion(local);
-    const from = this.axis.copy(end.position).normalize().applyQuaternion(bone.quaternion);
-    this.rot.setFromUnitVectors(from, direction).multiply(bone.quaternion);
-    bone.quaternion.slerp(this.rot, weight);
+    const direction = this.dir.applyQuaternion(local);
+    const from = this.axis.copy(end.position).applyQuaternion(bone.quaternion);
+    align(this.rot, from, direction);
+    this.swing(bone);
+  }
+  private swing(bone: T.Object3D) {
+    // The delta starts at identity, so its w already gives cos(half angle).
+    // Scale the arc directly instead of materializing the target pose and
+    // taking another dot product to interpolate back from it.
+    const q = this.rot;
+    if (q.w < 1) {
+      const half = Math.acos(q.w),
+        weighted = half * this.weight;
+      const k = Math.sin(weighted) / Math.sin(half);
+      this.arc[0] = q.x * k;
+      this.arc[1] = q.y * k;
+      this.arc[2] = q.z * k;
+      this.arc[3] = Math.cos(weighted);
+      bone.quaternion.premultiply(q.fromArray(this.arc));
+    }
   }
   update(v: CharacterView, dt: number) {
     const { x, y, z } = v.vel,
@@ -212,44 +234,53 @@ export class Motion {
     // Pitch the pelvis too, but counter-rotate both thighs. The planted feet
     // remain on their measured UAL trajectories, independent of torso lean.
     const hips = pitch * 0.39;
-    this.rotate(this.pelvis, xAxis, hips);
+    this.angle = hips;
+    this.rotate(this.pelvis, xAxis);
+    // Extend in flight only. Either toe keeps its native velocity through
+    // the plant (left at .04–.20, right at .54–.70 of the cycle).
+    const split = fast && !red ? Math.cos(cycle - 0.91 * 2 * Math.PI) : 0;
+    const reach = split && fast * 0.21 * split * smoothstep(0.57, 1, Math.abs(split));
+    const tuck = air ? airborne * smoothstep(-14, -3, v.vel.y) : 0;
     for (let side = 0; side < 2; side++) {
-      const thigh = this.limbs[side].thigh;
-      this.rotate(thigh, xAxis, -hips);
-      // Extend in flight only. Either toe keeps its native velocity through
-      // the plant (left at .04–.20, right at .54–.70 of the cycle).
-      if (fast && !red) {
-        const split = Math.cos(cycle - 0.91 * 2 * Math.PI);
-        const reach = fast * 0.21 * split * smoothstep(0.57, 1, Math.abs(split));
-        this.rotate(thigh, xAxis, side === 0 ? -reach : reach);
-      }
-      if (air) {
-        const tuck = airborne * smoothstep(-14, -3, v.vel.y);
-        this.rotate(thigh, xAxis, -tuck * (side === 0 ? 0.67 : 0.17));
-        this.rotate(this.limbs[side].calf, xAxis, tuck * 0.48);
+      this.angle = -hips + (side === 0 ? -reach - 0.67 * tuck : reach - 0.17 * tuck);
+      this.rotate(this.limbs[side].thigh, xAxis);
+      if (tuck) {
+        this.angle = tuck * 0.48;
+        this.rotate(this.limbs[side].calf, xAxis);
       }
     }
     const skim = a === 'waterSkim' ? 0.11 * clamp(v.animTime / 0.1, 0, 1) : 0;
-    this.rotate(this.spine, xAxis, pitch - hips + skim);
-    this.rotate(this.spine, zAxis, -bank);
-    this.rotate(this.head, xAxis, -(pitch + skim) * 0.75);
-    this.rotate(this.head, zAxis, bank * 0.28);
+    this.angle = pitch - hips + skim;
+    this.rotate(this.spine, xAxis);
+    this.angle = -bank;
+    this.rotate(this.spine, zAxis);
+    this.angle = -(pitch + skim) * 0.75;
+    this.rotate(this.head, xAxis);
+    this.angle = bank * 0.28;
+    this.rotate(this.head, zAxis);
     if (wall) {
       // Trail a palm along the wall; the contact solver plants the fingers.
       const arm = this.limbs[right ? 1 : 0];
-      this.aim(arm.upper, arm.lower.bone, wallSide * 0.6, 0.32, -0.68, 0.86 * fade);
-      this.aim(arm.lower, arm.hand, wallSide * 0.7, 0.2, -0.58, 0.84 * fade);
+      this.weight = 0.86 * fade;
+      this.dir.set(wallSide * 0.6, 0.32, -0.68);
+      this.aim(arm.upper, arm.lower.bone);
+      this.weight = 0.84 * fade;
+      this.dir.set(wallSide * 0.7, 0.2, -0.58);
+      this.aim(arm.lower, arm.hand);
     } else if (fast || air) {
       const p = v.animProgress;
       const sweep = a === 'throw' ? 1 - smoothstep(0, 0.16, p) + smoothstep(0.73, 1, p) : 1;
       if (!sweep) return;
+      this.weight = air ? airborne * 0.78 : fast * 0.98 * sweep;
+      const swing = Math.sin(cycle);
       for (let side = 0; side < 2; side++) {
         const arm = this.limbs[side];
         const sign = side === 0 ? 1 : -1;
-        const pump = Math.sin(cycle) * sign;
-        const weight = air ? airborne * 0.78 : fast * 0.98 * sweep;
-        this.aim(arm.upper, arm.lower.bone, sign * (air ? 0.86 : 0.42), -0.14 + 0.45 * pump, -1, weight);
-        this.aim(arm.lower, arm.hand, sign * 0.32, -0.09 + 0.37 * pump, -1, weight);
+        const pump = swing * sign;
+        this.dir.set(sign * (air ? 0.86 : 0.42), -0.14 + 0.45 * pump, -1);
+        this.aim(arm.upper, arm.lower.bone);
+        this.dir.set(sign * 0.32, -0.09 + 0.37 * pump, -1);
+        this.aim(arm.lower, arm.hand);
       }
     }
   }

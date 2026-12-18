@@ -1,8 +1,8 @@
 import * as T from 'three';
 import type { CharacterKind, CharacterView, CharacterRenderer, ProjectileView } from '../../core/contract';
-import { clamp } from '../../core/math';
+import { clamp, smoothstep } from '../../core/math';
 import { model } from './model';
-import { arrowGeometry } from './bow';
+import { arrowGeometry, drawingBow } from './bow';
 import { unravel } from './unravel';
 import { brushTexture, paint, washes } from './paint';
 import { Rig } from './pose';
@@ -69,6 +69,7 @@ class ActorInk {
     this.wash.fade.value = v.hidden ? 0.48 : v.invulnerable ? 0.66 : 1;
     this.wash.flash.value = clamp(v.hitFlash, 0, 1);
     this.wash.charge.value = v.anim === 'chargeWindup' ? v.charge : 0;
+    this.wash.tension.value = this.variant === 'archer' && drawingBow(v) ? smoothstep(0.65, 0.83, v.animProgress) : 0;
     this.neck
       .set(0, 0, this.kind === 'shogun' ? -0.52 : -0.24)
       .applyMatrix4(this.rig.parts.neck.matrixWorld)
