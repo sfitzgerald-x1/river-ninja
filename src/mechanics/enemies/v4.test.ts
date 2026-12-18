@@ -235,5 +235,130 @@ describe('E2b — sprint attack (sprintSlash): a push along the attacker\'s head
   });
 });
 
-// keep the imports honest for the phase block below
-void scriptedInput;
+// ---------------------------------------------------------------------------------------------- squad placeholders
+describe('non-living squad PLACEHOLDER members (the archer\'s landing reservations) are skipped everywhere', () => {
+  it('no body discovery, no token, no ring slot, no approach rank for a placeholder; the squad behaves as without it', () => {
+    const run = (withPlaceholder: boolean) => {
+      const w = setup([spawn(900, at(0, 0, 4), PI, { groupId: 9 }), spawn(901, at(2, 0, 4), PI, { groupId: 9 })], at(0, 0, 0), flatLevel());
+      w.run(0.05);
+      const sq = squadFor(w.sim.physics, 9);
+      // a placeholder that even duck-types as a dead enemy with an unexpired corpse, right in view
+      if (withPlaceholder) sq.join({ id: 1_000_001, pos: at(0, 0, 2), alive: () => false, faction: 'enemy', bounds: () => box3(-0.35, 0, 1.65, 0.35, 0.4, 2.35), notice: () => {}, corpseExpired: () => false } as unknown as Parameters<typeof sq.join>[0]);
+      w.run(0.2);
+      for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+      const trace: string[] = [];
+      w.run(4, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        expect(sq.melee.has(1_000_001) || sq.throwers.has(1_000_001) || sq.ringers.has(1_000_001) || sq.climbers.has(1_000_001)).toBe(false);
+        trace.push(w.ninjas.map((n) => `${n.pos.x.toFixed(3)},${n.pos.z.toFixed(3)},${n.debug().role}`).join('|'));
+      });
+      return { trace, body: w.events('awareness', (p) => p.reason === 'body').length };
+    };
+    const a = run(false);
+    const b = run(true);
+    expect(b.body).toBe(0);
+    expect(b.trace).toEqual(a.trace);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------- E3 phase
+describe('E3 — PHASE: an untargetable, phased player (stub publishing the profile)', () => {
+  /** From now on the stub publishes the phase profile (hidden, untargetable, phased, silent). */
+  const phase = (w: W) => {
+    const st = w.player.stealth.bind(w.player);
+    w.player.stealth = () => ({ ...st(), hidden: true, untargetable: true, phased: true, noiseRadius: 0 });
+  };
+  const alerted = (pos = at(0, 0, 6), yaw = PI) => {
+    const w = setup([spawn(900, pos, yaw)], at(0, 0, 0), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    w.run(0.3, emptyInput(), () => (w.player.health.invuln = 5));
+    return { w, n };
+  };
+  it('an alert blade loses him like a broken line of sight: never learns his live position, searches the last perceived one; no throws', () => {
+    const { w, n } = alerted(at(0, 0, 12));
+    for (let i = 0; i < 60 && !n.debug().seen; i++) w.step();
+    expect(n.debug().seen).toBe(true);
+    const seenAt = { ...w.player.pos };
+    phase(w);
+    const tells0 = w.events('enemyTelegraph', (p) => p.enemyId === 900 && p.kind === 'throw').length;
+    let searching = -1;
+    let learnt = false;
+    const t0 = w.sim.time;
+    for (let i = 0; i < 60 * (NINJA.trackGrace + NINJA.loseSightTime + 1.5); i++) {
+      w.player.pos.x += 0.06; // he walks away while phased: 3.6 m a second
+      w.player.health.invuln = 5;
+      w.step();
+      const d = n.debug();
+      expect(d.seen).toBe(false);
+      if (d.lastKnown && distXZ(d.lastKnown, seenAt) > 0.2 + NINJA.trackGrace * 0.01) learnt = true;
+      if (searching < 0 && n.awareness() === 'searching') searching = w.sim.time - t0;
+    }
+    if (LOG) console.log(`[E3] searching after ${searching.toFixed(2)} s (trackGrace + loseSightTime = ${(NINJA.trackGrace + NINJA.loseSightTime).toFixed(2)} s)`);
+    expect(learnt).toBe(false);
+    expect(searching).toBeGreaterThan(NINJA.trackGrace + NINJA.loseSightTime - 0.1);
+    expect(searching).toBeLessThan(NINJA.trackGrace + NINJA.loseSightTime + 0.2);
+    expect(w.events('enemyTelegraph', (p) => p.enemyId === 900 && p.kind === 'throw').length).toBe(tells0);
+    expect(w.events('throw', (p) => p.ownerId === 900).length).toBe(0);
+  });
+  it('a COMMITTED wind-up still swings where he was (the strike comes out toward his last perceived position)', () => {
+    const { w, n } = windupAt(TACTICS.commitFrac + 0.1);
+    const was = { ...w.player.pos };
+    phase(w);
+    for (let i = 0; i < 20; i++) w.player.pos.x += 0.15; // he slips 3 m aside while phased
+    let struck = false;
+    let yawAtStrike = 0;
+    w.run(0.8, emptyInput(), () => {
+      if (!struck && n.debug().action === 'strike') {
+        struck = true;
+        yawAtStrike = n.yaw;
+      }
+    });
+    expect(struck).toBe(true);
+    const toWas = Math.atan2(was.x - n.pos.x, was.z - n.pos.z);
+    expect(Math.abs(Math.atan2(Math.sin(yawAtStrike - toWas), Math.cos(yawAtStrike - toWas)))).toBeLessThan(0.35);
+  });
+  it('a phased attacker may assassinate an ALERT blade from behind (sneaking) or from above; unphased he may not', () => {
+    const { w, n } = alerted(at(0, 0, 6), 0); // facing +z, away from the player behind it
+    expect(n.awareness()).toBe('alert');
+    w.player.pos.x = 0;
+    w.player.pos.z = 6 - 1.1;
+    w.player['sneaking'] = true;
+    w.step(scriptedInput(['sneak']));
+    w.player.pos.x = n.pos.x - Math.sin(n.yaw) * 1.1;
+    w.player.pos.z = n.pos.z - Math.cos(n.yaw) * 1.1;
+    expect(n.canBeAssassinatedBy(w.player)).toBe(false);
+    phase(w);
+    expect(n.canBeAssassinatedBy(w.player)).toBe(true);
+    // a phased attacker needs no crouch for the from-behind opening (shared rule)
+    w.player['sneaking'] = false;
+    expect(n.canBeAssassinatedBy(w.player)).toBe(true);
+    // above: feet 3 m over its head, right over it
+    w.player.pos.x = n.pos.x;
+    w.player.pos.z = n.pos.z;
+    w.player.pos.y = n.bounds().max.y + 3;
+    expect(n.canBeAssassinatedBy(w.player)).toBe(true);
+  });
+  it('bodies: a phased player is absent for the pursuer (landing occupancy, planning) and never kicks a hanging blade off', () => {
+    const house: Solid[] = [solid(box3(-4, 0, -3, 4, 3.6, 3), 'plaster'), { ...solid(box3(-4.6, 3.6, -3.6, 4.6, 4.1, 3.6), 'roof'), tag: 'roof' }];
+    const w = setup([spawn(900, at(0, 0, -6), 0)], at(0, 4.1, -2.9), flatLevel(house));
+    w.run(0.05);
+    const n = w.ninjas[0];
+    n.notice(w.ctx(), w.player.pos, 'group');
+    // phased right on the landing above the column it climbs: it is not a body there
+    phase(w);
+    let hung = false;
+    let kicked = false;
+    let landed = false;
+    w.run(6, emptyInput(), () => {
+      w.player.health.invuln = 5;
+      if (n.debug().action === 'hang') hung = true;
+      if (hung && n.debug().action === 'fall') kicked = true;
+      if (n.view().grounded && n.pos.y > 4) landed = true;
+    });
+    expect(hung).toBe(true);
+    expect(kicked).toBe(false);
+    expect(landed).toBe(true);
+  });
+});

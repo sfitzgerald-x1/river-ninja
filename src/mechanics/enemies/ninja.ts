@@ -12,7 +12,8 @@ import { hasCorpse, isEnemyActor, throwShuriken, type AlertReason, type CorpseAc
 import { deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
-import { assassinationOpening, canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting } from '../shared/perception';
+import { isPlayerActor } from '../shared/player';
+import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, type Sighting } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { COMBAT, KNOCKDOWN, MOVE, NINJA, STEALTH } from '../shared/tuning';
 import { earsFor } from './ears';
@@ -357,7 +358,8 @@ export class NinjaActor implements EnemyActor {
     return this.aware;
   }
   canBeAssassinatedBy(attacker: Actor): boolean {
-    return this.alive() && !this.isDown() && isUnawareForAssassination(this.awareness()) && assassinationOpening(attacker, this) !== null;
+    // PHASE (plan §11.7): a phased attacker cannot be perceived — a light blade may be assassinated whatever its awareness
+    return this.alive() && !this.isDown() && (isUnawareForAssassination(this.awareness()) || isPhased(attacker)) && assassinationOpening(attacker, this) !== null;
   }
 
   debug(): NinjaDebug {
@@ -706,7 +708,8 @@ export class NinjaActor implements EnemyActor {
     if (!this.isDown()) this.downImmunity = Math.max(0, this.downImmunity - dt);
     this.footingT = Math.max(0, this.footingT - dt);
     // a dodge roll through a hanging / climbing / mantling ninja kicks it off (no damage)
-    if ((this.action === 'hang' || this.action === 'mantle' || this.action === 'climb') && ctx.player && ctx.player.alive() && passesThroughBodies(ctx.player)) {
+    // (a DODGE only: a phased player also passes through bodies, but standing still in phase kicks nobody off)
+    if ((this.action === 'hang' || this.action === 'mantle' || this.action === 'climb') && ctx.player && ctx.player.alive() && isPlayerActor(ctx.player) && ctx.player.motor.dodgeInvulnerable) {
       const pb = ctx.player.bounds();
       const mb = this.bounds();
       const m = PURSUIT.kickMargin;
@@ -974,7 +977,8 @@ export class NinjaActor implements EnemyActor {
     const f = forwardFromYaw(this.yaw);
     for (const a of sq.members.values()) {
       // every class that leaves a corpse (blade, archer, phantom, heavy): `hasCorpse`, read only through Actor members
-      if (a === this || a.alive() || !isActorLike(a) || !hasCorpse(a) || a.corpseExpired() || this.bodiesSeen.has(a.id)) continue;
+      // (only real sim actors: a squad may hold non-living PLACEHOLDER members — the archer's landing reservations)
+      if (a === this || a.alive() || !isActorLike(a) || !hasCorpse(a) || a.corpseExpired() || this.bodiesSeen.has(a.id) || !ctx.actors.includes(a)) continue;
       const diedAt = sq.deathTime(a.id, ctx.time);
       if (!this.bodyInView(ctx, a, eye, f)) continue;
       this.bodiesSeen.add(a.id);
@@ -1438,6 +1442,7 @@ export class NinjaActor implements EnemyActor {
       for (const a of ctx.actors) {
         if (a === this || !a.alive()) continue;
         if (ctx.player && a === ctx.player) {
+          if (passesThroughBodies(a)) continue; // phased / untargetable: not a body anywhere (E3)
           if (this.seen || this.heard) occupied.push(a.pos);
           else if (this.lastKnown) occupied.push(this.lastKnown);
         } else occupied.push(a.pos);

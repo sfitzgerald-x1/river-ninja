@@ -362,10 +362,10 @@ function drawOverlay(ctx: CanvasRenderingContext2D, views: CharacterView[]): voi
 
 pocOverlay('Enemy Ninjas & Stealth', [
   'Real player + real combat on the greybox range. Click the view to capture the mouse (look around); Esc releases it.',
-  'W A S D move · Space jump — climbs start by JUMPING onto a wall / tree / crate; jump at a ledge to grab it · Shift: tap to dodge, hold to sprint (only while held)',
-  'Sneak: hold Ctrl or toggle C — sneaking inside the green grass volume hides you (seen only within 2.5 m)',
-  'Left click: sword (hold: charge spin) — swipes cut ninja shurikens out of the air · E or R: shuriken',
-  'Attack (left click) assassinates when the prompt shows (sneak up behind, or drop onto a ninja from a crate / ledge / wall) · Q: lock-on',
+  'W A S D move · Space jump — climbs start by JUMPING onto a wall / tree / crate; jump at a ledge to grab it · Shift: tap to dodge, HOLD to sprint',
+  'Sneak: C (toggle) or Ctrl (hold) — sneaking inside the green grass volume hides you (seen only within 2.5 m)',
+  'Left click: sword (hold: charge spin) — swipes cut ninja shurikens out of the air · E: shuriken · abilities X / R / F (Berserk / Fire / Phase, once unlocked)',
+  'Left click assassinates when the prompt shows (sneak up behind, or drop onto a ninja from a crate / ledge / wall) · Q: lock-on',
   valley
     ? 'G ghost (enemies ignore you) · T teleport: village street → house roof → Heron Gate wall-walk → vine tower roof · B ink / greybox characters · ?level=valley (drop it for the test range)'
     : 'G ghost (enemies ignore you) · T teleport: start → behind the squad → meadow pair → plateau grass → gate guards → plateau edge (cliff pair climbs) → fort wall → behind a guard → crate stack · B ink / greybox · ?level=valley: the river valley',
