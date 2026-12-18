@@ -407,27 +407,40 @@ function campRing(b: LevelBuilder): void {
   for (const [x, z, yaw, sc] of [[45, -260.5, 1.2, 0.6], [47.5, -270.5, 0.5, 0.55]] as const) b.decorAt('house', x, z, { yaw, scale: sc, tag: 'bandit-tent', y: r3(b.th(x, z)) });
 }
 
+/** A point on the grove road `s` metres from the spawn gate, `off` metres along its normal (+off = +X while the road
+ *  heads north: the normal's yaw is the heading + π/2), with the walking heading. */
+function ROAD_AT(s: number, off = 0): { x: number; z: number; yaw: number } {
+  const pts = ASCENT.paths.find((p) => p.id === 'grove')!.points;
+  let run = 0;
+  for (let k = 1; k < pts.length; k++) {
+    const [ax, , az] = pts[k - 1];
+    const [bx, , bz] = pts[k];
+    const L = Math.hypot(bx - ax, bz - az);
+    if (run + L >= s || k === pts.length - 1) {
+      const t = Math.min(1, Math.max(0, (s - run) / (L || 1)));
+      const nx = (bz - az) / (L || 1);
+      const nz = -(bx - ax) / (L || 1);
+      return { x: r3(ax + (bx - ax) * t + nx * off), z: r3(az + (bz - az) * t + nz * off), yaw: r3(Math.atan2(bx - ax, bz - az)) };
+    }
+    run += L;
+  }
+  return { x: pts[0][0], z: pts[0][2], yaw: 0 };
+}
+
 /** Every group's posts, in the layout's group order. */
 const POSTS: Record<number, Post[]> = {
-  // the scouts: alone on the grove path, unaware, looking down it (away from the spawn)
-  // the scout ON the road 24 m ahead of the spawn, looking down it; the first ambush (s ≈ 85, past the plank bridge): two
-  // bandits in ONE cane patch 9 m off the road's +X side, facing it
+  // the scout ON the road 24 m ahead of the spawn, looking down it; the first ambush (s ≈ 88, past the plank bridge):
+  // two bandits in ONE cane patch 6 m off the road's +X side (≥ 3 m past its rock line), facing it, springing when the
+  // player passes the road point opposite them
   14: [
-    { x: 60.56, z: -401.47, yaw: -0.061 },
-    { x: 74.3, z: -343, yaw: -Math.PI / 2, ambush: { x: 65.27, z: -341.14, radius: 9 } },
-    { x: 74.3, z: -339, yaw: -Math.PI / 2, ambush: { x: 65.27, z: -341.14, radius: 9 } },
+    { x: ROAD_AT(24).x, z: ROAD_AT(24).z, yaw: ROAD_AT(24).yaw },
+    ...[86, 89.5].map((s) => ({ x: ROAD_AT(s, 6).x, z: ROAD_AT(s, 6).z, yaw: ROAD_AT(s, 6).yaw - Math.PI / 2, ambush: { x: ROAD_AT(87.75).x, z: ROAD_AT(87.75).z, radius: 9 } })),
   ],
-  // a patrol pair walking the road toward the player (s 140 → 110 and back)
-  16: [
-    { x: 46.6, z: -298.2, yaw: Math.PI, patrol: [[46.6, -298.2], [47.53, -310.17], [52.93, -318.86], [55.23, -321.72]] },
-    { x: 47.42, z: -295.15, yaw: Math.PI, patrol: [[47.42, -295.15], [46.57, -307.22], [50.8, -315.98], [55.23, -321.72]] },
-  ],
-  // the second ambush: three bandits in one cane patch beside the ford (s 225), springing when the player wades it
-  17: [
-    { x: 54.5, z: -216, yaw: 1.2, ambush: { x: 63.47, z: -210.63, radius: 8 } },
-    { x: 55.5, z: -219.5, yaw: 1.2, ambush: { x: 63.47, z: -210.63, radius: 8 } },
-    { x: 53, z: -220, yaw: 1.2, ambush: { x: 63.47, z: -210.63, radius: 8 } },
-  ],
+  // a patrol pair walking the road toward the player (s 140 → 112 and back), 1 m either side of the centre line
+  16: [-1, 1].map((off) => ({ x: ROAD_AT(140, off).x, z: ROAD_AT(140, off).z, yaw: ROAD_AT(140).yaw + Math.PI, patrol: [140, 131, 122, 112].map((s) => [ROAD_AT(s, off).x, ROAD_AT(s, off).z] as [number, number]) })),
+  // the second ambush: three bandits in one cane patch 6 m off the road's −X side just before the ford, springing when the
+  // player wades it
+  17: [212, 215.5, 219].map((s) => ({ x: ROAD_AT(s, -6).x, z: ROAD_AT(s, -6).z, yaw: ROAD_AT(s, -6).yaw + Math.PI / 2, ambush: { x: CROSSINGS.ford.x, z: CROSSINGS.ford.z, radius: 8 } })),
   // round the fire in a ring (r 2.1 m), each on a sitting log, facing it; the ring is open toward the road (east) and
   // toward the spawn's line of sight (south-south-east)
   1: CAMP_SEATS.map(([x, z]) => ({ x, z, yaw: yawTo(CAMP_FIRE.x - x, CAMP_FIRE.z - z), sit: true })),
