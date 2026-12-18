@@ -100,6 +100,9 @@ export class InkVfx implements VfxSystem {
   private exposureProgress = 0;
   /** Berserk's activation screen accent, 1 at its peak, gone in a quarter second of sim time. */
   private rage = 0;
+  /** Berserk's activation camera kick (trauma), from the same stroke age. */
+  private rageKick = 0;
+  private foe = new T.Vector3();
   /** The longest the current opening has been seen to have left (s), when the mechanics publish it. */
   private exposedSpan = 0;
   private floorNormal = new T.Vector3(0, 1, 0);
@@ -703,37 +706,37 @@ export class InkVfx implements VfxSystem {
   }
   /** Berserk's activation stroke: gathering until the +0.15 s peak, then the eruption once, then its rings settle. */
   private rageStart(s: Stroke) {
+    // One clock: everything here, the spray, the screen accent and the kick, follows the stroke's sim-time age.
     const who = this.actor(s.id);
     const at = who?.pos ?? s.pos, height = who?.height ?? 1.7;
+    const foe = this.nearestFoe(who);
     if (s.age < ragePeak) {
-      this.encounters!.rageStart(at, height, s.normal, s.dir, 0, unit(s.age / ragePeak), s.arc);
+      this.encounters!.rageStart(at, height, s.normal, s.dir, 'gather', s.age / ragePeak, 0, s.arc, foe);
       return;
     }
-    if (!s.count) {
-      // The eruption: heavy ink flung out in a ring from his chest, a few drops of his red, smoke puffs, a kick.
-      s.count = 1;
-      this.p.copy(at); this.p.y += height * 0.55;
-      for (let i = 0; i < 64; i++) {
-        const a = i * 2.39996 + this.rand.range(-0.2, 0.2), heavy = i % 4 === 0;
-        const f = this.particle(this.p, heavy ? Stamp.Spill : Stamp.Brush, i % 7 ? ink : red,
-          heavy ? this.rand.range(0.14, 0.26) : this.rand.range(0.06, 0.14), this.rand.range(0.38, 0.7));
-        f.depthGuard = true;
-        f.vel.set(Math.cos(a), 0, Math.sin(a)).multiplyScalar(this.rand.range(5, 10.5));
-        f.vel.y = this.rand.range(1.2, 4.2); f.gravity = 14; f.stretch = this.rand.range(2, 4.2);
-      }
-      for (let i = 0; i < 10; i++) {
-        const a = i * tau / 10, f = this.particle(this.p, Stamp.Mist, ink, this.rand.range(0.9, 1.4), 0.5);
-        f.depthGuard = true; f.vel.set(Math.cos(a) * 3.4, 0.6, Math.sin(a) * 3.4); f.gravity = 0.4; f.stretch = 1.4;
-      }
-      this.shake(0.5); this.rage = 1;
-    }
-    this.encounters!.rageStart(at, height, s.normal, s.dir, unit((s.age - ragePeak) / (rageStartLife - ragePeak)), 0, s.arc);
+    const since = s.age - ragePeak;
+    this.rage = unit(1 - since / 0.25);
+    this.rageKick = 0.5 * unit(1 - since / 0.4);
+    this.encounters!.rageStart(at, height, s.normal, s.dir, 'erupt', unit(since / (rageStartLife - ragePeak)), since, s.arc, foe);
   }
-  /** The sustained aura's size during the activation: swelling to 1.9× at the peak, settling to 1× 0.5 s later. */
+  /** The chest of the nearest living foe within 10 m of `who`, or undefined. */
+  private nearestFoe(who: CharacterView | undefined) {
+    if (!who) return undefined;
+    let best: CharacterView | undefined, d2 = 100;
+    for (const v of this.views) {
+      if (v.hp <= 0 || v.kind === 'player' || v.id === who.id) continue;
+      const d = (v.pos.x - who.pos.x) ** 2 + (v.pos.z - who.pos.z) ** 2;
+      if (d < d2) { d2 = d; best = v; }
+    }
+    if (!best) return undefined;
+    this.foe.set(best.pos.x, best.pos.y + best.height * 0.75, best.pos.z);
+    return this.foe;
+  }
+  /** The sustained aura's size during the activation: swelling to 1.3× at the peak, settling to 1× 0.5 s later. */
   private rageBoost(id: number) {
     for (const s of this.strokes) {
       if (!s.life || s.type !== 'rageStart' || s.id !== id) continue;
-      return s.age < ragePeak ? 0.7 + 1.2 * (s.age / ragePeak) : 1 + 0.9 * unit(1 - (s.age - ragePeak) / 0.5);
+      return s.age < ragePeak ? 0.8 + 0.5 * (s.age / ragePeak) : 1 + 0.3 * unit(1 - (s.age - ragePeak) / 0.5);
     }
     return 1;
   }
@@ -1732,7 +1735,7 @@ export class InkVfx implements VfxSystem {
     this.trauma = unit(this.trauma - dt * 2.63);
     this.offset.set(Math.sin(time * 105), Math.cos(time * 76) * 0.78, Math.sin(time * 61) * 0.45).multiplyScalar(0.23 * this.trauma ** 2);
     this.perfect = unit(this.perfect - dt * 2.6); this.damage = unit(this.damage - dt * 3.5); this.finish = unit(this.finish - dt * 2.58);
-    this.rage = unit(this.rage - simDt * 4);
+    this.rage = 0; this.rageKick = 0; // set again by a live activation stroke, on its own sim-time age
     if (!this.stamps || !this.ribbons || !this.decals || !this.drops || !this.camera) return;
     this.drops.mesh.count = this.decals.mesh.count = this.stamps.mesh.count = this.ribbons.mesh.count = 0;
     // The game may have just moved or turned the camera (applyCamera sets only position and
@@ -1841,6 +1844,10 @@ export class InkVfx implements VfxSystem {
       }
       this.drawStroke(s, time, dt, actor);
     }
+    if (this.rageKick > this.trauma) {
+      // Berserk's kick, from its activation's own age: it holds through hit-stop with the rest of the eruption.
+      this.offset.set(Math.sin(time * 105), Math.cos(time * 76) * 0.78, Math.sin(time * 61) * 0.45).multiplyScalar(0.23 * this.rageKick ** 2);
+    }
     for (let i = 0; i < this.flecks.length; i++) {
       const f = this.flecks[i]; if (!f.life) continue;
       f.age += dt;
@@ -1879,6 +1886,13 @@ export class InkVfx implements VfxSystem {
   }
 
   drawScreen(c: CanvasRenderingContext2D, w: number, h: number, _time: number, project: ScreenProjector) {
+    if (!this.vignette) {
+      // Made once, on the first screen draw, so the first perfect dodge, hit or Berserk allocates nothing.
+      this.vignette = c.createRadialGradient(0, 0, 0.53, 0, 0, 1.34);
+      this.vignette.addColorStop(0, 'transparent'); this.vignette.addColorStop(1, P.ink);
+      this.redVignette = c.createRadialGradient(0, 0, 0.65, 0, 0, 1.36);
+      this.redVignette.addColorStop(0, 'rgba(180,10,10,0)'); this.redVignette.addColorStop(1, P.enemyRed);
+    }
     if (this.camera) this.lines.draw(c, w, h, this.camera);
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i]; if (!s.life) continue;
@@ -1912,13 +1926,7 @@ export class InkVfx implements VfxSystem {
       // Berserk's activation hit: an ink vignette closing on the frame and two brush slashes across its edges,
       // his red inside them, for a quarter second.
       c.save(); c.scale(w * 0.5, h * 0.5);
-      if (!this.vignette) {
-        this.vignette = c.createRadialGradient(0, 0, 0.53, 0, 0, 1.34);
-        this.vignette.addColorStop(0, 'transparent'); this.vignette.addColorStop(1, P.ink);
-        this.redVignette = c.createRadialGradient(0, 0, 0.65, 0, 0, 1.36);
-        this.redVignette.addColorStop(0, 'rgba(180,10,10,0)'); this.redVignette.addColorStop(1, P.enemyRed);
-      }
-      c.globalAlpha = 0.85 * this.rage; c.fillStyle = this.vignette; c.fillRect(-1, -1, 2, 2);
+      c.globalAlpha = 0.85 * this.rage; c.fillStyle = this.vignette!; c.fillRect(-1, -1, 2, 2);
       c.scale(0.01, 0.01);
       const grow = 1 - this.rage;
       crescent(c, 128, 2.4, 1.5 + 0.4 * grow, 30 * this.rage, P.ink, 77);
@@ -1930,12 +1938,6 @@ export class InkVfx implements VfxSystem {
     }
     if (this.perfect || this.damage) {
       c.save(); c.scale(w * 0.5, h * 0.5);
-      if (!this.vignette) {
-        this.vignette = c.createRadialGradient(0, 0, 0.53, 0, 0, 1.34);
-        this.vignette.addColorStop(0, 'transparent'); this.vignette.addColorStop(1, P.ink);
-        this.redVignette = c.createRadialGradient(0, 0, 0.65, 0, 0, 1.36);
-        this.redVignette.addColorStop(0, 'rgba(180,10,10,0)'); this.redVignette.addColorStop(1, P.enemyRed);
-      }
       c.globalAlpha = Math.max(this.perfect, this.damage * 0.72);
       c.fillStyle = this.perfect ? this.vignette : this.redVignette!;
       c.fillRect(-1, -1, 2, 2);

@@ -2030,37 +2030,88 @@ describe('player abilities', () => {
   });
 });
 describe('Berserk activation', () => {
-  it('gathers, erupts once at +0.15 s with a kick and a screen hit, swells the aura, and settles by +0.65 s', () => {
-    const { bus, vfx, stamps, drops, scene, ctx } = harness(), player = runner('idle', 0);
-    player.berserk = true;
-    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
-    const flecks = (vfx as unknown as { flecks: { life: number }[] }).flecks;
-    const live = () => flecks.filter(f => f.life).length;
-    vfx.update(0, [player], 0);
-    bus.emit('abilityUsed', { ownerId: 1, id: 'berserk', pos: player.pos, dir: { x: 0, y: 0, z: 1 } });
-    // Gathering: no eruption yet.
-    vfx.update(0.1, [player], 0.1); expect(live()).toBe(0); expect(vfx.shakeOffset().length()).toBe(0);
-    const boost = () => (vfx as unknown as { rageBoost: (id: number) => number }).rageBoost(1);
-    // The peak: 74 flecks flung out, a camera kick, the shards on the floor and the screen accent.
-    vfx.update(0.06, [player], 0.16); expect(live()).toBe(74); expect(decals.count).toBe(10);
-    expect(boost()).toBeGreaterThan(1.8); expect(stamps.count).toBeGreaterThan(60);
+  const press = (bus: EventBus<GameEvents>, at: CharacterView) =>
+    bus.emit('abilityUsed', { ownerId: 1, id: 'berserk', pos: at.pos, dir: { x: 0, y: 0, z: 1 } });
+  const decalsOf = (scene: T.Scene) => scene.getObjectByName('Ink decals') as T.InstancedMesh;
+  const screenHit = (vfx: InkVfx, ctx: CanvasRenderingContext2D) => {
     const fill = vi.fn(); ctx.fillRect = fill;
-    vfx.drawScreen(ctx, 960, 540, 0.16, () => ({ visible: true, x: 0, y: 0 })); expect(fill).toHaveBeenCalled();
-    vfx.update(0.02, [player], 0.18); expect(vfx.shakeOffset().length()).toBeGreaterThan(0);
-    // Settling: the screen accent is gone within a quarter second, the aura back to its held size by +0.65.
-    vfx.update(0.3, [player], 0.48); fill.mockClear();
-    vfx.drawScreen(ctx, 960, 540, 0.48, () => ({ visible: true, x: 0, y: 0 })); expect(fill).not.toHaveBeenCalled();
-    vfx.update(0.3, [player], 0.78); expect(decals.count).toBe(0);
-    expect(boost()).toBe(1); // the held aura's own size
-    expect(drops.count).toBeGreaterThanOrEqual(0);
+    vfx.drawScreen(ctx, 960, 540, 0, () => ({ visible: true, x: 0, y: 0 }));
+    return fill.mock.calls.length > 0;
+  };
+  it('runs gather then eruption as explicit phases on its own sim-time age: nothing erupts before +0.15 s', () => {
+    const { bus, vfx, stamps, scene, ctx } = harness(), player = runner('idle', 0);
+    vfx.update(0, [player], 0);
+    const quiet = stamps.count;
+    press(bus, player);
+    for (const age of [0, 0.149]) {
+      vfx.update(age ? age : 0, [player], age);
+      expect(decalsOf(scene).count, `age ${age}`).toBe(0);    // no floor shards before the peak
+      expect(stamps.count, `age ${age}`).toBe(quiet);         // no spray before the peak
+      expect(vfx.shakeOffset().length(), `age ${age}`).toBe(0);
+      expect(screenHit(vfx, ctx), `age ${age}`).toBe(false);
+    }
+    // Just after the peak: the spray, the floor shards, the screen hit and the kick, all at once.
+    vfx.update(0.002, [player], 0.151);
+    expect(decalsOf(scene).count).toBe(10);
+    expect(stamps.count - quiet).toBeGreaterThan(50);
+    expect(screenHit(vfx, ctx)).toBe(true);
+    expect(vfx.shakeOffset().length()).toBeGreaterThan(0.005);
+    // +0.35 s: the floor is scattered fragments, never a ring.
+    vfx.update(0.2, [player], 0.351);
+    const { ribbons } = { ribbons: scene.getObjectByName('Ink ribbons') as T.InstancedMesh };
+    const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), n = new T.Vector3();
+    let floor = 0;
+    for (let i = 0; i < ribbons.count; i++) {
+      ribbons.getMatrixAt(i, m); n.setFromMatrixColumn(m, 2).normalize();
+      if (Math.abs(n.y) < 0.9) continue; // the floor's own plane
+      floor++;
+      expect(Math.abs(params.getZ(i))).toBeLessThan(0.6);
+    }
+    expect(floor).toBeGreaterThanOrEqual(10);
+    // The screen hit lasts a quarter second and the kick 0.4 s after the peak; all of it is gone by +0.65 s.
+    vfx.update(0.05, [player], 0.401); expect(screenHit(vfx, ctx)).toBe(false);
+    vfx.update(0.15, [player], 0.551); expect(vfx.shakeOffset().length()).toBe(0);
+    vfx.update(0.1, [player], 0.651); expect(decalsOf(scene).count).toBe(0);
   });
-  it('holds the activation on the simulation clock (hit-stop freezes it before the peak)', () => {
-    const { bus, vfx } = harness(), player = runner('idle', 0);
-    player.berserk = true; vfx.update(0, [player], 0);
-    bus.emit('abilityUsed', { ownerId: 1, id: 'berserk', pos: player.pos, dir: { x: 0, y: 0, z: 1 } });
-    vfx.update(0.1, [player], 0.1);
-    for (let i = 0; i < 10; i++) vfx.update(0.05, [player], 0.1); // half a second of hit-stop
-    const flecks = (vfx as unknown as { flecks: { life: number }[] }).flecks;
-    expect(flecks.filter(f => f.life).length).toBe(0);
+  it('holds every element on one clock through hit-stop: spray, rings, screen hit and kick all freeze together', () => {
+    const { bus, vfx, stamps, ribbons, ctx } = harness(), player = runner('idle', 0);
+    vfx.update(0, [player], 0); press(bus, player);
+    vfx.update(0.16, [player], 0.16);
+    const snap = () => {
+      const m = new T.Matrix4(); let sum = 0;
+      for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); sum += m.elements[12] + m.elements[13] * 3 + m.elements[0]; }
+      return [stamps.count, ribbons.count, +sum.toFixed(6), +vfx.shakeOffset().length().toFixed(6), screenHit(vfx, ctx)];
+    };
+    const frozen = snap();
+    expect(frozen[3]).toBeGreaterThan(0);
+    for (let i = 0; i < 12; i++) vfx.update(1 / 60, [player], 0.16); // a fifth of a second of hit-stop
+    expect(snap()).toEqual(frozen);
+    vfx.update(1 / 60, [player], 0.16 + 1 / 60); expect(snap()).not.toEqual(frozen);
+  });
+  it('keeps chest-height ink off the nearest foe: no spray or rim over his direction on screen', () => {
+    const { bus, vfx, stamps, ribbons } = harness(), player = runner('idle', 0);
+    const foe = { kind: 'ninja', id: 2, pos: v3(0.7, 0, -10.5), anim: 'idle', vel: v3(0, 0, 0), height: 1.7, hp: 5, grounded: true } as CharacterView;
+    vfx.update(0, [player, foe], 0); press(bus, player);
+    const body = v3(0, 1.7 * 0.52, -6.5 - 0.3), gap = Math.atan2(foe.pos.y + 1.7 * 0.75 - body.y, foe.pos.x - body.x);
+    const m = new T.Matrix4(), wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+    const params = ribbons.geometry.getAttribute('params'), n = new T.Vector3();
+    let rims = 0;
+    for (const t of [0.17, 0.22, 0.3, 0.4]) {
+      vfx.update(t - 0.1, [player, foe], t); // berserk view off: only the activation's own ink is drawn
+      for (let i = 0; i < stamps.count; i++) {
+        stamps.getMatrixAt(i, m);
+        const dx = m.elements[12] - body.x, dy = m.elements[13] - body.y;
+        if (dx * dx + dy * dy < 0.04) continue;
+        expect(Math.abs(wrap(Math.atan2(dy, dx) - gap)), `t ${t} stamp ${i}`).toBeGreaterThan(0.45);
+      }
+      // The rim (in the screen's plane) opens on him.
+      for (let i = 0; i < ribbons.count; i++) {
+        ribbons.getMatrixAt(i, m); n.setFromMatrixColumn(m, 2).normalize();
+        if (n.z < 0.9) continue;
+        rims++;
+        expect(Math.abs(params.getZ(i))).toBeLessThanOrEqual(2 * Math.PI - 0.99);
+      }
+    }
+    expect(rims).toBeGreaterThanOrEqual(3);
   });
 });
