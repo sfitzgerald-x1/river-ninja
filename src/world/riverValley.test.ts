@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { EnemySpawn, Level } from '../core/contract';
 import { makeTestLevel } from '../core/testLevel';
+import { box3 } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import { PhysicsWorld } from '../core/physics';
 import { DECOR_SIZE, STEALTH_LAYOUT } from './metrics';
-import { buildRiverValley, FLOOR_Y, MAIN_ROUTE, polyDist, REGIONS, routeLine } from './riverValley';
+import { buildRiverValley, CHECKPOINTS, FLOOR_Y, MAIN_ROUTE, polyDist, REGIONS, routeLine, valleySites } from './riverValley';
 import { checkMainRoute, checkRoute, walkableReach } from './route';
 import { RIVER_HAZARD, TREE_MAX_SLOPE } from './riverValley';
 import { roofGraph, roofProblems } from './roofs';
 import { terrainRangeExact } from './terrain';
+import { SITES, siteAt, type LandformHook } from './sites';
+import { landformsRespectSites } from './validate';
 import { walksOutOfFort } from './testkit';
 import { TREE, TREE_KINDS, treeHeight } from './metrics';
 import { bodyInWater, validateLevel } from './validate';
@@ -431,6 +434,41 @@ describe('buildRiverValley', () => {
       expect(covered.length, `fort ${f.id}: vine routes covered by an archer`).toBeGreaterThanOrEqual(2);
     }
   });
+
+  it('landform seam: no hook = the v2.2 valley bit for bit; a hook drawing from its own rng changes nothing else', () => {
+    expect(buildRiverValley(1, {})).toEqual(level);
+    let drawn = 0;
+    const idle: LandformHook = {
+      shapeTerrain: (_tc, ctx) => void (drawn += ctx.rng.next() > -1 ? 1 : 0),
+      placeRocks: (_b, ctx) => void (drawn += ctx.rng.next() > -1 ? 1 : 0),
+    };
+    expect(buildRiverValley(1, { landforms: idle })).toEqual(level);
+    expect(drawn).toBe(2);
+    const sites = valleySites();
+    expect(SITES.length).toBe(sites.length);
+    for (const k of ['pad', 'route', 'lane', 'post', 'vine', 'roof-access', 'crossing']) expect(sites.some((st) => st.kind === k), k).toBe(true);
+  }, 60000);
+
+  it('landform seam: landformsRespectSites accepts a hook that keeps out of the sites and rejects one that does not', () => {
+    const outside = (x: number, z: number) => !siteAt(valleySites(), x, z);
+    const good: LandformHook = {
+      // an outcrop on the far west slope, outside every site
+      shapeTerrain: (tc) => tc.apply((x, z, h) => (x < -150 && z > -150 && z < 150 && outside(x, z) ? h + 2 * Math.exp(-(((x + 200) / 12) ** 2 + (z / 12) ** 2)) : h)),
+      placeRocks: (b) => void b.solid(box3(-201, b.th(-200, 0) - 0.5, -1, -199, b.th(-200, 0) + 1.5, 1), 'rock', { tag: 'rock' }),
+    };
+    expect(outside(-200, 0)).toBe(true);
+    expect(landformsRespectSites(1, good)).toEqual([]);
+    const bad: LandformHook = {
+      shapeTerrain: (tc) => tc.apply((_x, _z, h) => h - 1),
+      placeRocks: (b) => {
+        const cp = CHECKPOINTS[0];
+        b.solid(box3(cp[0] - 1, b.th(cp[0], cp[1]) - 0.5, cp[1] - 1, cp[0] + 1, b.th(cp[0], cp[1]) + 1, cp[1] + 1), 'rock', { tag: 'rock' });
+      },
+    };
+    const p = landformsRespectSites(1, bad);
+    expect(p.some((m) => /terrain moved 1\.00 m .* inside site/.test(m)), p.join('\n')).toBe(true);
+    expect(p.some((m) => /solid \d+ \(rock\) placed inside site 'checkpoint'/.test(m)), p.join('\n')).toBe(true);
+  }, 120000);
 
   it('logs validator findings on the core test level (for the captain)', () => {
     const f = validateLevel(makeTestLevel());

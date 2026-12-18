@@ -4,7 +4,8 @@ import type { Box3, Vec3 } from '../core/math';
 import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
 import { bodyBox, PhysicsWorld } from '../core/physics';
 import { BODY, ENVELOPE, FEET_LIFT, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
-import { bambooGroves, isThicketGrove, polyDist, THICKET_AREA, THICKET_CLUMPS } from './riverValley';
+import { bambooGroves, buildRiverValley, HOOK_SOLIDS, isThicketGrove, polyDist, THICKET_AREA, THICKET_CLUMPS, valleySites } from './riverValley';
+import { SITE_HEIGHT_TOLERANCE, siteAt, siteTouching, type LandformHook } from './sites';
 import { roofProblems } from './roofs';
 import { footprintGrade, terrainRangeExact } from './terrain';
 import { DEEP_MIN, RiverIndex, WADE_MAX } from './water';
@@ -623,6 +624,37 @@ function thicketProblems(level: Level): string[] {
     if (!isThicketGrove(g)) continue;
     const covered = zones.reduce((m, z) => Math.max(m, area(Math.max(g.x0, z.box.min.x), Math.max(g.z0, z.box.min.z), Math.min(g.x1, z.box.max.x), Math.min(g.z1, z.box.max.z))), 0);
     if (covered < 0.75 * area(g.x0, g.z0, g.x1, g.z1)) out.push(`bamboo grove at (${((g.x0 + g.x1) / 2).toFixed(0)}, ${((g.z0 + g.z1) / 2).toFixed(0)}), ${(g.x1 - g.x0).toFixed(1)} × ${(g.z1 - g.z0).toFixed(1)} m: no thicket zone over it`);
+  }
+  return out;
+}
+
+/**
+ * The landform seam: build the valley with and without `hook` and check the hook kept to the rule — inside every site
+ * (sites.ts) terrain heights moved by at most SITE_HEIGHT_TOLERANCE and the hook placed no solid.
+ */
+export function landformsRespectSites(seed: number, hook: LandformHook): string[] {
+  const out: string[] = [];
+  const a = buildRiverValley(seed);
+  const b = buildRiverValley(seed, { landforms: hook });
+  const sites = valleySites();
+  const t = a.terrain;
+  let bad = 0;
+  for (let r = 0; r < t.rows; r++)
+    for (let c = 0; c < t.cols; c++) {
+      const i = r * t.cols + c;
+      const dh = Math.abs(b.terrain.heights[i] - t.heights[i]);
+      if (dh <= SITE_HEIGHT_TOLERANCE) continue;
+      const x = t.originX + c * t.cellSize;
+      const z = t.originZ + r * t.cellSize;
+      const s = siteAt(sites, x, z);
+      if (s && bad++ < 8) out.push(`landforms: terrain moved ${dh.toFixed(2)} m at (${x}, ${z}) inside site '${s.name}' (${s.kind}; ≤ ${SITE_HEIGHT_TOLERANCE})`);
+    }
+  if (bad > 8) out.push(`… ${bad - 8} more terrain changes inside sites`);
+  const ids = new Set(HOOK_SOLIDS.get(b) ?? []);
+  for (const sd of b.solids) {
+    if (!ids.has(sd.id)) continue;
+    const s = siteTouching(sites, sd.box);
+    if (s) out.push(`landforms: solid ${sd.id}${sd.tag ? ` (${sd.tag})` : ''} placed inside site '${s.name}' (${s.kind})`);
   }
   return out;
 }

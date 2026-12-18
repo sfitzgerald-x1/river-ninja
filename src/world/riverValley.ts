@@ -20,6 +20,7 @@ import { fbm, ridged } from './noise';
 import { bridge, crate, house, lowWall } from './structures';
 import { PAINT, rectXZ, TerrainComposer, type RectXZ } from './terrain';
 import { deepWaterBoxes } from './water';
+import { SITES, type LandformCtx, type LandformHook, type Site } from './sites';
 
 // ---------------------------------------------------------------------------------------------- layout tables
 type Knots = [number, number][];
@@ -350,7 +351,7 @@ const HERON: FortOpts = {
   boss: { id: 900, groupId: 50, yaw: Math.PI },
 };
 
-function composeTerrain(seed: number): { tc: TerrainComposer; river: River; depths: number[] } {
+function composeTerrain(seed: number, hook?: LandformHook): { tc: TerrainComposer; river: River; depths: number[]; ctx: LandformCtx | null } {
   const tc = new TerrainComposer(-300, -300, 2, 301, 301);
   const ns = seed * 1013 + 7;
   // --- base relief: flat floor, valley sides rising to ridges, side valleys, spurs, rim
@@ -419,12 +420,15 @@ function composeTerrain(seed: number): { tc: TerrainComposer; river: River; dept
   }
   // --- flat spots under the start and the checkpoints
   for (const [x, z] of [START, ...CHECKPOINTS]) tc.pad(rectXZ(x - 1.5, z - 1.5, x + 1.5, z + 1.5), Math.round(tc.sample(x, z) * 100) / 100, 3);
+  // --- the terrain-variety pass (landforms.ts), after every pad and before the river is carved
+  const ctx: LandformCtx | null = hook ? { rng: new Rng(seed * 104729 + 9), sites: valleySites(), river, bounds: BOUNDS } : null;
+  if (hook?.shapeTerrain && ctx) hook.shapeTerrain(tc, ctx);
   // --- river; at both mouths the banks return to the sheer rim (the water leaves through a slot canyon)
   const before = tc.heights.slice();
   tc.carveRiver(river, { depths, bankReach: 14 });
   // keep only the deep middle of the channel (≥ 1.6 m of water) between sheer walls: no wading strip along the edge
   tc.apply((_x, z, h, i) => (Math.abs(z) > 266 && tc.riverDist[i] > (z > 0 ? 3 : 4.2) && before[i] > h ? before[i] : h));
-  return { tc, river, depths };
+  return { tc, river, depths, ctx };
 }
 
 function paintTerrain(tc: TerrainComposer, river: River): void {
@@ -452,8 +456,16 @@ function paintTerrain(tc: TerrainComposer, river: River): void {
 }
 
 // ---------------------------------------------------------------------------------------------- build
-export function buildRiverValley(seed = 1): Level {
-  const { tc, river } = composeTerrain(seed);
+export interface ValleyOptions {
+  /** The terrain-variety pass (src/world/landforms.ts). Default: none — today's valley, bit for bit. */
+  landforms?: LandformHook;
+}
+/** Solids each level's landform hook placed (for `landformsRespectSites`). */
+export const HOOK_SOLIDS = new WeakMap<Level, number[]>();
+
+export function buildRiverValley(seed = 1, opts: ValleyOptions = {}): Level {
+  const hook = opts.landforms;
+  const { tc, river, ctx } = composeTerrain(seed, hook);
   paintTerrain(tc, river);
   const b = new LevelBuilder('Kurokawa River Valley', tc.toData());
   b.river(river);
@@ -473,6 +485,13 @@ export function buildRiverValley(seed = 1): Level {
   b.playerStart(START[0], START[1], 0);
   for (const [x, z] of CHECKPOINTS) b.checkpoint(x, z);
   forests(b, tc, river, rng);
+  // --- the landform pass places its rocks now: every structure and trunk is in place, no zones yet
+  const hookSolids: number[] = [];
+  if (hook?.placeRocks && ctx) {
+    const n0 = b.solids.length;
+    hook.placeRocks(b, ctx);
+    for (const sd of b.solids.slice(n0)) hookSolids.push(sd.id);
+  }
   thickets(b);
   assignClasses(b);
 
@@ -487,7 +506,55 @@ export function buildRiverValley(seed = 1): Level {
     fog: 0.004,
     seed,
   };
-  return b.build(BOUNDS, backdrop);
+  const level = b.build(BOUNDS, backdrop);
+  if (hook) HOOK_SOLIDS.set(level, hookSolids);
+  return level;
+}
+
+let sitesMemo: Site[] | null = null;
+/**
+ * The valley's keep-out sites for the landform pass (also published as sites.ts `SITES`): every pad, the main-route
+ * corridor (± 4 m), patrol lanes (± 2 m), spawn posts (3 m), vine feet (3 m), rooftop access (crates, houses) and river
+ * crossings. Seed-independent: spawns, vines, crates and bridges are read from a reference build without a hook.
+ */
+export function valleySites(): Site[] {
+  if (sitesMemo) return sitesMemo;
+  const sites: Site[] = [];
+  const pad = (name: string, rect: RectXZ, margin = 2) => sites.push({ kind: 'pad', name, rect, margin });
+  pad('village', VILLAGE.rect);
+  pad('terraces', rectXZ(TERRACES.x0, TERRACES.bounds[0], TERRACES.x1, TERRACES.bounds[TERRACES.bounds.length - 1]));
+  pad('bench', BENCH.rect);
+  pad('gallery slot', rectXZ(SLOT.x0, SLOT.z0, SLOT.x1, SLOT.z1));
+  for (const sh of SHAFTS) pad('shaft', rectXZ(60, sh.z0, 68, sh.z1));
+  pad('Heron Gate', fortPadRect(HERON));
+  pad('Kurokawa Keep', fortPadRect(KEEP, 4));
+  pad('gorge pit', GORGE.pit);
+  pad('gorge shelf', GORGE.shelf);
+  pad('falls climb', GORGE.climb);
+  for (const br of BRIDGES) {
+    pad('abutment', rectXZ(br.from - 7, br.z - 3, br.from + 1, br.z + 3));
+    pad('abutment', rectXZ(br.to - 1, br.z - 3, br.to + 7, br.z + 3));
+    sites.push({ kind: 'crossing', name: `bridge at z ${br.z}`, rect: rectXZ(br.from, br.z - 3, br.to, br.z + 3), margin: 3 });
+  }
+  for (const [x, z] of [START, ...CHECKPOINTS]) pad('checkpoint', rectXZ(x - 1.5, z - 1.5, x + 1.5, z + 1.5), 1);
+  sites.push({ kind: 'route', name: 'main route', line: routeLine(MAIN_ROUTE), margin: 4 });
+  sites.push({ kind: 'route', name: 'gallery', line: routeLine(GALLERY_ROUTE), margin: 4 });
+  const ref = buildRiverValley(1);
+  for (const e of ref.spawns.enemies) {
+    sites.push({ kind: 'post', name: `${e.kind} ${e.id}`, line: [[e.pos.x, e.pos.z]], margin: 3 });
+    if (e.patrol && e.patrol.length > 1) sites.push({ kind: 'lane', name: `patrol of ${e.id}`, line: [...e.patrol, e.patrol[0]].map((p) => [p.x, p.z] as [number, number]), margin: 2 });
+  }
+  for (const sd of ref.solids) {
+    const r = rectXZ(sd.box.min.x, sd.box.min.z, sd.box.max.x, sd.box.max.z);
+    if (sd.tag === 'vine') sites.push({ kind: 'vine', name: `vine ${sd.id}`, rect: r, margin: 3 });
+    else if (sd.tag === 'crate' || sd.tag === 'house') sites.push({ kind: 'roof-access', name: `${sd.tag} ${sd.id}`, rect: r, margin: 2 });
+  }
+  // fords and stepping rocks across the river
+  for (const z of [-125, -55]) sites.push({ kind: 'crossing', name: `ford at z ${z}`, line: [[riverX(z) - 14, z], [riverX(z) + 14, z]], margin: 4 });
+  SITES.length = 0;
+  SITES.push(...sites);
+  sitesMemo = sites;
+  return sites;
 }
 
 /** 'deepWater' hazard volumes following the local water surface (see water.ts `deepWaterBoxes`). */
