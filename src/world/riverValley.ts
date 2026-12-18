@@ -122,7 +122,7 @@ export const REGIONS: { id: number; name: string; focus: { x: number; z: number 
   { id: 5, name: 'Heron Gate', focus: { x: 122, z: 112 }, rect: rectXZ(86, 60, 158, 148) },
   { id: 6, name: 'North gorge & waterfall', focus: { x: 0, z: 185 }, rect: rectXZ(-40, 145, 40, 224) },
   { id: 7, name: 'High plateau', focus: { x: -55, z: 246 }, rect: rectXZ(-110, 222, 20, 292) },
-  { id: 8, name: 'Kurokawa Keep', focus: { x: 76, z: 256 }, rect: rectXZ(20, 218, 114, 294) },
+  { id: 8, name: 'Kurokawa Keep', focus: { x: 76, z: 253 }, rect: rectXZ(20, 218, 114, 294) },
 ];
 
 /**
@@ -139,6 +139,8 @@ export interface RoutePoint {
   z: number;
   move?: RouteMove;
   gap?: GapMove;
+  /** A 'gap' whose far side is a climbable lip above the take-off: the plan is to jump onto it (climbs start from the air). */
+  lipClimb?: boolean;
   note?: string;
 }
 const P = (x: number, z: number, move: RouteMove = 'walk', note?: string, gap?: GapMove): RoutePoint => ({ x, z, move, ...(note ? { note } : {}), ...(gap ? { gap } : {}) });
@@ -189,7 +191,7 @@ export const MAIN_ROUTE: RoutePoint[] = [
   P(-16, 166),
   P(-16, 175, 'vault', 'boulder bar (1 m)'),
   P(-16, 179),
-  P(-16, 190, 'gap', 'side chasm: sprint jump', 'sprint'),
+  { ...P(-16, 190, 'gap', 'side chasm: sprint jump, jump onto the climbable lip if short', 'sprint'), lipClimb: true },
   P(-17, 196),
   P(-17, 202, 'jumpUp', 'rock shelf (≈ 2.6 m)'),
   P(-17, 210, 'walk', 'drop to the plunge-pool bank'),
@@ -201,11 +203,11 @@ export const MAIN_ROUTE: RoutePoint[] = [
   P(-45, 257),
   P(-16, 254, 'walk', 'last chance (checkpoint)'),
   P(15, 254, 'bridge', 'bridge 4 over the upper river'),
-  P(26, 256, 'walk', 'ramp up to the keep'),
+  P(26, 253.5, 'walk', 'ramp up to the keep'),
   // --- region 8: Kurokawa Keep
-  P(40, 256, 'walk', 'outside the gate (checkpoint)'),
-  P(47.25, 256, 'walk', 'Kurokawa gate (under the lintel)'),
-  P(64, 256, 'walk', 'Kurokawa courtyard (shogun 2)'),
+  P(40, 253, 'walk', 'outside the gate (checkpoint)'),
+  P(47.25, 253, 'walk', 'Kurokawa gate (under the lintel)'),
+  P(64, 253, 'walk', 'Kurokawa courtyard (shogun 2)'),
 ];
 
 /** The optional wall-run gallery through the cliff band (checked by `checkMainRoute` as a declared feature). */
@@ -225,7 +227,7 @@ export const CHECKPOINTS: [number, number][] = [
   [-16, 152], // gorge mouth
   [-20, 230], // top of the falls
   [-16, 254], // last chance, before the upper bridge
-  [40, 256], // outside the Kurokawa gate
+  [40, 253], // outside the Kurokawa gate
 ];
 const START: [number, number] = [-55, -268];
 /** Every checkpoint lies within this distance of the main route (activation radius 3 m). */
@@ -315,10 +317,12 @@ const GORGE = {
 /** fort.ts gallery: 4 m deep, roof slab g + 4.6 … g + 5.05. */
 const GALLERY_DEPTH = 4;
 const GALLERY_ROOF_TOP = 5.05;
+/** North edge of Kurokawa's terrain pad (its towers end at z 286). */
+const KEEP_NORTH_PAD = 288;
 const KEEP: FortOpts = {
   id: 2,
   name: 'Kurokawa',
-  centre: { x: 76, z: 256 },
+  centre: { x: 76, z: 253 },
   size: { x: 59, z: 59 },
   groundY: 42,
   wallHeight: 9,
@@ -400,7 +404,10 @@ function composeTerrain(seed: number): { tc: TerrainComposer; river: River; dept
   for (const s of SHAFTS) tc.pad(rectXZ(60, s.z0, 68, s.z1), FLOOR_Y((s.z0 + s.z1) / 2) + 0.2, { nx: 4 });
   // --- fort pads (Heron Gate already sits on the bench; Kurokawa on a raised shelf of the plateau, ramp to the river)
   tc.pad(fortPadRect(HERON), HERON.groundY, 6);
-  tc.pad(fortPadRect(KEEP, 4), KEEP.groundY, { nx: 20, px: 8, pz: 6, nz: 8 });
+  // north side: the pad stops 2 m behind the towers (z 288) with no blend, so the valley rim rises as a sheer terrain
+  // wall right behind the keep (z 288 … 290) — the player cannot walk round the keep to the world's edge
+  const keepPad = fortPadRect(KEEP, 4);
+  tc.pad(rectXZ(keepPad.x0, keepPad.z0, keepPad.x1, KEEP_NORTH_PAD), KEEP.groundY, { nx: 20, px: 8, pz: 0, nz: 8 });
   // --- gorge: a chasm across the east bank (sprint jump, climbable north lip)
   tc.pad(GORGE.pit, FLOOR_Y(184) - 3, 0);
   // --- bridge abutments
@@ -672,7 +679,7 @@ function heronGateSurroundings(b: LevelBuilder, gate: { x: number; z: number }):
   AMBUSH_PERCHES[HERON.id] = ambushBeam(b, HERON.id, HERON.centre, HERON.centre.z + HERON.size.z / 2 - 1.5 - GALLERY_DEPTH, 'z', 1, HERON.groundY + GALLERY_ROOF_TOP);
   // two gate guards (the wall top 8 m above is a perch) and a pair walking the approach
   b.squad(4, [
-    { x: gate.x - 4.5, z: gate.z - 2, yaw: Math.PI },
+    { x: gate.x - 4.5, z: gate.z - 1.4, yaw: Math.PI }, // 1.4 m out from the wall: the wall top above is his plunge perch
     { x: gate.x + 4.5, z: gate.z - 2, yaw: Math.PI },
     { x: 102, z: 76, yaw: Math.PI / 2, patrol: [[102, 76], [142, 76]] },
     { x: 142, z: 80, yaw: -Math.PI / 2, patrol: [[142, 80], [102, 80]] },
@@ -736,7 +743,7 @@ function plateau(b: LevelBuilder): void {
   // group 5: two crossing patrols in the grass, a shrine guard, a patrol on the far side of the path
   b.squad(5, [
     { x: -60, z: 238, yaw: 0.8, patrol: [[-60, 238], [-40, 250]] },
-    { x: -40, z: 238, yaw: -0.8, patrol: [[-40, 238], [-60, 250]] },
+    { x: -36.5, z: 238, yaw: 0, patrol: [[-36.5, 238], [-36.5, 251]] }, // east-edge lane: never meets 117's diagonal
     { x: -72, z: 249, yaw: Math.PI },
     { x: -48, z: 262, yaw: Math.PI / 2, patrol: [[-48, 262], [-28, 262]] },
   ]);
@@ -751,8 +758,9 @@ function keepSurroundings(b: LevelBuilder, k: FortResult): void {
   AMBUSH_PERCHES[KEEP.id] = ambushBeam(b, KEEP.id, KEEP.centre, c.x1 - GALLERY_DEPTH, 'x', 1, g + GALLERY_ROOF_TOP);
   // inner dais at the far (+x) end: two 0.35 m steps; cover crates near the corners
   const dx = c.x1 - 16;
-  b.grounded(rectXZ(dx, 250, dx + 9, 262), g + 0.35, 'stone', { tag: 'ledge', group: KEEP.id });
-  b.grounded(rectXZ(dx + 2.5, 252.5, dx + 8, 259.5), g + 0.7, 'stone', { tag: 'ledge', group: KEEP.id });
+  const kz = KEEP.centre.z;
+  b.grounded(rectXZ(dx, kz - 6, dx + 9, kz + 6), g + 0.35, 'stone', { tag: 'ledge', group: KEEP.id });
+  b.grounded(rectXZ(dx + 2.5, kz - 3.5, dx + 8, kz + 3.5), g + 0.7, 'stone', { tag: 'ledge', group: KEEP.id });
   for (const [x, z] of [
     [c.x0 + 6, c.z0 + 6],
     [c.x0 + 6, c.z1 - 6],
@@ -766,7 +774,7 @@ function keepSurroundings(b: LevelBuilder, k: FortResult): void {
   b.decorAt('banner', k.gateOutside.x - 1, k.gateOutside.z + 4, { yaw: -Math.PI / 2 });
   b.decorAt('stoneLantern', k.gateOutside.x - 6, k.gateOutside.z - 6, {});
   b.decorAt('stoneLantern', k.gateOutside.x - 6, k.gateOutside.z + 6, {});
-  b.decorAt('torii', 30, 256, { yaw: Math.PI / 2, scale: 1.2 });
+  b.decorAt('torii', 30, KEEP.centre.z, { yaw: Math.PI / 2, scale: 1.2 });
   // group 7: the wall garrison on the wall-walks (tower tops above their turning points are perches)
   const walkY = H - 1.1;
   const top = (x: number, z: number) => ({ x, z, y: walkY });
@@ -774,13 +782,13 @@ function keepSurroundings(b: LevelBuilder, k: FortResult): void {
   b.squad(7, [
     { x: c.x0 + 4, z: c.z1 - 1, yaw: Math.PI / 2, patrol: [[c.x0 + 4, c.z1 - 1], [c.x1 - 12, c.z1 - 1]] },
     { x: c.x1 - 4, z: c.z0 + 1, yaw: -Math.PI / 2, patrol: [[c.x1 - 4, c.z0 + 1], [c.x0 + 4, c.z0 + 1]] },
-    { x: c.x1 - 5, z: c.z1 - 1, yaw: Math.PI },
+    { x: c.x1 - 3.5, z: c.z1 - 1, yaw: Math.PI }, // at the wall-walk's end, under the north-east tower's walkway (perch)
   ]);
   // group 8: the courtyard watch along the walls (the wall-walks 7.9 m above are perches) and a post inside the gate
   b.squad(8, [
     { x: c.x0 + 8, z: c.z0 + 4.5, yaw: Math.PI / 2, patrol: [[c.x0 + 8, c.z0 + 4.5], [c.x1 - 20, c.z0 + 4.5]] },
     { x: c.x1 - 20, z: c.z1 - 4.5, yaw: -Math.PI / 2, patrol: [[c.x1 - 20, c.z1 - 4.5], [c.x0 + 8, c.z1 - 4.5]] },
-    { x: c.x0 + 6, z: 256, yaw: Math.PI / 2 },
+    { x: c.x0 + 6, z: KEEP.centre.z, yaw: Math.PI / 2 },
   ]);
 }
 

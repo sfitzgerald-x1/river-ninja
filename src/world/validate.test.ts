@@ -198,7 +198,16 @@ describe('validateLevel', () => {
     expectProblem((l) => {
       const t = l.terrain;
       for (let c = 0; c < t.cols; c++) t.heights[Math.round((-10 + 100) / 2) * t.cols + c] = 2;
-    }, /patrol leg 0 .* (climbs|slope)/);
+    }, /patrol leg 0 .* (climbs|grade)/);
+    // a smooth 38° ramp: every 0.5 m step stays under the 0.4 m auto step, but the grade is over the 35° walk limit
+    expectProblem((l) => {
+      const t = l.terrain;
+      for (const z of [-12, -10, -8])
+        for (let c = 0; c < t.cols; c++) {
+          const x = -100 + c * 2;
+          t.heights[Math.round((z + 100) / 2) * t.cols + c] = Math.min(Math.max(0, x + 16), 6) * Math.tan((38 * Math.PI) / 180);
+        }
+    }, /patrol leg 0 .* \d+° grade/);
   });
 
   it('S5: spawns need the centre ground ± 0.05, 1.9 m clearance (isFree) and ≤ 0.8 m of water', () => {

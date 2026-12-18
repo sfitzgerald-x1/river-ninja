@@ -65,6 +65,49 @@ function sampleTrunks(sim: Sim): Solid[] {
 }
 
 describe('level health with real actors', () => {
+  /**
+   * Stealth acceptance with the REAL player: one approach per squad that ends with an assassination opening on a
+   * chosen guard (sneaking 'behind', or 'above' from a perch reached by jumping onto a wall / tower and climbing).
+   */
+  const STEALTH: { group: number; target: number; kind: 'behind' | 'above'; route: RoutePoint[]; note: string }[] = [
+    { group: 1, target: 102, kind: 'behind', note: 'sneak south through the northern village grass', route: [{ x: -55, z: -172 }, { x: -55, z: -178.4 }] },
+    { group: 2, target: 105, kind: 'behind', note: 'terrace guard from the west', route: [{ x: -58, z: -116 }, { x: -53.6, z: -116 }] },
+    { group: 3, target: 108, kind: 'behind', note: 'from the bank grass at x 45', route: [{ x: 45, z: 10 }, { x: 41.6, z: 10 }] },
+    { group: 4, target: 110, kind: 'above', note: 'jump onto the outer wall at (106, 84), climb, along the wall top', route: [{ x: 106, z: 84 }, { x: 106, z: 88.75, move: 'climb' }, { x: 117.5, z: 88.75 }, { x: 117.5, z: 88.4 }] },
+    { group: 5, target: 119, kind: 'behind', note: 'behind the shrine guard from z 255', route: [{ x: -72, z: 255 }, { x: -72, z: 250.6 }] },
+    { group: 6, target: 116, kind: 'behind', note: 'from the shelf-side grass', route: [{ x: -18, z: 196 }, { x: -13, z: 195.1 }] },
+    { group: 7, target: 123, kind: 'above', note: 'jump onto the north-east tower from (112, 285), climb, its walkway', route: [{ x: 112, z: 285 }, { x: 108.6, z: 285, move: 'climb' }, { x: 102.45, z: 280 }] },
+    { group: 8, target: 126, kind: 'behind', note: 'sneak through the open keep gate from CP9', route: [{ x: 40, z: 253 }, { x: 52.4, z: 253 }] },
+  ];
+  for (const f of STEALTH)
+    it(`stealth, squad ${f.group}: ${f.note} → an assassination opening on ${f.target} (${f.kind}), unnoticed`, () => {
+      const lv = structuredClone(level);
+      const sim = new Sim(lv);
+      const kit = createCombatKit();
+      const player = createPlayer({ spawn: lv.spawns.player, yaw: 0, combat: kit.combat });
+      sim.add(player);
+      const squad = lv.spawns.enemies.filter((e) => e.groupId === f.group);
+      spawnEnemies({ ...lv, spawns: { ...lv.spawns, enemies: squad } }, { ninja: createNinja }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+      const start = f.route[0];
+      player.teleport({ x: start.x, y: sim.physics.groundHeight(start.x, start.z).y + 0.02, z: start.z }, sim.context(emptyInput(), FIXED_DT));
+      settle(sim, 10);
+      const target = sim.actors.find((a) => a.id === f.target)!;
+      const ok = () => {
+        const t = findAssassinationTarget(sim.context(emptyInput(), FIXED_DT), player as Actor);
+        return t && t.target.id === f.target && t.kind === f.kind;
+      };
+      // sneak on the walking legs (not on climbs); stop as soon as the opening appears
+      const r = driveRoute(sim, player, f.route, { sneak: f.kind === 'behind' ? true : 99, arrive: 0.25, legTimeout: 20, onStep: () => (ok() ? 'OPENING' : null) });
+      // a few still sneaking steps at the end (the sneak state is published at the end of a step)
+      for (let k = 0; k < 20 && !ok(); k++) {
+        const i = emptyInput();
+        if (f.kind === 'behind') i.down.sneak = true;
+        sim.step(i, FIXED_DT);
+      }
+      expect(r.failure === null || r.failure.endsWith('OPENING'), r.failure ?? '').toBe(true);
+      expect(ok(), `opening on ${f.target}; player at (${player.motor.pos.x.toFixed(2)}, ${player.motor.pos.y.toFixed(2)}, ${player.motor.pos.z.toFixed(2)}), target at (${target.pos.x.toFixed(2)}, ${target.pos.y.toFixed(2)}, ${target.pos.z.toFixed(2)})`).toBe(true);
+    }, 60000);
+
   /** One approach: start 3.2 m out, hold toward the trunk centre for 2.5 s (contact, then keep pushing). */
   const approach = (sim: Sim, player: ReturnType<typeof createPlayer>, t: Solid, dirDeg: number, move: number, sprint: boolean) => {
     const cx = (t.box.min.x + t.box.max.x) / 2;
@@ -101,15 +144,6 @@ describe('level health with real actors', () => {
     }
     return { minGap, inside, touched, climbedFromGround };
   };
-  // Is the air-only climb rule on main yet? Probe: walk into a known climbable trunk for 60 steps; a climb = old motor.
-  const airOnlyClimb = (() => {
-    const sim = new Sim(structuredClone(level));
-    const player = createPlayer({ spawn: level.spawns.player, yaw: 0 });
-    sim.add(player);
-    settle(sim);
-    const t = sampleTrunks(sim).find((s) => s.climbable)!;
-    return ![0.49, 0.6, 1].some((m) => approach(sim, player, t, 0, m, false).climbedFromGround);
-  })();
 
   for (const [name, move, sprint] of [
     ['walk (move 0.49)', 0.49, false],
@@ -134,7 +168,7 @@ describe('level health with real actors', () => {
       expect(bad).toEqual([]);
     }, 120000);
 
-  it.skipIf(!airOnlyClimb)('air-only climbing (active once the movement change is on main): a grounded approach never starts a climb', () => {
+  it('air-only climbing: a grounded approach (walk, run, sprint) never starts a climb on a trunk', () => {
     const sim = new Sim(structuredClone(level));
     const player = createPlayer({ spawn: level.spawns.player, yaw: 0 });
     sim.add(player);
@@ -150,7 +184,7 @@ describe('level health with real actors', () => {
     expect(bad).toEqual([]);
   }, 120000);
 
-  it('every ninja patrols without straying > 3 m, touching hazards or solids, or getting stuck; every loop completes', () => {
+  it('every ninja patrols without straying > 3 m, touching hazards or solids, sharing ground with another ninja or getting stuck; every loop completes', () => {
     const { sim } = world({ enemies: 'all' });
     sim.player = null;
     const ninjas = sim.actors.filter((a) => a.kind === 'ninja');
@@ -168,6 +202,7 @@ describe('level health with real actors', () => {
     };
     const T = Math.min(150, Math.max(20, ...[...spawns.values()].filter((s) => s.kind === 'ninja').map(loopTime)));
     const steps = Math.round(T / FIXED_DT);
+    const overlaps = new Set<string>();
     for (let k = 0; k < steps; k++) {
       sim.step(emptyInput(), FIXED_DT);
       for (const n of ninjas) {
@@ -178,6 +213,13 @@ describe('level health with real actors', () => {
         if (phys.inZone(b, 'deepWater') || phys.inZone(b, 'killVolume')) tr.hazard++;
         if (phys.querySolids(box3(b.min.x + 0.05, b.min.y + 0.05, b.min.z + 0.05, b.max.x - 0.05, b.max.y - 0.05, b.max.z - 0.05)).length) tr.inSolid++;
         if (k % 30 === 0) tr.hist.push({ ...n.pos });
+        // no two ninjas ever share ground (their footprints overlap)
+        for (const o of ninjas)
+          if (o.id > n.id) {
+            const a = n.bounds();
+            const c = o.bounds();
+            if (a.min.x < c.max.x && c.min.x < a.max.x && a.min.z < c.max.z && c.min.z < a.max.z && a.min.y < c.max.y && c.min.y < a.max.y) overlaps.add(`${n.id}+${o.id}`);
+          }
         if (s.patrol) {
           const pi = s.patrol.findIndex((p) => Math.hypot(p.x - n.pos.x, p.z - n.pos.z) < 1.2);
           if (pi >= 0 && pi !== tr.lastPt) {
@@ -211,6 +253,7 @@ describe('level health with real actors', () => {
         if (seen.size < need || !back) problems.push(`ninja ${n.id}: patrol loop not completed in ${T.toFixed(0)} s (visits ${tr.visits.join(',')})`);
       }
     }
+    for (const pair of overlaps) problems.push(`ninjas ${pair}: footprints overlap`);
     expect(problems).toEqual([]);
     expect(ninjas.length).toBeGreaterThanOrEqual(20);
   }, 120000);

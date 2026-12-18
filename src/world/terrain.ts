@@ -244,3 +244,26 @@ export function terrainRangeExact(hf: { height(x: number, z: number): number }, 
   }
   return { min, max };
 }
+
+/**
+ * Steepest terrain grade (degrees) a body of radius `r` meets walking from x/z in direction (dx, dz) (unit): the
+ * surface slope at its centre and at the four footprint corners, and the rise over r + 0.4 m ahead and behind (core
+ * physics blocks sustained walking up anything steeper than ≈ 50° over that span).
+ */
+export function footprintGrade(hf: { height(x: number, z: number): number; slopeDeg(x: number, z: number): number }, x: number, z: number, dx: number, dz: number, r = 0.35): number {
+  let g = hf.slopeDeg(x, z);
+  for (const [ox, oz] of [
+    [r, r],
+    [r, -r],
+    [-r, r],
+    [-r, -r],
+  ])
+    g = Math.max(g, hf.slopeDeg(x + ox, z + oz));
+  const span = r + 0.4;
+  const h = hf.height(x, z);
+  for (const sgn of [1, -1]) {
+    const rise = Math.abs(hf.height(x + dx * span * sgn, z + dz * span * sgn) - h);
+    g = Math.max(g, (Math.atan2(rise, span) * 180) / Math.PI);
+  }
+  return g;
+}

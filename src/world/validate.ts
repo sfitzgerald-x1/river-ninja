@@ -5,7 +5,7 @@ import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
 import { bodyBox, PhysicsWorld } from '../core/physics';
 import { BODY, ENVELOPE, FEET_LIFT, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
 import { polyDist } from './riverValley';
-import { terrainRangeExact } from './terrain';
+import { footprintGrade, terrainRangeExact } from './terrain';
 import { DEEP_MIN, RiverIndex, WADE_MAX } from './water';
 
 const MAX_GRID = 4096;
@@ -260,7 +260,11 @@ function patrolSegmentProblem(phys: PhysicsWorld, water: WaterAt, a: Vec3, b: Ve
     const g = phys.groundHeight(x, z, prev + ENVELOPE.autoStep + 0.01);
     if (g.y - prev > ENVELOPE.autoStep + 0.01) return `climbs ${(g.y - prev).toFixed(2)} m at (${x.toFixed(1)}, ${z.toFixed(1)})`;
     if (prev - g.y > 1) return `drops ${(prev - g.y).toFixed(2)} m at (${x.toFixed(1)}, ${z.toFixed(1)})`;
-    if (!g.solid && phys.terrain.slopeDeg(x, z) > ENVELOPE.walkSlopeDeg) return `crosses a ${phys.terrain.slopeDeg(x, z).toFixed(0)}° slope at (${x.toFixed(1)}, ${z.toFixed(1)})`;
+    if (!g.solid) {
+      const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      const gr = footprintGrade(phys.terrain, x, z, (b.x - a.x) / len, (b.z - a.z) / len, radius);
+      if (gr > ENVELOPE.walkSlopeDeg) return `crosses a ${gr.toFixed(0)}° grade at (${x.toFixed(1)}, ${z.toFixed(1)}) (walk ≤ ${ENVELOPE.walkSlopeDeg}°)`;
+    }
     const hit = phys.querySolids(box3(x - radius, g.y + ENVELOPE.autoStep, z - radius, x + radius, g.y + height, z + radius));
     if (hit.length) return `is blocked by solid ${hit[0].id}${hit[0].tag ? ` (${hit[0].tag})` : ''} at (${x.toFixed(1)}, ${z.toFixed(1)})`;
     const w = water(x, z);

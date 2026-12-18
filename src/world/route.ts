@@ -4,6 +4,7 @@ import type { Level } from '../core/contract';
 import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
 import { bodyBox, PhysicsWorld } from '../core/physics';
 import { BODY, ENVELOPE, TREE } from './metrics';
+import { footprintGrade } from './terrain';
 import { CHECKPOINT_ROUTE_RADIUS, GALLERY_ROUTE, MAIN_ROUTE, polyDist, routeLine, SHAFTS, type GapMove, type RouteMove, type RoutePoint } from './riverValley';
 
 const STEP = 0.5;
@@ -49,6 +50,7 @@ export function checkRoute(level: Level, route: RoutePoint[], label: string, phy
           inGap = false;
           gapDone = true;
           if (g.y - startY < -ENVELOPE.autoStep || g.y - startY > GAP_LAND_RISE) fail = `lands ${(g.y - startY).toFixed(2)} m off the take-off height at ${at}`;
+          else if (g.y - startY > ENVELOPE.autoStep && g.solid?.climbable && !b.lipClimb) fail = `lands on a climbable lip ${(g.y - startY).toFixed(2)} m above the take-off at ${at}: plan a jump-climb onto it (lipClimb)`;
         }
       } else if (rise > ENVELOPE.autoStep + 0.01) {
         bigRises++;
@@ -57,7 +59,12 @@ export function checkRoute(level: Level, route: RoutePoint[], label: string, phy
         else if (move === 'climb' && bigRises === 1) fail = climbStartProblem(phys, a, b, x, z, prev, k, n);
       }
       const onSolid = g.solid !== null || phys.querySolids(box3(x - 0.05, g.y - 0.05, z - 0.05, x + 0.05, g.y + 0.01, z + 0.05)).some((s) => s.box.max.y >= g.y - 0.05);
-      if (!fail && move !== 'gap' && !onSolid && t.slopeDeg(x, z) > ENVELOPE.walkSlopeDeg + 0.5) fail = `crosses a ${t.slopeDeg(x, z).toFixed(0)}° slope at ${at}`;
+      if (!fail && move !== 'gap' && !onSolid) {
+        // footprint-wide grade (the core blocks sustained walking up > ≈ 50°): ≤ 35° + 0.5 with margin
+        const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+        const gr = footprintGrade(t, x, z, (b.x - a.x) / len, (b.z - a.z) / len);
+        if (gr > ENVELOPE.walkSlopeDeg + 0.5) fail = `crosses a ${gr.toFixed(0)}° grade at ${at} (walk ≤ ${ENVELOPE.walkSlopeDeg}°)`;
+      }
       if (!fail) {
         const need = move === 'slide' ? ENVELOPE.slideClearance : ENVELOPE.standClearance;
         const col = phys.querySolids(box3(x - 0.01, g.y + 0.05, z - 0.01, x + 0.01, g.y + need, z + 0.01));
@@ -152,7 +159,7 @@ export function checkMainRoute(level: Level): string[] {
  * (physics), a standing body there touches no hazard zone and no solid above step height; neighbours connect when the
  * slope between them is ≤ 50°. Returns the reached count and the closest approach to `level.bounds`.
  */
-export function walkableReach(level: Level): { reached: number; minEdgeDist: number; at: { x: number; z: number } } {
+export function walkableReach(level: Level, starts: { x: number; z: number }[] = [level.spawns.player]): { reached: number; minEdgeDist: number; at: { x: number; z: number } } {
   const phys = new PhysicsWorld(level);
   const t = level.terrain;
   const B = level.bounds;
@@ -174,15 +181,18 @@ export function walkableReach(level: Level): { reached: number; minEdgeDist: num
     ok[i] = v ? 1 : -1;
     return v;
   };
-  const sp = level.spawns.player;
-  const c0 = Math.round((sp.x - t.originX) / t.cellSize);
-  const r0 = Math.round((sp.z - t.originZ) / t.cellSize);
   const seen = new Uint8Array(t.cols * t.rows);
-  const stack = [r0 * t.cols + c0];
-  seen[stack[0]] = 1;
+  const stack: number[] = [];
+  for (const sp of starts) {
+    const i0 = Math.round((sp.z - t.originZ) / t.cellSize) * t.cols + Math.round((sp.x - t.originX) / t.cellSize);
+    if (!seen[i0]) {
+      seen[i0] = 1;
+      stack.push(i0);
+    }
+  }
   let reached = 0;
   let minEdge = Infinity;
-  let at = { x: sp.x, z: sp.z };
+  let at = { x: starts[0].x, z: starts[0].z };
   while (stack.length) {
     const i = stack.pop()!;
     const c = i % t.cols;

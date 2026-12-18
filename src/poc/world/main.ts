@@ -77,6 +77,23 @@ const greyWorld: WorldRenderer = new GreyboxWorld();
 greyWorld.init(level, greyScene, stage.renderer);
 greyScene.add(decorMeshes(level));
 greyScene.add(markers(level));
+// fort gates: the game's GateController closes Fort.gate while a shogun fights; the ink renderer animates its door and
+// the greybox view shows a door box while it is closed
+const greyDoors = new Map<number, THREE.Mesh>();
+for (const f of level.forts) {
+  if (!f.gate) continue;
+  const g = f.gate;
+  const door = new THREE.Mesh(new THREE.BoxGeometry(g.max.x - g.min.x, g.max.y - g.min.y, g.max.z - g.min.z), new THREE.MeshLambertMaterial({ color: '#6b4a2b' }));
+  door.position.set((g.min.x + g.max.x) / 2, (g.min.y + g.max.y) / 2, (g.min.z + g.max.z) / 2);
+  door.visible = false;
+  greyScene.add(door);
+  greyDoors.set(f.id, door);
+}
+sim.events.on('gate', ({ fortId, closed }: GameEvents['gate']) => {
+  inkWorld.setGateClosed?.(fortId, closed);
+  const door = greyDoors.get(fortId);
+  if (door) door.visible = closed;
+});
 const greyChars: CharacterRenderer = new GreyboxCharacters();
 greyChars.init(greyScene);
 const greyFog = greyScene.fog as THREE.FogExp2 | null;

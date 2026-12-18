@@ -147,8 +147,8 @@ describe('buildRiverValley', () => {
     expect(bad.slice(0, 10)).toEqual([]);
   });
 
-  it('S2: the walkable ground from the start never comes within 4 m of the level bounds', () => {
-    const r = walkableReach(level);
+  it('S2: the walkable ground from the start and from EVERY checkpoint never comes within 4 m of the level bounds', () => {
+    const r = walkableReach(level, [level.spawns.player, ...level.checkpoints.map((c) => c.pos)]);
     expect(r.reached).toBeGreaterThan(10000);
     expect(r.minEdgeDist, `closest at (${r.at.x}, ${r.at.z})`).toBeGreaterThanOrEqual(4);
   });
@@ -175,6 +175,16 @@ describe('buildRiverValley', () => {
       trunk.box.min.y -= 0.4;
     });
     expect(slide.some((p) => /headroom .*needs 1\.15/.test(p)), slide.join('\n')).toBe(true);
+    // a 40° terrain ramp under a walking leg (village street, z −240 … −230) is flagged by its footprint-wide grade
+    const steep = mut((l) => {
+      const t = l.terrain;
+      for (let r = 0; r < t.rows; r++) {
+        const z = t.originZ + r * t.cellSize;
+        if (z < -240 || z > -224) continue;
+        for (let c = 0; c < t.cols; c++) t.heights[r * t.cols + c] = 1 + Math.min(Math.max(0, z + 240), 8) * Math.tan((40 * Math.PI) / 180);
+      }
+    });
+    expect(steep.some((p) => /\d+° grade/.test(p)), steep.join('\n')).toBe(true);
     const roof = mut((l) => l.solids.push({ id: 99999, box: { min: { x: 120, y: 19.9, z: 82 }, max: { x: 124, y: 20.3, z: 84 } }, material: 'roof', tag: 'roof' }));
     expect(roof.some((p) => /walks on a roof/.test(p)), roof.join('\n')).toBe(true);
   });
