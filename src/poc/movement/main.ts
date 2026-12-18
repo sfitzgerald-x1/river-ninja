@@ -133,11 +133,11 @@ pocOverlay('Movement & Parkour', [
   'Space: jump · double jump · wall jump · climb leap · mantle from a hang · long jump out of a slide',
   'Shift tap: dodge roll / air dash (i-frames) · hold Shift or X: sprint (latches while you keep moving)',
   'C or Ctrl: sneak (hold, slow) · slide (press while running) · let go of a wall / ledge',
-  'Run or jump into walls to wall-run (along or up) · move into blue-edged faces to climb (W/S/A/D on the wall)',
+  'Run or jump into walls to wall-run (along or up; not on tree trunks) · jump onto a wall or tree to climb (blue-edged faces; W/S/A/D on the wall)',
   'Ledges: grabbed automatically, W or Space mantles, S + Space jumps away · low walls vault at speed',
   'Water: wade in the shallows · sprint onto a river to run on the water (≤ 1.6 s per trip from dry ground; Shift = air dash off it) · swim in deep water, Space jumps out — in deep water you cannot dodge: get out',
   'B: ink rig + VFX + HUD ⇄ greybox + debug HUD · F1: debug HUD · T: teleport to the next feature · G: respawn at start · H or `: hide this panel',
-  'Scripted demos: add ?demo=wallrun, climb, vault, slide, water or swim to the URL; &amp;pause=&lt;anim&gt;[:seconds] (e.g. &amp;pause=wallRun:0.4) freezes once that anim has played that long',
+  'Scripted demos: add ?demo=wallrun, climb, cliffstop, vault, slide, water or swim to the URL (&amp;at=&lt;s&gt; freezes at a sim time); &amp;pause=&lt;anim&gt;[:seconds] (e.g. &amp;pause=wallRun:0.4) freezes once that anim has played that long',
   'The red dummies near the start swing at you (watch for the red ring): dodge through for a perfect dodge',
 ]);
 
@@ -214,7 +214,20 @@ const DEMOS: Record<string, Demo> = {
     },
   },
   climb: {
-    start: { pos: { x: 15, y: 0, z: 74 }, yaw: 0 },
+    // walk at the cliff (you just stop against it), then jump onto it → climb
+    start: { pos: { x: 15, y: 0, z: 76 }, yaw: 0 },
+    drive(i) {
+      hold(i, 'forward');
+      i.cameraYaw = 0;
+      if (!demoJumped && sim.time > 1.2 && player.motor.grounded) {
+        demoJumped = true;
+        press(i, 'jump');
+      }
+    },
+  },
+  cliffstop: {
+    // walking into the climbable cliff on the ground: no climb, the body stops at the face
+    start: { pos: { x: 15, y: 0, z: 76 }, yaw: 0 },
     drive(i) {
       hold(i, 'forward');
       i.cameraYaw = 0;
@@ -243,6 +256,8 @@ const demo = demoName && Object.hasOwn(DEMOS, demoName) ? DEMOS[demoName] : unde
 /** `&amp;pause=&lt;anim&gt;[:seconds]` freezes the sim once the player's anim has played that long (deterministic screenshots). */
 const pauseSpec = new URLSearchParams(location.search).get('pause');
 const [pauseAnim, pauseAfter] = pauseSpec ? [pauseSpec.split(':')[0], Number(pauseSpec.split(':')[1] ?? 0.2)] : [null, 0];
+/** `&amp;at=&lt;seconds&gt;` freezes the sim at that sim time. */
+const pauseAt = Number(new URLSearchParams(location.search).get('at') ?? NaN);
 if (demo) {
   player.teleport(demo.start.pos, sim.context(emptyInput(), FIXED_DT), demo.start.yaw);
   cam.snap(player.pos, demo.start.yaw);
@@ -278,6 +293,7 @@ const loop = new Loop({
     for (const a of sim.actors) prevPos.set(a.id, { ...a.pos });
     sim.step(i, FIXED_DT * scale);
     sparStep(FIXED_DT * scale);
+    if (Number.isFinite(pauseAt) && sim.time >= pauseAt) loop.paused = true;
     if (pauseAnim) {
       const v = player.view();
       if (v.anim === pauseAnim && v.animTime >= pauseAfter) loop.paused = true;
@@ -305,6 +321,7 @@ const loop = new Loop({
     chars.sync(views, dt, t);
     chars.syncProjectiles(sim.projectiles.map((p) => p.view()), dt, t);
     vfx.update(dt, views, t); // always simulated (effects expire normally); only drawn in ink mode
+    if (!ink) for (const o of vfxObjects) o.visible = false; // the batches re-show themselves on flush
     hud.update(frameDt, buildHudView(sim.actors, player, false));
     stage.renderer.render(stage.scene, stage.camera);
     const ctx = stage.beginOverlay();

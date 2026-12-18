@@ -9,8 +9,7 @@ import { emptyInput } from '../../core/input';
 import { box3, forwardFromYaw, type Vec3 } from '../../core/math';
 import { FREE, ROOTED, type MotorDirective, type MotorMode, type MotorView, type PlayerCombatModule } from '../shared/player';
 import { MOVE, PLAYER, STEALTH } from '../shared/tuning';
-import { LOCAL } from './motor';
-import { rig, type InputSpec, type Rig } from './testkit';
+import { jumpOnto, rig, type InputSpec, type Rig } from './testkit';
 
 // ------------------------------------------------------------------------------------------------- water fixtures
 /** A clean level: heightfield terrain, one river, optional zones / solids, no checkpoints, no enemies. */
@@ -211,7 +210,12 @@ describe('c: safe ground over water, dynamic support, local search', () => {
 describe('d: overhanging tops', () => {
   it('the fort tower top (0.6 m roof slab over the face) is auto-mantled from (17, 0, 177)', () => {
     const r = rig({ x: 17, y: 0, z: 177 });
-    const n = r.until(() => r.p.motor.grounded && r.p.pos.y > 12.5, { down: ['forward'] }, 900);
+    // walk at the tower (W), jump onto its face from 1.5 m out (climbs attach only from the air), hold W
+    let jumped = -1;
+    const n = r.until(() => r.p.motor.grounded && r.p.pos.y > 12.5, (i) => {
+      if (jumped < 0 && r.p.motor.grounded && r.p.pos.z > 182) jumped = i;
+      return jumped < 0 ? { down: ['forward'] } : jumpOnto()(i - jumped);
+    }, 900);
     expect(n).toBeGreaterThan(0);
     expect(r.p.pos.y).toBeCloseTo(12.6, 1);
     expect(r.sim.physics.isFree(r.p.bounds())).toBe(true);
@@ -238,7 +242,7 @@ describe('e: a solid moving into a scripted move aborts it', () => {
 
 describe('f: directive matrix with the original direction still held', () => {
   const ATTACHED: { mode: MotorMode; spawn: Vec3; input: InputSpec; first?: InputSpec; ready: (r: Rig) => boolean }[] = [
-    { mode: 'climb', spawn: { x: 15, y: 0, z: 78 }, input: { down: ['forward'] }, ready: (r) => r.p.motor.mode === 'climb' && r.p.pos.y > 4 },
+    { mode: 'climb', spawn: { x: 15, y: 0, z: 78 }, input: { down: ['forward'] }, first: { down: ['forward', 'jump'], pressed: ['jump'] }, ready: (r) => r.p.motor.mode === 'climb' && r.p.pos.y > 4 },
     { mode: 'ledgeHang', spawn: { x: 0.4, y: 0, z: 19 }, input: { down: ['forward', 'jump'], move: { x: 0, y: 0.4 } }, first: { down: ['forward', 'jump'], pressed: ['jump'], move: { x: 0, y: 0.4 } }, ready: (r) => r.p.motor.mode === 'ledgeHang' },
     { mode: 'wallRun', spawn: { x: 39, y: 0, z: 85 }, input: { down: ['forward', 'sprint'], yaw: EAST }, ready: (r) => r.p.motor.mode === 'wallRun' && r.p.motor.modeTime > 0.1 },
   ];
@@ -247,8 +251,8 @@ describe('f: directive matrix with the original direction still held', () => {
     for (const which of ['snapYaw', 'snapTo'] as const)
       it(`${which} ends ${a.mode}, keeps the yaw and suppresses re-attachment while ${JSON.stringify(a.input.down)} stays held`, () => {
         const r = combatRig(a.spawn);
-        if (a.first) r.step(a.first);
-        expect(r.until(() => a.ready(r), a.input, 400)).toBeGreaterThanOrEqual(0);
+        if (a.first && a.mode !== 'climb') r.step(a.first);
+        expect(r.until(() => a.ready(r), a.mode === 'climb' ? jumpOnto(a.input) : a.input, 400)).toBeGreaterThanOrEqual(0);
         r.fixed(which === 'snapYaw' ? { ...FREE, snapYaw: 1 } : { ...FREE, snapTo: { ...r.p.pos } });
         r.step(a.input);
         r.fixed(FREE);
@@ -332,7 +336,7 @@ describe('g: the slide tail is a loud crouch-brake, not a silent sneak', () => {
 describe('h: nits', () => {
   it('a neutral dash from vines goes along the facing, not an old wall normal', () => {
     const r = rig({ x: -15, y: 0, z: 18 }, { level: (l) => l.zones.push({ id: 992, kind: 'climb', box: box3(-20, 0, 20, -10, 8, 21) }) });
-    r.until(() => r.p.motor.mode === 'climb', { down: ['forward'] }, 120);
+    r.until(() => r.p.motor.mode === 'climb', jumpOnto(), 120);
     r.run(10, { move: { x: 0, y: 1 } });
     const fwd = forwardFromYaw(r.p.yaw);
     r.step({ pressed: ['dodge'] });
@@ -384,7 +388,7 @@ describe('water', () => {
     const r = rig({ x: 35, y: 0, z: 46 });
     r.run(30, { down: ['forward', 'sneak'] });
     expect(r.p.body.wading).toBe(true);
-    expect(r.p.stealth().noiseRadius).toBe(STEALTH.noiseWalk * LOCAL.waterNoiseMul);
+    expect(r.p.stealth().noiseRadius).toBe(STEALTH.noiseWalk * MOVE.waterNoiseMul);
     r.run(30, { down: ['forward', 'sprint'] });
     r.step({ down: ['forward', 'sneak'], pressed: ['sneak'] });
     expect(r.p.motor.mode).not.toBe('slide');
@@ -516,7 +520,7 @@ describe('v2 review B2: a sprint-slide into a river never travels the bed or pop
     expect(r.p.motor.mode).toBe('slide');
     guarded(r, () => r.p.motor.mode !== 'slide', () => ({ down: ['forward', 'sprint'] }), 120);
     // never along the bed: the slide ended at the shoreline (feet within the skim tolerance of the surface)
-    expect(r.p.pos.y).toBeGreaterThan(-LOCAL.skimSurfaceTol - 0.01);
+    expect(r.p.pos.y).toBeGreaterThan(-MOVE.skimSurfaceTol - 0.01);
     guarded(r, () => r.p.body.skimming, () => ({ down: ['forward', 'sprint'] }), 5);
     // the rest: diagonal steering, the bridge ahead; never inside it, no ejection
     guarded(r, () => false, () => ({ down: ['forward', 'sprint'], move: { x: -0.7, y: 0.7 } }), 300);
@@ -588,7 +592,7 @@ describe('v2 review B3: one water-run budget per departure from dry ground', () 
     expect(r.p.body.airJumpAvailable).toBe(false);
     // calm = swimming below skim speed (a timer-sunk run may still be faster for a few frames)
     r.until(() => r.p.motor.mode === 'swim' && r.p.body.speedXZ() < MOVE.skimMinSpeed, { down: ['forward', 'sprint'] }, 240);
-    r.run(Math.floor(LOCAL.swimRecover / DT) - 3);
+    r.run(Math.floor(MOVE.swimRecover / DT) - 3);
     expect(r.p.body.airJumpAvailable).toBe(false);
     expect(r.p.body.airDashAvailable).toBe(true); // never used this trip (still the dry-ground one)
     r.run(4);
@@ -620,7 +624,7 @@ describe('v2 review S1: surface following is limited and collision-checked', () 
       if (wasSkim && r.p.body.skimming) {
         skimFrames++;
         const run = Math.hypot(r.p.pos.x - prev.x, r.p.pos.z - prev.z);
-        expect(Math.abs(r.p.pos.y - prev.y)).toBeLessThanOrEqual(LOCAL.skimFollowSlope * run + 1e-3);
+        expect(Math.abs(r.p.pos.y - prev.y)).toBeLessThanOrEqual(MOVE.skimFollowSlope * run + 1e-3);
       }
       if (r.p.motor.mode === 'air' && r.sim.physics.waterAt(r.p.pos.x, r.p.pos.z)) airborneOverWater++;
       prev = { ...r.p.pos };
@@ -629,7 +633,8 @@ describe('v2 review S1: surface following is limited and collision-checked', () 
     expect(airborneOverWater).toBeGreaterThan(5);
   });
   it('buildRiverValley: sprinting down the river through the falls (z 220 → 216): no invalid pose, a fall, then swim or the pool hazard', () => {
-    const r = rig({ x: 0, y: 0, z: -15 }, { level: (l) => Object.assign(l, buildRiverValley()) });
+    const valley = buildRiverValley();
+    const r = rig(valley.spawns.player, { level: (l) => Object.assign(l, valley) }); // dry spawn: a fresh water-run budget
     const w = r.sim.physics.waterAt(0, 228)!;
     expect(w).toBeTruthy();
     launch(r, { x: 0, y: w.surfaceY + 0.04, z: 228 }, { x: 0, y: 0, z: -12.5 });
