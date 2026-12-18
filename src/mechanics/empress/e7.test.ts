@@ -276,5 +276,62 @@ describe('E7 6 / 7: cues', () => {
   });
 });
 
+describe('E7.1: his Fire is a projectile too; the bounds() memo', () => {
+  const fireHit = (w: Court, o: { thrown?: boolean; splash?: boolean; poise?: number } = {}) => {
+    const h = makeHit(w.player, w.empress, { kind: 'fire', damage: 18, knockback: 2, poiseDamage: o.poise ?? 25 }) as ReturnType<typeof makeHit> & { thrown?: boolean; splash?: boolean };
+    if (o.thrown) h.thrown = true;
+    if (o.splash) h.splash = true;
+    return deliverHit(w.ctx(), w.empress, h);
+  };
+  it('a thrown Fire hit is burned out of the air while he cannot be reached, and while she is latched; a burn tick is not "thrown"', () => {
+    const w = start('fan');
+    const e = w.empress as unknown as { unreachT: number; unreachHitTaken: boolean; latched: number | null; engaged: boolean };
+    e.unreachT = 3;
+    e.unreachHitTaken = true;
+    const hp = w.empress.hp();
+    const r1 = fireHit(w, { thrown: true });
+    expect(r1.applied).toBe(false);
+    expect(w.empress.hp()).toBe(hp);
+    const r2 = fireHit(w); // a burn tick of his fire: not thrown — it lands
+    expect(r2.applied).toBe(true);
+    const v = start('fan');
+    const f = v.empress as unknown as { latched: number | null; engaged: boolean };
+    f.engaged = false;
+    f.latched = v.player.id;
+    const r3 = fireHit(v, { thrown: true, splash: true });
+    expect(r3.applied).toBe(false);
+    expect(v.empress.stats.deflected).toBe(1);
+  });
+
+  it('two DIRECT thrown Fire hits break a cast (two of the four each); splash hits and burn ticks count none', () => {
+    const w = start('fan');
+    for (let i = 0; i < 600 && act(w) !== 'charge'; i++) w.step();
+    fireHit(w, { thrown: true });
+    expect(w.empress.stats.breaks).toBe(0);
+    fireHit(w, { thrown: true });
+    expect(w.empress.stats.breaks).toBe(1);
+    const v = start('fan');
+    for (let i = 0; i < 600 && act(v) !== 'charge'; i++) v.step();
+    // (no poise in these: four of anything with poise would break her poise instead — a different rule)
+    for (let i = 0; i < 4; i++) fireHit(v, { thrown: true, splash: true, poise: 0 });
+    for (let i = 0; i < 4; i++) fireHit(v, { poise: 0 }); // burn ticks
+    expect(v.empress.stats.breaks).toBe(0);
+    expect(act(v)).toBe('charge');
+  });
+
+  it('bounds(): the same frozen box while she stands still; a new one when she moves or her hover changes', () => {
+    const w = start('fan');
+    w.step();
+    const a = w.empress.bounds();
+    expect(w.empress.bounds()).toBe(a);
+    expect(Object.isFrozen(a) && Object.isFrozen(a.min) && Object.isFrozen(a.max)).toBe(true);
+    for (let i = 0; i < 600 && act(w) !== 'rise'; i++) w.step();
+    w.step();
+    const b = w.empress.bounds();
+    expect(b).not.toBe(a);
+    expect(b.min.y).toBeCloseTo(w.empress.pos.y, 9);
+  });
+});
+
 const EMPRESS_UNREACH_ANSWER = 2.5;
 void (null as unknown as HitInfo | SimContext);

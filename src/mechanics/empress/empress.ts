@@ -24,7 +24,7 @@ import { flightPath, solveShot, type ArrowParams } from './ballistics';
 import { hazardAt, Squad, squadFor, Steering, type SquadMember } from '../enemies';
 import { contactAllowed, noteContact } from '../bandit/common';
 import { fireReachFrom, type FirePathOptions } from '../shared/firepath';
-import { deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx } from '../shared/damage';
+import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { fortOf, isEnemyActor, throwShuriken, type AlertReason, type BossActor, type EnemyDeps } from '../shared/enemy';
 import { fireField, type FireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -61,7 +61,7 @@ export const EMPRESS_AI = {
   guardBlock: 1.4, // m round each guard that the always-a-path grid treats as blocked
   guardBetween: 2.5, // m: a living guard this close to the player → her dash point line counts as "a guard between them"
   fireLead: 0.6, // s before her release she takes the second token / a heavy strike this close to landing holds the release
-  fireTail: 1.0, // s after her last fire has landed / lit she keeps the second token (E4: 0.5 → 1.0 s, adopted)
+  fireTail: EMPRESS.fireTail as number, // s after her last fire has landed / lit she keeps the second token (shared: 1.5)
   releaseHoldMax: 0.8, // s she may keep charging past her charge time while a guard's strike is about to land
   sprintPushMul: 0.15, // a sprint-attack push barely moves her
   cutCooldown: 2.0,
@@ -287,9 +287,20 @@ export class EmpressActor implements BossActor {
   }
 
   // ---------------------------------------------------------------- Actor / BossActor
+  /**
+   * E7.1: memoised (allocation only) — the last box and the inputs it was built from; unchanged → the same FROZEN object,
+   * changed (she moves, her hover changes y) → a new frozen box. Never mutated in place.
+   */
   bounds(): Box3 {
-    return bodyBox({ pos: this.pos, radius: R, height: H });
+    const p = this.pos;
+    const m = this.boundsMemo;
+    if (m && m.x === p.x && m.y === p.y && m.z === p.z) return m.box;
+    const b = bodyBox({ pos: p, radius: R, height: H });
+    const box = Object.freeze({ min: Object.freeze({ ...b.min }), max: Object.freeze({ ...b.max }) }) as Box3;
+    this.boundsMemo = { x: p.x, y: p.y, z: p.z, box };
+    return box;
   }
+  private boundsMemo: { x: number; y: number; z: number; box: Box3 } | null = null;
   alive(): boolean {
     return !this.dead;
   }
@@ -502,7 +513,8 @@ export class EmpressActor implements BossActor {
     const p = ctx.player;
     // E7: latched against him: his shurikens are burned (no damage, no engage); a blade hit ends the latch
     if (this.latched !== null && !this.engaged && p && hit.attackerId === p.id) {
-      if (hit.kind === 'shuriken') {
+      if (isThrownHit(hit)) {
+        // E7.1: anything he THREW — a shuriken, his Fire bolt or its burst — is burned out of the air
         this.stats.deflected++;
         return NO_HIT;
       }
@@ -510,7 +522,7 @@ export class EmpressActor implements BossActor {
     }
     // B6: a player she cannot reach does not kill her for free — after his first shuriken while unreachable she BURNS
     // his thrown shurikens out of the air (deflect: no damage)
-    if (hit.kind === 'shuriken' && this.engaged && this.unreachT >= EMPRESS_AI.unreachAnswer && p && hit.attackerId === p.id) {
+    if (isThrownHit(hit) && this.engaged && this.unreachT >= EMPRESS_AI.unreachAnswer && p && hit.attackerId === p.id) {
       if (this.unreachHitTaken) {
         this.stats.deflected++;
         return NO_HIT; // deliverHit emits 'deflect'; the kit's shuriken ends on her
@@ -542,13 +554,15 @@ export class EmpressActor implements BossActor {
       return { applied: true, damage: r.damage, killed: true };
     }
     this.poiseIdle = 0;
-    // a levitation is BROKEN by 4 shuriken hits, a drop attack's hit, or the player's fire burst — while she charges, and
-    // on the very step of her release (E7: a tie goes to the player — that release is cancelled, its bolts cut before
-    // they move); from the next step on the cast has happened and hits are ordinary hits
+    // a levitation is BROKEN by 4 hits (a shuriken counts 1; a DIRECT hit of his thrown Fire counts 2 — its burst's splash
+    // and any burn tick count none) or a drop attack's hit — while she charges, and on the very step of her release (E7:
+    // a tie goes to the player — that release is cancelled, its bolts cut before they move); from the next step on the
+    // cast has happened and hits are ordinary hits
     if (this.breakable(ctx)) {
+      const m = hit as MechanicsHitInfo;
       if (hit.kind === 'shuriken') this.shurikenHits++;
-      const fireBurst = hit.kind === 'fire' && hit.damage >= 10;
-      if (this.shurikenHits >= TUNE.breakShurikens || (hit.kind === 'drop' && hit.heavy) || fireBurst) {
+      else if (hit.kind === 'fire' && m.thrown === true && m.splash !== true) this.shurikenHits += 2;
+      if (this.shurikenHits >= TUNE.breakShurikens || (hit.kind === 'drop' && hit.heavy)) {
         if (this.act === 'cast') this.cancelRelease(ctx);
         this.breakCast(ctx);
         return { applied: true, damage: r.damage, killed: false, staggered: true };

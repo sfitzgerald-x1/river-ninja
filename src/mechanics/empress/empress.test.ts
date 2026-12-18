@@ -228,13 +228,11 @@ describe('breaks, reach and the punish windows', () => {
     expect(w.empress.stats.casts.fan).toBe(0);
   });
 
-  it('a drop attack hit (heavy) breaks the cast at once; the player fire burst too', () => {
-    for (const hit of [{ kind: 'drop' as const, damage: 20, heavy: true }, { kind: 'fire' as const, damage: 18, heavy: false }]) {
-      const w = forced('fan');
-      w.run(3, () => w.input(), () => levitating(w));
-      deliverHit(w.ctx(), w.empress, makeHit(w.player, w.empress, { kind: hit.kind, damage: hit.damage, knockback: 2, heavy: hit.heavy }));
-      expect(w.empress.debug().act).toBe('drop');
-    }
+  it('a drop attack hit (heavy) breaks the cast at once (his Fire: see e7.test.ts — a direct thrown hit counts two of the four)', () => {
+    const w = forced('fan');
+    w.run(3, () => w.input(), () => levitating(w));
+    deliverHit(w.ctx(), w.empress, makeHit(w.player, w.empress, { kind: 'drop', damage: 20, knockback: 2, heavy: true }));
+    expect(w.empress.debug().act).toBe('drop');
   });
 
   it('while levitating she is out of sword reach: a swipe from under her does not connect', () => {
