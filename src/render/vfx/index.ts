@@ -47,7 +47,7 @@ const ink = new T.Color('#0d0e12'), red = new T.Color(P.enemyRed), gold = new T.
 const paper = new T.Color('#fff9e3'), blue = new T.Color(P.washDeep), mist = new T.Color(P.washLight);
 const pink = new T.Color('#ff3926'), spectral = new T.Color('#69dafa'), ember = new T.Color('#ff8121');
 const indigo = new T.Color('#102d68'), cobalt = new T.Color('#2d85dc');
-type Type = 'cutHit' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+type Type = 'cutHit' | 'inkHit' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
   portalId = 0;
@@ -288,6 +288,10 @@ export class InkVfx implements VfxSystem {
         this.shake(0.23); return;
       }
     }
+    // The brush mark of the blow itself: one loaded stroke dragged across the line of the
+    // hit, bristles splitting off its tail, over a wet bloom of the target's pigment.
+    const mark = this.stroke('inkHit', e.pos, e.killed ? 0.38 : 0.3, e.targetId);
+    mark.dir.copy(this.v); mark.power = power; mark.color = color; mark.arc = (this.rand.next() - 0.5) * 0.7;
     this.scatter(e.pos, this.v, 78 * power, 6 * power, 0.103 * power, color);
     this.scatter(e.pos, this.v, 14, 3.4, 0.054, ink);
     this.scatter(e.pos, this.v, 16, 4.3, 0.21, color, Stamp.Brush);
@@ -962,6 +966,24 @@ export class InkVfx implements VfxSystem {
     }
   }
 
+  /** A calligraphic hit mark: the stroke lands in the first third of its life,
+   * then dries out (narrows and fades) while the wet bloom spreads beneath it. */
+  private inkHit(s: Stroke, t: number) {
+    const fade = 1 - t;
+    const p = s.from.copy(s.pos).addScaledVector(this.towardEye, Math.min(0.5, Math.max(0, this.depth(s.pos) * 0.12)));
+    const depth = this.depth(p);
+    if (depth < 0.6) return;
+    // At most about a third of the view: close-up hits never blot out the fight.
+    const r = Math.min(0.62 * s.power, depth * 0.3 / this.portalZoom);
+    this.v.copy(up).applyQuaternion(this.camera!.quaternion);
+    // Screen angle of the blow; the brush (long axis local x) cuts across it.
+    // Brush and Mist only: Rift and Spill stay reserved for armour seals and heavy splashes.
+    const across = Math.atan2(s.dir.dot(this.v), s.dir.dot(this.horizontal)) + Math.PI / 2 + s.arc;
+    const sweep = 1 - (1 - Math.min(1, t * 3)) ** 3, dry = 0.55 + 0.45 * fade;
+    this.billboard(p, Stamp.Mist, r * (1.7 + 1.9 * t), r * (1.4 + 1.6 * t), s.arc * 4, s.color, 0.5 * fade);
+    this.billboard(p, Stamp.Brush, r * 3.3 * sweep, r * 0.72 * dry, across, ink, unit(fade * 1.7));
+    if (s.color !== ink) this.billboard(p, Stamp.Brush, r * 2.7 * sweep, r * 0.34 * dry, across, s.color, unit(fade * 1.4));
+  }
   private cutHit(s: Stroke, t: number) {
     const target = this.actor(s.id), fade = 1 - t;
     // Impact is at the chest centre; bring the short-lived seal out of the armour.
@@ -1041,6 +1063,7 @@ export class InkVfx implements VfxSystem {
         break;
       }
       case 'cutHit': this.cutHit(s, t); break;
+      case 'inkHit': this.inkHit(s, t); break;
       case 'swipe': {
         if (s.cut === 'thrust') { this.straightCut(s, t); break; }
         if (s.cut === 'back') this.straightCut(s, t);

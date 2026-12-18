@@ -162,6 +162,22 @@ describe('combat variety', () => {
       } else expect(params.getW(0)).toBeCloseTo(-0.4);
     }
   });
+  it('paints one calligraphic stroke across the line of an ordinary hit, capped on screen, and dries out', () => {
+    const { vfx, bus, stamps } = harness(); const a = windup(); a.pos = point;
+    vfx.update(0, [a], 0);
+    bus.emit('hit', { ...hit, kind: 'swipe', heavy: false, dir: v3(1, 0, 0) }); vfx.update(0.1, [a], 0.1);
+    const params = stamps.geometry.getAttribute('params'), m = new T.Matrix4(), axis = new T.Vector3();
+    let longest = 0, across = 0;
+    for (let i = 0; i < stamps.count; i++) {
+      if (params.getY(i) !== Stamp.Brush) continue;
+      stamps.getMatrixAt(i, m); axis.setFromMatrixColumn(m, 0);
+      if (axis.length() > longest) { longest = axis.length(); across = Math.abs(axis.normalize().y); }
+    }
+    // A blow along screen x is cut by a near-vertical stroke, at most a third of the view at 6 m.
+    expect(longest).toBeGreaterThan(0.8); expect(longest).toBeLessThan(6 * 0.3 * 3.3 + 1e-6); expect(across).toBeGreaterThan(0.8);
+    vfx.update(0.3, [a], 0.4);
+    for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); expect(axis.setFromMatrixColumn(m, 0).length()).toBeLessThan(longest); }
+  });
   it.each(['heavy', 'banditKing', 'blade'] as const)('splits the gold seal only against armour: %s', armour => {
     const { vfx, bus, stamps } = harness(); const a = windup(); a.pos = point;
     if (armour === 'banditKing') a.boss = armour; else a.ninjaClass = armour;
