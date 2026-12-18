@@ -1,4 +1,4 @@
-import { ABILITY_ORDER, type AbilityId, type AbilityView, type RunView } from '../core/contract';
+import { ABILITY_ORDER, type AbilityId, type AbilityView, type RunResult, type RunView } from '../core/contract';
 import { PALETTE as P } from '../core/palette';
 import { clamp } from '../core/math';
 import { streak } from '../render/vfx/brush';
@@ -53,15 +53,24 @@ export function inscription(c: Ctx, w: number, h: number, age: number, index: nu
   c.restore();
 }
 
-/** Quiet running total, opposite the health brush. */
-export function counter(c: Ctx, w: number, scale: number, time: string, kills: number) {
+/** Quiet running total, opposite the health brush. `deaths` (a label, when the run tracks them): a small line under
+ *  the kills, faint while it is 0 and in dark red once he has fallen. */
+export function counter(c: Ctx, w: number, scale: number, time: string, kills: number, deaths?: string, died = false) {
   c.save(); c.translate(w - 15, 17); c.scale(scale, scale);
-  c.globalAlpha = 0.8; pull(c, -192, 16, 245, 36, P.paper); c.globalAlpha = 1;
+  c.globalAlpha = 0.8; pull(c, -192, 16, 245, 36, P.paper);
+  if (deaths) pull(c, -96, 40, 100, 20, P.paper);
+  c.globalAlpha = 1;
   c.textAlign = 'right'; c.fillStyle = P.ink; c.font = `bold 20px ${type}`; c.fillText(time, -80, 21);
   pull(c, -75, 14, 17, 2.2, P.scarfRed);
   c.font = `bold 15px ${type}`; c.fillText(`${kills} ${kills === 1 ? 'kill' : 'kills'}`, -3, 20, 53);
+  if (deaths) {
+    c.globalAlpha = died ? 1 : 0.42; c.fillStyle = died ? P.enemyRedDark : P.ink;
+    c.font = `bold 13px ${type}`; c.fillText(deaths, -3, 43, 80);
+  }
   c.restore();
 }
+/** "N deaths", the same words on the running HUD and the end screens. */
+export const deathsLabel = (n: number) => `${n} ${n === 1 ? 'death' : 'deaths'}`;
 
 function slot(c: Ctx, index: number, skill: AbilityView) {
   if (!skill.unlocked) {
@@ -116,6 +125,7 @@ export class RunInk {
   private introActor?: number;
   private tick = -1;
   private label = '';
+  private deaths?: number; private deathLabel?: string;
   clear() { this.age = Infinity; this.introActor = undefined; }
   introduce(index: number, name: string, actor: number) {
     this.age = 0; this.index = index; this.boss = name; this.introActor = actor;
@@ -125,11 +135,12 @@ export class RunInk {
     this.age = 0; this.index = index; this.boss = ''; this.introActor = undefined;
   }
   update(dt: number) { this.age += dt; }
-  draw(c: Ctx, w: number, h: number, scale: number, elapsed?: number, kills = 0, abilities?: readonly AbilityView[], hidden = false) {
+  draw(c: Ctx, w: number, h: number, scale: number, elapsed?: number, kills = 0, abilities?: readonly AbilityView[], hidden = false, deaths?: number) {
     if (elapsed !== undefined) {
       const tick = Math.floor(elapsed);
       if (tick !== this.tick) { this.label = clock(tick); this.tick = tick; }
-      counter(c, w, Math.min(scale, (w - 34) / 362), this.label, kills);
+      if (deaths !== this.deaths) { this.deaths = deaths; this.deathLabel = deaths === undefined ? undefined : deathsLabel(deaths); }
+      counter(c, w, Math.min(scale, (w - 34) / 362), this.label, kills, this.deathLabel, (deaths ?? 0) > 0);
     }
     if (abilities?.length) {
       c.save(); c.translate(17 + 27 * scale, 17 + (hidden ? 121 : 83) * scale);
@@ -152,7 +163,7 @@ export const FALLEN_IN = 1;
 /** Death: a light wash over the fallen body, not a page. The block sits in the
  * upper half so the body (screen centre / lower centre) stays clear, and the
  * title is brushed in left to right as the veil arrives. */
-function fallen(c: Ctx, w: number, h: number, room: number, score: { time: number; kills: number; bosses: number }, age: number) {
+function fallen(c: Ctx, w: number, h: number, room: number, score: Pick<RunResult, 'time' | 'kills' | 'bosses' | 'deaths'>, age: number) {
   const veil = span(age, 0, 0.9);
   const s = Math.min(1.4, w / 385, room * 0.55 / 170), cy = room * 0.36;
   c.save();
@@ -182,7 +193,8 @@ function fallen(c: Ctx, w: number, h: number, room: number, score: { time: numbe
     c.globalAlpha = text; c.translate(0, 8 * (1 - text)); c.fillStyle = P.ink;
     c.font = `bold 40px ${type}`; c.fillText(clock(score.time, true), 0, 66, 335);
     c.font = `bold 20px ${type}`;
-    c.fillText(`${score.kills} ${score.kills === 1 ? 'kill' : 'kills'}   ·   ${score.bosses}/4 bosses defeated`, 0, 100, 350);
+    c.fillText(`${score.kills} ${score.kills === 1 ? 'kill' : 'kills'}   ·   ${score.bosses}/4 bosses defeated`
+      + (score.deaths !== undefined ? `   ·   ${deathsLabel(score.deaths)}` : ''), 0, 100, 350);
   }
   c.restore();
   return span(age, 0.6, 1);
@@ -192,9 +204,12 @@ function fallen(c: Ctx, w: number, h: number, room: number, score: { time: numbe
  * viewport; leave room for the label to wrap on narrow portrait displays.
  * `age`: seconds since runEnd. Death fades in over FALLEN_IN; victory is immediate. */
 export function results(c: Ctx, w: number, h: number, run: RunView, age = Infinity) {
-  const score = run.result ?? run, won = run.state === 'won';
+  const score: RunResult | RunView = run.result ?? run, won = run.state === 'won';
+  // The run's deaths: the finished result's, else the live view's. A victory with no count is a deathless one: until
+  // run resume, a death ends the run.
+  const deaths = score.deaths ?? run.deaths ?? (won ? 0 : undefined);
   const room = Math.max(1, h * 0.84 - (w < 460 ? 104 : 64));
-  if (!won) return hint(c, w, h, fallen(c, w, h, room, score, age));
+  if (!won) return hint(c, w, h, fallen(c, w, h, room, { time: score.time, kills: score.kills, bosses: score.bosses, deaths }, age));
   const scale = Math.min(1.55, w / 385, room / 446);
   c.save(); c.globalAlpha = 0.925; c.fillStyle = P.paper; c.fillRect(0, 0, w, h); c.globalAlpha = 1;
   c.textAlign = 'center'; c.save(); c.translate(w / 2, room / 2); c.scale(scale, scale);
@@ -206,10 +221,14 @@ export function results(c: Ctx, w: number, h: number, run: RunView, age = Infini
   c.font = `bold 45px ${type}`; c.fillText(clock(score.time, true), 0, 102, 335);
   c.font = `bold 22px ${type}`;
   c.fillText(`${score.kills} ${score.kills === 1 ? 'kill' : 'kills'}   ·   ${score.bosses}/4 bosses defeated`, 0, 142, 350);
-  if (won) {
+  if (won && deaths === 0) {
+    // The flourish is earned: only a run that really never fell.
     c.font = `italic bold 24px ${script}`; c.fillStyle = P.enemyRedDark;
     c.fillText('No deaths', 0, 185);
     pull(c, -93, 177, 34, 2.7, P.scarfRed); pull(c, 62, 177, 34, 2.7, P.scarfRed);
+  } else if (won && deaths !== undefined) {
+    c.font = `bold 22px ${type}`; c.fillStyle = P.enemyRedDark;
+    c.fillText(deathsLabel(deaths), 0, 182, 350);
   }
   c.restore(); c.restore();
   hint(c, w, h, 1);

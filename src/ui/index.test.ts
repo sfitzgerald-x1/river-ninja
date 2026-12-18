@@ -50,7 +50,7 @@ it('owns the run-end screen even when the legacy death flag is set, then resets 
   // Brushed in first, then the score and the restart hint, all within FALLEN_IN of runEnd.
   expect(draw(0.3)).toEqual(['Fallen']);
   expect(draw(0.7)).toEqual(['Fallen', '01:13.750', '17 kills   ·   2/4 bosses defeated', expect.stringContaining('New run')]);
-  const result = { time: 99, kills: 28, bosses: 4, completed: true, at: 123 };
+  const result = { time: 99, kills: 28, bosses: 4, completed: true, at: 123, deaths: 0 };
   view.run = { ...result, result, rank: null, state: 'won' };
   expect(draw()).toEqual(['Victory', '01:39.000', '28 kills   ·   4/4 bosses defeated', 'No deaths', expect.stringContaining('New run')]);
   bus.emit('runStart', { at: 0 });
