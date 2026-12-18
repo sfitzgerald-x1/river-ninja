@@ -133,6 +133,23 @@ export class Squad {
     return this.stirred.size > 0;
   }
   /**
+   * E-RESUME: the player died / was resumed — the squad forgets the encounter: its shared knowledge of him (ring
+   * centre, slots, surface arrivals, link use, the anti-turtle anchor) and an UNRESOLVED ambush's latch (so its
+   * survivors can lie in wait again). Tokens are released by each member as it stands down.
+   */
+  standDown(): void {
+    this.center = null;
+    this.centerTime = -Infinity;
+    this.centerRank = -1;
+    this.slots.clear();
+    this.surfaceArrival.clear();
+    this.linkUse.clear();
+    this.ambushAt = null;
+    this.anchor = null;
+    this.anchorSince = 0;
+    this.trackedAt = -Infinity;
+  }
+  /**
    * May a member of this squad sleep (Actor.canSleep)? Only while the squad is wholly at rest: nobody stirred, no
    * melee / throw / climb token held, the ambush not sprung, not a boss's escort. O(1), allocation-free.
    */
