@@ -14,7 +14,17 @@ const med = (a: number[]) => {
   const s = [...a].sort((x, y) => x - y);
   return s.length ? s[Math.floor(s.length / 2)] : NaN;
 };
-const runs = (k: BotKind, n: number = SEEDS) => Array.from({ length: n }, (_, s) => fight(k, s + 1));
+/** The arena: the ascent's camp (the level's first arena: 3.5 m palisade W / S, the river bank E, open ground N, a
+ *  3.5 m deck; three henchmen sitting at the fire) — CAMP=toll for the POC's toll camp. */
+const ARENA: 'toll' | 'ascent' = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.CAMP === 'toll' ? 'toll' : 'ascent';
+const runs = (k: BotKind, n: number = SEEDS) => Array.from({ length: n }, (_, s) => fight(k, s + 1, { camp: ARENA }));
+/** Every cohort: the squad spacing between DIFFERENT attackers' strikes, and no two hits on the player within 0.25 s. */
+function expectSpacing(rs: FightResult[]): void {
+  for (const r of rs) {
+    expect(r.spacingViolations).toBe(0);
+    expect(r.hitPairs).toBe(0);
+  }
+}
 function summary(name: string, rs: FightResult[]): string {
   const wins = rs.filter((r) => r.won);
   const deaths: Record<string, number> = {};
@@ -28,10 +38,11 @@ function summary(name: string, rs: FightResult[]): string {
  */
 const GATE = { spamWinsMax: 1, panicWinsMax: 2, decentWins: [24, 32], skilledWinsMin: 36, skilledMedianWin: [70, 110], skilledMedianPipsMax: 2 } as const;
 
-describe(`Bandit King vs bots (real player + kit, toll camp, ${SEEDS} seeded starts; HP ${BANDIT_KING.hp}, flurry gap ${BANDIT_KING.flurry.gap} s, enrage tells × ${BANDIT_KING.enrageTellMul})`, () => {
+describe(`Bandit King vs bots (real player + kit, ${ARENA} camp, ${SEEDS} seeded starts; HP ${BANDIT_KING.hp}, flurry gap ${BANDIT_KING.flurry.gap} s, enrage tells × ${BANDIT_KING.enrageTellMul})`, () => {
   it('SPAM LOSES: attacking every 7 frames and never dodging, the spammer dies', () => {
     const rs = runs('spam');
     console.log('[king-bots] ' + summary('spam', rs));
+    expectSpacing(rs);
     if (MEASURE) expect(rs.filter((r) => r.won).length).toBeLessThanOrEqual(GATE.spamWinsMax);
     else expect(rs.filter((r) => r.died).length).toBe(SEEDS);
   }, 3_600_000);
@@ -47,10 +58,7 @@ describe(`Bandit King vs bots (real player + kit, toll camp, ${SEEDS} seeded sta
       expect(t).toBeLessThanOrEqual(GATE.skilledMedianWin[1]);
       expect(med(wins.map((r) => r.pipsLost))).toBeLessThanOrEqual(GATE.skilledMedianPipsMax);
     } else expect(wins.length).toBeGreaterThanOrEqual(SEEDS - 1);
-    for (const r of rs) {
-      expect(r.spacingViolations).toBe(0);
-      expect(r.hitPairs).toBe(0);
-    }
+    expectSpacing(rs);
   }, 3_600_000);
 
   it.runIf(MEASURE)('MEASURE: panic, decent (40 each), the platform camper (40), contact-gate rate', () => {
@@ -67,6 +75,19 @@ describe(`Bandit King vs bots (real player + kit, toll camp, ${SEEDS} seeded sta
     console.log(`[king-bots] contact gate (all fights in this file's worker): ${CONTACT_STATS.withheld} of ${CONTACT_STATS.strikes} player contacts withheld (${((100 * CONTACT_STATS.withheld) / Math.max(1, CONTACT_STATS.strikes)).toFixed(2)} %)`);
     // a decent player camping the platform does NOT win unhurt
     expect(camp.filter((r) => r.won && r.pipsLost === 0).length).toBe(0);
-    for (const r of [...panic, ...decent, ...camp]) expect(r.spacingViolations).toBe(0);
+    expectSpacing([...panic, ...decent, ...camp]);
   }, 7_200_000);
+});
+
+describe('THE ROAD AMBUSH vs bots (real player + kit, walking the bamboo road; 2 and 3 ambushers)', () => {
+  it.runIf(MEASURE)('MEASURE: decent and skilled, 20 seeds each — the skilled bot loses 0–1 pips', () => {
+    for (const n of [2, 3])
+      for (const kind of ['decent', 'skilled'] as BotKind[]) {
+        const rs = Array.from({ length: 20 }, (_, s) => fight(kind, s + 1, { ambush: n, maxTime: 40 }));
+        const pips = rs.map((r) => r.pipsLost);
+        console.log(`[ambush-bots] ${n} ambushers, ${kind}: cleared ${rs.filter((r) => r.won).length}/20, died ${rs.filter((r) => r.died).length}, median pips lost ${med(pips)}, mean ${(pips.reduce((a, b) => a + b, 0) / pips.length).toFixed(2)}, max ${Math.max(...pips)}, median clear ${med(rs.filter((r) => r.won).map((r) => r.t)).toFixed(1)} s`);
+        expectSpacing(rs);
+        if (kind === 'skilled') expect(med(pips)).toBeLessThanOrEqual(1);
+      }
+  }, 3_600_000);
 });

@@ -78,37 +78,35 @@ describe('ink terrain', () => {
     source.geometry.dispose(); source.material.dispose();
   });
 
-  it('isolates waterfall samples from ordinary spans and their end caps', () => {
+  it('never interpolates across a height step in legacy unsplit data', () => {
     const river = { points: [0, 4, 6, 11].map(y => ({ x: 0, y })), widths: [4, 4, 4, 4], surfaceY: [22, 22, 0, 0], flow: 2 };
     const meshes = riverMeshes(river, new T.Texture(), makeTestLevel().backdrop);
-    expect(meshes).toHaveLength(2);
-    expect(meshes[0].material.defines.CASCADE).toBeUndefined();
-    expect(meshes[1].material.defines.CASCADE).toBe(1);
-    expect(meshes[1].geometry.boundingBox!.min.z).toBe(4);
-    expect(meshes[1].geometry.boundingBox!.max.z).toBe(6);
+    expect(meshes).toHaveLength(1);
     for (const z of [-1, 2, 4.5, 5.5, 8, 12]) {
       const hits = new T.Raycaster(new T.Vector3(.23, 25, z), new T.Vector3(0, -1, 0)).intersectObjects(meshes);
+      if(z>4 && z<6) { expect(hits).toHaveLength(0); continue; }
       expect(hits).toHaveLength(1);
-      expect(hits[0].object).toBe(meshes[Number(z > 4 && z < 6)]);
       expect(hits[0].point.y).toBeCloseTo(riverSample(river, .23, z)!.surfaceY);
       expect(hits[0].uv!.y).toBeCloseTo(z < 0 ? 0 : Math.min(z, 11));
     }
     for (const mesh of meshes) { mesh.material.dispose(); mesh.geometry.dispose(); }
   });
 
-  it('stitches the near-vertical step at a sloped bend without raising the surface', () => {
-    const river = { points: [{ x: 0, y: -4 }, { x: 0, y: 0 }, { x: 4, y: 0 }], widths: [2, 2, 2], surfaceY: [2, 1, 0], flow: 1 };
+  it('closes a tight inside bend with a sloping wash rather than a vertical wall', () => {
+    const river = { points: [{ x: 0, y: -4 }, { x: 0, y: 0 }, { x: 4, y: 0 }], widths: [2, 2, 2], surfaceY: [1.5, 1, .5], flow: 1 };
     const [m] = riverMeshes(river, new T.Texture(), makeTestLevel().backdrop);
     const ray = new T.Raycaster(new T.Vector3(.6, 1, -.25), new T.Vector3(0, 0, -1));
-    expect(ray.intersectObject(m)[0].point.z).toBeCloseTo(-.6, 5);
-    ray.ray.origin.y = 1.2;
-    expect(ray.intersectObject(m)[0].point.z).toBeCloseTo(-.8, 5);
+    const hit=ray.intersectObject(m)[0];
+    expect(hit.point.z).toBeCloseTo(-.6,1);
+    expect(Math.abs(hit.face!.normal.y)).toBeGreaterThanOrEqual(Math.cos(Math.PI/18));
+    ray.ray.origin.y = 1.1;
+    expect(ray.intersectObject(m)[0].point.z).toBeLessThan(-.8);
     m.material.dispose(); m.geometry.dispose();
   });
 
   it('matches riverSample on slopes, inner and outer bends, banks and round caps', () => {
     const level = makeTestLevel();
-    const river = { points: [{ x: 0, y: -3 }, { x: 0, y: 1 }, { x: 3, y: 5 }], widths: [2, 4, 6], surfaceY: [2, 1, -1], flow: 2 };
+    const river = { points: [{ x: 0, y: -3 }, { x: 0, y: 1 }, { x: 3, y: 5 }], widths: [2, 4, 6], surfaceY: [1.6, 1, .25], flow: 2 };
     for (const sign of [-1, 1]) {
       const r = { ...river, points: river.points.map(p => ({ x: sign * p.x, y: p.y })) };
       const [m] = riverMeshes(r, new T.Texture(), level.backdrop);
@@ -120,7 +118,10 @@ describe('ink terrain', () => {
         const hit = ray.intersectObject(m)[0];
         if (sample.dist > sample.halfWidth) expect(hit).toBeUndefined();
         else {
-          expect(hit?.point.y, `surface at ${x}, ${z}`).toBeCloseTo(sample.surfaceY, 4);
+          // Physics steps across the inside bisector. A continuous wash
+          // must deviate there; keep the centreline within two millimetres.
+          const tolerance=u>0 && z<1 ? .055 : u===0 ? .002 : .00005;
+          expect(Math.abs(hit.point.y-sample.surfaceY), `surface at ${x}, ${z}`).toBeLessThan(tolerance);
           expect(hit?.uv?.y).toBeCloseTo(sample.along, 4);
         }
       }

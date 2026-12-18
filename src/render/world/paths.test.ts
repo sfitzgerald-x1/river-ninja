@@ -146,5 +146,10 @@ it('raises only the great sakura smoke above the canopy at 90 m',()=>{
   expect(mesh.instanceMatrix.getComponent(0,5)).toBeGreaterThan(20);
   expect(mesh.instanceMatrix.getComponent(1,5)).toBeCloseTo(4.2);
   expect(mesh.instanceMatrix.getComponent(2,5)).toBeCloseTo(10.7);
+  update(new T.Vector3(0,1,-155),1);
+  expect(mesh.count).toBe(1);
+  expect(mesh.instanceMatrix.getComponent(0,5)).toBeGreaterThan(20);
+  update(new T.Vector3(0,1,-196),2);
+  expect(mesh.visible).toBe(false);
   field.dispose();mesh.dispose();mesh.material.dispose();mesh.geometry.dispose();
 });

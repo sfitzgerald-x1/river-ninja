@@ -513,8 +513,7 @@ export class HollowRonin implements BossActor {
     if (ambush) this.ambushUsed = true;
     // the dormant opener from a thrower he cannot reach: the projectile guard arms at once ("every later one is cut")
     if (this.state === 'dormant' && hit.kind === 'shuriken' && this.attackerUnreachable(ctx, hit)) {
-      this.unreachable = true;
-      this.unreachableT = RONIN_AI.unreachableAfter;
+      this.unreachable = true; // the guard arms now; the reset clock is NOT preloaded (it still resets at unreachableReset)
     }
     // POISED: any hit that would land (not a burning-ground tick) → he evades it, untouched
     if (!ambush && !fireTick && !splash && this.poised()) {

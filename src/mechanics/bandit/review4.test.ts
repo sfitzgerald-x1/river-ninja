@@ -187,12 +187,11 @@ describe('K2 B3: a wave vault is swept in full before an entry is admitted', () 
     expect(minD).toBeGreaterThanOrEqual(0.35 + 0.35 - 1e-6);
   });
 
-  it(`no valid vault entry at all: the henchman walks in through an OPEN ground entrance after ${KING_AI.waveWalkInAfter} s — a closed gate is no way in (the wave waits)`, () => {
+  it('K8: a GROUND-LEVEL entrance is a RUN-IN — the reinforcement appears just outside the courtyard edge and runs in, alerted (never dropping from the air); a closed gate is no way in (the wave waits)', () => {
     const blocks = (): Solid[] => [
       awning(),
       { id: 77_010, box: box3(-14.4, 2.7, -4.5, -11, 4.35, 4.5), material: 'wood', tag: 'awning' },
       { id: 77_011, box: box3(11, 2.7, -8.5, 14.4, 4.35, -3.5), material: 'wood', tag: 'awning' },
-      { id: 77_012, box: box3(-3, 2.7, -14.4, 3, 4.35, -11), material: 'wood', tag: 'awning' }, // over the gate's landing too
     ];
     const wave = (gateless: boolean) => {
       const lvl = campLevel({ extraSolids: blocks() });
@@ -201,21 +200,28 @@ describe('K2 B3: a wave vault is swept in full before an entry is admitted', () 
       w.run(0.5);
       const before = new Set(w.bandits().map((b) => b.id));
       w.king().debugSetHpFrac(0.6);
-      w.run(KING_AI.waveWalkInAfter - 0.3);
-      const early = w.bandits().filter((b) => !before.has(b.id)).length;
-      const firstAt = new Map<number, Vec3>(); // where each one APPEARED (it walks on at once)
-      w.run(1.5, emptyInput(), () => {
-        for (const b of w.bandits()) if (!before.has(b.id) && !firstAt.has(b.id)) firstAt.set(b.id, { ...b.pos });
+      const firstAt = new Map<number, Vec3>(); // where each one APPEARED
+      let maxY = 0;
+      w.run(3, emptyInput(), () => {
+        for (const b of w.bandits())
+          if (!before.has(b.id)) {
+            if (!firstAt.has(b.id)) firstAt.set(b.id, { ...b.pos });
+            maxY = Math.max(maxY, b.pos.y);
+          }
       });
-      return { w, early, fresh: w.bandits().filter((b) => !before.has(b.id)), firstAt };
+      return { w, fresh: w.bandits().filter((b) => !before.has(b.id)), firstAt, maxY };
     };
     const shut = wave(false);
     expect(shut.w.gates.isClosed(CAMP.fortId)).toBe(true);
     expect(shut.fresh).toHaveLength(0);
     const open = wave(true);
-    expect(open.early).toBe(0);
     expect(open.fresh).toHaveLength(K.henchmen.waveSizes[0]);
-    expect(open.firstAt.get(open.fresh[0].id)!.z).toBeLessThan(-11); // in through the gate
+    const b = open.fresh[0];
+    const at0 = open.firstAt.get(b.id)!;
+    expect(at0.z).toBeLessThan(-CAMP.inner); // outside the courtyard, beyond the gate
+    expect(open.maxY).toBeLessThan(0.6); // on foot, never in the air
+    expect(b.awareness()).toBe('alert');
+    expect(b.pos.z).toBeGreaterThan(at0.z + 1); // running in
   });
 });
 

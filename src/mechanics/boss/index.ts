@@ -7,3 +7,6 @@ export const createShogun: EnemyFactory = (spawn, level) => makeShogun(spawn, le
 
 export { Shogun, makeShogun, type ShogunDebug, type ShogunState } from './shogun';
 export { ATTACKS, BOSS_VISION, CHEST_HEIGHT, reachableSlamCenter, slamCenter, sweepWedge, telegraphFor, type AttackDef, type AttackId } from './attacks';
+
+// THE SHOGUN, REDESIGNED — the run's final boss (spawn `boss: 'shogun'`); see ./master.
+export { createShogunMaster, isShogunMaster, MASTER_AI, ShogunMaster, type MasterAttack, type MasterDebug } from './master';
