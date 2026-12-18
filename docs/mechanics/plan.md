@@ -1295,3 +1295,35 @@ away, 4.7 m lower than the seal top): 4 landings in 1,080 jittered long jumps. T
   toward the hazard are exempt. Accepted gap: a wall beside him can cancel one component and let him pass a boss.
 - **Escort crowding: no change.** A guard without the token inside 4.5 m is in its own recovery or walking back out.
 - **Dragon Empress.** A stun owed for 5 s is served in the air; a ring's damage is capped by the reach it published.
+
+### 11.17 The bench standard, and rulings since §11.16
+
+**The bench standard (every boss and squad bench).** Two earlier versions were dishonest: bots that punished on the
+first frame of an opening flattered "decent" (the Shogun's median win 86 s, really much longer), and bots that put
+every opening through a reaction timer understated it (a decent bot dealt 265 damage in the Bandit King's recoveries
+against the skilled bot's 2,450). A person reacts to a tell and anticipates what follows an attack he has recognised.
+1. **A tell** (the start of an attack, or any cue the player could not predict): the bot's reaction time and miss
+   chance, one roll per occurrence from the cue's first visible frame. Decent: 0.25 ± 0.04 s plus a seeded 0–3 frames,
+   20 % missed. Skilled: 0–3 frames, none missed.
+2. **What follows a recognised attack** (the end of its active frames, its recovery, a stun or stagger the player
+   caused, a landing after a leap he saw): anticipated. The bot may act at the predictable moment with a timing error:
+   decent a seeded ± 0.08 s, skilled 0–3 frames late. Only if the bot did not miss that attack's tell.
+3. **Reach.** It commits to a punish only if its timing, the time to close at sprint and one swipe's start-up fit the
+   window with 0.1 s to spare, decided once per opening.
+4. Nothing fires on a first frame; a cue is cleared when it ends, also while a higher-priority action runs; no bot reads
+   hidden state; the seed must vary the runs; rows that gate a decision use 40 seeds.
+Rows without the abilities a real run has at that fight are diagnostics and gate nothing.
+
+**Abilities, as landed.** Berserk's 30 s cooldown starts when the effect ends (a 35 s cycle); from the press, a masher's
+second Berserk fell inside a 33 s gauntlet. Cooldowns run while hurt or dead. A Phase step commits only after the motor
+answers and never ends on ground burning for the other side, with 0.3 m of clearance; a resolved step is never rewound.
+Fire and the shuriken never spend themselves on a target with no body while another target is valid. The real Player
+must implement what the game calls (`grantAbility`, `clearAbilities`, `restore`): optional `x?.()` calls fail silently.
+
+**One cast-break rule for casting bosses.** `breakShurikens` thrown hits (4 for the Empress and the Shogun master); a
+shuriken counts 1, a direct Fire `ABILITY.fire.castBreakWeight` (2), splash and burn ticks 0; a drop attack breaks at
+once. The master's break stun is 1.0 s.
+
+**Level order.** The validator floods the whole map from the spawn and from past each seal with every seal closed and
+must not reach past the next seal; run-up is direction-independent (the motor keeps sprint speed through a turn). The
+temple is not a hard line: the Shogun is the last boss, so its approach is an open stair and its court is soft-bounded.
