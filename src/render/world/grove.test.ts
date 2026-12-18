@@ -4,6 +4,7 @@ import { makeTestLevel } from '../../core/testLevel';
 import { box3 } from '../../core/math';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { Grove } from './grove';
+import { walkStudy } from '../../poc/world-art/walk';
 import { fanBrush } from './foliage';
 import { plantGeometry } from './trees';
 
@@ -13,10 +14,27 @@ function release(grove: Grove) {
   for (const material of new Set(grove.meshes.map(m => m.material as T.Material))) material.dispose();
 }
 
+it.each(['cedar','pine','maple','blossom','bamboo'])('pairs all %s study stems with authored solids',kind=>{
+  const level=walkStudy(false,false,kind);
+  const solids=level.solids.filter(s=>s.tag==='trunk');
+  expect(level.decor.filter(d=>d.tag===kind).length).toBeGreaterThan(50);
+  expect(solids.length).toBe(level.decor.filter(d=>['pine','maple','blossom','bamboo'].includes(d.kind)).length);
+  const grove=new Grove(level);
+  expect(grove.stems.length).toBe(solids.length);
+  expect(grove.trees.some(tree=>tree.scenery)).toBe(false);
+  release(grove);
+});
+
 it('keeps cedar skirts distinct after kit installation, with one bole per tree and a shared horizon',()=>{
   const level=makeTestLevel();level.solids=[];level.zones=[];
   level.decor=['cedar','cryptomeria'].map((tag,id)=>({kind:'pine',tag,id,pos:{x:4*id,y:0,z:0},scale:1,seed:id,yaw:0}));
   level.solids.push({id:1,tag:'trunk',shape:'cylinder',material:'wood',box:box3(-.31,-.6,-.31,.31,6,.31)});
+  const partial=new Grove(level);
+  expect(partial.stems).toHaveLength(1);
+  partial.update(new T.Vector3());
+  expect(partial.meshes.filter(m=>m.visible).map(m=>m.count)).toEqual([1]);
+  release(partial);
+  level.solids.push({id:2,tag:'trunk',shape:'cylinder',material:'wood',box:box3(3.69,-.6,-.31,4.31,6,.31)});
   const grove=new Grove(level);
   expect(grove.trees).toHaveLength(0);
   expect(grove.stems.map(s=>s.bark)).toEqual([3,3]);
