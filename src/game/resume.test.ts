@@ -3,7 +3,7 @@ import type { Checkpoint, Level } from '../core/contract';
 import { box3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
 import { terrainFromFn } from '../core/terrain';
-import { BossFights, SHRINE_RADIUS, ShrineTracker, groupActorIds, resolveResumePose, resumePoint, resumeYaw, shrinesOf, validReturnPose } from './resume';
+import { BossFights, SHRINE_RADIUS, ShrineTracker, groupActorIds, retireGroups, type RetiringActor, resolveResumePose, resumePoint, resumeYaw, shrinesOf, validReturnPose } from './resume';
 
 /** Flat ground at y 0 (x, z in −40..40), a kill volume pit at x 10..20, a 3 m crate at x −10. */
 function flatLevel(checkpoints: Checkpoint[] = []): Level {
@@ -134,5 +134,38 @@ describe('fort group respawn', () => {
     ];
     const ids = groupActorIds(actors, new Set([500, 501, 502]), new Set([50]));
     expect(ids).toEqual([500, 501, 10_007]);
+  });
+
+  it('retire is called on each LIVING member before removal; an engaged boss that retires is not disengaged twice', () => {
+    const log: string[] = [];
+    const mk = (id: number, groupId: number, alive = true, retires = true, faction = 'enemy'): RetiringActor<string> => ({
+      id,
+      faction,
+      groupId,
+      alive: () => alive,
+      ...(retires ? { retire: (ctx: string) => void log.push(`retire ${id} ${ctx}`) } : {}),
+    });
+    const actors = [
+      mk(1, 0, true, true, 'player'),
+      mk(500, 50), // the engaged boss: retires (and emits bossDisengaged itself)
+      mk(501, 50),
+      mk(502, 50, false), // a dead henchman: removed, not retired
+      mk(10_007, 50), // a reinforcement
+      mk(600, 60, true, false), // an engaged legacy boss WITHOUT retire: the game disengages it
+      mk(101, 1), // an ordinary squad: untouched
+    ];
+    const gone = retireGroups(actors, new Set([500, 501, 502, 600]), new Set([50, 60]), [{ fortId: 1, enemyId: 500 }, { fortId: 2, enemyId: 600 }], 'CTX', {
+      release: (id) => void log.push(`release ${id}`),
+      emitDisengage: (e) => void log.push(`disengage ${e.fortId}`),
+    });
+    expect([...gone].sort((a, b) => a - b)).toEqual([500, 501, 502, 600, 10_007]);
+    // every retire happens before any removal step (release), with the sim context
+    expect(log.filter((l) => l.startsWith('retire'))).toEqual(['retire 500 CTX', 'retire 501 CTX', 'retire 10007 CTX']);
+    const lastRetire = Math.max(...log.map((l, i) => (l.startsWith('retire') ? i : -1)));
+    const firstRelease = log.findIndex((l) => l.startsWith('release'));
+    expect(lastRetire).toBeLessThan(firstRelease);
+    // the retiring boss disengages itself: the game only disengages the one without retire
+    expect(log.filter((l) => l.startsWith('disengage'))).toEqual(['disengage 2']);
+    expect(log.some((l) => l.includes(' 1 ') || l.endsWith(' 101') || l === 'retire 1 CTX')).toBe(false);
   });
 });

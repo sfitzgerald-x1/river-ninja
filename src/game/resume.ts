@@ -203,6 +203,43 @@ export class BossFights {
   }
 }
 
+/** What a group respawn needs of an actor. `retire` (contract Actor.retire?, #196): the actor leaves the sim for good —
+ *  bosses release their tokens, cut their projectiles and fire, and emit `bossDisengaged` themselves. */
+export interface RetiringActor<C> {
+  id: number;
+  faction: string;
+  groupId?: number;
+  alive(): boolean;
+  retire?(ctx: C): void;
+}
+
+/**
+ * Retire fort groups for a resume (Mechanics Lead amendment + Actor.retire): every LIVING member of the groups (spawn
+ * ids, and runtime reinforcements carrying a group id) gets `retire(ctx)` first; `release(id)` then drops each removed
+ * id's squad tokens; an engaged boss that did not retire itself (no `retire`, or not alive) gets `bossDisengaged` from
+ * `emitDisengage`, so its gate opens and the boss bar clears — never twice. Returns the ids to remove from the sim; the
+ * caller removes them and spawns the fresh group.
+ */
+export function retireGroups<C>(
+  actors: readonly RetiringActor<C>[],
+  spawnIds: ReadonlySet<number>,
+  groupIds: ReadonlySet<number>,
+  engaged: readonly { fortId: number; enemyId: number }[],
+  ctx: C,
+  hooks: { release(id: number): void; emitDisengage(e: { fortId: number; enemyId: number }): void },
+): Set<number> {
+  const gone = new Set(groupActorIds(actors, spawnIds, groupIds));
+  const retired = new Set<number>();
+  for (const a of actors) {
+    if (!gone.has(a.id) || !a.alive() || !a.retire) continue;
+    a.retire(ctx);
+    retired.add(a.id);
+  }
+  for (const id of gone) hooks.release(id);
+  for (const e of engaged) if (!retired.has(e.enemyId)) hooks.emitDisengage(e);
+  return gone;
+}
+
 /** The actors a group respawn removes: the group's spawn ids, and runtime actors (ids ≥ 10000, e.g. the Bandit King's
  *  reinforcements) carrying one of the groups' groupIds. Never the player. */
 export function groupActorIds(actors: readonly { id: number; faction: string; groupId?: number }[], spawnIds: ReadonlySet<number>, groupIds: ReadonlySet<number>): number[] {

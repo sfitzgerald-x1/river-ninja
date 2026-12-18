@@ -21,7 +21,7 @@ import { EndClock, RunTracker, formatRunTime, levelLink, type RunViewEx } from '
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
 import { ShrineBells, type BellPlayer } from './shrines';
-import { BossFights, ShrineTracker, groupActorIds, resolveResumePose, resumePoint, shrinesOf } from './resume';
+import { BossFights, ShrineTracker, resolveResumePose, retireGroups, type RetiringActor, resumePoint, shrinesOf } from './resume';
 import { RunStore, applySaveToLevel, fortGroups, isPractice, levelKey, persistableKilled, type BeatenFort, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
@@ -319,7 +319,7 @@ function stepShrines(): void {
 
 /** Every fort whose boss is NOT beaten gets its whole group back fresh, exactly as at load (Mechanics Lead amendment):
  *  the boss, guards, phantoms, the Bandit King's henchmen and any reinforcements are removed and re-spawned. */
-function respawnUnbeatenGroups(): void {
+function respawnUnbeatenGroups(si: SimContext['input']): void {
   const spawnIds = new Set<number>();
   const groupIds = new Set<number>();
   const disengage: { fortId: number; enemyId: number }[] = [];
@@ -331,15 +331,20 @@ function respawnUnbeatenGroups(): void {
     if (enemyId !== undefined) disengage.push({ fortId: g.fortId, enemyId });
   }
   if (!spawnIds.size) return;
-  const gone = new Set(groupActorIds(sim.actors.map((a) => ({ id: a.id, faction: a.faction, groupId: (a as { groupId?: number }).groupId })), spawnIds, groupIds));
-  for (const sq of squadsOf(sim.physics))
-    for (const id of gone) {
-      sq.release(id); // no token stays held by a body that left the sim
-      sq.members.delete(id);
-    }
+  // each living member retires first (Actor.retire, contract #196: bosses release tokens, cut projectiles and fire, and
+  // emit bossDisengaged themselves); an engaged boss without retire gets bossDisengaged from us (gate opens, bar clears)
+  const ctx = sim.context(si, FIXED_DT);
+  const squads = squadsOf(sim.physics);
+  const gone = retireGroups(sim.actors as unknown as RetiringActor<SimContext>[], spawnIds, groupIds, disengage, ctx, {
+    release: (id) => {
+      for (const sq of squads) {
+        sq.release(id); // no token stays held by a body that left the sim
+        sq.members.delete(id);
+      }
+    },
+    emitDisengage: (d) => sim.events.emit('bossDisengaged', d),
+  });
   sim.actors = sim.actors.filter((a) => !gone.has(a.id));
-  // the removed boss can no longer disengage itself: open its gate and clear the boss bar
-  for (const d of disengage) sim.events.emit('bossDisengaged', d);
   components.spawnSome(sim, level, loadSpawns.filter((s) => spawnIds.has(s.id)).map((s) => ({ ...s, pos: { ...s.pos } })));
 }
 
@@ -349,7 +354,7 @@ function resumeAfterDeath(si: SimContext['input']): void {
   const stored = shrineTracker.last !== null ? resumePose : null;
   const pose = resolveResumePose(sim.physics, pt, stored);
   if (shrineTracker.last !== null) resumePose = { ...pose.pos, yaw: pt.yaw };
-  respawnUnbeatenGroups();
+  respawnUnbeatenGroups(si);
   spawnYaw = pt.yaw;
   const ctx = sim.context(si, FIXED_DT);
   const p = player as unknown as { respawn(pos: Vec3, ctx: SimContext): void; restore?(ctx: SimContext): void };
