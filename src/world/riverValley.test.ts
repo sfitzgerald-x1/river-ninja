@@ -7,7 +7,7 @@ import { PhysicsWorld } from '../core/physics';
 import { DECOR_SIZE, STEALTH_LAYOUT } from './metrics';
 import { buildRiverValley, CHECKPOINTS, FLOOR_Y, MAIN_ROUTE, polyDist, REGIONS, routeLine, valleySites } from './riverValley';
 import { checkMainRoute, checkRoute, walkableReach } from './route';
-import { bambooGroves, isThicketGrove, RIVER_HAZARD, ROOF_ROWS, TREE_MAX_SLOPE } from './riverValley';
+import { bambooGroves, GROVES, isThicketGrove, RIVER_HAZARD, ROOF_ROWS, TREE_MAX_SLOPE } from './riverValley';
 import { roofGraph, roofProblems } from './roofs';
 import { terrainRangeExact } from './terrain';
 import { SITES, siteAt, siteTouching, type LandformHook } from './sites';
@@ -15,7 +15,7 @@ import { landformsRespectSites } from './validate';
 import { BENCH } from './bench';
 import { walksOutOfFort } from './testkit';
 import { TREE, TREE_KINDS, treeHeight } from './metrics';
-import { bodyInWater, validateLevel } from './validate';
+import { bambooDensityProblems, bodyInWater, validateLevel } from './validate';
 import { RiverIndex } from './water';
 
 // these suites build the valley and step real physics: a loaded machine must not trip vitest's 5 s default
@@ -347,11 +347,12 @@ describe('buildRiverValley', () => {
     }
   });
 
-  it('trees: every pine / blossom / bamboo carries its trunk collider; the fallen trunk is a log; budgets hold', () => {
-    const trees = level.decor.filter((d) => TREE_KINDS.has(d.kind));
+  it('trees: every pine / blossom / maple carries its trunk collider, bamboo none (soft); the fallen trunk is a log; budgets hold', () => {
+    const trees = level.decor.filter((d) => TREE_KINDS.has(d.kind) && d.kind !== 'bamboo');
     const saplings = trees.filter((d) => treeHeight(d.kind, d.scale ?? 1) < TREE.saplingH);
     const trunks = level.solids.filter((s) => s.tag === 'trunk');
-    console.log(`trees ${trees.length} (saplings ${saplings.length}), trunks ${trunks.length} (climbable ${trunks.filter((t) => t.climbable).length}), solids ${level.solids.length}, decor ${level.decor.length}`);
+    console.log(`trees ${trees.length} (saplings ${saplings.length}), trunks ${trunks.length} (climbable ${trunks.filter((t) => t.climbable).length}), bamboo canes ${level.decor.filter((d) => d.kind === 'bamboo').length} (no solids), solids ${level.solids.length}, decor ${level.decor.length}`);
+    expect(level.solids.some((s) => s.material === 'bamboo')).toBe(false);
     expect(trunks.length).toBe(trees.length - saplings.length);
     expect(level.solids.filter((s) => s.tag === 'log').length).toBe(1);
     // autumn maples in groves: ≥ 120, each with ≥ 4 other maples within 12 m
@@ -440,15 +441,16 @@ describe('buildRiverValley', () => {
     }
   }, 60000);
 
-  it('bamboo (50 seeds): ≥ 4 thicket groves of 1–3-cane clumps; seeds 9, 15, 28 and 35 (old thicket regressions) validate clean', () => {
+  it('bamboo (50 seeds): ≥ 4 thicket groves of 1–3-cane clumps, no bamboo solids, the density rules hold; seeds 9, 15, 28 and 35 (old thicket regressions) validate clean', () => {
     for (let seed = 1; seed <= 50; seed++) {
       const l = seed === 1 ? level : buildRiverValley(seed);
       const groves = bambooGroves(l.decor).filter(isThicketGrove);
       expect(groves.length, `seed ${seed} thicket groves`).toBeGreaterThanOrEqual(4);
       expect(l.zones.filter((z) => z.kind === 'thicket').length, `seed ${seed} thicket zones`).toBeGreaterThanOrEqual(4);
-      const clumps = new Map<number, number>();
-      for (const s of l.solids) if (s.material === 'bamboo') clumps.set(s.group!, (clumps.get(s.group!) ?? 0) + 1);
-      expect([...clumps.values()].every((n) => n >= 1 && n <= 3), `seed ${seed} clump sizes`).toBe(true);
+      expect(l.solids.some((s) => s.material === 'bamboo'), `seed ${seed} bamboo solids`).toBe(false);
+      const sizes = (GROVES.get(l) ?? []).flatMap((g) => g.clumps.map((c) => c.canes.length));
+      expect(sizes.length > 0 && sizes.every((n) => n >= 1 && n <= 3), `seed ${seed} clump sizes`).toBe(true);
+      expect(bambooDensityProblems(l), `seed ${seed} bamboo density`).toEqual([]);
       expect(l.decor.filter((d) => d.kind === 'rock').every((d) => DECOR_SIZE.rock.h * (d.scale ?? 1) <= 0.5 + 1e-9), `seed ${seed} decor rocks`).toBe(true);
     }
     for (const seed of [9, 15, 28, 35]) expect(validateLevel(buildRiverValley(seed)), `seed ${seed}`).toEqual([]);
