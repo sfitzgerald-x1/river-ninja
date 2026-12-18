@@ -196,5 +196,9 @@ describe('levelLink: the shared game link opens the level that was played', () =
     expect(levelLink(`${base}#play`, new URLSearchParams('level=ascent&seed=2'))).toBe(`${base}?level=ascent&seed=2#play`);
     expect(levelLink(`${base}?level=valley&seed=9`, new URLSearchParams('level=ascent'))).toBe(`${base}?level=ascent`);
   });
+  it('a valley run strips a stale level/seed from the base, keeping unrelated params and the fragment', () => {
+    expect(levelLink(`${base}?level=ascent&seed=9#play`, new URLSearchParams(''))).toBe(`${base}#play`);
+    expect(levelLink(`${base}?ref=x&level=ascent`, new URLSearchParams('level=valley'))).toBe(`${base}?ref=x`);
+  });
 });
 
