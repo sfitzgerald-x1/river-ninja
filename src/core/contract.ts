@@ -1005,8 +1005,9 @@ export interface Actor {
    *  - nothing it owns is in flight;
    *  - its update in this state is correct for any ctx.dt up to ACTIVATION.thinEvery fixed steps.
    * Actors without the method always update at full rate. Bosses and their guards do not implement it.
+   * `ctx` is this step's context (the same one `update` will get), so an actor can cache per-step group checks.
    */
-  canSleep?(): boolean;
+  canSleep?(ctx?: SimContext): boolean;
   /**
    * Called by the game just before it REMOVES a living actor from the sim (e.g. an unbeaten boss's group re-spawned on
    * a run resume). The actor must leave nothing behind: release every claim it holds (attack tokens, slots,
