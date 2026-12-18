@@ -142,7 +142,7 @@ void COMBAT;
 
 describe('V2.4: the slide cut follows the body, clamped to ± DEPTH.slideCutTurnMax of its first active frame', () => {
   useDepth(ALL_ON);
-  const ringCut = (spin: boolean) => {
+  const ringCut = (spin: false | 'switch' | 'rotate') => {
     const w = makeArena(real, AT(-20, -25), 0);
     w.settle();
     for (let k = 0; k < stepAt(1.0); k++) w.step(look(w, w.input(['forward', 'sprint']), 0));
@@ -159,11 +159,13 @@ describe('V2.4: the slide cut follows the body, clamped to ± DEPTH.slideCutTurn
     const yaw = w.p.yaw;
     const heads: number[] = [];
     for (let k = 0; k < 25; k++) {
-      // the crawl's yaw snap simulated (the reviewer's repro): W → S on cut tick 6 — the body snaps 180° and stays there
-      if (spin && k >= 6) (w.m as unknown as { yaw: number }).yaw = yaw + Math.PI;
+      // the crawl's yaw snap simulated: 'switch' = the reviewer's W → S on cut tick 6 (the body snaps 180° and stays);
+      // 'rotate' = the stick rotating 65° per tick (V2.5: the cut must not visit both limits)
+      if (spin === 'switch' && k >= 6) (w.m as unknown as { yaw: number }).yaw = yaw + Math.PI;
+      if (spin === 'rotate') (w.m as unknown as { yaw: number }).yaw = yaw + deg(65) * (k + 1);
       const v = w.kit.combat.activeVolume(w.m);
       const y0 = (w.kit.combat as unknown as { action?: { cutYaw0?: number } }).action?.cutYaw0;
-      if (v && 'wedge' in v && y0 !== undefined) heads.push(angDiff(yawOfDir(v.wedge.dir), y0));
+      if (v && 'wedge' in v && y0 !== undefined) heads.push(Math.atan2(Math.sin(yawOfDir(v.wedge.dir) - y0), Math.cos(yawOfDir(v.wedge.dir) - y0)));
       w.step(look(w, w.input(['sprint', 'sneak']), 0));
     }
     const hit = new Set(w.events('hit').filter((h) => h.kind === 'legSweep').map((h) => h.targetId));
@@ -171,12 +173,48 @@ describe('V2.4: the slide cut follows the body, clamped to ± DEPTH.slideCutTurn
   };
   it('W → S on cut tick 6 (the crawl snap turns the body 180°): every heading within ± 25° of the first active frame; at most one clamp-width more than the open cut', () => {
     const open = ringCut(false);
-    const r = ringCut(true);
+    const r = ringCut('switch');
     expect(r.heads.length).toBeGreaterThan(1);
-    // (heads: each active frame's heading off the cut's first-frame body yaw)
-    for (const h of r.heads) expect(h * (180 / Math.PI)).toBeLessThanOrEqual(25 + 1e-6);
+    // (heads: each active frame's signed heading off the cut's first-frame body yaw)
+    for (const h of r.heads) expect(Math.abs(h) * (180 / Math.PI)).toBeLessThanOrEqual(25 + 1e-6);
     console.log(`[V2.4] ring of 24: no spin ${open.hit} hit; spun ${r.hit} hit (heading offsets ${r.heads.map((h) => ((h * 180) / Math.PI).toFixed(1)).join(', ')}°)`);
     // (25° of extra sweep at 2 m covers ≈ 1.7 dummies of the 24)
+    expect(r.hit).toBeLessThanOrEqual(open.hit + 2);
+  });
+});
+
+describe('V2.5: the slide cut\'s whole span fits one 25° window', () => {
+  useDepth(ALL_ON);
+  it('the stick rotating 65° per tick through the cut (the crawl snap): the headings span ≤ 25°; hits ≤ the open cut + 2', () => {
+    const rings = (spin: false | 'rotate') => {
+      const w = makeArena(real, AT(-20, -25), 0);
+      w.settle();
+      for (let k = 0; k < stepAt(1.0); k++) w.step(look(w, w.input(['forward', 'sprint']), 0));
+      w.step(look(w, w.input(['forward', 'sprint', 'sneak'], ['sneak']), 0));
+      w.step(look(w, w.input(['forward', 'sprint', 'sneak']), 0), 8);
+      const c = { ...w.p.pos };
+      for (let k = 0; k < 24; k++) {
+        const a = (k * 2 * Math.PI) / 24;
+        w.sim.add(new TrainingDummy(dummy(70 + k, AT(c.x + Math.sin(a) * 2.0, c.z + 0.5 + Math.cos(a) * 2.0), { hp: 9999 })));
+      }
+      w.step(look(w, w.input(['forward', 'sprint', 'sneak'], ['attack']), 0));
+      const yaw = w.p.yaw;
+      const heads: number[] = [];
+      for (let k = 0; k < 25; k++) {
+        if (spin) (w.m as unknown as { yaw: number }).yaw = yaw + deg(65) * (k + 1);
+        const v = w.kit.combat.activeVolume(w.m);
+        const y0 = (w.kit.combat as unknown as { action?: { cutYaw0?: number } }).action?.cutYaw0;
+        if (v && 'wedge' in v && y0 !== undefined) heads.push(Math.atan2(Math.sin(yawOfDir(v.wedge.dir) - y0), Math.cos(yawOfDir(v.wedge.dir) - y0)));
+        w.step(look(w, w.input(['sprint', 'sneak']), 0));
+      }
+      return { hit: new Set(w.events('hit').filter((h) => h.kind === 'legSweep').map((h) => h.targetId)).size, heads };
+    };
+    const open = rings(false);
+    const r = rings('rotate');
+    const span = (Math.max(0, ...r.heads) - Math.min(0, ...r.heads)) * (180 / Math.PI);
+    console.log(`[V2.5] rotating 65°/tick: span ${span.toFixed(1)}°, ${r.hit} of 24 hit (open ${open.hit}); heading offsets ${r.heads.map((h) => ((h * 180) / Math.PI).toFixed(1)).join(', ')}°`);
+    expect(r.heads.length).toBeGreaterThan(1);
+    expect(span).toBeLessThanOrEqual(25 + 1e-6);
     expect(r.hit).toBeLessThanOrEqual(open.hit + 2);
   });
 });
