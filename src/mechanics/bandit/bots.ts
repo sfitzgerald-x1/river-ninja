@@ -13,6 +13,7 @@ import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { distXZ, Rng } from '../../core/math';
 import type { Player } from '../player';
+import { DEPTH } from '../combat/depth';
 import { MOVE } from '../shared/tuning';
 import { campLevel, kingSpawn, PLATFORM } from './arena';
 import { ASCENT, ascentCampLevel, ascentSpawns } from './ascent';
@@ -23,7 +24,7 @@ import { at, setupReal } from './kingkit';
 
 const DT = FIXED_DT;
 
-import { aimedAt as aimed, alongYaw as along } from './botkit';
+import { aimedAt as aimed, alongYaw as along, gruntRollReach } from './botkit';
 
 /** camper: a DECENT player who starts on the watch platform and stays up there throwing shurikens at the King while he
  *  is below (dodging his cleavers like a decent player); knocked off, or with the King on the perch, it fights as decent. */
@@ -145,10 +146,25 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
   const nearest = () => living().sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
   const roll = (yaw: number, look: Actor | null): InputState => {
     lastRoll = n;
+    rollAt = w.sim.time;
     return along(p, yaw, look, ['forward'], ['dodge']);
   };
   const canRoll = () => p.motor.mode !== 'dodge' && n - lastRoll >= Math.ceil(MOVE.dodgeCooldown / DT) + 1;
   const LEAD = Math.ceil(MOVE.dodgeIFrameStart / DT) + 2;
+  // B-REACH 3 (skilled only): a single committed grunt is rolled ACROSS, late — the i-frames up as its blade lands and
+  // covering the active window — for the perfect dodge, then the riposte (the decent bot keeps its early roll away)
+  const ACROSS_LEAD = Math.ceil((MOVE.dodgeIFrameStart + DT) / DT);
+  // how close a winding-up grunt must be before the bot reacts to it: the skilled bot reads the real reach (derived from
+  // the tuning); the others keep their own, imperfect habit (2.9 m) — B-REACH 3: "keep the decent bot as it is"
+  const gruntReact = kind === 'skilled' ? gruntRollReach() : 2.9;
+  let perfectAt = -99;
+  let rollAt = -99;
+  let riposted = true;
+  w.sim.events.on('perfectDodge', (e) => {
+    if (e.id !== p.id) return;
+    perfectAt = w.sim.time;
+    riposted = false;
+  });
   const yard = w.sim.level.forts[0]?.courtyard ?? null;
   /** Clear ground (m, ≤ 4) from the player along yaw: solids and the arena edge end it. */
   const space = (yaw: number): number => {
@@ -332,11 +348,22 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
         if (urgent.kind === 'slam' && left > 0) return aimed(p, owner, []);
       }
     }
+    // 2a'. skilled: the riposte after a perfect dodge — the first swipe the roll's tail allows, at a grunt in its lunge
+    if (kind === 'skilled' && !riposted && now - perfectAt <= DEPTH.riposteWindow - DT && now - rollAt >= MOVE.dodgeCancelFrom) {
+      const r = living()
+        .filter((a) => isBandit(a) && distXZ(a.pos, p.pos) <= DEPTH.riposteRange)
+        .sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
+      if (r) {
+        riposted = true;
+        lastAtk = n;
+        return aimed(p, r, [], ['attack']);
+      }
+    }
     // 2b. a bandit winding up next to us: it flinches on every hit — cut it out of its swing; roll if too late
     const threat = tells
       .filter((t) => {
         const e = w.sim.actors.find((x) => x.id === t.enemy);
-        return !!e && e.alive() && isBandit(e) && !t.miss && now - t.t >= t.react && now - t.t < t.dur && distXZ(e.pos, p.pos) < 2.9;
+        return !!e && e.alive() && isBandit(e) && !t.miss && now - t.t >= t.react && now - t.t < t.dur && distXZ(e.pos, p.pos) < gruntReact;
       })
       .sort((a, b) => a.t + a.dur - (b.t + b.dur))[0];
     if (threat) {
@@ -346,6 +373,16 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       if (d <= 2.3 && left > 0.12 && n - lastAtk >= RHYTHM) {
         lastAtk = n;
         return aimed(p, owner, [], ['attack']);
+      }
+      if (kind === 'skilled' && canRoll()) {
+        const committed = living().filter((a) => isBandit(a) && a.view().anim === 'windup' && a.view().telegraphCommitted && distXZ(a.pos, p.pos) < gruntRollReach());
+        if (committed.length <= 1) {
+          if (left <= ACROSS_LEAD * DT && left > -DT) {
+            const away = awayYaw(owner.pos);
+            return roll(freest(away, [D90, -D90, D90 + D45, -D90 - D45]), owner);
+          }
+          if (left <= LEAD * DT) return aimed(p, owner, []); // hold for the late roll
+        }
       }
       if (left <= LEAD * DT && canRoll()) return roll(freest(awayYaw(owner.pos), ESCAPE), owner);
       if (d > 2.3 && left > 0.2) return aimed(p, owner, ['forward']);

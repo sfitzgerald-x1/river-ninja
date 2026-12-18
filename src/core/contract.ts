@@ -153,6 +153,13 @@ export interface TerrainData {
   heights: number[];
   /** Optional per-vertex surface paint 0..255 (renderer hint: 0 earth, 1 grass, 2 rock, 3 sand/shore, 4 path). Same layout as heights. */
   paint?: number[];
+  /**
+   * Optional, renderer-only: the grid edges that cross an arena-exit escarpment (the sheer faces at the arena exits,
+   * A1–A3 on the ascent). Flat list of directed [lipIndex, footIndex] pairs of row-major vertex indices into `heights`
+   * (index = row * cols + col), each pair cardinal neighbours, lip above foot. Renderers use it to confine cliff-face
+   * dressing (strata, outcrops) to those faces exactly; physics and gameplay ignore it. Absent = no tagged faces.
+   */
+  arenaEdges?: number[];
 }
 export const MAX_WALK_SLOPE_DEG = 50;
 
