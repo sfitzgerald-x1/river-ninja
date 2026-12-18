@@ -19,6 +19,7 @@ import { Grove, upright } from './grove';
 import { StemBatches, SHADOW_LAYER } from './stems';
 import { ground, inkField, riverMeshes, washMaterial } from './pigment';
 import { mapleLeaves } from './leaves';
+import { fordShingle, litter, verge } from './verge';
 import { campfires } from './campfire';
 import { ambushRustle } from './rustle';
 import { createInkMaterial } from '../ink/material';
@@ -109,6 +110,10 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const patch of outcrops(walls)) batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain),true);
     for (const s of walls) if (!upright(s)) {
       batch(s.box.min, f => f.solid(s,terrain));
+      if(s.tag==='ford-paving') {
+        const chips=fordShingle(s,level.rivers,paths);
+        if(chips.length) batch(s.box.min,f=>f.shingle(chips,terrain),true);
+      }
       if(naturalRock(s)) continue;
       const rubble=s.tag==='rock' || s.tag==='cliff' || s.tag==='outcrop';
       // Break up long run-wall silhouettes as well, but keep the face and
@@ -153,6 +158,10 @@ export class InkWorldRenderer implements WorldRenderer {
       }
     }
     for (const z of level.zones) if (z.kind === 'climb' && z.tag !== 'vine') batch(z.box.min, f => f.ladder(z));
+    for(const patch of verge(level,paths,terrain)) batch(patch,f=>{
+      f.litter(litter(patch,paths,terrain));
+      if(patch.seed%3===0) f.shingle([{...patch,size:.21+.023*(patch.seed%11)}],terrain);
+    },true);
     this.grove = new Grove(level, paths);
     if (events && this.grove.canes.length) {
       this.rustle=ambushRustle(events,this.grove.canes);
@@ -207,7 +216,8 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const mesh of this.grove.meshes) this.root.add(mesh);
     const falls=level.falls??[];
-    const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls));
+    const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003));
+    const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings));
     for (const m of [...water, ...falls.flatMap(f=>waterfall(f,field,level.rivers)), mist(level, field)]) {
       m.receiveShadow = true;
       this.root.add(m); this.animated.push(m.material);
