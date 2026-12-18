@@ -34,10 +34,6 @@ function list(names: string[]): string {
 /** ▰▰▱▱ — bosses down out of the run's four. */
 const bossBar = (n: number): string => '▰'.repeat(n) + '▱'.repeat(Math.max(0, BOSS_ORDER.length - n));
 
-/** RunResult / RunView with the run's deaths (contract field pending: `deaths?: number` on both). */
-export type RunResultEx = RunResult & { deaths?: number };
-export type RunViewEx = RunView & { deaths?: number; result?: RunResultEx };
-
 const deathsText = (n: number): string => `${n} ${n === 1 ? 'death' : 'deaths'}`;
 
 /** Runtime actor ids (ctx.nextId) start here; below it an id is an EnemySpawn.id. */
@@ -55,7 +51,7 @@ export interface RunSnapshot {
 
 /** The post text for a finished run, WITHOUT the link (shareIntentUrl puts the link on its own last line). Kept well under
  *  280 characters with the link. */
-export function shareText(r: RunResultEx): string {
+export function shareText(r: RunResult): string {
   const kills = `${r.kills} ${r.kills === 1 ? 'kill' : 'kills'}`;
   const time = formatRunTime(r.time);
   const deaths = Math.max(0, r.deaths ?? 0);
@@ -89,7 +85,7 @@ export function shareText(r: RunResultEx): string {
 }
 
 /** X (Twitter) web intent for the post: text + a link to the game. */
-export function shareIntentUrl(r: RunResultEx, gameUrl: string): string {
+export function shareIntentUrl(r: RunResult, gameUrl: string): string {
   // The link goes in the text as its own last line (the intent's `url` parameter would put it at X's chosen spot).
   const q = new URLSearchParams({ text: gameUrl ? `${shareText(r)}\n\n${gameUrl}` : shareText(r) });
   return `https://x.com/intent/post?${q.toString()}`;
@@ -102,7 +98,7 @@ export class RunTracker {
   private deaths = 0;
   private bosses = 0;
   private readonly counted = new Set<number>();
-  private result: RunResultEx | undefined;
+  private result: RunResult | undefined;
   private resumeDue = false;
   private winPending = false;
   /** Seconds of the death beat left (the body falls, the world keeps moving); the clock and score are frozen. */
@@ -222,8 +218,8 @@ export class RunTracker {
     return this.state === 'running' && this.dying > 0;
   }
 
-  view(): RunViewEx {
-    const v: RunViewEx = { state: this.state, time: this.time, kills: this.kills, bosses: this.bosses, deaths: this.deaths };
+  view(): RunView {
+    const v: RunView = { state: this.state, time: this.time, kills: this.kills, bosses: this.bosses, deaths: this.deaths };
     if (this.result) {
       v.result = this.result;
       v.rank = null; // no stored leaderboard (descoped)
@@ -239,7 +235,7 @@ export class RunTracker {
 
   private end(completed: boolean): void {
     this.state = completed ? 'won' : 'dead';
-    const result: RunResultEx = { time: this.time, kills: this.kills, bosses: this.bosses, completed, at: this.now(), deaths: this.deaths };
+    const result: RunResult = { time: this.time, kills: this.kills, bosses: this.bosses, completed, at: this.now(), deaths: this.deaths };
     this.result = result;
     this.events.emit('runEnd', { result, rank: null });
   }

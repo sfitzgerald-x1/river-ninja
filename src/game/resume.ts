@@ -203,7 +203,7 @@ export class BossFights {
   }
 }
 
-/** What a group respawn needs of an actor. `retire` (contract Actor.retire?, #196): the actor leaves the sim for good —
+/** What a group respawn needs of an actor (an Actor satisfies it). `retire`: contract Actor.retire?: the actor leaves the sim for good —
  *  bosses release their tokens, cut their projectiles and fire, and emit `bossDisengaged` themselves. */
 export interface RetiringActor<C> {
   id: number;

@@ -3,7 +3,7 @@
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
 import { ThirdPersonCamera } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
-import type { AbilityId, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, SimContext } from '../core/contract';
+import type { AbilityId, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, RunView, SimContext } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
@@ -17,11 +17,11 @@ import { prepareNav, squadsOf } from '../mechanics/enemies';
 import { fireField } from '../mechanics/shared/fire';
 import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup';
 import { components } from './registry';
-import { EndClock, RunTracker, formatRunTime, levelLink, type RunViewEx } from './run';
+import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
 import { ShrineBells, type BellPlayer } from './shrines';
-import { BossFights, ShrineTracker, resolveResumePose, retireGroups, type RetiringActor, resumePoint, shrinesOf } from './resume';
+import { BossFights, ShrineTracker, resolveResumePose, retireGroups, resumePoint, shrinesOf } from './resume';
 import { RunStore, applySaveToLevel, fortGroups, isPractice, levelKey, persistableKilled, type BeatenFort, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
@@ -337,7 +337,7 @@ function respawnUnbeatenGroups(si: SimContext['input']): void {
   // emit bossDisengaged themselves); an engaged boss without retire gets bossDisengaged from us (gate opens, bar clears)
   const ctx = sim.context(si, FIXED_DT);
   const squads = squadsOf(sim.physics);
-  const gone = retireGroups(sim.actors as unknown as RetiringActor<SimContext>[], spawnIds, groupIds, disengage, ctx, {
+  const gone = retireGroups<SimContext>(sim.actors, spawnIds, groupIds, disengage, ctx, {
     release: (id) => {
       for (const sq of squads) {
         sq.release(id); // no token stays held by a body that left the sim
@@ -541,7 +541,7 @@ const loop = new Loop({
     vfx?.drawScreen(ctx, stage.width, stage.height, t, stage.project);
     // run over and the HUD does not draw HudView.run yet (`drawsRun`): the fallback end screen INSTEAD of the HUD (its
     // old "Defeated — press to respawn" card must not show behind it)
-    const rv = hv.run as RunViewEx;
+    const rv = hv.run;
     if (rv.state !== 'running' && !hud?.drawsRun) drawRunEnd(ctx, rv);
     else if (!hud) drawRunLine(ctx, rv);
     else hud?.draw(ctx, stage.width, stage.height, t, stage.project);
@@ -589,7 +589,7 @@ void Promise.all([bounded(charsReady), bounded(worldReady)])
   .then(() => playerSpawn('start'));
 
 /** Minimal run-end screen (the ink HUD replaces it once it draws HudView.run); the DOM share link sits below it. */
-function drawRunEnd(ctx: CanvasRenderingContext2D, rv: RunViewEx): void {
+function drawRunEnd(ctx: CanvasRenderingContext2D, rv: RunView): void {
   const w = stage.width;
   const h = stage.height;
   ctx.save();
@@ -613,7 +613,7 @@ function drawRunEnd(ctx: CanvasRenderingContext2D, rv: RunViewEx): void {
 }
 
 /** Fallback HUD's run line (no ink HUD wired): time · kills · deaths, top left. */
-function drawRunLine(ctx: CanvasRenderingContext2D, rv: RunViewEx): void {
+function drawRunLine(ctx: CanvasRenderingContext2D, rv: RunView): void {
   const d = rv.deaths ?? 0;
   ctx.save();
   ctx.font = '16px Georgia, serif';
