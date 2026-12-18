@@ -264,6 +264,14 @@ function spawnGate(b: LevelBuilder): void {
   b.grounded(rectXZ(A.x0, G.z0 + 0.8, A.x1, G.z1 - 0.8), r3(top - 0.6), 'wood', { tag: 'grate', group: grp });
   b.solid(box3(A.x0, r3(top - 0.6), G.z0 - 0.5, A.x1 + 1.2, top, G.z1 + 0.5), 'roof', { tag: 'gatehouse-roof', group: grp });
   b.grounded(rectXZ(A.x1, G.z0 - 0.3, A.x1 + 1.2, G.z1 + 0.3), top, 'wood', { tag: 'gatepost', group: grp });
+  // the WING WALLS: timber palisades from the posts into the hillsides on both sides, as high as the gatehouse — the
+  // gate spans the valley's throat (west: the toe and the slide band to x 46; east: past the river's gorge, over the
+  // low ground at x 74–80, into the east hillside to x 86); nothing standable comes within reach of their tops
+  for (const [xa, xb] of [[46, G.x0], [A.x1 + 1.2, 86]] as const)
+    for (let x = xa; x < xb - 1e-6; x += 2) {
+      const xe = Math.min(xb, x + 2);
+      b.grounded(rectXZ(r3(x), G.z0 + 0.7, r3(xe), G.z1 - 0.7), top, 'wood', { tag: 'palisade', group: grp });
+    }
   // two lanterns before it, on the road's edges
   for (const x of [G.x0 + 2.4, G.x1 - 2.4]) b.decorAt('stoneLantern', x, G.z1 + 1.6, { scale: 0.9, y: r3(b.th(x, G.z1 + 1.6)) });
 }
