@@ -1,0 +1,430 @@
+// COMBAT DEPTH BENCHMARK (plan §10.3): scripted player bots against real enemies, so the player side (combat) and
+// the enemy side (enemies, heavy) measure the same thing. Test-only helpers: nothing in the game imports this file.
+//
+// A fight: a squad of `size` enemies evenly on a ring of `radius` m around a centre, facing in; the player at the
+// centre shifted by `offset` m along x; everyone alerted at once. It ends when the squad is dead (win), the player dies
+// (loss) or `maxTime` runs out (loss). Factories are injected (player, enemy per spawn) so this module imports neither
+// src/mechanics/player nor src/mechanics/enemies; a heavy or a mixed squad is just another `enemy` factory.
+//
+// BOTS see only what a player could see: character / projectile VIEWS, the player's own HUD and the event stream
+// (telegraphs, hits, perfect dodges, their own swipes). They never read enemy internals. Each bot is a closure
+// (it may remember what it saw) returning the step's InputState.
+import type { CharacterView, EnemySpawn, GameEvents, InputState, Level, ProjectileView } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { emptyInput, scriptedInput } from '../../core/input';
+import type { Vec3 } from '../../core/math';
+import { box3, Rng, yawOf } from '../../core/math';
+import { Sim } from '../../core/sim';
+import { terrainFromFn } from '../../core/terrain';
+import { makeTestLevel } from '../../core/testLevel';
+import type { EnemyActor, EnemyDeps } from '../shared/enemy';
+import type { PlayerActor, PlayerOptions } from '../shared/player';
+import { chestOf } from '../shared/targeting';
+import { COMBAT, PLAYER } from '../shared/tuning';
+import { createCombatKit } from './kit';
+
+// ------------------------------------------------------------------------------------------------ world
+export type PlayerFactory = (o: PlayerOptions) => PlayerActor;
+export type EnemyMaker = (spawn: EnemySpawn, level: Level, deps: EnemyDeps) => EnemyActor;
+
+export interface BenchEvent {
+  type: keyof GameEvents;
+  p: Record<string, unknown>;
+  time: number;
+}
+
+/** Flat open ground, x / z −60…60 (no solids). */
+export function flatArena(): Level {
+  return {
+    name: 'bench flat',
+    bounds: box3(-60, -30, -60, 60, 60, 60),
+    terrain: terrainFromFn(-60, -60, 1, 121, 121, () => 0),
+    solids: [],
+    zones: [],
+    rivers: [],
+    decor: [],
+    spawns: { player: { x: 0, y: 0, z: 0 }, playerYaw: 0, enemies: [] },
+    forts: [],
+    checkpoints: [],
+    backdrop: { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: 0, y: 1, z: 0 }, fog: 0, seed: 1 },
+  };
+}
+
+// ------------------------------------------------------------------------------------------------ what a bot sees
+export interface BotSense {
+  /** Sim seconds. */
+  t: number;
+  /** The player's own view + HUD. */
+  me: CharacterView;
+  hp: number;
+  ammo: number;
+  /** Living enemies' views (anything not dead / assassinated). */
+  enemies: CharacterView[];
+  /** Live, flying enemy projectiles. */
+  projectiles: ProjectileView[];
+  /** Events emitted during the PREVIOUS step. */
+  events: BenchEvent[];
+  /** Horizontal distance from the player to `v`. */
+  dist(v: { pos: Vec3 }): number;
+  /** Input that turns the camera (and so the soft target / throw aim / move frame) toward `target`. */
+  aim(target: Vec3, down?: string[], pressed?: string[], released?: string[]): InputState;
+  /** Approximate chest of a character view (feet + 1 m). */
+  chest(v: { pos: Vec3 }): Vec3;
+}
+export type Bot = (s: BotSense) => InputState;
+export type BotMaker = (rng: Rng) => Bot;
+
+const DEAD = new Set(['dead', 'assassinated']);
+/** Enemy animations that mean "it is attacking or about to": not a safe moment to swing into it. */
+const THREAT = new Set(['windup', 'attack', 'leapStrike', 'portal', 'bowDraw', 'sweep', 'slam', 'thrust']);
+/** Enemy animations that mean "it is open": recovering, reeling. */
+const OPEN = new Set(['recover', 'hurt', 'stagger']);
+
+// ------------------------------------------------------------------------------------------------ bots
+const nearest = (s: BotSense): CharacterView | null => s.enemies.reduce<CharacterView | null>((b, e) => (!b || s.dist(e) < s.dist(b) ? e : b), null);
+/** Walk toward the nearest enemy until 2.5 m, then stand (camera on it). */
+const approach = (s: BotSense, near: CharacterView, pressed: string[] = []): InputState => (s.dist(near) > 2.5 ? s.aim(s.chest(near), ['forward'], pressed) : s.aim(s.chest(near), [], pressed));
+const DIRS = ['forward', 'back', 'left', 'right'] as const;
+
+/** SPAM: attack every 7 frames whenever an enemy is within 3.5 m; walks at the nearest; never dodges, never throws. */
+export const spamBot: BotMaker = () => {
+  let lastPress = -Infinity;
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return emptyInput();
+    const press = s.dist(near) <= 3.5 && s.t - lastPress >= 7 * FIXED_DT - 1e-9;
+    if (press) lastPress = s.t;
+    return approach(s, near, press ? ['attack'] : []);
+  };
+};
+
+/** PANIC: SPAM, plus a dodge roll in a random direction 0.25 s after it takes a hit. */
+export const panicBot: BotMaker = (rng) => {
+  const spam = spamBot(rng);
+  let rollAt = -1;
+  return (s) => {
+    if (s.events.some((e) => e.type === 'playerDamaged')) rollAt = s.t + 0.25;
+    const base = spam(s);
+    if (rollAt >= 0 && s.t >= rollAt) {
+      rollAt = -1;
+      const near = nearest(s);
+      const dir = DIRS[Math.floor(rng.next() * 4)];
+      return near ? s.aim(s.chest(near), [dir], ['dodge']) : scriptedInput([dir], ['dodge']);
+    }
+    return base;
+  };
+};
+
+/**
+ * Timed-swipe knowledge a player can see: the blade's active frames end `startup + active` after the swipe starts; a
+ * rhythm window (when the combat module has one) opens `start`…`end` after that. Set by the depth bench per variant.
+ */
+export interface RhythmHint {
+  /** Seconds after a swipe's start at which a timed press lands (window middle), or null: no window, chain as soon as it is open. */
+  pressAfter: (comboIndex: number) => number | null;
+  /** Riposte window after a perfect dodge (s), or 0: none. */
+  riposte: number;
+}
+export const NO_RHYTHM: RhythmHint = { pressAfter: () => null, riposte: 0 };
+
+/**
+ * DECENT: reacts 0.25 s after a close (≤ 3.2 m) telegraph STARTS and misses 20 % of those dodges (the enemies'
+ * "decent" policy); swings at exposed enemies within 3 m (every 0.12 s while chaining); with a rhythm window it presses
+ * the next swipe inside it with ± 60 ms jitter.
+ */
+export const decentBot =
+  (hint: RhythmHint = NO_RHYTHM): BotMaker =>
+  (rng) => {
+    const prev = new Map<number, string>();
+    const planned: number[] = [];
+    let swingAt = -Infinity;
+    let lastSwipe: { t: number; idx: number } | null = null;
+    let timedAt = -1;
+    return (s) => {
+      for (const e of s.events) if (e.type === 'swipe' && e.p.ownerId === s.me.id) lastSwipe = { t: e.time, idx: e.p.comboIndex as number };
+      for (const n of s.enemies) {
+        if (n.anim === 'windup' && prev.get(n.id) !== 'windup' && s.dist(n) < 3.2 && rng.next() >= 0.2) planned.push(s.t + 0.25);
+        prev.set(n.id, n.anim);
+      }
+      const near = nearest(s);
+      if (!near) return emptyInput();
+      const due = planned.findIndex((pt) => pt <= s.t + 1e-9);
+      if (due >= 0) {
+        planned.splice(due, 1);
+        return s.aim(s.chest(near), ['forward'], ['dodge']);
+      }
+      const prey = s.enemies.filter((n) => !THREAT.has(n.anim) && s.dist(n) < 3).sort((a, b) => s.dist(a) - s.dist(b))[0];
+      if (prey) {
+        // in a combo with a rhythm window: wait for it (± 60 ms)
+        if (lastSwipe && lastSwipe.idx < 2) {
+          const after = hint.pressAfter(lastSwipe.idx);
+          if (after !== null) {
+            if (timedAt < lastSwipe.t) timedAt = lastSwipe.t + after + (rng.next() * 2 - 1) * 0.06;
+            if (s.t < timedAt - 1e-9 && s.t - lastSwipe.t < after + 0.3) return s.aim(s.chest(prey));
+          }
+        }
+        if (s.t - swingAt > 0.12) {
+          swingAt = s.t;
+          return s.aim(s.chest(prey), [], ['attack']);
+        }
+      }
+      return approach(s, near);
+    };
+  };
+
+/**
+ * SKILLED: dodges every telegraphed strike within 3.2 m near its end (wind-up progress > 0.86, the enemies' "good"
+ * policy), and every enemy projectile about to reach it; swings only into an open enemy (recover / hurt / stagger) or
+ * right after its own dodge; presses combo steps in the rhythm window; ripostes after a perfect dodge; charge-spins when
+ * ≥ 2 enemies are within reach and none is winding up.
+ */
+export const skilledBot =
+  (hint: RhythmHint = NO_RHYTHM): BotMaker =>
+  () => {
+    const handled = new Set<string>();
+    let dodgedAt = -Infinity;
+    let perfectAt = -Infinity;
+    let swingAt = -Infinity;
+    let lastSwipe: { t: number; idx: number } | null = null;
+    let charging = false;
+    let chargeAt = 0;
+    return (s) => {
+      for (const e of s.events) {
+        if (e.type === 'swipe' && e.p.ownerId === s.me.id) lastSwipe = { t: e.time, idx: e.p.comboIndex as number };
+        if (e.type === 'perfectDodge') perfectAt = e.time;
+      }
+      const near = nearest(s);
+      if (!near) return charging ? ((charging = false), scriptedInput([], [], ['attack'])) : emptyInput();
+      // 1. a telegraph about to land, or a projectile about to arrive → roll (toward the threat's side: forward/aside)
+      const threat = s.enemies.find((n) => n.anim === 'windup' && n.animProgress > 0.86 && s.dist(n) < 3.2 && !handled.has(`${n.id}:${Math.floor(s.t)}`));
+      const incoming = s.projectiles.find((p) => {
+        const c = s.chest(s.me);
+        const d = { x: c.x - p.pos.x, y: c.y - p.pos.y, z: c.z - p.pos.z };
+        const sp = Math.hypot(p.vel.x, p.vel.y, p.vel.z) || 1;
+        const along = (d.x * p.vel.x + d.y * p.vel.y + d.z * p.vel.z) / sp;
+        if (along <= 0 || along / sp > 0.2) return false;
+        const lat = Math.hypot(d.x - (p.vel.x / sp) * along, d.y - (p.vel.y / sp) * along, d.z - (p.vel.z / sp) * along);
+        return lat < 0.7;
+      });
+      if (threat || incoming) {
+        if (threat) handled.add(`${threat.id}:${Math.floor(s.t)}`);
+        dodgedAt = s.t;
+        charging = false;
+        return s.aim(s.chest(threat ?? near), [incoming && !threat ? 'left' : 'forward'], ['dodge'], ['attack']);
+      }
+      // 2. charging: release when ≥ 2 are within reach or a wind-up starts nearby
+      const inSpin = s.enemies.filter((n) => s.dist(n) < 3.2).length;
+      if (charging) {
+        const danger = s.enemies.some((n) => n.anim === 'windup' && s.dist(n) < 3.2 && n.animProgress > 0.5);
+        if (danger || s.t - chargeAt >= COMBAT.chargeFull || inSpin < 2) {
+          charging = false;
+          return s.aim(s.chest(near), [], [], ['attack']);
+        }
+        return s.aim(s.chest(near), ['attack']);
+      }
+      // 3. a riposte after a perfect dodge
+      if (hint.riposte > 0 && s.t - perfectAt < hint.riposte - 0.05 && s.t - swingAt > 0.12) {
+        perfectAt = -Infinity;
+        swingAt = s.t;
+        return s.aim(s.chest(near), [], ['attack']);
+      }
+      // 4. offence into openings
+      const open = s.enemies.filter((n) => s.dist(n) < 3 && (OPEN.has(n.anim) || (s.t - dodgedAt < 0.5 && !THREAT.has(n.anim)))).sort((a, b) => s.dist(a) - s.dist(b))[0];
+      const calm = !s.enemies.some((n) => n.anim === 'windup' && s.dist(n) < 3.5);
+      if (!open && calm && inSpin >= 2 && s.t - swingAt > 0.5) {
+        charging = true;
+        chargeAt = s.t;
+        return s.aim(s.chest(near), ['attack'], ['attack']);
+      }
+      if (open) {
+        if (lastSwipe && lastSwipe.idx < 2) {
+          const after = hint.pressAfter(lastSwipe.idx);
+          if (after !== null && s.t - lastSwipe.t < after - 1e-9) return s.aim(s.chest(open));
+        }
+        if (s.t - swingAt > 0.12) {
+          swingAt = s.t;
+          return s.aim(s.chest(open), [], ['attack']);
+        }
+        return s.aim(s.chest(open));
+      }
+      return approach(s, near);
+    };
+  };
+
+/** KITE: backs away from the nearest enemy and throws shurikens whenever it has ammo (for the ammo variant). */
+export const kiteBot: BotMaker = () => {
+  let next = 0;
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return emptyInput();
+    const fire = s.t >= next && s.ammo > 0;
+    if (fire) next = s.t + COMBAT.throwCooldown + 0.02;
+    return s.aim(s.chest(near), s.dist(near) < 9 ? ['back'] : [], fire ? ['throw'] : []);
+  };
+};
+
+// ------------------------------------------------------------------------------------------------ the fight
+export interface FightOpts {
+  player: PlayerFactory;
+  /** The enemy factory for every spawn, or `enemyAt(k)` for a mixed squad (k = 0 … size − 1). */
+  enemy: EnemyMaker;
+  enemyAt?: (k: number) => EnemyMaker;
+  bot: BotMaker;
+  size?: number;
+  radius?: number;
+  offset?: number;
+  seed?: number;
+  /** 'range' = the test range meadow at (−10, 10) (the enemies' harness); 'flat' = open flat ground at (0, 0). */
+  ground?: 'range' | 'flat';
+  maxTime?: number;
+}
+
+export interface FightResult {
+  won: boolean;
+  died: boolean;
+  /** s from the alert to the last kill; −1 when not cleared. */
+  clear: number;
+  pipsLost: number;
+  playerSwipes: number;
+  /** Player swipes (not spins) that damaged nothing and cut nothing before the next swipe. */
+  whiffs: number;
+  /** Ninja slash telegraphs, and how many of them became a strike. */
+  slashTells: number;
+  slashes: number;
+  perfectDodges: number;
+  /** Player swipes flagged `riposte` / `timed` / `mash` in their event (0 before the depth changes). */
+  ripostes: number;
+  timed: number;
+  throws: number;
+}
+
+export function fight(o: FightOpts): FightResult {
+  const size = o.size ?? 4;
+  const radius = o.radius ?? 4;
+  const ground = o.ground ?? 'range';
+  const level = ground === 'flat' ? flatArena() : makeTestLevel();
+  const [cx, cz] = ground === 'flat' ? [0, 0] : [-10, 10];
+  const rng = new Rng(o.seed ?? 1);
+  const sim = new Sim(level);
+  const log: BenchEvent[] = [];
+  sim.events.onAny((type, p) => log.push({ type, p: p as Record<string, unknown>, time: sim.time }));
+  const kit = createCombatKit();
+  const player = o.player({ spawn: { x: cx + (o.offset ?? 0), y: 0, z: cz }, yaw: 0, combat: kit.combat });
+  sim.add(player);
+  const enemies: EnemyActor[] = [];
+  for (let k = 0; k < size; k++) {
+    const a = (k * 2 * Math.PI) / size;
+    const spawn: EnemySpawn = { id: 960 + k, kind: 'ninja', pos: { x: cx + Math.sin(a) * radius, y: 0, z: cz + Math.cos(a) * radius }, yaw: a + Math.PI, groupId: 10 };
+    const make = o.enemyAt ? o.enemyAt(k) : o.enemy;
+    const e = make(spawn, level, { shuriken: kit.shuriken });
+    enemies.push(e);
+    sim.add(e);
+  }
+  const ctx = () => sim.context(emptyInput(), FIXED_DT);
+  for (let i = 0; i < 12; i++) sim.step(emptyInput(), FIXED_DT);
+  const alertAt = sim.time;
+  for (const e of enemies) e.notice(ctx(), player.pos, 'group');
+  const bot = o.bot(rng);
+  const maxSteps = Math.round((o.maxTime ?? 60) / FIXED_DT);
+  let clear = -1;
+  let died = false;
+  let seen = log.length;
+  for (let i = 0; i < maxSteps; i++) {
+    const living = enemies.filter((e) => e.alive());
+    if (!living.length) {
+      clear = sim.time - alertAt;
+      break;
+    }
+    if (log.slice(seen).some((e) => e.type === 'playerDied') || !player.alive()) {
+      died = true;
+      break;
+    }
+    const events = log.slice(seen);
+    seen = log.length;
+    const sense: BotSense = {
+      t: sim.time,
+      me: player.view(),
+      hp: player.hud().hp,
+      ammo: player.hud().shuriken,
+      enemies: enemies.map((e) => e.view()).filter((v) => !DEAD.has(v.anim)),
+      projectiles: sim.projectiles.map((p) => p.view()).filter((v) => v.owner !== player.faction && !v.stuck),
+      events,
+      dist: (v) => Math.hypot(v.pos.x - player.pos.x, v.pos.z - player.pos.z),
+      chest: (v) => ({ x: v.pos.x, y: v.pos.y + 1.0, z: v.pos.z }),
+      aim: (target, down = [], pressed = [], released = []) => {
+        const from = chestOf(player);
+        const d = { x: target.x - from.x, y: target.y - from.y, z: target.z - from.z };
+        const l = Math.hypot(d.x, d.y, d.z) || 1;
+        const u = { x: d.x / l, y: d.y / l, z: d.z / l };
+        const inp = scriptedInput(down as never, pressed as never, released as never, yawOf(u));
+        inp.cameraPos = { x: from.x - u.x * 0.5, y: from.y - u.y * 0.5, z: from.z - u.z * 0.5 };
+        inp.aimDir = u;
+        inp.cameraPitch = Math.asin(Math.max(-1, Math.min(1, u.y)));
+        return inp;
+      },
+    };
+    sim.step(bot(sense), FIXED_DT);
+  }
+  if (!died && clear < 0 && !enemies.some((e) => e.alive())) clear = sim.time - alertAt;
+  const pid = player.id;
+  const swipes = log.filter((e) => e.type === 'swipe' && e.p.ownerId === pid);
+  const mine = log.filter((e) => (e.type === 'hit' && e.p.attackerId === pid && e.p.kind === 'swipe') || (e.type === 'deflect' && e.p.attackerId === pid));
+  let whiffs = 0;
+  for (let k = 0; k < swipes.length; k++) {
+    const t0 = swipes[k].time;
+    const t1 = k + 1 < swipes.length ? swipes[k + 1].time : Infinity;
+    if (!mine.some((h) => h.time >= t0 && h.time < t1)) whiffs++;
+  }
+  const slashTells = log.filter((e) => e.type === 'enemyTelegraph' && e.p.kind === 'slash').length;
+  return {
+    won: clear >= 0 && !died,
+    died,
+    clear,
+    pipsLost: Math.min(PLAYER.maxHp, log.filter((e) => e.type === 'playerDamaged').reduce((a, e) => a + (e.p.amount as number), 0)),
+    playerSwipes: swipes.length,
+    whiffs,
+    slashTells,
+    slashes: log.filter((e) => e.type === 'swipe' && e.p.ownerId !== pid).length,
+    perfectDodges: log.filter((e) => e.type === 'perfectDodge').length,
+    ripostes: swipes.filter((e) => e.p.riposte === true).length,
+    timed: swipes.filter((e) => e.p.timed === true).length,
+    throws: log.filter((e) => e.type === 'throw' && e.p.ownerId === pid).length,
+  };
+}
+
+// ------------------------------------------------------------------------------------------------ layouts & tables
+/** The enemies' harness layouts: rings of 3 … 5 m (0.5 steps) × player offsets −0.6 / 0 / +0.6 m — 15 fights. */
+export const LAYOUTS: readonly [number, number][] = (() => {
+  const out: [number, number][] = [];
+  for (let r = 3; r <= 5 + 1e-9; r += 0.5) for (const off of [-0.6, 0, 0.6]) out.push([r, off]);
+  return out;
+})();
+
+export function runCohort(base: Omit<FightOpts, 'radius' | 'offset' | 'seed'>, seed0 = 101): FightResult[] {
+  return LAYOUTS.map(([r, off], k) => fight({ ...base, radius: r, offset: off, seed: seed0 + k }));
+}
+
+const median = (a: number[]) => (a.length ? [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)] : NaN);
+const f2 = (x: number) => (Number.isFinite(x) ? x.toFixed(2) : '—');
+
+/** One table row: wins, clear time median (range), pips lost median (max), deaths, whiff %, slashes, dodges, ripostes. */
+export function row(name: string, rs: FightResult[]): string {
+  const cleared = rs.filter((r) => r.won).map((r) => r.clear);
+  const swipes = rs.reduce((a, r) => a + r.playerSwipes, 0);
+  const whiffs = rs.reduce((a, r) => a + r.whiffs, 0);
+  const tells = rs.reduce((a, r) => a + r.slashTells, 0);
+  const slashes = rs.reduce((a, r) => a + r.slashes, 0);
+  return [
+    name.padEnd(22),
+    `${rs.filter((r) => r.won).length}/${rs.length}`.padStart(5),
+    `${f2(median(cleared))} (${f2(cleared.length ? Math.min(...cleared) : NaN)}–${f2(cleared.length ? Math.max(...cleared) : NaN)})`.padStart(20),
+    `${median(rs.map((r) => r.pipsLost))} (${Math.max(...rs.map((r) => r.pipsLost))})`.padStart(7),
+    `${rs.filter((r) => r.died).length}`.padStart(6),
+    `${((100 * whiffs) / Math.max(1, swipes)).toFixed(0)} %`.padStart(7),
+    `${slashes}/${Math.max(0, tells - slashes)}`.padStart(9),
+    `${rs.reduce((a, r) => a + r.perfectDodges, 0)}`.padStart(6),
+    `${rs.reduce((a, r) => a + r.ripostes, 0)}`.padStart(6),
+    `${rs.reduce((a, r) => a + r.timed, 0)}`.padStart(6),
+  ].join(' │ ');
+}
+export const HEADER = ['cohort'.padEnd(22), 'wins'.padStart(5), 'clear s med (range)'.padStart(20), 'pips'.padStart(7), 'deaths'.padStart(6), 'whiff'.padStart(7), 'sl c/int'.padStart(9), 'perfd'.padStart(6), 'ripo'.padStart(6), 'timed'.padStart(6)].join(' │ ');
