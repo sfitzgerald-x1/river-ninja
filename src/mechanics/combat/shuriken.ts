@@ -14,7 +14,7 @@
 // (normalise `vel` when `stuck`; nothing moves at 1 mm/s).
 import type { Actor, ProjectileLike, ProjectileView, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
-import { closestPointOnBox, inflateBox, segmentBox } from '../../core/math';
+import { boxCenter, closestPointOnBox, inflateBox, segmentBox } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import type { ShurikenFactory, ShurikenSpec } from '../shared/enemy';
 import { COMBAT } from '../shared/tuning';
@@ -29,6 +29,8 @@ const SPIN_RATE = 30;
 const SPINNING = new Set<ProjectileView['kind']>(['shuriken', 'cleaver']);
 const POINTED = new Set<ProjectileView['kind']>(['arrow', 'kunai', 'fireBolt']);
 export const STUCK_DIR_SPEED = 1e-3;
+/** T1.4: a player projectile's launch clearance (m) — see Shuriken.origin. */
+export const LAUNCH_CLEAR_M = 0.6;
 /** A9: rays of a Fire burst's clipped reach (projectileImpact.reach). */
 export const BURST_RAYS = 32;
 /** Life comparisons tolerate float accumulation (a 1.6 s arrow flies exactly 96 steps, never a 97th). */
@@ -76,6 +78,10 @@ export class Shuriken implements Cuttable {
   passedIds(): ReadonlySet<number> {
     return this.passed;
   }
+  /** T1.4: where it was launched and its launch direction — a PLAYER projectile does not contact a body whose centre is
+   *  behind the launch plane during its first LAUNCH_CLEAR_M of travel (an enemy hugging the thrower's back). */
+  private readonly origin: Vec3;
+  private readonly dir0: Vec3;
   /** Flight direction at the moment it stuck (arrow view). */
   private stuckDir: Vec3 = { x: 0, y: 0, z: 1 };
   /** A9: a Fire bolt's level (1–3) and burst radius, from its spec (ProjectileView.level; the burst's impact fields). */
@@ -92,6 +98,9 @@ export class Shuriken implements Cuttable {
     this.id = id;
     this.pos = { ...spec.pos };
     this.vel = { ...spec.vel };
+    this.origin = { ...spec.pos };
+    const sp0 = Math.hypot(spec.vel.x, spec.vel.y, spec.vel.z) || 1;
+    this.dir0 = { x: spec.vel.x / sp0, y: spec.vel.y / sp0, z: spec.vel.z / sp0 };
     this.gravity = spec.gravity ?? COMBAT.shurikenGravity;
     this.flatTime = spec.flatTime ?? COMBAT.shurikenFlatTime;
     this.life = spec.life ?? COMBAT.shurikenLife;
@@ -277,6 +286,10 @@ export class Shuriken implements Cuttable {
     for (const a of ctx.actors) {
       if (!a.alive() || a.faction === this.spec.faction || a.id === this.spec.ownerId || this.passed.has(a.id) || ((this.burst || (this.kind === 'shuriken' && this.spec.faction === 'player')) && bodyless(a))) continue;
       const body = a.bounds();
+      if (this.spec.faction === 'player' && Math.hypot(this.pos.x - this.origin.x, this.pos.y - this.origin.y, this.pos.z - this.origin.z) < LAUNCH_CLEAR_M) {
+        const c = boxCenter(body);
+        if ((c.x - this.origin.x) * this.dir0.x + (c.y - this.origin.y) * this.dir0.y + (c.z - this.origin.z) * this.dir0.z <= 0) continue;
+      }
       const h = segmentBox(this.pos, d, inflateBox(body, this.radius));
       if (!h || h.t >= bestT) continue;
       // the inflated box reaches out by the projectile's radius; thin cover can sit inside that margin, so the contact
