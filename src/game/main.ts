@@ -13,6 +13,7 @@ import { Sim } from '../core/sim';
 import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
 import { components } from './registry';
+import { RunTracker, formatRunTime } from './run';
 
 const stage = createStage();
 const level = components.buildLevel();
@@ -27,6 +28,38 @@ input.camera = cam;
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
 components.spawnEnemies(sim, level);
+// The run (user: "You defeat the following bosses in a run without dying."): timer + kills + bosses; a death ends it.
+// The leaderboard is descoped: the end screen offers "Share on X" with the score + a link to the game. The public link
+// is the published River artifact: set VITE_GAME_URL at build time (defaults to this page).
+const GAME_URL = (import.meta.env.VITE_GAME_URL as string | undefined) || location.origin + location.pathname;
+const run = new RunTracker(sim.events, () => player.id, () => GAME_URL);
+const shareLink = document.createElement('a');
+shareLink.className = 'rn-share';
+shareLink.target = '_blank';
+shareLink.rel = 'noopener noreferrer';
+shareLink.textContent = 'Share your run on X';
+shareLink.hidden = true;
+document.body.appendChild(shareLink);
+// At the run's end: free the mouse (share link clickable), stop pointer-lock capture clicks, retire the touch layer, and
+// let a fresh tap / click anywhere on the view restart (the DOM share link sits outside the canvas, so it never restarts).
+let runEnded = false;
+// A restart needs a FRESH press made after a short guard (the killing blow's own click / a press latched before the
+// guard ends must not restart): listeners are attached only once the guard has passed, so only new events count.
+const RESTART_GUARD_MS = 400;
+const RESTART_KEYS = new Set(['KeyR', 'KeyE', 'Space']);
+sim.events.on('runEnd', () => {
+  runEnded = true;
+  input.pointerLock = false;
+  if (document.pointerLockElement) document.exitPointerLock();
+  touch.dispose();
+  // a NEW press after the end screen is up (the killing blow's own click / tap must not restart instantly)
+  setTimeout(() => {
+    stage.canvas.addEventListener('pointerdown', () => location.reload(), { once: true });
+    window.addEventListener('keydown', (e) => {
+      if (RESTART_KEYS.has(e.code) && !e.repeat) location.reload();
+    });
+  }, RESTART_GUARD_MS);
+});
 cam.snap(player.pos, level.spawns.playerYaw);
 
 // --- renderers ---------------------------------------------------------------------------------
@@ -60,6 +93,7 @@ const SPAWN_DURATION = 0.85;
 let spawnT = 0;
 let awaitingStart = true; // until the character models have loaded: hold input, keep the player invisible
 function playerSpawn(reason: 'start' | 'respawn'): void {
+  if (reason === 'start') run.start(); // the run clock starts as the player steps out of the ink swipe
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
   sim.events.emit('playerSpawn', { pos: { ...player.pos }, yaw: level.spawns.playerYaw, reason, duration: SPAWN_DURATION });
@@ -77,7 +111,7 @@ if (!hud) pocOverlay('River Ninja — integrated build', [
   'Move: W A S D · Jump: Space · Shift: dodge roll (keep holding to sprint out of it) · X: sprint (while held) · Sneak: hold Ctrl, or tap C to toggle · C / Ctrl while running: slide',
   'Climb: jump onto a wall or tree (W/S/A/D on the wall) — running into one just stops you · run into plain walls to wall-run (never on trees)',
   'Water: sprint onto the river to run on it · swim in deep water (Space jumps out)',
-  'Sword: left click or F (hold to charge spin) · Shuriken: right click or R · Assassinate / interact: E',
+  'Sword: left click or F (hold to charge spin; strike from behind, unseen, to assassinate) · Shuriken: E (auto-aims)',
   'Lock-on: Q · Pause: Tab or P · Mouse wheel: camera distance',
   'Add ?test=1 to the URL for the greybox test range instead of the river valley.',
 ]);
@@ -102,6 +136,11 @@ function followYaw(pv: CharacterView): { yaw: number; weight: number } | null {
 const loop = new Loop({
   step(dt) {
     const i = input.sample(dt);
+    if (!run.running && !awaitingStart) {
+      // run over (victory or death): the world holds still behind the end screen; R / Space / click restarts
+      // input keeps being sampled and discarded; restart comes only from the fresh-event listeners armed on runEnd
+      return;
+    }
     if (i.pressed.pause) paused = !paused;
     if (paused) return;
     let scale = 1;
@@ -117,26 +156,30 @@ const loop = new Loop({
       si = { ...emptyInput(), cameraYaw: i.cameraYaw, cameraPitch: i.cameraPitch, cameraPos: i.cameraPos, aimDir: i.aimDir };
     }
     sim.step(si, FIXED_DT * scale);
+    run.step(FIXED_DT * scale);
     gates.step();
   },
   render(alpha, frameDt) {
     const t = sim.time;
     const look = input.takeLook(frameDt);
-    cam.look(look.x, look.y);
-    cam.zoom(input.takeWheel());
+    const wheel = input.takeWheel();
+    if (!runEnded) {
+      cam.look(look.x, look.y); // the frozen end-of-run view ignores look / zoom
+      cam.zoom(wheel);
+    }
     const views: CharacterView[] = sim.actors.map((a) => {
       const v = a.view();
       const p = prevPos.get(a.id);
-      if (p && !paused) v.pos = { x: p.x + (v.pos.x - p.x) * alpha, y: p.y + (v.pos.y - p.y) * alpha, z: p.z + (v.pos.z - p.z) * alpha };
+      if (p && !paused && !runEnded) v.pos = { x: p.x + (v.pos.x - p.x) * alpha, y: p.y + (v.pos.y - p.y) * alpha, z: p.z + (v.pos.z - p.z) * alpha };
       return v;
     });
     const pv = views.find((v) => v.id === player.id);
     if (pv && (spawnT > 0 || awaitingStart)) pv.presence = awaitingStart ? 0 : Math.min(pv.presence ?? 1, 1 - spawnT / SPAWN_DURATION);
     if (vfx) cam.shake = vfx.shakeOffset();
-    if (pv) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv) });
+    if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv) });
     stage.applyCamera(cam);
 
-    const dt = paused ? 0 : frameDt;
+    const dt = paused || runEnded ? 0 : frameDt;
     chars.sync(views, dt, t);
     const projectiles = sim.projectiles.map((p) => p.view());
     chars.syncProjectiles(projectiles, dt, t);
@@ -145,9 +188,14 @@ const loop = new Loop({
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
     if (touch.active) hv.affordances = []; // desktop key lessons (WASD, Space…) would overlap the touch buttons
-    touch.update(hv);
+    hv.run = run.view(); // before the touch layer: it hides its buttons on the end screens
+    if (!runEnded) touch.update(hv);
     if (pv) hv.player = pv;
     hud?.update(frameDt, hv);
+    if (hv.run.shareUrl) {
+      if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;
+      shareLink.hidden = false;
+    }
 
     if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
     else stage.renderer.render(stage.scene, stage.camera);
@@ -162,7 +210,11 @@ const loop = new Loop({
       ctx.restore();
     }
     vfx?.drawScreen(ctx, stage.width, stage.height, t, stage.project);
-    hud?.draw(ctx, stage.width, stage.height, t, stage.project);
+    // run over and the HUD does not draw HudView.run yet (`drawsRun`): the fallback end screen INSTEAD of the HUD (its
+    // old "Defeated — press to respawn" card must not show behind it)
+    const rv = hv.run;
+    if (rv.state !== 'running' && !hud?.drawsRun) drawRunEnd(ctx, rv);
+    else hud?.draw(ctx, stage.width, stage.height, t, stage.project);
     if (paused && !hud) {
       ctx.fillStyle = 'rgba(242,238,228,0.6)';
       ctx.fillRect(0, 0, stage.width, stage.height);
@@ -177,3 +229,25 @@ loop.start();
 // step out of the ink swipe once the character models are loaded (VFX is attached above); hold input until then
 const charsReady = (chars as { ready?: Promise<void> }).ready;
 void (charsReady ?? Promise.resolve()).catch(() => undefined).then(() => playerSpawn('start'));
+
+/** Minimal run-end screen (the ink HUD replaces it once it draws HudView.run); the DOM share link sits below it. */
+function drawRunEnd(ctx: CanvasRenderingContext2D, rv: NonNullable<HudView['run']>): void {
+  const w = stage.width;
+  const h = stage.height;
+  ctx.save();
+  ctx.fillStyle = 'rgba(242,238,228,0.78)';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#151515';
+  ctx.textAlign = 'center';
+  ctx.font = '44px Georgia, serif';
+  ctx.fillText(rv.state === 'won' ? 'The Shogun has fallen' : 'You have fallen', w / 2, h * 0.28, w - 32);
+  ctx.font = '20px Georgia, serif';
+  const r = rv.result;
+  if (r) {
+    const line = r.completed ? `Time ${formatRunTime(r.time)} · ${r.kills} kills · no deaths` : `Reached boss ${Math.min(r.bosses + 1, 4)} of 4 · ${formatRunTime(r.time)} · ${r.kills} kills`;
+    ctx.fillText(line, w / 2, h * 0.28 + 44, w - 32);
+  }
+  ctx.fillStyle = '#151515';
+  ctx.fillText('R · Space · click — run again', w / 2, h * 0.9, w - 32);
+  ctx.restore();
+}

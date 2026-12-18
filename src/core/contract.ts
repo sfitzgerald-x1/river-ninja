@@ -70,9 +70,11 @@ export const CROUCH_HEIGHT = 1.05;
  *  dodge:    Shift tap        (gamepad B / RB)  — dodge roll / air dash with i-frames. There is NO block.
  *  sprint:   Shift hold while moving (motor decides: tap = dodge, hold ≥ 0.2 s = sprint) (gamepad L3)
  *  attack:   left mouse / F   (gamepad X / RT) — tap: shadow swipe; hold ≥ CHARGE_HOLD then release: circular charge spin.
- *  throw:    right mouse / R  (gamepad Y)      — shuriken along the camera ray (soft lock-on assists).
- *  interact: E                (gamepad X when a prompt shows) — CONTEXT action: assassinate when the prompt shows,
- *            otherwise interact (doors, pickups). Left click also assassinates when the prompt shows.
+ *  throw:    E (also R; right mouse untaught) (gamepad Y) — shuriken; auto-aims at the nearest eligible enemy in range
+ *            (a lock-on target wins). User: "Maybe e is shuriken".
+ *  ASSASSINATE = attack (F / left click) when the assassination prompt shows — no separate key (user: "assassinate is
+ *            just attack when in the conditions for an assassination"). Never on heavies or bosses (user).
+ *  interact: (no keyboard key; gamepad X) — non-combat context actions only; prefer contextual attack / proximity.
  *  sneak:    C or Ctrl (hold) (gamepad LB / LT)
  *  lock:     Q / middle mouse (gamepad R3)     — toggle soft lock-on to the enemy nearest the screen centre.
  *  pause:    Tab / P / Esc when the pointer is not captured (gamepad Start)
@@ -533,7 +535,11 @@ export interface RunView {
   result?: RunResult;
   /** undefined while running; null when finished but unranked (death, or slower than the top entries); else 1-based. */
   rank?: number | null;
+  /** Stored leaderboard: DESCOPED for now (user) — the game leaves it absent. */
   leaderboard?: readonly RunResult[];
+  /** On the end screen: an X (Twitter) post intent with this run's score and a link to the game. The game shows a
+   *  "Share on X" link that opens it; the HUD may also draw the score card it describes. */
+  shareUrl?: string;
 }
 
 /** A burning ground patch (Dragon Empress / Shogun / player Ink Fire), from the shared fire-field registry. Never on
@@ -783,4 +789,6 @@ export interface Hud {
   attach(events: EventBus<GameEvents>): void;
   update(dt: number, hud: HudView): void;
   draw(ctx: CanvasRenderingContext2D, width: number, height: number, time: number, project: ScreenProjector): void;
+  /** True once the HUD draws HudView.run itself (timer, end screen, leaderboard); the game then skips its fallback. */
+  readonly drawsRun?: boolean;
 }

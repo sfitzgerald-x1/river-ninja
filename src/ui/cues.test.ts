@@ -4,7 +4,7 @@ import { EventBus } from '../core/events';
 import { v3 } from '../core/math';
 import { CueQueue } from './cues';
 import { Danger } from './danger';
-import { drawCues } from './controls';
+import { drawCues, pauseSheet } from './controls';
 
 const id = 41, pos = v3();
 function setup() {
@@ -72,6 +72,36 @@ it('ignores denied storage, learns wall and air actions, and distinguishes proje
   expect(save).toHaveBeenCalledTimes(3);
 });
 
+it('teaches E for auto-aimed shuriken and F / Click for assassinations in cues and the sheet', () => {
+  const { view, tick, q } = setup(); view.mouseLocked = true; view.affordances = ['throw']; tick(25);
+  const text: string[] = [];
+  const c = new Proxy({ globalAlpha: 1, fillText: (s: string) => text.push(s) }, {
+    get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  drawCues(c, 1280, 720, q, view); expect(text.slice(0, 2)).toEqual(['E', 'Throw shuriken (auto-aims)']);
+  text.length = 0; pauseSheet(c, 1280, 720, false);
+  expect(text[text.indexOf('Throw shuriken (auto-aims)') - 1]).toBe('E');
+  expect(text[text.indexOf('Assassinate from behind') - 1]).toBe('F / Click');
+  expect(text[text.indexOf('Plunge from above an unaware foe') - 1]).toBe('F / Click');
+  expect(text.filter(s => s === 'E')).toHaveLength(1);
+  text.length = 0; view.prompt = 'Ring shrine bell'; tick(); drawCues(c, 1280, 720, q, view);
+  expect(text.slice(0, 2)).toEqual(['F / Click', 'Strike the bell']);
+});
+
+it('still teaches shuriken after three Ink Fire casts and accepts both shuriken event forms', () => {
+  let saved = '{}';
+  vi.stubGlobal('localStorage', { getItem: () => saved, setItem: (_: string, s: string) => { saved = s; } });
+  const { bus, view, tick } = setup(); view.affordances = []; tick();
+  const shot = { ownerId: id, pos, vel: pos, projectileId: 9 };
+  for (let i = 0; i < 3; i++) {
+    bus.emit('abilityUsed', { ownerId: id, pos, dir: pos, id: 'inkFire' });
+    bus.emit('throw', { ...shot, kind: 'fireBolt' });
+  }
+  view.affordances = ['throw']; expect(tick(20)).toBe('throw');
+  bus.emit('throw', shot); bus.emit('throw', { ...shot, kind: 'shuriken' });
+  expect(JSON.parse(saved)).toEqual({ inkFire: 3, throw: 2 });
+});
+
 it('resets saved mastery only on the pause sheet and detaches its shortcut on resume', () => {
   let stored = '{"jump":3}';
   const target = new EventTarget(); vi.stubGlobal('window', target);
@@ -95,7 +125,7 @@ it('recognises a completed plunge after the prompt vanishes, and charge release 
   expect(JSON.parse(written.at(-1)!)).toEqual({ plunge: 1, charge: 1 });
 });
 
-it.each([0, 3])('keeps the E prompt after lesson timeout with %i saved assassinations', uses => {
+it.each([0, 3])('keeps the attack prompt after lesson timeout with %i saved assassinations', uses => {
   vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ assassinate: uses }) });
   const { q, view, tick } = setup();
   const fillText = vi.fn();
@@ -106,7 +136,7 @@ it.each([0, 3])('keeps the E prompt after lesson timeout with %i saved assassina
   view.prompt = 'Assassinate';
   for (const frames of [1, 35, 325]) {
     tick(frames); fillText.mockClear(); drawCues(c, 1280, 720, q, view);
-    expect(fillText.mock.calls.map(([text]) => text)).toEqual(['E', 'Assassinate']);
+    expect(fillText.mock.calls.map(([text]) => text)).toEqual(['F / Click', 'Assassinate']);
   }
   expect(q.current).toBeUndefined();
   view.prompt = null; expect(tick(60)).toBe('move');
