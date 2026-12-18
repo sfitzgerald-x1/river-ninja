@@ -337,6 +337,10 @@ export class PhantomActor implements EnemyActor {
   private bodyPresent(): boolean {
     return this.presence >= PHANTOM.hittablePresence - 1e-9;
   }
+  /** shared/separation BodyContact: no body in the world while vanished (pushes nobody, is pushed by nobody). */
+  get noBodyContact(): boolean {
+    return !this.dead && !this.bodyPresent();
+  }
   hp(): number {
     return this.health.hp;
   }

@@ -105,6 +105,8 @@ export interface RoninDebug {
   holdsLock: boolean;
   lostPlayer: boolean;
   evades: number;
+  unreachable: boolean;
+  noBodyContact: boolean;
 }
 
 const deg = (d: number) => (d * Math.PI) / 180;
@@ -268,11 +270,13 @@ export class HollowRonin implements BossActor {
       holdsLock: this.holdsLock,
       lostPlayer: this.lost,
       evades: this.evades,
+      unreachable: this.unreachable,
+      noBodyContact: this.noBodyContact,
     };
   }
 
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
-    if (!this.alive()) return;
+    if (!this.alive() || this.state === 'limbo') return; // no body yet: nothing engages him
     if (reason === 'hit' || reason === 'boss' || reason === 'group' || reason === 'sight') {
       this.lastKnown = { ...at };
       this.engage(ctx);
@@ -344,11 +348,27 @@ export class HollowRonin implements BossActor {
     const hit = findPortal(ctx, this.blinker(), target, preferHidden, { radii: RONIN_AI.stepRadii, exclude, spacing: RONIN_AI.feintSpacing, bands: [], passes: HollowRonin.PASSES }, this.portalRejects);
     return hit && (!ctx.player || distXZ(hit, ctx.player.pos) >= gap) ? hit : null;
   }
+  /** shared/separation BodyContact: true from the moment he vanishes (evade, step-strike / feint, limbo) until the
+   *  validated physical hand-off — he pushes nobody and is pushed by nobody. (Targetability is separate: combat freezes
+   *  a lock on him while `presence` < 0.5 without clearing it.) */
+  get noBodyContact(): boolean {
+    return this.alive() && this.bodyless();
+  }
+  private bodyless(): boolean {
+    return this.state === 'evade' || this.state === 'stepVanish' || this.state === 'limbo' || (this.state === 'stepTell' && this.presence < 0.5);
+  }
   /** A projectile's thrower out of his reach (above him with no portal / rising cut reaching him)? */
   private attackerUnreachable(ctx: SimContext, hit: HitInfo): boolean {
     const a = ctx.actors.find((x) => x.id === hit.attackerId);
-    if (!a || a.pos.y - this.pos.y <= 1.2) return false;
-    return this.planPortal(ctx, a.pos, 'step', false) === null;
+    if (!a) return false;
+    return !this.reachable(ctx, a.pos);
+  }
+  /**
+   * GEOMETRIC reachability (squad timing ignored — reservations only delay an attack): a valid portal around / onto /
+   * below the target (step-strike or rising cut), else a valid dash lane to him. Height alone never decides it.
+   */
+  private reachable(ctx: SimContext, tp: Vec3): boolean {
+    return this.findPortal(ctx, tp, false) !== null || this.dashReaches(ctx, tp);
   }
   /** He never turns physical closer than this to the player (bodies apart). */
   private handoffGap(ctx: SimContext): number {
@@ -411,20 +431,7 @@ export class HollowRonin implements BossActor {
   }
   /** Nowhere safe in time: he reappears at his post and the encounter resets (one bossDisengaged). */
   private resetAtPost(ctx: SimContext): void {
-    const q = this.safePoint(ctx, this.post);
-    this.vel = { x: 0, y: 0, z: 0 };
-    if (this.engaged) this.disengage(ctx);
-    if (q) {
-      this.pos = q;
-      this.presence = 1;
-      this.setState('return');
-    } else {
-      // even his post is covered: he stays unseen (disengaged, untouchable) until a point is free
-      this.pos = { ...this.post };
-      this.presence = 0;
-      this.limboSince = ctx.time;
-      this.setState('limbo');
-    }
+    this.disengage(ctx, true);
   }
   /** The physical hand-off at `here`: valid for his body, apart from the player — else shifted back along his facing
    *  (away from the player), else null. */
@@ -449,7 +456,7 @@ export class HollowRonin implements BossActor {
 
   // ---------------------------------------------------------------- engagement
   private engage(ctx: SimContext): void {
-    if (this.engaged || !this.alive()) return;
+    if (this.engaged || !this.alive() || this.state === 'limbo') return; // re-engagement only once he stands physical
     this.engaged = true;
     if (this.state === 'dormant' || this.state === 'waiting' || this.state === 'return') this.setState('idle');
     this.cooldown = 0.8;
@@ -469,15 +476,17 @@ export class HollowRonin implements BossActor {
    * released, HP / phase / poise / presence / timers restored, a body that was mid-teleport put back where it can
    * stand — then exactly one `bossDisengaged`.
    */
-  private disengage(ctx: SimContext): void {
-    const midTeleport = this.state === 'evade' || this.state === 'stepVanish' || this.state === 'stepTell' || this.state === 'limbo';
+  private disengage(ctx: SimContext, preferPost = false): void {
+    const midTeleport = this.bodyless() || this.state === 'stepTell';
     this.cancelAttack(ctx, 'lost');
     if (this.squad) {
       this.squad.cancelSlash(this.id); // unconditionally (a strike's recovery may still own one)
       cancelInterval(this.squad, this.id);
     }
     this.priorityBackoff = -Infinity;
-    if (midTeleport) this.pos = this.safePoint(ctx) ?? this.safePoint(ctx, this.post) ?? { ...this.post };
+    // a body only on a VALIDATED free point; none → he waits bodyless (disengaged limbo) until one is free
+    let body: Vec3 | null = { ...this.pos };
+    if (midTeleport) body = preferPost ? (this.safePoint(ctx, this.post) ?? this.safePoint(ctx)) : (this.safePoint(ctx) ?? this.safePoint(ctx, this.post));
     this.unreachable = false;
     this.unreachableT = 0;
     this.feint = null;
@@ -486,7 +495,6 @@ export class HollowRonin implements BossActor {
     this.phase = 1;
     this.poise = RONIN.poise;
     this.poiseIdle = Infinity;
-    this.presence = 1;
     this.exposedT = 0;
     this.cooldown = 0;
     this.stepCooldown = 0;
@@ -497,7 +505,17 @@ export class HollowRonin implements BossActor {
     this.leashOut = 0;
     this.evadeTo = null;
     this.priorityAt = -Infinity;
-    this.setState('return');
+    this.vel = { x: 0, y: 0, z: 0 };
+    if (body) {
+      this.pos = body;
+      this.presence = 1;
+      this.setState('return');
+    } else {
+      this.pos = { ...this.post };
+      this.presence = 0;
+      this.limboSince = ctx.time;
+      this.setState('limbo');
+    }
     ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId() });
   }
 
@@ -511,7 +529,9 @@ export class HollowRonin implements BossActor {
     if (!this.alive()) return NO_HIT;
     // an accepted evade is ATOMIC: from acceptance through arrival nothing lands (the window opens at arrival)
     if (this.state === 'evade' || this.state === 'limbo') return EVADED;
-    // an UNREACHABLE player cannot hurt him: projectiles are cut out of the air (no evade, no exposure, no damage)
+    // an UNREACHABLE player cannot hurt him: projectiles are cut out of the air (no evade, no exposure, no damage).
+    // The one exception is deliberate: the opening hit on a DORMANT Ronin is the AMBUSH (it lands and engages him) —
+    // from then on this rule applies.
     if (hit.kind === 'shuriken' && (this.unreachable || (!this.engaged && this.state !== 'dormant' && this.attackerUnreachable(ctx, hit)))) {
       ctx.events.emit('deflect', { attackerId: hit.attackerId, targetId: this.id, pos: { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z } });
       return { applied: false, damage: 0, killed: false };
@@ -660,6 +680,7 @@ export class HollowRonin implements BossActor {
     }
     this.lost = nowLost;
     if (st.untargetable || st.phased) return;
+    if (this.state === 'limbo') return; // no body: he perceives nothing that could engage him
     const s = canSee(ctx, this, p, { range: RONIN_AI.vision.range, halfAngleDeg: RONIN_AI.vision.halfAngleDeg, upDeg: RONIN_AI.vision.upDeg, downDeg: RONIN_AI.vision.downDeg, eyeHeight: RONIN_AI.vision.eyeHeight });
     const close = distXZ(p.pos, this.pos) < 3.5; // he feels a player right next to him
     if (s.seen || (this.engaged && close)) {
@@ -861,7 +882,7 @@ export class HollowRonin implements BossActor {
     // facing the player, cutting projectiles out of the air; unreachableReset of it → the encounter resets.
     if (ctx.time - this.reachCheckAt >= 0.15) {
       this.reachCheckAt = ctx.time;
-      this.reachCache = tp.y - this.pos.y <= 1.2 || this.planPortal(ctx, tp, 'step', false) !== null;
+      this.reachCache = this.reachable(ctx, tp);
     }
     if (!this.reachCache) {
       this.unreachableT += dt;
@@ -1225,7 +1246,7 @@ export class HollowRonin implements BossActor {
 
   private integrate(ctx: SimContext): void {
     const dt = ctx.dt;
-    const nonPhysical = this.state === 'evade' || this.state === 'stepVanish' || (this.state === 'stepTell' && this.presence < 0.5);
+    const nonPhysical = this.bodyless(); // no collision integration, no separation of his own while he has no body
     if (this.state === 'dash' && this.dashLeft > 0 && !this.dashStopped) this.dashStep(ctx);
     if (!nonPhysical && this.state !== 'dash' && this.state !== 'dead') {
       const rooted = this.state !== 'idle' && this.state !== 'return';
