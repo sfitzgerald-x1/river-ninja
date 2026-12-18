@@ -25,7 +25,7 @@ import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssa
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { BANDIT, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
-import { ANIM_GET_UP, ANIM_KNOCKDOWN, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
+import { ANIM_GET_UP, ANIM_KNOCKDOWN, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint, ambushOf, emitAmbush, type AmbushSpec } from './common';
 
 export const R = BODY_SIZE.ninja.radius;
 /** A mid-vault retarget's alternate touchdown lies within this (m, horizontal) / VAULT_ALT_DY (m) of the original. */
@@ -40,6 +40,10 @@ const CHEST = 1.15;
 
 /** Bandit behaviour timings / distances not in the shared table. */
 export const BANDIT_AI = {
+  // --- the AMBUSH (K8) ---
+  ambushFound: 2, // m: the player this close to a lurking ambusher has FOUND it (the opening: it is still unaware while it rises)
+  ambushRise: 0.6, // s: the tell — it rises out of the bamboo (rustle, 'standUp') before it moves
+  ambushNoStrike: 0.8, // s after the spring before its first strike may land
   alertFlourish: 0.4, // s 'alerted' (rooted) on going alert
   suspiciousPause: 0.6,
   lookSweep: 1.1,
@@ -129,7 +133,7 @@ export class BanditActor implements EnemyActor {
   readonly id: number;
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
-  readonly groupId: number;
+  groupId: number;
   readonly health = new Health(BANDIT.hp);
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
@@ -140,7 +144,7 @@ export class BanditActor implements EnemyActor {
   private readonly variance: { speed: number; cooldown: number };
   private post: Vec3;
   private postYaw: number;
-  private readonly rests: boolean;
+  private rests: boolean;
   private readonly route: Vec3[] | null;
   private routeIdx = 0;
   private routePause = 0;
@@ -234,6 +238,11 @@ export class BanditActor implements EnemyActor {
   /** Updates received (tests: an actor added mid-step is updated exactly once that step). */
   updateCount = 0;
   private vaultAborted = false;
+  /** The AMBUSH: its road trigger, whether it still lies in wait, and the spring (rise until, no strike before). */
+  private readonly ambush: AmbushSpec | null;
+  private lurking: boolean;
+  private riseUntil = -Infinity;
+  private noStrikeUntil = -Infinity;
   /** Motor rejections fed back to the steerer as blocking contacts (B2). */
   private rejects: { nx: number; nz: number; until: number }[] = [];
   private walls: WallContact[] = [];
@@ -255,6 +264,9 @@ export class BanditActor implements EnemyActor {
     this.rng = new Rng((Math.imul(spawn.id, 2246822519) ^ 0xba4d) >>> 0);
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
     this.variance = classVariance(spawn.id);
+    this.ambush = ambushOf(spawn);
+    this.lurking = !!this.ambush;
+    if (this.lurking) this.seated = false;
     void this.deps; // no shurikens: bandits never throw
   }
 
@@ -376,6 +388,7 @@ export class BanditActor implements EnemyActor {
 
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
     if (this.dead) return;
+    if (this.lurking && reason !== 'hit') return; // lying in wait: deaf to shouts and stirs
     if (reason === 'group') {
       // a squad-mate's shout: the shouter shared its observation (with its ORIGINAL time) on the squad first — take that,
       // never a relay older than what this bandit already knows (S3)
@@ -401,6 +414,7 @@ export class BanditActor implements EnemyActor {
   /** A relayed observation stamped with when it was OBSERVED: alert, learning it only if it is newer than its own. */
   relay(ctx: SimContext, at: Vec3, observedAt: number): void {
     if (this.dead) return;
+    if (this.lurking) return;
     // the squad may share a fresher — or an equally fresh but better-ranked (a mate's direct sighting) — observation:
     // take that with its own rank (the blades' (time, rank) precedence)
     const sq = this.squad;
@@ -419,6 +433,7 @@ export class BanditActor implements EnemyActor {
     if (this.dead) return NO_HIT;
     // in the air over the palisade: not there yet — attacks pass through silently (no deflect, no impact)
     if (this.action === 'vault') return EVADED;
+    if (this.lurking && hit.kind !== 'assassination') this.spring(ctx, 'hit'); // struck in its hiding place: up at once
     const silent = hit.kind === 'assassination';
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     const p = ctx.player;
@@ -581,6 +596,49 @@ export class BanditActor implements EnemyActor {
     return this.vaultAborted;
   }
 
+  /** Is it lying in wait (an ambusher not yet sprung)? */
+  isLurking(): boolean {
+    return this.lurking;
+  }
+  /**
+   * LYING IN WAIT: still and crouched in its cover, deaf and blind to the player — until he comes within the ambush
+   * radius of its road point (the whole group springs), or walks within ambushFound of it (he FOUND it: it rises
+   * alone, still unaware for its rise — the opening), or it is hit. Then the RISE: ambushRise s of tell before it moves.
+   */
+  private lurk(ctx: SimContext): void {
+    this.vel.x = 0;
+    this.vel.z = 0;
+    if (!this.lurking) {
+      // rising: the tell — no movement; then up, alerted at the player
+      if (ctx.time >= this.riseUntil - 1e-9) {
+        this.riseUntil = -Infinity;
+        const p = ctx.player;
+        if (p && p.alive()) this.becomeAlert(ctx, 'boss', p.pos);
+        this.flourish = 0;
+      }
+      return;
+    }
+    const p = ctx.player;
+    if (!p || !p.alive() || !this.ambush) return;
+    if (distXZ(p.pos, this.ambush.at) <= this.ambush.radius) {
+      // the trigger: every ambusher of the group lying in wait springs together, one tell for the group
+      const group = ctx.actors.filter((a): a is BanditActor => a instanceof BanditActor && a.groupId === this.groupId && a.lurking);
+      for (const b of group) b.spring(ctx, 'trigger', false);
+      emitAmbush(ctx, { groupId: this.groupId, pos: { ...this.ambush.at }, duration: BANDIT_AI.ambushRise });
+      return;
+    }
+    if (distXZ(p.pos, this.pos) <= BANDIT_AI.ambushFound) this.spring(ctx, 'found');
+  }
+  /** Spring the ambush: rise for ambushRise s (the tell; 'found' stays unaware through it), no strike for ambushNoStrike. */
+  spring(ctx: SimContext, why: 'trigger' | 'found' | 'hit', announce = true): void {
+    if (!this.lurking || this.dead) return;
+    this.lurking = false;
+    this.riseUntil = ctx.time + BANDIT_AI.ambushRise;
+    this.noStrikeUntil = ctx.time + BANDIT_AI.ambushNoStrike;
+    if (why !== 'found') this.setAwareness(ctx, 'suspicious', 'boss');
+    if (announce) emitAmbush(ctx, { groupId: this.groupId, pos: { ...this.pos }, duration: BANDIT_AI.ambushRise });
+  }
+
   /** Stand down (the boss reset the arena): forget the fight, walk back to the post (and sit, if it rests). */
   standDown(ctx: SimContext): void {
     if (this.dead) return;
@@ -633,6 +691,32 @@ export class BanditActor implements EnemyActor {
   postOf(): Vec3 {
     return { ...this.post };
   }
+  /** Its post's facing, and whether it sits there. */
+  postYawOf(): number {
+    return this.postYaw;
+  }
+  restsAtPost(): boolean {
+    return this.rests;
+  }
+  /** A new post (the King's reset puts his stayers back on the camp's posts): it walks there — and sits, if `rest`. */
+  assignPost(pos: Vec3, yaw: number, rest: boolean): void {
+    this.post = { ...pos };
+    this.postYaw = yaw;
+    this.rests = rest;
+  }
+  /**
+   * Move to another squad (the King's out-of-arena group members): it leaves its squad's roster, reservations and
+   * alerts behind; its next update joins the new one.
+   */
+  regroup(groupId: number): void {
+    if (groupId === this.groupId) return;
+    this.abortSwing(true);
+    this.squad?.cancelSlash(this.id);
+    this.squad?.release(this.id);
+    this.squad?.members.delete(this.id);
+    this.squad = null;
+    this.groupId = groupId;
+  }
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
@@ -672,6 +756,12 @@ export class BanditActor implements EnemyActor {
           return;
         }
       } else this.runAction(ctx);
+      this.integrate(ctx);
+      this.updateAnim(dt);
+      return;
+    }
+    if (this.lurking || ctx.time < this.riseUntil) {
+      this.lurk(ctx);
       this.integrate(ctx);
       this.updateAnim(dt);
       return;
@@ -1180,6 +1270,7 @@ export class BanditActor implements EnemyActor {
     const landAt = ctx.time + SWING.telegraph;
     if (ctx.time < this.rearmAt && !sq.melee.has(this.id)) return false;
     if (ctx.time < this.standUpUntil - 1e-9) return false; // S2: a flinch during the stand-up never shortens it
+    if (landAt < this.noStrikeUntil - 1e-9) return false; // an ambusher's first strike lands ≥ ambushNoStrike after its spring
     const w = windupsOf(sq);
     for (const id of w) if (!sq.members.get(id)?.alive()) w.delete(id);
     if (w.size >= BANDIT.maxWindups) return false;
@@ -1508,6 +1599,8 @@ export class BanditActor implements EnemyActor {
       case 'none':
         break;
     }
+    if (this.lurking) return 'crouch';
+    if (this.now < this.riseUntil) return 'standUp';
     if (this.seated) return 'sit';
     if (this.flourish > 0) return 'alerted';
     if (!this.grounded) return this.vel.y > 0 ? 'jump' : 'fall';

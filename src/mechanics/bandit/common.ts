@@ -1,6 +1,6 @@
 // Shared helpers of the bandit module (grunt + Bandit King): contract seams not on main yet (one typed place each),
 // footing / hazard rules for bodies of any size, squad slash reservations for multi-strike attacks, adding actors.
-import type { Actor, AnimState, HitInfo, ProjectileLike, SimContext, ZoneKind } from '../../core/contract';
+import type { Actor, AnimState, EnemySpawn, HitInfo, ProjectileLike, SimContext, ZoneKind } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import type { Squad } from '../enemies';
@@ -197,4 +197,17 @@ export function gateProjectile(p: ProjectileLike, sq: Squad, ownerId: number): P
       return typeof v === 'function' ? v.bind(t) : v;
     },
   });
+}
+
+// ------------------------------------------------------------------ the AMBUSH (K8; contract PR #81 shapes, shimmed)
+/** `EnemySpawn.ambush` (captain's PR #81): lie in wait until the player comes within `radius` of the road point `at`. */
+export interface AmbushSpec {
+  at: Vec3;
+  radius: number;
+}
+/** The spawn's ambush, if any (typed shim until PR #81 is on main). */
+export const ambushOf = (spawn: EnemySpawn): AmbushSpec | null => (spawn as EnemySpawn & { ambush?: AmbushSpec }).ambush ?? null;
+/** `GameEvents.ambush` (PR #81): a group of ambushers springs — the tell / rustle at `pos` lasts `duration` s. */
+export function emitAmbush(ctx: SimContext, e: { groupId: number; pos: Vec3; duration: number }): void {
+  (ctx.events.emit as unknown as (type: string, payload: unknown) => void)('ambush', e);
 }
