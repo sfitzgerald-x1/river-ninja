@@ -40,6 +40,10 @@ export class Contacts {
     this.applied[this.count] = bone;
     this.saved[this.count++].copy(bone.quaternion);
   }
+  blendToe(toe: T.Object3D, curl: T.Quaternion, hold: number) {
+    this.save(toe);
+    toe.quaternion.slerp(curl, hold);
+  }
   private readonly stance = Array.from({ length: 2 }, () => ({
     lock: false,
     point: new T.Vector3(),
@@ -207,8 +211,7 @@ export class Contacts {
         const hold = 1 - smoothstep(0, 1, state.step);
         const plant = this.parent.setFromAxisAngle(T.Object3D.DEFAULT_UP, -yaw).multiply(state.rotation);
         const rotation = ankle.getWorldQuaternion(this.q).slerp(plant, hold);
-        this.save(toe);
-        toe.quaternion.slerp(state.curl, hold);
+        this.blendToe(toe, state.curl, hold);
         const scale = this.ankle.setFromMatrixColumn(ankle.matrixWorld, 1).length();
         this.target.add(foot).sub(this.ankle.copy(toe.position).multiplyScalar(scale).applyQuaternion(rotation));
         this.solve(ankle, this.target, i === support, undefined, rotation);
