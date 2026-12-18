@@ -789,7 +789,7 @@ export const EMPRESS = {
   runSpeed: 9,
   dash: { distance: 9, time: 0.3, cooldown: 2.2 },
   levitate: { height: 2.5, rise: 0.4, charge: 1.2, breakShurikens: 4, breakStun: 1.5, landRecover: 1.2 }, // 4 (was 3): at 3 a shuriken thrower broke every cast she started (8 / min)
-  fan: { bolts: 5, spreadDeg: 60, speed: 18, damage: 1, patchRadius: 1.8 },
+  fan: { bolts: 5, spreadDeg: 60, speed: 18, damage: 1, patchRadius: 1.2 }, // 1.8 made a band ≈ 3.6 m deep: a sideways roll ended inside it (burn was the skilled bot's biggest loss); at 1.2 a roll clears it
   line: { length: 26, halfWidth: 1.4, telegraph: 0.5, damage: 1 }, // the tell is drawn on the ground before it lights
   ring: { outer: 8, closeTime: 1.6, thickness: 1.6, damage: 1 },
   burn: 4, // s every cast leaves burning ground
