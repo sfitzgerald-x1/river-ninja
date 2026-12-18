@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Level } from './contract';
 import { box3 } from './math';
-import { PhysicsWorld, type Body } from './physics';
+import { PhysicsWorld, bodyBox, type Body } from './physics';
 import { terrainFromFn } from './terrain';
 import { makeTestLevel } from './testLevel';
 
@@ -113,6 +113,33 @@ describe('PhysicsWorld 3D', () => {
       w.moveAndCollide(s, 1 / 60);
     }
     expect(s.pos.y).toBeGreaterThan(w.terrainHeight(6, 34) - 0.02);
+  });
+
+  it('stays grounded sprinting downhill, and a body at support height on a slope is free (isFree matches groundUnder)', () => {
+    const w = new PhysicsWorld(makeTestLevel());
+    const b = body(35, 6.5, 20); // hill summit (~6 m)
+    let grounded = false;
+    for (let i = 0; i < 60; i++) {
+      b.vel.y -= 32 / 60;
+      grounded = w.moveAndCollide(b, 1 / 60, { wasGrounded: grounded }).grounded;
+    }
+    expect(grounded).toBe(true);
+    let airborne = 0;
+    for (let i = 0; i < 140; i++) {
+      b.vel.x = 12.5; // sprint +X down the flank
+      b.vel.y = Math.min(b.vel.y, 0) - 32 / 60;
+      const c = w.moveAndCollide(b, 1 / 60, { wasGrounded: grounded });
+      grounded = c.grounded;
+      if (grounded) b.vel.y = 0;
+      else airborne++;
+    }
+    expect(airborne).toBe(0);
+    const s = body(25, 6, 20); // ~16 degree flank
+    for (let i = 0; i < 60; i++) {
+      s.vel.y -= 32 / 60;
+      w.moveAndCollide(s, 1 / 60);
+    }
+    expect(w.isFree(bodyBox({ ...s, pos: { ...s.pos, y: s.pos.y + 0.001 } }))).toBe(true);
   });
 
   it('test level: slide tunnel has a 1.1 m gap', () => {
