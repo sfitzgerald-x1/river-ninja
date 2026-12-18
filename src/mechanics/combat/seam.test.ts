@@ -524,3 +524,88 @@ describe('buffered jump-cancel on the real player (the motor keeps a press for M
     });
   }
 });
+
+describe('a queued attack never eats the jump-cancel (real player)', () => {
+  const real = (o: PlayerOptions) => createPlayer(o);
+  const cancelAt = (k: number) => stepAt(Math.max(COMBAT.comboChainFrom, COMBAT.swipes[k].startup + COMBAT.swipes[k].active));
+  const total = (k: number) => stepAt(COMBAT.swipes[k].startup + COMBAT.swipes[k].active + COMBAT.swipes[k].recovery);
+  type Act = 'attack' | 'jump';
+  /** Run a scripted sequence: `presses[tick]` are pressed on that tick (held while pressed, released on the next). */
+  const play = (w: Arena, presses: Record<number, Act[]>, until: number, onTick?: (t: number) => void) => {
+    let held: Act[] = [];
+    for (let t = 0; t <= until; t++) {
+      const p = presses[t] ?? [];
+      const released = held.filter((a) => !p.includes(a));
+      w.step(w.input([...p], p, released));
+      held = p;
+      onTick?.(t);
+    }
+  };
+  /** Ground swipe k of the combo started on tick 0 (earlier entries chained at their cancel points). */
+  const entry = (k: number): { w: Arena; base: number } => {
+    const w = makeArena(real, AT(-20, 0, -6), 0);
+    w.settle();
+    w.clear();
+    const presses: Record<number, Act[]> = { 0: ['attack'] };
+    let t = 0;
+    for (let i = 0; i < k; i++) {
+      t += cancelAt(i);
+      presses[t] = ['attack'];
+    }
+    play(w, presses, t);
+    expect(w.events('swipe').at(-1)).toMatchObject({ comboIndex: k, air: false });
+    return { w, base: t };
+  };
+
+  for (const k of [0, 1, 2]) {
+    for (const jump of ['direct', 'buffered'] as const) {
+      for (const attack of ['direct', 'buffered'] as const) {
+        it(`combo entry ${k}, jump ${jump}, attack ${attack}: one jump, idle on the jump step, an air swipe next step`, () => {
+          const { w, base } = entry(k);
+          const from = base + cancelAt(k);
+          const presses: Record<number, Act[]> = {};
+          const add = (t: number, a: Act) => (presses[t] = [...(presses[t] ?? []), a]);
+          add(jump === 'direct' ? from : from - 2, 'jump');
+          add(attack === 'direct' ? from : from - 3, 'attack');
+          const jumpsBefore = w.events('jump').length;
+          let atJump: { phase: string; jumps: number } | null = null;
+          let next: { phase: string; air: boolean | undefined } | null = null;
+          play(
+            w,
+            // this second script starts on absolute tick base + 1
+            Object.fromEntries(Object.entries(presses).map(([t, a]) => [Number(t) - base - 1, a])),
+            from - base + 20,
+            (t) => {
+              if (t + base + 1 === from) atJump = { phase: w.kit.combat.phase(), jumps: w.events('jump').length - jumpsBefore };
+              if (t + base + 1 === from + 1) next = { phase: w.kit.combat.phase(), air: w.events('swipe').at(-1)?.air };
+            },
+          );
+          expect(atJump).toEqual({ phase: 'idle', jumps: 1 });
+          expect(next).toEqual({ phase: 'swipe', air: true });
+          expect(w.events('jump').length - jumpsBefore).toBe(1);
+        });
+      }
+    }
+  }
+
+  it("the finisher's recovery cannot be skipped on the ground by any jump + attack timing", () => {
+    const fin = cancelAt(0) + cancelAt(1); // the finisher starts here; its normal end is fin + total(2)
+    const normal = fin + total(2);
+    for (const jumpAt of [fin + cancelAt(2) - 2, fin + cancelAt(2)]) {
+      for (const attackAt of [fin + cancelAt(2) - 3, fin + cancelAt(2), fin + cancelAt(2) + 1]) {
+        const w = makeArena(real, AT(-20, 0, -6), 0);
+        w.settle();
+        w.clear();
+        const presses: Record<number, Act[]> = { 0: ['attack'], [cancelAt(0)]: ['attack'], [fin]: ['attack'] };
+        presses[jumpAt] = [...(presses[jumpAt] ?? []), 'jump'];
+        presses[attackAt] = [...(presses[attackAt] ?? []), 'attack'];
+        let early = 0;
+        play(w, presses, normal - 1, () => {
+          early = w.events('swipe').filter((e) => !e.air).length;
+        });
+        expect(early, `jump ${jumpAt}, attack ${attackAt}`).toBe(3); // no fourth GROUND swipe before the normal tick
+        expect(w.events('jump').length, `jump ${jumpAt}, attack ${attackAt}`).toBe(1);
+      }
+    }
+  });
+});

@@ -266,11 +266,13 @@ export class PlayerCombat implements PlayerCombatModule {
       this.action = null;
       this.chargeArmed = false;
     }
-    this.advance(ctx, self, motor);
+    // a jump-cancel hands this step to the motor's jump: no new action may start on it (a queued attack keeps its
+    // buffer and becomes an air swipe next step) — otherwise a pending attack would eat the jump and loop ground swipes
+    const jumpCancelled = this.advance(ctx, self, motor);
     // ONE predicate for the prompt and for its activation: idle, a mode that can attack, a valid opening
     this.assassin = this.action === null ? this.opening(ctx, self, motor) : null;
     const before = this.action;
-    this.start(ctx, self, motor);
+    if (!jumpCancelled) this.start(ctx, self, motor);
     if (this.action && this.action !== before) this.action.inRoll = motor.mode === 'dodge';
     if (!this.holding && this.action?.kind !== 'windup') this.chargeArmed = false;
     this.chargeNow = this.action?.kind === 'windup' ? chargeFor(this.holdT) : 0;
@@ -282,8 +284,9 @@ export class PlayerCombat implements PlayerCombatModule {
 
   /**
    * A jump the motor will perform as soon as the directive allows it: pressed this step, or still in the motor's
-   * jump buffer. The motor's own `jumpBuffered` (previous-step view) wins when it publishes one; until then we mirror
-   * its buffer with the same constant.
+   * jump buffer. The motor's own `jumpBuffered` wins when it publishes one — specified as still valid through the
+   * UPCOMING motor step (the motor projects its buffer by the current dt); until then we mirror its buffer with the
+   * same constant, which matches the motor at the expiry boundary.
    */
   private jumpWanted(ctx: SimContext, motor: MotorView): boolean {
     if (ctx.input.pressed.jump) return true;
@@ -293,10 +296,10 @@ export class PlayerCombat implements PlayerCombatModule {
   }
 
   // ------------------------------------------------------------------------------------------ transitions
-  /** Advance / finish the running action. */
-  private advance(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
+  /** Advance / finish the running action; true exactly when a ground swipe was jump-cancelled on this step. */
+  private advance(ctx: SimContext, self: PlayerActor, motor: MotorView): boolean {
     const a = this.action;
-    if (!a) return;
+    if (!a) return false;
     switch (a.kind) {
       case 'swipe':
         if (a.t >= swipeTotal(a.spec) - EPS) {
@@ -311,28 +314,29 @@ export class PlayerCombat implements PlayerCombatModule {
           this.lastIndex = a.index;
           this.sinceSwipe = 0;
           this.action = null;
+          return true;
         }
-        return;
+        return false;
       case 'windup':
         if (!this.holding) this.startSpin(ctx, self, motor);
-        return;
+        return false;
       case 'spin': {
         const s = COMBAT.spin;
         const rec = a.t - s.active;
         if (a.t >= s.active + s.recovery - EPS) this.action = null;
         else if (rec >= s.cancelFrom - EPS && ctx.input.pressed.jump && motor.grounded) this.action = null; // jump-cancel
-        return;
+        return false;
       }
       case 'plunge': {
         const t = a.target;
         if (!t.alive() || !ctx.actors.includes(t) || a.t >= COMBAT.assassinPlungeMaxTime - EPS) {
           this.action = null; // gone / dead / too long: abort (no event, no hit, invulnerability ends this step)
-          return;
+          return false;
         }
         const gap = motor.pos.y - t.bounds().max.y;
         if (motor.pos.y < t.pos.y - PLUNGE_BELOW) {
           this.action = null; // fell past it (or it was lifted away): no strike from below
-          return;
+          return false;
         }
         if (!motor.grounded) a.airborne = true;
         if (gap <= PLUNGE_STRIKE_GAP || (motor.grounded && a.airborne)) {
@@ -345,11 +349,11 @@ export class PlayerCombat implements PlayerCombatModule {
           if (contact) this.assassinate(ctx, self, t, yawToward(motor.pos, t.pos), null, a.t);
           else this.action = null;
         }
-        return;
+        return false;
       }
       case 'assassinate':
         if (a.t >= COMBAT.assassinTime - EPS) this.action = null;
-        return;
+        return false;
     }
   }
 
