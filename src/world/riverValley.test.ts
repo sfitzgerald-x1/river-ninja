@@ -7,7 +7,7 @@ import { PhysicsWorld } from '../core/physics';
 import { DECOR_SIZE, STEALTH_LAYOUT } from './metrics';
 import { buildRiverValley, CHECKPOINTS, FLOOR_Y, MAIN_ROUTE, polyDist, REGIONS, routeLine, valleySites } from './riverValley';
 import { checkMainRoute, checkRoute, walkableReach } from './route';
-import { RIVER_HAZARD, ROOF_ROWS, TREE_MAX_SLOPE } from './riverValley';
+import { bambooGroves, isThicketGrove, RIVER_HAZARD, ROOF_ROWS, TREE_MAX_SLOPE } from './riverValley';
 import { roofGraph, roofProblems } from './roofs';
 import { terrainRangeExact } from './terrain';
 import { SITES, siteAt, siteTouching, type LandformHook } from './sites';
@@ -421,6 +421,32 @@ describe('buildRiverValley', () => {
     const both = ROOF_ROWS.map((r) => ({ ...r, links: r.links.map(() => 'both' as const) }));
     expect(roofProblems(level, undefined, undefined, both).some((m) => /no direct link from group 1006 back to 1004/.test(m))).toBe(true);
   }, 120000);
+
+  it('S2 (review): fort upper circuits are DIRECTED — an ambush beam with no way off breaks its fort circuit', () => {
+    const g = roofGraph(level);
+    expect(roofProblems(level, undefined, g).filter((m) => m.startsWith('fort'))).toEqual([]);
+    for (const f of level.forts) {
+      const beam = [...g.surfaces.values()].find((sf) => sf.fortId === f.id && sf.solid.tag === 'beam')!;
+      expect(beam, `fort ${f.id} beam`).toBeTruthy();
+      const cut = { ...g, links: g.links.filter((l) => l.from !== beam.id) };
+      const p = roofProblems(level, undefined, cut).filter((m) => m.startsWith(`fort ${f.id}`));
+      expect(p.some((m) => /not mutually reachable .*no way back to/.test(m)), p.join(' | ')).toBe(true);
+    }
+  }, 60000);
+
+  it('bamboo (50 seeds): ≥ 4 thicket groves of 1–3-cane clumps; seeds 9, 15, 28 and 35 (old thicket regressions) validate clean', () => {
+    for (let seed = 1; seed <= 50; seed++) {
+      const l = seed === 1 ? level : buildRiverValley(seed);
+      const groves = bambooGroves(l.decor).filter(isThicketGrove);
+      expect(groves.length, `seed ${seed} thicket groves`).toBeGreaterThanOrEqual(4);
+      expect(l.zones.filter((z) => z.kind === 'thicket').length, `seed ${seed} thicket zones`).toBeGreaterThanOrEqual(4);
+      const clumps = new Map<number, number>();
+      for (const s of l.solids) if (s.material === 'bamboo') clumps.set(s.group!, (clumps.get(s.group!) ?? 0) + 1);
+      expect([...clumps.values()].every((n) => n >= 1 && n <= 3), `seed ${seed} clump sizes`).toBe(true);
+      expect(l.decor.filter((d) => d.kind === 'rock').every((d) => DECOR_SIZE.rock.h * (d.scale ?? 1) <= 0.5 + 1e-9), `seed ${seed} decor rocks`).toBe(true);
+    }
+    for (const seed of [9, 15, 28, 35]) expect(validateLevel(buildRiverValley(seed)), `seed ${seed}`).toEqual([]);
+  }, 300000);
 
   it('thickets, vines and enemy classes: bamboo hides, forts are climbed by vines, every squad has an archer, three phantoms', () => {
     const th = level.zones.filter((z) => z.kind === 'thicket');
