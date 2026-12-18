@@ -2,7 +2,7 @@
 // through every grove along ≥ 6 lines without deviating or slowing, hidden inside the thicket zones and rustling; a
 // shuriken crosses a grove to a target beyond it; sight across a grove is the thicket rule's alone; ninjas chase a
 // revealed player through each grove and lose a hidden one. Costs are printed (wall clock is not asserted — RN_BENCH).
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { EnemySpawn, GameEvents } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -114,6 +114,12 @@ function sprintLine(lv: typeof level, g: BambooGrove, a: [number, number], b: [n
   return { speed: dist / Math.max(time, FIXED_DT), dev, inThicket, hiddenMiss, rustle, time };
 }
 
+/** Which stealth assertions actually ran (the motor probe arms them): printed after the file. */
+const RAN = { hiding: 0, rustle: 0, lost: 0, hiddenTicks: 0 };
+afterAll(() => {
+  console.log(`thicket stealth assertions — ran: ${RAN.hiding} hiding lines (${RAN.hiddenTicks} hidden ticks checked), ${RAN.rustle} rustle lines, ${RAN.lost} lost-player scenes${RAN.hiding + RAN.rustle + RAN.lost ? '' : ' (pending: the motor does not conceal / rustle in thickets)'}`);
+});
+
 /**
  * Capability probes (main's motor today vs movement's thicket delivery): does a player standing in a thicket zone
  * report hidden, and does sprinting in one make the thicket rustle (STEALTH.noiseThicketSprint)? The two stealth
@@ -160,8 +166,16 @@ describe('bamboo groves (soft) with the real player and ninjas', () => {
         res.push(`${ln.name} ${r.speed.toFixed(2)} / ${o.speed.toFixed(2)} m/s, ${(r.dev * 100).toFixed(1)} cm`);
         expect(r.dev, `${g.spec.name} ${ln.name}: off its line`).toBeLessThanOrEqual(0.05);
         expect(r.speed, `${g.spec.name} ${ln.name}: speed vs open ground`).toBeGreaterThanOrEqual(0.98 * o.speed);
-        if (thicketProbe.hides) expect(r.hiddenMiss, `${g.spec.name} ${ln.name}: in a thicket but not hidden`).toBe(0);
-        if (thicketProbe.rustles) expect(r.rustle, `${g.spec.name} ${ln.name}: sprinting in a thicket is heard (rustle)`).toBe(r.inThicket);
+        if (thicketProbe.hides) {
+          expect(r.inThicket, `${g.spec.name} ${ln.name}: the line crosses the thicket`).toBeGreaterThan(0);
+          expect(r.hiddenMiss, `${g.spec.name} ${ln.name}: in a thicket but not hidden`).toBe(0);
+          RAN.hiding++;
+          RAN.hiddenTicks += r.inThicket;
+        }
+        if (thicketProbe.rustles) {
+          expect(r.rustle, `${g.spec.name} ${ln.name}: sprinting in a thicket is heard (rustle)`).toBe(r.inThicket);
+          RAN.rustle++;
+        }
         thicketSteps += r.inThicket;
       }
       expect(thicketSteps, `'${g.spec.name}': the lines pass through its thicket zones`).toBeGreaterThan(0);
@@ -326,6 +340,7 @@ describe('bamboo groves (soft) with the real player and ninjas', () => {
       return;
     }
     expect(p.stealth().hidden, 'sneaking in a thicket hides').toBe(true);
+    RAN.lost++;
     expect(Math.hypot(N.x - hide.x, N.z - hide.z)).toBeGreaterThanOrEqual(7);
     let searched = false;
     let reached = Infinity;
