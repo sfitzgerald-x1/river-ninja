@@ -11,6 +11,7 @@ import { PortalWarnings } from './portals';
 import { FireTell } from './fireTell';
 import { Pollen, Snow } from './snow';
 import { snowAt } from '../../core/snow';
+import { riverSampleInto } from '../../core/physics';
 
 /** Valley-wide pollen: quiet enough not to compete with combat embers on dark scenery
  * (about 270 motes). The study and authored pockets may go up to 1. */
@@ -96,7 +97,8 @@ export class InkVfx implements VfxSystem {
   private pollen?: Pollen;
   private pollenOverride?: number;
   private scene?: T.Scene;
-  private level?: Pick<Level, 'backdrop'>;
+  private level?: Pick<Level, 'backdrop'> & { rivers?: Level['rivers'] };
+  private riverHit = { dist: 0, halfWidth: 0, surfaceY: 0, along: 0 };
   private snowOverride?: number;
   private previousTime?: number;
   private lines = new SpeedLines();
@@ -135,7 +137,7 @@ export class InkVfx implements VfxSystem {
 
   setGroundSampler(sample: GroundSampler) { this.sample = sample; }
   /** The level's snow line (Backdrop.snow): falling snow follows snowAt(level, player height). */
-  setLevel(level: Pick<Level, 'backdrop'>) { this.level = level; }
+  setLevel(level: Pick<Level, 'backdrop'> & { rivers?: Level['rivers'] }) { this.level = level; }
   /** Study pages: force a snow intensity 0..1, or undefined to follow the level again. */
   setSnowIntensity(intensity?: number) { this.snowOverride = intensity; }
   /** Study pages: force the low-valley pollen 0..1, or undefined to follow the level again. */
@@ -164,6 +166,16 @@ export class InkVfx implements VfxSystem {
     this.decals = new Batch(scene, 3 * this.strokes.length, 'decals', this.stamps);
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
+    // The top support surface for ground marks: the game's ground sampler, or a river's surface
+    // where water covers it (a depth-writing water mesh would hide a mark on the bed).
+    this.encounters.support = (x, z, nearY, out) => {
+      const g = this.sample?.(x, z, nearY);
+      out.y = g?.y ?? nearY; out.nx = g?.normal.x ?? 0; out.ny = g?.normal.y ?? 1; out.nz = g?.normal.z ?? 0;
+      for (const river of this.level?.rivers ?? []) {
+        const s = riverSampleInto(river, x, z, this.riverHit);
+        if (s && s.dist <= s.halfWidth && s.surfaceY > out.y && s.surfaceY <= nearY + 0.5) { out.y = s.surfaceY; out.nx = 0; out.ny = 1; out.nz = 0; }
+      }
+    };
   }
   dispose() {
     for (const unsub of this.off) unsub();

@@ -153,6 +153,13 @@ export interface TerrainData {
   heights: number[];
   /** Optional per-vertex surface paint 0..255 (renderer hint: 0 earth, 1 grass, 2 rock, 3 sand/shore, 4 path). Same layout as heights. */
   paint?: number[];
+  /**
+   * Optional, renderer-only: the grid edges that cross an arena-exit escarpment (the sheer faces at the arena exits,
+   * A1–A3 on the ascent). Flat list of directed [lipIndex, footIndex] pairs of row-major vertex indices into `heights`
+   * (index = row * cols + col), each pair cardinal neighbours, lip above foot. Renderers use it to confine cliff-face
+   * dressing (strata, outcrops) to those faces exactly; physics and gameplay ignore it. Absent = no tagged faces.
+   */
+  arenaEdges?: number[];
 }
 export const MAX_WALK_SLOPE_DEG = 50;
 
@@ -786,7 +793,14 @@ export interface GameEvents {
    *  or a fire ring around `a` with `radius`) for `duration` seconds before it lands. */
   groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** Sim-clock time (s, ctx.time) the tell was cast, so renderers age it from the cast tick, not the render frame. Absent = legacy render-to-render aging. */
-    startTime?: number };
+    startTime?: number;
+    /** fireRing only: the clear reach (m) from `a` along each of N rays, sampled once at release with the same
+     *  line-of-sight test the ring's damage uses. Ray i points along XZ (cos 2πi/N, 0, sin 2πi/N): angle 0 = +X, turning
+     *  toward +Z. A ring point at radius r on ray i is live (drawn and damaging) only while r <= reach[i]; each sample is
+     *  capped at `radius` (a clear ray carries exactly `radius`). Strictly between rays i and (i + 1) % N, draw the ring
+     *  only where r <= min(reach[i], reach[(i + 1) % N]) (conservative at a pillar's edge). Any N >= 4 (96 recommended: 3.75°, so a 0.5 m pillar at 3 m shadows about 2 rays). Absent =
+     *  unobstructed. (fireLine needs no field: the emitter clips `b` back to the first wall along a → b.) */
+    reach?: number[] };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
   bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId };
   /** The shogun gave up (leash / player death) and walks home: the fort gate re-opens. */

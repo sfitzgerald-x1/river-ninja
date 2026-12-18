@@ -3,6 +3,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { createInkMaterial } from '../ink';
 import type { Stem } from './stems';
+import type { Backdrop } from '../../core/contract';
+import { frost } from './snow';
 import type { Heightfield } from '../../core/terrain';
 
 export interface Sapling {
@@ -11,6 +13,7 @@ export interface Sapling {
   stem: Stem;
   matrix: T.Matrix4;
   scenery?: boolean;
+  glade?: boolean;
 }
 
 export function cultivar(kind: Sapling['kind'], seed: number, height: number) {
@@ -36,7 +39,7 @@ type Batch = { rows: Row[]; near: T.InstancedMesh[]; mid: T.InstancedMesh[] };
 /** One file shares the bark and cutout textures across all variants.
  * Quantization inserts an offset and a scale at the parent node. Bake that once,
  * in float space, so all daughter meshes can use one decor transform. */
-export async function readForest(signal?: AbortSignal) {
+export async function readForest(signal?: AbortSignal, backdrop?: Backdrop) {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   // Relative production builds share this chunk under dist/assets/ between
   // game.html and pages/*.html. Their document-relative roots differ.
@@ -63,6 +66,7 @@ export async function readForest(signal?: AbortSignal) {
         const leaf = source.name.startsWith('Leaves'), pink = source.name.includes('Cherry');
         const ink = createInkMaterial({ color: !leaf ? '#484242' : pink ? '#f9b5aa' : '#425255',
           side: T.DoubleSide, scale: 9, strength: 1.24, nature: leaf ? pink ? 'bloom' : 'needle' : 'bark' });
+        if(leaf && !pink && backdrop) frost(ink,backdrop);
         ink.map = map;
         ink.alphaTest = leaf ? .33 : 0;
         ink.shadowSide = T.DoubleSide;
@@ -161,7 +165,7 @@ export class Forest {
     const groups = new Map<string, Row[]>();
     const profiles=new Map<string,ReturnType<typeof canopyProfile>>();
     const leaders:Row[]=[];
-    for (const { kind, matrix, seed, stem, scenery } of trees) {
+    for (const { kind, matrix, seed, stem, scenery, glade } of trees) {
       const height = 8.6 * matrix.getMaxScaleOnAxis();
       const key = cultivar(kind, seed, height);
       if (!groups.has(key)) groups.set(key, []);
@@ -204,6 +208,32 @@ export class Forest {
           const diameter=Math.min(stem.box.max.x-stem.box.min.x,stem.box.max.z-stem.box.min.z);
           const leader=new T.Matrix4().makeScale(diameter,join-top+.08,diameter).setPosition(x,top-.08,z);
           leaders.push({matrix:leader,anchor:matrix,stem,scenery,kind});
+        }
+        continue;
+      }
+      if (glade && !scenery) {
+        // The glade bole ends well below the model's natural fork. Register
+        // every brush at the actual cut in the decoded bark, not at y=0.
+        const parts=kit.variants.get(key)!;
+        let cut=Infinity;
+        for (const {geometry} of parts) {
+          const p=geometry.attributes.position;
+          for(let i=0;i<p.count;i++) cut=Math.min(cut,p.getY(i));
+        }
+        const scale=matrix.elements[5], x=matrix.elements[12], z=matrix.elements[14];
+        // A high fan, trailing limbs and a fourth spray folded down toward
+        // the camp. Shear begins at the joint; all four still share draws.
+        for(const [turn,width,rise,depth,dx,dz] of [
+          [0,13.6,12.4,12.8,-1,1],
+          [-1.97,10.8,8.6,9.6,-3.2,-2.9],
+          [2.32,11,7.2,10.2,4.5,2.6],
+          [.87,8.3,5.4,8.6,2.5,-3.7],
+        ]) {
+          const m=matrix.clone().multiply(new T.Matrix4().makeRotationY(turn));
+          m.scale(new T.Vector3(width,rise,depth));
+          m.elements[4]=dx*scale; m.elements[6]=dz*scale;
+          m.setPosition(x-cut*dx*scale,stem.box.max.y-.39-cut*rise*scale,z-cut*dz*scale);
+          groups.get(key)!.push({matrix:m,anchor:matrix,stem,kind});
         }
         continue;
       }

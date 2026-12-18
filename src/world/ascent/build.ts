@@ -1,0 +1,1177 @@
+// THE ASCENT — `buildAscent(seed)`: one run up a rising valley (src/world/ascent/layout.ts): the spawn grove, the
+// sakura camp, the Bandit King's toll camp, the gate stairs and the shrine alley, the mirror pond with its island and
+// great tree, the Dragon Empress's lantern court, the thousand gates and the slot ravine, the Hollow Ronin's sunken
+// shrine, the great stair to the temple gate, and the Shogun's hilltop temple. Seeds vary the relief noise and the
+// dressing (forest, understory, bamboo); the path, the arenas and every post are the same on every seed.
+import type { Backdrop, EnemySpawn, Level, LevelPath, PathSurface } from '../../core/contract';
+import { box3, clamp, Rng } from '../../core/math';
+import type { Vec3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { LevelBuilder } from '../builder';
+import { bambooGrove, GROVE_DATA, jitterGrid, nearSolid, tree, type BambooGrove, type TreeKind } from '../forest';
+import { DECOR_ROCK_MAX_H, DECOR_SIZE, FEET_LIFT, plainTrunk } from '../metrics';
+import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../sites';
+import { roundRocks } from '../landforms';
+import { rectXZ } from '../terrain';
+import { ARENAS, BOSS_IDS, buildArenas, keepArenas, setClass } from './arenas';
+import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
+import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, type AscentPath, type PlannedClass } from './layout';
+import { mergedDeepWater } from './hazards';
+import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
+import { attachLines, buildLines, lineKeepOut } from './lines';
+import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, layoutRiver, plantSlopeForest, RELIEF, sealBoxes, type Biome, type ReliefInfo } from '../relief';
+import type { Box3 } from '../../core/math';
+
+export const ASCENT_NAME = 'The Ascent';
+export interface AscentOptions {
+  /** The landform hook (rocks, terrain character) run on the terrain coder's relief; default the terrain coder's
+   *  `ascentLandforms(info)`; null: none (the bare relief). */
+  landforms?: LandformHook | null;
+}
+
+/** The great trees: the sakura at the camp and the great tree on the pond's island (decor tag 'great-tree'). */
+export const GREAT_TREES = {
+  // at the glade's west edge, 11 m from the fire (outside its crown's drip line): the fire and its smoke stand free of
+  // the tree as seen from the spawn; the crown rises behind-left of them
+  sakura: { x: 43, z: -255, scale: 2.3 },
+  island: { x: -32.8, z: -39, scale: 2.3 },
+} as const;
+/** The sakura camp's fire: the glade's centre, on the spawn's view axis (the camp stop's centre). */
+export const CAMP_FIRE = { x: SPAWN_AXIS.to[0], z: SPAWN_AXIS.to[1] } as const;
+/** Where the stepping stones stand (the pond-crossing path's 0.35 m-over-water points). */
+export const STONE_SIZE = 1.3;
+/** The spawn grove (bamboo). */
+/** The bamboo valley: the grove fills the valley floor wall to wall from the spawn gate to where the valley opens at
+ *  the river (z −165); the road and the glade are its only openings. */
+// (layout v0.8: the floor from the spawn gate (z −433) to the reveal (z −165))
+export const SPAWN_GROVE = { name: 'bamboo valley', cx: 56, cz: -300, rx: 52, rz: 152, zEnd: -165 } as const; // (the ellipse overruns both ends: its thin fringe lies outside the floor)
+/** The sakura glade: round, 24 m across — the only clearing on the road through the bamboo. */
+export const GLADE = { x: SPAWN_AXIS.to[0], z: SPAWN_AXIS.to[1], r: 12 } as const;
+/** The view corridor out of the spawn (x/z lines; no cane within `half` m, denser bamboo beyond): to the fire and to
+ *  the sakura's trunk. */
+/** The spawn camera (core's rig at the spawn pose: 6.3 m behind the player, 3.1 m over the feet) and the sight lines the
+ *  opening frame needs to pass OVER the bamboo: to the great sakura's crown and the fire's smoke column. The bamboo along
+ *  them is drawn shorter (a height band, never a cleared strip). */
+export const SPAWN_CAMERA = { x: 62.39, y: 13.1, z: -431.3 } as const;
+export function sightTargets(): { x: number; y: number; z: number }[] {
+  const t = GREAT_TREES.sakura;
+  const g = stopY('camp');
+  const h = DECOR_SIZE.blossom.h * t.scale;
+  return [
+    { x: t.x, y: g + 0.62 * h, z: t.z },
+    { x: t.x - 3, y: g + 0.62 * h, z: t.z },
+    { x: t.x + 3, y: g + 0.62 * h, z: t.z },
+    { x: CAMP_FIRE.x, y: g + 6, z: CAMP_FIRE.z },
+    { x: CAMP_FIRE.x, y: g + 9, z: CAMP_FIRE.z },
+    // the first scout's chest and head (he stands on the road ≈ 24 m ahead)
+    ...[1.2, 1.7].map((dy) => ({ x: ROAD_AT(32).x, y: roadY(32) + dy, z: ROAD_AT(32).z })),
+  ];
+}
+
+/** The ascent's groves (the shared registry, forest.ts GROVE_DATA). */
+export const GROVES = GROVE_DATA;
+export const HOOK_SOLIDS = new WeakMap<Level, number[]>();
+/** Where the seals stand (x/z) in the level built last (torii keep 5 m off them). */
+const SEAL_SPOTS: { x: number; z: number }[] = [];
+/** The relief info each built ascent was made with (shelves, bands, cuts, tors). */
+export const RELIEF_OF = new WeakMap<Level, ReliefInfo>();
+
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+const yawTo = (dx: number, dz: number) => r3(Math.atan2(dx, dz));
+const path = (id: string): AscentPath => ASCENT.paths.find((p) => p.id === id)!;
+/** (dx, dz) from (x, z) to the nearest point of segment a–b (x/z of layout points). */
+const nearestOn = (a: [number, number, number], b: [number, number, number], x: number, z: number): [number, number] => {
+  const ex = b[0] - a[0];
+  const ez = b[2] - a[2];
+  const t = Math.max(0, Math.min(1, ((x - a[0]) * ex + (z - a[2]) * ez) / (ex * ex + ez * ez || 1)));
+  return [x - (a[0] + ex * t), z - (a[2] + ez * t)];
+};
+
+// ------------------------------------------------------------------------------------------------ sites
+let sitesMemo: Site[] | null = null;
+/** Keep-out shapes for the landform hook: every flat, every path corridor, the crossings, the vine foot. */
+export function ascentSites(): Site[] {
+  if (sitesMemo) return sitesMemo;
+  const out: Site[] = [];
+  for (const s of ASCENT.stops) for (const r of [...(s.pad ? [s.pad] : []), ...(s.annex ?? [])]) out.push({ kind: 'pad', name: s.id, rect: rectXZ(r.x0, r.z0, r.x1, r.z1), margin: 2 });
+  for (const p of ASCENT.paths) out.push({ kind: 'route', name: p.id, line: p.points.map(([x, , z]) => [x, z]), margin: p.width / 2 + 3 });
+  out.push({ kind: 'crossing', name: 'toll bridge', rect: rectXZ(16, -147, 35, -143), margin: 2 });
+  const P = ASCENT.pond;
+  out.push({ kind: 'crossing', name: 'mirror pond', rect: rectXZ(P.centre[0] - P.rx, P.centre[1] - P.rz, P.centre[0] + P.rx, P.centre[1] + P.rz), margin: 2 });
+  out.push({ kind: 'vine', name: 'temple cliff vine', rect: rectXZ(30, 216, 38, 226), margin: 2 });
+  return (sitesMemo = out);
+}
+
+// ------------------------------------------------------------------------------------------------ pieces
+/** Torii along every path that asks for them (`torii` spacing), facing along the path. */
+function toriiAlong(b: LevelBuilder): void {
+  for (const p of ASCENT.paths) {
+    if (!p.torii) continue;
+    const sc = toriiScale(p.width);
+    let next = p.torii / 2;
+    let run = 0;
+    for (let k = 1; k < p.points.length; k++) {
+      const [ax, , az] = p.points[k - 1];
+      const [bx, , bz] = p.points[k];
+      const len = Math.hypot(bx - ax, bz - az);
+      while (next <= run + len) {
+        const t = (next - run) / len;
+        const x = ax + (bx - ax) * t;
+        const z = az + (bz - az) * t;
+        // never over a stair tread edge mid-flight: torii stand where the ground is the path (posts grounded anyway)
+        // keep clear of the arenas' torii and of any structure (a torii post never wedges against a wall)
+        const cx = Math.cos(yawTo(bx - ax, bz - az));
+        const cz = -Math.sin(yawTo(bx - ax, bz - az));
+        const clear = [-1, 1].every((s) => {
+          const px = x + cx * s * TORII.postX * sc;
+          const pz = z + cz * s * TORII.postX * sc;
+          // …and never on another path's walked band (a corner where two paths meet)
+          const onPath = ASCENT.paths.some((q) => q.points.some((pt, k) => k > 0 && Math.hypot(...nearestOn(q.points[k - 1], pt, px, pz)) < q.width / 2 + 0.3));
+          return !onPath && b.query(box3(px - 1.2, -1e4, pz - 1.2, px + 1.2, 1e4, pz + 1.2)).every((o) => o.tag === 'temple-step');
+        });
+        // no torii within 18 m of a seal: a post top there would be a relay over the hard line
+        const nearSeal = SEAL_SPOTS.some((q) => Math.hypot(q.x - x, q.z - z) < 18 + TORII.postX);
+        // …nor within 18 m of an arena pad (a post top there would be a perch over the fight: plan §11.2a)
+        const nearArena = ASCENT.stops.some((st) => st.kind === 'arena' && st.pad && x > st.pad.x0 - 18 - TORII.postX && x < st.pad.x1 + 18 + TORII.postX && z > st.pad.z0 - 18 - TORII.postX && z < st.pad.z1 + 18 + TORII.postX);
+        if (clear && !nearSeal && !nearArena && !TORII_PLACED.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < 4.5)) torii(b, r3(x), r3(z), yawTo(bx - ax, bz - az), sc);
+        next += p.torii;
+      }
+      run += len;
+    }
+  }
+}
+
+/** The shrine alley: two plain plaster walls 3 m apart, 5 m tall, 1.6 m thick (their tops are the high line). */
+function shrineAlley(b: LevelBuilder, info: ReliefInfo): void {
+  const cq = ASCENT.closeQuarters.find((c) => c.name === 'the shrine alley')!;
+  const L = cq.lane;
+  // the relief cuts the alley into the pond shelf and lines it with rock: then no plaster walls of mine
+  const cut = info.cuts.some((c) => c.lane.x0 < L.x1 && c.lane.x1 > L.x0 && c.lane.z0 < L.z1 && c.lane.z1 > L.z0);
+  if (!cut) {
+    // 1.6 m thick: their tops are the high line and the terrace archers' level posts (≥ 2 × 1.5 m)
+    wall(b, rectXZ(L.x0 - 1.6, L.z0, L.x0, L.z1), cq.wallHeight, 'plaster', { tag: 'shrine-wall', group: 1101 });
+    wall(b, rectXZ(L.x1, L.z0, L.x1 + 1.6, L.z1), cq.wallHeight, 'plaster', { tag: 'shrine-wall', group: 1101 });
+  }
+  b.decorAt('stoneLantern', L.x0 + 0.4, L.z0 - 1.2, {});
+  b.decorAt('stoneLantern', L.x1 - 0.4, L.z0 - 1.2, {});
+}
+
+/** The arched bridge to the island and the stepping stones off its north shore. */
+function pondCrossing(b: LevelBuilder): void {
+  const pts = path('pond-crossing').points;
+  const P = ASCENT.pond;
+  const water = P.surfaceY;
+  // the bridge: from the last dry point of the south shore to the first dry point of the island, in 1 m deck pieces on
+  // an arch (rise ≤ 0.15 m per piece), two rails, piers into the water
+  const x = pts[1][0];
+  const dry = (z: number) => b.th(x, z) > water + 0.15;
+  // from 1 m before the south shore's water to 1 m onto the island's dry ground
+  let wet = pts[1][2];
+  while (dry(wet) && wet < pts[3][2]) wet += 0.25;
+  const z0 = Math.max(pts[1][2], wet - 1);
+  let z1 = pts[3][2];
+  for (let z = wet; z <= pts[3][2]; z += 0.25)
+    if (dry(z)) {
+      z1 = z + 1;
+      break;
+    }
+  const y0 = b.th(x, z0) + 0.05;
+  const y1 = b.th(x, z1) + 0.05;
+  const n = Math.ceil(z1 - z0);
+  const apex = Math.min(0.15 * n * 0.3, 0.9);
+  const deck = (t: number) => y0 + (y1 - y0) * t + apex * 4 * t * (1 - t);
+  let prev = y0;
+  const bottoms: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = z0 + ((z1 - z0) * i) / n;
+    const c = z0 + ((z1 - z0) * (i + 1)) / n;
+    let top = deck((i + 0.5) / n);
+    top = clamp(top, prev - 0.15, prev + 0.15);
+    prev = top;
+    bottoms.push(r3(top - 0.35));
+    b.solid(box3(x - 1.4, r3(top - 0.35), r3(a), x + 1.4, r3(top), r3(c)), 'wood', { tag: 'bridge', group: 2002 });
+    if (i > 0 && i < n - 1)
+      for (const s of [-1, 1]) b.solid(box3(x + s * 1.4 - (s > 0 ? 0.15 : 0), r3(top), r3(a), x + s * 1.4 + (s < 0 ? 0.15 : 0), r3(top + 0.9), r3(c)), 'wood', { tag: 'beam', group: 2002 });
+  }
+  // two pairs of piers, each under the middle of one deck piece, up to its underside
+  for (const k of [Math.floor(n / 3), Math.floor((2 * n) / 3)]) {
+    // a timber pier as long as its deck piece (no wedge gap to the pieces beside it)
+    const a0 = z0 + ((z1 - z0) * k) / n;
+    const a1 = z0 + ((z1 - z0) * (k + 1)) / n;
+    for (const s of [-1, 1]) b.grounded(rectXZ(x + s * 1.1 - 0.25, a0, x + s * 1.1 + 0.25, a1), bottoms[k], 'wood', { tag: 'pillar', group: 2002 });
+  }
+  // the stepping stones: flat rocks 0.35 m over the water
+  for (const [sx, sy, sz] of pts) if (Math.abs(sy - (water + 0.35)) < 1e-6) b.grounded(rectXZ(sx - STONE_SIZE / 2, sz - STONE_SIZE / 2, sx + STONE_SIZE / 2, sz + STONE_SIZE / 2), water + 0.35, 'rock', { tag: 'stepping-stone', group: 2003, shape: 'cylinder' });
+  // the north shore's stone landing (the last hop lands on it; the court stairs climb from it)
+  const shore = pts[pts.length - 1];
+  b.grounded(rectXZ(shore[0] - 2.5, shore[2] - 2.75, shore[0] + 2.5, shore[2] + 0.4), shore[1], 'stone', { tag: 'temple-step', group: 2003 });
+  // stone lanterns at both bridge ends, reeds round the shore
+  b.decorAt('stoneLantern', x - 2.2, z0 - 1, {});
+  b.decorAt('stoneLantern', x + 2.2, z0 - 1, {});
+}
+
+/** A great tree (the glade's sakura, the island's): the crown decor (tag 'great-tree') over a plain round trunk to its
+ *  fork (≤ 3.5 m) — not climbable, no bough, nothing to stand on: a landmark, not a perch. */
+function greatTree(b: LevelBuilder, x: number, z: number, scale: number): void {
+  const y = b.th(x, z);
+  const t = plainTrunk(scale, true);
+  b.grounded(rectXZ(x - t.half, z - t.half, x + t.half, z + t.half), r3(y + t.rise), 'wood', { tag: 'trunk', climbable: false, shape: 'cylinder' });
+  b.decorAt('blossom', x, z, { scale, yaw: 0.6, y, tag: 'great-tree' });
+}
+
+// ------------------------------------------------------------------------------------------------ wall ends
+const WALL_RUN_TAGS = new Set(['wall', 'palisade', 'temple-wall', 'shrine-wall', 'fence']);
+/** Every wall run ends complete: where a wall's end stands free (no solid beyond it, no rising ground), an end post
+ *  stands over its last 0.7 m (flush with the wall's faces and top: a gatepost at an opening, a pier at an alley's
+ *  mouth). Ruins (the sunken shrine, group 103) keep their broken ends. */
+function wallEndPosts(b: LevelBuilder): number {
+  let n = 0;
+  const walls = b.solids.filter((sd) => WALL_RUN_TAGS.has(sd.tag ?? '') && sd.group !== 103);
+  for (const sd of walls) {
+    const bx = sd.box;
+    const alongX = bx.max.x - bx.min.x >= bx.max.z - bx.min.z;
+    const y = (bx.min.y + bx.max.y) / 2;
+    for (const end of [0, 1]) {
+      const q = alongX ? { x: end ? bx.max.x + 0.3 : bx.min.x - 0.3, z: (bx.min.z + bx.max.z) / 2 } : { x: (bx.min.x + bx.max.x) / 2, z: end ? bx.max.z + 0.3 : bx.min.z - 0.3 };
+      const blocked = b.solids.some((o) => o.id !== sd.id && q.x >= o.box.min.x - 0.05 && q.x <= o.box.max.x + 0.05 && q.z >= o.box.min.z - 0.05 && q.z <= o.box.max.z + 0.05 && o.box.max.y >= y && o.box.min.y <= y);
+      if (blocked || b.th(q.x, q.z) >= y) continue;
+      const box = alongX
+        ? box3(end ? bx.max.x - 0.7 : bx.min.x, bx.min.y, bx.min.z, end ? bx.max.x : bx.min.x + 0.7, bx.max.y, bx.max.z)
+        : box3(bx.min.x, bx.min.y, end ? bx.max.z - 0.7 : bx.min.z, bx.max.x, bx.max.y, end ? bx.max.z : bx.min.z + 0.7);
+      b.solid(box, sd.material === 'plaster' || sd.material === 'stone' ? 'stone' : 'wood', { tag: 'wall-post', group: sd.group });
+      n++;
+    }
+  }
+  return n;
+}
+
+// ------------------------------------------------------------------------------------------------ the spawn gate
+/** The closed gate behind the spawn: a complete timber gatehouse spanning the valley mouth between its rock walls —
+ *  two great posts, the closed doors (6.5 m), the gatehouse body above them and its roof; every top ≥ 10.6 m over the
+ *  road (≥ 8.2 m above anything standable within 18 m: a level boundary, never climbed). */
+function spawnGate(b: LevelBuilder): void {
+  const G = SPAWN_GATE;
+  const g = b.th((G.x0 + G.x1) / 2, (G.z0 + G.z1) / 2);
+  const top = r3(g + G.top);
+  const grp = 1300;
+  b.grounded(rectXZ(G.x0, G.z0 - 0.3, G.x0 + 1.2, G.z1 + 0.3), top, 'wood', { tag: 'gatepost', group: grp });
+  b.grounded(rectXZ(G.x1 - 1.2, G.z0 - 0.3, G.x1, G.z1 + 0.3), top, 'wood', { tag: 'gatepost', group: grp });
+  b.grounded(rectXZ(G.x0 + 1.2, G.z0 + 0.4, G.x1 - 1.2, G.z1 - 0.4), r3(g + 6.5), 'wood', { tag: 'gate-door', group: grp });
+  b.solid(box3(G.x0 + 1.2, r3(g + 6.5), G.z0, G.x1 - 1.2, r3(top - 0.6), G.z1), 'wood', { tag: 'gatehouse', group: grp });
+  b.solid(box3(G.x0, r3(top - 0.6), G.z0 - 0.5, G.x1, top, G.z1 + 0.5), 'roof', { tag: 'gatehouse-roof', group: grp });
+  // the river's grated water arch beside it (x 68…71): the gatehouse's east bay, an iron grate from the river bed up
+  const A = G.arch;
+  b.grounded(rectXZ(A.x0, G.z0 + 0.8, A.x1, G.z1 - 0.8), r3(top - 0.6), 'wood', { tag: 'grate', group: grp });
+  b.solid(box3(A.x0, r3(top - 0.6), G.z0 - 0.5, A.x1 + 1.2, top, G.z1 + 0.5), 'roof', { tag: 'gatehouse-roof', group: grp });
+  b.grounded(rectXZ(A.x1, G.z0 - 0.3, A.x1 + 1.2, G.z1 + 0.3), top, 'wood', { tag: 'gatepost', group: grp });
+  // the WING WALLS: timber palisades from the posts into the hillsides on both sides, as high as the gatehouse — the
+  // gate spans the valley's throat (west: the toe and the slide band to x 46; east: past the river's gorge, over the
+  // low ground at x 74–80, into the east hillside to x 86); nothing standable comes within reach of their tops
+  for (const [xa, xb] of [[46, G.x0], [A.x1 + 1.2, 86]] as const)
+    for (let x = xa; x < xb - 1e-6; x += 2) {
+      const xe = Math.min(xb, x + 2);
+      b.grounded(rectXZ(r3(x), G.z0 + 0.7, r3(xe), G.z1 - 0.7), top, 'wood', { tag: 'palisade', group: grp });
+    }
+  // two lanterns before it, on the road's edges
+  for (const x of [G.x0 + 2.4, G.x1 - 2.4]) b.decorAt('stoneLantern', x, G.z1 + 1.6, { scale: 0.9, y: r3(b.th(x, G.z1 + 1.6)) });
+}
+
+// ------------------------------------------------------------------------------------------------ the crossings
+/** The river's surface and its local course at (x, z): the nearest flowing segment's interpolated surface, its
+ *  half width and its direction. */
+function riverAt(b: LevelBuilder, x: number, z: number): { y: number; half: number; dx: number; dz: number; d: number } {
+  let best = { y: 0, half: 0, dx: 1, dz: 0, d: Infinity };
+  for (const rv of b.rivers) {
+    if (!(rv.flow > 0)) continue;
+    for (let k = 1; k < rv.points.length; k++) {
+      const a = rv.points[k - 1];
+      const c = rv.points[k];
+      const ex = c.x - a.x;
+      const ez = c.y - a.y;
+      const L2 = ex * ex + ez * ez || 1;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.y) * ez) / L2));
+      const d = Math.hypot(a.x + ex * t - x, a.y + ez * t - z);
+      if (d < best.d) {
+        const L = Math.sqrt(L2);
+        best = { y: rv.surfaceY[k - 1] + (rv.surfaceY[k] - rv.surfaceY[k - 1]) * t, half: (rv.widths[k - 1] + (rv.widths[k] - rv.widths[k - 1]) * t) / 2, dx: ex / L, dz: ez / L, d };
+      }
+    }
+  }
+  return best;
+}
+/** The road's three crossings of the valley river (cut 1A-2), all complete things on the road:
+ *  (i) a PLANK BRIDGE: a timber deck at the road's height along the road, abutting the banks, with 0.3 m rails;
+ *  (ii) STEPPING STONES: round, flat-topped river stones (1.1 m across, 0.4 m gaps: walked, not jumped) 0.3 m over the
+ *       water;
+ *  (iii) a paved FORD: flat stone pavers 0.3 m under the water across the road's width. */
+function riverCrossings(b: LevelBuilder): void {
+  const G = 1320; // the crossings' site
+  // (i) the plank bridge: the road runs ≈ +z there; span the river along z with 1.5 m on each bank
+  {
+    const c = CROSSINGS.bridge;
+    const r = riverAt(b, c.x, c.z);
+    // the deck spans the road's straight stretch over the water (z −369.56 … −357.56): the river crosses it at an angle
+    const z0 = r3(c.z - 7);
+    const z1 = r3(c.z + 7);
+    const deck = r3(Math.max(r.y + 1.0, b.th(c.x, z0), b.th(c.x, z1)));
+    // the deck is 4.4 m wide (the 3.6 m road runs straight along it, x 59.0…59.6) with 0.3 m rails
+    b.solid(box3(c.x - 2.0, r3(deck - 0.35), z0, c.x + 2.4, deck, z1), 'wood', { tag: 'bridge', group: G });
+    for (const sx of [-1, 1]) b.solid(box3(sx < 0 ? c.x - 2.3 : c.x + 2.4, deck, z0 + 0.6, sx < 0 ? c.x - 2.0 : c.x + 2.7, r3(deck + 0.9), z1 - 0.6), 'wood', { tag: 'beam', group: G });
+    // two piers in the water under the deck's middle
+    for (const sx of [-1, 1]) b.grounded(rectXZ(c.x + sx * 1.3 - 0.25, c.z - 0.25, c.x + sx * 1.3 + 0.25, c.z + 0.25), r3(deck - 0.35), 'wood', { tag: 'pillar', group: G, shape: 'cylinder' });
+  }
+  // (ii) the stepping stones: on the road's own line across the channel, 1.2 m across and touching (a walk, no jump)
+  {
+    const c = CROSSINGS.stones;
+    const r = riverAt(b, c.x, c.z);
+    const across = r.half / Math.max(0.3, Math.abs(r.dx)) + 0.2;
+    const top = r3(r.y + 0.25); // (≤ 0.35 m above the wading bank on either side: walked onto, no jump)
+    const road = ASCENT.paths.find((p) => p.id === 'grove')!.points;
+    const xAtZ = (z: number) => {
+      for (let k = 1; k < road.length; k++) {
+        const [ax, , az] = road[k - 1];
+        const [bx, , bz] = road[k];
+        if ((az - z) * (bz - z) <= 0 && az !== bz) return ax + ((bx - ax) * (z - az)) / (bz - az);
+      }
+      return c.x;
+    };
+    // the stones run from bank to bank: until the road's ground on each side is within 0.3 m of their tops (the bench
+    // dips to the water at the edges, so the channel's width alone would leave a step)
+    let za = c.z - across;
+    let zb = c.z + across;
+    while (za > c.z - across - 6 && b.th(xAtZ(za), za) < top - 0.3) za -= 0.2;
+    while (zb < c.z + across + 6 && b.th(xAtZ(zb), zb) < top - 0.3) zb += 0.2;
+    const n = Math.max(1, Math.ceil((zb - za) / 1.2));
+    for (let i = 0; i < n; i++) {
+      const z = za + (zb - za) * ((i + 0.5) / n);
+      const x = r3(xAtZ(z));
+      b.grounded(rectXZ(x - 0.6, r3(z - 0.6), x + 0.6, r3(z + 0.6)), top, 'rock', { tag: 'stepping-stone', shape: 'cylinder', group: G });
+    }
+  }
+  // (iii) the ford: pavers across the road's width where it crosses the water
+  {
+    const c = CROSSINGS.ford;
+    const r = riverAt(b, c.x, c.z);
+    const along = r.half / 0.6 + 0.5;
+    const top = r3(r.y - 0.3);
+    b.solid(box3(c.x - 1.8, r3(top - 0.3), r3(c.z - along), c.x + 1.8, top, r3(c.z + along)), 'stone', { tag: 'ford-paving', group: G });
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ paths
+/** Each layout path's surface: worn earth on the grove path, the toll road and through the toll camp; stairs where it
+ *  climbs on treads; dressed stone elsewhere (courts, the avenue, the pond crossing). */
+export function pathSurface(p: AscentPath): PathSurface {
+  if (p.stairs) return 'stairs';
+  return EARTH_PATHS.has(p.id) ? 'earth' : 'stone';
+}
+const EARTH_PATHS = new Set(['grove', 'toll-road', 'A1-floor']);
+/** `Level.paths`: the layout's paths in walking order (all of them are the critical path). */
+function levelPaths(): LevelPath[] {
+  return ASCENT.paths.map((p) => ({ id: p.id, points: p.points.map(([x, y, z]) => ({ x, y, z })), width: p.width, surface: pathSurface(p), main: true }));
+}
+/** Small stones lining both edges of every earth path outside the arenas: every 1–2 m, irregular (spacing, offset
+ *  ± 0.25 m from the edge line, size, yaw; one in eight skipped), never on any path, in water or against a solid. */
+function pathEdgeRocks(b: LevelBuilder, rng: Rng): number {
+  const segs: [number, number, number, number, number][] = [];
+  for (const rv of b.rivers) for (let k = 1; k < rv.points.length; k++) segs.push([rv.points[k - 1].x, rv.points[k - 1].y, rv.points[k].x, rv.points[k].y, Math.max(rv.widths[k - 1], rv.widths[k]) / 2 + 0.4]);
+  const wet = (x: number, z: number) => segs.some(([ax, az, bx, bz, m]) => Math.hypot(...nearestOn([ax, 0, az], [bx, 0, bz], x, z)) < m);
+  const onPath = (x: number, z: number) => ASCENT.paths.some((p) => p.points.some((q, k) => k > 0 && Math.hypot(...nearestOn(p.points[k - 1], q, x, z)) < p.width / 2 + 0.15));
+  const inArena = (x: number, z: number) => ASCENT.stops.some((st) => st.kind === 'arena' && st.pad && x > st.pad.x0 - 2 && x < st.pad.x1 + 2 && z > st.pad.z0 - 2 && z < st.pad.z1 + 2);
+  let n = 0;
+  for (const p of ASCENT.paths.filter((q) => pathSurface(q) === 'earth' && q.id !== 'A1-floor')) {
+    const pts = p.points;
+    for (const side of [-1, 1]) {
+      for (let k = 1; k < pts.length; k++) {
+        const [ax, , az] = pts[k - 1];
+        const [bx, , bz] = pts[k];
+        const len = Math.hypot(bx - ax, bz - az);
+        const nx = (bz - az) / len;
+        const nz = -(bx - ax) / len;
+        for (let t = rng.range(0, 1.5); t < len; t += rng.range(1, 2)) {
+          const off = p.width / 2 + 0.3 + rng.range(-0.25, 0.25);
+          const scale = r3(rng.range(0.2, 0.45));
+          const yaw = r3(rng.range(0, Math.PI * 2));
+          if (rng.next() < 0.12) continue;
+          const x = ax + ((bx - ax) * t) / len + side * nx * off;
+          const z = az + ((bz - az) * t) / len + side * nz * off;
+          if (onPath(x, z) || wet(x, z) || inArena(x, z) || nearSolid(b, x, z, 0.5)) continue;
+          b.decorAt('rock', r3(x), r3(z), { scale, yaw, tag: 'path-edge', y: r3(b.th(x, z)) });
+          n++;
+        }
+      }
+    }
+  }
+  return n;
+}
+
+// ------------------------------------------------------------------------------------------------ enemies
+interface Post {
+  x: number;
+  z: number;
+  yaw: number;
+  patrol?: [number, number][];
+  sit?: boolean;
+  watch?: [number, number, number][];
+  /** Stands on a structure: feet on the highest support under it. */
+  onTop?: boolean;
+  /** Lies in wait in the bamboo until the player comes within `radius` of the road point (EnemySpawn.ambush). */
+  ambush?: { x: number; z: number; radius: number };
+}
+/** The camp's seats round the fire (x, z): r 2.1 m at 60°, 125°, 190°, 250° (x = cos, z = sin). */
+const CAMP_SEATS: [number, number][] = [60, 125, 190, 250].map((deg) => [r3(CAMP_FIRE.x + 2.1 * Math.cos((deg * Math.PI) / 180)), r3(CAMP_FIRE.z + 2.1 * Math.sin((deg * Math.PI) / 180))]);
+/** The camp's site group (seats, tents' pegs: everything of the camp belongs to it). */
+const CAMP_SITE = 1310;
+
+/** The camp round the fire: a sitting log under each seat (0.4 m, lying tangent to the ring — a declared seat), two
+ *  small tents at the glade's edge. */
+function campRing(b: LevelBuilder): void {
+  for (const [x, z] of CAMP_SEATS) {
+    const g = b.th(x, z);
+    const tx = -(z - CAMP_FIRE.z);
+    const tz = x - CAMP_FIRE.x;
+    const alongX = Math.abs(tx) >= Math.abs(tz);
+    const r = alongX ? rectXZ(x - 0.5, z - 0.3, x + 0.5, z + 0.3) : rectXZ(x - 0.3, z - 0.5, x + 0.3, z + 0.5);
+    b.solid(box3(r.x0, r3(g - 0.1), r.z0, r.x1, r3(g + 0.4), r.z1), 'wood', { tag: 'seat', group: CAMP_SITE });
+  }
+  for (const [x, z, yaw, sc] of [[45, -260.5, 1.2, 0.6], [47.5, -270.5, 0.5, 0.55]] as const) b.decorAt('house', x, z, { yaw, scale: sc, tag: 'bandit-tent', y: r3(b.th(x, z)) });
+}
+
+/** A point on the grove road `s` metres from the spawn gate, `off` metres along its normal (+off = +X while the road
+ *  heads north: the normal's yaw is the heading + π/2), with the walking heading. */
+function ROAD_AT(s: number, off = 0): { x: number; z: number; yaw: number } {
+  const pts = ASCENT.paths.find((p) => p.id === 'grove')!.points;
+  let run = 0;
+  for (let k = 1; k < pts.length; k++) {
+    const [ax, , az] = pts[k - 1];
+    const [bx, , bz] = pts[k];
+    const L = Math.hypot(bx - ax, bz - az);
+    if (run + L >= s || k === pts.length - 1) {
+      const t = Math.min(1, Math.max(0, (s - run) / (L || 1)));
+      const nx = (bz - az) / (L || 1);
+      const nz = -(bx - ax) / (L || 1);
+      return { x: r3(ax + (bx - ax) * t + nx * off), z: r3(az + (bz - az) * t + nz * off), yaw: r3(Math.atan2(bx - ax, bz - az)) };
+    }
+    run += L;
+  }
+  return { x: pts[0][0], z: pts[0][2], yaw: 0 };
+}
+
+/** Distance (m, x/z) from the grove road's centre line (the spawn → reveal road and the toll road). */
+function roadDistXZ(x: number, z: number): number {
+  let best = Infinity;
+  for (const id of ['grove', 'toll-road']) {
+    const pts = ASCENT.paths.find((p) => p.id === id)!.points;
+    for (let k = 1; k < pts.length; k++) {
+      const [ax, , az] = pts[k - 1];
+      const [bx, , bz] = pts[k];
+      if (Math.min(Math.abs(ax - x), Math.abs(bx - x)) > best + 3 || Math.min(Math.abs(az - z), Math.abs(bz - z)) > best + 3) continue;
+      const dx = bx - ax;
+      const dz = bz - az;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+      best = Math.min(best, Math.hypot(ax + dx * t - x, az + dz * t - z));
+    }
+  }
+  return best;
+}
+
+/** True within `m` metres of any layout path's edge (its half width + m from the centre line). */
+function onAnyPath(x: number, z: number, m: number): boolean {
+  for (const p of ASCENT.paths)
+    for (let k = 1; k < p.points.length; k++) {
+      const [ax, , az] = p.points[k - 1];
+      const [bx, , bz] = p.points[k];
+      const dx = bx - ax;
+      const dz = bz - az;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+      if (Math.hypot(ax + dx * t - x, az + dz * t - z) < p.width / 2 + m) return true;
+    }
+  return false;
+}
+
+/** The road's height `s` metres from the gate. */
+function roadY(s: number): number {
+  const pts = ASCENT.paths.find((p) => p.id === 'grove')!.points;
+  let run = 0;
+  for (let k = 1; k < pts.length; k++) {
+    const L = Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][2] - pts[k - 1][2]);
+    if (run + L >= s) return pts[k - 1][1] + ((pts[k][1] - pts[k - 1][1]) * (s - run)) / (L || 1);
+    run += L;
+  }
+  return pts[pts.length - 1][1];
+}
+
+/** Every group's posts, in the layout's group order. */
+const POSTS: Record<number, Post[]> = {
+  // the scout ON the road 24 m ahead of the spawn, looking down it; the first ambush (s ≈ 88, past the plank bridge):
+  // two bandits in ONE cane patch 6 m off the road's +X side (≥ 3 m past its rock line), facing it, springing when the
+  // player passes the road point opposite them
+  14: [
+    // (the spawn stands ≈ 8 m along the road from the gate: the scout ≈ 24 m ahead of it)
+    { x: ROAD_AT(32).x, z: ROAD_AT(32).z, yaw: ROAD_AT(32).yaw },
+    ...[86, 89.5].map((s) => ({ x: ROAD_AT(s, 6).x, z: ROAD_AT(s, 6).z, yaw: ROAD_AT(s, 6).yaw - Math.PI / 2, ambush: { x: ROAD_AT(87.75).x, z: ROAD_AT(87.75).z, radius: 9 } })),
+  ],
+  // a patrol pair walking the road toward the player (s 140 → 112 and back), 1 m either side of the centre line
+  16: [-0.6, 0.6].map((off) => ({ x: ROAD_AT(140, off).x, z: ROAD_AT(140, off).z, yaw: ROAD_AT(140).yaw + Math.PI, patrol: [140, 136, 132, 128, 124, 120, 116, 112, 116, 120, 124, 128, 132, 136].map((s) => [ROAD_AT(s, off).x, ROAD_AT(s, off).z] as [number, number]) })),
+  // the second ambush: three bandits in one cane patch 6 m off the road's −X side just before the ford, springing when the
+  // player wades it
+  17: [212, 215.5, 219].map((s) => ({ x: ROAD_AT(s, -6).x, z: ROAD_AT(s, -6).z, yaw: ROAD_AT(s, -6).yaw + Math.PI / 2, ambush: { x: CROSSINGS.ford.x, z: CROSSINGS.ford.z, radius: 8 } })),
+  // round the fire in a ring (r 2.1 m), each on a sitting log, facing it; the ring is open toward the road (east) and
+  // toward the spawn's line of sight (south-south-east)
+  1: CAMP_SEATS.map(([x, z]) => ({ x, z, yaw: yawTo(CAMP_FIRE.x - x, CAMP_FIRE.z - z), sit: true })),
+  2: [
+    { x: 37.9, z: -152.3, yaw: Math.PI },
+    { x: 38.6, z: -158.5, yaw: Math.PI, patrol: [[38.6, -158.5], [43.5, -159.5]] },
+    { x: -2.3, z: -142.3, yaw: yawTo(24, -3), onTop: true, watch: [[16.5, -145, 1.2], [20, -145, 1.2], [24, -145, 1.2]] },
+  ],
+  10: [
+    { x: -7, z: -147.5, yaw: Math.PI / 2 },
+    { x: 7.5, z: -147, yaw: -Math.PI / 2 },
+    { x: -18, z: -140.5, yaw: Math.PI / 2 },
+    { x: -0.5, z: -158.5, yaw: 0 },
+  ],
+  13: [
+    { x: -22, z: -116.5, yaw: yawTo(22, -7.5) },
+    { x: -26.5, z: -120, yaw: yawTo(26.5, -4), patrol: [[-26.5, -120], [-14, -121]] },
+  ],
+  3: [
+    { x: -38, z: -88.5, yaw: Math.PI },
+    { x: -37.6, z: -84, yaw: 0 },
+    { x: -38.2, z: -81.5, yaw: Math.PI },
+  ],
+  4: [
+    // (the alley's south end, below the wall-top post's edge: from −106 down the alley)
+    { x: -40.3, z: -90.8, yaw: Math.PI, onTop: true, watch: [[-38, -106, 1.2], [-38, -112, 1.2]] },
+    { x: -35.7, z: -79.2, yaw: 0, onTop: true, watch: [[-38, -74, 1.2], [-38, -69, 1.2], [-38, -64, 1.2]] },
+  ],
+  11: [
+    { x: -24, z: 25.5, yaw: Math.PI },
+    { x: -16, z: 25.5, yaw: Math.PI },
+  ],
+  5: [
+    { x: -3.8, z: 47.6, yaw: 0.7, patrol: [[-3.8, 47.6], [3.6, 56.4]] },
+    { x: 13.5, z: 64, yaw: yawTo(-8.5, -6) },
+    { x: 24.5, z: 72, yaw: 0.9, patrol: [[24.5, 72], [30, 76.6]] },
+    { x: 17.8, z: 70.6, yaw: yawTo(-12, -12), onTop: true, watch: [[8, 60.1, 1.2], [2, 54.5, 1.2], [-1, 51.4, 1.2]] },
+  ],
+  6: [
+    { x: 41, z: 93.5, yaw: Math.PI },
+    { x: 41, z: 87.5, yaw: 0 },
+    { x: 41.4, z: 90.5, yaw: Math.PI },
+  ],
+  12: [
+    { x: 40, z: 135, yaw: Math.PI / 2 },
+    { x: 58, z: 130, yaw: -Math.PI / 2 },
+    { x: 53, z: 144.5, yaw: Math.PI },
+  ],
+  7: [
+    { x: 40, z: 163, yaw: Math.PI },
+    { x: 42, z: 160.6, yaw: Math.PI },
+  ],
+  8: [
+    { x: 40.6, z: 206.8, yaw: Math.PI },
+    { x: 39.5, z: 219.5, yaw: Math.PI },
+    { x: 46, z: 218, yaw: Math.PI },
+    { x: 50.8, z: 213, yaw: yawTo(-16.2, 8), onTop: true, watch: [[34.6, 221, 1.2], [38.6, 221, 1.2], [34.6, 221, 5]] },
+  ],
+};
+
+/** Where bodies stand on the terrain (posts on the ground, patrol ends, checkpoints): flattened in the relief. */
+function groundSpots(): [number, number][] {
+  const out: [number, number][] = [...ASCENT_CHECKPOINTS];
+  for (const posts of Object.values(POSTS))
+    for (const p of posts) {
+      if (p.onTop) continue;
+      out.push([p.x, p.z]);
+      for (const q of p.patrol ?? []) out.push(q);
+    }
+  return out;
+}
+
+function placeEnemies(b: LevelBuilder): void {
+  for (const g of ASCENT.groups) {
+    const posts = POSTS[g.id];
+    if (!posts || posts.length !== g.members.length) throw new Error(`ascent group ${g.id}: ${posts?.length ?? 0} posts for ${g.members.length} members`);
+    const spawns = b.squad(
+      g.id,
+      posts.map((p) => ({ x: p.x, z: p.z, yaw: r3(p.yaw), patrol: p.patrol })),
+    );
+    spawns.forEach((e, i) => {
+      const p = posts[i];
+      const cls: PlannedClass = g.members[i];
+      setClass(e, cls);
+      if (cls === 'heavy') e.pos = b.feet(p.x, p.z, 0.5);
+      if (p.sit) e.rest = 'sit';
+      if (p.ambush) e.ambush = { at: { x: p.ambush.x, y: r3(b.th(p.ambush.x, p.ambush.z)), z: p.ambush.z }, radius: p.ambush.radius };
+      if (p.watch) e.watch = p.watch.map(([wx, wz, h]) => ({ x: wx, y: r3(b.groundAt(wx, wz) + h), z: wz }));
+      // an arena's squad is the boss's own group (the bosses' escort logic keys on it): group 90 + the arena's fort id
+      if (g.arena) e.groupId = 90 + Number(g.stop.slice(1));
+    });
+  }
+}
+
+/** Checkpoints along the run (each within 2.5 m of a path line). */
+export const ASCENT_CHECKPOINTS: [number, number][] = [
+  // CP1 on the toll road where the bamboo ends (the reveal), ≈ 4 m past its start
+  ((p) => [p[0], p[2]] as [number, number])(ASCENT.paths.find((q) => q.id === 'toll-road')!.points[2]),
+  [-22, -117.6],
+  [-34, -62],
+  [-4.9, 46.3],
+  [35, 80.95],
+  [40, 163],
+  [40, 208],
+  [12, 230],
+];
+
+// ------------------------------------------------------------------------------------------------ foliage
+const TREE_MAX_SLOPE: Record<TreeKind, number> = { pine: 44, bamboo: 40, blossom: 30, maple: 35 };
+
+function foliage(b: LevelBuilder, rng: Rng, riverDist: Float32Array, cols: number, biome: (x: number, z: number) => Biome, info: ReliefInfo): void {
+  const kept = (x: number, z: number) => info.keepOut.some((k) => x > k.x0 - 2 && x < k.x1 + 2 && z > k.z0 - 2 && z < k.z1 + 2);
+  const t = b.terrain;
+  const rd = (x: number, z: number) => riverDist[Math.round((z - t.originZ) / t.cellSize) * cols + Math.round((x - t.originX) / t.cellSize)];
+  const P = ASCENT.pond;
+  const inPond = (x: number, z: number, m: number) => ((x - P.centre[0]) / (P.rx + m)) ** 2 + ((z - P.centre[1]) / (P.rz + m)) ** 2 <= 1;
+  const B = ASCENT.bounds;
+  // trees off the paths, from the terrain coder's biome (cedar drawn as pine; a little blossom in the maple and bamboo
+  // zones); bamboo is decor only — one cane per point (the grid keeps them ≥ 1.4 m apart)
+  // the leg each point belongs to (the nearest path's — the validator's own rule)
+  const legOf = (x: number, z: number) => legAt(x, z);
+  // leg 2's climb: sakura giving way to the green summer forest from the toll camp (z −124) to the lantern court (z 0)
+  const summerShare = (z: number) => Math.min(1, Math.max(0, (z + 124) / 124));
+  // trees off the paths by SEASON (the user): leg 1 bamboo and sakura only; leg 2 sakura giving way to summer green
+  // (maple 'summer', cedar on the cedar biome); leg 3 the turning maples; leg 4 bamboo in the snow. Trunks are plain
+  // cylinders to the fork, never climbable (trees are for looks); bamboo is decor only.
+  jitterGrid(rectXZ(B.x0 + 4, B.z0 + 4, B.x1 - 4, B.z1 - 4), 7, rng, (x, z) => {
+    const bm = biome(x, z);
+    const roll = rng.next();
+    const dense = rng.next();
+    const leg = legOf(x, z);
+    if (!bm.kind || bm.kind === 'none' || dense > bm.density || !leg) return;
+    let kind: TreeKind;
+    let tag: string | undefined;
+    if (leg.season === 'spring') kind = bm.kind === 'bamboo' ? 'bamboo' : 'blossom';
+    else if (leg.season === 'spring-summer') {
+      if (roll >= summerShare(z)) kind = 'blossom';
+      else if (bm.kind === 'cedar' || bm.kind === 'pine') (kind = 'pine'), (tag = 'cedar');
+      else (kind = 'maple'), (tag = 'summer');
+    } else if (leg.season === 'autumn') kind = 'maple';
+    else kind = 'bamboo';
+    if (inCorridor(x, z, 6) || rd(x, z) < 9 || inPond(x, z, 4) || kept(x, z)) return;
+    if (kind === 'bamboo') {
+      // (the opening valley's floor is the bamboo valley grove's: no second set of canes there)
+      if (b.hf.slopeDeg(x, z) > TREE_MAX_SLOPE.bamboo || inCorridor(x, z, 10) || (x > 22 && x < 100 && z > SPAWN_GATE.z0 - 3 && z < SPAWN_GROVE.zEnd + 2)) return;
+      // (under the opening's sight lines too: no cane taller than the line over it)
+      const sc = rng.range(0.9, 1.3);
+      const yaw = rng.range(0, Math.PI * 2);
+      if (sc * DECOR_SIZE.bamboo.h > sightCap(b, x, z)) return;
+      b.decorAt('bamboo', r3(x), r3(z), { scale: r3(sc), yaw, y: b.th(x, z), tag: 'cane' });
+      return;
+    }
+    if (b.hf.slopeDeg(x, z) > TREE_MAX_SLOPE[kind]) return;
+    if (nearSolid(b, x, z, 1.6)) return;
+    const scale = kind === 'pine' ? rng.range(0.85, 1.5) : kind === 'maple' ? rng.range(0.8, 1.3) : rng.range(0.75, 1.15);
+    const yaw = rng.range(0, Math.PI * 2);
+    // a plain trunk to the fork (World Art's: 2.65 × scale tall, radius 0.28 × scale), never climbable — sized on the
+    // stored scale, as the validator checks it
+    const pt = plainTrunk(Math.round(scale * 1000) / 1000);
+    // a trunk's flat top is a foothold: none by a containment line (the biome's noClimbable band), within 20 m of a
+    // seal, or within 18 m of an arena pad above 4.4 m over its floor (plan §11.2a: no relay over a hard line, no
+    // player-only perch); the crowns there are the understory's
+    const arena = ASCENT.stops.find((st) => st.kind === 'arena' && st.pad && x > st.pad.x0 - 18 && x < st.pad.x1 + 18 && z > st.pad.z0 - 18 && z < st.pad.z1 + 18);
+    if (arena && b.th(x, z) + pt.rise > arena.y + 4.4) return;
+    if (bm.noClimbable || SEAL_SPOTS.some((q) => Math.hypot(q.x - x, q.z - z) < 20)) return;
+    tree(b, kind, x, z, scale, yaw, { climbable: false, rise: pt.rise, halfWidth: pt.half, tag });
+  });
+  // understory: ferns and shrubs between the trees; tufts of grass on the corridor's aprons
+  jitterGrid(rectXZ(B.x0 + 4, B.z0 + 4, B.x1 - 4, B.z1 - 4), 7, rng, (x, z) => {
+    if (inCorridor(x, z, 5) || onAnyPath(x, z, 0.5) || rd(x, z) < 7 || inPond(x, z, 1) || b.hf.slopeDeg(x, z) > 42) return;
+    if (nearSolid(b, x, z, 0.6)) return;
+    b.decorAt('grass', x, z, { scale: rng.range(0.8, 1.4), yaw: rng.range(0, Math.PI * 2), tag: rng.next() < 0.55 ? 'fern' : 'shrub' });
+  });
+  jitterGrid(rectXZ(B.x0 + 4, B.z0 + 4, B.x1 - 4, B.z1 - 4), 4, rng, (x, z) => {
+    if (!inCorridor(x, z, 3.5) || inCorridor(x, z, 0.6) || onAnyPath(x, z, 0.5) || rd(x, z) < 6.5 || inPond(x, z, 0.5) || b.hf.slopeDeg(x, z) > 30) return;
+    if (nearSolid(b, x, z, 0.5)) return;
+    b.decorAt('grass', x, z, { scale: rng.range(0.6, 1.1), yaw: rng.range(0, Math.PI * 2) });
+  });
+  // pebbles (rock decor stays ankle high: big rocks are the terrain coder's solids)
+  const maxRock = DECOR_ROCK_MAX_H / DECOR_SIZE.rock.h;
+  jitterGrid(rectXZ(B.x0 + 4, B.z0 + 4, B.x1 - 4, B.z1 - 4), 11, rng, (x, z) => {
+    if (inCorridor(x, z, 1) || inPond(x, z, 0.5) || nearSolid(b, x, z, 0.6)) return;
+    b.decorAt('rock', x, z, { scale: r3(rng.range(0.25, maxRock * 0.98)), yaw: rng.range(0, Math.PI * 2) });
+  });
+  // reeds round the pond's shore and along the river's banks
+  for (let i = 0; i < 80; i++) {
+    const a = rng.range(0, Math.PI * 2);
+    const m = rng.range(0.3, 2.2);
+    const x = P.centre[0] + Math.cos(a) * (P.rx + m);
+    const z = P.centre[1] + Math.sin(a) * (P.rz + m);
+    if (inCorridor(x, z, 0.6) || onAnyPath(x, z, 0.6) || nearSolid(b, x, z, 0.6)) continue;
+    b.decorAt('reeds', x, z, { scale: rng.range(0.8, 1.2), yaw: a });
+  }
+  jitterGrid(rectXZ(B.x0 + 4, B.z0 + 4, B.x1 - 4, B.z1 - 4), 4, rng, (x, z) => {
+    const d = rd(x, z);
+    if (d < 5.5 || d > 7.5 || inCorridor(x, z, 0.6) || onAnyPath(x, z, 0.6) || inPond(x, z, 0) || nearSolid(b, x, z, 0.6)) return;
+    b.decorAt('reeds', x, z, { scale: rng.range(0.8, 1.2), yaw: rng.range(0, Math.PI * 2) });
+  });
+}
+
+/**
+ * Thicket zones over the spawn grove: 4 m cells holding ≥ 2 canes, and the cells the grove's paths run through between
+ * canes (≥ 2 canes within 3 m: the footpath is concealed too — only the clearings stay open), merged along rows.
+ */
+const stopY = (id: string) => ASCENT.stops.find((st) => st.id === id)!.y;
+/** VIEW GAPS beside the bamboo road (the user: "I want to see the valley walls as I look up"): every ≈ 20 m of road, on
+ *  alternating sides, a 5 m patch 3.5 m off the centre line where only one cane in four stands (still thicket-zoned). */
+function viewGaps(): { x: number; z: number; r: number; keep: number }[] {
+  const pts = ASCENT.paths.find((p) => p.id === 'grove')!.points;
+  const out: { x: number; z: number; r: number; keep: number }[] = [];
+  let run = 0;
+  let next = 15;
+  let side = 1;
+  for (let k = 1; k < pts.length; k++) {
+    const [ax, , az] = pts[k - 1];
+    const [bx, , bz] = pts[k];
+    const L = Math.hypot(bx - ax, bz - az);
+    while (next <= run + L) {
+      const t = (next - run) / L;
+      const nx = (bz - az) / L;
+      const nz = -(bx - ax) / L;
+      out.push({ x: ax + (bx - ax) * t + side * nx * 4.5, z: az + (bz - az) * t + side * nz * 4.5, r: 2.8, keep: 0.25 });
+      side = -side;
+      next += 20;
+    }
+    run += L;
+  }
+  return out;
+}
+/** The tallest a cane at (x, z) may be (its leaf crown 1.45 m + 0.3 m clear of every opening sight line). */
+function sightCap(b: LevelBuilder, x: number, z: number): number {
+  const C = SPAWN_CAMERA;
+  let cap = 99;
+  for (const t of sightTargets()) {
+    const dx = t.x - C.x;
+    const dz = t.z - C.z;
+    const L2 = dx * dx + dz * dz;
+    const k = Math.max(0, Math.min(1, ((x - C.x) * dx + (z - C.z) * dz) / L2));
+    const lat = Math.hypot(C.x + dx * k - x, C.z + dz * k - z);
+    // (a cane is drawn as a 4.1 m-wide clump × its scale ≤ 1.4: its silhouette + the 0.3 m test margin + 0.2)
+    if (lat > (DECOR_SIZE.bamboo.w / 2) * 1.4 + 0.3 + 0.2) continue;
+    cap = Math.min(cap, C.y + (t.y - C.y) * k - b.th(x, z) - 0.8); // (0.8 m under the line: a clump's canes stand ± 0.2 m off its centre)
+  }
+  return cap;
+}
+
+/** Over a river or pond (within its half width + 0.4 m). */
+function wetAt(b: LevelBuilder, x: number, z: number, margin = 0.4): boolean {
+  for (const rv of b.rivers)
+    for (let k = 1; k < rv.points.length; k++) {
+      const m = Math.max(rv.widths[k - 1], rv.widths[k]) / 2 + margin;
+      if (Math.hypot(...nearestOn([rv.points[k - 1].x, 0, rv.points[k - 1].y], [rv.points[k].x, 0, rv.points[k].y], x, z)) < m) return true;
+    }
+  return false;
+}
+
+/** The road grove's thicket zones: per 4 m band of the valley, one zone each side of the road from the canes' outer
+ *  edge to the road's rock line (half width + 0.3 m), split round the glade and any solid; the road and the glade
+ *  stay open. Returns the zones' footprints (the foliage keeps off them). */
+function roadThickets(b: LevelBuilder, g: BambooGrove): ReturnType<typeof rectXZ>[] {
+  const canes = g.clumps.flatMap((c) => c.canes);
+  const out: ReturnType<typeof rectXZ>[] = [];
+  if (!canes.length) return out;
+  const pieces: { r: ReturnType<typeof rectXZ>; outer: -1 | 1 }[] = [];
+  const road = g.paths[0];
+  const half = (g.spec.pathWidth ?? 3.6) / 2 + 0.3;
+  const clear = g.clearings;
+  const z0 = Math.floor(Math.min(...canes.map((c) => c.z))) - 0.5;
+  const z1 = Math.max(...canes.map((c) => c.z)) + 0.5;
+  const emit = (x0: number, x1: number, za: number, zb: number, outer: -1 | 1) => {
+    if (x1 - x0 < 1) return;
+    // split at solids (relief rocks, the gate), at the clearings and at the river (a thicket is never over water)
+    const cuts: [number, number][] = [];
+    let wetFrom: number | null = null;
+    for (let x = x0; x <= x1 + 0.25; x += 0.5) {
+      const rv = riverAt(b, x, (za + zb) / 2);
+      const wet = rv.d < rv.half + 0.05;
+      if (wet && wetFrom === null) wetFrom = x;
+      if (!wet && wetFrom !== null) (cuts.push([wetFrom - 0.5, x]), (wetFrom = null));
+    }
+    if (wetFrom !== null) cuts.push([wetFrom - 0.5, x1]);
+    for (const sd of b.query(box3(x0, -1e4, za, x1, 1e4, zb))) cuts.push([sd.box.min.x - 0.3, sd.box.max.x + 0.3]);
+    for (const c of clear) {
+      const dz = Math.max(0, Math.abs((za + zb) / 2 - c.z) - (zb - za) / 2);
+      if (dz < c.r) {
+        const w = Math.sqrt(c.r * c.r - dz * dz);
+        cuts.push([c.x - w, c.x + w]);
+      }
+    }
+    cuts.sort((p, q) => p[0] - q[0]);
+    let x = x0;
+    for (const [a, bb] of [...cuts, [x1, x1] as [number, number]]) {
+      const xa = x;
+      const xb = Math.min(a, x1);
+      // pieces ≤ 12 m wide, so each follows its own ground (a band reaching up the valley's toe keeps its cover)
+      const nPieces = Math.max(1, Math.ceil((xb - xa) / 12));
+      for (let pc = 0; pc < nPieces && xb - xa >= 1; pc++) {
+        const pa = xa + ((xb - xa) * pc) / nPieces;
+        const pb = xa + ((xb - xa) * (pc + 1)) / nPieces;
+        let r = rectXZ(r3(pa), za, r3(pb), zb);
+        let tr = b.terrainRange(r);
+        // where the floor rises to a wall's foot, give up the outer metres (the side away from the road) until the
+        // patch follows the ground (≤ 3 m of relief under it)
+        while (tr.max - tr.min > 3 && r.x1 - r.x0 > 2) {
+          r = outer < 0 ? rectXZ(r.x0 + 1, r.z0, r.x1, r.z1) : rectXZ(r.x0, r.z0, r.x1 - 1, r.z1);
+          tr = b.terrainRange(r);
+        }
+        const n = canes.filter((c) => c.x >= r.x0 && c.x <= r.x1 && c.z >= r.z0 && c.z <= r.z1).length;
+        if (n >= 2 && tr.max - tr.min <= 3) pieces.push({ r, outer });
+      }
+      x = Math.max(x, bb);
+    }
+  };
+  for (let z = z0; z < z1; z += 6) {
+    const zb = Math.min(z + 6, z1);
+    const band = canes.filter((c) => c.z >= z && c.z < zb);
+    if (band.length < 2) continue;
+    // the road's x extent within the band
+    let rl = Infinity;
+    let rr = -Infinity;
+    for (let k = 1; k < road.length; k++) {
+      const [ax, az] = road[k - 1];
+      const [bx, bz] = road[k];
+      for (let t = 0; t <= 1.0001; t += 0.05) {
+        const x = ax + (bx - ax) * t;
+        const zz = az + (bz - az) * t;
+        if (zz >= z - half && zz <= zb + half) (rl = Math.min(rl, x)), (rr = Math.max(rr, x));
+      }
+    }
+    const lo = Math.min(...band.map((c) => c.x)) - 0.5;
+    const hi = Math.max(...band.map((c) => c.x)) + 0.5;
+    if (!Number.isFinite(rl)) emit(lo, hi, z, zb, 1);
+    else {
+      emit(lo, rl - half, z, zb, -1);
+      emit(rr + half, hi, z, zb, 1);
+    }
+  }
+  // merge a piece into the one below it where both hug the same side of the road with near-equal edges and the ground
+  // under the union still varies ≤ 3 m (fewer zones: physics scans them linearly)
+  pieces.sort((p, q) => p.r.z0 - q.r.z0 || p.r.x0 - q.r.x0);
+  const merged: { r: ReturnType<typeof rectXZ>; outer: -1 | 1 }[] = [];
+  for (const p of pieces) {
+    const m = merged.find((q) => q.outer === p.outer && Math.abs(q.r.z1 - p.r.z0) < 1e-6 && Math.abs(q.r.x0 - p.r.x0) <= 1.5 && Math.abs(q.r.x1 - p.r.x1) <= 1.5);
+    if (m) {
+      // the edge toward the road keeps the farther of the two; the outer edge takes the union
+      const x0 = p.outer > 0 ? Math.max(m.r.x0, p.r.x0) : Math.min(m.r.x0, p.r.x0);
+      const x1 = p.outer > 0 ? Math.max(m.r.x1, p.r.x1) : Math.min(m.r.x1, p.r.x1);
+      const u = rectXZ(x0, m.r.z0, x1, p.r.z1);
+      const tr = b.terrainRange(u);
+      if (tr.max - tr.min <= 3) {
+        m.r = u;
+        continue;
+      }
+    }
+    merged.push({ ...p });
+  }
+  for (const { r } of merged) {
+    const tr = b.terrainRange(r);
+    b.zone('thicket', box3(r.x0, r3(tr.min - 0.5), r.z0, r.x1, r3(tr.min + 4.9), r.z1), 'bamboo');
+    out.push(r);
+  }
+  return out;
+}
+
+/** (The valley's groves' 4 m-cell thicket patches; the ascent's road grove uses roadThickets.) */
+export function groveThickets(b: LevelBuilder, g: BambooGrove): void {
+  const canes = g.clumps.flatMap((c) => c.canes);
+  if (!canes.length) return;
+  const x0 = Math.floor(Math.min(...canes.map((c) => c.x))) - 0.5;
+  const z0 = Math.floor(Math.min(...canes.map((c) => c.z))) - 0.5;
+  const x1 = Math.max(...canes.map((c) => c.x)) + 0.5;
+  const z1 = Math.max(...canes.map((c) => c.z)) + 0.5;
+  const inClearing = (x: number, z: number) => g.clearings.some((c) => Math.hypot(x - c.x, z - c.z) < c.r + 0.5);
+  const segs: [number, number, number, number, number][] = [];
+  for (const rv of b.rivers) for (let k = 1; k < rv.points.length; k++) segs.push([rv.points[k - 1].x, rv.points[k - 1].y, rv.points[k].x, rv.points[k].y, Math.max(rv.widths[k - 1], rv.widths[k]) / 2 + 0.5]);
+  const overWater = (r: ReturnType<typeof rectXZ>) =>
+    segs.some(([ax, az, bx, bz, m]) => Math.min(ax, bx) - m <= r.x1 && Math.max(ax, bx) + m >= r.x0 && Math.min(az, bz) - m <= r.z1 && Math.max(az, bz) + m >= r.z0 && segRectDist(ax, az, bx, bz, r) <= m);
+  const rows: { r: ReturnType<typeof rectXZ>; lo: number; hi: number }[][] = [];
+  for (let z = z0; z < z1; z += 4) {
+    const row: { r: ReturnType<typeof rectXZ>; lo: number; hi: number }[] = [];
+    for (let x = x0; x < x1; x += 4) {
+      const r = rectXZ(x, z, x + 4, z + 4);
+      const n = canes.filter((c) => c.x >= r.x0 && c.x < r.x1 && c.z >= r.z0 && c.z < r.z1).length;
+      const onPath = !g.spec.road && g.paths.some((p) => p.some((q, k) => k > 0 && segRectDist(p[k - 1][0], p[k - 1][1], q[0], q[1], r) === 0)) && canes.some((c) => Math.hypot(c.x - x - 2, c.z - z - 2) <= 4);
+      // a road stays open: no thicket cell reaches more than 0.5 m over the road's edge (its rock line)
+      const onRoad = !!g.spec.road && g.paths.some((p) => p.some((q, k) => k > 0 && Math.hypot(...nearestOn([p[k - 1][0], 0, p[k - 1][1]], [q[0], 0, q[1]], x + 2, z + 2)) < (g.spec.pathWidth ?? 3.6) / 2 + 1.5));
+      if ((n < 2 && !onPath) || onRoad || inClearing(x + 2, z + 2)) continue;
+      const tr = b.terrainRange(r);
+      if (tr.max - tr.min > 1) continue;
+      if (b.query(box3(r.x0, -1e4, r.z0, r.x1, 1e4, r.z1)).length) continue; // thickets are bamboo only (no rock, no wall)
+      // …and never over water (the lesson's stream runs through the grove)
+      if (overWater(r)) continue;
+      const last = row[row.length - 1];
+      if (last && Math.abs(last.r.x1 - r.x0) < 1e-9 && Math.max(last.hi, tr.max) - Math.min(last.lo, tr.min) <= 1) {
+        last.r = rectXZ(last.r.x0, last.r.z0, r.x1, r.z1);
+        last.lo = Math.min(last.lo, tr.min);
+        last.hi = Math.max(last.hi, tr.max);
+      } else row.push({ r, lo: tr.min, hi: tr.max });
+    }
+    rows.push(row);
+  }
+  for (const row of rows) for (const p of row) b.zone('thicket', box3(p.r.x0, p.lo - 0.3, p.r.z0, p.r.x1, p.hi + 4, p.r.z1), 'bamboo');
+}
+
+// ------------------------------------------------------------------------------------------------ build
+export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
+  const rng = new Rng(seed * 7919 + 13);
+  const tc = newComposer();
+  const B = ASCENT.bounds;
+  const bounds = box3(B.x0, -40, B.z0, B.x1, 160, B.z1);
+  // THE RELIEF (terrain coder, src/world/relief.ts): shelves, sheer bands between them, cuts, path floors, pads
+  const info = ascentRelief(tc, ASCENT, new Rng(seed * 2654435 + 101));
+  RELIEF.set(tc, info);
+  const hook = opts.landforms === undefined ? ascentLandforms(info) : opts.landforms;
+  const { points: rp } = layoutRiver(ASCENT);
+  const riverRec = { points: rp.map((q) => ({ x: q.x, y: q.z })), widths: rp.map(() => ASCENT.river.width), surfaceY: rp.map((q) => q.y), flow: 1.4 };
+  const ctx: LandformCtx | null = hook ? { rng: new Rng(seed * 104729 + 9), sites: ascentSites(), river: riverRec, bounds } : null;
+  if (hook?.shapeTerrain && ctx) hook.shapeTerrain(tc, ctx);
+  // THE SEALS: where each arena's exit path first climbs out of its shelf (the terrain coder's step crossings)
+  const sealList = sealBoxes(ASCENT, info);
+  SEAL_SPOTS.length = 0;
+  for (const q of sealList) SEAL_SPOTS.push({ x: q.at.x, z: q.at.z });
+  for (const q of sealList) {
+    const sa = { x: q.at.x, z: q.at.z };
+    const onStairs = ASCENT.paths.some((p) => p.stairs && p.points.some((q, k) => k > 0 && Math.hypot(...nearestOn(p.points[k - 1], q, sa.x, sa.z)) < 0.5));
+    if (!onStairs) tc.pad(rectXZ(sa.x - 1.6, sa.z - 1.6, sa.x + 1.6, sa.z + 1.6), Math.round(tc.sample(sa.x, sa.z) * 100) / 100, 1.5);
+  }
+  // small flats under every ground post, patrol end and checkpoint (bodies stand level; ≤ 0.3 m steps on the ramps)
+  for (const [x, z] of groundSpots()) tc.pad(rectXZ(x - 2, z - 2, x + 2, z + 2), Math.round(tc.sample(x, z) * 100) / 100, 2);
+  // a level landing where a plain (not stair) exit path crosses its shelf step: the seal's threshold
+  // the water (terrain coder): the river with its falls as steps, the mirror pond (a ring round the island); the
+  // Empress's reflecting channel (mine: still, ankle deep — fire does not burn on it)
+  const water = ascentWater(tc, ASCENT, info);
+  const channel = ascentRivers().channel;
+  tc.carveRiver(channel, { depths: channel.points.map(() => CHANNEL.depth), bankSlope: 1, bankReach: 0.2 });
+  const b = new LevelBuilder(ASCENT_NAME, tc.toData());
+  // the river split at every fall (no surface crosses a fall: a fall is a wall), the pond, the court's channel
+  for (const r of [...water.reaches, water.pond, channel]) b.river(r);
+  // the relief's own solids: the rock walls lining the cuts (kick faces), rocks at the falls' lips and on the shore
+  ascentReliefSolids(b, info, water, new Rng(seed * 31 + 7), ascentSites());
+  // --- the path: stairs, torii, the alley, the ravine, the pond crossing
+  TORII_PLACED.length = 0;
+  for (const p of ASCENT.paths) stairs(b, p, 1100);
+  shrineAlley(b, info);
+  pondCrossing(b);
+  // --- the arenas (Fort records, bosses), the path's torii (clear of the arenas'), the great trees, the camp
+  // each seal fills its cut to the rim (its top is the rim, not a landing below it: plan §11.2a)
+  const seals: Record<string, Box3 | null> = {};
+  for (const q of sealList) {
+    const bx = q.box;
+    let rim = bx.max.y;
+    const wide = bx.max.x - bx.min.x >= bx.max.z - bx.min.z;
+    for (let t = 0; t <= 1.0001; t += 0.1)
+      for (const off of [-1.5, -0.75, 0.75, 1.5]) {
+        const x = wide ? bx.min.x + (bx.max.x - bx.min.x) * t : (bx.min.x + bx.max.x) / 2 + off;
+        const z = wide ? (bx.min.z + bx.max.z) / 2 + off : bx.min.z + (bx.max.z - bx.min.z) * t;
+        rim = Math.max(rim, b.th(x, z));
+      }
+    seals[q.arena] = box3(bx.min.x, bx.min.y, bx.min.z, bx.max.x, r3(rim), bx.max.z);
+  }
+  const forts = buildArenas(b, seals);
+  spawnGate(b);
+  riverCrossings(b);
+  toriiAlong(b);
+  // (no branch: nothing sticks out of the trunk — the climbable trunk's top is the perch)
+  greatTree(b, GREAT_TREES.sakura.x, GREAT_TREES.sakura.z, GREAT_TREES.sakura.scale);
+  campRing(b);
+  greatTree(b, GREAT_TREES.island.x, GREAT_TREES.island.z, GREAT_TREES.island.scale);
+  // the fire stands on the TERRAIN (not on the branch solid above it)
+  b.decorAt('campfire', CAMP_FIRE.x, CAMP_FIRE.z, { scale: 1, y: r3(b.th(CAMP_FIRE.x, CAMP_FIRE.z)) });
+  // grass to the south-west sitter's back (the stealth approach from the grove), clear of the spawn's line to the fire
+  b.grass(rectXZ(CAMP_FIRE.x - 8, CAMP_FIRE.z - 6, CAMP_FIRE.x - 3, CAMP_FIRE.z - 2), 1.2, 'camp');
+  // the bridge archer's watch platform beside the thousand gates, a covered spot for the terrace archers' alley
+  platform(b, 17.8, 70.6, 1.1, 3.2, 1103);
+  // the temple gate archer's platform on the plaza's east side, facing the vine across the plaza (deck 3.2 m: a jump
+  // and a ledge grab from behind reaches him)
+  platform(b, 50.8, 213, 1.1, 3.2, 1104);
+  wallEndPosts(b);
+  // --- the platforming LINES (lessons, openers, flanks, shortcuts, caches, entries) before the foliage keeps off them
+  buildLines(b);
+  // --- enemies, the start, checkpoints
+  b.nextNinjaId(100);
+  placeEnemies(b);
+  const first = path('grove').points;
+  // the player starts ON the road, 8 m in front of the closed gate, looking down the road (the view axis)
+  b.playerStart(SPAWN_AXIS.from[0], SPAWN_AXIS.from[1], yawTo(SPAWN_AXIS.to[0] - SPAWN_AXIS.from[0], SPAWN_AXIS.to[1] - SPAWN_AXIS.from[1]));
+  for (const [x, z] of ASCENT_CHECKPOINTS) b.checkpoint(x, z);
+  // --- the spawn grove (bamboo, the grove path carved through it, the spawn clearing)
+  const road = [...first, ...path('toll-road').points].map(([x, , z]) => [x, z] as [number, number]);
+  // the valley floor and the hillsides' walkable toes (≤ 30°, up to the road beside it + 4 m: the toe rises 3.5 m); the
+  // slide band above is the terrain coder's planting
+  const roadPts = path('grove').points;
+  const floorTop = (z: number) => {
+    let best = roadPts[0];
+    for (const p of roadPts) if (Math.abs(p[2] - z) < Math.abs(best[2] - z)) best = p;
+    return best[1] + 4;
+  };
+  const grove = bambooGrove(
+    b,
+    {
+      name: SPAWN_GROVE.name,
+      cx: SPAWN_GROVE.cx,
+      cz: SPAWN_GROVE.cz,
+      rx: SPAWN_GROVE.rx,
+      rz: SPAWN_GROVE.rz,
+      paths: [road],
+      pathWidth: 3.6,
+      clearings: [{ ...GLADE }],
+      road: true,
+      // floor canes 8–12 m (the valley sides show above them), shorter under the opening sight lines
+      heights: [8, 12],
+      // … and the canes step up away from the road (≤ 6.5 m on the verge, then + 0.9 m per metre: the 12 m band starts
+      // ≈ 12 m out), so the canopy never closes over the road and, looking up from it to either side, the valley's
+      // sides show above the bamboo (the user: "I want to see the valley walls as I look up")
+      heightCap: (x, z) => Math.min(sightCap(b, x, z), 6.5 + Math.max(0, roadDistXZ(x, z) - 6) * 0.9),
+      thin: viewGaps(),
+    },
+    rng,
+    // the valley floor only: between the gate and the river opening, below the walls' feet, off water and solids
+    (x, z, R) => z > SPAWN_GATE.z1 + 0.6 + R && z < SPAWN_GROVE.zEnd + 1 - R && b.th(x, z) <= floorTop(z) && b.hf.slopeDeg(x, z) <= 32 && !nearSolid(b, x, z, R + 0.4) && !wetAt(b, x, z, 1.0),
+    60000, // (the grove now spans the whole 270 m valley floor)
+  );
+  const thick = roadThickets(b, grove);
+  // the worn earth paths are edged with small stones (decor, no collider) on both sides
+  pathEdgeRocks(b, new Rng(seed * 131 + 17));
+  foliage(b, rng, tc.riverDist, tc.cols, ascentBiome(b.terrain, info), { ...info, keepOut: [...info.keepOut, ...lineKeepOut(), ...thick] });
+  // the valley sides' slide band (≥ 46°): the terrain coder's slope forest, decor only (tag 'slope…'), no colliders
+  plantSlopeForest(b, info, new Rng(seed * 6007 + 29));
+  // (where a road thicket reaches the slide band's foot, the slope forest gives way: no slope decor inside a thicket)
+  {
+    const th = b.zones.filter((z) => z.kind === 'thicket');
+    for (let i = b.decor.length - 1; i >= 0; i--) {
+      const d = b.decor[i];
+      if (d.tag?.startsWith('slope') && th.some((z) => d.pos.x >= z.box.min.x && d.pos.x <= z.box.max.x && d.pos.z >= z.box.min.z && d.pos.z <= z.box.max.z)) b.decor.splice(i, 1);
+    }
+  }
+  // --- the landform pass places its rocks now: every structure and trunk is in place
+  const hookSolids: number[] = [];
+  if (hook?.placeRocks && ctx) {
+    const n0 = b.solids.length;
+    hook.placeRocks(b, ctx);
+    for (const sd of b.solids.slice(n0)) hookSolids.push(sd.id);
+  }
+  // natural rock is round (the lead's rule): every rock box the relief, the landform pass and I placed becomes the round
+  // solid inscribed in it (runnable / grab faces, seals and ≤ 0.5 m boxes stay)
+  const rocksRounded = roundRocks(b);
+  void rocksRounded;
+  // --- hazards: the flowing river (not the pond, not the court's channel), a kill volume under everything
+  // (merged: a few large boxes, each ceiling between the wading line and the deep bodies' feet — ascent/hazards.ts)
+  for (const box of mergedDeepWater(water.reaches, [water.pond, channel], b.hf, bounds).boxes) b.zone('deepWater', box, 'river');
+  // the falls' hazards (the terrain coder's single source: lips, the pools under each face, the plunge pools)
+  for (const hz of ascentWaterHazards(water, b.hf, bounds)) b.zone('deepWater', hz.box, hz.tag);
+  b.zone('killVolume', box3(B.x0 - 10, -90, B.z0 - 10, B.x1 + 10, -30, B.z1 + 10), 'below-world');
+  const backdrop: Backdrop = { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: -0.2, y: 0.38, z: 0.9 }, fog: 0.0035, seed, snow: { ...SNOW } };
+  const level = b.build(bounds, backdrop);
+  level.paths = levelPaths();
+  // the falls for the renderer's split water (proposed contract field `Level.falls`; attached as an extra property
+  // until it is on main)
+  level.falls = water.falls;
+  GROVES.set(level, [grove]);
+  RELIEF_OF.set(level, info);
+  attachLines(level);
+  level.sections = ascentSections(level);
+  keepArenas(level, ARENAS.map((a) => ({ ...a })));
+  if (hook) HOOK_SOLIDS.set(level, hookSolids);
+  void forts;
+  void BOSS_IDS;
+  return level;
+}
+
+/** DEBUG STARTS (`Level.sections`, `?at=<id>`): the spawn, every beat of the opening (ambushes, crossings, the glade,
+ *  the reveal), each arena's entry, each leg's start, each platforming line's start and each ink cache. A section stands
+ *  on the walked line facing the way on; `skip` = the bosses behind it (the leg's index). Poses are on the ground
+ *  (feet + FEET_LIFT) — `validateAscent` checks each like a checkpoint. */
+function ascentSections(level: Level): NonNullable<Level['sections']> {
+  const phys = new PhysicsWorld(level);
+  const out: NonNullable<Level['sections']> = [];
+  const skipAt = (x: number, z: number) => {
+    const leg = legAt(x, z);
+    return leg ? LEGS.indexOf(leg) : 0;
+  };
+  const add = (id: string, name: string, x: number, z: number, yaw: number, skip = skipAt(x, z)) => {
+    // feet on the highest ground under the body's footprint (a section on a sloping road stands clear of it)
+    const top0 = phys.terrainHeight(x, z) + 6;
+    const g = Math.max(...[[0, 0], [-0.35, -0.35], [0.35, -0.35], [-0.35, 0.35], [0.35, 0.35]].map(([dx, dz]) => phys.groundHeight(x + dx, z + dz, top0).y));
+    out.push({ id, name, pos: { x: r3(x), y: r3(g + FEET_LIFT), z: r3(z) }, yaw: r3(yaw), ...(skip ? { skip } : {}) });
+  };
+  /** The point `s` metres along a path (negative: from its end), facing along it. */
+  const along = (id: string, s: number): [number, number, number] => {
+    const pts = path(id).points;
+    const seg: number[] = [];
+    let total = 0;
+    for (let k = 1; k < pts.length; k++) seg.push((total += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][2] - pts[k - 1][2])));
+    let want = s < 0 ? total + s : s;
+    want = Math.max(0.01, Math.min(total - 0.01, want));
+    const k = seg.findIndex((v) => v >= want) + 1;
+    const [ax, , az] = pts[k - 1];
+    const [bx, , bz] = pts[k];
+    const t = (want - (seg[k - 2] ?? 0)) / ((seg[k - 1] - (seg[k - 2] ?? 0)) || 1);
+    return [ax + (bx - ax) * t, az + (bz - az) * t, yawTo(bx - ax, bz - az)];
+  };
+  /** The grove road's point nearest (x, z), a few metres before it (the way on ahead). */
+  const roadBefore = (x: number, z: number, back: number) => {
+    const pts = path('grove').points;
+    let best = 0;
+    for (let k = 1; k < pts.length; k++) if (Math.hypot(pts[k][0] - x, pts[k][2] - z) < Math.hypot(pts[best][0] - x, pts[best][2] - z)) best = k;
+    let s = 0;
+    for (let k = 1; k <= best; k++) s += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][2] - pts[k - 1][2]);
+    return along('grove', s - back);
+  };
+  const sp = level.spawns.player;
+  add('spawn', 'the spawn gate', sp.x, sp.z, level.spawns.playerYaw, 0);
+  for (const e of level.spawns.enemies) {
+    const amb = (e as { ambush?: { at: Vec3 } }).ambush;
+    if (!amb) continue;
+    const id = `ambush-${e.groupId}`;
+    if (out.some((q) => q.id === id)) continue;
+    const [x, z, yaw] = roadBefore(amb.at.x, amb.at.z, 14);
+    add(id, `before the ambush (group ${e.groupId})`, x, z, yaw);
+  }
+  for (const [id, name, c] of [
+    ['bridge', 'the plank bridge', CROSSINGS.bridge],
+    ['stones', 'the stepping stones', CROSSINGS.stones],
+    ['ford', 'the ford', CROSSINGS.ford],
+  ] as const) {
+    // (the plank bridge's start stands on its deck's south end: flat boards, the river ahead)
+    const [x, z, yaw] = roadBefore(c.x, c.z, id === 'bridge' ? 5 : 12);
+    add(id, name, x, z, yaw);
+  }
+  {
+    const [x, z, yaw] = roadBefore(CAMP_FIRE.x, CAMP_FIRE.z, 22);
+    add('glade', 'arriving at the sakura glade', x, z, yaw);
+    const [rx, rz, ryaw] = along('grove', -2);
+    add('reveal', 'the reveal: the river and the first fort', rx, rz, ryaw);
+  }
+  // arenas: entry (the floor path's start), legs: the first path of each later leg
+  for (const [id, name, pathId] of [
+    ['A1-entry', "the Bandit King's camp, at its gate", 'A1-floor'],
+    ['A2-entry', "the Dragon Empress's court, at its gate", 'A2-floor'],
+    ['A3-entry', "the Hollow Ronin's shrine, at its gate", 'A3-floor'],
+    ['A4-entry', "the Shogun's temple court, at its gate", 'A4-floor'],
+  ] as const) {
+    const [x, z, yaw] = along(pathId, 1.5);
+    add(id, name, x, z, yaw);
+  }
+  // a later leg starts on the previous arena's floor by its exit, that boss skipped (a flat, free floor)
+  for (const leg of LEGS.slice(1)) {
+    const prev = LEGS[LEGS.indexOf(leg) - 1];
+    const floor = prev.paths.find((id) => id.endsWith('-floor'))!;
+    const [x, z, yaw] = along(floor, -3);
+    add(`leg-${LEGS.indexOf(leg) + 1}`, `${leg.id} — its start (past the ${floor.replace('-floor', '')} boss)`, x, z, yaw, LEGS.indexOf(leg));
+  }
+  for (const r of level.routes ?? []) add(`line-${r.id}`, `line start: ${r.id} (${r.kind})`, r.start.x, r.start.z, yawTo(r.end.x - r.start.x, r.end.z - r.start.z));
+  for (const pk of level.pickups ?? []) add(`cache-${pk.id}`, `ink cache ${pk.id}`, pk.pos.x, pk.pos.z, 0);
+  return out;
+}
+
+/** Spawns of a class (by the planned class string). */
+export const spawnsOfClass = (level: Level, cls: string): EnemySpawn[] => level.spawns.enemies.filter((e) => (e as unknown as { class?: string }).class === cls);

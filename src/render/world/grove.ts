@@ -10,7 +10,7 @@ import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
 import { horizonCrown, plantGeometry, type Plant } from './trees';
 import { fanBrush } from './foliage';
-import { frost } from './snow';
+import { frost, snowBand } from './snow';
 
 export const treeKey = (x: number, z: number) => `${Math.round(x * 1000)}:${Math.round(z * 1000)}`;
 
@@ -157,7 +157,7 @@ export class Grove {
   private eye = new T.Vector3(Infinity, Infinity, Infinity);
   readonly meshes: T.InstancedMesh[] = [];
 
-  constructor(level: Level, paths = new WalkingPaths(level.paths)) {
+  constructor(level: Level, paths = new WalkingPaths(level.paths), gladeTree?: Vec3) {
     const trunks = trunkCenters(level, this.stems), paired = new Map<Plant, number>();
     const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, slope?: Zone, hillside = false) => {
       // Include the outer blades, not just the root. Cull after drawing
@@ -216,7 +216,7 @@ export class Grove {
         stem.bark=maple(kind)?1:kind==='blossom'?2:0;
         if(maple(kind)||(kind==='blossom' && scale<1.65)) stem.fork(yaw);
         if (!rigid) { stem.active = false; this.stems.push(stem); }
-        this.trees.push({ kind, seed, stem, matrix, scenery: !rigid });
+        this.trees.push({ kind, seed, stem, matrix, scenery: !rigid, glade: p===gladeTree });
       }
     };
     const terrain = this.terrain = new Heightfield(level.terrain);
@@ -250,29 +250,40 @@ export class Grove {
       }
     }
     if (!this.stands.size) return;
-    const materials = new Map<boolean | 'bamboo', T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
+    // Fallback pines and cedars share a brush with grass, but not its shader
+    // in a snow level. One owner per stamp; the whole grove retires together.
+    const winter=!!snowBand(level.backdrop);
+    const surface=(kind:Plant)=>kind==='bamboo' ? 'bamboo' :
+      winter && (kind==='pine'||kind==='cedar') ? 'needles' : kind==='blossom'||maple(kind) ? 'blossom' : 'green';
+    const materials = new Map<ReturnType<typeof surface>, T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
+    let green:T.Texture|undefined;
     this.activeStands = Array.from(this.stands.values());
     for (const stand of this.activeStands) {
       if (stand.kind === 'bamboo') this.bambooStands.push(stand);
-      const blossom = stand.kind==='bamboo' ? 'bamboo' : stand.kind === 'blossom' || maple(stand.kind);
-      if (!materials.has(blossom)) {
+      const key = surface(stand.kind);
+      if (!materials.has(key)) {
         const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
-        if(blossom==='bamboo') material.defines={...material.defines,INK_CANE_TIPS:1};
-        if(blossom==='bamboo') frost(material,level.backdrop);
-        const stamp = fanBrush(blossom===true);
-        material.map = stamp;
+        if(key==='bamboo') material.defines={...material.defines,INK_CANE_TIPS:1};
+        if(key==='bamboo'||key==='needles') frost(material,level.backdrop);
+        if(key!=='blossom' && green) material.map=green;
+        else {
+          const stamp=fanBrush(key==='blossom');
+          if(key!=='blossom') green=stamp;
+          material.map=stamp;
+          material.addEventListener('dispose', () => stamp.dispose());
+        }
         material.alphaTest = .15;
-        material.addEventListener('dispose', () => stamp.dispose());
         material.shadowSide = T.DoubleSide;
-        materials.set(blossom, material);
+        materials.set(key, material);
       }
-      this.meshes.push(...stand.build(materials.get(blossom)!, templates, terrain));
+      this.meshes.push(...stand.build(materials.get(key)!, templates, terrain));
     }
     // One draw per species across all distant stands, not one per spatial bucket.
     for (const [kind, size] of paired) {
-      const { map, alphaTest } = materials.get(kind==='bamboo'?'bamboo':kind === 'blossom' || maple(kind))!;
+      const key=surface(kind);
+      const { map, alphaTest } = materials.get(key)!;
       const wash = new T.MeshBasicMaterial({ map, alphaTest, vertexColors: true, side: T.DoubleSide });
-      if(kind==='bamboo') frost(wash,level.backdrop);
+      if(key==='bamboo'||key==='needles') frost(wash,level.backdrop);
       const mesh = new T.InstancedMesh(horizonCrown(kind), wash, size);
       mesh.geometry.computeBoundingSphere();
       mesh.frustumCulled = false; // CPU culling uses the combined bark + fan sphere.

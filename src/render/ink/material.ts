@@ -96,10 +96,18 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
     Object.assign(shader.uniforms, uniforms, {
       inkShade: { value: shade }, inkCustom: { value: shadowColor !== undefined }, inkScale: { value: scale },
     });
-    shader.vertexShader = `varying vec3 inkPos;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `
+    const bloom=nature==='bloom' ? 'varying float bloomTier;' : '';
+    shader.vertexShader = `${bloom}\nvarying vec3 inkPos;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `
       inkPos = position;
+      #ifdef INK_BLOOM
+        bloomTier=0.;
+        #ifdef USE_INSTANCING
+          bloomTier=smoothstep(10.,17.,length(instanceMatrix[0].xyz));
+        #endif
+      #endif
       #include <begin_vertex>`);
     shader.fragmentShader = `${inkWash}
+      ${bloom}
       varying vec3 inkPos;
       uniform vec3 inkShade;
       uniform float inkScale;
@@ -130,7 +138,14 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
           outgoingLight = mix(mix(red,gold,tip),outgoingLight,.2);
         #elif defined(INK_BLOOM)
           vec3 rose = mix(vec3(.42,.066,.065),vec3(1.,.77,.679),i);
-          outgoingLight = mix(rose,outgoingLight,.19);
+          // Plum ink beneath the old cherry's low sprays, clean paper at
+          // the tips. Use model-space height so a raking bough stays lit.
+          float tipped=smoothstep(.42,.92,inkPos.y+.21*(wet.b-.5));
+          float blush=clamp(.50*i+.63*tipped,0.,1.);
+          vec3 petals=mix(vec3(.29,.043,.085),vec3(1.,.55,.54),blush);
+          petals=mix(petals,vec3(1.,.88,.82),smoothstep(.63,.99,blush));
+          petals=mix(rose,petals,.8);
+          outgoingLight = mix(mix(rose,petals,bloomTier),outgoingLight,.19);
         #else
           outgoingLight = mix(vec3(.009,.014,.019),vec3(.098,.147,.14),i*i)*.71 + .42*outgoingLight;
         #endif

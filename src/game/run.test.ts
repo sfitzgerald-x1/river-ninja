@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GameEvents } from '../core/contract';
 import { EventBus } from '../core/events';
-import { EndClock, RunTracker, SHARE_REVEAL_S, formatRunTime, shareIntentUrl, shareText } from './run';
+import { EndClock, RunTracker, SHARE_REVEAL_S, formatRunTime, levelLink, shareIntentUrl, shareText } from './run';
 
 const PLAYER = 1;
 const GAME = 'https://example.test/river-ninja/game.html';
@@ -21,6 +21,22 @@ function run(seconds: number, kills: number) {
 }
 
 describe('RunTracker (four-boss run, share to X)', () => {
+  it('a practice start that skipped three forts counts them: beating the Shogun wins', () => {
+    const bus = new EventBus<GameEvents>();
+    const t = new RunTracker(bus, () => PLAYER, () => GAME, () => 1000);
+    t.start(3);
+    expect(t.view().bosses).toBe(3);
+    boss(bus, 'banditKing'); // already behind: ignored
+    expect(t.view().bosses).toBe(3);
+    boss(bus, 'shogun');
+    t.step(0);
+    expect(t.view().state).toBe('won');
+    t.start(); // a real restart counts from zero again
+    expect(t.view().bosses).toBe(0);
+    t.start(99); // clamped: never pre-won
+    expect(t.view().bosses).toBe(3);
+  });
+
   it('counts only the player’s kills and runs the clock while running', () => {
     const { bus, t } = run(12.5, 3);
     kill(bus, 77); // an enemy killing something does not count
@@ -165,3 +181,24 @@ describe('RunTracker (four-boss run, share to X)', () => {
     }
   });
 });
+
+describe('levelLink: the shared game link opens the level that was played', () => {
+  const base = 'https://example.test/river-ninja/game.html';
+  it('the valley (default) shares the bare link', () => {
+    expect(levelLink(base, new URLSearchParams(''))).toBe(base);
+  });
+  it('an ascent run shares ?level=ascent (+ a non-default seed), never practice params', () => {
+    expect(levelLink(base, new URLSearchParams('level=ascent'))).toBe(`${base}?level=ascent`);
+    expect(levelLink(base, new URLSearchParams('level=ascent&seed=3&yaw=1&test=1'))).toBe(`${base}?level=ascent&seed=3`);
+    expect(levelLink(`${base}?ref=x`, new URLSearchParams('level=ascent'))).toBe(`${base}?ref=x&level=ascent`);
+  });
+  it('a VITE_GAME_URL override with a fragment or its own level/seed: params set before the fragment, never duplicated', () => {
+    expect(levelLink(`${base}#play`, new URLSearchParams('level=ascent&seed=2'))).toBe(`${base}?level=ascent&seed=2#play`);
+    expect(levelLink(`${base}?level=valley&seed=9`, new URLSearchParams('level=ascent'))).toBe(`${base}?level=ascent`);
+  });
+  it('a valley run strips a stale level/seed from the base, keeping unrelated params and the fragment', () => {
+    expect(levelLink(`${base}?level=ascent&seed=9#play`, new URLSearchParams(''))).toBe(`${base}#play`);
+    expect(levelLink(`${base}?ref=x&level=ascent`, new URLSearchParams('level=valley'))).toBe(`${base}?ref=x`);
+  });
+});
+
