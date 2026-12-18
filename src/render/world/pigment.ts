@@ -305,7 +305,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
               // the track dissolve once more on the sunlit far bank.
               vec2 bend=(p.xz-toll)*vec2(.033,.041);
               float nearBank=(1.-smoothstep(.49,1.44,dot(bend,bend)))*smoothstep(.04,.46,bend.x);
-              col*=1.-nearBank*(1.-mask)*vec3(.55,.42,.63)*(.91+.79*grain);
+              col*=1.-nearBank*(1.-mask)*vec3(.27,.23,.31)*(.91+.79*grain);
               col+=nearBank*vec3(.19,.078,.015)*mask*wear;
             #endif
             // Retain grounded rock contacts without blackening the road
@@ -806,31 +806,22 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
         #endif
         #ifdef TOLL
         {
-          // A dark jade reach separates the two banks. Broken paper-white
-          // ribbons follow run (downstream), not the camera or world axes.
+          // Carry the upstream wash through the crossing. A little grey
+          // jade settles only in pools; reserve lifted paper for the piles.
           vec2 toBridge=p.xz-landing;
-          float reach=1.-smoothstep(31.,73.,length(toBridge));
-          float chop=texture2D(field,vec2(x*.72,s*.057)).g-.5;
-          // Reuse the antialiased moving strokes; break them into irregular
-          // highlights rather than parallel rows of subpixel white lines.
-          float lace=current(-.47,.027,1.25,6.3,.79)+current(.19,.039,4.2,9.5,.98);
-          if(reach>0.) {
-            float fleck=smoothstep(.36,.79,bloom+.43*tooth+.19*sin(s*4.1+13.*x));
-            lace*=.42+fleck;
-            float shore=smoothstep(.74,.98,abs(x)+.13*tooth);
-            vec3 jade=mix(vec3(.082,.26,.27),vec3(.009,.061,.12),.64*pools+.33*shore+.21*tooth);
-            jade+=vec3(.195,.273,.235)*smoothstep(-.16,.31,chop+tooth+.15*sin(s*.54+11.*x));
-            jade*=.38+.62*smoothstep(.9,4.8,abs(toBridge.y+.46*tooth));
-            #if PILE_COUNT > 0
-              for(int j=0;j<PILE_COUNT;j++) {
-                vec2 q=p.xz-piles[j].xy;
-                float wake=length(q*vec2(1.,.81))-piles[j].z+.06*tooth;
-                lace+=1.-smoothstep(.027,.15,abs(wake-.073));
-                lace+=fleck*(1.-smoothstep(.018,.077,abs(wake-.39-.14*chop)));
-              }
-            #endif
-            col=mix(col,jade+vec3(.83,.97,.92)*min(1.,lace+.34*shore*fleck),reach);
-          }
+          float reach=1.-smoothstep(18.,53.,length(toBridge));
+          float shore=smoothstep(.76,.99,abs(x)+.11*tooth);
+          float shade=1.-smoothstep(.95,4.8,abs(toBridge.y+.46*tooth));
+          col=mix(col,vec3(.19,.29,.275),.32*pools*reach);
+          col*=1.-reach*(.13+.12*shore+.34*shade);
+          #if PILE_COUNT > 0
+            if(shade>0. && reach>0.) for(int j=0;j<PILE_COUNT;j++) {
+              vec2 offset=p.xz-piles[j].xy;
+              float wake=length(offset*vec2(1.,.81))-piles[j].z+.06*tooth;
+              float lift=1.-smoothstep(.024,.15,abs(wake-.073));
+              col=mix(col,vec3(.79,.84,.84),lift*(.4+.58*tooth));
+            }
+          #endif
         }
         #endif
         col=mix(col,vec3(.03,.09,.15),clamp(ink,0.,.9));

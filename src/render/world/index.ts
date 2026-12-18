@@ -113,10 +113,7 @@ export class InkWorldRenderer implements WorldRenderer {
       batches.get(key)!.push(draw);
     }
     const terrain = new Heightfield(level.terrain);
-    if(toll) batch(toll.bridge.box.max,f=>{
-      const {grass,chips}=tollBanks(toll,level,terrain,paths);
-      f.litter(grass); f.shingle(chips,terrain);
-    },true);
+    if(toll) batch(toll.bridge.box.max,f=>f.litter(tollBanks(toll,terrain,paths)),true);
     // The solid owns the complete contact surface. Paired decor contributes
     // branches only; changing its scale, yaw or LOD must never move the bark.
     const { walls, hanging } = vineRoutes(level.solids, level.zones);

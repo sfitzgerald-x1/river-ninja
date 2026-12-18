@@ -4,7 +4,7 @@ import { Rng } from '../../core/math';
 import { riverSample } from '../../core/physics';
 import { Architecture } from './architecture';
 import type { Heightfield } from '../../core/terrain';
-import { trail, type WalkingPaths } from './paths';
+import type { WalkingPaths } from './paths';
 import { Strokes } from './trees';
 
 /** The ascent's toll crossing runs west from the road. Group 2001 owns
@@ -26,9 +26,9 @@ export type Crossing=NonNullable<ReturnType<typeof tollCrossing>>;
 
 /** Break the waterline with spaced clumps, rather than running a fence
  * of foliage along it. Each foot is sampled against the actual slope. */
-export function tollBanks(site:Crossing,level:Level,field:Heightfield,paths:WalkingPaths) {
+export function tollBanks(site:Crossing,field:Heightfield,paths:WalkingPaths) {
   const {river,bridge}=site,r=new Rng(bridge.id+651);
-  const grass=new Strokes(false,r), chips:{x:number;z:number;size:number}[]=[];
+  const grass=new Strokes(false,r);
   function clump(x:number,z:number,scale:number) {
     if(paths.overlaps(x,z,.83) || field.normal(x,z).y<.78) return;
     const y=field.height(x,z),base=new T.Vector3(x,y-.036,z);
@@ -37,43 +37,31 @@ export function tollBanks(site:Crossing,level:Level,field:Heightfield,paths:Walk
       const p=new T.Vector3(x+reach*Math.sin(a),y+scale*r.range(.15,.78),z+reach*Math.cos(a));
       grass.blade(base,p,a,r.range(.029,.064),r.pick(['#354632','#6a6937','#5c5336','#939147']));
     }
-    if(r.chance(.24)) {
+    if(r.chance(.54)) {
       const seed=new T.Vector3(x-.2*scale,y+.95*scale,z+.14*scale);
       grass.stem(base,seed,.014,.009,'#755339',3);
       grass.stem(seed,seed.clone().add(new T.Vector3(-.14,.21,.071)),.048,.023,'#f2c579',3);
     }
-    if(r.chance(.62)) chips.push({x,z,size:r.range(.19,.63)});
   }
   for(let i=1;i<river.points.length;i++) {
     const a=river.points[i-1],b=river.points[i], dx=b.x-a.x,dz=b.y-a.y,len=Math.hypot(dx,dz);
     if(len<.01 || Math.hypot(a.x-site.x,a.y-site.z)>len+46) continue;
-    for(let s=r.range(0,2.6);s<len;s+=r.range(1.6,4.1)) {
+    for(let s=r.range(0,5.5);s<len;s+=r.range(4.2,8.3)) {
       const t=s/len,x=a.x+t*dx,z=a.y+t*dz;
       if(Math.abs(z-site.z)<3.8 || Math.hypot(x-site.x,z-site.z)>45) continue;
-      for(const side of [-1,1]) if(r.chance(.74)) {
+      for(const side of [-1,1]) if(r.chance(.62)) {
         const bank=T.MathUtils.lerp(river.widths[i-1],river.widths[i],t)/2;
-        for(let j=0;j<6;j++) {
-          const u=side*(bank+r.range(.05,1.54)),v=r.range(-1.35,1.35);
+        const stems=r.int(2,5);
+        for(let j=0;j<stems;j++) {
+          const u=side*(bank+r.range(.06,.76)),v=r.range(-.88,.88);
           const px=x+(v*dx-u*dz)/len,pz=z+(v*dz+u*dx)/len;
-          if(Math.abs(pz-site.z)>2.4) clump(px,pz,r.range(.46,.95));
+          if(Math.abs(pz-site.z)>2.4) clump(px,pz,r.range(.69,1.02));
         }
       }
     }
   }
-  const road=level.paths?.find(p=>p.id==='toll-road');
-  if(road) {
-    const knots=trail(road);
-    for(let j=2;j<knots.length;j+=r.int(3,7)) {
-      const a=knots[j],t=a.clone().sub(knots[j-1]).normalize();
-      if(a.x<bridge.box.max.x+3.6) continue;
-      for(const side of [-1,1]) for(let k=0;k<3;k++) {
-        const u=side*(road.width/2+r.range(.92,2.91)),v=r.range(-1.1,1.1);
-        clump(a.x+u*t.z+v*t.x,a.z-u*t.x+v*t.z,r.range(.31,.61));
-      }
-    }
-  }
   const g=grass.finish();g.setAttribute('patina',g.getAttribute('color'));
-  return {grass:g,chips};
+  return g;
 }
 
 const ink='#23232b', cedar='#823e28', wood='#83604a', bark='#4e3832';
@@ -209,11 +197,11 @@ export abstract class TollKit extends Architecture {
       const span=Math.max(w,d), depth=Math.min(w,d), count=Math.max(1,Math.round(span/.46)), pitch=span/count;
       // Back every joint right out to the shoulders, including the short
       // vault runs. Only the last four centimetres break the skyline.
-      const crest=h-.04, band=Math.min(.43,h*.15);
+      const crest=h-.04, band=Math.min(.6,h*.18);
       this.box('#302528',0,crest/2,0,span,crest,.86*depth);
-      this.box(bark,0,crest-band/2,0,span,band,depth);
+      this.box(ink,0,crest-band/2,0,span,band,depth);
       for(let i=0;i<count;i++) {
-        const x=(i+.5)*pitch-span/2, tip=band*r.range(.66,1);
+        const x=(i+.5)*pitch-span/2, tip=band*r.range(.55,1);
         this.add(shaft,r.pick([wood,cedar,bark,'#684633']),x,(h-tip)/2,0,pitch,h-tip,depth);
         this.add(spike,r.pick(['#be8756','#94542d','#d29b60']),x,h-tip/2,0,pitch,tip,depth+.018);
         if(i%4===1) for(const f of [.36,.72]) for(const k of [-1,0,1])

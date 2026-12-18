@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { expect, it, vi } from 'vitest';
 import { Heightfield } from '../../core/terrain';
+import { riverSample } from '../../core/physics';
 import { buildAscent } from '../../world';
 import { Forms } from './forms';
 import { SlidingGate } from './gate';
@@ -102,15 +103,18 @@ it('keeps the deck continuous across joints, and both flags and bindings outside
   }
 });
 
-it('keeps all new rushes and scree off the road and out of the gate',()=>{
+it('keeps the reed clusters at the waterline, off the road and out of the gate',()=>{
   const terrain=new Heightfield(level.terrain),paths=new WalkingPaths(level.paths);
-  const {grass,chips}=tollBanks(site,level,terrain,paths),p=grass.attributes.position;
+  const grass=tollBanks(site,terrain,paths),p=grass.attributes.position;
   expect(p.count).toBeGreaterThan(500);
-  expect(chips.length).toBeGreaterThan(10);
-  expect(chips.every(c=>!paths.overlaps(c.x,c.z,c.size*.5))).toBe(true);
-  let onRoad=0;
-  for(let i=0;i<p.count;i++) if(paths.overlaps(p.getX(i),p.getZ(i),0)) onRoad++;
+  let onRoad=0,fromBank=0;
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i),z=p.getZ(i),sample=riverSample(site.river,x,z)!;
+    if(paths.overlaps(x,z,0)) onRoad++;
+    fromBank=Math.max(fromBank,Math.abs(sample.dist-sample.halfWidth));
+  }
   expect(onRoad).toBe(0);
+  expect(fromBank).toBeLessThan(1.6);
   grass.dispose();
 });
 
