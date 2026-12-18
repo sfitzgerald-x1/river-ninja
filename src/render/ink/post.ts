@@ -37,9 +37,11 @@ const composite = `
     // silhouette. Otherwise a dark roof against the sky has no visible margin.
     float front=min(min(l,r),min(t,b));
     float rim=smoothstep(.09,.38,(z-front)/z)*exp(-.00053*front*front);
-    vec3 base = texture2D(pigment,st).rgb;
-    vec3 bleed = (texture2D(pigment,st-x).rgb+texture2D(pigment,st+x).rgb+
-      texture2D(pigment,st-y).rgb+texture2D(pigment,st+y).rgb)*.25;
+    vec4 mid=texture2D(pigment,st);
+    vec4 left=texture2D(pigment,st-x), right=texture2D(pigment,st+x);
+    vec4 down=texture2D(pigment,st-y), up=texture2D(pigment,st+y);
+    vec3 base=mid.rgb;
+    vec3 bleed=(left.rgb+right.rgb+down.rgb+up.rgb)*.25;
     float wet=clamp(.14+grain*3.+.067*pressure,.04,.32);
     vec3 color=mix(base,bleed,wet);
     color=mix(color,min(bleed,base),stroke*wet);
@@ -52,6 +54,11 @@ const composite = `
     float autumn=smoothstep(.26,.59,base.r)*smoothstep(.036,.095,base.g)*
       (1.-smoothstep(.16,.41,base.b))*smoothstep(.22,.49,base.r-base.g);
     line*=1.-.75*autumn;
+    // The opaque wash stores nib pressure in alpha (normally 1). Use the
+    // foremost tap on both sides of a silhouette: a character in front of
+    // a chipped rock still gets its full outline. Reuse the bleed samples.
+    float nib=z<=front ? mid.a : front==l ? left.a : front==r ? right.a : front==b ? down.a : up.a;
+    line*=nib;
     color=mix(color,vec3(.001,.002,.003),line);
     float haze=smoothstep(29.,165.,z)*(1.-smoothstep(.84,1.,z/planes.y));
     color=mix(color,vec3(.93,.91,.86),haze*(.19+grain*.9));
