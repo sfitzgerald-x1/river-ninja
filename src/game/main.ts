@@ -39,7 +39,16 @@ const DEBUG_UI = import.meta.env.DEV || params.has('debug');
 const debugStart = resolveDebugStart(params, level, sim.physics);
 if (debugStart) applyDebugStart(level, debugStart);
 // after the debug start: the controller snapshots the arena seals into solids at construction
-const gates = new GateController(sim); // fort gates close while a shogun is engaged
+// fort gates close while a shogun is engaged: behind the player, never on him or between him and the camera
+const camSeg = { from: cam.target, to: { x: 0, y: 0, z: 0 } };
+const gates = new GateController(sim, {
+  swing: true,
+  camera: () => {
+    camSeg.from = cam.target;
+    cam.idealEye(camSeg.to);
+    return camSeg;
+  },
+});
 
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
@@ -102,7 +111,9 @@ cam.snap(player.pos, level.spawns.playerYaw);
 // --- renderers ---------------------------------------------------------------------------------
 const world = components.createWorldRenderer();
 world.init(level, stage.scene, stage.renderer, sim.events);
-sim.events.on('gate', ({ fortId, closed, seal }) => (seal ? world.setSealOpen?.(fortId) : world.setGateClosed?.(fortId, closed)));
+sim.events.on('gate', ({ fortId, closed, seal, closeIn }) =>
+  seal ? world.setSealOpen?.(fortId) : closeIn !== undefined ? world.setGateClosing?.(fortId, closeIn, sim.time) : world.setGateClosed?.(fortId, closed),
+);
 const chars = components.createCharacterRenderer();
 chars.init(stage.scene);
 // the sim time an in-step event belongs to (the end of that step; slow-motion steps are shorter than FIXED_DT)

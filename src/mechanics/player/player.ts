@@ -1,7 +1,7 @@
 // The Player actor (3D): composes the parkour Motor + Health + an injected PlayerCombatModule and implements
 // PlayerActor. Follows the per-step order, the receiveHit flow, the no-stale-state rules and the hazard rule of
 // docs/mechanics/plan.md §1.1 (reference: shared/testing/stubs.ts StubPlayer).
-import type { AbilityId, Awareness, CharacterView, ControlCue, GameEvents, HitInfo, SimContext } from '../../core/contract';
+import type { AbilityId, Awareness, CharacterView, Checkpoint, ControlCue, GameEvents, HitInfo, SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
@@ -284,6 +284,10 @@ export class Player implements PlayerActor {
     this.passThrough.clear();
     this.waterRetryT = 0;
     this.body.reset(pos, ctx.physics);
+    // P-ANCHORS: a respawn at an explicit pose moves every hazard-return anchor there (a hazard soon after must return
+    // him near where he respawned, never back to an older shoreline / checkpoint)
+    this.lastPhysics = ctx.physics;
+    this.resetHazardReturnAnchors();
     this.health.reset();
     this.deadTime = 0;
     this.regenT = 0;
@@ -298,6 +302,36 @@ export class Player implements PlayerActor {
       this.onSpawn({ ...e, pos: { ...this.body.pos } });
     }
   }
+
+  /**
+   * P-ANCHORS: put EVERY hazard-return anchor at the nearest VALID return pose to where the player is now (the current
+   * pose when it validates; else the nearest within MOVE.safeReturnRadius — the RETURN_POSE rules, as the return search
+   * applies them). The anchors the return search consults, all of them (add any new one here):
+   *   - motor `shore`      — the last dry, hazard-free grounded pose (the search's first base)
+   *   - motor `lastSafe`   — the last safe ground (its second base)
+   *   - `respawnPoint`     — the checkpoint anchor (copied to the motor's `checkpoint` before every search; also where an
+   *                          auto-respawn puts him) — and `checkpointId` is cleared (no plain checkpoint is current)
+   *   (the level spawn is the search's last base: level data, not an anchor — unchanged)
+   * Idempotent; no event, no heal, no change to velocity, abilities or health. When nothing near validates (in the air
+   * over a pit, in deep water…) nothing changes: the previous anchors stay, so this call never makes a hazard lethal.
+   * Uses the physics of the last simulated step; before any step it takes effect at the start of the next one.
+   */
+  resetHazardReturnAnchors(): void {
+    const ph = this.lastPhysics;
+    if (!ph) {
+      this.pendingAnchorReset = true;
+      return;
+    }
+    this.pendingAnchorReset = false;
+    const pose = this.body.resetReturnAnchors(ph);
+    if (!pose) return;
+    this.respawnPoint = { ...pose };
+    // (review S2: a spawn-style baseline — no plain checkpoint is "current" any more, so the next one he reaches, the
+    //  same id he held before included, takes over and emits its id once; this call itself emits nothing)
+    this.checkpointId = null;
+  }
+  private lastPhysics: SimContext['physics'] | null = null;
+  private pendingAnchorReset = false;
 
   /** Teleport without healing or events (POC T key). Ignored while dead (use respawn). */
   teleport(pos: Vec3, ctx: SimContext, yaw?: number): void {
@@ -380,6 +414,8 @@ export class Player implements PlayerActor {
     const m = this.body;
     this.cam = { pos: { ...ctx.input.cameraPos }, yaw: ctx.input.cameraYaw };
     this.bindEvents(ctx.events); // (fallback: idempotent — the game binds right after sim.add)
+    this.lastPhysics = ctx.physics;
+    if (this.pendingAnchorReset) this.resetHazardReturnAnchors();
     if (this.pendingSpawn && this.pendingSpawn.duration <= 0 && this.alive()) {
       // an instant spawn: place and carry on this very step, nothing locked
       const e = this.pendingSpawn;
@@ -673,16 +709,32 @@ export class Player implements PlayerActor {
     }
   }
 
+  /**
+   * Legacy (PLAIN) checkpoints: in range (PLAYER.checkpointRadius in plan and height) the player is healed to full, and
+   * the NEAREST one in range becomes the respawn point and the hazard-return anchor, with one `checkpoint` event when it
+   * CHANGES (P-SHRINE: two plain checkpoints in range used to alternate and emit both every tick). Shrines
+   * (`Checkpoint.shrine`) are resume points for the game shell, not checkpoints: never healed at, never an event, never
+   * a respawn / hazard-return pose.
+   */
   private checkpoints(ctx: SimContext): void {
+    let near: Checkpoint | null = null;
+    let best = Infinity;
     for (const cp of ctx.level.checkpoints) {
-      if (distXZ(cp.pos, this.body.pos) > PLAYER.checkpointRadius || Math.abs(cp.pos.y - this.body.pos.y) > PLAYER.checkpointRadius) continue;
-      if (this.health.hp < this.health.max) this.health.heal(this.health.max);
-      if (this.checkpointId !== cp.id) {
-        this.checkpointId = cp.id;
-        this.respawnPoint = { ...cp.pos };
-        this.body.checkpoint = { ...cp.pos };
-        ctx.events.emit('checkpoint', { id: cp.id, pos: { ...cp.pos } });
+      if (cp.shrine) continue;
+      const d = distXZ(cp.pos, this.body.pos);
+      if (d > PLAYER.checkpointRadius || Math.abs(cp.pos.y - this.body.pos.y) > PLAYER.checkpointRadius) continue;
+      if (d < best) {
+        best = d;
+        near = cp;
       }
+    }
+    if (!near) return;
+    if (this.health.hp < this.health.max) this.health.heal(this.health.max);
+    if (this.checkpointId !== near.id) {
+      this.checkpointId = near.id;
+      this.respawnPoint = { ...near.pos };
+      this.body.checkpoint = { ...near.pos };
+      ctx.events.emit('checkpoint', { id: near.id, pos: { ...near.pos } });
     }
   }
 
