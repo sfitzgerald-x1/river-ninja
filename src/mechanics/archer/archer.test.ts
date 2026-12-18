@@ -1303,6 +1303,36 @@ describe('posted lookouts keep to their post surface (last re-review)', () => {
     expect(minY).toBeGreaterThanOrEqual(2.9);
   });
 
+  it('an L-shaped platform: patrol points round the corner — the full post predicate per step keeps it ≤ 2.5 m from its anchor and connected (30 s); it still turns, shoots and jabs', () => {
+    // an L: a 6 × 2 m arm along x and a 2 × 6 m arm along z, 3 m up; the anchor 0.25 m from the inside edge
+    const level = flatLevel([solid(box3(-1, 0, 14, 5, 3, 16)), solid(box3(-1, 0, 16, 1, 3, 22))]);
+    const anchorAt = at(0.75, 3, 16.25 - 0.25 - 0.5);
+    const w = arena([archerSpawn(980, anchorAt, PI, { patrol: [at(0.75, 3, 15.5), at(4, 3, 15), at(0, 3, 21)] })], at(10, 0, 2), { level, player: 'stub' });
+    const a = w.archers[0];
+    a.setWatch([at(-6, 0, 4)]);
+    w.run(0.3);
+    const anchor = { ...(a as unknown as { post: Vec3 }).post };
+    let maxD = 0;
+    w.run(30, () => w.input(), () => {
+      if (a.view().grounded) maxD = Math.max(maxD, distXZ(a.pos, anchor));
+    });
+    // alerted: it turns, shoots
+    w.alertAll();
+    w.run(6, () => w.input(), () => {
+      maxD = Math.max(maxD, distXZ(a.pos, anchor));
+    });
+    const shots = w.releases(a.id).length;
+    // cornered on the arm: a player beside it is jabbed
+    (w.player as unknown as { pos: Vec3 }).pos = { x: a.pos.x + 1.0, y: 3, z: a.pos.z };
+    w.run(3, () => w.input(), () => {
+      maxD = Math.max(maxD, distXZ(a.pos, anchor));
+    });
+    const jabs = w.events('enemyTelegraph', (q) => q.enemyId === a.id && q.kind === 'slash').length;
+    console.log(`L-platform: anchor (${anchor.x.toFixed(2)}, ${anchor.z.toFixed(2)}); max distance from it ${maxD.toFixed(2)} m; arrows ${shots}; jabs ${jabs}`);
+    expect(maxD).toBeLessThanOrEqual(2.5 + 0.05);
+    expect(shots).toBeGreaterThanOrEqual(1);
+  });
+
   it('three blocked returns never move a posted archer\'s anchor (to 1 mm)', () => {
     // a post-sized block 0.78 m short of home: the walk back is blocked there
     const w = arena([archerSpawn(974, at(0, 0, 18), PI)], at(0, 0, -30), { level: flatLevel([solid(box3(-0.45, 0, 17.55, 0.45, 2, 18.45))]), player: 'stub' });

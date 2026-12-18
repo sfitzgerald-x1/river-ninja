@@ -735,7 +735,7 @@ export class ArcherActor implements EnemyActor {
       const ax = this.pos.x + (this.wish.x / l) * (R + 0.25);
       const az = this.pos.z + (this.wish.z / l) * (R + 0.25);
       const g = this.standY(ctx.physics, ax, az, this.pos.y + 0.5);
-      if (Math.abs(g - this.post.y) > ARCHER_AI.postSurfaceDy || Math.hypot(ax - this.post.x, az - this.post.z) > ARCHER_AI.postRadius) {
+      if (!this.onPostSurface(ctx.physics, { x: ax, y: g, z: az })) {
         this.steer.clearOutputs(); // ALL steering outputs: move, jump (no hop / vault onto another surface either)
         this.wish = { x: 0, z: 0 };
         this.postHeld = true;
@@ -874,7 +874,7 @@ export class ArcherActor implements EnemyActor {
       if (hazardAt(phys, { x, y: g.y, z }, 0.12)) break;
       if (!phys.isFree(bodyBox({ pos: { x, y: g.y + 0.06, z }, radius: R * 0.9, height: H - 0.1 }))) break;
       // a posted lookout keeps to its post's surface: the anchor's height band, within postRadius (connected by walking it)
-      if (keep && (Math.abs(g.y - this.post.y) > ARCHER_AI.postSurfaceDy || Math.hypot(x - this.post.x, z - this.post.z) > ARCHER_AI.postRadius)) break;
+      if (keep && !this.onPostSurface(phys, { x, y: g.y, z })) break; // the full predicate per sample: band, disc AND connected
       prevY = g.y;
       ok = s;
     }
