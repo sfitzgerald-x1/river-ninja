@@ -870,7 +870,7 @@ export const SHOGUN_MASTER = {
   chain: { telegraph: 0.5, gaps: [0.35, 0.6], range: 2.6, arcDeg: 140, damage: 2, lastDamage: 2, recover: 0.9 }, // the third cut is delayed. damage 2 (was 1): measured with stand-in abilities, a decent player wins 14 of 20 instead of 19 of 20; skilled still 20 of 20
   counter: { lightHits: 2, within: 0.8, sidestep: 0.25, telegraph: 0.35, damage: 2, recover: 0.8 },
   rush: { telegraph: 0.6, distance: 10, time: 0.25, halfWidth: 1.0, damage: 2, recover: 0.9, minRange: 5 },
-  fire: { levitate: 2.0, charge: 1.0, burn: 4, patchRadius: 2.2, bolts: 3, breakShurikens: 4, breakStun: 1.5, cooldown: 6 }, // 4 (was 3), the Empress's count: at 3 a decent base-kit player broke 66 of 74 casts and his fire never happened; a direct Fire counts ABILITY.fire.castBreakWeight
+  fire: { levitate: 2.0, charge: 1.0, burn: 4, patchRadius: 2.2, bolts: 3, breakShurikens: 4, breakStun: 1.0, cooldown: 6 }, // breakShurikens 4 (was 3), the Empress's count; a direct Fire counts ABILITY.fire.castBreakWeight. breakStun 1.0 (was 1.5), MEASURED with the production abilities and an honest-reaction bench (20 fights): decent + all three 19 → 17 of 20, skilled + all three 18 of 20 in 117 s; damage dealt in break stuns 67.5 → 45.2 a fight
   step: { tell: 0.45, exposed: 0.7, everyNthCombo: 3, cooldown: 4 },
   leash: 30,
 } as const;
