@@ -57,6 +57,10 @@ export const DEPTH = {
   // V1 (measured): a heavy that saw another press during its start-up / active frames has no H → L link — the link
   // rewards a deliberate follow-up, not alternating mash (MIXED-MASH 14 / 15 → see the STROKESVAR cohort).
   linkMashGuard: true,
+
+  // §11.10a: a sprint / slide attack whose camera (or lock) bearing is more than this many degrees off the run's
+  // velocity is refused — the press is a plain swipe along the camera (Infinity: always turn and strike).
+  specialRefuseDeg: 100,
 };
 export type DepthConfig = typeof DEPTH;
 /** Every switch off: today's sword (the bench's baseline). */

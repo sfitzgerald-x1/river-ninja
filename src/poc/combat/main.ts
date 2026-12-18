@@ -255,6 +255,54 @@ function demoSpecial(i: InputState): void {
     specialPhase = 'done';
   }
 }
+/**
+ * `?demo=thrust` / `heavy` / `launcher` (with ?at=lane): after 1 s the POC walks at the middle dummy and plays the
+ * stroke — the thrust from 5.5 m with the stick forward; the heavy at 2.2 m; the launcher as light, light, heavy —
+ * then switches to ¼ speed and F1 (for headless screenshots of the V1 / V2 verbs).
+ */
+let strokeT = -1;
+function demoStrokes(i: InputState): void {
+  if (DEMO !== 'thrust' && DEMO !== 'heavy' && DEMO !== 'launcher') return;
+  if (W.sim.time < 1 || strokeT === -2) return;
+  const target = W.dummies.find((d) => d.id === 51)!;
+  const dist = Math.hypot(target.pos.x - W.player.pos.x, target.pos.z - W.player.pos.z);
+  i.cameraYaw = 0;
+  if (strokeT < 0) {
+    const at = DEMO === 'thrust' ? 5.5 : 2.2;
+    if (dist > at) {
+      i.move = { x: 0, y: 1 };
+      return;
+    }
+    strokeT = W.sim.time;
+  }
+  const t = W.sim.time - strokeT;
+  const press = (a: 'attack' | 'heavy') => {
+    i.pressed[a] = true;
+    i.down[a] = true;
+  };
+  if (DEMO === 'thrust') {
+    i.move = { x: 0, y: 1 };
+    press('attack');
+    slowmo = 0.25;
+    debug = true;
+    strokeT = -2;
+  } else if (DEMO === 'heavy') {
+    press('heavy');
+    slowmo = 0.25;
+    debug = true;
+    strokeT = -2;
+  } else {
+    if (t < 1e-6) press('attack');
+    else if (Math.abs(t - 0.4) < 0.009) press('attack');
+    else if (Math.abs(t - 0.8) < 0.009) {
+      press('heavy');
+      slowmo = 0.25;
+      debug = true;
+      strokeT = -2;
+    }
+  }
+}
+
 function demoDive(i: InputState): void {
   if (demoPhase === 'done') return;
   if (demoPhase === 'wait') {
@@ -816,6 +864,7 @@ const loop = new Loop({
     if (paused) return;
     demoDive(i);
     demoSpecial(i);
+    demoStrokes(i);
     let scale = 1;
     if (slowT > 0) {
       slowT -= dt;

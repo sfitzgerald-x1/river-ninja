@@ -99,6 +99,28 @@ export const spamBot: BotMaker = () => {
   };
 };
 
+/** FIXED-LOOK (§11.10a): the camera never turns (it keeps its first heading), the stick never moves, attack every
+ *  7 frames whenever anything is within 3.5 m — it should only hit what walks into its crosshair. */
+export const fixedLookBot: BotMaker = () => {
+  let lastPress = -Infinity;
+  let yaw: number | null = null;
+  return (s) => {
+    const near = nearest(s);
+    const i = emptyInput();
+    yaw ??= near ? Math.atan2(near.pos.x - s.me.pos.x, near.pos.z - s.me.pos.z) : 0;
+    i.cameraYaw = yaw;
+    const fwd = { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) };
+    i.aimDir = fwd;
+    i.cameraPos = { x: s.me.pos.x - fwd.x * 3, y: s.me.pos.y + 1.8, z: s.me.pos.z - fwd.z * 3 };
+    if (near && s.dist(near) <= 3.5 && s.t - lastPress >= 7 * FIXED_DT - 1e-9) {
+      lastPress = s.t;
+      i.pressed.attack = true;
+      i.down.attack = true;
+    }
+    return i;
+  };
+};
+
 /** PANIC: SPAM, plus a dodge roll in a random direction 0.25 s after it takes a hit. */
 export const panicBot: BotMaker = (rng) => {
   const spam = spamBot(rng);

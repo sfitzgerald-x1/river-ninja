@@ -7,7 +7,7 @@ import { createArcher } from '../archer';
 import { HEAVY as HEAVY_T, STROKES } from '../shared/tuning';
 import { createPlayer } from '../player';
 import type { PlayerOptions } from '../shared/player';
-import { backKiterBot, circleMashBot, withHeavyPlay, decentBot, diveLoopBot, fight, fromAbove, HEADER, heavyMashBot, mixedMashBot, withPierce, withStrokes, slideLoopBot, sprintLoopBot, throwThenSword, withKnockdown, withOpener, hintFor, kiteBot, panicBot, row, runCohort, skilledBot, spamBot, type BotMaker, type FightOpts } from './bench';
+import { fixedLookBot, backKiterBot, circleMashBot, withHeavyPlay, decentBot, diveLoopBot, fight, fromAbove, HEADER, heavyMashBot, mixedMashBot, withPierce, withStrokes, slideLoopBot, sprintLoopBot, throwThenSword, withKnockdown, withOpener, hintFor, kiteBot, panicBot, row, runCohort, skilledBot, spamBot, type BotMaker, type FightOpts } from './bench';
 import { DEPTH, DEPTH_OFF, type DepthConfig } from './depth';
 import type { EnemySpawn } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -237,6 +237,19 @@ describe.skipIf(!MEASURE)('depth bench — tables (MEASURE=1; env ONLY=<variant 
     console.log(lines.join('\n'));
     expect(true).toBe(true);
   }, 600_000);
+  it('BEARING (§11.10a): the four bots under the camera-bearing rule, and a bot that never turns its camera (4-squad)', () => {
+    if (env.ONLY && !'BEARING'.startsWith(env.ONLY)) return;
+    Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true, footPlant: true });
+    const lines = ['── BEARING · 4-squad · 15 layouts (ALL ON)', HEADER];
+    lines.push(row('SPAM', runCohort({ ...base, bot: spamBot, size: 4 })));
+    lines.push(row('PANIC', runCohort({ ...base, bot: panicBot, size: 4 })));
+    lines.push(row('DECENT', runCohort({ ...base, bot: decentBot(hintFor()), size: 4 })));
+    lines.push(row('SKILLED', runCohort({ ...base, bot: skilledBot(hintFor()), size: 4 })));
+    lines.push(row('FIXED-LOOK mash', runCohort({ ...base, bot: fixedLookBot, size: 4 })));
+    Object.assign(DEPTH, DEFAULTS);
+    console.log(lines.join('\n'));
+    expect(true).toBe(true);
+  }, 1_800_000);
   it('RISK (V1): a neutral heavy started 0 / 0.2 / 0.4 s into an alert blade\'s slash tell, 2.2 m away — who lands first', () => {
     if (env.ONLY && !'RISK'.startsWith(env.ONLY)) return;
     Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true, footPlant: true });

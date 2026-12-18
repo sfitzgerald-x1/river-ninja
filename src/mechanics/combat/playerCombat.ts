@@ -1045,7 +1045,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const { to, target, surfaceY } = diveTarget(ctx, self, motor.pos, g.below, lt);
     const dive = Math.max(0, motor.pos.y - (target ? target.bounds().max.y : to.y));
     const duration = DROP.startup + dive / DROP.diveSpeed;
-    const yaw = target ? yawToward(motor.pos, target.pos) : motor.yaw;
+    const yaw = target ? yawToward(motor.pos, target.pos) : ctx.input.cameraYaw;
     this.action = { kind: 'drop', phase: 'hang', t: 0, first: true, phaseT: 0, startY: motor.pos.y, to, target, surfaceY, yaw, hit: false, land: 0, offBody: null, impactAt: -Infinity };
     this.chargeArmed = false;
     // the ring: the frozen landing point and the shockwave of THIS height (startY − landing surface, as at the impact)
@@ -1101,13 +1101,13 @@ export class PlayerCombat implements PlayerCombatModule {
     // SPRINT / SLIDE ATTACK (base moves, plan §11.7): attack during a real slide → the leg cut (one per slide); attack
     // after ≥ minSprint of sprinting → the rush slash. Before the general gate: the slide is not an attack mode.
     if (!a && this.buffer > 0) {
-      if (canSlideAttack(motor) && !this.slideCutUsed) {
+      if (canSlideAttack(motor) && !this.slideCutUsed && !this.specialOffBearing(ctx, motor)) {
         this.buffer = 0;
         this.slideCutUsed = true;
         this.startSpecial(ctx, self, motor, 'slide');
         return;
       }
-      if (canSprintAttack(motor) && this.sprintT >= COMBAT.sprintAttack.minSprint - EPS) {
+      if (canSprintAttack(motor) && this.sprintT >= COMBAT.sprintAttack.minSprint - EPS && !this.specialOffBearing(ctx, motor)) {
         this.buffer = 0;
         this.startSpecial(ctx, self, motor, 'sprint');
         return;
@@ -1212,10 +1212,10 @@ export class PlayerCombat implements PlayerCombatModule {
   }
 
   /** Horizontal direction the player wants to attack in: move input if held, else the camera's forward. */
+  /** THE BEARING (plan §11.10a): with no lock, every attack goes where the camera LOOKS (`input.cameraYaw` at the
+   *  press) — never the move input (the body's facing need not follow the camera, e.g. steering movement). */
   private wantDir(ctx: SimContext): Vec3 {
-    const m = moveDirWorld(ctx.input);
-    const l = Math.hypot(m.x, m.z);
-    return l > 0.1 ? { x: m.x / l, y: 0, z: m.z / l } : forwardFromYaw(ctx.input.cameraYaw);
+    return forwardFromYaw(ctx.input.cameraYaw);
   }
 
   /** Soft targeting: the lock target if it is in reach, else the best enemy around the wanted direction. */
@@ -1362,8 +1362,9 @@ export class PlayerCombat implements PlayerCombatModule {
     const S = move === 'sprint' ? COMBAT.sprintAttack : COMBAT.slideAttack;
     const halfHeight = move === 'sprint' ? COMBAT.sprintAttack.halfHeight : COMBAT.slideAttack.yMax / 2;
     const spec: SwipeSpec = { startup: S.startup, active: S.active, recovery: S.recovery, radius: S.radius, arcDeg: S.arcDeg, halfHeight, tiltDeg: 0, damage: S.damage, poise: S.poise, knockback: S.knockback, heavy: false };
-    const sp = Math.hypot(motor.vel.x, motor.vel.z);
-    const yaw = sp > 0.5 ? yawOf(motor.vel) : motor.yaw;
+    // along the CAMERA bearing (or the lock), whatever the run's direction (specialOffBearing refuses far-off ones)
+    const lt0 = this.lockLive(ctx);
+    const yaw = lt0 ? yawToward(motor.pos, this.lockAimPos(lt0)) : ctx.input.cameraYaw;
     const heading = forwardFromYaw(yaw);
     const lungeTime = spec.startup + spec.active;
     let target: Actor | null = null;
@@ -1507,6 +1508,17 @@ export class PlayerCombat implements PlayerCombatModule {
     ctx.events.emit('swipe', { ownerId: self.id, pos: motor.center(), dir, planeNormal: swipePlaneNormal(dir, 0), radius: spec.radius, arc: deg(spec.arcDeg), comboIndex, air: false, rhythm: 'normal', timed: false, riposte: false, style } as never);
   }
 
+  /** The camera (or lock) bearing is more than DEPTH.specialRefuseDeg off the run's velocity: no sprint / slide
+   *  attack — the press is a plain swipe along the camera instead. */
+  private specialOffBearing(ctx: SimContext, motor: MotorView): boolean {
+    const sp = Math.hypot(motor.vel.x, motor.vel.z);
+    if (sp < 0.5) return false;
+    const lt = this.lockLive(ctx);
+    const b = lt ? yawToward(motor.pos, this.lockAimPos(lt)) : ctx.input.cameraYaw;
+    const off = Math.abs(Math.atan2(Math.sin(b - yawOf(motor.vel)), Math.cos(b - yawOf(motor.vel))));
+    return off > (DEPTH.specialRefuseDeg * Math.PI) / 180 + EPS;
+  }
+
   /** The riposte's target: the nearest living hostile within DEPTH.riposteRange in sight (the one just dodged, as a rule). */
   private riposteTarget(ctx: SimContext, self: PlayerActor): Actor | null {
     const o = chestOf(self);
@@ -1516,6 +1528,9 @@ export class PlayerCombat implements PlayerCombatModule {
       if (a === self || !a.alive() || a.faction === self.faction) continue;
       const c = chestOf(a);
       const d = Math.hypot(c.x - o.x, c.z - o.z);
+      // (only inside the soft cone around the camera bearing: nothing behind / beside the camera is auto-faced)
+      const off = Math.abs(Math.atan2(Math.sin(yawToward(o, c) - ctx.input.cameraYaw), Math.cos(yawToward(o, c) - ctx.input.cameraYaw)));
+      if (off > COMBAT.softHalfAngle + EPS) continue;
       if (d <= bestD && ctx.physics.lineOfSight(o, c)) {
         bestD = d;
         best = a;
@@ -1528,7 +1543,7 @@ export class PlayerCombat implements PlayerCombatModule {
     this.lastAttackAt = this.clock;
     const charge = chargeFor(this.holdT);
     const lt = this.lock.target;
-    const yaw = lt && (lt.alive() || this.lockUnseen) ? yawToward(motor.pos, this.lockAimPos(lt)) : motor.yaw;
+    const yaw = lt && (lt.alive() || this.lockUnseen) ? yawToward(motor.pos, this.lockAimPos(lt)) : ctx.input.cameraYaw;
     this.action = { kind: 'spin', t: 0, first: true, charge, yaw, once: new HitOnce(), ground0: motor.grounded, loose: false, done: 0 };
     this.chargeArmed = false;
     ctx.events.emit('chargeRelease', { ownerId: self.id, pos: motor.center(), radius: spinFor(charge).radius, charge });
