@@ -33,7 +33,7 @@ import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
 
 /** The controls as the game teaches them (main's key map, captain PR #37). */
-const KEYS_LINE = 'left click: sword (hold: charge; assassinate when prompted) · right click: heavy stroke (after two swipes: the launcher) · E: shuriken · Shift: dodge (hold: sprint) · C / Ctrl: sneak · Q: lock-on · X Berserk · R Fire · F Phase (when unlocked)';
+const KEYS_LINE = 'left click: sword (hold: charge; assassinate when prompted) · right click: heavy stroke (after two swipes: the launcher) · E: shuriken · Shift: dodge (hold: sprint) · C / Ctrl: sneak · Q: lock-on · X Berserk (5 s invincible) · R Ink Fire (a bursting fireball, 3 charges) · F Phase (with a direction: a 6 m step; standing still: invisible until you attack) — all unlocked here (?unlock=berserk,fire,phase / none)';
 const stage = createStage();
 const level: Level = makeTestLevel();
 /** Drop-attack platforms over the arena (4 m and 8 m), each with a dummy below its edge: T teleports onto them. */
@@ -126,6 +126,10 @@ function build(): World {
   const sim = new Sim(level);
   const kit = createCombatKit();
   const player = createPlayer({ spawn: SPAWN, yaw: 0, combat: kit.combat });
+  // DEV SWITCH (POC only): the boss abilities are unlocked here — `?unlock=` picks which (comma list of
+  // berserk, fire, phase; `none` locks all; default: all three)
+  const unlockParam = new URLSearchParams(location.search).get('unlock') ?? 'berserk,fire,phase';
+  for (const id of ['berserk', 'fire', 'phase'] as const) if (unlockParam.split(',').includes(id)) kit.combat.grantAbility?.(id);
   sim.add(player); // the player first: enemies see this step's state
   // light dummies get the KNOCKDOWN reaction (a slide attack's leg cut puts them down); the gold shogun does not
   const ninja = (id: number, x: number, z: number) => new KnockdownDummy({ id, pos: { x, y: 0, z }, yaw: Math.PI, hp: 30, reviveAfter: 3 });

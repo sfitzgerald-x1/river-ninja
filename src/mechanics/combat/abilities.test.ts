@@ -1,0 +1,224 @@
+// V3 — the boss abilities (plan §11.3; shared ABILITY): Berserk (X), Ink Fire (R), Phase (F). Real player + kit.
+// (The Player honouring berserk / phased / vanish — refusing hits, stealth, presence — is movement's v4; these tests
+// pin what COMBAT owns: the presses, clocks, charges, events, the directive it returns, the fireball and its burst.)
+import { describe, expect, it } from 'vitest';
+import type { Action, InputState } from '../../core/contract';
+import { emptyInput } from '../../core/input';
+import type { Vec3 } from '../../core/math';
+import { createPlayer } from '../player';
+import type { PlayerOptions } from '../shared/player';
+import { TrainingDummy } from '../shared/testing/stubs';
+import { ABILITY } from '../shared/tuning';
+import { CUE_BERSERK, CUE_FIRE, CUE_PHASE } from './playerCombat';
+import { AT, dummy, makeArena, stepAt, useDepth, wall } from './testing';
+
+const real = (o: PlayerOptions) => createPlayer(o);
+type Arena = ReturnType<typeof makeArena>;
+const ALL_ON = { whiffCost: true, rhythm: true, riposte: true, footPlant: true, throwAuto: true };
+const X = 'ability1' as Action;
+const R = 'ability2' as Action;
+const F = 'ability3' as Action;
+const ev = (w: Arena, type: string) => w.log.filter((e) => (e[0] as string) === type).map((e) => e[1] as Record<string, unknown>);
+const cues = (w: Arena) => (w.kit.combat.hud() as { affordances?: string[] }).affordances ?? [];
+const views = (w: Arena) => w.kit.combat.hud().abilities!;
+const arena = (dummies: Parameters<typeof makeArena>[3] = [], level?: Parameters<typeof makeArena>[4], grant = true) => {
+  const w = makeArena(real, AT(-20, 0), 0, dummies, level);
+  w.settle();
+  if (grant) for (const id of ['berserk', 'fire', 'phase'] as const) w.kit.combat.grantAbility!(id);
+  w.clear();
+  return w;
+};
+const press = (w: Arena, a: Action, down: Action[] = []): void => {
+  w.step(w.input(down, [a]));
+};
+const last = (w: Arena) => w.directives.at(-1)!;
+
+describe('V3 abilities: locks, the HUD and the cues', () => {
+  useDepth(ALL_ON);
+  it('locked by default: X / R / F do nothing; the HUD lists all three (ABILITY_ORDER) as locked', () => {
+    const w = arena([], undefined, false);
+    for (const a of [X, R, F]) press(w, a);
+    w.step(emptyInput(), 20);
+    expect(ev(w, 'abilityUsed')).toHaveLength(0);
+    expect(views(w).map((v) => [v.id, v.unlocked])).toEqual([
+      ['berserk', false],
+      ['fire', false],
+      ['phase', false],
+    ]);
+    expect(w.kit.combat.abilities!()).toEqual([]);
+  });
+  it('granted: the cues show; the HUD has charges / cooldowns; refill() restores them', () => {
+    const w = arena();
+    w.step();
+    expect(cues(w)).toEqual(expect.arrayContaining([CUE_BERSERK, CUE_FIRE, CUE_PHASE]));
+    expect(w.kit.combat.abilities!()).toEqual(['berserk', 'fire', 'phase']);
+    press(w, R);
+    w.step(emptyInput(), 40);
+    expect(views(w)[1].charges).toBe(ABILITY.fire.charges - 1);
+    w.kit.combat.refill!();
+    expect(views(w)[1].charges).toBe(ABILITY.fire.charges);
+  });
+});
+
+describe('V3 BERSERK (X)', () => {
+  useDepth(ALL_ON);
+  it(`${ABILITY.berserk.duration} s of berserk in the directive (no damage boost), then a ${ABILITY.berserk.cooldown} s cooldown from the END`, () => {
+    const w = arena([dummy(50, AT(-20, 1.6), { hp: 999 })]);
+    press(w, X);
+    expect(ev(w, 'abilityUsed')[0].id).toBe('berserk');
+    expect(last(w).berserk).toBe(true);
+    expect(views(w)[0].active).toBeGreaterThan(0);
+    // its swipes deal their normal damage
+    w.tap('attack');
+    w.step(emptyInput(), 10);
+    expect(w.events('hit')[0].damage).toBe(10);
+    w.step(emptyInput(), stepAt(ABILITY.berserk.duration) - 14);
+    expect(last(w).berserk).toBe(true);
+    w.step(emptyInput(), 4);
+    expect(last(w).berserk).toBeFalsy();
+    press(w, X); // on cooldown
+    expect(ev(w, 'abilityUsed')).toHaveLength(1);
+    expect(views(w)[0].cooldown).toBeGreaterThan(ABILITY.berserk.cooldown - 0.5);
+    w.step(emptyInput(), stepAt(ABILITY.berserk.cooldown));
+    press(w, X);
+    expect(ev(w, 'abilityUsed')).toHaveLength(2);
+  });
+});
+
+describe('V3 FIRE (R)', () => {
+  useDepth(ALL_ON);
+  it('a fireball (throw kind fireBolt) at ABILITY.fire.startup; it bursts on the first body: everything hostile within burstRadius takes 18 (kind fire) and is pushed away; no fire zone', () => {
+    const w = arena([dummy(50, AT(-20, 8), { hp: 999 }), dummy(51, AT(-18, 9), { hp: 999 }), dummy(52, AT(-20, 14), { hp: 999 })]);
+    press(w, R);
+    expect(ev(w, 'throw')).toHaveLength(0);
+    w.step(emptyInput(), stepAt(ABILITY.fire.startup));
+    const th = ev(w, 'throw');
+    expect(th).toHaveLength(1);
+    expect(th[0].kind).toBe('fireBolt');
+    w.step(emptyInput(), 40);
+    const hits = w.events('hit').filter((h) => h.kind === 'fire');
+    const ids = hits.map((h) => h.targetId).sort();
+    expect(ids).toEqual([50, 51]); // 52 is beyond the burst radius
+    for (const h of hits) expect(h.damage).toBe(ABILITY.fire.damage);
+    expect(ev(w, 'fireZone')).toHaveLength(0);
+    // pushed away from the burst (dummy 51 to +x)
+    expect(w.ds[1].pos.x).toBeGreaterThan(-18);
+  });
+  it('the burst needs a clear line: a dummy behind a wall next to the burst takes nothing; the player is never hurt', () => {
+    const w = arena([dummy(50, AT(-20, 6), { hp: 999 }), dummy(51, AT(-17.6, 6), { hp: 999 })], (l) => l.solids.push(wall(9995, -18.9, 0, 4, -18.6, 3, 8) as never));
+    const hp = w.p.health.hp;
+    press(w, R);
+    w.step(emptyInput(), 60);
+    const ids = w.events('hit').filter((h) => h.kind === 'fire').map((h) => h.targetId);
+    expect(ids).toContain(50);
+    expect(ids).not.toContain(51);
+    expect(w.p.health.hp).toBe(hp);
+  });
+  it(`${ABILITY.fire.charges} charges, ${ABILITY.fire.cooldown} s between casts, one back every ${ABILITY.fire.recharge} s`, () => {
+    const w = arena();
+    const casts = () => ev(w, 'throw').length;
+    press(w, R);
+    press(w, R); // within the cooldown: refused
+    w.step(emptyInput(), stepAt(ABILITY.fire.cooldown));
+    press(w, R);
+    w.step(emptyInput(), stepAt(ABILITY.fire.cooldown));
+    press(w, R);
+    w.step(emptyInput(), stepAt(ABILITY.fire.cooldown));
+    press(w, R); // out of charges
+    w.step(emptyInput(), 20);
+    expect(casts()).toBe(3);
+    expect(views(w)[1].charges).toBe(0);
+    w.step(emptyInput(), stepAt(ABILITY.fire.recharge));
+    expect(views(w)[1].charges).toBe(1);
+  });
+});
+
+describe('V3 PHASE (F)', () => {
+  useDepth(ALL_ON);
+  const toOf = (w: Arena) => last(w).snapTo ?? (ev(w, 'abilityUsed').at(-1)?.to as Vec3 | undefined);
+  it('with the stick: a 6 m step that way (snapTo), teleport vanish / appear, vanish then i-frames, half a charge; two steps, then a refusal; full again after the recharge', () => {
+    const w = arena();
+    const x0 = { ...w.p.pos };
+    press(w, F, ['forward']);
+    const d = last(w);
+    expect(d.snapTo).toBeTruthy();
+    expect(Math.hypot(d.snapTo!.x - x0.x, d.snapTo!.z - x0.z)).toBeCloseTo(ABILITY.phase.distance, 1);
+    expect(d.vanish).toBe(true);
+    expect(d.invulnerable).toBe(true);
+    expect(ev(w, 'teleport').map((e) => e.phase)).toEqual(['vanish', 'appear']);
+    w.step(emptyInput(), stepAt(ABILITY.phase.iframes) + 1);
+    expect(last(w).invulnerable).toBeFalsy();
+    expect(views(w)[2].charges).toBeCloseTo(0.5, 6);
+    press(w, F, ['forward']);
+    press(w, F, ['forward']); // nothing left
+    expect(ev(w, 'abilityUsed').filter((e) => e.id === 'phase')).toHaveLength(2);
+    w.step(emptyInput(), stepAt(ABILITY.phase.recharge) + 2);
+    expect(views(w)[2].charges).toBe(1);
+  });
+  it('never through a wall: a wall 3 m ahead shortens it; one 1 m ahead refuses it (nothing spent)', () => {
+    const near = arena([], (l) => l.solids.push(wall(9996, -23, 0, 3.0, -17, 4, 3.4) as never));
+    press(near, F, ['forward']);
+    const to = toOf(near)!;
+    expect(to.z).toBeLessThan(3.0 - 0.3);
+    expect(to.z).toBeGreaterThan(ABILITY.phase.minDistance - 0.01);
+    const wallHug = arena([], (l) => l.solids.push(wall(9997, -23, 0, 1.0, -17, 4, 1.4) as never));
+    press(wallHug, F, ['forward']);
+    expect(ev(wallHug, 'abilityUsed')).toHaveLength(0);
+    expect(views(wallHug)[2].charges).toBe(1);
+  });
+  it('never into deep water: a deepWater zone 3 m ahead shortens it before the zone', () => {
+    const w = arena([], (l) => l.zones.push({ id: 9998, kind: 'deepWater', box: { min: { x: -24, y: -2, z: 3 }, max: { x: -16, y: 0.5, z: 12 } } }));
+    press(w, F, ['forward']);
+    expect(toOf(w)!.z + 0.35).toBeLessThanOrEqual(3 + 1e-6);
+  });
+  it("the motor reports the snap 'blocked': the half charge comes back", () => {
+    const w = arena();
+    press(w, F, ['forward']);
+    expect(views(w)[2].charges).toBeCloseTo(0.5, 6);
+    (w.p as unknown as { motor: { snapResult?: string } }).motor.snapResult = 'blocked';
+    w.step();
+    expect(views(w)[2].charges).toBe(1);
+  });
+  it(`standing still: invisible (phased) for up to ${ABILITY.phase.invisible} s for the WHOLE charge; an attack ends it and strikes from the shadows (× ${ABILITY.phase.strikeDamageMul}, heavy)`, () => {
+    const w = arena([dummy(50, AT(-20, 1.6), { hp: 999 })]);
+    press(w, F);
+    expect(last(w).phased).toBe(true);
+    expect(views(w)[2].charges).toBe(0);
+    w.step(emptyInput(), 30);
+    expect(last(w).phased).toBe(true);
+    w.tap('attack');
+    expect(last(w).phased).toBeFalsy();
+    w.step(emptyInput(), 12);
+    const h = w.events('hit').find((e) => e.targetId === 50)!;
+    expect(h.damage).toBeCloseTo(10 * ABILITY.phase.strikeDamageMul, 6);
+    expect(h.heavy).toBe(true);
+    // the next swipe is ordinary again
+    w.step(emptyInput(), 30);
+    w.tap('attack');
+    w.step(emptyInput(), 12);
+    expect(w.events('hit').filter((e) => e.targetId === 50).at(-1)!.heavy).toBeFalsy();
+  });
+  it('the still form ends at the time limit, on damage and on a hazard return; moving does not end it; after a step only the step is possible', () => {
+    const w = arena();
+    press(w, F);
+    w.step(w.input(['forward']), 30);
+    expect(last(w).phased).toBe(true);
+    w.step(emptyInput(), stepAt(ABILITY.phase.invisible));
+    expect(last(w).phased).toBeFalsy();
+    for (const reason of ['hurt', 'hazard'] as const) {
+      const v = arena();
+      press(v, F);
+      v.kit.combat.interrupt(reason);
+      v.step();
+      expect(last(v).phased, reason).toBeFalsy();
+    }
+    const s = arena();
+    press(s, F, ['forward']); // a step: half a charge left
+    s.step(emptyInput(), 20);
+    press(s, F); // still needs the whole charge
+    expect(last(s).phased).toBeFalsy();
+    expect(ev(s, 'abilityUsed')).toHaveLength(1);
+  });
+});
+void TrainingDummy;
+export type _I = InputState;
