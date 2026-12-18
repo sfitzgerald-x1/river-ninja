@@ -1489,12 +1489,31 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
     return H[i] <= info.shelf(tc.vx(c), tc.vz(r)) + 4 && cellStandable(H, cols, tc.rows, cs, i);
   };
   const lowStand = new Uint8Array(H.length);
-  // reachable low ground only: the floor and the walkable side slope (the wall's faces — ≥ 9 m each — and its tree
-  // ledges cannot be reached from below)
-  for (let i = 0; i < H.length; i++) {
-    if (containD[i] > CONTAIN.reachH + cs || !standable(i)) continue;
-    // (every standable cell: the sides are carved slopes now, their standable cells are all reachable candidates)
-    lowStand[i] = 1;
+  // reachable low ground only: the standable ground a walker reaches from the paths and pads (steps ≤ 2.5 m — a jump
+  // up); the crest country above a slide band is standable too, but nobody reaches it from below — rims raised over it
+  // stood in the high country as 7–20 m crest steps (the structures coder's 20-seed sweep: (−65, 156…162) on 11 seeds)
+  {
+    const walk = new Uint8Array(N);
+    const q: number[] = [];
+    for (let i = 0; i < N; i++) {
+      if (!standable(i)) continue;
+      const x = tc.vx(i % cols);
+      const z = tc.vz(Math.floor(i / cols));
+      if (pathD[i] <= 2 || padsAndAnnexes.some((p) => x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1)) {
+        walk[i] = 1;
+        q.push(i);
+      }
+    }
+    for (let h = 0; h < q.length; h++) {
+      const i = q[h];
+      const c = i % cols;
+      for (const j of [c > 0 ? i - 1 : -1, c < cols - 1 ? i + 1 : -1, i - cols, i + cols]) {
+        if (j < 0 || j >= N || walk[j] || !standable(j) || Math.abs(H[j] - H[i]) > 2.5) continue;
+        walk[j] = 1;
+        q.push(j);
+      }
+    }
+    for (let i = 0; i < N; i++) if (walk[i] && containD[i] <= CONTAIN.reachH + cs) lowStand[i] = 1;
   }
   const isPad = (x: number, z: number) => padsAndAnnexes.some((p) => x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1);
   const raise: [number, number][] = [];
@@ -4909,11 +4928,14 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   const g = info.grid;
   const onLine = (x: number, z: number) => {
     const i = clamp(Math.round((z - g.originZ) / g.cellSize), 0, g.rows - 1) * g.cols + clamp(Math.round((x - g.originX) / g.cellSize), 0, g.cols - 1);
-    if (info.containD[i] >= 3) return false;
+    if (info.containD[i] >= 6) return false;
     // (across the floor and up the sides' flat strips to 30 m into the slide band: its ends set into the hillsides)
     const [xl, xr] = info.floorEdges(z);
     const e = info.slopeEnd(z) + 30;
-    return x >= xl - e && x <= xr + e;
+    if (x < xl - e || x > xr + e) return false;
+    // (± 3 m of the line; at each END, ± 6 m: there, up in the crest country, the line's face meets the carved hillside
+    // filled at 69° beyond it — the seam stood as a 7.2 m step 4 m off the line, (−65, 156…162) on 11 seeds)
+    return info.containD[i] < 3 || x < xl - e + 4 || x > xr + e - 4;
   };
   for (const ga of info.arenaGroups) list.push({ kind: 'cliff', name: `the escarpment above shelf ${ga}`, rect: { x0: B.x0, z0: B.z0, x1: B.x0, z1: B.z0 } });
   // THE CASCADE GORGE (the user's: the river cascades past the Hollow Ronin's shrine): the river's course ± its

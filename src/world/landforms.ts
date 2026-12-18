@@ -2085,7 +2085,7 @@ export const ROCK_FACE_BURIED = 0.5;
  * a row of overlapping round pieces (diameter its short side, tops equal: walkable as one) along its long axis. Boxes
  * ≤ 0.5 m across, parkour faces (`runnable` / `grab`), seals and non-rock solids are left alone. Returns the counts.
  */
-export function roundRocks(b: LevelBuilder): { cylinders: number; split: number; pieces: number } {
+export function roundRocks(b: LevelBuilder): { cylinders: number; split: number; pieces: number; clustered: number; lowered: number; joined: number } {
   let cylinders = 0;
   let split = 0;
   let pieces = 0;
@@ -2120,7 +2120,44 @@ export function roundRocks(b: LevelBuilder): { cylinders: number; split: number;
     pieces += n;
   }
   const lone = clusterRocks(b);
-  return { cylinders, split, pieces, ...lone };
+  return { cylinders, split, pieces, ...lone, joined: closeRockGaps(b) };
+}
+
+/**
+ * NO WEDGE GAPS between rocks (the structures coder's validator: a body wedges in a gap under 0.8 m): two rock solids
+ * whose footprints stand 0–0.8 m apart (and overlap in height) are joined — the smaller one moves toward the other by
+ * the gap + 0.15 m along the axis that separates them, so they touch as one cluster. Stepping stones, seals and parkour
+ * faces never move. Returns the rocks moved.
+ */
+export function closeRockGaps(b: LevelBuilder): number {
+  const fixed = (s: { tag?: string }) => PARKOUR_FACE_TAGS.has(s.tag ?? '') || s.tag === 'seal' || s.tag === 'stepping-stone';
+  const rocks = b.solids.filter((s) => s.material === 'rock');
+  let moved = 0;
+  for (let a = 0; a < rocks.length; a++)
+    for (let c = a + 1; c < rocks.length; c++) {
+      const A = rocks[a].box;
+      const B = rocks[c].box;
+      if (A.max.y < B.min.y || B.max.y < A.min.y) continue;
+      const gx = Math.max(A.min.x - B.max.x, B.min.x - A.max.x);
+      const gz = Math.max(A.min.z - B.max.z, B.min.z - A.max.z);
+      const gap = Math.max(gx, gz);
+      if (!(gap > 0 && gap < 0.8)) continue;
+      const areaA = (A.max.x - A.min.x) * (A.max.z - A.min.z);
+      const areaB = (B.max.x - B.min.x) * (B.max.z - B.min.z);
+      let [mv, st] = areaA <= areaB ? [rocks[a], rocks[c]] : [rocks[c], rocks[a]];
+      if (fixed(mv)) [mv, st] = [st, mv];
+      if (fixed(mv)) continue;
+      const m = mv.box;
+      const t = st.box;
+      const step = gap + 0.15;
+      let dx = 0;
+      let dz = 0;
+      if (gx >= gz) dx = (t.min.x + t.max.x) / 2 > (m.min.x + m.max.x) / 2 ? step : -step;
+      else dz = (t.min.z + t.max.z) / 2 > (m.min.z + m.max.z) / 2 ? step : -step;
+      mv.box = box3(m.min.x + dx, m.min.y, m.min.z + dz, m.max.x + dx, m.max.y, m.max.z + dz);
+      moved++;
+    }
+  return moved;
 }
 
 /** The tallest a round rock may stand ALONE (m over the ground at its centre): taller ones belong to a cluster. */
