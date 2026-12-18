@@ -769,7 +769,8 @@ import type * as THREE from 'three';
 /** Ink-wash world (src/render/world/**): terrain, cliffs/solids, river, foliage, sky, mountains, mist, lights. */
 export interface WorldRenderer {
   /** Build meshes for the level and add them to the scene (also lights, fog, sky). Called once per level. */
-  init(level: Level, scene: THREE.Scene, renderer: THREE.WebGLRenderer): void;
+  /** `events` (optional): the sim's event bus, for world reactions to play (shrine bells on bossDefeated, …). */
+  init(level: Level, scene: THREE.Scene, renderer: THREE.WebGLRenderer, events?: EventBus<GameEvents>): void;
   /** Per frame: animate water/foliage, stream detail near the camera. */
   update(camera: THREE.PerspectiveCamera, time: number, dt: number): void;
   /** Optional: animate a fort's gate door (Fort.gate) closed/open. The game calls it on GameEvents.gate. */
