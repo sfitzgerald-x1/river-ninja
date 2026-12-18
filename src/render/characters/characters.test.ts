@@ -2870,6 +2870,46 @@ describe('3D character renderer', () => {
     expect(silk.wind).toBeGreaterThan(0);
     rig.dispose();
   });
+  it.each(['glide', 'break'])('settles Empress sleeves across a short capped %s', (mode) => {
+    const rig = new Rig(library, 'shogun', 'dragonEmpress');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'dragonEmpress', height: 1.8 };
+    const glide = mode === 'glide';
+    const drop = glide ? 125 : 103; // eight hover samples or a break six ticks into release
+    const land = drop + (glide ? 18 : 14);
+    let palm = new T.Vector3(),
+      cuff = new T.Vector3();
+    for (let i = 0; i <= land + 24; i++) {
+      v.grounded = i >= land;
+      v.anim = v.grounded
+        ? glide
+          ? 'recover'
+          : 'stagger'
+        : i >= drop && !glide
+          ? 'fall'
+          : i >= 96 && i < 117
+            ? 'cast'
+            : 'levitate';
+      const start = v.grounded ? land : glide && i >= 117 ? 117 : i >= drop ? drop : i >= 96 ? 96 : 0;
+      v.animTime = (i - start) / 60;
+      const d = Math.max(0, Math.min(1, (i - drop + (glide ? 1 : 0)) / (land - drop)));
+      v.animProgress = v.grounded ? v.animTime / 1.5 : v.anim === 'cast' ? (i - 96) / 21 : i < 24 ? i / 24 : d;
+      v.pos.y = 7 + 1.35 * (1 - (i < 24 ? 1 - i / 24 : d) ** 2);
+      v.vel.y = i < 24 ? 5 : v.grounded ? 0 : -5 * d;
+      rig.pose(v, FIXED_DT);
+      const hand = new T.Vector3(0, 0.035, 0.06).applyMatrix4(rig.parts.sword.matrixWorld);
+      const sleeve = new T.Vector3().setFromMatrixPosition(rig.parts.upperL.matrixWorld);
+      if (i >= drop) {
+        expect(hand.distanceTo(palm), `palm ${i}`).toBeLessThan(0.055);
+        expect(sleeve.distanceTo(cuff), `cuff ${i}`).toBeLessThan(0.065);
+      }
+      if (glide && i === drop) expect(rig.silks!.sweep).toBeCloseTo(0.62, 2);
+      if (!glide && i === land) expect(rig.silks!.arc).toBeGreaterThan(0.35);
+      palm = hand;
+      cuff = sleeve;
+    }
+    expect(rig.silks!.lift + rig.silks!.arc + rig.silks!.sweep).toBe(0);
+    rig.dispose();
+  });
   it('holds a wide King stance, alternates flurry hands and loads both blades for the chop', () => {
     const r = new Rig(library, 'shogun', 'banditKing');
     const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6 };

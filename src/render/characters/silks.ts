@@ -21,6 +21,7 @@ export class Silks {
   private startArc = 0;
   private release = 0;
   private startLift = 0;
+  private descending = false;
   private clock = 0;
   private yaw?: number;
   private root = new T.Vector3();
@@ -36,12 +37,16 @@ export class Silks {
     const a = v.anim;
     // The charge clock resets both at the apex and on a second cast.
     // Follow the actor's height above takeoff instead (also on high ground).
-    if (a !== this.previous) {
+    // A blocked landing glides at the apex, still in levitate. Capture
+    // the retracted wrists once on the velocity edge, not on every tick.
+    const down = a === 'levitate' && v.vel.y < 0;
+    if (a !== this.previous || (down && !this.descending)) {
       this.release = this.sweep;
       this.startLift = this.lift;
       this.startArc = this.arc;
     }
     this.previous = a;
+    this.descending = down;
     if (v.grounded) {
       this.baseY = v.pos.y;
       this.hoverY = undefined;
@@ -53,7 +58,6 @@ export class Silks {
       this.sweep = smoothstep(0, 0.61, v.animProgress);
       this.arc = Math.sin(Math.PI * this.sweep);
     } else if (a === 'levitate') {
-      const down = v.vel.y < 0;
       // Rise progress is normalized even under a low ceiling. Once stopped,
       // record the actual apex, not an assumed excursion above the floor.
       if (v.vel.y > 0) {
@@ -72,7 +76,9 @@ export class Silks {
       // Retract directly, without replaying the outgoing arc in reverse.
       this.sweep = this.release * (down ? this.lift : 1 - smoothstep(0, 0.28, v.animTime));
     } else {
-      const dropping = a === 'fall' ? 1 - smoothstep(0, 0.38, v.animTime) : 0;
+      // Under a low ceiling the boots can touch before the release arc
+      // has settled. Plant now, let the sleeves finish over the stagger.
+      const dropping = a === 'fall' || a === 'stagger' ? 1 - smoothstep(0, 0.38, v.animTime) : 0;
       this.lift = this.startLift * dropping;
       this.sweep = this.release * dropping;
       this.arc = this.startArc * dropping;
@@ -114,7 +120,8 @@ export class Silks {
     const p = r.parts,
       t = this.clock,
       air = this.lift;
-    const stagger = v.anim === 'stagger' ? 1 - smoothstep(0.48, 1, v.animProgress) : 0;
+    const stagger =
+      v.anim === 'stagger' ? smoothstep(0, 0.13, v.animTime) * (1 - smoothstep(0.48, 1, v.animProgress)) : 0;
     const lean = 0.031 * Math.sin(2 * t) - 0.063 * this.sweep;
     const base = 0.878 + 0.008 * Math.sin(2.7 * t) - 0.092 * stagger;
     const twist = -0.23 + 0.054 * Math.sin(2.1 * t) + 0.28 * this.sweep;
