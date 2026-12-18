@@ -52,8 +52,6 @@ export const LOCAL = {
   standMinArea: 0.15,
   standMinWidth: 0.12,
   standGrid: 15,
-  /** m: a hazard return settles no higher than this above the shore / last safe ground it searches around (M-RETURN). */
-  returnMaxRise: 1.0,
   /** s a released key of a held keyboard diagonal still counts (M-8DIR: no facing snap on a two-key release). */
   keyReleaseGrace: 0.07,
   /** rad/s: the minimum (linear) body turn onto the heading for keyboard input — 45° in ≈ 0.065 s. */
@@ -2989,10 +2987,8 @@ export class Motor implements MotorView {
       const beyond = { ...this.pos };
       beyond[ax] = far + s * (BODY_R + 0.05);
       beyond.y = ph.groundHeight(beyond.x, beyond.z, top + 0.05).y;
-      const y0 = beyond.y;
       placeOnGround(ph, beyond, BODY_R, 0.5);
-      // (M-RETURN audit: never a landing the footprint placement lifted up a wall)
-      if (beyond.y >= this.pos.y - 1.5 && beyond.y - y0 <= MOVE.stepHeight + 1e-9) cands.push(beyond);
+      if (beyond.y >= this.pos.y - 1.5) cands.push(beyond);
     }
     const onTop = { ...this.pos, y: top + 0.01 };
     onTop[ax] = face + s * (BODY_R + 0.05);
@@ -3229,30 +3225,26 @@ export class Motor implements MotorView {
    * accepted only at its settled, validated pose. Null when nothing anywhere validates.
    */
   safeReturn(ph: SimContext['physics']): Vec3 | null {
-    // M-RETURN: a return goes to the bank the player came from, never UP — every candidate around the shore / the last
-    // safe ground settles no more than LOCAL.returnMaxRise above that base (and placedSafe refuses any candidate the
-    // footprint placement would lift more than a step: a footprint straddling a wall is rejected, not raised)
-    const cands: { c: Vec3; maxY: number }[] = [];
+    const cands: Vec3[] = [];
     const around = (base: Vec3) => {
-      const maxY = base.y + LOCAL.returnMaxRise;
-      cands.push({ c: { ...base }, maxY });
+      cands.push({ ...base });
       for (let r = 0.5; r <= MOVE.safeReturnRadius + 1e-9; r += 0.5) {
         const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
         for (let i = 0; i < n; i++) {
           const a = (i / n) * Math.PI * 2;
           const x = base.x + Math.cos(a) * r;
           const z = base.z + Math.sin(a) * r;
-          cands.push({ c: { x, y: ph.groundHeight(x, z, base.y + 1.5).y, z }, maxY });
+          cands.push({ x, y: ph.groundHeight(x, z, base.y + 1.5).y, z });
         }
       }
     };
     around(this.shore);
     around(this.lastSafe);
-    if (this.checkpoint) cands.push({ c: { ...this.checkpoint }, maxY: Infinity });
-    cands.push({ c: { ...ph.level.spawns.player }, maxY: Infinity });
-    for (const { c, maxY } of cands) {
+    if (this.checkpoint) cands.push({ ...this.checkpoint });
+    cands.push({ ...ph.level.spawns.player });
+    for (const c of cands) {
       const placed = this.placedSafe(c, ph);
-      if (placed && placed.y <= maxY + 1e-9) return placed;
+      if (placed) return placed;
     }
     return null;
   }
@@ -3276,19 +3268,9 @@ export class Motor implements MotorView {
 
   /** Where a reset at `c` would place the feet (placeOnGround), if that placed pose is a safe spot; else null. */
   placedSafe(c: Vec3, ph: SimContext['physics']): Vec3 | null {
-    const p = this.placeBounded(c, ph);
-    return p ? this.safePose(ph, p) : null;
-  }
-
-  /**
-   * placeOnGround with a bound (M-RETURN): the footprint placement raises the feet to the highest terrain under its
-   * corners — unbounded, so a pose beside a cliff would land on its top. Null when it would lift the feet more than
-   * MOVE.stepHeight above `c` (the footprint straddles a wall: rejected, not raised).
-   */
-  placeBounded(c: Vec3, ph: SimContext['physics']): Vec3 | null {
     const p = { ...c };
     placeOnGround(ph, p, BODY_R);
-    return p.y - c.y > MOVE.stepHeight + 1e-9 ? null : p;
+    return this.safePose(ph, p);
   }
 
   isSafeSpot(pos: Vec3): boolean {
