@@ -3739,24 +3739,30 @@ export class Motor implements MotorView {
     const T = ph.terrain;
     const td = T.data;
     const cs = td.cellSize;
-    const gx1 = td.originX + (td.cols - 1) * cs;
-    const gz1 = td.originZ + (td.rows - 1) * cs;
     const fr = R * 0.9;
     for (const [ox, oz] of [[0, 0], [-fr, -fr], [fr, -fr], [-fr, fr], [fr, fr]]) {
       const px = ax + ox;
       const pz = az + oz;
       const ts = [0, 1];
-      const cross = (p0: number, d: number, g0: number, g1: number) => {
+      // breakpoints: every interior grid line, AND both exact clamp coordinates Heightfield.height() uses (origin and
+      // origin + (n − 1.000001)·cell) — beyond a clamp the surface is constant along that axis, so a piece straddling
+      // it is not one quadratic (v4.6)
+      const cross = (p0: number, d: number, g0: number, n: number) => {
         if (Math.abs(d) < 1e-12) return;
         const lo = Math.min(p0, p0 + d);
         const hi = Math.max(p0, p0 + d);
-        for (let k = Math.ceil((Math.max(lo, g0) - g0) / cs); g0 + k * cs < Math.min(hi, g1); k++) {
-          const t = (g0 + k * cs - p0) / d;
-          if (t > 0 && t < 1) ts.push(t);
-        }
+        const at = (X: number) => {
+          if (X > lo && X < hi) {
+            const t = (X - p0) / d;
+            if (t > 0 && t < 1) ts.push(t);
+          }
+        };
+        at(g0);
+        at(g0 + (n - 1.000001) * cs);
+        for (let k = Math.max(1, Math.ceil((lo - g0) / cs)); k <= n - 2 && g0 + k * cs < hi; k++) at(g0 + k * cs);
       };
-      cross(px, dx, td.originX, gx1);
-      cross(pz, dz, td.originZ, gz1);
+      cross(px, dx, td.originX, td.cols);
+      cross(pz, dz, td.originZ, td.rows);
       ts.sort((a, b) => a - b);
       const hAt = (t: number) => T.height(px + dx * t, pz + dz * t);
       for (let i = 0; i + 1 < ts.length; i++) {
