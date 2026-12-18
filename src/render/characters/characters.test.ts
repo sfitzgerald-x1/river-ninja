@@ -23,6 +23,7 @@ import { InkCharacterRenderer } from './index';
 import { Rig } from './pose';
 import { model, joints, type Joint } from './model';
 import { Scarf } from './scarf';
+import { Pelt } from './pelt';
 import { Traces } from './traces';
 import { ToeInk } from './toes';
 import { brushTexture, washes } from './paint';
@@ -2802,6 +2803,264 @@ describe('3D character renderer', () => {
     g.dispose();
     r.dispose();
   });
+  it('holds a wide King stance, alternates flurry hands and loads both blades for the chop', () => {
+    const r = new Rig(library, 'shogun', 'banditKing');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6 };
+    const { handL, handR, footL, footR, sword, offhand } = r.parts;
+    r.pose(v, FIXED_DT);
+    expect(handR.matrixWorld.elements[13] - handL.matrixWorld.elements[13]).toBeGreaterThan(0.38);
+    expect(footL.matrixWorld.elements[12] - footR.matrixWorld.elements[12]).toBeGreaterThan(0.86);
+    const anchor = new T.Vector3().setFromMatrixPosition(footL.matrixWorld);
+    for (let i = 0; i < 3; i++) {
+      v.anim = 'attack';
+      v.comboIndex = i;
+      v.animProgress = 0;
+      v.attackPhase = 'active';
+      r.pose(v, FIXED_DT);
+      const cleaver = i === 1 ? offhand : sword;
+      const hit = new T.Vector3(0, 0.068, 0.54).applyMatrix4(cleaver.matrixWorld);
+      expect(hit.z).toBeGreaterThan(1.16);
+      expect(hit.y).toBeLessThan(1.3);
+      expect(cleaver.matrixWorld.elements[10]).toBeGreaterThan(0.94);
+      v.animProgress = 0.85;
+      r.pose(v, FIXED_DT);
+      expect(new T.Vector3(0, 0.068, 0.54).applyMatrix4(cleaver.matrixWorld).distanceTo(hit)).toBeGreaterThan(0.23);
+      expect(new T.Vector3().setFromMatrixPosition(footL.matrixWorld).distanceTo(anchor)).toBeLessThan(0.003);
+    }
+    v.anim = 'slam';
+    v.grounded = false;
+    v.animProgress = 0.34;
+    r.pose(v, FIXED_DT);
+    expect(sword.matrixWorld.elements[9]).toBeGreaterThan(0.95);
+    expect(offhand.matrixWorld.elements[9]).toBeGreaterThan(0.95);
+    v.anim = 'rush';
+    v.grounded = true;
+    r.pose(v, FIXED_DT);
+    expect(sword.matrixWorld.elements[10]).toBeLessThan(-0.75);
+    expect(offhand.matrixWorld.elements[10]).toBeLessThan(-0.75);
+    r.dispose();
+  });
+  it.each([0, 0.3, -0.3])('carries the leading plant out of wind-up into rush on grade %f', (grade) => {
+    const r = new Rig(library, 'shogun', 'banditKing');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6, yaw: 0 };
+    r.groundSampler = (x) => ({ y: x * grade, normal: new T.Vector3(-grade, 1, 0).normalize() });
+    const world = (toe: T.Object3D) => new T.Vector3().setFromMatrixPosition(toe.matrixWorld).add(v.pos);
+    const gap = (p: T.Vector3) => p.y - grade * p.x;
+    const { footL, footR } = r.parts;
+    for (let i = 0; i < 12; i++) r.pose(v, FIXED_DT);
+    for (const toe of [footL, footR]) expect(gap(world(toe))).toBeCloseTo(0.023, 4);
+    v.anim = 'windup';
+    v.telegraph = 'rush';
+    for (let i = 0; i < 42; i++) {
+      v.animTime = i / 60;
+      v.animProgress = i / 42;
+      r.pose(v, FIXED_DT);
+    }
+    const support = world(footL);
+    v.anim = 'rush';
+    v.telegraph = undefined;
+    let last = world(footR),
+      contacts = 0;
+    for (let i = 0; i < 35; i++) {
+      v.animTime = i / 60;
+      v.animProgress = i / 49;
+      v.pos.z += 17 / 60;
+      r.pose(v, FIXED_DT);
+      const left = world(footL),
+        right = world(footR);
+      if (i === 0) {
+        expect(left.distanceTo(support)).toBeLessThan(0.003);
+        expect(gap(right)).toBeGreaterThan(0.06);
+      }
+      if (gap(right) < 0.03 && gap(last) < 0.03) {
+        expect(right.distanceTo(last)).toBeLessThan(0.003);
+        contacts++;
+      }
+      expect(Math.min(gap(right), gap(left))).toBeGreaterThan(0.022);
+      last = right;
+    }
+    expect(contacts).toBeGreaterThan(4);
+    r.dispose();
+  });
+  it.each([0, 0.3, -0.3])('lands the King’s rendered boots and cleavers on cross-grade %f', (grade) => {
+    const g = model('shogun', 'banditKing'),
+      r = new Rig(library, 'shogun', 'banditKing', g);
+    const v: CharacterView = {
+      ...hero(),
+      kind: 'shogun',
+      boss: 'banditKing',
+      height: 2.6,
+      yaw: Math.PI / 2,
+      pos: { x: 0, y: 0, z: 0 },
+    };
+    const normal = new T.Vector3(0, 1, -grade).normalize();
+    r.groundSampler = (_, z) => ({ y: z * grade, normal });
+    const { position, swatch } = g.attributes;
+    const vertices: number[] = [];
+    for (let i = 0; i < position.count; i++)
+      if (['bootR', 'bootL', 'sword', 'offhand'].includes(joints[swatch.getX(i)])) vertices.push(i);
+    const point = new T.Vector3(),
+      up = normal.clone().applyAxisAngle(new T.Vector3(0, 1, 0), -v.yaw);
+    // Camp: three 0.7 m step-ins, then the six-metre chop, hurl, and ram into the wall.
+    function play(a: CharacterView['anim'], ticks: number, hint?: CharacterView['telegraph'], step = 0) {
+      v.anim = a;
+      v.telegraph = hint;
+      v.grounded = a !== 'slam';
+      for (let tick = 0; tick < ticks; tick++) {
+        v.animProgress = tick / ticks;
+        v.animTime = tick * FIXED_DT;
+        r.pose(v, FIXED_DT);
+        v.pos.x += step / ticks;
+        if (!v.grounded) continue;
+        let boot = Infinity,
+          edge = Infinity;
+        for (const j of vertices) {
+          const index = swatch.getX(j),
+            m = r.matrices[index];
+          if (m.elements[0] === 0 && m.elements[1] === 0 && m.elements[2] === 0) continue; // released cleaver
+          const h = point.fromBufferAttribute(position, j).applyMatrix4(m).dot(up);
+          if (joints[index] === 'sword' || joints[index] === 'offhand') edge = Math.min(edge, h);
+          else boot = Math.min(boot, h);
+        }
+        expect(edge, `${a} edge ${tick}`).toBeGreaterThan(0);
+        expect(boot, `${a} soles ${tick}`).toBeGreaterThan(0);
+        if (a !== 'rush') expect(boot, `${a} support ${tick}`).toBeLessThan(0.005);
+      }
+    }
+    for (let i = 0; i < 3; i++) {
+      v.comboIndex = i;
+      play('windup', i ? 20 : 30, 'slash');
+      play('attack', 6, undefined, 0.7);
+    }
+    play('recover', 54);
+    play('windup', 48, 'slam');
+    play('slam', 36, undefined, 6);
+    play('recover', 60);
+    play('windup', 36, 'throw');
+    play('throw', 15);
+    play('recover', 30);
+    play('windup', 42, 'rush');
+    play('rush', 49, undefined, 13.6);
+    play('stagger', 96);
+    r.dispose();
+    g.dispose();
+  });
+  it('holds the Bandit King’s moving contacts around a curved 17 m/s charge', () => {
+    const r = new Rig(library, 'shogun', 'banditKing');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6, anim: 'rush' };
+    const up = new T.Vector3(0, 1, 0),
+      last = [new T.Vector3(), new T.Vector3()],
+      plants = [0, 0];
+    for (let i = 0; i < 49; i++) {
+      v.yaw += 0.01;
+      v.animProgress = i / 49;
+      v.pos.x += 17 * FIXED_DT * Math.sin(v.yaw);
+      v.pos.z += 17 * FIXED_DT * Math.cos(v.yaw);
+      r.pose(v, FIXED_DT);
+      for (const [j, toe] of [r.parts.footL, r.parts.footR].entries()) {
+        const p = new T.Vector3().setFromMatrixPosition(toe.matrixWorld).applyAxisAngle(up, r.yaw).add(v.pos);
+        if (i && p.y < 0.03 && last[j].y < 0.03) {
+          expect(last[j].distanceTo(p)).toBeLessThan(0.001);
+          plants[j]++;
+        }
+        last[j].copy(p);
+      }
+    }
+    expect(Math.min(...plants)).toBeGreaterThan(5);
+    r.dispose();
+  });
+  it('keeps King fur rooted and inextensible through turns, charge, hacks, landing and rage', () => {
+    const r = new Rig(library, 'shogun', 'banditKing'),
+      fur = new Pelt();
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6 };
+    const pos = fur.geometry.getAttribute('position').array;
+    let stretch = 0,
+      frame = 0;
+    const root = new T.Vector3(),
+      tip = new T.Vector3();
+    for (const a of ['idle', 'walk', 'rush', 'attack', 'slam', 'recover', 'idle'] as const) {
+      v.anim = a;
+      v.grounded = a !== 'slam';
+      if (a === 'idle' && frame) v.hp = 0.2 * v.maxHp;
+      for (let j = 0; j < 24; j++) {
+        v.animProgress = j / 24;
+        v.animTime = j * FIXED_DT;
+        if (a === 'walk') v.yaw += 0.08;
+        r.pose(v, FIXED_DT);
+        fur.update(r, v, FIXED_DT, frame++ * FIXED_DT);
+        root.setFromMatrixPosition(r.parts.neck.matrixWorld);
+        root.z -= 0.095;
+        for (const lock of fur.locks) {
+          const nodes = lock.nodes;
+          stretch = Math.max(stretch, tip.subVectors(nodes[0].p, nodes[0].rest).distanceTo(root));
+          for (let i = 1; i < nodes.length; i++)
+            stretch = Math.max(stretch, Math.abs(nodes[i].p.distanceTo(nodes[i - 1].p) - nodes[i].length));
+        }
+      }
+    }
+    expect(stretch).toBeLessThan(1e-6);
+    expect(fur.geometry.getAttribute('position').array).toBe(pos);
+    expect(pos.every(Number.isFinite)).toBe(true);
+    const frozen = pos.slice();
+    fur.update(r, v, 0, frame * FIXED_DT);
+    expect(pos).toEqual(frozen);
+    fur.geometry.dispose();
+    r.dispose();
+  });
+  it('passes the King’s held blade centre and orientation into the projectile', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const v: CharacterView = {
+      ...hero(),
+      kind: 'shogun',
+      boss: 'banditKing',
+      height: 2.6,
+      anim: 'windup',
+      telegraph: 'throw',
+      yaw: 0.8,
+    };
+    for (let i = 0; i < 42; i++) {
+      v.animTime = i * FIXED_DT;
+      v.animProgress = i / 42;
+      renderer.sync([v], FIXED_DT, v.animTime);
+    }
+    const obj = scene.getObjectByName('shogun')!;
+    const mat = (obj.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material;
+    const held = new T.Matrix4().multiplyMatrices(
+      new T.Matrix4().makeRotationY(v.yaw),
+      mat.uniforms.sockets.value[joints.indexOf('sword')],
+    );
+    const vel = new T.Vector3(Math.sin(v.yaw), 0, Math.cos(v.yaw)),
+      pos = vel.clone().multiplyScalar(0.9);
+    pos.y = 2;
+    expect(new T.Vector3(0, 0.068, 0.54).applyMatrix4(held).distanceTo(pos)).toBeLessThan(0.04);
+    v.anim = 'throw';
+    v.telegraph = undefined;
+    v.animTime = v.animProgress = 0;
+    renderer.sync([v], FIXED_DT, 0.7);
+    pos.addScaledVector(vel, 20 * FIXED_DT);
+    renderer.syncProjectiles(
+      [{ kind: 'cleaver', id: 2, owner: 'enemy', vel, pos, spin: 0, stuck: false }],
+      FIXED_DT,
+      0.7,
+    );
+    const axe = scene.children[scene.children.length - 1].children[0];
+    const turn = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().extractRotation(held));
+    expect(turn.angleTo(axe.getWorldQuaternion(new T.Quaternion()))).toBeLessThan(0.001);
+    expect(
+      axe.getWorldPosition(new T.Vector3()).distanceTo(new T.Vector3(0, 0.068, 0.54).applyMatrix4(held)),
+    ).toBeLessThan(0.001);
+    pos.addScaledVector(vel, 2.4);
+    renderer.syncProjectiles(
+      [{ kind: 'cleaver', id: 2, owner: 'enemy', vel, pos, spin: 0, stuck: false }],
+      FIXED_DT,
+      0.82,
+    );
+    expect(axe.getWorldPosition(new T.Vector3()).distanceTo(pos)).toBeLessThan(0.001);
+    renderer.dispose();
+  });
   it('keeps both cleavers in their own hands and releases only the thrown one', () => {
     const r = new Rig(library, 'shogun', 'banditKing');
     const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6 };
@@ -2816,7 +3075,7 @@ describe('3D character renderer', () => {
           ['offhand', 'handL'],
         ] as const) {
           const m = r.parts[weapon].matrixWorld;
-          if (a === 'throw' && i > 2 && weapon === 'sword') expect(m.determinant()).toBe(0);
+          if (a === 'throw' && weapon === 'sword') expect(m.determinant()).toBe(0);
           else
             expect(
               new T.Vector3()

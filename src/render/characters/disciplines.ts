@@ -26,6 +26,23 @@ export class Disciplines {
     prop.matrixWorld.compose(this.point, this.rotation, this.pole.setScalar(scale));
   }
 
+  // Rotate around the IK wrist until the lower cutting edge clears
+  // the local ground plane. The profile encloses the chipped edge and
+  // both faces, including the small socket-to-grip offset in hold().
+  private clearEdge(tool: T.Object3D, hand: T.Object3D, normal: T.Vector3, scale: number) {
+    const height = this.point.setFromMatrixPosition(hand.matrixWorld).dot(normal);
+    if (height > 1.19 * scale) return;
+    const axisHeight = this.dir.copy(axis).applyQuaternion(this.rotation).dot(normal);
+    const available = (height - 0.012) / scale;
+    // Support discs enclose the belly at 0.63 and the corner at 1.04.
+    const required = Math.max((0.369 - available) / 0.689, (0.291 - available) / 1.097);
+    if (axisHeight >= required) return;
+    this.pole.crossVectors(this.dir, normal).normalize();
+    const angle = Math.asin(Math.min(1, required)) - Math.asin(Math.max(-1, axisHeight));
+    this.rotation.premultiply(this.twist.setFromAxisAngle(this.pole, angle));
+    this.point.addScaledVector(this.dir.copy(axis).applyQuaternion(this.rotation), 0.059 * scale);
+    tool.matrixWorld.compose(this.point, this.rotation, this.pole.setScalar(scale));
+  }
   // The wrist leads the tip through a single unbroken arc. The slide
   // crosses at shin height; the sprint travels from high guard to low left.
   private cut(v: CharacterView, rig: Rig, contacts: Contacts, k: number) {
@@ -97,6 +114,14 @@ export class Disciplines {
     contacts.solve(handL, this.point, false, this.pole.set(1, -0.48, -0.55));
   }
 
+  private twistMatrix = new T.Matrix4();
+  private angry = false;
+  private roarAt = 0;
+  private clock = 0;
+  private last?: CharacterView['anim'];
+  private released = false;
+  private landed = false;
+  private previousTime = 0;
   pose(v: CharacterView, rig: Rig, contacts: Contacts, k: number) {
     if (stroke(v.anim)) return this.technique(v, rig, contacts);
     const { handR, handL, sword, offhand, footL, footR } = rig.parts;
@@ -130,49 +155,83 @@ export class Disciplines {
       return;
     }
     if (king) {
-      // Scrape both blades outwards, then bring the horns forward. During
-      // the flurry the hands take turns, one always loading the next blow.
-      const ready = preparing ? smoothstep(0, 0.74, p) : 0;
-      const rush = a === 'rush' ? 1 : 0;
-      const chop = a === 'slam' || a === 'fall' || a === 'jump';
-      const crushing = chop ? (a === 'slam' ? smoothstep(0, 0.36, p) : 0) : 0;
+      const enraged = v.hp < 0.33 * v.maxHp;
+      this.clock += Math.max(0, v.animTime - (this.last === a ? this.previousTime : 0));
+      if (enraged && !this.angry) this.roarAt = this.clock;
+      this.angry = enraged;
+      const roar = enraged ? Math.sin(Math.PI * smoothstep(0, 0.74, this.clock - this.roarAt)) : 0;
+      if (this.last !== a && a === 'recover') {
+        this.released = this.last === 'throw';
+        this.landed = this.last === 'slam';
+      }
+      this.last = a;
+      this.previousTime = v.animTime;
+      const wind = a === 'windup' ? smoothstep(0, 0.83, p) : 0;
+      const rush = a === 'rush' ? 1 : preparing ? wind : 0;
+      const landing = a === 'recover' && this.landed ? 1 - smoothstep(0.14, 0.62, p) : 0;
+      const crush = a === 'slam' ? smoothstep(0.58, 0.96, p) : landing;
+      const overhead = a === 'slam' || a === 'jump' || a === 'fall' ? 1 : v.telegraph === 'slam' ? wind : landing;
+      const dizzy = a === 'stagger' ? 1 - smoothstep(0.64, 1, p) : 0;
       for (const side of sides) {
-        const right = side === -1,
+        const right = side < 0,
           hand = right ? handR : handL,
           tool = right ? sword : offhand;
-        const attacking = a === 'attack' && right === (v.comboIndex % 2 === 0);
-        const wind = a === 'windup' && !preparing;
-        const load = chop
-          ? 1 - crushing
-          : wind
-            ? smoothstep(0.02, 0.71, p)
-            : attacking
-              ? 1 - smoothstep(0, 0.31, p)
-              : 0;
-        const cut = attacking ? Math.sin(Math.PI * smoothstep(0, 0.87, p)) : 0;
-        const carry = a === 'idle' || a === 'walk' || a === 'run' || wind || attacking || chop || rush || preparing;
-        if (carry) {
-          this.point
-            .set(
-              side * (0.417 + 0.144 * ready + 0.058 * load - 0.253 * cut),
-              1.006 - 0.454 * ready + 0.172 * rush + 0.558 * load - 0.31 * crushing,
-              0.222 - 0.398 * load - 0.324 * ready + 0.304 * rush + 0.475 * cut + 0.18 * crushing,
-            )
-            .multiplyScalar(k);
-          contacts.solve(hand, this.point, false, this.pole.set(side, -0.74, -0.27));
-        }
-        const pitch = 0.18 - 0.94 * ready + 0.34 * rush + 1.7 * load - 0.71 * crushing - 0.32 * cut;
+        const active = right === (v.comboIndex % 2 === 0);
+        const slash = active && (a === 'attack' || v.telegraph === 'slash');
+        // The wedge hits on entry. Cross the target then, not halfway
+        // through the six active ticks. Reserve those for follow-through.
+        const cut = !slash ? 0 : a === 'attack' ? 0.52 + 0.48 * smoothstep(0, 1, p) : 0.52 * smoothstep(0.62, 1, p);
+        const arc = Math.sin(Math.PI * cut);
+        const cast = right ? (v.telegraph === 'throw' ? wind : a === 'throw' ? 1 : 0) : 0;
+        // The simulation spawns the projectile at release entry, not
+        // halfway through the follow-through. Finish the sidearm arc early.
+        const hurl = right ? (a === 'throw' ? 1 : v.telegraph === 'throw' ? smoothstep(0.65, 0.945, p) : 0) : 0;
+        const high = Math.max(overhead, slash ? (a === 'attack' ? 1 : wind) : 0);
+        const load = high * (1 - Math.max(crush, smoothstep(0, 0.56, cut)));
+        const ready = right ? (1 - high) * (1 - rush) * (1 - cast) * (1 - dizzy) : 0;
+        this.point.set(
+          side * (1.075 - 0.51 * high - 0.26 * overhead - 0.35 * arc + 0.09 * cast - 0.83 * hurl + 0.28 * roar),
+          0.81 + 0.665 * ready + 1.34 * load - 0.45 * crush + 0.51 * cast + 0.73 * roar - 0.19 * dizzy + 0.364 * hurl,
+          0.46 - 0.21 * load + 0.69 * arc + 0.38 * crush - 1.04 * rush - 0.82 * cast + 0.886 * hurl - 0.44 * dizzy,
+        );
+        contacts.solve(hand, this.point, false, this.pole.set(side, -0.41, -0.46));
         this.hold(
           hand,
           tool,
           k * 0.806,
-          side * (0.566 - 0.356 * rush - 1.05 * cut),
-          pitch,
-          1 - 1.35 * load,
-          side * (0.4 + 0.42 * ready),
+          side * (0.9 - 0.76 * high - 0.87 * cut - 0.35 * rush - 0.83 * hurl + 0.31 * arc),
+          -0.26 +
+            0.99 * ready +
+            1.59 * load -
+            0.45 * crush +
+            0.56 * rush +
+            0.47 * roar -
+            0.67 * dizzy +
+            0.38 * cast +
+            0.25 * arc,
+          0.27 - 0.27 * load + 0.87 * arc + 0.73 * crush + 0.37 * cut - 1.47 * rush - 0.93 * cast + 1.6 * hurl,
+          side * (0.12 + 0.25 * load + 0.46 * arc) + Math.PI,
         );
-        if (a === 'throw' && right && p > 0.25) tool.matrixWorld.makeScale(0, 0, 0);
+        // Aim the centre of the cutting face, not the grip, at the
+        // projectile's launch point. Both props use the same local pivot.
+        if (right && hurl > 0) {
+          const target = this.dir.set(0, 2, 0.9).sub(this.point.setFromMatrixPosition(hand.matrixWorld));
+          this.pole.set(0, 0.068, 0.599).applyQuaternion(this.rotation).normalize();
+          this.twist.setFromUnitVectors(this.pole, target.normalize()).multiply(this.rotation);
+          this.rotation.slerp(this.twist, hurl);
+          this.point.add(
+            this.dir
+              .copy(axis)
+              .applyQuaternion(this.rotation)
+              .multiplyScalar(0.059 * k * 0.806),
+          );
+          tool.matrixWorld.compose(this.point, this.rotation, this.pole.setScalar(k * 0.806));
+        }
+        if (v.grounded && rig.king) this.clearEdge(tool, hand, rig.king.normal, k * 0.806);
+        if (right && (a === 'throw' || (a === 'recover' && this.released && p < 0.71)))
+          tool.matrixWorld.makeScale(0, 0, 0);
       }
+      if (roar) rig.parts.hood.matrixWorld.multiply(this.twistMatrix.makeRotationX(-0.48 * roar));
     } else if (v.ninjaClass === 'bandit') {
       if (a === 'idle' || a === 'walk') this.hold(handR, sword, 0.72, -0.717, -0.418, 0.64, 0.56);
     } else if (a === 'levitate' || a === 'cast') {
