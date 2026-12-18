@@ -360,6 +360,13 @@ export class PlayerCombat implements PlayerCombatModule {
   private sprintT = 0;
   /** The current slide already cut (one slide attack per slide). */
   private slideCutUsed = false;
+  /** The lock target's chest when last seen, and whether it is unseen now (see update()). */
+  private lockSeen: Vec3 | null = null;
+  private lockUnseen = false;
+  /** Where combat aims at the lock target: its live feet / chest, or the frozen last-seen chest while it is unseen. */
+  private lockAimPos(lt: Actor): Vec3 {
+    return this.lockUnseen && this.lockSeen ? this.lockSeen : lt.pos;
+  }
   /** Combat clock until which a locked player still faces the target after an attack / charge / throw. */
   private faceUntil = -Infinity;
   /** The camera yaw of this step's input (the charge step faces it). */
@@ -394,7 +401,7 @@ export class PlayerCombat implements PlayerCombatModule {
       shurikenMax: COMBAT.shurikenMax,
       charge: this.chargeNow,
       prompt: this.assassin && this.action === null ? 'Assassinate' : null,
-      lockOn: this.lock.target ? chestOf(this.lock.target) : null,
+      lockOn: this.lock.target ? (this.lockUnseen && this.lockSeen ? { ...this.lockSeen } : chestOf(this.lock.target)) : null,
       throwTarget: this.throwTargetNow,
     };
   }
@@ -525,7 +532,20 @@ export class PlayerCombat implements PlayerCombatModule {
       }
     }
 
-    this.lock.update(ctx, self);
+    // AN UNSEEN LOCK TARGET IS AIMED AT WHERE IT WAS LAST SEEN (Ronin feint / phantom teleports): while its presence is
+    // below PHANTOM.hittablePresence the lock is kept but every lock point combat uses (swipe yaw, lunge sizing, throw
+    // aim, faceYaw, the HUD lock point) is FROZEN at its chest when last seen; live again on the first visible step
+    const lt0 = this.lock.target;
+    const unseen = !!lt0 && lt0.alive() && (lt0.view().presence ?? 1) < PHANTOM.hittablePresence;
+    this.lock.update(ctx, self, unseen);
+    const lt1 = this.lock.target;
+    if (!lt1) {
+      this.lockSeen = null;
+      this.lockUnseen = false;
+    } else if (lt1 !== lt0 || !unseen) {
+      this.lockUnseen = (lt1.view().presence ?? 1) < PHANTOM.hittablePresence;
+      if (!this.lockUnseen || !this.lockSeen) this.lockSeen = chestOf(lt1);
+    } else this.lockUnseen = true;
     const a = this.action;
     if (a) {
       a.t += dt;
@@ -562,7 +582,7 @@ export class PlayerCombat implements PlayerCombatModule {
     this.drive = this.swipeDrive(ctx, self, motor); // after the strike: contact brakes the lunge on the same tick
     // C4: while a throw is possible keep the auto-target pick fresh (sticky); otherwise it waits
     const ltl = this.lockLive(ctx);
-    this.lockOccludedT = ltl && !ctx.physics.lineOfSight(motor.center(), chestOf(ltl)) ? this.lockOccludedT + dt : 0;
+    if (!this.lockUnseen) this.lockOccludedT = ltl && !ctx.physics.lineOfSight(motor.center(), chestOf(ltl)) ? this.lockOccludedT + dt : 0;
     const busy = this.action?.kind === 'assassinate' || this.action?.kind === 'plunge';
     this.throwPossible = this.ammo > 0 && this.throwCd <= EPS && canThrowIn(motor.mode) && (!this.throwing || this.throwing.released) && !busy;
     if (this.throwPossible && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), input);
@@ -634,7 +654,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // throw: the same gates as the action (ammo, mode, cooldown, no throw pending, not mid-assassination)
     const busy = a?.kind === 'assassinate' || a?.kind === 'plunge';
     const throwReady = this.ammo > 0 && canThrowIn(motor.mode) && this.throwCd <= EPS && (!this.throwing || this.throwing.released) && !busy;
-    const lockThrow = !!this.lock.target && this.lock.target.alive() && ctx.physics.lineOfSight(me, chestOf(this.lock.target));
+    const lockThrow = !!this.lock.target && this.lock.target.alive() && !this.lockUnseen && ctx.physics.lineOfSight(me, chestOf(this.lock.target));
     // the throw cue: a throw is possible and it would go somewhere (the lock, the auto pick, or — auto off — the cone)
     // (re-judged after this step's throw: a throw just pressed or cooling down shows no mark)
     // who the throw would REALLY hit: the throw lock (in sight — occluded, it would hit the cover: nobody), else the auto
@@ -957,7 +977,7 @@ export class PlayerCombat implements PlayerCombatModule {
     if (g.height < DROP.minHeight - EPS) return false;
     // D1: a real height advantage — the airtime began from a surface ≥ LAUNCH_RISE above the landing surface (a plain
     // or double jump from the same level never dives); attached, the wall / climb point itself is the launch
-    const lt = this.lock.target && this.lock.target.alive() ? this.lock.target : null;
+    const lt = this.lock.target && this.lock.target.alive() && !this.lockUnseen ? this.lock.target : null;
     const plan = diveTarget(ctx, self, motor.pos, g.below, lt);
     return this.launchY - plan.surfaceY >= LAUNCH_RISE - EPS;
   }
@@ -965,7 +985,7 @@ export class PlayerCombat implements PlayerCombatModule {
   private startDrop(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
     this.lastAttackAt = this.clock;
     const g = airUnder(ctx, self, motor.pos);
-    const lt = this.lock.target && this.lock.target.alive() ? this.lock.target : null;
+    const lt = this.lock.target && this.lock.target.alive() && !this.lockUnseen ? this.lock.target : null;
     const { to, target, surfaceY } = diveTarget(ctx, self, motor.pos, g.below, lt);
     const dive = Math.max(0, motor.pos.y - (target ? target.bounds().max.y : to.y));
     const duration = DROP.startup + dive / DROP.diveSpeed;
@@ -1110,6 +1130,8 @@ export class PlayerCombat implements PlayerCombatModule {
    */
   private swipeAim(ctx: SimContext, self: PlayerActor, motor: MotorView, index: number, rhythm: SwipeRhythm, lungeTime: number): { target: Actor | null; yaw: number } {
     const lt = this.lockLive(ctx);
+    // an unseen lock: face where it was last seen, a free step (never a lunge at where it really is)
+    if (lt && this.lockUnseen && this.lockSeen) return { target: null, yaw: yawToward(motor.pos, this.lockSeen) };
     if (lt) {
       const need = surfaceGap(self, lt) - COMBAT.strikeDistance;
       const cap = rhythm === 'riposte' ? DEPTH.riposteStep * lungeTime : COMBAT.swipeLungeMax[Math.min(index, 2)];
@@ -1154,7 +1176,7 @@ export class PlayerCombat implements PlayerCombatModule {
    */
   private throwLock(ctx: SimContext): Actor | null {
     const lt = this.lockLive(ctx);
-    return lt && this.lockOccludedT <= LOCK_THROW_YIELD + EPS ? lt : null;
+    return lt && !this.lockUnseen && this.lockOccludedT <= LOCK_THROW_YIELD + EPS ? lt : null;
   }
 
   private startSwipe(ctx: SimContext, self: PlayerActor, motor: MotorView, index: number, air: boolean, rhythm: SwipeRhythm = 'normal'): void {
@@ -1280,7 +1302,7 @@ export class PlayerCombat implements PlayerCombatModule {
     this.lastAttackAt = this.clock;
     const charge = chargeFor(this.holdT);
     const lt = this.lock.target;
-    const yaw = lt && lt.alive() ? yawToward(motor.pos, lt.pos) : motor.yaw;
+    const yaw = lt && lt.alive() ? yawToward(motor.pos, this.lockAimPos(lt)) : motor.yaw;
     this.action = { kind: 'spin', t: 0, first: true, charge, yaw, once: new HitOnce(), ground0: motor.grounded, loose: false, done: 0 };
     this.chargeArmed = false;
     ctx.events.emit('chargeRelease', { ownerId: self.id, pos: motor.center(), radius: spinFor(charge).radius, charge });
@@ -1608,6 +1630,14 @@ export class PlayerCombat implements PlayerCombatModule {
    *  the old crosshair-biased throwDirection. */
   private throwDir(ctx: SimContext, self: PlayerActor, origin: Vec3, input: SimContext['input'], auto: Actor | null = this.autoAim.target): Vec3 {
     if (!DEPTH.throwAuto) return throwDirection(ctx, self, origin, input, this.lock.target);
+    // an unseen lock and no auto pick: along the frozen last-seen line
+    if (this.lockUnseen && this.lockSeen && !(auto && auto.alive())) {
+      const dx = this.lockSeen.x - origin.x;
+      const dy = this.lockSeen.y - origin.y;
+      const dz = this.lockSeen.z - origin.z;
+      const l = Math.hypot(dx, dy, dz) || 1;
+      return { x: dx / l, y: dy / l, z: dz / l };
+    }
     const keep = this.autoAim.target;
     this.autoAim.target = auto;
     const d = this.autoAim.direction(ctx, origin, input, this.throwLock(ctx));
@@ -1638,7 +1668,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // aim taken at the press (what was under the crosshair then); a lock target is re-aimed from the current chest
     const lt = this.lock.target;
     // aim taken at the press; a lock target — or the auto pick the press went to — is re-aimed (led) from the current chest
-    const dir = (lt && lt.alive() && this.throwLock(ctx)) || (th.target && th.target.alive()) ? this.throwDir(ctx, self, chest, input, th.target) : th.dir;
+    const dir = (lt && lt.alive() && (this.throwLock(ctx) || this.lockUnseen)) || (th.target && th.target.alive()) ? this.throwDir(ctx, self, chest, input, th.target) : th.dir;
     th.dir = dir;
     throwShuriken(ctx, this.deps.shuriken, {
       ownerId: self.id,
@@ -1682,7 +1712,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const fighting = this.action?.kind === 'swipe' || this.action?.kind === 'windup' || this.action?.kind === 'spin' || !!this.throwing;
     if (fighting) this.faceUntil = this.clock + COMBAT.lockFaceHold;
     const face = !!lt && (fighting || this.clock <= this.faceUntil + EPS);
-    const lock: Partial<MotorDirective> = lt ? (face ? { faceYaw: yawToward(motor.pos, lt.pos), targetId: lt.id } : { targetId: lt.id }) : { targetId: null };
+    const lock: Partial<MotorDirective> = lt ? (face ? { faceYaw: yawToward(motor.pos, this.lockAimPos(lt)), targetId: lt.id } : { targetId: lt.id }) : { targetId: null };
     const a = this.action;
     if (!a) {
       const d: MotorDirective = { ...FREE, ...lock };
@@ -1721,7 +1751,7 @@ export class PlayerCombat implements PlayerCombatModule {
           ...lock,
           // the slow step: one speed in any direction, facing the lock target, else where the camera looks (stepping
           // back or sideways never turns the body)
-          faceYaw: lt ? yawToward(motor.pos, lt.pos) : this.cameraYaw,
+          faceYaw: lt ? yawToward(motor.pos, this.lockAimPos(lt)) : this.cameraYaw,
           moveScale: 1,
           // the step speed is a rule for the FEET: in the air (a charge held through a jump or a fall) air control is
           // the motor's own, so a falling player can still reach a ledge

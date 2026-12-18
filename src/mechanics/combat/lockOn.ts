@@ -60,7 +60,9 @@ export class LockOn {
     return alt && centre(alt) <= centre(cur) - LOCK_SWITCH_MARGIN + 1e-9 ? alt : null;
   }
 
-  update(ctx: SimContext, self: Actor): void {
+  /** `hold`: the target is unseen (presence below PHANTOM.hittablePresence: a teleport, a feint) — the lock is KEPT and
+   *  neither its range nor its loss-of-sight timer runs (a teleport never breaks it by distance). */
+  update(ctx: SimContext, self: Actor, hold = false): void {
     // an unlock decided outside update() (death / respawn) goes out first, even if Q relocks on this same step
     if (this.pendingEvent && !this.target) this.set(ctx, null);
     if (ctx.input.pressed.lock) {
@@ -76,6 +78,7 @@ export class LockOn {
       this.set(ctx, this.retarget(ctx, self, t));
       return;
     }
+    if (hold) return;
     if (!lockStillValid(self, t)) {
       this.set(ctx, null);
       return;

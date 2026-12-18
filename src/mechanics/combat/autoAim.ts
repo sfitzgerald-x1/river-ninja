@@ -4,6 +4,7 @@
 import type { Actor, InputState, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { chestOf, pickThrowTarget, throwAim } from '../shared/targeting';
+import { PHANTOM } from '../shared/tuning';
 
 /** What the auto-target reads from the input: the camera ray. */
 export type View = Pick<InputState, 'cameraPos' | 'aimDir'>;
@@ -15,7 +16,9 @@ export class AutoAim {
   /** Re-pick from `origin` (the throwing hand / chest) with the camera `view`; the previous pick is the sticky candidate. */
   update(ctx: SimContext, player: Actor, origin: Vec3, view: View): Actor | null {
     const prev = this.target && this.target.alive() && ctx.actors.includes(this.target) ? this.target : null;
-    this.target = pickThrowTarget(ctx, player, origin, view, prev);
+    const pick = pickThrowTarget(ctx, player, origin, view, prev);
+    // an enemy the player cannot see (presence below PHANTOM.hittablePresence: mid-teleport, a feint) is never picked
+    this.target = pick && (pick.view().presence ?? 1) < PHANTOM.hittablePresence ? null : pick;
     return this.target;
   }
 

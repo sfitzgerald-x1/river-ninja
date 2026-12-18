@@ -12,6 +12,7 @@ import { createPlayer } from '../player';
 import { throwShuriken } from '../shared/enemy';
 import type { PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
+import { TrainingDummy } from '../shared/testing/stubs';
 import { COMBAT } from '../shared/tuning';
 import { DEPTH_OFF } from './depth';
 import { AT, dummy, makeArena, stepAt, useDepth, wall } from './testing';
@@ -225,5 +226,91 @@ describe('S1–S4', () => {
       expect(v.stuck, kind).toBe(true);
       if (kind !== 'cleaver') expect(v.vel.z, kind).toBeGreaterThan(0); // pointed kinds keep their direction (1 mm/s)
     }
+  });
+});
+
+/** A dummy whose CharacterView presence the test sets (a phantom mid-teleport, the Ronin's feint). */
+class FadingDummy extends TrainingDummy {
+  presence = 1;
+  override view() {
+    return { ...super.view(), presence: this.presence };
+  }
+}
+
+describe('R4: an UNSEEN lock target is aimed at where it was last seen (presence < PHANTOM.hittablePresence)', () => {
+  useDepth(ALL_ON);
+  const lockView = (w: Arena, pressed: string[] = []) => {
+    const i = w.input([], pressed as never);
+    const c = chestOf(w.p);
+    i.cameraPos = { x: c.x, y: c.y + 0.4, z: c.z - 3 };
+    i.aimDir = { x: 0, y: 0, z: 1 };
+    i.cameraYaw = 0;
+    return i;
+  };
+  /** Lock a fading dummy 8 m ahead, then fade it out and move its body to `to` while unseen. */
+  const setup = (to: Vec3) => {
+    const w = makeArena(real, AT(-20, 0), 0);
+    const d = new FadingDummy(dummy(50, AT(-20, 8), { hp: 999 }));
+    w.sim.add(d);
+    w.settle();
+    w.step(lockView(w, ['lock']));
+    expect(w.kit.combat.lock.target?.id).toBe(50);
+    const frozen = chestOf(d);
+    d.presence = 0;
+    d.pos = { ...to };
+    return { w, d, frozen };
+  };
+  const bearing = (from: Vec3, to: Vec3) => Math.atan2(to.x - from.x, to.z - from.z);
+  const angle = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+
+  it('unseen 0.5 s with the body 6 m aside: swipe yaw, faceYaw, the throw and hud.lockOn stay on the frozen point (> 30° from the live bearing); the lock survives; all follow the live target when it reappears', () => {
+    const { w, d, frozen } = setup(AT(-14, 8));
+    const seen: { snap?: number; face: number[]; throwDir?: Vec3 } = { face: [] };
+    w.clear();
+    w.step(lockView(w, ['attack']));
+    seen.snap = w.directives.at(-1)!.snapYaw;
+    for (let k = 0; k < stepAt(0.5) - 2; k++) {
+      w.step(lockView(w, k === 10 ? ['throw'] : []));
+      const dd = w.directives.at(-1)!;
+      if (dd.faceYaw !== undefined) seen.face.push(dd.faceYaw);
+      const lo = w.kit.combat.hud().lockOn!;
+      expect(flatDist(lo, frozen), `hud.lockOn at ${k}`).toBeLessThan(1e-6);
+      expect(w.kit.combat.lock.target?.id).toBe(50);
+    }
+    const thr = w.events('throw')[0];
+    expect(thr).toBeDefined();
+    const live = bearing(w.p.pos, d.pos);
+    expect(angle(seen.snap!, live)).toBeGreaterThan((30 * Math.PI) / 180);
+    expect(angle(seen.snap!, bearing(w.p.pos, frozen))).toBeLessThan(0.05);
+    expect(seen.face.length).toBeGreaterThan(0);
+    for (const f of seen.face) expect(angle(f, live)).toBeGreaterThan((30 * Math.PI) / 180);
+    expect(angle(Math.atan2(thr.vel.x, thr.vel.z), live)).toBeGreaterThan((30 * Math.PI) / 180);
+    // it reappears: everything follows the live target on that step
+    d.presence = 1;
+    w.step(lockView(w, ['attack']));
+    expect(flatDist(w.kit.combat.hud().lockOn!, chestOf(d))).toBeLessThan(1e-6);
+    const snap2 = w.directives.filter((x) => x.snapYaw !== undefined).at(-1)?.snapYaw;
+    if (w.kit.combat.phase() === 'swipe' && snap2 !== undefined && w.directives.at(-1)!.snapYaw !== undefined) expect(angle(snap2, bearing(w.p.pos, d.pos))).toBeLessThan(0.05);
+    const f2 = w.directives.at(-1)!.faceYaw;
+    if (f2 !== undefined) expect(angle(f2, bearing(w.p.pos, d.pos))).toBeLessThan(0.05);
+  });
+
+  it('the feint: three decoy exits — nothing combat publishes while the target is unseen tells them apart', () => {
+    const runs = [AT(-26, 6), AT(-14, 9), AT(-20, 14)].map((to) => {
+      const { w } = setup(to);
+      const out: string[] = [];
+      for (let k = 0; k < 24; k++) {
+        w.step(lockView(w, k === 2 ? ['attack'] : k === 12 ? ['throw'] : []));
+        const dd = w.directives.at(-1)!;
+        const hud = w.kit.combat.hud() as { lockOn: Vec3 | null; throwTarget?: Vec3 | null; affordances?: string[] };
+        const r = (v?: number) => (v === undefined ? '-' : v.toFixed(6));
+        out.push([r(dd.faceYaw), r(dd.snapYaw), dd.setVelXZ ? `${r(dd.setVelXZ.x)},${r(dd.setVelXZ.z)}` : '-', hud.lockOn ? `${r(hud.lockOn.x)},${r(hud.lockOn.z)}` : '-', hud.throwTarget ? 'mark' : '-', (hud.affordances ?? []).join('+')].join(' '));
+      }
+      const t = w.events('throw')[0];
+      out.push(t ? `${t.vel.x.toFixed(6)},${t.vel.y.toFixed(6)},${t.vel.z.toFixed(6)}` : 'no throw');
+      return out.join('\n');
+    });
+    expect(runs[1]).toBe(runs[0]);
+    expect(runs[2]).toBe(runs[0]);
   });
 });
