@@ -2,14 +2,14 @@ import type { AnimState, ControlCue, GameEvents, HudView } from '../core/contrac
 import type { EventBus } from '../core/events';
 
 const basics: ControlCue[] = ['move', 'jump', 'sprint', 'dodge', 'sneak'];
-const timing: ControlCue[] = ['cutArrow', 'plunge', 'assassinate'];
+const timing: ControlCue[] = ['cutArrow', 'plunge', 'assassinate', 'dropAttack'];
 const melee: ControlCue[] = ['dodge', 'attack'];
-const parkour: ControlCue[] = ['mantle', 'wallJump', 'ledge', 'climb', 'wallRun', 'waterRun', 'swim', 'doubleJump'];
+const parkour: ControlCue[] = ['mantle', 'wallJump', 'climb', 'wallRun', 'waterRun', 'swim', 'doubleJump'];
 const combat: ControlCue[] = ['attack', 'charge', 'lockOn', 'throw', 'switchTarget'];
 const lessons: ControlCue[] = [...basics, ...timing, ...parkour, ...combat, 'slide'];
 const motion: Partial<Record<AnimState, ControlCue>> = {
   walk: 'move', run: 'move', sprint: 'sprint', sneak: 'sneak', crouch: 'sneak', slide: 'slide',
-  climb: 'climb', wallRun: 'wallRun', wallRunUp: 'wallRun', shimmy: 'ledge',
+  climb: 'climb', wallRun: 'wallRun', wallRunUp: 'wallRun',
   mantle: 'mantle', waterSkim: 'waterRun', swim: 'swim',
 };
 const mastery = 3;
@@ -87,6 +87,7 @@ export class CueQueue {
       bus.on('perfectDodge', e => { if (e.id === this.player && !this.dodge) this.used('dodge'); }),
       bus.on('wallContact', e => { if (e.id === this.player) this.wall = 0.65; }),
       bus.on('swipe', e => { if (e.ownerId === this.player) this.used('attack'); }),
+      bus.on('dropStart', e => { if (e.ownerId === this.player) this.used('dropAttack'); }),
       bus.on('chargeRelease', e => { if (e.ownerId === this.player) this.used('charge'); }),
       bus.on('throw', e => {
         if (e.ownerId === this.player) this.used('throw');
@@ -104,7 +105,9 @@ export class CueQueue {
       bus.on('enemyTelegraph', () => { this.encounter = 7; }),
       bus.on('awareness', e => { if (e.level === 'alert') this.encounter = 7; }),
       bus.on('lockOn', e => {
-        if (e.targetId !== null) this.used(this.lastTarget === null ? 'lockOn' : 'switchTarget');
+        // A non-null → non-null change can also be an automatic retarget on
+        // death or despawn. Do not award switch mastery without an input signal.
+        if (e.targetId !== null && this.lastTarget === null) this.used('lockOn');
         this.lastTarget = e.targetId;
       }),
     ];
@@ -160,16 +163,17 @@ export class CueQueue {
     if (action && action !== this.lastMotion) this.used(action);
     this.lastMotion = action;
     this.collect(v);
+    // A live interaction owns the caption. Don't spend unrelated lessons behind it.
     // Distant lock/throw targets don't interrupt the first movement lessons.
     const fighting = this.encounter || v.lockOn || v.boss || this.available.has('attack') || this.available.has('charge');
-    const urgent = this.first(timing) ?? (v.charge ? this.ready('charge') : undefined)
+    const urgent = v.prompt ? this.ready('plunge') ?? this.ready('assassinate') : this.first(timing) ?? (v.charge ? this.ready('charge') : undefined)
       ?? (v.affordances ? this.first(melee) : undefined) ?? this.first(parkour)
       ?? (fighting ? this.first(combat) : undefined);
-    const candidate = urgent ?? this.first(basics) ?? this.ready('slide') ?? this.first(combat);
+    const candidate = v.prompt ? urgent : urgent ?? this.first(basics) ?? this.ready('slide') ?? this.first(combat);
     const active = this.current;
     if (active) {
       this.age += dt;
-      const interrupted = urgent && active !== urgent;
+      const interrupted = (v.prompt || urgent) && active !== urgent;
       if (this.success || interrupted || !this.available.has(active) || this.age >= 4.2) {
         this.alpha = Math.max(0, this.alpha - dt * (interrupted ? 18 : 6));
         if (!this.alpha) {

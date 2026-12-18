@@ -4,6 +4,7 @@ import { EventBus } from '../core/events';
 import { v3 } from '../core/math';
 import { CueQueue } from './cues';
 import { Danger } from './danger';
+import { drawCues } from './controls';
 
 const id = 41, pos = v3();
 function setup() {
@@ -92,6 +93,53 @@ it('recognises a completed plunge after the prompt vanishes, and charge release 
   view.affordances = undefined; view.charge = 0.5; expect(tick(20)).toBe('charge');
   bus.emit('chargeRelease', { ownerId: id, pos, charge: 0.7, radius: 2 });
   expect(JSON.parse(written.at(-1)!)).toEqual({ plunge: 1, charge: 1 });
+});
+
+it.each([0, 3])('keeps the E prompt after lesson timeout with %i saved assassinations', uses => {
+  vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ assassinate: uses }) });
+  const { q, view, tick } = setup();
+  const fillText = vi.fn();
+  const c = new Proxy({ fillText, globalAlpha: 1 }, {
+    get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  expect(tick(30)).toBe('move');
+  view.prompt = 'Assassinate';
+  for (const frames of [1, 35, 325]) {
+    tick(frames); fillText.mockClear(); drawCues(c, 1280, 720, q, view);
+    expect(fillText.mock.calls.map(([text]) => text)).toEqual(['E', 'Assassinate']);
+  }
+  expect(q.current).toBeUndefined();
+  view.prompt = null; expect(tick(60)).toBe('move');
+});
+
+it('does not credit automatic retargets after kills or silent despawns, even immediately after locking', () => {
+  let saved = '{}';
+  vi.stubGlobal('localStorage', { getItem: () => saved, setItem: (_: string, s: string) => { saved = s; } });
+  const { bus, tick, view } = setup();
+  bus.emit('lockOn', { targetId: 2 });
+  for (const targetId of [2, 3, 4]) {
+    bus.emit('hit', { attackerId: id, targetId, pos, damage: 2, dir: pos, heavy: true, killed: true, kind: 'swipe' });
+    bus.emit('lockOn', { targetId: targetId + 1 }); tick();
+  }
+  bus.emit('lockOn', { targetId: 6 });
+  expect(JSON.parse(saved)).toEqual({ lockOn: 1 });
+  view.affordances = ['switchTarget']; expect(tick(60)).toBe('switchTarget');
+});
+
+it('never suggests sideways ledge travel while the motor supports only pull-up, jump and drop', () => {
+  const { tick, view } = setup();
+  view.affordances = ['ledge']; expect(tick(40)).toBeUndefined();
+  view.affordances.push('mantle'); expect(tick(10)).toBe('mantle');
+});
+
+it('teaches the wall kick and dive on their openings, not for nearby actors', () => {
+  const { bus, view, tick, player } = setup();
+  view.affordances = ['wallJump']; player.anim = 'wallCling'; expect(tick(8)).toBe('wallJump');
+  bus.emit('jump', { id, pos, kind: 'wall' });
+  view.affordances = ['dropAttack', 'attack']; expect(tick(16)).toBe('dropAttack');
+  const drop = { ownerId: 2, from: pos, to: pos, radius: 2, duration: 0.3 };
+  bus.emit('dropStart', drop); expect(tick(15)).toBe('dropAttack');
+  bus.emit('dropStart', { ...drop, ownerId: id }); expect(tick(15)).toBe('attack');
 });
 
 it('suppresses the danger wash through impact, pulses, softens in cover and fades after healing', () => {
