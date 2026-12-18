@@ -6,7 +6,7 @@ import { emptyInput, scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { dist3, distXZ, norm3, Rng, sub3, yawOf } from '../../core/math';
 import { chestOf } from '../shared/targeting';
-import { NINJA, PLAYER } from '../shared/tuning';
+import { COMBAT, NINJA, PLAYER } from '../shared/tuning';
 import { swipeReach, TACTICS } from './tactics';
 import { squadFor } from './index';
 import { at, setupReal, spawn } from './testkit';
@@ -38,7 +38,7 @@ const fmt = (t: number) => (t < 0 ? 'never' : t.toFixed(2));
 
 interface FightOpts {
   size?: number;
-  bot?: 'good' | 'decent';
+  bot?: 'good' | 'decent' | 'spam' | 'panic';
   seed?: number;
 }
 interface FightResult {
@@ -80,6 +80,9 @@ function fight(radius: number, offset: number, o: FightOpts = {}): FightResult {
   for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
   const sq = squadFor(w.sim.physics, 10);
   let swingAt = -1;
+  let frame = 0;
+  let rollAt = -1;
+  let seenDamage = 0;
   const handled = new Set<string>();
   const planned: number[] = []; // decent bot: scheduled dodge times
   let clear = -1;
@@ -92,10 +95,28 @@ function fight(radius: number, offset: number, o: FightOpts = {}): FightResult {
     60,
     () => {
       const t = w.sim.time;
+      frame++;
       const alive = w.ninjas.filter((n) => n.alive());
       if (!alive.length || lost) {
         if (!alive.length && clear < 0) clear = t - alertAt;
         return emptyInput();
+      }
+      if (bot === 'spam' || bot === 'panic') {
+        // SPAM: attack every 7 frames when the nearest ninja is within 3.5 m, else walk at it; never dodges.
+        // PANIC: the same, plus a roll in a random direction 0.25 s after taking a hit.
+        const dmg = w.events('playerDamaged').length;
+        if (bot === 'panic' && dmg > seenDamage) {
+          seenDamage = dmg;
+          rollAt = t + 0.25;
+        }
+        if (rollAt >= 0 && t >= rollAt) {
+          rollAt = -1;
+          return scriptedInput(['forward'] as never, ['dodge'] as never, [], rng.next() * 2 * PI);
+        }
+        const tgt = alive.sort((a, b) => distXZ(a.pos, w.player.pos) - distXZ(b.pos, w.player.pos))[0];
+        const d = distXZ(tgt.pos, w.player.pos);
+        if (d <= 3.5) return aimAt(w, chestOf(tgt), [], frame % 7 === 0 ? ['attack'] : []);
+        return aimAt(w, chestOf(tgt), ['forward']);
       }
       for (const n of alive) {
         const d = n.debug();
@@ -301,6 +322,42 @@ describe.skipIf(!on)('measurements (real player)', () => {
     Object.assign(TACTICS, base);
     expect(true).toBe(true);
   }, 900_000);
+
+  it('combat depth (plan §10.3): spam / panic / decent / good bots × TACTICS variants (env DEPTH=name:key=v,...;… · BOTS · SIZES)', () => {
+    const parse = (spec: string): [string, Partial<typeof TACTICS>][] =>
+      spec
+        .split(';')
+        .filter((v) => v.trim())
+        .map((v) => {
+          const [name, kvs] = v.split(':');
+          const o: Record<string, number | boolean> = {};
+          for (const kv of (kvs ?? '').split(',').filter((x) => x)) {
+            const [key, val] = kv.split('=');
+            o[key] = val === 'true' || val === 'on' ? true : val === 'false' || val === 'off' ? false : Number(val);
+          }
+          return [name, o as Partial<typeof TACTICS>];
+        });
+    const variants = parse(env.DEPTH ?? 'baseline:committed=off,punishRecovery=off,meleeRearm=0.8;all on:');
+    const bots = (env.BOTS ?? 'spam,panic,decent,good').split(',') as FightOpts['bot'][];
+    const sizes = (env.SIZES ?? '4').split(',').map(Number);
+    const base = { ...TACTICS };
+    for (const [name, o] of variants) {
+      Object.assign(TACTICS, base, o);
+      for (const size of sizes)
+        for (const bot of bots) {
+          // UNTIMED=1 approximates the combat half of plan §10.3 for the mashers: only a TIMED third swipe is the
+          // heavy finisher, so a spam / panic bot's third swipe is light (local, restored after the run)
+          const fin = COMBAT.swipes[2] as { heavy: boolean };
+          const untimed = env.UNTIMED === '1' && (bot === 'spam' || bot === 'panic');
+          if (untimed) fin.heavy = false;
+          const rs = LAYOUTS.map(([r, off], k) => fight(r, off, { size, bot, seed: 101 + k }));
+          fin.heavy = true;
+          console.log(`[depth] ${name} · ${size === 1 ? 'lone' : `${size}-squad`} · ${bot}: ${summary(rs)}`);
+        }
+    }
+    Object.assign(TACTICS, base);
+    expect(true).toBe(true);
+  }, 3_600_000);
 
   it('sprint escape: the player sprints straight away from the alerted squad', () => {
     const w = setupReal(squad4(-10, 10), at(-10, 0, 14));
