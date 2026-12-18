@@ -1,7 +1,9 @@
 // Enemy-side seams (3D): actor interfaces the game / other mechanics rely on, projectile + spawn factories,
 // HUD assembly. Owned by the mechanics lead.
-import type { Actor, EnemySpawn, Faction, Fort, HitKind, HudView, Level, ProjectileLike, SimContext } from '../../core/contract';
+import type { Actor, EnemySpawn, Faction, Fort, HitKind, HudView, Level, NinjaClass, ProjectileLike, ProjectileView, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
+import { hash01 } from '../../core/math';
+import { CLASS_VARIANCE } from './tuning';
 import { isPlayerActor } from './player';
 
 export type AlertReason = 'sight' | 'noise' | 'hit' | 'group' | 'body' | 'boss';
@@ -29,6 +31,10 @@ export const isBossActor = (a: Actor): a is BossActor => isEnemyActor(a) && type
 // Projectiles: combat owns the shuriken implementation; ninjas receive it as a dependency.
 // ---------------------------------------------------------------------------
 export interface ShurikenSpec {
+  /** What flies: a shuriken (default) or an archer's arrow — same rules (dodgeable, cut by a sword swipe), other look. */
+  kind?: Extract<ProjectileView['kind'], 'shuriken' | 'arrow'>;
+  /** Collision radius; defaults from COMBAT (shuriken) — archers pass ARCHER.arrowRadius. */
+  radius?: number;
   ownerId: number;
   faction: Faction;
   pos: Vec3;
@@ -79,6 +85,29 @@ export function spawnEnemies(level: Level, factories: { ninja?: EnemyFactory; sh
     add(a);
   }
   return out;
+}
+
+/** A spawn's ninja class ('blade' when the level sets none). */
+export const classOf = (spawn: EnemySpawn): NinjaClass => spawn.class ?? 'blade';
+
+/**
+ * One ninja factory out of per-class factories: `spawnEnemies(level, { ninja: byClass({ blade: createNinja, archer:
+ * createArcher, phantom: createPhantom }), shogun: createShogun }, …)`. A class without a factory falls back to
+ * `blade`, so a level may name classes before their module lands.
+ */
+export function byClass(factories: { blade: EnemyFactory } & Partial<Record<NinjaClass, EnemyFactory>>): EnemyFactory {
+  return (spawn, level, deps) => (factories[classOf(spawn)] ?? factories.blade)(spawn, level, deps);
+}
+
+/**
+ * Deterministic per-spawn variance (all classes): multiply speeds by `speed` and attack cooldowns by `cooldown`.
+ * Stable for a spawn id across runs; spread ± CLASS_VARIANCE around 1.
+ */
+export function classVariance(spawnId: number): { speed: number; cooldown: number } {
+  return {
+    speed: 1 + (hash01(spawnId * 2 + 1) * 2 - 1) * CLASS_VARIANCE.speed,
+    cooldown: 1 + (hash01(spawnId * 2 + 2) * 2 - 1) * CLASS_VARIANCE.aggression,
+  };
 }
 
 export const fortOf = (level: Level, spawn: EnemySpawn): Fort | null => level.forts.find((f) => f.bossSpawnId === spawn.id || f.id === spawn.fortId) ?? null;

@@ -34,6 +34,14 @@ export const GRAVITY = 32; // m/s², deliberately "gamey" (snappy jumps)
 
 export type Faction = 'player' | 'enemy';
 export type CharacterKind = 'player' | 'ninja' | 'shogun';
+/**
+ * Enemy ninja classes (user, 2026-12-18: "variance and class differences"):
+ *  - 'blade'   — the default red ninja: sword squads (lunge + slash)
+ *  - 'archer'  — ranged: bow (and shurikens), keeps distance, guards climbing routes / wall-walks / perches
+ *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
+ *                (behind / above / flank) to strike — see GameEvents.teleport
+ */
+export type NinjaClass = 'blade' | 'archer' | 'phantom';
 
 // ---------------------------------------------------------------------------
 // Body sizes (vertical capsule, feet at pos). Collision uses an axis-aligned box of
@@ -132,7 +140,7 @@ export interface TerrainData {
 }
 export const MAX_WALK_SLOPE_DEG = 50;
 
-export type SolidMaterial = 'earth' | 'rock' | 'wood' | 'stone' | 'roof' | 'bamboo' | 'plaster';
+export type SolidMaterial = 'earth' | 'rock' | 'wood' | 'stone' | 'roof' | 'bamboo' | 'plaster' | 'vine';
 
 /**
  * A collidable axis-aligned box. Physics is box + heightfield only, for speed and predictability.
@@ -149,11 +157,18 @@ export interface Solid {
   tag?: string;
   /** Optional group id so renderers can merge parts of one structure (e.g. a fort's pieces share its fort id). */
   group?: number;
+  /**
+   * Collision shape (default 'box'). 'cylinder' = a vertical cylinder inscribed in the box's x/z footprint
+   * (radius = min(half-width x, half-width z), centred, full box height) — round tree trunks / bamboo stems / posts,
+   * so you collide with the visible bark and not the box corners. Wall contacts report the radial normal.
+   */
+  shape?: 'box' | 'cylinder';
 }
 
 /** Non-solid volumes that change movement, stealth or rendering. */
 export type ZoneKind =
   | 'grass' // tall grass: hides a sneaking player
+  | 'thicket' // dense bamboo / undergrowth: hides the player while inside (sneaking or not; sprinting rustles = noise)
   | 'shadow' // under roofs / dense canopy: reduces enemy vision
   | 'fortInterior' // inside a fort courtyard (boss arena; camera may tighten)
   | 'deepWater' // falling in costs a pip and respawns on safe ground
@@ -182,6 +197,7 @@ export interface River {
 /** Purely visual set-dressing (no collision unless the world builder also adds a Solid). */
 export type DecorKind =
   | 'pine'
+  | 'maple' // autumn maple (orange / red, falling leaves); same nominal size + trunk-collision rule as pine / blossom
   | 'bamboo'
   | 'grass'
   | 'reeds'
@@ -218,6 +234,8 @@ export interface EnemySpawn {
   patrol?: Vec3[];
   /** For shoguns: the fort they guard. */
   fortId?: number;
+  /** For ninjas: their class (default 'blade'). */
+  class?: NinjaClass;
 }
 
 /** A fort: walls the player can scale, roofs, gates, and a courtyard arena where a shogun waits. */
@@ -294,6 +312,7 @@ export type AnimState =
   | 'climb' // on a climbable face; see wallNormal + climbDir
   | 'ledgeHang'
   | 'mantle'
+  | 'shimmy' // hanging from a ledge and moving sideways along it; see climbDir
   | 'vault'
   | 'waterSkim'
   | 'swim'
@@ -306,6 +325,10 @@ export type AnimState =
   | 'chargeWindup' // holding attack; see charge 0..1
   | 'chargeSpin' // circular charge attack
   | 'throw'
+  | 'bowDraw' // archer drawing / aiming (hold); aim pitch via aimDir
+  | 'bowRelease' // archer loosing an arrow
+  | 'portal' // phantom crouched inside its ink portal (presence rising), about to leap out
+  | 'leapStrike' // phantom leaping out of the portal into its strike
   | 'assassinate'
   | 'windup' // enemy/boss telegraph
   | 'attack' // enemy strike
@@ -326,6 +349,10 @@ export type Awareness = 'unaware' | 'suspicious' | 'alert' | 'searching';
 export interface CharacterView {
   id: number;
   kind: CharacterKind;
+  /** Ninja class (archer / phantom look + animations); absent = 'blade'. */
+  ninjaClass?: NinjaClass;
+  /** 0..1 visibility for phantoms mid-teleport (0 = vanished); absent = 1. Renderers dissolve the body into ink. */
+  presence?: number;
   /** Feet position, world (already interpolated for rendering by the game). */
   pos: Vec3;
   vel: Vec3;
@@ -368,7 +395,7 @@ export interface CharacterView {
 
 export interface ProjectileView {
   id: number;
-  kind: 'shuriken' | 'kunai';
+  kind: 'shuriken' | 'kunai' | 'arrow';
   owner: Faction;
   pos: Vec3;
   vel: Vec3;
@@ -421,7 +448,8 @@ export interface GameEvents {
   wallContact: { id: number; pos: Vec3; normal: Vec3 };
   footstep: { id: number; pos: Vec3; run: boolean; surface: SurfaceKind };
   splash: { pos: Vec3; size: number };
-  throw: { ownerId: number; projectileId: number; pos: Vec3; vel: Vec3 };
+  /** kind (optional): what was thrown / shot; absent = 'shuriken'. */
+  throw: { ownerId: number; projectileId: number; pos: Vec3; vel: Vec3; kind?: ProjectileView['kind'] };
   projectileImpact: { projectileId: number; pos: Vec3; normal: Vec3; onEntity: boolean };
   assassinate: { attackerId: number; targetId: number; pos: Vec3; yaw: number };
   /** reason (optional): what changed the awareness — VFX/HUD may mark 'body' (found a corpse) differently from 'sight'. */
@@ -431,6 +459,9 @@ export interface GameEvents {
   bossDefeated: { enemyId: number; fortId: number };
   /** The shogun gave up (leash / player death) and walks home: the fort gate re-opens. */
   bossDisengaged: { enemyId: number; fortId: number };
+  /** A phantom ninja vanishes (phase 'vanish' at `from`) and re-appears ('appear' at `to`) through an ink-swipe portal.
+   *  `duration` is the phase length in seconds; VFX draws the swipe/portal, characters dissolve via CharacterView.presence. */
+  teleport: { actorId: number; phase: 'vanish' | 'appear'; from: Vec3; to: Vec3; duration: number };
   /** A fort gate closed (shogun engaged) or opened (defeated / disengaged). Emitted by the gate controller. */
   gate: { fortId: number; closed: boolean };
   playerDamaged: { hp: number; maxHp: number; amount: number };
@@ -558,7 +589,8 @@ export interface VfxSystem {
   setGroundSampler?(sample: GroundSampler): void;
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
-  update(dt: number, views: readonly CharacterView[], time: number): void;
+  /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */
+  update(dt: number, views: readonly CharacterView[], time: number, projectiles?: readonly ProjectileView[]): void;
   /** 2D overlay canvas pass (hit flashes, perfect-dodge ink vignette, awareness glyphs …). CSS pixels. */
   drawScreen(ctx: CanvasRenderingContext2D, width: number, height: number, time: number, project: ScreenProjector): void;
   /** Current camera shake offset (meters) the game adds to the camera position. */

@@ -114,8 +114,9 @@ const loop = new Loop({
 
     const dt = paused ? 0 : frameDt;
     chars.sync(views, dt, t);
-    chars.syncProjectiles(sim.projectiles.map((p) => p.view()), dt, t);
-    vfx?.update(dt, views, t);
+    const projectiles = sim.projectiles.map((p) => p.view());
+    chars.syncProjectiles(projectiles, dt, t);
+    vfx?.update(dt, views, t, projectiles);
     world.update(stage.camera, t, dt);
     const hv: HudView = components.hudView(sim, paused);
     hud?.update(frameDt, hv);
