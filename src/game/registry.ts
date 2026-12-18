@@ -7,9 +7,10 @@ import type { AABB, Vec2 } from '../core/math';
 import { makeTestLevel } from '../core/testLevel';
 import type { EnemyFactory, PlayerActor, ShurikenFactory } from '../mechanics/shared';
 import { StubPlayer, TrainingDummy, stubShuriken } from '../mechanics/shared/testing/stubs';
+import { InkWorldRenderer } from '../render/world';
 
-/** Greybox world renderer used until the ink world renderer is merged. */
-class GreyboxWorld implements WorldRenderer {
+/** Greybox world renderer (fallback / debugging). */
+export class GreyboxWorld implements WorldRenderer {
   private level!: Level;
   init(level: Level) {
     this.level = level;
@@ -42,7 +43,7 @@ const dummyFactory =
 
 const landed: Record<string, boolean> = {
   world: false,
-  worldArt: false,
+  worldArt: true,
   player: false,
   combat: false,
   enemies: false,
@@ -51,7 +52,7 @@ const landed: Record<string, boolean> = {
 
 export const components = {
   buildLevel: (): Level => makeTestLevel(),
-  createWorldRenderer: (): WorldRenderer => new GreyboxWorld(),
+  createWorldRenderer: (): WorldRenderer => new InkWorldRenderer(),
   createPlayer: (spawn: Vec2): PlayerActor => new StubPlayer({ spawn }),
   shuriken: stubShuriken as ShurikenFactory,
   enemyFactories: { ninja: dummyFactory('ninja'), shogun: dummyFactory('shogun') } as { ninja?: EnemyFactory; shogun?: EnemyFactory },

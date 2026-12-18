@@ -19,6 +19,7 @@ const level = components.buildLevel();
 const sim = new Sim(level);
 const cam = new Camera();
 cam.bounds = level.bounds;
+cam.zoomMul = 1.35; // characters read better a little closer than the full 720-unit view
 c.onResize((w, h) => cam.resize(w, h));
 const input = new Input(window, c.canvas);
 input.screenToWorld = (p) => cam.screenToWorld(p);
