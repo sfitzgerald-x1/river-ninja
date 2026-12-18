@@ -1069,6 +1069,10 @@ export interface WorldRenderer {
    *  after `init` when resuming a run: `rung: false` = the boss is beaten and the bell waits (visible, glowing);
    *  `rung: true` = its ability was already claimed (visible, no glow). Live play keeps using the events. */
   restoreBell?(fortId: number, rung: boolean): void;
+  /** Optional: world-space boxes of everything this renderer DRAWS as overhead cover (roofs and their eaves, canopies,
+   *  covered walkways), which may reach past the collision solids. The game passes them to `VfxSystem.setWeatherCover`
+   *  once after `init`, so sky particles (snow) never fall under a drawn roof. Static for the level's life. */
+  weatherCover?(): readonly Box3[];
   dispose(): void;
 }
 
@@ -1123,6 +1127,9 @@ export interface VfxSystem {
   /** Optional: the live physics (closed gates and other dynamic solids included), so area effects draw only where
    *  their damage query can reach (line of sight). The game calls it once after `setLevel`. */
   setPhysics?(physics: PhysicsWorld): void;
+  /** Optional: the world renderer's drawn overhead cover (`WorldRenderer.weatherCover`). Sky particles must not fall
+   *  under these boxes, in addition to whatever the physics solids cover. The game calls it once after `setPhysics`. */
+  setWeatherCover?(cover: readonly Box3[]): void;
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
   /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */
