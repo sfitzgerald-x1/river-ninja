@@ -11,6 +11,7 @@ import { terrainFromFn } from '../../core/terrain';
 import { FREE, type MotorDirective, type PlayerCombatModule } from '../shared/player';
 import { MOVE } from '../shared/tuning';
 import { flatLevel } from './kickkit';
+import { BODY_R } from './motor';
 import { inp, rig } from './testkit';
 
 const CORE_FIXED = typeof (PhysicsWorld.prototype as unknown as { depenetrate?: unknown }).depenetrate === 'function';
@@ -65,10 +66,14 @@ describe.skipIf(!CORE_FIXED)('M-OVERLAP: a body starting 0.2 m inside a solid en
         // beside it: within 1 m in plan, feet within stepHeight of the start
         expect(Math.hypot(r.p.pos.x - f.start.x, r.p.pos.z - f.start.z), `plan ${JSON.stringify(r.p.pos)}`).toBeLessThanOrEqual(1);
         if (!['jumping', 'an air dash'].includes(what)) expect(Math.abs(r.p.pos.y - y0), `feet ${r.p.pos.y}`).toBeLessThanOrEqual(MOVE.stepHeight);
-        // and never on (or near) its top over the next second
+        // and never on (or near) its top over the next second — and on the NEAR side (core #204: a body is pushed out
+        // only toward the side its centre is on): a box's near face is z 0, so the body stays at z ≤ −BODY_R; a round
+        // solid's centre is at z 0.5, so the body's centre stays at z ≤ 0
+        const nearMax = f.solids[0].shape === 'cylinder' ? 0 : -BODY_R + 0.01;
         for (let i = 0; i < 60; i++) {
           r.step({ yaw: 0, down });
           expect(r.p.pos.y, `t${i} ${JSON.stringify(r.p.pos)}`).toBeLessThan(f.top - 1);
+          expect(r.p.pos.z, `near side t${i} ${JSON.stringify(r.p.pos)}`).toBeLessThanOrEqual(nearMax);
         }
       });
   it('a RESUME pose 0.2 m inside a panel: respawn() then the first ticks put him beside it; 0.3 m below the terrain: onto its surface', () => {

@@ -3,8 +3,12 @@
 // airborne tick at a join within tolerance, missed entry, drift or timeout); the LEVEL's part (a boundary-water return,
 // a bank) is reported. Seed 1 always; 2, 3, 7, 42 under MEASURE. A NEGATIVE control proves the harness can fail.
 import { describe, expect, it } from 'vitest';
+import type { Level, River, Solid, Zone } from '../../core/contract';
+import { box3 } from '../../core/math';
+import { terrainFromFn } from '../../core/terrain';
 import { buildAscent } from '../../world/ascent';
 import { LOCAL } from './motor';
+import { rig } from './testkit';
 import { a2SeamControls, a2Trials, MOTOR_FAILURES, waterTrial, type WaterTrialResult } from './waterRuns';
 
 const MEASURE = !!(globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE;
@@ -65,4 +69,62 @@ describe('NEGATIVE control: the harness can fail', () => {
       (LOCAL as { waterRunStep: number }).waterRunStep = keep;
     }
   }, 60_000);
+});
+
+/** Run `f` with the join allowance forced to `tol` (test-only), restoring it after. */
+function withJoinStep<T>(tol: number, f: () => T): T {
+  const keep = LOCAL.waterRunStep;
+  try {
+    (LOCAL as { waterRunStep: number }).waterRunStep = tol;
+    return f();
+  } finally {
+    (LOCAL as { waterRunStep: number }).waterRunStep = keep;
+  }
+}
+const band = (z0: number, z1: number, s = 0): River => ({ points: [{ x: -40, y: (z0 + z1) / 2 }, { x: 40, y: (z0 + z1) / 2 }], widths: [z1 - z0, z1 - z0], surfaceY: [s, s], flow: 0 });
+/** A synthetic water fixture (a bank at y 0.3 for z < 0), built through the test rig's base level. */
+function fixture(o: { pool: River[]; h: (x: number, z: number) => number; solids?: Solid[]; zones?: Zone[] }): Level {
+  const r = rig({ x: 0, y: 0.3, z: -6 }, {
+    level: (l) => {
+      l.solids = o.solids ?? [];
+      l.zones = o.zones ?? [];
+      l.checkpoints = [];
+      l.rivers = o.pool;
+      l.terrain = terrainFromFn(-40, -40, 0.25, 321, 481, o.h);
+      l.bounds = box3(-80, -50, -50, 80, 80, 80);
+      l.forts = [];
+      l.spawns.enemies = [];
+      l.decor = [];
+    },
+  });
+  return r.sim.physics.level;
+}
+const failed = (r: WaterTrialResult) => MOTOR_FAILURES.includes(r.end) || r.airAtJoin > 0;
+
+describe('the harness records an airborne loss at a join the moment it happens (review: it must not be erased later)', () => {
+  it('the seam controls with their targets extended to z −50 and the join allowance at 0: both reported (2 / 2)', () => {
+    const L = level(1);
+    const res = withJoinStep(0, () => a2SeamControls().map((t) => waterTrial(L, { ...t, to: { ...t.to, z: -50 } })));
+    show(1, res);
+    expect(res.filter(failed).length).toBe(2);
+  }, 60_000);
+  it('a low roof (underside 1.75 m) over a +0.12 m join with a shallow bed: the lost run is reported, not a clean bank', () => {
+    const L = fixture({
+      pool: [band(-0.5, 6), band(6, 35, 0.12)],
+      h: (_x, z) => (z < 0 ? 0.3 : z >= 5 ? Math.min(0.3, -0.22 + Math.max(0, z - 9) * 0.25) : -2),
+      solids: [{ id: 99, box: box3(-3, 1.75, 5, 3, 3, 8), material: 'stone' } as Solid],
+    });
+    const r = waterTrial(L, { name: 'low roof', start: { x: 0, z: -6 }, from: { x: 0, z: 0 }, to: { x: 0, z: 22 } });
+    expect(failed(r), `${r.end} air ${r.airAtJoin} ${r.detail}`).toBe(true);
+  });
+  it('the same join without the roof: clean (the control)', () => {
+    const L = fixture({ pool: [band(-0.5, 6), band(6, 35, 0.12)], h: (_x, z) => (z < 0 ? 0.3 : z >= 5 ? Math.min(0.3, -0.22 + Math.max(0, z - 9) * 0.25) : -2) });
+    const r = waterTrial(L, { name: 'no roof', start: { x: 0, z: -6 }, from: { x: 0, z: 0 }, to: { x: 0, z: 22 } });
+    expect(failed(r), `${r.end} air ${r.airAtJoin} ${r.detail}`).toBe(false);
+  });
+  it('an airborne loss at a join followed by a delayed boundary-zone return: still reported', () => {
+    const L = fixture({ pool: [band(-0.5, 6), band(6, 60, 0.12)], h: (_x, z) => (z < 0 ? 0.3 : -2), zones: [{ id: 1, kind: 'deepWater', box: box3(-5, -2, 7, 5, 2, 10) } as Zone] });
+    const r = withJoinStep(0, () => waterTrial(L, { name: 'zone after a join', start: { x: 0, z: -6 }, from: { x: 0, z: 0 }, to: { x: 0, z: 12 } }));
+    expect(failed(r), `${r.end} air ${r.airAtJoin} ${r.detail}`).toBe(true);
+  });
 });
