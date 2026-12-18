@@ -359,3 +359,100 @@ describe('job 3.9a: a lane that opens is taken; the escape from fire stays in th
     expect(firstOut).toBeLessThan(60);
   });
 });
+
+describe('job 3.10: no pacing when both lanes stay blocked; fire lit on the post', () => {
+  // (the reviewer's fixtures, reviewer39.test.ts)
+  function narrowed() {
+    const minX = -6.65;
+    const maxX = -1.35;
+    const level = court(minX);
+    level.forts[0].bounds.max.x = maxX;
+    level.forts[0].courtyard.max.x = maxX;
+    const post = at(-4, 0, 6);
+    const w = setup([spawn(301, post, Math.PI), spawn(302, at(-5.9, 0, 4), Math.PI), spawn(303, at(-2.1, 0, 4), Math.PI)], at(50, 0, -50), level, 0);
+    const boss = new StubBoss(900, at(-4, 0, 12));
+    boss.fortId = 77;
+    w.sim.add(boss);
+    w.run(0.05);
+    const [h, left, right] = w.heavies as unknown as (G & { post: Vec3 })[];
+    left.standDown(w.ctx());
+    right.standDown(w.ctx());
+    Object.assign(h.pos, { x: -4, y: 0.001, z: 2 });
+    ignite(w, at(-4, 0, 4), 1.2);
+    h.standDown(w.ctx(), { restore: true });
+    return { w, h, right, post, minX, maxX };
+  }
+  for (const blocked of [6, 30]) {
+    it(`both lanes blocked for ${blocked} s: ≤ 6 m of travel in 30 s, then home within 3 s of a lane opening; never in fire or outside`, () => {
+      const { w, h, right, post, minX, maxX } = narrowed();
+      const fire = fireField(w.sim.physics);
+      let inFire = 0;
+      let outside = 0;
+      let path = 0;
+      let last = { ...h.pos };
+      const frame = () => {
+        w.step();
+        inFire += +fire.burns(w.ctx(), h.pos, 'player');
+        outside += +(h.pos.x - R < minX - 1e-6 || h.pos.x + R > maxX + 1e-6 || h.pos.z - R < -6 || h.pos.z + R > 14);
+        path += distXZ(last, h.pos);
+        last = { ...h.pos };
+      };
+      for (let i = 0; i < blocked * 60; i++) frame();
+      const held = path;
+      right.post = at(-2.1, 0, -5);
+      Object.assign(right.pos, { ...right.post, y: 0.001 });
+      let home = -1;
+      for (let i = 1; i <= 480; i++) {
+        frame();
+        if (distXZ(h.pos, post) < 0.6) {
+          home = i / 60;
+          break;
+        }
+      }
+      console.log(`[route] both lanes blocked ${blocked} s: travel ${held.toFixed(2)} m, home ${home.toFixed(2)} s after the lane opened`);
+      expect(inFire).toBe(0);
+      expect(outside).toBe(0);
+      if (blocked === 30) expect(held).toBeLessThanOrEqual(6);
+      expect(home).toBeGreaterThan(0);
+      expect(home).toBeLessThanOrEqual(3);
+    });
+  }
+  for (const trial of [
+    { name: 'middle', from: at(-4, 0, 2), post: at(-4, 0, 9), stood: false },
+    { name: 'boundary', from: at(-4, 0, 13.45), post: at(-4, 0, 9), stood: false },
+    { name: 'corner', from: at(-11.45, 0, 13.45), post: at(-4, 0, 9), stood: false },
+    { name: 'on its post, stood down', from: at(-4, 0, 9), post: at(-4, 0, 9), stood: true },
+    { name: 'on its post, restored', from: at(-4, 0, 9), post: at(-4, 0, 9), stood: false },
+  ]) {
+    it(`a radius-0.45 patch ignited under the guard (${trial.name}): out within 1 s, never outside the court`, () => {
+      const { w, h } = restored(court(), trial.from, trial.post);
+      h.standDown(w.ctx(), trial.stood ? undefined : { restore: true });
+      const start = { ...h.pos };
+      ignite(w, start, 0.45);
+      const fire = fireField(w.sim.physics);
+      let firstOut = -1;
+      let outside = 0;
+      let burning = 0;
+      for (let frame = 1; frame <= 360; frame++) {
+        w.step();
+        if (fire.burns(w.ctx(), h.pos, 'player')) burning++;
+        else if (firstOut < 0) firstOut = frame;
+        outside += +(h.pos.x - R < -12 - 1e-6 || h.pos.x + R > 6 + 1e-6 || h.pos.z - R < -6 - 1e-6 || h.pos.z + R > 14 + 1e-6);
+      }
+      console.log(`[route] ignition under the guard (${trial.name}): out after ${firstOut} frames, ${burning} burning, ${outside} outside`);
+      expect(outside).toBe(0);
+      expect(firstOut).toBeGreaterThan(0);
+      expect(burning).toBeLessThan(60);
+    });
+  }
+  it('fire lit on its post: it waits outside, and walks back onto its post once the patch has gone', () => {
+    const { w, h } = restored(court(), at(-4, 0, 9), at(-4, 0, 9));
+    h.standDown(w.ctx(), { restore: true });
+    fireField(w.sim.physics).ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: at(-4, 0, 9), radius: 0.45, duration: 3, hitKind: 'enemyFire' });
+    w.run(2);
+    expect(distXZ(h.pos, at(-4, 0, 9))).toBeGreaterThan(0.45);
+    w.run(5);
+    expect(distXZ(h.pos, at(-4, 0, 9))).toBeLessThan(0.6);
+  });
+});
+
