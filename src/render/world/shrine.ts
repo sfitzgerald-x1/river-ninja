@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { RoofTemplate } from './roofCover';
 import type { Decor, Fort, GameEvents, Level } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { Rng, type Box3, type Vec3 } from '../../core/math';
@@ -194,12 +195,14 @@ export class ExitSeal {
 
 export class ShrineBell {
   readonly frame: T.Mesh;
+  readonly roofs: T.Box3[]=[];
   readonly bell: T.Mesh;
   readonly light: T.Mesh<T.PlaneGeometry,T.ShaderMaterial>;
   private rung = false;
 
   constructor(pos: Vec3, marker: Decor | undefined, material: T.Material) {
-    const forms = new ShrineForms();
+    const roofs=new RoofTemplate();
+    const forms = new ShrineForms(false,roofs);
     forms.frame(); this.frame = forms.mesh(material);
     forms.bell(); this.bell = forms.mesh(material);
     this.frame.name = 'shrine-marker'; this.bell.name = 'shrine-bell';
@@ -207,6 +210,8 @@ export class ShrineBell {
       m.position.copy(pos); m.rotation.y = marker?.yaw ?? 0; m.scale.setScalar(marker?.scale ?? 1);
       m.castShadow = m.receiveShadow = true;
     }
+    this.frame.updateMatrix();
+    roofs.place(this.roofs,this.frame.matrix);
     // A breathing pool at the foot, NOT the expanding ink ring or unlock burst.
     this.light = new T.Mesh(new T.PlaneGeometry(4,4).rotateX(-Math.PI/2), new T.ShaderMaterial({
       transparent: true, depthWrite: false, blending: T.AdditiveBlending,

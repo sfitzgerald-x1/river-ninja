@@ -44,3 +44,37 @@ describe.skipIf(!MEASURE)('fairness cohorts (MEASURE=1): 20 seeded fights each, 
     console.log(`EMPRESS FAIRNESS\n${lines.join('\n')}`);
   });
 });
+
+describe.skipIf(!MEASURE)('the honest bench (MEASURE=1): both guards, 20 seeds (the gating decent rows 40), without / with the production Berserk', () => {
+  it('spam / decent / skilled: wins, median win, pips lost, casts started / completed / broken', () => {
+    const lines: string[] = [];
+    for (const berserk of [false, true])
+      for (const k of ['spam', 'decent', 'skilled'] as BotKind[]) {
+        if (berserk && k === 'spam') continue; // the spam bot presses nothing but the sword
+        const rs: (FightResult & { rises: number })[] = [];
+        const N = k === 'decent' ? 40 : 20;
+        for (let s = 0; s < N; s++) {
+          let rises = 0;
+          let last = '';
+          const r = fight(k, s, {
+            heavies: true,
+            maxTime: 180,
+            berserk,
+            onStep: (w) => {
+              const a = w.empress.debug().act;
+              if (a === 'rise' && last !== 'rise') rises++;
+              last = a;
+            },
+          });
+          rs.push({ ...r, rises });
+        }
+        const won = rs.filter((r) => r.won);
+        const ts = won.map((r) => r.t).sort((a, b) => a - b);
+        const sum = (f: (r: FightResult & { rises: number }) => number) => rs.reduce((x, r) => x + f(r), 0);
+        lines.push(
+          `${berserk ? '+Berserk' : 'base   '} ${k.padEnd(8)} won ${won.length}/${rs.length} · median win ${ts.length ? ts[Math.floor(ts.length / 2)].toFixed(0) : '—'} s · pips lost ${(sum((r) => r.pipsLost) / rs.length).toFixed(1)} a fight (wins ≤ 2 pips ${won.filter((r) => r.pipsLost <= 2).length}/${won.length}) · casts started ${sum((r) => r.rises)} / completed ${sum((r) => r.casts)} / broken ${sum((r) => r.breaks)} · berserks ${sum((r) => r.berserks)}, hits deflected ${sum((r) => r.deflected)} · pips by ${JSON.stringify(rs.reduce((a: Record<string, number>, r) => { for (const [x, v] of Object.entries(r.pipsBy)) a[x] = (a[x] ?? 0) + v; return a; }, {}))}`,
+        );
+      }
+    console.log(`EMPRESS HONEST BENCH\n${lines.join('\n')}`);
+  });
+});
