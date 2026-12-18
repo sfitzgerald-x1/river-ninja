@@ -6,6 +6,7 @@ import type { Actor, EnemySpawn, HitKind, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { box3, type Vec3 } from '../../core/math';
 import { deliverHit, makeHit, type MechanicsHitInfo } from '../shared/damage';
+import { fireField } from '../shared/fire';
 import type { StealthProfile } from '../shared/perception';
 import { BANDIT_KING } from '../shared/tuning';
 import { kingSpawn } from './arena';
@@ -320,5 +321,26 @@ describe('K8b.2 addendum: the player\'s FIRE is a projectile (isThrownHit)', () 
     fire(w2, g, 12);
     w2.run(0.4);
     expect(g.pos.z - z0).toBeGreaterThan(0.3);
+  });
+});
+
+describe('K8b.3: a burn tick never breaks the reset latch', () => {
+  it('after the chip reset from (0, 0, 21), a player-owned fire patch under the returning King: it burns him, but no bossEngaged and the latch holds', () => {
+    const { w, spot } = latchedReset();
+    const k = w.king();
+    const engaged0 = w.events('bossEngaged').length;
+    const field = fireField(w.sim.physics);
+    field.ignite(w.ctx(), { ownerId: w.player.id, faction: 'player', pos: { ...k.pos }, radius: 2.5, duration: 3, hitKind: 'fire' });
+    const hp0 = k.health.hp;
+    for (let i = 0; i < Math.round(2 / DT); i++) {
+      Object.assign(w.player.pos, spot);
+      field.update(w.ctx());
+      w.step();
+      godMode(w);
+    }
+    console.log(`[k8b.3] burn under the returning King: ${(hp0 - k.health.hp).toFixed(2)} HP burned; latched ${k.resetLatched}`);
+    expect(k.health.hp).toBeLessThan(hp0);
+    expect(k.resetLatched).toBe(true);
+    expect(w.events('bossEngaged').length).toBe(engaged0);
   });
 });

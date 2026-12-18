@@ -32,7 +32,7 @@ import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, BANDIT_KING, COMBAT, MOVE } from '../shared/tuning';
 import { BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
-import { addActor, BoundsMemo, contactAllowed, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
+import { addActor, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
 
 const K = BANDIT_KING;
 export const KING_R = K.radius;
@@ -335,7 +335,8 @@ export class BanditKing implements BossActor {
     // out of the air (shared delivery emits `deflect`)
     if (fromPlayer && isThrownHit(hit) && ((this.engaged && this.deflectArmed) || this.resetLatched)) return { applied: false, damage: 0, killed: false };
     // anything else that reaches him (a blade: the player came to him) ends the latch: the fight starts
-    if (fromPlayer && this.resetLatched) this.resetLatched = false;
+    // (K8b.3: a REAL melee blow — not a thrown hit, not a burn tick of the player's fire, whose damage still applies)
+    if (fromPlayer && this.resetLatched && !isThrownHit(hit) && !isBurnTick(hit)) this.resetLatched = false;
     // AMBUSH: the first hit (not a shuriken) on an unaware King from behind or from above
     let dmgMul = 1;
     let poiseMul = 1;
@@ -529,6 +530,8 @@ export class BanditKing implements BossActor {
   update(ctx: SimContext): void {
     const dt = ctx.dt;
     this.now = ctx.time;
+    this.stepFrom = { ...this.pos };
+    this.stepDt = dt;
     if (!this.placed) {
       this.placed = true;
       placeOnGround(ctx.physics, this.pos, KING_R);
@@ -944,6 +947,12 @@ export class BanditKing implements BossActor {
     // in his face he always flurries (rash: no variety rule up close — standing there to be hit is no option) — but only
     // when its step-in can bring the first swing within reach (K8b.2: cover, a body or an edge between → he moves)
     if (d <= KING_AI.flurryStart) {
+      // facing first (K8b.3): if the tell's turn cannot bring the wedge onto the target by the first swing, he turns
+      // and commits on a later decision (approach turns him at his walking turn rate)
+      if (!this.flurryFacesInTime(at)) {
+        this.wantYaw = yawToward(this.pos, at);
+        return null;
+      }
       if (this.flurryReachesCached(ctx, at)) {
         this.flurryBlocked = false;
         this.flankGoal = null;
@@ -1327,6 +1336,13 @@ export class BanditKing implements BossActor {
     const end = dist < lim.dist - 1e-9 ? this.travelLimit(ctx, from, f, dist, 1.5) : lim;
     return { pos: { x: from.x + f.x * end.dist, y: end.y, z: from.z + f.z * end.dist }, want, blocked: lim.why !== 'free' || dist < lim.dist - 1e-9 };
   }
+  /** Can the flurry's tell turn him so the target sits inside the wedge (with a margin) by the first swing? */
+  private flurryFacesInTime(at: Vec3): boolean {
+    const off = Math.abs(angleDiff(this.yaw, yawToward(this.pos, at)));
+    const budget = KING_AI.flurryTurn * this.tellFor('flurry');
+    const half = deg(K.flurry.arcDeg / 2);
+    return off - budget <= half * 0.8;
+  }
   /** flurryReaches from where he stands, re-evaluated at most every 0.1 s (the decision polls it every frame). */
   private flurryReachesCached(ctx: SimContext, at: Vec3): boolean {
     const c = this.reachCache;
@@ -1500,6 +1516,9 @@ export class BanditKing implements BossActor {
   /** Bench counters: charges ended in a wall stun / a ledge teeter. */
   wallStunCount = 0;
   teeterCount = 0;
+  /** Where this step began, and its dt: the view publishes the executed velocity from them. */
+  private stepFrom: Vec3 | null = null;
+  private stepDt = 0;
   /** K8b.2: the flurry cannot reach from here (he repositions to flankGoal, re-picked every second). */
   private flurryBlocked = false;
   /** The current flurry swing's wedge has found a target (whether or not the hit landed). */
@@ -1761,8 +1780,13 @@ export class BanditKing implements BossActor {
     const dt = ctx.dt;
     if (kinematic) {
       if (this.state !== 'leap') {
-        const g = ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05);
-        this.grounded = Number.isFinite(g.y) && this.pos.y - g.y < 0.05;
+        // planted (a swing) or moved along the ground by his own sweep (a charge, a step): resolve the ground with the
+        // body's own support probe WITHOUT moving horizontally — the published `grounded` stays truthful and his height
+        // follows the ground under his whole footprint (a slope included), exactly as a walking step places him
+        const body: Body = { pos: this.pos, vel: { x: 0, y: -0.5, z: 0 }, radius: KING_R, height: KING_H };
+        const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+        this.grounded = c.grounded;
+        this.vel.y = 0;
       } else this.grounded = false;
       if (this.state !== 'charge') this.turn(dt);
       return;
@@ -1859,6 +1883,10 @@ export class BanditKing implements BossActor {
   }
 
   view(): CharacterView {
+    // the velocity he actually EXECUTED this step (displacement / dt): a step-in shows its travel, a planted frame 0;
+    // knockback velocity stays internal until it moves him (K8b.3)
+    const dt = this.stepDt > 0 ? this.stepDt : 1;
+    const execVel = this.stepFrom ? { x: (this.pos.x - this.stepFrom.x) / dt, y: (this.pos.y - this.stepFrom.y) / dt, z: (this.pos.z - this.stepFrom.z) / dt } : { x: 0, y: 0, z: 0 };
     const tell = this.state === 'tell' || this.state === 'retell';
     const kind = this.attack === 'charge' ? 'rush' : this.attack === 'flurry' ? 'slash' : this.attack === 'chop' ? 'slam' : this.attack === 'throw' ? 'throw' : null;
     const phase = tell ? 'startup' : this.state === 'swing' || this.state === 'charge' || this.state === 'leap' || this.state === 'release' ? 'active' : this.state === 'recover' ? 'recovery' : null;
@@ -1867,7 +1895,7 @@ export class BanditKing implements BossActor {
       kind: 'shogun',
       boss: this.boss,
       pos: { ...this.pos },
-      vel: { ...this.vel },
+      vel: execVel,
       yaw: this.yaw,
       anim: this.anim,
       animTime: this.animTime,

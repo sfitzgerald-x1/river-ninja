@@ -6,6 +6,7 @@ import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import type { Squad } from '../enemies';
 import { steepDescentBottom } from '../enemies/steer';
 import { MOVE } from '../shared/tuning';
+import { isThrownHit, poiseOf } from '../shared/damage';
 
 // ------------------------------------------------------------------ contract seams
 /** The slide attack's leg cut (plan §11.7; HitKind 'legSweep'). */
@@ -225,3 +226,8 @@ export class BoundsMemo {
 }
 /** The bounds of a body that has left the world: nothing can collide with or target it. */
 export const GONE_BOX: Box3 = Object.freeze({ min: Object.freeze({ x: 0, y: -1e6, z: 0 }), max: Object.freeze({ x: 0, y: -1e6, z: 0 }) }) as Box3;
+
+/** A burn tick of a fire patch (shared fire.ts delivers kind 'fire' / 'enemyFire' with zero poise, not thrown). */
+export function isBurnTick(hit: HitInfo): boolean {
+  return (hit.kind === 'fire' || (hit.kind as string) === 'enemyFire') && poiseOf(hit) === 0 && !isThrownHit(hit);
+}
