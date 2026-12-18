@@ -10,8 +10,8 @@ import { buildHudView, spawnEnemies, throwShuriken, type EnemyFactory } from './
 import { boxInWedge, capsuleOverlapsBox, clearPath, facingWedge, HitOnce, hostileTo, rotateAround, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInSphere, targetsInWedge } from './hitbox';
 import { jumpArc, placeOnGround } from './kinematics';
 import { assassinationGeometry, assassinationOpening, assassinationSnap, canHear, canSee, detectionRate, findAssassinationTarget, type VisionParams } from './perception';
-import { FREE, isPlayerActor, ROOTED, type MotorDirective, type PlayerCombatModule } from './player';
-import { applySeparation, separationPush } from './separation';
+import { canStartAttack, FREE, isPlayerActor, ROOTED, type MotorDirective, type PlayerCombatModule } from './player';
+import { separationPush } from './separation';
 import { aimPoint, chestOf, lockStillValid, pickLockTarget, pickSoftTarget, stepTowardTarget, throwDirection, yawToward } from './targeting';
 import { StubPlayer, stubShuriken, TrainingDummy } from './testing/stubs';
 import { COMBAT, MOVE, NINJA, PLAYER, REACH, SHOGUN } from './tuning';
@@ -310,6 +310,14 @@ describe('player seam (StubPlayer reference)', () => {
     const hud = buildHudView(sim.actors, sim.player);
     expect(hud).toMatchObject({ hp: PLAYER.maxHp, shuriken: 3, shurikenMax: 5, charge: 0.5, prompt: 'Assassinate', lockOn: { x: 1, y: 2, z: 3 }, boss: null, dead: false });
   });
+  it('canStartAttack: attack modes, and the tail of a dodge roll after the i-frames', () => {
+    expect(canStartAttack({ mode: 'ground', modeTime: 0 })).toBe(true);
+    expect(canStartAttack({ mode: 'air', modeTime: 0 })).toBe(true);
+    expect(canStartAttack({ mode: 'dodge', modeTime: MOVE.dodgeCancelFrom - FIXED_DT })).toBe(false);
+    expect(canStartAttack({ mode: 'dodge', modeTime: MOVE.dodgeCancelFrom })).toBe(true);
+    expect(canStartAttack({ mode: 'airDash', modeTime: 1 })).toBe(false);
+    expect(canStartAttack({ mode: 'climb', modeTime: 1 })).toBe(false);
+  });
   it('ROOTED stops a sprinting player dead and refuses jump, dodge and turning (assassination)', () => {
     const { sim, p, set, interrupts } = rig();
     run(sim, 40, ['forward', 'sprint']);
@@ -590,31 +598,41 @@ describe('separation', () => {
     const ninja = new TrainingDummy({ id: 50, pos: AT(-15, 0.3) }); // overlapping the player by 0.4 m
     const boss = new TrainingDummy({ id: 60, pos: AT(-20, 5), kind: 'shogun', hp: 320 });
     const nearBoss = new TrainingDummy({ id: 51, pos: AT(-20, 5.8) }); // inside the shogun's 0.85 m radius
-    for (const a of [p, ninja, boss, nearBoss]) sim.add(a);
+    for (const a of [ninja, boss, nearBoss]) sim.add(a); // the player is not stepped yet: probe the raw overlap
     settle(5);
-    const c = ctx();
+    p.pos.y = ninja.pos.y;
+    const c = { ...ctx(), actors: [p, ninja, boss, nearBoss] };
     const pushP = separationPush(c, p);
     const pushN = separationPush(c, ninja);
     expect(pushP.z).toBeLessThan(0); // player is pushed back (−Z), the ninja forward
     expect(pushN.z).toBeCloseTo(-pushP.z, 5);
+    expect(pushP.z * FIXED_DT).toBeCloseTo(-0.2, 5); // each takes half of the 0.4 m overlap in one step
     expect(separationPush(c, boss)).toEqual({ x: 0, y: 0, z: 0 });
-    expect(separationPush(c, nearBoss).z).toBeGreaterThan(separationPush(c, ninja).z); // it takes nearly the whole correction
-    // applying it every step separates the pair without touching their own velocities
-    for (let i = 0; i < 40; i++) {
-      const cc = ctx();
-      applySeparation(cc, p, { pos: p.pos, radius: 0.35, height: 1.7 }, true);
-      applySeparation(cc, ninja, { pos: ninja.pos, radius: 0.35, height: 1.7 }, true);
-    }
-    expect(Math.hypot(p.pos.x - ninja.pos.x, p.pos.z - ninja.pos.z)).toBeGreaterThan(0.66);
-    expect(p.vel.z).toBe(0);
-    // a dodging player is not pushed and pushes nobody
-    ninja.pos.z = p.pos.z + 0.2;
-    sim.step(scriptedInput(['left'], ['dodge']), FIXED_DT);
-    for (let i = 0; i < 3; i++) sim.step(scriptedInput(['left']), FIXED_DT);
-    expect(p.motor.dodgeInvulnerable).toBe(true);
-    ninja.pos.x = p.pos.x;
-    ninja.pos.z = p.pos.z + 0.2;
-    expect(separationPush(ctx(), p)).toEqual({ x: 0, y: 0, z: 0 });
-    expect(separationPush(ctx(), ninja)).toEqual({ x: 0, y: 0, z: 0 });
+    expect(separationPush(c, nearBoss).z).toBeCloseTo(14, 5); // it takes nearly the whole 0.4 m correction: capped at maxSpeed
+  });
+  it('nobody runs through a body: a sprinting player is stopped by a ninja and by the shogun; a roll passes through', () => {
+    const { sim, settle } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const ninja = new TrainingDummy({ id: 50, pos: AT(-15, 8) });
+    sim.add(p);
+    sim.add(ninja);
+    settle();
+    for (let i = 0; i < 90; i++) sim.step(scriptedInput(['forward', 'sprint']), FIXED_DT);
+    expect(p.pos.z).toBeLessThan(ninja.pos.z - 0.6); // still on the near side (the dummy is shoved along slowly)
+    // a shogun is not moved at all
+    const boss = new TrainingDummy({ id: 60, pos: { x: p.pos.x, y: p.pos.y, z: p.pos.z + 6 }, kind: 'shogun', hp: 320 });
+    ninja.health.damage(999);
+    sim.add(boss);
+    settle(10);
+    const bz = boss.pos.z;
+    for (let i = 0; i < 90; i++) sim.step(scriptedInput(['forward', 'sprint']), FIXED_DT);
+    expect(boss.pos.z).toBeCloseTo(bz, 2);
+    expect(p.pos.z).toBeLessThan(bz - 1.1);
+    expect(p.pos.z).toBeGreaterThan(bz - 1.4); // touching: 0.85 + 0.35
+    // rolling forward goes through him
+    for (let i = 0; i < 40; i++) sim.step(emptyInput(), FIXED_DT);
+    sim.step(scriptedInput(['forward'], ['dodge']), FIXED_DT);
+    for (let i = 0; i < 16; i++) sim.step(scriptedInput(['forward']), FIXED_DT);
+    expect(p.pos.z).toBeGreaterThan(bz - 0.6); // inside / past his body during the i-frames
   });
 });
