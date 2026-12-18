@@ -896,6 +896,27 @@ class RockPlacer {
     const keepDecor = new Set(['torii', 'lantern', 'stoneLantern', 'banner', 'house', 'pagoda', 'fence', 'boat', 'bridge']);
     for (const d of b.decor) if (keepDecor.has(d.kind)) this.blockers.push(box3(d.pos.x - 2, -1e3, d.pos.z - 2, d.pos.x + 2, 1e3, d.pos.z + 2));
     for (const z of b.zones) if (z.kind === 'deepWater') this.blockers.push(z.box);
+    // bamboo groves become 'thicket' zones after this pass, and a thicket may hold no other solid: keep rocks out of
+    // every grove's footprint (canes linked within 6 m), grown by 2 m
+    const bam = b.decor.filter((d) => d.kind === 'bamboo');
+    const parent = bam.map((_, i) => i);
+    const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+    for (let i = 0; i < bam.length; i++)
+      for (let j = i + 1; j < bam.length; j++)
+        if (Math.abs(bam[i].pos.x - bam[j].pos.x) < 6 && Math.abs(bam[i].pos.z - bam[j].pos.z) < 6) parent[find(i)] = find(j);
+    const groves = new Map<number, Box3>();
+    bam.forEach((d, i) => {
+      const k = find(i);
+      const g = groves.get(k);
+      if (!g) groves.set(k, box3(d.pos.x - 2, -1e3, d.pos.z - 2, d.pos.x + 2, 1e3, d.pos.z + 2));
+      else {
+        g.min.x = Math.min(g.min.x, d.pos.x - 2);
+        g.min.z = Math.min(g.min.z, d.pos.z - 2);
+        g.max.x = Math.max(g.max.x, d.pos.x + 2);
+        g.max.z = Math.max(g.max.z, d.pos.z + 2);
+      }
+    });
+    this.blockers.push(...groves.values());
   }
 
   /** Terrain min / max under a box footprint (exact for the bilinear surface). */
