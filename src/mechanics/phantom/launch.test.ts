@@ -198,7 +198,7 @@ describe('job 3.5: the player Fire and the kerb', () => {
     expect(overlap).toBe(0);
     expect((ph as unknown as { hp(): number }).hp()).toBeLessThan(hp0);
   });
-  it('the KERB (job 3.4 follow-up): the real player overlapping it at x −0.35 pushes it toward a 0.36 m kerb under a kill slab (y 1.90–2.02) — the rejected separation restores x, y AND z', async () => {
+  it('GUARD (not a repro — the phantom\'s separation stops at the kerb face, so the blades\' kerb case cannot be produced here): the player overlapping it at x −0.35 beside a 0.36 m kerb under a kill slab (y 1.90–2.02): 0 overlap frames, not dead', async () => {
     const { setupReal } = await import('./testkit');
     // (the enemies reviewer's case: the player overlapping it at x −0.35, so separation pushes it at once toward the kerb)
     const level = flatLevel([{ id: 9500, box: box3(0.4, 0, 2, 4, 0.36, 6), material: 'stone', tag: 'kerb' }], [{ id: 7501, kind: 'killVolume', box: box3(0.4, 1.9, 2, 4, 2.02, 6) }]);
