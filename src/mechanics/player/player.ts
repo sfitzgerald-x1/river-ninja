@@ -50,9 +50,9 @@ export class Player implements PlayerActor {
   private spawnBus: SimContext['events'] | null = null;
   private noise = 0;
   private deadTime = 0;
-  /** s: hazards are not processed (M-RETURN 2: after a return to an unvalidated spawn — no chain-hits). */
-  private hazardPauseT = 0;
   private warnedUnsafeSpawn = false;
+  /** M-RETURN 7: bodies the player passes through (a separation push from them was refused by a hazard) until clear. */
+  private passThrough = new Set<number>();
   private regenT = 0;
   /** Respawn point: the last checkpoint touched (initially the spawn). */
   respawnPoint: Vec3;
@@ -70,10 +70,44 @@ export class Player implements PlayerActor {
     // velocity the mode has just set, so running at a body stops at it; a dodge passes through
     this.body.beforeMove = (ctx, body, grounded) => {
       // (while spawning in the player is non-solid and immovable: no separation from bodies either way on its side)
-      if (this.alive() && !this.spawning) applySeparation(ctx, this, body, grounded);
+      if (this.alive() && !this.spawning) this.separate(ctx, body, grounded);
     };
     this.respawnPoint = { ...opts.spawn };
     this.combat = opts.combat ?? noCombat();
+  }
+
+  /**
+   * M-RETURN 7: separation never pushes the PLAYER into a hazard. The push is applied, then judged against the pose
+   * before it (the enemies' rule for themselves): a push that newly puts the body into a kill volume / deep water is
+   * undone (the inward-velocity block stays), and the bodies it came from become pass-through for the player until he
+   * is clear of each — so an occupied return anchor, or a shove toward a bank, never pushes him in, and a wedge between
+   * bodies resolves when he walks out. Nothing is ever suppressed; the other bodies still separate from him themselves.
+   */
+  private separate(ctx: SimContext, body: { pos: Vec3; vel?: Vec3; radius: number; height: number }, grounded: boolean): void {
+    // drop pass-through bodies he is clear of (or that are gone)
+    for (const id of [...this.passThrough]) {
+      const o = ctx.actors.find((a) => a.id === id);
+      if (!o || !o.alive() || !this.overlaps(o)) this.passThrough.delete(id);
+    }
+    const ignore = (o: { id: number }) => this.passThrough.has(o.id);
+    const before = { ...body.pos };
+    const inHazard = () => ctx.physics.inZone(this.body.bounds(), 'killVolume') || ctx.physics.inZone(this.body.hazardBox(ctx.physics), 'deepWater');
+    const was = inHazard();
+    if (!applySeparation(ctx, this, body, grounded, { ignore })) return;
+    if (was || !inHazard()) return;
+    body.pos.x = before.x;
+    body.pos.y = before.y;
+    body.pos.z = before.z;
+    for (const o of ctx.actors) if (o !== this && o.alive() && !ignore(o) && this.overlaps(o)) this.passThrough.add(o.id);
+  }
+
+  /** This body overlaps `o` (vertical cylinders: radii from the body boxes, heights overlapping). */
+  private overlaps(o: { pos: Vec3; bounds(): { min: Vec3; max: Vec3 } }): boolean {
+    const me = this.body.bounds();
+    const b = o.bounds();
+    if (b.max.y <= me.min.y || b.min.y >= me.max.y) return false;
+    const r = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
+    return Math.hypot(o.pos.x - this.body.pos.x, o.pos.z - this.body.pos.z) < BODY_SIZE.player.radius + r - 1e-6;
   }
 
   get motor(): MotorView {
@@ -133,6 +167,7 @@ export class Player implements PlayerActor {
   }
 
   respawn(pos: Vec3, ctx: SimContext): void {
+    this.passThrough.clear();
     this.body.reset(pos, ctx.physics);
     this.health.reset();
     this.deadTime = 0;
@@ -271,18 +306,19 @@ export class Player implements PlayerActor {
     }
     // hazards: −1 pip (not during the mercy window), back to safe ground (dead only at 0 HP)
     const b = m.bounds();
-    this.hazardPauseT = Math.max(0, this.hazardPauseT - dt);
-    if (this.hazardPauseT <= 0 && (ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2)) {
-      if (this.health.invuln <= 0) {
+    if ((ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2)) {
+      // M-RETURN 6: decide lethal-or-normal BEFORE emitting anything — the last pip dies without a search; otherwise the
+      // return pose is found first, and no pose anywhere is ONE damage event (all remaining HP) + ONE death
+      const pip = this.health.invuln <= 0;
+      if (pip && this.health.hp <= PLAYER.hazardDamage) return this.hazardDeath(ctx, false);
+      const safe = this.findReturn(ctx);
+      if (!safe) return this.hazardDeath(ctx, true);
+      if (pip) {
         const r = this.health.damage(PLAYER.hazardDamage, PLAYER.hurtInvuln);
         this.regenT = 0;
         ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
-        if (r.killed) {
-          this.die(ctx);
-          return;
-        }
       }
-      this.returnToSafeGround(ctx);
+      m.reset(safe, ctx.physics, m.yaw, true); // (M-RETURN 4: the validated pose as is — no second placement)
       this.clearCombatState();
       this.combat.interrupt('hurt');
       return;
@@ -357,20 +393,34 @@ export class Player implements PlayerActor {
     return Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
   }
 
-  /** Hazard return (review B1): Motor.safeReturn's validated search, else the designer spawn. */
-  private returnToSafeGround(ctx: SimContext): void {
+  /**
+   * Hazard return (review B1): Motor.safeReturn's validated search, ONCE. Returns false when the player died instead.
+   * M-RETURN 5: when no pose validates anywhere (shore, last safe ground, checkpoint, spawn — a level whose anchors are
+   * not valid standing poses) the hazard is LETHAL: the ordinary death path (`playerDied`), whatever Berserk says (it
+   * is not a hit); no hazard is ever switched off and nothing is searched again while dead.
+   */
+  private findReturn(ctx: SimContext): Vec3 | null {
     const m = this.body;
     m.checkpoint = this.respawnPoint;
-    const safe = m.safeReturn(ctx.physics);
-    if (safe) return m.reset(safe, ctx.physics);
-    // nothing validates anywhere — a level bug (an unsafe spawn): the authored spawn AS AUTHORED (reset's placement is
-    // bounded: never lifted up a wall), a mercy window so a hazard there cannot chain-hit, and one dev warning
-    m.reset(ctx.level.spawns.player, ctx.physics);
-    this.hazardPauseT = PLAYER.hurtInvuln;
-    if (!this.warnedUnsafeSpawn) {
+    // (M-RETURN 6: a living body standing on an AUTHORED anchor never makes the hazard lethal)
+    return m.safeReturn(ctx.physics, Infinity, true);
+  }
+
+  /** The hazard kills: ONE damage event (all remaining HP), ONE death; `noPose`: also the level-bug error, once. */
+  private hazardDeath(ctx: SimContext, noPose: boolean): void {
+    if (noPose && !this.warnedUnsafeSpawn) {
       this.warnedUnsafeSpawn = true;
-      console.warn('[player] no safe return validates anywhere (shore, last safe ground, checkpoint, spawn): the level spawn is unsafe');
+      const sp = ctx.level.spawns.player;
+      const cp = this.respawnPoint;
+      console.error(
+        `[player] no valid return pose: the level's spawn / checkpoints are invalid (spawn ${sp.x.toFixed(2)}, ${sp.y.toFixed(2)}, ${sp.z.toFixed(2)}; ` +
+          `checkpoint ${cp.x.toFixed(2)}, ${cp.y.toFixed(2)}, ${cp.z.toFixed(2)})`,
+      );
     }
+    const r = this.health.damage(this.health.hp);
+    this.regenT = 0;
+    ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
+    this.die(ctx);
   }
 
   private moveNoise(landImpact: number): number {

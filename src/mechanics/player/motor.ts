@@ -576,7 +576,8 @@ export class Motor implements MotorView {
    * Teleport and clear every state (respawn / hazard return / POC teleport). Lifts the feet onto the ground and
    * resolves ground support immediately, so the first actionable tick on the ground is a ground action.
    */
-  reset(pos: Vec3, physics: SimContext['physics'] | null, yaw = this.yaw): void {
+  /** `settled`: `pos` is an already validated, settled pose (a hazard return) — placed as is, no second ground placement. */
+  reset(pos: Vec3, physics: SimContext['physics'] | null, yaw = this.yaw, settled = false): void {
     this.clearKeyboard(); // (a respawn / teleport forgets the keyboard history)
     this.pos.x = pos.x;
     this.pos.y = pos.y;
@@ -670,8 +671,10 @@ export class Motor implements MotorView {
     this.modeTime = 0;
     if (physics) {
       // (M-RETURN 2: a bounded placement — a pose whose footprint corners straddle a wall keeps its own height)
-      const q = this.placeBounded(this.pos, physics);
-      this.pos.y = q ? q.y : this.centreGround(this.pos, physics); // (refused: onto the ground under the centre)
+      if (!settled) {
+        const q = this.placeBounded(this.pos, physics);
+        this.pos.y = q ? q.y : this.centreGround(this.pos, physics); // (refused: onto the ground under the centre)
+      }
       this.placed = true;
       this.resolveSupport(physics);
       if (this.isSafeSpotIn(physics, this.pos)) this.lastSafe = { ...this.pos };
@@ -3328,35 +3331,57 @@ export class Motor implements MotorView {
    * MOVE.safeReturnRadius), then the last safe ground and its rings, then the checkpoint, then the level spawn — each
    * accepted only at its settled, validated pose. Null when nothing anywhere validates.
    */
-  safeReturn(ph: SimContext['physics'], capY = Infinity): Vec3 | null {
+  safeReturn(ph: SimContext['physics'], capY = Infinity, anchorsIgnoreBodies = false): Vec3 | null {
     // M-RETURN: a return goes to the bank the player came from, never UP — every candidate around the shore / the last
     // safe ground settles no more than LOCAL.returnMaxRise above that base (and placedSafe refuses any candidate the
     // footprint placement would lift more than a step: a footprint straddling a wall is rejected, not raised)
-    const cands: { c: Vec3; maxY: number }[] = [];
-    const around = (base: Vec3) => {
-      const maxY = base.y + LOCAL.returnMaxRise;
-      cands.push({ c: { ...base }, maxY });
-      for (let r = 0.5; r <= MOVE.safeReturnRadius + 1e-9; r += 0.5) {
-        const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
-        for (let i = 0; i < n; i++) {
-          const a = (i / n) * Math.PI * 2;
-          const x = base.x + Math.cos(a) * r;
-          const z = base.z + Math.sin(a) * r;
-          cands.push({ c: { x, y: ph.groundHeight(x, z, base.y + 1.5).y, z }, maxY });
-        }
-      }
-    };
-    around(this.shore);
-    around(this.lastSafe);
-    if (this.checkpoint) cands.push({ c: { ...this.checkpoint }, maxY: Infinity });
-    cands.push({ c: { ...ph.level.spawns.player }, maxY: Infinity });
-    for (const { c, maxY } of cands) {
+    // (M-RETURN 3: the checkpoint and the spawn are searched AROUND too — an authored point straddling a cliff edge is
+    //  replaced by a nearby pose physics accepts; M-RETURN 4/5: an authored base is first normalised to the ground
+    //  supporting its CENTRE, so the rise cap is measured from there. One search — no refinement, no retry: a level
+    //  whose spawn / checkpoints are valid standing poses always validates here)
+    this.returnSearches++;
+    const anchors: Vec3[] = [];
+    if (this.checkpoint) anchors.push({ ...this.checkpoint, y: this.centreGround(this.checkpoint, ph) });
+    const sp = ph.level.spawns.player;
+    anchors.push({ ...sp, y: this.centreGround(sp, ph) });
+    const bases: Vec3[] = [{ ...this.shore }, { ...this.lastSafe }, ...anchors];
+    // (M-RETURN 5: never a pose at or under the level's kill cutoff — the same `bounds.min.y + 2` the Player kills at)
+    const floor = ph.level.bounds.min.y + 2;
+    let bodies = true;
+    const tryAt = (c: Vec3, maxY: number): Vec3 | null => {
       const placed = this.placedSafe(c, ph);
       // (R8: never onto a living body; a caller's height cap — a mantle rollback never ends above the move's start)
-      if (placed && placed.y <= Math.min(maxY, capY) + 1e-9 && !this.occupied(placed, STAND_HEIGHT)) return placed;
-    }
-    return null;
+      return placed && placed.y > floor && placed.y <= Math.min(maxY, capY) + 1e-9 && !(bodies && this.occupied(placed, STAND_HEIGHT)) ? placed : null;
+    };
+    const search = (list: Vec3[]): Vec3 | null => {
+      for (const base of list) {
+        const maxY = base.y + LOCAL.returnMaxRise;
+        const hit = tryAt({ ...base }, maxY);
+        if (hit) return hit;
+        for (let r = 0.5; r <= MOVE.safeReturnRadius + 1e-9; r += 0.5) {
+          const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
+          for (let i = 0; i < n; i++) {
+            const a = (i / n) * Math.PI * 2;
+            const x = base.x + Math.cos(a) * r;
+            const z = base.z + Math.sin(a) * r;
+            const h = tryAt({ x, y: ph.groundHeight(x, z, base.y + 1.5).y, z }, maxY);
+            if (h) return h;
+          }
+        }
+      }
+      return null;
+    };
+    const free = search(bases);
+    if (free || !anchorsIgnoreBodies) return free;
+    // M-RETURN 6: occupancy by a living body never invalidates an AUTHORED anchor (checkpoint, spawn) — with no free pose
+    // anywhere, the anchors (and their rings) are taken ignoring bodies; ordinary separation parts them (the player is in
+    // his hurt-invulnerability window). Lethal only when no pose is valid ignoring bodies.
+    bodies = false;
+    return search(anchors);
   }
+
+  /** How many safe-return searches this motor has run (tests: a failed return searches once, never every tick). */
+  returnSearches = 0;
 
   /**
    * The box tested against 'deepWater' hazard zones (M4). Normally the body; while swimming or sunk in deep water (not
@@ -3379,7 +3404,16 @@ export class Motor implements MotorView {
   placedSafe(c: Vec3, ph: SimContext['physics']): Vec3 | null {
     const p = this.placeBounded(c, ph);
     // (M-RETURN 2: when the bound refuses the lift, the pose is judged where it actually STANDS — on the centre's ground)
-    return this.safePose(ph, p ?? { ...c, y: this.centreGround(c, ph) });
+    const s = this.safePose(ph, p ?? { ...c, y: this.centreGround(c, ph) });
+    // (M-RETURN 3: accepted only where the normal collision solver leaves it — one idle physics step must not move it)
+    return s && this.settles(s, ph) ? s : null;
+  }
+
+  /** One idle physics step from `p` (standing body, zero velocity, grounded) leaves it within the rest epsilon. */
+  settles(p: Vec3, ph: SimContext['physics']): boolean {
+    const body = { pos: { ...p }, vel: { x: 0, y: 0, z: 0 }, radius: BODY_R, height: STAND_HEIGHT };
+    ph.moveAndCollide(body, FIXED_DT, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    return Math.abs(body.pos.y - p.y) <= LOCAL.restEps + 0.002 && Math.hypot(body.pos.x - p.x, body.pos.z - p.z) <= 0.002;
   }
 
   /**
