@@ -2108,8 +2108,12 @@ function splitAtFalls(river: River, fallAfter: Set<number>): { reaches: River[];
     const fx = P[k + 1].x;
     const fz = P[k + 1].y;
     let j = k + 1;
-    // (far enough that its round cap — radius its half-width — ends 0.5 m past the lip: no overlap with the upper reach)
-    const off = Math.max(2, river.widths[k + 1] / 2 - Math.hypot(P[k + 1].x - P[k].x, P[k + 1].y - P[k].y) + 0.5);
+    // (far enough that its round cap — radius its half-width — ends 2.2 m past the lip: no overlap with the upper reach,
+    // and World Art's sheet, whose foot meets that cap, lands beyond the face's 2 m grid cell — at 0.5 m its middle
+    // stood inside the face: the pale dome in front of the pond's waterfall)
+    // (a sheet ≥ 12 m wide only — the pond's waterfall: the river's falls keep their pools as the real-motor falls test
+    // proved them)
+    const off = Math.max(2, river.widths[k + 1] / 2 - Math.hypot(P[k + 1].x - P[k].x, P[k + 1].y - P[k].y) + (river.widths[k + 1] >= 12 ? 2.2 : 0.5));
     while (j + 1 < P.length && Math.hypot(P[j + 1].x - fx, P[j + 1].y - fz) < off && !fallAfter.has(j)) j++;
     if (j + 1 < P.length && !fallAfter.has(j)) {
       const nx = P[j + 1].x - P[j].x;
