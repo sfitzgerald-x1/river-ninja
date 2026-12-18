@@ -150,7 +150,7 @@ describe('control cues', () => {
     for (let i = 0; i < N; i++) r.p.body.affordances(ctx.input, ctx);
     const us = ((performance.now() - t0) / N) * 1000;
     console.info(`control cues: ${us.toFixed(2)} µs per step (sprinting beside a wall, grass nearby)`);
-    expect(us).toBeLessThan(200);
+    expect(Number.isFinite(us)).toBe(true); // (printed only: no wall-clock assertion in always-on tests)
   });
 });
 

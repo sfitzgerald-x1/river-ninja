@@ -100,14 +100,57 @@ export const LOCAL = {
   speedMantleTime: 0.25,
   /** A speed mantle takes an edge as low as this above the feet (m): waist height. */
   speedMantleWaist: 0.6,
-  /** Wall-jump push-off out of a wall RUN (an alley chain): across a 6 m alley before the arc comes down. */
-  wallRunJumpAway: 9.5,
+
   /** Wall run up after a jump (plain walls, head-on): height gained (m), duration (s), and the post-apex window (s). */
   jumpRunUpHeight: 2.5,
   jumpRunUpTime: 0.4,
   jumpRunUpApexWindow: 0.15,
-  /** s after a wall jump during which air control does not steer the push-off away (unless steering back). */
-  wallJumpCarry: 0.8,
+  // --- WALL KICKS (v3.1, plan §10.4: one rule set for every airborne wall contact that is not a head-on climb) ---
+  /** Horizontal speed (m/s) an airborne contact needs to STICK (cling or along-run). */
+  kickMinSpeed: 5,
+  /** …only this much right after a kick: a kick that reaches a facing wall sticks again (zig-zag with Space only). */
+  kickRestickSpeed: 1,
+  kickRestickWindow: 0.8,
+  /** Cling: slide down no faster than this (m/s) for clingTime (s), then an ordinary wall slide. */
+  clingSlide: 1.5,
+  clingTime: 0.35,
+  /** Kick velocity: away from the wall and up (a fixed angle, no aiming; apex ≈ + 1.7 m above the kick point). */
+  kickAway: 7,
+  kickUp: 10.65, // vy for a kickApex rise
+  kickApex: 1.7,
+  /** HEIGHT BUDGET: kicks never lift the feet above the airtime's base (the ground, a climb or a hang) + this (m);
+   *  with the double jump on top a 9 m edge stays out of reach, a 6.5 m roof edge is reached from a 2.5–4 m alley. */
+  kickCeiling: 4.5,
+  /** Share of the along-wall speed a kick keeps, and how far (°) the stick may bias it along the wall. */
+  kickKeepAlong: 0.85,
+  kickBiasDeg: 25,
+  /** Space up to kickBuffer s BEFORE touching a wall kicks on contact; up to kickCoyote s AFTER leaving it still kicks. */
+  kickBuffer: 0.15,
+  kickCoyote: 0.15,
+  /** Kicks per airtime; the same wall again (same face, or the same facing within kickSameDeg less than kickSameDist
+   *  along it) gives no height — only a push away — until another wall or the ground. */
+  maxKicks: 4,
+  kickSameDeg: 45,
+  kickSameDist: 1.5,
+  /** s after a kick the kicked face cannot be stuck to again (pushing into it never re-sticks). */
+  kickNoRestick: 0.3,
+  /** s after a kick before the next kick (never twice off the same contact). */
+  kickRearm: 0.12,
+  /** Thin round stems (bamboo) deflect: radius (m) up to which a cylinder is a stem, the dead-centre band (m) that
+   *  may still stop the body, and the share of speed kept sliding around it. */
+  thinStemRadius: 0.3,
+  stemDeadCentre: 0.08,
+  stemKeep: 0.97,
+  /** …a dead-centre hit slips past at this share of speed (a bump, not a stop). */
+  stemDeadKeep: 0.85,
+  stemHold: 0.12,
+  stemAimDeg: 35,
+  stemMaxTurnDeg: 55,
+  stemMaxHeadingDeg: 85,
+  /** s of a kick's flight during which stick input toward the kicked wall is ignored (ends at the next wall / ground). */
+  kickFlight: 0.6,
+  /** An along-run entered after a kick is capped at sprint + this (m/s): no accelerating run → kick loops. */
+  kickRunCapOver: 1.5,
   // --- control cues (HudView.affordances) ---
   /** m ahead the 'jump' cue looks for an obstacle, a ledge or a drop. */
   cueAhead: 2,
@@ -119,10 +162,40 @@ export const LOCAL = {
   cueClimbRange: 1.5,
   /** m ahead the 'waterRun' cue looks for deep water while sprinting. */
   cueWaterRange: 4,
+  /** m above the normal hand reach a ledge may be for the 'doubleJump' (ledge just out of reach) cue. */
+  cueLedgeAbove: 1.5,
   /** A mantle onto a top narrower than this (m) arrives standing (no exit speed): trunk perches, posts. */
   perchSize: 1.2,
 } as const;
 /** Ground contacts whose normal y is below this are too steep to stand on (core's MAX_WALK_SLOPE_DEG): slide. */
+/**
+ * A wall FACE identified by its plane (horizontal normal + plane coordinate) and its extent along the plane — NOT by
+ * solid id: coplanar pieces of one wall (the world's vinedBlock splits a wall into plain | vine | plain) are the same
+ * face and share freshness, kicks and height history (review of flow A, B2).
+ */
+export interface FaceKey {
+  nx: number;
+  nz: number;
+  /** Plane coordinate along the normal's dominant axis. */
+  c: number;
+  /** Extent along the face. */
+  lo: number;
+  hi: number;
+}
+export function faceOf(s: Solid, n: Vec3): FaceKey {
+  const b = s.box;
+  if (Math.abs(n.x) >= Math.abs(n.z)) return { nx: n.x, nz: n.z, c: n.x > 0 ? b.max.x : b.min.x, lo: b.min.z, hi: b.max.z };
+  return { nx: n.x, nz: n.z, c: n.z > 0 ? b.max.z : b.min.z, lo: b.min.x, hi: b.max.x };
+}
+/** Same physical face: facing within FACE_SAME_DEG, the same plane (± 0.15 m), extents touching or < FACE_GAP apart. */
+const FACE_SAME_COS = Math.cos((45 * Math.PI) / 180);
+const FACE_GAP = 1.5;
+export function sameFace(a: FaceKey, b: FaceKey): boolean {
+  return a.nx * b.nx + a.nz * b.nz > FACE_SAME_COS && Math.abs(a.c - b.c) < 0.15 && a.lo - FACE_GAP < b.hi && b.lo - FACE_GAP < a.hi;
+}
+
+/** The motor's global horizontal speed cap (m/s): max(sprint + 1.5, the slide / long-jump maximum). */
+export const SPEED_CAP = Math.max(MOVE.sprintSpeed + 1.5, MOVE.slideMaxSpeed);
 const STEEP_NY = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 
 /** cos(climbHeadOnDeg), with a 1e-9 tolerance so an exact 30° approach is head-on in every orientation (float rounding). */
@@ -166,13 +239,10 @@ interface Ctl {
   wishMag: number;
   /** Raw stick (x = right, y = forward) for climbing / hanging (W/S/A/D as seen facing the wall). */
   stick: Vec2;
+  /** World move direction BEFORE the wall-jump / kick lock (a deliberate air dash goes where the stick points). */
+  rawWish?: Vec3;
 }
 
-interface WallKey {
-  id: number;
-  nx: number;
-  nz: number;
-}
 
 const dotXZ = (a: Vec3, b: Vec3): number => a.x * b.x + a.z * b.z;
 const lenXZ = (a: Vec3): number => Math.hypot(a.x, a.z);
@@ -249,7 +319,7 @@ export class Motor implements MotorView {
   lockT = 0;
   private lockN: Vec3 = { x: 0, y: 0, z: 0 };
   /** Wall freshness (R1): the last wall used this airtime and what it already granted. */
-  private usedWall: WallKey | null = null;
+  private usedWall: FaceKey | null = null;
   private usedRan = false;
   private usedJumped = false;
   runUp = false;
@@ -338,8 +408,29 @@ export class Motor implements MotorView {
   private usedLook = false;
   private firstLookYaw: number | null = null;
   private plainRunT = 0;
-  /** Seconds left of the wall-jump carry (air control does not steer the push-off away). */
-  private carryT = 0;
+  /** Wall kicks this airtime, and the walls kicked off (for the same-wall height rule). */
+  private kicks = 0;
+  private kickLog: FaceKey[] = [];
+  /** Wall kicks so far this airtime (debug / tests). */
+  get kickCount(): number {
+    return this.kicks;
+  }
+  /** Seconds since the last wall kick (MotorView `sinceWallKick`; Infinity before any). */
+  sinceWallKick = Infinity;
+  /** Sliding around a thin stem: its contact normal, the tangent taken, and how long to keep steering along it. */
+  private stemN: Vec3 = { x: 0, y: 0, z: 0 };
+  private stemTan: Vec3 = { x: 0, y: 0, z: 0 };
+  private stemT = 0;
+  private stemC: Vec3 = { x: 0, y: 0, z: 0 };
+  private stemR = 0;
+  /** The pending press is being held for a wall just ahead (lives for kickBuffer). */
+  private kickHold = false;
+  /** Feet height the kick height budget is measured from (the ground, a climb or a hang of this airtime). */
+  private kickBaseY = 0;
+  /** Cling time left (wallSlide mode + 'wallCling' anim). */
+  private clingT = 0;
+  /** The face just kicked off: not stuck to again for kickNoRestick s. */
+  private noRestick: (FaceKey & { t: number }) | null = null;
   /** The current run up a wall: its duration and initial vertical speed (ground run-ups vs. the post-jump run-up). */
   private runUpT: number = MOVE.wallRunUpTime;
   private runUpV0: number = MOVE.wallRunUpSpeed;
@@ -349,8 +440,6 @@ export class Motor implements MotorView {
   private sinceApex = -1;
   private terrainBlockN: Vec3 | null = null;
   private terrainBlockAt: Vec3 | null = null;
-  /** The stick's horizontal unit direction this step BEFORE the wall-jump input lock (null: no input). */
-  private rawWishDir: Vec3 | null = null;
   /** Where the current terrain block was first met (the idle-glide anchor). */
   private blockAnchor: Vec3 | null = null;
   /** Horizontal unit wish direction of the current step (null: no input). */
@@ -402,6 +491,12 @@ export class Motor implements MotorView {
   coyoteLeft(): number {
     return this.mode === 'air' && this.canCoyote ? Math.max(0, MOVE.coyoteTime - this.airTime) : 0;
   }
+  /** Height of the feet above the ground below (MotorView `airHeight`; 0 when grounded). */
+  get airHeight(): number {
+    if (this.grounded || !this.ctx) return 0;
+    return Math.max(0, this.pos.y - this.ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + 0.01).y);
+  }
+
   speedXZ(): number {
     return lenXZ(this.vel);
   }
@@ -499,7 +594,13 @@ export class Motor implements MotorView {
     this.blockRecentT = 0;
     this.blockAnchor = null;
     this.flowT = 0;
-    this.carryT = 0;
+    this.kicks = 0;
+    this.kickLog = [];
+    this.sinceWallKick = Infinity;
+    this.clingT = 0;
+    this.noRestick = null;
+    this.stemT = 0;
+    this.kickHold = false;
     this.jumpRunUpUsed = false;
     this.sinceApex = -1;
     this.fallT = 0;
@@ -578,7 +679,11 @@ export class Motor implements MotorView {
     this.climbLeapCd = Math.max(0, this.climbLeapCd - dt);
     this.landT = Math.max(0, this.landT - dt);
     this.flowT = Math.max(0, this.flowT - dt);
-    this.carryT = Math.max(0, this.carryT - dt);
+    this.sinceWallKick += dt;
+    if (this.noRestick) {
+      this.noRestick.t -= dt;
+      if (this.noRestick.t <= 0) this.noRestick = null;
+    }
     this.skidT = Math.max(0, this.skidT - dt);
     this.wallCoyoteT += dt;
     this.sincePress += dt;
@@ -587,8 +692,10 @@ export class Motor implements MotorView {
     if (live && input.pressed.jump) {
       this.jumpPending = true;
       this.sincePress = 0;
+      this.kickHold = false;
     }
-    if (this.sincePress > MOVE.jumpBuffer + EPS) this.jumpPending = false;
+    // (a press held for a wall just ahead lives for kickBuffer; any other for jumpBuffer)
+    if (this.sincePress > (this.kickHold ? LOCAL.kickBuffer : MOVE.jumpBuffer) + EPS) this.jumpPending = false;
     if (live && input.pressed.sneak) this.sneakPressT = 0;
 
     // Directive one-shot precedence (plan §1.1, review R-f):
@@ -647,13 +754,29 @@ export class Motor implements MotorView {
     if (this.skimRun && (this.skimming || this.mode === 'air' || this.mode === 'airDash')) this.skimT += dt;
 
     let wish = live ? moveDirWorld(input) : { x: 0, y: 0, z: 0 };
-    const rawMag = lenXZ(wish);
-    this.rawWishDir = rawMag > 0.1 ? { x: wish.x / rawMag, y: 0, z: wish.z / rawMag } : null; // (before the wall-jump lock)
+    const rawWish = { ...wish };
     if (this.lockT > 0) {
       const into = -dotXZ(wish, this.lockN);
       if (into > 0) wish = { x: wish.x + this.lockN.x * into, y: 0, z: wish.z + this.lockN.z * into };
     }
-    const k: Ctl = { input, d, wish, wishMag: lenXZ(wish), stick: live ? { ...input.move } : { x: 0, y: 0 } };
+    // around a thin stem: input pointing into it steers along the tangent taken (same magnitude) — the stick is not
+    // changed, the body just keeps sliding round and turns back onto the input heading once past
+    this.stemT = Math.max(0, this.stemT - dt);
+    if (this.stemT > 0 && dotXZ(wish, this.stemN) < 0) {
+      // … only while the input line would still run into the stem (then it turns straight back onto the heading)
+      const m = lenXZ(wish);
+      const ux = wish.x / m;
+      const uz = wish.z / m;
+      const rx = this.stemC.x - this.pos.x;
+      const rz = this.stemC.z - this.pos.z;
+      const ahead = rx * ux + rz * uz > 0;
+      const lateral = Math.abs(rx * uz - rz * ux);
+      // (only for input aimed nearly straight at it: deliberate steering round it is left alone)
+      const aimed = -(ux * this.stemN.x + uz * this.stemN.z) >= Math.cos(LOCAL.stemAimDeg * DEG);
+      if (ahead && aimed && lateral < this.stemR + 0.02) wish = { x: this.stemTan.x * m, y: 0, z: this.stemTan.z * m };
+      else this.stemT = 0;
+    }
+    const k: Ctl = { input, d, wish, wishMag: lenXZ(wish), stick: live ? { ...input.move } : { x: 0, y: 0 }, rawWish };
     this.wishDir = k.wishMag > 0.1 ? { x: wish.x / k.wishMag, y: 0, z: wish.z / k.wishMag } : null;
     this.updateSprint(k);
     this.dodgeInvulnerable = false;
@@ -702,6 +825,17 @@ export class Motor implements MotorView {
       this.wading = false;
     }
     this.waterEntrySplash();
+    if (this.grounded && (this.mode === 'ground' || this.mode === 'slide')) this.kickBaseY = this.pos.y; // (kick budget base)
+    // GLOBAL horizontal speed cap (review of flow A): nothing in parkour may exceed max(sprint + 1.5, slideMaxSpeed);
+    // the air dash keeps its own fixed speed
+    {
+      const cap = this.mode === 'airDash' ? Math.max(SPEED_CAP, MOVE.airDashSpeed) : SPEED_CAP;
+      const h = Math.hypot(this.vel.x, this.vel.z);
+      if (h > cap) {
+        this.vel.x *= cap / h;
+        this.vel.z *= cap / h;
+      }
+    }
 
     // stealth state from the FINAL mode of the step: really sneaking on the ground (never on the first airborne step),
     // and only once braked to sneak speed (a slide's tail with C held is a loud crouch-brake, not a silent sneak)
@@ -1116,12 +1250,15 @@ export class Motor implements MotorView {
     const { input, d } = k;
     this.airTime += this.ctx.dt;
     if (this.jumpPending && d.allowJump) {
-      const wall = d.allowParkour ? this.solidWalls().find((w) => this.canJumpOff(w.solid, w.normal)) : undefined;
+      const canKick = d.allowParkour && this.kickReady();
+      const wall = canKick ? this.solidWalls().find((w) => this.stickable(w.solid, w.normal) && !this.recentlyKicked(w.solid, w.normal)) : undefined;
       if (this.canCoyote && this.airTime <= MOVE.coyoteTime + EPS && this.tryStand()) this.jump(MOVE.jumpSpeed, 'ground', true);
-      else if (wall) this.wallJump(wall.normal, wall.solid, k);
-      else if (d.allowParkour && this.wallCoyoteT <= MOVE.wallCoyote + EPS && this.lastWallSolid && this.canJumpOff(this.lastWallSolid, this.lastWallN))
-        this.wallJump(this.lastWallN, this.lastWallSolid, k);
-      else if (this.airJumpAvailable) {
+      else if (wall) this.kick(wall.normal, wall.solid, k);
+      else if (canKick && this.wallCoyoteT <= LOCAL.kickCoyote + EPS && this.lastWallSolid) this.kick(this.lastWallN, this.lastWallSolid, k);
+      else if (canKick && this.sincePress <= LOCAL.kickBuffer + EPS && (this.kickHold || this.wallImminent())) {
+        // a wall is just ahead: hold the press for a kick on contact (kickBuffer) instead of spending the double jump
+        this.kickHold = true;
+      } else if (this.airJumpAvailable) {
         this.airJumpAvailable = false;
         this.jump(MOVE.doubleJumpSpeed, 'double', true);
       }
@@ -1492,8 +1629,8 @@ export class Motor implements MotorView {
     const dt = this.ctx.dt;
     const n = this.attachN;
     const t = this.modeTime;
-    if (this.jumpPending && d.allowJump && this.attachSolid && this.canJumpOff(this.attachSolid, n)) {
-      this.wallJump(n, this.attachSolid, k);
+    if (this.jumpPending && d.allowJump && d.allowParkour && this.kickReady()) {
+      this.kick(n, this.attachSolid, k);
       return this.airMove(k);
     }
     if (input.pressed.dodge && d.allowDodge && this.airDashAvailable && this.dodgeCd <= 0) {
@@ -1502,7 +1639,9 @@ export class Motor implements MotorView {
       return this.airDashStep(k);
     }
     if (input.pressed.sneak) return this.letGo(n, k);
-    if (!d.allowParkour || dotXZ(k.wish, n) > 0.5) {
+    // (a run a kick landed on holds like a cling for clingTime whatever the stick says: a ladder needs only Space)
+    const held = this.kicks > 0 && this.modeTime < LOCAL.clingTime;
+    if (!d.allowParkour || (dotXZ(k.wish, n) > 0.5 && !held)) {
       this.leaveWall(n);
       return this.airMove(k);
     }
@@ -1559,12 +1698,12 @@ export class Motor implements MotorView {
     const { input, d } = k;
     const n = this.attachN;
     if (this.jumpPending && d.allowJump) {
-      if (this.attachSolid && this.canJumpOff(this.attachSolid, n)) {
-        this.wallJump(n, this.attachSolid, k);
+      if (d.allowParkour && this.kickReady()) {
+        this.kick(n, this.attachSolid, k);
         return this.airMove(k);
       }
       if (this.airJumpAvailable) {
-        // stale wall: no wall jump, but the double jump still works (pushing off a little)
+        // out of kicks: the double jump still works (pushing off a little)
         this.leaveWall(n);
         this.airJumpAvailable = false;
         this.vel.x = n.x * 2;
@@ -1585,7 +1724,9 @@ export class Motor implements MotorView {
     }
     const toward = -dotXZ(k.wish, n) >= LOCAL.towardDot;
     // (a wall slide never turns into a climb: climbs attach from 'air' / 'swim' only)
-    if (toward) this.stickT = MOVE.wallStick;
+    const clinging = this.clingT > 0;
+    if (clinging) this.clingT = Math.max(0, this.clingT - this.ctx.dt);
+    if (toward || clinging) this.stickT = MOVE.wallStick; // (a cling holds without input)
     else {
       this.stickT -= this.ctx.dt;
       if (this.stickT <= 0) {
@@ -1593,7 +1734,7 @@ export class Motor implements MotorView {
         return this.airMove(k);
       }
     }
-    this.vel.y = Math.max(-MOVE.wallSlideSpeed, applyGravity(this.vel.y, this.ctx.dt, false, d.gravityScale));
+    this.vel.y = Math.max(clinging ? -LOCAL.clingSlide : -MOVE.wallSlideSpeed, applyGravity(this.vel.y, this.ctx.dt, false, d.gravityScale));
     this.vel.x = -n.x * LOCAL.wallPress;
     this.vel.z = -n.z * LOCAL.wallPress;
     this.move(false);
@@ -1603,7 +1744,7 @@ export class Motor implements MotorView {
       this.setMode('ground');
       return;
     }
-    if (toward) {
+    if (toward || clinging) {
       const L = this.ledgeAhead(n);
       if (L && !this.noGrabFromGroundRun(L.solid) && this.tryHang(L, k)) return;
     }
@@ -1691,6 +1832,13 @@ export class Motor implements MotorView {
       this.setMode('ground');
       return;
     }
+    // sideways: the body centre stays over a climbable face — a plain (sheer) neighbour piece is not climbed onto,
+    // whatever order the solids come in (world review: vinedBlock)
+    if (!round && Math.abs(side) > 0.01 && !this.climbableAtCentre(n)) {
+      this.pos.x = before.x;
+      this.pos.z = before.z;
+      this.vel.x = this.vel.z = 0;
+    }
     if (up > 0) {
       // directly under a lip (a roof slab over the face): look further up for its top surface (review R-d)
       const under = !this.ctx.physics.isFree(this.bounds(this.height, { x: this.pos.x, y: this.pos.y + 0.05, z: this.pos.z }));
@@ -1766,6 +1914,7 @@ export class Motor implements MotorView {
     const to = path[path.length - 1];
     if (t >= 1 - EPS) {
       if (!this.ctx.physics.isFree(this.bounds(this.mantleH, to))) return this.abortMantle(); // something moved in
+      if (this.occupied(to, this.mantleH)) return this.abortMantle(); // … or a living body stepped onto the landing
       this.pos.x = to.x;
       this.pos.y = to.y;
       this.pos.z = to.z;
@@ -1871,7 +2020,7 @@ export class Motor implements MotorView {
   // ------------------------------------------------------------------ wall freshness (R1)
   private sameWall(s: Solid, n: Vec3): boolean {
     const u = this.usedWall;
-    return !!u && u.id === s.id && u.nx * n.x + u.nz * n.z > 0.9;
+    return !!u && sameFace(u, faceOf(s, n));
   }
   /** May this wall still grant a wall run this airtime? */
   canRunOn(s: Solid, n: Vec3): boolean {
@@ -1887,7 +2036,7 @@ export class Motor implements MotorView {
   }
   private markWall(s: Solid, n: Vec3, what: 'run' | 'jump'): void {
     if (!this.sameWall(s, n)) {
-      this.usedWall = { id: s.id, nx: n.x, nz: n.z };
+      this.usedWall = faceOf(s, n);
       this.usedRan = false;
       this.usedJumped = false;
     }
@@ -1902,6 +2051,9 @@ export class Motor implements MotorView {
   /** Ground, a climb or a ledge hang make every wall fresh again. */
   private freshReset(): void {
     this.jumpRunUpUsed = false; // (ground, a climb or a hang: a new post-jump run up)
+    this.kicks = 0; // (… and new kicks: every wall is fresh again)
+    this.kickLog = [];
+    this.kickBaseY = this.pos.y;
     this.usedWall = null;
     this.usedRan = false;
     this.usedJumped = false;
@@ -1982,8 +2134,19 @@ export class Motor implements MotorView {
     const speed = lenXZ(vin);
     // a corner contact reports two faces: try the one whose normal most opposes the wish (or the velocity) first
     const ref = k.wishMag > 0.1 ? k.wish : vin;
-    const walls = this.solidWalls().sort((a, b) => -dotXZ(ref, b.normal) - -dotXZ(ref, a.normal)); // most opposing first (stable on ties)
+    // coplanar contacts (one face split into pieces): a climbable piece decides a head-on climb, a plain piece a glancing
+    // wall run — independent of the order the solids were emitted (world review: vinedBlock)
+    const headOnRef = k.wishMag > 0.1;
+    const pref = (w: { normal: Vec3; solid: Solid }): number => {
+      const head = headOnRef && -dotXZ(k.wish, w.normal) / k.wishMag >= HEAD_ON_COS;
+      return w.solid.climbable === head ? 0 : 1;
+    };
+    const walls = this.solidWalls().sort((a, b) => {
+      const d = -dotXZ(ref, b.normal) - -dotXZ(ref, a.normal); // most opposing first
+      return Math.abs(d) > 1e-6 ? d : pref(a) - pref(b);
+    });
     for (const w0 of walls) {
+      if (this.thinStem(w0.solid)) continue; // (thin stems: no wall run, climb, slide, cling or kick — they deflect)
       let w = w0;
       const n = w.normal;
       const into = -dotXZ(vin, n);
@@ -2020,27 +2183,44 @@ export class Motor implements MotorView {
       // WALL RUN UP AFTER A JUMP (plan §9.3): head-on into a PLAIN wall while rising or just past the apex → straight up
       // jumpRunUpHeight more, once per airtime; a head-on airborne contact never runs up otherwise
       const plain = !w.solid.climbable && w.solid.shape !== 'cylinder';
-      if (plain && headOn && faceH >= MOVE.wallMinHeight) {
+      const stickable = this.stickable(w.solid, n) && faceH >= MOVE.wallMinHeight;
+      if (plain && headOn && stickable && !this.recentlyKicked(w.solid, n)) {
         const window = this.vel.y > 0 || (this.sinceApex >= 0 && this.sinceApex <= LOCAL.jumpRunUpApexWindow + EPS);
         if (this.jumpAir && !this.jumpRunUpUsed && window && this.canRunOn(w.solid, n)) return this.startJumpRunUp(n, w.solid, vin);
-        if (this.vel.y < 0 && toward >= LOCAL.towardDot) return this.enterWallSlide(n, w.solid);
-        continue;
       }
-      if (faceH >= MOVE.wallMinHeight && speed >= MOVE.wallRunMinSpeed && this.canRunOn(w.solid, n)) {
-        this.startWallRun(n, w.solid, vin);
-        return;
+      // STICK (wall kicks, plan §10.4): any other airborne contact with a wide wall (plain, or climbable off its normal)
+      // at ≥ kickMinSpeed — less right after a kick — sticks: glancing → the along-run, steeper → a CLING
+      if (stickable && !this.recentlyKicked(w.solid, n)) {
+        const recent = this.kicks > 0 && this.sinceWallKick <= LOCAL.kickRestickWindow + EPS;
+        if (speed >= (recent ? LOCAL.kickRestickSpeed : LOCAL.kickMinSpeed) && (into > 0.5 || recent)) {
+          const tan = Math.sqrt(Math.max(0, speed * speed - into * into));
+          const angle = Math.atan2(Math.max(0, into), tan) / DEG;
+          // (a kick that reaches a facing wall sticks again the same way: glancing at speed → an along-run, else a cling)
+          if (angle <= MOVE.wallRunAlongMaxAngleDeg && speed >= MOVE.wallRunMinSpeed && this.canRunOn(w.solid, n)) {
+            this.startWallRun(n, w.solid, vin, 'along');
+            return this.kickIfBuffered(k);
+          }
+          this.startCling(n, w.solid);
+          return this.kickIfBuffered(k);
+        }
       }
       // (a strand is taken head-on only: a glancing jump along the wall passes it)
-      if (climbable && this.climbAllowed() && !this.isStrand(w.solid)) return this.enterClimb(n, w.solid);
+      if (climbable && this.climbAllowed() && !this.isStrand(w.solid, n)) return this.enterClimb(n, w.solid);
       // a fall too short to climb yet: keep falling against the face (a climb then attaches from 'air', never from a
       // wall slide); after a wall run the climbable face is just a wall to slide down
       if (climbable && !this.runAir) continue;
-      if (this.vel.y < 0 && toward >= LOCAL.towardDot) return this.enterWallSlide(n, w.solid);
+      // (holding toward the wall is about the stick's DIRECTION: a walk-in on a diagonal slides too)
+      if (this.vel.y < 0 && towardDir >= LOCAL.towardDot) return this.enterWallSlide(n, w.solid);
     }
     if (k.stick.y > 0.5 && this.climbAllowed() && this.inClimbZone()) this.enterClimbZone();
   }
 
-  private startWallRun(n: Vec3, solid: Solid, vin: Vec3): void {
+  /**
+   * Start a wall run. `kind`: 'ground' = from the ground (along or up by the approach angle), 'along' = an airborne
+   * glancing contact (never upward), 'up' = the post-jump run up (startJumpRunUp: eligibility + once per airtime).
+   * Every airborne vertical run goes through 'up' (review B2.3).
+   */
+  private startWallRun(n: Vec3, solid: Solid, vin: Vec3, kind: 'ground' | 'along' | 'up' = 'ground'): void {
     const speed = lenXZ(vin);
     const into = Math.max(0, -dotXZ(vin, n));
     const tan = { x: vin.x + n.x * into, y: 0, z: vin.z + n.z * into };
@@ -2051,31 +2231,150 @@ export class Motor implements MotorView {
     this.jumpAir = false;
     this.attachN = { ...n };
     this.attachSolid = solid;
-    this.airJumpAvailable = true; // fresh wall: double-jump refill (not the air dash, R2)
+    // (wall runs and kicks never restore the double jump or the air dash: plan §10.4)
     this.jumpCutArmed = false;
     this.lastJump = null;
     this.canCoyote = false;
     this.grounded = false;
-    this.runUp = angle > MOVE.wallRunAlongMaxAngleDeg;
+    this.runUp = kind === 'up' || (kind === 'ground' && angle > MOVE.wallRunAlongMaxAngleDeg);
     this.runUpT = MOVE.wallRunUpTime;
     this.runUpV0 = MOVE.wallRunUpSpeed;
     if (this.runUp) {
+      // a run up a wall (from the ground or after a jump) counts as that wall's first kick for height (plan §10.4)
+      this.kickLog.push(faceOf(solid, n));
+      this.jumpRunUpUsed = true; // (one vertical run per airtime, from the ground or after a jump)
       this.yaw = yawOf({ x: -n.x, y: 0, z: -n.z });
       this.vel.x = this.vel.z = 0;
       this.vel.y = MOVE.wallRunUpSpeed;
     } else {
       this.runDir = unitXZ(tan);
       this.runSpeed = clamp(Math.max(speed, MOVE.wallRunSpeed), 0, Math.max(MOVE.sprintSpeed, MOVE.wallRunSpeed));
-      this.vel.y = Math.max(this.vel.y, MOVE.wallRunLift);
+      if (this.kicks > 0) this.runSpeed = Math.min(this.runSpeed, MOVE.sprintSpeed + LOCAL.kickRunCapOver); // (no kick loops)
+      this.vel.y = MOVE.wallRunLift; // (exactly: an along-run never carries a jump's rise up the wall)
+      // the tangent velocity is the clamped run speed from the FIRST tick (a jump on that tick cannot carry more)
+      this.vel.x = this.runDir.x * this.runSpeed;
+      this.vel.z = this.runDir.z * this.runSpeed;
       this.yaw = yawOf(this.runDir);
     }
+    this.lockT = 0;
     this.setMode('wallRun');
     this.emitWallContact(n);
   }
 
+  /** A wall the stick rule applies to: a solid face at least wallRunMinWidth wide — never a trunk, a post or a strand. */
+  private stickable(s: Solid, n: Vec3): boolean {
+    if (s.tag === 'trunk' || s.shape === 'cylinder' || this.isStrand(s, n)) return false;
+    const width = Math.abs(n.x) > Math.abs(n.z) ? s.box.max.z - s.box.min.z : s.box.max.x - s.box.min.x;
+    return width >= MOVE.wallRunMinWidth;
+  }
+
+  /** The face just kicked off (pushing into it after the kick must not re-stick). */
+  private recentlyKicked(s: Solid, n: Vec3): boolean {
+    const r = this.noRestick;
+    return !!r && sameFace(r, faceOf(s, n));
+  }
+
+  /** CLING: stuck to the wall, sliding down ≤ clingSlide for clingTime, then an ordinary wall slide (mode wallSlide). */
+  private startCling(n: Vec3, solid: Solid): void {
+    this.enterWallSlide(n, solid);
+    this.lockT = 0;
+    this.clingT = LOCAL.clingTime;
+    this.stickT = MOVE.wallStick;
+    if (this.vel.y < -LOCAL.clingSlide) this.vel.y = -LOCAL.clingSlide;
+  }
+
+  /** Space pressed up to kickBuffer s before the contact that just stuck: kick on it now. */
+  private kickIfBuffered(k: Ctl): void {
+    if (!this.jumpPending || !k.d.allowJump || this.sincePress > LOCAL.kickBuffer + EPS) return;
+    if (!this.kickReady() || !k.d.allowParkour) return;
+    this.kick(this.attachN, this.attachSolid, k);
+    this.airMove(k);
+  }
+
+  /** A kick is available: under maxKicks this airtime and kickRearm s past the last one. */
+  private kickReady(): boolean {
+    return this.kicks < LOCAL.maxKicks && this.sinceWallKick >= LOCAL.kickRearm - EPS;
+  }
+
+  /** Is this wall the same as one already kicked off this airtime (no height from it)? */
+  private kickedSame(solid: Solid | null, n: Vec3): boolean {
+    // only the LAST face kicked off (or run up) counts: another face in between makes this one fresh again
+    const last = this.kickLog.at(-1);
+    if (!last) return false;
+    return solid ? sameFace(last, faceOf(solid, n)) : true;
+  }
+
+
+  /**
+   * KICK off a wall (cling, along-run, run-up, wall slide, or within kickCoyote of leaving one): a fixed push away along
+   * the normal and up (no aiming) keeping kickKeepAlong of the along-wall speed; the stick only biases it ± kickBiasDeg
+   * along the wall. The first kick off a wall this airtime gains full height; the same wall again only pushes away.
+   * Kicks never restore the double jump or the air dash; at most maxKicks per airtime.
+   */
+  private kick(n: Vec3, solid: Solid | null, k: Ctl): void {
+    // first kick off this wall: up to kickApex of rise, never above kickBaseY + kickCeiling; the same wall: none
+    const rise = this.kickedSame(solid, n) ? 0 : Math.min(LOCAL.kickApex, this.kickBaseY + LOCAL.kickCeiling - this.pos.y);
+    const height = rise > 0.05;
+    const tx = -n.z;
+    const tz = n.x;
+    const along = (this.vel.x * tx + this.vel.z * tz) * LOCAL.kickKeepAlong;
+    const bias = k.wishMag > 0.1 ? clamp((k.wish.x * tx + k.wish.z * tz) / k.wishMag, -1, 1) * Math.tan(LOCAL.kickBiasDeg * DEG) * LOCAL.kickAway : 0;
+    const t = clamp(along + bias, -MOVE.sprintSpeed, MOVE.sprintSpeed); // (the kept tangent never exceeds sprint)
+    this.vel.x = n.x * LOCAL.kickAway + tx * t;
+    this.vel.z = n.z * LOCAL.kickAway + tz * t;
+    // (no height = nothing ADDED: the current vertical speed is kept, never raised)
+    this.vel.y = height ? Math.max(this.vel.y, LOCAL.kickUp * Math.sqrt(rise / LOCAL.kickApex)) : this.vel.y;
+    this.kicks++;
+    if (solid) this.kickLog.push(faceOf(solid, n));
+    this.noRestick = solid ? { ...faceOf(solid, n), t: LOCAL.kickNoRestick } : null;
+    this.sinceWallKick = 0;
+    // pushing INTO the kicked wall never cancels the kick: that part of the stick is ignored for the kick's flight
+    // (until the next wall or the ground); it withholds air control only — it never adds speed
+    this.lockT = LOCAL.kickFlight;
+    this.lockN = { ...n };
+    const into = -dotXZ(k.wish, n);
+    if (into > 0) {
+      k.wish = { x: k.wish.x + n.x * into, y: 0, z: k.wish.z + n.z * into };
+      k.wishMag = lenXZ(k.wish);
+    }
+    this.clingT = 0;
+    this.yaw = yawOf(this.vel);
+    this.lastWallSolid = solid;
+    this.lastWallN = { ...n };
+    this.wallCoyoteT = Infinity;
+    this.jumpPending = false;
+    this.canCoyote = false;
+    this.jumpCutArmed = false; // (a fixed kick: releasing Space does not cut it)
+    this.leapT = 0;
+    this.climbZone = false;
+    this.grounded = false;
+    this.flow();
+    this.setMode('air');
+    this.emitJump('wall');
+  }
+
+  /** A wide wall within kickBuffer of travel ahead (Space now is held for a kick on contact, not a double jump). */
+  private wallImminent(): boolean {
+    const sp = this.speedXZ();
+    if (sp < LOCAL.kickRestickSpeed) return false;
+    const b = this.bounds();
+    const look = LOCAL.kickBuffer + 3 * FIXED_DT; // (a little beyond the buffer: the press must not fall short of it)
+    const dx = this.vel.x * look;
+    const dz = this.vel.z * look;
+    const box: Box3 = {
+      min: { x: Math.min(b.min.x, b.min.x + dx), y: b.min.y + 0.3, z: Math.min(b.min.z, b.min.z + dz) },
+      max: { x: Math.max(b.max.x, b.max.x + dx), y: b.max.y - 0.1, z: Math.max(b.max.z, b.max.z + dz) },
+    };
+    return this.ctx.physics.querySolids(box).some((o) => {
+      const nx = Math.abs(dx) > Math.abs(dz) ? -Math.sign(dx) : 0;
+      const nz = nx === 0 ? -Math.sign(dz) : 0;
+      return this.stickable(o, { x: nx, y: 0, z: nz }) && !o.climbable;
+    });
+  }
+
   /** The post-jump run up a plain wall: straight up jumpRunUpHeight over jumpRunUpTime (vy = v0·(1 − f²)). */
   private startJumpRunUp(n: Vec3, solid: Solid, vin: Vec3): void {
-    this.startWallRun(n, solid, vin);
+    this.startWallRun(n, solid, vin, 'up');
     this.jumpRunUpUsed = true;
     this.runUp = true;
     this.runUpT = LOCAL.jumpRunUpTime;
@@ -2094,7 +2393,7 @@ export class Motor implements MotorView {
     const fwd = { x: -L.normal.x, y: 0, z: -L.normal.z };
     const v = entry > 1e-6 ? { x: vin.x / entry, y: 0, z: vin.z / entry } : fwd;
     const dir = dotXZ(v, fwd) > 0.3 ? v : fwd;
-    const exit = clamp(Math.max(MOVE.runSpeed, entry), 0, MOVE.sprintSpeed);
+    const exit = Math.min(entry, SPEED_CAP); // the measured entry speed (no floor), under the global cap (review)
     this.mantleDur = LOCAL.speedMantleTime;
     this.mantleExit = { x: dir.x * exit, y: 0, z: dir.z * exit };
     this.yaw = yawOf(dir);
@@ -2170,17 +2469,105 @@ export class Motor implements MotorView {
     this.yaw = yawOf({ x: -nx, y: 0, z: -nz });
   }
 
-  /** A vine strand: a `material: 'vine'` climbable face narrower than the body (a single flush column). */
-  private isStrand(s: Solid | null): boolean {
+  /**
+   * A vine strand: a `material: 'vine'` climbable face narrower ALONG THE FACE than the body (a single flush column —
+   * the world's strands are thin layers, so the width is measured along the face of normal `n`, not the thin depth).
+   */
+  private isStrand(s: Solid | null, n: Vec3 = this.attachN): boolean {
     if (!s?.climbable || s.material !== 'vine' || s.shape === 'cylinder') return false;
-    return Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) < 2 * BODY_R + 0.1;
+    const f = faceOf(s, n);
+    return f.hi - f.lo < 2 * BODY_R + 0.1;
+  }
+
+  /** A THIN round stem (bamboo canes, posts): a cylinder of radius ≤ thinStemRadius that is not climbable. */
+  private thinStem(s: Solid | null): boolean {
+    if (!s || s.shape !== 'cylinder' || s.climbable) return false;
+    return Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2 <= LOCAL.thinStemRadius + 1e-9;
+  }
+
+  /**
+   * THIN STEMS DEFLECT (world review, bamboo): a contact with a thin round stem slides the body around it along the
+   * tangent on the side of its offset with the pre-contact speed (× stemKeep); only a contact within stemDeadCentre
+   * of dead centre stops it. The input heading is untouched (the body steers back to it once past).
+   */
+  private deflectStems(c: Contacts): void {
+    for (const w of c.walls) {
+      if (!this.thinStem(w.solid)) continue;
+      const s = w.solid!;
+      const v = this.vPre;
+      const sp = Math.hypot(v.x, v.z);
+      if (sp < 0.5) continue;
+      const dx = v.x / sp;
+      const dz = v.z / sp;
+      const cx = (s.box.min.x + s.box.max.x) / 2;
+      const cz = (s.box.min.z + s.box.max.z) / 2;
+      // signed offset of the stem's axis from the body's line of travel
+      const off = (cx - this.pos.x) * dz - (cz - this.pos.z) * dx;
+      // tangent of the contact normal, on the side away from the stem; dead centre (± stemDeadCentre): a bump — the body
+      // still slips past, on whichever side is free (the offset's side first, else to the right), a little slower
+      const n = w.normal;
+      const dead = Math.abs(off) <= LOCAL.stemDeadCentre;
+      let tx: number;
+      let tz: number;
+      if (!dead) {
+        tx = -n.z;
+        tz = n.x;
+        if (tx * dx + tz * dz < 0) {
+          tx = -tx;
+          tz = -tz;
+        }
+        // a nearly head-on hit would turn the body almost square: slip past at stemMaxTurnDeg instead (smoother)
+        if (tx * dx + tz * dz < Math.cos(LOCAL.stemMaxTurnDeg * DEG)) {
+          const side = tx * dz - tz * dx > 0 ? 1 : -1; // (right of travel: +)
+          const c = Math.cos(LOCAL.stemMaxTurnDeg * DEG);
+          const sn = Math.sin(LOCAL.stemMaxTurnDeg * DEG);
+          tx = dx * c + dz * side * sn;
+          tz = dz * c - dx * side * sn;
+        }
+      } else {
+        // the side: away from the axis when there is any offset (off > 0: the stem lies to the travel's left), else right
+        const right = { x: dz, z: -dx };
+        const sgn = off > 1e-3 ? 1 : off < -1e-3 ? -1 : 1;
+        const pick = (g: number) => {
+          const p = { x: this.pos.x + right.x * g * 0.3, y: this.pos.y, z: this.pos.z + right.z * g * 0.3 };
+          return this.ctx.physics.isFree(this.bounds(this.height, p));
+        };
+        const g = pick(sgn) ? sgn : pick(-sgn) ? -sgn : 0;
+        if (g === 0) continue; // boxed in: stop
+        tx = (dx + right.x * g) / Math.SQRT2;
+        tz = (dz + right.z * g) / Math.SQRT2;
+      }
+      // never compound deflections off a clump past stemMaxHeadingDeg from the INPUT heading: then it is a wall (core's
+      // collision stands: the body slides / stops as at any obstacle)
+      const h = this.wishDir;
+      if (h && tx * h.x + tz * h.z < Math.cos(LOCAL.stemMaxHeadingDeg * DEG)) continue;
+      const keep = sp * (dead ? LOCAL.stemDeadKeep : LOCAL.stemKeep);
+      this.vel.x = tx * keep;
+      this.vel.z = tz * keep;
+      // keep steering around it for a moment (the input steering would otherwise turn the body back into the stem)
+      this.stemN = { x: n.x, y: 0, z: n.z };
+      this.stemTan = { x: tx, y: 0, z: tz };
+      this.stemC = { x: cx, y: 0, z: cz };
+      this.stemR = BODY_R + (s.box.max.x - s.box.min.x) / 2;
+      this.stemT = LOCAL.stemHold;
+      // and the vPre the parkour checks read is the deflected motion, not a hit
+      this.vPre = { x: this.vel.x, y: this.vPre.y, z: this.vel.z };
+    }
+  }
+
+  /** A climbable solid right in front of the body's centre line (± 0.1 m along the face). */
+  private climbableAtCentre(n: Vec3): boolean {
+    const cx = this.pos.x - n.x * (BODY_R + 0.05);
+    const cz = this.pos.z - n.z * (BODY_R + 0.05);
+    const probe: Box3 = { min: { x: cx - 0.1, y: this.pos.y + 0.3, z: cz - 0.1 }, max: { x: cx + 0.1, y: this.pos.y + this.height - 0.2, z: cz + 0.1 } };
+    return this.ctx.physics.querySolids(probe).some((o) => o.climbable);
   }
 
   /** A vine strand the body's front overlaps at all (no sideways inset), facing −n. */
   private strandAhead(n: Vec3): Solid | null {
     const b = this.bounds();
     const probe = this.aheadBox(n, 0.08, b.min.y + 0.2, b.max.y - 0.1, false);
-    return this.ctx.physics.querySolids(probe).find((o) => this.isStrand(o)) ?? null;
+    return this.ctx.physics.querySolids(probe).find((o) => this.isStrand(o, n)) ?? null;
   }
 
   /** On a face narrower than the body (tree trunks), centre the attachment on it laterally — only into a free pose. */
@@ -2216,9 +2603,13 @@ export class Motor implements MotorView {
     if (!ph.isFree(this.bounds(STAND_HEIGHT, hang))) hang = ph.isFree(this.bounds(STAND_HEIGHT)) ? { ...this.pos } : null; // under an overhang: hang where we are
     if (!hang) return this.tryMantle(L, k);
     const wasWall = this.mode === 'wallRun' || this.mode === 'climb' || this.mode === 'wallSlide';
-    this.freshReset();
-    this.airJumpAvailable = true;
-    this.airDashAvailable = true; // a ledge hang restores both (water ruling)
+    // a hang on a CLIMBABLE face restores both and makes walls fresh (water ruling e); on a sheer (plain) wall it
+    // restores nothing — its mantle onto standable ground does (review B2.5: no refill from any plain-wall contact)
+    if (L.solid.climbable) {
+      this.freshReset();
+      this.airJumpAvailable = true;
+      this.airDashAvailable = true;
+    }
     this.jumpCutArmed = false;
     this.lastJump = null;
     this.attachN = { ...L.normal };
@@ -2238,9 +2629,26 @@ export class Motor implements MotorView {
   }
 
   /** Mantle onto a ledge along a validated collision-free path; false (nothing changes) when no path fits. */
+  /**
+   * A living body (enemy, dummy…) stands where a vault / mantle would land: centres closer than the two radii (review:
+   * a vault onto a blade brought centres to 0.44 m). Moving occupants are re-checked before the final pose.
+   */
+  private occupied(p: Vec3, h: number): boolean {
+    for (const a of this.ctx.actors) {
+      if (a.id === this.id || !a.alive()) continue;
+      const b = a.bounds();
+      const r = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
+      if (b.max.y <= p.y + 0.05 || b.min.y >= p.y + h) continue;
+      if (Math.hypot(a.pos.x - p.x, a.pos.z - p.z) < BODY_R + r) return true;
+    }
+    return false;
+  }
+
   private tryMantle(L: Ledge, k: Ctl, vault = false, exitSpeed: number = MOVE.mantleExitSpeed): boolean {
     const path = this.planPath(L.dest, L.top + LOCAL.mantleClearance, L.normal, L.destH);
     if (!path) return false;
+    // an occupied landing (where the move ENDS — beyond the wall for a vault): no vault / mantle, just collide / hang
+    if (this.occupied(L.dest, L.destH) || this.occupied(path[path.length - 1], L.destH)) return false;
     this.mantlePath = path;
     this.mantleCum = [0];
     for (let i = 1; i < path.length; i++) this.mantleCum.push(this.mantleCum[i - 1] + dist3(path[i - 1], path[i]));
@@ -2425,7 +2833,8 @@ export class Motor implements MotorView {
       min: { x: Math.min(b.min.x, b.min.x + fwd.x * 0.45), y: top - reachDown, z: Math.min(b.min.z, b.min.z + fwd.z * 0.45) },
       max: { x: Math.max(b.max.x, b.max.x + fwd.x * 0.45), y: top + reachUp, z: Math.max(b.max.z, b.max.z + fwd.z * 0.45) },
     };
-    const cands = ph.querySolids(probe).filter((o) => o.box.max.y >= top - reachDown - EPS && o.box.max.y <= top + reachUp + EPS);
+    // (thin round stems — bamboo canes — are never grab targets: their tops are not ledges)
+    const cands = ph.querySolids(probe).filter((o) => !this.thinStem(o) && o.box.max.y >= top - reachDown - EPS && o.box.max.y <= top + reachUp + EPS);
     cands.sort((a, c) => c.box.max.y - a.box.max.y);
     for (const o of cands) {
       const T = o.box.max.y;
@@ -2604,18 +3013,13 @@ export class Motor implements MotorView {
 
   private wallJump(n: Vec3, solid: Solid | null, k: Ctl, kind: JumpKind = 'wall'): void {
     const vn = dotXZ(this.vel, n);
-    // tangential speed kept (wall runs carry into the jump); normal speed replaced by the push-off — a stronger one out
-    // of a wall run ALONG a wall (alley chains, plan §9.3)
-    // (only when the stick does not point back at the wall: steering back onto it keeps the ordinary push)
-    const raw = this.rawWishDir;
-    const back = !!raw && dotXZ(raw, n) < -LOCAL.towardDot;
-    const away = this.mode === 'wallRun' && !this.runUp && !back ? LOCAL.wallRunJumpAway : MOVE.wallJumpAway;
+    // tangential speed kept; normal speed replaced by the push-off (climb / ledge jumps away — wall contacts KICK)
+    const away = MOVE.wallJumpAway;
     this.vel.x = this.vel.x - n.x * vn + n.x * away;
     this.vel.z = this.vel.z - n.z * vn + n.z * away;
     this.vel.y = MOVE.wallJumpUp;
     this.lockT = MOVE.wallJumpLock;
     this.lockN = { ...n };
-    this.carryT = LOCAL.wallJumpCarry;
     const into = -dotXZ(k.wish, n);
     if (into > 0) {
       k.wish = { x: k.wish.x + n.x * into, y: 0, z: k.wish.z + n.z * into };
@@ -2624,7 +3028,7 @@ export class Motor implements MotorView {
     if (solid) this.markWall(solid, n, 'jump');
     this.flow();
     this.yaw = yawOf(this.vel);
-    this.airJumpAvailable = true; // fresh wall: double-jump refill (never the air dash, R2)
+    // (no double-jump refill from any wall: plan §10.4 / review B2)
     this.lastWallSolid = solid;
     this.lastWallN = { ...n };
     this.wallCoyoteT = Infinity;
@@ -2729,7 +3133,11 @@ export class Motor implements MotorView {
 
   /** Air dash: horizontal along the move input, else away from `wallN` (when on a wall), else facing. */
   private startAirDash(k: Ctl, wallN: Vec3 | null): void {
-    this.dashDir = k.wishMag > 0.1 ? unitXZ(k.wish) : wallN ? { x: wallN.x, y: 0, z: wallN.z } : forwardFromYaw(this.yaw);
+    // the raw stick, except during a kick's flight off a PLAIN wall: a dash cannot bring the body straight back onto the
+    // sheer face it just kicked off (the height budget); back onto a climbable face is fine (climbing is the way up)
+    const plainFlight = this.lockT > 0 && this.sinceWallKick <= LOCAL.kickFlight + EPS && !this.lastWallSolid?.climbable;
+    const raw = !plainFlight && k.rawWish && lenXZ(k.rawWish) > 0.1 ? k.rawWish : null;
+    this.dashDir = raw ? unitXZ(raw) : k.wishMag > 0.1 ? unitXZ(k.wish) : wallN ? { x: wallN.x, y: 0, z: wallN.z } : forwardFromYaw(this.yaw);
     this.yaw = yawOf(this.dashDir);
     this.airDashAvailable = false;
     this.dodgeCd = MOVE.dodgeCooldown;
@@ -2821,6 +3229,25 @@ export class Motor implements MotorView {
     const strafing = d.faceYaw !== undefined && !this.sprintHeld && d.snapYaw === undefined;
     if (strafing) this.yaw = dampAngle(this.yaw, d.faceYaw!, MOVE.faceTurnRate, dt);
     if (d.setVelXZ) return;
+    // a kick's flight (kickFlight, plan §10.4): the push away from the wall is not steered — air control acts on the
+    // along-wall component only (withholds control; never adds speed)
+    const flight = this.lockT > 0 && this.sinceWallKick <= LOCAL.kickFlight + EPS;
+    const pushN = flight ? dotXZ(this.vel, this.lockN) : 0;
+    if (flight && pushN > 0) {
+      this.vel.x -= this.lockN.x * pushN;
+      this.vel.z -= this.lockN.z * pushN;
+    }
+    this.airSteer(k, dt);
+    if (flight && pushN > 0) {
+      const now = dotXZ(this.vel, this.lockN);
+      this.vel.x += this.lockN.x * (pushN - now);
+      this.vel.z += this.lockN.z * (pushN - now);
+    }
+    if (!strafing && d.allowTurn && d.snapYaw === undefined && this.speedXZ() > 0.5) this.yaw = dampAngle(this.yaw, yawOf(this.vel), MOVE.turnRate, dt);
+  }
+
+  private airSteer(k: Ctl, dt: number): void {
+    const { d } = k;
     const moving = k.wishMag > 0.01 && d.moveScale > 0;
     if (!moving) {
       steerXZ(this.vel, 0, 0, MOVE.airDecel * dt);
@@ -2831,19 +3258,7 @@ export class Motor implements MotorView {
     const dir = unitXZ(k.wish);
     const along = dotXZ(this.vel, dir);
     const target = Math.max(top * Math.min(1, k.wishMag) * d.moveScale, along); // never brakes momentum along the input
-    // wall-jump carry (flow, plan §9.3): for wallJumpCarry s the push-off across an alley is not steered away unless the
-    // stick points back toward the wall — holding forward along the alley reaches the opposite wall
-    const push = this.carryT > 0 ? dotXZ(this.vel, this.lockN) : 0;
     steerXZ(this.vel, dir.x * target, dir.z * target, MOVE.airAccel * dt);
-    const raw = this.rawWishDir;
-    if (this.carryT > 0 && push > 0 && raw && dotXZ(raw, this.lockN) >= -LOCAL.towardDot) {
-      const now = dotXZ(this.vel, this.lockN);
-      if (now < push) {
-        this.vel.x += this.lockN.x * (push - now);
-        this.vel.z += this.lockN.z * (push - now);
-      }
-    }
-    if (!strafing && d.allowTurn && d.snapYaw === undefined && this.speedXZ() > 0.5) this.yaw = dampAngle(this.yaw, yawOf(this.vel), MOVE.turnRate, dt);
   }
 
   private move(wasGrounded: boolean): Contacts {
@@ -2895,6 +3310,7 @@ export class Motor implements MotorView {
     this.vPre.x = this.vel.x + c.impact.x;
     this.vPre.z = this.vel.z + c.impact.z;
     this.lastImpactY = c.impact.y < 0 ? -c.impact.y : 0;
+    if (free || this.mode === 'airDash') this.deflectStems(c);
     // core's snap-down grounds a body that was grounded whatever the terrain normal: terrain support steeper than the
     // walk limit is NOT ground for the motor (no ground actions, no refresh) — the steep slide takes over (S1)
     // A steep CENTRE normal at a terrain LIP (the flat top just uphill — e.g. stepping off a cliff-band box onto the
@@ -3042,7 +3458,13 @@ export class Motor implements MotorView {
       if (obstacle || g < this.pos.y - 1) out.push('jump');
     }
     // doubleJump: falling with it unspent and real air below
-    if (air && this.vel.y <= 0 && this.airJumpAvailable && this.pos.y - ph.groundHeight(this.pos.x, this.pos.z, this.pos.y).y >= 2) out.push('doubleJump');
+    if (air && this.airJumpAvailable) {
+      const high = this.vel.y <= 0 && this.pos.y - ph.groundHeight(this.pos.x, this.pos.z, this.pos.y).y >= 2;
+      // … or a ledge just out of reach in front (within a double jump's rise above the hands)
+      const back = { x: -fwd.x, y: 0, z: -fwd.z };
+      const L = !high && sp > 0.5 ? this.ledgeAhead(back, MOVE.ledgeReachUp + LOCAL.cueLedgeAbove) : null;
+      if (high || (L && L.top > this.pos.y + this.height + MOVE.ledgeReachUp)) out.push('doubleJump');
+    }
     // sprint: running at run speed on the ground for a while without sprinting
     this.plainRunT = grounded && !this.sprinting && sp >= MOVE.runSpeed * 0.95 ? this.plainRunT + dt : 0;
     if (this.plainRunT > LOCAL.cueSprintAfter) out.push('sprint');
@@ -3079,7 +3501,12 @@ export class Motor implements MotorView {
         }
       }
     }
-    if (m === 'wallRun' || m === 'wallSlide' || m === 'climb') out.push('wallJump');
+    // wallJump only when Space would really kick (or leap off a climb); otherwise the double jump, if that is what Space does
+    if (m === 'climb') out.push('wallJump');
+    else if (m === 'wallRun' || m === 'wallSlide') {
+      if (this.kickReady()) out.push('wallJump');
+      else if (this.airJumpAvailable) out.push('doubleJump');
+    }
     if (m === 'ledgeHang') out.push('ledge', 'mantle');
     // water: run on it (sprinting toward water within cueWaterRange with the budget left, or skimming); swim
     if (this.skimming) out.push('waterRun');
@@ -3136,6 +3563,8 @@ export class Motor implements MotorView {
         return 'fall';
       case 'wallRun':
         return this.runUp ? 'wallRunUp' : 'wallRun';
+      case 'wallSlide':
+        return this.clingT > 0 ? 'wallCling' : 'wallSlide';
       case 'mantle':
         return this.vaulting ? 'vault' : 'mantle';
       case 'slide':

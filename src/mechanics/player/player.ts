@@ -2,6 +2,7 @@
 // PlayerActor. Follows the per-step order, the receiveHit flow, the no-stale-state rules and the hazard rule of
 // docs/mechanics/plan.md §1.1 (reference: shared/testing/stubs.ts StubPlayer).
 import type { Awareness, CharacterView, ControlCue, GameEvents, HitInfo, SimContext } from '../../core/contract';
+import { BODY_SIZE } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
@@ -11,6 +12,9 @@ import { applySeparation } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
 import { MOVE, PLAYER, PLAYER_ID, STEALTH, STEEP } from '../shared/tuning';
 import { Motor } from './motor';
+
+/** On release from a spawn-in, an overlapping body moves the player up to this far (m) to the nearest free spot. */
+const SPAWN_CLEAR_RADIUS = 1.5;
 
 export class Player implements PlayerActor {
   readonly id: number;
@@ -40,6 +44,7 @@ export class Player implements PlayerActor {
   private spawnT = 0;
   private spawnDur = 0;
   private pendingSpawn: GameEvents['playerSpawn'] | null = null;
+  private deferredSpawn: GameEvents['playerSpawn'] | null = null;
   private spawnBus: SimContext['events'] | null = null;
   private noise = 0;
   private deadTime = 0;
@@ -54,7 +59,8 @@ export class Player implements PlayerActor {
     // bodies are solid to each other (shared/separation.ts): applied inside every free-moving collision move, with the
     // velocity the mode has just set, so running at a body stops at it; a dodge passes through
     this.body.beforeMove = (ctx, body, grounded) => {
-      if (this.alive()) applySeparation(ctx, this, body, grounded);
+      // (while spawning in the player is non-solid and immovable: no separation from bodies either way on its side)
+      if (this.alive() && !this.spawning) applySeparation(ctx, this, body, grounded);
     };
     this.respawnPoint = { ...opts.spawn };
     this.combat = opts.combat ?? noCombat();
@@ -93,7 +99,7 @@ export class Player implements PlayerActor {
   }
 
   stealth(): StealthProfile {
-    if (this.spawning) return { sneaking: false, hidden: true, noiseRadius: 0 };
+    if (this.spawning) return { sneaking: false, hidden: true, noiseRadius: 0, untargetable: true };
     return { sneaking: this.body.sneaking, hidden: this.hidden, noiseRadius: this.noise };
   }
   hud(): PlayerHud {
@@ -125,6 +131,12 @@ export class Player implements PlayerActor {
     this.clearCombatState();
     this.combat.interrupt('respawn');
     ctx.events.emit('playerRespawn', { pos: { ...this.body.pos } });
+    // a spawn event that arrived while dead starts now, from where the respawn placed the body
+    if (this.deferredSpawn) {
+      const e = this.deferredSpawn;
+      this.deferredSpawn = null;
+      this.onSpawn({ ...e, pos: { ...this.body.pos } });
+    }
   }
 
   /** Teleport without healing or events (POC T key). Ignored while dead (use respawn). */
@@ -142,9 +154,33 @@ export class Player implements PlayerActor {
     ctx.events.emit('playerDied', { pos: { ...this.body.pos } });
   }
 
+  /**
+   * Subscribe to the game events the Player reacts to (playerSpawn). Idempotent per bus. The game must call it right
+   * after `sim.add(player)` — `player.bindEvents(sim.events);` — so a spawn emitted before the first fixed update is
+   * not lost (review B3); update() binds too as a fallback.
+   */
+  bindEvents(events: SimContext['events']): void {
+    if (this.spawnBus === events) return;
+    this.spawnBus = events;
+    events.on('playerSpawn', (e) => this.onSpawn(e));
+  }
+
+  private onSpawn(e: GameEvents['playerSpawn']): void {
+    const ev = { ...e, pos: { ...e.pos } };
+    // delivered while dead: deferred until the respawn (presence is not held at 0 through the death delay)
+    if (!this.alive()) {
+      this.deferredSpawn = ev;
+      return;
+    }
+    this.pendingSpawn = ev;
+    // duration ≤ 0: an immediate reset with no input lock at all
+    this.spawnDur = Math.max(0, e.duration);
+    this.spawnT = this.spawnDur;
+  }
+
   /** Inside a spawn-in sequence (presence < 1). */
   get spawning(): boolean {
-    return this.spawnT > 0 || this.pendingSpawn !== null;
+    return this.spawnT > 0 || (this.pendingSpawn !== null && this.pendingSpawn.duration > 0);
   }
 
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
@@ -175,13 +211,15 @@ export class Player implements PlayerActor {
     const dt = ctx.dt;
     const m = this.body;
     this.cam = { pos: { ...ctx.input.cameraPos }, yaw: ctx.input.cameraYaw };
-    if (this.spawnBus !== ctx.events) {
-      this.spawnBus = ctx.events;
-      ctx.events.on('playerSpawn', (e) => {
-        this.pendingSpawn = { ...e, pos: { ...e.pos } };
-        this.spawnDur = Math.max(1e-3, e.duration);
-        this.spawnT = this.spawnDur;
-      });
+    this.bindEvents(ctx.events); // (fallback: idempotent — the game binds right after sim.add)
+    if (this.pendingSpawn && this.pendingSpawn.duration <= 0 && this.alive()) {
+      // an instant spawn: place and carry on this very step, nothing locked
+      const e = this.pendingSpawn;
+      this.pendingSpawn = null;
+      m.reset(e.pos, ctx.physics, e.yaw);
+      this.clearCombatState();
+      this.combat.interrupt('respawn');
+      this.settleSpawn(ctx);
     }
     if (this.spawning && this.alive()) return this.spawnStep(ctx);
     // 1. timers: health, respawn, regen, checkpoints
@@ -268,7 +306,37 @@ export class Player implements PlayerActor {
     this.directive = FREE;
     this.hidden = true;
     this.noise = 0;
+    if (this.spawnT <= 0) this.settleSpawn(ctx); // (release: never left inside another body)
     // (the sequence ends with no press pending: the motor only ever saw empty input, combat was not updated)
+  }
+
+  /**
+   * On release from the spawn-in: when another living body overlaps the player, move the PLAYER (never the other body)
+   * to the nearest free standable spot within spawnClearRadius — rings of 0.25 m, 16 bearings, deterministic.
+   */
+  private settleSpawn(ctx: SimContext): void {
+    const m = this.body;
+    const R = BODY_SIZE.player.radius;
+    const clear = (x: number, z: number): boolean =>
+      ctx.actors.every((a) => a === this || !a.alive() || Math.hypot(a.pos.x - x, a.pos.z - z) >= R + this.radiusOf(a) - 1e-6);
+    if (clear(m.pos.x, m.pos.z)) return;
+    for (let ring = 1; ring * 0.25 <= SPAWN_CLEAR_RADIUS + 1e-9; ring++)
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const x = m.pos.x + Math.sin(a) * ring * 0.25;
+        const z = m.pos.z + Math.cos(a) * ring * 0.25;
+        const g = ctx.physics.groundHeight(x, z, m.pos.y + MOVE.stepHeight);
+        if (Math.abs(g.y - m.pos.y) > MOVE.stepHeight) continue;
+        const pos = { x, y: g.y, z };
+        if (!ctx.physics.isFree(m.bounds(undefined, pos)) || !clear(x, z)) continue;
+        m.reset(pos, ctx.physics, m.yaw);
+        return;
+      }
+  }
+
+  private radiusOf(a: { bounds(): { min: Vec3; max: Vec3 } }): number {
+    const b = a.bounds();
+    return Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
   }
 
   /** Hazard return (review B1): Motor.safeReturn's validated search, else the designer spawn. */
@@ -351,6 +419,8 @@ export class Player implements PlayerActor {
       hidden: this.hidden,
       aim: o?.aim ?? null,
       targetId: this.directive.targetId ?? null,
+      // foot planting: combat's plant point of the attack (CharacterView.plantAt — contract PR #21; typed cast until then)
+      ...(o?.plantAt !== undefined ? ({ plantAt: o.plantAt } as object) : {}),
       ...(this.spawning ? { presence: this.pendingSpawn ? 0 : 1 - this.spawnT / this.spawnDur } : {}),
     };
   }

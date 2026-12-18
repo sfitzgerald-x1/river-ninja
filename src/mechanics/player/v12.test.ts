@@ -171,51 +171,7 @@ describe('c: speed mantle', () => {
 });
 
 // ================================================================================================= d. wall-run chains
-describe('d: wall-run chains in alleys', () => {
-  /** Two plain 20 m walls `w` m apart along +Z; enter at 30° into the left wall, then Space after 0.25 s of each run. */
-  function alley(w: number, input: InputSpec, steer: boolean) {
-    const solids = [wall(1401, -w / 2 - 1, 0, -w / 2, 80, 20), wall(1402, w / 2, 0, w / 2 + 1, 80, 20)];
-    const r = rig({ x: 0, y: 0, z: 2 }, { level: flat(solids) });
-    let runs = 0;
-    let prev: MotorMode = 'ground';
-    let side = 1; // stick +x → toward −X
-    const speeds: number[] = [];
-    const heights: number[] = [];
-    let first = 0;
-    for (let i = 0; i < 500; i++) {
-      const m = r.p.motor.mode;
-      const sx = i < 20 ? 0 : runs === 0 || steer ? side * 0.55 : 0;
-      let spec: InputSpec = { ...input, move: { x: sx, y: sx === 0 ? 1 : 0.85 } };
-      if (m === 'wallRun' && r.p.motor.modeTime >= 0.25) {
-        side = -side;
-        spec = { ...input, down: [...(input.down ?? []), 'jump'], pressed: ['jump'], move: steer ? { x: side * 0.55, y: 0.85 } : { x: 0, y: 1 } };
-      }
-      r.step(spec);
-      const mm = r.p.motor.mode;
-      if (mm === 'wallRun' && prev !== 'wallRun') {
-        runs++;
-        if (runs === 1) first = r.p.body.speedXZ();
-        else speeds.push(r.p.body.speedXZ());
-        heights.push(r.p.pos.y);
-      }
-      prev = mm;
-      if (runs >= 4 && mm !== 'wallRun') break;
-      if (r.p.motor.grounded && runs > 0) break;
-    }
-    return { runs, first, speeds, heights };
-  }
-  for (const w of [3, 4, 5, 6])
-    for (const [name, input] of [
-      ['run', RUN],
-      ['sprint', SPRINT],
-    ] as const)
-      it(`${w} m alley at ${name}, forward held after each wall jump: 4 wall runs, ≥ 95 % of the entry speed, height held or gained`, () => {
-        const t = alley(w, input, false);
-        console.info(`alley ${w} m ${name} (forward held): runs ${t.runs}, entry ${t.first.toFixed(2)}, run speeds ${t.speeds.map((v) => v.toFixed(2)).join(' ')}, run heights ${t.heights.map((v) => v.toFixed(2)).join(' ')}`);
-        expect(t.runs).toBe(4);
-        for (const v of t.speeds) expect(v).toBeGreaterThanOrEqual(0.95 * t.first);
-        for (let i = 1; i < t.heights.length; i++) expect(t.heights[i]).toBeGreaterThanOrEqual(t.heights[i - 1] - 0.05);
-      });
+describe('d: (superseded by v3.1 WALL KICKS — plan §10.4; the alley tests live in v16.test.ts)', () => {
   it('the same wall twice still needs the ground (R1): wall-jumping back onto the wall just used gives no new run', () => {
     const solids = [wall(1403, -3, 0, -2, 80, 20)];
     const r = rig({ x: 0, y: 0, z: 2 }, { level: flat(solids) });
@@ -342,7 +298,7 @@ describe('f: vines', () => {
 export type { Rig };
 
 // ================================================================================================= the flow line
-describe('the FLOW LINE (fence → shed roof → alley wall-run chain → 6 m building → roof gap), sprint held', () => {
+describe('the FLOW LINE (fence → shed roof → alley wall-kick ladder → 6 m building → roof gap), sprint held', () => {
   it('runs end to end at ≥ 10 m/s average (main’s motor before flow A: stuck at the 6 m building after 15 s)', () => {
     const r = rig(FLOW_START, { level: flowLevel, settle: 0 });
     const script = flowScript();

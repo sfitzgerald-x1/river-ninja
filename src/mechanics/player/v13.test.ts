@@ -78,16 +78,17 @@ describe('spawn-in (GameEvents.playerSpawn)', () => {
     expect(r.p.motor.grounded).toBe(true);
     expect(r.p.yaw).toBeCloseTo(1.2, 3);
   });
-  it('invulnerable, hidden and silent while presence < 1: a blade 1 m away cannot hit it, a watcher 4 m away cannot see it', () => {
+  it('invulnerable, untargetable, hidden and silent while presence < 1: a blade 1 m away cannot hit it, watchers at 1 m and 4 m cannot see it', () => {
     const r = rig({ x: 0, y: 0, z: 0 }, { level: flat });
     spawn(r);
     r.step({});
     const res = deliverHit(r.sim.context(inp({}), DT), r.p, makeHit({ id: 77, pos: { x: 0, y: 0, z: 1 } }, r.p, { kind: 'enemySlash', damage: 1, knockback: 4 }));
     expect(res).toBe(EVADED);
     expect(r.p.hp()).toBe(r.p.maxHp());
-    expect(r.p.stealth()).toEqual({ sneaking: false, hidden: true, noiseRadius: 0 });
+    expect(r.p.stealth()).toEqual({ sneaking: false, hidden: true, noiseRadius: 0, untargetable: true });
     const vision = { range: 22, halfAngleDeg: 60, upDeg: 45, downDeg: 45, eyeHeight: 1.6 };
     expect(canSee(r.sim.context(inp({}), DT), { pos: { x: 0, y: 0, z: 4 }, yaw: Math.PI }, r.p, vision).seen).toBe(false);
+    expect(canSee(r.sim.context(inp({}), DT), { pos: { x: 0, y: 0, z: 1 }, yaw: Math.PI }, r.p, vision).seen).toBe(false); // (untargetable: not even up close)
     r.run(N);
     expect(canSee(r.sim.context(inp({}), DT), { pos: { x: 0, y: 0, z: 4 }, yaw: Math.PI }, r.p, vision).seen).toBe(true);
   });

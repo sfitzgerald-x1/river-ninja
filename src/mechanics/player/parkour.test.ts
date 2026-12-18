@@ -5,37 +5,38 @@ import { CROUCH_HEIGHT, FIXED_DT } from '../../core/contract';
 import { yawOf } from '../../core/math';
 import type { MotorMode } from '../shared/player';
 import { MOVE } from '../shared/tuning';
+import { kicksOf } from './kickkit';
+import { LOCAL } from './motor';
 import { jumpOnto, rig, type InputSpec, onTop, reach } from './testkit';
 
 const EAST = -Math.PI / 2; // camera yaw whose forward is −X
 const WEST_TO_EAST = Math.PI / 2; // forward +X
 
 describe('walls', () => {
-  it('wall jumps climb the shaft (x −44…−41, z 70…78, 10 m) to the top', () => {
+  it('KICK BUDGET (plan §10.4): kicking up the 3 m shaft (x −44…−41, 10 m) never tops it — at most maxKicks, feet ≤ base + kickCeiling + a double jump', () => {
     const r = rig({ x: -42.5, y: 0, z: 74 });
     let dir = 1; // +1: heading for the +X wall (inner face x = −41)
-    let wallJumps = 0;
-    const steps = r.until(
-      () => onTop(r, 10), // standing ON a shaft wall top
-      (i) => {
-        const m = r.p.motor;
-        const pressed: Action[] = i === 0 ? ['jump'] : [];
-        const wall = m.wallNormal ?? (m.mode === 'air' ? null : null);
-        if (!m.grounded && wall && Math.abs(wall.x) > 0.9 && r.p.pos.y < 6.5 && m.mode !== 'ledgeHang') {
-          pressed.push('jump');
-          wallJumps++;
-          dir = wall.x > 0 ? 1 : -1;
-        }
-        return { down: ['forward'], pressed, yaw: dir > 0 ? WEST_TO_EAST : EAST };
-      },
-      900,
-    );
-    expect(steps).toBeGreaterThan(0);
-    expect(wallJumps).toBeGreaterThanOrEqual(3);
-    expect(r.events('jump').filter((e) => e.kind === 'wall').length).toBeGreaterThanOrEqual(3);
-    expect(r.p.pos.y).toBeCloseTo(10, 1);
-    // standing on one of the two shaft walls
-    expect(r.p.pos.x < -43.9 || r.p.pos.x > -41.1).toBe(true);
+    let maxY = 0;
+    let djUsed = false;
+    for (let i = 0; i < 600; i++) {
+      const m = r.p.motor;
+      const pressed: Action[] = i === 0 ? ['jump'] : [];
+      const wall = m.wallNormal;
+      if (!m.grounded && wall && Math.abs(wall.x) > 0.9 && m.mode !== 'ledgeHang') {
+        pressed.push('jump'); // Space on every wall contact: a kick while any are left, then the double jump
+        dir = wall.x > 0 ? 1 : -1;
+      } else if (!m.grounded && !djUsed && kicksOf(r) >= LOCAL.maxKicks && r.p.vel.y < 0.5) {
+        pressed.push('jump');
+        djUsed = true;
+      }
+      r.step({ down: ['forward'], pressed, yaw: dir > 0 ? WEST_TO_EAST : EAST });
+      maxY = Math.max(maxY, r.p.pos.y);
+      if (i > 30 && r.p.motor.grounded) break;
+    }
+    expect(kicksOf(r)).toBeGreaterThanOrEqual(3);
+    expect(kicksOf(r)).toBeLessThanOrEqual(LOCAL.maxKicks);
+    expect(r.p.pos.y, `max feet ${maxY.toFixed(2)}`).toBeLessThan(1); // back on the shaft floor, never on top
+    expect(maxY).toBeLessThan(LOCAL.kickCeiling + 1.7); // the ceiling plus one double jump's rise
   });
 
   it('wall run along the long wall (x 32…34, z 70…100) covers ≥ 8 m without touching the ground', () => {
@@ -78,9 +79,11 @@ describe('walls', () => {
     expect(along).toBeGreaterThan(MOVE.wallRunSpeed - 0.01);
     r.step({ down: ['forward', 'jump'], pressed: ['jump'], yaw: -0.3 });
     expect(r.events('jump').at(-1)?.kind).toBe('wall');
-    expect(r.p.vel.z).toBeCloseTo(along, 1); // tangential kept
-    expect(r.p.vel.x).toBeGreaterThan(MOVE.wallJumpAway - 0.5); // away from the wall (+X), less one step of air steering
-    expect(r.p.vel.y).toBeGreaterThan(MOVE.wallJumpUp - 1);
+    // a KICK: a fixed push away (+X) and up, keeping a share of the along-wall speed (never more than sprint)
+    expect(r.p.vel.z).toBeGreaterThan(0);
+    expect(r.p.vel.z).toBeLessThanOrEqual(MOVE.sprintSpeed + 1e-6);
+    expect(r.p.vel.x).toBeGreaterThan(LOCAL.kickAway - 0.5);
+    expect(r.p.vel.y).toBeGreaterThan(LOCAL.kickUp - 1);
   });
 
   it('wall run up + ledge grab + mantle tops the 5 m wall from the ground', () => {
@@ -95,7 +98,7 @@ describe('walls', () => {
     expect(r.p.pos.x).toBeLessThan(34);
   });
 
-  it('wall slide caps the fall at 4 m/s when pressing into a wall; wall jump pushes off with tangential speed kept', () => {
+  it('wall slide caps the fall at 4 m/s when pressing into a wall; Space kicks off it (push away + up, input toward the wall ignored for the flight)', () => {
     // drop beside the east face of the 5 m wall from above, pressing into it (−X)
     const r = rig({ x: 34.6, y: 2.5, z: 90 }, { settle: 0 });
     r.p.vel.z = 3;
@@ -103,11 +106,11 @@ describe('walls', () => {
     expect(r.p.motor.mode).toBe('wallSlide');
     expect(r.p.vel.y).toBeCloseTo(-MOVE.wallSlideSpeed, 3);
     r.step({ down: ['forward', 'jump'], pressed: ['jump'], yaw: EAST });
-    expect(r.p.vel.x).toBeGreaterThan(MOVE.wallJumpAway - 0.1); // (one step of air drag)
-    expect(r.p.vel.y).toBeGreaterThan(MOVE.wallJumpUp - 1);
-    // input toward the wall is locked out briefly
-    r.run(Math.floor(MOVE.wallJumpLock / FIXED_DT) - 1, { down: ['forward'], yaw: EAST });
-    expect(r.p.vel.x).toBeGreaterThan(MOVE.wallJumpAway - 1);
+    expect(r.p.vel.x).toBeGreaterThan(LOCAL.kickAway - 0.1);
+    expect(r.p.vel.y).toBeGreaterThan(LOCAL.kickUp - 1);
+    // input toward the wall does not steer the push away for the kick's flight
+    r.run(Math.floor(LOCAL.kickFlight / FIXED_DT) - 2, { down: ['forward'], yaw: EAST });
+    expect(r.p.vel.x).toBeGreaterThan(LOCAL.kickAway - 0.1);
   });
 });
 

@@ -8,6 +8,7 @@ import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3, forwardFromYaw, type Vec3 } from '../../core/math';
 import { FREE, ROOTED, type MotorDirective, type MotorMode, type MotorView, type PlayerCombatModule } from '../shared/player';
+import { flatLevel, singleWall } from './kickkit';
 import { MOVE, PLAYER, STEALTH } from '../shared/tuning';
 import { jumpOnto, rig, type InputSpec, type Rig, onTop, reach } from './testkit';
 
@@ -340,21 +341,21 @@ describe('h: nits', () => {
     expect(dir.x).toBeCloseTo(fwd.x, 6);
     expect(dir.z).toBeCloseTo(fwd.z, 6);
   });
-  it('fresh / stale: re-contact with the same face after its run + jump only slides; Space is the fallback double jump, no refill', () => {
-    const r = rig({ x: -33, y: 0, z: 74 }, { yaw: EAST });
-    r.until(() => r.p.motor.mode === 'wallRun', { down: ['forward', 'sprint'], yaw: EAST }, 120);
-    r.until(() => r.p.motor.mode !== 'wallRun', { down: ['forward'], yaw: EAST }, 60); // the whole run up
-    r.step({ down: ['forward', 'jump'], pressed: ['jump'], yaw: EAST });
-    expect(r.events('jump').map((e) => e.kind)).toEqual(['wall']);
-    expect(r.p.body.airJumpAvailable).toBe(true); // a fresh wall jump refills the double jump
-    r.run(Math.ceil(MOVE.wallJumpLock / DT) + 1, { yaw: EAST });
-    r.step({ down: ['forward'], pressed: ['dodge'], yaw: EAST }); // air dash straight back into the same face
-    expect(r.p.motor.mode).toBe('airDash');
-    expect(r.until(() => r.p.motor.mode === 'wallSlide', { down: ['forward'], yaw: EAST }, 60)).toBeGreaterThanOrEqual(0);
+  it('fresh / stale (v3.1 kicks): the run up counts as that face\'s first height move — a kick off the same face pushes away with NO height, and refills nothing', () => {
+    const NORTH0 = 0; // (a plain 10 m wall, face −Z at z 10; head-on sprint from the south)
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: NORTH0, level: flatLevel(singleWall(10)) });
+    r.until(() => r.p.motor.mode === 'wallRun', { down: ['forward', 'sprint'], yaw: NORTH0 }, 120);
+    expect(r.p.body.runUp).toBe(true);
+    r.until(() => r.p.motor.mode !== 'wallRun', { down: ['forward'], yaw: NORTH0 }, 60); // the whole run up
     expect(r.p.motor.grounded).toBe(false);
-    r.step({ down: ['forward', 'jump'], pressed: ['jump'], yaw: EAST });
-    expect(r.events('jump').map((e) => e.kind)).toEqual(['wall', 'double']); // stale face: no wall jump, the fallback
-    expect(r.p.body.airJumpAvailable).toBe(false); // and no refill
+    const vy0 = r.p.vel.y;
+    r.step({ down: ['forward', 'jump'], pressed: ['jump'], yaw: NORTH0 });
+    expect(r.events('jump').map((e) => e.kind)).toEqual(['wall']);
+    expect(r.p.vel.y).toBeLessThanOrEqual(Math.max(vy0, 0) + 1e-6); // no height added (same face as the run up)
+    expect(r.p.body.airJumpAvailable).toBe(true); // (still unspent from the ground — kicks never touch it)
+    // (a second kick off the same face — or a coplanar piece of it — gives no height either: v16.test.ts › SAME face)
+    r.until(() => r.p.motor.grounded, { yaw: NORTH0 }, 120);
+    expect(r.events('jump').map((e) => e.kind)).toEqual(['wall']);
   });
 });
 

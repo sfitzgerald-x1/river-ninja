@@ -18,8 +18,8 @@ const S = (id: number, x0: number, y0: number, z0: number, x1: number, y1: numbe
 export const FLOW_SOLIDS: Solid[] = [
   S(2001, -6, 0, 14, 6, 1.0, 14.2, 'fence'), // garden fence: speed vault
   S(2002, -6, 0, 26, 6, 3, 34, 'shed'), // shed roof 3 m: jump + speed mantle
-  S(2003, -3.5, 0, 36, -2.5, 12, 68, 'wall'), // alley, 5 m wide
-  S(2004, 2.5, 0, 36, 3.5, 12, 68, 'wall'),
+  S(2003, -2.75, 0, 36, -1.75, 12, 68, 'wall'), // alley, 3.5 m wide (a wall-kick ladder)
+  S(2004, 1.75, 0, 36, 2.75, 12, 68, 'wall'),
   S(2005, -8, 0, 72, 8, 6, 88, 'house'), // 6 m building
   S(2006, -8, 0, 93, 8, 5.5, 110, 'house'), // across a 5 m roof gap
 ];
@@ -46,12 +46,14 @@ export interface FlowBody {
 
 /**
  * The scripted input of the flow line (camera yaw 0: forward = +Z; stick +x = toward −X): sprint held throughout;
- * Space before the shed, off the end of the shed roof toward the left alley wall, after 0.3 s of each wall run (the
- * stick swings toward the other wall, then forward), and before the roof gap.
+ * Space before the shed, off the end of the shed roof toward the left alley wall, after 0.3 s of the wall run and on
+ * each cling after a kick (v3.1 wall kicks; the stick angles toward the wall ahead, then forward), and before the roof
+ * gap.
  */
 export function flowScript(): (b: FlowBody) => InputState {
   let side = 1;
   let runs = 0;
+  let kicks = 0;
   let prevMode: MotorMode = 'ground';
   let shedJump = false;
   let roofJump = false;
@@ -71,11 +73,13 @@ export function flowScript(): (b: FlowBody) => InputState {
       press = roofJump = true;
       side = 1;
     }
-    if (roofJump && z < 68 && runs === 0) i.move = { x: side * 0.6, y: 0.8 }; // into the left alley wall
-    if (b.mode === 'wallRun' && b.modeTime >= 0.3) {
+    if (roofJump && z < 68 && kicks < 2) i.move = { x: side * 0.6, y: 0.8 }; // toward the alley wall ahead
+    if ((b.mode === 'wallRun' && b.modeTime >= 0.3) || (b.mode === 'wallSlide' && b.modeTime >= 0.05 && kicks < 2)) {
       press = true;
       side = -side;
+      kicks++;
     }
+    if (kicks >= 2 && z < 72) i.move = { x: 0, y: 1 }; // out of the alley, onto the 6 m building
     if (!gapJump && b.grounded && b.pos.y > 5.9 && z >= 86.8) press = gapJump = true;
     if (press) {
       i.down.jump = true;
