@@ -548,6 +548,8 @@ export class Motor implements MotorView {
         return this.runUp ? clamp(this.modeTime / this.runUpT, 0, 1) : 0; // wallRunUp is timed; along loops
       case 'hurt':
         return clamp(this.modeTime / this.hurtFor, 0, 1);
+      case 'dead': // (the fall: advances over the respawn delay, then holds at 1 — Characters play the ragdoll on it)
+        return clamp(this.modeTime / PLAYER.respawnDelay, 0, 1);
       default:
         return this.anim === 'land' ? clamp(1 - this.landT / MOVE.landTime, 0, 1) : 0;
     }
