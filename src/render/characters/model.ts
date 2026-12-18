@@ -362,7 +362,8 @@ function armor(b: Brush) {
 }
 
 function sword(b: Brush, boss: boolean, spirit = false) {
-  b.joint = 'sword';
+  // Leave the Ronin's hilt and tsuba visible when the edge is in the saya.
+  b.joint = spirit ? 'arrow' : 'sword';
   const k = boss ? 1.85 : 1;
   b.loft(
     ink,
@@ -380,6 +381,7 @@ function sword(b: Brush, boss: boolean, spirit = false) {
       b.oval(spirit ? 12 : gold, 0, 0, k * (-0.224 + i * 0.066), 0.039 * k, 0.039 * k, 0.009 * k, 0, 7);
     b.oval(spirit ? 12 : gold, 0, 0, 0.132 * k, 0.104 * k, 0.109 * k, 0.028 * k);
   }
+  b.joint = 'sword';
   const edge: Ring[] = [],
     flat: Ring[] = [];
   for (let i = 0; i <= 9; i++) {
