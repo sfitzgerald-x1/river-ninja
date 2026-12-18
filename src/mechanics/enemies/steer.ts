@@ -294,7 +294,10 @@ export function surfaceTravel(phys: PhysicsWorld, from: Vec3, dir: Vec3, want: n
   const base = groundTop(phys, from.x, from.z, probeY).y;
   const hs: number[] = [base];
   let ok = 0;
-  for (let s = 0.05; s <= want + 1e-9; s += 0.05) {
+  // kinematic (a 0.3 s hop): fine 0.05 m samples; steered goals: 0.2 m (an edge still shows as a drop between samples)
+  const ds = kinematic ? 0.05 : 0.2;
+  const win = Math.round(1 / ds);
+  for (let s = ds; s <= want + 1e-9; s += ds) {
     const x = from.x + dir.x * s;
     const z = from.z + dir.z * s;
     const g = groundTop(phys, x, z, Math.max(probeY, hs[hs.length - 1] + MOVE.stepHeight + 0.05));
@@ -303,7 +306,7 @@ export function surfaceTravel(phys: PhysicsWorld, from: Vec3, dir: Vec3, want: n
       if (base - g.y > maxDrop || g.y - base > MOVE.stepHeight) break;
       if (!phys.isFree(bodyBox({ pos: { x, y: Math.max(g.y, from.y) + 0.02, z }, radius: R * 0.95, height: H - 0.05 }))) break;
     } else {
-      const back = hs[Math.max(0, hs.length - 20)];
+      const back = hs[Math.max(0, hs.length - win)];
       if (prev - g.y > maxDrop || back - g.y > Math.min(1, s) + maxDrop) break;
     }
     if (hazardAt(phys, { x, y: g.y, z })) break;

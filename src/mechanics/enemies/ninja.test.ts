@@ -8,7 +8,7 @@ import { findAssassinationTarget } from '../shared/perception';
 import { COMBAT, NINJA, PLAYER } from '../shared/tuning';
 import { NINJA_AI, squadFor, squadsOf } from './index';
 import { ringRadius } from './tactics';
-import { at, flatLevel, hold, setup, solid, spawn, timeToAlert } from './testkit';
+import { at, flatLevel, hold, perchLevel, setup, solid, spawn, timeToAlert } from './testkit';
 
 const ATTACK_ACTIONS = new Set(['windup', 'strike', 'recover']);
 const PI = Math.PI;
@@ -391,7 +391,7 @@ describe('throwing', () => {
   });
 
   it('an unreachable player in sight (on the crate) gets shurikens: telegraph, then a throw that hits', () => {
-    const w = setup([spawn(900, at(10, 0, 36), PI)], at(10, 5, 28));
+    const w = setup([spawn(900, at(10, 0, 36), PI)], at(10, 5, 28), perchLevel());
     w.run(0.1);
     w.ninjas[0].notice(w.ctx(), w.player.pos, 'group');
     w.run(6);
@@ -405,7 +405,7 @@ describe('throwing', () => {
   });
 
   it('a throw animates as windup (telegraph) → throw (release) with progress 0 → 1 and an aim vector', () => {
-    const w = setup([spawn(900, at(10, 0, 36), PI)], at(10, 5, 28));
+    const w = setup([spawn(900, at(10, 0, 36), PI)], at(10, 5, 28), perchLevel());
     w.run(0.1);
     w.ninjas[0].notice(w.ctx(), w.player.pos, 'group');
     const seen: { anim: string; p: number; aim: boolean; t: number; telegraph: string | undefined; action: string }[] = [];

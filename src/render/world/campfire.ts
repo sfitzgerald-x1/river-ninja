@@ -44,7 +44,7 @@ export function campfires(decor: Decor[], field: T.Texture) {
           float curl=sin(wave)+.42*sin(2.27*wave+1.3);
           float strand=sin(5.*k+wave*.36)+.53*cos(2.*k-wave);
           float w=(.21+1.06*t)*(1.-smoothstep(.63,1.,t));
-          p=vec3(3.9*t*t+(.054+t*.63)*curl, .69+10.7*t,
+          p=vec3(3.9*t*t+(.054+t*.63)*curl, .69+instanceMatrix[1].y*t,
             .69*t+(.045+.45*t)*sin(wave*1.23));
           float width=k< -7.5?1.36:(k< -5.5?.64:.13+.06*sin(k));
           p+=right*(w*(x*width+(k< -7.5?0.:strand)));
@@ -113,6 +113,7 @@ export function campfires(decor: Decor[], field: T.Texture) {
         distance[slot]=d;
         matrix.makeScale(site.scale,1,1).setPosition(site.pos.x,site.pos.y,site.pos.z);
         matrix.elements[4]=(site.seed%373)*.017;
+        matrix.elements[5]=site.tag==='brazier'?4.2:10.7;
         mesh.setMatrixAt(slot,matrix);
       }
       mesh.count=count; mesh.visible=count>0;

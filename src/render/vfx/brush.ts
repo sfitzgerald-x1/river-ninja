@@ -141,16 +141,16 @@ export function glint(c: Ctx, x: number, y: number, size: number, color: string)
 }
 
 /** Two converging slashes, with a paper key line so the warning survives a dark forest. */
-export function portalFlick(c: Ctx, x: number, y: number, angle: number, progress: number, scale: number) {
+export function portalFlick(c: Ctx, x: number, y: number, angle: number, progress: number, scale: number, spectral = false) {
   c.save(); c.translate(x, y); c.rotate(angle);
   const pulse = scale * (0.87 + 0.2 * progress + 0.07 * Math.sin(progress * 13));
   c.scale(pulse, pulse);
   for (let side = -1; side <= 1; side += 2) {
     c.save(); c.rotate(side * 0.52); c.translate(-57, 0);
     streak(c, 62, 17, P.paper, 57); streak(c, 59, 13, P.ink, 79);
-    c.translate(9, 0); streak(c, 49, 5.5, P.scarfRed, 16); c.restore();
+    c.translate(9, 0); streak(c, 49, 5.5, spectral ? '#69dafa' : P.scarfRed, 16); c.restore();
   }
-  glint(c, -9, 0, 10, P.enemyRed);
+  glint(c, -9, 0, 10, spectral ? '#69dafa' : P.enemyRed);
   c.restore();
 }
 
