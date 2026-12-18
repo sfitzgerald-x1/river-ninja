@@ -211,6 +211,7 @@ export const COMBAT = {
     startup: 0.1,
     active: 0.1,
     recovery: 0.42, // planted; + whiffRecoverExtra and the whiff dodge lock on a miss
+    recoveryHit: 0.28, // planted recovery when the slash CONNECTED (a dodge may cancel from here on); a miss pays the full `recovery` + whiff costs. No dodge before the active frames end, hit or miss.
     travel: 2.8, // m covered from the press to the plant (strike distance kept from a soft / locked target)
     radius: 2.6,
     arcDeg: 100,
