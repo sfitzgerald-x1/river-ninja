@@ -5,7 +5,7 @@ import type { Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
 import { Pond, stillWater } from './pond';
-import { Forms } from './forms';
+import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost } from './portal';
 import { SlidingGate } from './gate';
 import { bellMarker, FortRites } from './shrine';
@@ -31,6 +31,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private stems?: StemBatches;
   private gates = new Map<number, SlidingGate>();
   private rites?: FortRites;
+  private unbindCaches?: () => void;
   private sun?: T.DirectionalLight;
   private sunOffset = new T.Vector3();
   private animated: T.ShaderMaterial[] = [];
@@ -75,8 +76,8 @@ export class InkWorldRenderer implements WorldRenderer {
       for(const pond of this.ponds) pond.shore(tile,true);
     }
     // Bucket references first, then expand just one cell's vertices at a time.
-    const batches = new Map<string, Array<(forms: Forms) => void>>();
-    function batch(p: Vec3, draw: (forms: Forms) => void, detail = false) {
+    const batches = new Map<string, Array<(forms: Waymarks) => void>>();
+    function batch(p: Vec3, draw: (forms: Waymarks) => void, detail = false) {
       const key = `${detail ? 'detail:' : ''}${Math.floor(p.x / 64)},${Math.floor(p.z / 64)}`;
       if (!batches.has(key)) batches.set(key, []);
       batches.get(key)!.push(draw);
@@ -97,6 +98,10 @@ export class InkWorldRenderer implements WorldRenderer {
           Math.abs((s.box.min.z+s.box.max.z)/2-d.pos.z)<.002);
         const radius=stem ? Math.min(stem.box.max.x-stem.box.min.x,stem.box.max.z-stem.box.min.z)*.5 : .344*d.scale;
         batch(d.pos,f=>f.cherry(d,radius,terrain),true);
+      }
+      if (d.kind==='routeMarker') {
+        if (d.scale>0 && (d.tag==='banner' || d.tag==='flags' || d.tag==='chalk')) batch(d.pos, f=>f.marker(d, walls));
+        continue;
       }
       if (!['pine', 'bamboo', 'blossom', 'maple', 'grass', 'reeds', 'mist'].includes(d.kind)) {
         batch(d.pos, f => f.decor(d, terrain, portalSolids), d.kind==='rock');
@@ -124,9 +129,10 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(this.leaves.mesh);
     }
     const hasRites = level.forts.some(f => f.seal?.length || f.shrine);
-    const formMaterial = batches.size || this.grove.stems.length || hasRites || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
+    const formMaterial = batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
     if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, events);
-    const forms = new Forms();
+    if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events);
+    const forms = new Waymarks();
     for (const { id, gate } of level.forts) if (gate) {
       const door = new SlidingGate(gate, formMaterial!);
       this.gates.set(id, door);
@@ -207,6 +213,7 @@ export class InkWorldRenderer implements WorldRenderer {
   dispose() {
     this.root.removeFromParent();
     this.rites?.dispose(); this.rites = undefined;
+    this.unbindCaches?.(); this.unbindCaches = undefined;
     for(const pond of this.ponds) pond.dispose();
     this.ponds=[]; this.renderer=undefined;
     if (this.forest) {
