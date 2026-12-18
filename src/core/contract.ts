@@ -242,6 +242,9 @@ export interface EnemySpawn {
   /** Unalerted idle: 'sit' = resting (e.g. around a camp fire, facing `yaw`); stands up when it becomes suspicious /
    *  alerted. Absent = stand / patrol as usual. */
   rest?: 'sit';
+  /** Archer posts: points on the routes this post covers (a guarded vine's foot / centre, stepping stones). An unaware
+   *  archer scans them in turn and sees a player within ARCHER.watchRadius of one out to ARCHER.watchRange. Absent = none. */
+  watch?: Vec3[];
 }
 
 /** A fort: walls the player can scale, roofs, gates, and a courtyard arena where a shogun waits. */
@@ -334,7 +337,7 @@ export type AnimState =
   | 'chargeWindup' // holding attack; see charge 0..1
   | 'chargeSpin' // circular charge attack
   | 'throw'
-  | 'bowDraw' // archer drawing / aiming (hold); aim pitch via aimDir
+  | 'bowDraw' // archer drawing / aiming (hold); aim direction via CharacterView.aim
   | 'bowRelease' // archer loosing an arrow
   | 'portal' // phantom crouched inside its ink portal (presence rising), about to leap out
   | 'leapStrike' // phantom leaping out of the portal into its strike
@@ -383,6 +386,9 @@ export interface CharacterView {
   /** The telegraphed attack is COMMITTED (light hits no longer interrupt it; e.g. a blade's slash past its commit point).
    *  Mechanics set it; renderers mark the moment (VFX brush-lock / pose accent). Absent = not committed / unknown. */
   telegraphCommitted?: boolean;
+  /** The animProgress (0..1) at which this attack's forward step is complete and the feet are planted (e.g. swipe 1:
+   *  0.187, 0.133 on a whiff). Mechanics set it during attacks; Characters plant the feet from here on. Absent = unknown. */
+  plantAt?: number;
   /** Charge 0..1 while in chargeWindup. */
   charge: number;
   grounded: boolean;
@@ -402,7 +408,7 @@ export interface CharacterView {
   awareness: Awareness;
   /** Player only: hidden from enemies (sneaking in grass/shadow). Renderer may fade. */
   hidden: boolean;
-  /** Throw aim direction (unit) while anim === 'throw', else null. */
+  /** Aim direction (unit, pitch included): the throw while anim === 'throw'; the bow while 'bowDraw' / 'bowRelease'. Else null. */
   aim: Vec3 | null;
   /** Lock-on target actor id (player), or the actor this enemy is targeting, else null. */
   targetId: number | null;

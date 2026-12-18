@@ -721,7 +721,7 @@ poise 60 instead of flinching — a 3-hit combo (32 poise) never breaks it, a co
 broken = 1.6 s stagger at × 1.5 damage. Three attacks, 2 pips each: cleave ('slam', 0.8 s tell, a narrow 3.4 m line,
 1.3 s recovery — sidestep and punish), sweep ('sweep', 0.7 s, 170° at waist height — roll through or jump), thrust
 ('thrust', 0.6 s, a 5 m lunge at a player who keeps away — sidestep). Three light hits inside 1.6 s without a poise
-break draw a shove (0.28 s tell, no damage, knockback 12): mashing into its armour throws you out and into its next
+break draw a shove (0.33 s tell, no damage, knockback 12): mashing into its armour throws you out and into its next
 attack. No blocking. Dies to an assassination or a plunge while unaware; cannot follow onto roofs.
 
 ### 10.3 Combat with risk (combat + enemies; measured with scripted bots)
@@ -787,3 +787,11 @@ on the prompt) instead.
 courtyards, the fort's barracks yard / outer ward, a ravine with rock walls (solids) — with facing PLAIN walls 2.5–4 m
 apart and 4–6.5 m tall, ledges or roofs above, and enemies placed below so the player can kick up and drop in. One on
 the critical path before the fort approach (the ambush beat is an alley), one inside the fort's outer ward.
+
+**Heavy samurai — rulings after the v1 review.** HP 180 (a mashing bot never wins; a decent bot beats one heavy ≈ 95 %,
+the gate group of two heavies and two blades ≈ 60 %; more HP only slows fights). HYPER-ARMOUR: sword swipes landing
+during its wind-up or strike deal damage but no poise; any single hit with poise ≥ 25 (charge spin, drop attack)
+always counts. Every attack INCLUDING the shove goes through the squad's slash spacing and melee tokens (admission:
+`canSlash` first, then the token). The thrust travels exactly its 5 m and is then rooted; it never leaves supported
+ground. The cleave tracks at `cleaveTurnRate` 0.5 rad/s so a sidestep at run speed beats it. A visible drop attack
+(`dropStart`) makes an uncommitted heavy step out of the landing ring; one committed to a strike takes the hit.

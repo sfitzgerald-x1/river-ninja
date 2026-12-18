@@ -267,20 +267,25 @@ export function roofProblems(level: Level, phys = new PhysicsWorld(level), graph
   for (const f of level.forts) {
     const parts = [...surfaces.values()].filter((s) => s.fortId === f.id && s.solid.tag !== 'crate');
     if (!parts.length) continue;
-    // undirected connectivity over the links
-    const adj = new Map<number, Set<number>>();
+    // DIRECTED: every part reaches the representative (parts[0]) and is reached from it — a pursuer (or the player)
+    // can get from any upper surface to any other without touching the ground
+    const fwd = new Map<number, number[]>();
+    const rev = new Map<number, number[]>();
     for (const l of links)
-      if (surfaces.get(l.from)!.fortId === f.id && surfaces.get(l.to)!.fortId === f.id) {
-        if (!adj.has(l.from)) adj.set(l.from, new Set());
-        if (!adj.has(l.to)) adj.set(l.to, new Set());
-        adj.get(l.from)!.add(l.to);
-        adj.get(l.to)!.add(l.from);
+      if (surfaces.get(l.from)!.fortId === f.id && surfaces.get(l.to)!.fortId === f.id && surfaces.get(l.from)!.solid.tag !== 'crate' && surfaces.get(l.to)!.solid.tag !== 'crate') {
+        fwd.set(l.from, [...(fwd.get(l.from) ?? []), l.to]);
+        rev.set(l.to, [...(rev.get(l.to) ?? []), l.from]);
       }
-    const seen = new Set<number>([parts[0].id]);
-    const q = [parts[0].id];
-    while (q.length) for (const n of adj.get(q.pop()!) ?? []) if (!seen.has(n)) (seen.add(n), q.push(n));
-    const cut = parts.filter((p) => !seen.has(p.id));
-    if (cut.length) out.push(`fort ${f.id}: upper circuit split — ${cut.length} part(s) not connected (e.g. solid ${cut[0].id} ${cut[0].solid.tag})`);
+    const reach = (adj: Map<number, number[]>) => {
+      const seen = new Set<number>([parts[0].id]);
+      const q = [parts[0].id];
+      while (q.length) for (const n of adj.get(q.pop()!) ?? []) if (!seen.has(n)) (seen.add(n), q.push(n));
+      return seen;
+    };
+    const from = reach(fwd);
+    const to = reach(rev);
+    const cut = parts.filter((p) => !from.has(p.id) || !to.has(p.id));
+    if (cut.length) out.push(`fort ${f.id}: upper circuit split — ${cut.length} part(s) not mutually reachable (e.g. solid ${cut[0].id} ${cut[0].solid.tag}: ${from.has(cut[0].id) ? '' : 'not reached from'}${!from.has(cut[0].id) && !to.has(cut[0].id) ? ' / ' : ''}${to.has(cut[0].id) ? '' : 'no way back to'} solid ${parts[0].id})`);
     const stuck = parts.filter((p) => !reachable.has(p.id));
     if (stuck.length) out.push(`fort ${f.id}: ${stuck.length} upper part(s) not reachable from the ground (e.g. solid ${stuck[0].id} ${stuck[0].solid.tag} at ${stuck[0].top.toFixed(1)} m)`);
     const entries = parts.filter((p) => ground.has(p.id)).length;

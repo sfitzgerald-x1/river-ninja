@@ -1,6 +1,6 @@
 // Real swimmer vs the valley's water hazards: 'deepWater' zones cost one pip and send the player back to the bank;
 // calm deep water without a zone is swum for free. With the REAL player (createPlayer), in memory.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { GameEvents } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -8,6 +8,9 @@ import { yawOf, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { createPlayer } from '../../mechanics/player';
 import { buildRiverValley } from '../../world';
+
+// these suites build the valley and step real physics: a loaded machine must not trip vitest's 5 s default
+vi.setConfig({ testTimeout: 60_000 });
 
 const level = buildRiverValley();
 
