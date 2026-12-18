@@ -2,9 +2,9 @@ import type { Level } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 
 const tau = Math.PI * 2;
-/** Every box grows by this much (m) before it casts its shadow: covers the few centimetres a drawn stroke's
- * lift along a sloped normal (and the lifted centre) shift it sideways in XZ. */
-const margin = 0.06;
+/** Every box grows by `margin` (m) before it casts its shadow: 1 cm, plus the few centimetres a drawn stroke's
+ * lift along a sloped normal (≤ 6 cm, the centre's 5 cm included, so ≤ 10 cm × the normal's horizontal part)
+ * shifts it sideways in XZ. On flat ground that is 1 cm, so cover costs no open ground. */
 
 /**
  * How far a ground blast can reach from its centre past cover, per angular sector, for drawing.
@@ -24,13 +24,13 @@ const margin = 0.06;
 export class CoverReach {
   readonly sectors: number;
   readonly reach: Float64Array;
-  private ax = 1; private az = 0; private bx = 0; private bz = 1; private det = 1;
+  private ax = 1; private az = 0; private bx = 0; private bz = 1; private det = 1; private margin = 0.01;
   private cx = 0; private cy = 0; private cz = 0; private radius = 0;
   private us = new Float64Array(4); private vs = new Float64Array(4);
   /** Scratch for `map`. */
   readonly uv = { u: 0, v: 0 };
 
-  constructor(sectors = 96) {
+  constructor(sectors = 192) {
     this.sectors = sectors;
     this.reach = new Float64Array(sectors);
   }
@@ -44,6 +44,9 @@ export class CoverReach {
     this.cx = centre.x; this.cy = centre.y; this.cz = centre.z; this.radius = radius;
     this.ax = axis.x; this.az = axis.z; this.bx = cross.x; this.bz = cross.z;
     this.det = this.ax * this.bz - this.bx * this.az;
+    // The plane's normal is axis × cross; its horizontal part is how far a lift along it moves a stroke in XZ.
+    const nx = axis.y * cross.z - axis.z * cross.y, nz = axis.x * cross.y - axis.y * cross.x;
+    this.margin = 0.01 + 0.1 * Math.hypot(nx, nz);
     this.reach.fill(radius);
     if (Math.abs(this.det) < 1e-3) return; // a vertical plane: no ground blast to clip
     const solids = level?.solids;
@@ -100,22 +103,20 @@ export class CoverReach {
     if (b.max.y <= this.cy + 0.3 || b.min.y >= this.cy + 1.8) return;
     const us = this.us, vs = this.vs;
     for (let c = 0; c < 4; c++) {
-      const uv = this.map(c & 1 ? b.max.x + margin : b.min.x - margin, c & 2 ? b.max.z + margin : b.min.z - margin);
+      const m = this.margin, uv = this.map(c & 1 ? b.max.x + m : b.min.x - m, c & 2 ? b.max.z + m : b.min.z - m);
       // Corners in order round the parallelogram: (min,min) (max,min) (max,max) (min,max).
       const i = c === 2 ? 3 : c === 3 ? 2 : c;
       us[i] = uv.u; vs[i] = uv.v;
     }
-    // Nearest distance from the centre (the origin) to the parallelogram; none if the centre is inside it.
-    let d = Infinity, inside = true, sign = 0;
+    // The centre inside the parallelogram (standing on or under the box): no cover from it.
+    let sign = 0, inside = true, near = Infinity;
     for (let i = 0; i < 4; i++) {
       const j = (i + 1) % 4, ex = us[j] - us[i], ey = vs[j] - vs[i];
       const side = Math.sign(ex * -vs[i] - ey * -us[i]);
       if (side !== 0) { if (sign === 0) sign = side; else if (side !== sign) inside = false; }
-      const len2 = ex * ex + ey * ey;
-      const t = len2 > 0 ? Math.min(1, Math.max(0, -(us[i] * ex + vs[i] * ey) / len2)) : 0;
-      d = Math.min(d, Math.hypot(us[i] + t * ex, vs[i] + t * ey));
+      near = Math.min(near, this.segment(i, 0, 0, Infinity));
     }
-    if (inside || d >= this.radius) return;
+    if (inside || near >= this.radius) return;
     const base = Math.atan2((vs[0] + vs[2]) / 2, (us[0] + us[2]) / 2);
     let lo = 0, hi = 0;
     for (let c = 0; c < 4; c++) {
@@ -124,11 +125,60 @@ export class CoverReach {
       if (delta < lo) lo = delta;
       if (delta > hi) hi = delta;
     }
+    // Each sector it touches is capped at the nearest point of the box WITHIN THAT SECTOR'S WEDGE, not the box's
+    // nearest point overall: a long palisade beside the blast only shades the directions that actually meet it
+    // there. The parallelogram ∩ wedge is convex, so its nearest point is a corner inside the wedge, the foot of
+    // an edge inside the wedge, or where one of the wedge's two edge rays first enters the parallelogram.
     const w = this.width, n = this.sectors;
     const k0 = Math.floor((base + lo) / w), k1 = Math.floor((base + hi) / w);
     for (let k = k0; k <= k1; k++) {
+      const a0 = k * w, a1 = a0 + w;
+      const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+      let d = Infinity;
+      for (let i = 0; i < 4; i++) {
+        if (this.within(us[i], vs[i], c0, s0, c1, s1)) d = Math.min(d, Math.hypot(us[i], vs[i]));
+        d = Math.min(d, this.segment(i, c0, s0, 0, c1, s1));
+      }
+      d = Math.min(d, this.ray(c0, s0), this.ray(c1, s1));
       const i = ((k % n) + n) % n;
       if (d < this.reach[i]) this.reach[i] = d;
     }
+  }
+
+  /** Is (u, v) inside the wedge from direction (c0, s0) round to (c1, s1) (narrower than π)? */
+  private within(u: number, v: number, c0: number, s0: number, c1: number, s1: number) {
+    return c0 * v - s0 * u >= 0 && u * s1 - v * c1 >= 0;
+  }
+
+  /** Distance from the centre to the foot of the perpendicular on edge i, if that foot lies on the edge (and,
+   * with a wedge given, inside it); Infinity otherwise. With `c0` = `s0` = 0 and `limit` Infinity: the edge's
+   * nearest point, wherever it is. */
+  private segment(i: number, c0: number, s0: number, limit: number, c1 = 0, s1 = 0) {
+    const us = this.us, vs = this.vs, j = (i + 1) % 4;
+    const ex = us[j] - us[i], ey = vs[j] - vs[i], len2 = ex * ex + ey * ey;
+    let t = len2 > 0 ? -(us[i] * ex + vs[i] * ey) / len2 : 0;
+    if (limit === Infinity && c0 === 0 && s0 === 0) {
+      t = Math.min(1, Math.max(0, t));
+      return Math.hypot(us[i] + t * ex, vs[i] + t * ey);
+    }
+    if (t < 0 || t > 1) return Infinity;
+    const u = us[i] + t * ex, v = vs[i] + t * ey;
+    return this.within(u, v, c0, s0, c1, s1) ? Math.hypot(u, v) : Infinity;
+  }
+
+  /** Where the ray from the centre along (c, s) first enters the parallelogram, as a distance; Infinity if it misses. */
+  private ray(c: number, s: number) {
+    const us = this.us, vs = this.vs;
+    let best = Infinity;
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4, ex = us[j] - us[i], ey = vs[j] - vs[i];
+      // Solve t·(c, s) = corner_i + q·edge for t ≥ 0, q ∈ [0, 1].
+      const det = c * -ey + s * ex;
+      if (Math.abs(det) < 1e-12) continue;
+      const t = (us[i] * -ey + vs[i] * ex) / det;
+      const q = (c * vs[i] - s * us[i]) / det;
+      if (t >= 0 && q >= 0 && q <= 1) best = Math.min(best, t);
+    }
+    return best;
   }
 }

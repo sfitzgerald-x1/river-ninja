@@ -814,6 +814,57 @@ describe('four-boss signals', () => {
       for (let seed = 0; seed < 8; seed++) puffs += slamAmong(bags, undefined, seed * 0.13).puffs;
       expect(puffs).toBeGreaterThan(0); // the gaps between them still carry dust
     });
+    it('on the real ascent arena (A1), shades only what the palisade covers and draws every clear direction', async () => {
+      const { buildAscent } = await import('../../world/ascent');
+      const level = buildAscent(1);
+      const { bus, vfx, ribbons, stamps, scene } = harness(); engage(bus);
+      vfx.setLevel(level);
+      // A legal landing 2.4 m from the south palisade (z −156 … −155.5), with crates further off.
+      const at = v3(5, 6, -153.1), view = (y: number) => ({ ...king('idle', 0), pos: v3(at.x, y, at.z) } as CharacterView);
+      vfx.update(0, [view(6)], 0);
+      bus.emit('dropStart', { ownerId: 2, from: v3(at.x, 6, at.z + 2), to: at, duration: 0.6, radius: 3 });
+      vfx.update(0.7, [view(6)], 0.7);
+      bus.emit('land', { id: 2, pos: at, impact: 14 });
+      const cy = at.y + 0.05;
+      const cover = level.solids.map(s => s.box).concat(level.forts.flatMap(f => [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]))
+        .filter(b => b.max.y > cy + 0.3 && b.min.y < cy + 1.8 && b.max.x > at.x - 4 && b.min.x < at.x + 4 && b.max.z > at.z - 4 && b.min.z < at.z + 4);
+      expect(cover.length).toBeGreaterThan(0);
+      const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh, params = stamps.geometry.getAttribute('params');
+      const ring = ribbons.geometry.getAttribute('params'), m = new T.Matrix4();
+      let checked = 0;
+      for (const [dt, time] of [[0.05, 0.75], [0.1, 0.85], [0.1, 0.95], [0.15, 1.1], [0.1, 1.2]]) {
+        vfx.update(dt, [view(6)], time);
+        // Shadows: no painted ink behind cover, none past 3 m.
+        const points = painted(ribbons);
+        const corners = (mesh: T.InstancedMesh, i: number) => {
+          mesh.getMatrixAt(i, m);
+          for (const [x, y] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) points.push(new T.Vector3(x, y, 0).applyMatrix4(m));
+        };
+        for (let i = 0; i < decals.count; i++) corners(decals, i);
+        for (let i = 0; i < stamps.count; i++) if (params.getY(i) === Stamp.Mist) corners(stamps, i);
+        let edge = 0;
+        for (const p of points) {
+          const d = Math.hypot(p.x - at.x, p.z - at.z); edge = Math.max(edge, d);
+          expect(d).toBeLessThanOrEqual(3);
+          for (const box of cover) expect(blocked(at, p, box)).toBe(false);
+        }
+        // Coverage: of the directions with a clear line out to the ring's edge, the ring covers at least 95 %.
+        // Ring angle θ runs along X·cosθ − Z·sinθ (its basis is X and up × X).
+        const spans: [number, number][] = [];
+        for (let i = 0; i < ribbons.count; i++) if (Math.abs(Math.abs(ring.getW(i)) - 0.34) < 1e-3) spans.push([ring.getY(i), ring.getZ(i)]);
+        let clear = 0, drawn = 0;
+        for (let k = 0; k < 720; k++) {
+          const phi = (k + 0.5) * Math.PI / 360, p = { x: at.x + (edge - 0.02) * Math.cos(phi), y: at.y, z: at.z + (edge - 0.02) * Math.sin(phi) };
+          if (cover.some(box => blocked(at, p, box))) continue;
+          clear++;
+          const theta = (((-phi) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+          if (spans.some(([start, arc]) => ((((theta - start) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) <= arc)) drawn++;
+        }
+        if (edge > 1.5) { expect(drawn / clear).toBeGreaterThanOrEqual(0.95); checked++; }
+        console.log('A1', time, 'edge', edge.toFixed(2), 'clear', (clear / 2).toFixed(1) + '°', 'drawn', (drawn / 2).toFixed(1) + '°');
+      }
+      expect(checked).toBeGreaterThan(2);
+    }, 30000);
     it('scuffs the ground every 1.1 m of a charge and bursts off the wall he hits', () => {
       const { bus, vfx, stamps, drops } = harness(); engage(bus);
       vfx.update(0, [king('idle', -14)], 0);
