@@ -176,7 +176,7 @@ export const PLAYER = {
   hitstun: 0.25, // s without control after a hit
   hitstunHeavy: 0.4, // …after a `heavy` hit (shogun strikes always stagger the player)
   hurtInvuln: 0.8, // s of invulnerability after a hit (from the hit)
-  hazardDamage: 1, // deepWater / killVolume: lose this many pips and return to the last safe ground (dead only at 0 HP)
+  hazardDamage: 1, // killVolume / the kill plane: lose this many pips and return to the last safe ground (dead only at 0 HP). WATER NEVER HURTS (user rule): a 'deepWater' zone returns him with NO pip lost (see shared/player.ts)
   hitFlashTime: 0.18,
   regenDelay: 8, // s without damage before regen starts
   regenInterval: 4, // s per pip
@@ -776,7 +776,7 @@ export const BANDIT_KING = {
   flurry: { telegraph: 0.5, gap: 0.42, swings: 3, range: 1.9, arcDeg: 140, damage: 1, recover: 0.9 }, // range 3.0 → 1.9: the blade's real reach on the Characters model; paid for by a planted step-in (≤ 1.2 m per swing), not by shorter tells
   chop: { telegraph: 0.8, radius: 3.0, damage: 2, recover: 1.0, minRange: 4, maxRange: 11 },
   cleaverThrow: { telegraph: 0.6, speed: 20, damage: 1, minRange: 9, cooldown: 5 },
-  henchmen: { start: 3, waves: [0.66, 0.33], waveSizes: [1, 2], maxAlive: 4 }, // waveSizes per threshold (measured: one grunt at 66 % lifts a decent player from 12 to 16 wins in 20; spam still 0); `waveSize` is the old uniform value, removed once the King reads waveSizes
+  henchmen: { start: 3, waves: [0.66, 0.33], waveSizes: [1, 2], maxAlive: 4, holdInOpenings: true }, // holdInOpenings: while the King is in a stun, teeter, poise break or recovery no henchman STARTS a wind-up (one already winding up finishes): a punish window is a duel. Measured on the bench standard (plan §11.17), decent on 40 seeds: without 28 wins / 12 deaths, with 34 / 5 at 95 s; henchman pips in his openings 39 → 7; spam with henchmen still 0 of 20. Earlier note: // waveSizes per threshold (measured: one grunt at 66 % lifts a decent player from 12 to 16 wins in 20; spam still 0); `waveSize` is the old uniform value, removed once the King reads waveSizes
   enrageBelow: 0.33, // tells × enrageTellMul, two charges in a row
   enrageTellMul: 1.0, // enrage = two charges in a row at FULL-length tells. Measured on 40 fights per cohort (flurry gap 0.42 + this): spam 0, panic 0, decent 31, skilled 38 (≈ 75 s, 1–2 pips); at 0.85 / gap 0.35 decent won 10 of 20
   leash: 26,
