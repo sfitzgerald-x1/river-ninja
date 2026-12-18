@@ -1,7 +1,7 @@
 // The bandit grunt: the swing (telegraph, damage, dodge window with the real player, walls), flinch / stagger / push /
 // knockdown rules, sitting (senses, stand-up, assassination), squad admission and spacing, footing, corpses,
 // determinism and cost. StubPlayer unless noted.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Action, HitInfo, HitKind } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
@@ -15,6 +15,10 @@ import { BANDIT, COMBAT, KNOCKDOWN, NINJA } from '../shared/tuning';
 import { BANDIT_AI, type BanditActor } from './bandit';
 import { ANIM_GET_UP, ANIM_KNOCKDOWN } from './common';
 import { at, flatLevel, setup, setupReal, solid, spawn, zone, type World } from './testkit';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const DT = FIXED_DT;
 const steps = (s: number) => Math.round(s / DT);

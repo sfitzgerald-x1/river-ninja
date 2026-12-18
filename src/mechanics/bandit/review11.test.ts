@@ -1,7 +1,7 @@
 // K8a.4 — CHIP FROM COVER: a damaging hit is fresh evidence (he leaves 'hold' and seeks its source); hits he cannot
 // answer (from a player he cannot perceive or reach) arm a deflect from the second within 6 s — thrown projectiles are
 // cut out of the air until he perceives a reachable player; 20 s of that pressure and he resets the encounter.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Actor, EnemySpawn, HitKind, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { box3, type Vec3 } from '../../core/math';
@@ -13,6 +13,10 @@ import { kingSpawn } from './arena';
 import { ASCENT, ascentCampLevel, ascentSpawns as ascentSpawnsK } from './ascent';
 import { KING_AI } from './king';
 import { at, setup, type World } from './kingkit';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const DT = FIXED_DT;
 const K = BANDIT_KING;

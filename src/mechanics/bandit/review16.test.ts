@@ -1,10 +1,14 @@
 // K8b.4 — support over his FULL FOOTPRINT in every sweep he makes himself: the step-in never buries his feet in a kerb
 // (it mounts it legally or stops short), and an open slope never wall-stuns a charge — only a real wall does.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { box3, distXZ } from '../../core/math';
 import { BANDIT_KING } from '../shared/tuning';
 import { at, flatLevel, setup, setupReal } from './kingkit';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const DT = FIXED_DT;
 const K = BANDIT_KING;
