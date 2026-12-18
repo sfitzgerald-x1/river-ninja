@@ -50,6 +50,9 @@ export class Player implements PlayerActor {
   private spawnBus: SimContext['events'] | null = null;
   private noise = 0;
   private deadTime = 0;
+  /** s: hazards are not processed (M-RETURN 2: after a return to an unvalidated spawn — no chain-hits). */
+  private hazardPauseT = 0;
+  private warnedUnsafeSpawn = false;
   private regenT = 0;
   /** Respawn point: the last checkpoint touched (initially the spawn). */
   respawnPoint: Vec3;
@@ -268,7 +271,8 @@ export class Player implements PlayerActor {
     }
     // hazards: −1 pip (not during the mercy window), back to safe ground (dead only at 0 HP)
     const b = m.bounds();
-    if (ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2) {
+    this.hazardPauseT = Math.max(0, this.hazardPauseT - dt);
+    if (this.hazardPauseT <= 0 && (ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2)) {
       if (this.health.invuln <= 0) {
         const r = this.health.damage(PLAYER.hazardDamage, PLAYER.hurtInvuln);
         this.regenT = 0;
@@ -340,8 +344,9 @@ export class Player implements PlayerActor {
         const z = m.pos.z + Math.cos(a) * ring * 0.25;
         const g = ctx.physics.groundHeight(x, z, m.pos.y + MOVE.stepHeight);
         if (Math.abs(g.y - m.pos.y) > MOVE.stepHeight) continue;
-        const pos = { x, y: g.y, z };
-        if (!ctx.physics.isFree(m.bounds(undefined, pos)) || !clear(x, z)) continue;
+        // (M-RETURN audit: the reset's footprint placement must not lift the body up a wall)
+        const pos = m.placeBounded({ x, y: g.y, z }, ctx.physics);
+        if (!pos || !ctx.physics.isFree(m.bounds(undefined, pos)) || !clear(x, z)) continue;
         m.reset(pos, ctx.physics, m.yaw);
         return;
       }
@@ -356,7 +361,16 @@ export class Player implements PlayerActor {
   private returnToSafeGround(ctx: SimContext): void {
     const m = this.body;
     m.checkpoint = this.respawnPoint;
-    m.reset(m.safeReturn(ctx.physics) ?? ctx.level.spawns.player, ctx.physics);
+    const safe = m.safeReturn(ctx.physics);
+    if (safe) return m.reset(safe, ctx.physics);
+    // nothing validates anywhere — a level bug (an unsafe spawn): the authored spawn AS AUTHORED (reset's placement is
+    // bounded: never lifted up a wall), a mercy window so a hazard there cannot chain-hit, and one dev warning
+    m.reset(ctx.level.spawns.player, ctx.physics);
+    this.hazardPauseT = PLAYER.hurtInvuln;
+    if (!this.warnedUnsafeSpawn) {
+      this.warnedUnsafeSpawn = true;
+      console.warn('[player] no safe return validates anywhere (shore, last safe ground, checkpoint, spawn): the level spawn is unsafe');
+    }
   }
 
   private moveNoise(landImpact: number): number {

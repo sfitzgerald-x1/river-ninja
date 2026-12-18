@@ -2,6 +2,7 @@ import * as T from 'three';
 import { riverGeometry } from './river';
 import { capContact, crestWash, feeds, receives } from './falls';
 import { caneCurve } from './bamboo';
+import { snowBand } from './snow';
 import { inkUniforms, inkWash } from '../ink/material';
 import type { Backdrop, Fall, River } from '../../core/contract';
 import { Rng } from '../../core/math';
@@ -101,24 +102,39 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       varying vec3 p,n,tint;
       uniform vec3 sun;
       varying float finish;
+      #ifdef TERRAIN
+        attribute vec3 paintMix;
+        varying vec3 surfaceMix;
+      #endif
+      #ifdef WALKING_PATHS
+        attribute float damp;
+      #endif
       #ifdef USE_INSTANCING
         ${caneCurve}
       #endif
       void main(){
         vec4 local=vec4(position,1.);
         tint=color.rgb;
+        #ifdef TERRAIN
+          surfaceMix=paintMix;
+        #endif
         #ifdef USE_INSTANCING
           // Only trunks and canes store a random seed in blue. Moving
           // instance batches (paper charms) need their original pigment.
           #ifdef USE_COLOR_ALPHA
             if (color.a*255.>6.5 && color.a*255.<7.5) local.xyz = caneCurve();
             if (color.a*255.>5.5 && color.a*255.<7.5) tint.b=fract(tint.b+dot(instanceMatrix[3].xz,vec2(.212,.351)));
+            #ifdef USE_INSTANCING_COLOR
+              tint.b+=instanceColor.r;
+            #endif
           #endif
           local=instanceMatrix*local;
         #endif
         p=(modelMatrix*local).xyz; n=normal;
         #ifdef USE_COLOR_ALPHA
           finish=color.a*255.;
+        #elif defined(WALKING_PATHS)
+          finish=damp;
         #else
           finish=0.;
         #endif
@@ -135,7 +151,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       uniform vec3 sun;
       ${shadowFragment}
       ${inkWash}
+      #ifdef FROST
+        uniform vec2 snowBand;
+      #endif
       #ifdef TERRAIN
+        varying vec3 surfaceMix;
         uniform sampler2D contactMap;
         #ifdef WALKING_PATHS
           uniform sampler2D pathMap;
@@ -170,8 +190,17 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         #endif
         float slope=1.-smoothstep(.54,.91,N.y);
         vec2 f=texture2D(field,p.xz*.104).rg;
+        #ifdef TERRAIN
+          vec3 fine=texture2D(field,p.xz*.187).rgb;
+          float mineralSlope=slope*surfaceMix.b;
+        #else
+          float mineralSlope=slope;
+        #endif
         if(slope>0.) {
           vec3 weights=N*N; weights*=weights; weights/=dot(weights,vec3(1.));
+          #ifdef TERRAIN
+            fine=fine*weights.y+texture2D(field,p.zy*.187).rgb*weights.x+texture2D(field,p.xy*.187).rgb*weights.z;
+          #endif
           f=f*weights.y+texture2D(field,p.zy*.104).rg*weights.x+texture2D(field,p.xy*.104).rg*weights.z;
         }
         float grain=f.r-.5;
@@ -183,7 +212,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             ground.r=.27+.73*ground.r*ground.r;
             ground.a=texture2D(field,p.xz*.033+p.y*.014).r;
           }
-          float pool=ground.a-.5;
+          // Replace the flat atlas on steep faces with strokes in the
+          // tangent planes; otherwise even shadow pools stretch vertically.
+          float pool=mix(ground.a-.5,.62*grain+.38*(fine.g-.5),slope);
         #else
           float pool=texture2D(field,p.xz*.033+p.y*.014).r-.5;
         #endif
@@ -198,7 +229,6 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             float road=ground.g;
           #endif
           float petals=ground.b;
-          vec3 fine=texture2D(field,p.xz*.187).rgb;
           float stain=pool+.52*grain+.35*(fine.r-.5);
           float edge=smoothstep(.045,.12,stain);
           float puddle=smoothstep(.08,.34,stain);
@@ -215,19 +245,29 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           float shale=smoothstep(.36,.69,fine.b+.32*f.r);
           col=mix(col,vec3(.084,.156,.086),lichen*(.43+.26*bank)*(1.-road));
           col=mix(col,vec3(.43,.325,.202),bank*shale*.64*(1.-road));
-          col=mix(col,vec3(.15,.215,.257),slope);
+          // The wall takes its material from the same paint as the floor.
+          // On an incline wash the ochre and sage more deeply, without
+          // replacing painted earth or grass with blue slate.
+          vec3 soil=vec3(.376,.31,.215)*surfaceMix.r+vec3(.15,.205,.142)*surfaceMix.g;
+          vec3 hillside=soil*(.88+.41*grain+.29*pool-.32*marks)+vec3(.15,.215,.257)*surfaceMix.b;
+          float painted=dot(surfaceMix,vec3(1.));
+          col+=slope*(hillside-col*painted);
           #ifdef WALKING_PATHS
             // A broad, lighter centre and two broken foot tracks. Perturb
             // pressure, not the lookup coordinates: keep mips stable when
             // the path is viewed almost edge-on through the grove.
             vec2 track=texture2D(pathMap,(p.xz-bounds.xy)/bounds.zw).rg;
             float weight=max(track.r,track.g);
-            float tooth=.28*grain+.14*(fine.r-.5)+.11*(f.g-.5);
-            float mask=smoothstep(.045,.56,weight+tooth*min(1.,5.*weight));
-            float wear=smoothstep(.66,.98,track.r);
-            float tread=1.-smoothstep(.012,.068,abs(track.r-.89+tooth*.18));
-            vec3 clay=mix(vec3(.68,.437,.224),vec3(1.,.766,.472),wear);
-            clay*=.92+.16*tread-.19*fine.b+.18*tooth;
+            float tooth=.63*grain+.42*(fine.r-.5)+.42*(f.g-.5);
+            float verge=(1.-smoothstep(.46,.85,track.r))*smoothstep(.01,.3,track.r);
+            float grass=verge*smoothstep(.04,.29,stain+.58*tooth+.41*fine.b);
+            float mask=smoothstep(.04,.64,weight+tooth*verge-.48*grass);
+            float wear=smoothstep(.69,.99,track.r);
+            float tread=1.-smoothstep(.014,.056+fwidth(track.r),abs(track.r-.862+tooth*.046));
+            float water=clamp(finish+.36*pool+.21*grain,0.,1.);
+            vec3 clay=mix(vec3(.53,.316,.153),vec3(.936,.687,.42),wear);
+            clay*=.93+.29*tread-.22*fine.b+.26*tooth-.33*water;
+            clay=mix(clay,vec3(.118,.166,.053),grass*.84);
             vec3 flags=flagstones(p.xz,fine.rg,grain);
             vec3 surface=mix(clay,flags,smoothstep(.04,.51,track.g));
             col=mix(col,surface,mask);
@@ -370,7 +410,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             vec3 radial=normalize(vec3(tint.r*2.-1.,N.y,tint.g*2.-1.));
             float wrap=smoothstep(-.7,.79,dot(radial,sun));
             float rim=abs(dot(radial,normalize(cameraPosition-p)));
-            float phase=6.283*tint.b;
+            float phase=6.283*fract(tint.b);
             vec2 scar=texture2D(inkMap,vec2(p.y*.135,across*1.85+.085*streak+.048*sin(p.y*2.+phase))).rg;
             if(finish>6.5) {
               float node=p.y*(1.24+.39*tint.b)+.14*sin(p.y*2.21+phase)+phase+.095*grain;
@@ -386,28 +426,37 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
               paperInk=vec3(.032,.027,.025)*(.26+1.42*smoothstep(.36,.68,hair.g)+.36*streak);
               paperInk*=.5+.77*smoothstep(.35,.64,scar.g);
               paperInk+=vec3(.12,.105,.09)*veins;
+              if(tint.b>=3.) {
+                // Long reddish sugi fibres peppered with blue-green moss.
+                float fluting=texture2D(inkMap,vec2(.038*p.y,split*2.3)).g;
+                paperInk+=vec3(.14,.057,.023)*fluting*fluting;
+                paperInk=mix(paperInk,vec3(.09,.146,.052)*fluting,smoothstep(.53,.82,scar.g+.21*grain));
+              } else if(tint.b>=2.) {
+                float lenticel=texture2D(inkMap,vec2(2.3*p.y,split*.17)).g;
+                paperInk+=vec3(.16,.076,.062)*smoothstep(.44,.78,lenticel);
+              } else if(tint.b>=1.) paperInk=paperInk*vec3(1.3,.95,.73)+vec3(.03,.024,.014);
             }
             paperInk*=(.34+wrap*1.16)*(.31+.87*rim);
           } else if(finish>4.5) paperInk=tint*(.93+grain);
         #endif
         // Broken vertical mineral washes on steep terrain and built cliff faces.
-        if(slope>.0 && (finish<.5 || abs(finish-11.)<.5)) {
+        if(mineralSlope>.0 && (finish<.5 || abs(finish-11.)<.5)) {
           vec2 axis=vec2(p.x+p.z,p.y);
           vec3 vein=texture2D(field,axis*vec2(.043,.008)+.017*grain).rgb;
           float runoff=vein.r+.18*(f.g-.5)+.23*(vein.g-.5)+grain*.19;
           float striation=texture2D(field,axis.yx*vec2(.055,.154)).b;
           float deep=smoothstep(.47,.72,runoff)+.6*striation;
-          paperInk*=1.-slope*min(.85,deep*.73);
+          paperInk*=1.-mineralSlope*min(.85,deep*.73);
           float damp=smoothstep(.51,.72,vein.r+.41*pool+.38*grain);
-          paperInk=mix(paperInk,vec3(.079,.14,.082)*(.52+vein.g),slope*damp*.51*smoothstep(.10,.22,tint.b));
-          paperInk+=slope*max(.0,.37-runoff)*vec3(.31,.29,.25)*smoothstep(.08,.19,tint.b);
+          paperInk=mix(paperInk,vec3(.079,.14,.082)*(.52+vein.g),mineralSlope*damp*.51*smoothstep(.10,.22,tint.b));
+          paperInk+=mineralSlope*max(.0,.37-runoff)*vec3(.31,.29,.25)*smoothstep(.08,.19,tint.b);
           #ifndef TERRAIN
           if(finish>10.5) {
           #endif
             // Dark clefts fork along near-vertical bedding. Break the
             // repeated 2 m terrain grid with much wider, skewed plates.
             #ifdef TERRAIN
-              float sheer=1.-smoothstep(.29,.7,plane.y);
+              float sheer=surfaceMix.b*(1.-smoothstep(.29,.7,plane.y));
             #else
               float sheer=1.;
             #endif
@@ -437,6 +486,21 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           }
           #endif
         }
+        #ifdef FROST
+          float snow=clamp((p.y-snowBand.x)*snowBand.y,0.,1.);
+          float settle=smoothstep(.34,.88,N.y+.17*grain+.14*pool);
+          #ifdef TERRAIN
+            #ifdef WALKING_PATHS
+              settle*=1.-.56*weight; // trampled ochre remains legible
+            #endif
+            settle*=.74+.26*ground.r;
+          #else
+            // Broken windward streaks on the upright culms, not white posts.
+            if(abs(finish-7.)<.5) settle=max(settle,.72*smoothstep(.25,.91,tint.r+.24*grain));
+          #endif
+          vec3 powder=mix(vec3(.37,.51,.64),vec3(1.,.98,.9),level);
+          paperInk=mix(paperInk,powder,snow*settle);
+        #endif
         col=paperInk*(1.+grain*.5+pool*.36);
         col*=1.+(f.g-.5)*(.14+.92*slope);
         if(finish<5.5) col+=max(0.,f.g-.71)*slope*.48*smoothstep(.06,.23,tint.b);
@@ -450,6 +514,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         #include <colorspace_fragment>
       }`,
   });
+  const band=snowBand(b);
+  if(band) {
+    material.defines.FROST=1;
+    material.uniforms.snowBand={value:band};
+  }
   Object.assign(material.uniforms, inkUniforms(material, terrain ? .71 : 1.07));
   return material;
 }
