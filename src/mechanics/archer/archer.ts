@@ -66,6 +66,7 @@ export const ARCHER_AI = {
   // --- positioning ---
   replan: 0.4, // s between position searches
   flankMinRange: 9, // m: the closest a flank move after two sight-aborted draws goes (ARCHER has no minRange key)
+  returnStall: 1, // s without progress on the way home → a posted lookout scans where it safely holds
   noiseLook: 3, // s a posted lookout looks toward ordinary noise (footsteps, a sprint, a landing): one bounded look per episode
   postRadius: 2.5, // m (horizontal) round its anchor: a posted lookout's roaming disc (∩ its connected surface)
   postSurfaceDy: 0.2, // m: a posted lookout's post surface (|ground − post height| within this). ASSUMES posts are authored on LEVEL surfaces (platforms, wall-walks, towers) — a world-validator rule; on a sloped post this band confines it to ≈ 1 m
@@ -201,6 +202,11 @@ export class ArcherActor implements EnemyActor {
   private distractRestarts = 0;
   /** Seconds of actual scanning still owed before a new look episode is accepted. */
   private scanOwed = 0;
+  /** Way home blocked: it scans where it holds; it retries the way home once per scan cycle. */
+  private holdingAway = false;
+  private retryReturnIn = 0;
+  private returnBest = Infinity;
+  private returnStallT = 0;
   private lookKind: 'impact' | 'noise' = 'impact';
   /** Routes its post covers (lookout scan + extended sight toward them while unaware). */
   private watch: Vec3[] = [];
@@ -485,11 +491,17 @@ export class ArcherActor implements EnemyActor {
     this.arrived = false;
     this.setAwareness(ctx, 'searching', this.alertReason);
   }
+  /** Walk home (its progress is watched: a stalled posted lookout scans where it holds). */
+  private startReturn(): void {
+    this.returning = true;
+    this.returnBest = Infinity;
+    this.returnStallT = 0;
+  }
   private becomeUnaware(ctx: SimContext): void {
     this.releaseSquad();
     this.meter = 0;
     this.stim = null;
-    this.returning = true;
+    this.startReturn();
     this.routePause = 0;
     this.setAwareness(ctx, 'unaware', this.alertReason);
   }
@@ -829,6 +841,19 @@ export class ArcherActor implements EnemyActor {
       this.role = 'return';
       if (this.route) this.returning = false;
       else {
+        // a POSTED lookout whose way home makes no progress for returnStall s SCANS FROM WHERE IT SAFELY HOLDS (its
+        // anchor unchanged); it tries the way home again once per scan cycle
+        const d = distXZ(this.pos, this.post);
+        if (d < this.returnBest - 0.1) {
+          this.returnBest = d;
+          this.returnStallT = 0;
+        } else this.returnStallT += ctx.dt;
+        if (this.watch.length && d > 1 && this.returnStallT >= ARCHER_AI.returnStall) {
+          this.returning = false;
+          this.holdingAway = true;
+          this.retryReturnIn = this.scanCycle();
+          return;
+        }
         const r = this.moveTo(ctx, this.post, NINJA.patrolSpeed * v, 0.25);
         if (r !== 'moving') {
           // a POSTED lookout keeps its ORIGINAL anchor: blocked within 1 m it stands there; further away it holds and keeps
@@ -845,20 +870,31 @@ export class ArcherActor implements EnemyActor {
     if (!this.route) {
       this.role = this.sitting ? 'sit' : 'guard';
       this.wantYaw = this.postYaw;
-      if (!this.sitting && this.watch.length) {
-        // lookout scan: its post yaw (postDwell), then each watched direction (watchDwell), in turn
+      if (this.watch.length) {
+        // lookout scan (a sitter too: it turns in place): its post yaw (postDwell), then each watched direction
+        // (watchDwell), in turn — from its post, or from where it holds when its way home is blocked
         this.watchT += ctx.dt;
         this.scanOwed = Math.max(0, this.scanOwed - ctx.dt);
         const y = this.scanYaw();
         if (y !== null) this.wantYaw = y;
+        if (this.holdingAway) {
+          this.retryReturnIn -= ctx.dt;
+          if (distXZ(this.pos, this.post) <= 1) this.holdingAway = false;
+          else if (this.retryReturnIn <= 0) this.startReturn(); // a route may have appeared
+        }
       }
       return;
     }
     this.role = 'patrol';
+    // a PATROLLING lookout pays its scan down as it walks, and at each patrol end it faces its scan direction
+    if (this.watch.length) {
+      this.watchT += ctx.dt;
+      this.scanOwed = Math.max(0, this.scanOwed - ctx.dt);
+    }
     if (this.routePause > 0) {
       this.routePause -= ctx.dt;
       if (this.routePause <= 0) this.routeIdx = (this.routeIdx + 1) % this.route.length;
-      else this.wantYaw = yawToward(this.pos, this.route[(this.routeIdx + 1) % this.route.length]);
+      else this.wantYaw = (this.watch.length ? this.scanYaw() : null) ?? yawToward(this.pos, this.route[(this.routeIdx + 1) % this.route.length]);
       return;
     }
     const r = this.moveTo(ctx, this.route[this.routeIdx], NINJA.patrolSpeed * v, 0.2);

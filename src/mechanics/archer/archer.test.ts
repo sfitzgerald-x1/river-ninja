@@ -1448,6 +1448,75 @@ describe('a posted lookout and distractions', () => {
   });
 });
 
+describe('posted lookouts that cannot get home, sit or patrol: the scan clock still runs', () => {
+  const impact = (a: ArcherActor, p: Vec3) => ((a as unknown as { distraction: Vec3 | null }).distraction = { ...p });
+  const owed = (a: ArcherActor) => (a as unknown as { scanOwed: number }).scanOwed;
+  const inImpactLook = (a: ArcherActor) => a.awareness() === 'suspicious' && (a as unknown as { lookKind: string }).lookKind === 'impact';
+
+  it('on a pad it cannot walk back from (0.6 m gap): it scans where it holds (anchor unchanged), and a second impact is accepted after one real scan', () => {
+    const level = flatLevel([solid(box3(-2, 0, 16, 2, 3.1, 20)), solid(box3(2.6, 0, 16, 6, 3.1, 20))]);
+    const w = arena([archerSpawn(1001, at(1.2, 3.1, 18), PI)], at(-30, 0, -30), { level, player: 'stub' });
+    const a = w.archers[0];
+    a.setWatch([at(0, 0, 4)]);
+    w.run(0.3);
+    const home = { ...(a as unknown as { post: Vec3 }).post };
+    a.pos = at(3.8, 3.1, 18); // on the pad (as a push would leave it)
+    w.run(0.3);
+    impact(a, at(4, 3.1, 14));
+    w.step();
+    expect(inImpactLook(a)).toBe(true);
+    // the look ends; it tries to go home, stalls, scans where it holds
+    let accepted = -1;
+    const t0 = w.sim.time;
+    w.run(40, () => {
+      impact(a, at(4, 3.1, 14)); // an impact every step
+      return w.input();
+    }, () => {
+      if (accepted < 0 && w.sim.time - t0 > ARCHER.distractDwell + 0.5 && inImpactLook(a)) accepted = w.sim.time - t0;
+      return accepted >= 0;
+    });
+    const post = (a as unknown as { post: Vec3 }).post;
+    console.log(`pad 0.6 m: second impact accepted ${accepted.toFixed(2)} s after the first (dwell ${ARCHER.distractDwell} s + scan ${a.scanCycle()} s); anchor moved ${distXZ(post, home).toFixed(3)} m; held ${distXZ(a.pos, home).toFixed(2)} m from it`);
+    expect(accepted).toBeGreaterThan(0);
+    expect(accepted).toBeLessThan(ARCHER.distractDwell + a.scanCycle() + ARCHER_AI.returnStall + 1);
+    expect(distXZ(post, home)).toBeLessThan(1e-3);
+  });
+
+  it('a SITTING lookout with watch points scans (turns in place) and pays its scan clock down', () => {
+    const w = arena([archerSpawn(1002, at(0, 0, 18), PI, { rest: 'sit' })], at(0, 0, -40), { player: 'stub' });
+    const a = w.archers[0];
+    a.setWatch([at(-6, 0, 6)]);
+    w.run(0.3);
+    impact(a, at(6, 0, 12));
+    w.step();
+    w.run(ARCHER.distractDwell + 1);
+    const o0 = owed(a);
+    const yaws: number[] = [];
+    w.run(a.scanCycle(), undefined, () => {
+      yaws.push(a.yaw);
+    });
+    console.log(`sitting lookout: owed ${o0.toFixed(1)} → ${owed(a).toFixed(1)} s; yaw span ${(Math.max(...yaws) - Math.min(...yaws)).toFixed(2)} rad`);
+    expect(o0).toBeGreaterThan(5);
+    expect(owed(a)).toBeLessThan(0.5);
+    expect(Math.max(...yaws) - Math.min(...yaws)).toBeGreaterThan(0.5);
+  });
+
+  it('a PATROLLING lookout with watch points pays its scan clock down as it walks', () => {
+    const w = arena([archerSpawn(1003, at(0, 0, 18), PI, { patrol: [at(-4, 0, 18), at(4, 0, 18)] })], at(0, 0, -40), { player: 'stub' });
+    const a = w.archers[0];
+    a.setWatch([at(-6, 0, 6)]);
+    w.run(0.3);
+    impact(a, at(6, 0, 12));
+    w.step();
+    w.run(ARCHER.distractDwell + 1);
+    const o0 = owed(a);
+    w.run(a.scanCycle() + 2);
+    console.log(`patrolling lookout: owed ${o0.toFixed(1)} → ${owed(a).toFixed(1)} s`);
+    expect(o0).toBeGreaterThan(5);
+    expect(owed(a)).toBeLessThan(0.5);
+  });
+});
+
 describe('the LAUNCHER (L, L, H): launched', () => {
   const launchHit = (w: Arena, a: ArcherActor, extra: Record<string, unknown> = {}) =>
     deliverHit(w.ctx(), a, { ...makeHit(w.player, a, { kind: 'swipe', damage: 6, knockback: 1, heavy: true }), launch: LAUNCH.vy, ...extra } as never);
