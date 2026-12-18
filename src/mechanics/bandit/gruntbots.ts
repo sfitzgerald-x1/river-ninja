@@ -5,6 +5,9 @@
 //   deliberate — combo windows: strikes a bandit that is open (recovering, flinching, or early in an uncommitted tell),
 //                rhythm every 9 frames, and rolls away from a committed tell about to land within reach
 //                (B-REACH 3: a single committed grunt is rolled LATE and ACROSS for the perfect dodge, then the riposte)
+// BENCH HONESTY (audit): the deliberate bot is skilled-tier — every cue it answers (a tell, a grunt it sees OPEN, a
+// grunt it sees COMMIT, a perfect dodge's riposte) waits a seeded 0–3 frame delay from the cue's first visible frame,
+// one roll per occurrence, cleared when the cue ends (botkit Cues); the rolls come from their own seeded stream.
 //   jumpmash   — the aimed masher that also JUMPS on every tell it sees (B-BAND: jumping answers one swing, not a pack)
 import type { Action, Actor, InputState } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -14,7 +17,7 @@ import type { Player } from '../player';
 import { DEPTH } from '../combat/depth';
 import { BANDIT, MOVE } from '../shared/tuning';
 import { isBandit } from './bandit';
-import { aimedAt, alongYaw, gruntBackOffReach, gruntRollReach } from './botkit';
+import { aimedAt, alongYaw, Cues, gruntBackOffReach, gruntRollReach } from './botkit';
 import { at, flatLevel, setupReal, spawn } from './testkit';
 
 const DT = FIXED_DT;
@@ -43,8 +46,12 @@ export function packFight(kind: GruntBot, n: number, seed: number, maxTime = 30,
   for (const b of w.bandits()) b.notice(w.ctx(), p.pos, 'group');
   let pips = 0;
   w.sim.events.on('playerDamaged', (e) => (pips += e.amount));
-  const tells: { t: number; dur: number; enemy: number }[] = [];
-  w.sim.events.on('enemyTelegraph', (e) => tells.push({ t: w.sim.time, dur: e.duration, enemy: e.enemyId }));
+  // the deliberate bot's reaction rolls (own stream: the layout above keeps its seed): a seeded 0–3 frame delay
+  const crng = new Rng(0xc0e5 + seed * 131 + n * 7);
+  const frames03 = () => Math.floor(crng.next() * 4) * DT;
+  const cues = new Cues(() => ({ react: frames03(), miss: false }));
+  const tells: { t: number; dur: number; enemy: number; react: number }[] = [];
+  w.sim.events.on('enemyTelegraph', (e) => tells.push({ t: w.sim.time, dur: e.duration, enemy: e.enemyId, react: kind === 'deliberate' ? frames03() : 0 }));
   const cx = spawns.reduce((s, q) => s + q.pos.x, 0) / n;
   const cz = spawns.reduce((s, q) => s + q.pos.z, 0) / n;
   const fixedYaw = Math.atan2(cx, cz);
@@ -108,10 +115,19 @@ export function packFight(kind: GruntBot, n: number, seed: number, maxTime = 30,
     }
     // deliberate
     const live = living();
+    // every view cue is updated on every frame before any branch may return: first frame seen, cleared when it ends
+    cues.update('riposte', !riposted && now - perfectAt <= DEPTH.riposteWindow - DT, now);
+    for (const b of w.bandits()) {
+      const v = b.view();
+      const alive = b.alive();
+      cues.update(`open:${b.id}`, alive && (v.anim === 'recover' || v.anim === 'hurt' || v.anim === 'stagger' || (v.anim === 'windup' && !v.telegraphCommitted) || v.anim === 'run' || v.anim === 'walk' || v.anim === 'idle'), now);
+      cues.update(`committed:${b.id}`, alive && !!v.telegraphCommitted, now);
+    }
     // the riposte: after a perfect dodge, the first swipe the roll's tail allows, at the nearest grunt in its lunge
-    if (!riposted && now - perfectAt <= DEPTH.riposteWindow - DT && now - rollAt >= MOVE.dodgeCancelFrom) {
+    if (cues.ready('riposte', now) && now - rollAt >= MOVE.dodgeCancelFrom) {
       const r = nearest(live.filter((b) => distXZ(b.pos, p.pos) <= DEPTH.riposteRange));
       if (r) {
+        cues.answer('riposte', now);
         riposted = true;
         lastAtk = i;
         doing = `riposte ${r.id}`;
@@ -119,12 +135,12 @@ export function packFight(kind: GruntBot, n: number, seed: number, maxTime = 30,
       }
     }
     const canRoll = p.motor.mode !== 'dodge' && i - lastRoll > Math.ceil(MOVE.dodgeCooldown / DT);
-    const committedNear = live.filter((b) => b.view().anim === 'windup' && b.view().telegraphCommitted && distXZ(b.pos, p.pos) < gruntRollReach());
+    const committedNear = live.filter((b) => b.view().anim === 'windup' && cues.ready(`committed:${b.id}`, now) && distXZ(b.pos, p.pos) < gruntRollReach());
     const danger = tells
       .filter((t) => {
         const e = live.find((x) => x.id === t.enemy);
         const left = t.dur - (now - t.t);
-        return !!e && left > -DT && left <= LEAD * DT && distXZ(e.pos, p.pos) < gruntRollReach() && e.view().telegraph === 'slash';
+        return !!e && now - t.t >= t.react - 1e-9 && left > -DT && left <= LEAD * DT && distXZ(e.pos, p.pos) < gruntRollReach() && e.view().telegraph === 'slash';
       })
       .sort((a, b) => a.t + a.dur - (b.t + b.dur))[0];
     if (danger && canRoll) {
@@ -161,10 +177,7 @@ export function packFight(kind: GruntBot, n: number, seed: number, maxTime = 30,
       doing = `wait for ${e.id} at ${distXZ(e.pos, p.pos).toFixed(2)} m`;
       return aimedAt(p, e, []);
     }
-    const open = live.filter((b) => {
-      const v = b.view();
-      return v.anim === 'recover' || v.anim === 'hurt' || v.anim === 'stagger' || (v.anim === 'windup' && !v.telegraphCommitted) || v.anim === 'run' || v.anim === 'walk' || v.anim === 'idle';
-    });
+    const open = live.filter((b) => cues.ready(`open:${b.id}`, now));
     const t = nearest(open) ?? nearest();
     if (!t) return scriptedInput([]);
     const d = distXZ(p.pos, t.pos);
@@ -173,7 +186,7 @@ export function packFight(kind: GruntBot, n: number, seed: number, maxTime = 30,
       return aimedAt(p, t, ['forward']);
     }
     // a committed swing within reach that is not ours to interrupt: step back out of it instead of trading
-    const committed = live.find((b) => b.view().telegraphCommitted && distXZ(b.pos, p.pos) < gruntBackOffReach());
+    const committed = live.find((b) => cues.ready(`committed:${b.id}`, now) && distXZ(b.pos, p.pos) < gruntBackOffReach());
     // (a single committed grunt with a roll available is waited for and rolled across, above; this is the fallback)
     if (committed && !open.includes(committed) && !(canRoll && committedNear.length === 1 && committedNear[0] === committed)) {
       doing = `back off ${committed.id} at ${distXZ(committed.pos, p.pos).toFixed(2)} m`;
