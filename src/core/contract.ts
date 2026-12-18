@@ -555,6 +555,12 @@ export interface CharacterView {
   /** Seconds left in the current `exposed` window (recoveries included), when the producer knows it. Renderers drain
    *  their countdown from it. Absent = unknown: renderers show the window without a countdown. */
   exposedLeft?: number;
+  /** When `anim` is an upper-body override over locomotion (e.g. the player's Fire `cast`), the motor's own animation
+   *  underneath it, its clock and its progress, so the renderer can keep the legs on the real locomotion (a double jump
+   *  or a landing during the cast) instead of latching the state it saw before the override. Absent = no override. */
+  motorAnim?: AnimState;
+  motorAnimTime?: number;
+  motorAnimProgress?: number;
   /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
    *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
   berserk?: boolean;
@@ -984,8 +990,11 @@ export interface CharacterRenderer {
   setGroundSampler?(sample: GroundSampler): void;
   /** Optional: subscribe to game events (e.g. `teleport` for a Phase step's real launch point and destination,
    *  `abilityUsed` for the Fire release). The game calls it once, right after `init`. Renderers must still work
-   *  from views alone when it is never called (POC pages without an event bus). */
-  attach?(events: EventBus<GameEvents>): void;
+   *  from views alone when it is never called (POC pages without an event bus).
+   *  `eventTime` (optional): the sim time an event emitted inside the current fixed step belongs to, i.e. the END of
+   *  that step (its state is what the next rendered views show). Valid while handling events raised by actors and
+   *  projectiles during `Sim.step`; renderers fall back to their own clock when it is absent. */
+  attach?(events: EventBus<GameEvents>, eventTime?: () => number): void;
   dispose(): void;
 }
 

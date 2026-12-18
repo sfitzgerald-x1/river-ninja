@@ -686,6 +686,7 @@ export const ABILITY = {
     boltRadius: 0.3,
     range: 26, // m: bursts on the first solid, hostile body or the ground — or in the air at this range
     burstRadius: 3.5, // m, needs a clear line from the burst point
+    castBreakWeight: 2, // a DIRECT Fire hit counts as this many shurikens toward a casting boss's cast-break count (the Empress, the Shogun master); splash and burn ticks count 0
     damage: 18, // the DIRECT hit (HitKind 'fire', `thrown`); not `heavy`
     poise: 25,
     splashDamage: 18, // everyone else in the burst (`splash`). MEASURED on 45 carry-over gauntlets (SPAM + all three): 11 / 15 → 21 clears, 18 / 25 → 15 clears (the gate: ≤ one third). A weaker splash leaves half-dead blades standing round a masher; the full burst does not help him. Kept as its own key so the direct hit and the splash can differ later
@@ -775,7 +776,7 @@ export const BANDIT_KING = {
   flurry: { telegraph: 0.5, gap: 0.42, swings: 3, range: 1.9, arcDeg: 140, damage: 1, recover: 0.9 }, // range 3.0 → 1.9: the blade's real reach on the Characters model; paid for by a planted step-in (≤ 1.2 m per swing), not by shorter tells
   chop: { telegraph: 0.8, radius: 3.0, damage: 2, recover: 1.0, minRange: 4, maxRange: 11 },
   cleaverThrow: { telegraph: 0.6, speed: 20, damage: 1, minRange: 9, cooldown: 5 },
-  henchmen: { start: 3, waves: [0.66, 0.33], waveSizes: [1, 2], maxAlive: 4 }, // waveSizes per threshold (measured: one grunt at 66 % lifts a decent player from 12 to 16 wins in 20; spam still 0); `waveSize` is the old uniform value, removed once the King reads waveSizes
+  henchmen: { start: 3, waves: [0.66, 0.33], waveSizes: [1, 2], maxAlive: 4, holdInOpenings: true }, // holdInOpenings: while the King is in a stun, teeter, poise break or recovery no henchman STARTS a wind-up (one already winding up finishes): a punish window is a duel. Measured on the bench standard (plan §11.17), decent on 40 seeds: without 28 wins / 12 deaths, with 34 / 5 at 95 s; henchman pips in his openings 39 → 7; spam with henchmen still 0 of 20. Earlier note: // waveSizes per threshold (measured: one grunt at 66 % lifts a decent player from 12 to 16 wins in 20; spam still 0); `waveSize` is the old uniform value, removed once the King reads waveSizes
   enrageBelow: 0.33, // tells × enrageTellMul, two charges in a row
   enrageTellMul: 1.0, // enrage = two charges in a row at FULL-length tells. Measured on 40 fights per cohort (flurry gap 0.42 + this): spam 0, panic 0, decent 31, skilled 38 (≈ 75 s, 1–2 pips); at 0.85 / gap 0.35 decent won 10 of 20
   leash: 26,
@@ -869,7 +870,7 @@ export const SHOGUN_MASTER = {
   chain: { telegraph: 0.5, gaps: [0.35, 0.6], range: 2.6, arcDeg: 140, damage: 2, lastDamage: 2, recover: 0.9 }, // the third cut is delayed. damage 2 (was 1): measured with stand-in abilities, a decent player wins 14 of 20 instead of 19 of 20; skilled still 20 of 20
   counter: { lightHits: 2, within: 0.8, sidestep: 0.25, telegraph: 0.35, damage: 2, recover: 0.8 },
   rush: { telegraph: 0.6, distance: 10, time: 0.25, halfWidth: 1.0, damage: 2, recover: 0.9, minRange: 5 },
-  fire: { levitate: 2.0, charge: 1.0, burn: 4, patchRadius: 2.2, bolts: 3, breakShurikens: 3, breakStun: 1.5, cooldown: 6 },
+  fire: { levitate: 2.0, charge: 1.0, burn: 4, patchRadius: 2.2, bolts: 3, breakShurikens: 4, breakStun: 1.0, cooldown: 6 }, // breakShurikens 4 (was 3), the Empress's count; a direct Fire counts ABILITY.fire.castBreakWeight. breakStun 1.0 (was 1.5), MEASURED with the production abilities and an honest-reaction bench (20 fights): decent + all three 19 → 17 of 20, skilled + all three 18 of 20 in 117 s; damage dealt in break stuns 67.5 → 45.2 a fight
   step: { tell: 0.45, exposed: 0.7, everyNthCombo: 3, cooldown: 4 },
   leash: 30,
 } as const;
