@@ -1,19 +1,19 @@
-// Squad coordination for enemy ninjas: one Squad per groupId per simulation.
-// Squads are looked up through the simulation's PhysicsWorld (one per Sim), so two Sims — or two tests —
-// never share token state even when they run the same Level.
-import type { Vec2 } from '../../core/math';
+// Squad coordination for enemy ninjas: one Squad per groupId PER SIMULATION.
+// Squads are looked up through the simulation's PhysicsWorld (one per Sim), so two Sims — or two tests — never share
+// token state, even when they run the same Level object.
+import type { Vec3 } from '../../core/math';
+import { forwardFromYaw, yawOf } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
 import { NINJA } from '../shared/tuning';
 
 /** What a squad needs to know about a member. */
 export interface SquadMember {
   readonly id: number;
-  readonly pos: Vec2;
+  readonly pos: Vec3;
   alive(): boolean;
 }
 
-/** Extra spacing between successive flankers on the same side (px). */
-export const FLANK_SPACING = 60;
+const TAU = Math.PI * 2;
 
 export class Squad {
   readonly members = new Map<number, SquadMember>();
@@ -21,10 +21,10 @@ export class Squad {
   readonly melee = new Set<number>();
   /** Ids holding a throw token (≤ NINJA.throwTokens). */
   readonly throwers = new Set<number>();
-  /** Ids currently waiting in a flank slot (rebuilt by the members every step). */
-  readonly flankers = new Set<number>();
-  /** Last flank slot x handed to each flanker (debug draw). */
-  readonly slots = new Map<number, number>();
+  /** Ids currently circling the player on the ring. */
+  readonly ringers = new Set<number>();
+  /** Last ring slot handed to each ringer (debug draw, tests). */
+  readonly slots = new Map<number, Vec3>();
 
   constructor(readonly groupId: number) {}
 
@@ -42,7 +42,7 @@ export class Squad {
     this.prune(this.melee);
     if (this.melee.size >= NINJA.meleeTokens) return false;
     this.melee.add(id);
-    this.leaveFlank(id);
+    this.leaveRing(id);
     return true;
   }
 
@@ -52,7 +52,7 @@ export class Squad {
     this.prune(this.throwers);
     if (this.throwers.size >= NINJA.throwTokens) return false;
     this.throwers.add(id);
-    this.leaveFlank(id);
+    this.leaveRing(id);
     return true;
   }
 
@@ -62,42 +62,42 @@ export class Squad {
   releaseThrow(id: number): void {
     this.throwers.delete(id);
   }
-  leaveFlank(id: number): void {
-    this.flankers.delete(id);
+  leaveRing(id: number): void {
+    this.ringers.delete(id);
     this.slots.delete(id);
   }
   /** Drop every token / slot `id` holds. */
   release(id: number): void {
     this.releaseMelee(id);
     this.releaseThrow(id);
-    this.leaveFlank(id);
-  }
-
-  /** The first living melee attacker other than `exclude`, or null. */
-  attacker(exclude = -1): SquadMember | null {
-    for (const id of [...this.melee].sort((a, b) => a - b)) {
-      const m = this.members.get(id);
-      if (id !== exclude && m?.alive()) return m;
-    }
-    return null;
+    this.leaveRing(id);
   }
 
   /**
-   * Flank slot x for member `id` around the player at `playerX`: the first flanker takes the side opposite the
-   * current melee attacker at NINJA.flankOffset, the next ones alternate sides and step outward.
+   * Ring slot for member `id` around `center` (the player's feet): ringers are spread evenly around the full circle
+   * at NINJA.ringRadius, leaving a gap where the first melee attacker stands, ordered by their current bearing so
+   * nobody has to cross the circle. Returns the slot position (y = center.y).
    */
-  flankSlot(id: number, playerX: number, ownX: number): number {
-    this.flankers.add(id);
-    this.prune(this.flankers);
-    const order = [...this.flankers].sort((a, b) => a - b);
+  ringSlot(id: number, center: Vec3): Vec3 {
+    this.ringers.add(id);
+    this.prune(this.ringers);
+    const bearing = (p: Vec3) => yawOf({ x: p.x - center.x, y: 0, z: p.z - center.z });
+    const att = [...this.melee].sort((a, b) => a - b).map((m) => this.members.get(m)).find((m) => m?.alive());
+    const ids = [...this.ringers];
+    const first = this.members.get(ids.sort((a, b) => a - b)[0]);
+    const base = att ? bearing(att.pos) : first ? bearing(first.pos) - Math.PI / Math.max(1, ids.length + 1) : 0;
+    const rel = (m: number) => {
+      const p = this.members.get(m)!.pos;
+      return ((((bearing(p) - base) % TAU) + TAU) % TAU) || TAU; // (0, 2π]
+    };
+    const order = ids.sort((a, b) => rel(a) - rel(b) || a - b);
+    const n = order.length;
     const i = Math.max(0, order.indexOf(id));
-    const att = this.attacker(id);
-    const attSide = att ? Math.sign(att.pos.x - playerX) : 0;
-    const base = attSide !== 0 ? -attSide : Math.sign(ownX - playerX) || 1;
-    const side = i % 2 === 0 ? base : -base;
-    const x = playerX + side * (NINJA.flankOffset + Math.floor(i / 2) * FLANK_SPACING);
-    this.slots.set(id, x);
-    return x;
+    const ang = base + ((i + 1) * TAU) / (n + 1);
+    const f = forwardFromYaw(ang);
+    const slot = { x: center.x + f.x * NINJA.ringRadius, y: center.y, z: center.z + f.z * NINJA.ringRadius };
+    this.slots.set(id, slot);
+    return slot;
   }
 }
 
