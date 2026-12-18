@@ -223,17 +223,18 @@ function cane(g: Strokes, r: Rng, rigid: boolean) {
   g.stem(new V(0,rigid ? 4.1 : -.45,0), new V(0,8,0), .064, .014, '#485a43');
   for (let j=0; j<12; j++) {
     const a=j*2.4+r.range(-.3,.3), y=4.24+j*.312;
-    const span = r.range(.86,1.48) * (j<3 ? .69 : j>9 ? .54 : 1);
-    const node=new V(0,y,0), tip=radial(a,span,y+r.range(.19,.47));
-    const color=r.pick(['#536a4a','#395549','#748052','#263f39']);
-    g.stem(node,tip,.025,.006,'#23352f',3);
-    g.fan(tip,span*.53,color,a+.71,r.range(.22,.86));
-    if (!g.near) continue;
-    for (let k=0;k<9;k++) {
-      const from=node.clone().lerp(tip,g.detail.range(.21,1));
-      const b=a+g.detail.range(-1.46,1.46);
-      const reach=g.detail.range(.34,.79);
-      g.blade(from,from.clone().add(radial(b,reach,-reach*g.detail.range(.16,.91))),b,.054,color);
+    // Leave negative space between alternating sprays. Even in silhouette
+    // there is no continuous fan card across the upper valley wall.
+    const taper=1-.68*T.MathUtils.smoothstep(j,4,12);
+    const span=r.range(.68,1.22)*taper;
+    const node=new V(0,y,0),tip=radial(a,span,y+r.range(.16,.48));
+    const color=r.pick(['#859958','#5b8063','#98a45e','#517568']);
+    g.stem(node,tip,.016,.004,'#405745',3);
+    for(let k=0;k<(g.near?7:3);k++) {
+      const from=node.clone().lerp(tip,1-k*.105);
+      const b=a+(k%2?1:-1)*g.detail.range(.21,1.41);
+      const reach=g.detail.range(.31,.72)*Math.sqrt(taper);
+      g.blade(from,from.clone().add(radial(b,reach,-reach*g.detail.range(.16,.91))),b,g.near?.041:.064,color);
     }
   }
 }
@@ -247,10 +248,10 @@ export function horizonCrown(kind: Plant) {
       g.fan(new V(0,4.62+2.22*i,0),1.93-.39*i,'#315646',a,1.49);
     return g.finish();
   }
-  const bamboo = kind === 'bamboo', tint = kind === 'maple' ? '#da602b' : kind === 'blossom' ? '#faa397' : '#424e51';
+  const bamboo = kind === 'bamboo', tint = bamboo ? '#809478' : kind === 'maple' ? '#da602b' : kind === 'blossom' ? '#faa397' : '#424e51';
   for (let j = 0; j < 3; j++) {
     const p = radial(j * 2.4, bamboo ? .12 : .44, bamboo ? 4.76+j*1.17 : 3.65+j*1.34);
-    const size = bamboo ? 1.46 : 3.06 - j * .44;
+    const size = bamboo ? .84-.18*j : 3.06 - j * .44;
     for (const a of [0, Math.PI / 2]) g.fan(p, size, tint, a + j, bamboo ? 1.47 : .96);
   }
   return g.finish();
