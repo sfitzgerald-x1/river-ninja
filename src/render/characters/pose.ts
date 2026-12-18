@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { Guard } from './guard';
 import { GroundFit } from './ground';
 import { DeathFall } from './fall';
 import { UpperBlend } from './upper';
@@ -163,6 +164,7 @@ export class Rig {
   private clock = 0;
   private boss: boolean;
   private master: boolean;
+  readonly guard?: Guard;
   readonly fall?: DeathFall;
   private disciplines?: Disciplines;
   private ghostTime = 0;
@@ -256,6 +258,7 @@ export class Rig {
     this.mixer = new T.AnimationMixer(scene);
     this.boss = kind === 'shogun';
     this.master = this.boss && (!variant || variant === 'shogun');
+    if (this.master) this.guard = new Guard();
     const legacy = this.master && !variant;
     this.scale = legacy
       ? 1.325
@@ -308,7 +311,7 @@ export class Rig {
     socket('neck', 'neck_01', b ? 0.42 : 0.635, 0.036);
     socket('hips', 'pelvis', b ? 0.425 : 1, b ? 0.001 : 0.019).rotation.x = -0.2;
     socket('chest', 'spine_01', b ? 0.445 : 1, 0, 0.004);
-    if (b) this.parts.chest.scale.set(0.479, 0.507, 0.435);
+    if (b) this.parts.chest.scale.set(legacy ? 0.358 : 0.397, 0.507, legacy ? 0.419 : 0.385);
     socket('sash', 'pelvis').rotation.x = -0.26;
     socket('sword', 'hand_r', b ? 0.52 : 0.716, 0.094, 0.01);
     socket('offhand', 'hand_l', 0.716, 0.094, 0.01);
@@ -332,7 +335,7 @@ export class Rig {
     if (b) {
       this.parts.hood.scale.setScalar(0.338);
       this.parts.neck.scale.setScalar(legacy ? 0.42 : 0.313);
-      this.parts.hips.scale.setScalar(0.342);
+      this.parts.hips.scale.set(legacy ? 0.275 : 0.342, 0.342, 0.342);
       // Reserve space for the plate or limb beyond each pivot. The horns
       // have the longest lever, so keep the kabuto close to the centre.
       const radius = legacy ? BODY_SIZE.shogun.radius : 0.45;
@@ -349,7 +352,7 @@ export class Rig {
         if (joint === 'hood' || joint === 'chest') reserve(this.parts[joint], 0.36);
         else if (joint === 'neck' || joint === 'hips') reserve(this.parts[joint], 0.28);
         else if (joint.startsWith('upper')) reserve(this.parts[joint], 0.168);
-        else if (joint.startsWith('arm')) reserve(this.parts[joint], 0.134);
+        else if (joint.startsWith('arm')) reserve(this.parts[joint], legacy ? 0.209 : 0.134);
         else reserve(this.parts[joint], 0.115);
       }
     }
@@ -359,6 +362,12 @@ export class Rig {
   private choose(v: CharacterView, right: boolean) {
     const a = v.anim;
     if (this.fall?.active) return this.fall.clip;
+    if (this.guard?.active || (this.guard?.planting && a === 'windup' && v.telegraph === 'slam')) return 'Idle_Loop';
+    if (
+      this.variant === 'shogun' &&
+      (a === 'windup' || a === 'attack' || a === 'recover' || a === 'shadowStep' || a === 'rush')
+    )
+      return 'Idle_Loop';
     if (strafing(v)) return 'Sword_Idle';
     if (this.silks && a !== 'dead') return 'Idle_Loop';
     if (this.heavy && a !== 'dead' && a !== 'assassinated')
@@ -453,6 +462,7 @@ export class Rig {
       this.landing += clamp(smoothstep(3, 8, this.closing) - this.landing, -limit, limit);
     } else this.flight = this.landing = 0;
     if (this.fall?.active) seconds = this.fall.seconds;
+    else if (this.guard?.active) seconds = 0;
     else if (stroke(a)) seconds = 0.15;
     else if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
     // The silks supply the breathing motion. Stay on the held shoulder
@@ -668,7 +678,18 @@ export class Rig {
       const radius = Math.hypot(e[12], e[14]);
       const edge = limit * 0.78;
       if (radius <= edge) continue;
-      const k = (edge + (limit - edge) * Math.tanh((radius - edge) / (limit - edge))) / radius;
+      let k = (edge + (limit - edge) * Math.tanh((radius - edge) / (limit - edge))) / radius;
+      // The guard solves in world space. Ease the radius constraint back
+      // in with the support release rather than snapping both shoes inward.
+      if (
+        joint === this.parts.footR ||
+        joint === this.parts.footL ||
+        joint === this.nodes.foot_r ||
+        joint === this.nodes.foot_l ||
+        joint === this.parts.bootR ||
+        joint === this.parts.bootL
+      )
+        k = 1 + (k - 1) * this.guard!.footFit;
       e[12] *= k;
       e[14] *= k;
     }
@@ -862,7 +883,8 @@ export class Rig {
     if (throwing(v) && v.aim && (v.kind !== 'player' || Math.hypot(v.vel.x, v.vel.z) < 0.3)) this.yaw = yawOf(v.aim);
     if (v.ninjaClass === 'archer' && (drawingBow(v) || a === 'bowRelease') && v.aim) this.yaw = yawOf(v.aim);
     this.contacts.update(v, this.yaw);
-    if (this.ground) this.scene.quaternion.identity();
+    if (this.ground || this.guard) this.scene.quaternion.identity();
+    this.guard?.update(v, dt, this.scale);
     this.scene.scale.setScalar(this.scale);
     this.animate(v, dt, right);
     const swept = a === 'knockdown' || a === 'getUp' || a === 'launched';
@@ -968,6 +990,17 @@ export class Rig {
     }
     this.silks?.advance(this, v, this.contacts, dt, clothDt);
     if (this.king && a !== 'dead') this.king.update(v, this, this.contacts, dt);
+    if (this.variant === 'shogun' && a === 'rush') {
+      // Stay above the hilt. The stock dash folds the kabuto down to
+      // waist height, hiding the line of the cut behind the near horn.
+      const drive = Math.sin(Math.PI * v.animProgress);
+      this.nodes.spine_01.rotateX(0.32 * drive);
+      this.nodes.Head.rotateX(-0.21 * drive);
+      this.scene.position.y -= 0.115 * drive;
+      this.scene.updateMatrixWorld(true);
+    }
+    if (this.guard?.active) this.guard.body(this.scene, this.nodes, this.scale);
+    if (this.guard?.planting) this.guard.plant(v, this.scene, this.nodes, this.scale, this.contacts);
     if (cling || (a === 'wallJump' && this.clingYaw !== undefined)) this.kick(v);
     const roll = this.motion?.rolling || a === 'dodge';
     if (roll) {
@@ -1046,7 +1079,7 @@ export class Rig {
       if (!fitting || !this.ground) this.bow.pose(v, this.parts);
     }
     if (
-      (this.boss && this.variant) ||
+      (this.boss && (this.variant || this.guard)) ||
       this.variant === 'bandit' ||
       momentumCut ||
       a === 'berserk' ||
@@ -1073,7 +1106,31 @@ export class Rig {
         .setPosition(this.point.setFromMatrixPosition(this.parts.chest.matrixWorld));
     }
     if (this.king) this.parts.sash.matrixWorld.identity();
-    if (this.master && this.drawn && a !== 'levitate' && a !== 'cast') this.fitReach();
+    if (this.guard?.active) {
+      const salute = this.guard.salute;
+      this.parts.hips.matrixWorld.multiply(this.toLocal.makeRotationY(this.guard.cloth + 0.228 * salute));
+      if (salute) this.parts.chest.matrixWorld.multiply(this.toLocal.makeRotationY(0.21 * salute));
+    }
+    if (this.variant === 'shogun')
+      this.guard?.fireHands(this.parts.handR, this.parts.handL, this.parts.sword, this.contacts);
+    if (this.guard && this.drawn && a !== 'levitate' && a !== 'cast' && a !== 'berserk') {
+      this.guard.carry(
+        this.parts.handR,
+        this.parts.sword,
+        this.contacts,
+        this.guard.active || this.variant === 'shogun' || (a === 'windup' && v.telegraph === 'slam'),
+      );
+      this.fitReach();
+      // The intro is a planted sword, not a low cut. Keep the actual point
+      // fixed while the shoulders breathe and the wrists settle on its cap.
+      if (this.guard.guarding && this.guard.salute) {
+        const blade = this.parts.sword.matrixWorld;
+        this.point.setFromMatrixPosition(blade);
+        this.diff.set(0, 1.059 * 1.85 * 0.552, 0.346).multiplyScalar(this.scale);
+        blade.setPosition(this.point.lerp(this.diff, this.guard.salute));
+      }
+      this.guard.rememberSword(this.parts.handR, this.parts.sword);
+    } else this.guard?.sheathe();
     if (!this.fall?.active) this.upper?.finish(this, this.contacts);
     if (this.fall?.active) {
       this.chestRest.copy(this.nodes.spine_01.quaternion);
@@ -1104,6 +1161,7 @@ export class Rig {
     }
     if (fitting) this.ground?.fit(v, this, this.groundSampler, this.bow, this.landing);
     else if (a !== 'launched') this.ground?.reset();
+    this.guard?.remember(v, this.scene, this.nodes, this.yaw);
   }
   dispose() {
     this.mixer.stopAllAction();
