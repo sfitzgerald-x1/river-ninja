@@ -316,15 +316,15 @@ export const NINJA = {
 } as const;
 
 export const SHOGUN = {
-  hp: 320,
-  damageTakenMul: 0.5,
-  shurikenTakenMul: 0.25,
+  hp: 480,
+  damageTakenMul: 0.35,
+  shurikenTakenMul: 0.4,
   ambushDamageFrac: 0.3, // an assassination on an unengaged shogun deals this fraction of max HP, once
   knockbackTakenMul: 0.15,
   walkSpeed: 2.6,
   turnRate: 2.6, // rad/s while approaching (get behind him for a free window)
   windupTurnRate: 1.2, // rad/s tracking during a telegraph; yaw is locked while active
-  poise: 100, // shoguns stagger ONLY when poise breaks; poise damage arrives as MechanicsHitInfo.poiseDamage
+  poise: 140, // shoguns stagger ONLY when poise breaks; poise damage arrives as MechanicsHitInfo.poiseDamage
   poiseRegen: 12, // per s after poiseRegenDelay
   poiseRegenDelay: 2,
   staggerTime: 1.8,
@@ -347,18 +347,18 @@ export const SHOGUN = {
   leashTime: 6, // s the player may be dead / outside the courtyard before he walks back
   /** Horizontal katana sweep: wedge in front, only `bandHeight` tall from his feet → jump over it or roll through. */
   sweep: {
-    telegraph: 0.7, active: 0.16, recover: 0.9, radius: 4.4, arcDeg: 160, bandHeight: 1.1, damage: 2, knockback: 11, range: 3.8,
+    telegraph: 0.7, active: 0.16, recover: 0.9, radius: 4.4, arcDeg: 160, bandHeight: 1.1, damage: 1, knockback: 11, range: 3.8,
     // phase 2+: after a sweep's strike, with the player still in range and cone, he chains a mirrored second sweep.
     // chainTelegraph must stay ≥ jump airtime − active (≈ 0.53 s) so the second sweep can be jumped as well.
-    chainChance: 0.5, chainTelegraph: 0.55,
+    chainChance: 0.5, chainTelegraph: 0.6,
   },
   /** Overhead slam: sphere `radius` centred `reach` m in front, then a ground shockwave ring expanding from that point. */
-  slam: { telegraph: 0.9, active: 0.12, recover: 1.3, reach: 2.6, radius: 2.8, damage: 3, damageEnraged: 3 /* slam damage in phase 3, by the phase snapshotted at the telegraph */, knockback: 9, range: 3.4, halfAngleDeg: 60, trauma: 0.55, secondRingDelay: 0.4, waveSpeed: 12, waveRange: 9, waveBand: 0.7, waveThickness: 0.8, waveDamage: 1 },
+  slam: { telegraph: 0.9, active: 0.12, recover: 1.8, reach: 2.6, radius: 2.8, damage: 1, damageEnraged: 2 /* slam damage in phase 3, by the phase snapshotted at the telegraph */, knockback: 9, range: 3.4, halfAngleDeg: 60, trauma: 0.55, secondRingDelay: 0.4, waveSpeed: 12, waveRange: 9, waveBand: 0.7, waveThickness: 0.8, waveDamage: 1 },
   /** Lunge: dashes along his yaw; capsule of `radius` from his chest to `reach` m ahead. Hitting a wall stuns him. */
   // rangeMax ≈ dashSpeed × dashTime + reach (6.75 + 2.6): he only thrusts when the dash can actually arrive.
   thrust: { telegraph: 0.55, dashSpeed: 15, dashTime: 0.45, recover: 0.8, wallStun: 1.2, reach: 2.6, radius: 1.2, damage: 2, knockback: 13, rangeMin: 5, rangeMax: 9, halfAngleDeg: 20 },
   /** Anti-air slash (enemyTelegraph kind 'slash'): sphere above his head against a player overhead / on his shoulders. */
-  upSlash: { telegraph: 0.4, active: 0.12, recover: 0.7, radius: 3.4, lift: 3.2, damage: 2, knockback: 10 },
+  upSlash: { telegraph: 0.4, active: 0.12, recover: 0.7, radius: 3.4, lift: 3.2, damage: 1, knockback: 10 },
 } as const;
 
 /**

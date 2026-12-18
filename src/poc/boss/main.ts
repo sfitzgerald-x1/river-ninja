@@ -1,24 +1,31 @@
-// POC: Shogun boss fight (3D greybox) in the test range's fort "Test Keep".
-// Player = StubPlayer + a POC-local test attack (./testCombat). Boss = createShogun via spawnEnemies.
+// POC: Shogun boss fight in the test range's fort "Test Keep", on the REAL game stack:
+//   createPlayer (parkour motor) + createCombatKit (swipes, charge spin, lock-on, shurikens, assassination),
+//   the shogun via spawnEnemies, ink characters (InkCharacterRenderer), InkVfx and InkHud over the greybox world.
+// B swaps to greybox characters + this POC's own bars / event log; F1 toggles the debug layer (attack volumes, state).
 // All controls are left-hand keys or mouse clicks (user rule).
 import * as THREE from 'three';
 import { ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
 import type { GameEvents, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
+import { GateController } from '../../core/gates';
 import { GreyboxCharacters, GreyboxWorld } from '../../core/greybox';
 import { emptyInput, Input } from '../../core/input';
+import { InkCharacterRenderer } from '../../render/characters';
+import { InkVfx } from '../../render/vfx';
+import { InkHud } from '../../ui';
+import { createCombatKit } from '../../mechanics/combat';
+import { createPlayer, type Player } from '../../mechanics/player';
 import { Loop } from '../../core/loop';
 import type { Vec3 } from '../../core/math';
-import { forwardFromYaw } from '../../core/math';
+import { box3, forwardFromYaw } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
 import { createStage } from '../../core/three';
 import { createShogun, type Shogun } from '../../mechanics/boss';
 import { buildHudView, isBossActor, spawnEnemies } from '../../mechanics/shared/enemy';
-import { stubShuriken, StubPlayer } from '../../mechanics/shared/testing/stubs';
+import { SHOGUN } from '../../mechanics/shared/tuning';
 import { PLAYER_START, TELEPORTS } from './teleports';
-import { createTestCombat } from './testCombat';
 
 const stage = createStage();
 const cam = new ThirdPersonCamera();
@@ -27,20 +34,38 @@ input.camera = cam;
 const world = new GreyboxWorld();
 const chars = new GreyboxCharacters();
 chars.init(stage.scene);
+const ink = new InkCharacterRenderer();
+ink.init(stage.scene);
+const vfx = new InkVfx();
+vfx.init(stage.scene, stage.camera);
+vfx.setGroundSampler((x, z, nearY) => {
+  const g = sim.physics.groundHeight(x, z, nearY + 0.5);
+  return { y: g.y, normal: g.solid ? { x: 0, y: 1, z: 0 } : sim.physics.terrain.normal(x, z) };
+});
+const hud = new InkHud();
 
 
 let level: Level;
 let sim: Sim;
-let player: StubPlayer;
+let player: Player;
 let boss: Shogun;
 let ghost = false;
-let debug = false;
+let debug = true; // F1: attack volumes on the ground + state text
+let greybox = false; // B: greybox characters + the POC bars / event log instead of the ink characters
 let tpIndex = 0;
+let gates: GateController;
+/** The Test Keep's gate opening (between the jambs, below the lintel) — POC-local: the test level defines no Fort.gate. */
+const TEST_KEEP_GATE = box3(-3, 0, 150, 3, 4, 151.5);
+const gateMesh = new THREE.Mesh(
+  new THREE.BoxGeometry(TEST_KEEP_GATE.max.x - TEST_KEEP_GATE.min.x, TEST_KEEP_GATE.max.y - TEST_KEEP_GATE.min.y, TEST_KEEP_GATE.max.z - TEST_KEEP_GATE.min.z),
+  new THREE.MeshLambertMaterial({ color: 0x4a3426 }),
+);
+gateMesh.position.set((TEST_KEEP_GATE.min.x + TEST_KEEP_GATE.max.x) / 2, (TEST_KEEP_GATE.min.y + TEST_KEEP_GATE.max.y) / 2, (TEST_KEEP_GATE.min.z + TEST_KEEP_GATE.max.z) / 2);
+gateMesh.visible = false;
 const log: { text: string; t: number }[] = [];
 const prevPos = new Map<number, Vec3>();
 let slowT = 0;
 let slowScale = 1;
-let trauma = 0;
 
 function say(text: string): void {
   log.push({ text, t: performance.now() });
@@ -49,10 +74,16 @@ function say(text: string): void {
 
 function reset(): void {
   level = makeTestLevel();
+  if (level.forts[0] && !level.forts[0].gate) level.forts[0].gate = TEST_KEEP_GATE;
   sim = new Sim(level);
-  player = new StubPlayer({ spawn: PLAYER_START, yaw: 0, combat: createTestCombat() });
+  gates = new GateController(sim); // closes on bossEngaged (once the opening is clear), opens on bossDisengaged / bossDefeated
+  gateMesh.visible = false;
+  const kit = createCombatKit(); // one per Sim
+  player = createPlayer({ spawn: PLAYER_START, yaw: 0, combat: kit.combat });
   sim.add(player); // player FIRST
-  spawnEnemies(level, { shogun: createShogun }, { shuriken: stubShuriken }, (a) => sim.add(a)); // only the shogun (no ninja factory here)
+  spawnEnemies(level, { shogun: createShogun }, { shuriken: kit.shuriken }, (a) => sim.add(a)); // only the shogun (no ninja factory here)
+  vfx.attach(sim.events);
+  hud.attach(sim.events);
   boss = sim.actors.find(isBossActor) as unknown as Shogun;
   boss.debug.ignorePlayer = ghost;
   prevPos.clear();
@@ -63,7 +94,6 @@ function reset(): void {
     slowScale = e.scale;
     slowT = e.duration;
   });
-  sim.events.on('shake', (e) => (trauma = Math.min(1, trauma + e.trauma)));
   sim.events.on('perfectDodge', () => {
     slowScale = 0.35;
     slowT = 0.25;
@@ -76,6 +106,13 @@ function reset(): void {
         break;
       case 'bossDefeated':
         say('☗ Shogun defeated');
+        break;
+      case 'bossDisengaged':
+        say('⚑ Shogun disengaged (leash / death / ghost) → walks home');
+        break;
+      case 'gate':
+        gateMesh.visible = !!p.closed;
+        say(p.closed ? '▮ the gate slams shut' : '▯ the gate opens');
         break;
       case 'enemyTelegraph':
         say(`telegraph: ${p.kind} (${(p.duration as number).toFixed(2)} s)`);
@@ -119,18 +156,15 @@ window.addEventListener('keydown', (e) => {
       break;
     case 'KeyT': {
       const tp = TELEPORTS[tpIndex++ % TELEPORTS.length];
-      player.pos.x = tp.pos.x;
-      player.pos.y = tp.pos.y;
-      player.pos.z = tp.pos.z;
-      player.vel.x = player.vel.y = player.vel.z = 0;
-      player.yaw = tp.yaw;
+      player.body.reset(tp.pos, tp.pos.y > 0.5 ? null : sim.physics, tp.yaw); // the plunge point stays in the air
       prevPos.delete(player.id);
       cam.snap(player.pos, tp.yaw);
       say(`teleport: ${tp.name}`);
       break;
     }
-    case 'KeyQ': // left-hand alternative to F1 (this POC has no lock-on)
-      debug = !debug;
+    case 'KeyB': // greybox characters + POC bars / log  ⇄  ink characters + InkHud
+      greybox = !greybox;
+      say(greybox ? 'greybox view' : 'ink view');
       break;
     case 'Digit4':
       boss.debugStartAttack('thrust', ctx);
@@ -152,19 +186,21 @@ window.addEventListener('keydown', (e) => {
 });
 
 pocOverlay('Shogun Boss', [
-  'Click the view to capture the mouse (look around); Esc releases it.',
-  'W A S D move · Space jump (jump the sweep and the shockwave ring)',
-  'Shift tap: dodge roll (i-frames pass through attacks) · Shift hold or X: sprint',
-  'Left click or F: attack (hold ≥ 0.6 s + release = heavy)',
-  'C or Ctrl: sneak, then E behind him — or from the wall top / a plunge — before he notices = ambush (30 %)',
-  'T: teleport (wall top → plunge over his head, still unaware: press E while falling → courtyard → outside → by the south wall to bait a thrust) · 1 / 2 / 3: force phase · G: ghost · Z: reset',
-  'Demo attacks now: V slam · 4 thrust (phase 2+ at 5–13 m; bait him into a wall → wall stun) · 5 anti-air (phase 2+ vs a player above him)',
-  'Red outline = telegraph (wind-up), filled = active: sweep wedge, slam circle, thrust dash lane, anti-air sphere (drawn at its height); dark ring = shockwave. F1 or Q: debug text',
+  'Real player + combat kit, ink characters / VFX / HUD over the greybox fort. Click the view to capture the mouse; Esc releases it.',
+  'W A S D move (camera-relative) · Space jump — jump the sweep and the shockwave ring · run at the fort wall and JUMP onto it to climb · Space on a wall = wall jump',
+  'Shift tap: dodge roll (i-frames: roll THROUGH his attacks and his body) · in the air: air dash · Shift hold or X: sprint',
+  `Left click or F: sword (tap = swipe combo; hold, then release = charge spin) · right click or R: shuriken (× ${SHOGUN.shurikenTakenMul} on him) · Q: lock-on`,
+  `C or Ctrl: sneak — E (or click) on the "Assassinate" prompt behind him, or plunging onto him, before he notices = ambush (${Math.round(SHOGUN.ambushDamageFrac * 100)} % once)`,
+  `T: teleport (wall top → plunge over his head, still unaware → courtyard → outside → by the south wall to bait a thrust) · 1 / 2 / 3: force phase · G: ghost · Z: reset`,
+  'The gate closes behind you when he engages and opens again when he is defeated or disengages (T outside → 6 s leash → he walks home, the gate opens).',
+  `Demo attacks now: V slam (${SHOGUN.slam.damage} pips, ${SHOGUN.slam.damageEnraged} when telegraphed in phase 3) · 4 thrust (phase 2+ at ${SHOGUN.thrust.rangeMin}–${SHOGUN.thrust.rangeMax} m; bait him into a wall → wall stun) · 5 anti-air (phase 2+ vs a player above him)`,
+  'F1: debug layer — attack volumes on the ground (red outline = wind-up, filled = active; dark ring = shockwave) + boss state / timers · B: greybox characters + POC bars ⇄ ink + HUD',
 ]);
 
 // ---------------------------------------------------------------- telegraph volumes in the scene
 const fx = new THREE.Group();
 stage.scene.add(fx);
+stage.scene.add(gateMesh);
 const outlineMat = new THREE.LineBasicMaterial({ color: 0xc8231c });
 const fillMat = new THREE.MeshBasicMaterial({ color: 0xc8231c, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false });
 const ringMat = new THREE.MeshBasicMaterial({ color: 0x151515, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
@@ -262,8 +298,7 @@ function bar(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: 
   ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
 }
 
-function drawOverlay(): void {
-  const ctx = stage.beginOverlay();
+function drawOverlay(ctx: CanvasRenderingContext2D): void {
   const W = stage.width;
   const H = stage.height;
   const hud = buildHudView(sim.actors, player, false);
@@ -288,7 +323,7 @@ function drawOverlay(): void {
   ctx.textAlign = 'left';
   ctx.fillText(`HP ${boss.hp().toFixed(1)} / ${boss.maxHp()}`, bx, by + 42);
   ctx.textAlign = 'right';
-  const stateText = d.state === 'stun' ? 'WALL STUN (× 1.5 damage)' : d.state === 'stagger' ? 'STAGGERED (× 1.5 damage)' : d.attack?.chained ? 'telegraph (chained sweep)' : d.state;
+  const stateText = d.state === 'stun' ? `WALL STUN (× ${SHOGUN.staggerDamageMul} damage)` : d.state === 'stagger' ? `STAGGERED (× ${SHOGUN.staggerDamageMul} damage)` : d.attack?.chained ? 'telegraph (chained sweep)' : d.state;
   ctx.fillText(`poise ${d.poise.toFixed(0)} / ${d.poiseMax}   state ${stateText}`, bx + bw, by + 42);
   ctx.globalAlpha = 1;
   // player pips (top left)
@@ -303,7 +338,7 @@ function drawOverlay(): void {
   ctx.textAlign = 'left';
   ctx.fillStyle = '#151515';
   ctx.font = '13px monospace';
-  const flags = [player.sneaking ? 'SNEAK' : '', player.dodgeInvulnerable ? 'I-FRAMES' : '', ghost ? 'GHOST' : '', hud.charge > 0 ? `charge ${(hud.charge * 100).toFixed(0)}%` : ''].filter(Boolean).join('  ');
+  const flags = [player.motor.sneaking ? 'SNEAK' : '', player.motor.dodgeInvulnerable ? 'I-FRAMES' : '', ghost ? 'GHOST' : '', hud.charge > 0 ? `charge ${(hud.charge * 100).toFixed(0)}%` : ''].filter(Boolean).join('  ');
   ctx.fillText(flags, 18, 58);
   if (hud.prompt) {
     ctx.font = '600 22px "Iowan Old Style", Palatino, Georgia, serif';
@@ -327,23 +362,37 @@ function drawOverlay(): void {
     ctx.fillText(l.text, 18, 90 + i * 17);
   });
   ctx.globalAlpha = 1;
-  if (debug) {
-    const lines = [
-      `boss state ${d.state} t=${d.stateTime.toFixed(2)} outside=${d.outside.toFixed(1)}s awareness=${boss.awareness()}`,
-      `boss pos ${boss.pos.x.toFixed(1)}, ${boss.pos.y.toFixed(1)}, ${boss.pos.z.toFixed(1)} yaw ${boss.yaw.toFixed(2)}`,
-      `player pos ${player.pos.x.toFixed(1)}, ${player.pos.y.toFixed(1)}, ${player.pos.z.toFixed(1)} mode ${player.mode} hp ${player.hp()}`,
-    ];
-    ctx.font = '12px monospace';
-    lines.forEach((s, i) => ctx.fillText(s, 18, H - 150 + i * 15));
+}
+
+/** F1 debug layer text (both views): boss state, timers, positions, his anim over his head, the event log. */
+function drawDebug(ctx: CanvasRenderingContext2D): void {
+  const d = boss.debugInfo();
+  const H = stage.height;
+  const state = d.state === 'stun' ? `WALL STUN (× ${SHOGUN.staggerDamageMul} dmg)` : d.state === 'stagger' ? `STAGGERED (× ${SHOGUN.staggerDamageMul} dmg)` : d.attack?.chained ? 'telegraph (chained sweep)' : d.state;
+  const lines = [
+    `boss ${state} t=${d.stateTime.toFixed(2)} phase ${d.phase} hp ${boss.hp().toFixed(0)} poise ${d.poise.toFixed(0)} awareness ${boss.awareness()}${ghost ? '  GHOST' : ''}`,
+    `outside courtyard ${d.outside.toFixed(1)} s (leash ${6} s) · player out of reach overhead ${d.unreachable.toFixed(1)} s${d.unreachable >= 4 ? ' → waiting below' : ''}`,
+    `player ${player.motor.mode} hp ${player.hp()} pos ${player.pos.x.toFixed(1)}, ${player.pos.y.toFixed(1)}, ${player.pos.z.toFixed(1)}`,
+  ];
+  ctx.save();
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#151515';
+  ctx.font = '12px monospace';
+  lines.forEach((l, k) => ctx.fillText(l, 18, H - 170 + k * 15));
+  if (!greybox) {
+    const now = performance.now();
+    log.slice(-6).forEach((l, k) => {
+      ctx.globalAlpha = Math.max(0.25, 1 - (now - l.t) / 8000);
+      ctx.fillText(l.text, 18, 120 + k * 15);
+    });
+    ctx.globalAlpha = 1;
   }
-  // marker over the boss when off-screen-ish: show his anim
-  const s = stage.project({ x: boss.pos.x, y: boss.pos.y + 3.4, z: boss.pos.z });
-  if (s.visible) {
+  const p = stage.project({ x: boss.pos.x, y: boss.pos.y + 3.4, z: boss.pos.z });
+  if (p.visible) {
     ctx.textAlign = 'center';
-    ctx.font = '12px monospace';
-    ctx.fillStyle = '#151515';
-    ctx.fillText(boss.view().anim, s.x, s.y);
+    ctx.fillText(boss.view().anim, p.x, p.y);
   }
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------- loop
@@ -358,6 +407,7 @@ const loop = new Loop({
     }
     for (const a of sim.actors) prevPos.set(a.id, { x: a.pos.x, y: a.pos.y, z: a.pos.z });
     sim.step(i, FIXED_DT * scale);
+    gates.step();
   },
   render(alpha, frameDt) {
     const look = input.takeLook(frameDt);
@@ -369,17 +419,34 @@ const loop = new Loop({
       if (p) v.pos = { x: p.x + (v.pos.x - p.x) * alpha, y: p.y + (v.pos.y - p.y) * alpha, z: p.z + (v.pos.z - p.z) * alpha };
       return v;
     });
-    trauma = Math.max(0, trauma - frameDt * 1.6);
-    const k = trauma * trauma * 0.45;
-    cam.shake = { x: (Math.random() * 2 - 1) * k, y: (Math.random() * 2 - 1) * k, z: (Math.random() * 2 - 1) * k };
+    const t = sim.time;
+    cam.shake = vfx.shakeOffset(); // InkVfx turns `shake` events into the camera offset (render-only)
     const pv = views.find((v) => v.id === player.id);
     if (pv) cam.follow(pv.pos, frameDt, sim.physics);
     stage.applyCamera(cam);
-    chars.sync(views);
-    drawFx();
+    const projectiles = sim.projectiles.map((p) => p.view());
+    if (greybox) {
+      chars.sync(views);
+      chars.syncProjectiles(projectiles);
+      ink.sync([], frameDt, t);
+      ink.syncProjectiles([], frameDt, t);
+    } else {
+      chars.sync([]);
+      chars.syncProjectiles([]);
+      ink.sync(views, frameDt, t);
+      ink.syncProjectiles(projectiles, frameDt, t);
+    }
+    vfx.update(frameDt, views, t);
+    fx.visible = debug;
+    if (debug) drawFx();
     world.update();
+    hud.update(frameDt, buildHudView(sim.actors, player, false));
     stage.renderer.render(stage.scene, stage.camera);
-    drawOverlay();
+    const ctx = stage.beginOverlay();
+    vfx.drawScreen(ctx, stage.width, stage.height, t, stage.project);
+    if (greybox) drawOverlay(ctx);
+    else hud.draw(ctx, stage.width, stage.height, t, stage.project);
+    if (debug) drawDebug(ctx);
   },
 });
 loop.start();

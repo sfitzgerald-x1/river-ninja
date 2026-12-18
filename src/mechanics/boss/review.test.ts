@@ -17,6 +17,8 @@ const inFront = (d: number) => ({ x: 0, y: 0, z: 5 - d }); // default post (0,0,
 const hit = (h: Harness, spec: Partial<HitSpec> & { damage: number }) => deliverHit(h.ctx(), h.boss, makeHit(h.player, h.boss, { kind: 'swipe', knockback: 5, ...spec }));
 const swipe = (h: Harness) => hit(h, { damage: COMBAT.swipes[0].damage, poiseDamage: COMBAT.swipes[0].poise });
 const pure = (h: Harness, damage: number) => hit(h, { kind: 'spin', damage, poiseDamage: 0 });
+/** Pure raw damage that brings him from his current HP to `frac` of max (a hair below it: thresholds are ≤). */
+const toFrac = (h: Harness, frac: number) => pure(h, (h.boss.hp() - frac * SHOGUN.hp) / SHOGUN.damageTakenMul + 1e-9);
 const bossHits = (h: Harness) => h.events('hit').filter((e) => e.attackerId === BOSS_ID && e.kind === 'shogunHeavy');
 /** Kill the player outright (a hazard hit through deliverHit, so the StubPlayer dies and respawns at its spawn). */
 function killPlayer(h: Harness): void {
@@ -35,11 +37,11 @@ function placeInFront(h: Harness, d: number): void {
 describe('B1 — shockwaves never originate beyond a wall', () => {
   const fixture = () => harness({ bossPos: { x: 7, y: 0, z: -14.25 }, player: { x: 7, y: 0, z: -17.2 } });
 
-  it('boss against the south wall, player behind it: the naturally chosen slam deals nothing through 1.5 m of stone', () => {
+  it('boss against the south wall, player behind it: nothing he does deals damage through 1.5 m of stone (v2-B: no clear shot → no ground attack is even chosen)', () => {
     const h = fixture();
     h.boss.notice(h.ctx(), h.player.pos, 'hit');
     h.step(steps(5.9));
-    expect(h.events('enemyTelegraph').map((e) => e.kind)).toContain('slam');
+    expect(h.events('enemyTelegraph').map((e) => e.kind)).not.toContain('slam');
     expect(bossHits(h)).toHaveLength(0);
     expect(h.player.hp()).toBe(PLAYER.maxHp);
   });
@@ -66,7 +68,7 @@ describe('B2 — one slam (impact + every ring) hits a target at most once', () 
       h.boss.debugStartAttack('slam', h.ctx());
       const away = yawToward(h.player.pos, h.boss.pos);
       let peakRings = 0;
-      // the whole slam: wind-up, impact, both rings (they end ≈ 1.15 s after the impact) and the 1.3 s recovery — then stop
+      // the whole slam: wind-up, impact, both rings (they end ≈ 1.15 s after the impact) and the slam's recovery — then stop
       // (from phase 2 on he may follow up with a thrust, which is a different attack)
       const span = steps(SHOGUN.slam.telegraph * SHOGUN.enrageTelegraphMul + SHOGUN.slam.active + SHOGUN.slam.recover);
       h.step(span, (i) => {
@@ -77,7 +79,8 @@ describe('B2 — one slam (impact + every ring) hits a target at most once', () 
       expect(peakRings).toBe(2); // both rings really ran
       const applied = bossHits(h).filter((e) => e.targetId === h.player.id);
       expect(applied).toHaveLength(1);
-      expect([SHOGUN.slam.damage, SHOGUN.slam.waveDamage]).toContain(applied[0].damage); // impact, or a ring when he got out of it
+      // a phase-3 slam: impact = damageEnraged, ring = waveDamage × damageEnraged / damage (impact, or a ring when he got out of it)
+      expect([SHOGUN.slam.damageEnraged, (SHOGUN.slam.waveDamage * SHOGUN.slam.damageEnraged) / SHOGUN.slam.damage]).toContain(applied[0].damage);
     });
   }
 });
@@ -176,7 +179,7 @@ describe('S2 — the phase is snapshotted per attack; one roar per threshold', (
     h.boss.debugStartAttack('slam', h.ctx());
     expect(h.events('enemyTelegraph').at(-1)?.duration).toBe(SHOGUN.slam.telegraph);
     h.step(10);
-    pure(h, 2 * (h.boss.hp() - 0.3 * SHOGUN.hp)); // → exactly 30 %: phase 3 mid-windup
+    toFrac(h, SHOGUN.phase3At); // → the phase-3 threshold mid-windup
     expect(h.boss.bossInfo().phase).toBe(3);
     let windup = 10;
     while (h.boss.view().anim === 'windup' && windup < 600) {
@@ -194,8 +197,8 @@ describe('S2 — the phase is snapshotted per attack; one roar per threshold', (
     const h = harness({ player: { x: 12, y: 0, z: 12 } });
     h.boss.debugStartAttack('sweep', h.ctx());
     h.step(5);
-    pure(h, 2 * (SHOGUN.hp - 0.6 * SHOGUN.hp));
-    pure(h, 2 * (0.6 - 0.3) * SHOGUN.hp);
+    pure(h, ((1 - SHOGUN.phase2At) * SHOGUN.hp) / SHOGUN.damageTakenMul + 1e-9);
+    pure(h, ((SHOGUN.phase2At - SHOGUN.phase3At) * SHOGUN.hp) / SHOGUN.damageTakenMul + 1e-9);
     expect(h.boss.bossInfo().phase).toBe(3);
     expect(h.boss.debugInfo().pendingRoars).toBe(2);
     for (let n = 0; n < 600 && h.boss.view().anim !== 'alerted'; n++) h.step(1);
@@ -212,7 +215,7 @@ describe('S2 — the phase is snapshotted per attack; one roar per threshold', (
 
   it('a single hit crossing both thresholds also gives two roars', () => {
     const h = harness({ player: { x: 12, y: 0, z: 12 } });
-    pure(h, 2 * 0.7 * SHOGUN.hp); // 320 → 96
+    pure(h, ((1 - SHOGUN.phase3At) * SHOGUN.hp) / SHOGUN.damageTakenMul + 1e-9); // full HP → the phase-3 threshold in one hit
     expect(h.boss.bossInfo().phase).toBe(3);
     expect(h.boss.view().anim).toBe('alerted');
     expect(h.boss.debugInfo().pendingRoars).toBe(1);
@@ -225,16 +228,17 @@ describe('S3 — hits during the roar restart the poise-regen delay', () => {
   it('a swipe 0.9 s into the roar keeps poise from regenerating for another 2 s', () => {
     const h = harness({ player: { x: 12, y: 0, z: 12 } });
     for (let i = 0; i < 5; i++) swipe(h);
-    expect(h.boss.poise).toBe(60);
-    pure(h, 2 * 0.4 * SHOGUN.hp); // → 60 %: roar now
+    const low = SHOGUN.poise - 5 * COMBAT.swipes[0].poise;
+    expect(h.boss.poise).toBeCloseTo(low, 9);
+    toFrac(h, SHOGUN.phase2At); // → the phase-2 threshold: roar now
     expect(h.boss.view().anim).toBe('alerted');
     h.step(steps(0.9));
     expect(swipe(h).staggered).toBe(false); // the roar cannot be staggered…
-    expect(h.boss.poise).toBe(60); // …and takes no poise
-    h.step(steps(1.9));
-    expect(h.boss.poise).toBe(60); // without the reset, regen would have started 1.1 s ago
+    expect(h.boss.poise).toBeCloseTo(low, 9); // …and takes no poise
+    h.step(steps(SHOGUN.poiseRegenDelay - 0.1));
+    expect(h.boss.poise).toBeCloseTo(low, 9); // without the reset, regen would have started 1.1 s ago
     h.step(steps(0.5));
-    expect(h.boss.poise).toBeGreaterThan(60);
+    expect(h.boss.poise).toBeGreaterThan(low);
   });
 });
 
@@ -269,10 +273,10 @@ describe('N1 — exact shake payloads', () => {
 
   it('each threshold roar shakes with SHOGUN.roarTrauma', () => {
     const h = harness({ player: { x: 12, y: 0, z: 12 } });
-    pure(h, 2 * 0.4 * SHOGUN.hp); // 60 %
+    toFrac(h, SHOGUN.phase2At);
     expect(h.events('shake').filter((e) => e.trauma === SHOGUN.roarTrauma)).toHaveLength(1);
     h.step(steps(SHOGUN.roarTime) + 1);
-    pure(h, 2 * 0.3 * SHOGUN.hp); // 30 %
+    toFrac(h, SHOGUN.phase3At);
     expect(h.events('shake').filter((e) => e.trauma === SHOGUN.roarTrauma)).toHaveLength(2);
   });
 });

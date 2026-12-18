@@ -30,6 +30,8 @@ export interface AttackDef {
   active: number;
   recover: number;
   damage: number;
+  /** Damage when the attack was telegraphed in phase 3 (the slam: SHOGUN.slam.damageEnraged); default `damage`. */
+  damageEnraged?: number;
   knockback: number;
   /** He picks it when the player's feet are within `rangeMin`…`range` m (horizontal, centre to centre)… */
   rangeMin: number;
@@ -43,6 +45,10 @@ const DEG = Math.PI / 180;
 /** Sweep → sweep chain (phase 2+): telegraph of the chained second sweep (× enrage in phase 3) and its chance (SHOGUN). */
 export const CHAIN_TELEGRAPH = sweep.chainTelegraph;
 export const CHAIN_CHANCE = sweep.chainChance;
+/** Unreachable player overhead: after this long he walks to the point below the player and waits there. */
+export const UNREACHABLE_WAIT = 4;
+/** …stopping this close (horizontal, centre to centre) or as close as the courtyard lets him. */
+export const BELOW_DISTANCE = 0.6;
 /** A thrust ends in a wall stun when a wall contact's normal opposes the dash by more than this (deg). */
 export const WALL_STUN_ANGLE_DEG = 45;
 
@@ -70,6 +76,7 @@ export const ATTACKS: Readonly<Record<AttackId, AttackDef>> = {
     active: slam.active,
     recover: slam.recover,
     damage: slam.damage,
+    damageEnraged: slam.damageEnraged,
     knockback: slam.knockback,
     rangeMin: 0,
     range: slam.range,
