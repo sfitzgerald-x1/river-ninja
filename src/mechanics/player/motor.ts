@@ -51,7 +51,7 @@ export const LOCAL = {
   /** R7 standing: the share of the footprint that must be supported, the narrowest contributing top, the terrain grid. */
   standMinArea: 0.15,
   standMinWidth: 0.12,
-  standGrid: 15,
+  standBlock: 0.05, // m: heightfield cells finer than this are judged in blocks walkable throughout (R8)
   /** s a released key of a held keyboard diagonal still counts (M-8DIR: no facing snap on a two-key release). */
   keyReleaseGrace: 0.07,
   /** rad/s: the minimum (linear) body turn onto the heading for keyboard input — 45° in ≈ 0.065 s. */
@@ -2005,9 +2005,11 @@ export class Motor implements MotorView {
     const path = this.mantlePath;
     const to = path[path.length - 1];
     if (t >= 1 - EPS) {
-      if (!this.ctx.physics.isFree(this.bounds(this.mantleH, to))) return this.abortMantle(); // something moved in
-      if (this.inHazard(this.bounds(this.mantleH, to))) return this.abortMantle(); // (D2: a hazard over the landing)
-      if (this.occupied(to, this.mantleH)) return this.abortMantle(); // … or a living body stepped onto the landing
+      // (R8: a rejected RAISED destination rolls back to the approach side — never left up near the landing)
+      const raised = !this.vaulting && path.length > 0 && to.y > path[0].y + 0.3;
+      if (!this.ctx.physics.isFree(this.bounds(this.mantleH, to))) return this.abortMantle(raised); // something moved in
+      if (this.inHazard(this.bounds(this.mantleH, to))) return this.abortMantle(raised); // (D2: a hazard over the landing)
+      if (this.occupied(to, this.mantleH)) return this.abortMantle(raised); // … or a living body stepped onto the landing
       {
         // the SETTLED pose (onto the current support) must be free, unoccupied and outside every hazard too
         const sup0 = this.standable(to) ? this.supportUnder(to) : null;
@@ -2104,7 +2106,7 @@ export class Motor implements MotorView {
         if (low(q) && free(q)) back = q;
       }
     }
-    if (!back) back = this.safeReturn(ph); // validated ring / checkpoint / spawn search — never a rejected pose
+    if (!back) back = this.safeReturn(ph, approachSide ? startY + 0.05 : Infinity); // validated search — never a rejected pose
     if (!back) {
       // nothing validates anywhere (pathological): the designer spawn, placed on the ground
       back = { ...ph.level.spawns.player };
@@ -2190,55 +2192,127 @@ export class Motor implements MotorView {
   }
 
   /**
-   * STANDABLE support at p (R7 — ONE area rule, no centre-height cut): the support within MOVE.stepHeight below the feet
-   * covers ≥ LOCAL.standMinArea of the footprint (a 2R × 2R square) — the exact clipped top area of every walkable solid
-   * at least LOCAL.standMinWidth wide in its narrow dimension (cylinders × π/4), plus walkable terrain sampled on a
-   * LOCAL.standGrid² sub-grid of the footprint (counted only when the walkable samples span ≥ standMinWidth in both
-   * axes) — and some of it actually carries the feet (within 6 cm). Slivers, rails and needles are not contributors;
-   * stairs (any seam), slopes up to the walk limit, broad banks, beams ≥ 0.12 m, perches and decks are.
+   * STANDABLE support at p (R7 / R8 — ONE area rule, no centre-height cut): the support within MOVE.stepHeight below the
+   * feet covers ≥ LOCAL.standMinArea of the footprint (a 2R × 2R square), measured as the UNION of the supporting
+   * regions clipped to the footprint — each part of the footprint counted once:
+   *  - walkable solid tops at least LOCAL.standMinWidth wide in their narrow dimension (a cylinder as its area-equal
+   *    inscribed square), exact rectangle union;
+   *  - walkable terrain by heightfield CELL (a cell counts where its clipped part's height range meets the band and its
+   *    gradient is walkable; cells finer than LOCAL.standBlock are judged in blocks that must be walkable throughout),
+   *    grouped into 4-connected PATCHES — a patch narrower than standMinWidth in either axis contributes nothing.
+   * Slivers, rails, stacked trims, needles and aliasing ridges are not floors; stairs (any seam), slopes up to the walk
+   * limit, broad banks, beams ≥ 0.12 m, perches and decks are.
    */
   private standable(p: Vec3): boolean {
     const ph = this.ctx.physics;
     const R = BODY_R;
     const A = 4 * R * R;
     const lo = p.y - MOVE.stepHeight;
+    const hi = p.y + 0.06;
     const W = LOCAL.standMinWidth - 1e-9;
-    let area = 0;
-    let carried = false;
-    const fp: Box3 = { min: { x: p.x - R, y: lo - 0.01, z: p.z - R }, max: { x: p.x + R, y: p.y + 0.01, z: p.z + R } };
+    const x0 = p.x - R, x1 = p.x + R, z0 = p.z - R, z1 = p.z + R;
+    type Rect = [number, number, number, number]; // x0, x1, z0, z1 (clipped to the footprint)
+    const clip = (ax: number, bx: number, az: number, bz: number): Rect | null => {
+      const r: Rect = [Math.max(ax, x0), Math.min(bx, x1), Math.max(az, z0), Math.min(bz, z1)];
+      return r[1] - r[0] > 1e-9 && r[3] - r[2] > 1e-9 ? r : null;
+    };
+    // --- solids: eligible tops, clipped
+    const solids: Rect[] = [];
+    const fp: Box3 = { min: { x: x0, y: lo - 0.01, z: z0 }, max: { x: x1, y: p.y + 0.01, z: z1 } };
     for (const s of ph.querySolids(fp)) {
       const b = s.box;
       if (b.max.y < lo - EPS || b.max.y > p.y + 0.01) continue; // (a top above the feet is an obstacle, not support)
-      if (Math.min(b.max.x - b.min.x, b.max.z - b.min.z) < W) continue; // a sliver / rail: collision, not a floor
-      const ox = Math.min(b.max.x, p.x + R) - Math.max(b.min.x, p.x - R);
-      const oz = Math.min(b.max.z, p.z + R) - Math.max(b.min.z, p.z - R);
-      if (ox <= 0 || oz <= 0) continue;
-      area += ox * oz * (s.shape === 'cylinder' ? Math.PI / 4 : 1);
-      if (p.y - b.max.y <= 0.06) carried = true;
+      let bx0 = b.min.x, bx1 = b.max.x, bz0 = b.min.z, bz1 = b.max.z;
+      if (Math.min(bx1 - bx0, bz1 - bz0) < W) continue; // a sliver / rail / trim: collision, not a floor
+      if (s.shape === 'cylinder') {
+        const cx = (bx0 + bx1) / 2, cz = (bz0 + bz1) / 2;
+        const h = (Math.min(bx1 - bx0, bz1 - bz0) / 2) * Math.sqrt(Math.PI) / 2; // area-equal square half-side
+        bx0 = cx - h; bx1 = cx + h; bz0 = cz - h; bz1 = cz + h;
+      }
+      const r = clip(bx0, bx1, bz0, bz1);
+      if (r) solids.push(r);
     }
+    // --- terrain: walkable cells / blocks, then 4-connected patches
+    const terrain: Rect[] = [];
     if (!this.steepSliding) {
-      const N: number = LOCAL.standGrid;
       const t = ph.terrain;
-      let n = 0;
-      let i0 = N, i1 = -1, j0 = N, j1 = -1;
-      let touch = false;
-      for (let i = 0; i < N; i++)
-        for (let j = 0; j < N; j++) {
-          const x = p.x - R + (2 * R * i) / (N - 1);
-          const z = p.z - R + (2 * R * j) / (N - 1);
-          const h = t.height(x, z);
-          if (h < lo || h > p.y + 0.06 || t.normal(x, z).y < STEEP_NY) continue;
-          n++;
-          i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j);
-          if (Math.abs(h - p.y) <= 0.06) touch = true;
+      const d = t.data;
+      const cs = d.cellSize;
+      const blk = cs >= LOCAL.standBlock ? cs : LOCAL.standBlock; // the judged unit
+      const ox = cs >= LOCAL.standBlock ? d.originX : x0;
+      const oz = cs >= LOCAL.standBlock ? d.originZ : z0;
+      const i0 = Math.floor((x0 - ox) / blk), i1 = Math.floor((x1 - ox - 1e-9) / blk);
+      const j0 = Math.floor((z0 - oz) / blk), j1 = Math.floor((z1 - oz - 1e-9) / blk);
+      const ni = i1 - i0 + 1, nj = j1 - j0 + 1;
+      const ok = new Uint8Array(ni * nj);
+      const rects: (Rect | null)[] = new Array(ni * nj).fill(null);
+      for (let i = 0; i < ni; i++)
+        for (let j = 0; j < nj; j++) {
+          const r = clip(ox + (i0 + i) * blk, ox + (i0 + i + 1) * blk, oz + (j0 + j) * blk, oz + (j0 + j + 1) * blk);
+          if (!r) continue;
+          const pts = [[r[0], r[2]], [r[1], r[2]], [r[0], r[3]], [r[1], r[3]], [(r[0] + r[1]) / 2, (r[2] + r[3]) / 2]];
+          let mn = Infinity, mx = -Infinity, all = true;
+          for (const [x, z] of pts) {
+            const h = t.height(x, z);
+            mn = Math.min(mn, h);
+            mx = Math.max(mx, h);
+            if (h < lo || h > hi) all = false;
+          }
+          const cx = (r[0] + r[1]) / 2, cz = (r[2] + r[3]) / 2;
+          // a whole cell meets the band somewhere (coarse grids: real broad ground); a fine block must be in it throughout
+          const inBand = cs >= LOCAL.standBlock ? mx >= lo && mn <= hi : all;
+          if (!inBand || t.normal(cx, cz).y < STEEP_NY) continue;
+          ok[i * nj + j] = 1;
+          rects[i * nj + j] = r;
         }
-      const span = (2 * R) / (N - 1);
-      if (n && (i1 - i0) * span >= W && (j1 - j0) * span >= W) {
-        area += (n / (N * N)) * A;
-        if (touch) carried = true;
+      const seen = new Uint8Array(ni * nj);
+      for (let k = 0; k < ni * nj; k++) {
+        if (!ok[k] || seen[k]) continue;
+        const comp: number[] = [];
+        const stack = [k];
+        seen[k] = 1;
+        let ax = Infinity, bx = -Infinity, az = Infinity, bz = -Infinity;
+        while (stack.length) {
+          const c = stack.pop()!;
+          comp.push(c);
+          const r = rects[c]!;
+          ax = Math.min(ax, r[0]); bx = Math.max(bx, r[1]); az = Math.min(az, r[2]); bz = Math.max(bz, r[3]);
+          const ci = Math.floor(c / nj), cj = c % nj;
+          for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const a = ci + di, bb = cj + dj;
+            if (a < 0 || a >= ni || bb < 0 || bb >= nj) continue;
+            const n = a * nj + bb;
+            if (ok[n] && !seen[n]) {
+              seen[n] = 1;
+              stack.push(n);
+            }
+          }
+        }
+        if (bx - ax < W || bz - az < W) continue; // a patch narrower than standMinWidth: not a floor
+        for (const c of comp) terrain.push(rects[c]!);
       }
     }
-    void carried; // (a grounded body mid step-down rests between treads for a tick: the area within stepHeight decides)
+    // --- the union, each part once (terrain cells never overlap each other; solids may overlap anything)
+    let area = 0;
+    for (const r of terrain) area += (r[1] - r[0]) * (r[3] - r[2]);
+    if (solids.length) {
+      const xs = [...new Set(solids.flatMap((r) => [r[0], r[1]]))].sort((a, b) => a - b);
+      const zs = [...new Set(solids.flatMap((r) => [r[2], r[3]]))].sort((a, b) => a - b);
+      for (let i = 0; i + 1 < xs.length; i++)
+        for (let j = 0; j + 1 < zs.length; j++) {
+          const cx = (xs[i] + xs[i + 1]) / 2, cz = (zs[j] + zs[j + 1]) / 2;
+          if (!solids.some((r) => cx > r[0] && cx < r[1] && cz > r[2] && cz < r[3])) continue;
+          const cell = (xs[i + 1] - xs[i]) * (zs[j + 1] - zs[j]);
+          // (already counted as terrain? subtract the overlap so the footprint part counts once)
+          let over = 0;
+          for (const r of terrain) {
+            const w = Math.min(xs[i + 1], r[1]) - Math.max(xs[i], r[0]);
+            const h = Math.min(zs[j + 1], r[3]) - Math.max(zs[j], r[2]);
+            if (w > 0 && h > 0) over += w * h;
+          }
+          area += cell - over;
+        }
+    }
     return area >= LOCAL.standMinArea * A - 1e-9;
   }
 
@@ -3236,7 +3310,7 @@ export class Motor implements MotorView {
    * MOVE.safeReturnRadius), then the last safe ground and its rings, then the checkpoint, then the level spawn — each
    * accepted only at its settled, validated pose. Null when nothing anywhere validates.
    */
-  safeReturn(ph: SimContext['physics']): Vec3 | null {
+  safeReturn(ph: SimContext['physics'], capY = Infinity): Vec3 | null {
     // M-RETURN: a return goes to the bank the player came from, never UP — every candidate around the shore / the last
     // safe ground settles no more than LOCAL.returnMaxRise above that base (and placedSafe refuses any candidate the
     // footprint placement would lift more than a step: a footprint straddling a wall is rejected, not raised)
@@ -3260,7 +3334,8 @@ export class Motor implements MotorView {
     cands.push({ c: { ...ph.level.spawns.player }, maxY: Infinity });
     for (const { c, maxY } of cands) {
       const placed = this.placedSafe(c, ph);
-      if (placed && placed.y <= maxY + 1e-9) return placed;
+      // (R8: never onto a living body; a caller's height cap — a mantle rollback never ends above the move's start)
+      if (placed && placed.y <= Math.min(maxY, capY) + 1e-9 && !this.occupied(placed, STAND_HEIGHT)) return placed;
     }
     return null;
   }
