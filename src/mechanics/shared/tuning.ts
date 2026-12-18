@@ -679,7 +679,8 @@ export const ABILITY = {
   berserk: {
     duration: 5, // s INVINCIBLE: no damage, no hitstun, no knockback, no stagger, no burn ticks; hits on him "deflect"
     cooldown: 30, // s, counted from the PRESS (ruled: up 5 s in every 30; AbilityView.active shows the 5 s, cooldown the rest)
-    damageMul: 1, // no damage boost: invincibility is the whole ability
+    damageMul: 1, // no damage boost per hit
+    attackRate: 2, // user: "Berserk should also up your rate of attack by double" — every timed part of a MELEE swing (start-up, active, recovery, the heavy's charge time) runs at this rate while Berserk is active; damage per hit unchanged; the input buffer stays in real seconds; throws, Fire casts, dodges and movement are not sped up
     hazardReturn: true, // deep water / kill plane still return him to safe ground — without costing a pip
   },
   fire: {
@@ -700,25 +701,42 @@ export const ABILITY = {
     lift: 0.25,
     selfSafe: true, // never hurts or pushes the player
     burn: 0, // s of burning ground left behind: none (area denial is the Empress's and the Shogun's)
+    // HOLD TO CHARGE (user: "if you hold down the key, after a second it charges up - you can use up to 3 charges to
+    // get a larger area of effect and damage"). Released before levelTimes[0] = a tap (level 1, the numbers above).
+    // Held: level 2 at levelTimes[0], level 3 at levelTimes[1], never past the charges he owns; charges are spent on
+    // RELEASE; a dodge, a stagger or death cancels the cast and spends nothing. While holding: upper body only,
+    // movement capped at holdSpeedMul × run speed, no sprint. One bolt leaves on release (or `startup` after the
+    // press, whichever is later).
+    levelTimes: [1.0, 1.75], // s held → level 2, level 3
+    holdSpeedMul: 0.55,
+    levels: [
+      { charges: 1, burstRadius: 3.5, damage: 18, splashDamage: 18, poise: 25, splashPoise: 25, castBreakWeight: 2, knockback: 10 },
+      { charges: 2, burstRadius: 5.0, damage: 32, splashDamage: 26, poise: 45, splashPoise: 35, castBreakWeight: 3, knockback: 12 },
+      { charges: 3, burstRadius: 6.5, damage: 48, splashDamage: 36, poise: 70, splashPoise: 50, castBreakWeight: 4, knockback: 14 }, // per charge less than three taps on one target (48 vs 54): it buys area, one big hit and poise; breaks a boss's cast alone
+    ],
   },
   phase: {
-    // ONE charge, spent in halves (user: "phasing in a direction to teleport only uses half a charge"; standing still
-    // "makes you invisible and undetectable for up to 5 seconds until you attack again. This uses your phase charge fully").
-    recharge: 10, // s after the last use (a teleport, or the END of an invisibility) the charge is full again
+    // USER (17:08 / 17:09): "you get unlimited phase forward and you can even use it mid air to move forward. If used
+    // while stationairy, it makes you disappear for 15 seconds and you become undetectable. You break it if you
+    // attack/assassinate from the invisible mode" · "the invisible mode from phase will be the only part that has
+    // charge now". So: the directional step is FREE (ground and air); ONE charge, spent only by the invisibility.
+    recharge: 10, // s after the END of an invisibility the charge is full again (one cycle: up to 15 + 10 s)
     stickDeadzone: 0.3, // stick beyond this → directional phase; inside it → still phase
-    // --- directional: an instant ink-swipe teleport, 0.5 charge ---
-    stepCost: 0.5,
+    // --- directional: an instant ink-swipe teleport, FREE ---
+    stepCost: 0,
+    stepLockout: 0.5, // s between two steps (my lever, not a user number): 6 m per 0.5 s = 12 m/s, just under sprint (12.5), so stepping is a dodge and a gap-crosser, not a faster way to run
+    airSteps: Infinity, // per airtime: unlimited (the lockout applies). An air step carries him `distance` forward and KEEPS his vertical speed: it never adds height, never cancels a fall, never restores the double jump or the air dash
     distance: 6, // m in the stick direction (camera-relative)
     minDistance: 1.5, // shortened below this by geometry → refused (no charge spent)
     vanish: 0.1, // s gone (`presence` 0; `teleport` vanish / appear events)
     iframes: 0.2, // s invulnerable from the press: EXACTLY 12 ticks at 60 Hz
-    iframeGap: 0.15, // s that must separate two protected windows (a step's, a dodge's) in either order: a step inside the gap moves without i-frames; a dodge waits it out
-    safeDrop: 4, // m: standable, hazard-free ground within this below the end point (air phases allowed)
+    iframeGap: 0.8, // s that must separate two protected windows (a step's, a dodge's) in either order: a step inside the gap moves WITHOUT i-frames; a dodge waits it out. Was 0.15 when a step cost half a charge; with free steps 0.15 would be 40 % invulnerability for a masher (my lever; the benches decide its final value)
+    safeDrop: Infinity, // was 4 m of standable ground required below an end point: gone — an air step is free air movement (never into a solid, a body or a kill volume; the fire-safe end rule applies to the end and the landing column below it)
     keepSpeed: true,
     // never through solids or closed gates (clear chest line), never into a body, deep water or a kill volume
     // --- still: invisible and undetectable, the whole charge ---
     stillCost: 1,
-    invisible: 5, // s at most; ends on ANY attack (swipe, charge release, throw, fire, drop, sprint / slide attack,
+    invisible: 15, // s at most; ends on ANY attack (swipe, charge release, throw, fire, drop, sprint / slide attack,
     // assassination), on taking damage (area attacks and fire can still hit him) or on a hazard. Moving, jumping,
     // parkour, dodging and Berserk do NOT end it. While invisible: never seen, noise 0, untargetable, passes
     // through bodies; `presence` 0.25 (a ghost to the player's own eyes).
