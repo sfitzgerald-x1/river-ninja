@@ -42,6 +42,8 @@ const POND_RIM = 3;
 
 /** Open valley floor kept round every pad, path and the river (m) before the sides rise. */
 const FLOOR_MARGIN = 26;
+/** The journey's leg 2: the valley floor reaches this far (m) past its features (the pilot: a carved valley 35–60 m). */
+const J_FLOOR_MARGIN = 8;
 /** The landform pass leaves this much ground on both sides of a shelf step alone (no height change, no solid): a
  *  5.5 m tor + a double jump must not reach the top of a 7 m band. */
 const SEAL_KEEP = 10;
@@ -381,9 +383,16 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       hi[r] = Math.max(hi[r], x1);
     }
   };
+  // THE JOURNEY'S LEG 2 (the pilot): a carved valley 35–60 m wide (≈ 90 m at the hamlet) — its features ± 8 m, not
+  // the legacy ± 26 m; the hilltop sight lines (500 m off now) do not widen it
+  const J = journeyOf(layout);
+  const j2 = J ? journeyBand(layout) : null;
+  const inJ = (z: number) => !!j2 && z > j2.z0 && z < j2.z1;
+  const fm = (z: number) => (inJ(z) ? J_FLOOR_MARGIN : FLOOR_MARGIN);
   for (const s of layout.stops) {
     const p = s.pad ?? { x0: s.centre[0] - 6, z0: s.centre[1] - 6, x1: s.centre[0] + 6, z1: s.centre[1] + 6 };
-    mark(p.x0 - FLOOR_MARGIN, p.x1 + FLOOR_MARGIN, p.z0 - 10, p.z1 + 10);
+    const m = fm((p.z0 + p.z1) / 2);
+    mark(p.x0 - m, p.x1 + m, p.z0 - (inJ(p.z0) ? 4 : 10), p.z1 + (inJ(p.z1) ? 4 : 10));
   }
   for (const q of paths)
     for (let i = 0; i + 1 < q.pts.length; i++) {
@@ -393,7 +402,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       for (let k = 0; k <= n; k++) {
         const x = a.x + ((b.x - a.x) * k) / n;
         const z = a.z + ((b.z - a.z) * k) / n;
-        mark(x - q.p.width / 2 - FLOOR_MARGIN, x + q.p.width / 2 + FLOOR_MARGIN, z - 2, z + 2);
+        mark(x - q.p.width / 2 - fm(z), x + q.p.width / 2 + fm(z), z - 2, z + 2);
       }
     }
   for (let i = 0; i + 1 < river.length; i++) {
@@ -404,7 +413,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       const x = a.x + ((b.x - a.x) * k) / n;
       const z = a.z + ((b.z - a.z) * k) / n;
       const rw = riverWidthAt(layout, z) / 2;
-      mark(x - rw - FLOOR_MARGIN, x + rw + FLOOR_MARGIN, z - 2, z + 2);
+      mark(x - rw - fm(z), x + rw + fm(z), z - 2, z + 2);
     }
   }
   mark(pond.centre[0] - pond.rx - 14, pond.centre[0] + pond.rx + 14, pond.centre[1] - pond.rz - 10, pond.centre[1] + pond.rz + 10);
@@ -414,6 +423,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     for (let k = 0; k <= n; k++) {
       const x = fx + ((tx - fx) * k) / n;
       const z = fz + ((tz - fz) * k) / n;
+      if (J && (inJ(z) || z > (j2?.z1 ?? Infinity))) continue;
       mark(x - 8, x + 8, z - 2, z + 2);
     }
   }
@@ -635,6 +645,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       const gr = groups[g0];
       shelfY[i] = gr.lo === gr.hi ? gr.lo : clamp(srcY[g0][i], gr.lo, gr.hi);
     }
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('mesa', tc);
   // AN ARENA'S SHELF REACHES ONLY 4 m PAST ITS OWN FLOOR (the A2 "mesa": A2's shelf ran on north of its court and
   // annex up the whole west valley floor as a flat bare plain, the thousand gates' cut wall standing in it as a
   // free-standing block): beyond its floor in the climb's direction (north of its pads and annexes + 4 m), more than
@@ -890,6 +901,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     const r = Math.round((z - tc.originZ) / tc.cellSize);
     return c < 0 || r < 0 || c >= cols0 || r >= tc.rows ? -1 : labelPre[r * cols0 + c];
   };
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('cutwalls', tc);
   // CUT WALLS, re-imposed after every cleanup: beside each climbing leg (above its foot shelf) the band from its floor's
   // edge to 4 m beyond takes the leg's upper group (pads and annexes excepted) — a cut's wall can never erode away, and
   // nothing lies level with the cut floor beyond a seal
@@ -921,6 +933,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
         shelfY[i] = gr.lo === gr.hi ? gr.lo : Math.max(gr.lo, Math.min(gr.hi, y));
       });
     }
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('funnel', tc);
   // THE CUT'S MOUTH IS A FUNNEL (the lead: "round the corner in plan with a ≥ 6 m radius … no peak at a cut's
   // corner"): where a climbing leg first rises out of its foot shelf (P), the upper shelf's corners either side of the
   // cut are rounded away with a quarter circle of radius FUNNEL_R tangent to the face and to the cut's wall — the
@@ -1055,6 +1068,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     }
     bdist[i] = v;
   }
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('lines', tc);
   // CONTAINMENT LINES: the steps between each arena's shelf group (but the last arena's) and the groups above it
   const arenaGroups = layout.stops
     .filter((s) => s.boss && s.pad)
@@ -1406,6 +1420,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     // the lane floor follows the path's own heights (a flat stretch, then the first treads of a stair)
     carveCut(cq.name, L, cq.axis, y0, y1, 0, (u) => (cq.axis === 'z' ? pathYAt(mx, u) : pathYAt(u, mz)));
   }
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('ravine', tc);
   // THE RAVINE OPENS TO THE SKY (T-ART 1): beside a ravine's lanes (wallHeight ≥ 7), above RAVINE_SHEER m over the
   // floor — out of every reach — the sides LEAN BACK at ≈ 64° with an unstandable setback (≈ 56°) every 3 m (strata),
   // so light comes down and the rim is no ruler line; only ever lowers, never inside a lane or over another path
@@ -1440,6 +1455,13 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     const DEPTH = 5.5;
     const RAMP = 9.5;
     const sitesL = layoutSites(layout);
+    const jKeep: Rect[] = J
+      ? [
+          ...J.paddies.map((q) => q.rect),
+          ...[J.millBrook, J.sideStream].map((st) => ({ x0: Math.min(...st.points.map((q) => q[0])), z0: Math.min(...st.points.map((q) => q[2])), x1: Math.max(...st.points.map((q) => q[0])), z1: Math.max(...st.points.map((q) => q[2])) })),
+          { x0: Math.min(J.gap.from[0], J.gap.to[0]) - 6, z0: Math.min(J.gap.from[1], J.gap.to[1]) - 6, x1: Math.max(J.gap.from[0], J.gap.to[0]) + 6, z1: Math.max(J.gap.from[1], J.gap.to[1]) + 6 },
+        ]
+      : [];
     const riverD = (x: number, z: number) => Math.min(...river.slice(0, -1).map((a, k) => segNear(a.x, a.z, river[k + 1].x, river[k + 1].z, x, z).d));
     let best: { score: number; L: Rect; axis: 'x' | 'z'; rim: number } | null = null;
     for (let r = 8; r < tc.rows - 8; r += 3)
@@ -1464,6 +1486,8 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
             continue;
           const fb = box3(F.x0, -1e4, F.z0, F.x1, 1e4, F.z1);
           if (siteTouching(sitesL, fb)) continue;
+          // (never on the journey's own features: the hamlet's paddies and brook, the side stream, the gap)
+          if (jKeep.some((q) => F.x1 > q.x0 - 8 && F.x0 < q.x1 + 8 && F.z1 > q.z0 - 8 && F.z0 < q.z1 + 8)) continue;
           let ok = true;
           let lo = Infinity;
           let hi = -Infinity;
@@ -1510,6 +1534,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     grid: { originX: tc.originX, originZ: tc.originZ, cellSize: tc.cellSize, cols: tc.cols, rows: tc.rows },
   };
   RELIEF.set(tc, info);
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('relief-pre-rims', tc);
   containmentRims(tc, info);
   return info;
 }
@@ -1851,7 +1876,17 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
         q.push(j);
       }
     }
-    for (let i = 0; i < N; i++) if (walk[i] && containD[i] <= CONTAIN.reachH + cs) lowStand[i] = 1;
+    // (and on its own shelf's ground: a vertex labelled low but standing > 4 m over its shelf is the upper shelf's — a
+    // cut wall's top vertex carrying the arena's label raised a line 8 m over the upper shelf itself: a 12 m tower)
+    for (let i = 0; i < N; i++) {
+      if (!walk[i] || containD[i] > CONTAIN.reachH + cs) continue;
+      if (H[i] > info.shelf(tc.vx(i % cols), tc.vz(Math.floor(i / cols))) + 4) {
+        // (one level with an UPPER-labelled neighbour: the upper shelf's own ground)
+        const c = i % cols;
+        if ([c > 0 ? i - 1 : -1, c < cols - 1 ? i + 1 : -1, i - cols, i + cols].some((j) => j >= 0 && j < N && label[j] > label[i] && Math.abs(H[j] - H[i]) < 0.6)) continue;
+      }
+      lowStand[i] = 1;
+    }
   }
   const isPad = (x: number, z: number) => padsAndAnnexes.some((p) => x >= p.x0 && x <= p.x1 && z >= p.z0 && z <= p.z1);
   const raise: [number, number][] = [];
@@ -1899,6 +1934,7 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
             if (H[j] > to && H[j] - to <= 1.5 && !isPad(tc.vx(cc), tc.vz(rr)) && pathD[j] > PATH_SHOULDER + 0.2 && surfaceAt(tc.vx(cc), tc.vz(rr)) === null) lowerTo[j] = Math.min(lowerTo[j], to);
             continue;
           }
+          if ((globalThis as any).__RIMDBG && H[j] + CONTAIN.rule + 0.2 > need && Math.abs(x + 24) < 6 && Math.abs(z - 264) < 4) console.log('RIMSRC', x, z, tc.vx(cc), tc.vz(rr), H[j].toFixed(2), label[j], info.shelf(tc.vx(cc), tc.vz(rr)).toFixed(1));
           need = Math.max(need, H[j] + CONTAIN.rule + 0.2);
         }
       if (sY === null && need > H[i]) raise.push([i, need]);
@@ -1917,6 +1953,7 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
       front.push([fi, H[fi]]);
     }
     if (!front.length) continue;
+    if ((globalThis as any).__RIMDBG) console.log('RIMSEAL', sb.arena, JSON.stringify(s0), JSON.stringify(front.map(([fi, fh]) => [tc.vx(fi % cols), tc.vz(Math.floor(fi / cols)), +fh.toFixed(2)])));
     const NR2 = Math.ceil(CONTAIN.reachH / cs);
     for (const [fi, fh] of front) {
       const fc = fi % cols;
@@ -1948,6 +1985,7 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
   for (const [i, v] of raise) {
     const def = v - H[i];
     if (!(def > 0)) continue;
+    if ((globalThis as any).__RIMDBG && Math.abs(tc.vx(i % cols) + 24) < 8 && Math.abs(tc.vz(Math.floor(i / cols)) - 266) < 6) console.log('RIMRAISE', tc.vx(i % cols), tc.vz(Math.floor(i / cols)), H[i].toFixed(2), v.toFixed(2));
     const c0 = i % cols;
     const r0 = (i - c0) / cols;
     for (let dr = -RB; dr <= RB; dr++)
@@ -2569,7 +2607,16 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // interpolated surface up the fall — the hazard returns him to safe ground first)
   [...plunges].sort((a, b) => b.drop - a.drop).slice(0, 2).forEach((p) => (p.hazard = true));
   for (const p of plunges) if (info.containD[clamp(Math.round((p.z - tc.originZ) / tc.cellSize), 0, tc.rows - 1) * tc.cols + clamp(Math.round((p.x - tc.originX) / tc.cellSize), 0, tc.cols - 1)] < 6) p.hazard = true;
-  const river: River = { points: rp.map((p) => ({ x: p.x, y: p.z })), widths: rp.map((p) => riverWidthAt(layout, p.z)), surfaceY: rp.map((p) => p.y), flow: 1.4 };
+  const J = journeyOf(layout);
+  if (J)
+    rp.forEach((p, k) => {
+      const d = J.depths.find((q) => Math.hypot(q.x - p.x, q.z - p.z) < 0.5);
+      if (d) depths[k] = d.depth;
+    });
+  const jWidth = (p: { x: number; z: number }) => J?.widths.find((q) => Math.hypot(q.x - p.x, q.z - p.z) < 0.5)?.width;
+  const river: River = { points: rp.map((p) => ({ x: p.x, y: p.z })), widths: rp.map((p) => jWidth(p) ?? riverWidthAt(layout, p.z)), surfaceY: rp.map((p) => p.y), flow: 1.4 };
+  // THE JOURNEY'S GROUND before the carve: the hanging valley's notch, the paddies' terraces
+  if (J) journeyGround(tc, info, J);
   const inPond = (x: number, z: number, grow = 0) => ((x - pond.centre[0]) / (pond.rx + grow)) ** 2 + ((z - pond.centre[1]) / (pond.rz + grow)) ** 2 < 1;
   const prev = tc.riverShaper;
   const before = tc.heights;
@@ -2582,6 +2629,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     return prev ? prev(target, k) : target;
   };
   tc.carveRiver(river, { depths, bankReach: 10 });
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('carve', tc);
   tc.riverShaper = prev;
   // every wet vertex stays ≥ 0.4 m below the surface (the falls' steps: the carve interpolates across them)
   {
@@ -2701,32 +2749,46 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   const pondRec: River = { points: pts, widths, surfaceY: pts.map(() => pond.surfaceY), flow: 0 };
   // THE FOREST WALKS (the thousand gates at grade, not in a trench) — before the carve and the rims judge the ground
   gradeWalk(tc, info);
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('gradeWalk', tc);
   // every sheer face outside the declared features becomes slope (before the rims: they measure the filled ground)
   // (alternated: the rims lift the upper side where the fill's foot came near; the fill then carves the new step —
   // twice, ending on the fill so no face is left)
   carveSteps(tc, info, [river]);
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('carve1', tc);
   // the escarpments' art (talus foot, rolling top) before the rims measure them
   escarpmentArt(tc, info, [river]);
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('escArt', tc);
   // the carve made new line cells beside the channels: the rims again
   containmentRims(tc, info);
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('rims1', tc);
   carveSteps(tc, info, [river]);
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('carve2', tc);
   containmentRims(tc, info);
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('rims2', tc);
   carveSteps(tc, info, [river]);
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('carve3', tc);
   // (a last rims pass: its tilt is gentle — no face — and the margin is the rims' to keep)
   containmentRims(tc, info);
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('rims3', tc);
   // THE AIR RULE (the motor's measured long jumps): the low side's standable ground within the air reach of a line
   // comes down until no long jump lands beyond it (with 2 m to spare)
   airCaps(tc, info, [river]);
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('airCaps', tc);
   // (the caps' lean-back may take a line's top vertex down with the hillside — they carry the low side's label — so the
   // rims measure the line again over the capped ground: ≥ 8.2 m over every standable low cell within reach)
   containmentRims(tc, info);
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('rims4', tc);
   // THE RIMS BESIDE THE GATE POSTS: the cut walls round each seal come up to its lintel's top beside the posts
   gatePostRims(tc, info);
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('posts', tc);
   // THE TEMPLE GROUND (last: the open stair's retaining terraces, the court's soft edges and the hilltop's lip)
   templeGround(tc, info);
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('temple', tc);
   // T-ART 2: the hard lines' rims roll and rag (raise only: margins only grow); the spill's terraces round
   rimRoll(tc, info);
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('rimRoll', tc);
   spillRound(tc, info, river, fallAfter);
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('spill', tc);
   const split = splitAtFalls(river, fallAfter);
   const falls = split.falls;
   {
@@ -2739,6 +2801,12 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // drew a river sheet above the pond); its last 12 m ease down to that level and WIDEN to 1.8× so the shoreline
   // curves into the mouth; a reach leaving the pond starts at the shoreline the same way round
   const reaches = mouthReaches(split.reaches, layout.pond);
+  // THE JOURNEY'S OWN WATER: the pond's side stream and its fall, the mill brook and its drop, the paddies (still)
+  if (J) {
+    const jw = journeyWater(tc, J);
+    reaches.push(...jw.reaches);
+    falls.push(...jw.falls);
+  }
   // the mouths' banks round into the water (no faceted wedge standing in the shallows)
   mouthRound(tc, info, reaches, layout.pond);
   // THE POND'S OUTFLOW the same way round: a fall whose lip stands on the pond's edge (its spill) is fed by a short
@@ -2766,6 +2834,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // height (the upper reach, the pond): its start moves downstream 1 m at a time (≤ 14 m)
   for (let k = 1; k < reaches.length; k++) {
     const rv = reaches[k];
+    if (rv.flow === 0) continue;
     const others = [...reaches.filter((_, j) => j !== k), pondRec].map((o) => new RiverIndex(o, 12));
     for (let step = 0; step < 14 && rv.points.length >= 2; step++) {
       const s0 = rv.points[0];
@@ -2797,7 +2866,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     });
   }
   // each reach that starts in a plunge pool: its first metres' bed under its surface (the pool reaches that far)
-  for (const rv of reaches.slice(1)) {
+  for (const rv of reaches.slice(1).filter((q) => q.flow > 0)) {
     const s0 = rv.points[0];
     const sy = rv.surfaceY[0];
     tc.forEachIn(rectXZ(s0.x - 3, s0.y - 3, s0.x + 3, s0.y + 3), (i, x, z) => {
@@ -2815,6 +2884,24 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     flatBends(rv);
     keepDepth(tc, b2, rv);
   }
+  // A TRIBUTARY JOINS AT ONE LEVEL: a flowing reach that ends inside another flowing reach's water ends at that water's
+  // surface there (± 0 — the mill brook into the river), its last segment easing to it
+  for (const rv of reaches) {
+    if (rv.flow === 0) continue;
+    const n = rv.points.length;
+    const e = rv.points[n - 1];
+    for (const o of reaches) {
+      if (o === rv || o.flow === 0) continue;
+      const k = new RiverIndex(o, 8).sample(e.x, e.y);
+      if (!k || k.dist > k.halfWidth) continue;
+      // (the last segment flat at that level: inside the overlap the two surfaces are one)
+      if (rv.surfaceY[n - 1] >= k.surfaceY && (n < 2 || rv.surfaceY[n - 2] >= k.surfaceY)) {
+        rv.surfaceY[n - 1] = k.surfaceY;
+        if (n >= 3 && rv.surfaceY[n - 3] >= k.surfaceY) rv.surfaceY[n - 2] = k.surfaceY;
+      }
+      break;
+    }
+  }
   // BANKS MEET THE WATER'S EDGES: every record (with its round end caps) covers water no deeper than WATER_MAX_DEPTH;
   // ground under it that falls further away (a gorge or a fall face beyond a lip, the pond's ring past the spill) comes
   // up to 0.25 m over the surface — a dry edge, never water hanging over a drop (World Art's spill frame)
@@ -2825,18 +2912,27 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     const ix = new RiverIndex(rec, hw + 1);
     tc.forEachIn(rectXZ(Math.min(...xs) - hw - 1, Math.min(...zs2) - hw - 1, Math.max(...xs) + hw + 1, Math.max(...zs2) + hw + 1), (i, x, z) => {
       const k = ix.sample(x, z);
-      if (!k || k.dist > k.halfWidth + 0.5) return;
+      // (+ 2.5 m: the validator samples between vertices — a vertex just outside the cap with its neighbour inside
+      // interpolates a deep column under the cap's edge: the falls' lips)
+      if (!k || k.dist > k.halfWidth + 2.5) return;
       if (k.surfaceY - H[i] > WATER_MAX_DEPTH) H[i] = k.surfaceY + 0.25;
     });
   }
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('banks', tc);
   // (the roughening is withdrawn — the lead's ruling replaced it by the carved slopes and the escarpments)
   const rough: CliffRoughening = { skyline: 0, buttress: 0, painted: 0, maxRaise: 0 };
   benchRoads(tc, info, [...reaches, pondRec]);
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('bench', tc);
+  // the journey's ford (a paved bed) and the washed-out gap (the road gone over the pool; the way back up)
+  if (J) journeyAfterBench(tc, info, J, [...reaches, pondRec]);
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('jafter', tc);
   // the spawn frame's gorge lip (the user's opening shot): no ruler-straight edge, no slab face
   spawnGorgeLip(tc, info, [...reaches, pondRec]);
   // (and nothing hidden under it, and banks a runner can leave and enter: no bar, the pond's shore a ramp)
   noBars(tc, [...reaches, pondRec], falls);
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('noBars', tc);
   pondShoreRamp(tc, info, pondRec, layout.pond);
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('pondShore', tc);
   paintSlopes(tc);
   // (no face limiter any more: `carveSteps` fills every face outside the declared features — lowering cascaded off the
   // gorges' rims into the floor)
@@ -3442,6 +3538,21 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
   }
   info.fallWork = fallWork;
   info.keepOut.push(...keep);
+  // (no wedge gap between two cuts' wall pieces where their lanes meet: a gap < 0.8 m is closed — the one piece reaches
+  // to the other)
+  {
+    const walls = b.solids.filter((s) => s.group === CUT_WALL_GROUP);
+    for (const a of walls)
+      for (const c of walls) {
+        if (a === c) continue;
+        const ov = (p0: number, p1: number, q0: number, q1: number) => Math.min(p1, q1) - Math.max(p0, q0);
+        if (ov(a.box.min.y, a.box.max.y, c.box.min.y, c.box.max.y) <= 0) continue;
+        const gx = c.box.min.x - a.box.max.x;
+        if (gx > 0 && gx < 0.8 && ov(a.box.min.z, a.box.max.z, c.box.min.z, c.box.max.z) > 0) a.box.max.x = c.box.min.x;
+        const gz = c.box.min.z - a.box.max.z;
+        if (gz > 0 && gz < 0.8 && ov(a.box.min.x, a.box.max.x, c.box.min.x, c.box.max.x) > 0) a.box.max.z = c.box.min.z;
+      }
+  }
   return keep;
 }
 
@@ -3464,6 +3575,14 @@ export function layoutSites(layout: AscentLayout): Site[] {
   out.push({ kind: 'pad', name: 'mirror pond', rect: { x0: pd.centre[0] - pd.rx, z0: pd.centre[1] - pd.rz, x1: pd.centre[0] + pd.rx, z1: pd.centre[1] + pd.rz }, margin: 4 });
   for (const b of layout.bells) out.push({ kind: 'post', name: `bell ${b.stop}`, line: [b.at], margin: 3 });
   for (const g of layout.groups) out.push({ kind: 'post', name: `group ${g.id}`, line: [g.at], margin: 3 });
+  // the journey's own features: the paddies, the mill brook, the side stream, the washed-out gap
+  const J = journeyOf(layout);
+  if (J) {
+    J.paddies.forEach((q, k) => out.push({ kind: 'pad', name: `paddy ${k + 1}`, rect: q.rect, margin: 2 }));
+    out.push({ kind: 'route', name: 'mill brook', line: J.millBrook.points.map((q) => [q[0], q[2]] as [number, number]), margin: J.millBrook.width / 2 + 2 });
+    out.push({ kind: 'route', name: 'side stream', line: J.sideStream.points.map((q) => [q[0], q[2]] as [number, number]), margin: J.sideStream.width / 2 + 2 });
+    out.push({ kind: 'route', name: 'the washed-out gap', line: [[...J.gap.from], [...J.gap.to]], margin: 6 });
+  }
   return out;
 }
 
@@ -3530,6 +3649,8 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
   const hf = new Heightfield(terrain);
   const layout = info.layout;
   const river = new RiverIndex({ points: layoutRiver(layout).points.map((p) => ({ x: p.x, y: p.z })), widths: layoutRiver(layout).points.map((p) => riverWidthAt(layout, p.z)), surfaceY: layoutRiver(layout).points.map((p) => p.y), flow: 1 }, 40);
+  const Jb = journeyOf(layout);
+  const jWet = Jb ? [Jb.sideStream, Jb.millBrook].map((st) => new RiverIndex({ points: st.points.map((q) => ({ x: q[0], y: q[2] })), widths: st.points.map(() => st.width), surfaceY: st.points.map((q) => q[1]), flow: 1 }, 20)) : [];
   const pond = layout.pond;
   const gates = layout.paths.find((p) => p.id === 'thousand-gates');
   const sightLines = sightTargets(layout);
@@ -3585,6 +3706,15 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
     if (pq < 1.02) return { kind: 'none', density: 0, noClimbable: true };
     const rv = river.sample(x, z);
     if (rv && rv.dist < rv.halfWidth + 1.5) return { kind: 'none', density: 0, noClimbable: true };
+    // (the journey's own water: the side stream, the mill brook, the paddies)
+    if (
+      jWet.some((w) => {
+        const h = w.sample(x, z);
+        return !!h && h.dist < h.halfWidth + 1.5;
+      }) ||
+      (Jb?.paddies.some((q) => x >= q.rect.x0 - 1 && x <= q.rect.x1 + 1 && z >= q.rect.z0 - 1 && z <= q.rect.z1 + 1) ?? false)
+    )
+      return { kind: 'none', density: 0, noClimbable: true };
     const slope = hf.slopeDeg(x, z);
     // sheer rock: bare far from the paths; beside a path (a cut's faces and lips) shrubs, ferns and hanging grass —
     // dense, never climbable (noClimbable: true)
@@ -3723,6 +3853,15 @@ export function buildAscentPreview(
   b.river(water.pond);
   // (`Level.falls` is the captain's — branch captain/level-falls; until it is on main the preview sets it via a shim)
   for (const hz of ascentWaterHazards(water, b.hf, bounds)) b.zone('deepWater', hz.box, hz.tag);
+  // THE PADDIES (the lead's ruling): each terrace a 'grass' zone tagged 'paddy' (standing rice hides a sneaking player —
+  // the stealth way into the hamlet) and one 'reeds' decor tagged 'paddy' at its centre on the water (World Art's marker:
+  // rice rows, one water pass)
+  const JF = journeyOf(layout);
+  if (JF)
+    for (const p of JF.paddies) {
+      b.zone('grass', box3(p.rect.x0, p.surfaceY - 0.4, p.rect.z0, p.rect.x1, p.surfaceY + 1.0, p.rect.z1), 'paddy');
+      b.decorAt('reeds', (p.rect.x0 + p.rect.x1) / 2, (p.rect.z0 + p.rect.z1) / 2, { y: p.surfaceY, tag: 'paddy' });
+    }
   // the hilltop's edge: a kill volume under the drop behind the court (falling off returns him)
   const te = templeEdge(info);
   if (te) b.zone('killVolume', te.kill, 'hilltop edge');
@@ -3770,6 +3909,7 @@ export function buildAscentPreview(
   const hookSolids = b.solids.slice(n0).map((s) => s.id);
   // natural rock is not a box (the captain's rule): every rock box but the parkour faces becomes round
   const rounded = roundRocks(b);
+  dropWetRocks(b, [...water.reaches, water.pond], water.falls);
   const biome = ascentBiome(b.terrain, info);
   let slopeForest: Record<string, number> = {};
   // PER-LEG PLANTING: each leg's planting is its own pass, seeded by (seed, leg, pass) — a leg rebuilt alone plants
@@ -5809,6 +5949,14 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
       }
     }
   }
+  const J = journeyOf(L);
+  if (J) {
+    const lip = J.sideStream.points[J.sideStream.fallAt];
+    list.push({ kind: 'gorge', name: "the pond's waterfall (the side stream's fall from its hanging valley)", rect: { x0: lip[0] - 12, z0: lip[2] - 12, x1: lip[0] + 12, z1: lip[2] + 12 } });
+    const [fx, fz] = J.gap.from;
+    const [gx, gz] = J.gap.to;
+    list.push({ kind: 'gorge', name: 'the washed-out gap (the bench ends over the pool)', rect: { x0: Math.min(fx, gx) - 6, z0: Math.min(fz, gz) - 6, x1: Math.max(fx, gx) + 6, z1: Math.max(fz, gz) + 6 } });
+  }
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z0, x1: B.x0 + 20, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x1 - 20, z0: B.z0, x1: B.x1, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z1 - 20, x1: B.x1, z1: B.z1 } });
@@ -5858,7 +6006,9 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   // it — is no cliff (the step up to the court is natural hillside, carved like any other)
   const te = templeEdge(info);
   if (te) list.push({ kind: 'cliff', name: "the hilltop's edge", rect: te.drop });
-  const inRect = (x: number, z: number) => list.some((f) => f.name !== 'a stair cut' && !f.name.startsWith('the escarpment') && x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
+  // (a gorge's rect ± one grid cell: where carveSteps' fill meets a declared gorge's wall the seam stands one cell out —
+  // the 7.2 m step beside the cascade gorge)
+  const inRect = (x: number, z: number) => list.some((f) => { const m = f.kind === 'gorge' ? 2 : 0; return f.name !== 'a stair cut' && !f.name.startsWith('the escarpment') && x >= f.rect.x0 - m && x <= f.rect.x1 + m && z >= f.rect.z0 - m && z <= f.rect.z1 + m; });
   return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z) };
 }
 
@@ -6602,3 +6752,227 @@ export function templeGround(tc: TerrainComposer, info: ReliefInfo): void {
     if (H[i] > cap) H[i] = cap;
   });
 }
+
+/**
+ * NO ROCK STANDS UP OUT OF RUNNABLE WATER (the movement coder: a water-runner mantles onto it): every rock solid — but a
+ * stepping stone, a seal, a parkour face (each placed clear of the water by its own pass) and a fall's own rock work
+ * (within 14 m of its foot: a run ends at a fall) — whose footprint reaches over water with its top above the surface
+ * is removed. The rule `waterRunProblems` asserts.
+ */
+export function dropWetRocks(b: LevelBuilder, water: readonly River[], falls: readonly { lip: { x: number; z: number }; foot: { x: number; z: number } }[]): number {
+  const idx = water.map((w) => new RiverIndex(w, 6));
+  const surf = (x: number, z: number): number | null => {
+    let s: number | null = null;
+    for (const w of idx) {
+      const v = w.surfaceAt(x, z);
+      if (v !== null && v > b.hf.height(x, z) && (s === null || v > s)) s = v;
+    }
+    return s;
+  };
+  const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab', 'bridge']);
+  let dropped = 0;
+  for (let i = b.solids.length - 1; i >= 0; i--) {
+    const so = b.solids[i];
+    if (so.material !== 'rock' || keep.has(so.tag ?? '')) continue;
+    const B = so.box;
+    const cx = (B.min.x + B.max.x) / 2;
+    const cz = (B.min.z + B.max.z) / 2;
+    if (falls.some((f) => Math.hypot(f.foot.x - cx, f.foot.z - cz) < 14 || Math.hypot(f.lip.x - cx, f.lip.z - cz) < 14)) continue;
+    let wet = false;
+    for (const [x, z] of [[cx, cz], [B.min.x, B.min.z], [B.max.x, B.min.z], [B.min.x, B.max.z], [B.max.x, B.max.z]]) {
+      const sY = surf(x, z);
+      if (sY !== null && B.max.y > sY + 0.05) wet = true;
+    }
+    if (wet) {
+      b.solids.splice(i, 1);
+      dropped++;
+    }
+  }
+  return dropped;
+}
+
+// ---------------------------------------------------------------------------------------------- THE JOURNEY (leg 2)
+/** Leg 2's features beyond the layout's own (the journey draft's `journey`): the pond's side stream from its hanging
+ *  valley, the mill brook, the paddies, the washed-out gap, the pool's depths and widths, the ford. */
+export interface JourneyFeatures {
+  sideStream: { width: number; points: readonly (readonly [number, number, number])[]; fallAt: number };
+  millBrook: { width: number; points: readonly (readonly [number, number, number])[]; fallAt: number };
+  paddies: readonly { rect: Rect; surfaceY: number }[];
+  gap: { from: readonly [number, number]; to: readonly [number, number]; road: number; lane: readonly (readonly [number, number])[] };
+  depths: readonly { x: number; z: number; depth: number }[];
+  widths: readonly { x: number; z: number; width: number }[];
+  ford: { x: number; z: number; halfLen: number; depth: number };
+}
+/** The journey's features, when the layout carries them. */
+export function journeyOf(layout: AscentLayout): JourneyFeatures | null {
+  return (layout as AscentLayout & { journey?: JourneyFeatures }).journey ?? null;
+}
+/** Leg 2's z band in the journey: from 6 m south of the pond to 12 m past the court's north edge. */
+export function journeyBand(layout: AscentLayout): { z0: number; z1: number } | null {
+  if (!journeyOf(layout)) return null;
+  const a2 = layout.stops.filter((s) => s.boss && s.pad)[1];
+  return { z0: layout.pond.centre[1] - layout.pond.rz - 6, z1: (a2?.pad?.z1 ?? layout.pond.centre[1]) + 12 };
+}
+
+/** Distance from (x, z) to a polyline's segments [k0, k1) and the surface there (linear in the segment). */
+function polyNear(pts: readonly (readonly [number, number, number])[], x: number, z: number, k0 = 0, k1 = pts.length - 1): { d: number; y: number; k: number; t: number } {
+  let best = { d: Infinity, y: 0, k: 0, t: 0 };
+  for (let k = k0; k < k1; k++) {
+    const [ax, ay, az] = pts[k];
+    const [bx, by, bz] = pts[k + 1];
+    const s = segNear(ax, az, bx, bz, x, z);
+    if (s.d < best.d) best = { d: s.d, y: ay + (by - ay) * s.t, k, t: s.t };
+  }
+  return best;
+}
+
+/**
+ * THE JOURNEY'S GROUND before the water carve:
+ *  - THE HANGING VALLEY: the side stream's course above its lip is a notch in the east valley side — its banks 0.6 m over
+ *    the water, its sides 58° (a slide band: nothing climbs out of it, nothing climbs into it), over 30 m; at the lip the
+ *    notch ends and the fall's face drops to the plunge channel;
+ *  - THE PADDIES: each terrace a flat bed 0.15 m under its water, its edge vertices dykes 0.25 m over the higher of the
+ *    two terraces they part (retaining banks ≤ 1.2 m), the dyke on the river's side 0.25 m over the lowest.
+ */
+export function journeyGround(tc: TerrainComposer, info: ReliefInfo, J: JourneyFeatures): void {
+  const H = tc.heights;
+  const ss = J.sideStream;
+  const lip = ss.points[ss.fallAt];
+  const hw = ss.width / 2;
+  const T58 = Math.tan((58 * Math.PI) / 180);
+  const xs = ss.points.slice(0, ss.fallAt + 1).map((p) => p[0]);
+  const zs = ss.points.slice(0, ss.fallAt + 1).map((p) => p[2]);
+  tc.forEachIn(rectXZ(Math.min(...xs) - 40, Math.min(...zs) - 40, Math.max(...xs) + 40, Math.max(...zs) + 40), (i, x, z) => {
+    const q = polyNear(ss.points, x, z, 0, ss.fallAt);
+    // (only beside the course above the lip: past the lip's end the fall's face and the plunge channel)
+    if (q.k === ss.fallAt - 1 && q.t >= 0.999) {
+      const [px, , pz] = ss.points[ss.fallAt - 1];
+      const ux = lip[0] - px;
+      const uz = lip[2] - pz;
+      if ((x - lip[0]) * ux + (z - lip[2]) * uz > 0) return;
+    }
+    if (q.d > 40) return;
+    const bank = q.y + 0.6;
+    const target = q.d <= hw + 2 ? bank : bank + (q.d - hw - 2) * T58;
+    if (q.d <= hw + 2) H[i] = target;
+    else if (H[i] > target) H[i] = target;
+  });
+  // the paddies (higher terraces first: a shared edge keeps the higher dyke)
+  const pad = [...J.paddies].sort((a, b) => b.surfaceY - a.surfaceY);
+  const dyke = new Map<number, number>();
+  for (const p of pad)
+    tc.forEachIn(rectXZ(p.rect.x0, p.rect.z0, p.rect.x1, p.rect.z1), (i, x, z) => {
+      const edge = x <= p.rect.x0 + 0.01 || x >= p.rect.x1 - 0.01 || z <= p.rect.z0 + 0.01 || z >= p.rect.z1 - 0.01;
+      if (edge) {
+        const v = Math.max(dyke.get(i) ?? -Infinity, p.surfaceY + 0.25);
+        dyke.set(i, v);
+        H[i] = v;
+      } else if (!dyke.has(i)) H[i] = p.surfaceY - 0.15;
+    });
+  void info;
+}
+
+/** The journey's own water records: the side stream (its upper reach, its fall, the plunge reach into the pond), the mill
+ *  brook (upper, the 1.8 m drop, lower to the river), the paddies (still, flow 0) — carved. */
+export function journeyWater(tc: TerrainComposer, J: JourneyFeatures): { reaches: River[]; falls: AscentFall[] } {
+  const reaches: River[] = [];
+  const falls: AscentFall[] = [];
+  for (const [s, flow, deep] of [[J.sideStream, 1.2, 0.9], [J.millBrook, 0.9, 0.7]] as const) {
+    const rec: River = { points: s.points.map((p) => ({ x: p[0], y: p[2] })), widths: s.points.map(() => s.width), surfaceY: s.points.map((p) => p[1]), flow };
+    const depths = s.points.map((_, k) => (k === s.fallAt + 1 ? Math.max(deep, 1.6) : deep));
+    const prev = tc.riverShaper;
+    tc.riverShaper = null;
+    // (carved in two pieces — above the lip, below the foot — so no channel is cut down the fall's face)
+    for (const [a, b] of [[0, s.fallAt], [s.fallAt + 1, s.points.length - 1]]) {
+      if (b <= a) continue;
+      const piece: River = { points: rec.points.slice(a, b + 1), widths: rec.widths.slice(a, b + 1), surfaceY: rec.surfaceY.slice(a, b + 1), flow };
+      tc.carveRiver(piece, { depths: depths.slice(a, b + 1), bankReach: 3 });
+    }
+    tc.riverShaper = prev;
+    const sp = splitAtFalls(rec, new Set([s.fallAt]));
+    reaches.push(...sp.reaches);
+    falls.push(...sp.falls);
+  }
+  const H = tc.heights;
+  for (const p of J.paddies) {
+    const cx = (p.rect.x0 + p.rect.x1) / 2;
+    const w = p.rect.x1 - p.rect.x0 - 1;
+    const rec: River = { points: [{ x: cx, y: p.rect.z0 + w / 2 }, { x: cx, y: p.rect.z1 - w / 2 }], widths: [w, w], surfaceY: [p.surfaceY, p.surfaceY], flow: 0 };
+    tc.forEachIn(rectXZ(p.rect.x0 + 0.01, p.rect.z0 + 0.01, p.rect.x1 - 0.01, p.rect.z1 - 0.01), (i) => {
+      H[i] = Math.min(H[i], p.surfaceY - 0.15);
+    });
+    reaches.push(rec);
+  }
+  return { reaches, falls };
+}
+
+/**
+ * THE JOURNEY AFTER THE ROADS' BENCH: the FORD's paved bed (the road's corridor across the river, `ford.depth` under its
+ * surface — the motor runs over anything ≥ 0.1 m under); THE WASHED-OUT GAP (the bench gone between its ends: the road's
+ * strip comes down to the pool's bed, 1.6 m under the water) and THE WAY BACK UP (a ≤ 24° ramp from the pool's near
+ * shore to the road behind the sprint lane: a miss costs a swim and a short climb).
+ */
+export function journeyAfterBench(tc: TerrainComposer, info: ReliefInfo, J: JourneyFeatures, water: readonly River[]): void {
+  const H = tc.heights;
+  const idx = water.map((w) => new RiverIndex(w, 8));
+  const surf = (x: number, z: number): number | null => {
+    for (const w of idx) {
+      const h = w.sample(x, z);
+      if (h && h.dist <= h.halfWidth) return h.surfaceY;
+    }
+    return null;
+  };
+  // the ford
+  const ford = info.layout.paths.find((p) => p.id === 'ford');
+  if (ford) {
+    const pts = ford.points;
+    tc.forEachIn(rectXZ(J.ford.x - J.ford.halfLen - 4, J.ford.z - J.ford.halfLen - 4, J.ford.x + J.ford.halfLen + 4, J.ford.z + J.ford.halfLen + 4), (i, x, z) => {
+      const q = polyNear(pts, x, z);
+      if (q.d > ford.width / 2 + 0.6) return;
+      const sY = surf(x, z);
+      if (sY !== null) H[i] = sY - J.ford.depth;
+    });
+  }
+  // the gap
+  const [fx, fz] = J.gap.from;
+  const [gx, gz] = J.gap.to;
+  const L = Math.hypot(gx - fx, gz - fz);
+  const ux = (gx - fx) / L;
+  const uz = (gz - fz) / L;
+  tc.forEachIn(rectXZ(Math.min(fx, gx) - 4, Math.min(fz, gz) - 4, Math.max(fx, gx) + 4, Math.max(fz, gz) + 4), (i, x, z) => {
+    const a = (x - fx) * ux + (z - fz) * uz;
+    const lat = Math.abs((x - fx) * uz - (z - fz) * ux);
+    if (a < 0 || a > L || lat > 2.6) return;
+    const sY = surf(x, z);
+    if (sY !== null) H[i] = Math.min(H[i], sY - 1.6);
+  });
+  // the way back up: from the pool's near shore (beside the lane's end, on its open side) to the road behind the lane
+  const [l0x, l0z] = J.gap.lane[0];
+  const [l1x, l1z] = J.gap.lane[1];
+  const lx = l1x - l0x;
+  const lz = l1z - l0z;
+  const ll = Math.hypot(lx, lz);
+  // (the open side: away from the slab — the slab stands on the gap's uphill side, −x here: the ramp on the lane's +x)
+  const nx = lz / ll;
+  const nz = -lx / ll;
+  const sd = nx > 0 ? 1 : -1;
+  const A = { x: l1x + sd * nx * 4 + (lx / ll) * 1, z: l1z + sd * nz * 4 + (lz / ll) * 1 };
+  const B = { x: l0x + sd * nx * 4, z: l0z + sd * nz * 4 };
+  const sA = surf(A.x, A.z) ?? surf(A.x + (lx / ll) * 2, A.z + (lz / ll) * 2);
+  if (sA === null) return;
+  const yA = sA + 0.25;
+  const yB = J.gap.road;
+  const rl = Math.hypot(B.x - A.x, B.z - A.z);
+  const pads = info.layout.stops.flatMap((q) => [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])]);
+  tc.forEachIn(rectXZ(Math.min(A.x, B.x) - 4, Math.min(A.z, B.z) - 4, Math.max(A.x, B.x) + 4, Math.max(A.z, B.z) + 4), (i, x, z) => {
+    const s = segNear(A.x, A.z, B.x, B.z, x, z);
+    if (s.d > 3) return;
+    const y = yA + (yB - yA) * s.t;
+    const w = 1 - smoothstep(1.6, 3, s.d);
+    if (surf(x, z) !== null && s.t < 0.05) return;
+    if (pads.some((p) => x >= p.x0 - 1 && x <= p.x1 + 1 && z >= p.z0 - 1 && z <= p.z1 + 1)) return;
+    H[i] += (y - H[i]) * w;
+  });
+  void rl;
+}
+
