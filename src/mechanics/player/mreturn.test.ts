@@ -374,3 +374,76 @@ describe('M-RETURN 6: one damage event per lethal return; a body on an authored 
     expect(Math.abs(r.p.pos.x)).toBeLessThan(5);
   });
 });
+
+describe('M-RETURN 7: separation never pushes the player into a hazard; bodies that would are passed through until clear', () => {
+  const opening = (l: Level) => {
+    flatLevel([])(l);
+    l.bounds = box3(-40, -10, -40, 40, 40, 40);
+    l.spawns.player = { x: 0, y: 0, z: 0 };
+    l.checkpoints = [];
+    const h = 0.95; // (the reviewer's 1.90 m opening round the spawn)
+    l.zones = [
+      { id: 9701, kind: 'killVolume', box: box3(-20, -1, -20, -h, 4, 20) },
+      { id: 9702, kind: 'killVolume', box: box3(h, -1, -20, 20, 4, 20) },
+      { id: 9703, kind: 'killVolume', box: box3(-h, -1, h, h, 4, 20) },
+      { id: 9704, kind: 'killVolume', box: box3(-h, -1, -20, h, 4, -h) },
+    ] as Zone[];
+  };
+  for (const [name, xs] of [
+    ['one dummy 1.5 cm off centre', [0.015]],
+    ['two dummies on one side', [0.01, 0.09]],
+    ['two symmetric dummies (a wedge)', [-0.14, 0.14]],
+    ['control: centred', [0]],
+    ['control: half overlap', [0.35]],
+  ] as [string, number[]][])
+    it(`${name}: returned to the occupied spawn, then 600 idle ticks alive and outside the hazard, ≤ 1 search`, () => {
+      const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, level: opening });
+      r.step({});
+      xs.forEach((x, j) => r.sim.add(new TrainingDummy({ id: 9710 + j, pos: { x, y: 0.001, z: 0 } }) as unknown as Actor));
+      r.p.body.reset({ x: 0, y: 0.001, z: 3.5 }, r.sim.physics);
+      let inside = 0;
+      for (let i = 0; i < 600; i++) {
+        r.step({});
+        if (r.sim.physics.inZone(r.p.bounds(), 'killVolume')) inside++;
+      }
+      expect(r.p.alive()).toBe(true);
+      expect(r.events('playerDied')).toHaveLength(0);
+      expect(inside).toBeLessThanOrEqual(1);
+      expect(searches(r)).toBeLessThanOrEqual(1);
+      if (xs.length === 2 && xs[0] < 0) {
+        // the wedge does not hold him: he walks freely through the two bodies (no clear spot exists inside this 1.90 m
+        // opening with two bodies in it — he passes through them until clear), never into the hazard
+        const z0 = r.p.pos.z;
+        r.run(30, { yaw: 0, down: ['forward'] });
+        expect(Math.abs(r.p.pos.z - z0)).toBeGreaterThan(0.25);
+        r.run(30, { yaw: Math.PI, down: ['forward'] });
+        r.run(30, {});
+        expect(r.p.alive()).toBe(true);
+        expect(r.sim.physics.inZone(r.p.bounds(), 'killVolume')).toBe(false);
+      }
+    });
+  it('an ordinary shove toward a river bank by a body running into him: never pushed into the deep water', () => {
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.zones = [{ id: 9720, kind: 'deepWater', box: box3(-20, -3, -20, 20, 0.3, -0.95) } as Zone];
+    };
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: lvl });
+    const d = new TrainingDummy({ id: 9721, pos: { x: 0.05, y: 0.001, z: 1.5 } });
+    r.sim.add(d as unknown as Actor);
+    const hp = r.p.hud().hp;
+    for (let i = 0; i < 90; i++) {
+      d.pos.z = Math.max(-0.2, d.pos.z - 12.5 / 60); // (sprinting through where he stands)
+      r.step({});
+      expect(r.sim.physics.inZone(r.p.body.hazardBox(r.sim.physics), 'deepWater'), `tick ${i}`).toBe(false);
+    }
+    expect(r.p.hud().hp).toBe(hp);
+    expect(searches(r)).toBe(0);
+  });
+  it('away from hazards separation is unchanged: a body walked into him pushes him as before', () => {
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
+    const d = new TrainingDummy({ id: 9730, pos: { x: 0, y: 0.001, z: 0.5 } });
+    r.sim.add(d as unknown as Actor);
+    r.run(5, {});
+    expect(Math.hypot(r.p.pos.x - d.pos.x, r.p.pos.z - d.pos.z)).toBeGreaterThan(0.69);
+  });
+});
