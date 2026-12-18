@@ -1,49 +1,18 @@
 // Component registry for the integrated game. Owned by the captain.
 // Each entry points at the real module once its branch is merged into main; until then a stub.
-// Swapping a stub for the real thing is a one-line change here.
-import type { CharacterView, Level, WorldRenderer } from '../core/contract';
-import { drawGreyboxCharacter, drawGreyboxLevel } from '../core/debugDraw';
-import type { AABB, Vec2 } from '../core/math';
+// Swapping a stub for the real thing is a small change here.
+import type { Actor, CharacterRenderer, Hud, HudView, Level, PostProcessor, VfxSystem, WorldRenderer } from '../core/contract';
+import { GreyboxCharacters, GreyboxWorld } from '../core/greybox';
+import type { Sim } from '../core/sim';
 import { makeTestLevel } from '../core/testLevel';
-import type { EnemyFactory, PlayerActor, ShurikenFactory } from '../mechanics/shared';
-import { StubPlayer, TrainingDummy, stubShuriken } from '../mechanics/shared/testing/stubs';
-
-/** Greybox world renderer used until the ink world renderer is merged. */
-class GreyboxWorld implements WorldRenderer {
-  private level!: Level;
-  init(level: Level) {
-    this.level = level;
-  }
-  drawBackground(ctx: CanvasRenderingContext2D) {
-    ctx.fillStyle = this.level.backdrop.paper;
-    ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-  }
-  drawWorld(ctx: CanvasRenderingContext2D, cam: { view(): AABB }) {
-    drawGreyboxLevel(ctx, this.level, cam.view());
-  }
-  drawForeground() {}
-  drawPost() {}
-}
-
-const dummyFactory =
-  (kind: 'ninja' | 'shogun'): EnemyFactory =>
-  (spawn) =>
-    new TrainingDummy({
-      id: spawn.id,
-      pos: spawn.pos,
-      kind,
-      facing: spawn.facing,
-      groupId: spawn.groupId,
-      hp: kind === 'shogun' ? 60 : 3,
-      damageTakenMul: kind === 'shogun' ? 0.5 : 1,
-      reviveAfter: 4,
-      awareness: 'unaware',
-    });
+import { DemoPlayer } from './demoPlayer';
 
 const landed: Record<string, boolean> = {
-  world: false,
-  worldArt: false,
-  player: false,
+  'world layout': false,
+  'ink world art': false,
+  characters: false,
+  'VFX & HUD': false,
+  movement: false,
   combat: false,
   enemies: false,
   boss: false,
@@ -51,21 +20,25 @@ const landed: Record<string, boolean> = {
 
 export const components = {
   buildLevel: (): Level => makeTestLevel(),
+  createPlayer(sim: Sim, level: Level): Actor {
+    const p = new DemoPlayer(level.spawns.player, level.spawns.playerYaw);
+    sim.add(p); // player first: enemies see this step's player state
+    return p;
+  },
+  spawnEnemies(_sim: Sim, _level: Level): void {},
   createWorldRenderer: (): WorldRenderer => new GreyboxWorld(),
-  createPlayer: (spawn: Vec2): PlayerActor => new StubPlayer({ spawn }),
-  shuriken: stubShuriken as ShurikenFactory,
-  enemyFactories: { ninja: dummyFactory('ninja'), shogun: dummyFactory('shogun') } as { ninja?: EnemyFactory; shogun?: EnemyFactory },
+  createCharacterRenderer: (): CharacterRenderer => new GreyboxCharacters(),
+  createVfx: (): VfxSystem | null => null,
+  createHud: (): Hud | null => null,
+  createPost: (): PostProcessor | null => null,
+  hudView(sim: Sim, paused: boolean): HudView {
+    const p = sim.player;
+    return { hp: p?.hp() ?? 0, maxHp: p?.maxHp() ?? 0, shuriken: 0, shurikenMax: 0, charge: 0, boss: null, hidden: false, prompt: null, lockOn: null, paused, dead: false };
+  },
   status(): string[] {
     const pending = Object.entries(landed)
       .filter(([, v]) => !v)
       .map(([k]) => k);
-    return pending.length ? [`Still stubbed (not merged yet): ${pending.join(', ')}`] : ['All components integrated.'];
-  },
-  drawDebug(ctx: CanvasRenderingContext2D, level: Level, view: AABB, views: CharacterView[]) {
-    ctx.save();
-    ctx.globalAlpha = 0.5;
-    drawGreyboxLevel(ctx, level, view);
-    for (const v of views) drawGreyboxCharacter(ctx, v);
-    ctx.restore();
+    return pending.length ? [`<b>3D scaffold.</b> Not merged yet (greybox stand-ins): ${pending.join(', ')}`] : ['All components integrated.'];
   },
 };
