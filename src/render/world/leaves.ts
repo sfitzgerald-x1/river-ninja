@@ -37,7 +37,7 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths))
   const clusters: { pos: Vec3; buf: Float32Array }[] = [];
   for (const { kind, pos, scale, seed, tag } of canopy(level.decor)) {
     // VFX owns snowfall. Summer hardwoods keep their leaves.
-    if ((kind==='maple' && tag==='summer') || snowAt(level,pos.y)>0) continue;
+    if ((kind==='maple' && tag?.split(' ').includes('summer')) || snowAt(level,pos.y)>0) continue;
     const sakura=kind==='blossom' && scale>=1.65;
     const species=kind==='maple'?0:kind==='blossom'?1:kind==='bamboo'?2:tag==='cedar'||tag==='cryptomeria'?3:4;
     const airCount=sakura?180:[28,12,2,3,3][species];

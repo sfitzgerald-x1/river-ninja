@@ -13,6 +13,16 @@ function flexAt(y: number) {
 }
 const jointFlex = flexAt(joint);
 
+// On the unwalkable slope, use the same curve and tangent as the live
+// spring, but bake the downhill lean once instead of polling actors.
+export function leanCane(stem:Stem, crown:T.Matrix4, x:number, z:number) {
+  const shaft=stem.transform.elements, m=crown.elements;
+  shaft[4]=x; shaft[6]=z;
+  m[4]+=x*leaderSlope; m[6]+=z*leaderSlope;
+  m[12]+=x*(jointFlex-joint*leaderSlope); m[14]+=z*(jointFlex-joint*leaderSlope);
+  stem.bounds.radius+=Math.hypot(x,z);
+}
+
 // Bake the profile once into the shared bark and shadow template. Below
 // the fork U stores crown-space height, above it the remaining fraction
 // of the shaft (whose actual length varies per instance). V is tip weight.
