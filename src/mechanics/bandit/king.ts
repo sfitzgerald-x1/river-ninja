@@ -48,6 +48,7 @@ export const KING_AI = {
   runInOutside: 1.2, // m outside the courtyard edge where a run-in reinforcement appears
   perchDy: 1.2, // m the target's feet above his: PERCHED — no ground attacks; he throws (and leaps onto the perch)
   perchThrowCooldown: 2.5, // s between cleavers while the target stays perched (else cleaverThrow.cooldown)
+  belowThrowMin: 1.2, // m: at a target below his floor (down the bank) he throws from as close as this (over the lip)
   perchBand: [5, 14] as readonly number[], // m (horizontal) he throws from at a perched target; he repositions into it
   leapDownMin: 1.5, // m: from above (on a perch himself) he leaps down at a target this close or further
   // perception
@@ -762,14 +763,28 @@ export class BanditKing implements BossActor {
     if (ctx.time < this.throwReadyAt) return false;
     const lane = ctx.physics.lineOfSight(this.releaseOrigin(this.pos, at), this.targetChest(ctx, at));
     if (this.perchLeapOwed && d <= KING_AI.leapRangeMax + 1.2 && this.leapLanding(ctx, at, true)) return this.startAttack(ctx, 'chop', at);
-    if (!lane || d < KING_AI.perchBand[0] - 1 || d > KING_AI.perchBand[1] + 2) return false;
+    const [lo, hi] = this.throwBand(at);
+    if (!lane || d < lo - 1e-6 || d > hi + 2) return false;
     return this.startAttack(ctx, 'throw', at);
+  }
+  /**
+   * The horizontal band he throws from at an out-of-reach target: perchBand — but at a target BELOW his floor (down the
+   * bank) from close: only near the lip does the cleaver clear it (K8a.2 B3).
+   */
+  private throwBand(at: Vec3): [number, number] {
+    const below = at.y < this.pos.y - KING_AI.perchDy;
+    return [below ? KING_AI.belowThrowMin : KING_AI.perchBand[0] - 1, KING_AI.perchBand[1]];
   }
   /** Walk to a point inside the throw band with a clear cleaver lane to the perched target (kept ≈ 1 s). */
   private repositionForThrow(ctx: SimContext, at: Vec3, d: number): void {
     this.wantYaw = yawToward(this.pos, at);
     const chest = this.targetChest(ctx, at);
-    const good = (p: Vec3) => ctx.physics.lineOfSight(this.releaseOrigin(p, at), chest);
+    const [lo, hi] = this.throwBand(at);
+    // a spot is good only if — AFTER the courtyard clamp — it is inside the throw band and has a clear cleaver lane
+    const good = (p: Vec3) => {
+      const dd = distXZ(p, at);
+      return dd >= lo && dd <= hi && ctx.physics.lineOfSight(this.releaseOrigin(p, at), chest);
+    };
     if (this.perchLeapOwed && ctx.time < this.throwReadyAt + 1.5) {
       // a leap is owed: get within leaping reach of a landing on the perch (from a spot that also has a cleaver lane
       // when one exists); if no such spot can be found he keeps throwing from where he is
@@ -783,12 +798,12 @@ export class BanditKing implements BossActor {
         return;
       }
     }
-    if (d >= KING_AI.perchBand[0] && d <= KING_AI.perchBand[1] && good(this.pos)) {
+    if (good(this.pos)) {
       this.perchSpot = null;
       return; // in place: wait for the throw
     }
     if (!this.perchSpot || ctx.time >= this.perchSpotUntil) {
-      this.perchSpot = this.findSpot(ctx, at, [7, 9, 11, 5.5], good);
+      this.perchSpot = this.findSpot(ctx, at, lo < 4 ? [2, 3, 4.5, 6, 8] : [7, 9, 11, 5.5], good);
       this.perchSpotUntil = ctx.time + 1;
     }
     if (this.perchSpot) this.walkTo(ctx, this.perchSpot, 0.5);
@@ -822,7 +837,8 @@ export class BanditKing implements BossActor {
     if (d <= KING_AI.flurryStart) return 'flurry';
     const losChest = ctx.player ? ctx.physics.lineOfSight(this.chest(), chestOf(ctx.player)) : false;
     if (d >= K.charge.minRange && ok('charge') && this.chargeLaneOk(ctx, at)) opts.push(['charge', 0.5]);
-    if (d >= K.chop.minRange && d <= K.chop.maxRange && ok('chop') && this.leapLanding(ctx, at)) opts.push(['chop', 0.35]);
+    // the leap only at a player he PERCEIVES now (never at a stale last-known spot: its ring could not reach him)
+    if (this.perceived && d >= K.chop.minRange && d <= K.chop.maxRange && ok('chop') && this.leapLanding(ctx, at)) opts.push(['chop', 0.35]);
     // the throw from cleaverThrow.minRange — or from closer when he has been unable to get at the player for a while
     const throwFrom = this.idleT >= K.unreachableThrow.after ? K.unreachableThrow.minRange : K.cleaverThrow.minRange;
     if (d >= throwFrom && ctx.time >= this.throwReadyAt && losChest && ok('throw')) opts.push(['throw', 0.35]);
@@ -993,10 +1009,19 @@ export class BanditKing implements BossActor {
       const ah = ctx.physics.groundHeight(nx + f.x * KING_R * 0.6, nz + f.z * KING_R * 0.6, at.y + MOVE.stepHeight + 0.05);
       if (!Number.isFinite(ah.y) || at.y - ah.y > maxDrop + 0.02) return { dist, why: 'edge', y: at.y };
       if (!this.footprintInside(nx, nz)) {
-        // the courtyard's edge: where it is a bank / ledge (the ground just past his footprint drops away) it is an EDGE
-        // (he teeters at the lip), else a plain line on open ground
-        const lip = ctx.physics.groundHeight(nx + f.x * (KING_R + 0.4), nz + f.z * (KING_R + 0.4), at.y + MOVE.stepHeight + 0.05);
-        const ledge = !Number.isFinite(lip.y) || at.y - lip.y > maxDrop + 0.02 || hazardFor(ctx.physics, { x: nx + f.x * (KING_R + 0.4), y: lip.y, z: nz + f.z * (KING_R + 0.4) }, 0.2, 1);
+        // the courtyard's edge: where it is a bank / ledge (the ground just past the CROSSED face drops away) it is an
+        // EDGE (he teeters at the lip), else a plain line on open ground. Probed outward across each face his footprint
+        // crosses — never along an oblique heading, which can sample the floor still inside (K8a.2 S1)
+        const c = this.courtyard;
+        const probes: [number, number][] = [];
+        if (nx + KING_R > c.max.x + 1e-6) probes.push([c.max.x + 0.4, nz]);
+        if (nx - KING_R < c.min.x - 1e-6) probes.push([c.min.x - 0.4, nz]);
+        if (nz + KING_R > c.max.z + 1e-6) probes.push([nx, c.max.z + 0.4]);
+        if (nz - KING_R < c.min.z - 1e-6) probes.push([nx, c.min.z - 0.4]);
+        const ledge = probes.some(([px, pz]) => {
+          const lip = ctx.physics.groundHeight(px, pz, at.y + MOVE.stepHeight + 0.05);
+          return !Number.isFinite(lip.y) || at.y - lip.y > maxDrop + 0.02 || hazardFor(ctx.physics, { x: px, y: lip.y, z: pz }, 0.2, 1);
+        });
         return { dist, why: ledge ? 'edge' : 'line', y: at.y };
       }
       at = { x: nx, y: g.y >= at.y - maxDrop ? g.y : gy, z: nz };
@@ -1153,15 +1178,16 @@ export class BanditKing implements BossActor {
   private leapLanding(ctx: SimContext, at: Vec3, targetLevel = false, from: Vec3 = this.pos): Vec3 | null {
     const d = distXZ(from, at);
     if (targetLevel) {
-      // onto the target's own surface (a perch, or down from one): a validated footprint at most 1.2 m from it
-      if (d > KING_AI.leapRangeMax + 1.2) return null;
+      // onto the target's own surface (a perch, or down from one): a validated footprint at most 1.2 m from it — never
+      // a landing the courtyard clamp pulled away from him (a target outside his arena: no ring that cannot reach)
+      if (d > KING_AI.leapRangeMax + 1.2 || this.outsideBy(at) > KING_R + 1.2) return null;
       for (const r of [0, 0.6, 1.2])
         for (let k = 0; k < (r === 0 ? 1 : 8); k++) {
           const a = (k / 8) * Math.PI * 2;
           const c = this.clampInside({ x: at.x + Math.sin(a) * r, y: at.y, z: at.z + Math.cos(a) * r });
           const spot = standable(ctx.physics, c.x, c.z, at.y, KING_R, KING_H);
           if (!spot || !this.footprintInside(spot.x, spot.z) || Math.abs(spot.y - at.y) > MOVE.stepHeight) continue;
-          if (distXZ(from, spot) > KING_AI.leapRangeMax) continue;
+          if (distXZ(spot, at) > 1.25 || distXZ(from, spot) > KING_AI.leapRangeMax) continue;
           if (this.arcClear(ctx, from, spot)) return spot;
         }
       return null;
@@ -1413,7 +1439,9 @@ export class BanditKing implements BossActor {
         runs.push({ x, y: floor, z });
       }
     }
-    if (!vaults.length && !runs.length) {
+    // the perimeter fallback ONLY for a fort with no authored entrances at all: when every authored entrance is blocked
+    // (a closed gate) the wave stays queued until one opens (K8a.2 S2)
+    if (!(fort?.entrances?.length)) {
       for (let t = 0; t < 1; t += 1 / 24) {
         const w = c.max.x - c.min.x;
         const d = c.max.z - c.min.z;
