@@ -518,3 +518,86 @@ describe('job 3.11: a lane is blocked only by an ACTUAL stall (the reviewer\'s r
     });
   }
 });
+
+describe('job 3.12: a timed retry never forgets the other lane\'s blocker', () => {
+  // (the reviewer's reviewer311 fixture: the 5.3 m court, the 1.2 m patch, a stood-down squad-mate in each bypass lane)
+  function lanes() {
+    const minX = -6.65;
+    const maxX = -1.35;
+    const level = court(minX);
+    level.forts[0].bounds.max.x = maxX;
+    level.forts[0].courtyard.max.x = maxX;
+    const w = setupReal([spawn(301, at(-4, 0, 6), Math.PI), spawn(302, at(-5.9, 0, 4), Math.PI), spawn(303, at(-2.1, 0, 4), Math.PI)], at(50, 0, -50), level, 0);
+    const boss = new StubBoss(900, at(-4, 0, 12));
+    boss.fortId = 77;
+    w.sim.add(boss);
+    w.run(0.05);
+    const [h, left, right] = w.heavies as unknown as (G & { post: Vec3; retrying: boolean })[];
+    left.standDown(w.ctx());
+    right.standDown(w.ctx());
+    Object.assign(h.pos, { x: -4, y: 0.001, z: 2 });
+    h.standDown(w.ctx());
+    const fire = fireField(w.sim.physics);
+    fire.ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: at(-4, 0, 4), radius: 1.2, duration: 60, hitKind: 'enemyFire' });
+    return { w, h, left, right, fire, minX, maxX };
+  }
+  /** Run until frame `limit`; at frame `openAt` the given squad-mate walks away for good. Returns seconds from the frame
+   *  it has moved 0.3 m to the guard standing on its post (or null), and unsafe / outside frames. */
+  function open(side: 'left' | 'right', openAt: number, limit = 2400) {
+    const { w, h, left, right, fire, minX, maxX } = lanes();
+    const mate = side === 'left' ? left : right;
+    let moved = -1;
+    let home = -1;
+    let inFire = 0;
+    let outside = 0;
+    let start: Vec3 | null = null;
+    for (let f = 1; f <= limit && home < 0; f++) {
+      if (f === openAt) {
+        mate.post = { ...mate.pos, z: -5 };
+        start = { ...mate.pos };
+      }
+      fire.update(w.ctx());
+      w.step();
+      if (start && moved < 0 && distXZ(mate.pos, start) >= 0.3) moved = f;
+      inFire += +fire.burns(w.ctx(), h.pos, 'player');
+      outside += +(h.pos.x - R < minX - 1e-6 || h.pos.x + R > maxX + 1e-6);
+      if (distXZ(h.pos, at(-4, 0, 6)) <= 0.6) home = f;
+    }
+    return { after: home > 0 && moved > 0 ? (home - moved) / 60 : null, inFire, outside };
+  }
+  function firstRetry(): number {
+    const { w, h, fire } = lanes();
+    for (let f = 1; f <= 1800; f++) {
+      fire.update(w.ctx());
+      w.step();
+      if (h.retrying) return f;
+    }
+    return -1;
+  }
+  it('the reviewer\'s five: the LEFT lane opens on frame 396 / 500 / 690 / 1799, or its squad-mate walks off just after the first retry → home within 5 s', () => {
+    const retry = firstRetry();
+    expect(retry).toBeGreaterThan(0);
+    for (const at0 of [396, 500, 690, 1799, retry + 1]) {
+      const r = open('left', at0);
+      console.log(`[route] left lane opens on frame ${at0}: home ${r.after?.toFixed(2)} s after it opened`);
+      expect(r.inFire).toBe(0);
+      expect(r.outside).toBe(0);
+      expect(r.after).not.toBeNull();
+      expect(r.after!).toBeLessThanOrEqual(5);
+    }
+  });
+  it('either lane opening at every frame offset 0–20 after the first timed retry starts → home within 5 s in all 42', () => {
+    const retry = firstRetry();
+    let worst = 0;
+    for (const side of ['left', 'right'] as const)
+      for (let k = 0; k <= 20; k++) {
+        const r = open(side, retry + k);
+        expect(r.inFire).toBe(0);
+        expect(r.outside).toBe(0);
+        expect(r.after).not.toBeNull();
+        worst = Math.max(worst, r.after!);
+      }
+    console.log(`[route] lane opening 0–20 frames after the first retry (frame ${retry}), both sides: worst ${worst.toFixed(2)} s`);
+    expect(worst).toBeLessThanOrEqual(5);
+  });
+});

@@ -2,7 +2,7 @@ import * as T from 'three';
 import type { Decor, Fall, Solid, Zone } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { boulder, fracturedRock, roundBoulder } from './boulder';
-import { Architecture } from './architecture';
+import { Architecture, markRim } from './architecture';
 import { portalPosts } from './portal';
 import { Strokes } from './trees';
 import type { Heightfield } from '../../core/terrain';
@@ -42,7 +42,7 @@ function indexed(g: T.BufferGeometry) {
   return compact;
 }
 const log = indexed(new T.CylinderGeometry(.78,1,1,8));
-const unit = indexed(new T.BoxGeometry());
+const unit = indexed(new T.BoxGeometry()), coping = markRim(unit.clone());
 const stone = indexed(new T.IcosahedronGeometry(.5, 0));
 
 export const naturalRock=(s:Solid)=>s.material==='rock' && s.shape==='cylinder' &&
@@ -84,18 +84,23 @@ export class Forms extends Architecture {
     const red = Math.round(c.r * 255), green = Math.round(c.g * 255), blue = Math.round(c.b * 255);
     const finish = finishes.get(color) ?? 0;
     // Shale packs pressure and the two local shoulder coordinates in RGB.
-    const patina = g.attributes.patina;
+    const { patina, rim } = g.attributes;
     for (let i = 0; i < a.count; i++) {
       v.fromBufferAttribute(a, i).applyMatrix4(mat);
       this.points.push(v.x, v.y, v.z);
       if (patina) this.colors.push(Math.round(patina.getX(i)*255),
         Math.round(T.MathUtils.clamp(patina.getY(i),0,1)*255),
         Math.round(T.MathUtils.clamp(patina.getZ(i),0,1)*255),finish);
-      else this.colors.push(red,green,blue,finish);
+      // Low nibble is still the material. Bit 4 marks the upper rim of a cap.
+      else this.colors.push(red,green,blue,rim ? finish+16*rim.getX(i) : finish);
     }
     const index = g.index;
     if (index) for (let i = 0; i < index.count; i++) this.indices.push(base + index.getX(i));
     else for (let i = 0; i < a.count; i++) this.indices.push(base + i);
+  }
+
+  protected capBox(color:string,x:number,y:number,z:number,w:number,h:number,d:number) {
+    this.add(this.winter ? coping : unit,color,x,y,z,w,h,d);
   }
 
   protected box(color: string, x: number, y: number, z: number, w: number, h: number, d: number, tilt = 0) {
@@ -122,7 +127,7 @@ export class Forms extends Architecture {
       const k = 1 - .124 * Math.sqrt(j * 3);
       this.box(j === 0 ? '#263445' : tile, 0, y + (j + .5) * h / 5, 0, w * k, h / 5, d * k);
     }
-    this.box(ink, 0, y + h, 0, w * .64, .14, d * .32);
+    this.capBox(ink, 0, y + h, 0, w * .64, .14, d * .32);
     for (const side of [-1, 1]) {
       this.box(ink, side * w * .45, y + .11, 0, w * .18, .14, d + .075, side * .23);
       for (let i = -.45 * w; i < w * .46; i += .34) this.box('#566170', i, y + .10, side * d * .46, .08, .11, .12 * d);
@@ -282,7 +287,7 @@ export class Forms extends Architecture {
           this.box('#535962', i, j - .01 - seam / 2, 0, .034, seam, depth + .045);
         }
       }
-      this.box(tile, 0, h - cap / 2, 0, width + 2*end.cap, cap, depth + 2*broad.cap);
+      this.capBox(tile, 0, h - cap / 2, 0, width + 2*end.cap, cap, depth + 2*broad.cap);
       this.box(ink, 0, h - cap, 0, width + 2*end.trim, 2*halfTrim, depth + 2*broad.trim);
       if (cap > .1) for (let x = -width / 2; x < width / 2; x += .32) this.box('#647080', x, h, 0, .1, .085, depth + .15);
     } else {
