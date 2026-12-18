@@ -529,7 +529,6 @@ export class PlayerCombat implements PlayerCombatModule {
     if ((reason === 'hurt' || reason === 'hazard' || reason === 'dead' || reason === 'respawn') && this.ab.stillLeft > 0) this.ab.endStill();
     if (reason === 'dead' || reason === 'respawn') {
       this.ab.vanishLeft = 0;
-      this.ab.iframesLeft = 0;
       this.ab.berserkLeft = 0;
       this.stepIframesUntil = -Infinity;
       this.dodgeBlockUntil = -Infinity;
@@ -773,8 +772,12 @@ export class PlayerCombat implements PlayerCombatModule {
       d = { ...d, allowDodge: false, allowJump: false };
     } else if (this.dodgeQueued && !(this.clock < this.dodgeBlockUntil - EPS)) {
       this.dodgeQueued = false;
-      // (until the directive can request a dodge itself: the motor reads this step's press after combat)
-      if (d.allowDodge) input.pressed.dodge = true;
+      // A2.2: the directive requests the dodge itself (MotorDirective.dodgeNow — the motor's seams read it); the input
+      // write stays only as the fallback for a motor without dodgeNow (main's today): both mean ONE dodge on this step
+      if (d.allowDodge) {
+        d = { ...d, dodgeNow: true };
+        input.pressed.dodge = true;
+      }
     }
     this.cues = this.affordances(ctx, self, motor, d);
     return d;

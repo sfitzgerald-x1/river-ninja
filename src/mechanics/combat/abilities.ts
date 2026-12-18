@@ -21,9 +21,8 @@ export class AbilityState {
   phaseSince = Infinity;
   /** Invisibility left (the still form). */
   stillLeft = 0;
-  /** The step's blink (presence 0) and i-frames left. */
+  /** The step's blink (presence 0) left (its i-frames are timed on combat's clock). */
   vanishLeft = 0;
-  iframesLeft = 0;
 
   unlocked(id: AbilityId): boolean {
     return this.unlockedSet.has(id);
@@ -50,7 +49,6 @@ export class AbilityState {
     this.phaseSince = Infinity;
     this.stillLeft = 0;
     this.vanishLeft = 0;
-    this.iframesLeft = 0;
   }
 
   /** Advance every clock by `dt` (sim seconds). */
@@ -67,7 +65,6 @@ export class AbilityState {
       }
     }
     this.vanishLeft = Math.max(0, this.vanishLeft - dt);
-    this.iframesLeft = Math.max(0, this.iframesLeft - dt);
     if (this.stillLeft > 0) {
       this.stillLeft = Math.max(0, this.stillLeft - dt);
       if (this.stillLeft <= EPS) this.endStill();
@@ -103,7 +100,6 @@ export class AbilityState {
     this.phaseCharge = Math.max(0, this.phaseCharge - ABILITY.phase.stepCost);
     this.phaseSince = 0;
     this.vanishLeft = ABILITY.phase.vanish;
-    this.iframesLeft = ABILITY.phase.iframes;
   }
   /** The motor reported the snap 'blocked': nothing moved — the half charge comes back. */
   /** Phase steps the motor refused (bench / tests). */
