@@ -7,7 +7,6 @@ import type { Contacts } from './contacts';
 const up = new T.Vector3(0, 1, 0),
   forward = new T.Vector3(0, 0, 1);
 const roll = new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), 2.106);
-const sides = [-1, 1];
 
 // The underdress, sleeves and open hands replace the heavy warrior skin.
 // Keep the same joint palette and solve against the actual UAL wrists.
@@ -99,7 +98,7 @@ export class Silks {
       this.flutter += (this.lift - this.flutter) * (1 - Math.exp(-7 * h));
     }
     if (!v.grounded || a === 'dead') return;
-    for (const s of sides) {
+    for (let s = -1; s <= 1; s += 2) {
       const ball = s < 0 ? r.parts.footR : r.parts.footL;
       const phase = (this.steps / 0.76 + (s < 0 ? 0.5 : 0)) % 1;
       const glide = smoothstep(0.5, 1, phase);
@@ -133,7 +132,7 @@ export class Silks {
       .scale(this.delta.setScalar(0.46))
       .setPosition(lean, base + 0.55, 0.022 + 0.16 * stagger);
     p.sash.matrixWorld.makeRotationY(this.drift - 0.065).setPosition(lean, base + 0.59, 0.16 * stagger);
-    for (const s of sides) {
+    for (let s = -1; s <= 1; s += 2) {
       const hand = s < 0 ? p.handR : p.handL,
         arm = s < 0 ? p.armR : p.armL,
         cloth = s < 0 ? p.upperR : p.upperL;
