@@ -177,14 +177,19 @@ export interface AssassinationTarget {
 export function findAssassinationTarget(ctx: SimContext, attacker: Actor): AssassinationTarget | null {
   let best: AssassinationTarget | null = null;
   let bestD = Infinity;
-  const ac = boxCenter(attacker.bounds());
+  const ab = attacker.bounds();
+  const ac = boxCenter(ab);
+  // 'above' openings are also tested from the attacker's head: on a crate or wall top the chest-level line is cut by the edge
+  const ah = { x: ac.x, y: ab.max.y - 0.1, z: ac.z };
   for (const t of ctx.actors) {
     if (t === attacker || t.faction === attacker.faction || !t.alive() || !t.canBeAssassinatedBy?.(attacker)) continue;
     const kind = assassinationOpening(attacker, t);
     if (!kind) continue;
     const tb = t.bounds();
     const tc = boxCenter(tb);
-    if (!ctx.physics.lineOfSight(ac, tc) && !ctx.physics.lineOfSight(ac, { x: tc.x, y: tb.max.y - 0.1, z: tc.z })) continue;
+    const th = { x: tc.x, y: tb.max.y - 0.1, z: tc.z };
+    const clear = ctx.physics.lineOfSight(ac, tc) || ctx.physics.lineOfSight(ac, th) || (kind === 'above' && (ctx.physics.lineOfSight(ah, th) || ctx.physics.lineOfSight(ah, tc)));
+    if (!clear) continue;
     const d = Math.hypot(tc.x - ac.x, tc.y - ac.y, tc.z - ac.z);
     if (d < bestD) {
       bestD = d;

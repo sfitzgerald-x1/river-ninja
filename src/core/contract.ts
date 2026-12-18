@@ -228,6 +228,9 @@ export interface Fort {
   courtyard: Box3; // boss arena (also covered by a 'fortInterior' zone)
   entrances: Box3[]; // gates, wall-tops, roof gaps the player can get in by
   bossSpawnId: number; // EnemySpawn id of the shogun
+  /** Optional door box in the main gate opening. While the shogun is engaged the game's gate controller
+   *  (src/core/gates.ts) adds it as a dynamic solid and emits GameEvents.gate; renderers draw the door from it. */
+  gate?: Box3;
 }
 
 export interface Checkpoint {
@@ -421,10 +424,15 @@ export interface GameEvents {
   throw: { ownerId: number; projectileId: number; pos: Vec3; vel: Vec3 };
   projectileImpact: { projectileId: number; pos: Vec3; normal: Vec3; onEntity: boolean };
   assassinate: { attackerId: number; targetId: number; pos: Vec3; yaw: number };
-  awareness: { enemyId: number; pos: Vec3; level: Awareness };
+  /** reason (optional): what changed the awareness — VFX/HUD may mark 'body' (found a corpse) differently from 'sight'. */
+  awareness: { enemyId: number; pos: Vec3; level: Awareness; reason?: 'sight' | 'noise' | 'hit' | 'group' | 'body' | 'boss' };
   enemyTelegraph: { enemyId: number; pos: Vec3; kind: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust'; duration: number };
   bossEngaged: { enemyId: number; fortId: number; name: string };
   bossDefeated: { enemyId: number; fortId: number };
+  /** The shogun gave up (leash / player death) and walks home: the fort gate re-opens. */
+  bossDisengaged: { enemyId: number; fortId: number };
+  /** A fort gate closed (shogun engaged) or opened (defeated / disengaged). Emitted by the gate controller. */
+  gate: { fortId: number; closed: boolean };
   playerDamaged: { hp: number; maxHp: number; amount: number };
   playerDied: { pos: Vec3 };
   playerRespawn: { pos: Vec3 };
@@ -512,6 +520,8 @@ export interface WorldRenderer {
   init(level: Level, scene: THREE.Scene, renderer: THREE.WebGLRenderer): void;
   /** Per frame: animate water/foliage, stream detail near the camera. */
   update(camera: THREE.PerspectiveCamera, time: number, dt: number): void;
+  /** Optional: animate a fort's gate door (Fort.gate) closed/open. The game calls it on GameEvents.gate. */
+  setGateClosed?(fortId: number, closed: boolean): void;
   dispose(): void;
 }
 
