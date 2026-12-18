@@ -2685,28 +2685,34 @@ function plantPreviewForest(b: LevelBuilder, biome: (x: number, z: number) => Bi
         bamboo.set(key, arr);
         b.decorAt('bamboo', px, pz, { scale, yaw, y: b.th(px, pz) });
       }
-      else seasonTree(b, kind, tag, px, pz, scale, rng.range(0, Math.PI * 2));
+      else seasonTree(b, kind, tag, px, pz, scale, rng.range(0, Math.PI * 2), !!bm.noClimbable);
     }
 }
 
 /** The biome's forest kinds as decor (kind + tag): sakura = 'blossom'; summer = 'maple' tagged 'summer'; cedar = 'pine'
- *  tagged 'cedar'; the autumn maple = 'maple' tagged 'autumn'; bamboo; pine (unused) = 'pine'. */
+ *  tagged 'cedar'; the autumn maple = 'maple' (untagged: World Art's default); bamboo; pine (unused) = 'pine'. */
 export const SEASON_DECOR: Record<Exclude<BiomeKind, 'none' | 'meadow' | 'rock'>, { kind: TreeKind; tag?: string }> = {
   sakura: { kind: 'blossom' },
   summer: { kind: 'maple', tag: 'summer' },
   cedar: { kind: 'pine', tag: 'cedar' },
-  maple: { kind: 'maple', tag: 'autumn' },
+  maple: { kind: 'maple' }, // (World Art's default maple is the autumn one: untagged)
   bamboo: { kind: 'bamboo' },
   pine: { kind: 'pine' },
 };
 /** A tree for looks, not climbing (the user): its decor, and on walkable ground (≤ 45°) a PLAIN trunk cylinder matching
- *  the drawn trunk to its fork — radius 0.25–0.45 m by size, 2.5–3.5 m tall, never climbable, no perch top. On the
+ *  the drawn trunk to its fork — r 0.28 × scale, 2.65 × scale tall (the structures coder's plainTrunk), never climbable;
+ *  no tree at all where the biome says noClimbable (containment bands, round seals and arenas) or on the slide band. On the
  *  slide band (> 45°) decor only: a trunk there would be a foothold. Returns false when the trunk would crowd a solid. */
-export function seasonTree(b: LevelBuilder, kind: TreeKind, tag: string | undefined, x: number, z: number, scale: number, yaw: number): boolean {
+export function seasonTree(b: LevelBuilder, kind: TreeKind, tag: string | undefined, x: number, z: number, scale: number, yaw: number, noTrunk = false): boolean {
   const y = b.th(x, z);
-  if (kind !== 'bamboo' && b.hf.slopeDeg(x, z) <= 45) {
-    const r = clamp(0.25 + 0.2 * (scale - 0.75) / 0.65, 0.25, 0.45);
-    const top = y + clamp(2.5 + (scale - 0.75) * 1.6, 2.5, 3.5);
+  // (the structures coder's `plainTrunk`: r 0.28 × scale, 2.65 × scale to the fork — World Art draws to it; none where
+  // the biome says noClimbable: a flat trunk top near a hard line is a relay for the reach closure)
+  // (every tree has its trunk — the world's rule — so where no trunk may stand, no tree: the slide band, the bands near
+  // a hard line; bamboo and the undergrowth dress those)
+  if (kind !== 'bamboo' && (noTrunk || b.hf.slopeDeg(x, z) > 45)) return false;
+  if (kind !== 'bamboo') {
+    const r = 0.28 * scale;
+    const top = y + 2.65 * scale;
     const rect = { x0: x - r, z0: z - r, x1: x + r, z1: z + r };
     const probe = box3(rect.x0, b.terrainRange(rect).min - 1, rect.z0, rect.x1, top + 1, rect.z1);
     if (!b.clearOf(probe, 0.85)) return false;
