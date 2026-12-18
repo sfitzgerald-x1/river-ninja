@@ -281,6 +281,21 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
     }
     return best;
   };
+  // (honest) PERCEPTION for cues that are not telegraph events (his fire under the player's feet, his bolts in flight, his
+  // openings): ONE roll per occurrence and the bot's own reaction — decent 0.25 ± 0.04 s + the 0–3 frame delay with a 20 %
+  // miss; skilled the frame delay only — exactly like the telegraphs
+  const perceived = new Map<string, { t: number; react: number; miss: boolean }>();
+  const seen = (key: string): boolean => {
+    let r = perceived.get(key);
+    if (!r) {
+      const decent = kind === 'decent';
+      r = { t: w.sim.time, react: (decent ? 0.25 + rng.range(-0.04, 0.04) : 0) + delay, miss: decent && rng.next() < 0.2 };
+      perceived.set(key, r);
+    }
+    return !r.miss && w.sim.time - r.t >= r.react - 1e-9;
+  };
+  let fireEpisode = -1;
+  let openEpisode = -1;
   let n = 0;
   let lastAtk = -99;
   const open = () => {
@@ -337,6 +352,21 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
     // the readers: skilled and decent (abilities or not)
     const st = m.debug().state;
     const phase = m.debug().phase;
+    // timestamp every current cue from its first frame (an earlier branch's return must not delay its perception)
+    {
+      if (fireNear()) {
+        if (fireEpisode < 0) fireEpisode = n;
+        seen(`fire@${fireEpisode}`);
+      }
+      if (open()) {
+        if (openEpisode < 0) openEpisode = n;
+        seen(`open@${openEpisode}`);
+      }
+      for (const pr of w.sim.projectiles as ProjectileLike[]) {
+        const v = pr.view();
+        if (v.kind === 'fireBolt' && v.owner === 'enemy') seen(`bolt@${v.id}`);
+      }
+    }
     // a cast: break it — Fire, else three shurikens
     // (honest) a cast is answered like every other tell: after the bot's own reaction (decent 0.25 ± 0.04 s, both + the
     // 0–3 frame delay) and never when the bot missed its tell (decent: 20 %); until then — or when missed — it plays on
@@ -351,11 +381,19 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
     }
     // standing in his fire: Phase through it (a step out), else walk out
     if (fireNear()) {
-      if (abil.phase && ab('phase')) return aimedAt(p, m, [escape(6, 'left')], ['ability3']);
-      return aimedAt(p, m, [escape(2, 'left')]);
-    }
+      if (fireEpisode < 0) fireEpisode = n;
+      if (seen(`fire@${fireEpisode}`)) {
+        if (abil.phase && ab('phase')) return aimedAt(p, m, [escape(6, 'left')], ['ability3']);
+        return aimedAt(p, m, [escape(2, 'left')]);
+      }
+    } else fireEpisode = -1;
     // phase 3 flurries: Berserk into his chain (decent misses it with its usual 20 %)
-    if (abil.berserk && phase === 3 && st === 'chainWindup' && ab('berserk') && !(kind === 'decent' && rng.next() < 0.2)) return aimedAt(p, m, [], ['ability1']);
+    // (honest) through the chain's TELL: one miss roll per tell (made when it was shown) and the bot's reaction timestamp
+    if (abil.berserk && phase === 3 && st === 'chainWindup' && ab('berserk')) {
+      let tl: (typeof tells)[number] | undefined;
+      for (let k = tells.length - 1; k >= 0 && !tl; k--) if (tells[k].kind === 'slash') tl = tells[k];
+      if (tl && !tl.miss && now - tl.t >= tl.react && now - tl.t < tl.dur + 0.3) return aimedAt(p, m, [], ['ability1']);
+    }
     const urgent = tells.filter((t) => !t.miss && now - t.t >= t.react && now - t.t < t.dur + 0.3).sort((a, b) => a.t + a.dur - (b.t + b.dur))[0];
     if (urgent && !berserkOn()) {
       const left = urgent.dur - (now - urgent.t);
@@ -371,11 +409,15 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
     for (const pr of w.sim.projectiles as ProjectileLike[]) {
       const v = pr.view();
       if (v.kind !== 'fireBolt' || v.owner !== 'enemy') continue;
+      if (!seen(`bolt@${v.id}`)) continue; // (honest) a bolt is seen from its first frame in flight, then the reaction
       const dd = Math.hypot(v.pos.x - p.pos.x, v.pos.y - (p.pos.y + 1), v.pos.z - p.pos.z);
       if (dd < 3.2 && p.motor.mode !== 'dodge') return aimedAt(p, m, [escape(3.4, 'left')], ['dodge']);
     }
     // punish his openings (never two light hits outside one: the counter) — Berserk trades through his chain
-    if (open() || berserkOn()) {
+    const isOpen = open();
+    if (isOpen && openEpisode < 0) openEpisode = n;
+    if (!isOpen) openEpisode = -1;
+    if ((isOpen && seen(`open@${openEpisode}`)) || berserkOn()) {
       if (d > 1.8) return aimedAt(p, m, ['forward', 'sprint']);
       if (n - lastAtk >= 9) {
         lastAtk = n;
