@@ -69,10 +69,14 @@ export const CROUCH_HEIGHT = 1.05;
  *  jump:     Space            (gamepad A)
  *  dodge:    Shift tap        (gamepad B / RB)  — dodge roll / air dash with i-frames. There is NO block.
  *  sprint:   Shift hold while moving (motor decides: tap = dodge, hold ≥ 0.2 s = sprint) (gamepad L3)
- *  attack:   left mouse / F   (gamepad X / RT) — tap: shadow swipe; hold ≥ CHARGE_HOLD then release: circular charge spin.
- *  throw:    right mouse / R  (gamepad Y)      — shuriken along the camera ray (soft lock-on assists).
- *  interact: E                (gamepad X when a prompt shows) — CONTEXT action: assassinate when the prompt shows,
- *            otherwise interact (doors, pickups). Left click also assassinates when the prompt shows.
+ *  attack:   left mouse       (gamepad X / RT) — tap: shadow swipe; hold ≥ CHARGE_HOLD then release: circular charge spin.
+ *            (F is the Phase ability; X Berserk; R Fire — user design 2026-12-18.)
+ *  throw:    E (right mouse also works, untaught) (gamepad Y) — shuriken; auto-aims at the nearest eligible enemy in
+ *            range (a lock-on target wins). User: "Maybe e is shuriken".
+ *  abilities: X Berserk · R Fire · F Phase (ability1 / 2 / 3; see AbilityId).
+ *  ASSASSINATE = attack (left click) when the assassination prompt shows — no separate key (user: "assassinate is
+ *            just attack when in the conditions for an assassination"). Never on heavies or bosses (user).
+ *  interact: (no keyboard key; gamepad X) — non-combat context actions only; prefer contextual attack / proximity.
  *  sneak:    C or Ctrl (hold) (gamepad LB / LT)
  *  lock:     Q / middle mouse (gamepad R3)     — toggle soft lock-on to the enemy nearest the screen centre.
  *  pause:    Tab / P / Esc when the pointer is not captured (gamepad Start)
@@ -93,8 +97,8 @@ export type Action =
   | 'lock'
   | 'pause'
   | 'debug'
-  /** Boss abilities, unlocked one per mini-boss (see AbilityId): ability1 = Rush (V), ability2 = Ink Fire (G, hold to
-   *  charge / release to throw), ability3 = Shadow Step (Z). Left hand. */
+  /** Boss abilities, unlocked one per mini-boss (see AbilityId; user design 2026-12-18): ability1 = Berserk (X),
+   *  ability2 = Fire (R), ability3 = Phase (F). Left hand. */
   | 'ability1'
   | 'ability2'
   | 'ability3';
@@ -409,6 +413,10 @@ export interface CharacterView {
   /** The Hollow Ronin's / Shogun's punish window right after a teleport (0.9 s / 0.7 s): normally hard to hit, he is
    *  open while true. VFX/Characters cue it. Absent = false. */
   exposed?: boolean;
+  /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
+   *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
+  berserk?: boolean;
+  phased?: boolean;
   /** The animProgress (0..1) at which this attack's forward step is complete and the feet are planted (e.g. swipe 1:
    *  0.187, 0.133 on a whiff). Mechanics set it during attacks; Characters plant the feet from here on. Absent = unknown. */
   plantAt?: number;
@@ -496,16 +504,30 @@ export const BOSS_NAMES: Record<BossId, string> = {
   shogun: 'The Shogun',
 };
 
-/** One ability per mini-boss: Bandit King → rush, Dragon Empress → inkFire, Hollow Ronin → shadowStep. */
-export type AbilityId = 'rush' | 'inkFire' | 'shadowStep';
-export const ABILITY_ORDER: readonly AbilityId[] = ['rush', 'inkFire', 'shadowStep'];
+/**
+ * One ability per mini-boss (user design, 2026-12-18):
+ *  - berserk (X, from the Bandit King): an ink-spray aura shows you are enraged; invincible for 5 s; 30 s cooldown.
+ *  - fire (R, from the Dragon Empress): a secondary ranged attack with area damage and push-back; 3 charges that refill
+ *    more slowly than shurikens.
+ *  - phase (F, from the Hollow Ronin): pushing a direction PHASES (teleports) you that way and costs HALF the phase
+ *    charge; pressing it while not moving makes you invisible and undetectable for up to 5 s, until you attack, and
+ *    costs the WHOLE charge. 10 s cooldown to refill.
+ */
+export type AbilityId = 'berserk' | 'fire' | 'phase';
+export const ABILITY_ORDER: readonly AbilityId[] = ['berserk', 'fire', 'phase'];
 export interface AbilityView {
   id: AbilityId;
   unlocked: boolean;
-  /** Seconds of cooldown left (0 = ready). */
+  /** Seconds of cooldown left (0 = ready); for charge-based abilities, time until the next charge. */
   cooldown: number;
   cooldownMax: number;
-  /** 0..1 while holding Ink Fire to charge; absent otherwise. */
+  /** Charge-based abilities: charges available now / at most (fire: 3; phase: 1, spent in halves — a directional phase
+   *  uses 0.5, invisibility uses 1, so `charges` can be fractional). Absent = a single-use ability. */
+  charges?: number;
+  chargesMax?: number;
+  /** Seconds left of an active effect (berserk's invincibility, phase invisibility); absent when not active. */
+  active?: number;
+  /** 0..1 while holding to charge (if an ability charges); absent otherwise. */
   charging?: number;
 }
 
@@ -533,7 +555,11 @@ export interface RunView {
   result?: RunResult;
   /** undefined while running; null when finished but unranked (death, or slower than the top entries); else 1-based. */
   rank?: number | null;
+  /** Stored leaderboard: DESCOPED for now (user) — the game leaves it absent. */
   leaderboard?: readonly RunResult[];
+  /** On the end screen: an X (Twitter) post intent with this run's score and a link to the game. The game shows a
+   *  "Share on X" link that opens it; the HUD may also draw the score card it describes. */
+  shareUrl?: string;
 }
 
 /** A burning ground patch (Dragon Empress / Shogun / player Ink Fire), from the shared fire-field registry. Never on
@@ -636,8 +662,10 @@ export interface GameEvents {
   lockOn: { targetId: number | null };
   /** A mini-boss's shrine bell was rung: the ability unlocks (and the player is fully healed). */
   abilityUnlocked: { id: AbilityId; pos: Vec3 };
-  /** An ability was used, by the player OR a boss. Rush: a lane from `pos` along `dir` to `to`. Shadow Step also emits
-   *  `teleport` (vanish/appear). Ink Fire: the throw emits `throw` with kind 'fireBolt'. */
+  /** An ability was used by the player (Berserk / Fire / Phase). Berserk: `pos` only (the aura follows
+   *  CharacterView.berserk). Fire: the shot also emits `throw` with kind 'fireBolt'. Phase: DIRECTIONAL when `to` is set
+   *  (also emits `teleport` vanish/appear from `pos` to `to`); STATIONARY invisibility when `to` is absent (live state in
+   *  CharacterView.phased). Bosses' own moves use their telegraphs / teleport / fireZone events. */
   abilityUsed: { ownerId: number; id: AbilityId; pos: Vec3; dir: Vec3; to?: Vec3 };
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number };
@@ -783,4 +811,6 @@ export interface Hud {
   attach(events: EventBus<GameEvents>): void;
   update(dt: number, hud: HudView): void;
   draw(ctx: CanvasRenderingContext2D, width: number, height: number, time: number, project: ScreenProjector): void;
+  /** True once the HUD draws HudView.run itself (timer, end screen, leaderboard); the game then skips its fallback. */
+  readonly drawsRun?: boolean;
 }

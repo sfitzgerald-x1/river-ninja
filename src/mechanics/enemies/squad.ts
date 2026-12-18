@@ -7,6 +7,7 @@ import type { PhysicsWorld } from '../../core/physics';
 import { BODY_SIZE } from '../../core/contract';
 import { bodyBox } from '../../core/physics';
 import { NINJA } from '../shared/tuning';
+import { PURSUIT } from './nav';
 import { hazardAt, innerSupport, STEER } from './steer';
 import { ringRadius, TACTICS } from './tactics';
 
@@ -23,6 +24,13 @@ const H = BODY_SIZE.ninja.height;
 
 export class Squad {
   readonly members = new Map<number, SquadMember>();
+  /** First step any member saw each fallen member dead (a body's "time of death" for body discovery; any class). */
+  private readonly deaths = new Map<number, number>();
+  deathTime(id: number, now: number): number {
+    let t = this.deaths.get(id);
+    if (t === undefined) this.deaths.set(id, (t = now));
+    return t;
+  }
   /** Ids holding a melee token (≤ NINJA.meleeTokens). */
   readonly melee = new Set<number>();
   /** Ids holding a throw token (≤ NINJA.throwTokens). */
@@ -73,7 +81,7 @@ export class Squad {
   requestClimb(id: number): boolean {
     if (this.climbers.has(id)) return true;
     this.prune(this.climbers);
-    if (this.climbers.size >= 1) return false;
+    if (this.climbers.size >= PURSUIT.maxInTransit) return false;
     this.melee.delete(id);
     this.throwers.delete(id);
     this.climbers.add(id);
@@ -82,6 +90,21 @@ export class Squad {
   }
   releaseClimb(id: number): void {
     this.climbers.delete(id);
+  }
+  /** All pursuit tokens are held by others. */
+  pursuersFull(id: number): boolean {
+    this.prune(this.climbers);
+    return !this.climbers.has(id) && this.climbers.size >= PURSUIT.maxInTransit;
+  }
+  /** First arrival time of a squad member on each raised surface (the PURSUIT.surfaceDelay timer). */
+  readonly surfaceArrival = new Map<number, number>();
+  /** Up links squad-mates committed to recently (link → its start and the commit time): later pursuers prefer others. */
+  readonly linkUse = new Map<number, { start: Vec3; time: number }>();
+  /** Sim time of the squad's last pursuit shout. */
+  pursuitShoutAt = -Infinity;
+  arrive(surface: number, time: number): void {
+    const t = this.surfaceArrival.get(surface);
+    if (t === undefined || time - t > 30) this.surfaceArrival.set(surface, time);
   }
 
   releaseMelee(id: number): void {
@@ -147,6 +170,13 @@ export class Squad {
   private budgetAt = NaN;
   private budgetLeft = 0;
   private stepChecks0 = 0;
+  /**
+   * S47: an unfinished repair search (the step's check budget ran out) resumes where it stopped — pass and candidate —
+   * while the centre, the base bearing and the member's own bearing are unchanged; and the member that ran out goes to
+   * the back of the next step's queue, so every member gets its turn.
+   */
+  private readonly cursors = new Map<number, { pass: number; k: number; cx: number; cy: number; cz: number; base: number; mine: number }>();
+  private queueAfter: number | null = null;
 
   /**
    * Ring assignment (TACTICS.exposure). STABLE (S34): a ringer keeps its previous bearing while that bearing is still
@@ -230,6 +260,11 @@ export class Squad {
     // S36: no standable point anywhere round this centre (a pillar, a tower top): everyone holds — no searches at all
     const ringEmpty = !!phys && this.ringEmpty(phys, radius);
     const overBudget = () => this.candidateChecks - this.stepChecks0 >= TACTICS.ringCheckBudget;
+    // S47: rotate the queue — start after the member that last ran out of budget
+    if (this.queueAfter !== null) {
+      const i = todo.indexOf(this.queueAfter);
+      if (i >= 0) todo.push(...todo.splice(0, i + 1));
+    }
     for (const m of todo) {
       // S36: a member whose last full search found nothing keeps HOLDING its footing for ringFailCache (until the
       // centre moves materially); then at most ringRepairBudget retries per step — the rest hold until a later one
@@ -250,12 +285,24 @@ export class Squad {
       for (let k = 0; k < n; k++) cands.push(base + k * step);
       cands.sort((a, b) => Math.abs(angleDiff(a, mine)) - Math.abs(angleDiff(b, mine)));
       const near = (y: number) => Math.abs(angleDiff(y, mine)) <= (TACTICS.ringRepairArcDeg * Math.PI) / 180;
+      // resume an unfinished search (S47) when nothing it depends on has changed
+      const cur = this.cursors.get(m);
+      const resume = cur && Math.hypot(cur.cx - c.x, cur.cz - c.z) < 0.5 && Math.abs(cur.cy - c.y) < 0.5 && cur.base === base && cur.mine === mine ? cur : null;
+      this.cursors.delete(m);
+      let stopped: { pass: number; k: number } | null = null;
       // nearby first (inner, then outer at about the same bearing), only then across the circle: a repair is a short
       // move, not a run round the player (S34)
-      for (const [outer, nearOnly] of [[false, true], [true, true], [false, false], [true, false]] as const) {
-        for (const y of cands) {
+      const passes = [[false, true], [true, true], [false, false], [true, false]] as const;
+      for (let pi = resume ? resume.pass : 0; pi < passes.length && !done && !stopped; pi++) {
+        const [outer, nearOnly] = passes[pi];
+        for (let k = resume && pi === resume.pass ? resume.k : 0; k < cands.length; k++) {
+          const y = cands[k];
           if (nearOnly && !near(y)) break;
-          if (overBudget()) break; // out of this step's checks: hold; it searches again on a later step
+          if (!nearOnly && near(y)) continue; // (already tried in the near pass)
+          if (overBudget()) {
+            stopped = { pass: pi, k }; // out of this step's checks: hold; resume here on a later step
+            break;
+          }
           if (!clearOf(y, outer)) continue;
           const q = this.feasible(phys, at(y, outer ? radius + TACTICS.outerRingStep : radius), placed);
           if (!q) continue;
@@ -263,10 +310,11 @@ export class Squad {
           done = true;
           break;
         }
-        if (done) break;
       }
-      if (!done && overBudget()) {
-        // out of this step's checks (not a failed search): hold this step, search again on a later one
+      if (!done && stopped) {
+        // out of this step's checks (not a failed search): hold this step, resume the search on a later one
+        this.cursors.set(m, { ...stopped, cx: c.x, cy: c.y, cz: c.z, base, mine });
+        this.queueAfter = m;
         const slot = this.fallback(phys, m, placed);
         placed.push(slot);
         this.slots.set(m, slot);
@@ -325,19 +373,35 @@ export class Squad {
     return this.holds.has(id);
   }
 
+  /** Static part of `valid` (support, solids, hazards) memoised per x/z/centre height: slots repeat every step. */
+  private readonly standMemo = new Map<string, Vec3 | null>();
   /** A standable destination at `q`: support within 1 m of the centre height, body clear of solids and hazards. */
   private valid(phys: PhysicsWorld | null, q: Vec3, placed: Vec3[]): Vec3 | null {
     this.candidateChecks++;
     if (placed.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < TACTICS.slotMinDist && Math.abs(o.y - q.y) < H)) return null;
     if (!phys || !this.center) return q;
-    const c = this.center;
+    const key = `${q.x.toFixed(3)},${q.z.toFixed(3)},${this.center.y.toFixed(2)}`;
+    let memo = this.standMemo.get(key);
+    if (memo === undefined) {
+      memo = this.stand(phys, q);
+      if (this.standMemo.size > 4096) this.standMemo.clear();
+      this.standMemo.set(key, memo);
+    }
+    if (!memo) return null;
+    // the memo keeps the support height; the destination is the queried point itself (bearings stay exact)
+    const feet: Vec3 = { x: q.x, y: memo.y, z: q.z };
+    if (placed.some((o) => Math.hypot(o.x - feet.x, o.z - feet.z) < TACTICS.slotMinDist && Math.abs(o.y - feet.y) < H)) return null;
+    return feet;
+  }
+
+  private stand(phys: PhysicsWorld, q: Vec3): Vec3 | null {
+    const c = this.center!;
     // support under the body's inner half: a slot never overhangs an edge
     const gy = innerSupport(phys, q.x, q.z, c.y + 1);
     if (Math.abs(gy - c.y) > 1) return null;
     const feet = { x: q.x, y: gy, z: q.z };
     if (!phys.isFree(bodyBox({ pos: { ...feet, y: feet.y + 0.02 }, radius: R, height: H - 0.05 }))) return null;
     if (hazardAt(phys, feet, STEER.hazardMargin)) return null;
-    if (placed.some((o) => Math.hypot(o.x - feet.x, o.z - feet.z) < TACTICS.slotMinDist && Math.abs(o.y - feet.y) < H)) return null;
     return feet;
   }
 

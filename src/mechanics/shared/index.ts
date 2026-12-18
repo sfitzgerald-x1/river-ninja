@@ -8,3 +8,4 @@ export * from './targeting';
 export * from './perception';
 export * from './enemy';
 export * from './separation';
+export * from './fire';
