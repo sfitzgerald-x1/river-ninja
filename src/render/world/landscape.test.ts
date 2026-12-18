@@ -23,6 +23,34 @@ it('supports the entire physics shoulder of the jumpable 1.16 m outcrop in the w
   mesh.geometry.dispose(); mesh.material.dispose();
 });
 
+it('chips the four bank corners below foot level and anchors root and fern sprays in the soil',()=>{
+  const level=walkStudy(false), field=new Heightfield(level.terrain);
+  const f=new Forms();
+  for(const rock of level.solids.filter(s=>s.tag==='outcrop'||s.tag==='rock')) {
+    const {min,max}=rock.box;
+    f.solid(rock);
+    const g=f.geometry(), p=g.attributes.position;
+    for(const x of [min.x,max.x]) for(const z of [min.z,max.z]) {
+      let recessed=false;
+      for(let i=0;i<p.count;i++) {
+        const dx=(p.getX(i)-x)*(x===min.x ? 1:-1), dz=(p.getZ(i)-z)*(z===min.z ? 1:-1);
+        if(dx>.01 && dx<.04 && dz>.01 && dz<.04 && p.getY(i)<max.y-.1) recessed=true;
+      }
+      expect(recessed).toBe(true);
+    }
+    f.moss(rock,field);
+    const detail=f.geometry(), {position:q,color}=detail.attributes;
+    let root=false,fern=false;
+    for(let i=0;i<q.count;i++) {
+      const y=q.getY(i)-field.height(q.getX(i),q.getZ(i));
+      if(y<0 && Math.round(color.getW(i)*255)===3) root=true;
+      if(y>.2 && y<.52 && Math.round(color.getW(i)*255)===10) fern=true;
+    }
+    expect(root && fern).toBe(true);
+    g.dispose();detail.dispose();
+  }
+});
+
 it.each(['rock','cliff','cut-wall','runnable','grab'])('gives %s a fractured, patinated crown without a box cap', tag=>{
   const f=new Forms();
   f.solid({id:10,box:box3(0,-.6,0,3,3.2,2),material:'rock',tag});

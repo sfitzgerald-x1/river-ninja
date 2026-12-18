@@ -49,10 +49,23 @@ export function boulder(w: number, h: number, d: number, seed: number, shape: 'l
       const {x,z,lip,drop,shade,lean}=rim[j];
       const level=[0, .22+.095*x, 1-drop-.075, 1-drop, 1-drop*.12, 1][row];
       const offset=[.001,r.range(.001,.022),.001,lip,lip,lip>.012?lip*1.14:.0003][row];
-      // Skew the parting lines along the wall, pinning each corner.
+      // Curl the arris into the stone under the skyline. Leave a narrow
+      // projecting cheek either side, so even a ray along the collision
+      // face still finds stone within 4 cm. Never recess the landing.
       const slant = lean * [1,.78,.55,.26,.12,0][row];
-      const px=(x+slant*(1-Math.abs(x)))*(w*.5+offset);
-      const pz=(z+slant*(1-Math.abs(z)))*(d*.5+offset);
+      const chip=Math.min(.014,w*.03,d*.03)*[.49,1,.83,.41,.19,0][row];
+      const next=rim[(j+1)%n], prev=rim[(j+n-1)%n];
+      const corner=row<5 && Math.abs(x*z)===1;
+      const cheek=row<5 && (Math.abs(next.x*next.z)===1 || Math.abs(prev.x*prev.z)===1);
+      // Pin the two adjacent samples within 55 mm of the corner even
+      // on long cliff spans and heavily skewed plates.
+      const axis=(a:number,half:number)=>{
+        const u=a+slant*(1-Math.abs(a));
+        if(corner) return a*(half-chip);
+        if(!cheek) return u*(half+offset);
+        return Math.abs(a)===1 ? a*(half+.036) : Math.sign(a)*Math.max(Math.abs(u)*half,half-.055);
+      };
+      const px=axis(x,w*.5), pz=axis(z,d*.5);
       // Cap pigment is continuous with the slanted faces. Triangulate the
       // irregular outline directly; never converge on a pale centre vertex.
       if(row===5) contour.push(new T.Vector2(px,pz));
