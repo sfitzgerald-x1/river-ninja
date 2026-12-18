@@ -43,15 +43,15 @@ describe('the ascent (buildAscent)', () => {
     expect(bad).toEqual([]);
   });
 
-  it('counts: four bosses in order, 39 enemies by class (cut 1A: the first scout and the first ambush), checkpoints, budgets', () => {
+  it('counts: four bosses in order, 44 enemies by class (cut 1A: the scout, two road ambushes and the road patrol), checkpoints, budgets', () => {
     const bosses = level.spawns.enemies.filter((e) => e.kind === 'shogun');
     expect(bosses.map((e) => bossOf(e))).toEqual(['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun']);
     expect(bosses.map((e) => e.id)).toEqual(Object.values(BOSS_IDS));
     const n = level.spawns.enemies.filter((e) => e.kind === 'ninja');
-    expect(n.length).toBe(39);
+    expect(n.length).toBe(44);
     const by = Object.fromEntries(['bandit', 'blade', 'archer', 'phantom', 'heavy'].map((c) => [c, ofClass(level, c).length]));
     console.log(`enemies by class: ${JSON.stringify(by)}; solids ${level.solids.length}, decor ${level.decor.length}, zones ${level.zones.length}`);
-    expect(by).toEqual({ bandit: 18, blade: 8, archer: 5, phantom: 4, heavy: 4 });
+    expect(by).toEqual({ bandit: 23, blade: 8, archer: 5, phantom: 4, heavy: 4 });
     // never more than two heavies in one fight: per group, and no two heavy groups within 40 m
     for (const g of new Set(n.map((e) => e.groupId))) expect(n.filter((e) => e.groupId === g && classOfSpawn(e) === 'heavy').length).toBeLessThanOrEqual(2);
     expect(level.checkpoints.length).toBe(ASCENT_CHECKPOINTS.length);
@@ -145,7 +145,7 @@ describe('the ascent (buildAscent)', () => {
     };
     const has = (p: string[], re: RegExp) => expect(p.some((q) => re.test(q)), `${re} in:\n${p.join('\n')}`).toBe(true);
     const fire = level.decor.find((d) => d.kind === 'campfire' && d.tag !== 'brazier')!;
-    const trunk = level.solids.find((sd) => sd.tag === 'trunk' && sd.climbable && Math.hypot((sd.box.min.x + sd.box.max.x) / 2 - GREAT_TREES.sakura.x, (sd.box.min.z + sd.box.max.z) / 2 - GREAT_TREES.sakura.z) < 0.1)!;
+    const trunk = level.solids.find((sd) => sd.tag === 'trunk' && Math.hypot((sd.box.min.x + sd.box.max.x) / 2 - GREAT_TREES.sakura.x, (sd.box.min.z + sd.box.max.z) / 2 - GREAT_TREES.sakura.z) < 0.1)!;
     has(mut((l) => Object.assign(l.decor.find((d) => d.id === fire.id)!.pos, { x: GREAT_TREES.sakura.x, z: GREAT_TREES.sakura.z, y: trunk.box.max.y })), new RegExp(`decor ${fire.id} \\(campfire\\).*rests on solid ${trunk.id} \\(trunk\\)`));
     const rock = level.solids.find((sd) => sd.material === 'rock' && sd.box.max.y - sd.box.min.y > 1 && sd.box.max.x - sd.box.min.x > 1.5)!;
     const lantern = level.decor.find((d) => d.kind === 'stoneLantern')!;

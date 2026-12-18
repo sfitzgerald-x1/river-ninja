@@ -41,7 +41,7 @@ describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
   it('the valley is closed: from the spawn the reach closure reaches nothing behind the gate (the river runs in a closed gorge)', { timeout: 120_000 }, () => {
     const level = buildAscent(1);
     const sp = level.spawns.player;
-    const dom = { x0: 0, z0: -330, x1: 110, z1: SPAWN_GROVE.zEnd };
+    const dom = { x0: 0, z0: SPAWN_GATE.z0 - 4, x1: 110, z1: SPAWN_GROVE.zEnd };
     const cl = reachClosure(level, dom, [{ x: sp.x, z: sp.z, y: sp.y }]);
     expect(cl.reachedIn(dom).filter((n) => n.z < SPAWN_GATE.z0).length).toBe(0);
   });
@@ -49,7 +49,7 @@ describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
   it('the valley floor: from the spawn the reach closure (MOTOR_REACH) reaches nothing up on the valley walls; the bamboo covers ≥ 95 % of the floor beside the road and the glade', { timeout: 120_000 }, () => {
     const level = buildAscent(1);
     const sp = level.spawns.player;
-    const dom = { x0: 0, z0: -330, x1: 110, z1: SPAWN_GROVE.zEnd };
+    const dom = { x0: 0, z0: SPAWN_GATE.z0 - 4, x1: 110, z1: SPAWN_GROVE.zEnd };
     const cl = reachClosure(level, dom, [{ x: sp.x, z: sp.z, y: sp.y }]);
     const nodes = cl.reachedIn(dom);
     let behind = 0;
@@ -70,6 +70,7 @@ describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
     // the floor: every reached ground cell; the bamboo's thicket zones cover it outside the road (its half width + 2.5 m)
     // and the glade
     const thickets = level.zones.filter((z) => z.kind === 'thicket');
+    const phys = new PhysicsWorld(level);
     let floor = 0;
     let covered = 0;
     const miss = new Map<string, number>();
@@ -77,7 +78,12 @@ describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
       // (cells behind the gate or out on the river bank west of the valley fail the test above)
       if (n.solid || n.z < SPAWN_GATE.z0 || n.x < 24) continue;
       const r = nearRoad(level, n.x, n.z);
-      if (r.d < roadOf(level).width / 2 + 2.5 || Math.hypot(n.x - GLADE.x, n.z - GLADE.z) < GLADE.r + 1 || n.z > SPAWN_GROVE.zEnd - 2) continue;
+      // (not floor for the bamboo: the road and its verge, the glade and its rim (tents, the sakura), the reveal's last
+      // metres, and the overlook round the spawn — canes there would stand in the opening frame)
+      if (r.d < roadOf(level).width / 2 + 2.5 || Math.hypot(n.x - GLADE.x, n.z - GLADE.z) < GLADE.r + 4 || n.z > SPAWN_GROVE.zEnd - 4 || Math.hypot(n.x - sp.x, n.z - sp.z) < 12) continue;
+      // (the river runs inside the valley now: its water and the metre of bank beside it are not floor — a thicket is
+      // never over water)
+      if ([[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => phys.waterAt(n.x + dx, n.z + dz))) continue;
       floor++;
       if (thickets.some((t) => n.x >= t.box.min.x && n.x <= t.box.max.x && n.z >= t.box.min.z && n.z <= t.box.max.z)) covered++;
       else miss.set(`${Math.floor(n.x / 10) * 10},${Math.floor(n.z / 10) * 10}`, (miss.get(`${Math.floor(n.x / 10) * 10},${Math.floor(n.z / 10) * 10}`) ?? 0) + 1);

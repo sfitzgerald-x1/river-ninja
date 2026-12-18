@@ -43,7 +43,8 @@ export const STONE_SIZE = 1.3;
 /** The spawn grove (bamboo). */
 /** The bamboo valley: the grove fills the valley floor wall to wall from the spawn gate to where the valley opens at
  *  the river (z −165); the road and the glade are its only openings. */
-export const SPAWN_GROVE = { name: 'bamboo valley', cx: 56, cz: -237, rx: 48, rz: 95, zEnd: -165 } as const;
+// (layout v0.8: the floor from the spawn gate (z −433) to the reveal (z −165))
+export const SPAWN_GROVE = { name: 'bamboo valley', cx: 56, cz: -300, rx: 52, rz: 152, zEnd: -165 } as const; // (the ellipse overruns both ends: its thin fringe lies outside the floor)
 /** The sakura glade: round, 24 m across — the only clearing on the road through the bamboo. */
 export const GLADE = { x: SPAWN_AXIS.to[0], z: SPAWN_AXIS.to[1], r: 12 } as const;
 /** The view corridor out of the spawn (x/z lines; no cane within `half` m, denser bamboo beyond): to the fire and to
@@ -731,6 +732,7 @@ function roadThickets(b: LevelBuilder, g: BambooGrove): ReturnType<typeof rectXZ
   const canes = g.clumps.flatMap((c) => c.canes);
   const out: ReturnType<typeof rectXZ>[] = [];
   if (!canes.length) return out;
+  const pieces: { r: ReturnType<typeof rectXZ>; outer: -1 | 1 }[] = [];
   const road = g.paths[0];
   const half = (g.spec.pathWidth ?? 3.6) / 2 + 0.3;
   const clear = g.clearings;
@@ -743,7 +745,7 @@ function roadThickets(b: LevelBuilder, g: BambooGrove): ReturnType<typeof rectXZ
     let wetFrom: number | null = null;
     for (let x = x0; x <= x1 + 0.25; x += 0.5) {
       const rv = riverAt(b, x, (za + zb) / 2);
-      const wet = rv.d < rv.half + 0.3;
+      const wet = rv.d < rv.half + 0.05;
       if (wet && wetFrom === null) wetFrom = x;
       if (!wet && wetFrom !== null) (cuts.push([wetFrom - 0.5, x]), (wetFrom = null));
     }
@@ -775,10 +777,7 @@ function roadThickets(b: LevelBuilder, g: BambooGrove): ReturnType<typeof rectXZ
           tr = b.terrainRange(r);
         }
         const n = canes.filter((c) => c.x >= r.x0 && c.x <= r.x1 && c.z >= r.z0 && c.z <= r.z1).length;
-        if (n >= 2 && tr.max - tr.min <= 3) {
-          b.zone('thicket', box3(r.x0, r3(tr.min - 0.5), r.z0, r.x1, r3(tr.min + 4.9), r.z1), 'bamboo');
-          out.push(r);
-        }
+        if (n >= 2 && tr.max - tr.min <= 3) pieces.push({ r, outer });
       }
       x = Math.max(x, bb);
     }
@@ -806,6 +805,30 @@ function roadThickets(b: LevelBuilder, g: BambooGrove): ReturnType<typeof rectXZ
       emit(lo, rl - half, z, zb, -1);
       emit(rr + half, hi, z, zb, 1);
     }
+  }
+  // merge a piece into the one below it where both hug the same side of the road with near-equal edges and the ground
+  // under the union still varies ≤ 3 m (fewer zones: physics scans them linearly)
+  pieces.sort((p, q) => p.r.z0 - q.r.z0 || p.r.x0 - q.r.x0);
+  const merged: { r: ReturnType<typeof rectXZ>; outer: -1 | 1 }[] = [];
+  for (const p of pieces) {
+    const m = merged.find((q) => q.outer === p.outer && Math.abs(q.r.z1 - p.r.z0) < 1e-6 && Math.abs(q.r.x0 - p.r.x0) <= 1.5 && Math.abs(q.r.x1 - p.r.x1) <= 1.5);
+    if (m) {
+      // the edge toward the road keeps the farther of the two; the outer edge takes the union
+      const x0 = p.outer > 0 ? Math.max(m.r.x0, p.r.x0) : Math.min(m.r.x0, p.r.x0);
+      const x1 = p.outer > 0 ? Math.max(m.r.x1, p.r.x1) : Math.min(m.r.x1, p.r.x1);
+      const u = rectXZ(x0, m.r.z0, x1, p.r.z1);
+      const tr = b.terrainRange(u);
+      if (tr.max - tr.min <= 3) {
+        m.r = u;
+        continue;
+      }
+    }
+    merged.push({ ...p });
+  }
+  for (const { r } of merged) {
+    const tr = b.terrainRange(r);
+    b.zone('thicket', box3(r.x0, r3(tr.min - 0.5), r.z0, r.x1, r3(tr.min + 4.9), r.z1), 'bamboo');
+    out.push(r);
   }
   return out;
 }
@@ -935,7 +958,14 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   for (const [x, z] of ASCENT_CHECKPOINTS) b.checkpoint(x, z);
   // --- the spawn grove (bamboo, the grove path carved through it, the spawn clearing)
   const road = [...first, ...path('toll-road').points].map(([x, , z]) => [x, z] as [number, number]);
-  const floorTop = (z: number) => 2 + (Math.max(0, Math.min(1, (z + 300) / 137)) * 2.8) + 1.5;
+  // the valley floor and the hillsides' walkable toes (≤ 30°, up to the road beside it + 4 m: the toe rises 3.5 m); the
+  // slide band above is the terrain coder's planting
+  const roadPts = path('grove').points;
+  const floorTop = (z: number) => {
+    let best = roadPts[0];
+    for (const p of roadPts) if (Math.abs(p[2] - z) < Math.abs(best[2] - z)) best = p;
+    return best[1] + 4;
+  };
   const grove = bambooGrove(
     b,
     {
@@ -955,8 +985,8 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
     },
     rng,
     // the valley floor only: between the gate and the river opening, below the walls' feet, off water and solids
-    (x, z, R) => z > SPAWN_GATE.z1 + 1 + R && z < SPAWN_GROVE.zEnd - R && b.th(x, z) <= floorTop(z) && b.hf.slopeDeg(x, z) <= 30 && !nearSolid(b, x, z, R + 0.6) && !wetAt(b, x, z, 1.0),
-    30000,
+    (x, z, R) => z > SPAWN_GATE.z1 + 0.6 + R && z < SPAWN_GROVE.zEnd + 1 - R && b.th(x, z) <= floorTop(z) && b.hf.slopeDeg(x, z) <= 32 && !nearSolid(b, x, z, R + 0.4) && !wetAt(b, x, z, 1.0),
+    60000, // (the grove now spans the whole 270 m valley floor)
   );
   const thick = roadThickets(b, grove);
   // the worn earth paths are edged with small stones (decor, no collider) on both sides
