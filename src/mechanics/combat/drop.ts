@@ -12,12 +12,10 @@ export const DROP_HIT_KIND: HitKind = 'drop';
 
 /** Gravity-free "near the apex" allowance: a rise slower than this (m/s) counts as falling (≈ 0.1 s of gravity). */
 export const APEX_VY = 3.2;
-/** Shared DROP values that are being added (read here with their ruled defaults until they land in tuning.ts). */
-const DROP_NEXT = DROP as typeof DROP & { launchRise?: number; landGraze?: number };
 /** D1: the airtime must have begun from a surface at least this far above the landing surface (or be a wall kick). */
-export const LAUNCH_RISE = DROP_NEXT.launchRise ?? 2.0;
+export const LAUNCH_RISE = DROP.launchRise;
 /** D4: a landing whose only damage was the shockwave (no direct body hit): this recovery, no combo step. */
-export const LAND_GRAZE = DROP_NEXT.landGraze ?? 0.4;
+export const LAND_GRAZE = DROP.landGraze;
 
 export interface Ground {
   /** Metres of air between the feet and what is below (terrain, a solid top, or a hostile's head). */

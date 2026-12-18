@@ -196,9 +196,10 @@ describe('FOOT PLANT: one front-loaded step per attack, then planted (real playe
   }
 });
 
-describe('FOOT PLANT: charging does not slide (real player)', () => {
+describe('CHARGE STEP: while holding the charge the body only steps slowly, by the stick (real player)', () => {
   useDepth({ footPlant: true });
-  const chargeSpeed = MOVE.runSpeed * COMBAT.chargeMoveScale;
+  const STEP = COMBAT.chargeMoveSpeed;
+  const speed = (w: Arena) => Math.hypot(w.p.vel.x, w.p.vel.z);
 
   /** Press attack, keep it held with `down` until the wind-up starts; returns the arena in the first wind-up step. */
   const toWindup = (w: Arena, down: Action[] = []) => {
@@ -220,29 +221,89 @@ describe('FOOT PLANT: charging does not slide (real player)', () => {
     }
   });
 
-  it('a run-in carried into the wind-up brakes to the charge speed within 0.15 s (no input: to a stop)', () => {
+  for (const ground of ['flat', 'uphill', 'downhill'] as Ground[]) {
+    it(`${ground}: stick held → ${STEP} m/s within 0.08 s, held ± 0.1; released → ≤ 0.05 m/s within 0.08 s`, () => {
+      const w = arena(ground);
+      w.settle(30);
+      toWindup(w);
+      const frames: number[] = [];
+      for (let k = 0; k < stepAt(0.08); k++) {
+        w.step(w.input(['attack', 'forward']));
+        frames.push(speed(w));
+      }
+      expect(frames.at(-1)!, ground).toBeGreaterThan(STEP - 0.1);
+      for (let k = 0; k < 60; k++) {
+        w.step(w.input(['attack', 'forward']));
+        expect(Math.abs(speed(w) - STEP), `${ground} step ${k}`).toBeLessThanOrEqual(0.1);
+      }
+      w.step(w.input(['attack']), stepAt(0.08));
+      expect(speed(w), ground).toBeLessThanOrEqual(0.05);
+      expect(w.kit.combat.phase()).toBe('windup');
+    });
+  }
+
+  it('a stick flip (forward → back → left) never overshoots the step speed', () => {
+    const w = arena('flat');
+    w.settle();
+    toWindup(w);
+    let top = 0;
+    for (const dir of ['forward', 'back', 'left', 'right', 'forward'] as Action[]) {
+      for (let k = 0; k < 20; k++) {
+        w.step(w.input(['attack', dir]));
+        top = Math.max(top, speed(w));
+      }
+    }
+    expect(top).toBeLessThanOrEqual(STEP + 1e-6);
+  });
+
+  it('a 5 s hold at full charge: still charging, stepping at the step speed, charge 1, anim chargeWindup — no auto-release', () => {
+    const w = arena('flat');
+    w.settle();
+    toWindup(w);
+    w.step(w.input(['attack', 'forward']), stepAt(5));
+    expect(w.kit.combat.phase()).toBe('windup');
+    expect(Math.abs(speed(w) - STEP)).toBeLessThanOrEqual(0.1);
+    const d = w.directives.at(-1)!;
+    expect(d.anim).toMatchObject({ anim: 'chargeWindup', charge: 1 });
+    expect((w.p.view() as { charge?: number }).charge).toBe(1);
+    expect(w.events('chargeRelease')).toHaveLength(0);
+  });
+
+  it('facing: the body keeps facing the camera while stepping back or sideways (no turn toward the stick)', () => {
+    const w = arena('flat');
+    w.settle();
+    w.setCamera(0.8);
+    toWindup(w);
+    for (const dir of ['back', 'left', 'right'] as Action[]) {
+      w.step(w.input(['attack', dir]), 40);
+      expect(Math.abs(Math.atan2(Math.sin(w.p.yaw - 0.8), Math.cos(w.p.yaw - 0.8))), dir).toBeLessThan(0.05);
+    }
+  });
+
+  it('carried speed (a sprint, or a roll then an immediate re-charge) is at or below the step speed within 0.15 s', () => {
     for (const held of [[], ['forward']] as Action[][]) {
       const w = arena('flat');
       w.settle();
       toWindup(w, held);
       w.p.vel.z = MOVE.sprintSpeed; // momentum carried into the charge
-      const want = held.length ? chargeSpeed : 0;
       w.step(w.input(['attack', ...held]), stepAt(0.15));
-      expect(Math.hypot(w.p.vel.x, w.p.vel.z), `held ${held.join()}`).toBeLessThanOrEqual(want + 0.2);
-      // and it never exceeds the charge speed afterwards
+      expect(speed(w), `held ${held.join()}`).toBeLessThanOrEqual((held.length ? STEP : 0) + 0.05);
       for (let k = 0; k < 30; k++) {
         w.step(w.input(['attack', ...held]));
-        expect(Math.hypot(w.p.vel.x, w.p.vel.z)).toBeLessThanOrEqual(chargeSpeed + 1e-6);
+        expect(speed(w)).toBeLessThanOrEqual(STEP + 1e-6);
       }
     }
-  });
-
-  it('moving while charging follows the stick at the charge speed', () => {
-    const w = arena('flat');
-    w.settle();
-    toWindup(w);
-    w.step(w.input(['attack', 'right']), 30);
-    expect(Math.hypot(w.p.vel.x, w.p.vel.z)).toBeCloseTo(chargeSpeed, 3);
+    // roll, then attack held as soon as the roll allows it
+    const r = arena('flat');
+    r.settle();
+    r.step(r.input(['forward'], ['dodge']));
+    let n = 0;
+    while (r.m.mode === 'dodge' && n++ < 60) r.step(r.input(n >= 12 ? ['forward', 'attack'] : ['forward'], n === 12 ? ['attack'] : []));
+    n = 0;
+    while (r.kit.combat.phase() !== 'windup' && n++ < 60) r.step(r.input(['attack', 'forward']));
+    expect(r.kit.combat.phase()).toBe('windup');
+    r.step(r.input(['attack', 'forward']), stepAt(0.15));
+    expect(speed(r)).toBeLessThanOrEqual(STEP + 0.05);
   });
 });
 

@@ -219,6 +219,8 @@ const TELEGRAPH_REACH: Record<NonNullable<CharacterView['telegraph']>, number> =
   leap: PHANTOM.appearDistMax + 1,
   throw: NINJA.throwRangeMax + 2,
   shoot: ARCHER.maxRange + 2,
+  rush: 10, // a charging dash-strike
+  fire: 20, // a thrown fire pot
 };
 /** A dive that has not met the ground / water / its target after this long ends (never stuck). */
 const DIVE_MAX_TIME = 3;
@@ -305,6 +307,8 @@ export class PlayerCombat implements PlayerCombatModule {
   private cues: ControlCue[] = [];
   /** Combat clock of the last wall kick (a 'wall' jump event). */
   private kickAt = -Infinity;
+  /** The camera yaw of this step's input (the charge step faces it). */
+  private cameraYaw = 0;
   /** D1: feet height of the surface the current airtime began from (ground, roof, ledge, wall / climb let go); NaN
    *  until the first step (a spawn / respawn in mid-air counts its own height as the launch). */
   private launchY = NaN;
@@ -383,6 +387,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const realDt = scaled ? dt / this.freezeScale : dt;
     if (this.freezeLeft > 0) this.freezeLeft = Math.max(0, this.freezeLeft - realDt);
     this.rclock += realDt;
+    this.cameraYaw = input.cameraYaw;
     if (Number.isNaN(this.launchY) || motor.grounded || motor.mode === 'swim' || ATTACHED_MODES.includes(motor.mode)) this.launchY = motor.pos.y;
     if (this.bus !== ctx.events) {
       // the perfect-dodge riposte listens for the player's own perfectDodge (emitted while the hit resolves)
@@ -808,8 +813,7 @@ export class PlayerCombat implements PlayerCombatModule {
     if (!attached && motor.mode !== 'air') return false;
     if (!attached && motor.vel.y > APEX_VY) return false;
     const g = airUnder(ctx, self, motor.pos);
-    const published = (motor as MotorView & { sinceWallKick?: number }).sinceWallKick;
-    const sinceKick = published ?? this.clock - this.kickAt;
+    const sinceKick = motor.sinceWallKick ?? this.clock - this.kickAt;
     if (sinceKick <= DROP.kickWindow + EPS && g.height >= DROP.kickMinHeight - EPS) return true;
     if (g.height < DROP.minHeight - EPS) return false;
     // D1: a real height advantage — the airtime began from a surface ≥ LAUNCH_RISE above the landing surface (a plain
@@ -1114,14 +1118,20 @@ export class PlayerCombat implements PlayerCombatModule {
       return onFoot ? { x: 0, z: 0 } : null;
     }
     if (a.kind === 'windup') {
+      // the charge pose's SLOW STEP (user: "once charged … you should just step slower while holding the pose"): from
+      // the first wind-up frame to the release, at any charge level, only the stick moves the body — any direction at
+      // COMBAT.chargeMoveSpeed, reached / left at chargeStepAccel; faster entry speed (a run, a roll) brakes at
+      // DEPTH.chargeBrake down to that step speed (to zero with the stick released). No pull toward a target.
       if (!onFoot) return null;
       const m = moveDirWorld(ctx.input);
-      const base = (this.lock.target ? MOVE.strafeSpeed : MOVE.runSpeed) * COMBAT.chargeMoveScale;
-      const want = { x: m.x * base, z: m.z * base };
+      const ml = Math.min(1, Math.hypot(m.x, m.z));
+      const step = COMBAT.chargeMoveSpeed;
+      const want = ml > 1e-3 ? { x: (m.x / Math.hypot(m.x, m.z)) * step * ml, z: (m.z / Math.hypot(m.x, m.z)) * step * ml } : { x: 0, z: 0 };
       const dx = want.x - motor.vel.x;
       const dz = want.z - motor.vel.z;
       const gap = Math.hypot(dx, dz);
-      const max = DEPTH.chargeBrake * ctx.dt;
+      const fast = Math.hypot(motor.vel.x, motor.vel.z) > step + 1e-6;
+      const max = (fast ? DEPTH.chargeBrake : COMBAT.chargeStepAccel) * ctx.dt;
       if (gap <= max) return want;
       return { x: motor.vel.x + (dx / gap) * max, z: motor.vel.z + (dz / gap) * max };
     }
@@ -1317,8 +1327,11 @@ export class PlayerCombat implements PlayerCombatModule {
         return {
           ...FREE,
           ...lock,
-          moveScale: COMBAT.chargeMoveScale,
-          maxSpeed: MOVE.runSpeed,
+          // the slow step: one speed in any direction, facing the lock target, else where the camera looks (stepping
+          // back or sideways never turns the body)
+          faceYaw: lt ? yawToward(motor.pos, lt.pos) : this.cameraYaw,
+          moveScale: 1,
+          maxSpeed: COMBAT.chargeMoveSpeed,
           // deliberate climbing / wall runs from the ground stay blocked while charging, but a FALLING player may still
           // make an emergency ledge grab (the mode change then interrupts the charge: interrupt('parkour'))
           allowParkour: motor.mode === 'air' && motor.vel.y < 0,

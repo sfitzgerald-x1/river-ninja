@@ -306,7 +306,8 @@ describe('circular charge attack', () => {
     w.step(w.input(['attack']), 30);
     w.clear();
     w.step(w.input(['attack']));
-    expect(w.directives[0]).toMatchObject({ moveScale: COMBAT.chargeMoveScale, maxSpeed: MOVE.runSpeed, allowParkour: false });
+    // the charge pose's slow step: one speed in any direction, facing the camera (no lock here)
+    expect(w.directives[0]).toMatchObject({ moveScale: 1, maxSpeed: COMBAT.chargeMoveSpeed, allowParkour: false, faceYaw: 0 });
     expect(w.directives[0].anim?.anim).toBe('chargeWindup');
     expect(w.directives[0].anim!.charge).toBeCloseTo(w.kit.combat.hud().charge, 5);
     expect(w.directives[0].anim!.progress).toBe(w.directives[0].anim!.charge);

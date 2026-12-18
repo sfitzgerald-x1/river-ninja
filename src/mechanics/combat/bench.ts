@@ -290,6 +290,47 @@ export const fromAbove =
     };
   };
 
+/**
+ * DIVE LOOP (the reviewer's exploit): jump at the nearest enemy (a DOUBLE jump at the apex when `double`), press sneak +
+ * attack as soon as it falls (the old "down + attack" dive), land and repeat; between hops it mashes like SPAM. Under
+ * the D1 rule a jump from the same ground never dives, so this collapses into air swipes.
+ */
+export const diveLoopBot =
+  (double: boolean): BotMaker =>
+  (rng) => {
+    const spam = spamBot(rng);
+    let phase: 'ground' | 'rise' | 'fall' = 'ground';
+    let doubled = false;
+    let lastHop = -Infinity;
+    return (s) => {
+      const near = nearest(s);
+      if (!near) return emptyInput();
+      const v = s.me.vel.y;
+      if (phase === 'ground') {
+        if (s.me.grounded && s.dist(near) <= 4 && s.t - lastHop >= 0.4) {
+          phase = 'rise';
+          doubled = false;
+          lastHop = s.t;
+          return s.aim(s.chest(near), ['forward', 'jump'], ['jump']);
+        }
+        return spam(s);
+      }
+      if (phase === 'rise') {
+        if (double && !doubled && v < 1) {
+          doubled = true;
+          return s.aim(s.chest(near), ['forward', 'jump'], ['jump']);
+        }
+        if (v < 0 && (!double || doubled)) {
+          phase = 'fall';
+          return s.aim(s.chest(near), ['sneak'], ['attack']);
+        }
+        return s.aim(s.chest(near), ['forward', 'jump']);
+      }
+      if (s.me.grounded) phase = 'ground';
+      return s.aim(s.chest(near), ['sneak']);
+    };
+  };
+
 /** KITE: backs away from the nearest enemy and throws shurikens whenever it has ammo (for the ammo variant). */
 export const kiteBot: BotMaker = () => {
   let next = 0;
@@ -337,6 +378,8 @@ export interface FightResult {
   ripostes: number;
   timed: number;
   throws: number;
+  /** Drop attacks started (dropStart). */
+  dives: number;
 }
 
 export function fight(o: FightOpts): FightResult {
@@ -432,6 +475,7 @@ export function fight(o: FightOpts): FightResult {
     ripostes: swipes.filter((e) => e.p.riposte === true).length,
     timed: swipes.filter((e) => e.p.timed === true).length,
     throws: log.filter((e) => e.type === 'throw' && e.p.ownerId === pid).length,
+    dives: log.filter((e) => (e.type as string) === 'dropStart' && e.p.ownerId === pid).length,
   };
 }
 
@@ -468,6 +512,7 @@ export function row(name: string, rs: FightResult[]): string {
     `${rs.reduce((a, r) => a + r.perfectDodges, 0)}`.padStart(6),
     `${rs.reduce((a, r) => a + r.ripostes, 0)}`.padStart(6),
     `${rs.reduce((a, r) => a + r.timed, 0)}`.padStart(6),
+    `${rs.reduce((a, r) => a + r.dives, 0)}`.padStart(6),
   ].join(' │ ');
 }
-export const HEADER = ['cohort'.padEnd(22), 'wins'.padStart(5), 'clear s med (range)'.padStart(20), 'pips'.padStart(7), 'deaths'.padStart(6), 'whiff'.padStart(7), 'sl c/int'.padStart(9), 'perfd'.padStart(6), 'ripo'.padStart(6), 'timed'.padStart(6)].join(' │ ');
+export const HEADER = ['cohort'.padEnd(22), 'wins'.padStart(5), 'clear s med (range)'.padStart(20), 'pips'.padStart(7), 'deaths'.padStart(6), 'whiff'.padStart(7), 'sl c/int'.padStart(9), 'perfd'.padStart(6), 'ripo'.padStart(6), 'timed'.padStart(6), 'dives'.padStart(6)].join(' │ ');
