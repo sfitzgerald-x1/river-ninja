@@ -60,7 +60,7 @@ export interface Closure {
   /** The nodes a WALK reaches from the nodes nearest `from` (steps ≤ 1.5 m apart, ≤ 0.45 m up or 1.2 m down): the far
    *  side of a line (the way on), by index. */
   walkFrom(from: { x: number; z: number; y: number }[]): number[];
-  /** The run-up (m, to 2) behind node i toward (dx, dz). */
+  /** The run-up (m, to 2) at node i for a launch toward (dx, dz): direction-free — the longest in any direction. */
   runUpAt(i: number, dx: number, dz: number): number;
   /** The arc from node i to node j clears every obstacle (the closure's own test). */
   arcClear(i: number, j: number): boolean;
@@ -182,7 +182,9 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     return true;
   };
   /** Run-up behind node u along the launch direction (dx, dz) (unit): straight walkable ground (or u's own top) at
-   *  u's height, measured to 2 m (only none vs some matters to the 'max' table); cached per node × 16 directions. */
+   *  u's height, measured to 2 m (only none vs some matters to the 'max' table); cached per node × 16 directions. The
+   *  motor keeps sprint speed through a turn (the containment re-review: a 90° turn at a wall top's end, then 26.3 m),
+   *  so the closure uses `anyRun`: the longest run-up in ANY direction. */
   const runCache = new Map<number, number>();
   const runUp = (ui: number, dx: number, dz: number): number => {
     const b = (Math.round((Math.atan2(dx, dz) / (Math.PI * 2)) * 16) + 16) % 16;
@@ -215,6 +217,19 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     runCache.set(key, run);
     return run;
   };
+  const anyCache = new Map<number, number>();
+  /** The longest run-up behind node u in any of 16 directions (direction-free: the motor turns at speed). */
+  const anyRun = (ui: number): number => {
+    const hit = anyCache.get(ui);
+    if (hit !== undefined) return hit;
+    let best = 0;
+    for (let k = 0; k < 16 && best < REACH.runMin; k++) {
+      const a = (k / 16) * Math.PI * 2;
+      best = Math.max(best, runUp(ui, Math.sin(a), Math.cos(a)));
+    }
+    anyCache.set(ui, best);
+    return best;
+  };
   while (queue.length) {
     const ui = queue.pop()!;
     const u = nodes[ui];
@@ -242,12 +257,12 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
               // an air edge: the measured reach for this run-up, rise and landing
               const onto = v.solid ? 'solid' : 'terrain';
               if (h > airAcross(14, dy, onto)) continue; // (the best case first: cheap)
-              if (h > airAcross(0, dy, onto) && h > airAcross(runUp(ui, (v.x - u.x) / (h || 1), (v.z - u.z) / (h || 1)), dy, onto)) continue;
+              if (h > airAcross(0, dy, onto) && h > airAcross(anyRun(ui), dy, onto)) continue;
             } else {
               // higher: only a solid's edge (not terrain, not a thin stem) — a ledge grab within the rise-4 air reach, or a
               // run-up / kick ladder beside it
               if (!v.solid || stem) continue;
-              const grab = dy <= REACH.grab && h <= airAcross(runUp(ui, (v.x - u.x) / (h || 1), (v.z - u.z) / (h || 1)), REACH.airRise, 'solid');
+              const grab = dy <= REACH.grab && h <= airAcross(anyRun(ui), REACH.airRise, 'solid');
               if (!grab && !(h <= REACH.wallAcross)) continue;
             }
             if (!clear(u, v, Math.max(3.5, dy) + 1)) continue;
@@ -316,8 +331,8 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
       for (let i = 0; i < nodes.length; i++) if (seen[i]) out.push(i);
       return out;
     },
-    runUpAt(i: number, dx: number, dz: number) {
-      return runUp(i, dx, dz);
+    runUpAt(i: number, _dx: number, _dz: number) {
+      return anyRun(i);
     },
     arcClear(i: number, j: number) {
       return clear(nodes[i], nodes[j], Math.max(3.5, nodes[j].y - nodes[i].y) + 1);

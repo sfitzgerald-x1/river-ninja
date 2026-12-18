@@ -261,7 +261,7 @@ class ActorInk {
       this.scarf.turnLag = this.rig.guard?.active ? this.rig.guard.cloth : 0;
       const plane = fallen && v.grounded ? this.rig.fall?.plane : undefined;
       if (plane) this.neck.addScaledVector(plane.normal, Math.max(0, 0.11 - plane.distanceToPoint(this.neck)));
-      this.scarf.update(v, this.neck, this.rig.yaw, clothDt, time, plane);
+      this.scarf.update(v, this.neck, this.rig.yaw, clothDt, time, plane, ability?.roarAge);
     }
     this.traces.update(v, this.rig, this.root, time);
     this.toes?.update(v, this.rig, this.root, time);
