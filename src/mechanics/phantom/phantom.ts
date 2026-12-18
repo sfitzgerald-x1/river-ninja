@@ -17,6 +17,7 @@
 //
 // While its presence is below PHANTOM.hittablePresence (late vanish, gone, early tell) alive() is FALSE: hits, separation,
 // soft / lock targeting and squad pruning all skip it; bounds() stays where its body is (or will be).
+import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
@@ -334,6 +335,9 @@ export class PhantomActor implements EnemyActor {
   private playerWasAlive = true;
   /** (B-RESUME.2 C) removed from the sim by the game (`retire`): nothing of this instance acts any more */
   retired = false;
+  /** (B-RESUME.3) a second LIVE actor with an id already live in this sim: rejected before it registers anything — inert */
+  inert = false;
+  private idClaimed = false;
 
   // reactions / death
   private react: React = 'none';
@@ -375,6 +379,7 @@ export class PhantomActor implements EnemyActor {
   private readonly boundsMemo = new BoundsMemo();
   /** False while dead, or while its presence is below PHANTOM.hittablePresence (no body to hit, push or lock on). */
   alive(): boolean {
+    if (this.inert) return false;
     return !this.dead && this.bodyPresent();
   }
   private bodyPresent(): boolean {
@@ -482,6 +487,7 @@ export class PhantomActor implements EnemyActor {
   }
 
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
+    if (!this.claimId(ctx)) return;
     if (this.dead) return;
     if (reason === 'group' || reason === 'hit' || reason === 'boss') {
       this.becomeAlert(ctx, reason, at);
@@ -527,6 +533,7 @@ export class PhantomActor implements EnemyActor {
 
   // ---------------------------------------------------------------- hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    if (!this.claimId(ctx)) return NO_HIT;
     if (this.dead || !this.bodyPresent()) return NO_HIT;
     const silent = hit.kind === 'assassination';
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
@@ -656,9 +663,20 @@ export class PhantomActor implements EnemyActor {
    * sequence is cancelled (portals closed, no strike), every claim of its id released, its listeners dropped. After
    * this nothing of the instance affects the sim. On a dead phantom: a no-op (it holds nothing).
    */
+  /** (B-RESUME.3) the id claim, made before ANY handler, squad join, engagement or hit of this instance */
+  private claimId(ctx: SimContext): boolean {
+    if (this.inert) return false;
+    if (!this.idClaimed) {
+      this.idClaimed = true;
+      if (!claimLiveId(ctx, this, 'phantom')) return false;
+    }
+    return true;
+  }
+
   retire(ctx: SimContext): void {
     if (this.retired) return;
     this.retired = true;
+    if (this.inert) return; // an inert duplicate holds nothing — and must never release the original's claims
     if (!this.dead) {
       this.cancelSequence(ctx, 'death');
       if (this.seq === 'limbo') {
@@ -680,6 +698,7 @@ export class PhantomActor implements EnemyActor {
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
     if (this.retired) return;
+    if (!this.claimId(ctx)) return;
     const dt = ctx.dt;
     this.clock = ctx.time;
     if (!this.placed) {

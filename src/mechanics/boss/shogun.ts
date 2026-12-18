@@ -12,6 +12,7 @@
 //
 // He senses only through shared/perception (canSee / canHear) and hits only through deliverHit (wall checks on).
 // Every attack owns ONE HitOnce shared by all of its volumes (sweep wedge / slam impact + every ring it releases).
+import { claimLiveId } from './shared/liveIds';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, HitInfo, Level, SimContext } from '../../core/contract';
 import { FIXED_DT, GRAVITY } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
@@ -153,6 +154,9 @@ export class Shogun implements BossActor {
   private playerWasAlive = true;
   /** (B-RESUME.2 C) removed from the sim by the game (`retire`): nothing of this instance acts any more */
   retired = false;
+  /** (B-RESUME.3) a second LIVE actor with an id already live in this sim: rejected before it registers anything — inert */
+  inert = false;
+  private idClaimed = false;
   private aware: Awareness = 'unaware';
   private ambushUsed = false;
   private staggerFor = 0;
@@ -212,6 +216,7 @@ export class Shogun implements BossActor {
   }
   private readonly boundsMemo = new BoundsMemo();
   alive(): boolean {
+    if (this.inert) return false;
     return this.health.alive;
   }
   hp(): number {
@@ -241,6 +246,8 @@ export class Shogun implements BossActor {
   }
 
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
+    if (!this.claimId(ctx)) return;
+    if (ctx.player && !ctx.player.alive()) return; // (B-RESUME.3) no alarm is taken while the player is dead (the death beat)
     if (!this.alive()) return;
     if (reason === 'hit' || reason === 'boss' || reason === 'group') this.engage(ctx);
     else if (this.state === 'dormant') this.lookYaw = yawToward(this.pos, at);
@@ -248,6 +255,7 @@ export class Shogun implements BossActor {
 
   // ---------------------------------------------------------------- taking hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    if (!this.claimId(ctx)) return NO_HIT;
     if (!this.alive()) return NO_HIT;
     // AMBUSH: the first player hit (not a shuriken) on a DORMANT shogun from behind or from above (a drop attack):
     // damage × AMBUSH.damageMul (after his armour) and poise × AMBUSH.bossPoiseMul — no free stagger, once.
@@ -291,9 +299,20 @@ export class Shogun implements BossActor {
    * fight is cancelled (attack aborted, shockwaves cleared, `bossDisengaged` so the gate controller OPENS); an idle one
    * only drops its shockwaves. After this nothing of the instance affects the sim. On a beaten Shogun: a no-op.
    */
+  /** (B-RESUME.3) the id claim, made before ANY handler, squad join, engagement or hit of this instance */
+  private claimId(ctx: SimContext): boolean {
+    if (this.inert) return false;
+    if (!this.idClaimed) {
+      this.idClaimed = true;
+      if (!claimLiveId(ctx, this, 'Shogun')) return false;
+    }
+    return true;
+  }
+
   retire(ctx: SimContext): void {
     if (this.retired) return;
     this.retired = true;
+    if (this.inert) return; // an inert duplicate holds nothing — and must never release the original's claims
     if (this.state === 'dead') return;
     if (this.engaged) this.cancelFight(ctx);
     else this.rings = [];
@@ -302,6 +321,7 @@ export class Shogun implements BossActor {
   // ---------------------------------------------------------------- per step
   update(ctx: SimContext): void {
     if (this.retired) return;
+    if (!this.claimId(ctx)) return;
     const dt = ctx.dt;
     this.physics = ctx.physics;
     if (!this.placed) {
