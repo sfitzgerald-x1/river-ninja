@@ -161,7 +161,15 @@ export class Scarf {
       Math.abs(p.z * this.wall.x - p.x * this.wall.z - this.wallAlong) <= this.wallExtent
     );
   }
-  update(v: CharacterView, neck: T.Vector3, yaw: number, dt: number, time: number, floor?: T.Plane) {
+  update(
+    v: CharacterView,
+    neck: T.Vector3,
+    yaw: number,
+    dt: number,
+    time: number,
+    floor?: T.Plane,
+    roarAge = Infinity,
+  ) {
     // Cloth lags turns, but the back of the armour follows the actor.
     this.capeBack = undefined;
     if (this.cape && v.boss === 'shogun') {
@@ -284,6 +292,8 @@ export class Scarf {
     for (let j = 1; j <= iterations && step > 0; j++) {
       pts[0].lerpVectors(this.start, neck, j / iterations);
       const drag = Math.exp(-h * 14);
+      const age = roarAge - (iterations - j) * h;
+      const whip = berserk && age >= 0 && age < 0.3;
       // Integrate rather than multiplying global time by a changing speed.
       if (berserk) this.rage = damp(this.rage, 1, 15, h);
       this.gustPhase += (wind * 4.8 + this.rage * 14) * h;
@@ -336,6 +346,15 @@ export class Scarf {
           this.goal.x += stream * (pts[0].x + (dx / d) * trailing + right.x * side - this.goal.x);
           this.goal.z += stream * (pts[0].z + (dz / d) * trailing + right.z * side - this.goal.z);
           this.goal.y += stream * (pts[0].y + f * (0.12 - 0.056 * v.vel.y) + (0.05 + 0.077 * f) * flap - this.goal.y);
+        }
+        // A single travelling gust: throw the knot out ahead of the
+        // +150 ms hit and let the loose end crack back under inertia.
+        if (whip) {
+          const t = age - (0.02 + 0.044 * wind) * f;
+          const pulse = smoothstep(0, 0.045, t) * (1 - smoothstep(0.072, 0.158, t));
+          const kick = pulse * f * (1.18 + 4.6 * (1 - wind));
+          this.goal.addScaledVector(right, this.sweep * kick);
+          this.goal.y += kick * (1.24 - 0.9 * f);
         }
         if (surface !== null) this.goal.y = surface + 0.095 + 0.052 * Math.sin(wave);
         this.delta.subVectors(p, prev[i]).multiplyScalar(drag);
