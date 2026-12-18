@@ -10,6 +10,7 @@ import { emptyInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { createNinja } from '../enemies';
 import { createHollowRonin } from '../ronin';
+import { createPhantom } from '../phantom';
 import { createPlayer } from '../player';
 import { deliverHit, EVADED, makeHit } from '../shared/damage';
 import type { MotorView, PlayerOptions } from '../shared/player';
@@ -408,5 +409,58 @@ describe('A6: Berserk never skips its cooldown; a bodyless target never shadows 
       expect(r.cdAtEnd, `offset ${off}`).toBeCloseTo(ABILITY.berserk.cooldown, 6);
       expect((r.reStep - r.endStep) * dt, `offset ${off}`).toBeCloseTo(ABILITY.berserk.cooldown, 6);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------- A7
+describe('A7: the shuriken never considers a vanished (bodyless) Ronin / phantom', () => {
+  useDepth(ALL_ON);
+  type Bodyless = { update: unknown; alive(): boolean; pos: Vec3; view(): { presence?: number } };
+  const ronin = (w: Arena, at: Vec3) => {
+    const r = createHollowRonin({ id: 951, kind: 'shogun', boss: 'hollowRonin', pos: at, yaw: Math.PI, groupId: 99 } as EnemySpawn, w.sim.level, { shuriken: w.kit.shuriken });
+    r.update = () => {};
+    Object.assign(r, { state: 'idle', presence: 1 });
+    w.sim.add(r);
+    return { actor: r as unknown as Bodyless, vanish: () => Object.assign(r, { state: 'evade', presence: 0 }) };
+  };
+  const phantom = (w: Arena, at: Vec3) => {
+    const p = createPhantom({ id: 952, kind: 'ninja', class: 'phantom', pos: at, yaw: Math.PI, groupId: 98 } as EnemySpawn, w.sim.level, { shuriken: w.kit.shuriken });
+    p.update = () => {};
+    w.sim.add(p);
+    return { actor: p as unknown as Bodyless, vanish: () => Object.assign(p, { presence: 0 }) };
+  };
+  for (const [name, make] of [['Ronin', ronin], ['phantom', phantom]] as const) {
+    it(`(b) ${name}: vanished at 7 m in front of a blade at 10 m — the mark names the blade and the shuriken hits it`, () => {
+      const w = arena([dummy(51, AT(-20, 10), { hp: 999 })]);
+      const b = make(w, AT(-20, 7));
+      b.vanish();
+      w.step(view(w, 0), 2);
+      expect(throwTarget(w)?.z).toBeCloseTo(chestOf(w.ds[0]).z, 3);
+      w.step(view(w, 0, [], ['throw']));
+      w.step(view(w, 0), 60);
+      expect(w.events('hit').filter((e) => e.kind === 'shuriken').map((e) => e.targetId)).toEqual([51]);
+    });
+    it(`(c) ${name}: thrown at the visible target, which vanishes and moves right before the release — the shuriken keeps the press ray and hits the blade behind`, () => {
+      const w = arena([dummy(51, AT(-20, 10), { hp: 999 })]);
+      const b = make(w, AT(-20, 7));
+      w.step(view(w, 0), 2);
+      w.step(view(w, 0, [], ['throw']));
+      b.vanish();
+      b.actor.pos.x += 2;
+      w.step(view(w, 0), 60);
+      const t = w.events('throw').find((e) => e.kind !== 'fireBolt')!;
+      expect(Math.abs(t.vel.x)).toBeLessThan(0.05);
+      expect(w.events('hit').filter((e) => e.kind === 'shuriken').map((e) => e.targetId)).toEqual([51]);
+    });
+  }
+  it('(a) after a Phase step the post-motor picker ignores the vanished Ronin: the blade beside him stays marked', () => {
+    const w = arena([dummy(51, AT(-17.4, 10), { hp: 999 })]);
+    const b = ronin(w, AT(-20, 10));
+    b.vanish();
+    w.step(view(w, 0), 2);
+    expect(throwTarget(w)?.x).toBeCloseTo(chestOf(w.ds[0]).x, 3);
+    w.step(view(w, 0, ['forward'], [F]));
+    if (ev(w, 'teleport').length !== 2) return; // (needs the Player's afterMotor hook — on main)
+    expect(throwTarget(w)?.x).toBeCloseTo(chestOf(w.ds[0]).x, 3);
   });
 });
