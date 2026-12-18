@@ -12,7 +12,7 @@
 //   null ─attack (buffered)→ swipe[i] ─buffered press from the chain point→ swipe[i+1]           ammo regen
 //   swipe ─finished while the press is still held ≥ chargeHold→ windup ─release→ spin → null
 //   any ─interrupt(hurt | dead | dodge | parkour | respawn)→ null (charge lost)
-import type { AbilityId, Action, Actor, AnimState, CharacterView, ControlCue, HitInfo, HitKind, ProjectileLike, SimContext, Solid } from '../../core/contract';
+import type { AbilityId, Action, Actor, AnimState, CharacterView, ControlCue, HitInfo, HitKind, InputState, ProjectileLike, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { addScaled3, boxCenter, clamp, distXZ, forwardFromYaw, lerp, yawOf } from '../../core/math';
@@ -21,7 +21,7 @@ import { throwShuriken, type EnemyActor, type ShurikenFactory } from '../shared/
 import { boxInWedge, clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { assassinationSnap, findAssassinationTarget, isMajorEnemy, isUnawareForAssassination, type AssassinationTarget } from '../shared/perception';
 import { canAttackIn, canSlideAttack, canSprintAttack, canStartAttack, canThrowIn, FREE, isPlayerActor, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
-import { angleTo, chestOf, isThrowEligible, leadPoint, pickLockTarget, pickSoftTarget, stepTowardTarget, throwAim, throwDirection, yawToward } from '../shared/targeting';
+import { angleTo, chestOf, isThrowEligible, leadPoint, THROW_SCREEN_NDC, pickLockTarget, pickSoftTarget, stepTowardTarget, throwAim, throwDirection, yawToward } from '../shared/targeting';
 import { ABILITY, ARCHER, COMBAT, DROP, LAUNCH, MOVE, NINJA, PHANTOM, REWARD, STEALTH, STROKES } from '../shared/tuning';
 import { finishable, inkSpill, StreakState, type KillHow } from './reward';
 import { AbilityState } from './abilities';
@@ -238,6 +238,41 @@ interface AssassinAction {
   /** A10: the action's length when it is not the full execution (a finisher the receiver did not accept as lethal is
    *  cut to an ordinary light's recovery). */
   dur?: number;
+}
+/**
+ * T1.5.1: would the HUD projector draw a mark at `p`? The camera frame from the view (aim, horizontal heading), in front
+ * of the camera and inside |NDC x|, |NDC y| ≤ THROW_SCREEN_NDC — the projector's bounds from `fovY` / `aspect` when the
+ * view carries them, else the picker's 16:9 / 60° constants (shared targeting's own on-screen rule).
+ */
+function onScreenMark(view: InputState, p: Vec3): boolean {
+  const a = view.aimDir;
+  const al = Math.hypot(a.x, a.y, a.z) || 1;
+  const ax = a.x / al;
+  const ay = a.y / al;
+  const az = a.z / al;
+  const hl = Math.hypot(ax, az);
+  if (hl < 1e-6) return true;
+  const rx = az / hl;
+  const rz = -ax / hl;
+  const ux = -rz * ay;
+  const uy = rz * ax - rx * az;
+  const uz = rx * ay;
+  const ex = p.x - view.cameraPos.x;
+  const ey = p.y - view.cameraPos.y;
+  const ez = p.z - view.cameraPos.z;
+  const depth = ex * ax + ey * ay + ez * az;
+  if (depth <= 0.1) return false;
+  const proj = view as InputState & { fovY?: number; aspect?: number };
+  let tanX: number;
+  let tanY: number;
+  if (typeof proj.fovY === 'number' && typeof proj.aspect === 'number' && proj.fovY > 0 && proj.aspect > 0) {
+    tanY = Math.tan(proj.fovY / 2) * THROW_SCREEN_NDC;
+    tanX = tanY * proj.aspect;
+  } else {
+    tanX = Math.tan((COMBAT.throwAutoScreenDegX * Math.PI) / 180);
+    tanY = Math.tan((COMBAT.throwAutoScreenDegY * Math.PI) / 180);
+  }
+  return Math.abs(ex * rx + ez * rz) <= depth * tanX && Math.abs(ex * ux + ey * uy + ez * uz) <= depth * tanY;
 }
 /** Every action records whether it started in the cancellable tail of a dodge roll (see canStartAttack). */
 /** The DROP ATTACK (plan §10.4): a short hang (the tell), a committed dive, the landing (hit or miss recovery). */
@@ -1039,13 +1074,21 @@ export class PlayerCombat implements PlayerCombatModule {
         intended = this.wAim.fire.mark;
       }
     }
-    this.throwTargetNow = intended && DEPTH.throwAuto ? chestOf(intended) : null;
-    // T1.5: Fire's own mark as a SECOND mark (HudView.fireTarget, proposed) when a cast could start and it differs
+    // T1.5.1: no mark the HUD cannot draw (a live lock may sit off screen after the camera turns: the lock is kept, the
+    // mark is not shown)
+    this.throwTargetNow = intended && DEPTH.throwAuto && onScreenMark(ctx.input, chestOf(intended)) ? chestOf(intended) : null;
+    // T1.5: Fire's own mark as a SECOND mark (HudView.fireTarget) when a cast could start and it differs — T1.5.1: under
+    // a live LOCK too (the lock owns both weapons' aim; Fire's first contact at the lock is its mark)
     this.fireTargetNow = null;
-    if (DEPTH.throwAuto && throwReady && this.throwPossible && fireNow && !this.lockLive(ctx)) {
-      this.resolveAim(ctx, self, motor, 'fire');
-      const mR = this.wAim.fire.mark;
-      if (mR && mR !== intended) this.fireTargetNow = chestOf(mR);
+    if (DEPTH.throwAuto && throwReady && this.throwPossible && fireNow) {
+      const lt = this.lockLive(ctx);
+      let mR: Actor | null;
+      if (lt) mR = !bodyless(lt) && ctx.physics.lineOfSight(motor.center(), chestOf(lt)) ? this.firstBodyOnThrow(ctx, self, motor, lt, true) : null;
+      else {
+        this.resolveAim(ctx, self, motor, 'fire');
+        mR = this.wAim.fire.mark;
+      }
+      if (mR && mR !== intended && onScreenMark(ctx.input, chestOf(mR))) this.fireTargetNow = chestOf(mR);
     }
     if (throwReady && (DEPTH.throwAuto ? !!intended : this.lock.target ? lockThrow : throwable)) out.push('throw');
     if (!this.lock.target && lockable > 0 && pickLockTarget(ctx, self, ctx.input)) out.push('lockOn');
@@ -1836,7 +1879,13 @@ export class PlayerCombat implements PlayerCombatModule {
    * re-led vector anyway — the world changed after the press; what the projectile meets is physical truth (counted in
    * aimBrokenAtRelease). Never a retarget to another enemy.
    */
-  private releaseDir(ctx: SimContext, self: PlayerActor, motor: MotorView, w: 'shuriken' | 'fire', target: Actor, releaseLed: Vec3, committed: Vec3): Vec3 {
+  private releaseDir(ctx: SimContext, self: PlayerActor, motor: MotorView, w: 'shuriken' | 'fire', target: Actor, releaseLed: Vec3 | null, committed: Vec3): Vec3 {
+    // T1.5.1: the pressed target LOST at the release (vanished, dead, out of the world, or — the weapon's own rule —
+    // out of sight): the shot keeps its fallback direction, and it is counted; it never picks a replacement
+    if (!releaseLed) {
+      this.aimBrokenAtRelease++;
+      return committed;
+    }
     PREVIEW_AT = NaN; // (fresh body state)
     this.snapshotBodies(ctx, self);
     if (this.previewContact(ctx, motor, target, w, releaseLed, true) === target) return releaseLed;
@@ -2661,8 +2710,9 @@ export class PlayerCombat implements PlayerCombatModule {
     const auto = th.target && th.target.alive() && ctx.actors.includes(th.target) && !bodyless(th.target) ? th.target : null;
     const lockOwns = !!lt && (this.lockUnseen || !!this.throwLock(ctx));
     let dir = lockOwns || auto ? this.throwDir(ctx, self, chest, input, auto) : th.dir;
-    // T1.5 rule 3: an auto target is met by the re-led vector or the committed one, else counted
-    if (!lockOwns && auto && DEPTH.throwAuto) dir = this.releaseDir(ctx, self, motor, 'shuriken', auto, dir, th.dir);
+    // T1.5 rule 3: an auto target is met by the re-led vector or the committed one, else counted; T1.5.1: a pressed
+    // auto target lost at the release keeps the press's line (as before) and is counted too
+    if (!lockOwns && th.target && DEPTH.throwAuto) dir = this.releaseDir(ctx, self, motor, 'shuriken', th.target, auto ? dir : null, th.dir);
     th.dir = dir;
     throwShuriken(ctx, this.deps.shuriken, {
       ownerId: self.id,
@@ -2869,7 +2919,8 @@ export class PlayerCombat implements PlayerCombatModule {
     const seen = !!t0 && t0.alive() && ctx.actors.includes(t0) && !bodyless(t0) && ctx.physics.lineOfSight(chest, chestOf(t0));
     let dir = seen ? this.boltDir(ctx, chest, ctx.input, t0) : c.dir;
     // T1.5 rule 3: the pressed target is met by the re-led vector or the committed one, else counted (never the lock's)
-    if (seen && t0 && t0 !== this.lockLive(ctx) && DEPTH.throwAuto) dir = this.releaseDir(ctx, self, motor, 'fire', t0, dir, c.dir);
+    // (T1.5.1: a pressed target lost at the release — vanished, dead, or out of sight — keeps the press's line, counted)
+    if (t0 && t0 !== this.lockLive(ctx) && DEPTH.throwAuto) dir = this.releaseDir(ctx, self, motor, 'fire', t0, seen ? dir : null, c.dir);
     const spec = {
       ownerId: self.id,
       faction: self.faction,

@@ -47,3 +47,58 @@ describe('the Hollow Ronin bench (real player + kit, base kit)', () => {
     for (const r of rows) expect(r.closeHits).toBe(0);
   }, 3_600_000);
 });
+
+// THE BENCH STANDARD rows (the Mechanics Lead's audit): WITH HIS THREE PHANTOMS, as the real arena has them (world/ascent
+// A3: squad 12 "the Ronin's hollow ones", three phantoms in the arena; RONIN_ALONE=1 for the Ronin alone), with and
+// without the two abilities a real run has at his fight (Berserk + Fire). Reported; the
+// gates are ruled on these numbers (decent 70–85 %, skilled ≥ 90 % in 60–110 s, spam ≤ 1 of 20).
+const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
+const mergeCounts = (rs: Record<string, number>[]) => {
+  const o: Record<string, number> = {};
+  for (const r of rs) for (const [k, v] of Object.entries(r)) o[k] = (o[k] ?? 0) + v;
+  return o;
+};
+function stdRow(label: string, kind: RoninBot, seeds: number, abilities: boolean) {
+  const fights: RoninFight[] = [];
+  const phantoms = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.RONIN_ALONE === '1' ? 0 : 3;
+  for (let s = 0; s < seeds; s++) fights.push(roninFight(kind, s, { phantoms, abilities, maxTime: 300 }));
+  const wins = fights.filter((f) => f.won);
+  const r = {
+    label,
+    wins: wins.length,
+    deaths: fights.filter((f) => f.died).length,
+    timeouts: fights.filter((f) => !f.won && !f.died).length,
+    seeds,
+    winT: median(wins.map((f) => f.t)),
+    winPips: median(wins.map((f) => f.pipsLost)),
+    winPipsMax: wins.length ? Math.max(...wins.map((f) => f.pipsLost)) : NaN,
+    evades: median(fights.map((f) => f.evades)),
+    dealt: median(fights.map((f) => 360 - f.hpLeft)),
+    fire: mergeCounts(fights.map((f) => f.fire)),
+    uses: mergeCounts(fights.map((f) => f.uses)),
+    disengages: sum(fights.map((f) => f.disengages)),
+    punishes: mergeCounts(fights.map((f) => mergeCounts(f.punishStarts.map((q) => ({ [q.src]: 1 }))))),
+    closeHits: sum(fights.map((f) => f.closeHits)),
+  };
+  console.log(
+    `[ronin-std] ${label.padEnd(26)} wins ${r.wins}/${seeds} · deaths ${r.deaths} · timeouts ${r.timeouts} · median win ${r.winT.toFixed(1)} s · pips taken (wins, median / max) ${r.winPips} / ${r.winPipsMax} · median evades ${r.evades} · median damage dealt ${r.dealt.toFixed(0)}`,
+  );
+  console.log(
+    `[ronin-std]   uses ${JSON.stringify(r.uses)} · Fire on him ${JSON.stringify(r.fire)} · his resets ${r.disengages} · punishes started ${JSON.stringify(r.punishes)} · hit pairs < 0.25 s ${r.closeHits}`,
+  );
+  return r;
+}
+describe('the Hollow Ronin bench — the bench standard (alone; Berserk + Fire as a real run has them)', () => {
+  it.runIf(MEASURE && (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.RONIN_STD === '1')('MEASURE RONIN_STD: spam / decent (40) / skilled ± abilities; the percher with Fire', () => {
+    const rows = [
+      stdRow('spam + Berserk + Fire', 'spam', 20, true),
+      stdRow('spam, base kit', 'spam', 20, false),
+      stdRow('decent + Berserk + Fire', 'decent', 40, true),
+      stdRow('decent, base kit', 'decent', 40, false),
+      stdRow('skilled + Berserk + Fire', 'skilled', 20, true),
+      stdRow('skilled, base kit', 'skilled', 20, false),
+      stdRow('percher with Fire', 'percherFire', 20, true),
+    ];
+    for (const r of rows) expect(r.closeHits, r.label).toBe(0);
+  }, 10_800_000);
+});

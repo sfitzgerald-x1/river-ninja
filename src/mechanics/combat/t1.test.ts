@@ -624,6 +624,71 @@ describe('T1: two-tier throw targeting through the real Player and kit', () => {
     expect(marked(g)).toBe(50);
     expect('fireTarget' in hudOf(g)).toBe(false);
   });
+  // ------------------------------------------------------------------------------------------------ T1.5.1
+  /** A dummy that stays put (no knock-back drift between the press and the release). */
+  const freeze = (w: Arena, id: number) => {
+    const d = w.ds.find((x) => x.id === id)!;
+    d.update = () => {};
+    return d;
+  };
+  const directOnly = (w: Arena, kind: 'shuriken' | 'fire') => w.ds.find((d) => d.log.some((h) => h.kind === kind && !(h as { splash?: boolean }).splash))?.id ?? null;
+  for (const profile of ['vanish', 'cover'] as const) {
+    for (const weapon of ['shuriken', 'fire'] as const) {
+      it(`T1.5.1 item 1 (the reviewer's repro): #50 marked, #51 steps into the line 3 ticks after the press and #50 ${profile === 'vanish' ? 'VANISHES' : 'goes behind a wall at z 8'} — ${weapon} meets #51 and the release is COUNTED (never retargeted)`, () => {
+        const w = arena([dummy(50, AT(-20, 12), ALERT), dummy(51, AT(-22, 5), ALERT)]);
+        if (weapon === 'fire') arm(w, 'fire');
+        const first = freeze(w, 50);
+        const second = freeze(w, 51);
+        w.step(view(w), 2);
+        expect(marked(w)).toBe(50);
+        const kc = w.kit.combat as unknown as { aimBrokenAtRelease: number; pressPredicted: Record<string, { id: number } | null> };
+        const n0 = kc.aimBrokenAtRelease;
+        w.step(view(w, 0, [weapon === 'fire' ? R : 'throw']));
+        expect(kc.pressPredicted[weapon]?.id).toBe(50);
+        w.step(view(w), 3);
+        second.pos.x = -20;
+        if (profile === 'cover') w.sim.physics.setDynamicSolids([wall(9900, -21, 0, 8, -19, 3, 8.4) as never]);
+        else Object.assign(first, { noBodyContact: true });
+        w.step(view(w), 90);
+        expect(directOnly(w, weapon)).toBe(51);
+        expect(kc.aimBrokenAtRelease - n0).toBe(1);
+      });
+    }
+  }
+  it("T1.5.1 item 2 (the reviewer's repro): LOCK #50 at 22 m, a 0.70 m-high #51 at 21.5 m — through the REAL buildHudView, throwTarget = #51 (E's contact) and fireTarget = #50 (R's); E and R hit them", () => {
+    const w = arena([dummy(50, AT(-20, 22), ALERT)]);
+    w.step(view(w), 2);
+    w.step(view(w, 0, ['lock']));
+    expect(w.kit.combat.lock.target?.id).toBe(50);
+    const low = lowDummy(dummy(51, AT(-20, 21.5), ALERT), 0.7);
+    low.update = () => {};
+    w.sim.add(low);
+    (w as unknown as { ds: TrainingDummy[] }).ds.push(low);
+    w.step(view(w), 2);
+    const h = buildHudView(w.sim.actors, w.p);
+    const idOf = (m: Vec3 | null | undefined) => (m ? (w.ds.find((d) => { const c = chestOf(d); return Math.hypot(m.x - c.x, m.y - c.y, m.z - c.z) < 1e-6; })?.id ?? -1) : null);
+    expect([idOf(h.throwTarget), idOf(h.fireTarget)]).toEqual([51, 50]);
+    w.clear();
+    w.step(view(w, 0, ['throw', R]));
+    w.step(view(w), 90);
+    expect([directOnly(w, 'shuriken'), directOnly(w, 'fire')]).toEqual([51, 50]);
+    expect(w.kit.combat.lock.target?.id).toBe(50);
+  });
+  it('T1.5.1 item 2 (projection): with a live LOCK and the camera turned 40° in PORTRAIT the lock is off screen — no throw mark, no Fire mark, the lock is KEPT', () => {
+    const w = arena([dummy(50, AT(-20, 9), ALERT)]);
+    w.step(view(w), 2);
+    w.step(view(w, 0, ['lock']));
+    expect(w.kit.combat.lock.target?.id).toBe(50);
+    const turned = () => Object.assign(view(w, (40 * Math.PI) / 180), { aspect: 9 / 16, fovY: Math.PI / 3 });
+    w.step(turned(), 2);
+    const h = buildHudView(w.sim.actors, w.p);
+    expect(h.throwTarget ?? null).toBeNull();
+    expect(h.fireTarget ?? null).toBeNull();
+    expect(w.kit.combat.lock.target?.id).toBe(50);
+    // turned back: the mark returns on the same lock
+    w.step(view(w), 2);
+    expect(marked(w)).toBe(50);
+  });
   /** Layout × mode pairs a SHARED rule still lets through (sent to the lead; a new mismatch outside this list fails). */
   const KNOWN_SHARED = new Set<string>([]);
   it('property (T1.2): over 1,000 random layouts with close pairs — E, R with no shurikens, R with shurikens in hand, and E + R on one step: IF a mark is shown, it is the FIRST BODY each projectile contacts (splash on others is allowed; an unmarked throw flies free)', () => {
