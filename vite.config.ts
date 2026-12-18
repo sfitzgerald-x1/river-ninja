@@ -1,0 +1,18 @@
+import { readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { defineConfig } from 'vite';
+
+// Multi-page build: index.html (build gallery), game.html (integrated game) and every pages/*.html POC.
+const root = process.cwd();
+const pages = readdirSync(resolve(root, 'pages')).filter((f) => f.endsWith('.html'));
+const input: Record<string, string> = {
+  index: resolve(root, 'index.html'),
+  game: resolve(root, 'game.html'),
+};
+for (const p of pages) input[p.replace(/\.html$/, '')] = resolve(root, 'pages', p);
+
+export default defineConfig({
+  base: './',
+  build: { outDir: 'dist', rollupOptions: { input } },
+  test: { include: ['src/**/*.test.ts'], environment: 'node' },
+} as never);

@@ -1,0 +1,49 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #f2eee4;
+  font-family: 'Iowan Old Style', 'Palatino', Georgia, serif;
+  color: #151515;
+}
+canvas#game {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  outline: none;
+  cursor: crosshair;
+}
+.poc-overlay {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  max-width: 380px;
+  padding: 10px 14px;
+  background: rgba(242, 238, 228, 0.88);
+  border: 1px solid rgba(20, 20, 20, 0.25);
+  border-left: 4px solid #c8231c;
+  font-size: 13px;
+  line-height: 1.45;
+  pointer-events: auto;
+  user-select: none;
+}
+.poc-overlay.hidden {
+  display: none;
+}
+.poc-overlay h1 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+.poc-overlay ul {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+.poc-overlay .hint {
+  margin: 4px 0 0;
+  opacity: 0.6;
+  font-size: 11px;
+}
+.poc-overlay a {
+  color: #c8231c;
+}
