@@ -908,7 +908,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     for (let k = 0; k + 1 < q.pts.length; k++) {
       const a = q.pts[k];
       const b = q.pts[k + 1];
-      const R2 = hwp + PATH_SHOULDER + 12;
+      const R2 = hwp + 32; // (the field reaches 32 m: tors look for spots up to 30 m off a path)
       tc.forEachIn(rectXZ(Math.min(a.x, b.x) - R2, Math.min(a.z, b.z) - R2, Math.max(a.x, b.x) + R2, Math.max(a.z, b.z) + R2), (i, x, z) => {
         const s = segNear(a.x, a.z, b.x, b.z, x, z);
         const d = s.d - hwp;
@@ -1242,7 +1242,14 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     let bed = pond.surfaceY - (inward < POND_RIM ? 0.25 + 0.05 * inward : 0.4 + (depth - 0.4) * smoothstep(POND_RIM, POND_RIM + 6, inward));
     const ri = Math.hypot(x - isl.centre[0], z - isl.centre[1]);
     if (ri < isl.r * 1.6) {
-      const mound = ri <= isl.r ? pond.surfaceY - 0.3 + (isl.topY - pond.surfaceY + 0.3) * (1 - (ri / isl.r) ** 2) : pond.surfaceY - 0.3 - (depth - 0.3) * smoothstep(isl.r, isl.r * 1.6, ri);
+      // the island: a mound to topY, dry to ≈ 0.93 r; a clean bank below it (0.3 → 1.4 m deep within 1 m: you swim up
+      // to a shore, no wading-on-a-slope stall), then the pond's depth by 1.6 r
+      const mound =
+        ri <= isl.r
+          ? pond.surfaceY - 0.3 + (isl.topY - pond.surfaceY + 0.3) * (1 - (ri / isl.r) ** 2)
+          : ri <= isl.r + 1
+            ? pond.surfaceY - 0.3 - 1.1 * (ri - isl.r)
+            : pond.surfaceY - 1.4 - (depth - 1.4) * smoothstep(isl.r + 1, isl.r * 1.6, ri);
       bed = Math.max(bed, mound);
     }
     H[i] = bed;
@@ -1313,12 +1320,14 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
     return (!!k && k.dist < k.halfWidth + m) || wet(x, z, m);
   };
   const free = (bx: Box3, gap = 0.6) => !siteTouching(sites, bx) && b.query(box3(bx.min.x - gap, -1e4, bx.min.z - gap, bx.max.x + gap, 1e4, bx.max.z + gap)).length === 0;
+  const arenaPads = info.layout.stops.filter((q) => q.boss && q.pad).map((q) => q.pad!);
   const lr = layoutRiver(info.layout);
   const fallPts = [...lr.fallAfter].map((k) => lr.points[k]);
   const floorOK = (x0: number, z0: number, x1: number, z1: number, seal: number) => {
     for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1], [(x0 + x1) / 2, (z0 + z1) / 2]]) {
       if (fallPts.some((f) => Math.hypot(f.x - x, f.z - z) < 16)) return false;
       if (info.containD[vi(x, z)] < CONTAIN.reachH + 2) return false; // no launch point within a chain's reach of a containment line
+      if (arenaPads.some((p) => x > p.x0 - 8 && x < p.x1 + 8 && z > p.z0 - 8 && z < p.z1 + 8)) return false; // no perch over an arena
       const [xl, xr] = info.floorEdges(z);
       if (x < xl + 1 || x > xr - 1 || info.boundaryDistance(x, z) < seal) return false;
     }
@@ -1329,7 +1338,7 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
   for (let z = g.originZ + 10; z < g.originZ + (g.rows - 6) * g.cellSize; z += 3)
     for (let x = g.originX + 10; x < g.originX + (g.cols - 6) * g.cellSize; x += 3) {
       const pd = info.pathD[vi(x, z)];
-      if (pd >= 6 && pd <= 22) cands.push({ x: x + rng.range(-1, 1), z: z + rng.range(-1, 1), pd });
+      if (pd >= 6 && pd <= 30) cands.push({ x: x + rng.range(-1, 1), z: z + rng.range(-1, 1), pd });
     }
   for (let k = cands.length - 1; k > 0; k--) {
     const j = rng.int(0, k);
@@ -1431,7 +1440,8 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
 export function layoutSites(layout: AscentLayout): Site[] {
   const out: Site[] = [];
   for (const s of layout.stops) {
-    if (s.pad) out.push({ kind: 'pad', name: s.id, rect: s.pad, margin: 2 });
+    // an arena's pad keeps 8 m clear of landforms (no perch a boss cannot reach within pad + 6 m)
+    if (s.pad) out.push({ kind: 'pad', name: s.id, rect: s.pad, margin: s.boss ? 8 : 2 });
     (s.annex ?? []).forEach((a, k) => out.push({ kind: 'pad', name: `${s.id} annex ${k + 1}`, rect: a, margin: 2 }));
   }
   for (const p of layout.paths) out.push({ kind: 'route', name: p.id, line: p.points.map((q) => [q[0], q[2]] as [number, number]), margin: p.width / 2 + 3 });
@@ -1560,7 +1570,8 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
     // thick right up to the path edges: the fringe 1–8 m off a path is dense whatever the zone (meadow and rock aside)
     let dens = density * (0.85 + 0.3 * valueNoise(x / 9, z / 9, 99));
     if (info.pathD[i] < 8 && kind !== 'meadow') dens = Math.max(dens, 0.7);
-    return { kind, density: clamp(dens * sight, 0, 1), noClimbable: info.containD[i] < CONTAIN.reachH + 2 };
+    const nearArena = layout.stops.some((q) => q.boss && q.pad && x > q.pad.x0 - 8 && x < q.pad.x1 + 8 && z > q.pad.z0 - 8 && z < q.pad.z1 + 8);
+    return { kind, density: clamp(dens * sight, 0, 1), noClimbable: info.containD[i] < CONTAIN.reachH + 2 || nearArena };
   };
 }
 

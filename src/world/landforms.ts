@@ -565,7 +565,7 @@ function shapeTerrain(tc: TerrainComposer, ctx: LandformCtx, opts: LandformOptio
     if (open < 0.55 * tot) continue;
     if (st.gullies.some((g) => Math.abs(g.z0 - z0) < 30)) continue;
     if (st.slots.some((sl) => { const [a0, b0, a1, b1] = slotRect(sl, 6); return z0 + 8 > b0 && z0 - 8 < b1 && Math.max(mouthX, headX) > a0 && Math.min(mouthX, headX) < a1; })) continue;
-    const g: Gully = { mouthX, headX, z0, amp: rng.range(1.5, 3), period: rng.range(12, 18), phase: rng.range(0, 6.28), floorW: rng.range(3.2, 4.5), depth: rng.range(2.8, 4.4), side };
+    const g: Gully = { mouthX, headX, z0, amp: rng.range(1.5, 3), period: rng.range(12, 18), phase: rng.range(0, 6.28), floorW: rng.range(3.2, 4.5), depth: opts.dense ? rng.range(2.1, 2.6) : rng.range(2.8, 4.4), side }; // dense (the ascent): ≤ 2.6 m lips, a jump out anywhere
     st.gullies.push(g);
     carveGully(tc, st, g);
     const mid = (mouthX + headX) / 2;

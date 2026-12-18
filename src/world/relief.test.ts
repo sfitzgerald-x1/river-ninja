@@ -72,6 +72,42 @@ describe('the ascent relief', () => {
       }
       expect(deepest).toBeGreaterThanOrEqual(1.2);
       expect(hf.height(-30, -15.5), 'north landing dry').toBeGreaterThan(pond.surfaceY + 0.05);
+      // the island's bank: ≥ 0.5 m of depth change within 1 m of its edge all round
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 12) {
+        const at = (rr: number) => hf.height(isl.centre[0] + Math.cos(a) * rr, isl.centre[1] + Math.sin(a) * rr);
+        expect(at(isl.r) - at(isl.r + 1), `island bank at ${a.toFixed(2)}`).toBeGreaterThanOrEqual(0.5);
+      }
+      // ARENA PERCHES (a perch the boss cannot reach lets the player farm it): inside each arena's pad + 6 m nothing
+      // standable stands > 2.6 m over the floor unless its top is ≥ 2 × 2 m flat with 3 m of headroom
+      // (judged on what the player can stand on: the cells the containment flood reaches from that arena — a fin of the
+      // next shelf 9 m over the floor is no perch; the last arena, without a flood, is judged on everything)
+      const perchProblems: string[] = [];
+      const contAll = containmentReport(lv, ASCENT, p.info);
+      const T = lv.terrain;
+      const vIdx = (x: number, z: number) => Math.round((z - T.originZ) / T.cellSize) * T.cols + Math.round((x - T.originX) / T.cellSize);
+      for (const st of ASCENT.stops.filter((q) => q.boss && q.pad)) {
+        const P = st.pad!;
+        const mask = contAll.find((c) => c.arena === st.id)?.mask;
+        const reach = (x: number, z: number) => !mask || mask[vIdx(x, z)] === 1;
+        for (const so of lv.solids) {
+          const b = so.box;
+          if (b.max.x < P.x0 - 6 || b.min.x > P.x1 + 6 || b.max.z < P.z0 - 6 || b.min.z > P.z1 + 6 || b.max.y <= st.y + 2.6) continue;
+          if (!reach((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2)) continue;
+          if (so.tag === 'trunk' && !so.climbable) continue;
+          const wide = b.max.x - b.min.x >= 2 && b.max.z - b.min.z >= 2;
+          const headroom = !lv.solids.some((o) => o !== so && o.box.min.y > b.max.y && o.box.min.y < b.max.y + 3 && o.box.max.x > b.min.x && o.box.min.x < b.max.x && o.box.max.z > b.min.z && o.box.min.z < b.max.z);
+          if (!wide || !headroom) perchProblems.push(`${st.id}: ${so.tag ?? 'solid'} ${so.id} top ${(b.max.y - st.y).toFixed(1)} m over the floor`);
+        }
+        for (let x = P.x0 - 6; x <= P.x1 + 6; x += 2)
+          for (let z = P.z0 - 6; z <= P.z1 + 6; z += 2) {
+            const y = hf.height(x, z);
+            if (y <= st.y + 2.6 || hf.slopeDeg(x, z) > 50 || !reach(x, z)) continue;
+            // a 2 × 2 m flat square at this vertex (any of the four round it)
+            const flat = [[0, 0], [-2, 0], [0, -2], [-2, -2]].some(([ox, oz]) => [[0, 0], [2, 0], [0, 2], [2, 2]].every(([dx, dz]) => Math.abs(hf.height(x + ox + dx, z + oz + dz) - y) <= 0.4));
+            if (!flat) perchProblems.push(`${st.id}: ground (${x}, ${z}) ${(y - st.y).toFixed(1)} m over the floor, no 2 × 2 m top`);
+          }
+      }
+      expect(perchProblems.slice(0, 6)).toEqual([]);
       // the seal: off the paths, no arena's shelf reaches the next arena's
       const by = bypassAnalysis(lv, ASCENT, p.info);
       for (const b of by) expect(b.bypass, `${b.from} → ${b.to}: ${b.trail}`).toBe(false);
