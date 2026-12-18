@@ -875,3 +875,16 @@ describe('separation', () => {
     expect(p.pos.z).toBeGreaterThan(bz - 0.6); // inside / past his body during the i-frames
   });
 });
+
+describe('ink caches: PlayerActor.heal', () => {
+  it('heals a living player by up to the pips asked, never above the maximum, and says how much', () => {
+    const p = new StubPlayer({ spawn: { x: 0, y: 0, z: 0 } });
+    expect(p.heal(1)).toBe(0); // full HP: nothing healed, so the game keeps the cache
+    p.health.hp = p.health.max - 2;
+    expect(p.heal(1)).toBe(1);
+    expect(p.heal(3)).toBe(1); // only one pip was missing
+    expect(p.hp()).toBe(p.maxHp());
+    p.health.hp = 0;
+    expect(p.heal(1)).toBe(0); // a dead player is not healed
+  });
+});

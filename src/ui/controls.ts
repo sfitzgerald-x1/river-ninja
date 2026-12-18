@@ -15,6 +15,7 @@ const labels: Record<ControlCue, Label> = {
   wallRun: ['Shift', 'Hold to sprint along the wall'], wallJump: ['Space', 'Kick up and away'],
   ledge: ['S + Space', 'Jump away'], mantle: ['Space', 'Pull up'], waterRun: ['Shift', 'Hold to sprint across water'],
   swim: ['W A S D', 'Swim'], attack: ['Left click', 'Strike'], charge: ['Left click', 'Hold to charge'],
+  heavy: ['Right click', 'Heavy'], launcher: ['Left, Left, Right', 'Launcher'],
   throw: ['E', 'Throw shuriken (auto-aims)'], lockOn: ['Q', 'Lock on'], switchTarget: ['Q', 'Aim at another foe to switch'],
   assassinate: ['Left click', 'Assassinate'], plunge: ['Left click', 'Plunge attack'], dropAttack: ['Left click', 'Dive strike'],
   cutArrow: ['Left click', 'Cut the arrow'], shrine: ['Click', 'Strike the bell'],
@@ -104,6 +105,7 @@ const movement: Label[] = [
 ];
 const combat: Label[] = [
   [labels.attack[0], 'Strike · time it to cut an arrow'], [labels.attack[0], 'Strike on gold glint for a strong chain'],
+  [labels.heavy[0], 'Heavy · pierce armour and guard'], [labels.launcher[0], 'Launcher · send a light foe airborne'],
   [labels.charge[0], 'Hold, then release to spin'], [labels.dropAttack[0], 'Dive from a high fall or wall kick'],
   labels.throw, [labels.assassinate[0], 'Assassinate from behind'], [labels.plunge[0], 'Plunge from above an unaware foe'],
   ['Q / Middle', 'Lock on or release'], ['Aim + Q', 'Switch to a centered enemy'],
@@ -116,9 +118,10 @@ function column(c: Ctx, title: string, rows: Label[], x: number, y: number) {
   c.save(); c.translate(x, y); c.textAlign = 'left';
   c.font = `italic bold 27px ${serif}`; c.fillStyle = P.enemyRedDark; c.fillText(title, 0, 0);
   c.translate(-10, 10); streak(c, 392, 3.4, P.ink, 188); c.translate(10, 24);
+  const spacing = 462 / rows.length;
   for (const [key, verb] of rows) {
     c.save(); c.scale(Math.min(0.83, 121 / keyWidth(key)), 0.83); keycap(c, key); c.restore();
-    c.font = `18px ${serif}`; c.fillStyle = P.ink; c.fillText(verb, 137, 6, 293); c.translate(0, 33);
+    c.font = `18px ${serif}`; c.fillStyle = P.ink; c.fillText(verb, 137, 6, 293); c.translate(0, spacing);
   }
   c.restore();
 }
