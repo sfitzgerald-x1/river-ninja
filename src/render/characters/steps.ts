@@ -24,6 +24,7 @@ class Shoe {
   elapsed = 0;
   duration = 0;
   lift = 0;
+  releaseAt = -1;
 }
 
 /** Attack clips have no reliable root track. Keep their original hips and
@@ -47,10 +48,13 @@ export class CombatSteps {
   private knee = new T.Vector3();
   private rotation = new T.Quaternion();
   private pitch = new T.Quaternion();
+  private authored = new T.Quaternion();
+  private momentum = '';
 
   // Remember the last rendered stance, not frame zero of the next clip.
   remember(v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number) {
     this.active = false;
+    this.momentum = '';
     this.sink = 0;
     this.strike = -1;
     this.ready = v.grounded && (v.height >= 1.35 || v.anim === 'crouch' || v.anim === 'sneak');
@@ -81,6 +85,15 @@ export class CombatSteps {
     // Don't abruptly retarget a walking foot if the release frame has no travel.
     const release = this.holding && a === 'chargeSpin';
     this.holding = a === 'chargeWindup';
+    if (v.grounded && (a === 'sprintAttack' || a === 'slideAttack')) {
+      this.advanceCut(v, nodes, yaw, contacts);
+      return true;
+    }
+    if (this.momentum) {
+      // An interrupted cut has no running swing clock to resume.
+      this.shoes[0].phase = this.shoes[1].phase = 1;
+      this.momentum = '';
+    }
     // Keep the normal leg cycle on a sprint throw: the arm overlay does
     // not interrupt its plant clock.
     const attack =
@@ -280,18 +293,96 @@ export class CombatSteps {
     return true;
   }
 
+  // A sprint cut is one bound, not a pair of running steps. The slide
+  // rides on the hips instead: retain both upturned boots through the cut,
+  // then fold the bent leg underneath before gathering the extended one.
+  private advanceCut(v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number, contacts: Contacts) {
+    const low = v.anim === 'slideAttack';
+    const enter = this.momentum !== v.anim;
+    const deadline = v.plantAt ?? (low ? 0.072 / 0.63 : 0.16 / 0.62);
+    const p = v.animProgress;
+    for (let i = 0; i < 2; i++) {
+      const shoe = this.shoes[i];
+      const side = i ? -1 : 1;
+      const end = low ? Math.max(deadline, i ? 0.59 : 0.46) : deadline;
+      const phase = end > 0 ? clamp(p / end, 0, 1) : 1;
+      const gather = low ? smoothstep(i ? 0.28 : 0.21, end, p) : 1;
+      if (enter) shoe.releaseAt = -1;
+      if (enter && !low) {
+        // Never discard an anchor by distance from the capsule. At 15 Hz the
+        // sprint's last rendered toe can be over a metre behind this frame.
+        shoe.from.copy(shoe.point);
+        shoe.from.x -= v.pos.x;
+        shoe.from.z -= v.pos.z;
+        shoe.from.applyAxisAngle(T.Object3D.DEFAULT_UP, -yaw);
+        if (!this.ready) shoe.from.set(side * 0.15, 0.05, 0.1 - side * 0.195);
+      }
+      // On touchdown stop following the capsule entirely, including during
+      // hit-stop, recoil, and the outgoing blend into idle or locomotion.
+      if (enter || (shoe.phase < 1 && shoe.releaseAt < 0)) {
+        const reach = Math.sin(Math.PI * phase);
+        const length = 0.1 - side * 0.195 - (low ? 0 : (i ? 0.07 : 0.52) * reach);
+        shoe.point.set(
+          side * 0.15,
+          0.013 + (low ? 0.15 * Math.sin(Math.PI * gather) : (i ? 0.13 : 0.21) * reach),
+          length,
+        );
+        if (low) {
+          const toe = this.ankle.setFromMatrixPosition((i ? nodes.ball_r : nodes.ball_l).matrixWorld);
+          // Finish horizontal travel before rolling the sole flat.
+          shoe.point.lerp(toe, 1 - Math.min(1, gather / 0.9));
+        } else if (phase < 1) {
+          shoe.point.lerp(shoe.from, 1 - smoothstep(0, 0.43, phase));
+          shoe.point.y = Math.max(0.045, shoe.point.y);
+        } else if (enter && shoe.from.y < 0.03) shoe.point.set(shoe.from.x, 0.013, shoe.from.z);
+        shoe.point.applyAxisAngle(T.Object3D.DEFAULT_UP, yaw);
+        shoe.point.x += v.pos.x;
+        shoe.point.z += v.pos.z;
+        shoe.yaw = yaw + side * (i ? 0.13 : 0.42);
+        shoe.phase = phase;
+      }
+      if (gather === 0) continue;
+      // A zero-distance cut cannot wait for a future plant deadline. Keep
+      // a reachable anchor; otherwise lift *before* transferring weight.
+      if (!low && phase === 1 && shoe.releaseAt < 0 && this.beyondReach(v, nodes, yaw, i, enter ? -0.001 : 0.032)) {
+        shoe.releaseAt = p;
+        shoe.from.copy(shoe.point);
+        shoe.landing.set(side * 0.15, 0.013, 0.1 - side * 0.195).applyAxisAngle(T.Object3D.DEFAULT_UP, yaw);
+        shoe.landing.x += v.pos.x;
+        shoe.landing.z += v.pos.z;
+      }
+      if (shoe.releaseAt >= 0) {
+        const t = clamp((p - shoe.releaseAt) / 0.195, 0, 1);
+        shoe.point.lerpVectors(shoe.from, shoe.landing, smoothstep(0, 0.85, t));
+        shoe.point.y = 0.013 + 0.13 * Math.sin(Math.PI * (0.18 + 0.82 * t));
+        shoe.phase = t;
+        if (t === 1) shoe.releaseAt = -1;
+      }
+      const ankle = this.target(v, nodes, yaw, i, gather);
+      contacts.solve(ankle, this.ankle, shoe.phase === 1, this.knee.set(side * 0.42, 0, 1), this.rotation);
+    }
+    this.momentum = v.anim;
+    this.strike = -1;
+    this.sink = this.distance = this.sinceStep = 0;
+    this.ready = this.active = true;
+  }
+
   private endangered(v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number, i: number) {
     const shoe = this.shoes[i];
     if (shoe.phase < 1 || shoe.point.distanceToSquared(shoe.goal) < 0.01) return false;
+    return this.beyondReach(v, nodes, yaw, i, 0.032);
+  }
+
+  private beyondReach(v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number, i: number, margin: number) {
     const ankle = this.target(v, nodes, yaw, i);
     const calf = ankle.parent!;
     this.hip.setFromMatrixPosition(calf.parent!.matrixWorld);
     const scale = this.knee.setFromMatrixColumn(ankle.matrixWorld, 1).length();
     const reach = (calf.position.length() + ankle.position.length()) * scale;
-    return this.hip.distanceTo(this.ankle) > reach + 0.032;
+    return this.hip.distanceTo(this.ankle) > reach + margin;
   }
 
-  private target(v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number, i: number) {
+  private target(v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number, i: number, gather = 1) {
     const ankle = i ? nodes.foot_r : nodes.foot_l;
     const ball = i ? nodes.ball_r : nodes.ball_l;
     const shoe = this.shoes[i];
@@ -306,6 +397,7 @@ export class CombatSteps {
     this.rotation
       .setFromAxisAngle(T.Object3D.DEFAULT_UP, facing)
       .multiply(this.pitch.setFromAxisAngle(right, 2.106 + roll));
+    if (gather < 1) this.rotation.slerp(ankle.getWorldQuaternion(this.authored), 1 - gather);
     const scale = this.knee.setFromMatrixColumn(ankle.matrixWorld, 1).length();
     this.ankle.sub(this.knee.copy(ball.position).multiplyScalar(scale).applyQuaternion(this.rotation));
     return ankle;

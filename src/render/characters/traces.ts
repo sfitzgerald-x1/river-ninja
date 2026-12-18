@@ -105,6 +105,7 @@ export class Traces {
     const a = v.anim,
       slash =
         a === 'swipe' ||
+        ((a === 'sprintAttack' || a === 'slideAttack') && v.animProgress < 0.43) ||
         a === 'airSwipe' ||
         a === 'chargeSpin' ||
         (a === 'rush' && v.boss !== 'banditKing') ||
