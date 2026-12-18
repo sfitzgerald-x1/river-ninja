@@ -40,6 +40,28 @@ describe('the river split at its falls', () => {
     expect(riverFallProblems(b).some((p) => /with 0 matching falls/.test(p))).toBe(true);
   });
 
+  it('courses join by continuity, not by order: two independent rivers interleaved in level.rivers raise no false step; a fall joining nothing is reported', () => {
+    const c = structuredClone(level);
+    const flowing = c.rivers.filter((r) => r.flow > 0);
+    // an independent side stream far to the east, split by its own 3 m fall, interleaved between the main river's reaches
+    const pts = (z0: number, z1: number) => [z0, (z0 + z1) / 2, z1].map((z) => ({ x: -120, y: z }));
+    const up: River = { points: pts(-40, -20), widths: [3, 3, 3], surfaceY: [12, 11.8, 11.6], flow: 0.5 };
+    const down: River = { points: pts(-16, 4), widths: [3, 3, 3], surfaceY: [8.6, 8.4, 8.2], flow: 0.5 };
+    c.rivers = [up, flowing[0], down, ...flowing.slice(1), ...c.rivers.filter((r) => !(r.flow > 0))];
+    c.falls = [...(c.falls ?? []), { lip: { x: -120, y: 11.6, z: -20 }, foot: { x: -120, y: 8.6, z: -16 }, dir: { x: 0, z: 1 }, halfWidth: 1.5, drop: 3 }];
+    expect(riverFallProblems(c)).toEqual([]);
+    // the side stream's fall removed: its step (not the main river's) is reported
+    const d = structuredClone(c);
+    d.falls = d.falls!.slice(0, -1);
+    const p = riverFallProblems(d);
+    expect(p.length).toBe(1);
+    expect(p[0]).toMatch(/step 3\.0 m at \(-120\.0, -20\.0\) with 0 matching falls/);
+    // a stray fall
+    const e = structuredClone(c);
+    e.falls!.push({ lip: { x: 200, y: 5, z: 0 }, foot: { x: 200, y: 2, z: 4 }, dir: { x: 0, z: 1 }, halfWidth: 1, drop: 3 });
+    expect(riverFallProblems(e).join('\n')).toMatch(/the fall at \(200\.0, 0\.0\) joins no two reaches/);
+  });
+
   it('splitAtFalls: a gentle river stays one record; a 6 m step over 2 m becomes two reaches and one fall with trimmed caps', () => {
     const pts = [0, 10, 20, 22, 32, 42].map((z) => ({ x: 0, y: z }));
     const r: River = { points: pts, widths: pts.map(() => 6), surfaceY: [10, 9.8, 9.6, 3.6, 3.4, 3.2], flow: 1 };
