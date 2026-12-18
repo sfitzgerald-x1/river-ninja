@@ -100,7 +100,16 @@ it.each(['pine', 'blossom', 'bamboo'] as const)('pairs %s across mm rounding wit
     box: box3(-99.628, 3.4, -140.215, -99.027, 10.7, -139.615) }];
   level.decor = [{ id: 1, kind, pos: { x: -99.328, y: 3.5, z: -139.915 }, yaw: 1.72, scale: 1.25, seed: 57 }];
   const grove = new Grove(level);
-  expect(grove.meshes.map(m => m.name)).toEqual([`${kind}-3-near`, `${kind}-3-far`]);
+  expect(grove.meshes.map(m => m.name)).toEqual([`${kind}-3-near`, `${kind}-3-far`, `${kind}-horizon`]);
+  for (const [range, lod] of [[0, 0], [80, 1], [129, 1], [131, 2], [187, 2], [206, 2], [248, 2], [330, 2], [51, 1], [11, 0]]) {
+    const p = new T.Vector3().copy(level.decor[0].pos);
+    grove.update(p.clone().add(new T.Vector3(0, 0, range)));
+    expect(grove.meshes.map(m => m.count)).toEqual([0, 1, 2].map(i => Number(i === lod)));
+    const matrix = new T.Matrix4();
+    grove.meshes[lod].getMatrixAt(0, matrix);
+    expect(new T.Vector3().setFromMatrixPosition(matrix).distanceTo(p)).toBeLessThan(.0001);
+  }
+  expect(grove.meshes[2].geometry.index!.count / 3).toBeLessThanOrEqual(24);
   for (const mesh of grove.meshes) {
     mesh.geometry.computeBoundingBox();
     expect(mesh.geometry.boundingBox!.min.y).toBeGreaterThan(.5);

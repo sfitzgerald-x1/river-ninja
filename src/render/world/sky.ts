@@ -24,7 +24,9 @@ export function skydome(b: Backdrop) {
         #include <colorspace_fragment>
       }`,
   }));
-  sky.renderOrder = -100;
+  // Draw the atmosphere last among opaque surfaces. Terrain and architecture
+  // already have depth, so hidden sky and mountain fragments are rejected.
+  sky.renderOrder = 101;
   return sky;
 }
 
@@ -63,7 +65,9 @@ export function mountains(level: Level) {
         outgoingLight=mix(outgoingLight,vec3(.9,.9,.88),haze);
         #include <opaque_fragment>`);
     };
-    bands.push(new T.Mesh(g, material));
+    const belt = new T.Mesh(g, material);
+    belt.renderOrder = 100;
+    bands.push(belt);
   }
   return bands;
 }
