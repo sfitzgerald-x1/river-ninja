@@ -62,6 +62,9 @@ export const MOVE = {
   wallRunLift: 2.5, // vy is raised to at least this on entry
   wallRunUpSpeed: 9.5, // initial vertical speed running straight up a wall
   wallRunUpTime: 0.5, // s; height gained ≈ 3 m, then ledge grab or wall slide
+  // WALL FRESHNESS: wall run, wall jump and the double-jump refill need a FRESH wall — any wall after ground / climb /
+  // ledge hang, else one that differs from the last wall used this airtime (other solid, or other face of the same
+  // solid). A stale wall can only be slid down. Alternating shaft walls stay fresh; one plain wall = one run + one jump.
   // --- climbing (Solid.climbable faces and 'climb' zones); W/S = up/down, A/D = left/right as seen facing the wall ---
   climbUpSpeed: 4.2,
   climbDownSpeed: 5.5,
@@ -97,7 +100,7 @@ export const MOVE = {
   dodgeCancelFrom: 0.32, // a jump or an attack may cut the roll's tail from here (i-frames are over)
   dodgeCooldown: 0.6, // from dodge start
   airDashTime: 0.2,
-  airDashSpeed: 16, // ≈ 3.2 m, horizontal along move input (or facing), gravity suspended; one per airtime
+  airDashSpeed: 16, // ≈ 3.2 m, horizontal along move input (or facing), gravity suspended; one per airtime, restored ONLY by standing on the ground / finishing a mantle (not by walls, climbs or ledges)
   airDashIFrameStart: 0.02,
   airDashIFrameEnd: 0.17,
   airDashExitMul: 0.6,
