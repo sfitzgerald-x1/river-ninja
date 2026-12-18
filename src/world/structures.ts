@@ -53,7 +53,7 @@ export function lowWall(b: LevelBuilder, rect: RectXZ, height = 1, group?: numbe
 export function crate(b: LevelBuilder, cx: number, cz: number, size = 1.2, onY?: number): number {
   const rect = rectXZ(cx - size / 2, cz - size / 2, cx + size / 2, cz + size / 2);
   const base = onY ?? b.terrainRange(rect).max;
-  if (onY === undefined) b.grounded(rect, base + size, 'wood', { tag: 'crate', climbable: true }, 0.3);
+  if (onY === undefined) b.grounded(rect, base + size, 'wood', { tag: 'crate', climbable: true });
   else b.solid(box3(rect.x0, base, rect.z0, rect.x1, base + size, rect.z1), 'wood', { tag: 'crate', climbable: true });
   return base + size;
 }

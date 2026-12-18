@@ -159,7 +159,7 @@ export class TerrainComposer {
 
   /**
    * Carve a river bed: parabolic bed below the surface inside the channel and a bank rising at `bankSlope`
-   * outside it. Only lowers terrain. Also records `riverDist` per vertex.
+   * outside it. Only lowers terrain. Also records the minimum `riverDist` per vertex over every carved river.
    */
   carveRiver(river: River, opts: CarveOptions): void {
     const bankSlope = opts.bankSlope ?? Math.tan((18 * Math.PI) / 180);
@@ -168,7 +168,7 @@ export class TerrainComposer {
     const bestHw = new Float32Array(n);
     const bestS = new Float32Array(n);
     const bestD = new Float32Array(n);
-    const dist = this.riverDist;
+    const dist = new Float32Array(n).fill(Infinity); // per call: a second river must not see the first one's distances
     const pts = river.points;
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i];
@@ -191,6 +191,7 @@ export class TerrainComposer {
     for (let v = 0; v < n; v++) {
       const d = dist[v];
       if (!(d < Infinity)) continue;
+      if (d < this.riverDist[v]) this.riverDist[v] = d;
       const hw = bestHw[v];
       if (d > hw + reach) continue;
       const s = bestS[v];

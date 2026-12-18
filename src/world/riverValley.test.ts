@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { EnemySpawn, Level } from '../core/contract';
 import { makeTestLevel } from '../core/testLevel';
 import { Heightfield } from '../core/terrain';
-import { STEALTH_LAYOUT } from './metrics';
-import { buildRiverValley, FLOOR_Y, REGIONS } from './riverValley';
-import { validateLevel } from './validate';
+import { PhysicsWorld } from '../core/physics';
+import { DECOR_SIZE, STEALTH_LAYOUT } from './metrics';
+import { buildRiverValley, FLOOR_Y, MAIN_ROUTE, polyDist, REGIONS, routeLine } from './riverValley';
+import { checkMainRoute, walkableReach } from './route';
+import { bodyInWater, validateLevel } from './validate';
+import { RiverIndex } from './water';
 
 const level = buildRiverValley();
 
@@ -22,10 +25,84 @@ describe('buildRiverValley', () => {
     expect(buildRiverValley(2).decor).not.toEqual(level.decor);
   });
 
-  it('builds fast', () => {
-    const t0 = performance.now();
+  it('S9: builds within budget — median of warmed builds ≤ 200 ms (single-run ceiling 400 ms for CI noise)', () => {
     buildRiverValley(5);
-    expect(performance.now() - t0).toBeLessThan(600); // budget 300 ms in the browser; CI machines vary
+    const ts: number[] = [];
+    for (let i = 0; i < 7; i++) {
+      const t0 = performance.now();
+      buildRiverValley(1 + i);
+      ts.push(performance.now() - t0);
+    }
+    ts.sort((a, b) => a - b);
+    console.log(`buildRiverValley: median ${ts[3].toFixed(0)} ms, max ${ts[6].toFixed(0)} ms`);
+    expect(ts[3]).toBeLessThanOrEqual(200);
+    expect(ts[6]).toBeLessThan(400);
+    const t0 = performance.now();
+    validateLevel(level);
+    expect(performance.now() - t0).toBeLessThan(200);
+  });
+
+  it('B2: shallow wading never touches deep water; deep water always does (reviewer coordinates)', () => {
+    const phys = new PhysicsWorld(level);
+    const idx = new RiverIndex(level.rivers[0]);
+    const deep = level.zones.filter((z) => z.kind === 'deepWater');
+    for (const [x, z] of [
+      [9.47, -123],
+      [0.65, 20],
+      [7.47, 182],
+    ]) {
+      const r = bodyInWater(phys, deep, x, z, idx.sample(x, z)!.surfaceY)!;
+      expect(r.depth, `(${x}, ${z})`).toBeLessThan(0.8);
+      expect(r.zone, `(${x}, ${z}) shallow`).toBeNull();
+    }
+    const r = bodyInWater(phys, deep, 0, 201, idx.sample(0, 201)!.surfaceY)!;
+    expect(r.depth).toBeGreaterThan(1.1);
+    expect(r.zone, '(0, 201) deep').not.toBeNull();
+  });
+
+  it('S2: the walkable ground from the start never comes within 4 m of the level bounds', () => {
+    const r = walkableReach(level);
+    expect(r.reached).toBeGreaterThan(10000);
+    expect(r.minEdgeDist, `closest at (${r.at.x}, ${r.at.z})`).toBeGreaterThanOrEqual(4);
+  });
+
+  it('S3 / S4: the main route, gallery, shafts and checkpoints check out', () => {
+    expect(checkMainRoute(level)).toEqual([]);
+    for (const c of level.checkpoints) expect(polyDist(routeLine(MAIN_ROUTE), c.pos.x, c.pos.z), `checkpoint ${c.id}`).toBeLessThanOrEqual(2.5);
+  });
+
+  it('S3: route mutations are caught — no bridge 2, non-climbable cliff, 0.8 m slide gap, a roof on the route', () => {
+    const mut = (fn: (l: Level) => void) => {
+      const l = structuredClone(level);
+      fn(l);
+      return checkMainRoute(l);
+    };
+    const noBridge = mut((l) => (l.solids = l.solids.filter((s) => !(s.tag === 'bridge' && s.box.min.z < 0 && s.box.max.z > -10))));
+    expect(noBridge.some((p) => /bridge 2/.test(p)), noBridge.join('\n')).toBe(true);
+    const cliff = mut((l) => {
+      for (const s of l.solids) if (s.tag === 'cliff' && s.box.min.z <= -8 && s.box.max.z >= -8) s.climbable = false;
+    });
+    expect(cliff.some((p) => /not climbable/.test(p)), cliff.join('\n')).toBe(true);
+    const slide = mut((l) => {
+      const trunk = l.solids.find((s) => s.tag === 'trunk' && s.box.max.x - s.box.min.x > 5)!;
+      trunk.box.min.y -= 0.4;
+    });
+    expect(slide.some((p) => /headroom .*needs 1\.15/.test(p)), slide.join('\n')).toBe(true);
+    const roof = mut((l) => l.solids.push({ id: 99999, box: { min: { x: 120, y: 19.9, z: 82 }, max: { x: 124, y: 20.3, z: 84 } }, material: 'roof', tag: 'roof' }));
+    expect(roof.some((p) => /walks on a roof/.test(p)), roof.join('\n')).toBe(true);
+  });
+
+  it('N3: every tree trunk ≥ 6 m is climbable and shorter ones are not (scale rounded before the threshold)', () => {
+    for (const seed of [1, 26]) {
+      const l = seed === 1 ? level : buildRiverValley(seed);
+      const trees = new Map(l.decor.filter((d) => d.kind === 'pine' || d.kind === 'bamboo' || d.kind === 'blossom').map((d) => [`${d.pos.x}|${d.pos.z}`, d]));
+      for (const s of l.solids.filter((ss) => ss.tag === 'trunk' && ss.box.max.x - ss.box.min.x < 1)) {
+        const d = trees.get(`${(s.box.min.x + s.box.max.x) / 2}|${(s.box.min.z + s.box.max.z) / 2}`);
+        if (!d) continue;
+        const h = DECOR_SIZE[d.kind].h * d.scale;
+        expect(!!s.climbable, `seed ${seed} ${d.kind} ${h.toFixed(3)} m`).toBe(h >= 6);
+      }
+    }
   });
 
   it('has the v1 counts', () => {

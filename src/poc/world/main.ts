@@ -65,11 +65,18 @@ let overview = false;
 function ground(x: number, z: number): number {
   return sim.physics.groundHeight(x, z).y;
 }
+/** Highest terrain within `r` m of x/z. */
+function terrainMax(x: number, z: number, r = 4): number {
+  let h = -Infinity;
+  for (let dx = -r; dx <= r; dx += r / 2) for (let dz = -r; dz <= r; dz += r / 2) h = Math.max(h, sim.physics.terrainHeight(x + dx, z + dz));
+  return h;
+}
 function lookAt(pos: Vec3, target: Vec3): void {
-  fly.position = { ...pos };
-  const dx = target.x - pos.x;
-  const dy = target.y - pos.y;
-  const dz = target.z - pos.z;
+  // never start a view inside the hillside
+  fly.position = { ...pos, y: Math.max(pos.y, terrainMax(pos.x, pos.z) + 3) };
+  const dx = target.x - fly.position.x;
+  const dy = target.y - fly.position.y;
+  const dz = target.z - fly.position.z;
   fly.yaw = Math.atan2(dx, dz);
   fly.pitch = Math.atan2(dy, Math.hypot(dx, dz));
   fly.fly({ x: 0, y: 0 }, 0, 0);
@@ -105,20 +112,65 @@ function toggleWalk(): void {
     chars.sync([]);
     return;
   }
-  const x = fly.position.x;
-  const z = fly.position.z;
-  walker = new DemoPlayer({ x, y: ground(x, z) + 0.05, z }, fly.yaw);
+  const spot = walkerSpot();
+  walker = new DemoPlayer(spot.pos, spot.yaw);
   sim.add(walker);
-  tpc.snap(walker.pos, fly.yaw);
+  tpc.snap(walker.pos, spot.yaw);
   input.camera = tpc;
   overview = false;
 }
 
+/**
+ * Where Tab drops the walker: the ground the fly camera looks at (or under it), searched outward for a spot inside the
+ * bounds with slope ≤ 35°, a free body, no hazard / deep water, and a clear third-person camera line; else the level start.
+ */
+function walkerSpot(): { pos: Vec3; yaw: number } {
+  const f = dirFromYawPitch(fly.yaw, fly.pitch);
+  const far = { x: fly.position.x + f.x * 400, y: fly.position.y + f.y * 400, z: fly.position.z + f.z * 400 };
+  const hit = sim.physics.raycast(fly.position, far);
+  const c = hit ? hit.point : fly.position;
+  const B = level.bounds;
+  const hazards = level.zones.filter((zn) => zn.kind === 'deepWater' || zn.kind === 'killVolume');
+  const cam = new ThirdPersonCamera();
+  for (let ring = 0; ring <= 40; ring++) {
+    const n = ring === 0 ? 1 : 8 + ring * 2;
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2;
+      const x = c.x + Math.cos(a) * ring * 1.5;
+      const z = c.z + Math.sin(a) * ring * 1.5;
+      if (x < B.min.x + 3 || x > B.max.x - 3 || z < B.min.z + 3 || z > B.max.z - 3) continue;
+      const g = sim.physics.groundHeight(x, z, (hit ? hit.point.y : terrainMax(x, z, 0)) + 2);
+      if (!g.solid && sim.physics.terrain.slopeDeg(x, z) > 35) continue;
+      const pos = { x, y: g.y + 0.02, z };
+      const r = 0.35 * 0.9;
+      const foot = Math.max(...[[0, 0], [-r, -r], [r, -r], [-r, r], [r, r]].map(([dx, dz]) => sim.physics.groundHeight(x + dx, z + dz, g.y + 0.3).y));
+      pos.y = foot + 0.02;
+      const body = { min: { x: x - 0.35, y: pos.y, z: z - 0.35 }, max: { x: x + 0.35, y: pos.y + 1.9, z: z + 0.35 } };
+      if (!sim.physics.isFree(body)) continue;
+      if (hazards.some((zn) => zn.box.min.x < body.max.x && zn.box.max.x > body.min.x && zn.box.min.y < body.max.y && zn.box.max.y > body.min.y && zn.box.min.z < body.max.z && zn.box.max.z > body.min.z)) continue;
+      const w = sim.physics.waterAt(x, z);
+      if (w && w.surfaceY - pos.y > 0.8) continue;
+      // a yaw whose chase camera is not blocked
+      for (let yi = 0; yi < 8; yi++) {
+        const yaw = fly.yaw + (yi % 2 ? -1 : 1) * Math.ceil(yi / 2) * (Math.PI / 4);
+        cam.snap(pos, yaw);
+        const t = { x, y: pos.y + 1.5, z };
+        const ideal = cam.position;
+        if (!sim.physics.raycast(t, { x: ideal.x + (ideal.x - t.x) * 0.15, y: ideal.y + (ideal.y - t.y) * 0.15, z: ideal.z + (ideal.z - t.z) * 0.15 })) return { pos, yaw };
+      }
+    }
+  }
+  return { pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw };
+}
+
+const regionKeys: Record<string, number> = { Digit1: 1, Digit2: 2, Digit3: 3, Digit4: 4, Digit5: 5, Digit6: 6, Digit7: 7, Digit8: 8 };
 window.addEventListener('keydown', (e) => {
-  if (e.code.startsWith('Digit')) {
-    const n = Number(e.code.slice(5));
-    if (n >= 1 && n <= 8 && !walker) goRegion(n - 1);
-  } else if (e.code === 'KeyM' && !walker) goOverview();
+  if (e.repeat) return; // discrete toggles only fire once per press
+  if (regionKeys[e.code] && !walker) {
+    // left hand: 1–5, Shift+1 / Shift+2 / Shift+3 = regions 6 / 7 / 8 (6–8 kept as aliases)
+    const n = e.shiftKey && regionKeys[e.code] <= 3 ? regionKeys[e.code] + 5 : regionKeys[e.code];
+    goRegion(n - 1);
+  } else if ((e.code === 'KeyG' || e.code === 'KeyM') && !walker) goOverview();
   else if (e.code === 'KeyV') showFindings = !showFindings;
   else if (e.code === 'KeyT') showLabels = !showLabels;
   else if (e.code === 'Tab') {
@@ -128,11 +180,11 @@ window.addEventListener('keydown', (e) => {
 });
 
 const view = params.get('view');
-if (view === 'M') goOverview();
+if (view === 'M' || view === 'G') goOverview();
 else if (view && Number(view) >= 1) goRegion(Number(view) - 1);
 else {
   const p = level.spawns.player;
-  lookAt({ x: p.x - 10, y: p.y + 14, z: p.z - 22 }, { x: p.x + 5, y: p.y + 4, z: p.z + 40 });
+  lookAt({ x: p.x - 8, y: p.y + 10, z: p.z - 14 }, { x: p.x + 5, y: p.y + 4, z: p.z + 40 });
 }
 if (params.get('walk') === '1') toggleWalk();
 
@@ -145,11 +197,11 @@ const panel = pocOverlay('World Construction', [
   `<b>${level.name}</b> (seed ${seed}, built in ${buildMs.toFixed(0)} ms): ${counts}.`,
   `Validator: <b>${findings.length ? `${findings.length} finding(s) — V to list` : 'valid (0 findings)'}</b>`,
   'Fly: W A S D move · mouse look (click to capture, Esc releases) · Space up · C down · hold Shift fast',
-  '1–8: jump to a region (1 village · 2 river · 3 pine terraces · 4 bamboo cliffs · 5 Heron Gate · 6 gorge · 7 plateau · 8 keep site) · M: whole-valley overview',
-  'Tab: walk the valley (greybox demo player, third-person camera, Shift / X sprint, Space jump) and back to flying',
+  '1–5: jump to a region (1 village · 2 river · 3 pine terraces · 4 bamboo cliffs · 5 Heron Gate) · Shift+1 / Shift+2 / Shift+3: 6 gorge · 7 plateau · 8 keep site · G: whole-valley overview (M, 6–8 also work)',
+  'Tab: walk where you look (greybox demo player on the nearest walkable spot, third-person camera, Shift / X sprint, Space jump) · Tab again: fly',
   'V: validator findings · T: labels',
   'Markers: black post = player start · blue post = checkpoint · red cone = ninja (line = patrol) · gold block = shogun · yellow box = fort · orange = courtyard · green = entrance. Blue edges = climbable.',
-  'URL: ?view=1…8 or M, &v=1, &walk=1, &seed=N, &clean=1 (panel hidden)',
+  'URL: ?view=1…8 or G, &v=1, &walk=1, &seed=N, &clean=1 (panel hidden)',
 ]);
 if (params.get('clean') === '1') panel.classList.add('hidden');
 
@@ -193,18 +245,24 @@ function drawOverlay(): void {
   const ctx = stage.beginOverlay();
   ctx.font = '12px ui-monospace, monospace';
   ctx.textAlign = 'center';
+  const placed: { x: number; y: number; w: number }[] = [];
   const label = (p: Vec3, text: string, color = '#151515', bold = false) => {
     const s = stage.project(p);
     if (!s.visible) return;
     ctx.font = bold ? 'bold 14px Georgia, serif' : '11px ui-monospace, monospace';
     const w = ctx.measureText(text).width + 8;
+    // declutter: nudge a label up until it clears the ones already drawn this frame
+    let y = s.y;
+    for (let tries = 0; tries < 6 && placed.some((r) => Math.abs(r.x - s.x) < (r.w + w) / 2 && Math.abs(r.y - y) < 18); tries++) y -= 19;
+    placed.push({ x: s.x, y, w });
     ctx.fillStyle = 'rgba(242,238,228,0.8)';
-    ctx.fillRect(s.x - w / 2, s.y - 13, w, 17);
+    ctx.fillRect(s.x - w / 2, y - 13, w, 17);
     ctx.fillStyle = color;
-    ctx.fillText(text, s.x, s.y);
+    ctx.fillText(text, s.x, y);
   };
   if (showLabels) {
-    for (const r of REGIONS) label({ x: r.focus.x, y: ground(r.focus.x, r.focus.z) + (overview ? 40 : 22), z: r.focus.z }, `${r.id} · ${r.name}`, '#151515', true);
+    const camP = stage.camera.position;
+    for (const r of REGIONS.filter((rr) => overview || Math.hypot(rr.focus.x - camP.x, rr.focus.z - camP.z) < 220)) label({ x: r.focus.x, y: ground(r.focus.x, r.focus.z) + (overview ? 40 : 22), z: r.focus.z }, `${r.id} · ${r.name}`, '#151515', true);
     if (!overview) {
       const seen = new Set<number>();
       for (const e of level.spawns.enemies) {
@@ -217,7 +275,7 @@ function drawOverlay(): void {
       for (const c of level.checkpoints) label({ ...c.pos, y: c.pos.y + 4.6 }, `CP ${c.id}`, '#1d4f9a');
       label({ ...level.spawns.player, y: level.spawns.player.y + 4.6 }, 'START', '#151515');
     }
-    for (const f of level.forts) label({ x: (f.bounds.min.x + f.bounds.max.x) / 2, y: f.bounds.max.y + 4, z: (f.bounds.min.z + f.bounds.max.z) / 2 }, `⛩ ${f.name}`, '#7a3b00', true);
+    for (const f of level.forts.filter((ff) => !REGIONS.some((r) => r.name === ff.name))) label({ x: (f.bounds.min.x + f.bounds.max.x) / 2, y: f.bounds.max.y + 4, z: (f.bounds.min.z + f.bounds.max.z) / 2 }, `⛩ ${f.name}`, '#7a3b00', true);
   }
   if (showFindings) {
     ctx.textAlign = 'left';

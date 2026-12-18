@@ -61,6 +61,7 @@ export function fort(b: LevelBuilder, o: FortOpts): FortResult {
   const z0 = o.centre.z - o.size.z / 2;
   const z1 = o.centre.z + o.size.z / 2;
   const grp = o.id;
+  const firstSolid = b.solids.length;
   const wallOpts = { tag: 'fort-wall', climbable: true, group: grp } as const;
   const gw = o.gate.width ?? 4.5;
   const gh = o.gate.height ?? 4.2;
@@ -98,7 +99,6 @@ export function fort(b: LevelBuilder, o: FortOpts): FortResult {
   }
 
   // --- corner towers (centred on the corners) with roofs
-  let top = H;
   const towers = o.towers === false ? null : (o.towers ?? { size: 6, extra: 4 });
   if (towers) {
     const h = towers.size / 2;
@@ -112,7 +112,6 @@ export function fort(b: LevelBuilder, o: FortOpts): FortResult {
       b.grounded(tr, H + towers.extra, 'plaster', { tag: 'tower', climbable: true, group: grp });
       b.solid(box3(tr.x0 - 0.6, H + towers.extra, tr.z0 - 0.6, tr.x1 + 0.6, H + towers.extra + 0.6, tr.z1 + 0.6), 'roof', { tag: 'roof', group: grp });
     }
-    top = H + towers.extra + 0.6;
   }
   const tIn = towers ? towers.size / 2 + 1 : 0; // keep inner structures clear of towers + their roofs
 
@@ -168,15 +167,15 @@ export function fort(b: LevelBuilder, o: FortOpts): FortResult {
   }
   entrances.push(...(o.extraEntrances ?? []));
 
-  const reach = towers ? towers.size / 2 + 0.6 : 0;
-  const f: Fort = {
-    id: o.id,
-    name: o.name,
-    bounds: box3(x0 - reach, g - sink, z0 - reach, x1 + reach, top, z1 + reach),
-    courtyard,
-    entrances,
-    bossSpawnId: boss.id,
-  };
+  // bounds = union of the courtyard and every solid this fort emitted
+  const bounds = box3(courtyard.min.x, courtyard.min.y, courtyard.min.z, courtyard.max.x, courtyard.max.y, courtyard.max.z);
+  for (const s of b.solids.slice(firstSolid)) {
+    for (const k of ['x', 'y', 'z'] as const) {
+      bounds.min[k] = Math.min(bounds.min[k], s.box.min[k]);
+      bounds.max[k] = Math.max(bounds.max[k], s.box.max[k]);
+    }
+  }
+  const f: Fort = { id: o.id, name: o.name, bounds, courtyard, entrances, bossSpawnId: boss.id };
   b.forts.push(f);
   return { fort: f, outer: rectXZ(x0, z0, x1, z1), inner, gateOutside, wallTop: H };
 }

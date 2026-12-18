@@ -13,6 +13,7 @@ export type TreeKind = Extract<DecorKind, 'pine' | 'bamboo' | 'blossom'>;
  * Returns false (and adds nothing) when a trunk was requested but would crowd another solid.
  */
 export function tree(b: LevelBuilder, kind: TreeKind, x: number, z: number, scale: number, yaw: number, trunk: boolean): boolean {
+  scale = Math.round(scale * 1000) / 1000; // the stored precision: decide climbability on the value the renderer sees
   const h = (DECOR_SIZE[kind]?.h ?? 8) * scale;
   if (trunk) {
     const rect = { x0: x - 0.3, z0: z - 0.3, x1: x + 0.3, z1: z + 0.3 };

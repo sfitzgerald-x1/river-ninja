@@ -27,6 +27,24 @@ describe('TerrainComposer', () => {
     for (const h of tc.heights) expect(h).toBeLessThanOrEqual(2);
   });
 
+  it('S8: carving a second, disjoint river leaves the first one intact', () => {
+    const one = new TerrainComposer(0, 0, 2, 51, 51);
+    one.fill(() => 2);
+    const a = { points: [{ x: 20, y: 0 }, { x: 20, y: 100 }], widths: [8, 8], surfaceY: [1, 1], flow: 1 };
+    const b = { points: [{ x: 80, y: 0 }, { x: 80, y: 100 }], widths: [8, 8], surfaceY: [1.5, 1.5], flow: 1 };
+    one.carveRiver(a, { depths: [1, 1] });
+    const afterA = one.heights.slice();
+    one.carveRiver(b, { depths: [1, 1] });
+    for (let r = 0; r < one.rows; r++)
+      for (let c = 0; c < 26; c++) expect(one.heights[r * one.cols + c]).toBe(afterA[r * one.cols + c]);
+    const only = new TerrainComposer(0, 0, 2, 51, 51);
+    only.fill(() => 2);
+    only.carveRiver(b, { depths: [1, 1] });
+    for (let r = 0; r < one.rows; r++) for (let c = 26; c < one.cols; c++) expect(one.heights[r * one.cols + c]).toBe(only.heights[r * one.cols + c]);
+    expect(one.riverDist[25 * 51 + 10]).toBeCloseTo(0);
+    expect(one.riverDist[25 * 51 + 40]).toBeCloseTo(0);
+  });
+
   it('emits contract TerrainData readable by core Heightfield', () => {
     const tc = new TerrainComposer(-10, -10, 2, 11, 11);
     tc.fill((x, z) => x * 0.1 + z * 0.2);

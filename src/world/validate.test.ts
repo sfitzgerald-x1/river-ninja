@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../core/contract';
 import { box3 } from '../core/math';
+import { Heightfield } from '../core/terrain';
+import { deepWaterBoxes } from './water';
 import { makeTestLevel } from '../core/testLevel';
 import { LevelBuilder } from './builder';
 import { fort } from './fort';
-import { house, lowWall } from './structures';
+import { crate, house, lowWall } from './structures';
 import { rectXZ, TerrainComposer } from './terrain';
 import { validateLevel } from './validate';
 
@@ -39,6 +41,7 @@ function mini(): Level {
   });
   house(b, { cx: -30, cz: -40, w: 8, d: 6, veranda: '+x' });
   lowWall(b, rectXZ(-10, -60, 10, -59.2));
+  crate(b, 30, -60);
   b.squad(1, [
     { x: -20, z: -10, yaw: 0, patrol: [[-20, -10], [0, -10]] },
     { x: -20, z: -14, yaw: 0, patrol: [[-20, -14], [0, -14], [0, -20], [-20, -20]] },
@@ -89,7 +92,7 @@ describe('validateLevel', () => {
     expectProblem((l) => (l.forts[0].bossSpawnId = 4242), /names no enemy spawn/);
     expectProblem((l) => (l.spawns.enemies.find((e) => e.kind === 'shogun')!.fortId = 7), /must be a shogun with fortId 1/);
     expectProblem((l) => (l.forts[0].courtyard.max.x = l.forts[0].courtyard.min.x + 20), /smaller than 30 × 30/);
-    expectProblem((l) => (l.zones = l.zones.filter((z) => z.kind !== 'fortInterior')), /not covered by a fortInterior zone/);
+    expectProblem((l) => (l.zones = l.zones.filter((z) => z.kind !== 'fortInterior')), /not covered in 3D by a fortInterior zone/);
     expectProblem((l) => {
       const c = l.forts[0].courtyard;
       const t = l.terrain;
@@ -110,7 +113,7 @@ describe('validateLevel', () => {
     expectProblem((l) => {
       const p = l.spawns.player;
       l.solids.push({ id: 9998, box: box3(p.x - 1, p.y + 1, p.z - 1, p.x + 1, p.y + 1.4, p.z + 1), material: 'rock' });
-    }, /player start .* no headroom/);
+    }, /player start .* no 1\.9 m clearance/);
     expectProblem((l) => (l.spawns.enemies.find((e) => e.patrol)!.patrol![1].y += 3), /patrol\[1\] .* not resting/);
   });
 
@@ -124,13 +127,75 @@ describe('validateLevel', () => {
     }, /patrol leg 0 .* (climbs|slope)/);
   });
 
+  it('S5: spawns need the centre ground ± 0.05, 1.9 m clearance (isFree) and ≤ 0.8 m of water', () => {
+    expectProblem((l) => (l.spawns.player.y += 0.06), /player start .* not resting on the ground under its centre/);
+    expectProblem((l) => {
+      const p = l.spawns.player;
+      l.solids.push({ id: 9996, box: box3(p.x - 2, p.y + 1.71, p.z - 2, p.x + 2, p.y + 2.2, p.z + 2), material: 'wood', tag: 'beam' });
+    }, /player start .* no 1\.9 m clearance/);
+    expectProblem((l) => {
+      // feet below the footprint's terrain: isFree fails even though the centre is on the ground
+      const t = l.terrain;
+      const p = l.spawns.player;
+      const col = Math.round((p.x + 0.3 - t.originX) / t.cellSize);
+      const row = Math.round((p.z + 0.3 - t.originZ) / t.cellSize);
+      t.heights[row * t.cols + col] += 0.4;
+    }, /player start .* (no 1\.9 m clearance|not resting)/);
+    expectProblem((l) => {
+      const hf = new Heightfield(l.terrain);
+      const bed = hf.height(-70, -80);
+      l.spawns.player = { x: -70, y: bed + 0.02, z: -80 };
+      l.rivers[0].surfaceY = l.rivers[0].surfaceY.map(() => bed + 1);
+    }, /player start .* stands in 0\.98 m of water/);
+  });
+
+  it('S6: forts — reverse shogun link, 3D interior cover, closed climbable enclosure', () => {
+    expectProblem((l) => (l.solids = l.solids.filter((s) => s.tag !== 'fort-wall')), /enclosure broken/);
+    expectProblem((l) => (l.solids.find((s) => s.tag === 'fort-wall')!.climbable = false), /enclosure broken .* not climbable/);
+    expectProblem((l) => (l.forts = []), /shogun 900: fortId 1 names no fort/);
+    expectProblem((l) => {
+      const z = l.zones.find((zz) => zz.kind === 'fortInterior')!;
+      z.box.min.y += 100;
+      z.box.max.y += 100;
+    }, /not covered in 3D by a fortInterior zone/);
+  });
+
+  it('N1 / N2: standing crates are sunk; boats float on a river', () => {
+    expectProblem((l) => {
+      const c = l.solids.find((s) => s.tag === 'crate')!;
+      c.box.min.y = -0.3;
+    }, /crate.*must be sunk/);
+    expectProblem((l) => l.decor.push({ id: 777, kind: 'boat', pos: { x: 40, y: 0, z: -40 }, yaw: 0, scale: 1, seed: 1 }), /boat.*must float on a river/);
+  });
+
+  it('B2: deep-water zones — real bodies both ways', () => {
+    // a deep pool in the mini stream (z −20 … 20): zones from deepWaterBoxes pass; none / one broad slab fail
+    const make = (zones: 'none' | 'auto' | 'slab') => {
+      const l = structuredClone(mini());
+      const t = l.terrain;
+      for (let r = 0; r < t.rows; r++)
+        for (let c = 0; c < t.cols; c++) {
+          const x = t.originX + c * t.cellSize;
+          const z = t.originZ + r * t.cellSize;
+          if (Math.abs(z) < 20 && Math.abs(x + 70) < 4) t.heights[r * t.cols + c] = Math.min(t.heights[r * t.cols + c], -3);
+        }
+      l.zones = l.zones.filter((zz) => zz.kind !== 'deepWater');
+      if (zones === 'auto') deepWaterBoxes(l.rivers[0], new Heightfield(t), l.bounds).forEach((b, i) => l.zones.push({ id: 5000 + i, kind: 'deepWater', box: b }));
+      if (zones === 'slab') l.zones.push({ id: 6000, kind: 'deepWater', box: box3(-76, -6, -40, -64, -0.85, 40) });
+      return validateLevel(l);
+    };
+    expect(make('auto')).toEqual([]);
+    expect(make('none').some((p) => /standing .* deep .* touches no deepWater zone/.test(p))).toBe(true);
+    expect(make('slab').some((p) => /wading .* touches deepWater zone 6000/.test(p))).toBe(true);
+  });
+
   it('rivers: same-length arrays, bed below the surface, deep parts covered', () => {
     expectProblem((l) => l.rivers[0].widths.pop(), /lengths differ/);
     expectProblem((l) => (l.rivers[0].surfaceY = [-5, -5, -5]), /not below the surface/);
     expectProblem((l) => {
       const t = l.terrain;
       for (let r = 0; r < t.rows; r++) for (let c = 13; c <= 17; c++) t.heights[r * t.cols + c] = -3;
-    }, /deep .* without a deepWater zone/);
+    }, /standing .* deep .* touches no deepWater zone/);
   });
 
   it('grounded solids are sunk ≥ 0.5 m; no wedge gaps between solids', () => {

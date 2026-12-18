@@ -11,13 +11,14 @@
 //   7 High plateau             z 222…290                 (relief only in v1)
 //   8 Kurokawa Keep            x 20…100, z 240…290       (v2)
 import type { Backdrop, Level, River } from '../core/contract';
-import { box3, clamp, Rng, smoothstep } from '../core/math';
+import { box3, clamp, Rng, smoothstep, type Box3 } from '../core/math';
 import { LevelBuilder } from './builder';
 import { jitterGrid, nearSolid, tree } from './forest';
 import { fort, fortPadRect, type FortOpts } from './fort';
 import { fbm, ridged } from './noise';
 import { bridge, crate, house, lowWall } from './structures';
 import { PAINT, rectXZ, TerrainComposer, type RectXZ } from './terrain';
+import { deepWaterBoxes } from './water';
 
 // ---------------------------------------------------------------------------------------------- layout tables
 type Knots = [number, number][];
@@ -78,8 +79,9 @@ export const FLOOR_Y = (z: number) => pw(FLOOR, z);
 
 /** River control points (north → south): x, z, width, centre water depth. */
 const RIVER_CTRL: [number, number, number, number][] = [
-  [4, 298, 10, 0.8],
-  [-2, 270, 11, 0.9],
+  [4, 298, 10, 2.6], // north mouth: deep water between sheer walls (no way out of the valley)
+  [-1, 282, 10, 2.6],
+  [-2, 268, 11, 0.9],
   [2, 245, 11, 0.9],
   [0, 226, 10, 0.8],
   [0, 212, 13, 2.6], // plunge pool under the falls
@@ -104,7 +106,8 @@ const RIVER_CTRL: [number, number, number, number][] = [
   [42, -215, 14, 0.9], // bridge 1
   [46, -240, 15, 0.9],
   [40, -265, 15, 0.8],
-  [34, -300, 15, 0.8],
+  [37, -280, 14, 2.6], // south mouth: deep water between sheer walls
+  [34, -300, 14, 2.6],
 ];
 
 /** Regions for cameras / tests: name, focus point (x, z), rough rectangle. */
@@ -115,38 +118,76 @@ export const REGIONS: { id: number; name: string; focus: { x: number; z: number 
   { id: 4, name: 'West bamboo cliffs', focus: { x: 60, z: 35 }, rect: rectXZ(15, -35, 105, 100) },
   { id: 5, name: 'Heron Gate', focus: { x: 122, z: 112 }, rect: rectXZ(86, 60, 158, 148) },
   { id: 6, name: 'North gorge & waterfall', focus: { x: 0, z: 185 }, rect: rectXZ(-40, 145, 40, 224) },
-  { id: 7, name: 'High plateau', focus: { x: -20, z: 255 }, rect: rectXZ(-110, 224, 110, 292) },
-  { id: 8, name: 'Kurokawa Keep (v2)', focus: { x: 60, z: 262 }, rect: rectXZ(20, 236, 100, 292) },
+  { id: 7, name: 'High plateau (v2)', focus: { x: -130, z: 236 }, rect: rectXZ(-110, 224, 110, 292) },
+  { id: 8, name: 'Kurokawa Keep (v2)', focus: { x: 95, z: 268 }, rect: rectXZ(20, 236, 100, 292) },
 ];
 
-/** Main route (x, z) from the spawn to the Heron Gate courtyard. Kept free of trees; painted as path. */
-export const MAIN_ROUTE: [number, number][] = [
-  [-55, -268],
-  [-55, -252], // vault wall
-  [-55, -222],
-  [-55, -186],
-  [-64, -166],
-  [-78, -150], // terrace shelf 1
-  [-78, -128],
-  [-78, -104], // riser 2.0 m
-  [-78, -90], // fallen trunk: slide
-  [-78, -80],
-  [-78, -56],
-  [-78, -40],
-  [-60, -28],
-  [-36, -14],
-  [-19, -5], // bridge 2
-  [13, -5],
-  [24, -5],
-  [45, 4],
-  [62, 8], // climb the cliff band
-  [76, 8],
-  [90, 30],
-  [104, 58],
-  [122, 78],
-  [122, 90], // gate
-  [122, 104], // courtyard
+/**
+ * How the player gets along a route leg (the leg ENDING at the point):
+ * walk (steps ≤ 0.4 m, slopes ≤ 35°), vault (one obstacle ≤ 1.25 m), jumpUp (one ledge ≤ 3.6 m: jump + grab),
+ * slide (headroom ≥ 1.15 m instead of 1.9), bridge (water crossed on a 'bridge' deck), climb (a climbable face),
+ * gap (a pit crossed by `gap` move: ≤ 4.5 run, ≤ 7 sprint, ≤ 8 wall run, ≤ 11 sprint + double jump).
+ */
+export type RouteMove = 'walk' | 'vault' | 'jumpUp' | 'slide' | 'bridge' | 'climb' | 'gap';
+export type GapMove = 'run' | 'sprint' | 'wallRun' | 'sprintDouble';
+export interface RoutePoint {
+  x: number;
+  z: number;
+  move?: RouteMove;
+  gap?: GapMove;
+  note?: string;
+}
+const P = (x: number, z: number, move: RouteMove = 'walk', note?: string, gap?: GapMove): RoutePoint => ({ x, z, move, ...(note ? { note } : {}), ...(gap ? { gap } : {}) });
+
+/** Main route from the spawn to the Heron Gate courtyard (checked by `checkMainRoute`). Kept free of trees; painted as path. */
+export const MAIN_ROUTE: RoutePoint[] = [
+  P(-55, -268, 'walk', 'start'),
+  P(-55, -252, 'vault', 'village vault wall (1 m)'),
+  P(-55, -222),
+  P(-55, -186, 'walk', 'north village gate (gap in the wall)'),
+  P(-64, -166),
+  P(-78, -150, 'walk', 'terrace shelf 1'),
+  P(-78, -124, 'jumpUp', 'riser 2.0 m'),
+  P(-78, -100, 'jumpUp', 'riser 2.5 m'),
+  P(-78, -93),
+  P(-78, -86, 'slide', 'fallen trunk: 1.2 m slide gap'),
+  P(-78, -76, 'jumpUp', 'riser 2.0 m'),
+  P(-78, -52, 'jumpUp', 'riser 2.5 m'),
+  P(-78, -40, 'walk', 'shelf 5'),
+  P(-60, -28),
+  P(-36, -14),
+  P(-19, -5, 'walk', 'bridge 2 abutment'),
+  P(13, -5, 'bridge', 'bridge 2'),
+  P(24, -5),
+  P(45, -6),
+  P(61, -8, 'walk', 'foot of the cliff band'),
+  P(76, -8, 'climb', 'climb the cliff band (14 m, climbable)'),
+  P(104, 8, 'walk', 'along the bench, round the east end of the gallery slot'),
+  P(106, 32),
+  P(104, 58),
+  P(122, 78),
+  P(122, 90, 'walk', 'Heron Gate (under the lintel)'),
+  P(122, 104, 'walk', 'courtyard'),
 ];
+
+/** The optional wall-run gallery through the cliff band (checked by `checkMainRoute` as a declared feature). */
+export const GALLERY_ROUTE: RoutePoint[] = [P(66, 20, 'walk', 'gallery mouth'), P(76, 20), P(86.5, 20, 'gap', 'pit: wall run', 'wallRun'), P(96, 20)];
+
+/** x/z polyline of a route. */
+export const routeLine = (r: RoutePoint[]): [number, number][] => r.map((p) => [p.x, p.z]);
+const MAIN_LINE = routeLine(MAIN_ROUTE);
+
+/** Flat spots (3 × 3 m pads) for the start and checkpoints: within 2.5 m of the main route. */
+export const CHECKPOINTS: [number, number][] = [
+  [-55, -262],
+  [-78, -44],
+  [22, -5],
+  [80, -7],
+  [104, 57],
+];
+const START: [number, number] = [-55, -268];
+/** Every checkpoint lies within this distance of the main route (activation radius 3 m). */
+export const CHECKPOINT_ROUTE_RADIUS = 2.5;
 
 /** Distance (x/z) from a point to a polyline. */
 export function polyDist(poly: [number, number][], x: number, z: number): number {
@@ -191,12 +232,13 @@ function riverLine(): { river: River; depths: number[] } {
 }
 
 /** River centre x at z (from the control points, linear). */
+const RIVER_X: Knots = RIVER_CTRL.map((c) => [c[1], c[0]] as [number, number]).reverse();
 function riverX(z: number): number {
-  const k: Knots = RIVER_CTRL.map((c) => [c[1], c[0]] as [number, number]).reverse();
-  return pw(k, z);
+  return pw(RIVER_X, z);
 }
 
 // ---------------------------------------------------------------------------------------------- terrain
+const BOUNDS = box3(-294, -40, -294, 294, 220, 294);
 const TERRACES = {
   x0: -110,
   x1: -45,
@@ -205,10 +247,11 @@ const TERRACES = {
 };
 const VILLAGE = { rect: rectXZ(-96, -256, -14, -184), y: 1 };
 const BENCH = { rect: rectXZ(72, -30, 178, 165), y: 20 };
-const SLOT = { x0: 64, x1: 101, z0: 16, z1: 24, floor: 4.6, pit: [78, 85] as [number, number], pitY: 1 };
-const SHAFTS = [
-  { z0: 40, z1: 43 },
-  { z0: 70, z1: 73 },
+const SLOT = { x0: 64, x1: 101, z0: 16, z1: 24, floor: 4.6, pit: [80, 84] as [number, number], pitY: 1 };
+/** Wall-jump shafts in the cliff band: open to the river side, 3 m inner width, x = a point inside each. */
+export const SHAFTS = [
+  { x: 67, z0: 40, z1: 43 },
+  { x: 67, z0: 70, z1: 73 },
 ];
 const BRIDGES = [
   { z: -215, from: 29, to: 56, deckY: 1.25 },
@@ -264,7 +307,7 @@ function composeTerrain(seed: number): { tc: TerrainComposer; river: River; dept
     const rimX = Math.abs(x);
     h += 70 * smoothstep(262, 298, rimX);
     h += 75 * smoothstep(270, 298, z);
-    h += 45 * smoothstep(278, 299, -z) * smoothstep(20, 40, Math.abs(x - riverX(z)));
+    h += 45 * smoothstep(278, 299, -z);
     return h;
   });
 
@@ -289,8 +332,13 @@ function composeTerrain(seed: number): { tc: TerrainComposer; river: River; dept
     tc.pad(rectXZ(b.from - 7, b.z - 3, b.from + 1, b.z + 3), b.deckY - 0.3, 5);
     tc.pad(rectXZ(b.to - 1, b.z - 3, b.to + 7, b.z + 3), b.deckY - 0.3, 5);
   }
-  // --- river
+  // --- flat spots under the start and the checkpoints
+  for (const [x, z] of [START, ...CHECKPOINTS]) tc.pad(rectXZ(x - 1.5, z - 1.5, x + 1.5, z + 1.5), Math.round(tc.sample(x, z) * 100) / 100, 3);
+  // --- river; at both mouths the banks return to the sheer rim (the water leaves through a slot canyon)
+  const before = tc.heights.slice();
   tc.carveRiver(river, { depths, bankReach: 14 });
+  // keep only the deep middle of the channel (≥ 1.6 m of water) between sheer walls: no wading strip along the edge
+  tc.apply((_x, z, h, i) => (Math.abs(z) > 266 && tc.riverDist[i] > (z > 0 ? 3 : 4.2) && before[i] > h ? before[i] : h));
   return { tc, river, depths };
 }
 
@@ -306,7 +354,7 @@ function paintTerrain(tc: TerrainComposer, river: River): void {
     if (slope > 35) p = PAINT.rock;
     else if (slope > 22) p = PAINT.earth;
     if (tc.riverDist[i] < hwMax + 2 && tc.heights[i] < FLOOR_Y(z) + 0.2) p = PAINT.shore;
-    if (polyDist(MAIN_ROUTE, x, z) < 1.8 && slope < 35) p = PAINT.path;
+    if (polyDist(MAIN_LINE, x, z) < 1.8 && slope < 35) p = PAINT.path;
     tc.paint[i] = p;
   }
   for (const rect of [VILLAGE.rect, fortPadRect(HERON, 2)]) tc.forEachIn(rect, (i) => (tc.paint[i] = PAINT.earth));
@@ -320,20 +368,15 @@ export function buildRiverValley(seed = 1): Level {
   b.river(river);
   const rng = new Rng(seed * 7919 + 17);
 
-  deepPools(b, tc, river);
+  deepPools(b, river, BOUNDS);
   village(b);
   riverCrossings(b, river);
   terraces(b);
   westCliffs(b);
   const heron = fort(b, HERON);
   heronGateSurroundings(b, heron.gateOutside);
-  b.playerStart(-55, -268, 0);
-  // checkpoints along the main route
-  b.checkpoint(-55, -262);
-  b.checkpoint(-80, -42);
-  b.checkpoint(22, -5);
-  b.checkpoint(80, 4);
-  b.checkpoint(92, 62);
+  b.playerStart(START[0], START[1], 0);
+  for (const [x, z] of CHECKPOINTS) b.checkpoint(x, z);
   forests(b, tc, river, rng);
 
 
@@ -347,78 +390,12 @@ export function buildRiverValley(seed = 1): Level {
     fog: 0.004,
     seed,
   };
-  return b.build(box3(-294, -40, -294, 294, 220, 294), backdrop);
+  return b.build(BOUNDS, backdrop);
 }
 
-/** 'deepWater' zones over every part of the river deeper than 1.5 m (connected vertex components). */
-function deepPools(b: LevelBuilder, tc: TerrainComposer, river: River): void {
-  const n = tc.cols * tc.rows;
-  const deep = new Uint8Array(n);
-  const surf = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    if (!(tc.riverDist[i] < 12)) continue;
-    const c = i % tc.cols;
-    const r = (i - c) / tc.cols;
-    const s = surfaceAt(river, tc.vx(c), tc.vz(r));
-    if (s && s.dist <= s.halfWidth + 0.5 && s.surfaceY - tc.heights[i] > 1.35) {
-      deep[i] = 1;
-      surf[i] = s.surfaceY;
-    }
-  }
-  const seen = new Uint8Array(n);
-  for (let i = 0; i < n; i++) {
-    if (!deep[i] || seen[i]) continue;
-    const stack = [i];
-    seen[i] = 1;
-    let x0 = Infinity;
-    let x1 = -Infinity;
-    let z0 = Infinity;
-    let z1 = -Infinity;
-    let bed = Infinity;
-    let top = Infinity;
-    while (stack.length) {
-      const v = stack.pop()!;
-      const c = v % tc.cols;
-      const r = (v - c) / tc.cols;
-      x0 = Math.min(x0, tc.vx(c));
-      x1 = Math.max(x1, tc.vx(c));
-      z0 = Math.min(z0, tc.vz(r));
-      z1 = Math.max(z1, tc.vz(r));
-      bed = Math.min(bed, tc.heights[v]);
-      top = Math.min(top, surf[v]);
-      for (const [dc, dr] of [
-        [1, 0],
-        [-1, 0],
-        [0, 1],
-        [0, -1],
-      ]) {
-        const cc = c + dc;
-        const rr = r + dr;
-        if (cc < 0 || rr < 0 || cc >= tc.cols || rr >= tc.rows) continue;
-        const w = rr * tc.cols + cc;
-        if (deep[w] && !seen[w]) {
-          seen[w] = 1;
-          stack.push(w);
-        }
-      }
-    }
-    b.zone('deepWater', box3(x0 - 2, bed - 1, z0 - 2, x1 + 2, top - 0.3, z1 + 2), 'pool');
-  }
-}
-
-function surfaceAt(r: River, x: number, z: number): { dist: number; halfWidth: number; surfaceY: number } | null {
-  let best: { dist: number; halfWidth: number; surfaceY: number } | null = null;
-  for (let i = 0; i < r.points.length - 1; i++) {
-    const a = r.points[i];
-    const c = r.points[i + 1];
-    const ex = c.x - a.x;
-    const ez = c.y - a.y;
-    const l2 = ex * ex + ez * ez || 1;
-    const t = clamp(((x - a.x) * ex + (z - a.y) * ez) / l2, 0, 1);
-    const dist = Math.hypot(x - (a.x + ex * t), z - (a.y + ez * t));
-    if (!best || dist < best.dist) best = { dist, halfWidth: (r.widths[i] + (r.widths[i + 1] - r.widths[i]) * t) / 2, surfaceY: r.surfaceY[i] + (r.surfaceY[i + 1] - r.surfaceY[i]) * t };
-  }
-  return best;
+/** 'deepWater' hazard volumes following the local water surface (see water.ts `deepWaterBoxes`). */
+function deepPools(b: LevelBuilder, river: River, bounds: Box3): void {
+  for (const box of deepWaterBoxes(river, b.hf, bounds)) b.zone('deepWater', box, 'pool');
 }
 
 // ---------------------------------------------------------------------------------------------- region 1
@@ -478,7 +455,7 @@ function riverCrossings(b: LevelBuilder, river: River): void {
     b.grounded(rectXZ(x - 0.75, z - 0.75, x + 0.75, z + 0.75), sY + 0.4, 'rock', { tag: 'rock' }, 0.5);
   }
   // reeds, boats, mist along the river
-  b.decorAt('boat', 30, -230, { yaw: 0.3, y: FLOOR_Y(-230) - 1 });
+  b.decorAt('boat', 45, -230, { yaw: 0.3, y: FLOOR_Y(-230) - 1 });
   b.decorAt('boat', -3, 30, { yaw: -0.2, y: FLOOR_Y(30) - 1 });
   const step = Math.floor(river.points.length / 10);
   for (let i = 2; i < river.points.length - 2; i += step) {
@@ -520,7 +497,7 @@ function terraces(b: LevelBuilder): void {
 // ---------------------------------------------------------------------------------------------- region 4
 function westCliffs(b: LevelBuilder): void {
   const top = BENCH.y;
-  const back = 72.4;
+  const back = 74;
   const rng = new Rng(4242);
   // cliff band: contiguous segments from z −30 to 165, east face jittered, cut by the gallery slot and two shafts
   const cuts: [number, number][] = [[SLOT.z0 - 2.4, SLOT.z1 + 2.4], ...SHAFTS.map((s) => [s.z0, s.z1] as [number, number])];
@@ -633,7 +610,7 @@ function forests(b: LevelBuilder, tc: TerrainComposer, river: River, rng: Rng): 
   const onLane = (x: number, z: number, r: number) => lanes.some((l) => polyDist(l, x, z) < r);
 
   const plant = (kind: 'pine' | 'bamboo' | 'blossom', x: number, z: number, scale: number) => {
-    const rd = polyDist(MAIN_ROUTE, x, z);
+    const rd = polyDist(MAIN_LINE, x, z);
     if (rd < 3 || onLane(x, z, 3)) return;
     if (nearSolid(b, x, z, kind === 'bamboo' ? 0.8 : 1.6)) return;
     const wantTrunk = trunks < TRUNK_CAP && (rd < 22 || inPlay(x, z));
