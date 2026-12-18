@@ -443,8 +443,25 @@ export class NinjaActor implements EnemyActor {
    * (S45: shurikens aimed over its head miss); the motor body and the stand-up headroom stay the standing H.
    */
   bounds(): Box3 {
-    return bodyBox({ pos: this.pos, radius: R, height: this.lowPose() ? NINJA_AI.seatedHeight : H });
+    // An IMMUTABLE snapshot (v5.4): the same object may be returned while the actor has not moved. Callers keep a box
+    // for the length of a function (often two actors' at once, a `before` and an `after`), so it is never mutated in
+    // place — a moved / re-posed actor gets a NEW box; the old one stays valid. Frozen, so a caller that writes to it
+    // throws (strict mode) instead of corrupting later readers.
+    const h = this.lowPose() ? NINJA_AI.seatedHeight : H;
+    const k = this.boundsKey;
+    if (this.boundsBox && k.x === this.pos.x && k.y === this.pos.y && k.z === this.pos.z && k.h === h) return this.boundsBox;
+    const b = bodyBox({ pos: this.pos, radius: R, height: h });
+    Object.freeze(b.min);
+    Object.freeze(b.max);
+    this.boundsBox = Object.freeze(b);
+    k.x = this.pos.x;
+    k.y = this.pos.y;
+    k.z = this.pos.z;
+    k.h = h;
+    return this.boundsBox;
   }
+  private boundsBox: Box3 | null = null;
+  private readonly boundsKey = { x: NaN, y: NaN, z: NaN, h: NaN };
   private lowPose(): boolean {
     return !this.dead && (this.seated || this.action === 'down' || ((this.action === 'standUp' || this.action === 'getUp') && this.actionT < (this.action === 'getUp' ? KNOCKDOWN.getUp : NINJA_AI.standUpTime) / 2));
   }
