@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { gripL, gripR } from './heavy';
 import type { CharacterKind, NinjaClass } from '../../core/contract';
 
 // The costume is an indexed mesh. The named sockets are children of UAL
@@ -358,11 +359,126 @@ function archer(b: Brush) {
   );
 }
 
+// Gate guard. Keep the lacquer broad and leave a dark stroke between courses;
+// the three snow-capped peaks repeat on the forehead and back of the cuirass.
+function sentry(b: Brush) {
+  const blue = 10;
+  function course(x: number, y: number, z: number, w: number, h: number, d: number) {
+    b.plate(black, x, y - 0.009, z, w + 0.003, 0.018, d + 0.003, 1, 0.003);
+    b.plate(blue, x, y, z, w, h, d, 0.88, 0.005);
+  }
+  function peaks(y: number, z: number, s: number) {
+    for (const i of [-1, 0, 1]) {
+      const x = i * 0.074 * s,
+        h = (i === 0 ? 0.094 : 0.052) * s;
+      b.loft(
+        ivory,
+        [
+          [x, y, z, 0.057 * s, 0.012 * s],
+          [x, y + h, z, 0.001],
+        ],
+        6,
+        0,
+      );
+    }
+  }
+  b.joint = 'hood';
+  mask(b, false, false);
+  // Flared shikoro neck lames, black peak and a low, ribbed iron bowl.
+  for (let i = 0; i < 3; i++) course(0, -0.29 + i * 0.126, -0.11, 0.542 - i * 0.047, 0.143, 0.39 - i * 0.021);
+  b.loft(
+    blue,
+    [
+      [0, 0.09, 0, 0.432, 0.382],
+      [0, 0.24, -0.017, 0.392, 0.351],
+      [0, 0.374, -0.029, 0.269, 0.251],
+      [0, 0.427, -0.041, 0.11],
+      [0, 0.439, -0.041, 0.001],
+    ],
+    26,
+  );
+  for (let i = 0; i < 9; i++) {
+    const a = (i * tau) / 9;
+    b.loft(
+      ink,
+      [
+        [0.433 * sin(a), 0.12, 0.38 * cos(a), 0.016],
+        [0.39 * sin(a), 0.24, 0.349 * cos(a) - 0.017, 0.012],
+        [0.267 * sin(a), 0.375, 0.251 * cos(a) - 0.029, 0.012],
+        [0.09 * sin(a), 0.437, 0.09 * cos(a) - 0.04, 0.006],
+      ],
+      5,
+      0,
+    );
+  }
+  b.plate(gold, 0, 0.426, -0.04, 0.118, 0.05, 0.099, 0.74, 0.002);
+  b.plate(black, 0, 0.09, 0.085, 0.49, 0.069, 0.468, 0.84, 0.009);
+  b.plate(blue, 0, 0.134, 0.04, 0.447, 0.051, 0.421, 0.91, 0.004);
+  b.oval(black, 0, 0.24, 0.404, 0.17, 0.165, 0.04);
+  peaks(0.18, 0.452, 1.04);
+  for (const s of [-1, 1]) {
+    b.loft(
+      blue,
+      [
+        [0.356 * s, -0.23, 0.171, 0.093, 0.128],
+        [0.36 * s, 0.064, 0.2, 0.081, 0.132],
+        [0.436 * s, 0.21, 0.25, 0.022, 0.094],
+        [0.491 * s, 0.244, 0.226, 0.002],
+      ],
+      9,
+    );
+    b.oval(gold, 0.368 * s, 0.029, 0.332, 0.029, 0.031, 0.019, 0, 6);
+  }
+  b.joint = 'chest';
+  b.oval(ink, 0, 0.186, 0, 0.247, 0.261, 0.175);
+  for (let i = 0; i < 3; i++) course(0, -0.076 + i * 0.066, 0, 0.225 + i * 0.008, 0.074, 0.171 + i * 0.004);
+  b.plate(blue, 0, 0.126, 0, 0.239, 0.229, 0.175, 1.15);
+  for (const s of [-1, 1]) {
+    b.oval(ink, 0, 0.249, s * 0.192, 0.091, 0.091, 0.014, 0.002);
+    peaks(0.22, s * 0.208, 0.54);
+    // Sode hang from the shoulder yoke rather than spinning with the elbows.
+    for (let i = 0; i < 4; i++) {
+      const x = s * (0.32 - 0.021 * i),
+        y = 0.118 + i * 0.07;
+      course(x, y, 0, 0.132, 0.085, 0.198 - 0.012 * i);
+      for (const j of [-1, 1])
+        b.oval(i === 3 ? gold : ink, x + j * 0.044, y + 0.042, 0.189 - 0.012 * i, 0.011, 0.019, 0.012, 0, 5);
+    }
+  }
+  b.joint = 'hips';
+  for (let i = 0; i < 4; i++) course(0, -0.218 + 0.064 * i, 0, 0.348 - i * 0.025, 0.077, 0.249 - 0.019 * i);
+  b.plate(black, 0, 0.035, 0, 0.235, 0.077, 0.19, 0.94);
+  b.oval(gold, 0, 0.071, 0.18, 0.045, 0.037, 0.014);
+  for (const side of ['R', 'L'] as const) {
+    b.joint = `upper${side}`;
+    b.oval(ink, 0, 0.124, 0, 0.097, 0.182, 0.099);
+    b.joint = `arm${side}`;
+    for (let i = 0; i < 3; i++) course(0, 0.032 + i * 0.07, 0, 0.092 - i * 0.009, 0.076, 0.086 - i * 0.008);
+    b.joint = `thigh${side}`;
+    b.oval(ink, 0, 0.193, 0, 0.137, 0.225, 0.145);
+    b.joint = `boot${side}`;
+    b.oval(black, 0, 0.038, -0.008, 0.072, 0.129, 0.064, 0.004);
+    for (let i = 0; i < 2; i++) b.oval(blue, 0, 0.033 + i * 0.047, -0.044, 0.075, 0.033, 0.042, 0.003);
+    b.joint = `shin${side}`;
+    for (let i = 0; i < 4; i++) course(0, 0.038 + i * 0.074, 0, 0.092 - i * 0.006, 0.083, 0.106 - i * 0.007);
+  }
+  sword(b, false);
+  // Clenched kote on the tsuka, separated by one open hand-width.
+  for (const z of [gripR, gripL]) {
+    b.oval(black, 0, 0, z, 0.069, 0.064, 0.047, 0.006);
+    for (let i = -1; i <= 1; i++) b.oval(ink, 0, -0.027, z + i * 0.024, 0.062, 0.041, 0.013, 0.002, 7);
+  }
+}
+
 export function model(kind: CharacterKind, variant: NinjaClass = 'blade') {
   const b = new Brush(),
     boss = kind === 'shogun',
     c = kind === 'ninja' ? red : ink,
     scarf = kind === 'player' ? red : ink;
+  if (variant === 'heavy') {
+    sentry(b);
+    return b.geometry();
+  }
   if (boss) armor(b);
   else {
     hood(b, variant === 'phantom' ? ink : c);

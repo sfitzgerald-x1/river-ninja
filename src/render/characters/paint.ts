@@ -198,6 +198,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==2. || k==6.) col=mix(vec3(.45,.239,.044),vec3(.989,.772,.308),v)+stain*.137;
           if(k==5.) col=mix(vec3(.206,.201,.19),paper,v);
           if(k==8.) col=ink*.61;
+          if(k==10.) col=mix(vec3(.025,.106,.323),vec3(.162,.515,.933),v)+stain*.15;
           // Second, broken pass of a nearly dry brush. Reserve paper on the
           // leading edge and leave tiny islands in the dark half-tones.
           float dragline=smoothstep(.445,.61,mark.b+.36*fibre+.127*grain);

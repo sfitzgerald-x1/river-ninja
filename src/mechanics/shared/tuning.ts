@@ -455,7 +455,7 @@ export const PHANTOM = {
 export const HEAVY = {
   radius: 0.5, // body (BODY_SIZE has no entry for it: the heavy's bounds() uses these)
   height: 2.05,
-  hp: 90,
+  hp: 180,
   damageTaken: 0.6, // armour: a 3-hit combo deals 20, a full spin 24
   shurikenTaken: 0.3, // shurikens are chip damage only
   staggeredTaken: 1.5, // while poise-broken the armour is open: a combo deals 51
@@ -473,7 +473,7 @@ export const HEAVY = {
   damage: 2,
   cleave: { telegraph: 0.8, active: 0.12, recover: 1.3, range: 3.4, halfWidth: 0.7, knockback: 6 }, // 'slam': overhead, a narrow line — sidestep; the longest punish window
   sweep: { telegraph: 0.7, active: 0.14, recover: 1.0, radius: 3.2, arcDeg: 170, halfHeight: 0.9, knockback: 9 }, // 'sweep': wide and waist-high — roll through it or jump it
-  thrust: { telegraph: 0.6, active: 0.2, recover: 1.1, lunge: 5, halfWidth: 0.55, knockback: 8, minRange: 3.5, maxRange: 7 }, // 'thrust': a lunge down a line at a player who keeps away
+  thrust: { telegraph: 0.6, active: 0.2, recover: 1.1, lunge: 5, reach: 1.2, halfWidth: 0.55, knockback: 8, minRange: 3.5, maxRange: 7 }, // 'thrust': a lunge down a line at a player who keeps away
   attackCooldown: 0.9, // s between the end of one recovery and the next wind-up
   // --- anti-spam: light hits taken inside spamWindow without a poise break → a shove ---
   spamHits: 3,
