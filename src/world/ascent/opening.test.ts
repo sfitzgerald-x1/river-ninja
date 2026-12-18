@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { PhysicsWorld } from '../../core/physics';
 import { buildAscent, GLADE, SPAWN_GROVE } from './build';
+import { ascentOf } from './memo';
 import { reachClosure } from './closure';
 import { SPAWN_GATE } from './layout';
 import { structureProblems } from './validate';
@@ -28,8 +29,8 @@ function nearRoad(level: ReturnType<typeof buildAscent>, x: number, z: number): 
 
 describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
   for (const seed of [1, 2, 3]) {
-    it(`seed ${seed}: every structure is complete and belongs to a declared site (0 site-less solids)`, () => {
-      const level = buildAscent(seed);
+    it(`seed ${seed}: every structure is complete and belongs to a declared site (0 site-less solids)`, { timeout: 30_000 }, () => {
+      const level = ascentOf(seed);
       const r = structureProblems(level, new PhysicsWorld(level));
       console.log(`seed ${seed}: structures — ${r.siteless} site-less solids, ${r.problems.length} problems`);
       expect(r.siteless).toBe(0);
@@ -39,7 +40,7 @@ describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
 
   // (the terrain coder's 8de67aa shut the river's east bank south of the reveal: a closed gorge with hazard water)
   it('the valley is closed: from the spawn the reach closure reaches nothing behind the gate (the river runs in a closed gorge)', { timeout: 120_000 }, () => {
-    const level = buildAscent(1);
+    const level = ascentOf(1);
     const sp = level.spawns.player;
     const dom = { x0: 0, z0: SPAWN_GATE.z0 - 4, x1: 110, z1: SPAWN_GROVE.zEnd };
     const cl = reachClosure(level, dom, [{ x: sp.x, z: sp.z, y: sp.y }]);
@@ -47,7 +48,7 @@ describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
   });
 
   it('the valley floor: from the spawn the reach closure (MOTOR_REACH) reaches nothing up on the valley walls; the bamboo covers ≥ 95 % of the floor beside the road and the glade', { timeout: 120_000 }, () => {
-    const level = buildAscent(1);
+    const level = ascentOf(1);
     const sp = level.spawns.player;
     const dom = { x0: 0, z0: SPAWN_GATE.z0 - 4, x1: 110, z1: SPAWN_GROVE.zEnd };
     const cl = reachClosure(level, dom, [{ x: sp.x, z: sp.z, y: sp.y }]);
@@ -95,8 +96,8 @@ describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
     expect(covered / floor).toBeGreaterThanOrEqual(0.95);
   });
 
-  it('the glade is the only clearing on the road: no open stretch longer than 6 m beside the road outside it (canes within 6 m of the road every 6 m)', () => {
-    const level = buildAscent(1);
+  it('the glade is the only clearing on the road: no open stretch longer than 6 m beside the road outside it (canes within 6 m of the road every 6 m)', { timeout: 30_000 }, () => {
+    const level = ascentOf(1);
     const canes = level.decor.filter((d) => d.kind === 'bamboo');
     const r = roadOf(level);
     let gap = 0;

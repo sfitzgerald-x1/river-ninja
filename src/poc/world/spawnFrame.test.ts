@@ -17,6 +17,7 @@ import { createNinja } from '../../mechanics/enemies';
 import { createPlayer } from '../../mechanics/player';
 import { spawnEnemies } from '../../mechanics/shared/enemy';
 import { buildAscent, CAMP_FIRE, GREAT_TREES } from '../../world/ascent';
+import { ascentOf } from '../../world/ascent/memo';
 import { DECOR_SIZE } from '../../world/metrics';
 
 const W = 1280;
@@ -60,7 +61,7 @@ interface Target {
 }
 
 function frame(seed: number) {
-  const level = buildAscent(seed);
+  const level = ascentOf(seed);
   const phys = new PhysicsWorld(level);
   const cam = spawnCamera(level, phys);
   const sp = level.spawns.player;
