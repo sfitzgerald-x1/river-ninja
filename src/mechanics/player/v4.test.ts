@@ -385,8 +385,12 @@ describe('M4: deepWater hazard zones catch a swimmer through the water column', 
     l.forts = [];
     l.decor = [];
   };
-  const dmg = (r: Rig) => r.events('playerDamaged').length;
-  it('swimming over the zone: damage within the first steps in it, a return ≤ 3 m from the last dry pose, then no more damage idle', () => {
+  /** v5.0 (water never hurts): a deepWater 'hit' is now a return, and never a damage event */
+  const dmg = (r: Rig) => {
+    expect(r.events('playerDamaged')).toHaveLength(0);
+    return r.p.hazardReturns;
+  };
+  it('swimming over the zone: returned (no damage, v5.0) within the first steps in it, ≤ 3 m from the last dry pose, then no more returns idle', () => {
     const r = rig({ x: 0, y: 0, z: 30 }, { yaw: 0, level: river });
     let lastDry: Vec3 = { ...r.p.pos };
     let swimSteps = 0;
@@ -415,7 +419,7 @@ describe('M4: deepWater hazard zones catch a swimmer through the water column', 
     for (let i = 0; i < 300; i++) r.step({ down: ['forward'], yaw: Math.PI / 2 }); // along the shelf, over the zone
     expect(dmg(r)).toBe(0);
   });
-  it('a water run across the hazard stretch costs nothing; sinking in the middle → damage + return', () => {
+  it('a water run across the hazard stretch costs nothing; sinking in the middle → a return (no damage, v5.0)', () => {
     const run = rig({ x: 0, y: 0, z: 22 }, { yaw: 0, level: river });
     run.until(() => run.p.pos.z > 49, { down: ['forward', 'sprint'] }, 400);
     expect(dmg(run)).toBe(0);
@@ -429,7 +433,7 @@ describe('M4: deepWater hazard zones catch a swimmer through the water column', 
     expect(sink.p.motor.mode).toBe('ground');
     expect(sink.sim.physics.waterAt(sink.p.pos.x, sink.p.pos.z) === null || sink.p.pos.y > 0).toBe(true);
   });
-  it('a 20 m fall into the zoned pool: damage + return, not death', () => {
+  it('a 20 m fall into the zoned pool: a return (no damage, v5.0), not death', () => {
     const r = rig({ x: 0, y: 0, z: 30 }, { level: river });
     r.p.teleport({ x: 0, y: 20, z: 40 }, r.sim.context(emptyInput(), DT));
     r.p.pos.y = 20;

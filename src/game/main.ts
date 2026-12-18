@@ -15,7 +15,7 @@ import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
 import { prepareNav } from '../mechanics/enemies';
 import { fireField } from '../mechanics/shared/fire';
-import { frames, warmUp, type WarmExtra } from '../perf/warmup';
+import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup';
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
@@ -105,9 +105,11 @@ world.init(level, stage.scene, stage.renderer, sim.events);
 sim.events.on('gate', ({ fortId, closed, seal }) => (seal ? world.setSealOpen?.(fortId) : world.setGateClosed?.(fortId, closed)));
 const chars = components.createCharacterRenderer();
 chars.init(stage.scene);
-chars.attach?.(sim.events); // teleport / abilityUsed: the Phase launch and the Fire release, for the player's pose
+// the sim time an in-step event belongs to (the end of that step; slow-motion steps are shorter than FIXED_DT)
+let stepDt = FIXED_DT;
+chars.attach?.(sim.events, () => sim.time + stepDt); // teleport / abilityUsed: the Phase launch and the Fire release, for the player's pose
 const vfx = components.createVfx();
-vfx?.attach(sim.events);
+vfx?.attach(sim.events, () => sim.time + stepDt); // same event clock as the characters: the Berserk eruption peaks on the brace frame
 vfx?.init(stage.scene, stage.camera);
 const groundSampler: GroundSampler = (x, z, nearY) => {
   const g = sim.physics.groundHeight(x, z, nearY + 0.5);
@@ -246,7 +248,8 @@ const loop = new Loop({
       // stepping out of the swipe: no player input yet (the camera still looks around)
       si = { ...emptyInput(), cameraYaw: i.cameraYaw, cameraPitch: i.cameraPitch, cameraPos: i.cameraPos, aimDir: i.aimDir };
     }
-    sim.step(si, FIXED_DT * scale);
+    stepDt = FIXED_DT * scale;
+    sim.step(si, stepDt);
     pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
     bells.step(player as BellPlayer, () => sim.context(si, FIXED_DT * scale)); // shrine bells: ability + full restore
     run.step(FIXED_DT * scale);
@@ -336,7 +339,19 @@ const bounded = (p: Promise<void> | undefined): Promise<void> =>
 void Promise.all([bounded(charsReady), bounded(worldReady)])
   .then(() => frames(2)) // one chars.sync builds the actors
   // off-scene render paths (the ponds' mirror scenes into their own targets) are warmed too
-  .then(() => warmUp(stage.renderer, stage.scene, stage.camera, warmDraw, (world as { warmExtras?(): WarmExtra[] }).warmExtras?.() ?? []))
+  // material variants a fight switches into later (the cleaver's thrown material, Phase's translucent body): perf found
+  // first-use compiles of 67 ms (first cleaver throw) and 22–92 ms (first Phase) mid-run; the renderers that have them
+  // offer `warmVariants()` (optional, duck-typed like `warmExtras`)
+  .then(() =>
+    warmUp(
+      stage.renderer,
+      stage.scene,
+      stage.camera,
+      warmDraw,
+      (world as { warmExtras?(): WarmExtra[] }).warmExtras?.() ?? [],
+      (chars as { warmVariants?(): WarmVariant[] }).warmVariants?.() ?? [],
+    ),
+  )
   .catch((e) => console.warn('GPU warm-up skipped:', e))
   .then(() => frames(3)) // let the GPU drain the warm-up draw (everything unculled) before the run clock starts
   .then(() => playerSpawn('start'));

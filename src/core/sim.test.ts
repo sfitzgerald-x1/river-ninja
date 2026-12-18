@@ -78,3 +78,91 @@ describe('Sim actor lifecycle', () => {
     expect(after.updates).toBe(1); // the loop finished before the removal: nobody was skipped
   });
 });
+
+describe('Sim activation (Actor.canSleep, ACTIVATION)', () => {
+  const DT = 1 / 60;
+  const at = (a: Actor, x: number) => { (a.pos as { x: number }).x = x; };
+  function world(activation: boolean) {
+    const sim = new Sim(makeTestLevel(), { activation });
+    const player = stub(1);
+    (player as { faction: string }).faction = 'player';
+    sim.add(player);
+    return sim;
+  }
+  function sleeper(id: number, x: number, dts: number[], sleepy = { v: true }) {
+    const a = stub(id, (ctx) => dts.push(ctx.dt));
+    (a as unknown as { canSleep: () => boolean }).canSleep = () => sleepy.v;
+    at(a, x);
+    return a;
+  }
+
+  it('is off by default: every actor updates every step, canSleep or not', () => {
+    const sim = world(false);
+    const dts: number[] = [];
+    const far = sleeper(2, 500, dts);
+    sim.add(far);
+    for (let i = 0; i < 8; i++) sim.step(undefined, DT);
+    expect(far.updates).toBe(8);
+    expect(dts.every((d) => d === DT)).toBe(true);
+  });
+
+  it('full rate within 60 m; actors without canSleep and canSleep() === false always run', () => {
+    const sim = world(true);
+    const near = sleeper(2, 30, []);
+    const plain = stub(3); at(plain, 500);
+    const awake = sleeper(4, 500, [], { v: false });
+    sim.add(near); sim.add(plain); sim.add(awake);
+    for (let i = 0; i < 12; i++) sim.step(undefined, DT);
+    expect([near.updates, plain.updates, awake.updates]).toEqual([12, 12, 12]);
+  });
+
+  it('thin tier (60–120 m): every 4th step, staggered by id, ctx.dt = time since last update', () => {
+    const sim = world(true);
+    const dts: number[] = [];
+    const mid = sleeper(5, 90, dts);
+    sim.add(mid);
+    for (let i = 0; i < 40; i++) sim.step(undefined, DT);
+    expect(mid.updates).toBe(10);
+    // steady state: four fixed steps per update; total simulated time never exceeds elapsed time
+    expect(dts.slice(1).every((d) => Math.abs(d - 4 * DT) < 1e-9)).toBe(true);
+    expect(dts.reduce((s, d) => s + d, 0)).toBeLessThanOrEqual(sim.time + 1e-9);
+  });
+
+  it('dormant beyond 120 m (no updates), wakes with one fixed step inside 110 m (hysteresis), no catch-up', () => {
+    const sim = world(true);
+    const dts: number[] = [];
+    const far = sleeper(6, 200, dts);
+    sim.add(far);
+    for (let i = 0; i < 30; i++) sim.step(undefined, DT);
+    expect(far.updates).toBe(0);
+    at(far, 115); // inside dormant, outside dormant − hysteresis: stays asleep
+    for (let i = 0; i < 8; i++) sim.step(undefined, DT);
+    expect(far.updates).toBe(0);
+    at(far, 105);
+    sim.step(undefined, DT);
+    expect(far.updates).toBe(1);
+    expect(dts[0]).toBe(DT);
+  });
+
+  it('eligibility is checked every step: an actor that stops being able to sleep runs at full rate that same step', () => {
+    const sim = world(true);
+    const sleepy = { v: true };
+    const dts: number[] = [];
+    const a = sleeper(7, 500, dts, sleepy);
+    sim.add(a);
+    for (let i = 0; i < 10; i++) sim.step(undefined, DT);
+    expect(a.updates).toBe(0);
+    sleepy.v = false; // e.g. it heard a noise
+    sim.step(undefined, DT);
+    expect(a.updates).toBe(1);
+    expect(dts[0]).toBe(DT);
+  });
+
+  it('player-faction actors and a sim without a player are never thinned', () => {
+    const sim = new Sim(makeTestLevel(), { activation: true });
+    const lone = sleeper(8, 500, []);
+    sim.add(lone);
+    for (let i = 0; i < 5; i++) sim.step(undefined, DT);
+    expect(lone.updates).toBe(5);
+  });
+});
