@@ -14,12 +14,15 @@ export function receives(r:River,{foot}:Fall) {
 
 // Follow the actual end tangent, including at an offset or turning pool.
 // Stay inside the semicircle's chords (up to 2 mm sagitta), even at the tips.
-export function capContact(r:River,upper:boolean,span:number,u:number) {
+export function capContact(r:River,upper:boolean,span:number,u:number,fall?:Fall) {
   const i=upper?r.points.length-1:0, a=r.points[i], b=r.points[upper?i-1:1];
   const dx=a.x-b.x,dz=a.y-b.y,len=Math.hypot(dx,dz)||1;
   const radius=r.widths[i]*.5, safe=radius-Math.min(.003,.02*radius), width=Math.min(span,safe);
   const cross=u*width*(upper?1:-1);
-  const along=Math.sqrt(Math.max(0,safe**2-cross**2))*.95;
+  // A reach that starts AT the foot extends its cap back under the cliff.
+  // Keep foam, mist and the last row on the exposed diameter instead.
+  const atFoot=!upper && fall && Math.hypot(a.x-fall.foot.x,a.y-fall.foot.z)<.01;
+  const along=atFoot ? 0 : Math.sqrt(Math.max(0,safe**2-cross**2))*.95;
   return {x:a.x+(dx*along-dz*cross)/len,z:a.y+(dz*along+dx*cross)/len,y:r.surfaceY[i],width};
 }
 
@@ -40,7 +43,8 @@ export const crestWash=`
 export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
   const {dir,foot,lip,halfWidth:w,drop}=f;
   const travel=Math.hypot(foot.x-lip.x,foot.z-lip.z);
-  if(!(drop>0 && w>0 && travel<=2.5 && Math.abs(lip.y-foot.y-drop)<.001)) return [];
+  if(!(drop>0 && w>0 && travel<=Math.max(2.5,drop) && Math.abs(lip.y-foot.y-drop)<.001)) return [];
+  const flight=travel>2.5, stride=flight ? 14 : 4;
   const points:number[]=[], coords:number[]=[], indices:number[]=[];
   const upper=rivers.find(r=>feeds(r,f)), lower=rivers.find(r=>receives(r,f));
   const spans=44;
@@ -49,16 +53,28 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
     const reach=.23+.17*Math.sin(u*19)+.084*Math.sin(u*32);
     const x=foot.x+dir.x*reach-dir.z*cross, z=foot.z+dir.z*reach+dir.x*cross;
     const top=upper ? capContact(upper,true,w,u) : {x:lip.x-dir.z*cross,z:lip.z+dir.x*cross,y:lip.y};
-    const base=lower ? capContact(lower,false,w,u) : {x,z,y:foot.y};
-    const cut=Math.min(drop*.12,.46);
-    // Start exactly on the upper plane. Plumb final strands enter the
-    // actual pool, rather than stopping at the authored foot on a dry bank.
-    points.push(top.x,top.y,top.z, T.MathUtils.lerp(top.x,x,.82),top.y+.06+reach*.13,T.MathUtils.lerp(top.z,z,.82),
-      base.x,top.y-cut,base.z, base.x,base.y-.34,base.z);
-    coords.push(u,0,u,.035,u,.09,u,1);
-    if(i) for(let j=0;j<3;j++) {
-      const k=i*4+j;
-      indices.push(k-4,k,k+1,k-4,k+1,k-3);
+    const base=lower ? capContact(lower,false,w,u,f) : {x:foot.x-dir.z*cross,z:foot.z+dir.x*cross,y:foot.y};
+    if(flight) {
+      // Roll off the round approach onto a straight crest, then launch
+      // horizontally: constant XZ velocity, quadratic descent. Submerge
+      // just the last edge so the pool hides the join.
+      points.push(top.x,top.y,top.z);coords.push(u,0);
+      for(let j=0;j<stride-1;j++) {
+        const t=j/(stride-2), crest=top.y+.06;
+        points.push(T.MathUtils.lerp(lip.x-dir.z*cross,base.x,t),
+          T.MathUtils.lerp(crest,base.y,t*t)-(t===1?.34:0),T.MathUtils.lerp(lip.z+dir.x*cross,base.z,t));
+        coords.push(u,.035+.965*t*t);
+      }
+    } else {
+      const cut=Math.min(drop*.12,.46);
+      // Short drops keep their plumb final strands inside the pool.
+      points.push(top.x,top.y,top.z, T.MathUtils.lerp(top.x,x,.82),top.y+.06+reach*.13,T.MathUtils.lerp(top.z,z,.82),
+        base.x,top.y-cut,base.z, base.x,base.y-.34,base.z);
+      coords.push(u,0,u,.035,u,.09,u,1);
+    }
+    if(i) for(let j=0;j<stride-1;j++) {
+      const k=i*stride+j;
+      indices.push(k-stride,k,k+1,k-stride,k+1,k-stride+1);
     }
   }
   const g=new T.BufferGeometry();
@@ -113,7 +129,7 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
   const spray=new T.BufferGeometry(), p:number[]=[], uv:number[]=[], ix:number[]=[];
   for(let i=0;i<15;i++) {
     const t=(i/14-.5)*1.9, d=w*t, k=i*4;
-    const hit=lower ? capContact(lower,false,w,t) : {x:foot.x-dir.z*d,y:foot.y,z:foot.z+dir.x*d};
+    const hit=lower ? capContact(lower,false,w,t,f) : {x:foot.x-dir.z*d,y:foot.y,z:foot.z+dir.x*d};
     for(const u of [-1,1]) for(const v of [-1,1]) {
       p.push(hit.x+dir.x*.75,hit.y,hit.z+dir.z*.75);
       uv.push(u,v,(i*.618)%1);
