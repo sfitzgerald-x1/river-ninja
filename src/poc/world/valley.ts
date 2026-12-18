@@ -26,6 +26,7 @@ import { InkHud } from '../../ui';
 import { buildRiverValley, REGIONS, RIVER_HAZARD, validateLevel } from '../../world';
 import { ASCENT, bossOf, buildAscent, stop as ascentStop, validateAscent } from '../../world/ascent';
 import { drawAscentMap } from './ascentMap';
+import { drawOpeningMap } from './openingMap';
 import { decorMeshes, markers } from './greyboxExtras';
 import { terrainMax as terrainMaxAt, walkerSpot as placeWalker } from './placement';
 
@@ -237,9 +238,11 @@ mapCanvas.style.cssText = 'position:fixed;inset:0;z-index:5;display:none';
 document.body.appendChild(mapCanvas);
 function toggleMap(on = mapCanvas.style.display === 'none'): void {
   mapCanvas.style.display = on ? 'block' : 'none';
-  if (on) drawAscentMap(mapCanvas, window.innerWidth, window.innerHeight, ASCENT);
+  // ?map=open: the opening stretch (spawn → the first fort) drawn from the built level; otherwise the route map
+  if (on && params.get('map') === 'open') drawOpeningMap(mapCanvas, window.innerWidth, window.innerHeight, level);
+  else if (on) drawAscentMap(mapCanvas, window.innerWidth, window.innerHeight, ASCENT);
 }
-if (isAscent && params.get('map') === '1') toggleMap(true);
+if (isAscent && (params.get('map') === '1' || params.get('map') === 'open')) toggleMap(true);
 
 const view = params.get('view');
 const camParam = params.get('cam')?.split(',').map(Number);

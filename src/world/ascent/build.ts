@@ -307,7 +307,7 @@ interface Post {
   watch?: [number, number, number][];
   /** Stands on a structure: feet on the highest support under it. */
   onTop?: boolean;
-  /** Lies in wait in the bamboo until the player comes within `radius` of the road point (EnemySpawn.ambush, pending). */
+  /** Lies in wait in the bamboo until the player comes within `radius` of the road point (EnemySpawn.ambush). */
   ambush?: { x: number; z: number; radius: number };
 }
 /** Every group's posts, in the layout's group order. */
@@ -315,9 +315,10 @@ const POSTS: Record<number, Post[]> = {
   // the scouts: alone on the grove path, unaware, looking down it (away from the spawn)
   14: [
     { x: 58.56, z: -276.25, yaw: -0.144 },
-    // the first ambush: one each side of the road, 6 m off it in the dense flank bamboo, facing it
-    { x: 60.6, z: -253.6, yaw: -2.27, ambush: { x: 55.98, z: -257.42, radius: 6 } },
-    { x: 51.4, z: -261.3, yaw: 0.874, ambush: { x: 55.98, z: -257.42, radius: 6 } },
+    // the first ambush: two bandits in ONE patch of dense bamboo on the road's west side, 9 m off it (6 m of canes
+    // beyond the spawn's view corridor) and 4 m apart, facing it; one trigger on the road beside them
+    { x: 49.1, z: -263.2, yaw: 0.874, ambush: { x: 55.98, z: -257.42, radius: 9 } },
+    { x: 46.5, z: -260.1, yaw: 0.874, ambush: { x: 55.98, z: -257.42, radius: 9 } },
   ],
   // round the fire (r 1.7 m), facing it; nobody on the side the spawn looks from (the fire stays in view)
   1: [0, 90, 180, 225].map((deg) => {
@@ -407,7 +408,7 @@ function placeEnemies(b: LevelBuilder): void {
       setClass(e, cls);
       if (cls === 'heavy') e.pos = b.feet(p.x, p.z, 0.5);
       if (p.sit) e.rest = 'sit';
-      if (p.ambush) (e as EnemySpawn & { ambush?: { at: { x: number; y: number; z: number }; radius: number } }).ambush = { at: { x: p.ambush.x, y: r3(b.th(p.ambush.x, p.ambush.z)), z: p.ambush.z }, radius: p.ambush.radius };
+      if (p.ambush) e.ambush = { at: { x: p.ambush.x, y: r3(b.th(p.ambush.x, p.ambush.z)), z: p.ambush.z }, radius: p.ambush.radius };
       if (p.watch) e.watch = p.watch.map(([wx, wz, h]) => ({ x: wx, y: r3(b.groundAt(wx, wz) + h), z: wz }));
       // an arena's squad is the boss's own group (the bosses' escort logic keys on it): group 90 + the arena's fort id
       if (g.arena) e.groupId = 90 + Number(g.stop.slice(1));
