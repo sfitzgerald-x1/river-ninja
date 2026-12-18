@@ -201,7 +201,8 @@ let claimed = false, collected = false;
 stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
 const overlay = pocOverlay('River Ninja · Ink valley', [
   'WASD fly · mouse look · Shift fast · Space / C rise / fall',
-  ...(snow ? [`Snow line 47–61 m · pass ${elevation} m · 1 / 2 / 3 low, mid, high`, 'R trail · 4 eaves · 5 crowns'] : walk ? ['R approach · 1 court · 2 / 3 smoke at 60 / 90 m · 4 deck and stairs · 5 gate · 6 rocks · 7 cliffs · B ambush · &bare for unpainted', 'Add &stand=cedar, pine, bamboo, blossom, summer, maple or winter · T shows trunks'] : sprint ? ['Bench grove sprint · B toggle rigid / bending · R replay'] : kit ? ['G / V previous / next landmark · Q summit · R reset · K spend cache', 'Tab entrance · F defeat boss · B ring bell · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
+  ...(snow ? [`Snow line 47–61 m · pass ${elevation} m · 1 / 2 / 3 low, mid, high`, 'R trail · 4 eaves · 5 crowns'] :
+    walk ? ['R approach · 1 court · 2 / 3 smoke at 60 / 90 m · 4 deck and stairs · 5 gate · 6 rocks · 7 cliffs · 8 cluster · B ambush · &bare for unpainted', 'Add &stand=cedar, pine, bamboo, blossom, summer, maple or winter · T shows trunks'] : sprint ? ['Bench grove sprint · B toggle rigid / bending · R replay'] : kit ? ['G / V previous / next landmark · Q summit · R reset · K spend cache', 'Tab entrance · F defeat boss · B ring bell · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
     'Q vista · G / V walk grove from either end · R reset · F fort',
     'Z close-up · 1/2 chase in grove / on path · hold B to animate',
     'Add ?valley=village for the 600 m valley tour',
@@ -372,6 +373,7 @@ window.addEventListener('keydown', e => {
     if (e.code==='Digit5') return frame(0,1.62,-9,Math.PI,.271,64);
     if (e.code==='Digit6') return frame(-2.7,3.23,66,-.51,-.08,64);
     if (e.code==='Digit7') return frame(0,1.62,-8,-2.12,.32,70);
+    if (e.code==='Digit8') return frame(-3.8,4.3,67.3,-.66,-.62,54);
     if (!['KeyT','KeyE','KeyO','KeyR','KeyX'].includes(e.code)) return;
   }
   if (sprint && e.code === 'KeyB') { bend = !bend; return; }
