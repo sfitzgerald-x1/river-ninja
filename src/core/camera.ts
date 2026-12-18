@@ -1,86 +1,132 @@
-// 2D camera. Owned by the captain.
-import { VIEW_HEIGHT } from './contract';
-import type { AABB, Vec2 } from './math';
-import { clamp, damp } from './math';
+// Third-person orbit camera (pure math — no three.js). Owned by the captain.
+// The game copies `position` / `target` / `fov` into a THREE.PerspectiveCamera each frame (core/three.ts `applyCamera`).
+import { clamp, damp, dampAngle, dirFromYawPitch, type Vec3 } from './math';
+import type { PhysicsWorld } from './physics';
 
-export class Camera {
-  /** World point at the centre of the screen. */
-  pos: Vec2 = { x: 0, y: 0 };
-  /** Extra zoom multiplier on top of the fit-to-VIEW_HEIGHT zoom (1 = default). */
-  zoomMul = 1;
-  /** Screen size in CSS pixels. */
-  width = 1280;
-  height = 720;
-  /** Additive shake offset (world px), set by the game from VfxSystem.shakeOffset(). */
-  shake: Vec2 = { x: 0, y: 0 };
-  /** Optional clamp rectangle (level bounds). */
-  bounds: AABB | null = null;
+export interface CameraRig {
+  /** Orbit yaw: the camera LOOKS along forwardFromYaw(yaw) (it sits behind the target). */
+  yaw: number;
+  /** Look pitch, radians (negative = looking down). */
+  pitch: number;
+  distance: number;
+  fov: number;
+  position: Vec3;
+  target: Vec3;
+}
 
-  get zoom(): number {
-    return (this.height / VIEW_HEIGHT) * this.zoomMul;
+export interface FollowOptions {
+  /** Height of the look-at point above the feet (m). */
+  shoulderHeight?: number;
+  /** Sideways over-the-shoulder offset (m, + = right). */
+  shoulderOffset?: number;
+  /** Positional smoothing rate. */
+  k?: number;
+  /** Auto-rotate yaw toward the target's velocity when the player hasn't moved the mouse recently. */
+  autoYaw?: { yaw: number; weight: number } | null;
+}
+
+export class ThirdPersonCamera implements CameraRig {
+  yaw = 0;
+  pitch = -0.25;
+  distance = 6.5;
+  fov = 60;
+  position: Vec3 = { x: 0, y: 3, z: -6 };
+  target: Vec3 = { x: 0, y: 1.4, z: 0 };
+  minPitch = -1.2;
+  maxPitch = 0.75;
+  minDistance = 1.2;
+  maxDistance = 12;
+  /** Extra offset (shake), meters. */
+  shake: Vec3 = { x: 0, y: 0, z: 0 };
+  /** Mouse sensitivity (radians per CSS pixel). */
+  sensitivity = 0.0026;
+  private smoothedTarget: Vec3 | null = null;
+  private currentDist = 6.5;
+
+  /** Apply look deltas (mouse pixels or stick * dt * speed). */
+  look(dx: number, dy: number): void {
+    this.yaw -= dx * this.sensitivity;
+    this.pitch = clamp(this.pitch - dy * this.sensitivity, this.minPitch, this.maxPitch);
   }
 
-  resize(width: number, height: number): void {
-    this.width = width;
-    this.height = height;
+  zoom(delta: number): void {
+    this.distance = clamp(this.distance * Math.exp(delta * 0.001), this.minDistance, this.maxDistance);
   }
 
-  /** Visible world rectangle. */
-  view(): AABB {
-    const w = this.width / this.zoom;
-    const h = this.height / this.zoom;
-    return { x: this.pos.x + this.shake.x - w / 2, y: this.pos.y + this.shake.y - h / 2, w, h };
-  }
-
-  worldToScreen(p: Vec2): Vec2 {
-    const z = this.zoom;
-    return {
-      x: (p.x - this.pos.x - this.shake.x) * z + this.width / 2,
-      y: (p.y - this.pos.y - this.shake.y) * z + this.height / 2,
+  /** Follow a feet position; pulls in when terrain/solids block the line to the target. */
+  follow(feet: Vec3, dt: number, physics: PhysicsWorld | null, opts: FollowOptions = {}): void {
+    const sh = opts.shoulderHeight ?? 1.5;
+    const k = opts.k ?? 14;
+    const want = { x: feet.x, y: feet.y + sh, z: feet.z };
+    if (!this.smoothedTarget) this.smoothedTarget = { ...want };
+    const st = this.smoothedTarget;
+    st.x = damp(st.x, want.x, k, dt);
+    st.y = damp(st.y, want.y, k * 0.6, dt);
+    st.z = damp(st.z, want.z, k, dt);
+    if (opts.autoYaw) this.yaw = dampAngle(this.yaw, opts.autoYaw.yaw, opts.autoYaw.weight, dt);
+    const fwd = dirFromYawPitch(this.yaw, this.pitch);
+    const off = opts.shoulderOffset ?? 0.45;
+    // right vector for yaw: (-cos, 0, sin)
+    const rx = -Math.cos(this.yaw) * off;
+    const rz = Math.sin(this.yaw) * off;
+    const target = { x: st.x + rx, y: st.y, z: st.z + rz };
+    let dist = this.distance;
+    if (physics) {
+      const ideal = { x: target.x - fwd.x * dist, y: target.y - fwd.y * dist, z: target.z - fwd.z * dist };
+      const hit = physics.raycast(target, ideal);
+      if (hit) dist = Math.max(this.minDistance * 0.5, hit.t * dist - 0.3);
+    }
+    // pull in fast, ease out slow
+    this.currentDist = dist < this.currentDist ? dist : damp(this.currentDist, dist, 4, dt);
+    this.target = { x: target.x + this.shake.x, y: target.y + this.shake.y, z: target.z + this.shake.z };
+    this.position = {
+      x: target.x - fwd.x * this.currentDist + this.shake.x,
+      y: target.y - fwd.y * this.currentDist + this.shake.y,
+      z: target.z - fwd.z * this.currentDist + this.shake.z,
     };
   }
 
-  screenToWorld(p: Vec2): Vec2 {
-    const z = this.zoom;
-    return {
-      x: (p.x - this.width / 2) / z + this.pos.x + this.shake.x,
-      y: (p.y - this.height / 2) / z + this.pos.y + this.shake.y,
-    };
+  /** Snap (no smoothing) — use on spawn / respawn. */
+  snap(feet: Vec3, yaw: number): void {
+    this.yaw = yaw;
+    this.smoothedTarget = null;
+    this.currentDist = this.distance;
+    this.follow(feet, 1, null);
   }
 
-  /**
-   * Apply the world transform. `dpr` is devicePixelRatio (the canvas backing store is CSS size * dpr).
-   * `parallax` < 1 moves slower than the world (1 = gameplay plane).
-   */
-  apply(ctx: CanvasRenderingContext2D, dpr: number, parallax = 1): void {
-    const z = this.zoom;
-    const cx = (this.pos.x + this.shake.x) * parallax;
-    const cy = (this.pos.y + this.shake.y) * parallax;
-    ctx.setTransform(z * dpr, 0, 0, z * dpr, (this.width / 2 - cx * z) * dpr, (this.height / 2 - cy * z) * dpr);
+  /** Unit view direction. */
+  forward(): Vec3 {
+    const dx = this.target.x - this.position.x;
+    const dy = this.target.y - this.position.y;
+    const dz = this.target.z - this.position.z;
+    const l = Math.hypot(dx, dy, dz) || 1;
+    return { x: dx / l, y: dy / l, z: dz / l };
   }
+}
 
-  /** Smoothly follow a target with velocity look-ahead. */
-  follow(target: Vec2, vel: Vec2, dt: number, opts: { lookAhead?: number; yOffset?: number; k?: number } = {}): void {
-    const look = opts.lookAhead ?? 0.25;
-    const tx = target.x + clamp(vel.x * look, -260, 260);
-    const ty = target.y + (opts.yOffset ?? -90) + clamp(vel.y * 0.1, -80, 120);
-    const k = opts.k ?? 6;
-    this.pos.x = damp(this.pos.x, tx, k, dt);
-    this.pos.y = damp(this.pos.y, ty, k * 0.8, dt);
-    this.clampToBounds();
+/** Free-fly camera for viewer POCs (world art). */
+export class FlyCamera implements CameraRig {
+  yaw = 0;
+  pitch = -0.2;
+  distance = 0;
+  fov = 60;
+  position: Vec3 = { x: 0, y: 10, z: -20 };
+  target: Vec3 = { x: 0, y: 10, z: -19 };
+  sensitivity = 0.0026;
+  speed = 18;
+  look(dx: number, dy: number): void {
+    this.yaw -= dx * this.sensitivity;
+    this.pitch = clamp(this.pitch - dy * this.sensitivity, -1.5, 1.5);
   }
-
-  snapTo(p: Vec2): void {
-    this.pos = { x: p.x, y: p.y - 90 };
-    this.clampToBounds();
-  }
-
-  clampToBounds(): void {
-    if (!this.bounds) return;
-    const w = this.width / this.zoom;
-    const h = this.height / this.zoom;
-    const b = this.bounds;
-    this.pos.x = b.w <= w ? b.x + b.w / 2 : clamp(this.pos.x, b.x + w / 2, b.x + b.w - w / 2);
-    this.pos.y = b.h <= h ? b.y + b.h / 2 : clamp(this.pos.y, b.y + h / 2, b.y + b.h - h / 2);
+  /** move: x strafe right, y forward, up: vertical. */
+  fly(move: { x: number; y: number }, up: number, dt: number, fast = false): void {
+    const f = dirFromYawPitch(this.yaw, this.pitch);
+    const rx = -Math.cos(this.yaw);
+    const rz = Math.sin(this.yaw);
+    const s = this.speed * (fast ? 4 : 1) * dt;
+    this.position.x += (f.x * move.y + rx * move.x) * s;
+    this.position.y += (f.y * move.y + up) * s;
+    this.position.z += (f.z * move.y + rz * move.x) * s;
+    this.target = { x: this.position.x + f.x, y: this.position.y + f.y, z: this.position.z + f.z };
   }
 }

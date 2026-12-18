@@ -7,17 +7,23 @@ body {
   font-family: 'Iowan Old Style', 'Palatino', Georgia, serif;
   color: #151515;
 }
-canvas#game {
+canvas#game,
+canvas#overlay {
+  position: fixed;
+  inset: 0;
   display: block;
   width: 100vw;
   height: 100vh;
   outline: none;
-  cursor: crosshair;
+}
+canvas#overlay {
+  pointer-events: none;
 }
 .poc-overlay {
   position: fixed;
   top: 12px;
   left: 12px;
+  z-index: 10;
   max-width: 380px;
   padding: 10px 14px;
   background: rgba(242, 238, 228, 0.88);
@@ -46,4 +52,8 @@ canvas#game {
 }
 .poc-overlay a {
   color: #c8231c;
+}
+.poc-overlay.right {
+  left: auto;
+  right: 12px;
 }
