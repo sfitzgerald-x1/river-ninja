@@ -163,6 +163,56 @@ export function steppingStone(radius:number,h:number,seed:number) {
   return g.setIndex(idx);
 }
 
+/** A cleaved wall. Both the scar and its outer splinters are load-bearing:
+ * split the entire surface into facets rather than shaving the kick plane or
+ * laying a second, z-fighting contact box behind the fractured edge. */
+export function cutRock(w:number,h:number,d:number,seed:number) {
+  const r=new Rng(seed), xyz:number[]=[], patina:number[]=[], index:number[]=[];
+  const add=(x:number,y:number,z:number,pressure:number,split:number)=>{
+    xyz.push(x,y,z); patina.push(pressure,split,0);
+  };
+  const rows=8;
+  for(let side=0;side<4;side++) {
+    const span=side%2 ? d : w, sign=side<2 ? 1 : -1;
+    const n=Math.max(2,Math.min(12,Math.ceil(span/r.range(.95,1.86))));
+    const shear=r.range(-.62,.62);
+    for(let i=0;i<n;i++) {
+      const cut=r.range(.11,.79), value=r.range(.27,.87), mid=r.range(.25,.77);
+      // Each inclined flake has a dark fault, a shoulder and a broken lip.
+      // The two halves of each corner meet on the same vertical arris.
+      for(const f of [0,r.range(.04,.21),mid,r.range(.82,.96)]) {
+        const u=2*(i+f)/n-1, corner=i===0 && f===0;
+        const depth=Math.min(.27*h,cut*r.range(.35,2.1));
+        const inset=corner ? r.range(.48,.65) : r.range(.63,.98);
+        const edge=r.range(.16,.9), cleft=f===0 ? r.range(.61,1) : 0;
+        const rise=[0,h*.27,h*.61,h-depth,h-depth*.23,h,h,h];
+        const tone=corner ? [.12,.22,.69,.08,.34,.22,.12,.79] :
+          [.16,.5,.53,value,r.range(.11,.72),edge,r.range(.11,.58),r.range(.53,.9)];
+        for(let j=0;j<rows;j++) {
+          // Keep the order along each height band. Pair the two sides of
+          // the joint with different cuts on top, not a regular sawtooth.
+          const a=sign*(u+shear*Math.max(0,1-rise[j]/(h*.61))*(1-Math.abs(u)));
+          const scale=j===7 ? inset*.85 : j===6 ? inset : 1;
+          const x=side%2 ? sign : a, z=side%2 ? a : -sign;
+          const fault=j===7 ? .12 : j===1 || j===2 ? .28 : 1;
+          add(x*w*.5*scale,rise[j],z*d*.5*scale,tone[j],cleft*fault);
+        }
+      }
+    }
+  }
+  const count=xyz.length/3;
+  add(0,0,0,.25,0); add(0,h,0,.53,0);
+  for(let i=0;i<count;i+=rows) {
+    const k=(i+rows)%count;
+    for(let j=1;j<rows;j++) index.push(i+j-1,i+j,k+j-1,k+j-1,i+j,k+j);
+    index.push(i,k,count,i+rows-1,count+1,k+rows-1);
+  }
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
+  g.setAttribute('patina',new T.Float32BufferAttribute(patina,3));
+  return g.setIndex(index);
+}
+
 /** Loose stones can tilt freely. On a landing only the *colour* of the
  * fracture continues across the floor: no overlapping faces at feet height. */
 export function boulder(w: number, h: number, d: number, seed: number, shape: 'landing' | 'loose') {

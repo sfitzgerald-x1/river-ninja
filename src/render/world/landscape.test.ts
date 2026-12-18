@@ -96,18 +96,61 @@ it('keeps shoulder moss off the landing centre and off pond stones',()=>{
   pond.dispose(); g.dispose();
 });
 
-it('leaves each slot wall exactly on the collision planes with no hanging moss',()=>{
-  const wall={id:11,group:9101,material:'rock' as const,tag:'runnable',box:box3(36,33.6,78,39.7,42,82.05)};
-  const f=new Forms();f.solid(wall);f.moss(wall);
-  const g=f.geometry(),{position:p,color:c}=g.attributes;
-  expect(p.count).toBe(8);
+it('breaks the slot rim into shards without losing any landing, seam or kick contact',()=>{
+  // From the bend into the narrow slot: both axes, a 5 cm overlap and a short last step.
+  const level=makeTestLevel();
+  level.terrain=terrainFromFn(20,60,2,20,20,()=>30);
+  level.solids=[box3(27,33.39,74.42,31.05,39.8,76.92),box3(36,33.6,78,39.7,42,82.05),
+    box3(36,34,82,39.7,42.4,86.05),box3(36,34.4,86,39.7,42.8,88)].map((box,id)=>
+    ({box,id:id+1,group:9101,material:'rock',tag:'runnable'}));
+  const physics=new PhysicsWorld(level), f=new Forms();
+  for(const s of level.solids) {f.solid(s);f.moss(s);}
+  const mesh=f.mesh(new T.MeshBasicMaterial()), {position:p,color:c}=mesh.geometry.attributes;
+  const chips=new Set<number>();
   for(let i=0;i<p.count;i++) {
     expect(Math.round(c.getW(i)*255)).toBe(14);
-    expect(Math.abs(p.getX(i)-37.85)).toBeCloseTo(1.85,4);
-    expect(Math.abs(p.getY(i)-37.8)).toBeCloseTo(4.2,4);
-    expect(Math.abs(p.getZ(i)-80.025)).toBeCloseTo(2.025,4);
+    if(p.getY(i)===42 && p.getX(i)>36.01 && p.getX(i)<39.69) chips.add(c.getX(i));
   }
-  g.dispose();
+  expect(chips.size).toBeGreaterThan(6);
+  const ray=new T.Raycaster(), to=new T.Vector3();
+  let worst=0;
+  function probe(x:number,y:number,z:number,dx:number,dy:number,dz:number) {
+    ray.ray.origin.set(x,y,z);ray.ray.direction.set(dx,dy,dz);
+    const hit=physics.raycast(ray.ray.origin,ray.ray.at(12,to));
+    const visible=ray.intersectObject(mesh)[0];
+    if(!hit?.solid || !visible) throw Error(`gap at ${x},${y},${z}`);
+    worst=Math.max(worst,visible.point.distanceTo(hit.point));
+  }
+  const samples=[.0001,.002,.01,.025,.05,.17,.27,.4,.5,.69,.81,.95,.975,.99,.998,.9999];
+  for(const {box:{min,max}} of level.solids) for(const u of samples) for(const v of samples) {
+    const x=min.x+u*(max.x-min.x), z=min.z+v*(max.z-min.z), y=min.y+v*(max.y-min.y);
+    probe(x,44,z,0,-1,0);
+    const along=min.z+u*(max.z-min.z);
+    probe(min.x-1,y,along,1,0,0);probe(max.x+1,y,along,-1,0,0);
+    // Above the previous landing, aim at the exposed riser itself.
+    // Below it, start outside the complete run rather than inside stone.
+    const exposed=min.z===82 && y>42 || min.z===86 && y>42.4;
+    probe(x,y,exposed ? min.z-.2 : min.z<78 ? 73 : 77,0,0,1);
+    probe(x,y,min.z<78 ? 77 : 89,0,0,-1);
+  }
+  expect(worst).toBeLessThan(.00001);
+  mesh.geometry.dispose();mesh.material.dispose();
+});
+
+it('beds talus splinters with the parent stone, not on the kick wall or in the air',()=>{
+  const field=new Heightfield(terrainFromFn(-2,-2,1,5,5,(x,z)=>.23*x-.1*z));
+  for(let seed=1;seed<=12;seed++) {
+    const forms=new Forms();
+    forms.decor({kind:'rock',tag:'talus',id:seed,seed,yaw:seed,scale:.38,pos:{x:0,y:0,z:0}},field);
+    const g=forms.geometry(), p=g.attributes.position;
+    expect(p.count).toBeGreaterThan(80);
+    for(let i=0;i<p.count;i++) {
+      const x=p.getX(i),z=p.getZ(i);
+      expect(Math.hypot(x,z)).toBeLessThan(.43);
+      expect(p.getY(i)-field.height(x,z)).toBeLessThan(.136);
+    }
+    g.dispose();
+  }
 });
 
 it('recesses only the distant peaks behind the marked drop and keeps the mist outside play',()=>{

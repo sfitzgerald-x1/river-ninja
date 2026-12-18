@@ -397,7 +397,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             float lip=smoothstep(.012,.06+aa,joint)*(1.-smoothstep(.061,.22,joint));
             float crack=smoothstep(.004,.027+aa+.051*stain.b,joint);
             float lit=clamp(.39+facet.x*.37-facet.y*.64+.38*value+.46*grain,0.,1.);
-            vec3 shale=mix(vec3(.045,.049,.054),tint,lit);
+            vec3 shale=mix(vec3(.045,.049,.054),vec3(.31,.25,.184),lit);
             float vein=texture2D(field,bed*vec2(.73,.21)+value*.21).b;
             paperInk=shale*(.49+.63*level+.78*pool+.53*stain.g-.44*vein)*(.16+.84*crack);
             paperInk+=vec3(.28,.229,.145)*lip*lit*(.26+.89*stain.r);
@@ -407,6 +407,12 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             float dry=smoothstep(.37,.77,stain.r+.37*vein+.26*grain);
             paperInk*=1.-.79*dry*(1.-smoothstep(.005,.042+width,line));
             paperInk+=vec3(.16,.136,.094)*dry*smoothstep(.91,.99,line)*(1.-4.*width);
+            // The outer splinters meet the chipped crown on a jagged line.
+            // Pressure and split distance come from the same cut as the wall.
+            float flake=tint.r+.27*grain+.36*(stain.g-.5)+.15*(value-.5);
+            float cleave=smoothstep(.32,.89,tint.g+.37*grain);
+            paperInk*=mix(.18,1.48,smoothstep(.24,.62,flake))*(1.-.86*cleave);
+            paperInk+=vec3(.15,.135,.1)*smoothstep(.68,.84,flake)*(1.-cleave);
           } else if(finish>12.5) {
             // The projecting rock and the face share the same ink below.
             paperInk=tint*(.41+.72*level+.41*grain);
