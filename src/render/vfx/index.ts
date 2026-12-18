@@ -12,6 +12,10 @@ import { FireTell } from './fireTell';
 import { Pollen, Snow } from './snow';
 import { snowAt } from '../../core/snow';
 
+/** Valley-wide pollen: quiet enough not to compete with combat embers on dark scenery
+ * (about 270 motes). The study and authored pockets may go up to 1. */
+const POLLEN_VALLEY = 0.3;
+
 // InkHud draws later. Keep the warning's full footprint above the centre
 // prompt and the wider boss bar, without changing its horizontal bearing.
 function warningY(w: number, h: number, x: number, y: number, halfWidth: number, below: number) {
@@ -136,16 +140,19 @@ export class InkVfx implements VfxSystem {
   setSnowIntensity(intensity?: number) { this.snowOverride = intensity; }
   /** Study pages: force the low-valley pollen 0..1, or undefined to follow the level again. */
   setPollenIntensity(intensity?: number) { this.pollenOverride = intensity; }
-  /** Pollen fills the air below the snow line and thins out as the snow comes in. */
+  /** Pollen hangs in the air below the snow line and thins out as the snow comes in. */
   get pollenIntensity() {
     if (this.pollenOverride !== undefined) return clamp(this.pollenOverride, 0, 1);
-    return this.level ? 0.85 * (1 - this.snowIntensity) : 0;
+    return this.level ? POLLEN_VALLEY * (1 - this.snowIntensity) : 0;
   }
   /** This frame's falling-snow intensity, 0..1. */
   get snowIntensity() {
     if (this.snowOverride !== undefined) return clamp(this.snowOverride, 0, 1);
     if (!this.level) return 0;
-    return snowAt(this.level, this.player ? this.player.pos.y : this.camera?.position.y ?? -Infinity);
+    // The player's live view, alive or not (the motion cache clears on death); the camera only without one.
+    let y = this.camera?.position.y ?? -Infinity;
+    for (const v of this.views) if (v.kind === 'player') { y = v.pos.y; break; }
+    return snowAt(this.level, y);
   }
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
     this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;

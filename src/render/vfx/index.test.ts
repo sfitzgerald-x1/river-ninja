@@ -41,10 +41,12 @@ describe('combat variety', () => {
     const motes = () => (scene.getObjectByName('Ink pollen') as T.Mesh<T.InstancedBufferGeometry>);
     expect(motes().visible).toBe(false); // no level, no pollen either
     vfx.update(0.016, [at(5)], 0.2); expect(flakes().visible).toBe(false);
-    expect(motes().geometry.instanceCount).toBe(Math.round(900 * 0.85)); // full valley pollen below the snow line
+    expect(motes().geometry.instanceCount).toBe(270); // quiet valley pollen below the snow line
     vfx.update(0.016, [at(20)], 0.3); expect(flakes().geometry.instanceCount).toBe(1000);
     vfx.update(0.016, [at(60)], 0.4); expect(flakes().geometry.instanceCount).toBe(2000);
     expect(motes().visible).toBe(false); // no pollen in full snow
+    // Death keeps the weather: the dead player's view at the same height, same snow.
+    vfx.update(0.016, [{ ...at(20), hp: 0, anim: 'dead' } as CharacterView], 0.45); expect(flakes().geometry.instanceCount).toBe(1000);
     vfx.setSnowIntensity(0.3); vfx.update(0.016, [at(5)], 0.5); expect(flakes().geometry.instanceCount).toBe(600);
     vfx.dispose(); expect(scene.getObjectByName('Ink snow')).toBeUndefined();
   });
