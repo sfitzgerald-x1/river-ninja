@@ -82,7 +82,6 @@ export const KING_AI = {
   // charge
   chargeSubstep: 0.2,
   chargeMaxDrop: 0.8, // m: a lower drop ahead is an edge (he stops at the lip and teeters: ledgeTeeter; only a SOLID gives the full stun)
-  chargeContactMargin: 0.1, // m beyond his body radius the charge connects (K8b.1: body contact, no phantom reach)
   ledgeTeeter: 1.0, // s 'stagger' at a ledge's lip (a wall: K.charge.wallStun 1.6 s); both at × stunDamageMul (K8b)
   chargeKnockback: 14, // m/s down-range
   chargeLift: 0.3,
@@ -1128,12 +1127,14 @@ export class BanditKing implements BossActor {
    * his body (probed at the full radius) — the height a body standing there is placed at.
    */
   private footSupport(ctx: SimContext, x: number, z: number, fromY: number): number {
-    let y = -Infinity;
+    // the physics' own support query (core groundUnder): the terrain at the centre and four corners at 0.9 × his
+    // radius, and SOLIDS across his ENTIRE footprint (any solid top under any part of it, at or below fromY) — K8b.5:
+    // a kerb narrower than the gap between sample points still carries him
     const r = KING_R * 0.9;
-    for (const [dx, dz] of [[0, 0], [-r, -r], [r, -r], [-r, r], [r, r], [-KING_R, 0], [KING_R, 0], [0, -KING_R], [0, KING_R]] as const) {
-      const g = ctx.physics.groundHeight(x + dx, z + dz, fromY);
-      if (Number.isFinite(g.y) && g.y > y) y = g.y;
-    }
+    const t = ctx.physics;
+    let y = Math.max(t.terrainHeight(x, z), t.terrainHeight(x - r, z - r), t.terrainHeight(x + r, z - r), t.terrainHeight(x - r, z + r), t.terrainHeight(x + r, z + r));
+    const probe = { min: { x: x - KING_R, y: fromY - 50, z: z - KING_R }, max: { x: x + KING_R, y: fromY + 1e-4, z: z + KING_R } };
+    for (const s of t.querySolids(probe)) if (s.box.max.y <= fromY + 1e-4 && s.box.max.y > y) y = s.box.max.y;
     return y;
   }
   private travelLimit(ctx: SimContext, from: Vec3, f: Vec3, len: number, maxDrop: number): { dist: number; why: 'free' | 'wall' | 'edge' | 'line'; y: number } {
@@ -1193,10 +1194,10 @@ export class BanditKing implements BossActor {
     this.chargeLeft -= lim.dist;
     this.vel = { x: f.x * K.charge.speed, y: 0, z: f.z * K.charge.speed };
     // BODY CONTACT (K8b.1): his actual footprint swept along this step's travel — a hit needs the target's centre within
-    // his radius + its radius + chargeContactMargin of the segment he covered (a wall he reached first stopped the travel)
+    // his radius + its radius + BANDIT_KING.charge.contactMargin of the segment he covered (a wall he reached first stopped the travel)
     const a = { x: start.x, y: start.y + 1.2, z: start.z };
     const b = { x: this.pos.x, y: this.pos.y + 1.2, z: this.pos.z };
-    const reach = KING_R + KING_AI.chargeContactMargin;
+    const reach = KING_R + K.charge.contactMargin;
     for (const t of targetsInCapsule(ctx, a, b, reach + 0.6, hostileTo(this.faction), { origin: { x: start.x, y: start.y + 1.2, z: start.z } })) {
       const tb = t.bounds();
       const tr = Math.min(tb.max.x - tb.min.x, tb.max.z - tb.min.z) / 2;
@@ -1938,7 +1939,7 @@ export class BanditKing implements BossActor {
   // ---------------------------------------------------------------- POC / tests
   debugInfo(): KingDebug {
     let lane: KingDebug['lane'] = null;
-    if (this.attack === 'charge' && (this.state === 'tell' || this.state === 'charge') && this.chargeFrom && this.chargeTo) lane = { from: this.chargeFrom, to: this.chargeTo, halfWidth: KING_R + KING_AI.chargeContactMargin, locked: this.state === 'charge' };
+    if (this.attack === 'charge' && (this.state === 'tell' || this.state === 'charge') && this.chargeFrom && this.chargeTo) lane = { from: this.chargeFrom, to: this.chargeTo, halfWidth: KING_R + K.charge.contactMargin, locked: this.state === 'charge' };
     let ring: KingDebug['ring'] = null;
     if (this.state === 'leap' && this.leapTo) ring = { center: this.leapTo, radius: K.chop.radius };
     else if (this.ringShow && this.state === 'recover') ring = { center: this.ringShow.center, radius: K.chop.radius };

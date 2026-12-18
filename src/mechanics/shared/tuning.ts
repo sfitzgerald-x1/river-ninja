@@ -769,7 +769,7 @@ export const BANDIT_KING = {
   staggerTime: 1.6,
   walkSpeed: 3.4,
   turnRate: 3.2,
-  charge: { telegraph: 0.7, speed: 17, maxDistance: 14, halfWidth: 1.2, contactMargin: 0.1, damage: 2, wallStun: 1.6, recover: 0.8, minRange: 6, turnRate: 0.6 }, // contact = his BODY swept along his travel + contactMargin (hits at ≈ 1.15 m centre to centre); `halfWidth` is no longer read (remove once nothing references it)
+  charge: { telegraph: 0.7, speed: 17, maxDistance: 14, contactMargin: 0.1, damage: 2, wallStun: 1.6, recover: 0.8, minRange: 6, turnRate: 0.6 }, // contact = his BODY swept along his travel + contactMargin (hits at ≈ 1.15 m centre to centre)
   flurry: { telegraph: 0.5, gap: 0.42, swings: 3, range: 1.9, arcDeg: 140, damage: 1, recover: 0.9 }, // range 3.0 → 1.9: the blade's real reach on the Characters model; paid for by a planted step-in (≤ 1.2 m per swing), not by shorter tells
   chop: { telegraph: 0.8, radius: 3.0, damage: 2, recover: 1.0, minRange: 4, maxRange: 11 },
   cleaverThrow: { telegraph: 0.6, speed: 20, damage: 1, minRange: 9, cooldown: 5 },

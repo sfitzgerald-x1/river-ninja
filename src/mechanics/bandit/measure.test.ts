@@ -2,9 +2,9 @@
 // brief demands (spam loses, skill wins, the encounter's squad spacing holds). MEASURE=1 runs 40 seeds per bot and
 // asserts the boss-one DESIGN gates (GATE below). The reading bots (skilled, decent, camper) press the sword in the
 // kit's rhythm; the spammer mashes. Run it with --maxWorkers=1.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { BANDIT_KING } from '../shared/tuning';
-import { applyIntendedKing, fight, INTENDED_KING, type BotKind, type FightResult } from './bots';
+import { fight, type BotKind, type FightResult } from './bots';
 import { CONTACT_STATS } from './common';
 
 const MEASURE = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE === '1';
@@ -38,14 +38,8 @@ function summary(name: string, rs: FightResult[]): string {
  */
 const GATE = { spamWinsMax: 1, panicWinsMax: 2, decentWins: [24, 32], skilledWinsMin: 36, skilledMedianWin: [70, 110], skilledMedianPipsMax: 2 } as const;
 
-// the King as K8b is built for (HP, blade reach) — from the one const the bench reads too
-let restore: () => void = () => {};
-beforeAll(() => {
-  restore = applyIntendedKing();
-});
-afterAll(() => restore());
 
-describe(`Bandit King vs bots (real player + kit, ${ARENA} camp, ${SEEDS} seeded starts; HP ${INTENDED_KING.hp}, reach ${INTENDED_KING.flurryRange} m, flurry gap ${BANDIT_KING.flurry.gap} s, enrage tells × ${BANDIT_KING.enrageTellMul})`, () => {
+describe(`Bandit King vs bots (real player + kit, ${ARENA} camp, ${SEEDS} seeded starts; HP ${BANDIT_KING.hp}, reach ${BANDIT_KING.flurry.range} m, flurry gap ${BANDIT_KING.flurry.gap} s, enrage tells × ${BANDIT_KING.enrageTellMul})`, () => {
   it('SPAM LOSES: attacking every 7 frames and never dodging, the spammer dies (always on: BOTH camps, pinned)', () => {
     if (MEASURE) {
       const rs = runs('spam');
