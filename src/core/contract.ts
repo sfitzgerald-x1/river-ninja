@@ -752,7 +752,10 @@ export interface AbilityView {
 export interface RunResult {
   /** Run time in seconds (simulation clock, pauses excluded). */
   time: number;
+  /** Score kills: each enemy (spawn id) counts once; a kill at kill-streak tier 1/2/3 weighs 1.5/2/3 (may be fractional). */
   kills: number;
+  /** Deaths during the run (each resumes at the last shrine reached; user: "track deaths over the run"). */
+  deaths?: number;
   /** Bosses defeated (4 = completed). */
   bosses: number;
   completed: boolean;
@@ -765,6 +768,8 @@ export interface RunView {
   /** Seconds since runStart (simulation clock). */
   time: number;
   kills: number;
+  /** Deaths so far this run. */
+  deaths?: number;
   /** Bosses defeated so far (0..4); the next boss is BOSS_ORDER[bosses]. */
   bosses: number;
   /** On the end screen: this run's result, its rank (1-based) when it placed (completed runs only), and the top entries.
@@ -987,6 +992,13 @@ export interface Actor {
    * Actors without the method always update at full rate. Bosses and their guards do not implement it.
    */
   canSleep?(): boolean;
+  /**
+   * Called by the game just before it REMOVES a living actor from the sim (e.g. an unbeaten boss's group re-spawned on
+   * a run resume). The actor must leave nothing behind: release every claim it holds (attack tokens, slots,
+   * reservations), cut its own projectiles and quench its own fire at once, and if it is an engaged boss emit
+   * `bossDisengaged`, so the gate controller opens. Optional; actors without it are simply removed.
+   */
+  retire?(ctx: SimContext): void;
 }
 
 /** Sim.step update rates for actors whose canSleep() is true, by horizontal distance to the player (perf: far,
