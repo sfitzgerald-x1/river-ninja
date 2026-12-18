@@ -91,6 +91,14 @@ export const LOCAL = {
   returnMaxRise: 1.0,
   /** Feet at least this far under the surface count as wading (speed × waterSpeedMul, loud). */
   wadeMinDepth: 0.05,
+  /**
+   * W-ENTRY: a sprint that walks off DRY ground into water starts a water run with the feet up to this far under the
+   * surface (skimSurfaceTol elsewhere): a bank that meets half a metre of water at once is run onto, not waded into.
+   * Proposed shared name MOVE.waterRunEntryDepth.
+   */
+  waterRunEntryDepth: (MOVE as { waterRunEntryDepth?: number }).waterRunEntryDepth ?? 0.8,
+  /** W-ENTRY: an entry from the bed rises to the surface at most this much per tick (no pop of the body or the camera). */
+  skimRisePerTick: 0.12,
   waterRunStep: 0.15, // M-WATER: a water run follows a surface step where one water record meets another (river → pond, reach → reach): down up to this at each join, up out of this ONE budget per run
   /** A jump into a climbable face within this angle of its normal climbs even at sprint speed (lead ruling). */
   climbHeadOnDeg: 30,
@@ -420,6 +428,10 @@ export class Motor implements MotorView {
   private skimT = 0;
   /** Standing / walking with the feet in shallow water (speed × waterSpeedMul, splashes, loud). */
   wading = false;
+  /** W-ENTRY: the last grounded tick stood on dry ground (no water over the feet) — this tick's water is an entry. */
+  private dryPrev = false;
+  /** W-ENTRY: a run started from the bed is still rising to the surface (≤ LOCAL.skimRisePerTick per tick). */
+  private skimRising = false;
   /** A water run sank / was dashed out of: no new one until speed is really below skim speed, or dry ground. */
   private skimSpent = false;
   /** A water run is under way since the last dry support: skimT counts its ONE budget (skimming + airtime). */
@@ -693,6 +705,8 @@ export class Motor implements MotorView {
     this.swimCalmT = 0;
     this.swimRestored = false;
     this.skimT = 0;
+    this.dryPrev = false;
+    this.skimRising = false;
     this.wading = false;
     this.strokeT = 0;
     this.mode = 'air';
@@ -1158,9 +1172,15 @@ export class Motor implements MotorView {
   private groundWater(): boolean {
     const w = this.ctx.physics.waterAt(this.pos.x, this.pos.z);
     this.wading = false;
-    if (!w || this.pos.y > w.surfaceY + 0.02) return false;
-    if (this.canSkim(w.surfaceY)) {
-      this.startSkim(w.surfaceY);
+    if (!w || this.pos.y > w.surfaceY + 0.02) {
+      this.dryPrev = true;
+      return false;
+    }
+    // "dry" = not yet wading-capped: a film under the wading threshold (or a run already going) still counts as the bank
+    const entry = this.dryPrev;
+    this.dryPrev = this.pos.y >= w.surfaceY - LOCAL.wadeMinDepth;
+    if (this.canSkim(w.surfaceY, entry ? LOCAL.waterRunEntryDepth : MOVE.skimSurfaceTol)) {
+      this.startSkim(w.surfaceY, entry);
       return true;
     }
     if (this.speedXZ() < MOVE.skimMinSpeed) this.skimSpent = false; // the sunk run is really over: a new one may start later
@@ -1177,12 +1197,12 @@ export class Motor implements MotorView {
    * skimSurfaceTol of the surface (a real crossing or near-surface contact — never from the bed), and the standing body
    * at the surface plus the vertical path up to it free of solids.
    */
-  private canSkim(surfaceY: number): boolean {
+  private canSkim(surfaceY: number, tol: number = MOVE.skimSurfaceTol): boolean {
     // a water run starts only from the player's own speed — never from an attack's forced velocity (a running one is kept)
     if (this.driven) return false;
     if (this.speedXZ() < MOVE.skimMinSpeed || this.skimSpent) return false;
     if (this.skimRun && this.skimT >= MOVE.skimTime - EPS) return false;
-    if (this.pos.y < surfaceY - MOVE.skimSurfaceTol) return false;
+    if (this.pos.y < surfaceY - tol) return false;
     const lo = Math.min(this.pos.y, surfaceY);
     const hi = Math.max(this.pos.y, surfaceY) + STAND_HEIGHT;
     const b = this.bounds(STAND_HEIGHT, { x: this.pos.x, y: lo, z: this.pos.z });
@@ -1190,7 +1210,7 @@ export class Motor implements MotorView {
     return this.ctx.physics.isFree(b);
   }
 
-  private startSkim(surfaceY: number): void {
+  private startSkim(surfaceY: number, rise = false): void {
     this.skimming = true;
     if (!this.skimRun) {
       this.skimRun = true;
@@ -1198,7 +1218,9 @@ export class Motor implements MotorView {
       this.skimJoinUp = 0;
     }
     this.wading = false;
-    this.pos.y = surfaceY;
+    // W-ENTRY: from the bed the body RISES to the surface at a bounded rate (the run counts from this tick: no wading cap)
+    this.skimRising = rise && surfaceY - this.pos.y > LOCAL.skimRisePerTick;
+    this.pos.y = this.skimRising ? this.pos.y + LOCAL.skimRisePerTick : surfaceY;
     this.vel.y = 0;
     this.grounded = true;
     this.crawling = false;
@@ -1265,6 +1287,35 @@ export class Motor implements MotorView {
       this.canCoyote = false;
       this.setMode('air');
       return;
+    }
+    if (this.skimRising) {
+      // W-ENTRY: still rising from the bed to the surface — ≤ LOCAL.skimRisePerTick per tick, into a free column only
+      const up = w.surfaceY - this.pos.y;
+      if (up > 0) {
+        const col = this.bounds(STAND_HEIGHT, { x: this.pos.x, y: this.pos.y, z: this.pos.z });
+        col.max.y = w.surfaceY + STAND_HEIGHT;
+        if (!ph.isFree(col)) {
+          // something over the water (a deck, a body): the run ends here, on the bed — he wades on
+          this.skimming = false;
+          this.skimRising = false;
+          this.skimSpent = true;
+          this.grounded = true;
+          this.canCoyote = false;
+          return;
+        }
+        const step = Math.min(LOCAL.skimRisePerTick, up);
+        this.pos.y += step;
+        this.skimRising = up > LOCAL.skimRisePerTick;
+        this.grounded = true;
+        this.footT -= dt;
+        if (this.footT <= 0) {
+          this.footT += LOCAL.footSprint;
+          this.ctx.events.emit('footstep', { id: this.id, pos: { ...this.pos }, run: true, surface: 'water' });
+          this.splash(MOVE.splashSkim);
+        }
+        return;
+      }
+      this.skimRising = false;
     }
     // follow the surface only up to skimFollowSlope, and only into a free pose (review S1) — M-WATER: and across a
     // surface STEP of up to LOCAL.waterRunStep between two water records or along a riffle (a few cm where a river
