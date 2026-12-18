@@ -700,6 +700,11 @@ export interface HudView {
   /** Chest of the foe a throw (shuriken E or Fire R) would hit now, with no lock-on (the shared auto-target pick);
    *  null/absent when there is none. The HUD marks it so the player sees who a throw will hit before throwing. */
   throwTarget?: Vec3 | null;
+  /** Fire's own auto-target (chest), published only when Fire is ready and its target differs from `throwTarget` (a fat
+   *  bolt and a dropping shuriken can meet different bodies first; each weapon resolves its own). The HUD draws it as a
+   *  second, flame-tinted mark, distinct from the throw mark and lock-on. Absent/null = Fire's target is the one
+   *  `throwTarget` shows, or Fire has none. */
+  fireTarget?: Vec3 | null;
   paused: boolean;
   dead: boolean;
   /**
