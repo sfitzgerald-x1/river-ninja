@@ -59,14 +59,72 @@ describe('InkVfx', () => {
     bus.emit('shake', { trauma: 5 }); vfx.update(0.01, [], 0.24);
     expect(vfx.shakeOffset().x).not.toBe(0); bus.emit('playerRespawn', { pos });
     expect(vfx.shakeOffset()).toMatchObject(v3()); expect(stamps.count).toBe(0);
-    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(2);
+    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(3);
     vfx.dispose(); expect(scene.children).toHaveLength(0);
+  });
+
+  it('keeps the release origin and lays rings and earlier decals tangent to a slope', () => {
+    const { bus, vfx, scene, ribbons, stamps } = harness();
+    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+    expect(decals.renderOrder).toBeLessThan(ribbons.renderOrder);
+    expect(ribbons.renderOrder).toBeLessThan(stamps.renderOrder);
+    const n = new T.Vector3(-0.6, 0.8, 0);
+    const sample = vi.fn(() => ({ y: 1.75, normal: n }));
+    vfx.setGroundSampler(sample);
+    vfx.update(0, [{ id: 2, grounded: true, pos: v3(0, 0, 0) } as CharacterView], 0);
+    bus.emit('chargeRelease', { ownerId: 2, pos, radius: 3, charge: 1 });
+    bus.emit('hit', { targetId: 2, attackerId: 1, pos, damage: 1, dir: up, heavy: false, killed: false, kind: 'swipe' });
+    expect(sample).toHaveBeenCalledWith(pos.x, pos.z, pos.y);
+    const m = new T.Matrix4();
+    for (const time of [0.05, 0.1]) {
+      vfx.update(0.05, [], time);
+      for (const batch of [decals, ribbons]) {
+        batch.getMatrixAt(0, m);
+        const origin = new T.Vector3(pos.x, batch === decals ? 1.75 : pos.y, pos.z);
+        const delta = new T.Vector3().setFromMatrixPosition(m).sub(origin);
+        expect(delta.normalize().dot(n)).toBeCloseTo(1);
+        for (let i = 0; i < 2; i++) expect(new T.Vector3().setFromMatrixColumn(m, i).dot(n)).toBeCloseTo(0);
+      }
+    }
+    expect(sample).toHaveBeenCalledTimes(2);
+    bus.emit('playerRespawn', { pos }); expect(decals.count).toBe(0);
+  });
+
+  it('runs projectile travel and warnings on the simulation clock at half speed and hit-stop', () => {
+    const { bus, vfx, stamps } = harness();
+    vfx.update(0, [], 20);
+    bus.emit('throw', { ownerId: 1, pos, vel: v3(10, 0, 0), projectileId: 3 });
+    bus.emit('enemyTelegraph', { enemyId: 2, pos, kind: 'slash', duration: 0.3 });
+    const m = new T.Matrix4();
+    for (const dt of [0.4, 0.6]) {
+      vfx.update(dt, [], 20.2);
+      expect(stamps.count).toBe(3);
+      stamps.getMatrixAt(0, m);
+      expect(m.elements[12] + m.elements[0] / 2).toBeCloseTo(pos.x + 2);
+    }
+    vfx.update(0.22, [], 20.31); expect(stamps.count).toBe(1);
+    vfx.update(0.54, [], 20.85); expect(stamps.count).toBe(0);
+  });
+
+  it('preserves active charges and warnings across cosmetic bursts until release', () => {
+    const { bus, vfx, ribbons, stamps, ctx } = harness();
+    const owner = { id: 1, pos, anim: 'chargeWindup', hp: 5, charge: 0.5 } as CharacterView;
+    bus.emit('chargeStart', { pos, ownerId: 1 });
+    bus.emit('enemyTelegraph', { enemyId: 2, pos, kind: 'slash', duration: 1 });
+    bus.emit('awareness', { enemyId: 2, pos, level: 'alert' });
+    for (let i = 0; i < 150; i++) bus.emit('land', { id: i, pos, impact: 25 });
+    vfx.update(0.6, [owner], 0.6);
+    const project = vi.fn(() => ({ visible: false, x: 0, y: 0 }));
+    vfx.drawScreen(ctx, 640, 480, 0.6, project);
+    expect(project).toHaveBeenCalledOnce(); expect(ribbons.count).toBe(2); expect(stamps.count).toBe(4);
+    bus.emit('chargeRelease', { ownerId: 1, pos, radius: 3, charge: 1 });
+    vfx.update(0.6, [owner], 1.2); expect(ribbons.count).toBe(0);
   });
 
   it('caps burst workloads and removes only the impacted trail', () => {
     const { bus, vfx, scene, stamps } = harness();
     for (let i = 0; i < 150; i++) bus.emit('land', { id: i, pos, impact: 25 });
-    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(2);
+    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(3);
     expect(stamps.count).toBeLessThanOrEqual(stamps.instanceMatrix.count);
     bus.emit('playerRespawn', { pos });
     for (let i = 1; i <= 2; i++) bus.emit('throw', { ownerId: 1, pos, vel: up, projectileId: i });
