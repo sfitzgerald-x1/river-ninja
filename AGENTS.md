@@ -49,6 +49,7 @@ renderer interfaces (`WorldRenderer`, `PostProcessor`, `CharacterRenderer`, `Vfx
 | Combat & weapons (Opus) | `src/mechanics/combat/**`, `pages/combat.html`, `src/poc/combat/**` |
 | Enemy AI & stealth (Opus) | `src/mechanics/enemies/**`, `pages/enemies.html`, `src/poc/enemies/**` |
 | Shogun boss & fort (Opus) | `src/mechanics/boss/**`, `pages/boss.html`, `src/poc/boss/**` |
+| Phantom ninja class (Opus, boss coder) | `src/mechanics/phantom/**`, `pages/phantom.html`, `src/poc/phantom/**` |
 | World construction (Opus) | `src/world/**`, `pages/world.html`, `src/poc/world/**` |
 | World art / art direction (Astra) | `src/render/world/**`, `public/nature/**` + `scripts/build-nature.mjs` (CC0 tree models, see below), `src/render/ink/**` (shared ink shaders/materials/post), `docs/art/**`, `pages/world-art.html`, `src/poc/world-art/**` |
 | Characters & scarf (Astra) | `src/render/characters/**`, `public/models/**` (built by captain's `scripts/build-models.mjs`; ask to change the clip list), `pages/characters.html`, `src/poc/characters/**` |
