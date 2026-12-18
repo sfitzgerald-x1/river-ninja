@@ -40,7 +40,7 @@ import { deliverHit, EVADED, Health, makeHit, NO_HIT, poiseOf, type HitResultEx 
 import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type ShurikenSpec } from '../../shared/enemy';
 import { fireField, type FireSpec } from '../../shared/fire';
 import { bodyInHazardAt, restoreStep, snapStep } from '../shared/stepguard';
-import { armourMul } from '../../shared/damage';
+import { armourMul, isThrownHit } from '../../shared/damage';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInSphere, targetsInWedge, type Wedge } from '../../shared/hitbox';
 import { applyGravity, placeOnGround } from '../../shared/kinematics';
 import { canSee, stealthOf } from '../../shared/perception';
@@ -317,6 +317,11 @@ export class ShogunMaster implements BossActor {
   private boltNotices: { pos: Vec3; vel: Vec3 }[] = [];
   private unreachableT = 0;
   private unreachable = false;
+  /** (job 3.7b, plan §11.13) after his UNREACHABLE reset the same player cannot re-engage him by sight or a thrown hit;
+   *  it ends when he is home and the player stands on ground he can reach, the player is beyond his leash, or a real
+   *  MELEE hit of the player's lands. */
+  private latched = false;
+  private latchCheckAt = -Infinity;
   private reachAt = -Infinity;
   private reachCache = true;
   private limboSince = -Infinity;
@@ -485,7 +490,7 @@ export class ShogunMaster implements BossActor {
 
   // ---------------------------------------------------------------- engagement
   private engage(ctx: SimContext): void {
-    if (this.engaged || !this.alive() || this.state === 'limbo') return;
+    if (this.engaged || !this.alive() || this.state === 'limbo' || this.latched) return;
     this.engaged = true;
     if (this.state === 'dormant' || this.state === 'waiting' || this.state === 'return') this.setState('idle');
     this.cooldown = 0.6;
@@ -498,6 +503,7 @@ export class ShogunMaster implements BossActor {
     const midTeleport = this.bodyless();
     this.cancelAttack(ctx);
     this.engaged = false;
+    this.latched = false; // (job 3.7b) only the UNREACHABLE reset latches him (trackReach sets it after this)
     this.health.hp = this.health.max;
     this.phase = 1;
     this.roarsDue = 0;
@@ -585,7 +591,13 @@ export class ShogunMaster implements BossActor {
     if (this.bodyless()) return EVADED;
     if (this.untouchable()) return { applied: false, damage: 0, killed: false }; // the roar / the sidestep: deflect
     // an UNREACHABLE player cannot farm him: projectiles are cut out of the air (shared delivery emits the deflect)
-    if (this.unreachable && hit.kind === 'shuriken') return { applied: false, damage: 0, killed: false };
+    if (this.unreachable && isThrownHit(hit)) return { applied: false, damage: 0, killed: false }; // shurikens AND the player's thrown Fire
+    if (this.latched) {
+      // (job 3.7b) latched: thrown hits and burn ticks are cut (no damage, no re-engagement); a real MELEE hit lands and
+      // ends the latch
+      if (isThrownHit(hit) || (hit.kind === 'fire' && poiseOf(hit) === 0)) return { applied: false, damage: 0, killed: false };
+      this.latched = false;
+    }
     const levitating = this.state === 'levitate' || this.state === 'cast';
     const ambush = this.state === 'dormant' && !this.ambushUsed && isAmbushHit(ctx, this, hit);
     if (ambush) this.ambushUsed = true;
@@ -600,11 +612,7 @@ export class ShogunMaster implements BossActor {
       this.lastKnown = ctx.actors.find((a) => a.id === hit.attackerId)?.pos ?? hit.pos;
       this.engage(ctx);
     }
-    // the player's Fire burst pushes him (his own resistance: half)
-    if (hit.kind === 'fire') {
-      this.vel.x += hit.knockback.x * 0.5;
-      this.vel.z += hit.knockback.z * 0.5;
-    }
+    // (job 3.7b) thrown Fire never displaces a boss: poise only, zero impulse
     if (r.killed) {
       this.die(ctx);
       return { applied: true, damage: r.damage, killed: true };
@@ -682,7 +690,22 @@ export class ShogunMaster implements BossActor {
     this.unreachableT += ctx.dt;
     if (this.unreachableT >= MASTER_AI.unreachableAfter) this.unreachable = true;
     const free = this.state === 'idle' || this.state === 'recover' || this.state === 'waiting' || this.state === 'return';
-    if (this.unreachableT >= MASTER_AI.unreachableReset - 1e-9 && free) this.disengage(ctx);
+    if (this.unreachableT >= MASTER_AI.unreachableReset - 1e-9 && free) {
+      this.disengage(ctx);
+      this.latched = true; // (job 3.7b) the perched player cannot farm him after the reset
+    }
+  }
+  /** (job 3.7b) the latch's end conditions, checked every 0.15 s while latched and disengaged. */
+  private checkLatch(ctx: SimContext): void {
+    if (!this.latched || this.engaged || ctx.time < this.latchCheckAt) return;
+    this.latchCheckAt = ctx.time + 0.15;
+    const p = ctx.player;
+    if (!p || !p.alive() || distXZ(p.pos, this.post) > M.leash) {
+      this.latched = false;
+      return;
+    }
+    const home = this.state === 'waiting' || this.state === 'dormant';
+    if (home && !this.bodyless() && this.reachable(ctx, p.pos)) this.latched = false;
   }
   private updatePhase(ctx: SimContext): void {
     const f = this.health.hp / this.health.max;
@@ -745,6 +768,7 @@ export class ShogunMaster implements BossActor {
       this.boltNotices = [];
       for (const n of ns) this.onPlayerBolt(ctx, n.pos, n.vel);
     }
+    this.checkLatch(ctx);
     // the encounter's end is decided BEFORE any state runs: the player dead or gone, or outside the hall too long
     // (paused while he is phased: lost, not gone)
     if (this.engaged) {
