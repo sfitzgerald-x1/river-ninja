@@ -53,22 +53,21 @@ export function fireLeavesPath(ctx: SimContext, from: Vec3, to: Vec3, o: FirePat
     }
   const edgeOpen = (a: number, b: number): boolean => {
     if (burnt[a] || burnt[b]) return false;
-    const ai = Math.floor(a / nz);
-    const aj = a % nz;
-    const bi = Math.floor(b / nz);
-    const bj = b % nz;
-    const ya = groundY[a];
-    const yb = groundY[b];
+    return segOpen(cx(Math.floor(a / nz)), cz(a % nz), groundY[a], cx(Math.floor(b / nz)), cz(b % nz), groundY[b]);
+  };
+  // a supported, player-wide, unburnt, hazard-free connection between two ground points
+  const segOpen = (ax: number, az: number, ya: number, bx: number, bz: number, yb: number): boolean => {
+    if (!Number.isFinite(ya) || !Number.isFinite(yb)) return false;
     if (Math.abs(ya - yb) > MOVE.stepHeight + 0.05) return false;
-    const mx = (cx(ai) + cx(bi)) / 2;
-    const mz = (cz(aj) + cz(bj)) / 2;
+    const mx = (ax + bx) / 2;
+    const mz = (az + bz) / 2;
     const gm = ctx.physics.groundHeight(mx, mz, Math.max(ya, yb) + 0.5).y;
     if (!Number.isFinite(gm) || Math.max(ya, yb) - gm > MOVE.stepHeight + 0.05) return false; // a gap between the cells
     if (burnsAt(mx, gm, mz)) return false;
     const y0 = Math.max(ya, yb) + 0.3;
     const box = {
-      min: { x: Math.min(cx(ai), cx(bi)) - hw, y: y0, z: Math.min(cz(aj), cz(bj)) - hw },
-      max: { x: Math.max(cx(ai), cx(bi)) + hw, y: y0 + 1.3, z: Math.max(cz(aj), cz(bj)) + hw },
+      min: { x: Math.min(ax, bx) - hw, y: y0, z: Math.min(az, bz) - hw },
+      max: { x: Math.max(ax, bx) + hw, y: y0 + 1.3, z: Math.max(az, bz) + hw },
     };
     if (!ctx.physics.isFree(box)) return false;
     // a hazard is not a route: the player's footprint along the edge must touch no kill volume / deep water
@@ -84,14 +83,28 @@ export function fireLeavesPath(ctx: SimContext, from: Vec3, to: Vec3, o: FirePat
   const q = new Int32Array(nx * nz);
   let head = 0;
   let tail = 0;
-  q[tail++] = start;
-  seen[start] = 1;
+  // the flood starts from the player's ACTUAL position (a cell centre next to a wall may be unusable for a player-wide
+  // edge while the player himself has room): it seeds every neighbouring cell it can step to
+  const fromY = ctx.physics.groundHeight(from.x, from.z, from.y + 0.5).y;
+  const si = Math.floor(start / nz);
+  const sj = start % nz;
+  for (let a = si - 1; a <= si + 1; a++)
+    for (let b = sj - 1; b <= sj + 1; b++) {
+      if (a < 0 || b < 0 || a >= nx || b >= nz) continue;
+      const kk = a * nz + b;
+      if (seen[kk] || (burnt[kk] && kk !== start) || !segOpen(from.x, from.z, fromY, cx(a), cz(b), groundY[kk])) continue;
+      seen[kk] = 1;
+      q[tail++] = kk;
+    }
+  const goalY = ctx.physics.groundHeight(to.x, to.z, to.y + 0.5).y;
   burnt[start] = 0; // the player stands where he stands (in an EXISTING patch he may walk out; the candidate was checked above)
   while (head < tail) {
     const k = q[head++];
     const i = Math.floor(k / nz);
     const j = k % nz;
-    if (Math.abs(i - gi) + Math.abs(j - gj) <= 1) return true;
+    // success needs a VALIDATED final edge — supported, player-wide — from the reached cell to the goal's actual
+    // position (adjacency is not enough: a thin wall may stand between them)
+    if (Math.abs(i - gi) <= 1 && Math.abs(j - gj) <= 1 && !burnt[k] && segOpen(cx(i), cz(j), groundY[k], to.x, to.z, goalY)) return true;
     for (const [di, dj] of [
       [1, 0],
       [-1, 0],

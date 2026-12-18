@@ -15,6 +15,7 @@
 //   from its post (it holds the edge facing the player, then walks back and re-guards).
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
+import { restoreStep, snapStep } from '../boss/shared/stepguard';
 import { angleDiff, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { hazardAt, NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
@@ -1340,15 +1341,21 @@ export class HeavyActor implements EnemyActor {
     }
     this.vel.y = applyGravity(this.vel.y, dt);
     const beforeMove = { ...this.pos };
+    const snap = snapStep(this.pos, this.vel, this.grounded);
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     this.grounded = c.grounded;
     if (!this.dead && this.enteredHazard(ctx, beforeMove)) {
-      // the collision-RESOLVED pose never enters a hazard zone its body was not already in: back to where it was
-      this.pos.x = beforeMove.x;
-      this.pos.z = beforeMove.z;
-      this.vel.x = 0;
-      this.vel.z = 0;
+      // the collision-RESOLVED pose (judged at its resolved height) never enters a hazard zone its body was not already
+      // in. A rejected GROUNDED step (a step-up included) puts the whole pose back — x, y, z, vertical velocity,
+      // grounded (shared rule with the Shogun master: boss/shared/stepguard.ts); an airborne fall keeps only x / z back
+      if (snap.grounded) this.grounded = restoreStep(this.pos, this.vel, snap);
+      else {
+        this.pos.x = beforeMove.x;
+        this.pos.z = beforeMove.z;
+        this.vel.x = 0;
+        this.vel.z = 0;
+      }
     }
     this.steer.observeWalls(c.walls);
     if (this.dead) return;

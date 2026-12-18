@@ -39,6 +39,7 @@ import { blinkSpotOk, findPortal, gateSideOf, handoffGapFor, handoffPoint, safeP
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, poiseOf, type HitResultEx } from '../../shared/damage';
 import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type ShurikenSpec } from '../../shared/enemy';
 import { fireField, type FireSpec } from '../../shared/fire';
+import { bodyInHazardAt, restoreStep, snapStep } from '../shared/stepguard';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInSphere, targetsInWedge, type Wedge } from '../../shared/hitbox';
 import { applyGravity, placeOnGround } from '../../shared/kinematics';
 import { canSee, stealthOf } from '../../shared/perception';
@@ -84,7 +85,8 @@ export const MASTER_AI = {
   hesitateOnce: true as boolean,
   tempoFeint: 0.25, // M2.2: share of tempo commits that open with a feint (the real chain follows it)
   plantCut1: 0.12 as number | null, // M2.2: a fixed plant before the chain's FIRST cut (null: the seeded plant range)
-  cutAhead: 0.8, // M2.2: cut 1 is measured from the end of its own step, up to this far (0: from where he stands)
+  cutAhead: 0, // M2.2 knob: cut 1 measured from the end of its own step up to this far — 0 (M2.3): with 0.8 the roll
+  // window of cut 1 shrank 28 → 17 frames; the deeper close-in + the 0.12 s plant already catch a backing walker (20 / 20)
   feintEvery: 4, // s at least between feints (a half-step in that commits to nothing)
   feintTime: 0.36, // s in and back
   feintSpeed: 4.5,
@@ -1134,8 +1136,19 @@ export class ShogunMaster implements BossActor {
     }
     // M2.1 — PRESSURE: the answers come before any footwork
     if (this.grounded && this.seen) {
+      // (d) FIRST: a heavy / sprint attack started in his face is WATCHED (hit or whiff is told at its end — a whiff is
+      // countered); the generic opening below must not pre-empt it
+      {
+        const f0 = forwardFromYaw(this.yaw);
+        const pa0 = p.view().anim;
+        const big0 = pa0 === 'heavyAttack' || pa0 === 'sprintAttack';
+        if (big0 && !this.whiffWatch && d <= MASTER_AI.whiffRange && ((tp.x - this.pos.x) * f0.x + (tp.z - this.pos.z) * f0.z) / (d || 1) > 0.5) {
+          this.whiffWatch = true;
+          this.whiffHit = false;
+        }
+      }
       // (a) a real opening (the player recovering from a swing / throw / landing) is taken at once
-      if (this.opening(p) && d <= MASTER_AI.chainRange + 0.6) {
+      if (!this.whiffWatch && this.opening(p) && d <= MASTER_AI.chainRange + 0.6) {
         this.startChain(ctx);
         return;
       }
@@ -1330,7 +1343,8 @@ export class ShogunMaster implements BossActor {
     const a = p.view().anim;
     const swing = a === 'swipe' || a === 'airSwipe' || a === 'chargeSpin' || a === 'heavyAttack' || a === 'sprintAttack' || a === 'slideAttack' || a === 'launcher';
     if (swing && this.lastCtx && this.lastCtx.time - this.hitByPlayerAt < 0.45) return false;
-    return a === 'swipe' || a === 'airSwipe' || a === 'chargeSpin' || a === 'throw' || a === 'dropLand' || a === 'land' || a === 'cast' || a === 'heavyAttack' || a === 'sprintAttack' || a === 'slideAttack' || a === 'launcher';
+    if (a === 'heavyAttack' || a === 'sprintAttack') return false; // watched by the whiff counter instead
+    return a === 'swipe' || a === 'airSwipe' || a === 'chargeSpin' || a === 'throw' || a === 'dropLand' || a === 'land' || a === 'cast' || a === 'slideAttack' || a === 'launcher';
   }
   private playerOpen(p: Actor): boolean {
     const a = p.view().anim;
@@ -1625,8 +1639,47 @@ export class ShogunMaster implements BossActor {
       flatTime: 10,
       life: l / v + 0.6,
     };
-    const proj = throwShuriken(ctx, this.deps.shuriken, spec);
+    const proj = throwShuriken(ctx, (c2, s2) => this.gateBolt(this.deps.shuriken(c2, s2)), spec);
     this.bolts.push({ p: proj, last: { ...from } });
+  }
+  /**
+   * B-1: a bolt's hit on the player goes through HIS gate at the actual contact (as the Bandit King's cleaver): the
+   * contact is RECORDED (the gate stamped) before the hit is delivered — a hit the player's mercy then refuses still
+   * closes it; a WITHHELD bolt (the gate shut) passes as evaded and fizzles at once, without igniting.
+   */
+  private gateBolt(p: ProjectileLike): ProjectileLike {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const self = this;
+    let wrapped: ProjectileLike;
+    const update = (ctx: SimContext): void => {
+      const player = ctx.player;
+      if (!player) return p.update(ctx);
+      const gated = new Proxy(player, {
+        get(t, k) {
+          if (k === 'receiveHit')
+            return (hit: HitInfo, c: SimContext) => {
+              if (!self.gateOpen(c)) {
+                (p as unknown as { cut?(): void }).cut?.();
+                self.bolts = self.bolts.filter((b) => b.p !== wrapped); // fizzled: no patch
+                return { applied: false, evaded: true, killed: false, damage: 0 };
+              }
+              self.lastPlayerDamage = c.time; // stamped BEFORE the delivery (mercy may still refuse it)
+              return t.receiveHit(hit, c);
+            };
+          const v = Reflect.get(t, k, t);
+          return typeof v === 'function' ? v.bind(t) : v;
+        },
+      });
+      p.update({ ...ctx, player: gated, actors: ctx.actors.map((a) => (a === player ? gated : a)) });
+    };
+    wrapped = new Proxy(p, {
+      get(t, k) {
+        if (k === 'update') return update;
+        const v = Reflect.get(t, k, t);
+        return typeof v === 'function' ? v.bind(t) : v;
+      },
+    });
+    return wrapped;
   }
   /** Each bolt lights the ground where it ends (stuck, hit, or expired). */
   private trackBolts(ctx: SimContext): void {
@@ -1917,16 +1970,15 @@ export class ShogunMaster implements BossActor {
     this.vel.y = applyGravity(this.vel.y, dt);
     const body: Body = { pos: this.pos, vel: this.state === 'rush' ? { x: 0, y: this.vel.y, z: 0 } : this.vel, radius: MR, height: MH };
     const before = { ...this.pos };
-    const wasOk = this.grounded && this.footOk(ctx, before);
+    const snap = snapStep(this.pos, this.vel, this.grounded);
+    const wasOk = this.grounded && this.footOk(ctx, before) && !bodyInHazardAt(ctx, before, MR, MH);
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     this.grounded = c.grounded;
-    // footwork (walks, side-steps, curved approaches, feint half-steps): the collision-RESOLVED footprint never enters a
-    // hazard or fire it was not already in — the step is rolled back
-    if (wasOk && (before.x !== this.pos.x || before.z !== this.pos.z) && !this.footOk(ctx, this.pos)) {
-      this.pos.x = before.x;
-      this.pos.z = before.z;
-      this.vel.x = 0;
-      this.vel.z = 0;
+    // footwork (walks, step-ups, side-steps, curved approaches, feint half-steps): the collision-RESOLVED pose — judged at
+    // its RESOLVED height — never enters a hazard or fire it was not already in; a rejected grounded step puts the whole
+    // pose back (x, y, z, vertical velocity, grounded) — shared rule with the heavy (boss/shared/stepguard.ts)
+    if (wasOk && (before.x !== this.pos.x || before.y !== this.pos.y || before.z !== this.pos.z) && (bodyInHazardAt(ctx, this.pos, MR, MH) || !this.footOk(ctx, this.pos))) {
+      this.grounded = restoreStep(this.pos, this.vel, snap);
     }
     this.steer.observeWalls(c.walls);
   }
