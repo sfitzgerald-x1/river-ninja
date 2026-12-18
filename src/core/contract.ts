@@ -311,6 +311,10 @@ export interface Backdrop {
   /** Exponential fog density (mist), e.g. 0.006. */
   fog: number;
   seed: number;
+  /** Optional snow by altitude: world heights (m) where snow begins (`line`) and reaches full intensity (`full`), ramping
+   *  linearly between (full > line). Purely visual: World Art accumulates snow on up-facing surfaces and VFX draws falling
+   *  flakes, both reading `snowAt(level, y)` from core so they agree. Absent = no snow anywhere. */
+  snow?: { line: number; full: number };
 }
 
 /** A waterfall. `lip` = world point at the centre of the lip, at the upper water surface; `foot` = world point at the
