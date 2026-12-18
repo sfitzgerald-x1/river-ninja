@@ -2781,6 +2781,11 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
     const r = b.terrainRange(rectXZ(sb.box.min.x, sb.box.min.z, sb.box.max.x, sb.box.max.z));
     b.solid(box3(sb.box.min.x, r.min - 0.3, sb.box.min.z, sb.box.max.x, sb.box.max.y, sb.box.max.z), 'wood', { tag: 'seal' });
   }
+  // SNOW by altitude (as the level sets it: the first flurries at the Hollow Ronin's shrine, full before the temple
+  // gate's plaza): line = the third arena's floor + 1 m, full = the plaza − 1 m
+  const arenasY = layout.stops.filter((q) => q.boss && q.pad).map((q) => q.y);
+  const plazaY = layout.stops.find((q) => q.kind === 'gate')?.y;
+  const snow = arenasY.length >= 3 && plazaY !== undefined ? { line: arenasY[2] + 1, full: plazaY - 1 } : undefined;
   const biome = ascentBiome(b.terrain, info);
   let slopeForest: Record<string, number> = {};
   if (opts.trees !== false) {
@@ -2800,7 +2805,7 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
   if (opts.trees !== false) {
     // the coverage rule: undergrowth in every walkable cell that is not designated open
     const gi = info.grid;
-    plantUndergrowth(b, biome, designatedOpen(info, water.river), new Rng(seed * 104651 + 3), info.keepOut, (x, z) => info.pathD[clamp(Math.round((z - gi.originZ) / gi.cellSize), 0, gi.rows - 1) * gi.cols + clamp(Math.round((x - gi.originX) / gi.cellSize), 0, gi.cols - 1)] <= FOLIAGE_REACH, (x, z) => b.th(x, z) - info.shelf(x, z));
+    plantUndergrowth(b, biome, designatedOpen(info, water.river), new Rng(seed * 104651 + 3), info.keepOut, (x, z) => info.pathD[clamp(Math.round((z - gi.originZ) / gi.cellSize), 0, gi.rows - 1) * gi.cols + clamp(Math.round((x - gi.originX) / gi.cellSize), 0, gi.cols - 1)] <= FOLIAGE_REACH, (x, z) => b.th(x, z) - info.shelf(x, z), snow?.line);
     // thicket zones over the canes (bamboo hides you): 4 × 4 m cells holding a cane, merged along x while the ground
     // under the merged box spans ≤ 3 m (a patch follows the ground: top ≤ 5 m over its lowest point)
     const cells = new Map<number, { x: number; z: number }>();
@@ -2840,11 +2845,6 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
     }
   }
   b.zone('killVolume', box3(B.x0 - 30, -90, B.z0 - 30, B.x1 + 30, -30, B.z1 + 30), 'below-world');
-  // SNOW by altitude (as the level sets it: the first flurries at the Hollow Ronin's shrine, full before the temple
-  // gate's plaza): line = the third arena's floor + 1 m, full = the plaza − 1 m
-  const arenasY = layout.stops.filter((q) => q.boss && q.pad).map((q) => q.y);
-  const plazaY = layout.stops.find((q) => q.kind === 'gate')?.y;
-  const snow = arenasY.length >= 3 && plazaY !== undefined ? { line: arenasY[2] + 1, full: plazaY - 1 } : undefined;
   const level = b.build(bounds, { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: 0.12, y: 0.34, z: 0.93 }, fog: 0.004, seed, ...(snow ? { snow } : {}) });
   withFalls(level).falls = water.falls.map((f) => ({ lip: { ...f.lip }, foot: { ...f.foot }, dir: { ...f.dir }, halfWidth: f.halfWidth, drop: f.drop }));
   const t4 = performance.now();
@@ -4388,6 +4388,9 @@ export function plantUndergrowth(
   near?: (x: number, z: number) => boolean,
   /** The ground's height over its shelf at x/z (`info.shelf`): the slope dressing thins with it. Omitted: all "low". */
   rise?: (x: number, z: number) => number,
+  /** Backdrop.snow.line (m): above it leg 4's undergrowth is BAMBOO AND SNOW only (the user) — SASA (dwarf bamboo
+   *  grass, `grass` tagged 'sasa' for World Art), no ferns or shrubs. Omitted: no snow rule. */
+  snowLine?: number,
 ): Record<string, number> {
   const t = b.terrain;
   const cs = 2;
@@ -4510,7 +4513,8 @@ export function plantUndergrowth(
         const tag = tags[rng.int(0, tags.length - 1)];
         // (leg 3 is MAPLE turning: its undergrowth — the ravine's rims included — is low autumn maple scrub, not green
         // fronds, with some grass)
-        if (bm.kind === 'maple' && rng.chance(0.65)) add('maple', x + ox + rng.range(-0.3, 0.3), z + rng.range(-0.6, 0.6), 'shrub', rng.range(0.28, 0.45));
+        if (snowLine !== undefined && bm.kind === 'bamboo' && b.th(x, z) > snowLine) add('grass', x + ox + rng.range(-0.3, 0.3), z + rng.range(-0.6, 0.6), 'sasa', rng.range(0.7, 1.1));
+        else if (bm.kind === 'maple' && rng.chance(0.65)) add('maple', x + ox + rng.range(-0.3, 0.3), z + rng.range(-0.6, 0.6), 'shrub', rng.range(0.28, 0.45));
         else add('grass', x + ox + rng.range(-0.3, 0.3), z + rng.range(-0.6, 0.6), tag === 'grass' || bm.kind === 'maple' ? undefined : tag, rng.range(0.8, 1.3));
       }
     }
