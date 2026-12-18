@@ -665,7 +665,9 @@ describe('3D character renderer', () => {
   it.each([
     { range: 3, sample: 1, release: 0 },
     { range: 3.6, sample: 4, release: 0 },
+    { range: 28, sample: 1, release: 55 },
     { range: 28, sample: 1, release: 62 },
+    { range: 28, sample: 1, release: 63 },
     { range: 28, sample: 1, release: 70 },
   ])(
     'keeps steps reachable with $range m target, render stride $sample and release $release',
@@ -678,7 +680,7 @@ describe('3D character renderer', () => {
       const first = range === 3 ? 5 : 8;
       let lifts = 0,
         contacts = 0;
-      for (let i = -8; i <= (release ? release + 33 : 60); i++) {
+      for (let i = -8; i <= (release ? release + 73 : 60); i++) {
         const start = release
           ? i < 18
             ? 0
@@ -726,7 +728,7 @@ describe('3D character renderer', () => {
                 ? Math.min(3.825, Math.max(0, i - 19))
                 : start === release
                   ? Math.max(3.825, 8 - (Math.max(0, t - 14) * 7) / 6)
-                  : 4.825;
+                  : Math.min(8.5, 4.825 + t);
         }
         v.pos.z += (0.35 * speed + 0.65 * v.vel.z) * FIXED_DT;
         v.vel.z = speed;
@@ -739,7 +741,15 @@ describe('3D character renderer', () => {
             .add(v.pos);
           const q = prev[j];
           if (i >= 0) {
-            expect(p.y).toBeLessThan(0.2);
+            if (v.anim === 'run') {
+              if (t === 0) {
+                // Preserve the lead shoe's forward arc, not just the other
+                // shoe's anchor. A fresh run clip starts on the wrong leg.
+                expect(p.z - q.z).toBeGreaterThan(-0.003);
+                expect(Math.abs(p.x - q.x)).toBeLessThan(0.035);
+              }
+              expect(Math.hypot(p.x - q.x, p.z - q.z)).toBeLessThan(0.41);
+            } else expect(p.y).toBeLessThan(0.2);
             expect(Math.abs(p.y - q.y)).toBeLessThan(0.17);
             if (p.y < 0.03 && q.y < 0.03) {
               contacts++;
@@ -756,6 +766,30 @@ describe('3D character renderer', () => {
       rig.dispose();
     },
   );
+  it('releases an unreachable support even if a hitch skipped the whole plant window', () => {
+    const rig = new Rig(library, 'player'),
+      v = hero();
+    rig.pose(v, FIXED_DT * 4);
+    v.anim = 'swipe';
+    v.plantAt = 0.133;
+    v.pos.z = 0.55;
+    const previous = new T.Vector3();
+    for (const i of [3, 7, 11, 15]) {
+      v.animProgress = i / 18;
+      v.animTime = i / 60;
+      rig.pose(v, FIXED_DT * 4);
+      const toe = new T.Vector3().setFromMatrixPosition(rig.parts.footR.matrixWorld);
+      if (i === 3) {
+        expect(toe.y).toBeGreaterThan(0.03);
+        expect(toe.y).toBeLessThan(0.17);
+      } else {
+        expect(toe.y).toBeLessThan(0.03);
+        if (i > 7) expect(Math.hypot(toe.x - previous.x, toe.z - previous.z)).toBeLessThan(0.003);
+      }
+      previous.copy(toe);
+    }
+    rig.dispose();
+  });
   it.each([0.133, 0.187])('lands the lead foot on the supplied swipe deadline %s', (plantAt) => {
     const rig = new Rig(library, 'player'),
       v = hero();

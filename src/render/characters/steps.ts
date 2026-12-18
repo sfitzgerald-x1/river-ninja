@@ -72,7 +72,11 @@ export class CombatSteps {
       (a === 'throw' && speedXZ <= 9.5);
     const locked = v.targetId != null && gait;
     const recovering = this.active && a === 'idle';
-    if (!v.grounded || !(attack || locked || recovering)) return false;
+    // Let the last airborne stride land before handing its world anchor to
+    // the gait solver. No fresh strides during this short outgoing blend.
+    const leaving = this.active && !locked && (gait || a === 'sprint') && Math.hypot(dx, dz) <= 1;
+    const finishing = leaving && (this.shoes[0].phase < 1 || this.shoes[1].phase < 1);
+    if (!v.grounded || !(attack || locked || recovering || finishing)) return false;
     if (this.active && dt === 0 && dx === 0 && dz === 0) {
       this.apply(v, nodes, yaw, contacts);
       return true;
@@ -143,7 +147,9 @@ export class CombatSteps {
       const s = this.shoes[i];
       const urgent = s === front ? liftFront : liftBack;
       const launch = deadline !== undefined && travel > 0.18 && s.phase === 1;
-      if (!planted && (urgent || launch || (i === swing && !liftBack))) {
+      // A hitch may skip the entire approach. The deadline forbids a new
+      // planned stride, never an emergency release of an unreachable support.
+      if (!leaving && (urgent || (!planted && (launch || (i === swing && !liftBack))))) {
         s.from.copy(s.point);
         s.startYaw = s.yaw;
         s.duration = 0.151 - 0.029 * moving - 0.055 * pace;
@@ -164,7 +170,7 @@ export class CombatSteps {
         s.phase = Math.min(first ? 0.75 : 1, phase);
         // Aim ahead during swing, then commit to a landing point before
         // the shoe comes down. A sudden hit-stop mustn't drag it back.
-        if (deadline !== undefined && s.point.y > 0.03 && (planted || progress > 0.65)) {
+        if (deadline !== undefined && (s.point.y > 0.03 || first) && (planted || progress > 0.65)) {
           // Land in a split stance, not a running stride beyond the end of
           // the committed step. Never move a foot already in contact.
           const side = i ? -1 : 1;
@@ -173,7 +179,7 @@ export class CombatSteps {
           const length = spin ? 0.18 + side * 0.08 : 0.105 + side * 0.207;
           const width = side * (spin ? 0.14 : 0.205);
           s.landing.set(v.pos.x + width * cos + length * sin, 0.013, v.pos.z - width * sin + length * cos);
-        } else if (first || s.phase < 0.84) {
+        } else if (!leaving && (first || s.phase < 0.84)) {
           const lead = travel > 0 ? Math.min(0.39, speed * s.duration * (1 - s.phase)) / travel : 0;
           s.landing.set(s.goal.x + lead * dx, s.goal.y, s.goal.z + lead * dz);
         }
