@@ -1,0 +1,503 @@
+// Archer behaviour specs (plan §9.2): the shot, perception discipline, reactions, retreat / perch / jab, squad fairness,
+// determinism. Real player (createPlayer + the real combat kit) unless a test says otherwise.
+import { describe, expect, it, vi } from 'vitest';
+import { BODY_SIZE, FIXED_DT } from '../../core/contract';
+import type { Vec3 } from '../../core/math';
+import { box3, dist3, distXZ, yawOf } from '../../core/math';
+import { bodyBox } from '../../core/physics';
+import { deliverHit, makeHit } from '../shared/damage';
+import { assassinationOpening } from '../shared/perception';
+import { ARCHER, NINJA } from '../shared/tuning';
+import { hazardAt } from '../enemies';
+import { ArcherActor, ARCHER_AI } from './archer';
+import { flightPath, solveShot } from './ballistics';
+import { arena, archerSpawn, at, bladeSpawn, flatLevel, solid, type Arena } from './testkit';
+
+// heavy measurement loops: generous timeout under the full parallel suite (no wall-clock assertions)
+vi.setConfig({ testTimeout: 120_000 });
+
+const PI = Math.PI;
+
+/** Every tick: archers stand free of solids, out of hazards, and never drop more than stepDown in one go. */
+function guard(w: Arena): () => void {
+  const lastY = new Map<number, number>();
+  return () => {
+    for (const a of w.archers) {
+      if (!a.alive()) continue;
+      const b = bodyBox({ pos: { x: a.pos.x, y: a.pos.y + 0.05, z: a.pos.z }, radius: BODY_SIZE.ninja.radius * 0.9, height: BODY_SIZE.ninja.height - 0.1 });
+      if (!w.sim.physics.isFree(b)) throw new Error(`archer ${a.id} inside geometry at ${JSON.stringify(a.pos)}`);
+      if (hazardAt(w.sim.physics, a.pos)) throw new Error(`archer ${a.id} in a hazard`);
+      const y = lastY.get(a.id);
+      const v = a.view();
+      if (v.grounded) {
+        if (y !== undefined && y - a.pos.y > ARCHER_AI.stepDown + 0.05) throw new Error(`archer ${a.id} dropped ${(y - a.pos.y).toFixed(2)} m`);
+        lastY.set(a.id, a.pos.y);
+      }
+    }
+  };
+}
+
+/** Steer the real player toward `p` this step (camera-relative forward). */
+function toward(w: Arena, p: Vec3, extra: ('sprint' | 'sneak')[] = []) {
+  w.setCamera(yawOf({ x: p.x - w.player.pos.x, y: 0, z: p.z - w.player.pos.z }));
+  return w.input(distXZ(w.player.pos, p) > 0.4 ? ['forward', ...extra] : extra);
+}
+
+/** At least one arrow loosed, and every arrow that had time to arrive (its full life) hit the player. */
+function expectEveryArrowHit(w: Arena): void {
+  const rel = w.releases();
+  expect(rel.length).toBeGreaterThanOrEqual(1);
+  const settled = rel.filter((e) => e.time < w.sim.time - ARCHER.arrowLife).length;
+  expect(w.arrowHits().length).toBeGreaterThanOrEqual(settled);
+  expect(w.arrowHits().length).toBeLessThanOrEqual(rel.length);
+  expect(settled).toBeGreaterThanOrEqual(1);
+}
+
+describe('the shot: a stationary player is hit by every arrow', () => {
+  const ranges = [12, 20, 28];
+  it.each(ranges)('flat ground, %i m, 10 seeds (archer ids)', (d) => {
+    for (let s = 0; s < 10; s++) {
+      const w = arena([archerSpawn(600 + s, at(0.3 * s - 1.5, 0, d), PI)], at(0, 0, 0));
+      w.run(0.1);
+      w.alertAll();
+      w.run(5);
+      expectEveryArrowHit(w);
+    }
+  });
+
+  it.each(ranges)('from a 6 m perch above the player, %i m horizontally, 10 seeds', (d) => {
+    for (let s = 0; s < 10; s++) {
+      // perch: a 6 × 6 m rock 6 m tall; the archer stands at its front edge
+      const level = flatLevel([solid(box3(-3, 0, d - 0.6, 3, 6, d + 5.4), 'rock')]);
+      const w = arena([archerSpawn(620 + s, at(0.3 * s - 1.5, 6, d), PI)], at(0, 0, 0), { level });
+      w.run(0.1);
+      w.alertAll();
+      w.run(5);
+      expect(w.archers[0].pos.y).toBeGreaterThan(5.9);
+      expectEveryArrowHit(w);
+    }
+  });
+
+  it.each(ranges)('at a player on a roof 4 m above the archer, %i m, 10 seeds', (d) => {
+    for (let s = 0; s < 10; s++) {
+      const level = flatLevel([solid(box3(-3, 0, -3, 3, 4, 3), 'roof')]);
+      const w = arena([archerSpawn(640 + s, at(0.3 * s - 1.5, 0, d), PI)], at(0, 4, 0), { level });
+      w.run(0.1);
+      w.alertAll();
+      w.run(5);
+      expect(w.player.pos.y).toBeGreaterThan(3.9);
+      expectEveryArrowHit(w);
+    }
+  });
+
+  it('the draw: bowDraw for drawTelegraph with a shoot telegraph of that duration, aim tracks, then bowRelease', () => {
+    const w = arena([archerSpawn(660, at(0, 0, 20), PI)], at(0, 0, 0));
+    w.run(0.1);
+    w.alertAll();
+    const a = w.archers[0];
+    let drawStart = -1;
+    let lockedAt = -1;
+    const progress: number[] = [];
+    w.run(3, undefined, () => {
+      const v = a.view();
+      if (v.anim === 'bowDraw') {
+        if (drawStart < 0) drawStart = w.sim.time;
+        progress.push(v.animProgress);
+        expect(v.telegraph).toBe('shoot');
+        expect(v.aim).not.toBeNull();
+        expect(Math.hypot(v.aim!.x, v.aim!.y, v.aim!.z)).toBeCloseTo(1, 5);
+        if (a.debug().locked && lockedAt < 0) lockedAt = w.sim.time;
+      }
+      return w.releases().length > 0;
+    });
+    const tel = w.events('enemyTelegraph', (p) => p.enemyId === 660);
+    expect(tel.length).toBe(1);
+    expect(tel[0].p.kind).toBe('shoot');
+    expect(tel[0].p.duration).toBe(ARCHER.drawTelegraph);
+    const rel = w.releases(660)[0];
+    // the arrow leaves exactly drawTelegraph after the telegraph (± one step)
+    expect(Math.abs(rel.time - tel[0].time - ARCHER.drawTelegraph)).toBeLessThanOrEqual(FIXED_DT + 1e-9);
+    // the aim froze aimLock before release
+    expect(Math.abs(rel.time - lockedAt - ARCHER.aimLock)).toBeLessThanOrEqual(FIXED_DT * 1.5);
+    expect(progress[0]).toBeLessThan(0.05);
+    expect(Math.max(...progress)).toBeGreaterThan(0.95);
+    w.step();
+    expect(a.view().anim).toBe('bowRelease');
+    expect(rel.p.kind).toBe('arrow');
+  });
+
+  it('the solved launch compensates the drop: the discrete path passes the aim point within 2 cm (12 / 20 / 28 m, ±6 m height)', () => {
+    for (const d of [12, 20, 28]) {
+      for (const dy of [-6, 0, 4]) {
+        const o = at(0, 1.35, 0);
+        const t = at(0, 1.35 + dy, d);
+        const s = solveShot(o, t);
+        const path = flightPath(o, s.vel, s.flight);
+        // interpolate the path at the target's z
+        let best = Infinity;
+        for (let i = 1; i < path.length; i++) {
+          const a = path[i - 1];
+          const b = path[i];
+          if (a.z <= d && b.z >= d) {
+            const f = (d - a.z) / (b.z - a.z);
+            best = Math.abs(a.y + (b.y - a.y) * f - t.y);
+          }
+        }
+        expect(best).toBeLessThan(0.02);
+      }
+    }
+  });
+});
+
+describe('perception discipline', () => {
+  it('a draw is aborted when sight is lost for more than 0.3 s (the player steps behind a wall): no arrow', () => {
+    // a wall to the player's left: he steps behind it during the draw
+    const level = flatLevel([solid(box3(1, 0, 2, 5, 4, 3))]);
+    const w = arena([archerSpawn(701, at(0, 0, 20), PI)], at(0, 0, 0), { level });
+    w.run(0.1);
+    w.alertAll();
+    const a = w.archers[0];
+    w.run(2, undefined, () => a.view().anim === 'bowDraw');
+    expect(a.view().anim).toBe('bowDraw');
+    // move to x = 3, z = 0: behind the wall (x 1..5, z 2..3) as seen from (0, 20)
+    w.run(1.2, () => toward(w, at(3, 0, 0)));
+    expect(a.aborts.sight + a.aborts.blocked).toBeGreaterThanOrEqual(1);
+    expect(w.releases().length).toBe(0);
+  });
+
+  it('it only shoots while it sees: every arrow is locked on a fresh sighting; a player boxed in out of sight is never shot', () => {
+    // (a) a wall the player hides behind: the archer may move to find a line, but every lock follows a sighting
+    const w = arena([archerSpawn(702, at(0, 0, 20), PI)], at(0, 0, 6), { level: flatLevel([solid(box3(-6, 0, 3, 6, 4, 4))]) });
+    w.run(0.1);
+    w.alertAll();
+    const a = w.archers[0];
+    let lockedUnseen = 0;
+    let wasLocked = false;
+    w.run(
+      10,
+      (t) => toward(w, t < 2 ? at(0, 0, 6) : at(0, 0, 0)),
+      () => {
+        const d = a.debug();
+        if (d.locked && !wasLocked && d.sinceSeen > ARCHER_AI.sightLossAbort) lockedUnseen++;
+        wasLocked = d.locked;
+      },
+    );
+    expect(lockedUnseen).toBe(0);
+    // (b) boxed in (walls all round, 4 m tall): it knows where he is, never sees him, never shoots
+    const box = flatLevel([solid(box3(-2.5, 0, -2.5, 2.5, 4, -2)), solid(box3(-2.5, 0, 2, 2.5, 4, 2.5)), solid(box3(-2.5, 0, -2, -2, 4, 2)), solid(box3(2, 0, -2, 2.5, 4, 2))]);
+    const v = arena([archerSpawn(709, at(0, 0, 18), PI)], at(0, 0, 0), { level: box });
+    v.run(0.1);
+    v.alertAll();
+    v.run(8);
+    expect(v.releases().length).toBe(0);
+    expect(v.events('enemyTelegraph').length).toBe(0);
+  });
+
+  it('awareness events carry a reason; the archer alerts its squad (shout) and is alerted by it', () => {
+    const w = arena([archerSpawn(703, at(0, 0, 10), PI), bladeSpawn(704, at(15, 0, 20), 0)], at(0, 0, 0));
+    w.run(2);
+    const aw = w.events('awareness');
+    expect(aw.length).toBeGreaterThan(0);
+    for (const e of aw) expect(e.p.reason).toBeDefined();
+    expect(w.events('awareness', (p) => p.enemyId === 703 && p.level === 'alert')[0].p.reason).toBe('sight');
+    expect(w.events('awareness', (p) => p.enemyId === 704 && p.level === 'alert')[0]?.p.reason).toBe('group');
+    // and the other way: a blade spots, the archer is told
+    const v = arena([bladeSpawn(705, at(0, 0, 4), PI), archerSpawn(706, at(10, 0, 24), 0)], at(0, 0, 0));
+    v.run(2);
+    expect(v.events('awareness', (p) => p.enemyId === 706 && p.level === 'alert')[0]?.p.reason).toBe('group');
+  });
+
+  it('sits (rest: sit) until alerted, stands up for 0.7 s, then acts', () => {
+    const w = arena([archerSpawn(707, at(0, 0, 12), PI, { rest: 'sit' })], at(0, 0, 40), { playerYaw: PI });
+    w.run(1);
+    const a = w.archers[0];
+    expect(a.view().anim).toBe('sit');
+    w.alertAll();
+    w.step();
+    expect(a.view().anim).toBe('standUp');
+    w.run(ARCHER_AI.standUp - 0.05);
+    expect(a.view().anim).toBe('standUp');
+    w.run(0.2);
+    expect(a.view().anim).not.toBe('standUp');
+  });
+});
+
+describe('assassination, flinch, stagger, death', () => {
+  it('an unaware archer is assassinated from behind while sneaking, and by a plunge from above', () => {
+    const w = arena([archerSpawn(710, at(0, 0, 2), 0)], at(0, 0, 0)); // archer faces +z, player behind it
+    w.run(0.5, () => w.input(['sneak']));
+    const a = w.archers[0];
+    expect(a.canBeAssassinatedBy(w.player)).toBe(true);
+    w.step(w.input(['sneak'], ['interact']));
+    w.run(1, () => w.input(['sneak']));
+    expect(a.alive()).toBe(false);
+    expect(a.view().anim).toBe('assassinated');
+    // plunge: the player on a 3 m crate beside the archer
+    const level = flatLevel([solid(box3(-1, 0, -1, 1, 3, 1), 'wood')]);
+    const v = arena([archerSpawn(711, at(0, 0, 2.2), 0)], at(0, 3, 0), { level });
+    v.run(0.5);
+    const b = v.archers[0];
+    expect(assassinationOpening(v.player, b)).toBe('above');
+    v.step(v.input([], ['interact']));
+    v.run(1.5);
+    expect(b.alive()).toBe(false);
+  });
+
+  it('a light hit during the draw flinches and aborts it (no arrow); every light hit flinches; heavy hits stagger', () => {
+    const w = arena([archerSpawn(712, at(0, 0, 14), PI)], at(0, 0, 0));
+    w.run(0.1);
+    w.alertAll();
+    const a = w.archers[0];
+    w.run(2, undefined, () => a.view().anim === 'bowDraw');
+    const hit = (heavy = false) => deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'swipe', damage: 2, knockback: 1, heavy }));
+    hit();
+    w.step();
+    expect(a.view().anim).toBe('hurt');
+    expect(a.aborts.hit).toBe(1);
+    w.run(1.2);
+    expect(w.releases().length).toBe(0);
+    // every light hit flinches: two hits 0.25 s apart both flinch (no immunity)
+    w.run(0.5);
+    hit();
+    w.step();
+    expect(a.view().anim).toBe('hurt');
+    w.run(0.25);
+    hit();
+    w.step();
+    expect(a.view().anim).toBe('hurt');
+    w.run(0.4);
+    hit(true);
+    w.step();
+    expect(a.view().anim).toBe('stagger');
+    w.run(NINJA.staggerTime - 0.05);
+    expect(a.view().anim).toBe('stagger');
+  });
+
+  it('death: a corpse like a blade (dead anim, corpseTime), no arrows from the dead', () => {
+    const w = arena([archerSpawn(713, at(0, 0, 14), PI)], at(0, 0, 0));
+    w.run(0.1);
+    w.alertAll();
+    const a = w.archers[0];
+    deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'swipe', damage: 99, knockback: 1 }));
+    w.run(0.1);
+    expect(a.view().anim).toBe('dead');
+    expect(a.corpseExpired()).toBe(false);
+    w.run(NINJA.corpseTime + 0.1);
+    expect(a.corpseExpired()).toBe(true);
+    expect(w.releases().length).toBe(0);
+  });
+});
+
+describe('positioning, retreat, perch, cornered', () => {
+  it('backs into its band: a player at 9 m (outside retreat range) sees it back off toward 12–26 m, eyes on him', () => {
+    const w = arena([archerSpawn(720, at(0, 0, 9), PI)], at(0, 0, 0));
+    const g = guard(w);
+    w.run(0.1);
+    w.alertAll();
+    w.run(5, undefined, g);
+    const a = w.archers[0];
+    expect(distXZ(a.pos, w.player.pos)).toBeGreaterThan(ARCHER.preferMin - 1);
+    expect(w.releases().length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('breaks off at 7 m: moves away at ≤ chaseSpeed, never shoots while fleeing, stays on its surface; a running player catches it in < 6 s', () => {
+    for (const s of [0, 1, 2]) {
+      const w = arena([archerSpawn(721 + s, at(0, 0, 16), PI)], at(0, 0, 0));
+      const g = guard(w);
+      w.run(0.1);
+      w.alertAll();
+      const a = w.archers[0];
+      let fled = false;
+      let maxSpeed = 0;
+      let shotWhileFleeing = false;
+      let caught = Infinity;
+      const t0 = w.sim.time;
+      w.run(
+        8,
+        () => toward(w, a.pos),
+        () => {
+          g();
+          if (a.debug().role === 'retreat') {
+            fled = true;
+            maxSpeed = Math.max(maxSpeed, Math.hypot(a.vel.x, a.vel.z));
+            if (a.view().anim === 'bowDraw') shotWhileFleeing = true;
+          }
+          if (distXZ(a.pos, w.player.pos) < ARCHER.jabRange + 0.3) {
+            caught = w.sim.time - t0;
+            return true;
+          }
+        },
+      );
+      expect(fled).toBe(true);
+      expect(shotWhileFleeing).toBe(false);
+      expect(maxSpeed).toBeLessThanOrEqual(ARCHER.chaseSpeed * a.variance.speed + 0.05);
+      expect(caught).toBeLessThan(6);
+      console.log(`retreat seed ${s}: caught after ${caught.toFixed(2)} s (archer speed ${maxSpeed.toFixed(2)} m/s)`);
+    }
+  });
+
+  it('never leaves a roof by retreating: an archer on a 4 m roof with the player on it backs to the edge and stays up', () => {
+    const level = flatLevel([solid(box3(-5, 0, -5, 5, 4, 5), 'roof', { tag: 'roof' })]);
+    const w = arena([archerSpawn(725, at(0, 4, 2), PI)], at(0, 4, -3), { level });
+    const g = guard(w);
+    w.run(0.1);
+    w.alertAll();
+    w.run(6, () => toward(w, w.archers[0].pos), g);
+    expect(w.archers[0].pos.y).toBeGreaterThan(3.9);
+  });
+
+  it('perch: ≥ 2 m above the player it holds its perch and keeps shooting at a player right below; breaks off when he is on its surface', () => {
+    // a 3 m rock perch, stairs on its +x side
+    const solids = [solid(box3(-3, 0, 17, 3, 3, 23), 'rock')];
+    for (let i = 0; i < 8; i++) solids.push(solid(box3(3 + i * 0.8, 0, 17, 3 + (i + 1) * 0.8, 3 - 0.375 * (i + 1), 23), 'stone'));
+    const w = arena([archerSpawn(730, at(0, 3, 18), PI)], at(0, 0, 13), { level: flatLevel(solids) });
+    const g = guard(w);
+    w.run(0.1);
+    w.alertAll();
+    const a = w.archers[0];
+    w.run(6, () => w.input(), g);
+    expect(a.pos.y).toBeGreaterThan(2.9);
+    expect(a.debug().perched).toBe(true);
+    expect(w.releases().length).toBeGreaterThanOrEqual(2);
+    // walk round to the stairs, up, and at the archer
+    const path = [at(10, 0, 13), at(10, 0, 20), at(6, 0, 20), at(1, 3, 20)];
+    let k = 0;
+    let broke = false;
+    w.run(
+      12,
+      () => {
+        if (k < path.length - 1 && distXZ(w.player.pos, path[k]) < 0.8) k++;
+        return toward(w, k === path.length - 1 ? a.pos : path[k]);
+      },
+      () => {
+        g();
+        const r = a.debug().role;
+        if (w.player.pos.y > 2.5 && (r === 'retreat' || r === 'cornered') && distXZ(a.pos, w.player.pos) <= ARCHER.perchBreak + 0.3) broke = true;
+        if ((a.pos.y - w.player.pos.y > ARCHER_AI.surfaceDy + 0.05 || distXZ(a.pos, w.player.pos) > ARCHER.perchBreak + 0.3) && !broke && r === 'retreat') throw new Error(`retreat while perched: player ${JSON.stringify(w.player.pos)} archer ${JSON.stringify(a.pos)}`);
+      },
+    );
+    expect(broke).toBe(true);
+  });
+
+  it('cornered: backed into a corner with the player at arm’s length → a 0.6 s slash telegraph, a 1-pip jab, dodgeable', () => {
+    // a corner of two tall walls; the archer in it, facing out; the player 1.2 m in front
+    const level = flatLevel([solid(box3(-3, 0, 1, 3, 5, 2)), solid(box3(1, 0, -3, 2, 5, 2))]);
+    const run = (dodge: boolean) => {
+      const w = arena([archerSpawn(740, at(0.3, 0, 0.4), -PI * 0.75)], at(-0.6, 0, -0.6), { level, playerYaw: PI / 4 });
+      w.run(0.1);
+      w.alertAll();
+      const a = w.archers[0];
+      let telAt = -1;
+      w.run(3, () => {
+        if (dodge && telAt >= 0 && w.sim.time - telAt > ARCHER.jabTelegraph - 0.2 && w.sim.time - telAt < ARCHER.jabTelegraph - 0.2 + FIXED_DT) return w.input(['back'], ['dodge']);
+        return w.input();
+      }, () => {
+        const tel = w.events('enemyTelegraph', (p) => p.enemyId === 740 && p.kind === 'slash');
+        if (tel.length && telAt < 0) telAt = tel[0].time;
+      });
+      return { w, a, telAt };
+    };
+    const hit = run(false);
+    const tel = hit.w.events('enemyTelegraph', (p) => p.enemyId === 740 && p.kind === 'slash');
+    expect(tel.length).toBeGreaterThanOrEqual(1);
+    expect(tel[0].p.duration).toBe(ARCHER.jabTelegraph);
+    const jabHits = hit.w.events('hit', (p) => p.attackerId === 740 && p.kind === 'enemySlash');
+    expect(jabHits.length).toBeGreaterThanOrEqual(1);
+    expect(jabHits[0].p.damage).toBe(ARCHER.jabDamage);
+    expect(jabHits[0].time - tel[0].time).toBeGreaterThanOrEqual(ARCHER.jabTelegraph - 1e-6);
+    const dodged = run(true);
+    const first = dodged.w.events('hit', (p) => p.attackerId === 740 && p.kind === 'enemySlash');
+    expect(first.filter((e) => e.time < dodged.telAt + ARCHER.jabTelegraph + 0.2).length).toBe(0);
+  });
+});
+
+describe('squad fairness', () => {
+  /** Arrival (impact) times of every arrow on the player. */
+  const impacts = (w: Arena) => {
+    const arrows = new Set(w.releases().map((e) => e.p.projectileId as number));
+    return w.events('projectileImpact', (p) => arrows.has(p.projectileId as number) && p.onEntity === true).map((e) => e.time);
+  };
+
+  it('two archers of one squad never land arrows within 0.8 s of each other on the player', () => {
+    for (const s of [0, 1, 2, 3]) {
+      const w = arena([archerSpawn(800 + s * 2, at(-4, 0, 16 + s), PI), archerSpawn(801 + s * 2, at(5, 0, 22 - s), PI)], at(0, 0, 0));
+      w.run(0.1);
+      w.alertAll();
+      w.run(12);
+      const t = impacts(w).sort((a, b) => a - b);
+      expect(t.length).toBeGreaterThanOrEqual(4);
+      for (let i = 1; i < t.length; i++) expect(t[i] - t[i - 1]).toBeGreaterThanOrEqual(ARCHER.shotSpacing - 1e-6);
+    }
+  });
+
+  it('archer + blades: no arrow lands within 0.25 s of a squad-mate’s slash; no friendly fire', () => {
+    const w = arena([archerSpawn(810, at(0, 0, 18), PI), bladeSpawn(811, at(3, 0, 4), PI), bladeSpawn(812, at(-3, 0, 4), PI)], at(0, 0, 0));
+    w.run(0.1);
+    w.alertAll();
+    let inside = 0;
+    w.run(10, () => w.input(), () => {
+      for (const p of w.sim.projectiles) {
+        const v = p.view();
+        if (v.kind !== 'arrow' || v.stuck) continue;
+        for (const e of w.enemies) {
+          const b = e.bounds();
+          if (e.alive() && v.pos.x > b.min.x && v.pos.x < b.max.x && v.pos.y > b.min.y && v.pos.y < b.max.y && v.pos.z > b.min.z && v.pos.z < b.max.z) inside++;
+        }
+      }
+    });
+    const slashes = w.events('swipe', (p) => p.ownerId === 811 || p.ownerId === 812).map((e) => e.time);
+    const arrows = impacts(w);
+    for (const a of arrows) for (const s of slashes) expect(Math.abs(a - s)).toBeGreaterThanOrEqual(0.25 - FIXED_DT - 1e-6);
+    expect(inside).toBe(0);
+    expect(w.events('hit', (p) => p.kind === 'enemyArrow' && p.targetId !== w.player.id).length).toBe(0);
+    console.log(`archer + 2 blades, 10 s: ${arrows.length} arrows on the player, ${slashes.length} slashes`);
+  });
+
+  it('a squad-mate in the first 6 m of the path: the draw is aborted, never loosed through him', () => {
+    // a blade standing still between the archer and the player, 3 m in front of the archer (a guard post, unaware-proof:
+    // the test pins it by notice + the line geometry)
+    const w = arena([archerSpawn(820, at(0, 0, 18), PI), bladeSpawn(821, at(0, 0, 15), PI, { groupId: 2 })], at(0, 0, 0));
+    w.run(0.1);
+    w.archers[0].notice(w.ctx(), { ...w.player.pos }, 'group');
+    w.run(3);
+    const a = w.archers[0];
+    // either it aborted for the friendly, or it moved to a clear line first — never an arrow through the body
+    const through = w.releases().filter((e) => {
+      const p = e.p.pos as Vec3;
+      return Math.abs(p.x) < 0.6 && p.z > 15;
+    });
+    expect(a.aborts.friendly + w.releases().length).toBeGreaterThanOrEqual(1);
+    expect(w.events('hit', (p) => p.kind === 'enemyArrow' && p.targetId === 821).length).toBe(0);
+    void through;
+  });
+});
+
+describe('determinism and cost', () => {
+  const scenario = () => {
+    const w = arena([archerSpawn(830, at(-6, 0, 20), PI), archerSpawn(831, at(6, 0, 24), PI), bladeSpawn(832, at(0, 0, 8), PI)], at(0, 0, 0));
+    w.run(0.1);
+    w.alertAll();
+    w.run(8, (t) => w.input(Math.floor(t * 2) % 2 ? ['left'] : ['right']));
+    return JSON.stringify({ log: w.log.map((e) => [e.type, e.time, e.p]), pos: w.archers.map((a) => a.pos) });
+  };
+  it('two runs are identical', () => {
+    expect(scenario()).toBe(scenario());
+  });
+
+  it('per-step cost with 8 archers alert (prints; asserted only with RN_BENCH=1)', () => {
+    const spawns = Array.from({ length: 8 }, (_, i) => archerSpawn(840 + i, at(-21 + i * 6, 0, 18 + (i % 3) * 3), PI, { groupId: 1 + (i % 4) }));
+    const w = arena(spawns, at(0, 0, 0));
+    w.run(0.1);
+    w.alertAll();
+    const n = 600;
+    const t0 = performance.now();
+    w.run(n * FIXED_DT, (t) => w.input(Math.floor(t) % 2 ? ['left'] : ['right']));
+    const ms = (performance.now() - t0) / n;
+    const searches = w.archers.reduce((s, a) => s + a.debug().searches, 0);
+    console.log(`8 archers alert: ${ms.toFixed(3)} ms / step (whole sim incl. player + arrows), ${(searches / n).toFixed(2)} position searches / step`);
+    if ((globalThis as { process?: { env: Record<string, string | undefined> } }).process?.env.RN_BENCH === '1') expect(ms).toBeLessThan(2);
+  });
+});
+
+void dist3;
+void ArcherActor;
