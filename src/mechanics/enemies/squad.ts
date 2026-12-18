@@ -7,7 +7,7 @@ import type { PhysicsWorld } from '../../core/physics';
 import { BODY_SIZE } from '../../core/contract';
 import { bodyBox } from '../../core/physics';
 import { NINJA } from '../shared/tuning';
-import { groundTop, hazardAt, STEER } from './steer';
+import { hazardAt, innerSupport, STEER } from './steer';
 import { ringRadius, TACTICS } from './tactics';
 
 /** What a squad needs to know about a member. */
@@ -94,7 +94,7 @@ export class Squad {
   leaveRing(id: number): void {
     this.ringers.delete(id);
     this.slots.delete(id);
-    this.held.delete(id);
+    this.held.delete(id); // (a failed search stays cached: re-joining the ring does not buy a fresh full search)
   }
   /** Drop every token / slot `id` holds. */
   release(id: number): void {
@@ -138,6 +138,15 @@ export class Squad {
 
   /** Per ringer: the bearing (around the centre) and ring it holds, kept while it stays feasible and separated (S34). */
   private readonly held = new Map<number, { yaw: number; outer: boolean }>();
+  /** S36: members holding their footing (no legal slot), and failed full searches cached per member. */
+  private holds = new Set<number>();
+  private wasHolding = new Set<number>();
+  private readonly failed = new Map<number, { until: number; cx: number; cy: number; cz: number }>();
+  /** Candidate destinations validated (counts the S36 work; tests read it). */
+  candidateChecks = 0;
+  private budgetAt = NaN;
+  private budgetLeft = 0;
+  private stepChecks0 = 0;
 
   /**
    * Ring assignment (TACTICS.exposure). STABLE (S34): a ringer keeps its previous bearing while that bearing is still
@@ -150,6 +159,8 @@ export class Squad {
    */
   private assign(time: number, phys: PhysicsWorld | null = null): void {
     this.assignedAt = time;
+    this.wasHolding = this.holds;
+    this.holds = new Set();
     this.prune(this.ringers);
     for (const id of [...this.slots.keys()]) if (!this.ringers.has(id)) this.slots.delete(id);
     for (const id of [...this.held.keys()]) if (!this.ringers.has(id)) this.held.delete(id);
@@ -210,7 +221,28 @@ export class Squad {
     const step = (TACTICS.ringBearingStepDeg * Math.PI) / 180;
     const n = Math.round(TAU / step);
     const base = attB.length ? attB[0] : 0;
+    // the repair budget is per STEP (several passes may run in one step when members join or tokens change)
+    if (this.budgetAt !== time) {
+      this.budgetAt = time;
+      this.budgetLeft = TACTICS.ringRepairBudget;
+      this.stepChecks0 = this.candidateChecks; // (the empty-ring scan below counts toward this step's checks too)
+    }
+    // S36: no standable point anywhere round this centre (a pillar, a tower top): everyone holds — no searches at all
+    const ringEmpty = !!phys && this.ringEmpty(phys, radius);
+    const overBudget = () => this.candidateChecks - this.stepChecks0 >= TACTICS.ringCheckBudget;
     for (const m of todo) {
+      // S36: a member whose last full search found nothing keeps HOLDING its footing for ringFailCache (until the
+      // centre moves materially); then at most ringRepairBudget retries per step — the rest hold until a later one
+      const fail = this.failed.get(m);
+      const c = this.center!;
+      // (a member's FIRST search always runs; RETRIES after a failure share the per-step budget)
+      if (ringEmpty || overBudget() || (fail && time < fail.until && Math.hypot(fail.cx - c.x, fail.cz - c.z) < 0.5 && Math.abs(fail.cy - c.y) < 0.5) || (fail && this.budgetLeft <= 0)) {
+        const slot = this.fallback(phys, m, placed);
+        placed.push(slot);
+        this.slots.set(m, slot);
+        continue;
+      }
+      if (fail) this.budgetLeft--;
       // slot identity: repair from the bearing it held (a small move), else from where it stands
       const mine = this.held.get(m)?.yaw ?? bearing(this.members.get(m)!.pos);
       let done = false;
@@ -223,6 +255,7 @@ export class Squad {
       for (const [outer, nearOnly] of [[false, true], [true, true], [false, false], [true, false]] as const) {
         for (const y of cands) {
           if (nearOnly && !near(y)) break;
+          if (overBudget()) break; // out of this step's checks: hold; it searches again on a later step
           if (!clearOf(y, outer)) continue;
           const q = this.feasible(phys, at(y, outer ? radius + TACTICS.outerRingStep : radius), placed);
           if (!q) continue;
@@ -232,34 +265,76 @@ export class Squad {
         }
         if (done) break;
       }
-      if (!done) {
-        // 3. no valid bearing: the last valid slot if it still validates and is clear; else hold where it stands
+      if (!done && overBudget()) {
+        // out of this step's checks (not a failed search): hold this step, search again on a later one
         const slot = this.fallback(phys, m, placed);
         placed.push(slot);
         this.slots.set(m, slot);
+      } else if (!done) {
+        // 3. no valid bearing: the last valid slot if it still validates and is clear; else hold where it stands
+        this.failed.set(m, { until: time + TACTICS.ringFailCache, cx: c.x, cy: c.y, cz: c.z });
         this.held.delete(m);
-      }
+        const slot = this.fallback(phys, m, placed);
+        placed.push(slot);
+        this.slots.set(m, slot);
+      } else this.failed.delete(m);
     }
   }
 
-  /** Last valid slot (revalidated, clear of the others) or a hold on the member's current footing. */
+  private readonly emptyMemo = new Map<string, boolean>();
+  /**
+   * True when no standable point exists on either ring round the current centre (36 bearings × the inward march, no
+   * occupancy) — memoised per centre, so a squad round a pillar or tower does no repair work until the centre moves.
+   */
+  private ringEmpty(phys: PhysicsWorld, radius: number): boolean {
+    const c = this.center!;
+    const key = `${c.x.toFixed(1)},${c.y.toFixed(1)},${c.z.toFixed(1)}`;
+    const hit = this.emptyMemo.get(key);
+    if (hit !== undefined) return hit;
+    let empty = true;
+    for (let k = 0; k < 36 && empty; k++) {
+      const f = forwardFromYaw((k * TAU) / 36);
+      for (const r of [radius, radius + TACTICS.outerRingStep]) {
+        if (this.feasible(phys, { x: c.x + f.x * r, y: c.y, z: c.z + f.z * r }, [])) {
+          empty = false;
+          break;
+        }
+      }
+    }
+    if (this.emptyMemo.size > 256) this.emptyMemo.clear();
+    this.emptyMemo.set(key, empty);
+    return empty;
+  }
+
+  /**
+   * Last valid slot (revalidated, clear of the others) or a HOLD on the member's current footing (S36: marked in
+   * `holds` — a hold is not a destination; the member stays where it is).
+   */
   private fallback(phys: PhysicsWorld | null, m: number, placed: Vec3[]): Vec3 {
     const last = this.slots.get(m);
-    if (last) {
+    if (last && !this.wasHolding.has(m)) {
       const q = this.valid(phys, last, placed);
       if (q) return q;
     }
+    this.holds.add(m);
     return { ...this.members.get(m)!.pos };
+  }
+
+  /** S36: the member has no ring slot — it holds its current footing (its `slots` entry is that footing). */
+  isHolding(id: number): boolean {
+    return this.holds.has(id);
   }
 
   /** A standable destination at `q`: support within 1 m of the centre height, body clear of solids and hazards. */
   private valid(phys: PhysicsWorld | null, q: Vec3, placed: Vec3[]): Vec3 | null {
+    this.candidateChecks++;
     if (placed.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < TACTICS.slotMinDist && Math.abs(o.y - q.y) < H)) return null;
     if (!phys || !this.center) return q;
     const c = this.center;
-    const g = groundTop(phys, q.x, q.z, c.y + 1);
-    if (Math.abs(g.y - c.y) > 1) return null;
-    const feet = { x: q.x, y: g.y, z: q.z };
+    // support under the body's inner half: a slot never overhangs an edge
+    const gy = innerSupport(phys, q.x, q.z, c.y + 1);
+    if (Math.abs(gy - c.y) > 1) return null;
+    const feet = { x: q.x, y: gy, z: q.z };
     if (!phys.isFree(bodyBox({ pos: { ...feet, y: feet.y + 0.02 }, radius: R, height: H - 0.05 }))) return null;
     if (hazardAt(phys, feet, STEER.hazardMargin)) return null;
     if (placed.some((o) => Math.hypot(o.x - feet.x, o.z - feet.z) < TACTICS.slotMinDist && Math.abs(o.y - feet.y) < H)) return null;
@@ -289,7 +364,9 @@ export class Squad {
   /** May `id` start a slash that lands at `landAt`? Not within TACTICS.slashSpacing of another member's slash. */
   canSlash(id: number, landAt: number): boolean {
     for (const [m, t] of this.slashAt) {
-      if (m === id || !this.members.get(m)?.alive()) continue;
+      // a reservation is authoritative until cancelled (cancelSlash: the owner was interrupted or died) or past —
+      // whatever the owner's alive() reports meanwhile (a phantom is "absent" during its portal tell)
+      if (m === id || !this.members.has(m)) continue;
       if (Math.abs(t - landAt) < TACTICS.slashSpacing) return false;
     }
     return true;

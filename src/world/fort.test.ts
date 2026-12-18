@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { box3 } from '../core/math';
 import { LevelBuilder } from './builder';
 import { fort } from './fort';
@@ -6,6 +6,9 @@ import type { Side } from './structures';
 import { TerrainComposer } from './terrain';
 import { walksOutOfFort } from './testkit';
 import { validateLevel } from './validate';
+
+// these suites build the valley and step real physics: a loaded machine must not trip vitest's 5 s default
+vi.setConfig({ testTimeout: 60_000 });
 
 function fortLevel(gate: Side, towers: boolean) {
   const tc = new TerrainComposer(-60, -60, 2, 61, 61);

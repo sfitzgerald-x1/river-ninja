@@ -2,7 +2,7 @@
 import type { DecorKind } from '../core/contract';
 import { box3, type Rng } from '../core/math';
 import type { LevelBuilder } from './builder';
-import { TREE, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
+import { BAMBOO, TREE, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
 import type { RectXZ } from './terrain';
 
 export type TreeKind = Extract<DecorKind, 'pine' | 'bamboo' | 'blossom' | 'maple'>;
@@ -43,4 +43,149 @@ export function jitterGrid(rect: RectXZ, step: number, rng: Rng, fn: (x: number,
 /** True when any solid lies within `r` (x/z) of the point at any height. */
 export function nearSolid(b: LevelBuilder, x: number, z: number, r: number): boolean {
   return b.query(box3(x - r, -1e5, z - r, x + r, 1e5, z + r)).length > 0;
+}
+
+/** A bamboo grove to grow: an ellipse (centre, radii along x / z). */
+export interface GroveSpec {
+  name: string;
+  cx: number;
+  cz: number;
+  rx: number;
+  rz: number;
+}
+export interface Cane {
+  x: number;
+  z: number;
+  r: number;
+  scale: number;
+}
+export interface BambooGrove {
+  spec: GroveSpec;
+  /** The carved meandering paths (x/z polylines): [0] along the grove's long axis, [1] across it. */
+  paths: [number, number][][];
+  clearings: { x: number; z: number; r: number }[];
+  clumps: { x: number; z: number; R: number; group: number; canes: Cane[] }[];
+}
+
+/** Bilinear value noise on a `cell`-m knot grid over a rectangle, knots drawn from `rng` (deterministic). */
+function valueNoise(x0: number, z0: number, x1: number, z1: number, cell: number, rng: Rng): (x: number, z: number) => number {
+  const nx = Math.ceil((x1 - x0) / cell) + 2;
+  const nz = Math.ceil((z1 - z0) / cell) + 2;
+  const k: number[] = [];
+  for (let i = 0; i < nx * nz; i++) k.push(rng.next());
+  return (x, z) => {
+    const u = Math.min(nx - 1.001, Math.max(0, (x - x0) / cell));
+    const v = Math.min(nz - 1.001, Math.max(0, (z - z0) / cell));
+    const i = Math.floor(u);
+    const j = Math.floor(v);
+    const fu = u - i;
+    const fv = v - j;
+    const s = (t: number) => t * t * (3 - 2 * t);
+    const a = k[j * nx + i] + (k[j * nx + i + 1] - k[j * nx + i]) * s(fu);
+    const c = k[(j + 1) * nx + i] + (k[(j + 1) * nx + i + 1] - k[(j + 1) * nx + i]) * s(fu);
+    return a + (c - a) * s(fv);
+  };
+}
+
+const segDistXZ = (poly: [number, number][], x: number, z: number): number => {
+  let best = Infinity;
+  for (let i = 0; i + 1 < poly.length; i++) {
+    const [ax, az] = poly[i];
+    const [bx, bz] = poly[i + 1];
+    const ex = bx - ax;
+    const ez = bz - az;
+    const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez || 1)));
+    best = Math.min(best, Math.hypot(x - (ax + ex * t), z - (az + ez * t)));
+  }
+  return best;
+};
+
+/**
+ * Grow a walkable bamboo grove (metrics BAMBOO): Poisson-disk style dart throwing of clumps of 1–3 thin canes, spacing
+ * from 1.2 m in the dense knots of a noise field to 2.5 m in the fringes, a ≥ 1 m clear gap between neighbouring
+ * clumps, two meandering ≥ 1.4 m paths carved along and across the grove, clearings in big groves. `allowed(x, z, R)`
+ * is the caller's site rule for a clump of radius R (slope, water, keep-outs, lanes, routes). Every clump is checked
+ * against the solids already placed (TREE.minGap) before anything is emitted. Each cane = one 'bamboo' decor entry
+ * (tag 'cane') + one round 'trunk' collider (material 'bamboo', `group` = the clump) at the same x/z.
+ */
+export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed: (x: number, z: number, R: number) => boolean, firstGroup: number): BambooGrove {
+  const B = BAMBOO;
+  const alongX = spec.rx >= spec.rz;
+  const L = Math.max(spec.rx, spec.rz);
+  const S = Math.min(spec.rx, spec.rz);
+  const toWorld = (u: number, v: number): [number, number] => (alongX ? [spec.cx + u, spec.cz + v] : [spec.cx + v, spec.cz + u]);
+  const toLocal = (x: number, z: number) => (alongX ? { u: x - spec.cx, v: z - spec.cz } : { u: z - spec.cz, v: x - spec.cx });
+  const noise = valueNoise(spec.cx - spec.rx - 6, spec.cz - spec.rz - 6, spec.cx + spec.rx + 6, spec.cz + spec.rz + 6, 5, rng);
+  const edgeNoise = valueNoise(spec.cx - spec.rx - 6, spec.cz - spec.rz - 6, spec.cx + spec.rx + 6, spec.cz + spec.rz + 6, 7, rng);
+  // --- the two paths (meandering, never ruler-straight), extended 2 m beyond the grove's ends
+  const p1 = rng.range(0, 6.28);
+  const p2 = rng.range(0, 6.28);
+  const p3 = rng.range(0, 6.28);
+  const along: [number, number][] = [];
+  for (let u = -L - 2; u <= L + 2 + 1e-6; u += 0.5) along.push(toWorld(u, 0.24 * S * Math.sin((Math.PI * u) / L + p1) + 0.1 * S * Math.sin((2.3 * Math.PI * u) / L + p2)));
+  const u0 = rng.range(-0.3, 0.3) * L;
+  const across: [number, number][] = [];
+  for (let v = -S - 2; v <= S + 2 + 1e-6; v += 0.5) across.push(toWorld(u0 + 0.3 * S * Math.sin((0.9 * Math.PI * v) / S + p3), v));
+  // --- clearings
+  const clearings: { x: number; z: number; r: number }[] = [];
+  const area = Math.PI * L * S;
+  const nClear = area > B.clearingArea * 2 ? 2 : area > B.clearingArea ? 1 : 0;
+  for (let k = 0; k < nClear; k++) {
+    const [x, z] = toWorld(rng.range(-0.55, 0.55) * L, rng.range(-0.45, 0.45) * S);
+    clearings.push({ x, z, r: rng.range(B.clearingR[0], B.clearingR[1]) });
+  }
+  // --- dart throwing
+  const clumps: BambooGrove['clumps'] = [];
+  const hash = new Map<string, number[]>();
+  const key = (x: number, z: number) => `${Math.floor(x / 3)},${Math.floor(z / 3)}`;
+  const tries = Math.round(area * 3);
+  for (let t = 0; t < tries; t++) {
+    const x = spec.cx + rng.range(-spec.rx, spec.rx);
+    const z = spec.cz + rng.range(-spec.rz, spec.rz);
+    const { u, v } = toLocal(x, z);
+    const rr = Math.hypot(u / L, v / S);
+    const edge = 1 + 0.18 * (edgeNoise(x, z) * 2 - 1) - rr; // > 0 inside the (wobbly) ellipse
+    const dens = Math.min(1, Math.max(0, noise(x, z) * 1.4 - 0.2)) * Math.min(1, Math.max(0, edge / 0.3));
+    // draw the clump's composition even when rejected (keeps the stream independent of the rules' outcome)
+    const n = dens > 0.55 ? rng.int(2, 3) : dens > 0.25 ? rng.int(1, 3) : rng.int(1, 2);
+    const ang = rng.range(0, 6.28);
+    const scales = [rng.range(0.75, 1.0), rng.range(0.75, 1.0), rng.range(0.75, 1.0)].map((s0) => Math.round((s0 + 0.35 * dens) * 1000) / 1000);
+    if (edge <= 0 || dens < 0.04) continue;
+    const spacing = B.spacing[1] - (B.spacing[1] - B.spacing[0]) * dens;
+    const offs: [number, number][] = n === 1 ? [[0, 0]] : n === 2 ? [[-0.16, 0], [0.16, 0]] : [[0.19, 0], [-0.095, 0.165], [-0.095, -0.165]];
+    const canes: Cane[] = offs.map(([ox, oz], i) => {
+      const cx = x + ox * Math.cos(ang) - oz * Math.sin(ang);
+      const cz = z + ox * Math.sin(ang) + oz * Math.cos(ang);
+      return { x: Math.round(cx * 1000) / 1000, z: Math.round(cz * 1000) / 1000, r: trunkHalfWidth('bamboo', scales[i]), scale: scales[i] };
+    });
+    const R = Math.max(...canes.map((c) => Math.hypot(c.x - x, c.z - z) + c.r));
+    if (segDistXZ(along, x, z) < B.pathWidth / 2 + R + 0.05 || segDistXZ(across, x, z) < B.pathWidth / 2 + R + 0.05) continue;
+    if (clearings.some((c) => Math.hypot(x - c.x, z - c.z) < c.r + R)) continue;
+    let ok = true;
+    for (let i = -1; i <= 1 && ok; i++)
+      for (let j = -1; j <= 1 && ok; j++)
+        for (const ci of hash.get(`${Math.floor(x / 3) + i},${Math.floor(z / 3) + j}`) ?? []) {
+          const o = clumps[ci];
+          const d = Math.hypot(o.x - x, o.z - z);
+          if (d < Math.max(spacing, B.clumpGap + R + o.R)) {
+            ok = false;
+            break;
+          }
+        }
+    if (!ok || !allowed(x, z, R)) continue;
+    // clear of every solid already placed (other trees, structures): TREE.minGap
+    const probe = box3(x - R, -1e4, z - R, x + R, 1e4, z + R);
+    if (!b.clearOf(probe, TREE.minGap)) continue;
+    hash.set(key(x, z), [...(hash.get(key(x, z)) ?? []), clumps.length]);
+    clumps.push({ x, z, R, group: firstGroup + clumps.length, canes });
+  }
+  // --- emit: one decor + one round collider per cane (the clump's canes share `group`)
+  for (const c of clumps)
+    for (const cane of c.canes) {
+      const y = b.th(cane.x, cane.z);
+      const rect = { x0: cane.x - cane.r, z0: cane.z - cane.r, x1: cane.x + cane.r, z1: cane.z + cane.r };
+      b.grounded(rect, y + trunkRise('bamboo', cane.scale), 'bamboo', { tag: 'trunk', climbable: false, shape: 'cylinder', group: c.group });
+      b.decorAt('bamboo', cane.x, cane.z, { scale: cane.scale, yaw: rng.range(0, Math.PI * 2), y, tag: 'cane' });
+    }
+  return { spec, paths: [along, across], clearings, clumps };
 }

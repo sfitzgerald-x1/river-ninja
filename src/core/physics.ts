@@ -304,7 +304,40 @@ export class PhysicsWorld {
     let bb = bodyBox(body);
     // solids
     let hit: Solid | null = null;
-    for (const s of this.querySolids(bb)) {
+    // Resolve against the NEAREST blocking face along the move first (statics and dynamics together): resolving a
+    // farther solid first could leave the body embedded in a nearer one (e.g. a closing gate in front of a wall).
+    const cands = this.querySolids(bb);
+    // Step-up first: if every solid the proposed footprint touches is low enough to step onto, climb straight to the
+    // highest of them (a low lip in front of a higher step must not stall the body at the lip).
+    if (stepH > 0 && cands.length) {
+      let top = -Infinity;
+      let allLow = true;
+      for (const s of cands) {
+        if (s.box.max.y <= body.pos.y + EPS) continue;
+        if (s.box.max.y - body.pos.y > stepH) {
+          allLow = false;
+          break;
+        }
+        top = Math.max(top, s.box.max.y);
+      }
+      // (falls through: the solid loop below skips tops now under the feet, and the terrain checks still apply)
+      if (allLow && top > -Infinity && this.isFree(bodyBox({ ...body, pos: { ...body.pos, y: top + EPS } }))) body.pos.y = top + EPS;
+    }
+    if (cands.length > 1) {
+      // distance of each solid's ACTUAL blocking face along the move (round stems: the circle's face at this footprint)
+      const other: 'x' | 'z' = ax === 'x' ? 'z' : 'x';
+      const face = (sd: Solid): number => {
+        if (sd.shape !== 'cylinder') return d > 0 ? sd.box.min[ax] : -sd.box.max[ax];
+        const c = (sd.box.min[ax] + sd.box.max[ax]) / 2;
+        const co = (sd.box.min[other] + sd.box.max[other]) / 2;
+        const r = Math.min(sd.box.max.x - sd.box.min.x, sd.box.max.z - sd.box.min.z) / 2;
+        const g = Math.max(0, Math.abs(co - body.pos[other]) - body.radius);
+        const h = g < r ? Math.sqrt(r * r - g * g) : 0;
+        return d > 0 ? c - h : -(c + h);
+      };
+      cands.sort((p, q) => face(p) - face(q));
+    }
+    for (const s of cands) {
       // ignore solids we are standing on top of (within epsilon)
       if (s.box.max.y <= body.pos.y + EPS) continue;
       hit = s;
@@ -466,9 +499,12 @@ export class PhysicsWorld {
   /** Segment raycast against solids and terrain. */
   raycast(from: Vec3, to: Vec3): RayHit | null {
     const d = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
+    // broad-phase bounds are padded a hair so a zero-width axis-aligned ray exactly on a seam between two coplanar
+    // boxes still collects both candidates (boxesOverlap is strict); the exact segment tests below are unchanged
+    const PAD = 1e-6;
     const q: Box3 = {
-      min: { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), z: Math.min(from.z, to.z) },
-      max: { x: Math.max(from.x, to.x), y: Math.max(from.y, to.y), z: Math.max(from.z, to.z) },
+      min: { x: Math.min(from.x, to.x) - PAD, y: Math.min(from.y, to.y) - PAD, z: Math.min(from.z, to.z) - PAD },
+      max: { x: Math.max(from.x, to.x) + PAD, y: Math.max(from.y, to.y) + PAD, z: Math.max(from.z, to.z) + PAD },
     };
     let best: RayHit | null = null;
     for (const s of this.querySolids(q)) {

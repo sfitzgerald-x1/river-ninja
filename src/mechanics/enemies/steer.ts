@@ -280,14 +280,17 @@ export class Steering {
  * - steered (retreat, ring): rises are left to steering; on continuous terrain the drop is measured over the last 1 m
  *   of path (an average steeper than 45° plus maxDrop is an edge), so walkable slopes stay allowed.
  */
+/** Highest support under the body's inner half (centre + corners at R/2) at or below fromY: the body may stand here. */
+export function innerSupport(phys: PhysicsWorld, x: number, z: number, fromY: number): number {
+  let y = -Infinity;
+  for (const [sx, sz] of [[0, 0], [-R / 2, -R / 2], [R / 2, -R / 2], [-R / 2, R / 2], [R / 2, R / 2]]) y = Math.max(y, phys.groundHeight(x + sx, z + sz, fromY).y);
+  return y;
+}
+
 export function surfaceTravel(phys: PhysicsWorld, from: Vec3, dir: Vec3, want: number, maxDrop: number, kinematic: boolean): number {
   const probeY = from.y + MOVE.stepHeight + 0.05;
   // support under the body's inner half (centre + corners at R/2): the body may never end hanging over the edge
-  const groundTop = (_p: PhysicsWorld, x: number, z: number, fromY: number) => {
-    let y = -Infinity;
-    for (const [sx, sz] of [[0, 0], [-R / 2, -R / 2], [R / 2, -R / 2], [-R / 2, R / 2], [R / 2, R / 2]]) y = Math.max(y, phys.groundHeight(x + sx, z + sz, fromY).y);
-    return { y };
-  };
+  const groundTop = (_p: PhysicsWorld, x: number, z: number, fromY: number) => ({ y: innerSupport(phys, x, z, fromY) });
   const base = groundTop(phys, from.x, from.z, probeY).y;
   const hs: number[] = [base];
   let ok = 0;
