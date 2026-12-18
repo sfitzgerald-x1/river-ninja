@@ -107,7 +107,22 @@ const groundSampler: GroundSampler = (x, z, nearY) => {
   const g = sim.physics.groundHeight(x, z, nearY + 0.5);
   return { y: g.y, normal: g.solid ? { x: 0, y: 1, z: 0 } : sim.physics.terrain.normal(x, z) };
 };
-vfx?.setGroundSampler?.(groundSampler);
+// VFX samples the ground on hot frames (hit spills, charge scuffs, the Empress's charge mark): give it an allocation-free
+// sampler that REUSES its result object, valid until the next call (the VFX copies y / normal at once and keeps no
+// reference). Characters keep the plain sampler above.
+const vfxGround = { y: 0, normal: { x: 0, y: 1, z: 0 } };
+const vfxGroundHit: { y: number; solid: import('../core/contract').Solid | null } = { y: 0, solid: null };
+const vfxGroundSampler: GroundSampler = (x, z, nearY) => {
+  const g = sim.physics.groundHeight(x, z, nearY + 0.5, vfxGroundHit);
+  vfxGround.y = g.y;
+  if (g.solid) {
+    vfxGround.normal.x = 0;
+    vfxGround.normal.y = 1;
+    vfxGround.normal.z = 0;
+  } else sim.physics.terrain.normalInto(x, z, vfxGround.normal);
+  return vfxGround;
+};
+vfx?.setGroundSampler?.(vfxGroundSampler);
 vfx?.setLevel?.(level); // weather: falling snow by altitude (Backdrop.snow)
 chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
