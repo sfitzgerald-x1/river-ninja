@@ -15,7 +15,7 @@ import { createPlayer, type Player } from '../mechanics/player';
 import { byClass, spawnEnemies } from '../mechanics/shared/enemy';
 import type { CombatKit, PlayerCombatModule } from '../mechanics/shared/player';
 import { chestOf } from '../mechanics/shared/targeting';
-import { ChaseCamera, type ChaseSubject } from './chaseCamera';
+import { ChaseCamera, type ChaseMode, type ChaseSubject } from './chaseCamera';
 import { SteeringController, type SteerHint, type SteerSubject } from './steering';
 
 /** Wrap the real combat module: when combat itself asks nothing of the body's facing, add the steering hint
@@ -43,6 +43,8 @@ export interface SessionOptions {
   spawn?: { pos: Vec3; yaw: number };
   /** Spawn the level's enemies (default true). */
   enemies?: boolean;
+  /** Camera mode: 'hybrid' (mouse-look + steering, default) or 'chase' (stage 1, no mouse camera). */
+  camera?: ChaseMode;
 }
 
 export class SteerSession {
@@ -51,12 +53,13 @@ export class SteerSession {
   readonly kit: CombatKit;
   readonly player: Player;
   readonly steer: SteeringController;
-  readonly cam = new ChaseCamera();
+  readonly cam: ChaseCamera;
   /** The InputState the motor saw on the last step (debug). */
   lastInput: InputState = emptyInput();
 
   constructor(opts: SessionOptions) {
     this.level = opts.level;
+    this.cam = new ChaseCamera(opts.camera ?? 'hybrid');
     this.sim = new Sim(opts.level);
     const spawn = opts.spawn ?? { pos: opts.level.spawns.player, yaw: opts.level.spawns.playerYaw };
     this.steer = new SteeringController(spawn.yaw);
@@ -99,6 +102,7 @@ export class SteerSession {
   /** One fixed simulation step from raw (WASD) input. */
   step(raw: InputState, dt: number = FIXED_DT): void {
     const i = this.steer.update(raw, this.steerSubject(), dt);
+    if (this.steer.sincePivot === 0) this.cam.snapBehind(); // S pivot: swing the camera round behind
     i.cameraPitch = this.cam.pitch;
     i.cameraPos = { ...this.cam.position };
     i.aimDir = this.cam.forward();

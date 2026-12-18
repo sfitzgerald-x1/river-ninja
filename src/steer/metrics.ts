@@ -1,7 +1,10 @@
 // STEERING EXPERIMENT: headless metrics. Runs scripted keyboard scenarios through the real sim (SteerSession) and
-// measures the chase camera honestly: positional jerk, view angular velocity, how often terrain / walls hide the player,
-// U-turn times and steering arc radii. The SAME player trajectory is also fed to main's ThirdPersonCamera with its
-// mouse-idle auto-follow (src/game/main.ts followYaw) as a baseline.
+// measures the cameras honestly: positional jerk, view angular velocity, how often terrain / walls hide the player,
+// U-turn times, steering arc radii, mouse-look gain and recentre times. The SAME player trajectory (and the same
+// scripted mouse deltas) drives three cameras side by side:
+//   cam    — the hybrid camera (stage 1.5: mouse-look + steering; the session's own camera, which the sim aims from)
+//   chase  — stage 1's mouse-free chase camera (ignores the mouse)
+//   base   — main's ThirdPersonCamera with main's auto-follow (src/game/main.ts followYaw, pointer captured)
 import { ThirdPersonCamera } from '../core/camera';
 import type { Action, Level } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
@@ -11,7 +14,10 @@ import type { MotorMode } from '../mechanics/shared/player';
 import { MOVE } from '../mechanics/shared/tuning';
 import { MAIN_ROUTE } from '../world';
 import { KeyBot, steerKeys } from './bot';
+import { ChaseCamera, CHASE } from './chaseCamera';
 import { SteerSession } from './session';
+
+export type CamName = 'cam' | 'chase' | 'base';
 
 export interface CamSample {
   pos: Vec3;
@@ -28,8 +34,13 @@ export interface Frame {
   height: number;
   keys: Action[];
   cam: CamSample;
-  camYaw: number;
+  chase: CamSample;
   base: CamSample;
+  camYaw: number;
+  chaseYaw: number;
+  baseYaw: number;
+  /** Mouse delta this step (pixels) and the yaw it commands at the default sensitivity (rad). */
+  mouse: { x: number; y: number };
   lockTarget: Vec3 | null;
 }
 
@@ -47,34 +58,47 @@ export interface Scenario {
   duration: number;
   /** Keys held this step. */
   keys(c: ScenarioCtx): Action[];
+  /** Mouse movement this step (pixels, at 60 Hz), if the scenario looks around. */
+  mouse?(c: ScenarioCtx): { x: number; y: number };
   /** Optional: when the measured manoeuvre starts (U-turns) and the arc window. */
   uturnAt?: number;
   arcWindow?: [number, number];
 }
 
-/** Main's mouse-idle auto-follow (src/game/main.ts followYaw, pointer not captured). */
-function baselineAutoYaw(cam: ThirdPersonCamera, vel: Vec3): { yaw: number; weight: number } | null {
+/** Main's auto-follow (src/game/main.ts followYaw) with the pointer captured: only after 0.7 s without mouse look. */
+function baselineAutoYaw(cam: ThirdPersonCamera, vel: Vec3, idle: number): { yaw: number; weight: number } | null {
   const speed = Math.hypot(vel.x, vel.z);
-  if (speed < 2) return null;
+  if (speed < 2 || idle < 0.7) return null;
   const heading = yawOf({ x: vel.x, y: 0, z: vel.z });
   if (Math.abs(angleDiff(cam.yaw, heading)) > 1.3) return null;
-  return { yaw: heading, weight: 3.2 * Math.min(1, speed / 8) };
+  return { yaw: heading, weight: 1.6 * Math.min(1, speed / 8) };
 }
 
 export function runScenario(sc: Scenario, level: Level): Frame[] {
-  const s = new SteerSession({ level, spawn: sc.spawn, enemies: sc.enemies ?? false });
+  const s = new SteerSession({ level, spawn: sc.spawn, enemies: sc.enemies ?? false, camera: 'hybrid' });
   const bot = new KeyBot();
   const base = new ThirdPersonCamera();
+  base.sensitivity = CHASE.mouseSensitivity;
   base.snap(s.player.pos, sc.spawn?.yaw ?? level.spawns.playerYaw);
+  const chase = new ChaseCamera('chase');
+  chase.snap(s.subject(), s.sim.physics);
   const frames: Frame[] = [];
   const st: Record<string, number | boolean> = {};
   const n = Math.round(sc.duration / FIXED_DT);
+  let baseIdle = Infinity;
   for (let k = 0; k < n; k++) {
     const t = k * FIXED_DT;
-    const keys = sc.keys({ s, t, st });
+    const ctx = { s, t, st };
+    const keys = sc.keys(ctx);
+    const mouse = sc.mouse?.(ctx) ?? { x: 0, y: 0 };
+    // as in the game: look deltas reach the camera(s) in the render before this step's camera update
+    s.cam.look(mouse.x, mouse.y);
+    base.look(mouse.x, mouse.y);
+    baseIdle = mouse.x || mouse.y ? 0 : baseIdle + FIXED_DT;
     s.step(bot.sample(keys));
     s.updateCamera(FIXED_DT);
-    base.follow(s.player.pos, FIXED_DT, s.sim.physics, { autoYaw: baselineAutoYaw(base, s.player.vel) });
+    chase.update(s.subject(), FIXED_DT, s.sim.physics);
+    base.follow(s.player.pos, FIXED_DT, s.sim.physics, { autoYaw: baselineAutoYaw(base, s.player.vel, baseIdle) });
     const m = s.player.motor;
     const lt = s.lockActor();
     frames.push({
@@ -87,13 +111,19 @@ export function runScenario(sc: Scenario, level: Level): Frame[] {
       height: m.height,
       keys,
       cam: { pos: { ...s.cam.position }, target: { ...s.cam.target }, fov: s.cam.fov },
-      camYaw: s.cam.yaw,
+      chase: { pos: { ...chase.position }, target: { ...chase.target }, fov: chase.fov },
       base: { pos: { ...base.position }, target: { ...base.target }, fov: base.fov },
+      camYaw: viewYaw(s.cam.position, s.cam.target),
+      chaseYaw: viewYaw(chase.position, chase.target),
+      baseYaw: viewYaw(base.position, base.target),
+      mouse,
       lockTarget: lt ? { x: lt.pos.x, y: lt.pos.y + 1.2, z: lt.pos.z } : null,
     });
   }
   return frames;
 }
+
+const viewYaw = (p: Vec3, t: Vec3): number => yawOf({ x: t.x - p.x, y: 0, z: t.z - p.z });
 
 // ------------------------------------------------------------------------------------------------ statistics
 const pct = (xs: number[], p: number): number => {
@@ -126,26 +156,31 @@ function viewDir(c: CamSample): Vec3 {
   return { x: d.x / l, y: d.y / l, z: d.z / l };
 }
 
-export function camStats(frames: Frame[], which: 'cam' | 'base', physics: PhysicsWorld, skip = 10): CamStats {
+/** `mask` (per frame): aggregate only those frames (e.g. while the mouse is moving); series stay continuous. */
+export function camStats(frames: Frame[], which: CamName, physics: PhysicsWorld, skip = 10, mask?: boolean[]): CamStats {
   const dt = FIXED_DT;
+  const keep = (i: number) => !mask || mask[i + skip];
   const F = frames.slice(skip);
   const jerk: number[] = [];
   for (let i = 3; i < F.length; i++) {
+    if (!keep(i)) continue;
     const p0 = F[i - 3][which].pos, p1 = F[i - 2][which].pos, p2 = F[i - 1][which].pos, p3 = F[i][which].pos;
     const j = Math.hypot(p3.x - 3 * p2.x + 3 * p1.x - p0.x, p3.y - 3 * p2.y + 3 * p1.y - p0.y, p3.z - 3 * p2.z + 3 * p1.z - p0.z) / dt ** 3;
     jerk.push(j);
   }
-  const av: number[] = [];
+  const avAll: number[] = [0];
   for (let i = 1; i < F.length; i++) {
     const a = viewDir(F[i - 1][which]), b = viewDir(F[i][which]);
     const dot = Math.max(-1, Math.min(1, a.x * b.x + a.y * b.y + a.z * b.z));
-    av.push((Math.acos(dot) * 180) / Math.PI / dt);
+    avAll.push((Math.acos(dot) * 180) / Math.PI / dt);
   }
+  const av = avAll.filter((_, i) => i > 0 && keep(i));
   const acc: number[] = [];
-  for (let i = 1; i < av.length; i++) acc.push(Math.abs(av[i] - av[i - 1]) / dt);
+  for (let i = 2; i < avAll.length; i++) if (keep(i)) acc.push(Math.abs(avAll[i] - avAll[i - 1]) / dt);
   let hidden = 0, partly = 0;
   const dists: number[] = [];
-  for (const f of F) {
+  const kept = F.filter((_, i) => keep(i));
+  for (const f of kept) {
     const eye = f[which].pos;
     const chest = { x: f.feet.x, y: f.feet.y + f.height * 0.7, z: f.feet.z };
     const head = { x: f.feet.x, y: f.feet.y + f.height * 0.95, z: f.feet.z };
@@ -163,20 +198,74 @@ export function camStats(frames: Frame[], which: 'cam' | 'base', physics: Physic
     angVelP95: r1(pct(av, 0.95)),
     angVelMax: r1(Math.max(0, ...av)),
     angAccP95: r1(pct(acc, 0.95)),
-    hidden: r1(hidden / Math.max(1, F.length), 3),
-    partly: r1(partly / Math.max(1, F.length), 3),
+    hidden: r1(hidden / Math.max(1, kept.length), 3),
+    partly: r1(partly / Math.max(1, kept.length), 3),
     meanDist: r1(mean(dists), 2),
   };
 }
 
+/** Frames where the mouse is moving (this step or within the last `hold` s). */
+export function lookingMask(frames: Frame[], hold = 0.1): boolean[] {
+  let last = -Infinity;
+  return frames.map((f) => {
+    if (f.mouse.x || f.mouse.y) last = f.t;
+    return f.t - last <= hold + 1e-9;
+  });
+}
+
+/** Mouse-look response: camera yaw turned per yaw the mouse commanded (1 = direct), over the mouse-moving frames, and
+ *  the frames of lag before the camera first responds. */
+export function lookGain(frames: Frame[], which: CamName): { gain: number; lagFrames: number | null } {
+  const key = which === 'cam' ? 'camYaw' : which === 'chase' ? 'chaseYaw' : 'baseYaw';
+  let cmd = 0, got = 0;
+  let first = -1, lag: number | null = null;
+  for (let i = 1; i < frames.length; i++) {
+    const m = frames[i].mouse.x * CHASE.mouseSensitivity;
+    if (!m) continue;
+    cmd += Math.abs(m);
+    const d = angleDiff(frames[i - 1][key], frames[i][key]);
+    got += -Math.sign(m) * d; // mouse right (+x) turns the view right (yaw decreasing)
+    if (first < 0) first = i;
+  }
+  if (first >= 0) {
+    for (let i = first; i < frames.length; i++) {
+      if (Math.abs(angleDiff(frames[first - 1][key], frames[i][key])) > 1e-4) {
+        lag = i - first;
+        break;
+      }
+    }
+  }
+  return { gain: r1(got / Math.max(cmd, 1e-9), 3), lagFrames: lag };
+}
+
+/** Seconds until a camera has turned a full 360° (accumulated view-yaw change) from `t0`, or null. */
+export function time360(frames: Frame[], which: CamName, t0 = 0): number | null {
+  const key = which === 'cam' ? 'camYaw' : which === 'chase' ? 'chaseYaw' : 'baseYaw';
+  let acc = 0;
+  const i0 = Math.max(1, frames.findIndex((f) => f.t >= t0));
+  for (let i = i0; i < frames.length; i++) {
+    acc += Math.abs(angleDiff(frames[i - 1][key], frames[i][key]));
+    if (acc >= 2 * Math.PI) return r1(frames[i].t - frames[i0 - 1].t, 2);
+  }
+  return null;
+}
+
+/** Seconds after `t0` until a camera is back within `tol` of the player's facing, or null. */
+export function recentreTime(frames: Frame[], which: CamName, t0: number, tol = (15 * Math.PI) / 180): number | null {
+  const key = which === 'cam' ? 'camYaw' : which === 'chase' ? 'chaseYaw' : 'baseYaw';
+  for (const f of frames) if (f.t >= t0 && Math.abs(angleDiff(f[key], f.yaw)) < tol) return r1(f.t - t0, 2);
+  return null;
+}
+
 /** Time (s after `t0`) until the velocity heading has reversed (within 20°) at ≥ 60 % run speed, and until the camera
  *  yaw has followed (within 20° of the reversed heading). */
-export function uturnTimes(frames: Frame[], t0: number): { reverse: number | null; camera: number | null; minSpeed: number } {
+export function uturnTimes(frames: Frame[], t0: number): { reverse: number | null; camera: number | null; chaseCamera: number | null; minSpeed: number } {
   const i0 = frames.findIndex((f) => f.t >= t0);
   const h0 = yawOf(frames[i0].vel);
   const back = h0 + Math.PI;
   let reverse: number | null = null;
   let camera: number | null = null;
+  let chase: number | null = null;
   let minSpeed = Infinity;
   for (let i = i0; i < frames.length; i++) {
     const f = frames[i];
@@ -184,8 +273,9 @@ export function uturnTimes(frames: Frame[], t0: number): { reverse: number | nul
     if (reverse === null) minSpeed = Math.min(minSpeed, sp);
     if (reverse === null && sp >= 0.6 * MOVE.runSpeed && Math.abs(angleDiff(yawOf(f.vel), back)) < (20 * Math.PI) / 180) reverse = r1(f.t - t0, 2);
     if (camera === null && Math.abs(angleDiff(f.camYaw, back)) < (20 * Math.PI) / 180) camera = r1(f.t - t0, 2);
+    if (chase === null && Math.abs(angleDiff(f.chaseYaw, back)) < (20 * Math.PI) / 180) chase = r1(f.t - t0, 2);
   }
-  return { reverse, camera, minSpeed: r1(minSpeed, 2) };
+  return { reverse, camera, chaseCamera: chase, minSpeed: r1(minSpeed, 2) };
 }
 
 /** Steady-state arc: mean speed, mean |turn rate| of the velocity, radius = speed / rate. */
@@ -290,8 +380,8 @@ export const SCENARIOS: Scenario[] = [
     name: 'turn-in-place (D only)',
     level: 'test',
     spawn: OPEN,
-    duration: 3,
-    keys: ({ t }) => (t > 0.5 && t < 2.5 ? ['right'] : []),
+    duration: 5,
+    keys: ({ t }) => (t > 0.5 && t < 4.5 ? ['right'] : []),
   },
   {
     name: 'wallrun',
@@ -373,3 +463,37 @@ export const SCENARIOS: Scenario[] = [
     },
   },
 ];
+
+// ------------------------------------------------------------------------------------------------ mouse-look scenarios
+/** px per step for a side-to-side look: amplitude A px/step, period P s, between t0 and t1. */
+const sweep = (A: number, P: number, t0: number, t1: number) => ({ t }: ScenarioCtx) => (t >= t0 && t < t1 ? { x: A * Math.sin((2 * Math.PI * (t - t0)) / P), y: 0 } : { x: 0, y: 0 });
+const scen = (name: string): Scenario => SCENARIOS.find((s) => s.name === name)!;
+/** Pixels of mouse travel for a full 360° at the default sensitivity. */
+export const PX_PER_360 = (2 * Math.PI) / CHASE.mouseSensitivity;
+
+SCENARIOS.push(
+  {
+    // a brisk, steady mouse sweep: 3000 px/s (e.g. ≈ 3.75 in/s on an 800 DPI mouse) while standing still
+    name: 'look-360 (mouse 3000 px/s)',
+    level: 'test',
+    spawn: OPEN,
+    duration: 2.5,
+    keys: () => [],
+    mouse: ({ t }) => (t >= 0.5 ? { x: 50, y: 0 } : { x: 0, y: 0 }),
+  },
+  {
+    // run, flick the view 180° to look behind (0.4 s), let go of the mouse: how long until the view is behind again
+    name: 'look-back while running',
+    level: 'test',
+    spawn: OPEN,
+    duration: 5,
+    keys: () => W,
+    mouse: ({ t }) => (t >= 1 && t < 1.4 ? { x: PX_PER_360 / 2 / 24, y: 0 } : { x: 0, y: 0 }),
+  },
+  { ...scen('slalom'), name: 'slalom+look', mouse: sweep(35, 1.6, 1, 7) },
+  { ...scen('wallrun'), name: 'wallrun+look', mouse: sweep(30, 2, 0.5, 5) },
+  { ...scen('climb cliff'), name: 'climb+look', mouse: sweep(30, 2, 1.3, 6) },
+  { ...scen('lock-on circle'), name: 'lock-on+nudge', mouse: ({ t }) => (t >= 2 && t < 2.4 ? { x: 15, y: -4 } : { x: 0, y: 0 }) },
+  { ...scen('valley route'), name: 'valley route+look', mouse: ({ t }) => (t % 6 >= 3 && t % 6 < 4.6 ? { x: 40 * Math.sin((2 * Math.PI * ((t % 6) - 3)) / 1.6), y: 6 * Math.sin((2 * Math.PI * ((t % 6) - 3)) / 0.8) } : { x: 0, y: 0 }) },
+);
+

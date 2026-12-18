@@ -2,7 +2,10 @@
 // User: "try a system where the mouse doesnt control the camera so it just chases you on wasd, this would also mean
 // that turning on a/d is a bit more of a steering, rather than a hard 90 degree turn."
 // Real ink world + characters + VFX + HUD (src/game/registry.ts components), the real player motor + combat + enemies,
-// driven through src/steer (SteeringController + ChaseCamera). The mouse never moves the camera.
+// driven through src/steer (SteeringController + ChaseCamera).
+// DEFAULT = stage 1.5 "hybrid" (user: "keep this movement and keep the mouse for looking"): steering movement, the
+// mouse orbits the camera (pointer lock as in main), the camera recentres behind you once the mouse is idle and you move.
+//   ?chase         stage 1: no mouse camera at all (the camera only chases; hold Z / Alt + mouse to peek)
 //   ?valley        the river valley instead of the test range
 //   ?bot=<name>    a scripted keyboard bot drives (headless captures; names in src/steer/metrics.ts SCENARIOS)
 //   ?noenemies     no enemies
@@ -31,21 +34,27 @@ const useValley = scenario ? scenario.level === 'valley' : params.has('valley');
 
 const stage = createStage();
 const level: Level = useValley ? buildRiverValley() : makeTestLevel();
-const session = new SteerSession({ level, spawn: scenario?.spawn, enemies: scenario ? !!scenario.enemies : !params.has('noenemies') });
+const chaseOnly = params.has('chase');
+const session = new SteerSession({ level, spawn: scenario?.spawn, enemies: scenario ? !!scenario.enemies : !params.has('noenemies'), camera: chaseOnly ? 'chase' : 'hybrid' });
 const { sim, player, cam } = session;
 prepareNav(sim.physics);
 const fire = fireField(sim.physics);
 
-// --- input: keyboard / pad via core Input, but the mouse is NOT a camera: no pointer lock, clicks attack directly ----
+// --- input: keyboard / mouse / pad via core Input. Hybrid: click captures the pointer and the mouse looks (as in main).
+// Chase (?chase): no pointer lock, the mouse is not a camera (hold Z / Alt + mouse peeks, springs back).
 const input = new Input(stage.canvas);
-input.pointerLock = false;
+input.pointerLock = !chaseOnly;
 input.camera = cam;
-// free look: hold Z (or Alt) and move the mouse — the view springs back behind you on release
+// right click is reserved (heavy attack, later): keep it from reaching core Input's throw binding
+window.addEventListener('mousedown', (e) => {
+  if (e.button === 2) e.stopPropagation();
+}, { capture: true });
 let lookKey = false;
 window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyZ' || e.code === 'AltLeft' || e.code === 'AltRight') {
     e.preventDefault();
-    lookKey = true;
+    if (chaseOnly) lookKey = true;
+    else if (e.code === 'KeyZ' && !e.repeat) cam.snapBehind(); // Z: snap the camera behind you
   }
 });
 window.addEventListener('keyup', (e) => {
@@ -53,7 +62,7 @@ window.addEventListener('keyup', (e) => {
 });
 window.addEventListener('blur', () => (lookKey = false));
 window.addEventListener('mousemove', (e) => {
-  if (lookKey) cam.look(e.movementX, e.movementY);
+  if (chaseOnly && lookKey) cam.look(e.movementX, e.movementY);
 });
 
 // --- renderers (the real ones, via the game registry) ----------------------------------------------------------------
@@ -111,17 +120,29 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+const CONTROLS_COMMON = [
+  '<b>W</b> run along your facing · <b>A / D</b> steer (a smooth arc — tighter when slow, wider at a sprint) · <b>A / D alone</b> turn on the spot',
+  '<b>S</b> quick 180° pivot (keep holding to run back the way you came; the camera swings round behind)',
+  'Shift: dodge (Shift + A/D = side-step roll) · hold Shift: sprint · Space: jump / wall jump / climb leap',
+  'Ctrl / C: sneak, slide while running · climbing / ledges: W up, A/D shimmy, S + Space jump away',
+];
 if (!scenario || params.has('help'))
-  pocOverlay('Steering camera (experiment)', [
-    '<b>The mouse does not move the camera.</b> It chases you: lags through turns, recentres behind you, tilts with the ground, pulls in on walls',
-    '<b>W</b> run along your facing · <b>A / D</b> steer (a smooth arc — tighter when slow, wider at a sprint) · <b>A / D alone</b> turn on the spot',
-    '<b>S</b> quick 180° pivot (keep holding to run back the way you came; the camera swings round behind)',
-    'Shift: dodge (Shift + A/D = side-step roll) · hold Shift: sprint · Space: jump / wall jump / climb leap',
-    'Ctrl / C: sneak, slide while running · climbing / ledges: W up, A/D shimmy, S + Space jump away',
-    'Left click: sword (hold: charge spin) · E: shuriken · <b>Q: lock-on</b> — camera frames you + the target; A/D circle-strafe, W/S close in / back off',
-    '<b>Hold Z (or Alt) + move the mouse</b>: look around — springs back on release',
-    'T: next feature · G: respawn · F1: steering debug · ?valley: the river valley · ?bot=slalom|arc-run|wallrun|climb|lock-on|valley: watch the bot',
-  ]);
+  pocOverlay(chaseOnly ? 'Steering camera — stage 1 (chase only)' : 'Steering + mouse-look (stage 1.5)', chaseOnly
+    ? [
+        '<b>The mouse does not move the camera.</b> It chases you: lags through turns, recentres behind you, tilts with the ground, pulls in on walls',
+        ...CONTROLS_COMMON,
+        'Left click: sword (hold: charge spin) · E: shuriken · <b>Q: lock-on</b> — camera frames you + the target; A/D circle-strafe, W/S close in / back off',
+        '<b>Hold Z (or Alt) + move the mouse</b>: look around — springs back on release',
+        'T: next feature · G: respawn · F1: steering debug · drop ?chase for mouse-look · ?valley: the river valley',
+      ]
+    : [
+        '<b>Click the view to capture the mouse; the mouse looks around</b> (Esc frees it). Looking never changes where you run',
+        'Let go of the mouse while moving and the camera eases back behind you · <b>Z</b> (or an S pivot): snap it behind you now',
+        ...CONTROLS_COMMON,
+        'Left click: sword (hold: charge spin) — toward where you face, or your lock target · E: shuriken (auto-aims) · right click: reserved',
+        '<b>Q: lock-on</b> (the enemy nearest the screen centre) — camera frames you + the target, the mouse nudges it; A/D circle-strafe, W/S close in / back off',
+        'T: next feature · G: respawn · F1: steering debug · ?chase: stage 1 (no mouse camera) · ?valley: the river valley · ?bot=…: watch the bot',
+      ]);
 
 // --- loop ---------------------------------------------------------------------------------------------------------------
 const bot = scenario ? new KeyBot() : null;
@@ -133,7 +154,13 @@ let lastRaw: InputState | null = null;
 const loop = new Loop({
   step(dt) {
     let raw = input.sample(dt);
-    if (bot && scenario) raw = bot.sample(simT < scenario.duration ? scenario.keys({ s: session, t: simT, st: botState }) : []);
+    if (bot && scenario) {
+      const c = { s: session, t: simT, st: botState };
+      const running = simT < scenario.duration;
+      raw = bot.sample(running ? scenario.keys(c) : []);
+      const m = running ? scenario.mouse?.(c) : undefined;
+      if (m) cam.look(m.x, m.y);
+    }
     lastRaw = raw;
     if (pending === 'teleport') {
       featureIdx = (featureIdx + 1) % FEATURES.length;
@@ -156,7 +183,8 @@ const loop = new Loop({
   },
   render(alpha, frameDt) {
     const t = sim.time;
-    input.takeLook(frameDt); // mouse look deltas are discarded: the mouse is not a camera here
+    const look = input.takeLook(frameDt);
+    if (!chaseOnly) cam.look(look.x, look.y); // hybrid: the mouse orbits the camera directly (chase: discarded)
     input.takeWheel();
     cam.lookHeld = lookKey;
     const views: CharacterView[] = sim.actors.map((a) => {
@@ -176,7 +204,8 @@ const loop = new Loop({
     world.update(stage.camera, t, frameDt, views);
     const hv = buildHudView(sim.actors, player, false);
     if (pv) hv.player = pv;
-    hv.affordances = []; // the main game's key lessons teach mouse-look; not this scheme
+    hv.affordances = []; // the main game's key lessons teach camera-relative WASD; not this scheme
+    if (!chaseOnly) hv.mouseLocked = input.locked(); // "Click — look" / "Esc — free the mouse" hints
     hud?.update(frameDt, hv);
     if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
     else stage.renderer.render(stage.scene, stage.camera);
@@ -199,6 +228,7 @@ function drawDebug(ctx: CanvasRenderingContext2D): void {
     `mode ${m.mode} · ${session.steer.state} · ${sp.toFixed(1)} m/s`,
     `heading ${deg(session.steer.heading)}° · body ${deg(m.yaw)}° · camera ${deg(cam.yaw)}° (want ${deg(cam.wantYaw)}°)`,
     `pitch ${deg(cam.pitch)}° tilt ${deg(cam.tilt)}° · pulled ${(cam.pulled * 100).toFixed(0)}% · fov ${cam.fov.toFixed(0)}`,
+    `${cam.mode}${cam.mode === 'hybrid' ? ` · ${cam.auto ? 'auto (recentre / lock / snap)' : 'mouse'} · idle ${Math.min(cam.lookIdle, 99).toFixed(1)}s` : ''}`,
   ];
   ctx.save();
   ctx.font = '13px ui-monospace, Menlo, monospace';
