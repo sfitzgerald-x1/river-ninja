@@ -980,3 +980,134 @@ describe('MOTOR_REACH.lip: the highest top reached by distance', () => {
     for (let d = 0; d < 29; d += 0.5) expect(lipReach(d + 0.5)).toBeLessThanOrEqual(lipReach(d) + 1e-9);
   });
 });
+
+import { WALL_RUN_CONTAINMENT, WALL_RUN_DESIGN, WALL_RUN_MEASURED, wallBridgeReach } from './wallReach';
+describe('wall-run reach (shared/wallReach.ts)', () => {
+  it('the design numbers sit inside the measured comfortable values, and the bridge reach covers the measured maxima', () => {
+    const m = WALL_RUN_MEASURED;
+    expect(WALL_RUN_DESIGN.required.gorgeRunSpeed).toBeLessThanOrEqual(m.gorge.run.same.run.comfortable);
+    expect(WALL_RUN_DESIGN.required.gorgeSprint).toBeLessThanOrEqual(m.gorge.run.same.sprint.comfortable);
+    expect(WALL_RUN_DESIGN.required.kickAwaySame).toBeLessThanOrEqual(m.kickAway.kick.same.comfortable);
+    expect(WALL_RUN_DESIGN.required.jumpOffSame).toBeLessThanOrEqual(m.jumpOff.run.same.comfortable);
+    expect(WALL_RUN_DESIGN.optional.gorgeFull).toBeLessThanOrEqual(m.gorge.full.same.run.comfortable);
+    expect(wallBridgeReach(0)).toBeGreaterThanOrEqual(m.gorge.full.same.jump.max);
+    expect(wallBridgeReach(2)).toBeGreaterThanOrEqual(m.gorge.full.down2.jump.max);
+    expect(wallBridgeReach(4)).toBeGreaterThan(wallBridgeReach(2));
+    expect(wallBridgeReach(-3)).toBe(wallBridgeReach(0)); // a far side up to 4 m higher: the level value (conservative)
+    expect(wallBridgeReach(-5)).toBe(0);
+    expect(WALL_RUN_CONTAINMENT.lineClearance).toBeGreaterThan(WALL_RUN_CONTAINMENT.topMantle);
+    expect(m.slot.maxFeet).toBeLessThanOrEqual(WALL_RUN_CONTAINMENT.liftCap);
+  });
+});
+
+import { castBreakOf } from './damage';
+import { ABILITY as AB, EMPRESS as EMP, SHOGUN_MASTER as SM } from './tuning';
+describe('castBreakOf: one cast-break rule for casting bosses', () => {
+  const base = { attackerId: 1, damage: 10, heavy: false, pos: { x: 0, y: 0, z: 0 }, dir: { x: 0, y: 0, z: 1 }, knockback: { x: 0, y: 0, z: 0 } };
+  const hit = (o: object) => ({ ...base, ...o }) as never as import('../../core/contract').HitInfo;
+  it('a shuriken 1; a direct Fire 2 / 3 / 4 by level (absent = 1); splash, burn ticks and swords 0', () => {
+    expect(castBreakOf(hit({ kind: 'shuriken' }))).toBe(1);
+    expect(castBreakOf(hit({ kind: 'fire', thrown: true }))).toBe(AB.fire.levels[0].castBreakWeight);
+    expect(castBreakOf(hit({ kind: 'fire', thrown: true, level: 2 }))).toBe(AB.fire.levels[1].castBreakWeight);
+    expect(castBreakOf(hit({ kind: 'fire', thrown: true, level: 3 }))).toBe(AB.fire.levels[2].castBreakWeight);
+    expect(castBreakOf(hit({ kind: 'fire', thrown: true, level: 3, splash: true }))).toBe(0);
+    expect(castBreakOf(hit({ kind: 'fire' }))).toBe(0); // a burn tick: not thrown
+    expect(castBreakOf(hit({ kind: 'swipe' }))).toBe(0);
+    expect(AB.fire.levels[0].castBreakWeight).toBe(AB.fire.castBreakWeight);
+  });
+  it('a level-3 bolt breaks a cast alone; a tap never does', () => {
+    for (const need of [SM.fire.breakShurikens, EMP.levitate.breakShurikens]) {
+      expect(AB.fire.levels[2].castBreakWeight).toBeGreaterThanOrEqual(need);
+      expect(AB.fire.levels[0].castBreakWeight).toBeLessThan(need);
+    }
+  });
+});
+
+import { anyEngaged } from './engagement';
+import { REWARD } from './tuning';
+describe('anyEngaged (regeneration only out of combat)', () => {
+  it('true while a living hostile reports any awareness but unaware; actors without awareness(), the dead and allies never count', () => {
+    const { sim, ctx } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const ally = new StubPlayer({ spawn: AT(-18, 0) }); // same faction: never counts
+    const guard = new TrainingDummy({ id: 70, pos: AT(-15, 9), awareness: 'unaware' });
+    const prop = new TrainingDummy({ id: 71, pos: AT(-12, 9) });
+    (prop as unknown as { awareness?: unknown }).awareness = undefined; // a prop: publishes no awareness
+    for (const a of [p, ally, guard, prop]) sim.add(a);
+    expect(anyEngaged(ctx(), p)).toBe(false);
+    for (const s of ['suspicious', 'searching', 'alert'] as const) {
+      (guard as unknown as { aware: string }).aware = s;
+      expect(guard.awareness()).toBe(s);
+      expect(anyEngaged(ctx(), p)).toBe(true);
+    }
+    guard.receiveHit({ attackerId: p.id, kind: 'swipe', damage: 9_999, heavy: true, pos: guard.pos, dir: { x: 0, y: 0, z: 1 }, knockback: { x: 0, y: 0, z: 0 } } as never, ctx());
+    expect(guard.alive()).toBe(false);
+    expect(anyEngaged(ctx(), p)).toBe(false); // the dead do not count
+  });
+  it('an ordinary hostile counts only within REWARD.regen.engageRadius of the player (a far squad is not his fight)', () => {
+    const { sim, ctx } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const far = new TrainingDummy({ id: 72, pos: AT(-15, 0 + REWARD.regen.engageRadius + 1), awareness: 'alert' });
+    for (const a of [p, far]) sim.add(a);
+    expect(anyEngaged(ctx(), p)).toBe(false);
+    far.pos.z = p.pos.z + REWARD.regen.engageRadius - 1;
+    expect(anyEngaged(ctx(), p)).toBe(true);
+  });
+  it('a boss counts by bossInfo().engaged alone: alert while waiting at its post after a disengage does not stop regeneration', () => {
+    const { sim, ctx } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const boss = new TrainingDummy({ id: 80, pos: AT(-15, 12), awareness: 'alert' });
+    let engaged = false;
+    (boss as unknown as { bossInfo: () => unknown }).bossInfo = () => ({ name: 'Boss', fortId: 1, engaged, phase: 1 });
+    for (const a of [p, boss]) sim.add(a);
+    expect(boss.awareness()).toBe('alert');
+    expect(anyEngaged(ctx(), p)).toBe(false); // waiting at its post, reporting alert, not in its fight
+    engaged = true;
+    expect(anyEngaged(ctx(), p)).toBe(true);
+    (boss as unknown as { aware: string }).aware = 'unaware'; // a boss that has lost an invisible player is still engaged
+    expect(anyEngaged(ctx(), p)).toBe(true);
+    engaged = false;
+    expect(anyEngaged(ctx(), p)).toBe(false);
+  });
+});
+
+describe('MOTOR_REACH with Phase: two air steps add distance, never height', () => {
+  it('airReachPhase: beyond the plain air reach at every rise; max ≥ comfort; safe between grid points', async () => {
+    const { airReach, airReachPhase, MOTOR_REACH, AIR_REACH_PHASE_MAX, AIR_REACH_MAX } = await import('./motorReach');
+    expect(AIR_REACH_PHASE_MAX).toBe(Math.max(...MOTOR_REACH.airPhase.maxSolid));
+    expect(AIR_REACH_PHASE_MAX).toBeGreaterThan(AIR_REACH_MAX + 9);
+    for (const rise of MOTOR_REACH.airPhase.rise) {
+      expect(airReachPhase(rise, 'solid', 'max')).toBeGreaterThan(airReach(2, rise, 'solid', 'max') + 9);
+      for (const onto of ['solid', 'terrain'] as const) expect(airReachPhase(rise, onto, 'max')).toBeGreaterThanOrEqual(airReachPhase(rise, onto, 'comfort'));
+    }
+    expect(airReachPhase(0, 'solid', 'max')).toBe(34.99);
+    expect(airReachPhase(0.5, 'solid', 'max')).toBe(34.99); // between 0 and 1: the lower rise's (larger) reach
+    expect(airReachPhase(0.5, 'solid', 'comfort')).toBeLessThanOrEqual(28.8); // …and a lower bound for a parkour line
+    expect(airReachPhase(4.5, 'solid', 'max')).toBe(0);
+    expect(airReachPhase(4, 'terrain', 'max')).toBe(0); // terrain 4 m up is never reached, with or without steps
+    expect(airReachPhase(-6, 'solid', 'max')).toBeGreaterThan(37.91);
+    expect(airReachPhase(-6, 'solid', 'comfort')).toBe(26.4);
+  });
+  it('lipReachPhase: launch + 6.7 m at most; an 8.2 m line is safe from its foot, not from a deck 2 m up within 20 m', async () => {
+    const { lipReachPhase, lipReach, LINE_TOP_MARGIN, MOTOR_REACH } = await import('./motorReach');
+    const L = MOTOR_REACH.lipPhase;
+    for (let r = 0; r < L.launch.length; r++) for (const v of L.top[r]) if (Number.isFinite(v)) expect(v).toBeLessThanOrEqual(Math.max(L.launch[r], 0) + 6.7 + 1e-9); // from below the foot he can first reach the foot's own ground
+    // from the foot (launch 0): never above the plain vertical rule
+    for (const d of [0, 3, 8, 12, 18, 24, 33]) expect(lipReachPhase(0, d)).toBeLessThanOrEqual(6.7);
+    expect(8.2).toBeGreaterThan(lipReachPhase(0, 0) + LINE_TOP_MARGIN);
+    expect(8.2).toBeGreaterThan(lipReachPhase(-3, 12) + LINE_TOP_MARGIN);
+    // from a deck 2 m up: unsafe out to 20 m (8.57 at 20 m), safe again from 25 m (7.05 + 0.8 < 8.2)
+    expect(lipReachPhase(2, 18)).toBeGreaterThan(8.2 - LINE_TOP_MARGIN);
+    expect(lipReachPhase(2, 20)).toBe(8.57);
+    expect(8.2).toBeGreaterThan(lipReachPhase(2, 25) + LINE_TOP_MARGIN);
+    // farther than the plain reach holds: at 20 m plain = launch + 3.93, with Phase launch + 6.57
+    expect(lipReachPhase(0, 20)).toBeGreaterThan(lipReach(20) + 2);
+    // conservative between rows and beyond the table
+    expect(lipReachPhase(1, 10)).toBe(lipReachPhase(2, 10));
+    expect(lipReachPhase(-3, 10)).toBe(5.87); // not monotone below the foot: the larger of the −4 and −2 rows
+    expect(lipReachPhase(8, 10)).toBeCloseTo(lipReachPhase(6, 10) + 2, 9);
+    expect(lipReachPhase(-9, 10)).toBe(lipReachPhase(-4, 10));
+    expect(lipReachPhase(0, 40)).toBe(-Infinity);
+    expect(lipReachPhase(-4, 36)).toBe(-Infinity);
+  });
+});
