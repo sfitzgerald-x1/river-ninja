@@ -122,6 +122,9 @@ export class StubPlayer implements PlayerActor, MotorView {
     this.noise = 0;
   }
 
+  /** The stub has no hazard returns: its only anchor is `spawn`, which a respawn does not move. */
+  resetHazardReturnAnchors(): void {}
+
   respawn(pos: Vec3, ctx: SimContext): void {
     this.pos.x = pos.x;
     this.pos.y = pos.y;
