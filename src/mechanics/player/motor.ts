@@ -3136,8 +3136,6 @@ export class Motor implements MotorView {
   private patchBurns(ctx: SimContext, v: FireZoneView, q: Vec3, grow: number, dryMemo?: Map<string, boolean>): boolean {
     if (v.faction === 'player' || q.y < v.pos.y - FIRE.below || q.y > v.pos.y + FIRE.height) return false;
     const r = BODY_R + grow;
-    // (broad phase: the patch cannot reach the grown footprint at all)
-    if (Math.abs(q.x - v.pos.x) > r + v.radius || Math.abs(q.z - v.pos.z) > r + v.radius) return false;
     const nx = Math.min(q.x + r, Math.max(q.x - r, v.pos.x));
     const nz = Math.min(q.z + r, Math.max(q.z - r, v.pos.z));
     if (Math.hypot(nx - v.pos.x, nz - v.pos.z) > v.radius) return false; // (no overlap at all)
@@ -3165,22 +3163,19 @@ export class Motor implements MotorView {
         break;
       }
     if (!out) {
-      // every named point inside the patch is submerged: establish that the whole overlap is — the DRY points of a 5 cm
-      // lattice over the grown footprint (its edge rows included), found once per footprint position and shared by every
-      // patch and height; the patch burns if any of them lies inside it
+      // every named point inside the patch is submerged: establish that the whole overlap is — the DRY points of the 5 cm
+      // lattice over the grown footprint, anchored to the CANDIDATE footprint with v4.10's exact arithmetic (v4.11.1: a
+      // world-aligned lattice sampled other points and changed real decisions), found once per footprint position and
+      // shared by every patch and height; the patch burns if any of them lies inside it
       const fk = `f|${q.x},${q.z},${r}`;
       let pts = dryMemo ? this.fireDryPts.get(fk) : undefined;
       if (!pts) {
         pts = [];
-        const S = FIRE_GRID;
-        const i0 = Math.floor((q.x - r) / S);
-        const i1 = Math.ceil((q.x + r) / S);
-        const j0 = Math.floor((q.z - r) / S);
-        const j1 = Math.ceil((q.z + r) / S);
-        for (let i = i0; i <= i1; i++)
-          for (let j = j0; j <= j1; j++) {
-            const x = Math.min(q.x + r, Math.max(q.x - r, i * S)); // (clamped: the footprint's own edge rows)
-            const z = Math.min(q.z + r, Math.max(q.z - r, j * S));
+        const n = Math.max(2, Math.ceil((2 * r) / FIRE_GRID));
+        for (let i = 0; i <= n; i++)
+          for (let j = 0; j <= n; j++) {
+            const x = q.x - r + (2 * r * i) / n;
+            const z = q.z - r + (2 * r * j) / n;
             this.fireGridSamples++;
             if (dry(x, z)) pts.push(x, z);
           }
