@@ -423,20 +423,27 @@ describe('lock-on and thrown shurikens vs a distant archer on a 6 m wall', () =>
     return i;
   };
 
-  it(`lock range is COMBAT.lockRange (${COMBAT.lockRange} m): an archer on the wall at 20 m locks, at 25 m it does not`, () => {
+  it(`lock range is COMBAT.lockRange (${COMBAT.lockRange} m, 3D): a perched archer safely inside locks and the lock survives unpressed updates; safely outside it does not`, () => {
+    // the archer's chest is ≈ 6 m above the player's: the horizontal distance at which the 3D distance reaches lockRange
+    const edge = Math.sqrt(COMBAT.lockRange * COMBAT.lockRange - 36);
     for (const [d, locks] of [
-      [20, true],
-      [25, false],
+      [edge - 2, true],
+      [edge + 2, false],
     ] as const) {
       const w = perch(d);
       w.clear();
       w.step(aimAtArcher(w, ['lock']));
       const ev = w.events('lockOn');
-      expect(ev.length > 0 && ev[0].targetId === 70, `${d} m`).toBe(locks);
+      expect(ev.length > 0 && ev[0].targetId === 70, `${d.toFixed(1)} m`).toBe(locks);
+      if (locks) {
+        w.step(emptyInput(), 30); // unpressed updates: the lock holds (lockBreakRange ≥ lockRange)
+        expect(w.kit.combat.lock.target?.id).toBe(70);
+        expect(w.events('lockOn')).toHaveLength(1);
+      }
     }
   });
 
-  it('free aim at the archer 25 m away on the 6 m wall: the aim assist targets its chest and the shuriken lands (drop ≈ 0.29 m, uncompensated)', () => {
+  it('free aim at the archer 25 m away on the 6 m wall: the aim assist targets its chest and the shuriken lands (drop ≈ 0.32 m, uncompensated)', () => {
     const w = perch(25);
     w.clear();
     w.step(aimAtArcher(w, ['throw']));
@@ -468,5 +475,121 @@ describe('determinism', () => {
       return JSON.stringify(w.log);
     };
     expect(run()).toBe(run());
+  });
+});
+
+describe('the sword intercepts a projectile BEFORE its impact, never past it (review B1 / B2)', () => {
+  /** Real player at (−20, 0) facing +z; first swipe pressed on tick 0; `spawn` runs at the start of active tick 4. */
+  const scene = (spawn: (w: Arena) => ProjectileLike, opts: { swipe?: boolean; cover?: boolean } = {}) => {
+    const w = makeArena(real, AT(-20, 0), 0, [], (l) => {
+      if (opts.cover) l.solids.push({ id: 9300, box: box3(-21, 0, 1.85, -19, 3, 1.95), material: 'stone' });
+    });
+    w.settle();
+    w.clear();
+    const hp0 = w.p.hud().hp;
+    w.step(opts.swipe === false ? emptyInput() : w.input([], ['attack']));
+    w.step(opts.swipe === false ? emptyInput() : w.input([], [], ['attack']));
+    w.step(emptyInput(), 2);
+    const p = spawn(w);
+    w.step(emptyInput(), 40);
+    return { w, p, damaged: w.p.hud().hp < hp0 };
+  };
+  const enemyShuriken = (pos: Vec3, vel: Vec3): ShurikenSpec => ({ ownerId: 900, faction: 'enemy', pos, vel, damage: 1, hitKind: 'enemyShuriken', gravity: 0, life: 3 });
+
+  for (const kind of ['arrow', 'shuriken'] as const) {
+    it(`cover: a ${kind} stopped by a wall in front of the blade sticks in it — no deflect, a surface impact (with and without the swipe)`, () => {
+      for (const swipe of [false, true]) {
+        const { w, p } = scene(
+          (x) =>
+            fire(
+              x,
+              kind === 'arrow'
+                ? arrowSpec({ x: -20, y: 1.02, z: 2.15 }, { x: 0, y: 0, z: -1 })
+                : enemyShuriken({ x: -20, y: 1.02, z: 2.15 }, { x: 0, y: 0, z: -22 }),
+            ),
+          { swipe, cover: true },
+        );
+        expect(w.events('deflect'), `swipe ${swipe}`).toHaveLength(0);
+        expect(p.view().stuck).toBe(true);
+        expect(p.view().pos.z).toBeCloseTo(1.95, 3);
+        expect(w.events('projectileImpact')).toMatchObject([{ onEntity: false }]);
+        if (swipe) expect(w.events('swipe')).toHaveLength(1);
+      }
+    });
+  }
+
+  for (const behind of [0.5, 0.68]) {
+    it(`an arrow arriving from BEHIND (${behind} m behind the centre at active tick 4) hits the player — the frontal swipe does not cut it`, () => {
+      const { w, damaged } = scene((x) => fire(x, arrowSpec({ x: x.p.pos.x, y: chestOf(x.p).y, z: x.p.pos.z - behind }, { x: 0, y: 0, z: 1 })));
+      expect(w.events('deflect')).toHaveLength(0);
+      expect(damaged).toBe(true);
+      expect(w.events('projectileImpact')).toMatchObject([{ onEntity: true }]);
+    });
+  }
+
+  it('a side shot passing behind the blade and a head-on shot above the swipe band are not cut', () => {
+    const side = scene((x) => fire(x, arrowSpec({ x: x.p.pos.x - 6, y: chestOf(x.p).y, z: x.p.pos.z - 1.2 }, { x: 1, y: 0, z: 0 })));
+    expect(side.w.events('deflect')).toHaveLength(0);
+    expect(side.damaged).toBe(false);
+    const high = scene((x) => fire(x, arrowSpec({ x: x.p.pos.x, y: chestOf(x.p).y + COMBAT.swipes[0].halfHeight + 1, z: x.p.pos.z + 6 }, { x: 0, y: 0, z: -1 }, { gravity: 0 })));
+    expect(high.w.events('deflect')).toHaveLength(0);
+    expect(high.damaged).toBe(false);
+  });
+});
+
+describe('projectile life is exact (review S3)', () => {
+  // gravity off, flying high over the range: a 1.6 s arrow covers exactly 54.4 m (96 steps of 0.567 m), never a 97th
+  const flight = (wallAt: number) => {
+    const w = makeArena(stub, AT(-20, -8), 0, [], (l) => {
+      l.solids.push({ id: 9400, box: box3(-30 + wallAt, 25, -2, -30 + wallAt + 1, 35, 2), material: 'stone' });
+    });
+    const p = fire(w, arrowSpec({ x: -30, y: 30, z: 0 }, { x: 1, y: 0, z: 0 }, { gravity: 0 }));
+    w.clear();
+    w.step(emptyInput(), 120);
+    return { w, p };
+  };
+  it('a wall at 54.3 m catches the arrow', () => {
+    const { w } = flight(54.3);
+    expect(w.events('projectileImpact')).toMatchObject([{ onEntity: false }]);
+  });
+  it('a wall at 54.6 m is never reached: the arrow expires at 54.4 m', () => {
+    const { w, p } = flight(54.6);
+    expect(w.events('projectileImpact')).toHaveLength(0);
+    expect(p.alive()).toBe(false);
+    expect(p.view().pos.x + 30).toBeCloseTo(ARCHER.arrowSpeed * ARCHER.arrowLife, 6);
+  });
+});
+
+describe('an assassination cancels a throw still in the hand (review S5)', () => {
+  for (let off = 1; off <= stepAt(COMBAT.throwStartup); off++) {
+    it(`behind kill: E ${off} tick(s) after the throw press — no shuriken leaves, ammo refunded`, () => {
+      const w = makeArena(stub, AT(-20, 0), 0, [dummy(50, AT(-20, 1.8), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+      w.settle();
+      w.step(w.input(['sneak']), 10);
+      expect(w.kit.combat.hud().prompt).toBe('Assassinate');
+      w.clear();
+      w.step(w.input(['sneak'], ['throw']));
+      w.step(w.input(['sneak'], [], ['throw']), off - 1);
+      w.step(w.input(['sneak'], ['interact']));
+      w.step(w.input(['sneak']), 60);
+      expect(w.events('assassinate')).toHaveLength(1);
+      expect(w.events('throw')).toHaveLength(0);
+      expect(w.kit.combat.hud().shuriken).toBe(COMBAT.shurikenMax);
+    });
+  }
+  it('plunge from the ledge: E right after a throw press — no shuriken leaves, ammo refunded', () => {
+    for (let off = 1; off <= stepAt(COMBAT.throwStartup); off++) {
+      const w = makeArena(stub, AT(0, 79.05, 6.45), Math.PI, [dummy(51, AT(0, 77.3), { awareness: 'unaware', yaw: Math.PI, hp: 30 })]);
+      w.settle();
+      expect(w.kit.combat.hud().prompt).toBe('Assassinate');
+      w.clear();
+      w.step(w.input([], ['throw']));
+      w.step(w.input([], [], ['throw']), off - 1);
+      w.step(w.input([], ['interact']));
+      w.step(emptyInput(), 90);
+      expect(w.events('assassinate'), `offset ${off}`).toHaveLength(1);
+      expect(w.events('throw')).toHaveLength(0);
+      expect(w.kit.combat.hud().shuriken).toBe(COMBAT.shurikenMax);
+    }
   });
 });

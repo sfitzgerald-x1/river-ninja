@@ -129,6 +129,8 @@ export interface PlayerCombatDeps {
 
 const swipeTotal = (s: SwipeSpec) => s.startup + s.active + s.recovery;
 /** A ground swipe may be cancelled by a jump from the combo chain point (never inside its active frames). */
+/** The cut sweep stops this fraction of a step short of the projectile's first impact (never at / past the surface). */
+const CUT_T_EPS = 1e-4;
 const jumpCancelFrom = (s: SwipeSpec) => Math.max(COMBAT.comboChainFrom, s.startup + s.active);
 const inActive = (t: number, s: { startup: number; active: number }) => t >= s.startup - EPS && t < s.startup + s.active - EPS;
 
@@ -384,6 +386,11 @@ export class PlayerCombat implements PlayerCombatModule {
       const { target, kind } = this.assassin;
       this.buffer = 0;
       this.chargeArmed = false;
+      // an assassination cancels a throw still in the hand: no shuriken leaves during the silent kill, ammo refunded
+      if (this.throwing && !this.throwing.released) {
+        this.ammo = Math.min(COMBAT.shurikenMax, this.ammo + 1);
+        this.throwing = null;
+      }
       if (kind === 'behind') {
         const snap = assassinationSnap(target, BODY_SIZE.player.radius);
         this.assassinate(ctx, self, target, snap.yaw, snap.pos);
@@ -577,10 +584,15 @@ export class PlayerCombat implements PlayerCombatModule {
       if (!p.alive() || !isCuttable(p)) continue;
       const v = p.view();
       if (v.stuck || v.owner === self.faction) continue;
-      const step = { x: v.vel.x * ctx.dt, y: v.vel.y * ctx.dt, z: v.vel.z * ctx.dt };
-      const n = Math.max(1, Math.ceil(Math.hypot(step.x, step.y, step.z) / Math.max(0.05, p.radius)));
+      // only the part of this step's flight it can actually reach: up to its first impact (a wall, the terrain, or the
+      // body it would hit — the player's own included), never past it: the blade intercepts BEFORE the impact
+      const f = p.flightPreview(ctx);
+      if (!f || f.tMax <= 0) continue;
+      const reach = Math.max(0, f.tMax - CUT_T_EPS);
+      const len = Math.hypot(f.d.x, f.d.y, f.d.z) * reach;
+      const n = Math.max(1, Math.ceil(len / Math.max(0.05, p.radius)));
       for (let i = 0; i <= n; i++) {
-        const q = addScaled3(v.pos, step, i / n);
+        const q = addScaled3(f.from, f.d, (reach * i) / n);
         if (!inside(q, p.radius) || !ctx.physics.lineOfSight(origin, q)) continue;
         p.cut();
         ctx.events.emit('deflect', { attackerId: self.id, targetId: p.id, pos: q });
@@ -588,6 +600,7 @@ export class PlayerCombat implements PlayerCombatModule {
       }
     }
   }
+
 
   // ------------------------------------------------------------------------------------------ shurikens
   private handleThrow(ctx: SimContext, self: PlayerActor, motor: MotorView): void {

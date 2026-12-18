@@ -357,7 +357,7 @@ function turretStep(dt: number): void {
     radius: ARCHER.arrowRadius,
     ownerId: s.id,
     faction: 'enemy',
-    pos: { x: from.x + dir.x * 0.6, y: from.y + dir.y * 0.6, z: from.z + dir.z * 0.6 },
+    pos: { ...from }, // from the chest: the first swept segment starts there (the projectile never hits its owner)
     vel: { x: dir.x * ARCHER.arrowSpeed, y: dir.y * ARCHER.arrowSpeed, z: dir.z * ARCHER.arrowSpeed },
     damage: ARCHER.arrowDamage,
     hitKind: 'enemyArrow',

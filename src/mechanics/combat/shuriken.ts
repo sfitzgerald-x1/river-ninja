@@ -25,6 +25,8 @@ const SHURIKEN_KNOCKBACK = 2.5;
 const SPIN_RATE = 30;
 /** |vel| of a stuck arrow's view: the flight direction, for the renderer's pose (see the header). */
 export const STUCK_DIR_SPEED = 1e-3;
+/** Life comparisons tolerate float accumulation (a 1.6 s arrow flies exactly 96 steps, never a 97th). */
+const LIFE_EPS = 1e-9;
 
 /** A shuriken that the player's sword can cut out of the air (see playerCombat.ts `cutShurikens`). */
 export interface Cuttable extends ProjectileLike {
@@ -32,6 +34,13 @@ export interface Cuttable extends ProjectileLike {
   cut(): void;
   /** Collision radius (m): the sword's swept cut test uses it too. */
   readonly radius: number;
+  /**
+   * What it is about to fly on its next update, without moving it: from `from`, the delta `d` (this step's gravity and
+   * remaining life included — the SAME `flightStep` the update uses), and `tMax` ≤ 1, the fraction of `d` it can
+   * actually reach: its first impact (a solid / the terrain, or the earliest hostile body it would hit — cover,
+   * faction, owner and passed bodies respected). A sword only intercepts it before that point. Null: it will not fly.
+   */
+  flightPreview(ctx: SimContext): { from: Vec3; d: Vec3; tMax: number } | null;
 }
 
 export const isCuttable = (p: ProjectileLike): p is Cuttable => typeof (p as Partial<Cuttable>).cut === 'function';
@@ -79,17 +88,46 @@ export class Shuriken implements Cuttable {
     this.live = false;
   }
 
+  /**
+   * The coming step's flight, without mutating anything: the step length (clipped to the remaining life), the velocity
+   * after this step's gravity and the position delta. Null when its life is spent. Shared by update() and the sword's
+   * cut preview so the two can never diverge.
+   */
+  flightStep(stepDt: number): { dt: number; vel: Vec3; d: Vec3 } | null {
+    const dt = Math.min(stepDt, Math.max(0, this.life - this.age));
+    if (dt <= LIFE_EPS) return null;
+    const vel = { x: this.vel.x, y: this.age + dt > this.flatTime ? this.vel.y - this.gravity * dt : this.vel.y, z: this.vel.z };
+    return { dt, vel, d: { x: vel.x * dt, y: vel.y * dt, z: vel.z * dt } };
+  }
+
+  flightPreview(ctx: SimContext): { from: Vec3; d: Vec3; tMax: number } | null {
+    if (!this.live || this.stuck) return null;
+    const f = this.flightStep(ctx.dt);
+    if (!f) return null;
+    const end = { x: this.pos.x + f.d.x, y: this.pos.y + f.d.y, z: this.pos.z + f.d.z };
+    const wall = ctx.physics.raycast(this.pos, end);
+    let tMax = wall ? wall.t : 1;
+    const body = this.earliestBody(ctx, f.d, tMax);
+    if (body) tMax = Math.min(tMax, body.t);
+    return { from: { ...this.pos }, d: f.d, tMax };
+  }
+
   update(ctx: SimContext): void {
     if (!this.live) return;
-    const dt = ctx.dt;
     if (this.stuck) {
-      this.stuckLeft -= dt;
+      this.stuckLeft -= ctx.dt;
       if (this.stuckLeft <= 0) this.live = false;
       return;
     }
+    const f = this.flightStep(ctx.dt);
+    if (!f) {
+      this.live = false; // its life is spent (no extra step from float accumulation)
+      return;
+    }
+    const dt = f.dt;
     this.age += dt;
-    if (this.age > this.flatTime) this.vel.y -= this.gravity * dt;
-    const d = { x: this.vel.x * dt, y: this.vel.y * dt, z: this.vel.z * dt };
+    this.vel.y = f.vel.y;
+    const d = f.d;
     const next = { x: this.pos.x + d.x, y: this.pos.y + d.y, z: this.pos.z + d.z };
     const wall = ctx.physics.raycast(this.pos, next);
     // the earliest body contact; a body that evades it (i-frames) is passed and the sweep resolves again without it
@@ -139,7 +177,7 @@ export class Shuriken implements Cuttable {
     this.pos.y = next.y;
     this.pos.z = next.z;
     if (this.kind === 'shuriken') this.spin += SPIN_RATE * dt;
-    if (this.age >= this.life) this.live = false;
+    if (this.age >= this.life - LIFE_EPS) this.live = false;
   }
 
   /** Earliest hostile body contact on this step's segment `d` before `limit` (the solid's t), or null. */
