@@ -159,7 +159,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       #endif
       void main(){
         #ifdef TERRAIN
-          vec3 N=normalize(n);
+          // The averaged normals of a one-cell escarpment leak into the
+          // road. Use the real triangle for the bank, preserving soft turf.
+          vec3 plane=normalize(cross(dFdx(p),dFdy(p)));
+          vec3 N=normalize(mix(plane,normalize(n),smoothstep(.38,.9,plane.y)));
         #else
           // Face normals from world derivatives let neighbouring facets share vertices.
           vec3 N=normalize(cross(dFdx(p),dFdy(p)));
@@ -270,6 +273,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             float scuff=texture2D(field,p.zx*vec2(.11,.48)).b;
             paperInk*=1.26-.83*edge-.61*scuff;
             paperInk+=.09*smoothstep(.24,.58,streak)*scuff;
+          } else if(finish>9.5) {
+            float velvet=texture2D(field,p.xz*.48+.17*p.y).g;
+            paperInk=mix(vec3(.021,.041,.017),vec3(.34,.42,.123),
+              smoothstep(-.18,1.05,N.y*.5+velvet*.78+pool+grain))*(.63+.38*level);
           } else if(finish>8.5) {
             // Split slate: tilted bedding planes, pale fracture lips and a
             // broken edge of celadon where the cap collects moisture.
@@ -297,14 +304,15 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             vec2 local=abs(tint.gb*2.-1.);
             vec2 slate=vec2(.62*p.x-.45*p.z,.37*p.x+.59*p.z+.44*p.y);
             vec3 fault=texture2D(field,slate*vec2(.12,.41)).rgb;
-            float band=fract(slate.y+.48*fault.r+.23*grain);
+            float bedrock=.43*slate.y+.74*fault.r+.31*grain+.19*pool;
+            float band=fract(bedrock);
             float shelf=smoothstep(.36,.52,band)*(1.-smoothstep(.52,.86,band));
             float shoulder=smoothstep(.55,1.22,length(local)+.25*(fault.g-.5)-.16*shelf);
             // Split the bedding along a second, steeper fault. Angled lips
             // cross the corners independently of the collider's four edges.
-            vec2 cut=vec2(slate.x*1.36+.41*slate.y,slate.y*2.91)-.32*p.y;
-            cut+=.14*abs(fract(cut.yx*.81)-.5)+.2*fault.gr+.06*grain;
-            float ledge=fract(cut.y+.54*abs(fract(cut.x)-.5));
+            vec2 cut=vec2(.94*slate.x+.24*slate.y,p.y*.49-.206*across);
+            cut+=.24*abs(fract(cut.yx*.81)-.5)+.6*fault.gr+.12*grain;
+            float ledge=fract(cut.y+.58*abs(fract(cut.x)-.5)+.19*floor(bedrock));
             float vein=abs(ledge-.52);
             float splitEdge=smoothstep(.003,.02+fwidth(cut.y),vein);
             float chip=step(.52,ledge)*(1.-smoothstep(.52,.75,ledge));
@@ -316,8 +324,17 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             paperInk*=.56+.34*shelf+.29*fault.g;
             paperInk+=vec3(.31,.295,.23)*chip*(.39+.7*shoulder)*seams.g;
             paperInk*=.27+.73*splitEdge;
-            float crack=abs(fract(p.y*1.6+across*.46+grain*.41+seams.g*.081)-.5);
-            paperInk*=.44+.56*smoothstep(.004,.028+fwidth(crack),crack);
+            // Large undercut planes interrupt the silhouette; lichen
+            // islands bridge adjacent planes, with a sunlit ochre edge.
+            vec3 strata=texture2D(field,vec2(.203*across-.04*p.y,.21*p.y+.12*p.x)).rgb;
+            float rift=fract(.71*across-.13*p.y+.59*strata.r+.14*abs(ledge-.52)+.08*grain);
+            float fracture=.48+.42*rift+.19*floor(ledge*3.);
+            paperInk*=fracture*(.46+.54*smoothstep(.01,.07+fwidth(rift),rift));
+            float wet=strata.r+.32*(fault.g-.5)+.24*grain+.13*N.y+.07*seams.b;
+            float ochre=smoothstep(.58,.74,wet);
+            vec3 pad=mix(vec3(.051,.083,.033),vec3(.26,.33,.096),clamp(.41*N.y+.86*fault.g+.68*grain,.0,1.));
+            paperInk=mix(paperInk,pad*(.46+.7*fracture),ochre*.9);
+            paperInk+=vec3(.25,.23,.128)*smoothstep(.46,.82,strata.b)*shelf;
           } else if(finish>5.5) {
             // RG encodes the continuous radial normal, B a per-stem seed.
             vec3 radial=normalize(vec3(tint.r*2.-1.,N.y,tint.g*2.-1.));
@@ -354,6 +371,27 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           float damp=smoothstep(.51,.72,vein.r+.41*pool+.38*grain);
           paperInk=mix(paperInk,vec3(.079,.14,.082)*(.52+vein.g),slope*damp*.51*smoothstep(.10,.22,tint.b));
           paperInk+=slope*max(.0,.37-runoff)*vec3(.31,.29,.25)*smoothstep(.08,.19,tint.b);
+          #ifdef TERRAIN
+            // Dark clefts fork along near-vertical bedding. Break the
+            // repeated 2 m terrain grid with much wider, skewed plates.
+            float sheer=1.-smoothstep(.29,.7,plane.y);
+            // Use a second diagonal so oblique banks never collapse
+            // into identical horizontal courses along x + z = constant.
+            vec2 ledges=vec2(.181*p.x+.138*p.z+.043*p.y,.181*p.y-.059*p.x+.052*p.z);
+            vec3 cleft=texture2D(field,ledges*.24).rgb;
+            vec2 joints=ledges+vec2(.83*cleft.r,.79*vein.r+.51*cleft.g)+.095*grain;
+            float slab=fract(joints.x+.26*abs(fract(joints.y)-.5));
+            float ledge=fract(joints.y+.32*slab+.12*abs(fract(joints.x*3.)-.5));
+            float parting=smoothstep(.36,.62,runoff+.17*grain);
+            float crease=min(slab,.48*ledge+.08*(1.-parting));
+            float lip=smoothstep(.78,.98,ledge)*smoothstep(.43,.63,cleft.g);
+            float stepLight=.54+.24*floor(slab*3.)+.26*ledge;
+            float gap=smoothstep(.003,.052+fwidth(joints.x),crease);
+            vec3 face=paperInk*stepLight*(.31+.69*gap)+vec3(.17,.154,.113)*lip;
+            float growth=smoothstep(.57,.77,damp*.23+cleft.r+.34*grain+.16*lip);
+            face=mix(face,vec3(.077,.13,.058)*(.44+ledge+.37*gap),growth*.64);
+            paperInk=mix(paperInk,face,sheer*.89);
+          #endif
         }
         col=paperInk*(1.+grain*.5+pool*.36);
         col*=1.+(f.g-.5)*(.14+.92*slope);
