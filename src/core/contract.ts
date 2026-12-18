@@ -191,6 +191,7 @@ export interface River {
 /** Purely visual set-dressing (no collision unless the world builder also adds a Solid). */
 export type DecorKind =
   | 'pine'
+  | 'maple' // autumn maple (orange / red, falling leaves); same nominal size + trunk-collision rule as pine / blossom
   | 'bamboo'
   | 'grass'
   | 'reeds'
