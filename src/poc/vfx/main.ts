@@ -47,6 +47,21 @@ pocOverlay(runMode ? 'The ascent · run study' : 'Ink & shadow', runMode ? [
   '<b>4</b> Restore health', '<b>W</b> Show movement',
 ], 'right', controls.signal).classList.add('hidden');
 
+// Falling snow study: the game drives it from Backdrop.snow and the player's height; here a slider does.
+{
+  const panel = document.createElement('label'), slider = document.createElement('input'), value = document.createElement('span');
+  panel.style.cssText = 'position:fixed;left:14px;bottom:12px;z-index:20;display:flex;gap:8px;align-items:center;'
+    + 'font:italic 15px "Iowan Old Style",Georgia,serif;color:#151515;background:#faf6edd9;padding:5px 10px;border-radius:3px';
+  slider.type = 'range'; slider.min = '0'; slider.max = '1'; slider.step = '0.05';
+  slider.value = new URLSearchParams(location.search).get('snow') ?? '0';
+  const apply = () => { vfx.setSnowIntensity(Number(slider.value)); value.textContent = Number(slider.value).toFixed(2); };
+  slider.addEventListener('input', apply, listeners);
+  // Keys stay with the study; the slider only takes the pointer.
+  slider.addEventListener('keydown', e => e.preventDefault(), listeners);
+  panel.append('Snow', slider, value); document.body.append(panel); apply();
+  controls.signal.addEventListener('abort', () => panel.remove());
+}
+
 function actor(id: number, x: number, z: number): CharacterView {
   return {
     id, kind: id === 1 ? 'player' : 'ninja', pos: v3(x, 0, z), vel: v3(), yaw: id === 1 ? Math.PI : 0,

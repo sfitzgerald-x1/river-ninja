@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, ProjectileView, ScreenProjector, VfxSystem } from '../../core/contract';
+import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, Level, ProjectileView, ScreenProjector, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, forwardFromYaw, Rng, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
@@ -9,6 +9,8 @@ import { SpeedLines, rush } from './rush';
 import { Encounters } from './encounters';
 import { PortalWarnings } from './portals';
 import { FireTell } from './fireTell';
+import { Snow } from './snow';
+import { snowAt } from '../../core/snow';
 
 // InkHud draws later. Keep the warning's full footprint above the centre
 // prompt and the wider boss bar, without changing its horizontal bearing.
@@ -86,6 +88,10 @@ export class InkVfx implements VfxSystem {
   private decals?: Batch;
   private drops?: Batch;
   private sample?: GroundSampler;
+  private snow?: Snow;
+  private scene?: T.Scene;
+  private level?: Pick<Level, 'backdrop'>;
+  private snowOverride?: number;
   private previousTime?: number;
   private lines = new SpeedLines();
   private travel = new T.Vector3();
@@ -122,8 +128,19 @@ export class InkVfx implements VfxSystem {
   private roll = new T.Quaternion();
 
   setGroundSampler(sample: GroundSampler) { this.sample = sample; }
+  /** The level's snow line (Backdrop.snow): falling snow follows snowAt(level, player height). */
+  setLevel(level: Pick<Level, 'backdrop'>) { this.level = level; }
+  /** Study pages: force a snow intensity 0..1, or undefined to follow the level again. */
+  setSnowIntensity(intensity?: number) { this.snowOverride = intensity; }
+  /** This frame's falling-snow intensity, 0..1. */
+  get snowIntensity() {
+    if (this.snowOverride !== undefined) return clamp(this.snowOverride, 0, 1);
+    if (!this.level) return 0;
+    return snowAt(this.level, this.player ? this.player.pos.y : this.camera?.position.y ?? -Infinity);
+  }
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
     this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
+    this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene;
     this.lines.init();
     this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length, 'stamps');
     this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons');
@@ -134,8 +151,9 @@ export class InkVfx implements VfxSystem {
   dispose() {
     for (const unsub of this.off) unsub();
     this.off.length = 0; this.clear(); this.lines.dispose();
-    this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose();
+    this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose();
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
+    this.snow = undefined; this.scene = undefined;
   }
   private clear() {
     this.encounters?.clear();
@@ -1289,6 +1307,8 @@ export class InkVfx implements VfxSystem {
     const projection = this.camera.projectionMatrix.elements;
     this.portalZoom = Math.max(projection[0], projection[5]);
     this.motion(simDt);
+    // Falling snow by altitude; at zero intensity it is hidden and costs nothing.
+    this.snow?.update(this.snowIntensity, time, this.camera, this.scene?.fog);
     this.encounters!.begin(time);
     for (const w of this.warnings) {
       if (!w.remaining) continue;
