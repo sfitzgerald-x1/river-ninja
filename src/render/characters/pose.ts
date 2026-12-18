@@ -400,6 +400,7 @@ export class Rig {
   private strokeZ = 0;
   private flight = 0;
   private landing = 0;
+  private closing = 0;
   private animate(v: CharacterView, dt: number, right: boolean) {
     const a = v.anim,
       name = this.choose(v, right),
@@ -423,7 +424,8 @@ export class Rig {
       // Do not replay the knockback clip's ground bounce in mid-air. Blend
       // into the first frame of the actual rise as the fall accelerates.
       const limit = Math.min(0.38, dt * 7.5);
-      this.landing += clamp(smoothstep(3, 8, -v.vel.y) - this.landing, -limit, limit);
+      this.closing = this.ground?.approach(v, this.groundSampler) ?? -v.vel.y;
+      this.landing += clamp(smoothstep(3, 8, this.closing) - this.landing, -limit, limit);
     } else this.flight = this.landing = 0;
     if (stroke(a)) seconds = 0.15;
     else if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
@@ -563,6 +565,16 @@ export class Rig {
       furthest = Math.max(furthest, this.point.dot(normal));
     }
     return furthest;
+  }
+  skinFloor(normal: T.Vector3) {
+    const axis = this.wallAxis.copy(normal).negate(),
+      c = this.lib.contacts;
+    return -Math.max(
+      this.support(c.foot_l, axis),
+      this.support(c.foot_r, axis),
+      this.support(c.hand_l, axis),
+      this.support(c.hand_r, axis),
+    );
   }
   private moveBone(bone: T.Object3D, axis: T.Vector3, dist: number) {
     const saved = this.restore.get(bone) ?? new T.Vector3();
@@ -937,7 +949,7 @@ export class Rig {
       pivot.setPosition(this.diff.copy(wrist).applyMatrix4(pivot).negate().add(wrist));
       sword.premultiply(pivot);
     }
-    const fitting = swept && (a !== 'launched' || v.vel.y <= 0);
+    const fitting = swept && (a !== 'launched' || this.closing >= 0);
     if (v.ninjaClass === 'archer') {
       this.parts.sash.matrixWorld.makeScale(0, 0, 0);
       this.bow ??= new Bow();

@@ -1219,6 +1219,8 @@ describe('3D character renderer', () => {
     const r = new Rig(library, 'player'),
       v = hero();
     const feet = [r.parts.footR, r.parts.footL];
+    const support = new T.Vector3(),
+      point = new T.Vector3();
     r.pose(v, 1 / 15);
     for (let i = 0; i < 13; i++) {
       const t = i / 15,
@@ -1234,6 +1236,16 @@ describe('3D character renderer', () => {
         const h = foot.matrixWorld.elements[13];
         if (i === 5) expect(h).toBeGreaterThan(0.04);
         if (i === 7 || (i >= 8 && exit === 'idle')) expect(h).toBeLessThan(0.02);
+      }
+      if (exit === 'walk' && i >= 7) {
+        expect(Math.min(...feet.map((f) => f.matrixWorld.elements[13])), `support frame ${i}`).toBeLessThan(0.03);
+        point.setFromMatrixPosition(feet[0].matrixWorld).add(v.pos);
+        if (i === 7) support.copy(point);
+        if (i === 8 || i === 9) {
+          expect(point.distanceTo(support)).toBeLessThan(0.001);
+          expect(feet[1].matrixWorld.elements[13]).toBeGreaterThan(0.03);
+        }
+        if (i >= 10) expect(feet[1].matrixWorld.elements[13]).toBeLessThan(0.03);
       }
     }
     r.dispose();
@@ -1281,11 +1293,13 @@ describe('3D character renderer', () => {
     map.dispose();
   });
 
-  it('clears a 33 degree uphill plane on descent and throughout get-up', () => {
+  it.each([33, 42])('clears a %i degree uphill plane on approach and throughout get-up', (degrees) => {
     const g = model('ninja', 'blade'),
       r = new Rig(library, 'ninja', 'blade', g),
       v = hero();
-    const grade = Math.tan((33 * Math.PI) / 180);
+    const grade = Math.tan((degrees * Math.PI) / 180);
+    const skin = new T.Vector3();
+    let beforeApex = 0;
     const sample = vi.fn((_x: number, z: number) => ({
       y: z * grade,
       normal: new T.Vector3(0, 1, -grade).normalize(),
@@ -1317,15 +1331,23 @@ describe('3D character renderer', () => {
         v.animTime = rising++ / 60;
       }
       r.pose(v, 1 / 60);
-      if (v.vel.y > 0) continue;
+      if (v.vel.y > grade * v.vel.z) continue;
+      if (v.vel.y > 0) beforeApex++;
       if (!v.grounded) descent++;
       let clearance = Infinity;
       samples(r, g, (point, joint) => {
         const m = r.parts[joint].matrixWorld.elements;
         if (m[0] || m[1] || m[2]) clearance = Math.min(clearance, v.pos.y + point.y - grade * (point.z + v.pos.z));
       });
-      expect(clearance, `frame ${i}`).toBeGreaterThanOrEqual(-0.001);
+      expect(clearance, `costume frame ${i}`).toBeGreaterThanOrEqual(-0.001);
+      let body = Infinity;
+      for (let j = 0; j < library.skin.attributes.position.count; j++) {
+        r.body.getVertexPosition(j, skin);
+        body = Math.min(body, v.pos.y + skin.y - grade * (skin.z + v.pos.z));
+      }
+      expect(body, `skinned frame ${i}`).toBeGreaterThanOrEqual(-0.001);
     }
+    expect(beforeApex).toBeGreaterThan(0);
     expect(descent).toBeGreaterThan(2);
     expect(rising).toBe(25);
     expect(sample).toHaveBeenCalledTimes(2);

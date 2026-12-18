@@ -97,6 +97,17 @@ export class Contacts {
     }
     const cos = Math.cos(yaw),
       sin = Math.sin(yaw);
+    // A walk has no flight phase. Transfer the trailing shoe into the clip
+    // first; hold the lead toe in the arena until its partner lands. Decide
+    // before solving either side so the transfer is independent of loop order.
+    const [left, right] = this.stance;
+    let support = -1;
+    if (v.anim === 'walk' && left.outgoing && right.outgoing) {
+      const lead = (left.point.x - right.point.x) * sin + (left.point.z - right.point.z) * cos;
+      if (left.step || !left.lock) support = 1;
+      else if (right.step || !right.lock) support = 0;
+      else support = lead > 0 ? 0 : 1;
+    }
     for (let i = 0; i < 2; i++) {
       const state = this.stance[i],
         toe = i ? nodes.ball_r : nodes.ball_l,
@@ -154,7 +165,10 @@ export class Contacts {
       // shoe push off first while this foot supports the initial turn.
       const pivot = state.braking && i === 0 && this.stance[1].lock && this.stance[1].step < 0.19;
       const reach = pivot ? 0.64 : 0.24;
-      if (state.outgoing || state.step > 0 || (d2 > reach * reach && foot.y < 0.032)) {
+      if (i === support) {
+        w = 1;
+        dy = state.point.y - foot.y;
+      } else if (state.outgoing || state.step > 0 || (d2 > reach * reach && foot.y < 0.032)) {
         const t = (state.step = Math.min(1, state.step + dt / 0.14));
         const lift = Math.sin(Math.PI * t);
         w = state.outgoing ? (1 - t) * (1 - t) : 1 - smoothstep(0.11, 1, t);
@@ -177,7 +191,7 @@ export class Contacts {
       this.solve(
         ankle,
         this.target.add(this.ankle.setFromMatrixPosition(ankle.matrixWorld)),
-        (state.braking || v.anim === 'throw' || v.anim === 'cast') && w === 1,
+        (i === support || state.braking || v.anim === 'throw' || v.anim === 'cast') && w === 1,
       );
     }
   }

@@ -48,17 +48,28 @@ export class GroundFit {
     this.state = '';
   }
 
-  fit(v: CharacterView, rig: Rig, sample?: GroundSampler, bow?: Bow, landing = 0) {
-    const down = v.anim === 'knockdown',
-      descending = v.anim === 'launched';
+  private cachePlane(v: CharacterView, sample?: GroundSampler) {
     if (this.state !== v.anim) {
-      // One sample at the apex (or knockdown), then refresh at get-up.
+      // One sample on launch (or knockdown), then refresh at get-up.
       const { x, y, z } = v.pos;
       const ground = sample?.(x, z, y);
       this.origin.set(x, ground?.y ?? 0, z);
       this.normal.copy(ground?.normal ?? up).normalize();
       this.state = v.anim;
     }
+  }
+
+  // Vertical closing speed relative to the slope under the moving root.
+  // Uphill the body can approach the plane before its world-space apex.
+  approach(v: CharacterView, sample?: GroundSampler) {
+    this.cachePlane(v, sample);
+    return -this.normal.dot(v.vel) / Math.max(0.1, this.normal.y);
+  }
+
+  fit(v: CharacterView, rig: Rig, sample?: GroundSampler, bow?: Bow, landing = 0) {
+    const down = v.anim === 'knockdown',
+      descending = v.anim === 'launched';
+    this.cachePlane(v, sample);
     const w = descending
       ? landing
       : down
@@ -87,8 +98,13 @@ export class GroundFit {
       panel.folded.multiplyMatrices(this.shift.makeScale(1, 1 - k * fold, 1), m).copyPosition(m);
       m.copy(panel.folded);
     }
-    // Test only visible sockets, after IK and the bow/string transforms.
-    let min = Math.min(rig.parts.hood.matrixWorld.elements[13] - 0.2, rig.parts.hips.matrixWorld.elements[13] - 0.115);
+    // The rigid boot socket stops short of the skinned toes. Test the
+    // articulated extremities against the same plane as the visible costume.
+    let min = Math.min(
+      rig.parts.hood.matrixWorld.elements[13] - 0.2,
+      rig.parts.hips.matrixWorld.elements[13] - 0.115,
+      delta + rig.skinFloor(n),
+    );
     for (let j = 0; j < this.support.length; j++) {
       const m = rig.matrices[j].elements,
         pts = this.support[j];
