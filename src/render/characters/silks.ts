@@ -93,6 +93,7 @@ export class Silks {
       this.slack = clamp(this.slack + dt * (a === 'fall' || a === 'stagger' ? 3 : -3), 0, 1);
     // Capture the retracted wrists once per descent, not on every tick.
     const down = a === 'levitate' && v.vel.y < 0 && !this.settling;
+    const rebound = this.previous === 'levitate' && this.hoverY !== undefined;
     if (a !== this.previous || (down && !this.descending)) {
       this.release = this.sweep;
       this.startLift = this.lift;
@@ -118,12 +119,16 @@ export class Silks {
     } else if (a === 'levitate' && !this.settling) {
       // Rise progress is normalized even under a low ceiling. Once stopped,
       // record the actual apex, not an assumed excursion above the floor.
-      if (v.vel.y > 0) {
+      // A blocked touchdown can kick her back UP on tick zero of a
+      // recast. With a known apex this is a return to hover, not takeoff.
+      if (v.vel.y > 0 && this.hoverY === undefined) {
         if (!v.animProgress) this.baseY = v.pos.y;
         this.lift = smoothstep(0, 1, v.animProgress);
       } else if (!down) {
+        // Carry the displayed hands through the rebound even if the
+        // first charge tick was skipped. Never rewind to zero lift.
+        this.lift = rebound ? 1 - (1 - this.lift) * Math.exp(-13 * dt) : 1;
         this.hoverY = v.pos.y;
-        this.lift = 1;
       } else {
         // An actor first seen in midair has no measured takeoff plane.
         let descent = v.animProgress;

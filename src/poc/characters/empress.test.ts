@@ -59,6 +59,63 @@ beforeAll(async () => {
 });
 afterAll(() => library.dispose());
 
+// The player follows the attempted landing column, forcing an airborne
+// charge without a new 'rise'. Both sides of the edge are 'levitate'.
+function blockedTouchdown() {
+  const w = court({ playerAt: { x: 0, y: 0, z: -1 }, heavies: false });
+  const e = w.empress;
+  e.force = 'fan';
+  w.step();
+  w.engage();
+  const views: CharacterView[] = [];
+  let charge = -1;
+  while (views.length < 600) {
+    if (e.debug().act === 'descend' && !e.stats.airCasts) {
+      const under = { ...e.pos, y: 0.001 };
+      w.real.teleport(under, w.ctx(), 0);
+      // Match E13's moving blocker without triggering the respawn reset.
+      Object.assign(e, { prevPlayerPos: under });
+    }
+    w.step();
+    w.real.heal(5);
+    if (e.stats.airCasts && charge < 0) charge = views.length;
+    views.push(e.view());
+    if (charge >= 0 && views.length > charge + 30) break;
+  }
+  expect(charge).toBeGreaterThan(30);
+  expect(views[charge - 1].anim).toBe('levitate');
+  expect(views[charge - 1].telegraph).toBeUndefined();
+  expect(views[charge].telegraph).toBe('fire');
+  expect(views[charge].vel.y).toBeGreaterThan(0);
+  return { views, charge };
+}
+
+it.each([30, 60, 144])('carries the free palm into a blocked-touchdown recast at %i Hz', (hz) => {
+  const { views, charge } = blockedTouchdown();
+  for (const skip of [false, true]) {
+    const rig = new Rig(library, 'shogun', 'dragonEmpress');
+    const hand = new Vector3(),
+      last = new Vector3();
+    let previous = -1;
+    for (let f = 0; f < (views.length * hz) / 60; f++) {
+      const tick = Math.floor((60 * f) / hz);
+      if (skip && tick === charge) continue;
+      const dt = (f - previous) / hz;
+      previous = f;
+      rig.pose(views[tick], dt);
+      hand.set(0, 0.035, 0.06).applyMatrix4(rig.parts.offhand.matrixWorld);
+      if (tick >= charge) {
+        expect(hand.distanceTo(last), `skip=${skip} tick ${tick - charge}`).toBeLessThan(0.035);
+        const offering = new Vector3(0, 0.035, 0.06).applyMatrix4(rig.parts.sword.matrixWorld);
+        expect(offering.distanceTo(mark)).toBeLessThan(0.003);
+      }
+      last.copy(hand);
+    }
+    expect(hand.y).toBeGreaterThan(1.2);
+    rig.dispose();
+  }
+});
+
 const mark = new Vector3(-0.407, 1.549, 0.368); // Encounters.dragonCast, in her bearing frame
 it.each([30, 60, 144])('registers the offering palm from the first rising fire tick at %i Hz', (hz) => {
   const rig = new Rig(library, 'shogun', 'dragonEmpress');
