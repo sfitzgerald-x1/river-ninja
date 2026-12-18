@@ -184,6 +184,7 @@ let _dist = 0; // …and its distance from the chest
 // the camera frame of the current pickThrowTarget call: unit aim, right, up; flat heading
 let _ax = 0, _ay = 0, _az = 1, _rx = 1, _rz = 0, _ux = 0, _uy = 1, _uz = 0, _hx = 0, _hz = 1; // prettier-ignore
 let _tanX = 1, _tanY = 0.5; // tangent of the on-screen half-angles of the current call // prettier-ignore
+let _needSight = true; // false only inside isThrowEligible
 const RANGE_EPS = 1e-6;
 const TIE = 1e-9;
 /** The HUD projector accepts a point while |NDC x|, |NDC y| ≤ this (core/three.ts `project`). */
@@ -235,13 +236,14 @@ function throwScore(ctx: SimContext, player: Actor, origin: Vec3, view: View, ra
   _chest.x = cx;
   _chest.y = cy;
   _chest.z = cz;
-  if (!ctx.physics.lineOfSight(origin, _chest)) return Infinity;
+  if (_needSight && !ctx.physics.lineOfSight(origin, _chest)) return Infinity;
   _tier = tier;
   _dist = dist;
   return score;
 }
 
-export function pickThrowTarget(ctx: SimContext, player: Actor, origin: Vec3, view: View, prev: Actor | null = null, range: number = COMBAT.throwAutoRange): Actor | null {
+/** The camera's frame and on-screen bounds for one pick (module scratch read by throwScore). */
+function setThrowFrame(view: View): void {
   // camera frame from the aim direction (normalised here: callers pass a unit vector, this keeps a scaled one harmless)
   const al = Math.hypot(view.aimDir.x, view.aimDir.y, view.aimDir.z);
   _ax = al > 1e-6 ? view.aimDir.x / al : 0;
@@ -265,6 +267,10 @@ export function pickThrowTarget(ctx: SimContext, player: Actor, origin: Vec3, vi
     _tanX = Math.tan((COMBAT.throwAutoScreenDegX * Math.PI) / 180);
     _tanY = Math.tan((COMBAT.throwAutoScreenDegY * Math.PI) / 180);
   }
+}
+
+export function pickThrowTarget(ctx: SimContext, player: Actor, origin: Vec3, view: View, prev: Actor | null = null, range: number = COMBAT.throwAutoRange): Actor | null {
+  setThrowFrame(view);
   let best: Actor | null = null;
   let bestTier = 0;
   let bestScore = Infinity;
@@ -286,6 +292,22 @@ export function pickThrowTarget(ctx: SimContext, player: Actor, origin: Vec3, vi
     }
   }
   return best;
+}
+
+/**
+ * Would `actor` be a CANDIDATE for the auto-target at all — alive, hostile, within `range` of `origin`, on screen, and in
+ * tier 1 (the aim cone; an oblivious enemy only within throwAutoUnawareDeg of the crosshair) or tier 2 (nearest on
+ * screen; never an oblivious one)? The same code path as pickThrowTarget, without the comparison between candidates
+ * and WITHOUT the sight line (the caller asking has just found the body with a trajectory preview). Combat uses it
+ * before promoting a preview's first contact to the aim target: a body the picker would never choose — an unaware
+ * guard off the crosshair, anyone off screen — is never steered at and never marked.
+ */
+export function isThrowEligible(ctx: SimContext, player: Actor, origin: Vec3, view: View, actor: Actor, range: number = COMBAT.throwAutoRange): boolean {
+  setThrowFrame(view);
+  _needSight = false;
+  throwScore(ctx, player, origin, view, range, actor, 0, Infinity, Infinity);
+  _needSight = true;
+  return _tier !== 0;
 }
 
 /**
