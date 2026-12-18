@@ -196,7 +196,7 @@ function pondCrossing(b: LevelBuilder): void {
     for (const s of [-1, 1]) b.grounded(rectXZ(x + s * 1.1 - 0.25, a0, x + s * 1.1 + 0.25, a1), bottoms[k], 'wood', { tag: 'pillar', group: 2002 });
   }
   // the stepping stones: flat rocks 0.35 m over the water
-  for (const [sx, sy, sz] of pts) if (Math.abs(sy - (water + 0.35)) < 1e-6) b.grounded(rectXZ(sx - STONE_SIZE / 2, sz - STONE_SIZE / 2, sx + STONE_SIZE / 2, sz + STONE_SIZE / 2), water + 0.35, 'rock', { tag: 'rock', group: 2003 });
+  for (const [sx, sy, sz] of pts) if (Math.abs(sy - (water + 0.35)) < 1e-6) b.grounded(rectXZ(sx - STONE_SIZE / 2, sz - STONE_SIZE / 2, sx + STONE_SIZE / 2, sz + STONE_SIZE / 2), water + 0.35, 'rock', { tag: 'stepping-stone', group: 2003, shape: 'cylinder' });
   // the north shore's stone landing (the last hop lands on it; the court stairs climb from it)
   const shore = pts[pts.length - 1];
   b.grounded(rectXZ(shore[0] - 2.5, shore[2] - 2.75, shore[0] + 2.5, shore[2] + 0.4), shore[1], 'stone', { tag: 'temple-step', group: 2003 });
@@ -579,9 +579,12 @@ function foliage(b: LevelBuilder, rng: Rng, riverDist: Float32Array, cols: numbe
     // a plain trunk to the fork (World Art's: 2.65 × scale tall, radius 0.28 × scale), never climbable — sized on the
     // stored scale, as the validator checks it
     const pt = plainTrunk(Math.round(scale * 1000) / 1000);
-    // within 18 m of an arena pad a trunk's top stays ≤ 4.5 m over the floor (plan §11.2a: no player-only perch)
+    // a trunk's flat top is a foothold: none by a containment line (the biome's noClimbable band), within 20 m of a
+    // seal, or within 18 m of an arena pad above 4.4 m over its floor (plan §11.2a: no relay over a hard line, no
+    // player-only perch); the crowns there are the understory's
     const arena = ASCENT.stops.find((st) => st.kind === 'arena' && st.pad && x > st.pad.x0 - 18 && x < st.pad.x1 + 18 && z > st.pad.z0 - 18 && z < st.pad.z1 + 18);
     if (arena && b.th(x, z) + pt.rise > arena.y + 4.4) return;
+    if (bm.noClimbable || SEAL_SPOTS.some((q) => Math.hypot(q.x - x, q.z - z) < 20)) return;
     tree(b, kind, x, z, scale, yaw, { climbable: false, rise: pt.rise, halfWidth: pt.half, tag });
   });
   // understory: ferns and shrubs between the trees; tufts of grass on the corridor's aprons
