@@ -263,6 +263,10 @@ export interface EnemySpawn {
   /** Archer posts: points on the routes this post covers (a guarded vine's foot / centre, stepping stones). An unaware
    *  archer scans them in turn and sees a player within ARCHER.watchRadius of one out to ARCHER.watchRange. Absent = none. */
   watch?: Vec3[];
+  /** Lies in wait hidden in cover, passive (blind to sight, ordinary noise and its group's shouts), until the player comes
+   *  within `radius` (m) of the road point `at`, it is hit, or the player comes within 2 m (found: assassinable). Then it
+   *  springs: the game hears `ambush` (the tell) before it moves. Absent = a normal spawn. */
+  ambush?: { at: Vec3; radius: number };
 }
 
 /** A fort: walls the player can scale, roofs, gates, and a courtyard arena where a shogun waits. */
@@ -771,6 +775,9 @@ export interface GameEvents {
   gate: { fortId: number; closed: boolean; seal?: boolean };
   playerDamaged: { hp: number; maxHp: number; amount: number };
   playerDied: { pos: Vec3 };
+  /** An ambush springs: the cover at `pos` rustles (canes shake, leaves fall) for `duration` s before the ambushers of
+   *  `groupId` emerge (the tell; no strike until after it). */
+  ambush: { groupId: number; pos: Vec3; duration: number };
   playerRespawn: { pos: Vec3 };
   checkpoint: { id: number; pos: Vec3 };
   /** The player (re)enters the world: game start, checkpoint respawn. VFX draws the ink-swipe entrance at `pos`;
