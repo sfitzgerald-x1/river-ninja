@@ -20,7 +20,7 @@ import { StemBatches, SHADOW_LAYER } from './stems';
 import { ground, inkField, riverMeshes, washMaterial } from './pigment';
 import { mapleLeaves } from './leaves';
 import { fordShingle, litter, verge } from './verge';
-import { campfires } from './campfire';
+import { campfires, sakuraCamp } from './campfire';
 import { ambushRustle } from './rustle';
 import { createInkMaterial } from '../ink/material';
 import { vineRoutes, vines } from './vines';
@@ -79,7 +79,13 @@ export class InkWorldRenderer implements WorldRenderer {
     this.renderer=renderer;
     this.ponds=level.rivers.filter(stillWater).map(r=>new Pond(r,field));
     for(const pond of this.ponds) this.root.add(pond.mesh);
+    const camp = sakuraCamp(level.decor);
     const wash = washMaterial(field, b, true);
+    if (camp) {
+      const tree=camp.tree.pos, fire=camp.fire.pos;
+      wash.defines.GLADE=1;
+      wash.uniforms.glade={ value: new T.Vector4(tree.x,tree.z,fire.x,fire.z) };
+    }
     Object.assign(wash.uniforms, contact(level, field));
     const paths = new WalkingPaths(level.paths), pathMap = paths.texture(level.terrain, level.solids);
     if (pathMap) {
@@ -134,7 +140,7 @@ export class InkWorldRenderer implements WorldRenderer {
         const stem=walls.find(s=>upright(s) && Math.abs((s.box.min.x+s.box.max.x)/2-d.pos.x)<.002 &&
           Math.abs((s.box.min.z+s.box.max.z)/2-d.pos.z)<.002);
         const radius=stem ? Math.min(stem.box.max.x-stem.box.min.x,stem.box.max.z-stem.box.min.z)*.5 : .344*d.scale;
-        batch(d.pos,f=>f.cherry(d,radius,terrain),true);
+        batch(d.pos,f=>f.cherry(d,radius,terrain,d===camp?.tree),true);
       }
       if (d.kind==='routeMarker') {
         if (d.scale>0 && (d.tag==='banner' || d.tag==='flags' || d.tag==='chalk')) batch(d.pos, f=>f.marker(d, walls));
@@ -162,15 +168,15 @@ export class InkWorldRenderer implements WorldRenderer {
       f.litter(litter(patch,paths,terrain));
       if(patch.seed%3===0) f.shingle([{...patch,size:.21+.023*(patch.seed%11)}],terrain);
     },true);
-    this.grove = new Grove(level, paths);
+    this.grove = new Grove(level, paths, camp?.tree.pos);
     if (events && this.grove.canes.length) {
       this.rustle=ambushRustle(events,this.grove.canes);
       this.root.add(this.rustle.mesh);
     }
-    this.hearth = campfires(level.decor,field);
+    this.hearth = campfires(level.decor,field,camp);
     if (this.hearth) this.root.add(this.hearth.mesh,this.hearth.lamp);
     if (level.decor.some(d => d.kind==='pine'||d.kind==='bamboo'||d.kind==='maple'||d.kind==='blossom')) {
-      this.leaves = mapleLeaves(level, paths);
+      this.leaves = mapleLeaves(level, paths, camp);
       this.root.add(this.leaves.mesh);
     }
     const hasRites = level.forts.some(f => f.seal?.length || f.shrine);
