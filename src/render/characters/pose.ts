@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { Guard } from './guard';
 import { GroundFit } from './ground';
 import { UpperBlend } from './upper';
 import {
@@ -159,6 +160,7 @@ export class Rig {
   private clock = 0;
   private boss: boolean;
   private master: boolean;
+  readonly guard?: Guard;
   private disciplines?: Disciplines;
   readonly motion?: Motion;
   private reach: { joint: T.Object3D; limit: number }[] = [];
@@ -248,6 +250,7 @@ export class Rig {
     this.mixer = new T.AnimationMixer(scene);
     this.boss = kind === 'shogun';
     this.master = this.boss && (!variant || variant === 'shogun');
+    if (this.boss) this.guard = new Guard();
     const legacy = this.master && !variant;
     this.scale = legacy
       ? 1.325
@@ -340,6 +343,7 @@ export class Rig {
   }
   private choose(v: CharacterView, right: boolean) {
     const a = v.anim;
+    if (this.guard?.active) return 'Idle_Loop';
     if (strafing(v)) return 'Sword_Idle';
     if (this.heavy && a !== 'dead' && a !== 'assassinated')
       return a === 'walk' || a === 'run' ? 'Walk_Loop' : 'Idle_Loop';
@@ -427,7 +431,8 @@ export class Rig {
       this.closing = this.ground?.approach(v, this.groundSampler) ?? -v.vel.y;
       this.landing += clamp(smoothstep(3, 8, this.closing) - this.landing, -limit, limit);
     } else this.flight = this.landing = 0;
-    if (stroke(a)) seconds = 0.15;
+    if (this.guard?.active) seconds = 0;
+    else if (stroke(a)) seconds = 0.15;
     else if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
     else if (a === 'wallCling') seconds = 0;
     // Strike with the hips still low. Slide_Exit ends in a running stride;
@@ -634,6 +639,16 @@ export class Rig {
     const { handR, sword } = this.parts;
     const grip = this.point.setFromMatrixPosition(handR.matrixWorld);
     for (const { joint, limit } of this.reach) {
+      if (
+        this.guard?.active &&
+        (joint === this.parts.footR ||
+          joint === this.parts.footL ||
+          joint === this.nodes.foot_r ||
+          joint === this.nodes.foot_l ||
+          joint === this.parts.bootR ||
+          joint === this.parts.bootL)
+      )
+        continue;
       const e = joint.matrixWorld.elements;
       const radius = Math.hypot(e[12], e[14]);
       const edge = limit * 0.78;
@@ -819,7 +834,8 @@ export class Rig {
     if (throwing(v) && v.aim && (v.kind !== 'player' || Math.hypot(v.vel.x, v.vel.z) < 0.3)) this.yaw = yawOf(v.aim);
     if (v.ninjaClass === 'archer' && (drawingBow(v) || a === 'bowRelease') && v.aim) this.yaw = yawOf(v.aim);
     this.contacts.update(v, this.yaw);
-    if (this.ground) this.scene.quaternion.identity();
+    if (this.ground || this.guard) this.scene.quaternion.identity();
+    this.guard?.update(v, dt, this.scale);
     this.scene.scale.setScalar(this.scale);
     this.animate(v, dt, right);
     const swept = a === 'knockdown' || a === 'getUp' || a === 'launched';
@@ -878,6 +894,10 @@ export class Rig {
       return;
     }
     if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded);
+    if (this.guard?.active) {
+      this.guard.body(this.scene, this.nodes, this.scale);
+      this.guard.plant(v, this.scene, this.nodes, this.scale, this.contacts);
+    }
     if (cling || (a === 'wallJump' && this.clingYaw !== undefined)) this.kick(v);
     const roll = this.motion?.rolling || a === 'dodge';
     if (roll) {
@@ -956,7 +976,7 @@ export class Rig {
       if (!fitting || !this.ground) this.bow.pose(v, this.parts);
     }
     if (
-      (this.boss && this.variant) ||
+      (this.boss && (this.variant || this.guard?.active)) ||
       this.variant === 'bandit' ||
       momentumCut ||
       a === 'berserk' ||
@@ -966,7 +986,15 @@ export class Rig {
       a === 'shadowStep'
     )
       (this.disciplines ??= new Disciplines()).pose(v, this, this.contacts, this.scale);
-    if (this.master && this.drawn && a !== 'levitate' && a !== 'cast') this.fitReach();
+    if (this.guard?.active) {
+      const cloth = this.guard.cloth;
+      this.parts.hips.matrixWorld.multiply(this.toLocal.makeRotationY(cloth));
+      this.parts.sash.matrixWorld.multiply(this.toLocal.makeRotationZ(cloth));
+    }
+    if (this.master && this.drawn && a !== 'levitate' && a !== 'cast') {
+      this.guard!.carry(this.parts.handR, this.parts.sword, this.contacts);
+      this.fitReach();
+    }
     this.upper?.finish(this, this.contacts);
     // Arm IK refreshes the forearm children. Ease out of the last displayed
     // reveal, even when a hit interrupts the slide before stand-up starts.

@@ -237,7 +237,7 @@ export class Disciplines {
         0.83,
       );
     } else if (fan) {
-      if (a === 'idle') {
+      if (a === 'idle' || rig.guard?.active) {
         contacts.solve(
           handR,
           this.point.set(-0.36, 1.145, 0.273).multiplyScalar(k),
@@ -248,7 +248,30 @@ export class Disciplines {
       }
       this.hold(handR, sword, k * 0.772, -0.84, 0.66, 0.094, 0.33);
       this.hold(handL, offhand, k * 0.772, 0.84, 0.37, 0.15, -0.77);
-    } else if (a === 'idle') {
+    } else if (rig.guard?.active && (!v.boss || v.boss === 'shogun')) {
+      const { turn, breath, lateral, forward, cloth, weight } = rig.guard;
+      contacts.solve(
+        handR,
+        this.point
+          .set(
+            -0.22 + 0.045 * turn - 0.024 * weight,
+            1.033 + 0.018 * breath - 0.031 * forward,
+            0.248 + 0.021 * forward + 0.025 * weight,
+          )
+          .multiplyScalar(k),
+        false,
+        this.pole.set(-0.93, -0.72, -0.3),
+      );
+      this.hold(
+        handR,
+        sword,
+        k * 0.552,
+        -0.091 + turn * 0.66 - 0.042 * lateral - 0.039 * weight,
+        0.162 + 0.057 * breath - 0.072 * forward + 0.098 * cloth + 0.023 * weight,
+        1,
+        0.22,
+      );
+    } else if (a === 'idle' || rig.guard?.active) {
       // A narrow, low guard, with a hand at the hip instead of a roar.
       const ronin = v.boss === 'hollowRonin';
       contacts.solve(

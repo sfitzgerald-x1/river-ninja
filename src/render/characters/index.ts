@@ -134,7 +134,11 @@ class ActorInk {
       .applyMatrix4(this.rig.parts.neck.matrixWorld)
       .applyQuaternion(this.root.quaternion)
       .add(this.root.position);
-    if (this.scarf.mesh.visible) this.scarf.update(v, this.neck, this.rig.yaw, dt, time);
+    if (this.scarf.mesh.visible) {
+      // The knot follows the neck; let the wind direction lag with the skirt.
+      const lag = this.rig.guard?.active ? this.rig.guard.cloth : 0;
+      this.scarf.update(v, this.neck, this.rig.yaw + lag, dt, time);
+    }
     this.traces.update(v, this.rig, this.root, time);
     this.toes?.update(v, this.rig, this.root, time);
     if (presence < 1 || this.ghost > 0.5) {
