@@ -166,3 +166,18 @@ export class RunTracker {
     this.events.emit('runEnd', { result, rank: null });
   }
 }
+
+/** Seconds after `runEnd` before the DOM share link appears: with the end screen's score (HUD fade ≈ 0.55–1 s). */
+export const SHARE_REVEAL_S = 0.6;
+
+/** The end screen's clock: advanced by the SAME frame deltas the HUD's fade uses (the loop caps a frame at 100 ms), so a
+ *  stalled frame can't reveal the share link before the HUD has drawn the score. */
+export class EndClock {
+  elapsed = 0;
+  tick(frameDt: number): void {
+    this.elapsed += frameDt;
+  }
+  get shareVisible(): boolean {
+    return this.elapsed >= SHARE_REVEAL_S - 1e-9;
+  }
+}

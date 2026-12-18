@@ -16,7 +16,7 @@ import { createTouchControls } from '../ui/touch';
 import { prepareNav } from '../mechanics/enemies';
 import { fireField } from '../mechanics/shared/fire';
 import { components } from './registry';
-import { RunTracker, formatRunTime } from './run';
+import { EndClock, RunTracker, formatRunTime } from './run';
 
 const stage = createStage();
 const level = components.buildLevel();
@@ -61,12 +61,11 @@ let runEnded = false;
 // guard ends must not restart): listeners are attached only once the guard has passed, so only new events count.
 const RESTART_GUARD_MS = 400;
 const RESTART_KEYS = new Set(['KeyR', 'KeyE', 'Space']);
-let runEndedAt = 0;
-// the share link appears with the end screen's score (HUD fade ≈ 0.55–1 s after runEnd), not before: hidden = not focusable
-const SHARE_REVEAL_S = 0.6;
+const endClock = new EndClock();
+// the share link appears with the end screen's score (HUD fade ≈ 0.55–1 s after runEnd), not before: hidden = not focusable.
+// Same clock as the HUD's fade (the render frame deltas), so a stalled frame can't show the link before the score.
 sim.events.on('runEnd', () => {
   runEnded = true;
-  runEndedAt = performance.now();
   input.dispose(); // stop capturing keys (Tab focuses the share link again); restart has its own listeners below
   input.pointerLock = false;
   if (document.pointerLockElement) document.exitPointerLock();
@@ -232,9 +231,10 @@ const loop = new Loop({
     if (!runEnded) touch.update(hv, views);
     if (touch.active) hv.affordances = []; // after the touch layer read them: desktop key lessons would overlap the buttons
     hud?.update(frameDt, hv);
+    if (runEnded) endClock.tick(frameDt);
     if (hv.run.shareUrl) {
       if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;
-      if ((performance.now() - runEndedAt) / 1000 >= SHARE_REVEAL_S) shareLink.hidden = false;
+      if (endClock.shareVisible) shareLink.hidden = false;
     }
 
     if (post) post.render(stage.renderer, stage.scene, stage.camera, t);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GameEvents } from '../core/contract';
 import { EventBus } from '../core/events';
-import { RunTracker, formatRunTime, shareIntentUrl, shareText } from './run';
+import { EndClock, RunTracker, SHARE_REVEAL_S, formatRunTime, shareIntentUrl, shareText } from './run';
 
 const PLAYER = 1;
 const GAME = 'https://example.test/river-ninja/game.html';
@@ -115,6 +115,17 @@ describe('RunTracker (four-boss run, share to X)', () => {
     expect(ends).toHaveLength(1);
     expect(t.falling).toBe(false);
     expect(t.view()).toMatchObject({ state: 'dead', time: 10, kills: 0, bosses: 0, result: { completed: false, time: 10 } });
+  });
+
+  it('the share link waits for the end screen: a stalled frame (capped at 0.1 s by the loop) does not reveal it', () => {
+    const c = new EndClock();
+    c.tick(0.1); // a 650 ms stall arrives as one capped 100 ms frame, exactly what the HUD's fade sees
+    expect(c.shareVisible).toBe(false);
+    for (let i = 0; i < 4; i++) c.tick(0.1);
+    expect(c.shareVisible).toBe(false); // 0.5 s of HUD time
+    c.tick(0.1);
+    expect(c.elapsed).toBeCloseTo(SHARE_REVEAL_S);
+    expect(c.shareVisible).toBe(true);
   });
 
   it('formats times and encodes the intent', () => {
