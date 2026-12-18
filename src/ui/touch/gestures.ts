@@ -8,6 +8,12 @@ const HOLD_MS = 200;
 const DRAG_PX = 10;
 export const buttons = ['jump', 'dodge', 'throw', 'sneak', 'lock', 'interact'] as const;
 export type Button = (typeof buttons)[number];
+type Contacts = ArrayLike<{ identifier: number }>;
+
+function containsId(contacts: Contacts, id: number) {
+  for (let i = 0; i < contacts.length; i++) if (contacts[i].identifier === id) return true;
+  return false;
+}
 
 /** One owner per control, assigned at touch-down and retained across screen boundaries.
  * Coordinates are viewport CSS pixels. Nothing in here needs a render tick. */
@@ -113,6 +119,25 @@ export class Gestures {
         this.publish();
       }
     }
+  }
+
+  /** Recover from dropped ends. An ID in a new start belongs to a different contact,
+   * even though it also appears in the live list. Scan only the fixed control slots. */
+  reconcile(live: Contacts, starts?: Contacts): boolean {
+    let changed = this.cancelStale(this.stick.id, live, starts);
+    if (this.cancelStale(this.look.id, live, starts)) changed = true;
+    for (const button of buttons) {
+      if (this.cancelStale(this.owners.get(button), live, starts)) changed = true;
+    }
+    return changed;
+  }
+
+  private cancelStale(id: number | null | undefined, live: Contacts, starts?: Contacts) {
+    if (id == null) return false;
+    const reused = starts && containsId(starts, id);
+    if (!reused && containsId(live, id)) return false;
+    this.end(id, 0, 0, true);
+    return true;
   }
 
   reset() {

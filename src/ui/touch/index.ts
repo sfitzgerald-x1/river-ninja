@@ -71,8 +71,21 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
     if (e.cancelable) e.preventDefault();
     if (e.type === 'touchstart') activate();
     if (disabled) return;
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      const t = e.changedTouches[i];
+    const changed = e.changedTouches;
+    // Real releases are already absent from touches. Deliver them first so taps still fire.
+    if (e.type === 'touchend' || e.type === 'touchcancel') {
+      for (let i = 0; i < changed.length; i++) {
+        const t = changed[i];
+        gestures.end(t.identifier, t.clientX, t.clientY, e.type === 'touchcancel');
+      }
+      gestures.reconcile(e.touches);
+      paint();
+      return;
+    }
+    // touches spans both canvas and buttons; targetTouches would drop the other thumb.
+    const recovered = gestures.reconcile(e.touches, e.type === 'touchstart' ? changed : undefined);
+    for (let i = 0; i < changed.length; i++) {
+      const t = changed[i];
       const id = t.identifier, x = t.clientX, y = t.clientY;
       if (e.type === 'touchstart') {
         const target = t.target as HTMLElement;
@@ -80,14 +93,12 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         if (target !== canvas && !layer.contains(button)) continue;
         const role = button?.dataset.action as Button | undefined;
         gestures.start(id, x, y, role ?? (x < window.innerWidth / 2 ? 'stick' : 'look'));
-      } else if (e.type === 'touchmove') {
-        gestures.drag(id, x, y, e.timeStamp);
-        if (id === gestures.stick.id) paintStick();
       } else {
-        gestures.end(id, x, y, e.type === 'touchcancel');
+        gestures.drag(id, x, y, e.timeStamp);
+        if (!recovered && id === gestures.stick.id) paintStick();
       }
     }
-    if (e.type !== 'touchmove') paint();
+    if (recovered || e.type === 'touchstart') paint();
   }
   const prevent = (e: Event) => { if (e.cancelable) e.preventDefault(); };
   const surfaces: HTMLElement[] = [canvas, layer];
