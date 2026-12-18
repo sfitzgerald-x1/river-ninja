@@ -5,6 +5,7 @@ import { ThirdPersonCamera } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
 import type { CharacterView, GameEvents, HudView } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
+import { angleDiff, yawOf } from '../core/math';
 import { Input } from '../core/input';
 import { GateController } from '../core/gates';
 import { Loop } from '../core/loop';
@@ -62,6 +63,23 @@ pocOverlay('River Ninja — integrated build', [
   'Add ?test=1 to the URL for the greybox test range instead of the river valley.',
 ]);
 
+// Camera follow: over-the-shoulder chase that swings in behind the player while he runs forward-ish and the mouse
+// has been idle (always when the mouse is not captured), so you see where you are going without fighting the mouse.
+// It never chases sideways / backward runs (that would spiral camera-relative movement).
+function followYaw(pv: CharacterView): { yaw: number; weight: number } | null {
+  const p = sim.player;
+  if (!p || paused) return null;
+  const speed = Math.hypot(p.vel.x, p.vel.z);
+  if (speed < 2) return null;
+  const heading = yawOf({ x: p.vel.x, y: 0, z: p.vel.z });
+  if (Math.abs(angleDiff(cam.yaw, heading)) > 1.3) return null; // strafing / running at the camera
+  const idleMs = performance.now() - input.lastLookAt;
+  const locked = input.locked();
+  if (locked && idleMs < 700) return null; // the player is steering the camera right now
+  const w = (locked ? 1.6 : 3.2) * Math.min(1, speed / 8);
+  return { yaw: heading, weight: w };
+}
+
 const loop = new Loop({
   step(dt) {
     const i = input.sample(dt);
@@ -89,7 +107,7 @@ const loop = new Loop({
     });
     const pv = views.find((v) => v.id === player.id);
     if (vfx) cam.shake = vfx.shakeOffset();
-    if (pv) cam.follow(pv.pos, frameDt, sim.physics);
+    if (pv) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv) });
     stage.applyCamera(cam);
 
     const dt = paused ? 0 : frameDt;
@@ -104,6 +122,14 @@ const loop = new Loop({
     else stage.renderer.render(stage.scene, stage.camera);
 
     const ctx = stage.beginOverlay();
+    if (!input.locked() && !paused) {
+      ctx.save();
+      ctx.font = '15px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(21,21,21,0.62)';
+      ctx.fillText('Click the view to look around with the mouse — or just run: the camera follows you', stage.width / 2, stage.height - 26);
+      ctx.restore();
+    }
     vfx?.drawScreen(ctx, stage.width, stage.height, t, stage.project);
     hud?.draw(ctx, stage.width, stage.height, t, stage.project);
     if (paused && !hud) {
