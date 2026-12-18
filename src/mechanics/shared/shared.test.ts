@@ -1024,6 +1024,7 @@ describe('castBreakOf: one cast-break rule for casting bosses', () => {
 });
 
 import { anyEngaged } from './engagement';
+import { REWARD } from './tuning';
 describe('anyEngaged (regeneration only out of combat)', () => {
   it('true while a living hostile reports any awareness but unaware; actors without awareness(), the dead and allies never count', () => {
     const { sim, ctx } = world();
@@ -1042,6 +1043,15 @@ describe('anyEngaged (regeneration only out of combat)', () => {
     guard.receiveHit({ attackerId: p.id, kind: 'swipe', damage: 9_999, heavy: true, pos: guard.pos, dir: { x: 0, y: 0, z: 1 }, knockback: { x: 0, y: 0, z: 0 } } as never, ctx());
     expect(guard.alive()).toBe(false);
     expect(anyEngaged(ctx(), p)).toBe(false); // the dead do not count
+  });
+  it('an ordinary hostile counts only within REWARD.regen.engageRadius of the player (a far squad is not his fight)', () => {
+    const { sim, ctx } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const far = new TrainingDummy({ id: 72, pos: AT(-15, 0 + REWARD.regen.engageRadius + 1), awareness: 'alert' });
+    for (const a of [p, far]) sim.add(a);
+    expect(anyEngaged(ctx(), p)).toBe(false);
+    far.pos.z = p.pos.z + REWARD.regen.engageRadius - 1;
+    expect(anyEngaged(ctx(), p)).toBe(true);
   });
   it('a boss counts by bossInfo().engaged alone: alert while waiting at its post after a disengage does not stop regeneration', () => {
     const { sim, ctx } = world();
