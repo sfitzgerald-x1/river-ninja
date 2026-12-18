@@ -984,4 +984,19 @@ describe('E-SLEEP.4 (review): the last member replaced, a pending duplicate and 
     expect(withCtx).toBeLessThanOrEqual(1);
     expect(without).toBeGreaterThanOrEqual(4);
   });
+  it('orphaned shuriken: one thrown by a blade that DIED before the player is cut at the squad\'s stand-down', () => {
+    const w = setup([sp4(0, 10, 2001, { groupId: 97 }), sp4(4, 10, 2002, { groupId: 97 })], at(0, 0, -20), wideFlat());
+    w.run(0.1);
+    const [thrower] = w.ninjas;
+    let cut = 0;
+    const fake = { alive: () => cut === 0, cut: () => cut++, isStuck: () => false };
+    (thrower['thrown'] as unknown[]).push(fake);
+    deliverHit(w.ctx(), thrower, makeHit(w.player, thrower, { kind: 'assassination', damage: 999, knockback: 0 }));
+    expect(thrower.alive()).toBe(false);
+    w.step(emptyInput());
+    expect(cut).toBe(0);
+    w.sim.events.emit('playerDied', { pos: { ...w.player.pos } });
+    w.step(emptyInput());
+    expect(cut).toBe(1);
+  });
 });
