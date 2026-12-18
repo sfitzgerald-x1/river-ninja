@@ -10,6 +10,9 @@ import { InkVfx } from '../../render/vfx';
 import { InkPost } from '../../render/ink';
 import { InkHud } from '../../ui';
 import { rehearsal, contactShadows } from './study';
+import { RunStudy } from './run';
+
+const runMode = new URLSearchParams(location.search).has('run');
 
 const controls = new AbortController(), listeners = { signal: controls.signal };
 const stage = createStage(document.body, controls.signal), { scene, camera, canvas } = stage;
@@ -19,13 +22,19 @@ const events = new EventBus<GameEvents>(), vfx = new InkVfx(), hud = new InkHud(
 rehearsal(stage); vfx.attach(events); vfx.init(scene, camera); hud.attach(events);
 const characters = new InkCharacterRenderer();
 characters.init(scene);
-pocOverlay('Ink & shadow', [
-  '<b>F</b> Swipe on gold · hold to spin', '<b>R</b> Throw at center',
+pocOverlay(runMode ? 'The ascent · run study' : 'Ink & shadow', runMode ? [
+  '<b>1–4</b> Choose boss', '<b>F</b> Attack · repeat for cleaver throw / Shogun cycle', '<b>B</b> Defeat boss',
+  '<b>F / Click</b> Strike the bell', '<b>V / G / Z</b> Rush · fire · step',
+  '<b>C / X</b> Victory / defeat', '<b>R</b> Restart', '<b>Mouse</b> Orbit · zoom',
+  '<a href="vfx.html">Return to combat studies</a>',
+] : [
+  '<a href="?run">Rehearse the four bosses</a>',
+  '<b>F</b> Swipe on gold · hold to spin', '<b>E</b> Throw shuriken',
   '<b>Shift</b> Dodge', '<b>V</b> Perfect dodge',
   '<b>Space twice</b> F on fall to dive', '<b>G</b> Hit · Z deflect',
   '<b>Q</b> Lock on', '<b>X</b> Take damage',
   '<b>1–3</b> Awareness', '<b>T</b> Tell · repeat for pair · G light hit',
-  '<b>C</b> Hide · E finish', '<b>B</b> Shogun',
+  '<b>C</b> Hide · F finish', '<b>B</b> Shogun',
   '<b>W</b> Splash · S step', '<b>D</b> Wall contact',
   '<b>5</b> Phantom · repeat to cancel', '<b>6</b> Rear portal',
   '<b>7</b> Ink respawn', '<b>8</b> Heavy · −2 pips',
@@ -67,6 +76,7 @@ function stopWindup(a: CharacterView) {
   a.telegraphCommitted = undefined;
   a.anim = 'idle'; a.animTime = a.animProgress = 0;
 }
+if (runMode) cast.splice(1, 1);
 const shadows = contactShadows(scene, cast);
 function faceOff() {
   const direction = new T.Vector3();
@@ -78,6 +88,13 @@ const view: HudView = {
   hp: 5, maxHp: 5, shuriken: 5, shurikenMax: 5, charge: 0, boss: null,
   hidden: false, prompt: null, paused: false, dead: false, lockOn: null, player, affordances: [],
 };
+const study = runMode ? new RunStudy(player, guard, view, events) : null;
+// Widen the view on phones rather than backing into the surrounding canopy.
+if (study) stage.onResize((w, h) => {
+  camera.zoom = Math.min(1, 1.04 * w / h);
+  camera.updateProjectionMatrix();
+});
+const playerAlone = [player];
 const aim = new T.Vector3(), lock = new T.Vector3(), focus = new T.Vector3();
 const normal = new T.Vector3(0, 1, 0), across = v3(1, 0, 0);
 const chest = (a: CharacterView) => v3(a.pos.x, a.pos.y + a.height * 0.55, a.pos.z);
@@ -265,6 +282,7 @@ function toggleBoss() {
   }
 }
 function action(code: string) {
+  if (study) return study.key(code);
   if (code === 'KeyH' || code === 'Backquote') return;
   if (code === 'Digit4' || code === 'Digit7' || view.dead) {
     const respawn = view.dead || code === 'Digit7';
@@ -278,8 +296,14 @@ function action(code: string) {
   if (view.paused || heavyTime >= 0 || diveAt >= 0 || time < recoveryUntil) return;
   const a = target(), id = player.id, pos = player.pos;
   switch (code) {
-    case 'KeyF': if (canDive()) startDive(); else if (held < 0) held = time; break;
-    case 'KeyR': launch(); break;
+    case 'KeyF':
+      if (view.prompt) {
+        events.emit('assassinate', { attackerId: id, targetId: enemy.id, pos: chest(enemy), yaw: player.yaw });
+        strike(enemy, true, true); view.prompt = null;
+      } else if (canDive()) startDive();
+      else if (held < 0) held = time;
+      break;
+    case 'KeyE': case 'KeyR': launch(); break;
     case 'Digit5': case 'Digit6': teleport(code === 'Digit6'); break;
     case 'Digit8': heavyStrike(); break;
     case 'KeyA': drawBow(); break;
@@ -303,9 +327,6 @@ function action(code: string) {
       jump = time; player.grounded = false; break;
     case 'KeyG': strike(a, a.telegraph !== 'slash'); break;
     case 'KeyX': takeHit(1); break;
-    case 'KeyE':
-      events.emit('assassinate', { attackerId: id, targetId: enemy.id, pos: chest(enemy), yaw: player.yaw });
-      strike(enemy, true, true); view.prompt = null; break;
     case 'KeyC':
       player.hidden = view.hidden = !view.hidden;
       view.prompt = view.hidden ? 'Assassinate' : null; break;
@@ -334,8 +355,9 @@ window.addEventListener('keyup', e => { if (e.code === 'KeyF') release(); }, lis
 window.addEventListener('blur', cancelAttack, listeners);
 canvas.addEventListener('contextmenu', e => e.preventDefault(), listeners);
 canvas.addEventListener('mousedown', e => {
+  if (study && view.run?.state !== 'running') { study.key('KeyR'); return; }
   if (document.pointerLockElement !== canvas) { canvas.requestPointerLock()?.catch(() => {}); return; }
-  action(e.button === 2 ? 'KeyR' : e.button === 1 ? 'KeyQ' : view.prompt ? 'KeyE' : 'KeyF');
+  action(e.button === 2 ? 'KeyE' : e.button === 1 ? 'KeyQ' : 'KeyF');
 }, listeners);
 window.addEventListener('mouseup', e => { if (!e.button) release(); }, listeners);
 document.addEventListener('pointerlockchange', cancelAttack, listeners);
@@ -347,8 +369,9 @@ document.addEventListener('mousemove', e => {
 canvas.addEventListener('wheel', e => { distance = clamp(distance + e.deltaY * 0.01, 3.65, 6.25); }, listeners);
 
 function step(dt: number) {
-  if (view.paused || view.dead) return;
+  if (view.paused || view.dead || view.run?.state === 'won') return;
   time += dt;
+  if (study) { visibleShots.length = 0; study.step(dt, visibleShots); return; }
   for (const a of cast) {
     a.hitFlash = Math.max(0, a.hitFlash - dt * 7); a.animTime += dt;
     if (a.anim === 'windup' || a.anim === 'bowDraw') {
@@ -427,6 +450,7 @@ function clearOrbit(radius: number) {
   let elevation = Math.max(pitch, 0.01 + 0.89 * aerial);
   for (let i = 1; i < cast.length; i++) {
     const foe = cast[i], dx = foe.pos.x - player.pos.x, dz = foe.pos.z - player.pos.z;
+    if (foe.presence === 0) continue;
     const along = (x * dx + z * dz) / len;
     if (along < 0 || along > len + 1.6) continue;
     const clearance = foe.height * 0.48;
@@ -437,11 +461,11 @@ function clearOrbit(radius: number) {
   origin.setFromSphericalCoords(radius, Math.PI / 2 - elevation, yaw);
 }
 function render(alpha: number, dt: number) {
-  const delta = view.paused || view.dead ? 0 : dt;
+  const delta = view.paused || view.dead || view.run?.state === 'won' ? 0 : dt;
   // Rehearse learning with mock opportunities; sandbox progress never retires game lessons.
   view.mouseLocked = document.pointerLockElement === canvas;
   const cues = view.affordances!; cues.length = 0;
-  if (spawnTime < 0 && diveAt < 0 && time >= recoveryUntil) {
+  if (!study && spawnTime < 0 && diveAt < 0 && time >= recoveryUntil) {
     if (player.grounded) cues.push('move', 'jump', 'sprint', 'sneak');
     if (view.prompt) cues.push('assassinate');
     if (canDive()) cues.push('dropAttack');
@@ -454,7 +478,7 @@ function render(alpha: number, dt: number) {
     if (flight >= 0 && !arrow.stuck) cues.push('cutArrow');
   }
   hud.update(delta, view);
-  document.body.classList.toggle('interlude', view.paused || view.dead);
+  document.body.classList.toggle('interlude', view.paused || view.dead || view.run?.state === 'won');
   // Follow the player's shoulder; orbit freely without changing the event planes.
   // Ease back during windup to keep the whole shock front in frame at steep angles.
   // Rise above the trees on a boosted jump; hold both feet and landing ring in frame.
@@ -462,19 +486,21 @@ function render(alpha: number, dt: number) {
   aerial += (Number(overhead) - aerial) * (1 - Math.exp(-delta * 6));
   const wide = player.anim === 'chargeSpin' ? 1 : Math.max(aerial, player.charge);
   framing += (wide - framing) * (1 - Math.exp(-delta * 10));
-  const radius = distance + framing * 1.24 + aerial * 1.5;
+  const radius = distance + framing * 1.24 + aerial * 1.5 + (study ? 1.05 : 0);
   aim.copy(player.pos); aim.x += 0.58 * (1 - framing); aim.y = 1.04 + player.pos.y * 0.56 - 0.32 * framing;
   aim.z -= 0.89 * (1 - framing);
+  if (study) aim.set(0, 1.16, -1.56);
   clearOrbit(radius);
   camera.position.copy(aim).add(origin).add(vfx.shakeOffset()); camera.lookAt(aim);
   focus.copy(aim).addScaledVector(origin, -1.1 / radius);
-  characters.sync(enemy.presence === 0 ? withoutPhantom : cast, delta, time); shadows();
-  visibleShots.length = 0;
+  const visible = study && !guard.presence ? playerAlone : enemy.presence === 0 ? withoutPhantom : cast;
+  characters.sync(visible, delta, time); shadows();
+  if (!study) visibleShots.length = 0;
   for (const s of shots) if (s.life > 0) visibleShots.push(s);
-  characters.syncProjectiles(visibleShots, delta, time);
+  if (!study) characters.syncProjectiles(visibleShots, delta, time);
   shaft.visible = flight >= 0;
   if (shaft.visible) { shaft.position.copy(arrow.pos); visibleShots.push(arrow); }
-  vfx.update(delta, cast, time, visibleShots);
+  vfx.update(delta, cast, time, visibleShots, study?.zones);
   post.render(stage.renderer, scene, camera, time);
   const c = stage.beginOverlay();
   vfx.drawScreen(c, stage.width, stage.height, time, stage.project);
@@ -483,7 +509,9 @@ function render(alpha: number, dt: number) {
 const loop = new Loop({ step, render });
 // Let the rig finish loading before the first brush stroke.
 void Promise.resolve(characters.ready).catch(() => undefined).then(() => {
-  if (!controls.signal.aborted) { entrance('start'); loop.start(); }
+  if (controls.signal.aborted) return;
+  if (study) study.enter(0); else entrance('start');
+  loop.start();
 });
 if (import.meta.hot) import.meta.hot.dispose(() => {
   loop.stop(); controls.abort(); hud.dispose(); events.clear();
