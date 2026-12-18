@@ -294,7 +294,7 @@ export class Rig {
     socket(
       'hood',
       'Head',
-      b ? 0.396 : variant === 'hollowRonin' ? 0.385 : 0.437,
+      b ? 0.396 : variant === 'hollowRonin' ? 0.656 : 0.437,
       b ? -0.022 : 0.097,
       0.015,
     ).rotation.x = -0.155;
@@ -917,27 +917,35 @@ export class Rig {
             : a === 'thrust' || a === 'attack'
               ? 1 - smoothstep(0, 0.83, v.animProgress)
               : 0;
-      if (v.grounded && a !== 'walk') this.scene.position.y -= 0.094 + 0.139 * load;
-      this.nodes.spine_01.rotateX(0.117 + 0.16 * load);
+      if (v.grounded) this.scene.position.y -= (a === 'walk' ? 0.21 : 0.336) + 0.082 * load;
+      this.nodes.spine_01.rotateX(0.39 + 0.09 * load);
       this.nodes.Head.rotateZ(0.145 + 0.055 * Math.sin(this.ghostTime * 1.94));
       this.scene.updateMatrixWorld(true);
-      if (v.grounded && a !== 'walk') {
+      if (v.grounded) {
         for (let i = 0; i < 2; i++) {
           const s = i ? 1 : -1,
             ball = i ? this.parts.footL : this.parts.footR;
           const ankle = ball.parent!;
+          if (a === 'walk') {
+            this.point.setFromMatrixPosition(ankle.matrixWorld);
+            this.point.y += 0.21;
+            this.point.x += s * 0.125;
+            ankle.getWorldQuaternion(this.rot);
+            this.contacts.solve(ankle, this.point, true, this.wallAxis.set(s * 0.85, 0, 1), this.rot);
+            continue;
+          }
           this.rot
             .setFromAxisAngle(up, 0.36 * s)
             .multiply(this.rotation.setFromAxisAngle(this.wallAxis.set(1, 0, 0), 2.106));
           this.point
-            .set(s * (0.394 + 0.04 * load), 0.014, 0.12 - (0.147 + 0.158 * load) * s)
+            .set(s * (0.564 + 0.026 * load), 0.014, 0.12 - (0.202 + 0.065 * load) * s)
             .sub(
               this.diff
                 .copy(ball.position)
                 .multiplyScalar(this.wallAxis.setFromMatrixColumn(ankle.matrixWorld, 1).length())
                 .applyQuaternion(this.rot),
             );
-          this.contacts.solve(ankle, this.point, true, this.wallAxis.set(s * 0.56, 0, 1), this.rot);
+          this.contacts.solve(ankle, this.point, true, this.wallAxis.set(s * 1.48, 0.12, 1), this.rot);
         }
       }
     }
@@ -1030,13 +1038,16 @@ export class Rig {
     )
       (this.disciplines ??= new Disciplines()).pose(v, this, this.contacts, this.scale);
     if (v.boss === 'hollowRonin') {
-      // Keep the broad brim centred above the low stance even when the
-      // upper spine leans into an attack. Preserve the animated tilt.
-      const hat = this.parts.hood.matrixWorld.elements;
-      const overhang = Math.max(1, Math.hypot(hat[12], hat[14]) / 0.052);
-      hat[13] += 0.036;
-      hat[12] /= overhang;
-      hat[14] /= overhang;
+      // Counter the hunch: the eye watches the target under the near rim.
+      const hood = this.parts.hood.matrixWorld;
+      this.point.setFromMatrixPosition(hood);
+      this.point.z *= 0.603;
+      this.point.y += 0.053;
+      hood
+        .makeRotationZ(0.193 + 0.035 * Math.sin(1.94 * this.ghostTime))
+        .multiply(this.toLocal.makeRotationX(-0.105))
+        .scale(this.diff.set(0.65, 0.54, 0.65))
+        .setPosition(this.point);
       this.parts.offhand.matrixWorld.identity();
       this.parts.sash.matrixWorld
         .makeRotationY(0.104 * Math.sin(this.ghostTime * 2.2))

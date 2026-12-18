@@ -226,8 +226,8 @@ export class Disciplines {
       const stow = load * (1 - draw);
       this.point.set(
         -0.435 + 0.52 * stow - 0.078 * reach,
-        0.76 + 0.09 * stow + 0.19 * reach,
-        0.297 + 0.024 * stow + 0.36 * arc,
+        0.536 + 0.14 * stow + 0.27 * reach,
+        0.449 - 0.12 * stow + 0.24 * arc,
       );
       contacts.solve(handR, this.point, false, this.pole.set(-1, -0.54, -0.46));
       this.hold(
@@ -235,13 +235,13 @@ export class Disciplines {
         sword,
         k * 0.981,
         -0.98 + 1.21 * stow - 0.13 * reach,
-        -0.62 + 0.43 * stow + 0.77 * reach,
+        -0.53 + 0.46 * stow + 0.68 * reach,
         0.73 - 1.72 * stow + 0.42 * arc - 0.49 * reach,
         0.32 - 1.71 * reach,
       );
       contacts.solve(
         handL,
-        this.point.set(0.252 + 0.18 * reach, 0.86 + 0.19 * reach, 0.179 - 0.45 * reach),
+        this.point.set(0.252 + 0.18 * reach, 0.65 + 0.19 * reach, 0.179 - 0.45 * reach),
         false,
         this.pole.set(1, -0.13, -0.86),
       );

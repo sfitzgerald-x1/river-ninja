@@ -155,6 +155,11 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           // A fine stroke is swallowed by the compositor's edge pass. Widen
           // just the serving near the nock at full tension, not the limb tips.
           vec3 point=position;
+          if(swatch.y==25. || swatch.y==37. || swatch.y==38.) {
+            float loose=smoothstep(.29,1.,uv.y);
+            point.z+=loose*.049*sin(7.*position.x+2.7*updraft.y+position.z*5.);
+            point.x+=loose*.03*cos(3.*updraft.y+position.y*8.);
+          }
           if(swatch.y==26.) {
             float t=smoothstep(.1,1.26,-position.z);
             point.y+=t*(.102*sin(3.5*updraft.y+5.*position.z+position.x)+.46*(1.-presence));
@@ -218,6 +223,12 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
         // Ordered coverage keeps the layers depth-tested in one opaque batch.
         float veil = spectral*(1.-smoothstep(.01,.46,grazing));
         if(veil>0. && fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711,.00584))))<.72*veil) discard;
+        if(dye.y==26.) {
+          // Ordered alpha on both passes, preserving depth against the robe.
+          float smoke=texture2D(brush,st*vec2(2.5,.74),-.4).b;
+          float drift=smoothstep(.27,1.,st.y+.19*(.5-smoke)+.22*(1.-presence));
+          if(fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711,.00584))))<drift) discard;
+        }
         #ifdef HULL
           vec4 broken=texture2D(brush,st*vec2(.88,.44),-1.4);
           float glow=(abs(dye.y-5.5)<.6)?charge:0.;
@@ -283,11 +294,16 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==7.) col=vec3(.13,.0,.0)+vec3(.64,.034,.015)*exp(-abs(st.y-.48)*10.);
           if(k==14.) col=vec3(1.,.036,.012)+vec3(.2,.71,.39)*pow(1.-abs(st.y*2.-1.),5.);
           if(k==18.) col=vec3(.72,.979,1.);
+          if(k==36.||k==38.) col=vec3(.045,.039,.046)+.02*fibre;
+          if(k==37.) col=vec3(.094,.084,.095)+.065*fibre;
+          if(k==25.||k==37.||k==38.) {
+            if(st.y>.91+.17*(mark.b-.41)+.09*sin(st.x*21.+rest.x*13.)) discard;
+          }
           if(k==35.) col=vec3(.071,.06,.071)+vec3(.196,.184,.19)*(.126+.69*v+.37*fibre+.22*mark.b);
           if(k==25.||k==26.) {
             col=mix(vec3(.52,.49,.45),paper,clamp(.28+.79*v+.17*fibre,0.,1.));
             if(k==26.) {
-              float w=smoothstep(.36,.92,st.y+.16*fibre+.55*(1.-presence));
+              float w=smoothstep(.23,.71,st.y+.16*fibre+.55*(1.-presence));
               col=mix(col,vec3(.455,.867,.965),w);
               if(w>.61 && mark.b+.13*fibre<.26+.62*(1.-presence)) discard;
             }
