@@ -115,7 +115,7 @@ describe('RunTracker (four-boss run, share to X)', () => {
     expect(win).toContain('I climbed the whole valley and cut down all four bosses. The Shogun fell at 7:42.3.');
     expect(win).toContain('▰▰▰▰ 4/4 bosses · 58 kills · not one death');
     expect(shareText(r(4))).toContain('I cut down all four bosses, but fell as the Shogun fell.');
-    // X's weighting: a link counts 23; characters outside its light-weight ranges (▰ ▱ · and emoji) count 2; newlines 1
+    // X's weighting (twitter-text v3): a link counts 23; ▰ ▱ count 2; · and newlines 1; this helper counts 🗡️ as 4 (X: 2), so it is conservative
     const LINK = 'https://example.test/river-ninja';
     const weight = (text: string): number => {
       let w = 0;
