@@ -32,12 +32,12 @@ export function crest(c: Ctx, i: number, x: number, y: number, r: number, color:
 }
 
 /** Wet ink eddies on either side of a rice-paper cutout, no panel edges. */
-export function seal(c: Ctx, i: number, x: number, y: number, scale: number, ready = 1) {
+export function seal(c: Ctx, i: number, x: number, y: number, scale: number, ready = 1, usable = false) {
   c.save(); c.translate(x, y); c.scale(scale, scale);
   c.fillStyle = P.ink; c.beginPath(); c.arc(0, 0, 19, 0, Math.PI * 2); c.fill();
   crescent(c, 22, -1.12, 6.1, 4.6, P.ink, 54 + i);
   if (ready > 0) crescent(c, 19.7, -1.57, 6.22 * ready, 2.6, dye[i], 30 + i);
-  if (ready < 1) c.globalAlpha *= scale > 1 ? 1 : 0.36;
+  if (ready < 1 && !usable) c.globalAlpha *= 0.36;
   crest(c, i, 0, 0, 13.5, dye[i]); c.restore();
 }
 

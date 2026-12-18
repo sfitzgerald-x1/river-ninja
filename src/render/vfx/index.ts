@@ -60,6 +60,10 @@ export class InkVfx implements VfxSystem {
   private exposedAt?: number;
   private exposureProgress = 0;
   private stepper = -1;
+  private veiled = -1;
+  private rushing = false;
+  private bossFoot = new T.Vector3();
+  private fireBolts = new Map<number, boolean>();
   private ribbons?: Batch;
   private stamps?: Batch;
   private decals?: Batch;
@@ -116,7 +120,8 @@ export class InkVfx implements VfxSystem {
   }
   private clear() {
     this.encounters?.clear();
-    this.boss = undefined; this.bossActor = this.stepper = -1; this.exposedAt = undefined;
+    this.boss = undefined; this.bossActor = this.stepper = this.veiled = -1; this.exposedAt = undefined;
+    this.fireBolts.clear(); this.rushing = false;
     this.views = []; this.previousTime = this.projectiles = undefined;
     this.clearMotion();
     for (const f of this.flecks) f.life = 0;
@@ -401,13 +406,22 @@ export class InkVfx implements VfxSystem {
     s.power = e.air ? 1.23 : e.comboIndex === 2 ? 1.16 : 1;
     if (e.timed) { s.color = gold; s.power *= 1.16; }
   }
+  // Throws and impacts may share a render tick, and producers reuse snapshot
+  // arrays. Store only the faction bit by projectile id, not a borrowed view.
+  private rememberFire(id: number, friendly: boolean) {
+    if (!this.fireBolts.has(id) && this.fireBolts.size >= 64) this.fireBolts.delete(this.fireBolts.keys().next().value!);
+    this.fireBolts.set(id, friendly);
+  }
   attach(bus: EventBus<GameEvents>) {
     for (const unsub of this.off) unsub();
     this.clear();
     this.off = [
       bus.on('runStart', () => this.clear()),
       bus.on('runEnd', () => this.clear()),
-      bus.on('bossEngaged', e => { this.boss = e.boss; this.bossActor = e.enemyId; this.exposedAt = undefined; }),
+      bus.on('bossEngaged', e => {
+        this.boss = e.boss; this.bossActor = e.enemyId; this.exposedAt = undefined;
+        this.rushing = false; this.bossFoot.setScalar(NaN);
+      }),
       bus.on('bossDisengaged', e => this.endEncounter(e.enemyId)),
       bus.on('bossDefeated', e => this.endEncounter(e.enemyId)),
       bus.on('fireZone', e => {
@@ -416,19 +430,15 @@ export class InkVfx implements VfxSystem {
       }),
       bus.on('fireZoneEnd', e => this.encounters?.extinguish(e.id)),
       bus.on('abilityUnlocked', e => {
-        this.scatter(e.pos, up, 54, 3.4, 0.14, e.id === 'shadowStep' ? spectral : e.id === 'rush' ? gold : ember, Stamp.Brush, true);
+        this.scatter(e.pos, up, 54, 3.4, 0.14, e.id === 'phase' ? spectral : e.id === 'berserk' ? gold : ember, Stamp.Brush, true);
         this.scatter(e.pos, up, 34, 2.7, 0.057, ink, Stamp.Bead, true);
       }),
       bus.on('abilityUsed', e => {
-        if (e.id === 'rush') {
-          this.cancel('rush', e.ownerId);
-          const s = this.stroke('rush', e.pos, this.bossActor === e.ownerId ? 0.79 : 0.43, e.ownerId);
-          s.from.copy(e.pos); this.kick(e.pos, e.dir, 1.4);
-        } else if (e.id === 'inkFire') {
-          const s = this.stroke('burst', e.pos, 0.36, e.ownerId);
-          s.dir.copy(e.dir); s.radius = 2.18;
-          this.scatter(e.pos, e.dir, 18, 3.2, 0.12, ember, Stamp.Brush, true);
-        } else if (e.ownerId !== this.bossActor && this.actor(e.ownerId)?.kind !== 'shogun') this.stepper = e.ownerId;
+        if (e.ownerId === this.bossActor || this.actor(e.ownerId)?.kind === 'shogun') return;
+        if (e.id === 'berserk') {
+          this.scatter(e.pos, up, 34, 3.8, 0.15, red, Stamp.Brush, true);
+          this.scatter(e.pos, up, 46, 4.2, 0.09, ink, Stamp.Bead, true);
+        } else if (e.id === 'phase') this.stepper = e.ownerId;
       }),
       bus.on('playerSpawn', e => {
         this.cancel('spawn', -1);
@@ -443,8 +453,10 @@ export class InkVfx implements VfxSystem {
         const pos = e.phase === 'appear' ? e.to : e.from;
         const actor = this.actor(e.actorId);
         if (actor?.kind === 'player' || e.actorId === this.stepper) {
-          this.stroke(e.phase === 'appear' ? 'stepIn' : 'stepOut', pos, Math.max(0.37, e.duration), e.actorId);
-          this.scatter(pos, up, 35, 2.8, 0.09, ink, Stamp.Brush, true); return;
+          const s = this.stroke(e.phase === 'appear' ? 'stepIn' : 'stepOut', pos, Math.max(0.37, e.duration), e.actorId);
+          s.dir.subVectors(e.to, e.from);
+          this.v.copy(s.dir).normalize().multiplyScalar(e.phase === 'appear' ? -0.5 : 0.5); this.v.y += 0.85;
+          this.scatter(pos, this.v, 35, 2.8, 0.09, ink, Stamp.Brush, true); return;
         }
         const s = this.stroke(e.phase, pos, Math.max(0.01, e.duration), e.actorId);
         if (actor?.kind === 'shogun' || e.actorId === this.bossActor) s.color = spectral;
@@ -511,14 +523,24 @@ export class InkVfx implements VfxSystem {
         this.perfect = 1; const s = this.stroke('flash', e.pos, 0.28); s.pos.y += 0.85; s.color = pink;
       }),
       bus.on('throw', e => {
-        if (e.kind === 'cleaver' || e.kind === 'fireBolt') return; // rendered directly from snapshots
+        if (e.kind === 'fireBolt') {
+          const player = this.player ? this.player.id === e.ownerId : e.ownerId !== this.bossActor && this.actor(e.ownerId)?.kind !== 'shogun';
+          this.rememberFire(e.projectileId, player);
+          if (player) this.scatter(e.pos, this.v.copy(e.vel).normalize(), 15, 2.3, 0.09, ember, Stamp.Brush, true);
+          return;
+        }
+        this.fireBolts.delete(e.projectileId);
+        if (e.kind === 'cleaver') return;
         const arrow = e.kind === 'arrow' || (!e.kind && this.actor(e.ownerId)?.ninjaClass === 'archer');
         const s = this.stroke('trail', e.pos, arrow ? 1.6 : 0.84, e.projectileId);
         s.dir.copy(e.vel); s.power = Number(arrow);
       }),
       bus.on('projectileImpact', e => {
-        if (this.projectiles) for (const shot of this.projectiles) {
-          if (shot.id !== e.projectileId || shot.kind !== 'fireBolt') continue;
+        const playerFire = this.fireBolts.get(e.projectileId);
+        if (playerFire !== undefined) {
+          this.fireBolts.delete(e.projectileId);
+          // Player Fire has a 3.5 m push radius, never a persistent floor hazard.
+          if (playerFire) this.stroke('burst', e.pos, 0.42).radius = 3.5;
           this.scatter(e.pos, e.normal, 23, 3.7, 0.12, ember, Stamp.Brush, true);
           this.scatter(e.pos, e.normal, 6, 1.1, 0.8, ink, Stamp.Mist, true);
           return;
@@ -777,8 +799,7 @@ export class InkVfx implements VfxSystem {
   }
   private rushTrail(s: Stroke, fade: number) {
     const actor = this.actor(s.id);
-    if (!actor || actor.hp <= 0) { s.life = 0; return; }
-    const enemy = actor.kind !== 'player';
+    if (!actor || actor.hp <= 0 || actor.anim !== 'rush') { s.life = 0; return; }
     const distance = s.from.distanceTo(actor.pos);
     // Pull ink back only over ground already crossed. Clipping or a cancelled
     // rush can never leave an attack stripe all the way to an unreachable goal.
@@ -788,29 +809,27 @@ export class InkVfx implements VfxSystem {
       for (let i = stride - s.power; i <= distance; i += stride) {
         this.p.copy(s.from).addScaledVector(this.v, i);
         this.scatter(this.p, up, 4, 2.5, 0.05, ink, Stamp.Bead, true);
-        if (enemy) {
-          // Two flanking plumes remain visible even charging straight into the camera.
-          for (let flank = -1; flank <= 1; flank += 2) {
-            this.tangent.crossVectors(up, this.v).normalize().multiplyScalar(flank);
-            this.p.copy(s.from).addScaledVector(this.v, i).addScaledVector(this.tangent, 0.48);
-            this.p.y += 0.13; this.tangent.y = 0.48;
-            this.scatter(this.p, this.tangent, 5, 1.84, 1.21, ink, Stamp.Mist, true);
-            this.scatter(this.p, this.tangent, 4, 2.1, 0.083, gold, Stamp.Brush, true);
-          }
-        } else this.scatter(this.p, up, 2, 1.4, 0.7, ink, Stamp.Mist, true);
+        // Two flanking plumes remain visible even charging straight into the camera.
+        for (let flank = -1; flank <= 1; flank += 2) {
+          this.tangent.crossVectors(up, this.v).normalize().multiplyScalar(flank);
+          this.p.copy(s.from).addScaledVector(this.v, i).addScaledVector(this.tangent, 0.48);
+          this.p.y += 0.13; this.tangent.y = 0.48;
+          this.scatter(this.p, this.tangent, 5, 1.84, 1.21, ink, Stamp.Mist, true);
+          this.scatter(this.p, this.tangent, 4, 2.1, 0.083, gold, Stamp.Brush, true);
+        }
       }
       s.power = (distance + s.power) % stride;
       s.from.copy(actor.pos);
     }
     this.p.copy(s.pos).sub(actor.pos).clampLength(0, 4.8).add(actor.pos);
-    this.encounters!.rush(this.p, actor.pos, unit(fade * 2), enemy);
+    this.encounters!.rush(this.p, actor.pos, unit(fade * 2), true);
   }
   private drawStroke(s: Stroke, time: number, dt: number, tell?: CharacterView) {
     const t = s.age / s.life, fade = 1 - t, p = this.p;
     switch (s.type) {
       case 'rush': this.rushTrail(s, fade); break;
-      case 'burst': this.encounters!.burst(s.pos, s.dir, s.radius, t); break;
-      case 'stepIn': case 'stepOut': this.encounters!.step(s.pos, t, s.type === 'stepIn'); break;
+      case 'burst': this.encounters!.burst(s.pos, s.radius, t); break;
+      case 'stepIn': case 'stepOut': this.encounters!.step(s.pos, s.dir, t, s.type === 'stepIn'); break;
       case 'dive': this.dive(s, t); break;
       case 'impact': {
         const r = s.radius * (1 - 0.84 * fade ** 4), lift = s.power * fade;
@@ -1035,6 +1054,11 @@ export class InkVfx implements VfxSystem {
     const a = this.actor(this.bossActor);
     if (!a || a.hp <= 0 || !a.exposed) this.exposedAt = undefined;
     if (!a || a.hp <= 0) return;
+    if (a.anim === 'rush' && !this.rushing) {
+      const from = Number.isFinite(this.bossFoot.x) ? this.bossFoot : a.pos;
+      const s = this.stroke('rush', from, 1.2, a.id); s.from.copy(from);
+    }
+    this.rushing = a.anim === 'rush'; this.bossFoot.copy(a.pos);
     if (a.exposed) {
       this.exposedAt ??= time;
       this.exposureProgress = unit((time - this.exposedAt) / ((a.boss ?? this.boss) === 'shogun' ? 0.7 : 0.9));
@@ -1060,12 +1084,25 @@ export class InkVfx implements VfxSystem {
     this.portalZoom = Math.max(projection[0], projection[5]);
     this.motion(simDt);
     this.encounters!.begin(time);
+    const player = this.player;
+    if (player?.berserk && !player.phased) this.encounters!.berserk(player.pos, player.height);
+    if (player?.phased) this.encounters!.veil(player.pos, player.height);
+    else if (player && player.id === this.veiled) {
+      // Trust the live transition: attacks, expiry and interruptions all break the veil.
+      this.p.copy(player.pos); this.p.y += player.height * 0.52;
+      this.scatter(this.p, up, 29, 2.9, 0.131, ink, Stamp.Brush, true);
+      this.scatter(this.p, up, 13, 1.85, 0.079, spectral, Stamp.Bead, true);
+      this.stroke('stepIn', player.pos, 0.27, player.id).dir.setScalar(0);
+    }
+    this.veiled = player?.phased ? player.id : -1;
     this.bossPaint(time);
     this.encounters!.hazards(simDt, fireZones, this.sample);
     if (projectiles) for (const shot of projectiles) {
       if (shot.stuck) continue;
-      if (shot.kind === 'fireBolt') this.encounters!.fireball(shot.pos, shot.vel);
-      else if (shot.kind === 'cleaver') this.encounters!.flyingCleaver(shot.pos, shot.vel);
+      if (shot.kind === 'fireBolt') {
+        this.rememberFire(shot.id, shot.owner === 'player');
+        this.encounters!.fireball(shot.pos, shot.vel);
+      } else if (shot.kind === 'cleaver') this.encounters!.flyingCleaver(shot.pos, shot.vel);
     }
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i];

@@ -8,7 +8,7 @@ const basics: ControlCue[] = ['move', 'jump', 'sprint', 'dodge', 'sneak'];
 const timing: ControlCue[] = ['cutArrow', 'plunge', 'assassinate', 'dropAttack', 'shrine'];
 const melee: ControlCue[] = ['dodge', 'attack'];
 const parkour: ControlCue[] = ['mantle', 'wallJump', 'climb', 'wallRun', 'waterRun', 'swim', 'doubleJump'];
-const combat: ControlCue[] = ['attack', 'charge', 'rush', 'inkFire', 'shadowStep', 'lockOn', 'throw', 'switchTarget'];
+const combat: ControlCue[] = ['attack', 'charge', 'berserk', 'fire', 'phase', 'lockOn', 'throw', 'switchTarget'];
 const lessons: ControlCue[] = [...basics, ...timing, ...parkour, ...combat, 'slide'];
 const motion: Partial<Record<AnimState, ControlCue>> = {
   walk: 'move', run: 'move', sprint: 'sprint', sneak: 'sneak', crouch: 'sneak', slide: 'slide',
@@ -139,6 +139,11 @@ export class CueQueue {
         if (v.shuriken) now.add('throw');
         if (!v.lockOn) now.add('lockOn');
       }
+    }
+    if (v.abilities) for (const a of v.abilities) {
+      const ready = a.unlocked && !a.active && (a.charges !== undefined ? a.charges > 0 : a.cooldown <= 0);
+      if (!ready) now.delete(a.id);
+      else if (v.boss || this.encounter || v.lockOn) now.add(a.id);
     }
     if (v.prompt && /shrine|bell/i.test(v.prompt)) now.add('shrine');
     if (v.prompt && /assassinate|plunge/i.test(v.prompt)) {
