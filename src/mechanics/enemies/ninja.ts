@@ -1021,11 +1021,11 @@ export class NinjaActor implements EnemyActor {
   }
 
   // ---------------------------------------------------------------- behaviours
-  private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number): SteerResult {
+  private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number, capDirect = false): SteerResult {
     this.lastGoal = { ...goal };
     // a walker never steps toward a squad-mate in a kinematic manoeuvre (it cannot yield): wait a step
     if (this.grounded && this.yieldsTo(ctx, goal)) return 'moving';
-    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed, arrive, ctx.dt);
+    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed, arrive, ctx.dt, capDirect);
     if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
     return r;
   }
@@ -1439,15 +1439,12 @@ export class NinjaActor implements EnemyActor {
     // reservation: a nearer, ready squad-mate goes first; the rest cover from below and re-rank next step)
     const d = distXZ(this.pos, link.start);
     if (!home && up) {
+      // S55: ONE deterministic snapshot per squad per tick (built from last tick's reports, by distance then id): at
+      // most the free tokens' worth approach this tick, whatever the update order
+      const allowed = squad.approachAllowed(this.id, ctx.time, ctx.dt);
       this.upD = d;
       this.upAt = ctx.time;
-      let ahead = 0;
-      let busy = 0;
-      for (const id of squad.climbers) if (id !== this.id) busy++;
-      for (const m of squad.members.values())
-        if (m !== this && m instanceof NinjaActor && m.alive() && !squad.climbers.has(m.id) && ctx.time - m.upAt <= 2 * ctx.dt + 1e-9 && (m.upD < d || (m.upD === d && m.id < this.id))) ahead++;
-      if (ahead >= PURSUIT.maxInTransit - busy) {
-        this.upAt = -Infinity;
+      if (!allowed) {
         this.coverBelow();
         return false;
       }
@@ -1479,7 +1476,8 @@ export class NinjaActor implements EnemyActor {
       return true;
     }
     if (d > 0.15) {
-      const r = this.moveTo(ctx, link.start, NINJA.chaseSpeed, 0.12);
+      // the take-off was validated with the graph: the direct look-ahead stops there (S54, narrow corridors)
+      const r = this.moveTo(ctx, link.start, NINJA.chaseSpeed, 0.12, true);
       if (r === 'blocked') this.rejectLink(ctx, link);
       return true;
     }

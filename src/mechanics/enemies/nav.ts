@@ -18,7 +18,7 @@
 import { BODY_SIZE } from '../../core/contract';
 import type { Solid } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { distXZ, yawOf } from '../../core/math';
+import { boxesOverlap, distXZ, yawOf } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { MOVE, NINJA } from '../shared/tuning';
 import { climbBody, CLIMB, JUMP_APEX, validateClimb, type ClimbPlan } from './climb';
@@ -71,6 +71,7 @@ export const PURSUIT = {
   kickArc: 0.3, // m the kick arc bulges above the straight rise
   sweepStep: 0.05, // m between conservative body samples along a hop / kick arc (build, commit and execution)
   strandMin: 0.3, // m: a climbable strand at least this wide leads up its face to the top behind it (vines, S53)
+  sampleShifts: [0, 0.15, -0.15, 0.3, -0.3, 0.38, -0.38], // m: edge-sample shifts tried for standing room (≤ half the 0.75 m step)
   groundCell: 16, // m: ground links are indexed in cells this size (a query gathers only cells near pursuer / target)
   shoutGap: 10, // s: the first pursuit commit after this long shouts (a chase's first commit)
   kickMargin: 0.1, // m: a dodging player's body this close to a hanging / mantling ninja kicks it off
@@ -152,7 +153,7 @@ export function hopPose(a: Vec3, b: Vec3, k: number): Vec3 {
   return { x: a.x + (b.x - a.x) * kx, y, z: a.z + (b.z - a.z) * kx };
 }
 
-/** Is the whole hop arc free of solids and hazards (sampled every ≈ 0.1 m of travel)? */
+/** Is the whole hop arc free of solids and hazards (sampled every ≤ PURSUIT.sweepStep = 0.05 m of travel: sweepArc)? */
 function hopClear(phys: PhysicsWorld, a: Vec3, b: Vec3): boolean {
   return sweepArc(phys, (k) => hopPose(a, b, k), hopLength(a, b)) === null;
 }
@@ -212,6 +213,12 @@ function plan_(s: Solid, f: { axis: 'x' | 'z'; n: Vec3 }, a: number, out: Vec3, 
 }
 
 const cellKey = (cx: number, cz: number): number => (cx + 32768) * 65536 + (cz + 32768);
+
+/**
+ * The world's current dynamic solids (PhysicsWorld.setDynamicSolids: closed gates, lifts). PhysicsWorld keeps them in a
+ * private list with no getter; read it duck-typed (empty when absent) — a public accessor in core would replace this.
+ */
+const dynamicSolids = (phys: PhysicsWorld): readonly Solid[] => (phys as unknown as { dynamic?: Solid[] }).dynamic ?? [];
 
 /**
  * The whole kick-up from `from` through the wall contacts `seq`, swept densely along the executed arcs (kickPose)
@@ -278,7 +285,24 @@ export class NavGraph {
   /** Is a link blocked RIGHT NOW by a dynamic solid (a closed gate) at its take-off or landing? (S51) */
   private liveBlocked(l: NavLink): boolean {
     if (l.kind === 'walk') return false;
-    return !this.live.isFree(climbBody({ ...l.end, y: l.end.y + 0.02 })) || !this.live.isFree(climbBody({ ...l.start, y: l.start.y + 0.02 }));
+    // S56: only when the world has dynamic solids (a closed gate, a lift): the link's whole conservative swept volume
+    // (take-off, the column / arc up to the top edge, the landing) must not meet one of them
+    const dyn = dynamicSolids(this.live);
+    if (dyn.length === 0) return false;
+    const vol = this.sweptVolume(l);
+    return dyn.some((d) => boxesOverlap(d.box, vol));
+  }
+
+  private readonly volumes = new Map<number, Box3>();
+  /** A conservative AABB of everything the manoeuvre's body passes through (cached per link). */
+  private sweptVolume(l: NavLink): Box3 {
+    let v = this.volumes.get(l.id);
+    if (v) return v;
+    const top = Math.max(l.start.y, l.end.y, l.plan ? l.plan.top + CLIMB.lift : -Infinity, l.kind === 'hop' ? Math.max(l.start.y, l.end.y) + PURSUIT.hopClear : -Infinity);
+    v = unionBox(unionBox(climbBody({ ...l.start, y: l.start.y + 0.02 }), climbBody({ ...l.end, y: l.end.y + 0.02 })), unionBox(climbBody({ ...l.start, y: top }), climbBody({ ...l.end, y: top })));
+    if (l.kicks) for (const k of l.kicks) v = unionBox(v, climbBody({ ...k.pos, y: k.pos.y + PURSUIT.kickArc }));
+    this.volumes.set(l.id, v);
+    return v;
   }
 
   /**
@@ -390,7 +414,21 @@ export class NavGraph {
       const count = Math.max(1, Math.floor((f.hi - f.lo - 2 * R) / PURSUIT.sampleStep) + 1);
       const span = f.hi - f.lo - 2 * R;
       for (let k = 0; k < count; k++) {
-        const a = count === 1 ? (f.lo + f.hi) / 2 : f.lo + R + (span * k) / (count - 1);
+        const a0 = count === 1 ? (f.lo + f.hi) / 2 : f.lo + R + (span * k) / (count - 1);
+        // a sample whose outside spot has no standing room (a narrow corridor ending at this face) is shifted along
+        // the edge, up to ± PURSUIT.sampleShift, to the first spot where a body fits (S54: 1.1 m corridors)
+        let a = a0;
+        for (const sh of PURSUIT.sampleShifts) {
+          const aa = a0 + sh;
+          if (aa < f.lo + R - 1e-9 || aa > f.hi - R + 1e-9) continue;
+          const ox = (f.axis === 'x' ? f.at : aa) + f.n.x * (R + 0.03);
+          const oz = (f.axis === 'x' ? aa : f.at) + f.n.z * (R + 0.03);
+          const below = supportAt(phys, ox, oz, top - 0.05);
+          if (below.id !== null && Number.isFinite(below.y) && standable(phys, { x: ox, y: below.y, z: oz })) {
+            a = aa;
+            break;
+          }
+        }
         const ex = f.axis === 'x' ? f.at : a;
         const ez = f.axis === 'x' ? a : f.at;
         // on top, just inside the edge (narrow ledges: the body may overhang the edge a little, as the player's does)

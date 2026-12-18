@@ -35,7 +35,7 @@ export class Squad {
   readonly melee = new Set<number>();
   /** Ids holding a throw token (≤ NINJA.throwTokens). */
   readonly throwers = new Set<number>();
-  /** Id climbing toward the player (at most NINJA_AI-wide one per squad: the third token type). */
+  /** Ids committed to an up manoeuvre toward the player: the squad's PURSUIT.maxInTransit (two) climb tokens, the third token type. */
   readonly climbers = new Set<number>();
   /** Ids currently circling the player on the ring. */
   readonly ringers = new Set<number>();
@@ -77,7 +77,7 @@ export class Squad {
     return true;
   }
 
-  /** Take (or keep) the squad's single climb token. Exclusive with the attack tokens. */
+  /** Take (or keep) one of the squad's two climb tokens (PURSUIT.maxInTransit). Exclusive with the attack tokens. */
   requestClimb(id: number): boolean {
     if (this.climbers.has(id)) return true;
     this.prune(this.climbers);
@@ -95,6 +95,27 @@ export class Squad {
   pursuersFull(id: number): boolean {
     this.prune(this.climbers);
     return !this.climbers.has(id) && this.climbers.size >= PURSUIT.maxInTransit;
+  }
+  /**
+   * S55: who may APPROACH an up-link take-off this tick — one snapshot per tick, built at the first request from the
+   * members' reports of the PREVIOUS tick (`upD` distance to their take-off, `upAt` report time), ranked by distance
+   * then id, the top (PURSUIT.maxInTransit − committed climbers). A member not reporting last tick waits one tick.
+   */
+  private upSnap: { t: number; allowed: Set<number> } = { t: NaN, allowed: new Set() };
+  approachAllowed(id: number, time: number, dt: number): boolean {
+    if (this.upSnap.t !== time) {
+      this.prune(this.climbers);
+      const cands: { id: number; d: number }[] = [];
+      for (const m of this.members.values()) {
+        const r = m as SquadMember & { upD?: number; upAt?: number };
+        if (!m.alive() || this.climbers.has(m.id) || r.upAt === undefined || r.upD === undefined) continue;
+        if (r.upAt < time && time - r.upAt <= 1.5 * dt + 1e-9) cands.push({ id: m.id, d: r.upD });
+      }
+      cands.sort((a, b) => a.d - b.d || a.id - b.id);
+      const free = Math.max(0, PURSUIT.maxInTransit - this.climbers.size);
+      this.upSnap = { t: time, allowed: new Set(cands.slice(0, free).map((c) => c.id)) };
+    }
+    return this.upSnap.allowed.has(id);
   }
   /** First arrival time of a squad member on each raised surface (the PURSUIT.surfaceDelay timer). */
   readonly surfaceArrival = new Map<number, number>();
