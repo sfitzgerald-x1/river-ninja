@@ -44,10 +44,18 @@ export function brushTexture() {
   return map;
 }
 
+// Keep animated scalars on their own numeric shape. Generic { value }
+// uniforms also store textures and vectors and can box each intermediate
+// double as a crowd crosses the taper.
+export class StrokeWeight {
+  value = 1;
+}
+
 export function washes(map: T.Texture) {
   return {
     ...T.UniformsUtils.clone(T.UniformsLib.fog),
     brush: { value: map },
+    lineWeight: new StrokeWeight(),
     flash: { value: 0 },
     fade: { value: 1 },
     ghost: { value: 0 },
@@ -142,7 +150,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       ${peel}
       uniform mat4 sockets[${joints.length}];
       varying vec3 rest;
-      uniform float charge, tension, fury;
+      uniform float charge, tension, fury, lineWeight;
       #ifdef HEARTH
         uniform vec4 hearth;
         varying float warmth;
@@ -233,7 +241,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           float jitter=.92+.28*sin(position.y*137.+position.x*91.)+.2*sin(position.z*201.);
           // Vary pressure by orientation; split bristles only on trailing edges.
           float drag=smoothstep(-.1,.83,-n.y-.64*n.z);
-          p+=norm*(max(0.,swatch.z)*(pressure*(.22+.78*tip)+.82*drag)+glow*.033)*jitter;
+          p+=norm*(max(0.,swatch.z)*(pressure*(.22+.78*tip)+.82*drag)+glow*.033)*jitter*lineWeight;
         #endif
         vec4 mvPosition=dissolve(modelViewMatrix*vec4(p,1.));
         grazing=abs(dot(normalize(normalMatrix*norm),normalize(mvPosition.xyz)));
