@@ -14,6 +14,8 @@ export interface StealthProfile {
   hidden: boolean;
   /** Radius (m) inside which enemies hear the player this step; 0 = silent. */
   noiseRadius: number;
+  /** Not there to be perceived at all (the spawn-in ink swipe): never seen, at any distance. Set noiseRadius 0 with it. */
+  untargetable?: boolean;
 }
 
 /**
@@ -122,7 +124,7 @@ export function canSee(ctx: SimContext, observer: { pos: Vec3; yaw: number }, ta
   if (ctx.physics.inZone(tb, 'shadow')) range *= STEALTH.shadowRangeMul;
   if (st.hidden) range = Math.min(range, STEALTH.hiddenRevealRange);
   const out: Sighting = { seen: false, dist, range };
-  if (!target.alive() || dist > range) return out;
+  if (!target.alive() || st.untargetable || dist > range) return out;
   const flat = Math.hypot(dx, dz);
   if (flat > 0.3) {
     const f = forwardFromYaw(observer.yaw);
