@@ -14,7 +14,11 @@ const DT = FIXED_DT;
 const steps = (s: number) => Math.round(s / DT);
 const inFront = (d: number) => ({ x: 0, y: 0, z: 5 - d }); // default post (0,0,5) facing −Z
 
-const hit = (h: Harness, spec: Partial<HitSpec> & { damage: number }) => deliverHit(h.ctx(), h.boss, makeHit(h.player, h.boss, { kind: 'swipe', knockback: 5, ...spec }));
+/** A player hit; a dormant shogun is engaged first (these tests are not about the AMBUSH). */
+const hit = (h: Harness, spec: Partial<HitSpec> & { damage: number }) => {
+  if (h.boss.currentState() === 'dormant') h.boss.notice(h.ctx(), h.player.pos, 'boss');
+  return deliverHit(h.ctx(), h.boss, makeHit(h.player, h.boss, { kind: 'swipe', knockback: 5, ...spec }));
+};
 const swipe = (h: Harness) => hit(h, { damage: COMBAT.swipes[0].damage, poiseDamage: COMBAT.swipes[0].poise });
 const pure = (h: Harness, damage: number) => hit(h, { kind: 'spin', damage, poiseDamage: 0 });
 /** Pure raw damage that brings him from his current HP to `frac` of max (a hair below it: thresholds are ≤). */
