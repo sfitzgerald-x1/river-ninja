@@ -3,6 +3,7 @@ import type { CharacterView, GameEvents } from '../../core/contract';
 import { smoothstep } from '../../core/math';
 import type { Contacts } from './contacts';
 import type { Rig } from './pose';
+import { masterPointZ, masterScale } from './dimensions';
 import { stroke, sweepBearing, swing } from './strikes';
 
 const axis = new T.Vector3(0, 0, 1);
@@ -12,8 +13,7 @@ const brake = 0.08;
 const pullTime = inkDuration - brake / 2;
 // The master grows around the same katana. Its local +Z runs from the
 // grip to the point; leave the cross-section fitted to his gauntlets.
-const pointZ = 1.059 * 1.85;
-export const masterBlade = pointZ * 0.552;
+export const masterBlade = masterPointZ * 0.552;
 
 // Shared vocabulary: the player's three learned techniques inherit the
 // bosses' pose language. Only move bones and props here: never the motor,
@@ -114,7 +114,7 @@ export class Disciplines {
   inkEdge(steel: T.Matrix4, edge: T.Matrix4, v: CharacterView, yaw: number) {
     const remaining = inkDuration - this.inkAge;
     if (remaining <= 0) return edge.makeScale(0, 0, 0);
-    const tip = this.point.set(0, 0, pointZ).applyMatrix4(steel);
+    const tip = this.point.set(0, 0, masterPointZ).applyMatrix4(steel);
     // Express the steel tip relative to the fixed swipe centre in the
     // actor's current frame. Intersect its ray with the horizontal hit disk.
     const p = this.pole.subVectors(v.pos, this.inkCentre).applyAxisAngle(T.Object3D.DEFAULT_UP, -yaw).add(tip);
@@ -137,7 +137,7 @@ export class Disciplines {
     else this.inkLength = Math.min(this.inkLength, limit / fraction);
     // The original stagger clip shears the blade under the armour's XZ
     // scale. A quaternion round trip would change the ray we just clipped.
-    const width = fraction * v.height * 0.5;
+    const width = fraction * masterScale(v);
     edge
       .extractRotation(steel)
       .scale(this.dir.set(width, width, fraction * this.inkLength))
@@ -275,7 +275,7 @@ export class Disciplines {
     const preparing = a === 'windup' && v.telegraph === 'rush';
     // Lost blade span in IK units: lower the planted grip by this amount
     // and lift the upward cut with the wrist instead of stretching steel.
-    const shorter = v.boss === 'shogun' ? masterBlade * (1 - 2 / v.height) : 0;
+    const shorter = masterBlade * (1 - 1 / masterScale(v));
     if (a === 'sprintAttack' || a === 'slideAttack') return this.cut(v, rig, contacts, k);
     if (a === 'berserk') {
       const gather = smoothstep(0, 0.23, p),
@@ -677,7 +677,7 @@ export class Disciplines {
       this.hold(
         handR,
         sword,
-        k * (v.kind === 'shogun' && v.boss !== 'hollowRonin' ? 0.533 : 0.952),
+        k * (rig.guard ? 0.533 : 0.952),
         -0.25 - 0.76 * Math.sin(Math.PI * draw),
         shadow ? 0.63 : -0.19 + 0.3 * draw,
         -0.86 + 1.99 * draw,
