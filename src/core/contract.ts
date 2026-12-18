@@ -555,6 +555,12 @@ export interface CharacterView {
   /** Seconds left in the current `exposed` window (recoveries included), when the producer knows it. Renderers drain
    *  their countdown from it. Absent = unknown: renderers show the window without a countdown. */
   exposedLeft?: number;
+  /** When `anim` is an upper-body override over locomotion (e.g. the player's Fire `cast`), the motor's own animation
+   *  underneath it, its clock and its progress, so the renderer can keep the legs on the real locomotion (a double jump
+   *  or a landing during the cast) instead of latching the state it saw before the override. Absent = no override. */
+  motorAnim?: AnimState;
+  motorAnimTime?: number;
+  motorAnimProgress?: number;
   /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
    *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
   berserk?: boolean;
