@@ -1,8 +1,18 @@
 // Input helpers for the scripted bots (test-only): camera-relative input with the camera fields the real kit reads.
-import type { Action, Actor, InputState } from '../../core/contract';
+import { BODY_SIZE, type Action, type Actor, type InputState } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { norm3, sub3 } from '../../core/math';
 import { chestOf, yawToward } from '../shared/targeting';
+import { BANDIT } from '../shared/tuning';
+import { BANDIT_AI } from './bandit';
+
+/** Where a grunt's swing can reach the player, centre to centre: the blade + the player's body (B-REACH). */
+export const gruntContactReach = (): number => BANDIT.swing.bladeReach + BODY_SIZE.player.radius;
+/** A bot ROLLS from a grunt whose tell ends within this (m, centre to centre): its contact reach + the shuffle it still
+ *  makes in the wind-up (windupShuffle × the tell, ≈ 0.88 m) + a 0.1 m margin — derived, so it follows the tuning. */
+export const gruntRollReach = (): number => gruntContactReach() + BANDIT_AI.windupShuffle * BANDIT.swing.telegraph + 0.1;
+/** A bot BACKS OFF from a committed grunt within this (m): its contact reach + 0.15 m. */
+export const gruntBackOffReach = (): number => gruntContactReach() + 0.15;
 
 /** Input aimed at `target` (camera behind `from`, looking at it), with `down` held and `pressed` this step. */
 export function aimedAt(from: Actor, target: { pos: { x: number; y: number; z: number } } & Partial<Actor>, down: Action[] = [], pressed: Action[] = [], yawOffset = 0): InputState {
