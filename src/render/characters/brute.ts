@@ -76,19 +76,19 @@ export function butcher(b: Brush, held = false) {
 export function mantle(b: Brush) {
   b.joint = 'chest';
   const k = 0.49;
-  b.oval(pelt, 0, 0.341, -0.109, 0.579 * k, 0.193 * k, 0.378 * k);
+  b.oval(22, 0, 0.362, -0.09, 0.54 * k, 0.159 * k, 0.343 * k, 0.003);
   const count = 21;
   for (let i = 0; i < count; i++) {
     const a = (2 * PI * i) / count,
       c = cos(a),
       s = sin(a),
       d = 0.07 * sin(i * 29),
-      len = 1 + 0.14 * cos(17 * i),
+      len = 1 + 0.17 * cos(17 * i) - 0.28 * Math.min(s, 0),
       x = k * c,
       z = k * s;
     const y = 0.375 + k * (0.19 - 0.215 * s + 0.04 * sin(28 * i));
     b.loft(
-      i % 4 === 0 ? 23 : pelt,
+      i % 4 === 0 ? 23 : i % 3 === 0 ? 22 : pelt,
       [
         [x * 0.22, y - 0.09 * k, z * 0.18, 0.02],
         [x * 0.38, y, z * 0.31, 0.146 * k, 0.103 * k],
@@ -97,9 +97,47 @@ export function mantle(b: Brush) {
         [x * (0.708 + d), y - 0.388 * k * len, z * 0.46 - 0.087 * k, 0.047 * k, 0.035 * k],
         [x * (0.684 + d), y - 0.525 * k * len, z * 0.43 - 0.193 * k, 0.001],
       ],
-      7,
+      6,
       0.002,
       [-s, 0, c],
+    );
+  }
+}
+
+// A single bound cord like the King's, but smaller, with an off-centre
+// knot. Lift the diagonal strands clear of the overlapping chest plates.
+export function campCord(b: Brush) {
+  b.joint = 'hips';
+  const count = 20;
+  for (let i = 0; i < count; i++) {
+    const a = (2 * PI * i) / count,
+      x = cos(a),
+      z = sin(a),
+      y = 0.047 - 0.021 * x;
+    b.loft(
+      rope,
+      [
+        [0.213 * x - 0.032 * z, y - 0.041, 0.179 * z + 0.032 * x, 0.024],
+        [0.226 * x, y, 0.19 * z, 0.044],
+        [0.213 * x + 0.032 * z, y + 0.041, 0.179 * z - 0.032 * x, 0.024],
+      ],
+      6,
+      0.002,
+      [-z, 0, x],
+    );
+  }
+  for (const s of sides) {
+    b.loft(
+      rope,
+      [
+        [0.085, 0.081, 0.19, 0.019],
+        [0.08 + s * 0.022, 0.038, 0.218, 0.043],
+        [0.082 + s * 0.035, -0.018, 0.216, 0.021],
+        [0.079 + s * 0.055, -0.08 + s * 0.023, 0.23, 0.018],
+        [0.08 + s * 0.062, -0.12 + s * 0.023, 0.239, 0.031],
+      ],
+      6,
+      0.003,
     );
   }
 }
