@@ -38,6 +38,13 @@ export class FireTell {
   private pieceT0 = new Float64Array(2 * maxEdges);
   private pieceT1 = new Float64Array(2 * maxEdges);
   private pieceLimit = new Float64Array(2 * maxEdges);
+  // Each piece's angles (rad, from +X towards +Z) and, per frame, the angular span of the live
+  // run it belongs to: the GPU clips every stamp of a bounded run to exactly that span.
+  private pieceA0 = new Float64Array(2 * maxEdges);
+  private pieceA1 = new Float64Array(2 * maxEdges);
+  private runStart = new Float64Array(2 * maxEdges);
+  private runSpan = new Float64Array(2 * maxEdges);
+  private clipStart = 0; private clipSpan = 0;
   private centre = new T.Vector3();
   // Four 2 m intervals for an 8 m ring. Interpolate height and normal along
   // each spoke without calling the allocating terrain sampler during draw.
@@ -114,11 +121,13 @@ export class FireTell {
       const size = this.edges + rays + maxEdges;
       this.pieceEdge = new Int32Array(size); this.pieceT0 = new Float64Array(size);
       this.pieceT1 = new Float64Array(size); this.pieceLimit = new Float64Array(size);
+      this.pieceA0 = new Float64Array(size); this.pieceA1 = new Float64Array(size);
+      this.runStart = new Float64Array(size); this.runSpan = new Float64Array(size);
     }
     const clear = (k: number) => { const r = reach![k % rays]; return Number.isFinite(r) && r >= 0 ? r : Infinity; };
     const wedge = Math.PI * 2 / this.edges;
     for (let i = 0; i < this.edges; i++) {
-      if (!rays) { this.piece(i, 0, 1, Infinity); continue; }
+      if (!rays) { this.piece(i, 0, 1, Infinity, i * wedge, (i + 1) * wedge); continue; }
       // The ray intervals [k, k + 1) this edge overlaps, by integer bounds: no float seam at the wrap.
       const first = Math.floor(i * rays / this.edges), last = Math.ceil((i + 1) * rays / this.edges) - 1;
       const a0 = i * wedge, a1 = a0 + wedge;
@@ -126,15 +135,35 @@ export class FireTell {
         const from = Math.max(a0, k * Math.PI * 2 / rays), to = Math.min(a1, (k + 1) * Math.PI * 2 / rays);
         if (to <= from) continue;
         // A ray exactly on the edge's start is in the interval that begins there.
-        this.piece(i, chord(from - a0, wedge), chord(to - a0, wedge), Math.min(clear(k), clear(k + 1)));
+        this.piece(i, chord(from - a0, wedge), chord(to - a0, wedge), Math.min(clear(k), clear(k + 1)), from, to);
       }
     }
   }
-  private piece(edge: number, t0: number, t1: number, limit: number) {
+  private piece(edge: number, t0: number, t1: number, limit: number, a0: number, a1: number) {
     const j = this.pieces - 1;
-    if (j >= 0 && this.pieceEdge[j] === edge && this.pieceLimit[j] === limit) { this.pieceT1[j] = t1; return; }
-    this.pieceEdge[this.pieces] = edge; this.pieceT0[this.pieces] = t0;
-    this.pieceT1[this.pieces] = t1; this.pieceLimit[this.pieces++] = limit;
+    if (j >= 0 && this.pieceEdge[j] === edge && this.pieceLimit[j] === limit) { this.pieceT1[j] = t1; this.pieceA1[j] = a1; return; }
+    const k = this.pieces++;
+    this.pieceEdge[k] = edge; this.pieceT0[k] = t0; this.pieceT1[k] = t1; this.pieceLimit[k] = limit;
+    this.pieceA0[k] = a0; this.pieceA1[k] = a1;
+  }
+  /** Per frame: the angular span of each live run between dark pieces (span 0: unbounded). */
+  private runs(ringRadius: number) {
+    let dark = -1;
+    for (let j = 0; j < this.pieces; j++) if (!(ringRadius <= this.pieceLimit[j])) { dark = j; break; }
+    if (dark < 0) { this.runSpan.fill(0, 0, this.pieces); return; }
+    let first = -1;
+    for (let k = 1; k <= this.pieces; k++) {
+      const j = (dark + k) % this.pieces, live = k < this.pieces && ringRadius <= this.pieceLimit[j];
+      if (live && first < 0) first = k;
+      if (!live && first >= 0) {
+        // Close the run [first, k − 1]: from the first piece's start to the last piece's end.
+        const start = this.pieceA0[(dark + first) % this.pieces], end = this.pieceA1[(dark + k - 1) % this.pieces];
+        const span = ((end - start) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) || Math.PI * 2;
+        for (let r = first; r < k; r++) { const q = (dark + r) % this.pieces; this.runStart[q] = start; this.runSpan[q] = span; }
+        first = -1;
+      }
+      if (!live) this.runSpan[j] = 0;
+    }
   }
 
   private contract(fraction: number) {
@@ -161,8 +190,10 @@ export class FireTell {
     this.right.set(1, 0, 0).applyQuaternion(camera.quaternion);
     // A piece behind a wall stays dark until the closing ring is inside it (r <= limit, exactly).
     const ringRadius = this.diameter ? this.radius * fraction : 0;
+    if (this.diameter) this.runs(ringRadius); else this.runSpan.fill(0, 0, this.pieces);
     for (let j = 0; j < this.pieces; j++) {
       if (!(ringRadius <= this.pieceLimit[j])) continue;
+      this.clipStart = this.runStart[j]; this.clipSpan = this.runSpan[j];
       const i = this.pieceEdge[j], t0 = this.pieceT0[j], t1 = this.pieceT1[j];
       const next = (i + 1) % this.edges, a = this.points[i], b = this.points[next];
       const axis = this.along.subVectors(b, a), len = axis.length();
@@ -195,9 +226,9 @@ export class FireTell {
       const h = (0.16 + lit * (0.17 + 0.1 * Math.sin(13 * i - t * 19) + 0.23 * flash)) * (tall ? 1 : 0.62);
       this.q.copy(camera.quaternion).multiply(this.roll.setFromAxisAngle(z, -0.55 * axis.dot(this.right)));
       this.p.y += h * 0.36;
-      // A tongue on a short piece is no wider than the piece.
-      this.m.compose(this.p, this.q, this.scale.set(Math.min(tall ? 0.3 : 0.2, len * (t1 - t0)), h, 1));
-      stamps.add(this.m, tall ? red : lit > 0.3 ? heat : orange, 0.8 + lit * 0.2, Stamp.Rise);
+      this.m.compose(this.p, this.q, this.scale.set(tall ? 0.3 : 0.2, h, 1));
+      stamps.addClipped(this.m, tall ? red : lit > 0.3 ? heat : orange, 0.8 + lit * 0.2, Stamp.Rise,
+        this.centre.x, this.centre.z, this.clipStart, this.clipSpan);
     }
   }
 
@@ -215,6 +246,6 @@ export class FireTell {
 
   private edge(stamps: Batch, len: number, width: number, color: T.Color) {
     this.m.makeBasis(this.along, this.across, this.normal).scale(this.scale.set(len * 1.48, width, 1)).setPosition(this.p);
-    stamps.add(this.m, color, 1, Stamp.Brush);
+    stamps.addClipped(this.m, color, 1, Stamp.Brush, this.centre.x, this.centre.z, this.clipStart, this.clipSpan);
   }
 }

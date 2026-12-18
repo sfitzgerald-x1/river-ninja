@@ -334,27 +334,52 @@ describe('combat variety', () => {
       expect(all.filter(a => a > 353)).not.toHaveLength(0);
       expect(all.filter(a => a > 0.5 && a < 15)).toHaveLength(0); // rays 0–2 bracket the blocked arcs
     });
-    it('keeps every brush footprint, not just its centre, out of a dark sector', () => {
-      for (const [n, blocked] of [[96, [2]], [160, [1, 2]], [47, [1]], [200, [5]], [96, [0, 95]]] as const) {
-        const { stamps } = ring(Array.from({ length: n }, (_, i) => ((blocked as readonly number[]).includes(i) ? 3 : 8)));
-        const step = 360 / n, dark: [number, number][] = blocked.map(k => [(k - 1) * step, (k + 1) * step]);
-        const params = stamps.geometry.getAttribute('params'), m = new T.Matrix4(), c = new T.Vector3(), half = new T.Vector3();
-        const deg = (x: number, z: number) => Math.atan2(z - point.z, x - point.x) * 180 / Math.PI;
-        let brushes = 0;
+    // Emulates the stamp shader's clip on a 9 × 9 grid over every quad (brushes, tilted bands and
+    // camera-facing flames alike): no surviving fragment may fall inside a dark sector.
+    const survives = (clip: T.BufferAttribute, i: number, x: number, z: number) => {
+      const span = clip.getW(i);
+      if (!(span > 0)) return true;
+      const d = ((Math.atan2(z - clip.getY(i), x - clip.getX(i)) - clip.getZ(i)) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+      return d <= span;
+    };
+    it('clips every fragment of every stamp, width and tilt included, out of a dark sector', () => {
+      let inside = 0;
+      for (const [n, blocked, radius] of [[96, [2], 8], [160, [2], 3.2], [160, [1, 2], 8], [47, [1], 8], [200, [5], 3.2], [96, [0, 95], 8]] as const) {
+        const { vfx, stamps, bus } = harness(); vfx.update(0, [], 0);
+        bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius, halfWidth: 0.8, a: point, duration: 1.6, startTime: 0,
+          reach: Array.from({ length: n }, (_, i) => ((blocked as readonly number[]).includes(i) ? 0.5 : radius)) });
+        vfx.update(0.016, [], 0.016);
+        const step = 360 / n, dark = blocked.map(k => [(k - 1) * step, (k + 1) * step]);
+        const clip = stamps.geometry.getAttribute('clip') as T.BufferAttribute, m = new T.Matrix4(), q = new T.Vector3();
         for (let i = 0; i < stamps.count; i++) {
-          if (params.getY(i) !== Stamp.Brush) continue;
-          stamps.getMatrixAt(i, m); c.setFromMatrixPosition(m); half.setFromMatrixColumn(m, 0).multiplyScalar(0.5);
-          let from = deg(c.x - half.x, c.z - half.z), to = deg(c.x + half.x, c.z + half.z);
-          if (from > to) [from, to] = [to, from];
-          if (to - from > 180) [from, to] = [to, from + 360]; // straddles ±180°
-          for (const [d0, d1] of dark) for (const shift of [-360, 0, 360]) {
-            // Open interval: a quad may end exactly on the boundary ray. Instance matrices are
-            // float32 (about 1e-5° at 8 m); the old quarter-edge overlap leaked about 1.8°.
-            expect(Math.min(to, d1 + shift) - Math.max(from, d0 + shift)).toBeLessThanOrEqual(1e-4);
+          stamps.getMatrixAt(i, m);
+          for (let u = -0.5; u <= 0.5; u += 0.125) for (let v = -0.5; v <= 0.5; v += 0.125) {
+            q.set(u, v, 0).applyMatrix4(m);
+            const deg = ((Math.atan2(q.z - point.z, q.x - point.x) * 180 / Math.PI) + 360) % 360;
+            const inDark = dark.some(([d0, d1]) => [-360, 0, 360].some(s => deg > d0 + s + 1e-3 && deg < d1 + s - 1e-3));
+            if (!inDark) continue;
+            inside++;
+            expect(survives(clip, i, q.x, q.z)).toBe(false);
           }
-          brushes++;
         }
-        expect(brushes).toBeGreaterThan(100);
+      }
+      // The quads really do reach into the dark sectors; only the clip keeps them out.
+      expect(inside).toBeGreaterThan(100);
+    });
+    it('leaves unclipped rings and lanes exactly as before: no clip, full flame widths', () => {
+      for (const tell of [
+        { ownerId: 2, kind: 'fireRing', radius: 0.8 / 0.5, halfWidth: 0.8, a: point, duration: 1.6 },
+        { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6, reach: Array.from({ length: 96 }, () => 8) },
+        { ownerId: 2, kind: 'fireLine', a: point, b: v3(8, 0, -6), halfWidth: 1.1, duration: 1 },
+      ] as const) {
+        const { vfx, stamps, bus } = harness(); bus.emit('groundTell', tell); vfx.update(0, [], 0);
+        const clip = stamps.geometry.getAttribute('clip'), params = stamps.geometry.getAttribute('params'), m = new T.Matrix4(), axis = new T.Vector3();
+        const widths = new Set<number>();
+        for (let i = 0; i < stamps.count; i++) {
+          expect(clip.getW(i)).toBe(0);
+          if (params.getY(i) === Stamp.Rise) { stamps.getMatrixAt(i, m); widths.add(Number(axis.setFromMatrixColumn(m, 0).length().toFixed(4))); }
+        }
+        expect([...widths].sort()).toEqual([0.2, 0.3]);
       }
     });
     it('draws the full ring on its first frame when every ray reaches exactly the radius', () => {

@@ -158,6 +158,9 @@ type Kind = 'ribbons' | 'stamps' | 'decals' | 'drops';
 export class Batch {
   readonly mesh: T.InstancedMesh<T.BufferGeometry, T.ShaderMaterial | T.ShaderMaterial[]>;
   private params: T.InstancedBufferAttribute;
+  // Flat stamps only: an optional angular clip in XZ about (x, z) = (cx, cz), keeping
+  // [start, start + span]; span 0 draws everything. Fire tells end exactly at a wall's ray.
+  private clip?: T.InstancedBufferAttribute;
   private texture?: T.Texture;
   // Decals borrow the air stamps' atlas. Only the batch that painted it owns its lifetime.
   constructor(scene: T.Scene, readonly capacity: number, kind: Kind, stamps?: Batch) {
@@ -168,6 +171,10 @@ export class Batch {
     this.params = new T.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(T.DynamicDrawUsage);
     geometry.setAttribute('params', this.params);
     const volume = ribbon || drop;
+    if (!volume) {
+      this.clip = new T.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(T.DynamicDrawUsage);
+      geometry.setAttribute('clip', this.clip);
+    }
     const makePass = (core: boolean) => {
       const mat = new T.ShaderMaterial({
         transparent: !core, depthWrite: core, side: drop ? T.FrontSide : T.DoubleSide, forceSinglePass: true, toneMapped: false,
@@ -178,8 +185,10 @@ export class Batch {
         varying vec2 st;
         varying vec3 world, rest;
         ${ribbon ? 'varying float wetPull;' : ''}
+        ${volume ? '' : 'attribute vec4 clip; varying vec4 vClip;'}
         void main() {
           dye = vec4(instanceColor, params.x);
+          ${volume ? '' : 'vClip = clip;'}
           ${drop ? `
           st = vec2(position.x+.5, uv.x);
           vec3 p = position;
@@ -218,7 +227,11 @@ export class Batch {
         varying vec2 st;
         varying vec3 world, rest;
         ${ribbon ? 'varying float wetPull;' : ''}
+        ${volume ? '' : 'varying vec4 vClip;'}
         void main() {
+          ${volume ? '' : `
+          // Keep only [start, start + span] of the angle about the clip centre, in XZ.
+          if (vClip.w > 0. && mod(atan(world.z - vClip.y, world.x - vClip.x) - vClip.z, 6.2831853) > vClip.w) discard;`}
           vec3 col = dye.rgb;
           float a = dye.a;
           ${volume ? `
@@ -278,15 +291,25 @@ export class Batch {
   }
 
   add(m: T.Matrix4, color: T.Color, alpha: number, a: number, b = 0, c = 0) {
-    if (this.mesh.count >= this.capacity || alpha <= 0) return;
+    if (this.mesh.count >= this.capacity || alpha <= 0) return -1;
     const i = this.mesh.count++;
     this.mesh.setMatrixAt(i, m); this.mesh.setColorAt(i, color);
     this.params.setXYZW(i, alpha, a, b, c);
+    this.clip?.setXYZW(i, 0, 0, 0, 0);
+    return i;
+  }
+  /** A flat stamp drawn only within [start, start + span] (radians, XZ, from +X towards +Z)
+   * about (cx, cz). The clip is per fragment, so width and tilt never cross the bound. */
+  addClipped(m: T.Matrix4, color: T.Color, alpha: number, tile: number, cx: number, cz: number, start: number, span: number) {
+    const i = this.add(m, color, alpha, tile);
+    if (i >= 0 && span > 0 && span < Math.PI * 2) this.clip?.setXYZW(i, cx, cz, start, span);
+    return i;
   }
   flush() {
     this.mesh.visible = this.mesh.count > 0;
     if (!this.mesh.visible) return;
     this.mesh.instanceMatrix.needsUpdate = this.mesh.instanceColor!.needsUpdate = this.params.needsUpdate = true;
+    if (this.clip) this.clip.needsUpdate = true;
   }
   dispose() {
     this.mesh.removeFromParent(); this.mesh.dispose();
