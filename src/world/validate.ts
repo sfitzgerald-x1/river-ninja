@@ -7,6 +7,7 @@ import { BAMBOO, BODY, DECOR_ROCK_MAX_H, DECOR_SIZE, ENVELOPE, FEET_LIFT, GROUND
 import { bambooGroves, buildRiverValley, MAIN_ROUTE, ROOF_ROWS, routeLine, VALLEY_NAME, HOOK_SOLIDS, isThicketGrove, polyDist, valleySites } from './riverValley';
 import { SITE_HEIGHT_TOLERANCE, siteAt, siteDistance, siteTouching, type LandformHook } from './sites';
 import { roofProblems, type RoofRow } from './roofs';
+import { GROVE_DATA } from './forest';
 import { footprintGrade, terrainRangeExact } from './terrain';
 import { DEEP_MIN, RiverIndex, WADE_MAX } from './water';
 
@@ -116,7 +117,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   if (!opts.skipGaps) out.push(...gapProblems(level.solids, phys));
   out.push(...treeProblems(level, phys));
   out.push(...roofProblems(level, phys, undefined, opts.roofRows ?? (level.name === VALLEY_NAME ? ROOF_ROWS : [])));
-  out.push(...thicketProblems(level, phys));
+  out.push(...thicketProblems(level, phys), ...bambooDensityProblems(level));
   out.push(...rockDecorProblems(level, phys));
   // natural climbing only on forts: a fort's climbable faces are its rough stone walls and vine strips — no plaster,
   // wood, ladders or lattices
@@ -536,8 +537,10 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
   const report = (m: string) => {
     if (bad++ < 12) out.push(m);
   };
+  // bamboo is SOFT: drawn (decor) and hiding (thicket zones), never a solid
+  for (const s of level.solids) if (s.material === 'bamboo') report(`solid ${s.id}: material bamboo — bamboo is decor only (it never blocks a body, a shot or a line of sight)`);
   for (const d of level.decor) {
-    if (!TREE_KINDS.has(d.kind)) continue;
+    if (!TREE_KINDS.has(d.kind) || d.kind === 'bamboo') continue;
     const scale = d.scale ?? 1;
     if (treeHeight(d.kind, scale) < TREE.saplingH) continue;
     const near: Solid[] = [];
@@ -554,8 +557,7 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
     if (Math.abs((s.box.max.x - s.box.min.x) / 2 - hw) > 0.002 || Math.abs((s.box.max.z - s.box.min.z) / 2 - hw) > 0.002)
       report(`trunk ${s.id}: half-width ${((s.box.max.x - s.box.min.x) / 2).toFixed(3)} m, tree decor ${d.id} needs ${hw.toFixed(3)}`);
     if (s.shape !== 'cylinder') report(`trunk ${s.id}: a tree trunk is round (shape 'cylinder')`);
-    const material = d.kind === 'bamboo' ? 'bamboo' : 'wood';
-    if (s.material !== material) report(`trunk ${s.id}: material ${s.material}, a ${d.kind} trunk is ${material}`);
+    if (s.material !== 'wood') report(`trunk ${s.id}: material ${s.material}, a ${d.kind} trunk is wood`);
     if (!!s.climbable !== trunkClimbable(d.kind, scale)) report(`trunk ${s.id}: climbable ${!!s.climbable}, a ${treeHeight(d.kind, scale).toFixed(2)} m ${d.kind} must be ${trunkClimbable(d.kind, scale)}`);
     const top = phys.terrain.height(d.pos.x, d.pos.z) + trunkRise(d.kind, scale);
     if (Math.abs(s.box.max.y - top) > 0.002) report(`trunk ${s.id}: top ${s.box.max.y.toFixed(3)}, needs terrain + ${trunkRise(d.kind, scale).toFixed(3)} = ${top.toFixed(3)}`);
@@ -582,24 +584,10 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
     z1: Math.max(...l.line.map((p) => p[1])) + reach,
   }));
   const g = TREE.minGap;
-  const cane = (o: Solid) => o.tag === 'trunk' && o.material === 'bamboo';
-  const clumps = new Map<number, Solid[]>();
-  for (const s of trunks) if (cane(s) && s.group !== undefined) clumps.set(s.group, [...(clumps.get(s.group) ?? []), s]);
-  for (const [grp, cs] of clumps) {
-    if (cs.length > 3) report(`bamboo clump ${grp}: ${cs.length} canes (1–3)`);
-    for (let i = 0; i < cs.length; i++)
-      for (let j = i + 1; j < cs.length; j++) if (Math.hypot(cx(cs[i]) - cx(cs[j]), cz(cs[i]) - cz(cs[j])) > 0.6) report(`bamboo clump ${grp}: canes ${cs[i].id} and ${cs[j].id} more than 0.6 m apart (a clump is tight)`);
-  }
   for (const s of trunks) {
     const b = s.box;
-    // canes of one clump stand together; canes of two clumps keep BAMBOO.clumpGap clear; everything else TREE.minGap
-    const others = phys.querySolids(box3(b.min.x - g + 1e-3, b.min.y, b.min.z - g + 1e-3, b.max.x + g - 1e-3, b.max.y + g, b.max.z + g - 1e-3)).filter((o) => o.id !== s.id && !(cane(s) && cane(o) && s.group !== undefined && o.group === s.group));
+    const others = phys.querySolids(box3(b.min.x - g + 1e-3, b.min.y, b.min.z - g + 1e-3, b.max.x + g - 1e-3, b.max.y + g, b.max.z + g - 1e-3)).filter((o) => o.id !== s.id);
     for (const o of others) {
-      if (cane(s) && cane(o)) {
-        const d = Math.hypot(cx(s) - cx(o), cz(s) - cz(o)) - (b.max.x - b.min.x) / 2 - (o.box.max.x - o.box.min.x) / 2;
-        if (d < BAMBOO.clumpGap - 1e-3) report(`bamboo canes ${s.id} and ${o.id} of two clumps: ${d.toFixed(2)} m apart (needs ≥ ${BAMBOO.clumpGap})`);
-        continue;
-      }
       report(`trunk ${s.id}: within ${g} m of solid ${o.id}${o.tag ? ` (${o.tag})` : ''}`);
       break;
     }
@@ -633,7 +621,7 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
 function thicketProblems(level: Level, phys: PhysicsWorld): string[] {
   const out: string[] = [];
   const zones = level.zones.filter((z) => z.kind === 'thicket');
-  const canes = level.solids.filter((s) => s.tag === 'trunk' && s.material === 'bamboo').map((s) => ({ x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2, r: (s.box.max.x - s.box.min.x) / 2 }));
+  const canes = level.decor.filter((d) => d.kind === 'bamboo').map((d) => ({ x: d.pos.x, z: d.pos.z, r: trunkHalfWidth('bamboo', d.scale ?? 1) }));
   const area = (x0: number, z0: number, x1: number, z1: number) => Math.max(0, x1 - x0) * Math.max(0, z1 - z0);
   const legs = level.spawns.enemies.filter((e) => e.patrol && e.patrol.length > 1).map((e) => ({ id: e.id, line: [...e.patrol!, e.patrol![0]].map((p) => [p.x, p.z] as [number, number]) }));
   const valley = level.name === VALLEY_NAME;
@@ -658,14 +646,15 @@ function thicketProblems(level: Level, phys: PhysicsWorld): string[] {
   for (const z of zones) {
     const b = z.box;
     const a = area(b.min.x, b.min.z, b.max.x, b.max.z);
-    const n = canes.filter((c) => c.x >= b.min.x && c.x <= b.max.x && c.z >= b.min.z && c.z <= b.max.z).length;
-    if (n < 1 || n * BAMBOO.zoneArea < a) out.push(`thicket ${z.id}: ${n} bamboo canes in ${a.toFixed(0)} m² (needs one per ${BAMBOO.zoneArea} m²)`);
+    // cane-supported: one cane per zoneArea m² in the patch or within 2 m of it (a path cell between clumps counts)
+    const n = canes.filter((c) => c.x >= b.min.x - 2 && c.x <= b.max.x + 2 && c.z >= b.min.z - 2 && c.z <= b.max.z + 2).length;
+    if (n < 1 || n * BAMBOO.zoneArea < a) out.push(`thicket ${z.id}: ${n} bamboo canes in or round ${a.toFixed(0)} m² (needs one per ${BAMBOO.zoneArea} m²)`);
     if (b.max.y - b.min.y < 3) out.push(`thicket ${z.id}: only ${(b.max.y - b.min.y).toFixed(1)} m tall`);
     const g = terrainRangeExact(phys.terrain, level.terrain, { x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z });
     if (b.max.y - g.min > BAMBOO.zoneMaxAboveGround + 0.31) out.push(`thicket ${z.id}: top ${(b.max.y - g.min).toFixed(1)} m above the lowest ground under it (≤ ${BAMBOO.zoneMaxAboveGround}: patches follow the ground)`);
     for (const l of legs) if (rectDist(l.line, b.min.x, b.min.z, b.max.x, b.max.z) < 1 - 1e-6) out.push(`thicket ${z.id}: within 1 m of the patrol of ${l.id}`);
     if (valley && rectDist(route, b.min.x, b.min.z, b.max.x, b.max.z) < 1.5 - 1e-6) out.push(`thicket ${z.id}: within 1.5 m of the main route`);
-    const hit = phys.querySolids(box3(b.min.x, -1e5, b.min.z, b.max.x, 1e5, b.max.z)).find((s) => !(s.tag === 'trunk' && s.material === 'bamboo'));
+    const hit = phys.querySolids(box3(b.min.x, -1e5, b.min.z, b.max.x, 1e5, b.max.z))[0];
     if (hit) out.push(`thicket ${z.id}: over solid ${hit.id}${hit.tag ? ` (${hit.tag})` : ''} (thickets are bamboo only)`);
     const w = phys.waterAt((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2);
     if (w && w.surfaceY > g.min) out.push(`thicket ${z.id}: over water`);
@@ -693,6 +682,92 @@ function thicketProblems(level: Level, phys: PhysicsWorld): string[] {
       if (st && n++ < 6) out.push(`bamboo cane at (${c.x.toFixed(2)}, ${c.z.toFixed(2)}) on the '${st.name}' pad`);
     }
   }
+  return out;
+}
+
+/**
+ * Bamboo density (BAMBOO; both levels) — a grove never LOOKS like a wall:
+ *  - canes of different clumps (a clump = canes within clumpLink of each other) stand ≥ caneGap apart, clump centres
+ *    ≥ spacing[0] apart;
+ *  - ≤ maxDensity canes per m² over every window × window square on a 1 m lattice;
+ *  - every carved footpath of a grove (the builder's GROVE_DATA) keeps a pathWidth cane-free corridor (no cane centre
+ *    within pathWidth / 2 of its line);
+ *  - every grove has a clearing ≥ 2 × clearingR[0] across with no cane in it.
+ */
+export function bambooDensityProblems(level: Level): string[] {
+  const out: string[] = [];
+  const canes = level.decor.filter((d) => d.kind === 'bamboo').map((d) => ({ x: d.pos.x, z: d.pos.z, id: d.id }));
+  if (!canes.length) return out;
+  const B = BAMBOO;
+  // clumps: single-link at clumpLink
+  const parent = canes.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const cellOf = new Map<string, number[]>();
+  const key = (x: number, z: number) => `${Math.floor(x / 2)},${Math.floor(z / 2)}`;
+  canes.forEach((c, i) => cellOf.set(key(c.x, c.z), [...(cellOf.get(key(c.x, c.z)) ?? []), i]));
+  const near = (i: number, r: number): number[] => {
+    const c = canes[i];
+    const res: number[] = [];
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const j of cellOf.get(`${Math.floor(c.x / 2) + a},${Math.floor(c.z / 2) + b}`) ?? []) if (j !== i && Math.hypot(canes[j].x - c.x, canes[j].z - c.z) < r) res.push(j);
+    return res;
+  };
+  for (let i = 0; i < canes.length; i++) for (const j of near(i, B.clumpLink + 1e-9)) parent[find(i)] = find(j);
+  let bad = 0;
+  const per = new Map<string, number>();
+  /** At most four messages per rule. */
+  const report = (m: string, rule: string) => {
+    bad++;
+    const n = per.get(rule) ?? 0;
+    per.set(rule, n + 1);
+    if (n < 4) out.push(m);
+  };
+  for (let i = 0; i < canes.length; i++)
+    for (const j of near(i, B.caneGap - 1e-6)) if (j > i && find(i) !== find(j)) report(`bamboo canes ${canes[i].id} and ${canes[j].id} of two clumps: ${Math.hypot(canes[i].x - canes[j].x, canes[i].z - canes[j].z).toFixed(2)} m apart (≥ ${B.caneGap})`, 'gap');
+  const centres = new Map<number, { x: number; z: number; n: number }>();
+  canes.forEach((c, i) => {
+    const r = find(i);
+    const m = centres.get(r) ?? { x: 0, z: 0, n: 0 };
+    m.x += c.x;
+    m.z += c.z;
+    m.n++;
+    centres.set(r, m);
+  });
+  const cs = [...centres.values()].map((m) => ({ x: m.x / m.n, z: m.z / m.n }));
+  const ccell = new Map<string, number[]>();
+  cs.forEach((c, i) => ccell.set(key(c.x, c.z), [...(ccell.get(key(c.x, c.z)) ?? []), i]));
+  for (let i = 0; i < cs.length; i++)
+    for (let a = -1; a <= 1; a++)
+      for (let b = -1; b <= 1; b++)
+        for (const j of ccell.get(`${Math.floor(cs[i].x / 2) + a},${Math.floor(cs[i].z / 2) + b}`) ?? [])
+          if (j > i && Math.hypot(cs[j].x - cs[i].x, cs[j].z - cs[i].z) < B.spacing[0] - 1e-6) report(`bamboo clumps at (${cs[i].x.toFixed(2)}, ${cs[i].z.toFixed(2)}) and (${cs[j].x.toFixed(2)}, ${cs[j].z.toFixed(2)}): centres ${Math.hypot(cs[j].x - cs[i].x, cs[j].z - cs[i].z).toFixed(2)} m apart (≥ ${B.spacing[0]})`, 'centres');
+  // density windows (summed-area table on a 1 m lattice)
+  const W = B.window;
+  const x0 = Math.floor(Math.min(...canes.map((c) => c.x))) - W;
+  const z0 = Math.floor(Math.min(...canes.map((c) => c.z))) - W;
+  const nx = Math.floor(Math.max(...canes.map((c) => c.x))) - x0 + W + 1;
+  const nz = Math.floor(Math.max(...canes.map((c) => c.z))) - z0 + W + 1;
+  const sat = new Int32Array((nx + 1) * (nz + 1));
+  for (const c of canes) sat[(Math.floor(c.z) - z0 + 1) * (nx + 1) + Math.floor(c.x) - x0 + 1]++;
+  for (let j = 1; j <= nz; j++) for (let i = 1; i <= nx; i++) sat[j * (nx + 1) + i] += sat[(j - 1) * (nx + 1) + i] + sat[j * (nx + 1) + i - 1] - sat[(j - 1) * (nx + 1) + i - 1];
+  const maxIn = B.maxDensity * W * W;
+  for (let j = 0; j + W <= nz; j++)
+    for (let i = 0; i + W <= nx; i++) {
+      const n = sat[(j + W) * (nx + 1) + i + W] - sat[j * (nx + 1) + i + W] - sat[(j + W) * (nx + 1) + i] + sat[j * (nx + 1) + i];
+      if (n > maxIn + 1e-9) report(`bamboo: ${n} canes in the ${W} × ${W} m square at (${x0 + i}, ${z0 + j}) (≤ ${B.maxDensity} per m²)`, 'density');
+    }
+  // footpaths and clearings (the builder's grove data)
+  for (const g of GROVE_DATA.get(level) ?? []) {
+    const at = `grove '${g.spec.name ?? `${g.spec.cx}, ${g.spec.cz}`}'`;
+    for (const [pi, path] of g.paths.entries())
+      for (const c of canes) {
+        if (Math.abs(c.x - g.spec.cx) > g.spec.rx + 4 || Math.abs(c.z - g.spec.cz) > g.spec.rz + 4) continue;
+        const d = polyDist(path, c.x, c.z);
+        if (d < B.pathWidth / 2 - 1e-6) report(`${at} path ${pi}: cane ${c.id} ${d.toFixed(2)} m from its line (a ${B.pathWidth} m cane-free corridor)`, 'path');
+      }
+    const open = g.clearings.filter((cl) => cl.r >= B.clearingR[0] - 1e-6 && !canes.some((c) => Math.hypot(c.x - cl.x, c.z - cl.z) < cl.r));
+    if (!open.length) report(`${at}: no clearing ≥ ${2 * B.clearingR[0]} m across without canes`, 'clearing');
+  }
+  if (bad > out.length) out.push(`… ${bad - out.length} more bamboo density problems`);
   return out;
 }
 
