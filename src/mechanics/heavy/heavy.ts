@@ -46,6 +46,7 @@ export const HEAVY_AI = {
   thrustConeDeg: 15, // the thrust needs the player this close to its line
   leashHold: 4, // s holding the leash edge before walking back to re-guard
   overhead: 1.4, // m the player's feet above its own: out of reach (a roof / ledge)
+  armourBreakPoise: 25, // poise of a single hit from which hyper-armour no longer absorbs it (combo finisher 16 < 25 ≤ a drop's 30)
   plungeClear: 3.0, // m it keeps from a player standing above it (out of plunge range)
   thrustReach: 1.2, // m the nōdachi reaches ahead of its body during the lunge (proposed: HEAVY.thrust.reach)
 } as const;
@@ -286,6 +287,7 @@ export class HeavyActor implements EnemyActor {
       this.die(true);
       return { applied: true, damage: r.damage, killed: true };
     }
+    // projectile armour keyed explicitly on the thrown kinds; every other hit (swipe, spin, drop, …) takes the melee value
     const projectile = hit.kind === 'shuriken' || hit.kind === 'enemyShuriken' || (hit.kind as string) === 'enemyArrow';
     const armour = projectile ? HEAVY.shurikenTaken : HEAVY.damageTaken;
     const open = this.action === 'stagger' ? HEAVY.staggeredTaken : 1;
@@ -302,8 +304,11 @@ export class HeavyActor implements EnemyActor {
     // HYPER-ARMOUR on a committed strike: sword swipes (the whole combo, finisher included) during its wind-up / strike
     // take no poise — a masher eats the strike; charge spins and assassinations always do. Poise breaks come from the
     // punish windows (recovery, between attacks) or a spin.
+    // A BIG blow always counts (poise ≥ armourBreakPoise: a drop attack's direct hit, which arrives as 'swipe' until
+    // the contract has 'drop'; a full spin).
     const committed = this.action === 'windup' || this.action === 'active';
-    if (this.action !== 'stagger' && (!committed || hit.kind !== 'swipe')) {
+    const big = poiseOf(hit) >= HEAVY_AI.armourBreakPoise;
+    if (this.action !== 'stagger' && (!committed || hit.kind !== 'swipe' || big)) {
       this.poise -= poiseOf(hit);
       if (this.poise <= 0) {
         this.poise = 0;

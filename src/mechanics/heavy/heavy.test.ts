@@ -193,6 +193,43 @@ describe('armour and poise (real kit numbers)', () => {
   });
 });
 
+describe('the player\'s DROP attack (hand-built hits; kind \'swipe\' until the contract has \'drop\')', () => {
+  const drop = (poise: number, damage = 20) => ({ kind: 'swipe' as const, damage, poise, heavy: true });
+  it('a direct hit with poiseDamage 60 breaks a fresh heavy, 30 does not; damage × damageTaken (never the shuriken value)', () => {
+    const a = duel(6);
+    const r = hitHeavy(a.w, a.h, drop(HEAVY.poise));
+    expect(r.staggered).toBe(true);
+    expect(r.damage).toBeCloseTo(20 * HEAVY.damageTaken, 9);
+    const b = duel(6);
+    const r2 = hitHeavy(b.w, b.h, drop(30));
+    expect(r2.staggered).toBe(false);
+    expect(b.h.poise).toBe(HEAVY.poise - 30);
+    // during a committed wind-up too (hyper-armour absorbs swipes, never a big blow)
+    const c = duel(2.2);
+    c.h.debugStartAttack('cleave', c.w.ctx());
+    expect(hitHeavy(c.w, c.h, drop(HEAVY.poise)).staggered).toBe(true);
+  });
+  it('drop direct hits do not count toward the shove; the shockwave\'s light hit does', () => {
+    const { w, h } = duel(6);
+    for (let k = 0; k < 3; k++) hitHeavy(w, h, drop(0, 1));
+    expect(h.debug().spam).toBe(0);
+    hitHeavy(w, h, { kind: 'swipe', damage: 6, poise: 6, heavy: false }); // shockwave (light)
+    expect(h.debug().spam).toBe(1);
+  });
+  it('from directly overhead or behind on a guarding heavy: armour only (no frontal guard); after the stagger it turns to face the player', () => {
+    const w = setup([spawn(301, at(0, 0, 4), 0)], at(0, 0, 2), flatLevel(), 0); // the player BEHIND it, it faces away
+    w.run(0.05);
+    const h = w.heavies[0];
+    const r = hitHeavy(w, h, drop(HEAVY.poise, 30));
+    expect(r.applied).toBe(true);
+    expect(r.damage).toBeCloseTo(30 * HEAVY.damageTaken, 9);
+    expect(h.debug().action).toBe('stagger');
+    w.run(HEAVY.staggerTime + 1.2);
+    const want = Math.atan2(w.player.pos.x - h.pos.x, w.player.pos.z - h.pos.z);
+    expect(Math.abs(Math.atan2(Math.sin(h.yaw - want), Math.cos(h.yaw - want)))).toBeLessThan(0.35);
+  });
+});
+
 describe('the anti-spam shove', () => {
   it(`${HEAVY.spamHits} light hits within ${HEAVY.spamWindow} s → a 'slash' tell of ${HEAVY.shove.telegraph} s, 0 damage, knockback ${HEAVY.shove.knockback}; it interrupts its own recovery`, () => {
     const { w, h } = duel(2.2);
