@@ -383,7 +383,7 @@ describe('job 3.10: no pacing when both lanes stay blocked; fire lit on the post
     return { w, h, right, post, minX, maxX };
   }
   for (const blocked of [6, 30]) {
-    it(`both lanes blocked for ${blocked} s: ≤ 6 m of travel in 30 s, then home within 3 s of a lane opening; never in fire or outside`, () => {
+    it(`both lanes blocked for ${blocked} s: ≤ 20 m of travel in 30 s (job 3.11), then home within 3 s of a lane opening; never in fire or outside`, () => {
       const { w, h, right, post, minX, maxX } = narrowed();
       const fire = fireField(w.sim.physics);
       let inFire = 0;
@@ -412,7 +412,7 @@ describe('job 3.10: no pacing when both lanes stay blocked; fire lit on the post
       console.log(`[route] both lanes blocked ${blocked} s: travel ${held.toFixed(2)} m, home ${home.toFixed(2)} s after the lane opened`);
       expect(inFire).toBe(0);
       expect(outside).toBe(0);
-      if (blocked === 30) expect(held).toBeLessThanOrEqual(6);
+      if (blocked === 30) expect(held).toBeLessThanOrEqual(20);
       expect(home).toBeGreaterThan(0);
       expect(home).toBeLessThanOrEqual(3);
     });
@@ -456,3 +456,65 @@ describe('job 3.10: no pacing when both lanes stay blocked; fire lit on the post
   });
 });
 
+describe('job 3.11: a lane is blocked only by an ACTUAL stall (the reviewer\'s reviewer310 fixtures)', () => {
+  type Mode = 'clear near' | 'near' | 'player' | 'bodyless' | 'overhead';
+  function lane(mode: Mode) {
+    const minX = -6.65;
+    const maxX = mode === 'clear near' ? -0.35 : -1.35;
+    const level = court(minX);
+    level.forts[0].bounds.max.x = maxX;
+    level.forts[0].courtyard.max.x = maxX;
+    const post = at(-4, 0, 6);
+    const right = at(-2.1, 0, 4);
+    if (mode === 'overhead') level.solids.push(solid(box3(-2.35, 2.6, 3.65, -1.85, 2.95, 4.35)));
+    const enemies = [spawn(301, post, Math.PI), spawn(302, at(-5.9, 0, 4), Math.PI)];
+    if (mode !== 'player') enemies.push(spawn(303, mode === 'near' ? at(-1.69, 0, 4.52) : mode === 'clear near' ? at(-0.82, 0, 4) : mode === 'overhead' ? at(right.x, 2.951, right.z) : right, Math.PI));
+    const w = setupReal(enemies, mode === 'player' ? right : at(50, 0, -50), level, 0);
+    const boss = new StubBoss(900, at(-4, 0, 12));
+    boss.fortId = 77;
+    w.sim.add(boss);
+    w.run(0.05);
+    const [h, a, b] = w.heavies as unknown as (G & { homeWait: unknown })[];
+    for (const o of [a, b]) o?.standDown(w.ctx());
+    if (mode === 'bodyless') Object.defineProperty(b, 'noBodyContact', { value: true });
+    Object.assign(h.pos, { x: -4, y: 0.001, z: 2 });
+    h.standDown(w.ctx());
+    const fire = fireField(w.sim.physics);
+    fire.ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: at(-4, 0, 4), radius: 1.2, duration: 60, hitKind: 'enemyFire' });
+    let waits = 0;
+    let home = -1;
+    let inFire = 0;
+    let outside = 0;
+    for (let f = 1; f <= 1800 && home < 0; f++) {
+      fire.update(w.ctx());
+      w.step();
+      if (h.homeWait) waits++;
+      inFire += +fire.burns(w.ctx(), h.pos, 'player');
+      outside += +(h.pos.x - R < minX - 1e-6 || h.pos.x + R > maxX + 1e-6);
+      if (distXZ(h.pos, post) <= 0.6) home = f / 60;
+    }
+    console.log(`[route] lane '${mode}': home ${home.toFixed(2)} s, ${waits} waiting frames`);
+    return { waits, home, inFire, outside };
+  }
+  it('a squad-mate BESIDE the right lane (−0.82, 0, 4), the left blocked: home ≤ 4 s, never waiting', () => {
+    const r = lane('clear near');
+    expect(r.waits).toBe(0);
+    expect(r.home).toBeGreaterThan(0);
+    expect(r.home).toBeLessThanOrEqual(4);
+  });
+  it('a real PLAYER standing in the right lane (−2.1, 0, 4), the left blocked: pushed past by separation, home ≤ 13 s', () => {
+    const r = lane('player');
+    expect(r.inFire).toBe(0);
+    expect(r.outside).toBe(0);
+    expect(r.home).toBeGreaterThan(0);
+    expect(r.home).toBeLessThanOrEqual(13);
+  });
+  for (const mode of ['near', 'bodyless', 'overhead'] as Mode[]) {
+    it(`a body ${mode === 'near' ? 'at the lane\'s edge' : mode === 'bodyless' ? 'with no body contact in the lane' : 'on a deck 2.95 m above the lane'}: it simply walks the leg — never waiting, home`, () => {
+      const r = lane(mode);
+      expect(r.waits).toBe(0);
+      expect(r.home).toBeGreaterThan(0);
+      expect(r.inFire).toBe(0);
+    });
+  }
+});
