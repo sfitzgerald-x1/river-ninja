@@ -322,9 +322,7 @@ export class PhysicsWorld {
   /** Water at x/z: surface height and depth (surface − terrain), or null when not in a river. */
   waterAt(x: number, z: number): { surfaceY: number; depth: number; river: River } | null {
     for (const r of this.level.rivers) {
-      // broad phase: outside the river's bounds padded by its widest half-width no segment can be within reach
-      const bb = riverBounds(r);
-      if (x < bb.minX || x > bb.maxX || z < bb.minZ || z > bb.maxZ) continue;
+      // no cached broad phase: River points / widths may be edited in place (contract), so every call reads them live
       const s = riverSample(r, x, z);
       if (s && s.dist <= s.halfWidth) {
         const depth = s.surfaceY - this.terrain.height(x, z);
@@ -681,25 +679,6 @@ export class PhysicsWorld {
 }
 
 /** Nearest point on a river centreline: distance, interpolated half-width and surface height. */
-const riverBoxes = new WeakMap<River, { minX: number; maxX: number; minZ: number; maxZ: number; n: number }>();
-/** XZ bounds of a river's centre line padded by its widest half-width (recomputed if its point count changes). */
-function riverBounds(r: River): { minX: number; maxX: number; minZ: number; maxZ: number } {
-  let b = riverBoxes.get(r);
-  if (!b || b.n !== r.points.length) {
-    let hw = 0;
-    for (const w of r.widths) hw = Math.max(hw, w / 2);
-    b = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity, n: r.points.length };
-    for (const p of r.points) {
-      b.minX = Math.min(b.minX, p.x - hw - 1e-3);
-      b.maxX = Math.max(b.maxX, p.x + hw + 1e-3);
-      b.minZ = Math.min(b.minZ, p.y - hw - 1e-3);
-      b.maxZ = Math.max(b.maxZ, p.y + hw + 1e-3);
-    }
-    riverBoxes.set(r, b);
-  }
-  return b;
-}
-
 export function riverSample(r: River, x: number, z: number): { dist: number; halfWidth: number; surfaceY: number; along: number } | null {
   // nearest segment tracked in scalars: one result object per call (was one per closer segment found)
   let found = false;
