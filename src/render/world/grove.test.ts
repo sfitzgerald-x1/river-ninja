@@ -13,9 +13,10 @@ function release(grove: Grove) {
   (grove.meshes[0].material as T.Material).dispose();
 }
 
-it.each(['5 m relief', 'raised solid'])('anchors stealth cover to %s and caps tips at both LODs', fixture => {
+it.each(['5 m relief', 'raised solid', 'broken slope'])('roots each stealth blade on %s and caps tips at both LODs', fixture => {
   const raised = fixture === 'raised solid', level = makeTestLevel();
-  level.terrain = terrainFromFn(0, 0, 1, 11, 5, x => x / 2);
+  level.terrain = terrainFromFn(0, 0, 1, 11, 5, (x, z) => fixture === 'broken slope'
+    ? 5 - Math.abs(x - 5) - Math.abs(z - 2) : x / 2);
   const terrain = new Heightfield(level.terrain);
   level.decor = [];
   level.solids = raised ? [{ id: 1, material: 'rock', box: box3(0, 0, 0, 10, 8, 4) }] : [];
@@ -24,21 +25,35 @@ it.each(['5 m relief', 'raised solid'])('anchors stealth cover to %s and caps ti
   const grove = new Grove(level), matrix = new T.Matrix4();
   for (const z of [0, 35]) {
     grove.update(new T.Vector3(5, 6, z));
-    let count = 0;
+    const template = plantGeometry('cover', 0, z === 0), local = template.attributes.position;
+    const point = new T.Vector3(), limit = raised ? .85 : 1.2;
+    let count = 0, worstRoot = -Infinity, error = 0;
     for (const mesh of grove.meshes) {
-      mesh.geometry.computeBoundingBox();
+      const pos = mesh.geometry.attributes.position;
       for (let i = 0; i < mesh.count; i++) {
         mesh.getMatrixAt(i, matrix);
-        const { x, y, z } = new T.Vector3().setFromMatrixPosition(matrix);
-        expect(y).toBeCloseTo(raised ? 8 : terrain.height(x, z), 5);
-        const tip = mesh.geometry.boundingBox!.max.y * matrix.elements[5];
-        const limit = Math.min(1.2, box.max.y - y);
-        expect(tip).toBeGreaterThan(.9 * limit);
-        expect(tip).toBeLessThanOrEqual(limit + 1e-5);
-        count++;
+        // Check each clump even when a sloping patch is batched into one instance.
+        for (let start = 0; start < pos.count; start += local.count) {
+          const offsets: number[] = [];
+          for (let j = 0; j < local.count; j++) {
+            const { x, y, z } = point.fromBufferAttribute(pos, start + j).applyMatrix4(matrix);
+            const offset = y - Math.max(box.min.y, terrain.height(x, z));
+            offsets.push(offset);
+            // Each four-vertex blade begins at its buried foot.
+            if (j % 4 === 0) worstRoot = Math.max(worstRoot, offset);
+          }
+          const tip = Math.max(...offsets);
+          expect(tip).toBeGreaterThan(.9 * limit);
+          expect(tip).toBeLessThanOrEqual(limit + 1e-5);
+          offsets.forEach((h, j) => { error = Math.max(error, Math.abs(h - local.getY(j) * tip)); });
+          count++;
+        }
       }
     }
     expect(count).toBe(65);
+    expect(worstRoot).toBeLessThan(0);
+    expect(error).toBeLessThan(1e-5);
+    template.dispose();
   }
   release(grove);
 });
