@@ -11,7 +11,7 @@ import { distXZ, Rng } from '../../core/math';
 import type { Player } from '../player';
 import { MOVE } from '../shared/tuning';
 import { isBandit } from './bandit';
-import { aimedAt, alongYaw } from './botkit';
+import { aimedAt, alongYaw, gruntBackOffReach, gruntRollReach } from './botkit';
 import { at, flatLevel, setupReal, spawn } from './testkit';
 
 const DT = FIXED_DT;
@@ -25,7 +25,7 @@ export interface PackResult {
 }
 
 /** One fight of `kind` against `n` alerted bandits on a seeded layout (ring 3.5–6 m round the player). */
-export function packFight(kind: GruntBot, n: number, seed: number, maxTime = 30): PackResult {
+export function packFight(kind: GruntBot, n: number, seed: number, maxTime = 30, trace?: (line: string) => void, onTick?: (doing: string, w: ReturnType<typeof setupReal>, p: Player) => void): PackResult {
   const rng = new Rng(0x9a7 + seed * 7919 + n * 31);
   const spawns = Array.from({ length: n }, (_, k) => {
     const a = rng.range(0, Math.PI * 2);
@@ -45,6 +45,14 @@ export function packFight(kind: GruntBot, n: number, seed: number, maxTime = 30)
   const fixedYaw = Math.atan2(cx, cz);
   const LEAD = Math.ceil(MOVE.dodgeIFrameStart / DT) + 2;
   let i = 0;
+  let doing = 'start';
+  const tellEnd = new Map<number, number>(); // enemy → centre distance at its last tell's end
+  if (trace)
+    w.sim.events.on('hit', (e) => {
+      if (e.targetId !== p.id) return;
+      const g = w.sim.actors.find((a) => a.id === e.attackerId);
+      trace(`${w.sim.time.toFixed(2)} pip from ${e.attackerId}: bot ${doing} (motor ${p.motor.mode}), centre distance at its tell's end ${tellEnd.get(e.attackerId)?.toFixed(2) ?? '-'} m, at contact ${g ? distXZ(g.pos, p.pos).toFixed(2) : '-'} m`);
+    });
   let lastAtk = -99;
   let lastRoll = -99;
   const living = () => w.bandits().filter((b) => b.alive());
@@ -65,12 +73,13 @@ export function packFight(kind: GruntBot, n: number, seed: number, maxTime = 30)
       .filter((t) => {
         const e = live.find((x) => x.id === t.enemy);
         const left = t.dur - (now - t.t);
-        return !!e && left > -DT && left <= LEAD * DT && distXZ(e.pos, p.pos) < 3.0 && e.view().telegraph === 'slash';
+        return !!e && left > -DT && left <= LEAD * DT && distXZ(e.pos, p.pos) < gruntRollReach() && e.view().telegraph === 'slash';
       })
       .sort((a, b) => a.t + a.dur - (b.t + b.dur))[0];
     if (danger && p.motor.mode !== 'dodge' && i - lastRoll > Math.ceil(MOVE.dodgeCooldown / DT)) {
       const e = live.find((x) => x.id === danger.enemy)!;
       lastRoll = i;
+      doing = `roll from ${e.id} at ${distXZ(e.pos, p.pos).toFixed(2)} m`;
       return alongYaw(p, Math.atan2(p.pos.x - e.pos.x, p.pos.z - e.pos.z), e, ['forward'], ['dodge']);
     }
     const open = live.filter((b) => {
@@ -80,12 +89,19 @@ export function packFight(kind: GruntBot, n: number, seed: number, maxTime = 30)
     const t = nearest(open) ?? nearest();
     if (!t) return scriptedInput([]);
     const d = distXZ(p.pos, t.pos);
-    if (d > 2.0) return aimedAt(p, t, ['forward']);
+    if (d > 2.0) {
+      doing = `approach ${t.id}`;
+      return aimedAt(p, t, ['forward']);
+    }
     // a committed swing within reach that is not ours to interrupt: step back out of it instead of trading
-    const committed = live.find((b) => b.view().telegraphCommitted && distXZ(b.pos, p.pos) < 2.8);
-    if (committed && !open.includes(committed)) return aimedAt(p, committed, ['back']);
+    const committed = live.find((b) => b.view().telegraphCommitted && distXZ(b.pos, p.pos) < gruntBackOffReach());
+    if (committed && !open.includes(committed)) {
+      doing = `back off ${committed.id} at ${distXZ(committed.pos, p.pos).toFixed(2)} m`;
+      return aimedAt(p, committed, ['back']);
+    }
     if (i - lastAtk >= 9) {
       lastAtk = i;
+      doing = `attack ${t.id}`;
       return aimedAt(p, t, [], ['attack']);
     }
     return aimedAt(p, t, []);
@@ -94,6 +110,15 @@ export function packFight(kind: GruntBot, n: number, seed: number, maxTime = 30)
   for (let k = 0; k < Math.round(maxTime / DT) && p.alive() && living().length > 0; k++) {
     w.step(policy());
     t += DT;
+    onTick?.(doing, w, p);
+    if (trace)
+      for (const tl of tells) {
+        const end = tl.t + tl.dur;
+        if (end <= w.sim.time && end > w.sim.time - DT - 1e-9) {
+          const g = w.sim.actors.find((a) => a.id === tl.enemy);
+          if (g) tellEnd.set(tl.enemy, distXZ(g.pos, p.pos));
+        }
+      }
   }
   void isBandit;
   return { won: living().length === 0 && p.alive(), died: !p.alive(), t, pipsLost: pips };

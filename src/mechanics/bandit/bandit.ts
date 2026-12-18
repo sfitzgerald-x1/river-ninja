@@ -65,10 +65,6 @@ export const BANDIT_AI = {
   sitStandAfter: 1.0, // s of continued suspicion before a seated bandit stands up to look
   seatedHeight: 1.15, // m: hit box while seated / in the first half of the stand-up
   // combat
-  // B-REACH: the swing hits only where the steel goes — Characters measured the rendered cleaver's tip at a peak
-  // 1.49–1.61 m from the grunt's centre: the blade reach (shared key proposed: BANDIT.swing.bladeReach 1.6) is the
-  // wedge radius from his centre; the target's own body adds its radius (the wedge tests the target's box)
-  bladeReach: 1.6,
   // m (centre to centre): starts its wind-up this close — unchanged: the wind-up's shuffle (windupShuffle to
   // shuffleStop) carries it inside the blade's reach before the strike; starting closer crowded the player (the King's
   // fight: decent 13 / 20, skilled 16 / 20 at 1.75 m vs 15 / 20 and 20 / 20 at 2.0 m, B-REACH bench)
@@ -1485,7 +1481,9 @@ export class BanditActor implements EnemyActor {
   wedge(): Wedge {
     const yaw = this.action === 'active' ? this.attackYaw : this.yaw;
     const c = { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z };
-    return { ...facingWedge(c, yaw, BANDIT_AI.bladeReach, SWING.arcDeg, 0), yMin: this.pos.y - 0.2, yMax: this.pos.y + H };
+    // B-REACH: the swing hits only where the steel goes — the wedge's radius is the blade (BANDIT.swing.bladeReach, the
+    // cleaver's measured tip) from the grunt's centre; the target's own body adds its radius (the wedge tests its box)
+    return { ...facingWedge(c, yaw, SWING.bladeReach, SWING.arcDeg, 0), yMin: this.pos.y - 0.2, yMax: this.pos.y + H };
   }
 
   private setAction(a: Action, len: number): void {

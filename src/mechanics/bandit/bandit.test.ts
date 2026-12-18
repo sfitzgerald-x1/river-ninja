@@ -83,7 +83,7 @@ describe('bandit grunt: the swing', () => {
     expect(b.debug().cooldown).toBeGreaterThan(S.cooldown * 0.8);
   });
 
-  it(`wide: ${S.arcDeg}° / ${BANDIT_AI.bladeReach} m blade (B-REACH) — a player 60° to its side at 1.6 m is hit`, () => {
+  it(`wide: ${S.arcDeg}° / ${S.bladeReach} m blade (B-REACH) — a player 60° to its side at 1.6 m is hit`, () => {
     for (const [x, z, hit] of [[1.4, 0.8, true]] as [number, number, boolean][]) {
       const w = setup([spawn(301, at(0, 0, 0), 0)], at(x, 0, z), flatLevel(), Math.PI);
       w.run(0.05);
@@ -92,7 +92,7 @@ describe('bandit grunt: the swing', () => {
       w.run(S.telegraph + S.active + 0.1);
       expect(banditHits(w, b).length > 0).toBe(hit);
       const wd = b.wedge();
-      expect(wd.radius).toBe(BANDIT_AI.bladeReach);
+      expect(wd.radius).toBe(S.bladeReach);
       expect(wd.arc).toBeCloseTo((S.arcDeg * Math.PI) / 180, 9);
     }
   });
@@ -395,8 +395,8 @@ describe('bandit grunt: footing, chase, determinism, cost', () => {
     if ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.RN_BENCH === '1') expect(ms).toBeLessThan(0.5);
   });
 
-  it('BANDIT_AI: waiting bandits hold just outside the player reach (G2: one swipe must not catch the pack); the swing starts inside its range', () => {
-    expect(BANDIT_AI.swingStart).toBeLessThanOrEqual(S.range);
+  it('BANDIT_AI: waiting bandits hold just outside the player reach (G2: one swipe must not catch the pack); the wind-up\'s shuffle carries the swing inside the blade\'s reach (B-REACH)', () => {
+    expect(BANDIT_AI.swingStart - BANDIT_AI.windupShuffle * S.telegraph).toBeLessThanOrEqual(S.bladeReach + 0.35);
     expect(BANDIT.holdDistance).toBeGreaterThan(COMBAT.swipes[0].radius + 2 * 0.35);
   });
 });

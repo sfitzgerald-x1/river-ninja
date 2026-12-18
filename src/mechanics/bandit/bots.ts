@@ -23,7 +23,7 @@ import { at, setupReal } from './kingkit';
 
 const DT = FIXED_DT;
 
-import { aimedAt as aimed, alongYaw as along } from './botkit';
+import { aimedAt as aimed, alongYaw as along, gruntRollReach } from './botkit';
 
 /** camper: a DECENT player who starts on the watch platform and stays up there throwing shurikens at the King while he
  *  is below (dodging his cleavers like a decent player); knocked off, or with the King on the perch, it fights as decent. */
@@ -336,7 +336,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     const threat = tells
       .filter((t) => {
         const e = w.sim.actors.find((x) => x.id === t.enemy);
-        return !!e && e.alive() && isBandit(e) && !t.miss && now - t.t >= t.react && now - t.t < t.dur && distXZ(e.pos, p.pos) < 2.9;
+        return !!e && e.alive() && isBandit(e) && !t.miss && now - t.t >= t.react && now - t.t < t.dur && distXZ(e.pos, p.pos) < gruntRollReach();
       })
       .sort((a, b) => a.t + a.dur - (b.t + b.dur))[0];
     if (threat) {

@@ -1,9 +1,9 @@
 // B-REACH — the grunt's swing hits only where its cleaver goes: Characters measured the rendered blade's tip at a peak
-// 1.49–1.61 m from the grunt's centre, so the wedge's radius is BANDIT_AI.bladeReach (1.6 m) from its centre and the
+// 1.49–1.61 m from the grunt's centre, so the wedge's radius is BANDIT.swing.bladeReach (1.6 m) from its centre and the
 // target's own body adds its radius (≈ 1.95 m centre to centre on the player) — no longer 2.3 m + the radius.
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
-import { BANDIT_AI } from './bandit';
+import { BANDIT } from '../shared/tuning';
 import { at, flatLevel, setup, spawn } from './testkit';
 
 const DT = FIXED_DT;
@@ -26,10 +26,10 @@ function swingAt(d: number): boolean {
 }
 
 describe('B-REACH: the grunt\'s blade reach', () => {
-  it(`its wedge radius is the blade (${BANDIT_AI.bladeReach} m) from its centre`, () => {
+  it(`its wedge radius is the blade (${BANDIT.swing.bladeReach} m) from its centre`, () => {
     const w = setup([spawn(301, at(0, 0, 3), Math.PI)], at(0, 0, 0), flatLevel(), 0);
     w.step();
-    expect(w.bandits()[0].wedge().radius).toBe(BANDIT_AI.bladeReach);
+    expect(w.bandits()[0].wedge().radius).toBe(BANDIT.swing.bladeReach);
   });
   it('a planted swing hits the player at 1.90 m centre to centre (the blade + his body) and misses him at 2.05 m and 2.30 m (where the old 2.3 m wedge hit)', () => {
     const near = swingAt(1.9);
