@@ -46,12 +46,20 @@ beforeAll(() => {
 afterAll(() => restore());
 
 describe(`Bandit King vs bots (real player + kit, ${ARENA} camp, ${SEEDS} seeded starts; HP ${INTENDED_KING.hp}, reach ${INTENDED_KING.flurryRange} m, flurry gap ${BANDIT_KING.flurry.gap} s, enrage tells × ${BANDIT_KING.enrageTellMul})`, () => {
-  it('SPAM LOSES: attacking every 7 frames and never dodging, the spammer dies', () => {
-    const rs = runs('spam');
-    console.log('[king-bots] ' + summary('spam', rs));
-    expectSpacing(rs);
-    if (MEASURE) expect(rs.filter((r) => r.won).length).toBeLessThanOrEqual(GATE.spamWinsMax);
-    else expect(rs.filter((r) => r.died).length).toBe(SEEDS);
+  it('SPAM LOSES: attacking every 7 frames and never dodging, the spammer dies (always on: BOTH camps, pinned)', () => {
+    if (MEASURE) {
+      const rs = runs('spam');
+      console.log('[king-bots] ' + summary('spam', rs));
+      expectSpacing(rs);
+      expect(rs.filter((r) => r.won).length).toBeLessThanOrEqual(GATE.spamWinsMax);
+      return;
+    }
+    for (const camp of ['ascent', 'toll'] as const) {
+      const rs = Array.from({ length: SEEDS }, (_, s) => fight('spam', s + 1, { camp }));
+      console.log(`[king-bots] ${camp}: ` + summary('spam', rs));
+      expectSpacing(rs);
+      expect(rs.filter((r) => r.died).length).toBe(SEEDS);
+    }
   }, 3_600_000);
 
   it('SKILL WINS: the skilled bot beats the King; the whole encounter keeps the squad spacing (0 violations)', () => {

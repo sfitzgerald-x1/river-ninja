@@ -838,6 +838,19 @@ export class BanditKing implements BossActor {
       const pick = this.choose(ctx, at, d);
       if (pick && this.startAttack(ctx, pick, at)) return;
     }
+    // the flurry cannot reach from here (cover / a body / an edge between): REPOSITION round it to a spot whose step-in
+    // reaches (K8b.2) — never another flurry from the same spot
+    if (this.flurryBlocked && d <= KING_AI.flurryStart + 1.5) {
+      if (!this.flankGoal || ctx.time >= this.flankUntil) {
+        this.flankGoal = this.findSpot(ctx, at, [1.6, 2.1, 2.8, 3.4], (q) => distXZ(q, this.pos) > 0.4 && this.flurryReaches(ctx, at, q));
+        this.flankUntil = ctx.time + 1.0;
+      }
+      if (this.flankGoal) {
+        this.walkTo(ctx, this.flankGoal, 0.3);
+        this.wantYaw = yawToward(this.pos, at);
+        return;
+      }
+    } else this.flurryBlocked = false;
     if (d > KING_AI.stopDistance) this.walkTo(ctx, at, KING_AI.stopDistance);
   }
 
@@ -925,8 +938,16 @@ export class BanditKing implements BossActor {
     // the variety rule gives way when it would leave him with nothing to do (he never stands idle for long)
     const ok = (a: KingAttack) => this.idleT >= K.idleRelax || !(this.history.length >= 2 && this.history[0] === a && this.history[1] === a);
     const opts: [KingAttack, number][] = [];
-    // in his face he always flurries (rash: no variety rule up close — standing there to be hit is no option)
-    if (d <= KING_AI.flurryStart) return 'flurry';
+    // in his face he always flurries (rash: no variety rule up close — standing there to be hit is no option) — but only
+    // when its step-in can bring the first swing within reach (K8b.2: cover, a body or an edge between → he moves)
+    if (d <= KING_AI.flurryStart) {
+      if (this.flurryReachesCached(ctx, at)) {
+        this.flurryBlocked = false;
+        this.flankGoal = null;
+        return 'flurry';
+      }
+      this.flurryBlocked = true;
+    }
     const losChest = ctx.player ? ctx.physics.lineOfSight(this.chest(), chestOf(ctx.player)) : false;
     if (d >= K.charge.minRange && ok('charge') && this.chargeLaneOk(ctx, at)) opts.push(['charge', 0.5]);
     // the leap only at a player he PERCEIVES now (never at a stale last-known spot: its ring could not reach him)
@@ -1205,6 +1226,7 @@ export class BanditKing implements BossActor {
 
   // ---------------------------------------------------------------- FLURRY
   private beginSwing(ctx: SimContext): void {
+    if (this.swingIdx === 0) this.swingConnected = false;
     this.attackYaw = this.yaw;
     this.setState('swing', KING_AI.flurryActive);
     this.stepLeft = KING_AI.footwork ? 0 : KING_AI.flurryStep; // planted: no sliding during the active frames (K8b)
@@ -1215,7 +1237,22 @@ export class BanditKing implements BossActor {
     this.strikeSwing(ctx, false);
     if (this.stateTime < this.stateLen - 1e-9) return;
     this.swingIdx++;
+    const whiffed = this.swingIdx === 1 && !this.swingConnected;
+    this.swingConnected = false;
     this.once = new HitOnce();
+    // the FIRST swing whiffed because the target stands beyond reach: no re-tell from the same spot — into movement
+    if (whiffed) {
+      const at = this.aimPoint(ctx);
+      const tr = ctx.player ? Math.min(ctx.player.bounds().max.x - ctx.player.bounds().min.x, ctx.player.bounds().max.z - ctx.player.bounds().min.z) / 2 : 0.35;
+      if (at && distXZ(this.pos, at) > K.flurry.range + tr + 0.05) {
+        this.abortAttack();
+        this.flurryBlocked = true;
+        this.flankGoal = null;
+        this.setState('approach', 0);
+        this.decideIn = KING_AI.decideMin;
+        return;
+      }
+    }
     if (this.swingIdx >= K.flurry.swings) {
       this.setState('recover', K.flurry.recover);
       return;
@@ -1241,30 +1278,41 @@ export class BanditKing implements BossActor {
    */
   private stepIn(ctx: SimContext, at: Vec3): void {
     if (!KING_AI.footwork || this.stepInLeft <= 1e-6) return;
-    const d = distXZ(this.pos, at);
-    const stand = Math.max(KING_AI.flurryContact, K.flurry.range - KING_AI.flurryStandInset);
-    if (d <= stand + 1e-6) return;
-    // toward the nearest point of his courtyard to the target (a player just past its edge — on the bank's lip — is
-    // closed on ALONG the edge, never stepped at through the line he does not cross)
-    const goal = this.clampInside(at);
-    const dg = distXZ(this.pos, goal);
-    if (dg <= 0.05) return;
     const used = 1 - this.stepInLeft / KING_AI.flurryStepIn;
     const speed = KING_AI.flurryStepSpeed * (1 - 0.75 * used); // front-loaded: fastest at the push-off
-    const want = Math.min(speed * ctx.dt, d - stand, dg, this.stepInLeft);
-    const f = { x: (goal.x - this.pos.x) / dg, y: 0, z: (goal.z - this.pos.z) / dg };
-    const lim = this.travelLimit(ctx, this.pos, f, want, 1.5);
+    const st = this.stepTo(ctx, this.pos, at, Math.min(speed * ctx.dt, this.stepInLeft));
+    if (!st) return;
+    this.pos = st.pos;
+    this.stepInLeft -= st.want;
+    if (st.blocked) this.stepInLeft = 0;
+  }
+  /**
+   * One step-in move from `from` toward `at` of at most `budget` m (K8b.2: one routine for the step and its
+   * prediction): toward the nearest point of his courtyard to the target (a player just past its edge is closed on
+   * ALONG the edge), never inside `stand` of the target, swept against solids / drops / the line (travelLimit) and
+   * against every living body (stop at contact + 0.1 m) — the final pose's height re-validated at ITS x / z.
+   */
+  private stepTo(ctx: SimContext, from: Vec3, at: Vec3, budget: number): { pos: Vec3; want: number; blocked: boolean } | null {
+    const d = distXZ(from, at);
+    const stand = Math.max(KING_AI.flurryContact, K.flurry.range - KING_AI.flurryStandInset);
+    if (d <= stand + 1e-6) return null;
+    const goal = this.clampInside(at);
+    const dg = distXZ(from, goal);
+    if (dg <= 0.05) return null;
+    const want = Math.min(budget, d - stand, dg);
+    const f = { x: (goal.x - from.x) / dg, y: 0, z: (goal.z - from.z) / dg };
+    const lim = this.travelLimit(ctx, from, f, want, 1.5);
     // and never into a living body (the player or a henchman): stop at contact + 0.1 m (K8b.1)
     let dist = lim.dist;
     for (const o of ctx.actors) {
       if (o === (this as unknown as Actor) || !o.alive() || (o as { noBodyContact?: boolean }).noBodyContact) continue;
       const ob = o.bounds();
       const or = Math.min(ob.max.x - ob.min.x, ob.max.z - ob.min.z) / 2;
-      if (!(or > 0) || ob.max.y < this.pos.y || ob.min.y > this.pos.y + KING_H) continue;
+      if (!(or > 0) || ob.max.y < from.y || ob.min.y > from.y + KING_H) continue;
       const clear = KING_R + or + 0.1;
       // the largest s ≤ dist with |pos + f s − o| ≥ clear (only while approaching it)
-      const rx = o.pos.x - this.pos.x;
-      const rz = o.pos.z - this.pos.z;
+      const rx = o.pos.x - from.x;
+      const rz = o.pos.z - from.z;
       const along = rx * f.x + rz * f.z;
       if (along <= 0) continue;
       const perp2 = rx * rx + rz * rz - along * along;
@@ -1272,15 +1320,38 @@ export class BanditKing implements BossActor {
       const sMax = Math.max(0, along - Math.sqrt(clear * clear - perp2));
       if (sMax < dist) dist = sMax;
     }
-    this.pos = { x: this.pos.x + f.x * dist, y: lim.y, z: this.pos.z + f.z * dist };
-    this.stepInLeft -= want;
-    if (lim.why !== 'free' || dist < lim.dist - 1e-9) this.stepInLeft = 0;
+    // a step shortened for a body: its height is re-validated at the FINAL x / z (never the unclipped target's floor)
+    const end = dist < lim.dist - 1e-9 ? this.travelLimit(ctx, from, f, dist, 1.5) : lim;
+    return { pos: { x: from.x + f.x * end.dist, y: end.y, z: from.z + f.z * end.dist }, want, blocked: lim.why !== 'free' || dist < lim.dist - 1e-9 };
+  }
+  /** flurryReaches from where he stands, re-evaluated at most every 0.1 s (the decision polls it every frame). */
+  private flurryReachesCached(ctx: SimContext, at: Vec3): boolean {
+    const c = this.reachCache;
+    if (c && ctx.time - c.t < 0.1 && distXZ(c.from, this.pos) < 0.05 && distXZ(c.at, at) < 0.05) return c.ok;
+    const ok = this.flurryReaches(ctx, at);
+    this.reachCache = { t: ctx.time, from: { ...this.pos }, at: { ...at }, ok };
+    return ok;
+  }
+  /** Where the flurry's first step-in (the whole budget) would leave him, and whether the first swing then reaches. */
+  private flurryReaches(ctx: SimContext, at: Vec3, from: Vec3 = this.pos): boolean {
+    let p = from;
+    let left = KING_AI.footwork ? KING_AI.flurryStepIn : 0;
+    for (let i = 0; i < 8 && left > 1e-6; i++) {
+      const st = this.stepTo(ctx, p, at, left);
+      if (!st) break;
+      p = st.pos;
+      left -= st.want;
+      if (st.blocked) break;
+    }
+    const tr = ctx.player ? Math.min(ctx.player.bounds().max.x - ctx.player.bounds().min.x, ctx.player.bounds().max.z - ctx.player.bounds().min.z) / 2 : 0.35;
+    return distXZ(p, at) <= K.flurry.range + tr - 0.05 && ctx.physics.lineOfSight({ x: p.x, y: p.y + 1.6, z: p.z }, { x: at.x, y: at.y + 1.0, z: at.z });
   }
   private strikeSwing(ctx: SimContext, first: boolean): void {
     const w = this.flurryWedge();
     if (first)
       ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, this.swingIdx % 2 ? -25 : 25), radius: w.radius, arc: w.arc, comboIndex: this.swingIdx, air: false });
     for (const t of targetsInWedge(ctx, w, hostileTo(this.faction))) {
+      this.swingConnected = true;
       if (!this.contact(ctx, t)) continue;
       deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', damage: K.flurry.damage, knockback: 8 }));
     }
@@ -1426,6 +1497,13 @@ export class BanditKing implements BossActor {
   /** Bench counters: charges ended in a wall stun / a ledge teeter. */
   wallStunCount = 0;
   teeterCount = 0;
+  /** K8b.2: the flurry cannot reach from here (he repositions to flankGoal, re-picked every second). */
+  private flurryBlocked = false;
+  /** The current flurry swing's wedge has found a target (whether or not the hit landed). */
+  private swingConnected = false;
+  private flankGoal: Vec3 | null = null;
+  private flankUntil = 0;
+  private reachCache: { t: number; from: Vec3; at: Vec3; ok: boolean } | null = null;
   /** m of step-in left for the coming flurry swing (K8b footwork). */
   private stepInLeft = 0;
   /** Damage × in the current stun: a wall's (K.stunDamageMul) or a ledge teeter's (1). */
