@@ -3434,8 +3434,10 @@ export class Motor implements MotorView {
     };
     around(this.shore);
     around(this.lastSafe);
-    if (this.checkpoint) cands.push({ c: { ...this.checkpoint }, maxY: Infinity });
-    cands.push({ c: { ...ph.level.spawns.player }, maxY: Infinity });
+    // (M-RETURN 3: the checkpoint and the spawn are searched AROUND too — an authored point straddling a cliff edge is
+    //  replaced by a nearby pose physics accepts, never its own centre height that the next step would lift)
+    if (this.checkpoint) around({ ...this.checkpoint });
+    around({ ...ph.level.spawns.player });
     for (const { c, maxY } of cands) {
       const placed = this.placedSafe(c, ph);
       // (R8: never onto a living body; a caller's height cap — a mantle rollback never ends above the move's start)
@@ -3465,7 +3467,16 @@ export class Motor implements MotorView {
   placedSafe(c: Vec3, ph: SimContext['physics']): Vec3 | null {
     const p = this.placeBounded(c, ph);
     // (M-RETURN 2: when the bound refuses the lift, the pose is judged where it actually STANDS — on the centre's ground)
-    return this.safePose(ph, p ?? { ...c, y: this.centreGround(c, ph) });
+    const s = this.safePose(ph, p ?? { ...c, y: this.centreGround(c, ph) });
+    // (M-RETURN 3: accepted only where the normal collision solver leaves it — one idle physics step must not move it)
+    return s && this.settles(s, ph) ? s : null;
+  }
+
+  /** One idle physics step from `p` (standing body, zero velocity, grounded) leaves it within the rest epsilon. */
+  settles(p: Vec3, ph: SimContext['physics']): boolean {
+    const body = { pos: { ...p }, vel: { x: 0, y: 0, z: 0 }, radius: BODY_R, height: STAND_HEIGHT };
+    ph.moveAndCollide(body, FIXED_DT, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    return Math.abs(body.pos.y - p.y) <= LOCAL.restEps + 0.002 && Math.hypot(body.pos.x - p.x, body.pos.z - p.z) <= 0.002;
   }
 
   /**
