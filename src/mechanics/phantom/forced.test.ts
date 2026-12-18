@@ -185,6 +185,7 @@ describe('A3: rejected movement is a wall to steering; the retry keeps its verti
     const ph = w.phantoms[0];
     w.step();
     Object.assign(ph.pos, { x: 0, y: Y, z: 0.04 });
+    ph.vel.y = 1.5; // rising (job 3.1 S1: an airborne push never LIFTS — vy = min(current, knockback.y) = 1)
     push(w, ph, 'swipe', { x: 0, y: 1, z: 9 });
     w.step();
     expect(ph.pos.z).toBeCloseTo(0.04, 6); // the step was refused (the water)

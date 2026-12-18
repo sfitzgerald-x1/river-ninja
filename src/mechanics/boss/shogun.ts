@@ -15,6 +15,7 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, Fort, HitInfo, Level, SimContext } from '../../core/contract';
 import { FIXED_DT, GRAVITY } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
+import { armourMul } from '../shared/damage';
 import { angleDiff, boxContains, clamp, distXZ, forwardFromYaw, Rng, sphereOverlapsBox, wrapAngle } from '../../core/math';
 import type { Contacts } from '../../core/physics';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
@@ -248,7 +249,7 @@ export class Shogun implements BossActor {
     // He is never assassinated: an 'assassination' hit counts as a sword finisher (damage and poise).
     const asFinisher = hit.kind === 'assassination';
     const raw = (asFinisher ? COMBAT.swipes[2].damage : hit.damage) * (ambush ? AMBUSH.damageMul : 1);
-    const armour = hit.kind === 'shuriken' ? SHOGUN.shurikenTakenMul : SHOGUN.damageTakenMul;
+    const armour = hit.kind === 'shuriken' ? SHOGUN.shurikenTakenMul : armourMul(hit, SHOGUN.damageTakenMul); // pierced by the heavy stroke
     // poise-break stagger and the thrust wall stun both open him up (× 1.5): the stun is the reward for baiting him
     const staggerMul = this.state === 'stagger' || this.state === 'stun' ? SHOGUN.staggerDamageMul : 1;
     const r = this.health.damage(raw * armour * staggerMul);
