@@ -15,12 +15,12 @@ export function sakuraCamp(decor: readonly Decor[]) {
 
 // One indexed strip batch for the whole valley. The brush tip follows a
 // rising centreline in world space; only the width faces the viewer.
-export function campfires(decor: Decor[], field: T.Texture, camp = sakuraCamp(decor)) {
+export function campfires(decor: Decor[], field: T.Texture, camp = sakuraCamp(decor), atToll?: (d:Decor)=>boolean) {
   const sites = decor.filter(d => d.kind === 'campfire');
   if (!sites.length) return;
   // The great sakura marks the clearing. Only its signal fire sends a
   // column above the grove; smaller hearths and braziers stay local.
-  const heights=sites.map(site=>site.tag==='brazier' ? 4.2 : site===camp?.fire ? 33 : 10.7);
+  const heights=sites.map(site=>site.tag==='brazier' ? 4.2 : site===camp?.fire ? 33 : atToll?.(site) ? 14.5 : 10.7);
   const points: number[] = [], strokes: number[] = [], index: number[] = [];
   // Wash and bristles first, then the outer flame and the hotter core.
   for (let k = -8; k < 15; k++) {
@@ -69,12 +69,18 @@ export function campfires(decor: Decor[], field: T.Texture, camp = sakuraCamp(de
             p.xz+=vec2(.82*curl-.4*eddy,1.05*eddy)*smoothstep(0.,.23,t);
             w*=1.27+.34*eddy;
             width*=k< -5.5 ? 1.13 : .74;
+          } else if(instanceMatrix[1].y>14.) {
+            // Carry the cook smoke across the stockade in the same wind
+            // as the banner tails. Leave the fight clear below the drift.
+            p.z+=t*t*4.6+.72*t*curl;
+            w*=1.+.67*t;
           }
           p+=right*(w*(x*width+(k< -7.5?0.:strand)));
           // Hold the broad wash and dark key line at the far overlook;
           // ordinary cooking fires and braziers still fade locally.
           fade=(1.-smoothstep(65.+85.*beacon,142.+48.*beacon,d))*smoothstep(.0,.08-.05*beacon,t)
             *(1.-smoothstep(.32+.28*beacon,1.,t))*(1.+beacon*mix(-.44,.73,smoothstep(19.,68.,d)));
+          if(instanceMatrix[1].y>14. && beacon==0.) fade*=mix(.59,1.64,smoothstep(16.,41.,d));
         }else{
           float phase=clock*(5.1+1.8*sin(4.*k))+k*2.39;
           float core=step(9.5,k);
