@@ -591,7 +591,7 @@ export function waterRunProblems(level: Level, waterAt: (x: number, z: number) =
  */
 export function waterEdgeProblems(level: Level, falls: readonly Fall[] = []): { walls: string[]; deepEdges: number } {
   const t = level.terrain;
-  const idx = level.rivers.map((r) => new RiverIndex(r, 4));
+  const idx = level.rivers.map((r) => new RiverIndex(r));
   const walls: string[] = [];
   let deepEdges = 0;
   const seen = new Set<number>();
@@ -625,6 +625,41 @@ export function waterEdgeProblems(level: Level, falls: readonly Fall[] = []): { 
           deepEdges++;
         }
       }
+  });
+  // (and the ground itself, sampled 1 m outside the water line every metre along each record — the movement coder's
+  // measure: the player's foot 1 m out — no more than 0.1 m under the water beside it; the bilinear ground between a
+  // wet vertex and a dry one)
+  const hf = new Heightfield(t);
+  level.rivers.forEach((rv, k) => {
+    for (let j = 0; j + 1 < rv.points.length; j++) {
+      const a = rv.points[j];
+      const b = rv.points[j + 1];
+      const L = Math.hypot(b.x - a.x, b.y - a.y);
+      if (L < 1e-6) continue;
+      const nx = -(b.y - a.y) / L;
+      const nz = (b.x - a.x) / L;
+      for (let s = 0; s <= L; s += 1) {
+        const t2 = s / L;
+        const cx = a.x + (b.x - a.x) * t2;
+        const cz = a.y + (b.y - a.y) * t2;
+        const hw = (rv.widths[j] + (rv.widths[j + 1] - rv.widths[j]) * t2) / 2;
+        const sY = rv.surfaceY[j] + (rv.surfaceY[j + 1] - rv.surfaceY[j]) * t2;
+        for (const sd of [-1, 1]) {
+          const x = cx + nx * (hw + 1) * sd;
+          const z = cz + nz * (hw + 1) * sd;
+          if (idx.some((o) => { const q = o.sample(x, z); return !!q && q.dist <= q.halfWidth; })) continue;
+          if (falls.some((f) => {
+            const aa = (x - f.lip.x) * f.dir.x + (z - f.lip.z) * f.dir.z;
+            const lat = Math.abs((x - f.lip.x) * f.dir.z - (z - f.lip.z) * f.dir.x);
+            return aa > -1.5 - f.halfWidth && aa < Math.hypot(f.foot.x - f.lip.x, f.foot.z - f.lip.z) + 1 && lat < f.halfWidth + 3;
+          })) continue;
+          const g = hf.height(x, z);
+          // (0.15 m: the motor follows a step that small — the movement coder's join tolerance — and the bilinear ground
+          // between a wet vertex and a dry one never meets the line exactly)
+          if (g < sY - 0.155) walls.push(walls.length < 12 ? `water ${k}: ground 1 m out at (${x.toFixed(1)}, ${z.toFixed(1)}) ${g.toFixed(2)} is ${(sY - g).toFixed(2)} m under the water beside it` : '');
+        }
+      }
+    }
   });
   return { walls, deepEdges };
 }
