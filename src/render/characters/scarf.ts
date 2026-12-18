@@ -78,7 +78,9 @@ export class Scarf {
           float tooth=texture2D(brush,vec2(v*.17,st.x*.79),-1.).a;
           float pool=smoothstep(.29,.78,1.-wet+.22*v+.11*sin(st.x*21.));
           vermilion=mix(vermilion,vec3(.238,.012,.026),pool*.82);
-          finishInk(mix(ink,vermilion,red)+.082*step(.87,st.y)+.088*(tooth-.5));
+          vec3 silk=mix(ink,vermilion,red);
+          silk=mix(silk,vec3(.17,.36,.51)+vec3(.54,.71,.82)*fold,spectral);
+          finishInk(silk+.082*step(.87,st.y)+.088*(tooth-.5));
         }`,
     });
     this.mesh = new T.Mesh(g, mat);
@@ -96,15 +98,27 @@ export class Scarf {
   update(v: CharacterView, neck: T.Vector3, yaw: number, dt: number, time: number) {
     const pts = this.points,
       prev = this.old;
-    const len = v.kind === 'shogun' ? 2.96 : v.kind === 'player' ? 3.04 : v.ninjaClass === 'phantom' ? 3.37 : 2.53;
+    const len =
+      v.boss === 'dragonEmpress'
+        ? 3.34
+        : v.kind === 'shogun'
+          ? v.boss
+            ? 2.53
+            : 2.96
+          : v.kind === 'player'
+            ? 3.04
+            : v.ninjaClass === 'phantom'
+              ? 3.37
+              : 2.53;
     const rest = len / (count - 1),
       speed = Math.hypot(v.vel.x, v.vel.z);
-    const wind = clamp(speed / 8, 0, 1);
+    const settle = v.anim === 'chargeWindup' ? smoothstep(0.15, 0.93, v.charge) : 0;
+    const wind = clamp(speed / 8, 0, 1) * (1 - 0.74 * settle);
     const surface = v.anim === 'swim' ? v.pos.y + 0.45 : null;
     const stream = v.kind !== 'shogun' && surface === null ? smoothstep(4, v.kind === 'player' ? 11 : 7.5, speed) : 0;
     // A cross-wind opens the fold to the chase camera at rest. Let the
     // apparent wind take over completely at running speed.
-    const breeze = v.kind === 'player' && v.grounded && surface === null ? 1 - wind : 0;
+    const breeze = v.kind === 'player' && v.grounded && surface === null ? (1 - wind) * (1 - 0.58 * settle) : 0;
     // Keep the whole camera-facing strip, not just its centreline, on the
     // playable side of the contact plane. The spline uses convex weights.
     const clearPlayer = v.kind === 'shogun' && v.grounded;
@@ -149,15 +163,26 @@ export class Scarf {
           f = i / (count - 1);
         const wave = time * 3.25 + this.gustPhase - f * 8.7 + v.id;
         const lateral =
-          (0.136 + 0.33 * wind) * Math.sin(wave * 0.71) * f +
+          (0.136 + 0.33 * wind) * (1 - 0.68 * settle) * Math.sin(wave * 0.71) * f +
           (v.kind === 'shogun' ? -0.84 : 0.42 + 1.22 * wind) * f +
           breeze * (1.42 * f + 0.12 * Math.sin(wave + 1.2) * Math.min(1, 2 * f));
         const trail = len * f * (0.943 + 0.012 * wind - 0.32 * breeze);
         this.goal.set(
           pts[0].x + (dx / d) * trail + right.x * lateral,
           pts[0].y +
-            (0.142 + 0.119 * wind + 0.11 * breeze) * Math.sin(wave) * Math.min(f * 3, 1) +
-            f * ((v.kind === 'shogun' ? 1.14 : 0.38) + wind * 0.21 + 0.4 * breeze - v.vel.y * 0.105),
+            (0.142 + 0.119 * wind + 0.11 * breeze) * (1 - 0.77 * settle) * Math.sin(wave) * Math.min(f * 3, 1) +
+            f *
+              ((v.anim === 'levitate' || v.anim === 'cast'
+                ? -0.35
+                : v.kind === 'shogun'
+                  ? v.boss
+                    ? 0.98
+                    : 1.14
+                  : 0.38) +
+                wind * 0.21 +
+                0.4 * breeze -
+                0.81 * settle -
+                v.vel.y * 0.105),
           pts[0].z + (dz / d) * trail + right.z * lateral,
         );
         if (stream) {
