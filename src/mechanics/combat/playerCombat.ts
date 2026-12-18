@@ -114,6 +114,9 @@ interface SpinAction {
   charge: number;
   yaw: number;
   once: HitOnce;
+  /** It started on the ground; once the body leaves it mid-step the drive stops (an airborne spin keeps its drive). */
+  ground0: boolean;
+  loose: boolean;
 }
 interface PlungeAction {
   kind: 'plunge';
@@ -449,6 +452,17 @@ export class PlayerCombat implements PlayerCombatModule {
       this.holding = true;
       this.holdT = 0;
       this.buffer = COMBAT.attackBuffer;
+      // B5: a TIMED press (judged on the real-time rhythm clock) must not expire while the action that holds it runs
+      // its course in SIMULATION time (slowed by hit-stop): after a direct drop hit it waits out the landing recovery,
+      // before a combo step's chain point it waits for that point — it then starts with its original press time
+      const q = this.action;
+      if (DEPTH.rhythm && this.rhythmOfPress() === 'timed') {
+        if (q?.kind === 'drop' && q.phase === 'land' && q.hit) this.buffer = Math.max(this.buffer, q.land - q.phaseT + FIXED_DT + EPS);
+        else if (q?.kind === 'swipe' && !q.air && q.index < 2) {
+          const chainAt = Math.max(COMBAT.comboChainFrom, q.spec.startup + q.spec.active);
+          this.buffer = Math.max(this.buffer, chainAt - q.t + FIXED_DT + EPS);
+        }
+      }
     } else if (this.holding) {
       this.holdT += dt;
       if (!input.down.attack) {
@@ -526,7 +540,8 @@ export class PlayerCombat implements PlayerCombatModule {
     // attack: the target the swipe would really pick, and its body inside the blade's height band
     const hh = COMBAT.swipes[0].halfHeight;
     const mt = free ? this.meleeTarget(ctx, self, this.wantDir(ctx)) : null;
-    const strikable = !!mt && mt.bounds().max.y >= me.y - hh && mt.bounds().min.y <= me.y + hh;
+    // (and in sight NOW: a lock kept through its loss-of-sight grace does not advertise a swing at a hidden body)
+    const strikable = !!mt && mt.bounds().max.y >= me.y - hh && mt.bounds().min.y <= me.y + hh && ctx.physics.lineOfSight(me, chestOf(mt));
     let fight = false;
     let throwable = false;
     let telegraph = false;
@@ -554,7 +569,8 @@ export class PlayerCombat implements PlayerCombatModule {
     // throw: the same gates as the action (ammo, mode, cooldown, no throw pending, not mid-assassination)
     const busy = a?.kind === 'assassinate' || a?.kind === 'plunge';
     const throwReady = this.ammo > 0 && canThrowIn(motor.mode) && this.throwCd <= EPS && (!this.throwing || this.throwing.released) && !busy;
-    if (throwReady && (throwable || (this.lock.target?.alive() ?? false))) out.push('throw');
+    const lockThrow = !!this.lock.target && this.lock.target.alive() && ctx.physics.lineOfSight(me, chestOf(this.lock.target));
+    if (throwReady && (throwable || lockThrow)) out.push('throw');
     if (!this.lock.target && lockable > 0 && pickLockTarget(ctx, self, ctx.input)) out.push('lockOn');
     if (this.lock.target && this.lock.switchCandidate(ctx, self)) out.push('switchTarget');
     if (this.assassin && this.action === null) out.push(this.assassin.kind === 'behind' ? 'assassinate' : 'plunge');
@@ -572,34 +588,62 @@ export class PlayerCombat implements PlayerCombatModule {
   private cutWouldLand(ctx: SimContext, self: PlayerActor, motor: MotorView): boolean {
     const list = this.deps.projectiles?.();
     if (!list) return false;
+    // the swipe a press on the NEXT step would start: its spec, facing, step (the same rule and curve as startSwipe,
+    // support-limited) and active frames; the projectile moves once more (this step) before that press
     const air = !motor.grounded && motor.mode !== 'swim';
     const a = this.action;
-    const index = a?.kind === 'swipe' ? a.index + 1 : this.nextIndex();
-    const spec: SwipeSpec = air ? COMBAT.airSwipe : COMBAT.swipes[Math.min(index, 2)];
+    const index = Math.min(2, a?.kind === 'swipe' ? a.index + 1 : this.nextIndex());
+    const spec: SwipeSpec = air ? COMBAT.airSwipe : COMBAT.swipes[index];
     const want = this.wantDir(ctx);
     const target = this.meleeTarget(ctx, self, want);
-    const yaw = target ? yawToward(motor.pos, target.pos) : yawOf(want);
-    const centre = motor.center();
-    const w = facingWedge(centre, yaw, spec.radius, spec.arcDeg, spec.halfHeight);
+    const lt = this.lock.target && this.lock.target.alive() ? this.lock.target : null;
+    const yaw = target ? yawToward(motor.pos, target.pos) : lt ? yawToward(motor.pos, lt.pos) : yawOf(want);
+    const f = forwardFromYaw(yaw);
+    const lungeTime = spec.startup + spec.active;
+    const planned = air ? 0 : this.plannedStep(self, target, index, 'normal', lungeTime, 1);
+    const stepDist = planned > 0 && motor.grounded ? Math.min(planned, this.supportedRun(ctx, motor, f, planned)) : 0;
+    const stepT = DEPTH.stepFrac.swipe[index] * lungeTime;
+    const disp = (t: number) => {
+      const u = Math.min(1, t / Math.max(stepT, 1e-6));
+      return stepDist * (1 - (1 - u) * (1 - u));
+    };
+    const c0 = motor.center();
+    const centreAt = (t: number) => ({ x: c0.x + f.x * disp(t), y: c0.y, z: c0.z + f.z * disp(t) });
     const bodyR = BODY_SIZE.player.radius;
+    const halfH = motor.height / 2;
     let n = 0;
     for (const p of list) {
       if (!p.alive() || !isCuttable(p)) continue;
       const v = p.view();
       if (v.stuck || v.owner === self.faction) continue;
       if (n++ >= 3) break;
-      const at = (t: number) => ({ x: v.pos.x + v.vel.x * t, y: v.pos.y + v.vel.y * t, z: v.pos.z + v.vel.z * t });
-      const end = spec.startup + spec.active;
-      let reached = false;
-      for (let t = 0; t <= end + 1e-9 && !reached; t += FIXED_DT) {
-        const q = at(t);
-        // it reaches the player's body (or is stopped by cover) before this sample: no cut from here on
-        if (Math.hypot(q.x - centre.x, q.z - centre.z) <= bodyR + p.radius && Math.abs(q.y - centre.y) <= motor.height / 2) reached = true;
-        else if (!ctx.physics.lineOfSight(v.pos, q)) reached = true;
-        else if (t >= spec.startup - EPS) {
-          const r = p.radius;
-          if (boxInWedge({ min: addScaled3(q, { x: 1, y: 1, z: 1 }, -r), max: addScaled3(q, { x: 1, y: 1, z: 1 }, r) }, w) && ctx.physics.lineOfSight(centre, q)) return true;
+      const r = p.radius;
+      const posAt = (i: number) => ({ x: v.pos.x + v.vel.x * i * FIXED_DT, y: v.pos.y + v.vel.y * i * FIXED_DT, z: v.pos.z + v.vel.z * i * FIXED_DT });
+      const samples = (q0: Vec3, q1: Vec3) => {
+        const len = Math.hypot(q1.x - q0.x, q1.y - q0.y, q1.z - q0.z);
+        const m = Math.max(1, Math.ceil(len / Math.max(0.05, r)));
+        return Array.from({ length: m + 1 }, (_, k) => ({ x: q0.x + ((q1.x - q0.x) * k) / m, y: q0.y + ((q1.y - q0.y) * k) / m, z: q0.z + ((q1.z - q0.z) * k) / m }));
+      };
+      const touches = (q: Vec3, c: Vec3) => Math.hypot(q.x - c.x, q.z - c.z) <= bodyR + r && Math.abs(q.y - c.y) <= halfH + r;
+      // the segment it flies on THIS step (before the press): body or cover first → nothing to cut
+      const blocked = (i: number, c: Vec3) => {
+        const q0 = posAt(i);
+        const q1 = posAt(i + 1);
+        return !ctx.physics.lineOfSight(q0, q1) || samples(q0, q1).some((q) => touches(q, c));
+      };
+      if (blocked(0, c0)) continue;
+      // action step j (a.t = j · dt) runs on absolute step 1 + j: the projectile's segment then is posAt(1 + j) → posAt(2 + j)
+      for (let j = 0; j * FIXED_DT < lungeTime - EPS; j++) {
+        const t = j * FIXED_DT;
+        const c = centreAt(t);
+        if (t >= spec.startup - EPS) {
+          const w = facingWedge(c, yaw, spec.radius, spec.arcDeg, spec.halfHeight);
+          for (const q of samples(posAt(1 + j), posAt(2 + j))) {
+            if (touches(q, c)) break; // it reaches the body before the blade
+            if (boxInWedge({ min: addScaled3(q, { x: 1, y: 1, z: 1 }, -r), max: addScaled3(q, { x: 1, y: 1, z: 1 }, r) }, w) && ctx.physics.lineOfSight(c, q)) return true;
+          }
         }
+        if (blocked(1 + j, c)) break;
       }
     }
     return false;
@@ -982,14 +1026,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // within strikeDistance + stepSkipGap (surface to surface): no step at all, planted from frame 0. Otherwise one
     // lunge that closes the gap to strike distance, at most swipeLungeMax[i]; with no target a short swipeStepFree[i].
     // The distance is the rule; the ease-out curve inside stepFrac gives the speed (a timed swipe: same distance, faster).
-    let stepDist: number;
-    if (air) stepDist = 0;
-    else if (!DEPTH.footPlant) stepDist = (rhythm === 'riposte' ? DEPTH.riposteStep : COMBAT.swipes[index].step * lungeScale) * lungeTime;
-    else if (target) {
-      const need = surfaceGap(self, target) - COMBAT.strikeDistance;
-      const cap = rhythm === 'riposte' ? DEPTH.riposteStep * lungeTime : COMBAT.swipeLungeMax[index];
-      stepDist = need <= COMBAT.stepSkipGap + EPS ? 0 : Math.min(need, cap);
-    } else stepDist = rhythm === 'riposte' ? DEPTH.riposteStep * lungeTime : COMBAT.swipeStepFree[index];
+    const stepDist = air ? 0 : this.plannedStep(self, target, index, rhythm, lungeTime, lungeScale);
     const step = lungeTime > 0 ? stepDist / lungeTime : 0;
     const stepFrac = rhythm === 'riposte' ? DEPTH.stepFrac.riposte : DEPTH.stepFrac.swipe[index];
     this.action = {
@@ -1020,6 +1057,17 @@ export class PlayerCombat implements PlayerCombatModule {
     } as never);
   }
 
+  /** The step a ground swipe would take (m): see startSwipe — the same rule feeds the cutArrow cue's projection. */
+  private plannedStep(self: PlayerActor, target: Actor | null, index: number, rhythm: SwipeRhythm, lungeTime: number, lungeScale: number): number {
+    if (!DEPTH.footPlant) return (rhythm === 'riposte' ? DEPTH.riposteStep : COMBAT.swipes[index].step * lungeScale) * lungeTime;
+    if (target) {
+      const need = surfaceGap(self, target) - COMBAT.strikeDistance;
+      const cap = rhythm === 'riposte' ? DEPTH.riposteStep * lungeTime : COMBAT.swipeLungeMax[index];
+      return need <= COMBAT.stepSkipGap + EPS ? 0 : Math.min(need, cap);
+    }
+    return rhythm === 'riposte' ? DEPTH.riposteStep * lungeTime : COMBAT.swipeStepFree[index];
+  }
+
   /** The riposte's target: the nearest living hostile within DEPTH.riposteRange in sight (the one just dodged, as a rule). */
   private riposteTarget(ctx: SimContext, self: PlayerActor): Actor | null {
     const o = chestOf(self);
@@ -1041,7 +1089,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const charge = chargeFor(this.holdT);
     const lt = this.lock.target;
     const yaw = lt && lt.alive() ? yawToward(motor.pos, lt.pos) : motor.yaw;
-    this.action = { kind: 'spin', t: 0, first: true, charge, yaw, once: new HitOnce() };
+    this.action = { kind: 'spin', t: 0, first: true, charge, yaw, once: new HitOnce(), ground0: motor.grounded, loose: false };
     this.chargeArmed = false;
     ctx.events.emit('chargeRelease', { ownerId: self.id, pos: motor.center(), radius: spinFor(charge).radius, charge });
   }
@@ -1133,6 +1181,9 @@ export class PlayerCombat implements PlayerCombatModule {
       const s = COMBAT.spin;
       const T = DEPTH.stepFrac.spin * s.active;
       const f = forwardFromYaw(a.yaw);
+      // a spin that started on the ground and is now airborne (it went over a lip anyway): no more forcing (B4)
+      if (a.ground0 && !onFoot) a.loose = true;
+      if (a.loose) return null;
       if (a.t < T - EPS) {
         let v = stepVelocity(spinFor(a.charge).speed * s.active, T, a.t, ctx.dt);
         if (onFoot) v = Math.min(v, this.supportedRun(ctx, motor, f, v * ctx.dt) / ctx.dt); // the same ledge guard
@@ -1164,17 +1215,21 @@ export class PlayerCombat implements PlayerCombatModule {
   /**
    * How far (≤ `dist`) the feet may travel along `f` this tick and stay on support: the ground is swept along the
    * whole path plus LEDGE_PROBE at intervals ≤ half the body radius; a sample more than LEDGE_DROP below the feet is a
-   * ledge, and the travel stops LEDGE_PROBE short of it.
+   * ledge — and so is a step down between CONSECUTIVE samples larger than the motor can snap down (MOVE.snapDown: a
+   * roof lip would launch the body into the air, review B4; ordinary slopes pass, they change little per sample) — and
+   * the travel stops LEDGE_PROBE short of it.
    */
   private supportedRun(ctx: SimContext, motor: MotorView, f: Vec3, dist: number): number {
     if (dist <= 0) return 0;
     const span = dist + LEDGE_PROBE;
     const stepLen = Math.min(BODY_SIZE.player.radius / 2, 0.15);
     const n = Math.max(1, Math.ceil(span / stepLen));
+    let prev = motor.pos.y;
     for (let k = 1; k <= n; k++) {
       const s = (span * k) / n;
       const g = ctx.physics.groundHeight(motor.pos.x + f.x * s, motor.pos.z + f.z * s, motor.pos.y + 0.5).y;
-      if (motor.pos.y - g > LEDGE_DROP) return Math.max(0, Math.min(dist, (span * (k - 1)) / n - LEDGE_PROBE));
+      if (motor.pos.y - g > LEDGE_DROP || prev - g > MOVE.snapDown + 0.002) return Math.max(0, Math.min(dist, (span * (k - 1)) / n - LEDGE_PROBE));
+      prev = g;
     }
     return dist;
   }

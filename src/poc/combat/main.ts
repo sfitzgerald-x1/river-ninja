@@ -31,6 +31,8 @@ import { InkCharacterRenderer } from '../../render/characters';
 import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
 
+/** The controls as the game teaches them (main's key map, captain PR #37). */
+const KEYS_LINE = 'left click: sword (hold: charge) · Shift: dodge (hold: sprint) · E: shuriken · left click when prompted: assassinate · X Berserk · R Fire · F Phase (when unlocked)';
 const stage = createStage();
 const level: Level = makeTestLevel();
 /** Drop-attack platforms over the arena (4 m and 8 m), each with a dummy below its edge: T teleports onto them. */
@@ -558,6 +560,7 @@ function drawRhythm(ctx: CanvasRenderingContext2D): void {
   ctx.fillStyle = P.ink;
   const lab = r.last ? `${r.last.air ? 'air ' : ''}swipe ${r.last.index + 1}: ${r.last.rhythm === 'normal' ? 'normal' : r.last.rhythm}${r.last.whiffed ? ' · WHIFF' : ''}` : '—';
   const charging = W.kit.combat.phase() === 'windup' ? '   hold attack: charge — you can step slowly while holding it' : '';
+  ctx.fillText(KEYS_LINE, x0, y0 - 24);
   ctx.fillText(`timing window (orange) · now (red)   ${lab}${charging}${r.riposteLeft > 0 ? `   RIPOSTE ${(r.riposteLeft * 1000).toFixed(0)} ms` : ''}`, x0, y0 - 8);
   if (r.last) {
     const s = stage.project({ x: W.player.pos.x, y: W.player.pos.y + 2.3, z: W.player.pos.z });
@@ -694,14 +697,15 @@ function drawCommon(ctx: CanvasRenderingContext2D, dt: number): void {
 
 // ---------------------------------------------------------------------------------------------- main loop
 pocOverlay('Combat & Weapons', [
+  KEYS_LINE,
   'Click the view to capture the mouse (look around); Esc releases it',
   'Swing in rhythm: press as the blade finishes for a timed strike · a perfect dodge opens a riposte · swinging at air leaves you open',
-  'W A S D move · Space jump · Shift tap: dodge (i-frames) · hold Shift or X: sprint · hold Ctrl or toggle C: sneak',
-  'Left click or F: shadow swipe (tap ×3 = combo); hold attack: charge — you can step slowly while holding it; release = charge spin',
-  'Right click or R: shuriken at the screen centre (lock target if locked)',
+  'W A S D move · Space jump · Shift tap: dodge (i-frames) · hold Shift: sprint · hold Ctrl or toggle C: sneak',
+  'Left click: shadow swipe (tap ×3 = combo); hold: charge — you can step slowly while holding it; release = charge spin',
+  'E: shuriken (the lock target if locked, else at the screen centre)',
   'Q / middle click: lock nearest screen centre; aim nearer another target and press again to switch, otherwise unlock',
   'Parkour: jump onto a wall, crate or tree to climb (running into it does not start a climb)',
-  'E (or left click) when "Assassinate" shows: sneak up behind the unaware dummy (west); or get up the crates (north-east) or the cliff (far north, under its ledge) and plunge onto the one below — from a climb or a ledge hang, E lets go and plunges',
+  'Left click when "Assassinate" shows: sneak up behind the unaware dummy (west); or get up the crates (north-east) or the cliff (far north, under its ledge) and plunge onto the one below — from a climb or a ledge hang, left click lets go and plunges',
   'Swipes cut the sentry\'s red shurikens out of the air · Z: sentry on / off',
   'Fall from height and attack to dive: a drop attack hits hard where you land — miss and you are open. It needs a real height advantage (a roof, ledge, wall or a wall kick — never a jump from the same ground) · T: teleport onto the 4 m / 8 m platform (F1 shows the landing ring)',
   'Arrow turret (north, 18 m): draws for 0.9 s (telegraph), then looses an arrow every 3 s — dodge it, step aside in the last 0.25 s, or cut it with a swipe / spin · 5: turret on / off',
