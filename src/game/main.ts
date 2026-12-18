@@ -22,7 +22,6 @@ import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart'
 const stage = createStage();
 const level = components.buildLevel();
 const sim = new Sim(level);
-const gates = new GateController(sim); // fort gates close while a shogun is engaged
 const cam = new ThirdPersonCamera();
 const input = new Input(stage.canvas);
 // phone / tablet: floating joystick, tap-to-strike, minimal ink buttons (inactive on desktop)
@@ -35,6 +34,8 @@ const params = new URLSearchParams(location.search);
 const DEBUG_UI = import.meta.env.DEV || params.has('debug');
 const debugStart = resolveDebugStart(params, level, sim.physics);
 if (debugStart) applyDebugStart(level, debugStart);
+// after the debug start: the controller snapshots the arena seals into solids at construction
+const gates = new GateController(sim); // fort gates close while a shogun is engaged
 
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);

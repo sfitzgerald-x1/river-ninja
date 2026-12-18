@@ -49,3 +49,53 @@ describe('debug starts', () => {
     expect(resolveDebugStart(new URLSearchParams(''), level, phys)).toBeNull();
   });
 });
+
+describe('debug start review regressions (#96)', () => {
+  it('skipped forts lose their seals before the GateController snapshots them; later forts stay sealed', async () => {
+    const { Sim } = await import('../core/sim');
+    const { GateController } = await import('../core/gates');
+    const level = buildRiverValley();
+    if (level.forts.length < 2) return;
+    const sealBox = (f: (typeof level.forts)[number]) => ({ min: { ...f.courtyard.min }, max: { x: f.courtyard.min.x + 1, y: f.courtyard.min.y + 3, z: f.courtyard.min.z + 1 } });
+    const seal0 = sealBox(level.forts[0]);
+    level.forts[0].seal = [seal0];
+    level.forts[1].seal = [sealBox(level.forts[1])];
+    const sim = new Sim(level);
+    const sec = resolveDebugStart(new URLSearchParams('at=arena2'), level, sim.physics)!;
+    applyDebugStart(level, sec);
+    const gates = new GateController(sim);
+    expect(gates.isSealed(level.forts[0].id)).toBe(false);
+    expect(gates.isSealed(level.forts[1].id)).toBe(true);
+    expect(sim.physics.querySolids(seal0).some((s) => s.tag === 'seal')).toBe(false);
+  });
+
+  it('a y hint picks the floor at that height, not the roof above it', async () => {
+    const { groundAt } = await import('./debugStart');
+    const surfaces = [0, 50, 52.3];
+    const probe = {
+      terrainHeight: () => 0,
+      groundHeight: (_x: number, _z: number, fromY = Infinity) => ({ y: Math.max(...surfaces.filter((s) => s <= fromY)) }),
+    };
+    expect(groundAt(probe, 0, 0, 50).y).toBeCloseTo(50.05);
+    expect(groundAt(probe, 0, 0, 52.3).y).toBeCloseTo(52.35);
+  });
+
+  it('checkpoints and raw coordinates skip nothing unless &skip= says so; bossN skips the forts before it', () => {
+    const level = buildRiverValley();
+    const phys = new PhysicsWorld(level);
+    const cp = level.checkpoints[level.checkpoints.length - 1];
+    if (cp) expect(resolveDebugStart(new URLSearchParams(`at=cp${cp.id}`), level, phys)?.fortsBefore).toBe(0);
+    const { x, z } = level.spawns.player;
+    expect(resolveDebugStart(new URLSearchParams(`at=${x},${z}`), level, phys)?.fortsBefore).toBe(0);
+    expect(resolveDebugStart(new URLSearchParams(`at=${x},${z}&skip=1`), level, phys)?.fortsBefore).toBe(Math.min(1, level.forts.length));
+    if (level.forts.length >= 2) expect(resolveDebugStart(new URLSearchParams('at=boss2'), level, phys)?.fortsBefore).toBe(1);
+  });
+
+  it('rejects empty tokens and coordinates outside the level before probing physics', () => {
+    const level = buildRiverValley();
+    const phys = new PhysicsWorld(level);
+    for (const at of [',5', '5,', '1e12,0', '0,-1e12', `0,${level.bounds.max.y + 1000},0`, 'NaN,1']) {
+      expect(resolveDebugStart(new URLSearchParams(`at=${at}`), level, phys)).toBeNull();
+    }
+  });
+});

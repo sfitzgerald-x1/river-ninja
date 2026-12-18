@@ -357,7 +357,7 @@ export interface Level {
   /** Optional named debug starts (src/game/debugStart.ts; `?at=<id>` or the backquote menu in dev builds), e.g. the start
    *  of each leg or a platforming line. `pos` is snapped to the ground (its y is a hint for stacked floors); `yaw` faces
    *  the way on. The game also derives starts outside / inside every fort and at every checkpoint. Absent = derived only. */
-  sections?: { id: string; name: string; pos: Vec3; yaw: number }[];
+  sections?: { id: string; name: string; pos: Vec3; yaw: number; /** forts behind this start whose bosses are skipped (default 0) */ skip?: number }[];
   /** Optional walking paths for renderers (worn earth / stone washes, kept clear of ground foliage). Visual guidance only:
    *  physics, AI and validators never read these. Absent = none drawn. */
   paths?: LevelPath[];

@@ -5,6 +5,8 @@
 //                                 ?at=cp4 (checkpoint 4), ?at=start, or any authored Level.sections id
 //       ?at=x,z  /  ?at=x,y,z     raw world coordinates (snapped to the ground; y is a hint for stacked floors)
 //       &yaw=<degrees>            optional facing override
+//       &skip=<n>                 skip the first n forts' bosses (default: bossN / arenaN skip the forts before them;
+//                                 authored sections use their `skip`; checkpoints and raw coordinates skip nothing)
 // In-game: press ` (backquote) to open the section list (dev server, or any build with ?debug).
 // A debug start skips the bosses before the chosen section (they are not spawned and their exit seals open), and the run
 // is marked as practice: the end screen offers no share link.
@@ -28,9 +30,10 @@ export interface GroundProbe {
 
 const center = (b: { min: Vec3; max: Vec3 }): Vec3 => ({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: (b.min.z + b.max.z) / 2 });
 
-/** Stand at (x, z): the highest walkable surface at or a little above `hintY` (terrain when no hint). */
+/** Stand at (x, z): the highest walkable surface at most a little above `hintY` (so a hint at a lower floor never
+ *  picks the roof above it), or the top surface near the terrain when there is no hint. */
 export function groundAt(probe: GroundProbe, x: number, z: number, hintY?: number): Vec3 {
-  const from = (hintY ?? probe.terrainHeight(x, z)) + 2.5;
+  const from = hintY !== undefined ? hintY + 0.6 : probe.terrainHeight(x, z) + 2.5;
   const g = probe.groundHeight(x, z, from);
   const y = Number.isFinite(g.y) ? g.y : probe.terrainHeight(x, z);
   return { x, y: y + 0.05, z };
@@ -42,7 +45,7 @@ export function debugSections(level: Level, probe: GroundProbe): DebugSection[] 
   const out: DebugSection[] = [];
   out.push({ id: 'start', name: 'Run start', pos: { ...level.spawns.player }, yaw: level.spawns.playerYaw, fortsBefore: 0 });
   for (const s of level.sections ?? []) {
-    out.push({ id: s.id, name: s.name, pos: groundAt(probe, s.pos.x, s.pos.z, s.pos.y), yaw: s.yaw, fortsBefore: fortsBefore(level, s.pos) });
+    out.push({ id: s.id, name: s.name, pos: groundAt(probe, s.pos.x, s.pos.z, s.pos.y), yaw: s.yaw, fortsBefore: clampSkip(level, s.skip ?? 0) });
   }
   level.forts.forEach((f, i) => {
     const court = center(f.courtyard);
@@ -60,34 +63,32 @@ export function debugSections(level: Level, probe: GroundProbe): DebugSection[] 
     out.push({ id: `arena${i + 1}`, name: `${f.name}: inside the arena`, pos: inside, yaw: facing(inside), fortsBefore: i });
   });
   for (const c of level.checkpoints) {
-    out.push({ id: `cp${c.id}`, name: `Checkpoint ${c.id}`, pos: groundAt(probe, c.pos.x, c.pos.z, c.pos.y), yaw: level.spawns.playerYaw, fortsBefore: fortsBefore(level, c.pos) });
+    out.push({ id: `cp${c.id}`, name: `Checkpoint ${c.id}`, pos: groundAt(probe, c.pos.x, c.pos.z, c.pos.y), yaw: level.spawns.playerYaw, fortsBefore: 0 });
   }
   return out;
 }
 
-/** How many forts lie "behind" a point: forts whose courtyard is nearer the run start than the point along the route
- *  (approximated by straight-line distance from the player spawn). */
-function fortsBefore(level: Level, p: Vec3): number {
-  const s = level.spawns.player;
-  const d = (q: Vec3) => Math.hypot(q.x - s.x, q.z - s.z);
-  const dp = d(p);
-  let n = 0;
-  level.forts.forEach((f, i) => {
-    if (d(center(f.courtyard)) < dp) n = Math.max(n, i + 1);
-  });
-  return n;
-}
+const clampSkip = (level: Level, n: number): number => Math.max(0, Math.min(level.forts.length, Math.floor(n)));
 
 /** Parse `?at=` / `&yaw=`. Unknown ids return null (the game starts normally and logs the valid ids). */
 export function resolveDebugStart(params: URLSearchParams, level: Level, probe: GroundProbe): DebugSection | null {
   const at = params.get('at');
   if (!at) return null;
-  const nums = at.split(',').map(Number);
+  const parts = at.split(',');
   let sec: DebugSection | null = null;
-  if ((nums.length === 2 || nums.length === 3) && nums.every(Number.isFinite)) {
+  if (parts.length === 2 || parts.length === 3) {
+    // raw coordinates: reject empty tokens and anything outside the level before touching physics
+    const nums = parts.map((t) => (t.trim() === '' ? NaN : Number(t)));
     const [x, a, b] = nums;
-    const pos = nums.length === 2 ? groundAt(probe, x, a) : groundAt(probe, x, b, a);
-    sec = { id: at, name: `(${at})`, pos, yaw: level.spawns.playerYaw, fortsBefore: fortsBefore(level, pos) };
+    const z = nums.length === 2 ? a : b;
+    const y = nums.length === 3 ? a : undefined;
+    const bx = level.bounds;
+    const inside = nums.every(Number.isFinite) && x >= bx.min.x && x <= bx.max.x && z >= bx.min.z && z <= bx.max.z && (y === undefined || (y >= bx.min.y && y <= bx.max.y));
+    if (!inside) {
+      console.warn(`[debug start] ?at=${at} is not a point inside the level bounds; starting normally`);
+      return null;
+    }
+    sec = { id: at, name: `(${at})`, pos: groundAt(probe, x, z, y), yaw: level.spawns.playerYaw, fortsBefore: 0 };
   } else {
     sec = debugSections(level, probe).find((s) => s.id === at) ?? null;
     if (!sec) {
@@ -97,11 +98,14 @@ export function resolveDebugStart(params: URLSearchParams, level: Level, probe: 
   }
   const yaw = Number(params.get('yaw'));
   if (params.has('yaw') && Number.isFinite(yaw)) sec = { ...sec, yaw: (yaw * Math.PI) / 180 };
+  const skip = Number(params.get('skip'));
+  if (params.has('skip') && Number.isFinite(skip)) sec = { ...sec, fortsBefore: clampSkip(level, skip) };
   return sec;
 }
 
-/** Apply a debug start to the level BEFORE the player and enemies are created: move the player spawn, drop the bosses
- *  of the forts behind it, and open those forts' exit seals (so you can also walk back). */
+/** Apply a debug start to the level BEFORE the player, enemies and the GateController are created (the controller
+ *  snapshots seals into solids at construction): move the player spawn, drop the bosses of the forts behind it, and
+ *  open those forts' exit seals (so you can also walk back). */
 export function applyDebugStart(level: Level, sec: DebugSection): void {
   level.spawns.player = { ...sec.pos };
   level.spawns.playerYaw = sec.yaw;
