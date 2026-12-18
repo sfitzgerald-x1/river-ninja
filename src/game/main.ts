@@ -105,7 +105,9 @@ world.init(level, stage.scene, stage.renderer, sim.events);
 sim.events.on('gate', ({ fortId, closed, seal }) => (seal ? world.setSealOpen?.(fortId) : world.setGateClosed?.(fortId, closed)));
 const chars = components.createCharacterRenderer();
 chars.init(stage.scene);
-chars.attach?.(sim.events); // teleport / abilityUsed: the Phase launch and the Fire release, for the player's pose
+// the sim time an in-step event belongs to (the end of that step; slow-motion steps are shorter than FIXED_DT)
+let stepDt = FIXED_DT;
+chars.attach?.(sim.events, () => sim.time + stepDt); // teleport / abilityUsed: the Phase launch and the Fire release, for the player's pose
 const vfx = components.createVfx();
 vfx?.attach(sim.events);
 vfx?.init(stage.scene, stage.camera);
@@ -246,7 +248,8 @@ const loop = new Loop({
       // stepping out of the swipe: no player input yet (the camera still looks around)
       si = { ...emptyInput(), cameraYaw: i.cameraYaw, cameraPitch: i.cameraPitch, cameraPos: i.cameraPos, aimDir: i.aimDir };
     }
-    sim.step(si, FIXED_DT * scale);
+    stepDt = FIXED_DT * scale;
+    sim.step(si, stepDt);
     pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
     bells.step(player as BellPlayer, () => sim.context(si, FIXED_DT * scale)); // shrine bells: ability + full restore
     run.step(FIXED_DT * scale);

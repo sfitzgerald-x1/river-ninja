@@ -984,8 +984,11 @@ export interface CharacterRenderer {
   setGroundSampler?(sample: GroundSampler): void;
   /** Optional: subscribe to game events (e.g. `teleport` for a Phase step's real launch point and destination,
    *  `abilityUsed` for the Fire release). The game calls it once, right after `init`. Renderers must still work
-   *  from views alone when it is never called (POC pages without an event bus). */
-  attach?(events: EventBus<GameEvents>): void;
+   *  from views alone when it is never called (POC pages without an event bus).
+   *  `eventTime` (optional): the sim time an event emitted inside the current fixed step belongs to, i.e. the END of
+   *  that step (its state is what the next rendered views show). Valid while handling events raised by actors and
+   *  projectiles during `Sim.step`; renderers fall back to their own clock when it is absent. */
+  attach?(events: EventBus<GameEvents>, eventTime?: () => number): void;
   dispose(): void;
 }
 
