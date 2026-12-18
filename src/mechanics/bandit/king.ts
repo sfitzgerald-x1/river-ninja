@@ -32,7 +32,7 @@ import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, BANDIT_KING, COMBAT, MOVE } from '../shared/tuning';
 import { BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
-import { addActor, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
+import { addActor, duplicateFound, GONE_BOX, KING_OF_SQUAD, purgeEchoesOf, purgeStale, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
 
 const K = BANDIT_KING;
 export const KING_R = K.radius;
@@ -282,11 +282,18 @@ export class BanditKing implements BossActor {
 
   // ---------------------------------------------------------------- Actor basics
   bounds(): Box3 {
+    if (this.inert) return GONE_BOX;
     return this.boundsMemo.get(this.pos, KING_R, KING_H);
   }
   private readonly boundsMemo = new BoundsMemo();
+  /** K9.3: a duplicate King (a second one live in the sim for his group): nothing of him acts, is hit or is seen. */
+  private inert = false;
   alive(): boolean {
-    return this.health.alive;
+    return !this.inert && this.health.alive;
+  }
+  /** Contract `Actor.gone()`: a duplicate is removed after the actor loop (never the original, never his corpse). */
+  gone(): boolean {
+    return this.inert;
   }
   hp(): number {
     return this.health.hp;
@@ -306,6 +313,11 @@ export class BanditKing implements BossActor {
   }
   bossInfo(): { name: string; fortId: number; engaged: boolean; phase: 1 | 2 | 3; boss: BossId } {
     return { name: this.name, fortId: this.fortId, engaged: this.engaged, phase: this.phase, boss: this.boss };
+  }
+  /** K9: he is an opening — exactly the damage rule's openings (isOpen: a recovery, a throw's release, a stun — a wall or
+   *  a teeter — or a poise break), one predicate so the two never drift apart; his henchmen start no wind-up meanwhile. */
+  inOpening(): boolean {
+    return this.alive() && this.isOpen();
   }
   currentState(): KingState {
     return this.state;
@@ -537,7 +549,23 @@ export class BanditKing implements BossActor {
       this.placed = true;
       placeOnGround(ctx.physics, this.pos, KING_R);
     }
-    if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
+    if (this.inert) return;
+    if (!this.squad) {
+      // K9 / K9.3: ONE King per group. A predecessor that is no longer in the sim (removed without `retire`: the run
+      // resume re-spawns his group under the same ids) leaves nothing behind — its claims and echoes are purged and the
+      // newcomer takes its place silently; a second King LIVE IN THE SIM is a duplicate: inert, the original untouched
+      const sq = squadFor(ctx.physics, this.groupId);
+      const owner = KING_OF_SQUAD.get(sq);
+      if (owner && owner !== this && owner.alive() && ctx.actors.includes(owner as unknown as Actor)) {
+        this.inert = true;
+        duplicateFound(`Bandit King (the group's King is ${owner.id})`, this.id, this.groupId);
+        return;
+      }
+      purgeStale(sq, ctx.actors);
+      purgeEchoesOf(sq, this.id);
+      KING_OF_SQUAD.set(sq, this);
+      this.squad = sq;
+    }
     this.squad.join(this);
     this.health.tick(dt);
     this.stateTime += dt;
@@ -1942,6 +1970,10 @@ export class BanditKing implements BossActor {
   }
 
   view(): CharacterView {
+    const v = this.viewOf();
+    return this.inert ? { ...v, presence: 0, telegraph: undefined, telegraphCommitted: undefined } : v;
+  }
+  private viewOf(): CharacterView {
     // the velocity he actually EXECUTED this step (displacement / dt): a step-in shows its travel, a planted frame 0;
     // knockback velocity stays internal until it moves him (K8b.3)
     const dt = this.stepDt > 0 ? this.stepDt : 1;

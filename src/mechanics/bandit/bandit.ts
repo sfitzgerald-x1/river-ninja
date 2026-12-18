@@ -24,8 +24,8 @@ import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
-import { BANDIT, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
-import { ANIM_GET_UP, ANIM_KNOCKDOWN, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
+import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
+import { ANIM_GET_UP, ANIM_KNOCKDOWN, duplicateFound, KING_OF_SQUAD, purgeStale, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
 
 export const R = BODY_SIZE.ninja.radius;
 /** A mid-vault retarget's alternate touchdown lies within this (m, horizontal) / VAULT_ALT_DY (m) of the original. */
@@ -803,7 +803,23 @@ export class BanditActor implements EnemyActor {
     this.updateCount++;
     // GONE (despawned / fled / vault called off): fully inert — the Sim removes it after this step's actor loop.
     if (this.left) return;
-    if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
+    if (!this.squad) {
+      // K9.3: a predecessor under the same id that is no longer in the sim (removed without `retire`) leaves no claim;
+      // one LIVE IN THE SIM makes this newcomer a duplicate — inert at once (it never joins; the original keeps all)
+      const sq = squadFor(ctx.physics, this.groupId);
+      const prev = sq.members.get(this.id);
+      if (prev && prev !== this && prev.alive() && ctx.actors.includes(prev as unknown as Actor)) {
+        this.dead = true;
+        this.left = true;
+        duplicateFound('bandit', this.id, this.groupId);
+        return;
+      }
+      purgeStale(sq, ctx.actors);
+      const w = windupsOf(sq);
+      for (const id of [...w]) if (!sq.members.has(id) && id !== this.id) w.delete(id);
+      w.delete(this.id);
+      this.squad = sq;
+    }
     this.squad.join(this);
     this.health.tick(dt);
     this.steer.clearOutputs();
@@ -1348,6 +1364,7 @@ export class BanditActor implements EnemyActor {
     if (ctx.time < this.noStrikeUntil - 1e-9) return false; // an ambusher's first strike STARTS ≥ ambushNoStrike after the spring
     const w = windupsOf(sq);
     for (const id of w) if (!sq.members.get(id)?.alive()) w.delete(id);
+    if (BANDIT_KING.henchmen.holdInOpenings && KING_OF_SQUAD.get(sq)?.inOpening()) return false; // K9: his openings are his own
     if (w.size >= BANDIT.maxWindups) return false;
     if (!sq.canSlash(this.id, landAt)) return false;
     if (!sq.requestMelee(this.id)) return false;
