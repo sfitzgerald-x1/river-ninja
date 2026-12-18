@@ -38,9 +38,13 @@ describe('combat variety', () => {
     const at = (y: number) => ({ ...runner('idle', 0), pos: v3(0, y, -6) } as CharacterView);
     vfx.update(0.016, [at(20)], 0.1); expect(flakes().visible).toBe(false); // no level
     vfx.setLevel({ backdrop: { snow: { line: 10, full: 30 } } as Level['backdrop'] });
+    const motes = () => (scene.getObjectByName('Ink pollen') as T.Mesh<T.InstancedBufferGeometry>);
+    expect(motes().visible).toBe(false); // no level, no pollen either
     vfx.update(0.016, [at(5)], 0.2); expect(flakes().visible).toBe(false);
+    expect(motes().geometry.instanceCount).toBe(Math.round(900 * 0.85)); // full valley pollen below the snow line
     vfx.update(0.016, [at(20)], 0.3); expect(flakes().geometry.instanceCount).toBe(1000);
     vfx.update(0.016, [at(60)], 0.4); expect(flakes().geometry.instanceCount).toBe(2000);
+    expect(motes().visible).toBe(false); // no pollen in full snow
     vfx.setSnowIntensity(0.3); vfx.update(0.016, [at(5)], 0.5); expect(flakes().geometry.instanceCount).toBe(600);
     vfx.dispose(); expect(scene.getObjectByName('Ink snow')).toBeUndefined();
   });
@@ -1002,7 +1006,7 @@ describe('InkVfx', () => {
     bus.emit('shake', { trauma: 5 }); vfx.update(0.01, [], 0.24);
     expect(vfx.shakeOffset().x).not.toBe(0); bus.emit('playerRespawn', { pos });
     expect(vfx.shakeOffset()).toMatchObject(v3()); expect(stamps.count).toBe(0);
-    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(5); // four ink batches and the snow
+    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(6); // four ink batches, snow and pollen
     vfx.dispose(); expect(scene.children).toHaveLength(0);
   });
 
@@ -1199,7 +1203,7 @@ describe('InkVfx', () => {
   it('caps burst workloads and removes only the impacted trail', () => {
     const { bus, vfx, scene, stamps } = harness();
     for (let i = 0; i < 150; i++) bus.emit('land', { id: i, pos, impact: 25 });
-    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(5);
+    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(6);
     expect(stamps.count).toBeLessThanOrEqual(stamps.instanceMatrix.count);
     bus.emit('playerRespawn', { pos });
     for (let i = 1; i <= 2; i++) bus.emit('throw', { ownerId: 1, pos, vel: up, projectileId: i });

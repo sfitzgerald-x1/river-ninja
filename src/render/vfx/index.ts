@@ -9,7 +9,7 @@ import { SpeedLines, rush } from './rush';
 import { Encounters } from './encounters';
 import { PortalWarnings } from './portals';
 import { FireTell } from './fireTell';
-import { Snow } from './snow';
+import { Pollen, Snow } from './snow';
 import { snowAt } from '../../core/snow';
 
 // InkHud draws later. Keep the warning's full footprint above the centre
@@ -89,6 +89,8 @@ export class InkVfx implements VfxSystem {
   private drops?: Batch;
   private sample?: GroundSampler;
   private snow?: Snow;
+  private pollen?: Pollen;
+  private pollenOverride?: number;
   private scene?: T.Scene;
   private level?: Pick<Level, 'backdrop'>;
   private snowOverride?: number;
@@ -132,6 +134,13 @@ export class InkVfx implements VfxSystem {
   setLevel(level: Pick<Level, 'backdrop'>) { this.level = level; }
   /** Study pages: force a snow intensity 0..1, or undefined to follow the level again. */
   setSnowIntensity(intensity?: number) { this.snowOverride = intensity; }
+  /** Study pages: force the low-valley pollen 0..1, or undefined to follow the level again. */
+  setPollenIntensity(intensity?: number) { this.pollenOverride = intensity; }
+  /** Pollen fills the air below the snow line and thins out as the snow comes in. */
+  get pollenIntensity() {
+    if (this.pollenOverride !== undefined) return clamp(this.pollenOverride, 0, 1);
+    return this.level ? 0.85 * (1 - this.snowIntensity) : 0;
+  }
   /** This frame's falling-snow intensity, 0..1. */
   get snowIntensity() {
     if (this.snowOverride !== undefined) return clamp(this.snowOverride, 0, 1);
@@ -141,6 +150,7 @@ export class InkVfx implements VfxSystem {
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
     this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
     this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene;
+    this.pollen?.dispose(); this.pollen = new Pollen(scene);
     this.lines.init();
     this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length, 'stamps');
     this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons');
@@ -151,9 +161,9 @@ export class InkVfx implements VfxSystem {
   dispose() {
     for (const unsub of this.off) unsub();
     this.off.length = 0; this.clear(); this.lines.dispose();
-    this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose();
+    this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose();
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
-    this.snow = undefined; this.scene = undefined;
+    this.snow = this.pollen = undefined; this.scene = undefined;
   }
   private clear() {
     this.encounters?.clear();
@@ -1309,6 +1319,7 @@ export class InkVfx implements VfxSystem {
     this.motion(simDt);
     // Falling snow by altitude; at zero intensity it is hidden and costs nothing.
     this.snow?.update(this.snowIntensity, time, this.camera, this.scene?.fog);
+    this.pollen?.update(this.pollenIntensity, time, this.camera, this.scene?.fog);
     this.encounters!.begin(time);
     for (const w of this.warnings) {
       if (!w.remaining) continue;
