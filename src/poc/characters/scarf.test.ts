@@ -75,6 +75,61 @@ it.each(kicks)('keeps the full ribbon off both walls at $hz Hz (interpolated kic
   }
 });
 
+it.each([30, 60, 144])('lets the scarf follow a wall slide under a raised wall at %i Hz', (hz) => {
+  const r = rig(
+    { x: 34.6, y: 15, z: 90 },
+    {
+      settle: 0,
+      level(level) {
+        const wall = level.solids.find((s) => s.tag === 'wall' && s.box.max.x === 34)!;
+        wall.box.min.y = 12;
+        wall.box.max.y = 21;
+      },
+    },
+  );
+  r.p.vel.z = 3;
+  renderer.sync([], 0, 0);
+  const prev = new Vector3(),
+    a = new Vector3(),
+    b = new Vector3();
+  let frame = Math.ceil(hz / 60),
+    sliding = false,
+    lost = -1,
+    longest = 0;
+  for (let tick = 0; tick < 180; tick++) {
+    prev.copy(r.p.pos);
+    r.step({ down: ['forward'], yaw: -Math.PI / 2 });
+    for (; frame * 60 < (tick + 2) * hz; frame++) {
+      const view = r.p.view();
+      view.pos = new Vector3().lerpVectors(prev, view.pos, (frame * 60 - (tick + 1) * hz) / hz);
+      renderer.sync([view], 1 / hz, r.sim.time);
+      if (view.anim === 'wallSlide') sliding = true;
+      if (sliding && !view.wallNormal && lost < 0) lost = frame;
+      const mesh = ribbon();
+      const { position } = mesh.geometry.attributes;
+      let length = 0,
+        top = -Infinity,
+        pinned = 0;
+      for (let i = 0; i < position.count; i += 2) {
+        b.fromBufferAttribute(position, i).add(mesh.position);
+        if (i) length += b.distanceTo(a);
+        top = Math.max(top, b.y);
+        if (Math.abs(b.x - 34 - mesh.material.uniforms.width.value) < 0.005) pinned++;
+        a.copy(b);
+      }
+      longest = Math.max(longest, length);
+      if (lost < 0 || frame - lost < Math.round(0.533 * hz)) continue;
+      expect(top).toBeLessThan(7);
+      expect(pinned).toBe(0);
+      if (view.grounded) {
+        expect(longest).toBeLessThanOrEqual(3.04 + 0.001);
+        return;
+      }
+    }
+  }
+  throw new Error('Did not slide off the bottom edge');
+});
+
 it('swings the solid stroke around the neck through a 180-degree sprint reversal', () => {
   const r = rig({ x: 0, y: 0, z: 0 });
   const last = new Vector3(),

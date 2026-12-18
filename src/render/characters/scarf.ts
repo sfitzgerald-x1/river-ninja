@@ -28,6 +28,9 @@ export class Scarf {
   private wallPlane = 0;
   private wall = new T.Vector3();
   private wallHold = 0;
+  private wallY = 0;
+  private wallAlong = 0;
+  private wallExtent = 0;
   private sweep = 1;
   private windYaw = 0;
   private gustPhase = 0;
@@ -146,6 +149,14 @@ export class Scarf {
     const rise = smoothstep(0, reach, radius);
     return Math.max(0, collar + (head + 0.04 - collar) * rise - p.y);
   }
+  // The view gives us a normal but no solid bounds. Keep only the last
+  // observed contact patch, expanded by one ribbon reach in the face plane.
+  private onPatch(p: T.Vector3) {
+    return (
+      Math.abs(p.y - this.wallY) <= this.wallExtent &&
+      Math.abs(p.z * this.wall.x - p.x * this.wall.z - this.wallAlong) <= this.wallExtent
+    );
+  }
   update(v: CharacterView, neck: T.Vector3, yaw: number, dt: number, time: number, floor?: T.Plane) {
     // Cloth lags turns, but the back of the armour follows the actor.
     this.capeBack = undefined;
@@ -197,14 +208,20 @@ export class Scarf {
       this.wall.copy(n);
       this.wallPlane = n.x * v.pos.x + n.z * v.pos.z - BODY_SIZE[v.kind].radius + halfWidth;
       this.wallHold = player ? 1 : 0;
+      this.wallY = neck.y;
+      this.wallAlong = neck.z * n.x - neck.x * n.z;
+      this.wallExtent = len + halfWidth;
     } else if (this.wallHold > 0) {
       // Even a fully extended ribbon must clear the plane before release:
       // a kick-turn can swing the tip back after a momentary gap. The plane
       // already includes half-width. One second caps stale contact at corners.
-      const clear = neck.dot(this.wall) - this.wallPlane > len + 0.05;
-      // A mantle crosses over the lip; don't pin the tail to an infinite wall above it.
+      const gap = neck.dot(this.wall) - this.wallPlane;
+      // If the knot crosses behind the contact plane the player has passed
+      // an edge. Pulling the first link back to the face would stretch it.
       const detached = reset || v.grounded || v.anim === 'mantle' || surface !== null;
-      this.wallHold = detached || clear ? 0 : Math.max(0, this.wallHold - step);
+      let overlap = this.onPatch(neck);
+      for (let i = 1; !overlap && i < count; i++) overlap = this.onPatch(pts[i]);
+      this.wallHold = detached || gap < 0 || gap > len + 0.05 || !overlap ? 0 : Math.max(0, this.wallHold - step);
     }
     this.facing.setFromAxisAngle(T.Object3D.DEFAULT_UP, yaw);
     const fw = this.fw.set(0, 0, 1).applyQuaternion(this.facing),
@@ -355,9 +372,14 @@ export class Scarf {
           b.addScaledVector(floor.normal, Math.max(0, edge - floor.distanceToPoint(b)));
           if (pass === 4) prev[i].addScaledVector(floor.normal, Math.max(0, edge - floor.distanceToPoint(prev[i])));
         } else if (v.grounded) b.y = Math.max(b.y, v.pos.y + 0.105);
-        if (n) {
-          b.addScaledVector(n, Math.max(0, plane - b.dot(n)));
-          if (pass === 4) prev[i].addScaledVector(n, Math.max(0, plane - prev[i].dot(n)));
+        if (n && (v.wallNormal || this.onPatch(b))) {
+          // At a patch edge the preceding link can be behind the wall. On
+          // the final forward pass never stretch it to enforce a stale face.
+          const limit = !v.wallNormal && pass === 4 ? Math.min(plane, a.dot(n)) : plane;
+          b.addScaledVector(n, Math.max(0, limit - b.dot(n)));
+          if (pass === 4 && (v.wallNormal || this.onPatch(prev[i]))) {
+            prev[i].addScaledVector(n, Math.max(0, limit - prev[i].dot(n)));
+          }
         }
         if (clearPlayer) {
           b.y += this.liftTail(b, v, halfWidth);
