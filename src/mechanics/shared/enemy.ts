@@ -1,6 +1,6 @@
 // Enemy-side seams (3D): actor interfaces the game / other mechanics rely on, projectile + spawn factories,
 // HUD assembly. Owned by the mechanics lead.
-import type { Actor, EnemySpawn, Faction, Fort, HitKind, HudView, Level, NinjaClass, ProjectileLike, ProjectileView, SimContext } from '../../core/contract';
+import type { Actor, BossId, EnemySpawn, Faction, Fort, HitKind, HudView, Level, NinjaClass, ProjectileLike, ProjectileView, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { hash01 } from '../../core/math';
 import { CLASS_VARIANCE } from './tuning';
@@ -32,7 +32,8 @@ export const hasCorpse = (a: Actor): a is CorpseActor =>
 
 /** Implemented by the shogun. */
 export interface BossActor extends EnemyActor {
-  bossInfo(): { name: string; fortId: number; engaged: boolean; phase: 1 | 2 | 3 };
+  /** `boss`: which of the run's bosses (HudView.boss.id, bossEngaged.boss); absent on the legacy shogun. */
+  bossInfo(): { name: string; fortId: number; engaged: boolean; phase: 1 | 2 | 3; boss?: BossId };
 }
 
 export const isBossActor = (a: Actor): a is BossActor => isEnemyActor(a) && typeof (a as Partial<BossActor>).bossInfo === 'function';
@@ -132,7 +133,7 @@ export function buildHudView(actors: readonly Actor[], player: Actor | null, pau
     if (!isBossActor(a) || !a.alive()) continue;
     const info = a.bossInfo();
     if (info.engaged) {
-      boss = { name: info.name, hp: a.hp(), maxHp: a.maxHp() };
+      boss = { name: info.name, hp: a.hp(), maxHp: a.maxHp(), ...(info.boss ? { id: info.boss } : {}) };
       break;
     }
   }
@@ -149,5 +150,7 @@ export function buildHudView(actors: readonly Actor[], player: Actor | null, pau
     paused,
     dead: p?.dead ?? (player ? !player.alive() : false),
     ...(p?.affordances ? { affordances: p.affordances } : {}),
+    ...(p?.abilities ? { abilities: p.abilities } : {}),
+    ...(p?.throwTarget !== undefined ? { throwTarget: p.throwTarget } : {}),
   };
 }
