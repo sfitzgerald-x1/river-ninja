@@ -5,6 +5,7 @@ import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
 import { bodyBox, PhysicsWorld } from '../core/physics';
 import { BODY, ENVELOPE, FEET_LIFT, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
 import { polyDist } from './riverValley';
+import { roofProblems } from './roofs';
 import { footprintGrade, terrainRangeExact } from './terrain';
 import { DEEP_MIN, RiverIndex, WADE_MAX } from './water';
 
@@ -111,6 +112,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   }
   if (!opts.skipGaps) out.push(...gapProblems(level.solids, phys));
   out.push(...treeProblems(level, phys));
+  out.push(...roofProblems(level, phys));
 
   // ------------------------------------------------------------------ actors on the ground
   const rivers = level.rivers.filter((r) => r.points.length >= 2 && r.widths.length === r.points.length && r.surfaceY.length === r.points.length).map((r) => new RiverIndex(r));

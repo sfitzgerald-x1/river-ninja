@@ -11,3 +11,4 @@ export { DEEP_MIN, deepWaterBoxes, HAZARD_CEILING, RiverIndex, WADE_MAX } from '
 export { bridge, crate, house, lowWall, type BridgeOpts, type HouseOpts, type Side } from './structures';
 export { PAINT, rectXZ, TerrainComposer, type Blend, type RectXZ } from './terrain';
 export { validateLevel, type ValidateOptions } from './validate';
+export { NINJA_LINKS, roofGraph, roofProblems, type GroundAccess, type LinkKind, type RoofGraph, type RoofLink, type RoofSurface } from './roofs';

@@ -31,6 +31,8 @@ export function checkRoute(level: Level, route: RoutePoint[], label: string, phy
     let gapLen = 0;
     let inGap = false;
     let gapDone = false;
+    /** A walk leg that drops more than 1 m is airborne past that edge: its grade is checked only up to the edge. */
+    let airborne = false;
     let fail: string | null = null;
     for (let k = 1; k <= n && !fail; k++) {
       const x = a.x + ((b.x - a.x) * k) / n;
@@ -59,7 +61,8 @@ export function checkRoute(level: Level, route: RoutePoint[], label: string, phy
         else if (move === 'climb' && bigRises === 1) fail = climbStartProblem(phys, a, b, x, z, prev, k, n);
       }
       const onSolid = g.solid !== null || phys.querySolids(box3(x - 0.05, g.y - 0.05, z - 0.05, x + 0.05, g.y + 0.01, z + 0.05)).some((s) => s.box.max.y >= g.y - 0.05);
-      if (!fail && move !== 'gap' && !onSolid) {
+      if (move === 'walk' && g.y < prev - 1) airborne = true;
+      if (!fail && move !== 'gap' && !onSolid && !airborne) {
         // footprint-wide grade (the core blocks sustained walking up > ≈ 50°): ≤ 35° + 0.5 with margin
         const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
         const gr = footprintGrade(t, x, z, (b.x - a.x) / len, (b.z - a.z) / len);

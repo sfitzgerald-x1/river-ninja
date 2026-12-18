@@ -18,6 +18,13 @@ export interface HouseOpts {
   overhang?: number;
   /** A deeper roof overhang on one side with a 'shadow' zone under it. */
   veranda?: Side;
+  /**
+   * A covered breezeway: the roof slab runs on over the gap on this side up to `to` (a neighbour's wall line, x or z),
+   * with a 'shadow' zone under it — a level walk across to a taller neighbour whose eave is a ledge grab above.
+   */
+  breezeway?: { side: Side; to: number };
+  /** Sides whose roof edge is flush with the wall (no overhang): a clean edge a climber can grab from below. */
+  flush?: Side[];
   group?: number;
 }
 
@@ -33,12 +40,23 @@ export function house(b: LevelBuilder, o: HouseOpts): number {
   const v = 1.8;
   const ex: Record<Side, number> = { '+z': oh, '-z': oh, '+x': oh, '-x': oh };
   if (o.veranda) ex[o.veranda] = v;
+  for (const s of o.flush ?? []) ex[s] = 0;
+  if (o.breezeway) {
+    const s = o.breezeway.side;
+    ex[s] = s === '+z' ? o.breezeway.to - rect.z1 : s === '-z' ? rect.z0 - o.breezeway.to : s === '+x' ? o.breezeway.to - rect.x1 : rect.x0 - o.breezeway.to;
+  }
   b.solid(box3(rect.x0 - ex['-x'], top, rect.z0 - ex['-z'], rect.x1 + ex['+x'], top + roofT, rect.z1 + ex['+z']), 'roof', { tag: 'roof', group: o.group });
   if (o.veranda) {
     const s = o.veranda;
     const zr =
       s === '+z' ? rectXZ(rect.x0, rect.z1, rect.x1, rect.z1 + v) : s === '-z' ? rectXZ(rect.x0, rect.z0 - v, rect.x1, rect.z0) : s === '+x' ? rectXZ(rect.x1, rect.z0, rect.x1 + v, rect.z1) : rectXZ(rect.x0 - v, rect.z0, rect.x0, rect.z1);
     b.zone('shadow', box3(zr.x0, floor - 0.3, zr.z0, zr.x1, top, zr.z1), 'veranda');
+  }
+  if (o.breezeway) {
+    const s = o.breezeway.side;
+    const t = o.breezeway.to;
+    const zr = s === '+z' ? rectXZ(rect.x0, rect.z1, rect.x1, t) : s === '-z' ? rectXZ(rect.x0, t, rect.x1, rect.z0) : s === '+x' ? rectXZ(rect.x1, rect.z0, t, rect.z1) : rectXZ(t, rect.z0, rect.x0, rect.z1);
+    b.zone('shadow', box3(zr.x0, floor - 0.3, zr.z0, zr.x1, top, zr.z1), 'breezeway');
   }
   return top + roofT;
 }

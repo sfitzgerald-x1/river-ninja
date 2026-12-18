@@ -81,6 +81,8 @@ describe('water hazards with the real swimmer', () => {
     const r = swim({ x: -10, z: 40 }, { x: 8, z: 40 }, 6);
     expect(r.damage).toBe(0);
     expect(r.died).toBe(false);
+    expect(r.swam, 'it actually swam').toBeGreaterThan(0);
+    expect(r.end.x, 'and crossed').toBeGreaterThan(6);
   });
 
   it('down the river toward the south mouth: one pip and back to the bank before the world clamp', () => {

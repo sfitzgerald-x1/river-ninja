@@ -296,6 +296,31 @@ describe('level health with real actors', () => {
     expect(notes.length).toBeLessThanOrEqual(2);
   });
 
+  for (const [row, x] of [
+    ['west', -70],
+    ['east', -38.5],
+  ] as const)
+    it(`rooftop run, ${row} row: the real player grabs an eave from the ground, leaps the roofs, grabs the storehouse from the breezeway, drops and leaps on`, () => {
+      const { sim, player } = world({ player: true });
+      const route: RoutePoint[] = [
+        { x, z: -251 },
+        { x, z: -244, move: 'jumpUp', note: 'flush gable end 3.5 m above the ground (ledge grab)' },
+        { x, z: -233, move: 'gap', gap: 'run', note: 'leap to the next roof' },
+        { x, z: -226, note: 'along the breezeway roof' },
+        { x, z: -221, move: 'jumpUp', note: 'storehouse eave 3 m above the breezeway' },
+        { x, z: -210, move: 'gap', gap: 'run', note: 'drop 3 m and leap to the next roof' },
+        { x, z: -199, move: 'gap', gap: 'run', note: 'leap to the last roof' },
+      ];
+      player!.teleport({ x, y: sim.physics.groundHeight(x, -251).y + 0.02, z: -251 }, sim.context(emptyInput(), FIXED_DT), 0);
+      settle(sim, 10);
+      const tops: number[] = [];
+      const r = driveRoute(sim, player!, route, { arrive: 0.8, onStep: (_s, p, leg) => void (tops[leg] = p.motor.pos.y) });
+      expect(r.failure).toBeNull();
+      expect(r.damage).toBe(0);
+      expect(player!.motor.pos.y, 'ends on the last roof').toBeGreaterThan(4.4);
+      expect(Math.max(...tops.filter(Number.isFinite))).toBeGreaterThan(7.4); // was on the storehouse roof
+    }, 60000);
+
   it('the real player drives the whole main route (no enemies): every leg, every checkpoint, no damage', () => {
     const { sim, player } = world({ player: true });
     settle(sim);

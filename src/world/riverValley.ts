@@ -182,7 +182,7 @@ export const MAIN_ROUTE: RoutePoint[] = [
   P(122, 78),
   P(92, 80),
   P(78, 126, 'walk', 'north end of the bench'),
-  P(58, 130, 'walk', 'drop 12 m off the cliff band (no fall damage)'),
+  P(58, 129, 'walk', 'drop 12 m off the cliff band (no fall damage)'),
   P(30, 138),
   P(23, 140, 'walk', 'bridge 3 abutment'),
   P(-14, 140, 'bridge', 'bridge 3'),
@@ -344,6 +344,7 @@ const HERON: FortOpts = {
   wallHeight: 8,
   towers: { size: 6, extra: 4 },
   gate: { side: '-z', width: 4.5, height: 4.2 },
+  towerRoof: 'walkable',
   wallWalks: ['+x', '-x'],
   gallery: '+z',
   boss: { id: 900, groupId: 50, yaw: Math.PI },
@@ -495,21 +496,30 @@ function deepPools(b: LevelBuilder, river: River, bounds: Box3): void {
 // ---------------------------------------------------------------------------------------------- region 1
 function village(b: LevelBuilder): void {
   const y = VILLAGE.y;
-  // two rows of houses facing a 24 m street (x −66 … −42); the west row has verandas over the street (shadow)
+  // Two rows of houses facing a 24 m street (x −66 … −42), verandas over the street (shadow). Rooftop playground:
+  //  - each row is a roof chain: 4 m gaps between the flush gable ends (a leap), eaves 3.5 m above the ground there —
+  //    the gable ends are flush with the wall (an overhang's underside stops the hang: measured with the real player);
+  //  - the middle house of each row is a 6 m storehouse (roof 7.5 m): reached from its south neighbour, whose roof
+  //    runs on as a covered breezeway to the storehouse wall (eave 3 m above it = ledge grab), and left by a 3 m drop
+  //    and a leap to the north neighbour;
+  //  - crates against the end walls of each row are hop-up steps (crate 1.2 → flush edge 2.3 above it).
   let g = 1000;
   for (let i = 0; i < 5; i++) {
     const z = -243 + i * 11;
-    house(b, { cx: -71, cz: z, w: 8, d: 6, floorY: y, veranda: '+x', group: g++ });
-    house(b, { cx: -37.5, cz: z, w: 8, d: 6, floorY: y, veranda: '-x', group: g++ });
+    const tall = i === 2 ? { wallH: 6 } : {};
+    const bw = i === 1 ? { breezeway: { side: '+z' as const, to: -243 + 2 * 11 - 3.5 } } : {};
+    const flush: ('+z' | '-z')[] = ['+z', '-z'];
+    house(b, { cx: -71, cz: z, w: 8, d: 7, floorY: y, veranda: '+x', flush, group: g++, ...tall, ...bw });
+    house(b, { cx: -37.5, cz: z, w: 8, d: 7, floorY: y, veranda: '-x', flush, group: g++, ...tall, ...bw });
   }
   // crates to reach the roofs (crate 1.2 → roof 3.5 = ledge grab)
-  crate(b, -64.4, -245.6);
-  crate(b, -64.4, -201.6);
-  crate(b, -32.9, -221);
-  crate(b, -32.9, -199);
+  crate(b, -69, -247.1);
+  crate(b, -69, -194.9);
+  crate(b, -36.5, -247.1);
+  crate(b, -36.5, -194.9);
   // a larger farmhouse and a storehouse on the meadow
-  house(b, { cx: -86, cz: -270, w: 10, d: 7, group: g++ });
-  house(b, { cx: -20, cz: -196, w: 6, d: 6, floorY: y, group: g++ });
+  house(b, { cx: -86, cz: -270, w: 10, d: 7, flush: ['+z', '-z'], group: g++ });
+  house(b, { cx: -20, cz: -196, w: 6, d: 6, floorY: y, flush: ['+z', '-z'], group: g++ });
   // vault walls: across the south entrance and the north edge (gap for the street)
   lowWall(b, rectXZ(-64, -252.5, -46, -251.7), 1);
   lowWall(b, rectXZ(-95, -185.5, -66, -184.7), 1.1);
@@ -731,7 +741,7 @@ function gorge(b: LevelBuilder, river: River): void {
 // ---------------------------------------------------------------------------------------------- region 7
 function plateau(b: LevelBuilder): void {
   // shrine with a veranda (shadow), torii on the ridge path, lanterns and banners: the landmark seen from the falls
-  house(b, { cx: -82, cz: 262, w: 7, d: 6, veranda: '-z', group: 1100 });
+  house(b, { cx: -82, cz: 262, w: 7, d: 6, veranda: '-z', flush: ['+x', '-x'], group: 1100 });
   b.decorAt('torii', -70, 252, { yaw: 0, scale: 1.2 });
   b.decorAt('stoneLantern', -74, 256, {});
   b.decorAt('stoneLantern', -66, 256, {});

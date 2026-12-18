@@ -41,7 +41,7 @@ function mini(): Level {
     gallery: '+z',
     boss: { id: 900, groupId: 9, yaw: Math.PI },
   });
-  house(b, { cx: -30, cz: -40, w: 8, d: 6, veranda: '+x' });
+  house(b, { cx: -30, cz: -40, w: 8, d: 6, veranda: '+x', flush: ['+z', '-z'], group: 500 });
   lowWall(b, rectXZ(-10, -60, 10, -59.2));
   crate(b, 30, -60);
   b.squad(1, [
@@ -70,6 +70,35 @@ const expectProblem = (fn: (l: Level) => void, re: RegExp) => {
 };
 
 describe('validateLevel', () => {
+  it('rooftops: house roofs reachable, edges clean, no trap gaps between houses; fort upper circuits reachable', () => {
+    const houseRoof = (l: Level) => l.solids.find((s) => s.tag === 'roof' && l.solids.some((h) => h.tag === 'house' && h.group === s.group))!;
+    // clutter at an open roof edge (a post reaching 0.1 m above the roof, just outside its −x edge)
+    expectProblem((l) => {
+      const r = houseRoof(l).box;
+      l.solids.push({ id: 9990, box: box3(r.min.x - 0.4, -0.6, r.min.z + 1, r.min.x - 0.1, r.max.y + 0.1, r.min.z + 1.3), material: 'wood', tag: 'pillar' });
+    }, /roof \d+: edge fouled by solid 9990/);
+    // a 0.6 m gap between two houses traps a body
+    expectProblem((l) => {
+      const h = l.solids.find((s) => s.tag === 'house')!.box;
+      l.solids.push({ id: 9991, box: box3(h.max.x + 0.6, h.min.y, h.min.z, h.max.x + 5, h.max.y, h.max.z), material: 'plaster', tag: 'house', group: 9991 });
+    }, /traps a body/);
+    // a roof 6.5 m up with no crate or neighbour: out of reach
+    expectProblem((l) => {
+      const r = houseRoof(l);
+      const h = l.solids.find((s) => s.tag === 'house' && s.group === r.group)!;
+      h.box.max.y += 3;
+      r.box.min.y += 3;
+      r.box.max.y += 3;
+    }, /roof \d+: not reachable from the ground/);
+    // eaves on the towers (0.6 m overhang over the climb): the tower tops drop out of the fort circuit
+    expectProblem((l) => {
+      for (const t of l.solids.filter((s) => s.tag === 'tower')) {
+        const roof = l.solids.find((s) => s.tag === 'roof' && s.group === t.group && Math.abs(s.box.min.y - t.box.max.y) < 0.01 && s.box.min.x >= t.box.min.x && s.box.max.x <= t.box.max.x)!;
+        roof.box = box3(t.box.min.x - 0.6, t.box.max.y, t.box.min.z - 0.6, t.box.max.x + 0.6, t.box.max.y + 0.6, t.box.max.z + 0.6);
+      }
+    }, /fort 1: \d+ upper part\(s\) not reachable from the ground/);
+  });
+
   it('forts: every ground-level gate opening has a Fort.gate box that plugs it exactly', () => {
     expectProblem((l) => delete l.forts[0].gate, /gate opening but no Fort\.gate/);
     expectProblem((l) => (l.forts[0].gate!.max.y -= 1), /gap next to the gate/);

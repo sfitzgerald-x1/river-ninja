@@ -22,8 +22,9 @@ export interface FortOpts {
   /** Corner towers (size, extra height above the wall). */
   towers?: { size: number; extra: number } | false;
   /**
-   * Tower roofs: 'eaves' = a 0.6 m slab overhanging every face by 0.6 m (default); 'walkable' = a 0.4 m slab inset 1 m
-   * from every face, leaving a 1 m walkway round the tower top that a climber mantles onto (then steps onto the roof).
+   * Tower roofs: 'walkable' (default) = a 0.4 m slab inset 1 m from every face, leaving a 1 m walkway round the tower top
+   * that a climber mantles onto (then steps onto the roof); 'eaves' = a 0.6 m slab overhanging every face by 0.6 m (its
+   * top is out of reach from the tower face — the rooftop rules reject it).
    */
   towerRoof?: 'eaves' | 'walkable';
   /** Gate side, width and height. */
@@ -116,7 +117,7 @@ export function fort(b: LevelBuilder, o: FortOpts): FortResult {
       const tr = rectXZ(cx - h, cz - h, cx + h, cz + h);
       b.grounded(tr, H + towers.extra, 'plaster', { tag: 'tower', climbable: true, group: grp });
       const top = H + towers.extra;
-      if (o.towerRoof === 'walkable') b.solid(box3(tr.x0 + 1, top, tr.z0 + 1, tr.x1 - 1, top + 0.4, tr.z1 - 1), 'roof', { tag: 'roof', group: grp });
+      if (o.towerRoof !== 'eaves') b.solid(box3(tr.x0 + 1, top, tr.z0 + 1, tr.x1 - 1, top + 0.4, tr.z1 - 1), 'roof', { tag: 'roof', group: grp });
       else b.solid(box3(tr.x0 - 0.6, top, tr.z0 - 0.6, tr.x1 + 0.6, top + 0.6, tr.z1 + 0.6), 'roof', { tag: 'roof', group: grp });
     }
   }
