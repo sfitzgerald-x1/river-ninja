@@ -8,7 +8,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle, yawOf } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { deliverHit, Health, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
-import { isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
+import { hasCorpse, isEnemyActor, throwShuriken, type AlertReason, type CorpseActor, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
@@ -18,7 +18,7 @@ import { COMBAT, MOVE, NINJA, STEALTH } from '../shared/tuning';
 import { earsFor } from './ears';
 import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from './climb';
 import { GROUND, hopPose, navFor, PURSUIT, routeTicket, surfaceAt, type NavLink } from './nav';
-import { squadFor, type Squad } from './squad';
+import { squadFor, type Squad, type SquadMember } from './squad';
 import { slashReach, swipeReach, TACTICS } from './tactics';
 import { groundTop, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel } from './steer';
 
@@ -193,8 +193,7 @@ export class NinjaActor implements EnemyActor {
   private lookT = 0;
   private lookBase = 0;
   // S44 distraction habituation: impact points this guard went to inspect, repeats there, a glance and a scan
-  private inspected: { pos: Vec3; time: number }[] = [];
-  private repeats: number[] = [];
+  private inspected: { pos: Vec3; time: number; repeats: number[] }[] = [];
   private glanceT = 0;
   private glanceYaw = 0;
   private scanT = 0;
@@ -260,7 +259,7 @@ export class NinjaActor implements EnemyActor {
   // bodies, climbing
   private readonly bodiesSeen = new Set<number>();
   private bodyAt: Vec3 | null = null;
-  private bodyOf: NinjaActor | null = null;
+  private bodyOf: CorpseActor | null = null;
   private alertReason: AlertReason | null = null;
   private climb: ClimbPlan | null = null;
   private mantleFrom: Vec3 | null = null;
@@ -430,6 +429,9 @@ export class NinjaActor implements EnemyActor {
     this.meter = 1;
     this.sinceSeen = Math.min(this.sinceSeen, 0);
     if (this.aware === 'alert') return;
+    // S49: an alert ends any distraction scan / glance for good (the 30 s scan cooldown stays: no retrigger at once)
+    this.scanT = 0;
+    this.glanceT = 0;
     this.alertReason = reason;
     this.flourish = this.action === 'hurt' || this.action === 'stagger' ? 0 : NINJA_AI.alertFlourish;
     // (a blow from straight above gives no horizontal bearing: keep the current facing)
@@ -724,24 +726,28 @@ export class NinjaActor implements EnemyActor {
   private hearImpact(ctx: SimContext, im: { pos: Vec3; from: Vec3 | null }): void {
     const t = ctx.time;
     this.inspected = this.inspected.filter((s) => t - s.time <= NINJA_AI.habitMemory);
-    this.repeats = this.repeats.filter((r) => t - r <= NINJA_AI.habitMemory);
-    const same = this.inspected.some((s) => dist3(s.pos, im.pos) <= NINJA_AI.habitRadius);
+    // the repeat counter is PER inspected point: three different points repeated once each never add up to a scan
+    let same: (typeof this.inspected)[number] | null = null;
+    for (const s of this.inspected) if (dist3(s.pos, im.pos) <= NINJA_AI.habitRadius && (!same || dist3(s.pos, im.pos) < dist3(same.pos, im.pos))) same = s;
     if (!same) {
-      this.inspected.push({ pos: { ...im.pos }, time: t });
+      this.inspected.push({ pos: { ...im.pos }, time: t, repeats: [] });
       this.notice(ctx, im.pos, 'noise');
       return;
     }
-    this.repeats.push(t);
+    same.repeats = same.repeats.filter((r) => t - r <= NINJA_AI.habitMemory);
+    same.repeats.push(t);
+    // an active scan is not overridden by a glance (S49)
+    if (this.scanT > 0) return;
     // (one scan per habitMemory: after it, repeats on the spot only turn the head — it never pins the guard down)
     const canScan = t - this.lastScan > NINJA_AI.habitMemory && !!im.from && distXZ(im.from, im.pos) >= 0.3;
-    if (this.repeats.length < NINJA_AI.habitScanAfter || !canScan || !im.from) {
+    if (same.repeats.length < NINJA_AI.habitScanAfter || !canScan || !im.from) {
       if (distXZ(im.pos, this.pos) > 0.3) {
         this.glanceYaw = yawToward(this.pos, im.pos);
         this.glanceT = NINJA_AI.glanceTime;
       }
       return;
     }
-    this.repeats = [];
+    same.repeats = [];
     this.lastScan = t;
     this.scanYaw = yawToward(im.pos, im.from); // the line back along the path
     this.scanT = NINJA_AI.habitScanTime;
@@ -868,11 +874,13 @@ export class NinjaActor implements EnemyActor {
     const eye = this.eye();
     const f = forwardFromYaw(this.yaw);
     for (const a of sq.members.values()) {
-      if (a === this || a.alive() || !(a instanceof NinjaActor) || a.corpseExpired() || this.bodiesSeen.has(a.id)) continue;
+      // every class that leaves a corpse (blade, archer, phantom, heavy): `hasCorpse`, read only through Actor members
+      if (a === this || a.alive() || !isActorLike(a) || !hasCorpse(a) || a.corpseExpired() || this.bodiesSeen.has(a.id)) continue;
+      const diedAt = sq.deathTime(a.id, ctx.time);
       if (!this.bodyInView(ctx, a, eye, f)) continue;
       this.bodiesSeen.add(a.id);
       this.bodyAt = { ...a.pos };
-      this.bodyDiedAt = a.diedAt ?? ctx.time;
+      this.bodyDiedAt = diedAt;
       this.bodyOf = a;
       // a searching ninja keeps searching but goes to the body first (S18); others turn suspicious and walk to it
       if (this.aware === 'searching') this.arrived = false;
@@ -882,7 +890,7 @@ export class NinjaActor implements EnemyActor {
   }
 
   /** Is this corpse inside the vision cone (and its vertical limits), within range, with a clear line of sight? */
-  private bodyInView(ctx: SimContext, a: NinjaActor, eye: Vec3 = this.eye(), f: Vec3 = forwardFromYaw(this.yaw)): boolean {
+  private bodyInView(ctx: SimContext, a: Actor, eye: Vec3 = this.eye(), f: Vec3 = forwardFromYaw(this.yaw)): boolean {
     const c = { x: a.pos.x, y: a.pos.y + 0.3, z: a.pos.z };
     const dx = c.x - eye.x;
     const dy = c.y - eye.y;
@@ -2508,9 +2516,10 @@ export class NinjaActor implements EnemyActor {
     v.telegraphCommitted = this.commitCue();
     return v;
   }
-  /** The committed-strike cue: a slash wind-up past TACTICS.commitFrac with committed strikes on. */
+  /** The commit cue: a slash wind-up that a light hit will not interrupt (past commitFrac, or inside flinch immunity). */
   commitCue(): boolean {
-    return TACTICS.committed && !this.dead && this.committedWindup();
+    // S48: "a light hit will NOT interrupt this attack", whatever the reason — committed strike or flinch immunity
+    return !this.dead && this.action === 'windup' && (this.flinchImmunity > 0 || (TACTICS.committed && this.committedWindup()));
   }
 
   /** Corpse has been on the ground for NINJA.corpseTime (the game may stop drawing it). */
@@ -2523,6 +2532,8 @@ export class NinjaActor implements EnemyActor {
 export const createNinja = (spawn: EnemySpawn, _level: Level, deps: EnemyDeps): NinjaActor => new NinjaActor(spawn, deps);
 
 export const isNinja = (a: Actor): a is NinjaActor => a instanceof NinjaActor;
+/** Squad members are Actors in practice (blades, archers, phantoms, heavies); the narrow SquadMember type lacks faction. */
+const isActorLike = (m: SquadMember): m is SquadMember & Actor => 'faction' in m && 'bounds' in m;
 
 /** Yaw a ninja is facing, as a forward vector (debug draw helper). */
 export const ninjaForward = (n: NinjaActor): Vec3 => forwardFromYaw(n.yaw);

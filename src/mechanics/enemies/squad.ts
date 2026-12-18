@@ -24,6 +24,13 @@ const H = BODY_SIZE.ninja.height;
 
 export class Squad {
   readonly members = new Map<number, SquadMember>();
+  /** First step any member saw each fallen member dead (a body's "time of death" for body discovery; any class). */
+  private readonly deaths = new Map<number, number>();
+  deathTime(id: number, now: number): number {
+    let t = this.deaths.get(id);
+    if (t === undefined) this.deaths.set(id, (t = now));
+    return t;
+  }
   /** Ids holding a melee token (≤ NINJA.meleeTokens). */
   readonly melee = new Set<number>();
   /** Ids holding a throw token (≤ NINJA.throwTokens). */
@@ -163,6 +170,13 @@ export class Squad {
   private budgetAt = NaN;
   private budgetLeft = 0;
   private stepChecks0 = 0;
+  /**
+   * S47: an unfinished repair search (the step's check budget ran out) resumes where it stopped — pass and candidate —
+   * while the centre, the base bearing and the member's own bearing are unchanged; and the member that ran out goes to
+   * the back of the next step's queue, so every member gets its turn.
+   */
+  private readonly cursors = new Map<number, { pass: number; k: number; cx: number; cy: number; cz: number; base: number; mine: number }>();
+  private queueAfter: number | null = null;
 
   /**
    * Ring assignment (TACTICS.exposure). STABLE (S34): a ringer keeps its previous bearing while that bearing is still
@@ -246,6 +260,11 @@ export class Squad {
     // S36: no standable point anywhere round this centre (a pillar, a tower top): everyone holds — no searches at all
     const ringEmpty = !!phys && this.ringEmpty(phys, radius);
     const overBudget = () => this.candidateChecks - this.stepChecks0 >= TACTICS.ringCheckBudget;
+    // S47: rotate the queue — start after the member that last ran out of budget
+    if (this.queueAfter !== null) {
+      const i = todo.indexOf(this.queueAfter);
+      if (i >= 0) todo.push(...todo.splice(0, i + 1));
+    }
     for (const m of todo) {
       // S36: a member whose last full search found nothing keeps HOLDING its footing for ringFailCache (until the
       // centre moves materially); then at most ringRepairBudget retries per step — the rest hold until a later one
@@ -266,12 +285,24 @@ export class Squad {
       for (let k = 0; k < n; k++) cands.push(base + k * step);
       cands.sort((a, b) => Math.abs(angleDiff(a, mine)) - Math.abs(angleDiff(b, mine)));
       const near = (y: number) => Math.abs(angleDiff(y, mine)) <= (TACTICS.ringRepairArcDeg * Math.PI) / 180;
+      // resume an unfinished search (S47) when nothing it depends on has changed
+      const cur = this.cursors.get(m);
+      const resume = cur && Math.hypot(cur.cx - c.x, cur.cz - c.z) < 0.5 && Math.abs(cur.cy - c.y) < 0.5 && cur.base === base && cur.mine === mine ? cur : null;
+      this.cursors.delete(m);
+      let stopped: { pass: number; k: number } | null = null;
       // nearby first (inner, then outer at about the same bearing), only then across the circle: a repair is a short
       // move, not a run round the player (S34)
-      for (const [outer, nearOnly] of [[false, true], [true, true], [false, false], [true, false]] as const) {
-        for (const y of cands) {
+      const passes = [[false, true], [true, true], [false, false], [true, false]] as const;
+      for (let pi = resume ? resume.pass : 0; pi < passes.length && !done && !stopped; pi++) {
+        const [outer, nearOnly] = passes[pi];
+        for (let k = resume && pi === resume.pass ? resume.k : 0; k < cands.length; k++) {
+          const y = cands[k];
           if (nearOnly && !near(y)) break;
-          if (overBudget()) break; // out of this step's checks: hold; it searches again on a later step
+          if (!nearOnly && near(y)) continue; // (already tried in the near pass)
+          if (overBudget()) {
+            stopped = { pass: pi, k }; // out of this step's checks: hold; resume here on a later step
+            break;
+          }
           if (!clearOf(y, outer)) continue;
           const q = this.feasible(phys, at(y, outer ? radius + TACTICS.outerRingStep : radius), placed);
           if (!q) continue;
@@ -279,10 +310,11 @@ export class Squad {
           done = true;
           break;
         }
-        if (done) break;
       }
-      if (!done && overBudget()) {
-        // out of this step's checks (not a failed search): hold this step, search again on a later one
+      if (!done && stopped) {
+        // out of this step's checks (not a failed search): hold this step, resume the search on a later one
+        this.cursors.set(m, { ...stopped, cx: c.x, cy: c.y, cz: c.z, base, mine });
+        this.queueAfter = m;
         const slot = this.fallback(phys, m, placed);
         placed.push(slot);
         this.slots.set(m, slot);
