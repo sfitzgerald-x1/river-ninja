@@ -97,15 +97,16 @@ function pull() {
 export class Batch {
   readonly mesh: T.InstancedMesh<T.PlaneGeometry, T.ShaderMaterial>;
   private params: T.InstancedBufferAttribute;
-  private texture: T.Texture;
-  constructor(scene: T.Scene, readonly capacity: number, ribbon: boolean) {
-    this.texture = ribbon ? pull() : atlas();
+  private texture?: T.Texture;
+  // Decals borrow the air stamps' atlas. Only the batch that painted it owns its lifetime.
+  constructor(scene: T.Scene, readonly capacity: number, ribbon: boolean, stamps?: Batch) {
+    if (!stamps) this.texture = ribbon ? pull() : atlas();
     const geometry = new T.PlaneGeometry(1, 1, ribbon ? 80 : 1, 1);
     this.params = new T.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(T.DynamicDrawUsage);
     geometry.setAttribute('params', this.params);
     const material = new T.ShaderMaterial({
       transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true, toneMapped: false,
-      uniforms: { brush: { value: this.texture } },
+      uniforms: { brush: { value: stamps?.texture ?? this.texture } },
       vertexShader: `
         attribute vec4 params;
         varying vec4 dye;
@@ -138,8 +139,8 @@ export class Batch {
     this.mesh.setColorAt(0, new T.Color());
     this.mesh.instanceColor!.setUsage(T.DynamicDrawUsage);
     this.mesh.count = 0; this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = ribbon ? 6 : 7;
-    this.mesh.name = ribbon ? 'Ink ribbons' : 'Ink stamps';
+    this.mesh.renderOrder = stamps ? 5 : ribbon ? 6 : 7;
+    this.mesh.name = stamps ? 'Ink decals' : ribbon ? 'Ink ribbons' : 'Ink stamps';
     scene.add(this.mesh);
   }
 
@@ -156,6 +157,6 @@ export class Batch {
   }
   dispose() {
     this.mesh.removeFromParent(); this.mesh.dispose(); this.mesh.material.dispose();
-    this.mesh.geometry.dispose(); this.texture.dispose();
+    this.mesh.geometry.dispose(); this.texture?.dispose();
   }
 }
