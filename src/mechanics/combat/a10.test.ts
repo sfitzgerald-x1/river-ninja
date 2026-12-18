@@ -203,3 +203,58 @@ describe('A10 finishable (the fallback until the receivers publish it)', () => {
     expect(finishable(stub({ anim: 'idle', finishable: true }))).toBe(true); // the receiver's own flag wins
   });
 });
+
+describe('A10 rulings: recovery-cancel finishers, Berserk spill from tier 2, launched range', () => {
+  useDepth(ALL_ON);
+  const act = (w: Arena) => (w.kit.combat as unknown as { action: { kind: string; t: number; spec: { startup: number; active: number } } | null }).action;
+  it('cancelsRecovery: a finisher starts out of the RECOVERY of a swing that hit — never during its start-up or active frames', () => {
+    const w = arena([dummy(50, AT(-20, 1.6), { hp: 999, ...ALERT })]);
+    w.step(view(w, ['attack']));
+    markFinishable(w.ds[0]);
+    // start-up / active: no prompt
+    let a = act(w);
+    while (a && a.t < a.spec.startup + a.spec.active - 1e-9) {
+      expect(hud(w).prompt).toBeNull();
+      w.step(view(w));
+      a = act(w);
+    }
+    w.step(view(w));
+    expect(act(w)?.kind).toBe('swipe'); // still in its recovery
+    expect(hud(w).prompt).toBe('Finish');
+    w.step(view(w, ['attack']));
+    expect(ev(w, 'finisher')).toHaveLength(1);
+    w.step(view(w), stepAt(REWARD.finisher.duration) + 1);
+    expect(w.ds[0].alive()).toBe(false);
+  });
+  it(`Berserk spill: an ORDINARY kill below tier ${REWARD.spill.berserkFromTier} gives none; a FINISHER always does`, () => {
+    const w = arena();
+    w.step(view(w, ['ability1' as Action]));
+    w.step(view(w), stepAt(ABILITY.berserk.duration) + 2); // Berserk ran out: its cooldown runs
+    const d1 = new TrainingDummy(dummy(61, { x: w.p.pos.x, y: w.p.pos.y, z: w.p.pos.z + 1.6 }, { hp: 1, ...ALERT }));
+    w.sim.add(d1);
+    w.step(view(w, ['attack']));
+    w.step(view(w), 40);
+    expect((ev(w, 'inkSpill')[0] as { berserk: number }).berserk).toBe(0);
+    const d2 = new TrainingDummy(dummy(62, { x: w.p.pos.x, y: w.p.pos.y, z: w.p.pos.z + 1.6 }, { hp: 50, ...ALERT }));
+    w.sim.add(d2);
+    markFinishable(d2);
+    finish(w);
+    expect((ev(w, 'inkSpill')[1] as { berserk: number }).berserk).toBeGreaterThan(0);
+  });
+  it('a LAUNCHED target is finishable while its feet are ≤ 2.5 m above the player\'s (horizontal range 2.2 m)', () => {
+    class Hover extends TrainingDummy {
+      override update(): void {}
+    }
+    for (const [h, want] of [
+      [2.0, 'Finish'],
+      [3.0, null],
+    ] as const) {
+      const w = arena();
+      const d = new Hover(dummy(70, { x: w.p.pos.x, y: w.p.pos.y + h, z: w.p.pos.z + 1.6 }, ALERT));
+      w.sim.add(d);
+      markFinishable(d);
+      w.step(view(w), 2);
+      expect(hud(w).prompt, `${h} m up`).toBe(want);
+    }
+  });
+});

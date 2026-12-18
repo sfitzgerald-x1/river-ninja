@@ -19,7 +19,7 @@ import { describe, expect, it } from 'vitest';
 import { createNinja } from '../enemies';
 import { createPlayer } from '../player';
 import type { PlayerOptions } from '../shared/player';
-import { berserkFireSpamBot, berserkMashBot, berserkThrowSpamBot, decentBot, finisherFisherBot, fireHoldMashBot, gauntletRow, hintFor, mash4Bot, rewardRow, runGauntlet, skilledBot, spamBot, stepSpamBot, streakHolderBot, withAbilities, withAbilityMash } from './bench';
+import { lowHpLoneTarget, withLaunchFinish, berserkFireSpamBot, berserkMashBot, berserkThrowSpamBot, decentBot, finisherFisherBot, fireHoldMashBot, gauntletRow, hintFor, mash4Bot, rewardRow, runGauntlet, skilledBot, spamBot, stepSpamBot, streakHolderBot, withAbilities, withAbilityMash } from './bench';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const MEASURE = env.MEASURE === '1';
@@ -79,9 +79,9 @@ describe('the gauntlet gates', () => {
     run('SPAM + all three (taps)', withAbilityMash(spamBot));
     run('FINISHER FISHER', finisherFisherBot);
     run('STREAK HOLDER (decent, safe)', streakHolderBot);
-    run('DECENT + all three', withAbilities(decentBot(hintFor())));
-    run('SKILLED + all three', withAbilities(skilledBot(hintFor())));
-    run('SKILLED, no abilities', skilledBot(hintFor()), []);
+    run('DECENT + all three', withLaunchFinish(withAbilities(decentBot(hintFor())), lowHpLoneTarget));
+    run('SKILLED + all three', withLaunchFinish(withAbilities(skilledBot(hintFor())), lowHpLoneTarget));
+    run('SKILLED, no abilities', withLaunchFinish(skilledBot(hintFor()), lowHpLoneTarget), []);
     console.log(['── A10 GAUNTLET (three 4-squads, 40 distinct seeds, 0–3 frame reaction delay)', ...rows.map(([k, g]) => gauntletRow(k, g)), '── A10 reward per row (medians per run)', ...rows.map(([k, g]) => rewardRow(k, g))].join('\n'));
     expect(rows).toHaveLength(7);
   }, 3_600_000);

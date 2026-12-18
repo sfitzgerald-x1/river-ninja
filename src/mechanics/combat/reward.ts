@@ -54,7 +54,7 @@ export class StreakState {
  * in progress, the remainder carried into the next; the Phase invisibility's refill (banked while invisible, applied
  * when it ends); Berserk's cooldown — never while it is active, at most REWARD.spill.berserkCap off one cooldown.
  */
-export function inkSpill(ab: AbilityState, mul: number): { fire: number; phase: number; berserk: number } {
+export function inkSpill(ab: AbilityState, mul: number, berserkOk = true): { fire: number; phase: number; berserk: number } {
   const S = REWARD.spill;
   // FIRE
   let f = S.fire * mul;
@@ -88,7 +88,7 @@ export function inkSpill(ab: AbilityState, mul: number): { fire: number; phase: 
   }
   // BERSERK
   let berserk = 0;
-  if (ab.unlocked('berserk') && ab.berserkLeft <= 0 && ab.berserkCd > EPS) {
+  if (berserkOk && ab.unlocked('berserk') && ab.berserkLeft <= 0 && ab.berserkCd > EPS) {
     berserk = Math.min(S.berserk * mul, ab.berserkCd, Math.max(0, S.berserkCap - ab.berserkSpillTaken));
     ab.berserkCd -= berserk;
     ab.berserkSpillTaken += berserk;

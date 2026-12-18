@@ -911,27 +911,68 @@ export const mash4Bot: BotMaker = () => {
 };
 /** A10 FINISHER FISHER: fights only to create and take finishers — the heavy to break an enemy, the button on the
  *  'Finish' prompt at once; otherwise keeps 3 m off and dodges tells (decent timing). */
-export const finisherFisherBot: BotMaker = (rng) => {
+export const finisherFisherBot: BotMaker = (rng) => withLaunchFinish(decentNoSwing(rng), (s, near) => s.dist(near) < 2.2 && !THREAT.has(near.anim))(rng);
+/** (the fisher's base: decent's dodging and approach, never a swing of its own) */
+const decentNoSwing = (rng: Rng): BotMaker => {
   const decent = decentBot(NO_RHYTHM)(rng);
-  let lastHeavy = -Infinity;
-  return (s) => {
-    const near = nearest(s);
-    if (!near) return emptyInput();
-    if (s.prompt === 'Finish') return s.aim(s.chest(near), [], ['attack']);
+  return () => (s) => {
     const i = decent(s);
-    if (i.pressed.dodge) return i;
-    if (s.dist(near) < 2.6 && !THREAT.has(near.anim) && s.t - lastHeavy > 0.9) {
-      lastHeavy = s.t;
-      return s.aim(s.chest(near), [], ['heavy']);
-    }
     (i.pressed as Record<string, boolean>).attack = false;
     return i;
   };
 };
+/**
+ * A10: wrap a bot with THE LAUNCHER → FINISHER play: when `start(s, near)` holds it opens with light, light, heavy (the
+ * launcher: the window the bot itself opened is anticipated — plan §11.17) and presses the button on the 'Finish'
+ * prompt (out of the launcher's recovery, REWARD.finisher.cancelsRecovery); any 'Finish' prompt is always taken.
+ */
+export const withLaunchFinish =
+  (inner: BotMaker, start: (s: BotSense, near: CharacterView) => boolean): BotMaker =>
+  (rng) => {
+    const bot = inner(rng);
+    let phase = 0; // 0 idle · 1 light one sent · 2 light two sent · 3 launcher sent (waiting for the prompt)
+    let at = -Infinity;
+    let lights = 0;
+    return (s) => {
+      for (const e of s.events) if (e.type === 'swipe' && e.p.ownerId === s.me.id && phase > 0 && phase < 3) lights = Math.max(lights, (e.p.comboIndex as number) + 1);
+      const near = nearest(s);
+      if (!near) {
+        phase = 0;
+        return bot(s);
+      }
+      if (s.prompt === 'Finish') {
+        phase = 0;
+        return s.aim(s.chest(near), [], ['attack']);
+      }
+      if (phase === 0 && start(s, near)) {
+        phase = 1;
+        at = s.t;
+        lights = 0;
+        return s.aim(s.chest(near), [], ['attack']);
+      }
+      if (phase === 1 && lights >= 1 && s.t - at >= 0.26) {
+        phase = 2;
+        at = s.t;
+        return s.aim(s.chest(near), [], ['attack']);
+      }
+      if (phase === 2 && lights >= 2 && s.t - at >= 0.26) {
+        phase = 3;
+        at = s.t;
+        return s.aim(s.chest(near), [], ['heavy']);
+      }
+      if (phase > 0 && s.t - at > 1.4) phase = 0; // (the string fell apart: back to the inner bot)
+      if (phase > 0) return s.aim(s.chest(near));
+      return bot(s);
+    };
+  };
+/** A10: the bench standard's finisher play for decent / skilled / the streak holder — at ≤ 3 pips, a target ALONE within
+ *  reach (no other enemy within 4 m of it), not winding up: launcher → finisher. */
+export const lowHpLoneTarget = (s: BotSense, near: CharacterView): boolean =>
+  s.hp <= 3 && s.dist(near) < 2.2 && !THREAT.has(near.anim) && s.enemies.filter((n) => n !== near && Math.hypot(n.pos.x - near.pos.x, n.pos.z - near.pos.z) < 4).length === 0;
 /** A10 STREAK HOLDER: decent with everything, takes every finisher, and while holding a tier backs off from two or more
  *  enemies within 3 m (safety first: the streak ends only when hit). */
 export const streakHolderBot: BotMaker = (rng) => {
-  const inner = withAbilities(decentBot(NO_RHYTHM))(rng);
+  const inner = withLaunchFinish(withAbilities(decentBot(NO_RHYTHM)), lowHpLoneTarget)(rng);
   let streak = 0;
   return (s) => {
     for (const e of s.events) {

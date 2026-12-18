@@ -78,6 +78,8 @@ export const CUE_FINISH = 'finish' as ControlCue;
 export const TIER3_PERK = { on: false };
 /** A10: the finisher itself (tests of what a plain swing does to a downed / launched enemy switch it off). */
 export const FINISHER = { on: true };
+/** A10: a launched target is finishable while its feet are at most this far above the player's (m). */
+const LAUNCHED_FINISH_RISE = 2.5;
 /** Sword hits (the bleeding boss's beads are taken by the sword only). */
 const SWORD_KINDS = new Set(['swipe', 'spin', 'heavy', 'launcher', 'sprintSlash', 'legSweep', 'drop']);
 export const CUE_LAUNCHER: ControlCue = 'launcher';
@@ -596,7 +598,7 @@ export class PlayerCombat implements PlayerCombatModule {
       shuriken: this.ammo,
       shurikenMax: COMBAT.shurikenMax,
       charge: this.chargeNow,
-      prompt: this.assassin && this.action === null ? 'Assassinate' : this.finishTarget && this.action === null ? ('Finish' as never) : null,
+      prompt: this.assassin && this.action === null ? 'Assassinate' : this.finishTarget && (this.action === null || this.recoveryCancelsToFinisher()) ? ('Finish' as never) : null,
       lockOn: this.lock.target ? (this.lockUnseen && this.lockSeen ? { ...this.lockSeen } : chestOf(this.lock.target)) : null,
       throwTarget: this.throwTargetNow,
       abilities: this.ab.views(),
@@ -862,7 +864,9 @@ export class PlayerCombat implements PlayerCombatModule {
     this.assassin = !jumpCancelled && this.action === null ? this.opening(ctx, self, motor) : null;
     // A10: the FINISHER prompt — only where no assassination prompt shows (assassination keeps priority)
     // (on the ground only: the execution is rooted — an air attack on a launched enemy stays a juggle)
-    this.finishTarget = FINISHER.on && !jumpCancelled && this.action === null && !this.assassin && !this.casting && motor.grounded && canStartAttack(motor) ? this.findFinishable(ctx, self, motor) : null;
+    // (REWARD.finisher.cancelsRecovery: also from the RECOVERY of a ground move of his that hit — never its start-up or
+    // active frames — the sweep / launcher / heavy that opened the window flows into the execution)
+    this.finishTarget = FINISHER.on && !jumpCancelled && (this.action === null || this.recoveryCancelsToFinisher()) && !this.assassin && !this.casting && motor.grounded && canStartAttack(motor) ? this.findFinishable(ctx, self, motor) : null;
     const attackedBefore = this.lastAttackAt;
     if (!jumpCancelled) this.useAbilities(ctx, self, motor);
     const before = this.action;
@@ -1029,7 +1033,7 @@ export class PlayerCombat implements PlayerCombatModule {
     if (!this.lock.target && lockable > 0 && pickLockTarget(ctx, self, ctx.input)) out.push('lockOn');
     if (this.lock.target && this.lock.switchCandidate(ctx, self)) out.push('switchTarget');
     if (this.assassin && this.action === null) out.push(this.assassin.kind === 'behind' ? 'assassinate' : 'plunge');
-    else if (this.finishTarget && this.action === null) out.push(CUE_FINISH);
+    else if (this.finishTarget && (this.action === null || this.recoveryCancelsToFinisher())) out.push(CUE_FINISH);
     else if (!a && this.dropReady(ctx, self, motor)) out.push('dropAttack');
     if (free && this.cutWouldLand(ctx, self, motor)) out.push('cutArrow');
     if (telegraph && d.allowDodge !== false && (motor.mode === 'ground' || motor.mode === 'air' || motor.mode === 'slide')) out.push('dodge');
@@ -1438,8 +1442,9 @@ export class PlayerCombat implements PlayerCombatModule {
       this.assassin = null;
       return;
     }
-    // A10: the FINISHER replaces the swing when its prompt shows
-    if (!a && this.finishTarget && input.pressed.attack) {
+    // A10: the FINISHER replaces the swing when its prompt shows (also out of a hitting move's recovery)
+    if ((!a || this.recoveryCancelsToFinisher()) && this.finishTarget && input.pressed.attack) {
+      this.action = null;
       this.startFinisher(ctx, self, motor, this.finishTarget);
       return;
     }
@@ -2882,6 +2887,14 @@ export class PlayerCombat implements PlayerCombatModule {
     this.streak.best = Math.max(this.streak.best, Math.floor(n));
   }
 
+  /** A10: may the current action's RECOVERY be cancelled into a finisher (a ground swipe-family move that hit an enemy,
+   *  past its start-up and active frames)? */
+  private recoveryCancelsToFinisher(): boolean {
+    const a = this.action;
+    if (!REWARD.finisher.cancelsRecovery || a?.kind !== 'swipe' || a.air) return false;
+    return (a.connected || !!a.hitEnemy) && a.t >= a.spec.startup + a.spec.active - EPS;
+  }
+
   /** The finishable enemy in front: within REWARD.finisher.range, inside the soft cone around the camera (or the live
    *  lock), in sight — the nearest. */
   private findFinishable(ctx: SimContext, self: PlayerActor, motor: MotorView): Actor | null {
@@ -2893,8 +2906,9 @@ export class PlayerCombat implements PlayerCombatModule {
     for (const a of ctx.actors) {
       if (a === self || !a.alive() || a.faction === self.faction || cheapBodyless(a)) continue;
       const c = chestOf(a);
-      const dist = Math.hypot(c.x - o.x, c.z - o.z);
+      const dist = Math.hypot(c.x - o.x, c.z - o.z); // (horizontal: a LAUNCHED target is executed out of the air …)
       if (dist > bestD + EPS) continue;
+      if (a.pos.y - motor.pos.y > LAUNCHED_FINISH_RISE + EPS) continue; // (… while its feet are ≤ 2.5 m above his)
       if (a !== lt) {
         const off = Math.abs(Math.atan2(Math.sin(yawToward(o, c) - ctx.input.cameraYaw), Math.cos(yawToward(o, c) - ctx.input.cameraYaw)));
         if (off > COMBAT.softHalfAngle + EPS) continue;
@@ -2968,7 +2982,8 @@ export class PlayerCombat implements PlayerCombatModule {
     const tier = this.streak.tier;
     ctx.events.emit('playerKill' as never, { targetId: h.targetId, weight: REWARD.streak.weight[before], tier, streak: this.streak.count, how } as never);
     ctx.events.emit('streak' as never, { count: this.streak.count, tier } as never);
-    const g = inkSpill(this.ab, (how === 'finisher' ? REWARD.spill.finisherMul : 1) * REWARD.streak.spillMul[before]);
+    // (an ORDINARY kill speeds Berserk only from streak tier REWARD.spill.berserkFromTier; a finisher always does)
+    const g = inkSpill(this.ab, (how === 'finisher' ? REWARD.spill.finisherMul : 1) * REWARD.streak.spillMul[before], how === 'finisher' || before >= REWARD.spill.berserkFromTier);
     ctx.events.emit('inkSpill' as never, { pos: h.pos, tier: before, fire: g.fire, phase: g.phase, berserk: g.berserk } as never);
     if (how === 'finisher') this.heal(ctx, self, REWARD.streak.finisherHeal[before], 'finisher');
   }
