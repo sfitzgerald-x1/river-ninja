@@ -167,6 +167,53 @@ describe('3D character renderer', () => {
       renderer.dispose();
     }
   });
+  it('tracks a 60 Hz archer turn across 30–50 m without batching facing or the scarf knot', async () => {
+    const renderer = new InkCharacterRenderer();
+    renderer.init(new T.Scene());
+    await renderer.ready;
+    const me = hero(),
+      v: CharacterView = { ...hero(), kind: 'ninja', id: 4, anim: 'walk', ninjaClass: 'archer' };
+    // The last four samples fall just past 45 m, spanning one sparse pose.
+    const turn = [85, 77.5, 67, 57.4, 49, 42.5];
+    let previous = 85,
+      peak = 0,
+      previousMain = 85,
+      peakMain = 0;
+    try {
+      for (let tick = 0; tick <= 120; tick++) {
+        const distance = 30 + tick / 6;
+        const degrees = turn[Math.max(0, Math.min(tick - 90, turn.length - 1))];
+        v.animTime = tick * FIXED_DT;
+        v.yaw = T.MathUtils.degToRad(degrees);
+        v.vel.x = Math.sin(v.yaw);
+        v.vel.z = Math.cos(v.yaw);
+        v.pos.x += v.vel.x * FIXED_DT;
+        v.pos.z += v.vel.z * FIXED_DT;
+        me.pos.x = v.pos.x;
+        me.pos.z = v.pos.z - distance;
+        renderer.sync([me, v], FIXED_DT, v.animTime);
+        const a = renderer['actors'].get(v.id)!;
+        const facing = T.MathUtils.radToDeg(a.root.rotation.y);
+        peak = Math.max(peak, Math.abs(facing - previous));
+        previous = facing;
+        // ceae7b1 sampled every other frame beyond 45 m.
+        if (distance <= 45 || (tick + 1 + v.id) % 2 === 0) {
+          peakMain = Math.max(peakMain, Math.abs(degrees - previousMain));
+          previousMain = degrees;
+        }
+        const knot = new T.Vector3(0, 0, -0.24)
+          .applyMatrix4(a.rig.parts.neck.matrixWorld)
+          .applyAxisAngle(new T.Vector3(0, 1, 0), v.yaw)
+          .add(a.root.position);
+        expect(a.scarf.mesh.position.distanceTo(knot), `knot at ${distance} m`).toBeLessThan(1e-6);
+        expect(facing, `yaw at ${distance} m`).toBeCloseTo(degrees, 6);
+      }
+      expect(peakMain).toBeCloseTo(20.1);
+      expect(peak).toBeLessThanOrEqual(peakMain);
+    } finally {
+      renderer.dispose();
+    }
+  });
   it('holds settled silk on the moving knot, then wakes it without a history kick on a tell', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();

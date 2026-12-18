@@ -74,15 +74,17 @@ class ActorInk {
       !v.feint &&
       !v.charge &&
       !v.phased;
-    // Moving a boss root alone would drag its world-locked feet. Rotation
-    // and starts/stops matter even when the current velocity is zero.
+    // A held pose can translate, but a turn needs the live neck socket
+    // and scarf history. Even straight movement can drag planted feet.
+    const straight = v.yaw === this.lastYaw;
     const planted = this.kind === 'shogun' || this.variant === 'heavy';
     if (
       dt > 0 &&
       offBeat &&
       quiet &&
       this.lastAnim === v.anim &&
-      (!planted || (v.yaw === this.lastYaw && this.root.position.equals(v.pos))) &&
+      straight &&
+      (!planted || this.root.position.equals(v.pos)) &&
       this.pending + this.clothDebt + dt <= 0.067 &&
       (v.presence ?? 1) === 1 &&
       this.previousPresence === 1 &&
@@ -96,7 +98,7 @@ class ActorInk {
       this.wash.flash.value = clamp(v.hitFlash, 0, 1);
       return;
     }
-    this.scarf.still = !this.wash.lineWeight.value && quiet && (v.presence ?? 1) === 1;
+    this.scarf.still = !this.wash.lineWeight.value && quiet && straight && (v.presence ?? 1) === 1;
     this.lastAnim = quiet ? v.anim : undefined;
     this.lastYaw = v.yaw;
     // Pose and effects consume all elapsed time once. Only cloth carries
