@@ -355,8 +355,17 @@ export interface PlayerActor extends Actor {
   /** Stealth state for enemy perception (see perception.ts). */
   stealth(): StealthProfile;
   hud(): PlayerHud;
-  /** Teleport, restore HP, clear states; emits `playerRespawn`. */
+  /** Teleport, restore HP, clear states; emits `playerRespawn`. Also resets the hazard-return anchors (below). */
   respawn(pos: Vec3, ctx: SimContext): void;
+  /**
+   * Move every hazard-return anchor (shore, last safe ground, checkpoint / respawn point) to the nearest valid return
+   * pose to the player's current position (RETURN_POSE; within MOVE.safeReturnRadius); when none validates nothing
+   * changes. It also clears the current plain checkpoint (the next one reached takes over and emits its id once, also
+   * if it is the one held before). No event, heal, velocity or health change; idempotent. `respawn` already does this. The game shell calls
+   * it after placing the player at a resume pose, so a hazard soon afterwards returns him there and not to the last
+   * plain checkpoint of his previous life.
+   */
+  resetHazardReturnAnchors(): void;
   /** Optional: the third-person camera of the last input (InputState.cameraPos / cameraYaw), for perception.inPlayerView(). */
   camera?(): PlayerCamera | null;
   /**
