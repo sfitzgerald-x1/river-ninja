@@ -13,40 +13,51 @@ export const BOSS_HEIGHT = BODY_SIZE.shogun.height;
 /** Chest height above the feet (60 % of the body, as targeting.chestOf): origin of his sweep and wall checks. */
 export const CHEST_HEIGHT = BOSS_HEIGHT * 0.6;
 
-/** v1 attacks (v2 adds 'thrust' and the anti-air 'upSlash'). */
-export type AttackId = 'sweep' | 'slam';
+/** Sweep + slam from phase 1; thrust + anti-air ('upSlash') from phase 2. */
+export type AttackId = 'sweep' | 'slam' | 'thrust' | 'upSlash';
 
 export interface AttackDef {
   id: AttackId;
   /** Active-phase animation (the telegraph is always 'windup'). */
-  anim: 'sweep' | 'slam';
-  /** `enemyTelegraph.kind`. */
-  telegraphKind: 'sweep' | 'slam';
+  anim: 'sweep' | 'slam' | 'thrust' | 'attack';
+  /** `enemyTelegraph.kind` (the anti-air uses 'slash'). */
+  telegraphKind: 'sweep' | 'slam' | 'thrust' | 'slash';
+  /** First phase in which he uses it. */
+  minPhase: 1 | 2;
+  /** Active time (s): the strike frames, or the dash duration for the thrust. */
   /** Phase-1 telegraph (s); phase 3 multiplies it by SHOGUN.enrageTelegraphMul (telegraphFor). */
   telegraph: number;
   active: number;
   recover: number;
   damage: number;
   knockback: number;
-  /** He picks it when the player's feet are within `range` m (horizontal, centre to centre)… */
+  /** He picks it when the player's feet are within `rangeMin`…`range` m (horizontal, centre to centre)… */
+  rangeMin: number;
   range: number;
   /** …and within this angle (radians) of his facing. */
   cone: number;
 }
 
-const { sweep, slam } = SHOGUN;
+const { sweep, slam, thrust, upSlash } = SHOGUN;
 const DEG = Math.PI / 180;
+/** Sweep → sweep chain (phase 2+): telegraph of the chained second sweep (× enrage in phase 3) and its chance (SHOGUN). */
+export const CHAIN_TELEGRAPH = sweep.chainTelegraph;
+export const CHAIN_CHANCE = sweep.chainChance;
+/** A thrust ends in a wall stun when a wall contact's normal opposes the dash by more than this (deg). */
+export const WALL_STUN_ANGLE_DEG = 45;
 
 export const ATTACKS: Readonly<Record<AttackId, AttackDef>> = {
   sweep: {
     id: 'sweep',
     anim: 'sweep',
     telegraphKind: 'sweep',
+    minPhase: 1,
     telegraph: sweep.telegraph,
     active: sweep.active,
     recover: sweep.recover,
     damage: sweep.damage,
     knockback: sweep.knockback,
+    rangeMin: 0,
     range: sweep.range,
     cone: (sweep.arcDeg / 2) * DEG, // "inside his front 160°"
   },
@@ -54,15 +65,57 @@ export const ATTACKS: Readonly<Record<AttackId, AttackDef>> = {
     id: 'slam',
     anim: 'slam',
     telegraphKind: 'slam',
+    minPhase: 1,
     telegraph: slam.telegraph,
     active: slam.active,
     recover: slam.recover,
     damage: slam.damage,
     knockback: slam.knockback,
+    rangeMin: 0,
     range: slam.range,
     cone: slam.halfAngleDeg * DEG,
   },
+  thrust: {
+    id: 'thrust',
+    anim: 'thrust',
+    telegraphKind: 'thrust',
+    minPhase: 2,
+    telegraph: thrust.telegraph,
+    active: thrust.dashTime,
+    recover: thrust.recover,
+    damage: thrust.damage,
+    knockback: thrust.knockback,
+    rangeMin: thrust.rangeMin,
+    range: thrust.rangeMax,
+    cone: thrust.halfAngleDeg * DEG,
+  },
+  upSlash: {
+    id: 'upSlash',
+    anim: 'attack',
+    telegraphKind: 'slash',
+    minPhase: 2,
+    telegraph: upSlash.telegraph,
+    active: upSlash.active,
+    recover: upSlash.recover,
+    damage: upSlash.damage,
+    knockback: upSlash.knockback,
+    rangeMin: 0,
+    range: upSlash.radius, // horizontal; only against a player whose feet are > maxTargetHeight above his
+    cone: Math.PI, // overhead: any direction
+  },
 };
+
+/** Thrust hit capsule for the current step: from his chest to `thrust.reach` m ahead along his (locked) yaw. */
+export function thrustCapsule(feet: Vec3, yaw: number): { a: Vec3; b: Vec3; radius: number } {
+  const f = forwardFromYaw(yaw);
+  const a = { x: feet.x, y: feet.y + CHEST_HEIGHT, z: feet.z };
+  return { a, b: { x: a.x + f.x * thrust.reach, y: a.y, z: a.z + f.z * thrust.reach }, radius: thrust.radius };
+}
+
+/** Anti-air sphere centre: `upSlash.lift` m above his feet. */
+export function upSlashCenter(feet: Vec3): Vec3 {
+  return { x: feet.x, y: feet.y + upSlash.lift, z: feet.z };
+}
 
 /** Sweep volume: horizontal wedge from his chest, only `bandHeight` tall from his feet (a jump clears it). */
 export function sweepWedge(feet: Vec3, yaw: number): Wedge {
@@ -100,7 +153,7 @@ export function reachableSlamCenter(physics: PhysicsWorld, feet: Vec3, yaw: numb
 }
 
 /** Telegraph seconds for an attack in a phase (the real duration sent in enemyTelegraph). */
-export const telegraphFor = (a: AttackDef, phase: 1 | 2 | 3): number => a.telegraph * (phase === 3 ? SHOGUN.enrageTelegraphMul : 1);
+export const telegraphFor = (a: AttackDef, phase: 1 | 2 | 3, chained = false): number => (chained ? CHAIN_TELEGRAPH : a.telegraph) * (phase === 3 ? SHOGUN.enrageTelegraphMul : 1);
 
 /** Engage vision (SHOGUN). */
 export const BOSS_VISION: VisionParams = { range: SHOGUN.engageRange, halfAngleDeg: SHOGUN.visionHalfAngleDeg, upDeg: SHOGUN.visionUpDeg, downDeg: SHOGUN.visionDownDeg, eyeHeight: SHOGUN.eyeHeight };
