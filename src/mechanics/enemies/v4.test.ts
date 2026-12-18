@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EnemySpawn, HitKind, Solid } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
-import { box3, distXZ } from '../../core/math';
+import { box3, boxesOverlap as boxesOverlapT, distXZ } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import { KNOCKDOWN, LAUNCH, NINJA } from '../shared/tuning';
 import { NINJA_AI, NinjaActor, Squad, squadFor } from './index';
@@ -1395,46 +1395,77 @@ describe('v5.1 — ambush trigger, discovery, evidence order, lethal hits, roste
       expect(p.z, `order ${order}`).toBeCloseTo(6, 6);
     }
   });
-  it('6: a mixed blade / bandit group is not supported — one dev warning; the blades spring as their own group', () => {
+  it('6: a mixed blade / bandit group is not supported — one dev warning from EXPLICIT ambush metadata; the blades spring as their own group', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const w = setup([amb(900, -4, 6)], at(0, 0, -20), flatLevel());
-    // a bandit of the same group, ambush-marked (its own module; main's bandit does not read `ambush` yet, so the
-    // field rn/bandit's BanditActor carries is set here — only its presence matters to the blades)
-    const bandit = createBandit(spawn(910, at(4, 0, 6), PI, { groupId: 40, ambush: road(0, 0), class: 'bandit' }), w.sim.physics.level, { shuriken: stubShuriken });
-    (bandit as unknown as { ambush: unknown }).ambush ??= road(0, 0);
-    w.sim.add(bandit);
+    // an ORDINARY bandit of the same group that merely has an isLurking() method: no warning (v5.2)
+    const plain = createBandit(spawn(911, at(8, 0, 6), PI, { groupId: 40, class: 'bandit' }), w.sim.physics.level, { shuriken: stubShuriken });
+    (plain as unknown as { isLurking: () => boolean }).isLurking = () => false;
+    w.sim.add(plain);
     w.run(0.05);
     w.player.pos = at(0, 0, -2);
     w.step();
-    w.player.pos = at(0, 0, -1);
-    w.step();
-    expect(w.events('ambush').length).toBeGreaterThanOrEqual(1); // the blades' own event (the bandit may emit its own)
-    expect(w.ninjas.find((n) => n.id === 900)!.ambushPhase()).not.toBe('hidden');
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('mixes blades')).length).toBe(0);
+    // an ambush-marked bandit (its level spawn carries `ambush`): one warning; the blades are their own group
+    const v = setup([amb(900, -4, 6)], at(0, 0, -20), flatLevel());
+    const bs = spawn(910, at(4, 0, 6), PI, { groupId: 40, ambush: road(0, 0), class: 'bandit' });
+    v.sim.physics.level.spawns.enemies.push(bs);
+    v.sim.add(createBandit(bs, v.sim.physics.level, { shuriken: stubShuriken }));
+    v.run(0.05);
+    v.player.pos = at(0, 0, -2);
+    v.step();
+    v.player.pos = at(0, 0, -1);
+    v.step();
+    expect(v.events('ambush').length).toBeGreaterThanOrEqual(1);
+    expect(v.ninjas.find((n) => n.id === 900)!.ambushPhase()).not.toBe('hidden');
     expect(warn.mock.calls.filter((c) => String(c[0]).includes('mixes blades')).length).toBe(1);
     warn.mockRestore();
   });
-  it('7: a launch whose descent is blocked by a hazard (the lift removed under it) never freezes: it lands on safe footing within 2 m, or falls', () => {
-    const run = (zoneHalf: number) => {
-      const w = setup([spawn(900, at(0, 3, 0), PI)], at(0, 3, -1.6), flatLevel([], [zone('killVolume', box3(-zoneHalf, -1, -zoneHalf, zoneHalf, 1, zoneHalf))]));
-      w.sim.physics.setDynamicSolids([{ ...solid(box3(-3, 0, -3, 3, 3, 3), 'wood'), tag: 'lift' }]);
-      w.run(0.05);
-      const n = w.ninjas[0];
+  it('2b (v5.2): a lethal swipe on a SOLO lurker emits no ambush cue (nobody is left to rise)', () => {
+    const w = setup([amb(900, -4, 6)], at(0, 0, -20), flatLevel());
+    w.run(0.05);
+    const n = w.ninjas[0];
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 999, knockback: 0 }));
+    w.step();
+    expect(n.alive()).toBe(false);
+    expect(w.events('ambush')).toHaveLength(0);
+  });
+  it('7 (v5.2): a launch whose descent is held by a hazard (the lift removed) is never teleported — the guard lets go after 0.3 s and it FALLS; never through a wall, onto a separate platform or into a body', () => {
+    const launcher = (w: ReturnType<typeof setup>, n: NinjaActor) => {
       const h = makeHit(w.player, n, { kind: 'launcher' as HitKind, damage: 1, knockback: 0, heavy: true }) as ReturnType<typeof makeHit> & { launch?: number };
       h.launch = LAUNCH.vy;
       deliverHit(w.ctx(), n, h);
-      w.sim.physics.setDynamicSolids([]); // the lift vanishes
-      let inZone = false;
-      w.run(4, emptyInput(), () => {
-        w.player.health.invuln = 5;
-        if (n.alive()) inZone ||= w.sim.physics.inZone(n.bounds(), 'killVolume');
-      });
-      return { n, inZone };
     };
-    const near = run(1.2); // safe ground 1.2 m out
-    expect(near.n.alive()).toBe(true);
-    expect(near.inZone).toBe(false);
-    expect(near.n.debug().action).not.toBe('launched');
-    const none = run(20); // nowhere safe: it falls (not the launcher's doing)
-    expect(none.n.debug().action).not.toBe('launched');
+    const cases: [string, Solid[], boolean][] = [
+      ['wall across z 0.66–0.82', [solid(box3(-3, 0, 0.66, 3, 4, 0.82))], false],
+      ['a separate platform across a gap', [solid(box3(1.6, 0, -3, 5, 1.2, 3))], false],
+      ['a sitting blade at (0, 0, 1.50)', [], true],
+    ];
+    for (const [name, extra, body] of cases) {
+      const spawns = [spawn(900, at(0, 3, 0), PI)];
+      if (body) spawns.push(spawn(950, at(0, 0, 1.5), PI, { rest: 'sit' }));
+      const w = setup(spawns, at(0, 3, -1.6), flatLevel(extra, [zone('killVolume', box3(-1.2, -1, -1.2, 1.2, 1, 1.2))]));
+      w.sim.physics.setDynamicSolids([{ ...solid(box3(-1.5, 0, -1.5, 1.5, 3, 1.5), 'wood'), tag: 'lift' }]);
+      w.run(0.05);
+      const n = w.ninjas.find((x) => x.id === 900)!;
+      const x0 = { ...n.pos };
+      launcher(w, n);
+      w.sim.physics.setDynamicSolids([]); // the lift vanishes
+      let maxXZ = 0;
+      let overlap = false;
+      let launchedFor = 0;
+      const other = w.ninjas.find((x) => x.id === 950);
+      w.run(3, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        maxXZ = Math.max(maxXZ, distXZ(n.pos, x0));
+        if (other && n.alive()) overlap ||= boxesOverlapT(n.bounds(), other.bounds());
+        if (n.alive() && n.debug().action === 'launched') launchedFor += 1 / 60;
+      });
+      if (LOG) console.log(`[v5.2 launch] ${name}: max horizontal ${maxXZ.toFixed(3)} m, launched for ${launchedFor.toFixed(2)} s, alive ${n.alive()}`);
+      expect(maxXZ, name).toBeLessThan(0.05); // no drift here (straight up): never moved sideways
+      expect(overlap, name).toBe(false);
+      expect(launchedFor, name).toBeLessThan(0.72 * 2 + 0.3 + 0.6); // the launch + the 0.3 s hold + the fall
+    }
   });
+
 });

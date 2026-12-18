@@ -121,7 +121,16 @@ let ambushSeq = 0;
 const mixedWarned = new WeakMap<object, Set<number>>();
 /** One dev warning per (sim, group) when a blade ambush group also holds ambush-marked members of another class. */
 const warnMixedAmbush = (ctx: SimContext, groupId: number): void => {
-  const other = ctx.actors.some((a) => !(a instanceof NinjaActor) && (a as { groupId?: number }).groupId === groupId && (!!(a as { ambush?: unknown }).ambush || typeof (a as { isLurking?: unknown }).isLurking === 'function'));
+  // EXPLICIT ambush metadata only (v5.2): the actor's level spawn carries `ambush`, or the actor declares an
+  // `ambushGroup` marker — never the mere existence of a method
+  const spawns = ctx.level.spawns?.enemies ?? [];
+  const other = ctx.actors.some((a) => {
+    if (a instanceof NinjaActor) return false;
+    const marker = (a as { ambushGroup?: unknown }).ambushGroup;
+    if (typeof marker === 'number') return marker === groupId;
+    const sp = spawns.find((e) => e.id === a.id);
+    return !!sp && sp.groupId === groupId && !!sp.ambush;
+  });
   if (!other) return;
   let seen = mixedWarned.get(ctx.physics);
   if (!seen) mixedWarned.set(ctx.physics, (seen = new Set()));
@@ -129,7 +138,7 @@ const warnMixedAmbush = (ctx: SimContext, groupId: number): void => {
   seen.add(groupId);
   console.warn(`[enemies] ambush group ${groupId} mixes blades with another class: not supported — the blades spring as their own group`);
 };
-/** s a launched blade's descent may be held above a hazard before it lands on safe footing (v5.1). */
+/** s a launched blade's descent may be held above a hazard before the guard lets it fall (v5.2). */
 const LAUNCH_HOLD_MAX = 0.3;
 const isHazardKind = (k: string): boolean => (HAZARD_ZONES as readonly string[]).includes(k);
 const unionBoxes = (a: Box3, b: Box3): Box3 => ({
@@ -312,35 +321,9 @@ export class NinjaActor implements EnemyActor {
   private downImmunity = 0;
   /** The current get-up's length: KNOCKDOWN.getUp after a leg cut, LAUNCH.landGetUp after landing from a launch. */
   private getUpTime: number = KNOCKDOWN.getUp;
-  /** Where the launch took off (the first safe landing candidate), how long its descent has been held above a
-   *  hazard, and whether the hazard guard gave up (no safe footing: it falls). */
-  private launchFrom: Vec3 = { x: 0, y: 0, z: 0 };
+  /** How long a launch's descent has been held above a hazard, and whether the guard was released (it falls). */
   private launchHeld = 0;
   private launchGuardOff = false;
-  /** The nearest validated safe footing for a launch whose descent is blocked: the take-off point, else the nearest
-   *  standable point within 2 m (rings of 0.5 m, 16 bearings) — supported under the inner half, body free, no hazard. */
-  private safeLanding(ctx: SimContext): Vec3 | null {
-    const phys = ctx.physics;
-    const ok = (x: number, z: number): Vec3 | null => {
-      const g = footprintGround(phys, { x, y: this.pos.y + 0.05, z });
-      if (!Number.isFinite(g) || g > this.pos.y + 0.05) return null;
-      if (Math.abs(innerSupport(phys, x, z, g + 0.05) - g) > 0.05) return null;
-      const box = bodyBox({ pos: { x, y: g + 0.02, z }, radius: R, height: H });
-      if (!phys.isFree(box)) return null;
-      const col: Box3 = { min: { x: box.min.x, y: g - 0.05, z: box.min.z }, max: box.max };
-      if (phys.zonesAt(col).some((zn) => isHazardKind(zn.kind))) return null;
-      return { x, y: g + 0.001, z };
-    };
-    const first = ok(this.launchFrom.x, this.launchFrom.z);
-    if (first) return first;
-    for (let r = 0.5; r <= 2 + 1e-9; r += 0.5)
-      for (let k = 0; k < 16; k++) {
-        const a = (k / 16) * Math.PI * 2;
-        const q = ok(this.pos.x + Math.sin(a) * r, this.pos.z + Math.cos(a) * r);
-        if (q) return q;
-      }
-    return null;
-  }
   /** Air hits taken during the current launch (LAUNCH.juggleMax of them still lift it). */
   private juggles = 0;
   private push: { dir: Vec3; from: Vec3; len: number; t: number; support: number; stuck: number } | null = null;
@@ -2116,7 +2099,6 @@ export class NinjaActor implements EnemyActor {
    *  the blow's horizontal knockback (hazards judged on the resolved airborne body every step). */
   private launch(vy: number, hit: HitInfo): void {
     this.interruptAction();
-    this.launchFrom = { ...this.pos };
     this.launchHeld = 0;
     this.launchGuardOff = false;
     this.action = 'launched';
@@ -2457,7 +2439,8 @@ export class NinjaActor implements EnemyActor {
     // ONE group-level discovery pass against his pose NOW, before anyone springs (order-independent)
     const p = ctx.player;
     if (p && p.alive()) for (const m of living) if (m.lurking && m !== struck) m.updateFound(p.pos, ctx.time);
-    ctx.events.emit('ambush', { groupId: this.groupId, pos: c, duration: NINJA_AI.ambushTell });
+    // the latch is set either way; the cue only when someone is left to rise (v5.2: a lethal blow on a solo lurker)
+    if (living.length) ctx.events.emit('ambush', { groupId: this.groupId, pos: c, duration: NINJA_AI.ambushTell });
     for (const m of living) if (m.lurking && !m.found) m.spring(ctx, ctx.time);
   }
   /** This ambusher rises (the tell); its first strike starts no sooner than ambushNoStrike after `eventAt`. */
@@ -3144,27 +3127,16 @@ export class NinjaActor implements EnemyActor {
         c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: was, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
         this.grounded = c.grounded;
         if (ctx.physics.zonesAt(this.bounds()).some((z) => isHazardKind(z.kind) && !boxesOverlap(z.box, prevBox))) {
-          // falling straight into it (no way round): hold the pose this step — but never for long (v5.1): after
-          // LAUNCH_HOLD_MAX it lands on the nearest VALIDATED safe footing (the take-off support, else the nearest
-          // standable point within 2 m outside every hazard) into a get-up; with none, it falls (the geometry that
-          // held it up vanished: not the launcher's doing)
+          // falling straight into it (no way round): hold the pose this step — but never for long (v5.2 ruling): after
+          // LAUNCH_HOLD_MAX the guard is RELEASED for this launch and it falls wherever physics takes it (a kill volume
+          // kills, deep water is the ordinary enemy-in-water rule). Only vanished geometry / an appearing hazard gets it
+          // here — not the launcher's doing. No teleport of any kind.
           this.pos.x = launchPrev.x;
           this.pos.y = launchPrev.y;
           this.pos.z = launchPrev.z;
           this.vel.y = 0;
           this.launchHeld += dt;
-          if (this.launchHeld > LAUNCH_HOLD_MAX) {
-            const safe = this.safeLanding(ctx);
-            if (safe) {
-              this.pos.x = safe.x;
-              this.pos.y = safe.y;
-              this.pos.z = safe.z;
-              this.grounded = true;
-              this.action = 'getUp';
-              this.actionT = 0;
-              this.getUpTime = LAUNCH.landGetUp;
-            } else this.launchGuardOff = true;
-          }
+          if (this.launchHeld > LAUNCH_HOLD_MAX) this.launchGuardOff = true;
         }
       }
     }
