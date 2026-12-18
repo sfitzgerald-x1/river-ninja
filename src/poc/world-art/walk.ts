@@ -21,6 +21,16 @@ export function walkStudy(bare: boolean): Level {
   const center=(z:number)=>z<58 ? 1.55*Math.sin(z*.18)*Math.sin(Math.PI*z/58) : 0;
   const earth:LevelPath={id:'approach',surface:'earth',main:true,width:3.9,
     points:Array.from({length:37},(_,i)=>point(center(i*2-12),i*2-12))};
+  // The same five physical pieces World uses for the closed valley mouth.
+  const foot=-.62;
+  for(const x of [-5.4,5.4]) {
+    level.solids.push({id:x<0?6:7,tag:'gatepost',material:'wood',box:box3(x-.6,foot,-19.3,x+.6,foot+10.6,-16.7)});
+  }
+  level.solids.push(
+    {id:8,tag:'gate-door',material:'wood',box:box3(-4.8,foot,-18.6,4.8,foot+6.5,-17.4)},
+    {id:9,tag:'gatehouse',material:'wood',box:box3(-4.8,foot+6.5,-19,4.8,foot+10,-17)},
+    {id:10,tag:'gatehouse-roof',material:'roof',box:box3(-6,foot+10,-19.5,6,foot+10.6,-16.5)},
+  );
   const court:LevelPath={id:'court',surface:'stone',main:true,width:10,points:[point(0,60),point(0,72)]};
   // Short right-angle approach behind the camp. The deck and stone
   // treads are actual solids; neither surface should receive road paint.
