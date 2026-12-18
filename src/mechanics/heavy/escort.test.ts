@@ -580,3 +580,28 @@ describe('job 3.2: the stood-down guard', () => {
     expect(inFire).toBe(0);
   });
 });
+
+describe('job 3.3: a stood-down guard and fire on its way home', () => {
+  it('a persistent 0.45 m patch on the direct path to its post: after 3 s at the edge it sidesteps round and gets home, never in fire', () => {
+    const w = setup([spawn(301, at(0, 0, 5), Math.PI)], at(0, 0, -6), flatLevel(), 0);
+    const boss = new StubBoss(900, at(0, 0, 14));
+    w.sim.add(boss);
+    w.run(0.05);
+    const h = w.heavies[0] as unknown as { pos: Vec3; standDown(c: SimContext): void };
+    alertOn(w, h as never);
+    Object.assign(h.pos, { x: 0, y: 0.001, z: 2.5 });
+    const fire = fireField(w.sim.physics);
+    fire.ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: at(0, 0, 3.6), radius: 0.45, duration: 60, hitKind: 'enemyFire' });
+    h.standDown(w.ctx());
+    let inFire = 0;
+    let home = -1;
+    for (let i = 0; i < Math.round(12 / FIXED_DT) && home < 0; i++) {
+      w.step();
+      if (fire.burns(w.ctx(), h.pos, 'player')) inFire++;
+      if (distXZ(h.pos, at(0, 0, 5)) < 0.6) home = w.sim.time;
+    }
+    console.log(`[escort] stood-down guard home past a persistent patch at ${home.toFixed(2)} s`);
+    expect(inFire).toBe(0);
+    expect(home).toBeGreaterThan(0);
+  });
+});

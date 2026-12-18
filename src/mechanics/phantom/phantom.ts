@@ -285,7 +285,6 @@ export class PhantomActor implements EnemyActor {
   private leashOut = 0;
   private knockImmuneUntil = -Infinity;
   private juggles = 0; // air hits that lifted it in this launch
-  private lastSafeCol: { x: number; z: number } | null = null; // the last column with no hazard under it
   private clock = 0; // the sim time of its last update (launchable() has no context)
   private getUpFor: number = KNOCKDOWN.getUp; // this get-up's length (LAUNCH.landGetUp after a launch)
   /** Ground-leap fallback below its minimum range: the take-off point it walks to, re-picked every so often. */
@@ -1491,19 +1490,9 @@ export class PhantomActor implements EnemyActor {
       this.vel.x = 0;
       this.vel.z = 0;
     }
-    // a DESCENT into a hazard it was not in (it got above one some other way): it is put back over its last safe column
-    // to land there — never frozen in mid-air
-    if (!this.dead && this.hazardEntered(ctx, pre) && this.pos.y < pre.y - 1e-9 && this.pos.x === pre.x && this.pos.z === pre.z && this.lastSafeCol) {
-      const sx = this.lastSafeCol.x;
-      const sz = this.lastSafeCol.z;
-      const back = { x: sx, y: this.pos.y, z: sz };
-      if (Math.hypot(sx - pre.x, sz - pre.z) <= 2.5 && ctx.physics.isFree(bodyBox({ pos: back, radius: R, height: H }))) {
-        this.pos.x = sx;
-        this.pos.z = sz;
-        this.vel.x = 0;
-        this.vel.z = 0;
-      }
-    }
+    // (job 3.3: NO TELEPORT of any kind — a DESCENT is never redirected: a phantom that got above a hazard some other
+    // way falls under gravity wherever physics takes it; the guards above keep a rise, a drift or a juggle carry from
+    // ENTERING a hazard column, and the one below only ever undoes a rise or a sideways step — it never holds a fall)
     if (!this.dead && this.hazardEntered(ctx, pre) && (this.pos.y > pre.y + 1e-9 || this.pos.x !== pre.x || this.pos.z !== pre.z)) {
       this.pos.x = pre.x;
       this.pos.y = pre.y;
@@ -1521,7 +1510,6 @@ export class PhantomActor implements EnemyActor {
       }
     }
     this.grounded = c.grounded;
-    if (!this.dead && !this.columnHazard(ctx, this.pos)) this.lastSafeCol = { x: this.pos.x, z: this.pos.z };
     // a rejected step is a WALL to steering (a blocking contact facing the move): it deflects, follows the edge, gives up
     // on an unreachable waypoint — instead of pushing at the drop forever
     this.steer.observeWalls(rejected ? [...c.walls, { normal: { x: -rejected.x, y: 0, z: -rejected.z }, solid: null }] : c.walls);

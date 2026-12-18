@@ -124,3 +124,41 @@ describe('job 3.2: B1 — the juggle never carries it over a hazard, and a desce
     });
   }
 });
+
+describe('job 3.3: no teleport of any kind', () => {
+  // the reviewer's recovery fixtures: a phantom launched at x −0.8, then (geometry changed under it) descending at x 0.95
+  // over a lethal slab, a CLOSED GATE between it and where it came from — or a gate over its old column itself
+  for (const variant of ['gate between', 'gate over the old column'] as const) {
+    it(`${variant}: it never moves sideways by more than its own drift in a frame, never passes the gate, is released to fall`, () => {
+      const gate = variant === 'gate between' ? box3(-0.15, 0, -4, 0.15, 5, 8) : box3(-1.4, 0, -4, -0.2, 5, 8);
+      const level = flatLevel([{ id: 9301, box: gate, material: 'wood', tag: 'gate' }], [{ id: 7300, kind: 'killVolume', box: box3(0.4, 1.86, 2.5, 3, 1.94, 5.5) }]);
+      const w = setup([spawn(601, at(-0.8, 0, 4), Math.PI)], at(0, 0, -3), level, 0);
+      w.run(0.05);
+      const ph = w.enemies[0] as unknown as Ph;
+      if (variant === 'gate over the old column') Object.assign(ph.pos, { x: -1.9, y: 0.001, z: 4 });
+      hitIt(w, ph, { launch: LAUNCH.vy }, 0.01);
+      w.step();
+      Object.assign(ph.pos, { x: 0.95, y: 2.4, z: 4 }); // geometry changed under it: it is now over the slab, beyond the gate
+      ph.vel.x = 0;
+      ph.vel.z = 0;
+      ph.vel.y = 0;
+      let worstJump = 0;
+      let crossed = false;
+      let launchedFrames = 0;
+      for (let i = 0; i < steps(3); i++) {
+        const x0 = ph.pos.x;
+        const z0 = ph.pos.z;
+        const vx = ph.vel.x;
+        const vz = ph.vel.z;
+        w.step();
+        worstJump = Math.max(worstJump, Math.hypot(ph.pos.x - x0, ph.pos.z - z0) - Math.hypot(vx, vz) * FIXED_DT);
+        if (ph.pos.x < 0.15) crossed = true;
+        if (ph.view().anim === 'launched') launchedFrames++;
+      }
+      expect(worstJump).toBeLessThan(0.05); // no snap: at most its own drift (+ separation noise)
+      expect(crossed).toBe(false);
+      // released: from 2.4 m it falls in ≈ 0.4 s — never held 'launched' beyond 0.3 s + that
+      expect(launchedFrames * FIXED_DT).toBeLessThan(0.3 + 0.6);
+    });
+  }
+});

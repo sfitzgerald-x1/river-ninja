@@ -128,7 +128,9 @@ export class HeavyActor implements EnemyActor {
   // ESCORT (a living, engaged boss in its squad / fort): hold footwork, token rest, fire discipline (HEAVY.escort)
   private escortBoss: Actor | null = null;
   private groupBossId: number | null = null; // the boss of its own group (once seen), for the stand-down / reset events
-  private stoodDown = false; // its boss was DEFEATED: weapon lowered, never attacks again this encounter
+  private stoodDown = false;
+  private fireWaitSince = -1; // a stood-down guard held at a fire's edge since
+  private homeDetour: Vec3 | null = null; // its fire-safe sidestep on the way home // its boss was DEFEATED: weapon lowered, never attacks again this encounter
   private resetDue = false; // its boss disengaged (an encounter reset): back to the post, full HP and poise, unaware
   private unlistenBoss: (() => void)[] = [];
   private escortRestUntil = -Infinity;
@@ -464,9 +466,19 @@ export class HeavyActor implements EnemyActor {
     if (this.groupBossId === null) this.groupBossId = this.findGroupBossId(ctx);
     if (this.resetDue) this.resetPost(ctx);
     if (this.stoodDown) {
-      // stood down: weapon lowered, it walks back to its post and waits there (no perception, no attack)
+      // stood down: weapon lowered, it walks back to its post and waits there (no perception, no attack). Held at a
+      // fire's edge for more than 3 s, it tries a fire-safe waypoint 1.5 m to either side before retrying (job 3.3)
       this.escortBoss = null;
-      if (distXZ(this.pos, this.post) > 0.4) this.moveTo(ctx, this.post, 0.3);
+      if (this.fireBlocked) {
+        if (this.fireWaitSince < 0) this.fireWaitSince = ctx.time;
+      } else if (!this.homeDetour) this.fireWaitSince = -1;
+      if (!this.homeDetour && this.fireWaitSince >= 0 && ctx.time - this.fireWaitSince > 3) this.homeDetour = this.fireSidestep(ctx);
+      if (this.homeDetour) {
+        if (distXZ(this.pos, this.homeDetour) <= 0.3 || this.moveTo(ctx, this.homeDetour, 0.25) !== 'moving') {
+          this.homeDetour = null;
+          this.fireWaitSince = -1;
+        }
+      } else if (distXZ(this.pos, this.post) > 0.4) this.moveTo(ctx, this.post, 0.3);
       this.integrate(ctx);
       this.updateAnim(dt);
       return;
@@ -753,6 +765,18 @@ export class HeavyActor implements EnemyActor {
    * Its boss DISENGAGED (an encounter reset): full HP and poise, unaware, walking back to its post; a stand-down is
    * lifted. Called on its next step after the `bossDisengaged` event for its group's boss; public for a boss to call.
    */
+  /** One sidestep sample each way, 1.5 m across its way home: supported, not burning (either side of it). */
+  private fireSidestep(ctx: SimContext): Vec3 | null {
+    const dx = this.post.x - this.pos.x;
+    const dz = this.post.z - this.pos.z;
+    const l = Math.hypot(dx, dz) || 1;
+    for (const s of [1, -1]) {
+      const q = { x: this.pos.x + (-dz / l) * s * 1.5, y: this.pos.y, z: this.pos.z + (dx / l) * s * 1.5 };
+      const mid = { x: (this.pos.x + q.x) / 2, y: this.pos.y, z: (this.pos.z + q.z) / 2 };
+      if (this.supported(ctx, this.pos, q.x, q.z) && !this.burnsPlayerSide(ctx, q) && !this.burnsPlayerSide(ctx, mid)) return q;
+    }
+    return null;
+  }
   private resetPost(ctx: SimContext): void {
     this.resetDue = false;
     if (this.dead) return;
@@ -762,6 +786,8 @@ export class HeavyActor implements EnemyActor {
     this.poise = HEAVY.poise;
     this.poiseIdle = 0;
     this.stoodDown = false;
+    this.homeDetour = null;
+    this.fireWaitSince = -1;
     this.escortBoss = null;
     this.flourish = 0; // (job 3.2 B3)
     this.lastKnown = null;
