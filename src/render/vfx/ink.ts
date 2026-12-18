@@ -124,6 +124,7 @@ export class Batch {
         varying vec4 dye;
         varying vec2 st;
         varying vec3 world, rest;
+        ${ribbon ? 'varying float wetPull;' : ''}
         void main() {
           dye = vec4(instanceColor, params.x);
           ${drop ? `
@@ -139,11 +140,17 @@ export class Batch {
           }` : ribbon ? `
           st = uv;
           float angle = params.y + params.z * uv.x;
-          float r = 1. - (.5 - position.y) * params.w;
+          // The sign bit selects the wet sword pull without a second instance buffer.
+          wetPull = params.w < 0. ? 1. : 0.;
+          float width = abs(params.w);
+          float r = 1. - (.5 - position.y) * width;
           float load = sin(uv.x*3.14159265);
-          float wave = sin(uv.x*22.+params.w) + .44*sin(uv.x*58.);
-          r += load * params.w * wave * .038;
-          vec3 p = vec3(r*cos(angle), r*sin(angle), position.z + load*wave*.029);` : `
+          float wave = sin(uv.x*22.+width) + .44*sin(uv.x*58.);
+          r += load * width * wave * .038;
+          // On the wet pull curl the belly away from the blade tips. This keeps
+          // the crescent legible even when seen along the attack plane.
+          float curl = wetPull * load * (load * .33 - .13);
+          vec3 p = vec3(r*cos(angle), r*sin(angle), position.z + curl + load*wave*.029);` : `
           vec2 tile = vec2(mod(params.y,4.), 1.-floor(params.y/4.));
           st = (tile + mix(vec2(.01),vec2(.99),uv)) * vec2(.25,.5);
           vec3 p = position;`}
@@ -157,6 +164,7 @@ export class Batch {
         varying vec4 dye;
         varying vec2 st;
         varying vec3 world, rest;
+        ${ribbon ? 'varying float wetPull;' : ''}
         void main() {
           vec3 col = dye.rgb;
           float a = dye.a;
@@ -172,7 +180,18 @@ export class Batch {
           vec2 coord = st + vec2(0.,(load-.5)*.23);
           float pressure = texture2D(brush,coord).a;
           float bleed = texture2D(brush,vec2(st.x,.5+(st.y-.5)*.62)).a;
-          a *= max(pressure*smoothstep(.16,.44,load),.17*bleed);
+          float pigment = max(pressure*smoothstep(.16,.44,load),.17*bleed);
+          if (wetPull > .5) {
+            // At grazing angles the camera sees mainly the rim of the swept lens.
+            // Carry ink around its sides, leaving broken bristles at the tail and tips.
+            float pool = smoothstep(.014,.36,st.x) * (1.-smoothstep(.77,.996,st.x));
+            float edge = abs(st.y-.5) + .14*(.5-load);
+            float wet = 1.-smoothstep(.36,.56,edge);
+            pigment = max(pigment, pool * mix(.39,1.,wet) * (.90+.10*pressure));
+            float hair = abs(st.y-.795+.04*(load-.5)+.013*sin(st.x*12.));
+            col = mix(col*.46, vec3(.81,.78,.69), (1.-smoothstep(.003,.025,hair))*smoothstep(.34,.62,load)*pool);
+          }
+          a *= pigment;
           if(dye.g > .72) a *= .7*smoothstep(.42,.67,load);
           ` : `
           float belly = 1.-pow(abs(2.*st.x-1.),2.);

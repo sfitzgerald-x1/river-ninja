@@ -200,7 +200,7 @@ export class InkVfx implements VfxSystem {
     }
   }
   private swipe(e: GameEvents['swipe']) {
-    const s = this.stroke('swipe', e.pos, e.air ? 0.35 : 0.29, e.ownerId);
+    const s = this.stroke('swipe', e.pos, e.air || e.comboIndex === 2 ? 0.39 : 0.33, e.ownerId);
     s.normal.copy(e.planeNormal).normalize();
     if (s.normal.lengthSq() < 0.01) s.normal.copy(up);
     s.dir.copy(e.dir).projectOnPlane(s.normal);
@@ -272,11 +272,11 @@ export class InkVfx implements VfxSystem {
     this.billboard(p, Stamp.Star, size * 0.63, size * 0.61, 0, paper, 1);
   }
   private arc(s: Stroke, radius: number, start: number, sweep: number, width: number,
-              lift: number, alpha: number, color: T.Color, y = 0, normal = s.normal, dir = s.dir) {
+              lift: number, alpha: number, color: T.Color, y = 0, normal = s.normal, dir = s.dir, wet = false) {
     this.tangent.crossVectors(normal, dir);
     this.m.makeBasis(dir, this.tangent, normal).scale(this.scale.set(radius, radius, lift));
     this.m.setPosition(s.pos.x + s.normal.x * y, s.pos.y + s.normal.y * y, s.pos.z + s.normal.z * y);
-    this.ribbons!.add(this.m, color, alpha, start, sweep, width);
+    this.ribbons!.add(this.m, color, alpha, start, sweep, wet ? -width : width);
   }
   private drawStroke(s: Stroke, time: number, dt: number) {
     const t = s.age / s.life, fade = 1 - t, p = this.p;
@@ -286,11 +286,12 @@ export class InkVfx implements VfxSystem {
         const tail = unit((t - 0.4) / 0.62) ** 2;
         const start = s.arc * (tail - 0.5), span = s.arc * (reach - tail);
         const radius = s.radius * (0.9 + 0.13 * reach);
-        const a = unit(1.73 * fade), lift = 0.61 * s.power;
-        this.arc(s, radius, start, span, 0.43 * s.power, lift, a, ink);
-        this.arc(s, radius * 1.04, start + 0.039, span * 0.96, 0.047, 0.069, a, ink);
-        this.arc(s, radius * 0.971, start, span * 0.99, 0.043, 0.077, a, paper, 0.04);
-        this.arc(s, radius * 0.81, start - span * 0.09, span, 0.37, lift * 1.6, a * 0.32, ink);
+        const a = unit(2.12 * fade), lift = 0.8 * s.power;
+        // One saturated crescent, a split dry tail, and a hair of paper against dark foliage.
+        this.arc(s, radius, start, span, 0.4 * s.power, lift, a, ink, 0, s.normal, s.dir, true);
+        this.arc(s, radius * 1.02, start - span * 0.06, span * 0.97, 0.058, 0.11, a, ink, -0.08);
+        this.arc(s, radius * 1.01, start + span * 0.07, span * 0.9, 0.058, 0.09, a, paper, -0.14);
+        this.arc(s, radius * 0.86, start - span * 0.12, span, 0.34, lift * 1.29, fade * 0.57, ink, 0.07);
         // Emit along the newly traversed portion, independent of frame rate.
         while (s.count < 42 * reach) {
           const angle = s.arc * (s.count / 42 - 0.5);
