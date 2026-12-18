@@ -290,6 +290,58 @@ describe('3D character renderer', () => {
     }
   });
 
+  it('carries both boots into a second slam even when the one-tick idle is not displayed', () => {
+    // Courtyard: player at (0, 0, 2), then 2 m ahead during recovery.
+    // Sampling at 15 Hz, offset two, skips the idle between the two slams.
+    for (const boss of [undefined, 'shogun', 'banditKing', 'dragonEmpress', 'hollowRonin'] as const) {
+      const r = new Rig(library, 'shogun', boss);
+      const v: CharacterView = {
+        ...hero(),
+        kind: 'shogun',
+        boss,
+        height: boss ? 2 : BODY_SIZE.shogun.height,
+        pos: { x: 0, y: 0.001, z: 5 },
+        yaw: -Math.PI,
+      };
+      const shoes = [r.parts.footL, r.parts.footR];
+      const anchors = [new T.Vector3(), new T.Vector3()];
+      const p = new T.Vector3();
+      const tip = new T.Vector3();
+      for (let tick = 58; tick <= 202; tick += 4) {
+        v.anim = tick < 63 ? 'slam' : tick < 172 ? 'recover' : 'windup';
+        v.telegraph = v.anim === 'windup' ? 'slam' : undefined;
+        v.animTime = (tick - (tick < 63 ? 55 : tick < 172 ? 63 : 172)) * FIXED_DT;
+        v.animProgress = v.animTime / (tick < 63 ? 0.12 : tick < 172 ? 1.8 : 0.9);
+        r.pose(v, 4 * FIXED_DT);
+        let support = Infinity,
+          lift = 0;
+        for (let i = 0; i < 2; i++) {
+          p.setFromMatrixPosition(shoes[i].matrixWorld).applyAxisAngle(T.Object3D.DEFAULT_UP, r.yaw).add(v.pos);
+          if (tick === 170) anchors[i].copy(p);
+          const travel = p.distanceTo(anchors[i]);
+          if (tick === 174) expect(travel, `${boss} boot ${i}`).toBeLessThan(0.003);
+          support = Math.min(support, travel);
+          lift = Math.max(lift, p.y - anchors[i].y);
+        }
+        if (!boss || boss === 'shogun') {
+          p.set(0, 0.22, 1.96).applyMatrix4(r.parts.sword.matrixWorld);
+          if (tick === 170) tip.copy(p);
+          if (tick === 174) expect(p.distanceTo(tip)).toBeLessThan(0.18);
+        }
+        if (tick >= 174) {
+          let sole = Infinity;
+          for (const j of library.sole) sole = Math.min(sole, r.body.getVertexPosition(j, p).y);
+          expect(sole, `${boss} tick ${tick}`).toBeLessThan(0.025);
+        }
+        if (tick > 174 && tick <= 186) {
+          expect(support).toBeLessThan(0.003);
+          expect(lift).toBeGreaterThan(0.02);
+        }
+      }
+      r.dispose();
+    }
+  });
+
   it.each([1, 4])('grounds each sweep recovery step (sampling every %i sim ticks)', (interval) => {
     // Replay the CharacterViews from the flat courtyard, player (3, 0, 0.5).
     // Tick 145 is idle: 60 Hz sees it, 15 Hz goes directly into walk at 148.

@@ -95,16 +95,21 @@ export class Guard {
     const active =
       v.grounded && (v.anim === 'idle' || v.anim === 'walk' || (v.anim === 'run' && Math.hypot(v.vel.x, v.vel.z) < 5));
     const windup = v.anim === 'windup' && v.telegraph !== 'rush' && v.telegraph !== 'throw';
-    if ((active && this.prior === 'recover') || (windup && this.active)) this.transfer = 0;
+    if (((active || windup) && this.prior === 'recover') || (windup && this.active)) this.transfer = 0;
     else if (active || windup)
       this.transfer = Math.min(1, this.transfer + Math.min(0.25, dt / (active ? 0.21 : 0.115)));
     else this.transfer = 1;
     const reset = !this.active || this.last.distanceToSquared(v.pos) > 2.25;
     const carry = this.recorded && this.origin.distanceToSquared(v.pos) <= 2.25;
     const returning = active && !this.active && carry;
-    const leaving = this.active && v.anim === 'windup' && v.grounded && carry;
+    // A single idle tick between attacks may never reach the renderer.
+    // Begin from the last displayed boots on *any* grounded wind-up entry.
+    const leaving = this.prior !== 'windup' && v.anim === 'windup' && v.grounded && carry;
     if (leaving || returning) {
-      this.support = this.boots[0].displayed.y < this.boots[1].displayed.y ? 0 : 1;
+      // With both boots gathered, plant the slam's left heel first. The
+      // right knee rises in the clip and cannot support the second step.
+      const slam = leaving && v.telegraph === 'slam' && this.recovery >= 0.92;
+      this.support = !slam && this.boots[0].displayed.y < this.boots[1].displayed.y ? 0 : 1;
       for (let i = 0; i < 2; i++) {
         const b = this.boots[i];
         b.toe.copy(b.displayed);
