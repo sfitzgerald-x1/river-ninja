@@ -29,6 +29,7 @@ import { isAmbushHit } from '../heavy/ambush';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, COMBAT, SHOGUN } from '../shared/tuning';
 import { ATTACKS, BELOW_DISTANCE, BOSS_HEIGHT, BOSS_RADIUS, BOSS_VISION, CHAIN_CHANCE, CHEST_HEIGHT, reachableSlamCenter, sweepWedge, telegraphFor, thrustCapsule, UNREACHABLE_WAIT, upSlashCenter, WALK_CONE, WALL_STUN_ANGLE_DEG, type AttackDef, type AttackId } from './attacks';
+import { BoundsMemo } from './shared/boundsmemo';
 
 /** 'stun' = thrust wall stun (anim 'stagger', damage × staggerDamageMul, poise untouched); 'stagger' = poise break. */
 export type ShogunState = 'dormant' | 'approach' | 'telegraph' | 'active' | 'recover' | 'stagger' | 'stun' | 'roar' | 'return' | 'waiting' | 'dead';
@@ -201,9 +202,11 @@ export class Shogun implements BossActor {
   }
 
   // ---------------------------------------------------------------- Actor basics
+  /** An immutable snapshot; the same object may be returned while the actor has not moved. */
   bounds(): Box3 {
-    return bodyBox({ pos: this.pos, radius: BOSS_RADIUS, height: BOSS_HEIGHT });
+    return this.boundsMemo.get(this.pos, BOSS_RADIUS, BOSS_HEIGHT);
   }
+  private readonly boundsMemo = new BoundsMemo();
   alive(): boolean {
     return this.health.alive;
   }

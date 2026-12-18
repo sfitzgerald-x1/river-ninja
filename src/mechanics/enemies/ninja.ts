@@ -443,8 +443,25 @@ export class NinjaActor implements EnemyActor {
    * (S45: shurikens aimed over its head miss); the motor body and the stand-up headroom stay the standing H.
    */
   bounds(): Box3 {
-    return bodyBox({ pos: this.pos, radius: R, height: this.lowPose() ? NINJA_AI.seatedHeight : H });
+    // An IMMUTABLE snapshot (v5.4): the same object may be returned while the actor has not moved. Callers keep a box
+    // for the length of a function (often two actors' at once, a `before` and an `after`), so it is never mutated in
+    // place — a moved / re-posed actor gets a NEW box; the old one stays valid. Frozen, so a caller that writes to it
+    // throws (strict mode) instead of corrupting later readers.
+    const h = this.lowPose() ? NINJA_AI.seatedHeight : H;
+    const k = this.boundsKey;
+    if (this.boundsBox && k.x === this.pos.x && k.y === this.pos.y && k.z === this.pos.z && k.h === h) return this.boundsBox;
+    const b = bodyBox({ pos: this.pos, radius: R, height: h });
+    Object.freeze(b.min);
+    Object.freeze(b.max);
+    this.boundsBox = Object.freeze(b);
+    k.x = this.pos.x;
+    k.y = this.pos.y;
+    k.z = this.pos.z;
+    k.h = h;
+    return this.boundsBox;
   }
+  private boundsBox: Box3 | null = null;
+  private readonly boundsKey = { x: NaN, y: NaN, z: NaN, h: NaN };
   private lowPose(): boolean {
     return !this.dead && (this.seated || this.action === 'down' || ((this.action === 'standUp' || this.action === 'getUp') && this.actionT < (this.action === 'getUp' ? KNOCKDOWN.getUp : NINJA_AI.standUpTime) / 2));
   }
@@ -2208,7 +2225,9 @@ export class NinjaActor implements EnemyActor {
     // part of the footprint on a top: the body is held up there), the END conservatively (support under the inner half
     // only: a body whose centre hangs over the edge will fall), so a forced move never ends hanging over a new hazard
     const columnOf = (b: Box3, groundY: number): Box3 => ({ min: { x: b.min.x, y: groundY, z: b.min.z }, max: b.max });
-    const startCol = columnOf(startBox, groundTop(phys, this.pos.x, this.pos.z, this.pos.y + 0.05).y);
+    // (v5.3: both fall columns from the FULL-FOOTPRINT ground — the engine's own support rule — not point samples:
+    // a narrow post under part of the body is support; drift that leaves it over a NEW hazard is rejected)
+    const startCol = columnOf(startBox, footprintGround(phys, this.pos));
     const tryMove = (mx: number, mz: number): { pos: Vec3; dx: number; dz: number } | null => {
       if (mx === 0 && mz === 0) return null;
       const tmp: Body = { pos: { ...this.pos }, vel: { x: mx / ctx.dt, y: vy, z: mz / ctx.dt }, radius: R, height: H };
@@ -2219,7 +2238,7 @@ export class NinjaActor implements EnemyActor {
       // only movement that makes progress toward leaving it. An UNSUPPORTED end pose also checks the fall column below
       // it: a forced move never carries the body over a hazard it was not already above (a ledge over deep water / a
       // kill volume: stopped at the edge; a push through clear air above water it was already over: allowed)
-      const column = !c.grounded ? columnOf(end, innerSupport(phys, tmp.pos.x, tmp.pos.z, tmp.pos.y + 0.05)) : null;
+      const column = !c.grounded ? columnOf(end, footprintGround(phys, tmp.pos)) : null;
       // candidates through the physics broad-phase every time (v4.3 B-b: no cache of our own — a zone array replaced
       // with one of the same length is seen at once)
       const probe = unionBoxes(unionBoxes(swept, startCol), column ?? swept);
