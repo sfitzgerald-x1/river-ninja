@@ -6,13 +6,14 @@ import { siteRectDistance } from './sites';
 import { ASCENT } from './ascent/layout';
 import { BENCH } from './bench';
 import { escapeAnalysis, LANDFORM_INFO, SLOPE_BANDS, terrainMetrics } from './landforms';
-import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, riverSide, viewAxis, VIEW_LANE, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings } from './relief';
+import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, designatedOpen, foliageCoverage, OPEN_REASONS, riverSide, viewAxis, VIEW_LANE, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings } from './relief';
 import { validateLevel } from './validate';
 import { RiverIndex } from './water';
 
 vi.setConfig({ testTimeout: 120_000 });
 const CROSSINGS = new Map<number, string>();
 const CONTAINS = new Map<number, string>();
+const COVER = new Map<number, string>();
 const OPENERS = new Map<number, string>();
 const SEEDS = BENCH ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : [1, 2, 3];
 
@@ -183,6 +184,17 @@ describe('the ascent relief', () => {
       // (rocks of the relief itself are checked by validateLevel and the bypass flood)
       // slope bands on the ground a player can reach (the motor's edge cases matter only there) and on all of it
       const reach = escapeAnalysis(lv, p.sites, { drops: 0 });
+      // FOLIAGE (the user's standing rule: dense outside forts, clearings, camps and river banks): over the walkable
+      // ground within FOLIAGE_REACH m of a path that is not designated open, ≥ 90 % of the 2 × 2 m cells hold foliage
+      // overall and ≥ 80 % in every stretch
+      {
+        const cov = foliageCoverage(lv, p.info, designatedOpen(p.info, p.water.river), (x, z) => reach.isReachable(x, z));
+        const dk: Record<string, number> = {};
+        for (const d of lv.decor) dk[d.kind] = (dk[d.kind] ?? 0) + 1;
+        COVER.set(seed, `overall ${(cov.overall * 100).toFixed(1)} % · ${cov.stretches.map((st) => `${st.name} ${(st.fraction * 100).toFixed(0)} %`).join(' · ')}; designated open ${(cov.openFraction * 100).toFixed(1)} % of ${cov.walkableCells} walkable cells (${OPEN_REASONS.map((r) => `${r} ${cov.openBy[r]}`).join(', ')}); decor ${lv.decor.length} ${JSON.stringify(dk)}`);
+        expect(cov.overall).toBeGreaterThanOrEqual(0.9);
+        for (const st of cov.stretches) if (st.cells >= 50) expect(st.fraction, st.name).toBeGreaterThanOrEqual(0.8);
+      }
       const m = terrainMetrics(lv, p.sites, (x, z) => reach.isReachable(x, z));
       const mAll = terrainMetrics(lv, p.sites);
       // (off the bands beside containment lines: within a chain's reach + 2 m of a line nothing may stand — no rock,
@@ -214,6 +226,7 @@ describe('the ascent relief', () => {
           `  bypass ${by.map((b) => `${b.from}→${b.to} reached shelf ${b.shelfReached}/${b.shelfNext}`).join(' · ')}; sealed ${bs.map((b) => `${b.from}→${b.to} ${b.shelfReached}/${b.shelfNext}`).join(' · ')}; seals ${seals.map((q) => `${q.arena} (${q.at.x.toFixed(1)}, ${q.at.z.toFixed(1)}) y ${q.at.y.toFixed(1)}`).join(' · ')}\n` +
           `  containment ${CONTAINS.get(seed)}\n` +
           `  openers ${OPENERS.get(seed)}\n` +
+          `  foliage ${COVER.get(seed)}\n` +
           `  escapes ${esc.map((e) => `shelf ${e.shelf}: ${e.pockets} pockets, ${e.floors} floors (${e.floorFails} leave by a lower shelf)`).join(' · ')}\n` +
           `  landforms ${JSON.stringify(li?.counts)}`,
       );

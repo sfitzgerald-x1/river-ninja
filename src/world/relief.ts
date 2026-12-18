@@ -1850,7 +1850,8 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
     const i = idx(x, z);
     if (i < 0 || i >= info.pathD.length) return { kind: 'none', density: 0, noClimbable: true };
     if (info.pathD[i] < 1) return { kind: 'none', density: 0, noClimbable: true };
-    if (viewNearB(x, z).d < VIEW_LANE) return { kind: 'none', density: 0, noClimbable: true }; // the spawn's view corridor: open
+    // the spawn's view corridor: no trees, no canes — low ground cover only (ferns and grass hide no view)
+    if (viewNearB(x, z).d < VIEW_LANE) return { kind: 'meadow', density: 0, noClimbable: true };
     for (const s of layout.stops) if (s.pad && x >= s.pad.x0 - 1 && x <= s.pad.x1 + 1 && z >= s.pad.z0 - 1 && z <= s.pad.z1 + 1) return { kind: 'none', density: 0, noClimbable: true };
     for (const cq of layout.closeQuarters) if (x >= cq.lane.x0 - 2.5 && x <= cq.lane.x1 + 2.5 && z >= cq.lane.z0 - 1 && z <= cq.lane.z1 + 1) return { kind: 'none', density: 0, noClimbable: true };
     const pq = Math.hypot((x - pond.centre[0]) / pond.rx, (z - pond.centre[1]) / pond.rz);
@@ -1990,7 +1991,9 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
     b.solid(box3(sb.box.min.x, r.min - 0.3, sb.box.min.z, sb.box.max.x, sb.box.max.y, sb.box.max.z), 'wood', { tag: 'seal' });
   }
   const biome = ascentBiome(b.terrain, info);
-  if (opts.trees !== false) plantPreviewForest(b, biome, info, new Rng(seed * 7919 + 17));
+  if (opts.trees !== false) {
+    plantPreviewForest(b, biome, info, new Rng(seed * 7919 + 17));
+  }
   // markers: the start and a checkpoint per stop (the run has none; the preview uses them for the analyses)
   const sp = layout.stops.find((s) => s.kind === 'spawn') ?? layout.stops[0];
   b.playerStart(sp.centre[0], sp.centre[1], 0);
@@ -1998,6 +2001,44 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
   const n0 = b.solids.length;
   if (hook?.placeRocks) hook.placeRocks(b, ctx);
   const hookSolids = b.solids.slice(n0).map((s) => s.id);
+  // after every solid (the landform rocks included): the undergrowth to the coverage rule, then the thickets
+  if (opts.trees !== false) {
+    // the coverage rule: undergrowth in every walkable cell that is not designated open
+    const gi = info.grid;
+    plantUndergrowth(b, biome, designatedOpen(info, water.river), new Rng(seed * 104651 + 3), info.keepOut, (x, z) => info.pathD[clamp(Math.round((z - gi.originZ) / gi.cellSize), 0, gi.rows - 1) * gi.cols + clamp(Math.round((x - gi.originX) / gi.cellSize), 0, gi.cols - 1)] <= FOLIAGE_REACH);
+    // thicket zones over the canes (bamboo hides you): 4 × 4 m cells holding a cane, merged along x while the ground
+    // under the merged box spans ≤ 3 m (a patch follows the ground: top ≤ 5 m over its lowest point)
+    const cells = new Map<number, { x: number; z: number }>();
+    for (const d of b.decor) {
+      if (d.kind !== 'bamboo') continue;
+      const cx = Math.floor(d.pos.x / 4);
+      const cz = Math.floor(d.pos.z / 4);
+      cells.set(cz * 10000 + cx, { x: cx, z: cz });
+    }
+    const byRow = new Map<number, number[]>();
+    for (const c of cells.values()) byRow.set(c.z, [...(byRow.get(c.z) ?? []), c.x]);
+    for (const [cz, xs] of byRow) {
+      xs.sort((p1, p2) => p1 - p2);
+      let k = 0;
+      while (k < xs.length) {
+        const hasSolid = (cx: number) => b.query(box3(cx * 4 - 0.1, -1e4, cz * 4 - 0.1, cx * 4 + 4.1, 1e4, cz * 4 + 4.1)).length > 0;
+        let r0 = b.terrainRange(rectXZ(xs[k] * 4, cz * 4, xs[k] * 4 + 4, cz * 4 + 4));
+        if (r0.max - r0.min > 3 || hasSolid(xs[k])) {
+          k++;
+          continue;
+        }
+        let e = k;
+        while (e + 1 < xs.length && xs[e + 1] === xs[e] + 1 && !hasSolid(xs[e + 1])) {
+          const r1 = b.terrainRange(rectXZ(xs[k] * 4, cz * 4, xs[e + 1] * 4 + 4, cz * 4 + 4));
+          if (r1.max - r1.min > 3) break;
+          r0 = r1;
+          e++;
+        }
+        b.zone('thicket', box3(xs[k] * 4 + 0.05, r0.min - 0.3, cz * 4 + 0.05, xs[e] * 4 + 3.95, r0.min + 4.9, cz * 4 + 3.95), 'bamboo');
+        k = e + 1;
+      }
+    }
+  }
   b.zone('killVolume', box3(B.x0 - 30, -90, B.z0 - 30, B.x1 + 30, -30, B.z1 + 30), 'below-world');
   const level = b.build(bounds, { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: 0.12, y: 0.34, z: 0.93 }, fog: 0.004, seed });
   const t4 = performance.now();
@@ -2864,4 +2905,364 @@ export function corridorWidths(p: { level: Level; info: ReliefInfo; biome: (x: n
     out.push({ path: path.id, length, widest, at });
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------------------------- foliage (density)
+/** Why a place is DESIGNATED OPEN (everything else carries foliage: the user's "dense with foliage" rule). */
+export type OpenReason = 'path' | 'arena' | 'clearing' | 'bank' | 'line' | 'view';
+/** The foliage rule's domain: walkable ground within this many metres of a path's edge. */
+export const FOLIAGE_REACH = 30;
+export const OPEN_REASONS: OpenReason[] = ['path', 'arena', 'clearing', 'bank', 'line', 'view'];
+
+/**
+ * The declared open set: the path's own width; arena floors + a 3.5 m apron; the clearings (the spawn clearing, the
+ * sakura glade, the squads' standing ground, the gate plaza, courts); river banks and the pond shore (a 4 m strip — reeds
+ * and stones, not lawn); the platforming lines with their run-ups (openers, the A1 river side, the cuts' floors); the
+ * view corridors (the spawn's axis to the sakura glade and the stop → hilltop sight lines, ± 6 m). Nothing else.
+ */
+export function designatedOpen(info: ReliefInfo, river: River): (x: number, z: number) => OpenReason | null {
+  const L = info.layout;
+  const g = info.grid;
+  const vi = (x: number, z: number) => clamp(Math.round((z - g.originZ) / g.cellSize), 0, g.rows - 1) * g.cols + clamp(Math.round((x - g.originX) / g.cellSize), 0, g.cols - 1);
+  const grow = (r: Rect, m: number): Rect => ({ x0: r.x0 - m, z0: r.z0 - m, x1: r.x1 + m, z1: r.z1 + m });
+  const inR = (r: Rect, x: number, z: number) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
+  const arenas: Rect[] = [];
+  const clearings: Rect[] = [];
+  const circles: [number, number, number][] = [];
+  for (const s of L.stops) {
+    const rects = [...(s.pad ? [s.pad] : []), ...(s.annex ?? [])];
+    if (s.boss) for (const r of rects) arenas.push(grow(r, 3.5));
+    else if (s.kind === 'spawn' && s.pad) clearings.push(grow(s.pad, 6));
+    else if (s.kind === 'camp' && s.pad) clearings.push(grow(s.pad, 2));
+    else if (s.pad) clearings.push(grow(s.pad, s.kind === 'gate' ? 2 : 0));
+  }
+  for (const grp of L.groups) if (!grp.arena) circles.push([grp.at[0], grp.at[1], 6]); // the squads' standing ground
+  const lines: Rect[] = [];
+  for (const o of info.openers) {
+    lines.push(grow({ x0: o.face.x0, z0: o.face.z0, x1: o.face.x1, z1: o.face.z1 }, 1.2));
+    lines.push(grow({ x0: o.ledge.x - o.ledge.w / 2, z0: o.ledge.z - o.ledge.w / 2, x1: o.ledge.x + o.ledge.w / 2, z1: o.ledge.z + o.ledge.w / 2 }, 1));
+    // the run-up: 6 m before the face along its long axis, on the path side
+    const fx = o.face.x1 - o.face.x0 > o.face.z1 - o.face.z0;
+    lines.push(fx ? { x0: o.face.x0 - 6, z0: o.face.z0 - 2.5, x1: o.face.x1 + 6, z1: o.face.z1 + 2.5 } : { x0: o.face.x0 - 2.5, z0: o.face.z0 - 6, x1: o.face.x1 + 2.5, z1: o.face.z1 + 6 });
+  }
+  const rs = riverSide(L);
+  if (rs) lines.push({ x0: rs.ledge.x0 - 1, z0: rs.z - 3, x1: rs.cx + rs.hw + 7, z1: rs.z + 3 });
+  for (const c of info.cuts) lines.push(grow(c.lane, 0.5));
+  const ri = new RiverIndex(river, 12);
+  const pond = L.pond;
+  const view = viewAxisNear(L);
+  const sights = sightTargets(L);
+  return (x, z) => {
+    const i = vi(x, z);
+    if (info.pathD[i] <= 0.5) return 'path';
+    if (arenas.some((r) => inR(r, x, z))) return 'arena';
+    if (clearings.some((r) => inR(r, x, z)) || circles.some(([cx, cz, r]) => Math.hypot(x - cx, z - cz) < r)) return 'clearing';
+    if (lines.some((r) => inR(r, x, z))) return 'line';
+    const k = ri.sample(x, z);
+    if (k && k.dist <= k.halfWidth + 4) return 'bank';
+    const q = ((x - pond.centre[0]) / (pond.rx + 4)) ** 2 + ((z - pond.centre[1]) / (pond.rz + 4)) ** 2;
+    if (q <= 1) return 'bank';
+    // (the clear 3 m strip; the ± 6 m thinned band carries low cover — ferns, grass — which hides no view)
+    if (view(x, z).d <= 1.5) return 'view';
+    for (const s of sights) {
+      const sn = segNear(s.from[0], s.from[2], s.to[0], s.to[2], x, z);
+      if (sn.d <= 1.5 && sn.t > 0 && s.from[1] + (s.to[1] - s.from[1]) * sn.t - info.shelf(x, z) < 18) return 'view';
+    }
+    return null;
+  };
+}
+
+/** The foliage knob: items per cell scale (1 = the rule; World Art / the captain may turn it down if frames drop). */
+export const FOLIAGE = { density: 1, near: 12 };
+
+/** Per 2 × 2 m cell (grid over the terrain): distance (m) to the nearest designated-open cell (the fringe the player
+ *  looks at: the path, clearings, aprons, banks). Only cells where `near` holds are seeded / measured. */
+function openDistance(t: TerrainData, open: (x: number, z: number) => OpenReason | null, near?: (x: number, z: number) => boolean): { d: Float32Array; C: number; R: number } {
+  const cs = 2;
+  const C = Math.floor((t.cols - 1) * (t.cellSize / cs));
+  const R = Math.floor((t.rows - 1) * (t.cellSize / cs));
+  const N = C * R;
+  const d = new Float32Array(N).fill(1e6);
+  for (let r = 0; r < R; r++)
+    for (let c = 0; c < C; c++) {
+      const x = t.originX + c * cs + cs / 2;
+      const z = t.originZ + r * cs + cs / 2;
+      if (near && !near(x, z)) continue;
+      if (open(x, z)) d[r * C + c] = 0;
+    }
+  const D1 = cs;
+  const D2 = cs * Math.SQRT2;
+  for (let i = 0; i < N; i++) {
+    const c = i % C;
+    let v = d[i];
+    if (c > 0) v = Math.min(v, d[i - 1] + D1);
+    if (i >= C) {
+      v = Math.min(v, d[i - C] + D1);
+      if (c > 0) v = Math.min(v, d[i - C - 1] + D2);
+      if (c < C - 1) v = Math.min(v, d[i - C + 1] + D2);
+    }
+    d[i] = v;
+  }
+  for (let i = N - 1; i >= 0; i--) {
+    const c = i % C;
+    let v = d[i];
+    if (c < C - 1) v = Math.min(v, d[i + 1] + D1);
+    if (i + C < N) {
+      v = Math.min(v, d[i + C] + D1);
+      if (c < C - 1) v = Math.min(v, d[i + C + 1] + D2);
+      if (c > 0) v = Math.min(v, d[i + C - 1] + D2);
+    }
+    d[i] = v;
+  }
+  return { d, C, R };
+}
+
+/** The ascent's stretches (for the foliage coverage table): each path belongs to one. */
+export const STRETCH_OF: Record<string, string> = {
+  grove: 'grove',
+  'toll-road': 'camp → fort',
+  'A1-floor': 'camp → fort',
+  'gate-stairs': 'fort → pond',
+  alley: 'fort → pond',
+  'pond-stairs': 'fort → pond',
+  'pond-crossing': 'pond → court',
+  'court-stairs': 'pond → court',
+  'A2-floor': 'pond → court',
+  'thousand-gates': 'avenue',
+  ravine: 'ravine → shrine',
+  'shrine-stairs': 'ravine → shrine',
+  'A3-floor': 'ravine → shrine',
+  'great-stair': 'great stair',
+  'temple-gate': 'temple approach',
+  'upper-stair': 'temple approach',
+  'A4-floor': 'temple approach',
+};
+
+export interface FoliageCoverage {
+  /** Per stretch: walkable non-open 2 × 2 m cells, those with foliage, the fraction. */
+  stretches: { name: string; cells: number; covered: number; fraction: number }[];
+  overall: number;
+  /** Designated-open share of the walkable level, and by reason. */
+  openFraction: number;
+  openBy: Record<OpenReason, number>;
+  walkableCells: number;
+  /** Bare walkable non-open cells (no foliage) — for the map. */
+  bare: number;
+}
+
+/**
+ * Foliage COVERAGE of a built level: over the walkable 2 × 2 m cells (dry, ≤ 45°, reachable, ≤ FOLIAGE_REACH from a path)
+ * that are not designated open, the share holding foliage — a tree trunk or a bamboo cane, or undergrowth (≥ 2 items
+ * within FOLIAGE.near m of an open edge, ≥ 1 further out: grass / fern / shrub / reeds decor), or a (mossy) rock solid or rock decor. Cells go to the stretch of their nearest
+ * path. `cellOf` (optional) receives every counted cell's class for the map.
+ */
+export function foliageCoverage(
+  level: Level,
+  info: ReliefInfo,
+  open: (x: number, z: number) => OpenReason | null,
+  reachable: (x: number, z: number) => boolean,
+  cellOf?: (x: number, z: number, cls: OpenReason | 'tree' | 'bamboo' | 'under' | 'rock' | 'bare') => void,
+): FoliageCoverage {
+  const t = level.terrain;
+  const hf = new Heightfield(t);
+  const rivers = level.rivers.map((r) => new RiverIndex(r));
+  const cs = 2;
+  const C = Math.floor((t.cols - 1) * (t.cellSize / cs));
+  const R = Math.floor((t.rows - 1) * (t.cellSize / cs));
+  const key = (x: number, z: number) => Math.floor((z - t.originZ) / cs) * C + Math.floor((x - t.originX) / cs);
+  const tree = new Uint8Array(C * R);
+  const cane = new Uint8Array(C * R);
+  const under = new Uint8Array(C * R);
+  const rock = new Uint8Array(C * R);
+  for (const s of level.solids) {
+    const cx = (s.box.min.x + s.box.max.x) / 2;
+    const cz = (s.box.min.z + s.box.max.z) / 2;
+    if (s.tag === 'trunk') tree[key(cx, cz)] = 1;
+    else if (s.material === 'rock' && s.tag !== 'cut-wall' && s.tag !== 'seal')
+      for (let x = s.box.min.x; x <= s.box.max.x; x += cs) for (let z = s.box.min.z; z <= s.box.max.z; z += cs) rock[key(x, z)] = 1;
+  }
+  for (const d of level.decor) {
+    const k = key(d.pos.x, d.pos.z);
+    if (k < 0 || k >= C * R) continue;
+    if (d.kind === 'bamboo') cane[k] = 1;
+    else if (d.kind === 'pine' || d.kind === 'maple' || d.kind === 'blossom') tree[k] = 1;
+    else if (d.kind === 'grass' || d.kind === 'reeds') under[k] = Math.min(255, under[k] + 1);
+    else if (d.kind === 'rock' && d.tag === 'moss') rock[k] = 1;
+  }
+  // nearest path per cell (sampled polylines)
+  const pathPts: { x: number; z: number; id: string }[] = [];
+  for (const p of info.layout.paths)
+    for (let k = 0; k + 1 < p.points.length; k++) {
+      const [ax, , az] = p.points[k];
+      const [bx, , bz] = p.points[k + 1];
+      const L = Math.hypot(bx - ax, bz - az);
+      for (let u = 0; u <= L; u += 4) pathPts.push({ x: ax + ((bx - ax) * u) / (L || 1), z: az + ((bz - az) * u) / (L || 1), id: p.id });
+    }
+  const od = openDistance(t, open, (x, z) => info.pathD[Math.min(info.pathD.length - 1, Math.max(0, Math.round((z - info.grid.originZ) / info.grid.cellSize) * info.grid.cols + Math.round((x - info.grid.originX) / info.grid.cellSize)))] <= FOLIAGE_REACH + 4);
+  const stats = new Map<string, { cells: number; covered: number }>();
+  const openBy = Object.fromEntries(OPEN_REASONS.map((r) => [r, 0])) as Record<OpenReason, number>;
+  let walk = 0;
+  let openN = 0;
+  let bare = 0;
+  for (let r = 0; r < R; r++)
+    for (let c = 0; c < C; c++) {
+      const x = t.originX + c * cs + cs / 2;
+      const z = t.originZ + r * cs + cs / 2;
+      if (hf.slopeDeg(x, z) > 45 || rivers.some((ri) => ri.surfaceAt(x, z) !== null) || !reachable(x, z)) continue;
+      let best = Infinity;
+      let id = '';
+      for (const q of pathPts) {
+        const d = (q.x - x) ** 2 + (q.z - z) ** 2;
+        if (d < best) {
+          best = d;
+          id = q.id;
+        }
+      }
+      if (best > 60 * 60 || info.pathD[Math.min(info.pathD.length - 1, Math.max(0, Math.round((z - info.grid.originZ) / info.grid.cellSize) * info.grid.cols + Math.round((x - info.grid.originX) / info.grid.cellSize)))] > FOLIAGE_REACH) continue;
+      walk++;
+      const o = open(x, z);
+      if (o) {
+        openN++;
+        openBy[o]++;
+        cellOf?.(x, z, o);
+        continue;
+      }
+      const k = r * C + c;
+      const cls = tree[k] ? 'tree' : cane[k] ? 'bamboo' : under[k] >= (od.d[k] <= FOLIAGE.near ? 2 : 1) ? 'under' : rock[k] ? 'rock' : 'bare';
+      cellOf?.(x, z, cls);
+      const name = STRETCH_OF[id] ?? 'other';
+      const st = stats.get(name) ?? { cells: 0, covered: 0 };
+      st.cells++;
+      if (cls !== 'bare') st.covered++;
+      else bare++;
+      stats.set(name, st);
+    }
+  const stretches = [...new Set(Object.values(STRETCH_OF))].map((name) => {
+    const st = stats.get(name) ?? { cells: 0, covered: 0 };
+    return { name, cells: st.cells, covered: st.covered, fraction: st.cells ? st.covered / st.cells : 1 };
+  });
+  const cells = stretches.reduce((a, s) => a + s.cells, 0);
+  const covered = stretches.reduce((a, s) => a + s.covered, 0);
+  return { stretches, overall: cells ? covered / cells : 1, openFraction: walk ? openN / walk : 0, openBy, walkableCells: walk, bare };
+}
+
+/**
+ * UNDERGROWTH to the coverage rule (the user: "dense with foliage outside of forts and the occasional clearings/camps and
+ * river banks"): after the trees are planted, every walkable 2 × 2 m cell that is not designated open and holds no tree,
+ * cane, mossy rock or two undergrowth items gets them — a bamboo cane where the biome is bamboo (one per cell, within
+ * ± 0.25 m of its centre: canes ≥ 1.5 m apart, ≤ 9 in any 4 × 4 m window), else two of fern / shrub / grass (walk-through
+ * decor: no solids anywhere). River banks and the pond shore get reeds (one per cell, every other cell). Deterministic per
+ * `rng`. Returns the counts it added by kind.
+ */
+export function plantUndergrowth(
+  b: LevelBuilder,
+  biome: (x: number, z: number) => Biome,
+  open: (x: number, z: number) => OpenReason | null,
+  rng: Rng,
+  keepOut: readonly Rect[] = [],
+  /** Only here (e.g. within 30 m of a path: the ground a player walks and sees; the high country stays as it is). */
+  near?: (x: number, z: number) => boolean,
+): Record<string, number> {
+  const t = b.terrain;
+  const cs = 2;
+  const C = Math.floor((t.cols - 1) * (t.cellSize / cs));
+  const R = Math.floor((t.rows - 1) * (t.cellSize / cs));
+  const key = (x: number, z: number) => Math.floor((z - t.originZ) / cs) * C + Math.floor((x - t.originX) / cs);
+  const covered = new Uint8Array(C * R);
+  const under = new Uint8Array(C * R);
+  const blocked = new Uint8Array(C * R); // a non-trunk solid in the cell (rocks, walls, buildings): never plant into it
+  const level = { solids: b.solids, decor: b.decor, rivers: b.rivers };
+  for (const s of level.solids) {
+    if (s.tag === 'trunk') {
+      covered[key((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2)] = 1;
+      continue;
+    }
+    for (let x = s.box.min.x - 0.6; x <= s.box.max.x + 0.6; x += 1) for (let z = s.box.min.z - 0.6; z <= s.box.max.z + 0.6; z += 1) {
+      const k = key(x, z);
+      if (k >= 0 && k < C * R) blocked[k] = 1;
+    }
+    if (s.material === 'rock') for (let x = s.box.min.x; x <= s.box.max.x; x += cs) for (let z = s.box.min.z; z <= s.box.max.z; z += cs) covered[key(x, z)] = 1;
+  }
+  for (const d of level.decor) {
+    const k = key(d.pos.x, d.pos.z);
+    if (k < 0 || k >= C * R) continue;
+    if (d.kind === 'bamboo' || d.kind === 'pine' || d.kind === 'maple' || d.kind === 'blossom') covered[k] = 1;
+    else if (d.kind === 'grass' || d.kind === 'reeds') under[k]++;
+  }
+  const added: Record<string, number> = {};
+  // canes already planted (spatial hash, 2 m buckets) and 4 × 4 m thicket cells holding a solid
+  const canes = new Map<number, [number, number][]>();
+  for (const d of level.decor) if (d.kind === 'bamboo') {
+    const hk = Math.floor(d.pos.x / 2) * 100000 + Math.floor(d.pos.z / 2);
+    canes.set(hk, [...(canes.get(hk) ?? []), [d.pos.x, d.pos.z]]);
+  }
+  const thicketBlocked = new Map<number, boolean>();
+  const od = openDistance(t, open, near);
+  const add = (kind: 'bamboo' | 'grass' | 'reeds', x: number, z: number, tag?: string, scale = 1) => {
+    b.decorAt(kind, x, z, { scale, yaw: rng.range(0, Math.PI * 2), y: b.th(x, z), tag });
+    const n = kind + (tag ? `:${tag}` : '');
+    added[n] = (added[n] ?? 0) + 1;
+  };
+  const rivers = level.rivers.map((r) => new RiverIndex(r, 12));
+  // the keep-outs as a cell mask (a rect test per cell per rect was the pass's cost)
+  for (const q of keepOut)
+    for (let x = q.x0 - 0.5; x <= q.x1 + 0.5 + cs; x += cs)
+      for (let z = q.z0 - 0.5; z <= q.z1 + 0.5 + cs; z += cs) {
+        const k = key(Math.min(x, q.x1 + 0.5), Math.min(z, q.z1 + 0.5));
+        if (k >= 0 && k < C * R) blocked[k] = 1;
+      }
+  for (let r = 0; r < R; r++)
+    for (let c = 0; c < C; c++) {
+      const k = r * C + c;
+      if (covered[k] || blocked[k] || under[k] >= 2) continue;
+      if (under[k] >= 1 && od.d[k] > FOLIAGE.near) continue;
+      const x = t.originX + c * cs + cs / 2;
+      const z = t.originZ + r * cs + cs / 2;
+      if (near && !near(x, z)) continue;
+      if (b.hf.slopeDeg(x, z) > 42 || rivers.some((ri) => ri.surfaceAt(x, z) !== null)) continue;
+      const o = open(x, z);
+      if (o === 'bank') {
+        if ((r + c) % 2 === 0) add('reeds', x + rng.range(-0.6, 0.6), z + rng.range(-0.6, 0.6), undefined, rng.range(0.8, 1.2));
+        continue;
+      }
+      if (o) continue;
+      const bm = biome(x, z);
+      if (bm.kind === 'none') continue;
+      if (bm.kind === 'bamboo' && bm.density >= 0.3 && b.hf.slopeDeg(x, z) <= 25) {
+        // a cane: ≥ 1.8 m from every other cane (clump centres ≥ 1.4; a walkable 1.6 m lane between any two), and only
+        // where its thicket patch can stand
+        // (no solid in its 4 × 4 m thicket cell)
+        const px = x + rng.range(-0.1, 0.1);
+        const pz = z + rng.range(-0.1, 0.1);
+        const ck = Math.floor(px / 4) * 100000 + Math.floor(pz / 4);
+        let ok = !thicketBlocked.has(ck);
+        if (ok && thicketBlocked.get(ck) === undefined) {
+          const tx = Math.floor(px / 4) * 4;
+          const tz = Math.floor(pz / 4) * 4;
+          const span = b.terrainRange(rectXZ(tx, tz, tx + 4, tz + 4));
+          const solid = span.max - span.min > 3 || b.query(box3(tx, -1e4, tz, tx + 4, 1e4, tz + 4)).length > 0;
+          if (solid) thicketBlocked.set(ck, true);
+          ok = !solid;
+        }
+        const hk = Math.floor(px / 2) * 100000 + Math.floor(pz / 2);
+        if (ok)
+          for (let dx = -1; dx <= 1 && ok; dx++)
+            for (let dz = -1; dz <= 1 && ok; dz++) for (const [qx, qz] of canes.get(hk + dx * 100000 + dz) ?? []) if (Math.hypot(qx - px, qz - pz) < 1.8) ok = false;
+        if (ok) {
+          canes.set(hk, [...(canes.get(hk) ?? []), [px, pz]]);
+          add('bamboo', px, pz, 'cane', rng.range(0.9, 1.3));
+          continue;
+        }
+      }
+      const tags = bm.kind === 'meadow' ? ['grass', 'grass', 'shrub'] : bm.kind === 'rock' || bm.kind === 'pine' ? ['shrub', 'fern', 'grass'] : ['fern', 'fern', 'shrub'];
+      // the TAPER: full cover (two items) within FOLIAGE.near m of the path or any open edge — the fringe the player
+      // looks at; one item further out (the trees carry the far field); scaled by the FOLIAGE.density knob
+      const want = Math.max(1, Math.round((od.d[k] <= FOLIAGE.near ? 2 : 1) * FOLIAGE.density));
+      for (let n = under[k]; n < want; n++) {
+        const ox = n === 0 ? -0.5 : 0.5;
+        const tag = tags[rng.int(0, tags.length - 1)];
+        add('grass', x + ox + rng.range(-0.3, 0.3), z + rng.range(-0.6, 0.6), tag === 'grass' ? undefined : tag, rng.range(0.8, 1.3));
+      }
+    }
+  return added;
 }
