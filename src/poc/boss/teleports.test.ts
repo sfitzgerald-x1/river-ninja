@@ -10,7 +10,7 @@ import { PLAYER_START, TELEPORTS } from './teleports';
 
 describe('boss POC teleports (S5)', () => {
   it('wall top → plunge reaches the ambush window while he is still dormant; then the courtyard', () => {
-    expect(TELEPORTS.map((t) => t.name.split(' ')[0])).toEqual(['south', 'plunge', 'courtyard', 'outside']);
+    expect(TELEPORTS.map((t) => t.name.split(' ')[0])).toEqual(['south', 'plunge', 'courtyard', 'outside', 'south']);
     const level = makeTestLevel();
     const sim = new Sim(level);
     const player = new StubPlayer({ spawn: PLAYER_START });
