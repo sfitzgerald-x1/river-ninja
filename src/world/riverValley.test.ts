@@ -10,7 +10,7 @@ import { checkMainRoute, checkRoute, walkableReach } from './route';
 import { RIVER_HAZARD, ROOF_ROWS, TREE_MAX_SLOPE } from './riverValley';
 import { roofGraph, roofProblems } from './roofs';
 import { terrainRangeExact } from './terrain';
-import { SITES, siteAt, type LandformHook } from './sites';
+import { SITES, siteAt, siteTouching, type LandformHook } from './sites';
 import { landformsRespectSites } from './validate';
 import { BENCH } from './bench';
 import { walksOutOfFort } from './testkit';
@@ -487,6 +487,11 @@ describe('buildRiverValley', () => {
         b.solid(box3(cp[0] - 1, b.th(cp[0], cp[1]) - 0.5, cp[1] - 1, cp[0] + 1, b.th(cp[0], cp[1]) + 1, cp[1] + 1), 'rock', { tag: 'rock' });
       },
     };
+    // a rock whose edge crosses a patrol line between its corners (ninja 107's leg along z 30) — exact segment–rectangle test
+    const crossing: LandformHook = { placeRocks: (b) => void b.solid(box3(41.8, 0, 20.1, 43.8, 9, 32.1), 'rock', { tag: 'rock' }) };
+    const pc = landformsRespectSites(1, crossing);
+    expect(pc.some((m) => /placed inside site 'patrol of 107'/.test(m)), pc.join('\n')).toBe(true);
+    expect(siteTouching(valleySites(), box3(41.8, 0, 20.1, 43.8, 9, 32.1))?.kind).toBe('lane');
     const p = landformsRespectSites(1, bad);
     expect(p.some((m) => /terrain moved 1\.00 m .* inside site/.test(m)), p.join('\n')).toBe(true);
     expect(p.some((m) => /solid \d+ \(rock\) placed inside site 'checkpoint'/.test(m)), p.join('\n')).toBe(true);

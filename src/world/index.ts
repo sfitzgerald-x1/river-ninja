@@ -12,4 +12,4 @@ export { bridge, crate, house, lowWall, vinedBlock, VINE_DEPTH, VINE_WIDTH, type
 export { PAINT, rectXZ, TerrainComposer, type Blend, type RectXZ } from './terrain';
 export { landformsRespectSites, vineProblems, validateLevel, type ValidateOptions } from './validate';
 export { NINJA_LINKS, roofGraph, roofProblems, type RoofRow, type GroundAccess, type LinkKind, type RoofGraph, type RoofLink, type RoofSurface } from './roofs';
-export { SITES, SITE_HEIGHT_TOLERANCE, siteAt, siteDistance, siteTouching, type LandformCtx, type LandformHook, type Site, type SiteKind } from './sites';
+export { SITES, SITE_HEIGHT_TOLERANCE, segRectDist, siteAt, siteDistance, siteRectDistance, siteTouching, type LandformCtx, type LandformHook, type Site, type SiteKind } from './sites';
