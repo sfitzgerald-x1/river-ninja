@@ -214,6 +214,7 @@ export class Grove {
           min: { x:p.x-radius, y:p.y-.6, z:p.z-radius }, max:{ x:p.x+radius, y:p.y+5.59*scale, z:p.z+radius },
         } });
         stem.bark=kind==='maple'?1:kind==='blossom'?2:0;
+        if(kind==='maple'||(kind==='blossom' && scale<1.65)) stem.fork(p.y,scale,yaw,seed);
         if (!rigid) { stem.active = false; this.stems.push(stem); }
         this.trees.push({ kind, seed, stem, matrix, scenery: !rigid });
       }

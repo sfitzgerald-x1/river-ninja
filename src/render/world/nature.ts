@@ -29,7 +29,7 @@ export function crownRange(kind:string, matrix:T.Matrix4, horizon:number) {
   return kind==='blossom' && matrix.getMaxScaleOnAxis()>=1.65 ? Math.max(horizon,190) : horizon;
 }
 
-type Row = { matrix: T.Matrix4; anchor: T.Matrix4; stem: Stem; scenery?: boolean; kind:Sapling['kind'] };
+type Row = { matrix: T.Matrix4; anchor: T.Matrix4; stem: Stem; scenery?: boolean; kind:Sapling['kind']; skirt?:boolean };
 type Batch = { rows: Row[]; near: T.InstancedMesh[]; mid: T.InstancedMesh[] };
 
 /** One file shares the bark and cutout textures across all variants.
@@ -115,6 +115,24 @@ export class Forest {
       const height = 8.6 * matrix.getMaxScaleOnAxis();
       const key = cultivar(kind, seed, height);
       if (!groups.has(key)) groups.set(key, []);
+      if(stem.forked) {
+        // The decoded branch bases are at 40–41% of the model. Pivot
+        // there, preserving the anchor for culling, sway and reflections.
+        // Two opposing, unequal low grafts close the underside of the
+        // crown. Each uses the same bark & leaf draws as the main leader.
+        const cherry=kind==='blossom';
+        for(const side of [0,-1,1]) {
+          const rise=side ? (cherry?4.15:4.98)+.53*side : cherry?8:9.1;
+          const spread=(cherry?10.7:12.8)*(side?.72:1);
+          const lift=2.34+.16*Math.sin(seed*2.41)+side*.19;
+          const lean=side*(cherry?3.29:2.81);
+          const graft=new T.Matrix4().makeRotationY(side*2.17).scale(new T.Vector3(spread,rise,spread));
+          graft.elements[4]+=lean;
+          graft.setPosition(-.405*lean,lift-.405*rise,0);
+          groups.get(key)!.push({matrix:matrix.clone().multiply(graft),anchor:matrix,stem,scenery,kind,skirt:!!side});
+        }
+        continue;
+      }
       // Short, non-climbable stems end at 45%, not 65%. Stretch the upper
       // graft down to meet that shoulder while leaving the treetop in place.
       const reach = (stem.box.max.y - matrix.elements[13]) / height < .55 ? 1.28 : 1;
@@ -167,13 +185,13 @@ export class Forest {
   update(eye: T.Vector3, horizon: number) {
     for (const mesh of this.meshes) mesh.count = 0;
     for (const { rows, near, mid } of this.batches) {
-      for (const { matrix, anchor, stem, scenery, kind } of rows) {
+      for (const { matrix, anchor, stem, scenery, kind, skirt } of rows) {
         const range=crownRange(kind,anchor,horizon);
         const e = anchor.elements;
         const d = (e[12]-eye.x)**2 + (e[13]-eye.y)**2 + (e[14]-eye.z)**2;
         // Unpaired scenery has no silhouette batch past the horizon.
         if (scenery) stem.active = d <= range*range;
-        if (d > range*range || (!stem.visible && d > 42*42)) continue;
+        if (d > range*range || (skirt && d>54*54) || (!stem.visible && d > 42*42)) continue;
         for (const mesh of d <= 42*42 ? near : mid) mesh.setMatrixAt(mesh.count++, matrix);
       }
     }
