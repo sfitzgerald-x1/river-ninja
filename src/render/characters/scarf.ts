@@ -1,9 +1,9 @@
 import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
-import { clamp, forwardFromYaw, rightFromYaw } from '../../core/math';
+import { clamp } from '../../core/math';
 import { common, type Washes } from './paint';
 
-const count = 23;
+const count = 27;
 const nodes = () => Array.from({ length: count }, () => new T.Vector3());
 
 /** World-space Verlet chain. Drag toward a travelling gust keeps a readable S
@@ -14,6 +14,9 @@ export class Scarf {
   private delta = new T.Vector3();
   private goal = new T.Vector3();
   private start = new T.Vector3();
+  private facing = new T.Quaternion();
+  private fw = new T.Vector3();
+  private right = new T.Vector3();
   private fresh = true;
   private gustPhase = 0;
   readonly mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
@@ -33,7 +36,7 @@ export class Scarf {
       g.setAttribute(k, new T.BufferAttribute(new Float32Array(count * 6), 3).setUsage(T.DynamicDrawUsage));
     g.boundingSphere = new T.Sphere(new T.Vector3(), 5);
     const mat = new T.ShaderMaterial({
-      uniforms: { ...u, width: { value: boss ? 0.275 : 0.151 }, red: { value: red ? 1 : 0 } },
+      uniforms: { ...u, width: { value: boss ? 0.189 : 0.106 }, red: { value: red ? 1 : 0 } },
       fog: true,
       side: T.DoubleSide,
       vertexShader: `
@@ -45,7 +48,7 @@ export class Scarf {
           vec4 mvPosition=modelViewMatrix*vec4(position,1.);
           vec3 tangent=mat3(modelViewMatrix)*along;
           vec3 normal=normalize(cross(tangent,mvPosition.xyz)+vec3(.00001,0.,0.));
-          float taper=(.83+.17*sin(uv.x*10.))*(1.-.61*smoothstep(.69,1.,uv.x));
+          float taper=(.76+.21*sin(uv.x*10.))*(1.-.73*smoothstep(.56,1.,uv.x));
           mvPosition.xyz+=normal*uv.y*width*taper;
           gl_Position=projectionMatrix*mvPosition;
           st=uv;
@@ -65,7 +68,8 @@ export class Scarf {
           float fold=.31*step(-.52,v)+.16*step(.51,v)+.17*sin(st.x*17.+v*3.);
           vec3 ink=vec3(.024,.017,.024)+vec3(.32,.311,.321)*(fold+.58*(grain-.36));
           vec3 vermilion=vec3(.59,.018,.014)+vec3(.65,.133,.085)*(fold+.86*(grain-.31));
-          finishInk(mix(ink,vermilion,red)+.26*step(.87,st.y));
+          float tooth=texture2D(brush,vec2(v*.17,st.x*.79),-1.).a;
+          finishInk(mix(ink,vermilion,red)+.135*step(.87,st.y)+.12*(tooth-.5));
         }`,
     });
     this.mesh = new T.Mesh(g, mat);
@@ -77,8 +81,9 @@ export class Scarf {
     const rest = len / (count - 1),
       speed = Math.hypot(v.vel.x, v.vel.z);
     const wind = clamp(speed / 8, 0, 1);
-    const fw = forwardFromYaw(yaw),
-      right = rightFromYaw(yaw);
+    this.facing.setFromAxisAngle(T.Object3D.DEFAULT_UP, yaw);
+    const fw = this.fw.set(0, 0, 1).applyQuaternion(this.facing),
+      right = this.right.set(-1, 0, 0).applyQuaternion(this.facing);
     const dx = -(fw.x * 0.65 + v.vel.x * 0.083),
       dz = -(fw.z * 0.65 + v.vel.z * 0.083),
       d = Math.hypot(dx, dz) || 1;
@@ -109,7 +114,7 @@ export class Scarf {
         this.goal.set(
           pts[0].x + (dx / d) * trail + right.x * lateral,
           pts[0].y +
-            (0.186 + 0.194 * wind) * Math.sin(wave) * Math.min(f * 3, 1) +
+            (0.142 + 0.119 * wind) * Math.sin(wave) * Math.min(f * 3, 1) +
             f * ((v.kind === 'shogun' ? 1.14 : 0.38) + wind * 0.21 - v.vel.y * 0.105),
           pts[0].z + (dz / d) * trail + right.z * lateral,
         );

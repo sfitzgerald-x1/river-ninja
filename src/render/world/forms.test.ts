@@ -1,0 +1,54 @@
+import * as T from 'three';
+import { describe, expect, it } from 'vitest';
+import type { Solid } from '../../core/contract';
+import { box3 } from '../../core/math';
+import { makeTestLevel } from '../../core/testLevel';
+import { Forms } from './forms';
+
+const { solids } = makeTestLevel();
+const tagged = (tag: string) => solids.find(s => s.tag === tag)!;
+const material = new T.MeshBasicMaterial();
+function meshFor(s: Solid) {
+  const batch = new Forms();
+  batch.solid(s);
+  return batch.mesh(material);
+}
+
+describe('collidable ink architecture', () => {
+  it.each(['roof', 'gate'])('supports every %s edge and corner without false landings', tag => {
+    const s = tagged(tag), mesh = meshFor(s), { min, max } = s.box;
+    const ray = new T.Raycaster(new T.Vector3(), new T.Vector3(0, -1, 0));
+    const at = (x: number, z: number) => {
+      ray.ray.origin.set(x, max.y + 2, z);
+      return ray.intersectObject(mesh)[0]?.point.y;
+    };
+    for (const x of [min.x + .001, (min.x + max.x) * .5, max.x - .001]) {
+      for (const z of [min.z + .001, min.z + .25, (min.z + max.z) * .5, max.z - .001]) {
+        expect(at(x, z)).toBeCloseTo(max.y, 5);
+      }
+      for (const z of [min.z - .101, max.z + .101]) expect(at(x, z)).toBeUndefined();
+    }
+    for (const x of [min.x - .101, max.x + .101]) expect(at(x, min.z + .1)).toBeUndefined();
+  });
+
+  it('keeps rotated accents and climbing marks inside a 10 cm margin even on narrow cliffs', () => {
+    const cliff = tagged('cliff');
+    for (const s of [cliff, { ...cliff, box: box3(12, 1, 3, 12.55, 12, 4) }, ...solids]) {
+      const g = meshFor(s).geometry;
+      g.computeBoundingBox();
+      const { min, max } = g.boundingBox!;
+      for (const axis of ['x', 'y', 'z'] as const) {
+        expect(min[axis], s.tag).toBeGreaterThanOrEqual(s.box.min[axis] - .101);
+        expect(max[axis], s.tag).toBeLessThanOrEqual(s.box.max[axis] + .101);
+      }
+    }
+  });
+
+  it('compacts cliff details and resets the builder after each spatial batch', () => {
+    const batch = new Forms();
+    for (const tag of ['cliff', 'plateau']) batch.solid(tagged(tag));
+    const g = batch.mesh(material).geometry;
+    expect(g.attributes.position.count).toBeLessThan(24000);
+    expect(batch.mesh(material).geometry.attributes.position.count).toBe(0);
+  });
+});

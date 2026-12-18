@@ -4,33 +4,47 @@ import { clamp } from '../../core/math';
 import { model } from './model';
 import { brushTexture, paint, washes } from './paint';
 import { Rig } from './pose';
+import { loadLibrary, type Library } from './library';
 import { Scarf } from './scarf';
+import { Traces } from './traces';
 
 class ActorInk {
   root = new T.Group();
-  rig = new Rig();
+  rig: Rig;
   scarf: Scarf;
+  private traces: Traces;
   private wash;
   private neck = new T.Vector3();
   private coats: T.ShaderMaterial[];
   constructor(
     readonly kind: CharacterKind,
-    private g: T.BufferGeometry,
+    lib: Library,
+    g: T.BufferGeometry,
     brush: T.Texture,
     scene: T.Scene,
   ) {
+    this.rig = new Rig(lib, kind);
     this.wash = washes(brush);
     this.coats = [false, true].map((hull) => paint(this.wash, this.rig.matrices, hull));
     this.root.name = kind;
     this.root.add(...this.coats.map((mat) => new T.Mesh(g, mat)));
+    const skin = this.rig.body;
+    const line = new T.SkinnedMesh(skin.geometry, this.coats[1]);
+    line.bindMode = T.DetachedBindMode;
+    line.bind(skin.skeleton, skin.bindMatrix);
+    line.boundingSphere = skin.boundingSphere;
+    skin.material = paint(this.wash, this.rig.matrices, false, kind === 'ninja');
+    this.coats.push(skin.material as T.ShaderMaterial);
+    this.root.add(skin, line);
     this.scarf = new Scarf(this.wash, kind === 'player', kind === 'shogun');
+    this.traces = new Traces(brush, kind === 'ninja');
+    this.root.add(this.traces.mesh);
     scene.add(this.root, this.scarf.mesh);
   }
   update(v: CharacterView, dt: number, time: number) {
     this.root.visible = this.scarf.mesh.visible = !(v.anim === 'dead' && v.animTime > 3);
     if (!this.root.visible) return;
     this.rig.pose(v, dt);
-    if (v.anim === 'dodge' || v.anim === 'dead' || v.anim === 'assassinated') this.rig.groundRoll(this.g, v.height);
     this.root.position.copy(v.pos);
     this.root.rotation.y = this.rig.yaw;
     this.wash.fade.value = v.hidden ? 0.48 : v.invulnerable ? 0.66 : 1;
@@ -42,10 +56,13 @@ class ActorInk {
       .applyQuaternion(this.root.quaternion)
       .add(this.root.position);
     this.scarf.update(v, this.neck, this.rig.yaw, dt, time);
+    this.traces.update(v, this.rig, this.root, time);
   }
   dispose() {
     this.root.removeFromParent();
+    this.rig.dispose();
     this.scarf.dispose();
+    this.traces.dispose();
     this.coats.forEach((m) => m.dispose());
   }
 }
@@ -72,18 +89,31 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private actors = new Map<number, ActorInk>();
   private shapes = new Map<CharacterKind, T.BufferGeometry>();
   private stars = new Map<number, T.Group>();
+  private actorIDs = new Set<number>();
+  private projectileIDs = new Set<number>();
   private star = throwingStar();
+  private dart = new T.OctahedronGeometry(1).scale(0.063, 0.025, 0.204);
   private smear = new T.ConeGeometry(0.073, 0.72, 6).rotateX(-Math.PI * 0.5).translate(0, 0, -0.36);
   private black = new T.MeshBasicMaterial({ color: 0x100e13 });
   private red = new T.MeshBasicMaterial({ color: 0x971111 });
   private wash = new T.MeshBasicMaterial({ color: 0x301c1a, transparent: true, depthWrite: false, opacity: 0.26 });
   private axis = new T.Vector3(0, 0, 1);
   private dir = new T.Vector3();
+  private library?: Library;
+  private generation = 0;
+  ready?: Promise<void>;
   init(scene: T.Scene) {
     this.scene = scene;
+    const generation = ++this.generation;
+    this.ready = loadLibrary().then((lib) => {
+      if (this.generation === generation) this.library = lib;
+      else lib.dispose();
+    });
   }
   sync(views: readonly CharacterView[], dt: number, time: number) {
-    const seen = new Set<number>();
+    if (!this.library) return;
+    const seen = this.actorIDs;
+    seen.clear();
     for (const v of views) {
       seen.add(v.id);
       let actor = this.actors.get(v.id);
@@ -91,7 +121,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
         actor?.dispose();
         const shape = this.shapes.get(v.kind) ?? model(v.kind);
         this.shapes.set(v.kind, shape);
-        actor = new ActorInk(v.kind, shape, this.brush, this.scene);
+        actor = new ActorInk(v.kind, this.library, shape, this.brush, this.scene);
         this.actors.set(v.id, actor);
       }
       actor.update(v, dt, time);
@@ -103,7 +133,8 @@ export class InkCharacterRenderer implements CharacterRenderer {
       }
   }
   syncProjectiles(ps: readonly ProjectileView[], _dt: number, _time: number) {
-    const seen = new Set<number>();
+    const seen = this.projectileIDs;
+    seen.clear();
     for (const p of ps) {
       seen.add(p.id);
       let g = this.stars.get(p.id);
@@ -115,7 +146,12 @@ export class InkCharacterRenderer implements CharacterRenderer {
       }
       g.position.copy(p.pos);
       if (this.dir.copy(p.vel).lengthSq() > 0.001) g.quaternion.setFromUnitVectors(this.axis, this.dir.normalize());
-      if (!p.stuck || g.children[1].visible) g.children[0].rotation.set(p.stuck ? 1.28 : 0.38, 0, p.spin, 'ZXY');
+      const body = g.children[0] as T.Mesh;
+      const dart = p.kind === 'kunai';
+      body.geometry = dart ? this.dart : this.star;
+      body.material = p.owner === 'enemy' ? this.red : this.black;
+      if (!p.stuck || g.children[1].visible || dart)
+        body.rotation.set(dart ? 0 : p.stuck ? 1.28 : 0.38, 0, p.spin, 'ZXY');
       g.children[1].visible = !p.stuck;
     }
     for (const [id, g] of this.stars)
@@ -127,10 +163,14 @@ export class InkCharacterRenderer implements CharacterRenderer {
   dispose() {
     this.actors.forEach((a) => a.dispose());
     this.actors.clear();
+    this.generation++;
+    this.library?.dispose();
+    this.library = undefined;
     this.stars.forEach((g) => g.removeFromParent());
     this.stars.clear();
     this.shapes.forEach((g) => g.dispose());
     this.shapes.clear();
-    for (const asset of [this.star, this.smear, this.brush, this.black, this.red, this.wash]) asset.dispose();
+    for (const asset of [this.star, this.dart, this.smear, this.brush, this.black, this.red, this.wash])
+      asset.dispose();
   }
 }
