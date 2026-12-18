@@ -66,6 +66,33 @@ function samples(r: Rig, g: T.BufferGeometry, measure: (p: T.Vector3, joint: Joi
 }
 
 describe('3D character renderer', () => {
+  it.each(['player', 'blade', 'archer', 'phantom', 'heavy', 'shogun'] as const)(
+    'keeps one level, tapered eye cut on the head of the %s',
+    (role) => {
+      const kind = role === 'player' || role === 'shogun' ? role : 'ninja';
+      const g = model(kind, role === 'player' || role === 'shogun' ? undefined : role);
+      const { position, swatch, uv } = g.attributes;
+      const sections = new Map<number, T.Box3>();
+      const p = new T.Vector3();
+      for (let i = 0; i < position.count; i++) {
+        if (swatch.getZ(i) >= 0) continue;
+        expect(joints[swatch.getX(i)]).toBe('hood');
+        const t = uv.getY(i),
+          box = sections.get(t) ?? new T.Box3();
+        sections.set(t, box.expandByPoint(p.fromBufferAttribute(position, i)));
+      }
+      const centre = sections.get(0.5)!;
+      const height = centre.getCenter(p).y;
+      expect(height).toBeGreaterThan(role === 'heavy' ? 0 : 0.06);
+      const thickness = centre.getSize(p).y;
+      expect(thickness).toBeLessThan(0.065);
+      for (const [t, box] of sections) {
+        expect(box.getCenter(p).y).toBeCloseTo(height, 5);
+        if (t === 0 || t === 1) expect(box.getSize(p).y).toBeLessThan(thickness * 0.1);
+      }
+      g.dispose();
+    },
+  );
   it.each(['player', 'ninja', 'shogun'] as const)('fits the neutral %s skin into the collision box', (kind) => {
     const v = hero(),
       r = new Rig(library, kind),
@@ -566,6 +593,69 @@ describe('3D character renderer', () => {
       }
       expect(Math.min(...samples)).toBeGreaterThan(3);
       expect(Math.min(...lifts)).toBeGreaterThan(6);
+      rig.dispose();
+    },
+  );
+  it.each(['swipe', 'airSwipe', 'chargeWindup', 'chargeSpin', 'throw', 'assassinate', 'dropLand', 'run'] as const)(
+    'grounds %s through travel, braking and a facing change',
+    (anim) => {
+      const v = hero(),
+        rig = new Rig(library, 'player');
+      const previous = [new T.Vector3(), new T.Vector3()],
+        samples = [0, 0],
+        lifts = [0, 0];
+      const toe = new T.Vector3();
+      const lateral = anim === 'run' || anim === 'chargeWindup';
+      const speed = lateral ? 3.825 : anim === 'swipe' ? 9 : anim === 'chargeSpin' ? 8 : 3;
+      for (let i = -3; i < 45; i++) {
+        if (i >= 0) {
+          v.anim = anim;
+          v.targetId = lateral ? 900 : null;
+          v.grounded = anim !== 'airSwipe' || i >= 5;
+          if (anim === 'assassinate') v.height = i < 4 ? 1.05 : 1.7;
+          const start = anim === 'swipe' ? (i < 15 ? 0 : i < 31 ? 15 : 31) : 0;
+          v.comboIndex = start === 0 ? 0 : start === 15 ? 1 : 2;
+          v.animTime = (i - start) * FIXED_DT;
+          v.animProgress = Math.min(1, v.animTime / (anim === 'swipe' ? 0.3 : 0.55));
+          v.yaw = lateral ? -0.017 * i : 0;
+          // Integrated 3.6 m target: 8 ticks at 9 m/s on the first swipe,
+          // shorter steps on the chained hits. Include render alpha .35.
+          const velocity =
+            anim === 'swipe'
+              ? i < 8
+                ? 9
+                : i >= 15 && i < 19
+                  ? 2.86
+                  : i >= 31 && i < 39
+                    ? 0.95
+                    : 0
+              : i < 30
+                ? speed
+                : 0;
+          const axis = lateral ? 'x' : 'z';
+          v.pos[axis] += (0.35 * velocity + 0.65 * v.vel[axis]) * FIXED_DT;
+          v.vel[axis] = velocity;
+        }
+        rig.pose(v, FIXED_DT);
+        for (let j = 0; j < 2; j++) {
+          const last = previous[j];
+          toe
+            .setFromMatrixPosition((j ? rig.parts.footR : rig.parts.footL).matrixWorld)
+            .applyAxisAngle(T.Object3D.DEFAULT_UP, rig.yaw)
+            .add(v.pos);
+          if (i >= 0 && (anim !== 'airSwipe' || i > 5)) {
+            const h = Math.max(toe.y, last.y);
+            if (h < 0.017) samples[j]++;
+            if (h < 0.03)
+              expect(Math.hypot(toe.x - last.x, toe.z - last.z), `frame ${i}, foot ${j}`).toBeLessThan(0.003);
+            if (toe.y > 0.06 && last.y <= 0.06) lifts[j]++;
+            if (anim === 'swipe' && i === 0) expect(j ? toe.y : -toe.y).toBeLessThan(j ? 0.03 : -0.05);
+          }
+          last.copy(toe);
+        }
+      }
+      expect(Math.min(...samples)).toBeGreaterThan(2);
+      expect(Math.min(...lifts)).toBeGreaterThanOrEqual(lateral ? 2 : 1);
       rig.dispose();
     },
   );

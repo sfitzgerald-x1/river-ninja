@@ -138,6 +138,16 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           // A fine stroke is swallowed by the compositor's edge pass. Widen
           // just the serving near the nock at full tension, not the limb tips.
           vec3 point=position;
+          // Ivory on the hood: reserve the outer ends for oblique views.
+          // Compensate foreshortening along the mask surface, not in screen
+          // space: the cut still pitches with the head and hides in profile.
+          if(swatch.z<0.){
+            vec3 eye=normalize(-(modelViewMatrix*joint)[3].xyz);
+            float side=dot(eye,normalize(mat3(modelViewMatrix)*joint[0].xyz));
+            float width=min(1.,.65*inversesqrt(max(.38,1.-side*side*1.16)));
+            point.x*=width;
+            point.z+=swatch.z*(point.x*point.x-position.x*position.x);
+          }
           if(swatch.y==9. && swatch.z>0.) point.xy*=1.+tension*(1.-smoothstep(.19,.31,position.z))*3.4;
           vec3 p=(joint*vec4(point,1.)).xyz;
           vec3 norm=normalize(mat3(joint)*normal);
@@ -150,7 +160,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           float jitter=.92+.28*sin(position.y*137.+position.x*91.)+.2*sin(position.z*201.);
           // Vary pressure by orientation; split bristles only on trailing edges.
           float drag=smoothstep(-.1,.83,-n.y-.64*n.z);
-          p+=norm*(swatch.z*(pressure*(.22+.78*tip)+.82*drag)+glow*.033)*jitter;
+          p+=norm*(max(0.,swatch.z)*(pressure*(.22+.78*tip)+.82*drag)+glow*.033)*jitter;
         #endif
         vec4 mvPosition=dissolve(modelViewMatrix*vec4(p,1.));
         grazing=abs(dot(normalize(normalMatrix*norm),normalize(mvPosition.xyz)));
