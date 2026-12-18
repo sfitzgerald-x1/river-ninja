@@ -862,23 +862,16 @@ export class EmpressActor implements BossActor {
       case 'drop':
         // a broken cast: she falls (gravity); the breakStun s stun runs from her LANDING (the grounded punish window)
         this.levH = 0;
-        // E10 (3b): over ground not safe to stand on (fire, deep water) the fall drifts — ≤ dropDrift m, swept — toward the
-        // nearest safe column; none in reach: she lands where she is (her own fire burns her like anyone)
-        if (!this.grounded) this.dropSteer(ctx);
-        else this.dropDrift = null;
-        if (this.dropLandedAt === null && this.grounded && this.wet(ctx, this.pos)) {
-          // never in deep water: she recovers to her hover and comes down elsewhere; the stun starts at THAT landing
-          this.stunOnLanding = true;
-          this.baseY = this.pos.y;
-          this.levH = 0;
-          this.levTarget = EMPRESS.levitate.height;
-          this.grounded = false;
-          this.setAct('descend');
-          this.col = null;
-          this.startGlide(ctx);
+        // E11: the broken-cast fall — a destination chosen at the break (dropColumnOk within dropDrift), a swept drift
+        // toward it, a swept vertical fall, and the touchdown validated on the step she would touch down; a failed check
+        // (lit after the drift began, a wall stopped the drift, a body under her, water) → the normal recovery: back to her
+        // hover, a normal descent, and the stun from THAT landing
+        if (!this.grounded) {
+          kinematic = true;
+          this.dropFall(ctx);
           break;
         }
-        if (this.dropLandedAt === null && this.grounded) this.dropLandedAt = ctx.time;
+        if (this.dropLandedAt === null) this.dropLandedAt = ctx.time;
         if (this.dropLandedAt !== null && ctx.time - this.dropLandedAt >= TUNE.breakStun - 1e-9) {
           this.dropLandedAt = null;
           this.poise = EMPRESS.poise;
@@ -1038,7 +1031,7 @@ export class EmpressActor implements BossActor {
     this.descAge += ctx.dt;
     // E9 (b): she never has to land — not down airRecastAt s after the descent began, she glides toward her post at hover
     // height and casts again from the air (a full charge and tell); after that cast she tries to come down again
-    if (!this.airGlide && this.descAge >= EMPRESS_AI.airRecastAt - 1e-9) {
+    if (!this.airGlide && !this.stunOnLanding && this.descAge >= EMPRESS_AI.airRecastAt - 1e-9) {
       this.airGlide = true;
       this.airGlideT = 0;
       this.col = null;
@@ -1143,7 +1136,7 @@ export class EmpressActor implements BossActor {
         // E10: a broken cast that fell into deep water recovered to hover; the stun starts at this landing
         this.stunOnLanding = false;
         this.setAct('drop');
-        this.dropLandedAt = ctx.time;
+        this.dropLandedAt = ctx.time + ctx.dt; // as a direct broken-cast landing: 91 grounded frames
       } else if (this.staggerOnLanding) {
         this.staggerOnLanding = false;
         this.setAct('stagger'); // E8: her poise broke after the release — the stagger follows the cast
@@ -1189,35 +1182,89 @@ export class EmpressActor implements BossActor {
     return best;
   }
 
-  /** E10 (3b): the falling drift of a broken cast — toward the nearest safe column within dropDrift m (null: none / safe here). */
-  private dropSteer(ctx: SimContext): void {
-    const safe = (c: Vec3 | null): c is Vec3 => !!c && !this.wet(ctx, c) && !hazardAt(ctx.physics, c) && !this.fire!.burns(ctx, c, 'player');
-    if (this.dropDrift === null) {
-      const here = this.columnBelow(ctx, this.pos.x, this.pos.z, this.pos.y);
-      if (safe(here)) {
-        this.dropDrift = { x: this.pos.x, z: this.pos.z };
-        return;
-      }
-      let best: { x: number; z: number } | null = null;
-      for (let r = 0.5; r <= EMPRESS_AI.dropDrift + 1e-6 && !best; r += 0.5)
-        for (let k = 0; k < 16; k++) {
-          const f = forwardFromYaw((k * Math.PI) / 8);
-          const c = this.columnBelow(ctx, this.pos.x + f.x * (r + R), this.pos.z + f.z * (r + R), this.pos.y);
-          if (safe(c) && this.pathClear(ctx, c, this.pos.y)) {
-            best = { x: this.pos.x + f.x * (r + R), z: this.pos.z + f.z * (r + R) };
-            break;
-          }
-        }
-      this.dropDrift = best ?? { x: this.pos.x, z: this.pos.z };
+  /**
+   * E11 (a): a column she may come down on after a broken cast: standable inside her court, free of solids, dry, unburnt,
+   * and not under a living body (clear of it by the two radii + 0.1 m — beside the player is allowed: his reward).
+   */
+  private dropColumnOk(ctx: SimContext, x: number, z: number, fromY: number): Vec3 | null {
+    const c = this.columnBelow(ctx, x, z, fromY);
+    if (!c || this.wet(ctx, c) || hazardAt(ctx.physics, c) || this.fire!.burns(ctx, c, 'player')) return null;
+    for (const a of ctx.actors) {
+      if (a === this || !a.alive()) continue;
+      const b = a.bounds();
+      const ar = Math.max(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
+      if (Math.hypot(a.pos.x - x, a.pos.z - z) < R + ar + 0.1) return null;
     }
+    return c;
+  }
+  /** E11 (a)+(b): the destination at the break — here if it qualifies, else the nearest qualifying column ≤ dropDrift m. */
+  private pickDropDest(ctx: SimContext): { x: number; z: number } {
+    if (this.dropColumnOk(ctx, this.pos.x, this.pos.z, this.pos.y)) return { x: this.pos.x, z: this.pos.z };
+    for (let r = 0.25; r <= EMPRESS_AI.dropDrift + 1e-6; r += 0.25)
+      for (let k = 0; k < 16; k++) {
+        const f = forwardFromYaw((k * Math.PI) / 8);
+        const x = this.pos.x + f.x * r;
+        const z = this.pos.z + f.z * r;
+        const c = this.dropColumnOk(ctx, x, z, this.pos.y);
+        if (c && this.pathClear(ctx, c, this.pos.y)) return { x, z };
+      }
+    return { x: this.pos.x, z: this.pos.z }; // none: straight down (the touchdown check decides)
+  }
+  /** E11: one step of the broken-cast fall (kinematic): drift toward the destination, fall under gravity, both swept. */
+  private dropFall(ctx: SimContext): void {
+    if (this.dropDrift === null) this.dropDrift = this.pickDropDest(ctx);
     const t = this.dropDrift;
     const d = Math.hypot(t.x - this.pos.x, t.z - this.pos.z);
     const st = Math.min(d, EMPRESS_AI.dropDriftSpeed * ctx.dt);
-    if (st < 1e-6) return;
-    const next = { x: this.pos.x + ((t.x - this.pos.x) / d) * st, y: this.pos.y, z: this.pos.z + ((t.z - this.pos.z) / d) * st };
-    if (!ctx.physics.isFree(this.standBox(next)) || this.selfBlocked(ctx, next)) return;
-    this.pos.x = next.x;
-    this.pos.z = next.z;
+    let vx = 0;
+    let vz = 0;
+    if (st > 1e-6) {
+      const next = { x: this.pos.x + ((t.x - this.pos.x) / d) * st, y: this.pos.y, z: this.pos.z + ((t.z - this.pos.z) / d) * st };
+      if (ctx.physics.isFree(this.standBox(next)) && !this.selfBlocked(ctx, next)) {
+        vx = (next.x - this.pos.x) / ctx.dt;
+        vz = (next.z - this.pos.z) / ctx.dt;
+        this.pos.x = next.x;
+        this.pos.z = next.z;
+      } else this.dropDrift = { x: this.pos.x, z: this.pos.z }; // stopped by a wall / a body: no more drift
+    }
+    this.vel.y = applyGravity(this.vel.y, ctx.dt);
+    const ground = ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + 0.05).y;
+    const ny = Math.max(ground, this.pos.y + this.vel.y * ctx.dt);
+    const down = { x: this.pos.x, y: ny, z: this.pos.z };
+    const blocked = this.selfBlocked(ctx, down);
+    if (!blocked && ny > ground + 1e-6) {
+      this.vel = { x: vx, y: this.vel.y, z: vz };
+      this.pos.y = ny;
+      return;
+    }
+    // the touchdown step (or a body below her): validated on the pose she would take
+    const ok = !blocked && this.dropColumnOk(ctx, this.pos.x, this.pos.z, this.pos.y);
+    if (ok) {
+      this.pos.y = ok.y;
+      this.vel = { x: 0, y: 0, z: 0 };
+      this.baseY = this.supportY = ok.y;
+      this.grounded = true;
+      this.dropDrift = null;
+      this.dropLandedAt = ctx.time + ctx.dt; // the stun's clock runs from the first grounded step (breakStun = 91 frames grounded)
+      ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: 0 });
+      return;
+    }
+    this.stats.touchdownsRefused++;
+    this.dropRecover(ctx, ground);
+  }
+  /** E11 (d): the broken cast cannot come down here — back to her hover, a normal descent elsewhere; the stun is owed. */
+  private dropRecover(ctx: SimContext, ground: number): void {
+    this.stunOnLanding = true;
+    this.dropDrift = null;
+    this.baseY = Math.min(ground, this.pos.y);
+    this.levH = this.pos.y - this.baseY;
+    this.levTarget = EMPRESS.levitate.height;
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.grounded = false;
+    this.setAct('descend');
+    this.col = null;
+    this.startGlide(ctx);
+    if (!this.glideTo) this.glideTo = { x: this.pos.x, y: this.baseY, z: this.pos.z }; // up again where she is
   }
   private dropDrift: { x: number; z: number } | null = null;
   private stunOnLanding = false;
