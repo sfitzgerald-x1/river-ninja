@@ -128,3 +128,47 @@ describe('K8b.5: support over the WHOLE footprint — a kerb between the probe p
     });
   }
 });
+
+describe('K8b.6: the FULL-HEIGHT body is checked at the resolved feet height', () => {
+  const beamOverKerb = () =>
+    flatLevel([
+      { id: 99_301, box: box3(0.72, 0, 0, 2, 0.34, 2), material: 'stone', tag: 'kerb' },
+      { id: 99_302, box: box3(-2, 2.7, 0, 2, 3.1, 2), material: 'wood', tag: 'beam' },
+    ]);
+  const headInBeam = (k: { pos: { x: number; y: number; z: number } }) =>
+    k.pos.x + K.radius > -2 && k.pos.x - K.radius < 2 && k.pos.z + K.radius > 0 && k.pos.z - K.radius < 2 && k.pos.y + K.height > 2.7 + 1e-3 && k.pos.y < 3.1;
+  it('a charge along x 0 from z −7: the kerb would lift him into the beam — he stops at the last clear pose (a wall stun, wallContact); 0 head-overlap ticks', () => {
+    const w = setup([{ id: 900, kind: 'shogun', boss: 'banditKing', pos: at(0, 0, -7), yaw: 0, groupId: 9 }], at(0, 0, 1), beamOverKerb(), Math.PI, { henchmen: false, check: false });
+    w.run(0.05);
+    const k = w.king();
+    expect(k.debugStartAttack('charge', w.ctx())).toBe(true);
+    let overlap = 0;
+    let stunned = false;
+    for (let i = 0; i < Math.round(3 / DT); i++) {
+      Object.assign(w.player.pos, at(0, 0, 1));
+      w.step();
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = (w.player as unknown as { health: { max: number } }).health.max;
+      if (headInBeam(k)) overlap++;
+      if (k.currentState() === 'stun') stunned = true;
+    }
+    console.log(`[k8b.6] charge under the beam: ${overlap} head-overlap ticks, stopped at z ${k.pos.z.toFixed(2)} y ${k.pos.y.toFixed(3)}, stun ${stunned}`);
+    expect(overlap).toBe(0);
+    expect(stunned).toBe(true);
+    expect(w.events('wallContact', (e) => e.id === k.id).length).toBeGreaterThanOrEqual(1);
+  });
+  it('a natural flurry from z −0.82: the step-in stops short of the lift, he still swings; 0 head-overlap ticks', () => {
+    const w = setup([{ id: 900, kind: 'shogun', boss: 'banditKing', pos: at(0, 0, -0.82), yaw: 0, groupId: 9 }], at(0, 0, 1), beamOverKerb(), Math.PI, { henchmen: false, check: false });
+    const k = w.king();
+    let overlap = 0;
+    for (let i = 0; i < Math.round(3 / DT); i++) {
+      Object.assign(w.player.pos, at(0, 0, 1));
+      w.step();
+      (w.player as unknown as { health: { hp: number; max: number } }).health.hp = (w.player as unknown as { health: { max: number } }).health.max;
+      if (headInBeam(k)) overlap++;
+    }
+    const swings = w.events('swipe', (e) => e.ownerId === k.id).length;
+    console.log(`[k8b.6] flurry under the beam: ${overlap} head-overlap ticks, ${swings} swings, y ${k.pos.y.toFixed(3)}`);
+    expect(overlap).toBe(0);
+    expect(swings).toBeGreaterThan(0);
+  });
+});

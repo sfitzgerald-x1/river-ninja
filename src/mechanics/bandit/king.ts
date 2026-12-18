@@ -1148,9 +1148,11 @@ export class BanditKing implements BossActor {
       // top under his body — never the centre's lower floor while the footprint stands on a kerb or an upslope
       const g = { y: this.footSupport(ctx, nx, nz, at.y + MOVE.stepHeight + 0.05) };
       const gy = Math.max(g.y, at.y - maxDrop);
-      const foot = Math.max(at.y, g.y) + 0.02;
-      // body room above a mountable step
-      if (!ctx.physics.isFree(bodyBox({ pos: { x: nx, y: foot + (g.y > at.y ? 0 : MOVE.stepHeight), z: nz }, radius: KING_R, height: KING_H - MOVE.stepHeight - 0.05 })))
+      // a rise taller than a step is a wall; else the FULL-HEIGHT body must fit at the RESOLVED feet height (K8b.6:
+      // never a shortened box — a kerb that lifts him under a beam stops him at the last clear pose)
+      if (g.y - at.y > MOVE.stepHeight + 1e-3) return { dist, why: 'wall', y: at.y };
+      const ny = g.y >= at.y - maxDrop ? g.y : gy;
+      if (!ctx.physics.isFree(bodyBox({ pos: { x: nx, y: Math.max(ny, g.y) + 0.02, z: nz }, radius: KING_R, height: KING_H - 0.04 })))
         return { dist, why: 'wall', y: at.y };
       if (!supportedAt(ctx.physics, at, nx, nz, KING_R, KING_H, maxDrop)) return { dist, why: 'edge', y: at.y };
       // and half his footprint ahead (a bank's lip: never his centre onto its slope)
@@ -1190,7 +1192,8 @@ export class BanditKing implements BossActor {
     const lim = this.travelLimit(ctx, this.pos, f, want, KING_AI.chargeMaxDrop);
     this.pos = { x: this.pos.x + f.x * lim.dist, y: lim.y, z: this.pos.z + f.z * lim.dist };
     const gs = this.footSupport(ctx, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05);
-    if (Number.isFinite(gs) && Math.abs(gs - this.pos.y) <= KING_AI.chargeMaxDrop) this.pos.y = gs;
+    // the height snap never bypasses the clearance check: only to a height where his full body fits
+    if (Number.isFinite(gs) && Math.abs(gs - this.pos.y) <= KING_AI.chargeMaxDrop && ctx.physics.isFree(bodyBox({ pos: { x: this.pos.x, y: gs + 0.02, z: this.pos.z }, radius: KING_R, height: KING_H - 0.04 }))) this.pos.y = gs;
     this.chargeLeft -= lim.dist;
     this.vel = { x: f.x * K.charge.speed, y: 0, z: f.z * K.charge.speed };
     // BODY CONTACT (K8b.1): his actual footprint swept along this step's travel — a hit needs the target's centre within
