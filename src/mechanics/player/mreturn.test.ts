@@ -116,7 +116,10 @@ describe('M-RETURN 2: the last-resort reset never lifts the player', () => {
   });
 });
 
-describe('M-RETURN 3: a return pose physics accepts; a failed return breaks the loop', () => {
+/** The motor's safe-return search count (M-RETURN 5: a failed return searches ONCE). */
+const searches = (r: Rig) => (r.p as unknown as { body: { returnSearches: number } }).body.returnSearches;
+
+describe('M-RETURN 3: a return pose physics accepts', () => {
   it('the walled pool with the spawn 0.30 m from the last high node (its standing corners on the shelf): returned near the spawn on the floor, and NO idle step lifts it — 0 frames in the shelf hazard, never above 0.5 m', () => {
     const cell = 0.035;
     const xc = -15 + 144 * cell;
@@ -150,62 +153,12 @@ describe('M-RETURN 3: a return pose physics accepts; a failed return breaks the 
     expect(after).toBe(0);
     expect(maxY).toBeLessThan(0.5);
     expect(Math.hypot(r.p.pos.x - spawn.x, r.p.pos.z - spawn.z)).toBeLessThan(3.5);
-  });
-  const flatKill = (extra: Zone[] = []) => (l: Level) => {
-    flatLevel([])(l);
-    l.zones = [{ id: 995, kind: 'killVolume', box: box3(-10, -1, -10, 10, 3, 10) } as Zone, ...extra];
-    l.spawns.player = { x: 0, y: 0, z: 0 };
-    l.checkpoints = [];
-  };
-  it('the only spawn inside a flat kill volume 20 m across (farther than a mercy window\'s sprint): one failed return, then he sprints OUT of it (no second return)', () => {
-    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, level: flatKill() });
-    const hp0 = r.p.hud().hp;
-    let maxZ = 0;
-    for (let i = 0; i < 120; i++) {
-      r.step({ yaw: 0, down: ['forward', 'sprint'] });
-      maxZ = Math.max(maxZ, r.p.pos.z);
-    }
-    expect(maxZ, 'cleared the 20 m volume').toBeGreaterThan(10.5);
-    expect(r.p.pos.z, 'and stays out (no return to the spawn inside it)').toBeGreaterThan(10.5);
-    expect(hp0 - r.p.hud().hp).toBeLessThanOrEqual(1);
-  });
-  it('… once he has left it, the same volume is active again (walking back in → a return to the ground he left)', () => {
-    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, level: flatKill() });
-    expect(r.until(() => r.p.pos.z > 11.5, { yaw: 0, down: ['forward', 'sprint'] }, 160)).toBeGreaterThanOrEqual(0);
-    r.run(60, { yaw: 0 }); // (stands on safe ground: the last safe ground is out here now; the mercy window passes)
-    const hp0 = r.p.hud().hp;
-    let returned = false;
-    let prev = { ...r.p.pos };
-    let minZ = Infinity;
-    for (let i = 0; i < 120 && !returned; i++) {
-      r.step({ yaw: Math.PI, down: ['forward'] });
-      // (the hazard acted: a pip and / or a jump back to the ground he left)
-      if (r.p.hud().hp < hp0 || Math.hypot(r.p.pos.x - prev.x, r.p.pos.z - prev.z) > 0.3) returned = true;
-      minZ = Math.min(minZ, r.p.pos.z);
-      prev = { ...r.p.pos };
-    }
-    expect(returned, `min z ${minZ.toFixed(2)}`).toBe(true);
-    for (let i = 0; i < 5; i++) r.step({});
-    expect(r.p.pos.z).toBeGreaterThan(10);
-  });
-  it('… and a NEW hazard acts even while the first is suppressed', () => {
-    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, level: flatKill([{ id: 996, kind: 'killVolume', box: box3(-12, -1, 3, -4, 3, 5) } as Zone]) });
-    r.step({}); // the failed return: volume 995 suppressed
-    const sup = (r.p as unknown as { suppressed: Set<number> }).suppressed;
-    expect(sup.has(995)).toBe(true);
-    const yaw = Math.atan2(-5, 4);
-    let acted = false;
-    for (let i = 0; i < 120 && !acted; i++) {
-      r.step({ yaw, down: ['forward'] });
-      acted = sup.has(996);
-    }
-    expect(acted, 'the new hazard was processed (its own failed return suppressed it)').toBe(true);
+    expect(r.events('playerDied')).toHaveLength(0);
   });
 });
 
-describe('M-RETURN 4: a valid return is found before any suppression; the return pose is not placed twice', () => {
-  const sup = (r: Rig) => (r.p as unknown as { suppressed: Set<number> }).suppressed;
-  it('the designer spawn (−14, 0, 0) on broad 6 m terrain, the player starting inside a kill volume, no other anchor: returned to (−14, 6.0, 0), the volume NOT suppressed, a second entry returns him again', () => {
+describe('M-RETURN 4: normalised authored bases; the return pose is not placed twice', () => {
+  it('the designer spawn (−14, 0, 0) on broad 6 m terrain, the player starting inside a kill volume, no other anchor: returned to (−14, 6.0, 0), and walking back in, the volume acts again', () => {
     const lvl = (l: Level) => {
       flatLevel([])(l);
       l.terrain = terrainFromFn(-40, -40, 0.5, 161, 161, (x) => (x <= -10 ? 6 : 0));
@@ -218,8 +171,6 @@ describe('M-RETURN 4: a valid return is found before any suppression; the return
     expect(r.p.pos.x).toBeCloseTo(-14, 0);
     expect(r.p.pos.y).toBeGreaterThan(5.9);
     expect(r.p.pos.y).toBeLessThan(6.1);
-    expect(sup(r).size).toBe(0);
-    // walk east off the plateau and back into the volume: it acts again (another return, never inside it for long)
     r.run(90, {});
     const hp = r.p.hud().hp;
     let acted = false;
@@ -230,29 +181,9 @@ describe('M-RETURN 4: a valid return is found before any suppression; the return
       if (r.sim.physics.inZone(r.p.bounds(), 'killVolume')) inside++;
     }
     expect(acted).toBe(true);
-    expect(sup(r).size).toBe(0);
     expect(r.sim.physics.inZone(r.p.bounds(), 'killVolume')).toBe(false);
     expect(inside).toBeLessThanOrEqual(1);
-  });
-  it('flat ground: a valid pad centred at (1.145, 0) between the sampled ring points is found (refined search) — no suppression', () => {
-    const R = 0.35, m = 0.5, H = R + m + 0.04, cx = 1.145;
-    const lvl = (l: Level) => {
-      flatLevel([])(l);
-      l.zones = [
-        { id: 9971, kind: 'killVolume', box: box3(-10, -1, -10, cx - H, 3, 10) },
-        { id: 9972, kind: 'killVolume', box: box3(cx + H, -1, -10, 10, 3, 10) },
-        { id: 9973, kind: 'killVolume', box: box3(cx - H, -1, H, cx + H, 3, 10) },
-        { id: 9974, kind: 'killVolume', box: box3(cx - H, -1, -10, cx + H, 3, -H) },
-      ] as Zone[];
-      l.spawns.player = { x: 0, y: 0, z: 0 };
-      l.checkpoints = [];
-    };
-    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, level: lvl });
-    r.step({});
-    expect(sup(r).size).toBe(0);
-    expect(Math.abs(r.p.pos.x - cx)).toBeLessThan(0.05);
-    expect(Math.abs(r.p.pos.z)).toBeLessThan(0.05);
-    expect(r.sim.physics.inZone(r.p.bounds(), 'killVolume')).toBe(false);
+    expect(r.events('playerDied')).toHaveLength(0);
   });
   for (const [name, solids, terrain] of [
     ['a 0.3 m kerb', [{ id: 9981, box: box3(-10, -1, -10, 10, 0.3, 2), material: 'stone' } as Solid], null],
@@ -272,7 +203,6 @@ describe('M-RETURN 4: a valid return is found before any suppression; the return
       for (let i = 0; i < 120 && after === null; i++) {
         r.step({ yaw: 0, down: ['forward'] });
         if (r.p.hud().hp < hp) {
-          // (the return happened on this step: the next idle step must not move the validated pose)
           const at = { ...r.p.pos };
           r.step({});
           after = Math.hypot(r.p.pos.x - at.x, r.p.pos.y - at.y, r.p.pos.z - at.z);
@@ -281,4 +211,98 @@ describe('M-RETURN 4: a valid return is found before any suppression; the return
       expect(after, 'a return happened').not.toBe(null);
       expect(after!).toBeLessThanOrEqual(0.003);
     });
+});
+
+describe('M-RETURN 5: no valid return pose anywhere → one search, then the ordinary death; no hazard is switched off', () => {
+  /** Run `n` idle ticks; the motor's searches, playerDied events and the ticks spent alive inside a hazard. */
+  const watch = (r: Rig, n: number, input: Parameters<Rig['step']>[0] = {}) => {
+    let aliveInHazard = 0;
+    for (let i = 0; i < n; i++) {
+      r.step(input);
+      const b = r.p.bounds();
+      if (r.p.alive() && r.sim.physics.inZone(b, 'killVolume')) aliveInHazard++;
+    }
+    return { searches: searches(r), died: r.events('playerDied').length, aliveInHazard };
+  };
+  const fourVolumes = (cx: number, cz: number, half: number) => {
+    // four kill volumes leaving exactly a (2·half)-wide square of VALID body centres round (cx, cz)
+    const H = 0.35 + 0.5 + half; // body radius + hazardMarginXZ + half
+    return [
+      { id: 9971, kind: 'killVolume', box: box3(-10, -1, -10, cx - H, 3, 10) },
+      { id: 9972, kind: 'killVolume', box: box3(cx + H, -1, -10, 10, 3, 10) },
+      { id: 9973, kind: 'killVolume', box: box3(cx - H, -1, cz + H, cx + H, 3, 10) },
+      { id: 9974, kind: 'killVolume', box: box3(cx - H, -1, -10, cx + H, 3, cz - H) },
+    ] as Zone[];
+  };
+  it('the reviewer\'s 0.10 m square of valid centres at (1.1875, 0.0625) between four kill volumes, spawn inside one: exactly ONE search, then playerDied; no hazard suppressed; no further searches while dead', () => {
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.zones = fourVolumes(1.1875, 0.0625, 0.05);
+      l.spawns.player = { x: 0, y: 0, z: 0 };
+      l.checkpoints = [];
+    };
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, level: lvl });
+    const w = watch(r, 60);
+    expect(w.searches).toBe(1);
+    expect(w.died).toBe(1);
+    expect(r.p.alive()).toBe(false);
+    expect(w.aliveInHazard).toBe(0);
+    expect((r.p as unknown as { suppressed?: Set<number> }).suppressed, 'no suppression exists any more').toBeUndefined();
+  });
+  it('a pad of valid centres only ± 0.04 m wide at (1.145, 0) (the M-RETURN 4 pad: the rings miss it; the spawn is inside a volume) → now ONE search and death (was: found by the 0.125 m grid)', () => {
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.zones = fourVolumes(1.145, 0, 0.04);
+      l.spawns.player = { x: 0, y: 0, z: 0 };
+      l.checkpoints = [];
+    };
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, level: lvl });
+    const w = watch(r, 60);
+    expect(w.searches).toBe(1);
+    expect(w.died).toBe(1);
+    expect(w.aliveInHazard).toBe(0);
+  });
+  it('the same pad, but a VALID checkpoint elsewhere: returned to the checkpoint, alive', () => {
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.zones = fourVolumes(1.145, 0, 0.04).map((z) => (z.id === 9974 ? { ...z, box: box3(z.box.min.x, -1, -10, z.box.max.x, 3, -0.89) } : z)) as Zone[];
+      l.zones.push({ id: 9975, kind: 'killVolume', box: box3(-10, -1, -10, 10, 3, -12) } as Zone);
+      l.spawns.player = { x: 0, y: 0, z: 0 };
+      l.checkpoints = [];
+    };
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, level: lvl });
+    // (the body's own respawn point stands in for a touched checkpoint)
+    (r.p as unknown as { respawnPoint: { x: number; y: number; z: number } }).respawnPoint = { x: 0, y: 0, z: -11 };
+    r.step({});
+    expect(r.p.alive()).toBe(true);
+    expect(Math.hypot(r.p.pos.x, r.p.pos.z + 11)).toBeLessThan(3.1);
+    expect(searches(r)).toBe(1);
+  });
+  it('the only spawn inside a flat kill volume 20 m across: one search, death — never a suppressed volume he can sprint through', () => {
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.zones = [{ id: 995, kind: 'killVolume', box: box3(-10, -1, -10, 10, 3, 10) } as Zone];
+      l.spawns.player = { x: 0, y: 0, z: 0 };
+      l.checkpoints = [];
+    };
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, level: lvl });
+    const w = watch(r, 60, { yaw: 0, down: ['forward', 'sprint'] });
+    expect(w.searches).toBe(1);
+    expect(w.died).toBe(1);
+    expect(r.p.pos.z, 'never sprinted out').toBeLessThan(10);
+  });
+  it('below the kill floor with no volume (terrain at y −9 under a cutoff of −8, spawn there too): no pose under the cutoff is accepted — one search, death (was: a reset to −9 on every tick)', () => {
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.terrain = terrainFromFn(-60, -60, 2, 61, 61, () => -9);
+      l.zones = [];
+      l.spawns.player = { x: 0, y: -9, z: 0 };
+      l.checkpoints = [];
+      l.bounds = { min: { x: -40, y: -10, z: -40 }, max: { x: 40, y: 40, z: 40 } };
+    };
+    const r = rig({ x: 0, y: -9, z: 0 }, { yaw: 0, settle: 0, level: lvl });
+    const w = watch(r, 24);
+    expect(w.searches).toBe(1);
+    expect(w.died).toBe(1);
+  });
 });

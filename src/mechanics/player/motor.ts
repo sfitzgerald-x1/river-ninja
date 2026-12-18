@@ -77,8 +77,6 @@ export const LOCAL = {
   pathSample: 0.1,
   /** Physics resting epsilon: a body rests this far above its support (core/physics EPS). */
   restEps: 0.001,
-  /** m: the refined return search's grid spacing inside safeReturnRadius, tried before declaring failure (M-RETURN 4). */
-  returnRefineGrid: 0.125,
   /** m: the assassination snapTo is refused beyond this ground-plane distance (v4.1); upward, above
    *  COMBAT.assassinLevelTolerance (a behind assassination legitimately snaps a victim's step higher). */
   snapMaxDist: 4.5,
@@ -3443,23 +3441,26 @@ export class Motor implements MotorView {
     // safe ground settles no more than LOCAL.returnMaxRise above that base (and placedSafe refuses any candidate the
     // footprint placement would lift more than a step: a footprint straddling a wall is rejected, not raised)
     // (M-RETURN 3: the checkpoint and the spawn are searched AROUND too — an authored point straddling a cliff edge is
-    //  replaced by a nearby pose physics accepts, never its own centre height that the next step would lift; M-RETURN 4:
-    //  an authored base is first normalised to the ground supporting its CENTRE, so the rise cap is measured from there)
+    //  replaced by a nearby pose physics accepts; M-RETURN 4/5: an authored base is first normalised to the ground
+    //  supporting its CENTRE, so the rise cap is measured from there. One search — no refinement, no retry: a level
+    //  whose spawn / checkpoints are valid standing poses always validates here)
+    this.returnSearches++;
     const bases: Vec3[] = [{ ...this.shore }, { ...this.lastSafe }];
     if (this.checkpoint) bases.push({ ...this.checkpoint, y: this.centreGround(this.checkpoint, ph) });
     const sp = ph.level.spawns.player;
     bases.push({ ...sp, y: this.centreGround(sp, ph) });
+    // (M-RETURN 5: never a pose at or under the level's kill cutoff — the same `bounds.min.y + 2` the Player kills at)
+    const floor = ph.level.bounds.min.y + 2;
     const tryAt = (c: Vec3, maxY: number): Vec3 | null => {
       const placed = this.placedSafe(c, ph);
       // (R8: never onto a living body; a caller's height cap — a mantle rollback never ends above the move's start)
-      return placed && placed.y <= Math.min(maxY, capY) + 1e-9 && !this.occupied(placed, STAND_HEIGHT) ? placed : null;
+      return placed && placed.y > floor && placed.y <= Math.min(maxY, capY) + 1e-9 && !this.occupied(placed, STAND_HEIGHT) ? placed : null;
     };
-    const R = MOVE.safeReturnRadius;
     for (const base of bases) {
       const maxY = base.y + LOCAL.returnMaxRise;
       const hit = tryAt({ ...base }, maxY);
       if (hit) return hit;
-      for (let r = 0.5; r <= R + 1e-9; r += 0.5) {
+      for (let r = 0.5; r <= MOVE.safeReturnRadius + 1e-9; r += 0.5) {
         const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
         for (let i = 0; i < n; i++) {
           const a = (i / n) * Math.PI * 2;
@@ -3470,27 +3471,11 @@ export class Motor implements MotorView {
         }
       }
     }
-    // M-RETURN 4: before declaring failure, REFINE — a LOCAL.returnRefineGrid grid inside the radius around each base,
-    // nearest first, finds a narrow valid pad the rings stepped over (suppression stays the very last resort)
-    const g = LOCAL.returnRefineGrid;
-    for (const base of bases) {
-      const maxY = base.y + LOCAL.returnMaxRise;
-      const pts: [number, number, number][] = [];
-      for (let dx = -R; dx <= R + 1e-9; dx += g)
-        for (let dz = -R; dz <= R + 1e-9; dz += g) {
-          const d2 = dx * dx + dz * dz;
-          if (d2 <= R * R + 1e-9) pts.push([d2, dx, dz]);
-        }
-      pts.sort((a, b) => a[0] - b[0]);
-      for (const [, dx, dz] of pts) {
-        const x = base.x + dx;
-        const z = base.z + dz;
-        const h = tryAt({ x, y: ph.groundHeight(x, z, base.y + 1.5).y, z }, maxY);
-        if (h) return h;
-      }
-    }
     return null;
   }
+
+  /** How many safe-return searches this motor has run (tests: a failed return searches once, never every tick). */
+  returnSearches = 0;
 
   /**
    * The box tested against 'deepWater' hazard zones (M4). Normally the body; while swimming or sunk in deep water (not

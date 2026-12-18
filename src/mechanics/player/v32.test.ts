@@ -87,6 +87,20 @@ describe('v4: vanish, hazard interrupt, heal', () => {
       expect(c.interrupts).toContain('hazard');
       expect(r.p.hud().hp).toBe(berserk ? hp0 : hp0 - 1);
     });
+  it('M-RETURN 5: no valid return pose anywhere is lethal EVEN while berserk (it is not a hit): one search, playerDied', () => {
+    const c = scripted(() => ({ ...FREE, berserk: true, invulnerable: true }));
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.zones = [{ id: 9351, kind: 'killVolume', box: box3(-10, -1, -10, 10, 3, 10) } as Zone];
+      l.spawns.player = { x: 0, y: 0, z: 0 };
+      l.checkpoints = [];
+    };
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, combat: c, level: lvl });
+    r.run(30, {});
+    expect(r.events('playerDied')).toHaveLength(1);
+    expect(r.p.alive()).toBe(false);
+    expect((r.p.body as unknown as { returnSearches: number }).returnSearches).toBe(1);
+  });
   it('heal: full HP → 0; two pips missing, heal(1) → 1, then heal(3) → 1; dead → 0; the HUD follows', () => {
     const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
     const p = r.p as typeof r.p & { heal(n: number): number };

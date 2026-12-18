@@ -55,11 +55,6 @@ export class Player implements PlayerActor {
   private spawnBus: SimContext['events'] | null = null;
   private noise = 0;
   private deadTime = 0;
-  /** s: hazards are not processed this step (M-RETURN 3: set each step from the suppressed zones below). */
-  private hazardPauseT = 0;
-  /** Hazard zones suppressed after a FAILED return (M-RETURN 3): only the ones that enclosed the player then, until he
-   *  has left each; every other hazard stays active. */
-  private suppressed = new Set<number>();
   /** (v4.1) the last pose during a still Phase that overlapped no living body; steps left for separation to clear. */
   private lastClear: Vec3 | null = null;
   private unwedgeT = 0;
@@ -162,7 +157,6 @@ export class Player implements PlayerActor {
   }
 
   respawn(pos: Vec3, ctx: SimContext): void {
-    this.suppressed.clear();
     this.body.reset(pos, ctx.physics);
     this.health.reset();
     this.deadTime = 0;
@@ -317,8 +311,7 @@ export class Player implements PlayerActor {
     }
     // hazards: −1 pip (not during the mercy window), back to safe ground (dead only at 0 HP)
     const b = m.bounds();
-    this.hazardPauseT = this.onlySuppressed(ctx, b) ? 1 : 0; // (M-RETURN 3: every hazard touched is a suppressed one)
-    if (this.hazardPauseT <= 0 && (ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2)) {
+    if ((ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2)) {
       if (this.health.invuln <= 0 && !this.berserk) {
         // (berserk: the hazard still returns him to safe ground, without costing a pip — ABILITY.berserk.hazardReturn)
         const r = this.health.damage(PLAYER.hazardDamage, PLAYER.hurtInvuln);
@@ -329,7 +322,7 @@ export class Player implements PlayerActor {
           return;
         }
       }
-      this.returnToSafeGround(ctx);
+      if (!this.returnToSafeGround(ctx)) return; // (M-RETURN 5: no valid return pose anywhere → he died, Berserk or not)
       // (a hazard return ends a still Phase — combat decides what else 'hazard' ends)
       this.combat.interrupt('hazard' as Parameters<PlayerCombatModule['interrupt']>[0]);
       this.phased = false;
@@ -426,39 +419,34 @@ export class Player implements PlayerActor {
     return Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
   }
 
-  /** Hazard return (review B1): Motor.safeReturn's validated search, else the designer spawn. */
   /**
-   * M-RETURN 3: drops every suppressed zone the player has left; true when the body touches hazards and ALL of them are
-   * suppressed (a fall out of the level, or any other hazard, is never suppressed).
+   * Hazard return (review B1): Motor.safeReturn's validated search, ONCE. Returns false when the player died instead.
+   * M-RETURN 5: when no pose validates anywhere (shore, last safe ground, checkpoint, spawn — a level whose anchors are
+   * not valid standing poses) the hazard is LETHAL: the ordinary death path (`playerDied`), whatever Berserk says (it
+   * is not a hit); no hazard is ever switched off and nothing is searched again while dead.
    */
-  private onlySuppressed(ctx: SimContext, b: { min: Vec3; max: Vec3 }): boolean {
-    if (!this.suppressed.size) return false;
-    const zones = this.hazardZones(ctx, b, this.body.hazardBox(ctx.physics));
-    for (const id of [...this.suppressed]) if (!zones.some((z) => z.id === id)) this.suppressed.delete(id);
-    if (!this.suppressed.size || this.body.pos.y < ctx.level.bounds.min.y + 2) return false;
-    return zones.length > 0 && zones.every((z) => this.suppressed.has(z.id));
-  }
-
-  /** The hazard zones (kill volumes; deep water against the water-column box) the body overlaps now. */
-  private hazardZones(ctx: SimContext, b: { min: Vec3; max: Vec3 }, hb: { min: Vec3; max: Vec3 }): { id: number }[] {
-    const hit = (z: { box: { min: Vec3; max: Vec3 } }, q: { min: Vec3; max: Vec3 }) =>
-      q.min.x < z.box.max.x && q.max.x > z.box.min.x && q.min.y < z.box.max.y && q.max.y > z.box.min.y && q.min.z < z.box.max.z && q.max.z > z.box.min.z;
-    return ctx.level.zones.filter((z) => (z.kind === 'killVolume' && hit(z, b)) || (z.kind === 'deepWater' && hit(z, hb)));
-  }
-
-  private returnToSafeGround(ctx: SimContext): void {
+  private returnToSafeGround(ctx: SimContext): boolean {
     const m = this.body;
     m.checkpoint = this.respawnPoint;
     const safe = m.safeReturn(ctx.physics);
-    if (safe) return m.reset(safe, ctx.physics, m.yaw, true); // (M-RETURN 4: the validated pose as is — no second placement)
-    // nothing validates anywhere (shore, last safe ground, checkpoint and spawn, each with its rings) — a level bug: the
-    // player STAYS where he is; only the hazard zones that enclose him now are suppressed until he has left each (new
-    // hazards stay active); one dev warning
-    for (const z of this.hazardZones(ctx, m.bounds(), m.hazardBox(ctx.physics))) this.suppressed.add(z.id);
+    if (safe) {
+      m.reset(safe, ctx.physics, m.yaw, true); // (M-RETURN 4: the validated pose as is — no second placement)
+      return true;
+    }
     if (!this.warnedUnsafeSpawn) {
       this.warnedUnsafeSpawn = true;
-      console.warn('[player] no safe return validates anywhere (shore, last safe ground, checkpoint, spawn): the level spawn is unsafe');
+      const sp = ctx.level.spawns.player;
+      const cp = this.respawnPoint;
+      console.error(
+        `[player] no valid return pose: the level's spawn / checkpoints are invalid (spawn ${sp.x.toFixed(2)}, ${sp.y.toFixed(2)}, ${sp.z.toFixed(2)}; ` +
+          `checkpoint ${cp.x.toFixed(2)}, ${cp.y.toFixed(2)}, ${cp.z.toFixed(2)})`,
+      );
     }
+    const r = this.health.damage(this.health.hp);
+    this.regenT = 0;
+    ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
+    this.die(ctx);
+    return false;
   }
 
   private moveNoise(landImpact: number): number {
