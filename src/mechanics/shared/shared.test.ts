@@ -1144,8 +1144,15 @@ describe('memberAtRest (the group check of every canSleep)', () => {
     const walker = new TrainingDummy({ id: 75, pos: AT(10, 40 + SLEEP_BODY_CLEARANCE + 0.2), awareness: 'unaware' });
     for (const a of [p, sleeper, walker]) sim.add(a);
     expect(bodyNearby(ctx(), sleeper)).toBe(false);
-    walker.pos.z -= 0.4; // steps inside the clearance
+    walker.pos.z -= 0.4; // inside the clearance, but standing still and unaware: two bodies at rest do not move each other
+    expect(bodyNearby(ctx(), sleeper)).toBe(false);
+    walker.vel.z = -1.2; // …walking: it will push
     expect(bodyNearby(ctx(), sleeper)).toBe(true);
+    walker.vel.z = 0;
+    (walker as unknown as { aware: string }).aware = 'suspicious'; // …or stirred: it is about to move
+    expect(bodyNearby(ctx(), sleeper)).toBe(true);
+    (walker as unknown as { aware: string }).aware = 'unaware';
+    walker.vel.z = -1.2;
     walker.pos.y += 3.5; // on a deck above: not a body that can touch it
     expect(bodyNearby(ctx(), sleeper)).toBe(false);
     walker.pos.y -= 3.5;
