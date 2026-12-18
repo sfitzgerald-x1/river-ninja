@@ -790,7 +790,9 @@ export class Motor implements MotorView {
     //   (scripted)                   | (from the valid pose)     |                            | (a zero XZ is not queued)   | scripted moves
     const scripted = this.mode === 'mantle' || this.mode === 'airDash';
     this.snapResult = undefined;
-    const phase = d.phaseStep ? this.phaseEnd(d.phaseStep, ctx.physics) : null;
+    let phase = d.phaseStep ? this.phaseEnd(d.phaseStep, ctx.physics) : null;
+    // (v4.3: 'applied' only with REAL displacement — at least minDistance on the ground plane; else nothing moves)
+    if (phase && Math.hypot(phase.x - this.pos.x, phase.z - this.pos.z) < ABILITY.phase.minDistance - 1e-9) phase = null;
     if (d.phaseStep && !phase) this.snapResult = 'blocked'; // (shortened below minDistance: nothing moves)
     const snapAsk = phase ?? (d.phaseStep ? null : d.snapTo ?? null);
     if (snapAsk) {
