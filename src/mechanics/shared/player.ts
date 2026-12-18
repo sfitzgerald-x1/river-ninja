@@ -58,8 +58,8 @@ export interface MotorView {
    */
   readonly moveIntent?: { x: number; z: number };
   /**
-   * Optional: what became of the last step's `snapTo` — 'applied' (the body is there) or 'blocked' (it did not fit
-   * and nothing moved); absent when no snap was asked. Combat refunds a blocked PHASE step.
+   * Optional: what became of the last step's `snapTo` or `phaseStep` — 'applied' (the body moved; a phase step may
+   * have been shortened) or 'blocked' (nothing moved); absent when neither was asked. Combat refunds a blocked PHASE step.
    */
   readonly snapResult?: 'applied' | 'blocked';
   readonly pos: Vec3; // feet
@@ -172,11 +172,29 @@ export interface MotorDirective {
   /** One-shot: replace vertical velocity before moving (pogo, plunge). */
   setVelY?: number;
   /**
-   * One-shot: teleport feet here if the body fits (assassination snap, the PHASE step). Applies in ground, air, slide,
-   * dodge and swim; it ENDS climb, hang and wall run into 'air' (no ledge re-grab for MOVE.ledgeRegrabDelay); velocity
-   * is kept. When the body does not fit nothing moves and the motor reports `MotorView.snapResult` 'blocked'.
+   * One-shot: teleport feet here if the body fits (the ASSASSINATION snap; short and scripted). Applies in ground, air,
+   * slide, dodge and swim; it ENDS climb, hang and wall run into 'air' (no ledge re-grab for MOVE.ledgeRegrabDelay);
+   * velocity is kept. The motor REFUSES ('blocked', nothing moves) a target the body does not fit, one that is more than
+   * MOVE.stepHeight ABOVE the current feet (a snap never grants height), or one more than 4.5 m away on the ground
+   * plane. The PHASE step does NOT use this: see `phaseStep`.
    */
   snapTo?: Vec3;
+  /**
+   * One-shot: the PHASE step — a unit direction on the ground plane (world space). The MOTOR owns every rule, from
+   * ABILITY.phase, so no caller can ask for an invalid pose:
+   *  - travel is HORIZONTAL, at most `distance`; the whole body is SWEPT along it — the first solid (a closed gate, a
+   *    5 cm panel, a kill volume's face) ends it at the last free point; living bodies are passed through but the END
+   *    is never inside one (shortened to contact − 0.1 m);
+   *  - it never grants height: from the ground the path may follow WALKABLE ground up or down (≤ MAX_WALK_SLOPE_DEG,
+   *    steps ≤ MOVE.stepHeight) and a rise it could not walk ends it like a wall; from the air the feet keep their
+   *    height (it is not a landing: no double-jump, dash, kick-count or lift-budget refresh);
+   *  - the end needs standable, hazard-free ground within `safeDrop` below it (else shortened to the last point that
+   *    has it); never ends in deep water or a kill volume;
+   *  - shortened below `minDistance` → nothing moves.
+   * Result in `MotorView.snapResult`: 'applied' (moved; possibly shortened — read `pos`) or 'blocked' (nothing moved;
+   * combat refunds the half charge). From climb / hang / wall run it ends in 'air' as `snapTo` does.
+   */
+  phaseStep?: { x: number; z: number };
   /** One-shot: start a dodge this step exactly as if the dodge key had just been pressed (combat's late-lock dodge buffer). Subject to `allowDodge`. */
   dodgeNow?: boolean;
   /** Combat-granted invulnerability this step (assassination, warp i-frames, BERSERK: also no hitstun / knockback — the Player skips its hurt reaction entirely while set). */
