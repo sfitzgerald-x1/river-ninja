@@ -76,6 +76,14 @@ export function outcrops(walls:readonly Solid[]) {
 export class Forms extends TollKit {
   private plasterRun = false;
   private colors: number[] = [];
+
+  // Bit 5 in the existing pigment byte identifies small occluders even
+  // when they share the same draw as a roof or a whole fortress wall.
+  markProp(draw:()=>void) {
+    const start=this.colors.length;
+    draw();
+    for(let i=start+3;i<this.colors.length;i+=4) this.colors[i]|=32;
+  }
   protected origin = new T.Vector3();
   protected scale = 1;
 

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { sightGLSL } from './sight';
 import { Rng, clamp } from '../../core/math';
 import { pigment } from './brush';
 
@@ -125,7 +126,11 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
         float range=distance(cameraPosition,instanceMatrix[3].xyz)/reach;
         transformed=mix(transformed,crownTarget,smoothstep(51.,float(INK_CROWN_END),range));
       #endif`);
+    if(material.userData.sight) shader.uniforms.sight=material.userData.sight;
     shader.fragmentShader = `${inkWash}
+      #ifdef INK_SIGHT
+        ${sightGLSL}
+      #endif
       ${fan}
       ${bloom}
       varying vec3 inkPos;
@@ -205,7 +210,10 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
         }
         #endif
       #endif
-      #include <opaque_fragment>`);
+      #include <opaque_fragment>
+      #ifdef INK_SIGHT
+        gl_FragColor.a*=sightNib(cameraPosition-vViewPosition*mat3(viewMatrix));
+      #endif`);
   };
   return material;
 }

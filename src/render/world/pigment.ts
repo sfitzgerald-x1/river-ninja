@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { sightGLSL } from '../ink/sight';
 import { riverGeometry } from './river';
 import { mouthWash, type confluence } from './confluence';
 import type { Crossing } from './toll';
@@ -105,6 +106,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       varying vec3 p,n,tint;
       uniform vec3 sun;
       varying float finish;
+      #ifdef INK_SIGHT
+        varying float screenProp;
+      #endif
       #if defined(FROST) && defined(WELDED)
         varying float rimHeight,plank;
       #endif
@@ -145,6 +149,16 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         #else
           finish=0.;
         #endif
+        #ifdef WELDED
+          float prop=step(31.5,finish);
+          finish-=32.*prop;
+          #ifdef INK_SIGHT
+            screenProp=prop;
+            #ifdef USE_INSTANCING
+              if(finish>5.5 && finish<7.5) screenProp=1.; // trunks and bamboo
+            #endif
+          #endif
+        #endif
         #if defined(FROST) && defined(WELDED)
           rimHeight=step(15.5,finish);
           finish-=16.*rimHeight;
@@ -160,6 +174,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       #include <fog_pars_fragment>
       varying vec3 p,n,tint;
       varying float finish;
+      #ifdef INK_SIGHT
+        varying float screenProp;
+        ${sightGLSL}
+      #endif
       uniform sampler2D field;
       uniform vec3 sun;
       ${shadowFragment}
@@ -779,6 +797,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           if(finish>14.5) col=mix(paperInk,col,.21);
         #endif
         if(finish<5.5) col+=max(0.,f.g-.71)*slope*.48*smoothstep(.06,.23,tint.b);
+        #ifdef INK_SIGHT
+          if(screenProp>.5 || (finish>14.5 && tint.b<.25)) nib*=sightNib(p);
+        #endif
         gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),nib);
         #if NUM_POINT_LIGHTS > 0
           for(int j=0;j<NUM_POINT_LIGHTS;j++) {
