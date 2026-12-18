@@ -2,6 +2,7 @@ import * as T from 'three';
 import { riverGeometry } from './river';
 import { capContact, crestWash, feeds, receives } from './falls';
 import { caneCurve } from './bamboo';
+import { snowBand } from './snow';
 import { inkUniforms, inkWash } from '../ink/material';
 import type { Backdrop, Fall, River } from '../../core/contract';
 import { Rng } from '../../core/math';
@@ -143,6 +144,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       uniform vec3 sun;
       ${shadowFragment}
       ${inkWash}
+      #ifdef FROST
+        uniform vec2 snowBand;
+      #endif
       #ifdef TERRAIN
         uniform sampler2D contactMap;
         #ifdef WALKING_PATHS
@@ -458,6 +462,21 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           }
           #endif
         }
+        #ifdef FROST
+          float snow=clamp((p.y-snowBand.x)*snowBand.y,0.,1.);
+          float settle=smoothstep(.34,.88,N.y+.17*grain+.14*pool);
+          #ifdef TERRAIN
+            #ifdef WALKING_PATHS
+              settle*=1.-.56*weight; // trampled ochre remains legible
+            #endif
+            settle*=.74+.26*ground.r;
+          #else
+            // Broken windward streaks on the upright culms, not white posts.
+            if(abs(finish-7.)<.5) settle=max(settle,.72*smoothstep(.25,.91,tint.r+.24*grain));
+          #endif
+          vec3 powder=mix(vec3(.37,.51,.64),vec3(1.,.98,.9),level);
+          paperInk=mix(paperInk,powder,snow*settle);
+        #endif
         col=paperInk*(1.+grain*.5+pool*.36);
         col*=1.+(f.g-.5)*(.14+.92*slope);
         if(finish<5.5) col+=max(0.,f.g-.71)*slope*.48*smoothstep(.06,.23,tint.b);
@@ -471,6 +490,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         #include <colorspace_fragment>
       }`,
   });
+  const band=snowBand(b);
+  if(band) {
+    material.defines.FROST=1;
+    material.uniforms.snowBand={value:band};
+  }
   Object.assign(material.uniforms, inkUniforms(material, terrain ? .71 : 1.07));
   return material;
 }
