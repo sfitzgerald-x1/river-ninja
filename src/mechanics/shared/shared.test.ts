@@ -1112,7 +1112,7 @@ describe('MOTOR_REACH with Phase: two air steps add distance, never height', () 
   });
 });
 
-import { bodyNearby, memberAtRest, SLEEP_BODY_CLEARANCE } from './rest';
+import { bodyNearby, memberAtRest, SLEEP_BODY_CLEARANCE, SLEEP_OVERLAP } from './rest';
 describe('memberAtRest (the group check of every canSleep)', () => {
   it('unaware and motionless only; a moving unaware mate, an aware one and a mate that says so keep the group awake; the dead do not', () => {
     const { sim, ctx } = world();
@@ -1145,6 +1145,11 @@ describe('memberAtRest (the group check of every canSleep)', () => {
     for (const a of [p, sleeper, walker]) sim.add(a);
     expect(bodyNearby(ctx(), sleeper)).toBe(false);
     walker.pos.z -= 0.4; // inside the clearance, but standing still and unaware: two bodies at rest do not move each other
+    expect(bodyNearby(ctx(), sleeper)).toBe(false);
+    const z0 = walker.pos.z;
+    walker.pos.z = sleeper.pos.z + SLEEP_OVERLAP - 0.1; // overlapping: separation is still moving them, at rest or not
+    expect(bodyNearby(ctx(), sleeper)).toBe(true);
+    walker.pos.z = z0;
     expect(bodyNearby(ctx(), sleeper)).toBe(false);
     walker.vel.z = -1.2; // …walking: it will push
     expect(bodyNearby(ctx(), sleeper)).toBe(true);

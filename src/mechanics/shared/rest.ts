@@ -33,13 +33,18 @@ export function memberAtRest(a: Actor): boolean {
 /** Centre-to-centre distance in plan (m) inside which another living body keeps a sleeper awake: the two largest body radii plus a step's travel at any enemy's speed, with room to spare. */
 export const SLEEP_BODY_CLEARANCE = 2.5;
 
+/** Centre-to-centre distance in plan (m) under which two bodies may be OVERLAPPING (two body radii with room to spare): separation is still pushing them apart, so even a neighbour at rest keeps a sleeper awake. */
+export const SLEEP_OVERLAP = 0.8;
+
 /**
  * True while any OTHER living body — of any group or faction — that is NOT ITSELF AT REST (memberAtRest) is within
  * SLEEP_BODY_CLEARANCE of `self` in plan and within 3 m in height: body separation would move a sleeper it touches
  * (reviewed on the bandit: a patrol of another group pushed a seated guard 9.8 cm in 10 s, and the dormant guard never
  * moved). A neighbour that is itself unaware and motionless does not count — two bodies at rest do not move each
  * other, so sitters round a camp fire 1.5 m apart and a guard pair at one post may all sleep; the moment one of them
- * stirs it is no longer at rest and the others wake on the next evaluation. Every class's canSleep returns false
+ * stirs it is no longer at rest and the others wake on the next evaluation. The exception: a neighbour within
+ * SLEEP_OVERLAP always counts (two motionless bodies spawned overlapping are still being separated: reviewed on the
+ * bandit, 0.681 m apart asleep against 0.700 m at full rate). Every class's canSleep returns false
  * while this holds. One pass over ctx.actors, no allocation; core evaluates canSleep every step, so a body walking up
  * wakes the sleeper before contact.
  */
@@ -52,7 +57,7 @@ export function bodyNearby(ctx: SimContext, self: Actor): boolean {
     if (dx * dx + dz * dz > R2) continue;
     const dy = a.pos.y - self.pos.y;
     if (dy > 3 || dy < -3) continue;
-    if (memberAtRest(a)) continue;
+    if (dx * dx + dz * dz > SLEEP_OVERLAP * SLEEP_OVERLAP && memberAtRest(a)) continue;
     return true;
   }
   return false;
