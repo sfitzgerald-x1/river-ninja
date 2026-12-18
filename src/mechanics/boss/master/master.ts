@@ -27,6 +27,7 @@
 //              FIRE: its burst pushes him and breaks a levitation; he sidesteps a visible bolt when free (≤ 1 per 4 s).
 //              PHASE: a phased player is LOST, not gone — one rush at the last known position, then he holds the hall's
 //              centre, turning; the shadow strike that ends it lands × 1.5 but never staggers him.
+import { claimLiveId } from '../shared/liveIds';
 import type { Actor, AnimState, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, ProjectileLike, SimContext } from '../../../core/contract';
 import { BOSS_NAMES } from '../../../core/contract';
 import type { Box3, Vec3 } from '../../../core/math';
@@ -240,6 +241,16 @@ export class ShogunMaster implements BossActor {
   private leashOut = 0;
   private lost = false;
   private lostRushDone = false;
+  /** (B-RESUME.2) the player's alive → dead transition, seen on his own update: only a DEATH ends in a blink home */
+  private playerWasAlive = true;
+  private deathHome = false;
+  /** (B-RESUME.2 C) removed from the sim by the game (`retire`): nothing of this instance acts any more */
+  retired = false;
+  /** (B-RESUME.3) a second LIVE actor with an id already live in this sim: rejected before it registers anything — inert */
+  inert = false;
+  private idClaimed = false;
+  /** every bolt he launched that may still be in the sim (a stuck one leaves `bolts` once it has lit its patch) */
+  private launched: ProjectileLike[] = [];
   private phasedUntil = -Infinity; // a hit before this is the shadow strike (no poise)
   private berserk = false;
   private lastPlayerDamage = -Infinity;
@@ -351,6 +362,7 @@ export class ShogunMaster implements BossActor {
   }
   private readonly boundsMemo = new BoundsMemo();
   alive(): boolean {
+    if (this.inert) return false;
     return this.state !== 'dead';
   }
   /** shared/separation BodyContact: no body from the vanish until the validated hand-off (and while in limbo). */
@@ -394,6 +406,8 @@ export class ShogunMaster implements BossActor {
     this.stateT = 0;
   }
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
+    if (!this.claimId(ctx)) return;
+    if (ctx.player && !ctx.player.alive()) return; // (B-RESUME.3) no alarm is taken while the player is dead (the death beat)
     if (!this.alive() || this.state === 'limbo') return;
     if (reason === 'hit' || reason === 'boss' || reason === 'group' || reason === 'sight') {
       this.lastKnown = { ...at };
@@ -496,6 +510,7 @@ export class ShogunMaster implements BossActor {
   private engage(ctx: SimContext): void {
     if (this.engaged || !this.alive() || this.state === 'limbo' || this.latched) return;
     this.engaged = true;
+    this.deathHome = false;
     if (this.state === 'dormant' || this.state === 'waiting' || this.state === 'return') this.setState('idle');
     this.cooldown = 0.6;
     this.leashOut = 0;
@@ -590,6 +605,7 @@ export class ShogunMaster implements BossActor {
   }
 
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    if (!this.claimId(ctx)) return NO_HIT;
     if (!this.alive()) return NO_HIT;
     // no body, no hit: EVADED (the projectile passes, no deflect, no impact)
     if (this.bodyless()) return EVADED;
@@ -764,10 +780,62 @@ export class ShogunMaster implements BossActor {
   }
 
   // ---------------------------------------------------------------- per step
+  /**
+   * (B-RESUME.2 C) The game is about to REMOVE this living master (his unbeaten group re-spawned on a resume): his attack
+   * is aborted, every live bolt of his CUT, every patch of his QUENCHED, his listeners dropped, and if he is engaged
+   * `bossDisengaged` is emitted so the gate controller OPENS. After this nothing of the instance affects the sim. On a
+   * dead (beaten) master: a no-op.
+   */
+  /** (B-RESUME.4) its ACTUAL death (a corpse) — not a bodyless moment: a corpse no longer owns its id */
+  idDead(): boolean {
+    return this.state === 'dead';
+  }
+  /** (B-RESUME.3) the id claim, made before ANY handler, squad join, engagement or hit of this instance */
+  private claimId(ctx: SimContext): boolean {
+    if (this.inert) return false;
+    if (!this.idClaimed) {
+      this.idClaimed = true;
+      if (!claimLiveId(ctx, this, 'Shogun master')) return false;
+    }
+    return true;
+  }
+
+  retire(ctx: SimContext): void {
+    if (this.retired) return;
+    this.retired = true;
+    if (this.inert) return; // an inert duplicate holds nothing — and must never release the original's claims
+    if (this.alive()) {
+      const wasEngaged = this.engaged;
+      this.cancelAttack(ctx);
+      this.cancelBolts();
+      for (const b of this.launched) (b as unknown as { cut?(): void }).cut?.();
+      this.launched = [];
+      this.quenchFire(ctx);
+      if (wasEngaged) {
+        this.engaged = false;
+        ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId() });
+      }
+    }
+    for (const u of this.unlisten) u();
+    this.unlisten = [];
+  }
+
   update(ctx: SimContext): void {
+    if (this.retired) return;
+    if (!this.claimId(ctx)) return;
     const dt = ctx.dt;
     this.lastCtx = ctx;
     this.clock = ctx.time;
+    {
+      // (B-RESUME.2) a DEATH (not a living leash-out) sends him home in full — a walk home blocked short of his post then
+      // ends in a blink; a death after he had already leashed out and stopped short re-runs the walk home
+      const pAlive = !!ctx.player && ctx.player.alive();
+      if (this.playerWasAlive && !pAlive && ctx.player && this.alive()) {
+        this.deathHome = true;
+        if (this.state === 'waiting' && distXZ(this.pos, this.post) > 1.0) this.setState('return');
+      }
+      this.playerWasAlive = pAlive;
+    }
     if (!this.placed) {
       this.placed = true;
       placeOnGround(ctx.physics, this.pos, MR);
@@ -872,6 +940,19 @@ export class ShogunMaster implements BossActor {
         return;
       case 'return':
         if (this.moveTo(ctx, this.post, M.runSpeed * 0.6, 0.4) !== 'moving') {
+          // (B-RESUME) a walk home blocked short of his post — a pillar, a body — ends in a BLINK home (his own vanish /
+          // appear, to a validated point by his post), never in waiting wherever he stood: the next approach meets him
+          // at his post like the first
+          if (this.deathHome && distXZ(this.pos, this.post) > 1.0) {
+            const home = this.safePoint(ctx, this.post);
+            if (home && distXZ(home, this.post) <= 2.0) {
+              ctx.events.emit('teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to: { ...home }, duration: 0 });
+              ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...this.pos }, to: { ...home }, duration: 0 });
+              this.pos = home;
+              this.vel = { x: 0, y: 0, z: 0 };
+            }
+          }
+          this.deathHome = false;
           this.wantYaw = this.postYaw;
           this.setState('waiting');
         }
@@ -1725,6 +1806,8 @@ export class ShogunMaster implements BossActor {
     };
     const proj = throwShuriken(ctx, (c2, s2) => this.gateBolt(this.deps.shuriken(c2, s2)), spec);
     this.bolts.push({ p: proj, last: { ...from } });
+    this.launched = this.launched.filter((b) => b.alive());
+    this.launched.push(proj);
   }
   /**
    * B-1: a bolt's hit on the player goes through HIS gate at the actual contact (as the Bandit King's cleaver): the

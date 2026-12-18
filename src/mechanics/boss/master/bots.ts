@@ -15,7 +15,8 @@ import { bodyBox } from '../../../core/physics';
 import type { Player } from '../../player';
 import { aimedAt } from '../../ronin/bots';
 import { fireField } from '../../shared/fire';
-import { ABILITY, MOVE, SHOGUN_MASTER as M } from '../../shared/tuning';
+import { ABILITY, COMBAT, MOVE, SHOGUN_MASTER as M } from '../../shared/tuning';
+import { MASTER_AI } from './master';
 import { at, engage, MASTER_ID, setupReal } from './testkit';
 
 const DT = FIXED_DT;
@@ -52,6 +53,10 @@ export interface MasterFight {
   phase2Time: number;
   /** Pips regeneration would have given back (noRegen only). */
   regenSuppressed: number;
+  /** Damage dealt to him, by his state: recoveries / break stuns / staggers / exposed / berserk (other) / other. */
+  dmgBySource: Record<string, number>;
+  /** Anticipated punishes started: their source attack, the moment, and the predicted opening start. */
+  punishStarts: { src: string; t: number; P: number }[];
   /** Damage the player dealt him during break stuns (fall + stun after a broken cast). */
   stunDamage: number;
   /** Casts with no bolt and no break: the state he left the cast for. */
@@ -157,12 +162,39 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
       castBolts.push(0);
     }
     const decent = kind === 'decent';
-    tells.push({ t: w.sim.time, kind: e.kind, dur: e.duration, miss: decent && rng.next() < 0.2, react: (decent ? 0.25 + rng.range(-0.04, 0.04) : 0) + delay, third: e.kind === 'slash' && Math.abs(e.duration - M.chain.gaps[1]) < 1e-9 });
+    const rec = { t: w.sim.time, kind: e.kind, dur: e.duration, miss: decent && rng.next() < 0.2, react: (decent ? 0.25 + rng.range(-0.04, 0.04) : 0) + delay, third: e.kind === 'slash' && Math.abs(e.duration - M.chain.gaps[1]) < 1e-9 };
+    tells.push(rec);
+    // RULE 2 (anticipation): an attack recognised from its tell has a PREDICTABLE end — its recovery / exposed window
+    // starts at a known moment after the tell; the bot may act AT that moment with its timing error (decent ± 0.08 s,
+    // skilled 0–3 frames late), and only if it did not miss the tell. One plan per recognised attack.
+    const st0 = m.debug().state;
+    const now0 = w.sim.time;
+    let plan: { src: string; P: number; W: number } | null = null;
+    if (e.kind === 'slash' && st0 === 'chainWindup' && Math.abs(e.duration - M.chain.telegraph) < 1e-9)
+      plan = { src: 'chain', P: now0 + e.duration + M.chain.gaps[0] + M.chain.gaps[1] + 0.12, W: M.chain.recover };
+    else if (e.kind === 'slash' && st0 === 'counterWindup') plan = { src: 'counter', P: now0 + e.duration, W: M.counter.recover };
+    else if (e.kind === 'slash' && st0 === 'antiAirWindup') plan = { src: 'antiAir', P: now0 + e.duration, W: MASTER_AI.antiAir.recover };
+    else if (e.kind === 'rush') plan = { src: 'rush', P: now0 + e.duration + M.rush.time, W: m.debug().phase === 3 ? MASTER_AI.rushRecoverChained : M.rush.recover };
+    else if (e.kind === 'leap') plan = { src: 'step', P: now0 + e.duration, W: M.step.exposed };
+    if (plan) addPlan(plan.src, plan.P, plan.W, rec.miss);
     if (stallFrom !== null) {
       stalls.push(w.sim.time - stallFrom);
       stallFrom = null;
     }
   });
+  // anticipation plans (rule 2) and the punish log (for the probes): err is rolled ONCE per plan
+  type Plan = { src: string; P: number; W: number; err: number; missed: boolean; commit?: boolean; started?: number };
+  const plans: Plan[] = [];
+  const punishStarts: { src: string; t: number; P: number }[] = [];
+  // RULE 2b: an anticipated punish never enters a hit area that is still TELEGRAPHED — of his attacks only the shadow
+  // step draws one (its portal marks where the cut lands), so its error applies only as LATENESS; his chain / counter /
+  // rush / anti-air draw no area in the game (the rush lane is the POC's debug layer only): early stays possible there
+  function addPlan(src: string, P: number, W: number, missed: boolean): void {
+    const e0 = kind === 'decent' ? rng.range(-0.08, 0.08) : delay;
+    const err = src === 'step' ? Math.abs(e0) : e0;
+    plans.push({ src, P, W, err, missed });
+    if (plans.length > 8) plans.shift();
+  }
   let pips = 0;
   const hitTimes: number[] = [];
   const byAttack: Record<string, number> = {};
@@ -176,9 +208,13 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
       if (/fire/i.test(e.kind)) firePips += e.damage;
     }
     if (e.targetId === MASTER_ID && e.attackerId === p.id) {
+      myLastHitAt = w.sim.time;
       lastOnHim = `${e.kind}${(e as { splash?: boolean }).splash ? ' splash' : ''}`;
       if (berserkOn()) berserkDamage += e.damage;
       if (inBreakStun) stunDamage += e.damage;
+      const ds = m.debug().state;
+      const src = m.exposed() ? 'exposed' : ds === 'recover' ? 'recoveries' : ds === 'stun' || ds === 'fall' ? 'break stuns' : ds === 'stagger' ? 'staggers' : berserkOn() ? 'berserk (other)' : 'other';
+      dmgBySource[src] = (dmgBySource[src] ?? 0) + e.damage;
     }
   });
   w.sim.events.on('playerDamaged', (e) => {
@@ -238,6 +274,8 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
     }
   });
   let casts = 0;
+  const dmgBySource: Record<string, number> = {};
+  let myLastHitAt = -1;
   let inBreakStun = false;
   let stunDamage = 0;
   let castPhase = 0;
@@ -293,6 +331,15 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
       perceived.set(key, r);
     }
     return !r.miss && w.sim.time - r.t >= r.react - 1e-9;
+  };
+  // the bot's own roll (it knows when it pressed it): what is left of it, and how far it still carries (≤ the linear
+  // 12 → 5 m/s profile over MOVE.dodgeTime)
+  let rollAt = -Infinity;
+  const rollLeft = (t: number) => Math.max(0, MOVE.dodgeTime - (t - rollAt));
+  const rollCarry = (left: number) => {
+    const T = MOVE.dodgeTime;
+    const v = (u: number) => MOVE.dodgeSpeedStart + (MOVE.dodgeSpeedEnd - MOVE.dodgeSpeedStart) * (u / T);
+    return ((v(T - left) + MOVE.dodgeSpeedEnd) / 2) * left;
   };
   let fireEpisode = -1;
   let openEpisode = -1;
@@ -419,7 +466,38 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
     const isOpen = open();
     if (isOpen && openEpisode < 0) openEpisode = n;
     if (!isOpen) openEpisode = -1;
-    if ((isOpen && seen(`open@${openEpisode}`)) || berserkOn()) {
+    // the plan this moment belongs to: from (P + its error, if early) to the end of its window; an opening that starts
+    // EARLY inside a plan's span (a rush stopped short) re-anchors P to what the bot sees
+    let plan: Plan | undefined;
+    for (let k = plans.length - 1; k >= 0 && !plan; k--) {
+      const pl = plans[k];
+      if (isOpen && now < pl.P && now >= pl.P - 0.35 && openEpisode === n) pl.P = now;
+      if (now >= pl.P + Math.min(pl.err, 0) - 1e-9 && now <= pl.P + pl.W) plan = pl;
+    }
+    // (an anticipated moment that did not happen — he was interrupted — cancels the plan)
+    if (plan && !isOpen && now > plan.P + 0.15) plan = undefined;
+    let punish = berserkOn();
+    if (!punish && plan) {
+      if (!plan.missed) {
+        if (plan.commit === undefined && now >= plan.P + plan.err - 1e-9) {
+          // RULE 3 (reach), decided once AT its anticipated moment: its lateness + what is left of its own roll + closing
+          // at sprint from where that roll ends (≤ the roll's remaining carry farther) + one swipe's start-up fits with
+          // ≥ 0.1 s to spare
+          const left = rollLeft(now);
+          const close = Math.max(0, d + rollCarry(left) - 1.8) / MOVE.sprintSpeed;
+          plan.commit = Math.max(0, plan.err) + left + close + COMBAT.swipes[0].startup + 0.1 <= plan.W + 1e-9;
+        }
+        if (plan.commit && now >= plan.P + plan.err - 1e-9) {
+          punish = true;
+          if (plan.started === undefined) {
+            plan.started = now;
+            punishStarts.push({ src: plan.src, t: now, P: plan.P });
+          }
+        }
+      }
+      // (a missed tell: no punish of that attack's opening, and no reaction to it either)
+    } else if (!punish && isOpen && seen(`open@${openEpisode}`)) punish = true; // an opening with no recognised source: RULE 1
+    if (punish) {
       if (d > 1.8) return aimedAt(p, m, ['forward', 'sprint']);
       if (n - lastAtk >= 9) {
         lastAtk = n;
@@ -449,7 +527,9 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   let phaseReached = 1;
   for (let k = 0; k < Math.round(maxT / DT) && m.alive() && p.alive(); k++) {
     const hpBefore = p.hp();
-    w.step(policy());
+    const pin = policy();
+    if (pin.pressed.dodge) rollAt = w.sim.time;
+    w.step(pin);
     if (opts.noRegen && p.alive() && p.hp() > hpBefore) {
       regenSuppressed += p.hp() - hpBefore;
       (p as unknown as { health: { hp: number } }).health.hp = hpBefore;
@@ -460,7 +540,9 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
     if ((prevState === 'levitate' || prevState === 'cast') && st === 'fall') {
       broken[lastOnHim || '?'] = (broken[lastOnHim || '?'] ?? 0) + 1;
       inBreakStun = true;
+      addPlan('break', w.sim.time, 0.3 + M.fire.breakStun, false); // the bot broke it: anticipated (fall + stun)
     }
+    if (prevState !== 'stagger' && st === 'stagger' && w.sim.time - myLastHitAt < 0.2) addPlan('stagger', w.sim.time, M.staggerTime, false);
     if (inBreakStun && st !== 'fall' && st !== 'stun') inBreakStun = false;
     // a cast that ends with no bolt released and no break: how did it end?
     if ((prevState === 'levitate' || prevState === 'cast') && st !== 'levitate' && st !== 'cast' && st !== 'fall' && castBolts.length && castBolts[castBolts.length - 1] === 0) {
@@ -509,6 +591,8 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
     firePips,
     phase2Time,
     regenSuppressed,
+    dmgBySource,
+    punishStarts,
     stunDamage,
     otherEnds,
     castFire,

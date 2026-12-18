@@ -417,6 +417,43 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             float scuff=texture2D(field,p.zx*vec2(.11,.48)).b;
             paperInk*=1.26-.83*edge-.61*scuff;
             paperInk+=.09*smoothstep(.24,.58,streak)*scuff;
+          } else if(finish>14.5) {
+            if(tint.b<.25) {
+              // Keep a little of the silhouette nib between rows, not a
+              // heavy black outline around each blade of ripening rice.
+              float gold=smoothstep(.56,1.1,tint.g+.22*tint.r+.24*grain);
+              paperInk=mix(vec3(.067,.174,.035),vec3(.69,.59,.113),gold);
+              paperInk*=.72+.27*shadow.g+.39*grain;
+              nib=.18;
+            } else {
+              bool rock=tint.b<.75;
+              vec3 wall=rock?vec3(.16,.196,.19):vec3(.46,.434,.352);
+              float runnel=texture2D(field,vec2(across*.24,p.y*.071)).b;
+              paperInk=wall*(.68+.42*level+.3*grain-.5*runnel+.43*pool);
+              if(rock) {
+                vec2 bed=vec2(across*.3,p.y*.64-across*.15)+grain*.21;
+                vec3 stain=texture2D(field,bed*.4).rgb;
+                float seam=abs(fract(bed.y+.38*stain.g)-.5);
+                paperInk*=.47+.63*stain.r+.28*smoothstep(.016,.062,seam);
+                paperInk=mix(paperInk,vec3(.115,.166,.063),.61*smoothstep(.46,.71,stain.g+pool));
+              }
+              // Load the brush at the heel; lift it to a split, dry point.
+              // Coordinates follow either long face regardless of rotation.
+              float u=tint.r*(rock?5.:3.);
+              float seed=fract(floor(u)*.618+.13);
+              float t=fract(u)+.028*grain;
+              float h=tint.g-(rock?.58:.405)-.078*(seed-.5)-.044*t*t;
+              float pressure=smoothstep(.035,.155,t)*(1.-smoothstep(.19,.91,t));
+              float tooth=texture2D(field,vec2(across*.083,h*4.6)).r;
+              float bristles=texture2D(field,vec2(across*.19,h*15.6)).g;
+              float v=h+.023*grain+.017*(tooth-.5)-.014*sin(t*6.);
+              float body=.049*pressure-abs(v);
+              float split=.008*pressure-abs(v+.057-.033*t);
+              float aa=min(.018,fwidth(h));
+              float mark=smoothstep(.0,.006+aa,max(body,split));
+              mark*=smoothstep(.16,.61,.37*tooth+bristles+.22*pressure-.29*t);
+              paperInk=mix(paperInk,vec3(.95,.857,.624),mark);
+            }
           } else if(finish>13.5) {
             // Split the run plane into tilted, interlocking plates. Project
             // through both walls and the cap, never restarting at a box seam.
@@ -738,12 +775,17 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         #endif
         col=paperInk*(1.+grain*.5+pool*.36);
         col*=1.+(f.g-.5)*(.14+.92*slope);
+        #ifndef TERRAIN
+          if(finish>14.5) col=mix(paperInk,col,.21);
+        #endif
         if(finish<5.5) col+=max(0.,f.g-.71)*slope*.48*smoothstep(.06,.23,tint.b);
         gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),nib);
         #if NUM_POINT_LIGHTS > 0
-          vec3 flame=pointLights[0].position-(viewMatrix*vec4(p,1.)).xyz;
-          float warmth=1.-smoothstep(.0,pointLights[0].distance,length(flame));
-          gl_FragColor.rgb+=pointLights[0].color*.057*warmth*warmth*max(.0,dot(N,normalize(flame*mat3(viewMatrix))));
+          for(int j=0;j<NUM_POINT_LIGHTS;j++) {
+            vec3 flame=pointLights[j].position-(viewMatrix*vec4(p,1.)).xyz;
+            float warmth=1.-smoothstep(.0,pointLights[j].distance,length(flame));
+            gl_FragColor.rgb+=pointLights[j].color*.057*warmth*warmth*max(.0,dot(N,normalize(flame*mat3(viewMatrix))));
+          }
         #endif
         #include <fog_fragment>
         #include <colorspace_fragment>
