@@ -102,7 +102,8 @@ export class InkPost implements PostProcessor {
   private target = new T.WebGLRenderTarget(1, 1, { colorSpace: T.SRGBColorSpace, depthTexture: new T.DepthTexture(1, 1) });
   private ghost = new T.WebGLRenderTarget(1, 1, { colorSpace:T.SRGBColorSpace, depthTexture:new T.DepthTexture(1,1) });
   private foreground = new T.WebGLRenderTarget(1,1,{colorSpace:T.SRGBColorSpace});
-  private frontObjects:T.Object3D[]=[];
+  // Retain high-water capacity across frames, not the previous scene's objects.
+  private readonly frontObjects:(T.Object3D | null)[]=[];
   private paper = new T.CanvasTexture(paperGrain(1121));
   private screen = new T.Scene();
   // On Retina screens run the multi-tap composite at scene resolution. Only a
@@ -165,17 +166,22 @@ export class InkPost implements PostProcessor {
     const background=scene.background,autoClear=renderer.autoClear;
     u.hasGhost.value=!!sight?.active;
     u.hasFront.value=false;
+    let frontCount=0;
     try {
       if(sight?.active) sight.pass.value=1;
       renderer.setRenderTarget(this.target);
       renderer.render(scene, camera);
       if(sight?.active) {
-        // Capture only visible, non-depth-writing effects, before the next
-        // render replaces the list. Their own shaders keep alpha, discard,
-        // animation and per-fragment depth (including cards crossing a leaf).
-        for(const {object,material} of renderer.renderLists.get(scene,0).transparent) {
-          if(material.depthWrite || object.layers.isEnabled(FRONT_LAYER)) continue;
-          this.frontObjects.push(object);
+        // The over operation needs normal alpha and the ghost depth test.
+        // Layers replay whole objects: matching the single material excludes
+        // grouped meshes whose other draws could write depth or add light.
+        const items=renderer.renderLists.get(scene,0).transparent;
+        for(let i=0;i<items.length;i++) {
+          const {object,material}=items[i];
+          if(!('material' in object) || object.material!==material || !material.transparent ||
+             material.blending!==T.NormalBlending || !material.depthTest || material.depthWrite ||
+             object.layers.isEnabled(FRONT_LAYER)) continue;
+          this.frontObjects[frontCount++]=object;
           object.layers.enable(FRONT_LAYER);
         }
         sight.pass.value=2;
@@ -183,7 +189,7 @@ export class InkPost implements PostProcessor {
         renderer.shadowMap.autoUpdate=false;
         renderer.setRenderTarget(this.ghost);
         renderer.render(scene,camera);
-        if(this.frontObjects.length) {
+        if(frontCount) {
           renderer.setRenderTarget(this.foreground);
           renderer.render(this.mask,this.camera);
           renderer.autoClear=false;
@@ -199,8 +205,10 @@ export class InkPost implements PostProcessor {
         renderer.render(this.screen, this.camera);
       }
     } finally {
-      for(const object of this.frontObjects) object.layers.disable(FRONT_LAYER);
-      this.frontObjects.length=0;
+      for(let i=0;i<frontCount;i++) {
+        this.frontObjects[i]!.layers.disable(FRONT_LAYER);
+        this.frontObjects[i]=null;
+      }
       scene.background=background;
       renderer.autoClear=autoClear;
       if(sight) sight.pass.value=0;
