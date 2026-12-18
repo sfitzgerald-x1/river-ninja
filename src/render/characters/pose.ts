@@ -165,6 +165,7 @@ export class Rig {
   readonly fall?: DeathFall;
   private disciplines?: Disciplines;
   private ghostTime = 0;
+  private iaiLoad = 0;
   readonly motion?: Motion;
   private reach: { joint: T.Object3D; limit: number }[] = [];
   private scale: number;
@@ -922,7 +923,10 @@ export class Rig {
             ? 1
             : a === 'thrust' || a === 'attack'
               ? 1 - smoothstep(0, 0.83, v.animProgress)
-              : 0;
+              : a === 'recover'
+                ? this.iaiLoad * (1 - smoothstep(0.24, 0.83, v.animProgress))
+                : 0;
+      if (a !== 'recover') this.iaiLoad = load;
       if (v.grounded) this.scene.position.y -= (a === 'walk' ? 0.21 : 0.336) + 0.082 * load;
       this.nodes.spine_01.rotateX(0.39 + 0.09 * load);
       this.nodes.Head.rotateZ(0.145 + 0.055 * Math.sin(this.ghostTime * 1.94));

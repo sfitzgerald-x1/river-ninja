@@ -2,7 +2,8 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FIXED_DT } from '../../core/contract';
-import { at, engage, roninSpawns, setup } from '../../mechanics/ronin/testkit';
+import { box3 } from '../../core/math';
+import { at, engage, graveyard, roninSpawns, setup, setupReal, solid } from '../../mechanics/ronin/testkit';
 import { Library } from '../../render/characters/library';
 import { Rig } from '../../render/characters/pose';
 
@@ -16,6 +17,34 @@ beforeAll(async () => {
   library = new Library(await load('body'), await load('moves'));
 });
 afterAll(() => library.dispose());
+
+it('recovers from the displayed partial iai when a grave stops the live dash on tick one', () => {
+  const level = graveyard();
+  level.solids.push(solid(box3(-2, 0, 1.1, 2, 0.9, 1.4), 'stone', 'grave'));
+  const w = setupReal(roninSpawns(), at(0, 0, -5), level);
+  const rig = new Rig(library, 'shogun', 'hollowRonin');
+  const previous = new Vector3();
+  let thrust = 0,
+    recovery = 0;
+  for (let tick = 0; tick < 240; tick++) {
+    w.step();
+    const v = w.ronin.view();
+    rig.pose(v, FIXED_DT);
+    const tip = new Vector3(0, 0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
+    if (v.anim === 'thrust') {
+      thrust++;
+      expect(v.animProgress).toBeCloseTo(0.093, 2);
+    } else if (thrust && v.anim === 'recover') {
+      expect(tip.distanceTo(previous), `recovery ${recovery}`).toBeLessThan(recovery ? 0.08 : 0.003);
+      if (++recovery === 30) break;
+    }
+    previous.copy(tip);
+  }
+  expect(thrust).toBe(1);
+  expect(recovery).toBe(30);
+  expect(w.events('hit')).toHaveLength(0);
+  rig.dispose();
+});
 
 // Use actual published ticks: neither the first thrust progress nor the
 // duration of the feint's invisible half is specified by the renderer.

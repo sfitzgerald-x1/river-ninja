@@ -12,6 +12,11 @@ const sides = [-1, 1];
 // bosses' pose language. Only move bones and props here: never the motor,
 // actor root, portal position or levitation height.
 export class Disciplines {
+  // Last displayed draw coordinates, frozen at recovery entry. A wall
+  // can end a dash anywhere along its arc, including before contact.
+  private stowed = 0;
+  private extended = 0;
+  private follow = 0;
   private point = new T.Vector3();
   private pole = new T.Vector3();
   private dir = new T.Vector3();
@@ -275,16 +280,15 @@ export class Disciplines {
       const portal = a === 'portal' && v.telegraph === 'leap';
       const load = preparing ? smoothstep(0, 0.66, p) : portal ? smoothstep(0, 0.34, p) : a === 'thrust' ? 1 : 0;
       const draw = portal ? smoothstep(0.56, 1, p) : a === 'thrust' ? smoothstep(0, 0.65, p) : 0;
-      const reach = a === 'recover' ? 1 - smoothstep(0.24, 0.83, p) : a === 'attack' ? 1 : draw;
-      const through =
-        a === 'attack'
-          ? smoothstep(0, 0.13, v.animTime)
-          : a === 'thrust'
-            ? smoothstep(0.65, 1, p)
-            : a === 'recover'
-              ? reach
-              : 0;
-      const stow = load * (1 - draw);
+      if (a !== 'recover') {
+        this.extended = a === 'attack' ? 1 : draw;
+        this.follow = a === 'attack' ? smoothstep(0, 0.13, v.animTime) : a === 'thrust' ? smoothstep(0.65, 1, p) : 0;
+        this.stowed = load * (1 - draw);
+      }
+      const keep = a === 'recover' ? 1 - smoothstep(0.24, 0.83, p) : 1;
+      const reach = this.extended * keep,
+        through = this.follow * keep,
+        stow = this.stowed * keep;
       const angle = -0.93 - 0.64 * stow + 1.18 * reach + 0.91 * through;
       this.point.set(
         -0.435 - 0.065 * stow + 0.245 * reach + 0.28 * through,
