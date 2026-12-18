@@ -94,7 +94,7 @@ describe('V3 BERSERK (X)', () => {
 
 describe('V3 FIRE (R)', () => {
   useDepth(ALL_ON);
-  it('a fireball (throw kind fireBolt) at ABILITY.fire.startup; it bursts on the first body: everything hostile within burstRadius takes 18 (kind fire) and is pushed away; no fire zone', () => {
+  it('a fireball (throw kind fireBolt) at ABILITY.fire.startup; it bursts on the first body: the DIRECT target takes damage / poise, everyone else within burstRadius the SPLASH values (splash: true), all kind fire, thrown, pushed away; no fire zone', () => {
     const w = arena([dummy(50, AT(-20, 8), { hp: 999 }), dummy(51, AT(-18, 9), { hp: 999 }), dummy(52, AT(-20, 14), { hp: 999 })]);
     press(w, R);
     expect(ev(w, 'throw')).toHaveLength(0);
@@ -106,7 +106,15 @@ describe('V3 FIRE (R)', () => {
     const hits = w.events('hit').filter((h) => h.kind === 'fire');
     const ids = hits.map((h) => h.targetId).sort();
     expect(ids).toEqual([50, 51]); // 52 is beyond the burst radius
-    for (const h of hits) expect(h.damage).toBe(ABILITY.fire.damage);
+    expect(hits.find((h) => h.targetId === 50)!.damage).toBe(ABILITY.fire.damage); // the direct target
+    expect(hits.find((h) => h.targetId === 51)!.damage).toBe(ABILITY.fire.splashDamage); // the splash
+    const log50 = w.ds[0].log.at(-1) as { poiseDamage?: number; splash?: boolean; thrown?: boolean };
+    const log51 = w.ds[1].log.at(-1) as { poiseDamage?: number; splash?: boolean; thrown?: boolean };
+    expect(log50.poiseDamage).toBe(ABILITY.fire.poise);
+    expect(log50.splash).toBeFalsy();
+    expect(log51.poiseDamage).toBe(ABILITY.fire.splashPoise);
+    expect(log51.splash).toBe(true);
+    expect(log50.thrown && log51.thrown).toBe(true);
     expect(ev(w, 'fireZone')).toHaveLength(0);
     // pushed away from the burst (dummy 51 to +x)
     expect(w.ds[1].pos.x).toBeGreaterThan(-18);

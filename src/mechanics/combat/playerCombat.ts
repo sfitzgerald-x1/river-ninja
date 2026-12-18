@@ -21,7 +21,7 @@ import { throwShuriken, type EnemyActor, type ShurikenFactory } from '../shared/
 import { boxInWedge, clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { assassinationSnap, findAssassinationTarget, isMajorEnemy, isUnawareForAssassination, type AssassinationTarget } from '../shared/perception';
 import { canAttackIn, canSlideAttack, canSprintAttack, canStartAttack, canThrowIn, FREE, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
-import { angleTo, chestOf, pickLockTarget, pickSoftTarget, stepTowardTarget, throwAim, throwDirection, yawToward } from '../shared/targeting';
+import { angleTo, chestOf, leadPoint, pickLockTarget, pickSoftTarget, stepTowardTarget, throwAim, throwDirection, yawToward } from '../shared/targeting';
 import { ABILITY, ARCHER, COMBAT, DROP, LAUNCH, MOVE, NINJA, PHANTOM, STEALTH, STROKES } from '../shared/tuning';
 import { AbilityState } from './abilities';
 import { airUnder, APEX_VY, bodyless, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP_LAND_ANIM, dropNumbers, LAND_GRAZE, LAUNCH_RISE } from './drop';
@@ -254,20 +254,6 @@ export interface PlayerCombatDeps {
 }
 
 const swipeTotal = (s: SwipeSpec) => s.startup + s.active + s.recovery;
-/** A2: shared leadPoint at a given projectile SPEED (the Fire bolt flies at ABILITY.fire.boltSpeed, not a shuriken's). */
-function leadAt(origin: Vec3, target: Actor, speed: number): Vec3 {
-  const chest = chestOf(target);
-  const v = (target as { vel?: Vec3 }).vel;
-  if (!v) return chest;
-  const sp = Math.hypot(v.x, v.z);
-  const k = sp > COMBAT.throwLeadSpeedCap ? COMBAT.throwLeadSpeedCap / sp : 1;
-  let p = chest;
-  for (let i = 0; i < 2; i++) {
-    const t = Math.hypot(p.x - origin.x, p.y - origin.y, p.z - origin.z) / speed;
-    p = { x: chest.x + v.x * k * t, y: chest.y, z: chest.z + v.z * k * t };
-  }
-  return p;
-}
 /** The anim a knocked-down light enemy shows (THE OPENERS' downed bonus). */
 const KNOCKDOWN_ANIM: AnimState = 'knockdown';
 /** A whiffed swipe inside its dodge / jump lock (DEPTH A). */
@@ -2411,7 +2397,7 @@ export class PlayerCombat implements PlayerCombatModule {
   /** The bolt's unit direction: led at ABILITY.fire.boltSpeed onto `target`, else straight along the aim. */
   private boltDir(ctx: SimContext, origin: Vec3, view: SimContext['input'], target: Actor | null): Vec3 {
     if (!target || !target.alive()) return throwAim(ctx, origin, view, null, null);
-    const goal = leadAt(origin, target, ABILITY.fire.boltSpeed);
+    const goal = leadPoint(origin, target, ABILITY.fire.boltSpeed);
     const dx = goal.x - origin.x;
     const dy = goal.y - origin.y;
     const dz = goal.z - origin.z;
@@ -2463,10 +2449,15 @@ export class PlayerCombat implements PlayerCombatModule {
   private fireBurst(ctx: SimContext, self: PlayerActor, at: Vec3, shadow: boolean, contact?: Actor): 'ok' | 'evaded' | 'refused' {
     const F = ABILITY.fire;
     const mul = shadow ? ABILITY.phase.strikeDamageMul : 1;
-    const hitOf = (t: Actor): HitInfo =>
-      ({ ...makeHit(self, t, { kind: 'fire', damage: F.damage * mul, poiseDamage: F.poise, knockback: F.knockback, from: at, lift: F.lift, heavy: shadow && ABILITY.phase.strikeHeavy }), thrown: true }) as HitInfo;
+    // the bolt's DIRECT target takes `damage` / `poise`; everyone else in the burst the SPLASH values (`splash: true`)
+    const hitOf = (t: Actor, direct: boolean): HitInfo =>
+      ({
+        ...makeHit(self, t, { kind: 'fire', damage: (direct ? F.damage : F.splashDamage) * mul, poiseDamage: direct ? F.poise : F.splashPoise, knockback: F.knockback, from: at, lift: F.lift, heavy: shadow && ABILITY.phase.strikeHeavy }),
+        thrown: true,
+        ...(direct ? {} : { splash: true }),
+      }) as HitInfo;
     if (contact) {
-      const res = this.strikeHit(ctx, contact, hitOf(contact));
+      const res = this.strikeHit(ctx, contact, hitOf(contact, true));
       if ((res as { evaded?: boolean }).evaded) return 'evaded';
       if (!res.applied) {
         ctx.events.emit('deflect', { attackerId: contact.id, targetId: self.id, pos: { ...at } });
@@ -2475,7 +2466,7 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     for (const t of targetsInSphere(ctx, at, F.burstRadius, hostileTo(self.faction))) {
       if (t === contact || !clearPath(ctx, at, t.bounds())) continue;
-      this.strikeHit(ctx, t, hitOf(t));
+      this.strikeHit(ctx, t, hitOf(t, false));
     }
     return 'ok';
   }
