@@ -46,8 +46,13 @@ export type Directional = 'thrust' | 'back' | 'wide';
 const isDirectional = (m: SpecialMove | undefined): m is Directional => m === 'thrust' || m === 'back' || m === 'wide';
 /** Lights that still chain like a combo step (the thrust is step 1, a wide arc any step). */
 const chainsAsLight = (m: SpecialMove | undefined) => !m || m === 'thrust' || m === 'wide';
-/** THE OPENERS: a sprint / slide attack that CONNECTED links into light two (DEPTH.sprintChain / slideChain). */
-const linksAsLight = (a: { move?: SpecialMove; connected: boolean }) => a.connected && ((a.move === 'sprint' && DEPTH.sprintChain) || (a.move === 'slide' && DEPTH.slideChain));
+/** THE OPENERS: a sprint / slide attack that HIT AN ENEMY (a body hit applied — a cut projectile does not count) opens light
+ *  two's timed window (DEPTH.sprintChain / slideChain) … */
+const opensLink = (a: { move?: SpecialMove; hitEnemy?: boolean }) => !!a.hitEnemy && ((a.move === 'sprint' && DEPTH.sprintChain) || (a.move === 'slide' && DEPTH.slideChain));
+/** …and it links only through a READ press: one that fell INSIDE its timed window (an early press forfeits it). */
+const linksAsLight = (a: { move?: SpecialMove; hitEnemy?: boolean; linkPress?: boolean; linkForfeit?: boolean }) => opensLink(a) && !!a.linkPress && !a.linkForfeit;
+/** A sprint / slide attack (an OPENER). */
+const isOpener = (m: SpecialMove | undefined) => m === 'sprint' || m === 'slide';
 /** The two committed strokes on the HEAVY button (plan §11.10, STROKES). */
 export type Stroke = 'heavy' | 'launcher';
 /** V4 contract names (PR #54). */
@@ -141,6 +146,12 @@ interface SwipeAction {
   startT: number;
   /** It damaged a hostile or cut a projectile during its active frames. */
   connected: boolean;
+  /** THE OPENERS: an enemy hit was APPLIED (a cut projectile does not count) — only that opens the link's window. */
+  hitEnemy?: boolean;
+  /** THE OPENERS: an attack press fell inside the link's timed window (light two starts) … */
+  linkPress?: boolean;
+  /** … or one came EARLY (before the window opened): the link is forfeited for this opener (a mash never links). */
+  linkForfeit?: boolean;
   /** It hit nothing (DEPTH.whiffCost): its recovery is longer and it cannot be dodge / jump-cancelled at first. */
   whiffed: boolean;
   /** Its length as started (startup + active + recovery) — the animProgress base before any whiff extension. */
@@ -580,6 +591,20 @@ export class PlayerCombat implements PlayerCombatModule {
       this.holding = true;
       this.holdT = 0;
       this.buffer = COMBAT.attackBuffer;
+      // THE OPENERS: the link exists only inside its timed window. A press inside it (after an applied enemy hit) links;
+      // an EARLY press — before the window opens, a mash through the slash — forfeits the link and is consumed (it is
+      // not kept for the window); a press after the window waits like any press and starts light ONE.
+      const o = this.action;
+      if (o?.kind === 'swipe' && !o.air && isOpener(o.move) && (DEPTH.sprintChain || DEPTH.slideChain)) {
+        const w = this.window;
+        const inWindow = !!w && opensLink(o) && this.rclock >= w.opens - EPS && this.rclock <= w.closes + EPS;
+        const early = !o.activeDone || (!!w && this.rclock < w.opens - EPS);
+        if (inWindow && !o.linkForfeit) o.linkPress = true;
+        else if (early) {
+          o.linkForfeit = true;
+          this.buffer = 0;
+        }
+      }
       // B5: a TIMED press (judged on the real-time rhythm clock) must not expire while the action that holds it runs
       // its course in SIMULATION time (slowed by hit-stop): after a direct drop hit it waits out the landing recovery,
       // before a combo step's chain point it waits for that point — it then starts with its original press time
@@ -878,7 +903,7 @@ export class PlayerCombat implements PlayerCombatModule {
           // S3: a sprint attack that CONNECTED has the shorter planted recovery (a miss keeps the full one + the whiff costs)
           if (a.move === 'sprint' && a.connected) a.spec = { ...a.spec, recovery: COMBAT.sprintAttack.recoveryHit };
           // THE OPENERS: a connected sprint / slide attack opens light two's timed window from its real active end
-          if (linksAsLight(a) && DEPTH.rhythm) {
+          if (opensLink(a) && DEPTH.rhythm) {
             this.prevActiveEnd = this.rclock - over;
             this.window = { opens: this.prevActiveEnd + DEPTH.timedWindowStart, closes: this.prevActiveEnd + DEPTH.timedWindowEnd, announced: false };
           }
@@ -888,8 +913,9 @@ export class PlayerCombat implements PlayerCombatModule {
           if (!a.air) {
             // a sprint / slide attack or a heavy never chains: the next press is swipe 1; the launcher ENDS the combo as the
             // light finisher would
-            // (a sprint / slide attack that CONNECTED links: it counts as combo step 1, the next press is light two)
-            this.lastIndex = a.move === 'launcher' ? 2 : chainsAsLight(a.move) || linksAsLight(a) ? a.index : null;
+            // (an opener's link happens only inside its window, during the recovery: once it has recovered the next press
+            // is light ONE)
+            this.lastIndex = a.move === 'launcher' ? 2 : chainsAsLight(a.move) ? a.index : null;
             this.sinceSwipe = 0;
           }
           this.action = null;
@@ -2016,7 +2042,10 @@ export class PlayerCombat implements PlayerCombatModule {
           },
         );
         landed = landed || res.applied;
-        if (res.applied) a.connected = true;
+        if (res.applied) {
+          a.connected = true;
+          a.hitEnemy = true;
+        }
         if (t === a.target) a.struck = true;
       }
       if (this.cutShurikens(ctx, self, w.center, (p, r) => boxInWedge({ min: addScaled3(p, { x: 1, y: 1, z: 1 }, -r), max: addScaled3(p, { x: 1, y: 1, z: 1 }, r) }, w))) a.connected = true;

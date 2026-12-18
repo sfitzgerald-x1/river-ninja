@@ -4,7 +4,9 @@
 // On the real player + motor against REAL blades (main's enemies: knockdown + push receivers).
 import { describe, expect, it } from 'vitest';
 import type { Action, EnemySpawn } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
+import { throwShuriken } from '../shared/enemy';
 import { terrainFromFn } from '../../core/terrain';
 import { createNinja } from '../enemies';
 import { createPlayer } from '../player';
@@ -35,7 +37,7 @@ const setup = (dz: number, hp = 40) => {
   w.step(emptyInput(), 6);
   return { w, n };
 };
-const swipes = (w: Arena) => w.events('swipe') as { comboIndex: number; timed?: boolean; kind?: string; rhythm?: string }[];
+const swipes = (w: Arena) => (w.events('swipe') as { ownerId: number; comboIndex: number; timed?: boolean; kind?: string; rhythm?: string }[]).filter((e) => e.ownerId === w.p.id);
 const hitsOn = (w: Arena, id: number) => w.events('hit').filter((e) => e.targetId === id);
 
 describe('THE OPENERS (real blades)', () => {
@@ -143,5 +145,111 @@ describe('THE OPENERS (real blades)', () => {
     w.step(w.input([]), stepAt(1.0));
     expect(hitsOn(w, n.id)[0]).toMatchObject({ kind: SPRINT_HIT });
     expect(w.events('swipeWindow').length).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------- openers 2
+// The link exists ONLY inside its timed window (a read press); an early press forfeits it; a press after the window
+// starts light ONE; only an APPLIED ENEMY HIT opens the window (a cut projectile does not).
+describe('OPENERS 2: the link is gated by its timed window, and only an enemy hit earns it', () => {
+  useDepth(ALL_ON);
+  type C = { window: { opens: number; closes: number } | null; rclock: number; action: { whiffed?: boolean } | null };
+  /** Run the opener into a real blade; `second` = the tick (after the opener's press) of a second click, or -1;
+   *  `stop` = a host applying hit-stop (timeScale events), as src/game/main.ts does. */
+  const run = (move: 'sprint' | 'slide', second: number, stop: boolean, after = 60) => {
+    const { w, n } = setup(move === 'sprint' ? 9 : 15, 999);
+    let slowT = 0;
+    let slowScale = 1;
+    w.sim.events.on('timeScale', (e) => {
+      slowScale = e.scale;
+      slowT = e.duration;
+    });
+    const step = (i: ReturnType<Arena['input']>) => {
+      let dt = 1 / 60;
+      if (stop && slowT > 0) {
+        slowT -= 1 / 60;
+        dt *= slowScale;
+      }
+      w.step(i, 1, dt);
+    };
+    if (move === 'sprint') for (let k = 0; k < stepAt(0.6); k++) step(w.input(RUN));
+    else {
+      for (let k = 0; k < stepAt(1.0); k++) step(w.input(RUN));
+      step(w.input([...RUN, 'sneak'], ['sneak']));
+      let k = 0;
+      while ((w.m.mode !== 'slide' || w.m.modeTime < COMBAT.slideAttack.minSlideTime + 0.02) && k++ < 60) step(w.input(['forward', 'sneak']));
+    }
+    w.clear();
+    const hold: Action[] = move === 'sprint' ? RUN : ['forward', 'sneak'];
+    const c = w.kit.combat as unknown as C;
+    const inWin: number[] = [];
+    let hitTick = -1;
+    for (let f = 0; f <= after; f++) {
+      const press = f === 0 || f === second;
+      step(w.input(f === 0 ? hold : [], press ? ['attack'] : [], []));
+      if (hitTick < 0 && hitsOn(w, n.id).length) hitTick = f;
+      if (c.window && c.rclock >= c.window.opens - 1e-9 && c.rclock <= c.window.closes + 1e-9) inWin.push(f);
+    }
+    return { w, n, inWin, hitTick, sw: swipes(w) };
+  };
+  for (const stop of [false, true]) {
+    for (const move of ['sprint', 'slide'] as const) {
+      it(`${move}${stop ? ' (hit-stop host)' : ''}: presses on the first and last window tick link (timed light two); one tick early forfeits; a mash during the hit forfeits; after the window: no link, light ONE once recovered`, () => {
+        const probe = run(move, -1, stop);
+        expect(probe.hitTick).toBeGreaterThanOrEqual(0);
+        expect(probe.inWin.length).toBeGreaterThanOrEqual(6);
+        const first = probe.inWin[0];
+        const last = probe.inWin.at(-1)!;
+        console.log(`[openers 2] ${move}${stop ? ' hit-stop' : ''}: hit on tick ${probe.hitTick}, window ticks ${first}–${last}`);
+        for (const k of [first, last]) {
+          const r = run(move, k, stop);
+          const l2 = r.sw.find((s) => s.comboIndex === 1);
+          expect(l2, `press on ${k}`).toBeDefined();
+          expect(l2!.timed, `press on ${k}`).toBe(true);
+        }
+        for (const k of [first - 1, probe.hitTick, Math.max(1, probe.hitTick - 1)]) {
+          const r = run(move, k, stop);
+          expect(r.sw.length, `early press on ${k}: consumed — no swipe from it`).toBe(1);
+        }
+        const late = run(move, last + 1, stop, 120);
+        expect(late.sw.some((s) => s.comboIndex === 1)).toBe(false);
+        // once recovered, a fresh press is light ONE
+        late.w.step(late.w.input([]), 30);
+        late.w.step(late.w.input([], ['attack']));
+        expect(swipes(late.w).at(-1)!.comboIndex).toBe(0);
+      });
+    }
+  }
+
+  it('a projectile CUT earns no link: no swipeWindow, the next press is light one, and no whiff cost (sprint and slide into a head-on arrow, no enemies)', () => {
+    for (const move of ['sprint', 'slide'] as const) {
+      const w = makeArena(real, { x: O.x, y: 0, z: O.z }, 0, [], flat);
+      w.step(emptyInput(), 6);
+      if (move === 'sprint') w.step(w.input(RUN), stepAt(0.6));
+      else {
+        w.step(w.input(RUN), stepAt(1.0));
+        w.step(w.input([...RUN, 'sneak'], ['sneak']));
+        let k = 0;
+        while ((w.m.mode !== 'slide' || w.m.modeTime < COMBAT.slideAttack.minSlideTime + 0.02) && k++ < 60) w.step(w.input(['forward', 'sneak']));
+      }
+      const p = w.p.pos;
+      const y = move === 'sprint' ? p.y + 1.1 : p.y + 0.4;
+      throwShuriken(w.sim.context(emptyInput(), FIXED_DT), w.kit.shuriken, { ownerId: 901, faction: 'enemy', pos: { x: p.x, y, z: p.z + (move === 'sprint' ? 7.5 : 6) }, vel: { x: 0, y: 0, z: -34 }, damage: 1, hitKind: 'enemyArrow', gravity: 0, kind: 'arrow', radius: 0.12, life: 1.6 });
+      w.clear();
+      w.step(w.input(move === 'sprint' ? RUN : ['forward', 'sneak'], ['attack']));
+      let whiffed: boolean | undefined;
+      for (let f = 1; f < 20; f++) {
+        w.step(w.input([]));
+        const a = (w.kit.combat as unknown as C).action;
+        if (a && a.whiffed !== undefined) whiffed = a.whiffed;
+      }
+      expect(w.events('deflect').length, `${move}: the arrow was cut`).toBeGreaterThanOrEqual(1);
+      expect(whiffed, `${move}: no whiff cost`).toBe(false);
+      expect(w.events('swipeWindow').length, `${move}: no window`).toBe(0);
+      w.step(w.input([], ['attack']));
+      w.step(w.input([]), 60);
+      expect(swipes(w).at(-1)!.comboIndex, `${move}: the next press is light one`).toBe(0);
+      expect(swipes(w).some((s) => s.comboIndex === 1), move).toBe(false);
+    }
   });
 });
