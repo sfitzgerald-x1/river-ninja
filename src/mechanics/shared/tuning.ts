@@ -555,6 +555,21 @@ export const HEAVY = {
   turnRate: 3.5, // rad/s — slow to turn: get behind it
   turnRateWindup: 1.2, // it barely tracks during a wind-up: sidestep the committed strike
   cleaveTurnRate: 0.5, // the narrow cleave tracks even less: a plain sidestep at run speed beats it
+  /**
+   * ESCORT mode — a heavy samurai whose squad has a living BOSS (the Dragon Empress's two guards; user: "Has 2 heavy
+   * guards with the 2 hand katanas that fight with her"). Bodyguards, not a second and third boss: measured with two
+   * full heavies a decent player won 3 of 20 (guards crowded him inside her burning ground). An escort
+   *  - holds `holdMin`–`holdMax` m from the player while it has no melee token (never closer than `crowdMin` then),
+   *    preferring the side between the player and the boss;
+   *  - never walks into burning ground and walks out of it when lit under it (fire does not hurt it, but its body
+   *    must not close the player's way out);
+   *  - after its strike's recovery gives the token back and keeps off for `tokenRest` s;
+   *  - keeps `fireClear` m from a player who stands in enemy fire (so he can always step out of it).
+   * FOOTWORK ONLY: an escort is a FULL heavy (same HP, poise and 2-pip strikes — captain's ruling). Weaker escort
+   * stats or a late second guard are measured fallbacks, not applied. A heavy with no boss in its squad (the
+   * temple gate) behaves as before.
+   */
+  escort: { holdMin: 5, holdMax: 6.5, crowdMin: 3, tokenRest: 1.5, fireClear: 2 },
   visionRange: 14,
   visionRangeAlert: 22,
   guardLeash: 14, // m from its post; beyond it walks back
