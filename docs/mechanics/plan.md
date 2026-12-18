@@ -383,6 +383,13 @@ v2: climbing pursuers on climbable faces.
   a valid sighting at telegraph start and at release.
 - Ninjas act only on what they perceive: pursuit and aiming use positions from `canSee` / `canHear` / `notice`, never
   the live position of an unperceived player (`trackGrace` only delays the lose-sight timer).
+- A surviving hit alerts at once but teaches only where the blow came from: a melee attacker within 4 m and in line
+  of sight gives its position; a projectile or unseen attacker gives a point 8 m back along the hit's knockback line
+  from the contact point (clamped by a raycast, never beyond a wall). The group shout passes on that same point.
+- A player respawn counts as target loss: offensive actions are interrupted and tokens released. No token is granted
+  without a living target.
+- Ninja bodies are solid on every step, lunges included: the lunge's travel is clipped at body contact (squad-mates
+  and the player); the slash wedge reaches from there.
 - Reactions: 30 HP. Hit → `hurt` 0.3 s with knockback (cancels a telegraph, releases the token); `heavy` → `stagger`
   0.6 s. A surviving hit alerts. Death: `dead` (or `assassinated`), corpse kept 3 s. `view().targetId` = the player's
   id while alert.
@@ -426,13 +433,13 @@ player dead or outside the courtyard for 6 s → walk back to his post, refill p
 |---|---|---|---|---|---|---|
 | Sweep | player within 3.8 m, inside his front 160° | 0.70 s | wedge 4.4 m / 160°, only 1.1 m tall from his feet, 0.16 s | 2, knockback 11 | 0.9 s | jump over it, or roll through |
 | Slam | within 3.4 m, or after a whiffed sweep | 0.90 s | sphere 2.8 m centred 2.6 m in front, then a ground ring expanding 12 m/s to 9 m (0.7 m tall, 0.8 m thick) | 3 (ring 1) | 1.3 s | sidestep behind him; jump the ring |
-| Thrust (phase 2+) | 5–13 m away | 0.55 s | dash 15 m/s for 0.45 s along his yaw; capsule radius 1.2 m reaching 2.6 m ahead | 2, knockback 13 | 0.8 s; hitting a wall stuns him 1.2 s | dodge sideways or through; bait him into a wall |
+| Thrust (phase 2+) | 5–9 m away, within 20° of his facing, clear line | 0.55 s | dash 15 m/s for 0.45 s along his yaw; capsule radius 1.2 m reaching 2.6 m ahead | 2, knockback 13 | 0.8 s; hitting a wall head-on (within 45°) stuns him 1.2 s with ×1.5 damage taken (poise not refilled); he stops at the courtyard boundary and before drops | dodge sideways or through; bait him into a wall |
 | Anti-air (phase 2+) | player above him within 3.4 m | 0.40 s (telegraph kind `slash`) | sphere 3.4 m centred 3.2 m above his feet, 0.12 s | 2 | 0.7 s | air dash away |
 
 - 320 HP; damage taken × 0.5 (shuriken × 0.25); knockback × 0.15. All his attacks: kind `shogunHeavy`, `heavy: true`.
 - Poise 100, reduced by `poiseOf(hit)`; regenerates 12/s after 2 s without a hit. At 0: stagger 1.8 s (`staggered: true`
   on that hit), then poise refills. It is his only stagger.
-- Phases by HP: 1 (> 60 %) sweep + slam; 2 (≤ 60 %) adds thrust, anti-air and sweep → sweep chains; 3 (≤ 30 %)
+- Phases by HP: 1 (> 60 %) sweep + slam; 2 (≤ 60 %) adds thrust, anti-air and sweep → sweep chains (50 %, mirrored, 0.55 s telegraph so it can be jumped again); 3 (≤ 30 %)
   telegraphs × 0.8 and a second ring 0.4 s after the first. Each phase change: 1 s roar, `shake`.
 - Ambush: while dormant `canBeAssassinatedBy` follows `assassinationOpening`; that hit deals 30 % of max HP once,
   engages him and staggers him 1 s. Afterwards he cannot be assassinated.
