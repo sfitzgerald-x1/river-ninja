@@ -312,17 +312,19 @@ export class Player implements PlayerActor {
     // hazards: −1 pip (not during the mercy window), back to safe ground (dead only at 0 HP)
     const b = m.bounds();
     if ((ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2)) {
-      if (this.health.invuln <= 0 && !this.berserk) {
-        // (berserk: the hazard still returns him to safe ground, without costing a pip — ABILITY.berserk.hazardReturn)
+      // M-RETURN 6: decide lethal-or-normal BEFORE emitting anything — the last pip dies without a search; otherwise the
+      // return pose is found first, and no pose anywhere is ONE damage event (all remaining HP) + ONE death (Berserk or
+      // not: it is not a hit). Berserk: the hazard still returns him to safe ground, without a pip (ABILITY.berserk.hazardReturn)
+      const pip = this.health.invuln <= 0 && !this.berserk;
+      if (pip && this.health.hp <= PLAYER.hazardDamage) return this.hazardDeath(ctx, false);
+      const safe = this.findReturn(ctx);
+      if (!safe) return this.hazardDeath(ctx, true);
+      if (pip) {
         const r = this.health.damage(PLAYER.hazardDamage, PLAYER.hurtInvuln);
         this.regenT = 0;
         ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
-        if (r.killed) {
-          this.die(ctx);
-          return;
-        }
       }
-      if (!this.returnToSafeGround(ctx)) return; // (M-RETURN 5: no valid return pose anywhere → he died, Berserk or not)
+      m.reset(safe, ctx.physics, m.yaw, true); // (M-RETURN 4: the validated pose as is — no second placement)
       // (a hazard return ends a still Phase — combat decides what else 'hazard' ends)
       this.combat.interrupt('hazard' as Parameters<PlayerCombatModule['interrupt']>[0]);
       this.phased = false;
@@ -334,7 +336,12 @@ export class Player implements PlayerActor {
     if (this.phased && !this.wedged(ctx)) this.lastClear = { ...m.pos };
     if (this.unwedgeT > 0) {
       if (!this.wedged(ctx)) this.unwedgeT = 0;
-      else if (--this.unwedgeT === 0 && this.lastClear) m.reset(this.lastClear, ctx.physics, m.yaw);
+      else if (--this.unwedgeT === 0) {
+        // (v4.2: the stored clear pose re-validated now — a new body or hazard there → the nearest valid clear pose within
+        //  1.5 m, swept from here; none → stay and let separation work)
+        const t = m.unwedgeTarget(this.lastClear);
+        if (t) m.reset(t, ctx.physics, m.yaw, true);
+      }
     }
     // 4. stealth outputs
     const dd = this.directive;
@@ -425,15 +432,16 @@ export class Player implements PlayerActor {
    * not valid standing poses) the hazard is LETHAL: the ordinary death path (`playerDied`), whatever Berserk says (it
    * is not a hit); no hazard is ever switched off and nothing is searched again while dead.
    */
-  private returnToSafeGround(ctx: SimContext): boolean {
+  private findReturn(ctx: SimContext): Vec3 | null {
     const m = this.body;
     m.checkpoint = this.respawnPoint;
-    const safe = m.safeReturn(ctx.physics);
-    if (safe) {
-      m.reset(safe, ctx.physics, m.yaw, true); // (M-RETURN 4: the validated pose as is — no second placement)
-      return true;
-    }
-    if (!this.warnedUnsafeSpawn) {
+    // (M-RETURN 6: a living body standing on an AUTHORED anchor never makes the hazard lethal)
+    return m.safeReturn(ctx.physics, Infinity, true);
+  }
+
+  /** The hazard kills: ONE damage event (all remaining HP), ONE death; `noPose`: also the level-bug error, once. */
+  private hazardDeath(ctx: SimContext, noPose: boolean): void {
+    if (noPose && !this.warnedUnsafeSpawn) {
       this.warnedUnsafeSpawn = true;
       const sp = ctx.level.spawns.player;
       const cp = this.respawnPoint;
@@ -446,7 +454,6 @@ export class Player implements PlayerActor {
     this.regenT = 0;
     ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
     this.die(ctx);
-    return false;
   }
 
   private moveNoise(landImpact: number): number {

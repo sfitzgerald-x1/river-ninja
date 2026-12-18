@@ -3,9 +3,10 @@
 // with no limit — a candidate within ≈ 0.9 m of a cliff edge landed on the cliff TOP. Fixture: a deep-water hazard pool
 // at y ≈ 0 whose bank is 1–2.5 m wide in front of a sheer wall 6 / 10 / 17 m tall (terrain or a solid).
 import { describe, expect, it } from 'vitest';
-import type { Level, Solid, Zone } from '../../core/contract';
+import type { Actor, Level, Solid, Zone } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
+import { TrainingDummy } from '../shared/testing/stubs';
 import { flatLevel } from './kickkit';
 import { rig, type Rig } from './testkit';
 
@@ -304,5 +305,72 @@ describe('M-RETURN 5: no valid return pose anywhere → one search, then the ord
     const w = watch(r, 24);
     expect(w.searches).toBe(1);
     expect(w.died).toBe(1);
+  });
+});
+
+describe('M-RETURN 6: one damage event per lethal return; a body on an authored anchor never makes a hazard lethal', () => {
+  const flatKill = (l: Level) => {
+    flatLevel([])(l);
+    l.zones = [{ id: 9601, kind: 'killVolume', box: box3(-10, -1, -10, 10, 3, 10) } as Zone];
+    l.spawns.player = { x: 0, y: 0, z: 0 };
+    l.checkpoints = [];
+  };
+  it('no valid pose from full HP: exactly ONE playerDamaged (all remaining HP, hp 0) then ONE playerDied — never a pip first', () => {
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, level: flatKill });
+    const hp0 = r.p.hud().hp;
+    r.run(30, {});
+    const dmg = r.events('playerDamaged');
+    expect(dmg).toHaveLength(1);
+    expect(dmg[0].amount).toBe(hp0);
+    expect(dmg[0].hp).toBe(0);
+    expect(r.events('playerDied')).toHaveLength(1);
+    expect(searches(r)).toBe(1);
+  });
+  it('the last pip: one damage event, one death, and no search at all', () => {
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.zones = [{ id: 9602, kind: 'killVolume', box: box3(-2, -1, 3, 2, 3, 6) } as Zone];
+    };
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, level: lvl });
+    (r.p as unknown as { health: { hp: number } }).health.hp = 1;
+    r.until(() => !r.p.alive(), { yaw: 0, down: ['forward'] }, 120);
+    expect(r.events('playerDamaged')).toHaveLength(1);
+    expect(r.events('playerDied')).toHaveLength(1);
+    expect(searches(r)).toBe(0);
+  });
+  it('the reviewer\'s 1.90 m opening round the spawn with a stationary dummy standing on it: the hazard returns him to the spawn anyway (no death); separation then parts them', () => {
+    const h = 0.95;
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.bounds = box3(-20, -10, -20, 20, 20, 20);
+      l.spawns.player = { x: 0, y: 0.01, z: 0 };
+      l.zones = [
+        { id: 9610, kind: 'killVolume', box: box3(-20, -1, -20, -h, 4, 20) },
+        { id: 9611, kind: 'killVolume', box: box3(h, -1, -20, 20, 4, 20) },
+        { id: 9612, kind: 'killVolume', box: box3(-h, -1, -20, h, 4, -h) },
+        { id: 9613, kind: 'killVolume', box: box3(-h, -1, h, h, 4, 20) },
+      ] as Zone[];
+    };
+    const r = rig({ x: 0, y: 0.01, z: 0 }, { yaw: 0, settle: 0, level: lvl });
+    r.step({});
+    r.sim.add(new TrainingDummy({ id: 9620, pos: { x: 0, y: 0.001, z: 0 } }) as unknown as Actor);
+    r.p.body.reset({ x: 0, y: 0.01, z: 1.6 }, r.sim.physics);
+    r.run(25, {});
+    expect(r.events('playerDied')).toHaveLength(0);
+    expect(r.p.alive()).toBe(true);
+    expect(Math.hypot(r.p.pos.x, r.p.pos.z)).toBeLessThan(0.9);
+    expect(r.sim.physics.inZone(r.p.bounds(), 'killVolume')).toBe(false);
+  });
+  it('… but a FREE pose near the last safe ground still wins over an occupied anchor', () => {
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.zones = [{ id: 9630, kind: 'killVolume', box: box3(-2, -1, 3, 2, 3, 6) } as Zone];
+      l.spawns.player = { x: 30, y: 0, z: 0 };
+    };
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: lvl });
+    r.sim.add(new TrainingDummy({ id: 9631, pos: { x: 30, y: 0.001, z: 0 } }) as unknown as Actor);
+    r.until(() => r.events('playerDamaged').length > 0, { yaw: 0, down: ['forward'] }, 120);
+    expect(r.p.pos.z).toBeLessThan(3);
+    expect(Math.abs(r.p.pos.x)).toBeLessThan(5);
   });
 });
