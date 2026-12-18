@@ -2534,6 +2534,8 @@ export interface AscentPreview {
   hookSolids: number[];
   /** Rock boxes made round (the captain's rock rule): near-square → one cylinder; elongated → split into pieces. */
   rounded: { cylinders: number; split: number; pieces: number };
+  /** The slope forest's decor counts per kind (`plantSlopeForest`). */
+  slopeForest: Record<string, number>;
   ms: { relief: number; landforms: number; water: number; total: number };
 }
 
@@ -2588,8 +2590,10 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
     b.solid(box3(sb.box.min.x, r.min - 0.3, sb.box.min.z, sb.box.max.x, sb.box.max.y, sb.box.max.z), 'wood', { tag: 'seal' });
   }
   const biome = ascentBiome(b.terrain, info);
+  let slopeForest: Record<string, number> = {};
   if (opts.trees !== false) {
     plantPreviewForest(b, biome, info, new Rng(seed * 7919 + 17));
+    slopeForest = plantSlopeForest(b, info, new Rng(seed * 6007 + 29));
   }
   // markers: the start and a checkpoint per stop (the run has none; the preview uses them for the analyses)
   const sp = layout.stops.find((s) => s.kind === 'spawn') ?? layout.stops[0];
@@ -2604,12 +2608,12 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
   if (opts.trees !== false) {
     // the coverage rule: undergrowth in every walkable cell that is not designated open
     const gi = info.grid;
-    plantUndergrowth(b, biome, designatedOpen(info, water.river), new Rng(seed * 104651 + 3), info.keepOut, (x, z) => info.pathD[clamp(Math.round((z - gi.originZ) / gi.cellSize), 0, gi.rows - 1) * gi.cols + clamp(Math.round((x - gi.originX) / gi.cellSize), 0, gi.cols - 1)] <= FOLIAGE_REACH);
+    plantUndergrowth(b, biome, designatedOpen(info, water.river), new Rng(seed * 104651 + 3), info.keepOut, (x, z) => info.pathD[clamp(Math.round((z - gi.originZ) / gi.cellSize), 0, gi.rows - 1) * gi.cols + clamp(Math.round((x - gi.originX) / gi.cellSize), 0, gi.cols - 1)] <= FOLIAGE_REACH, (x, z) => b.th(x, z) - info.shelf(x, z));
     // thicket zones over the canes (bamboo hides you): 4 × 4 m cells holding a cane, merged along x while the ground
     // under the merged box spans ≤ 3 m (a patch follows the ground: top ≤ 5 m over its lowest point)
     const cells = new Map<number, { x: number; z: number }>();
     for (const d of b.decor) {
-      if (d.kind !== 'bamboo') continue;
+      if (d.kind !== 'bamboo' || (d.tag ?? '').split(' ').includes('slope')) continue; // (no zone on the slopes)
       const cx = Math.floor(d.pos.x / 4);
       const cz = Math.floor(d.pos.z / 4);
       cells.set(cz * 10000 + cx, { x: cx, z: cz });
@@ -2645,7 +2649,7 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
   const level = b.build(bounds, { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: 0.12, y: 0.34, z: 0.93 }, fog: 0.004, seed });
   withFalls(level).falls = water.falls.map((f) => ({ lip: { ...f.lip }, foot: { ...f.foot }, dir: { ...f.dir }, halfWidth: f.halfWidth, drop: f.drop }));
   const t4 = performance.now();
-  return { level, info, water, sites, biome, hookSolids, rounded, ms: { relief: t1 - t0, landforms: t2 - t1 + (LANDFORM_INFO.get(level.terrain)?.ms.rocks ?? 0), water: t3 - t2, total: t4 - t0 } };
+  return { level, info, water, sites, biome, hookSolids, rounded, slopeForest, ms: { relief: t1 - t0, landforms: t2 - t1 + (LANDFORM_INFO.get(level.terrain)?.ms.rocks ?? 0), water: t3 - t2, total: t4 - t0 } };
 }
 
 /** A forest planted from the biome (stand-in for the structures coder's forest pass): cedar is drawn as pine. */
@@ -3992,6 +3996,8 @@ export function plantUndergrowth(
   keepOut: readonly Rect[] = [],
   /** Only here (e.g. within 30 m of a path: the ground a player walks and sees; the high country stays as it is). */
   near?: (x: number, z: number) => boolean,
+  /** The ground's height over its shelf at x/z (`info.shelf`): the slope dressing thins with it. Omitted: all "low". */
+  rise?: (x: number, z: number) => number,
 ): Record<string, number> {
   const t = b.terrain;
   const cs = 2;
@@ -4029,7 +4035,7 @@ export function plantUndergrowth(
   const thicketBlocked = new Map<number, boolean>();
   const wetRi = b.rivers.map((rv) => new RiverIndex(rv, 12));
   const od = openDistance(t, open, near);
-  const add = (kind: 'bamboo' | 'grass' | 'reeds', x: number, z: number, tag?: string, scale = 1) => {
+  const add = (kind: 'bamboo' | 'grass' | 'reeds' | 'rock', x: number, z: number, tag?: string, scale = 1) => {
     b.decorAt(kind, x, z, { scale, yaw: rng.range(0, Math.PI * 2), y: b.th(x, z), tag });
     const n = kind + (tag ? `:${tag}` : '');
     added[n] = (added[n] ?? 0) + 1;
@@ -4050,18 +4056,21 @@ export function plantUndergrowth(
       const z = t.originZ + r * cs + cs / 2;
       if (near && !near(x, z)) continue;
       const sl = b.hf.slopeDeg(x, z);
-      if (sl > 68 || rivers.some((ri) => ri.surfaceAt(x, z) !== null)) continue;
-      // THE SLIDE BAND READS AS HILLSIDE (the captain): on slopes 42–68° scrub, ferns and leaning bamboo canes as decor —
-      // no colliders (a foothold there would undo the band) — thinning with the slope's height over the valley floor
-      if (sl > 42) {
+      if (sl > 70 || rivers.some((ri) => ri.surfaceAt(x, z) !== null)) continue;
+      // THE SLIDE BAND READS AS HILLSIDE (the captain): on the toe's steeper part and the slide band (34–70°) scrub, ferns
+      // and mossy stones as decor — no colliders (a foothold there would undo the band); the slope forest's canes and
+      // trees are `plantSlopeForest`'s
+      if (sl > 34) {
         if (open(x, z)) continue;
         const bmS = biome(x, z);
         if (bmS.kind === 'none' || under[k] >= 1) continue;
-        if (rng.next() > (bmS.kind === 'rock' ? 0.25 : 0.55)) continue;
-        // (slope bamboo is undergrowth decor tagged 'bamboo': no thicket patch can stand on the slide band, so the canes'
-        // density / thicket rules are the floor's; World Art draws a leaning sprig)
-        if (bmS.kind === 'bamboo') add('grass', x + rng.range(-0.6, 0.6), z + rng.range(-0.6, 0.6), 'bamboo', rng.range(0.8, 1.2));
-        else add('grass', x + rng.range(-0.6, 0.6), z + rng.range(-0.6, 0.6), rng.chance(0.6) ? 'shrub' : 'fern', rng.range(0.8, 1.3));
+        // UNDERGROWTH × 3–4 (the lead): shrubs and ferns 2–4 per 2 m cell, clustered, on the toe and the lower slide band
+        // (≤ 12 m over the shelf), 1 per cell higher up; rounded mossy decor rocks along the toe's crease (35–50°)
+        const up = rise ? rise(x, z) : 0;
+        const cl = valueNoise(x / 5, z / 5, 707);
+        const want = up <= 12 ? (cl > 0.2 ? 4 : cl > -0.3 ? 3 : 2) : rng.chance(0.8) ? 1 : 0;
+        for (let q = 0; q < want; q++) add('grass', x + rng.range(-0.9, 0.9), z + rng.range(-0.9, 0.9), rng.chance(0.55) ? 'shrub' : 'fern', rng.range(0.8, 1.4));
+        if (sl <= 50 && rng.chance(0.18)) add('rock', x + rng.range(-0.8, 0.8), z + rng.range(-0.8, 0.8), 'moss', rng.range(0.3, 0.42));
         continue;
       }
       const o = open(x, z);
@@ -4357,16 +4366,19 @@ export function benchRoads(tc: TerrainComposer, info: ReliefInfo, water: readonl
 }
 
 /**
- * MATERIAL PER BAND (the captain: "the slide band reads as a hillside — vegetation, rounded rock, soil"), in the terrain's
- * paint channel (TerrainData.paint, World Art's hint: 0 earth, 1 grass, 2 rock, 3 shore, 4 path): ground ≤ 35° grass; the
- * toe's steeper ground (35–50°) earth; the slide band (> 50°) rock and earth in noise bands — soil strata and moss
- * patches between the rock (≈ 40 % earth); the path and the shore keep their paint.
+ * MATERIAL PER BAND (the captain: "the slide band reads as a hillside"; the lead's mix), in the terrain's paint channel
+ * (TerrainData.paint, World Art's hint: 0 earth, 1 grass, 2 rock, 3 shore, 4 path): ground ≤ 35° grass; the toe's crease
+ * (35–50°) earth; the slide band (> 50°) mostly GRASS and EARTH in noisy contour-following strata (≈ 55 % grass, 30 %
+ * earth) with ROCK only as broken horizontal outcrop bands (≈ 15 %: a band every ≈ 8 m of height, 1.2 m thick, broken by
+ * noise — 2–4 per side, never a sheet); the path and the shore keep their paint. A steep grassy slope is told from a
+ * meadow by the heightfield's normal (World Art shades by it).
  */
-export function paintSlopes(tc: TerrainComposer): void {
+export function paintSlopes(tc: TerrainComposer): { grass: number; earth: number; rock: number } {
   const C = tc.cols;
   const R = tc.rows;
   const cs = tc.cellSize;
   const H = tc.heights;
+  const n = { grass: 0, earth: 0, rock: 0 };
   for (let r = 1; r < R - 1; r++)
     for (let c = 1; c < C - 1; c++) {
       const i = r * C + c;
@@ -4379,6 +4391,83 @@ export function paintSlopes(tc: TerrainComposer): void {
       const z = tc.originZ + r * cs;
       if (deg <= 35) tc.paint[i] = 1;
       else if (deg <= 50) tc.paint[i] = 0;
-      else tc.paint[i] = valueNoise(x / 6 + H[i] / 5, z / 6, 431) > 0.2 ? 0 : 2;
+      else {
+        // contour strata: the height (wobbled) through bands; rock where a band's 1.2 m and the break noise agree
+        const hw = H[i] + 1.5 * valueNoise(x / 11, z / 11, 433);
+        const band = ((hw % 8) + 8) % 8;
+        const rock = band < 1.2 && valueNoise(x / 9, z / 9, 435) > -0.35;
+        tc.paint[i] = rock ? 2 : valueNoise(x / 6 + hw / 3, z / 6, 437) > -0.25 ? 1 : 0;
+        if (tc.paint[i] === 1) n.grass++;
+        else if (tc.paint[i] === 0) n.earth++;
+        else n.rock++;
+      }
     }
+  return n;
+}
+
+/**
+ * THE SLOPE FOREST (the lead: "real trees on the slopes, as decor only"): the valley sides' toe and slide band carry the
+ * leg's own species as COLLIDER-LESS decor tagged 'slope' — leg 1 bamboo canes (the floor's kind and scale, 8–12 m) with
+ * a sakura here and there on the toe; leg 2 sakura / summer; leg 3 maple; leg 4 bamboo. Density ≈ 0.30 canes / m² at the
+ * toe, thinning with the height over the shelf to ≈ 0.05 near the slide band's top, in noise clumps with gaps (a ragged
+ * canopy line); trees (not canes) at a sixth of that. Nothing on the crest zone (open scrub: the look-up test), on paths,
+ * pads, water, the declared rock features, or walkable ground (the floor's forest is `plantPreviewForest`'s). Every item
+ * is decor only: the floor's cane rules (density caps, clumps, thicket zones) are for walkable ground; on the slopes the
+ * rule is "no solid, no zone". Returns the counts per kind.
+ */
+export function plantSlopeForest(b: LevelBuilder, info: ReliefInfo, rng: Rng): Record<string, number> {
+  const L = info.layout;
+  const t = b.terrain;
+  const feats = reliefFeatures(info);
+  const legEnds = L.stops.filter((q) => q.boss && q.pad).map((q) => q.pad!.z1).sort((p, q) => p - q);
+  const legOf = (z: number) => 1 + legEnds.filter((e) => z > e).length;
+  const pads = L.stops.flatMap((q) => [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])]);
+  const wet = b.rivers.map((rv) => new RiverIndex(rv, 10));
+  const top = CARVE.toeRise + CARVE.slideRise;
+  const counts: Record<string, number> = {};
+  const add = (kind: TreeKind, x: number, z: number, scale: number, tag = 'slope') => {
+    b.decorAt(kind, x, z, { scale, yaw: rng.range(0, Math.PI * 2), y: b.th(x, z), tag });
+    counts[kind] = (counts[kind] ?? 0) + 1;
+  };
+  const cs = 2;
+  for (let z = t.originZ + 1; z < t.originZ + (t.rows - 1) * t.cellSize - 1; z += cs)
+    for (let x = t.originX + 1; x < t.originX + (t.cols - 1) * t.cellSize - 1; x += cs) {
+      const sl = b.hf.slopeDeg(x, z);
+      if (sl < 46 || sl > 70) continue; // the toe's crease and the slide band (walkable ground keeps the floor's forest and its rules)
+      const gi = Math.round((z - t.originZ) / t.cellSize) * t.cols + Math.round((x - t.originX) / t.cellSize);
+      if (info.pathD[gi] < 3 || feats.inFeature(x, z)) continue;
+      if (pads.some((p) => x > p.x0 - 2 && x < p.x1 + 2 && z > p.z0 - 2 && z < p.z1 + 2)) continue;
+      if (wet.some((w) => {
+        const h = w.sample(x, z);
+        return !!h && h.dist <= h.halfWidth + 2;
+      }))
+        continue;
+      const rise = b.th(x, z) - info.shelf(x, z);
+      const f = clamp(rise / top, 0, 1);
+      if (rise < 0.5 || f > 0.9) continue; // the crest zone stays open scrub
+      const clump = clamp(0.6 + 0.8 * valueNoise(x / 7, z / 7, 611), 0, 1.4);
+      const perM2 = 0.05 + 0.25 * Math.pow(1 - f / 0.9, 1.6);
+      const leg = legOf(z);
+      const canes = leg === 1 || leg === 4;
+      let e = perM2 * cs * cs * clump * (canes ? 1 : 1 / 6);
+      let n = Math.floor(e);
+      e -= n;
+      if (rng.next() < e) n++;
+      for (let k = 0; k < Math.min(n, 3); k++) {
+        const px = x + rng.range(-1, 1);
+        const pz = z + rng.range(-1, 1);
+        if (b.hf.slopeDeg(px, pz) < 46) continue; // (never on walkable ground: the floor's rules hold there)
+        if (leg === 1) {
+          if (rise < CARVE.toeRise + 0.5 && rng.chance(0.08)) add('blossom', px, pz, rng.range(0.75, 1.05));
+          else add('bamboo', px, pz, rng.range(0.9, 1.3));
+        } else if (leg === 4) add('bamboo', px, pz, rng.range(0.9, 1.3));
+        else if (leg === 3) add('maple', px, pz, rng.range(0.75, 1.1));
+        else {
+          const lt = clamp((z - legEnds[0]) / Math.max(1, (legEnds[1] ?? z) - legEnds[0]), 0, 1);
+          if (valueNoise(x / 15, z / 15, 95) * 0.5 + 0.5 > lt * 1.3 - 0.15) add('blossom', px, pz, rng.range(0.75, 1.05));
+          else add('maple', px, pz, rng.range(0.75, 1.1), 'slope summer');
+        }
+      }
+    }
+  return counts;
 }
