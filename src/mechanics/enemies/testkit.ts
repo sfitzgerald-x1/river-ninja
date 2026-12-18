@@ -1,5 +1,5 @@
 // Test helpers for the enemy-ninja specs (imported by *.test.ts only).
-import type { Action, EnemySpawn, GameEvents, InputState, Level, Solid, Zone, ZoneKind } from '../../core/contract';
+import type { Action, EnemySpawn, GameEvents, InputState, Level, SimContext, Solid, Zone, ZoneKind } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
@@ -26,8 +26,8 @@ export function spawn(id: number, pos: Vec3, yaw: number, extra: Partial<EnemySp
 }
 
 /** Player first (update order), then ninjas. */
-function world<P extends PlayerActor>(spawns: EnemySpawn[], level: Level, player: P, shuriken: ShurikenFactory) {
-  const sim = new Sim(level);
+function world<P extends PlayerActor>(spawns: EnemySpawn[], level: Level, player: P, shuriken: ShurikenFactory, simOpts: { activation?: boolean } = {}) {
+  const sim = new Sim(level, simOpts);
   const log: Logged[] = [];
   sim.events.onAny((type, p) => log.push({ type, p: p as Record<string, unknown>, time: sim.time }));
   sim.add(player);
@@ -53,14 +53,16 @@ function world<P extends PlayerActor>(spawns: EnemySpawn[], level: Level, player
   const run = (seconds: number, input: InputState | ((t: number) => InputState) = emptyInput(), each?: () => void) => {
     const n = Math.round(seconds / FIXED_DT);
     for (let i = 0; i < n; i++) {
-      step(typeof input === 'function' ? input(sim.time) : input);
+      api.step(typeof input === 'function' ? input(sim.time) : input);
       each?.();
     }
   };
   const ctx = () => sim.context(emptyInput(), FIXED_DT);
   const events = (type: keyof GameEvents, filter: (p: Record<string, unknown>) => boolean = () => true) => log.filter((e) => e.type === type && filter(e.p));
   const awarenessOf = (id: number) => events('awareness', (p) => p.enemyId === id).map((e) => ({ level: e.p.level as string, time: e.time }));
-  return { sim, log, player, ninjas, step, run, ctx, events, awarenessOf, climbStarts: () => climbStarts };
+  // (run() steps through api.step, so a test may wrap it — trackUpdates)
+  const api = { sim, log, player, ninjas, step, run, ctx, events, awarenessOf, climbStarts: () => climbStarts };
+  return api;
 }
 
 /** A world with the StubPlayer and stubShuriken (shared/testing). */
@@ -120,4 +122,54 @@ export function flatLevel(solids: Solid[] = [], zones: Zone[] = [], height: (x: 
     checkpoints: [],
     backdrop: { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: 0, y: 1, z: 0 }, fog: 0, seed: 1 },
   };
+}
+
+/** Flat ground ±200 m (resume / activation specs that need 120–150 m distances), plus the given solids and zones. */
+export function wideFlat(solids: Solid[] = [], zones: Zone[] = []): Level {
+  return { ...flatLevel(solids, zones), bounds: box3(-200, -30, -200, 200, 60, 200), terrain: terrainFromFn(-200, -200, 2, 201, 201, () => 0) };
+}
+
+// ------------------------------------------------------------------------------------------ E-SLEEP activation harness
+/** A world whose Sim runs with core's activation on (`new Sim(level, { activation: true })`, ACTIVATION). */
+export function setupActivated(spawns: EnemySpawn[], playerAt: Vec3, level: Level = makeTestLevel(), playerYaw = 0) {
+  return world(spawns, level, new StubPlayer({ spawn: playerAt, yaw: playerYaw }), stubShuriken, { activation: true });
+}
+/** What the Sim did with one actor each step since tracking began: updated or not, the dt it got, its XZ distance. */
+export interface UpdateTrack {
+  updated: boolean[];
+  /** ctx.dt of the update (NaN when the step skipped it). */
+  dts: number[];
+  /** Horizontal distance to the player at the start of the step (the Sim's activation measure). */
+  dists: number[];
+}
+/** Record, per step, whether the Sim updated each blade and with which dt (wraps update; behaviour unchanged). */
+export function trackUpdates(w: World): Map<number, UpdateTrack> {
+  const tracks = new Map<number, UpdateTrack>();
+  const start = Math.round(w.sim.time / FIXED_DT);
+  const stepOf = () => Math.round(w.sim.time / FIXED_DT) - start;
+  for (const n of w.ninjas) {
+    const tr: UpdateTrack = { updated: [], dts: [], dists: [] };
+    tracks.set(n.id, tr);
+    const orig = n.update.bind(n);
+    n.update = (ctx: SimContext) => {
+      const i = stepOf();
+      tr.updated[i] = true;
+      tr.dts[i] = ctx.dt;
+      orig(ctx);
+    };
+  }
+  // distances and the skipped steps are filled in by a probe before each step
+  const step0 = w.step;
+  w.step = (input?: InputState) => {
+    const i = stepOf();
+    const p = w.player.pos;
+    for (const n of w.ninjas) {
+      const tr = tracks.get(n.id)!;
+      tr.dists[i] = Math.hypot(n.pos.x - p.x, n.pos.z - p.z);
+      tr.updated[i] = false;
+      tr.dts[i] = NaN;
+    }
+    step0(input);
+  };
+  return tracks;
 }

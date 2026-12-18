@@ -2,8 +2,8 @@
 // Senses the player ONLY through shared/perception (canSee / canHear) or positions communicated through notice();
 // it never reads the player's live position otherwise. Deals every hit through shared/damage deliverHit.
 // Numbers come from shared/tuning NINJA / MOVE; NINJA_AI holds the few behaviour timings the table does not cover.
-import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, SurfaceKind } from '../../core/contract';
-import { BODY_SIZE, FIXED_DT } from '../../core/contract';
+import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, ProjectileLike, SimContext, SurfaceKind } from '../../core/contract';
+import { ACTIVATION, BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle, yawOf } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
@@ -156,6 +156,35 @@ const supportOverlap = (phys: SimContext['physics'], pos: Vec3, topY: number): n
   }
   return a;
 };
+/**
+ * E-SLEEP (core ACTIVATION): the Sim updates a sleeping-eligible actor every step within ACTIVATION.full (60 m) of
+ * the player, every ACTIVATION.thinEvery-th step out to ACTIVATION.dormant (120 m; ctx.dt = the time since its last
+ * update), not at all beyond (waking within dormant − hysteresis, 110 m).
+ */
+/** E-SLEEP.2: the live blade per spawn id, per simulation (keyed by its physics world). */
+const LIVE_IDS = new WeakMap<object, Map<number, NinjaActor>>();
+function liveClaims(world: object): Map<number, NinjaActor> {
+  let m = LIVE_IDS.get(world);
+  if (!m) LIVE_IDS.set(world, (m = new Map()));
+  return m;
+}
+/** Ids whose duplicate was already logged, per simulation (a production build logs each once). */
+const loggedDuplicates = new WeakMap<object, Set<number>>();
+function isProductionBuild(): boolean {
+  const env = (import.meta as unknown as { env?: { PROD?: boolean } }).env;
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+  return env?.PROD === true || proc?.env?.NODE_ENV === 'production';
+}
+
+export const SLEEP = {
+  /** m: an ambusher sleeps only if its whole trigger lies within this of it — then whenever the player can fire the
+   *  trigger he is inside the full-rate radius (the trigger is never evaluated at the thin rate). */
+  ambushReach: ACTIVATION.full - 5,
+  arenaMargin: 2, // m around a fort courtyard: an arena post
+  fireNear: 1.5, // m beyond a burning patch's radius (+ body radius): close enough to keep it awake
+  sleptCap: 30, // s: at most this much slept time is credited to its cooldowns on waking
+} as const;
+
 const isHazardKind = (k: string): boolean => (HAZARD_ZONES as readonly string[]).includes(k);
 const unionBoxes = (a: Box3, b: Box3): Box3 => ({
   min: { x: Math.min(a.min.x, b.min.x), y: Math.min(a.min.y, b.min.y), z: Math.min(a.min.z, b.min.z) },
@@ -428,6 +457,7 @@ export class NinjaActor implements EnemyActor {
   constructor(
     spawn: EnemySpawn,
     private readonly deps: EnemyDeps,
+    level?: Level,
   ) {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
@@ -438,6 +468,7 @@ export class NinjaActor implements EnemyActor {
     this.rests = spawn.rest === 'sit';
     this.seated = this.rests;
     this.ambush = spawn.ambush ? { at: { ...spawn.ambush.at }, radius: spawn.ambush.radius } : null;
+    this.neverSleeps = neverSleeps(spawn, level);
     this.lurking = !!this.ambush;
     if (this.lurking) this.seated = false;
     const route = this.rests ? [] : (spawn.patrol?.map((p) => ({ ...p })) ?? []);
@@ -485,7 +516,7 @@ export class NinjaActor implements EnemyActor {
     return { x: this.pos.x, y: this.pos.y + NINJA.eyeHeight, z: this.pos.z };
   }
   alive(): boolean {
-    return !this.dead;
+    return !this.dead && !this.retired && this.admission !== 'inert';
   }
   hp(): number {
     return this.health.hp;
@@ -546,6 +577,7 @@ export class NinjaActor implements EnemyActor {
   private setAwareness(ctx: SimContext, level: Awareness, reason: AlertReason): void {
     if (this.aware === level) return;
     this.aware = level;
+    this.squad?.setStirred(this.id, level !== 'unaware'); // (E-SLEEP: a stirred member keeps its whole squad awake)
     this.episodeReason = reason;
     this.steer.resetEpisode();
     ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level, reason });
@@ -633,6 +665,7 @@ export class NinjaActor implements EnemyActor {
    * already-alert ninja keeps a fresher observation of its own.
    */
   relay(ctx: SimContext, at: Vec3, observedAt: number): void {
+    if (!this.admit(ctx)) return;
     if (this.lurking) return;
     if (this.dead) return;
     // the squad may already share a fresher (or better) observation than the one being shouted: use that instead
@@ -645,6 +678,7 @@ export class NinjaActor implements EnemyActor {
   }
 
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
+    if (!this.admit(ctx)) return;
     if (this.dead) return;
     if (this.lurking && reason !== 'hit') return; // lying in wait: deaf to shouts and stirs
     if (reason === 'group' || reason === 'hit' || reason === 'boss') {
@@ -664,7 +698,9 @@ export class NinjaActor implements EnemyActor {
 
   // ---------------------------------------------------------------- hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    if (!this.admit(ctx)) return NO_HIT; // a retired instance or an inert duplicate takes nothing and emits nothing
     if (this.dead) return NO_HIT;
+    this.settleSlept(ctx);
     const silent = hit.kind === 'assassination';
     // LAUNCHABLE is decided BEFORE anything about this hit changes its state (the same predicate the cue reads)
     const canLaunch = launchOf(hit) > 0 && this.launchable();
@@ -793,6 +829,7 @@ export class NinjaActor implements EnemyActor {
   }
 
   private die(hit: HitInfo, silent: boolean, time: number): void {
+    this.squad?.setStirred(this.id, false); // (a dead member no longer keeps its squad awake)
     this.interruptAction();
     this.squad?.releaseClimb(this.id);
     this.dead = true;
@@ -844,29 +881,22 @@ export class NinjaActor implements EnemyActor {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
+    if (!this.admit(ctx)) return;
     const dt = ctx.dt;
+    // E-SLEEP.1: the time it slept (the Sim skipped it while dormant) — what this update's dt does not cover; cooldowns
+    // that would have run out meanwhile run out now (capped). Every-step and thin updates leave nothing uncovered.
+    const slept = this.lastUpdateAt === -Infinity ? 0 : ctx.time - this.lastUpdateAt - dt;
+    this.lastUpdateAt = ctx.time;
+    if (slept > 1e-6) this.elapseSlept(Math.min(slept, SLEEP.sleptCap));
     if (!this.placed) {
       this.placed = true;
       placeOnGround(ctx.physics, this.pos, R);
     }
-    if (!this.dead && !this.listening) {
-      this.listening = true;
-      const offRespawn = ctx.events.on('playerRespawn', () => (this.respawned = true));
-      if (this.ambush) {
-        const offHit = ctx.events.on('hit', (h) => {
-          if (ctx.player && h.attackerId === ctx.player.id && h.targetId !== this.id) this.playerHitOtherSeq = ++ambushSeq;
-        });
-        this.unlisten = () => {
-          offRespawn();
-          offHit();
-        };
-      } else this.unlisten = offRespawn;
-    }
-    if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
-    this.squad.join(this);
+    this.squad?.observe(ctx);
     // DISTRACTION: a player projectile hitting a solid within STEALTH.noiseImpact draws an unaware / suspicious ninja to
     // the impact point (investigate only: it never alerts on its own; alert / searching ninjas ignore it)
     const ears = earsFor(ctx);
+    this.earsRef = ears;
     ears.tick(ctx.time);
     if (!this.dead && ears.lastSeq > this.heardSeq) {
       for (const im of ears.impacts) {
@@ -1162,6 +1192,187 @@ export class NinjaActor implements EnemyActor {
   inManoeuvre(): boolean {
     return this.climbing() || this.isDown();
   }
+  /**
+   * E-SLEEP (Actor.canSleep, the Sim's `activation`): may the Sim skip or thin this blade's updates? True ONLY while
+   * that cannot be noticed: it has updated at least once (placed, listening, in its squad), it has no patrol route,
+   * it is 'unaware' and doing nothing but standing idle (guard / seated / at its post) — no action, no forced move, push, lunge or brake pending, no
+   * distraction scan / glance / flourish / pending shout, not returning to its post, on the ground — its squad is wholly
+   * at rest (nobody stirred, no token held, the ambush not sprung, not a boss's escort), no unread distraction noise
+   * is waiting in the Sim's ears, no burning patch near it, and it is not one of the never-sleeping posts (boss group,
+   * arena, a long-reach ambush). A dead body sleeps only once it has expired (and lies on the ground).
+   * O(1): field reads and the squad's counters; allocates nothing. Events (a hit, a squad-mate's relay, a fire lit)
+   * change these fields directly, so the very next evaluation sees them without an update.
+   */
+  canSleep(): boolean {
+    // an inert duplicate or a retired instance never acts: let the Sim skip it (it is never ticked at full rate)
+    if (this.admission === 'inert' || this.retired) return true;
+    if (!this.placed || !this.squad || this.neverSleeps) return false;
+    // a body keeps ticking until it has expired (its expiry clock runs in update: a dormant corpse would never expire
+    // and could be "discovered" long after the full-rate run had removed it — E-SLEEP.1)
+    if (this.dead) return this.grounded && this.corpseExpired();
+    // PATROLS NEVER SLEEP (E-SLEEP.1): a thinned or frozen patrol is somewhere else when the player arrives — only the
+    // motionless sleep (idle guards, seated resters, blades standing at their post)
+    if (this.patrolRoute !== null) return false;
+    if (this.aware !== 'unaware' || this.action !== 'none' || !this.grounded) return false;
+    if (this.push !== null || this.forceVel !== null || this.brakeNext || this.lungeLeft > 0) return false;
+    if (this.scanT > 0 || this.glanceT > 0 || this.flourish > 0 || this.shoutIn !== null || this.returning) return false;
+    if (this.firesNear.size > 0) return false;
+    if (this.earsRef !== null && this.earsRef.lastSeq > this.heardSeq) return false;
+    if (this.lurking && this.found) return false;
+    return this.squad.atRest();
+  }
+  private neverSleeps = false;
+  /** It keeps its squad's stirred set itself (Squad.atRest reads other classes' awareness() instead). */
+  readonly reportsStirred = true;
+  /** Retired by the game (Actor.retire): nothing of this instance runs any more. */
+  private retired = false;
+  /** Sim time of its last update (E-SLEEP.1: the time it slept is what the next update did not cover). */
+  private lastUpdateAt = -Infinity;
+  /** Its own projectiles thrown (the ones still in flight are removed on retire). */
+  private readonly thrown: ProjectileLike[] = [];
+  private earsRef: { readonly lastSeq: number } | null = null;
+  /** Burning patches (fireZone ids) lit within reach of this blade (kept by the fireZone / fireZoneEnd events). */
+  private readonly firesNear = new Set<number>();
+
+  /**
+   * E-SLEEP.2 ADMISSION — ONE idempotent step, run at the start of every path by which this blade can act or be seen to
+   * act (update, receiveHit, notice, relay; its listeners exist only once admitted), whichever comes first:
+   * - its id is CLAIMED in this simulation. A second live actor with an id that is already live (the original still in
+   *   the sim, not retired, not inert) is REJECTED in every build before it registers any handler or joins a squad, and
+   *   is INERT for good: update / receiveHit / notice do nothing, alive() false, canSleep() true. Dev and tests throw;
+   *   a production build logs once. (The boss modules' rule: boss/shared/liveIds.ts.)
+   * - a PREDECESSOR with its id (removed from the sim without retire()) is torn down now, while it still owns its claims;
+   * - it joins its squad and publishes its CURRENT awareness to the squad's stirred set; its listeners are registered.
+   */
+  private admit(ctx: SimContext): boolean {
+    if (this.admission !== 'pending') return this.admission === 'admitted';
+    if (this.retired) {
+      this.admission = 'inert';
+      return false;
+    }
+    const claims = liveClaims(ctx.physics);
+    const prev = claims.get(this.id);
+    if (prev && prev !== this) {
+      if (ctx.actors.includes(prev) && !prev.retired && prev.admission !== 'inert') {
+        this.admission = 'inert';
+        const msg = `[enemies] same-id live duplicate rejected: a second blade with id ${this.id} while the original is still live — it is inert (a spawn id must be unique)`;
+        if (isProductionBuild()) {
+          let logged = loggedDuplicates.get(ctx.physics);
+          if (!logged) loggedDuplicates.set(ctx.physics, (logged = new Set()));
+          if (!logged.has(this.id)) {
+            logged.add(this.id);
+            console.error(msg);
+          }
+        } else throw new Error(msg);
+        return false;
+      }
+      if (!prev.retired) prev.retire(ctx); // the predecessor's claims, listeners and shurikens, while it still owns them
+    }
+    claims.set(this.id, this);
+    this.admission = 'admitted';
+    let sq = squadFor(ctx.physics, this.groupId);
+    const holder = sq.members.get(this.id);
+    if (holder && holder !== this) {
+      // a member of another class (or older code) left this id behind without retiring: drop its stale claims
+      sq.leave(this.id);
+      sq = squadFor(ctx.physics, this.groupId); // (its last member gone, the registry built a fresh squad)
+    }
+    this.squad = sq;
+    sq.join(this);
+    sq.observe(ctx);
+    sq.setStirred(this.id, !this.dead && this.aware !== 'unaware');
+    if (!this.dead) this.listen(ctx);
+    return true;
+  }
+  private admission: 'pending' | 'admitted' | 'inert' = 'pending';
+
+  /** Its event handlers (registered once, on admission; all removed by stopListening on death / retire). */
+  private listen(ctx: SimContext): void {
+    if (this.listening) return;
+    this.listening = true;
+    // E-SLEEP: a burning patch lit within reach keeps this blade awake until it ends (set by the event itself — no
+    // update needed for the next canSleep() to see it)
+    const offFire = ctx.events.on('fireZone', (f) => {
+      if (this.retired) return;
+      if (Math.hypot(f.pos.x - this.pos.x, f.pos.z - this.pos.z) <= f.radius + R + SLEEP.fireNear && Math.abs(f.pos.y - this.pos.y) <= H + SLEEP.fireNear) this.firesNear.add(f.id);
+    });
+    const offFireEnd = ctx.events.on('fireZoneEnd', (f) => this.firesNear.delete(f.id));
+    const offRespawn0 = ctx.events.on('playerRespawn', () => (this.respawned = !this.retired));
+    const offRespawn = () => {
+      offRespawn0();
+      offFire();
+      offFireEnd();
+    };
+    if (this.ambush) {
+      const offHit = ctx.events.on('hit', (h) => {
+        if (!this.retired && ctx.player && h.attackerId === ctx.player.id && h.targetId !== this.id) this.playerHitOtherSeq = ++ambushSeq;
+      });
+      this.unlisten = () => {
+        offRespawn();
+        offHit();
+      };
+    } else this.unlisten = offRespawn;
+  }
+
+  /**
+   * E-SLEEP.2: before a HIT lands on a blade that slept (dormant: no update for more than a thin interval), the time it
+   * slept is credited to its cooldowns first — as its next update would — so the hit meets the state the full-rate run
+   * would have. Thin gaps are left to the next update's dt (crediting them here would count them twice).
+   */
+  private settleSlept(ctx: SimContext): void {
+    if (this.lastUpdateAt === -Infinity) return;
+    const pending = ctx.time - this.lastUpdateAt;
+    if (pending <= ACTIVATION.thinEvery * FIXED_DT + 1e-6) return;
+    this.elapseSlept(Math.min(pending - FIXED_DT, SLEEP.sleptCap));
+    this.lastUpdateAt = ctx.time - FIXED_DT; // (the coming update covers only this step)
+  }
+
+  /** Cooldowns and timers that would have run out while the Sim skipped it (E-SLEEP.1). */
+  private elapseSlept(t: number): void {
+    this.throwCooldown = Math.max(0, this.throwCooldown - t);
+    this.meleeRearm = Math.max(0, this.meleeRearm - t);
+    this.backstepCd = Math.max(0, this.backstepCd - t);
+    this.flinchImmunity = Math.max(0, this.flinchImmunity - t);
+    this.downImmunity = Math.max(0, this.downImmunity - t);
+    this.health.tick(t);
+    // (no corpse catch-up: an unexpired corpse keeps ticking, and time before a death is never corpse age — E-SLEEP.2)
+  }
+
+  /**
+   * Actor.retire (captain #196): the game is about to REMOVE this living blade (a boss group re-spawned on resume).
+   * The same teardown as its death and more: every claim released (melee / throw / climb tokens, ring slot, slash and
+   * interval reservations, its squad membership and stirred entry), its shurikens in flight removed, every event
+   * handler it registered removed — and nothing of this instance runs afterwards (update returns at once).
+   */
+  /** Remove its own shurikens still in flight (stuck ones stay where they are). */
+  private cutThrown(): void {
+    for (const p of this.thrown) {
+      const q = p as ProjectileLike & { cut?: () => void; isStuck?: () => boolean };
+      if (q.alive() && !q.isStuck?.()) q.cut?.();
+    }
+    this.thrown.length = 0;
+  }
+
+  retire(ctx: SimContext): void {
+    if (this.retired) return;
+    this.retired = true;
+    const admitted = this.admission === 'admitted';
+    this.admission = 'inert';
+    this.stopListening();
+    if (!admitted) return;
+    // OBJECT-IDENTITY-SAFE: squad claims are released only while THIS instance holds the id — a late retire() of an
+    // old blade never strips a fresh same-id blade that has taken its place
+    const owns = !!this.squad && this.squad.members.get(this.id) === this;
+    if (!owns) this.squad = null;
+    this.interruptAction();
+    this.releaseTokens();
+    this.clearRoute();
+    this.cutThrown();
+    if (owns) this.squad!.leave(this.id);
+    const claims = liveClaims(ctx.physics);
+    if (claims.get(this.id) === this) claims.delete(this.id);
+  }
+
   /**
    * May a launcher throw it into the air right now? ONE predicate for the combat cue and the receiver: alive, standing
    * on the ground (a first launch needs footing), a light class (every blade), not on a face / in a manoeuvre, not
@@ -2659,7 +2870,8 @@ export class NinjaActor implements EnemyActor {
           }
           const dir = norm3(sub3(chestOf(p), chest));
           this.aim = dir;
-          throwShuriken(ctx, this.deps.shuriken, {
+          if (this.thrown.length > 8) for (let i = this.thrown.length - 1; i >= 0; i--) if (!this.thrown[i].alive()) this.thrown.splice(i, 1);
+          this.thrown[this.thrown.length] = throwShuriken(ctx, this.deps.shuriken, {
             ownerId: this.id,
             faction: 'enemy',
             hitKind: 'enemyShuriken',
@@ -3403,7 +3615,24 @@ export class NinjaActor implements EnemyActor {
 }
 
 /** EnemyFactory for red ninjas. Actor id = spawn.id. */
-export const createNinja = (spawn: EnemySpawn, _level: Level, deps: EnemyDeps): NinjaActor => new NinjaActor(spawn, deps);
+export const createNinja = (spawn: EnemySpawn, level: Level, deps: EnemyDeps): NinjaActor => new NinjaActor(spawn, deps, level);
+
+/**
+ * E-SLEEP, decided once from the level: a blade that is never put to sleep — a member of a boss's group (an escort),
+ * one posted in a boss arena (a fort courtyard), or an ambusher whose trigger the player could fire from farther than
+ * SLEEP.ambushReach of it (its trigger must be evaluated every step whenever the player could reach it).
+ */
+function neverSleeps(spawn: EnemySpawn, level: Level | undefined): boolean {
+  if (spawn.ambush && distXZ(spawn.pos, spawn.ambush.at) + spawn.ambush.radius > SLEEP.ambushReach) return true;
+  if (!level) return false;
+  for (const e of level.spawns.enemies) if ((e.boss || e.kind === 'shogun') && e.groupId === spawn.groupId) return true;
+  for (const f of level.forts ?? []) {
+    const c = f.courtyard;
+    const m = SLEEP.arenaMargin;
+    if (spawn.pos.x >= c.min.x - m && spawn.pos.x <= c.max.x + m && spawn.pos.z >= c.min.z - m && spawn.pos.z <= c.max.z + m && spawn.pos.y >= c.min.y - m && spawn.pos.y <= c.max.y + m) return true;
+  }
+  return false;
+}
 
 export const isNinja = (a: Actor): a is NinjaActor => a instanceof NinjaActor;
 /** Squad members are Actors in practice (blades, archers, phantoms, heavies); the narrow SquadMember type lacks faction. */
