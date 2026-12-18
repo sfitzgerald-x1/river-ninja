@@ -12,6 +12,7 @@ import { buildAscent, GROVES } from './build';
 import { ASCENT, stop } from './layout';
 import { inCorridor } from './relief';
 import { Columns, KICK, reachFlood } from './containment';
+import { lineProblems } from './lines';
 
 /** Archer lookouts (src/mechanics/shared/tuning.ts ARCHER.maxRange; ≤ 8 points by ruling); chest = 0.6 × body height. */
 export const WATCH = { maxRange: 30, maxPoints: 8, chest: 1.02 } as const;
@@ -335,7 +336,7 @@ export function ascentContainment(level: Level): { problems: string[]; table: { 
 export function validateAscent(level: Level, opts: ValidateOptions = {}): string[] {
   const out = validateLevel(level, { squadMin: 2, minCourtyard: 24, enclosure: false, gateRules: false, ...opts });
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
-  out.push(...arenaProblems(level, phys), ...sealProblems(level, phys), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level));
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...sealProblems(level, phys), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level));
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;

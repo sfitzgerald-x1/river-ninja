@@ -3,7 +3,7 @@
 // great tree, the Dragon Empress's lantern court, the thousand gates and the slot ravine, the Hollow Ronin's sunken
 // shrine, the great stair to the temple gate, and the Shogun's hilltop temple. Seeds vary the relief noise and the
 // dressing (forest, understory, bamboo); the path, the arenas and every post are the same on every seed.
-import type { Backdrop, EnemySpawn, Level } from '../../core/contract';
+import type { Backdrop, EnemySpawn, Level, River } from '../../core/contract';
 import { box3, clamp, Rng } from '../../core/math';
 import { LevelBuilder } from '../builder';
 import { bambooGrove, GROVE_DATA, jitterGrid, nearSolid, tree, type BambooGrove, type TreeKind } from '../forest';
@@ -16,6 +16,7 @@ import { ASCENT, stop, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
 import { trunkClimbable } from '../metrics';
+import { attachLines, buildLines, lineKeepOut, STREAM } from './lines';
 import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, layoutRiver, RELIEF, sealBoxes, type Biome, type ReliefInfo } from '../relief';
 import type { Box3 } from '../../core/math';
 
@@ -203,7 +204,7 @@ const POSTS: Record<number, Post[]> = {
     { x: 33.2, z: -190.6, yaw: yawTo(CAMP_FIRE.x - 33.2, CAMP_FIRE.z + 190.6), sit: true },
   ],
   2: [
-    { x: 36.5, z: -152, yaw: Math.PI },
+    { x: 37.9, z: -152.3, yaw: Math.PI },
     { x: 38.6, z: -158.5, yaw: Math.PI, patrol: [[38.6, -158.5], [41.4, -170]] },
     { x: -2.3, z: -142.3, yaw: yawTo(24, -3), onTop: true, watch: [[16.5, -145, 1.2], [20, -145, 1.2], [24, -145, 1.2]] },
   ],
@@ -429,8 +430,17 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   const water = ascentWater(tc, ASCENT, info);
   const channel = ascentRivers().channel;
   tc.carveRiver(channel, { depths: channel.points.map(() => CHANNEL.depth), bankSlope: 1, bankReach: 0.2 });
+  // the lesson's shallow stream across the grove path (still, 0.45 m: wet feet, never a hazard)
+  const streamY = r3(Math.min(...[STREAM.x0, (STREAM.x0 + STREAM.x1) / 2, STREAM.x1].map((x) => tc.sample(x, STREAM.z))) - 0.1);
+  const stream: River = {
+    points: [STREAM.x0, (STREAM.x0 + STREAM.x1) / 2, STREAM.x1].map((x) => ({ x, y: STREAM.z })),
+    widths: [STREAM.width, STREAM.width, STREAM.width],
+    surfaceY: [streamY, streamY, streamY],
+    flow: 0,
+  };
+  tc.carveRiver(stream, { depths: stream.points.map(() => STREAM.depth), bankSlope: 1, bankReach: 0.3 });
   const b = new LevelBuilder(ASCENT_NAME, tc.toData());
-  for (const r of [water.river, water.pond, channel]) b.river(r);
+  for (const r of [water.river, water.pond, channel, stream]) b.river(r);
   // the relief's own solids: the rock walls lining the cuts (kick faces), rocks at the falls' lips and on the shore
   ascentReliefSolids(b, info, water, new Rng(seed * 31 + 7), ascentSites());
   // --- the path: stairs, torii, the alley, the ravine, the pond crossing
@@ -452,6 +462,11 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // the temple gate archer's platform on the plaza's east side, facing the vine across the plaza (deck 3.2 m: a jump
   // and a ledge grab from behind reaches him)
   platform(b, 50.8, 213, 1.1, 3.2, 1104);
+  // --- the platforming LINES (lessons, openers, flanks, shortcuts, caches, entries) before the foliage keeps off them
+  const sk = GREAT_TREES.sakura;
+  const trunk = b.solids.find((sd) => sd.tag === 'trunk' && sd.climbable && Math.hypot((sd.box.min.x + sd.box.max.x) / 2 - sk.x, (sd.box.min.z + sd.box.max.z) / 2 - sk.z) < 0.1);
+  const branch = b.solids.find((sd) => sd.tag === 'branch' && Math.abs((sd.box.min.x + sd.box.max.x) / 2 - sk.x) < 0.1);
+  buildLines(b, trunk && branch ? { trunk, branch } : null);
   // --- enemies, the start, checkpoints
   b.nextNinjaId(100);
   placeEnemies(b);
@@ -470,7 +485,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
     30000,
   );
   groveThickets(b, grove);
-  foliage(b, rng, tc.riverDist, tc.cols, ascentBiome(b.terrain, info), info);
+  foliage(b, rng, tc.riverDist, tc.cols, ascentBiome(b.terrain, info), { ...info, keepOut: [...info.keepOut, ...lineKeepOut()] });
   // --- the landform pass places its rocks now: every structure and trunk is in place
   const hookSolids: number[] = [];
   if (hook?.placeRocks && ctx) {
@@ -480,12 +495,13 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   }
   // --- hazards: the flowing river (not the pond, not the court's channel), a kill volume under everything
   // (merged: a few large boxes, each ceiling between the wading line and the deep bodies' feet — ascent/hazards.ts)
-  for (const box of mergedDeepWater([water.river], [water.pond, channel], b.hf, bounds).boxes) b.zone('deepWater', box, 'river');
+  for (const box of mergedDeepWater([water.river], [water.pond, channel, stream], b.hf, bounds).boxes) b.zone('deepWater', box, 'river');
   b.zone('killVolume', box3(B.x0 - 10, -90, B.z0 - 10, B.x1 + 10, -30, B.z1 + 10), 'below-world');
   const backdrop: Backdrop = { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: -0.2, y: 0.38, z: 0.9 }, fog: 0.0035, seed };
   const level = b.build(bounds, backdrop);
   GROVES.set(level, [grove]);
   RELIEF_OF.set(level, info);
+  attachLines(level);
   if (hook) HOOK_SOLIDS.set(level, hookSolids);
   void forts;
   void BOSS_IDS;
