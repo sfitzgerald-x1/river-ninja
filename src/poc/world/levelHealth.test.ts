@@ -2,7 +2,7 @@
 // declared main route, the ambush perches, and the fort gates. In-memory (no browser).
 import { describe, expect, it, vi } from 'vitest';
 import type { Actor, EnemySpawn, Fort, Solid } from '../../core/contract';
-import { FIXED_DT } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3, boxContainsXZ, yawOf, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
@@ -11,6 +11,7 @@ import { createCombatKit } from '../../mechanics/combat';
 import { createNinja } from '../../mechanics/enemies';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { spawnEnemies } from '../../mechanics/shared/enemy';
+import * as shared from '../../mechanics/shared';
 import { findAssassinationTarget } from '../../mechanics/shared/perception';
 import { SHOGUN } from '../../mechanics/shared/tuning';
 import { AMBUSH_PERCHES, buildRiverValley, MAIN_ROUTE, polyDist, type RoutePoint } from '../../world';
@@ -408,7 +409,7 @@ describe('level health with real actors', () => {
   }, 60000);
 
   for (const fortId of [1, 2])
-    it(`ambush perch, fort ${fortId}: from outside the walls to the beam end unseen, then a plunge target ('above')`, () => {
+    it(`ambush perch, fort ${fortId}: from outside the walls to the beam end unseen, above the shogun (ambush perch)`, () => {
       const { sim, player, level: lv } = world({ player: true, enemies: 'shoguns' });
       const f = lv.forts.find((ff) => ff.id === fortId)!;
       const sh = sim.actors.find((a) => a.id === f.bossSpawnId) as Shogun;
@@ -421,8 +422,19 @@ describe('level health with real actors', () => {
       const p = player!.motor.pos;
       expect(Math.hypot(p.x - perch.x, p.z - perch.z)).toBeLessThan(0.3);
       const target = findAssassinationTarget(sim.context(emptyInput(), FIXED_DT), player as Actor);
-      expect(target?.target.id).toBe(sh.id);
-      expect(target?.kind).toBe('above');
+      if (typeof (shared as { isMajorEnemy?: unknown }).isMajorEnemy === 'function') {
+        // majors (bosses, heavies) cannot be assassinated: the perch is a drop-attack / ambush perch — a fall of ≥ 2.5 m
+        // (the drop attack's threshold) onto the floor at his feet, the player's feet ≥ 2 m over his head (2.15 m: the
+        // beam is at the gallery roof, 5.05 m), with a clear line down to him
+        expect(target?.target.id === sh.id ? target : null).toBeNull();
+        const head = sh.pos.y + BODY_SIZE.shogun.height;
+        expect(p.y - sh.pos.y, 'fall onto his floor').toBeGreaterThanOrEqual(2.5);
+        expect(p.y - head, 'height over the shogun').toBeGreaterThanOrEqual(2);
+        expect(sim.physics.lineOfSight({ x: p.x, y: p.y + 1.2, z: p.z }, { x: sh.pos.x, y: head - 0.3, z: sh.pos.z }), 'a clear line down (chest to head)').toBe(true);
+      } else {
+        expect(target?.target.id).toBe(sh.id);
+        expect(target?.kind).toBe('above');
+      }
     }, 60000);
 
   it('fort gates: closed, they seal the courtyard (walls are the only way out); open, the route passes through', () => {

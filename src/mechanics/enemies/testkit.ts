@@ -95,6 +95,17 @@ export const solid = (b: Box3, material: Solid['material'] = 'stone'): Solid => 
 export const zone = (kind: ZoneKind, b: Box3): Zone => ({ id: nextId++, kind, box: b });
 
 /** A hand-built level: terrain from `height` (flat by default) on x/z −60…60, plus the given solids and zones. */
+/**
+ * The test range with the (10, 28) crate stack replaced by ONE plain 5 m block (x 9…11, z 27…29): a perch no link
+ * reaches (taller than a ledge grab, not climbable) — for the "unreachable player gets shurikens" fixtures.
+ */
+export function perchLevel(): Level {
+  const l = makeTestLevel();
+  l.solids = l.solids.filter((s) => !(s.tag === 'crate' && s.box.min.x < 11.6 && s.box.max.x > 8.4 && s.box.min.z < 29.6 && s.box.max.z > 26.4));
+  l.solids.push(solid(box3(9, 0, 27, 11, 5, 29)));
+  return l;
+}
+
 export function flatLevel(solids: Solid[] = [], zones: Zone[] = [], height: (x: number, z: number) => number = () => 0): Level {
   return {
     name: 'enemy spec level',

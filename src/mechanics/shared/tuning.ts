@@ -340,7 +340,7 @@ export const DROP = {
   waveDamageMin: 6,
   waveDamageMax: 12, // light: flinches blades, knocks them back, never interrupts a committed strike
   waveKnockback: 7,
-  fullHeight: 5, // m of fall (start − landing SURFACE) at which damage / poise / radius reach their max (was 8: a roof-height dive + one timed swipe now kills a blade)
+  fullHeight: 6.4, // m of fall (start − landing SURFACE) at which damage / poise / radius reach their max. Measured (4-squad, real kit): at 6.4 a true 4 m dive deals ≈ 27.7, so dive + one timed swipe kills a 40 HP blade; 5 made the skilled opener 1.3 s slower; 8 left roof-height dives short
   landHit: 0.25, // landing recovery after a dive that damaged someone (then swipe / dodge as usual)
   landMiss: 0.55, // after a dive that hit nobody: rooted, no dodge for landMissLock
   landMissLock: 0.2, // (0.3 left 7 escape frames beside a fresh blade wind-up; 0.2 leaves 13)
