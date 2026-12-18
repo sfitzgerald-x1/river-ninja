@@ -1,0 +1,125 @@
+import * as T from 'three';
+import type { Decor } from '../../core/contract';
+import type { Vec3 } from '../../core/math';
+
+// One indexed strip batch for the whole valley. The brush tip follows a
+// rising centreline in world space; only the width faces the viewer.
+export function campfires(decor: Decor[], field: T.Texture) {
+  const sites = decor.filter(d => d.kind === 'campfire');
+  if (!sites.length) return;
+  const points: number[] = [], strokes: number[] = [], index: number[] = [];
+  // Wash and bristles first, then the outer flame and the hotter core.
+  for (let k = -8; k < 15; k++) {
+    const steps = k < 0 ? 88 : 16;
+    for (let i=0; i<=steps; i++) {
+      const j = points.length/3;
+      for (const side of [-1,1]) {
+        points.push(0,0,0); strokes.push(side,i/steps,k);
+      }
+      if (i) index.push(j-2,j-1,j, j-1,j+1,j);
+    }
+  }
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute('position', new T.Float32BufferAttribute(points,3));
+  geometry.setAttribute('stroke', new T.Float32BufferAttribute(strokes,3));
+  geometry.setIndex(index);
+  const material = new T.ShaderMaterial({
+    transparent:true, depthWrite:false, side:T.DoubleSide, forceSinglePass:true,
+    uniforms:{time:{value:0}, field:{value:field}},
+    vertexShader:`
+      uniform float time;
+      attribute vec3 stroke;
+      varying vec3 brush;
+      varying float fade;
+      void main(){
+        vec3 root=instanceMatrix[3].xyz;
+        float t=stroke.y, x=stroke.x, k=stroke.z, s=instanceMatrix[0].x;
+        float a=instanceMatrix[1].x, clock=time+a;
+        float d=distance(root,cameraPosition);
+        vec3 p;
+        brush=stroke;
+        vec3 right=vec3(viewMatrix[0].x,viewMatrix[1].x,viewMatrix[2].x);
+        if(k<0.){
+          float wave=15.*t-clock*1.47;
+          float curl=sin(wave)+.42*sin(2.27*wave+1.3);
+          float strand=sin(5.*k+wave*.36)+.53*cos(2.*k-wave);
+          float w=(.21+1.06*t)*(1.-smoothstep(.63,1.,t));
+          p=vec3(3.9*t*t+(.054+t*.63)*curl, .69+10.7*t,
+            .69*t+(.045+.45*t)*sin(wave*1.23));
+          float width=k< -7.5?1.36:(k< -5.5?.64:.13+.06*sin(k));
+          p+=right*(w*(x*width+(k< -7.5?0.:strand)));
+          fade=(1.-smoothstep(65.,142.,d))*smoothstep(.0,.08,t)*(1.-smoothstep(.32,1.,t));
+        }else{
+          float phase=clock*(5.1+1.8*sin(4.*k))+k*2.39;
+          float core=step(9.5,k);
+          float height=(.9+.28*cos(1.61*k)+.15*sin(phase))*(1.-.43*core);
+          float reach=.29-.16*core;
+          p=vec3(cos(2.4*k),0.,sin(2.4*k))*reach*(1.-.69*t);
+          p.y=.14+height*t;
+          p.x+=t*t*.21;
+          float width=(.14+.08*sin(k*2.91))*(1.-t*t)*(.66+.31*sin(3.9*t));
+          p+=right*(x*width+.235*t*sin(phase-5.*t));
+          fade=1.-smoothstep(64.,105.,d);
+        }
+        gl_Position=projectionMatrix*viewMatrix*vec4(root+p*s,1.);
+      }`,
+    fragmentShader:`
+      uniform sampler2D field;
+      uniform float time;
+      varying vec3 brush;
+      varying float fade;
+      void main(){
+        float x=brush.x,t=brush.y,k=brush.z;
+        vec3 tooth=texture2D(field,vec2(.34*x+k*.72,t*(k<0.?2.6:.41)-time*.26)).rgb;
+        float edge=1.-smoothstep(.38,1.,abs(x)+.43*(.51-tooth.g));
+        if(k<0.){
+          float dry=smoothstep(.12,.64,tooth.r*.61+tooth.g*.56-.29*t);
+          float wet=k< -7.5?.55:(k< -5.5?.51:.94);
+          vec3 tone=k< -7.5||k== -4.?vec3(.76,.72,.67):vec3(.012,.016,.028);
+          gl_FragColor=vec4(tone,fade*edge*dry*wet);
+        }else{
+          float heat=clamp(1.-t+.3*step(9.5,k)+.19*tooth.g-.28*abs(x),0.,1.);
+          vec3 ink=mix(vec3(.57,.024,.008),vec3(1.,.26,.021),smoothstep(.12,.58,heat));
+          ink=mix(ink,vec3(1.,.82,.32),smoothstep(.6,1.,heat));
+          gl_FragColor=vec4(ink,fade*edge*(.62+.48*tooth.g));
+        }
+        #include <colorspace_fragment>
+      }`,
+  });
+  const mesh = new T.InstancedMesh(geometry,material,Math.min(sites.length,16));
+  mesh.frustumCulled=false; mesh.name='hearth-ink'; mesh.renderOrder=3;
+  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  const matrix = new T.Matrix4(), eye = new T.Vector3(Infinity,0,0);
+  const distance = new Float64Array(mesh.instanceMatrix.count);
+  // One unshadowed light for nearby characters. Don't vary the number of
+  // lights (and therefore the shader program) as the camera approaches.
+  const lamp = new T.PointLight('#ff8b37',0,5);
+  let nearest = sites[0];
+  return { mesh, lamp, update(camera: Vec3,time: number) {
+    material.uniforms.time.value=time;
+    if (eye.distanceToSquared(camera)>1) {
+      eye.copy(camera);
+      let count=0, best=Infinity;
+      for(let i=0;i<sites.length;i++) {
+        const site=sites[i], d=eye.distanceToSquared(site.pos);
+        if (d<best) { best=d; nearest=site; }
+        if (d>145*145) continue;
+        let slot=count;
+        if (count===distance.length) {
+          slot=0;
+          for(let j=1;j<count;j++) if(distance[j]>distance[slot]) slot=j;
+          if(d>=distance[slot]) continue;
+        } else count++;
+        distance[slot]=d;
+        matrix.makeScale(site.scale,1,1).setPosition(site.pos.x,site.pos.y,site.pos.z);
+        matrix.elements[4]=(site.seed%373)*.017;
+        mesh.setMatrixAt(slot,matrix);
+      }
+      mesh.count=count; mesh.visible=count>0;
+      if(count) mesh.instanceMatrix.needsUpdate=true;
+      lamp.position.copy(nearest.pos); lamp.position.y+=.73*nearest.scale;
+      lamp.distance=5*nearest.scale;
+    }
+    lamp.intensity=(8+1.4*Math.sin(9*time)+.9*Math.sin(13*time))*nearest.scale**2;
+  }};
+}

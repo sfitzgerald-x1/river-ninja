@@ -11,6 +11,8 @@ export interface SolidOpts {
   tag?: string;
   climbable?: boolean;
   group?: number;
+  /** 'cylinder': a round post inscribed in the box's x/z footprint (trunks, poles). */
+  shape?: 'box' | 'cylinder';
 }
 
 export interface SquadMember {
@@ -103,6 +105,7 @@ export class LevelBuilder {
     if (opts.climbable) s.climbable = true;
     if (opts.tag) s.tag = opts.tag;
     if (opts.group !== undefined) s.group = opts.group;
+    if (opts.shape === 'cylinder') s.shape = 'cylinder';
     this.solids.push(s);
     const bb = s.box;
     for (let cx = Math.floor(bb.min.x / CELL); cx <= Math.floor(bb.max.x / CELL); cx++)
