@@ -20,6 +20,7 @@ import { createNinja, isNinja, NinjaActor, squadsOf } from '../../mechanics/enem
 import { spawnEnemies } from '../../mechanics/shared/enemy';
 import { StubPlayer, stubShuriken } from '../../mechanics/shared/testing/stubs';
 import { createTestCombat } from './testCombat';
+import { parseSpot, renderableViews } from './views';
 
 const params = new URLSearchParams(location.search);
 const stage = createStage();
@@ -43,7 +44,7 @@ const SPOTS: { name: string; pos: Vec3; yaw: number }[] = [
 
 const sim = new Sim(level);
 const combat = createTestCombat();
-const startSpot = SPOTS[Math.min(SPOTS.length - 1, Math.max(0, Number(params.get('spot') ?? 0) || 0))];
+const startSpot = SPOTS[parseSpot(params.get('spot'), SPOTS.length)];
 const player = new StubPlayer({ spawn: startSpot.pos, yaw: startSpot.yaw, combat });
 sim.add(player); // player first: enemies see this step's player state
 spawnEnemies(level, { ninja: createNinja }, { shuriken: stubShuriken }, (a) => sim.add(a));
@@ -56,6 +57,8 @@ if (params.get('view') === 'high') {
 }
 const input = new Input(stage.canvas);
 input.camera = cam;
+// automated (headless) browsers cannot lock the pointer: use drag-to-look there instead of a rejected lock request
+if (navigator.webdriver) input.pointerLock = false;
 cam.snap(player.pos, startSpot.yaw);
 
 new GreyboxWorld().init(level, stage.scene, stage.renderer);
@@ -316,18 +319,18 @@ const loop = new Loop({
     const look = input.takeLook(frameDt);
     cam.look(look.x, look.y);
     cam.zoom(input.takeWheel());
-    const views: CharacterView[] = sim.actors.map((a) => {
-      const v = a.view();
-      const p = prevPos.get(a.id);
+    const views: CharacterView[] = renderableViews(sim.actors).map((v) => {
+      const p = prevPos.get(v.id);
       if (p) v.pos = { x: lerp(p.x, v.pos.x, alpha), y: lerp(p.y, v.pos.y, alpha), z: lerp(p.z, v.pos.z, alpha) };
       return v;
     });
     trauma = Math.max(0, trauma - frameDt * 1.6);
-    const s = trauma * trauma * 0.35;
-    cam.shake = { x: (Math.random() * 2 - 1) * s, y: (Math.random() * 2 - 1) * s, z: (Math.random() * 2 - 1) * s };
     const pv = views.find((v) => v.id === player.id);
     if (pv) cam.follow(pv.pos, frameDt, sim.physics);
     stage.applyCamera(cam);
+    // shake only the rendered THREE camera: the rig (and so Input.sample's camera fields) never sees it
+    const s = trauma * trauma * 0.35;
+    if (s > 0) stage.camera.position.add(new THREE.Vector3((Math.random() * 2 - 1) * s, (Math.random() * 2 - 1) * s, (Math.random() * 2 - 1) * s));
     chars.sync(views);
     chars.syncProjectiles(sim.projectiles.map((p) => p.view()));
     updateDebugMeshes();

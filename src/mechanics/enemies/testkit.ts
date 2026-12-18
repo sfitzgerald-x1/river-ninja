@@ -1,0 +1,81 @@
+// Test helpers for the enemy-ninja specs (imported by *.test.ts only).
+import type { Action, EnemySpawn, GameEvents, InputState, Level, Solid, Zone, ZoneKind } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { emptyInput, scriptedInput } from '../../core/input';
+import type { Box3, Vec3 } from '../../core/math';
+import { box3 } from '../../core/math';
+import { Sim } from '../../core/sim';
+import { terrainFromFn } from '../../core/terrain';
+import { makeTestLevel } from '../../core/testLevel';
+import { StubPlayer, stubShuriken } from '../shared/testing/stubs';
+import { createNinja, NinjaActor } from './index';
+
+export interface Logged {
+  type: keyof GameEvents;
+  p: Record<string, unknown>;
+  time: number;
+}
+
+export const at = (x: number, y: number, z: number): Vec3 => ({ x, y, z });
+export function spawn(id: number, pos: Vec3, yaw: number, extra: Partial<EnemySpawn> = {}): EnemySpawn {
+  return { id, kind: 'ninja', pos, yaw, groupId: 1, ...extra };
+}
+
+/** Player first (update order), then ninjas. */
+export function setup(spawns: EnemySpawn[], playerAt: Vec3, level: Level = makeTestLevel(), playerYaw = 0) {
+  const sim = new Sim(level);
+  const log: Logged[] = [];
+  sim.events.onAny((type, p) => log.push({ type, p: p as Record<string, unknown>, time: sim.time }));
+  const player = new StubPlayer({ spawn: playerAt, yaw: playerYaw });
+  sim.add(player);
+  const ninjas = spawns.map((s) => createNinja(s, level, { shuriken: stubShuriken }) as NinjaActor);
+  for (const n of ninjas) sim.add(n);
+  const step = (input: InputState = emptyInput()) => sim.step(input, FIXED_DT);
+  const run = (seconds: number, input: InputState | ((t: number) => InputState) = emptyInput(), each?: () => void) => {
+    const n = Math.round(seconds / FIXED_DT);
+    for (let i = 0; i < n; i++) {
+      step(typeof input === 'function' ? input(sim.time) : input);
+      each?.();
+    }
+  };
+  const ctx = () => sim.context(emptyInput(), FIXED_DT);
+  const events = (type: keyof GameEvents, filter: (p: Record<string, unknown>) => boolean = () => true) => log.filter((e) => e.type === type && filter(e.p));
+  const awarenessOf = (id: number) => events('awareness', (p) => p.enemyId === id).map((e) => ({ level: e.p.level as string, time: e.time }));
+  return { sim, log, player, ninjas, step, run, ctx, events, awarenessOf };
+}
+export type World = ReturnType<typeof setup>;
+
+/** Seconds until ninja `id` goes alert (Infinity within `max`). */
+export function timeToAlert(w: World, id: number, max: number, input: InputState = emptyInput()): number {
+  const start = w.sim.time;
+  for (let i = 0; i < max / FIXED_DT; i++) {
+    w.step(input);
+    const a = w.awarenessOf(id).find((e) => e.level === 'alert');
+    if (a) return a.time - start + FIXED_DT;
+  }
+  return Infinity;
+}
+
+export const hold = (...down: Action[]) => scriptedInput(down);
+
+
+let nextId = 5000;
+export const solid = (b: Box3, material: Solid['material'] = 'stone'): Solid => ({ id: nextId++, box: b, material });
+export const zone = (kind: ZoneKind, b: Box3): Zone => ({ id: nextId++, kind, box: b });
+
+/** A hand-built level: terrain from `height` (flat by default) on x/z −60…60, plus the given solids and zones. */
+export function flatLevel(solids: Solid[] = [], zones: Zone[] = [], height: (x: number, z: number) => number = () => 0): Level {
+  return {
+    name: 'enemy spec level',
+    bounds: box3(-60, -30, -60, 60, 60, 60),
+    terrain: terrainFromFn(-60, -60, 1, 121, 121, height),
+    solids,
+    zones,
+    rivers: [],
+    decor: [],
+    spawns: { player: { x: 0, y: 0, z: 0 }, playerYaw: 0, enemies: [] },
+    forts: [],
+    checkpoints: [],
+    backdrop: { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: 0, y: 1, z: 0 }, fog: 0, seed: 1 },
+  };
+}

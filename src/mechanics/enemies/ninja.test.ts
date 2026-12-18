@@ -1,67 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import type { Action, EnemySpawn, GameEvents, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
-import type { Vec3 } from '../../core/math';
 import { boxContains, distXZ, yawOf } from '../../core/math';
-import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
 import { deliverHit, makeHit, NO_HIT } from '../shared/damage';
 import { findAssassinationTarget } from '../shared/perception';
-import { StubPlayer, stubShuriken } from '../shared/testing/stubs';
 import { COMBAT, NINJA, PLAYER } from '../shared/tuning';
-import { createNinja, NinjaActor, NINJA_AI, squadFor, squadsOf } from './index';
+import { NINJA_AI, squadFor, squadsOf } from './index';
+import { at, hold, setup, spawn, timeToAlert } from './testkit';
 
 const ATTACK_ACTIONS = new Set(['windup', 'strike', 'recover']);
 const PI = Math.PI;
-
-interface Logged {
-  type: keyof GameEvents;
-  p: Record<string, unknown>;
-  time: number;
-}
-
-const at = (x: number, y: number, z: number): Vec3 => ({ x, y, z });
-function spawn(id: number, pos: Vec3, yaw: number, extra: Partial<EnemySpawn> = {}): EnemySpawn {
-  return { id, kind: 'ninja', pos, yaw, groupId: 1, ...extra };
-}
-
-/** Player first (update order), then ninjas. */
-function setup(spawns: EnemySpawn[], playerAt: Vec3, level: Level = makeTestLevel(), playerYaw = 0) {
-  const sim = new Sim(level);
-  const log: Logged[] = [];
-  sim.events.onAny((type, p) => log.push({ type, p: p as Record<string, unknown>, time: sim.time }));
-  const player = new StubPlayer({ spawn: playerAt, yaw: playerYaw });
-  sim.add(player);
-  const ninjas = spawns.map((s) => createNinja(s, level, { shuriken: stubShuriken }) as NinjaActor);
-  for (const n of ninjas) sim.add(n);
-  const step = (input: InputState = emptyInput()) => sim.step(input, FIXED_DT);
-  const run = (seconds: number, input: InputState | ((t: number) => InputState) = emptyInput(), each?: () => void) => {
-    const n = Math.round(seconds / FIXED_DT);
-    for (let i = 0; i < n; i++) {
-      step(typeof input === 'function' ? input(sim.time) : input);
-      each?.();
-    }
-  };
-  const ctx = () => sim.context(emptyInput(), FIXED_DT);
-  const events = (type: keyof GameEvents, filter: (p: Record<string, unknown>) => boolean = () => true) => log.filter((e) => e.type === type && filter(e.p));
-  const awarenessOf = (id: number) => events('awareness', (p) => p.enemyId === id).map((e) => ({ level: e.p.level as string, time: e.time }));
-  return { sim, log, player, ninjas, step, run, ctx, events, awarenessOf };
-}
-type World = ReturnType<typeof setup>;
-
-/** Seconds until ninja `id` goes alert (Infinity within `max`). */
-function timeToAlert(w: World, id: number, max: number, input: InputState = emptyInput()): number {
-  const start = w.sim.time;
-  for (let i = 0; i < max / FIXED_DT; i++) {
-    w.step(input);
-    const a = w.awarenessOf(id).find((e) => e.level === 'alert');
-    if (a) return a.time - start + FIXED_DT;
-  }
-  return Infinity;
-}
-
-const hold = (...down: Action[]) => scriptedInput(down);
 
 describe('patrol and guard', () => {
   it('walks its patrol route, pausing at each point and facing the travel direction', () => {
@@ -467,7 +416,7 @@ describe('throwing', () => {
     expect(wind[0].p).toBeLessThan(0.1);
     expect(wind[wind.length - 1].p).toBeGreaterThan(0.9);
     const thr = seen.filter((s) => s.anim === 'throw');
-    expect(thr.length).toBeGreaterThanOrEqual(Math.floor(NINJA_AI.throwRelease * 60) - 1);
+    expect(thr.length).toBeGreaterThanOrEqual(Math.floor(NINJA.throwRelease * 60) - 1);
     expect(thr[thr.length - 1].p).toBeGreaterThan(0.85);
     expect(thr.every((s) => s.aim)).toBe(true);
   });
@@ -484,7 +433,7 @@ describe('searching', () => {
     w.run(16);
     expect(w.awarenessOf(900).map((e) => e.level)).toEqual(['alert', 'searching', 'unaware']);
     const [a, s, u] = w.awarenessOf(900);
-    expect(s.time - a.time).toBeGreaterThan(NINJA.loseSightTime - 0.1);
+    expect(s.time - a.time).toBeGreaterThan(NINJA.trackGrace + NINJA.loseSightTime - 0.1); // the lose-sight timer starts after the grace
     expect(u.time - s.time).toBeGreaterThan(NINJA.searchTime - 0.1);
     expect(distXZ(n.pos, post)).toBeLessThan(0.5);
     expect(Math.abs(n.yaw - PI) < 0.1 || Math.abs(n.yaw + PI) < 0.1).toBe(true);

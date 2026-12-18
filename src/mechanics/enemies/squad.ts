@@ -36,21 +36,23 @@ export class Squad {
     for (const id of set) if (!this.members.get(id)?.alive()) set.delete(id);
   }
 
-  /** Take (or keep) a melee token. */
+  /** Take (or keep) a melee token. Tokens are mutually exclusive: taking one gives up the caller's throw token. */
   requestMelee(id: number): boolean {
     if (this.melee.has(id)) return true;
     this.prune(this.melee);
     if (this.melee.size >= NINJA.meleeTokens) return false;
+    this.throwers.delete(id);
     this.melee.add(id);
     this.leaveRing(id);
     return true;
   }
 
-  /** Take (or keep) a throw token. */
+  /** Take (or keep) a throw token. Tokens are mutually exclusive: taking one gives up the caller's melee token. */
   requestThrow(id: number): boolean {
     if (this.throwers.has(id)) return true;
     this.prune(this.throwers);
     if (this.throwers.size >= NINJA.throwTokens) return false;
+    this.melee.delete(id);
     this.throwers.add(id);
     this.leaveRing(id);
     return true;
@@ -91,13 +93,13 @@ export class Squad {
       return ((((bearing(p) - base) % TAU) + TAU) % TAU) || TAU; // (0, 2π]
     };
     const order = ids.sort((a, b) => rel(a) - rel(b) || a - b);
+    // (re)assign every ringer's slot so the stored set is always one consistent, evenly spread ring
     const n = order.length;
-    const i = Math.max(0, order.indexOf(id));
-    const ang = base + ((i + 1) * TAU) / (n + 1);
-    const f = forwardFromYaw(ang);
-    const slot = { x: center.x + f.x * NINJA.ringRadius, y: center.y, z: center.z + f.z * NINJA.ringRadius };
-    this.slots.set(id, slot);
-    return slot;
+    order.forEach((m, i) => {
+      const f = forwardFromYaw(base + ((i + 1) * TAU) / (n + 1));
+      this.slots.set(m, { x: center.x + f.x * NINJA.ringRadius, y: center.y, z: center.z + f.z * NINJA.ringRadius });
+    });
+    return this.slots.get(id)!;
   }
 }
 
