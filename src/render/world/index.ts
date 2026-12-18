@@ -2,7 +2,7 @@ import * as T from 'three';
 import { reedBeds } from './confluence';
 import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
-import type { Vec3 } from '../../core/math';
+import type { Box3, Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
 import { WalkingPaths } from './paths';
@@ -43,6 +43,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private leaves?: ReturnType<typeof mapleLeaves>;
   private stems?: StemBatches;
   private formMaterial: T.ShaderMaterial | null = null;
+  private cover: T.Box3[] = [];
   private gates = new Map<number, SlidingGate>();
   private rites?: FortRites;
   private unbindCaches?: () => void;
@@ -221,8 +222,18 @@ export class InkWorldRenderer implements WorldRenderer {
     this.hearth = campfires(sites,field,camp,toll?.camp);
     if (this.hearth) this.root.add(this.hearth.mesh,this.hearth.lamp);
     if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, events, () => plainInstances ??= instanceWash());
-    if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events);
-    const forms = new Waymarks(!!formMaterial?.defines.FROST);
+    if (this.rites) for (const bell of this.rites.bells.values()) this.cover.push(...bell.roofs);
+    if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
+    const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
+    // The instanced village bypasses Forms. Its roof courses already reach
+    // over the porches; include the tile lip but not the exposed deck.
+    for (const s of walls) if (s.tag==='village-roof' || s.tag==='well') {
+      const {min,max}=s.box;
+      const roof=new T.Box3(new T.Vector3().copy(min),new T.Vector3().copy(max));
+      if (s.tag==='well') roof.min.y=max.y-(max.y-min.y)*.1/2.5;
+      else roof.expandByVector(new T.Vector3((max.x-min.x)*.003,0,(max.z-min.z)*.003));
+      this.cover.push(roof);
+    }
     for (const { id, gate } of level.forts) if (gate) {
       const door = new SlidingGate(gate, formMaterial!);
       this.gates.set(id, door);
@@ -287,6 +298,8 @@ export class InkWorldRenderer implements WorldRenderer {
       if (err?.name !== 'AbortError') console.warn('Using fallback forest:', err);
     });
   }
+
+  weatherCover(): readonly Box3[] { return this.cover; }
 
   /** Borrow the ponds’ off-scene passes for load-time GPU warm-up. */
   warmExtras() { return this.ponds.map(p => p.warmExtra()); }
@@ -359,6 +372,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const item of resources) item.dispose();
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
+    this.cover = [];
     this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.vineMeshes = [];
     this.hearth = undefined; this.village=undefined;
     this.sky = undefined; this.leaves = undefined; this.updateFog = undefined;
