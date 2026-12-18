@@ -499,6 +499,8 @@ export function ascentClosure(level: Level): { problems: string[]; table: { aren
 export function validateAscent(level: Level, opts: ValidateOptions = {}): string[] {
   const out = validateLevel(level, { squadMin: 2, minCourtyard: 24, enclosure: false, gateRules: false, ...opts });
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
+  // a level with forts but no arena info would silently skip every arena and closure rule
+  if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
   out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);

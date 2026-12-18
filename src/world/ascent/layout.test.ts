@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { ASCENT, pathLength, stop } from './layout';
+import { ASCENT, pathLength, SPAWN_GATE, stop } from './layout';
 
 describe('the ascent layout table', () => {
-  it('the paths chain from the spawn to the temple without gaps, and climb no steeper than their kind allows', () => {
+  it('the paths chain from the spawn gate to the temple without gaps, and climb no steeper than their kind allows', () => {
     const P = ASCENT.paths;
-    expect(P[0].points[0].slice(0, 3)).toEqual([stop('spawn').centre[0], stop('spawn').y, stop('spawn').centre[1]]);
+    // the road starts at the closed gate's doors and passes through the spawn 7.6 m on
+    expect(P[0].points[1].slice(0, 3)).toEqual([stop('spawn').centre[0], stop('spawn').y, stop('spawn').centre[1]]);
+    expect(P[0].points[0][2]).toBeLessThan(SPAWN_GATE.z1 + 1);
     for (let i = 1; i < P.length; i++) expect(P[i].points[0], `${P[i - 1].id} → ${P[i].id}`).toEqual(P[i - 1].points[P[i - 1].points.length - 1]);
     for (const p of P)
       for (let k = 1; k < p.points.length; k++) {

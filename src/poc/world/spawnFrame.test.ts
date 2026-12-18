@@ -128,8 +128,8 @@ function frame(seed: number) {
   const isTree = (d: Decor) => d.id === tree.id;
   const targets: Target[] = [
     { name: 'crown centre', p: { x: tree.pos.x, y: tree.pos.y + 0.72 * th, z: tree.pos.z }, own: isTree },
-    { name: 'crown left', p: { x: tree.pos.x - side.x * 0.5 * tw, y: tree.pos.y + 0.62 * th, z: tree.pos.z - side.z * 0.5 * tw }, own: isTree },
-    { name: 'crown right', p: { x: tree.pos.x + side.x * 0.5 * tw, y: tree.pos.y + 0.62 * th, z: tree.pos.z + side.z * 0.5 * tw }, own: isTree },
+    { name: 'crown left', p: { x: tree.pos.x - side.x * 0.3 * tw, y: tree.pos.y + 0.62 * th, z: tree.pos.z - side.z * 0.3 * tw }, own: isTree },
+    { name: 'crown right', p: { x: tree.pos.x + side.x * 0.3 * tw, y: tree.pos.y + 0.62 * th, z: tree.pos.z + side.z * 0.3 * tw }, own: isTree },
     { name: 'fire', p: { x: CAMP_FIRE.x, y: fireY + 0.5, z: CAMP_FIRE.z } },
     { name: 'smoke +3', p: { x: CAMP_FIRE.x, y: fireY + 3, z: CAMP_FIRE.z } },
     { name: 'smoke +6', p: { x: CAMP_FIRE.x, y: fireY + 6, z: CAMP_FIRE.z }, own: isTree },
@@ -197,7 +197,13 @@ describe('the spawn frame (the opening shot)', () => {
       expect(f.fireDist).toBeGreaterThanOrEqual(60);
       expect(f.fireDist).toBeLessThanOrEqual(90);
       expect(f.pathRows.length).toBeGreaterThan(15);
-      for (const q of f.pathRows) expect(q.fy >= 0.5 && q.fy <= 1 && q.fx >= 0 && q.fx <= 1, `path at ${q.s} m → (${(q.fx * 100).toFixed(0)} %, ${(q.fy * 100).toFixed(0)} %)`).toBe(true);
+      // the road leads from the bottom of the frame into it: every point 2–25 m ahead is in frame below the horizon
+      // band (the default camera, 3.1 m over the feet and pitched 14° down, puts the ground beyond ≈ 6 m ahead in the
+      // upper half — the scout's feet at 24 m sit at ≈ 36 %), and its first metres (2–5 m) are in the lower half
+      for (const q of f.pathRows) {
+        expect(q.fy >= 0.3 && q.fy <= 1 && q.fx >= 0.1 && q.fx <= 0.9, `path at ${q.s.toFixed(1)} m → (${(q.fx * 100).toFixed(0)} %, ${(q.fy * 100).toFixed(0)} %)`).toBe(true);
+        if (q.s <= 5) expect(q.fy, `path at ${q.s.toFixed(1)} m in the lower half`).toBeGreaterThanOrEqual(0.5);
+      }
       expect(f.stones.left).toBeGreaterThanOrEqual(6);
       expect(f.stones.right).toBeGreaterThanOrEqual(6);
     }, 60000);

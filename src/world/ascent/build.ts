@@ -49,6 +49,8 @@ const BEHIND: [number, number] = [SPAWN_AXIS.from[0] + 0.1434 * 8, SPAWN_AXIS.fr
 export const VIEW_LANES = [
   { points: [BEHIND, SPAWN_AXIS.from, SPAWN_AXIS.to] as [number, number][], half: 3 },
   { points: [BEHIND, SPAWN_AXIS.from, [55, -226.5]] as [number, number][], half: 3 },
+  // …and to the crown's right-hand side (the sakura stands right of the axis; its crown spreads ≈ 9 m)
+  { points: [BEHIND, SPAWN_AXIS.from, [57.7, -226.1]] as [number, number][], half: 3 },
 ];
 /** The ascent's groves (the shared registry, forest.ts GROVE_DATA). */
 export const GROVES = GROVE_DATA;
@@ -325,7 +327,7 @@ const POSTS: Record<number, Post[]> = {
   }),
   2: [
     { x: 37.9, z: -152.3, yaw: Math.PI },
-    { x: 38.6, z: -158.5, yaw: Math.PI, patrol: [[38.6, -158.5], [41.4, -170]] },
+    { x: 38.6, z: -158.5, yaw: Math.PI, patrol: [[38.6, -158.5], [43.5, -159.5]] },
     { x: -2.3, z: -142.3, yaw: yawTo(24, -3), onTop: true, watch: [[16.5, -145, 1.2], [20, -145, 1.2], [24, -145, 1.2]] },
   ],
   10: [

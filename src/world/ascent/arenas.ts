@@ -6,10 +6,11 @@
 // open graveyard with a standing wall pair and no dead ends; the Shogun's great hall with two pillar rows, 2 m beams at
 // 5 m under the ceiling and wide doors.
 //
-// CONTAINMENT (the lead's ruling): the perimeter is 8 m of plain, non-climbable wall topped by a tiled cap pitched
-// inward (solid 'wall-cap' to 8.8 m: out of reach of every motor move, drawn as an inward-pitched tiled roof); nothing
-// standable more than 0.6 m above the floor within 12 m of the perimeter — raised platforms live in each arena's
-// central zone; the kick pairs are 8 m tall (their tops out of reach) and ≥ 4.5 m from the perimeter; low cover ≤ 0.6 m.
+// BOUNDARIES (plan §11.2a, stage 1.1b): the HARD line is the terrain step with its stair cut and the `Fort.seal` doors —
+// nothing standable within 18 m of it; the rest of the perimeter is SOFT (a 3–4 m palisade, court walls, the river bank,
+// broken shrine walls): leaving over it is allowed, the boss's leash resets the fight. Inside the pad every reachable top
+// is cover (≤ 0.6 m), a boss-usable deck (≤ 4.5 m) or a perimeter wall top (≤ 4 m); kick pairs are the gaps between two
+// deck blocks.
 import type { EnemySpawn, Fort, Level, SolidMaterial } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
 import type { LevelBuilder } from '../builder';
@@ -233,8 +234,9 @@ export function lanternCourt(b: LevelBuilder): Fort {
   // two kick pairs of lantern plinths (stone decks 4.2 m, 2.5 × 3.5 m tops, 3 m apart)
   deck(b, rectXZ(-35.5, 8, -33, 11.5), y, 'stone', 'plinth', g, decks);
   deck(b, rectXZ(-30, 8, -27.5, 11.5), y, 'stone', 'plinth', g, decks);
-  deck(b, rectXZ(-14.5, 5, -12, 8.5), y, 'stone', 'plinth', g, decks);
-  deck(b, rectXZ(-9, 5, -6.5, 8.5), y, 'stone', 'plinth', g, decks);
+  // (faces 4 m long: a wall kick needs MOTOR_REACH.wallRun.minWallLength 3.73 m)
+  deck(b, rectXZ(-14.5, 4.75, -12, 8.75), y, 'stone', 'plinth', g, decks);
+  deck(b, rectXZ(-9, 4.75, -6.5, 8.75), y, 'stone', 'plinth', g, decks);
   // the lantern dais over the channel (the central zone; deck 3 m on four posts)
   decks.push(platform(b, -20, 15, 1.2, 3, g).id);
   for (const [lx, lz] of [
