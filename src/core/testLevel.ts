@@ -79,6 +79,8 @@ export function makeTestLevel(): Level {
   Z('fortInterior', box3(fx0 + t, 0, fz0 + t, fx1 - t, wallH + 4, fz1 - t), 'fort-1');
   Z('shadow', box3(fx1 - 7, 0, fz1 - 7, fx1, 12, fz1));
 
+  // Out-of-bounds safety net only (terrain lifts bodies, so it is unreachable in normal play).
+  // The TEST hazard is the 'deepWater' stream pool above (−1 pip + return to safe ground).
   Z('killVolume', box3(-200, -60, -200, 200, -20, 400));
 
   return {
