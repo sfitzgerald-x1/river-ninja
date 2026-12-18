@@ -37,6 +37,7 @@ export class CueQueue {
   private lastMotion?: ControlCue;
   private lastTarget: number | null = null;
   private encounter = 0;
+  private absent = { heavy: 0, launcher: 0 };
   private wall = 0;
   private dodge = 0;
   private plunge = 0;
@@ -57,6 +58,7 @@ export class CueQueue {
   }
   private clear() {
     this.current = this.lastMotion = undefined; this.lastTarget = null;
+    this.absent.heavy = this.absent.launcher = 0;
     this.age = this.alpha = this.delayed = this.encounter = this.wall = this.dodge = this.plunge = 0;
     this.success = false; this.shown.clear(); this.available.clear(); this.prior.clear(); this.arrows.clear();
   }
@@ -123,7 +125,14 @@ export class CueQueue {
     ];
   }
 
-  private collect(v: HudView) {
+  private rearmStroke(id: 'heavy' | 'launcher', dt: number) {
+    // A strike recovery, hit-stop or momentary targeting gap isn't a new encounter.
+    if (this.available.has(id)) { this.absent[id] = 0; return; }
+    if (this.prior.has(id) && this.current === id) this.shown.add(id);
+    this.absent[id] += dt;
+    if (this.absent[id] >= 1.25) this.shown.delete(id);
+  }
+  private collect(v: HudView, dt: number) {
     const now = this.prior;
     this.prior = this.available; this.available = now; now.clear();
     const a = v.player;
@@ -143,10 +152,8 @@ export class CueQueue {
         if (!v.lockOn) now.add('lockOn');
       }
     }
-    // Combat supplies heavy for armoured/committed targets. Teach the full
-    // combo on a light opportunity, not just in the tiny third-press window.
+    // Only combat knows if this target can be launched. Never infer it from attack.
     if ((this.uses.heavy ?? 0) < mastery) now.delete('launcher');
-    else if (now.has('attack') && !now.has('heavy') && a?.grounded) now.add('launcher');
     if (v.abilities) for (const a of v.abilities) {
       const ready = a.unlocked && !a.active && (a.charges !== undefined ? a.charges > 0 : a.cooldown <= 0);
       if (!ready) now.delete(a.id);
@@ -160,7 +167,10 @@ export class CueQueue {
     if (now.has('plunge')) this.plunge = 1.5;
     // Re-arm contextual lessons only on a new opportunity. Basics get one
     // invitation per life, rather than cycling forever when the player is idle.
-    for (const id of this.prior) if (!now.has(id) && !basics.includes(id)) this.shown.delete(id);
+    this.rearmStroke('heavy', dt); this.rearmStroke('launcher', dt);
+    for (const id of this.prior) {
+      if (id !== 'heavy' && id !== 'launcher' && !now.has(id) && !basics.includes(id)) this.shown.delete(id);
+    }
   }
   private ready(id: ControlCue) {
     return this.available.has(id) && !this.shown.has(id) && (this.uses[id] ?? 0) < mastery ? id : undefined;
@@ -182,7 +192,7 @@ export class CueQueue {
     const action = player && !treading ? motion[player.anim] : undefined;
     if (action && action !== this.lastMotion) this.used(action);
     this.lastMotion = action;
-    this.collect(v);
+    this.collect(v, dt);
     // A live interaction owns the caption. Don't spend unrelated lessons behind it.
     // Distant lock/throw targets don't interrupt the first movement lessons.
     const fighting = this.encounter || v.lockOn || v.boss || this.available.has('attack') || this.available.has('charge');

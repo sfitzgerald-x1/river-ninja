@@ -29,9 +29,20 @@ it('prioritises an armoured encounter and unlocks the launcher lesson after thre
   offer('attack', 'launcher');
   expect(tick(60)).toBe('attack');
   bus.emit('swipe', heavy);
-  view.affordances = ['attack']; expect(tick(55)).toBe('launcher');
+  offer('attack'); expect(tick(55)).not.toBe('launcher');
+  offer('attack', 'launcher'); expect(tick(55)).toBe('launcher');
   for (let i = 0; i < 3; i++) bus.emit('swipe', { ...heavy, style: 'launcher' });
   offer('heavy', 'launcher'); expect(tick(60)).toBeUndefined();
+});
+
+it.each(['heavy', 'launcher'] as const)('does not replay %s when an opportunity briefly drops out', cue => {
+  vi.stubGlobal('localStorage', { getItem: () => cue === 'launcher' ? '{"heavy":3}' : '{}' });
+  const { view, tick } = setup();
+  const offer = () => { view.affordances = ['attack', cue] as HudView['affordances']; };
+  offer(); expect(tick(20)).toBe(cue);
+  view.affordances = []; tick(16); offer(); expect(tick(30)).not.toBe(cue);
+  view.affordances = []; tick(140); offer(); expect(tick(30)).toBe(cue);
+  tick(270); view.affordances = []; tick(1); offer(); expect(tick(35)).not.toBe(cue);
 });
 
 it('invites a click first, then moves from walk to jump, sprint, dodge and sneak without looping', () => {

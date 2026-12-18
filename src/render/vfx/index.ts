@@ -1271,7 +1271,7 @@ export class InkVfx implements VfxSystem {
     for (const w of this.warnings) {
       if (!w.remaining) continue;
       const caster = this.actor(w.owner);
-      if (caster && (caster.hp <= 0 || caster.anim === 'stagger')) w.remaining = 0;
+      if (caster && caster.hp <= 0) w.remaining = 0;
       else w.draw(simDt, this.camera, this.stamps);
     }
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.

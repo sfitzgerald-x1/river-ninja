@@ -81,21 +81,55 @@ describe('combat variety', () => {
     const count = sample.mock.calls.length; vfx.update(0, [], 0);
     const m = new T.Matrix4(), bounds = new T.Box3();
     for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); bounds.expandByPoint(new T.Vector3().setFromMatrixPosition(m)); }
-    expect(bounds.min.x).toBe(0); expect(bounds.max.x).toBe(8);
+    expect(bounds.min.x).toBeCloseTo(-1.1, 1); expect(bounds.max.x).toBeCloseTo(9.1, 1);
+    for (let i = 0; i < stamps.count; i++) {
+      stamps.getMatrixAt(i, m);
+      const x = m.elements[12], z = m.elements[14];
+      expect(Math.hypot(x - T.MathUtils.clamp(x, 0, 8), z + 6)).toBeCloseTo(1.1, 1);
+    }
     expect(bounds.min.z).toBeCloseTo(-7.1); expect(bounds.max.z).toBeCloseTo(-4.9);
     expect(bounds.max.y - bounds.min.y).toBeGreaterThan(1.5);
     const early = stamps.count; vfx.update(0.8, [], 0.8); expect(stamps.count).toBeGreaterThan(early);
     const late = stamps.count; vfx.update(0.5, [], 0.8); expect(stamps.count).toBe(late);
     vfx.update(0.21, [], 1.01); expect(stamps.count).toBe(0); expect(sample).toHaveBeenCalledTimes(count);
   });
-  it('keeps a ring at its true radius until the caster disengages or the run resets', () => {
+  it('paints a 1.6 m hot band contracting from 8 to 4 m halfway through the cast, without resampling', () => {
     const { vfx, stamps, bus } = harness();
-    const ring = () => bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 3, a: point, duration: 1 });
-    ring(); vfx.update(0.1, [], 0.1); const m = new T.Matrix4();
-    expect(stamps.count).toBeGreaterThan(100);
-    for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); expect(Math.hypot(m.elements[12], m.elements[14] + 6)).toBeCloseTo(3, 1); }
-    bus.emit('bossDisengaged', { enemyId: 2, fortId: 1 }); vfx.update(0, [], 0.1); expect(stamps.count).toBe(0);
-    ring(); bus.emit('playerRespawn', { pos: point }); vfx.update(0, [], 0.1); expect(stamps.count).toBe(0);
+    const sample = vi.fn(() => ({ y: 0, normal: up })); vfx.setGroundSampler(sample);
+    bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6 });
+    const calls = sample.mock.calls.length, m = new T.Matrix4();
+    for (const [dt, time, r] of [[0, 0, 8], [0.8, 0.8, 4], [0.16, 0.8, 4], [0.72, 1.52, 0.4]]) {
+      vfx.update(dt, [], time); expect(stamps.count).toBeGreaterThan(0);
+      stamps.getMatrixAt(1, m); expect(Math.hypot(m.elements[4], m.elements[6])).toBeCloseTo(1.6);
+      for (let i = 0; i < stamps.count; i++) {
+        stamps.getMatrixAt(i, m);
+        expect(Math.hypot(m.elements[12], m.elements[14] + 6)).toBeCloseTo(r, 1);
+      }
+    }
+    expect(sample).toHaveBeenCalledTimes(calls);
+    vfx.update(0.1, [], 1.62); expect(stamps.count).toBe(0);
+  });
+  it('tilts the flat of the brush to follow a slope across the lane', () => {
+    const { bus, vfx, stamps } = harness();
+    const normal = new T.Vector3(0, 1, -0.6).normalize();
+    vfx.setGroundSampler((_x, z) => ({ y: z * 0.6, normal }));
+    bus.emit('groundTell', { kind: 'fireLine', ownerId: 2, a: point, b: v3(8, 0, -6), halfWidth: 1, duration: 1 });
+    vfx.update(0, [], 0);
+    const m = new T.Matrix4(), axis = new T.Vector3(); let sides = 0;
+    for (let i = 0; i < stamps.count; i++) {
+      if (stamps.geometry.getAttribute('params').getY(i) !== Stamp.Brush) continue;
+      stamps.getMatrixAt(i, m); if (m.elements[12] < 0 || m.elements[12] > 8) continue;
+      expect(axis.setFromMatrixColumn(m, 1).normalize().dot(normal)).toBeCloseTo(0, 5); sides++;
+    }
+    expect(sides).toBeGreaterThan(0);
+  });
+  it.each(['fireRing', 'fireLine'] as const)('released %s survives stagger but stops on death, disengage or reset', kind => {
+    const { vfx, stamps, bus } = harness(); const a = windup('shogun');
+    const start = () => bus.emit('groundTell', { ownerId: 2, kind, radius: 3, a: point, b: v3(4, 1, -6), halfWidth: 0.8, duration: 1 });
+    start(); vfx.update(0.1, [a], 0.1); a.anim = 'stagger'; vfx.update(0.15, [a], 0.25); expect(stamps.count).toBeGreaterThan(0);
+    a.hp = 0; vfx.update(0, [a], 0.25); expect(stamps.count).toBe(0);
+    start(); bus.emit('bossDisengaged', { enemyId: 2, fortId: 1 }); vfx.update(0, [], 0.25); expect(stamps.count).toBe(0);
+    start(); bus.emit('playerRespawn', { pos: point }); vfx.update(0, [], 0.25); expect(stamps.count).toBe(0);
   });
 });
 

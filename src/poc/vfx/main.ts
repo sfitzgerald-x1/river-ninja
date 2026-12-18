@@ -103,7 +103,10 @@ const normal = new T.Vector3(0, 1, 0), across = v3(1, 0, 0);
 const chest = (a: CharacterView) => v3(a.pos.x, a.pos.y + a.height * 0.55, a.pos.z);
 const target = () => view.boss ? guard : enemy;
 let yaw = 0.23, pitch = 0.235, distance = 5.45;
-let time = 0, held = -1, swingTime = -1, lastThrow = 0, combo = 0, jump = -1, dodge = -1;
+let time = 0, held = -1, swingTime = -1, lastThrow = 0, jump = -1, dodge = -1;
+// swingTime drives the pose for every stroke; only ground-light releases build a combo.
+let lightCount = 0, lightUntil = -1;
+function breakChain() { lightCount = 0; lightUntil = windowAt = -1; }
 let serial = 10, framing = 0, aerial = 0, walkingUntil = 0, sprintUntil = 0;
 const visibleShots: ProjectileView[] = [];
 const shots = Array.from({ length: 5 }, () => ({ id: 0, kind: 'shuriken' as const, owner: 'player' as const,
@@ -211,7 +214,7 @@ function heavyStrike() {
   events.emit('enemyTelegraph', { enemyId: enemy.id, pos: chest(enemy), duration: windupDuration, kind: enemy.telegraph });
 }
 function cancelAttack() {
-  held = -1; player.charge = view.charge = 0;
+  breakChain(); held = -1; player.charge = view.charge = 0;
   if (player.anim === 'chargeWindup') player.anim = 'idle';
 }
 // Scripted opportunities only; the game uses the combat motor's timings and geometry.
@@ -243,8 +246,10 @@ function release() {
     events.emit('chargeRelease', { pos: player.pos, ownerId, radius: 2.28 + 0.94 * player.charge, charge: player.charge });
     windowAt = -1; player.anim = 'chargeSpin';
   } else {
-    combo = time - swingTime < 0.64 ? (combo + 1) % 3 : 0;
     const air = jump >= 0;
+    const combo = !air && time < lightUntil ? lightCount : 0;
+    lightCount = air ? 0 : (combo + 1) % 3;
+    lightUntil = lightCount ? time + 0.64 : -1;
     player.yaw = yawOf(new T.Vector3().subVectors(target().pos, player.pos));
     const dir = forwardFromYaw(player.yaw);
     const lean = air ? -0.92 : combo === 1 ? -0.44 : 0.56;
@@ -325,7 +330,7 @@ function reset() {
   view.shuriken = view.shurikenMax; view.boss = null; view.lockOn = null;
   guard.kind = 'ninja'; guard.height = 1.7;
   for (const a of cast) { stopWindup(a); a.awareness = 'unaware'; a.hitFlash = 0; }
-  cancelAttack(); aerial = framing = player.comboIndex = combo = 0; yaw = 0.23; pitch = 0.235; distance = 5.45;
+  cancelAttack(); aerial = framing = player.comboIndex = 0; yaw = 0.23; pitch = 0.235; distance = 5.45;
   walkingUntil = sprintUntil = 0;
   diveAt = recoveryUntil = windowAt = jump = dodge = swingTime = -1; boosted = false;
   player.pos.x = -0.54; player.pos.y = 0; player.pos.z = 1.34; player.grounded = true;
@@ -367,7 +372,10 @@ function action(code: string) {
   if (specialAt >= 0) return;
   const a = target(), id = player.id, pos = player.pos;
   switch (code) {
-    case 'Mouse2': bladeStudy(combo === 1 && time - swingTime < 0.64 ? 'launcher' : 'heavy'); break;
+    case 'Mouse2': {
+      const launch = lightCount === 2 && time < lightUntil;
+      breakChain(); bladeStudy(launch ? 'launcher' : 'heavy'); break;
+    }
     case 'KeyJ': bladeStudy('heavy'); break;
     case 'KeyL': bladeStudy('launcher'); break;
     case 'KeyU': bladeStudy('thrust'); break;
@@ -377,7 +385,7 @@ function action(code: string) {
       reset(); pitch = 0.6; distance = 6.25;
       events.emit('groundTell', code === 'Digit9'
         ? { ownerId: guard.id, kind: 'fireLine', a: v3(-2.7, 0, 0.9), b: v3(2.7, 0, -1.55), halfWidth: 0.86, duration: 1.2 }
-        : { ownerId: guard.id, kind: 'fireRing', a: v3(0, 0, -0.37), radius: 2.48, duration: 1.2 });
+        : { ownerId: guard.id, kind: 'fireRing', a: v3(0, 0, -0.37), radius: 3.2, halfWidth: 0.52, duration: 1.6 });
       break;
     case 'Mouse0':
       if (view.prompt) {
@@ -386,7 +394,7 @@ function action(code: string) {
       } else if (canDive()) startDive();
       else if (held < 0) held = time;
       break;
-    case 'KeyE': launch(); break;
+    case 'KeyE': breakChain(); launch(); break;
     case 'Digit5': case 'Digit6': teleport(code === 'Digit6'); break;
     case 'Digit8': heavyStrike(); break;
     case 'KeyA': drawBow(); break;
@@ -402,12 +410,12 @@ function action(code: string) {
       events.emit('dodge', { id, pos, dir: across, air: jump >= 0 });
       if (code === 'KeyV') events.emit('perfectDodge', { id, pos });
       else sprintUntil = time + 1.4;
-      windowAt = -1; dodge = time; break;
+      breakChain(); dodge = time; break;
     case 'Space':
       if (jump >= 0 && boosted) break;
       boosted = jump >= 0; takeoff = player.pos.y; windowAt = -1;
       events.emit('jump', { id, pos, kind: jump < 0 ? 'ground' : 'double' });
-      jump = time; player.grounded = false; break;
+      breakChain(); jump = time; player.grounded = false; break;
     case 'KeyG': strike(a, a.telegraph !== 'slash'); break;
     case 'KeyK': takeHit(1); break;
     case 'KeyC':
@@ -508,7 +516,7 @@ function step(dt: number) {
   if (diveAt >= 0) diveStep();
   else if (time < recoveryUntil) player.animProgress = player.animTime / (player.animTime + recoveryUntil - time);
   else if (held >= 0 && time - held > 0.23) {
-    if (player.anim !== 'chargeWindup') events.emit('chargeStart', { ownerId: 1, pos: player.pos });
+    if (player.anim !== 'chargeWindup') { breakChain(); events.emit('chargeStart', { ownerId: 1, pos: player.pos }); }
     player.anim = 'chargeWindup';
     player.charge = view.charge = clamp((time - held - 0.23) / 0.71, 0, 1);
     player.animProgress = player.charge;
@@ -569,6 +577,7 @@ function render(alpha: number, dt: number) {
       if (view.shuriken) cues.push('throw');
     }
     if (target().ninjaClass === 'heavy') cues.push('heavy');
+    else if (!view.boss && enemy.awareness === 'alert' && enemy.grounded && player.grounded) cues.push('launcher');
     if (target().anim === 'windup') cues.push('dodge');
     if (flight >= 0 && !arrow.stuck) cues.push('cutArrow');
   }
