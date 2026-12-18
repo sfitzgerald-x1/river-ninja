@@ -110,6 +110,9 @@ safe ground with the mercy window; dead only at 0 HP.
   player. Shoguns ignore hit-stagger and stagger only when their poise pool breaks. Poise damage travels on the hit as
   `MechanicsHitInfo.poiseDamage` (`HitSpec.poiseDamage` → `makeHit` → `deliverHit` → `receiveHit`; read with
   `poiseOf(hit)`), never scaled by HP resistance. Heavy player hits: finisher, spin at charge ≥ 0.5, assassination.
+- Bodies are solid to each other (`shared/separation.ts`): each actor calls `applySeparation(ctx, self, body, grounded)`
+  once per step before its own `moveAndCollide`. Equal bodies share the push; a shogun never yields (others slide
+  around him); a dodging player passes through everyone — rolling through an enemy is the core defensive move.
 - Projectiles resolve the earliest impact along each step's segment (`segmentBox` entry `t` on inflated body boxes vs.
   the `raycast` `t` for solids / terrain).
 

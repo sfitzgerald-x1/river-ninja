@@ -187,6 +187,8 @@ export const COMBAT = {
   assassinPlungeMaxTime: 0.7,
   assassinTime: 0.6, // s, attacker ROOTED + invulnerable after the strike
   assassinDamage: 9999,
+  assassinPoise: 55, // poise damage of the assassination hit (matters only for a shogun ambush follow-up)
+  assassinKnockback: 1,
 } as const;
 
 /** Hit-stop + shake per hit kind (deliverHit emits them). scale/duration feed `timeScale`, trauma feeds `shake`. */
@@ -260,7 +262,12 @@ export const NINJA = {
   throwCooldownMin: 2.2,
   throwCooldownMax: 3.4,
   shurikenSpeed: 22,
+  shurikenGravity: 0, // enemy shurikens fly flat: they are aimed at the chest with no lead, so strafing or a dodge avoids them
   shurikenDamage: 1,
+  throwRelease: 0.15, // length of the 'throw' release pose after the telegraph
+  throwHoldMax: 2.5, // s a thrower keeps its token while it has no line of sight
+  trackGrace: 0.6, // s an alert ninja keeps tracking the player's true position after losing sight
+  meleeRearm: 0.8, // s before a ninja that just attacked may take a melee token again (rotates attackers)
   hurtTime: 0.3,
   staggerTime: 0.6, // heavy hits
   meleeTokens: 2, // max simultaneous melee attackers per group
@@ -287,11 +294,22 @@ export const SHOGUN = {
   phase3At: 0.3,
   enrageTelegraphMul: 0.8,
   engageRange: 18,
+  // dormant vision (canSee): he notices a player inside the courtyard within engageRange
+  visionHalfAngleDeg: 70,
+  visionUpDeg: 45,
+  visionDownDeg: 60,
+  eyeHeight: 2.5,
+  stopDistance: 2.55, // he stops walking this close to the player (centre to centre)
+  walkHalfAngleDeg: 60, // he only walks while the player is within this angle of his facing; otherwise he turns in place
+  maxTargetHeight: 2, // he does not start ground attacks on a player whose feet are higher than this above his (anti-air answers that)
+  ambushStagger: 1, // s staggered by the one-time ambush
+  roarTime: 1,
+  roarTrauma: 0.6,
   leashTime: 6, // s the player may be dead / outside the courtyard before he walks back
   /** Horizontal katana sweep: wedge in front, only `bandHeight` tall from his feet → jump over it or roll through. */
   sweep: { telegraph: 0.7, active: 0.16, recover: 0.9, radius: 4.4, arcDeg: 160, bandHeight: 1.1, damage: 2, knockback: 11, range: 3.8 },
   /** Overhead slam: sphere `radius` centred `reach` m in front, then a ground shockwave ring expanding from that point. */
-  slam: { telegraph: 0.9, active: 0.12, recover: 1.3, reach: 2.6, radius: 2.8, damage: 3, knockback: 9, range: 3.4, waveSpeed: 12, waveRange: 9, waveBand: 0.7, waveThickness: 0.8, waveDamage: 1 },
+  slam: { telegraph: 0.9, active: 0.12, recover: 1.3, reach: 2.6, radius: 2.8, damage: 3, knockback: 9, range: 3.4, halfAngleDeg: 60, trauma: 0.55, secondRingDelay: 0.4, waveSpeed: 12, waveRange: 9, waveBand: 0.7, waveThickness: 0.8, waveDamage: 1 },
   /** Lunge: dashes along his yaw; capsule of `radius` from his chest to `reach` m ahead. Hitting a wall stuns him. */
   thrust: { telegraph: 0.55, dashSpeed: 15, dashTime: 0.45, recover: 0.8, wallStun: 1.2, reach: 2.6, radius: 1.2, damage: 2, knockback: 13, rangeMin: 5, rangeMax: 13 },
   /** Anti-air slash (enemyTelegraph kind 'slash'): sphere above his head against a player overhead / on his shoulders. */
