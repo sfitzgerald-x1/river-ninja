@@ -5,6 +5,7 @@ import { clamp, Rng, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
 import { crescent, finisher, mark } from './brush';
 import { Batch, Stamp } from './ink';
+import { SpeedLines, rush } from './rush';
 
 const tau = 2 * Math.PI;
 const unit = (x: number) => clamp(x, 0, 1);
@@ -12,7 +13,7 @@ const up = new T.Vector3(0, 1, 0), right = new T.Vector3(1, 0, 0), front = new T
 const ink = new T.Color('#0d0e12'), red = new T.Color(P.enemyRed), gold = new T.Color(P.gold);
 const paper = new T.Color('#fff9e3'), blue = new T.Color(P.washDeep), mist = new T.Color(P.washLight);
 const pink = new T.Color('#ff3926');
-type Type = 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill';
+type Type = 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake';
 class Stroke {
   type: Type = 'wave';
   life = 0; age = 0; id = 0; radius = 1; arc = 0; power = 0; count = 0;
@@ -40,6 +41,14 @@ export class InkVfx implements VfxSystem {
   private drops?: Batch;
   private sample?: GroundSampler;
   private previousTime?: number;
+  private lines = new SpeedLines();
+  private travel = new T.Vector3();
+  private lastSpeed = 0;
+  private wasRunning = false;
+  private skidCooldown = 0;
+  private skimDistance = 0;
+  private skimStep = new T.Vector3(Infinity, Infinity, Infinity);
+  private player?: CharacterView;
   private dropped = new Stroke();
   private camera?: T.PerspectiveCamera;
   private views: readonly CharacterView[] = [];
@@ -61,9 +70,10 @@ export class InkVfx implements VfxSystem {
   setGroundSampler(sample: GroundSampler) { this.sample = sample; }
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
     this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
+    this.lines.init();
     this.stamps = new Batch(scene, this.flecks.length + 2 * this.strokes.length, 'stamps');
     this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons');
-    this.decals = new Batch(scene, this.strokes.length, 'decals', this.stamps);
+    this.decals = new Batch(scene, 3 * this.strokes.length, 'decals', this.stamps);
     this.drops = new Batch(scene, this.flecks.length, 'drops');
   }
   dispose() {
@@ -74,6 +84,7 @@ export class InkVfx implements VfxSystem {
   }
   private clear() {
     this.views = []; this.previousTime = undefined;
+    this.clearMotion();
     for (const f of this.flecks) f.life = 0;
     for (const s of this.strokes) s.life = 0;
     this.trauma = this.damage = this.finish = this.perfect = 0; this.offset.setScalar(0);
@@ -196,6 +207,99 @@ export class InkVfx implements VfxSystem {
       }
     }
   }
+
+  // A low fan receding from the heel. The character rig owns the tiny toe-local accents.
+  private kick(pos: Vec3, dir: Vec3, power: number, air = false) {
+    const r = this.rand;
+    for (let i = 0; i < 23 * power; i++) {
+      const fog = i % 4 === 0;
+      const size = fog ? r.range(0.98, 1.42) : r.range(0.025, 0.084);
+      const f = this.particle(pos, fog ? Stamp.Mist : i % 3 ? Stamp.Bead : Stamp.Brush,
+        i % 5 === 0 ? paper : ink, size * power, r.range(0.2, 0.37));
+      const side = (i % 2 ? -1 : 1) * r.range(0.4, 2.9) * power;
+      f.pos.addScaledVector(dir, -r.range(0.11, 0.47)); f.pos.y += air ? 0.57 : 0.08;
+      f.vel.copy(dir).multiplyScalar(-r.range(1.4, 5.4) * power);
+      f.vel.x += dir.z * side; f.vel.z -= dir.x * side;
+      f.vel.y = air ? r.range(-2.6, 2.6) : r.range(0.8, 3.3) * power;
+      f.stretch = fog ? 1.42 : r.range(1.5, 4.9); f.gravity = air || fog ? 2 : 14;
+    }
+  }
+  private clearMotion() {
+    this.lines.clear(); this.player = undefined; this.skimStep.setScalar(Infinity);
+    this.lastSpeed = this.skidCooldown = this.skimDistance = 0;
+    this.wasRunning = false;
+  }
+  private motion(dt: number) {
+    let player: CharacterView | undefined;
+    for (let i = 0; i < this.views.length; i++) {
+      if (this.views[i].kind === 'player') { player = this.views[i]; break; }
+    }
+    if (!player || player.hp <= 0) { this.clearMotion(); return; }
+    this.player = player;
+    this.skimStep.setScalar(Infinity);
+    const { vel, pos, anim, grounded } = player;
+    const speed = Math.hypot(vel.x, vel.z);
+    this.lines.update(player, speed, dt, this.camera!);
+    if (!dt) return;
+    this.skidCooldown -= dt;
+    // Measure braking along the previous heading, not just the change in speed:
+    // a hard cut can preserve most of the magnitude. Don't count airborne moves or rolls.
+    const running = grounded && (anim === 'run' || anim === 'sprint');
+    const braking = this.lastSpeed - this.travel.dot(vel) > 34 * dt;
+    if (this.wasRunning && grounded && this.skidCooldown <= 0 && this.lastSpeed >= 8 &&
+        (anim === 'skid' || (braking && (running || anim === 'walk' || anim === 'idle')))) {
+      const s = this.stroke('skid', pos, 0.54);
+      this.ground(s, 0.04); s.dir.copy(this.travel).projectOnPlane(s.normal).normalize();
+      s.radius = this.lastSpeed * 0.19;
+      this.kick(pos, this.travel, 1.17);
+      this.skidCooldown = 0.24;
+    }
+    this.travel.set(vel.x, 0, vel.z).normalize();
+    if (grounded && anim === 'sprint' && speed >= 9 && this.lastSpeed < 9) this.kick(pos, this.travel, 1.13);
+    if (anim === 'waterSkim' && speed > 0) {
+      // Deposit pairs by distance, including any skipped by a slow frame. No frame-rate-dependent spray.
+      this.skimDistance += speed * Math.min(dt, 0.1);
+      while (this.skimDistance >= 0.44) {
+        this.skimDistance -= 0.44;
+        this.p.copy(pos).addScaledVector(this.travel, -this.skimDistance - 0.15);
+        this.wake(this.p);
+      }
+    } else this.skimDistance = 0;
+    this.lastSpeed = speed; this.wasRunning = running;
+  }
+  private wake(pos: Vec3) {
+    for (let side = -1; side <= 1; side += 2) {
+      const s = this.stroke('wake', pos, this.rand.range(0.22, 0.37));
+      s.dir.copy(this.travel).negate().applyAxisAngle(up, side * this.rand.range(0.19, 0.63));
+      s.pos.y += 0.052;
+      s.power = side * this.rand.range(0.63, 1.2);
+      s.radius = this.rand.range(0.68, 1.54);
+      for (let i = 0; i < 5; i++) {
+        const f = this.particle(pos, i === 0 ? Stamp.Brush : Stamp.Bead, i % 2 ? blue : paper,
+          this.rand.range(0.036, 0.084), this.rand.range(0.16, 0.32));
+        f.pos.addScaledVector(s.dir, 0.24);
+        f.vel.copy(s.dir).applyAxisAngle(up, side * this.rand.range(0.3, 0.96)).multiplyScalar(this.rand.range(2.2, 5.6));
+        f.vel.y = this.rand.range(1.4, 5.3); f.stretch = this.rand.range(1.6, 4.6); f.gravity = 22;
+      }
+    }
+  }
+  private land(e: GameEvents['land']) {
+    const pace = this.player?.id === e.id ? rush(this.lastSpeed) : 0;
+    const power = clamp(e.impact / 10 + pace * 0.32, 0.31, 2);
+    this.dust(e.pos, power, false, false);
+    const s = this.stroke('wave', e.pos, 0.4);
+    this.ground(s, 0.056); s.arc = this.rand.next() * tau;
+    s.radius = 1.28 * power; s.power = unit((power - 0.6) * 1.4);
+    if (s.power) {
+      for (let i = 0; i < 33 * s.power; i++) {
+        this.v.copy(s.dir).applyAxisAngle(s.normal, i * 2.4);
+        const f = this.particle(s.pos, i % 4 ? Stamp.Bead : Stamp.Brush, ink, this.rand.range(0.033, 0.088), 0.32);
+        f.pos.addScaledVector(this.v, 0.21);
+        f.vel.copy(this.v).multiplyScalar(power * this.rand.range(3, 8)).addScaledVector(s.normal, this.rand.range(1.3, 3.4));
+        f.stretch = this.rand.range(1.6, 3.8); f.gravity = 18;
+      }
+    }
+  }
   private swipe(e: GameEvents['swipe']) {
     const s = this.stroke('swipe', e.pos, e.air || e.comboIndex === 2 ? 0.39 : 0.33, e.ownerId);
     s.normal.copy(e.planeNormal).normalize();
@@ -222,11 +326,27 @@ export class InkVfx implements VfxSystem {
       bus.on('hit', e => this.hit(e)),
       bus.on('deflect', e => this.sparks(e.pos, up)),
       bus.on('jump', e => this.dust(e.pos, e.kind === 'double' ? 1.13 : 0.71)),
-      bus.on('land', e => this.dust(e.pos, e.impact / 10)),
-      bus.on('splash', e => this.dust(e.pos, e.size, true)),
-      bus.on('footstep', e => this.dust(e.pos, e.run ? 0.46 : 0.31, e.surface === 'water', false)),
+      bus.on('land', e => this.land(e)),
+      bus.on('splash', e => {
+        // A skim emits both footstep and splash. Keep the initial plunge, then let the wake take over.
+        if (this.skimStep.x !== e.pos.x || this.skimStep.z !== e.pos.z) this.dust(e.pos, e.size, true);
+        this.skimStep.setScalar(Infinity);
+      }),
+      bus.on('footstep', e => {
+        if (this.player?.id === e.id) {
+          if (e.surface === 'water') {
+            if (this.player.anim === 'waterSkim') this.skimStep.copy(e.pos);
+            return; // player motor always pairs a water footfall with a splash
+          }
+          if (this.wasRunning && this.lastSpeed > 8.5) {
+            this.kick(e.pos, this.travel, 0.52 + 0.22 * rush(this.lastSpeed)); return;
+          }
+        }
+        this.dust(e.pos, e.run ? 0.46 : 0.31, e.surface === 'water', false);
+      }),
       bus.on('wallContact', e => this.scatter(e.pos, e.normal, 14, 2.2, 0.075, ink, Stamp.Shard)),
       bus.on('dodge', e => {
+        this.kick(e.pos, e.dir, 1.32, e.air);
         const s = this.stroke('dodge', e.pos, 0.22, e.id); s.dir.copy(e.dir); s.power = e.air ? 1 : 0;
       }),
       bus.on('perfectDodge', e => {
@@ -355,7 +475,28 @@ export class InkVfx implements VfxSystem {
       case 'flash': this.glint(s.pos, s.radius * fade, s.color); break;
       case 'wave': {
         this.arc(s, s.radius * (1 - fade ** 3), s.arc, tau, 0.23, 0.055, fade * 0.78, s.color);
+        if (s.power) {
+          const r = s.radius * (1 - fade ** 4);
+          this.arc(s, r, s.arc + 2.6, tau, 0.21, 0.24, s.power * fade, ink, 0.025, s.normal, s.dir, true);
+          this.arc(s, r * 1.11, s.arc, tau, 0.09, 0.07, s.power * fade, ink);
+        }
         if (s.color === blue) this.arc(s, s.radius * t * 1.32, -s.arc, tau, 0.15, 0.03, fade, paper, 0.02);
+        break;
+      }
+      case 'wake':
+      case 'skid': {
+        const wet = s.type === 'wake';
+        this.tangent.crossVectors(s.normal, s.dir);
+        const length = s.radius * (wet ? 0.62 + t * 1.05 : 0.54 + 0.46 * unit(t * 4));
+        for (let i = 0; i < (wet ? 2 : 3); i++) {
+          p.copy(s.pos).addScaledVector(s.dir, length * (wet ? 0.52 : -0.24));
+          // The ripples spread sideways as they recede, breaking into different lengths of foam.
+          p.addScaledVector(this.tangent, wet ? s.power * (0.08 + t * 1.14 + i * 0.13) : (i - 1) * 0.21);
+          const width = wet ? 0.14 + 0.11 * i : i === 1 ? 0.47 : 0.16;
+          const color = wet ? (i ? paper : blue) : ink;
+          this.m.makeBasis(s.dir, this.tangent, s.normal).scale(this.scale.set(length * (1 - 0.18 * i), width, 1)).setPosition(p);
+          this.decals!.add(this.m, color, fade * (wet ? 0.76 : 0.96), Stamp.Brush);
+        }
         break;
       }
       case 'spill': {
@@ -388,6 +529,7 @@ export class InkVfx implements VfxSystem {
     if (!this.stamps || !this.ribbons || !this.decals || !this.drops || !this.camera) return;
     this.drops.mesh.count = this.decals.mesh.count = this.stamps.mesh.count = this.ribbons.mesh.count = 0;
     this.horizontal.copy(right).applyQuaternion(this.camera.quaternion);
+    this.motion(simDt);
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i];
       if (!s.life) continue;
@@ -445,6 +587,7 @@ export class InkVfx implements VfxSystem {
   }
 
   drawScreen(c: CanvasRenderingContext2D, w: number, h: number, time: number, project: ScreenProjector) {
+    if (this.camera) this.lines.draw(c, w, h, this.camera);
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i]; if (!s.life || s.type !== 'mark') continue;
       const p = project(s.pos); if (!p.visible) continue;

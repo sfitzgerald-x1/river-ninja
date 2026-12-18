@@ -27,6 +27,108 @@ function harness() {
 }
 afterEach(() => vi.unstubAllGlobals());
 
+const runner = (anim: CharacterView['anim'], speed: number, grounded = true) => ({
+  kind: 'player', id: 1, pos: v3(0, 0, -6.5), anim, vel: v3(0, 0, -speed), height: 1.7, hp: 5, grounded,
+} as CharacterView);
+
+describe('motion ink', () => {
+  it('fades in only above run, protects the middle and near shoulder, then fades to clear', () => {
+    const { vfx, camera, ctx } = harness();
+    camera.aspect = 16 / 9; camera.updateProjectionMatrix();
+    const centers: number[] = [], alphas: number[] = [];
+    ctx.translate = (x) => centers.push(x);
+    ctx.drawImage = () => alphas.push(ctx.globalAlpha);
+    function frame(t: number, speed: number, x = 0) {
+      centers.length = alphas.length = 0;
+      const player = runner('run', speed); player.pos.x = x;
+      vfx.update(0.05, [player], t); vfx.drawScreen(ctx, 1280, 720, t, vi.fn());
+      return Math.max(0, ...alphas);
+    }
+    expect(frame(0.05, 8.5)).toBe(0);
+    const start = frame(0.1, 12.5), full = frame(0.45, 12.5);
+    expect(start).toBeGreaterThan(0); expect(full).toBeGreaterThan(start);
+    expect(centers.some(x => x < 640)).toBe(true); expect(centers.some(x => x > 640)).toBe(true);
+    expect(centers.every(x => Math.abs(640 - x) > 420)).toBe(true);
+    expect(frame(0.5, 12.5, 3)).toBeGreaterThan(0);
+    expect(centers.every(x => x < 640)).toBe(true);
+    const coast = frame(0.6, 0);
+    expect(coast).toBeGreaterThan(0); expect(coast).toBeLessThan(full);
+    expect(frame(1.3, 0)).toBe(0);
+  });
+
+  it('kicks once on sprint entry, less on each footfall, and not on airborne acceleration', () => {
+    const { vfx, bus, drops } = harness();
+    const player = runner('sprint', 12.5);
+    vfx.update(0.02, [player], 0.02);
+    const start = drops.count;
+    vfx.update(0.02, [player], 0.04); expect(drops.count).toBe(start);
+    bus.emit('footstep', { id: 1, pos: player.pos, run: true, surface: 'terrain' });
+    vfx.update(0.02, [player], 0.06);
+    expect(drops.count).toBeGreaterThan(start); expect(drops.count).toBeLessThan(2 * start);
+    const m = new T.Matrix4();
+    for (let i = 0; i < drops.count; i++) {
+      drops.getMatrixAt(i, m); expect(m.elements[14]).toBeGreaterThan(player.pos.z);
+    }
+    bus.emit('playerRespawn', { pos });
+    vfx.update(0.02, [runner('fall', 12.5, false)], 0.08); expect(drops.count).toBe(0);
+  });
+
+  it.each(['skid', 'idle', 'run'] as const)('leaves one skid along incoming travel on braking to %s', anim => {
+    const { vfx, scene } = harness();
+    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+    vfx.update(0.02, [runner('sprint', 12.5)], 0.02);
+    const cut = runner(anim, anim === 'idle' ? 0 : anim === 'run' ? -12.5 : 11.8);
+    vfx.update(0.02, [cut], 0.04); expect(decals.count).toBe(3);
+    const m = new T.Matrix4(); decals.getMatrixAt(0, m);
+    expect(m.elements[2]).toBeLessThan(-1);
+    vfx.update(0.02, [cut], 0.06); expect(decals.count).toBe(3);
+    vfx.update(0.6, [], 0.66); expect(decals.count).toBe(0);
+  });
+
+  it.each([false, true])('launches a rearward dodge fan at the right height (air: %s)', air => {
+    const { bus, vfx, drops } = harness();
+    bus.emit('dodge', { id: 1, pos, dir: v3(1, 0, 0), air });
+    vfx.update(0, [], 0); // launch only, before the moving afterimage
+    expect(drops.count).toBeGreaterThan(0);
+    const m = new T.Matrix4();
+    for (let i = 0; i < drops.count; i++) {
+      drops.getMatrixAt(i, m);
+      expect(m.elements[12]).toBeLessThan(pos.x);
+      expect(m.elements[13] - pos.y > 0.4).toBe(air);
+    }
+  });
+
+  it('casts a larger ring for faster falls and for forward momentum', () => {
+    function radius(impact: number, speed: number) {
+      const { vfx, bus, ribbons } = harness();
+      vfx.update(0.02, [runner('fall', speed, false)], 0.02);
+      bus.emit('land', { id: 1, pos, impact }); vfx.update(0.12, [], 0.14);
+      const m = new T.Matrix4(); ribbons.getMatrixAt(0, m);
+      return m.elements[0];
+    }
+    const short = radius(6, 0);
+    expect(radius(6, 12.5)).toBeGreaterThan(short); expect(radius(16, 0)).toBeGreaterThan(short * 2);
+  });
+
+  it('spaces paired wake strokes by travel, not frames or duplicate water events', () => {
+    const { vfx, bus, scene, drops, ribbons } = harness();
+    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+    const skim = runner('waterSkim', 12);
+    vfx.update(0.08, [skim], 0.08); expect(decals.count).toBe(8);
+    const count = drops.count;
+    bus.emit('footstep', { id: 1, pos, run: true, surface: 'water' });
+    bus.emit('splash', { pos, size: 1 }); vfx.update(0, [skim], 0.08);
+    expect(drops.count).toBe(count); expect(ribbons.count).toBe(0);
+    bus.emit('splash', { pos, size: 1 }); vfx.update(0, [skim], 0.08);
+    expect(ribbons.count).toBeGreaterThan(0);
+    bus.emit('playerRespawn', { pos });
+    for (let i = 1; i <= 4; i++) vfx.update(0.02, [skim], 0.02 * i);
+    expect(decals.count).toBe(8); expect(drops.count).toBe(count);
+    vfx.update(0.5, [runner('swim', 3, false)], 0.58);
+    expect(decals.count + drops.count).toBe(0);
+  });
+});
+
 describe('InkVfx', () => {
   it('aligns ribbons to the attack plane and reverses consecutive sweeps', () => {
     const { bus, vfx, ribbons } = harness();
