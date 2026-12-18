@@ -15,3 +15,6 @@ export { NINJA_LINKS, roofGraph, roofProblems, type RoofRow, type GroundAccess, 
 export { SITES, SITE_HEIGHT_TOLERANCE, segRectDist, siteAt, siteDistance, siteRectDistance, siteTouching, type LandformCtx, type LandformHook, type Site, type SiteKind } from './sites';
 export { bambooGrove, type BambooGrove, type Cane, type GroveSpec } from './forest';
 export { BAMBOO, DECOR_ROCK_MAX_H } from './metrics';
+// THE ASCENT (the game's run, plan §11): `buildAscent(seed)` → a complete Level (spawn, forts with gate / seal / shrine,
+// classed spawns with boss / rest / watch, checkpoints, routes, pickups); `validateAscent(level)` → problems.
+export { arenasOf, ASCENT, ASCENT_CHECKPOINTS, ASCENT_ROUTE, buildAscent, checkAscentRoute, validateAscent, type AscentOptions } from './ascent';

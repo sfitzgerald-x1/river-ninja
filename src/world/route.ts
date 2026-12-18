@@ -8,9 +8,12 @@ import { footprintGrade } from './terrain';
 import { CHECKPOINT_ROUTE_RADIUS, GALLERY_ROUTE, MAIN_ROUTE, polyDist, routeLine, SHAFTS, type GapMove, type RouteMove, type RoutePoint } from './riverValley';
 
 const STEP = 0.5;
-const MAX_RISE: Record<RouteMove, number> = { walk: ENVELOPE.autoStep, bridge: ENVELOPE.autoStep, slide: ENVELOPE.autoStep, gap: ENVELOPE.autoStep, vault: ENVELOPE.vault, jumpUp: ENVELOPE.ledgeGrabStep, climb: Infinity };
+const MAX_RISE: Record<RouteMove, number> = { hop: 1.2, walk: ENVELOPE.autoStep, bridge: ENVELOPE.autoStep, slide: ENVELOPE.autoStep, gap: ENVELOPE.autoStep, vault: ENVELOPE.vault, jumpUp: ENVELOPE.ledgeGrabStep, climb: Infinity };
 const GAP_MAX: Record<GapMove, number> = { run: ENVELOPE.safeRunGap, sprint: ENVELOPE.safeSprintGap, wallRun: ENVELOPE.safeWallRunGap, sprintDouble: ENVELOPE.safeDoubleGap };
 const f1 = (v: number) => v.toFixed(1);
+/** A HOP (stone to stone): at most this far (x/z, a run jump) and this much up or down, onto a standable top. */
+const HOP_LEN = 4;
+const HOP_RISE = 1.2;
 /** A running jump over a gap may land up to this much higher than it took off (jump apex 2.2 m). */
 const GAP_LAND_RISE = 1;
 
@@ -24,6 +27,19 @@ export function checkRoute(level: Level, route: RoutePoint[], label: string, phy
     const b = route[i];
     const move = b.move ?? 'walk';
     const leg = `${label} leg ${i} (${f1(a.x)}, ${f1(a.z)}) → (${f1(b.x)}, ${f1(b.z)}) [${move}${b.note ? `: ${b.note}` : ''}]`;
+    if (move === 'hop') {
+      // one jump from the current top onto the next: short, level within HOP_RISE, a dry standable landing
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      const g = phys.groundHeight(b.x, b.z, prev + HOP_RISE + 0.01);
+      const w = phys.waterAt(b.x, b.z);
+      const head = phys.querySolids(box3(b.x - 0.3, g.y + 0.05, b.z - 0.3, b.x + 0.3, g.y + ENVELOPE.standClearance, b.z + 0.3));
+      if (len > HOP_LEN) out.push(`${leg}: a ${len.toFixed(2)} m hop (≤ ${HOP_LEN})`);
+      else if (Math.abs(g.y - prev) > HOP_RISE) out.push(`${leg}: lands ${(g.y - prev).toFixed(2)} m off the take-off height (≤ ${HOP_RISE})`);
+      else if (w && w.surfaceY - g.y > 0.3) out.push(`${leg}: lands in ${(w.surfaceY - g.y).toFixed(2)} m of water`);
+      else if (head.length) out.push(`${leg}: no headroom on the landing (solid ${head[0].id})`);
+      prev = g.y;
+      continue;
+    }
     const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / STEP));
     const startY = prev;
     let bigRises = 0;
@@ -67,7 +83,10 @@ export function checkRoute(level: Level, route: RoutePoint[], label: string, phy
       }
       if (!fail) {
         const need = move === 'slide' ? ENVELOPE.slideClearance : ENVELOPE.standClearance;
-        const col = phys.querySolids(box3(x - 0.01, g.y + 0.05, z - 0.01, x + 0.01, g.y + need, z + 0.01));
+        // (a round solid only over its circle: the corners of its box are open)
+        const col = phys
+          .querySolids(box3(x - 0.01, g.y + 0.05, z - 0.01, x + 0.01, g.y + need, z + 0.01))
+          .filter((s) => s.shape !== 'cylinder' || Math.hypot(x - (s.box.min.x + s.box.max.x) / 2, z - (s.box.min.z + s.box.max.z) / 2) <= Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2);
         if (col.length) fail = `headroom under solid ${col[0].id}${col[0].tag ? ` (${col[0].tag})` : ''} is ${(col[0].box.min.y - g.y).toFixed(2)} m at ${at} (needs ${need})`;
       }
       if (!fail) {
@@ -86,7 +105,11 @@ export function checkRoute(level: Level, route: RoutePoint[], label: string, phy
       if (!gapDone) fail = 'declares a gap but crosses no pit (or never lands)';
       else if (gapLen > GAP_MAX[kind] + 1e-6) fail = `pit ${gapLen.toFixed(1)} m is longer than a ${kind} gap (≤ ${GAP_MAX[kind]})`;
     }
-    if (fail) out.push(`${leg}: ${fail}`);
+    if (fail) {
+      out.push(`${leg}: ${fail}`);
+      // resume the next leg from this leg's end (one failure does not cascade into the next legs)
+      prev = phys.groundHeight(b.x, b.z, Math.max(prev, startY) + 30).y;
+    }
   }
   return out;
 }
