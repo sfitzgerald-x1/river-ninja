@@ -10,8 +10,35 @@ import { EVADED, Health, NO_HIT, type HitResultEx } from '../shared/damage';
 import { concealment, movementNoise, type PlayerCamera, type StealthProfile } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
+import * as TUNING from '../shared/tuning';
 import { MOVE, PLAYER, PLAYER_ID, STEALTH, STEEP } from '../shared/tuning';
 import { Motor } from './motor';
+
+/**
+ * HEALTH (user: "Yes, no regen during fights" · "healing over time should be very slow, as to encourage killing
+ * stealthily for health"): shared REWARD.regenOnlyUnengaged / regen.delay / regen.interval / checkpointHeals, read with
+ * these defaults until the REWARD block is on main. Tests may override (the regression against main's numbers).
+ */
+const REWARD_KEYS = (TUNING as { REWARD?: { regenOnlyUnengaged?: boolean; regen?: { delay?: number; interval?: number }; checkpointHeals?: boolean } }).REWARD;
+export const HEALTH_RULES = {
+  regenOnlyUnengaged: REWARD_KEYS?.regenOnlyUnengaged ?? true,
+  regenDelay: REWARD_KEYS?.regen?.delay ?? 15,
+  regenInterval: REWARD_KEYS?.regen?.interval ?? 60,
+  checkpointHeals: REWARD_KEYS?.checkpointHeals ?? false,
+};
+/**
+ * Is any living hostile ENGAGED with the player — it publishes `awareness()` and that is anything but 'unaware'
+ * (suspicious, searching, alert, a boss in its fight — also one that has LOST an invisible player)? The same rule as
+ * shared `anyEngaged` (engagement.ts); switch to that import once it is on main.
+ */
+function engaged(ctx: SimContext, player: { faction: string }): boolean {
+  for (const a of ctx.actors) {
+    if ((a as unknown) === player || a.faction === player.faction || !a.alive()) continue;
+    const aw = (a as { awareness?: () => string }).awareness;
+    if (typeof aw === 'function' && aw.call(a) !== 'unaware') return true;
+  }
+  return false;
+}
 
 /** On release from a spawn-in, an overlapping body moves the player up to this far (m) to the nearest free spot. */
 /** createPlayer's options: the shared PlayerOptions plus `autoRespawn` (default true). */
@@ -72,6 +99,8 @@ export class Player implements PlayerActor {
   /** M-RETURN 7: bodies the player passes through (a separation push from them was refused by a hazard) until clear. */
   private passThrough = new Set<number>();
   private regenT = 0;
+  /** HEALTH: seconds since an enemy was last engaged with him (Infinity: never, or not counted). */
+  private unengagedT = Infinity;
   /** Respawn point: the last checkpoint touched (initially the spawn). */
   respawnPoint: Vec3;
   checkpointId: number | null = null;
@@ -291,6 +320,7 @@ export class Player implements PlayerActor {
     this.resetHazardReturnAnchors();
     this.deadTime = 0;
     this.regenT = 0;
+    this.unengagedT = Infinity;
     this.perfectSerial = -1;
     this.clearCombatState();
     this.combat.interrupt('respawn');
@@ -454,7 +484,7 @@ export class Player implements PlayerActor {
     }
     // one-time placement + ground support BEFORE combat reads the motor (first update; respawn resolves its own)
     m.prepare(ctx.physics, ctx.dt); // also hands the motor this step's dt (MotorView.jumpBuffered projects through it)
-    this.regen(dt);
+    this.regen(ctx);
     this.checkpoints(ctx);
     // 2. combat decides (not consulted while hurt: the directive is FREE, and only combat's clocks run — v4.3)
     const consulted = m.mode !== 'hurt';
@@ -708,22 +738,42 @@ export class Player implements PlayerActor {
     return n;
   }
 
-  private regen(dt: number): void {
+  /**
+   * HEALTH: regeneration — only while NO enemy is engaged with him (HEALTH_RULES.regenOnlyUnengaged), and very slow: a
+   * pip every `regenInterval` s once he has been BOTH unhurt and unengaged for `regenDelay` s. Any damage or any
+   * engagement restarts the delay; an engagement also restarts the interval (nothing is banked through a fight).
+   * restore() fills HP and restarts the interval; respawn() restarts both.
+   */
+  private regen(ctx: SimContext): void {
     const h = this.health;
-    if (h.hp >= h.max || h.sinceHit < PLAYER.regenDelay) {
+    const R = HEALTH_RULES;
+    if (h.hp >= h.max) {
       this.regenT = 0;
       return;
     }
-    this.regenT += dt;
-    if (this.regenT >= PLAYER.regenInterval - 1e-9) {
-      this.regenT -= PLAYER.regenInterval;
+    // (the engagement scan runs only while a pip could come — not at full HP)
+    if (R.regenOnlyUnengaged) {
+      if (engaged(ctx, this)) {
+        this.unengagedT = 0;
+        this.regenT = 0;
+        return;
+      }
+      this.unengagedT += ctx.dt;
+    }
+    const quiet = R.regenOnlyUnengaged ? Math.min(h.sinceHit, this.unengagedT) : h.sinceHit;
+    if (quiet < R.regenDelay) {
+      this.regenT = 0;
+      return;
+    }
+    this.regenT += ctx.dt;
+    if (this.regenT >= R.regenInterval - 1e-9) {
+      this.regenT -= R.regenInterval;
       h.heal(1);
     }
   }
 
   /**
-   * Legacy (PLAIN) checkpoints: in range (PLAYER.checkpointRadius in plan and height) the player is healed to full, and
-   * the NEAREST one in range becomes the respawn point and the hazard-return anchor, with one `checkpoint` event when it
+   * Legacy (PLAIN) checkpoints: in range (PLAYER.checkpointRadius in plan and height) the NEAREST one in range becomes the respawn point and the hazard-return anchor, with one `checkpoint` event when it
    * CHANGES (P-SHRINE: two plain checkpoints in range used to alternate and emit both every tick). Shrines
    * (`Checkpoint.shrine`) are resume points for the game shell, not checkpoints: never healed at, never an event, never
    * a respawn / hazard-return pose.
@@ -741,7 +791,8 @@ export class Player implements PlayerActor {
       }
     }
     if (!near) return;
-    if (this.health.hp < this.health.max) this.health.heal(this.health.max);
+    // (HEALTH: plain checkpoints never heal — REWARD.checkpointHeals; full restores are a shrine bell and a resume)
+    if (HEALTH_RULES.checkpointHeals && this.health.hp < this.health.max) this.health.heal(this.health.max);
     if (this.checkpointId !== near.id) {
       this.checkpointId = near.id;
       this.respawnPoint = { ...near.pos };

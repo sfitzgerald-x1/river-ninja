@@ -39,11 +39,11 @@ describe('P-SHRINE: shrines are out of the legacy checkpoint loop', () => {
     expect(r.p.respawnPoint).toEqual(anchor0);
     expect(m.checkpoint).toEqual(motorAnchor0);
   });
-  it('a damaged player at a PLAIN checkpoint is healed to full, as before (the legacy loop otherwise unchanged)', () => {
+  it('HEALTH: a damaged player at a PLAIN checkpoint is NOT healed (REWARD.checkpointHeals false); its id once', () => {
     const r = rig(at(0), { settle: 0, level: lvl([{ id: 8, pos: at(0) }]) });
     hurt(r, 2);
-    r.run(2, {});
-    expect(r.p.hp()).toBe(r.p.maxHp());
+    r.run(300, {});
+    expect(r.p.hp()).toBe(2);
     expect(ids(r)).toEqual([8]);
   });
   it('two PLAIN checkpoints 2.8 m apart, standing between them (nearer the first) for 5 s: one event, the nearer id', () => {
