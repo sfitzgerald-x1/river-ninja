@@ -762,6 +762,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     .slice(0, -1)
     .map((s) => label[vidx((s.pad!.x0 + s.pad!.x1) / 2, (s.pad!.z0 + s.pad!.z1) / 2)]);
   const containsStep = (a: number, b: number) => arenaGroups.some((ga) => Math.min(a, b) <= ga && Math.max(a, b) > ga);
+  const viewNear = viewAxisNear(layout);
   const containD = new Float32Array(N).fill(1e6);
   for (let i = 0; i < N; i++) {
     const c = i % cols0;
@@ -872,7 +873,9 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       let h = shelfY[r * cols + c] + side(d, z, x, 1 - smoothstep(CONTAIN.reachH, CONTAIN.reachH + 10, containD[r * cols + c])) + rim(x, z);
       // relief noise: low on the floor, more on the sides
       // (no noise within 20 m of a containment line: the step's 8 m is measured from the ground beside it)
-      h += (0.35 * fbm(x, z, seed + 11, 28, 3) + (d > 0 ? 1.4 * fbm(x, z, seed + 13, 36, 3) * smoothstep(0, 10, d) : 0)) * smoothstep(CONTAIN.reachH, 20, containD[r * cols + c]);
+      // (no noise near the spawn's view axis either: the lane is a smooth, gentle dip, nothing undulates into the frame)
+      const va = viewNear(x, z);
+      h += (0.35 * fbm(x, z, seed + 11, 28, 3) + (d > 0 ? 1.4 * fbm(x, z, seed + 13, 36, 3) * smoothstep(0, 10, d) : 0)) * smoothstep(CONTAIN.reachH, 20, containD[r * cols + c]) * smoothstep(VIEW_LANE, VIEW_LANE + 10, va.d);
       offPath[r * cols + c] = h;
       H[r * cols + c] = h;
     }
@@ -1325,6 +1328,21 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // the pond
   const H = tc.heights;
   const isl = pond.island;
+  // the stepping-stone stretch of the path that crosses the pond (points at stone height over the water), with the
+  // island's take-off and the far landing
+  const stoneLine: [number, number][] = [];
+  for (const pth of layout.paths) {
+    const pts2 = pth.points;
+    for (let k = 0; k < pts2.length; k++) {
+      const [px, py, pz] = pts2[k];
+      const inP = ((px - pond.centre[0]) / pond.rx) ** 2 + ((pz - pond.centre[1]) / pond.rz) ** 2 < 1;
+      if (inP && py < pond.surfaceY + 0.6) {
+        if (!stoneLine.length && k > 0) stoneLine.push([pts2[k - 1][0], pts2[k - 1][2]]);
+        stoneLine.push([px, pz]);
+        if (k + 1 < pts2.length && !(((pts2[k + 1][0] - pond.centre[0]) / pond.rx) ** 2 + ((pts2[k + 1][2] - pond.centre[1]) / pond.rz) ** 2 < 1 && pts2[k + 1][1] < pond.surfaceY + 0.6)) stoneLine.push([pts2[k + 1][0], pts2[k + 1][2]]);
+      }
+    }
+  }
   const rMin = Math.min(pond.rx, pond.rz);
   tc.forEachIn(rectXZ(pond.centre[0] - pond.rx, pond.centre[1] - pond.rz, pond.centre[0] + pond.rx, pond.centre[1] + pond.rz), (i, x, z) => {
     const q = Math.hypot((x - pond.centre[0]) / pond.rx, (z - pond.centre[1]) / pond.rz);
@@ -1336,13 +1354,25 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     if (ri < isl.r * 1.6) {
       // the island: a mound to topY, dry to ≈ 0.93 r; a clean bank below it (0.3 → 1.4 m deep within 1 m: you swim up
       // to a shore, no wading-on-a-slope stall), then the pond's depth by 1.6 r
+      // cut 1: a WADING shelf round the island, 0.5 m deep for 3 m (no swim / wade hand-over anywhere on it), then a
+      // clean step to the pond's depth (≥ 0.9 m within 1 m)
       const mound =
         ri <= isl.r
           ? pond.surfaceY - 0.3 + (isl.topY - pond.surfaceY + 0.3) * (1 - (ri / isl.r) ** 2)
-          : ri <= isl.r + 1
-            ? pond.surfaceY - 0.3 - 1.1 * (ri - isl.r)
-            : pond.surfaceY - 1.4 - (depth - 1.4) * smoothstep(isl.r + 1, isl.r * 1.6, ri);
+          : ri <= isl.r + 3
+            ? pond.surfaceY - 0.5
+            : ri <= isl.r + 4
+              ? pond.surfaceY - 0.5 - 1.1 * (ri - isl.r - 3)
+              : pond.surfaceY - 1.6 - (depth - 1.6) * smoothstep(isl.r + 4, isl.r * 1.6 + 3, ri);
       bed = Math.max(bed, mound);
+    }
+    // cut 1: SHALLOW water round the stepping stones (the crossing's points at stone height): 0.5 m deep within 3 m of
+    // their line — a slip lands you wading, never swimming, never in a hazard — then a clean step down
+    if (stoneLine.length > 1) {
+      let d = Infinity;
+      for (let k = 0; k + 1 < stoneLine.length; k++) d = Math.min(d, segNear(stoneLine[k][0], stoneLine[k][1], stoneLine[k + 1][0], stoneLine[k + 1][1], x, z).d);
+      if (d <= 4) bed = Math.max(bed, pond.surfaceY - 0.5);
+      else if (d <= 5) bed = Math.max(bed, pond.surfaceY - 0.5 - 1.1 * (d - 4));
     }
     H[i] = bed;
   });
@@ -1415,8 +1445,10 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
   const arenaPads = info.layout.stops.filter((q) => q.boss && q.pad).map((q) => q.pad!);
   const lr = layoutRiver(info.layout);
   const fallPts = [...lr.fallAfter].map((k) => lr.points[k]);
+  const viewNear = viewAxisNear(info.layout);
   const floorOK = (x0: number, z0: number, x1: number, z1: number, seal: number) => {
     for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1], [(x0 + x1) / 2, (z0 + z1) / 2]]) {
+      if (viewNear(x, z).d < VIEW_LANE + 1.5) return false; // the spawn's view axis
       if (fallPts.some((f) => Math.hypot(f.x - x, f.z - z) < 16)) return false;
       if (info.containD[vi(x, z)] < CONTAIN.reachH + 2) return false; // no launch point within a chain's reach of a containment line
       if (arenaPads.some((p) => x > p.x0 - 8 && x < p.x1 + 8 && z > p.z0 - 8 && z < p.z1 + 8)) return false; // no perch over an arena
@@ -1744,6 +1776,7 @@ export function layoutSites(layout: AscentLayout): Site[] {
 /** Ground the landform pass must leave alone in the ascent: SEAL_KEEP m round every shelf step, 16 m round every fall,
  *  the valley walls. */
 export function reliefProtect(info: ReliefInfo): (x: number, z: number) => boolean {
+  const viewNear = viewAxisNear(info.layout);
   // the falls too: the carve slopes the upper shelf's bank toward the water there, so a landform rise just below a fall
   // could close the step
   const { points, fallAfter } = layoutRiver(info.layout);
@@ -1758,6 +1791,7 @@ export function reliefProtect(info: ReliefInfo): (x: number, z: number) => boole
     if (falls.some((f) => Math.hypot(f.x - x, f.z - z) < 16)) return true;
     if (cutRects.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1)) return true;
     if (info.boundaryDistance(x, z) < SEAL_KEEP) return true;
+    if (viewNear(x, z).d < VIEW_LANE + 4) return true; // the spawn's view axis: nothing taller than 0.5 m within 4 m
     const g = info.grid;
     const ci = clamp(Math.round((z - g.originZ) / g.cellSize), 0, g.rows - 1) * g.cols + clamp(Math.round((x - g.originX) / g.cellSize), 0, g.cols - 1);
     if (info.containD[ci] < CONTAIN.reachH + 2) return true;
@@ -1795,12 +1829,14 @@ export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number,
   const pond = layout.pond;
   const gates = layout.paths.find((p) => p.id === 'thousand-gates');
   const sightLines = sightTargets(layout);
+  const viewNearB = viewAxisNear(layout);
   const g = info.grid;
   const idx = (x: number, z: number) => Math.round((z - g.originZ) / g.cellSize) * g.cols + Math.round((x - g.originX) / g.cellSize);
   return (x: number, z: number): Biome => {
     const i = idx(x, z);
     if (i < 0 || i >= info.pathD.length) return { kind: 'none', density: 0, noClimbable: true };
     if (info.pathD[i] < 1) return { kind: 'none', density: 0, noClimbable: true };
+    if (viewNearB(x, z).d < VIEW_LANE) return { kind: 'none', density: 0, noClimbable: true }; // the spawn's view corridor: open
     for (const s of layout.stops) if (s.pad && x >= s.pad.x0 - 1 && x <= s.pad.x1 + 1 && z >= s.pad.z0 - 1 && z <= s.pad.z1 + 1) return { kind: 'none', density: 0, noClimbable: true };
     for (const cq of layout.closeQuarters) if (x >= cq.lane.x0 - 2.5 && x <= cq.lane.x1 + 2.5 && z >= cq.lane.z0 - 1 && z <= cq.lane.z1 + 1) return { kind: 'none', density: 0, noClimbable: true };
     const pq = Math.hypot((x - pond.centre[0]) / pond.rx, (z - pond.centre[1]) / pond.rz);
@@ -2652,6 +2688,22 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
   }
   return out;
 }
+
+// ---------------------------------------------------------------------------------------------- the spawn frame
+/** The spawn's VIEW AXIS (the user's opening frame): from the spawn stop down its straight first leg to the sakura camp. */
+export function viewAxis(layout: AscentLayout): { from: [number, number, number]; to: [number, number, number] } | null {
+  const sp = layout.stops.find((s) => s.kind === 'spawn');
+  const camp = layout.stops.find((s) => s.kind === 'camp');
+  if (!sp || !camp) return null;
+  return { from: [sp.centre[0], sp.y, sp.centre[1]], to: [camp.centre[0], camp.y, camp.centre[1]] };
+}
+/** Distance (m) from the view axis's segment, and the fraction along it. */
+function viewAxisNear(layout: AscentLayout): (x: number, z: number) => { d: number; t: number } {
+  const ax = viewAxis(layout);
+  if (!ax) return () => ({ d: Infinity, t: 0 });
+  return (x, z) => segNear(ax.from[0], ax.from[2], ax.to[0], ax.to[2], x, z);
+}
+export const VIEW_LANE = 4;
 
 // ---------------------------------------------------------------------------------------------- the guided corridor
 /** Clearings where open ground beside the path is intended (spawn clearing, sakura camp, pond shore, arenas, plaza). */
