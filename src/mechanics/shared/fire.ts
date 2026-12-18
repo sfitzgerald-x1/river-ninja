@@ -1,0 +1,143 @@
+// Burning ground (plan §11): ONE registry per Sim, shared by the player's Ink Fire and the bosses' fire casts.
+// Owned by the mechanics lead. A patch is a flat disc that burns hostile bodies standing in it, lives for an exact
+// duration, never exists on water and never burns a body standing in water.
+//
+//   const fire = fireField(ctx.physics);          // same instance for every caller of this Sim
+//   fire.ignite(ctx, { ownerId, faction, pos, radius, duration, hitKind: 'fire' | 'enemyFire' });
+//   fire.update(ctx);                             // every fire user calls it each step; the first call per step works
+//   fire.views()                                  // → FireZoneView[] for VfxSystem.update (the game passes them on)
+//
+// Events: `fireZone` when a patch is lit, `fireZoneEnd` when it is removed (expiry, quench, clear).
+import type { Actor, Faction, FireZoneView, HitKind, SimContext } from '../../core/contract';
+import type { Box3, Vec3 } from '../../core/math';
+import type { PhysicsWorld } from '../../core/physics';
+import { deliverHit, makeHit } from './damage';
+import { isBossActor } from './enemy';
+import { FIRE } from './tuning';
+
+export interface FireSpec {
+  ownerId: number;
+  /** Whose fire it is: it burns bodies of the OTHER faction only. */
+  faction: Faction;
+  /** Centre on the ground (feet height of a body standing there). */
+  pos: Vec3;
+  radius: number;
+  /** Seconds it burns. */
+  duration: number;
+  /** 'fire' (the player's) or 'enemyFire' (a boss's). */
+  hitKind: HitKind;
+  /** Override the per-faction tick (FIRE.playerTick / FIRE.enemyTick). */
+  tick?: { damage: number; interval: number };
+}
+
+interface Patch extends FireSpec {
+  id: number;
+  age: number;
+}
+
+export interface FireField {
+  /** Light a patch. Returns its id, or null when the centre is on water (nothing is lit, no event). */
+  ignite(ctx: SimContext, spec: FireSpec): number | null;
+  /** Age patches, burn bodies, expire. Idempotent per step (keyed on ctx.time): every fire user may call it. */
+  update(ctx: SimContext): void;
+  /** Live patches for the renderer, oldest first. */
+  views(): FireZoneView[];
+  /** Is this point inside a patch that burns `faction` (i.e. lit by the other side)? Bodies in water are never burning. */
+  burns(ctx: SimContext, pos: Vec3, faction: Faction): boolean;
+  /** Fraction (0..1) of the rectangle's floor covered by patches of `faction`'s fire, sampled on a 1 m grid. */
+  coverage(rect: { x0: number; z0: number; x1: number; z1: number }, faction: Faction): number;
+  /** Put one patch out now (`fireZoneEnd`). */
+  quench(ctx: SimContext, id: number): void;
+  /** Put everything out (arena reset, a new run). */
+  clear(ctx: SimContext): void;
+}
+
+const registry = new WeakMap<PhysicsWorld, FireField>();
+
+/** The Sim's fire registry (one per PhysicsWorld). */
+export function fireField(physics: PhysicsWorld): FireField {
+  let f = registry.get(physics);
+  if (!f) registry.set(physics, (f = createFireField()));
+  return f;
+}
+
+const inWater = (ctx: SimContext, x: number, z: number): boolean => {
+  const w = ctx.physics.waterAt(x, z);
+  return !!w && w.depth > FIRE.waterDepth;
+};
+
+function createFireField(): FireField {
+  const patches: Patch[] = [];
+  /** Per body: when it entered fire (continuously) and when it may next be burned. */
+  const burning = new Map<number, { since: number; next: number }>();
+  let lastTime = -Infinity;
+
+  const covers = (p: Patch, pos: Vec3): boolean =>
+    pos.y >= p.pos.y - FIRE.below && pos.y <= p.pos.y + FIRE.height && Math.hypot(pos.x - p.pos.x, pos.z - p.pos.z) <= p.radius;
+  const feetOf = (b: Box3): Vec3 => ({ x: (b.min.x + b.max.x) / 2, y: b.min.y, z: (b.min.z + b.max.z) / 2 });
+  const end = (ctx: SimContext, i: number): void => {
+    const [p] = patches.splice(i, 1);
+    ctx.events.emit('fireZoneEnd', { id: p.id });
+  };
+
+  const field: FireField = {
+    ignite(ctx, spec) {
+      if (spec.radius <= 0 || spec.duration <= 0 || inWater(ctx, spec.pos.x, spec.pos.z)) return null;
+      const id = ctx.nextId();
+      patches.push({ ...spec, pos: { ...spec.pos }, id, age: 0 });
+      ctx.events.emit('fireZone', { id, ownerId: spec.ownerId, faction: spec.faction, pos: { ...spec.pos }, radius: spec.radius, duration: spec.duration });
+      return id;
+    },
+    update(ctx) {
+      if (ctx.time === lastTime) return;
+      lastTime = ctx.time;
+      for (let i = patches.length - 1; i >= 0; i--) {
+        patches[i].age += ctx.dt;
+        if (patches[i].age >= patches[i].duration - 1e-9) end(ctx, i);
+      }
+      const seen = new Set<number>();
+      for (const a of ctx.actors) {
+        if (!a.alive()) continue;
+        const feet = feetOf(a.bounds());
+        const patch = patches.find((p) => p.faction !== a.faction && covers(p, feet));
+        if (!patch || inWater(ctx, feet.x, feet.z)) continue;
+        seen.add(a.id);
+        const tick = patch.tick ?? (patch.faction === 'player' ? FIRE.playerTick : FIRE.enemyTick);
+        let st = burning.get(a.id);
+        if (!st) burning.set(a.id, (st = { since: ctx.time, next: ctx.time + FIRE.graceFirst }));
+        if (ctx.time + 1e-9 < st.next) continue;
+        st.next = ctx.time + tick.interval;
+        burn(ctx, a, patch, tick.damage);
+      }
+      for (const id of [...burning.keys()]) if (!seen.has(id)) burning.delete(id);
+    },
+    views: () => patches.map((p) => ({ id: p.id, pos: p.pos, radius: p.radius, age: p.age, duration: p.duration, faction: p.faction })),
+    burns: (ctx, pos, faction) => !inWater(ctx, pos.x, pos.z) && patches.some((p) => p.faction !== faction && covers(p, pos)),
+    coverage(rect, faction) {
+      let n = 0;
+      let hit = 0;
+      for (let x = rect.x0 + 0.5; x < rect.x1; x += 1)
+        for (let z = rect.z0 + 0.5; z < rect.z1; z += 1) {
+          n++;
+          if (patches.some((p) => p.faction === faction && Math.hypot(x - p.pos.x, z - p.pos.z) <= p.radius)) hit++;
+        }
+      return n ? hit / n : 0;
+    },
+    quench(ctx, id) {
+      const i = patches.findIndex((p) => p.id === id);
+      if (i >= 0) end(ctx, i);
+    },
+    clear(ctx) {
+      for (let i = patches.length - 1; i >= 0; i--) end(ctx, i);
+      burning.clear();
+    },
+  };
+  return field;
+}
+
+function burn(ctx: SimContext, target: Actor, patch: Patch, damage: number): void {
+  // Bosses and heavies shrug off half of a burn tick (they are meant to be herded by fire, not killed by it).
+  const tough = patch.faction === 'player' && (isBossActor(target) || (target as { bodyWeight?: number }).bodyWeight !== undefined);
+  const dealt = tough ? damage * FIRE.bossTakenMul : damage;
+  deliverHit(ctx, target, makeHit({ id: patch.ownerId, pos: patch.pos }, target, { kind: patch.hitKind, damage: dealt, knockback: 0, poiseDamage: 0 }));
+}
