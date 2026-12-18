@@ -2,13 +2,13 @@ import type { AbilityId, AnimState, ControlCue as CoreCue, GameEvents, HudView }
 import type { EventBus } from '../core/events';
 
 // Remain exhaustive on both sides of the staged core affordance rollout.
-export type ControlCue = CoreCue | AbilityId | 'shrine';
+export type ControlCue = CoreCue | AbilityId | 'shrine' | 'heavy' | 'launcher';
 
 const basics: ControlCue[] = ['move', 'jump', 'sprint', 'dodge', 'sneak'];
 const timing: ControlCue[] = ['cutArrow', 'plunge', 'assassinate', 'dropAttack', 'shrine'];
-const melee: ControlCue[] = ['dodge', 'attack'];
+const melee: ControlCue[] = ['heavy', 'launcher', 'dodge', 'attack'];
 const parkour: ControlCue[] = ['mantle', 'wallJump', 'climb', 'wallRun', 'waterRun', 'swim', 'doubleJump'];
-const combat: ControlCue[] = ['attack', 'charge', 'berserk', 'fire', 'phase', 'lockOn', 'throw', 'switchTarget'];
+const combat: ControlCue[] = ['heavy', 'launcher', 'attack', 'charge', 'berserk', 'fire', 'phase', 'lockOn', 'throw', 'switchTarget'];
 const lessons: ControlCue[] = [...basics, ...timing, ...parkour, ...combat, 'slide'];
 const motion: Partial<Record<AnimState, ControlCue>> = {
   walk: 'move', run: 'move', sprint: 'sprint', sneak: 'sneak', crouch: 'sneak', slide: 'slide',
@@ -37,6 +37,7 @@ export class CueQueue {
   private lastMotion?: ControlCue;
   private lastTarget: number | null = null;
   private encounter = 0;
+  private absent = { heavy: 0, launcher: 0 };
   private wall = 0;
   private dodge = 0;
   private plunge = 0;
@@ -57,6 +58,7 @@ export class CueQueue {
   }
   private clear() {
     this.current = this.lastMotion = undefined; this.lastTarget = null;
+    this.absent.heavy = this.absent.launcher = 0;
     this.age = this.alpha = this.delayed = this.encounter = this.wall = this.dodge = this.plunge = 0;
     this.success = false; this.shown.clear(); this.available.clear(); this.prior.clear(); this.arrows.clear();
   }
@@ -92,7 +94,10 @@ export class CueQueue {
       bus.on('dodge', e => { if (e.id === this.player) { this.used('dodge'); this.dodge = 0.65; } }),
       bus.on('perfectDodge', e => { if (e.id === this.player && !this.dodge) this.used('dodge'); }),
       bus.on('wallContact', e => { if (e.id === this.player) this.wall = 0.65; }),
-      bus.on('swipe', e => { if (e.ownerId === this.player) this.used('attack'); }),
+      bus.on('swipe', e => {
+        if (e.ownerId !== this.player) return;
+        this.used(e.style === 'heavy' || e.style === 'launcher' ? e.style : 'attack');
+      }),
       bus.on('dropStart', e => { if (e.ownerId === this.player) this.used('dropAttack'); }),
       bus.on('chargeRelease', e => { if (e.ownerId === this.player) this.used('charge'); }),
       bus.on('throw', e => {
@@ -120,7 +125,14 @@ export class CueQueue {
     ];
   }
 
-  private collect(v: HudView) {
+  private rearmStroke(id: 'heavy' | 'launcher', dt: number) {
+    // A strike recovery, hit-stop or momentary targeting gap isn't a new encounter.
+    if (this.available.has(id)) { this.absent[id] = 0; return; }
+    if (this.prior.has(id) && this.current === id) this.shown.add(id);
+    this.absent[id] += dt;
+    if (this.absent[id] >= 1.25) this.shown.delete(id);
+  }
+  private collect(v: HudView, dt: number) {
     const now = this.prior;
     this.prior = this.available; this.available = now; now.clear();
     const a = v.player;
@@ -140,6 +152,8 @@ export class CueQueue {
         if (!v.lockOn) now.add('lockOn');
       }
     }
+    // Only combat knows if this target can be launched. Never infer it from attack.
+    if ((this.uses.heavy ?? 0) < mastery) now.delete('launcher');
     if (v.abilities) for (const a of v.abilities) {
       const ready = a.unlocked && !a.active && (a.charges !== undefined ? a.charges > 0 : a.cooldown <= 0);
       if (!ready) now.delete(a.id);
@@ -153,7 +167,10 @@ export class CueQueue {
     if (now.has('plunge')) this.plunge = 1.5;
     // Re-arm contextual lessons only on a new opportunity. Basics get one
     // invitation per life, rather than cycling forever when the player is idle.
-    for (const id of this.prior) if (!now.has(id) && !basics.includes(id)) this.shown.delete(id);
+    this.rearmStroke('heavy', dt); this.rearmStroke('launcher', dt);
+    for (const id of this.prior) {
+      if (id !== 'heavy' && id !== 'launcher' && !now.has(id) && !basics.includes(id)) this.shown.delete(id);
+    }
   }
   private ready(id: ControlCue) {
     return this.available.has(id) && !this.shown.has(id) && (this.uses[id] ?? 0) < mastery ? id : undefined;
@@ -175,7 +192,7 @@ export class CueQueue {
     const action = player && !treading ? motion[player.anim] : undefined;
     if (action && action !== this.lastMotion) this.used(action);
     this.lastMotion = action;
-    this.collect(v);
+    this.collect(v, dt);
     // A live interaction owns the caption. Don't spend unrelated lessons behind it.
     // Distant lock/throw targets don't interrupt the first movement lessons.
     const fighting = this.encounter || v.lockOn || v.boss || this.available.has('attack') || this.available.has('charge');
