@@ -518,7 +518,7 @@ describe('j (real kit): a plunge kill is silent', () => {
     r.run(10);
     expect(r.p.pos.y).toBeGreaterThan(6.3);
     expect(kit.combat.hud().prompt).toBe('Assassinate');
-    r.step({ pressed: ['interact'] });
+    r.step({ down: ['attack'], pressed: ['attack'] }); // (assassinate / plunge = attack when the prompt shows; interact is gamepad-only)
     const noise: number[] = [];
     let n = 0;
     while (target.alive() && n++ < 90) {
