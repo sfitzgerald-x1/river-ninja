@@ -3,7 +3,7 @@
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
 import { ThirdPersonCamera } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
-import type { CharacterView, GameEvents, HudView } from '../core/contract';
+import type { CharacterView, GameEvents, GroundSampler, HudView } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { angleDiff, yawOf } from '../core/math';
 import { Input, emptyInput } from '../core/input';
@@ -70,17 +70,19 @@ cam.snap(player.pos, level.spawns.playerYaw);
 
 // --- renderers ---------------------------------------------------------------------------------
 const world = components.createWorldRenderer();
-world.init(level, stage.scene, stage.renderer);
-sim.events.on('gate', ({ fortId, closed }) => world.setGateClosed?.(fortId, closed));
+world.init(level, stage.scene, stage.renderer, sim.events);
+sim.events.on('gate', ({ fortId, closed, seal }) => (seal ? world.setSealOpen?.(fortId) : world.setGateClosed?.(fortId, closed)));
 const chars = components.createCharacterRenderer();
 chars.init(stage.scene);
 const vfx = components.createVfx();
 vfx?.attach(sim.events);
 vfx?.init(stage.scene, stage.camera);
-vfx?.setGroundSampler?.((x, z, nearY) => {
+const groundSampler: GroundSampler = (x, z, nearY) => {
   const g = sim.physics.groundHeight(x, z, nearY + 0.5);
   return { y: g.y, normal: g.solid ? { x: 0, y: 1, z: 0 } : sim.physics.terrain.normal(x, z) };
-});
+};
+vfx?.setGroundSampler?.(groundSampler);
+chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
 hud?.attach(sim.events);
 const post = components.createPost();
@@ -190,7 +192,7 @@ const loop = new Loop({
     const projectiles = sim.projectiles.map((p) => p.view());
     chars.syncProjectiles(projectiles, dt, t);
     vfx?.update(dt, views, t, projectiles, fire.views());
-    world.update(stage.camera, t, dt);
+    world.update(stage.camera, t, dt, views);
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
     hv.run = run.view(); // before the touch layer: it hides its buttons on the end screens
