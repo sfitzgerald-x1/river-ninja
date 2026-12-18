@@ -17,6 +17,8 @@ export class Silks {
   arc = 0;
   private previous?: CharacterView['anim'];
   private baseY?: number;
+  private hoverY?: number;
+  private startArc = 0;
   private release = 0;
   private startLift = 0;
   private clock = 0;
@@ -37,29 +39,43 @@ export class Silks {
     if (a !== this.previous) {
       this.release = this.sweep;
       this.startLift = this.lift;
+      this.startArc = this.arc;
     }
     this.previous = a;
-    if (v.grounded) this.baseY = v.pos.y;
+    if (v.grounded) {
+      this.baseY = v.pos.y;
+      this.hoverY = undefined;
+    }
     this.arc = 0;
     if (a === 'cast') {
-      this.baseY = v.pos.y - 2.5;
+      this.hoverY = v.pos.y;
       this.lift = 1;
       this.sweep = smoothstep(0, 0.61, v.animProgress);
       this.arc = Math.sin(Math.PI * this.sweep);
     } else if (a === 'levitate') {
       const down = v.vel.y < 0;
-      // If first seen mid-flight, infer the takeoff plane from the
-      // ease-out rise / ease-in descent. A stationary hover is fully up.
-      if (v.vel.y === 0) this.baseY = v.pos.y - 2.5;
-      this.baseY ??= v.pos.y - 2.5 * (1 - (down ? v.animProgress : 1 - v.animProgress) ** 2);
-      const height = clamp((v.pos.y - this.baseY) / 2.5, 0, 1);
-      this.lift = 1 - smoothstep(0, 1, Math.sqrt(1 - height));
+      // Rise progress is normalized even under a low ceiling. Once stopped,
+      // record the actual apex, not an assumed excursion above the floor.
+      if (v.vel.y > 0) {
+        if (!v.animProgress) this.baseY = v.pos.y;
+        this.lift = smoothstep(0, 1, v.animProgress);
+      } else if (!down) {
+        this.hoverY = v.pos.y;
+        this.lift = 1;
+      } else {
+        // An actor first seen in midair has no measured takeoff plane.
+        let descent = v.animProgress;
+        if (this.baseY !== undefined && this.hoverY !== undefined && this.hoverY > this.baseY)
+          descent = Math.sqrt(clamp((this.hoverY - v.pos.y) / (this.hoverY - this.baseY), 0, 1));
+        this.lift = 1 - smoothstep(0, 1, descent);
+      }
       // Retract directly, without replaying the outgoing arc in reverse.
       this.sweep = this.release * (down ? this.lift : 1 - smoothstep(0, 0.28, v.animTime));
     } else {
       const dropping = a === 'fall' ? 1 - smoothstep(0, 0.38, v.animTime) : 0;
       this.lift = this.startLift * dropping;
       this.sweep = this.release * dropping;
+      this.arc = this.startArc * dropping;
     }
     const travel = this.root.distanceTo(v.pos);
     if (this.yaw !== undefined && travel < 1 && v.grounded) this.steps += travel;

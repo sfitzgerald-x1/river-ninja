@@ -2638,76 +2638,73 @@ describe('3D character renderer', () => {
     g.dispose();
     r.dispose();
   });
-  it.each([false, true])(
-    'keeps the Empress palms continuous through airborne recast and landing (broken=%s)',
-    (broken) => {
-      const rig = new Rig(library, 'shogun', 'dragonEmpress');
-      const v: CharacterView = {
-        ...hero(),
-        kind: 'shogun',
-        boss: 'dragonEmpress',
-        height: 1.8,
-        grounded: false,
-        anim: 'levitate',
-        telegraph: 'fire',
-      };
-      const silk = rig.silks!;
-      const palm = new T.Vector3(),
-        cuff = new T.Vector3();
-      const drop = broken ? 137 : 162,
-        land = drop + (broken ? 27 : 18);
-      for (let i = 0; i <= land; i++) {
-        const rising = i < 24,
-          charging = i < 96 || (i >= 117 && i < 141);
-        v.grounded = i === land;
-        v.anim = v.grounded
+  it.each([
+    [2.5, 162],
+    [2.5, 137],
+    [2.5, 103],
+    [1.35, 162],
+    [1.35, 103],
+  ])('keeps Empress palms continuous with a %f m rise, descent starting at tick %i', (rise, drop) => {
+    const rig = new Rig(library, 'shogun', 'dragonEmpress');
+    const v: CharacterView = {
+      ...hero(),
+      kind: 'shogun',
+      boss: 'dragonEmpress',
+      height: 1.8,
+      grounded: false,
+      anim: 'levitate',
+      telegraph: 'fire',
+    };
+    const silk = rig.silks!;
+    const palm = new T.Vector3(),
+      cuff = new T.Vector3();
+    // Tick 103 interrupts six ticks into release; 137 breaks the recharge.
+    const broken = drop !== 162,
+      land = drop + (broken ? 27 : 18);
+    for (let i = 0; i <= land; i++) {
+      const rising = i < 24,
+        charging = i < 96 || (i >= 117 && i < 141);
+      v.grounded = i === land;
+      v.anim = v.grounded
+        ? broken
+          ? 'stagger'
+          : 'recover'
+        : i >= drop
           ? broken
-            ? 'stagger'
-            : 'recover'
-          : i >= drop
-            ? broken
-              ? 'fall'
-              : 'levitate'
-            : charging
-              ? 'levitate'
-              : 'cast';
-        const start = v.grounded ? land : i >= drop ? drop : i >= 141 ? 141 : i >= 117 ? 117 : i >= 96 ? 96 : 0;
-        v.animTime = (i - start) / 60;
-        v.telegraph = charging && i < drop ? 'fire' : undefined;
-        v.charge = v.telegraph ? (i < 96 ? Math.max(0, (i - 24) / 72) : (i - 117) / 24) : 0;
-        const descent = Math.max(0, (i - drop) / (land - drop));
-        v.animProgress = v.grounded
-          ? 0
-          : i >= drop
-            ? descent
-            : rising
-              ? i / 24
-              : charging
-                ? v.charge
-                : v.animTime / 0.35;
-        v.vel.y = rising ? 12.5 * (1 - i / 24) : v.grounded ? 0 : (-300 * descent) / (land - drop);
-        const height = (v.pos.y = 7 + 2.5 * (1 - (rising ? 1 - i / 24 : descent) ** 2));
-        rig.pose(v, FIXED_DT);
-        expect(v.pos.y).toBe(height);
-        if (i >= 24 && i <= drop) expect(silk.lift).toBeCloseTo(1, 5);
-        if (!broken && i === drop + 9) expect(silk.lift).toBeCloseTo(0.5, 5);
-        if (!v.grounded) expect(rig.parts.bootL.matrixWorld.determinant()).toBe(0);
-        const nextPalm = new T.Vector3(0, 0.035, 0.06).applyMatrix4(rig.parts.sword.matrixWorld);
-        const nextCuff = new T.Vector3().setFromMatrixPosition(rig.parts.upperL.matrixWorld);
-        if ((i >= 117 && i <= 141) || i >= drop) {
-          expect(nextPalm.distanceTo(palm), `palm tick ${i}`).toBeLessThan(0.055);
-          expect(nextCuff.distanceTo(cuff), `cuff tick ${i}`).toBeLessThan(0.065);
-        }
-        if (i === 117 || (!broken && i === drop)) expect(silk.sweep).toBe(1);
-        if (i === 135) expect(nextPalm.distanceTo(new T.Vector3(-0.407, 1.549, 0.368))).toBeLessThan(0.01);
-        palm.copy(nextPalm);
-        cuff.copy(nextCuff);
+            ? 'fall'
+            : 'levitate'
+          : charging
+            ? 'levitate'
+            : 'cast';
+      const start = v.grounded ? land : i >= drop ? drop : i >= 141 ? 141 : i >= 117 ? 117 : i >= 96 ? 96 : 0;
+      v.animTime = (i - start) / 60;
+      v.telegraph = charging && i < drop ? 'fire' : undefined;
+      v.charge = v.telegraph ? (i < 96 ? Math.max(0, (i - 24) / 72) : (i - 117) / 24) : 0;
+      const descent = Math.max(0, (i - drop) / (land - drop));
+      v.animProgress = v.grounded ? 0 : i >= drop ? descent : rising ? i / 24 : charging ? v.charge : v.animTime / 0.35;
+      v.vel.y = rising ? 5 * rise * (1 - i / 24) : v.grounded ? 0 : (-120 * rise * descent) / (land - drop);
+      const height = (v.pos.y = 7 + rise * (1 - (rising ? 1 - i / 24 : descent) ** 2));
+      rig.pose(v, FIXED_DT);
+      expect(v.pos.y).toBe(height);
+      if (i >= 24 && i <= drop) expect(silk.lift).toBeCloseTo(1, 5);
+      if (!broken && i === drop + 9) expect(silk.lift).toBeCloseTo(0.5, 5);
+      if (!v.grounded) expect(rig.parts.bootL.matrixWorld.determinant()).toBe(0);
+      const nextPalm = new T.Vector3(0, 0.035, 0.06).applyMatrix4(rig.parts.sword.matrixWorld);
+      const nextCuff = new T.Vector3().setFromMatrixPosition(rig.parts.upperL.matrixWorld);
+      if (i === 24 || (i >= 117 && i <= 141) || i >= drop) {
+        expect(nextPalm.distanceTo(palm), `palm tick ${i}`).toBeLessThan(0.055);
+        expect(nextCuff.distanceTo(cuff), `cuff tick ${i}`).toBeLessThan(0.065);
       }
-      expect(silk.lift).toBeCloseTo(0, 5);
-      expect(silk.wind).toBeGreaterThan(0);
-      rig.dispose();
-    },
-  );
+      if (i === 103 && drop === i) expect(silk.arc).toBeGreaterThan(0.95);
+      if ((i === 117 && drop > i) || (!broken && i === drop)) expect(silk.sweep).toBe(1);
+      if (i === 135) expect(nextPalm.distanceTo(new T.Vector3(-0.407, 1.549, 0.368))).toBeLessThan(0.01);
+      palm.copy(nextPalm);
+      cuff.copy(nextCuff);
+    }
+    expect(silk.lift).toBeCloseTo(0, 5);
+    expect(silk.wind).toBeGreaterThan(0);
+    rig.dispose();
+  });
   it('keeps both cleavers in their own hands and releases only the thrown one', () => {
     const r = new Rig(library, 'shogun', 'banditKing');
     const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6 };
