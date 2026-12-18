@@ -130,6 +130,42 @@ describe('GPU warm-up state handling', () => {
     expect(snapshot(w)).toEqual(before);
   });
 
+  it('a variant whose apply throws part-way is restored; variants sharing a material end in the original state', async () => {
+    const w = world();
+    const shared = new T.ShaderMaterial();
+    const other = new T.ShaderMaterial();
+    (w.hidden as T.Mesh).material = shared;
+    (w.shown as T.Mesh).material = other;
+    const { r } = fakeRenderer();
+    // each variant captures the state BEFORE its apply and restores exactly that
+    const variant = (name: string, mats: T.ShaderMaterial[], failAfter?: number) => {
+      let saved: [boolean, boolean][] = [];
+      return {
+        name,
+        apply: () => {
+          saved = mats.map((m) => [m.transparent, m.depthWrite]);
+          mats.forEach((m, i) => {
+            if (failAfter !== undefined && i === failAfter) throw new Error(`${name} apply failed`);
+            m.transparent = true;
+            m.depthWrite = false;
+          });
+        },
+        restore: () => saved.forEach(([t, d], i) => ((mats[i].transparent = t), (mats[i].depthWrite = d))),
+      };
+    };
+    const seen: boolean[][] = [];
+    const draw = () => seen.push([shared.transparent, other.transparent]);
+    await expect(
+      warmUp(r, w.scene, new T.PerspectiveCamera(), draw, [], [variant('first', [shared]), variant('second', [shared, other], 1)]),
+    ).rejects.toThrow('second apply failed');
+    expect(seen).toEqual([
+      [false, false], // the normal draw
+      [true, false], // the first variant's
+    ]);
+    // the second mutated the shared material before throwing: restored, and the first's restore left it original
+    expect([shared.transparent, shared.depthWrite, other.transparent, other.depthWrite]).toEqual([false, true, false, true]);
+  });
+
   it('restores all state when the draw throws mid-warm-up', async () => {
     const w = world();
     const before = snapshot(w);

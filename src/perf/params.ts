@@ -27,27 +27,61 @@ export interface KeyPress {
   every: number | null;
 }
 
-/** `KeyR@2/3,KeyX@5` → presses; each bad item is an error (left-hand KeyA–KeyZ, Digit0–9, Space, ShiftLeft, … codes). */
+/**
+ * Codes a key script may press: the game's held bindings (src/core/input.ts KEYMAP) except pause / debug (they would
+ * stop the run) and toggles (KeyC: a toggle has no hold). A test checks each is still bound there.
+ */
+export const SCRIPTABLE_KEYS: readonly string[] = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'KeyE', 'ControlLeft', 'KeyQ', 'KeyX', 'KeyR', 'KeyF'];
+
+/** `KeyR@2/3,KeyX@5` → presses. Every bad item is an error: empty entries, codes the game does not bind (or that
+ *  would pause it), bad times. Times count from when gameplay accepts input (after the spawn-in), not from the window. */
 export function parseKeys(raw: string, errors: string[]): KeyPress[] {
   const out: KeyPress[] = [];
-  for (const item of raw.split(',').map((x) => x.trim()).filter(Boolean)) {
+  if (raw.trim() === '') return out;
+  raw.split(',').forEach((part, i) => {
+    const item = part.trim();
+    if (!item) {
+      errors.push(`&keys entry ${i + 1} is empty`);
+      return;
+    }
     const m = /^([A-Za-z][A-Za-z0-9]*)@([0-9.eE+-]+)(?:\/([0-9.eE+-]+))?$/.exec(item);
     const at = m ? Number(m[2]) : NaN;
     const every = m?.[3] !== undefined ? Number(m[3]) : null;
     if (!m || !Number.isFinite(at) || at < 0 || (every !== null && !(Number.isFinite(every) && every >= 0.3))) {
       errors.push(`&keys item ${JSON.stringify(item)} must be Code@seconds[/every ≥ 0.3]`);
-      continue;
+      return;
+    }
+    if (!SCRIPTABLE_KEYS.includes(m[1])) {
+      errors.push(`&keys item ${JSON.stringify(item)}: ${m[1]} is not a scriptable game key (${SCRIPTABLE_KEYS.join(' ')})`);
+      return;
     }
     out.push({ code: m[1], at, every });
-  }
+  });
   return out;
 }
 
-/** Is a press of `k` held at sim time t (0.15 s presses)? */
+/** A press of `k` is held at t (0.15 s presses)? */
 export function keyHeldAt(k: KeyPress, t: number): boolean {
   if (t < k.at) return false;
   const local = k.every ? (t - k.at) % k.every : t - k.at;
   return local < 0.15;
+}
+
+/** One key state per code: entries for the same code MERGE (held while any of them is), so an overlapping entry's
+ *  release can never cut another's hold short, and a press is counted once per rising edge. */
+export function keyGroups(keys: readonly KeyPress[]): { code: string; presses: KeyPress[] }[] {
+  const by = new Map<string, KeyPress[]>();
+  for (const k of keys) {
+    const g = by.get(k.code);
+    if (g) g.push(k);
+    else by.set(k.code, [k]);
+  }
+  return [...by].map(([code, presses]) => ({ code, presses }));
+}
+
+export function codeHeldAt(g: { presses: readonly KeyPress[] }, t: number): boolean {
+  for (const k of g.presses) if (keyHeldAt(k, t)) return true;
+  return false;
 }
 
 /** Read and check the run's timing inputs; `errors` lists every bad one (values fall back to the defaults there). */

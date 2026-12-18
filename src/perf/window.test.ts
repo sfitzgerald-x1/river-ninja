@@ -182,3 +182,34 @@ describe('measurement window through the driver hooks', () => {
     expect(THREE.Material.prototype.customProgramCacheKey).toBe(ORIG);
   });
 });
+
+describe('the attack workload (cap.invulnerable)', () => {
+  it('an incoming hit LANDS (applied, damage dealt) but never kills; refill tops HP back up', async () => {
+    const { createPlayer } = await import('../mechanics/player');
+    const level = makeTestLevel();
+    const sim = new Sim(level);
+    const player = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw });
+    sim.add(player);
+    expect(cap.player).toBe(player);
+    sim.step(emptyInput(), FIXED_DT);
+    const ctx = sim.context(emptyInput(), FIXED_DT);
+    const blow = { attackerId: 99, kind: 'shogunHeavy' as const, damage: 50, knockback: { x: 0, y: 0, z: 0 }, pos: { ...player.pos }, heavy: true };
+    cap.invulnerable = true;
+    try {
+      const r = player.receiveHit(blow, ctx);
+      expect(r.applied).toBe(true); // it lands: the attacker's landed-hit logic runs as in play
+      expect(r.killed).toBe(false);
+      expect(player.alive()).toBe(true);
+      expect(player.hp()).toBe(player.maxHp());
+      (player as unknown as { health: { hp: number } }).health.hp = 1; // a hazard took pips
+      cap.refill();
+      expect(player.hp()).toBe(player.maxHp());
+    } finally {
+      cap.invulnerable = false;
+    }
+    // off (and past the landed hit's mercy window): the same blow kills
+    (player as unknown as { health: { invuln: number } }).health.invuln = 0;
+    const r = player.receiveHit({ ...blow }, ctx);
+    expect(r.killed).toBe(true);
+  });
+});

@@ -34,6 +34,8 @@ export interface WarmStats {
  * A material STATE that only appears in play (e.g. a held Phase turning the player's coats translucent: `transparent`
  * is part of three's program key, so the first Phase compiled 5 programs mid-fight). `apply` switches it on, `restore`
  * puts it back; the warm-up draws the scene once per variant, so its programs exist before spawn.
+ * `restore` runs even when `apply` threw part-way, so it must tolerate a partial apply: put back the state captured
+ * BEFORE apply (not undo apply's steps).
  */
 export interface WarmVariant {
   name: string;
@@ -149,11 +151,11 @@ export async function warmUp(renderer: WarmRenderer, scene: THREE.Scene, camera:
     );
   // 4. play-only material states: one draw each, the state restored whatever happens
   for (const v of variants) {
-    v.apply();
     try {
+      v.apply();
       withExposure(renderer, [scene], draw, stats);
     } finally {
-      v.restore();
+      v.restore(); // (after a partial apply too)
     }
   }
   const p2 = renderer.info.programs?.length ?? 0;

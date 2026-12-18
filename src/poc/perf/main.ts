@@ -15,7 +15,9 @@ import { EntryArrival, Rail, lookAround, railSections, resolveSection, sectionAt
 import { stressFoliage } from '../../perf/stress';
 import { frames, warmUp, type WarmExtra, type WarmStats } from '../../perf/warmup';
 import { describeError, guardRun, measureWindow } from '../../perf/window';
-import { keyHeldAt, readRunParams, runDeadline } from '../../perf/params';
+import { codeHeldAt, keyGroups, readRunParams, runDeadline } from '../../perf/params';
+import { pickArenaBoss, StandPoint } from '../../perf/engage';
+import type { Solid } from '../../core/contract';
 import { InkCharacterRenderer } from '../../render/characters';
 
 const q = new URLSearchParams(location.search);
@@ -208,9 +210,16 @@ void (async () => {
   probe.where = hold > 0 ? 'arena hold' : section.name;
   whereByFrame.push({ frame: startFrame, where: probe.where });
   const arrival = target ? new EntryArrival(rail.point(target.entryAt)) : null;
-  const keyDown = keys.map(() => false);
-  let engagedId = -1;
-  const fight = { presses: 0, hits: 0, telegraphs: 0, groundTells: 0, abilitiesUsed: 0, fireZones: 0, bossEngaged: 0 };
+  // key presses: one state per code (same-code entries merge); their clock starts when gameplay accepts input
+  const groups = keyGroups(keys);
+  const keyDown = groups.map(() => false);
+  let keyT0 = -1;
+  // engage: the INTENDED arena boss (the boss actor nearest the arena start), and a hazard-safe stand point by him
+  const arenaBoss = engage && hold > 0 ? pickArenaBoss(sim.actors, player) : null;
+  if (engage && hold > 0 && !arenaBoss) throw new Error('perf: &engage=1 found no arena boss near the start');
+  const stand = new StandPoint(sim.physics, sim.level);
+  const groundOut: { y: number; solid: Solid | null } = { y: 0, solid: null }; // (reused: the driver allocates nothing per step)
+  const fight = { presses: 0, hits: 0, telegraphs: 0, groundTells: 0, abilitiesUsed: 0, fireZones: 0, bossEngaged: 0, standFallbacks: 0 };
   sim.events.on('hit', () => run.active && fight.hits++);
   sim.events.on('enemyTelegraph', () => run.active && fight.telegraphs++);
   sim.events.on('groundTell', () => run.active && fight.groundTells++);
@@ -228,34 +237,38 @@ void (async () => {
       player.vel.x = player.vel.y = player.vel.z = 0;
       return;
     }
-    // scripted key presses (abilities: X Berserk, R Fire, F Phase), as the keyboard would send them
-    for (let i = 0; i < keys.length; i++) {
-      const down = keyHeldAt(keys[i], simT);
-      if (down !== keyDown[i]) {
-        keyDown[i] = down;
-        window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code: keys[i].code, bubbles: true }));
-        if (down) fight.presses++;
+    // the attack workload: HP refilled every step (hits land and hazards bite, but the run never ends in a death)
+    if (cap.invulnerable) cap.refill();
+    // scripted key presses (abilities: X Berserk, R Fire, F Phase), as the keyboard would send them; their clock
+    // starts on the first step the player is out of the spawn-in (the game ignores input before that)
+    if (groups.length && keyT0 < 0 && !(player as { spawning?: boolean }).spawning) keyT0 = simT;
+    if (keyT0 >= 0)
+      for (let i = 0; i < groups.length; i++) {
+        const down = codeHeldAt(groups[i], simT - keyT0);
+        if (down !== keyDown[i]) {
+          keyDown[i] = down;
+          window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code: groups[i].code, bubbles: true }));
+          if (down) fight.presses++;
+        }
       }
-    }
     if (hold > 0) {
       // stand at the spawn (or, engaged, 6 m from the arena's boss, following it) and look around
       let px = startPos.x;
       let pz = startPos.z;
-      if (engage) {
-        let boss: (typeof sm.actors)[number] | null = null;
-        for (const a of sm.actors)
-          if (a !== player && a.faction !== player.faction && a.alive() && Math.hypot(a.pos.x - startPos.x, a.pos.z - startPos.z) < 70 && (!boss || a.maxHp() > boss.maxHp())) boss = a;
-        if (boss) {
-          // 6 m IN FRONT of him (inside his sight cone: a boss that engages on sight sees the player at once; once
-          // engaged he turns to face the player, so this follows the fight round)
-          px = boss.pos.x + Math.sin(boss.yaw) * 6;
-          pz = boss.pos.z + Math.cos(boss.yaw) * 6;
-          engagedId = boss.id;
-        }
+      let py = -Infinity;
+      if (arenaBoss?.actor.alive()) {
+        // 6 m in front of him (inside his sight cone; engaged, he turns to face the player, so this follows the fight
+        // round), or the nearest hazard-safe point round him (no kill volume, deep water or solid; on his floor)
+        const p = stand.near(arenaBoss.actor.pos, arenaBoss.actor.yaw);
+        if (p) {
+          px = p.x;
+          pz = p.z;
+          py = p.y;
+        } else fight.standFallbacks++;
       }
       player.pos.x = px;
       player.pos.z = pz;
-      player.pos.y = sm.physics.groundHeight(px, pz, player.pos.y + 2.5).y;
+      player.pos.y = py > -Infinity ? py : sm.physics.groundHeight(px, pz, player.pos.y + 2.5, groundOut).y;
       player.vel.x = player.vel.z = 0;
       if (simT >= hold) run.finished = true;
       return;
@@ -329,8 +342,17 @@ void (async () => {
   const report = buildReport(probe, startFrame, end, `${levelName}${foliage ? ` +foliage×${foliage}` : ''} run @ ${speed} m/s, ${innerWidth}×${innerHeight}×${devicePixelRatio}`, where);
   report.heap.allocMBps = (probe.allocMB - allocStart) / Math.max(0.001, report.durationS);
   if (target) report.until = { ...target };
-  const eb = sim.actors.find((a) => a.id === engagedId);
-  report.fight = { ...fight, engaged: eb ? `${eb.kind} #${eb.id} hp ${eb.hp().toFixed(0)}/${eb.maxHp().toFixed(0)}` : null };
+  if (arenaBoss || keys.length) {
+    const eb = arenaBoss?.actor;
+    report.fight = {
+      workload: arenaBoss
+        ? 'INVULNERABLE ATTACK WORKLOAD (not a representative fight): the arena boss attacks a player held at a hazard-safe point; hits land (hurt, knockback, the attacker sees them land) and HP refills every step'
+        : 'scripted keys',
+      ...fight,
+      keyClockStart: keyT0,
+      boss: eb ? `${arenaBoss!.id} (${eb.kind} #${eb.id}) hp ${eb.hp().toFixed(0)}/${eb.maxHp().toFixed(0)}` : null,
+    };
+  }
   // program re-keys during the run, per frame, named by the objects that use each material
   const users = new Map<unknown, string[]>();
   cap.scene?.traverse((o) => {

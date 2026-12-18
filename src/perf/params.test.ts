@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { keyHeldAt, readRunParams, runDeadline } from './params';
+import { SCRIPTABLE_KEYS, codeHeldAt, keyGroups, keyHeldAt, readRunParams, runDeadline } from './params';
 
 const read = (s: string) => readRunParams(new URLSearchParams(s));
 
@@ -41,11 +41,42 @@ describe('scripted key presses', () => {
     const r = readRunParams(new URLSearchParams('keys=KeyR@2/3,KeyX@5'));
     expect(r.errors).toEqual([]);
     expect(r.params.keys).toEqual([{ code: 'KeyR', at: 2, every: 3 }, { code: 'KeyX', at: 5, every: null }]);
-    for (const bad of ['KeyR', 'KeyR@x', 'KeyR@-1', 'KeyR@1/0.1', 'KeyR@1/Infinity', '@3']) expect(readRunParams(new URLSearchParams(`keys=${bad}`)).errors, bad).toHaveLength(1);
+    for (const bad of ['KeyR', 'KeyR@x', 'KeyR@-1', 'KeyR@1/0.1', 'KeyR@1/Infinity', '@3', 'KeyRR@3', 'Tab@1', 'KeyC@1', 'KeyR@1,', ',KeyR@1', 'KeyR@1,,KeyX@2'])
+      expect(readRunParams(new URLSearchParams(`keys=${encodeURIComponent(bad)}`)).errors, bad).toHaveLength(1);
   });
   it('presses last 0.15 s, repeating', () => {
     const k = { code: 'KeyR', at: 2, every: 3 };
     expect([1.9, 2, 2.1, 2.2, 5.05, 5.2].map((t) => keyHeldAt(k, t))).toEqual([false, true, true, false, true, false]);
     expect(keyHeldAt({ code: 'KeyX', at: 5, every: null }, 8.05)).toBe(false);
+  });
+});
+
+describe('key script codes and overlaps', () => {
+  const src = Object.values(import.meta.glob('../core/input.ts', { query: '?raw', import: 'default', eager: true }))[0] as string;
+  const block = (name: string) => src.slice(src.indexOf(`const ${name}`), src.indexOf('};', src.indexOf(`const ${name}`)));
+  it('every scriptable code is a held game binding (not pause / debug / a toggle)', () => {
+    const keymap = block('KEYMAP');
+    for (const code of SCRIPTABLE_KEYS) {
+      const m = new RegExp(`\\b${code}: '([a-z0-9]+)'`).exec(keymap);
+      expect(m, code).not.toBeNull();
+      expect(['pause', 'debug']).not.toContain(m![1]);
+      expect(block('TOGGLES')).not.toContain(code);
+    }
+  });
+  it('entries for the same code merge into one key state (no early release, one count per rising edge)', () => {
+    const g = keyGroups([{ code: 'KeyR', at: 1, every: null }, { code: 'KeyR', at: 1.1, every: null }, { code: 'KeyX', at: 1, every: null }]);
+    expect(g.map((x) => x.code)).toEqual(['KeyR', 'KeyX']);
+    const r = g[0];
+    // held 1.0 … 1.25 continuously (the first entry's release at 1.15 does not cut the second's hold)
+    const states = [0.95, 1, 1.1, 1.16, 1.2, 1.26].map((t) => codeHeldAt(r, t));
+    expect(states).toEqual([false, true, true, true, true, false]);
+    let edges = 0;
+    let prev = false;
+    for (let t = 0; t < 2; t += 1 / 60) {
+      const h = codeHeldAt(r, t);
+      if (h && !prev) edges++;
+      prev = h;
+    }
+    expect(edges).toBe(1);
   });
 });
