@@ -24,7 +24,8 @@ export interface Stage {
   beginOverlay(): CanvasRenderingContext2D;
 }
 
-export function createStage(parent: HTMLElement = document.body): Stage {
+/** Pass `signal` to remove the canvases and the resize listener on teardown (HMR). Renderer disposal stays with the caller. */
+export function createStage(parent: HTMLElement = document.body, signal?: AbortSignal): Stage {
   const canvas = document.createElement('canvas');
   canvas.id = 'game';
   canvas.tabIndex = 0;
@@ -91,7 +92,8 @@ export function createStage(parent: HTMLElement = document.body): Stage {
     stage.dpr = dpr;
     for (const fn of listeners) fn(w, h, dpr);
   };
-  window.addEventListener('resize', resize);
+  window.addEventListener('resize', resize, { signal });
+  signal?.addEventListener('abort', () => { canvas.remove(); overlay.remove(); }, { once: true });
   resize();
   canvas.focus();
   return stage;
