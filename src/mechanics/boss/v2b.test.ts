@@ -174,7 +174,9 @@ describe('N1 — wall stun includes exactly 45°', () => {
       const yaw = Math.PI + (deg * Math.PI) / 180;
       const bossPos = { x: -6, y: 0, z: -11 };
       const f = forwardFromYaw(yaw);
-      const h = harness({ bossPos, bossYaw: yaw, player: { x: bossPos.x + f.x * 8, y: 0, z: bossPos.z + f.z * 8 } }); // behind the wall
+      // the player stands BEHIND the wall, CLEAR of it (10 m along the dash: z ≈ −18, the wall's back face is z −16.5) —
+      // at 8 m his body overlapped the wall by 0.1–0.3 m, which a depenetrating core pushes out on the boss's side
+      const h = harness({ bossPos, bossYaw: yaw, player: { x: bossPos.x + f.x * 10, y: 0, z: bossPos.z + f.z * 10 } });
       toPhase(h, 2);
       h.boss.yaw = yaw;
       h.boss.debugStartAttack('thrust', h.ctx());
