@@ -227,7 +227,8 @@ export class PhysicsWorld {
 
   /** Zones overlapping `b` (optionally of one kind), in level order. Broad-phase: an 8 m grid of zone indices, rebuilt
    *  lazily whenever `level.zones` is replaced or changes length (the ascent has ≈ 1,080 zones; a linear scan per query
-   *  per actor per step showed). */
+   *  per actor per step showed). To edit a zone's bounds or reorder zones at runtime, REPLACE `level.zones` with a new
+   *  array (in-place edits of the same length are not seen by the grid). */
   zonesAt(b: Box3, kind?: ZoneKind): Zone[] {
     const zs = this.level.zones;
     const out: Zone[] = [];
@@ -267,6 +268,10 @@ export class PhysicsWorld {
       this.zoneGridOf = zs;
       this.zoneGridLen = zs.length;
       this.zoneMarks = new Uint32Array(zs.length);
+      this.zoneStamp = 0;
+    }
+    if (this.zoneStamp === 0xffffffff) {
+      this.zoneMarks.fill(0); // Uint32Array marks would truncate a larger stamp: wrap around safely
       this.zoneStamp = 0;
     }
     const st = ++this.zoneStamp;

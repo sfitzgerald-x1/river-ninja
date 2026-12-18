@@ -364,5 +364,23 @@ describe('zone broad-phase', () => {
     expect(physics.inZone(late, 'killVolume')).toBe(false);
     level.zones.push({ id: 99_999, kind: 'killVolume', box: late }); // added after construction
     expect(physics.inZone(late, 'killVolume')).toBe(true);
+    // same-length REPLACEMENT (the documented way to edit bounds) is seen too
+    const moved = box3(600, -2, 600, 604, 3, 604);
+    level.zones = level.zones.map((zn) => (zn.id === 99_999 ? { ...zn, box: moved } : zn));
+    expect(physics.inZone(late, 'killVolume')).toBe(false);
+    expect(physics.inZone(moved, 'killVolume')).toBe(true);
+  });
+
+  it('the dedupe stamp wraps at 2^32 without returning a multi-cell zone more than once (review #47)', async () => {
+    const { makeTestLevel } = await import('./testLevel');
+    const { PhysicsWorld } = await import('./physics');
+    const { box3 } = await import('./math');
+    const level = makeTestLevel();
+    level.zones = [{ id: 1, kind: 'grass', box: box3(0, -1, 0, 40, 2, 40) }]; // spans 5 × 5 cells
+    const physics = new PhysicsWorld(level);
+    const q = box3(-1, 0, -1, 41, 1, 41);
+    expect(physics.zonesAt(q)).toHaveLength(1); // builds the grid
+    (physics as unknown as { zoneStamp: number }).zoneStamp = 0xffffffff - 1;
+    for (let i = 0; i < 4; i++) expect(physics.zonesAt(q)).toHaveLength(1);
   });
 });
