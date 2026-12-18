@@ -980,3 +980,22 @@ describe('MOTOR_REACH.lip: the highest top reached by distance', () => {
     for (let d = 0; d < 29; d += 0.5) expect(lipReach(d + 0.5)).toBeLessThanOrEqual(lipReach(d) + 1e-9);
   });
 });
+
+import { WALL_RUN_CONTAINMENT, WALL_RUN_DESIGN, WALL_RUN_MEASURED, wallBridgeReach } from './wallReach';
+describe('wall-run reach (shared/wallReach.ts)', () => {
+  it('the design numbers sit inside the measured comfortable values, and the bridge reach covers the measured maxima', () => {
+    const m = WALL_RUN_MEASURED;
+    expect(WALL_RUN_DESIGN.required.gorgeRunSpeed).toBeLessThanOrEqual(m.gorge.run.same.run.comfortable);
+    expect(WALL_RUN_DESIGN.required.gorgeSprint).toBeLessThanOrEqual(m.gorge.run.same.sprint.comfortable);
+    expect(WALL_RUN_DESIGN.required.kickAwaySame).toBeLessThanOrEqual(m.kickAway.kick.same.comfortable);
+    expect(WALL_RUN_DESIGN.required.jumpOffSame).toBeLessThanOrEqual(m.jumpOff.run.same.comfortable);
+    expect(WALL_RUN_DESIGN.optional.gorgeFull).toBeLessThanOrEqual(m.gorge.full.same.run.comfortable);
+    expect(wallBridgeReach(0)).toBeGreaterThanOrEqual(m.gorge.full.same.jump.max);
+    expect(wallBridgeReach(2)).toBeGreaterThanOrEqual(m.gorge.full.down2.jump.max);
+    expect(wallBridgeReach(4)).toBeGreaterThan(wallBridgeReach(2));
+    expect(wallBridgeReach(-3)).toBe(wallBridgeReach(0)); // a far side up to 4 m higher: the level value (conservative)
+    expect(wallBridgeReach(-5)).toBe(0);
+    expect(WALL_RUN_CONTAINMENT.lineClearance).toBeGreaterThan(WALL_RUN_CONTAINMENT.topMantle);
+    expect(m.slot.maxFeet).toBeLessThanOrEqual(WALL_RUN_CONTAINMENT.liftCap);
+  });
+});
