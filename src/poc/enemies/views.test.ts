@@ -21,7 +21,7 @@ describe('POC views (S7)', () => {
     sim.add(b);
     sim.step(emptyInput(), FIXED_DT);
     const ctx = sim.context(emptyInput(), FIXED_DT);
-    deliverHit(ctx, a, makeHit(player, a, { kind: 'swipe', damage: 99, knockback: 0 }));
+    deliverHit(ctx, a, makeHit(player, a, { kind: 'swipe', damage: NINJA.hp, knockback: 0 }));
     deliverHit(ctx, b, makeHit(player, b, { kind: 'assassination', damage: COMBAT.assassinDamage, knockback: 0, heavy: true }));
     sim.step(emptyInput(), FIXED_DT);
     expect(renderableViews(sim.actors).map((v) => v.anim)).toEqual(expect.arrayContaining(['dead', 'assassinated']));

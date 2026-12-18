@@ -21,6 +21,8 @@ export class Squad {
   readonly melee = new Set<number>();
   /** Ids holding a throw token (≤ NINJA.throwTokens). */
   readonly throwers = new Set<number>();
+  /** Id climbing toward the player (at most NINJA_AI-wide one per squad: the third token type). */
+  readonly climbers = new Set<number>();
   /** Ids currently circling the player on the ring. */
   readonly ringers = new Set<number>();
   /** Last ring slot handed to each ringer (debug draw, tests). */
@@ -42,6 +44,7 @@ export class Squad {
     this.prune(this.melee);
     if (this.melee.size >= NINJA.meleeTokens) return false;
     this.throwers.delete(id);
+    this.climbers.delete(id);
     this.melee.add(id);
     this.leaveRing(id);
     return true;
@@ -53,9 +56,25 @@ export class Squad {
     this.prune(this.throwers);
     if (this.throwers.size >= NINJA.throwTokens) return false;
     this.melee.delete(id);
+    this.climbers.delete(id);
     this.throwers.add(id);
     this.leaveRing(id);
     return true;
+  }
+
+  /** Take (or keep) the squad's single climb token. Exclusive with the attack tokens. */
+  requestClimb(id: number): boolean {
+    if (this.climbers.has(id)) return true;
+    this.prune(this.climbers);
+    if (this.climbers.size >= 1) return false;
+    this.melee.delete(id);
+    this.throwers.delete(id);
+    this.climbers.add(id);
+    this.leaveRing(id);
+    return true;
+  }
+  releaseClimb(id: number): void {
+    this.climbers.delete(id);
   }
 
   releaseMelee(id: number): void {
@@ -72,6 +91,7 @@ export class Squad {
   release(id: number): void {
     this.releaseMelee(id);
     this.releaseThrow(id);
+    this.releaseClimb(id);
     this.leaveRing(id);
   }
 

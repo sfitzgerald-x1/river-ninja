@@ -7,6 +7,10 @@ import { box3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
+import { createCombatKit } from '../combat';
+import { createPlayer } from '../player';
+import type { ShurikenFactory } from '../shared/enemy';
+import type { PlayerActor } from '../shared/player';
 import { StubPlayer, stubShuriken } from '../shared/testing/stubs';
 import { createNinja, NinjaActor } from './index';
 
@@ -22,15 +26,30 @@ export function spawn(id: number, pos: Vec3, yaw: number, extra: Partial<EnemySp
 }
 
 /** Player first (update order), then ninjas. */
-export function setup(spawns: EnemySpawn[], playerAt: Vec3, level: Level = makeTestLevel(), playerYaw = 0) {
+function world<P extends PlayerActor>(spawns: EnemySpawn[], level: Level, player: P, shuriken: ShurikenFactory) {
   const sim = new Sim(level);
   const log: Logged[] = [];
   sim.events.onAny((type, p) => log.push({ type, p: p as Record<string, unknown>, time: sim.time }));
-  const player = new StubPlayer({ spawn: playerAt, yaw: playerYaw });
   sim.add(player);
-  const ninjas = spawns.map((s) => createNinja(s, level, { shuriken: stubShuriken }) as NinjaActor);
+  const ninjas = spawns.map((s) => createNinja(s, level, { shuriken }) as NinjaActor);
   for (const n of ninjas) sim.add(n);
-  const step = (input: InputState = emptyInput()) => sim.step(input, FIXED_DT);
+  // suite-wide invariant (user rule): every climb starts from the AIR — a 'jump' event by that ninja, then an airborne
+  // attach ('jump' anim, not grounded, on the step before the first 'climb' frame)
+  const prev = new Map<number, { anim: string; grounded: boolean }>();
+  let climbStarts = 0;
+  const step = (input: InputState = emptyInput()) => {
+    sim.step(input, FIXED_DT);
+    for (const n of ninjas) {
+      const v = n.view();
+      const p = prev.get(n.id);
+      if (v.anim === 'climb' && p && p.anim !== 'climb') {
+        climbStarts++;
+        const hopped = log.some((e) => e.type === 'jump' && e.p.id === n.id && e.time > sim.time - 1);
+        if (p.anim !== 'jump' || p.grounded || !hopped) throw new Error(`ninja ${n.id} attached to a face without a hop (prev ${p.anim}, grounded ${p.grounded}, jump event ${hopped})`);
+      }
+      prev.set(n.id, { anim: v.anim, grounded: v.grounded });
+    }
+  };
   const run = (seconds: number, input: InputState | ((t: number) => InputState) = emptyInput(), each?: () => void) => {
     const n = Math.round(seconds / FIXED_DT);
     for (let i = 0; i < n; i++) {
@@ -41,8 +60,20 @@ export function setup(spawns: EnemySpawn[], playerAt: Vec3, level: Level = makeT
   const ctx = () => sim.context(emptyInput(), FIXED_DT);
   const events = (type: keyof GameEvents, filter: (p: Record<string, unknown>) => boolean = () => true) => log.filter((e) => e.type === type && filter(e.p));
   const awarenessOf = (id: number) => events('awareness', (p) => p.enemyId === id).map((e) => ({ level: e.p.level as string, time: e.time }));
-  return { sim, log, player, ninjas, step, run, ctx, events, awarenessOf };
+  return { sim, log, player, ninjas, step, run, ctx, events, awarenessOf, climbStarts: () => climbStarts };
 }
+
+/** A world with the StubPlayer and stubShuriken (shared/testing). */
+export function setup(spawns: EnemySpawn[], playerAt: Vec3, level: Level = makeTestLevel(), playerYaw = 0) {
+  return world(spawns, level, new StubPlayer({ spawn: playerAt, yaw: playerYaw }), stubShuriken);
+}
+
+/** A world with the REAL player (createPlayer) wired to the REAL combat kit; ninjas throw the kit's shurikens. */
+export function setupReal(spawns: EnemySpawn[], playerAt: Vec3, level: Level = makeTestLevel(), playerYaw = 0) {
+  const kit = createCombatKit();
+  return world(spawns, level, createPlayer({ spawn: playerAt, yaw: playerYaw, combat: kit.combat }), kit.shuriken);
+}
+
 export type World = ReturnType<typeof setup>;
 
 /** Seconds until ninja `id` goes alert (Infinity within `max`). */
