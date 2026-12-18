@@ -48,7 +48,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.root.add(new T.HemisphereLight('#fffaf2', '#9dafc0', 1.96), sun, sun.target, this.sky, ...mountains(level));
     const wash = washMaterial(field, b, true);
     Object.assign(wash.uniforms, contact(level, field));
-    for (const tile of terrainTiles(ground(level.terrain, wash), 80)) {
+    for (const tile of terrainTiles(ground(level.terrain, wash, level.solids), 80)) {
       tile.receiveShadow = true;
       this.root.add(tile);
     }

@@ -63,6 +63,11 @@ const shadowVertex = `
   #include <shadowmap_pars_vertex>`;
 const cast = `
   vec4 worldPosition = vec4(p,1.);
+  // Welded solids have fragment normals only. Offset the shadow lookup
+  // toward the light and above the cap, without moving the visible geometry.
+  #ifdef WELDED
+    worldPosition.xyz+=sun*.024+vec3(0.,.014,0.);
+  #endif
   vec3 transformedNormal = normalMatrix*normal;
   #include <shadowmap_vertex>`;
 const shadowFragment = `
@@ -82,11 +87,12 @@ const shadowFragment = `
  * receive a second, much drier pass. All samples are world-anchored, even on merged props. */
 export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
   const material = new T.ShaderMaterial({
-    uniforms: uniforms(field, b), vertexColors: true, lights: true, fog: true, defines: terrain ? { TERRAIN: 1 } : {},
+    uniforms: uniforms(field, b), vertexColors: true, lights: true, fog: true, defines: terrain ? { TERRAIN: 1 } : { WELDED: 1 },
     vertexShader: `
       #include <fog_pars_vertex>
       ${shadowVertex}
       varying vec3 p,n,tint;
+      uniform vec3 sun;
       varying float finish;
       void main(){
         vec4 local=vec4(position,1.);
@@ -171,6 +177,12 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           float grey=dot(col,vec3(.27,.63,.10));
           if(col.r < col.g*3. || col.r < .18) col=mix(vec3(grey)*vec3(.94,.98,1.),col,.21);
           vec3 paperInk=loadInk(p*.32,col,col*vec3(.27,.34,.42),level,1.-facing);
+          if(finish<.5 && N.y>.88) {
+            // Broad horizontal landings need a lower-frequency mineral wash
+            // than vertical faces, not high-contrast crosshatching at grazing angles.
+            vec3 wet=col*(.81+.23*level+.34*pool+.24*grain);
+            paperInk=mix(paperInk,wet,.68);
+          }
           float streak=texture2D(field,p.xy*vec2(.64,.069)+p.zy*vec2(.6,.012)).g;
           paperInk*=1.-.89*smoothstep(.06,.25,.5-streak+.34*pool)*slope;
           float across=p.x+p.z;
