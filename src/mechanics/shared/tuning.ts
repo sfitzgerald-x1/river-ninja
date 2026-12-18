@@ -810,6 +810,33 @@ export const EMPRESS = {
   leash: 26,
 } as const;
 
+/**
+ * What the player's motor requires of a pose it will RETURN the player to after a hazard (kill volume, deep water, out
+ * of bounds) — and therefore what `validateLevel` must require of every authored anchor (player spawn, checkpoint,
+ * section start, shrine): a level whose anchors pass these can never reach the motor's lethal "no valid return pose".
+ * The motor (src/mechanics/player `placedSafe`) is the source of truth; these are its numbers (movement M-RETURN 6).
+ * An authored anchor is first moved to the ground under its centre.
+ */
+export const RETURN_POSE = {
+  radius: 0.35, // the standing body, as an axis-aligned box
+  height: 1.7,
+  footprint: 0.9, // support is sampled at the centre and four corners at ± footprint × radius (± 0.315 m)
+  killCutoffAbove: 2, // settled feet must be STRICTLY above level.bounds.min.y + this (so flat ground at y 0 needs bounds.min.y < −2)
+  minBoundsBelowGround: 3, // validator rule: level.bounds.min.y at least this far below the level's lowest walkable ground
+  supportReach: 0.3, // every footprint sample within this of the support top (a solid top or terrain)
+  solidCentreTol: 0.05, // on a static solid: the centre within this of its top
+  terrainNormalY: 0.8, // on terrain: the centre's normal y ≥ this (≈ 36.9°)
+  terrainSampleDrop: 0.5, // … and every sample within this of the top
+  maxLift: 0.4, // the footprint placement may raise the feet at most this above the ground under the centre (= the step height)
+  hazardMarginXZ: 0.5, // the standing box inflated by this sideways …
+  hazardMarginY: 0.1, // … and this below touches no kill volume or deep-water zone (so the centre is ≥ 0.85 m from a hazard sideways: an opening must be wider than 1.70 m)
+  dryAbove: 0.02, // feet above any water surface by more than this
+  settleTolY: 0.003, // one idle physics step moves the pose at most this vertically …
+  settleTolXZ: 0.002, // … and this horizontally
+  insideBounds: true, // the whole standing box inside level.bounds
+  bodiesIgnored: true, // a living body standing on an authored anchor does not invalidate it
+} as const;
+
 /** THE HOLLOW RONIN (boss 3; src/mechanics/ronin). Hard to hit except right after a teleport; three phantoms. */
 export const RONIN = {
   radius: 0.4,
