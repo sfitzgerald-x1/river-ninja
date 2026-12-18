@@ -30,7 +30,7 @@ import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
-import { yawToward } from '../shared/targeting';
+import { chestOf, yawToward } from '../shared/targeting';
 import { ARCHER, KNOCKDOWN, MOVE, NINJA, STEALTH } from '../shared/tuning';
 import { flightClear, flightPath, pathNearBoxes, solveShot, type ArrowShot } from './ballistics';
 import { shotBookFor, type ShotBook } from './shots';
@@ -66,6 +66,8 @@ export const ARCHER_AI = {
   // --- positioning ---
   replan: 0.4, // s between position searches
   flankMinRange: 9, // m: the closest a flank move after two sight-aborted draws goes (ARCHER has no minRange key)
+  flankMemory: 20, // s a tried flank point is not tried again (same last-known point)
+  flankMemoryCount: 4, // tried flank points remembered
   ringRadii: [2.5, 5, 8] as readonly number[], // m: candidate points around itself…
   ringBearings: 12, // …at this many bearings (+ its post + where it stands)
   farRadii: [11, 15] as readonly number[], // m: the wider ring searched when no near point has a line
@@ -227,6 +229,9 @@ export class ArcherActor implements EnemyActor {
   private endMember: SquadMember | null = null;
   /** The projectile id of this archer's arrow in flight (its landing ends when it resolves). */
   private arrowId: number | null = null;
+  /** The arrow itself (liveness: the jab waits on it, not on the estimate). */
+  private arrowProj: { alive(): boolean } | null = null;
+  private arrowTo = -Infinity;
   /** Consecutive draws aborted for sight (flickering concealment): two → stop redrawing from this spot. */
   private sightAborts = 0;
   /** A posted lookout that lost the player twice: it holds its post and watches the last-known point until then. */
@@ -521,7 +526,11 @@ export class ArcherActor implements EnemyActor {
           if (e.ownerId === this.playerId && (e.kind ?? 'shuriken') === 'shuriken') this.playerShots.add(e.projectileId);
         }),
         ctx.events.on('projectileImpact', (e) => {
-          if (e.projectileId === this.arrowId) this.unland('arrow'); // its arrow resolved
+          if (e.projectileId === this.arrowId) {
+            this.unland('arrow'); // its arrow resolved
+            this.book?.cancel(this.id);
+            this.arrowProj = null;
+          }
           if (!this.playerShots.delete(e.projectileId) || e.onEntity) return;
           if (dist3(e.pos, this.pos) <= STEALTH.noiseImpact) this.distraction = { ...e.pos };
         }),
@@ -537,7 +546,15 @@ export class ArcherActor implements EnemyActor {
     this.steer.tick(dt);
     this.wish = { x: 0, z: 0 };
 
-    if (this.landing && this.landing.to < ctx.time) this.unland(); // its arrow can no longer touch anyone
+    if (this.landing && this.landing.to < ctx.time) {
+      this.arrowTo = this.landing.to;
+      if (this.landing.key === 'arrow') this.book?.cancel(this.id);
+      this.unland(); // its arrow can no longer touch anyone
+    }
+    if (this.arrowProj && !this.arrowProj.alive()) {
+      this.arrowProj = null; // expired in flight
+      this.book?.cancel(this.id);
+    }
     if (this.dead) {
       this.deadTime += dt;
       this.integrate(ctx);
@@ -722,6 +739,8 @@ export class ArcherActor implements EnemyActor {
       else {
         const r = this.moveTo(ctx, this.post, NINJA.patrolSpeed * v, 0.25);
         if (r !== 'moving') {
+          // a POSTED lookout never redefines its post (it keeps walking back); others settle where they are blocked
+          if (r === 'blocked' && this.watch.length && distXZ(this.pos, this.post) > 1) return;
           if (r === 'blocked') this.post = { ...this.pos };
           this.returning = false;
           this.wantYaw = this.postYaw;
@@ -885,6 +904,8 @@ export class ArcherActor implements EnemyActor {
       let ok = d <= ARCHER.maxRange - 0.5 && ctx.physics.lineOfSight(bow, Pc) && !pathNearBoxes([bow, Pc], friends, ARCHER_AI.friendlyClear);
       // a perched archer holds its perch: it repositions along the top, never down a step
       if (ok && this.perched && c.pos.y < this.pos.y - MOVE.stepHeight) ok = false;
+      // a POSTED lookout repositions only on its post's surface
+      if (ok && this.watch.length && Math.abs(c.pos.y - this.post.y) > 0.3) ok = false;
       if (ok && c.travel > 0 && segPointDistXZ(this.pos, c.pos, P) < ARCHER.retreatWithin + 0.5) ok = false;
       this.candidates.push({ pos: c.pos, ok });
       if (!ok) continue;
@@ -978,7 +999,17 @@ export class ArcherActor implements EnemyActor {
     if (this.sightAborts >= 2) {
       this.sightAborts = 0;
       if (this.watch.length) this.watchLastUntil = ctx.time + ARCHER.watchDwell;
-      else this.relocate = this.flankPoint(ctx, P);
+      else {
+        this.relocate = this.flankPoint(ctx, P);
+        if (this.relocate) {
+          this.flankMoves++;
+          this.flanksTried.push({ pos: { ...this.relocate }, lk: { ...P }, at: ctx.time });
+        } else {
+          // no fresh safe flank point: watch the spot from here, then investigate it (on its own surface)
+          this.watchLastUntil = ctx.time + ARCHER.watchDwell;
+          this.investigateAfterWatch = true;
+        }
+      }
     }
     if (this.relocate) {
       // moving to a firing point off the old bearing (or closer): no draw until it gets there and sees him afresh
@@ -991,6 +1022,11 @@ export class ArcherActor implements EnemyActor {
     if (ctx.time < this.watchLastUntil) {
       this.role = 'perch';
       this.wantYaw = yawToward(this.pos, P);
+      return;
+    }
+    if (this.investigateAfterWatch) {
+      this.investigateAfterWatch = false;
+      this.becomeSearching(ctx); // walks to the last-known point (never off its surface: the per-tick guard) or home
       return;
     }
     // SHOOT when it can
@@ -1075,25 +1111,35 @@ export class ArcherActor implements EnemyActor {
    * After two sight-aborted draws: a firing point ≥ 30° off the current bearing round the last-known point, and closer
    * (down to ARCHER_AI.flankMinRange), reachable in a straight line on its surface; else a point straight in.
    */
-  private flankPoint(ctx: SimContext, P: Vec3): Vec3 {
+  private flankPoint(ctx: SimContext, P: Vec3): Vec3 | null {
+    // flank points tried recently for (about) this last-known position are not tried again
+    this.flanksTried = this.flanksTried.filter((f) => ctx.time - f.at < ARCHER_AI.flankMemory).slice(-ARCHER_AI.flankMemoryCount);
+    const fresh = (g: Vec3) => !this.flanksTried.some((f) => distXZ(f.lk, P) < 3 && distXZ(f.pos, g) < 2.5);
     const d = distXZ(this.pos, P);
     const r = Math.max(ARCHER_AI.flankMinRange, d - 5);
     const base = yawOf({ x: this.pos.x - P.x, y: 0, z: this.pos.z - P.z });
+    const reach = (g: Vec3): boolean => {
+      const len = distXZ(this.pos, g);
+      if (len < 1.5) return false; // not a move
+      const dir = { x: (g.x - this.pos.x) / len, y: 0, z: (g.z - this.pos.z) / len };
+      return this.walkLen(ctx.physics, this.pos, dir, len) >= len - ARCHER_AI.walkSample && segPointDistXZ(this.pos, g, P) >= ARCHER.retreatWithin + 0.5;
+    };
     for (const off of [30, -30, 45, -45, 60, -60]) {
       const f = forwardFromYaw(base + deg(off));
       const g = { x: P.x + f.x * r, y: this.pos.y, z: P.z + f.z * r };
-      const len = distXZ(this.pos, g);
-      if (len < 0.5) continue;
-      const dir = { x: (g.x - this.pos.x) / len, y: 0, z: (g.z - this.pos.z) / len };
-      if (this.walkLen(ctx.physics, this.pos, dir, len) < len - ARCHER_AI.walkSample) continue;
-      if (segPointDistXZ(this.pos, g, P) < ARCHER.retreatWithin + 0.5) continue;
-      return g;
+      if (reach(g) && fresh(g)) return g;
     }
     const dir = { x: (P.x - this.pos.x) / Math.max(0.01, d), y: 0, z: (P.z - this.pos.z) / Math.max(0.01, d) };
     const len = this.walkLen(ctx.physics, this.pos, dir, Math.max(0, d - r));
-    return { x: this.pos.x + dir.x * len, y: this.pos.y, z: this.pos.z + dir.z * len };
+    const g = { x: this.pos.x + dir.x * len, y: this.pos.y, z: this.pos.z + dir.z * len };
+    return reach(g) && fresh(g) ? g : null;
   }
   private relocate: Vec3 | null = null;
+  /** Flank points tried (S1): not retried for the same last-known point within flankMemory s. */
+  private flanksTried: { pos: Vec3; lk: Vec3; at: number }[] = [];
+  private investigateAfterWatch = false;
+  /** Flank moves started (tests). */
+  flankMoves = 0;
 
   /** Lead point for a perceived position / velocity over `horizon` s. */
   private leadPoint(chest: Vec3, vel: Vec3, horizon: number, jitter: number): Vec3 {
@@ -1272,6 +1318,20 @@ export class ArcherActor implements EnemyActor {
     if (!this.seen) return this.abortShot('sight');
     if (this.friendOnPath(ctx, bow, shot)) return this.abortShot('friendly');
     if (!flightClear(ctx.physics, bow, shot.vel, shot.flight, 0)) return this.abortShot('blocked'); // to the aim point itself
+    // B2: the reachable-contact window's EARLY bound from the player's distance NOW (he may have sprinted in since the
+    // lock); both reservations re-validated over the widened interval — if a squad-mate's slash now falls inside it the
+    // ARROW waits (abort 'spacing', redraw), never the other way round. The aim is not changed.
+    const p = ctx.player;
+    if (p && this.landing) {
+      const now = Math.max(0, dist3(bow, chestOf(p)) - BODY_SIZE.player.radius - ARCHER.arrowRadius);
+      const from = Math.min(this.landing.from, ctx.time + now / (ARCHER.arrowSpeed + MOVE.sprintSpeed) - FIXED_DT);
+      const to = this.landing.to;
+      if (from < this.landing.from - 1e-9) {
+        if (!this.book!.canLand(this.id, from, to, ARCHER.shotSpacing) || !this.mayLand(from, to)) return this.abortShot('spacing');
+        this.book!.reserve(this.id, from, to);
+        this.land('draw', from, to);
+      }
+    }
     const proj = throwShuriken(ctx, this.deps.shuriken, {
       kind: 'arrow',
       radius: ARCHER.arrowRadius,
@@ -1288,6 +1348,8 @@ export class ArcherActor implements EnemyActor {
     this.shotsFired++;
     this.sightAborts = 0;
     this.arrowId = proj.id;
+    this.arrowProj = proj;
+    this.arrowTo = this.landing ? this.landing.to : ctx.time;
     if (this.landing) this.landing.key = 'arrow';
     this.shot = 'release';
     this.shotT = 0;
@@ -1315,7 +1377,10 @@ export class ArcherActor implements EnemyActor {
   private tryJab(ctx: SimContext): void {
     const sq = this.squad!;
     const landAt = ctx.time + ARCHER.jabTelegraph;
-    if (this.landing) return; // its arrow is still in flight: the jab waits (one landing reservation at a time)
+    // the jab waits while its arrow is ALIVE (not on the estimate) — but no longer than the reserved interval's end + one
+    // step; and while any landing is held (one landing reservation at a time)
+    if (this.landing) return;
+    if (this.arrowProj && this.arrowProj.alive() && ctx.time <= this.arrowTo + FIXED_DT) return;
     if (!this.mayLand(landAt - FIXED_DT, landAt)) return;
     if (!sq.requestMelee(this.id)) return;
     this.holdsMelee = true;
@@ -1349,6 +1414,8 @@ export class ArcherActor implements EnemyActor {
   private releaseSquad(): void {
     this.abortShot('lost');
     this.unland(); // death / reset: every reservation of this archer is cancelled
+    this.book?.cancel(this.id);
+    this.arrowProj = null;
     this.releaseMelee();
     this.squad?.release(this.id);
   }
@@ -1373,7 +1440,10 @@ export class ArcherActor implements EnemyActor {
       sq.cancelSlash(this.id);
       sq.cancelSlash(this.end());
     }
-    const ok = sq.canSlash(this.id, from) && sq.canSlash(this.id, to);
+    // every squad-mate's slash at least slashSpacing from ANY instant of [from, to] (sampled finer than the spacing)
+    let ok = true;
+    for (let t = from; ok && t < to; t += 0.1) ok = sq.canSlash(this.id, t);
+    ok = ok && sq.canSlash(this.id, to);
     if (old) {
       sq.reserveSlash(this.id, old.from);
       sq.reserveSlash(this.end(), old.to);

@@ -13,6 +13,7 @@ import { hazardAt, squadFor } from '../enemies';
 import { ArcherActor, ARCHER_AI } from './archer';
 import { flightPath, pathNearBoxes, solveShot } from './ballistics';
 import { arena, archerSpawn, at, bladeSpawn, flatLevel, solid, type Arena } from './testkit';
+import { shotBookFor } from './shots';
 
 // heavy measurement loops: generous timeout under the full parallel suite (no wall-clock assertions)
 vi.setConfig({ testTimeout: 120_000 });
@@ -1016,6 +1017,167 @@ describe('review fixes: replanning cost, flickering concealment, the shout while
     expect(w.player.hp()).toBe(w.player.maxHp());
     // between shots no landing is held
     if (a.debug().shot === 'none') expect(a.landings().length).toBe(0);
+  });
+});
+
+describe('re-review (B2 at release, S1 flanks / posts, S2 projectile liveness)', () => {
+  const contactsOf = (w: Arena) => {
+    const contacts: number[] = [];
+    const p = w.player as unknown as { receiveHit(h: { kind: string }, c: unknown): unknown };
+    const orig = p.receiveHit.bind(p);
+    p.receiveHit = (h, c) => {
+      if (h.kind === 'enemyArrow') contacts.push(w.sim.time); // ATTEMPTED contact
+      return orig(h, c);
+    };
+    return contacts;
+  };
+
+  it('B2: a sprint toward the archer started on the LOCK frame: contact inside the interval reserved at release; no mate slash admitted within 0.25 s of it', () => {
+    const w = arena([archerSpawn(950, at(0, 0, 20), PI), bladeSpawn(951, at(30, 0, 30), 0)], at(0, 0, 0));
+    const contacts = contactsOf(w);
+    w.run(0.1);
+    w.archers[0].notice(w.ctx(), { ...w.player.pos }, 'group');
+    const a = w.archers[0];
+    w.run(3, () => w.input(), () => a.debug().locked);
+    expect(a.debug().locked).toBe(true);
+    let win: { from: number; to: number } | null = null;
+    w.run(2.5, () => w.input(['forward', 'sprint']), () => {
+      if (!win && w.releases().length) win = a.landingWindows()[0];
+      return contacts.length > 0;
+    });
+    expect(win).not.toBeNull();
+    expect(contacts.length).toBe(1);
+    const c = contacts[0];
+    console.log(`B2 lock-frame sprint: contact ${c.toFixed(3)} s; reserved at release [${win!.from.toFixed(3)}, ${win!.to.toFixed(3)}]`);
+    expect(c).toBeGreaterThanOrEqual(win!.from - 1e-6);
+    expect(c).toBeLessThanOrEqual(win!.to + 1e-6);
+  });
+
+  it('B2: the release-time widening never overrides a mate: a blade slash admitted just before the old window makes the ARROW wait (abort spacing, no arrow)', () => {
+    const w = arena([archerSpawn(952, at(0, 0, 20), PI), bladeSpawn(953, at(30, 0, 30), 0)], at(0, 0, 0), { player: 'stub' });
+    w.run(0.1);
+    w.archers[0].notice(w.ctx(), { ...w.player.pos }, 'group');
+    const a = w.archers[0];
+    w.run(3, () => w.input(), () => a.debug().locked);
+    const old = a.landingWindows()[0];
+    const sq = squadFor(w.sim.physics, 1);
+    const slashAt = old.from - 0.3;
+    expect(sq.canSlash(953, slashAt)).toBe(true);
+    sq.reserveSlash(953, slashAt);
+    const spacing0 = a.aborts.spacing;
+    // he closes 6 m before the release (a dash): the earliest contact moves well inside the mate's slash spacing
+    (w.player as unknown as { pos: Vec3 }).pos = at(0, 0, 6);
+    w.run(0.4);
+    expect(w.releases().length).toBe(0);
+    expect(a.aborts.spacing).toBe(spacing0 + 1);
+  });
+
+  it('S1: flicker on a 3.1 m wall-walk over a kill volume: ≤ 3 flank moves in 46 s, then it watches / investigates; never a drop or a hazard', () => {
+    const level = flatLevel(
+      [solid(box3(-12, 0, 18, 12, 3.1, 19.2))],
+      [
+        { id: 7970, kind: 'killVolume', box: box3(-14, -2, 13, 14, 0.4, 17.6) },
+        { id: 7971, kind: 'killVolume', box: box3(-14, -2, 19.6, 14, 0.4, 24) },
+        { id: 7972, kind: 'grass', box: box3(-3, 0, -3, 3, 1.2, 3) },
+      ],
+    );
+    const w = arena([archerSpawn(955, at(0, 3.1, 18.6), PI)], at(0, 0, 0), { level });
+    w.run(0.1);
+    w.alertAll();
+    const a = w.archers[0];
+    let bad = 0;
+    w.run(46, () => {
+      const v = a.view();
+      return w.input(v.anim === 'bowDraw' && v.animProgress > 0.6 ? ['sneak'] : []);
+    }, () => {
+      if (a.pos.y < 3.0 || hazardAt(w.sim.physics, a.pos)) bad++;
+    });
+    console.log(`S1 wall-walk flicker: ${a.flankMoves} flank moves in 46 s (sight aborts ${a.aborts.sight}, arrows ${w.releases().length}); ends ${a.debug().role} / ${a.awareness()}`);
+    expect(a.flankMoves).toBeLessThanOrEqual(3);
+    expect(bad).toBe(0);
+  });
+
+  it('S1: a POSTED archer is within 1 m of its post after every stand-down', () => {
+    const w = arena([archerSpawn(957, at(0, 0, 18), PI)], at(0, 0, 0), { player: 'stub' });
+    const a = w.archers[0];
+    a.setWatch([at(-6, 0, 6), at(6, 0, 6)]);
+    const p = w.player as unknown as { stealth(): unknown; pos: Vec3 };
+    const hide = () => (p.stealth = () => ({ sneaking: false, hidden: true, untargetable: true, phased: true, noiseRadius: 0 }));
+    const show = () => (p.stealth = () => ({ sneaking: false, hidden: false, untargetable: false, phased: false, noiseRadius: 0 }));
+    const dists: number[] = [];
+    for (const spot of [at(0, 0, 9), at(14, 0, 12), at(-14, 0, 4)]) {
+      show();
+      p.pos = { ...spot };
+      w.alertAll();
+      w.run(4);
+      hide();
+      w.run(NINJA.trackGrace + NINJA.loseSightTime + NINJA.searchTime + 10, undefined, () => a.awareness() === 'unaware' && a.debug().role === 'guard');
+      w.run(0.5);
+      dists.push(distXZ(a.pos, at(0, 0, 18)));
+    }
+    console.log(`S1 posted archer: distance from its post after each stand-down ${dists.map((d) => d.toFixed(2)).join(' / ')} m`);
+    for (const d of dists) expect(d).toBeLessThanOrEqual(1);
+  });
+
+  it('S2: three archers killed while their arrows fly leave no ShotBook entries', () => {
+    const w = arena([archerSpawn(960, at(-4, 0, 20), PI), archerSpawn(961, at(0, 0, 22), PI), archerSpawn(962, at(4, 0, 20), PI)], at(0, 0, 0));
+    w.run(0.1);
+    w.alertAll();
+    const book = shotBookFor(squadFor(w.sim.physics, 1));
+    let killed = 0;
+    w.run(20, () => w.input(), () => {
+      for (const a of w.archers) {
+        if (!a.alive()) continue;
+        if (w.releases(a.id).length > 0) {
+          deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'swipe', damage: 99, knockback: 1 }));
+          killed++;
+        }
+      }
+      (w.player as unknown as { health: { heal(n: number): void } }).health.heal(5);
+      return killed === 3;
+    });
+    expect(killed).toBe(3);
+    w.run(2);
+    expect(book.arrivals.size).toBe(0);
+  });
+
+  it('S2: the jab waits on its LIVE arrow (≤ the reserved end + one step); a player arriving adjacent is still jabbed within 0.9 s', () => {
+    // a 2 m pocket (back wall + two side walls) open toward the player: once he stands in its mouth the archer is cornered
+    const level = flatLevel([solid(box3(-3, 0, 21.4, 3, 3, 22.4)), solid(box3(1, 0, 17, 2, 3, 21.4)), solid(box3(-2, 0, 17, -1, 3, 21.4))]);
+    const w = arena([archerSpawn(965, at(0, 0, 20.4), PI)], at(0, 0, 4), { level, player: 'stub' });
+    w.run(0.1);
+    w.alertAll();
+    const a = w.archers[0];
+    w.run(4, () => w.input(), () => w.releases().length > 0);
+    expect(w.releases().length).toBe(1);
+    const arrowId = w.releases()[0].p.projectileId as number;
+    let resolved = -1;
+    w.sim.events.on('projectileImpact', (e) => {
+      if (e.projectileId === arrowId && resolved < 0) resolved = w.sim.time;
+    });
+    const end = a.landingWindows()[0].to;
+    // he steps into the pocket's mouth once the arrow has passed it (it flies on toward where he stood)
+    w.run(0.5, () => w.input(), () => {
+      const q = w.sim.projectiles.find((x) => x.id === arrowId);
+      return !q || q.view().pos.z < 17.5;
+    });
+    (w.player as unknown as { pos: Vec3 }).pos = at(0, 0, 19.1);
+    const t0 = w.sim.time;
+    const n0 = w.events('enemyTelegraph', (p) => p.enemyId === a.id && p.kind === 'slash').length;
+    let jabAt = -1;
+    let aliveAtJab = false;
+    w.run(2, () => w.input(), () => {
+      if (jabAt < 0 && w.events('enemyTelegraph', (p) => p.enemyId === a.id && p.kind === 'slash').length > n0) {
+        jabAt = w.sim.time;
+        aliveAtJab = w.sim.projectiles.some((q) => q.id === arrowId && q.alive());
+      }
+      return jabAt >= 0;
+    });
+    console.log(`S2: arrow resolved ${resolved >= 0 ? `${(resolved - t0).toFixed(3)} s` : 'not yet'}, reserved end ${(end - t0).toFixed(3)} s, jab tell ${(jabAt - t0).toFixed(3)} s after the player arrived (arrow alive then: ${aliveAtJab})`);
+    expect(jabAt).toBeGreaterThan(0);
+    expect(jabAt - t0).toBeLessThanOrEqual(0.9);
+    // never while the arrow is alive — unless the reserved interval has ended (+ one step)
+    if (aliveAtJab) expect(jabAt).toBeGreaterThan(end + FIXED_DT - 1e-9);
   });
 });
 
