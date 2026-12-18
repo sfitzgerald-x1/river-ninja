@@ -48,6 +48,10 @@ export const LOCAL = {
   climbLeapTime: 0.2,
   /** Body top sits this far below the ledge top while hanging. */
   hangDrop: 0.1,
+  /** R7 standing: the share of the footprint that must be supported, the narrowest contributing top, the terrain grid. */
+  standMinArea: 0.15,
+  standMinWidth: 0.12,
+  standGrid: 15,
   /** s a released key of a held keyboard diagonal still counts (M-8DIR: no facing snap on a two-key release). */
   keyReleaseGrace: 0.07,
   /** rad/s: the minimum (linear) body turn onto the heading for keyboard input — 45° in ≈ 0.065 s. */
@@ -2009,6 +2013,11 @@ export class Motor implements MotorView {
       this.height = this.mantleH;
       this.crouched = this.mantleH < STAND_HEIGHT;
       const keep = this.vaulting || k.stick.y > 0.5 || k.wishMag > 0.5;
+      const wasVault = this.vaulting;
+      const start = path[0];
+      // (R7) the COMPLETION tick validates the support too: a mantle whose landing is gone grants no rise — back to the
+      // approach side (unoccupied, outside hazards) or the safe-ground fallback, never finished in the air up there
+      if (!wasVault && to.y > start.y + 0.3 && (this.supportUnder(to) === null || !this.standable(to))) return this.abortMantle(true);
       this.vel.x = keep ? this.mantleExit.x : 0;
       this.vel.z = keep ? this.mantleExit.z : 0;
       this.vel.y = 0;
@@ -2072,13 +2081,17 @@ export class Motor implements MotorView {
     // that is free NOW; failing that, the validated safe-ground fallback (review S2). `approachSide`: the landing is
     // gone or unsafe — back to where the move started (the approach side), so the aborted move grants no rise
     const ph = this.ctx.physics;
-    const free = (q: Vec3) => ph.isFree(this.bounds(this.mantleH, q)) && !this.inHazard(this.bounds(this.mantleH, q)); // (D2)
+    // (R7: a candidate must also be unoccupied by a living body; an approach-side return never keeps height above the
+    //  move's start — when the start is covered the fallback is safe ground, not a higher pose on the path)
+    const free = (q: Vec3) => ph.isFree(this.bounds(this.mantleH, q)) && !this.inHazard(this.bounds(this.mantleH, q)) && !this.occupied(q, this.mantleH); // (D2)
+    const startY = this.mantlePath.length ? this.mantlePath[0].y : -Infinity;
+    const low = (q: Vec3) => !approachSide || q.y <= startY + 0.05;
     let back: Vec3 | null = approachSide && this.mantlePath.length && free(this.mantlePath[0]) ? { ...this.mantlePath[0] } : null;
-    if (!back) back = free(this.lastValid) ? { ...this.lastValid } : null;
+    if (!back && low(this.lastValid)) back = free(this.lastValid) ? { ...this.lastValid } : null;
     if (!back && this.mantlePath.length) {
       for (let s = this.mantleS; s >= -EPS && !back; s -= LOCAL.pathSample) {
         const q = this.pathAt(Math.max(0, s));
-        if (free(q)) back = q;
+        if (low(q) && free(q)) back = q;
       }
     }
     if (!back) back = this.safeReturn(ph); // validated ring / checkpoint / spawn search — never a rejected pose
@@ -2167,66 +2180,56 @@ export class Motor implements MotorView {
   }
 
   /**
-   * STANDABLE support at p: the body's centre over walkable support (a solid top, or terrain with a walkable normal)
-   * within 6 cm below the feet, or at least two of the four footprint corners (≈ a quarter of the footprint) —
-   * a sliver under a toe is collision, not a place to stand.
+   * STANDABLE support at p (R7 — ONE area rule, no centre-height cut): the support within MOVE.stepHeight below the feet
+   * covers ≥ LOCAL.standMinArea of the footprint (a 2R × 2R square) — the exact clipped top area of every walkable solid
+   * at least LOCAL.standMinWidth wide in its narrow dimension (cylinders × π/4), plus walkable terrain sampled on a
+   * LOCAL.standGrid² sub-grid of the footprint (counted only when the walkable samples span ≥ standMinWidth in both
+   * axes) — and some of it actually carries the feet (within 6 cm). Slivers, rails and needles are not contributors;
+   * stairs (any seam), slopes up to the walk limit, broad banks, beams ≥ 0.12 m, perches and decks are.
    */
   private standable(p: Vec3): boolean {
     const ph = this.ctx.physics;
-    /** The walkable support id under (x, z) within 6 cm below the feet (a solid's id, −1 terrain), else null. */
-    const at = (x: number, z: number): number | null => {
-      const g = ph.groundHeight(x, z, p.y + 0.05);
-      if (p.y - g.y > 0.06) return null;
-      if (g.solid) return g.solid.id;
-      return ph.terrain.normal(x, z).y >= STEEP_NY ? -1 : null;
-    };
-    // TERRAIN (R6 M1): grounded on walkable terrain per the solver — its support is the highest uphill footprint
-    // sample, so the centre sample sits below the feet on any slope — is standing (never the steep slide)
-    // … and the support patch must CONNECT to the body's centre by walkable grade: the terrain under the centre no lower
-    // than a walkable rise from the farthest footprint sample (review: a 3 cm terrain needle at the footprint's edge
-    // over a flat floor is not standing)
-    const connected = p.y - ph.terrain.height(p.x, p.z) <= BODY_R * 0.9 * Math.SQRT2 * Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180) + 0.02;
-    if (this.grounded && this.groundSolid === null && !this.steepN && !this.steepSliding && ph.terrain.normal(p.x, p.z).y >= STEEP_NY && Math.abs(p.y - this.pos.y) < 1e-6 && p.y - this.footprintTerrain(p.x, p.z) <= 0.06 && connected)
-      return true; // (… and the terrain really is the support: the feet on its highest footprint sample)
-    // STAIRS (R6 M2): contiguous walkable treads count as one support — a solid top within stepHeight below the feet
-    // that touches / overlaps (in plan) the solid the body stands on is the same surface (separate slivers do not touch)
-    const S = this.grounded && Math.abs(p.y - this.pos.y) < 1e-6 ? this.groundSolid : null;
-    // (a REAL tread connection: the neighbour's top face reaches the standing solid's side — no air gap under it — within
-    //  1 cm in plan, and within stepHeight of its top; review: slivers hanging below a rail are not treads)
-    const touches = (o: Solid): boolean =>
-      !!S &&
-      (o === S ||
-        (o.box.min.x <= S.box.max.x + 0.01 && o.box.max.x >= S.box.min.x - 0.01 && o.box.min.z <= S.box.max.z + 0.01 && o.box.max.z >= S.box.min.z - 0.01 && o.box.max.y >= S.box.min.y - 0.01 && Math.abs(o.box.max.y - S.box.max.y) <= MOVE.stepHeight + 1e-6));
-    const tread = (x: number, z: number): number | null => {
-      if (!S) return null;
-      const g = ph.groundHeight(x, z, p.y + 0.05);
-      return g.solid && p.y - g.y <= MOVE.stepHeight + 0.06 && touches(g.solid) ? S.id : null;
-    };
-    // the CENTRE over walkable support (keeps narrow beams, posts and wall tops)
-    if (at(p.x, p.z) !== null) return true;
-    const centreTread = tread(p.x, p.z) !== null;
-    // else ONE connected surface (one solid, or the terrain) under ≥ 30 % of the footprint area, reaching within half a
-    // radius of the centre — counting corner hits is out (review B2: two narrow strips on one side are not a floor)
     const R = BODY_R;
-    const by = new Map<number, { n: number; near: boolean }>();
-    let total = 0;
-    for (let i = -3; i <= 3; i++)
-      for (let j = -3; j <= 3; j++) {
-        const dx = (i / 3) * R;
-        const dz = (j / 3) * R;
-        if (dx * dx + dz * dz > R * R + 1e-9) continue;
-        total++;
-        const id = tread(p.x + dx, p.z + dz) ?? at(p.x + dx, p.z + dz);
-        if (id === null) continue;
-        const e = by.get(id) ?? { n: 0, near: false };
-        e.n++;
-        if (Math.hypot(dx, dz) <= 0.5 * R + 1e-9) e.near = true;
-        by.set(id, e);
+    const A = 4 * R * R;
+    const lo = p.y - MOVE.stepHeight;
+    const W = LOCAL.standMinWidth - 1e-9;
+    let area = 0;
+    let carried = false;
+    const fp: Box3 = { min: { x: p.x - R, y: lo - 0.01, z: p.z - R }, max: { x: p.x + R, y: p.y + 0.01, z: p.z + R } };
+    for (const s of ph.querySolids(fp)) {
+      const b = s.box;
+      if (b.max.y < lo - EPS || b.max.y > p.y + 0.01) continue; // (a top above the feet is an obstacle, not support)
+      if (Math.min(b.max.x - b.min.x, b.max.z - b.min.z) < W) continue; // a sliver / rail: collision, not a floor
+      const ox = Math.min(b.max.x, p.x + R) - Math.max(b.min.x, p.x - R);
+      const oz = Math.min(b.max.z, p.z + R) - Math.max(b.min.z, p.z - R);
+      if (ox <= 0 || oz <= 0) continue;
+      area += ox * oz * (s.shape === 'cylinder' ? Math.PI / 4 : 1);
+      if (p.y - b.max.y <= 0.06) carried = true;
+    }
+    if (!this.steepSliding) {
+      const N: number = LOCAL.standGrid;
+      const t = ph.terrain;
+      let n = 0;
+      let i0 = N, i1 = -1, j0 = N, j1 = -1;
+      let touch = false;
+      for (let i = 0; i < N; i++)
+        for (let j = 0; j < N; j++) {
+          const x = p.x - R + (2 * R * i) / (N - 1);
+          const z = p.z - R + (2 * R * j) / (N - 1);
+          const h = t.height(x, z);
+          if (h < lo || h > p.y + 0.06 || t.normal(x, z).y < STEEP_NY) continue;
+          n++;
+          i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j);
+          if (Math.abs(h - p.y) <= 0.06) touch = true;
+        }
+      const span = (2 * R) / (N - 1);
+      if (n && (i1 - i0) * span >= W && (j1 - j0) * span >= W) {
+        area += (n / (N * N)) * A;
+        if (touch) carried = true;
       }
-    for (const e of by.values()) if (e.near && e.n >= 0.3 * total) return true;
-    // a tread pair under the centre: standing when the pair carries ≥ 15 % of the footprint (meaningful lower support)
-    if (centreTread && S && (by.get(S.id)?.n ?? 0) >= 0.15 * total) return true;
-    return false;
+    }
+    void carried; // (a grounded body mid step-down rests between treads for a tick: the area within stepHeight decides)
+    return area >= LOCAL.standMinArea * A - 1e-9;
   }
 
   /** The support height under the CENTRE of p (≤ 6 cm below the feet), else null. */
