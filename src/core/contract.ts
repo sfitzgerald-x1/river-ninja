@@ -552,6 +552,9 @@ export interface CharacterView {
   /** The Hollow Ronin's / Shogun's punish window right after a teleport (0.9 s / 0.7 s): normally hard to hit, he is
    *  open while true. VFX/Characters cue it. Absent = false. */
   exposed?: boolean;
+  /** Seconds left in the current `exposed` window (recoveries included), when the producer knows it. Renderers drain
+   *  their countdown from it. Absent = unknown: renderers show the window without a countdown. */
+  exposedLeft?: number;
   /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
    *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
   berserk?: boolean;
@@ -979,6 +982,10 @@ export interface CharacterRenderer {
    *  slides, deaths) fit slopes instead of sinking. The sampler allocates its result: call it on state entry or a
    *  few times per downed body, not per bone per frame. Viewers without a world can skip it (flat ground at y = 0). */
   setGroundSampler?(sample: GroundSampler): void;
+  /** Optional: subscribe to game events (e.g. `teleport` for a Phase step's real launch point and destination,
+   *  `abilityUsed` for the Fire release). The game calls it once, right after `init`. Renderers must still work
+   *  from views alone when it is never called (POC pages without an event bus). */
+  attach?(events: EventBus<GameEvents>): void;
   dispose(): void;
 }
 
@@ -996,6 +1003,9 @@ export interface VfxSystem {
   setGroundSampler?(sample: GroundSampler): void;
   /** Optional: the level, for weather such as falling snow (`Backdrop.snow` via `snowAt`). Called once after init. */
   setLevel?(level: Pick<Level, 'backdrop'>): void;
+  /** Optional: the live physics (closed gates and other dynamic solids included), so area effects draw only where
+   *  their damage query can reach (line of sight). The game calls it once after `setLevel`. */
+  setPhysics?(physics: PhysicsWorld): void;
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
   /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */

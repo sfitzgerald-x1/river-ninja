@@ -24,5 +24,6 @@ export function createCombatKit(): CombatKitEx {
     live.push(p);
     return p;
   };
-  return { combat: createPlayerCombat({ shuriken, projectiles, prune }), shuriken, projectiles };
+  const track = (p: ProjectileLike): void => void live.push(p);
+  return { combat: createPlayerCombat({ shuriken, projectiles, prune, track }), shuriken, projectiles };
 }
