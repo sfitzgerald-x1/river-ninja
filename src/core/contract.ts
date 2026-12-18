@@ -228,6 +228,9 @@ export interface Fort {
   courtyard: Box3; // boss arena (also covered by a 'fortInterior' zone)
   entrances: Box3[]; // gates, wall-tops, roof gaps the player can get in by
   bossSpawnId: number; // EnemySpawn id of the shogun
+  /** Optional door box in the main gate opening. While the shogun is engaged the game's gate controller
+   *  (src/core/gates.ts) adds it as a dynamic solid and emits GameEvents.gate; renderers draw the door from it. */
+  gate?: Box3;
 }
 
 export interface Checkpoint {
@@ -426,6 +429,10 @@ export interface GameEvents {
   enemyTelegraph: { enemyId: number; pos: Vec3; kind: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust'; duration: number };
   bossEngaged: { enemyId: number; fortId: number; name: string };
   bossDefeated: { enemyId: number; fortId: number };
+  /** The shogun gave up (leash / player death) and walks home: the fort gate re-opens. */
+  bossDisengaged: { enemyId: number; fortId: number };
+  /** A fort gate closed (shogun engaged) or opened (defeated / disengaged). Emitted by the gate controller. */
+  gate: { fortId: number; closed: boolean };
   playerDamaged: { hp: number; maxHp: number; amount: number };
   playerDied: { pos: Vec3 };
   playerRespawn: { pos: Vec3 };
