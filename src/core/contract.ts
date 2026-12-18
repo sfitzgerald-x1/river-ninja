@@ -754,7 +754,10 @@ export interface Actor {
   awareness(): Awareness;
   canBeAssassinatedBy?(attacker: Actor): boolean;
   /** Optional: true once this actor should leave the simulation for good (a despawned reinforcement, a fled
-   *  henchman). The Sim removes it after the current step's actor loop. Dead bodies are NOT gone (corpses stay). */
+   *  henchman). The Sim removes it at the NEXT settlement, which runs right after each step's actor loop (so an actor
+   *  marked gone during the actor loop is removed before that step's projectiles run; one marked gone during the
+   *  projectile phase stays until the next step's settlement). Dead bodies are NOT gone (corpses stay); the registered
+   *  player is never removed. */
   gone?(): boolean;
   receiveHit(hit: HitInfo, ctx: SimContext): HitResult;
   update(ctx: SimContext): void;
@@ -779,8 +782,10 @@ export interface SimContext {
   actors: Actor[];
   player: Actor | null;
   spawnProjectile(p: ProjectileLike): void;
-  /** Add an actor mid-step (boss reinforcements). It joins `actors` after this step's actor loop, so every actor is
-   *  updated at most once per step and the new one first updates next step. Use `nextId()` for its id. */
+  /** Add an actor mid-step (boss reinforcements). It joins `actors` at the NEXT settlement, right after the actor loop:
+   *  a spawn made during the actor loop is not visible to actors later in that loop, is visible to that step's
+   *  projectiles, and first updates next step; a spawn made during the projectile phase joins after the next step's
+   *  actor loop. Every actor updates at most once per step. Use `nextId()` for its id. */
   spawnActor(a: Actor): void;
   nextId(): number;
 }
