@@ -992,6 +992,13 @@ export interface Actor {
    * Actors without the method always update at full rate. Bosses and their guards do not implement it.
    */
   canSleep?(): boolean;
+  /**
+   * Called by the game just before it REMOVES a living actor from the sim (e.g. an unbeaten boss's group re-spawned on
+   * a run resume). The actor must leave nothing behind: release every claim it holds (attack tokens, slots,
+   * reservations), cut its own projectiles and quench its own fire at once, and if it is an engaged boss emit
+   * `bossDisengaged`, so the gate controller opens. Optional; actors without it are simply removed.
+   */
+  retire?(ctx: SimContext): void;
 }
 
 /** Sim.step update rates for actors whose canSleep() is true, by horizontal distance to the player (perf: far,
