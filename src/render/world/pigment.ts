@@ -103,7 +103,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       uniform vec3 sun;
       varying float finish;
       #if defined(FROST) && defined(WELDED)
-        varying float rimHeight;
+        varying float rimHeight,plank;
       #endif
       #ifdef TERRAIN
         attribute vec3 paintMix;
@@ -144,6 +144,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         #if defined(FROST) && defined(WELDED)
           rimHeight=step(15.5,finish);
           finish-=16.*rimHeight;
+          // Record the deck before the shadow offset restores its ordinary wash.
+          plank=abs(finish-8.)<.5 ? 1. : 0.;
         #endif
         vec4 mvPosition=modelViewMatrix*local;
         gl_Position=projectionMatrix*mvPosition;
@@ -161,7 +163,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       #ifdef FROST
         ${snowGLSL}
         #ifdef WELDED
-          varying float rimHeight;
+          varying float rimHeight,plank;
         #endif
       #endif
       #ifdef TERRAIN
@@ -555,9 +557,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             // A fine wet rim, even from below the torii. The dark fascia
             // underneath remains intact; this does not move a landing.
             float lip=smoothstep(.43,.72,rimHeight+.35*fleck-.23*(1.-snow));
-            depth=max(depth,.97*snow*lip);
+            // The lantern's top ring also borders a downward-facing bevel.
+            depth=max(depth,.97*snow*lip*step(0.,N.y));
             if(finish>8.5) depth*=.78+.16*drift;
-            if(abs(finish-8.)<.5) depth*=.54; // foot-worn planks
+            depth*=1.-.46*plank; // foot-worn planks
           #endif
           float sunlit=clamp(.84*level+.22*N.y+.36*fleck,0.,1.);
           vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);

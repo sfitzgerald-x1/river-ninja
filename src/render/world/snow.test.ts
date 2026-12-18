@@ -45,6 +45,26 @@ it('marks only upper lips without moving a single roof, wall, lantern or torii v
   }
 });
 
+it('rejects the marked overhang seen from below the high-pass lantern',()=>{
+  const level=snowStudy(63), lamp=level.solids.find(s=>s.tag==='toro')!;
+  const forms=new Forms(true); forms.solid(lamp);
+  const g=forms.geometry(), field=new T.Texture(), mat=washMaterial(field,level.backdrop);
+  const {min,max}=lamp.box;
+  // Shoot up through the outer 3 cm of the shade, just inside the top ring.
+  // A purely height-based lip override would put snow here at full coverage.
+  const eye=new T.Vector3((min.x+max.x)/2,max.y-1,(min.z+max.z)/2+.666);
+  const ray=new T.Raycaster(eye,new T.Vector3(0,1,0));
+  const hit=ray.intersectObject(new T.Mesh(g,mat))[0];
+  expect(hit.face!.normal.y).toBeLessThan(-.1);
+  const {a,b,c}=hit.face!, {position,color}=g.attributes;
+  const tri=new T.Triangle().setFromAttributeAndIndices(position,a,b,c);
+  const bary=tri.getBarycoord(hit.point,new T.Vector3())!;
+  const rim=(i:number)=>(Math.round(color.getW(i)*255)&16)/16;
+  expect(bary.dot(new T.Vector3(rim(a),rim(b),rim(c)))).toBeGreaterThan(.72);
+  expect(mat.fragmentShader).toContain('depth=max(depth,.97*snow*lip*step(0.,N.y))');
+  g.dispose();mat.dispose();field.dispose();
+});
+
 it('keeps both evergreen LODs and horizon in the snow band without tinting grass or adding draws',()=>{
   const level=snowStudy(54), winter=new Grove(level);
   delete level.backdrop.snow;
