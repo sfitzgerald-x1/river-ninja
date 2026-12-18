@@ -8,7 +8,10 @@ import { ascent1ADraft } from './relief.draft';
 const ASCENT = ascent1ADraft();
 import { BENCH } from './bench';
 import { escapeAnalysis, LANDFORM_INFO, SLOPE_BANDS, terrainMetrics } from './landforms';
-import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, designatedOpen, foliageCoverage, OPEN_REASONS, riverSide, viewAxis, VIEW_LANE, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings } from './relief';
+import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, designatedOpen, foliageCoverage, OPEN_REASONS, riverSide, viewAxis, VIEW_LANE, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings, reliefFeatures,
+  sheerFaces,
+  terrainRibs,
+} from './relief';
 import { validateLevel } from './validate';
 import { RiverIndex } from './water';
 
@@ -42,6 +45,14 @@ describe('the ascent relief', () => {
       // (the SLOPE FOREST — decor tagged 'slope' on ground steeper than the walk limit — is outside the floor's cane and
       // tree rules: validated without it; its own rule: no solid, no zone under any of it, never on walkable ground)
       const isSlope = (d: { tag?: string }) => (d.tag ?? '').split(' ').includes('slope');
+      // THE CARVED ASCENT (the lead's ruling): no face > 70° taller than 4 m and no blade outside the declared features;
+      // exactly three 'cliff' escarpments (one per containment line)
+      {
+        const feats = reliefFeatures(p.info);
+        expect(sheerFaces(lv, feats.inFeature).map((f) => `(${f.x}, ${f.z}) ${f.h.toFixed(1)} m`), 'undeclared faces').toEqual([]);
+        expect(terrainRibs(lv, feats.inFeature).map((f) => `(${f.x}, ${f.z}) ${f.drop.toFixed(1)} m`), 'blades').toEqual([]);
+        expect(feats.list.filter((f) => f.kind === 'cliff' && f.name.startsWith('the escarpment')).length).toBe(3);
+      }
       expect(validateLevel({ ...lv, decor: lv.decor.filter((d) => !isSlope(d)) }).filter((m) => !/^trunk \d+: (half-width|climbable|top)|^… \d+ more tree problems/.test(m))).toEqual([]);
       {
         const hfS = new Heightfield(lv.terrain);
@@ -323,8 +334,8 @@ describe('the ascent relief', () => {
         if (d < VIEW_LANE) expect(so.box.max.y - hfv.height(cx, cz), `solid ${so.id} (${so.tag}) in the spawn's view lane`).toBeLessThanOrEqual(0.5);
       }
       const prof: number[] = [];
-      // (the lane's rules hold on the first leg only — 55 m down from the spawn's rise; past it the axis crosses the river)
-      for (let u = 0; u <= Math.min(L, 55); u += 2) prof.push(hfv.height(ax.from[0] + ux * u, ax.from[2] + uz * u));
+      // (the lane's rules hold on the first leg only — 48 m down from the spawn's rise; past it the axis crosses the river at the plank bridge)
+      for (let u = 0; u <= Math.min(L, 48); u += 2) prof.push(hfv.height(ax.from[0] + ux * u, ax.from[2] + uz * u));
       let bump = 0;
       for (let k = 1; k + 1 < prof.length; k++) bump = Math.max(bump, Math.abs(prof[k - 1] - 2 * prof[k] + prof[k + 1]));
       console.log(`spawn view lane: ${L.toFixed(0)} m, profile ${prof.filter((_, k) => k % 5 === 0).map((v) => v.toFixed(1)).join(' ')}; worst bump ${bump.toFixed(2)} m`);

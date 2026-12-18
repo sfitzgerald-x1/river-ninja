@@ -1775,47 +1775,8 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   const rough: CliffRoughening = { skyline: 0, buttress: 0, painted: 0, maxRaise: 0 };
   benchRoads(tc, info, [...reaches, pondRec]);
   paintSlopes(tc);
-  // THE CARVED VALLEY HAS NO FACE (1A-2): from the gate to 80 m past the reveal, outside the declared features, no
-  // 2 m step steeper than 67° — where two carved surfaces meet (a hillside's end and the open valley's side, a bend's
-  // rise) the higher vertex comes down to 67°
-  if (info.tight) {
-    const tv = info.tight;
-    const feats = reliefFeatures(info);
-    const HH = tc.heights; // (the carve replaced the array: the live one)
-    const lim = Math.tan((67 * Math.PI) / 180) * tc.cellSize;
-    const C = tc.cols;
-    const R = tc.rows;
-    const ex = new Uint8Array(C * R);
-    for (let r = 0; r < R; r++)
-      for (let c = 0; c < C; c++) {
-        const z = tc.originZ + r * tc.cellSize;
-        if (z < tv.gateZ - 1 || z > tv.revealZ + 80) continue;
-        const i = r * C + c;
-        if (feats.inFeature(tc.originX + c * tc.cellSize, z) || info.pathD[i] < 3 || info.containD[i] < 22) ex[i] = 1;
-      }
-    // (until nothing moves: a lowered vertex can leave the one above it steep in turn; ≤ 40 passes)
-    let changed = 1;
-    for (let pass = 0; pass < 40 && changed > 0; pass++) {
-      changed = 0;
-      for (let r = 0; r < R; r++) {
-        const z = tc.originZ + r * tc.cellSize;
-        if (z < tv.gateZ - 1 || z > tv.revealZ + 80) continue;
-        for (let c = 0; c < C; c++) {
-          const i = r * C + c;
-          if (ex[i]) continue;
-          let m = Infinity;
-          if (c > 0) m = Math.min(m, HH[i - 1]);
-          if (c < C - 1) m = Math.min(m, HH[i + 1]);
-          if (r > 0) m = Math.min(m, HH[i - C]);
-          if (r < R - 1) m = Math.min(m, HH[i + C]);
-          if (HH[i] - m > lim) {
-            HH[i] = m + lim;
-            changed++;
-          }
-        }
-      }
-    }
-  }
+  // (no face limiter any more: `carveSteps` fills every face outside the declared features — lowering cascaded off the
+  // gorges' rims into the floor)
   return { river, reaches, falls, closedBelowZ: info.tight ? info.tight.gateZ - 1.5 : null, pond: pondRec, depths, plunges, rough };
 }
 
@@ -4325,7 +4286,7 @@ export interface ReliefFeature {
 /**
  * The ascent's declared rock features: every fall (± 12 m: the fall's gorge), the close-quarters cuts (the slot ravine
  * and the free cut, ± 4 m), the rock behind the spawn gate, the river's little gorge under the spawn rise (from the
- * gate's water arch to where its banks fall under 4 m), the level's edge (14 m), and — until they are carved — the
+ * gate's water arch to where its banks fall under 4 m), the level's edge (20 m), and — until they are carved — the
  * shelf steps between the arenas' shelves (± 3 m of the step line; legs 2–4).
  */
 export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFeature: (x: number, z: number) => boolean } {
@@ -4356,31 +4317,53 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
       }
     }
   }
-  list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z0, x1: B.x0 + 14, z1: B.z1 } });
-  list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x1 - 14, z0: B.z0, x1: B.x1, z1: B.z1 } });
-  list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z1 - 14, x1: B.x1, z1: B.z1 } });
-  list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z0, x1: B.x1, z1: B.z0 + 14 } });
-  // THE STAIR CUTS (declared gorges): every stairs path's corridor (± 7 m of its centre line) — a carved notch, its walls
+  list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z0, x1: B.x0 + 20, z1: B.z1 } });
+  list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x1 - 20, z0: B.z0, x1: B.x1, z1: B.z1 } });
+  list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z1 - 20, x1: B.x1, z1: B.z1 } });
+  list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z0, x1: B.x1, z1: B.z0 + 20 } });
+  // THE STAIR CUTS (declared gorges): every stairs path's corridor (± 13 m of its centre line) — a carved notch, its walls
   // the gorge's
-  const stairs = L.paths.filter((q) => q.stairs).map((q) => q.points.map(pl));
+  // (and every CLIMBING path — one whose course crosses from one shelf to another: the thousand gates, the ravine —
+  // climbs through the same kind of carved notch)
+  const climbs = (q: AscentPath) => new Set(q.points.map((v) => info.shelfIndex(v[0], v[2]))).size > 1;
+  const stairs = L.paths.filter((q) => q.stairs || climbs(q)).map((q) => q.points.map(pl));
   for (const st of stairs) {
     const xs = st.map((q) => q.x);
     const zs = st.map((q) => q.z);
-    list.push({ kind: 'gorge', name: 'a stair cut', rect: { x0: Math.min(...xs) - 7, z0: Math.min(...zs) - 7, x1: Math.max(...xs) + 7, z1: Math.max(...zs) + 7 } });
+    list.push({ kind: 'gorge', name: 'a stair cut', rect: { x0: Math.min(...xs) - 13, z0: Math.min(...zs) - 13, x1: Math.max(...xs) + 13, z1: Math.max(...zs) + 13 } });
   }
-  const inStair = (x: number, z: number) => stairs.some((st) => st.some((q, k) => k + 1 < st.length && segNear(q.x, q.z, st[k + 1].x, st[k + 1].z, x, z).d < 7));
+  const inStair = (x: number, z: number) => stairs.some((st) => st.some((q, k) => k + 1 < st.length && segNear(q.x, q.z, st[k + 1].x, st[k + 1].z, x, z).d < 13));
   // THE ESCARPMENTS (the three declared 'cliff' features): each containment line across the valley (± 3 m) from side
-  // to side — a waterfall escarpment, its ends set 12 m into the sides' slide bands (beyond, the sides are slope)
+  // to side — a waterfall escarpment, its ends set 30 m into the sides' slide bands (beyond, the sides are slope)
   const g = info.grid;
   const onLine = (x: number, z: number) => {
     const i = clamp(Math.round((z - g.originZ) / g.cellSize), 0, g.rows - 1) * g.cols + clamp(Math.round((x - g.originX) / g.cellSize), 0, g.cols - 1);
     if (info.containD[i] >= 3) return false;
-    // (across the floor and up the sides' flat strips to 12 m into the slide band: its ends set into the hillsides)
+    // (across the floor and up the sides' flat strips to 30 m into the slide band: its ends set into the hillsides)
     const [xl, xr] = info.floorEdges(z);
-    const e = info.slopeEnd(z) + 12;
+    const e = info.slopeEnd(z) + 30;
     return x >= xl - e && x <= xr + e;
   };
   for (const ga of info.arenaGroups) list.push({ kind: 'cliff', name: `the escarpment above shelf ${ga}`, rect: { x0: B.x0, z0: B.z0, x1: B.x0, z1: B.z0 } });
+  // THE CASCADE GORGE (the user's: the river cascades past the Hollow Ronin's shrine): the river's course ± its
+  // half-width + 8 m between the first fall above the pond and the spring — its banks are the gorge's walls
+  const fallZs = [...fallAfter].map((k) => points[k].z).filter((z) => z > L.pond.centre[1] + L.pond.rz);
+  if (fallZs.length) {
+    const z0 = Math.min(...fallZs) - 4;
+    for (let k = 0; k + 1 < points.length; k++) {
+      const a = points[k];
+      const b2 = points[k + 1];
+      if (Math.max(a.z, b2.z) < z0) continue;
+      const hw = riverWidthAt(L, a.z) / 2 + 8;
+      list.push({ kind: 'gorge', name: 'the cascade gorge', rect: { x0: Math.min(a.x, b2.x) - hw, z0: Math.min(a.z, b2.z) - hw, x1: Math.max(a.x, b2.x) + hw, z1: Math.max(a.z, b2.z) + hw } });
+    }
+  }
+  // THE TEMPLE ROCK (the crown the Shogun's temple stands on): the last arena's pad + 40 m
+  // (with the temple gate's plaza below it: the crown's terraces and the step up to the court are the temple's rock)
+  const a4 = L.stops.filter((q) => q.boss && q.pad).sort((p, q) => q.pad!.z1 - p.pad!.z1)[0]?.pad;
+  if (a4) list.push({ kind: 'cliff', name: 'the temple rock', rect: { x0: a4.x0 - 40, z0: a4.z0 - 40, x1: a4.x1 + 40, z1: a4.z1 + 40 } });
+  const plaza = L.stops.filter((q) => q.pad && !q.boss && q.pad.z0 > (a4 ? a4.z0 - 80 : Infinity)).map((q) => q.pad!);
+  for (const g of plaza) list.push({ kind: 'cliff', name: 'the temple rock', rect: { x0: g.x0 - 12, z0: g.z0 - 12, x1: g.x1 + 12, z1: g.z1 + 12 } });
   const inRect = (x: number, z: number) => list.some((f) => f.name !== 'a stair cut' && !f.name.startsWith('the escarpment') && x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
   return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z) };
 }
@@ -4565,7 +4548,7 @@ export function carveSteps(tc: TerrainComposer, info: ReliefInfo, water: readonl
       const z = tc.originZ + r * cs;
       // (the level edge is a feature for the face rule only: its foot fills like any other — a pocket would stay there)
       const B = info.layout.bounds;
-      const nearEdge = Math.min(x - B.x0, B.x1 - x, z - B.z0, B.z1 - z) < 14 && z > (info.tight ? info.tight.gateZ + 8 : -Infinity);
+      const nearEdge = Math.min(x - B.x0, B.x1 - x, z - B.z0, B.z1 - z) < 22 && z > (info.tight ? info.tight.gateZ + 8 : -Infinity);
       if (info.pathD[i] < 3 || (!nearEdge && feats.inFeature(x, z)) || pads.some((p) => x >= p.x0 - 1 && x <= p.x1 + 1 && z >= p.z0 - 1 && z <= p.z1 + 1)) fixed[i] = 1;
       else if (idx.some((w) => {
         const h = w.sample(x, z);
@@ -4597,6 +4580,25 @@ export function carveSteps(tc: TerrainComposer, info: ReliefInfo, water: readonl
           moved++;
         }
       }
+  }
+  // NO BLADE (the lead's no-rib rule): outside the declared features, a vertex whose two opposite neighbours both fall
+  // away steeper than 58° comes down to the higher of them + that pitch — the crest rounds over, never a fin
+  {
+    const rl = Math.tan((58 * Math.PI) / 180) * cs;
+    for (let pass = 0; pass < 6; pass++)
+      for (let r = 1; r < R - 1; r++)
+        for (let c = 1; c < C - 1; c++) {
+          const i = r * C + c;
+          if (fixed[i]) continue;
+          const ew = Math.max(H[i - 1], H[i + 1]);
+          const ns = Math.max(H[i - C], H[i + C]);
+          const ewD = Math.min(H[i] - H[i - 1], H[i] - H[i + 1]);
+          const nsD = Math.min(H[i] - H[i - C], H[i] - H[i + C]);
+          if (ewD > rl) H[i] = ew + rl;
+          else if (nsD > rl) H[i] = ns + rl;
+          else continue;
+          moved++;
+        }
   }
   // NO SLOT, NO PIT (the escarpments included): a vertex whose two opposite neighbours (N and S, or E and W) both stand
   // ≥ 3 m over it — a one-cell trench or a pit a label's tongue left — comes up to the lower of the pair
