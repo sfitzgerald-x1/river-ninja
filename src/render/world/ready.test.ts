@@ -1,0 +1,63 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import * as T from 'three';
+import { makeTestLevel } from '../../core/testLevel';
+import { terrainFromFn } from '../../core/terrain';
+import { InkWorldRenderer } from './index';
+import * as nature from './nature';
+
+// Node has no canvas. Keep the real renderer init, installation and disposal.
+vi.mock('./contact', () => ({contact:()=>({})}));
+vi.mock('./pigment', async importOriginal => ({
+  ...await importOriginal<typeof import('./pigment')>(), inkField:()=>new T.Texture(),
+}));
+const world = new InkWorldRenderer();
+afterEach(() => {
+  world.dispose();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+function stalledForest(fetchOnly = false) {
+  vi.useFakeTimers();
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  type Kit = Awaited<ReturnType<typeof nature.readForest>>;
+  let deliver!: (kit: Kit) => void;
+  const pending = new Promise<Kit>(resolve => { deliver = resolve; });
+  const fetch = vi.fn((_url: string, _init: RequestInit) => new Promise<Response>(() => {}));
+  if (fetchOnly) vi.stubGlobal('fetch', fetch);
+  else vi.spyOn(nature, 'readForest').mockReturnValue(pending);
+  const scene = new T.Scene(), gl = { shadowMap: {} } as T.WebGLRenderer;
+  const level = makeTestLevel();
+  level.terrain = terrainFromFn(-8,-8,1,17,17,()=>0);
+  level.solids=[]; level.zones=[]; level.forts=[]; level.rivers=[];
+  level.decor=[{id:1,kind:'maple',seed:1,yaw:0,scale:1,pos:{x:0,y:0,z:0}}];
+  world.init(level,scene,gl);
+  const ready = world.ready, dispose = vi.fn();
+  return { ready, fetch, reinit:()=>world.init({...level,decor:[]},scene,gl), async late() {
+    deliver({variants:new Map(),dispose});
+    await pending;
+    expect(dispose).toHaveBeenCalledOnce();
+  } };
+}
+
+it.each([true,false])('rejects after 15 s, aborting a stalled fetch or discarding late assets (fetch: %s)', async fetchOnly => {
+  const load = stalledForest(fetchOnly);
+  const rejected = expect(load.ready).rejects.toThrow(/timed out/i);
+  await vi.advanceTimersByTimeAsync(15_000);
+  await rejected;
+  if (fetchOnly) {
+    const [url, init] = load.fetch.mock.calls[0];
+    expect(url).toMatch(/forest\.glb$/);
+    expect(init.signal?.aborted).toBe(true);
+  } else await load.late();
+});
+
+it.each(['dispose','reinit'])('settles captured readiness on %s without waiting for network', async action => {
+  const load = stalledForest();
+  if (action === 'dispose') world.dispose(); else load.reinit();
+  await expect(load.ready).rejects.toMatchObject({name:'AbortError'});
+  expect(vi.getTimerCount()).toBe(0);
+  await expect(world.ready).resolves.toBeUndefined();
+  await load.late();
+});

@@ -46,6 +46,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private restore?: () => void;
   /** GPU warm-up waits for this level’s forest installation; rejects on streaming failure. */
   ready: Promise<void> = Promise.resolve();
+  private forestLoad?: AbortController;
 
   init(level: Level, scene: T.Scene, renderer: T.WebGLRenderer, events?: EventBus<GameEvents>) {
     this.dispose();
@@ -195,15 +196,29 @@ export class InkWorldRenderer implements WorldRenderer {
     scene.add(this.root);
     const grove = this.grove;
     if (!grove.trees.length) return;
-    this.ready = readForest().then(kit => {
-      if (this.grove !== grove) { kit.dispose(); return; }
+    const load = this.forestLoad = new AbortController();
+    const { signal } = load;
+    const deadline = setTimeout(() => load.abort(new Error('Forest stream timed out after 15 s')), 15_000);
+    const cancelled = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    // GLTFLoader may still deliver a decoded kit after the deadline. Never
+    // attach it to the fallback scene or to a subsequent level.
+    const installed = readForest(signal).then(kit => {
+      if (signal.aborted) { kit.dispose(); throw signal.reason; }
       const meshes = grove.install(kit);
       this.forest = { meshes, dispose: kit.dispose };
       this.root.add(...meshes);
       for(const pond of this.ponds) pond.forest(grove);
     });
+    this.ready = Promise.race([installed, cancelled]).finally(() => {
+      clearTimeout(deadline);
+      if (this.forestLoad === load) this.forestLoad = undefined;
+    });
     // Keep fallback-only callers safe without swallowing errors for warm-up.
-    void this.ready.catch(err => console.warn('Using fallback forest:', err));
+    void this.ready.catch(err => {
+      if (err?.name !== 'AbortError') console.warn('Using fallback forest:', err);
+    });
   }
 
   setGateClosed(fortId: number, closed: boolean) {
@@ -244,6 +259,8 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   dispose() {
+    this.forestLoad?.abort();
+    this.forestLoad = undefined;
     this.ready = Promise.resolve();
     this.root.removeFromParent();
     this.rites?.dispose(); this.rites = undefined;

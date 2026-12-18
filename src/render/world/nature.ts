@@ -35,13 +35,16 @@ type Batch = { rows: Row[]; near: T.InstancedMesh[]; mid: T.InstancedMesh[] };
 /** One file shares the bark and cutout textures across all variants.
  * Quantization inserts an offset and a scale at the parent node. Bake that once,
  * in float space, so all daughter meshes can use one decor transform. */
-export async function readForest() {
+export async function readForest(signal?: AbortSignal) {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   // Relative production builds share this chunk under dist/assets/ between
   // game.html and pages/*.html. Their document-relative roots differ.
   const base = import.meta.env.BASE_URL;
   const root = base === './' ? new URL(/* @vite-ignore */ '../nature/', import.meta.url).href : `${base}nature/`;
-  const { scene } = await loader.loadAsync(`${root}forest.glb`);
+  // A superseding level must not join the old loader's stalled URL request.
+  const response = await fetch(`${root}forest.glb`, { signal });
+  if (!response.ok) throw new Error(`Forest request failed: ${response.status}`);
+  const { scene } = await loader.parseAsync(await response.arrayBuffer(), root);
   scene.updateMatrixWorld();
   const variants = new Map<string, Part[]>();
   const images = new Set<T.Texture>();
