@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { Rng } from '../../core/math';
 
-export type Plant = 'pine' | 'maple' | 'blossom' | 'bamboo' | 'grass' | 'cover' | 'reeds' | 'bush';
+export type Plant = 'pine' | 'maple' | 'blossom' | 'bamboo' | 'grass' | 'cover' | 'reeds' | 'bush' | 'fern';
 const V = T.Vector3;
 const radial = (angle: number, span: number, rise: number) => new V(span * Math.cos(angle), rise, span * Math.sin(angle));
 const bark = '#202328';
@@ -233,13 +233,31 @@ export function plantGeometry(kind: Plant, variant: number, near: boolean) {
   else if (kind === 'bamboo') {
     cane(g, r, variant === 3);
   }
+  else if (kind === 'fern') {
+    // Alternating pinnae on arching stems. Distant plants reduce each
+    // compound leaf to a single folded brush mark on the same axis.
+    for(let j=0;j<9;j++) {
+      const a=j*2.4, reach=r.range(.36,.88), height=r.range(.27,.58);
+      const tint=r.pick(['#40623c','#798750','#385543','#74804d']);
+      const point=(t:number)=>radial(a,reach*t,height*(t+Math.sin(t*2.92)*.66)-.035);
+      if(!near) { g.blade(point(0),point(1),a,.122,tint); continue; }
+      for(let i=1;i<=8;i++) {
+        const t=i/8, p=point(t), size=.16*Math.sin(t*2.86);
+        g.blade(point(t-.125),p,a,.009,'#596039');
+        for(const side of [-1,1]) {
+          const angle=a+side*1.14;
+          g.blade(p,p.clone().add(radial(angle,size,.037-t*.068)),angle,.024,tint);
+        }
+      }
+    }
+  }
   else if (kind === 'bush') {
     for (let i = 0; i < (near ? 12 : 5); i++) {
       const size = r.range(.25,.49), a = i * 2.4;
       const center = radial(a, r.range(.09,.55), r.range(.19,.55));
       g.stem(new V(), center, .035,.018, bark, 3);
       g.pad(center, size * .54, size * .54, size * .54, '#262c32', 5);
-      g.fan(center, size * 1.39, r.pick(['#404949', '#383e43', '#646d6d']), a, 1.04);
+      g.fan(center, size * 1.39, r.pick(['#46584b', '#383e43', '#747b54']), a, 1.04);
     }
   }
   else for (let i = 0; i < (near ? 29 : 9); i++) {

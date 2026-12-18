@@ -149,6 +149,15 @@ export class Forest {
     }
   }
 
+  // The reflected frustum can see the island crown even when the main
+  // camera cuts it off. Borrow the same grafts and maps, not the culled list.
+  reflect(visitor:(mesh:T.InstancedMesh, transforms:T.Matrix4[])=>void) {
+    for(const {near,rows} of this.batches) {
+      const transforms=rows.map(r=>r.matrix);
+      for(const mesh of near) visitor(mesh,transforms);
+    }
+  }
+
   update(eye: T.Vector3, horizon: number) {
     for (const mesh of this.meshes) mesh.count = 0;
     for (const { rows, near, mid } of this.batches) {
