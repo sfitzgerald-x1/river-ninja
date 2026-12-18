@@ -10,12 +10,13 @@ import { bambooGrove, GROVE_DATA, jitterGrid, nearSolid, tree, type BambooGrove,
 import { DECOR_ROCK_MAX_H, DECOR_SIZE, greatTrunk } from '../metrics';
 import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../sites';
 import { rectXZ } from '../terrain';
-import { BOSS_IDS, buildArenas, SEAL_AT, setClass } from './arenas';
+import { BOSS_IDS, buildArenas, setClass } from './arenas';
 import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
 import { ASCENT, stop, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
-import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, layoutRiver, RELIEF, type Biome, type ReliefInfo } from '../relief';
+import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, layoutRiver, RELIEF, sealBoxes, type Biome, type ReliefInfo } from '../relief';
+import type { Box3 } from '../../core/math';
 
 export const ASCENT_NAME = 'The Ascent';
 export interface AscentOptions {
@@ -38,6 +39,8 @@ export const SPAWN_GROVE = { name: 'spawn grove', cx: 54, cz: -232, rx: 17, rz: 
 /** The ascent's groves (the shared registry, forest.ts GROVE_DATA). */
 export const GROVES = GROVE_DATA;
 export const HOOK_SOLIDS = new WeakMap<Level, number[]>();
+/** Where the seals stand (x/z) in the level built last (torii keep 5 m off them). */
+const SEAL_SPOTS: { x: number; z: number }[] = [];
 /** The relief info each built ascent was made with (shelves, bands, cuts, tors). */
 export const RELIEF_OF = new WeakMap<Level, ReliefInfo>();
 
@@ -92,7 +95,7 @@ function toriiAlong(b: LevelBuilder): void {
           const pz = z + cz * s * TORII.postX * sc;
           return b.query(box3(px - 1.2, -1e4, pz - 1.2, px + 1.2, 1e4, pz + 1.2)).every((o) => o.tag === 'temple-step');
         });
-        const nearSeal = Object.values(SEAL_AT).some((q) => q && Math.hypot(q.x - x, q.z - z) < 5);
+        const nearSeal = SEAL_SPOTS.some((q) => Math.hypot(q.x - x, q.z - z) < 5);
         if (clear && !nearSeal && !TORII_PLACED.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < 4.5)) torii(b, r3(x), r3(z), yawTo(bx - ax, bz - az), sc);
         next += p.torii;
       }
@@ -101,15 +104,16 @@ function toriiAlong(b: LevelBuilder): void {
   }
 }
 
-/** The shrine alley: two plain plaster walls 3 m apart, 5 m tall, 1.2 m thick (their tops are the high line). */
+/** The shrine alley: two plain plaster walls 3 m apart, 5 m tall, 1.6 m thick (their tops are the high line). */
 function shrineAlley(b: LevelBuilder, info: ReliefInfo): void {
   const cq = ASCENT.closeQuarters.find((c) => c.name === 'the shrine alley')!;
   const L = cq.lane;
   // the relief cuts the alley into the pond shelf and lines it with rock: then no plaster walls of mine
   const cut = info.cuts.some((c) => c.lane.x0 < L.x1 && c.lane.x1 > L.x0 && c.lane.z0 < L.z1 && c.lane.z1 > L.z0);
   if (!cut) {
-    wall(b, rectXZ(L.x0 - 1.2, L.z0, L.x0, L.z1), cq.wallHeight, 'plaster', { tag: 'shrine-wall', group: 1101 });
-    wall(b, rectXZ(L.x1, L.z0, L.x1 + 1.2, L.z1), cq.wallHeight, 'plaster', { tag: 'shrine-wall', group: 1101 });
+    // 1.6 m thick: their tops are the high line and the terrace archers' level posts (≥ 2 × 1.5 m)
+    wall(b, rectXZ(L.x0 - 1.6, L.z0, L.x0, L.z1), cq.wallHeight, 'plaster', { tag: 'shrine-wall', group: 1101 });
+    wall(b, rectXZ(L.x1, L.z0, L.x1 + 1.6, L.z1), cq.wallHeight, 'plaster', { tag: 'shrine-wall', group: 1101 });
   }
   b.decorAt('stoneLantern', L.x0 + 0.4, L.z0 - 1.2, {});
   b.decorAt('stoneLantern', L.x1 - 0.4, L.z0 - 1.2, {});
@@ -200,7 +204,7 @@ const POSTS: Record<number, Post[]> = {
   2: [
     { x: 36.5, z: -152, yaw: Math.PI },
     { x: 38.6, z: -158.5, yaw: Math.PI, patrol: [[38.6, -158.5], [41.4, -170]] },
-    { x: 11, z: -130, yaw: yawTo(19, -15), onTop: true, watch: [[22, -145, 1.2], [28, -145, 1.2], [34, -146.5, 1.2]] },
+    { x: -2.3, z: -142.3, yaw: yawTo(24, -3), onTop: true, watch: [[16.5, -145, 1.2], [20, -145, 1.2], [24, -145, 1.2]] },
   ],
   10: [
     { x: -7, z: -147.5, yaw: Math.PI / 2 },
@@ -214,18 +218,18 @@ const POSTS: Record<number, Post[]> = {
     { x: -38.2, z: -81.5, yaw: Math.PI },
   ],
   4: [
-    { x: -40.1, z: -91.6, yaw: Math.PI, onTop: true, watch: [[-38, -100, 1.2], [-38, -106, 1.2], [-38, -112, 1.2]] },
-    { x: -35.9, z: -78.8, yaw: 0, onTop: true, watch: [[-38, -74, 1.2], [-38, -69, 1.2], [-38, -64, 1.2]] },
+    { x: -40.3, z: -90.8, yaw: Math.PI, onTop: true, watch: [[-38, -100, 1.2], [-38, -106, 1.2], [-38, -112, 1.2]] },
+    { x: -35.7, z: -79.2, yaw: 0, onTop: true, watch: [[-38, -74, 1.2], [-38, -69, 1.2], [-38, -64, 1.2]] },
   ],
   11: [
-    { x: -24, z: 26, yaw: Math.PI },
-    { x: -16, z: 26, yaw: Math.PI },
+    { x: -24, z: 25.5, yaw: Math.PI },
+    { x: -16, z: 25.5, yaw: Math.PI },
   ],
   5: [
     { x: -3.8, z: 47.6, yaw: 0.7, patrol: [[-3.8, 47.6], [3.6, 56.4]] },
     { x: 13.5, z: 64, yaw: yawTo(-8.5, -6) },
     { x: 24.5, z: 72, yaw: 0.9, patrol: [[24.5, 72], [30, 76.6]] },
-    { x: 17.8, z: 70.6, yaw: yawTo(-12, -12), onTop: true, watch: [[13, 64.4, 1.2], [8, 60.1, 1.2], [2, 54.5, 1.2], [-1, 51.4, 1.2]] },
+    { x: 17.8, z: 70.6, yaw: yawTo(-12, -12), onTop: true, watch: [[8, 60.1, 1.2], [2, 54.5, 1.2], [-1, 51.4, 1.2]] },
   ],
   6: [
     { x: 41, z: 93.5, yaw: Math.PI },
@@ -377,6 +381,7 @@ function groveThickets(b: LevelBuilder, g: BambooGrove): void {
       if ((n < 2 && !onPath) || inClearing(x + 2, z + 2)) continue;
       const tr = b.terrainRange(r);
       if (tr.max - tr.min > 1) continue;
+      if (b.query(box3(r.x0, -1e4, r.z0, r.x1, 1e4, r.z1)).length) continue; // thickets are bamboo only (no rock, no wall)
       const last = row[row.length - 1];
       if (last && Math.abs(last.r.x1 - r.x0) < 1e-9 && Math.max(last.hi, tr.max) - Math.min(last.lo, tr.min) <= 1) {
         last.r = rectXZ(last.r.x0, last.r.z0, r.x1, r.z1);
@@ -403,14 +408,18 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   const riverRec = { points: rp.map((q) => ({ x: q.x, y: q.z })), widths: rp.map(() => ASCENT.river.width), surfaceY: rp.map((q) => q.y), flow: 1.4 };
   const ctx: LandformCtx | null = hook ? { rng: new Rng(seed * 104729 + 9), sites: ascentSites(), river: riverRec, bounds } : null;
   if (hook?.shapeTerrain && ctx) hook.shapeTerrain(tc, ctx);
-  // small flats under every ground post, patrol end and checkpoint (bodies stand level; ≤ 0.3 m steps on the ramps)
-  for (const [x, z] of groundSpots()) tc.pad(rectXZ(x - 2, z - 2, x + 2, z + 2), Math.round(tc.sample(x, z) * 100) / 100, 2);
-  // a level landing where a plain (not stair) exit path crosses its shelf step: the seal's threshold
-  for (const sa of Object.values(SEAL_AT)) {
-    if (!sa) continue;
+  // THE SEALS: where each arena's exit path first climbs out of its shelf (the terrain coder's step crossings)
+  const sealList = sealBoxes(ASCENT, info);
+  SEAL_SPOTS.length = 0;
+  for (const q of sealList) SEAL_SPOTS.push({ x: q.at.x, z: q.at.z });
+  for (const q of sealList) {
+    const sa = { x: q.at.x, z: q.at.z };
     const onStairs = ASCENT.paths.some((p) => p.stairs && p.points.some((q, k) => k > 0 && Math.hypot(...nearestOn(p.points[k - 1], q, sa.x, sa.z)) < 0.5));
     if (!onStairs) tc.pad(rectXZ(sa.x - 1.6, sa.z - 1.6, sa.x + 1.6, sa.z + 1.6), Math.round(tc.sample(sa.x, sa.z) * 100) / 100, 1.5);
   }
+  // small flats under every ground post, patrol end and checkpoint (bodies stand level; ≤ 0.3 m steps on the ramps)
+  for (const [x, z] of groundSpots()) tc.pad(rectXZ(x - 2, z - 2, x + 2, z + 2), Math.round(tc.sample(x, z) * 100) / 100, 2);
+  // a level landing where a plain (not stair) exit path crosses its shelf step: the seal's threshold
   // the water (terrain coder): the river with its falls as steps, the mirror pond (a ring round the island); the
   // Empress's reflecting channel (mine: still, ankle deep — fire does not burn on it)
   const water = ascentWater(tc, ASCENT, info);
@@ -426,7 +435,9 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   shrineAlley(b, info);
   pondCrossing(b);
   // --- the arenas (Fort records, bosses), the path's torii (clear of the arenas'), the great trees, the camp
-  const forts = buildArenas(b);
+  const seals: Record<string, Box3 | null> = {};
+  for (const q of sealList) seals[q.arena] = q.box;
+  const forts = buildArenas(b, seals);
   toriiAlong(b);
   greatTree(b, GREAT_TREES.sakura.x, GREAT_TREES.sakura.z, GREAT_TREES.sakura.scale, 4.2);
   greatTree(b, GREAT_TREES.island.x, GREAT_TREES.island.z, GREAT_TREES.island.scale, 0);

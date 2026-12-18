@@ -405,6 +405,46 @@ describe('validateLevel', () => {
     }, /patrol leg 0 .* \d+° grade/);
   });
 
+  it('slivers: a 0.1 m strip with an open top beside a wall is reported; a flush vine is not', () => {
+    const lv = buildRiverValley(1);
+    const p = lv.spawns.player;
+    const l = structuredClone(lv);
+    l.solids.push({ id: 99301, box: box3(p.x + 6, p.y - 0.5, p.z, p.x + 6.1, p.y + 1, p.z + 3), material: 'wood', tag: 'fence' });
+    expect(validateLevel(l).some((m) => /solid 99301 \(fence\): a 0\.100 m sliver/.test(m))).toBe(true);
+    const v = structuredClone(lv);
+    v.solids.push({ id: 99302, box: box3(p.x + 6, p.y - 0.5, p.z, p.x + 6.1, p.y + 1, p.z + 3), material: 'vine', tag: 'vine', climbable: true });
+    expect(validateLevel(v).some((m) => /solid 99302.*sliver/.test(m))).toBe(false);
+  }, 120000);
+
+  it('seals and gates: no body starts inside a Fort.seal (valley: a seal over the player start, one over an enemy) or a foreign Fort.gate', () => {
+    const lv = buildRiverValley(1);
+    const sealOver = (l: Level, p: { x: number; y: number; z: number }) => {
+      const f = l.forts[0];
+      f.seal = [box3(p.x - 1, p.y - 0.5, p.z - 1, p.x + 1, p.y + 3, p.z + 1)];
+    };
+    {
+      const l = structuredClone(lv);
+      sealOver(l, l.spawns.player);
+      expect(validateLevel(l).some((m) => /player start: inside fort 1's seal 0/.test(m))).toBe(true);
+    }
+    {
+      const l = structuredClone(lv);
+      const e = l.spawns.enemies.find((q) => q.kind === 'ninja')!;
+      sealOver(l, e.pos);
+      expect(validateLevel(l).some((m) => new RegExp(`ninja ${e.id}: inside fort 1's seal 0`).test(m))).toBe(true);
+    }
+    {
+      // a gate closing on the player start is reported; on the fort's own shogun it is not
+      const l = structuredClone(lv);
+      const p = l.spawns.player;
+      l.forts[0].gate = box3(p.x - 1, p.y, p.z - 1, p.x + 1, p.y + 3, p.z + 1);
+      expect(validateLevel(l).some((m) => /player start: inside fort 1's gate/.test(m))).toBe(true);
+      const boss = l.spawns.enemies.find((q) => q.id === l.forts[0].bossSpawnId)!;
+      l.forts[0].gate = box3(boss.pos.x - 1, boss.pos.y, boss.pos.z - 1, boss.pos.x + 1, boss.pos.y + 3, boss.pos.z + 1);
+      expect(validateLevel(l).some((m) => /inside fort 1's gate/.test(m))).toBe(false);
+    }
+  }, 120000);
+
   it('S5: spawns need the centre ground ± 0.05, 1.9 m clearance (isFree) and ≤ 0.8 m of water', () => {
     expectProblem((l) => (l.spawns.player.y += 0.06), /player start .* not resting on the ground under its centre/);
     expectProblem((l) => {

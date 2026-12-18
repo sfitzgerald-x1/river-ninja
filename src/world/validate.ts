@@ -167,6 +167,42 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   onGround('player start', level.spawns.player, BODY.player.radius, ENVELOPE.standClearance);
   for (const c of level.checkpoints) onGround(`checkpoint ${c.id}`, c.pos, BODY.player.radius, ENVELOPE.standClearance);
 
+  // ------------------------------------------------------------------ slivers
+  // No solid with a walkable top thinner than 0.12 m in either horizontal dimension (a sliver beside a wall can fool the
+  // motor's standing test); flush vine strands are exempt. Walkable: open sky for 0.5 m over the top's centre.
+  for (const s of level.solids) {
+    if (s.tag === 'vine') continue;
+    const w = Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);
+    if (w >= 0.12 - 1e-9) continue;
+    const cx = (s.box.min.x + s.box.max.x) / 2;
+    const cz = (s.box.min.z + s.box.max.z) / 2;
+    if (phys.isFree(box3(cx - w / 2 + 1e-3, s.box.max.y + 0.01, cz - w / 2 + 1e-3, cx + w / 2 - 1e-3, s.box.max.y + 0.5, cz + w / 2 - 1e-3)) && s.box.max.y > hf.height(cx, cz) + 0.05)
+      out.push(`solid ${s.id}${s.tag ? ` (${s.tag})` : ''}: a ${w.toFixed(3)} m sliver with a walkable top (≥ 0.12 m, or no open top)`);
+  }
+
+  // ------------------------------------------------------------------ bodies vs seals and gates
+  // Fort.seal boxes are solid from load (until that fort's boss falls) and Fort.gate closes on engagement: no body may
+  // start inside one — the player start, every checkpoint, every enemy and boss spawn (and its patrol points), every
+  // shrine bell spot. A gate overlapping an enemy of ITS OWN fort (a guard in its doorway) is allowed.
+  {
+    const bodies: { what: string; box: Box3; fortId?: number }[] = [];
+    const add = (what: string, p: Vec3, radius: number, height: number, fortId?: number) => bodies.push({ what, box: box3(p.x - radius, p.y, p.z - radius, p.x + radius, p.y + height, p.z + radius), fortId });
+    add('player start', level.spawns.player, BODY.player.radius, BODY.player.height);
+    for (const c of level.checkpoints) add(`checkpoint ${c.id}`, c.pos, BODY.player.radius, BODY.player.height);
+    for (const e of level.spawns.enemies) {
+      const size = e.kind === 'shogun' ? BODY.shogun : BODY.ninja;
+      add(`${e.kind} ${e.id}`, e.pos, size.radius, size.height, e.fortId);
+      e.patrol?.forEach((q, i) => add(`${e.kind} ${e.id} patrol[${i}]`, q, size.radius, size.height, e.fortId));
+    }
+    for (const f of level.forts) if (f.shrine) add(`fort ${f.id} shrine bell`, f.shrine, BODY.player.radius, BODY.player.height);
+    for (const f of level.forts) {
+      (f.seal ?? []).forEach((sb, i) => {
+        for (const bd of bodies) if (boxesOverlap(sb, bd.box)) out.push(`${bd.what}: inside fort ${f.id}'s seal ${i} (solid from load)`);
+      });
+      if (f.gate) for (const bd of bodies) if (boxesOverlap(f.gate, bd.box) && bd.fortId !== f.id) out.push(`${bd.what}: inside fort ${f.id}'s gate (it closes on engagement)`);
+    }
+  }
+
   // ------------------------------------------------------------------ enemies, squads, patrols
   const groups = new Map<number, number>();
   for (const e of level.spawns.enemies) {

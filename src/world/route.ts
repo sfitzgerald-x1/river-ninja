@@ -102,7 +102,11 @@ export function checkRoute(level: Level, route: RoutePoint[], label: string, phy
       if (!gapDone) fail = 'declares a gap but crosses no pit (or never lands)';
       else if (gapLen > GAP_MAX[kind] + 1e-6) fail = `pit ${gapLen.toFixed(1)} m is longer than a ${kind} gap (≤ ${GAP_MAX[kind]})`;
     }
-    if (fail) out.push(`${leg}: ${fail}`);
+    if (fail) {
+      out.push(`${leg}: ${fail}`);
+      // resume the next leg from this leg's end (one failure does not cascade into the next legs)
+      prev = phys.groundHeight(b.x, b.z, Math.max(prev, startY) + 30).y;
+    }
   }
   return out;
 }
