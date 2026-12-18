@@ -113,6 +113,9 @@ interface FrozenScan {
   at: Vec3;
   groups: ScanGroup[];
   from: number;
+  /** close lane 6: the order the groups are served in; points still without a valid bearing (admitted when they get one) */
+  order: number[];
+  pending: Vec3[];
 }
 
 type Shot = 'none' | 'draw' | 'release' | 'jab' | 'jabStrike' | 'jabRecover';
@@ -333,6 +336,7 @@ export class ArcherActor implements EnemyActor {
     this.watchPts = []; // no facing of the previous watch list survives
     this.frozenScan = null;
     this.lastBearing.clear();
+    this.lastCovered.clear();
   }
 
   /** Scan directions: the watch points clustered by bearing from the post (one dwell per direction, not per point). */
@@ -380,19 +384,62 @@ export class ArcherActor implements EnemyActor {
     const i = Math.min(dirs.length - 1, Math.floor((u - L.postDwell) / L.watchDwell));
     const local = u - L.postDwell - i * L.watchDwell;
     let f = this.dwellGroups(i, Math.floor(t / cycle), local);
+    this.admitPending(f, local);
     if (!f.groups.length) return this.yaw;
     let g = f.groups[this.shareIndex(f, local)];
     let iv = this.liveInterval(g);
     if (!iv) {
       // the active group's live bearings no longer fit one cone: regroup AT ONCE from where it stands; the remaining
-      // dwell is shared afresh between the new groups
+      // dwell is shared afresh between the new groups, the most overdue lane first
       f = this.regroup(i, f.cycle, local);
       if (!f.groups.length) return this.yaw;
       g = f.groups[this.shareIndex(f, local)];
       iv = this.liveInterval(g);
       if (!iv) return this.yaw;
     }
-    return this.groupHeading(g, iv);
+    const h = this.groupHeading(g, iv);
+    this.markCovered(i, this.yaw, t); // covered = its BODY faces the lane (not merely the request), so a regroup keeps serving it until then
+    return h;
+  }
+
+  /**
+   * Close lane 6: every LANE (watch point) remembers when the scan last covered it (its live / last valid bearing within
+   * the usable half-angle of the lookout's BODY yaw); this survives regrouping, so a regroup mid-dwell serves the new groups
+   * in order of their most overdue member instead of restarting at group zero.
+   */
+  private markCovered(i: number, h: number, t: number): void {
+    const half = deg(NINJA.visionHalfAngleDeg - ARCHER_AI.watchConeMarginDeg);
+    for (const q of this.watchPts[i] ?? []) {
+      const b = distXZ(this.pos, q) >= ARCHER_AI.watchCoincident ? yawToward(this.pos, q) : this.lastBearing.get(q);
+      if (b !== undefined && Math.abs(wrapAngle(b - h)) <= half + 1e-9) this.lastCovered.set(q, t);
+    }
+  }
+  private readonly lastCovered = new Map<Vec3, number>();
+  /**
+   * Close lane 6: a point with no valid bearing when the dwell's groups were decided is PENDING; the moment it acquires one
+   * it is admitted — into the group it fits, or a new group — and the rest of the dwell is shared afresh, most overdue
+   * first (the other lanes keep their coverage times).
+   */
+  private admitPending(f: FrozenScan, local: number): void {
+    if (!f.pending.length) return;
+    let admitted = false;
+    for (const q of [...f.pending]) {
+      if (this.bearingOf(q) === null) continue;
+      f.pending.splice(f.pending.indexOf(q), 1);
+      const fit = f.groups.find((g) => this.liveInterval({ pts: [...g.pts, q] }));
+      if (fit) fit.pts.push(q);
+      else f.groups.push({ pts: [q] });
+      admitted = true;
+    }
+    if (admitted) {
+      f.from = local;
+      f.order = this.overdueOrder(f.groups);
+    }
+  }
+  /** Group indices, the group with the most overdue member (least recently covered; never covered first) first. */
+  private overdueOrder(groups: ScanGroup[]): number[] {
+    const due = (g: ScanGroup) => Math.min(...g.pts.map((q) => this.lastCovered.get(q) ?? -Infinity));
+    return groups.map((_, k) => k).sort((a, b) => due(groups[a]) - due(groups[b]) || a - b);
   }
 
   /**
@@ -407,14 +454,19 @@ export class ArcherActor implements EnemyActor {
     return this.regroup(i, cycleNo, f && f.i === i && f.cycle === cycleNo ? local : 0);
   }
   private regroup(i: number, cycleNo: number, from: number): FrozenScan {
-    this.frozenScan = { i, cycle: cycleNo, at: { ...this.pos }, groups: this.liveGroups(i), from };
+    const groups = this.liveGroups(i);
+    const pending = (this.watchPts[i] ?? []).filter((q) => !groups.some((g) => g.pts.includes(q)));
+    // at a dwell's start the authored order; regrouped mid-dwell, the most overdue lane first (close lane 6)
+    const order = from > 0 ? this.overdueOrder(groups) : groups.map((_, k) => k);
+    this.frozenScan = { i, cycle: cycleNo, at: { ...this.pos }, groups, from, order, pending };
     return this.frozenScan;
   }
-  /** Which group's share of the dwell `local` falls in (the shares split the dwell from `from` — 0 unless regrouped mid-dwell). */
+  /** The group (index into f.groups) whose share of the dwell `local` falls in: the shares split the dwell from `from`
+   *  (0 unless regrouped / admitted mid-dwell), served in `order`. */
   private shareIndex(f: FrozenScan, local: number): number {
     const n = f.groups.length;
     const span = Math.max(1e-6, this.lookout.watchDwell - f.from);
-    return clamp(Math.floor(((local - f.from) / span) * n), 0, n - 1);
+    return f.order[clamp(Math.floor(((local - f.from) / span) * n), 0, n - 1)] ?? 0;
   }
   private frozenScan: FrozenScan | null = null;
   /** The last valid bearing of each watch point (kept while the lookout stands within watchCoincident of it). */
