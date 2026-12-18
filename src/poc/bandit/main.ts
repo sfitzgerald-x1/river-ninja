@@ -18,6 +18,7 @@ import { createStage } from '../../core/three';
 import { createShogun } from '../../mechanics/boss';
 import { createCombatKit } from '../../mechanics/combat';
 import { createNinja, squadsOf } from '../../mechanics/enemies';
+import { ascentCampLevel } from '../../mechanics/bandit/ascent';
 import { CAMP, campfireBandits, campLevel, createBandit, isBandit, kingSpawn, type BanditActor } from '../../mechanics/bandit';
 import { isKing, makeBanditKing, withBanditKing, type BanditKing } from '../../mechanics/bandit/king';
 import { createPlayer, type Player } from '../../mechanics/player';
@@ -51,6 +52,11 @@ const START_SCENE = Math.max(0, Math.min(2, Number(params.get('scene') ?? '1') -
 const AT = params.get('at')?.split(',').map(Number) ?? null;
 const FORCE = params.get('force') as 'charge' | 'flurry' | 'chop' | 'throw' | null;
 const FREEZE_AFTER = params.has('freeze') ? Number(params.get('freeze')) : null;
+/** ?camp=ascent: the ascent's camp (the river bank east, open north, the 3.5 m deck); ?king=x,z,yawDeg places the King. */
+const ASCENT_CAMP = params.get('camp') === 'ascent';
+const KING_AT = params.get('king')?.split(',').map(Number) ?? null;
+/** ?yaw=deg: the player's starting facing (screenshots). */
+const PLAYER_YAW = params.has('yaw') ? (Number(params.get('yaw')) * Math.PI) / 180 : null;
 
 interface Scene {
   name: string;
@@ -88,12 +94,13 @@ function say(text: string): void {
 
 function reset(): void {
   const sc = SCENES[scene];
-  level = campLevel({ enemies: sc.spawns() });
+  const spawns = sc.spawns().map((s) => (KING_AT && s.kind === 'shogun' ? { ...s, pos: { x: KING_AT[0], y: 0, z: KING_AT[1] }, yaw: ((KING_AT[2] ?? 0) * Math.PI) / 180 } : s));
+  level = ASCENT_CAMP ? ascentCampLevel({ enemies: spawns }) : campLevel({ enemies: spawns });
   sim = new Sim(level);
   gates = new GateController(sim);
   const kit = createCombatKit();
   const start = AT ? { x: AT[0], y: 0, z: AT[1] } : sc.player;
-  player = createPlayer({ spawn: start, yaw: sc.yaw, combat: kit.combat });
+  player = createPlayer({ spawn: start, yaw: PLAYER_YAW ?? sc.yaw, combat: kit.combat });
   sim.add(player);
   const shogun = withBanditKing(createShogun, { henchmen: sc.henchmen });
   spawnEnemies(level, { ninja: byClass({ blade: createNinja, bandit: createBandit }), shogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));

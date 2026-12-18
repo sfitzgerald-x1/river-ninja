@@ -1,20 +1,14 @@
 // K8b.3 — the King's VIEW stays truthful on the ground: through tell → three swings → recovery → walk, `grounded` is
 // true on every tick and his feet follow the ground under his footprint (the physics' support probe: the terrain at his
 // centre and four corners at 0.9 × his radius), on flat ground and on a 0.3 slope — the renderer plants his boots on it.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { deliverHit, makeHit } from '../shared/damage';
 import { BANDIT_KING } from '../shared/tuning';
-import { applyIntendedKing } from './bots';
 import { at, flatLevel, setup, setupReal } from './kingkit';
 
 const DT = FIXED_DT;
 const R = BANDIT_KING.radius;
-let restore: () => void = () => {};
-beforeAll(() => {
-  restore = applyIntendedKing();
-});
-afterAll(() => restore());
 
 /** His placement: the highest terrain under his footprint (centre + four corners at 0.9 r), as the support probe. */
 function support(h: (x: number, z: number) => number, x: number, z: number): number {

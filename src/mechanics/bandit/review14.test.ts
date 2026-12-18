@@ -1,18 +1,12 @@
 // K8b.2 — the review of K8b.1: the flurry is only CHOSEN when its step-in can bring the first swing within reach (cover,
 // a body or an edge between → he repositions round it, or answers with what reaches); a flurry whose first swing
 // whiffs beyond reach ends into movement; a step shortened for a body re-validates its height at the final x / z.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { box3, distXZ } from '../../core/math';
-import { applyIntendedKing } from './bots';
 import { at, flatLevel, setup, spawn } from './kingkit';
 
 const DT = FIXED_DT;
-let restore: () => void = () => {};
-beforeAll(() => {
-  restore = applyIntendedKing();
-});
-afterAll(() => restore());
 
 describe('K8b.2: no flurry from a spot it cannot reach from', () => {
   it('the King pinned against a deck edge, the player 2.4 m away beyond it: 0 flurries from that spot in 10 s; he goes round and his flurry connects', () => {
