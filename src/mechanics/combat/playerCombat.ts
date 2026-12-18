@@ -527,6 +527,9 @@ export class PlayerCombat implements PlayerCombatModule {
     this.casting = null;
     this.shadow = null;
     this.phaseDir = null;
+    // (v4.4 seam) a Phase attempt pending this step is dropped when the step's update is interrupted: a hit or death
+    // inside it — the Player discards the directive's phaseStep and the motor answers 'blocked' — commits nothing
+    if (reason === 'hurt' || reason === 'dead' || reason === 'respawn') this.phasePending = null;
     // the still Phase ends on damage, a hazard return, death (moving, dodging and parkour do not end it)
     if ((reason === 'hurt' || reason === 'hazard' || reason === 'dead' || reason === 'respawn') && this.ab.stillLeft > 0) this.ab.endStill();
     if (reason === 'dead' || reason === 'respawn') {
