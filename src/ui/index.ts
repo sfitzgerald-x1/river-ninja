@@ -3,6 +3,7 @@ import type { EventBus } from '../core/events';
 import { clamp } from '../core/math';
 import { PALETTE as P } from '../core/palette';
 import { crescent, streak } from '../render/vfx/brush';
+import { PortalWarnings } from '../render/vfx/portals';
 import { CueQueue } from './cues';
 import { drawCues, pauseSheet } from './controls';
 import { Danger } from './danger';
@@ -97,12 +98,15 @@ function stealth(c: Ctx) {
   c.font = smallFace; c.textAlign = 'left'; c.fillText('Hidden', 20, 5); c.restore();
 }
 
-function bossBar(c: Ctx, width: number, height: number, boss: NonNullable<HudView['boss']>) {
+function bossBar(c: Ctx, width: number, height: number, boss: NonNullable<HudView['boss']>, phase: number, remaining: number) {
   const span = Math.min(560, width * 0.65);
   c.save(); c.translate(width / 2, height - 39);
   c.textAlign = 'center'; c.font = bossFace;
   c.strokeStyle = P.paper; c.lineWidth = 4; c.lineJoin = 'round';
+  const pulse = Math.min(1, remaining * 4);
+  c.globalAlpha = 1 - pulse;
   c.strokeText(boss.name, 0, -20, span); c.fillStyle = P.ink; c.fillText(boss.name, 0, -20, span);
+  c.globalAlpha = 1;
   c.translate(-span / 2, 0);
   c.fillStyle = P.ink; c.fillRect(0, -6, span, 13);
   const filled = span * ratio(boss.hp, boss.maxHp);
@@ -111,6 +115,18 @@ function bossBar(c: Ctx, width: number, height: number, boss: NonNullable<HudVie
   c.fillStyle = pigment; c.fillRect(0, -4, filled, 5);
   c.save(); c.translate(-span * 0.1, -6); streak(c, span * 1.25, 3, P.ink, 75);
   c.translate(0, 14); streak(c, span * 1.23, 2.4, P.ink, 47); c.restore();
+  if (remaining > 0) {
+    // Flash in the name's own footprint, not over the arena or the lesson row.
+    c.save(); c.globalAlpha = pulse;
+    const sweep = clamp((1.4 - remaining) * 3.5, 0, 1);
+    streak(c, span * sweep, 8, P.paper, 7);
+    c.translate(span / 2, -25);
+    const size = Math.min(1, span / 226); c.scale(size, size);
+    c.save(); c.translate(-124, 1); streak(c, 235, 25, P.ink, 23); c.restore();
+    c.fillStyle = pigment; c.strokeStyle = P.ink; c.lineWidth = 3;
+    const label = phase === 2 ? 'Phase II' : 'Phase III';
+    c.strokeText(label, 0, 6); c.fillText(label, 0, 6); c.restore();
+  }
   for (let i = 0; i <= 2; i++) {
     c.save(); c.translate(span * i / 2, 0); c.rotate(Math.PI / 4);
     c.fillStyle = P.ink; c.fillRect(-7, -7, 14, 14);
@@ -140,6 +156,16 @@ export class InkHud implements Hud {
   private flash = 0;
   private pair = 0;
   private focus = 0;
+  private lockTarget: number | null = null;
+  private portals = new PortalWarnings();
+  private bossActor = -1;
+  private phase = 1;
+  private phaseTime = 0;
+  private endFight(id: number) {
+    this.portals.end(id);
+    this.run.dismissIntro(id);
+    if (id === this.bossActor) { this.bossActor = -1; this.phaseTime = 0; }
+  }
   private conceal = 0;
   private wash?: CanvasGradient;
   private danger = new Danger();
@@ -151,30 +177,49 @@ export class InkHud implements Hud {
   dispose() {
     for (const unsubscribe of this.off) unsubscribe();
     this.off = [];
+    this.portals.clear(); this.lockTarget = null;
   }
 
   attach(bus: EventBus<GameEvents>) {
     this.dispose(); this.danger.clear(); this.run.clear();
+    this.bossActor = -1; this.phaseTime = 0;
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.off = [
       ...this.cues.attach(bus),
-      bus.on('bossEngaged', e => { if (e.boss) this.run.introduce(BOSS_ORDER.indexOf(e.boss), e.name, e.enemyId); }),
+      bus.on('bossEngaged', e => {
+        this.bossActor = e.enemyId; this.phase = 1; this.phaseTime = 0;
+        if (e.boss) this.run.introduce(BOSS_ORDER.indexOf(e.boss), e.name, e.enemyId);
+      }),
+      bus.on('bossPhase', e => {
+        if (this.bossActor !== e.enemyId || e.phase <= this.phase) return;
+        this.run.dismissIntro(e.enemyId);
+        this.phase = e.phase; this.phaseTime = 1.4;
+      }),
       bus.on('enemyTelegraph', e => this.run.dismissIntro(e.enemyId)),
-      bus.on('teleport', e => this.run.dismissIntro(e.actorId)),
+      bus.on('teleport', e => {
+        if (this.portals.teleport(e)) this.run.dismissIntro(e.actorId);
+      }),
+      bus.on('teleportCancelled', e => this.portals.cancel(e)),
       bus.on('abilityUsed', e => this.run.dismissIntro(e.ownerId)),
-      bus.on('bossDefeated', e => this.run.dismissIntro(e.enemyId)),
-      bus.on('bossDisengaged', e => this.run.dismissIntro(e.enemyId)),
+      bus.on('bossDefeated', e => this.endFight(e.enemyId)),
+      bus.on('bossDisengaged', e => this.endFight(e.enemyId)),
       bus.on('abilityUnlocked', e => this.run.unlock(ABILITY_ORDER.indexOf(e.id))),
       bus.on('runStart', () => {
+        this.portals.clear(); this.lockTarget = null;
+        this.bossActor = -1; this.phaseTime = 0;
         this.run.clear(); this.danger.clear(); this.flash = this.pair = this.focus = this.conceal = 0;
       }),
+      bus.on('runEnd', () => { this.portals.clear(); this.lockTarget = null; }),
       bus.on('playerDamaged', e => {
         this.danger.damaged();
         this.pair = e.amount === 2 && e.hp > 0 ? 1 : 0;
         this.flash = this.pair ? 0 : 1;
       }),
-      bus.on('lockOn', e => { this.focus = e.targetId === null ? 0 : 1; }),
-      bus.on('playerRespawn', () => { this.flash = this.pair = this.focus = this.conceal = 0; }),
+      bus.on('lockOn', e => { this.lockTarget = e.targetId; this.focus = e.targetId === null ? 0 : 1; }),
+      bus.on('playerRespawn', () => {
+        this.portals.clear(); this.lockTarget = null;
+        this.flash = this.pair = this.focus = this.conceal = 0;
+      }),
     ];
   }
 
@@ -184,7 +229,9 @@ export class InkHud implements Hud {
     this.flash = Math.max(0, this.flash - dt * 4);
     this.pair = Math.max(0, this.pair - dt / 0.58);
     this.focus = Math.max(0, this.focus - dt * 4);
-    if (!hud.paused) this.run.update(dt);
+    if (!hud.paused) {
+      this.run.update(dt); this.phaseTime = Math.max(0, this.phaseTime - dt);
+    }
     this.danger.update(dt, hud);
     this.cues.update(dt, hud);
   }
@@ -227,7 +274,7 @@ export class InkHud implements Hud {
     if (v.hidden) stealth(c);
     c.restore();
     this.run.draw(c, width, height, scale, v.run?.time, v.run?.kills, v.abilities, v.hidden);
-    if (v.lockOn) {
+    if (v.lockOn && (this.lockTarget === null || !this.portals.multiple(this.lockTarget))) {
       const p = project(v.lockOn);
       if (p.visible) {
         c.save(); c.translate(p.x, p.y); c.rotate(-Math.PI * 0.25 + this.focus * 1.4);
@@ -241,7 +288,7 @@ export class InkHud implements Hud {
         c.fillStyle = P.eyeWhite; c.fillRect(-2.5, -2.5, 5, 5); c.restore();
       }
     }
-    if (v.boss) bossBar(c, width, height, v.boss);
+    if (v.boss) bossBar(c, width, height, v.boss, this.phase, this.phaseTime);
     drawCues(c, width, height, this.cues, v);
     c.restore();
   }
