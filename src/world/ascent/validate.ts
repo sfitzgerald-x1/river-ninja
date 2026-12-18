@@ -8,8 +8,8 @@ import { MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { box3, boxContainsXZ, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { validateLevel, type ValidateOptions } from '../validate';
-import { arenasOf, classOfSpawn, type ArenaInfo } from './arenas';
-import { GROVES, RELIEF_OF } from './build';
+import { arenasOf, classOfSpawn, type ArenaInfo, type FortWithLeaves } from './arenas';
+import { ascentShrineApproaches, GROVES, RELIEF_OF } from './build';
 import { ASCENT, legAt, LEGS, PATH_BASE, PATH_FIXED, SPAWN_GATE, stop } from './layout';
 import { inCorridor } from './relief';
 import { reliefFeatures, sheerFaces } from '../relief';
@@ -1063,6 +1063,64 @@ export function ascentOrder(level: Level): { problems: string[]; stages: OrderSt
  *  down the avenue; the ravine squad, group 6, sits at the shrine stairs' foot). It comes with the leg-3 rebuild. */
 export const SHRINE_PENDING_FORTS = [3];
 
+/**
+ * THE GATE LEAVES (the lead: the captain's #219 swings them): every arena gate carries two leaves; SHUT they are exactly
+ * `Fort.gate` (their union spans its opening, within its thickness, and stands its height), and each leaf's SWEEP — the
+ * quarter turn from shut to open, sampled every 5° and 0.3 m along the leaf over its whole height — stays on the
+ * arena's side of the gate's plane and clear of every solid.
+ */
+export function gateLeafProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  for (const f of level.forts as FortWithLeaves[]) {
+    if (!f.gate) continue;
+    const at = `fort ${f.id}'s gate`;
+    const leaves = f.gateLeaves ?? [];
+    if (leaves.length !== 2) {
+      out.push(`${at}: ${leaves.length} leaves (two)`);
+      continue;
+    }
+    if (!(f.gateCloseTime! > 0)) out.push(`${at}: no closing time`);
+    const g = f.gate;
+    const thinX = g.max.x - g.min.x < g.max.z - g.min.z;
+    const plane = thinX ? (g.min.x + g.max.x) / 2 : (g.min.z + g.max.z) / 2;
+    const cc = thinX ? (f.courtyard.min.x + f.courtyard.max.x) / 2 : (f.courtyard.min.z + f.courtyard.max.z) / 2;
+    const inward = Math.sign(cc - plane) || 1;
+    // shut: the union of the leaves is the gate box
+    const ends = leaves.flatMap((l) => [l.hinge, { x: l.hinge.x + Math.sin(l.shutYaw) * l.width, z: l.hinge.z + Math.cos(l.shutYaw) * l.width }]);
+    const along = ends.map((p) => (thinX ? p.z : p.x));
+    const [a0, a1] = thinX ? [g.min.z, g.max.z] : [g.min.x, g.max.x];
+    if (Math.abs(Math.min(...along) - a0) > 0.05 || Math.abs(Math.max(...along) - a1) > 0.05) out.push(`${at}: the shut leaves span ${Math.min(...along).toFixed(2)}…${Math.max(...along).toFixed(2)}, the gate box ${a0.toFixed(2)}…${a1.toFixed(2)}`);
+    const [t0, t1] = thinX ? [g.min.x, g.max.x] : [g.min.z, g.max.z];
+    for (const p of ends) if ((thinX ? p.x : p.z) < t0 - 0.05 || (thinX ? p.x : p.z) > t1 + 0.05) out.push(`${at}: a shut leaf stands outside the gate box (${(thinX ? p.x : p.z).toFixed(2)} vs ${t0.toFixed(2)}…${t1.toFixed(2)})`);
+    for (const l of leaves) if (Math.abs(l.hinge.y - g.min.y) > 0.05 || Math.abs(l.hinge.y + l.height - g.max.y) > 0.05) out.push(`${at}: a leaf stands ${l.hinge.y.toFixed(2)}…${(l.hinge.y + l.height).toFixed(2)}, the gate box ${g.min.y.toFixed(2)}…${g.max.y.toFixed(2)}`);
+    // the sweep
+    leaves.forEach((l, k) => {
+      let d = l.openYaw - l.shutYaw;
+      d = ((d + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+      if (Math.abs(Math.abs(d) - Math.PI / 2) > 0.02) out.push(`${at}, leaf ${k}: swings ${((Math.abs(d) * 180) / Math.PI).toFixed(0)}° (a quarter turn)`);
+      let side: string | null = null;
+      let hit: string | null = null;
+      for (let a = 0; a <= 1.0001; a += 1 / 18)
+        for (let r = 0.3; r <= l.width + 1e-6; r += 0.3) {
+          const yaw = l.shutYaw + d * a;
+          const x = l.hinge.x + Math.sin(yaw) * r;
+          const z = l.hinge.z + Math.cos(yaw) * r;
+          if (!side && ((thinX ? x : z) - plane) * inward < -0.05) side = `(${x.toFixed(1)}, ${z.toFixed(1)})`;
+          if (!hit && a > 0) {
+            const box = box3(x - 0.05, l.hinge.y + 0.1, z - 0.05, x + 0.05, l.hinge.y + l.height - 0.1, z + 0.05);
+            if (!phys.isFree(box)) {
+              const s = phys.querySolids(box)[0];
+              hit = `(${x.toFixed(1)}, ${z.toFixed(1)}) ${s ? `solid ${s.id} (${s.tag ?? s.material})` : 'the terrain'}`;
+            }
+          }
+        }
+      if (side) out.push(`${at}, leaf ${k}: its sweep leaves the arena's side at ${side}`);
+      if (hit) out.push(`${at}, leaf ${k}: its sweep strikes ${hit}`);
+    });
+  }
+  return out;
+}
+
 /** `order: false` skips the whole-map order check (seconds per level: the mutation tests of other rules skip it; its own
  *  always-on test and the clean-validation test run it). */
 export function validateAscent(level: Level, options: ValidateOptions & { order?: boolean } = {}): string[] {
@@ -1072,7 +1130,7 @@ export function validateAscent(level: Level, options: ValidateOptions & { order?
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain()), level.forts.length + 1 - SHRINE_PENDING_FORTS.length, SHRINE_PENDING_FORTS));
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain()), ascentShrineApproaches(level), SHRINE_PENDING_FORTS), ...gateLeafProblems(level, phys));
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;

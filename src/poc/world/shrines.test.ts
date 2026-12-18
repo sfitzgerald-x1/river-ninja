@@ -1,7 +1,8 @@
-// RESUME SHRINES (the lead, 18:15 / 18:43): the ascent's shrines (the Sakura shrine past the camp, one on each arena's
-// approach — the Sunken shrine before A3 pending the leg-3 rebuild, see SHRINE_PENDING_FORTS) and the valley's one,
-// by the rules (src/world/shrines.ts) on the always-on seeds; then the REAL player at each, with every squad and boss
-// present and the player ghosted: he stands where he resumes, in no zone, and walks on to the next arena's entrance.
+// RESUME SHRINES (the lead, 18:15 / 18:43; the captain's review): the ascent's shrines (the Sakura shrine past the camp,
+// one on each arena's approach — the Sunken shrine before A3 pending the leg-3 rebuild, SHRINE_PENDING_FORTS), by the
+// rules (src/world/shrines.ts) on the always-on seeds, with mutation tests; then the REAL player at each, with every
+// squad and boss present and the player ghosted: he stands where he resumes, in no zone, and walks on to the next
+// arena's entrance. (The river valley carries none: it is being removed — the user's ruling.)
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -14,10 +15,9 @@ import { createNinja } from '../../mechanics/enemies';
 import { createPlayer } from '../../mechanics/player';
 import { spawnEnemies } from '../../mechanics/shared/enemy';
 import { ASCENT_ROUTE, buildAscent } from '../../world/ascent';
-import { ascentMainLine, SHRINE_MISSES, SHRINE_NAMES } from '../../world/ascent/build';
+import { ascentMainLine, ascentShrineApproaches, SHRINE_MISSES, SHRINE_NAMES } from '../../world/ascent/build';
 import { SHRINE_PENDING_FORTS } from '../../world/ascent/validate';
-import { buildRiverValley, valleyMainLine, VALLEY_SHRINE_MISSES } from '../../world/riverValley';
-import { chainArc, entryArc, SHRINE, shrineProblems } from '../../world/shrines';
+import { chainArc, chainAt, entryArc, SHRINE, shrineProblems } from '../../world/shrines';
 import { driveRoute } from './routeDriver';
 
 const EXPECT = SHRINE_NAMES.filter((n) => n !== 'Sunken shrine');
@@ -32,38 +32,59 @@ describe('resume shrines', () => {
       expect(sh.map((c) => c.name)).toEqual(EXPECT);
       expect(SHRINE_MISSES.length).toBe(1);
       expect(SHRINE_MISSES[0]).toMatch(/^Sunken shrine/);
-      expect(shrineProblems(level, new PhysicsWorld(level), ascentMainLine(), EXPECT.length, SHRINE_PENDING_FORTS)).toEqual([]);
+      expect(shrineProblems(level, new PhysicsWorld(level), ascentMainLine(), ascentShrineApproaches(level), SHRINE_PENDING_FORTS)).toEqual([]);
+      // no plain checkpoint within 8 m of a shrine
+      for (const c of sh) for (const p of level.checkpoints.filter((q) => !q.shrine)) expect(Math.hypot(p.pos.x - c.pos.x, p.pos.z - c.pos.z)).toBeGreaterThanOrEqual(8);
       for (const c of sh) expect(level.decor.filter((d) => d.kind === 'stoneLantern' && d.tag === SHRINE.markerTag && Math.hypot(d.pos.x - c.pos.x, d.pos.z - c.pos.z) < 4)).toHaveLength(1);
     });
 
-  it('the rules bite: a shrine inside a fort box, one in sight of a squad, one out of route order', { timeout: 120_000 }, () => {
+  it('the rules bite (the review\'s mutations): too near a zone, too near water, coverage and hard lines, a plain checkpoint near a shrine', { timeout: 300_000 }, () => {
     const level = buildAscent(1);
     const ch = ascentMainLine();
-    const phys = new PhysicsWorld(level);
+    const ap = ascentShrineApproaches(level);
     const sh = shrinesOf(level);
-    const moved = (i: number, to: { x: number; y: number; z: number }) => {
-      const l = structuredClone(level);
-      const c = l.checkpoints.find((q) => q.id === sh[i].id)!;
-      c.pos = to;
-      return shrineProblems(l, new PhysicsWorld(l), ch, EXPECT.length, SHRINE_PENDING_FORTS);
-    };
-    const f1 = level.forts[0];
-    expect(moved(1, { x: (f1.courtyard.min.x + f1.courtyard.max.x) / 2, y: f1.courtyard.min.y, z: (f1.courtyard.min.z + f1.courtyard.max.z) / 2 }).join(' ')).toMatch(/from fort 1's box/);
-    const bandit = level.spawns.enemies.find((e) => e.id === 112)!;
-    expect(moved(1, { x: bandit.pos.x + 6, y: bandit.pos.y, z: bandit.pos.z }).join(' ')).toMatch(/enemy 112/);
-    const l = structuredClone(level);
-    const [a, b] = [l.checkpoints.find((q) => q.id === sh[0].id)!, l.checkpoints.find((q) => q.id === sh[1].id)!];
-    [a.pos, b.pos] = [b.pos, a.pos];
-    expect(shrineProblems(l, new PhysicsWorld(l), ch).join(' ')).toMatch(/out of route order/);
-    void phys;
-  });
-
-  it('the valley: one Fort shrine before its fort, by every rule', { timeout: 120_000 }, () => {
-    const level = buildRiverValley(1);
-    const sh = shrinesOf(level);
-    console.log(`valley shrine: ${sh.map((c) => `${c.id} '${c.name}' (${c.pos.x.toFixed(1)}, ${c.pos.y.toFixed(2)}, ${c.pos.z.toFixed(1)})`).join(' | ')}; misses: ${VALLEY_SHRINE_MISSES.join(' | ') || 'none'}`);
-    expect(sh.map((c) => c.name)).toEqual(['Fort shrine']);
-    expect(shrineProblems(level, new PhysicsWorld(level), valleyMainLine(), 1)).toEqual([]);
+    const check = (l: Level) => shrineProblems(l, new PhysicsWorld(l), ch, ap, SHRINE_PENDING_FORTS).join(' || ');
+    const fort = sh.find((c) => c.name === 'Fort shrine')!;
+    // a thicket 2.4 m from the Fort shrine's body
+    const t = structuredClone(level);
+    t.zones.push({ id: 99801, kind: 'thicket', box: box3(fort.pos.x + 0.35 + 2.4, fort.pos.y - 0.5, fort.pos.z - 2, fort.pos.x + 5, fort.pos.y + 4, fort.pos.z + 2), tag: 'bamboo' });
+    expect(check(t)).toMatch(/from a thicket zone \(99801/);
+    // a wet segment 1.5 m from it
+    const w = structuredClone(level);
+    w.rivers.push({ points: [{ x: fort.pos.x + 2, y: fort.pos.z - 3 }, { x: fort.pos.x + 2, y: fort.pos.z + 3 }], widths: [1, 1], surfaceY: [fort.pos.y - 0.3, fort.pos.y - 0.3], flow: 0.5 });
+    expect(check(w)).toMatch(/1\.50 m from water/);
+    // the Sakura shrine replaced by a second Fort shrine 25 cm before the original
+    const r = structuredClone(level);
+    const sak = r.checkpoints.find((c) => c.name === 'Sakura shrine')!;
+    const s0 = chainArc(ch, fort.pos.x, fort.pos.z).s - 0.25;
+    const p0 = chainAt(ch, s0);
+    Object.assign(sak, { name: 'Fort shrine', pos: { x: p0.x, y: fort.pos.y, z: p0.z } });
+    r.checkpoints.sort((a, b) => chainArc(ch, a.pos.x, a.pos.z).s - chainArc(ch, b.pos.x, b.pos.z).s);
+    expect(check(r)).toMatch(/approach 'Sakura shrine' .*no shrine/);
+    expect(check(r)).toMatch(/approach 'Fort shrine': 2 shrines/);
+    // an extra A3 seal between the Fort and Pond shrines
+    const x = structuredClone(level);
+    const f3 = x.forts.find((f) => f.id === 3)!;
+    const pond = sh.find((c) => c.name === 'Pond shrine')!;
+    const mid = chainAt(ch, (chainArc(ch, fort.pos.x, fort.pos.z).s + chainArc(ch, pond.pos.x, pond.pos.z).s) / 2);
+    f3.seal = [...(f3.seal ?? []), box3(mid.x - 1, 0, mid.z - 1, mid.x + 1, 80, mid.z + 1)];
+    expect(check(x)).toMatch(/fort 3's hard line .* lies between it and the next shrine/);
+    // a shrine moved onto another approach (the Temple shrine onto A2's)
+    const m = structuredClone(level);
+    const tem = m.checkpoints.find((c) => c.name === 'Temple shrine')!;
+    const a2 = ap.find((a) => a.name === 'Pond shrine')!;
+    const q = chainAt(ch, (a2.s0 + a2.s1) / 2);
+    tem.pos = { x: q.x, y: tem.pos.y, z: q.z };
+    expect(check(m)).toMatch(/'Temple shrine': stands on the approach of 'Pond shrine'/);
+    // a plain checkpoint 5 m from a shrine
+    const c = structuredClone(level);
+    c.checkpoints.push({ id: 99, pos: { x: fort.pos.x + 5, y: fort.pos.y, z: fort.pos.z } });
+    expect(check(c)).toMatch(/plain checkpoint 99 5\.0 m away/);
+    // a shrine inside a fort box; one in sight of a squad
+    const f = structuredClone(level);
+    const f1 = f.forts[0];
+    f.checkpoints.find((q2) => q2.name === 'Fort shrine')!.pos = { x: (f1.courtyard.min.x + f1.courtyard.max.x) / 2, y: f1.courtyard.min.y + 0.5, z: (f1.courtyard.min.z + f1.courtyard.max.z) / 2 };
+    expect(check(f)).toMatch(/from fort 1's box/);
   });
 
   it('the REAL player at each ascent shrine (squads and bosses present, the player ghosted): he stands, in no zone, at full health, and walks on to the next arena\'s entrance', { timeout: 600_000 }, () => {

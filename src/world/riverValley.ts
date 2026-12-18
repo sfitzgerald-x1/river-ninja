@@ -10,8 +10,7 @@
 //   6 North gorge & waterfall  z 145…222                 (relief only in v1) gorge walls, falls 13 → 36 m
 //   7 High plateau             z 222…290                 (relief only in v1)
 //   8 Kurokawa Keep            x 20…100, z 240…290       (v2)
-import type { Backdrop, Fort, Level, River } from '../core/contract';
-import { PhysicsWorld } from '../core/physics';
+import type { Backdrop, Level, River } from '../core/contract';
 import { box3, clamp, Rng, smoothstep, type Box3 } from '../core/math';
 import { LevelBuilder } from './builder';
 import { bambooGrove, GROVE_DATA, jitterGrid, nearSolid, tree, type BambooGrove, type GroveSpec } from './forest';
@@ -22,7 +21,6 @@ import { bridge, crate, house, lowWall, VINE_WIDTH, vinedBlock } from './structu
 import { PAINT, rectXZ, TerrainComposer, type RectXZ } from './terrain';
 import { deepWaterBoxes } from './water';
 import { splitAtFalls } from './riverFalls';
-import { addShrines, chainOf, entryArc, shrineOrder, type ChainPt } from './shrines';
 import type { RoofRow } from './roofs';
 import { SITES, type LandformCtx, type LandformHook, type Site } from './sites';
 
@@ -526,8 +524,6 @@ export function buildRiverValley(seed = 1, opts: ValleyOptions = {}): Level {
   };
   const level = b.build(BOUNDS, backdrop);
   level.falls = water.falls;
-  VALLEY_SHRINE_MISSES.length = 0;
-  VALLEY_SHRINE_MISSES.push(...valleyShrines(level));
   GROVES.set(level, GROVES_OF.get(b) ?? []);
   if (hook) HOOK_SOLIDS.set(level, hookSolids);
   return level;
@@ -1248,16 +1244,3 @@ function forests(b: LevelBuilder, tc: TerrainComposer, river: River, rng: Rng): 
   ] as [number, number][])
     b.decorAt('house', x, z, { yaw: rng.range(0, 6.28) });
 }
-
-/** The valley's main walked line (MAIN_ROUTE, in plan) for its resume shrine. */
-export const valleyMainLine = (): ChainPt[] => chainOf(MAIN_ROUTE.map((p) => ({ x: p.x, y: 0, z: p.z })));
-/** RESUME SHRINE (the lead, 18:43): one on the approach to the valley's fort — 20–30 m before the main route enters its
- *  box, else the first quiet stand farther back (to 90 m). */
-function valleyShrines(level: Level): string[] {
-  const ch = valleyMainLine();
-  const fort = level.forts.map((f) => ({ f, s: entryArc(ch, f.bounds) })).filter((e): e is { f: Fort; s: number } => e.s !== null).sort((a, b) => a.s - b.s)[0];
-  if (!fort) return ['the valley: its main route enters no fort'];
-  return addShrines(level, new PhysicsWorld(level), ch, [{ name: 'Fort shrine', order: shrineOrder(fort.s - 30, fort.s - 20, fort.s - 90) }]);
-}
-/** The shrines the last valley build could not place (and why). */
-export const VALLEY_SHRINE_MISSES: string[] = [];

@@ -33,19 +33,37 @@ class ActorInk {
   private pelt?: Pelt;
   hearth?: T.Vector4;
   private wash;
+  hitAt = -Infinity;
   private ribbons?: ReturnType<typeof unravel>;
   private neck = new T.Vector3();
   private ghost = 0;
   private previousPresence = 0;
   private blinking = false;
   private coats: T.ShaderMaterial[];
+  private costumeLine: T.Mesh;
+  private bodyLine: T.SkinnedMesh;
+  seen = 0;
   private pending = 0;
   private clothDebt = 0;
   private lastAnim?: CharacterView['anim'];
   private lastYaw = 0;
+  // Use horizontal player range so a camera orbit or collision pull-in
+  // cannot toggle a whole squad. Nested phases stay aligned across bands.
+  cadence(v: CharacterView, player: CharacterView | undefined) {
+    const d2 = player ? (v.pos.x - player.pos.x) ** 2 + (v.pos.z - player.pos.z) ** 2 : 0;
+    if (this.kind !== 'ninja') return d2 > 90 * 90 ? 4 : d2 > 45 * 45 ? 2 : 1;
+    // Change the stroke even on a held pose. At the cut both hulls have
+    // already contracted onto the unchanged fill, including the weapons.
+    const detail = 1 - smoothstep(30 * 30, 42 * 42, d2);
+    this.wash.lineWeight.value = detail;
+    this.costumeLine.visible = this.bodyLine.visible = detail > 0;
+    return d2 > 45 * 45 ? 4 : d2 > 35 * 35 ? 2 : 1;
+  }
   // Only quiet, grounded poses are eligible. Forget eligibility while a
   // cue is active so its last frame can't linger when the cue clears.
   sync(v: CharacterView, dt: number, time: number, offBeat: boolean) {
+    if (this.kind === 'player') this.wash.flash.value = clamp(v.hitFlash, 0, 1);
+    else this.wash.impact.sample(time - this.hitAt, v.hitFlash);
     this.pending += dt;
     const quiet =
       (v.anim === 'idle' || v.anim === 'walk' || v.anim === 'sit') &&
@@ -59,15 +77,17 @@ class ActorInk {
       !v.feint &&
       !v.charge &&
       !v.phased;
-    // Moving a boss root alone would drag its world-locked feet. Rotation
-    // and starts/stops matter even when the current velocity is zero.
+    // A held pose can translate, but a turn needs the live neck socket
+    // and scarf history. Even straight movement can drag planted feet.
+    const straight = v.yaw === this.lastYaw;
     const planted = this.kind === 'shogun' || this.variant === 'heavy';
     if (
       dt > 0 &&
       offBeat &&
       quiet &&
       this.lastAnim === v.anim &&
-      (!planted || (v.yaw === this.lastYaw && this.root.position.equals(v.pos))) &&
+      straight &&
+      (!planted || this.root.position.equals(v.pos)) &&
       this.pending + this.clothDebt + dt <= 0.067 &&
       (v.presence ?? 1) === 1 &&
       this.previousPresence === 1 &&
@@ -78,9 +98,9 @@ class ActorInk {
       if (this.scarf.mesh.visible) this.scarf.mesh.position.sub(this.root.position).add(v.pos);
       this.root.position.copy(v.pos);
       this.wash.updraft.value.y = time;
-      this.wash.flash.value = clamp(v.hitFlash, 0, 1);
       return;
     }
+    this.scarf.still = !this.wash.lineWeight.value && quiet && straight && (v.presence ?? 1) === 1;
     this.lastAnim = quiet ? v.anim : undefined;
     this.lastYaw = v.yaw;
     // Pose and effects consume all elapsed time once. Only cloth carries
@@ -104,7 +124,8 @@ class ActorInk {
     this.wash = washes(brush);
     this.coats = [false, true].map((hull) => paint(this.wash, this.rig.matrices, hull));
     this.root.name = kind;
-    this.root.add(...this.coats.map((mat) => new T.Mesh(g, mat)));
+    this.costumeLine = new T.Mesh(g, this.coats[1]);
+    this.root.add(new T.Mesh(g, this.coats[0]), this.costumeLine);
     if (variant === 'banditKing') {
       this.pelt = new Pelt();
       const fur = paint(this.wash, this.rig.matrices, false);
@@ -120,6 +141,7 @@ class ActorInk {
     const outline = paint(this.wash, this.rig.matrices, true);
     this.coats.push(outline);
     const line = new T.SkinnedMesh(skin.geometry, outline);
+    this.bodyLine = line;
     line.bindMode = T.DetachedBindMode;
     line.bind(skin.skeleton, skin.bindMatrix);
     line.boundingSphere = skin.boundingSphere;
@@ -242,7 +264,6 @@ class ActorInk {
     this.root.rotation.y = this.rig.yaw;
     const solid = fallen ? 1 : v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
     this.wash.fade.value = solid + (1 - solid) * this.wash.ghost.value;
-    this.wash.flash.value = clamp(v.hitFlash, 0, 1);
     this.wash.charge.value =
       v.anim === 'chargeWindup'
         ? v.charge
@@ -263,8 +284,8 @@ class ActorInk {
       if (plane) this.neck.addScaledVector(plane.normal, Math.max(0, 0.11 - plane.distanceToPoint(this.neck)));
       this.scarf.update(v, this.neck, this.rig.yaw, clothDt, time, plane, ability?.roarAge);
     }
-    this.traces.update(v, this.rig, this.root, time);
-    this.toes?.update(v, this.rig, this.root, time);
+    this.traces.update(v, this.rig, this.root, time, this.wash.lineWeight);
+    this.toes?.update(v, this.rig, this.root, time, this.wash.lineWeight);
     if (presence < 1 || this.ghost > 0.5) {
       this.traces.mesh.visible = false;
       if (this.toes) this.toes.mesh.visible = false;
@@ -309,7 +330,14 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private actors = new Map<number, ActorInk>();
   private shapes = new Map<string, T.BufferGeometry>();
   private stars = new Map<number, T.Group>();
-  private actorIDs = new Set<number>();
+  // Avoid rebuilding a Set (and destructuring a Map entry per enemy)
+  // every frame. A sync stamp also works for repeated paused redraws.
+  private stamp = 0;
+  private retire = (actor: ActorInk, id: number) => {
+    if (actor.seen === this.stamp) return;
+    actor.dispose();
+    this.actors.delete(id);
+  };
   private projectileIDs = new Set<number>();
   private star = throwingStar();
   private arrow = arrowGeometry();
@@ -390,11 +418,17 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private lastSync = 0;
   private offFire?: () => void;
   private offStep?: () => void;
+  private offHit?: () => void;
   attach(events: EventBus<GameEvents>, eventTime?: () => number) {
     this.offFire?.();
     this.offStep?.();
+    this.offHit?.();
     // The game can give us the exact end of this step, even when scaled.
     // Event-only viewers assume the first fixed tick since their last pose.
+    this.offHit = events.on('hit', (e) => {
+      const actor = this.actors.get(e.targetId);
+      if (actor && actor.kind !== 'player') actor.hitAt = eventTime?.() ?? this.lastSync + FIXED_DT;
+    });
     this.offFire = events.on('abilityUsed', (e) =>
       this.actors.get(e.ownerId)?.rig.abilities?.use(e, eventTime?.() ?? this.lastSync + FIXED_DT),
     );
@@ -406,17 +440,17 @@ export class InkCharacterRenderer implements CharacterRenderer {
   sync(views: readonly CharacterView[], dt: number, time: number) {
     this.lastSync = time;
     if (!this.library) return;
-    const seen = this.actorIDs;
-    seen.clear();
+    this.stamp++;
     if (dt > 0) this.lodFrame++;
     let player: CharacterView | undefined;
-    for (const v of views)
-      if (v.kind === 'player') {
-        player = v;
+    for (let i = 0; i < views.length; i++) {
+      if (views[i].kind === 'player') {
+        player = views[i];
         break;
       }
-    for (const v of views) {
-      seen.add(v.id);
+    }
+    for (let i = 0; i < views.length; i++) {
+      const v = views[i];
       let actor = this.actors.get(v.id);
       const variant = v.kind === 'shogun' ? v.boss : v.kind === 'ninja' ? (v.ninjaClass ?? 'blade') : undefined;
       if (!actor || actor.kind !== v.kind || actor.variant !== variant) {
@@ -435,11 +469,10 @@ export class InkCharacterRenderer implements CharacterRenderer {
         }
         this.actors.set(v.id, actor);
       }
+      actor.seen = this.stamp;
       if (actor.hearth) this.light(actor.hearth, v);
       actor.rig.groundSampler = this.sample;
-      const d2 = player && v.kind !== 'player' ? (v.pos.x - player.pos.x) ** 2 + (v.pos.z - player.pos.z) ** 2 : 0;
-      // Nested phases keep the 2x and 4x schedules aligned across bands.
-      const every = d2 > 90 * 90 ? 4 : d2 > 45 * 45 ? 2 : 1;
+      const every = actor.cadence(v, player);
       actor.sync(v, dt, time, (this.lodFrame + v.id) % every !== 0);
       if (v.boss === 'banditKing' && v.telegraph === 'throw' && v.animProgress > 0.85) {
         this.releaseTime = time;
@@ -453,11 +486,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
           .premultiply(actor.root.quaternion);
       }
     }
-    for (const [id, a] of this.actors)
-      if (!seen.has(id)) {
-        a.dispose();
-        this.actors.delete(id);
-      }
+    if (this.actors.size > views.length) this.actors.forEach(this.retire);
   }
   syncProjectiles(ps: readonly ProjectileView[], _dt: number, time: number) {
     const seen = this.projectileIDs;
@@ -520,6 +549,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   dispose() {
     this.offFire?.();
     this.offStep?.();
+    this.offHit?.();
     this.actors.forEach((a) => a.dispose());
     this.actors.clear();
     this.hearths.length = this.lamps.length = 0;

@@ -31,9 +31,8 @@ it('samples the authored bends at half-metre spacing and settles the edging on t
     expect(field.height(x,z)).toBe(y);
     stones.push(x);
   }
-  expect(stones.length).toBeGreaterThan(25);
-  expect(stones.length).toBeLessThan(48);
-  expect(Math.max(...stones)-Math.min(...stones)).toBeGreaterThan(.45);
+  expect(stones).toHaveLength(48); // no second random thinning of authored rows
+  expect(Math.max(...stones)-Math.min(...stones)).toBeGreaterThan(.3);
 });
 
 it('darkens the low bank, not a high shelf or a distant lowland',()=>{
@@ -152,7 +151,7 @@ it('sweeps the petal carpet but keeps airborne leaves and off-path seed position
   expect(after).toEqual(before.filter(a=>a.air || !paths.overlaps(a.x,a.z,a.radius)));
 });
 
-it('seats irregular edging stones in sloping ground, below shin height',()=>{
+it('seats rounded edging stones in sloping ground, with a buried foot and raised crown',()=>{
   const ground=new Heightfield(terrain),forms=new Forms();
   for(let i=0;i<20;i++) forms.decor({kind:'rock',id:i,seed:i,pos:p(0,i),scale:.6,tag:'path-edge',yaw:i},ground);
   const g=forms.geometry(),pos=g.attributes.position;
@@ -162,12 +161,29 @@ it('seats irregular edging stones in sloping ground, below shin height',()=>{
     const offsets=[];
     for(let j=i*34;j<(i+1)*34;j++) offsets.push(pos.getY(j)-ground.height(pos.getX(j),pos.getZ(j)));
     expect(Math.min(...offsets)).toBeLessThan(0);
-    expect(Math.max(...offsets)).toBeGreaterThan(.07);
-    expect(Math.max(...offsets)).toBeLessThan(.241);
+    expect(Math.max(...offsets)).toBeGreaterThan(.27);
+    expect(Math.max(...offsets)).toBeLessThan(.4);
     peaks.push(Math.max(...offsets).toFixed(3));
   }
   expect(new Set(peaks).size).toBeGreaterThan(8);
   g.dispose();
+});
+
+it('preserves the full diameter and buries the base across a sharp fold',()=>{
+  const field=new Heightfield(terrainFromFn(-2,-2,1,5,5,x=>-.9*Math.abs(x)));
+  for(const scale of [.32,.55,.7]) {
+    const f=new Forms();
+    f.decor({kind:'rock',tag:'path-edge',id:1,pos:{x:0,y:0,z:0},scale,yaw:.47,seed:432},field);
+    const g=f.geometry(),a=g.attributes.position;
+    let radius=0,hi=-Infinity,lo=Infinity;
+    for(let i=0;i<a.count;i++) {
+      const x=a.getX(i),z=a.getZ(i),h=a.getY(i)-field.height(x,z);
+      radius=Math.max(radius,Math.hypot(x,z));hi=Math.max(hi,h);lo=Math.min(lo,h);
+    }
+    expect(radius*2).toBeCloseTo(scale,5);
+    expect(hi).toBeGreaterThan(.149);expect(hi).toBeLessThan(.4);expect(lo).toBeLessThan(-.05);
+    g.dispose();
+  }
 });
 
 it('raises only the great sakura smoke above the canopy at 90 m',()=>{

@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { Decor, Fall, Solid, Zone } from '../../core/contract';
 import { Rng } from '../../core/math';
-import { boulder, fracturedRock, roundBoulder, steppingStone } from './boulder';
+import { boulder, cutRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
 import { boards, TollKit } from './toll';
 import { portalPosts } from './portal';
@@ -23,8 +23,11 @@ const ink = '#23232b', timber = '#4e3832', tile = '#414e5e', ivory = '#f4eadd';
 const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#516276', cedar = '#823e28';
 // Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
 const shale = '#718390', moss = '#7b8b46', strata = '#6c7f8b', basalt = '#596474', scarp = '#74776e';
+// World's CUT_WALL_GROUP: the slot and free cuts, not built run walls.
+const cut = '#978977';
+const cutWall = (s:Solid) => s.group===9101 && s.tag==='runnable' && s.material==='rock';
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
-const finishes = new Map([[scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
+const finishes = new Map([[cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of [...planking,...boards]) finishes.set(color, 8);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
@@ -275,9 +278,10 @@ export class Forms extends TollKit {
     } else if (s.material === 'roof') this.landing(0, w, h, d);
     else if (s.material === 'plaster' || s.tag === 'house') this.dwelling(0, w, h, d);
     else if (s.material==='rock' && s.shape!=='cylinder' && (s.tag==='runnable' || s.tag==='grab')) {
-      // World sinks the back into the slope. Keep flat kick planes, even
-      // at the arrises: bedding and joints continue in world-space ink.
-      this.box(strata,0,h*.5,0,w,h,d);
+      if(cutWall(s)) {
+        const g=cutRock(w,h,d,s.id);
+        this.add(g,cut,0,0,0,1,1,1);g.dispose();
+      } else this.box(strata,0,h*.5,0,w,h,d);
     } else if (s.material === 'rock') {
       if(naturalRock(s)) {
         const radius=Math.min(w,d)*.5;
@@ -374,7 +378,7 @@ export class Forms extends TollKit {
    * leaving the centre, chalked ledges and pond crossings entirely free. */
   moss(s: Solid, field?: Heightfield) {
     const { min, max } = s.box, w=max.x-min.x, d=max.z-min.z;
-    if(s.group===2003 || s.tag==='stepping-stone' || Math.min(w,d)<.84 || max.y-min.y<.7) return;
+    if(cutWall(s) || s.group===2003 || s.tag==='stepping-stone' || Math.min(w,d)<.84 || max.y-min.y<.7) return;
     if(s.shape==='cylinder') return this.roundMoss(s);
     const bank=s.tag==='outcrop'||s.tag==='rock';
     if(bank && field) this.bank(s,field);
@@ -739,13 +743,23 @@ export class Forms extends TollKit {
     switch (d.kind) {
       case 'rock': {
         const r = new Rng(d.seed);
-        // Non-solid stones never create a knee-high obstacle. Fit a low
-        // flake to the slope; reject a footprint that crosses a sharp fold.
         if (!ground) return;
-        // Path-edge scale is the long diameter in metres. Ordinary scatter
+        if(d.tag==='path-edge') {
+          const start=this.points.length,rock=roadRock(d.seed);
+          const height=T.MathUtils.clamp(d.scale*r.range(.46,.61),.15,.39);
+          this.add(rock,ink,0,0,0,1,height/d.scale,1);
+          rock.dispose();
+          // Seat each column after yaw. The dark foot stays buried even
+          // across cell boundaries where a single tangent plane would float.
+          for(let i=start;i<this.points.length;i+=3) {
+            this.points[i+1]+=ground.height(this.points[i],this.points[i+2])-d.pos.y;
+          }
+          break;
+        }
+        // Talus scale gives the parent diameter in metres. Ordinary scatter
         // retains its historical scale and footprint.
-        const edging=d.tag==='path-edge';
-        this.scale=edging ? d.scale/1.48 : Math.min(.4,d.scale*.29);
+        const talus=d.tag==='talus';
+        this.scale=talus ? d.scale/1.48 : Math.min(.4,d.scale*.29);
         const {x,y,z}=d.pos, n=ground.normal(x,z), base=ground.height(x,z);
         const plane=(px:number,pz:number)=>base-((px-x)*n.x+(pz-z)*n.z)/n.y;
         // On each grid cell the difference from a tangent plane is bilinear:
@@ -761,12 +775,19 @@ export class Forms extends TollKit {
         let sink=0;
         for(const px of xs) for(const pz of zs) sink=Math.max(sink,plane(px,pz)-ground.height(px,pz));
         if(sink>.14) return;
-        if(edging && r.chance(.25)) sink+=this.scale*r.range(.06,.14);
         const start=this.points.length;
-        this.add(boulder(1.48,r.range(.67,1.08),edging?r.range(.77,1.13):1.18,d.seed,'loose'),shale,0,-.29,0,1,1,1);
+        const flake=boulder(1.48,r.range(.67,1.08),1.18,d.seed,'loose');
+        this.add(flake,shale,0,-.29,0,1,1,1);
+        flake.dispose();
+        // Only at World's talus sites outside the kick slot. Bed a few
+        // angular splinters beside the parent in the same low footprint.
+        if(talus) for(const side of [-1,1]) for(let i=0;i<3;i++) {
+          const size=r.range(.34,.87);
+          this.add(stone,shale,side*r.range(.61,1.01),0,r.range(-.56,.56),size,size*.77,size*.81,r.range(-.58,.58));
+        }
         for(let i=start;i<this.points.length;i+=3) {
           const surface=plane(this.points[i],this.points[i+2])-sink;
-          this.points[i+1]=surface+Math.min(edging ? .24 : .135,(this.points[i+1]-y)*(edging ? .57 : .38));
+          this.points[i+1]=surface+Math.min(.135,(this.points[i+1]-y)*.38);
         }
         break;
       }

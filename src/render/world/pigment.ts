@@ -223,7 +223,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           float cliff=max(surfaceMix.a,cutBank)*(1.-smoothstep(.31,.46,plane.y));
           float mineralSlope=slope*max(surfaceMix.b,cliff);
         #else
-          float cliff=step(12.5,finish);
+          float cliff=1.-step(.5,abs(finish-13.));
           float mineralSlope=max(slope,cliff);
         #endif
         if(slope>0.) {
@@ -338,6 +338,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             col*=ground.r;
           #endif
         #endif
+        float nib=1.;
         vec3 shadow=shadowTint();
         float level=clamp(.67+light*.56-(1.-shadow.g)*.73,0.,1.);
         #ifdef TERRAIN
@@ -416,6 +417,100 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             float scuff=texture2D(field,p.zx*vec2(.11,.48)).b;
             paperInk*=1.26-.83*edge-.61*scuff;
             paperInk+=.09*smoothstep(.24,.58,streak)*scuff;
+          } else if(finish>14.5) {
+            if(tint.b<.25) {
+              // Keep a little of the silhouette nib between rows, not a
+              // heavy black outline around each blade of ripening rice.
+              float gold=smoothstep(.56,1.1,tint.g+.22*tint.r+.24*grain);
+              paperInk=mix(vec3(.067,.174,.035),vec3(.69,.59,.113),gold);
+              paperInk*=.72+.27*shadow.g+.39*grain;
+              nib=.18;
+            } else {
+              bool rock=tint.b<.75;
+              vec3 wall=rock?vec3(.16,.196,.19):vec3(.46,.434,.352);
+              float runnel=texture2D(field,vec2(across*.24,p.y*.071)).b;
+              paperInk=wall*(.68+.42*level+.3*grain-.5*runnel+.43*pool);
+              if(rock) {
+                vec2 bed=vec2(across*.3,p.y*.64-across*.15)+grain*.21;
+                vec3 stain=texture2D(field,bed*.4).rgb;
+                float seam=abs(fract(bed.y+.38*stain.g)-.5);
+                paperInk*=.47+.63*stain.r+.28*smoothstep(.016,.062,seam);
+                paperInk=mix(paperInk,vec3(.115,.166,.063),.61*smoothstep(.46,.71,stain.g+pool));
+              }
+              // Load the brush at the heel; lift it to a split, dry point.
+              // Coordinates follow either long face regardless of rotation.
+              float u=tint.r*(rock?5.:3.);
+              float seed=fract(floor(u)*.618+.13);
+              float t=fract(u)+.028*grain;
+              float h=tint.g-(rock?.58:.405)-.078*(seed-.5)-.044*t*t;
+              float pressure=smoothstep(.035,.155,t)*(1.-smoothstep(.19,.91,t));
+              float tooth=texture2D(field,vec2(across*.083,h*4.6)).r;
+              float bristles=texture2D(field,vec2(across*.19,h*15.6)).g;
+              float v=h+.023*grain+.017*(tooth-.5)-.014*sin(t*6.);
+              float body=.049*pressure-abs(v);
+              float split=.008*pressure-abs(v+.057-.033*t);
+              float aa=min(.018,fwidth(h));
+              float mark=smoothstep(.0,.006+aa,max(body,split));
+              mark*=smoothstep(.16,.61,.37*tooth+bristles+.22*pressure-.29*t);
+              paperInk=mix(paperInk,vec3(.95,.857,.624),mark);
+            }
+          } else if(finish>13.5) {
+            // Split the run plane into tilted, interlocking plates. Project
+            // through both walls and the cap, never restarting at a box seam.
+            vec2 bed=vec2(.59*p.x+.68*p.z-.17*p.y,.34*p.y+.29*p.x-.31*p.z);
+            vec3 stain=texture2D(field,bed*.099).rgb;
+            vec2 q=bed+.43*stain.rg+.14*abs(fract(bed.yx*1.67)-.5);
+            // Four jittered corners in parallel. Keep jitter small enough
+            // that switching neighbourhoods cannot introduce a new winner.
+            vec2 cell=floor(q), uv=fract(q);
+            vec4 x=vec4(0.,1.,0.,1.), y=vec4(0.,0.,1.,1.);
+            vec4 h=fract((cell.x+x)*.317+(cell.y+y)*.693);
+            h=fract(h*(h+17.73));
+            x+=.32*(h-.5)-uv.x;
+            y+=.32*(fract(h*31.7)-.5)-uv.y;
+            vec4 d=x*x+y*y;
+            vec2 lo=min(d.xy,d.zw), hi=max(d.xy,d.zw);
+            float first=min(lo.x,lo.y), second=min(max(lo.x,lo.y),min(hi.x,hi.y));
+            vec4 nearest=step(d,vec4(first));
+            vec2 facet=vec2(dot(x,nearest),dot(y,nearest));
+            float value=dot(h,nearest);
+            float joint=second-first, aa=min(.15,fwidth(joint));
+            float lip=smoothstep(.012,.06+aa,joint)*(1.-smoothstep(.061,.22,joint));
+            float crack=smoothstep(.004,.027+aa+.051*stain.b,joint);
+            float lit=clamp(.39+facet.x*.37-facet.y*.64+.38*value+.46*grain,0.,1.);
+            vec3 shale=mix(vec3(.045,.049,.054),vec3(.31,.25,.184),lit);
+            float vein=texture2D(field,bed*vec2(.73,.21)+value*.21).b;
+            paperInk=shale*(.83+.16*level+.78*pool+.53*stain.g-.44*vein)*(.16+.84*crack);
+            paperInk+=vec3(.28,.229,.145)*lip*lit*(.26+.89*stain.r);
+            // The thin, broken splinters follow a second family of faults.
+            float score=bed.x*1.79+bed.y*.57+.22*abs(fract(bed.y*2.)-.46)+.57*value+.14*grain+.41*stain.g;
+            float line=fract(score), width=min(.25,fwidth(score));
+            float dry=smoothstep(.37,.77,stain.r+.37*vein+.26*grain);
+            paperInk*=1.-.79*dry*(1.-smoothstep(.005,.042+width,line));
+            paperInk+=vec3(.16,.136,.094)*dry*smoothstep(.91,.99,line)*(1.-4.*width);
+            // Long dipping faults cut through several blocks at once.
+            // No local UVs or face normals: the lip runs across the cap,
+            // down a riser and out onto the next exposed surface.
+            float strike=.28*p.x-.22*p.z+.31*p.y+.26*stain.r;
+            float dip=.24*p.x+.17*p.z-.43*p.y+.51*abs(fract(strike)-.5)+.17*stain.g;
+            float seam=fract(dip), blur=min(.12,fwidth(dip));
+            float drag=smoothstep(.31,.69,stain.r+.24*grain+.16*value);
+            float split=(1.-smoothstep(.003,.012+.018*drag+blur,abs(seam-.5)))*(.63+.36*drag);
+            float chip=smoothstep(.51,.54+blur,seam)*(1.-smoothstep(.56,.68,seam));
+            float crest=tint.b+.58*(value-.5)+.36*(stain.g-.5)+.29*(seam-.5)+.07*grain;
+            float crown=smoothstep(.42,.52,crest);
+            float cleave=smoothstep(.32,.89,tint.g+.37*grain);
+            float flake=.35*tint.r+.26*grain+.4*stain.g+.38*value;
+            paperInk*=mix(.36,1.24,smoothstep(.24,.65,flake))*(1.-.67*cleave);
+            paperInk*=.39+.67*crown+.34*seam;
+            float spall=smoothstep(.43,.47,crest)*(1.-smoothstep(.47,.58,crest));
+            paperInk+=vec3(.23,.2,.15)*(chip*drag+.86*spall);
+            paperInk*=1.-(.32+.51*drag)*(1.-smoothstep(.005,.037+blur,abs(crest-.415)));
+            paperInk*=1.-.94*split;
+            // Break the screen-space nib into world-locked strokes. Depth
+            // and opacity are unchanged; the post pass reads this channel.
+            nib=.77*smoothstep(.54,.76,stain.r+.36*grain+.4*(value-.5))+.22*split;
+            shadow=mix(shadow,vec3(.78),.42);
           } else if(finish>12.5) {
             // The projecting rock and the face share the same ink below.
             paperInk=tint*(.41+.72*level+.41*grain);
@@ -680,12 +775,17 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         #endif
         col=paperInk*(1.+grain*.5+pool*.36);
         col*=1.+(f.g-.5)*(.14+.92*slope);
+        #ifndef TERRAIN
+          if(finish>14.5) col=mix(paperInk,col,.21);
+        #endif
         if(finish<5.5) col+=max(0.,f.g-.71)*slope*.48*smoothstep(.06,.23,tint.b);
-        gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),1.);
+        gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),nib);
         #if NUM_POINT_LIGHTS > 0
-          vec3 flame=pointLights[0].position-(viewMatrix*vec4(p,1.)).xyz;
-          float warmth=1.-smoothstep(.0,pointLights[0].distance,length(flame));
-          gl_FragColor.rgb+=pointLights[0].color*.057*warmth*warmth*max(.0,dot(N,normalize(flame*mat3(viewMatrix))));
+          for(int j=0;j<NUM_POINT_LIGHTS;j++) {
+            vec3 flame=pointLights[j].position-(viewMatrix*vec4(p,1.)).xyz;
+            float warmth=1.-smoothstep(.0,pointLights[j].distance,length(flame));
+            gl_FragColor.rgb+=pointLights[j].color*.057*warmth*warmth*max(.0,dot(N,normalize(flame*mat3(viewMatrix))));
+          }
         #endif
         #include <fog_fragment>
         #include <colorspace_fragment>

@@ -4,7 +4,7 @@
 // shrine, the great stair to the temple gate, and the Shogun's hilltop temple. Seeds vary the relief noise and the
 // dressing (forest, understory, bamboo); the path, the arenas and every post are the same on every seed.
 import type { Backdrop, EnemySpawn, Fort, Level, LevelPath, PathSurface } from '../../core/contract';
-import { addShrines, chainArc, chainOf, entryArc, shrineOrder, type ChainPt } from '../shrines';
+import { addShrines, chainArc, chainOf, entryArc, shrineOrder, type ChainPt, type ShrineApproach } from '../shrines';
 import { pathChain } from './closure';
 import { box3, clamp, Rng } from '../../core/math';
 import type { Vec3 } from '../../core/math';
@@ -793,7 +793,7 @@ export const ASCENT_CHECKPOINTS: [number, number][] = [
   [35, 80.95],
   [40, 163],
   [40, 208],
-  [0, 240], // (was (12, 230): 2.8 m from the Temple shrine, the checkpoint event alternated — the lead, 19:08)
+  [0, 240], // (was (12, 230): 2.8 m from the Temple shrine — a plain checkpoint heals within 3 m, so the shrine "healed")
 ];
 
 // ------------------------------------------------------------------------------------------------ foliage
@@ -1578,18 +1578,31 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
 export const ascentMainLine = (): ChainPt[] => chainOf(pathChain());
 /** Where the shrines' search ran (the arc windows), for the tests. */
 export const SHRINE_NAMES = ['Sakura shrine', 'Fort shrine', 'Pond shrine', 'Sunken shrine', 'Temple shrine'] as const;
-/** RESUME SHRINES (the lead, 18:15 / 18:43): the Sakura shrine on the road past the glade's far edge (the first quiet
- *  stand past the camp, before the ford ambush's trigger), then one on each arena's approach — 20–30 m before the road
- *  enters the fort's box, else the first quiet stand farther back (to 90 m). Each with its stone-lantern marker. Failures
- *  are left to `shrineProblems` (validateAscent) to report. */
+/** THE INTENDED APPROACHES (the captain's review of the shrines head): each a stretch of the main line's arc holding
+ *  exactly one shrine — the Sakura shrine between the camp glade's far edge and the ford ambush's trigger, then each
+ *  arena's approach from the hard line behind it (the ford, for A1) to where the road enters its box. */
+export function ascentShrineApproaches(level: Level): ShrineApproach[] {
+  const ch = ascentMainLine();
+  const forts = level.forts.map((f) => ({ f, s: entryArc(ch, f.bounds) })).filter((e): e is { f: Fort; s: number } => e.s !== null).sort((a, b) => a.s - b.s);
+  const sealArc = (f: Fort) => Math.max(...(f.seal ?? []).map((b) => chainArc(ch, (b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2).s));
+  const glade = chainArc(ch, GLADE.x, GLADE.z).s + GLADE.r;
+  const ford = chainArc(ch, CROSSINGS.ford.x, CROSSINGS.ford.z).s - 12; // (the ford ambush's trigger: radius 8 + 4)
+  const out: ShrineApproach[] = [{ name: SHRINE_NAMES[0], s0: glade, s1: ford }];
+  forts.forEach((e, i) => out.push({ name: SHRINE_NAMES[i + 1] ?? `Shrine ${i + 2}`, fort: e.f.id, s0: i === 0 ? ford : sealArc(forts[i - 1].f), s1: e.s }));
+  return out;
+}
+/** RESUME SHRINES (the lead, 18:15 / 18:43; the captain's review): one on each approach — the Sakura shrine at the first
+ *  quiet stand past the glade's edge, an arena's 20–30 m before the road enters its box, else the first quiet stand
+ *  farther back within its approach. Each with its stone-lantern marker. Failures are left to `shrineProblems`
+ *  (validateAscent) to report. */
 function ascentShrines(level: Level): void {
   SHRINE_MISSES.length = 0;
   const phys = new PhysicsWorld(level);
   const ch = ascentMainLine();
-  const glade = chainArc(ch, GLADE.x, GLADE.z).s;
-  const forts = level.forts.map((f) => ({ f, s: entryArc(ch, f.bounds) })).filter((e): e is { f: Fort; s: number } => e.s !== null).sort((a, b) => a.s - b.s);
-  const plan: { name: string; order: number[] }[] = [{ name: SHRINE_NAMES[0], order: shrineOrder(glade + GLADE.r + 2, glade + GLADE.r + 40, glade + GLADE.r) }];
-  forts.forEach((e, i) => plan.push({ name: SHRINE_NAMES[i + 1] ?? `Shrine ${i + 2}`, order: shrineOrder(e.s - 30, e.s - 20, e.s - 90) }));
+  const plan = ascentShrineApproaches(level).map((a) => ({
+    name: a.name,
+    order: (a.fort === undefined ? shrineOrder(a.s0 + 2, a.s0 + 40, a.s0) : shrineOrder(a.s1 - 30, a.s1 - 20, a.s0)).filter((s) => s >= a.s0 && s <= a.s1),
+  }));
   SHRINE_MISSES.push(...addShrines(level, phys, ch, plan));
 }
 /** The shrines the last build could not place (and why) — for the tests' messages. */

@@ -2,9 +2,13 @@
 // the run (the game marks one reached within 4 m). Placed on the level's main walked line, checked by `shrineProblems`:
 //  - each pose is a standing return pose (validateLevel checks every checkpoint against the motor's RETURN_POSE);
 //  - ≥ 15 m in plan OUTSIDE every fort's box (the game re-spawns an unbeaten boss's group on resume);
-//  - ≥ 3 m from water and from every hazard / fort-interior zone, and inside no zone at all;
-//  - within 4 m of the main line, in route order, facing the way on; between a shrine and the next no hard line other
-//    than the seal of the arena it precedes;
+//  - ≥ 3 m from WATER (the water records' own geometry: the distance from each record's centreline segments less its half
+//    width — exact, not point samples) and from EVERY ZONE of every kind (its box, in plan and height);
+//  - EXACTLY ONE on each intended APPROACH (a named stretch of the main line's arc), in order, never two within 40 m of
+//    road; a PENDING approach may hold none, and exempts nothing else; between a shrine and the next no hard line other
+//    than the seal of the arena it precedes (and a pending arena's own seal past its approach);
+//  - no PLAIN checkpoint within 8 m of a shrine (a plain checkpoint heals within 3 m: the shrine would heal through it);
+//  - within 4 m of the main line, facing the way on;
 //  - QUIET: no enemy within its own detection reach of the pose (its unaware vision range + 4 m; a seated bandit's
 //    vision × 0.6) and none with a line of sight to the pose (eye → chest) within 30 m; an AMBUSHER is blind and
 //    passive until its trigger springs, so instead the pose keeps ≥ trigger radius + 4 m from its trigger point.
@@ -70,6 +74,31 @@ export function entryArc(ch: ChainPt[], box: Box3): number | null {
 }
 const planD = (b: Box3, x: number, z: number) => Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z));
 
+/** Plan distance (m) from (x, z) to the nearest water: each water record's ribbon — the distance from its centreline
+ *  segments less the half width there (≤ 0 inside the water). Exact for the records' geometry. */
+export function waterDistance(level: Level, x: number, z: number): number {
+  let best = Infinity;
+  for (const r of level.rivers)
+    for (let k = 0; k + 1 < r.points.length; k++) {
+      const a = r.points[k];
+      const b = r.points[k + 1];
+      const dx = b.x - a.x;
+      const dz = b.y - a.y;
+      const L2 = dx * dx + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.y) * dz) / L2));
+      const d = Math.hypot(a.x + dx * t - x, a.y + dz * t - z) - (r.widths[k] + (r.widths[k + 1] - r.widths[k]) * t) / 2;
+      if (d < best) best = d;
+    }
+  return best;
+}
+/** The distance (m) from a standing body at (x, y, z) to a zone's box (0 when they overlap). */
+export function zoneDistance(b: Box3, x: number, y: number, z: number): number {
+  const gx = Math.max(b.min.x - (x + 0.35), 0, x - 0.35 - b.max.x);
+  const gy = Math.max(b.min.y - (y + 1.8), 0, y - b.max.y);
+  const gz = Math.max(b.min.z - (z + 0.35), 0, z - 0.35 - b.max.z);
+  return Math.hypot(gx, gy, gz);
+}
+
 /** An enemy's detection reach (m): its unaware vision + 4 (seated bandits × 0.6); 0 for an ambusher (see below). */
 export function detectionReach(e: EnemySpawn): number {
   const cls = (e as { class?: string }).class ?? (e.kind === 'shogun' ? 'boss' : 'ninja');
@@ -78,22 +107,19 @@ export function detectionReach(e: EnemySpawn): number {
 }
 
 /** Why a shrine at (x, y, z) breaks the rules (null: it does not). `y` = the feet. */
-export function shrineSpotProblem(level: Level, phys: PhysicsWorld, ch: ChainPt[], x: number, y: number, z: number): string | null {
+export function shrineSpotProblem(level: Level, phys: PhysicsWorld, ch: ChainPt[], x: number, y: number, z: number, ignoreZone: (z: Level['zones'][number]) => boolean = () => false): string | null {
   for (const f of level.forts) {
     const d = planD(f.bounds, x, z);
     if (d < SHRINE.fortClear) return `${d.toFixed(1)} m from fort ${f.id}'s box (≥ ${SHRINE.fortClear})`;
   }
-  for (let r = 0; r <= SHRINE.waterClear; r += 1)
-    for (let a = 0; a < (r ? 12 : 1); a++) {
-      const w = phys.waterAt(x + Math.sin((a * Math.PI) / 6) * r, z + Math.cos((a * Math.PI) / 6) * r);
-      if (w) return `water within ${r} m`;
-    }
-  const body = box3(x - 0.35, y, z - 0.35, x + 0.35, y + 1.8, z + 0.35);
+  const wd = waterDistance(level, x, z);
+  if (wd < SHRINE.waterClear) return `${Math.max(0, wd).toFixed(2)} m from water (≥ ${SHRINE.waterClear})`;
+  const r = SHRINE.zoneClear;
+  const near = box3(x - 0.35 - r, y - r, z - 0.35 - r, x + 0.35 + r, y + 1.8 + r, z + 0.35 + r);
   for (const zn of level.zones) {
-    if (boxesOverlap(zn.box, body)) return `inside a ${zn.kind} zone (${zn.id})`;
-    // (3 m in 3D: the whole-map kill plane far below is no neighbour)
-    const near = box3(x - SHRINE.zoneClear, y - SHRINE.zoneClear, z - SHRINE.zoneClear, x + SHRINE.zoneClear, y + 1.8 + SHRINE.zoneClear, z + SHRINE.zoneClear);
-    if ((zn.kind === 'deepWater' || zn.kind === 'killVolume' || zn.kind === 'fortInterior') && boxesOverlap(zn.box, near)) return `within ${SHRINE.zoneClear} m of a ${zn.kind} zone (${zn.id} '${zn.tag ?? ''}')`;
+    if (ignoreZone(zn) || !boxesOverlap(zn.box, near)) continue; // (a cheap reject first; the rule is the true distance)
+    const d = zoneDistance(zn.box, x, y, z);
+    if (d < r) return `${d.toFixed(2)} m from a ${zn.kind} zone (${zn.id}${zn.tag ? ` '${zn.tag}'` : ''}) (≥ ${r})`;
   }
   const c = chainArc(ch, x, z);
   if (c.d > SHRINE.pathMax) return `${c.d.toFixed(1)} m off the main line (≤ ${SHRINE.pathMax})`;
@@ -111,6 +137,49 @@ export function shrineSpotProblem(level: Level, phys: PhysicsWorld, ch: ChainPt[
     }
   }
   return null;
+}
+
+/** Stealth zones a shrine's clearing may cut back (the bamboo and tall grass line the roads); hazard and fort zones never. */
+export const CARVABLE = (z: Level['zones'][number]) => z.kind === 'thicket' || z.kind === 'grass';
+/** A shrine's CLEARING: the square SHRINE.zoneClear m round its standing body. Every carvable zone is cut back out of it
+ *  (the remaining pieces kept where they are ≥ 1 m wide and still hold one cane per 16 m² in them or within 2 m — the
+ *  thicket support rule), and the bamboo canes standing in it go. Returns the zones cut. */
+export function carveClearing(level: Level, x: number, z: number): number {
+  const r = SHRINE.zoneClear + 0.35 + 0.05;
+  const cl = { x0: x - r, x1: x + r, z0: z - r, z1: z + r };
+  const inCl = (px: number, pz: number) => px > cl.x0 && px < cl.x1 && pz > cl.z0 && pz < cl.z1;
+  level.decor = level.decor.filter((d) => !(d.kind === 'bamboo' && inCl(d.pos.x, d.pos.z)));
+  const canes = level.decor.filter((d) => d.kind === 'bamboo');
+  let cut = 0;
+  let nextId = Math.max(0, ...level.zones.map((q) => q.id)) + 1;
+  const out: Level['zones'] = [];
+  for (const zn of level.zones) {
+    const b = zn.box;
+    if (!CARVABLE(zn) || b.max.x <= cl.x0 || b.min.x >= cl.x1 || b.max.z <= cl.z0 || b.min.z >= cl.z1) {
+      out.push(zn);
+      continue;
+    }
+    cut++;
+    // the box minus the clearing: up to four pieces (west, east strips full depth; north, south between them)
+    const pieces = [
+      [b.min.x, b.min.z, Math.min(b.max.x, cl.x0), b.max.z],
+      [Math.max(b.min.x, cl.x1), b.min.z, b.max.x, b.max.z],
+      [Math.max(b.min.x, cl.x0), b.min.z, Math.min(b.max.x, cl.x1), Math.min(b.max.z, cl.z0)],
+      [Math.max(b.min.x, cl.x0), Math.max(b.min.z, cl.z1), Math.min(b.max.x, cl.x1), b.max.z],
+    ];
+    let first = true;
+    for (const [x0, z0, x1, z1] of pieces) {
+      if (x1 - x0 < 1 || z1 - z0 < 1) continue;
+      if (zn.kind === 'thicket') {
+        const n = canes.filter((c) => c.pos.x >= x0 - 2 && c.pos.x <= x1 + 2 && c.pos.z >= z0 - 2 && c.pos.z <= z1 + 2).length;
+        if (n < 1 || n * 16 < (x1 - x0) * (z1 - z0)) continue;
+      }
+      out.push({ ...zn, id: first ? zn.id : nextId++, box: box3(x0, b.min.y, z0, x1, b.max.y, z1) });
+      first = false;
+    }
+  }
+  level.zones = out;
+  return cut;
 }
 
 /** The feet on a level stand at (x, z): the highest ground under the footprint, its centre within 0.04 of it. */
@@ -136,7 +205,7 @@ export function findShrine(level: Level, phys: PhysicsWorld, ch: ChainPt[], name
       note('not a level stand');
       continue;
     }
-    const bad = shrineSpotProblem(level, phys, ch, p.x, g + FEET_LIFT, p.z);
+    const bad = shrineSpotProblem(level, phys, ch, p.x, g + FEET_LIFT, p.z, CARVABLE);
     if (bad) {
       note(bad.replace(/[0-9.]+ m (from|away)/, '… m $1').replace(/from [0-9.]+ m/, 'from … m'));
       continue;
@@ -173,37 +242,69 @@ export function shrineOrder(a: number, b: number, c: number): number[] {
   return out;
 }
 
+/** An intended APPROACH: the shrine named `name` stands on the main line's arc in [s0, s1]; `fort` = the arena it
+ *  precedes (none for a mid-leg shrine). */
+export interface ShrineApproach {
+  name: string;
+  s0: number;
+  s1: number;
+  fort?: number;
+}
+export const SHRINE_GAP = 40; // m of road between any two shrines
+export const PLAIN_CLEAR = 8; // m: no plain checkpoint this near a shrine
+
 /** The rules over the level's shrines (the poses' return-pose rule is validateLevel's). `ch` = the main walked line;
- *  `pendingForts`: arenas whose approach shrine is not placed yet (declared, so the gap is visible in the code). */
-export function shrineProblems(level: Level, phys: PhysicsWorld, ch: ChainPt[], expect?: number, pendingForts: number[] = []): string[] {
+ *  `approaches` in route order; `pendingForts`: arenas whose approach shrine is not placed yet — that approach may be
+ *  empty, and that arena's own seal may lie between the shrines either side of it; nothing else is exempt. */
+export function shrineProblems(level: Level, phys: PhysicsWorld, ch: ChainPt[], approaches: ShrineApproach[], pendingForts: number[] = []): string[] {
   const out: string[] = [];
   const shrines = level.checkpoints.filter((c) => c.shrine);
-  if (expect !== undefined && shrines.length !== expect) out.push(`resume shrines: ${shrines.length} (expected ${expect})`);
   const arcs = shrines.map((c) => chainArc(ch, c.pos.x, c.pos.z).s);
+  const nm = (i: number) => `shrine ${shrines[i].id} '${shrines[i].name ?? ''}'`;
+  // coverage: each shrine on one approach, named for it; exactly one per approach (none allowed only where pending)
+  const on = shrines.map((_, i) => approaches.findIndex((a) => arcs[i] >= a.s0 - 1e-6 && arcs[i] <= a.s1 + 1e-6));
   shrines.forEach((c, i) => {
-    const at = `shrine ${c.id} '${c.name ?? ''}'`;
+    if (on[i] < 0) out.push(`${nm(i)}: on no intended approach (arc ${arcs[i].toFixed(1)})`);
+    else if (c.name !== approaches[on[i]].name) out.push(`${nm(i)}: stands on the approach of '${approaches[on[i]].name}' (arc ${approaches[on[i]].s0.toFixed(0)}…${approaches[on[i]].s1.toFixed(0)})`);
+  });
+  approaches.forEach((a, k) => {
+    const n = on.filter((q) => q === k).length;
+    const pending = a.fort !== undefined && pendingForts.includes(a.fort);
+    if (n > 1) out.push(`approach '${a.name}': ${n} shrines (exactly one)`);
+    if (n === 0 && !pending) out.push(`approach '${a.name}' (arc ${a.s0.toFixed(0)}…${a.s1.toFixed(0)}): no shrine`);
+  });
+  shrines.forEach((c, i) => {
+    const at = nm(i);
     if (!c.name) out.push(`${at}: no name`);
     if (c.yaw === undefined || !Number.isFinite(c.yaw)) out.push(`${at}: no facing`);
     else {
       const p = chainAt(ch, arcs[i] + 1);
-      let dy = Math.abs(((c.yaw - p.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
+      const dy = Math.abs(((c.yaw - p.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
       if (dy > Math.PI / 3) out.push(`${at}: faces ${((dy * 180) / Math.PI).toFixed(0)}° off the way on`);
-      dy = 0;
     }
     const bad = shrineSpotProblem(level, phys, ch, c.pos.x, c.pos.y, c.pos.z);
     if (bad) out.push(`${at}: ${bad}`);
     if (!level.decor.some((d) => d.kind === 'stoneLantern' && d.tag === SHRINE.markerTag && Math.hypot(d.pos.x - c.pos.x, d.pos.z - c.pos.z) < 4)) out.push(`${at}: no marker ('stoneLantern' '${SHRINE.markerTag}') within 4 m`);
     if (i > 0 && !(arcs[i] > arcs[i - 1])) out.push(`${at}: out of route order (arc ${arcs[i].toFixed(1)} ≤ the previous shrine's ${arcs[i - 1].toFixed(1)})`);
+    for (let j = 0; j < i; j++) if (Math.abs(arcs[i] - arcs[j]) < SHRINE_GAP) out.push(`${at}: ${Math.abs(arcs[i] - arcs[j]).toFixed(1)} m of road from ${nm(j)} (≥ ${SHRINE_GAP})`);
+    for (const p of level.checkpoints.filter((q) => !q.shrine)) {
+      const d = Math.hypot(p.pos.x - c.pos.x, p.pos.z - c.pos.z);
+      if (d < PLAIN_CLEAR) out.push(`${at}: plain checkpoint ${p.id} ${d.toFixed(1)} m away (≥ ${PLAIN_CLEAR}: it would heal through the shrine)`);
+    }
   });
-  // no hard line between consecutive shrines other than the seal of the arena the earlier one precedes
-  const sealArc = level.forts.flatMap((f) => (f.seal ?? []).map((b) => ({ fort: f.id, s: chainArc(ch, (b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2).s })));
+  // hard lines between consecutive shrines (and after the last): only the arena the earlier one precedes, plus a pending
+  // arena's own seal when that arena's entry lies between them
+  const seals = level.forts.flatMap((f) => (f.seal ?? []).map((b) => ({ fort: f.id, s: chainArc(ch, (b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2).s })));
   const entries = level.forts.map((f) => ({ fort: f.id, s: entryArc(ch, f.bounds) })).filter((e): e is { fort: number; s: number } => e.s !== null).sort((a, b) => a.s - b.s);
   for (let i = 0; i < shrines.length; i++) {
     const s0 = arcs[i];
     const s1 = i + 1 < shrines.length ? arcs[i + 1] : Infinity;
+    const allowed = new Set<number>();
     const next = entries.find((e) => e.s > s0);
-    const crossed = new Set(sealArc.filter((q) => q.s > s0 && q.s < s1).map((q) => q.fort));
-    for (const f of crossed) if (f !== next?.fort && !pendingForts.includes(f)) out.push(`shrine ${shrines[i].id} '${shrines[i].name ?? ''}': fort ${f}'s hard line lies between it and the next shrine (only the arena it precedes, fort ${next?.fort ?? 'none'}, may)`);
+    if (next) allowed.add(next.fort);
+    for (const e of entries) if (pendingForts.includes(e.fort) && e.s > s0 && e.s < s1) allowed.add(e.fort);
+    for (const q of seals.filter((q) => q.s > s0 && q.s < s1))
+      if (!allowed.has(q.fort)) out.push(`${nm(i)}: fort ${q.fort}'s hard line (arc ${q.s.toFixed(0)}) lies between it and the next shrine (only fort ${[...allowed].join(' / ') || 'none'}'s may)`);
   }
   return out;
 }
@@ -221,6 +322,7 @@ export function addShrines(level: Level, phys: PhysicsWorld, ch: ChainPt[], plan
       misses.push(r.why);
       continue;
     }
+    carveClearing(level, r.cp.pos.x, r.cp.pos.z);
     level.checkpoints.push({ id: id++, ...r.cp });
     level.decor.push({ id: did++, kind: 'stoneLantern', tag: SHRINE.markerTag, pos: { x: r3(r.marker.x), y: r3(r.marker.y), z: r3(r.marker.z) }, yaw: r3(r.marker.yaw), scale: 1, seed: id });
   }
