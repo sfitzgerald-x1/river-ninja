@@ -14,7 +14,7 @@ import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { assassinationOpening, canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
-import { COMBAT, MOVE, NINJA, STEALTH } from '../shared/tuning';
+import { COMBAT, KNOCKDOWN, MOVE, NINJA, STEALTH } from '../shared/tuning';
 import { earsFor } from './ears';
 import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from './climb';
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
@@ -76,7 +76,11 @@ export const KNOW = { relayed: 0, hit: 1, heard: 2, sight: 3 } as const;
 const OVERHEAD = JUMP_CLEARANCE + 0.3;
 
 
-type Action = 'none' | 'windup' | 'strike' | 'recover' | 'throwWindup' | 'throwRelease' | 'hurt' | 'stagger' | 'backstep' | 'climbJump' | 'climb' | 'hang' | 'mantle' | 'hop' | 'dropOut' | 'fall' | 'standUp' | 'kick';
+type Action = 'none' | 'windup' | 'strike' | 'recover' | 'throwWindup' | 'throwRelease' | 'hurt' | 'stagger' | 'backstep' | 'climbJump' | 'climb' | 'hang' | 'mantle' | 'hop' | 'dropOut' | 'fall' | 'standUp' | 'kick' | 'down' | 'getUp';
+
+/** Hit kinds / anims the contract is adding (plan §11.3): typed through ONE helper each until they are on main. */
+const isHitKind = (hit: HitInfo, kind: 'legSweep' | 'sprintSlash'): boolean => (hit.kind as string) === kind;
+const ANIM = (a: 'knockdown' | 'getUp'): AnimState => a as AnimState;
 export type NinjaRole = 'none' | 'patrol' | 'guard' | 'return' | 'investigate' | 'search' | 'chase' | 'melee' | 'ring' | 'throw' | 'hold' | 'climb';
 
 export interface NinjaDebug {
@@ -223,6 +227,9 @@ export class NinjaActor implements EnemyActor {
   // B14: ONE approach watchdog per pursuit episode (target surface): same-target replans do not refresh it — only real
   // net progress toward a take-off, a commitment, or a changed target surface does
   private apprT = 0;
+  // E2: the leg-cut immunity after getting up; the sprint-attack push in progress
+  private downImmunity = 0;
+  private push: { dir: Vec3; from: Vec3; len: number; t: number; support: number } | null = null;
   private apprBest = Infinity;
   private apprTo = GROUND - 2;
   /** This step's distance to its up link's take-off while approaching one (squad ranking, B14). */
@@ -332,7 +339,7 @@ export class NinjaActor implements EnemyActor {
     return bodyBox({ pos: this.pos, radius: R, height: this.lowPose() ? NINJA_AI.seatedHeight : H });
   }
   private lowPose(): boolean {
-    return !this.dead && (this.seated || (this.action === 'standUp' && this.actionT < NINJA_AI.standUpTime / 2));
+    return !this.dead && (this.seated || this.action === 'down' || ((this.action === 'standUp' || this.action === 'getUp') && this.actionT < (this.action === 'getUp' ? KNOCKDOWN.getUp : NINJA_AI.standUpTime) / 2));
   }
   eye(): Vec3 {
     return { x: this.pos.x, y: this.pos.y + NINJA.eyeHeight, z: this.pos.z };
@@ -350,7 +357,7 @@ export class NinjaActor implements EnemyActor {
     return this.aware;
   }
   canBeAssassinatedBy(attacker: Actor): boolean {
-    return this.alive() && isUnawareForAssassination(this.awareness()) && assassinationOpening(attacker, this) !== null;
+    return this.alive() && !this.isDown() && isUnawareForAssassination(this.awareness()) && assassinationOpening(attacker, this) !== null;
   }
 
   debug(): NinjaDebug {
@@ -517,6 +524,24 @@ export class NinjaActor implements EnemyActor {
       this.die(hit, silent, ctx.time);
       return { applied: true, damage: r.damage, killed: true };
     }
+    // KNOCKED DOWN (KNOCKDOWN): hits deal normal damage and never restart, extend or flinch it (noExtend)
+    if (this.isDown()) {
+      const o = this.blowOrigin(hit, ctx);
+      this.becomeAlert(ctx, 'hit', o.pos, null, o.seen ? KNOW.sight : KNOW.hit);
+      return { applied: true, damage: r.damage, killed: false, staggered: false };
+    }
+    // LEG CUT (slide attack, 'legSweep'): a grounded blade outside its leg-cut immunity goes DOWN — whatever it was doing,
+    // a committed wind-up included; a climber is knocked off as by any hit
+    if (isHitKind(hit, 'legSweep') && !this.climbing() && this.downImmunity <= 0) {
+      this.seated = false;
+      this.seatedSusp = 0;
+      this.knockDown();
+      const o = this.blowOrigin(hit, ctx);
+      this.becomeAlert(ctx, 'hit', o.pos, null, o.seen ? KNOW.sight : KNOW.hit);
+      return { applied: true, damage: r.damage, killed: false, staggered: false };
+    }
+    // SPRINT ATTACK ('sprintSlash'): the knockback is a PUSH along the attacker's heading (then the light-hit rules)
+    if (isHitKind(hit, 'sprintSlash') && !this.climbing()) this.startPush(ctx, hit);
     // FLINCH RULE (anti-stunlock): heavy hits always stagger (and clear any immunity); any hit knocks a climber off;
     // a light hit during an active hurt, or within NINJA.hurtImmunity after a flinch ended, deals its damage but does
     // not interrupt (a wind-up continues and the slash comes out); otherwise a light hit starts a hurt.
@@ -545,8 +570,10 @@ export class NinjaActor implements EnemyActor {
       this.action = hit.heavy ? 'stagger' : 'hurt';
       this.actionT = 0;
       this.flinchImmunity = 0;
-      this.vel = { ...hit.knockback };
-      this.grounded = false;
+      if (!this.push) {
+        this.vel = { ...hit.knockback };
+        this.grounded = false;
+      }
       this.flourish = 0;
     }
     // a surviving hit alerts at once, but it only tells WHERE THE BLOW CAME FROM (B6)
@@ -676,6 +703,7 @@ export class NinjaActor implements EnemyActor {
     this.meleeRearm = Math.max(0, this.meleeRearm - dt);
     if (this.action !== 'hurt' && this.action !== 'stagger' && this.action !== 'backstep') this.flinchImmunity = Math.max(0, this.flinchImmunity - dt);
     this.backstepCd = Math.max(0, this.backstepCd - dt);
+    if (!this.isDown()) this.downImmunity = Math.max(0, this.downImmunity - dt);
     this.footingT = Math.max(0, this.footingT - dt);
     // a dodge roll through a hanging / climbing / mantling ninja kicks it off (no damage)
     if ((this.action === 'hang' || this.action === 'mantle' || this.action === 'climb') && ctx.player && ctx.player.alive() && passesThroughBodies(ctx.player)) {
@@ -723,6 +751,7 @@ export class NinjaActor implements EnemyActor {
       this.glanceT -= ctx.dt;
       if (this.aware === 'unaware' || this.aware === 'suspicious') this.wantYaw = this.glanceYaw;
     }
+    this.applyPush(ctx);
     this.integrate(ctx);
     this.trackSurface(ctx);
     this.updateAnim(dt);
@@ -894,7 +923,11 @@ export class NinjaActor implements EnemyActor {
   }
   /** In a kinematic manoeuvre (it cannot yield to a body: walkers yield to it). */
   inManoeuvre(): boolean {
-    return this.climbing();
+    return this.climbing() || this.isDown();
+  }
+  /** Knocked down by a leg cut, or getting up (KNOCKDOWN): cannot act, cannot yield. */
+  isDown(): boolean {
+    return !this.dead && (this.action === 'down' || this.action === 'getUp');
   }
 
   /**
@@ -1844,6 +1877,64 @@ export class NinjaActor implements EnemyActor {
   }
 
   /** BACK-STEP: a 0.3 s hop back TACTICS.backstepDist (anim 'dodge', no i-frames), hazard- and body-safe. */
+  /** Down (KNOCKDOWN.down, anim 'knockdown') then up (KNOCKDOWN.getUp): attacks, tokens, ring slot and reservation gone. */
+  private knockDown(): void {
+    this.interruptAction(); // cancels a wind-up even if committed (and its slash reservation), releases every token
+    this.squad?.leaveRing(this.id);
+    this.action = 'down';
+    this.actionT = 0;
+    this.flinchImmunity = 0;
+    this.flourish = 0;
+    this.push = null;
+    this.vel = { x: 0, y: Math.min(0, this.vel.y), z: 0 };
+  }
+
+  /** A sprint attack's push: along the knockback's horizontal direction, |kb| × TACTICS.pushPerSpeed metres. */
+  private startPush(ctx: SimContext, hit: HitInfo): void {
+    const kx = hit.knockback.x;
+    const kz = hit.knockback.z;
+    const sp = Math.hypot(kx, kz);
+    if (sp < 1e-3) return;
+    const dir = { x: kx / sp, y: 0, z: kz / sp };
+    const want = sp * TACTICS.pushPerSpeed;
+    // collide with solids, stop at an edge into a hazard or a drop deeper than pushMaxDrop, never through a body
+    const len = Math.min(want, surfaceTravel(ctx.physics, this.pos, dir, want, TACTICS.pushMaxDrop, true), this.bodyClearance(ctx, dir));
+    const support = groundTop(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
+    this.push = { dir, from: { ...this.pos }, len, t: 0, support };
+  }
+
+  /** Drive the push (decelerating to rest over TACTICS.pushTime), revalidating each step's support; then brake. */
+  private applyPush(ctx: SimContext): void {
+    const pu = this.push;
+    if (!pu) return;
+    if (this.dead || this.isDown() || this.climbing()) {
+      this.push = null;
+      return;
+    }
+    pu.t += ctx.dt;
+    const k = Math.min(1, pu.t / TACTICS.pushTime);
+    const goal = pu.len * (1 - (1 - k) * (1 - k));
+    const done = (this.pos.x - pu.from.x) * pu.dir.x + (this.pos.z - pu.from.z) * pu.dir.z;
+    let step = Math.max(0, goal - done);
+    if (step > 0) {
+      const nx = this.pos.x + pu.dir.x * step;
+      const nz = this.pos.z + pu.dir.z * step;
+      const g = groundTop(ctx.physics, nx, nz, this.pos.y + MOVE.stepHeight + 0.05);
+      if (pu.support - g.y > TACTICS.pushMaxDrop || hazardAt(ctx.physics, { x: nx, y: g.y, z: nz })) step = 0;
+    }
+    // a strike's lunge keeps its own motion (the push carries the body only when nothing else drives it)
+    if (!this.forceVel) this.forceVel = { x: (pu.dir.x * step) / ctx.dt, y: 0, z: (pu.dir.z * step) / ctx.dt };
+    if (k >= 1 || (step === 0 && pu.t > ctx.dt)) {
+      this.push = null;
+      this.brakeNext = true;
+    }
+  }
+
+  /** Push travelled so far (tests). */
+  pushInfo(): { len: number; t: number } | null {
+    return this.push ? { len: this.push.len, t: this.push.t } : null;
+  }
+
   private startBackstep(ctx: SimContext, hit: HitInfo): void {
     this.interruptAction();
     let dx = hit.knockback.x;
@@ -1988,6 +2079,20 @@ export class NinjaActor implements EnemyActor {
       case 'standUp':
         this.role = 'none';
         if (t >= NINJA_AI.standUpTime) this.endAction();
+        return;
+      case 'down':
+        this.role = 'none';
+        if (t >= KNOCKDOWN.down) {
+          this.action = 'getUp';
+          this.actionT = 0;
+        }
+        return;
+      case 'getUp':
+        this.role = 'none';
+        if (t >= KNOCKDOWN.getUp) {
+          this.endAction();
+          this.downImmunity = KNOCKDOWN.immunity;
+        }
         return;
       case 'hurt':
       case 'stagger':
@@ -2424,7 +2529,7 @@ export class NinjaActor implements EnemyActor {
       this.grounded = false;
       return;
     }
-    const rooted = this.dead || this.seated || this.action === 'standUp' || this.flourish > 0 || this.action === 'climbJump' || this.action === 'fall' || this.action === 'windup' || this.action === 'recover' || this.action === 'throwWindup' || this.action === 'throwRelease';
+    const rooted = this.dead || this.seated || this.action === 'standUp' || this.isDown() || this.flourish > 0 || this.action === 'climbJump' || this.action === 'fall' || this.action === 'windup' || this.action === 'recover' || this.action === 'throwWindup' || this.action === 'throwRelease';
     const reacting = this.action === 'hurt' || this.action === 'stagger';
     if (this.forceVel) {
       this.vel.x = this.forceVel.x;
@@ -2569,6 +2674,10 @@ export class NinjaActor implements EnemyActor {
         return clamp(this.actionT / NINJA.staggerTime, 0, 1);
       case 'backstep':
         return clamp(this.actionT / TACTICS.backstepTime, 0, 1);
+      case 'down':
+        return clamp(this.actionT / KNOCKDOWN.down, 0, 1);
+      case 'getUp':
+        return clamp(this.actionT / KNOCKDOWN.getUp, 0, 1);
       case 'mantle':
         return clamp(this.actionT / CLIMB.mantleTime, 0, 1);
       case 'climb':
@@ -2622,6 +2731,10 @@ export class NinjaActor implements EnemyActor {
         return 'mantle';
       case 'standUp':
         return 'standUp';
+      case 'down':
+        return ANIM('knockdown');
+      case 'getUp':
+        return ANIM('getUp');
       case 'none':
         break;
     }

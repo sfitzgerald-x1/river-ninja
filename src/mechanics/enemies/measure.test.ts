@@ -9,7 +9,10 @@ import { chestOf } from '../shared/targeting';
 import { COMBAT, NINJA, PLAYER } from '../shared/tuning';
 import { swipeReach, TACTICS } from './tactics';
 import { squadFor } from './index';
-import { at, setupReal, spawn } from './testkit';
+import { at, setup, setupReal, spawn } from './testkit';
+import { deliverHit, makeHit } from '../shared/damage';
+import type { HitKind } from '../../core/contract';
+import { KNOCKDOWN } from '../shared/tuning';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const on = env.MEASURE === '1';
@@ -359,6 +362,60 @@ describe.skipIf(!on)('measurements (real player)', () => {
     expect(true).toBe(true);
   }, 3_600_000);
 
+  it('E2c slide-cut loop: a scripted leg cut every 2.2 s (+ two swipes) on the nearest blade of a 4-squad — not lockable', () => {
+    // the real combat kit has no slide attack yet: a scripted hit source on the stub player. Hits deal 0 damage (a pure
+    // lock test over 60 s); the player walks at the nearest blade; after each leg cut he is planted for the slide
+    // attack's recovery (COMBAT.slideAttack.recovery) — the punish window
+    const w = setup(squad4(0, 4), at(0, 0, 0));
+    w.run(0.05);
+    for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+    const T = 60;
+    const down = new Map<number, number>();
+    const downs = new Map<number, number[]>();
+    let next = 0.5;
+    let swipesDue: number[] = [];
+    let target: (typeof w.ninjas)[number] | null = null;
+    let recoverUntil = -1;
+    let hitsTaken = 0;
+    let hitsInRecovery = 0;
+    let immunityBreaks = 0;
+    const hp0 = w.player.health.hp;
+    const t0 = w.sim.time;
+    for (let f = 0; f < T * 60; f++) {
+      const t = w.sim.time - t0;
+      const near = w.ninjas.filter((n) => n.alive()).sort((a, b) => distXZ(a.pos, w.player.pos) - distXZ(b.pos, w.player.pos))[0];
+      const inp = t < recoverUntil || !near ? emptyInput() : scriptedInput(['forward'], [], [], yawOf(sub3(near.pos, w.player.pos)));
+      if (t >= next && near && distXZ(near.pos, w.player.pos) <= COMBAT.slideAttack.radius) {
+        const wasDown = near.isDown();
+        const before = near.debug().action;
+        deliverHit(w.ctx(), near, makeHit(w.player, near, { kind: 'legSweep' as unknown as HitKind, damage: 0, knockback: 0 }));
+        if (!wasDown && near.isDown() && before !== 'down') {
+          const prev = downs.get(near.id) ?? [];
+          if (prev.length && t - prev[prev.length - 1] < KNOCKDOWN.down + KNOCKDOWN.getUp + KNOCKDOWN.immunity - 1e-6) immunityBreaks++;
+          downs.set(near.id, [...prev, t]);
+        }
+        target = near;
+        swipesDue = [t + 0.3, t + 0.6];
+        recoverUntil = t + COMBAT.slideAttack.recovery;
+        next = t + 2.2;
+      }
+      if (target && swipesDue.length && t >= swipesDue[0]) {
+        swipesDue.shift();
+        if (target.alive() && distXZ(target.pos, w.player.pos) <= 2.6) deliverHit(w.ctx(), target, makeHit(w.player, target, { kind: 'swipe', damage: 0, knockback: 3 }));
+      }
+      const hpBefore = w.player.health.hp;
+      w.step(inp);
+      if (w.player.health.hp < hpBefore) {
+        hitsTaken++;
+        if (w.sim.time - t0 <= recoverUntil + 1e-9) hitsInRecovery++;
+      }
+      w.player.health.hp = hp0; // refill: a 60 s lock test, not a fight
+      for (const n of w.ninjas) if (n.isDown()) down.set(n.id, (down.get(n.id) ?? 0) + 1);
+    }
+    const rows = w.ninjas.map((n) => `${n.id}: down ${(((down.get(n.id) ?? 0) / (T * 60)) * 100).toFixed(1)} % (${(downs.get(n.id) ?? []).length} knockdowns)`);
+    console.log(`[E2c] slide-cut loop, 60 s: ${rows.join(' · ')} · player hits taken ${hitsTaken} (${(hitsTaken / (T / 60)).toFixed(1)} / min, ${hitsInRecovery} inside the slide recovery) · immunity breaks ${immunityBreaks}`);
+    expect(immunityBreaks).toBe(0);
+  });
   it('sprint escape: the player sprints straight away from the alerted squad', () => {
     const w = setupReal(squad4(-10, 10), at(-10, 0, 14));
     w.run(0.2);
