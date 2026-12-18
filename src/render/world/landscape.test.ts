@@ -51,7 +51,23 @@ it('chips the four bank corners below foot level and anchors root and fern spray
   }
 });
 
-it.each(['rock','cliff','cut-wall','runnable','grab'])('gives %s a fractured, patinated crown without a box cap', tag=>{
+it.each(['runnable','grab'])('keeps both %s planes flush and selects the cliff bedding wash',tag=>{
+  for(const [w,d] of [[9,1.2],[1.2,9]]) {
+    const f=new Forms();
+    f.solid({id:10,box:box3(0,-.6,0,w,3.2,d),material:'rock',tag});
+    const g=f.geometry(), {position:p,color:c}=g.attributes;
+    expect(p.count).toBe(8);
+    for(let i=0;i<p.count;i++) {
+      expect(Math.round(c.getW(i)*255)).toBe(11);
+      expect(Math.abs(p.getX(i)-w/2)).toBeCloseTo(w/2,5);
+      expect(Math.abs(p.getZ(i)-d/2)).toBeCloseTo(d/2,5);
+      expect(Math.abs(p.getY(i)-1.3)).toBeCloseTo(1.9,5);
+    }
+    g.dispose();
+  }
+});
+
+it.each(['rock','cliff','cut-wall'])('gives %s a fractured, patinated crown without a box cap', tag=>{
   const f=new Forms();
   f.solid({id:10,box:box3(0,-.6,0,3,3.2,2),material:'rock',tag});
   const g=f.geometry(), {position:p,color:c}=g.attributes;
