@@ -1,6 +1,6 @@
 import { ABILITY_ORDER, type AbilityView, type CharacterView } from '../../core/contract';
 import { CombatHints, type TouchHud } from './hints';
-import { ringOffset, unavailable } from './abilities';
+import { ringOffset, throwPips, unavailable } from './abilities';
 import type { Input } from '../../core/input';
 import { abilityButtons, buttons, Gestures, RADIUS, type Button } from './gestures';
 import { ring, seal } from './ink';
@@ -85,7 +85,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
     };
   });
   const coarse = matchMedia('(pointer: coarse)');
-  let active = coarse.matches, disabled = false, ended = false, locked = false;
+  let active = coarse.matches, disabled = false, ended = false, locked = false, pipThrow = false, pipFire = false;
   layer.hidden = !active;
   document.body.appendChild(layer);
 
@@ -188,6 +188,11 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
       if (!active || hide) return;
       for (const update of abilities) update(hud.abilities);
       hints.update(hud, views);
+      // A throw would land: the shuriken and Fire buttons carry a red pip, like the mark on the foe, each only while
+      // that action is ready.
+      const pips = throwPips(hud);
+      if (pipThrow !== pips.shuriken) { pipThrow = pips.shuriken; keys.throw.classList.toggle('targeted', pipThrow); }
+      if (pipFire !== pips.fire) { pipFire = pips.fire; keys.ability2.classList.toggle('targeted', pipFire); }
       if (locked !== !!hud.lockOn) {
         locked = !!hud.lockOn;
         keys.lock.setAttribute('aria-pressed', String(locked));

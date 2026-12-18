@@ -1,4 +1,5 @@
 import type { GameEvents, Hud, HudView, ScreenProjector } from '../core/contract';
+import type { Vec3 } from '../core/math';
 import type { EventBus } from '../core/events';
 import { clamp } from '../core/math';
 import { PALETTE as P } from '../core/palette';
@@ -12,6 +13,8 @@ import { RunInk, results } from './run';
 import { dye } from './crest';
 
 type Ctx = CanvasRenderingContext2D;
+/** The throw auto-target, as mechanics fill it (`HudView.throwTarget`); read optionally until the contract names it. */
+type ThrowTargeted = HudView & { throwTarget?: Vec3 | null };
 const ratio = (a: number, b: number) => b > 0 ? clamp(a / b, 0, 1) : 0;
 const bossFace = 'italic bold 25px "Kaiti SC", "Iowan Old Style", Georgia, serif';
 const smallFace = 'bold 15px "Iowan Old Style", Georgia, serif';
@@ -158,6 +161,8 @@ export class InkHud implements Hud {
   private flash = 0;
   private pair = 0;
   private focus = 0;
+  /** The throw-target mark: when it last appeared or jumped to another foe (for its brush-in), and where it was. */
+  private aimSince = -1; private aimX = 0; private aimY = 0; private aimZ = 0;
   private lockTarget: number | null = null;
   private portals = new PortalWarnings();
   private bossActor = -1;
@@ -293,8 +298,35 @@ export class InkHud implements Hud {
         c.fillStyle = P.eyeWhite; c.fillRect(-2.5, -2.5, 5, 5); c.restore();
       }
     }
+    // Who a shuriken (E) or Fire (R) would hit right now. A lock-on target wins the throw and keeps its own reticle.
+    const aim = (v as ThrowTargeted).throwTarget;
+    if (aim && !v.lockOn) {
+      const moved = (aim.x - this.aimX) ** 2 + (aim.y - this.aimY) ** 2 + (aim.z - this.aimZ) ** 2;
+      if (this.aimSince < 0 || moved > 1) this.aimSince = time;
+      this.aimX = aim.x; this.aimY = aim.y; this.aimZ = aim.z;
+      const p = project(aim);
+      if (p.visible) throwMark(c, p.x, p.y, clamp((time - this.aimSince) / 0.18, 0, 1), height);
+    } else this.aimSince = -1;
     if (v.boss) bossBar(c, width, height, v.boss, this.phase, this.phaseTime);
     drawCues(c, width, height, this.cues, v);
     c.restore();
   }
+}
+
+/**
+ * The throw-target mark: two still brush brackets (ink with his scarf red) either side of the foe a throw would hit, with a red pip at his
+ * chest, brushed in over 0.18 s when the pick changes. Still and two-sided, so it never reads as the turning
+ * three-stroke lock-on reticle.
+ */
+function throwMark(c: Ctx, x: number, y: number, k: number, height: number) {
+  const r = clamp(height / 26, 20, 34) * (1.5 - 0.5 * k);
+  c.save(); c.translate(x, y); c.globalAlpha = 0.35 + 0.65 * k;
+  for (let i = 0; i < 2; i++) {
+    c.rotate(Math.PI);
+    crescent(c, r + 1.5, -0.66, 1.32, 9, P.ink, 71 + i);
+    crescent(c, r, -0.6, 1.2, 4.2, P.scarfRed, 71 + i);
+  }
+  c.fillStyle = P.ink; c.beginPath(); c.arc(0, 0, 6.5, 0, Math.PI * 2); c.fill();
+  c.fillStyle = P.scarfRed; c.beginPath(); c.arc(0, 0, 4.2, 0, Math.PI * 2); c.fill();
+  c.restore();
 }
