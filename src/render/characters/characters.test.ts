@@ -1103,37 +1103,38 @@ describe('3D character renderer', () => {
     expect(hand.distanceTo(point(r.parts.handL))).toBeLessThan(next === 'throw' ? 0.06 : 0.17);
     r.dispose();
   });
-  it('keeps both feet on the uninterrupted sprint cycle throughout a moving throw', () => {
-    const v = hero(),
-      run = new Rig(library, 'player'),
-      thrower = new Rig(library, 'player');
-    v.anim = 'sprint';
-    v.vel.z = 12.5;
-    for (let i = -10; i <= 30; i++) {
-      v.animTime = (i + 10) * FIXED_DT;
-      run.pose(v, FIXED_DT);
-      const throwing = i >= 0 && i < 27;
-      thrower.pose(
-        throwing
-          ? { ...v, anim: 'throw', aim: { x: 0.6, y: 0, z: 0.8 }, animProgress: i / 27, animTime: i * FIXED_DT }
-          : v,
-        FIXED_DT,
-      );
-      for (const joint of ['hips', 'footL', 'footR'] as const)
-        expect(thrower.parts[joint].matrixWorld.equals(run.parts[joint].matrixWorld)).toBe(true);
-      expect(thrower.yaw).toBe(run.yaw);
-      if (i === 6) {
-        const dir = new T.Vector3()
-          .setFromMatrixPosition(thrower.parts.handR.matrixWorld)
-          .sub(new T.Vector3().setFromMatrixPosition(thrower.parts.upperR.matrixWorld))
-          .normalize();
-        expect(dir.dot({ x: 0.6, y: 0, z: 0.8 })).toBeCloseTo(1);
+  it.each(['throw', 'cast'] as const)(
+    'keeps both feet on the uninterrupted sprint cycle throughout a moving %s',
+    (anim) => {
+      const v = hero(),
+        run = new Rig(library, 'player'),
+        thrower = new Rig(library, 'player');
+      v.anim = 'sprint';
+      v.vel.z = 12.5;
+      for (let i = -10; i <= 30; i++) {
+        v.animTime = (i + 10) * FIXED_DT;
+        run.pose(v, FIXED_DT);
+        const throwing = i >= 0 && i < 27;
+        thrower.pose(
+          throwing ? { ...v, anim, aim: { x: 0.6, y: 0, z: 0.8 }, animProgress: i / 27, animTime: i * FIXED_DT } : v,
+          FIXED_DT,
+        );
+        for (const joint of ['hips', 'footL', 'footR'] as const)
+          expect(thrower.parts[joint].matrixWorld.equals(run.parts[joint].matrixWorld)).toBe(true);
+        expect(thrower.yaw).toBe(run.yaw);
+        if (i === 6) {
+          const dir = new T.Vector3()
+            .setFromMatrixPosition(thrower.parts.handR.matrixWorld)
+            .sub(new T.Vector3().setFromMatrixPosition(thrower.parts.upperR.matrixWorld))
+            .normalize();
+          expect(dir.dot({ x: 0.6, y: 0, z: 0.8 })).toBeCloseTo(1);
+        }
+        if (!throwing) expect(thrower.parts.handR.matrixWorld.equals(run.parts.handR.matrixWorld)).toBe(true);
       }
-      if (!throwing) expect(thrower.parts.handR.matrixWorld.equals(run.parts.handR.matrixWorld)).toBe(true);
-    }
-    thrower.dispose();
-    run.dispose();
-  });
+      thrower.dispose();
+      run.dispose();
+    },
+  );
   it.each([30, 60, 144])('keeps a moving lateral fold at idle and walking speed at %i Hz', (hz) => {
     const brush = brushTexture(),
       scarf = new Scarf(washes(brush), true, false),
@@ -1644,6 +1645,186 @@ describe('3D character renderer', () => {
     expect(hood.elements[13]).toBeGreaterThan(1.4);
     expect(r.parts.sword.matrixWorld.elements[13]).toBeGreaterThan(0.67);
     r.dispose();
+  });
+  it('keeps the bandit kit and untinted skin from camp sit through combat on a reused blade ID', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'blade', anim: 'sit' };
+    renderer.sync([v], FIXED_DT, 0);
+    const blade = scene.getObjectByName('ninja')!;
+    const kit = model('ninja', 'bandit');
+    v.ninjaClass = 'bandit';
+    for (const anim of ['sit', 'standUp', 'run', 'swipe'] as const) {
+      v.anim = anim;
+      renderer.sync([v], FIXED_DT, 1);
+      const root = scene.getObjectByName('ninja')!;
+      expect(root).not.toBe(blade);
+      const coat = root.children[0] as T.Mesh;
+      expect(coat.geometry.attributes.swatch.array).toEqual(kit.attributes.swatch.array);
+      const skin = root.children.find((o) => o instanceof T.SkinnedMesh && !o.material.defines.HULL) as T.SkinnedMesh<
+        T.BufferGeometry,
+        T.ShaderMaterial
+      >;
+      expect(skin.material.defines.SKIN_TINT).toBe('0.0');
+    }
+    kit.dispose();
+    renderer.dispose();
+  });
+  it.each(['first frame', 'from full presence'])(
+    'holds Phase without a portal (%s), then fades back in 200 ms',
+    async (entry) => {
+      const renderer = new InkCharacterRenderer(),
+        scene = new T.Scene(),
+        v = hero();
+      renderer.init(scene);
+      await renderer.ready;
+      if (entry === 'from full presence') renderer.sync([v], FIXED_DT, -FIXED_DT);
+      v.presence = 0.25;
+      v.phased = v.invulnerable = true;
+      renderer.sync([v], FIXED_DT, 0);
+      const ribbons = scene
+        .getObjectByName('player')!
+        .children.find((o) => o instanceof T.Mesh && o.material.uniforms?.ghost && !o.material.uniforms.sockets)!;
+      expect(ribbons.visible).toBe(false);
+      const layers: T.ShaderMaterial[] = [];
+      scene.traverse((o) => {
+        if (o instanceof T.Mesh && o.material.uniforms?.ghost && o.visible) layers.push(o.material);
+      });
+      expect(layers).toHaveLength(5);
+      expect(layers.find((m) => m.uniforms.unfurl)?.uniforms.unfurl.value).toBe(1);
+      const { fade, ghost, presence } = layers[0].uniforms;
+      for (const m of layers) {
+        expect(m.uniforms.fade).toBe(fade);
+        expect(m.uniforms.ghost).toBe(ghost);
+        expect(m.transparent && m.depthTest && !m.depthWrite).toBe(true);
+      }
+      expect(presence.value).toBe(1);
+      expect(ghost.value).toBe(1);
+      expect(fade.value).toBe(1);
+      v.phased = undefined;
+      v.presence = 1;
+      renderer.sync([v], 0, 0.1);
+      expect(ghost.value).toBe(1);
+      renderer.sync([v], 0.1, 0.2);
+      expect(ghost.value).toBeCloseTo(0.5);
+      expect(fade.value).toBeCloseTo(0.83);
+      v.hidden = true;
+      renderer.sync([v], 0.1, 0.3);
+      expect(fade.value).toBe(0.48);
+      expect(ghost.value).toBe(0);
+      expect(ribbons.visible).toBe(false);
+      for (const m of layers) expect(!m.transparent && m.depthWrite).toBe(true);
+      v.hidden = false;
+      v.berserk = true;
+      renderer.sync([v], FIXED_DT, 0.32);
+      expect(fade.value).toBe(1);
+      v.anim = 'shadowStep';
+      v.presence = 0.52;
+      renderer.sync([v], FIXED_DT, 0.34);
+      expect(presence.value).toBe(0.52);
+      expect(ribbons.visible).toBe(true);
+      v.anim = 'idle';
+      renderer.sync([v], FIXED_DT, 0.36);
+      expect(ribbons.visible).toBe(false);
+      for (const p of [1, 0.74, 0.28, 0, 0.12, 0.75, 1]) {
+        v.presence = p;
+        renderer.sync([v], FIXED_DT, 0.4);
+        expect(presence.value).toBe(p);
+        expect(ribbons.visible).toBe(p > 0 && p < 1);
+      }
+      renderer.dispose();
+    },
+  );
+  it.each(['idle', 'run', 'sprint'] as const)(
+    'leans and whips the Berserk scarf without moving the %s feet',
+    (anim) => {
+      const v = hero(),
+        calm = new Rig(library, 'player'),
+        rage = new Rig(library, 'player');
+      v.anim = anim;
+      v.vel.z = anim === 'run' ? 8.5 : anim === 'sprint' ? 12.5 : 0;
+      const map = brushTexture(),
+        silks = [new Scarf(washes(map), true, false), new Scarf(washes(map), true, false)];
+      const neck = new T.Vector3(0, 1.45, 0),
+        last = [0, 0],
+        travel = [0, 0];
+      for (let i = 0; i < 120; i++) {
+        v.pos.z = neck.z = i * v.vel.z * FIXED_DT;
+        v.animTime = i * FIXED_DT;
+        for (let j = 0; j < 2; j++) {
+          v.berserk = !!j;
+          (j ? rage : calm).pose(v, FIXED_DT);
+          silks[j].update(v, neck, 0, FIXED_DT, v.animTime);
+          const y = silks[j].points.at(-1)!.y;
+          if (i >= 30) travel[j] += Math.abs(y - last[j]);
+          last[j] = y;
+        }
+        if (i >= 30) {
+          for (const foot of ['footL', 'footR'] as const) {
+            const position = (r: Rig) => new T.Vector3().setFromMatrixPosition(r.parts[foot].matrixWorld);
+            expect(position(rage).distanceTo(position(calm))).toBeLessThan(0.003);
+          }
+        }
+      }
+      expect(rage.parts.hood.matrixWorld.elements[14] - calm.parts.hood.matrixWorld.elements[14]).toBeGreaterThan(
+        0.045,
+      );
+      expect(travel[1]).toBeGreaterThan(travel[0] * 1.2);
+      for (const s of silks) s.dispose();
+      map.dispose();
+      calm.dispose();
+      rage.dispose();
+    },
+  );
+  it.each([0, 2])('cancels Berserk on the first frame, %i ticks into the idle-to-run blend', (delay) => {
+    const v = hero(),
+      calm = new Rig(library, 'player'),
+      rage = new Rig(library, 'player');
+    const map = brushTexture(),
+      silk = new Scarf(washes(map), true, false);
+    const neck = new T.Vector3(0, 1.45, 0);
+    for (let i = -40; i < delay; i++) {
+      v.anim = i < 0 ? 'idle' : 'run';
+      v.vel.z = i < 0 ? 0 : 8;
+      v.berserk = false;
+      calm.pose(v, FIXED_DT);
+      v.berserk = true;
+      rage.pose(v, FIXED_DT);
+      silk.update(v, neck, 0, FIXED_DT, (i + 40) * FIXED_DT);
+    }
+    expect(silk['rage']).toBeGreaterThan(0.99);
+    const tip = silk.points.at(-1)!.clone();
+    v.anim = 'run';
+    v.vel.z = 8;
+    v.berserk = false;
+    calm.pose(v, FIXED_DT);
+    rage.pose(v, FIXED_DT);
+    silk.update(v, neck, 0, FIXED_DT, (delay + 40) * FIXED_DT);
+    expect(rage.motion!['rage']).toBe(0);
+    expect(silk['rage']).toBe(0);
+    expect(silk.points.at(-1)!.distanceTo(tip)).toBeLessThan(0.3);
+    for (const part of ['hood', 'neck'] as const) {
+      expect(rage.parts[part].matrixWorld.elements).toEqual(calm.parts[part].matrixWorld.elements);
+    }
+    silk.dispose();
+    map.dispose();
+    calm.dispose();
+    rage.dispose();
+  });
+  it('aims a grounded Fire cast without lifting the player into the aerial spell pose', () => {
+    const v = hero(),
+      rig = new Rig(library, 'player');
+    v.anim = 'cast';
+    v.aim = { x: 1, y: 0, z: 0 };
+    v.animProgress = 0.4;
+    rig.pose(v, FIXED_DT);
+    expect(rig.yaw).toBeCloseTo(Math.PI / 2);
+    expect(rig.parts.handR.matrixWorld.elements[14]).toBeGreaterThan(0.32);
+    for (const foot of [rig.parts.footL, rig.parts.footR]) expect(foot.matrixWorld.elements[13]).toBeLessThan(0.05);
+    expect(rig.drawn).toBe(false);
+    rig.dispose();
   });
   it('dissolves the player before revealing the scarf from knot to tip on start and respawn', async () => {
     const renderer = new InkCharacterRenderer(),

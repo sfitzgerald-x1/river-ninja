@@ -49,8 +49,34 @@ const sequences: Beat[][] = [
   [...blink, ...rush],
   [...rush, ...fire, ...blink, ...flurry],
   [...cut, ['hurt', 0.38]],
-  [['rush', 0.6], ['recover', 0.41], ...fire, ['shadowStep', 0.48], ['swipe', 0.4], ['recover', 0.45]],
 ];
+
+// Demonstrate the sustained effects separately from the two-way blink.
+// No simulated aura, projectile or wisps here: those belong to VFX.
+function techniques(v: CharacterView, t: number) {
+  const elapsed = t % 11;
+  v.berserk = v.invulnerable = elapsed >= 1 && elapsed < 6;
+  v.phased = elapsed >= 6.65 && elapsed < 8.65;
+  const distance = 8.5 * Math.min(2.4, Math.max(0, elapsed - 2.65));
+  v.pos.x = distance * v.aim!.x;
+  v.pos.z = distance * v.aim!.z;
+  if (elapsed >= 2.65 && elapsed < 5.05) {
+    v.anim = 'run';
+    v.animTime = elapsed - 2.65;
+    v.vel.x = v.aim!.x * 8.5;
+    v.vel.z = v.aim!.z * 8.5;
+  } else if (elapsed >= 8.65 && elapsed < 9.25) {
+    v.anim = 'cast';
+    v.animTime = elapsed - 8.65;
+    v.animProgress = v.animTime / 0.6;
+  } else if (elapsed >= 9.8 && elapsed < 10.6) {
+    v.anim = 'shadowStep';
+    v.animTime = elapsed - 9.8;
+    v.animProgress = v.animTime / 0.8;
+    v.presence = smoothstep(0.05, 0.94, Math.abs(1 - 2 * v.animProgress));
+    if (v.animProgress >= 0.5) v.pos.x = v.pos.z = 0;
+  } else if (elapsed >= 10.6) v.pos.x = v.pos.z = 0;
+}
 export const titles = [
   'The Bandit King',
   'The Dragon Empress',
@@ -70,6 +96,7 @@ export function ascent(v: CharacterView, n: number, t: number, turn: boolean, fl
   v.aim = { x: Math.sin(v.yaw), y: 0, z: Math.cos(v.yaw) };
   v.comboIndex = 0;
   if (turn) return;
+  if (role === 'player') return techniques(v, t);
   const seq = sequences[n];
   const cycle = seq.reduce((d, b) => d + b[1], 0.97);
   t = (t % cycle) - 0.97;
@@ -86,7 +113,7 @@ export function ascent(v: CharacterView, n: number, t: number, turn: boolean, fl
     v.telegraph = hint;
     v.comboIndex = index ?? 0;
     if (a === 'rush') v.vel = { x: 9 * v.aim.x, y: 0, z: 9 * v.aim.z };
-    const height = role === 'dragonEmpress' ? 2.5 : role === 'player' ? 1.2 : role === 'banditKing' ? 1.62 : 2;
+    const height = role === 'dragonEmpress' ? 2.5 : role === 'banditKing' ? 1.62 : 2;
     if (a === 'levitate' || a === 'cast' || a === 'fall' || a === 'jump') {
       v.grounded = false;
       v.pos.y =
@@ -94,7 +121,7 @@ export function ascent(v: CharacterView, n: number, t: number, turn: boolean, fl
         (a === 'jump' ? 1 - (1 - p) ** 2 : a === 'fall' ? 1 - p * p : a === 'levitate' ? smoothstep(0, 0.72, p) : 1);
       v.charge = a === 'levitate' ? p : 1;
     }
-    if (a === 'shadowStep') v.presence = role === 'player' ? Math.abs(1 - 2 * p) : 1 - smoothstep(0.08, 0.88, p);
+    if (a === 'shadowStep') v.presence = 1 - smoothstep(0.08, 0.88, p);
     if (a === 'portal') v.presence = smoothstep(0.02, 0.68, p);
     v.exposed = role === 'hollowRonin' && (a === 'attack' || a === 'recover');
     break;
