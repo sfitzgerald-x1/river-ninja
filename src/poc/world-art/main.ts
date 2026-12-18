@@ -15,12 +15,14 @@ import { InkPost } from '../../render/ink';
 import { InkWorldRenderer } from '../../render/world';
 import { swatch } from './swatch';
 import { ascent, ascentViews } from './ascent';
+import { walkStudy } from './walk';
 
 const emptyViews: readonly never[] = [];
 const controller = new AbortController(), { signal } = controller;
 const query = new URLSearchParams(location.search), kit = query.get('kit');
 const valley = kit || query.get('valley');
-const stage = createStage(document.body, signal), level = kit ? ascent() : valley ? buildRiverValley() : makeTestLevel();
+const walk = valley==='walk';
+const stage = createStage(document.body, signal), level = walk ? walkStudy(query.has('bare')) : kit ? ascent() : valley ? buildRiverValley() : makeTestLevel();
 const terrain = new Heightfield(level.terrain);
 const world = new InkWorldRenderer(), post = new InkPost(), cam = new FlyCamera();
 function dressStudy() {
@@ -194,7 +196,7 @@ let claimed = false, collected = false;
 stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
 const overlay = pocOverlay('River Ninja · Ink valley', [
   'WASD fly · mouse look · Shift fast · Space / C rise / fall',
-  ...(sprint ? ['Bench grove sprint · B toggle rigid / bending · R replay'] : kit ? ['G / V previous / next landmark · Q summit · R reset · K spend cache', 'Tab entrance · F defeat boss · B ring bell · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
+  ...(walk ? ['R approach · 1 court · 2 / 3 smoke at 60 / 90 m · 4 deck and stairs · add &bare for unpainted'] : sprint ? ['Bench grove sprint · B toggle rigid / bending · R replay'] : kit ? ['G / V previous / next landmark · Q summit · R reset · K spend cache', 'Tab entrance · F defeat boss · B ring bell · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
     'Q vista · G / V walk grove from either end · R reset · F fort',
     'Z close-up · 1/2 chase in grove / on path · hold B to animate',
     'Add ?valley=village for the 600 m valley tour',
@@ -326,7 +328,11 @@ function visit(name: string) {
   frame(eye.x, eye.y, eye.z, yaw, pitch, chase.fov);
   void loadRig();
 }
+function walkView(z:number,pitch:number) {
+  frame(0,terrain.height(0,z)+1.62,z,0,pitch,63);
+}
 function reset() {
+  if (walk) return walkView(0,-.135);
   if (sprint) {
     runner.animTime = 0;
     frame(127.64,22.15,21.6,.36,-.26,59);
@@ -339,6 +345,13 @@ reset();
 window.addEventListener('keydown', e => {
   keys.add(e.code);
   if (e.repeat) return;
+  if (walk) {
+    if (e.code==='Digit1') return walkView(58,-.19);
+    if (e.code==='Digit2') return walkView(15,.055);
+    if (e.code==='Digit3') return walkView(-15,.055);
+    if (e.code==='Digit4') return frame(-5.8,7.4,101.2,.54,-.63,63);
+    if (!['KeyT','KeyE','KeyO','KeyR','KeyX'].includes(e.code)) return;
+  }
   if (sprint && e.code === 'KeyB') { bend = !bend; return; }
   if (sprint && !['KeyT','KeyE','KeyO','KeyR','KeyX'].includes(e.code)) return;
   if (valley && !sprint) {
