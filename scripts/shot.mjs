@@ -30,11 +30,14 @@ if (!target) {
 const base = process.env.SHOT_BASE || 'http://127.0.0.1:5173/';
 const url = /^https?:/.test(target) ? target : new URL(target.replace(/^\//, ''), base).href;
 
+// Always Playwright's own headless shell: never fall back to the user's installed Google Chrome
+// (launching the real Chrome app can steal focus / interfere with the user's mouse and windows).
 let browser;
 try {
-  browser = await chromium.launch();
-} catch {
-  browser = await chromium.launch({ channel: 'chrome' });
+  browser = await chromium.launch({ headless: true });
+} catch (e) {
+  console.error('Playwright headless shell missing — run: npx playwright install chromium-headless-shell');
+  throw e;
 }
 const page = await browser.newPage({ viewport: { width: w, height: h } });
 const errors = [];
