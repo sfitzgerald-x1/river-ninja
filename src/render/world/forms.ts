@@ -20,9 +20,9 @@ export function stoneLedge(height: number, tag: Solid['tag']) {
 const ink = '#23232b', timber = '#4e3832', tile = '#414e5e', ivory = '#f4eadd';
 const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#516276', cedar = '#823e28';
 // Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
-const shale = '#718390', moss = '#7b8b46', strata = '#6c7f8b';
+const shale = '#718390', moss = '#7b8b46', strata = '#6c7f8b', basalt = '#596474';
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
-const finishes = new Map([[strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
+const finishes = new Map([[basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of planking) finishes.set(color, 8);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
@@ -192,7 +192,7 @@ export class Forms extends Architecture {
       // A high outcrop can still be reached from a neighbouring ledge.
       // Bevel only below the contact plane, never the landing itself.
       const g=s.shape==='cylinder' ? roundBoulder(Math.min(w,d)*.5,h,s.id) : boulder(w,h,d,s.id,'landing');
-      this.add(g,shale,0,0,0,1,1,1);g.dispose();
+      this.add(g,s.shape==='cylinder'?basalt:shale,0,0,0,1,1,1);g.dispose();
     } else if (s.material === 'earth') {
       const g = new T.BoxGeometry(w, h, d, Math.min(28, Math.ceil(w * .65) + 2), Math.min(12, Math.ceil(h * .65) + 1), Math.min(28, Math.ceil(d * .65) + 2));
       const p = g.attributes.position;
@@ -375,21 +375,53 @@ export class Forms extends Architecture {
     const f=new Strokes(false,r);
     this.origin.set(0,0,0);this.yaw=0;this.scale=1;
     const phase=r.range(0,6.28);
-    for(let a=0;a<6.28;a+=.12/radius) {
-      const x=Math.sin(a),z=Math.cos(a), mass=.48+.29*Math.sin(3*a+phase)+.23*Math.cos(7*a-phase);
-      if(mass<.24) continue;
-      const root=new T.Vector3(cx+x*(radius-.037),max.y,cz+z*(radius-.037));
-      const width=Math.min(.23,radius*.28)*mass;
-      f.pad(root,width+.024,r.range(.05,.21)*mass,width+.024,moss,7);
-      const run=Math.min((max.y-min.y)*.83,mass**3*r.range(.85,2.39));
-      for(let u=0;u<run;u+=.106) {
-        const q=width*(1-.64*u/run);
-        const p=root.clone().add(new T.Vector3(.061*x+.09*z*Math.sin(u*6),-u,.061*z-.09*x*Math.sin(u*6)));
-        f.pad(p,q,.13,q,moss,6);
-        const end=p.clone().add(new T.Vector3(.126*x,-.19,.126*z));
-        f.blade(p,end,1.57-a,.078,moss);
+    // Two thin colonies on the stone, not a raised ring. pad() varies its
+    // radial tips by up to 1.2x. Reserve that whole footprint plus a rim.
+    for(const offset of [0,r.range(1.7,3.9)]) {
+      const width=Math.min(.18,radius*.14)*(offset ? .64 : 1);
+      for(let i=-2;i<=2;i++) {
+        const a=phase+offset+i*width*.92/radius;
+        const q=width*r.range(.57,1)*(1-.21*Math.abs(i));
+        const d=radius-1.2*q-r.range(.021,.05);
+        f.pad(new T.Vector3(cx+d*Math.sin(a),max.y-.008,cz+d*Math.cos(a)),q,r.range(.017,.036),q,moss,7);
       }
-      if(!field || r.next()>.37) continue;
+      // Strands start in a side crack below the support plane. Keep their
+      // silhouette fine, and leave the actual top edge bare all the way round.
+      const run=Math.min((max.y-min.y)*.68,r.range(.43,1.19));
+      for(let i=0;i<4;i++) {
+        const a=phase+offset+i*.078/radius;
+        const x=Math.sin(a),z=Math.cos(a);
+        for(let u=.14;u<run*(1-.22*i);u+=.089) {
+          const q=.059*(1-.61*u/run), wave=.08*Math.sin(u*5);
+          const p=new T.Vector3(cx+x*(radius-.012)+z*wave,max.y-u,cz+z*(radius-.012)-x*wave);
+          f.pad(p,q,.072,q,moss,6);
+          f.ivy(p,p.clone().add(new T.Vector3(.078*x,-.16,.078*z)),a,.034,moss);
+        }
+      }
+    }
+    // A few long, trailing sprays curl across the bare flanks. They hang
+    // down from crevices, never upward or outward from the landing edge.
+    for(let i=0;i<4;i++) {
+      const angle=phase+1.21+i*1.67, drift=r.range(-.64,.64);
+      const length=Math.min(max.y-min.y-.18,r.range(.44,1.32));
+      const start=r.range(.12,.32);
+      let p=new T.Vector3(cx+(radius-.05)*Math.sin(angle),max.y-start,cz+(radius-.05)*Math.cos(angle));
+      for(let u=.08;u<length;u+=.08) {
+        const a=angle+(u*drift+.06*Math.sin(u*8))/radius;
+        const x=Math.sin(a),z=Math.cos(a),d=radius+.036;
+        const next=new T.Vector3(cx+d*x,max.y-start-u,cz+d*z);
+        f.stem(p,next,.014,.012,moss);
+        const width=r.range(.07,.19)*(1-.52*u/length);
+        for(const sign of [-1,1]) {
+          const tip=next.clone().add(new T.Vector3(.047*x+sign*width*z,-.14,.047*z-sign*width*x));
+          f.ivy(next,tip,-a+sign*.46,.05,moss);
+          if(r.chance(.57)) f.pad(tip.clone().lerp(next,.56),.062,.061,.068,moss,5);
+        }
+        p=next;
+      }
+    }
+    if(field) for(let i=0;i<7;i++) {
+      const a=phase+i*2.4, x=Math.sin(a),z=Math.cos(a);
       const foot=new T.Vector3(cx+x*(radius+.09),0,cz+z*(radius+.09));
       foot.y=field.height(foot.x,foot.z);
       if(foot.y<min.y-.1 || foot.y>max.y-.4) continue;
@@ -498,6 +530,8 @@ export class Forms extends Architecture {
           const size=r.range(.15,.69), first=this.points.length;
           this.add(stone,shale,x,y,z,size,size*.48,size*.72,r.range(-.34,.34));
           drape(first,y);
+          // Even a flake rooted uphill must stay clear of the landing.
+          for(let i=first+1;i<this.points.length;i+=3) this.points[i]=Math.min(max.y-.09,this.points[i]);
         }
       }
       return;

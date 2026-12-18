@@ -7,18 +7,25 @@ export function roundBoulder(radius:number,h:number,seed:number) {
   const r=new Rng(seed), phase=r.range(0,Math.PI*2);
   const sides=Math.max(32,Math.ceil(Math.PI/Math.acos(radius/(radius+.003))));
   const points:number[]=[], patina:number[]=[], index:number[]=[];
-  const cap=radius/Math.cos(Math.PI/sides), cut=Math.min(.031,radius*.12);
-  const rings=[0,.24,.49,.63,.72,.91,1];
+  const cap=radius/Math.cos(Math.PI/sides), cut=Math.min(.035,radius*.12);
+  // Slant fractures across successive courses. Let one cheek bulge as
+  // the other recedes, retaining a 4 cm radial contact budget including
+  // chord error. Only the walkable ring is truly concentric.
+  const rings=[0,.24,.45,.61,.72,.93,1];
+  const lean=[-.9,-.25,.64,.93,.52,-.46,0];
   for(let row=0;row<rings.length;row++) for(let i=0;i<sides;i++) {
     const t=rings[row], a=i*2*Math.PI/sides;
     const vein=.5+.25*Math.cos(5*a+phase)+.25*Math.sin(a*11-phase);
     const y=h*(t+Math.sin(Math.PI*t)*(.068*Math.sin(3*a+phase)+.043*vein));
-    const angle=a+Math.sin(t*Math.PI)*.39*Math.sin(a*2+phase)/sides;
-    const pinch=[.53,.17,.59,.21,.89,.41,0][row];
-    const d=t===1 ? cap : radius-cut*(pinch*.64+vein*.27+r.next()*.09);
+    const angle=a+lean[row]*.9/sides;
+    const plate=(angle+phase+.62*t)*12/(2*Math.PI);
+    const facet=Math.sin(Math.floor(plate)*47.31+phase);
+    const seam=1-(plate-Math.floor(plate));
+    const pinch=.14+.43*lean[row]*Math.cos(a+phase)+.19*facet+.34*Math.sin(5*a+phase-7*t)+seam**3;
+    const d=t===1 ? cap : radius-cut*T.MathUtils.clamp(pinch,0,1);
     const x=Math.cos(angle)*d,z=Math.sin(angle)*d;
     points.push(x,y,z);
-    patina.push((.24+.69*vein)*[.63,.86,.38,1,.16,.79,.62][row],.5+x/(2*cap),.5+z/(2*cap));
+    patina.push((.64+.26*facet+.2*(vein-.5))*(1-seam**2),.5+x/(2*cap),.5+z/(2*cap));
     const j=row*sides+i,k=row*sides+(i+1)%sides;
     if(row) index.push(j-sides,j,k,j-sides,k,k-sides);
     if(t===1) index.push(j,sides*rings.length,k);
