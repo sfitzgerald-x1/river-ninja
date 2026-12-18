@@ -52,6 +52,12 @@ export const EMPRESS_AI = {
   bolt: { gravity: 9, flatTime: 0, life: 2.5, radius: 0.25 },
   pathCell: 1, // m cells of the always-a-path check
   lostHover: 0.8, // m she hovers at the court centre while the player is phased
+  closeDash: 5, // m: the player this close (and she is not in her landing recovery) → she dashes to her band
+  hopEvery: 10, // s: a pillar hop about this often (and whenever she is cornered)
+  guardBetween: 2.5, // m: a living guard this close to the player → her dash point line counts as "a guard between them"
+  fireLead: 0.6, // s before her release she takes the second token / a heavy strike this close to landing holds the release
+  fireTail: 0.5, // s after her last fire has landed / lit she keeps the second token
+  releaseHoldMax: 0.8, // s she may keep charging past her charge time while a guard's strike is about to land
   sprintPushMul: 0.15, // a sprint-attack push barely moves her
   cutCooldown: 2.0,
   meleeDashDelay: 0.1,
@@ -181,6 +187,16 @@ export class EmpressActor implements BossActor {
   private lastChoice: EmpressDebug['lastChoice'] = null;
   private lastGrid: EmpressDebug['grid'] = null;
   private dashAfterCut = false;
+  /** R1: her own melee token while engaged (the heavies' wind-ups are gated on the squad's 2 melee tokens → they take turns). */
+  private holdsToken = false;
+  /** R2: the second token, held through her fire (release − 0.6 s … last fire landed / lit + 0.5 s): no heavy starts a wind-up. */
+  private secondHeld = false;
+  private secondMember: SquadMember | null = null;
+  private fireBusyUntil = -Infinity;
+  /** R4: time since the last pillar hop (a hop about every hopEvery s). */
+  private sinceHop = 0;
+  /** Bolts in flight (liveness: a bolt that expires without an impact ends too). */
+  private readonly boltProj = new Map<number, { alive(): boolean }>();
 
   // perception
   private seen = false;
@@ -207,7 +223,7 @@ export class EmpressActor implements BossActor {
   private anim: AnimState = 'idle';
   private animTime = 0;
   /** Counters for tests / bots. */
-  readonly stats = { casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0 };
+  readonly stats = { casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0 };
 
   constructor(
     spawn: EnemySpawn,
@@ -289,6 +305,7 @@ export class EmpressActor implements BossActor {
     if (this.engaged || this.dead) return;
     this.engaged = true;
     this.stats.engagements++;
+    this.takeToken();
     this.lostRingDone = false;
     this.castCd = 1.2;
     this.setAct('move');
@@ -302,6 +319,7 @@ export class EmpressActor implements BossActor {
     if (!this.engaged) return;
     this.engaged = false;
     this.stats.resets++;
+    this.dropTokens();
     this.clearAll(ctx);
     this.health.reset();
     this.poise = EMPRESS.poise;
@@ -387,6 +405,7 @@ export class EmpressActor implements BossActor {
   private die(ctx: SimContext): void {
     this.dead = true;
     this.engaged = false;
+    this.dropTokens();
     this.clearAll(ctx);
     this.setAct('dead');
     this.vel = { x: 0, y: 0, z: 0 };
@@ -430,6 +449,7 @@ export class EmpressActor implements BossActor {
       this.unlisten.push(
         ctx.events.on('playerRespawn', () => (this.respawned = true)),
         ctx.events.on('projectileImpact', (e) => {
+          this.boltProj.delete(e.projectileId);
           if (!this.bolts.delete(e.projectileId)) return;
           this.boltLanded(ctx, e.pos);
         }),
@@ -437,6 +457,8 @@ export class EmpressActor implements BossActor {
     }
     this.squad!.join(this);
     this.fire.update(ctx);
+    if (this.engaged && !this.dead) this.takeToken();
+    this.updateSecondToken(ctx);
     this.health.tick(dt);
     this.actT += dt;
     this.dashCd = Math.max(0, this.dashCd - dt);
@@ -640,11 +662,14 @@ export class EmpressActor implements BossActor {
       for (let i = 0; i < n; i++) patterns.push(this.pickPattern());
       if (this.startCast(ctx, patterns, P)) return;
     }
-    // keep the band: a pillar hop now and then, a dash when he is close, else run
-    if (this.grounded && !this.onPillar && this.dashCd <= 0 && this.rng.chance(0.01) && this.tryHop(ctx, P)) return;
-    if (d < EMPRESS_AI.keepMin && this.dashCd <= 0 && this.grounded) {
+    // keep the band (R4): he closes within closeDash → a dash to the best band point (a guard between them if one lives);
+    // cornered (no dash) or every hopEvery s → a pillar hop
+    this.sinceHop += ctx.dt;
+    if (this.grounded && d < EMPRESS_AI.closeDash && this.dashCd <= 0) {
       if (this.tryDash(ctx, P, true)) return;
+      if (!this.onPillar && this.tryHop(ctx, P)) return;
     }
+    if (this.grounded && !this.onPillar && this.dashCd <= 0 && this.sinceHop >= EMPRESS_AI.hopEvery && this.tryHop(ctx, P)) return;
     if (this.onPillar) return;
     if (d < EMPRESS_AI.keepMin || d > EMPRESS_AI.keepMax) {
       const goal = this.bandPoint(ctx, P);
@@ -720,12 +745,23 @@ export class EmpressActor implements BossActor {
     const base = away ? yawOf({ x: this.pos.x - P.x, y: 0, z: this.pos.z - P.z }) : yawToward(this.pos, P);
     let best: Vec3 | null = null;
     let bestScore = -Infinity;
-    for (const off of [0, 35, -35, 70, -70, 110, -110]) {
+    const guards = ctx.actors.filter((a) => a !== this && a.alive() && isEnemyActor(a) && a.groupId === this.groupId);
+    for (let k = 0; k < 16; k++) {
+      const off = k * 22.5 > 180 ? k * 22.5 - 360 : k * 22.5;
       const dir = forwardFromYaw(base + deg(off));
       const to = this.dashReach(ctx, dir, EMPRESS.dash.distance);
       if (!to) continue;
       const d = distXZ(to, P);
-      const score = -Math.abs(d - (EMPRESS_AI.keepMin + EMPRESS_AI.keepMax) / 2) - Math.abs(off) * 0.01;
+      // a guard roughly between the player and her new spot
+      const between = guards.some((g) => {
+        const dx = to.x - P.x;
+        const dz = to.z - P.z;
+        const l2 = dx * dx + dz * dz || 1;
+        const t = ((g.pos.x - P.x) * dx + (g.pos.z - P.z) * dz) / l2;
+        return t > 0.15 && t < 0.9 && segDistXZ(P, to, g.pos) < EMPRESS_AI.guardBetween;
+      });
+      const inBand = d >= EMPRESS_AI.keepMin && d <= EMPRESS_AI.keepMax;
+      const score = -Math.abs(d - (EMPRESS_AI.keepMin + EMPRESS_AI.keepMax) / 2) + (inBand ? 2 : 0) + (between ? 3 : 0) - Math.abs(off) * 0.004;
       if (score > bestScore) {
         bestScore = score;
         best = to;
@@ -808,6 +844,7 @@ export class EmpressActor implements BossActor {
     this.hopTo = { ...to };
     this.dashCd = EMPRESS.dash.cooldown;
     this.stats.hops++;
+    this.sinceHop = 0;
     this.setAct('hop');
     this.emitJump = true;
     return true;
@@ -1057,9 +1094,18 @@ export class EmpressActor implements BossActor {
       if (this.castTarget && this.perceived) this.castTarget = { ...this.perceived };
       if (this.castTarget) this.wantYaw = yawToward(this.pos, this.castTarget);
       if (this.actT >= this.charge - 1e-9) {
-        const pat = this.castQueue.shift()!;
-        this.release(ctx, pat, this.castTarget ?? this.pos);
-        this.setAct('cast');
+        // R2: never release while a guard's strike is about to land, or without the second token — keep charging, ≤ +0.8 s
+        const late = this.actT - this.charge;
+        const hold = (!this.secondHeld || this.guardStriking(ctx)) && late < EMPRESS_AI.releaseHoldMax - 1e-9;
+        if (!hold) {
+          const pat = this.castQueue.shift()!;
+          const P = this.castTarget ?? this.pos;
+          const at = ctx.time + this.landDelay(pat, P);
+          if (this.mayLand('cast', at - 0.05, at + 0.05)) this.land('cast', at - 0.05, at + 0.05);
+          if (late > 1e-9) this.stats.releaseHeld++;
+          this.release(ctx, pat, P);
+          this.setAct('cast');
+        }
       }
     } else if (this.act === 'cast') {
       if (this.actT >= EMPRESS_AI.castPose - 1e-9) {
@@ -1094,9 +1140,11 @@ export class EmpressActor implements BossActor {
     else if (pat === 'line') {
       const { a, b } = this.lineThrough(P);
       this.effects.push({ kind: 'line', a, b, start: ctx.time, lightAt: ctx.time + EMPRESS.line.telegraph, lit: false });
+      this.groundTell(ctx, { kind: 'fireLine', a: { ...a }, b: { ...b }, halfWidth: EMPRESS.line.halfWidth, duration: EMPRESS.line.telegraph });
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { x: (a.x + b.x) / 2, y: P.y, z: (a.z + b.z) / 2 }, kind: 'fire', duration: EMPRESS.line.telegraph });
     } else {
       this.effects.push({ kind: 'ring', centre: { ...P }, start: ctx.time, hitIds: new Set(), done: false });
+      this.groundTell(ctx, { kind: 'fireRing', a: { ...P }, radius: EMPRESS.ring.outer, halfWidth: EMPRESS.ring.thickness / 2, duration: EMPRESS.ring.closeTime });
       ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...P }, kind: 'fire', duration: EMPRESS.ring.closeTime });
     }
   }
@@ -1126,6 +1174,7 @@ export class EmpressActor implements BossActor {
         life: BOLT.life,
       });
       this.bolts.add(proj.id);
+      this.boltProj.set(proj.id, proj);
     }
   }
 
@@ -1250,6 +1299,63 @@ export class EmpressActor implements BossActor {
     this.vel = { x: 0, y: 0, z: 0 };
     this.wantYaw += ctx.dt * 0.8;
     return true;
+  }
+
+  // ---------------------------------------------------------------- R1 / R2: the guards take turns, fire and steel never together
+  /** Her own melee token while engaged: the heavies gate every wind-up on the squad's NINJA.meleeTokens (2) → one at a time. */
+  private takeToken(): void {
+    if (!this.squad) return;
+    this.holdsToken = this.squad.requestMelee(this.id);
+  }
+  private dropTokens(): void {
+    this.squad?.releaseMelee(this.id);
+    this.holdsToken = false;
+    if (this.secondMember) this.squad?.releaseMelee(this.secondMember.id);
+    this.secondHeld = false;
+  }
+  /** Is her fire still in the air / about to land (bolts in flight, a line tell, a closing ring, a queued pattern)? */
+  private fireActive(): boolean {
+    for (const [id, pr] of this.boltProj) if (!pr.alive()) (this.boltProj.delete(id), this.bolts.delete(id));
+    return this.bolts.size > 0 || this.effects.length > 0 || (this.levitating() && this.castQueue.length > 0 && this.act !== 'rise');
+  }
+  /** Time left before she releases (charging), else Infinity. */
+  private toRelease(): number {
+    return this.act === 'charge' ? Math.max(0, this.charge - this.actT) : this.act === 'rise' ? EMPRESS.levitate.rise - this.actT + this.charge : Infinity;
+  }
+  private updateSecondToken(ctx: SimContext): void {
+    if (!this.squad) return;
+    if (!this.secondMember) {
+      const self = this;
+      this.secondMember = { id: 3_000_000 + this.id, get pos() { return self.pos; }, alive: () => self.secondHeld && !self.dead };
+      this.squad.join(this.secondMember);
+    }
+    if (this.fireActive()) this.fireBusyUntil = ctx.time + EMPRESS_AI.fireTail;
+    const want = this.engaged && !this.dead && (ctx.time < this.fireBusyUntil || this.toRelease() <= EMPRESS_AI.fireLead);
+    if (want && !this.secondHeld) {
+      this.secondHeld = true; // alive() must be true while it asks (the squad prunes dead members' tokens)
+      this.secondHeld = this.squad.requestMelee(this.secondMember.id);
+    } else if (!want && this.secondHeld) {
+      this.squad.releaseMelee(this.secondMember.id);
+      this.secondHeld = false;
+    }
+  }
+  /** A guard of hers is winding up / striking now (its strike may land within fireLead). */
+  private guardStriking(ctx: SimContext): boolean {
+    for (const a of ctx.actors) {
+      if (a === this || !a.alive() || !isEnemyActor(a) || a.groupId !== this.groupId) continue;
+      const v = a.view();
+      if (v.anim === 'windup' || v.anim === 'attack' || !!v.telegraph) return true;
+    }
+    return false;
+  }
+  /** Tokens (tests / debug). */
+  tokens(): { own: boolean; second: boolean } {
+    return { own: this.holdsToken, second: this.secondHeld };
+  }
+
+  /** R6: the line / ring ground tell for VFX (GameEvents.groundTell lands with the captain's contract PR; one typed helper). */
+  private groundTell(ctx: SimContext, e: { kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number }): void {
+    (ctx.events.emit as unknown as (t: string, p: unknown) => void)('groundTell', { ownerId: this.id, ...e });
   }
 
   // ---------------------------------------------------------------- squad slash spacing (every landing reserved)
