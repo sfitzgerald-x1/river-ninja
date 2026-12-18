@@ -1858,14 +1858,32 @@ describe('the Shogun (final master)', () => {
     expect(gold[0].width).toBeLessThan(0.05); // a hairline, not the player's timed gold band
     expect(gold[0].radius).toBeGreaterThan(2.6 * 0.9); expect(gold[0].radius).toBeLessThan(2.6 * 1.2); // on his cut's reach
   });
-  it('casts fire in ink and gold, not the common orange wreath', () => {
-    const { bus, vfx, stamps, ribbons } = harness(); engage(bus);
-    vfx.update(0.05, [master({ anim: 'windup', telegraph: 'fire', animProgress: 0.6, pos: v3(0, 2, -5) })], 0.05);
-    const c = new T.Color(), colours = new Set<string>();
-    for (let i = 0; i < stamps.count; i++) { stamps.getColorAt(i, c); colours.add(c.getHexString()); }
-    for (let i = 0; i < ribbons.count; i++) { ribbons.getColorAt(i, c); colours.add(c.getHexString()); }
-    expect(colours.has('e2b24c')).toBe(true); // gold leaf
-    expect(colours.has('d21e0a')).toBe(false); // no scarlet wreath
+  it('casts fire with a hot gold-to-vermilion core in front of his chest that builds toward release', () => {
+    const core = (power: number) => {
+      const { bus, vfx, stamps, ribbons, camera } = harness(); engage(bus);
+      vfx.update(0.05, [master({ anim: 'windup', telegraph: 'fire', animProgress: power, pos: v3(0, 2, -5) })], 0.05);
+      const c = new T.Color(), m = new T.Matrix4(), colours = new Set<string>();
+      let hot = 0, nearest = Infinity, floorPaint = 0;
+      for (let i = 0; i < stamps.count; i++) {
+        stamps.getColorAt(i, c); stamps.getMatrixAt(i, m); colours.add(c.getHexString());
+        const hex = c.getHexString(), p = new T.Vector3().setFromMatrixPosition(m);
+        if (p.y < 1) floorPaint++;
+        if (hex === 'ff3d12' || hex === 'ffc23d') {
+          hot = Math.max(hot, new T.Vector3().setFromMatrixColumn(m, 0).length());
+          nearest = Math.min(nearest, p.distanceTo(camera.position));
+        }
+      }
+      for (let i = 0; i < ribbons.count; i++) { ribbons.getColorAt(i, c); colours.add(c.getHexString()); }
+      return { hot, nearest, floorPaint, colours };
+    };
+    const early = core(0.15), late = core(1);
+    expect(early.colours.has('ff3d12')).toBe(true); expect(early.colours.has('ffc23d')).toBe(true); // vermilion and its gold heart, early
+    expect(early.hot).toBeGreaterThan(0.6); // already plain early in the charge
+    expect(late.hot).toBeGreaterThan(early.hot * 1.5); // and swelling toward release
+    // Held in front of his body: nearer the camera than his chest (y 2 + 0.58 × 1.9 at z −5) by its 0.45 m offset.
+    expect(late.nearest).toBeLessThan(Math.hypot(5, 2 + 0.58 * 1.9) - 0.3);
+    expect(late.floorPaint).toBe(0); // no ground warning: there is no damage there
+    expect(late.colours.has('d21e0a')).toBe(false); // not the common scarlet wreath
   });
   it('marks each phase change with one short ensō round him, gone within a second and with his fight', () => {
     const { bus, vfx, ribbons } = harness(); engage(bus);
@@ -1898,7 +1916,14 @@ describe('the Shogun (final master)', () => {
       }
       return undefined;
     };
-    vfx.update(0.02, [open(0.7)], 1); expect(gold()!.colour).toBe('e2b24c'); expect(gold()!.y).toBeCloseTo(0.4, 5);
+    vfx.update(0.02, [open(0.7)], 1); expect(gold()!.colour).toBe('ffc94a'); expect(gold()!.y).toBeCloseTo(0.4, 5);
+    // A broad, opaque band of bright leaf: readable at chase distance, at the same radius and timing.
+    for (let i = 0; i < ribbons.count; i++) {
+      ribbons.getMatrixAt(i, m);
+      if (Math.abs(new T.Vector3().setFromMatrixColumn(m, 0).length() - 1.24) < 1e-3) {
+        expect(Math.abs(params.getW(i))).toBeGreaterThanOrEqual(0.2); expect(params.getX(i)).toBe(1);
+      }
+    }
     expect(gold()!.arc).toBeCloseTo(2 * Math.PI, 5);
     vfx.update(0.35, [open(0.35)], 1.35); expect(gold()!.arc).toBeCloseTo(Math.PI, 5);
     const steady = harness(); engage(steady.bus); steady.vfx.setGroundSampler(() => ({ y: 0.4, normal: { x: 0, y: 1, z: 0 } }));

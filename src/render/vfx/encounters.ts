@@ -29,6 +29,8 @@ const slate = new T.Color('#4a5a70'), wraith = new T.Color('#1a2233'), frost = n
 const bronze = new T.Color('#e48b40');
 /** The Shogun's palette: black lacquer and restrained gold leaf. */
 const lacquer = new T.Color('#0b0a0c'), leaf = new T.Color('#e2b24c'), paleLeaf = new T.Color('#fff0c2');
+/** The hot heart of his fire, and the bright gold of his countdowns. */
+const heart = new T.Color('#ffc23d'), brightLeaf = new T.Color('#ffc94a');
 const x = new T.Vector3(1, 0, 0), y = new T.Vector3(0, 1, 0), z = new T.Vector3(0, 0, 1), x_axis = x;
 const unit = (v: number) => Math.max(0, Math.min(1, v));
 
@@ -434,8 +436,9 @@ export class Encounters {
     const g = this.center.set(pos.x, floor.y, pos.z);
     const pulse = 0.85 + 0.15 * Math.sin(this.t * 10);
     this.ring(g, 1.3, n, a, 0, tau, 0.42, dark, 0.95, 0.05);
-    this.ring(g, 1.24, n, a, this.t * 0.6, tau * remaining, master ? 0.12 : 0.2, count, pulse, 0.06);
-    this.ring(g, 1.3, n, a, this.t * 0.6, tau * remaining, master ? 0.03 : 0.05, hair, 1, 0.065);
+    // His gold countdown: a broad, fully opaque band of bright leaf on the lacquer, with a pale gold hairline.
+    this.ring(g, 1.24, n, a, this.t * 0.6, tau * remaining, master ? 0.24 : 0.2, master ? brightLeaf : count, master ? 1 : pulse, 0.06);
+    this.ring(g, 1.3, n, a, this.t * 0.6, tau * remaining, master ? 0.06 : 0.05, hair, 1, 0.065);
     if (opened < 0.35) {
       // The window opening: a frost (gold leaf) ring racing out from the dark one and fading.
       const k = opened / 0.35;
@@ -483,16 +486,29 @@ export class Encounters {
   masterCast(pos: Vec3, height: number, power: number) {
     const p = this.center.copy(pos).addScaledVector(this.eye, -0.3); p.y += height * 0.58;
     if (this.depth(p) < 0.6) return;
-    const r = 0.75 + power * 0.45, close = tau * (0.25 + 0.75 * unit(power));
+    const heat = unit(power), r = 0.75 + heat * 0.45, close = tau * (0.25 + 0.75 * heat);
     this.brush(p, Stamp.Mist, r * 2.6, r * 2.4, 0, lacquer, 0.5);
     this.ring(p, r, this.eye, this.right, 1.57, close, 0.2, lacquer, 1, 0.04);
     this.ring(p, r * 1.01, this.eye, this.right, 1.57, close, 0.035, leaf, 1, 0.05);
     for (let i = 0; i < 6; i++) {
       const a = 1.57 + close * (i + 0.5) / 6;
       this.p.copy(p).addScaledVector(this.right, Math.cos(a) * r).addScaledVector(this.up, Math.sin(a) * r);
-      const h = 0.3 + 0.25 * power + 0.08 * Math.sin(this.t * 13 + i * 2);
+      const h = 0.3 + 0.25 * heat + 0.08 * Math.sin(this.t * 13 + i * 2);
       this.brush(this.p, Stamp.Rise, h * 0.6, h, a - 1.57, i % 2 ? leaf : ember, 0.9);
     }
+    // Fire incoming: a hot core held at his chest, in FRONT of him, gold at its heart and vermilion around it,
+    // already plain early in the charge and swelling and flaring toward release. Heat on his body only: nothing
+    // is painted on the ground, where there is no damage.
+    const c = this.w.copy(pos).addScaledVector(this.eye, 0.45); c.y += height * 0.58; // +eye: towards the camera
+    const size = 0.45 + 0.9 * heat, flicker = 0.9 + 0.1 * Math.sin(this.t * 23);
+    this.brush(c, Stamp.Mist, size * 1.9, size * 1.7, 0, vermilion, (0.55 + 0.35 * heat) * flicker);
+    for (let i = 0; i < 5; i++) {
+      const a = Math.PI / 2 + (i - 2) * 0.45, h = size * (0.7 + 0.5 * heat) * (i === 2 ? 1.3 : 1) + 0.05 * Math.sin(this.t * 17 + i * 3);
+      this.p.copy(c).addScaledVector(this.right, (i - 2) * size * 0.16); this.p.y += h * 0.25;
+      this.brush(this.p, Stamp.Rise, h * 0.55, h, a - Math.PI / 2, i % 2 ? vermilion : orange, 0.95);
+    }
+    this.brush(c, Stamp.Mist, size * 0.95, size * 0.85, 0, heart, 0.95 * flicker);
+    this.brush(c, Stamp.Star, size * (0.6 + 0.5 * heat), size * (0.5 + 0.4 * heat), this.t * 2, paleLeaf, 0.6 + 0.4 * heat);
   }
   /** A fire bolt the Shogun cast: a black ink comet with a gold-leaf flame at its head, not the common orange one. */
   masterBolt(pos: Vec3, vel: Vec3) {
@@ -514,8 +530,10 @@ export class Encounters {
     this.center.copy(pos);
     this.ring(this.center, 1.7, n, a, 1.2, tau * 0.94 * draw, 0.36, lacquer, fade, 0.05);
     this.ring(this.center, 1.74, n, a, 1.2, tau * 0.94 * draw, 0.035, leaf, fade, 0.06);
-    const p = this.p.copy(pos).addScaledVector(this.eye, -0.5); p.y += height * (0.2 + 0.45 * draw);
-    this.brush(p, Stamp.Brush, height * 0.9 * draw, 0.09, Math.PI / 2, leaf, fade);
+    // Beside him (on the camera's right), not hidden behind his body.
+    const p = this.p.copy(pos).addScaledVector(this.eye, -0.2).addScaledVector(this.right, 0.75); p.y += height * (0.2 + 0.45 * draw);
+    this.brush(p, Stamp.Brush, height * 0.9 * draw, 0.17, Math.PI / 2, leaf, 0.85 * fade);
+    this.brush(p, Stamp.Brush, height * 0.8 * draw, 0.06, Math.PI / 2, paleLeaf, 0.85 * fade);
   }
   /** The Hollow Ronin's teleport: he comes apart into the same spirit ink as his body. Slate is the pigment: a
    * dark indigo wash, a broad slate rift and slate / indigo strands unravelling up and out as he goes (winding
