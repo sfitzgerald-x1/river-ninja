@@ -3,7 +3,7 @@
 // it. Measured 2026-12-18 (the lead's ruling: the band stays; a narrower band made a tell-reading "hold jump" bot nearly
 // untouchable against a pack — 1.95 → 0.10 pips lost against five — easier than the roll).
 // One grunt, held where it stands; 20 swings per cell (1.2–1.75 m away, −30°…+30° off its facing).
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { InputState } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
@@ -11,10 +11,6 @@ import { box3 } from '../../core/math';
 import { BANDIT } from '../shared/tuning';
 import { packFight } from './gruntbots';
 import { at, flatLevel, setupReal, solid, spawn } from './testkit';
-
-// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
-// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
-vi.setConfig({ testTimeout: 30_000 });
 
 const DT = FIXED_DT;
 const TELL = Math.round(BANDIT.swing.telegraph / DT);
