@@ -2787,6 +2787,8 @@ describe('3D character renderer', () => {
         if (o instanceof T.Mesh && o.material.uniforms?.ghost && o.visible) layers.push(o.material);
       });
       expect(layers).toHaveLength(5);
+      // Skin and costume cannot share a program key, even for their outlines.
+      expect(new Set(layers).size).toBe(5);
       expect(layers.find((m) => m.uniforms.unfurl)?.uniforms.unfurl.value).toBe(1);
       const { fade, ghost, presence } = layers[0].uniforms;
       for (const m of layers) {

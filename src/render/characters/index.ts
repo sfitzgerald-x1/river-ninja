@@ -109,7 +109,11 @@ class ActorInk {
       this.root.add(new T.Mesh(this.pelt.geometry, fur));
     }
     const skin = this.rig.body;
-    const line = new T.SkinnedMesh(skin.geometry, this.coats[1]);
+    // A hull shared with the rigid costume flips Three's skinning program
+    // key on every draw. Keep the uniforms shared but the materials separate.
+    const outline = paint(this.wash, this.rig.matrices, true);
+    this.coats.push(outline);
+    const line = new T.SkinnedMesh(skin.geometry, outline);
     line.bindMode = T.DetachedBindMode;
     line.bind(skin.skeleton, skin.bindMatrix);
     line.boundingSphere = skin.boundingSphere;
