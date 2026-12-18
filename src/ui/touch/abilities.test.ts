@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AbilityView } from '../../core/contract';
-import { ringOffset, unavailable } from './abilities';
+import { ringOffset, throwPips, unavailable } from './abilities';
 
 const base: AbilityView = { id: 'berserk', unlocked: true, cooldown: 15, cooldownMax: 30 };
 
@@ -26,5 +26,31 @@ describe('touch ability rings', () => {
     for (const charges of [0, 1, 2, 3]) {
       expect(unavailable({ ...base, id: 'fire', charges, chargesMax: 3 })).toBe(charges === 0);
     }
+  });
+});
+
+describe('throw pips', () => {
+  const target = { x: 0, y: 1, z: -8 };
+  const fire = (o: Partial<AbilityView> = {}): AbilityView => ({ id: 'fire', unlocked: true, cooldown: 0, cooldownMax: 6, charges: 2, chargesMax: 3, ...o });
+  it('lights each pip only while that action can go now and has someone to hit', () => {
+    expect(throwPips({ shuriken: 3, lockOn: null, throwTarget: target, abilities: [fire()] })).toEqual({ shuriken: true, fire: true });
+    expect(throwPips({ shuriken: 3, lockOn: target, throwTarget: null, abilities: [fire()] })).toEqual({ shuriken: true, fire: true });
+    expect(throwPips({ shuriken: 3, lockOn: null, throwTarget: null, abilities: [fire()] })).toEqual({ shuriken: false, fire: false });
+  });
+  it('keeps the shuriken pip off with no shurikens, even with a target or a lock-on', () => {
+    expect(throwPips({ shuriken: 0, lockOn: null, throwTarget: target, abilities: [fire()] }).shuriken).toBe(false);
+    expect(throwPips({ shuriken: 0, lockOn: target, throwTarget: null, abilities: [fire()] }).shuriken).toBe(false);
+  });
+  it('keeps the Fire pip off on cooldown with no charge, locked, or missing, even with a target or a lock-on', () => {
+    for (const hud of [{ lockOn: target, throwTarget: null }, { lockOn: null, throwTarget: target }]) {
+      expect(throwPips({ shuriken: 3, ...hud, abilities: [fire({ charges: 0, cooldown: 2.5 })] }).fire).toBe(false);
+      expect(throwPips({ shuriken: 3, ...hud, abilities: [fire({ unlocked: false })] }).fire).toBe(false);
+      expect(throwPips({ shuriken: 3, ...hud, abilities: [] }).fire).toBe(false);
+      expect(throwPips({ shuriken: 3, ...hud }).fire).toBe(false);
+    }
+  });
+  it('the reviewer’s case: a lock-on alone, no shurikens, Fire cooling down: both pips off', () => {
+    expect(throwPips({ shuriken: 0, lockOn: target, throwTarget: null, abilities: [fire({ charges: 0, cooldown: 3 })] }))
+      .toEqual({ shuriken: false, fire: false });
   });
 });
