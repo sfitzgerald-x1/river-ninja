@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { clock, inscription, results, RunInk } from './run';
+import { clock, FALLEN_IN, inscription, results, RunInk } from './run';
 import { ABILITY_ORDER } from '../core/contract';
 import { dye } from './crest';
 
 function paper() {
   const lines: string[] = [];
-  const c = new Proxy({ globalAlpha: 1, fillText: (s: string) => lines.push(s) }, {
+  const c = new Proxy({ globalAlpha: 1, fillText: (s: string) => lines.push(s), createLinearGradient: () => ({ addColorStop() {} }) }, {
     get: (o, k) => Reflect.get(o, k) ?? (() => {}),
   }) as unknown as CanvasRenderingContext2D;
   return { c, lines };
@@ -26,7 +26,23 @@ describe('four-boss scroll', () => {
   it.each([0, 2, 3])('reports %i actual defeats on a failed run, not the next encounter', bosses => {
     const { c, lines } = paper();
     results(c, 390, 844, { state: 'dead', time: 85, kills: 9, bosses, rank: null });
-    expect(lines).toEqual(['Defeated', '01:25.000', `9 kills   ·   ${bosses}/4 bosses defeated`, expect.stringContaining('New run')]);
+    expect(lines).toEqual(['Fallen', '01:25.000', `9 kills   ·   ${bosses}/4 bosses defeated`, expect.stringContaining('New run')]);
+  });
+  it('fades the death screen in over FALLEN_IN with a light veil, but shows victory at once', () => {
+    const fills: number[] = [];
+    const veil = (age: number, state: 'dead' | 'won') => {
+      const { c, lines } = paper(); fills.length = 0;
+      c.fillRect = (_x, _y, w) => { if (w === 1280) fills.push(c.globalAlpha); };
+      results(c, 1280, 720, { state, time: 85, kills: 9, bosses: 1, rank: null }, age);
+      return lines;
+    };
+    expect(veil(0, 'dead')).toEqual([]); expect(Math.max(...fills)).toBe(0);
+    expect(veil(0.45, 'dead')).toEqual(['Fallen']);
+    expect(veil(FALLEN_IN, 'dead')).toHaveLength(4);
+    // The full-screen wash stays slight (the band behind the text is separate).
+    expect(fills[0]).toBeGreaterThanOrEqual(0.25); expect(fills[0]).toBeLessThanOrEqual(0.35);
+    expect(veil(0, 'won')).toEqual(['Victory', '01:25.000', '9 kills   ·   1/4 bosses defeated', 'No deaths', expect.stringContaining('New run')]);
+    expect(fills[0]).toBe(0.925);
   });
   it.each([[1280, 720], [960, 540], [844, 390], [390, 844], [320, 568]])('keeps text clear of the DOM link at %i×%i', (w, h) => {
     const { c } = paper();
@@ -40,6 +56,7 @@ describe('four-boss scroll', () => {
       else expect(baseline + 14 * scale).toBeLessThan(h * 0.84 - (w < 460 ? 90 : 48));
     };
     results(c, w, h, { state: 'won', time: 85, kills: 9, bosses: 4 });
+    results(c, w, h, { state: 'dead', time: 85, kills: 9, bosses: 2 });
   });
   it('uses the supplied clock, rounds cooldowns up, and reveals the earned key only after unlock', () => {
     const { c, lines } = paper(), ink = new RunInk();
