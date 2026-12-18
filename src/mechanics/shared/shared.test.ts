@@ -6,15 +6,15 @@ import { box3, norm3, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
 import { deliverHit, Health, knockbackFrom, makeHit, poiseOf } from './damage';
-import { buildHudView, spawnEnemies, throwShuriken, type EnemyFactory } from './enemy';
+import { buildHudView, byClass, classOf, classVariance, spawnEnemies, throwShuriken, type EnemyFactory } from './enemy';
 import { boxInWedge, capsuleOverlapsBox, clearPath, facingWedge, HitOnce, hostileTo, rotateAround, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInSphere, targetsInWedge } from './hitbox';
 import { jumpArc, placeOnGround } from './kinematics';
-import { assassinationGeometry, assassinationOpening, assassinationSnap, canHear, canSee, detectionRate, findAssassinationTarget, type VisionParams } from './perception';
+import { assassinationGeometry, assassinationOpening, assassinationSnap, canHear, canSee, concealment, detectionRate, findAssassinationTarget, inPlayerView, movementNoise, type VisionParams } from './perception';
 import { canStartAttack, FREE, isPlayerActor, ROOTED, type MotorDirective, type PlayerCombatModule } from './player';
 import { separationPush } from './separation';
 import { aimPoint, chestOf, lockStillValid, pickLockTarget, pickSoftTarget, stepTowardTarget, throwDirection, yawToward } from './targeting';
 import { StubPlayer, stubShuriken, TrainingDummy } from './testing/stubs';
-import { COMBAT, MOVE, NINJA, PLAYER, REACH, SHOGUN } from './tuning';
+import { ARCHER, CLASS_VARIANCE, COMBAT, MOVE, NINJA, PHANTOM, PLAYER, REACH, SHOGUN, STEALTH } from './tuning';
 
 // Flat meadow of the test range near the spawn (terrain ≈ 0 there).
 const AT = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
@@ -659,6 +659,99 @@ describe('enemy seams', () => {
     for (let i = 0; i < 5; i++) sim.step(emptyInput(), FIXED_DT);
     expect(walled.log.length).toBe(0);
     expect(sim.projectiles[0].view().stuck).toBe(true);
+  });
+});
+
+describe('classes, thickets, arrows (plan §4 Classes)', () => {
+  it('a thicket hides a standing or running player; grass only a sneaking one; StubPlayer follows it', () => {
+    const level = makeTestLevel();
+    level.zones.push({ id: 9001, kind: 'thicket', box: box3(-30, -1, -10, -20, 4, 0) });
+    const sim = new Sim(level);
+    const inThicket = PLAYER_BOX(-25, 0, -5);
+    const inGrass = PLAYER_BOX(-10, 12.05, 93);
+    const open = PLAYER_BOX(-15, 0, 5);
+    expect(concealment(sim.physics, inThicket, false)).toBe('thicket');
+    expect(concealment(sim.physics, inThicket, true)).toBe('thicket');
+    expect(concealment(sim.physics, inGrass, false)).toBeNull();
+    expect(concealment(sim.physics, inGrass, true)).toBe('grass');
+    expect(concealment(sim.physics, open, true)).toBeNull();
+    const p = new StubPlayer({ spawn: AT(-25, -5) });
+    sim.add(p);
+    for (let i = 0; i < 30; i++) sim.step(emptyInput(), FIXED_DT);
+    expect(p.stealth().hidden).toBe(true); // standing upright in the bamboo
+    const ctx = sim.context(emptyInput(), FIXED_DT);
+    const watcher = (dist: number) => ({ pos: { x: p.pos.x, y: p.pos.y, z: p.pos.z - dist }, yaw: 0 });
+    expect(canSee(ctx, watcher(8), p, VISION).seen).toBe(false);
+    expect(canSee(ctx, watcher(STEALTH.hiddenRevealRange - 0.6), p, VISION).seen).toBe(true);
+  });
+  it('movement noise: silent sneaking, walk / run / sprint bands, and a louder rustle sprinting through a thicket', () => {
+    const n = (speed: number, sneaking: boolean, thicket: boolean) => movementNoise(speed, sneaking, thicket, MOVE.runSpeed, MOVE.walkSpeed);
+    expect(n(MOVE.sneakSpeed, true, true)).toBe(0);
+    expect(n(0, false, true)).toBe(0);
+    expect(n(MOVE.walkSpeed, false, true)).toBe(STEALTH.noiseWalk);
+    expect(n(MOVE.runSpeed, false, false)).toBe(STEALTH.noiseRun);
+    expect(n(MOVE.runSpeed, false, true)).toBe(STEALTH.noiseThicketRun);
+    expect(n(MOVE.sprintSpeed, false, false)).toBe(STEALTH.noiseSprint);
+    expect(n(MOVE.sprintSpeed, false, true)).toBe(STEALTH.noiseThicketSprint);
+    expect(STEALTH.noiseThicketSprint).toBeGreaterThan(STEALTH.noiseSprint);
+  });
+  it('byClass dispatches on EnemySpawn.class and falls back to blade; classVariance is stable and bounded', () => {
+    const made: string[] = [];
+    const mk = (tag: string): EnemyFactory => (s) => {
+      made.push(`${tag}:${s.id}`);
+      return new TrainingDummy({ id: s.id, pos: s.pos });
+    };
+    const level = makeTestLevel();
+    const f = byClass({ blade: mk('blade'), archer: mk('archer') });
+    const spawn = (id: number, cls?: 'blade' | 'archer' | 'phantom') => ({ ...level.spawns.enemies.find((e) => e.kind === 'ninja')!, id, class: cls });
+    f(spawn(200), level, { shuriken: stubShuriken });
+    f(spawn(201, 'archer'), level, { shuriken: stubShuriken });
+    f(spawn(202, 'phantom'), level, { shuriken: stubShuriken }); // no phantom factory yet → blade
+    expect(made).toEqual(['blade:200', 'archer:201', 'blade:202']);
+    expect(classOf(spawn(203))).toBe('blade');
+    let lo = 2;
+    let hi = 0;
+    for (let id = 100; id < 400; id++) {
+      const v = classVariance(id);
+      expect(v).toEqual(classVariance(id));
+      expect(Math.abs(v.speed - 1)).toBeLessThanOrEqual(CLASS_VARIANCE.speed + 1e-9);
+      expect(Math.abs(v.cooldown - 1)).toBeLessThanOrEqual(CLASS_VARIANCE.aggression + 1e-9);
+      lo = Math.min(lo, v.speed);
+      hi = Math.max(hi, v.speed);
+    }
+    expect(hi - lo).toBeGreaterThan(CLASS_VARIANCE.speed); // it actually varies
+  });
+  it('an arrow is a projectile of kind arrow through the same factory; the archer and phantom numbers hold together', () => {
+    const { sim, ctx } = world();
+    const p = throwShuriken(ctx(), stubShuriken, { kind: 'arrow', radius: ARCHER.arrowRadius, ownerId: 300, faction: 'enemy', pos: AT(-15, 0, 1.4), vel: { x: 0, y: 0, z: ARCHER.arrowSpeed }, damage: ARCHER.arrowDamage, hitKind: 'enemyShuriken', gravity: ARCHER.arrowGravity, flatTime: ARCHER.arrowFlatTime, life: ARCHER.arrowLife });
+    expect(p.view().kind).toBe('arrow');
+    expect(sim.projectiles.length).toBe(1);
+    // an arrow crosses the preferred band inside its life, and the draw is long enough to read
+    expect(ARCHER.arrowSpeed * ARCHER.arrowLife).toBeGreaterThan(ARCHER.maxRange);
+    expect(ARCHER.drawTelegraph).toBeGreaterThanOrEqual(0.8);
+    expect(ARCHER.retreatWithin).toBeLessThan(ARCHER.preferMin);
+    expect(ARCHER.chaseSpeed).toBeLessThan(MOVE.runSpeed);
+    // the phantom's tell is at least 0.4 s and its leap reaches from the farthest appear point
+    expect(PHANTOM.appearTell).toBeGreaterThanOrEqual(0.4);
+    expect(PHANTOM.leapSpeedMax * PHANTOM.leapTime + PHANTOM.strikeRadius).toBeGreaterThanOrEqual(PHANTOM.appearDistMax);
+    expect(PHANTOM.appearDistMin).toBeGreaterThan(PHANTOM.strikeRadius + 1);
+  });
+  it('inPlayerView: a point in front of the camera is in view, one behind it or behind a wall is not', () => {
+    const { sim, settle, ctx } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    sim.add(p);
+    settle();
+    const cam = { pos: { x: p.pos.x, y: p.pos.y + 2.2, z: p.pos.z - 4 }, yaw: 0 };
+    const withCam = Object.assign(Object.create(Object.getPrototypeOf(p)), p, { camera: () => cam });
+    const ahead = { x: p.pos.x, y: p.pos.y + 1, z: p.pos.z + 6 };
+    const behind = { x: p.pos.x, y: p.pos.y + 1, z: p.pos.z - 9 };
+    const side = { x: p.pos.x + 8, y: p.pos.y + 1, z: p.pos.z - 3.5 }; // ≈ 86° off the camera yaw
+    expect(inPlayerView(ctx(), withCam, ahead, PHANTOM.appearViewHalfDeg)).toBe(true);
+    expect(inPlayerView(ctx(), withCam, behind, PHANTOM.appearViewHalfDeg)).toBe(false);
+    expect(inPlayerView(ctx(), withCam, side, PHANTOM.appearViewHalfDeg)).toBe(false);
+    // without a camera the body's yaw and eye are used
+    expect(inPlayerView(ctx(), p, ahead, PHANTOM.appearViewHalfDeg)).toBe(true);
+    expect(inPlayerView(ctx(), p, behind, PHANTOM.appearViewHalfDeg)).toBe(false);
   });
 });
 

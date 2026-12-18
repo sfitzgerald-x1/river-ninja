@@ -25,7 +25,7 @@
 import type { Actor, AnimState, ProjectileLike, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import type { ShurikenFactory } from './enemy';
-import type { StealthProfile } from './perception';
+import type { PlayerCamera, StealthProfile } from './perception';
 import { MOVE } from './tuning';
 
 /** Coarse locomotion mode of the motor — what combat needs to know. The motor may have finer internal states. */
@@ -234,6 +234,8 @@ export interface PlayerActor extends Actor {
   hud(): PlayerHud;
   /** Teleport, restore HP, clear states; emits `playerRespawn`. */
   respawn(pos: Vec3, ctx: SimContext): void;
+  /** Optional: the third-person camera of the last input (InputState.cameraPos / cameraYaw), for perception.inPlayerView(). */
+  camera?(): PlayerCamera | null;
 }
 
 export const isPlayerActor = (a: Actor | null | undefined): a is PlayerActor =>
