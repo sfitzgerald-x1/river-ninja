@@ -3049,6 +3049,20 @@ export class NinjaActor implements EnemyActor {
           }
         }
       }
+      // …nor into a hazard, or over one (airborne too: a launched body's fall column), that it was not already in or
+      // above — judged against the pose from BEFORE separation (v5.3 follow-up; the phantom's fix): the horizontal push
+      // is undone, vertical motion is kept
+      if (this.pos.x !== before.x || this.pos.z !== before.z) {
+        const prevBox = bodyBox({ pos: before, radius: R, height: H });
+        const prevCol: Box3 = { min: { x: prevBox.min.x, y: footprintGround(ctx.physics, before), z: prevBox.min.z }, max: prevBox.max };
+        const nowBox = bodyBox({ pos: this.pos, radius: R, height: H });
+        const nowCol: Box3 = { min: { x: nowBox.min.x, y: footprintGround(ctx.physics, this.pos), z: nowBox.min.z }, max: nowBox.max };
+        const bad = ctx.physics.zonesAt(nowCol).some((z) => isHazardKind(z.kind) && !boxesOverlap(z.box, prevCol));
+        if (bad) {
+          this.pos.x = before.x;
+          this.pos.z = before.z;
+        }
+      }
       // …nor over the edge of the surface it stands on (a squad-mate pressing it toward a terrace edge)
       const pushedOff = this.grounded && this.pos.y - innerSupport(ctx.physics, this.pos.x, this.pos.z, this.pos.y + 0.3) > TACTICS.defensiveMaxDrop && before.y - innerSupport(ctx.physics, before.x, before.z, before.y + 0.3) <= TACTICS.defensiveMaxDrop;
       if ((this.pos.x !== before.x || this.pos.z !== before.z) && (pushedOff || (!safeFooting(ctx.physics, before, this.pos.x, this.pos.z) && safeFooting(ctx.physics, before, before.x, before.z)))) {
