@@ -4,8 +4,10 @@
 import type { Vec3 } from '../../core/math';
 import { angleDiff, forwardFromYaw, yawOf } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
+import type { Actor } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import { bodyBox } from '../../core/physics';
+import { isBossActor } from '../shared/enemy';
 import { NINJA } from '../shared/tuning';
 import { PURSUIT } from './nav';
 import { hazardAt, innerSupport, STEER } from './steer';
@@ -47,7 +49,69 @@ export class Squad {
   constructor(readonly groupId: number) {}
 
   join(m: SquadMember): void {
+    const prev = this.members.get(m.id);
+    if (prev === m) return;
+    if (prev) this.leave(m.id);
     this.members.set(m.id, m);
+    // boss membership is explicit (every boss class, the legacy shogun included), kept on join and on leave / retire
+    const a = m as unknown as Actor;
+    const extra = m as unknown as { kind?: string; reportsStirred?: boolean };
+    if (isBossActor(a) || extra.kind === 'shogun') this.bosses.add(m.id);
+    // members that do not keep the stirred set themselves (every class but the blade): read lazily by atRest()
+    if (!extra.reportsStirred) this.others.add(m.id);
+  }
+  /** A member leaves (removed from the sim: retire, or a predecessor's stale claims): every claim it held is dropped. */
+  leave(id: number): void {
+    this.release(id);
+    this.cancelSlash(id);
+    this.releaseIntervalsOf(id);
+    this.stirred.delete(id);
+    this.bosses.delete(id);
+    this.others.delete(id);
+    this.members.delete(id);
+    // the whole group left (a boss group replaced on resume): the registry forgets this squad, so the fresh members
+    // build a new one — exactly as at level load
+    if (this.members.size === 0) this.onEmpty?.();
+  }
+  /** Set by the registry (squadFor): drop this squad from it once its last member has left. */
+  onEmpty: (() => void) | null = null;
+
+  // ---------------------------------------------------------------- activation (E-SLEEP)
+  /** Ids of boss members (an escort group): while one is alive, its members never sleep. */
+  private readonly bosses = new Set<number>();
+  /** Ids of members that do not report to `stirred` themselves (archers, heavies, …): atRest() reads their awareness. */
+  private readonly others = new Set<number>();
+  /** Does a living boss belong to this squad? */
+  hasBoss(): boolean {
+    for (const id of this.bosses) if (this.members.get(id)?.alive()) return true;
+    return false;
+  }
+  /** Members whose awareness is not 'unaware' right now (kept by each member as its awareness changes; a death clears
+   *  its entry). Read by canSleep(): while any member is stirred, no member of the squad sleeps. */
+  private readonly stirred = new Set<number>();
+  setStirred(id: number, on: boolean): void {
+    if (on) this.stirred.add(id);
+    else this.stirred.delete(id);
+  }
+  /** Is any BLADE member not 'unaware' right now (suspicious, alert, searching)? O(1) — the engagement signal blades keep
+   *  (shared anyEngaged); atRest() additionally reads the awareness of other classes. */
+  anyStirred(): boolean {
+    return this.stirred.size > 0;
+  }
+  /**
+   * May a member of this squad sleep (Actor.canSleep)? Only while the squad is wholly at rest: nobody stirred, no
+   * melee / throw / climb token held, the ambush not sprung, not a boss's escort. O(1), allocation-free.
+   */
+  atRest(): boolean {
+    if (this.stirred.size !== 0 || this.melee.size !== 0 || this.throwers.size !== 0 || this.climbers.size !== 0 || this.ambushAt !== null) return false;
+    if (this.bosses.size !== 0 && this.hasBoss()) return false;
+    // MIXED squads (E-SLEEP.1): a member of another class is read directly — it cannot be forgotten (O(others))
+    if (this.others.size !== 0)
+      for (const id of this.others) {
+        const m = this.members.get(id) as (SquadMember & { awareness?: () => string }) | undefined;
+        if (m && m.alive() && typeof m.awareness === 'function' && m.awareness() !== 'unaware') return false;
+      }
+    return true;
   }
 
   private prune(set: Set<number>): void {
@@ -588,7 +652,14 @@ export function squadFor(world: PhysicsWorld, groupId: number): Squad {
   let groups = registry.get(world);
   if (!groups) registry.set(world, (groups = new Map()));
   let s = groups.get(groupId);
-  if (!s) groups.set(groupId, (s = new Squad(groupId)));
+  if (!s) {
+    const sq = (s = new Squad(groupId));
+    const g = groups;
+    groups.set(groupId, sq);
+    sq.onEmpty = () => {
+      if (g.get(groupId) === sq) g.delete(groupId);
+    };
+  }
   return s;
 }
 
