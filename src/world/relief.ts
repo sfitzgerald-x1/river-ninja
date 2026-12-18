@@ -719,6 +719,16 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     }
   }
   const wallZone = new Uint8Array(N);
+  // (the labels before the walls: a wall is re-imposed only where it is a cut INTO the upper shelf's mass — the ground
+  // 6–8 m further out on its side is already that shelf — never where it would stand out in front of the escarpment
+  // on the low shelf as a fin beside the stair; there the stair climbs on its own embanked ramp to the face, and the
+  // cut — the seal at its foot — begins in the face: a gully worn into it, not a slot sawn into a block)
+  const labelPre = label.slice();
+  const labelAt = (x: number, z: number) => {
+    const c = Math.round((x - tc.originX) / tc.cellSize);
+    const r = Math.round((z - tc.originZ) / tc.cellSize);
+    return c < 0 || r < 0 || c >= cols0 || r >= tc.rows ? -1 : labelPre[r * cols0 + c];
+  };
   // CUT WALLS, re-imposed after every cleanup: beside each climbing leg (above its foot shelf) the band from its floor's
   // edge to 4 m beyond takes the leg's upper group (pads and annexes excepted) — a cut's wall can never erode away, and
   // nothing lies level with the cut floor beyond a seal
@@ -738,6 +748,11 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
         const g = groupCeil(y);
         if (g <= lo || label[i] >= g) return;
         if (padsAndAnnexes.some((p) => x >= p.x0 - 0.5 && x <= p.x1 + 0.5 && z >= p.z0 - 0.5 && z <= p.z1 + 0.5)) return;
+        if (sn.d > 0.01) {
+          const nx = (x - (a.x + (b.x - a.x) * sn.t)) / sn.d;
+          const nz = (z - (a.z + (b.z - a.z) * sn.t)) / sn.d;
+          if (labelAt(x + nx * 6, z + nz * 6) < g && labelAt(x + nx * 8, z + nz * 8) < g) return; // (a fin in front of the face)
+        }
         if (pathDist(x, z) <= 1.6) return; // on another path's walking line
         wallZone[i] = 1; // (the path pass leaves it a wall: another leg's shoulder does not flatten it)
         label[i] = g;
@@ -4687,7 +4702,9 @@ export function escarpmentArt(tc: TerrainComposer, info: ReliefInfo, water: read
   const stairs = L.paths.filter((q) => q.stairs || new Set(q.points.map((v) => info.shelfIndex(v[0], v[2]))).size > 1).map((q) => q.points.map(pl));
   const pd = L.pond;
   // (not in the gorges — the falls, the cascade gorge, the cuts — nor under the sight lines to the hilltop)
-  const gorges = reliefFeatures(info).list.filter((f) => f.kind === 'gorge' || f.name === 'the temple rock').map((f) => f.rect);
+  // (a stair cut's declared rect is its path's bounding box ± 13 m — far wider than the cut: the stairs themselves
+  // are kept clear by distance below)
+  const gorges = reliefFeatures(info).list.filter((f) => (f.kind === 'gorge' && f.name !== 'a stair cut') || f.name === 'the temple rock').map((f) => f.rect);
   const sights = sightLines(L);
   let n = 0;
   for (let r = 0; r < R; r++)
@@ -4695,14 +4712,12 @@ export function escarpmentArt(tc: TerrainComposer, info: ReliefInfo, water: read
       const i = r * C + c;
       const cd = info.containD[i];
       if (cd > 20) continue;
-      {
-        const x = tc.originX + c * cs;
-        const z = tc.originZ + r * cs;
-        if (gorges.some((g) => x >= g.x0 && x <= g.x1 && z >= g.z0 && z <= g.z1)) continue;
-        if (sights.some(([ax, az, bx, bz]) => segNear(ax, az, bx, bz, x, z).d < 12)) continue;
-      }
       const x = tc.originX + c * cs;
       const z = tc.originZ + r * cs;
+      if (sights.some(([ax, az, bx, bz]) => segNear(ax, az, bx, bz, x, z).d < 12)) continue;
+      // (in a gorge — the falls' and the cascade's walls — only the upper stratum: raise-only above the lip, no talus
+      // into the pools)
+      const inGorge = gorges.some((g) => g.x0 <= x && x <= g.x1 && g.z0 <= z && z <= g.z1);
       if (info.pathD[i] < 2 || pads.some((p) => x >= p.x0 - 2 && x <= p.x1 + 2 && z >= p.z0 - 2 && z <= p.z1 + 2)) continue;
       if (((x - pd.centre[0]) / (pd.rx + 4)) ** 2 + ((z - pd.centre[1]) / (pd.rz + 4)) ** 2 < 1) continue;
       if (idx.some((w) => {
@@ -4712,6 +4727,7 @@ export function escarpmentArt(tc: TerrainComposer, info: ReliefInfo, water: read
         continue;
       if (stairs.some((st) => st.some((q, k) => k + 1 < st.length && segNear(q.x, q.z, st[k + 1].x, st[k + 1].z, x, z).d < 6))) continue;
       const low = info.arenaGroups.includes(info.shelfIndex(x, z));
+      if (low && inGorge) continue;
       if (low) {
         // the talus: a fan's reach 2–6 m and height 0.5–1.5 m from two noises along the line
         const reach = 2 + 4 * (0.5 + 0.5 * valueNoise(x / 9, z / 9, 811));
@@ -4721,10 +4737,17 @@ export function escarpmentArt(tc: TerrainComposer, info: ReliefInfo, water: read
         H[i] += ht * Math.pow(t, 1.6);
         n++;
       } else {
-        if (cd < 3) continue;
+        if (cd < 1) continue;
+        // an UPPER STRATUM where the band noise is high: above the sheer face a second rock band rises ≈ 60° for one
+        // cell (2.5–4 m), then eases back down to the shelf over 6 m — a setback with a kink, out of every reach (it
+        // stands above the lip), so the face reads as two strata and the skyline breaks into buttresses and notches
+        const band = smoothstep(-0.15, 0.2, valueNoise(x / 11, z / 11, 821));
+        const amp = band * (2.5 + 1.5 * (0.5 + 0.5 * valueNoise(x / 5, z / 5, 823)));
+        const prof = cd < 3 ? 0.85 : cd < 5 ? 1 : Math.max(0, 1 - (cd - 5) / 6);
         const swell = Math.max(0, fbm(x, z, 817, 14, 2)) * 1.8 * smoothstep(3, 8, cd) * (1 - smoothstep(14, 20, cd));
-        if (swell > 0.05) {
-          H[i] += swell;
+        const up = Math.max(amp * prof, swell);
+        if (up > 0.05) {
+          H[i] += up;
           n++;
         }
       }
