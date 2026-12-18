@@ -1904,11 +1904,17 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
   const b = new LevelBuilder('The Ascent (terrain preview)', tc.toData());
   b.river(water.river);
   b.river(water.pond);
-  // (the pool only: never the water ABOVE the lip — a swimmer up there, or in the pond by its spill, is not in the pool)
+  // (the pool only: not the shallow water ABOVE the lip — a swimmer in the pond by its spill is not in the pool)
   const riHz = new RiverIndex(water.river);
   for (const p of water.plunges.filter((q) => q.hazard)) {
     const footY = riHz.surfaceAt(p.x, p.z) ?? -Infinity;
-    for (const box of deepWaterBoxes(water.river, b.hf, bounds, (x, z) => Math.hypot(x - p.x, z - p.z) < 14 && (riHz.surfaceAt(x, z) ?? Infinity) <= footY + 0.5)) b.zone('deepWater', box, 'plunge-pool');
+    // (and any column of upper water deeper than 3 m by the lip — the interpolated record over the plunge's bed: a swimmer
+    // there would ride it up the fall; the hazard returns him first)
+    const inPool = (x: number, z: number) => {
+      const sY = riHz.surfaceAt(x, z);
+      return sY !== null && (sY <= footY + 0.5 || sY - b.hf.height(x, z) > 3);
+    };
+    for (const box of deepWaterBoxes(water.river, b.hf, bounds, (x, z) => Math.hypot(x - p.x, z - p.z) < 14 && inPool(x, z))) b.zone('deepWater', box, 'plunge-pool');
   }
   ascentReliefSolids(b, info, water, new Rng(seed * 31 + 7), sites);
   // the seals' stand-ins, closed (the structures coder builds the real doors at the same points: SEAL_AT)
