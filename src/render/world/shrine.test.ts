@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { describe, expect, it } from 'vitest';
-import type { GameEvents } from '../../core/contract';
+import { BODY_SIZE, type GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { GateController } from '../../core/gates';
 import { box3 } from '../../core/math';
@@ -70,6 +70,53 @@ describe('exit seals and shrine bells', () => {
     sim.events.emit('bossDefeated',{fortId:camp.id,enemyId:camp.bossSpawnId});
     for (const x of [-2.99,0,2.99]) expect(tag(x)).toBeUndefined();
     for (const x of [-24,-8,-3.01,3.01,8,24]) expect(tag(x)).toBe('rock');
+  });
+
+  it('cuts off the pond across the full map width until the boss falls', () => {
+    const sim = new Sim(level);
+    new GateController(sim);
+    const {player} = BODY_SIZE;
+    const walk = (pos: T.Vector3, dx: number, dz: number) => {
+      const body = {pos, ...player, vel:{x:dx*5, y:-1, z:dz*5}};
+      sim.physics.moveAndCollide(body, .1, {wasGrounded:true});
+    };
+    // Replay the west detour and its mirror at player size, without jumping.
+    for (const side of [-1,1]) {
+      const pos = new T.Vector3(0,0,19);
+      for (let i=0;i<72;i++) walk(pos,side,0);
+      for (let i=0;i<36;i++) walk(pos,0,1);
+      for (let i=0;i<72;i++) walk(pos,-side,0);
+      expect(pos.z).toBeLessThan(28);
+    }
+    // Flood a half-metre grid with the production stepper. Seed every
+    // approach column at z=19, even remote hills a player may not reach.
+    // This includes routes that turn along the rock / terrain seams.
+    function reachesPond() {
+      const limit = level.bounds.max.x - player.radius;
+      const queue: T.Vector3[] = [];
+      const visited = new Set<number>();
+      const key = (x:number,z:number) => Math.round(z*2)*1024+Math.round(x*2);
+      for (let x=Math.ceil(2*(level.bounds.min.x+player.radius))*.5;x<=limit;x+=.5) {
+        queue.push(new T.Vector3(x,sim.physics.terrain.height(x,19),19));
+        visited.add(key(x,19));
+      }
+      const steps = [[0,1],[-1,0],[1,0],[0,-1]];
+      for (let i=0;i<queue.length;i++) {
+        const p = queue[i];
+        if (p.z >= 37) return true;
+        for (const [dx,dz] of steps) {
+          const x=p.x+dx*.5, z=p.z+dz*.5;
+          if (z<19 || Math.abs(x)>limit || visited.has(key(x,z))) continue;
+          const next=p.clone(); walk(next,dx,dz);
+          if (Math.abs(next.x-x)>.001 || Math.abs(next.z-z)>.001) continue;
+          visited.add(key(x,z)); queue.push(next);
+        }
+      }
+      return false;
+    }
+    expect(reachesPond()).toBe(false);
+    sim.events.emit('bossDefeated',{fortId:camp.id,enemyId:camp.bossSpawnId});
+    expect(reachesPond()).toBe(true);
   });
 
   it('keeps two exits sealed across a retreat, then clears both with their physics, exactly once', () => {

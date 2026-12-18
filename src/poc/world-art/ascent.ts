@@ -32,7 +32,11 @@ export function ascent():Level {
     const cliffs=smooth(rim,32,65)*(1-smooth(z,250,317)*.85);
     // A split ridge encloses the gates; its irregular toes stop short of the path.
     const spur=23*(1-smooth(Math.abs(z-257),6,21))*(1-smooth(Math.abs(rim-14),1,8))*smooth(Math.abs(x),6,10);
-    return tiers+pass+lake+forest*grade+cliffs*ridges+spur*(.84+grade*.127);
+    // The outer shoulders span |x| = 9..26. Start the bank inside that
+    // footprint, then keep the steep approach continuous to both map edges.
+    const bankRise = smooth(Math.abs(x),12,21)*smooth(z,25,28)*(1-smooth(z,29,36));
+    const divide = bankRise*(21+3*Math.cos(x*.37)+2*Math.sin(x*.84));
+    return tiers+pass+lake+forest*grade+cliffs*ridges+spur*(.84+grade*.127)+divide;
   });
   const field=new Heightfield(terrain);
   terrain.paint=terrain.heights.map((_,i)=>{
