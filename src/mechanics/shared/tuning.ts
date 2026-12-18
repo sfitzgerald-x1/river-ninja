@@ -254,6 +254,11 @@ export const STEALTH = {
   shadowRangeMul: 0.55, // target inside a 'shadow' zone
   sneakDetectMul: 0.5, // detection meter fills at this rate vs a sneaking target
   hiddenRevealRange: 2.5, // a hidden player is still seen in the cone within this distance
+  // 'thicket' zones (dense bamboo / undergrowth): the player inside one is hidden whether sneaking or not (perception.ts
+  // concealment()); attacking, throwing or being hit inside it gives the position away for thicketRevealTime.
+  thicketRevealTime: 1.5,
+  noiseThicketSprint: 13, // sprinting through a thicket rustles: louder than an open sprint (noiseSprint)
+  noiseThicketRun: 7, // running rustles like an open run; walking and sneaking stay as quiet as in the open
 } as const;
 
 export const NINJA = {
@@ -313,6 +318,78 @@ export const NINJA = {
   throwTokens: 1,
   ringRadius: 3.5, // waiting attackers circle the player at this radius, spread around the ring (flanking)
   corpseTime: 3,
+} as const;
+
+// ---------------------------------------------------------------------------
+// Ninja classes (EnemySpawn.class, plan §4 "Classes"). 'blade' = NINJA as is. A class table holds only what DIFFERS
+// from NINJA plus what is new for the class; everything else (vision cone, detection, group alert…) is NINJA's.
+// ---------------------------------------------------------------------------
+/** Per-spawn variance, all classes: speeds × (1 ± speed), attack cooldowns × (1 ± aggression); see classVariance(). */
+export const CLASS_VARIANCE = { speed: 0.08, aggression: 0.15 } as const;
+
+/** 'archer': bow from range, keeps its distance, weak up close. Exists to punish running straight in. */
+export const ARCHER = {
+  hp: 24, // three shurikens, or two swipes and a touch
+  hurtImmunity: 0, // every light hit flinches an archer: get to it and it is yours
+  visionRangeAlert: 34,
+  visionDownDeg: 70, // perches look down
+  chaseSpeed: 6.5, // slower than the player's run (8.5): a runner catches it
+  // --- positioning ---
+  preferMin: 12, // shoots from inside [preferMin, preferMax]; closer → backs away, further → closes in
+  preferMax: 26,
+  maxRange: 30, // never draws beyond this
+  retreatWithin: 7, // a perceived player this close → break off and reposition (back into the band, or to another perch)
+  perchHeight: 2, // standing this far above the player's feet it HOLDS its perch instead of retreating…
+  perchBreak: 3.5, // …until the player is on its surface within this distance
+  // --- the shot ('shoot' telegraph → arrow) ---
+  drawTelegraph: 0.9, // notch + aim, visible the whole time; enemyTelegraph carries this duration
+  aimLock: 0.25, // the aim is frozen this long before release: a sidestep, sprint-carve or dodge inside it avoids the arrow
+  lead: 0.5, // fraction of the target's PERCEIVED velocity that is led: standing still is hit, steady strafing at run speed grazes, sprinting or changing direction is missed
+  release: 0.2, // release pose after the telegraph
+  cooldownMin: 2.2,
+  cooldownMax: 3.2,
+  shotSpacing: 0.8, // s between two arrows of the same squad arriving at the player
+  arrowSpeed: 34,
+  arrowFlatTime: 0.25, // then arrowGravity: ≈ 0.4 m drop at 20 m (the archer compensates)
+  arrowGravity: 12,
+  arrowLife: 1.6,
+  arrowRadius: 0.12,
+  arrowDamage: 1, // pip; dodgeable (i-frames) and cut by a sword swipe like a shuriken
+  // --- cornered (cannot retreat, player within jabRange) ---
+  jabRange: 1.6,
+  jabTelegraph: 0.6, // 'slash' telegraph
+  jabDamage: 1,
+  jabRecover: 1.0,
+} as const;
+
+/** 'phantom': vanishes in an ink swipe after spotting the player, re-appears out of view and leaps. Fragile. */
+export const PHANTOM = {
+  hp: 24,
+  hurtImmunity: 0,
+  firstVanishDelay: 0.6, // s after going alert before the first vanish
+  vanishTime: 0.35, // teleport 'vanish' event duration; presence 1 → 0; hittable while presence ≥ hittablePresence
+  unseenTime: 0.5, // fully gone (no body, no hits, no separation)
+  // the appear point: on standable ground or a solid top, body volume free, not in a hazard, a clear line to the
+  // player's chest, and OUT OF VIEW — outside ± appearViewHalfDeg of the player's camera yaw, or occluded from the
+  // camera, or at least appearAboveMin above the player's feet (see perception.ts inPlayerView)
+  appearDistMin: 4.5, // m from the player's perceived position
+  appearDistMax: 7.5,
+  appearViewHalfDeg: 60,
+  appearAboveMin: 2,
+  appearTell: 0.5, // ≥ 0.4: teleport 'appear' event (ink-swipe portal at `to`) lasts this long BEFORE the leap; presence 0 → 1 over it
+  hittablePresence: 0.5,
+  // the leap out of the portal ('leap' telegraph of appearTell + leapTime, started with the portal)
+  leapTime: 0.3,
+  leapSpeedMax: 24, // covers appearDistMax − strikeRadius in leapTime
+  strikeRadius: 2.0,
+  strikeArcDeg: 120,
+  strikeHalfHeight: 1.2,
+  strikeDamage: 1,
+  strikeKnockback: 8,
+  recover: 1.1, // on the ground, open: the punish window
+  cooldown: 5, // before the next vanish; meanwhile it keeps to the squad's ring and does not melee
+  fallback: 'blade' as const, // no valid appear point within cooldown + this many tries → fights as a blade until one exists
+  maxTries: 3,
 } as const;
 
 export const SHOGUN = {
