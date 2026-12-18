@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { Guard } from './guard';
+import { CampSeat } from './camp';
 import { GroundFit } from './ground';
 import { DeathFall } from './fall';
 import { UpperBlend } from './upper';
@@ -144,6 +145,7 @@ export class Rig {
   private active?: T.AnimationAction;
   private secondary?: T.AnimationAction;
   private bow?: Bow;
+  private seat?: CampSeat;
   private heavy?: Heavy;
   readonly king?: KingStep;
   private contacts = new Contacts();
@@ -276,6 +278,7 @@ export class Rig {
       this.upper = new UpperBlend(this.nodes.spine_01);
       this.fall = new DeathFall(body.geometry, geometry);
     }
+    if (variant === 'bandit') this.seat = new CampSeat();
     if (variant === 'banditKing') this.king = new KingStep();
     if (variant === 'heavy') {
       this.scale = 1.099;
@@ -701,15 +704,18 @@ export class Rig {
   // back into the UAL foot plants before the hips leave the ground.
   private seated(v: CharacterView) {
     const fold = v.anim === 'sit' ? 1 : 1 - smoothstep(0.02, 0.33, v.animProgress);
-    if (!fold) return;
+    if (!fold && (!this.seat || v.animProgress >= 0.51)) return;
     for (let s = -1; s <= 1; s += 2) {
       const hand = s < 0 ? this.nodes.hand_r : this.nodes.hand_l;
       const wrist = this.point.setFromMatrixPosition(hand.matrixWorld);
-      wrist.lerp(
-        this.diff.set(0.245 * s, 0.285, this.scene.position.z - 0.117),
-        v.anim === 'sit' ? 1 : 1 - smoothstep(0, 0.16, v.animProgress),
-      );
-      this.contacts.solve(hand, wrist, false, this.wallAxis.set(s, -0.65, 0));
+      const goal = this.diff.set(0.245 * s, 0.285, this.scene.position.z - 0.117);
+      const reach = this.seat
+        ? this.seat.hand(goal, s)
+        : v.anim === 'sit'
+          ? 1
+          : 1 - smoothstep(0, 0.16, v.animProgress);
+      if (reach) this.contacts.solve(hand, wrist.lerp(goal, reach), false, this.wallAxis.set(s, -0.65, 0));
+      if (!fold) continue;
       const foot = s < 0 ? this.nodes.foot_r : this.nodes.foot_l;
       const ankle = this.point.setFromMatrixPosition(foot.matrixWorld);
       ankle.lerp(
@@ -739,6 +745,7 @@ export class Rig {
     this.parts.sash.matrixWorld.makeScale(0, 0, 0);
     // The split tails would otherwise hang through the ground under the seat.
     if (p < 0.54) this.parts.hips.matrixWorld.makeScale(0, 0, 0);
+    this.seat?.props(this, p);
   }
   // A short three-point catch. Load the low leg under the pelvis, keep the
   // high palm on the wall and throw the free arm back for the turn.
@@ -882,6 +889,7 @@ export class Rig {
     }
     if (throwing(v) && v.aim && (v.kind !== 'player' || Math.hypot(v.vel.x, v.vel.z) < 0.3)) this.yaw = yawOf(v.aim);
     if (v.ninjaClass === 'archer' && (drawingBow(v) || a === 'bowRelease') && v.aim) this.yaw = yawOf(v.aim);
+    this.seat?.update(v, this);
     this.contacts.update(v, this.yaw);
     if (this.ground || this.guard) this.scene.quaternion.identity();
     this.guard?.update(v, dt, this.scale);
@@ -929,8 +937,13 @@ export class Rig {
     const retain = technique ? 1 : 1 - this.fade;
     this.scene.position.y += retain * this.strokeY;
     this.scene.position.z += retain * this.strokeZ;
-    if (a === 'sit' || a === 'standUp')
+    if (a === 'sit' || a === 'standUp') {
       this.scene.position.z += 0.197 * (a === 'sit' ? 1 : 1 - smoothstep(0.31, 0.61, v.animProgress));
+      if (this.seat) {
+        this.tilt(this.seat.chest, this.seat.head);
+        this.nodes.Head.rotateY(this.seat.glance);
+      }
+    }
     if (this.master) {
       this.scene.scale.x *= this.variant ? 0.9 : 0.79;
       this.scene.scale.z *= this.variant ? 0.92 : 0.82;

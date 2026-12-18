@@ -26,6 +26,7 @@ class ActorInk {
   private traces: Traces;
   private toes?: ToeInk;
   private pelt?: Pelt;
+  hearth?: T.Vector4;
   private wash;
   private ribbons?: ReturnType<typeof unravel>;
   private neck = new T.Vector3();
@@ -122,6 +123,13 @@ class ActorInk {
     skinInk.defines.BASE_SKIN = 1;
     skin.material = skinInk;
     this.coats.push(skinInk);
+    if (variant === 'bandit') {
+      const hearth = { value: (this.hearth = new T.Vector4(0, 0, 0, 0)) };
+      for (const mat of [skinInk, this.coats[0]]) {
+        mat.defines.HEARTH = 1;
+        mat.uniforms.hearth = hearth;
+      }
+    }
     // The hanfu supplies its own face, neck, hands and slippers. The
     // skeleton remains live, but the heavy fighter's skin would pierce it.
     if (variant !== 'dragonEmpress') this.root.add(skin, line);
@@ -308,8 +316,36 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private library?: Library;
   private generation = 0;
   ready?: Promise<void>;
+  // World lamps are attached before character init. Keep references, not a
+  // frozen light sample: the shared lamp follows the nearest animated fire.
+  private lamps: T.PointLight[] = [];
+  private lampPosition = new T.Vector3();
+  private light(out: T.Vector4, v: CharacterView) {
+    out.w = 0;
+    let nearest = Infinity;
+    for (let i = 0; i < this.lamps.length; i++) {
+      const lamp = this.lamps[i];
+      if (!lamp.visible || lamp.intensity <= 0 || !lamp.parent) continue;
+      const { x, y, z } = lamp.getWorldPosition(this.lampPosition);
+      const d2 = (x - v.pos.x) ** 2 + (y - v.pos.y - 0.7) ** 2 + (z - v.pos.z) ** 2;
+      const radius = lamp.distance || 5;
+      if (d2 >= nearest || d2 >= radius * radius) continue;
+      nearest = d2;
+      out.set(x, y, z, Math.min(1.25, (lamp.intensity * 3.125) / (radius * radius)) * (1 - d2 / (radius * radius)));
+    }
+  }
   init(scene: T.Scene) {
     this.scene = scene;
+    this.lamps.length = 0;
+    let named = false;
+    scene.traverse((o) => {
+      if (!(o instanceof T.PointLight)) return;
+      if (o.name === 'hearth-light') {
+        if (!named) this.lamps.length = 0;
+        named = true;
+      } else if (named) return;
+      this.lamps.push(o);
+    });
     const generation = ++this.generation;
     this.ready = loadLibrary().then((lib) => {
       if (this.generation === generation) this.library = lib;
@@ -340,6 +376,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
         actor = new ActorInk(v.kind, variant, this.library, shape, this.brush, this.scene);
         this.actors.set(v.id, actor);
       }
+      if (actor.hearth) this.light(actor.hearth, v);
       actor.rig.groundSampler = this.sample;
       const d2 = player && v.kind !== 'player' ? (v.pos.x - player.pos.x) ** 2 + (v.pos.z - player.pos.z) ** 2 : 0;
       // Nested phases keep the 2x and 4x schedules aligned across bands.
@@ -424,6 +461,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   dispose() {
     this.actors.forEach((a) => a.dispose());
     this.actors.clear();
+    this.lamps.length = 0;
     this.generation++;
     this.library?.dispose();
     this.library = undefined;

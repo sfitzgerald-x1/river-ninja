@@ -3,7 +3,7 @@ import { Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FIXED_DT } from '../../core/contract';
 import { at, flatLevel, setupReal } from '../../mechanics/bandit/kingkit';
-import { setupReal as setupCamp, spawn } from '../../mechanics/bandit/testkit';
+import { alertOn, setupReal as setupCamp, spawn } from '../../mechanics/bandit/testkit';
 import { Library } from '../../render/characters/library';
 import { joints, model } from '../../render/characters/model';
 import { Rig } from '../../render/characters/pose';
@@ -23,6 +23,79 @@ beforeAll(async () => {
 afterAll(() => {
   library.dispose();
   mesh.dispose();
+});
+
+it.each([30, 60, 144])('keeps four distinct camp gestures continuous through a real alarm at %i Hz', (hz) => {
+  const seats = [105, 106, 107, 108];
+  const world = setupCamp(
+    seats.map((id, i) => spawn(id, at(2 * i, 0, 0), 2.9, { rest: 'sit' })),
+    at(14, 0, 7),
+  );
+  const rigs = seats.map(() => new Rig(library, 'ninja', 'bandit'));
+  world.step(); // Spawned actors enter their rest activity on the first AI tick.
+  let tick = 0;
+  const phases = seats.map(() => new Set<string>());
+  const tips = seats.map(() => new Vector3());
+  const wrists = seats.map(() => new Vector3());
+  const poses = new Set<string>();
+  let travel = 0,
+    step = 0,
+    low = Infinity,
+    high = -Infinity;
+  for (let frame = 0; frame < hz * 2.8; frame++) {
+    while (tick < Math.floor((60 * frame) / hz)) {
+      if (tick++ === 105) for (const guard of world.bandits()) alertOn(world, guard);
+      world.step();
+    }
+    for (const [i, rig] of rigs.entries()) {
+      const v = world.enemies[i].view();
+      if (phases[i].size === 3) continue;
+      rig.pose(v, 1 / hz);
+      phases[i].add(v.anim);
+      const { handR, arrow, bow, sword } = rig.parts;
+      const right = new Vector3().setFromMatrixPosition(handR.matrixWorld);
+      if (frame === hz)
+        poses.add(
+          right
+            .toArray()
+            .map((n) => n.toFixed(2))
+            .join(),
+        );
+      if (v.anim === 'sit' && i === 1) {
+        low = Math.min(low, right.y);
+        high = Math.max(high, right.y);
+        expect(bow.matrixWorld.elements[13]).toBeCloseTo(right.y + 0.035);
+      }
+      if (v.anim === 'sit' && i === 2) {
+        const stone = new Vector3().setFromMatrixPosition(arrow.matrixWorld);
+        expect(stone.distanceTo(new Vector3().setFromMatrixPosition(rig.parts.handL.matrixWorld))).toBeLessThan(0.05);
+        stone.applyMatrix4(sword.matrixWorld.clone().invert());
+        expect(stone.z).toBeGreaterThan(0.24);
+        expect(stone.z).toBeLessThan(0.87);
+        expect(Math.abs(stone.x)).toBeLessThan(0.09);
+      }
+      if (v.anim === 'idle' || v.anim === 'walk') {
+        expect(bow.matrixWorld.determinant()).toBe(0);
+        expect(arrow.matrixWorld.determinant()).toBe(0);
+      }
+      const turn = new Vector3(0, 1, 0);
+      const tip = new Vector3(0, 0.292, 1.106).applyMatrix4(sword.matrixWorld).applyAxisAngle(turn, rig.yaw);
+      right.applyAxisAngle(turn, rig.yaw);
+      if (frame) {
+        travel = Math.max(travel, tips[i].distanceTo(tip));
+        step = Math.max(step, wrists[i].distanceTo(right));
+      }
+      tips[i].copy(tip);
+      wrists[i].copy(right);
+    }
+  }
+  // Idle may last just one sim tick; a 30 Hz sample can roll straight into walk.
+  for (const seen of phases) expect([...seen]).toEqual(['sit', 'standUp', expect.stringMatching(/^(idle|walk)$/)]);
+  expect(poses.size).toBe(4);
+  expect(high - low).toBeGreaterThan(0.23);
+  expect(travel).toBeLessThan(hz === 30 ? 0.39 : 0.21);
+  expect(step).toBeLessThan(hz === 30 ? 0.25 : 0.13);
+  for (const rig of rigs) rig.dispose();
 });
 
 it.each([30, 60])('plants a rendered King boot through live flurry → recovery → walk at %i Hz', (hz) => {

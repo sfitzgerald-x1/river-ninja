@@ -300,7 +300,11 @@ export class Disciplines {
       }
       if (roar) rig.parts.hood.matrixWorld.multiply(this.twistMatrix.makeRotationX(-0.48 * roar));
     } else if (v.ninjaClass === 'bandit') {
-      if (a === 'idle' || a === 'walk') this.hold(handR, sword, 0.72, -0.717, -0.418, 0.64, 0.56);
+      if (a === 'idle' || a === 'walk' || (a === 'standUp' && p >= 0.39)) {
+        // Raise the flat first; settle into the same grip as the first idle frame.
+        const take = a === 'standUp' ? smoothstep(0.39, 0.93, p) : 1;
+        this.hold(handR, sword, 0.645 + 0.075 * take, -0.717, -0.418 * take, 0.74 - 0.1 * take, 0.56 * take);
+      }
     } else if (a === 'levitate' || a === 'cast') {
       // Master height is animated by mechanics, not motor velocity (vy
       // stays zero). Only the rising levitate carries the fire tell.
