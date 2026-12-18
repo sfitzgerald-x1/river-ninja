@@ -590,11 +590,12 @@ const POSTS: Record<number, Post[]> = {
   // the scout ON the road 24 m ahead of the spawn, looking down it; the first ambush (s ≈ 88, past the plank bridge):
   // two bandits in ONE cane patch 6 m off the road's +X side (≥ 3 m past its rock line), facing it, springing when the
   // player passes the road point opposite them
+  // (one group per encounter: alerting or killing the scout wakes no ambush)
   14: [
     // (the spawn stands ≈ 8 m along the road from the gate: the scout ≈ 24 m ahead of it)
     { x: ROAD_AT(32).x, z: ROAD_AT(32).z, yaw: ROAD_AT(32).yaw },
-    ...[86, 89.5].map((s) => ({ x: ROAD_AT(s, 6).x, z: ROAD_AT(s, 6).z, yaw: ROAD_AT(s, 6).yaw - Math.PI / 2, ambush: { x: ROAD_AT(87.75).x, z: ROAD_AT(87.75).z, radius: 9 } })),
   ],
+  15: [86, 89.5].map((s) => ({ x: ROAD_AT(s, 6).x, z: ROAD_AT(s, 6).z, yaw: ROAD_AT(s, 6).yaw - Math.PI / 2, ambush: { x: ROAD_AT(87.75).x, z: ROAD_AT(87.75).z, radius: 9 } })),
   // a patrol pair walking the road toward the player (s 140 → 112 and back), 1 m either side of the centre line
   16: [-0.6, 0.6].map((off) => ({ x: ROAD_AT(140, off).x, z: ROAD_AT(140, off).z, yaw: ROAD_AT(140).yaw + Math.PI, patrol: [140, 136, 132, 128, 124, 120, 116, 112, 116, 120, 124, 128, 132, 136].map((s) => [ROAD_AT(s, off).x, ROAD_AT(s, off).z] as [number, number]) })),
   // the second ambush: three bandits in one cane patch 6 m off the road's −X side just before the ford, springing when the
@@ -979,6 +980,10 @@ function roadThickets(b: LevelBuilder, g: BambooGrove): ReturnType<typeof rectXZ
     merged.push({ ...p });
   }
   for (const { r } of merged) {
+    // (a zone is emitted only with the validator's cane support: one cane per zoneArea m² in it or within 2 m of it)
+    const area = (r.x1 - r.x0) * (r.z1 - r.z0);
+    const n = canes.filter((c) => c.x >= r.x0 - 2 && c.x <= r.x1 + 2 && c.z >= r.z0 - 2 && c.z <= r.z1 + 2).length;
+    if (n < 1 || n * BAMBOO.zoneArea < area) continue;
     const tr = b.terrainRange(r);
     b.zone('thicket', box3(r.x0, r3(tr.min - 0.5), r.z0, r.x1, r3(tr.min + 4.9), r.z1), 'bamboo');
     out.push(r);
@@ -1027,7 +1032,17 @@ export function groveThickets(b: LevelBuilder, g: BambooGrove): void {
 }
 
 // ------------------------------------------------------------------------------------------------ build
+/** Milliseconds per phase of the last `buildAscent` (profiling). */
+export const BUILD_PROFILE: Record<string, number> = {};
 export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
+  // (build phases timed into BUILD_PROFILE: ms per phase of the last build)
+  let tMark = performance.now();
+  for (const k of Object.keys(BUILD_PROFILE)) delete BUILD_PROFILE[k];
+  const mark = (name: string) => {
+    const t = performance.now();
+    BUILD_PROFILE[name] = (BUILD_PROFILE[name] ?? 0) + t - tMark;
+    tMark = t;
+  };
   const rng = new Rng(seed * 7919 + 13);
   const tc = newComposer();
   const B = ASCENT.bounds;
@@ -1035,6 +1050,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // THE RELIEF (terrain coder, src/world/relief.ts): shelves, sheer bands between them, cuts, path floors, pads
   const info = ascentRelief(tc, ASCENT, new Rng(seed * 2654435 + 101));
   RELIEF.set(tc, info);
+  mark('relief');
   const hook = opts.landforms === undefined ? ascentLandforms(info) : opts.landforms;
   const { points: rp } = layoutRiver(ASCENT);
   const riverRec = { points: rp.map((q) => ({ x: q.x, y: q.z })), widths: rp.map(() => ASCENT.river.width), surfaceY: rp.map((q) => q.y), flow: 1.4 };
@@ -1055,13 +1071,16 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // the water (terrain coder): the river with its falls as steps, the mirror pond (a ring round the island); the
   // Empress's reflecting channel (mine: still, ankle deep — fire does not burn on it)
   const water = ascentWater(tc, ASCENT, info);
+  mark('water');
   const channel = ascentRivers().channel;
   tc.carveRiver(channel, { depths: channel.points.map(() => CHANNEL.depth), bankSlope: 1, bankReach: 0.2 });
   const b = new LevelBuilder(ASCENT_NAME, tc.toData());
+  mark('composer');
   // the river split at every fall (no surface crosses a fall: a fall is a wall), the pond, the court's channel
   for (const r of [...water.reaches, water.pond, channel]) b.river(r);
   // the relief's own solids: the rock walls lining the cuts (kick faces), rocks at the falls' lips and on the shore
   ascentReliefSolids(b, info, water, new Rng(seed * 31 + 7), ascentSites());
+  mark('reliefSolids');
   // --- the path: stairs, torii, the alley, the ravine, the pond crossing
   TORII_PLACED.length = 0;
   for (const p of ASCENT.paths) stairs(b, p, 1100);
@@ -1083,6 +1102,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
     seals[q.arena] = box3(bx.min.x, bx.min.y, bx.min.z, bx.max.x, r3(rim), bx.max.z);
   }
   const forts = buildArenas(b, seals);
+  mark('stairs+arenas');
   spawnGate(b);
   riverCrossings(b);
   toriiAlong(b);
@@ -1102,10 +1122,12 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   wallEndPosts(b);
   // --- the platforming LINES (lessons, openers, flanks, shortcuts, caches, entries) before the foliage keeps off them
   buildLines(b);
+  mark('structures+lines');
   // --- enemies, the start, checkpoints
   b.nextNinjaId(100);
   placeEnemies(b);
   ambushScreens(b);
+  mark('enemies');
   const first = path('grove').points;
   // the player starts ON the road, 8 m in front of the closed gate, looking down the road (the view axis)
   b.playerStart(SPAWN_AXIS.from[0], SPAWN_AXIS.from[1], yawTo(SPAWN_AXIS.to[0] - SPAWN_AXIS.from[0], SPAWN_AXIS.to[1] - SPAWN_AXIS.from[1]));
@@ -1146,12 +1168,16 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
     60000, // (the grove now spans the whole 270 m valley floor)
   );
   const thick = roadThickets(b, grove);
+  mark('bamboo');
   // the worn earth paths are edged with small stones (decor, no collider) on both sides; the verge is planted
   pathEdgeRocks(b, new Rng(seed * 131 + 17));
   vergePlanting(b, new Rng(seed * 173 + 41));
+  mark('edging+verge');
   foliage(b, rng, tc.riverDist, tc.cols, ascentBiome(b.terrain, info), { ...info, keepOut: [...info.keepOut, ...lineKeepOut(), ...thick] });
+  mark('foliage');
   // the valley sides' slide band (≥ 46°): the terrain coder's slope forest, decor only (tag 'slope…'), no colliders
   plantSlopeForest(b, info, new Rng(seed * 6007 + 29));
+  mark('slopeForest');
   // (where a road thicket reaches the slide band's foot, the slope forest gives way: no slope decor inside a thicket)
   {
     const th = b.zones.filter((z) => z.kind === 'thicket');
@@ -1170,6 +1196,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // natural rock is round (the lead's rule): every rock box the relief, the landform pass and I placed becomes the round
   // solid inscribed in it (runnable / grab faces, seals and ≤ 0.5 m boxes stay)
   const rocksRounded = roundRocks(b);
+  mark('landformRocks+round');
   void rocksRounded;
   // --- hazards: the flowing river (not the pond, not the court's channel), a kill volume under everything
   // (merged: a few large boxes, each ceiling between the wading line and the deep bodies' feet — ascent/hazards.ts)
@@ -1178,6 +1205,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   for (const hz of ascentWaterHazards(water, b.hf, bounds)) b.zone('deepWater', hz.box, hz.tag);
   b.zone('killVolume', box3(B.x0 - 10, -90, B.z0 - 10, B.x1 + 10, -30, B.z1 + 10), 'below-world');
   const backdrop: Backdrop = { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: -0.2, y: 0.38, z: 0.9 }, fog: 0.0035, seed, snow: { ...SNOW } };
+  mark('zones');
   const level = b.build(bounds, backdrop);
   level.paths = levelPaths();
   // the falls for the renderer's split water (proposed contract field `Level.falls`; attached as an extra property
@@ -1189,6 +1217,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   level.sections = ascentSections(level);
   keepArenas(level, ARENAS.map((a) => ({ ...a })));
   if (hook) HOOK_SOLIDS.set(level, hookSolids);
+  mark('finish');
   void forts;
   void BOSS_IDS;
   return level;

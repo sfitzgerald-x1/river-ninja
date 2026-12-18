@@ -102,7 +102,7 @@ const r = (x0: number, z0: number, x1: number, z1: number): Rect => ({ x0, z0, x
 export const SPAWN_AXIS = { from: [62, -425] as [number, number], to: [52, -262] as [number, number] };
 /** The closed gate behind the spawn, 8 m back: it spans the valley mouth (x 56…68) with the river's grated water arch
  *  beside it (x 68…71) — a level boundary, not a fort gate; the road starts at its doors. */
-export const SPAWN_GATE = { x0: 56, x1: 68, z0: -435, z1: -433, top: 10.6, arch: { x0: 68, x1: 71 } } as const;
+export const SPAWN_GATE = { x0: 56, x1: 68, z0: -435, z1: -433, top: 12.1, arch: { x0: 68, x1: 71 } } as const; // (top: 22.1 m — 1.5 m over the reach rule's margin from the toe)
 /** The road's three river crossings (cut 1A-2), by road distance from the spawn: a plank bridge, stepping stones just
  *  before the glade, a paved ford (ambush 2). */
 export const CROSSINGS = {
@@ -441,9 +441,9 @@ export const ASCENT: AscentLayout = {
       [70, 3.4, -216], [73, 3.3, -228], [72, 3.2, -242], [70, 3.1, -256], [70, 3.0, -266], // +X of the road, outside the glade
       [69, 2.9, -275], [62, 2.8, -282],
       [53.35, 2.7, -277.8], // (ii) the stepping stones
-      [44, 2.6, -282], [38, 2.5, -292], [36, 2.4, -302], [38, 2.3, -314], [44, 2.2, -326], [52, 2.1, -337], [56, 2.0, -348], [56.5, 1.9, -357],
+      [44, 2.6, -282], [38, 2.5, -292], [36, 2.4, -302], [38, 2.3, -314], [44, 2.2, -326], [46, 2.1, -340], [48, 2.0, -352], [52, 1.85, -361.5], // (1A-2b, the terrain coder's course: it crosses the road square, west → east)
       [58.23, 1.75, -363.56], // (i) the plank bridge (deck 3.0)
-      [64, 1.6, -370], [67, 1.4, -385], [68.5, 1.2, -400], [69.5, 0.9, -418],
+      [64, 1.65, -365.5], [68, 1.5, -373], [68.5, 1.4, -385], [68.5, 1.2, -400], [69.5, 0.9, -418],
       [69.5, 0.6, -434], // the gate's grated water arch (x 68…71)
       [69.5, 0.4, -447], [69.5, 0.3, -460], // a closed culvert to the level's edge
     ],
@@ -458,7 +458,8 @@ export const ASCENT: AscentLayout = {
   pond: { centre: [-30, -38], rx: 30, rz: 22, surfaceY: 20, depth: 2, island: { centre: [-30, -38], r: 9, topY: 22 }, spill: 16 },
   groups: [
     // the grove's lone scouts: unaware, looking down the path (the first one is in the opening frame, 24 m ahead)
-    { id: 14, stop: 'spawn', name: 'the first scout and the first ambush', at: [66, -370], members: ['bandit', 'bandit', 'bandit'] },
+    { id: 14, stop: 'spawn', name: 'the first scout', at: [60, -400], members: ['bandit'] },
+    { id: 15, stop: 'spawn', name: 'the first ambush', at: [66, -343], members: ['bandit', 'bandit'] },
     { id: 16, stop: 'spawn', name: 'the road patrol', at: [50, -310], members: ['bandit', 'bandit'] },
     { id: 1, stop: 'camp', name: 'round the fire', at: [52, -262], members: ['bandit', 'bandit', 'bandit', 'bandit'], sit: true },
     { id: 17, stop: 'camp', name: 'the ford ambush', at: [54, -218], members: ['bandit', 'bandit', 'bandit'] },

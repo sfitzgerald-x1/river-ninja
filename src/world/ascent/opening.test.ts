@@ -123,3 +123,31 @@ describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
     expect(worst).toBeLessThanOrEqual(6);
   });
 });
+
+describe('cut 1A-2b: the gate holds by the reach rule (the review\'s stand points)', () => {
+  // the real motor stood at these points on the west toe by the gate (the review of 328434d): the closure must reach
+  // them, and the gatehouse / wing tops must stay ≥ 8.2 m over everything reachable within 18 m of them
+  const STANDS: Record<number, [number, number, number][]> = { 1: [[42.6, 12.7, -414.5]], 2: [[44.6, 12.9, -419.9]], 3: [[46.8, 13.4, -423.6]] };
+  for (const seed of [1, 2, 3])
+    it(`seed ${seed}: the closure reaches the motor's stand points, and the gate's tops keep the 8.2 m margin`, { timeout: 120_000 }, () => {
+      const level = buildAscent(seed);
+      const sp = level.spawns.player;
+      const cl = reachClosure(level, { x0: 20, z0: -460, x1: 110, z1: -380 }, [{ x: sp.x, z: sp.z, y: sp.y }]);
+      const reached = cl.nodes.filter((_, i) => cl.reached[i]);
+      const phys = new PhysicsWorld(level);
+      for (const [x, y, z] of STANDS[seed]) {
+        const g = phys.terrainHeight(x, z);
+        const near = reached.filter((n) => Math.hypot(n.x - x, n.z - z) < 1.5);
+        const best = Math.max(...near.map((n) => n.y));
+        console.log(`gate (seed ${seed}): the stand point (${x}, ${z}) — the review's motor ${y}, terrain ${g.toFixed(2)}, the closure ${best.toFixed(2)}`);
+        expect(best).toBeGreaterThanOrEqual(y - 0.15);
+      }
+      // (the open tops: posts, roofs, wing palisades — the doors, the grate and the gatehouse's body lie under the roofs)
+      const tops = level.solids.filter((s) => s.group === 1300 && s.box.min.z < -433 && s.box.max.z > -435 && !['gate-door', 'grate', 'gatehouse'].includes(s.tag ?? ''));
+      const topY = Math.min(...tops.map((s) => s.box.max.y));
+      const within = reached.filter((n) => n.z > -433 && !(n.solid && n.solid.group === 1300) && tops.some((s) => Math.hypot(Math.max(s.box.min.x - n.x, 0, n.x - s.box.max.x), Math.max(s.box.min.z - n.z, 0, n.z - s.box.max.z)) <= 18));
+      const hi = Math.max(...within.map((n) => n.y));
+      console.log(`gate (seed ${seed}): tops ${topY.toFixed(2)}, the highest reachable within 18 m ${hi.toFixed(2)} → margin ${(topY - hi).toFixed(2)} m`);
+      expect(topY - hi).toBeGreaterThanOrEqual(8.2);
+    });
+});

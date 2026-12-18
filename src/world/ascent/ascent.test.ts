@@ -9,7 +9,7 @@ import { ASCENT_CHECKPOINTS, ascentSites, buildAscent, GREAT_TREES } from './bui
 import { ASCENT, PATH_BASE, pathLength, SNOW, stop } from './layout';
 import { CHANNEL } from './relief';
 import { ASCENT_ROUTE, checkAscentRoute } from './route';
-import { ascentClosure, ascentSealProblems, legProblems, pathShapeProblems, ROUNDED_PATHS, sectionProblems, validateAscent } from './validate';
+import { ascentClosure, ascentSealProblems, legProblems, pathShapeProblems, pathWaterProblems, ROUNDED_PATHS, sectionProblems, validateAscent } from './validate';
 
 const T = { timeout: 120_000 };
 const level = buildAscent(1);
@@ -24,8 +24,8 @@ describe('the ascent (buildAscent)', () => {
     expect(JSON.stringify(l2.decor)).not.toBe(JSON.stringify(level.decor)); // the dressing varies
   });
 
-  it('validates clean on seeds 1–3 (all ascent rules) with the route walkable bottom to top', T, () => {
-    for (const seed of [1, 2, 3]) {
+  it('validates clean on seeds 1–3, 7 and 42 (all ascent rules) with the route walkable bottom to top', T, () => {
+    for (const seed of [1, 2, 3, 7, 42]) {
       const l = seed === 1 ? level : buildAscent(seed);
       expect(validateAscent(l), `seed ${seed}`).toEqual([]);
       expect(checkAscentRoute(l), `seed ${seed} route`).toEqual([]);
@@ -348,4 +348,27 @@ describe('the ascent: return poses (the motor falls back on the checkpoint, then
     expect(opening(1.3).join('\n')).toMatch(/player start .*a hazard zone within 0\.5 m/);
     expect(opening(1.9)).toEqual([]);
   }, 120_000);
+});
+
+describe('the ascent: 1A-2b review fixes', () => {
+  it('no road under the river (the stretch past the plank bridge) and the rule catches a road point sunk under it; 15 debug starts', () => {
+    const phys = new PhysicsWorld(level);
+    expect(pathWaterProblems(level, phys)).toEqual([]);
+    expect(level.sections!.length).toBe(15);
+    const m = structuredClone(level);
+    const br = m.solids.find((s) => s.tag === 'bridge' && s.group === 1320)!;
+    // the plank bridge removed: the road over the river is under water there
+    m.solids = m.solids.filter((s) => s !== br && !(s.group === 1320 && s.tag === 'beam'));
+    const mp = new PhysicsWorld(m);
+    expect(pathWaterProblems(m, mp).join('\n')).toMatch(/path 'grove' at .* under the river's surface/);
+  });
+
+  it('one group per encounter: the scout is alone in his group; the first ambush, the road patrol and the ford ambush each their own', () => {
+    const g = (id: number) => level.spawns.enemies.filter((e) => e.groupId === id);
+    expect(g(14).length).toBe(1);
+    expect(g(15).every((e) => e.ambush)).toBe(true);
+    expect(g(16).every((e) => !e.ambush && (e.patrol?.length ?? 0) > 2)).toBe(true);
+    expect(g(17).every((e) => e.ambush)).toBe(true);
+    expect(new Set(g(15).map((e) => `${e.ambush!.at.x},${e.ambush!.at.z}`)).size).toBe(1);
+  });
 });

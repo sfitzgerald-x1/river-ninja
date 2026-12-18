@@ -5,6 +5,7 @@
 // no way on (the player is returned); calm water is swum / run on. Checks (ascent/validate.ts): nothing beyond the HARD
 // line (the way on past the seal) is ever reached with the seals closed, and every reached top on or near the arena pad
 // is cover (≤ 0.6 m), a boss-usable deck (≤ 4.5 m) or a soft perimeter wall top (≤ 4 m).
+import { MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Level, Solid } from '../../core/contract';
 import { box3, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -69,11 +70,24 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     for (let c = 0; c < nx; c++) {
       const x = dom.x0 + (c + 0.5) * C;
       const z = dom.z0 + (r + 0.5) * C;
-      const t = phys.terrain.height(x, z);
       cellSolids[r * nx + c] = phys.querySolids(box3(x - C / 2, -1e4, z - C / 2, x + C / 2, 1e4, z + C / 2));
-      const w = phys.waterAt(x, z);
-      const y = w && w.surfaceY > t ? w.surfaceY : t;
-      if (phys.terrain.slopeDeg(x, z) <= 50 && !inHazard(x, z, y) && phys.isFree(box3(x - 0.25, y + 0.05, z - 0.25, x + 0.25, y + 1.6, z + 0.25))) add({ x, z, y, solid: null });
+      // the MOTOR's ground test (physics: grounded where the terrain's normal is within MAX_WALK_SLOPE_DEG), sampled at
+      // the cell's centre and four points ± 0.35 m: a body finds footing anywhere in the cell where the ground is
+      // walkable, so the cell's node stands at the highest walkable sample (a cell-centre slope alone understated it)
+      let best: { x: number; z: number; y: number } | null = null;
+      for (const [dx, dz] of [[0, 0], [0.35, 0.35], [-0.35, 0.35], [0.35, -0.35], [-0.35, -0.35]]) {
+        const sx = x + dx;
+        const sz = z + dz;
+        if (phys.terrain.slopeDeg(sx, sz) > MAX_WALK_SLOPE_DEG) continue;
+        // (the body's feet rest on the HIGHEST ground under its footprint — the motor's rule — not the sample's own)
+        let t = -Infinity;
+        for (const [ex, ez] of [[0, 0], [0.35, 0.35], [-0.35, 0.35], [0.35, -0.35], [-0.35, -0.35]]) t = Math.max(t, phys.terrain.height(sx + ex, sz + ez));
+        const w = phys.waterAt(sx, sz);
+        const y = w && w.surfaceY > t ? w.surfaceY : t;
+        if (!best || y > best.y) best = { x: sx, z: sz, y };
+      }
+      // (the body's box clears the slope by the step height: on a 49° face its uphill corner is ~0.3 m into the ground)
+      if (best && !inHazard(best.x, best.z, best.y) && phys.isFree(box3(best.x - 0.25, best.y + 0.4, best.z - 0.25, best.x + 0.25, best.y + 1.95, best.z + 0.25))) add({ x, z, y: best.y, solid: null });
     }
   // every standable solid top: nodes over the cells it covers and at its centre
   for (const s of phys.querySolids(box3(dom.x0, -1e4, dom.z0, dom.x1, 1e4, dom.z1))) {

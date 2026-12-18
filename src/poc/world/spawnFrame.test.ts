@@ -166,8 +166,9 @@ describe('the spawn frame (the opening shot)', () => {
     const player = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat });
     sim.add(player);
     spawnEnemies(level, { ninja: createNinja, shogun: createShogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
-    // the scout on the road and the two ambushers lying in wait beside it (group 14)
-    const scouts = level.spawns.enemies.filter((e) => e.groupId === 14);
+    // the scout on the road (group 14) and the two ambushers lying in wait further on (group 15: one group per encounter)
+    const scouts = level.spawns.enemies.filter((e) => e.groupId === 14 || e.groupId === 15);
+    expect(level.spawns.enemies.filter((e) => e.groupId === 14).length).toBe(1);
     expect(scouts.length).toBe(3);
     const seen = new Set<string>();
     for (let k = 0; k < 300; k++) {

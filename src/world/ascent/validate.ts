@@ -462,6 +462,23 @@ export function reliefShapeProblems(level: Level): string[] {
   return faces.slice(0, 6).map((f) => `relief: a sheer face ${f.h.toFixed(1)} m tall at (${f.x.toFixed(1)}, ${f.z.toFixed(1)}) outside the declared cliffs (> 70°, > 4 m)`).concat(faces.length > 6 ? [`relief: … ${faces.length - 6} more sheer faces`] : []);
 }
 
+/** NO ROAD UNDER WATER: every `Level.paths` point stands on ground (or a deck / stone) at least 0.1 m over any river
+ *  surface there — except inside a declared ford (the paved crossing's ± 4 m) and still shallow water (A2's channel). */
+export function pathWaterProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  const ford = level.solids.filter((s) => s.tag === 'ford-paving');
+  const inFord = (x: number, z: number) => ford.some((s) => x > s.box.min.x - 4 && x < s.box.max.x + 4 && z > s.box.min.z - 4 && z < s.box.max.z + 4);
+  for (const p of level.paths ?? [])
+    for (const q of p.points) {
+      const w = phys.waterAt(q.x, q.z);
+      // (flowing water: the Empress's still, ankle-deep reflecting channel is crossed on purpose)
+      if (!w || !(w.river.flow > 0) || inFord(q.x, q.z)) continue;
+      const g = phys.groundHeight(q.x, q.z, q.y + 1).y;
+      if (g < w.surfaceY + 0.1 && out.length < 8) out.push(`path '${p.id}' at (${q.x.toFixed(1)}, ${q.z.toFixed(1)}): ground ${g.toFixed(2)} under the river's surface ${w.surfaceY.toFixed(2)} (+ 0.1; only a declared ford is wet)`);
+    }
+  return out;
+}
+
 /** THE SEASONS BY LEG: every tree decor (and its trunk) is one its leg allows; tree trunks are plain cylinders — never
  *  climbable — reaching above 2.2 m (no step to stand on). */
 export function legProblems(level: Level): { problems: string[]; table: Record<string, Record<string, number>> } {
@@ -675,11 +692,12 @@ export function ascentClosure(level: Level): { problems: string[]; table: { aren
 
 /** Every ascent rule (empty = valid). */
 export function validateAscent(level: Level, opts: ValidateOptions = {}): string[] {
-  const out = validateLevel(level, { squadMin: 2, minCourtyard: 24, enclosure: false, gateRules: false, trunks: 'plain', ...opts });
+  // (squadMin 1: a lone scout is his own encounter — one group per encounter, so alerting him wakes no ambush)
+  const out = validateLevel(level, { squadMin: 1, minCourtyard: 24, enclosure: false, gateRules: false, trunks: 'plain', ...opts });
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;
