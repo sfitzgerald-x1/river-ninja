@@ -8,7 +8,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
 import { EVADED, Health, NO_HIT, type HitResultEx } from '../shared/damage';
 import { concealment, movementNoise, type PlayerCamera, type StealthProfile } from '../shared/perception';
-import { applySeparation } from '../shared/separation';
+import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
 import { MOVE, PLAYER, PLAYER_ID, STEALTH, STEEP } from '../shared/tuning';
 import { Motor } from './motor';
@@ -59,6 +59,8 @@ export class Player implements PlayerActor {
   private lastClear: Vec3 | null = null;
   private unwedgeT = 0;
   private warnedUnsafeSpawn = false;
+  /** M-RETURN 7: bodies the player passes through (a separation push from them was refused by a hazard) until clear. */
+  private passThrough = new Set<number>();
   private regenT = 0;
   /** Respawn point: the last checkpoint touched (initially the spawn). */
   respawnPoint: Vec3;
@@ -76,10 +78,78 @@ export class Player implements PlayerActor {
     // velocity the mode has just set, so running at a body stops at it; a dodge passes through
     this.body.beforeMove = (ctx, body, grounded) => {
       // (while spawning in the player is non-solid and immovable: no separation from bodies either way on its side)
-      if (this.alive() && !this.spawning) applySeparation(ctx, this, body, grounded);
+      if (this.alive() && !this.spawning) this.separate(ctx, body, grounded);
     };
     this.respawnPoint = { ...opts.spawn };
     this.combat = opts.combat ?? noCombat();
+  }
+
+  /**
+   * M-RETURN 7: separation never pushes the PLAYER into a hazard. The push is applied, then judged against the pose
+   * before it (the enemies' rule for themselves): a push that newly puts the body into a kill volume / deep water is
+   * undone (the inward-velocity block stays), and the bodies it came from become pass-through for the player until he
+   * is clear of each — so an occupied return anchor, or a shove toward a bank, never pushes him in, and a wedge between
+   * bodies resolves when he walks out. Nothing is ever suppressed; the other bodies still separate from him themselves.
+   */
+  private separate(ctx: SimContext, body: { pos: Vec3; vel?: Vec3; radius: number; height: number }, grounded: boolean): void {
+    // drop pass-through bodies he is clear of (or that are gone)
+    for (const id of [...this.passThrough]) {
+      const o = ctx.actors.find((a) => a.id === id);
+      if (!o || !o.alive() || !this.overlaps(o)) this.passThrough.delete(id);
+    }
+    const ignore = (o: { id: number }) => this.passThrough.has(o.id);
+    // M-RETURN 8: an exempt body is not a licence to walk THROUGH it — while they overlap, the part of the player's own
+    // velocity toward its centre is removed (sideways and outward are free): he can leave the overlap, never cross it
+    if (body.vel && !passesThroughBodies(this)) {
+      for (const id of this.passThrough) {
+        const o = ctx.actors.find((a) => a.id === id);
+        if (!o) continue;
+        const dx = o.pos.x - body.pos.x;
+        const dz = o.pos.z - body.pos.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 1e-9) continue;
+        const into = (body.vel.x * dx + body.vel.z * dz) / d;
+        if (into > 0) {
+          body.vel.x -= (dx / d) * into;
+          body.vel.z -= (dz / d) * into;
+        }
+      }
+    }
+    const before = { ...body.pos };
+    const inHazard = () => ctx.physics.inZone(this.body.bounds(), 'killVolume') || ctx.physics.inZone(this.body.hazardBox(ctx.physics), 'deepWater');
+    const was = inHazard();
+    if (!applySeparation(ctx, this, body, grounded, { ignore })) return;
+    if (was || !inHazard()) return;
+    const sx = body.pos.x - before.x;
+    const sz = body.pos.z - before.z;
+    body.pos.x = before.x;
+    body.pos.y = before.y;
+    body.pos.z = before.z;
+    // (exempt ONLY the bodies whose own push points toward the hazard — the player moved the rejected push's length
+    //  along that body's own push direction would be in it; a bystander pushing along the bank is never exempted)
+    const L = Math.hypot(sx, sz);
+    for (const o of ctx.actors) {
+      if (o === this || !o.alive() || ignore(o) || !this.overlaps(o)) continue;
+      const nx = before.x - o.pos.x;
+      const nz = before.z - o.pos.z;
+      const n = Math.hypot(nx, nz);
+      if (n < 1e-9) continue;
+      body.pos.x = before.x + (nx / n) * L;
+      body.pos.z = before.z + (nz / n) * L;
+      const toward = inHazard();
+      body.pos.x = before.x;
+      body.pos.z = before.z;
+      if (toward) this.passThrough.add(o.id);
+    }
+  }
+
+  /** This body overlaps `o` (vertical cylinders: radii from the body boxes, heights overlapping). */
+  private overlaps(o: { pos: Vec3; bounds(): { min: Vec3; max: Vec3 } }): boolean {
+    const me = this.body.bounds();
+    const b = o.bounds();
+    if (b.max.y <= me.min.y || b.min.y >= me.max.y) return false;
+    const r = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
+    return Math.hypot(o.pos.x - this.body.pos.x, o.pos.z - this.body.pos.z) < BODY_SIZE.player.radius + r - 1e-6;
   }
 
   get motor(): MotorView {
@@ -157,6 +227,7 @@ export class Player implements PlayerActor {
   }
 
   respawn(pos: Vec3, ctx: SimContext): void {
+    this.passThrough.clear();
     this.body.reset(pos, ctx.physics);
     this.health.reset();
     this.deadTime = 0;

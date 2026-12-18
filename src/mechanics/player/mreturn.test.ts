@@ -4,6 +4,7 @@
 // at y ≈ 0 whose bank is 1–2.5 m wide in front of a sheer wall 6 / 10 / 17 m tall (terrain or a solid).
 import { describe, expect, it } from 'vitest';
 import type { Actor, Level, Solid, Zone } from '../../core/contract';
+import { BODY_SIZE } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { TrainingDummy } from '../shared/testing/stubs';
@@ -372,5 +373,150 @@ describe('M-RETURN 6: one damage event per lethal return; a body on an authored 
     r.until(() => r.events('playerDamaged').length > 0, { yaw: 0, down: ['forward'] }, 120);
     expect(r.p.pos.z).toBeLessThan(3);
     expect(Math.abs(r.p.pos.x)).toBeLessThan(5);
+  });
+});
+
+describe('M-RETURN 7: separation never pushes the player into a hazard; bodies that would are passed through until clear', () => {
+  const opening = (l: Level) => {
+    flatLevel([])(l);
+    l.bounds = box3(-40, -10, -40, 40, 40, 40);
+    l.spawns.player = { x: 0, y: 0, z: 0 };
+    l.checkpoints = [];
+    const h = 0.95; // (the reviewer's 1.90 m opening round the spawn)
+    l.zones = [
+      { id: 9701, kind: 'killVolume', box: box3(-20, -1, -20, -h, 4, 20) },
+      { id: 9702, kind: 'killVolume', box: box3(h, -1, -20, 20, 4, 20) },
+      { id: 9703, kind: 'killVolume', box: box3(-h, -1, h, h, 4, 20) },
+      { id: 9704, kind: 'killVolume', box: box3(-h, -1, -20, h, 4, -h) },
+    ] as Zone[];
+  };
+  for (const [name, xs] of [
+    ['one dummy 1.5 cm off centre', [0.015]],
+    ['two dummies on one side', [0.01, 0.09]],
+    ['two symmetric dummies (a wedge)', [-0.14, 0.14]],
+    ['control: centred', [0]],
+    ['control: half overlap', [0.35]],
+  ] as [string, number[]][])
+    it(`${name}: returned to the occupied spawn, then 600 idle ticks alive and outside the hazard, ≤ 1 search`, () => {
+      const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, settle: 0, level: opening });
+      r.step({});
+      xs.forEach((x, j) => r.sim.add(new TrainingDummy({ id: 9710 + j, pos: { x, y: 0.001, z: 0 } }) as unknown as Actor));
+      r.p.body.reset({ x: 0, y: 0.001, z: 3.5 }, r.sim.physics);
+      let inside = 0;
+      for (let i = 0; i < 600; i++) {
+        r.step({});
+        if (r.sim.physics.inZone(r.p.bounds(), 'killVolume')) inside++;
+      }
+      expect(r.p.alive()).toBe(true);
+      expect(r.events('playerDied')).toHaveLength(0);
+      expect(inside).toBeLessThanOrEqual(1);
+      expect(searches(r)).toBeLessThanOrEqual(1);
+      if (xs.length === 2 && xs[0] < 0) {
+        // the wedge does not hold him: he can walk OUT of each overlap (no clear spot exists inside this 1.90 m opening
+        // with two bodies in it), never into the hazard
+        const z0 = r.p.pos.z;
+        r.run(30, { yaw: 0, down: ['forward'] });
+        expect(Math.abs(r.p.pos.z - z0)).toBeGreaterThan(0.25);
+        r.run(30, { yaw: Math.PI, down: ['forward'] });
+        r.run(30, {});
+        expect(r.p.alive()).toBe(true);
+        expect(r.sim.physics.inZone(r.p.bounds(), 'killVolume')).toBe(false);
+      }
+    });
+  it('an ordinary shove toward a river bank by a body running into him: never pushed into the deep water', () => {
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.zones = [{ id: 9720, kind: 'deepWater', box: box3(-20, -3, -20, 20, 0.3, -0.95) } as Zone];
+    };
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: lvl });
+    const d = new TrainingDummy({ id: 9721, pos: { x: 0.05, y: 0.001, z: 1.5 } });
+    r.sim.add(d as unknown as Actor);
+    const hp = r.p.hud().hp;
+    for (let i = 0; i < 90; i++) {
+      d.pos.z = Math.max(-0.2, d.pos.z - 12.5 / 60); // (sprinting through where he stands)
+      r.step({});
+      expect(r.sim.physics.inZone(r.p.body.hazardBox(r.sim.physics), 'deepWater'), `tick ${i}`).toBe(false);
+    }
+    expect(r.p.hud().hp).toBe(hp);
+    expect(searches(r)).toBe(0);
+  });
+  it('away from hazards separation is unchanged: a body walked into him pushes him as before', () => {
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
+    const d = new TrainingDummy({ id: 9730, pos: { x: 0, y: 0.001, z: 0.5 } });
+    r.sim.add(d as unknown as Actor);
+    r.run(5, {});
+    expect(Math.hypot(r.p.pos.x - d.pos.x, r.p.pos.z - d.pos.z)).toBeGreaterThan(0.69);
+  });
+});
+
+describe('M-RETURN 8: an exempt body is not walked through; only the bodies that pushed toward the hazard are exempt', () => {
+  const staticBody = (r: Rig, id: number, pos: { x: number; y: number; z: number }, kind: 'ninja' | 'shogun' = 'ninja') => {
+    const d = new TrainingDummy({ id, pos, kind } as never);
+    (d as unknown as { update: () => void }).update = () => {};
+    r.sim.add(d as unknown as Actor);
+    return d;
+  };
+  const exempt = (r: Rig) => [...(r.p as unknown as { passThrough: Set<number> }).passThrough];
+  const rad = (d: { bounds(): { min: { x: number; z: number }; max: { x: number; z: number } } }) => {
+    const b = d.bounds();
+    return Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
+  };
+  for (const bank of ['flat ground, a kill volume', 'a river bank over a submerged bed'] as const)
+    it(`${bank}: 2 cm of contact with a boss at the bank — he cannot reach its far side without a dodge`, () => {
+      const lvl = (l: Level) => {
+        flatLevel([])(l);
+        if (bank.startsWith('flat')) l.zones = [{ id: 9801, kind: 'killVolume', box: box3(0, -3, -10, 12, 4, 10) } as Zone];
+        else {
+          l.zones = [{ id: 9801, kind: 'deepWater', box: box3(0, -3, -10, 12, 4, 10) } as Zone];
+          l.terrain = terrainFromFn(-10, -10, 0.1, 201, 201, (x) => -Math.max(0, Math.min(2, x * 4)));
+          l.rivers = [{ points: [{ x: 2, y: -10 }, { x: 2, y: 10 }], widths: [4, 4], surfaceY: [0.4, 0.4], flow: 0 }] as never;
+        }
+      };
+      const r = rig({ x: -0.36, y: 0, z: 0 }, { level: lvl });
+      const boss = staticBody(r, 77, { x: -1.54, y: 0.001, z: 0 }, 'shogun');
+      const sum = BODY_SIZE.player.radius + rad(boss);
+      const overlap0 = sum - Math.hypot(r.p.pos.x - boss.pos.x, r.p.pos.z - boss.pos.z);
+      r.step({});
+      let closest = Infinity;
+      let inHazard = 0;
+      for (let i = 0; i < 60; i++) {
+        r.step({ yaw: -Math.PI / 2, down: ['forward', 'sprint'] });
+        closest = Math.min(closest, Math.hypot(r.p.pos.x - boss.pos.x, r.p.pos.z - boss.pos.z));
+        if (r.sim.physics.inZone(r.p.bounds(), 'killVolume') || r.sim.physics.inZone(r.p.body.hazardBox(r.sim.physics), 'deepWater')) inHazard++;
+      }
+      expect(closest).toBeGreaterThanOrEqual(sum - Math.max(0, overlap0) - 1e-3);
+      expect(r.p.pos.x, 'never on the far side').toBeGreaterThan(boss.pos.x);
+      expect(inHazard).toBe(0);
+    });
+  it('the bystander boss (its own push parallel to the bank) is never exempted — only the ninja that pushed toward the hazard', () => {
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.zones = [{ id: 9802, kind: 'killVolume', box: box3(0, -3, -10, 12, 4, 10) } as Zone];
+    };
+    const r = rig({ x: -0.36, y: 0, z: 0 }, { level: lvl });
+    staticBody(r, 77, { x: -0.36, y: 0.001, z: 0.22 }, 'shogun');
+    staticBody(r, 78, { x: -0.56, y: 0.001, z: 0 });
+    for (let i = 0; i < 10; i++) {
+      r.step({});
+      expect(exempt(r)).not.toContain(77);
+    }
+  });
+  it('the overlap with an exempt body cannot be deepened: walking straight at it never gets closer, walking away clears it', () => {
+    const lvl = (l: Level) => {
+      flatLevel([])(l);
+      l.zones = [{ id: 9803, kind: 'killVolume', box: box3(0, -3, -10, 12, 4, 10) } as Zone];
+    };
+    const r = rig({ x: -0.36, y: 0, z: 0 }, { level: lvl });
+    const boss = staticBody(r, 77, { x: -0.42, y: 0.001, z: 0 }, 'shogun');
+    r.step({});
+    expect(exempt(r)).toContain(77);
+    const d0 = Math.hypot(r.p.pos.x - boss.pos.x, r.p.pos.z - boss.pos.z);
+    for (let i = 0; i < 30; i++) {
+      r.step({ yaw: -Math.PI / 2, down: ['forward', 'sprint'] });
+      expect(Math.hypot(r.p.pos.x - boss.pos.x, r.p.pos.z - boss.pos.z)).toBeGreaterThanOrEqual(d0 - 1e-3);
+    }
+    r.run(60, { yaw: 0, down: ['forward'] });
+    expect(exempt(r)).toHaveLength(0);
+    expect(r.sim.physics.inZone(r.p.bounds(), 'killVolume')).toBe(false);
   });
 });
