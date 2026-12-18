@@ -53,6 +53,18 @@ export const DEPTH = {
   // C4. THROW AUTO-TARGET (plan §11.9): throws go to the lock, else the shared pickThrowTarget choice (led); off = the
   // old crosshair-biased throwDirection (kept for the before / after bench).
   throwAuto: true,
+
+  // V1 (measured): a heavy that saw another press during its start-up / active frames has no H → L link — the link
+  // rewards a deliberate follow-up, not alternating mash (MIXED-MASH 14 / 15 → see the STROKESVAR cohort).
+  linkMashGuard: true,
+
+  // §11.10a: a sprint / slide attack whose camera (or lock) bearing is more than this many degrees off the run's
+  // velocity is refused — the press is a plain swipe along the camera (Infinity: always turn and strike).
+  specialRefuseDeg: 100,
+
+  // V2.4: the slide cut's wedge follows the body, CLAMPED to ± this many degrees of the body's yaw on the cut's first
+  // active frame (a crawl that snaps the yaw to the stick must not turn one cut into a 360° attack)
+  slideCutTurnMax: 25,
 };
 export type DepthConfig = typeof DEPTH;
 /** Every switch off: today's sword (the bench's baseline). */

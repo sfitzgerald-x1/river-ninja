@@ -3,7 +3,16 @@
 import type { Actor, AnimState, HitKind, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { clamp, lerp } from '../../core/math';
-import { DROP } from '../shared/tuning';
+import { DROP, PHANTOM } from '../shared/tuning';
+
+/**
+ * No body to land on: an actor with `noBodyContact` (a vaulting henchman, a teleporting boss, a phantom mid-vanish)
+ * or one below PHANTOM.hittablePresence. The drop never measures clearance against it, never picks it as a dive
+ * target, never treats its head as a landing surface.
+ */
+export function bodyless(a: Actor): boolean {
+  return (a as { noBodyContact?: boolean }).noBodyContact === true || (a.view().presence ?? 1) < PHANTOM.hittablePresence;
+}
 
 export const DROP_ANIM: AnimState = 'dropAttack';
 export const DROP_LAND_ANIM: AnimState = 'dropLand';
@@ -30,7 +39,7 @@ export function airUnder(ctx: SimContext, self: Actor, feet: Vec3): Ground {
   const hit = ctx.physics.raycast(from, { x: feet.x, y: feet.y - 60, z: feet.z });
   let y = hit ? hit.point.y : feet.y - 60;
   for (const a of ctx.actors) {
-    if (a === self || !a.alive() || a.faction === self.faction) continue;
+    if (a === self || !a.alive() || a.faction === self.faction || bodyless(a)) continue;
     const b = a.bounds();
     if (feet.x < b.min.x || feet.x > b.max.x || feet.z < b.min.z || feet.z > b.max.z) continue;
     if (b.max.y <= feet.y + 0.05 && b.max.y > y) y = b.max.y;
@@ -45,9 +54,18 @@ export function airUnder(ctx: SimContext, self: Actor, feet: Vec3): Ground {
  * must not exceed the drop to its head) with nothing solid between the feet and its head.
  * `surfaceY` = the LANDING SURFACE: the ground / roof the target stands on (its feet), else the ground below.
  */
-export function diveTarget(ctx: SimContext, self: Actor, feet: Vec3, below: Vec3, lock: Actor | null): { to: Vec3; target: Actor | null; surfaceY: number } {
+export function diveTarget(ctx: SimContext, self: Actor, feet: Vec3, below: Vec3, lock: Actor | null, cone?: { yaw: number; half: number }): { to: Vec3; target: Actor | null; surfaceY: number } {
+  // B3 (V2.1): an UNLOCKED target is assisted only inside the camera cone (one straight below always qualifies)
+  const inCone = (a: Actor) => {
+    if (!cone) return true;
+    const dx = a.pos.x - feet.x;
+    const dz = a.pos.z - feet.z;
+    if (Math.hypot(dx, dz) < 0.5) return true;
+    const d = Math.atan2(dx, dz) - cone.yaw;
+    return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) <= cone.half + 1e-9;
+  };
   const ok = (a: Actor) => {
-    if (a === self || !a.alive() || a.faction === self.faction) return false;
+    if (a === self || !a.alive() || a.faction === self.faction || bodyless(a)) return false;
     const dx = a.pos.x - below.x;
     const dz = a.pos.z - below.z;
     const h = Math.hypot(dx, dz);
@@ -64,7 +82,7 @@ export function diveTarget(ctx: SimContext, self: Actor, feet: Vec3, below: Vec3
   if (!target) {
     let best = Infinity;
     for (const a of ctx.actors) {
-      if (!ok(a)) continue;
+      if (!ok(a) || !inCone(a)) continue;
       const d = Math.hypot(a.pos.x - below.x, a.pos.z - below.z);
       if (d < best) {
         best = d;

@@ -2,10 +2,18 @@
 // prints the tables; without MEASURE only a small smoke subset runs (the bench works, the bots behave).
 import { describe, expect, it } from 'vitest';
 import { createNinja } from '../enemies';
+import { createHeavy } from '../heavy';
+import { createArcher } from '../archer';
+import { HEAVY as HEAVY_T, STROKES } from '../shared/tuning';
 import { createPlayer } from '../player';
 import type { PlayerOptions } from '../shared/player';
-import { decentBot, diveLoopBot, fight, fromAbove, HEADER, slideLoopBot, sprintLoopBot, throwThenSword, withKnockdown, withOpener, hintFor, kiteBot, panicBot, row, runCohort, skilledBot, spamBot, type BotMaker, type FightOpts } from './bench';
+import { fixedLookBot, backKiterBot, circleMashBot, withHeavyPlay, decentBot, diveLoopBot, fight, fromAbove, HEADER, heavyMashBot, mixedMashBot, withPierce, withStrokes, slideLoopBot, sprintLoopBot, throwThenSword, withKnockdown, withOpener, hintFor, kiteBot, panicBot, row, runCohort, skilledBot, spamBot, type BotMaker, type FightOpts } from './bench';
 import { DEPTH, DEPTH_OFF, type DepthConfig } from './depth';
+import type { EnemySpawn } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { emptyInput } from '../../core/input';
+import type { Vec3 } from '../../core/math';
+import { AT, makeArena } from './testing';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const MEASURE = env.MEASURE === '1';
@@ -128,6 +136,162 @@ describe.skipIf(!MEASURE)('depth bench — tables (MEASURE=1; env ONLY=<variant 
     console.log(lines.join('\n'));
     expect(true).toBe(true);
   }, 1_800_000);
+  it('STROKES (V1): heavy-mash / mixed-mash, SKILLED with strokes; two heavy samurai (pierce shim); the heavy\'s risk', () => {
+    if (env.ONLY && !'STROKES'.startsWith(env.ONLY)) return;
+    Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true, footPlant: true });
+    const lines = ['── STROKES · 4-squad · 15 layouts (ALL ON)', HEADER];
+    for (const [name, bot] of [
+      ['HEAVY-MASH', heavyMashBot],
+      ['MIXED-MASH', mixedMashBot],
+      ['SPAM (reference)', spamBot],
+      ['SKILLED', skilledBot(hintFor())],
+      ['SKILLED + strokes', withStrokes(skilledBot(hintFor()))],
+    ] as [string, BotMaker][])
+      lines.push(row(name, runCohort({ ...base, bot, size: 4 })));
+    const heavy = withPierce(createHeavy, HEAVY_T.damageTaken);
+    lines.push('── two heavy samurai (createHeavy + a local pierce shim applying armourMul) · 15 layouts', HEADER);
+    for (const [name, bot] of [
+      ['SKILLED light-only', skilledBot(hintFor())],
+      ['SKILLED + strokes', withStrokes(skilledBot(hintFor()))],
+    ] as [string, BotMaker][])
+      lines.push(row(name, runCohort({ ...base, enemy: heavy, bot, size: 2 })));
+    Object.assign(DEPTH, DEFAULTS);
+    console.log(lines.join('\n'));
+    expect(true).toBe(true);
+  }, 1_800_000);
+  it('STROKESVAR (V1 tuning probes): MIXED-MASH and SKILLED + strokes under candidate STROKES changes', () => {
+    if (env.ONLY && !'STROKESVAR'.startsWith(env.ONLY)) return;
+    Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true, footPlant: true });
+    const H = STROKES.heavy as { chainStartup: number };
+    const L = STROKES.link as { from: number };
+    const keep = { chain: H.chainStartup, link: L.from };
+    const lines = ['── STROKESVAR · 4-squad · 15 layouts', HEADER];
+    for (const [name, chain, link] of [
+      ['as shipped', keep.chain, keep.link],
+      ['chainStartup = startup (0.28)', 0.28, keep.link],
+      ['no H→L link', keep.chain, 99],
+      ['both', 0.28, 99],
+      ['link mash guard (shipped)', keep.chain, keep.link],
+      ['NO mash guard', keep.chain, keep.link],
+    ] as [string, number, number][]) {
+      H.chainStartup = chain;
+      L.from = link;
+      DEPTH.linkMashGuard = name !== 'NO mash guard' && name !== 'as shipped';
+      lines.push(row(`MIXED · ${name}`, runCohort({ ...base, bot: mixedMashBot, size: 4 })));
+      lines.push(row(`SKILLED+str · ${name}`, runCohort({ ...base, bot: withStrokes(skilledBot(hintFor())), size: 4 })));
+    }
+    H.chainStartup = keep.chain;
+    L.from = keep.link;
+    Object.assign(DEPTH, DEFAULTS);
+    console.log(lines.join('\n'));
+    expect(true).toBe(true);
+  }, 1_800_000);
+  it('DIR (V2): back-slash kiter, circle-mash vs a lone blade, the heavy played right vs two heavy samurai', () => {
+    if (env.ONLY && !'DIR'.startsWith(env.ONLY)) return;
+    Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true, footPlant: true });
+    const lines = ['── DIR · 15 layouts (ALL ON)', HEADER];
+    lines.push(row('BACK-KITER · 4-squad', runCohort({ ...base, bot: backKiterBot, size: 4 })));
+    lines.push(row('SPAM · lone blade', runCohort({ ...base, bot: spamBot, size: 1 })));
+    lines.push(row('CIRCLE-MASH · lone blade', runCohort({ ...base, bot: circleMashBot, size: 1 })));
+    const heavy = withPierce(createHeavy, HEAVY_T.damageTaken);
+    lines.push(row('SKILLED light · 2 heavies', runCohort({ ...base, enemy: heavy, bot: skilledBot(hintFor()), size: 2 })));
+    lines.push(row('SKILLED heavy-play · 2 hv', runCohort({ ...base, enemy: heavy, bot: withHeavyPlay(skilledBot(hintFor())), size: 2 })));
+    Object.assign(DEPTH, DEFAULTS);
+    console.log(lines.join('\n'));
+    expect(true).toBe(true);
+  }, 1_800_000);
+  it('ARCHER (V2): time to the first hit on an archer 15 m away — walk + thrust, walk + plain swipe, sprint attack', () => {
+    if (env.ONLY && !'ARCHER'.startsWith(env.ONLY)) return;
+    Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true, footPlant: true });
+    const lines = ['── ARCHER · one alert archer 15 m ahead, 10 offsets; time from the start to the first blade hit (median), pips lost'];
+    for (const how of ['thrust', 'plain', 'sprint'] as const) {
+      const times: number[] = [];
+      let pips = 0;
+      for (let k = 0; k < 10; k++) {
+        const w = makeArena((o: PlayerOptions) => createPlayer(o), AT(-20 + (k - 5) * 0.3, -15), 0);
+        const ar = createArcher({ id: 940, kind: 'ninja', class: 'archer', pos: AT(-20, 0), yaw: Math.PI, groupId: 9 } as EnemySpawn, w.sim.level, { shuriken: w.kit.shuriken });
+        w.sim.add(ar);
+        w.settle(2);
+        ar.notice(w.sim.context(emptyInput(), FIXED_DT), { ...w.p.pos }, 'group');
+        const hp0 = w.p.health.hp;
+        let first = -1;
+        let pressed = false;
+        for (let s = 0; s < 600 && first < 0; s++) {
+          const d = Math.hypot(ar.pos.x - w.p.pos.x, ar.pos.z - w.p.pos.z);
+          const yaw = Math.atan2(ar.pos.x - w.p.pos.x, ar.pos.z - w.p.pos.z);
+          const fire = !pressed && (how === 'sprint' ? d <= 4.5 : how === 'thrust' ? d <= STROKES.thrust.reach + STROKES.thrust.lungeMax : d <= 3.0);
+          const i = w.input(how === 'sprint' ? ['forward', 'sprint'] : ['forward'], fire ? ['attack'] : []);
+          i.cameraYaw = yaw;
+          if (fire) pressed = true;
+          else if (pressed && w.kit.combat.phase() === 'idle') pressed = false; // re-arm after a whiff
+          w.step(i);
+          if (w.events('hit').some((h) => h.targetId === 940 && h.attackerId === w.p.id)) first = s * FIXED_DT;
+        }
+        if (first >= 0) times.push(first);
+        pips += hp0 - w.p.health.hp;
+      }
+      times.sort((a, b) => a - b);
+      lines.push(`${how.padEnd(7)}: first hit ${times.length ? times[Math.floor(times.length / 2)].toFixed(2) : '—'} s (${times.length} / 10 reached), pips lost ${pips} in total`);
+    }
+    Object.assign(DEPTH, DEFAULTS);
+    console.log(lines.join('\n'));
+    expect(true).toBe(true);
+  }, 600_000);
+  it('BEARING (§11.10a): the four bots under the camera-bearing rule, and a bot that never turns its camera (4-squad)', () => {
+    if (env.ONLY && !'BEARING'.startsWith(env.ONLY)) return;
+    Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true, footPlant: true });
+    const lines = ['── BEARING · 4-squad · 15 layouts (ALL ON)', HEADER];
+    lines.push(row('SPAM', runCohort({ ...base, bot: spamBot, size: 4 })));
+    lines.push(row('PANIC', runCohort({ ...base, bot: panicBot, size: 4 })));
+    lines.push(row('DECENT', runCohort({ ...base, bot: decentBot(hintFor()), size: 4 })));
+    lines.push(row('SKILLED', runCohort({ ...base, bot: skilledBot(hintFor()), size: 4 })));
+    lines.push(row('FIXED-LOOK mash', runCohort({ ...base, bot: fixedLookBot, size: 4 })));
+    Object.assign(DEPTH, DEFAULTS);
+    console.log(lines.join('\n'));
+    expect(true).toBe(true);
+  }, 1_800_000);
+  it('RISK (V1): a neutral heavy started 0 / 0.2 / 0.4 s into an alert blade\'s slash tell, 2.2 m away — who lands first', () => {
+    if (env.ONLY && !'RISK'.startsWith(env.ONLY)) return;
+    Object.assign(DEPTH, DEFAULTS, { whiffCost: true, rhythm: true, riposte: true, footPlant: true });
+    const lines = ['── RISK · one alert blade at 2.2 m, 12 trials per delay (the blade\'s own timing varies with its AI)'];
+    for (const delay of [0, 0.2, 0.4]) {
+      let heavyFirst = 0;
+      let interrupted = 0;
+      let none = 0;
+      for (let k = 0; k < 12; k++) {
+        const w = makeArena((o: PlayerOptions) => createPlayer(o), AT(-20, 0), 0);
+        const n = createNinja({ id: 900, kind: 'ninja', pos: AT(-20 + (k - 6) * 0.05, 2.2), yaw: Math.PI, groupId: 9 } as EnemySpawn, w.sim.level, { shuriken: w.kit.shuriken });
+        w.sim.add(n);
+        (n as unknown as { notice(c: unknown, at: Vec3, r: string): void }).notice(w.sim.context(emptyInput(), FIXED_DT), { ...w.p.pos }, 'group');
+        w.p.health.invuln = 0;
+        let t0 = -1;
+        for (let s = 0; s < 400 && t0 < 0; s++) {
+          w.step();
+          const v = n.view();
+          if (v.telegraph || v.anim === 'windup') t0 = s;
+        }
+        if (t0 < 0) {
+          none++;
+          continue;
+        }
+        w.step(emptyInput(), Math.round(delay / FIXED_DT));
+        w.step(w.input([], ['heavy' as never]));
+        let first: 'heavy' | 'blade' | null = null;
+        for (let s = 0; s < 60 && !first; s++) {
+          w.step();
+          if (w.events('playerDamaged').length) first = 'blade';
+          else if (w.events('hit').some((h) => h.targetId === 900 && h.attackerId === w.p.id)) first = 'heavy';
+        }
+        if (first === 'heavy') heavyFirst++;
+        else if (first === 'blade') interrupted++;
+        else none++;
+      }
+      lines.push(`delay ${delay.toFixed(1)} s: heavy lands first ${heavyFirst} / 12 · interrupted by the slash ${interrupted} / 12 · neither ${none}`);
+    }
+    Object.assign(DEPTH, DEFAULTS);
+    console.log(lines.join('\n'));
+    expect(true).toBe(true);
+  }, 600_000);
   it('kiting (back away + throw), baseline', () => {
     if (env.ONLY && !'KITE'.startsWith(env.ONLY)) return;
     console.log(table('BASELINE kite', 4, DEPTH_OFF, [['KITE', kiteBot]]));
