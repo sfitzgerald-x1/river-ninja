@@ -4,6 +4,7 @@ import { riverSample } from '../../core/physics';
 import { makeTestLevel } from '../../core/testLevel';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { ground, riverMesh } from './pigment';
+import { terrainTiles } from './tiles';
 
 // Geometry tests need no WebGL or canvas and protect the renderer → physics alignment.
 describe('ink terrain', () => {
@@ -41,6 +42,34 @@ describe('ink terrain', () => {
       edges.set(key, (edges.get(key) ?? 0) + 1);
     }
     expect(new Set(edges.values())).toEqual(new Set([2]));
+  });
+
+  it('partitions a large field without dropping triangles or duplicating attributes', () => {
+    const source = new T.Mesh(new T.PlaneGeometry(512, 512, 256, 256).rotateX(-Math.PI / 2), new T.MeshBasicMaterial());
+    const tiles = terrainTiles(source);
+    expect(tiles.length).toBeGreaterThan(1);
+    expect(tiles.reduce((sum, t) => sum + t.geometry.index!.count, 0)).toBe(source.geometry.index!.count);
+    const p = new T.Vector3();
+    for (const { geometry } of tiles) {
+      expect(geometry.attributes.position).toBe(source.geometry.attributes.position);
+      expect(geometry.attributes.normal).toBe(source.geometry.attributes.normal);
+      expect(geometry.boundingSphere!.radius).toBeLessThan(100);
+      for (const i of geometry.index!.array) {
+        if (!geometry.boundingBox!.containsPoint(p.fromBufferAttribute(geometry.attributes.position, i))) throw new Error('culled tile corner');
+      }
+      geometry.dispose();
+    }
+    source.geometry.dispose(); source.material.dispose();
+  });
+
+  it('stitches the near-vertical step at a sloped bend without raising the surface', () => {
+    const river = { points: [{ x: 0, y: -4 }, { x: 0, y: 0 }, { x: 4, y: 0 }], widths: [2, 2, 2], surfaceY: [2, 1, 0], flow: 1 };
+    const m = riverMesh(river, new T.Texture(), makeTestLevel().backdrop);
+    const ray = new T.Raycaster(new T.Vector3(.6, 1, -.25), new T.Vector3(0, 0, -1));
+    expect(ray.intersectObject(m)[0].point.z).toBeCloseTo(-.6, 5);
+    ray.ray.origin.y = 1.2;
+    expect(ray.intersectObject(m)[0].point.z).toBeCloseTo(-.8, 5);
+    m.material.dispose(); m.geometry.dispose();
   });
 
   it('matches riverSample on slopes, inner and outer bends, banks and round caps', () => {

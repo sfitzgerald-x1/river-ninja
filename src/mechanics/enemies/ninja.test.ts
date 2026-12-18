@@ -156,7 +156,7 @@ describe('group alert', () => {
     for (let i = 0; i < 120 && spotter.awareness() !== 'alert'; i++) w.step();
     expect(spotter.awareness()).toBe('alert');
     w.run(NINJA.shoutDelay * 0.5);
-    expect(deliverHit(w.ctx(), spotter, makeHit(w.player, spotter, { kind: 'swipe', damage: 99, knockback: 4 })).killed).toBe(true);
+    expect(deliverHit(w.ctx(), spotter, makeHit(w.player, spotter, { kind: 'swipe', damage: NINJA.hp, knockback: 4 })).killed).toBe(true);
     w.run(2);
     expect(w.awarenessOf(901)).toEqual([]);
     expect(w.awarenessOf(902)).toEqual([]);
@@ -198,7 +198,7 @@ describe('assassination', () => {
     expect(n.view().anim).toBe('assassinated');
     expect(w.events('awareness')).toEqual([]);
     expect(other.awareness()).toBe('unaware');
-    expect(n.receiveHit(makeHit(w.player, n, { kind: 'swipe', damage: 10, knockback: 0 }), w.ctx())).toBe(NO_HIT);
+    expect(n.receiveHit(makeHit(w.player, n, { kind: 'swipe', damage: NINJA.hp - 1, knockback: 0 }), w.ctx())).toBe(NO_HIT);
   });
 });
 
@@ -231,8 +231,13 @@ describe('melee', () => {
 
   it('exposes the wind-up through view(): alerted → windup progress → attack → recover', () => {
     const w = duel();
-    const seen: { anim: string; p: number }[] = [];
-    w.run(1.6, emptyInput(), () => seen.push({ anim: w.ninjas[0].view().anim, p: w.ninjas[0].view().animProgress }));
+    const seen: { anim: string; p: number; telegraph: string | undefined }[] = [];
+    w.run(1.6, emptyInput(), () => {
+      const v = w.ninjas[0].view();
+      seen.push({ anim: v.anim, p: v.animProgress, telegraph: v.telegraph });
+    });
+    // CharacterView.telegraph: 'slash' exactly while winding up the slash, undefined otherwise
+    for (const f of seen) expect(f.telegraph).toBe(f.anim === 'windup' ? 'slash' : undefined);
     const anims = seen.map((s) => s.anim);
     expect(anims).toContain('alerted');
     const iw = anims.indexOf('windup');
@@ -291,7 +296,7 @@ describe('melee', () => {
     for (let i = 0; i < 120 && w.events('enemyTelegraph').length === 0; i++) w.step();
     w.run(0.1);
     expect(n.debug().action).toBe('windup');
-    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 10, knockback: 4 }));
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: NINJA.hp - 1, knockback: 4 }));
     expect(n.debug().action).toBe('hurt');
     expect(squadFor(w.sim.physics, 1).melee.has(n.id)).toBe(false);
     const t0 = w.sim.time;
@@ -309,7 +314,7 @@ describe('melee', () => {
     expect(n.view().anim).toBe('stagger');
     w.run(NINJA.staggerTime * 0.5);
     expect(n.view().anim).toBe('stagger');
-    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 99, knockback: 4 }));
+    deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: NINJA.hp, knockback: 4 }));
     w.run(NINJA.corpseTime + 0.1);
     expect(n.alive()).toBe(false);
     expect(n.view().anim).toBe('dead');
@@ -401,11 +406,13 @@ describe('throwing', () => {
     const w = setup([spawn(900, at(10, 0, 36), PI)], at(10, 5, 28));
     w.run(0.1);
     w.ninjas[0].notice(w.ctx(), w.player.pos, 'group');
-    const seen: { anim: string; p: number; aim: boolean; t: number }[] = [];
+    const seen: { anim: string; p: number; aim: boolean; t: number; telegraph: string | undefined; action: string }[] = [];
     w.run(5, emptyInput(), () => {
       const v = w.ninjas[0].view();
-      seen.push({ anim: v.anim, p: v.animProgress, aim: v.aim !== null, t: w.sim.time });
+      seen.push({ anim: v.anim, p: v.animProgress, aim: v.aim !== null, t: w.sim.time, telegraph: v.telegraph, action: w.ninjas[0].debug().action });
     });
+    for (const f of seen) expect(f.telegraph).toBe(f.action === 'throwWindup' ? 'throw' : f.action === 'windup' ? 'slash' : undefined);
+    expect(seen.some((f) => f.telegraph === 'throw')).toBe(true);
     const tel = w.events('enemyTelegraph', (p) => p.kind === 'throw')[0];
     const wind = seen.filter((s) => s.anim === 'windup' && s.t >= tel.time && s.t <= tel.time + NINJA.throwTelegraph + 1e-6);
     expect(wind[0].p).toBeLessThan(0.1);

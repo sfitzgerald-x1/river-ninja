@@ -147,9 +147,6 @@ export class InkVfx implements VfxSystem {
     const actor = this.actor(e.targetId);
     if (e.killed) {
       this.cancel('mark', e.targetId); this.cancel('tell', e.targetId); this.cancel('charge', e.targetId);
-    } else if (actor?.kind === 'ninja') {
-      // Hit-stop may retain the previous windup pose. Armoured bosses can keep attacking.
-      this.cancel('tell', e.targetId);
     }
     const color = actor?.kind === 'shogun' ? gold : actor?.kind === 'player' || e.targetId === 1 ? ink : red;
     const power = e.killed ? 1.65 : e.heavy ? 1.3 : 1;
@@ -398,7 +395,8 @@ export class InkVfx implements VfxSystem {
       if (s.age >= s.life) { s.life = 0; continue; }
       if (s.type === 'mark' || s.type === 'charge' || s.type === 'tell') {
         const actor = this.actor(s.id);
-        if (s.type === 'tell' && actor?.anim !== 'windup') { s.life = 0; continue; }
+        // Flinch immunity and armour can preserve an attack through a hit. Trust the current view.
+        if (s.type === 'tell' && !actor?.telegraph && actor?.anim !== 'windup') { s.life = 0; continue; }
         if ((actor && actor.hp <= 0) || (s.type === 'charge' && s.age > 0.1 && actor?.anim !== 'chargeWindup')) {
           s.life = 0; continue;
         }

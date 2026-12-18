@@ -4,6 +4,7 @@ import type { CharacterView, GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { v3 } from '../../core/math';
 import { InkVfx } from './index';
+import { Stamp } from './ink';
 
 const pos = v3(3, 2, 1);
 const up = v3(0, 1, 0);
@@ -55,6 +56,7 @@ describe('InkVfx', () => {
     expect(Math.abs(args.getW(third))).toBeGreaterThan(Math.abs(args.getW(first)));
     expect(Math.abs(args.getW(air))).toBeGreaterThan(Math.abs(args.getW(first)));
     vfx.update(0.11, [], 0.25);
+    expect(cores()).toEqual([first, third, air]);
     expect(args.getX(first)).toBeGreaterThan(0); expect(args.getX(first)).toBeLessThan(1);
     vfx.update(0.15, [], 0.4); expect(ribbons.count).toBe(0);
   });
@@ -164,14 +166,41 @@ describe('InkVfx', () => {
     vfx.update(0.54, actors, 20.85); expect(stamps.count).toBe(0);
   });
 
-  it.each(['ninja', 'shogun'] as const)('handles nonlethal hits during %s windup before a new pose arrives', kind => {
+  it.each(['ninja', 'shogun'] as const)('keeps a protected %s warning through a light hit until the strike', kind => {
     const { bus, vfx, stamps } = harness();
-    const actors = [windup(kind)];
-    bus.emit('enemyTelegraph', { enemyId: 2, pos, kind: 'slash', duration: 1 });
-    vfx.update(0.1, actors, 0.1); expect(stamps.count).toBe(2);
+    const actor = windup(kind);
+    if (kind === 'ninja') actor.telegraph = 'slash';
+    bus.emit('enemyTelegraph', { enemyId: 2, pos, kind: actor.telegraph ?? 'slam', duration: 1 });
+    vfx.update(0.1, [actor], 0.1); expect(stamps.count).toBe(2);
     bus.emit('hit', { attackerId: 1, targetId: 2, pos, damage: 1, kind: 'swipe', dir: up, killed: false, heavy: false });
-    // Hit particles expire in real time; the unchanged simulation view is still winding up.
-    vfx.update(0.61, actors, 0.1); expect(stamps.count).toBe(kind === 'shogun' ? 2 : 0);
+    // Let the impact flash expire during hit-stop without advancing the attack.
+    vfx.update(0.61, [actor], 0.1); expect(stamps.count).toBe(2);
+    vfx.update(0.2, [actor], 0.3); expect(stamps.count).toBe(2);
+    actor.telegraph = undefined; actor.anim = 'attack';
+    vfx.update(0.01, [actor], 0.31); expect(stamps.count).toBe(0);
+  });
+
+  it.each(['interrupted', 'killed'] as const)('immediately clears the %s ninja’s tell amid hit particles', outcome => {
+    const { bus, vfx, stamps } = harness();
+    const actor = windup(); actor.telegraph = 'slash';
+    bus.emit('enemyTelegraph', { enemyId: 2, pos, kind: 'slash', duration: 1 });
+    vfx.update(0.1, [actor], 0.1); expect(stamps.count).toBe(2);
+    const killed = outcome === 'killed';
+    bus.emit('hit', { attackerId: 1, targetId: 2, pos, damage: killed ? 4 : 1, kind: 'swipe', dir: up, killed, heavy: false });
+    // A lethal event must win even before the last view updates.
+    if (!killed) { actor.telegraph = undefined; actor.anim = 'hurt'; }
+    vfx.update(0, [actor], 0.1);
+    const args = stamps.geometry.getAttribute('params');
+    for (let i = 0; i < stamps.count; i++) expect(args.getY(i)).not.toBe(Stamp.Star);
+  });
+
+  it('honours the explicit throw telegraph outside the windup pose', () => {
+    const { bus, vfx, stamps } = harness();
+    const actor = windup(); actor.telegraph = 'throw'; actor.anim = 'throw';
+    bus.emit('enemyTelegraph', { enemyId: 2, pos, kind: 'throw', duration: 1 });
+    vfx.update(0.1, [actor], 0.1); expect(stamps.count).toBe(2);
+    actor.telegraph = undefined;
+    vfx.update(0, [actor], 0.1); expect(stamps.count).toBe(0);
   });
 
   it.each(['hurt', 'stagger', 'despawn'] as const)('drops both warning stamps on %s even in hit-stop', state => {

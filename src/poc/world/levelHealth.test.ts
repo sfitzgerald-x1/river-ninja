@@ -1,11 +1,10 @@
 // Level health of the river valley with the REAL mechanics: ninja squads, both shoguns, the player motor driving the
 // declared main route, the ambush perches, and the fort gates. In-memory (no browser).
 import { describe, expect, it } from 'vitest';
-import type { Actor, EnemySpawn, Fort, Level, Solid } from '../../core/contract';
+import type { Actor, EnemySpawn, Fort, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
-import { box3, boxContainsXZ, yawOf, type Box3, type Vec3 } from '../../core/math';
-import { PhysicsWorld } from '../../core/physics';
+import { box3, boxContainsXZ, yawOf, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { createShogun, type Shogun } from '../../mechanics/boss';
 import { createCombatKit } from '../../mechanics/combat';
@@ -15,6 +14,7 @@ import { spawnEnemies } from '../../mechanics/shared/enemy';
 import { findAssassinationTarget } from '../../mechanics/shared/perception';
 import { SHOGUN } from '../../mechanics/shared/tuning';
 import { AMBUSH_PERCHES, buildRiverValley, MAIN_ROUTE, polyDist, type RoutePoint } from '../../world';
+import { walksOutOfFort } from '../../world/testkit';
 import { driveRoute } from './routeDriver';
 
 const level = buildRiverValley();
@@ -255,8 +255,9 @@ describe('level health with real actors', () => {
     for (const f of level.forts) {
       expect(f.gate, `fort ${f.id} gate`).toBeTruthy();
       const boss = level.spawns.enemies.find((e) => e.id === f.bossSpawnId)!;
-      expect(escapes(level, f, boss.pos, true), `fort ${f.id} closed`).toBe(false);
-      expect(escapes(level, f, boss.pos, false), `fort ${f.id} open`).toBe(true);
+      expect(walksOutOfFort(level, f, boss.pos, true), `fort ${f.id} closed`).toBe(false);
+      expect(walksOutOfFort(level, f, boss.pos, false), `fort ${f.id} open`).toBe(true);
+      console.log(`fort ${f.id} (${f.name}) gate box: ${JSON.stringify(f.gate)}`);
     }
   });
 });
@@ -287,40 +288,4 @@ function ambushRoute(f: Fort, sh: Actor, perch: Vec3): RoutePoint[] {
     { x: roof, z: perch.z },
     { x: perch.x, z: perch.z },
   ];
-}
-
-/** Flood fill on a 0.5 m grid from `start` over standable ground (steps ≤ 0.4 m): does it leave the fort's bounds? */
-function escapes(lv: Level, f: Fort, start: Vec3, gateClosed: boolean): boolean {
-  const solids = gateClosed && f.gate ? [...lv.solids, { id: 999999, box: f.gate, material: 'wood' as const, tag: 'gate' }] : lv.solids;
-  const phys = new PhysicsWorld({ ...lv, solids });
-  const B: Box3 = f.bounds;
-  const step = 0.5;
-  const key = (i: number, j: number) => `${i},${j}`;
-  const seen = new Set<string>();
-  const q: [number, number, number][] = [[0, 0, start.y - 0.02]];
-  seen.add(key(0, 0));
-  while (q.length) {
-    const [i, j, y] = q.shift()!;
-    const x = start.x + i * step;
-    const z = start.z + j * step;
-    if (x < B.min.x || x > B.max.x || z < B.min.z || z > B.max.z) return true;
-    for (const [di, dj] of [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ]) {
-      const k = key(i + di, j + dj);
-      if (seen.has(k)) continue;
-      const nx = x + di * step;
-      const nz = z + dj * step;
-      const g = phys.groundHeight(nx, nz, y + 0.41).y;
-      if (g > y + 0.41 || g < y - 1) continue;
-      if (phys.querySolids(box3(nx - 0.3, g + 0.41, nz - 0.3, nx + 0.3, g + 1.7, nz + 0.3)).length) continue;
-      seen.add(k);
-      q.push([i + di, j + dj, g]);
-    }
-    if (seen.size > 60000) return true;
-  }
-  return false;
 }

@@ -8,6 +8,14 @@ Design for a moving third-person camera. Use ink wash for palette and surface fi
 * **Traversal.** Match the collision box, especially the flat cap. Separate pale tops from ink-dark edges, notch scalable faces with light dry strokes, and keep overhangs small. Grass describes a hide volume, not a solid. Leave the bottom centre of the chase view quiet. Check against the T overlay in motion and with post off.
 * **Cast.** The player is the blackest connected mass with the brightest vermilion scarf (#d11a14); alternate a sliver of warm paper against dark surroundings. Enemies use #c8231c / #7c0f0b, black scarves. The shogun alone owns #e3b21c / #9a7108 plate and the crescent. Reserve eye-white, gold and red flashes for signals. Avoid filling red architecture near combat.
 
+## Inspect the integrated valley
+
+`pages/world-art.html?valley=spawn` uses `buildRiverValley()` without dressing the range. Use **G / V** to cycle `spawn`, `village`, `river`, `bridge`, `terraces`, `trunks`, `bamboo`, `canes`, `fort`, `gate`, `gorge`, `falls`, `plateau`; **Q** frames `vista`. Each name works as the `valley` query value. The chase stops use `ThirdPersonCamera` (6.5 m subject to actual obstructions), a static player scale sample and no simulation. **Tab** toggles door visuals (on revisions without `Fort.gate`, add `&door` to preview using the first entrance as a fixture); **T** shows nearby solid bounds, including closed doors. **X** shows the guide. Add `&stats` for full-frame Three draw calls and triangles (including shadow and post passes) and the last 12 animation-frame intervals. This measures browser cadence, not GPU time. Use `game.html` for live mechanics and characters.
+
+Terrain follows the contract's five paint values. Contact, gate tracks and petal catchments share one level-space map. Keep scuffs small and irregular near the player; paths stay warmer than fields. `Fort.gate` is the exact closed door extent; call `world.setGateClosed(fortId, closed)` from `GameEvents.gate`, never from a guess at boss state. The two leaves take 0.25 s to slide, reversible during travel. `GateController` alone handles collision.
+
+At `?valley=trunks` and `?valley=canes`, press **T** to inspect tree pairing. An upright `trunk` solid supplies the bark directly from its box. Matching pine, blossom or bamboo decor at its X/Z adds only the crown, never a second scaled trunk. Keep this centre shared when moving trees. Width and height come from the solid; yaw and scale apply to the branches. A horizontal fallen log remains independent. Unpaired trees are scenery, not obstacles.
+
 ## Shared API · `src/render/ink`
 
 ```ts

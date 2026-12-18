@@ -3,7 +3,9 @@ import type { Level, WorldRenderer } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { contact } from './contact';
 import { Forms } from './forms';
-import { Grove, treeKey } from './grove';
+import { SlidingGate } from './gate';
+import { terrainTiles } from './tiles';
+import { Grove } from './grove';
 import { ground, inkField, riverMesh, washMaterial } from './pigment';
 import { mountains, skydome, mist } from './sky';
 
@@ -11,6 +13,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private root = new T.Group();
   private sky?: T.Mesh;
   private grove?: Grove;
+  private gates = new Map<number, SlidingGate>();
   private sun?: T.DirectionalLight;
   private sunOffset = new T.Vector3();
   private animated: T.ShaderMaterial[] = [];
@@ -40,9 +43,10 @@ export class InkWorldRenderer implements WorldRenderer {
     this.root.add(new T.HemisphereLight('#fffaf2', '#9dafc0', 1.96), sun, sun.target, this.sky, ...mountains(level));
     const wash = washMaterial(field, b, true);
     Object.assign(wash.uniforms, contact(level));
-    const terrain = ground(level.terrain, wash);
-    terrain.receiveShadow = true;
-    this.root.add(terrain);
+    for (const tile of terrainTiles(ground(level.terrain, wash))) {
+      tile.receiveShadow = true;
+      this.root.add(tile);
+    }
     // Bucket references first, then expand just one cell's vertices at a time.
     const batches = new Map<string, Array<(forms: Forms) => void>>();
     function batch(p: Vec3, draw: (forms: Forms) => void) {
@@ -50,30 +54,26 @@ export class InkWorldRenderer implements WorldRenderer {
       if (!batches.has(key)) batches.set(key, []);
       batches.get(key)!.push(draw);
     }
-    // A co-located tree is the art for its trunk collider, not a second pole.
-    const trees = new Set(level.decor.filter(d => ['pine', 'blossom', 'bamboo'].includes(d.kind))
-      .map(d => treeKey(d.pos.x, d.pos.z)));
-    const trunks = new Set<string>();
-    for (const s of level.solids) {
-      const { min, max } = s.box;
-      if (s.tag === 'trunk') {
-        const key = treeKey((min.x + max.x) / 2, (min.z + max.z) / 2);
-        if (trees.has(key)) { trunks.add(key); continue; }
-      }
-      batch(min, f => f.solid(s));
-    }
+    // The solid owns the complete contact surface. Paired decor contributes
+    // branches only; changing its scale, yaw or LOD must never move the bark.
+    for (const s of level.solids) batch(s.box.min, f => f.solid(s));
     for (const d of level.decor) {
       if (!['pine', 'bamboo', 'blossom', 'grass', 'reeds', 'mist'].includes(d.kind)) batch(d.pos, f => f.decor(d));
     }
     for (const z of level.zones) if (z.kind === 'climb') batch(z.box.min, f => f.ladder(z));
-    const formMaterial = batches.size ? washMaterial(field, b) : null, forms = new Forms();
+    const formMaterial = batches.size || level.forts.some(f => f.gate) ? washMaterial(field, b) : null, forms = new Forms();
+    for (const { id, gate } of level.forts) if (gate) {
+      const door = new SlidingGate(gate, formMaterial!);
+      this.gates.set(id, door);
+      this.root.add(...door.leaves);
+    }
     for (const draws of batches.values()) {
       for (const draw of draws) draw(forms);
       const mesh = forms.mesh(formMaterial!);
       mesh.receiveShadow = mesh.castShadow = true;
       this.root.add(mesh);
     }
-    this.grove = new Grove(level, trunks);
+    this.grove = new Grove(level);
     for (const mesh of this.grove.meshes) this.root.add(mesh);
     for (const m of [...level.rivers.map(r => riverMesh(r, field, b)), mist(level, field)]) {
       m.receiveShadow = true;
@@ -82,7 +82,13 @@ export class InkWorldRenderer implements WorldRenderer {
     scene.add(this.root);
   }
 
-  update(camera: T.PerspectiveCamera, time: number, _dt: number) {
+  setGateClosed(fortId: number, closed: boolean) {
+    const gate = this.gates.get(fortId);
+    if (gate) gate.closed = closed;
+  }
+
+  update(camera: T.PerspectiveCamera, time: number, dt: number) {
+    for (const gate of this.gates.values()) gate.update(dt);
     this.sky?.position.copy(camera.position);
     this.grove?.update(camera.position);
     if (this.sun) {
@@ -112,7 +118,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const item of resources) item.dispose();
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined;
-    this.root.clear(); this.animated = []; this.sky = undefined;
+    this.gates.clear(); this.root.clear(); this.animated = []; this.sky = undefined;
     this.restore?.(); this.restore = undefined;
   }
 }

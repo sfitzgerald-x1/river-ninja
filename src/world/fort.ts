@@ -182,7 +182,7 @@ export function fort(b: LevelBuilder, o: FortOpts): FortResult {
       bounds.max[k] = Math.max(bounds.max[k], s.box.max[k]);
     }
   }
-  // the door box: exactly the gate opening (full width, threshold to lintel, the wall's thickness)
+  // the door box (Fort.gate): exactly the gate opening — full width, threshold to lintel, the wall's thickness
   const f: Fort = { id: o.id, name: o.name, bounds, courtyard, entrances, bossSpawnId: boss.id, gate: box3(gateBox.min.x, gateBox.min.y, gateBox.min.z, gateBox.max.x, gateBox.max.y, gateBox.max.z) };
   b.forts.push(f);
   return { fort: f, outer: rectXZ(x0, z0, x1, z1), inner, gateOutside, wallTop: H };

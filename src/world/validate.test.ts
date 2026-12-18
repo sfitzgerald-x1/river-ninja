@@ -70,6 +70,18 @@ const expectProblem = (fn: (l: Level) => void, re: RegExp) => {
 };
 
 describe('validateLevel', () => {
+  it('forts: every ground-level gate opening has a Fort.gate box that plugs it exactly', () => {
+    expectProblem((l) => delete l.forts[0].gate, /gate opening but no Fort\.gate/);
+    expectProblem((l) => (l.forts[0].gate!.max.y -= 1), /gap next to the gate/);
+    expectProblem((l) => (l.forts[0].gate!.max.y += 0.5), /gate overlaps solid .* \(gate\)/);
+    expectProblem((l) => {
+      const g = l.forts[0].gate!;
+      const d = l.forts[0].courtyard.min.z - g.max.z + 0.3;
+      g.min.z += d;
+      g.max.z += d;
+    }, /gate box intrudes into the courtyard|gap next to the gate/);
+  });
+
   it('trees: collision = the visible trunk (one centred, sized, grounded trunk per tree; saplings exempt)', () => {
     const l = mini();
     const trunks = l.solids.filter((s) => s.tag === 'trunk');
@@ -101,12 +113,6 @@ describe('validateLevel', () => {
   it('accepts a well-formed level', () => {
     expect(validateLevel(mini())).toEqual([]);
     expect(validateLevel(mini(), { fine: true, hazardStretch: () => true })).toEqual([]);
-  });
-
-  it('forts: every ground-level gate opening has a Fort.gate box that plugs it', () => {
-    expectProblem((l) => delete l.forts[0].gate, /gate opening but no Fort\.gate/);
-    expectProblem((l) => (l.forts[0].gate!.max.y -= 1), /gap next to the gate/);
-    expectProblem((l) => (l.forts[0].gate!.max.y += 0.5), /gate overlaps solid .* \(gate\)/);
   });
 
   it('deep water is a hazard only where the level says so (swimmable elsewhere)', () => {
