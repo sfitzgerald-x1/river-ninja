@@ -336,12 +336,14 @@ export class Forms {
     for (let y = .18; y < h; y += .35) this.box('#96816a', 0, y, 0, w, .07, .07);
   }
 
-  mesh(material: T.Material) {
+  mesh(material: T.Material) { return new T.Mesh(this.geometry(), material); }
+
+  geometry() {
     const g = new T.BufferGeometry();
     g.setAttribute('position', new T.Float32BufferAttribute(this.points, 3));
     g.setAttribute('color', new T.Uint8BufferAttribute(this.colors, 4, true));
     g.setIndex(this.indices);
     this.points = []; this.colors = []; this.indices = [];
-    return new T.Mesh(g, material);
+    return g;
   }
 }

@@ -1,0 +1,74 @@
+import * as T from 'three';
+import { expect, it } from 'vitest';
+import { makeTestLevel } from '../../core/testLevel';
+import { box3 } from '../../core/math';
+import { Grove } from './grove';
+import { SHADOW_LAYER, Stem, StemBatches } from './stems';
+
+const tree = (x: number, z: number, bamboo = false) => ({
+  id: z, tag: 'trunk', material: bamboo ? 'bamboo' as const : 'wood' as const,
+  box: box3(x - .38, -.6, z - .38, x + .38, 6, z + .38),
+});
+
+function release(meshes: T.InstancedMesh[]) {
+  for (const m of meshes) m.dispose();
+  for (const g of new Set(meshes.map(m => m.geometry))) g.dispose();
+  for (const material of new Set(meshes.map(m => m.material as T.Material))) material.dispose();
+}
+
+it('compacts a common crown and bark set on stationary turns, zoom and frustum edges', () => {
+  const level = makeTestLevel();
+  level.zones = [];
+  level.solids = [tree(0, -205), tree(0, 205), tree(80, -205), tree(240, -205)];
+  level.decor = level.solids.map(({ box: { min } }, id) => ({
+    id, kind: 'pine', pos: { x: min.x + .38, y: 0, z: min.z + .38 }, scale: 1, seed: 1, yaw: .4,
+  }));
+  const grove = new Grove(level), camera = new T.PerspectiveCamera(60, 1, .1, 600);
+  const batches = new StemBatches(grove.stems, new T.MeshBasicMaterial(), new T.Vector3(1, 1, 0));
+  const crown = grove.meshes.find(m => m.name === 'pine-horizon')!;
+  const bark = batches.meshes.find(m => m.name === 'bark-far')!;
+  function check(expected: number[]) {
+    expect(grove.update(camera)).toBe(true);
+    expect(grove.update(camera)).toBe(false);
+    batches.update(camera.position);
+    for (const m of [crown, bark]) {
+      expect(m.count).toBe(expected.length);
+      for (const [i, id] of expected.entries()) {
+        const matrix = new T.Matrix4(); m.getMatrixAt(i, matrix);
+        expect(matrix.elements[12]).toBeCloseTo(level.decor[id].pos.x, 4);
+        expect(matrix.elements[14]).toBeCloseTo(level.decor[id].pos.z, 4);
+      }
+    }
+  }
+  check([0, 2]);
+  camera.rotation.y = Math.PI; check([1]);
+  camera.rotation.y = 0; camera.zoom = 2; camera.updateProjectionMatrix(); check([0]);
+  // The bark is outside the view by a metre, but the crown can overlap it.
+  camera.zoom = Math.tan(Math.PI / 6) * 205 / 79; camera.updateProjectionMatrix(); check([0, 2]);
+  release([...grove.meshes, ...batches.meshes]);
+});
+
+it('retains near off-camera casters and uses only sun-layer proxies beyond 28 m', () => {
+  const entries = [tree(0, 12), tree(0, 33, true), tree(0, 120)].map(s => new Stem(s));
+  for (const stem of entries) stem.visible = false;
+  const batches = new StemBatches(entries, new T.MeshBasicMaterial(), new T.Vector3(0, 1, 0));
+  const find = (name: string) => batches.meshes.find(m => m.name === name)!;
+  batches.update(new T.Vector3());
+  expect(find('bark-near').count).toBe(1);
+  expect(find('bark-near').castShadow).toBe(true);
+  expect(find('canes-far').count).toBe(0);
+  const proxy = find('stem-shadow');
+  expect(proxy.count).toBe(1);
+  expect(proxy.layers.isEnabled(0)).toBe(false);
+  expect(proxy.layers.isEnabled(SHADOW_LAYER)).toBe(true);
+  expect(proxy.geometry.index!.count / 3).toBe(12);
+  entries[1].visible = true;
+  batches.update(new T.Vector3());
+  expect(find('canes-far').count).toBe(1);
+  expect(find('canes-far').castShadow).toBe(false);
+  batches.update(new T.Vector3(0, 0, 29));
+  expect(find('canes-near').count).toBe(1);
+  expect(find('canes-far').count).toBe(0);
+  expect(proxy.count).toBe(0);
+  release(batches.meshes);
+});
