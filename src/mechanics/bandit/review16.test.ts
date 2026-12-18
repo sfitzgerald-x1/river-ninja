@@ -1,19 +1,13 @@
 // K8b.4 — support over his FULL FOOTPRINT in every sweep he makes himself: the step-in never buries his feet in a kerb
 // (it mounts it legally or stops short), and an open slope never wall-stuns a charge — only a real wall does.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { box3, distXZ } from '../../core/math';
 import { BANDIT_KING } from '../shared/tuning';
-import { applyIntendedKing } from './bots';
 import { at, flatLevel, setup, setupReal } from './kingkit';
 
 const DT = FIXED_DT;
 const K = BANDIT_KING;
-let restore: () => void = () => {};
-beforeAll(() => {
-  restore = applyIntendedKing();
-});
-afterAll(() => restore());
 
 describe('K8b.4: the step-in and a 34 cm kerb', () => {
   const kerb = () => flatLevel([{ id: 99_101, box: box3(-4, 0, 0, 4, 0.34, 5), material: 'stone', tag: 'kerb' }]);
@@ -95,4 +89,42 @@ describe('K8b.4: an open slope never stuns a charge; a real wall on a slope does
     expect(w.events('wallContact', (e) => e.id === k.id)).toHaveLength(1);
     expect(k.pos.z).toBeLessThanOrEqual(-4 + K.radius + 0.2); // within one sweep sub-step of contact
   });
+});
+
+describe('K8b.5: support over the WHOLE footprint — a kerb between the probe points still carries him', () => {
+  const kerbs = {
+    'an offset kerb strip (x 0.34–0.65)': () => flatLevel([{ id: 99_201, box: box3(0.34, 0, 0, 0.65, 0.34, 2), material: 'stone', tag: 'kerb' }]),
+    'a kerb that only catches his footprint\'s edge (x 0.74–3)': () => flatLevel([{ id: 99_202, box: box3(0.74, 0, 0, 3, 0.34, 2), material: 'stone', tag: 'kerb' }]),
+  };
+  for (const [name, lvl] of Object.entries(kerbs)) {
+    it(`${name}: a natural engage — 0 embedded ticks (the per-tick body check), grounded`, () => {
+      const w = setup([{ id: 900, kind: 'shogun', boss: 'banditKing', pos: at(0, 0, -0.82), yaw: 0, groupId: 9 }], at(0, 0, 1.95), lvl(), Math.PI, { henchmen: false });
+      const k = w.king();
+      let flurry = 0;
+      const notGrounded: string[] = [];
+      for (let i = 0; i < Math.round(3 / DT); i++) {
+        Object.assign(w.player.pos, at(0, 0, 1.95));
+        w.step(); // checkBodies throws if he is ever inside the kerb
+        if (k.currentState() === 'tell' || k.currentState() === 'swing') flurry++;
+        if (i > 0 && !k.view().grounded && k.currentState() !== 'leap') notGrounded.push(`${i}:${k.currentState()}@${k.pos.y.toFixed(3)}`);
+        (w.player as unknown as { health: { hp: number; max: number } }).health.hp = (w.player as unknown as { health: { max: number } }).health.max;
+      }
+      console.log(`[k8b.5] ${name}: flurry ticks ${flurry}, not grounded ${notGrounded.slice(0, 6).join(' ') || 'none'}`);
+      expect(flurry).toBeGreaterThan(0);
+      expect(notGrounded).toEqual([]);
+    });
+    it(`${name}: a charge along the same line from z −7 — 0 embedded ticks`, () => {
+      const w = setup([{ id: 900, kind: 'shogun', boss: 'banditKing', pos: at(0, 0, -7), yaw: 0, groupId: 9 }], at(0, 0, 1.95), lvl(), Math.PI, { henchmen: false });
+      w.run(0.05);
+      const k = w.king();
+      expect(k.debugStartAttack('charge', w.ctx())).toBe(true);
+      let charged = false;
+      for (let i = 0; i < Math.round(2.5 / DT); i++) {
+        if (charged) Object.assign(w.player.pos, at(-6, 0, 1.95));
+        w.step();
+        if (k.currentState() === 'charge') charged = true;
+      }
+      expect(charged).toBe(true);
+    });
+  }
 });

@@ -1,22 +1,16 @@
 // K8b.1 — the review of K8b: the CHARGE connects by BODY CONTACT (his footprint swept along the step's travel, + 0.1 m);
 // the flurry's STEP-IN never enters a living body and is the only travel of the tell (no approach velocity carried in);
-// a player hugging him is still hit (no dead zone inside blade reach). All with the intended tuning (bots.INTENDED_KING).
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+// a player hugging him is still hit (no dead zone inside blade reach). On the shared BANDIT_KING numbers.
+import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { box3, distXZ } from '../../core/math';
 import { BANDIT_KING } from '../shared/tuning';
-import { applyIntendedKing } from './bots';
 import { KING_AI } from './king';
 import { at, flatLevel, setup, setupReal, spawn } from './kingkit';
 
 const DT = FIXED_DT;
 const K = BANDIT_KING;
 const KING_R = K.radius;
-let restore: () => void = () => {};
-beforeAll(() => {
-  restore = applyIntendedKing();
-});
-afterAll(() => restore());
 
 /** A charge from `d` m at a standing player; returns the centre-to-centre distance at each of his hits. */
 function chargeContact(d: number, opts: { offset?: number; wall?: boolean } = {}) {
@@ -57,12 +51,12 @@ describe('K8b.1: the charge connects by BODY CONTACT', () => {
     console.log(`[k8b.1] charge contact, wall-hugging: ${r.contacts.map((c) => c.toFixed(3)).join(', ') || 'no hit'}, wall stun ${r.stunned}`);
     for (const c of r.contacts) expect(c).toBeLessThanOrEqual(1.3);
   });
-  it(`the lane he draws is his body + margin: half-width ${KING_R} + ${KING_AI.chargeContactMargin} m`, () => {
+  it(`the lane he draws is his body + margin: half-width ${KING_R} + ${K.charge.contactMargin} m`, () => {
     const w = setup([{ id: 900, kind: 'shogun', boss: 'banditKing', pos: at(0, 0, 8), yaw: Math.PI, groupId: 9 }], at(0, 0, 0), flatLevel(), 0, { henchmen: false });
     w.run(0.05);
     w.king().debugStartAttack('charge', w.ctx());
     w.step();
-    expect(w.king().debugInfo().lane?.halfWidth).toBeCloseTo(KING_R + KING_AI.chargeContactMargin, 6);
+    expect(w.king().debugInfo().lane?.halfWidth).toBeCloseTo(KING_R + K.charge.contactMargin, 6);
   });
 });
 

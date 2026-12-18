@@ -2,21 +2,15 @@
 // BANDIT_KING.flurry.range 1.9 m (blade + grace; set here in memory until the shared diff lands). He gets the hits back
 // with FOOTWORK: a front-loaded step-in during the tell and each re-tell (≤ 1.2 m per swing), PLANTED for the swing,
 // never closer than body contact, and along his courtyard's edge toward a player just past it.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { distXZ } from '../../core/math';
 import { kingSpawn } from './arena';
-import { applyIntendedKing } from './bots';
 import { ascentCampLevel } from './ascent';
 import { KING_AI } from './king';
 import { at, flatLevel, setup } from './kingkit';
 
 const DT = FIXED_DT;
-let restore: () => void = () => {};
-beforeAll(() => {
-  restore = applyIntendedKing();
-});
-afterAll(() => restore());
 
 describe('K8b: the flurry at blade reach, with footwork', () => {
   it('from 3.4 m: he steps in during the tell (≤ flurryStepIn per swing), is PLANTED in every swing\'s active frames, never inside body contact — and the standing player is hit', () => {
