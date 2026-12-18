@@ -782,30 +782,60 @@ describe('v4.2 — real activation with the REAL player + combat kit (main PR #6
     deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'legSweep', damage: 1, knockback: 0 }));
     expect(n.debug().action).not.toBe('down');
   });
-  it('a real SPRINT ATTACK pushes a blade ≈ 1.8 m along the heading; over deep water it stops at the edge', () => {
+  it('a real SPRINT ATTACK pushes a blade along the attacker\'s heading by what its knockback implies (|kb| × TACTICS.pushPerSpeed, ± 15 %), grounded; over deep water it stops at the edge', () => {
+    // (asserts what the RECEIVER owes for the knockback it actually got — the kit's number is combat's to tune)
     for (const water of [false, true]) {
       const { w, n } = realWorld([], water ? [zone('deepWater', box3(-6, -1, -8.6, 6, 0.5, 4))] : []);
       w.run(0.6, scriptedInput(RUN));
       const zb = w.player.pos.z + 4.2;
       n.pos = { x: w.player.pos.x, y: 0, z: zb }; // (≈ −9.74: the water's edge 0.8 m behind its back)
       n.vel = { x: 0, y: 0, z: 0 };
-      const z0 = n.pos.z;
+      // the knockback the receiver actually got
+      let kb: { x: number; y: number; z: number } | null = null;
+      const recv = n.receiveHit.bind(n);
+      n.receiveHit = (hit, ctx) => {
+        if (hit.kind === 'sprintSlash') kb = { ...hit.knockback };
+        return recv(hit, ctx);
+      };
+      const p0 = { ...n.pos };
       let inZone = false;
-      let maxZ = z0;
+      let along = 0;
+      let lateral = 0;
+      let airborne = false;
+      let pushing = false;
       w.step(scriptedInput(RUN, ['attack']));
       for (let i = 0; i < 60; i++) {
         w.step(scriptedInput(RUN, [], i === 0 ? ['attack'] : []));
-        maxZ = Math.max(maxZ, n.pos.z); // (afterwards the now-alert blade walks back at the player)
         if (water) inZone ||= w.sim.physics.inZone(n.bounds(), 'deepWater');
+        if (!kb) continue;
+        const k = kb as { x: number; z: number };
+        const kl = Math.hypot(k.x, k.z);
+        if (n.pushInfo()) pushing = true;
+        else if (pushing) break; // the push is over (afterwards the now-alert blade walks back at the player)
+        if (!pushing) continue;
+        const dx = n.pos.x - p0.x;
+        const dz = n.pos.z - p0.z;
+        along = Math.max(along, (dx * k.x + dz * k.z) / kl);
+        lateral = Math.max(lateral, Math.abs(dx * k.z - dz * k.x) / kl);
+        airborne ||= !n['grounded'];
       }
-      const pushed = maxZ - z0;
-      if (LOG) console.log(`[v4.2 real] sprint attack${water ? ' toward deep water' : ''}: sprintSlash hits ${hitsOf(w, 'sprintSlash').length}, pushed ${pushed.toFixed(3)} m`);
       expect(hitsOf(w, 'sprintSlash').length).toBe(1);
+      expect(kb, 'the blade received the sprint slash').not.toBeNull();
+      const k = kb as unknown as { x: number; z: number };
+      const owed = Math.hypot(k.x, k.z) * TACTICS.pushPerSpeed;
+      if (LOG) console.log(`[v4.2 real] sprint attack${water ? ' toward deep water' : ''}: knockback ${Math.hypot(k.x, k.z).toFixed(2)} m/s → owed ${owed.toFixed(3)} m; pushed ${along.toFixed(3)} m along, lateral ${lateral.toFixed(3)} m`);
+      expect(pushing).toBe(true);
+      expect(lateral).toBeLessThanOrEqual(0.15);
+      expect(airborne).toBe(false);
       if (water) {
         expect(inZone).toBe(false);
-        expect(pushed).toBeLessThan(1.2); // stopped at the edge
+        // the water's edge is 0.8 m ahead of the body's front: stopped there, short of what it was owed
+        expect(along).toBeLessThanOrEqual(0.8 + 0.05);
+        expect(along).toBeLessThan(owed);
+      } else {
+        expect(along).toBeGreaterThanOrEqual(owed * 0.85);
+        expect(along).toBeLessThanOrEqual(owed * 1.15);
       }
-      else expect(pushed).toBeGreaterThan(1.7);
     }
   });
 });
