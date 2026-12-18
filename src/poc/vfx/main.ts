@@ -69,8 +69,12 @@ function strike(a: CharacterView, heavy = false, killed = false) {
     kind: hurt ? 'enemySlash' : killed ? 'assassination' : 'swipe', dir: { x: hurt ? -1 : 1, y: -0.3 }, killed, heavy });
   if (a === guard && view.boss) view.boss.hp = view.boss.hp > 1 ? view.boss.hp - 1 : view.boss.maxHp;
 }
+function cancelAttack() {
+  held = -1; player.charge = view.charge = 0;
+  if (player.anim === 'chargeWindup') player.anim = 'idle';
+}
 function release() {
-  if (held < 0) return;
+  if (held < 0 || view.paused || view.dead) return;
   const pos = center(player), ownerId = player.id;
   if (player.anim === 'chargeWindup') {
     events.emit('chargeRelease', { pos, ownerId, radius: 77 + 23 * player.charge, charge: player.charge });
@@ -87,8 +91,11 @@ function release() {
 }
 function reset() {
   view.dead = false; view.paused = false; view.hp = player.hp = view.maxHp;
-  view.shuriken = view.shurikenMax; view.charge = player.charge = 0;
-  held = jump = dodge = swingTime = -1; player.pos.x = -56; player.pos.y = 0;
+  view.shuriken = view.shurikenMax; view.boss = null;
+  guard.kind = 'ninja'; guard.height = 46;
+  for (const a of cast) { a.awareness = 'unaware'; a.hitFlash = 0; }
+  cancelAttack(); combo = 0;
+  jump = dodge = swingTime = -1; player.pos.x = -56; player.pos.y = 0;
   player.anim = 'idle'; player.hidden = view.hidden = false; view.prompt = null;
   shots.length = 0;
   events.emit('playerRespawn', { pos: player.pos });
@@ -107,7 +114,11 @@ window.addEventListener('keydown', e => {
   if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.code === 'KeyH') return;
   if (e.code === 'KeyR' || view.dead) { reset(); return; }
-  if (e.code === 'KeyP' || e.code === 'Escape') { view.paused = !view.paused; return; }
+  if (e.code === 'KeyP' || e.code === 'Escape') {
+    view.paused = !view.paused;
+    if (view.paused) cancelAttack();
+    return;
+  }
   if (view.paused) return;
   const target = view.boss ? guard : enemy;
   const id = player.id, pos = player.pos;
@@ -131,7 +142,7 @@ window.addEventListener('keydown', e => {
     case 'KeyD':
       strike(player); player.hp = --view.hp;
       events.emit('playerDamaged', { hp: view.hp, maxHp: view.maxHp, amount: 1 });
-      if (view.hp <= 0) { view.dead = true; events.emit('playerDied', { pos }); }
+      if (view.hp <= 0) { view.dead = true; cancelAttack(); events.emit('playerDied', { pos }); }
       break;
     case 'KeyQ':
       events.emit('assassinate', { attackerId: id, targetId: enemy.id, pos: center(enemy), facing: 1 });
@@ -148,7 +159,7 @@ window.addEventListener('keydown', e => {
   }
 });
 window.addEventListener('keyup', e => { if (e.code === 'KeyJ') release(); });
-window.addEventListener('blur', release);
+window.addEventListener('blur', cancelAttack);
 
 function step(dt: number) {
   if (view.paused || view.dead) return;

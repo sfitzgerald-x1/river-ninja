@@ -53,6 +53,17 @@ describe('InkVfx', () => {
     expect(translate).not.toHaveBeenCalled();
   });
 
+  it('drops actor-bound effects when a lethal hit removes the target before the next view', () => {
+    const { bus, vfx, translate, ctx } = harness();
+    bus.emit('awareness', { enemyId: 9, pos, level: 'alert' });
+    bus.emit('enemyTelegraph', { enemyId: 9, pos, kind: 'slash', duration: 0.8 });
+    bus.emit('chargeStart', { ownerId: 9, pos });
+    bus.emit('hit', { attackerId: 1, targetId: 9, pos: { x: 60, y: 30 }, damage: 2,
+      kind: 'swipe', dir: { x: 1, y: 0 }, killed: true, heavy: false });
+    vfx.update(1 / 60, []); vfx.drawOver(ctx, 1 / 60);
+    expect(translate.mock.calls).toEqual([[60, 30]]); // Only the impact burst remains.
+  });
+
   it('replaces suspicion with alert without stacking and clears on unaware', () => {
     const { bus, vfx, translate, ctx } = harness();
     for (const level of ['suspicious', 'alert'] as const) bus.emit('awareness', { enemyId: 9, pos, level });
