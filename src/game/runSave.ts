@@ -58,10 +58,9 @@ export interface RunSave {
   rev?: number;
 }
 
-/** Which level (and seed) a page loads, mirroring chooseLevel: the save key. */
+/** Which level (and seed) a page loads, mirroring chooseLevel (the ascent is the only level; ?test the greybox): the save key. */
 export function levelKey(q: URLSearchParams): { level: string; seed: number } {
   if (q.has('test')) return { level: 'test', seed: 0 };
-  if (q.get('level') !== 'ascent') return { level: 'valley', seed: 0 };
   const seed = Math.floor(Number(q.get('seed') ?? 1));
   return { level: 'ascent', seed: Number.isFinite(seed) && seed > 0 ? seed : 1 };
 }
