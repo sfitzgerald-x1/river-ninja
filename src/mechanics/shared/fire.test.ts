@@ -114,6 +114,28 @@ describe('fire field (shared/fire.ts)', () => {
 
 describe('auto-target for throws (targeting.ts)', () => {
   const view = (yaw: number) => ({ cameraPos: AT(-15, -4, 2), aimDir: { x: Math.sin(yaw), y: -0.2, z: Math.cos(yaw) } });
+  it('an enemy that has NOT noticed the player is auto-targeted only when the crosshair is on it (distraction throws fly where aimed)', () => {
+    const w = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const guard = new TrainingDummy({ id: 60, pos: AT(-19, 12) }); // ≈ 18° left of straight ahead, 12.6 m
+    let aw = 'unaware';
+    (guard as unknown as { awareness: () => string }).awareness = () => aw;
+    for (const a of [p, guard]) w.sim.add(a);
+    w.run(0.3);
+    const origin = p.motor.center();
+    const at = (yaw: number) => ({ cameraPos: origin, aimDir: { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) } });
+    expect(pickThrowTarget(w.ctx(), p, origin, at(0))).toBeNull(); // aiming past him: free aim
+    aw = 'suspicious';
+    expect(pickThrowTarget(w.ctx(), p, origin, at(0))).toBeNull();
+    const onHim = Math.atan2(guard.pos.x - origin.x, guard.pos.z - origin.z);
+    aw = 'unaware';
+    expect(pickThrowTarget(w.ctx(), p, origin, at(onHim))?.id).toBe(60); // crosshair on him: the deliberate stealth shot
+    expect(pickThrowTarget(w.ctx(), p, origin, at(onHim + ((COMBAT.throwAutoUnawareDeg + 3) * Math.PI) / 180))).toBeNull();
+    aw = 'alert';
+    expect(pickThrowTarget(w.ctx(), p, origin, at(0))?.id).toBe(60); // once he has noticed: the full cone
+    aw = 'searching';
+    expect(pickThrowTarget(w.ctx(), p, origin, at(0))?.id).toBe(60);
+  });
   it('picks the nearest hostile in the forward cone, prefers the screen centre, never one behind, and is sticky', () => {
     const w = world();
     const p = new StubPlayer({ spawn: AT(-15, 0) });

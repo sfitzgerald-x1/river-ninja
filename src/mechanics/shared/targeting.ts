@@ -142,17 +142,28 @@ export function throwDirection(ctx: SimContext, player: Actor, origin: Vec3, vie
   return d.x === 0 && d.y === 0 && d.z === 0 ? { ...view.aimDir } : d;
 }
 
+/** Has this actor not noticed the player? (enemies publish awareness(); anything else — dummies, turrets — counts as aware) */
+function isOblivious(a: Actor): boolean {
+  const aw = (a as { awareness?: () => string }).awareness;
+  if (typeof aw !== 'function') return false;
+  const v = aw.call(a);
+  return v === 'unaware' || v === 'suspicious';
+}
+
 /**
  * AUTO-TARGET for a throw with no lock-on (COMBAT.throwAuto*): the eligible hostile with the lowest score, where
  * score = distance × (1 + headingAngle / cone) — the nearest, with enemies near the screen centre counted as closer.
  * Eligible: alive, within throwAutoRange of `origin` (the chest), within throwAutoConeDeg of the camera HEADING
  * (horizontal, so pitch does not matter and nobody behind the player qualifies) and visible from `origin`.
+ * An enemy that has NOT noticed the player (awareness 'unaware' or 'suspicious') is eligible only within
+ * throwAutoUnawareDeg of the crosshair (3D, from the camera): aim decides in stealth, the auto-lock serves fights.
  * `prev` (last step's pick) is kept while it stays eligible unless a rival scores below throwAutoSwitch × its score,
  * so the pick does not flicker. Combat calls it every step while a throw is possible and reports
  * CombatHud.throwTarget; a lock-on target always overrides it.
  */
 export function pickThrowTarget(ctx: SimContext, player: Actor, origin: Vec3, view: View, prev: Actor | null = null): Actor | null {
   const cone = (COMBAT.throwAutoConeDeg * Math.PI) / 180;
+  const unaware = (COMBAT.throwAutoUnawareDeg * Math.PI) / 180;
   const hl = Math.hypot(view.aimDir.x, view.aimDir.z);
   const hx = hl > 1e-6 ? view.aimDir.x / hl : 0;
   const hz = hl > 1e-6 ? view.aimDir.z / hl : 1;
@@ -165,7 +176,11 @@ export function pickThrowTarget(ctx: SimContext, player: Actor, origin: Vec3, vi
     if (dist > COMBAT.throwAutoRange) return Infinity;
     const flat = Math.hypot(dx, dz);
     const ang = flat < 1e-6 ? 0 : Math.acos(Math.max(-1, Math.min(1, (dx * hx + dz * hz) / flat)));
-    if (ang > cone || !ctx.physics.lineOfSight(origin, chest)) return Infinity;
+    if (ang > cone) return Infinity;
+    // STEALTH: an enemy that has not noticed the player is only auto-targeted when the crosshair is ON it, so a throw
+    // aimed past a patrol still flies where it is aimed (distraction throws) and the first stealth shot is deliberate
+    if (isOblivious(a) && angleTo(view.cameraPos, view.aimDir, chest) > unaware) return Infinity;
+    if (!ctx.physics.lineOfSight(origin, chest)) return Infinity;
     return dist * (1 + ang / cone);
   };
   let best: Actor | null = null;
