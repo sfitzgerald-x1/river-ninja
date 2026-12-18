@@ -23,7 +23,21 @@ import { FEEL } from './tuning';
 export interface MechanicsHitInfo extends HitInfo {
   /** Poise removed from targets that have a poise pool (shoguns). Attackers set it from COMBAT (`poise` fields). */
   poiseDamage?: number;
+  /**
+   * Armour-piercing (the HEAVY stroke, the launcher): receivers skip their armour / guard multipliers below 1
+   * (`armourMul`). Exposure bonuses (stagger, stun, exposed, ambush) still apply.
+   */
+  pierce?: boolean;
+  /** Launch speed (m/s, up) for light enemies on the ground (tuning LAUNCH); majors ignore it. */
+  launch?: number;
+  /** A burst's hit on anyone but its direct target (`pos` = the burst origin): area damage, not an aimed blow. */
+  splash?: boolean;
 }
+
+/** The armour / guard multiplier a receiver applies to this hit: `mul`, or 1 when the hit pierces a reduction. */
+export const armourMul = (hit: HitInfo, mul: number): number => ((hit as MechanicsHitInfo).pierce && mul < 1 ? 1 : mul);
+/** Launch speed carried by a hit (0 = none). */
+export const launchOf = (hit: HitInfo): number => (hit as MechanicsHitInfo).launch ?? 0;
 
 /** Poise damage carried by a hit; hits that do not say (stubs, hazards) count their raw damage. */
 export const poiseOf = (hit: HitInfo): number => (hit as MechanicsHitInfo).poiseDamage ?? hit.damage;
