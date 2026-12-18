@@ -16,6 +16,7 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { restoreStep, snapStep } from '../boss/shared/stepguard';
+import { armourMul } from '../shared/damage';
 import { angleDiff, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { hazardAt, NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
@@ -344,7 +345,7 @@ export class HeavyActor implements EnemyActor {
     if (ambush) this.ambushUsed = true;
     // projectile armour keyed explicitly on the thrown kinds; every other hit (swipe, spin, drop, …) takes the melee value
     const projectile = hit.kind === 'shuriken' || hit.kind === 'enemyShuriken' || hit.kind === 'enemyArrow';
-    const armour = projectile ? HEAVY.shurikenTaken : HEAVY.damageTaken;
+    const armour = projectile ? HEAVY.shurikenTaken : armourMul(hit, HEAVY.damageTaken); // the heavy stroke / launcher pierce it
     const open = this.action === 'stagger' && !this.buckled ? HEAVY.staggeredTaken : 1;
     const r = this.health.damage(hit.damage * armour * open * (ambush ? AMBUSH.damageMul : 1));
     this.poiseIdle = 0;
@@ -859,14 +860,30 @@ export class HeavyActor implements EnemyActor {
       if (!best) {
         // nothing reaches crowdMin: the safest reachable point farther from him than now
         let far = d;
+        let farA = 0;
         for (let r = d + 0.25; r < E.crowdMin - 1e-6; r += 0.25) {
           for (let k = 0; k < 16; k++) {
             const a = away + ((k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI) / 8;
             const q = { x: tp.x + Math.sin(a) * r, y: this.pos.y, z: tp.z + Math.cos(a) * r };
             if (r > far && this.holdPointOk(ctx, q) && this.routeOk(ctx, q, tp)) {
               far = r;
+              farA = a;
               best = q;
             }
+          }
+        }
+        // refine the LAST sample on its bearing: bisect between the farthest valid radius and the next 0.25 m step
+        // (capped at crowdMin), so the retreat ends as far out as the space really allows
+        if (best) {
+          let lo = far;
+          let hi = Math.min(far + 0.25, E.crowdMin);
+          for (let it = 0; it < 5; it++) {
+            const mid = (lo + hi) / 2;
+            const q = { x: tp.x + Math.sin(farA) * mid, y: this.pos.y, z: tp.z + Math.cos(farA) * mid };
+            if (this.holdPointOk(ctx, q) && this.routeOk(ctx, q, tp)) {
+              lo = mid;
+              best = q;
+            } else hi = mid;
           }
         }
       }
@@ -1043,6 +1060,7 @@ export class HeavyActor implements EnemyActor {
   }
   private releaseMelee(): void {
     this.squad?.releaseMelee(this.id);
+    this.admissionSince = -1; // a released token ends any admission wait (the next one starts its own clock)
   }
 
   private chest(): Vec3 {

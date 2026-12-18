@@ -22,7 +22,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { hazardAt, NinjaActor, safeFooting, Squad, squadFor, Steering, type SteerResult } from '../enemies';
-import { deliverHit, Health, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
+import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { classVariance, fortOf, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
@@ -67,7 +67,7 @@ function emitTeleportCancelled(ctx: SimContext, e: TeleportCancelled & { reason:
 /** 'limbo': a cancelled teleport with no safe spot to come back to yet (non-physical until one exists). */
 type Seq = 'none' | 'vanish' | 'gone' | 'tell' | 'leap' | 'recover' | 'limbo';
 /** 'down' / 'getUp': knocked down by a leg sweep (KNOCKDOWN): cannot act; hits never extend it. */
-type React = 'none' | 'hurt' | 'stagger' | 'down' | 'getUp';
+type React = 'none' | 'hurt' | 'stagger' | 'down' | 'getUp' | 'launched';
 export type PhantomRole = 'guard' | 'patrol' | 'return' | 'investigate' | 'search' | 'chase' | 'ring' | 'sequence';
 
 export interface PhantomDebug {
@@ -454,6 +454,11 @@ export class PhantomActor implements EnemyActor {
     this.becomeSuspicious(ctx, at, reason);
   }
 
+  /** The launcher's cue asks the receiver (shared EnemyActor.launchable?): on its feet, physical, not in its leap. */
+  launchable(): boolean {
+    return !this.dead && this.bodyPresent() && this.seq !== 'leap' && this.react !== 'down' && this.react !== 'getUp' && this.react !== 'launched';
+  }
+
   // ---------------------------------------------------------------- hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (this.dead || !this.bodyPresent()) return NO_HIT;
@@ -464,8 +469,10 @@ export class PhantomActor implements EnemyActor {
     // the LEAP is committed (the commit cue): a light hit lands but does not stop it; a heavy one does — and so does a
     // LEG SWEEP that lands on an eligible (not downed, not knockdown-immune) phantom: it knocks a light enemy down
     // whatever it is doing
-    const downed = this.react === 'down' || this.react === 'getUp';
+    const downed = this.react === 'down' || this.react === 'getUp' || this.react === 'launched';
     const sweepDown = hit.kind === 'legSweep' && !downed && ctx.time >= this.knockImmuneUntil;
+    // the LAUNCHER (light-light-heavy): a light enemy on its feet is thrown up — never out of its committed leap
+    const launchUp = launchOf(hit) > 0 && !downed && this.seq !== 'leap';
     const committedLeap = this.seq === 'leap' && !hit.heavy && !r.killed && !sweepDown;
     const interrupted = this.seq === 'vanish' || this.seq === 'tell' || (this.seq === 'leap' && !committedLeap);
     if (interrupted || this.seq === 'recover') this.cancelSequence(ctx, r.killed ? 'death' : 'hit');
@@ -491,6 +498,20 @@ export class PhantomActor implements EnemyActor {
     }
     // LEG SWEEP (slide attack): knocked down (KNOCKDOWN.down + getUp), its sequence, lock, token and reservation
     // released; within KNOCKDOWN.immunity after getting up another leg cut only flinches
+    if (launchUp) {
+      // launched: airborne, cannot act (its sequence, lock, token and reservation released); hits in the air deal damage
+      // but never extend it; on landing it gets up (KNOCKDOWN.getUp)
+      if (this.seq !== 'none') this.cancelSequence(ctx, 'hit');
+      this.releaseStrikeWindow();
+      this.releaseMelee();
+      this.react = 'launched';
+      this.reactT = 0;
+      this.vel = { x: hit.knockback.x, y: launchOf(hit), z: hit.knockback.z };
+      this.grounded = false;
+      this.flourish = 0;
+      this.becomeAlert(ctx, 'hit', revealAt);
+      return { applied: true, damage: r.damage, killed: false, staggered: true };
+    }
     if (sweepDown) {
       if (this.seq !== 'none') this.cancelSequence(ctx, 'hit');
       this.releaseStrikeWindow();
@@ -576,7 +597,13 @@ export class PhantomActor implements EnemyActor {
     if (this.react !== 'none') {
       this.reactT += dt;
       const lim = this.react === 'hurt' ? NINJA.hurtTime : this.react === 'stagger' ? NINJA.staggerTime : this.react === 'down' ? KNOCKDOWN.down : KNOCKDOWN.getUp;
-      if (this.reactT >= lim - 1e-9) {
+      if (this.react === 'launched') {
+        // until it lands (a frame of air at least), then it gets up
+        if (this.grounded && this.reactT > 0.1) {
+          this.react = 'getUp';
+          this.reactT = 0;
+        }
+      } else if (this.reactT >= lim - 1e-9) {
         if (this.react === 'down') {
           this.react = 'getUp';
           this.reactT = 0;
@@ -1461,6 +1488,7 @@ export class PhantomActor implements EnemyActor {
     if (this.dead) return this.assassinated ? 'assassinated' : 'dead';
     if (this.react === 'hurt') return 'hurt';
     if (this.react === 'stagger') return 'stagger';
+    if (this.react === 'launched') return 'launched';
     if (this.react === 'down') return 'knockdown';
     if (this.react === 'getUp') return 'getUp';
     switch (this.seq) {

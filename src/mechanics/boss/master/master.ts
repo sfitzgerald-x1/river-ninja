@@ -40,6 +40,7 @@ import { deliverHit, EVADED, Health, makeHit, NO_HIT, poiseOf, type HitResultEx 
 import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type ShurikenSpec } from '../../shared/enemy';
 import { fireField, type FireSpec } from '../../shared/fire';
 import { bodyInHazardAt, restoreStep, snapStep } from '../shared/stepguard';
+import { armourMul } from '../../shared/damage';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInSphere, targetsInWedge, type Wedge } from '../../shared/hitbox';
 import { applyGravity, placeOnGround } from '../../shared/kinematics';
 import { canSee, stealthOf } from '../../shared/perception';
@@ -586,7 +587,7 @@ export class ShogunMaster implements BossActor {
     const raw = asFinisher ? COMBAT.swipes[2].damage : hit.damage;
     const heavyish = asFinisher || hit.heavy || hit.kind === 'drop' || hit.kind === 'spin' || (hit.kind === 'fire' && poiseOf(hit) > 0);
     const open = this.state === 'stagger' || this.state === 'stun' ? (this.state === 'stun' ? MASTER_AI.stunDamageMul : M.staggerTime > 0 ? 1.5 : 1) : 1;
-    const mul = (this.exposed() ? 1.25 : 1) * (ambush ? AMBUSH.damageMul : 1) * M.damageTakenMul * open;
+    const mul = (this.exposed() ? 1.25 : 1) * (ambush ? AMBUSH.damageMul : 1) * armourMul(hit, M.damageTakenMul) * open; // the heavy stroke / launcher pierce his armour
     const r = this.health.damage(raw * mul);
     if (!this.engaged) {
       this.lastKnown = ctx.actors.find((a) => a.id === hit.attackerId)?.pos ?? hit.pos;
