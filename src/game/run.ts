@@ -1,61 +1,34 @@
-// The four-boss run (user: "You defeat the following bosses in a run without dying. We record the leaderboard of times
-// for a run, and number of kills."). Owned by the captain. Pure state + a local leaderboard; the game wires it.
+// The four-boss run (user: "You defeat the following bosses in a run without dying."). Owned by the captain.
+// Pure state; the game wires it. The stored leaderboard is DESCOPED (user, 2026-12-18): instead the end screen offers
+// "Share on X" with the score and a link to the game (to be published as a River artifact).
 //   - time: simulation seconds while running (pauses and hit-stop slow-mo follow the sim clock)
 //   - kills: enemies the player killed (hit events with killed && attacker = player)
 //   - bosses: bossDefeated events; the Shogun (or the last of BOSS_ORDER) ends the run in victory
-//   - a death ends the run (no deaths allowed); only completed runs are ranked (by time, then more kills)
+//   - a death ends the run (no deaths allowed)
 import type { EventBus } from '../core/events';
 import type { GameEvents, RunResult, RunView } from '../core/contract';
-import { BOSS_ORDER } from '../core/contract';
+import { BOSS_NAMES, BOSS_ORDER } from '../core/contract';
 
-export const LEADERBOARD_KEY = 'riverNinja.leaderboard.v1';
-export const LEADERBOARD_SIZE = 10;
-
-/** Minimal Storage surface (localStorage, or a stub in tests / when storage is blocked). */
-export interface RunStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
+/** m:ss.s */
+export function formatRunTime(sec: number): string {
+  const t = Math.max(0, sec);
+  const m = Math.floor(t / 60);
+  const s = t - m * 60;
+  return `${m}:${s < 10 ? '0' : ''}${s.toFixed(1)}`;
 }
 
-function memoryStorage(): RunStorage {
-  const m = new Map<string, string>();
-  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v) };
+/** The post text for a finished run. */
+export function shareText(r: RunResult): string {
+  const kills = `${r.kills} ${r.kills === 1 ? 'kill' : 'kills'}`;
+  if (r.completed) return `I climbed the valley and defeated the Shogun in River Ninja: ${formatRunTime(r.time)} with ${kills}, without dying. Can you beat it?`;
+  const next = BOSS_ORDER[Math.min(r.bosses, BOSS_ORDER.length - 1)];
+  return `I fought my way up the valley in River Ninja: ${r.bosses} of ${BOSS_ORDER.length} bosses down, ${kills}, ${formatRunTime(r.time)}, before falling to the path of ${BOSS_NAMES[next].replace(/^The /, 'the ')}. Can you reach the Shogun?`;
 }
 
-/** The browser's localStorage when usable, else an in-memory fallback (private mode / blocked storage). */
-export function defaultStorage(): RunStorage {
-  try {
-    const s = globalThis.localStorage;
-    if (s) {
-      const probe = '__rn_probe__';
-      s.setItem(probe, '1');
-      s.removeItem(probe);
-      return s;
-    }
-  } catch {
-    /* blocked */
-  }
-  return memoryStorage();
-}
-
-/** Ranked order: faster first; equal times → more kills first; then earlier. */
-export function compareRuns(a: RunResult, b: RunResult): number {
-  return a.time - b.time || b.kills - a.kills || a.at - b.at;
-}
-
-export function loadLeaderboard(storage: RunStorage): RunResult[] {
-  try {
-    const raw = storage.getItem(LEADERBOARD_KEY);
-    if (!raw) return [];
-    const list = JSON.parse(raw) as unknown;
-    if (!Array.isArray(list)) return [];
-    return list
-      .filter((r): r is RunResult => !!r && typeof r === 'object' && Number.isFinite((r as RunResult).time) && Number.isFinite((r as RunResult).kills) && (r as RunResult).completed === true)
-      .sort(compareRuns)
-      .slice(0, LEADERBOARD_SIZE);
-  } catch {
-    return [];
-  }
+/** X (Twitter) web intent for the post: text + a link to the game. */
+export function shareIntentUrl(r: RunResult, gameUrl: string): string {
+  const q = new URLSearchParams({ text: shareText(r), url: gameUrl });
+  return `https://x.com/intent/post?${q.toString()}`;
 }
 
 export class RunTracker {
@@ -64,17 +37,15 @@ export class RunTracker {
   private kills = 0;
   private bosses = 0;
   private result: RunResult | undefined;
-  private rank: number | null = null;
-  private board: RunResult[];
   private offs: (() => void)[] = [];
 
   constructor(
     private readonly events: EventBus<GameEvents>,
     private readonly playerId: () => number | null,
-    private readonly storage: RunStorage = defaultStorage(),
+    /** The public game link for shares (the published River artifact; defaults to this page). */
+    private readonly gameUrl: () => string = () => (typeof location !== 'undefined' ? location.origin + location.pathname : ''),
     private readonly now: () => number = () => Date.now(),
   ) {
-    this.board = loadLeaderboard(storage);
     this.offs.push(
       events.on('hit', (e) => {
         if (this.state === 'running' && e.killed && e.attackerId === this.playerId()) this.kills++;
@@ -97,7 +68,6 @@ export class RunTracker {
     this.kills = 0;
     this.bosses = 0;
     this.result = undefined;
-    this.rank = null;
     this.events.emit('runStart', { at: this.now() });
   }
 
@@ -114,8 +84,8 @@ export class RunTracker {
     const v: RunView = { state: this.state, time: this.time, kills: this.kills, bosses: this.bosses };
     if (this.result) {
       v.result = this.result;
-      v.rank = this.rank;
-      v.leaderboard = this.board;
+      v.rank = null; // no stored leaderboard (descoped)
+      v.shareUrl = shareIntentUrl(this.result, this.gameUrl());
     }
     return v;
   }
@@ -129,18 +99,6 @@ export class RunTracker {
     this.state = completed ? 'won' : 'dead';
     const result: RunResult = { time: this.time, kills: this.kills, bosses: this.bosses, completed, at: this.now() };
     this.result = result;
-    this.rank = null;
-    if (completed) {
-      const board = [...this.board, result].sort(compareRuns);
-      const idx = board.indexOf(result);
-      this.board = board.slice(0, LEADERBOARD_SIZE);
-      this.rank = idx < LEADERBOARD_SIZE ? idx + 1 : null;
-      try {
-        this.storage.setItem(LEADERBOARD_KEY, JSON.stringify(this.board));
-      } catch {
-        /* storage full / blocked: the board still shows this session */
-      }
-    }
-    this.events.emit('runEnd', { result, rank: this.rank });
+    this.events.emit('runEnd', { result, rank: null });
   }
 }

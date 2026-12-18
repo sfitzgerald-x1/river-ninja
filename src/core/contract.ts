@@ -524,7 +524,11 @@ export interface RunView {
   result?: RunResult;
   /** undefined while running; null when finished but unranked (death, or slower than the top entries); else 1-based. */
   rank?: number | null;
+  /** Stored leaderboard: DESCOPED for now (user) — the game leaves it absent. */
   leaderboard?: readonly RunResult[];
+  /** On the end screen: an X (Twitter) post intent with this run's score and a link to the game. The game shows a
+   *  "Share on X" link that opens it; the HUD may also draw the score card it describes. */
+  shareUrl?: string;
 }
 
 /** A burning ground patch (Dragon Empress / Shogun / player Ink Fire), from the shared fire-field registry. Never on

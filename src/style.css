@@ -64,3 +64,22 @@ canvas#overlay {
   left: auto;
   right: 12px;
 }
+
+/* Run-end "Share your run on X" link (game.html): an ink seal under the end screen. */
+.rn-share {
+  position: fixed;
+  left: 50%;
+  bottom: 16%;
+  transform: translateX(-50%);
+  z-index: 20;
+  padding: 0.6em 1.3em;
+  font: 18px Georgia, serif;
+  color: #f2eee4;
+  background: #151515;
+  border: 2px solid #9b2a1c;
+  border-radius: 3px;
+  text-decoration: none;
+  box-shadow: 0 2px 10px rgba(21, 21, 21, 0.35);
+}
+.rn-share:hover { background: #9b2a1c; }
+.rn-share[hidden] { display: none; }

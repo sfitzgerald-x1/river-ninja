@@ -13,7 +13,7 @@ import { Sim } from '../core/sim';
 import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
 import { components } from './registry';
-import { RunTracker } from './run';
+import { RunTracker, formatRunTime } from './run';
 
 const stage = createStage();
 const level = components.buildLevel();
@@ -28,9 +28,21 @@ input.camera = cam;
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
 components.spawnEnemies(sim, level);
-// The run (user: "You defeat the following bosses in a run without dying. We record the leaderboard of times for a
-// run, and number of kills."): timer + kills + bosses; a death ends it; completed runs go on the local leaderboard.
-const run = new RunTracker(sim.events, () => player.id);
+// The run (user: "You defeat the following bosses in a run without dying."): timer + kills + bosses; a death ends it.
+// The leaderboard is descoped: the end screen offers "Share on X" with the score + a link to the game. The public link
+// is the published River artifact: set VITE_GAME_URL at build time (defaults to this page).
+const GAME_URL = (import.meta.env.VITE_GAME_URL as string | undefined) || location.origin + location.pathname;
+const run = new RunTracker(sim.events, () => player.id, () => GAME_URL);
+const shareLink = document.createElement('a');
+shareLink.className = 'rn-share';
+shareLink.target = '_blank';
+shareLink.rel = 'noopener noreferrer';
+shareLink.textContent = 'Share your run on X';
+shareLink.hidden = true;
+document.body.appendChild(shareLink);
+sim.events.on('runEnd', () => {
+  if (document.pointerLockElement) document.exitPointerLock(); // free the mouse so the share link can be clicked
+});
 cam.snap(player.pos, level.spawns.playerYaw);
 
 // --- renderers ---------------------------------------------------------------------------------
@@ -160,6 +172,10 @@ const loop = new Loop({
     if (pv) hv.player = pv;
     hv.run = run.view();
     hud?.update(frameDt, hv);
+    if (hv.run.shareUrl) {
+      if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;
+      shareLink.hidden = false;
+    }
 
     if (post) post.render(stage.renderer, stage.scene, stage.camera, t);
     else stage.renderer.render(stage.scene, stage.camera);
@@ -193,13 +209,7 @@ loop.start();
 const charsReady = (chars as { ready?: Promise<void> }).ready;
 void (charsReady ?? Promise.resolve()).catch(() => undefined).then(() => playerSpawn('start'));
 
-function fmtTime(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = sec - m * 60;
-  return `${m}:${s < 10 ? '0' : ''}${s.toFixed(1)}`;
-}
-
-/** Minimal run-end screen (the ink HUD replaces it once it draws HudView.run). */
+/** Minimal run-end screen (the ink HUD replaces it once it draws HudView.run); the DOM share link sits below it. */
 function drawRunEnd(ctx: CanvasRenderingContext2D, rv: NonNullable<HudView['run']>): void {
   const w = stage.width;
   const h = stage.height;
@@ -213,16 +223,9 @@ function drawRunEnd(ctx: CanvasRenderingContext2D, rv: NonNullable<HudView['run'
   ctx.font = '20px Georgia, serif';
   const r = rv.result;
   if (r) {
-    const line = r.completed ? `Time ${fmtTime(r.time)} · ${r.kills} kills${rv.rank ? ` · rank #${rv.rank}` : ''}` : `Reached boss ${Math.min(r.bosses + 1, 4)} of 4 · ${fmtTime(r.time)} · ${r.kills} kills`;
+    const line = r.completed ? `Time ${formatRunTime(r.time)} · ${r.kills} kills · no deaths` : `Reached boss ${Math.min(r.bosses + 1, 4)} of 4 · ${formatRunTime(r.time)} · ${r.kills} kills`;
     ctx.fillText(line, w / 2, h * 0.28 + 44);
   }
-  const board = rv.leaderboard ?? [];
-  ctx.font = '17px Georgia, serif';
-  ctx.fillText(board.length ? 'Fastest runs' : 'No completed runs yet', w / 2, h * 0.28 + 100);
-  board.slice(0, 10).forEach((e, k) => {
-    ctx.fillStyle = r && e === r ? '#9b2a1c' : '#151515';
-    ctx.fillText(`${k + 1}.  ${fmtTime(e.time)}   ${e.kills} kills`, w / 2, h * 0.28 + 128 + k * 24);
-  });
   ctx.fillStyle = '#151515';
   ctx.fillText('R · Space · click — run again', w / 2, h * 0.9);
   ctx.restore();
