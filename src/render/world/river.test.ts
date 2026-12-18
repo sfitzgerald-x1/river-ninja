@@ -2,7 +2,8 @@ import * as T from 'three';
 import { expect, it } from 'vitest';
 import type { Fall, River } from '../../core/contract';
 import { riverSample } from '../../core/physics';
-import { waterfall } from './falls';
+import { feeds, receives, waterfall } from './falls';
+import { buildRiverValley } from '../../world';
 import { riverMeshes } from './pigment';
 import { makeTestLevel } from '../../core/testLevel';
 import { riverGeometry } from './river';
@@ -56,18 +57,42 @@ it.each([-1,1])('closes the 20 cm split one metre inside a 90° downhill bend (%
 function wet(sheet:T.Mesh,head:T.Mesh,pool:T.Mesh) {
   const p=sheet.geometry.attributes.position;
   const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
-  for(const [j,mesh] of [[0,head],[3,pool]] as const) for(let k=j;k<p.count;k+=4) {
-    const a=new T.Vector3().fromBufferAttribute(p,k),b=new T.Vector3().fromBufferAttribute(p,Math.min(k+4,p.count-4+j));
+  const stride=p.count/45;
+  for(const [j,mesh] of [[0,head],[stride-1,pool]] as const) for(let k=j;k<p.count;k+=stride) {
+    const a=new T.Vector3().fromBufferAttribute(p,k),b=new T.Vector3().fromBufferAttribute(p,Math.min(k+stride,p.count-stride+j));
     for(const f of [0,.5]) {
       ray.ray.origin.lerpVectors(a,b,f);ray.ray.origin.y+=2;
       const hit=ray.intersectObject(mesh)[0];
       expect(hit,`dry row ${j} at ${k} + ${f}`).toBeDefined();
       if(j===0) expect(hit.point.y).toBeCloseTo(a.y,5);
       else expect(hit.point.y).toBeGreaterThan(a.y);
-      expect(hit.point.y).toBeLessThan(p.getY(k+(j===3?-1:1)));
+      expect(hit.point.y).toBeLessThan(p.getY(k+(j?-1:1)));
     }
   }
 }
+
+it('launches the valley gorge across 4 m to the real pool, not the cap under the cliff',()=>{
+  const level=buildRiverValley(1),field=new T.Texture();
+  // Also exercise the geometry before the split-reach migration lands on main.
+  const migrated=level.falls!==undefined;
+  const f:Fall=migrated ? level.falls![0] : {lip:{x:0,y:35,z:220},foot:{x:0,y:12.6,z:216},dir:{x:0,z:-1},halfWidth:5,drop:22.4};
+  expect(f.drop).toBeCloseTo(22.4);
+  const rivers=migrated ? level.rivers : [course([[0,35.3,226],[0,35.25,225]]),
+    {...course([[0,12.6,216],[0,12.3,212]]),widths:[12,13]}];
+  const [head]=riverMeshes(rivers.find(r=>feeds(r,f))!,field,level.backdrop,[f]);
+  const [pool]=riverMeshes(rivers.find(r=>receives(r,f))!,field,level.backdrop,[f]);
+  const meshes=waterfall(f,field,rivers);
+  expect(meshes.map(m=>m.name)).toEqual(['waterfall-ribbon','waterfall-spray']);
+  const [sheet,mist]=meshes;wet(sheet,head,pool);
+  const p=sheet.geometry.attributes.position,n=p.count/45,k=22*n;
+  expect(n).toBeGreaterThan(8);
+  expect(pool.material.uniforms.pool.value.y).toBeCloseTo(216);
+  expect(p.getZ(k+n-1)).toBeCloseTo(216);
+  const mid=k+1+(n-2)/2;
+  expect(p.getZ(mid)).toBeCloseTo(218);
+  expect(p.getY(mid)).toBeCloseTo(T.MathUtils.lerp(p.getY(k+1),12.6,.25),4);
+  for(const m of [head,pool,sheet,mist]) {m.geometry.dispose();m.material.dispose();} field.dispose();
+});
 
 it('meets offset and turning reaches even with a narrower pool and different endpoint heights',()=>{
   const field=new T.Texture(),b=makeTestLevel().backdrop;

@@ -474,7 +474,7 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
   if(!geo.index!.count) return [];
   // Foam belongs to the wet pool surface. Never project a plane through the bank.
   const f=falls.find(drop=>receives(r,drop));
-  const hit=f && capContact(r,false,f.halfWidth,0);
+  const hit=f && capContact(r,false,f.halfWidth,0,f);
   const pool=hit && f ? new T.Vector4(hit.x,hit.z,f.dir.x,f.dir.z) : null;
   const end=r.points.at(-1)!;
   const upper=falls.find(drop=>feeds(r,drop));
