@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { riverGeometry } from './river';
+import { mouthWash, type confluence } from './confluence';
 import type { Crossing } from './toll';
 import { capContact, crestWash, feeds, receives } from './falls';
 import { caneCurve } from './bamboo';
@@ -655,7 +656,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
 export { ground } from './ground';
 
 /** Continuous lateral/length coordinates keep strokes flowing through polyline joints. */
-export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: readonly Fall[] = [], crossings:readonly Solid[] = [], toll?:Crossing) {
+export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: readonly Fall[] = [], crossings:readonly Solid[] = [], toll?:Crossing, mouth?:ReturnType<typeof confluence>) {
   const geo=riverGeometry(r);
   const site=toll?.river===r ? toll : undefined;
   const landing=site ? new T.Vector2(site.x,site.z) : null;
@@ -688,8 +689,8 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
     // Still ponds own their reflection over a same-height outlet. Bias
     // only raster depth, never move the sampled swim plane.
     polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1,
-    defines:{PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
-    uniforms: { ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
+    defines:{MOUTH:!!mouth,PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
+    uniforms: { ...mouth?.uniforms, ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
       ford:{value:ford}, stones:{value:stones}, landing:{value:landing}, piles:{value:piles},
       stoneBounds:{value:new T.Vector4(bounds.min.x,bounds.min.y,bounds.max.x,bounds.max.y)},
       pool:{value:pool}, span:{value:hit?.width??0}, lip:{value:lip}, width:{value:upper?.halfWidth??0},
@@ -715,6 +716,8 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
       ${shadowFragment}
       uniform sampler2D field;
       uniform float time, flow;
+      ${crestWash}
+      ${mouthWash}
       #ifdef TOLL
         uniform vec2 landing;
         #if PILE_COUNT > 0
@@ -732,7 +735,6 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
         uniform float width;
         uniform vec3 cap;
         uniform vec4 lip;
-        ${crestWash}
       #endif
       #ifdef PLUNGE
       uniform vec4 pool;
@@ -843,6 +845,9 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
           float head=smoothstep(.53,.93,rim)*smoothstep(-.06,.23,dot(deltaCap,lip.zw)/cap.z)
             *(1.-smoothstep(width,width+.53,bank));
           col=mix(col,crestWash(p.xz,lip,time,field),head);
+        #endif
+        #ifdef MOUTH
+          col=confluence(col,p.xz,false);
         #endif
         gl_FragColor=vec4(max(col,vec3(.02)),1.);
         #include <fog_fragment>
