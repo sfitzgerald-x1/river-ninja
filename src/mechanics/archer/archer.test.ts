@@ -1523,18 +1523,80 @@ describe('lookout blind spots: a displaced lookout faces its lane; a patrolling 
   const angle = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
   const setScanT = (a: ArcherActor, t: number) => ((a as unknown as { watchT: number }).watchT = t);
 
-  it('scanYaw aims from where it stands at the lane (a point nearer than 1.5 m keeps the authored facing)', () => {
+  it('scanYaw aims LIVE from where it stands at every range (no threshold, no snap); a coincident point keeps the last valid facing', () => {
     const w = arena([archerSpawn(1011, at(0, 0, 0), 0)], at(0, 0, -60), { player: 'stub' });
     const a = w.archers[0];
     const P = at(0.65, 0, -1.6);
     a.setWatch([P]);
     setScanT(a, a.lookout.postDwell + 0.1);
-    const authored = a.scanYaw()!;
     a.pos = at(1.22, 0, 0);
     expect(angle(a.scanYaw()!, yawTo(a.pos, P))).toBeLessThan(1e-6);
-    expect(angle(a.scanYaw()!, authored)).toBeGreaterThan((40 * PI) / 180);
-    a.pos = at(0.9, 0, -0.4); // 1.24 m from P: authored facing
-    expect(angle(a.scanYaw()!, authored)).toBeLessThan(1e-6);
+    a.pos = at(0.9, 0, -0.4); // 1.24 m from P: live too
+    expect(angle(a.scanYaw()!, yawTo(a.pos, P))).toBeLessThan(1e-6);
+    // sweeping the lookout across the old 1.5 m threshold: the facing changes smoothly (no snap)
+    let prev: number | null = null;
+    let jump = 0;
+    for (let d = 1.3; d <= 1.7 + 1e-9; d += 0.01) {
+      a.pos = at(P.x + d, 0, P.z);
+      const y = a.scanYaw()!;
+      if (prev !== null) jump = Math.max(jump, angle(y, prev));
+      prev = y;
+    }
+    expect(jump).toBeLessThan((1 * PI) / 180);
+    // coincident (< 0.15 m): no bearing — the last valid facing is kept
+    a.pos = at(P.x + 0.5, 0, P.z);
+    const last = a.scanYaw()!;
+    a.pos = at(P.x + 0.05, 0, P.z);
+    expect(angle(a.scanYaw()!, last)).toBeLessThan(1e-6);
+  });
+
+  it('the close lane: a watch point 0.65 m east of the anchor, the lookout stranded 1.22 m east — it faces WEST and sees a player there', () => {
+    const level = flatLevel([solid(box3(-2, 0, 16, 2, 3.1, 20)), solid(box3(2.6, 0, 16, 6, 3.1, 20))]);
+    const w = arena([archerSpawn(1013, at(1.2, 3.1, 18), PI)], at(-30, 0, -40), { level, player: 'stub' });
+    const a = w.archers[0];
+    w.run(0.3);
+    a.pos = at(3.8, 3.1, 18);
+    (a as unknown as { returning: boolean }).returning = true;
+    w.run(4); // it walks to the pad's near edge, stalls and holds there (≈ 1.22 m east of its anchor)
+    a.setWatch([at(1.2 + 0.65, 3.1, 18)]);
+    setScanT(a, a.lookout.postDwell + 0.05);
+    w.run(1.0); // turned into that lane's dwell
+    (w.player as { pos: Vec3 }).pos = at(-10, 0, 18); // west, in clear sight past the platform's edge
+    let t = -1;
+    const t0 = w.sim.time;
+    w.run(5, undefined, () => {
+      if (a.awareness() !== 'unaware') t = w.sim.time - t0;
+      return t >= 0;
+    });
+    console.log(`close lane: lookout faces ${((a.yaw * 180) / PI).toFixed(0)}° (west = −90°); noticed the player west after ${t.toFixed(2)} s`);
+    expect(t).toBeGreaterThanOrEqual(0);
+    expect(t).toBeLessThan(1.0);
+  });
+
+  it('two watch points 0.95 m either side of the displaced lookout: the cluster dwell is SPLIT — a player at either side is seen within the dwell', () => {
+    for (const side of [-1, 1]) {
+      const level = flatLevel([solid(box3(-2, 0, 16, 2, 3.1, 20)), solid(box3(2.6, 0, 16, 6, 3.1, 20))]);
+      const w = arena([archerSpawn(1014, at(1.2, 3.1, 18), PI)], at(-30, 0, -40), { level, player: 'stub' });
+      const a = w.archers[0];
+      w.run(0.3);
+      a.pos = at(3.8, 3.1, 18);
+      (a as unknown as { returning: boolean }).returning = true;
+      w.run(4); // stranded at the pad's near edge
+      const L = { ...a.pos };
+      a.setWatch([at(L.x - 0.95, 3.1, L.z), at(L.x + 0.95, 3.1, L.z)]); // one cluster seen from its anchor (both due east)
+      setScanT(a, a.lookout.postDwell + 0.05);
+      (w.player as { pos: Vec3 }).pos = at(L.x + side * 12, 0, L.z);
+      let t = -1;
+      const t0 = w.sim.time;
+      const yaws: number[] = [];
+      w.run(a.lookout.watchDwell, undefined, () => {
+        yaws.push(a.yaw);
+        if (a.awareness() !== 'unaware') t = w.sim.time - t0;
+        return t >= 0;
+      });
+      console.log(`split cluster, player ${side < 0 ? 'west' : 'east'}: noticed after ${t.toFixed(2)} s (dwell ${a.lookout.watchDwell} s, ${(a as unknown as { liveGroups(i: number): number[] }).liveGroups(0).length} groups)`);
+      expect(t).toBeGreaterThanOrEqual(0);
+    }
   });
 
   it('a lookout stranded on its 0.6 m-gap pad sees a stationary player in its lane within its normal detection time', () => {

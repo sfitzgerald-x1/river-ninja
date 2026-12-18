@@ -66,7 +66,8 @@ export const ARCHER_AI = {
   // --- positioning ---
   replan: 0.4, // s between position searches
   flankMinRange: 9, // m: the closest a flank move after two sight-aborted draws goes (ARCHER has no minRange key)
-  watchNear: 1.5, // m: a watch point this close to the lookout keeps the authored anchor → point facing
+  watchCoincident: 0.15, // m: a watch point this close to the lookout gives no bearing (it keeps its last valid facing)
+  watchConeMarginDeg: 10, // a cluster's live bearings must fit the view cone less this margin on each side, else its dwell is split
   turnaroundLook: 0.5, // s: a patrolling lookout looks along its next leg this long at each end before scanning
   returnStall: 1, // s without progress on the way home → a posted lookout scans where it safely holds
   noiseLook: 3, // s a posted lookout looks toward ordinary noise (footsteps, a sprint, a landing): one bounded look per episode
@@ -98,6 +99,7 @@ const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
 const WALK_NORMAL_Y = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 const deg = (d: number) => (d * Math.PI) / 180;
+const circularMean = (ys: number[]): number => Math.atan2(ys.reduce((a, y) => a + Math.sin(y), 0), ys.reduce((a, y) => a + Math.cos(y), 0));
 
 type Shot = 'none' | 'draw' | 'release' | 'jab' | 'jabStrike' | 'jabRecover';
 type React = 'none' | 'hurt' | 'stagger' | 'down' | 'getUp' | 'launched';
@@ -342,9 +344,14 @@ export class ArcherActor implements EnemyActor {
   scanDirections(): number[] {
     return [...this.scanDirs()];
   }
-  /** The yaw the lookout scan wants at scan time `t` (null: its post yaw). The authored clusters and dwell order are
-   *  kept, but the active direction is aimed FROM WHERE IT STANDS at the cluster's watch points (a displaced lookout
-   *  still faces its lane); points nearer than `watchNear` keep the authored anchor → point facing. Exposed for tests. */
+  /**
+   * The yaw the lookout scan wants at scan time `t` (null: its post yaw). The authored clusters and their dwell order are
+   * kept, but each is aimed LIVE, from where the lookout stands, at its watch points — at any range (a displaced lookout
+   * still faces its lane, a close point included; no threshold, so no snap). A point within watchCoincident of the
+   * lookout gives no bearing; if none of the cluster's points gives one, the last valid facing is kept. When the live
+   * bearings of one cluster no longer fit one view cone (the lookout now stands between its points), the cluster's dwell
+   * is SPLIT between groups that each fit, in angular order. Exposed for tests.
+   */
   scanYaw(t = this.watchT): number | null {
     const dirs = this.scanDirs();
     if (!dirs.length) return null;
@@ -353,11 +360,44 @@ export class ArcherActor implements EnemyActor {
     const u = ((t % cycle) + cycle) % cycle;
     if (u < L.postDwell) return null;
     const i = Math.min(dirs.length - 1, Math.floor((u - L.postDwell) / L.watchDwell));
-    const pts = this.watchPts[i] ?? [];
-    if (!pts.length) return dirs[i];
-    const c = { x: pts.reduce((a, q) => a + q.x, 0) / pts.length, y: 0, z: pts.reduce((a, q) => a + q.z, 0) / pts.length };
-    return distXZ(this.pos, c) < ARCHER_AI.watchNear ? dirs[i] : yawToward(this.pos, c);
+    const local = u - L.postDwell - i * L.watchDwell;
+    const groups = this.liveGroups(i);
+    if (!groups.length) return this.lastScanYaw[i] ?? dirs[i];
+    const g = groups[Math.min(groups.length - 1, Math.floor(local / (L.watchDwell / groups.length)))];
+    this.lastScanYaw[i] = g;
+    return g;
   }
+  /** Cluster `i`'s live bearings (from where it stands), grouped so each group fits the view cone; one yaw per group. */
+  private liveGroups(i: number): number[] {
+    const pts = this.watchPts[i] ?? [];
+    const bearings = pts.filter((q) => distXZ(this.pos, q) >= ARCHER_AI.watchCoincident).map((q) => yawToward(this.pos, q));
+    if (!bearings.length) return [];
+    const fit = deg(2 * NINJA.visionHalfAngleDeg - 2 * ARCHER_AI.watchConeMarginDeg);
+    // sort round the circle starting after the widest gap, then greedily cut into groups whose span fits
+    const sorted = [...bearings].sort((a, b) => a - b);
+    let gapAt = 0;
+    let gapMax = -1;
+    for (let k = 0; k < sorted.length; k++) {
+      const next = k + 1 < sorted.length ? sorted[k + 1] : sorted[0] + 2 * Math.PI;
+      if (next - sorted[k] > gapMax) {
+        gapMax = next - sorted[k];
+        gapAt = k;
+      }
+    }
+    const ring = sorted.slice(gapAt + 1).concat(sorted.slice(0, gapAt + 1).map((b) => b + 2 * Math.PI));
+    const out: number[] = [];
+    let group: number[] = [];
+    for (const b of ring) {
+      if (group.length && b - group[0] > fit) {
+        out.push(circularMean(group));
+        group = [];
+      }
+      group.push(b);
+    }
+    if (group.length) out.push(circularMean(group));
+    return out;
+  }
+  private readonly lastScanYaw: (number | undefined)[] = [];
 
   // ---------------------------------------------------------------- Actor basics
   bounds(): Box3 {
