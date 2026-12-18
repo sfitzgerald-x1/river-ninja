@@ -1,5 +1,5 @@
 // Test helpers for the enemy-ninja specs (imported by *.test.ts only).
-import type { Action, EnemySpawn, GameEvents, InputState, Level, Solid, Zone, ZoneKind } from '../../core/contract';
+import type { Action, EnemySpawn, GameEvents, InputState, Level, SimContext, Solid, Zone, ZoneKind } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
@@ -120,4 +120,85 @@ export function flatLevel(solids: Solid[] = [], zones: Zone[] = [], height: (x: 
     checkpoints: [],
     backdrop: { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: 0, y: 1, z: 0 }, fog: 0, seed: 1 },
   };
+}
+
+// ------------------------------------------------------------------------------------------ E-SLEEP activation harness
+/**
+ * The Sim's activation schedule (core `activation`, OFF by default) applied to the blades of a test world: an actor
+ * whose canSleep() is true is updated every step within SLEEP_RANGES.full of the player, every 4th step
+ * ((step + id) % 4 === 0) between full and thin with ctx.dt = the time since its last update, not at all beyond thin
+ * (dormant), waking within SLEEP_RANGES.wake with one step's dt (no catch-up). canSleep() is evaluated every step
+ * before the update; a false answer updates it at once.
+ * When core's Sim gains the real option this harness switches to it: `useCoreActivation(sim)` turns it on when the
+ * Sim exposes a boolean `activation` field, and the wrappers then stay out of the way (they only record the mode).
+ */
+export const SLEEP_RANGES = { full: 60, thin: 120, wake: 110, stride: 4 } as const;
+export type ActMode = 'full' | 'thin' | 'dormant';
+export interface ActState {
+  last: number;
+  dormant: boolean;
+  updates: number;
+  /** The mode of each step (index = step number since the harness was installed). */
+  modes: ActMode[];
+  /** Distance to the player each step. */
+  dists: number[];
+  /** The dt of each update actually run. */
+  dts: number[];
+}
+export function useCoreActivation(sim: Sim): boolean {
+  const s = sim as unknown as { activation?: unknown };
+  if (typeof s.activation === 'boolean') {
+    s.activation = true;
+    return true;
+  }
+  return false;
+}
+export function withActivation(w: World): Map<number, ActState> {
+  const states = new Map<number, ActState>();
+  const core = useCoreActivation(w.sim);
+  const start = Math.round(w.sim.time / FIXED_DT);
+  for (const n of w.ninjas) {
+    const st: ActState = { last: NaN, dormant: false, updates: 0, modes: [], dists: [], dts: [] };
+    states.set(n.id, st);
+    const orig = n.update.bind(n);
+    n.update = (ctx: SimContext) => {
+      const step = Math.round(w.sim.time / FIXED_DT);
+      const p = ctx.player;
+      const d = p ? Math.hypot(n.pos.x - p.pos.x, n.pos.y - p.pos.y, n.pos.z - p.pos.z) : Infinity;
+      st.dists[step - start] = d;
+      if (core) {
+        st.modes[step - start] = 'full';
+        st.updates++;
+        st.dts.push(ctx.dt);
+        orig(ctx);
+        return;
+      }
+      const sleepy = n.canSleep();
+      let run: boolean;
+      let wake = false;
+      if (!sleepy) {
+        run = true;
+        wake = st.dormant;
+        st.dormant = false;
+      } else if (st.dormant) {
+        run = d <= SLEEP_RANGES.wake;
+        if (run) {
+          st.dormant = false;
+          wake = true;
+        }
+      } else if (d > SLEEP_RANGES.thin) {
+        st.dormant = true;
+        run = false;
+      } else if (d > SLEEP_RANGES.full) run = (step + n.id) % SLEEP_RANGES.stride === 0;
+      else run = true;
+      st.modes[step - start] = !sleepy ? 'full' : st.dormant ? 'dormant' : d > SLEEP_RANGES.full ? 'thin' : 'full';
+      if (!run) return;
+      const dt = wake || Number.isNaN(st.last) ? FIXED_DT : w.sim.time - st.last;
+      st.last = w.sim.time;
+      st.updates++;
+      st.dts.push(dt);
+      orig(dt === ctx.dt ? ctx : (Object.create(ctx, { dt: { value: dt } }) as SimContext));
+    };
+  }
+  return states;
 }

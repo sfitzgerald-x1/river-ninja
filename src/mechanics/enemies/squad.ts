@@ -4,8 +4,10 @@
 import type { Vec3 } from '../../core/math';
 import { angleDiff, forwardFromYaw, yawOf } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
+import type { Actor } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import { bodyBox } from '../../core/physics';
+import { isBossActor } from '../shared/enemy';
 import { NINJA } from '../shared/tuning';
 import { PURSUIT } from './nav';
 import { hazardAt, innerSupport, STEER } from './steer';
@@ -47,7 +49,26 @@ export class Squad {
   constructor(readonly groupId: number) {}
 
   join(m: SquadMember): void {
+    if (!this.members.has(m.id) && isBossActor(m as unknown as Actor)) this.hasBoss = true;
     this.members.set(m.id, m);
+  }
+
+  // ---------------------------------------------------------------- activation (E-SLEEP)
+  /** A boss is a member (an escort group): its members never sleep. */
+  hasBoss = false;
+  /** Members whose awareness is not 'unaware' right now (kept by each member as its awareness changes; a death clears
+   *  its entry). Read by canSleep(): while any member is stirred, no member of the squad sleeps. */
+  private readonly stirred = new Set<number>();
+  setStirred(id: number, on: boolean): void {
+    if (on) this.stirred.add(id);
+    else this.stirred.delete(id);
+  }
+  /**
+   * May a member of this squad sleep (Actor.canSleep)? Only while the squad is wholly at rest: nobody stirred, no
+   * melee / throw / climb token held, the ambush not sprung, not a boss's escort. O(1), allocation-free.
+   */
+  atRest(): boolean {
+    return !this.hasBoss && this.stirred.size === 0 && this.melee.size === 0 && this.throwers.size === 0 && this.climbers.size === 0 && this.ambushAt === null;
   }
 
   private prune(set: Set<number>): void {
