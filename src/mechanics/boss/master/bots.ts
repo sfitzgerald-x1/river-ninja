@@ -1,25 +1,25 @@
-// Scripted player bots for the Shogun master bench (test-only). Real player + real kit. The player's three abilities
-// are not in the kit on main yet, so the bots use STAND-INS with the shared ABILITY numbers:
-//   BERSERK  5 s: his hits are not applied (deflect) and the player's view says `berserk`; 30 s cooldown.
-//   FIRE     3 charges, one back every 7 s: a `throw` event (kind 'fireBolt', so he may see it) and, when it arrives
-//            (distance / boltSpeed later), the burst: a 'fire' hit of 18 damage / 25 poise / a 10 m/s push if he is
-//            within the burst radius of the aim point.
-//   PHASE    one charge, 10 s: a 6 m teleport straight back (when the spot is free) — used to escape the delayed cut.
-// Cohorts: spam · aimed mash · base-kit skilled · abilities skilled (and with each ability removed) · abilities decent
-// (0.25 s reactions, 20 % missed tells) · a pure shuriken kiter · a berserk-only rusher.
-import type { Action, HitInfo, InputState, ProjectileLike } from '../../../core/contract';
+// Scripted player bots for the Shogun master bench (test-only). REAL player + REAL combat kit, and the PRODUCTION
+// abilities (combat/abilities.ts, shared ABILITY; plan §11.3), pressed through the real inputs like the combat coder's
+// gauntlet bots: BERSERK = ability1 (X), FIRE = ability2 (R: a led bolt, auto-aimed like a shuriken), PHASE = ability3 (F:
+// a 6 m step with the stick held, or the still invisibility with the stick centred). Granted with `grantAbility`, read
+// back through `player.hud().abilities`.
+// Cohorts: spam + all three · aimed mash + all three · decent ± abilities (0.25 s reactions, 20 % missed tells) · skilled
+// ± abilities (frame reads) · FIRE CAMPER (≥ 12 m, only Fire and shurikens) · BERSERK RUSH (mashes every Berserk window,
+// backs off otherwise). Every bot also reacts 0–3 frames late, the delay drawn from its seed. A carry-over start (3 of
+// 5 pips, Berserk on cooldown) is an option.
+import type { AbilityId, AbilityView, Action, InputState, ProjectileLike } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
 import { emptyInput } from '../../../core/input';
 import { distXZ, Rng } from '../../../core/math';
 import { bodyBox } from '../../../core/physics';
 import type { Player } from '../../player';
 import { aimedAt } from '../../ronin/bots';
-import { deliverHit, makeHit } from '../../shared/damage';
+import { fireField } from '../../shared/fire';
 import { ABILITY, MOVE, SHOGUN_MASTER as M } from '../../shared/tuning';
 import { at, engage, MASTER_ID, setupReal } from './testkit';
 
 const DT = FIXED_DT;
-export type MasterBot = 'spam' | 'aimed' | 'baseSkilled' | 'skilled' | 'decent' | 'kiter' | 'berserkRusher';
+export type MasterBot = 'spam' | 'aimed' | 'baseSkilled' | 'skilled' | 'decent' | 'kiter' | 'berserkRusher' | 'fireCamper' | 'berserkRush' | 'phaseStill';
 export interface Abilities {
   berserk: boolean;
   fire: boolean;
@@ -30,111 +30,192 @@ export interface MasterFight {
   died: boolean;
   t: number;
   pipsLost: number;
+  /** The sum of playerDamaged amounts (for comparison with the old bench, which reported this). */
+  damageEvents: number;
   closeHits: number;
   hpLeft: number;
   phaseReached: number;
-  /** Damage taken, by hit kind / his attack (debug). */
+  /** Damage taken, by hit kind / his attack. */
   byAttack: Record<string, number>;
+  /** The attack that took the last pip (on a loss). */
+  killer: string | null;
+  /** Ability uses this fight (abilityUsed events): berserk / fire / phaseStep / phaseStill. */
+  uses: Record<string, number>;
+  /** His casts started / broken, and by what (the last player hit on him before the fall). */
+  casts: number;
+  broken: Record<string, number>;
+  /** Player hits on him that were deflected (not applied), per his phase; Fire bolts among them. */
+  deflects: [number, number, number];
+  fireDeflects: number;
+  /** Every Fire hit (direct / splash) on him, per his phase: applied, refused (cut), evaded. */
+  fireOnHim: { applied: number; refused: number; evaded: number }[];
+  /** Seconds he spent with the player lost (his unseen-player rule), and his strikes at a last known position. */
+  lostTime: number;
+  /** Damage dealt to him during the player's Berserk windows, and the number of windows. */
+  berserkDamage: number;
+  berserkWindows: number;
+  /** His hits on the player that Berserk turned away. */
+  berserkTurned: number;
+  /** Still-Phase stalls: seconds from the still Phase to his next attack start (each). */
+  stalls: number[];
+  /** Phase steps, and those whose line crossed his burning ground. */
+  phaseSteps: number;
+  phaseStepsThroughFire: number;
   trace?: string[];
 }
+export interface FightOptions {
+  abilities?: Abilities;
+  maxTime?: number;
+  trace?: boolean;
+  /** Carry-over start: pips (of 5) and Berserk on cooldown. */
+  carry?: { pips: number; berserkOnCooldown: boolean };
+  onStep?: (m: import('./master').ShogunMaster, p: Player, t: number) => void;
+}
 
-export function masterFight(kind: MasterBot, seed: number, opts: { abilities?: Abilities; maxTime?: number; trace?: boolean; onStep?: (m: import('./master').ShogunMaster, p: import('../../player').Player, t: number) => void } = {}): MasterFight {
+const ALL: Abilities = { berserk: true, fire: true, phase: true };
+const NONE: Abilities = { berserk: false, fire: false, phase: false };
+
+export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = {}): MasterFight {
   const rng = new Rng(0x5a51 + seed * 7919);
-  const abil: Abilities = opts.abilities ?? (kind === 'skilled' || kind === 'decent' ? { berserk: true, fire: true, phase: true } : kind === 'berserkRusher' ? { berserk: true, fire: false, phase: false } : { berserk: false, fire: false, phase: false });
+  const abil: Abilities =
+    opts.abilities ?? (kind === 'baseSkilled' || kind === 'kiter' ? NONE : kind === 'berserkRusher' ? { berserk: true, fire: false, phase: false } : kind === 'fireCamper' ? { berserk: false, fire: true, phase: false } : ALL);
   const w = setupReal(at(rng.range(-3, 3), 0, rng.range(-8, -5)));
   const p = w.player as unknown as Player;
   const m = w.master;
+  // the production abilities: granted the way the shrine bells do
+  const combat = (p as unknown as { combat: { grantAbility?(id: AbilityId): void; ab?: { berserkCd: number } } }).combat;
+  for (const id of ['berserk', 'fire', 'phase'] as AbilityId[]) if (abil[id === 'berserk' ? 'berserk' : id === 'fire' ? 'fire' : 'phase']) combat.grantAbility?.(id);
+  if (opts.carry) {
+    const h = (p as unknown as { health: { hp: number } }).health;
+    h.hp = opts.carry.pips;
+    if (opts.carry.berserkOnCooldown && combat.ab) combat.ab.berserkCd = ABILITY.berserk.cooldown;
+  }
+  const startHp = p.hp();
   w.step();
   engage(w);
+  const delay = (seed % 4) * DT; // 0–3 frames late, by seed
+  const fireOnHim = [0, 1, 2].map(() => ({ applied: 0, refused: 0, evaded: 0 }));
+  {
+    const real = m.receiveHit.bind(m);
+    (m as unknown as { receiveHit: typeof m.receiveHit }).receiveHit = (h, c) => {
+      const r = real(h, c);
+      if (h.kind === 'fire' && (h as { thrown?: boolean }).thrown) {
+        const f = fireOnHim[m.debug().phase - 1];
+        if ((r as { evaded?: boolean }).evaded) f.evaded++;
+        else if (r.applied) f.applied++;
+        else f.refused++;
+      }
+      return r;
+    };
+  }
+  let lostTime = 0;
 
-  // ---- stand-in abilities
-  let berserkUntil = -Infinity;
-  let berserkReady = 0;
-  let fireCharges: number = ABILITY.fire.charges;
-  let fireRecharge = 0;
-  let phaseReady = 0;
-  const bursts: { at: number; aim: { x: number; y: number; z: number } }[] = [];
-  const realHit = p.receiveHit.bind(p);
-  (p as unknown as { receiveHit: (h: HitInfo, c: unknown) => unknown }).receiveHit = (h: HitInfo, c: unknown) => (w.sim.time < berserkUntil ? { applied: false, damage: 0, killed: false } : realHit(h, c as never));
-  const realView = p.view.bind(p);
-  (p as unknown as { view: () => unknown }).view = () => ({ ...realView(), ...(w.sim.time < berserkUntil ? { berserk: true } : {}) });
-  const useBerserk = () => {
-    if (!abil.berserk || w.sim.time < berserkReady) return false;
-    berserkUntil = w.sim.time + ABILITY.berserk.duration;
-    berserkReady = berserkUntil + ABILITY.berserk.cooldown;
-    return true;
+  const ab = (id: AbilityId): AbilityView | null => {
+    const v = p.hud().abilities?.find((a) => a.id === id);
+    if (!v || !v.unlocked) return null;
+    if (id === 'berserk') return v.cooldown <= 1e-6 && !(v.active && v.active > 0) ? v : null;
+    if (id === 'fire') return (v.charges ?? 0) >= 1 ? v : null;
+    return (v.charges ?? 0) >= ABILITY.phase.stepCost - 1e-9 ? v : null;
   };
-  const useFire = () => {
-    if (!abil.fire || fireCharges <= 0) return false;
-    fireCharges--;
-    const from = { x: p.pos.x, y: p.pos.y + 1.1, z: p.pos.z };
-    const aim = { x: m.pos.x, y: m.pos.y + 1, z: m.pos.z };
-    const d = Math.hypot(aim.x - from.x, aim.y - from.y, aim.z - from.z) || 1;
-    const v = { x: ((aim.x - from.x) / d) * ABILITY.fire.boltSpeed, y: ((aim.y - from.y) / d) * ABILITY.fire.boltSpeed, z: ((aim.z - from.z) / d) * ABILITY.fire.boltSpeed };
-    w.sim.events.emit('throw', { ownerId: p.id, projectileId: 99999, pos: from, vel: v, kind: 'fireBolt' });
-    bursts.push({ at: w.sim.time + ABILITY.fire.startup + d / ABILITY.fire.boltSpeed, aim });
-    return true;
-  };
-  const usePhase = () => {
-    if (!abil.phase || w.sim.time < phaseReady) return false;
-    const away = { x: p.pos.x - m.pos.x, z: p.pos.z - m.pos.z };
-    const l = Math.hypot(away.x, away.z) || 1;
-    for (const s of [1, 0.6]) {
-      const to = { x: p.pos.x + (away.x / l) * ABILITY.phase.distance * s, y: p.pos.y + 0.05, z: p.pos.z + (away.z / l) * ABILITY.phase.distance * s };
-      if (w.sim.physics.isFree(bodyBox({ pos: to, radius: 0.35, height: 1.7 })) && m.inArena(to)) {
-        p.pos.x = to.x;
-        p.pos.z = to.z;
-        phaseReady = w.sim.time + ABILITY.phase.recharge;
-        return true;
-      }
-    }
-    return false;
-  };
-  const tickAbilities = () => {
-    if (fireCharges < ABILITY.fire.charges) {
-      fireRecharge += DT;
-      if (fireRecharge >= ABILITY.fire.recharge) {
-        fireCharges++;
-        fireRecharge = 0;
-      }
-    }
-    for (let i = bursts.length - 1; i >= 0; i--) {
-      if (w.sim.time < bursts[i].at) continue;
-      const b = bursts.splice(i, 1)[0];
-      if (m.alive() && distXZ(m.pos, b.aim) <= ABILITY.fire.burstRadius) {
-        const h = makeHit(p, m, { kind: 'fire', damage: ABILITY.fire.damage, poiseDamage: ABILITY.fire.poise, knockback: 0 });
-        h.pos = { ...b.aim };
-        const dx = m.pos.x - b.aim.x;
-        const dz = m.pos.z - b.aim.z;
-        const dl = Math.hypot(dx, dz) || 1;
-        h.knockback = { x: (dx / dl) * ABILITY.fire.knockback, y: 0, z: (dz / dl) * ABILITY.fire.knockback };
-        deliverHit(w.ctx(), m, h);
-      }
-    }
+  const berserkOn = () => (p.hud().abilities?.find((a) => a.id === 'berserk')?.active ?? 0) > 0;
+  let lastFire = -Infinity;
+  const fireNow = (moves: Action[] = []): InputState | null => {
+    if (!ab('fire') || w.sim.time - lastFire < ABILITY.fire.cooldown + 0.05) return null;
+    lastFire = w.sim.time;
+    return aimedAt(p, m, moves, ['ability2']);
   };
 
-  // ---- tells
+  // ---- counters
   const trace: string[] = [];
   const tells: { t: number; kind: string; dur: number; miss: boolean; react: number; third: boolean }[] = [];
   w.sim.events.on('enemyTelegraph', (e) => {
     if (e.enemyId !== MASTER_ID) return;
-    if (opts.trace) trace.push(`${w.sim.time.toFixed(2)} TELL ${e.kind} ${e.duration} d ${distXZ(p.pos, m.pos).toFixed(2)} mode ${p.motor.mode} state ${m.debug().state}/${m.debug().chainCut}`);
-    tells.push({ t: w.sim.time, kind: e.kind, dur: e.duration, miss: kind === 'decent' && rng.next() < 0.2, react: kind === 'decent' ? 0.25 + rng.range(-0.04, 0.04) : 0, third: e.kind === 'slash' && Math.abs(e.duration - M.chain.gaps[1]) < 1e-9 });
+    if (e.kind === 'fire') casts++;
+    const decent = kind === 'decent';
+    tells.push({ t: w.sim.time, kind: e.kind, dur: e.duration, miss: decent && rng.next() < 0.2, react: (decent ? 0.25 + rng.range(-0.04, 0.04) : 0) + delay, third: e.kind === 'slash' && Math.abs(e.duration - M.chain.gaps[1]) < 1e-9 });
+    if (stallFrom !== null) {
+      stalls.push(w.sim.time - stallFrom);
+      stallFrom = null;
+    }
   });
   let pips = 0;
   const hitTimes: number[] = [];
   const byAttack: Record<string, number> = {};
+  let killer: string | null = null;
+  let lastOnMe = '';
   w.sim.events.on('hit', (e) => {
-    if (e.targetId !== p.id || e.damage <= 0) return;
-    const d = m.debug();
-    const key = `${e.kind}/${d.attack ?? d.state}${d.state === 'chain' ? d.chainCut : ''}`;
-    if (opts.trace) trace.push(`${w.sim.time.toFixed(2)} HIT ${key} d ${distXZ(p.pos, m.pos).toFixed(2)} mode ${p.motor.mode}`);
-    byAttack[key] = (byAttack[key] ?? 0) + e.damage;
+    if (e.targetId === p.id && e.damage > 0) {
+      const d = m.debug();
+      lastOnMe = `${e.kind}/${d.attack ?? d.state}${d.state === 'chain' ? d.chainCut : ''}`;
+      byAttack[lastOnMe] = (byAttack[lastOnMe] ?? 0) + e.damage;
+    }
+    if (e.targetId === MASTER_ID && e.attackerId === p.id) {
+      lastOnHim = `${e.kind}${(e as { splash?: boolean }).splash ? ' splash' : ''}`;
+      if (berserkOn()) berserkDamage += e.damage;
+    }
   });
   w.sim.events.on('playerDamaged', (e) => {
     pips += e.amount;
     if (e.amount > 0) hitTimes.push(w.sim.time);
+    if (e.hp <= 0) killer = lastOnMe;
   });
+  // deflects: his hits turned away by Berserk; the player's hits on him not applied (per phase; Fire among them)
+  let berserkTurned = 0;
+  const deflects: [number, number, number] = [0, 0, 0];
+  let fireDeflects = 0;
+  let lastThrownKind = '';
+  w.sim.events.on('throw', (e) => {
+    if (e.ownerId === p.id) lastThrownKind = e.kind ?? 'shuriken';
+    if (opts.trace && e.ownerId === p.id) trace.push(`${w.sim.time.toFixed(2)} THROW ${e.kind} d ${distXZ(p.pos, m.pos).toFixed(2)} his ${m.debug().state}`);
+  });
+  if (opts.trace) {
+    w.sim.events.on('hit', (e) => {
+      if (e.targetId === MASTER_ID) trace.push(`${w.sim.time.toFixed(2)} HIT-HIM ${e.kind}${(e as { splash?: boolean }).splash ? ' splash' : ''} ${e.damage} his ${m.debug().state}`);
+    });
+    w.sim.events.on('deflect', (e) => trace.push(`${w.sim.time.toFixed(2)} DEFLECT ${e.attackerId}->${e.targetId} his ${m.debug().state}`));
+    w.sim.events.on('teleport', (e) => trace.push(`${w.sim.time.toFixed(2)} TELEPORT ${JSON.stringify(e).slice(0, 80)}`));
+  }
+  w.sim.events.on('deflect', (e) => {
+    if (e.attackerId === MASTER_ID && e.targetId === p.id && berserkOn()) berserkTurned++;
+    if (e.attackerId === p.id && e.targetId === MASTER_ID) {
+      deflects[m.debug().phase - 1]++;
+      if (lastThrownKind === 'fireBolt') fireDeflects++;
+    }
+  });
+  const uses: Record<string, number> = {};
+  let stallFrom: number | null = null;
+  const stalls: number[] = [];
+  let phaseSteps = 0;
+  let phaseStepsThroughFire = 0;
+  w.sim.events.on('abilityUsed', (e) => {
+    if (e.ownerId !== p.id) return;
+    const key = e.id === 'phase' ? (e.to ? 'phaseStep' : 'phaseStill') : e.id;
+    uses[key] = (uses[key] ?? 0) + 1;
+    if (e.id === 'berserk') berserkWindows++;
+    if (e.id === 'phase' && !e.to) stallFrom = w.sim.time;
+    if (e.id === 'phase' && e.to) {
+      phaseSteps++;
+      // did the step's line cross his burning ground?
+      const fire = fireField(w.sim.physics);
+      const a = e.pos;
+      const b = e.to;
+      for (let k = 1; k < 12; k++) {
+        const q = { x: a.x + ((b.x - a.x) * k) / 12, y: a.y, z: a.z + ((b.z - a.z) * k) / 12 };
+        if (fire.burns(w.ctx(), q, 'player')) {
+          phaseStepsThroughFire++;
+          break;
+        }
+      }
+    }
+  });
+  let casts = 0;
+  const broken: Record<string, number> = {};
+  let lastOnHim = '';
+  let berserkDamage = 0;
+  let berserkWindows = 0;
+  let prevState = '';
+  const boltLast = new Map<number, string>();
+
   const LEAD = Math.ceil(MOVE.dodgeIFrameStart / DT) + 1;
   /** The escape direction (camera-relative to a camera behind the player facing him): of back / left / right, the one
    *  whose end point (`dist` m) is open floor in the hall and farthest from him — a cornered player rolls sideways. */
@@ -153,7 +234,6 @@ export function masterFight(kind: MasterBot, seed: number, opts: { abilities?: A
     for (const [a, v] of dirs) {
       const to = { x: p.pos.x + v.x * dist, y: p.pos.y + 0.1, z: p.pos.z + v.z * dist };
       if (!m.inArena(to) || !w.sim.physics.isFree(bodyBox({ pos: to, radius: 0.4, height: 1.6 }))) continue;
-      // farthest from him, and away from the hall's walls (a cornered player has no roll left)
       const r = m.arenaRect();
       const clear = Math.min(to.x - r.x0, r.x1 - to.x, to.z - r.z0, r.z1 - to.z);
       const dd = Math.hypot(to.x - m.pos.x, to.z - m.pos.z) + Math.min(clear, 4) * 0.8 + (a === prefer ? 0.5 : 0);
@@ -170,34 +250,74 @@ export function masterFight(kind: MasterBot, seed: number, opts: { abilities?: A
     const st = m.debug().state;
     return st === 'recover' || st === 'stun' || st === 'stagger' || m.exposed();
   };
+  const fireNear = () => fireField(w.sim.physics).burns(w.ctx(), p.pos, 'player');
+  /** Mash + every ability pressed the moment it is ready (the gauntlet's ABILITY-MASH). */
+  const mash = (base: InputState): InputState => {
+    const i = base;
+    const pr = i.pressed as Record<string, boolean>;
+    const dn = i.down as Record<string, boolean>;
+    if (abil.berserk && ab('berserk')) pr.ability1 = dn.ability1 = true;
+    if (abil.fire && ab('fire') && w.sim.time - lastFire > 0.55) {
+      pr.ability2 = dn.ability2 = true;
+      lastFire = w.sim.time;
+    }
+    if (abil.phase && (ab('phase')?.charges ?? 0) >= 1) pr.ability3 = dn.ability3 = true;
+    return i;
+  };
   const policy = (): InputState => {
     n++;
     const now = w.sim.time;
     const d = distXZ(p.pos, m.pos);
-    if (kind === 'spam') return n % 7 === 0 ? aimedAt(p, m, d > 2 ? ['forward'] : [], ['attack']) : aimedAt(p, m, d > 2 ? ['forward'] : []);
-    if (kind === 'aimed') return n % 7 === 0 ? aimedAt(p, m, d > 1.8 ? ['forward'] : [], ['attack']) : aimedAt(p, m, d > 1.8 ? ['forward'] : []);
+    if (kind === 'spam') return mash(n % 7 === 0 ? aimedAt(p, m, d > 2 ? ['forward'] : [], ['attack']) : aimedAt(p, m, d > 2 ? ['forward'] : []));
+    if (kind === 'aimed') return mash(n % 7 === 0 ? aimedAt(p, m, d > 1.8 ? ['forward'] : [], ['attack']) : aimedAt(p, m, d > 1.8 ? ['forward'] : []));
     if (kind === 'kiter') {
       const mv: Action[] = d < 9 ? ['back'] : d > 13 ? ['forward'] : [];
       return n % 12 === 0 ? aimedAt(p, m, mv, ['throw']) : aimedAt(p, m, mv);
     }
-    if (kind === 'berserkRusher') {
-      if (now >= berserkReady) useBerserk();
-      return n % 7 === 0 ? aimedAt(p, m, d > 1.8 ? ['forward', 'sprint'] : [], ['attack']) : aimedAt(p, m, d > 1.8 ? ['forward', 'sprint'] : []);
+    if (kind === 'fireCamper') {
+      // keeps ≥ 12 m; only Fire and shurikens
+      // backs away INSIDE his hall (a camper who leaves it just resets him): the open direction farthest from him
+      const mv: Action[] = d < 12 ? [escape(2.5)] : d > 16 ? ['forward'] : [];
+      const f = abil.fire ? fireNow(mv) : null;
+      if (f) return f;
+      return n % 12 === 0 ? aimedAt(p, m, mv, ['throw']) : aimedAt(p, m, mv);
     }
-    // the readers: skilled (abilities or not) and decent
+    if (kind === 'berserkRush' || kind === 'berserkRusher') {
+      // opens every Berserk window with mashing, backs off otherwise
+      if (berserkOn()) return n % 7 === 0 ? aimedAt(p, m, d > 1.8 ? ['forward', 'sprint'] : [], ['attack']) : aimedAt(p, m, d > 1.8 ? ['forward', 'sprint'] : []);
+      if (ab('berserk') && d < 5) return aimedAt(p, m, [], ['ability1']);
+      if (ab('berserk')) return aimedAt(p, m, ['forward', 'sprint']);
+      return aimedAt(p, m, d < 8 ? ['back'] : []);
+    }
+    // the still-Phase probe: the skilled reader, but whenever the charge is full and he is not attacking, it goes invisible
+    // where it stands and stays still for the whole invisibility
+    if (kind === 'phaseStill') {
+      const still = (p.hud().abilities?.find((a) => a.id === 'phase')?.active ?? 0) > 0;
+      if (still) return aimedAt(p, m, []);
+      const s0 = m.debug().state;
+      if ((ab('phase')?.charges ?? 0) >= 1 && (s0 === 'idle' || s0 === 'recover') && d > 3 && d < 10) return aimedAt(p, m, [], ['ability3']); // (stick centred: the still form)
+    }
+    // the readers: skilled and decent (abilities or not)
     const st = m.debug().state;
-    // a cast: break it — Fire burst, else three shurikens
+    const phase = m.debug().phase;
+    // a cast: break it — Fire, else three shurikens
     if (st === 'levitate' || st === 'cast') {
-      if (useFire()) return aimedAt(p, m, []);
+      const f = abil.fire ? fireNow() : null;
+      if (f) return f;
       return n % 10 === 0 ? aimedAt(p, m, [], ['throw']) : aimedAt(p, m, []);
     }
-    // phase 3 flurries: berserk through them
-    if (m.debug().phase === 3 && st === 'chainWindup' && useBerserk()) return aimedAt(p, m, []);
+    // standing in his fire: Phase through it (a step out), else walk out
+    if (fireNear()) {
+      if (abil.phase && ab('phase')) return aimedAt(p, m, [escape(6, 'left')], ['ability3']);
+      return aimedAt(p, m, [escape(2, 'left')]);
+    }
+    // phase 3 flurries: Berserk into his chain (decent misses it with its usual 20 %)
+    if (abil.berserk && phase === 3 && st === 'chainWindup' && ab('berserk') && !(kind === 'decent' && rng.next() < 0.2)) return aimedAt(p, m, [], ['ability1']);
     const urgent = tells.filter((t) => !t.miss && now - t.t >= t.react && now - t.t < t.dur + 0.3).sort((a, b) => a.t + a.dur - (b.t + b.dur))[0];
-    if (urgent && now >= berserkUntil) {
+    if (urgent && !berserkOn()) {
       const left = urgent.dur - (now - urgent.t);
-      // the delayed third cut: phase away from it (when the ability is there)
-      if (urgent.third && left <= 0.2 && left > 0 && usePhase()) return aimedAt(p, m, []);
+      // the delayed third cut: a Phase step away from it (when the ability is there)
+      if (urgent.third && left <= 0.2 && left > 0 && abil.phase && ab('phase')) return aimedAt(p, m, [escape(6)], ['ability3']);
       if (left <= LEAD * DT && left > 0 && p.motor.mode !== 'dodge') {
         if (opts.trace) trace.push(`${now.toFixed(2)} ROLL ${urgent.kind} d ${d.toFixed(2)}`);
         return aimedAt(p, m, [escape(3.4, urgent.kind === 'rush' ? 'left' : urgent.kind === 'leap' ? 'right' : 'back')], ['dodge']);
@@ -211,14 +331,17 @@ export function masterFight(kind: MasterBot, seed: number, opts: { abilities?: A
       const dd = Math.hypot(v.pos.x - p.pos.x, v.pos.y - (p.pos.y + 1), v.pos.z - p.pos.z);
       if (dd < 3.2 && p.motor.mode !== 'dodge') return aimedAt(p, m, [escape(3.4, 'left')], ['dodge']);
     }
-    // punish his openings (never two light hits outside one: the counter)
-    if (open() || now < berserkUntil) {
+    // punish his openings (never two light hits outside one: the counter) — Berserk trades through his chain
+    if (open() || berserkOn()) {
       if (d > 1.8) return aimedAt(p, m, ['forward', 'sprint']);
       if (n - lastAtk >= 9) {
         lastAtk = n;
         return aimedAt(p, m, [], ['attack']);
       }
-      if ((st === 'stun' || st === 'stagger') && abil.fire && fireCharges > 1 && useFire()) return aimedAt(p, m, []);
+      if ((st === 'stun' || st === 'stagger') && abil.fire) {
+        const f = (ab('fire')?.charges ?? 0) > 1 ? fireNow() : null;
+        if (f) return f;
+      }
       return aimedAt(p, m, []);
     }
     // otherwise: wait just outside his chain range, facing him — and drift away from the walls
@@ -240,12 +363,55 @@ export function masterFight(kind: MasterBot, seed: number, opts: { abilities?: A
   for (let k = 0; k < Math.round(maxT / DT) && m.alive() && p.alive(); k++) {
     w.step(policy());
     opts.onStep?.(m, p, w.sim.time);
-    if (opts.trace && (m.debug().state === 'chain' || m.debug().state === 'chainWindup')) trace.push(`${w.sim.time.toFixed(2)}   · ${m.debug().state}/${m.debug().chainCut} d ${distXZ(p.pos, m.pos).toFixed(2)} you ${p.pos.x.toFixed(1)},${p.pos.z.toFixed(1)} ${p.motor.mode} him ${m.pos.x.toFixed(1)},${m.pos.z.toFixed(1)}`);
-    tickAbilities();
+    const st = m.debug().state;
+    // a broken cast: levitate / cast → fall; credited to the player's last hit on him
+    if ((prevState === 'levitate' || prevState === 'cast') && st === 'fall') broken[lastOnHim || '?'] = (broken[lastOnHim || '?'] ?? 0) + 1;
+    prevState = st;
+    if (opts.trace) {
+      const live = new Set<number>();
+      for (const pr of w.sim.projectiles as ProjectileLike[]) {
+        const v = pr.view();
+        if (v.kind !== 'fireBolt' || v.owner !== 'player') continue;
+        live.add(v.id);
+        boltLast.set(v.id, `${v.pos.x.toFixed(2)},${v.pos.y.toFixed(2)},${v.pos.z.toFixed(2)}`);
+      }
+      for (const [id, last] of boltLast) if (!live.has(id)) {
+        trace.push(`${w.sim.time.toFixed(2)} BOLT-END ${id} last ${last} him ${m.pos.x.toFixed(2)},${m.pos.y.toFixed(2)},${m.pos.z.toFixed(2)} ${st}`);
+        boltLast.delete(id);
+      }
+    }
+    if (opts.trace && (st === 'chain' || st === 'chainWindup')) trace.push(`${w.sim.time.toFixed(2)}   · ${st}/${m.debug().chainCut} d ${distXZ(p.pos, m.pos).toFixed(2)}`);
     phaseReached = Math.max(phaseReached, m.debug().phase);
+    if (m.debug().lostPlayer) lostTime += DT;
     t += DT;
   }
+  if (stallFrom !== null) stalls.push(w.sim.time - stallFrom);
   let close = 0;
   for (let i = 1; i < hitTimes.length; i++) if (hitTimes[i] - hitTimes[i - 1] < 0.25 - 1e-6) close++;
-  return { won: !m.alive(), died: !p.alive(), t, pipsLost: pips, closeHits: close, hpLeft: m.hp(), phaseReached, byAttack, trace };
+  return {
+    won: !m.alive(),
+    died: !p.alive(),
+    t,
+    pipsLost: startHp - p.hp(),
+    damageEvents: pips,
+    closeHits: close,
+    hpLeft: m.hp(),
+    phaseReached,
+    byAttack,
+    killer,
+    uses,
+    casts,
+    broken,
+    deflects,
+    fireDeflects,
+    fireOnHim,
+    lostTime,
+    berserkDamage,
+    berserkWindows,
+    berserkTurned,
+    stalls,
+    phaseSteps,
+    phaseStepsThroughFire,
+    trace,
+  };
 }
