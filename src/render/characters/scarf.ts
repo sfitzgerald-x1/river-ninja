@@ -1,0 +1,150 @@
+import * as T from 'three';
+import type { CharacterView } from '../../core/contract';
+import { clamp, forwardFromYaw, rightFromYaw } from '../../core/math';
+import { common, type Washes } from './paint';
+
+const count = 23;
+const nodes = () => Array.from({ length: count }, () => new T.Vector3());
+
+/** World-space Verlet chain. Drag toward a travelling gust keeps a readable S
+ * curve even when the camera looks down the length of the sprinting scarf. */
+export class Scarf {
+  readonly points = nodes();
+  private old = nodes();
+  private delta = new T.Vector3();
+  private goal = new T.Vector3();
+  private start = new T.Vector3();
+  private fresh = true;
+  private gustPhase = 0;
+  readonly mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+  constructor(u: Washes, red: boolean, boss: boolean) {
+    const g = new T.BufferGeometry();
+    const indices: number[] = [],
+      uv: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const j = i * 2,
+        f = i / (count - 1);
+      uv.push(f, -1, f, 1);
+      if (i) indices.push(j - 2, j - 1, j, j, j - 1, j + 1);
+    }
+    g.setIndex(indices);
+    g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+    for (const k of ['position', 'along'])
+      g.setAttribute(k, new T.BufferAttribute(new Float32Array(count * 6), 3).setUsage(T.DynamicDrawUsage));
+    g.boundingSphere = new T.Sphere(new T.Vector3(), 5);
+    const mat = new T.ShaderMaterial({
+      uniforms: { ...u, width: { value: boss ? 0.275 : 0.151 }, red: { value: red ? 1 : 0 } },
+      fog: true,
+      side: T.DoubleSide,
+      vertexShader: `
+        #include <fog_pars_vertex>
+        varying vec2 st;
+        attribute vec3 along;
+        uniform float width;
+        void main(){
+          vec4 mvPosition=modelViewMatrix*vec4(position,1.);
+          vec3 tangent=mat3(modelViewMatrix)*along;
+          vec3 normal=normalize(cross(tangent,mvPosition.xyz)+vec3(.00001,0.,0.));
+          float taper=(.83+.17*sin(uv.x*10.))*(1.-.61*smoothstep(.69,1.,uv.x));
+          mvPosition.xyz+=normal*uv.y*width*taper;
+          gl_Position=projectionMatrix*mvPosition;
+          st=uv;
+          #include <fog_vertex>
+        }`,
+      fragmentShader:
+        common +
+        `
+        uniform float red;
+        void main(){
+          float v=st.y+.124*sin(st.x*13.+st.y*2.);
+          float grain=texture2D(brush,vec2(.41*v,st.x*2.4)).r + .23*texture2D(brush,vec2(st.x*4.,v)).r;
+          float edge=abs(st.y)+.2*grain;
+          float torn=smoothstep(.65,1.,st.x);
+          if(edge>1.02 || (torn>.03 && grain+torn*.78+.26*edge>1.135)) discard;
+          if(st.x>.94 && grain>.32 && abs(st.y+.4)>.087) discard;
+          float fold=.31*step(-.52,v)+.16*step(.51,v)+.17*sin(st.x*17.+v*3.);
+          vec3 ink=vec3(.024,.017,.024)+vec3(.32,.311,.321)*(fold+.58*(grain-.36));
+          vec3 vermilion=vec3(.59,.018,.014)+vec3(.65,.133,.085)*(fold+.86*(grain-.31));
+          finishInk(mix(ink,vermilion,red)+.26*step(.87,st.y));
+        }`,
+    });
+    this.mesh = new T.Mesh(g, mat);
+  }
+  update(v: CharacterView, neck: T.Vector3, yaw: number, dt: number, time: number) {
+    const pts = this.points,
+      prev = this.old;
+    const len = v.kind === 'shogun' ? 3.58 : v.kind === 'player' ? 3.04 : 2.53;
+    const rest = len / (count - 1),
+      speed = Math.hypot(v.vel.x, v.vel.z);
+    const wind = clamp(speed / 8, 0, 1);
+    const fw = forwardFromYaw(yaw),
+      right = rightFromYaw(yaw);
+    const dx = -(fw.x * 0.65 + v.vel.x * 0.083),
+      dz = -(fw.z * 0.65 + v.vel.z * 0.083),
+      d = Math.hypot(dx, dz) || 1;
+    const reset = this.fresh || pts[0].distanceToSquared(neck) > 3.24;
+    if (reset) {
+      for (let i = 0; i < count; i++) {
+        const f = i / (count - 1);
+        pts[i].set(neck.x - fw.x * len * f, neck.y - 0.31 * f, neck.z - fw.z * len * f);
+        prev[i].copy(pts[i]);
+      }
+      this.fresh = false;
+    }
+    this.start.copy(pts[0]);
+    const step = clamp(dt, 0, 0.067),
+      iterations = Math.max(1, Math.ceil(step * 90));
+    const h = step / iterations;
+    for (let j = 1; j <= iterations && step > 0; j++) {
+      pts[0].lerpVectors(this.start, neck, j / iterations);
+      const drag = Math.exp(-h * 14);
+      // Integrate rather than multiplying global time by a changing speed.
+      this.gustPhase += wind * 4.8 * h;
+      for (let i = 1; i < count; i++) {
+        const p = pts[i],
+          f = i / (count - 1);
+        const wave = time * 3.25 + this.gustPhase - f * 8.7 + v.id;
+        const lateral = (0.136 + 0.33 * wind) * Math.sin(wave * 0.71) * f + (v.kind === 'shogun' ? -1.48 : 0.42) * f;
+        const trail = len * f * (0.943 + 0.012 * wind);
+        this.goal.set(
+          pts[0].x + (dx / d) * trail + right.x * lateral,
+          pts[0].y +
+            (0.186 + 0.194 * wind) * Math.sin(wave) * Math.min(f * 3, 1) +
+            f * ((v.kind === 'shogun' ? 1.14 : 0.38) + wind * 0.21 - v.vel.y * 0.105),
+          pts[0].z + (dz / d) * trail + right.z * lateral,
+        );
+        this.delta.subVectors(p, prev[i]).multiplyScalar(drag);
+        prev[i].copy(p);
+        p.add(this.delta).lerp(this.goal, (56 + 92 * wind) * h * h);
+        p.y -= h * h * (8 + f * 30 * (1 - wind));
+      }
+      for (let pass = 0; pass < 5; pass++)
+        for (let i = 1; i < count; i++) {
+          const a = pts[i - 1],
+            b = pts[i];
+          this.delta.subVectors(b, a);
+          // Cloth goes slack rather than buckling into a sawtooth when compressed.
+          const strain = Math.max(0, 1 - rest / Math.max(0.00001, this.delta.length()));
+          if (i > 1 && pass < 4) a.addScaledVector(this.delta, strain * 0.5);
+          b.addScaledVector(this.delta, -strain * (i === 1 || pass === 4 ? 1 : 0.5));
+          if (v.grounded) b.y = Math.max(b.y, v.pos.y + 0.105);
+        }
+    }
+    this.mesh.position.copy(neck);
+    const { position, along } = this.mesh.geometry.attributes;
+    for (let i = 0; i < count; i++) {
+      const p = this.goal.subVectors(pts[i], pts[0]);
+      const t = this.delta.subVectors(pts[Math.min(i + 1, count - 1)], pts[Math.max(0, i - 1)]);
+      for (let j = 2 * i; j <= 2 * i + 1; j++) {
+        position.setXYZ(j, p.x, p.y, p.z);
+        along.setXYZ(j, t.x, t.y, t.z);
+      }
+    }
+    position.needsUpdate = along.needsUpdate = true;
+  }
+  dispose() {
+    this.mesh.removeFromParent();
+    this.mesh.material.dispose();
+    this.mesh.geometry.dispose();
+  }
+}
