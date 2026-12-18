@@ -259,7 +259,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==12.) col=mix(vec3(.136,.137,.161),vec3(.525,.535,.55),v);
           if(k==13.) col=mix(vec3(.25,.236,.254),vec3(.827,.784,.68),v)+.16*fibre;
           if(k==15.) col=mix(vec3(.93,.188,.018),vec3(1.,.728,.18),v);
-          if(k==30.||k==34.) col=vec3(.041,.031,.043)+(k==34.?.276:.195)*vec3(v)+.24*fibre;
+          if(k==30.||k==34.) col=vec3(.041,.031,.043)+(k==34.?.41:.17)*vec3(v)+.27*fibre;
           if(k==31. || k==32.) col=mix(vec3(.29,.008,.029),vec3(1.,.086,.048),v+.18*st.y);
           if(k==33.) col=mix(vec3(.61,.26,.049),vec3(1.,.819,.355),v);
           if(k==16.) col=mix(vec3(.248,.012,.055),vec3(.777,.053,.12),v);

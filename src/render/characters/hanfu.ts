@@ -97,16 +97,16 @@ export function hanfu(b: Brush) {
   }
   // Flame tips, the narrow tails of the knot and the locks use the same
   // centreline sampling but different gravity, widths and brush pressure.
-  for (let i = -5; i <= 5; i++) {
-    const f = i / 5,
+  for (let i = -2; i <= 2; i++) {
+    const f = i / 2,
       path: Ring[] = [];
     for (let j = 0; j <= 24; j++) {
       const t = j / 24,
-        w = (0.043 + 0.067 * sin(PI * t)) * (1 - t ** 4) + 0.001;
+        w = (0.083 + 0.093 * sin(PI * t)) * (1 - t ** 2) + 0.001;
       path.push([
-        f * (0.097 + 0.56 * t) + 0.16 * t * sin(6 * t + i * 0.48),
-        -0.069 - 0.573 * sin(1.97 * t) + 0.105 * t * sin(8 * t + i * 0.61),
-        -0.041 - t * (1.23 + 0.27 * cos(i * 2.2)) + 0.14 * t * t * sin(6 * t + i * 0.44),
+        f * (0.097 + 0.53 * t) + 0.18 * t * sin(6 * t + i * 0.48),
+        -0.069 - 0.485 * sin(2.15 * t) + 0.175 * t * sin(8 * t + i * 1.2),
+        -0.041 - t * (1.25 + 0.34 * cos(i * 2.2)) - 0.114 * t * t * sin(6 * t + i * 0.44),
         w,
         0.44 * w,
       ]);
@@ -114,31 +114,35 @@ export function hanfu(b: Brush) {
     b.loft(train, path, 7, 0.002, [0, 1, 0]);
   }
   b.joint = 'sash';
-  for (let i = -6; i <= 6; i++) {
-    const f = i / 6,
-      path: Ring[] = [],
-      layer = i < -2 ? -1 : i > 2 ? 1 : 0;
-    for (let j = 0; j <= 32; j++) {
-      const t = j / 32,
-        w = (0.123 - 0.072 * Math.abs(f)) * (1 - t ** 4) + 0.001;
-      const curl = Math.max(0, (t - 0.68) / 0.32);
-      const drift = 0.153 * sin(8.3 * t + 0.8 * layer) * sin(PI * t * 0.98);
-      const fall = i < -2 ? 0.61 : i > 2 ? 0.34 : 0.44;
-      path.push([
-        f * (0.081 + 0.39 * t) + 0.18 * t + 0.13 * t * sin(6 * t + i * 0.41) - 0.25 * curl ** 2,
-        0.016 -
-          fall * t -
-          drift +
-          0.204 * f * sin(PI * t) +
-          0.074 * sin(PI * t * 3 + i * 0.63) +
-          (0.136 + 0.137 * cos(i * 2.02)) * sin(PI * curl) -
-          0.207 * curl ** 2,
-        -0.027 - t * (2.16 + 0.22 * layer + 0.07 * cos(i * 2.12)) + 0.461 * curl ** 3,
-        w,
-        w * 0.63,
-      ]);
+  // Separate brush bundles and flyaways. Depth is strictly monotone:
+  // tips keep moving with the stroke instead of doubling back into hooks.
+  for (let i = -3; i <= 3; i++) {
+    const f = i / 3,
+      phase = 1.73 * i;
+    for (let stroke = 0; stroke < 3; stroke++) {
+      const path: Ring[] = [],
+        fly = stroke === 1;
+      const length = 1.94 + 0.37 * sin(2.4 * i) + (fly ? 0.16 : 0);
+      for (let j = 0; j <= 32; j++) {
+        const t = j / 32,
+          taper = (1 - t * t) ** 1.38;
+        const w = (0.064 + 0.049 * sin(PI * t)) * taper;
+        const y =
+          0.03 -
+          (0.267 + 0.169 * f) * t +
+          0.173 * sin(t * 8.3 + 0.39 * i) * sin(PI * t * 0.9) +
+          0.104 * t * sin(phase + 6 * t);
+        const strokeWidth = stroke === 0 ? w : fly ? 0.023 * taper : 0.008 * taper;
+        path.push([
+          f * (0.076 + 0.355 * t) + 0.145 * t * sin(5.3 * t + i * 0.54) + (fly ? 0.13 * t * sin(phase + t * 6) : 0),
+          y + (stroke === 2 ? w * 0.954 : fly ? 0.172 * t * cos(phase + 4 * t) : 0),
+          -0.046 - length * t,
+          strokeWidth + 0.0005,
+          stroke === 2 ? w * 0.166 + 0.0005 : strokeWidth * 0.68 + 0.0005,
+        ]);
+      }
+      b.loft(stroke === 2 ? 34 : hair, path, stroke === 0 ? 8 : 5, 0.0004, [0, 1, 0]);
     }
-    b.loft(i === -1 || i === 4 ? 34 : hair, path, 8, 0.002, [0, 1, 0]);
   }
   for (const s of [-1, 1]) {
     b.joint = 'hips';
@@ -162,7 +166,7 @@ export function hanfu(b: Brush) {
         [
           [i * 0.017, 0.016, 0.065, 0.012],
           [i * 0.021, 0.024, 0.139 - 0.007 * Math.abs(i), 0.009],
-          [i * 0.028, 0.047, 0.208 - 0.019 * Math.abs(i), 0.001],
+          [i * 0.03, 0.049 + 0.01 * i, 0.208 - 0.023 * Math.abs(i), 0.001],
         ],
         6,
         0.001,
@@ -186,8 +190,8 @@ export function hanfu(b: Brush) {
         [0, 0, 0, 0.066],
         [0, -0.021, 0.38, 0.077],
         [0, -0.062, 0.69, 0.113],
-        [0, -0.118, 0.93, 0.166, 0.142],
-        [0, -0.114, 0.98, 0.145, 0.152],
+        [0, -0.093, 0.9, 0.122, 0.099],
+        [0, -0.098, 0.94, 0.102, 0.101],
       ],
       14,
       0.003,
@@ -195,9 +199,8 @@ export function hanfu(b: Brush) {
     b.loft(
       gold,
       [
-        [0, -0.11, 0.927, 0.17, 0.149],
-        [0, -0.114, 0.985, 0.158, 0.157],
-        [0, -0.114, 0.98, 0.143, 0.139],
+        [0, -0.093, 0.91, 0.121, 0.109],
+        [0, -0.098, 0.949, 0.115, 0.107],
       ],
       14,
       0,
@@ -205,24 +208,24 @@ export function hanfu(b: Brush) {
     b.loft(
       silk,
       [
-        [0, -0.114, 0.971, 0.139, 0.134],
-        [0, -0.114, 0.972, 0.001],
+        [0, -0.098, 0.954, 0.109, 0.099],
+        [0, -0.098, 0.956, 0.001],
       ],
       14,
       0,
     );
     b.joint = s < 0 ? 'upperR' : 'upperL';
-    for (let i = -3; i <= 3; i++) {
-      const f = i / 3,
+    for (let i = -1; i <= 1; i++) {
+      const f = i,
         path: Ring[] = [];
       for (let j = 0; j <= 22; j++) {
         const t = j / 22,
-          w = (0.066 + 0.076 * sin(PI * t)) * (1 - t ** 3) + 0.001;
-        const bend = 0.59 * t * t - 0.163 * sin(4.9 * t) + 0.107 * f;
+          w = (0.087 + 0.15 * sin(PI * t)) * (1 - t ** 2) + 0.001;
+        const bend = 0.31 * t * t - 0.114 * sin(5.8 * t) + 0.097 * f;
         path.push([
           s * (bend - 0.107) + 0.15 * t,
-          -0.086 - t * (0.793 + 0.136 * sin(i * 3.73)) + 0.052 * sin(6 * t),
-          0.092 * f - (0.441 + 0.12 * f) * t * t,
+          -0.068 - (s < 0 ? 0.808 : 0.574) * sin(t * 2.16) + 0.159 * t * sin(7 * t + f * 1.76),
+          0.081 * f - (0.684 + 0.25 * f) * t * t,
           w,
           0.58 * w,
         ]);

@@ -136,9 +136,9 @@ export class Disciplines {
           hand = right ? handR : handL;
         if (a !== 'dead') {
           this.point.set(
-            s * (0.482 - 0.13 * lift - 0.18 * arc + 0.25 * cut),
-            (right ? 1.3 : 1.04) + (right ? 0.25 : 0.28) * lift - 0.23 * sweep + (1 - lift) * s * wave,
-            (right ? 0.255 : 0.08) + (right ? 0.095 : 0.146) * lift + 0.38 * arc + 0.18 * sweep + 0.34 * s * cut,
+            s * (0.352 + (right ? 0.03 : 0.085) * (1 - lift) - 0.18 * arc + 0.25 * cut),
+            (right ? 1.55 : 1.32) - (right ? 0.127 : 0.431) * (1 - lift) - 0.23 * sweep + (1 - lift) * s * wave,
+            (right ? 0.35 : 0.226) - (right ? 0.035 : 0.427) * (1 - lift) + 0.38 * arc + 0.18 * sweep + 0.34 * s * cut,
           );
           contacts.solve(hand, this.point, false, this.pole.set(s, -1, -0.4));
         }
@@ -153,7 +153,14 @@ export class Disciplines {
             this.rotation.setFromAxisAngle(this.dir.set(1, 0, 0), 2.04 + 0.76 * lift),
           );
         }
-        this.hold(hand, right ? sword : offhand, k, s * (0.78 - 0.48 * arc), right ? 0.035 : -0.19, 0.66 + 0.31 * arc);
+        this.hold(
+          hand,
+          right ? sword : offhand,
+          k,
+          s * (0.78 - 0.48 * arc),
+          right ? 0.035 + 0.17 * (1 - lift) : -0.19 - 0.26 * (1 - lift),
+          0.66 + 0.31 * arc - (right ? 0 : 1.04 * (1 - lift)),
+        );
       }
       rig.silks!.dress(rig, v);
       return;
