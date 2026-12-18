@@ -8,12 +8,46 @@ import {campfires} from './campfire';
 import {Forms} from './forms';
 import {Grove} from './grove';
 import {mapleLeaves} from './leaves';
-import {WalkingPaths} from './paths';
+import {trail,WalkingPaths} from './paths';
+import {ground} from './ground';
 
 const terrain=terrainFromFn(-18,-10,2,20,23,(x,z)=>x*.17+z*.12);
 const p=(x:number,z:number)=>({x,y:x*.17+z*.12,z});
 const earth:LevelPath={id:'road',width:4,points:[p(-5,-8),p(-5,4),p(3,12),p(3,16)],surface:'earth',main:true};
 const stone:LevelPath={id:'court',width:8,points:[p(3,16),p(3,23)],surface:'stone',main:true};
+
+it('samples the authored bends at half-metre spacing and settles the edging on the same verge',()=>{
+  const points=trail(earth), field=new Heightfield(terrain), paths=new WalkingPaths([earth]);
+  for(const a of earth.points) expect(points.some(b=>a.x===b.x && a.z===b.z)).toBe(true);
+  expect(points.some(b=>b.x< -5.01)).toBe(true);
+  for(let i=1;i<points.length;i++) expect(points[i].distanceTo(points[i-1])).toBeLessThanOrEqual(.500001);
+  const stones=[];
+  for(let i=0;i<48;i++) {
+    const stone=paths.edging({kind:'rock',tag:'path-edge',id:i,seed:7919*i,pos:p(-7,-7+i*.23),yaw:0,scale:.6},field);
+    if(!stone) continue;
+    const {x,y,z}=stone.pos;
+    expect(paths.overlaps(x,z,.04)).toBe(false);
+    expect(paths.overlaps(x,z,.65)).toBe(true);
+    expect(field.height(x,z)).toBe(y);
+    stones.push(x);
+  }
+  expect(stones.length).toBeGreaterThan(25);
+  expect(stones.length).toBeLessThan(48);
+  expect(Math.max(...stones)-Math.min(...stones)).toBeGreaterThan(.45);
+});
+
+it('darkens the low bank, not a high shelf or a distant lowland',()=>{
+  const data=terrainFromFn(-10,-2,1,21,5,x=>x===2?5:0);
+  const m=new T.MeshBasicMaterial();
+  const g=ground(data,m,[],[{points:[{x:0,y:-2},{x:0,y:2}],widths:[4,4],surfaceY:[0,0],flow:1}]).geometry;
+  const damp=g.attributes.damp;
+  expect(damp.count).toBe(g.attributes.position.count);
+  expect(damp.getX(8)).toBe(1);
+  expect(damp.getX(12)).toBe(0);
+  expect(damp.getX(0)).toBe(0);
+  expect(damp.getX(5)).toBeGreaterThan(.5);
+  g.dispose();m.dispose();
+});
 
 it('keeps earth and flagstone independent across bends, unequal widths and overlapping joins',()=>{
   const paths=new WalkingPaths([earth,stone]);

@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, ProjectileView, ScreenProjector, VfxSystem } from '../../core/contract';
+import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, Level, ProjectileView, ScreenProjector, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, forwardFromYaw, Rng, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
@@ -9,6 +9,13 @@ import { SpeedLines, rush } from './rush';
 import { Encounters } from './encounters';
 import { PortalWarnings } from './portals';
 import { FireTell } from './fireTell';
+import { Pollen, Snow } from './snow';
+import { snowAt } from '../../core/snow';
+import { riverSampleInto } from '../../core/physics';
+
+/** Valley-wide pollen: quiet enough not to compete with combat embers on dark scenery
+ * (about 270 motes). The study and authored pockets may go up to 1. */
+const POLLEN_VALLEY = 0.3;
 
 // InkHud draws later. Keep the warning's full footprint above the centre
 // prompt and the wider boss bar, without changing its horizontal bearing.
@@ -41,7 +48,7 @@ const ink = new T.Color('#0d0e12'), red = new T.Color(P.enemyRed), gold = new T.
 const paper = new T.Color('#fff9e3'), blue = new T.Color(P.washDeep), mist = new T.Color(P.washLight);
 const pink = new T.Color('#ff3926'), spectral = new T.Color('#69dafa'), ember = new T.Color('#ff8121');
 const indigo = new T.Color('#102d68'), cobalt = new T.Color('#2d85dc');
-type Type = 'cutHit' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+type Type = 'cutHit' | 'inkHit' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
   portalId = 0;
@@ -86,6 +93,13 @@ export class InkVfx implements VfxSystem {
   private decals?: Batch;
   private drops?: Batch;
   private sample?: GroundSampler;
+  private snow?: Snow;
+  private pollen?: Pollen;
+  private pollenOverride?: number;
+  private scene?: T.Scene;
+  private level?: Pick<Level, 'backdrop'> & { rivers?: Level['rivers'] };
+  private riverHit = { dist: 0, halfWidth: 0, surfaceY: 0, along: 0 };
+  private snowOverride?: number;
   private previousTime?: number;
   private lines = new SpeedLines();
   private travel = new T.Vector3();
@@ -122,20 +136,53 @@ export class InkVfx implements VfxSystem {
   private roll = new T.Quaternion();
 
   setGroundSampler(sample: GroundSampler) { this.sample = sample; }
+  /** The level's snow line (Backdrop.snow): falling snow follows snowAt(level, player height). */
+  setLevel(level: Pick<Level, 'backdrop'> & { rivers?: Level['rivers'] }) { this.level = level; }
+  /** Study pages: force a snow intensity 0..1, or undefined to follow the level again. */
+  setSnowIntensity(intensity?: number) { this.snowOverride = intensity; }
+  /** Study pages: force the low-valley pollen 0..1, or undefined to follow the level again. */
+  setPollenIntensity(intensity?: number) { this.pollenOverride = intensity; }
+  /** Pollen hangs in the air below the snow line and thins out as the snow comes in. */
+  get pollenIntensity() {
+    if (this.pollenOverride !== undefined) return clamp(this.pollenOverride, 0, 1);
+    return this.level ? POLLEN_VALLEY * (1 - this.snowIntensity) : 0;
+  }
+  /** This frame's falling-snow intensity, 0..1. */
+  get snowIntensity() {
+    if (this.snowOverride !== undefined) return clamp(this.snowOverride, 0, 1);
+    if (!this.level) return 0;
+    // The player's live view, alive or not (the motion cache clears on death); the camera only without one.
+    let y = this.camera?.position.y ?? -Infinity;
+    for (const v of this.views) if (v.kind === 'player') { y = v.pos.y; break; }
+    return snowAt(this.level, y);
+  }
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
     this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
+    this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene;
+    this.pollen?.dispose(); this.pollen = new Pollen(scene);
     this.lines.init();
     this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length, 'stamps');
     this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons');
     this.decals = new Batch(scene, 3 * this.strokes.length, 'decals', this.stamps);
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
+    // The top support surface for ground marks: the game's ground sampler, or a river's surface
+    // where water covers it (a depth-writing water mesh would hide a mark on the bed).
+    this.encounters.support = (x, z, nearY, out) => {
+      const g = this.sample?.(x, z, nearY);
+      out.y = g?.y ?? nearY; out.nx = g?.normal.x ?? 0; out.ny = g?.normal.y ?? 1; out.nz = g?.normal.z ?? 0;
+      for (const river of this.level?.rivers ?? []) {
+        const s = riverSampleInto(river, x, z, this.riverHit);
+        if (s && s.dist <= s.halfWidth && s.surfaceY > out.y && s.surfaceY <= nearY + 0.5) { out.y = s.surfaceY; out.nx = 0; out.ny = 1; out.nz = 0; }
+      }
+    };
   }
   dispose() {
     for (const unsub of this.off) unsub();
     this.off.length = 0; this.clear(); this.lines.dispose();
-    this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose();
+    this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose();
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
+    this.snow = this.pollen = undefined; this.scene = undefined;
   }
   private clear() {
     this.encounters?.clear();
@@ -253,6 +300,13 @@ export class InkVfx implements VfxSystem {
         this.shake(0.23); return;
       }
     }
+    // The brush mark of the blow itself: one loaded stroke dragged across the line of the
+    // hit, bristles splitting off its tail, over a wet bloom of the target's pigment. Only for
+    // ordinary hits: heavy, launcher, heavy-flagged, heavy-attacker, armour and assassination
+    // hits have their own marks.
+    const own = e.kind === 'heavy' || e.kind === 'launcher' || e.kind === 'assassination' || e.heavy
+      || color === gold || this.actor(e.attackerId)?.ninjaClass === 'heavy';
+    if (!own) this.inkMark(e, power, color);
     this.scatter(e.pos, this.v, 78 * power, 6 * power, 0.103 * power, color);
     this.scatter(e.pos, this.v, 14, 3.4, 0.054, ink);
     this.scatter(e.pos, this.v, 16, 4.3, 0.21, color, Stamp.Brush);
@@ -927,6 +981,41 @@ export class InkVfx implements VfxSystem {
     }
   }
 
+  private inkMark(e: GameEvents['hit'], power: number, color: T.Color) {
+    // Coalesce: a fresh mark replaces any recent one nearby, so a flurry stays one stroke
+    // and foreground hits never mask the next attacker.
+    for (const old of this.strokes) {
+      if (old.life && old.type === 'inkHit' && (old.id === e.targetId || old.pos.distanceToSquared(e.pos) < 2.25)) old.life = 0;
+    }
+    const mark = this.stroke('inkHit', e.pos, e.killed ? 0.38 : 0.3, e.targetId);
+    mark.dir.copy(e.dir).normalize(); mark.power = power; mark.color = color;
+    mark.arc = (this.rand.next() - 0.5) * 0.7;
+    mark.normal.x = Math.PI / 4 + mark.arc; // the last good screen angle of the blow
+  }
+  /** A calligraphic hit mark: the stroke lands in the first third of its life,
+   * then dries out (narrows and fades) while the wet bloom spreads beneath it. */
+  private inkHit(s: Stroke, t: number) {
+    const fade = 1 - t;
+    const p = s.from.copy(s.pos).addScaledVector(this.towardEye, Math.min(0.5, Math.max(0, this.depth(s.pos) * 0.12)));
+    const depth = this.depth(p);
+    if (depth < 0.6) return;
+    // The largest quad (the full stroke, 3.3 r) spans at most a third of the shorter
+    // screen side: its projected size is 3.3 r · zoom / (2 · depth) of that side.
+    const r = Math.min(0.62 * s.power, depth * 2 / (3 * 3.3 * this.portalZoom));
+    // Screen angle of the blow, projected at the impact: perspective matters for hits
+    // aimed into the screen off-centre. Keep the last good angle when it points at the eye.
+    const camera = this.camera!;
+    const a = this.v.copy(s.pos).project(camera), b = this.tangent.copy(s.pos).addScaledVector(s.dir, 0.5).project(camera);
+    const dx = (b.x - a.x) * camera.aspect, dy = b.y - a.y;
+    if (dx * dx + dy * dy > 1e-6 && a.z < 1 && b.z < 1) s.normal.x = Math.atan2(dy, dx) + s.arc;
+    // The brush (long axis local x) cuts across the blow.
+    // Brush and Mist only: Rift and Spill stay reserved for armour seals and heavy splashes.
+    const across = s.normal.x + Math.PI / 2;
+    const sweep = 1 - (1 - Math.min(1, t * 3)) ** 3, dry = 0.55 + 0.45 * fade;
+    this.billboard(p, Stamp.Mist, r * (1.7 + 1.3 * t), r * (1.4 + 1.1 * t), s.arc * 4, s.color, 0.5 * fade);
+    this.billboard(p, Stamp.Brush, r * 3.3 * sweep, r * 0.72 * dry, across, ink, unit(fade * 1.7));
+    if (s.color !== ink) this.billboard(p, Stamp.Brush, r * 2.7 * sweep, r * 0.34 * dry, across, s.color, unit(fade * 1.4));
+  }
   private cutHit(s: Stroke, t: number) {
     const target = this.actor(s.id), fade = 1 - t;
     // Impact is at the chest centre; bring the short-lived seal out of the armour.
@@ -1006,6 +1095,7 @@ export class InkVfx implements VfxSystem {
         break;
       }
       case 'cutHit': this.cutHit(s, t); break;
+      case 'inkHit': this.inkHit(s, t); break;
       case 'swipe': {
         if (s.cut === 'thrust') { this.straightCut(s, t); break; }
         if (s.cut === 'back') this.straightCut(s, t);
@@ -1284,11 +1374,17 @@ export class InkVfx implements VfxSystem {
     this.perfect = unit(this.perfect - dt * 2.6); this.damage = unit(this.damage - dt * 3.5); this.finish = unit(this.finish - dt * 2.58);
     if (!this.stamps || !this.ribbons || !this.decals || !this.drops || !this.camera) return;
     this.drops.mesh.count = this.decals.mesh.count = this.stamps.mesh.count = this.ribbons.mesh.count = 0;
+    // The game may have just moved or turned the camera (applyCamera sets only position and
+    // quaternion). Projections such as the hit mark's read matrixWorldInverse: refresh it once.
+    this.camera.updateMatrixWorld();
     this.horizontal.copy(right).applyQuaternion(this.camera.quaternion);
     this.towardEye.copy(front).applyQuaternion(this.camera.quaternion);
     const projection = this.camera.projectionMatrix.elements;
     this.portalZoom = Math.max(projection[0], projection[5]);
     this.motion(simDt);
+    // Falling snow by altitude; at zero intensity it is hidden and costs nothing.
+    this.snow?.update(this.snowIntensity, time, this.camera, this.scene?.fog);
+    this.pollen?.update(this.pollenIntensity, time, this.camera, this.scene?.fog);
     this.encounters!.begin(time);
     for (const w of this.warnings) {
       if (!w.remaining) continue;
@@ -1331,7 +1427,7 @@ export class InkVfx implements VfxSystem {
       const s = this.strokes[i];
       if (!s.life) continue;
       const portal = s.type === 'appear' || s.type === 'vanish';
-      const timed = s.type === 'trail' || s.type === 'tell' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive'
+      const timed = s.type === 'trail' || s.type === 'tell' || s.type === 'inkHit' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive'
         || s.type === 'rush' || s.type === 'burst' || s.type === 'stepIn' || s.type === 'stepOut' || s.type === 'fallDust';
       const actor = s.type === 'mark' || s.type === 'charge' || s.type === 'tell' ? this.actor(s.id) : undefined;
       // A render can span several sim ticks including the start event. Don't end the tell

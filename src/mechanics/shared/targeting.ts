@@ -201,9 +201,9 @@ export function pickThrowTarget(ctx: SimContext, player: Actor, origin: Vec3, vi
 
 /**
  * Where to throw at `target` so a shuriken leaving `origin` meets it: its chest led by its velocity (horizontal speed
- * capped at COMBAT.throwLeadSpeedCap, like the archers' lead on the player) over the flight time at shurikenSpeed.
+ * capped at COMBAT.throwLeadSpeedCap, like the archers' lead on the player) over the flight time at `speed` (the projectile's own: shurikenSpeed by default, ABILITY.fire.boltSpeed for Fire).
  */
-export function leadPoint(origin: Vec3, target: Actor): Vec3 {
+export function leadPoint(origin: Vec3, target: Actor, speed: number = COMBAT.shurikenSpeed): Vec3 {
   const chest = chestOf(target);
   const v = (target as { vel?: Vec3 }).vel;
   if (!v) return chest;
@@ -211,7 +211,7 @@ export function leadPoint(origin: Vec3, target: Actor): Vec3 {
   const k = sp > COMBAT.throwLeadSpeedCap ? COMBAT.throwLeadSpeedCap / sp : 1;
   let p = chest;
   for (let i = 0; i < 2; i++) {
-    const t = len3(sub3(p, origin)) / COMBAT.shurikenSpeed;
+    const t = len3(sub3(p, origin)) / speed;
     p = { x: chest.x + v.x * k * t, y: chest.y, z: chest.z + v.z * k * t };
   }
   return p;
@@ -222,9 +222,9 @@ export function leadPoint(origin: Vec3, target: Actor): Vec3 {
  *   1. the lock-on target → its led chest;  2. else `auto` (pickThrowTarget) → its led chest;
  *   3. else the point under the screen centre (aimPoint) — straight along the aim, as before.
  */
-export function throwAim(ctx: SimContext, origin: Vec3, view: View, lockTarget: Actor | null, auto: Actor | null): Vec3 {
+export function throwAim(ctx: SimContext, origin: Vec3, view: View, lockTarget: Actor | null, auto: Actor | null, speed: number = COMBAT.shurikenSpeed): Vec3 {
   const target = lockTarget && lockTarget.alive() ? lockTarget : auto && auto.alive() ? auto : null;
-  const goal = target ? leadPoint(origin, target) : aimPoint(ctx, view, origin);
+  const goal = target ? leadPoint(origin, target, speed) : aimPoint(ctx, view, origin);
   const d = norm3(sub3(goal, origin));
   return d.x === 0 && d.y === 0 && d.z === 0 ? { ...view.aimDir } : d;
 }

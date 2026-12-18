@@ -1,0 +1,238 @@
+// Perf POC: the REAL integrated game (src/game/main.ts), instrumented from outside, with a live frame-time / per-system
+// budget overlay. `?run=1` drives a scripted camera run along the level's route (player on rails at running speed,
+// camera follow + look-around) and publishes a report on `window.__perf` for src/perf/bench.mjs.
+//   pages/perf.html                         play the valley with the overlay
+//   pages/perf.html?level=ascent            the ascent (where the game build supports it)
+//   pages/perf.html?run=1[&speed=9][&look=1] the scripted benchmark run
+import { pocOverlay } from '../../core/canvas';
+import type { RoutePoint } from '../../world';
+import { MAIN_ROUTE } from '../../world';
+import { instrument, type Driver } from '../../perf/instrument';
+import { PerfOverlay } from '../../perf/overlay';
+import { Probe } from '../../perf/probe';
+import { buildReport, framesCsv, type PerfReport } from '../../perf/report';
+import { Rail, lookAround, type RailPoint } from '../../perf/route';
+import { stressFoliage } from '../../perf/stress';
+import { frames, warmUp, type WarmExtra, type WarmStats } from '../../perf/warmup';
+import { describeError, guardRun, measureWindow } from '../../perf/window';
+import { InkCharacterRenderer } from '../../render/characters';
+
+const q = new URLSearchParams(location.search);
+const scripted = q.has('run');
+const speed = Number(q.get('speed') ?? 9);
+const look = Number(q.get('look') ?? 1);
+const tail = Number(q.get('tail') ?? 2); // seconds held at the route's end
+const foliage = q.has('foliage') ? Number(q.get('foliage') || 1) : 0; // synthetic dense foliage (density knob)
+const levelName = q.get('level') === 'ascent' ? 'ascent' : 'valley';
+const warm = q.get('warm') === '1'; // the load-time GPU warm-up (src/perf/warmup.ts) before the player spawns
+
+const probe = new Probe();
+const cap = instrument(probe);
+if (warm) {
+  // what the game entry would do (diff proposed for src/game/main.ts): hold the spawn until the character models are
+  // in, let one sync build the actors, then warm every program + pipeline with one full draw
+  const init = InkCharacterRenderer.prototype.init;
+  InkCharacterRenderer.prototype.init = function (this: InkCharacterRenderer, scene) {
+    init.call(this, scene);
+    const ready = (this as { ready?: Promise<void> }).ready ?? Promise.resolve();
+    (this as { ready?: Promise<void> }).ready = ready.then(async () => {
+      await frames(2);
+      // the forest kit (CC0 tree models) streams in after the level: wait for it (≤ 4 s) so its programs warm too.
+      // The game needs this as a world-renderer ready promise (proposed); here the private field is polled.
+      const tw = performance.now();
+      const hasTrees = () => {
+        const w = cap.world as unknown as { forest?: unknown; grove?: { trees?: unknown[] } } | null;
+        return !w || !!w.forest || !w.grove?.trees?.length;
+      };
+      while (!hasTrees() && performance.now() - tw < 4000) await frames(1);
+      const w = cap.world as unknown as { forest?: unknown; grove?: { trees?: unknown[] } } | null;
+      probe.note(`forest wait ${(performance.now() - tw).toFixed(0)} ms (forest ${w?.forest ? 'in' : 'missing'}, ${w?.grove?.trees?.length ?? 0} trees)`);
+      const { renderer, scene: sc, three, post } = cap;
+      if (!renderer || !sc || !three) return;
+      // off-scene paths: each pond's mirror scene into its own target (the game needs InkWorldRenderer to expose these;
+      // proposed as warmExtras(); the private fields are read here)
+      const ponds = (cap.world as unknown as { ponds?: { scene: WarmExtra['scene']; target: WarmExtra['target'] }[] } | null)?.ponds ?? [];
+      const extra: WarmExtra[] = ponds.map((p) => ({ scene: p.scene, target: p.target }));
+      perf.warm = await warmUp(renderer, sc, three, () => (post ? post.render(renderer, sc, three, 0) : renderer.render(sc, three)), extra);
+      await frames(3); // spawn after the GPU has drained the warm-up draw (everything unculled: ~40 ms of GPU work)
+      probe.note(`warm-up ${perf.warm.ms.toFixed(0)} ms, +${perf.warm.programs} programs (${perf.warm.drawPrograms} in the draw passes, through ${post ? 'the post target' : 'the SCREEN'}), ${perf.warm.objects} objects, ${perf.warm.batches} empty batches filled, ${perf.warm.extras} pond mirrors`);
+    });
+  };
+}
+const perf = {
+  probe,
+  cap,
+  done: false,
+  error: '' as string,
+  report: null as PerfReport | null,
+  load: {} as Record<string, number>,
+  csv: () => '',
+  gpu: '',
+  warm: null as null | WarmStats,
+  rekeys: [] as { material: string; objects: string; perFrame: number }[],
+  level: {} as { stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
+};
+(window as unknown as { __perf: typeof perf }).__perf = perf;
+
+const overlay = q.get('overlay') === '0' ? null : new PerfOverlay(probe);
+let overlayFrame = 0;
+const driver: Driver = {
+  afterFrame() {
+    // the scripted run redraws the overlay at 10 Hz so the probe measures the game, not the overlay
+    if (overlay && (!scripted || overlayFrame++ % 6 === 0)) overlay.update();
+  },
+};
+cap.driver = driver;
+// A driver hook threw (instrument detaches the driver). Inside the scripted run the run's promise rejects on it, so its
+// `finally` cleanup (restoring the re-key counter) runs before completion is published by the outer catch; outside a
+// run there is nothing to clean up.
+const run = guardRun(cap, (e, inRun) => {
+  perf.error = `driver hook failed: ${describeError(e)}`;
+  if (!inRun) perf.done = true;
+});
+
+pocOverlay('River Ninja — performance probe', [
+  'The real game, instrumented: frame time + CPU per system (sim/player, AI, physics, characters, world, VFX, HUD, scene render, post) and GPU time per pass',
+  'Graph (bottom left): stacked CPU bars per system, black line = frame time, guides at 16.7 / 33 / 50 ms, red ticks = hitches',
+  'Play as normal: W A S D · Space · Shift · left click · E · Q — see the game\'s pause sheet (Tab)',
+  '<b>&foliage=1</b> adds synthetic dense foliage along the route (density knob) · <b>?run=1</b> scripted run along the route (camera follow + look-around) · <b>&speed=</b>m/s · <b>&look=0</b> no look-around · <b>?level=ascent</b>',
+  'Headless benchmark: <code>node src/perf/bench.mjs</code> (ANGLE Metal, 1920×1080)',
+]);
+
+async function routeFor(level: string): Promise<RailPoint[]> {
+  if (level === 'ascent') {
+    // the ascent lives on rn/world until it lands: resolve it at build time when present
+    const mods = import.meta.glob('../../world/ascent/route.ts');
+    const load = mods['../../world/ascent/route.ts'];
+    if (load) return ((await load()) as { ASCENT_ROUTE: RoutePoint[] }).ASCENT_ROUTE.map((p) => ({ x: p.x, z: p.z, note: p.note }));
+    throw new Error('no ascent route in this build');
+  }
+  return MAIN_ROUTE.map((p) => ({ x: p.x, z: p.z, note: p.note }));
+}
+
+function gpuName(): string {
+  const gl = cap.renderer?.getContext();
+  if (!gl) return '';
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  return ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER));
+}
+
+void (async () => {
+  const nav = performance.timeOrigin;
+  void nav;
+  const route = await routeFor(levelName);
+  if (foliage > 0)
+    cap.beforeWorldInit = (level) => {
+      const t = performance.now();
+      perf.level.stress = stressFoliage(level, cap.sim!.physics, route, { density: foliage });
+      probe.note(`stress foliage +${perf.level.stress.added} decor in ${(performance.now() - t).toFixed(0)} ms`);
+    };
+  const t0 = performance.now();
+  await import('../../game/main');
+  cap.bootedAt = performance.now();
+  perf.load.moduleStartMs = t0;
+  perf.load.bootedMs = cap.bootedAt;
+  perf.gpu = gpuName();
+  const sim = cap.sim;
+  if (!sim) throw new Error('perf: the game never created a Sim');
+  const byKind: Record<string, number> = {};
+  const stress = perf.level.stress;
+  for (const d of sim.level.decor) byKind[d.kind] = (byKind[d.kind] ?? 0) + 1;
+  perf.level = { decor: sim.level.decor.length, solids: sim.level.solids.length, zones: sim.level.zones.length, actors: sim.actors.length, byKind, stress };
+  await new Promise<void>((res) => sim.events.on('playerSpawn', (e) => e.reason === 'start' && res()));
+  cap.spawnAt = performance.now();
+  perf.load.firstFrameMs = cap.firstFrameAt;
+  perf.load.interactiveMs = cap.spawnAt;
+  probe.note('spawn (interactive)');
+  if (!scripted) return;
+
+  const rail = new Rail(route);
+  cap.invulnerable = true;
+  const player = cap.player!;
+  const startFrame = probe.frame;
+  let rekeys = new Map<unknown, number>();
+  const allocStart = probe.allocMB;
+  const whereByFrame: { frame: number; where: string }[] = [];
+  let s = 0;
+  let y = player.pos.y;
+  let lastSeg = -1;
+  let held = 0;
+  let simT = 0;
+  driver.beforeStep = (sm, dt) => {
+    if (run.finished) return;
+    simT += dt;
+    s = Math.min(rail.length, s + speed * dt);
+    if (s >= rail.length) held += dt;
+    const p = rail.sample(s);
+    if (p.seg !== lastSeg) {
+      lastSeg = p.seg;
+      const note = rail.pts[p.seg].note;
+      if (note) {
+        probe.where = note;
+        probe.note(`enter ${note}`);
+        whereByFrame.push({ frame: probe.frame, where: note });
+      }
+    }
+    y = sm.physics.groundHeight(p.x, p.z, y + 2.5).y;
+    const moving = s < rail.length;
+    player.pos.x = p.x;
+    player.pos.y = y;
+    player.pos.z = p.z;
+    player.vel.x = moving ? Math.sin(p.yaw) * speed : 0;
+    player.vel.y = 0;
+    player.vel.z = moving ? Math.cos(p.yaw) * speed : 0;
+    // the real player exposes yaw as a getter over its motor body
+    const body = (player as unknown as { body?: { yaw?: number } }).body;
+    if (body && typeof body.yaw === 'number') body.yaw = p.yaw;
+    if (s >= rail.length && held >= tail) run.finished = true; // tail=0: stop on arrival, not at the start
+  };
+  driver.beforeFollow = (cam) => {
+    const p = rail.sample(s);
+    const l = lookAround(simT, look);
+    cam.yaw = p.yaw + l.yaw;
+    cam.pitch = l.pitch;
+    return { autoYaw: null };
+  };
+  // program re-keys are counted only for the scripted run's window: installed here, removed in `finally` whether the
+  // run arrives or a driver hook fails (which rejects the run; the outer catch then publishes the error)
+  try {
+    rekeys = await measureWindow(run, cap.countRekeys(), (cb) => requestAnimationFrame(cb));
+  } catch (e) {
+    // a driver hook threw (any value, `throw 0` included): the window is closed and the counter restored by now
+    throw run.failedFlag ? new Error(perf.error || 'driver hook failed') : e;
+  }
+  const end = probe.frame;
+  const where = (f: number) => {
+    let w = 'start';
+    for (const e of whereByFrame) if (e.frame <= f) w = e.where;
+    return w;
+  };
+  const report = buildReport(probe, startFrame, end, `${levelName}${foliage ? ` +foliage×${foliage}` : ''} run @ ${speed} m/s, ${innerWidth}×${innerHeight}×${devicePixelRatio}`, where);
+  report.heap.allocMBps = (probe.allocMB - allocStart) / Math.max(0.001, report.durationS);
+  // program re-keys during the run, per frame, named by the objects that use each material
+  const users = new Map<unknown, string[]>();
+  cap.scene?.traverse((o) => {
+    const m = (o as { material?: unknown }).material;
+    for (const mat of Array.isArray(m) ? m : m ? [m] : []) {
+      const l = users.get(mat) ?? [];
+      if (l.length < 3) l.push(o.name || o.type);
+      users.set(mat, l);
+    }
+  });
+  const frameCount = Math.max(1, end - startFrame);
+  perf.rekeys = [...rekeys]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 15)
+    .map(([m, n]) => {
+      const mat = m as { type: string; name: string };
+      return { material: `${mat.type}${mat.name ? ':' + mat.name : ''}`, objects: (users.get(m) ?? ['(not in scene)']).join(', '), perFrame: n / frameCount };
+    });
+  rekeys.clear(); // drop the material references
+  perf.report = report;
+  perf.csv = () => framesCsv(probe, startFrame, end);
+  perf.done = true;
+})().catch((e) => {
+  perf.error = describeError(e);
+  perf.done = true;
+  console.error(e);
+});

@@ -98,7 +98,7 @@ export const common = `
       vec4 ink=texture2D(brush,uv,-1.4);
       float cut=.28*min(length(strip.xz),1.)+.16*abs(strip.y)+.39*ink.b+.21*ink.r+.18*ink.a;
       if(cut>presence) discard;
-      pigment=mix(pigment,vec3(.033,.012,.017),smoothstep(0.,.36,1.-presence));
+      pigment=mix(pigment,mix(vec3(.033,.012,.017),vec3(.455,.867,.965),spectral),smoothstep(0.,.36,1.-presence));
     }
     if (fade<1.0 && fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711,.00584))))>fade) discard;
     // Cool the ink but leave enough vermilion to read the scarf direction.
@@ -156,6 +156,39 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           // A fine stroke is swallowed by the compositor's edge pass. Widen
           // just the serving near the nock at full tension, not the limb tips.
           vec3 point=position;
+          if(swatch.y==25. || swatch.y==37. || swatch.y==38.) {
+            float loose=smoothstep(.29,1.,uv.y);
+            point.z+=loose*.049*sin(7.*position.x+2.7*updraft.y+position.z*5.);
+            point.x+=loose*.03*cos(3.*updraft.y+position.y*8.);
+          }
+          if(swatch.y==26.) {
+            float t=smoothstep(.1,1.26,-position.z);
+            point.y+=t*(.102*sin(3.5*updraft.y+5.*position.z+position.x)+.46*(1.-presence));
+            point.x+=t*.1*sin(2.9*updraft.y+3.*position.z);
+            point.z-=.48*t*(1.-presence);
+          }
+          if(swatch.y>=27. && swatch.y<=29.) {
+            float t=updraft.y*2.3+swatch.y*4.;
+            point.y+=.115*sin(t)+.32*(1.-presence);
+            point.x+=.081*cos(t)+.062*uv.y*sin(2.*t+6.*uv.y);
+            point.z+=.137*sin(t*.8);
+          }
+          if(swatch.y>=30. && swatch.y<=34.){
+            float t=uv.y, wind=updraft.x, beat=updraft.y;
+            float wave=sin(beat*3.6-6.6*t+1.64*position.x);
+            float drift=sin(beat*2.8-4.3*t+2.*position.x);
+            if(swatch.y==30. || swatch.y==34.){
+              float loose=t*smoothstep(.1,.75,-position.z);
+              point.y+=loose*(.673*wind+.111*wave);
+              point.x+=loose*(.17*drift+.12*wind);
+            } else if(swatch.y==32.) {
+              point.z-=t*(.51*wind+.126*drift);
+              point.y+=t*t*(.72*wind+.079*wave);
+            } else {
+              point.x+=t*.11*drift;
+              point.y+=t*(.51*wind+.095*wave);
+            }
+          }
           // Lift only the trailing ends of the Empress's robe. Pin the sash
           // and let each gore catch the ascending current at a different time.
           if(updraft.x>0. && swatch.x==${sockets.indexOf('hips')}. && position.y<-.12){
@@ -181,7 +214,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
         #endif
         n=mat3(modelMatrix)*norm;
         #ifdef HULL
-          float glow=(swatch.y==5. || swatch.y==6.)?charge:0.;
+          float glow=(swatch.y==5. || swatch.y==6. || swatch.y==41. || swatch.y==44.)?charge:0.;
           float pressure=1.36-.65*n.y-.45*dot(n,vec3(-.67,.56,.49));
           float tip=smoothstep(0.,.18,min(fract(uv.y),1.-fract(uv.y)));
           float jitter=.92+.28*sin(position.y*137.+position.x*91.)+.2*sin(position.z*201.);
@@ -224,9 +257,15 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
         // Ordered coverage keeps the layers depth-tested in one opaque batch.
         float veil = spectral*(1.-smoothstep(.01,.46,grazing));
         if(veil>0. && fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711,.00584))))<.72*veil) discard;
+        if(dye.y==26.) {
+          // Ordered alpha on both passes, preserving depth against the robe.
+          float smoke=texture2D(brush,st*vec2(2.5,.74),-.4).b;
+          float drift=smoothstep(.27,1.,st.y+.19*(.5-smoke)+.22*(1.-presence));
+          if(fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711,.00584))))<drift) discard;
+        }
         #ifdef HULL
           vec4 broken=texture2D(brush,st*vec2(.88,.44),-1.4);
-          float glow=(abs(dye.y-5.5)<.6)?charge:0.;
+          float glow=(abs(dye.y-5.5)<.6 || dye.y==41. || dye.y==44.)?charge:0.;
           if(dye.z<=0. || (glow<.15 && broken.r+.17*broken.a>.421-.066*n.y)) discard;
           finishInk(mix(mix(vec3(.035,.023,.026),vec3(.42,.78,.92),spectral),vec3(1.,.55,.08),glow));
         #else
@@ -290,6 +329,9 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==12.) col=mix(vec3(.136,.137,.161),vec3(.525,.535,.55),v);
           if(k==13.) col=mix(vec3(.25,.236,.254),vec3(.827,.784,.68),v)+.16*fibre;
           if(k==15.) col=mix(vec3(.93,.188,.018),vec3(1.,.728,.18),v);
+          if(k==30.||k==34.) col=vec3(.041,.031,.043)+(k==34.?.41:.17)*vec3(v)+.27*fibre;
+          if(k==31. || k==32.) col=mix(vec3(.29,.008,.029),vec3(1.,.086,.048),v+.18*st.y);
+          if(k==33.) col=mix(vec3(.61,.26,.049),vec3(1.,.819,.355),v);
           if(k==16.) col=mix(vec3(.248,.012,.055),vec3(.777,.053,.12),v);
           if(k==17.) col=mix(vec3(.181,.324,.467),vec3(.615,.803,.878),v);
           if(k==19.) col=mix(vec3(.068,.094,.16),vec3(.297,.431,.528),v);
@@ -319,6 +361,32 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==7.) col=vec3(.13,.0,.0)+vec3(.64,.034,.015)*exp(-abs(st.y-.48)*10.);
           if(k==14.) col=mix(paper,vec3(1.,.036,.012)+vec3(.2,.41,.19)*pow(1.-abs(st.y*2.-1.),5.),fury);
           if(k==18.) col=vec3(.72,.979,1.);
+          if(k==36.||k==38.) col=vec3(.045,.039,.046)+.02*fibre;
+          if(k==37.) col=vec3(.094,.084,.095)+.065*fibre;
+          if(k==25.||k==37.||k==38.) {
+            if(st.y>.91+.17*(mark.b-.41)+.09*sin(st.x*21.+rest.x*13.)) discard;
+          }
+          if(k==35.) col=vec3(.071,.06,.071)+vec3(.196,.184,.19)*(.126+.69*v+.37*fibre+.22*mark.b);
+          if(k==25.||k==26.) {
+            col=mix(vec3(.52,.49,.45),paper,clamp(.28+.79*v+.17*fibre,0.,1.));
+            if(k==26.) {
+              float w=smoothstep(.23,.71,st.y+.16*fibre+.55*(1.-presence));
+              col=mix(col,vec3(.455,.867,.965),w);
+              if(w>.61 && mark.b+.13*fibre<.26+.62*(1.-presence)) discard;
+            }
+          }
+          if(k>=27. && k<=29.) col=mix(vec3(.225,.65,.896),vec3(.87,.981,1.),grazing*(1.-smoothstep(.18,.56,st.y+.32*fibre)));
+          if(k==40. || k==43.) col=vec3(.04,.032,.038)+vec3(.119,.115,.123)*(.28+.45*v+fibre*.44+stain*.5);
+          if(k==43.){
+            // Thin seams in the lacquer, one broad sweep of leaf up the
+            // inside edge, broken by the same paper tooth as the gilt lip.
+            float flutes=sin(26.*st.x+.094*fibre);
+            col+=vec3(.031,.029,.031)*(.41+.74*flutes+.53*fibre);
+            if(st.x+.026*fibre+.011*grain<.164 && st.y>.195 && st.y<.812) k=44.;
+          }
+          if(k==41. || k==44.) col=mix(vec3(.77,.431,.091),vec3(1.,.794,.3),.39+.44*v+.29*fibre+stain*.51);
+          if(k==41.||k==44.||k==2.) col=mix(col,vec3(1.14,.91,.49)+vec3(.28,.24,.32)*fibre,charge);
+          if(k==42.) col=mix(vec3(.817,.701,.549),paper,.24+.64*v+.34*fibre);
           col=mix(col,vec3(.58,.872,1.),.45*veil);
           finishInk(col);
         #endif

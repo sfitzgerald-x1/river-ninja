@@ -17,13 +17,16 @@ import { InkWorldRenderer } from '../../render/world';
 import { swatch } from './swatch';
 import { ascent, ascentViews } from './ascent';
 import { walkStudy } from './walk';
+import { snowStudy } from './snow';
 
 const emptyViews: readonly never[] = [];
 const controller = new AbortController(), { signal } = controller;
 const query = new URLSearchParams(location.search), kit = query.get('kit');
 const valley = kit || query.get('valley');
 const walk = valley==='walk';
-const stage = createStage(document.body, signal), level = walk ? walkStudy(query.has('bare'),query.has('round')) : kit ? ascent() : valley ? buildRiverValley() : makeTestLevel();
+const snow = walk && query.get('stand')==='snow';
+const elevation = query.get('height')==='low' ? 27 : query.get('height')==='mid' ? 54 : 63;
+const stage = createStage(document.body, signal), level = snow ? snowStudy(elevation) : walk ? walkStudy(query.has('bare'),query.has('round'),query.get('stand')) : kit ? ascent() : valley ? buildRiverValley() : makeTestLevel();
 const terrain = new Heightfield(level.terrain);
 const world = new InkWorldRenderer(), post = new InkPost(), cam = new FlyCamera();
 function dressStudy() {
@@ -198,7 +201,8 @@ let claimed = false, collected = false;
 stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
 const overlay = pocOverlay('River Ninja · Ink valley', [
   'WASD fly · mouse look · Shift fast · Space / C rise / fall',
-  ...(walk ? ['R approach · 1 court · 2 / 3 smoke at 60 / 90 m · 4 deck and stairs · 5 gate · 6 rocks · 7 cliffs · B ambush · add &bare for unpainted'] : sprint ? ['Bench grove sprint · B toggle rigid / bending · R replay'] : kit ? ['G / V previous / next landmark · Q summit · R reset · K spend cache', 'Tab entrance · F defeat boss · B ring bell · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
+  ...(snow ? [`Snow line 47–61 m · pass ${elevation} m · 1 / 2 / 3 low, mid, high`, 'R trail · 4 eaves · 5 crowns'] :
+    walk ? ['R approach · 1 court · 2 / 3 smoke at 60 / 90 m · 4 deck and stairs · 5 gate · 6 rocks · 7 cliffs · 8 cluster · B ambush · &bare for unpainted', 'Add &stand=cedar, pine, bamboo, blossom, summer, maple or winter · T shows trunks'] : sprint ? ['Bench grove sprint · B toggle rigid / bending · R replay'] : kit ? ['G / V previous / next landmark · Q summit · R reset · K spend cache', 'Tab entrance · F defeat boss · B ring bell · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
     'Q vista · G / V walk grove from either end · R reset · F fort',
     'Z close-up · 1/2 chase in grove / on path · hold B to animate',
     'Add ?valley=village for the 600 m valley tour',
@@ -334,6 +338,7 @@ function walkView(z:number,pitch:number) {
   frame(0,terrain.height(0,z)+1.62,z,0,pitch,63);
 }
 function reset() {
+  if (snow) return frame(.3,elevation+2.55,0,-.026,.04,62);
   if (walk) return walkView(0,-.135);
   if (sprint) {
     runner.animTime = 0;
@@ -347,7 +352,15 @@ reset();
 window.addEventListener('keydown', e => {
   keys.add(e.code);
   if (e.repeat) return;
-  if (walk) {
+  if (snow) {
+    if (['Digit1','Digit2','Digit3'].includes(e.code)) {
+      query.set('height',['low','mid','high'][Number(e.code.slice(-1))-1]);
+      location.search=query.toString(); return;
+    }
+    if (e.code==='Digit4') return frame(3.7,elevation+8,3,-.23,-.35,61);
+    if (e.code==='Digit5') return frame(0,elevation+12,0,.83,-.45,62);
+    if (!['KeyT','KeyE','KeyO','KeyR','KeyX'].includes(e.code)) return;
+  } else if (walk) {
     if (e.code==='KeyB') {
       const x=3.55,z=8;
       events?.emit('ambush',{groupId:1,pos:{x,y:terrain.height(x,z),z},duration:.6});
@@ -360,6 +373,7 @@ window.addEventListener('keydown', e => {
     if (e.code==='Digit5') return frame(0,1.62,-9,Math.PI,.271,64);
     if (e.code==='Digit6') return frame(-2.7,3.23,66,-.51,-.08,64);
     if (e.code==='Digit7') return frame(0,1.62,-8,-2.12,.32,70);
+    if (e.code==='Digit8') return frame(-3.8,4.3,67.3,-.66,-.62,54);
     if (!['KeyT','KeyE','KeyO','KeyR','KeyX'].includes(e.code)) return;
   }
   if (sprint && e.code === 'KeyB') { bend = !bend; return; }

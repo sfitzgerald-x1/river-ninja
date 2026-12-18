@@ -6,17 +6,18 @@
 // open graveyard with a standing wall pair and no dead ends; the Shogun's great hall with two pillar rows, 2 m beams at
 // 5 m under the ceiling and wide doors.
 //
-// CONTAINMENT (the lead's ruling): the perimeter is 8 m of plain, non-climbable wall topped by a tiled cap pitched
-// inward (solid 'wall-cap' to 8.8 m: out of reach of every motor move, drawn as an inward-pitched tiled roof); nothing
-// standable more than 0.6 m above the floor within 12 m of the perimeter — raised platforms live in each arena's
-// central zone; the kick pairs are 8 m tall (their tops out of reach) and ≥ 4.5 m from the perimeter; low cover ≤ 0.6 m.
-import type { EnemySpawn, Fort, SolidMaterial } from '../../core/contract';
+// BOUNDARIES (plan §11.2a, stage 1.1b): the HARD line is the terrain step with its stair cut and the `Fort.seal` doors —
+// nothing standable within 18 m of it; the rest of the perimeter is SOFT (a 3–4 m palisade, court walls, the river bank,
+// broken shrine walls): leaving over it is allowed, the boss's leash resets the fight. Inside the pad every reachable top
+// is cover (≤ 0.6 m), a boss-usable deck (≤ 4.5 m) or a perimeter wall top (≤ 4 m); kick pairs are the gaps between two
+// deck blocks.
+import type { EnemySpawn, Fort, Level, SolidMaterial } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
 import type { LevelBuilder } from '../builder';
 import { bridge } from '../structures';
 import { vinedBlock } from '../structures';
 import { rectXZ } from '../terrain';
-import { palisade, pillar, platform, templeGate, torii, toriiScale, wall } from './kit';
+import { platform, templeGate, torii, toriiScale, wall } from './kit';
 import { ASCENT, stop, type BossId, type PlannedClass } from './layout';
 import { CHANNEL } from './relief';
 
@@ -48,30 +49,51 @@ export interface ArenaInfo {
    * the contract (proposed `Fort.seal`); validated with it closed.
    */
   seal: Box3 | null;
-  /** The containment line: the perimeter wall rects (x/z) — nothing standable > 0.6 m within 12 m of them. */
+  /** The SOFT line: the perimeter wall rects (x/z, ≤ 4 m tall) — leaving over them is allowed (the boss's leash resets). */
   perimeter: { x0: number; z0: number; x1: number; z1: number }[];
-  /** A roofed arena (the hall): contained by its ceiling, not by the 12 m rule. */
+  /** The decks (raised boss-usable tops 2.6–4.5 m, ≥ 2 × 2 m; the kick pairs' blocks are decks too). */
+  decks: number[];
+  /** A roofed arena (the hall): its pillar rows run to the ceiling. */
   roofed: boolean;
 }
 
 /** The way-on seals the builder computed from the relief (stop id → box); set by buildArenas. */
 let SEALS: Record<string, Box3 | null> = {};
 
-/** Perimeter wall: plain, non-climbable, PERIM_H m over the floor, with its 'wall-cap' (the inward-pitched tiled roof) to
- *  CAP_H — the cap is the only part above the 8 m line and nothing reaches it. */
-export const PERIM_H = 8;
-export const CAP_H = 8.8;
-/** Kick pairs: 8 m (their tops out of reach), faces ≥ 1.2 m wide, 2.5–4 m apart, ≥ 4.5 m from the perimeter. */
-export const KICK_H = 8;
-function perimeter(b: LevelBuilder, r: { x0: number; z0: number; x1: number; z1: number }, floorY: number, material: SolidMaterial, tag: string, group: number, out: { x0: number; z0: number; x1: number; z1: number }[]): void {
-  b.grounded(rectXZ(r.x0, r.z0, r.x1, r.z1), Math.round((floorY + PERIM_H) * 1000) / 1000, material, { tag, group });
-  b.solid(box3(r.x0, floorY + PERIM_H, r.z0, r.x1, floorY + CAP_H, r.z1), 'roof', { tag: 'wall-cap', group });
+/**
+ * THE BOUNDARY RULING (plan §11.2a): the HARD line is the way on — the terrain's step with its stair cut and the
+ * Fort.seal door at the stair's foot; the rest of an arena's perimeter is SOFT: a 3–4 m palisade / court wall / bank
+ * the player may leave over (the boss's leash resets). Inside, every reachable top is cover (≤ 0.6 m), a boss-usable
+ * deck (≤ 4.5 m, ≥ 2 × 2 m, 3 m headroom) or a perimeter wall top (≤ 4 m). Kick pairs are the gaps between two deck
+ * blocks (faces ≥ 1.2 m wide, 2.5–4 m apart, DECK_H tall).
+ */
+export const SOFT_H = 3.5;
+/** The henchmen's vault points in A1's palisade (his module vaults a 3.2 m palisade). */
+export const VAULT_H = 3.2;
+export const DECK_H = 4.2;
+/** Doors: 4 m (a perimeter top is ≤ 4 m). */
+export const DOOR_H = 4;
+function softWall(b: LevelBuilder, r: { x0: number; z0: number; x1: number; z1: number }, floorY: number, h: number, material: SolidMaterial, tag: string, group: number, out: { x0: number; z0: number; x1: number; z1: number }[]): void {
+  b.grounded(rectXZ(r.x0, r.z0, r.x1, r.z1), Math.round((floorY + h) * 1000) / 1000, material, { tag, group });
   out.push(r);
 }
-/** A door lintel from the door head (4.5 m) to the cap's top: the doorway is capped to the wall's full height. */
-const lintel = (b: LevelBuilder, x0: number, z0: number, x1: number, z1: number, floorY: number, group: number) => b.solid(box3(x0, floorY + 4.5, z0, x1, floorY + CAP_H, z1), 'wood', { tag: 'beam', group });
+/** A deck block (a boss-usable top DECK_H m over the floor). */
+function deck(b: LevelBuilder, r: { x0: number; z0: number; x1: number; z1: number }, floorY: number, material: SolidMaterial, tag: string, group: number, out: number[], h = DECK_H): void {
+  out.push(b.grounded(rectXZ(r.x0, r.z0, r.x1, r.z1), Math.round((floorY + h) * 1000) / 1000, material, { tag, group }).id);
+}
 
 export const ARENAS: ArenaInfo[] = [];
+/** Each built level's arenas (validators read these, not the module's last build). */
+export const ARENAS_OF = new WeakMap<Level, ArenaInfo[]>();
+/** The same by level identity across copies (its name and seed: a test's mutated clone keeps them). */
+const ARENAS_BY_KEY = new Map<string, ArenaInfo[]>();
+export const levelKey = (l: Level): string => `${l.name}#${l.backdrop.seed}`;
+export function keepArenas(l: Level, a: ArenaInfo[]): void {
+  ARENAS_OF.set(l, a);
+  ARENAS_BY_KEY.set(levelKey(l), a);
+}
+/** The arenas of a level built by buildAscent (or of a copy of one). */
+export const arenasOf = (l: Level): ArenaInfo[] => ARENAS_OF.get(l) ?? ARENAS_BY_KEY.get(levelKey(l)) ?? [];
 
 /** Boss actor ids: 900 + order. */
 export const BOSS_IDS: Record<BossId, number> = { banditKing: 900, dragonEmpress: 901, hollowRonin: 902, shogun: 903 };
@@ -113,62 +135,46 @@ const bossSpawn = (b: LevelBuilder, boss: BossId, fortId: number, x: number, z: 
 };
 
 // ------------------------------------------------------------------------------------------------ A1
-/** The Bandit King's toll camp: an 8 m capped stockade, tents, cook fires, timber kick screens, a central watch
- *  platform, the two breaches into the reinforcements' pockets, the toll bridge. */
+/** The Bandit King's toll camp on the river bank: a 3.5 m palisade (W, S, N; 3.2 m at the two vault points), the river
+ *  bank as its east side, the toll bridge's gate, tents, cook fires, a kick pair of crate decks, the central platform. */
 export function tollCamp(b: LevelBuilder): Fort {
   const S = stop('A1');
   const P = S.pad!;
   const y = S.y;
   const g = 101; // arena solids' group (not the fort id: an arena has no wall-walk circuit)
   const line: ArenaInfo['perimeter'] = [];
-  const st = (r: { x0: number; z0: number; x1: number; z1: number }) => perimeter(b, r, y, 'wood', 'palisade', g, line);
-  // the stockade on the pad's edge: east entrance z −147.5 … −142.5, north exit x −2.5 … 2.5, breaches west / south
-  st(rectXZ(P.x0, P.z0, P.x0 + 0.5, -142));
-  st(rectXZ(P.x0, -139, P.x0 + 0.5, P.z1));
-  st(rectXZ(P.x0 + 0.5, P.z0, -2, P.z0 + 0.5));
-  st(rectXZ(1, P.z0, P.x1 - 0.5, P.z0 + 0.5));
-  st(rectXZ(P.x1 - 0.5, P.z0, P.x1, -147.5));
-  st(rectXZ(P.x1 - 0.5, -142.5, P.x1, P.z1));
-  st(rectXZ(P.x0 + 0.5, P.z1 - 0.5, -2.5, P.z1));
-  st(rectXZ(2.5, P.z1 - 0.5, P.x1 - 0.5, P.z1));
-  lintel(b, P.x1 - 0.5, -147.5, P.x1, -142.5, y, g); // the entrance gatehouse
-  lintel(b, -2.5, P.z1 - 0.5, 2.5, P.z1, y, g); // the exit gatehouse
-  // the two breaches (0.6 m of broken palisade: the henchmen vault in) and the closed pockets behind them
-  palisade(b, P.x0 + 0.25, -142, P.x0 + 0.25, -139, 0.6, g);
-  palisade(b, -2, P.z0 + 0.25, 1, P.z0 + 0.25, 0.6, g);
-  for (const A of S.annex ?? []) {
-    const west = A.x1 <= P.x0 + 1e-6;
-    if (west) {
-      st(rectXZ(A.x0, A.z0, A.x0 + 0.5, A.z1));
-      st(rectXZ(A.x0 + 0.5, A.z0, A.x1, A.z0 + 0.5));
-      st(rectXZ(A.x0 + 0.5, A.z1 - 0.5, A.x1, A.z1));
-    } else {
-      st(rectXZ(A.x0, A.z0, A.x0 + 0.5, A.z1));
-      st(rectXZ(A.x1 - 0.5, A.z0, A.x1, A.z1));
-      st(rectXZ(A.x0 + 0.5, A.z0, A.x1 - 0.5, A.z0 + 0.5));
-    }
-  }
-  // torii at the entrance (beyond the toll bridge) and the exit (north)
+  const decks: number[] = [];
+  const pal = (r: { x0: number; z0: number; x1: number; z1: number }, h = SOFT_H) => softWall(b, r, y, h, 'wood', 'palisade', g, line);
+  // west side: the vault point at z −142 … −139
+  pal(rectXZ(P.x0, P.z0, P.x0 + 0.5, -142));
+  pal(rectXZ(P.x0, -142, P.x0 + 0.5, -139), VAULT_H);
+  pal(rectXZ(P.x0, -139, P.x0 + 0.5, -130));
+  // south side: the vault point at x −2 … 1
+  pal(rectXZ(P.x0 + 0.5, P.z0, -2, P.z0 + 0.5));
+  pal(rectXZ(-2, P.z0, 1, P.z0 + 0.5), VAULT_H);
+  pal(rectXZ(1, P.z0, P.x1, P.z0 + 0.5));
+  // the north-east keeps a palisade (x 0 … 16); the north-west is open toward the gate stairs: the upper shelf's rim
+  // (the hard line) lies within 18 m there, and nothing above the ground may stand that close to it (plan §11.2a)
+  pal(rectXZ(2.5, P.z1 - 0.5, P.x1, P.z1));
+  // the east side is the river bank: no wall (the toll bridge lands at x 16, its gate across the bridge's end)
   torii(b, 36, -145, -Math.PI / 2, toriiScale(3.2));
-  torii(b, 0, P.z1 + 2.2, 0, toriiScale(3));
-  // the kick pair: two timber screens 8 m tall, 3 m apart, 4.5 m off the stockade
-  wall(b, rectXZ(-11, -151, -10, -144), KICK_H, 'wood', { tag: 'palisade', group: g });
-  wall(b, rectXZ(-7, -151, -6, -144), KICK_H, 'wood', { tag: 'palisade', group: g });
-  // the watch platform in the central zone (deck 3.5 m: a jump and a ledge grab), the bridge archer's post
-  platform(b, -2.3, -142.3, 1.2, 3.5, g);
+  // the kick pair: two crate decks 4.2 m tall, 3 m apart (faces 4 m wide) — kick up the gap onto either
+  deck(b, rectXZ(-13, -152, -10.5, -148), y, 'wood', 'crate', g, decks);
+  deck(b, rectXZ(-7.5, -152, -5, -148), y, 'wood', 'crate', g, decks);
+  // the central watch platform (deck 3.5 m: a jump and a ledge grab), the bridge archer's post
+  decks.push(platform(b, -2.3, -142.3, 1.2, 3.5, g).id);
   // low cover by the fires (0.6 m sandbags)
-  for (const r of [rectXZ(-5.2, -152.6, -3.8, -151.2), rectXZ(9.3, -150.6, 10.7, -149.2)]) b.grounded(r, y + 0.6, 'wood', { tag: 'crate', group: g });
-  // tents and cook fires (scenery), banners
+  for (const r of [rectXZ(-5.2, -146.6, -3.8, -145.2), rectXZ(9.3, -150.6, 10.7, -149.2)]) b.grounded(r, y + 0.6, 'wood', { tag: 'crate', group: g });
   b.decorAt('house', -6.5, -128.5, { yaw: 0.2, scale: 0.8, tag: 'bandit-tent' });
   b.decorAt('house', 10, -153, { yaw: -0.3, scale: 0.8, tag: 'bandit-tent' });
-  b.decorAt('campfire', -5, -146, { scale: 1 });
+  b.decorAt('campfire', -5, -142, { scale: 1 });
   b.decorAt('campfire', 9, -145.5, { scale: 0.9 });
   b.decorAt('banner', 14, -148.5, { yaw: -Math.PI / 2 });
   b.decorAt('banner', 14, -141.5, { yaw: -Math.PI / 2 });
-  // the toll bridge over the river (deck at the road's height), from the gate to the far bank
+  // the toll bridge over the river (deck at the road's height), from the bank to the far side
   bridge(b, { axis: 'x', from: P.x1, to: 35.5, at: -145, width: 3.2, deckY: y + 0.02, group: 2001 });
-  const gate = box3(P.x1 - 0.5, y, -147.45, P.x1, y + 4.5, -142.55);
-  const exit = box3(-2.45, y, P.z1 - 0.5, 2.45, y + 4.5, P.z1);
+  // the entrance gate: across the bridge's west end (closed while the King is engaged)
+  const gate = box3(P.x1 - 0.5, y, -146.6, P.x1, y + DOOR_H, -143.4);
   const court = rectXZ(P.x0 + 2, P.z0 + 2, P.x1 - 2, P.z1 - 2);
   const boss = bossSpawn(b, 'banditKing', 1, 0, -146, 0, y);
   const seal = SEALS.A1 ?? null;
@@ -179,14 +185,15 @@ export function tollCamp(b: LevelBuilder): Fort {
     floorY: y,
     clearRadius: 8.5,
     chargeLanes: [
-      { rect: { x0: P.x0 + 0.5, z0: -137.25, x1: 15, z1: -134.75 }, axis: 'x', end: -1 }, // west into the stockade
-      { rect: { x0: 3.75, z0: P.z0 + 0.5, x1: 6.25, z1: -126 }, axis: 'z', end: -1 }, // south into the stockade
+      { rect: { x0: P.x0 + 0.5, z0: -137.25, x1: 15, z1: -134.75 }, axis: 'x', end: -1 }, // west into the palisade
+      { rect: { x0: 3.75, z0: P.z0 + 0.5, x1: 6.25, z1: -126 }, axis: 'z', end: -1 }, // south into the palisade
     ],
-    kickPairs: [{ lane: { x0: -10, z0: -151, x1: -7, z1: -144 }, axis: 'z' }],
+    kickPairs: [{ lane: { x0: -10.5, z0: -152, x1: -7.5, z1: -148 }, axis: 'z' }],
     entry: [P.x1, -145],
     exit: [0, P.z1],
     seal,
     perimeter: line,
+    decks,
     roofed: false,
   });
   return fortRecord(
@@ -195,56 +202,57 @@ export function tollCamp(b: LevelBuilder): Fort {
     "The Bandit King's toll camp",
     court,
     y,
-    [gate, exit, box3(P.x0, y + 0.6, -141.95, P.x0 + 0.5, y + 3, -139.05), box3(-1.95, y + 0.6, P.z0, 0.95, y + 3, P.z0 + 0.5)],
+    [gate, box3(-2.45, y, P.z1 - 0.5, 2.45, y + 3, P.z1), box3(P.x0, y + VAULT_H, -141.95, P.x0 + 0.5, y + 5, -139.05), box3(-1.95, y + VAULT_H, P.z0, 0.95, y + 5, P.z0 + 0.5)],
     boss.id,
     gate,
-    [box3(-20, y - 1, -160, 16, y + CAP_H, -124)],
-    [exit, ...(seal ? [seal] : [])],
+    [box3(P.x0, y - 1, P.z0, P.x1, y + DECK_H + 1, P.z1)],
+    seal ? [seal] : [],
     { x: 0, z: -128.5 },
   );
 }
 
 // ------------------------------------------------------------------------------------------------ A2
-/** The Dragon Empress's lantern court: 8 m capped walls, the vermilion pavilion (8.2 m) on the north, two kick pairs of
- *  8 m crimson pillars, a lantern dais over the reflecting channel, her heavy guards' posts. */
+/** The Dragon Empress's lantern court: 3.5 m court walls (S, W, E), the vermilion pavilion (a 12.6 m body: its roof is
+ *  out of every reach) closing the north-west, the north-east open to the thousand gates, two kick pairs of lantern
+ *  plinth decks, the lantern dais over the reflecting channel, her heavy guards' posts. */
 export function lanternCourt(b: LevelBuilder): Fort {
   const S = stop('A2');
   const P = S.pad!;
   const y = S.y;
   const g = 102;
   const line: ArenaInfo['perimeter'] = [];
-  const w = (r: { x0: number; z0: number; x1: number; z1: number }) => perimeter(b, r, y, 'stone', 'temple-wall', g, line);
-  // tile-capped walls: the entrance gap at x −32 … −28 (south), the exit at x −15 … −7 (north, east of the pavilion)
+  const decks: number[] = [];
+  // court walls 3 m (the thousand gates' rim stands 11 m over the court: a 3 m wall top keeps it out of reach)
+  const w = (r: { x0: number; z0: number; x1: number; z1: number }) => softWall(b, r, y, 3, 'stone', 'temple-wall', g, line);
+  // court walls: the entrance gap at x −32 … −28 (south)
   w(rectXZ(P.x0, P.z0, -32, P.z0 + 0.5));
   w(rectXZ(-28, P.z0, P.x1, P.z0 + 0.5));
   w(rectXZ(P.x0, P.z0 + 0.5, P.x0 + 0.5, P.z1));
-  w(rectXZ(P.x1 - 0.5, P.z0 + 0.5, P.x1, P.z1));
-  w(rectXZ(-7, P.z1, P.x1, P.z1 + 0.6));
-  // the vermilion pavilion closes the north-west (its body 8.2 m: above the 8 m line)
-  b.grounded(rectXZ(-37, 30, -15, 41.5), y + 8.2, 'wood', { tag: 'crimson-pavilion', group: g });
-  line.push({ x0: -37, z0: 30, x1: -15, z1: 30.5 });
-  lintel(b, -32, P.z0, -28, P.z0 + 0.5, y, g);
-  lintel(b, -15, P.z1, -7, P.z1 + 0.6, y, g);
-  // the kick pairs: 2 × 2 m crimson pillars 8 m tall, faces 3 m apart across z, 4.5 m off the walls
-  for (const xc of [-31, -9]) for (const zc of [6, 11]) pillar(b, xc, zc, 1, KICK_H, 'wood', { tag: 'crimson-pillar', group: g });
+  w(rectXZ(P.x1 - 0.5, P.z0 + 0.5, P.x1, 18));
+  // the vermilion pavilion closes the north-west: its body runs 12.6 m up (the drawn roof sits on it; nothing reaches it)
+  b.grounded(rectXZ(-37, 30, -15, 41.5), y + 12.6, 'wood', { tag: 'crimson-pavilion', group: g });
+  // two kick pairs of lantern plinths (stone decks 4.2 m, 2.5 × 3.5 m tops, 3 m apart)
+  deck(b, rectXZ(-35.5, 8, -33, 11.5), y, 'stone', 'plinth', g, decks);
+  deck(b, rectXZ(-30, 8, -27.5, 11.5), y, 'stone', 'plinth', g, decks);
+  // (faces 4 m long: a wall kick needs MOTOR_REACH.wallRun.minWallLength 3.73 m)
+  deck(b, rectXZ(-14.5, 4.75, -12, 8.75), y, 'stone', 'plinth', g, decks);
+  deck(b, rectXZ(-9, 4.75, -6.5, 8.75), y, 'stone', 'plinth', g, decks);
   // the lantern dais over the channel (the central zone; deck 3 m on four posts)
-  platform(b, -20, 15, 1.2, 3, g);
+  decks.push(platform(b, -20, 15, 1.2, 3, g).id);
   for (const [lx, lz] of [
-    [-25, 9],
-    [-15, 9],
+    [-25, 11],
+    [-15, 11],
     [-25, 22],
     [-15, 22],
   ])
     b.decorAt('stoneLantern', lx, lz, {});
   for (const [bx, bz] of [
     [-35, 28],
-    [-5, 28],
+    [-5, 26],
   ])
     b.decorAt('banner', bx, bz, { tag: 'dragon' });
-  torii(b, -30, P.z0 - 2.2, 0, toriiScale(3));
-  torii(b, -11, 32.2, 0, toriiScale(3));
-  const gate = box3(-32, y, P.z0, -28, y + 4.5, P.z0 + 0.5);
-  const exit = box3(-15, y, P.z1, -7, y + 4.5, P.z1 + 0.6);
+  torii(b, -30, -16.5, 0, toriiScale(3));
+  const gate = box3(-32, y, P.z0, -28, y + DOOR_H, P.z0 + 0.5);
   const court = rectXZ(P.x0 + 2, P.z0 + 2, P.x1 - 2, P.z1);
   const boss = bossSpawn(b, 'dragonEmpress', 2, -20, 22, Math.PI, y);
   const seal = SEALS.A2 ?? null;
@@ -256,53 +264,55 @@ export function lanternCourt(b: LevelBuilder): Fort {
     clearRadius: 8,
     chargeLanes: [],
     kickPairs: [
-      { lane: { x0: -32, z0: 7, x1: -30, z1: 10 }, axis: 'x' },
-      { lane: { x0: -10, z0: 7, x1: -8, z1: 10 }, axis: 'x' },
+      { lane: { x0: -33, z0: 8, x1: -30, z1: 11.5 }, axis: 'z' },
+      { lane: { x0: -12, z0: 5, x1: -9, z1: 8.5 }, axis: 'z' },
     ],
     entry: [-30, P.z0],
     exit: [-11, 30.3],
     seal,
     perimeter: line,
+    decks,
     roofed: false,
   });
   void CHANNEL;
-  return fortRecord(b, 2, "The Dragon Empress's lantern court", court, y, [gate, exit], boss.id, gate, [box3(-37, y - 1, 0, -3, y + CAP_H, 41.5)], [exit, ...(seal ? [seal] : [])], { x: -11.5, z: 26.6 });
+  return fortRecord(b, 2, "The Dragon Empress's lantern court", court, y, [gate, box3(-15, y, 29.5, -3, y + 3, 30.5)], boss.id, gate, [box3(-37, y - 1, 0, -3, y + DECK_H + 1, 30)], seal ? [seal] : [], { x: -11.5, z: 26.6 });
 }
 
 // ------------------------------------------------------------------------------------------------ A3
-/** The Hollow Ronin's sunken shrine: 8 m capped walls round a graveyard, the ruined shrine's base, the standing wall
- *  pair (8 m), low broken walls and tombstones, a central plinth, mist. */
+/** The Hollow Ronin's sunken shrine: a graveyard behind broken 3 m walls (S, W, E, with gaps), open north to the great
+ *  stair, the ruined shrine's base, the collapsed hall's two wall stubs as a kick pair of decks, tombstones, a plinth. */
 export function sunkenShrine(b: LevelBuilder): Fort {
   const S = stop('A3');
   const P = S.pad!;
   const y = S.y;
   const g = 103;
   const line: ArenaInfo['perimeter'] = [];
-  const w = (r: { x0: number; z0: number; x1: number; z1: number }) => perimeter(b, r, y, 'stone', 'temple-wall', g, line);
-  // walls: the entrance at x 39 … 43 (south, the shrine stairs' mouth), the exit at x 44 … 48 (north)
+  const decks: number[] = [];
+  const w = (r: { x0: number; z0: number; x1: number; z1: number }, h = 3) => softWall(b, r, y, h, 'stone', 'temple-wall', g, line);
+  // broken walls: the entrance at x 39 … 43 (south, the shrine stairs' mouth); gaps where they have fallen; the north
+  // is open to the great stair (its rim, the hard line, lies within 18 m there)
   w(rectXZ(P.x0, P.z0, 39, P.z0 + 0.6));
-  w(rectXZ(43, P.z0, P.x1, P.z0 + 0.6));
-  w(rectXZ(P.x0, 148.4, 44, P.z1));
-  w(rectXZ(48, 148.4, P.x1, P.z1));
-  w(rectXZ(P.x0, P.z0 + 0.6, P.x0 + 0.6, 148.4));
-  w(rectXZ(P.x1 - 0.6, P.z0 + 0.6, P.x1, 148.4));
-  lintel(b, 39, P.z0, 43, P.z0 + 0.6, y, g);
-  lintel(b, 44, 148.4, 48, P.z1, y, g);
+  w(rectXZ(43, P.z0, 54, P.z0 + 0.6));
+  w(rectXZ(56.5, P.z0, P.x1, P.z0 + 0.6), 2.2);
+  w(rectXZ(P.x0, P.z0 + 0.6, P.x0 + 0.6, 128));
+  w(rectXZ(P.x0, 131, P.x0 + 0.6, 135), 2.4);
+  w(rectXZ(P.x1 - 0.6, P.z0 + 0.6, P.x1, 126));
+  w(rectXZ(P.x1 - 0.6, 129, P.x1, 136));
   // the ruined shrine: its stone base (0.6 m; the broken hall above it is drawn, not walked)
-  b.grounded(rectXZ(31.5, 129, 38.5, 141), y + 0.6, 'stone', { tag: 'ronin-shrine', group: g });
-  // the collapsed hall's standing wall pair: 8 m, 2 m thick, faces 3 m apart across z, open at both ends
-  wall(b, rectXZ(49, 132.6, 56, 134.6), KICK_H, 'stone', { tag: 'temple-wall', group: g });
-  wall(b, rectXZ(49, 137.6, 56, 139.6), KICK_H, 'stone', { tag: 'temple-wall', group: g });
-  // broken low walls and tombstones (0.6 m: cover you cannot stand above the fight on)
-  for (const r of [rectXZ(40, 142, 43, 142.6), rectXZ(40, 124, 43, 124.6)]) b.grounded(r, y + 0.6, 'stone', { tag: 'temple-wall', group: g });
+  b.grounded(rectXZ(31.5, 121, 38.5, 133), y + 0.6, 'stone', { tag: 'ronin-shrine', group: g });
+  // the collapsed hall's standing wall stubs: two decks 4.2 m (2 m thick), faces 3 m apart — a kick pair
+  deck(b, rectXZ(49, 128.6, 56, 130.6), y, 'stone', 'temple-wall', g, decks);
+  deck(b, rectXZ(49, 133.6, 56, 135.6), y, 'stone', 'temple-wall', g, decks);
+  // broken low walls and tombstones (0.6 m cover)
+  for (const r of [rectXZ(40, 133, 43, 133.6), rectXZ(40, 124, 43, 124.6)]) b.grounded(r, y + 0.6, 'stone', { tag: 'temple-wall', group: g });
   for (let row = 0; row < 2; row++)
     for (let i = 0; i < 4; i++) {
       const cx = 47 + i * 3 + row * 1.5;
       const cz = 123 + row * 4;
       b.grounded(rectXZ(cx - 0.4, cz - 0.29, cx + 0.4, cz + 0.29), y + 0.6, 'stone', { tag: 'grave', group: g });
     }
-  // the central plinth (deck 3 m), a raised place in the middle of the graveyard
-  platform(b, 43.8, 135, 1.2, 3, g);
+  // the central plinth (deck 3 m)
+  decks.push(platform(b, 43.8, 131, 1.2, 3, g).id);
   for (const [mx, mz] of [
     [38, 124],
     [54, 128],
@@ -317,9 +327,8 @@ export function sunkenShrine(b: LevelBuilder): Fort {
     [50, 140],
   ])
     b.decorAt('stoneLantern', lx, lz, { tag: 'ronin' });
-  torii(b, 41, P.z0 - 1.6, 0, toriiScale(3), 'ronin');
-  const gate = box3(39, y, P.z0, 43, y + 4.5, P.z0 + 0.6);
-  const exit = box3(44, y, 148.4, 48, y + 4.5, P.z1);
+  torii(b, 41, 110, 0, toriiScale(3), 'ronin');
+  const gate = box3(39, y, P.z0, 43, y + DOOR_H, P.z0 + 0.6);
   const court = rectXZ(P.x0 + 2, P.z0 + 2, P.x1 - 2, 148.4);
   const boss = bossSpawn(b, 'hollowRonin', 3, 46, 138, Math.PI, y);
   const seal = SEALS.A3 ?? null;
@@ -330,14 +339,15 @@ export function sunkenShrine(b: LevelBuilder): Fort {
     floorY: y,
     clearRadius: 4,
     chargeLanes: [],
-    kickPairs: [{ lane: { x0: 49, z0: 134.6, x1: 56, z1: 137.6 }, axis: 'x' }],
+    kickPairs: [{ lane: { x0: 49, z0: 130.6, x1: 56, z1: 133.6 }, axis: 'x' }],
     entry: [41, P.z0],
     exit: [46, 149],
     seal,
     perimeter: line,
+    decks,
     roofed: false,
   });
-  return fortRecord(b, 3, "The Hollow Ronin's sunken shrine", court, y, [gate, exit], boss.id, gate, [box3(30, y - 1, 117, 62, y + CAP_H, 149)], [exit, ...(seal ? [seal] : [])], { x: 46.5, z: 144.5 });
+  return fortRecord(b, 3, "The Hollow Ronin's sunken shrine", court, y, [gate, box3(31, y, 148.4, 61, y + 3, 149)], boss.id, gate, [box3(30, y - 1, 117, 62, y + DECK_H + 1, 149)], seal ? [seal] : [], { x: 46.5, z: 144.5 });
 }
 
 export function hilltopTemple(b: LevelBuilder): Fort {
@@ -403,6 +413,7 @@ export function hilltopTemple(b: LevelBuilder): Fort {
     exit: null,
     seal: null,
     perimeter: [],
+    decks: [],
     roofed: true,
   });
   return fortRecord(b, 4, "The Shogun's great hall", court, y, [door], boss.id, door, [box3(hall.x0, y - 1, hall.z0, hall.x1, y + H + 0.6, hall.z1)]);

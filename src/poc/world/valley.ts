@@ -26,6 +26,7 @@ import { InkHud } from '../../ui';
 import { buildRiverValley, REGIONS, RIVER_HAZARD, validateLevel } from '../../world';
 import { ASCENT, bossOf, buildAscent, stop as ascentStop, validateAscent } from '../../world/ascent';
 import { drawAscentMap } from './ascentMap';
+import { drawOpeningMap } from './openingMap';
 import { decorMeshes, markers } from './greyboxExtras';
 import { terrainMax as terrainMaxAt, walkerSpot as placeWalker } from './placement';
 
@@ -65,7 +66,7 @@ function setPlaying(on: boolean): void {
 const inkScene = stage.scene;
 const greyScene = new THREE.Scene();
 const inkWorld: WorldRenderer = new InkWorldRenderer();
-inkWorld.init(level, inkScene, stage.renderer);
+inkWorld.init(level, inkScene, stage.renderer, sim.events);
 const inkChars = new InkCharacterRenderer();
 inkChars.init(inkScene);
 const vfx = new InkVfx();
@@ -98,8 +99,9 @@ for (const f of level.forts) {
   greyScene.add(door);
   greyDoors.set(f.id, door);
 }
-sim.events.on('gate', ({ fortId, closed }: GameEvents['gate']) => {
-  inkWorld.setGateClosed?.(fortId, closed);
+sim.events.on('gate', ({ fortId, closed, seal }: GameEvents['gate']) => {
+  if (seal && !closed) inkWorld.setSealOpen?.(fortId);
+  else inkWorld.setGateClosed?.(fortId, closed);
   const door = greyDoors.get(fortId);
   if (door) door.visible = closed;
 });
@@ -236,9 +238,11 @@ mapCanvas.style.cssText = 'position:fixed;inset:0;z-index:5;display:none';
 document.body.appendChild(mapCanvas);
 function toggleMap(on = mapCanvas.style.display === 'none'): void {
   mapCanvas.style.display = on ? 'block' : 'none';
-  if (on) drawAscentMap(mapCanvas, window.innerWidth, window.innerHeight, ASCENT);
+  // ?map=open: the opening stretch (spawn → the first fort) drawn from the built level; otherwise the route map
+  if (on && params.get('map') === 'open') drawOpeningMap(mapCanvas, window.innerWidth, window.innerHeight, level);
+  else if (on) drawAscentMap(mapCanvas, window.innerWidth, window.innerHeight, ASCENT);
 }
-if (isAscent && params.get('map') === '1') toggleMap(true);
+if (isAscent && (params.get('map') === '1' || params.get('map') === 'open')) toggleMap(true);
 
 const view = params.get('view');
 const camParam = params.get('cam')?.split(',').map(Number);
@@ -340,7 +344,7 @@ const frame = (now: number) => {
     inkChars.sync(views, dt, t);
     inkChars.syncProjectiles(sim.projectiles.map((p) => p.view()), dt, t);
     vfx.update(dt, views, t);
-    inkWorld.update(stage.camera, t, dt);
+    inkWorld.update(stage.camera, t, dt, views);
     post.render(stage.renderer, inkScene, stage.camera, t);
   }
   const ctx = stage.beginOverlay();

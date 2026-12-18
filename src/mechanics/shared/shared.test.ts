@@ -907,3 +907,26 @@ describe('MOTOR_REACH: design limits for parkour lines', () => {
     walk(MOTOR_REACH);
   });
 });
+
+describe('thrown hits (projectile rule for receivers)', () => {
+  it('a shuriken is thrown by its kind; any other hit only when marked', async () => {
+    const { isThrownHit } = await import('./damage');
+    const base = { attackerId: 1, damage: 8, pos: { x: 0, y: 0, z: 0 }, dir: { x: 0, y: 0, z: 1 } };
+    expect(isThrownHit({ ...base, kind: 'shuriken' } as never)).toBe(true);
+    expect(isThrownHit({ ...base, kind: 'fire' } as never)).toBe(false); // a burn tick, an enemy's fire
+    expect(isThrownHit({ ...base, kind: 'fire', thrown: true } as never)).toBe(true); // the player's Fire bolt / burst
+    expect(isThrownHit({ ...base, kind: 'swipe' } as never)).toBe(false);
+  });
+});
+
+describe('leadPoint: the projectile speed', () => {
+  it('a slower projectile leads a strafing target further', async () => {
+    const { leadPoint } = await import('./targeting');
+    const target = { id: 9, alive: () => true, bounds: () => ({ min: { x: -0.35, y: 0, z: 9.65 }, max: { x: 0.35, y: 1.7, z: 10.35 } }), vel: { x: 6, y: 0, z: 0 } } as never;
+    const o = { x: 0, y: 1.2, z: 0 };
+    const fast = leadPoint(o, target);
+    const slow = leadPoint(o, target, 24);
+    expect(fast.x).toBeGreaterThan(1);
+    expect(slow.x).toBeGreaterThan(fast.x * 1.4);
+  });
+});

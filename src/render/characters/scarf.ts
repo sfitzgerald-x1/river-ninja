@@ -10,6 +10,8 @@ const nodes = () => Array.from({ length: count }, () => new T.Vector3());
 /** World-space Verlet chain. Drag toward a travelling gust keeps a readable S
  * curve even when the camera looks down the length of the sprinting scarf. */
 export class Scarf {
+  // Offset apparent wind for a turn without rotating the actor root.
+  turnLag = 0;
   readonly points = nodes();
   private old = nodes();
   private delta = new T.Vector3();
@@ -18,31 +20,48 @@ export class Scarf {
   private facing = new T.Quaternion();
   private fw = new T.Vector3();
   private right = new T.Vector3();
+  private capeFront = new T.Vector3();
+  private capeBack: number | undefined;
+  private slipstream = 0;
   private fresh = true;
+  private spacing = 0;
+  private wallPlane = 0;
   private gustPhase = 0;
   private rage = 0;
   readonly mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
-  constructor(u: Washes, red: boolean, boss: boolean) {
+  constructor(
+    u: Washes,
+    red: boolean,
+    boss: boolean,
+    private cape = false,
+  ) {
     const g = new T.BufferGeometry();
     const indices: number[] = [],
       uv: number[] = [];
+    // Extra weft samples on the broad mantle keep UVs continuous through
+    // the flare. A single diagonal across the whole width kinks the stripe.
+    const columns = cape ? 7 : 2;
     for (let i = 0; i < ribbonCount; i++) {
-      const j = i * 2,
-        f = i / (ribbonCount - 1);
-      uv.push(f, -1, f, 1);
-      if (i) indices.push(j - 2, j - 1, j, j, j - 1, j + 1);
+      for (let c = 0; c < columns; c++) {
+        const j = i * columns + c;
+        uv.push(i / (ribbonCount - 1), (2 * c) / (columns - 1) - 1);
+        if (i && c) indices.push(j - columns - 1, j - columns, j - 1, j - 1, j - columns, j);
+      }
     }
     g.setIndex(indices);
     g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
     for (const k of ['position', 'along'])
-      g.setAttribute(k, new T.BufferAttribute(new Float32Array(ribbonCount * 6), 3).setUsage(T.DynamicDrawUsage));
+      g.setAttribute(
+        k,
+        new T.BufferAttribute(new Float32Array(ribbonCount * columns * 3), 3).setUsage(T.DynamicDrawUsage),
+      );
     g.boundingSphere = new T.Sphere(new T.Vector3(), 5);
     const mat = new T.ShaderMaterial({
       uniforms: { ...u, unfurl: { value: 1 }, width: { value: boss ? 0.148 : 0.106 }, red: { value: red ? 1 : 0 } },
       fog: true,
       side: T.DoubleSide,
       forceSinglePass: true,
-      defines: { SILK: 1 },
+      defines: cape ? { SILK: 1, MANTLE: 1 } : { SILK: 1 },
       vertexShader: `
         #include <fog_pars_vertex>
         varying vec2 st;
@@ -54,7 +73,14 @@ export class Scarf {
           vec3 tangent=mat3(modelViewMatrix)*along;
           vec3 normal=normalize(cross(tangent,mvPosition.xyz)+vec3(.00001,0.,0.));
           float taper=(.76+.21*sin(uv.x*10.))*(1.-.73*smoothstep(.56,1.,uv.x));
-          mvPosition.xyz+=normal*uv.y*width*taper;
+          #ifdef MANTLE
+            float spread=smoothstep(0.,.24,uv.x)*(1.-.78*smoothstep(.58,1.,uv.x));
+            // Vertical sections keep the two hems ordered even in tight
+            // bends; a rotating ribbon normal folds the gold seam over itself.
+            mvPosition.xyz+=viewMatrix[1].xyz*(uv.y*(.22+.345*spread)-.207-.16*spread)*presence;
+          #else
+            mvPosition.xyz+=normal*uv.y*width*taper;
+          #endif
           gl_Position=projectionMatrix*mvPosition;
           st=uv;
           #include <fog_vertex>
@@ -71,6 +97,21 @@ export class Scarf {
           float v=st.y+.124*sin(st.x*13.+st.y*2.);
           float grain=texture2D(brush,vec2(.41*v,st.x*2.4)).r + .23*texture2D(brush,vec2(st.x*4.,v)).r;
           float wet=texture2D(brush,vec2(.11*v+.055*sin(st.x*10.),st.x*.67)).b;
+          #ifdef MANTLE
+            // A broad gilt stripe passes through the folds; split dry tips
+            // at different lengths, peeling back toward the clasp on blink.
+            float w=st.y+.12*sin(st.x*9.+st.y*2.);
+            float trim=abs(w+.284)+.015*(grain-.37);
+            float aa=max(.003,.74*fwidth(trim));
+            float end=.834+.095*sin(w*8.)+.096*sin(w*15.)+.041*sin(w*40.)+.14*(wet-.47);
+            if(st.x>.62 && grain+.36*wet+.56*st.x>1.16) discard;
+            if(st.x>end*presence+.05*(.5-grain)||abs(w)+grain*.12>1.02) discard;
+            float shade=.51+.41*sin(9.*w+3.*st.x)+.79*(wet-.61)+.74*(grain-.4);
+            vec3 silk=vec3(.029,.019,.026)+vec3(.126,.123,.135)*shade;
+            vec3 gilt=mix(vec3(.81,.447,.07),vec3(1.,.828,.269),shade+.15)+charge*vec3(.24,.21,.25);
+            silk=mix(gilt,silk,smoothstep(.145-aa,.145+aa,trim));
+            finishInk(silk);
+          #else
           float edge=abs(st.y)+.31*grain+.123*sin(15.*st.x+3.*v)-.06+.22*st.x*wet;
           float torn=smoothstep(.65,1.,st.x);
           if(edge>1.02 || (torn>.03 && grain+torn*.78+.26*edge>1.135)) discard;
@@ -84,6 +125,7 @@ export class Scarf {
           vec3 silk=mix(ink,vermilion,red);
           silk=mix(silk,vec3(.17,.36,.51)+vec3(.54,.71,.82)*fold,spectral);
           finishInk(silk+.082*step(.87,st.y)+.088*(tooth-.5));
+          #endif
         }`,
     });
     this.mesh = new T.Mesh(g, mat);
@@ -91,7 +133,9 @@ export class Scarf {
   // The boss can bow below head height on impact. Ramp the cloth up from
   // the collar, leaving room for the camera-facing strip before body contact.
   private liftTail(p: T.Vector3, v: CharacterView, halfWidth: number) {
-    const radius = Math.hypot(p.x - v.pos.x, p.z - v.pos.z);
+    const dx = p.x - v.pos.x,
+      dz = p.z - v.pos.z;
+    const radius = Math.sqrt(dx * dx + dz * dz);
     const reach = BODY_SIZE.shogun.radius - halfWidth;
     const head = v.pos.y + BODY_SIZE.player.height + halfWidth;
     const collar = Math.min(head - 0.12, this.points[0].y);
@@ -99,6 +143,15 @@ export class Scarf {
     return Math.max(0, collar + (head + 0.04 - collar) * rise - p.y);
   }
   update(v: CharacterView, neck: T.Vector3, yaw: number, dt: number, time: number, floor?: T.Plane) {
+    // Cloth lags turns, but the back of the armour follows the actor.
+    this.capeBack = undefined;
+    if (this.cape && v.boss === 'shogun') {
+      this.capeFront.set(Math.sin(yaw), 0, Math.cos(yaw));
+      // The airborne wrist trails the shoulder before the spawn salute.
+      this.capeBack = this.delta.subVectors(v.pos, neck).dot(this.capeFront) - (v.anim === 'fall' ? 0.35 : 0.204);
+      this.slipstream = damp(this.slipstream, v.anim === 'rush' ? 1 : 0, v.anim === 'rush' ? 28 : 6, dt);
+    }
+    yaw += this.turnLag;
     const pts = this.points,
       prev = this.old;
     const len =
@@ -113,8 +166,8 @@ export class Scarf {
             : v.ninjaClass === 'phantom'
               ? 3.37
               : 2.53;
-    const rest = len / (count - 1),
-      speed = Math.hypot(v.vel.x, v.vel.z);
+    this.spacing = len / (count - 1);
+    const speed = Math.sqrt(v.vel.x * v.vel.x + v.vel.z * v.vel.z);
     const settle = floor
       ? smoothstep(0.44, 1.52, v.animTime)
       : v.anim === 'chargeWindup'
@@ -128,22 +181,22 @@ export class Scarf {
     const breeze = v.kind === 'player' && v.grounded && surface === null ? (1 - wind) * (1 - 0.58 * settle) : 0;
     // Keep the whole camera-facing strip, not just its centreline, on the
     // playable side of the contact plane. The spline uses convex weights.
-    const clearPlayer = v.kind === 'shogun' && v.grounded;
+    const clearPlayer = v.kind === 'shogun' && v.grounded && !this.cape;
     const halfWidth = this.mesh.material.uniforms.width.value;
     const n = v.wallNormal;
-    const plane = n ? n.x * v.pos.x + n.z * v.pos.z - BODY_SIZE[v.kind].radius + halfWidth : 0;
+    this.wallPlane = n ? n.x * v.pos.x + n.z * v.pos.z - BODY_SIZE[v.kind].radius + halfWidth : 0;
     this.facing.setFromAxisAngle(T.Object3D.DEFAULT_UP, yaw);
     const fw = this.fw.set(0, 0, 1).applyQuaternion(this.facing),
       right = this.right.set(-1, 0, 0).applyQuaternion(this.facing);
     const dx = -(fw.x * 0.65 + v.vel.x * 0.083),
       dz = -(fw.z * 0.65 + v.vel.z * 0.083),
-      d = Math.hypot(dx, dz) || 1;
+      d = Math.sqrt(dx * dx + dz * dz) || 1;
     const reset = this.fresh || pts[0].distanceToSquared(neck) > 3.24;
     if (reset) {
       for (let i = 0; i < count; i++) {
         const f = i / (count - 1);
-        const side = breeze * f * (1.72 + 0.23 * Math.sin(f * 7));
-        const trail = len * f * (1 - 0.34 * breeze);
+        const side = this.cape ? -1.83 * f : breeze * f * (1.72 + 0.23 * Math.sin(f * 7));
+        const trail = len * f * (this.cape ? 0.54 : 1 - 0.34 * breeze);
         pts[i].set(
           neck.x - fw.x * trail + right.x * side,
           surface !== null
@@ -206,6 +259,16 @@ export class Scarf {
                 v.vel.y * 0.105),
           pts[0].z + (dz / d) * trail + right.z * lateral,
         );
+        if (this.cape) {
+          const snap = v.anim === 'rush' ? 1 : wind * 0.67;
+          const side = f * (-2.11 + snap * 1.55 + 0.09 * Math.sin(wave));
+          const length = len * f * (0.58 + snap * 0.41);
+          this.goal.set(
+            pts[0].x + (dx * length) / d + right.x * side,
+            pts[0].y + (0.13 + f * 0.13) * Math.sin(wave) * Math.min(1, f * 4) + f * (0.24 + 0.23 * snap),
+            pts[0].z + (dz * length) / d + right.z * side,
+          );
+        }
         if (stream) {
           // Tie the fast ribbon to the apparent wind instead of dragging its
           // idle folds forward. A short wave travels outwards from the knot.
@@ -221,37 +284,53 @@ export class Scarf {
         p.add(this.delta).lerp(this.goal, (56 + 92 * wind + 380 * stream) * h * h);
         if (surface === null) p.y -= h * h * (8 + f * 30 * (1 - wind));
       }
-      for (let pass = 0; pass < 5; pass++)
-        for (let i = 1; i < count; i++) {
-          const a = pts[i - 1],
-            b = pts[i];
-          this.delta.subVectors(b, a);
-          // Cloth goes slack rather than buckling into a sawtooth when compressed.
-          const strain = Math.max(0, 1 - rest / Math.max(0.00001, this.delta.length()));
-          if (i > 1 && pass < 4) a.addScaledVector(this.delta, strain * 0.5);
-          b.addScaledVector(this.delta, -strain * (i === 1 || pass === 4 ? 1 : 0.5));
-          // Project history too: a contact correction is not a launch impulse.
-          if (surface !== null) {
-            b.y = Math.max(b.y, surface + 0.04);
-            if (pass === 4) prev[i].y = Math.max(prev[i].y, surface + 0.04);
-          } else if (floor) {
-            // Match the strip's taper so its narrow end can lie on the dirt.
-            const edge = halfWidth * (1 - 0.73 * smoothstep(0.6, 1, i / (count - 1)));
-            b.addScaledVector(floor.normal, Math.max(0, edge - floor.distanceToPoint(b)));
-            if (pass === 4) prev[i].addScaledVector(floor.normal, Math.max(0, edge - floor.distanceToPoint(prev[i])));
-          } else if (v.grounded) b.y = Math.max(b.y, v.pos.y + 0.105);
-          if (n) {
-            b.addScaledVector(n, Math.max(0, plane - b.dot(n)));
-            if (pass === 4) prev[i].addScaledVector(n, Math.max(0, plane - prev[i].dot(n)));
-          }
-          if (clearPlayer) {
-            b.y += this.liftTail(b, v, halfWidth);
-            if (pass === 4) prev[i].y += this.liftTail(prev[i], v, halfWidth);
-          }
-        }
+      this.relax(v, surface, floor, clearPlayer);
     }
     this.mesh.position.copy(neck);
+    this.writeSpline();
+  }
+  // Keep the hot constraint loop separate from wind and spline work so V8
+  // can inline the vector operations without boxing their numeric results.
+  private relax(v: CharacterView, surface: number | null, floor: T.Plane | undefined, clearPlayer: boolean) {
+    const pts = this.points,
+      prev = this.old,
+      n = v.wallNormal;
+    const rest = this.spacing,
+      plane = this.wallPlane,
+      halfWidth = this.mesh.material.uniforms.width.value;
+    for (let pass = 0; pass < 5; pass++)
+      for (let i = 1; i < count; i++) {
+        const a = pts[i - 1],
+          b = pts[i];
+        this.delta.subVectors(b, a);
+        // Cloth goes slack rather than buckling into a sawtooth when compressed.
+        const strain = Math.max(0, 1 - rest / Math.max(0.00001, this.delta.length()));
+        if (i > 1 && pass < 4) a.addScaledVector(this.delta, strain * 0.5);
+        b.addScaledVector(this.delta, -strain * (i === 1 || pass === 4 ? 1 : 0.5));
+        // Project history too: a contact correction is not a launch impulse.
+        if (surface !== null) {
+          b.y = Math.max(b.y, surface + 0.04);
+          if (pass === 4) prev[i].y = Math.max(prev[i].y, surface + 0.04);
+        } else if (floor) {
+          // Match the strip's taper so its narrow end can lie on the dirt.
+          const edge = halfWidth * (1 - 0.73 * smoothstep(0.6, 1, i / (count - 1)));
+          b.addScaledVector(floor.normal, Math.max(0, edge - floor.distanceToPoint(b)));
+          if (pass === 4) prev[i].addScaledVector(floor.normal, Math.max(0, edge - floor.distanceToPoint(prev[i])));
+        } else if (v.grounded) b.y = Math.max(b.y, v.pos.y + 0.105);
+        if (n) {
+          b.addScaledVector(n, Math.max(0, plane - b.dot(n)));
+          if (pass === 4) prev[i].addScaledVector(n, Math.max(0, plane - prev[i].dot(n)));
+        }
+        if (clearPlayer) {
+          b.y += this.liftTail(b, v, halfWidth);
+          if (pass === 4) prev[i].y += this.liftTail(prev[i], v, halfWidth);
+        }
+      }
+  }
+  private writeSpline() {
+    const pts = this.points;
     const { position, along } = this.mesh.geometry.attributes;
+    const columns = position.count / ribbonCount;
     // Quadratic spline through the simulated chain; preserve both endpoints.
     for (let i = 0; i < ribbonCount; i++) {
       const k = i >> 1;
@@ -268,7 +347,22 @@ export class Scarf {
         t.subVectors(c, a);
       }
       p.sub(pts[0]);
-      for (let j = 2 * i; j <= 2 * i + 1; j++) {
+      if (this.cape) {
+        // Span the back of both shoulders before joining the wind chain.
+        const u = i / (ribbonCount - 1);
+        const pinned = 1 - smoothstep(0, 0.34, u);
+        p.addScaledVector(this.right, pinned * (0.392 - 0.96 * u)).addScaledVector(this.fw, -0.108 * pinned);
+        p.y -= 0.037 * pinned;
+        // Braking a rush can send the free end past the hilt. Keep each
+        // vertical section behind the cuirass, with room for the folds to
+        // trail instead of piling every section onto the same plane.
+        if (this.capeBack !== undefined) {
+          const clearance = this.capeBack - u * (1.24 + 1.02 * this.slipstream);
+          p.addScaledVector(this.capeFront, Math.min(0, clearance - p.dot(this.capeFront)));
+          p.y = clamp(p.y, -0.14 - u * 0.52, 0.14 + u * 0.47);
+        }
+      }
+      for (let j = columns * i; j < columns * (i + 1); j++) {
         position.setXYZ(j, p.x, p.y, p.z);
         along.setXYZ(j, t.x, t.y, t.z);
       }

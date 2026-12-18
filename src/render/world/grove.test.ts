@@ -4,6 +4,8 @@ import { makeTestLevel } from '../../core/testLevel';
 import { box3 } from '../../core/math';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { Grove } from './grove';
+import { ground } from './ground';
+import { walkStudy } from '../../poc/world-art/walk';
 import { fanBrush } from './foliage';
 import { plantGeometry } from './trees';
 
@@ -12,6 +14,81 @@ function release(grove: Grove) {
   for (const geometry of new Set(grove.meshes.map(m => m.geometry))) geometry.dispose();
   for (const material of new Set(grove.meshes.map(m => m.material as T.Material))) material.dispose();
 }
+
+it.each(['cedar','pine','maple','summer','blossom','bamboo'])('pairs all %s study stems with authored solids',kind=>{
+  const level=walkStudy(false,false,kind);
+  const solids=level.solids.filter(s=>s.tag==='trunk');
+  expect(level.decor.filter(d=>d.tag===kind).length).toBeGreaterThan(50);
+  expect(solids.length).toBe(level.decor.filter(d=>['pine','maple','blossom','bamboo'].includes(d.kind)).length);
+  const grove=new Grove(level);
+  expect(grove.stems.length).toBe(solids.length);
+  expect(grove.trees.some(tree=>tree.scenery)).toBe(false);
+  if(kind==='blossom') expect(level.decor.filter(d=>d.kind==='maple')).toHaveLength(0);
+  if(kind==='summer') {
+    expect(grove.trees.filter(t=>t.kind==='summer' && t.stem.forked).length).toBeGreaterThan(50);
+    expect(grove.meshes.some(m=>m.name==='summer-horizon')).toBe(true);
+  }
+  release(grove);
+});
+
+it('keeps cedar skirts distinct after kit installation, with one bole per tree and a shared horizon',()=>{
+  const level=makeTestLevel();level.solids=[];level.zones=[];
+  level.decor=['cedar','cryptomeria'].map((tag,id)=>({kind:'pine',tag,id,pos:{x:4*id,y:0,z:0},scale:1,seed:id,yaw:0}));
+  level.solids.push({id:1,tag:'trunk',shape:'cylinder',material:'wood',box:box3(-.31,-.6,-.31,.31,6,.31)});
+  const partial=new Grove(level);
+  expect(partial.stems).toHaveLength(1);
+  partial.update(new T.Vector3());
+  expect(partial.meshes.filter(m=>m.visible).map(m=>m.count)).toEqual([1]);
+  release(partial);
+  level.solids.push({id:2,tag:'trunk',shape:'cylinder',material:'wood',box:box3(3.69,-.6,-.31,4.31,6,.31)});
+  const grove=new Grove(level);
+  expect(grove.trees).toHaveLength(0);
+  expect(grove.stems.map(s=>s.bark)).toEqual([3,3]);
+  grove.install({variants:new Map(),dispose(){}});
+  for(const [z,target] of [[0,'near'],[70,'far'],[150,'horizon']] as const) {
+    grove.update(new T.Vector3(0,1,z));
+    const active=grove.meshes.filter(m=>m.visible);
+    expect(active).toHaveLength(1);
+    expect(active[0].name).toMatch(new RegExp(`cedar-.*${target}$`));
+    expect(active[0].count).toBe(2);
+    active[0].geometry.computeBoundingBox();
+    expect(active[0].geometry.boundingBox!.max.y).toBeGreaterThan(9);
+  }
+  release(grove);
+});
+
+it('keeps independent paint weights even on steep, subdivided terrain',()=>{
+  const data=terrainFromFn(0,0,1,2,2,(x,z)=>x*(3+z));
+  data.paint=[0,2,1,2];
+  const mesh=ground(data,new T.MeshBasicMaterial(),[]), {paintMix,position}=mesh.geometry.attributes;
+  expect(position.count).toBeGreaterThan(4);
+  for(let i=0;i<position.count;i++) {
+    const x=position.getX(i),z=position.getZ(i);
+    expect(paintMix.getX(i)).toBeCloseTo((1-x)*(1-z),2);
+    expect(paintMix.getY(i)).toBeCloseTo((1-x)*z,2);
+    expect(paintMix.getZ(i)).toBeCloseTo(x,2);
+  }
+  mesh.geometry.dispose();mesh.material.dispose();
+});
+
+it('leans slope bamboo downhill without new blockers and keeps the summer tag',()=>{
+  const level=makeTestLevel();
+  level.terrain=terrainFromFn(0,0,1,11,11,x=>x*2);
+  level.solids=[];level.zones=[];
+  const pos={x:4,y:8,z:3};
+  level.decor=[{id:1,kind:'bamboo',tag:'slope',pos,seed:71,scale:1,yaw:0},
+    {id:2,kind:'maple',tag:'slope summer',pos:{x:5,y:10,z:3},seed:42,scale:1,yaw:0}];
+  const grove=new Grove(level);
+  expect(level.solids).toHaveLength(0);
+  expect(grove.stems).toHaveLength(2);
+  const stem=grove.stems[0],start=stem.transform.clone();
+  expect(start.elements[4]).toBeLessThan(-.25);
+  expect(start.elements[12]).toBe(pos.x);
+  expect(grove.meshes.some(m=>m.name.includes('summer'))).toBe(true);
+  grove.update(new T.Vector3(4,10,5));
+  expect(stem.transform.equals(start)).toBe(true);
+  release(grove);
+});
 
 it('never fills an authored clearing with uncollidable thicket canes', () => {
   const level = makeTestLevel();
@@ -138,6 +215,21 @@ it.each(['pine', 'blossom', 'bamboo'] as const)('pairs %s across mm rounding wit
     expect(mesh.geometry.boundingBox!.min.y).toBeGreaterThan(.5);
   }
   release(grove);
+});
+
+it('leaves sky between bamboo blades and tapers the last metre of both LODs',()=>{
+  for(const near of [true,false]) {
+    const g=plantGeometry('bamboo',3,near),p=g.attributes.position;
+    let middle=0,top=0;
+    for(let i=0;i<p.count;i++) {
+      const width=Math.hypot(p.getX(i),p.getZ(i));
+      if(p.getY(i)>7.4) top=Math.max(top,width);
+      else middle=Math.max(middle,width);
+      expect(g.attributes.uv.getX(i)).toBeLessThan(.15); // no opaque fan cards
+    }
+    expect(top).toBeLessThan(middle*.79);
+    g.dispose();
+  }
 });
 
 it('uses volumetric vegetation at both distances; far trees reduce mesh cost', () => {

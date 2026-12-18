@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as T from 'three';
-import type { CharacterView, GameEvents } from '../../core/contract';
+import type { CharacterView, GameEvents, Level } from '../../core/contract';
 import { ThirdPersonCamera } from '../../core/camera';
 import { EventBus } from '../../core/events';
 import { v3 } from '../../core/math';
@@ -33,6 +33,23 @@ const runner = (anim: CharacterView['anim'], speed: number, grounded = true) => 
 } as CharacterView);
 
 describe('combat variety', () => {
+  it('falls with the level snow line at the player’s height, and costs nothing below it', () => {
+    const { vfx, scene } = harness(), flakes = () => (scene.getObjectByName('Ink snow') as T.Mesh<T.InstancedBufferGeometry>);
+    const at = (y: number) => ({ ...runner('idle', 0), pos: v3(0, y, -6) } as CharacterView);
+    vfx.update(0.016, [at(20)], 0.1); expect(flakes().visible).toBe(false); // no level
+    vfx.setLevel({ backdrop: { snow: { line: 10, full: 30 } } as Level['backdrop'] });
+    const motes = () => (scene.getObjectByName('Ink pollen') as T.Mesh<T.InstancedBufferGeometry>);
+    expect(motes().visible).toBe(false); // no level, no pollen either
+    vfx.update(0.016, [at(5)], 0.2); expect(flakes().visible).toBe(false);
+    expect(motes().geometry.instanceCount).toBe(270); // quiet valley pollen below the snow line
+    vfx.update(0.016, [at(20)], 0.3); expect(flakes().geometry.instanceCount).toBe(1000);
+    vfx.update(0.016, [at(60)], 0.4); expect(flakes().geometry.instanceCount).toBe(2000);
+    expect(motes().visible).toBe(false); // no pollen in full snow
+    // Death keeps the weather: the dead player's view at the same height, same snow.
+    vfx.update(0.016, [{ ...at(20), hp: 0, anim: 'dead' } as CharacterView], 0.45); expect(flakes().geometry.instanceCount).toBe(1000);
+    vfx.setSnowIntensity(0.3); vfx.update(0.016, [at(5)], 0.5); expect(flakes().geometry.instanceCount).toBe(600);
+    vfx.dispose(); expect(scene.getObjectByName('Ink snow')).toBeUndefined();
+  });
   const empress = (anim: CharacterView['anim'], animProgress: number) => ({
     id: 2, kind: 'shogun', boss: 'dragonEmpress', anim, animProgress, telegraph: 'fire', pos: v3(0, 2.5, -10), yaw: Math.PI, hp: 9, height: 2.1,
   } as CharacterView);
@@ -79,6 +96,16 @@ describe('combat variety', () => {
     for (let c = 0.25; c <= 1.001; c += 0.25) chained = frame(view('levitate', c, c));
     expect(first).toBeLessThan(full - 0.4);
     expect(chained).toBeCloseTo(full, 0);
+  });
+  it('lays the charge mark on a river surface that covers the floor under her', () => {
+    const { bus, vfx, scene } = harness();
+    vfx.setGroundSampler(() => ({ y: 0, normal: up }));
+    vfx.setLevel({ backdrop: {} as Level['backdrop'], rivers: [{ points: [{ x: -20, y: -10 }, { x: 20, y: -10 }], widths: [8, 8], surfaceY: [0.15, 0.15], flow: 1 }] });
+    bus.emit('bossEngaged', { enemyId: 2, boss: 'dragonEmpress', name: 'The Dragon Empress', fortId: 2 });
+    vfx.update(0.05, [{ ...empress('levitate', 0), charge: 1 } as CharacterView], 1);
+    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh, m = new T.Matrix4();
+    expect(decals.count).toBeGreaterThan(70);
+    for (let i = 0; i < decals.count; i++) { decals.getMatrixAt(i, m); expect(m.elements[13]).toBeGreaterThan(0.19); }
   });
   it('latches the arch side for the whole cast, so turning never flips a grown dragon across her', () => {
     const { bus, vfx, stamps } = harness();
@@ -145,6 +172,84 @@ describe('combat variety', () => {
       } else expect(params.getW(0)).toBeCloseTo(-0.4);
     }
   });
+  describe('ink hit mark', () => {
+    // The mark's strokes sit exactly in line with an impact (the camera looks down −z from the
+    // origin), unlike the spray flying off it.
+    const marks = (stamps: T.InstancedMesh, ...hits: { x: number; y: number }[]) => {
+      const params = stamps.geometry.getAttribute('params'), m = new T.Matrix4(), axis = new T.Vector3(), out: { len: number; dir: T.Vector3; at: T.Vector3 }[] = [];
+      for (let i = 0; i < stamps.count; i++) {
+        if (params.getY(i) !== Stamp.Brush) continue;
+        stamps.getMatrixAt(i, m); axis.setFromMatrixColumn(m, 0);
+        const at = new T.Vector3().setFromMatrixPosition(m);
+        if (!hits.some(h => Math.abs(h.x - at.x) < 1e-4 && Math.abs(h.y - at.y) < 1e-4)) continue;
+        out.push({ len: axis.length(), dir: axis.clone().normalize(), at });
+      }
+      return out;
+    };
+    const ordinary = { ...hit, kind: 'swipe', heavy: false, killed: false, dir: v3(1, 0, 0) } as const;
+    it('cuts across the line of the blow and dries out on simulation time', () => {
+      const { vfx, bus, stamps } = harness(); const a = windup(); a.pos = point;
+      vfx.update(0, [a], 0); bus.emit('hit', ordinary); vfx.update(0.1, [a], 0.1);
+      const [stroke] = marks(stamps, ordinary.pos);
+      expect(stroke.len).toBeGreaterThan(0.8); expect(Math.abs(stroke.dir.y)).toBeGreaterThan(0.8);
+      // Hit-stop: real time passes, the simulation clock does not. The mark holds.
+      vfx.update(0.2, [a], 0.1); expect(marks(stamps, ordinary.pos)[0].len).toBeCloseTo(stroke.len, 5);
+      vfx.update(0.3, [a], 0.4); expect(marks(stamps, ordinary.pos)).toHaveLength(0);
+    });
+    it('spans at most a third of the shorter screen side on a close-up hit', () => {
+      const { vfx, bus, stamps, camera } = harness(); const a = windup(); a.pos = v3(0, 0, -1.6);
+      vfx.update(0, [a], 0); bus.emit('hit', { ...ordinary, pos: v3(0, 1, -1.6), killed: true }); vfx.update(0.2, [a], 0.2);
+      const zoom = Math.max(camera.projectionMatrix.elements[0], camera.projectionMatrix.elements[5]);
+      const all = marks(stamps, v3(0, 1, -1.6)); expect(all.length).toBeGreaterThan(0);
+      for (const { len, at } of all) expect(len * zoom / (2 * -at.z)).toBeLessThanOrEqual(1 / 3 + 1e-6);
+    });
+    it('coalesces a flurry into one mark per spot', () => {
+      const { vfx, bus, stamps } = harness(); const a = windup(); a.pos = point;
+      vfx.update(0, [a], 0);
+      for (let i = 0; i < 5; i++) {
+        bus.emit('hit', { ...ordinary, targetId: 10 + i, pos: v3(0.2 * i, 1, -6) });
+        vfx.update(0.02, [a], 0.02 * (i + 1));
+      }
+      // One ink stroke and its red core.
+      expect(marks(stamps, ...[0, 1, 2, 3, 4].map(i => v3(0.2 * i, 1, -6)))).toHaveLength(2);
+    });
+    it('leaves heavy, launcher, heavy-flagged and heavy-attacker hits to their own marks', () => {
+      for (const e of [{ kind: 'heavy' }, { kind: 'launcher' }, { kind: 'enemySlash', heavy: true }, { kind: 'enemySlash', attackerId: 2 }] as const) {
+        const { vfx, bus, stamps } = harness(); const a = windup(); a.pos = point; a.ninjaClass = 'heavy';
+        vfx.update(0, [a], 0); bus.emit('hit', { ...ordinary, targetId: 1, ...e }); vfx.update(0.1, [a], 0.1);
+        // Their own marks may also draw brushes at the impact: check the ink-mark strokes themselves.
+        const live = (vfx as unknown as { strokes: { type: string; life: number }[] }).strokes.filter(s => s.life && s.type === 'inkHit');
+        expect(live).toHaveLength(0); expect(stamps.count).toBeGreaterThan(0);
+      }
+    });
+    it('projects with the camera turned just before the update, not last frame’s view', () => {
+      const shot = (refresh: boolean) => {
+        const { vfx, bus, stamps, camera } = harness(); const a = windup(); a.pos = v3(0, 0, -6);
+        vfx.update(0, [a], 0);
+        // As stage.applyCamera does: a new quaternion, no matrix refresh.
+        camera.quaternion.setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI / 4);
+        if (refresh) camera.updateMatrixWorld();
+        bus.emit('hit', { ...ordinary, pos: v3(-3, 1, -5), dir: v3(1, 0.4, -0.6) }); vfx.update(0.05, [a], 0.05);
+        const m = new T.Matrix4(), params = stamps.geometry.getAttribute('params');
+        return Array.from({ length: stamps.count }, (_, i) => { stamps.getMatrixAt(i, m); return params.getY(i) === Stamp.Brush ? m.elements.slice(0, 3) : []; }).flat();
+      };
+      const fresh = shot(true), stale = shot(false);
+      expect(stale.length).toBe(fresh.length);
+      stale.forEach((v, i) => expect(v).toBeCloseTo(fresh[i], 6));
+    });
+    it('projects a blow aimed into the screen off-centre at its impact point', () => {
+      const { vfx, bus, stamps } = harness(); const a = windup(); a.pos = v3(0, 0.5, -6);
+      vfx.update(0, [a], 0);
+      // Straight away from the camera, high in the view: no camera-axis component, but on screen it
+      // runs down towards the centre, so the brush cuts across horizontally.
+      bus.emit('hit', { ...ordinary, pos: v3(0, 2, -6), dir: v3(0, 0, -1) }); vfx.update(0.1, [a], 0.1);
+      expect(Math.abs(marks(stamps, v3(0, 2, -6))[0].dir.x)).toBeGreaterThan(0.9);
+      // Pointing straight at the eye keeps a stable diagonal, never NaN.
+      bus.emit('hit', { ...ordinary, targetId: 3, pos: v3(0, 0, -6), dir: v3(0, 0, 1) }); vfx.update(0.1, [a], 0.2);
+      const centre = marks(stamps, v3(0, 0, -6)); expect(centre.length).toBeGreaterThan(0);
+      for (const { dir } of centre) expect(dir.toArray().every(Number.isFinite)).toBe(true);
+    });
+  });
   it.each(['heavy', 'banditKing', 'blade'] as const)('splits the gold seal only against armour: %s', armour => {
     const { vfx, bus, stamps } = harness(); const a = windup(); a.pos = point;
     if (armour === 'banditKing') a.boss = armour; else a.ninjaClass = armour;
@@ -196,6 +301,130 @@ describe('combat variety', () => {
     }
     expect(sample).toHaveBeenCalledTimes(calls);
     vfx.update(0.1, [], 1.62); expect(stamps.count).toBe(0);
+  });
+  it('keeps a ring behind a wall dark until it closes inside the wall, from the mechanics’ reach', () => {
+    const { vfx, stamps, bus } = harness();
+    // A wall 3 m out across the first eighth of the ring (0°–45°, +X towards +Z); open elsewhere.
+    const reach = Array.from({ length: 96 }, (_, i) => (i < 12 ? 3 : 8));
+    bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6, reach });
+    const m = new T.Matrix4(), angles = () => Array.from({ length: stamps.count }, (_, i) => {
+      stamps.getMatrixAt(i, m);
+      return (Math.atan2(m.elements[14] - point.z, m.elements[12] - point.x) + 2 * Math.PI) % (2 * Math.PI) * 180 / Math.PI;
+    });
+    vfx.update(0, [], 0);
+    expect(angles().filter(a => a > 2 && a < 43)).toHaveLength(0);
+    expect(angles().filter(a => a > 50)).not.toHaveLength(0);
+    // Halfway (4 m) the wedge is still behind the wall; at 0.8 m, inside it, the full ring is live.
+    vfx.update(0.8, [], 0.8); expect(angles().filter(a => a > 2 && a < 43)).toHaveLength(0);
+    vfx.update(0.64, [], 1.44); expect(angles().filter(a => a > 2 && a < 43)).not.toHaveLength(0);
+    // Every drawn stamp is still on the exact ring.
+    for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); expect(Math.hypot(m.elements[12], m.elements[14] + 6)).toBeCloseTo(0.8, 1); }
+  });
+  describe('fire ring reach', () => {
+    const angle = (m: T.Matrix4) => (Math.atan2(m.elements[14] - point.z, m.elements[12] - point.x) + 2 * Math.PI) % (2 * Math.PI) * 180 / Math.PI;
+    const angles = (stamps: T.InstancedMesh) => { const m = new T.Matrix4(); return Array.from({ length: stamps.count }, (_, i) => { stamps.getMatrixAt(i, m); return angle(m); }); };
+    const ring = (reach: number[], time = 0) => {
+      const { vfx, stamps, bus } = harness();
+      vfx.update(0, [], 0);
+      bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6, reach, startTime: 0 });
+      vfx.update(0.016, [], time);
+      return { vfx, stamps };
+    };
+    it('darkens only the arc between the rays around one blocked ray', () => {
+      // 96 rays, only ray 2 (7.5°) blocked at 3 m: dark strictly between 3.75° and 11.25°.
+      const { stamps } = ring(Array.from({ length: 96 }, (_, i) => (i === 2 ? 3 : 8)));
+      const all = angles(stamps);
+      expect(all.filter(a => a > 4 && a < 11)).toHaveLength(0);
+      expect(all.filter(a => a > 0.5 && a < 3.75)).not.toHaveLength(0); // the clear arc before
+      expect(all.filter(a => a > 11.25 && a < 15)).not.toHaveLength(0); // and after, in the same edges
+    });
+    it('keeps the last edge live at the 47-ray seam when only ray 1 is blocked', () => {
+      const { stamps } = ring(Array.from({ length: 47 }, (_, i) => (i === 1 ? 3 : 8)));
+      const all = angles(stamps);
+      expect(all.filter(a => a > 353)).not.toHaveLength(0);
+      expect(all.filter(a => a > 0.5 && a < 15)).toHaveLength(0); // rays 0–2 bracket the blocked arcs
+    });
+    // Emulates the stamp shader's clip on a 9 × 9 grid over every quad (brushes, tilted bands and
+    // camera-facing flames alike): no surviving fragment may fall inside a dark sector. Same maths
+    // as ink.ts (signed distances to the two rays), with a stand-in for its one-pixel margin.
+    const survives = (clip: T.BufferAttribute, i: number, x: number, z: number, margin = 1e-4) => {
+      const start = clip.getZ(i), span = clip.getW(i);
+      if (!(span > 0)) return true;
+      const rx = x - clip.getX(i), rz = z - clip.getY(i), end = start + span;
+      const fromStart = Math.cos(start) * rz - Math.sin(start) * rx, toEnd = Math.cos(end) * rz - Math.sin(end) * rx;
+      return span <= Math.PI ? fromStart >= margin && toEnd <= -margin : !(toEnd > -margin && fromStart < margin);
+    };
+    it('clips every fragment of every stamp, width and tilt included, out of a dark sector', () => {
+      let inside = 0;
+      for (const [n, blocked, radius] of [[96, [2], 8], [160, [2], 3.2], [160, [1, 2], 8], [47, [1], 8], [200, [5], 3.2], [96, [0, 95], 8]] as const) {
+        const { vfx, stamps, bus } = harness(); vfx.update(0, [], 0);
+        bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius, halfWidth: 0.8, a: point, duration: 1.6, startTime: 0,
+          reach: Array.from({ length: n }, (_, i) => ((blocked as readonly number[]).includes(i) ? 0.5 : radius)) });
+        vfx.update(0.016, [], 0.016);
+        const step = 360 / n, dark = blocked.map(k => [(k - 1) * step, (k + 1) * step]);
+        const clip = stamps.geometry.getAttribute('clip') as T.BufferAttribute, m = new T.Matrix4(), q = new T.Vector3();
+        for (let i = 0; i < stamps.count; i++) {
+          stamps.getMatrixAt(i, m);
+          for (let u = -0.5; u <= 0.5; u += 0.125) for (let v = -0.5; v <= 0.5; v += 0.125) {
+            q.set(u, v, 0).applyMatrix4(m);
+            const deg = ((Math.atan2(q.z - point.z, q.x - point.x) * 180 / Math.PI) + 360) % 360;
+            const inDark = dark.some(([d0, d1]) => [-360, 0, 360].some(s => deg > d0 + s + 1e-3 && deg < d1 + s - 1e-3));
+            if (!inDark) continue;
+            inside++;
+            expect(survives(clip, i, q.x, q.z)).toBe(false);
+          }
+        }
+      }
+      // The quads really do reach into the dark sectors; only the clip keeps them out.
+      expect(inside).toBeGreaterThan(100);
+    });
+    it('discards a fragment lying exactly on a boundary ray', () => {
+      const { vfx, stamps, bus } = harness(); vfx.update(0, [], 0);
+      // 160 rays, ray 2 blocked: the live run on its far side starts exactly on ray 3 (6.75°).
+      bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 3.2, halfWidth: 0.8, a: point, duration: 1.6, startTime: 0,
+        reach: Array.from({ length: 160 }, (_, i) => (i === 2 ? 0.5 : 3.2)) });
+      vfx.update(0.016, [], 0.016);
+      const clip = stamps.geometry.getAttribute('clip') as T.BufferAttribute;
+      let bounded = 0;
+      for (let i = 0; i < stamps.count; i++) {
+        if (!(clip.getW(i) > 0)) continue;
+        bounded++;
+        for (const angle of [clip.getZ(i), clip.getZ(i) + clip.getW(i)]) for (const r of [2.4, 3.2, 4]) {
+          expect(survives(clip, i, point.x + r * Math.cos(angle), point.z + r * Math.sin(angle))).toBe(false);
+        }
+        // Just inside both rays, it draws.
+        const mid = clip.getZ(i) + clip.getW(i) / 2;
+        expect(survives(clip, i, point.x + 3.2 * Math.cos(mid), point.z + 3.2 * Math.sin(mid))).toBe(true);
+      }
+      expect(bounded).toBeGreaterThan(0);
+    });
+    it('leaves unclipped rings and lanes exactly as before: no clip, full flame widths', () => {
+      for (const tell of [
+        { ownerId: 2, kind: 'fireRing', radius: 0.8 / 0.5, halfWidth: 0.8, a: point, duration: 1.6 },
+        { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6, reach: Array.from({ length: 96 }, () => 8) },
+        { ownerId: 2, kind: 'fireLine', a: point, b: v3(8, 0, -6), halfWidth: 1.1, duration: 1 },
+      ] as const) {
+        const { vfx, stamps, bus } = harness(); bus.emit('groundTell', tell); vfx.update(0, [], 0);
+        const clip = stamps.geometry.getAttribute('clip'), params = stamps.geometry.getAttribute('params'), m = new T.Matrix4(), axis = new T.Vector3();
+        const widths = new Set<number>();
+        for (let i = 0; i < stamps.count; i++) {
+          expect(clip.getW(i)).toBe(0);
+          if (params.getY(i) === Stamp.Rise) { stamps.getMatrixAt(i, m); widths.add(Number(axis.setFromMatrixColumn(m, 0).length().toFixed(4))); }
+        }
+        expect([...widths].sort()).toEqual([0.2, 0.3]);
+      }
+    });
+    it('draws the full ring on its first frame when every ray reaches exactly the radius', () => {
+      const { vfx, stamps, bus } = harness(); vfx.update(0, [], 0);
+      bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 3.2, halfWidth: 0.8, a: point, duration: 1.6, startTime: 0, reach: Array.from({ length: 96 }, () => 3.2) });
+      vfx.update(0.016, [], 0); expect(stamps.count).toBe(48 * 4);
+    });
+    it('lights a blocked arc exactly when the ring reaches it, not a hair before', () => {
+      // Radius 8 closing over 1.6 s: 4 m at exactly 0.8 s. Wall at 4 m everywhere.
+      const wall = Array.from({ length: 96 }, () => 4);
+      expect(ring(wall, 0.8).stamps.count).toBeGreaterThan(0);
+      expect(ring(wall, 0.8 - 1e-7).stamps.count).toBe(0); // r = 4.0000005 m: no tolerance band
+    });
   });
   it('keeps a lit ring at four stamps per edge: three bands and one dragon-scale tongue', () => {
     const { vfx, stamps, bus } = harness();
@@ -991,7 +1220,7 @@ describe('InkVfx', () => {
     bus.emit('shake', { trauma: 5 }); vfx.update(0.01, [], 0.24);
     expect(vfx.shakeOffset().x).not.toBe(0); bus.emit('playerRespawn', { pos });
     expect(vfx.shakeOffset()).toMatchObject(v3()); expect(stamps.count).toBe(0);
-    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(4);
+    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(6); // four ink batches, snow and pollen
     vfx.dispose(); expect(scene.children).toHaveLength(0);
   });
 
@@ -1053,7 +1282,11 @@ describe('InkVfx', () => {
     const snap = new T.Matrix4(), held = new T.Matrix4(); stamps.getMatrixAt(0, snap);
     bus.emit('hit', { attackerId: 1, targetId: a.id, pos: a.pos, damage: 1, kind: 'swipe', dir: up, killed: false, heavy: false });
     vfx.update(0.61, [a], 0.2); stamps.getMatrixAt(0, held);
-    expect(held.equals(snap)).toBe(true); expect(tiles()).toEqual(locked);
+    // The light hit's own ink mark (Mist bloom, Brush strokes) also holds through hit-stop.
+    // Everything else is exactly the locked seal and its glints.
+    expect(held.equals(snap)).toBe(true);
+    expect(tiles().filter(t => t !== Stamp.Mist && t !== Stamp.Brush)).toEqual(locked);
+    expect(tiles().filter(t => t === Stamp.Brush).length).toBeGreaterThan(0);
     a.animProgress = 1;
     vfx.update(0.3, [a], 0.5); stamps.getMatrixAt(0, held);
     const diameter = (m: T.Matrix4) => new T.Vector3().setFromMatrixColumn(m, 0).length();
@@ -1188,7 +1421,7 @@ describe('InkVfx', () => {
   it('caps burst workloads and removes only the impacted trail', () => {
     const { bus, vfx, scene, stamps } = harness();
     for (let i = 0; i < 150; i++) bus.emit('land', { id: i, pos, impact: 25 });
-    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(4);
+    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(6);
     expect(stamps.count).toBeLessThanOrEqual(stamps.instanceMatrix.count);
     bus.emit('playerRespawn', { pos });
     for (let i = 1; i <= 2; i++) bus.emit('throw', { ownerId: 1, pos, vel: up, projectileId: i });

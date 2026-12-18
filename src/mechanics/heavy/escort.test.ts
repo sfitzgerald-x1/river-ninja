@@ -10,7 +10,7 @@ import type { Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
 import { bodyBox } from '../../core/physics';
 import { squadFor } from '../enemies';
-import { NO_HIT } from '../shared/damage';
+import { deliverHit, makeHit, NO_HIT } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { HEAVY } from '../shared/tuning';
 import { gateFightHash } from './gatehash';
@@ -603,5 +603,92 @@ describe('job 3.3: a stood-down guard and fire on its way home', () => {
     console.log(`[escort] stood-down guard home past a persistent patch at ${home.toFixed(2)} s`);
     expect(inFire).toBe(0);
     expect(home).toBeGreaterThan(0);
+  });
+});
+
+describe('job 3.6: escorts under a latched reset', () => {
+  type G = { pos: Vec3; poise: number; health: { hp: number }; standDown(c: SimContext, o?: { restore?: boolean }): void; setHitFilter(fn: ((hit: import('../../core/contract').HitInfo, c: SimContext) => boolean) | null): void; awareness(): string; hp(): number };
+  const shot = (w: World, h: unknown, kind: 'shuriken' | 'swipe') =>
+    deliverHit(w.ctx(), h as never, makeHit(w.player as never, h as never, { kind, damage: kind === 'shuriken' ? 6 : 10, poiseDamage: kind === 'shuriken' ? 4 : 8, heavy: false, knockback: 0 }));
+  it('(a) a boss hit filter: a refused shuriken leaves HP, poise and awareness untouched (one deflect) and the guard keeps walking home; an allowed blade hit lands; cleared → ordinary', () => {
+    const w = setup([spawn(301, at(-4, 0, 6), Math.PI)], at(-4, 0, -14), flatLevel(), 0);
+    const boss = new StubBoss(900, at(0, 0, 14));
+    boss.engaged = false; // a latched reset: the boss has disengaged
+    w.sim.add(boss);
+    w.run(0.05);
+    const h = w.heavies[0] as unknown as G;
+    expect(typeof h.setHitFilter).toBe('function');
+    Object.assign(h.pos, { x: -4, y: 0.001, z: 1 });
+    h.standDown(w.ctx(), { restore: true }); // walking home, unaware
+    h.setHitFilter((hit) => hit.kind === 'shuriken'); // (the Empress will refuse the latched player's thrown hits)
+    w.run(0.3);
+    const hp0 = h.hp();
+    const poise0 = h.poise;
+    const d0 = distXZ(h.pos, at(-4, 0, 6));
+    const deflects0 = w.events('deflect').length;
+    const r = shot(w, h, 'shuriken');
+    expect(r.applied).toBe(false);
+    expect(w.events('deflect').length).toBe(deflects0 + 1);
+    w.run(0.5);
+    expect(h.hp()).toBe(hp0);
+    expect(h.poise).toBe(poise0);
+    expect(h.awareness()).toBe('unaware');
+    expect(distXZ(h.pos, at(-4, 0, 6))).toBeLessThan(d0 - 0.5); // still walking home
+    expect(shot(w, h, 'swipe').applied).toBe(true); // the filter refuses only what the boss decides
+    expect(h.hp()).toBeLessThan(hp0);
+    h.setHitFilter(null);
+    const hp1 = h.hp();
+    expect(shot(w, h, 'shuriken').applied).toBe(true);
+    expect(h.hp()).toBeLessThan(hp1);
+  });
+  it('(a) a full reset (restore) clears the filter', () => {
+    const w = setup([spawn(301, at(0, 0, 5), Math.PI)], at(0, 0, -14), flatLevel(), 0);
+    const boss = new StubBoss(900, at(0, 0, 14));
+    boss.engaged = false; // a latched reset: the boss has disengaged
+    w.sim.add(boss);
+    w.run(0.05);
+    const h = w.heavies[0] as unknown as G;
+    h.setHitFilter(() => true);
+    expect(shot(w, h, 'swipe').applied).toBe(false);
+    h.standDown(w.ctx(), { restore: true });
+    expect(shot(w, h, 'swipe').applied).toBe(true);
+  });
+  it('(b) restored at (−4, 0, 2), its post (−4, 0, 6), a surviving foreign patch at (−4, 0, 4): on its post within 8 s, 0 frames in fire', () => {
+    const w = setup([spawn(301, at(-4, 0, 6), Math.PI)], at(4, 0, -14), flatLevel(), 0);
+    const boss = new StubBoss(900, at(0, 0, 14));
+    boss.engaged = false; // a latched reset: the boss has disengaged
+    w.sim.add(boss);
+    w.run(0.05);
+    const h = w.heavies[0] as unknown as G;
+    Object.assign(h.pos, { x: -4, y: 0.001, z: 2 });
+    const fire = fireField(w.sim.physics);
+    fire.ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: at(-4, 0, 4), radius: 0.45, duration: 60, hitKind: 'enemyFire' });
+    h.standDown(w.ctx(), { restore: true });
+    let inFire = 0;
+    let home = -1;
+    const t0 = w.sim.time;
+    for (let i = 0; i < Math.round(8 / FIXED_DT) && home < 0; i++) {
+      w.step();
+      if (fire.burns(w.ctx(), h.pos, 'player')) inFire++;
+      if (distXZ(h.pos, at(-4, 0, 6)) < 0.6) home = w.sim.time - t0;
+    }
+    console.log(`[escort] restored guard home past a surviving patch at ${home.toFixed(2)} s`);
+    expect(inFire).toBe(0);
+    expect(home).toBeGreaterThan(0);
+  });
+  it('(b) a boss re-engaging mid-walk lifts the walk home at once', () => {
+    const w = setup([spawn(301, at(-4, 0, 6), Math.PI)], at(4, 0, -14), flatLevel(), 0);
+    const boss = new StubBoss(900, at(0, 0, 14));
+    boss.engaged = false;
+    w.sim.add(boss);
+    w.run(0.05);
+    const h = w.heavies[0] as unknown as G;
+    Object.assign(h.pos, { x: -4, y: 0.001, z: 1 });
+    h.standDown(w.ctx(), { restore: true });
+    w.run(0.3);
+    expect((h as unknown as { homeAfterReset: boolean }).homeAfterReset).toBe(true);
+    boss.engaged = true;
+    w.step();
+    expect((h as unknown as { homeAfterReset: boolean }).homeAfterReset).toBe(false);
   });
 });

@@ -818,3 +818,39 @@ describe('v4.1 — S1 occupancy by overlap, S2 snapshot at one tick boundary, S3
     expect(front).toBe(false);
   });
 });
+
+describe('v5.7b — the route search keeps the original float arithmetic', () => {
+  it('a two-link TIE (c0 = 56/333, both penalties on link 0): link 0 is selected, as before v5.7 (penalties summed before adding c0)', () => {
+    // A synthetic graph on an empty world: two links from surface 101 to surface 102, both starting where the
+    // pursuer stands and ending where the target is (no walk legs, heuristic 0). Link 0 costs 56/333 s and carries
+    // BOTH penalties (it is a squad-mate's planned link, and a body stands on its landing); link 1 costs exactly what
+    // the ORIGINAL arithmetic gives link 0 — c0 + (secondLinkPenalty + occupiedPenalty) — so the two tie and the first
+    // pushed (link 0) is selected. Regrouped as (c0 + second) + occupied, link 0 is one ulp dearer and link 1 wins.
+    const g = navFor(new PhysicsWorld(flatLevel([])));
+    const c0 = 56 / 333;
+    const tie = c0 + (PURSUIT.secondLinkPenalty + PURSUIT.occupiedPenalty);
+    expect(c0 + PURSUIT.secondLinkPenalty + PURSUIT.occupiedPenalty, 'the fixture needs the two groupings to differ').not.toBe(tie);
+    const start = at(0, 2, 0);
+    const end = at(0, 4, 3);
+    const mk = (id: number, time: number, endY: number) => ({ id, kind: 'hop' as const, from: 101, to: 102, start: { ...start }, end: { ...end, y: endY }, time, normal: { x: 0, y: 0, z: -1 } });
+    const l0 = mk(0, c0, end.y);
+    const l1 = mk(1, tie, end.y + 5); // (its landing 5 m above the occupied spot: no occupancy penalty)
+    const saved = { links: [...g.links], out: new Map(g.out) };
+    try {
+      g.links.length = 0;
+      g.links.push(l0, l1);
+      g.out.clear();
+      g.out.set(101, [l0, l1]);
+      // the avoid entry marks link 0 only (same id; kind 'walk' so it does not mark link 1 by proximity)
+      const avoid = [{ ...l0, kind: 'walk' as const }];
+      const occupied = [{ ...end }];
+      const route = (g as unknown as { routeOnce: (...a: unknown[]) => { id: number }[] | null }).routeOnce(start, 101, { ...end }, 102, avoid, new Set<number>(), occupied);
+      expect(route?.map((l) => l.id)).toEqual([0]);
+    } finally {
+      g.links.length = 0;
+      g.links.push(...saved.links);
+      g.out.clear();
+      for (const [k, v] of saved.out) g.out.set(k, v);
+    }
+  });
+});

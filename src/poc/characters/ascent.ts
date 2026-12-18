@@ -9,12 +9,6 @@ const rush: Beat[] = [
   ['rush', 0.53],
   ['recover', 0.47],
 ];
-const fire: Beat[] = [
-  ['levitate', 1.25, 'fire'],
-  ['cast', 0.42],
-  ['fall', 0.44],
-  ['recover', 0.58],
-];
 const blink: Beat[] = [
   ['shadowStep', 0.45],
   ['portal', 0.62, 'leap'],
@@ -25,13 +19,6 @@ const cut: Beat[] = [
   ['windup', 0.55, 'slash'],
   ['attack', 0.45],
   ['recover', 0.64],
-];
-const flurry: Beat[] = [
-  ['windup', 0.57, 'slash'],
-  ['attack', 0.39],
-  ['attack', 0.39, undefined, 1],
-  ['attack', 0.51, undefined, 2],
-  ['recover', 0.65],
 ];
 const roles = ['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun', 'bandit', 'player'] as const;
 const sequences: Beat[][] = [
@@ -54,9 +41,36 @@ const sequences: Beat[][] = [
     ['recover', 0.5],
     ['idle', 1.2],
   ],
-  [...fire, ...cut],
-  [...blink, ...rush],
-  [...rush, ...fire, ...blink, ...flurry],
+  [
+    ['levitate', 1.6, 'fire'],
+    ['cast', 0.35],
+    ['levitate', 0.4, 'fire'],
+    ['cast', 0.35],
+    ['levitate', 0.3],
+    ['recover', 1.2],
+    ...cut,
+    ['levitate', 1, 'fire'],
+    ['fall', 0.45],
+    ['stagger', 1.5],
+  ],
+  [...blink, ['windup', 0.6, 'rush'], ['thrust', 0.35], ['recover', 1.1]],
+  [
+    ['walk', 0.66],
+    ...rush,
+    ['levitate', 1, 'fire'],
+    ['cast', 0.42],
+    ['levitate', 0.3],
+    ['recover', 1],
+    ['shadowStep', 0.3],
+    ['shadowStep', 0.45, 'leap'],
+    ['attack', 0.12],
+    ['recover', 0.58],
+    ['windup', 0.5, 'slash'],
+    ['attack', 0.35, 'slash'],
+    ['attack', 0.6, 'slash', 1],
+    ['attack', 0.13, undefined, 2],
+    ['recover', 0.9],
+  ],
   [...cut, ['hurt', 0.38], ['knockdown', 1], ['getUp', 0.85], ['run', 1.35]],
 ];
 
@@ -101,7 +115,8 @@ export function ascent(v: CharacterView, n: number, t: number, turn: boolean, fl
   else if (role !== 'player') v.boss = role;
   v.height = studyHeight[n];
   v.pos.x = 0;
-  v.yaw = flip + (turn ? (t * Math.PI) / 3 : 0.35);
+  // Orbit the camera instead of asking the planted guard to pivot in place.
+  v.yaw = flip + (role === 'shogun' ? 0 : turn ? (t * Math.PI) / 3 : 0.35);
   v.aim = { x: Math.sin(v.yaw), y: 0, z: Math.cos(v.yaw) };
   v.comboIndex = 0;
   if (turn) return;
@@ -150,9 +165,23 @@ export function ascent(v: CharacterView, n: number, t: number, turn: boolean, fl
         height *
         (a === 'jump' ? 1 - (1 - p) ** 2 : a === 'fall' ? 1 - p * p : a === 'levitate' ? smoothstep(0, 0.72, p) : 1);
       v.charge = a === 'levitate' ? p : 1;
+      if (role === 'dragonEmpress') {
+        const charging = a === 'levitate' && hint === 'fire';
+        const rising = charging && d > 0.4 && t < 0.4;
+        const dropping = a === 'fall' || (a === 'levitate' && !charging);
+        const u = rising ? t / 0.4 : p;
+        v.pos.y = height * (rising ? 1 - (1 - u) ** 2 : dropping ? 1 - p * p : 1);
+        v.vel.y = rising ? (2 * height * (1 - u)) / 0.4 : dropping ? (-2 * height * p) / d : 0;
+        v.charge = charging ? (d === 0.4 ? p : Math.max(0, (t - 0.4) / 1.2)) : 0;
+        v.animProgress = charging && !rising ? v.charge : u;
+      }
     }
     if (a === 'shadowStep') v.presence = 1 - smoothstep(0.08, 0.88, p);
-    if (a === 'portal') v.presence = smoothstep(0.02, 0.68, p);
+    if (a === 'portal' || (a === 'shadowStep' && hint === 'leap')) v.presence = smoothstep(0.02, 0.68, p);
+    if (role === 'shogun' && a === 'levitate' && !hint) {
+      v.charge = 0;
+      v.pos.y = height * (1 - p * p);
+    }
     v.exposed = role === 'hollowRonin' && (a === 'attack' || a === 'recover');
     break;
   }

@@ -782,30 +782,60 @@ describe('v4.2 — real activation with the REAL player + combat kit (main PR #6
     deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'legSweep', damage: 1, knockback: 0 }));
     expect(n.debug().action).not.toBe('down');
   });
-  it('a real SPRINT ATTACK pushes a blade ≈ 1.8 m along the heading; over deep water it stops at the edge', () => {
+  it('a real SPRINT ATTACK pushes a blade along the attacker\'s heading by what its knockback implies (|kb| × TACTICS.pushPerSpeed, ± 15 %), grounded; over deep water it stops at the edge', () => {
+    // (asserts what the RECEIVER owes for the knockback it actually got — the kit's number is combat's to tune)
     for (const water of [false, true]) {
       const { w, n } = realWorld([], water ? [zone('deepWater', box3(-6, -1, -8.6, 6, 0.5, 4))] : []);
       w.run(0.6, scriptedInput(RUN));
       const zb = w.player.pos.z + 4.2;
       n.pos = { x: w.player.pos.x, y: 0, z: zb }; // (≈ −9.74: the water's edge 0.8 m behind its back)
       n.vel = { x: 0, y: 0, z: 0 };
-      const z0 = n.pos.z;
+      // the knockback the receiver actually got
+      let kb: { x: number; y: number; z: number } | null = null;
+      const recv = n.receiveHit.bind(n);
+      n.receiveHit = (hit, ctx) => {
+        if (hit.kind === 'sprintSlash') kb = { ...hit.knockback };
+        return recv(hit, ctx);
+      };
+      const p0 = { ...n.pos };
       let inZone = false;
-      let maxZ = z0;
+      let along = 0;
+      let lateral = 0;
+      let airborne = false;
+      let pushing = false;
       w.step(scriptedInput(RUN, ['attack']));
       for (let i = 0; i < 60; i++) {
         w.step(scriptedInput(RUN, [], i === 0 ? ['attack'] : []));
-        maxZ = Math.max(maxZ, n.pos.z); // (afterwards the now-alert blade walks back at the player)
         if (water) inZone ||= w.sim.physics.inZone(n.bounds(), 'deepWater');
+        if (!kb) continue;
+        const k = kb as { x: number; z: number };
+        const kl = Math.hypot(k.x, k.z);
+        if (n.pushInfo()) pushing = true;
+        else if (pushing) break; // the push is over (afterwards the now-alert blade walks back at the player)
+        if (!pushing) continue;
+        const dx = n.pos.x - p0.x;
+        const dz = n.pos.z - p0.z;
+        along = Math.max(along, (dx * k.x + dz * k.z) / kl);
+        lateral = Math.max(lateral, Math.abs(dx * k.z - dz * k.x) / kl);
+        airborne ||= !n['grounded'];
       }
-      const pushed = maxZ - z0;
-      if (LOG) console.log(`[v4.2 real] sprint attack${water ? ' toward deep water' : ''}: sprintSlash hits ${hitsOf(w, 'sprintSlash').length}, pushed ${pushed.toFixed(3)} m`);
       expect(hitsOf(w, 'sprintSlash').length).toBe(1);
+      expect(kb, 'the blade received the sprint slash').not.toBeNull();
+      const k = kb as unknown as { x: number; z: number };
+      const owed = Math.hypot(k.x, k.z) * TACTICS.pushPerSpeed;
+      if (LOG) console.log(`[v4.2 real] sprint attack${water ? ' toward deep water' : ''}: knockback ${Math.hypot(k.x, k.z).toFixed(2)} m/s → owed ${owed.toFixed(3)} m; pushed ${along.toFixed(3)} m along, lateral ${lateral.toFixed(3)} m`);
+      expect(pushing).toBe(true);
+      expect(lateral).toBeLessThanOrEqual(0.15);
+      expect(airborne).toBe(false);
       if (water) {
         expect(inZone).toBe(false);
-        expect(pushed).toBeLessThan(1.2); // stopped at the edge
+        // the water's edge is 0.8 m ahead of the body's front: stopped there, short of what it was owed
+        expect(along).toBeLessThanOrEqual(0.8 + 0.05);
+        expect(along).toBeLessThan(owed);
+      } else {
+        expect(along).toBeGreaterThanOrEqual(owed * 0.85);
+        expect(along).toBeLessThanOrEqual(owed * 1.15);
       }
-      else expect(pushed).toBeGreaterThan(1.7);
     }
   });
 });
@@ -1453,6 +1483,141 @@ describe('v5.1 — ambush trigger, discovery, evidence order, lethal hits, roste
       if (LOG) console.log(`[v5.3 post] ${k}: ${entered} of 20 bearings entered`);
       expect(entered, k).toBe(0);
     }
+  });
+  it('7c (v5.5): a separation push on a RISING launched blade never carries it into a hazard (judged against the pose before separation) — the phantom fixture', () => {
+    for (const k of ['killVolume', 'deepWater'] as const) {
+      // a thin hazard slab beside it in the air (x ≥ 0.40, y 2.19–2.35); launcher 8 damage, 1.5 m/s carry (sideways,
+      // along +z), 11.5 m/s lift; once its body spans the slab's height the player walks into it from −x, pressing it
+      // toward the slab (the rise itself never enters: the airborne guard)
+      const w = setup([spawn(900, at(0, 0, 0), PI / 2)], at(-3, 0, 0), flatLevel([], [zone(k, box3(0.4, 2.19, -5, 5, 2.35, 5))]));
+      const n = w.ninjas[0];
+      w.run(0.05);
+      n['health'].hp = 999;
+      const h = makeHit(w.player, n, { kind: 'launcher' as HitKind, damage: 8, knockback: 0, heavy: true }) as ReturnType<typeof makeHit> & { launch?: number };
+      h.launch = LAUNCH.vy;
+      h.knockback = { x: 0, y: 0, z: 1.5 };
+      deliverHit(w.ctx(), n, h);
+      expect(n.debug().action, k).toBe('launched');
+      let frames = 0;
+      let pushed = 0;
+      w.run(2, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        const b = n.bounds();
+        // walking into it (0.2 m of overlap every frame) while its body spans the slab's height and his
+        if (b.max.y > 2.19 && b.min.y < 1.6) {
+          w.player.pos = { x: n.pos.x - 0.5, y: 0, z: n.pos.z };
+          pushed++;
+        } else w.player.pos = { x: -3, y: 0, z: 0 };
+        if (n.alive() && w.sim.physics.inZone(n.bounds(), k)) frames++;
+      });
+      expect(pushed, k).toBeGreaterThan(3);
+      if (LOG) console.log(`[v5.5 separation] ${k}: overlap frames ${frames}, alive ${n.alive()}, x ${n.pos.x.toFixed(3)}`);
+      expect(frames, k).toBe(0);
+      expect(n.alive(), k).toBe(true);
+    }
+  });
+  it('7d (v5.5b): a GROUNDED blade pushed toward a kerb never steps up into a hazard slab (the airborne-only guard; the grounded path as before)', () => {
+    for (const k of ['killVolume', 'deepWater'] as const) {
+      const level = flatLevel([solid(box3(0.4, 0, -5, 5, 0.36, 5))], [zone(k, box3(-2, 1.9, -5, 2, 2.02, 5))]);
+      const w = setup([spawn(900, at(0, 0, 0), PI / 2)], at(-3, 0, 0), level);
+      const n = w.ninjas[0];
+      w.run(0.05);
+      expect(n['grounded'], k).toBe(true);
+      w.player.pos = at(-0.35, 0, 0);
+      w.step();
+      if (LOG) console.log(`[v5.5b kerb] ${k}: after one step x ${n.pos.x.toFixed(3)} y ${n.pos.y.toFixed(3)} alive ${n.alive()}`);
+      expect(n.pos.y, k).toBeLessThan(0.05);
+      expect(n.alive(), k).toBe(true);
+      expect(w.sim.physics.inZone(n.bounds(), k), k).toBe(false);
+    }
+  });
+  it('7e (v5.5b): a SQUAD-MATE pressing a rising launched blade toward a hazard slab — 0 hazard entries', () => {
+    for (const k of ['killVolume', 'deepWater'] as const) {
+      const w = setup([spawn(900, at(0, 0, 0), PI / 2), spawn(901, at(-4, 0, 0), PI / 2)], at(-8, 0, 6), flatLevel([], [zone(k, box3(0.4, 2.19, -5, 5, 2.35, 5))]));
+      const n = w.ninjas.find((x) => x.id === 900)!;
+      const mate = w.ninjas.find((x) => x.id === 901)!;
+      w.run(0.05);
+      n['health'].hp = 999;
+      const h = makeHit(w.player, n, { kind: 'launcher' as HitKind, damage: 8, knockback: 0, heavy: true }) as ReturnType<typeof makeHit> & { launch?: number };
+      h.launch = LAUNCH.vy;
+      h.knockback = { x: 0, y: 0, z: 1.5 };
+      deliverHit(w.ctx(), n, h);
+      expect(n.debug().action, k).toBe('launched');
+      let frames = 0;
+      let pressed = 0;
+      w.run(2, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        const b = n.bounds();
+        if (b.max.y > 2.19 && b.min.y < 1.6) {
+          mate.pos.x = n.pos.x - 0.45;
+          mate.pos.z = n.pos.z;
+          pressed++;
+        }
+        if (n.alive() && w.sim.physics.inZone(n.bounds(), k)) frames++;
+      });
+      if (LOG) console.log(`[v5.5b mate] ${k}: pressed ${pressed} frames, overlap frames ${frames}, alive ${n.alive()}`);
+      expect(pressed, k).toBeGreaterThan(3);
+      expect(frames, k).toBe(0);
+      expect(n.alive(), k).toBe(true);
+    }
+  });
+  it('8b (lip 2): the DEFENSIVE BACK-STEP from a lip keeps the plain rule (the inward exception is the push\'s opt-in) — a hop inward travels as before', () => {
+    const w = setup([spawn(900, at(0.29, 3, 0), -PI / 2)], at(-6, 3, -4), flatLevel([solid(box3(-10, 0, -5, 0, 3, 5))]));
+    const n = w.ninjas[0];
+    w.run(0.05);
+    n.pos.x = 0.29;
+    w.step();
+    expect(n['grounded']).toBe(true);
+    const x0 = n.pos.x;
+    const h = makeHit(w.player, n, { kind: 'swipe', damage: 1, knockback: 0 });
+    h.knockback = { x: -1, y: 0, z: 0 }; // the blow comes from the void side (+x): the hop goes inward (−x)
+    deliverHit(w.ctx(), n, h);
+    let ticks = 0;
+    let travel = 0;
+    for (let i = 0; i < 60 && n.debug().action === 'backstep'; i++) {
+      w.player.health.invuln = 5;
+      w.step(emptyInput());
+      ticks++;
+      travel = Math.max(travel, Math.abs(n.pos.x - x0));
+    }
+    if (LOG) console.log(`[lip 2] back-step: ${ticks} ticks, travel ${travel.toFixed(3)} m, feet ${n.pos.y.toFixed(3)}`);
+    expect(ticks).toBeGreaterThan(0);
+    expect(ticks).toBeLessThanOrEqual(3);
+    expect(travel).toBeLessThan(0.03);
+    expect(n.pos.y).toBeGreaterThan(2.9);
+  });
+  it('8 (v5.6): a blade held on a 3 m ledge by its footprint (centre 0.29 m past the lip) can be pushed INWARD onto the deck; outward it still stops (drop limit)', () => {
+    const push = (dx: number) => {
+      const w = setup([spawn(900, at(0.29, 3, 0), PI)], at(-6, 3, -4), flatLevel([solid(box3(-10, 0, -5, 0, 3, 5))]));
+      const n = w.ninjas[0];
+      w.run(0.05);
+      n.pos.x = 0.29;
+      w.step();
+      expect(n['grounded']).toBe(true);
+      n['backstepCd'] = 99;
+      const x0 = n.pos.x;
+      const h = makeHit(w.player, n, { kind: 'sprintSlash', damage: 1, knockback: 0 });
+      h.knockback = { x: dx, y: 0, z: 0 };
+      deliverHit(w.ctx(), n, h);
+      let minY = Infinity;
+      let ext = 0;
+      const planned = n.pushInfo()?.len ?? 0;
+      // the PUSH only (while it lasts): signed travel along the blow (the alert blade walks on afterwards)
+      for (let i = 0; i < 40 && n.pushInfo(); i++) {
+        w.player.health.invuln = 5;
+        w.step(emptyInput());
+        minY = Math.min(minY, n.pos.y);
+        ext = Math.max(ext, (n.pos.x - x0) * Math.sign(dx));
+      }
+      return { moved: ext, minY, x: n.pos.x, planned };
+    };
+    const inward = push(-9);
+    const outward = push(9);
+    if (LOG) console.log(`[v5.6 lip] inward: planned ${inward.planned.toFixed(3)} m, pushed ${inward.moved.toFixed(3)} m; outward: planned ${outward.planned.toFixed(3)} m, pushed ${outward.moved.toFixed(3)} m, lowest feet ${outward.minY.toFixed(3)}`);
+    expect(inward.moved).toBeGreaterThan(1.5);
+    expect(inward.minY).toBeGreaterThan(2.9);
+    expect(outward.minY).toBeGreaterThan(2.9);
+    expect(outward.moved).toBeLessThan(0.1);
   });
   it('7 (v5.2): a launch whose descent is held by a hazard (the lift removed) is never teleported — the guard lets go after 0.3 s and it FALLS; never through a wall, onto a separate platform or into a body', () => {
     const launcher = (w: ReturnType<typeof setup>, n: NinjaActor) => {

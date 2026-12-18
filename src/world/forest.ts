@@ -2,7 +2,7 @@
 import type { DecorKind, Level } from '../core/contract';
 import { box3, type Rng } from '../core/math';
 import type { LevelBuilder } from './builder';
-import { BAMBOO, TREE, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
+import { BAMBOO, DECOR_SIZE, TREE, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
 import type { RectXZ } from './terrain';
 
 export type TreeKind = Extract<DecorKind, 'pine' | 'bamboo' | 'blossom' | 'maple'>;
@@ -12,21 +12,30 @@ export type TreeKind = Extract<DecorKind, 'pine' | 'bamboo' | 'blossom' | 'maple
  * top at the crown base / perch). Saplings (h < 3 m) and bamboo (soft: decor only) get no collider. Returns false and adds NOTHING when
  * the trunk would come within TREE.minGap of another solid — the caller re-rolls another spot.
  */
-export function tree(b: LevelBuilder, kind: TreeKind, x: number, z: number, scale: number, yaw: number): boolean {
+/** Trunk options: the ascent's trees are for looks (the user: "climbing them is not important"): a plain cylinder to the
+ *  fork, never climbable, and an optional decor tag (season). */
+export interface TreeOpts {
+  climbable?: boolean;
+  /** Trunk height to the fork (m above the ground) and its half width (m). */
+  rise?: number;
+  halfWidth?: number;
+  tag?: string;
+}
+export function tree(b: LevelBuilder, kind: TreeKind, x: number, z: number, scale: number, yaw: number, opts: TreeOpts = {}): boolean {
   scale = Math.round(scale * 1000) / 1000; // the stored precision: decide sizes on the value the renderer sees
   x = Math.round(x * 1000) / 1000;
   z = Math.round(z * 1000) / 1000;
   const h = treeHeight(kind, scale);
   const y = b.th(x, z);
   if (h >= TREE.saplingH && kind !== 'bamboo') {
-    const hw = trunkHalfWidth(kind, scale);
+    const hw = opts.halfWidth ?? trunkHalfWidth(kind, scale);
     const rect = { x0: x - hw, z0: z - hw, x1: x + hw, z1: z + hw };
-    const top = y + trunkRise(kind, scale);
+    const top = y + (opts.rise ?? trunkRise(kind, scale));
     const probe = box3(rect.x0, b.terrainRange(rect).min - 1, rect.z0, rect.x1, top + 1, rect.z1);
     if (!b.clearOf(probe, TREE.minGap)) return false;
-    b.grounded(rect, top, 'wood', { tag: 'trunk', climbable: trunkClimbable(kind, scale), shape: 'cylinder' });
+    b.grounded(rect, top, 'wood', { tag: 'trunk', climbable: opts.climbable ?? trunkClimbable(kind, scale), shape: 'cylinder' });
   }
-  b.decorAt(kind, x, z, { scale, yaw, y });
+  b.decorAt(kind, x, z, { scale, yaw, y, ...(opts.tag ? { tag: opts.tag } : {}) });
   return true;
 }
 
@@ -58,6 +67,20 @@ export interface GroveSpec {
   pathWidth?: number;
   /** Authored clearings besides the generated ones. */
   clearings?: { x: number; z: number; r: number }[];
+  /** View lanes (x/z polylines): no cane's centre within `half` m of the line (a sight corridor through the grove). */
+  lanes?: { points: [number, number][]; half: number }[];
+  /** Denser bamboo along the lanes' flanks: the density field gains `boost` between `half` and `half + width` m. */
+  flank?: { width: number; boost: number };
+  /** The tallest cane allowed at a point (m): a sight line passes over the bamboo there. Canes are drawn shorter (scale
+   *  ≥ 0.35); none where even that would block. */
+  heightCap?: (x: number, z: number) => number;
+  /** Cane heights (m) for this grove: the generated scale band (0.75 … 1.35) maps onto [min, max]. */
+  heights?: [number, number];
+  /** Thinner patches (view gaps): a candidate within `r` of a point is kept with probability `keep`. */
+  thin?: { x: number; z: number; r: number; keep: number }[];
+  /** A ROAD grove: no generated footpaths or clearings — only the authored paths (open roads, never under a thicket)
+   *  and clearings cut it. */
+  road?: boolean;
 }
 export interface Cane {
   x: number;
@@ -131,14 +154,14 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
   const p2 = rng.range(0, 6.28);
   const p3 = rng.range(0, 6.28);
   const along: [number, number][] = [];
-  for (let u = -L - 2; u <= L + 2 + 1e-6; u += 0.5) along.push(toWorld(u, 0.24 * S * Math.sin((Math.PI * u) / L + p1) + 0.1 * S * Math.sin((2.3 * Math.PI * u) / L + p2)));
+  for (let u = -L - 2; !spec.road && u <= L + 2 + 1e-6; u += 0.5) along.push(toWorld(u, 0.24 * S * Math.sin((Math.PI * u) / L + p1) + 0.1 * S * Math.sin((2.3 * Math.PI * u) / L + p2)));
   const u0 = rng.range(-0.3, 0.3) * L;
   const across: [number, number][] = [];
-  for (let v = -S - 2; v <= S + 2 + 1e-6; v += 0.5) across.push(toWorld(u0 + 0.3 * S * Math.sin((0.9 * Math.PI * v) / S + p3), v));
+  for (let v = -S - 2; !spec.road && v <= S + 2 + 1e-6; v += 0.5) across.push(toWorld(u0 + 0.3 * S * Math.sin((0.9 * Math.PI * v) / S + p3), v));
   // --- clearings
   const clearings: { x: number; z: number; r: number }[] = [...(spec.clearings ?? [])];
   const area = Math.PI * L * S;
-  const nClear = area > B.clearingArea * 2 ? 2 : 1;
+  const nClear = spec.road ? 0 : area > B.clearingArea * 2 ? 2 : 1;
   for (let k = 0; k < nClear; k++) {
     const [x, z] = toWorld(rng.range(-0.55, 0.55) * L, rng.range(-0.45, 0.45) * S);
     clearings.push({ x, z, r: rng.range(B.clearingR[0], B.clearingR[1]) });
@@ -185,12 +208,27 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
     const { u, v } = toLocal(x, z);
     const rr = Math.hypot(u / L, v / S);
     const edge = 1 + 0.18 * (edgeNoise(x, z) * 2 - 1) - rr; // > 0 inside the (wobbly) ellipse
-    const dn = Math.min(1, Math.max(0, noise(x, z) * 1.4 - 0.2)) * Math.min(1, Math.max(0, edge / 0.3));
+    let dn = Math.min(1, Math.max(0, noise(x, z) * 1.4 - 0.2)) * Math.min(1, Math.max(0, edge / 0.3));
+    if (spec.flank && spec.lanes?.length) {
+      const dl = Math.min(...spec.lanes.map((l) => segDistXZ(l.points, x, z) - l.half));
+      if (dl >= 0 && dl <= spec.flank.width && edge > 0) dn = Math.min(1, dn + spec.flank.boost);
+    }
     // draw the clump's composition even when rejected (keeps the stream independent of the rules' outcome)
     const n = dn > 0.55 ? rng.int(2, 3) : dn > 0.25 ? rng.int(1, 3) : rng.int(1, 2);
     const ang = rng.range(0, 6.28);
     const scales = [rng.range(0.75, 1.0), rng.range(0.75, 1.0), rng.range(0.75, 1.0)].map((s0) => Math.round((s0 + 0.35 * dn) * 1000) / 1000);
+    const thinRoll = spec.thin ? rng.next() : 1; // (drawn only for groves with view gaps: the valley's groves keep their stream)
     if (edge <= 0 || dn < 0.04) continue;
+    if (spec.thin?.some((g) => Math.hypot(x - g.x, z - g.z) < g.r && thinRoll > g.keep)) continue;
+    if (spec.heights) {
+      const [h0, h1] = spec.heights;
+      for (let i = 0; i < scales.length; i++) scales[i] = Math.round(((h0 + ((h1 - h0) * Math.min(1, Math.max(0, scales[i] - 0.75))) / 0.6) / DECOR_SIZE.bamboo.h) * 1000) / 1000;
+    }
+    if (spec.heightCap) {
+      const cap = spec.heightCap(x, z) / DECOR_SIZE.bamboo.h;
+      if (cap < 0.35) continue;
+      for (let i = 0; i < scales.length; i++) scales[i] = Math.round(Math.min(scales[i], cap) * 1000) / 1000;
+    }
     const spacing = B.spacing[1] - (B.spacing[1] - B.spacing[0]) * dn;
     const offs: [number, number][] = n === 1 ? [[0, 0]] : n === 2 ? [[-0.16, 0], [0.16, 0]] : [[0.19, 0], [-0.095, 0.165], [-0.095, -0.165]];
     const canes: Cane[] = offs.map(([ox, oz], i) => {
@@ -204,6 +242,7 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
     const halfA = (c: Cane) => Math.max(spec.pathWidth ?? B.pathWidth, B.pathWidth) / 2 + c.r + 0.1;
     if (canes.some((c) => segDistXZ(along, c.x, c.z) < half(c) || segDistXZ(across, c.x, c.z) < half(c) || (spec.paths ?? []).some((pp) => segDistXZ(pp, c.x, c.z) < halfA(c)))) continue;
     if (canes.some((c) => clearings.some((cl) => Math.hypot(c.x - cl.x, c.z - cl.z) < cl.r + 0.05))) continue;
+    if (spec.lanes && canes.some((c) => spec.lanes!.some((l) => segDistXZ(l.points, c.x, c.z) < l.half))) continue;
     let ok = true;
     for (let i = -1; i <= 1 && ok; i++)
       for (let j = -1; j <= 1 && ok; j++)
@@ -232,7 +271,7 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
       const y = b.th(cane.x, cane.z);
       b.decorAt('bamboo', cane.x, cane.z, { scale: cane.scale, yaw: rng.range(0, Math.PI * 2), y, tag: 'cane' });
     }
-  return { spec, paths: [along, across, ...(spec.paths ?? [])], clearings, clumps };
+  return { spec, paths: spec.road ? [...(spec.paths ?? [])] : [along, across, ...(spec.paths ?? [])], clearings, clumps };
 }
 
 /**

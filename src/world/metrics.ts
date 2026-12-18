@@ -123,6 +123,13 @@ export const DECOR_ROCK_MAX_H = 0.5;
 
 /** Tags of solids that must stand on (and be sunk into) the terrain. */
 /** A GREAT tree (decor tag 'great-tree': the camp's sakura, the island's tree): a thick round climbable trunk to its fork. */
+/** A PLAIN trunk (the ascent: trees are for looks — "climbing them is not important"): a cylinder to the fork matching
+ *  World Art's drawn trunk (2.65 × scale tall, radius 0.28 × scale), never climbable; a great tree's is its thick trunk
+ *  (0.3 × scale) to ≤ 3.5 m. */
+export const plainTrunk = (scale: number, great = false) =>
+  great
+    ? { half: Math.round(0.3 * scale * 1000) / 1000, rise: Math.round(Math.min(2.4 * scale, 3.5) * 1000) / 1000 }
+    : { half: Math.round(0.28 * scale * 1000) / 1000, rise: Math.round(2.65 * scale * 1000) / 1000 };
 export const greatTrunk = (scale: number) => ({ half: Math.round(0.3 * scale * 1000) / 1000, rise: Math.round(2.4 * scale * 1000) / 1000 });
 
 export const GROUNDED_TAGS = new Set(['cliff', 'terrace', 'fort-wall', 'tower', 'house', 'trunk', 'pillar', 'wall', 'temple-step', 'temple-wall', 'temple-pillar', 'crimson-pillar', 'palisade', 'grave', 'shrine-wall', 'torii-post', 'ronin-post', 'temple-gate-post', 'shrine', 'ronin-shrine', 'crimson-pavilion', 'temple-hall-body']);
@@ -150,3 +157,22 @@ export const DECOR_SIZE: Record<string, { h: number; w: number }> = {
   bridge: { h: 1.2, w: 4.5 },
   mist: { h: 9, w: 36 },
 };
+
+/** THE MOTOR'S RETURN POSE (mirrors `RETURN_POSE` in src/mechanics/shared/tuning.ts — src/world stays core-only; the POC's
+ *  returnPose test asserts they are equal). The spawn, every checkpoint and every section start must satisfy it: the
+ *  motor's hazard return falls back on them, and a level where none does makes that return lethal. */
+export const RETURN_POSE_MIRROR = {
+  radius: 0.35,
+  height: 1.7,
+  footprint: 0.9,
+  killCutoffAbove: 2,
+  minBoundsBelowGround: 3,
+  supportReach: 0.3,
+  solidCentreTol: 0.05,
+  terrainNormalY: 0.8,
+  terrainSampleDrop: 0.5,
+  maxLift: 0.4,
+  hazardMarginXZ: 0.5,
+  hazardMarginY: 0.1,
+  dryAbove: 0.02,
+} as const;

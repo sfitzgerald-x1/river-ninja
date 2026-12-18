@@ -548,3 +548,15 @@ describe('validateLevel', () => {
     expect(Array.isArray(findings)).toBe(true);
   });
 });
+
+describe('return poses (the valley)', () => {
+  it('the spawn and every checkpoint are valid return poses; a checkpoint in a kill volume is caught', () => {
+    const v = buildRiverValley(1);
+    const poses = (l: Level) => validateLevel(l).filter((p) => /return pose|hazard zone/.test(p) && /player start|checkpoint|section/.test(p));
+    expect(poses(v)).toEqual([]);
+    const m = structuredClone(v);
+    const cp = m.checkpoints[2].pos;
+    m.zones.push({ id: 99402, kind: 'killVolume', box: box3(cp.x + 0.5, cp.y - 1, cp.z - 1, cp.x + 1.5, cp.y + 2, cp.z + 1) });
+    expect(poses(m).join('\n')).toMatch(/checkpoint .*not a return pose — a hazard zone within 0\.5 m/);
+  }, 120_000);
+});

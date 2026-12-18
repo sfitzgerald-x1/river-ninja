@@ -100,6 +100,9 @@ it('coils the casting dragon up from the right palm and grows it with the windup
   expect(dx * -Math.cos(yaw) + dz * Math.sin(yaw)).toBeCloseTo(0.407, 2);
   expect(dx * Math.sin(yaw) + dz * Math.cos(yaw)).toBeCloseTo(0.368, 2);
   expect(palm[13] - center.y).toBeCloseTo(1.549, 3);
+  // The 1.8 m Empress: no clamp by height, the measured held palm exactly.
+  stamps.list.length = 0; fx.dragonCast(center, yaw, 1.8, 0.5);
+  expect(stamps.list.find(s => s.kind === Stamp.Mist)!.transform.elements[13] - center.y).toBeCloseTo(1.549, 4);
 });
 
 it('streams the dragon bolt behind its head, with the head leading the flight', () => {
@@ -118,4 +121,53 @@ it('anchors the dragon to her raised position but the heat shimmer to the ground
   const mists = stamps.list.filter(s => s.kind === Stamp.Mist).map(s => s.transform.elements[13]);
   expect(Math.max(...mists)).toBeGreaterThan(2.5 + 1.5); // the palm flame
   expect(Math.min(...mists)).toBeLessThan(0.5); // the shimmer
+});
+
+it('marks the ground under her charge: an ink pool and a brushed ring that closes as the charge fills', () => {
+  const floor = -0.5, raised = center.clone().setY(2.5);
+  fx.support = undefined;
+  const mark = (power: number) => {
+    ribbons.list.length = decals.list.length = 0;
+    fx.dragonCast(raised.clone().setX(power), 0, 2.1, power, floor); // a new position: resample
+    const brushes = decals.list.filter(d => d.kind === Stamp.Brush);
+    return { brushes: brushes.length, ribbons: ribbons.list.length,
+      pool: Math.max(...decals.list.map(d => new T.Vector3().setFromMatrixColumn(d.transform, 0).length())),
+      heights: decals.list.map(d => d.transform.elements[13]) };
+  };
+  const early = mark(0.2), full = mark(1);
+  // The clock is 24 brush segments of three layers when full; a fifth of that early.
+  expect(full.brushes).toBe(72); expect(early.brushes).toBe(15); expect(full.ribbons).toBe(0);
+  expect(full.pool).toBeGreaterThan(early.pool * 1.5);
+  // On the floor below her raised body (lifted 5–6 cm), not at her feet.
+  for (const y of [...early.heights, ...full.heights]) { expect(y).toBeGreaterThan(floor + 0.049); expect(y).toBeLessThan(floor + 0.061); }
+  // Several metres across at release: readable from 20 m.
+  expect(full.pool).toBeGreaterThan(5);
+});
+
+it('fits the charge mark to a 15 % slope and lifts it onto water that covers the floor', () => {
+  const raised = center.clone().setY(3);
+  const normal = new T.Vector3(-0.15, 1, 0).normalize();
+  const height = (x: number) => 0.15 * x;
+  for (const water of [undefined, 0.15]) {
+    let calls = 0;
+    fx.support = (x, _z, _near, out) => {
+      calls++;
+      const ground = height(x);
+      if (water !== undefined && water > ground) Object.assign(out, { y: water, nx: 0, ny: 1, nz: 0 });
+      else Object.assign(out, { y: ground, nx: normal.x, ny: normal.y, nz: normal.z });
+    };
+    decals.list.length = 0;
+    fx.dragonCast(raised.clone().setZ(water === undefined ? 0 : 5), 0, 2.1, 1, 0);
+    expect(calls).toBe(1 + 24 * 3);
+    for (const d of decals.list.filter(e => e.kind === Stamp.Brush)) {
+      const p = new T.Vector3().setFromMatrixPosition(d.transform);
+      // Every ring segment rides 5–6 cm above the top surface, on the slope or on the water.
+      const top = Math.max(height(p.x), water ?? -Infinity);
+      expect(p.y - top).toBeGreaterThan(0.03); expect(p.y - top).toBeLessThan(0.09);
+    }
+    // Sampled once per hover position, not every frame.
+    calls = 0; decals.list.length = 0;
+    fx.dragonCast(raised.clone().setZ(water === undefined ? 0 : 5), 0, 2.1, 1, 0); expect(calls).toBe(0);
+  }
+  fx.support = undefined;
 });
