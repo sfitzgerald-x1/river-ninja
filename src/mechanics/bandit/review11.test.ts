@@ -2,10 +2,10 @@
 // answer (from a player he cannot perceive or reach) arm a deflect from the second within 6 s — thrown projectiles are
 // cut out of the air until he perceives a reachable player; 20 s of that pressure and he resets the encounter.
 import { describe, expect, it } from 'vitest';
-import type { Solid } from '../../core/contract';
+import type { Actor, EnemySpawn, HitKind, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { box3, type Vec3 } from '../../core/math';
-import { deliverHit, makeHit } from '../shared/damage';
+import { deliverHit, makeHit, type MechanicsHitInfo } from '../shared/damage';
 import type { StealthProfile } from '../shared/perception';
 import { BANDIT_KING } from '../shared/tuning';
 import { kingSpawn } from './arena';
@@ -267,4 +267,58 @@ describe('K8a.6: the latch protects the returning camp, and every exit ends it',
     expect(w.events('bossEngaged').length).toBe(engaged0 + 1);
     for (const h of w.bandits().filter((b) => b.alive())) expect(!!h.ignorePlayer?.(edge)).toBe(false);
   }, 60_000);
+});
+
+/** The player's Fire bolt: a THROWN hit (shared isThrownHit — combat marks its direct hit and burst `thrown: true`). */
+const fire = (w: World, target: Actor, knockback = 6) => deliverHit(w.ctx(), target, { ...makeHit(w.player, target, { kind: 'fire' as HitKind, damage: 18, knockback }), thrown: true } as MechanicsHitInfo);
+
+describe('K8b.2 addendum: the player\'s FIRE is a projectile (isThrownHit)', () => {
+  it('cut when the deflect is armed (no damage); lands in an ordinary fight', () => {
+    const { w } = behindTheBeam();
+    const k = w.king();
+    shuriken(w);
+    w.step();
+    shuriken(w);
+    expect(k.deflectArmed).toBe(true);
+    const hp = k.health.hp;
+    expect(fire(w, k).applied).toBe(false);
+    expect(k.health.hp).toBe(hp);
+    // an ordinary fight: open ground, perceived, reachable
+    const w2 = setup([kingSpawn()], at(4, 0, 4), ascentCampLevel(), 0, { henchmen: false });
+    w2.run(0.5);
+    const k2 = w2.king();
+    const hp2 = k2.health.hp;
+    const r = fire(w2, k2);
+    expect(r.applied).toBe(true);
+    expect(k2.health.hp).toBeLessThan(hp2);
+  });
+
+  it('cut at a returning guard while his reset is latched (no damage, no alert)', () => {
+    const { w, spot } = latchedReset();
+    Object.assign(w.player.pos, spot);
+    const g = w.bandits().filter((b) => b.alive())[0];
+    const hp = g.health.hp;
+    expect(fire(w, g).applied).toBe(false);
+    expect(g.health.hp).toBe(hp);
+    expect(g.awareness()).toBe('unaware');
+  });
+
+  it('Fire\'s push never moves the King (poise only); it pushes a grunt under its forced-move rules', () => {
+    const w = setup([kingSpawn()], at(4, 0, 4), ascentCampLevel(), 0, { henchmen: false });
+    w.run(0.5);
+    const k = w.king();
+    const v0 = { x: (k as unknown as { vel: Vec3 }).vel.x, z: (k as unknown as { vel: Vec3 }).vel.z };
+    fire(w, k, 12);
+    const v1 = (k as unknown as { vel: Vec3 }).vel;
+    expect(v1.x).toBe(v0.x);
+    expect(v1.z).toBe(v0.z);
+    // a grunt in the open is pushed
+    const w2 = setup([{ id: 700, kind: 'ninja', class: 'bandit', pos: at(0, 0, 3), yaw: Math.PI, groupId: 70 } as EnemySpawn], at(0, 0, 0), ascentCampLevel(), 0, { henchmen: false });
+    w2.run(0.2);
+    const g = w2.bandits()[0];
+    const z0 = g.pos.z;
+    fire(w2, g, 12);
+    w2.run(0.4);
+    expect(g.pos.z - z0).toBeGreaterThan(0.3);
+  });
 });

@@ -24,7 +24,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, clamp, distXZ, forwardFromYaw, rightFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { squadFor, Steering, type Squad } from '../enemies';
-import { armourMul, deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
+import { armourMul, deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo, isThrownHit } from '../shared/damage';
 import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type EnemyFactory, type ShurikenFactory } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
@@ -333,13 +333,13 @@ export class BanditKing implements BossActor {
     const fromPlayer = !!p && p.id === hit.attackerId;
     // CHIP FROM COVER (K8a.4): once armed — and while a chip-timeout reset is latched (K8a.5) — thrown projectiles are cut
     // out of the air (shared delivery emits `deflect`)
-    if (fromPlayer && hit.kind === 'shuriken' && ((this.engaged && this.deflectArmed) || this.resetLatched)) return { applied: false, damage: 0, killed: false };
+    if (fromPlayer && isThrownHit(hit) && ((this.engaged && this.deflectArmed) || this.resetLatched)) return { applied: false, damage: 0, killed: false };
     // anything else that reaches him (a blade: the player came to him) ends the latch: the fight starts
     if (fromPlayer && this.resetLatched) this.resetLatched = false;
     // AMBUSH: the first hit (not a shuriken) on an unaware King from behind or from above
     let dmgMul = 1;
     let poiseMul = 1;
-    if (fromPlayer && !this.engaged && !this.ambushUsed && hit.kind !== 'shuriken') {
+    if (fromPlayer && !this.engaged && !this.ambushUsed && !isThrownHit(hit)) {
       const above = hit.kind === 'drop' || p!.pos.y >= this.pos.y + KING_H - 0.3;
       const f = forwardFromYaw(this.yaw);
       const dx = p!.pos.x - this.pos.x;
@@ -360,8 +360,11 @@ export class BanditKing implements BossActor {
     const big = poiseOf(hit) >= K.armourBreakPoise || hit.kind === 'drop';
     const openMul = this.state === 'stun' ? this.stunMul : this.isOpen() || big || dmgMul > 1 ? 1 : armourMul(hit, K.guardedTakenMul);
     const r = this.health.damage(raw * armourMul(hit, K.damageTakenMul) * openMul * dmgMul);
-    this.vel.x += hit.knockback.x * KING_AI.knockbackTakenMul;
-    this.vel.z += hit.knockback.z * KING_AI.knockbackTakenMul;
+    // a thrown hit's push (a shuriken, the Fire bolt and its burst) never moves him: poise only
+    if (!isThrownHit(hit)) {
+      this.vel.x += hit.knockback.x * KING_AI.knockbackTakenMul;
+      this.vel.z += hit.knockback.z * KING_AI.knockbackTakenMul;
+    }
     if (fromPlayer) this.know(p!.pos, ctx.time);
     if (fromPlayer && r.damage > 0 && !this.isPhased(p!)) this.freshEvidence(ctx, p!);
     this.engage(ctx);
