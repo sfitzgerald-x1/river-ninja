@@ -344,8 +344,10 @@ export function sunkenShrine(b: LevelBuilder): Fort {
   w(rectXZ(P.x0, 131, P.x0 + 0.6, 135), 2.4);
   w(rectXZ(P.x1 - 0.6, P.z0 + 0.6, P.x1, 126));
   w(rectXZ(P.x1 - 0.6, 129, P.x1, 136));
-  // the ruined shrine: its stone base (0.6 m; the broken hall above it is drawn, not walked)
-  b.grounded(rectXZ(31.5, 121, 38.5, 133), y + 0.6, 'stone', { tag: 'ronin-shrine', group: g });
+  // the ruined shrine's stone base: a 0.6 m PLINTH (cover in the Ronin's fight). It was tagged 'ronin-shrine', which the
+  // renderer draws as a hall with its roof at the solid's top — a roof lying on the ground (the user: "a weird house that
+  // is just a roof on the ground"); a plinth it is (the same box: the tuned fight floor does not change)
+  b.grounded(rectXZ(31.5, 121, 38.5, 133), y + 0.6, 'stone', { tag: 'plinth', group: g });
   // the collapsed hall's standing wall stubs: two decks 4.2 m (2 m thick), faces 3 m apart — a kick pair
   deck(b, rectXZ(49, 128.6, 56, 130.6), y, 'stone', 'temple-wall', g, decks);
   deck(b, rectXZ(49, 133.6, 56, 135.6), y, 'stone', 'temple-wall', g, decks);

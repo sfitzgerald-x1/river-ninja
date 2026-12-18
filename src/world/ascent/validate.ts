@@ -1121,6 +1121,31 @@ export function gateLeafProblems(level: Level, phys: PhysicsWorld): string[] {
   return out;
 }
 
+/** Solid tags the renderer draws as a BUILDING WITH A ROOF, its eave at the solid's top (src/render/world/architecture.ts
+ *  `hall()`): mirrored here (src/world never imports render) and pinned equal to the renderer's mapping by a test. */
+export const ROOFED_TAGS = ['temple-hall', 'shrine', 'crimson-pavilion', 'ronin-shrine'] as const;
+/**
+ * NO ROOF ON THE GROUND (the user: "a weird house that is just a roof on the ground"): every solid the renderer roofs has
+ * its eave — the solid's top — ≥ 2.2 m above the HIGHEST ground under its footprint (so a body shows under the roof
+ * everywhere), and its base on the ground (not above the lowest ground under it: no floating building). (Grounded
+ * solids sink into a slope by design, so no lower bound.)
+ */
+export function roofProblems(level: Level): string[] {
+  const out: string[] = [];
+  const hf = new PhysicsWorld({ ...level, solids: [] }).terrain;
+  for (const s of level.solids) {
+    if (!(ROOFED_TAGS as readonly string[]).includes(s.tag ?? '')) continue;
+    const b = s.box;
+    const hs: number[] = [];
+    for (let x = b.min.x; x <= b.max.x + 1e-6; x += Math.max(0.5, (b.max.x - b.min.x) / 8)) for (let z = b.min.z; z <= b.max.z + 1e-6; z += Math.max(0.5, (b.max.z - b.min.z) / 8)) hs.push(hf.height(x, z));
+    const hi = Math.max(...hs);
+    const lo = Math.min(...hs);
+    if (b.max.y - hi < 2.2) out.push(`solid ${s.id} ('${s.tag}', drawn with a roof): its eave stands ${(b.max.y - hi).toFixed(2)} m over the highest ground under it (≥ 2.2 — a roof on the ground)`);
+    if (b.min.y > lo + 0.1) out.push(`solid ${s.id} ('${s.tag}'): its base floats ${(b.min.y - lo).toFixed(2)} m over the ground`);
+  }
+  return out;
+}
+
 /** `order: false` skips the whole-map order check (seconds per level: the mutation tests of other rules skip it; its own
  *  always-on test and the clean-validation test run it). */
 export function validateAscent(level: Level, options: ValidateOptions & { order?: boolean } = {}): string[] {
@@ -1130,7 +1155,7 @@ export function validateAscent(level: Level, options: ValidateOptions & { order?
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain()), ascentShrineApproaches(level), SHRINE_PENDING_FORTS), ...gateLeafProblems(level, phys));
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain()), ascentShrineApproaches(level), SHRINE_PENDING_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level));
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;
