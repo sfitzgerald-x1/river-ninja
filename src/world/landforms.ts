@@ -2119,7 +2119,90 @@ export function roundRocks(b: LevelBuilder): { cylinders: number; split: number;
     split++;
     pieces += n;
   }
-  return { cylinders, split, pieces };
+  const lone = clusterRocks(b);
+  return { cylinders, split, pieces, ...lone };
+}
+
+/** The tallest a round rock may stand ALONE (m over the ground at its centre): taller ones belong to a cluster. */
+export const LONE_ROCK_MAX = 1.2;
+
+const roundR = (s: Solid) => Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2;
+const centreOf = (s: Solid) => ({ x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2 });
+
+/** Round rock solids standing more than LONE_ROCK_MAX over the ground with no other rock touching them (within 0.3 m). */
+export function loneTallRocks(solids: readonly Solid[], th: (x: number, z: number) => number): Solid[] {
+  const rocks = solids.filter((s) => s.material === 'rock' && s.shape === 'cylinder' && !PARKOUR_FACE_TAGS.has(s.tag ?? '') && s.tag !== 'seal');
+  return rocks.filter((s) => {
+    const c = centreOf(s);
+    if (s.box.max.y - th(c.x, c.z) <= LONE_ROCK_MAX + 0.01) return false;
+    const r = roundR(s);
+    return !solids.some((o) => {
+      if (o === s || o.material !== 'rock') return false;
+      const oc = centreOf(o);
+      const or = o.shape === 'cylinder' ? roundR(o) : Math.hypot(o.box.max.x - o.box.min.x, o.box.max.z - o.box.min.z) / 2;
+      return Math.hypot(oc.x - c.x, oc.z - c.z) < r + or + 0.3 && o.box.max.y > s.box.min.y && o.box.min.y < s.box.max.y;
+    });
+  });
+}
+
+/**
+ * THE ROCK RULE (the review: "lone round drums over 1.2 m read as oil drums"): every round rock over LONE_ROCK_MAX with
+ * no rock touching it gets a CLUSTER — two companions of 0.55–0.75 × its radius and 0.45–0.75 × its height,
+ * overlapping it on its UPHILL side (seated into the slope, away from the path below), their bases sunk 0.2 m under the
+ * lowest ground of their footprints. A companion that would touch any non-rock solid (a trunk, a building) is not
+ * placed; a rock left with none is lowered to LONE_ROCK_MAX. Deterministic (hashes of the rock's position).
+ */
+export function clusterRocks(b: LevelBuilder): { clustered: number; lowered: number } {
+  let clustered = 0;
+  let lowered = 0;
+  for (const s of loneTallRocks(b.solids, (x, z) => b.th(x, z))) {
+    const c = centreOf(s);
+    const r = roundR(s);
+    const h = s.box.max.y - b.th(c.x, c.z);
+    // uphill: the direction the ground rises most within 2r
+    let up = 0;
+    let best = -Infinity;
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      const g = b.th(c.x + Math.cos(a) * 2 * r, c.z + Math.sin(a) * 2 * r);
+      if (g > best) {
+        best = g;
+        up = a;
+      }
+    }
+    let placed = 0;
+    for (const [k, da] of [[0, -0.9], [1, 0.9], [2, 0]] as const) {
+      if (placed >= 2) break;
+      const hh = hash2(Math.round(c.x * 10) + k * 7919, Math.round(c.z * 10), 4441);
+      const rc = r * (0.55 + 0.2 * hh);
+      const hc = Math.max(0.5, h * (0.45 + 0.3 * hash2(Math.round(c.x * 10), Math.round(c.z * 10) + k * 104729, 4447)));
+      const a = up + da;
+      const d = r + rc * 0.45;
+      const x = c.x + Math.cos(a) * d;
+      const z = c.z + Math.sin(a) * d;
+      let g0 = Infinity;
+      for (const [ox, oz] of [[0, 0], [rc, 0], [-rc, 0], [0, rc], [0, -rc]]) g0 = Math.min(g0, b.th(x + ox, z + oz));
+      const box = box3(x - rc, g0 - 0.2, z - rc, x + rc, g0 + hc, z + rc);
+      // (no overlap with anything but rock, and no wedge gap < MIN_SOLID_GAP to any solid it does not overlap)
+      const hit = b.solids.some((o) => {
+        if (o === s || o.box.min.y >= box.max.y || o.box.max.y <= box.min.y) return false;
+        const gx = Math.max(o.box.min.x - box.max.x, box.min.x - o.box.max.x);
+        const gz = Math.max(o.box.min.z - box.max.z, box.min.z - o.box.max.z);
+        const gap = Math.max(gx, gz);
+        if (gap < 0) return o.material !== 'rock';
+        return gap < MIN_SOLID_GAP + 0.05;
+      });
+      if (hit) continue;
+      b.solid(box, 'rock', { tag: s.tag === 'tor' ? 'outcrop' : (s.tag ?? 'outcrop'), shape: 'cylinder' });
+      placed++;
+    }
+    if (placed) clustered++;
+    else {
+      s.box = box3(s.box.min.x, s.box.min.y, s.box.min.z, s.box.max.x, b.th(c.x, c.z) + LONE_ROCK_MAX, s.box.max.z);
+      lowered++;
+    }
+  }
+  return { clustered, lowered };
 }
 
 /** The share of a box's footprint rim (0.3 m outside it, every 0.5 m) where the terrain stands at or above its mid-height. */
@@ -2163,6 +2246,10 @@ export function validateRocks(level: Level): string[] {
       const share = buriedShare(hf, s.box, near);
       if (share < ROCK_FACE_BURIED) out.push(`rock ${s.id} (${s.tag}) at ${at}: a parkour face standing free (${(share * 100).toFixed(0)} % of its rim in the slope, ≥ ${ROCK_FACE_BURIED * 100} %)`);
     } else if (Math.max(w, d) > 0.5) out.push(`rock ${s.id} (${s.tag ?? 'untagged'}) at ${at}: a ${w.toFixed(1)} × ${d.toFixed(1)} m box — natural rock is round (shape 'cylinder') or relief`);
+  }
+  for (const s of loneTallRocks(level.solids, (x, z) => hf.height(x, z))) {
+    const c = centreOf(s);
+    out.push(`rock ${s.id} (${s.tag ?? 'untagged'}) at (${c.x.toFixed(1)}, ${c.z.toFixed(1)}): a lone round rock ${(s.box.max.y - hf.height(c.x, c.z)).toFixed(1)} m tall — over ${LONE_ROCK_MAX} m a rock stands in a cluster (clusterRocks) or is lowered`);
   }
   return out;
 }
