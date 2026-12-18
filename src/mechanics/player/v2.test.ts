@@ -65,11 +65,7 @@ function guarded(r: Rig, cond: () => boolean, input: (i: number) => InputSpec, n
   let prev = { ...r.p.pos };
   for (let i = 0; i < n; i++) {
     r.step(input(i));
-    // 0.01 m horizontal inset: core physics lets a body walking off a box edge drop while its full radius still
-    // overlaps the edge by a few mm (support uses the 0.9 R footprint) — reported to the lead, not a motor pose
-    const b = r.p.bounds();
-    const inset = { min: { x: b.min.x + 0.01, y: b.min.y, z: b.min.z + 0.01 }, max: { x: b.max.x - 0.01, y: b.max.y, z: b.max.z - 0.01 } };
-    expect(r.sim.physics.isFree(inset), `invalid pose at step ${i}: ${JSON.stringify(r.p.pos)} ${r.p.motor.mode}`).toBe(true);
+    expect(r.sim.physics.isFree(r.p.bounds()), `invalid pose at step ${i}: ${JSON.stringify(r.p.pos)} ${r.p.motor.mode}`).toBe(true);
     const d = Math.hypot(r.p.pos.x - prev.x, r.p.pos.z - prev.z);
     expect(d, `teleport at step ${i}`).toBeLessThan(1);
     expect(r.p.pos.y - prev.y, `vertical jump at step ${i}`).toBeLessThan(0.4);

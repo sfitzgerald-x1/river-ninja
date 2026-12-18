@@ -7,6 +7,8 @@ import { emptyInput } from '../../core/input';
 import { box3, clamp, type Vec3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { createCombatKit } from '../combat';
+import { createNinja } from '../enemies';
+import type { EnemyActor } from '../shared/enemy';
 import { FREE, type MotorDirective, type MotorMode, type PlayerCombatModule } from '../shared/player';
 import { MOVE } from '../shared/tuning';
 import { jumpOnto, rig, type InputSpec, type Rig } from './testkit';
@@ -399,9 +401,8 @@ describe('i / j: seam — MotorView.skimming and MotorDirective.quiet', () => {
 });
 
 // ================================================================================================= RB1 (core)
-// The core edge-overlap fix (groundUnder probing solids with the full radius) is not on main yet: these walk
-// diagonally off box edges and require a FULL-body isFree on every step (no inset).
-const RB1_SKIP = 'SKIPPED: needs the core RB1 fix (groundUnder probes solids with body.radius) — not on main yet';
+// The core edge-overlap fix (groundUnder probes solids with the full radius, main @ c9c437a): walking diagonally off
+// box edges requires a FULL-body isFree on every step (no inset).
 describe('RB1: walking diagonally off box edges never overlaps the edge (core fix)', () => {
   const CASES: [string, Vec3][] = [
     ['oblique plateau edge', { x: 15, y: 12, z: 105.022 }],
@@ -410,7 +411,7 @@ describe('RB1: walking diagonally off box edges never overlaps the edge (core fi
     ['crate top', { x: 10, y: 5, z: 28.022 }],
   ];
   for (const [name, spawn] of CASES)
-    it.skip(`${name} from ${JSON.stringify(spawn)} holding forward at yaw 0.15 — ${RB1_SKIP}`, () => {
+    it(`${name} from ${JSON.stringify(spawn)} holding forward at yaw 0.15`, () => {
       const r = rig(spawn, { settle: 0 });
       strictGuard(r, () => ({ down: ['forward'], yaw: 0.15 }), 120);
     });
@@ -501,4 +502,67 @@ describe('l: jumping into a climbable face — climb vs wall run', () => {
       expect(['air', 'swim']).toContain(prev);
     }
   });
+});
+
+describe('j (real kit): a plunge kill is silent', () => {
+  it('a plunge kill from the 6.4 m ledge with the real combat kit: silent on every step; a second real ninja 6 m away, facing away, stays unaware', () => {
+    const kit = createCombatKit();
+    const r = rig({ x: 0, y: 6.45, z: 79.05 }, { yaw: Math.PI, combat: kit.combat, settle: 0 });
+    const target = createNinja({ id: 50, kind: 'ninja', pos: { x: 0, y: 0, z: 77.3 }, yaw: Math.PI, groupId: 7 }, r.sim.level, { shuriken: kit.shuriken });
+    const witness = createNinja({ id: 51, kind: 'ninja', pos: { x: 0, y: 0, z: 71.3 }, yaw: Math.PI, groupId: 8 }, r.sim.level, { shuriken: kit.shuriken });
+    r.sim.add(target);
+    r.sim.add(witness);
+    r.run(10);
+    expect(r.p.pos.y).toBeGreaterThan(6.3);
+    expect(kit.combat.hud().prompt).toBe('Assassinate');
+    r.step({ pressed: ['interact'] });
+    const noise: number[] = [];
+    let n = 0;
+    while (target.alive() && n++ < 90) {
+      r.step();
+      noise.push(r.p.stealth().noiseRadius);
+    }
+    for (let i = 0; i < 30; i++) {
+      r.step();
+      noise.push(r.p.stealth().noiseRadius);
+    }
+    expect(target.alive()).toBe(false);
+    expect(r.events('assassinate')).toHaveLength(1);
+    expect(Math.max(...noise)).toBe(0);
+    expect((witness as EnemyActor & { awareness(): string }).awareness()).toBe('unaware');
+  });
+});
+
+describe('k: jumpBuffered is PROJECTED through the upcoming step (normal dt, half speed, hit-stop)', () => {
+  for (const [name, dt] of [
+    ['normal dt', DT],
+    ['half speed', DT / 2],
+    ['hit-stop (dt × 0.1)', DT * 0.1],
+  ] as const)
+    it(`${name}: whenever jumpBuffered was true on the step combat allowed the jump, the jump fires that step; else not`, () => {
+      const span = Math.ceil(MOVE.jumpBuffer / dt) + 3;
+      const gate = span + 5;
+      let sawTrue = false;
+      let sawFalse = false;
+      for (let press = gate - span; press < gate; press++) {
+        let step = 0;
+        const r = rig({ x: -15, y: 0, z: 0 }, { combat: fakeCombat(() => ({ ...FREE, allowJump: step++ >= gate })) , settle: 0 });
+        let buffered = false;
+        for (let i = 0; i <= gate; i++) {
+          if (i === gate) buffered = r.p.motor.jumpBuffered === true; // the previous-step view combat reads at the gate
+          const inp = emptyInput();
+          if (i === press) {
+            inp.pressed.jump = true;
+            inp.down.jump = true;
+          }
+          r.sim.step(inp, dt);
+          if (i < gate) expect(r.events('jump')).toHaveLength(0);
+        }
+        const fired = r.events('jump').length === 1;
+        expect(fired, `press at ${press}, gate ${gate}: buffered ${buffered}`).toBe(buffered);
+        if (buffered) sawTrue = true;
+        else sawFalse = true;
+      }
+      expect(sawTrue && sawFalse).toBe(true); // the sweep crossed the expiry boundary
+    });
 });

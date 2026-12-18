@@ -18,7 +18,7 @@
 //   - Wall freshness (plan §2 R1): a wall run, a wall jump and the double-jump refill need a FRESH wall.
 //   - The air dash is restored only by standing on the ground or finishing a mantle (R2).
 import type { AnimState, GameEvents, InputState, Level, SimContext, Solid, SurfaceKind } from '../../core/contract';
-import { BODY_SIZE, CROUCH_HEIGHT, moveDirWorld } from '../../core/contract';
+import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec2, Vec3 } from '../../core/math';
 import { boxContainsXZ, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
 import { bodyBox, type Contacts, type WallContact } from '../../core/physics';
@@ -247,6 +247,7 @@ export class Motor implements MotorView {
   private swimRestored = false;
   private mantleS = 0;
   /** This airtime began with a jump of any kind (climbs may attach); else only after climbFallMin of real falling. */
+  private lastDt: number = FIXED_DT;
   private jumpAir = false;
   private fallT = 0;
   /** This airtime contained a wall run: no climb until a jump (a wall run never turns into a climb by itself). */
@@ -433,6 +434,7 @@ export class Motor implements MotorView {
     this.ctx = ctx;
     this.d = d;
     const dt = ctx.dt;
+    this.lastDt = dt;
     const prevMode = this.mode;
     this.res = { dodgeStarted: false, landImpact: 0, modeChanged: false };
     this.prepare(ctx.physics);
@@ -1590,9 +1592,12 @@ export class Motor implements MotorView {
    * a jump (grounded, or airborne within coyote time). Combat ends a swipe on it instead of letting the motor jump.
    */
   get jumpBuffered(): boolean {
-    if (!this.jumpPending || this.sincePress > MOVE.jumpBuffer + EPS) return false;
+    // PROJECTED through the upcoming step (its dt = the dt we were last stepped with, hit-stop included): step() first
+    // ages the press by dt and drops it past jumpBuffer, so the press must survive that to fire
+    const dt = this.lastDt;
+    if (!this.jumpPending || this.sincePress + dt > MOVE.jumpBuffer + EPS) return false;
     if ((this.mode === 'ground' || this.mode === 'slide') && this.grounded) return true;
-    return this.mode === 'air' && this.canCoyote && this.airTime <= MOVE.coyoteTime + EPS;
+    return this.mode === 'air' && this.canCoyote && this.airTime + dt <= MOVE.coyoteTime + EPS;
   }
 
   /** Airborne wall contact: ledge grab, wall run (along / up), climb, wall slide; climb zones. */
