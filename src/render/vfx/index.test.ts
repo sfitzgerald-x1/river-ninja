@@ -32,6 +32,105 @@ const runner = (anim: CharacterView['anim'], speed: number, grounded = true) => 
   kind: 'player', id: 1, pos: v3(0, 0, -6.5), anim, vel: v3(0, 0, -speed), height: 1.7, hp: 5, grounded,
 } as CharacterView);
 
+describe('four-boss signals', () => {
+  it('uses authoritative fire snapshots over events and clears on arena reset', () => {
+    const { bus, vfx, ribbons } = harness();
+    const zone = { id: 5, pos: v3(1, 0, -5), duration: 4, radius: 2, faction: 'enemy' as const, age: 1 };
+    bus.emit('fireZone', { ...zone, ownerId: 9 });
+    vfx.update(0.01, [], 1, [], [zone]); expect(ribbons.count).toBe(4);
+    vfx.update(0.01, [], 1, [], []); expect(ribbons.count).toBe(0);
+    vfx.update(0.01, [], 2, [], [zone]); expect(ribbons.count).toBe(4);
+    bus.emit('fireZoneEnd', { id: 5 });
+    vfx.update(0.01, [], 2); expect(ribbons.count).toBe(0);
+    bus.emit('fireZone', { ...zone, ownerId: 9 }); bus.emit('runStart', { at: 0 });
+    vfx.update(0.01, [], 0); expect(ribbons.count).toBe(0);
+  });
+  it('shows the opening only while the Ronin or Shogun is exposed, including frozen frames', () => {
+    const { bus, vfx, ribbons, ctx } = harness();
+    const boss = windup('shogun'); boss.pos = v3(0, 0, -5);
+    const fill = vi.fn(); ctx.fillText = fill;
+    for (const id of ['hollowRonin', 'shogun'] as const) {
+      bus.emit('bossEngaged', { enemyId: boss.id, boss: id, name: id, fortId: 1 });
+      for (const exposed of [false, true, true, false]) {
+        fill.mockClear(); boss.exposed = exposed; vfx.update(0.02, [boss], 1);
+        vfx.drawScreen(ctx, 960, 560, 1, () => ({ visible: true, x: 480, y: 190 }));
+        expect(ribbons.count).toBe(Number(exposed)); expect(fill).toHaveBeenCalledTimes(Number(exposed));
+      }
+    }
+  });
+  it.each([[0, 8], [-1, 8], [1, 8], [-10, -4], [10, -4]])('tracks exposed bosses at x=%i z=%i independently of portal lifetime', (x, z) => {
+    const { vfx, bus, ctx, camera } = harness();
+    const boss = windup('shogun'); boss.pos = v3(x, 0, z); boss.exposed = true;
+    const fill = vi.fn(), rotate = vi.fn(), scale = vi.fn();
+    ctx.fillText = fill; ctx.rotate = rotate; ctx.scale = scale;
+    camera.position.y = boss.height / 2; camera.updateMatrixWorld();
+    bus.emit('bossEngaged', { enemyId: boss.id, boss: 'hollowRonin', name: 'Ronin', fortId: 3 });
+    const draw = () => {
+      fill.mockClear(); rotate.mockClear(); scale.mockClear();
+      vfx.drawScreen(ctx, 320, 568, 3, () => ({ visible: false, x: NaN, y: NaN }));
+    };
+    vfx.update(0, [boss], 1); draw();
+    const first = scale.mock.calls[0];
+    expect(first).toBeDefined();
+    vfx.update(2, [boss], 1); draw(); // hit stop: wall time isn't exposure time
+    expect(scale.mock.calls[0]).toEqual(first);
+    expect(fill).toHaveBeenCalledOnce();
+    const [text, px, py, width] = fill.mock.calls[0], angle = rotate.mock.calls[0][0];
+    expect(text).toBe('Strike now'); expect(ctx.fillStyle).toBe('#b6f4ff');
+    expect(px - width / 2).toBeGreaterThan(0); expect(px + width / 2).toBeLessThan(320);
+    expect(py).toBeGreaterThan(14); expect(py).toBeLessThan(560);
+    if (x) expect(Math.sign(Math.cos(angle))).toBe(Math.sign(x));
+    if (z > 0) expect(Math.sin(angle)).toBeGreaterThan(0);
+    boss.exposed = false; vfx.update(0, [boss], 1); draw();
+    expect(fill).not.toHaveBeenCalled(); expect(rotate).not.toHaveBeenCalled();
+    boss.exposed = true; vfx.update(0, [boss], 1); draw(); expect(fill).toHaveBeenCalledOnce();
+    bus.emit('bossDisengaged', { enemyId: boss.id, fortId: 3 }); draw();
+    expect(fill).not.toHaveBeenCalled(); expect(rotate).not.toHaveBeenCalled();
+  });
+  it('clamps the full strike label at the viewport edge and treats projector overscan as off-screen', () => {
+    const { vfx, bus, ctx } = harness();
+    const boss = windup('shogun'); boss.pos = v3(11, 0, -3); boss.exposed = true;
+    const fill = vi.fn(), rotate = vi.fn(); ctx.fillText = fill; ctx.rotate = rotate;
+    bus.emit('bossEngaged', { enemyId: boss.id, boss: 'shogun', name: 'Shogun', fortId: 4 });
+    vfx.update(0, [boss], 0);
+    for (const x of [1, 959, 970]) {
+      fill.mockClear(); rotate.mockClear();
+      vfx.drawScreen(ctx, 960, 540, 0, () => ({ visible: true, x, y: 2 }));
+      const [, px, py, width] = fill.mock.calls[0];
+      expect(px - width / 2).toBeGreaterThan(0); expect(px + width / 2).toBeLessThan(960);
+      expect(py).toBeGreaterThan(14); expect(rotate.mock.calls.length > 0).toBe(x > 960);
+    }
+  });
+  it('paints airborne fire and cleavers from snapshots, never stuck or missing ones', () => {
+    const { vfx, ribbons, stamps } = harness();
+    const fire = { id: 5, pos: v3(0, 1, -4), vel: v3(1), owner: 'enemy' as const, spin: 0, stuck: false, kind: 'fireBolt' as const };
+    const axe = { ...fire, id: 6, kind: 'cleaver' as const };
+    vfx.update(0.02, [], 1, [fire, axe]); expect(stamps.count).toBeGreaterThan(12); expect(ribbons.count).toBe(2);
+    axe.stuck = true; vfx.update(0.02, [], 1, [axe]); expect(stamps.count + ribbons.count).toBe(0);
+  });
+  it('projects a charging boss’s dust on both sides of a head-on approach', () => {
+    const { bus, vfx, stamps } = harness();
+    const king = windup('shogun'); king.boss = 'banditKing'; king.pos = v3(0, 0, -6);
+    bus.emit('bossEngaged', { enemyId: king.id, boss: king.boss, name: 'The Bandit King', fortId: 1 });
+    bus.emit('abilityUsed', { id: 'rush', ownerId: king.id, pos: v3(0, 0, -8), dir: v3(0, 0, 1) });
+    vfx.update(1 / 60, [king], 1);
+    const dust: number[] = [], transform = new T.Matrix4();
+    for (let i = 0; i < stamps.count; i++) if (stamps.geometry.getAttribute('params').getY(i) === Stamp.Mist) {
+      stamps.getMatrixAt(i, transform); dust.push(transform.elements[12]);
+    }
+    expect(Math.min(...dust)).toBeLessThan(-0.48); expect(Math.max(...dust)).toBeGreaterThan(0.48);
+  });
+  it('routes a player step through the ink swipe, not an enemy portal warning', () => {
+    const { bus, vfx, ribbons, stamps } = harness();
+    const player = runner('idle', 0);
+    bus.emit('abilityUsed', { id: 'shadowStep', ownerId: 1, pos: player.pos, dir: up });
+    bus.emit('teleport', { actorId: 1, phase: 'appear', from: pos, to: player.pos, duration: 0.3 });
+    vfx.update(0.12, [player], 0.12); expect(ribbons.count).toBe(1);
+    const tile = stamps.geometry.getAttribute('params');
+    for (let i = 0; i < stamps.count; i++) expect(tile.getY(i)).not.toBe(Stamp.Star);
+  });
+});
+
 describe('motion ink', () => {
   it('fades in only above run, protects the middle and near shoulder, then fades to clear', () => {
     const { vfx, camera, ctx } = harness();
