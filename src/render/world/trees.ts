@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { Rng } from '../../core/math';
 
-export type Plant = 'pine' | 'maple' | 'blossom' | 'bamboo' | 'thicket' | 'grass' | 'cover' | 'reeds' | 'bush';
+export type Plant = 'pine' | 'maple' | 'blossom' | 'bamboo' | 'grass' | 'cover' | 'reeds' | 'bush';
 const V = T.Vector3;
 const radial = (angle: number, span: number, rise: number) => new V(span * Math.cos(angle), rise, span * Math.sin(angle));
 const bark = '#202328';
@@ -194,21 +194,22 @@ function pine(g: Strokes, rng: Rng, blossom: boolean, rigid: boolean, autumn: bo
 }
 
 function cane(g: Strokes, r: Rng, rigid: boolean) {
-  for (let i = 0; i < 4; i++) {
-    const base = radial(i * 2.4, rigid ? 0 : .45, -.23);
-    const step = radial(i * 2.4, rigid ? 0 : r.range(.02, .14), rigid ? .76 + .04 * i : r.range(.57, .91));
-    if (!rigid) g.stem(base.clone().sub(step), base.clone().addScaledVector(step, 8), .086, .042, '#4b5350');
-    for (let j = 1; j <= 8; j++) {
-      const node = base.clone().addScaledVector(step, j);
-      if (!rigid && g.near) g.stem(node, node.clone().add(new V(0, .048, 0)), .094, .078, '#22292a');
-      if (j < 3) continue;
-      const a = r.range(0, Math.PI * 2), tip = node.clone().add(radial(a, rigid ? 1.19 : .83, .41));
-      g.stem(node, tip, .035, .008, '#293731', 3);
-      for (let k = 0; k < (g.near ? 9 : 3); k++) {
-        const from = node.clone().lerp(tip, g.detail.range(.2, 1));
-        const b = a + g.detail.range(-1.2, 1.2);
-        g.blade(from, from.clone().add(radial(b, g.detail.range(.2, .68), g.detail.range(-.46, .2))), b, .052, '#22292c');
-      }
+  // One tapering leader. The walkable lower storey has no secondary
+  // stalks; sprays alternate around the cane, bending under their weight.
+  g.stem(new V(0,rigid ? 4.1 : -.45,0), new V(0,8,0), .064, .014, '#485a43');
+  for (let j=0; j<12; j++) {
+    const a=j*2.4+r.range(-.3,.3), y=4.24+j*.312;
+    const span = r.range(.86,1.48) * (j<3 ? .69 : j>9 ? .54 : 1);
+    const node=new V(0,y,0), tip=radial(a,span,y+r.range(.19,.47));
+    const color=r.pick(['#536a4a','#395549','#748052','#263f39']);
+    g.stem(node,tip,.025,.006,'#23352f',3);
+    g.fan(tip,span*.53,color,a+.71,r.range(.22,.86));
+    if (!g.near) continue;
+    for (let k=0;k<9;k++) {
+      const from=node.clone().lerp(tip,g.detail.range(.21,1));
+      const b=a+g.detail.range(-1.46,1.46);
+      const reach=g.detail.range(.34,.79);
+      g.blade(from,from.clone().add(radial(b,reach,-reach*g.detail.range(.16,.91))),b,.054,color);
     }
   }
 }
@@ -219,7 +220,7 @@ export function horizonCrown(kind: Plant) {
   const g = new Strokes(false, new Rng(218));
   const bamboo = kind === 'bamboo', tint = kind === 'maple' ? '#da602b' : kind === 'blossom' ? '#faa397' : '#424e51';
   for (let j = 0; j < 3; j++) {
-    const p = radial(j * 2.4, bamboo ? .12 : .44, 3.65 + j * 1.34);
+    const p = radial(j * 2.4, bamboo ? .12 : .44, bamboo ? 4.76+j*1.17 : 3.65+j*1.34);
     const size = bamboo ? 1.46 : 3.06 - j * .44;
     for (const a of [0, Math.PI / 2]) g.fan(p, size, tint, a + j, bamboo ? 1.47 : .96);
   }
@@ -230,25 +231,7 @@ export function plantGeometry(kind: Plant, variant: number, near: boolean) {
   const g = new Strokes(near, new Rng(432 + variant)), r = new Rng(782 + variant * 761);
   if (kind === 'pine' || kind === 'blossom' || kind === 'maple') pine(g, r, kind !== 'pine', variant === 3, kind === 'maple');
   else if (kind === 'bamboo') {
-    if (variant === 3) g.stem(new V(0,1.4,0), new V(0,6.82,0), .056, .029, '#4b5350');
     cane(g, r, variant === 3);
-  }
-  else if (kind === 'thicket') {
-    // Fine hollow stalks and layered sprays, not additional climbable trunks.
-    // Keep a gap at eye level; leaf fans frame the path above and below it.
-    for (let i = 0; i < 3; i++) {
-      const base = radial(i * 2.4, .19, -.36);
-      const step = radial(i * 2.4, r.range(.025, .086), r.range(.74,.94));
-      g.stem(base, base.clone().addScaledVector(step, 9), .045, .023, '#455b4c', near ? 5 : 3);
-      for (let j = 1; j <= 9; j++) {
-        const node = base.clone().addScaledVector(step, j);
-        if (near) g.stem(node, node.clone().add(new V(0,.033,0)),.057,.05,'#212823',4);
-        if (j === 3 || j % 2 === i % 2) continue;
-        const a = j * 2.4 + i, tip = node.clone().add(radial(a, .45, .15));
-        if (near) g.stem(node, tip, .022, .009, '#304337', 3);
-        g.fan(tip, j < 3 ? .29 : .44, j < 3 ? '#2f493f' : '#577360', a, .72);
-      }
-    }
   }
   else if (kind === 'bush') {
     for (let i = 0; i < (near ? 12 : 5); i++) {

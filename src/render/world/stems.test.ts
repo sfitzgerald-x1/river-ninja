@@ -7,7 +7,7 @@ import { SHADOW_LAYER, Stem, StemBatches } from './stems';
 
 const tree = (x: number, z: number, bamboo = false) => ({
   id: z, tag: 'trunk', material: bamboo ? 'bamboo' as const : 'wood' as const,
-  box: box3(x - .38, -.6, z - .38, x + .38, 6, z + .38),
+  box: bamboo ? box3(x-.1,-.6,z-.1,x+.1,6,z+.1) : box3(x - .38, -.6, z - .38, x + .38, 6, z + .38),
 });
 
 function release(meshes: T.InstancedMesh[]) {
@@ -23,8 +23,9 @@ it.each([true, false])('inscribes round bark and cane clumps in non-square footp
   expect(new T.Vector3().setFromMatrixPosition(stem.transform).toArray()).toEqual([8,2,-5.75]);
 });
 
-it('keeps a full-height cane within 10 cm around a 1.4 m clump, including diagonals', () => {
-  const stem = new Stem({ ...tree(0,0,true), shape:'cylinder', box:box3(-.7,0,-.7,.7,6,.7) });
+it.each([.06,.09,.125])('keeps a single cane within 1 cm of the entire %s m radius', radius => {
+  const stem = new Stem({ ...tree(0,0,true), shape:'cylinder', box:box3(-radius,0,-radius,radius,6,radius) });
+  expect(stem.stalks).toHaveLength(1);
   const batches = new StemBatches([stem], new T.MeshBasicMaterial(), new T.Vector3(0,1,0));
   const mesh = batches.meshes.find(m => m.name === 'canes-near')!;
   const g = mesh.geometry.clone().applyMatrix4(stem.transform), p = g.attributes.position;
@@ -33,7 +34,7 @@ it('keeps a full-height cane within 10 cm around a 1.4 m clump, including diagon
   let worst = 0;
   for (let i=0; i<720; i++) {
     const a = i*Math.PI/360;
-    q.set(.7*Math.cos(a),6,.7*Math.sin(a));
+    q.set(radius*Math.cos(a),6,radius*Math.sin(a));
     let gap = Infinity;
     const indices = g.index!;
     for (let j=0; j<indices.count; j++) {
@@ -44,7 +45,7 @@ it('keeps a full-height cane within 10 cm around a 1.4 m clump, including diagon
     }
     worst = Math.max(worst,gap);
   }
-  expect(worst).toBeLessThan(.10);
+  expect(worst).toBeLessThan(.01);
   g.dispose(); release(batches.meshes);
 });
 
@@ -80,7 +81,7 @@ it('compacts a common crown and bark set on stationary turns, zoom and frustum e
   release([...grove.meshes, ...batches.meshes]);
 });
 
-it('retains the same five off-camera cane casters across the 28 m threshold', () => {
+it('retains the same off-camera cane caster across the 28 m threshold', () => {
   const entries = [tree(0, 12), tree(0, 33, true), tree(0, 120)].map(s => new Stem(s));
   for (const stem of entries) stem.visible = false;
   const batches = new StemBatches(entries, new T.MeshBasicMaterial(), new T.Vector3(0, 1, 0));

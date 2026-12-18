@@ -107,13 +107,34 @@ if (valley === 'autumn') {
     id: 800000+i, kind: 'maple', scale, pos: { x,y:terrain.height(x,z),z }, yaw: i*1.7, seed: i === 5 ? 428 : 422+i,
   }));
 }
-if (valley === 'thicket') level.zones.push({ id: 800018, kind: 'thicket', box: {
-  min: { x: 42, y: 0, z: -5 }, max: { x: 63, y: 12, z: 23 },
-} });
+if (valley === 'thicket' || valley === 'canopy' || valley === 'path') {
+  // Isolated World spacing study. Scatter around a winding aisle, leaving
+  // a small glade and at least 1.3 m centre-to-centre in the surrounding stand.
+  const inside = (x:number,z:number) => x>38 && x<65 && z>-13 && z<24;
+  level.solids = level.solids.filter(s => s.tag!=='trunk' || !inside((s.box.min.x+s.box.max.x)/2,(s.box.min.z+s.box.max.z)/2));
+  level.decor = level.decor.filter(d => !inside(d.pos.x,d.pos.z) || d.kind==='grass');
+  const rng = new Rng(8782), planted: {x:number;z:number}[] = [];
+  for(let i=0; i<980; i++) {
+    const x=rng.range(39,64), z=rng.range(-12,23);
+    if (Math.abs(x-52-1.5*Math.sin(z*.22)) < 1.32 || Math.hypot(x-50,z-9)<3.4) continue;
+    if (level.solids.some(s => s.tag!=='trunk' && x>s.box.min.x-.2 && x<s.box.max.x+.2 && z>s.box.min.z-.2 && z<s.box.max.z+.2)) continue;
+    if (planted.some(p => Math.hypot(x-p.x,z-p.z)<1.33)) continue;
+    const y=terrain.height(x,z), h=rng.range(6,12), radius=rng.range(.06,.125);
+    const id=810000+i;
+    level.solids.push({ id, tag:'trunk', material:'bamboo', shape:'cylinder', box:{
+      min:{x:x-radius,y:y-.6,z:z-radius}, max:{x:x+radius,y:y+.85*h,z:z+radius},
+    }});
+    level.decor.push({ id, seed:id, kind:'bamboo', pos:{x,y,z}, scale:h/8, yaw:rng.range(0,6.28) });
+    planted.push({x,z});
+  }
+  level.zones=level.zones.filter(z => z.kind!=='grass' || z.box.min.x>64 || z.box.max.x<39 || z.box.min.z>23 || z.box.max.z< -12);
+  level.zones.push({id:800018,kind:'thicket',box:{min:{x:39,y:0,z:-12},max:{x:64,y:12,z:23}}});
+}
 // A thin solid plus the existing wider interaction zone should paint just
 // one curtain. Inspect the crease and silhouette at climbing distance.
-const ivyZone = level.zones.find(z => z.kind === 'climb' && z.tag === 'vine');
-if (valley === 'ivy' && ivyZone) {
+const vine = level.solids.find(s => s.material === 'vine');
+const ivyZone = vine ?? level.zones.find(z => z.kind === 'climb' && z.tag === 'vine');
+if (valley === 'ivy' && !vine && ivyZone) {
   const { min, max } = ivyZone.box;
   level.solids.push({ id: 800019, material: 'vine', climbable: true,
     box: { min: { ...min, x: max.x-.18 }, max: { ...max } } });
@@ -195,9 +216,18 @@ function visit(name: string) {
   overlay.classList.add('hidden');
   if (name === 'autumn') return frame(-54, terrain.height(-54,-272)+1.83, -272, .04, .214, 68);
   if (name === 'thicket') name = 'canes';
+  if (name === 'canopy') return frame(52,terrain.height(52,2)+1.55,2,.36,.67,73);
+  if (name === 'path') return frame(51,terrain.height(51,-6)+1.61,-6,.26,.08,69);
+  if (name === 'vault') return frame(-18.1,terrain.height(-18.1,166)+1.66,166,.51,-.12,63);
   if (name === 'ivy' && ivyZone) {
     const { min, max } = ivyZone.box;
-    return frame(max.x-1.48, (min.y+max.y)*.5, min.z+1.1, 1.32, .21, 66);
+    const alongX = max.x-min.x > max.z-min.z;
+    const x=(min.x+max.x)/2, y=(min.y+max.y)/2, z=(min.z+max.z)/2;
+    const blocked = level.solids.some(s => s.material!=='vine' && s.box.min.y<y && s.box.max.y>y &&
+      (alongX ? s.box.min.x<x && s.box.max.x>x && Math.abs(s.box.max.z-min.z)<.2 :
+        s.box.min.z<z && s.box.max.z>z && Math.abs(s.box.max.x-min.x)<.2));
+    const back = blocked ? 1.63 : -1.63;
+    return frame(x+(alongX ? 0 : back),y,z+(alongX ? back : 0),alongX ? (blocked ? Math.PI : 0) : (blocked ? -1.57 : 1.57),.19,66);
   }
   if (name === 'vines') return frame(56.1, 7.23, 38, 1.36, .46, 66);
   if (name === 'clump') {

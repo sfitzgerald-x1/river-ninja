@@ -13,7 +13,7 @@ function release(grove: Grove) {
   for (const material of new Set(grove.meshes.map(m => m.material as T.Material))) material.dispose();
 }
 
-it('layers thicket canes through a sloped zone without creating extra colliders', () => {
+it('never fills an authored clearing with uncollidable thicket canes', () => {
   const level = makeTestLevel();
   level.terrain = terrainFromFn(0, 0, 1, 11, 11, (x, z) => x * .36 + z * .05);
   level.decor = []; level.solids = [];
@@ -22,14 +22,7 @@ it('layers thicket canes through a sloped zone without creating extra colliders'
   expect(grove.stems).toHaveLength(0);
   for (const z of [1, 44]) {
     grove.update(new T.Vector3(0, 2, z));
-    const mesh = grove.meshes.find(m => m.visible)!;
-    expect(mesh.count).toBe(25);
-    const m = new T.Matrix4();
-    for (let i = 0; i < mesh.count; i++) {
-      mesh.getMatrixAt(i, m);
-      const [x,y,p] = m.elements.slice(12);
-      expect(y).toBeCloseTo(x*.36+p*.05, 5);
-    }
+    expect(grove.meshes).toHaveLength(0);
   }
   release(grove);
 });
@@ -128,7 +121,14 @@ it.each(['pine', 'blossom', 'bamboo'] as const)('pairs %s across mm rounding wit
     expect(grove.meshes.map(m => m.count)).toEqual([0, 1, 2].map(i => Number(i === lod)));
     const matrix = new T.Matrix4();
     grove.meshes[lod].getMatrixAt(0, matrix);
-    expect(new T.Vector3().setFromMatrixPosition(matrix).distanceTo(p)).toBeLessThan(.0001);
+    const joint = new T.Vector3(0,kind==='bamboo' ? 4.1 : 0,0).applyMatrix4(matrix);
+    if (kind === 'bamboo') {
+      expect(joint.y-p.y).toBeGreaterThan(3);
+      const slope=Math.hypot(matrix.elements[4],matrix.elements[6])/matrix.elements[5];
+      expect(Math.atan(slope)*180/Math.PI).toBeGreaterThanOrEqual(2);
+      expect(Math.atan(slope)*180/Math.PI).toBeLessThanOrEqual(8);
+    }
+    expect(joint.setY(p.y).distanceTo(p)).toBeLessThan(.0001);
   }
   expect(grove.meshes[2].geometry.index!.count / 3).toBeLessThanOrEqual(24);
   for (const mesh of grove.meshes) {

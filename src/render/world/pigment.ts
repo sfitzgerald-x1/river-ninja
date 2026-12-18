@@ -224,13 +224,21 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             vec3 seams=texture2D(field,bed).rgb;
             float split=smoothstep(.38,.68,seams.b+.19*seams.g);
             float moss=smoothstep(.45,.72,seams.r+.57*pool+.17*N.y);
-            paperInk*=.49+.51*seams.g-.63*split;
+            paperInk*=.66+.51*seams.g-.53*split;
             paperInk+=vec3(.31,.29,.24)*smoothstep(.61,.78,seams.g);
             paperInk=mix(paperInk,vec3(.115,.173,.104)*(.61+seams.g),moss*.57);
             paperInk*=.38+smoothstep(-.34,.51,N.y+.62*dot(N,sun));
-            float crown=smoothstep(.32,.68,tint.r+grain*.54+seams.r*.31-.15);
-            paperInk*=.38+.94*crown;
-            paperInk+=vec3(.27,.29,.24)*smoothstep(.78,.92,N.y)*crown*(1.-split);
+            // Ink the rim as a succession of angled facets. Their mineral
+            // highlights break over the shoulder, even on a flat landing.
+            float value=tint.r+.22*(seams.g-.5)+.27*grain;
+            float crown=smoothstep(.21,.47,value);
+            float fissure=smoothstep(.042,.19,value);
+            paperInk*=.56+.61*crown;
+            paperInk+=vec3(.14,.17,.16)*smoothstep(.61,.99,N.y)*crown*(1.-split);
+            paperInk+=vec3(.12,.14,.11)*smoothstep(.47,.77,value)*(1.-split);
+            paperInk*=.19+.81*fissure;
+            float verdigris=smoothstep(.49,.81,seams.g+.32*pool+.17*grain);
+            paperInk=mix(paperInk,vec3(.13,.19,.084)*(.5+grain),verdigris*.83);
             float crack=abs(fract(p.y*1.6+across*.46+grain*.41+seams.g*.081)-.5);
             paperInk*=.44+.56*smoothstep(.004,.028+fwidth(crack),crack);
           } else if(finish>5.5) {
@@ -245,7 +253,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
               float line=fract(node)-.5, aa=min(.19,fwidth(node)*.6);
               float band=1.-smoothstep(.018,.052+aa,abs(line));
               float lip=1.-smoothstep(.01,.041+aa,abs(line-.058));
-              paperInk=vec3(.072,.10,.071)*(.71+.59*scar.g+.32*streak)*(1.-.79*band+.76*lip);
+              vec3 jade=mix(vec3(.053,.091,.085),vec3(.17,.21,.088),tint.b);
+              paperInk=jade*(.71+.59*scar.g+.32*streak)*(1.-.79*band+.76*lip);
             } else {
               float split=dot(radial.xz,vec2(.61,.79))+.09*sin(p.y*1.5+phase+.45*scar.r);
               vec4 hair=texture2D(inkMap,vec2(p.y*.169+phase,split*.42+phase+.05*streak));

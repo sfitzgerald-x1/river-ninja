@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { expect, it } from 'vitest';
 import { box3 } from '../../core/math';
+import { solidOverlaps } from '../../core/physics';
 import { terrainFromFn, Heightfield } from '../../core/terrain';
 import { Forms } from './forms';
 import { surveyDensity, surveyFog } from './sky';
@@ -26,6 +27,43 @@ it('keeps playable boulder tops flush, including the four collision corners', ()
     mesh.geometry.dispose();
   }
   mat.dispose();
+});
+
+it.each([90,93])('keeps rock %i within 4 cm at every face, including corner approaches', id => {
+  const f=new Forms(), box=box3(-1,-.6,-1.5,1,1.8,1.5);
+  f.solid({id,box,material:'rock',tag:'rock'});
+  const material=new T.MeshBasicMaterial(), mesh=f.mesh(material), ray=new T.Raycaster();
+  for (const sign of [-1,1]) for (const axis of ['x','z'] as const) {
+    const along=axis==='x'?'z':'x';
+    const face=box.max[axis]*sign;
+    ray.ray.direction.set(0,0,0)[axis]=-sign;
+    for (let i=0;i<=16;i++) for (let j=0;j<=10;j++) {
+      ray.ray.origin[axis]=face+sign;
+      ray.ray.origin[along]=box.max[along]*(i/8-1);
+      ray.ray.origin.y=.005+j*.179;
+      const hit=ray.intersectObject(mesh)[0];
+      expect(Math.abs(hit.distance-1)).toBeLessThan(.04);
+    }
+  }
+  mesh.geometry.dispose(); material.dispose();
+});
+
+it('caps spalls at ankle height throughout physics-clear player footprints beside vault rock 93', () => {
+  const rock={id:93,box:box3(-1.5,-.6,-1.5,1.5,1.1,1.5),material:'rock' as const,tag:'rock'};
+  const field=new Heightfield(terrainFromFn(-6,-6,1,13,13,(x,z)=>x*.09-z*.1));
+  const f=new Forms(); f.scree(rock,field);
+  const g=f.geometry(), p=g.attributes.position;
+  let samples=0;
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i),z=p.getZ(i),ground=field.height(x,z);
+    const dx=Math.abs(x)>1.5?Math.sign(x)*.35:0, dz=Math.abs(z)>1.5?Math.sign(z)*.35:0;
+    const feet=box3(x+dx-.35,ground,z+dz-.35,x+dx+.35,ground+1.8,z+dz+.35);
+    if(solidOverlaps(rock,feet)) continue;
+    samples++;
+    expect(p.getY(i)-ground).toBeLessThan(.15);
+  }
+  expect(samples).toBeGreaterThan(50);
+  g.dispose();
 });
 
 it('embeds each piece of scree in sloped terrain', () => {

@@ -9,6 +9,7 @@ export class Stem {
   readonly bounds: T.Sphere;
   readonly transform: T.Matrix4;
   readonly bamboo: boolean;
+  readonly stalks: T.Matrix4[];
   visible = true;
   active = true;
 
@@ -21,6 +22,19 @@ export class Stem {
     // Keep box bounds conservative for culling, but never stretch the bark.
     if (s.shape === 'cylinder') size.x = size.z = Math.min(size.x, size.z);
     this.transform = new T.Matrix4().makeScale(size.x, size.y, size.z).setPosition(p.x, s.box.min.y, p.z);
+    this.stalks = [this.transform];
+    if (this.bamboo && Math.max(size.x,size.z) > .25) {
+      const diameter = Math.min(size.x, size.z);
+      const width = Math.min(.25, diameter);
+      this.stalks = [new T.Matrix4().makeScale(width,size.y,width).setPosition(p.x,s.box.min.y,p.z)];
+      // Older levels had one large box per grove cluster. Keep the middle
+      // cane and two outliers there only, not a wall of perimeter poles.
+      if (diameter >= .65) for (const side of [-1,1]) {
+        const a = s.id * 2.4 + side * 1.43, reach = .5 * (diameter - .15);
+        this.stalks.push(new T.Matrix4().makeScale(.15,size.y*(.76+side*.085),.15)
+          .setPosition(p.x+Math.cos(a)*reach,s.box.min.y,p.z+Math.sin(a)*reach));
+      }
+    }
   }
 }
 
@@ -57,9 +71,8 @@ export function bole() {
   return geometry.setIndex(indices);
 }
 
-function template(bamboo: boolean, width: number) {
-  if (!bamboo) return bole();
-  const forms = new Forms(), half = width / 2;
+function caneTemplate() {
+  const forms = new Forms(), width = .2, half = width / 2;
   forms.solid({ id: 73, material: 'bamboo', tag: 'trunk',
     box: { min: { x: -half, y: 0, z: -half }, max: { x: half, y: 6, z: half } } });
   return forms.geometry().scale(1 / width, 1 / 6, 1 / width);
@@ -77,11 +90,10 @@ export class StemBatches {
     for (const bamboo of [false, true]) {
       const batch = stems.filter(s => s.bamboo === bamboo);
       if (!batch.length) continue;
-      // Normalize the cane clump once; instances carry the exact box size.
-      const width = batch.reduce((w, s) => Math.max(w, s.transform.elements[0], s.transform.elements[10]), .8);
-      const geometry = template(bamboo, width);
+      const capacity = batch.reduce((n, stem) => n + stem.stalks.length, 0);
+      const geometry = bamboo ? caneTemplate() : bole();
       for (const near of [true, false]) {
-        const mesh = new T.InstancedMesh(geometry, material, batch.length);
+        const mesh = new T.InstancedMesh(geometry, material, capacity);
         mesh.name = `${bamboo ? 'canes' : 'bark'}-${near ? 'near' : 'far'}`;
         mesh.castShadow = false;
         mesh.receiveShadow = true;
@@ -92,7 +104,7 @@ export class StemBatches {
       // Use one silhouette per species at every distance. Even a distant clump
       // can cast across the player's feet when the sun is low.
       const caster = bamboo ? geometry : new T.CylinderGeometry(.47, .5, 1, 8).translate(0, .5, 0);
-      const proxy = new T.InstancedMesh(caster, new T.MeshBasicMaterial(), batch.length);
+      const proxy = new T.InstancedMesh(caster, new T.MeshBasicMaterial(), capacity);
       proxy.name = bamboo ? 'canes-shadow' : 'stem-shadow';
       proxy.layers.set(SHADOW_LAYER);
       proxy.castShadow = true;
@@ -113,14 +125,14 @@ export class StemBatches {
       const near = stem.box.distanceToPoint(eye) <= 28;
       if (stem.visible) {
         const target = this.bark[Number(stem.bamboo) * 2 + Number(!near)];
-        target.setMatrixAt(target.count++, stem.transform);
+        for (const stalk of stem.stalks) target.setMatrixAt(target.count++, stalk);
       }
       // Enclose the 68 m sun square, including texel snapping, in a cylinder.
       // Do not use the view frustum for shadows; light can enter from behind.
       const v = this.offset.subVectors(stem.bounds.center, eye), along = v.dot(this.direction);
       if (Math.abs(along) <= 105 + stem.bounds.radius && v.lengthSq() - along * along <= (49 + stem.bounds.radius) ** 2) {
         const proxy = this.proxies[Number(stem.bamboo)];
-        proxy.setMatrixAt(proxy.count++, stem.transform);
+        for (const stalk of stem.stalks) proxy.setMatrixAt(proxy.count++, stalk);
       }
     }
     for (const mesh of this.meshes) {

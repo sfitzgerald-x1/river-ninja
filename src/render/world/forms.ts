@@ -158,15 +158,8 @@ export class Forms {
     this.origin.set(a.x + w / 2, a.y, a.z + d / 2); this.scale = 1; this.yaw = 0;
     if (s.tag === 'trunk' && h > Math.max(w, d)) {
       if (s.material === 'bamboo') {
-        // Keep full-height canes tangent all the way around the contact
-        // cylinder. Narrow gaps remain between adjacent stalks, not quadrants.
-        const dx = s.shape === 'cylinder' ? Math.min(w,d) : w;
-        const dz = s.shape === 'cylinder' ? dx : d;
-        this.stem(0, 0, dx*.087, dz*.087, h, true, r.int(0, 255));
-        for (let i = 0; i < 12; i++) {
-          const a = i*Math.PI/6, radius = r.range(.088,.099), reach = .5-radius;
-          this.stem(Math.cos(a)*dx*reach, Math.sin(a)*dz*reach, dx*radius, dz*radius, h, true, r.int(0,255));
-        }
+        const radius = Math.min(w, d, .25) / 2;
+        this.stem(0, 0, radius, radius, h, true, r.int(0, 255));
       } else this.stem(0, 0, w / 2, d / 2, h, false, r.int(0, 255));
       return; // No projecting cliff grips on narrow trunks.
     } else if (s.material === 'roof') this.landing(0, w, h, d);
@@ -283,20 +276,21 @@ export class Forms {
     const { min, max } = s.box, r = new Rng(s.id);
     const w = max.x-min.x, d = max.z-min.z;
     this.yaw = 0; this.scale = 1; this.origin.set(0, 0, 0);
-    if (s.tag === 'rock') {
-      // Broken shoulders emerge from the ground at the foot of the slab.
-      // Partly bury each spall; don't perch one on the water or the cap.
-      const size = Math.min(.79, w*.38, d*.38, (max.y-min.y)*.46);
+    // No tall spalls in physics-clear space. Follow the actual grade at
+    // every vertex (the downhill edge can be well below its centre).
+    const start = this.points.length;
+    if (s.tag==='rock') {
       for (const x of [min.x,max.x]) for (const z of [min.z,max.z]) {
-        const px = x + (x === min.x ? 1 : -1)*size*r.range(-.04,.38);
-        const pz = z + (z === min.z ? 1 : -1)*size*r.range(-.04,.38);
-        const y = field.height(px,pz), h = Math.min(size*r.range(.67,1.19), (max.y-y)*.68);
-        if (h < .12 || y < min.y-.12) continue;
-        this.yaw = r.range(-1.3,1.3);
-        this.origin.set(px,y-h*.27,pz);
-        this.add(boulder(size*r.range(.86,1.42),h,size*r.range(.67,1.21),r.int(1,99999),false), shale, 0,0,0,1,1,1);
+        const y=field.height(x,z);
+        if (y>max.y-.2 || y<min.y-.12) continue;
+        this.origin.set(x,y,z); this.yaw=r.range(0,6.28);
+        this.add(boulder(r.range(.48,.94),.19,r.range(.41,.83),r.int(1,999999),false),shale,0,-.08,0,1,1,1);
       }
-      this.yaw = 0; this.origin.set(0,0,0);
+      this.origin.set(0,0,0); this.yaw=0;
+      for(let i=start;i<this.points.length;i+=3) {
+        const support=field.height(this.points[i],this.points[i+2]);
+        this.points[i+1]=Math.min(this.points[i+1],support+.135);
+      }
     }
     for (let j = 0; j < 4; j++) {
       const alongX = j % 2 === 0, side = j < 2 ? 1 : -1;
@@ -311,7 +305,12 @@ export class Forms {
           const y = field.height(x,z);
           if (y > max.y-.21 || y < min.y-.12) continue;
           const size = (.45-.29*out)*r.range(.29,1.17);
-          this.add(stone, shale, x, y, z, size*1.73, size*.69, size, r.range(-.34,.34));
+          const first = this.points.length;
+          this.add(stone, shale, x, y, z, size*1.38, size*.54, size, r.range(-.24,.24));
+          for (let i=first; i<this.points.length; i+=3) {
+            const support = field.height(this.points[i],this.points[i+2]);
+            this.points[i+1] = support + Math.min(.135, this.points[i+1] - y);
+          }
         }
       }
     }
