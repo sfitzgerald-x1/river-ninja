@@ -869,6 +869,58 @@ describe('v4.3 — lunge drop limit, zone replacement, overlapping water, stealt
       expect(minY, `x ${x}`).toBeGreaterThan(2.9);
     }
   });
+  // a natural tell, the player stepping to `to` during it; returns the planned lunge, hits on him and the lowest feet
+  const tellAndStep = (w: ReturnType<typeof setup>, n: NinjaActor, to: Vec3) => {
+    n.notice(w.ctx(), w.player.pos, 'group');
+    let moved = false;
+    let planned = -1;
+    let minY = Infinity;
+    const hits0 = w.events('hit').length;
+    for (let i = 0; i < 120; i++) {
+      w.step(emptyInput());
+      const a = n.debug().action;
+      if (a === 'windup' && !moved) {
+        moved = true;
+        w.player.pos = { ...to };
+      }
+      if (a === 'strike' && planned < 0) planned = n['lungeLeft'] as number;
+      if (a === 'strike' || a === 'recover') minY = Math.min(minY, n.pos.y);
+    }
+    return { moved, planned, minY, hits: w.events('hit').slice(hits0).filter((e) => e.p.targetId === w.player.id).length, x: n.pos.x };
+  };
+  it('B-a (parallel to the lip): a blade on the lip (x 0.29 / 0.31) lunging ALONG the edge keeps its full reach and hits', () => {
+    for (const x of [0.29, 0.31]) {
+      const w = setup([spawn(900, at(x, 3, 0), 0)], at(x, 3, 2.02), flatLevel([solid(box3(-10, 0, -5, 0, 3, 8))]));
+      w.run(0.05);
+      const r = tellAndStep(w, w.ninjas[0], { x, y: 3.001, z: 2.55 });
+      if (LOG) console.log(`[v4.3 parallel] x ${x}: planned ${r.planned.toFixed(3)} m, hits ${r.hits}, lowest ${r.minY.toFixed(3)}`);
+      expect(r.moved && r.planned > 0.8, `x ${x}`).toBe(true);
+      expect(r.hits, `x ${x}`).toBeGreaterThan(0);
+      expect(r.minY, `x ${x}`).toBeGreaterThan(2.9);
+    }
+  });
+  it('B-a (narrow beam): a blade on a 0.2 m beam off its centre, the player stepping to the opposite deck — it stays on the beam', () => {
+    const level = flatLevel([solid(box3(-0.1, 0, -5, 0.1, 3, 8)), solid(box3(1.6, 0, -5, 10, 3, 8))]);
+    const w = setup([spawn(900, at(0.15, 3, 0), 0)], at(0.15, 3, 2.0), level);
+    w.run(0.05);
+    expect(w.ninjas[0]['grounded']).toBe(true); // standing on the beam by the engine's overlap rule
+    const r = tellAndStep(w, w.ninjas[0], { x: 1.9, y: 3.001, z: 2.4 });
+    if (LOG) console.log(`[v4.3 beam] planned ${r.planned.toFixed(3)} m, lowest ${r.minY.toFixed(3)}`);
+    expect(r.moved && r.planned >= 0).toBe(true);
+    expect(r.minY).toBeGreaterThan(2.9);
+  });
+  it('B-a (step down): a lunge carries down 1.4 m and 1.5 m (reach), and stops at the edge of a 1.51 m drop', () => {
+    for (const d of [1.4, 1.5, 1.51]) {
+      const level = flatLevel([solid(box3(-10, 0, -5, 0, 3, 5)), solid(box3(0, 0, -5, 10, 3 - d, 5))]);
+      const w = setup([spawn(900, at(-0.55, 3, 0), PI / 2)], at(0.3, 3, 0.6), level);
+      w.run(0.05);
+      const n = w.ninjas[0];
+      const r = tellAndStep(w, n, { x: 2.3, y: 3 - d + 0.001, z: 0 });
+      if (LOG) console.log(`[v4.3 down ${d}] planned ${r.planned.toFixed(3)} m, lowest ${r.minY.toFixed(3)}, x ${r.x.toFixed(3)}`);
+      if (d <= TACTICS.pushMaxDrop) expect(r.minY, `${d}`).toBeLessThan(3 - d + 0.1); // reached the lower floor
+      else expect(r.minY, `${d}`).toBeGreaterThan(2.9); // stopped at the edge
+    }
+  });
   it('B-b: a zone array REPLACED with one of the same length is seen at once (no stale hazard cache)', () => {
     const w = setup([spawn(900, at(0, 0, 0), 0)], at(-8, 0, -8), flatLevel([], [zone('deepWater', box3(30, -1, 30, 40, 0.5, 40))]));
     w.run(0.05);

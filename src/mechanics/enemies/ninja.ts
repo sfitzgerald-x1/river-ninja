@@ -99,17 +99,17 @@ const exitUnion = (b: Box3, zs: readonly Box3[]): number => {
   return Math.min(along('x', 'z', 1), along('x', 'z', -1), along('z', 'x', 1), along('z', 'x', -1));
 };
 /**
- * The lunge's collision support: the highest ground under the body's footprint (centre + corners), the corners taken
- * LUNGE_LIP inside the full radius — the engine's own full-footprint support, kept a hair conservative so a lunge never
- * ends with the footprint exactly on an edge (where the engine already lets go). Take-off, planning and the resolved
- * strike all use it (v4.3 blocker: an inward lunge from a supported lip keeps its reach).
+ * The ground under a body's WHOLE footprint, as the engine grounds a body (v4.3 ruling): the highest solid top the
+ * footprint AABB overlaps below the feet, or the terrain under its centre / corners — no point samples for solids
+ * (a 0.2 m beam under a body standing off its centre still counts). -Infinity when there is none.
  */
-const LUNGE_LIP = 0.07;
-const lungeSupportAt = (phys: SimContext['physics'], x: number, z: number, fromY: number): number => {
-  const r = R - LUNGE_LIP;
-  let y = -Infinity;
-  for (const [sx, sz] of [[0, 0], [-r, -r], [r, -r], [-r, r], [r, r]]) y = Math.max(y, phys.groundHeight(x + sx, z + sz, fromY).y);
-  return y;
+const footprintGround = (phys: SimContext['physics'], pos: Vec3): number => {
+  const eps = 1e-6;
+  let g = -Infinity;
+  for (const [sx, sz] of [[0, 0], [-R, -R], [R, -R], [-R, R], [R, R]]) g = Math.max(g, phys.terrainHeight(pos.x + sx, pos.z + sz));
+  const col: Box3 = { min: { x: pos.x - R + eps, y: pos.y - 100, z: pos.z - R + eps }, max: { x: pos.x + R - eps, y: pos.y + 0.05, z: pos.z + R - eps } };
+  for (const sd of phys.querySolids(col)) if (sd.box.max.y <= pos.y + 0.05 && sd.box.max.y > g) g = sd.box.max.y;
+  return g;
 };
 const isHazardKind = (k: string): boolean => (HAZARD_ZONES as readonly string[]).includes(k);
 const unionBoxes = (a: Box3, b: Box3): Box3 => ({
@@ -2052,7 +2052,7 @@ export class NinjaActor implements EnemyActor {
    * each axis alone (safe components are kept). Returns the resolved feet position, or null (refused).
    */
   /** (Returns the accepted displacement too: dx, dz — the whole step or one axis of it.) */
-  private resolvedMove(ctx: SimContext, dx: number, dz: number, maxDrop: number, support0: number, vy = 0, fullFootprint = false): { pos: Vec3; dx: number; dz: number } | null {
+  private resolvedMove(ctx: SimContext, dx: number, dz: number, maxDrop: number, support0: number, vy = 0): { pos: Vec3; dx: number; dz: number } | null {
     const phys = ctx.physics;
     const startBox = bodyBox({ pos: this.pos, radius: R, height: H });
     // the fall column under the body (its footprint down to the ground below it). The START is judged generously (any
@@ -2087,9 +2087,7 @@ export class NinjaActor implements EnemyActor {
       // inside zones it already touches: only progress toward an exit from their UNION (v4.3 S-a: overlapping water)
       if (touched.length && touched.some((z) => boxesOverlap(end, z)) && exitUnion(end, touched) >= exitUnion(startBox, touched) - 1e-6) return null;
       // support under the body's INNER half (a body whose centre hangs over an edge is not supported there)
-      // (the lunge: the full-footprint collision support, as its take-off support and its planning — v4.3 blocker)
-      const sup = fullFootprint ? lungeSupportAt(phys, tmp.pos.x, tmp.pos.z, tmp.pos.y + MOVE.stepHeight + 0.05) : innerSupport(phys, tmp.pos.x, tmp.pos.z, tmp.pos.y + MOVE.stepHeight + 0.05);
-      if (Number.isFinite(maxDrop) && support0 - sup > maxDrop) return null;
+      if (Number.isFinite(maxDrop) && support0 - innerSupport(phys, tmp.pos.x, tmp.pos.z, tmp.pos.y + MOVE.stepHeight + 0.05) > maxDrop) return null;
       return { pos: tmp.pos, dx: mx, dz: mz };
     };
     return tryMove(dx, dz) ?? (dx !== 0 && dz !== 0 ? (tryMove(dx, 0) ?? tryMove(0, dz)) : null);
@@ -2615,24 +2613,6 @@ export class NinjaActor implements EnemyActor {
     return { x: from.x + (plan.over.x - from.x) * over, y: from.y + (plan.over.y - from.y) * up, z: from.z + (plan.over.z - from.z) * over };
   }
 
-  /**
-   * How far the lunge may travel (≤ want) before the collision support under its footprint falls more than
-   * TACTICS.pushMaxDrop below the support it began on (v4.3 B-a) — a DROP limit only: steps up, solids and bodies are
-   * judged as before (safeTravel, the resolved movement, bodyClearance).
-   */
-  private lungeDropTravel(ctx: SimContext, want: number): number {
-    const probeY = this.pos.y + MOVE.stepHeight + 0.05;
-    let ok = 0;
-    for (let s = 0.05; s <= want + 1e-9; s += 0.05) {
-      // the SAME full-footprint collision support as the take-off (lungeSupport): a blade grounded on a lip by the
-      // engine's rule is supported there, so an inward lunge keeps its reach (v4.3 blocker)
-      const g = lungeSupportAt(ctx.physics, this.pos.x + this.lungeDir.x * s, this.pos.z + this.lungeDir.z * s, probeY);
-      if (this.lungeSupport - g > TACTICS.pushMaxDrop) return ok;
-      ok = s;
-    }
-    return want;
-  }
-
   /** Telegraph over: snap toward the last observed position, plan a hazard-safe lunge, sweep the wedge. */
   private strike(ctx: SimContext): void {
     this.action = 'strike';
@@ -2646,8 +2626,11 @@ export class NinjaActor implements EnemyActor {
     // truncated before hazards / deep drops, and at body contact with any living actor in the path (B7)
     // v4.3 B-a: the lunge never drops more than TACTICS.pushMaxDrop below the support it starts from (planning here,
     // the resolved movement in integrate() against the same support)
-    this.lungeSupport = groundTop(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y; // (the engine's full footprint: it IS standing there)
-    this.lungeLeft = Math.min(safeTravel(ctx.physics, this.pos, this.lungeDir, want), this.lungeDropTravel(ctx, want), this.bodyClearance(ctx, this.lungeDir));
+    // PLANNED exactly as before v4.3 (reach identical wherever the ground continues); the 1.5 m drop limit is ENFORCED
+    // in the resolved movement with the engine's own grounding (integrate(): a substep that loses ground deeper than
+    // TACTICS.pushMaxDrop below this START support is rolled back and the travel ends there)
+    this.lungeSupport = footprintGround(ctx.physics, this.pos);
+    this.lungeLeft = Math.min(safeTravel(ctx.physics, this.pos, this.lungeDir, want), this.bodyClearance(ctx, this.lungeDir));
     this.lungeSpeed = this.lungeLeft / NINJA.slashLungeTime;
     const w = this.slashWedge();
     ctx.events.emit('swipe', {
@@ -2825,11 +2808,12 @@ export class NinjaActor implements EnemyActor {
     // the axis that would carry the body into a hazard / over its drop limit is dropped; the post-gravity vel.y is
     // kept (an airborne body still falls); a refused direction is reported to steering as a blocking contact
     if (!this.dead && (this.forceVel !== null || reacting) && (this.vel.x !== 0 || this.vel.z !== 0)) {
-      // drop limits relative to the support the move BEGAN on: the hop-back defensiveMaxDrop, the lunge pushMaxDrop
-      // (1.5 m); heavy knockback (stagger / hurt) Infinity — off any ledge onto ground, never into a hazard
-      const limit = this.action === 'backstep' ? TACTICS.defensiveMaxDrop : this.action === 'strike' ? TACTICS.pushMaxDrop : Infinity;
-      const support0 = this.action === 'backstep' ? this.backstepSupport : this.action === 'strike' ? this.lungeSupport : groundTop(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
-      const r = this.resolvedMove(ctx, this.vel.x * dt, this.vel.z * dt, limit, support0, this.vel.y, this.action === 'strike');
+      // drop limits relative to the support the move BEGAN on: the hop-back defensiveMaxDrop; heavy knockback (stagger /
+      // hurt) Infinity — off any ledge onto ground, never into a hazard. The LUNGE's 1.5 m limit is enforced below,
+      // after the engine has resolved the step (no sampling here: Infinity, hazards still per zone)
+      const limit = this.action === 'backstep' ? TACTICS.defensiveMaxDrop : Infinity;
+      const support0 = this.action === 'backstep' ? this.backstepSupport : groundTop(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
+      const r = this.resolvedMove(ctx, this.vel.x * dt, this.vel.z * dt, limit, support0, this.vel.y);
       this.noteRefused(this.vel.x, this.vel.z, r ? r.dx : 0, r ? r.dz : 0);
       this.vel.x = r ? r.dx / dt : 0;
       this.vel.z = r ? r.dz / dt : 0;
@@ -2837,8 +2821,30 @@ export class NinjaActor implements EnemyActor {
     }
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
     const was = this.grounded;
+    // the LUNGE's drop limit (v4.3 ruling): remember the pose; if the engine's own resolution takes the ground away
+    // during the strike (or its recovery drift) and the ground under the whole footprint is more than
+    // TACTICS.pushMaxDrop below the lunge's START support — or there is none, or a hazard lies in that column — the
+    // substep is ROLLED BACK and the travel ends here (the strike still resolves from where the body stands)
+    const lunging = !this.dead && was && (this.action === 'strike' || this.action === 'recover');
+    const before = lunging ? { x: this.pos.x, y: this.pos.y, z: this.pos.z, vy: this.vel.y } : null;
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: was, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     this.grounded = c.grounded;
+    if (before && !c.grounded) {
+      const g = footprintGround(ctx.physics, this.pos);
+      const col: Box3 = { min: { x: this.pos.x - R, y: g, z: this.pos.z - R }, max: { x: this.pos.x + R, y: this.pos.y + H, z: this.pos.z + R } };
+      const hazard = Number.isFinite(g) && ctx.physics.zonesAt(col).some((z) => isHazardKind(z.kind) && !boxesOverlap(z.box, bodyBox({ pos: before, radius: R, height: H })));
+      if (!Number.isFinite(g) || this.lungeSupport - g > TACTICS.pushMaxDrop || hazard) {
+        this.pos.x = before.x;
+        this.pos.y = before.y;
+        this.pos.z = before.z;
+        this.vel.x = 0;
+        this.vel.z = 0;
+        this.vel.y = Math.min(0, before.vy);
+        this.grounded = true;
+        this.lungeLeft = 0;
+        this.noteRefused(this.lungeDir.x, this.lungeDir.z, 0, 0);
+      }
+    }
     // a refused forced step is a blocking contact for steering (nothing freezes at an edge waiting for it)
     if (this.refusedDir) {
       this.steer.observeWalls([...c.walls, { normal: { x: -this.refusedDir.x, y: 0, z: -this.refusedDir.z }, solid: null }]);
