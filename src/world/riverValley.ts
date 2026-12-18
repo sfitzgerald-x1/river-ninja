@@ -134,7 +134,8 @@ export const REGIONS: { id: number; name: string; focus: { x: number; z: number 
  * and hold toward it — climbs start from the air: ≥ 1.2 m of level run-up and jump headroom in front of the face),
  * gap (a pit crossed by `gap` move: ≤ 4.5 run, ≤ 7 sprint, ≤ 8 wall run, ≤ 11 sprint + double jump).
  */
-export type RouteMove = 'walk' | 'vault' | 'jumpUp' | 'slide' | 'bridge' | 'climb' | 'gap';
+/** … 'hop': one jump onto the next standable top (a stepping stone) ≤ 4 m away, within 1.2 m of the take-off height. */
+export type RouteMove = 'walk' | 'vault' | 'jumpUp' | 'slide' | 'bridge' | 'climb' | 'gap' | 'hop';
 export type GapMove = 'run' | 'sprint' | 'wallRun' | 'sprintDouble';
 export interface RoutePoint {
   x: number;

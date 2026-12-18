@@ -62,7 +62,8 @@ export function driveRoute(sim: Sim, player: Player, route: RoutePoint[], opts: 
       const p = m.pos;
       const dx = t.x - p.x;
       const dz = t.z - p.z;
-      if (Math.hypot(dx, dz) < arrive && (m.mode === 'ground' || m.mode === 'slide' || m.mode === 'swim')) break;
+      // a hop lands on a small top: arrive within 0.6 m of its centre
+      if (Math.hypot(dx, dz) < (move === 'hop' ? 0.6 : arrive) && (m.mode === 'ground' || m.mode === 'slide' || m.mode === 'swim')) break;
       const yaw = yawOf({ x: dx, y: 0, z: dz });
       const down: (keyof InputState['down'])[] = ['forward'];
       const pressed: (keyof InputState['down'])[] = [];
@@ -90,6 +91,14 @@ export function driveRoute(sim: Sim, player: Player, route: RoutePoint[], opts: 
           if (hit && hit.solid) {
             pressed.push('jump');
             jumpCool = 0.6;
+          }
+        } else if (move === 'hop') {
+          // one jump onto the next top (a stepping stone): at a walk, from ≤ 3.3 m out
+          const d = Math.hypot(dx, dz);
+          if (d <= 3.3 && d > 0.8) {
+            pressed.push('jump');
+            jumpCool = 0.7;
+            holdJump = true;
           }
         } else if (move === 'gap') {
           // the ground drops away just ahead at sprint speed → sprint jump; a CLIMBABLE lip right ahead (a jump that fell
@@ -121,7 +130,8 @@ export function driveRoute(sim: Sim, player: Player, route: RoutePoint[], opts: 
         input.down[a] = true;
       }
       input.held.sprint = sprint ? 1 : 0;
-      input.move = { x: 0, y: 1 };
+      // hops are taken at a walk (a run jump would overshoot a 1.3 m stone)
+      input.move = { x: 0, y: move === 'hop' || (next?.move === 'hop' && Math.hypot(dx, dz) < 3) ? 0.5 : 1 };
       input.cameraYaw = yaw;
       input.aimDir = { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) };
       sim.step(input, FIXED_DT);

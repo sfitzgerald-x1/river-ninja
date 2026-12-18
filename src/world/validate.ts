@@ -3,7 +3,7 @@ import type { Fort, Level, River, Solid } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
 import { bodyBox, PhysicsWorld } from '../core/physics';
-import { BAMBOO, BODY, DECOR_ROCK_MAX_H, DECOR_SIZE, ENVELOPE, FEET_LIFT, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
+import { BAMBOO, BODY, DECOR_ROCK_MAX_H, DECOR_SIZE, ENVELOPE, FEET_LIFT, greatTrunk, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
 import { bambooGroves, buildRiverValley, MAIN_ROUTE, ROOF_ROWS, routeLine, VALLEY_NAME, HOOK_SOLIDS, isThicketGrove, polyDist, valleySites } from './riverValley';
 import { SITE_HEIGHT_TOLERANCE, siteAt, siteDistance, siteTouching, type LandformHook } from './sites';
 import { roofProblems, type RoofRow } from './roofs';
@@ -38,6 +38,14 @@ export interface ValidateOptions {
    * water. Default: nowhere (only the shallow-water safety rule applies).
    */
   hazardStretch?: (x: number, z: number) => boolean;
+  /** Smallest squad (default 3; a level of boss guards and archer pairs may allow 2). */
+  squadMin?: number;
+  /** Smallest courtyard side (default 30 m: a shogun fort; the ascent's arenas are checked by their own rules). */
+  minCourtyard?: number;
+  /** Require a fort's courtyard to be walled all round (default true; the ascent's arenas are sealed by the relief). */
+  enclosure?: boolean;
+  /** Check the valley forts' gate rules (one ground opening, plugged exactly; default true). The ascent's arenas have an entry and an exit. */
+  gateRules?: boolean;
 }
 
 type WaterAt = (x: number, z: number) => { surfaceY: number } | null;
@@ -176,7 +184,8 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
       }
     }
   }
-  for (const [g, n] of groups) if (n < 3 || n > 5) out.push(`ninja group ${g}: ${n} ninjas (squads are 3–5)`);
+  const sqMin = opts.squadMin ?? 3;
+  for (const [g, n] of groups) if (n < sqMin || n > 5) out.push(`ninja group ${g}: ${n} ninjas (squads are ${sqMin}–5)`);
 
   // ------------------------------------------------------------------ forts
   for (const e of level.spawns.enemies) {
@@ -192,7 +201,8 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
     else if (boss.kind !== 'shogun' || boss.fortId !== f.id) out.push(`fort ${f.id}: boss ${boss.id} must be a shogun with fortId ${f.id}`);
     const c = f.courtyard;
     if (!insideBox(f.bounds, c)) out.push(`fort ${f.id}: courtyard must lie inside its bounds`);
-    if (c.max.x - c.min.x < 30 || c.max.z - c.min.z < 30) out.push(`fort ${f.id}: courtyard ${(c.max.x - c.min.x).toFixed(1)} × ${(c.max.z - c.min.z).toFixed(1)} m is smaller than 30 × 30`);
+    const cMin = opts.minCourtyard ?? 30;
+    if (c.max.x - c.min.x < cMin || c.max.z - c.min.z < cMin) out.push(`fort ${f.id}: courtyard ${(c.max.x - c.min.x).toFixed(1)} × ${(c.max.z - c.min.z).toFixed(1)} m is smaller than ${cMin} × ${cMin}`);
     let lo = Infinity;
     let hi = -Infinity;
     for (let x = c.min.x; x <= c.max.x + 1e-6; x += 2)
@@ -209,10 +219,10 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
       )
     )
       out.push(`fort ${f.id}: courtyard (floor ${floorY.toFixed(2)}) is not covered in 3D by a fortInterior zone (x/z over the courtyard, floor … floor + 3 m)`);
-    out.push(...enclosureProblems(f, floorY, phys));
+    if (opts.enclosure !== false) out.push(...enclosureProblems(f, floorY, phys));
     if (boss && !(boxContainsXZ(c, boss.pos.x, boss.pos.z) && boss.pos.y >= c.min.y && boss.pos.y <= c.max.y)) out.push(`fort ${f.id}: shogun ${boss.id} stands outside the courtyard`);
     if (!f.entrances.length) out.push(`fort ${f.id}: no entrances`);
-    out.push(...gateProblems(f, floorY, phys, level));
+    if (opts.gateRules !== false) out.push(...gateProblems(f, floorY, phys, level));
     f.entrances.forEach((e, i) => {
       if (!sizeOk(e)) return out.push(`fort ${f.id}: entrance ${i} is empty`);
       const hit = phys.querySolids(e);
@@ -225,6 +235,9 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
   level.rivers.forEach((r, ri) => {
     if (r.points.length < 2) return out.push(`river ${ri}: needs ≥ 2 points`);
     if (r.widths.length !== r.points.length || r.surfaceY.length !== r.points.length) return out.push(`river ${ri}: points / widths / surfaceY lengths differ (${r.points.length}/${r.widths.length}/${r.surfaceY.length})`);
+    // a waterfall (a near-vertical step: > 1 m of drop per m) is not checked, nor the first 2.5 m below it — the 2 m
+    // terrain grid cannot hold the lip and the plunge in one cell
+    const fall = (k: number) => k >= 0 && k < r.points.length - 1 && Math.abs(r.surfaceY[k] - r.surfaceY[k + 1]) > Math.hypot(r.points[k + 1].x - r.points[k].x, r.points[k + 1].y - r.points[k].y);
     for (let i = 0; i < r.points.length - 1; i++) {
       const a = r.points[i];
       const b = r.points[i + 1];
@@ -233,6 +246,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
         const x = a.x + ((b.x - a.x) * k) / n;
         const z = a.y + ((b.y - a.y) * k) / n;
         if (!boxContainsXZ(B, x, z)) continue;
+        if (fall(i) || (fall(i - 1) && Math.hypot(x - a.x, z - a.y) < 2.5) || (fall(i + 1) && Math.hypot(x - b.x, z - b.y) < 2.5)) continue;
         const s = r.surfaceY[i] + ((r.surfaceY[i + 1] - r.surfaceY[i]) * k) / n;
         if (hf.height(x, z) >= s) {
           out.push(`river ${ri}: terrain ${hf.height(x, z).toFixed(2)} at (${x.toFixed(1)}, ${z.toFixed(1)}) is not below the surface ${s.toFixed(2)}`);
@@ -258,6 +272,12 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
       continue;
     }
     if (d.kind === 'mist') continue;
+    // a brazier's fire sits on its bronze stand, 0.885 × scale above the floor (World Art)
+    if (d.kind === 'campfire' && d.tag === 'brazier') {
+      const floor = phys.groundHeight(d.pos.x, d.pos.z, d.pos.y).y;
+      if (Math.abs(d.pos.y - (floor + 0.885 * (d.scale ?? 1))) > 0.05) out.push(`decor ${d.id} (brazier) ${fmt(d.pos)}: must sit 0.885 × scale over the floor (${floor.toFixed(2)})`);
+      continue;
+    }
     const terrain = hf.height(d.pos.x, d.pos.z);
     const g = phys.groundHeight(d.pos.x, d.pos.z, d.pos.y + 0.05).y;
     if (d.pos.y < terrain - 0.6 || d.pos.y > g + 0.1) out.push(`decor ${d.id} (${d.kind}) ${fmt(d.pos)}: not on the ground (terrain ${terrain.toFixed(2)}, ground ${g.toFixed(2)})`);
@@ -550,15 +570,18 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
     }
     const s = near[0];
     owners.set(s.id, (owners.get(s.id) ?? 0) + 1);
-    const hw = trunkHalfWidth(d.kind, scale);
+    // a GREAT tree (decor tag 'great-tree'): its own thick trunk to its fork
+    const great = d.tag === 'great-tree' ? greatTrunk(scale) : null;
+    const hw = great ? great.half : trunkHalfWidth(d.kind, scale);
     if (Math.abs((s.box.max.x - s.box.min.x) / 2 - hw) > 0.002 || Math.abs((s.box.max.z - s.box.min.z) / 2 - hw) > 0.002)
       report(`trunk ${s.id}: half-width ${((s.box.max.x - s.box.min.x) / 2).toFixed(3)} m, tree decor ${d.id} needs ${hw.toFixed(3)}`);
     if (s.shape !== 'cylinder') report(`trunk ${s.id}: a tree trunk is round (shape 'cylinder')`);
     const material = d.kind === 'bamboo' ? 'bamboo' : 'wood';
     if (s.material !== material) report(`trunk ${s.id}: material ${s.material}, a ${d.kind} trunk is ${material}`);
-    if (!!s.climbable !== trunkClimbable(d.kind, scale)) report(`trunk ${s.id}: climbable ${!!s.climbable}, a ${treeHeight(d.kind, scale).toFixed(2)} m ${d.kind} must be ${trunkClimbable(d.kind, scale)}`);
-    const top = phys.terrain.height(d.pos.x, d.pos.z) + trunkRise(d.kind, scale);
-    if (Math.abs(s.box.max.y - top) > 0.002) report(`trunk ${s.id}: top ${s.box.max.y.toFixed(3)}, needs terrain + ${trunkRise(d.kind, scale).toFixed(3)} = ${top.toFixed(3)}`);
+    if (!!s.climbable !== (great ? true : trunkClimbable(d.kind, scale))) report(`trunk ${s.id}: climbable ${!!s.climbable}, a ${treeHeight(d.kind, scale).toFixed(2)} m ${d.kind} must be ${trunkClimbable(d.kind, scale)}`);
+    const rise = great ? great.rise : trunkRise(d.kind, scale);
+    const top = phys.terrain.height(d.pos.x, d.pos.z) + rise;
+    if (Math.abs(s.box.max.y - top) > 0.002) report(`trunk ${s.id}: top ${s.box.max.y.toFixed(3)}, needs terrain + ${rise.toFixed(3)} = ${top.toFixed(3)}`);
   }
   for (const s of trunks) if ((owners.get(s.id) ?? 0) !== 1) report(`trunk ${s.id} at (${cx(s).toFixed(2)}, ${cz(s).toFixed(2)}): belongs to ${owners.get(s.id) ?? 0} tree decor (needs exactly 1; a fallen trunk is tagged 'log')`);
   // clearance: other solids, lanes, spawns, checkpoints
@@ -593,7 +616,7 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
   for (const s of trunks) {
     const b = s.box;
     // canes of one clump stand together; canes of two clumps keep BAMBOO.clumpGap clear; everything else TREE.minGap
-    const others = phys.querySolids(box3(b.min.x - g + 1e-3, b.min.y, b.min.z - g + 1e-3, b.max.x + g - 1e-3, b.max.y + g, b.max.z + g - 1e-3)).filter((o) => o.id !== s.id && !(cane(s) && cane(o) && s.group !== undefined && o.group === s.group));
+    const others = phys.querySolids(box3(b.min.x - g + 1e-3, b.min.y, b.min.z - g + 1e-3, b.max.x + g - 1e-3, b.max.y + g, b.max.z + g - 1e-3)).filter((o) => o.id !== s.id && o.tag !== 'branch' && !(cane(s) && cane(o) && s.group !== undefined && o.group === s.group));
     for (const o of others) {
       if (cane(s) && cane(o)) {
         const d = Math.hypot(cx(s) - cx(o), cz(s) - cz(o)) - (b.max.x - b.min.x) / 2 - (o.box.max.x - o.box.min.x) / 2;
@@ -658,8 +681,9 @@ function thicketProblems(level: Level, phys: PhysicsWorld): string[] {
   for (const z of zones) {
     const b = z.box;
     const a = area(b.min.x, b.min.z, b.max.x, b.max.z);
-    const n = canes.filter((c) => c.x >= b.min.x && c.x <= b.max.x && c.z >= b.min.z && c.z <= b.max.z).length;
-    if (n < 1 || n * BAMBOO.zoneArea < a) out.push(`thicket ${z.id}: ${n} bamboo canes in ${a.toFixed(0)} m² (needs one per ${BAMBOO.zoneArea} m²)`);
+    // cane-supported: one cane per zoneArea m² in the patch or within 2 m of it (a path cell between clumps counts)
+    const n = canes.filter((c) => c.x >= b.min.x - 2 && c.x <= b.max.x + 2 && c.z >= b.min.z - 2 && c.z <= b.max.z + 2).length;
+    if (n < 1 || n * BAMBOO.zoneArea < a) out.push(`thicket ${z.id}: ${n} bamboo canes in or round ${a.toFixed(0)} m² (needs one per ${BAMBOO.zoneArea} m²)`);
     if (b.max.y - b.min.y < 3) out.push(`thicket ${z.id}: only ${(b.max.y - b.min.y).toFixed(1)} m tall`);
     const g = terrainRangeExact(phys.terrain, level.terrain, { x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z });
     if (b.max.y - g.min > BAMBOO.zoneMaxAboveGround + 0.31) out.push(`thicket ${z.id}: top ${(b.max.y - g.min).toFixed(1)} m above the lowest ground under it (≤ ${BAMBOO.zoneMaxAboveGround}: patches follow the ground)`);

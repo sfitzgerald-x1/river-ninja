@@ -115,7 +115,10 @@ export const BAMBOO = {
 export const DECOR_ROCK_MAX_H = 0.5;
 
 /** Tags of solids that must stand on (and be sunk into) the terrain. */
-export const GROUNDED_TAGS = new Set(['cliff', 'terrace', 'fort-wall', 'tower', 'house', 'trunk', 'pillar', 'wall']);
+/** A GREAT tree (decor tag 'great-tree': the camp's sakura, the island's tree): a thick round climbable trunk to its fork. */
+export const greatTrunk = (scale: number) => ({ half: Math.round(0.3 * scale * 1000) / 1000, rise: Math.round(2.4 * scale * 1000) / 1000 });
+
+export const GROUNDED_TAGS = new Set(['cliff', 'terrace', 'fort-wall', 'tower', 'house', 'trunk', 'pillar', 'wall', 'temple-step', 'temple-wall', 'temple-pillar', 'crimson-pillar', 'palisade', 'grave', 'shrine-wall', 'torii-post', 'ronin-post', 'temple-gate-post', 'shrine', 'ronin-shrine', 'crimson-pavilion', 'temple-hall-body']);
 
 /**
  * Scale-1 decor sizes (meters) as drawn by the world-art renderer (rn/world-art src/render/world/{grove,forms}.ts).

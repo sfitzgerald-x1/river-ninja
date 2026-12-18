@@ -13,6 +13,8 @@ import { terrainRangeExact } from './terrain';
 import { SITES, siteAt, siteTouching, type LandformHook } from './sites';
 import { landformsRespectSites } from './validate';
 import { BENCH } from './bench';
+/** The multi-seed sweeps: a small always-on subset; all 50 seeds with RN_BENCH=1 (the heaviest tests in the repo). */
+const SWEEP = BENCH ? Array.from({ length: 50 }, (_, i) => i + 1) : [1, 4, 9, 15, 28, 35, 49];
 import { walksOutOfFort } from './testkit';
 import { TREE, TREE_KINDS, treeHeight } from './metrics';
 import { bodyInWater, validateLevel } from './validate';
@@ -378,8 +380,8 @@ describe('buildRiverValley', () => {
     expect(checkMainRoute(level)).toEqual([]);
   });
 
-  it('rooftops: the village rows chain by leaps, the storehouses are reached from the breezeways, forts form upper circuits (50 seeds)', () => {
-    for (let seed = 1; seed <= 50; seed++) {
+  it('rooftops: the village rows chain by leaps, the storehouses are reached from the breezeways, forts form upper circuits (seeds 1, 4, 9, 15, 28, 35, 49; all 50 with RN_BENCH=1)', () => {
+    for (const seed of SWEEP) {
       const l = seed === 1 ? level : buildRiverValley(seed);
       expect(roofProblems(l, undefined, undefined, ROOF_ROWS), `seed ${seed}`).toEqual([]);
     }
@@ -440,8 +442,8 @@ describe('buildRiverValley', () => {
     }
   }, 60000);
 
-  it('bamboo (50 seeds): ≥ 4 thicket groves of 1–3-cane clumps; seeds 9, 15, 28 and 35 (old thicket regressions) validate clean', () => {
-    for (let seed = 1; seed <= 50; seed++) {
+  it('bamboo (seeds 1, 4, 9, 15, 28, 35, 49; all 50 with RN_BENCH=1): ≥ 4 thicket groves of 1–3-cane clumps; seeds 9, 15, 28 and 35 (old thicket regressions) validate clean', () => {
+    for (const seed of SWEEP) {
       const l = seed === 1 ? level : buildRiverValley(seed);
       const groves = bambooGroves(l.decor).filter(isThicketGrove);
       expect(groves.length, `seed ${seed} thicket groves`).toBeGreaterThanOrEqual(4);

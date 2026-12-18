@@ -1,4 +1,4 @@
-// POC: World Construction — the river valley Level, playable (main.ts loads it unless ?level=ascent).
+// POC: World Construction — the river valley Level or THE ASCENT (?level=ascent), playable.
 // Fly mode: a free camera over the valley. Play mode (Tab): the real game on this level — createPlayer + the combat kit,
 // every ninja squad and both shoguns (spawnEnemies), the fort gate controller, drawn with the ink renderers + HUD + post.
 // B switches to the greybox view (GreyboxWorld + instanced stand-ins + markers + labels + validator report).
@@ -24,6 +24,8 @@ import { InkVfx } from '../../render/vfx';
 import { InkWorldRenderer } from '../../render/world';
 import { InkHud } from '../../ui';
 import { buildRiverValley, REGIONS, RIVER_HAZARD, validateLevel } from '../../world';
+import { ASCENT, bossOf, buildAscent, stop as ascentStop, validateAscent } from '../../world/ascent';
+import { drawAscentMap } from './ascentMap';
 import { decorMeshes, markers } from './greyboxExtras';
 import { terrainMax as terrainMaxAt, walkerSpot as placeWalker } from './placement';
 
@@ -31,10 +33,17 @@ const params = new URLSearchParams(location.search);
 const seed = Number(params.get('seed') ?? 1) || 1;
 const stage = createStage();
 const t0 = performance.now();
-const level = buildRiverValley(seed);
+const isAscent = params.get('level') === 'ascent';
+const level = isAscent ? buildAscent(seed) : buildRiverValley(seed);
 const buildMs = performance.now() - t0;
 const t1 = performance.now();
-const findings = validateLevel(level, { fine: true, hazardStretch: RIVER_HAZARD });
+const findings = isAscent ? validateAscent(level) : validateLevel(level, { fine: true, hazardStretch: RIVER_HAZARD });
+/** The jump-to places (keys 1–5, Shift+1–3): the valley's regions, or the ascent's stops along the run. */
+const ASCENT_REGIONS = (['spawn', 'A1', 'stairs', 'pond', 'A2', 'gates', 'A3', 'A4'] as const).map((id, i) => {
+  const st = ascentStop(id);
+  return { id: i + 1, name: st.name.replace(/^The /, ''), focus: { x: st.centre[0], z: st.centre[1] } };
+});
+const regions: { id: number; name: string; focus: { x: number; z: number } }[] = isAscent ? ASCENT_REGIONS : REGIONS;
 const validateMs = performance.now() - t1;
 
 // ------------------------------------------------------------------------------------------- simulation
@@ -163,18 +172,19 @@ const VIEWS: Record<number, [number, number, number]> = {
   8: [-70, 45, -60],
 };
 function regionView(i: number): void {
-  const r = REGIONS[i];
+  const r = regions[i];
   if (!r) return;
   overview = false;
   const gy = ground(r.focus.x, r.focus.z);
-  const [ox, oy, oz] = VIEWS[r.id];
+  // the ascent's stops are looked at from down the run (south) and above
+  const [ox, oy, oz] = isAscent ? [-14, 26, -38] : VIEWS[r.id];
   lookAt({ x: r.focus.x + ox, y: gy + oy, z: r.focus.z + oz }, { x: r.focus.x, y: gy + 2, z: r.focus.z });
 }
 function goRegion(i: number): void {
   regionView(i);
   if (playing) {
     // teleport the player onto walkable ground at the region (looked at from above)
-    const r = REGIONS[i];
+    const r = regions[i];
     const spot = placeWalker(level, sim.physics, { position: { x: r.focus.x, y: ground(r.focus.x, r.focus.z) + 60, z: r.focus.z - 1 }, yaw: 0, pitch: -1.5 });
     player.teleport(spot.pos, sim.context(emptyInput(), FIXED_DT), spot.yaw);
     tpc.snap(spot.pos, spot.yaw);
@@ -183,7 +193,8 @@ function goRegion(i: number): void {
 function goOverview(): void {
   if (playing) togglePlay();
   overview = true;
-  lookAt({ x: 0, y: 560, z: -560 }, { x: 0, y: 0, z: 40 });
+  if (isAscent) lookAt({ x: 0, y: 420, z: -520 }, { x: 0, y: 30, z: 0 });
+  else lookAt({ x: 0, y: 560, z: -560 }, { x: 0, y: 0, z: 40 });
 }
 function togglePlay(): void {
   if (playing) {
@@ -208,7 +219,8 @@ window.addEventListener('keydown', (e) => {
     // left hand: 1–5, Shift+1 / Shift+2 / Shift+3 = regions 6 / 7 / 8 (6–8 kept as aliases)
     const n = e.shiftKey && regionKeys[e.code] <= 3 ? regionKeys[e.code] + 5 : regionKeys[e.code];
     goRegion(n - 1);
-  } else if (e.code === 'KeyG' || e.code === 'KeyM') goOverview();
+  } else if (e.code === 'KeyM' && isAscent) toggleMap();
+  else if (e.code === 'KeyG' || e.code === 'KeyM') goOverview();
   else if (e.code === 'KeyB') greybox = !greybox;
   else if (e.code === 'KeyV') showFindings = !showFindings;
   else if (e.code === 'KeyT') showLabels = !showLabels;
@@ -217,6 +229,16 @@ window.addEventListener('keydown', (e) => {
     togglePlay();
   }
 });
+
+// the ascent's route map (M; ?map=1 opens it), drawn from the layout table
+const mapCanvas = document.createElement('canvas');
+mapCanvas.style.cssText = 'position:fixed;inset:0;z-index:5;display:none';
+document.body.appendChild(mapCanvas);
+function toggleMap(on = mapCanvas.style.display === 'none'): void {
+  mapCanvas.style.display = on ? 'block' : 'none';
+  if (on) drawAscentMap(mapCanvas, window.innerWidth, window.innerHeight, ASCENT);
+}
+if (isAscent && params.get('map') === '1') toggleMap(true);
 
 const view = params.get('view');
 const camParam = params.get('cam')?.split(',').map(Number);
@@ -244,16 +266,20 @@ const counts = (() => {
   return `${level.solids.length} solids · ${level.zones.length} zones · ${level.decor.length} decor · ${ninjas.length} ninjas in ${new Set(ninjas.map((n) => n.groupId)).size} groups · ${level.forts.length} forts · ${level.checkpoints.length} checkpoints`;
 })();
 
-const panel = pocOverlay('World Construction — the river valley', [
+const panel = pocOverlay(isAscent ? 'World Construction — the ascent' : 'World Construction — the river valley', [
   `<b>${level.name}</b> (seed ${seed}, built in ${buildMs.toFixed(0)} ms, validated in ${validateMs.toFixed(0)} ms): ${counts}.`,
   `Validator: <b>${findings.length ? `${findings.length} finding(s) — V to list` : 'valid (0 findings)'}</b>`,
-  '<b>Tab</b>: play ↔ fly. Play = the real game here (ink renderers, HUD, ninja squads, both shoguns, fort gates); you start where the camera looks.',
-  'Play: W A S D move · mouse look (click to capture, Esc releases) · Space jump (jump onto a wall or tree to climb it) · Shift dodge (hold / X sprint) · C or Ctrl sneak / slide · F or left click sword (hold: spin) · R or right click shuriken · E assassinate · Q lock-on',
+  isAscent
+    ? '<b>Tab</b>: play ↔ fly. Play = the real game on the ascent (ink renderers, HUD, every squad and the four bosses — each a shogun stand-in until its module lands, arena gates); you start where the camera looks.'
+    : '<b>Tab</b>: play ↔ fly. Play = the real game here (ink renderers, HUD, ninja squads, both shoguns, fort gates); you start where the camera looks.',
+  'Play: W A S D move · mouse look (click to capture, Esc releases) · Space jump (jump onto a wall or tree to climb it) · sword: left click (hold to charge) · dodge: Shift (hold: sprint) · sneak: C / Ctrl · shuriken: E · assassinate: left click when prompted · lock-on: Q · abilities when unlocked: X Berserk, R Fire, F Phase',
   'Fly: W A S D move · mouse look · Space up · C down · hold Shift fast',
-  'Regions: 1–5 (village · river · pine terraces · bamboo cliffs · Heron Gate) · Shift+1 / Shift+2 / Shift+3 = 6 gorge · 7 plateau · 8 Kurokawa Keep (in play mode these teleport the player) · G: whole-valley overview',
+  isAscent
+    ? 'Stops: 1–5 (spawn grove · toll camp · shrine alley · mirror pond · lantern court) · Shift+1 / Shift+2 / Shift+3 = 6 thousand gates · 7 sunken shrine · 8 hilltop temple (in play mode these teleport the player) · G: overview · M: the route map'
+    : 'Regions: 1–5 (village · river · pine terraces · bamboo cliffs · Heron Gate) · Shift+1 / Shift+2 / Shift+3 = 6 gorge · 7 plateau · 8 Kurokawa Keep (in play mode these teleport the player) · G: whole-valley overview',
   'B: greybox view with markers + labels (T toggles labels) · V: validator findings',
-  'Greybox markers: black post = start · blue post = checkpoint · red cone = ninja (line = patrol) · gold block = shogun · yellow box = fort · orange = courtyard · green = entrance.',
-  'URL: ?view=1…8 or G, &cam=x,y,z,lookX,lookY,lookZ, &play=1 (&at=x,z[,yawDeg]), &grey=1, &v=1, &seed=N, &clean=1 (panel hidden)',
+  'Greybox markers: black post = start · blue post = checkpoint · red cone = ninja (line = patrol) · gold block = shogun / boss · yellow box = fort / arena · orange = courtyard · green = entrance.',
+  `URL: ${isAscent ? '?level=ascent (&map=1), ' : ''}?view=1…8 or G, &cam=x,y,z,lookX,lookY,lookZ, &play=1 (&at=x,z[,yawDeg]), &grey=1, &v=1, &seed=N, &clean=1 (panel hidden)`,
 ]);
 if (params.get('clean') === '1') panel.classList.add('hidden');
 
@@ -351,11 +377,11 @@ function drawOverlay(ctx: CanvasRenderingContext2D): void {
   // region names in the overview (both views); everything else only in the greybox view
   if (showLabels && (greybox || overview)) {
     const camP = stage.camera.position;
-    for (const r of REGIONS.filter((rr) => overview || Math.hypot(rr.focus.x - camP.x, rr.focus.z - camP.z) < 220)) label({ x: r.focus.x, y: ground(r.focus.x, r.focus.z) + (overview ? 40 : 22), z: r.focus.z }, `${r.id} · ${r.name}`, '#151515', true);
+    for (const r of regions.filter((rr) => overview || Math.hypot(rr.focus.x - camP.x, rr.focus.z - camP.z) < 220)) label({ x: r.focus.x, y: ground(r.focus.x, r.focus.z) + (overview ? 40 : 22), z: r.focus.z }, `${r.id} · ${r.name}`, '#151515', true);
     if (greybox && !overview) {
       const seen = new Set<number>();
       for (const e of level.spawns.enemies) {
-        if (e.kind === 'shogun') label({ ...e.pos, y: e.pos.y + 4 }, `SHOGUN ${e.id} (fort ${e.fortId})`, '#8a6400');
+        if (e.kind === 'shogun') label({ ...e.pos, y: e.pos.y + 4 }, `${(bossOf(e) ?? 'shogun').toUpperCase()} ${e.id} (${isAscent ? 'arena' : 'fort'} ${e.fortId})`, '#8a6400');
         else if (!seen.has(e.groupId)) {
           seen.add(e.groupId);
           label({ ...e.pos, y: e.pos.y + 3 }, `group ${e.groupId}`, '#b01010');
