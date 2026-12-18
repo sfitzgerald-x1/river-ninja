@@ -41,7 +41,9 @@ export type CharacterKind = 'player' | 'ninja' | 'shogun';
  *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
  *                (behind / above / flank) to strike — see GameEvents.teleport
  */
-export type NinjaClass = 'blade' | 'archer' | 'phantom';
+export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy';
+// 'heavy' — blue-armoured samurai foot soldier (user, 2026-12-18): heavy samurai armour, large two-handed katana (nōdachi),
+//           slow, heavy telegraphed attacks that cost 2 hearts (pips); guards fort fronts / gates. Not stealthy, not a climber.
 
 // ---------------------------------------------------------------------------
 // Body sizes (vertical capsule, feet at pos). Collision uses an axis-aligned box of
@@ -468,6 +470,9 @@ export interface GameEvents {
   playerDied: { pos: Vec3 };
   playerRespawn: { pos: Vec3 };
   checkpoint: { id: number; pos: Vec3 };
+  /** The player (re)enters the world: game start, checkpoint respawn. VFX draws the ink-swipe entrance at `pos`;
+   *  the player's CharacterView.presence ramps 0 → 1 over `duration` s (input locked meanwhile). */
+  playerSpawn: { pos: Vec3; yaw: number; reason: 'start' | 'respawn'; duration: number };
   lockOn: { targetId: number | null };
   /** Camera shake request (0..1 trauma). */
   shake: { trauma: number };
