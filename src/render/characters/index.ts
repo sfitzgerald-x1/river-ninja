@@ -318,13 +318,18 @@ export class InkCharacterRenderer implements CharacterRenderer {
   ready?: Promise<void>;
   // World lamps are attached before character init. Keep references, not a
   // frozen light sample: the shared lamp follows the nearest animated fire.
+  private hearths: T.PointLight[] = [];
   private lamps: T.PointLight[] = [];
   private lampPosition = new T.Vector3();
   private light(out: T.Vector4, v: CharacterView) {
     out.w = 0;
+    this.nearestLight(this.hearths, out, v);
+    if (!out.w) this.nearestLight(this.lamps, out, v);
+  }
+  private nearestLight(lights: T.PointLight[], out: T.Vector4, v: CharacterView) {
     let nearest = Infinity;
-    for (let i = 0; i < this.lamps.length; i++) {
-      const lamp = this.lamps[i];
+    for (let i = 0; i < lights.length; i++) {
+      const lamp = lights[i];
       if (!lamp.visible || lamp.intensity <= 0 || !lamp.parent) continue;
       const { x, y, z } = lamp.getWorldPosition(this.lampPosition);
       const d2 = (x - v.pos.x) ** 2 + (y - v.pos.y - 0.7) ** 2 + (z - v.pos.z) ** 2;
@@ -336,15 +341,9 @@ export class InkCharacterRenderer implements CharacterRenderer {
   }
   init(scene: T.Scene) {
     this.scene = scene;
-    this.lamps.length = 0;
-    let named = false;
+    this.hearths.length = this.lamps.length = 0;
     scene.traverse((o) => {
-      if (!(o instanceof T.PointLight)) return;
-      if (o.name === 'hearth-light') {
-        if (!named) this.lamps.length = 0;
-        named = true;
-      } else if (named) return;
-      this.lamps.push(o);
+      if (o instanceof T.PointLight) (o.name === 'hearth-light' ? this.hearths : this.lamps).push(o);
     });
     const generation = ++this.generation;
     this.ready = loadLibrary().then((lib) => {
@@ -461,7 +460,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   dispose() {
     this.actors.forEach((a) => a.dispose());
     this.actors.clear();
-    this.lamps.length = 0;
+    this.hearths.length = this.lamps.length = 0;
     this.generation++;
     this.library?.dispose();
     this.library = undefined;

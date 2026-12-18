@@ -46,10 +46,27 @@ export class Disciplines {
   }
 
   // Place at the grip *after* elbow IK, using the actual reachable wrist.
-  private hold(hand: T.Object3D, prop: T.Object3D, scale: number, x: number, y: number, z: number, roll = 0) {
+  private hold(
+    hand: T.Object3D,
+    prop: T.Object3D,
+    scale: number,
+    x: number,
+    y: number,
+    z: number,
+    roll = 0,
+    weight = 1,
+  ) {
     const direction = this.dir.set(x, y, z).normalize();
     this.point.setFromMatrixPosition(hand.matrixWorld).addScaledVector(direction, 0.059 * scale);
     this.rotation.setFromUnitVectors(axis, direction).multiply(this.twist.setFromAxisAngle(axis, roll));
+    if (weight < 1) {
+      // Blend from this sample's live socket, not a cached frame that a slow
+      // renderer can skip. Include the grip offset as well as the blade angle.
+      prop.matrixWorld.decompose(this.dir, this.twist, this.pole);
+      this.point.lerp(this.dir, 1 - weight);
+      this.rotation.slerp(this.twist, 1 - weight);
+      scale = this.pole.x + weight * (scale - this.pole.x);
+    }
     prop.matrixWorld.compose(this.point, this.rotation, this.pole.setScalar(scale));
   }
 
@@ -300,10 +317,14 @@ export class Disciplines {
       }
       if (roar) rig.parts.hood.matrixWorld.multiply(this.twistMatrix.makeRotationX(-0.48 * roar));
     } else if (v.ninjaClass === 'bandit') {
-      if (a === 'idle' || a === 'walk' || (a === 'standUp' && p >= 0.39)) {
-        // Raise the flat first; settle into the same grip as the first idle frame.
-        const take = a === 'standUp' ? smoothstep(0.39, 0.93, p) : 1;
-        this.hold(handR, sword, 0.645 + 0.075 * take, -0.717, -0.418 * take, 0.74 - 0.1 * take, 0.56 * take);
+      if (a === 'idle' || a === 'walk' || rig.ambushRise) {
+        const grip = rig.ambushRise ? smoothstep(0, 0.46, v.animTime) : 1;
+        this.hold(handR, sword, 0.72, -0.717, -0.418, 0.64, 0.56, grip);
+      } else if (a === 'standUp' && p > 0.29) {
+        // Take the flat before the seated pose lets go, then roll into guard.
+        const grip = smoothstep(0.29, 0.38, p);
+        const take = smoothstep(0.39, 0.93, p);
+        this.hold(handR, sword, 0.645 + 0.075 * take, -0.717, -0.418 * take, 0.74 - 0.1 * take, 0.56 * take, grip);
       }
     } else if (a === 'levitate' || a === 'cast') {
       // Master height is animated by mechanics, not motor velocity (vy

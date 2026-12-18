@@ -146,6 +146,7 @@ export class Rig {
   private secondary?: T.AnimationAction;
   private bow?: Bow;
   private seat?: CampSeat;
+  ambushRise = false;
   private heavy?: Heavy;
   readonly king?: KingStep;
   private contacts = new Contacts();
@@ -389,7 +390,7 @@ export class Rig {
     if (a === 'idle' && (this.variant === 'bandit' || this.boss)) return 'Idle_Loop';
     if (a === 'slideAttack' && v.animProgress >= 0.72) return 'Idle_Loop';
     if (a === 'sit') return 'GroundSit_Idle_Loop';
-    if (a === 'standUp') return 'GroundSit_Exit';
+    if (a === 'standUp') return this.ambushRise ? 'Idle_Loop' : 'GroundSit_Exit';
     if (this.motion?.rolling) return 'Roll';
     if (stroke(a)) return 'Sword_Idle';
     if (a === 'swipe') return light[v.comboIndex % 3];
@@ -494,7 +495,7 @@ export class Rig {
     // Use it during the dive; leave the compression and rise for impact.
     else if (a === 'dropAttack') seconds = 0.096 * smoothstep(0.55, 1, p) * clip.duration;
     else if (a === 'dropLand') seconds = (0.096 + 0.81 * smoothstep(0.055, 1, p)) * clip.duration;
-    else if (a === 'standUp') seconds = p * clip.duration;
+    else if (a === 'standUp') seconds = this.ambushRise ? v.animTime : p * clip.duration;
     else if (a === 'leapStrike') seconds = clip.duration * (0.065 + 0.16 * p);
     else if (this.contacts.clip) seconds = this.contacts.sample * clip.duration;
     else if (name.startsWith('Bow_')) {
@@ -553,7 +554,8 @@ export class Rig {
     // an interrupted slide. The plant schedule still follows attack time.
     const leavingSlide = this.sliding && a !== 'slide' && a !== 'slideAttack';
     if (!leavingSlide && (!this.motion?.continuing || this.motion.dodgeFraction(p) > 0)) {
-      const advance = dt / (this.motion?.rolling ? 0.037 : timed.has(a) ? 0.058 : 0.115);
+      // Road standUp holds progress at zero: rise from the actual crouch over the tell.
+      const advance = dt / (this.ambushRise ? 0.46 : this.motion?.rolling ? 0.037 : timed.has(a) ? 0.058 : 0.115);
       this.fade = Math.min(1, this.fade + (this.upper?.clipStep(advance) ?? advance));
     }
     // A delayed render may sample the action for the first time at impact.
@@ -709,12 +711,13 @@ export class Rig {
       const hand = s < 0 ? this.nodes.hand_r : this.nodes.hand_l;
       const wrist = this.point.setFromMatrixPosition(hand.matrixWorld);
       const goal = this.diff.set(0.245 * s, 0.285, this.scene.position.z - 0.117);
+      const pole = this.wallAxis.set(s, -0.65, 0);
       const reach = this.seat
-        ? this.seat.hand(goal, s)
+        ? this.seat.hand(goal, s, pole)
         : v.anim === 'sit'
           ? 1
           : 1 - smoothstep(0, 0.16, v.animProgress);
-      if (reach) this.contacts.solve(hand, wrist.lerp(goal, reach), false, this.wallAxis.set(s, -0.65, 0));
+      if (reach) this.contacts.solve(hand, wrist.lerp(goal, reach), false, pole);
       if (!fold) continue;
       const foot = s < 0 ? this.nodes.foot_r : this.nodes.foot_l;
       const ankle = this.point.setFromMatrixPosition(foot.matrixWorld);
@@ -890,6 +893,8 @@ export class Rig {
     if (throwing(v) && v.aim && (v.kind !== 'player' || Math.hypot(v.vel.x, v.vel.z) < 0.3)) this.yaw = yawOf(v.aim);
     if (v.ninjaClass === 'archer' && (drawingBow(v) || a === 'bowRelease') && v.aim) this.yaw = yawOf(v.aim);
     this.seat?.update(v, this);
+    this.ambushRise = a === 'standUp' && !!this.seat && !this.seat.active;
+    const seated = a === 'sit' || (a === 'standUp' && !this.ambushRise);
     this.contacts.update(v, this.yaw);
     if (this.ground || this.guard) this.scene.quaternion.identity();
     this.guard?.update(v, dt, this.scale);
@@ -937,7 +942,7 @@ export class Rig {
     const retain = technique ? 1 : 1 - this.fade;
     this.scene.position.y += retain * this.strokeY;
     this.scene.position.z += retain * this.strokeZ;
-    if (a === 'sit' || a === 'standUp') {
+    if (seated) {
       this.scene.position.z += 0.197 * (a === 'sit' ? 1 : 1 - smoothstep(0.31, 0.61, v.animProgress));
       if (this.seat) {
         this.tilt(this.seat.chest, this.seat.head);
@@ -1070,9 +1075,9 @@ export class Rig {
     }
     if (throwing(v) && v.aim) this.groundedAim(v);
     if (v.height < 1.35 || swept || a === 'slideAttack') this.parts.sash.matrixWorld.makeScale(0, 0, 0);
-    if (a === 'sit' || a === 'standUp') this.seated(v);
+    if (seated) this.seated(v);
     if (dive) this.plunge(v);
-    else if (this.drawn && (a === 'sit' || a === 'standUp')) this.restingBlade(v);
+    else if (this.drawn && seated) this.restingBlade(v);
     else if (this.drawn && !momentumCut) this.blade();
     else this.parts.sword.matrixWorld.makeScale(0, 0, 0);
     if (this.drawn && (a === 'chargeWindup' || a === 'chargeSpin')) {

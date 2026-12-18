@@ -98,6 +98,68 @@ it.each([30, 60, 144])('keeps four distinct camp gestures continuous through a r
   for (const rig of rigs) rig.dispose();
 });
 
+it.each([105, 106, 107, 108])(
+  'hands off the seated cleaver continuously, including skipped samples (seat %i)',
+  (id) => {
+    const world = setupCamp([spawn(id, at(0, 0, 0), 0, { rest: 'sit' })], at(14, 0, 7));
+    world.step();
+    const v = world.enemies[0].view();
+    v.animTime = 1.8;
+    const dense = new Rig(library, 'ninja', 'bandit');
+    const skipped = new Rig(library, 'ninja', 'bandit');
+    for (const r of [dense, skipped]) r.pose(v, FIXED_DT);
+    v.anim = 'standUp';
+    const sample = (r: Rig, p: number, previous: number) => {
+      v.animProgress = p;
+      v.animTime = p * 0.7;
+      r.pose(v, (p - previous) * 0.7);
+      return new Vector3(0, 0.292, 1.106).applyMatrix4(r.parts.sword.matrixWorld);
+    };
+    let last = 0;
+    for (let i = 1; i <= 14; i++) {
+      for (const r of [dense, skipped]) sample(r, i * 0.025, last);
+      last = i * 0.025;
+    }
+    const before = sample(dense, 0.38999, last);
+    const after = sample(dense, 0.39001, 0.38999);
+    expect(before.distanceTo(after)).toBeLessThan(0.0002);
+    // Skip directly from 35% to 45%: the grip must depend on progress, not on
+    // having rendered a particular intermediate pose.
+    const end = sample(dense, 0.45, 0.39001);
+    expect(end.distanceTo(sample(skipped, 0.45, last))).toBeLessThan(0.0002);
+    dense.dispose();
+    skipped.dispose();
+  },
+);
+
+it.each([102, 111])('rises from road cover without the seated clip or camp props (ambusher %i)', (id) => {
+  const trigger = at(0, 0, 5);
+  const world = setupCamp([spawn(id, at(0, 0, 0), 0, { ambush: { at: trigger, radius: 1 } })], at(0, 0, 9));
+  const rig = new Rig(library, 'ninja', 'bandit');
+  world.step();
+  const v = world.enemies[0].view();
+  expect(v.anim).toBe('crouch');
+  rig.pose(v, FIXED_DT);
+  const { hood, bow, arrow } = rig.parts;
+  const initial = hood.matrixWorld.elements[13];
+  Object.assign(world.player.pos, trigger);
+  let frames = 0;
+  for (let i = 0; i < 40; i++) {
+    world.step();
+    const rise = world.enemies[0].view();
+    if (rise.anim !== 'standUp') break;
+    frames++;
+    expect(rise.animProgress).toBe(0);
+    rig.pose(rise, FIXED_DT);
+    expect(bow.matrixWorld.determinant()).toBe(0);
+    expect(arrow.matrixWorld.determinant()).toBe(0);
+    expect(hood.matrixWorld.elements[13]).toBeGreaterThan(initial - 0.05);
+  }
+  expect(frames).toBeGreaterThan(30);
+  expect(hood.matrixWorld.elements[13]).toBeGreaterThan(initial + 0.2);
+  rig.dispose();
+});
+
 it.each([30, 60])('plants a rendered King boot through live flurry → recovery → walk at %i Hz', (hz) => {
   const terrain = (x: number) => 0.3 * x;
   const world = setupReal(

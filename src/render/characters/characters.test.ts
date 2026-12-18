@@ -2928,8 +2928,23 @@ describe('3D character renderer', () => {
       lamp.intensity = 4;
       renderer.sync([v], FIXED_DT, 2);
       expect(light.w).toBeCloseTo(0.42);
-      group.position.z = 10;
+      // The nearest usable fallback must survive init, even if it was visited
+      // before the named lamp. No new traversal when the hearth goes dark.
+      other.position.set(1.5, 0.7, 0);
+      lamp.intensity = 0;
       renderer.sync([v], FIXED_DT, 3);
+      expect(light.x).toBe(2.5);
+      expect(light.w).toBeCloseTo(0.75);
+      lamp.intensity = 8;
+      lamp.position.z = 10;
+      renderer.sync([v], FIXED_DT, 4);
+      expect(light.w).toBeCloseTo(0.75);
+      lamp.position.z = 0;
+      renderer.sync([v], FIXED_DT, 5);
+      expect(light.x).toBe(2);
+      expect(light.w).toBeCloseTo(0.84);
+      group.position.z = 10;
+      renderer.sync([v], FIXED_DT, 6);
       expect(light.w).toBe(0);
       renderer.dispose();
     },
