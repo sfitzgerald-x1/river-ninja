@@ -40,3 +40,5 @@ Right hand on the mouse (look / aim); everything else is under the left hand.
 ## Development
 
 See [AGENTS.md](AGENTS.md) for architecture, the interface contract, file ownership and validation.
+
+Character animation: Quaternius Universal Animation Library 1+2 (CC0) — see `public/models/LICENSE-UAL.txt`.

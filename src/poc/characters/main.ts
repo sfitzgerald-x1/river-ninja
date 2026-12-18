@@ -284,6 +284,9 @@ function view(kind: CharacterKind, i: number): CharacterView {
 }
 const kinds: CharacterKind[] = ['player', 'ninja', 'shogun'];
 const names = ['River Ninja', 'Red Ninja', 'Shogun'];
+const lineup = [0, 1, 2],
+  pair = [0, 2],
+  solo = lineup.map((i) => [i]);
 const target = new T.Vector3();
 let previous = 0;
 function frame(now: number) {
@@ -291,14 +294,10 @@ function frame(now: number) {
   previous = now;
   time += dt;
   const paired = fitting && !running && focus < 0;
-  const views = kinds
-      .filter((kind) => (running ? kind === 'player' : !paired || kind !== 'ninja'))
-      .map((kind) => view(kind, kinds.indexOf(kind))),
-    selected = views[running ? 0 : focus];
+  const indices = running ? solo[0] : paired ? pair : focus >= 0 ? solo[focus] : lineup;
+  const views = indices.map((i) => view(kinds[i], i));
+  const selected = indices.length === 1 ? views[0] : undefined;
   for (const ring of rings) ring.visible = paired;
-  views.forEach((v) => {
-    shade[v.id - 1].position.set(v.pos.x, 0, v.pos.z);
-  });
   const contact =
     selected && ['wallRun', 'wallRunUp', 'wallSlide', 'climb'].includes(selected.anim) && selected.wallNormal;
   wall.visible = !!contact;
@@ -307,11 +306,16 @@ function frame(now: number) {
     wall.position.y += 0.83;
     wall.rotation.y = yawOf(contact);
   }
-  shade.forEach((s, i) => (s.visible = !contact && views.some((v) => v.id === i + 1 && (!selected || selected === v))));
-  cast.sync(selected ? [selected] : views, dt, time);
+  for (const s of shade) s.visible = false;
+  for (const v of views) {
+    const s = shade[v.id - 1];
+    s.visible = !contact;
+    s.position.set(v.pos.x, 0, v.pos.z);
+  }
+  cast.sync(views, dt, time);
   const release = (v: CharacterView) => (v.kind === 'player' ? 0.1 / 0.45 : 0);
   const stars = views
-    .filter((v) => v.anim === 'throw' && (!selected || v === selected) && v.animProgress >= release(v))
+    .filter((v) => v.anim === 'throw' && v.animProgress >= release(v))
     .map((v) => {
       const f = forwardFromYaw(v.yaw),
         d = 0.74 + (v.animProgress - release(v)) * 4;
@@ -329,7 +333,7 @@ function frame(now: number) {
   const b = selected?.kind === 'shogun';
   target.set(
     selected?.pos.x ?? 0,
-    running ? 1.08 + selected.pos.y * 0.52 : selected ? (b ? 1.32 : 0.796) : 1.241,
+    running ? 1.08 + views[0].pos.y * 0.52 : selected ? (b ? 1.32 : 0.796) : 1.241,
     selected?.pos.z ?? 0,
   );
   camera.fov = 33;
@@ -341,7 +345,7 @@ function frame(now: number) {
   const angle =
     orbit +
     (running
-      ? selected.yaw - flip - 2.205
+      ? views[0].yaw - flip - 2.205
       : contact
         ? wall.rotation.y + (selected.anim === 'wallRun' ? 0.68 : 1.18)
         : 0);
@@ -362,7 +366,7 @@ function frame(now: number) {
     );
   }
   views.forEach((v, i) => {
-    if (paired || running || (selected && (selected !== v || zoom < 0.93))) return;
+    if (paired || running || (selected && zoom < 0.93)) return;
     const p = stage.project(v.pos);
     const x = selected ? stage.width * 0.5 : p.x,
       y = stage.height * (selected ? 0.825 : 0.797);
@@ -373,7 +377,7 @@ function frame(now: number) {
       return;
     c.fillStyle = '#201e21';
     c.font = `${stage.width < 740 ? 16 : 24}px Georgia`;
-    c.fillText(names[i], x, y);
+    c.fillText(names[indices[i]], x, y);
     c.fillStyle = '#ab2316';
     c.font = '11px system-ui';
     c.letterSpacing = '2px';
