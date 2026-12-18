@@ -22,12 +22,12 @@
 // CONTROLS (user rule): every action is on the left hand or a mouse button. Mechanics read only logical actions from
 // ctx.input (core/input.ts owns the bindings): dodge = Shift PRESS (still held ≥ MOVE.sprintHold → sprint), sprint = X,
 // sneak / slide = C or Ctrl, attack = LMB / F, throw = RMB / R, interact (assassinate) = E, lock = Q / MMB.
-import type { Actor, AnimState, ControlCue, GameEvents, ProjectileLike, SimContext } from '../../core/contract';
+import type { AbilityId, AbilityView, Actor, AnimState, ControlCue, GameEvents, ProjectileLike, SimContext } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Vec3 } from '../../core/math';
 import type { ShurikenFactory } from './enemy';
 import type { PlayerCamera, StealthProfile } from './perception';
-import { MOVE } from './tuning';
+import { COMBAT, MOVE } from './tuning';
 
 /** Coarse locomotion mode of the motor — what combat needs to know. The motor may have finer internal states. */
 export type MotorMode =
@@ -67,6 +67,8 @@ export interface MotorView {
   readonly sprinting: boolean;
   /** Dodge / air-dash i-frames are active. */
   readonly dodgeInvulnerable: boolean;
+  /** Optional: the feet rest on a non-walkable (steep) slope this step — the body is about to slide (combat ends a dive on it). */
+  readonly steepContact?: boolean;
   /** Running on the water surface (mode stays 'ground'). Optional: motors without water never set it. */
   readonly skimming?: boolean;
   /**
@@ -90,6 +92,19 @@ export const canAttackIn = (m: MotorMode): boolean => m === 'ground' || m === 'a
  */
 export const canStartAttack = (motor: Pick<MotorView, 'mode' | 'modeTime'>): boolean =>
   canAttackIn(motor.mode) || (motor.mode === 'dodge' && motor.modeTime >= MOVE.dodgeCancelFrom - 1e-9);
+/**
+ * May a SPRINT ATTACK start (COMBAT.sprintAttack)? Grounded, sprinting at speed. Combat also requires the sprint to
+ * have lasted `minSprint` (it tracks that itself from `sprinting`).
+ */
+export const canSprintAttack = (motor: Pick<MotorView, 'mode' | 'grounded' | 'sprinting' | 'vel'>): boolean =>
+  motor.mode === 'ground' && motor.grounded && motor.sprinting && Math.hypot(motor.vel.x, motor.vel.z) >= COMBAT.sprintAttack.minSpeed;
+/**
+ * May a SLIDE ATTACK start (COMBAT.slideAttack)? Only out of a real slide that is still moving. The motor — seeing a
+ * directive with `anim.anim === 'slideAttack'` while in its slide mode — ends the slide on the same step and hands
+ * the body to combat (as for a swipe started in a dodge's tail); it does not call interrupt('parkour') for it.
+ */
+export const canSlideAttack = (motor: Pick<MotorView, 'mode' | 'modeTime' | 'vel'>): boolean =>
+  motor.mode === 'slide' && motor.modeTime >= COMBAT.slideAttack.minSlideTime - 1e-9 && Math.hypot(motor.vel.x, motor.vel.z) >= COMBAT.slideAttack.minSpeed;
 /** Modes in which a shuriken may be thrown: ground, air, slide, wall run and swim — not while both hands are busy
  *  (climbing, hanging from a ledge, sliding down a wall, mantling) or during a dodge / air dash / hurt / death. */
 export const canThrowIn = (m: MotorMode): boolean =>
@@ -142,10 +157,24 @@ export interface MotorDirective {
   setVelXZ?: { x: number; z: number };
   /** One-shot: replace vertical velocity before moving (pogo, plunge). */
   setVelY?: number;
-  /** One-shot: teleport feet here if the body fits (assassination snap). Motor ignores it when blocked. */
+  /** One-shot: teleport feet here if the body fits (assassination snap, the WARP ability). Motor ignores it when blocked. */
   snapTo?: Vec3;
-  /** Combat-granted invulnerability this step (assassination). */
+  /** One-shot: start a dodge this step exactly as if the dodge key had just been pressed (combat's late-lock dodge buffer). Subject to `allowDodge`. */
+  dodgeNow?: boolean;
+  /** Combat-granted invulnerability this step (assassination, warp i-frames, BERSERK: also no hitstun / knockback — the Player skips its hurt reaction entirely while set). */
   invulnerable?: boolean;
+  /**
+   * BERSERK is active this step: the Player refuses every hit (no damage, hitstun, knockback or stagger: receiveHit
+   * returns not-applied, so the attacker's hit "deflects"), ignores burn ticks, pays no pip for a hazard return, and
+   * publishes CharacterView.berserk. Implies `invulnerable`.
+   */
+  berserk?: boolean;
+  /**
+   * PHASE (still) is active this step: the Player publishes StealthProfile { hidden, untargetable, phased: true,
+   * noiseRadius 0 } (so it also passes through bodies), CharacterView.presence 0.25 and CharacterView.phased. Damage
+   * can still land (area attacks, fire): combat ends the phase on the Player's interrupt('hurt').
+   */
+  phased?: boolean;
   /** Extra noise radius this step (sword swing), merged into StealthProfile.noiseRadius by the Player. */
   noise?: number;
   /**
@@ -195,6 +224,13 @@ export interface CombatHud {
   lockOn: Vec3 | null;
   /** Combat's control cues this step: attack, charge, throw, lockOn, switchTarget, assassinate, plunge, cutArrow, dodge. */
   affordances?: ControlCue[];
+  /**
+   * Chest of the enemy a throw would go to RIGHT NOW (the lock-on target, else the auto-target), or null — only while
+   * a throw is possible (ammo, cooldown, mode). The HUD marks it (HudView.throwTarget).
+   */
+  throwTarget?: Vec3 | null;
+  /** The boss abilities, always all three in ABILITY_ORDER (HudView.abilities); absent = no ability system. */
+  abilities?: AbilityView[];
 }
 
 export type InterruptReason = 'hurt' | 'dead' | 'respawn' | 'dodge' | 'parkour';
@@ -210,6 +246,14 @@ export interface PlayerCombatModule {
    */
   interrupt(reason: InterruptReason): void;
   hud(): CombatHud;
+  /** Optional (THE RUN, plan §11): unlock a boss ability (idempotent). */
+  grantAbility?(id: AbilityId): void;
+  /** Optional: lock every ability again and clear their cooldowns (a new run). */
+  clearAbilities?(): void;
+  /** Optional: the unlocked abilities, in ABILITY_ORDER. */
+  abilities?(): readonly AbilityId[];
+  /** Optional: refill shurikens and clear ability cooldowns (the shrine bell). */
+  refill?(): void;
 }
 
 /**
@@ -258,6 +302,14 @@ export interface PlayerActor extends Actor {
    * spawn event emitted before the first fixed step is not lost; idempotent per bus.
    */
   bindEvents?(events: EventBus<GameEvents>): void;
+  /**
+   * Optional (THE RUN): the shrine bell. The GAME calls these when the player rings a bell and emits
+   * `abilityUnlocked` itself: `grantAbility` forwards to the combat module; `restore` sets HP to full and calls
+   * combat's `refill`; `clearAbilities` starts a new run (the game calls it with the run reset).
+   */
+  grantAbility?(id: AbilityId): void;
+  clearAbilities?(): void;
+  restore?(ctx: SimContext): void;
 }
 
 export const isPlayerActor = (a: Actor | null | undefined): a is PlayerActor =>
