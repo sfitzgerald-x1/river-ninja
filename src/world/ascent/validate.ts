@@ -13,6 +13,7 @@ import { ASCENT, stop } from './layout';
 import { inCorridor } from './relief';
 import { beyondSeal, reachClosure, type Closure, type CNode } from './closure';
 import { lineProblems } from './lines';
+import { validateWater, withFalls } from '../water';
 
 /** Archer lookouts (src/mechanics/shared/tuning.ts ARCHER.maxRange; ≤ 8 points by ruling); chest = 0.6 × body height. */
 export const WATCH = { maxRange: 30, maxPoints: 8, chest: 1.02 } as const;
@@ -343,7 +344,7 @@ export function restingProblems(level: Level, phys: PhysicsWorld): string[] {
   return out;
 }
 
-/** The river never folds: every flowing reach descends (never rising downstream) at ≤ 10° per segment, and every
+/** (Superseded in validateAscent by the terrain coder's `validateWater`; kept for its tests.) The river never folds: every flowing reach descends (never rising downstream) at ≤ 10° per segment, and every
  *  height change between consecutive reaches is exactly one `Fall` (lip at the upper reach's end, foot at the lower's
  *  start). */
 export function riverProblems(level: Level): string[] {
@@ -557,7 +558,7 @@ export function validateAscent(level: Level, opts: ValidateOptions = {}): string
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...riverProblems(level), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;
