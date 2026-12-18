@@ -240,6 +240,7 @@ export function roninFight(kind: RoninBot, seed: number, opts: { phantoms?: numb
     const exposedNow = r.alive() && !!r.view().exposed;
     for (let k = plans.length - 1; k >= 0 && !plan; k--) {
       const pl = plans[k];
+      if (kind === 'second' && pl.src === 'evade') continue; // (the second-hit bot answers an arrival with its shuriken)
       if (now >= pl.P + Math.min(pl.err, 0) - 1e-9 && now <= pl.P + pl.W) plan = pl;
     }
     if (plan && !exposedNow && now > plan.P + 0.15) plan = undefined; // the moment did not happen (interrupted)
@@ -292,14 +293,18 @@ export function roninFight(kind: RoninBot, seed: number, opts: { phantoms?: numb
       }
       return aimedAt(p, openPh, []);
     }
-    // the "second hit": force an evade with a shuriken, then throw again at the arrival (inside the exposed window)
+    // the "second hit" — only what a player SEES: a Ronin standing or walking without the exposed glow gets a shuriken
+    // (it forces his evade); when the bot SEES him reappear (the evade's arrival: a rule-1 cue, its own reaction and
+    // miss), a second shuriken at the arrival, which lands inside the exposed window
     if (kind === 'second' && r.alive() && n - lastThrow >= 20) {
-      const st = r.debug().state;
-      if (r.debug().poised && st === 'idle' && distXZ(p.pos, r.pos) < 12) {
+      const v = r.view();
+      const ev = plans.filter((q) => q.src === 'evade' && !q.missed && now >= q.P + q.err - 1e-9 && now <= q.P + q.W).pop();
+      if (ev && ev.started === undefined) {
+        ev.started = now;
         lastThrow = n;
         return aimedAt(p, r, [], ['throw']);
       }
-      if (st === 'evade' && r.debug().stateT >= RONIN.evade.time * 0.5) {
+      if (!v.exposed && (v.anim === 'idle' || v.anim === 'walk') && distXZ(p.pos, r.pos) < 12) {
         lastThrow = n;
         return aimedAt(p, r, [], ['throw']);
       }
