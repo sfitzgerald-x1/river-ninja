@@ -683,7 +683,7 @@ export const ABILITY = {
     duration: 5, // s INVINCIBLE: no damage, no hitstun, no knockback, no stagger, no burn ticks; hits on him "deflect"
     cooldown: 30, // s, counted from the PRESS (ruled: up 5 s in every 30; AbilityView.active shows the 5 s, cooldown the rest)
     damageMul: 1, // no damage boost per hit
-    attackRate: 2, // user: "Berserk should also up your rate of attack by double" — every timed part of a MELEE swing (start-up, active, recovery, the heavy's charge time) runs at this rate while Berserk is active; damage per hit unchanged; the input buffer stays in real seconds; throws, Fire casts, dodges and movement are not sped up
+    attackRate: 2, // user: "Berserk should also up your rate of attack by double" · scope answered 17:27: "Also throws and Fire" — while Berserk is active every timed part of an ATTACK runs at this rate: melee swings (start-up, active, recovery, the heavy's charge time), the shuriken throw's wind-up and recovery, the Fire cast's start-up and cooldown between casts, and Fire's hold-to-charge times (level 2 at 0.5 s, level 3 at 0.875 s). Damage per hit unchanged; the input buffer stays in real seconds; shuriken and Fire charge REFILL rates, dodges and movement are not sped up
     hazardReturn: true, // deep water / kill plane still return him to safe ground — without costing a pip
   },
   fire: {
@@ -722,13 +722,15 @@ export const ABILITY = {
     // USER (17:08 / 17:09): "you get unlimited phase forward and you can even use it mid air to move forward. If used
     // while stationairy, it makes you disappear for 15 seconds and you become undetectable. You break it if you
     // attack/assassinate from the invisible mode" · "the invisible mode from phase will be the only part that has
-    // charge now". So: the directional step is FREE (ground and air); ONE charge, spent only by the invisibility.
+    // charge now" · (17:28) "lets limit to two phases in the air for each jump". So: the directional step is FREE — unlimited
+    // on the ground, `airSteps` per airborne period; ONE charge, spent only by the invisibility (which ends on an
+    // attack or on taking damage: "Attacking or taking damage ends it").
     recharge: 10, // s after the END of an invisibility the charge is full again (one cycle: up to 15 + 10 s)
     stickDeadzone: 0.3, // stick beyond this → directional phase; inside it → still phase
     // --- directional: an instant ink-swipe teleport, FREE ---
     stepCost: 0,
     stepLockout: 0.5, // s between two steps (my lever, not a user number): 6 m per 0.5 s = 12 m/s, just under sprint (12.5), so stepping is a dodge and a gap-crosser, not a faster way to run
-    airSteps: Infinity, // per airtime: unlimited (the lockout applies). An air step carries him `distance` forward and KEEPS his vertical speed: it never adds height, never cancels a fall, never restores the double jump or the air dash
+    airSteps: 2, // user (17:28): "lets limit to two phases in the air for each jump" — at most this many steps per AIRBORNE PERIOD (not per jump press: a double jump adds none); refilled by whatever restores the air dash (dry ground, a finished mantle, a wall run / cling, a ledge grab, starting a swim). On the ground steps stay unlimited (the lockout applies). An air step carries him `distance` forward and KEEPS his vertical speed: it never adds height, never cancels a fall, never restores the double jump or the air dash
     distance: 6, // m in the stick direction (camera-relative)
     minDistance: 1.5, // shortened below this by geometry → refused (no charge spent)
     vanish: 0.1, // s gone (`presence` 0; `teleport` vanish / appear events)
