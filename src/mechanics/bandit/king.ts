@@ -24,7 +24,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, clamp, distXZ, forwardFromYaw, rightFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { squadFor, Steering, type Squad } from '../enemies';
-import { armourMul, deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
+import { armourMul, deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo, isThrownHit } from '../shared/damage';
 import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type EnemyFactory, type ShurikenFactory } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
@@ -32,7 +32,7 @@ import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, BANDIT_KING, COMBAT, MOVE } from '../shared/tuning';
 import { BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
-import { addActor, contactAllowed, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
+import { addActor, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
 
 const K = BANDIT_KING;
 export const KING_R = K.radius;
@@ -69,13 +69,21 @@ export const KING_AI = {
   // flurry
   flurryStart: 3.5, // m (centre to centre): close enough to flurry
   flurryActive: 0.1, // s of each swing's active frames
-  flurryStep: 0.7, // m stepped forward with each swing (kinematic, footing-checked)
+  flurryStep: 0.7, // (unused since K8b: no step during the active frames) — kept for the debug readout
+  // K8b CONTACT REACH: the flurry's damage follows the blades (BANDIT_KING.flurry.range); he closes the distance with
+  // FOOTWORK during the tell and each re-tell — front-loaded, then planted for the swing
+  footwork: true, // K8b on (false: the K8a flurry — a 0.7 m slide during each swing's active frames; the bench's "before")
+  flurryStepIn: 1.2, // m he may step in per swing (the tell before the first, each re-tell before the next)
+  flurryStepSpeed: 6.0, // m/s at the push-off (front-loaded: slowing as the step's budget is spent)
+  flurryStandInset: 0.5, // m inside the blade reach he wants to stand (centre to the player's centre)
+  flurryContact: 1.25, // m centre to centre: body contact (his 0.8 + the player's 0.35) + 0.1 — never closer
   flurryTurn: 2.4, // rad/s tracking during the first tell and the re-tells
   flurryHeight: 2.4, // m the wedge reaches above his feet
   // charge
   chargeSubstep: 0.2,
   chargeMaxDrop: 0.8, // m: a lower drop ahead is an edge (he stops at the lip and teeters: ledgeTeeter; only a SOLID gives the full stun)
-  ledgeTeeter: 1.0, // s 'stagger' at a ledge's lip (a wall: K.charge.wallStun 1.6 s at × stunDamageMul; the teeter: × 1)
+  chargeContactMargin: 0.1, // m beyond his body radius the charge connects (K8b.1: body contact, no phantom reach)
+  ledgeTeeter: 1.0, // s 'stagger' at a ledge's lip (a wall: K.charge.wallStun 1.6 s); both at × stunDamageMul (K8b)
   chargeKnockback: 14, // m/s down-range
   chargeLift: 0.3,
   chargeMinLaneClear: 3, // m: he only charges down a lane that is clear at least this far
@@ -273,8 +281,9 @@ export class BanditKing implements BossActor {
 
   // ---------------------------------------------------------------- Actor basics
   bounds(): Box3 {
-    return bodyBox({ pos: this.pos, radius: KING_R, height: KING_H });
+    return this.boundsMemo.get(this.pos, KING_R, KING_H);
   }
+  private readonly boundsMemo = new BoundsMemo();
   alive(): boolean {
     return this.health.alive;
   }
@@ -324,13 +333,14 @@ export class BanditKing implements BossActor {
     const fromPlayer = !!p && p.id === hit.attackerId;
     // CHIP FROM COVER (K8a.4): once armed — and while a chip-timeout reset is latched (K8a.5) — thrown projectiles are cut
     // out of the air (shared delivery emits `deflect`)
-    if (fromPlayer && hit.kind === 'shuriken' && ((this.engaged && this.deflectArmed) || this.resetLatched)) return { applied: false, damage: 0, killed: false };
+    if (fromPlayer && isThrownHit(hit) && ((this.engaged && this.deflectArmed) || this.resetLatched)) return { applied: false, damage: 0, killed: false };
     // anything else that reaches him (a blade: the player came to him) ends the latch: the fight starts
-    if (fromPlayer && this.resetLatched) this.resetLatched = false;
+    // (K8b.3: a REAL melee blow — not a thrown hit, not a burn tick of the player's fire, whose damage still applies)
+    if (fromPlayer && this.resetLatched && !isThrownHit(hit) && !isBurnTick(hit)) this.resetLatched = false;
     // AMBUSH: the first hit (not a shuriken) on an unaware King from behind or from above
     let dmgMul = 1;
     let poiseMul = 1;
-    if (fromPlayer && !this.engaged && !this.ambushUsed && hit.kind !== 'shuriken') {
+    if (fromPlayer && !this.engaged && !this.ambushUsed && !isThrownHit(hit)) {
       const above = hit.kind === 'drop' || p!.pos.y >= this.pos.y + KING_H - 0.3;
       const f = forwardFromYaw(this.yaw);
       const dx = p!.pos.x - this.pos.x;
@@ -351,8 +361,11 @@ export class BanditKing implements BossActor {
     const big = poiseOf(hit) >= K.armourBreakPoise || hit.kind === 'drop';
     const openMul = this.state === 'stun' ? this.stunMul : this.isOpen() || big || dmgMul > 1 ? 1 : armourMul(hit, K.guardedTakenMul);
     const r = this.health.damage(raw * armourMul(hit, K.damageTakenMul) * openMul * dmgMul);
-    this.vel.x += hit.knockback.x * KING_AI.knockbackTakenMul;
-    this.vel.z += hit.knockback.z * KING_AI.knockbackTakenMul;
+    // a thrown hit's push (a shuriken, the Fire bolt and its burst) never moves him: poise only
+    if (!isThrownHit(hit)) {
+      this.vel.x += hit.knockback.x * KING_AI.knockbackTakenMul;
+      this.vel.z += hit.knockback.z * KING_AI.knockbackTakenMul;
+    }
     if (fromPlayer) this.know(p!.pos, ctx.time);
     if (fromPlayer && r.damage > 0 && !this.isPhased(p!)) this.freshEvidence(ctx, p!);
     this.engage(ctx);
@@ -517,6 +530,8 @@ export class BanditKing implements BossActor {
   update(ctx: SimContext): void {
     const dt = ctx.dt;
     this.now = ctx.time;
+    this.stepFrom = { ...this.pos };
+    this.stepDt = dt;
     if (!this.placed) {
       this.placed = true;
       placeOnGround(ctx.physics, this.pos, KING_R);
@@ -829,6 +844,19 @@ export class BanditKing implements BossActor {
       const pick = this.choose(ctx, at, d);
       if (pick && this.startAttack(ctx, pick, at)) return;
     }
+    // the flurry cannot reach from here (cover / a body / an edge between): REPOSITION round it to a spot whose step-in
+    // reaches (K8b.2) — never another flurry from the same spot
+    if (this.flurryBlocked && d <= KING_AI.flurryStart + 1.5) {
+      if (!this.flankGoal || ctx.time >= this.flankUntil) {
+        this.flankGoal = this.findSpot(ctx, at, [1.6, 2.1, 2.8, 3.4], (q) => distXZ(q, this.pos) > 0.4 && this.flurryReaches(ctx, at, q));
+        this.flankUntil = ctx.time + 1.0;
+      }
+      if (this.flankGoal) {
+        this.walkTo(ctx, this.flankGoal, 0.3);
+        this.wantYaw = yawToward(this.pos, at);
+        return;
+      }
+    } else this.flurryBlocked = false;
     if (d > KING_AI.stopDistance) this.walkTo(ctx, at, KING_AI.stopDistance);
   }
 
@@ -916,8 +944,22 @@ export class BanditKing implements BossActor {
     // the variety rule gives way when it would leave him with nothing to do (he never stands idle for long)
     const ok = (a: KingAttack) => this.idleT >= K.idleRelax || !(this.history.length >= 2 && this.history[0] === a && this.history[1] === a);
     const opts: [KingAttack, number][] = [];
-    // in his face he always flurries (rash: no variety rule up close — standing there to be hit is no option)
-    if (d <= KING_AI.flurryStart) return 'flurry';
+    // in his face he always flurries (rash: no variety rule up close — standing there to be hit is no option) — but only
+    // when its step-in can bring the first swing within reach (K8b.2: cover, a body or an edge between → he moves)
+    if (d <= KING_AI.flurryStart) {
+      // facing first (K8b.3): if the tell's turn cannot bring the wedge onto the target by the first swing, he turns
+      // and commits on a later decision (approach turns him at his walking turn rate)
+      if (!this.flurryFacesInTime(at)) {
+        this.wantYaw = yawToward(this.pos, at);
+        return null;
+      }
+      if (this.flurryReachesCached(ctx, at)) {
+        this.flurryBlocked = false;
+        this.flankGoal = null;
+        return 'flurry';
+      }
+      this.flurryBlocked = true;
+    }
     const losChest = ctx.player ? ctx.physics.lineOfSight(this.chest(), chestOf(ctx.player)) : false;
     if (d >= K.charge.minRange && ok('charge') && this.chargeLaneOk(ctx, at)) opts.push(['charge', 0.5]);
     // the leap only at a player he PERCEIVES now (never at a stale last-known spot: its ring could not reach him)
@@ -965,12 +1007,17 @@ export class BanditKing implements BossActor {
     if (!this.echoes.canAll(sq, times)) return false;
     this.echoes.reserve(sq, times);
     this.attack = a;
+    this.stepInLeft = a === 'flurry' ? KING_AI.flurryStepIn : 0;
     this.idleT = 0;
     this.chargeSecond = second;
     this.swingIdx = 0;
     this.once = new HitOnce();
     this.atLastKnown = !this.perceived;
     this.wantYaw = yawToward(this.pos, at);
+    // the tell starts from a standstill: no approach velocity carries into it (the step-in is the only travel, K8b.1)
+    this.vel.x = 0;
+    this.vel.z = 0;
+    this.wish = { x: 0, z: 0 };
     this.setState('tell', tell);
     const kind = a === 'charge' ? 'rush' : a === 'flurry' ? 'slash' : a === 'chop' ? 'slam' : 'throw';
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind, duration: tell });
@@ -989,6 +1036,7 @@ export class BanditKing implements BossActor {
     const at = this.aimPoint(ctx);
     if (at && !(this.lostAt !== null && this.atLastKnown === false && false)) this.wantYaw = yawToward(this.pos, at);
     if (this.attack === 'charge') this.planLane(ctx);
+    if (this.attack === 'flurry' && at) this.stepIn(ctx, at);
     if (this.stateTime < this.stateLen - 1e-9) return;
     switch (this.attack) {
       case 'charge':
@@ -1128,10 +1176,16 @@ export class BanditKing implements BossActor {
     if (Number.isFinite(g.y) && Math.abs(g.y - this.pos.y) <= KING_AI.chargeMaxDrop) this.pos.y = g.y;
     this.chargeLeft -= lim.dist;
     this.vel = { x: f.x * K.charge.speed, y: 0, z: f.z * K.charge.speed };
-    // the horns: his front sweeps the lane from where this step began to where it ended
+    // BODY CONTACT (K8b.1): his actual footprint swept along this step's travel — a hit needs the target's centre within
+    // his radius + its radius + chargeContactMargin of the segment he covered (a wall he reached first stopped the travel)
     const a = { x: start.x, y: start.y + 1.2, z: start.z };
-    const b = { x: this.pos.x + f.x * (KING_R + 0.2), y: this.pos.y + 1.2, z: this.pos.z + f.z * (KING_R + 0.2) };
-    for (const t of targetsInCapsule(ctx, a, b, K.charge.halfWidth, hostileTo(this.faction), { origin: { x: start.x, y: start.y + 1.2, z: start.z } })) {
+    const b = { x: this.pos.x, y: this.pos.y + 1.2, z: this.pos.z };
+    const reach = KING_R + KING_AI.chargeContactMargin;
+    for (const t of targetsInCapsule(ctx, a, b, reach + 0.6, hostileTo(this.faction), { origin: { x: start.x, y: start.y + 1.2, z: start.z } })) {
+      const tb = t.bounds();
+      const tr = Math.min(tb.max.x - tb.min.x, tb.max.z - tb.min.z) / 2;
+      if (segmentDistXZ(start, this.pos, t.pos) > reach + tr + 1e-6) continue;
+      if (tb.max.y < Math.min(start.y, this.pos.y) - 0.05 || tb.min.y > Math.max(start.y, this.pos.y) + KING_H) continue;
       if (!this.contact(ctx, t)) continue;
       const side = rightFromYaw(this.attackYaw);
       const s = (t.pos.x - this.pos.x) * side.x + (t.pos.z - this.pos.z) * side.z >= 0 ? 1 : -1;
@@ -1148,6 +1202,7 @@ export class BanditKing implements BossActor {
       this.chainCharge = false;
       this.stunMul = K.stunDamageMul;
       this.setState('stun', K.charge.wallStun);
+      this.wallStunCount++;
       ctx.events.emit('shake', { trauma: 0.5 });
       ctx.events.emit('wallContact', { id: this.id, pos: { ...this.pos }, normal: { x: -f.x, y: 0, z: -f.z } });
       return;
@@ -1155,13 +1210,14 @@ export class BanditKing implements BossActor {
     // the run's end, its line out of the arena, or a LEDGE / hazard ahead (a plain stop at the edge: he never goes over,
     // and a ledge is no wall — no stun, his normal recovery)
     if (lim.why === 'edge' && this.chargeLeft > 1e-6) {
-      // a LEDGE (the river bank) or a hazard's edge: he stops at the lip and TEETERS — a shorter opening than a wall's
-      // stun, at plain damage (only a solid wall gives the full stun × stunDamageMul)
+      // a LEDGE (the river bank) or a hazard's edge: he stops at the lip and TEETERS — a real opening, shorter than a
+      // wall's stun, at the same × stunDamageMul (K8b: the open camp's punish windows)
       this.vel = { x: 0, y: 0, z: 0 };
       this.echoes.release(this.squad);
       this.chainCharge = false;
-      this.stunMul = 1;
+      this.stunMul = K.stunDamageMul;
       this.setState('stun', KING_AI.ledgeTeeter);
+      this.teeterCount++;
       return;
     }
     if (this.chargeLeft <= 1e-6 || lim.why === 'line' || lim.why === 'edge') {
@@ -1182,17 +1238,33 @@ export class BanditKing implements BossActor {
 
   // ---------------------------------------------------------------- FLURRY
   private beginSwing(ctx: SimContext): void {
+    if (this.swingIdx === 0) this.swingConnected = false;
     this.attackYaw = this.yaw;
     this.setState('swing', KING_AI.flurryActive);
-    this.stepLeft = KING_AI.flurryStep;
+    this.stepLeft = KING_AI.footwork ? 0 : KING_AI.flurryStep; // planted: no sliding during the active frames (K8b)
     this.strikeSwing(ctx, true);
   }
   private runSwing(ctx: SimContext): void {
-    this.stepForward(ctx, KING_AI.flurryStep / KING_AI.flurryActive);
+    if (!KING_AI.footwork) this.stepForward(ctx, KING_AI.flurryStep / KING_AI.flurryActive);
     this.strikeSwing(ctx, false);
     if (this.stateTime < this.stateLen - 1e-9) return;
     this.swingIdx++;
+    const whiffed = this.swingIdx === 1 && !this.swingConnected;
+    this.swingConnected = false;
     this.once = new HitOnce();
+    // the FIRST swing whiffed because the target stands beyond reach: no re-tell from the same spot — into movement
+    if (whiffed) {
+      const at = this.aimPoint(ctx);
+      const tr = ctx.player ? Math.min(ctx.player.bounds().max.x - ctx.player.bounds().min.x, ctx.player.bounds().max.z - ctx.player.bounds().min.z) / 2 : 0.35;
+      if (at && distXZ(this.pos, at) > K.flurry.range + tr + 0.05) {
+        this.abortAttack();
+        this.flurryBlocked = true;
+        this.flankGoal = null;
+        this.setState('approach', 0);
+        this.decideIn = KING_AI.decideMin;
+        return;
+      }
+    }
     if (this.swingIdx >= K.flurry.swings) {
       this.setState('recover', K.flurry.recover);
       return;
@@ -1200,18 +1272,105 @@ export class BanditKing implements BossActor {
     // the short re-tell before the next swing (the swing lands flurry.gap after the previous one began)
     const len = K.flurry.gap - KING_AI.flurryActive;
     this.setState('retell', len);
+    this.stepInLeft = KING_AI.flurryStepIn;
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'slash', duration: len });
   }
   private runRetell(ctx: SimContext): void {
     const at = this.aimPoint(ctx);
-    if (at) this.wantYaw = yawToward(this.pos, at);
+    if (at) {
+      this.wantYaw = yawToward(this.pos, at);
+      this.stepIn(ctx, at);
+    }
     if (this.stateTime >= this.stateLen - 1e-9) this.beginSwing(ctx);
+  }
+  /**
+   * FOOTWORK (K8b): during the flurry's tell and re-tells he steps toward `at` until he stands flurryStandInset inside
+   * his blade reach of it — at most flurryStepIn per swing, front-loaded, never closer than body contact, and only
+   * where a forced move may go (no hazard, no drop deeper than 1.5 m, nothing solid).
+   */
+  private stepIn(ctx: SimContext, at: Vec3): void {
+    if (!KING_AI.footwork || this.stepInLeft <= 1e-6) return;
+    const used = 1 - this.stepInLeft / KING_AI.flurryStepIn;
+    const speed = KING_AI.flurryStepSpeed * (1 - 0.75 * used); // front-loaded: fastest at the push-off
+    const st = this.stepTo(ctx, this.pos, at, Math.min(speed * ctx.dt, this.stepInLeft));
+    if (!st) return;
+    this.pos = st.pos;
+    this.stepInLeft -= st.want;
+    if (st.blocked) this.stepInLeft = 0;
+  }
+  /**
+   * One step-in move from `from` toward `at` of at most `budget` m (K8b.2: one routine for the step and its
+   * prediction): toward the nearest point of his courtyard to the target (a player just past its edge is closed on
+   * ALONG the edge), never inside `stand` of the target, swept against solids / drops / the line (travelLimit) and
+   * against every living body (stop at contact + 0.1 m) — the final pose's height re-validated at ITS x / z.
+   */
+  private stepTo(ctx: SimContext, from: Vec3, at: Vec3, budget: number): { pos: Vec3; want: number; blocked: boolean } | null {
+    const d = distXZ(from, at);
+    const stand = Math.max(KING_AI.flurryContact, K.flurry.range - KING_AI.flurryStandInset);
+    if (d <= stand + 1e-6) return null;
+    const goal = this.clampInside(at);
+    const dg = distXZ(from, goal);
+    if (dg <= 0.05) return null;
+    const want = Math.min(budget, d - stand, dg);
+    const f = { x: (goal.x - from.x) / dg, y: 0, z: (goal.z - from.z) / dg };
+    const lim = this.travelLimit(ctx, from, f, want, 1.5);
+    // and never into a living body (the player or a henchman): stop at contact + 0.1 m (K8b.1)
+    let dist = lim.dist;
+    for (const o of ctx.actors) {
+      if (o === (this as unknown as Actor) || !o.alive() || (o as { noBodyContact?: boolean }).noBodyContact) continue;
+      const ob = o.bounds();
+      const or = Math.min(ob.max.x - ob.min.x, ob.max.z - ob.min.z) / 2;
+      if (!(or > 0) || ob.max.y < from.y || ob.min.y > from.y + KING_H) continue;
+      const clear = KING_R + or + 0.1;
+      // the largest s ≤ dist with |pos + f s − o| ≥ clear (only while approaching it)
+      const rx = o.pos.x - from.x;
+      const rz = o.pos.z - from.z;
+      const along = rx * f.x + rz * f.z;
+      if (along <= 0) continue;
+      const perp2 = rx * rx + rz * rz - along * along;
+      if (perp2 >= clear * clear) continue;
+      const sMax = Math.max(0, along - Math.sqrt(clear * clear - perp2));
+      if (sMax < dist) dist = sMax;
+    }
+    // a step shortened for a body: its height is re-validated at the FINAL x / z (never the unclipped target's floor)
+    const end = dist < lim.dist - 1e-9 ? this.travelLimit(ctx, from, f, dist, 1.5) : lim;
+    return { pos: { x: from.x + f.x * end.dist, y: end.y, z: from.z + f.z * end.dist }, want, blocked: lim.why !== 'free' || dist < lim.dist - 1e-9 };
+  }
+  /** Can the flurry's tell turn him so the target sits inside the wedge (with a margin) by the first swing? */
+  private flurryFacesInTime(at: Vec3): boolean {
+    const off = Math.abs(angleDiff(this.yaw, yawToward(this.pos, at)));
+    const budget = KING_AI.flurryTurn * this.tellFor('flurry');
+    const half = deg(K.flurry.arcDeg / 2);
+    return off - budget <= half * 0.8;
+  }
+  /** flurryReaches from where he stands, re-evaluated at most every 0.1 s (the decision polls it every frame). */
+  private flurryReachesCached(ctx: SimContext, at: Vec3): boolean {
+    const c = this.reachCache;
+    if (c && ctx.time - c.t < 0.1 && distXZ(c.from, this.pos) < 0.05 && distXZ(c.at, at) < 0.05) return c.ok;
+    const ok = this.flurryReaches(ctx, at);
+    this.reachCache = { t: ctx.time, from: { ...this.pos }, at: { ...at }, ok };
+    return ok;
+  }
+  /** Where the flurry's first step-in (the whole budget) would leave him, and whether the first swing then reaches. */
+  private flurryReaches(ctx: SimContext, at: Vec3, from: Vec3 = this.pos): boolean {
+    let p = from;
+    let left = KING_AI.footwork ? KING_AI.flurryStepIn : 0;
+    for (let i = 0; i < 8 && left > 1e-6; i++) {
+      const st = this.stepTo(ctx, p, at, left);
+      if (!st) break;
+      p = st.pos;
+      left -= st.want;
+      if (st.blocked) break;
+    }
+    const tr = ctx.player ? Math.min(ctx.player.bounds().max.x - ctx.player.bounds().min.x, ctx.player.bounds().max.z - ctx.player.bounds().min.z) / 2 : 0.35;
+    return distXZ(p, at) <= K.flurry.range + tr - 0.05 && ctx.physics.lineOfSight({ x: p.x, y: p.y + 1.6, z: p.z }, { x: at.x, y: at.y + 1.0, z: at.z });
   }
   private strikeSwing(ctx: SimContext, first: boolean): void {
     const w = this.flurryWedge();
     if (first)
       ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, this.swingIdx % 2 ? -25 : 25), radius: w.radius, arc: w.arc, comboIndex: this.swingIdx, air: false });
     for (const t of targetsInWedge(ctx, w, hostileTo(this.faction))) {
+      this.swingConnected = true;
       if (!this.contact(ctx, t)) continue;
       deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', damage: K.flurry.damage, knockback: 8 }));
     }
@@ -1354,6 +1513,21 @@ export class BanditKing implements BossActor {
   private ringShow: { center: Vec3; until: number } | null = null;
   /** The current leap is a HOP (down from a perch on the way home): no ring, no strike. */
   private hop = false;
+  /** Bench counters: charges ended in a wall stun / a ledge teeter. */
+  wallStunCount = 0;
+  teeterCount = 0;
+  /** Where this step began, and its dt: the view publishes the executed velocity from them. */
+  private stepFrom: Vec3 | null = null;
+  private stepDt = 0;
+  /** K8b.2: the flurry cannot reach from here (he repositions to flankGoal, re-picked every second). */
+  private flurryBlocked = false;
+  /** The current flurry swing's wedge has found a target (whether or not the hit landed). */
+  private swingConnected = false;
+  private flankGoal: Vec3 | null = null;
+  private flankUntil = 0;
+  private reachCache: { t: number; from: Vec3; at: Vec3; ok: boolean } | null = null;
+  /** m of step-in left for the coming flurry swing (K8b footwork). */
+  private stepInLeft = 0;
   /** Damage × in the current stun: a wall's (K.stunDamageMul) or a ledge teeter's (1). */
   private stunMul: number = K.stunDamageMul;
 
@@ -1606,8 +1780,13 @@ export class BanditKing implements BossActor {
     const dt = ctx.dt;
     if (kinematic) {
       if (this.state !== 'leap') {
-        const g = ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05);
-        this.grounded = Number.isFinite(g.y) && this.pos.y - g.y < 0.05;
+        // planted (a swing) or moved along the ground by his own sweep (a charge, a step): resolve the ground with the
+        // body's own support probe WITHOUT moving horizontally — the published `grounded` stays truthful and his height
+        // follows the ground under his whole footprint (a slope included), exactly as a walking step places him
+        const body: Body = { pos: this.pos, vel: { x: 0, y: -0.5, z: 0 }, radius: KING_R, height: KING_H };
+        const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+        this.grounded = c.grounded;
+        this.vel.y = 0;
       } else this.grounded = false;
       if (this.state !== 'charge') this.turn(dt);
       return;
@@ -1704,6 +1883,10 @@ export class BanditKing implements BossActor {
   }
 
   view(): CharacterView {
+    // the velocity he actually EXECUTED this step (displacement / dt): a step-in shows its travel, a planted frame 0;
+    // knockback velocity stays internal until it moves him (K8b.3)
+    const dt = this.stepDt > 0 ? this.stepDt : 1;
+    const execVel = this.stepFrom ? { x: (this.pos.x - this.stepFrom.x) / dt, y: (this.pos.y - this.stepFrom.y) / dt, z: (this.pos.z - this.stepFrom.z) / dt } : { x: 0, y: 0, z: 0 };
     const tell = this.state === 'tell' || this.state === 'retell';
     const kind = this.attack === 'charge' ? 'rush' : this.attack === 'flurry' ? 'slash' : this.attack === 'chop' ? 'slam' : this.attack === 'throw' ? 'throw' : null;
     const phase = tell ? 'startup' : this.state === 'swing' || this.state === 'charge' || this.state === 'leap' || this.state === 'release' ? 'active' : this.state === 'recover' ? 'recovery' : null;
@@ -1712,7 +1895,7 @@ export class BanditKing implements BossActor {
       kind: 'shogun',
       boss: this.boss,
       pos: { ...this.pos },
-      vel: { ...this.vel },
+      vel: execVel,
       yaw: this.yaw,
       anim: this.anim,
       animTime: this.animTime,
@@ -1739,7 +1922,7 @@ export class BanditKing implements BossActor {
   // ---------------------------------------------------------------- POC / tests
   debugInfo(): KingDebug {
     let lane: KingDebug['lane'] = null;
-    if (this.attack === 'charge' && (this.state === 'tell' || this.state === 'charge') && this.chargeFrom && this.chargeTo) lane = { from: this.chargeFrom, to: this.chargeTo, halfWidth: K.charge.halfWidth, locked: this.state === 'charge' };
+    if (this.attack === 'charge' && (this.state === 'tell' || this.state === 'charge') && this.chargeFrom && this.chargeTo) lane = { from: this.chargeFrom, to: this.chargeTo, halfWidth: KING_R + KING_AI.chargeContactMargin, locked: this.state === 'charge' };
     let ring: KingDebug['ring'] = null;
     if (this.state === 'leap' && this.leapTo) ring = { center: this.leapTo, radius: K.chop.radius };
     else if (this.ringShow && this.state === 'recover') ring = { center: this.ringShow.center, radius: K.chop.radius };
@@ -1820,4 +2003,13 @@ export const createBanditKing: EnemyFactory = (spawn, level, deps) => makeBandit
  */
 export function withBanditKing(fallback: EnemyFactory, opts: KingOptions = {}): EnemyFactory {
   return (spawn, level, deps) => (spawn.boss === 'banditKing' ? makeBanditKing(spawn, level, deps, opts) : fallback(spawn, level, deps));
+}
+
+/** Horizontal distance from `p` to the segment a–b. */
+function segmentDistXZ(a: Vec3, b: Vec3, p: Vec3): number {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const l2 = dx * dx + dz * dz;
+  const t = l2 > 1e-12 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / l2)) : 0;
+  return Math.hypot(a.x + dx * t - p.x, a.z + dz * t - p.z);
 }
