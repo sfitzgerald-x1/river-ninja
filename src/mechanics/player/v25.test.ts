@@ -6,7 +6,7 @@ import { FIXED_DT } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { FREE, type MotorDirective, type MotorView, type PlayerCombatModule } from '../shared/player';
-import { COMBAT, MOVE, PLAYER } from '../shared/tuning';
+import { COMBAT, MOVE } from '../shared/tuning';
 import { flatLevel } from './kickkit';
 import { inp, rig } from './testkit';
 
@@ -284,7 +284,7 @@ describe('5: berserk refuses every hit', () => {
     expect(r.p.currentDirective().berserk).toBe(true);
     expect(r.p.receiveHit(hit('enemySlash'), r.sim.context(inp({}), DT)).applied).toBe(false);
   });
-  it('hazard ZONES (deep water) still return him to safe ground but cost no pip while berserk', () => {
+  it('hazard ZONES (deep water) still return him to safe ground and cost no pip — Berserk or not (v5.0: water never hurts)', () => {
     const pool = (l: Level) => {
       l.terrain = terrainFromFn(-40, -40, 1, 81, 81, (_x, z) => (z > 4 ? -3 : 0));
       l.rivers = [{ points: [{ x: -40, y: 10 }, { x: 40, y: 10 }], widths: [12, 12], surfaceY: [-0.5, -0.5], flow: 0 }];
@@ -307,7 +307,8 @@ describe('5: berserk refuses every hit', () => {
       }
       r.run(5, {});
       expect(returned, `berserk ${on}`).toBe(true);
-      expect(r.p.health.hp, `berserk ${on}`).toBe(on ? hp : hp - PLAYER.hazardDamage);
+      expect(r.p.health.hp, `berserk ${on}`).toBe(hp);
+      expect(r.events('playerDamaged'), `berserk ${on}`).toHaveLength(0);
     }
   });
 });
