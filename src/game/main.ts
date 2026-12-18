@@ -92,8 +92,9 @@ const RESTART_KEYS = new Set(['KeyR', 'KeyE', 'Space']);
 const endClock = new EndClock();
 // the share link appears with the end screen's score (HUD fade ≈ 0.55–1 s after runEnd), not before: hidden = not focusable.
 // Same clock as the HUD's fade (the render frame deltas), so a stalled frame can't show the link before the score.
-sim.events.on('runEnd', () => {
+sim.events.on('runEnd', ({ result }) => {
   runEnded = true;
+  world.endRun?.(result.completed);
   input.dispose(); // stop capturing keys (Tab focuses the share link again); restart has its own listeners below
   input.pointerLock = false;
   if (document.pointerLockElement) document.exitPointerLock();

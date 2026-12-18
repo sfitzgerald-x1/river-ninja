@@ -1095,6 +1095,11 @@ export interface WorldRenderer {
   /** Optional: a run arena's exit seal (Fort.seal) opened for good. Seals are drawn CLOSED from level load (read them
    *  from the level); the game calls this on GameEvents.gate with `seal: true` when that fort's boss is defeated. */
   setSealOpen?(fortId: number): void;
+  /** Optional: the run has ended (victory or death) and the sim clock is now frozen for good behind the end screen;
+   *  the game calls it once on GameEvents.runEnd. A renderer may finish an animation still in flight (e.g. the final
+   *  gate swinging open on victory) on wall time from here on. Before this call, a zero frame `dt` means an ordinary
+   *  pause: keep sim-driven animations on the sim clock. */
+  endRun?(victory: boolean): void;
   /** Optional: restore a fort's shrine bell from a saved run, with no events and no effects. The game calls it once
    *  after `init` when resuming a run: `rung: false` = the boss is beaten and the bell waits (visible, glowing);
    *  `rung: true` = its ability was already claimed (visible, no glow). Live play keeps using the events. */
