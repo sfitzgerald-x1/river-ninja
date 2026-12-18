@@ -292,7 +292,13 @@ export function validateWater(level: Level, waterfalls?: readonly Fall[]): strin
       if (wi < 0) {
         const B = level.bounds;
         const edge = Math.min(end.x - B.min.x, B.max.x - end.x, end.z - B.min.z, B.max.z - end.z);
-        if (edge > 12 && !still.some((s) => s.surfaceAt(end.x, end.z) !== null)) out.push(`water ${i}: ends at (${end.x.toFixed(1)}, ${end.z.toFixed(1)}) — neither a fall's lip nor the level's edge`);
+        // (or a JOIN: a tributary ending inside another flowing record's water at its level, ± 2 cm)
+        const joins = idx.some((o, j) => {
+          if (j === i || rv[j].flow === 0) return false;
+          const k = o.sample(end.x, end.z);
+          return !!k && k.dist <= k.halfWidth && Math.abs(k.surfaceY - end.y) <= 0.02;
+        });
+        if (edge > 12 && !joins && !still.some((s) => s.surfaceAt(end.x, end.z) !== null)) out.push(`water ${i}: ends at (${end.x.toFixed(1)}, ${end.z.toFixed(1)}) — neither a fall's lip, a join nor the level's edge`);
         continue;
       }
       used.add(wi);
@@ -347,6 +353,67 @@ export const WATER_RUN = {
   /** … or a clear drop of at least this (m): nothing in between (an ambiguous lip catches the feet). */
   drop: 1,
 } as const;
+
+/**
+ * BOUNDARY WATER (the lead, 18:51): a submerged zone does not stop a water-runner (a skim tests the standing body), so
+ * PLAYABLE water carries no zone, and a 'deepWater' zone that exists is a BOUNDARY: tagged with its reason, its top
+ * ≥ 0.5 m above the surface over its whole footprint, spanning the water bank to bank (no runnable strip beside it).
+ */
+export function boundaryZoneProblems(level: Level, waterAt: (x: number, z: number) => { surfaceY: number } | null): string[] {
+  const out: string[] = [];
+  const zones = level.zones.filter((z) => z.kind === 'deepWater');
+  const inZone = (x: number, z: number) => zones.some((q) => x >= q.box.min.x && x <= q.box.max.x && z >= q.box.min.z && z <= q.box.max.z);
+  for (const zn of zones) {
+    const B = zn.box;
+    if (!zn.tag) out.push(`zone ${zn.id}: a deepWater zone without its reason (tag)`);
+    let low = Infinity;
+    for (let x = B.min.x; x <= B.max.x + 1e-6; x += Math.max(0.5, (B.max.x - B.min.x) / 8))
+      for (let z = B.min.z; z <= B.max.z + 1e-6; z += Math.max(0.5, (B.max.z - B.min.z) / 8)) {
+        const w = waterAt(x, z);
+        if (w) low = Math.min(low, B.max.y - w.surfaceY);
+      }
+    if (low < 0.5) out.push(`zone ${zn.id} (${zn.tag ?? '?'}): its top only ${low.toFixed(2)} m above the surface (a boundary reaches ≥ 0.5 m above it)`);
+    // bank to bank: 0.75 m outside the box on each SIDE (across the flow) is dry or another boundary zone — its upstream
+    // and downstream ends meet the water it bounds (the flow there: the nearest record's segment)
+    const cx = (B.min.x + B.max.x) / 2;
+    const cz = (B.min.z + B.max.z) / 2;
+    let fd = { x: 0, z: 1 };
+    let best = Infinity;
+    for (const rv of level.rivers)
+      for (let k = 0; k + 1 < rv.points.length; k++) {
+        const a = rv.points[k];
+        const c = rv.points[k + 1];
+        const ex = c.x - a.x;
+        const ez = c.y - a.y;
+        const L2 = ex * ex + ez * ez || 1;
+        const t = Math.max(0, Math.min(1, ((cx - a.x) * ex + (cz - a.y) * ez) / L2));
+        const d = Math.hypot(a.x + ex * t - cx, a.y + ez * t - cz);
+        if (d < best) {
+          best = d;
+          const L = Math.sqrt(L2);
+          fd = { x: ex / L, z: ez / L };
+        }
+      }
+    const strip: string[] = [];
+    const sx = Math.max(0.5, (B.max.x - B.min.x) / 8);
+    const sz = Math.max(0.5, (B.max.z - B.min.z) / 8);
+    // (a side whose outward normal runs along the flow — |n·flow| > 0.7 — is an end)
+    if (Math.abs(fd.z) <= 0.7)
+      for (let x = B.min.x; x <= B.max.x + 1e-6; x += sx)
+        for (const z of [B.min.z - 0.75, B.max.z + 0.75]) if (waterAt(x, z) && !inZone(x, z)) strip.push(`(${x.toFixed(1)}, ${z.toFixed(1)})`);
+    if (Math.abs(fd.x) <= 0.7)
+      for (let z = B.min.z; z <= B.max.z + 1e-6; z += sz)
+        for (const x of [B.min.x - 0.75, B.max.x + 0.75]) if (waterAt(x, z) && !inZone(x, z)) strip.push(`(${x.toFixed(1)}, ${z.toFixed(1)})`);
+    // (a strip where the boundary's water runs on beyond the level's edge is no strip)
+    const inside = strip.filter((t) => {
+      const [x, z] = t.slice(1, -1).split(', ').map(Number);
+      const b = level.bounds;
+      return x > b.min.x + 1 && x < b.max.x - 1 && z > b.min.z + 1 && z < b.max.z - 1;
+    });
+    if (inside.length) out.push(`zone ${zn.id} (${zn.tag ?? '?'}): runnable water beside it at ${inside.slice(0, 4).join(', ')} (a boundary spans the water bank to bank)`);
+  }
+  return out;
+}
 
 /**
  * WATER IS SMOOTH TO RUN ON (the user, 18:09: "make sure all water is smooth for when running on it"; the lead's rule):
@@ -479,9 +546,23 @@ export function waterRunProblems(level: Level, waterAt: (x: number, z: number) =
   // (a record's end at a declared fall is the fall, not a join; the fall's own rock work — its climbing rocks, its pool's
   // rim — stands within 14 m of its foot, where a run has ended)
   const atFall = (x: number, z: number, r: number) => falls.some((f) => Math.hypot(f.lip.x - x, f.lip.z - z) < r || Math.hypot(f.foot.x - x, f.foot.z - z) < r);
+  // (an end is a MOUTH or a JOIN only where it meets other water: a source up a hanging valley, or a still record's own
+  // ring closing on itself, is no join)
+  const flowIdx = level.rivers.map((rv) => new RiverIndex(rv, 8));
   const ends = level.rivers
-    .flatMap((rv) => [{ ...rv.points[0], r: rv.widths[0] / 2 }, { ...rv.points[rv.points.length - 1], r: rv.widths[rv.widths.length - 1] / 2 }])
-    .filter((e) => !atFall(e.x, e.y, 3));
+    .flatMap((rv, k) =>
+      rv.flow === 0
+        ? []
+        : [{ ...rv.points[0], r: rv.widths[0] / 2, k }, { ...rv.points[rv.points.length - 1], r: rv.widths[rv.widths.length - 1] / 2, k }],
+    )
+    .filter((e) => !atFall(e.x, e.y, 3))
+    .filter((e) =>
+      flowIdx.some((o, j) => {
+        if (j === e.k) return false;
+        const h = o.sample(e.x, e.y);
+        return !!h && h.dist <= h.halfWidth + 2;
+      }),
+    );
   const sub: string[] = [];
   for (const s of level.solids) {
     if (s.tag === 'stepping-stone' || s.tag === 'seal') continue;

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { PhysicsWorld } from '../core/physics';
 import { buildAscentPreview } from './relief';
 import { ascent1ADraft } from './relief.draft';
-import { validateWater, waterRunProblems, withFalls } from './water';
+import { boundaryZoneProblems, validateWater, waterRunProblems, withFalls } from './water';
 
 const SEEDS = [1, 2, 3, 7, 42];
 const count = (ps: string[], re: RegExp) => {
@@ -31,5 +31,10 @@ describe('water a runner meets', () => {
       expect(count(ps, /bar\(s\)/), 'bars').toBeLessThanOrEqual(4);
       // no solid standing up out of runnable water (or within 1 m of it) — but stepping stones (crossings)
       expect(ps.filter((s) => /standing up out of/.test(s))).toEqual([]);
+      // every deepWater zone is a BOUNDARY (tagged, ≥ 0.5 m above the surface, bank to bank); playable water has none
+      const zs = p.level.zones.filter((z) => z.kind === 'deepWater');
+      for (const z of zs) console.log(`WATERZONE seed ${seed}: zone ${z.id} ${z.tag} top ${z.box.max.y.toFixed(2)}`);
+      expect(zs.every((z) => z.tag === 'closed-gorge'), 'only the culvert behind the gate (beyond the playable edge)').toBe(true);
+      expect(boundaryZoneProblems(p.level, (x, z) => W.waterAt(x, z))).toEqual([]);
     }, 600_000);
 });

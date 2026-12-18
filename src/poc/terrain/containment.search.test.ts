@@ -13,9 +13,10 @@ import { box3, Rng, yawOf, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { longJump } from '../../mechanics/player/jumpkit';
-import { ascent1ADraft } from '../../world/relief.draft';
+import { ascent1ADraft, ascentJourneyDraft } from '../../world/relief.draft';
 // DRAFT: the structures coder's cut-1A points until layout v0.7 lands (then back to `ASCENT`)
-const ASCENT = ascent1ADraft();
+// (RN_JOURNEY=1: the journey's draft — leg 2's pilot, legs 3–4 moved north)
+const ASCENT = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.RN_JOURNEY === '1' ? ascentJourneyDraft() : ascent1ADraft();
 import { LevelBuilder } from '../../world/builder';
 import { buildAscentPreview, containmentReport, sealBoxes } from '../../world/relief';
 import { TerrainComposer } from '../../world/terrain';
