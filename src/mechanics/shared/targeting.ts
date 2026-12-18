@@ -77,7 +77,7 @@ export function pickSoftTarget(ctx: SimContext, attacker: Actor, wantDir: Vec3, 
     const dx = chest.x - origin.x;
     const dz = chest.z - origin.z;
     const flat = Math.hypot(dx, dz);
-    if (flat > range || Math.abs(chest.y - origin.y) > 2.5) continue;
+    if (flat > range + 1e-9 || Math.abs(chest.y - origin.y) > 2.5) continue; // inclusive boundary, stable across world positions
     const ang = flat < 1e-6 ? 0 : Math.acos(Math.max(-1, Math.min(1, (dx * w.x + dz * w.z) / flat)));
     if (ang > halfAngle) continue;
     if (!ctx.physics.lineOfSight(origin, chest)) continue;
