@@ -88,7 +88,7 @@ export class InkWorldRenderer implements WorldRenderer {
       wash.uniforms.glade={ value: new T.Vector4(tree.x,tree.z,fire.x,fire.z) };
     }
     Object.assign(wash.uniforms, contact(level, field));
-    const paths = new WalkingPaths(level.paths,level.solids), pathMap = paths.texture(level.terrain, level.solids);
+    const paths = new WalkingPaths(level.paths,level.solids), pathMap = paths.texture(level.terrain, level.solids, level.rivers);
     if (pathMap) {
       wash.defines.WALKING_PATHS = 1;
       wash.uniforms.pathMap = { value: pathMap };
@@ -172,7 +172,7 @@ export class InkWorldRenderer implements WorldRenderer {
       f.litter(litter(patch,paths,terrain));
       if(patch.seed%3===0) f.shingle([{...patch,size:.21+.023*(patch.seed%11)}],terrain);
     },true);
-    this.grove = new Grove(level, paths, camp?.tree.pos);
+    this.grove = new Grove(level, paths, camp?.tree.pos, camp?.fire.pos);
     if (events && this.grove.canes.length) {
       this.rustle=ambushRustle(events,this.grove.canes);
       this.root.add(this.rustle.mesh);

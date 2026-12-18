@@ -1,10 +1,11 @@
 import * as T from 'three';
 import { expect, it } from 'vitest';
 import { Heightfield } from '../../core/terrain';
+import { riverSample } from '../../core/physics';
 import { buildAscent } from '../../world';
 import { LINE_TOP_MARGIN,lipReach } from '../../world/airReach';
 import { Forms } from './forms';
-import { WalkingPaths } from './paths';
+import { trail,WalkingPaths } from './paths';
 import { screenPlant } from './thicket';
 import { Grove } from './grove';
 
@@ -81,10 +82,10 @@ it('hides chest, shoulders and head behind rendered leaves from both road approa
   expect(clear,`${rays} sight lines`).toBe(0);
 });
 
-it('varies a 3.6 m road smoothly by ±15%, restoring nominal width at each crossing',()=>{
+it('widens only outside the 3.6 m band, restoring nominal width at each crossing',()=>{
   const path={id:'road',surface:'earth' as const,main:true,width:3.6,points:[{x:0,y:0,z:0},{x:0,y:0,z:100}]};
-  const test=new WalkingPaths([path],['bridge','ford-paving'].map((tag,i)=>({id:i,tag,material:'wood',
-    box:{min:{x:-2,y:-.4,z:30+40*i},max:{x:2,y:0,z:35+40*i}}})));
+  const test=new WalkingPaths([path],['bridge','stepping-stone','ford-paving'].map((tag,i)=>({id:i,tag,material:'wood',
+    box:{min:{x:-2,y:-.4,z:30+25*i},max:{x:2,y:0,z:35+25*i}}})));
   let min=Infinity,max=0,last=0;
   for(let i=0;i<=400;i++) {
     const z=i/4;
@@ -95,16 +96,87 @@ it('varies a 3.6 m road smoothly by ±15%, restoring nominal width at each cross
     }
     const width=a+b;
     if(i) expect(Math.abs(width-last)).toBeLessThan(.1);
-    if(z<=1 || z>=99 || (z>=29 && z<=36) || (z>=69 && z<=76)) expect(width).toBeCloseTo(3.6,1);
+    if(z<=1 || z>=99 || [30,55,80].some(start=>z>=start-1 && z<=start+6)) expect(width).toBeCloseTo(3.6,1);
     min=Math.min(min,width);max=Math.max(max,width);last=width;
   }
-  expect(min).toBeCloseTo(3.06,1);expect(max).toBeCloseTo(4.14,1);
+  expect(min).toBeCloseTo(3.6,3);expect(max).toBeCloseTo(4.14,1);
   expect(path.width).toBe(3.6);
 });
 
-it('seats both rows of spawn stones outside the wash with a readable, low silhouette',()=>{
+it('keeps both edges of the authored grove road, including the old pinch before the ford',()=>{
+  const road=level.paths!.find(p=>p.id==='grove')!;
+  const points=trail(road);
+  const crossings=level.solids.filter(s=>s.tag==='stepping-stone' || s.tag==='ford-paving');
+  let missed=0,wide=0;
+  for(let i=1;i<points.length;i++) {
+    const a=points[i-1],b=points[i],ds=a.distanceTo(b);
+    const x=(a.x+b.x)/2,z=(a.z+b.z)/2;
+    const crossing=crossings.some(({box:{min,max}})=>x>=min.x && x<=max.x && z>=min.z && z<=max.z);
+    for(const side of [-1,1]) {
+      const dx=side*(b.z-a.z)/ds,dz=-side*(b.x-a.x)/ds;
+      const r=road.width/2;
+      if(!paths.overlaps(x+dx*(r-.0001),z+dz*(r-.0001),0)) missed++;
+      // Allow the pre-existing rounded cut on the inside of bends.
+      if(crossing && paths.overlaps(x+dx*(r+.05),z+dz*(r+.05),0)) wide++;
+    }
+  }
+  expect(missed).toBe(0);expect(wide).toBe(0);
+});
+
+it('leaves the riverbed clean across and beside both real grove crossings, without cutting dry approaches',()=>{
+  const {terrain:t,solids,rivers}=level;
+  const map=paths.texture(t,solids,rivers)!;
+  const {width,height,data}=map.image;
+  const dx=(t.cols-1)*t.cellSize/width,dz=(t.rows-1)*t.cellSize/height;
+  const group=solids.find(s=>s.tag==='ford-paving')!.group;
+  for(const tag of ['stepping-stone','ford-paving']) {
+    const boxes=solids.filter(s=>s.group===group && s.tag===tag).map(s=>s.box);
+    const bounds=new T.Box3();
+    for(const {min,max} of boxes) bounds.union(new T.Box3(new T.Vector3().copy(min),new T.Vector3().copy(max)));
+    bounds.expandByScalar(5);
+    let wet=0,leaks=0,approach=0;
+    for(let j=0;j<height;j++) {
+      const z=t.originZ+(j+.5)*dz;
+      if(z<bounds.min.z || z>bounds.max.z) continue;
+      for(let i=0;i<width;i++) {
+        const x=t.originX+(i+.5)*dx;
+        if(x<bounds.min.x || x>bounds.max.x) continue;
+        const ink=data![2*(j*width+i)];
+        if(rivers.some(r=>{
+          const hit=riverSample(r,x,z);
+          return hit && hit.dist<hit.halfWidth && ground.height(x,z)<hit.surfaceY;
+        })) {
+          if(!boxes.some(({min,max})=>x>=min.x && x<=max.x && z>=min.z && z<=max.z)) wet++;
+          if(ink) leaks++;
+        } else if(ink>180) approach++;
+      }
+    }
+    expect(wet,tag).toBeGreaterThan(10);
+    expect(approach,tag).toBeGreaterThan(10);
+    expect.soft(leaks,tag).toBe(0);
+  }
+  map.dispose();
+});
+
+it('keeps every rotated stone vertex off the wash, including buried corners',()=>{
+  const intrusions=new Set<number>();
+  let vertices=0;
+  for(const edge of paths.stones(level,ground)) {
+    const f=new Forms();f.decor(edge,ground);
+    const g=f.geometry(),a=g.attributes.position;
+    for(let i=0;i<a.count;i++) {
+      if(paths.overlaps(a.getX(i),a.getZ(i),0)) intrusions.add(edge.id);
+      vertices++;
+    }
+    g.dispose();
+  }
+  expect(vertices).toBeGreaterThan(1000);
+  expect([...intrusions]).toEqual([]);
+});
+
+it('seats both rows of spawn stones outside the wash with a raised silhouette',()=>{
   const p=level.spawns.player,rows=[0,0];
-  for(const edge of paths.stones(level,ground)) if(edge.pos.z>p.z && edge.pos.z<p.z+24) {
+  for(const edge of paths.stones(level,ground)) if(edge.pos.z>p.z && edge.pos.z<p.z+40) {
     const f=new Forms();f.decor(edge,ground);
     const g=f.geometry(),a=g.attributes.position;
     let hi=-Infinity,lo=Infinity;
@@ -112,12 +184,10 @@ it('seats both rows of spawn stones outside the wash with a readable, low silhou
       const x=a.getX(i),z=a.getZ(i),offset=a.getY(i)-ground.height(x,z);
       hi=Math.max(hi,offset);lo=Math.min(lo,offset);
     }
-    if(hi>.07) rows[Number(edge.pos.x>p.x)]++;
-    if(a.count) {
-      expect(lo).toBeLessThan(0);expect(hi).toBeLessThan(.241);
-      expect(paths.overlaps(edge.pos.x,edge.pos.z,.04)).toBe(false);
-    }
+    expect(lo).toBeLessThan(0);expect(hi).toBeGreaterThan(.149);expect(hi).toBeLessThan(.4);
+    expect(paths.overlaps(edge.pos.x,edge.pos.z,.04)).toBe(false);
+    rows[Number(edge.pos.x>p.x)]++;
     g.dispose();
   }
-  expect(Math.min(...rows),rows.join('/')).toBeGreaterThanOrEqual(6);
+  expect(Math.min(...rows),rows.join('/')).toBeGreaterThanOrEqual(18);
 });

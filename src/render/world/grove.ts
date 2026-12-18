@@ -158,8 +158,12 @@ export class Grove {
   private eye = new T.Vector3(Infinity, Infinity, Infinity);
   readonly meshes: T.InstancedMesh[] = [];
 
-  constructor(level: Level, paths = new WalkingPaths(level.paths), gladeTree?: Vec3) {
+  constructor(level: Level, paths = new WalkingPaths(level.paths), gladeTree?: Vec3, fire?: Vec3) {
     const trunks = trunkCenters(level, this.stems), paired = new Map<Plant, number>();
+    const spawn=level.spawns.player;
+    const sight=fire && new T.Vector2(fire.x-spawn.x,fire.z-spawn.z);
+    const reach=sight?.length()??0;
+    sight?.normalize();
     const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, slope?: Zone, hillside = false) => {
       // Include the outer blades, not just the root. Cull after drawing
       // placement randomness so nearby cover keeps its original seed.
@@ -171,6 +175,19 @@ export class Grove {
       // An upright cedar is obstacle-sized. Never invent one from decor.
       if(kind==='cedar' && (!rigid || rigid.bamboo)) return;
       if (kind === 'bamboo' && !rigid) {
+        // Part only decorative canes by a few stalk widths in the sight
+        // line from the overlook to the hearth. Keep every collidable bole,
+        // and never move a clump onto the walked strip.
+        if(sight && reach>100 && !hillside) {
+          const x=p.x-spawn.x,z=p.z-spawn.z;
+          const along=x*sight.x+z*sight.y,side=x*sight.y-z*sight.x;
+          const gap=.38+.69*along/reach-Math.abs(side);
+          if(along>0 && along<reach && gap>0) {
+            const shift=(side<0?-1:1)*(gap+.13*Math.abs(Math.sin(seed)));
+            const px=p.x+shift*sight.y,pz=p.z-shift*sight.x;
+            if(!paths.overlaps(px,pz,.2)) p={x:px,y:terrain.height(px,pz),z:pz};
+          }
+        }
         // Decor-only on the ascent. Give each authored cane one render stem
         // using World's dimensions. Never add anything to the physics level.
         const radius = .05 + .035*scale;

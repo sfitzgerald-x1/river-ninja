@@ -1,8 +1,8 @@
 import * as T from 'three';
-import type { Decor, Level, LevelPath, Solid, TerrainData } from '../../core/contract';
-import { riverSample } from '../../core/physics';
+import type { Decor, Level, LevelPath, River, Solid, TerrainData } from '../../core/contract';
+import { riverSample, riverSampleInto } from '../../core/physics';
 import { Rng } from '../../core/math';
-import type { Heightfield } from '../../core/terrain';
+import { Heightfield } from '../../core/terrain';
 
 // Respect every authored knot. Insert guards on very long chords so a
 // hairpin cannot bow an entire straight off its graded shelf.
@@ -79,7 +79,7 @@ export class WalkingPaths {
   private readonly strokes: Stroke[]=[];
   constructor(paths?: readonly LevelPath[],solids:readonly Solid[]=[]) {
     if (!paths) return;
-    const crossings=solids.filter(s=>s.tag==='bridge'||s.tag==='ford-paving'||s.tag==='temple-step');
+    const crossings=solids.filter(s=>s.tag==='bridge'||s.tag==='ford-paving'||s.tag==='stepping-stone'||s.tag==='temple-step');
     for(const path of paths) {
       if (!(path.width>0)) continue;
       const points=trail(path);
@@ -103,7 +103,9 @@ export class WalkingPaths {
             clearance=Math.min(clearance,Math.max(dx,dz));
           }
           const taper=T.MathUtils.smoothstep(Math.min(s,total-s),1.5,4.8)*T.MathUtils.smoothstep(clearance,2,8);
-          wander=taper*.15*Math.sin(.316*s+.68*Math.sin(.14*s));
+          // The walked strip is a floor, not the average. Only feather out.
+          const wave=.5+.5*Math.sin(.316*s+.68*Math.sin(.14*s));
+          wander=taper*.15*wave*wave;
         }
         this.strokes.push(new Stroke(clean,i,distance[i-1],total,path.width*.5*(1+wander)));
       }
@@ -118,13 +120,24 @@ export class WalkingPaths {
     return false;
   }
 
+  // roadRock fits a unit-diameter disc at every yaw, including the
+  // buried vertices. Leave a centimetre for rounding at the edge.
+  private stoneFits(x:number,z:number,diameter:number) {
+    const radius=diameter*.5+.01;
+    for(const s of this.strokes) {
+      if(x<s.minX-radius || x>s.maxX+radius || z<s.minZ-radius || z>s.maxZ+radius) continue;
+      // inset changes by at most one metre per metre plus the bend cut.
+      if(s.inset(x,z)>=-radius*(1+.245*Math.abs(s.turn))) return false;
+    }
+    return true;
+  }
+
   /** Shift the authored marks with the pigment, preserving their spacing. */
   edging(d:Decor,ground:Heightfield) {
     const r=new Rng(d.seed^0x60cda),{x,z}=d.pos;
-    // New ascent edging is authored by height, already buried and
-    // spaced with gaps. Legacy diameter-based edging sits on grade.
+    // Older ascent edging was authored by height and already buried.
+    // On-grade stones use their actual diameter and authored spacing.
     const buried=d.pos.y<ground.height(x,z)-.03;
-    if(!buried && r.chance(.17)) return;
     let best:Stroke|undefined,depth=-Infinity;
     for(const s of this.strokes) {
       if(s.path.surface!=='earth' || x<s.minX-2 || x>s.maxX+2 || z<s.minZ-2 || z>s.maxZ+2) continue;
@@ -134,11 +147,12 @@ export class WalkingPaths {
     if(!best || depth< -1.4 || depth>.9) return;
     const a=best.path.points[best.i-1];
     const sign=Math.sign((x-a.x)*best.dz-(z-a.z)*best.dx);
-    const diameter=buried ? T.MathUtils.clamp(d.scale*1.77,.38,.72) : d.scale*r.range(.7,1.18);
-    const off=sign*(depth+diameter*.5+r.range(.04,.19)),along=r.range(-.12,.12);
-    const px=x+off*best.dz+along*best.dx,pz=z-off*best.dx+along*best.dz;
-    if(this.overlaps(px,pz,.04)) return;
-    return {...d,scale:diameter,pos:{x:px,z:pz,y:ground.height(px,pz)}};
+    const diameter=buried ? T.MathUtils.clamp(d.scale*1.85,.39,.72) : d.scale;
+    let off=depth+diameter*.5+r.range(.035,.22);
+    for(let i=0;i<4;i++,off+=.09) {
+      const px=x+sign*off*best.dz,pz=z-sign*off*best.dx;
+      if(this.stoneFits(px,pz,diameter)) return {...d,scale:diameter,pos:{x:px,z:pz,y:ground.height(px,pz)}};
+    }
   }
 
   /** Keep the authored rows. Where their long gaps line up with the
@@ -161,7 +175,7 @@ export class WalkingPaths {
         const off=side*(s.radius+r.range(.35,.54));
         const x=a.x+s.dz*off,z=a.z-s.dx*off;
         if(near.some(d=>Math.hypot(d.pos.x-x,d.pos.z-z)<1.51)) continue;
-        if(this.overlaps(x,z,.31) || ground.normal(x,z).y<.94) continue;
+        if(ground.normal(x,z).y<.94) continue;
         if(canes.some(d=>Math.hypot(d.pos.x-x,d.pos.z-z)<.47)) continue;
         if(level.solids.some(({box:{min,max}})=>x>min.x-.4 && x<max.x+.4 && z>min.z-.4 && z<max.z+.4)) continue;
         if(level.rivers.some(river=>{
@@ -170,6 +184,7 @@ export class WalkingPaths {
         })) continue;
         const stone:Decor={kind:'rock',tag:'path-edge',id:-1-stones.length,seed:r.int(1,100000),
           pos:{x,z,y:ground.height(x,z)},yaw:r.range(0,6.28),scale:r.range(.5,.65)};
+        if(!this.stoneFits(x,z,stone.scale)) continue;
         stones.push(stone);near.push(stone);
       }
     }
@@ -179,7 +194,7 @@ export class WalkingPaths {
   /** Bake only the stroke bounds, once. Max-union is independent of order
    * and of point density. Separate channels survive mip filtering at joins.
    * No terrain decal, additional draw or per-frame segment search. */
-  texture(data: TerrainData, solids: readonly Solid[] = []) {
+  texture(data: TerrainData, solids: readonly Solid[] = [], rivers: readonly River[] = []) {
     const w=(data.cols-1)*data.cellSize, h=(data.rows-1)*data.cellSize;
     const width=Math.min(2048,Math.ceil(w*6)), height=Math.min(2048,Math.ceil(h*6));
     const sx=width/w, sz=height/h;
@@ -226,6 +241,24 @@ export class WalkingPaths {
       const end=Math.min(height,Math.ceil((max.z-data.originZ)*sz-.5));
       if (right<=left) continue;
       for(let j=first;j<end;j++) bytes.fill(0,2*(j*width+left),2*(j*width+right));
+    }
+    // A ford slab can extend onto dry land; the gaps between stones and
+    // the shoulders beyond the slab can be underwater. Follow the bank,
+    // not the boxes. Only sample painted texels in each reach's bounds.
+    const ground=new Heightfield(data),sample={dist:0,halfWidth:0,surfaceY:0,along:0};
+    for(const river of rivers) for(let n=1;n<river.points.length;n++) {
+      const a=river.points[n-1],b=river.points[n],r=Math.max(river.widths[n-1],river.widths[n])/2;
+      const left=Math.max(0,Math.floor((Math.min(a.x,b.x)-r-data.originX)*sx));
+      const right=Math.min(width,Math.ceil((Math.max(a.x,b.x)+r-data.originX)*sx));
+      const first=Math.max(0,Math.floor((Math.min(a.y,b.y)-r-data.originZ)*sz));
+      const end=Math.min(height,Math.ceil((Math.max(a.y,b.y)+r-data.originZ)*sz));
+      for(let j=first;j<end;j++) for(let i=left;i<right;i++) {
+        const k=2*(j*width+i);
+        if(!bytes[k] && !bytes[k+1]) continue;
+        const x=data.originX+(i+.5)/sx,z=data.originZ+(j+.5)/sz;
+        const hit=riverSampleInto(river,x,z,sample);
+        if(hit && hit.dist<=hit.halfWidth && ground.height(x,z)<hit.surfaceY) bytes[k]=bytes[k+1]=0;
+      }
     }
     const map=new T.DataTexture(bytes,width,height,T.RGFormat);
     map.magFilter=T.LinearFilter; map.minFilter=T.LinearMipmapLinearFilter;
