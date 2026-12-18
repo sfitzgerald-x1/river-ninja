@@ -34,9 +34,12 @@ export function memberAtRest(a: Actor): boolean {
 export const SLEEP_BODY_CLEARANCE = 2.5;
 
 /**
- * True while any OTHER living body — of any group or faction — is within SLEEP_BODY_CLEARANCE of `self` in plan and
- * within 3 m in height: body separation would move a sleeper it touches (reviewed on the bandit: a patrol of another
- * group pushed a seated guard 9.8 cm in 10 s, and the dormant guard never moved). Every class's canSleep returns false
+ * True while any OTHER living body — of any group or faction — that is NOT ITSELF AT REST (memberAtRest) is within
+ * SLEEP_BODY_CLEARANCE of `self` in plan and within 3 m in height: body separation would move a sleeper it touches
+ * (reviewed on the bandit: a patrol of another group pushed a seated guard 9.8 cm in 10 s, and the dormant guard never
+ * moved). A neighbour that is itself unaware and motionless does not count — two bodies at rest do not move each
+ * other, so sitters round a camp fire 1.5 m apart and a guard pair at one post may all sleep; the moment one of them
+ * stirs it is no longer at rest and the others wake on the next evaluation. Every class's canSleep returns false
  * while this holds. One pass over ctx.actors, no allocation; core evaluates canSleep every step, so a body walking up
  * wakes the sleeper before contact.
  */
@@ -49,6 +52,7 @@ export function bodyNearby(ctx: SimContext, self: Actor): boolean {
     if (dx * dx + dz * dz > R2) continue;
     const dy = a.pos.y - self.pos.y;
     if (dy > 3 || dy < -3) continue;
+    if (memberAtRest(a)) continue;
     return true;
   }
   return false;
