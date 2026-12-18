@@ -22,7 +22,8 @@ export type Onto = 'solid' | 'terrain';
 
 const R = BODY_SIZE.player.radius;
 /** Take-off deck top (the pit floor is at 0). */
-const B = 8;
+export const AIR_DECK = 8;
+const B = AIR_DECK;
 const TAN60 = Math.tan((60 * Math.PI) / 180);
 
 /** One scripted try: take-off trigger and the air presses, as tick offsets from the jump. */
@@ -41,7 +42,7 @@ let ids = 46_000;
 const S = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Solid => ({ id: ids++, box: box3(x0, y0, z0, x1, y1, z1), material: 'stone' }) as Solid;
 
 /** The fixture: a take-off deck (top B, edge at z 0, `runUp` + 3 m deep) and, unless 'none', the landing from z = G. */
-function level(runUp: number, onto: Onto | 'none', rise: number, G: number) {
+export function airLevel(runUp: number, onto: Onto | 'none', rise: number, G: number) {
   const top = B + rise;
   return (l: Level) => {
     const solids = [S(-4, -1, -runUp - 3, 4, B, 0)];
@@ -62,7 +63,7 @@ interface Flight {
 }
 /** Fly one script; with a landing, success = standing on it beyond its edge. */
 export function fly(runUp: number, s: AirScript, onto: Onto | 'none', rise: number, G: number, record = false): Flight {
-  const r: Rig = rig({ x: 0, y: B, z: runUp > 0 ? -runUp : -R - 0.01 }, { yaw: s.yaw, level: level(runUp, onto, rise, G) });
+  const r: Rig = rig({ x: 0, y: B, z: runUp > 0 ? -runUp : -R - 0.01 }, { yaw: s.yaw, level: airLevel(runUp, onto, rise, G) });
   const run: Action[] = runUp > 0 ? ['forward', 'sprint'] : ['forward'];
   const top = B + rise;
   const traj: { z: number; y: number }[] = [];
@@ -210,7 +211,7 @@ const round = (x: number) => Math.round(x * 100) / 100;
 
 /** The shortest run-up (m) from standing to full sprint speed, sprint held. */
 export function runUpToFullSprint(): number {
-  const r = rig({ x: 0, y: B, z: -40 }, { level: level(45, 'none', 0, 0) });
+  const r = rig({ x: 0, y: B, z: -40 }, { level: airLevel(45, 'none', 0, 0) });
   const z0 = r.p.pos.z;
   for (let i = 0; i < 300; i++) {
     r.step({ yaw: 0, down: ['forward', 'sprint'] });
