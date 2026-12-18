@@ -930,3 +930,37 @@ describe('leadPoint: the projectile speed', () => {
     expect(slow.x).toBeGreaterThan(fast.x * 1.4);
   });
 });
+
+describe('MOTOR_REACH.air: the measured air reach and its safe lookup', () => {
+  it('max rounds toward MORE reach, comfort toward LESS; terrain above the double jump is never landed on', async () => {
+    const { airReach, MOTOR_REACH, AIR_REACH_MAX } = await import('./motorReach');
+    expect(airReach(2, 0, 'solid', 'max')).toBeCloseTo(24.36, 2);
+    expect(airReach(0, 0, 'solid', 'max')).toBeCloseTo(15.57, 2);
+    // between grid points: max takes the next larger run-up and the next lower rise; comfort the opposite
+    expect(airReach(1, 0.5, 'solid', 'max')).toBeCloseTo(24.36, 2);
+    expect(airReach(1, 0.5, 'solid', 'comfort')).toBeCloseTo(14.9, 2);
+    expect(airReach(14, 4, 'terrain', 'max')).toBe(0);
+    expect(airReach(14, 3.75, 'terrain', 'max')).toBeCloseTo(16.61, 2);
+    expect(airReach(14, 4.01, 'solid', 'max')).toBe(0);
+    let top = 0;
+    for (const t of [MOTOR_REACH.air.maxSolid, MOTOR_REACH.air.maxTerrain]) for (const row of t) for (const v of row) top = Math.max(top, v);
+    expect(AIR_REACH_MAX).toBeCloseTo(top, 2);
+    // monotone in rise for max (reach never grows with the landing's height)
+    for (const row of MOTOR_REACH.air.maxSolid) for (let k = 1; k < row.length; k++) expect(row[k]).toBeLessThanOrEqual(row[k - 1] + 1e-9);
+  });
+});
+
+describe('MOTOR_REACH.lip: the highest top reached by distance', () => {
+  it('is the vertical budget near the face, falls with distance, and is an upper bound between grid points', async () => {
+    const { lipReach, LINE_TOP_MARGIN, AIR_REACH_MAX } = await import('./motorReach');
+    expect(lipReach(0)).toBeCloseTo(6.7, 2); // never less than a farther point's
+    expect(lipReach(5)).toBeCloseTo(6.7, 2);
+    expect(lipReach(12)).toBeCloseTo(5.89, 2);
+    expect(lipReach(18)).toBeCloseTo(5.81, 2);
+    expect(lipReach(22)).toBeCloseTo(3.93, 2);
+    expect(lipReach(27)).toBeCloseTo(-0.65, 2);
+    expect(lipReach(AIR_REACH_MAX + 2.01)).toBe(-Infinity);
+    expect(lipReach(3) + LINE_TOP_MARGIN).toBeCloseTo(7.5, 2);
+    for (let d = 0; d < 29; d += 0.5) expect(lipReach(d + 0.5)).toBeLessThanOrEqual(lipReach(d) + 1e-9);
+  });
+});
