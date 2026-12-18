@@ -307,6 +307,24 @@ export class PhysicsWorld {
     // Resolve against the NEAREST blocking face along the move first (statics and dynamics together): resolving a
     // farther solid first could leave the body embedded in a nearer one (e.g. a closing gate in front of a wall).
     const cands = this.querySolids(bb);
+    // Step-up first: if every solid the proposed footprint touches is low enough to step onto, climb straight to the
+    // highest of them (a low lip in front of a higher step must not stall the body at the lip).
+    if (stepH > 0 && cands.length) {
+      let top = -Infinity;
+      let allLow = true;
+      for (const s of cands) {
+        if (s.box.max.y <= body.pos.y + EPS) continue;
+        if (s.box.max.y - body.pos.y > stepH) {
+          allLow = false;
+          break;
+        }
+        top = Math.max(top, s.box.max.y);
+      }
+      if (allLow && top > -Infinity && this.isFree(bodyBox({ ...body, pos: { ...body.pos, y: top + EPS } }))) {
+        body.pos.y = top + EPS;
+        return;
+      }
+    }
     if (cands.length > 1) cands.sort(d > 0 ? (p, q) => p.box.min[ax] - q.box.min[ax] : (p, q) => q.box.max[ax] - p.box.max[ax]);
     for (const s of cands) {
       // ignore solids we are standing on top of (within epsilon)

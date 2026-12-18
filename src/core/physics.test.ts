@@ -149,6 +149,23 @@ describe('PhysicsWorld 3D', () => {
     expect(b.pos.z).toBeLessThanOrEqual(14.97 - 0.35 + 1e-6);
   });
 
+  it('a low lip in front of a higher (still steppable) step does not stall the body', () => {
+    const l = { ...flat(), solids: [
+      { id: 70, box: box3(-1, 0, 14.97, 1, 0.15, 15), material: 'stone' as const },
+      { id: 71, box: box3(-1, 0, 15, 1, 0.3, 16), material: 'stone' as const },
+    ] };
+    const w = new PhysicsWorld(l);
+    const b = body(0, 0.001, 14.61, 0, 0, 3);
+    let grounded = true;
+    for (let i = 0; i < 12; i++) {
+      b.vel.z = 3;
+      b.vel.y = grounded ? 0 : b.vel.y - 32 / 60;
+      grounded = w.moveAndCollide(b, 1 / 60, { wasGrounded: grounded }).grounded;
+    }
+    expect(b.pos.y).toBeGreaterThan(0.29);
+    expect(b.pos.z).toBeGreaterThan(14.9);
+  });
+
   it('a ray aimed exactly along the seam between two coplanar boxes still hits the wall', () => {
     const l = { ...flat(), solids: [
       { id: 60, box: box3(-2, 0, 10, 0, 3, 11), material: 'stone' as const },
