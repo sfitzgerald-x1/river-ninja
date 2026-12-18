@@ -159,6 +159,38 @@ it('compacts a common crown and bark set on stationary turns, zoom and frustum e
   release([...grove.meshes, ...batches.meshes]);
 });
 
+it('reuses bark and shadow buffers while matching box distance and sun-cylinder culling on moving frames',()=>{
+  const stems=Array.from({length:170},(_,i)=>new Stem(tree(72*Math.sin(i),i-85,i%3===0)));
+  const sun=new T.Vector3(-.6,.8,.3).normalize();
+  const batches=new StemBatches(stems,new T.MeshBasicMaterial(),sun);
+  const buffers=batches.meshes.map(m=>m.instanceMatrix.array);
+  const eye=new T.Vector3(), offset=new T.Vector3();
+  for(let frame=0;frame<32;frame++) {
+    eye.set(frame*2-24,frame*.89,frame-8);
+    const counts=new Map<string,number>();
+    for(const [i,s] of stems.entries()) {
+      s.active=(i+frame)%7!==0; s.visible=(i+frame)%4!==0;
+      if(!s.active) continue;
+      if(s.visible) {
+        const name=(s.bamboo?'canes':'bark')+(s.box.distanceToPoint(eye)<=28?'-near':'-far');
+        counts.set(name,1+(counts.get(name)??0));
+      }
+      offset.subVectors(s.bounds.center,eye);
+      const along=offset.dot(sun), r=s.bounds.radius;
+      if(Math.abs(along)<=105+r && offset.addScaledVector(sun,-along).length()<=49+r) {
+        const name=s.bamboo?'canes-shadow':'stem-shadow';
+        counts.set(name,1+(counts.get(name)??0));
+      }
+    }
+    batches.update(eye);
+    for(const [i,m] of batches.meshes.entries()) {
+      expect(m.instanceMatrix.array).toBe(buffers[i]);
+      expect(m.count).toBe(counts.get(m.name)??0);
+    }
+  }
+  release(batches.meshes);
+});
+
 it('retains the same off-camera cane caster across the 28 m threshold', () => {
   const entries = [tree(0, 12), tree(0, 33, true), tree(0, 120)].map(s => new Stem(s));
   for (const stem of entries) stem.visible = false;

@@ -100,7 +100,6 @@ export class StemBatches {
   private readonly bark: T.InstancedMesh[] = [];
   private readonly proxies: T.InstancedMesh[] = [];
   private readonly direction: T.Vector3;
-  private readonly offset = new T.Vector3();
 
   constructor(private stems: Stem[], material: T.Material, sun: T.Vector3) {
     this.direction = sun.clone().normalize();
@@ -138,25 +137,37 @@ export class StemBatches {
   }
 
   update(eye: T.Vector3) {
-    for (const mesh of this.meshes) mesh.count = 0;
-    for (const stem of this.stems) {
+    const meshes = this.meshes, stems = this.stems, sun = this.direction;
+    const ex = eye.x, ey = eye.y, ez = eye.z;
+    for (let i=0; i<meshes.length; i++) meshes[i].count = 0;
+    for (let i=0; i<stems.length; i++) {
+      const stem = stems[i];
       if (!stem.active) continue;
-      const near = stem.box.distanceToPoint(eye) <= 28;
-      const slot=stem.batch;
+      const slot = stem.batch;
       if (stem.visible) {
-        const target = this.bark[slot * 2 + Number(!near)];
+        // Squared distance to the box, not its centre. Stay scalar here:
+        // Three's shared vector call sites box numbers in the full game.
+        const min = stem.box.min, max = stem.box.max;
+        const dx = Math.max(0, min.x-ex, ex-max.x);
+        const dy = Math.max(0, min.y-ey, ey-max.y);
+        const dz = Math.max(0, min.z-ez, ez-max.z);
+        const near = dx*dx + dy*dy + dz*dz <= 28*28;
+        const target = this.bark[slot * 2 + (near ? 0 : 1)];
         target.instanceColor?.setX(target.count,stem.bark);
         target.setMatrixAt(target.count++, stem.transform);
       }
       // Enclose the 68 m sun square, including texel snapping, in a cylinder.
       // Do not use the view frustum for shadows; light can enter from behind.
-      const v = this.offset.subVectors(stem.bounds.center, eye), along = v.dot(this.direction);
-      if (Math.abs(along) <= 105 + stem.bounds.radius && v.lengthSq() - along * along <= (49 + stem.bounds.radius) ** 2) {
+      const c = stem.bounds.center, r = stem.bounds.radius;
+      const x = c.x-ex, y = c.y-ey, z = c.z-ez;
+      const along = x*sun.x + y*sun.y + z*sun.z;
+      if (Math.abs(along) <= 105+r && x*x + y*y + z*z - along*along <= (49+r)*(49+r)) {
         const proxy = this.proxies[slot];
         proxy.setMatrixAt(proxy.count++, stem.transform);
       }
     }
-    for (const mesh of this.meshes) {
+    for (let i=0; i<meshes.length; i++) {
+      const mesh = meshes[i];
       mesh.visible = mesh.count > 0;
       if (mesh.visible) {
         mesh.instanceMatrix.needsUpdate = true;
