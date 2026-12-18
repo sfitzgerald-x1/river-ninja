@@ -32,7 +32,7 @@ import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { dropNumbers, DROP_HIT_KIND } from '../combat/drop';
 import { canSee, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
-import { AMBUSH, DROP, EMPRESS, FIRE, MOVE, NINJA } from '../shared/tuning';
+import { ABILITY, AMBUSH, DROP, EMPRESS, FIRE, MOVE, NINJA } from '../shared/tuning';
 
 export const R = EMPRESS.radius;
 export const H = EMPRESS.height;
@@ -139,6 +139,55 @@ const deg = (d: number) => (d * Math.PI) / 180;
 const BOLT: ArrowParams = { speed: EMPRESS.fan.speed, gravity: EMPRESS_AI.bolt.gravity, flatTime: EMPRESS_AI.bolt.flatTime, life: EMPRESS_AI.bolt.life };
 
 
+// ---------------------------------------------------------------- EMP-RETIRE: ONE admission hook on the player
+// Every Empress gates her encounter's hits on the player through ONE hook installed on the player object (never a chain
+// of wrappers): it consults the CURRENT Empresses registered on it. retire() / death unregister her; when none is left
+// the player's own receiveHit is restored exactly (the same function object, or the prototype method again).
+type ReceiveHit = (hit: HitInfo, c: SimContext) => HitResultEx;
+const GATE = Symbol.for('river-ninja.empressGate');
+interface GateHook {
+  hadOwn: boolean;
+  original: ReceiveHit;
+  hook: ReceiveHit;
+  members: Set<EmpressActor>;
+}
+type Gated = { receiveHit: ReceiveHit; [GATE]?: GateHook };
+function attachGate(player: object, e: EmpressActor): void {
+  const p = player as Gated;
+  let g = p[GATE];
+  if (!g) {
+    const hadOwn = Object.prototype.hasOwnProperty.call(p, 'receiveHit');
+    const original = p.receiveHit;
+    const inner: ReceiveHit = (hit, c) => original.call(p, hit, c);
+    const members = new Set<EmpressActor>();
+    const hook: ReceiveHit = (hit, c) => {
+      for (const m of members) {
+        const r = m.gateHit(hit, c, inner);
+        if (r) return r;
+      }
+      return inner(hit, c);
+    };
+    g = { hadOwn, original, hook, members };
+    p[GATE] = g;
+    p.receiveHit = hook;
+  }
+  g.members.add(e);
+}
+function detachGate(player: object, e: EmpressActor): void {
+  const p = player as Gated;
+  const g = p[GATE];
+  if (!g) return;
+  g.members.delete(e);
+  // restore only if nothing was wrapped over the hook since (a later wrapper keeps the empty hook: it passes through)
+  if (g.members.size === 0 && p.receiveHit === g.hook) {
+    if (g.hadOwn) p.receiveHit = g.original;
+    else delete (p as { receiveHit?: ReceiveHit }).receiveHit;
+    delete p[GATE];
+  }
+}
+/** The Empress registered per sim (physics world) and spawn id: the safety net against a removal that skipped retire(). */
+const REGISTRY = new WeakMap<object, Map<number, EmpressActor>>();
+
 export class EmpressActor implements BossActor {
   readonly id: number;
   readonly kind = 'shogun' as const;
@@ -206,7 +255,9 @@ export class EmpressActor implements BossActor {
   /** Her guards' posts (from the level's spawns of her group): a reset puts them back. */
   private readonly guardPosts = new Map<number, { pos: Vec3; yaw: number }>();
   /** E6 B2: the encounter's admission gate on the player (one per player object). */
-  private readonly gatedPlayers = new WeakSet<object>();
+  /** EMP-RETIRE: the player her gate is attached to; retired = removed from the sim (nothing of hers runs again). */
+  private gatePlayer: object | null = null;
+  private retired = false;
   private contactSeq = 0;
   /** Every delivery from her encounter that reached the gate (tests): time, attacker, kind, admitted, applied. */
   readonly deliveries: { t: number; attackerId: number; kind: string; admitted: boolean; applied: boolean }[] = [];
@@ -294,7 +345,7 @@ export class EmpressActor implements BossActor {
   }
   private boundsMemo: { x: number; y: number; z: number; box: Box3 } | null = null;
   alive(): boolean {
-    return !this.dead;
+    return !this.dead && !this.retired;
   }
   hp(): number {
     return this.health.hp;
@@ -474,30 +525,70 @@ export class EmpressActor implements BossActor {
    */
   private installGate(ctx: SimContext): void {
     const p = ctx.player;
-    if (!p || this.gatedPlayers.has(p)) return;
-    this.gatedPlayers.add(p);
-    const target = p as unknown as { receiveHit: (hit: HitInfo, c: SimContext) => HitResultEx };
-    const inner = target.receiveHit.bind(p);
+    if (!p || this.gatePlayer === p || this.retired || this.dead) return;
+    if (this.gatePlayer) detachGate(this.gatePlayer, this);
+    this.gatePlayer = p;
+    attachGate(p, this);
+  }
+  /** The gate for ONE hit on the player: null when the hit is not of her encounter (the hook asks the next Empress). */
+  gateHit(hit: HitInfo, c: SimContext, inner: ReceiveHit): HitResultEx | null {
+    if (this.retired || !this.ownsAttack(c, hit.attackerId)) return null;
     const refused = (): HitResultEx => ({ applied: false, evaded: true, killed: false, damage: 0 });
-    target.receiveHit = (hit: HitInfo, c: SimContext): HitResultEx => {
-      if (!this.ownsAttack(c, hit.attackerId)) return inner(hit, c);
-      const mine = hit.attackerId === this.id;
-      if (mine && this.dead) {
-        this.deliveries.push({ t: c.time, attackerId: hit.attackerId, kind: hit.kind, admitted: false, applied: false });
-        return refused();
-      }
-      const sq = this.squad ?? squadFor(c.physics, this.groupId);
-      // her deliveries are each their own strike (five bolts of one fan never share the gate); a guard's are its own
-      const by = mine ? -(1_000_000 + ++this.contactSeq) : hit.attackerId;
-      if (!contactAllowed(sq, by, c.time)) {
-        this.deliveries.push({ t: c.time, attackerId: hit.attackerId, kind: hit.kind, admitted: false, applied: false });
-        return refused();
-      }
-      noteContact(sq, by, c.time);
-      const r = inner(hit, c);
-      this.deliveries.push({ t: c.time, attackerId: hit.attackerId, kind: hit.kind, admitted: true, applied: r.applied });
-      return r;
-    };
+    const mine = hit.attackerId === this.id;
+    if (mine && this.dead) {
+      this.deliveries.push({ t: c.time, attackerId: hit.attackerId, kind: hit.kind, admitted: false, applied: false });
+      return refused();
+    }
+    const sq = this.squad ?? squadFor(c.physics, this.groupId);
+    // her deliveries are each their own strike (five bolts of one fan never share the gate); a guard's are its own
+    const by = mine ? -(1_000_000 + ++this.contactSeq) : hit.attackerId;
+    if (!contactAllowed(sq, by, c.time)) {
+      this.deliveries.push({ t: c.time, attackerId: hit.attackerId, kind: hit.kind, admitted: false, applied: false });
+      return refused();
+    }
+    noteContact(sq, by, c.time);
+    const r = inner(hit, c);
+    this.deliveries.push({ t: c.time, attackerId: hit.attackerId, kind: hit.kind, admitted: true, applied: r.applied });
+    return r;
+  }
+  private detachGate(): void {
+    if (this.gatePlayer) detachGate(this.gatePlayer, this);
+    this.gatePlayer = null;
+  }
+
+  /**
+   * EMP-RETIRE (contract Actor.retire?): called by the game just before it REMOVES her from the sim (a resume re-spawns
+   * an unbeaten boss's whole group). She leaves nothing behind: every event handler unsubscribed, her gate removed from
+   * the player (his own receiveHit restored when no Empress is left), her guards' hit filters cleared, every claim
+   * released (her melee token and the stand-in second token, her landing reservations), her bolts cut, every lane / ring
+   * dropped and every patch of hers quenched AT ONCE, a staged release cancelled; engaged → `bossDisengaged` (the gate
+   * opens). Safe twice; on a defeated Empress it only makes sure nothing is attached.
+   */
+  retire(ctx: SimContext): void {
+    if (this.retired) return;
+    const wasEngaged = this.engaged && !this.dead;
+    this.retired = true;
+    for (const u of this.unlisten) u();
+    this.unlisten = [];
+    this.detachGate();
+    const reg = REGISTRY.get(ctx.physics);
+    if (reg?.get(this.id) === this) reg.delete(this.id);
+    if (this.dead) return;
+    this.latched = null;
+    this.syncGuardFilters(ctx);
+    this.dropTokens();
+    this.squad?.release(this.id);
+    this.squad?.cancelSlash(this.id);
+    this.clearAll(ctx);
+    this.pendingRelease = null;
+    this.castQueue = [];
+    this.silenced = true;
+    this.engaged = false;
+    if (wasEngaged) ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId });
+  }
+  /** (tests) has she been retired? */
+  isRetired(): boolean {
+    return this.retired;
   }
   /** Would the gate admit a hit of hers now (no stamp)? */
   private gateOpen(ctx: SimContext): boolean {
@@ -507,7 +598,7 @@ export class EmpressActor implements BossActor {
 
   // ---------------------------------------------------------------- hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
-    if (this.dead) return NO_HIT;
+    if (this.dead || this.retired) return NO_HIT;
     const p = ctx.player;
     // E7 / E8: latched against him: anything of his that is not a BLADE — a shuriken, his Fire bolt or its burst, a burn
     // tick of his fire — is burned / refused (no damage, no engage); only a blade hit ends the latch
@@ -553,7 +644,8 @@ export class EmpressActor implements BossActor {
       return { applied: true, damage: r.damage, killed: true };
     }
     this.poiseIdle = 0;
-    // a levitation is BROKEN by 4 of HIS hits (a shuriken counts 1; a DIRECT hit of his thrown Fire counts 2 — its burst's
+    // a levitation is BROKEN by 4 of HIS hits (a shuriken counts 1; a DIRECT hit of his thrown Fire counts
+    // ABILITY.fire.castBreakWeight (2) — its burst's
     // splash and any burn tick count none) or a drop attack of his — while she rises or charges, which includes the step
     // on which her release is DECIDED (E8: the release is STAGED — nothing of it exists until it is committed at the start
     // of her next update; from that commit step on, the cast HAS HAPPENED and hits are ordinary hits)
@@ -561,7 +653,7 @@ export class EmpressActor implements BossActor {
     if (this.breakable(ctx) && his) {
       const m = hit as MechanicsHitInfo;
       if (hit.kind === 'shuriken') this.shurikenHits++;
-      else if (hit.kind === 'fire' && isThrownHit(hit) && m.splash !== true) this.shurikenHits += 2;
+      else if (hit.kind === 'fire' && isThrownHit(hit) && m.splash !== true) this.shurikenHits += ABILITY.fire.castBreakWeight;
       if (this.shurikenHits >= TUNE.breakShurikens || (hit.kind === 'drop' && hit.heavy)) {
         this.breakCast(ctx);
         return { applied: true, damage: r.damage, killed: false, staggered: true };
@@ -619,6 +711,13 @@ export class EmpressActor implements BossActor {
     ctx.events.emit('bossDefeated', { enemyId: this.id, fortId: this.fortId, boss: 'dragonEmpress' });
     for (const u of this.unlisten) u();
     this.unlisten = [];
+    // EMP-RETIRE (2): nothing of hers outlives her — the gate on the player goes (his receiveHit restored), her guards'
+    // filters are cleared, and her registry entry is dropped
+    this.detachGate();
+    this.latched = null;
+    this.syncGuardFilters(ctx);
+    const reg = REGISTRY.get(ctx.physics);
+    if (reg?.get(this.id) === this) reg.delete(this.id);
   }
 
   /**
@@ -663,6 +762,11 @@ export class EmpressActor implements BossActor {
     // then exactly trackReach's rule
     if (ctx.time >= this.reachCheckAt) this.refreshReach(ctx, p);
     return !this.reachable && this.unreachT + ctx.dt >= EMPRESS.unreach.reset - 1e-9;
+  }
+  /** EMP-RETIRE (4): his death / a resume: the unreachable latch ends and her guards' filters are cleared (a fresh approach). */
+  private standDownLatch(ctx: SimContext): void {
+    this.latched = null;
+    this.syncGuardFilters(ctx);
   }
   private silence(ctx: SimContext): void {
     if (this.dead) return;
@@ -721,15 +825,29 @@ export class EmpressActor implements BossActor {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
+    if (this.retired) return;
     const dt = ctx.dt;
     this.lastTime = ctx.time;
     if (!this.fire) {
+      // EMP-RETIRE safety net: an Empress with this id already registered in this sim — a LIVE one still in the sim is a
+      // duplicate (rejected); one removed without retire() is purged now (its hooks, claims and fire go)
+      let reg = REGISTRY.get(ctx.physics);
+      if (!reg) REGISTRY.set(ctx.physics, (reg = new Map()));
+      const prev = reg.get(this.id);
+      if (prev && prev !== this) {
+        if (prev.alive() && ctx.actors.includes(prev)) throw new Error(`Dragon Empress ${this.id}: a live Empress with the same id is still in the sim`);
+        prev.retire(prev.liveCtx ?? ctx);
+      }
+      reg.set(this.id, this);
       this.fire = fireField(ctx.physics);
       placeOnGround(ctx.physics, this.pos, R);
       this.supportY = this.pos.y;
       this.squad = squadFor(ctx.physics, this.groupId);
       this.unlisten.push(
-        ctx.events.on('playerRespawn', () => (this.respawned = true)),
+        ctx.events.on('playerRespawn', () => {
+          this.respawned = true;
+          this.standDownLatch(this.liveCtx ?? ctx);
+        }),
         ctx.events.on('projectileImpact', (e) => {
           this.boltProj.delete(e.projectileId);
           if (!this.bolts.delete(e.projectileId)) return;
@@ -738,7 +856,10 @@ export class EmpressActor implements BossActor {
         ctx.events.on('fireZoneEnd', (e) => void this.myPatches.delete(e.id)),
         // E9: his death (synchronously, whatever the actor order): her live bolts are cut, her staged release dropped, and
         // nothing new of hers — ignition, damage, cue — is published until the encounter restarts
-        ctx.events.on('playerDied', () => this.silence(this.liveCtx ?? ctx)),
+        ctx.events.on('playerDied', () => {
+          this.silence(this.liveCtx ?? ctx);
+          this.standDownLatch(this.liveCtx ?? ctx);
+        }),
         // (c) a committed drop attack: its dive column through her RAISED body strikes her when the dive gets there
         ctx.events.on('dropStart', (e) => this.onDropStart(this.liveCtx ?? ctx, e)),
       );
