@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { reedBeds } from './confluence';
 import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Vec3 } from '../../core/math';
@@ -7,6 +8,7 @@ import { contact } from './contact';
 import { WalkingPaths } from './paths';
 import { naturalRock, outcrops } from './forms';
 import { escarpments } from './escarpment';
+import { courtWash, undergrowth } from './valley';
 import { Pond, stillWater } from './pond';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
@@ -78,7 +80,8 @@ export class InkWorldRenderer implements WorldRenderer {
     this.sky = skydome(b);
     this.root.add(new T.HemisphereLight('#fffaf2', '#9dafc0', 1.96), sun, sun.target, this.sky, ...mountains(level));
     this.renderer=renderer;
-    this.ponds=level.rivers.filter(stillWater).map(r=>new Pond(r,field));
+    const terrain = new Heightfield(level.terrain);
+    this.ponds=level.rivers.filter(stillWater).map(r=>new Pond(r,field,level.rivers,terrain,level.falls));
     for(const pond of this.ponds) this.root.add(pond.mesh);
     const camp = sakuraCamp(level.decor);
     const wash = washMaterial(field, b, true);
@@ -100,6 +103,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     const scarps = escarpments(level, paths);
     const floor = ground(level.terrain, wash, level.solids, pathMap ? level.rivers : undefined, scarps.mask);
+    const underpaint=courtWash(level,floor.geometry);
     for (const tile of terrainTiles(floor, 80)) {
       tile.receiveShadow = true;
       this.root.add(tile);
@@ -112,14 +116,18 @@ export class InkWorldRenderer implements WorldRenderer {
       if (!batches.has(key)) batches.set(key, []);
       batches.get(key)!.push(draw);
     }
-    const terrain = new Heightfield(level.terrain);
     if(toll) batch(toll.bridge.box.max,f=>f.litter(tollBanks(toll,terrain,paths)),true);
+    for(const pond of this.ponds) if(pond.mouth) for(const bed of reedBeds(pond.mouth,terrain,paths)) {
+      batch(bed,f=>{ f.litter(bed.blades); f.shingle(bed.chips,terrain); },true);
+    }
     // The solid owns the complete contact surface. Paired decor contributes
     // branches only; changing its scale, yaw or LOD must never move the bark.
     const { walls, hanging } = vineRoutes(level.solids, level.zones);
     const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
     for(const face of scarps.faces) batch(face,f=>f.escarpment(face,terrain));
+    for(const patch of undergrowth(level,terrain,paths,scarps.faces,underpaint))
+      batch(patch,f=>f.litter(patch.leaves,true),true);
     for(const patch of outcrops(walls)) batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain),true);
     for (const s of walls) if (!upright(s)) {
       batch(s.box.min, f => f.solid(s,terrain));
@@ -231,7 +239,8 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const mesh of this.grove.meshes) this.root.add(mesh);
     const falls=level.falls??[];
     const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003));
-    const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings,toll));
+    const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings,toll,
+      this.ponds.find(p=>p.mouth?.streams.includes(r))?.mouth));
     for (const m of [...water, ...falls.flatMap(f=>waterfall(f,field,level.rivers)), mist(level, field, toll)]) {
       m.receiveShadow = true;
       this.root.add(m); this.animated.push(m.material);

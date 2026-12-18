@@ -12,10 +12,10 @@
 //   null ─attack (buffered)→ swipe[i] ─buffered press from the chain point→ swipe[i+1]           ammo regen
 //   swipe ─finished while the press is still held ≥ chargeHold→ windup ─release→ spin → null
 //   any ─interrupt(hurt | dead | dodge | parkour | respawn)→ null (charge lost)
-import type { AbilityId, Action, Actor, AnimState, CharacterView, ControlCue, HitInfo, HitKind, ProjectileLike, SimContext } from '../../core/contract';
+import type { AbilityId, Action, Actor, AnimState, CharacterView, ControlCue, HitInfo, HitKind, ProjectileLike, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { addScaled3, boxCenter, clamp, closestPointOnBox, distXZ, forwardFromYaw, inflateBox, lerp, segmentBox, yawOf } from '../../core/math';
+import { addScaled3, boxCenter, clamp, distXZ, forwardFromYaw, lerp, yawOf } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import { throwShuriken, type EnemyActor, type ShurikenFactory } from '../shared/enemy';
 import { boxInWedge, clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -362,6 +362,37 @@ const PV_Q = { x: 0, y: 0, z: 0 };
 const PV_D = { x: 0, y: 0, z: 0 };
 const PV_AT = { x: 0, y: 0, z: 0 };
 const PV_BOX: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+const PV_REAL: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+const PV_ENTRY = { x: 0, y: 0, z: 0 };
+const PV_CP = { x: 0, y: 0, z: 0 };
+const PV_GROUND: { y: number; solid: Solid | null } = { y: 0, solid: null };
+/** T1.2: segment `o + d·t` (t ∈ [0, 1]) against `b`: the entry t, or −1 on a miss — no allocation (math.ts segmentBox
+ *  returns a result object). */
+function segT(o: Vec3, d: Vec3, b: Box3): number {
+  let tmin = 0;
+  let tmax = 1;
+  for (let k = 0; k < 3; k++) {
+    const od = k === 0 ? d.x : k === 1 ? d.y : d.z;
+    const oo = k === 0 ? o.x : k === 1 ? o.y : o.z;
+    const lo = k === 0 ? b.min.x : k === 1 ? b.min.y : b.min.z;
+    const hi = k === 0 ? b.max.x : k === 1 ? b.max.y : b.max.z;
+    if (Math.abs(od) < 1e-12) {
+      if (oo < lo || oo > hi) return -1;
+      continue;
+    }
+    let t1 = (lo - oo) / od;
+    let t2 = (hi - oo) / od;
+    if (t1 > t2) {
+      const x = t1;
+      t1 = t2;
+      t2 = x;
+    }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return -1;
+  }
+  return tmin;
+}
 /** T1.1: `bodyless` without the allocating view(): the actor's `noBodyContact` flag, and its `presence` FIELD when it
  *  keeps one (the Hollow Ronin, the phantom and the Bandit King do; an actor without one always has its body). */
 export function cheapBodyless(a: Actor): boolean {
@@ -1593,14 +1624,29 @@ export class PlayerCombat implements PlayerCombatModule {
         box.max.x = b.box.max.x + b.vx * k;
         box.max.y = b.box.max.y;
         box.max.z = b.box.max.z + b.vz * k;
-        let h = segmentBox(p, d, box);
-        if (bolt && h && h.t < bestT) {
-          const real = inflateBox(box, -radius);
-          const entry = { x: p.x + d.x * h.t, y: p.y + d.y * h.t, z: p.z + d.z * h.t };
-          if (!ctx.physics.lineOfSight(entry, closestPointOnBox(real, entry))) h = segmentBox(p, d, real);
+        // (T1.2: an allocation-free slab test — no result object, nothing on a miss)
+        let ht = segT(p, d, box);
+        if (bolt && ht >= 0 && ht < bestT) {
+          // Fire's cover rule: the inflated box's entry must see the real body, else the real box decides
+          const real = PV_REAL;
+          real.min.x = box.min.x + radius;
+          real.min.y = box.min.y + radius;
+          real.min.z = box.min.z + radius;
+          real.max.x = box.max.x - radius;
+          real.max.y = box.max.y - radius;
+          real.max.z = box.max.z - radius;
+          const entry = PV_ENTRY;
+          entry.x = p.x + d.x * ht;
+          entry.y = p.y + d.y * ht;
+          entry.z = p.z + d.z * ht;
+          const cp = PV_CP;
+          cp.x = Math.min(Math.max(entry.x, real.min.x), real.max.x);
+          cp.y = Math.min(Math.max(entry.y, real.min.y), real.max.y);
+          cp.z = Math.min(Math.max(entry.z, real.min.z), real.max.z);
+          if (!ctx.physics.lineOfSight(entry, cp)) ht = segT(p, d, real);
         }
-        if (h && h.t < bestT) {
-          bestT = h.t;
+        if (ht >= 0 && ht < bestT) {
+          bestT = ht;
           best = b.a;
         }
       }
@@ -1615,7 +1661,7 @@ export class PlayerCombat implements PlayerCombatModule {
       }
       if (!ctx.physics.lineOfSight(p, at)) return null; // cover first
       if (best) return best;
-      if (ctx.physics.groundHeight(q.x, q.z, q.y + 0.5).y > q.y) return null; // into the ground
+      if (ctx.physics.groundHeight(q.x, q.z, q.y + 0.5, PV_GROUND).y > q.y) return null; // into the ground
       p.x = q.x;
       p.y = q.y;
       p.z = q.z;

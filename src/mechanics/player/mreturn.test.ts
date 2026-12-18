@@ -31,15 +31,10 @@ function returned(h: number, gap: number, kind: 'terrain' | 'solid', a: number) 
   const sz = Math.sin(a) * out;
   const yaw = Math.atan2(-sx, -sz); // facing the pool centre
   const r = rig({ x: sx, y: 0, z: sz }, { yaw, level: level(h, gap, kind) });
-  let hp = r.p.hud().hp;
   let back: { x: number; y: number; z: number } | null = null;
-  let prev = { ...r.p.pos };
   for (let i = 0; i < 180 && !back; i++) {
     r.step({ yaw, down: ['forward'] });
-    const jump = Math.hypot(r.p.pos.x - prev.x, r.p.pos.z - prev.z) > 0.6 || r.p.hud().hp < hp;
-    if (jump) back = { ...r.p.pos };
-    hp = r.p.hud().hp;
-    prev = { ...r.p.pos };
+    if (r.p.hazardReturns > 0) back = { ...r.p.pos }; // (v5.0: a water return emits nothing — counted)
   }
   return back;
 }

@@ -109,7 +109,7 @@ chars.init(stage.scene);
 let stepDt = FIXED_DT;
 chars.attach?.(sim.events, () => sim.time + stepDt); // teleport / abilityUsed: the Phase launch and the Fire release, for the player's pose
 const vfx = components.createVfx();
-vfx?.attach(sim.events);
+vfx?.attach(sim.events, () => sim.time + stepDt); // same event clock as the characters: the Berserk eruption peaks on the brace frame
 vfx?.init(stage.scene, stage.camera);
 const groundSampler: GroundSampler = (x, z, nearY) => {
   const g = sim.physics.groundHeight(x, z, nearY + 0.5);
