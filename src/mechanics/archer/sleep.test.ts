@@ -163,3 +163,30 @@ describe('A-SLEEP: never while skipping could be noticed', () => {
     expect(w.archers[0].canSleep(w.ctx())).toBe(false); // not yet placed / admitted on the aborted step
   });
 });
+
+describe('A-SLEEP.1: a body of ANOTHER group walking past (shared/rest bodyNearby)', () => {
+  for (const [label, z, near] of [['within 2 m', 1.6, true], ['beyond 3 m', 3.5, false]] as const)
+    it(`a patrol of another group passing ${label}: ${near ? 'keeps it awake while near; ' : 'lets it sleep; '}its trace identical to the full-rate run for 600 ticks`, () => {
+      const specs = (): EnemySpawn[] => [archerSpawn(1301, at(0, 0, 0), 0), bladeSpawn(1501, at(-10, 0, z), Math.PI / 2, { groupId: 9, patrol: [at(-10, 0, z), at(10, 0, z)] } as Partial<EnemySpawn>)];
+      const full = world(specs(), at(0, 0, 130), false);
+      const act = world(specs(), at(0, 0, 130), true);
+      let awakeNear = 0;
+      let slept = 0;
+      let firstDiff = -1;
+      for (let i = 0; i < 600; i++) {
+        const a = act.archers[0];
+        const s = a.canSleep(act.ctx());
+        if (s) slept++;
+        const b = act.enemies[1];
+        if (!s && Math.hypot(b.pos.x - a.pos.x, b.pos.z - a.pos.z) < 2.5) awakeNear++;
+        full.step();
+        act.step();
+        const f = full.archers[0];
+        if (firstDiff < 0 && (f.pos.x !== a.pos.x || f.pos.z !== a.pos.z || f.yaw !== a.yaw)) firstDiff = i;
+      }
+      console.log(`A-SLEEP.1 another group's patrol ${label}: slept ${slept}/600, awake while it was near ${awakeNear}, first differing tick ${firstDiff}`);
+      expect(firstDiff).toBe(-1);
+      if (near) expect(awakeNear).toBeGreaterThan(0);
+      else expect(slept).toBeGreaterThan(0);
+    });
+});

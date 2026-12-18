@@ -25,6 +25,7 @@ import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf,
 import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
 import { groundTop, hazardAt, JUMP_CLEARANCE, NinjaActor, Squad, squadFor, Steering, type SquadMember, type SteerResult } from '../enemies';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
+import { bodyNearby, memberAtRest } from '../shared/rest';
 import { classVariance, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
@@ -163,26 +164,41 @@ export interface ArcherDebug {
 }
 
 // ---------------------------------------------------------------- A-SLEEP: the group read (one per group per step)
-const GROUP_READ = new WeakMap<object, Map<number, { time: number; rest: boolean }>>();
-/** Is the archer's group wholly at rest — no member stirred (not unaware), no boss in it, no squad token held? Read from
- *  the step's CONTEXT (never a saved actors array) and cached for that step per group. */
+/** The group read's cache: keyed by the step's context OBJECT plus its actors array (identity and length) and time —
+ *  a zero-dt step, a reset to the same time or a replaced / grown actors array is a fresh read. */
+const GROUP_READ = new WeakMap<object, { actors: readonly unknown[]; len: number; time: number; groups: Map<number, boolean> }>();
+/**
+ * Is the archer's group wholly at rest? Every LIVING member of its group in the CURRENT context must be at rest by the
+ * shared rule (shared/rest memberAtRest: its own atRest(), else unaware AND motionless), no boss in it, and no squad
+ * token held by a member still on the roster (an orphaned token of a removed mate is ignored). ONE scan per group per
+ * step, from the step's context (never a saved actors array).
+ */
 function groupAtRest(self: ArcherActor, sq: Squad | null, ctx?: SimContext): boolean {
-  if (sq && (sq.melee.size !== 0 || (sq as unknown as { throwers?: Set<number> }).throwers?.size)) return false;
   if (!ctx) return false;
-  let per = GROUP_READ.get(ctx.physics);
-  if (!per) GROUP_READ.set(ctx.physics, (per = new Map()));
-  const c = per.get(self.groupId);
-  if (c && c.time === ctx.time) return c.rest;
+  let c = GROUP_READ.get(ctx);
+  if (!c || c.actors !== ctx.actors || c.len !== ctx.actors.length || c.time !== ctx.time) GROUP_READ.set(ctx, (c = { actors: ctx.actors, len: ctx.actors.length, time: ctx.time, groups: new Map() }));
+  const hit = c.groups.get(self.groupId);
+  if (hit !== undefined) return hit;
   let rest = true;
+  const live = new Set<number>();
   for (const a of ctx.actors) {
     if (!isEnemyActor(a) || a.groupId !== self.groupId || !a.alive()) continue;
-    const any = a as unknown as { kind?: string; bossInfo?: () => unknown; awareness?: () => string };
-    if (any.kind === 'shogun' || typeof any.bossInfo === 'function' || (any.awareness && any.awareness() !== 'unaware')) {
+    live.add(a.id);
+    if (a === self) continue;
+    const any = a as unknown as { kind?: string; bossInfo?: () => unknown };
+    if (any.kind === 'shogun' || typeof any.bossInfo === 'function' || !memberAtRest(a)) {
       rest = false;
       break;
     }
   }
-  per.set(self.groupId, { time: ctx.time, rest });
+  if (rest && sq) {
+    const held = (ids: Iterable<number> | undefined) => {
+      if (ids) for (const id of ids) if (live.has(id)) return true;
+      return false;
+    };
+    if (held(sq.melee) || held((sq as unknown as { throwers?: Set<number> }).throwers)) rest = false;
+  }
+  c.groups.set(self.groupId, rest);
   return rest;
 }
 
@@ -660,14 +676,28 @@ export class ArcherActor implements EnemyActor {
     if (this.admission === 'inert' || this.retired) return true;
     if (this.admission !== 'admitted' || !this.placed || !this.squad) return false;
     if (this.dead) return this.grounded && this.corpseExpired();
+    if (!this.atRest() || !ctx) return false;
+    if (ctx.time < this.distractUntil) return false;
+    // A-SLEEP.1: any other living body close enough to push it by separation keeps it awake (shared/rest)
+    if (bodyNearby(ctx, this)) return false;
+    return groupAtRest(this, this.squad, ctx);
+  }
+  /**
+   * A-SLEEP.1 (shared/rest RestingActor): is this archer doing NOTHING — its own canSleep conditions WITHOUT the group
+   * check (blades, bandits and heavies that share a group with an archer ask it): at its post, unaware with a meter of 0,
+   * no shot / reaction / arrow / landing, no timer running, not returning or holding away, no distraction, settled on its
+   * heading, grounded and motionless; never a patroller or a lookout (they move on update time).
+   */
+  atRest(): boolean {
+    if (this.admission === 'inert' || this.retired) return true;
+    if (this.dead || this.admission !== 'admitted' || !this.placed) return false;
     if (this.route || this.watch.length) return false;
     if (this.aware !== 'unaware' || this.meter > 0 || this.shot !== 'none' || this.react !== 'none' || !this.grounded) return false;
     if (this.vel.x !== 0 || this.vel.y !== 0 || this.vel.z !== 0 || this.steer.wish.x !== 0 || this.steer.wish.z !== 0) return false;
     if (this.arrowProj !== null || this.landing !== null || this.cooldown > 0 || this.flourish > 0 || this.standT > 0 || this.downImmune > 0) return false;
     if (this.shoutIn !== null || this.returning || this.holdingAway || this.distraction !== null || this.stim !== null || this.respawned) return false;
-    if (ctx && ctx.time < this.distractUntil) return false;
-    if (Math.abs(wrapAngle(this.yaw - this.wantYaw)) > 1e-9) return false;
-    return groupAtRest(this, this.squad, ctx);
+    if ((this.lastCtx?.time ?? -Infinity) < this.distractUntil) return false;
+    return Math.abs(wrapAngle(this.yaw - this.wantYaw)) <= 1e-9;
   }
 
   /** Killed by a finisher: the corpse opens with the 'finished' pose (REWARD.finisher.duration). */
