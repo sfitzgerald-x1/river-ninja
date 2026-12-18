@@ -44,6 +44,8 @@ export class InkWorldRenderer implements WorldRenderer {
   private renderer?: T.WebGLRenderer;
   private vineMeshes: { near: T.Mesh; far: T.Mesh; bounds: T.Box3 }[] = [];
   private restore?: () => void;
+  /** GPU warm-up waits for this level’s forest installation; rejects on streaming failure. */
+  ready: Promise<void> = Promise.resolve();
 
   init(level: Level, scene: T.Scene, renderer: T.WebGLRenderer, events?: EventBus<GameEvents>) {
     this.dispose();
@@ -192,13 +194,16 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     scene.add(this.root);
     const grove = this.grove;
-    if (grove.trees.length) void readForest().then(kit => {
+    if (!grove.trees.length) return;
+    this.ready = readForest().then(kit => {
       if (this.grove !== grove) { kit.dispose(); return; }
       const meshes = grove.install(kit);
       this.forest = { meshes, dispose: kit.dispose };
       this.root.add(...meshes);
       for(const pond of this.ponds) pond.forest(grove);
-    }).catch(err => console.warn('Using fallback forest:', err));
+    });
+    // Keep fallback-only callers safe without swallowing errors for warm-up.
+    void this.ready.catch(err => console.warn('Using fallback forest:', err));
   }
 
   setGateClosed(fortId: number, closed: boolean) {
@@ -239,6 +244,7 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   dispose() {
+    this.ready = Promise.resolve();
     this.root.removeFromParent();
     this.rites?.dispose(); this.rites = undefined;
     this.rustle?.off(); this.rustle = undefined;
