@@ -39,11 +39,18 @@ export const VALLEY_RIVER: P3[] = [
   [62.4, 3.5, -210.0], // (iii) the ford
   [70, 3.4, -216], [73, 3.3, -228], [72, 3.2, -242], [70, 3.1, -256], [70, 3.0, -266], [69, 2.9, -275], [62, 2.8, -282],
   [53.35, 2.7, -277.8], // (ii) the stepping stones
-  [44, 2.6, -282], [38, 2.5, -292], [36, 2.4, -302], [38, 2.3, -314], [44, 2.2, -326], [52, 2.1, -337], [56, 2.0, -348], [56.5, 1.9, -357],
-  [58.23, 1.75, -363.56], // (i) the plank bridge
-  [64, 1.6, -370], [67, 1.4, -385], [68.5, 1.2, -400], [69.5, 0.9, -418],
+  [44, 2.6, -282], [38, 2.5, -292], [36, 2.4, -302], [38, 2.3, -314], [44, 2.2, -326], [46, 2.1, -340], [48, 2.0, -352], [52, 1.85, -361.5],
+  [58.23, 1.75, -363.56], // (i) the plank bridge — the river crosses the road square (west → east), not along it
+  [64, 1.65, -365.5], [68, 1.5, -373], [68.5, 1.4, -385], [68.5, 1.2, -400], [69.5, 0.9, -418],
   [69.5, 0.6, -434], // the water arch
   [69.5, 0.4, -447], [69.5, 0.3, -460],
+];
+/** The valley's declared river crossings (x, z): where the road may meet the water (the three of 1A + the toll bridge). */
+export const VALLEY_CROSSINGS: { kind: 'bridge' | 'stones' | 'ford'; x: number; z: number; reach: number }[] = [
+  { kind: 'bridge', x: 58.23, z: -363.56, reach: 7 }, // (the deck spans z −369.6 … −357.6)
+  { kind: 'stones', x: 53.35, z: -277.8, reach: 6 },
+  { kind: 'ford', x: 62.4, z: -210.0, reach: 6 },
+  { kind: 'bridge', x: 24, z: -145, reach: 8 }, // (the A1 toll bridge onto the Bandit King's camp, deck at y 6)
 ];
 /** The river's width (m) south of this z (the valley's river: 5 m); north of it the layout's width. */
 export const VALLEY_RIVER_FROM_Z = -150;

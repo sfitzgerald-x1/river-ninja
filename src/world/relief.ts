@@ -961,7 +961,12 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     if (d <= 0) return 0;
     const T = CARVE.toeRise;
     const dT = CARVE.toeRun;
-    if (d < dT) return T * Math.pow(d / dT, 1.5);
+    if (d < dT) {
+      // (the WEST TOE BY THE GATE stands 1.25 m lower — the review: the motor stood 13 m up it ≈ 10 m from the gate's
+      // west wing, 0.4 m under the wing's top — rising to the full toe only over its last 2 m, into the slide band)
+      const cut = tv && x < tv.cx(z) ? 1.25 * smoothstep(tv.gateZ + 1, tv.gateZ + 5, z) * (1 - smoothstep(tv.gateZ + 21, tv.gateZ + 25, z)) : 0;
+      return (T - cut) * Math.pow(d / dT, 1.5) + cut * smoothstep(dT - 2, dT, d);
+    }
     const th = (CARVE.slideDeg + CARVE.slideNoise * clamp(valueNoise(x / 23, z / 23, seed + 91), -1, 1)) * (Math.PI / 180);
     const tn = Math.tan(th);
     const R = CARVE.slideRise + bonus + 3 * clamp(valueNoise(x / 31, z / 31, seed + 93), -1, 1);
