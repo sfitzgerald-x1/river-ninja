@@ -25,6 +25,17 @@ describe('Input virtual (touch) controls', () => {
     expect(c.move.y).toBe(0);
   });
 
+  it('a tap that presses and releases between two steps still registers as one press', () => {
+    const inp = new Input();
+    inp.setVirtual({ attack: true }, { x: 0, y: 0 });
+    inp.setVirtual({}, { x: 0, y: 0 });
+    const a = inp.sample();
+    expect(a.pressed.attack).toBe(true);
+    const b = inp.sample();
+    expect(b.released.attack).toBe(true);
+    expect(b.pressed.attack).toBe(false);
+  });
+
   it('touch-drag look accumulates like mouse movement', () => {
     const inp = new Input();
     inp.addLook(12, -4);

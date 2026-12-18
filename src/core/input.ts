@@ -198,8 +198,17 @@ export class Input {
    * (x = strafe right, y = forward, length ≤ 1). Merged with keyboard / gamepad in `sample()` exactly like a pad.
    */
   setVirtual(down: Partial<Record<Action, boolean>>, move: Vec2): void {
-    for (const a of ACTIONS) this.touchDown[a] = !!down[a];
-    this.touchMove = { x: move.x, y: move.y };
+    for (const a of ACTIONS) {
+      const next = !!down[a];
+      // latch edges so a tap that presses and releases between two fixed steps still registers (like a key)
+      if (!this.raw[a] && !this.padDown[a] && next !== this.touchDown[a]) {
+        if (next) this.latchedPress[a] = true;
+        else this.latchedRelease[a] = true;
+      }
+      this.touchDown[a] = next;
+    }
+    this.touchMove.x = move.x;
+    this.touchMove.y = move.y;
   }
   /** Add a camera look delta in pixels (touch-drag look), like mouse movement under pointer lock. */
   addLook(dx: number, dy: number): void {
