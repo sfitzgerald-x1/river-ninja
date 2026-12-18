@@ -673,7 +673,7 @@ export const REACH = {
 export const ABILITY = {
   berserk: {
     duration: 5, // s INVINCIBLE: no damage, no hitstun, no knockback, no stagger, no burn ticks; hits on him "deflect"
-    cooldown: 30, // s, counted from the moment berserk ENDS (AbilityView.active shows the 5 s, then cooldown the 30)
+    cooldown: 30, // s, counted from the PRESS (ruled: up 5 s in every 30; AbilityView.active shows the 5 s, cooldown the rest)
     damageMul: 1, // no damage boost: invincibility is the whole ability
     hazardReturn: true, // deep water / kill plane still return him to safe ground — without costing a pip
   },
