@@ -234,7 +234,7 @@ export type DecorKind =
 export interface Decor {
   id: number;
   kind: DecorKind;
-  pos: Vec3; // base point on the ground
+  pos: Vec3; // base point on the ground; a 'routeMarker' may have an ELEVATED anchor (flags strung across a gap, a banner on a wall)
   yaw: number;
   scale: number;
   seed: number;
@@ -317,11 +317,32 @@ export interface Level {
   /** Optional authored platforming lines (plan §11.11): wall-run / kick / ledge routes into arenas, onto perches, round
    *  posts, as shortcuts or to an ink cache. Validators reach-check each against MOTOR_REACH. Absent = none. */
   routes?: ParkourRoute[];
-  /** Optional pickups (ink caches). The game heals the player and emits GameEvents.pickup on touch. Absent = none. */
+  /** Optional pickups (ink caches). Rule (same as GameEvents.pickup): on touch the game heals a living player by up to one
+   *  pip; only if HP increased is the pickup spent and `pickup` emitted (once). At full HP it stays available, nothing is
+   *  emitted. Absent = none. */
   pickups?: Pickup[];
 }
 
 export type ParkourMove = 'wallRun' | 'wallKick' | 'gap' | 'ledge' | 'mantle' | 'vine' | 'runUp' | 'shimmy' | 'drop';
+/** One move of a line. `at` is the move's world-space FEET ENDPOINT (where the player's feet are when the move is done);
+ *  its start is the previous move's `at` (or `route.start` for the first), and the last move's `at` equals `route.end`.
+ *  Validators and the route bot read these; wall / ledge roles are derived from the referenced ids — authors never
+ *  overwrite `Solid.tag` (roof graphs and other systems read it). */
+export type ParkourStep =
+  | {
+      move: 'gap';
+      at: Vec3;
+      /** Which reach limit the gap is authored against (MOTOR_REACH): a plain jump, a double jump, or an air dash. */
+      mode: 'jump' | 'doubleJump' | 'airDash';
+    }
+  | {
+      move: Exclude<ParkourMove, 'gap'>;
+      at: Vec3;
+      /** The solid the move uses (a runnable wall, an intended ledge, a vine solid). */
+      solidId?: number;
+      /** A climb Zone the move uses instead (a vine / climbable zone that is not a solid). */
+      zoneId?: number;
+    };
 export interface ParkourRoute {
   id: number;
   /** lesson (teach a move early) · entry (into an arena) · opener (a perch above a squad) · flank (round a post) ·
@@ -329,8 +350,8 @@ export interface ParkourRoute {
   kind: 'lesson' | 'entry' | 'opener' | 'flank' | 'shortcut' | 'cache';
   start: Vec3;
   end: Vec3;
-  /** The intended moves in order; `solidId` names the solid a move uses (a runnable wall, an intended ledge). */
-  moves: { move: ParkourMove; at: Vec3; solidId?: number }[];
+  /** The intended moves in order (see ParkourStep for the endpoint convention). */
+  moves: ParkourStep[];
   /** Expected completion time (s) for a competent player. */
   par: number;
   /** True: the only way forward (validators demand 5 / 5 jittered bot passes). Absent = optional. */
@@ -472,10 +493,13 @@ export interface CharacterView {
   /** The animProgress (0..1) at which this attack's forward step is complete and the feet are planted (e.g. swipe 1:
    *  0.187, 0.133 on a whiff). Mechanics set it during attacks; Characters plant the feet from here on. Absent = unknown. */
   plantAt?: number;
-  /** Optional body-language hints (the Shogun's fluid footwork; any actor may set them). Absent = derive from yaw /
-   *  velocity. lookYaw: where the head and shoulders face (they lead the hips into a turn); turnDir: an intended turn in
-   *  progress (-1 left / 0 none / 1 right); feint: a half-step that will not commit (renderers play it, VFX must NOT
-   *  telegraph it as an attack); stance: 'guard' (light, breathing, ready) or 'planted' (weight set before a commitment). */
+  /** Optional body-language hints (the Shogun's fluid footwork; any actor may set them). MECHANICS set them; CHARACTERS
+   *  read them for posing. Absent = derive from yaw / velocity.
+   *  lookYaw: absolute world yaw (radians) the head and shoulders face — they lead the hips into a turn.
+   *  turnDir: an intended turn in progress, actor-relative (-1 left / 0 none / 1 right).
+   *  feint: a half-step that will not commit. While feinting, mechanics leave `telegraph` / `telegraphCommitted` unset and
+   *  emit no `enemyTelegraph`, so VFX shows no attack tell for it.
+   *  stance: 'guard' (light, breathing, ready) or 'planted' (weight set before a commitment). */
   lookYaw?: number;
   turnDir?: -1 | 0 | 1;
   feint?: boolean;
@@ -729,7 +753,8 @@ export interface GameEvents {
   /** The player (re)enters the world: game start, checkpoint respawn. VFX draws the ink-swipe entrance at `pos`;
    *  the player's CharacterView.presence ramps 0 → 1 over `duration` s (input locked meanwhile). */
   playerSpawn: { pos: Vec3; yaw: number; reason: 'start' | 'respawn'; duration: number };
-  /** The player touched a pickup (Level.pickups) and it took effect (a pip healed). VFX / HUD cue; the pickup is spent. */
+  /** A pickup (Level.pickups) took effect: a living player touched it and HP increased (by up to one pip); it is now spent.
+   *  Emitted once, for HUD / VFX. At full HP nothing happens: no heal, no event, the pickup stays available. */
   pickup: { id: number; pos: Vec3; kind: 'pip' };
   lockOn: { targetId: number | null };
   /** A mini-boss's shrine bell was rung: the ability unlocks (and the player is fully healed). */
