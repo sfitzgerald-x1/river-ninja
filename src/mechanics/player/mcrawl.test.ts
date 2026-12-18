@@ -107,3 +107,29 @@ describe('M-CRAWL (the real combat kit)', () => {
     for (const f of [wToS, rotating]) expect(realCut(f, true).total).toBeLessThanOrEqual(25);
   });
 });
+
+describe('M-CRAWL: the slide → crawl tick steers once', () => {
+  it('the stick turned 179° while the cut\'s start-up spans the tick the slide becomes a crawl: no tick turns more than one damped step (≤ 7.5°)', () => {
+    let transitions = 0;
+    for (let arm = 0; arm < 60; arm++) {
+      const c = stubCut();
+      const r = rig({ x: 0, y: 0, z: -12 }, { yaw: 0, combat: c, level: flatLevel(ceiling(false)) });
+      r.run(50, { yaw: 0, down: ['forward', 'sprint'] });
+      r.step({ yaw: 0, down: ['forward', 'sneak'], pressed: ['sneak'] });
+      r.run(arm, { yaw: 0, down: ['forward', 'sneak'] });
+      if (r.p.body.crawling) break;
+      c.arm();
+      const away = { x: Math.sin((179 * Math.PI) / 180), y: Math.cos((179 * Math.PI) / 180) };
+      let prev = r.p.yaw;
+      for (let i = 0; i < 6; i++) {
+        const was = r.p.body.crawling;
+        r.step({ yaw: 0, move: away, down: ['sneak'] });
+        const d = Math.abs(deg(wrap(r.p.yaw - prev)));
+        if (!was && r.p.body.crawling && i * DT < COMBAT.slideAttack.startup) transitions++;
+        expect(d, `arm ${arm}, cut tick ${i}`).toBeLessThanOrEqual(7.5);
+        prev = r.p.yaw;
+      }
+    }
+    expect(transitions, 'a transition inside the start-up was exercised').toBeGreaterThan(0);
+  });
+});
