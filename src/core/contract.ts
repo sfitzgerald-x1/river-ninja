@@ -1086,8 +1086,10 @@ export interface WorldRenderer {
   setGateClosed?(fortId: number, closed: boolean): void;
   /** Optional: the gate's leaves START swinging shut now and are solid in `seconds` (GameEvents.gate with `closeIn`).
    *  Animate Fort.gateLeaves from openYaw to shutYaw on the sim clock; setGateClosed(fortId, true) follows when solid,
-   *  or setGateClosed(fortId, false) if the swing is aborted (swing them back open). */
-  setGateClosing?(fortId: number, seconds: number): void;
+   *  or setGateClosed(fortId, false) if the swing is aborted (swing them back open). `at` = the sim time of the tick
+   *  that started the swing (the game passes it), so a renderer that runs behind several catch-up ticks starts the
+   *  swing at the event, not at its previous frame's timestamp. */
+  setGateClosing?(fortId: number, seconds: number, at?: number): void;
   /** Optional: a run arena's exit seal (Fort.seal) opened for good. Seals are drawn CLOSED from level load (read them
    *  from the level); the game calls this on GameEvents.gate with `seal: true` when that fort's boss is defeated. */
   setSealOpen?(fortId: number): void;
