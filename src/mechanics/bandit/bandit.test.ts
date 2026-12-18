@@ -83,7 +83,7 @@ describe('bandit grunt: the swing', () => {
     expect(b.debug().cooldown).toBeGreaterThan(S.cooldown * 0.8);
   });
 
-  it(`wide: ${S.arcDeg}° / ${S.range} m — a player 60° to its side at 1.6 m is hit`, () => {
+  it(`wide: ${S.arcDeg}° / ${BANDIT_AI.bladeReach} m blade (B-REACH) — a player 60° to its side at 1.6 m is hit`, () => {
     for (const [x, z, hit] of [[1.4, 0.8, true]] as [number, number, boolean][]) {
       const w = setup([spawn(301, at(0, 0, 0), 0)], at(x, 0, z), flatLevel(), Math.PI);
       w.run(0.05);
@@ -92,7 +92,7 @@ describe('bandit grunt: the swing', () => {
       w.run(S.telegraph + S.active + 0.1);
       expect(banditHits(w, b).length > 0).toBe(hit);
       const wd = b.wedge();
-      expect(wd.radius).toBe(S.range);
+      expect(wd.radius).toBe(BANDIT_AI.bladeReach);
       expect(wd.arc).toBeCloseTo((S.arcDeg * Math.PI) / 180, 9);
     }
   });
