@@ -14,8 +14,9 @@ import { inp, rig } from './testkit';
  *  reaches the surface: it tests the plain body box, while boundary water tests the swimmer's water column). */
 const pool = (kind: Zone['kind'] = 'deepWater') => (l: Level) => {
   l.terrain = terrainFromFn(-40, -40, 1, 81, 81, (_x, z) => (z > 4 ? -3 : 0));
-  l.rivers = [{ points: [{ x: -40, y: 10 }, { x: 40, y: 10 }], widths: [12, 12], surfaceY: [-0.5, -0.5], flow: 0 }];
-  l.zones = [{ id: 950, kind, box: box3(-40, -4, 4.5, 40, kind === 'killVolume' ? 0 : -1, 16) }];
+  // (36 m of water: a sprint off the bank now starts a water run — M-WATER — which sinks into the zone when it ends)
+  l.rivers = [{ points: [{ x: -40, y: 22 }, { x: 40, y: 22 }], widths: [36, 36], surfaceY: [-0.5, -0.5], flow: 0 }];
+  l.zones = [{ id: 950, kind, box: box3(-40, -4, 4.5, 40, kind === 'killVolume' ? 0 : -1, 40) }];
   l.solids = [];
   l.checkpoints = [];
   l.spawns.enemies = [];

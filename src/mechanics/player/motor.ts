@@ -89,6 +89,7 @@ export const LOCAL = {
   returnMaxRise: 1.0,
   /** Feet at least this far under the surface count as wading (speed × waterSpeedMul, loud). */
   wadeMinDepth: 0.05,
+  waterRunStep: 0.15, // M-WATER: a water run follows a surface step where one water record meets another (river → pond, reach → reach) up to this, up or down
   /** A jump into a climbable face within this angle of its normal climbs even at sprint speed (lead ruling). */
   climbHeadOnDeg: 30,
   /** The uphill sample of the lip exception must be within this of the footprint support (m). */
@@ -1259,10 +1260,15 @@ export class Motor implements MotorView {
       this.setMode('air');
       return;
     }
-    // follow the surface only up to skimFollowSlope, and only into a free pose (review S1)
+    // follow the surface only up to skimFollowSlope, and only into a free pose (review S1) — M-WATER: and across a
+    // surface STEP of up to LOCAL.waterRunStep between two water records or along a riffle (a few cm where a river
+    // meets a pond), without a stop or an airborne tick; a bigger drop is a cascade (airborne; the run resumes below)
     const run = Math.hypot(this.pos.x - from.x, this.pos.z - from.z);
     const dy = w.surfaceY - this.pos.y;
-    const maxDy = MOVE.skimFollowSlope * run + 1e-4;
+    // (the step tolerance only where the water RECORD changes under him — a join; within one record a steep surface is
+    // rapids / a fall and keeps the skimFollowSlope limit: review S1)
+    const join = ph.waterAt(from.x, from.z)?.river !== w.river;
+    const maxDy = Math.max(MOVE.skimFollowSlope * run, join ? LOCAL.waterRunStep : 0) + 1e-4;
     if (dy < -maxDy) {
       // over a lip (waterfall, steep rapids): airborne, fall
       this.skimming = false;
@@ -1628,6 +1634,13 @@ export class Motor implements MotorView {
     // resting on a too-steep slope (not rising away from it); one or two missed contact frames on curved terrain keep
     // the slide (hysteresis) while still descending onto the same slope
     let n: Vec3 | null = this.vel.y <= 0 ? this.steepN : null;
+    // M-WATER (iv): sprinting off a bank whose face is steep terrain, out over water — a projectile, not a slide down
+    // the bank's face (the slide turned 12.5 m/s into a drop and no water run could start): fast, not yet sliding,
+    // moving out along the slope's fall line, water below the feet
+    if (n && !this.steepSliding && this.speedXZ() >= MOVE.skimMinSpeed && this.vel.x * n.x + this.vel.z * n.z > 0) {
+      const w = this.ctx.physics.waterAt(this.pos.x, this.pos.z);
+      if (w && w.surfaceY < this.pos.y) n = null;
+    }
     if (n) this.steepMiss = 0;
     else if (this.steepSliding && this.vel.y <= 0 && this.steepMiss < STEEP.graceTicks && this.lastSteepN && this.nearSteepSupport()) {
       n = this.lastSteepN;
