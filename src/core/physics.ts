@@ -320,10 +320,8 @@ export class PhysicsWorld {
         }
         top = Math.max(top, s.box.max.y);
       }
-      if (allLow && top > -Infinity && this.isFree(bodyBox({ ...body, pos: { ...body.pos, y: top + EPS } }))) {
-        body.pos.y = top + EPS;
-        return;
-      }
+      // (falls through: the solid loop below skips tops now under the feet, and the terrain checks still apply)
+      if (allLow && top > -Infinity && this.isFree(bodyBox({ ...body, pos: { ...body.pos, y: top + EPS } }))) body.pos.y = top + EPS;
     }
     if (cands.length > 1) {
       // distance of each solid's ACTUAL blocking face along the move (round stems: the circle's face at this footprint)

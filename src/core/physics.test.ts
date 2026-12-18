@@ -179,6 +179,15 @@ describe('PhysicsWorld 3D', () => {
     expect(b.pos.z).toBeGreaterThan(14.9);
   });
 
+  it('a step-up onto a low box still runs the steep-terrain checks', () => {
+    const l = { ...flat(), solids: [{ id: 80, box: box3(-1, 0, 14.98, 1, 0.1, 15.5), material: 'stone' as const }],
+      terrain: terrainFromFn(-20, -20, 0.5, 81, 81, (_x, z) => Math.max(0, z - 15) * 3) };
+    const w = new PhysicsWorld(l);
+    const b = body(0, 0.001, 14.61, 0, 0, 6);
+    w.moveAndCollide(b, 1 / 60, { wasGrounded: true });
+    expect(b.pos.z).toBeLessThan(14.65); // blocked by the steep (71.6°) terrain rising at the lead edge
+  });
+
   it('a ray aimed exactly along the seam between two coplanar boxes still hits the wall', () => {
     const l = { ...flat(), solids: [
       { id: 60, box: box3(-2, 0, 10, 0, 3, 11), material: 'stone' as const },
