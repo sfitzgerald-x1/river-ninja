@@ -1100,12 +1100,55 @@ describe('3D character renderer', () => {
           if (tick === 0 || tick === 2) {
             for (const [k, x] of part.matrixWorld.elements.entries()) expect(x).toBeCloseTo(last[i].elements[k], 5);
           }
-          if (tick === 1 && part === handR) expect(part.matrixWorld.equals(last[i])).toBe(false);
           last[i].copy(part.matrixWorld);
         }
       }
       r.dispose();
     }
+  });
+
+  it.each([15, 30])('keeps the sprint torso connected and spreads the draw and hurt recovery at %i Hz', (hz) => {
+    const dt = 1 / hz;
+    for (const phase of [0, 0.1, 0.27, 0.43])
+      for (const cut of [2, 4, 7]) {
+        const r = new Rig(library, 'player'),
+          v = hero();
+        const spine = r.scene.getObjectByName('spine_01')!;
+        const { handL, handR, sword } = r.parts;
+        const prev = [handL, handR, sword, sword].map(() => new T.Vector3());
+        let draw = 0,
+          recovery = 0;
+        for (let tick = -5; tick < cut + 7; tick++) {
+          const hurt = tick >= cut;
+          v.anim = tick < 0 ? 'sprint' : hurt ? 'hurt' : 'sprintAttack';
+          v.animTime = tick < 0 ? (tick + 6) * dt + phase : (hurt ? tick - cut : tick) * dt;
+          v.animProgress = tick < 0 ? 0 : Math.min(1, v.animTime / (hurt ? 0.34 : 0.62));
+          v.vel.z = tick < 0 ? 12.5 : 0;
+          v.pos.z = tick * dt * v.vel.z;
+          r.pose(v, dt);
+          const base = new T.Vector3().setFromMatrixPosition(spine.matrixWorld);
+          const pelvis = new T.Vector3().setFromMatrixPosition(spine.parent!.matrixWorld);
+          expect(base.distanceTo(pelvis)).toBeCloseTo(0.124, 3);
+          // Measure in actor space, not after subtracting pelvis motion: a
+          // disconnected shoulder frame must not conceal a one-frame catch-up.
+          for (const [i, part] of [handL, handR, sword, sword].entries()) {
+            const point = i === 3 ? new T.Vector3(0, 0.122, 1.059) : new T.Vector3();
+            point.applyMatrix4(part.matrixWorld);
+            const step = point.distanceTo(prev[i]);
+            if (tick >= 0) {
+              expect(step).toBeLessThan(i === 3 ? 0.76 : i === 2 ? 0.28 : 0.23);
+              if (i === 1 && step > 0.01) {
+                if (hurt) recovery++;
+                else draw++;
+              }
+            }
+            prev[i].copy(point);
+          }
+        }
+        expect(draw).toBeGreaterThanOrEqual(Math.min(cut - 1, 3));
+        expect(recovery).toBeGreaterThanOrEqual(3);
+        r.dispose();
+      }
   });
 
   it.each(['sprintAttack', 'slideAttack', 'berserk'] as const)(

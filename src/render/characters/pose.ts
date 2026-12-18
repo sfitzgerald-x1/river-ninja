@@ -487,10 +487,12 @@ export class Rig {
       seconds = this.clock;
     }
     // Don't stand the hips up under a seated chest on the first frame of
-    // an interrupted slide. Leave the normal attack and plant timing alone.
+    // an interrupted slide. The plant schedule still follows attack time.
     const leavingSlide = this.sliding && a !== 'slide' && a !== 'slideAttack';
-    if (!leavingSlide && (!this.motion?.continuing || this.motion.dodgeFraction(p) > 0))
-      this.fade = Math.min(1, this.fade + dt / (this.motion?.rolling ? 0.037 : timed.has(a) ? 0.058 : 0.115));
+    if (!leavingSlide && (!this.motion?.continuing || this.motion.dodgeFraction(p) > 0)) {
+      const advance = dt / (this.motion?.rolling ? 0.037 : timed.has(a) ? 0.058 : 0.115);
+      this.fade = Math.min(1, this.fade + (this.upper?.clipStep(advance) ?? advance));
+    }
     // A delayed render may sample the action for the first time at impact.
     if (a === 'swipe' || a === 'airSwipe' || a === 'dropAttack') this.fade = Math.max(this.fade, Math.min(1, p / 0.16));
     const act = this.active!;
@@ -742,6 +744,8 @@ export class Rig {
     }
   }
   pose(v: CharacterView, dt: number) {
+    // A repeated hit-stop sample must not spend another frame of catch-up.
+    if (dt === 0 && this.upper?.held(v)) return;
     this.upper?.begin(v, this, dt);
     this.contacts.restore();
     this.heavy?.restore();
