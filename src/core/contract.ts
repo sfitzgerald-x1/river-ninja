@@ -263,6 +263,17 @@ export interface EnemySpawn {
   /** Archer posts: points on the routes this post covers (a guarded vine's foot / centre, stepping stones). An unaware
    *  archer scans them in turn and sees a player within ARCHER.watchRadius of one out to ARCHER.watchRange. Absent = none. */
   watch?: Vec3[];
+  /** Lies in wait hidden in cover, passive (blind to sight, ordinary noise and its group's shouts) until its group springs.
+   *  - Trigger: the player's feet within `radius` m of the road point `at`, measured horizontally (XZ) and only when the
+   *    player stands within 3 m vertically of `at` (so a route above or below does not spring it); or any ambusher of the
+   *    group being hit.
+   *  - Squad scope: the first trigger springs every ambush-marked member of the same `groupId` at once, even with
+   *    different `at` values; it springs once. Ordinary squadmates behave normally.
+   *  - Discovery: a player whose feet come within 2 m (XZ, same rule vertically) of a still-hidden ambusher has FOUND it:
+   *    it stays passive and assassinable while the player remains within 3 m, and a road trigger does not spring it; it
+   *    joins the ambush only if the player attacks something else or moves away.
+   *  Absent = a normal spawn. */
+  ambush?: { at: Vec3; radius: number };
 }
 
 /** A fort: walls the player can scale, roofs, gates, and a courtyard arena where a shogun waits. */
@@ -771,6 +782,11 @@ export interface GameEvents {
   gate: { fortId: number; closed: boolean; seal?: boolean };
   playerDamaged: { hp: number; maxHp: number; amount: number };
   playerDied: { pos: Vec3 };
+  /** An ambush springs (once per group): the tell. `pos` is the cover anchor where the ambushers hide (the centroid of
+   *  their spawn positions, in the bamboo, not the road trigger point); renderers shake the cover there. `duration` is the
+   *  tell length in simulation seconds (≥ 0.6): ambushers emerge when it ends, and none may START a strike before 0.8 s
+   *  after this event. One event = one cover patch. */
+  ambush: { groupId: number; pos: Vec3; duration: number };
   playerRespawn: { pos: Vec3 };
   checkpoint: { id: number; pos: Vec3 };
   /** The player (re)enters the world: game start, checkpoint respawn. VFX draws the ink-swipe entrance at `pos`;

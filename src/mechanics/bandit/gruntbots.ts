@@ -1,0 +1,100 @@
+// Scripted player bots against a pack of bandit grunts (test-only; G2 balance measurement). REAL player + REAL kit on
+// flat ground; the bots read only views and GameEvents.
+//   facing     — fixed-facing mash: faces the pack's centre once, clicks attack every 7 frames, never moves or dodges
+//   aimed      — aimed mash: aims at the nearest bandit, walks into range, clicks every 7 frames, never dodges
+//   deliberate — combo windows: strikes a bandit that is open (recovering, flinching, or early in an uncommitted tell),
+//                rhythm every 9 frames, and rolls away from a committed tell about to land within reach
+import type { Action, Actor, InputState } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { scriptedInput } from '../../core/input';
+import { distXZ, Rng } from '../../core/math';
+import type { Player } from '../player';
+import { MOVE } from '../shared/tuning';
+import { isBandit } from './bandit';
+import { aimedAt, alongYaw } from './botkit';
+import { at, flatLevel, setupReal, spawn } from './testkit';
+
+const DT = FIXED_DT;
+export type GruntBot = 'facing' | 'aimed' | 'deliberate';
+
+export interface PackResult {
+  won: boolean;
+  died: boolean;
+  t: number;
+  pipsLost: number;
+}
+
+/** One fight of `kind` against `n` alerted bandits on a seeded layout (ring 3.5–6 m round the player). */
+export function packFight(kind: GruntBot, n: number, seed: number, maxTime = 30): PackResult {
+  const rng = new Rng(0x9a7 + seed * 7919 + n * 31);
+  const spawns = Array.from({ length: n }, (_, k) => {
+    const a = rng.range(0, Math.PI * 2);
+    const d = rng.range(3.5, 6);
+    return spawn(301 + k, at(Math.sin(a) * d, 0, Math.cos(a) * d), a + Math.PI);
+  });
+  const w = setupReal(spawns, at(0, 0, 0), flatLevel(), 0);
+  const p = w.player as unknown as Player;
+  w.step();
+  for (const b of w.bandits()) b.notice(w.ctx(), p.pos, 'group');
+  let pips = 0;
+  w.sim.events.on('playerDamaged', (e) => (pips += e.amount));
+  const tells: { t: number; dur: number; enemy: number }[] = [];
+  w.sim.events.on('enemyTelegraph', (e) => tells.push({ t: w.sim.time, dur: e.duration, enemy: e.enemyId }));
+  const cx = spawns.reduce((s, q) => s + q.pos.x, 0) / n;
+  const cz = spawns.reduce((s, q) => s + q.pos.z, 0) / n;
+  const fixedYaw = Math.atan2(cx, cz);
+  const LEAD = Math.ceil(MOVE.dodgeIFrameStart / DT) + 2;
+  let i = 0;
+  let lastAtk = -99;
+  let lastRoll = -99;
+  const living = () => w.bandits().filter((b) => b.alive());
+  const nearest = (list: Actor[] = living()) => [...list].sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
+  const policy = (): InputState => {
+    i++;
+    const now = w.sim.time;
+    if (kind === 'facing') return i % 7 === 0 ? alongYaw(p, fixedYaw, null, [], ['attack']) : alongYaw(p, fixedYaw, null, []);
+    if (kind === 'aimed') {
+      const t = nearest();
+      if (!t) return scriptedInput([]);
+      const go: Action[] = distXZ(p.pos, t.pos) > 1.9 ? ['forward'] : [];
+      return i % 7 === 0 ? aimedAt(p, t, go, ['attack']) : aimedAt(p, t, go);
+    }
+    // deliberate
+    const live = living();
+    const danger = tells
+      .filter((t) => {
+        const e = live.find((x) => x.id === t.enemy);
+        const left = t.dur - (now - t.t);
+        return !!e && left > -DT && left <= LEAD * DT && distXZ(e.pos, p.pos) < 3.0 && e.view().telegraph === 'slash';
+      })
+      .sort((a, b) => a.t + a.dur - (b.t + b.dur))[0];
+    if (danger && p.motor.mode !== 'dodge' && i - lastRoll > Math.ceil(MOVE.dodgeCooldown / DT)) {
+      const e = live.find((x) => x.id === danger.enemy)!;
+      lastRoll = i;
+      return alongYaw(p, Math.atan2(p.pos.x - e.pos.x, p.pos.z - e.pos.z), e, ['forward'], ['dodge']);
+    }
+    const open = live.filter((b) => {
+      const v = b.view();
+      return v.anim === 'recover' || v.anim === 'hurt' || v.anim === 'stagger' || (v.anim === 'windup' && !v.telegraphCommitted) || v.anim === 'run' || v.anim === 'walk' || v.anim === 'idle';
+    });
+    const t = nearest(open) ?? nearest();
+    if (!t) return scriptedInput([]);
+    const d = distXZ(p.pos, t.pos);
+    if (d > 2.0) return aimedAt(p, t, ['forward']);
+    // a committed swing within reach that is not ours to interrupt: step back out of it instead of trading
+    const committed = live.find((b) => b.view().telegraphCommitted && distXZ(b.pos, p.pos) < 2.8);
+    if (committed && !open.includes(committed)) return aimedAt(p, committed, ['back']);
+    if (i - lastAtk >= 9) {
+      lastAtk = i;
+      return aimedAt(p, t, [], ['attack']);
+    }
+    return aimedAt(p, t, []);
+  };
+  let t = 0;
+  for (let k = 0; k < Math.round(maxTime / DT) && p.alive() && living().length > 0; k++) {
+    w.step(policy());
+    t += DT;
+  }
+  void isBandit;
+  return { won: living().length === 0 && p.alive(), died: !p.alive(), t, pipsLost: pips };
+}
