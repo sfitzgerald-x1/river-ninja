@@ -220,9 +220,20 @@ export interface AssassinationTarget {
  * The best assassination target for `attacker` right now (nearest), or null. Requires, for each hostile actor:
  * its own canBeAssassinatedBy(attacker) (awareness), assassinationOpening() (geometry + sneak rule — enforced here
  * too, so a lax enemy implementation cannot bypass it), and a clear line between the two bodies.
- * Player combat calls this every step: non-null → HUD prompt 'Assassinate', and `interact` (E) or `attack`
- * (left click / F) performs the assassination instead of a swipe.
+ * Player combat calls this every step: non-null → HUD prompt 'Assassinate', and `attack` (left click / F) performs
+ * the assassination instead of a swipe (E is the shuriken key now; `interact` is gamepad-only). Majors are skipped.
  */
+/**
+ * MAJOR enemies can never be assassinated (user: "assassination should not work on major enemies"): every boss
+ * (kind 'shogun'), the heavy samurai (ninjaClass 'heavy'), and anything that declares `major: true`. No prompt, no
+ * affordance, no behind-kill, no plunge. An unaware major takes an AMBUSH instead (tuning AMBUSH): the receiver
+ * applies it to the first ordinary hit from behind or above.
+ */
+export function isMajorEnemy(a: Actor): boolean {
+  if (a.kind === 'shogun' || (a as { major?: boolean }).major === true) return true;
+  return a.kind === 'ninja' && a.view().ninjaClass === 'heavy';
+}
+
 export function findAssassinationTarget(ctx: SimContext, attacker: Actor): AssassinationTarget | null {
   let best: AssassinationTarget | null = null;
   let bestD = Infinity;
@@ -231,7 +242,7 @@ export function findAssassinationTarget(ctx: SimContext, attacker: Actor): Assas
   // 'above' openings are also tested from the attacker's head: on a crate or wall top the chest-level line is cut by the edge
   const ah = { x: ac.x, y: ab.max.y - 0.1, z: ac.z };
   for (const t of ctx.actors) {
-    if (t === attacker || t.faction === attacker.faction || !t.alive() || !t.canBeAssassinatedBy?.(attacker)) continue;
+    if (t === attacker || t.faction === attacker.faction || !t.alive() || isMajorEnemy(t) || !t.canBeAssassinatedBy?.(attacker)) continue;
     const kind = assassinationOpening(attacker, t);
     if (!kind) continue;
     const tb = t.bounds();
