@@ -13,6 +13,23 @@
     <div id="boot-veil" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:#efe9dc;color:#151515;font:600 28px Georgia,serif;letter-spacing:.08em;transition:opacity .6s ease">
       <div style="text-align:center">River Ninja<div style="font:400 15px Georgia,serif;opacity:.6;margin-top:10px;letter-spacing:.04em">grinding ink…</div></div>
     </div>
+    <script>
+      // A fatal startup error (no WebGL, a failed module load…) never reaches the spawn that fades the boot veil:
+      // turn the veil into a visible error with a retry instead of an endless "grinding ink…".
+      (function () {
+        function fail(msg) {
+          var v = document.getElementById('boot-veil');
+          if (!v || v.dataset.failed || v.style.opacity === '0') return;
+          v.dataset.failed = '1';
+          v.innerHTML = '<div style="text-align:center;max-width:32em;padding:0 1em">River Ninja could not start' +
+            '<div style="font:400 15px Georgia,serif;opacity:.75;margin-top:12px;letter-spacing:0"></div>' +
+            '<a href="" style="display:inline-block;margin-top:16px;font:600 16px Georgia,serif;color:#151515">Reload</a></div>';
+          v.querySelector('div div').textContent = String(msg || 'An error stopped the game from loading.');
+        }
+        window.addEventListener('error', function (e) { fail(e && e.message); });
+        window.addEventListener('unhandledrejection', function (e) { fail(e && e.reason && (e.reason.message || e.reason)); });
+      })();
+    </script>
     <script type="module" src="./src/game/main.ts"></script>
   </body>
 </html>

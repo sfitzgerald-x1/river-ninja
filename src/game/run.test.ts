@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GameEvents } from '../core/contract';
 import { EventBus } from '../core/events';
-import { EndClock, RunTracker, SHARE_REVEAL_S, formatRunTime, shareIntentUrl, shareText } from './run';
+import { EndClock, RunTracker, SHARE_REVEAL_S, formatRunTime, levelLink, shareIntentUrl, shareText } from './run';
 
 const PLAYER = 1;
 const GAME = 'https://example.test/river-ninja/game.html';
@@ -181,3 +181,16 @@ describe('RunTracker (four-boss run, share to X)', () => {
     }
   });
 });
+
+describe('levelLink: the shared game link opens the level that was played', () => {
+  const base = 'https://example.test/river-ninja/game.html';
+  it('the valley (default) shares the bare link', () => {
+    expect(levelLink(base, new URLSearchParams(''))).toBe(base);
+  });
+  it('an ascent run shares ?level=ascent (+ a non-default seed), never practice params', () => {
+    expect(levelLink(base, new URLSearchParams('level=ascent'))).toBe(`${base}?level=ascent`);
+    expect(levelLink(base, new URLSearchParams('level=ascent&seed=3&yaw=1&test=1'))).toBe(`${base}?level=ascent&seed=3`);
+    expect(levelLink(`${base}?ref=x`, new URLSearchParams('level=ascent'))).toBe(`${base}?ref=x&level=ascent`);
+  });
+});
+
