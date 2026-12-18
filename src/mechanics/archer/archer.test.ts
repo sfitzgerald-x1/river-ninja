@@ -787,7 +787,7 @@ describe('B1: the firing decision is re-checked at RELEASE (no re-aim)', () => {
 });
 
 describe('knockdown (slide attack leg cut) and the sprint attack push', () => {
-  const legSweep = (w: Arena, a: ArcherActor, damage = 4) => deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'legSweep' as never, damage, knockback: 4 }));
+  const legSweep = (w: Arena, a: ArcherActor, damage = 4) => deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'legSweep', damage, knockback: 4 }));
 
   it('a leg cut knocks it down: 0.7 s knockdown + 0.4 s getUp, no acting, draw aborted, token released, normal damage, hits never extend it; then 3 s immunity (a second cut only flinches)', () => {
     const w = arena([archerSpawn(890, at(0, 0, 14), PI)], at(0, 0, 0));
@@ -846,7 +846,7 @@ describe('knockdown (slide attack leg cut) and the sprint attack push', () => {
     w.run(0.3, undefined, g);
     const a = w.archers[0];
     // pushed toward the edge (−z) along the attacker's heading, hard
-    deliverHit(w.ctx(), a, { attackerId: w.player.id, kind: 'sprintSlash' as never, damage: 3, knockback: { x: 0, y: 2, z: -14 }, pos: { ...a.pos }, heavy: false });
+    deliverHit(w.ctx(), a, { attackerId: w.player.id, kind: 'sprintSlash', damage: 3, knockback: { x: 0, y: 2, z: -14 }, pos: { ...a.pos }, heavy: false });
     w.run(1.5, undefined, g);
     expect(a.pos.y).toBeGreaterThan(5.9);
   });
@@ -963,7 +963,7 @@ describe('review fixes: replanning cost, flickering concealment, the shout while
     w.run(0.3);
     const a = w.archers[0];
     const t0 = w.sim.time;
-    deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'legSweep' as never, damage: 2, knockback: 2 }));
+    deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'legSweep', damage: 2, knockback: 2 }));
     w.run(3);
     const bladeAlert = w.events('awareness', (p) => p.enemyId === 921 && p.level === 'alert' && p.reason === 'group')[0];
     expect(bladeAlert).toBeDefined();
@@ -972,7 +972,7 @@ describe('review fixes: replanning cost, flickering concealment, the shout while
     const v = arena([archerSpawn(922, at(0, 0, 3), 0), bladeSpawn(923, at(2, 0, 3), 0)], at(0, 0, 0));
     v.run(0.3);
     const b = v.archers[0];
-    deliverHit(v.ctx(), b, makeHit(v.player, b, { kind: 'legSweep' as never, damage: 2, knockback: 2 }));
+    deliverHit(v.ctx(), b, makeHit(v.player, b, { kind: 'legSweep', damage: 2, knockback: 2 }));
     v.run(0.3);
     deliverHit(v.ctx(), b, makeHit(v.player, b, { kind: 'swipe', damage: 99, knockback: 1 }));
     v.run(3);
@@ -1227,6 +1227,29 @@ describe('posted lookouts keep to their post surface (last re-review)', () => {
     console.log(`posted retreat on its platform: min height ${minY.toFixed(2)} m; ended at (${a.pos.x.toFixed(1)}, ${a.pos.z.toFixed(1)}); jabs ${jabs}`);
     expect(minY).toBeGreaterThanOrEqual(3.1 - 0.3);
     expect(jabs).toBeGreaterThanOrEqual(1);
+  });
+
+  it.each([
+    ['UP', 0.65],
+    ['DOWN', -0.65],
+  ])('a posted archer next to a 0.65 m riser going %s, patrol points across it: 30 s, never leaves its post surface, never jumps', (_dir, rise) => {
+    // its post surface: x < 0.5 at height `base`; across the riser (x ≥ 0.5) the ground is `base + rise`
+    const base = rise > 0 ? 0 : 0.65;
+    const solids = rise > 0 ? [solid(box3(0.5, 0, -6, 8, 0.65, 30))] : [solid(box3(-8, 0, -6, 0.5, 0.65, 30))];
+    const w = arena([archerSpawn(976, at(0, base, 12), 0, { patrol: [at(0, base, 12), at(4, base + rise, 12), at(4, base + rise, 16), at(0, base, 16)] })], at(-30, 0, -30), {
+      level: flatLevel(solids),
+      player: 'stub',
+    });
+    const a = w.archers[0];
+    a.setWatch([at(-6, 0, 30)]);
+    let off = 0;
+    w.run(30, () => w.input(), () => {
+      if (a.view().grounded && Math.abs(a.pos.y - base) > 0.2) off++;
+    });
+    const jumps = w.events('jump', (p) => p.id === a.id).length;
+    console.log(`riser ${rise > 0 ? 'up' : 'down'}: off-surface grounded steps ${off}, jumps ${jumps}, final (${a.pos.x.toFixed(2)}, ${a.pos.y.toFixed(2)}, ${a.pos.z.toFixed(2)})`);
+    expect(off).toBe(0);
+    expect(jumps).toBe(0);
   });
 
   it('three blocked returns never move a posted archer\'s anchor (to 1 mm)', () => {

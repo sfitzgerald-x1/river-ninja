@@ -66,7 +66,7 @@ export const ARCHER_AI = {
   // --- positioning ---
   replan: 0.4, // s between position searches
   flankMinRange: 9, // m: the closest a flank move after two sight-aborted draws goes (ARCHER has no minRange key)
-  postSurfaceDy: 0.2, // m: a posted lookout's post surface (|ground − post height| within this)
+  postSurfaceDy: 0.2, // m: a posted lookout's post surface (|ground − post height| within this). ASSUMES posts are authored on LEVEL surfaces (platforms, wall-walks, towers) — a world-validator rule; on a sloped post this band confines it to ≈ 1 m
   flankMemory: 20, // s a tried flank point is not tried again (same last-known point)
   flankMemoryCount: 4, // tried flank points remembered
   ringRadii: [2.5, 5, 8] as readonly number[], // m: candidate points around itself…
@@ -97,10 +97,6 @@ const deg = (d: number) => (d * Math.PI) / 180;
 type Shot = 'none' | 'draw' | 'release' | 'jab' | 'jabStrike' | 'jabRecover';
 type React = 'none' | 'hurt' | 'stagger' | 'down' | 'getUp';
 
-/** Knockdown animation names (contract AnimState gains 'knockdown' / 'getUp' with the slide-attack PR): one typed helper. */
-const KD_ANIM = (s: 'knockdown' | 'getUp'): AnimState => s as AnimState;
-/** The player's slide attack (contract HitKind 'legSweep' lands with the same PR). */
-const isLegSweep = (hit: HitInfo): boolean => (hit.kind as string) === 'legSweep';
 export type ArcherRole = 'guard' | 'sit' | 'patrol' | 'return' | 'investigate' | 'search' | 'hold' | 'reposition' | 'retreat' | 'cornered' | 'perch' | 'seek' | 'shoot';
 
 interface Landing {
@@ -475,7 +471,7 @@ export class ArcherActor implements EnemyActor {
       // downed: normal damage, never a longer down time (KNOCKDOWN.noExtend)
       return { applied: true, damage: r.damage, killed: false };
     }
-    if (isLegSweep(hit) && this.downImmune <= 0) {
+    if (hit.kind === 'legSweep' && this.downImmune <= 0) {
       // the slide attack's leg cut: KNOCKED DOWN — on the ground, then getting up; cannot act; pending attacks and
       // tokens released (arrows already loosed keep their landing reservations)
       this.react = 'down';
@@ -735,6 +731,7 @@ export class ArcherActor implements EnemyActor {
       const az = this.pos.z + (this.wish.z / l) * (R + 0.25);
       const g = this.standY(ctx.physics, ax, az, this.pos.y + 0.5);
       if (Math.abs(g - this.post.y) > ARCHER_AI.postSurfaceDy) {
+        this.steer.clearOutputs(); // ALL steering outputs: move, jump (no hop / vault onto another surface either)
         this.wish = { x: 0, z: 0 };
         this.postHeld = true;
         return 'blocked';
@@ -883,8 +880,10 @@ export class ArcherActor implements EnemyActor {
    * every movement decision (firing points, the no-line advance, retreat, flank, search / investigate, the return) is
    * limited to it. Knocked off, it may walk back by any walkable route (the rule applies only while on the surface).
    */
-  private keepsPost(at: Vec3 = this.pos): boolean {
-    return this.watch.length > 0 && Math.abs(at.y - this.post.y) <= ARCHER_AI.postSurfaceDy;
+  private keepsPost(at?: Vec3): boolean {
+    // "on its post surface" is decided from the LAST GROUNDED support height, never from airborne feet
+    const y = at ? at.y : this.supportY;
+    return this.watch.length > 0 && Math.abs(y - this.post.y) <= ARCHER_AI.postSurfaceDy;
   }
 
   private standY(phys: PhysicsWorld, x: number, z: number, nearY: number): number {
@@ -1527,7 +1526,8 @@ export class ArcherActor implements EnemyActor {
       this.vel.x += (dx / l) * rate;
       this.vel.z += (dz / l) * rate;
     }
-    if (!this.dead && !reacting && !rooted && this.steer.jump && this.grounded) {
+    // a posted archer supported by its post surface never jumps by its own choice
+    if (!this.dead && !reacting && !rooted && this.steer.jump && this.grounded && !this.keepsPost()) {
       this.vel.y = NINJA.jumpSpeed;
       this.grounded = false;
     }
@@ -1604,8 +1604,8 @@ export class ArcherActor implements EnemyActor {
     if (this.dead) return this.assassinated ? 'assassinated' : 'dead';
     if (this.react === 'hurt') return 'hurt';
     if (this.react === 'stagger') return 'stagger';
-    if (this.react === 'down') return KD_ANIM('knockdown');
-    if (this.react === 'getUp') return KD_ANIM('getUp');
+    if (this.react === 'down') return 'knockdown';
+    if (this.react === 'getUp') return 'getUp';
     switch (this.shot) {
       case 'draw':
         return 'bowDraw';
