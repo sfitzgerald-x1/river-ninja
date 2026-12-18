@@ -6,7 +6,7 @@ import type { Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
 import { fireField } from './fire';
-import { leadPoint, pickThrowTarget, throwAim } from './targeting';
+import { leadPoint, isThrowEligible, pickThrowTarget, throwAim } from './targeting';
 import type { Actor } from '../../core/contract';
 import { StubPlayer, TrainingDummy } from './testing/stubs';
 import { COMBAT, FIRE, PLAYER } from './tuning';
@@ -257,6 +257,21 @@ describe('auto-target for throws (targeting.ts)', () => {
     const ahead = { cameraPos: origin, aimDir: { x: 0, y: 0, z: 1 } };
     // the one on the crosshair is the pick; whether a fat bolt would clip the nearer body is the caller's preview to say
     expect(pickThrowTarget(w.ctx(), p, origin, ahead)?.id).toBe(50);
+    // isThrowEligible: a candidate in either tier, sight line not required; never an oblivious enemy off the crosshair,
+    // never anyone off screen or out of range
+    expect(isThrowEligible(w.ctx(), p, origin, ahead, back)).toBe(true);
+    expect(isThrowEligible(w.ctx(), p, origin, ahead, front)).toBe(true);
+    expect(isThrowEligible(w.ctx(), p, origin, ahead, p)).toBe(false);
+    front.pos = AT(-19.6, 1.1, p.pos.y); // beside the player, ≈ 20° off the aim ray
+    const unaware = new TrainingDummy({ id: 52, pos: AT(-19.6, 1.1), awareness: 'unaware' });
+    w.sim.add(unaware);
+    unaware.pos.y = p.pos.y;
+    expect(isThrowEligible(w.ctx(), p, origin, ahead, front)).toBe(true); // alert: in the cone at that distance, or tier 2
+    expect(isThrowEligible(w.ctx(), p, origin, ahead, unaware)).toBe(false); // has not noticed him and is off the crosshair
+    expect(isThrowEligible(w.ctx(), p, origin, { cameraPos: origin, aimDir: { x: 0, y: 0, z: -1 } }, back)).toBe(false); // behind the camera
+    expect(isThrowEligible(w.ctx(), p, origin, ahead, back, 10)).toBe(false); // out of range
+    unaware.pos = AT(60, 60, p.pos.y);
+    front.pos = AT(-19.4, 6, p.pos.y);
     // ON SCREEN by the real projection: the same layout at three window shapes (camera 3 m behind, looking +Z, 60° FOV)
     const cam = { x: -20, y: origin.y + 0.4, z: -3 };
     const view = (aspect: number) => ({ cameraPos: cam, aimDir: { x: 0, y: 0, z: 1 }, fovY: Math.PI / 3, aspect });
