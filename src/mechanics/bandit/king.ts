@@ -69,13 +69,20 @@ export const KING_AI = {
   // flurry
   flurryStart: 3.5, // m (centre to centre): close enough to flurry
   flurryActive: 0.1, // s of each swing's active frames
-  flurryStep: 0.7, // m stepped forward with each swing (kinematic, footing-checked)
+  flurryStep: 0.7, // (unused since K8b: no step during the active frames) — kept for the debug readout
+  // K8b CONTACT REACH: the flurry's damage follows the blades (BANDIT_KING.flurry.range); he closes the distance with
+  // FOOTWORK during the tell and each re-tell — front-loaded, then planted for the swing
+  footwork: true, // K8b on (false: the K8a flurry — a 0.7 m slide during each swing's active frames; the bench's "before")
+  flurryStepIn: 1.2, // m he may step in per swing (the tell before the first, each re-tell before the next)
+  flurryStepSpeed: 6.0, // m/s at the push-off (front-loaded: slowing as the step's budget is spent)
+  flurryStandInset: 0.5, // m inside the blade reach he wants to stand (centre to the player's centre)
+  flurryContact: 1.25, // m centre to centre: body contact (his 0.8 + the player's 0.35) + 0.1 — never closer
   flurryTurn: 2.4, // rad/s tracking during the first tell and the re-tells
   flurryHeight: 2.4, // m the wedge reaches above his feet
   // charge
   chargeSubstep: 0.2,
   chargeMaxDrop: 0.8, // m: a lower drop ahead is an edge (he stops at the lip and teeters: ledgeTeeter; only a SOLID gives the full stun)
-  ledgeTeeter: 1.0, // s 'stagger' at a ledge's lip (a wall: K.charge.wallStun 1.6 s at × stunDamageMul; the teeter: × 1)
+  ledgeTeeter: 1.0, // s 'stagger' at a ledge's lip (a wall: K.charge.wallStun 1.6 s); both at × stunDamageMul (K8b)
   chargeKnockback: 14, // m/s down-range
   chargeLift: 0.3,
   chargeMinLaneClear: 3, // m: he only charges down a lane that is clear at least this far
@@ -965,6 +972,7 @@ export class BanditKing implements BossActor {
     if (!this.echoes.canAll(sq, times)) return false;
     this.echoes.reserve(sq, times);
     this.attack = a;
+    this.stepInLeft = a === 'flurry' ? KING_AI.flurryStepIn : 0;
     this.idleT = 0;
     this.chargeSecond = second;
     this.swingIdx = 0;
@@ -989,6 +997,7 @@ export class BanditKing implements BossActor {
     const at = this.aimPoint(ctx);
     if (at && !(this.lostAt !== null && this.atLastKnown === false && false)) this.wantYaw = yawToward(this.pos, at);
     if (this.attack === 'charge') this.planLane(ctx);
+    if (this.attack === 'flurry' && at) this.stepIn(ctx, at);
     if (this.stateTime < this.stateLen - 1e-9) return;
     switch (this.attack) {
       case 'charge':
@@ -1148,6 +1157,7 @@ export class BanditKing implements BossActor {
       this.chainCharge = false;
       this.stunMul = K.stunDamageMul;
       this.setState('stun', K.charge.wallStun);
+      this.wallStunCount++;
       ctx.events.emit('shake', { trauma: 0.5 });
       ctx.events.emit('wallContact', { id: this.id, pos: { ...this.pos }, normal: { x: -f.x, y: 0, z: -f.z } });
       return;
@@ -1155,13 +1165,14 @@ export class BanditKing implements BossActor {
     // the run's end, its line out of the arena, or a LEDGE / hazard ahead (a plain stop at the edge: he never goes over,
     // and a ledge is no wall — no stun, his normal recovery)
     if (lim.why === 'edge' && this.chargeLeft > 1e-6) {
-      // a LEDGE (the river bank) or a hazard's edge: he stops at the lip and TEETERS — a shorter opening than a wall's
-      // stun, at plain damage (only a solid wall gives the full stun × stunDamageMul)
+      // a LEDGE (the river bank) or a hazard's edge: he stops at the lip and TEETERS — a real opening, shorter than a
+      // wall's stun, at the same × stunDamageMul (K8b: the open camp's punish windows)
       this.vel = { x: 0, y: 0, z: 0 };
       this.echoes.release(this.squad);
       this.chainCharge = false;
-      this.stunMul = 1;
+      this.stunMul = K.stunDamageMul;
       this.setState('stun', KING_AI.ledgeTeeter);
+      this.teeterCount++;
       return;
     }
     if (this.chargeLeft <= 1e-6 || lim.why === 'line' || lim.why === 'edge') {
@@ -1184,11 +1195,11 @@ export class BanditKing implements BossActor {
   private beginSwing(ctx: SimContext): void {
     this.attackYaw = this.yaw;
     this.setState('swing', KING_AI.flurryActive);
-    this.stepLeft = KING_AI.flurryStep;
+    this.stepLeft = KING_AI.footwork ? 0 : KING_AI.flurryStep; // planted: no sliding during the active frames (K8b)
     this.strikeSwing(ctx, true);
   }
   private runSwing(ctx: SimContext): void {
-    this.stepForward(ctx, KING_AI.flurryStep / KING_AI.flurryActive);
+    if (!KING_AI.footwork) this.stepForward(ctx, KING_AI.flurryStep / KING_AI.flurryActive);
     this.strikeSwing(ctx, false);
     if (this.stateTime < this.stateLen - 1e-9) return;
     this.swingIdx++;
@@ -1200,12 +1211,40 @@ export class BanditKing implements BossActor {
     // the short re-tell before the next swing (the swing lands flurry.gap after the previous one began)
     const len = K.flurry.gap - KING_AI.flurryActive;
     this.setState('retell', len);
+    this.stepInLeft = KING_AI.flurryStepIn;
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'slash', duration: len });
   }
   private runRetell(ctx: SimContext): void {
     const at = this.aimPoint(ctx);
-    if (at) this.wantYaw = yawToward(this.pos, at);
+    if (at) {
+      this.wantYaw = yawToward(this.pos, at);
+      this.stepIn(ctx, at);
+    }
     if (this.stateTime >= this.stateLen - 1e-9) this.beginSwing(ctx);
+  }
+  /**
+   * FOOTWORK (K8b): during the flurry's tell and re-tells he steps toward `at` until he stands flurryStandInset inside
+   * his blade reach of it — at most flurryStepIn per swing, front-loaded, never closer than body contact, and only
+   * where a forced move may go (no hazard, no drop deeper than 1.5 m, nothing solid).
+   */
+  private stepIn(ctx: SimContext, at: Vec3): void {
+    if (!KING_AI.footwork || this.stepInLeft <= 1e-6) return;
+    const d = distXZ(this.pos, at);
+    const stand = Math.max(KING_AI.flurryContact, K.flurry.range - KING_AI.flurryStandInset);
+    if (d <= stand + 1e-6) return;
+    // toward the nearest point of his courtyard to the target (a player just past its edge — on the bank's lip — is
+    // closed on ALONG the edge, never stepped at through the line he does not cross)
+    const goal = this.clampInside(at);
+    const dg = distXZ(this.pos, goal);
+    if (dg <= 0.05) return;
+    const used = 1 - this.stepInLeft / KING_AI.flurryStepIn;
+    const speed = KING_AI.flurryStepSpeed * (1 - 0.75 * used); // front-loaded: fastest at the push-off
+    const want = Math.min(speed * ctx.dt, d - stand, dg, this.stepInLeft);
+    const f = { x: (goal.x - this.pos.x) / dg, y: 0, z: (goal.z - this.pos.z) / dg };
+    const lim = this.travelLimit(ctx, this.pos, f, want, 1.5);
+    this.pos = { x: this.pos.x + f.x * lim.dist, y: lim.y, z: this.pos.z + f.z * lim.dist };
+    this.stepInLeft -= want;
+    if (lim.why !== 'free') this.stepInLeft = 0;
   }
   private strikeSwing(ctx: SimContext, first: boolean): void {
     const w = this.flurryWedge();
@@ -1354,6 +1393,11 @@ export class BanditKing implements BossActor {
   private ringShow: { center: Vec3; until: number } | null = null;
   /** The current leap is a HOP (down from a perch on the way home): no ring, no strike. */
   private hop = false;
+  /** Bench counters: charges ended in a wall stun / a ledge teeter. */
+  wallStunCount = 0;
+  teeterCount = 0;
+  /** m of step-in left for the coming flurry swing (K8b footwork). */
+  private stepInLeft = 0;
   /** Damage × in the current stun: a wall's (K.stunDamageMul) or a ledge teeter's (1). */
   private stunMul: number = K.stunDamageMul;
 

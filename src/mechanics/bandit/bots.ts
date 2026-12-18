@@ -55,6 +55,11 @@ export interface FightResult {
   /** The killing blow when the player died: its source (king/charge|flurry|chop|cleaver, or bandit), how many
    *  henchmen were alive, the King's phase and the fight time. */
   deathBy: { src: string; henchAlive: number; phase: number; t: number } | null;
+  /** The King's flurry swings thrown, and those that landed on the player. */
+  kingSwings: number;
+  kingSwingHits: number;
+  /** Charges that ended teetering at a ledge (the river bank). */
+  teeters: number;
 }
 
 interface Tell {
@@ -91,7 +96,10 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
   w.sim.events.on('playerDamaged', (e) => (pips += e.amount));
   // strike instants by owner (swing active frames begin = 'swipe'; leap landing = 'land' by the King; cleaver = its hit)
   const strikes: { t: number; owner: number; what?: string }[] = [];
+  let kingSwings = 0;
+  let kingSwingHits = 0;
   w.sim.events.on('swipe', (e) => {
+    if (king && e.ownerId === king.id) kingSwings++;
     if (e.ownerId !== p.id) strikes.push({ t: w.sim.time, owner: e.ownerId, what: king && e.ownerId === king.id ? `swing${e.comboIndex} ${king.currentState()}` : 'bandit' });
   });
   const playerHits: number[] = [];
@@ -101,6 +109,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
   w.sim.events.on('hit', (e) => {
     if (e.targetId === p.id) {
       const atk = king && e.attackerId === king.id ? (e.kind === 'enemyRush' ? 'charge' : e.kind === 'enemyShuriken' ? 'cleaver' : e.heavy ? 'chop' : `flurry#${king.debugInfo().swing + 1}`) : null;
+      if (atk?.startsWith('flurry')) kingSwingHits++;
       lastBlow = { src: atk ? `king/${atk}` : 'bandit', henchAlive: living().filter(isBandit).length, phase: king ? king.bossInfo().phase : 0, t: w.sim.time };
       playerHits.push(w.sim.time);
       let src = king && e.attackerId === king.id ? `king/${king.debugInfo().attack ?? king.currentState()}` : 'bandit';
@@ -121,7 +130,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     if (king && e.id === king.id) strikes.push({ t: w.sim.time, owner: e.id, what: 'land' });
   });
   let wallStuns = 0;
-  let prevKingAnim = '';
+  let teeters = 0;
   let n = 0;
   let lastAtk = -99;
   let sideUntil = -1;
@@ -217,9 +226,21 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     // THE ROAD: walk it until the ambush springs (nobody fights a bamboo grove it has not seen)
     if (road && living().every((a) => isBandit(a) && a.isLurking())) return along(p, 0, null, ['forward']);
     // knocked down the river bank (the ascent camp's east side): back to the bank and up its climbable face
-    if (ascent && p.pos.y < -1) return along(p, -D90, k ?? null, ['forward'], n % 12 === 0 ? ['jump'] : []); // jump onto the climbable face
+    if (ascent && p.pos.y < -1) {
+      // a cleaver tell from the lip above: step along the river (across its line) first — then climb (K8a.2: he throws
+      // down the bank from close)
+      const tell = k ? tells.find((t) => t.enemy === k.id && t.kind === 'throw' && !t.miss && now - t.t >= t.react && now - t.t < t.dur + 0.3) : undefined;
+      if (k && tell && tell.dur - (now - tell.t) <= 0.25) {
+        sideYaw = p.pos.z >= 0 ? Math.PI : 0; // toward the camp's middle (room along the bank)
+        sideUntil = now + 0.6;
+        return along(p, sideYaw, k);
+      }
+      return along(p, -D90, k ?? null, ['forward'], n % 12 === 0 ? ['jump'] : []); // jump onto the climbable face
+    }
     // stepped out through the open north (the arena is the courtyard; outside it the King only throws): back in
     if (yard && p.pos.y > -1 && (p.pos.z > yard.max.z + 0.5 || p.pos.x < yard.min.x - 0.5 || p.pos.z < yard.min.z - 0.5)) return along(p, Math.atan2(-p.pos.x, -p.pos.z), k ?? null);
+    // just up the bank's face, still on its lip (outside the yard): step IN before anything else — never back off the edge
+    if (yard && ascent && p.pos.y > -1 && p.pos.x > yard.max.x + 0.1) return along(p, -D90, k ?? null);
     if (kind === 'camper' && k && p.pos.y > 2 && k.pos.y < 1) {
       // on the perch with the King below: answer his cleaver tells (a step along the platform), else throw at him
       const tell = tells.find((t) => t.enemy === k.id && t.kind === 'throw' && !t.miss && now - t.t >= t.react && now - t.t < t.dur + 0.3);
@@ -350,15 +371,15 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     const inp = policy();
     w.step(inp);
     if (king) {
-      const a = king.view().anim;
-      if (a === 'stagger' && prevKingAnim !== 'stagger') wallStuns++;
-      prevKingAnim = a;
+      // wall stuns only (a ledge teeter and a poise stagger are counted apart)
+      wallStuns = king.wallStunCount;
+      teeters = king.teeterCount;
     }
     if (opts.trace && (i % (opts.traceEvery ?? 15) === 0)) {
       const kk = king as BanditKing | null;
       const dn = (Object.keys(inp.down) as Action[]).filter((x) => inp.down[x]).join('+');
       const pr = (Object.keys(inp.pressed) as Action[]).filter((x) => inp.pressed[x]).join('+');
-      opts.trace(`${w.sim.time.toFixed(2)} p(${p.pos.x.toFixed(1)},${p.pos.z.toFixed(1)}) hp ${p.hp()} ${p.motor.mode} in[${dn}|${pr}] K ${kk ? `${kk.currentState()}/${kk.debugInfo().attack ?? '-'} d ${distXZ(kk.pos, p.pos).toFixed(1)} hp ${kk.hp().toFixed(0)} (${kk.pos.x.toFixed(1)},${kk.pos.z.toFixed(1)})` : '-'} B ${living().filter(isBandit).map((b) => `${(b as unknown as { debug(): { action: string } }).debug().action}@${distXZ(b.pos, p.pos).toFixed(1)}`).join(' ')}`);
+      opts.trace(`${w.sim.time.toFixed(2)} p(${p.pos.x.toFixed(2)},${p.pos.y.toFixed(2)},${p.pos.z.toFixed(1)}) hp ${p.hp()} ${p.motor.mode} in[${dn}|${pr}] K ${kk ? `${kk.currentState()}/${kk.debugInfo().attack ?? '-'} d ${distXZ(kk.pos, p.pos).toFixed(1)} hp ${kk.hp().toFixed(0)} (${kk.pos.x.toFixed(1)},${kk.pos.z.toFixed(1)})` : '-'} B ${living().filter(isBandit).map((b) => `${(b as unknown as { debug(): { action: string } }).debug().action}@${distXZ(b.pos, p.pos).toFixed(1)}`).join(' ')}`);
     }
     t += DT;
   }
@@ -386,6 +407,9 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     dmgByState,
     pipsBy,
     deathBy: p.alive() ? null : lastBlow,
+    kingSwings,
+    kingSwingHits,
+    teeters,
     henchmenKilled: w.sim.actors.filter((a) => isBandit(a) && !a.alive() && !(a as { isGone(): boolean }).isGone()).length,
   };
 }
