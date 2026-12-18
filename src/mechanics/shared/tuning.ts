@@ -569,7 +569,7 @@ export const HEAVY = {
    * stats or a late second guard are measured fallbacks, not applied. A heavy with no boss in its squad (the
    * temple gate) behaves as before.
    */
-  escort: { holdMin: 5, holdMax: 6.5, crowdMin: 3, tokenRest: 1.5, fireClear: 2 },
+  escort: { holdMin: 5, holdMax: 6.5, crowdMin: 3, tokenRest: 2.5, fireClear: 2 }, // tokenRest 1.5 → 2.5: measured with the Empress (20 seeds: skilled 55 % → 85–90 %); 3.5 and 5 were no better
   visionRange: 14,
   visionRangeAlert: 22,
   guardLeash: 14, // m from its post; beyond it walks back
@@ -782,7 +782,7 @@ export const BANDIT_KING = {
 export const EMPRESS = {
   radius: 0.4,
   height: 1.8,
-  hp: 360,
+  hp: 330, // PROVISIONAL (360 measured: decent 5/10, skilled 90 s; 300: decent 55 %, skilled 85 % in 74 s — under the 80–110 s band); confirm at 330
   damageTakenMul: 1,
   poise: 70,
   staggerTime: 1.5,
