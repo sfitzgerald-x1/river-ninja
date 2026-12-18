@@ -65,7 +65,7 @@ function setPlaying(on: boolean): void {
 const inkScene = stage.scene;
 const greyScene = new THREE.Scene();
 const inkWorld: WorldRenderer = new InkWorldRenderer();
-inkWorld.init(level, inkScene, stage.renderer);
+inkWorld.init(level, inkScene, stage.renderer, sim.events);
 const inkChars = new InkCharacterRenderer();
 inkChars.init(inkScene);
 const vfx = new InkVfx();
@@ -98,8 +98,9 @@ for (const f of level.forts) {
   greyScene.add(door);
   greyDoors.set(f.id, door);
 }
-sim.events.on('gate', ({ fortId, closed }: GameEvents['gate']) => {
-  inkWorld.setGateClosed?.(fortId, closed);
+sim.events.on('gate', ({ fortId, closed, seal }: GameEvents['gate']) => {
+  if (seal && !closed) inkWorld.setSealOpen?.(fortId);
+  else inkWorld.setGateClosed?.(fortId, closed);
   const door = greyDoors.get(fortId);
   if (door) door.visible = closed;
 });
@@ -340,7 +341,7 @@ const frame = (now: number) => {
     inkChars.sync(views, dt, t);
     inkChars.syncProjectiles(sim.projectiles.map((p) => p.view()), dt, t);
     vfx.update(dt, views, t);
-    inkWorld.update(stage.camera, t, dt);
+    inkWorld.update(stage.camera, t, dt, views);
     post.render(stage.renderer, inkScene, stage.camera, t);
   }
   const ctx = stage.beginOverlay();

@@ -61,10 +61,10 @@ describe('the ascent layout table', () => {
     expect(isl.topY).toBeGreaterThan(ASCENT.pond.surfaceY);
   });
 
-  it('the planned roster: 30–36 enemies, never more than two heavies in a group, a bell in every mini-boss arena', () => {
+  it('the planned roster: 30–42 enemies (cut 1A adds the grove scout and the road ambushes), never more than two heavies in a group, a bell in every mini-boss arena', () => {
     const n = ASCENT.groups.reduce((a, g) => a + g.members.length, 0);
     expect(n).toBeGreaterThanOrEqual(30);
-    expect(n).toBeLessThanOrEqual(36);
+    expect(n).toBeLessThanOrEqual(42);
     for (const g of ASCENT.groups) expect(g.members.filter((m) => m === 'heavy').length).toBeLessThanOrEqual(2);
     expect(new Set(ASCENT.bells.map((b) => b.stop))).toEqual(new Set(['A1', 'A2', 'A3']));
     for (const cq of ASCENT.closeQuarters) {

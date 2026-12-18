@@ -58,6 +58,13 @@ export interface GroveSpec {
   pathWidth?: number;
   /** Authored clearings besides the generated ones. */
   clearings?: { x: number; z: number; r: number }[];
+  /** View lanes (x/z polylines): no cane's centre within `half` m of the line (a sight corridor through the grove). */
+  lanes?: { points: [number, number][]; half: number }[];
+  /** Denser bamboo along the lanes' flanks: the density field gains `boost` between `half` and `half + width` m. */
+  flank?: { width: number; boost: number };
+  /** A ROAD grove: no generated footpaths or clearings — only the authored paths (open roads, never under a thicket)
+   *  and clearings cut it. */
+  road?: boolean;
 }
 export interface Cane {
   x: number;
@@ -131,14 +138,14 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
   const p2 = rng.range(0, 6.28);
   const p3 = rng.range(0, 6.28);
   const along: [number, number][] = [];
-  for (let u = -L - 2; u <= L + 2 + 1e-6; u += 0.5) along.push(toWorld(u, 0.24 * S * Math.sin((Math.PI * u) / L + p1) + 0.1 * S * Math.sin((2.3 * Math.PI * u) / L + p2)));
+  for (let u = -L - 2; !spec.road && u <= L + 2 + 1e-6; u += 0.5) along.push(toWorld(u, 0.24 * S * Math.sin((Math.PI * u) / L + p1) + 0.1 * S * Math.sin((2.3 * Math.PI * u) / L + p2)));
   const u0 = rng.range(-0.3, 0.3) * L;
   const across: [number, number][] = [];
-  for (let v = -S - 2; v <= S + 2 + 1e-6; v += 0.5) across.push(toWorld(u0 + 0.3 * S * Math.sin((0.9 * Math.PI * v) / S + p3), v));
+  for (let v = -S - 2; !spec.road && v <= S + 2 + 1e-6; v += 0.5) across.push(toWorld(u0 + 0.3 * S * Math.sin((0.9 * Math.PI * v) / S + p3), v));
   // --- clearings
   const clearings: { x: number; z: number; r: number }[] = [...(spec.clearings ?? [])];
   const area = Math.PI * L * S;
-  const nClear = area > B.clearingArea * 2 ? 2 : 1;
+  const nClear = spec.road ? 0 : area > B.clearingArea * 2 ? 2 : 1;
   for (let k = 0; k < nClear; k++) {
     const [x, z] = toWorld(rng.range(-0.55, 0.55) * L, rng.range(-0.45, 0.45) * S);
     clearings.push({ x, z, r: rng.range(B.clearingR[0], B.clearingR[1]) });
@@ -185,7 +192,11 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
     const { u, v } = toLocal(x, z);
     const rr = Math.hypot(u / L, v / S);
     const edge = 1 + 0.18 * (edgeNoise(x, z) * 2 - 1) - rr; // > 0 inside the (wobbly) ellipse
-    const dn = Math.min(1, Math.max(0, noise(x, z) * 1.4 - 0.2)) * Math.min(1, Math.max(0, edge / 0.3));
+    let dn = Math.min(1, Math.max(0, noise(x, z) * 1.4 - 0.2)) * Math.min(1, Math.max(0, edge / 0.3));
+    if (spec.flank && spec.lanes?.length) {
+      const dl = Math.min(...spec.lanes.map((l) => segDistXZ(l.points, x, z) - l.half));
+      if (dl >= 0 && dl <= spec.flank.width && edge > 0) dn = Math.min(1, dn + spec.flank.boost);
+    }
     // draw the clump's composition even when rejected (keeps the stream independent of the rules' outcome)
     const n = dn > 0.55 ? rng.int(2, 3) : dn > 0.25 ? rng.int(1, 3) : rng.int(1, 2);
     const ang = rng.range(0, 6.28);
@@ -204,6 +215,7 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
     const halfA = (c: Cane) => Math.max(spec.pathWidth ?? B.pathWidth, B.pathWidth) / 2 + c.r + 0.1;
     if (canes.some((c) => segDistXZ(along, c.x, c.z) < half(c) || segDistXZ(across, c.x, c.z) < half(c) || (spec.paths ?? []).some((pp) => segDistXZ(pp, c.x, c.z) < halfA(c)))) continue;
     if (canes.some((c) => clearings.some((cl) => Math.hypot(c.x - cl.x, c.z - cl.z) < cl.r + 0.05))) continue;
+    if (spec.lanes && canes.some((c) => spec.lanes!.some((l) => segDistXZ(l.points, c.x, c.z) < l.half))) continue;
     let ok = true;
     for (let i = -1; i <= 1 && ok; i++)
       for (let j = -1; j <= 1 && ok; j++)
@@ -232,7 +244,7 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
       const y = b.th(cane.x, cane.z);
       b.decorAt('bamboo', cane.x, cane.z, { scale: cane.scale, yaw: rng.range(0, Math.PI * 2), y, tag: 'cane' });
     }
-  return { spec, paths: [along, across, ...(spec.paths ?? [])], clearings, clumps };
+  return { spec, paths: spec.road ? [...(spec.paths ?? [])] : [along, across, ...(spec.paths ?? [])], clearings, clumps };
 }
 
 /**

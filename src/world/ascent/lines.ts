@@ -134,38 +134,7 @@ function shed(b: LevelBuilder, r: RectXZ, eave: number, group: number): { body: 
 }
 
 // ------------------------------------------------------------------------------------------------ S0: spawn → A1
-/** The shallow stream across the grove path (the lesson's wet feet): still water 0.45 m deep, 5 m wide, along x. */
-export const STREAM = { z: -213, width: 5, x0: 48, x1: 68, depth: 0.45 } as const;
-/** The lessons' clearing at the grove's exit (the stream, its wall, the woodshed): no canes, the path open there. */
-export const LESSON_CLEARING = { x: 54, z: -213, r: 10 } as const;
-
-function lessonStream(c: Ctx): void {
-  const { b } = c;
-  // a shrine's garden wall standing in the stream beside the path, 3.2 m tall: run along it over the water
-  const wr = rectXZ(62.2, -221, 63.2, -205);
-  const wall = b.grounded(wr, r3(b.terrainRange(wr).max + 3.2), 'plaster', { tag: 'shrine-wall', group: 1201 });
-  const x = 61.35;
-  const start = feetAt(b, x, -222.5);
-  const edge = feetAt(b, x, STREAM.z - STREAM.width / 2 - 0.6);
-  const land = feetAt(b, x, STREAM.z + STREAM.width / 2 + 1.6);
-  line(c, { kind: 'lesson', name: 'the stream wall', payoff: 'dry feet: a sprint wall run over the stream (fail: wade 0.45 m)', start, steps: [st('runUp', edge), st('wallRun', land, { solidId: wall.id })] });
-}
-
-function lessonKick(c: Ctx): void {
-  const { b } = c;
-  // a woodshed and a garden wall 3 m apart: run at the wall, kick off it back onto the shed's flush roof (3.6 m)
-  const shedR = rectXZ(42, -223, 47, -217);
-  const { roof } = shed(b, shedR, 3.6, 1202);
-  const gr = rectXZ(41, -214, 48, -213);
-  const wall = b.grounded(gr, r3(b.terrainRange(gr).max + 5), 'plaster', { tag: 'shrine-wall', group: 1202 });
-  const x = 44.5;
-  const start = feetAt(b, x, -216.4);
-  const jumpAt = feetAt(b, x, -215.1);
-  const kick = P(x, start.y + 2.4, -214.5);
-  const top = P(x, roof.box.max.y + 0.02, -217.6);
-  line(c, { kind: 'lesson', name: 'the woodshed kick', payoff: 'a wall kick onto a roof', start, steps: [st('runUp', jumpAt), st('wallKick', kick, { solidId: wall.id }), st('ledge', top, { solidId: roof.id }), st('mantle', P(x, top.y, -218.6), { solidId: roof.id })] });
-}
-
+// ------------------------------------------------------------------------------------------------ S0: spawn → A1
 function openerSakura(c: Ctx, trunk: Solid, branch: Solid): void {
   const { b } = c;
   const tx = (trunk.box.min.x + trunk.box.max.x) / 2;
@@ -229,8 +198,9 @@ export function buildLines(b: LevelBuilder, sakura: { trunk: Solid; branch: Soli
   LAST = [];
   PICKUPS = [];
   const c: Ctx = { b, nextId: 1, pickupId: 1 };
-  lessonStream(c);
-  lessonKick(c);
+  void c;
+  // (cut 1A: no lessons inside the bamboo — the road's only opening is the glade; the first platforming is the
+  // stepping stones at the river)
   // stage 1.2 (after the boundary ruling, plan §11.2a): openers, flanks, shortcuts, caches, entries
   void openerSakura;
   void openerTollBooth;
