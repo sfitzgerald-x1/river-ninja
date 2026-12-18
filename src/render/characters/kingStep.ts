@@ -11,6 +11,8 @@ class Boot {
   from = new T.Vector3();
   goal = new T.Vector3();
   normal = new T.Vector3(0, 1, 0);
+  ankle = new T.Vector3();
+  rotation = new T.Quaternion();
   lift = 0;
   height = 0;
   sampleX = Infinity;
@@ -191,8 +193,35 @@ export class KingStep {
       const scale = this.offset.setFromMatrixColumn(foot.matrixWorld, 1).length();
       this.target.copy(b.world).sub(pos).applyAxisAngle(up, -yaw);
       this.target.y = 0.023 + b.lift + (r.groundSampler ? b.height - pos.y : 0);
-      this.target.sub(this.offset.copy(ball.position).multiplyScalar(scale).applyQuaternion(this.q));
-      contacts.solve(foot, this.target, true, this.pole.set(s * (3.1 - 2.84 * charge), 0.27, 1), this.q);
+      b.ankle.copy(this.target).sub(this.offset.copy(ball.position).multiplyScalar(scale).applyQuaternion(this.q));
+      b.rotation.copy(this.q);
+    }
+    // The stride may still be in progress after a flurry ends. Ankle IK
+    // alone clamps an unreachable ankle upwards, lifting both feet at once.
+    // Project the pelvis into the support leg's reach sphere *before* either
+    // solve. Translate by only the excess, keeping the planted ball fixed.
+    if (!rush) {
+      const support = this.boots[this.index].lift > 0 ? 1 - this.index : this.index;
+      const ankle = (support ? r.parts.footR : r.parts.footL).parent!;
+      const shin = ankle.parent!,
+        hip = shin.parent!;
+      this.offset.setFromMatrixPosition(hip.matrixWorld);
+      this.pole.setFromMatrixPosition(shin.matrixWorld);
+      const reach =
+        this.pole.distanceTo(this.offset) +
+        this.pole.distanceTo(this.target.setFromMatrixPosition(ankle.matrixWorld)) -
+        0.002;
+      this.target.subVectors(this.boots[support].ankle, this.offset);
+      const length = this.target.length();
+      if (length > reach) {
+        r.scene.position.addScaledVector(this.target, 1 - reach / length);
+        r.scene.updateMatrixWorld(true);
+      }
+    }
+    for (let i = 0; i < 2; i++) {
+      const b = this.boots[i],
+        foot = (i ? r.parts.footR : r.parts.footL).parent!;
+      contacts.solve(foot, b.ankle, true, this.pole.set((i ? -1 : 1) * (3.1 - 2.84 * charge), 0.27, 1), b.rotation);
     }
     this.running = rush;
   }

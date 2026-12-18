@@ -240,8 +240,8 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
             float bevel=smoothstep(.78,.995,light+.29*tarnish);
             float glint=smoothstep(.89,1.,light-.18*tarnish);
             float edge=k==24.?1.:1.-smoothstep(.04,.21,grazing);
-            vec3 metal=mix(vec3(.107,.057,.056),vec3(.436,.218,.123),smoothstep(-.24,.91,light+.58*tarnish));
-            metal=mix(metal,vec3(.865,.477,.222),.57*bevel+.32*glint);
+            vec3 metal=mix(vec3(.107,.057,.056),vec3(.366,.185,.113),smoothstep(-.24,.91,light+.58*tarnish));
+            metal=mix(metal,vec3(.791,.441,.217),.49*bevel+.27*glint);
             metal=mix(metal,vec3(.99,.681,.371),edge*(.38+.58*bevel));
             finishInk(metal+.158*tarnish+.104*glint);
             return;
@@ -255,11 +255,11 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
             float tips=st.y+.19*(clump.b-.5)+.15*(fleck.b-.5);
             float split=.73*clump.b+.27*fleck.b+.136*(fleck.a-.5);
             if(split<.049+.34*smoothstep(.52,1.,st.y)+.18*(1.-smoothstep(0.,.38,grazing))) discard;
-            float sun=.086*N.y+.142*(k==23.?1.:k==22.?-.52:0.);
+            float sun=.042*N.y+.142*(k==23.?1.:k==22.?-.52:0.);
             float patches=smoothstep(.36,.54,split+.066*N.y);
-            vec3 tuft=mix(vec3(.181,.068,.045),vec3(.711,.327,.155),clamp(.116+.24*patches+.31*tips+sun+.22*(split-.46),0.,1.));
+            vec3 tuft=mix(vec3(.153,.077,.059),vec3(.619,.334,.194),clamp(.116+.24*patches+.31*tips+sun+.22*(split-.46),0.,1.));
             float flick=smoothstep(.56,.89,tips)*smoothstep(.59,.83,fleck.b+.143*clump.a+.15*sun);
-            finishInk(mix(tuft,vec3(.924,.584,.292),.63*flick)+.072*(clump.a-.5));
+            finishInk(mix(tuft,vec3(.933,.642,.328),.71*flick)+.072*(clump.a-.5));
             return;
           }
           // The bristles follow the loft. Cross-grain paper and the broader
