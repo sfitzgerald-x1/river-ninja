@@ -651,9 +651,11 @@ export interface GameEvents {
   bossDisengaged: { enemyId: number; fortId: number };
   /** A phantom ninja vanishes (phase 'vanish' at `from`) and re-appears ('appear' at `to`) through an ink-swipe portal.
    *  `duration` is the phase length in seconds; VFX draws the swipe/portal, characters dissolve via CharacterView.presence. */
-  teleport: { actorId: number; phase: 'vanish' | 'appear'; from: Vec3; to: Vec3; duration: number };
+  /** `portalId` distinguishes several simultaneous portals of ONE actor (the Hollow Ronin's feint: 0 / 1 / 2; the fakes
+   *  end with teleportCancelled reason 'feint'). Omitted = the actor's single portal. Key portals by (actorId, portalId ?? 0). */
+  teleport: { actorId: number; phase: 'vanish' | 'appear'; from: Vec3; to: Vec3; duration: number; portalId?: number };
   /** A phantom's teleport was aborted (killed / interrupted mid-vanish, no valid appear point): VFX closes its portal. */
-  teleportCancelled: { actorId: number; pos: Vec3; reason: string };
+  teleportCancelled: { actorId: number; pos: Vec3; reason: string; portalId?: number };
   /** A drop attack (dive) begins: `to` = predicted landing point, `radius` = shockwave radius, `duration` = time to impact.
    *  VFX: dive streak + a landing ring telegraphing the spot. */
   dropStart: { ownerId: number; from: Vec3; to: Vec3; duration: number; radius: number };
