@@ -9,7 +9,14 @@ import { chestOf } from '../shared/targeting';
 import { COMBAT, NINJA, PLAYER } from '../shared/tuning';
 import { swipeReach, TACTICS } from './tactics';
 import { squadFor } from './index';
-import { at, setupReal, spawn } from './testkit';
+import { at, setup, setupReal, spawn } from './testkit';
+import { createNinja, NinjaActor } from './index';
+import { createPlayer } from '../player';
+import type { PlayerOptions } from '../shared/player';
+import { HEADER, row, runCohort, slideLoopBot, spamBot, type EnemyMaker } from '../combat/bench';
+import { FIXED_DT } from '../../core/contract';
+import { deliverHit, makeHit } from '../shared/damage';
+import { KNOCKDOWN } from '../shared/tuning';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const on = env.MEASURE === '1';
@@ -359,6 +366,60 @@ describe.skipIf(!on)('measurements (real player)', () => {
     expect(true).toBe(true);
   }, 3_600_000);
 
+  it('E2c slide-cut loop: a scripted leg cut every 2.2 s (+ two swipes) on the nearest blade of a 4-squad — not lockable', () => {
+    // the real combat kit has no slide attack yet: a scripted hit source on the stub player. Hits deal 0 damage (a pure
+    // lock test over 60 s); the player walks at the nearest blade; after each leg cut he is planted for the slide
+    // attack's recovery (COMBAT.slideAttack.recovery) — the punish window
+    const w = setup(squad4(0, 4), at(0, 0, 0));
+    w.run(0.05);
+    for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+    const T = 60;
+    const down = new Map<number, number>();
+    const downs = new Map<number, number[]>();
+    let next = 0.5;
+    let swipesDue: number[] = [];
+    let target: (typeof w.ninjas)[number] | null = null;
+    let recoverUntil = -1;
+    let hitsTaken = 0;
+    let hitsInRecovery = 0;
+    let immunityBreaks = 0;
+    const hp0 = w.player.health.hp;
+    const t0 = w.sim.time;
+    for (let f = 0; f < T * 60; f++) {
+      const t = w.sim.time - t0;
+      const near = w.ninjas.filter((n) => n.alive()).sort((a, b) => distXZ(a.pos, w.player.pos) - distXZ(b.pos, w.player.pos))[0];
+      const inp = t < recoverUntil || !near ? emptyInput() : scriptedInput(['forward'], [], [], yawOf(sub3(near.pos, w.player.pos)));
+      if (t >= next && near && distXZ(near.pos, w.player.pos) <= COMBAT.slideAttack.radius) {
+        const wasDown = near.isDown();
+        const before = near.debug().action;
+        deliverHit(w.ctx(), near, makeHit(w.player, near, { kind: 'legSweep', damage: 0, knockback: 0 }));
+        if (!wasDown && near.isDown() && before !== 'down') {
+          const prev = downs.get(near.id) ?? [];
+          if (prev.length && t - prev[prev.length - 1] < KNOCKDOWN.down + KNOCKDOWN.getUp + KNOCKDOWN.immunity - 1e-6) immunityBreaks++;
+          downs.set(near.id, [...prev, t]);
+        }
+        target = near;
+        swipesDue = [t + 0.3, t + 0.6];
+        recoverUntil = t + COMBAT.slideAttack.recovery;
+        next = t + 2.2;
+      }
+      if (target && swipesDue.length && t >= swipesDue[0]) {
+        swipesDue.shift();
+        if (target.alive() && distXZ(target.pos, w.player.pos) <= 2.6) deliverHit(w.ctx(), target, makeHit(w.player, target, { kind: 'swipe', damage: 0, knockback: 3 }));
+      }
+      const hpBefore = w.player.health.hp;
+      w.step(inp);
+      if (w.player.health.hp < hpBefore) {
+        hitsTaken++;
+        if (w.sim.time - t0 <= recoverUntil + 1e-9) hitsInRecovery++;
+      }
+      w.player.health.hp = hp0; // refill: a 60 s lock test, not a fight
+      for (const n of w.ninjas) if (n.isDown()) down.set(n.id, (down.get(n.id) ?? 0) + 1);
+    }
+    const rows = w.ninjas.map((n) => `${n.id}: down ${(((down.get(n.id) ?? 0) / (T * 60)) * 100).toFixed(1)} % (${(downs.get(n.id) ?? []).length} knockdowns)`);
+    console.log(`[E2c] slide-cut loop, 60 s: ${rows.join(' · ')} · player hits taken ${hitsTaken} (${(hitsTaken / (T / 60)).toFixed(1)} / min, ${hitsInRecovery} inside the slide recovery) · immunity breaks ${immunityBreaks}`);
+    expect(immunityBreaks).toBe(0);
+  });
   it('sprint escape: the player sprints straight away from the alerted squad', () => {
     const w = setupReal(squad4(-10, 10), at(-10, 0, 14));
     w.run(0.2);
@@ -382,5 +443,48 @@ describe.skipIf(!on)('measurements (real player)', () => {
   it('noise radii vs vision: hearing distances on the test range', () => {
     console.log('[noise] hearing radius (m): walk 3 · run 7 · sprint 10 · land 8 (falls > ~2 m) · slide / wall-run / dodge 7 · attack 7 — vision', NINJA.visionRange, 'm (24 alert)');
     expect(true).toBe(true);
+  });
+});
+
+// ------------------------------------------- v4.2: the REAL kit's slide-cut loop and aimed mash (combat's bench bots)
+describe.skipIf(!on)('v4.2 real kit (combat bench): slide-cut loop + aimed mash', () => {
+  it('slide-cut loop vs a 4-squad (down time per blade, hits taken per minute, immunity) and aimed mash vs 3 / 5 blades', () => {
+    const player = (o: PlayerOptions) => createPlayer(o);
+    // the slide loop: per-blade down / getUp frames recorded around each ninja's update
+    const downFrames = new Map<number, number>();
+    const knockdowns = new Map<number, number>();
+    let immunityBreaks = 0;
+    let frames = 0;
+    const enemy: EnemyMaker = (sp, lvl, deps) => {
+      const n = createNinja(sp, lvl, deps) as NinjaActor;
+      const upd = n.update.bind(n);
+      let prev = '';
+      let lastUp = -Infinity;
+      n.update = (ctx) => {
+        upd(ctx);
+        if (n.id === 960) frames++;
+        const a = n.debug().action;
+        if (a === 'down' || a === 'getUp') downFrames.set(n.id, (downFrames.get(n.id) ?? 0) + 1);
+        if (a === 'down' && prev !== 'down') {
+          knockdowns.set(n.id, (knockdowns.get(n.id) ?? 0) + 1);
+          if (ctx.time - lastUp < KNOCKDOWN.immunity - 1e-6) immunityBreaks++;
+        }
+        if (prev === 'getUp' && a !== 'getUp') lastUp = ctx.time;
+        prev = a;
+      };
+      return n;
+    };
+    const slide = runCohort({ player, enemy, bot: slideLoopBot, size: 4, maxTime: 60 });
+    const secs = (frames * FIXED_DT) || 1;
+    const hitsTaken = slide.reduce((a, r) => a + r.pipsLost, 0);
+    const per = [...downFrames.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([id, f]) => `${id}: ${((100 * f * FIXED_DT) / secs).toFixed(1)} % down (${knockdowns.get(id) ?? 0} knockdowns)`);
+    console.log(`[v4.2 real] slide-cut loop, 4-squad × 15 layouts (${secs.toFixed(1)} s fought): ${row('slide loop', slide)}`);
+    console.log(`[v4.2 real]   down time across all fights (one blade id per squad slot): ${per.join(' · ')} · pips lost ${hitsTaken} (${((60 * hitsTaken) / secs).toFixed(1)} / min) · immunity breaks ${immunityBreaks}`);
+    expect(immunityBreaks).toBe(0);
+    for (const size of [3, 5]) {
+      const rs = runCohort({ player, enemy: createNinja, bot: spamBot, size, maxTime: 60 });
+      console.log(`[v4.2 real] aimed mash (spam bot) vs ${size} blades: ${row(`mash ${size}`, rs)}`);
+    }
+    console.log(`[v4.2 real] ${HEADER}`);
   });
 });
