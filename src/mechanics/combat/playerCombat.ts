@@ -17,7 +17,7 @@ import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../cor
 import type { Box3, Vec3 } from '../../core/math';
 import { addScaled3, boxCenter, clamp, distXZ, forwardFromYaw, inflateBox, lerp, segmentBox, yawOf } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
-import { throwShuriken, type ShurikenFactory } from '../shared/enemy';
+import { throwShuriken, type EnemyActor, type ShurikenFactory } from '../shared/enemy';
 import { boxInWedge, clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { assassinationSnap, findAssassinationTarget, isMajorEnemy, isUnawareForAssassination, type AssassinationTarget } from '../shared/perception';
 import { canAttackIn, canSlideAttack, canSprintAttack, canStartAttack, canThrowIn, FREE, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
@@ -376,6 +376,10 @@ export class PlayerCombat implements PlayerCombatModule {
   private heavyBuffer = 0;
   /** B1: the look and stick at the last accepted attack / heavy press (what a buffered press executes with). */
   private pressSnap: { cameraYaw: number; move: { x: number; y: number } } | null = null;
+  /** …and the heavy button's own (V2.2 B1). */
+  private heavySnap: { cameraYaw: number; move: { x: number; y: number } } | null = null;
+  /** The camera yaw at the charge RELEASE (a delayed spin still goes where the camera looked then). */
+  private releaseYaw: number | null = null;
   /** C4: the throw auto-target — one sticky pick shared by every thrown projectile (the Fire bolt reuses it). */
   readonly autoAim = new AutoAim();
   /** A throw is possible right now (ammo, cooldown, mode, nothing pending): the auto-target is kept fresh while it is. */
@@ -449,6 +453,9 @@ export class PlayerCombat implements PlayerCombatModule {
     this.dodgeQueued = false;
     this.pendingSpin = false;
     this.sprintT = 0;
+    this.pressSnap = null;
+    this.heavySnap = null;
+    this.releaseYaw = null;
     if (reason === 'dead' || reason === 'respawn') {
       this.lockUntil = -Infinity;
       this.autoAim.clear(); // (S2) no sticky pick survives death
@@ -537,7 +544,18 @@ export class PlayerCombat implements PlayerCombatModule {
     this.heavyBuffer = input.pressed.heavy ? COMBAT.attackBuffer : Math.max(0, this.heavyBuffer - dt);
     // B1 (V2.1): the attack goes where the player LOOKED at the CLICK — the camera yaw and the stick are saved with each
     // accepted light / heavy press and a buffered press executes with that snapshot (a live lock still resolves live)
-    if (input.pressed.attack || input.pressed.heavy) this.pressSnap = { cameraYaw: input.cameraYaw, move: { ...input.move } };
+    // (V2.2 B1: each button's buffer owns its snapshot; the action that wins dispatch consumes ITS look and stick)
+    // (the stick: the motor's resolved wish direction when it publishes one — its key-release grace keeps a diagonal —
+    // turned into the camera's frame; else the raw stick)
+    const stickNow = (): { x: number; y: number } => {
+      const mi = motor.moveIntent;
+      if (!mi) return { ...input.move };
+      const sn = Math.sin(input.cameraYaw);
+      const cs = Math.cos(input.cameraYaw);
+      return { x: -cs * mi.x + sn * mi.z, y: sn * mi.x + cs * mi.z };
+    };
+    if (input.pressed.attack) this.pressSnap = { cameraYaw: input.cameraYaw, move: stickNow() };
+    if (input.pressed.heavy) this.heavySnap = { cameraYaw: input.cameraYaw, move: stickNow() };
     if (this.action?.kind !== 'swipe') this.sinceSwipe += dt;
     this.jumpPressT += dt;
     if (input.pressed.jump && this.action?.kind === 'swipe') this.jumpPressT = 0;
@@ -566,6 +584,7 @@ export class PlayerCombat implements PlayerCombatModule {
       if (!input.down.attack) {
         this.holding = false;
         this.releasedNow = true;
+        this.releaseYaw = input.cameraYaw;
       }
     }
 
@@ -701,7 +720,7 @@ export class PlayerCombat implements PlayerCombatModule {
         if (ht && Math.hypot(ht.pos.x - motor.pos.x, ht.pos.z - motor.pos.z) <= HEAVY_CUE_RANGE && (armouredOf(ht) || ht.view().telegraphCommitted)) out.push(CUE_HEAVY);
       }
     }
-    if (!a && canSlideAttack(motor) && !this.slideCutUsed && !this.specialOffBearing(ctx, motor)) out.push(CUE_SLIDE);
+    if (!a && canSlideAttack(motor) && !this.slideCutUsed) out.push(CUE_SLIDE);
     else if (!a && canSprintAttack(motor) && this.sprintT >= COMBAT.sprintAttack.minSprint - EPS && !this.specialOffBearing(ctx, motor)) out.push(CUE_SPRINT);
     if (a?.kind === 'windup' || (fight && canStartAttack(motor) && !a)) out.push('charge');
     // throw: the same gates as the action (ammo, mode, cooldown, no throw pending, not mid-assassination)
@@ -1042,22 +1061,27 @@ export class PlayerCombat implements PlayerCombatModule {
     if (g.height < DROP.minHeight - EPS) return false;
     // D1: a real height advantage — the airtime began from a surface ≥ LAUNCH_RISE above the landing surface (a plain
     // or double jump from the same level never dives); attached, the wall / climb point itself is the launch
-    const lt = this.lock.target && this.lock.target.alive() && !this.lockUnseen ? this.lock.target : null;
-    const plan = diveTarget(ctx, self, motor.pos, g.below, lt);
+    const plan = this.dropPlan(ctx, self, motor);
     return this.launchY - plan.surfaceY >= LAUNCH_RISE - EPS;
+  }
+
+  /** V2.2 B3: THE landing plan — one cone-filtered choice used by eligibility (dropReady), the cue and execution. */
+  private dropPlan(ctx: SimContext, self: PlayerActor, motor: MotorView): { g: ReturnType<typeof airUnder>; to: Vec3; target: Actor | null; surfaceY: number } {
+    const g = airUnder(ctx, self, motor.pos);
+    const lt = this.lock.target && this.lock.target.alive() && !this.lockUnseen ? this.lock.target : null;
+    return { g, ...diveTarget(ctx, self, motor.pos, g.below, lt, { yaw: ctx.input.cameraYaw, half: COMBAT.softHalfAngle }) };
   }
 
   private startDrop(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
     this.lastAttackAt = this.clock;
-    const g = airUnder(ctx, self, motor.pos);
-    const lt = this.lock.target && this.lock.target.alive() && !this.lockUnseen ? this.lock.target : null;
-    const { to, target, surfaceY } = diveTarget(ctx, self, motor.pos, g.below, lt, { yaw: ctx.input.cameraYaw, half: COMBAT.softHalfAngle });
+    const { to, target, surfaceY } = this.dropPlan(ctx, self, motor);
     const dive = Math.max(0, motor.pos.y - (target ? target.bounds().max.y : to.y));
     const duration = DROP.startup + dive / DROP.diveSpeed;
     // B3 (V2.1): FACING is separate from the landing: the live lock (wherever it is), else the camera at the press —
     // an assisted target is inside the camera cone, so facing it never turns the body away from the look
+    // (V2.2 B3: the FACING never follows the landing assist: the live / last-seen lock, else the camera at the press)
     const llive = this.lockLive(ctx);
-    const yaw = llive ? yawToward(motor.pos, this.lockAimPos(llive)) : target && Math.hypot(target.pos.x - motor.pos.x, target.pos.z - motor.pos.z) >= 0.5 ? yawToward(motor.pos, target.pos) : ctx.input.cameraYaw;
+    const yaw = llive ? yawToward(motor.pos, this.lockAimPos(llive)) : ctx.input.cameraYaw;
     this.action = { kind: 'drop', phase: 'hang', t: 0, first: true, phaseT: 0, startY: motor.pos.y, to, target, surfaceY, yaw, hit: false, land: 0, offBody: null, impactAt: -Infinity };
     this.chargeArmed = false;
     // the ring: the frozen landing point and the shockwave of THIS height (startY − landing surface, as at the impact)
@@ -1113,7 +1137,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // SPRINT / SLIDE ATTACK (base moves, plan §11.7): attack during a real slide → the leg cut (one per slide); attack
     // after ≥ minSprint of sprinting → the rush slash. Before the general gate: the slide is not an attack mode.
     if (!a && this.buffer > 0) {
-      if (canSlideAttack(motor) && !this.slideCutUsed && !this.specialOffBearing(ctx, motor)) {
+      if (canSlideAttack(motor) && !this.slideCutUsed) {
         this.buffer = 0;
         this.slideCutUsed = true;
         this.startSpecial(ctx, self, motor, 'slide');
@@ -1126,7 +1150,7 @@ export class PlayerCombat implements PlayerCombatModule {
       }
       // B2 (V2.1): a REFUSED sprint / slide attack (the camera too far off the run) is a PLAIN swipe along the camera —
       // never a directional light, never nothing
-      if ((canSlideAttack(motor) && !this.slideCutUsed) || (canSprintAttack(motor) && this.sprintT >= COMBAT.sprintAttack.minSprint - EPS)) {
+      if (canSprintAttack(motor) && this.sprintT >= COMBAT.sprintAttack.minSprint - EPS) {
         this.buffer = 0;
         this.startSwipe(ctx, self, motor, this.nextIndex(), false, 'normal');
         return;
@@ -1138,6 +1162,8 @@ export class PlayerCombat implements PlayerCombatModule {
     if (this.heavyBuffer > 0 && !(motor.grounded || motor.mode === 'swim')) this.heavyBuffer = 0;
     if (this.heavyBuffer > 0) {
       const H = STROKES.heavy;
+      // the heavy executes with ITS press's look and stick (B1)
+      if (this.heavySnap) ctx = { ...ctx, input: { ...ctx.input, cameraYaw: this.heavySnap.cameraYaw, move: this.heavySnap.move } };
       if (!a) {
         this.heavyBuffer = 0;
         if (DEPTH.riposte && this.riposteOpen()) {
@@ -1383,9 +1409,12 @@ export class PlayerCombat implements PlayerCombatModule {
     const S = move === 'sprint' ? COMBAT.sprintAttack : COMBAT.slideAttack;
     const halfHeight = move === 'sprint' ? COMBAT.sprintAttack.halfHeight : COMBAT.slideAttack.yMax / 2;
     const spec: SwipeSpec = { startup: S.startup, active: S.active, recovery: S.recovery, radius: S.radius, arcDeg: S.arcDeg, halfHeight, tiltDeg: 0, damage: S.damage, poise: S.poise, knockback: S.knockback, heavy: false };
-    // along the CAMERA bearing (or the lock), whatever the run's direction (specialOffBearing refuses far-off ones)
+    // the SPRINT attack: along the CAMERA bearing (or the lock), whatever the run's direction (specialOffBearing refuses
+    // far-off ones); the SLIDE attack strikes ALONG THE SLIDE (V2.2 B2): its travel direction, never the camera or a
+    // lock — it hits what the body sweeps through (soft targeting assists inside softHalfAngle of that direction)
     const lt0 = this.lockLive(ctx);
-    const yaw = lt0 ? yawToward(motor.pos, this.lockAimPos(lt0)) : ctx.input.cameraYaw;
+    const slideYaw = Math.hypot(motor.vel.x, motor.vel.z) > 0.5 ? yawOf(motor.vel) : motor.yaw;
+    const yaw = move === 'slide' ? slideYaw : lt0 ? yawToward(motor.pos, this.lockAimPos(lt0)) : ctx.input.cameraYaw;
     const heading = forwardFromYaw(yaw);
     const lungeTime = spec.startup + spec.active;
     let target: Actor | null = null;
@@ -1566,7 +1595,7 @@ export class PlayerCombat implements PlayerCombatModule {
     this.lastAttackAt = this.clock;
     const charge = chargeFor(this.holdT);
     const lt = this.lock.target;
-    const yaw = lt && (lt.alive() || this.lockUnseen) ? yawToward(motor.pos, this.lockAimPos(lt)) : ctx.input.cameraYaw;
+    const yaw = lt && (lt.alive() || this.lockUnseen) ? yawToward(motor.pos, this.lockAimPos(lt)) : (this.releaseYaw ?? ctx.input.cameraYaw);
     this.action = { kind: 'spin', t: 0, first: true, charge, yaw, once: new HitOnce(), ground0: motor.grounded, loose: false, done: 0 };
     this.chargeArmed = false;
     ctx.events.emit('chargeRelease', { ownerId: self.id, pos: motor.center(), radius: spinFor(charge).radius, charge });
@@ -1648,8 +1677,14 @@ export class PlayerCombat implements PlayerCombatModule {
         const dir = { x: a.carry.x / Math.hypot(a.carry.x, a.carry.z), y: 0, z: a.carry.z / Math.hypot(a.carry.x, a.carry.z) };
         const spd = Math.min(sp, this.supportedRun(ctx, motor, dir, sp * ctx.dt).slow ? SHALLOW_SPEED : sp);
         const sr = this.supportedRun(ctx, motor, dir, spd * ctx.dt);
-        const run = Math.min(spd * ctx.dt, sr.run);
+        let run = Math.min(spd * ctx.dt, sr.run);
         if (sr.stop) a.carry = { x: 0, z: 0 }; // a ledge / water edge ahead: brake now
+        // V2.2 B2: the carry never takes the body into a hazard zone — it ends at the last safe point
+        const safe = this.hazardFree(ctx, motor, dir, run + LEDGE_PROBE);
+        if (safe < run + LEDGE_PROBE - 1e-6) {
+          run = Math.max(0, Math.min(run, safe - LEDGE_PROBE));
+          a.carry = { x: 0, z: 0 };
+        }
         return { x: (dir.x * run) / ctx.dt, z: (dir.z * run) / ctx.dt };
       }
       if (!a.driving) return { x: 0, z: 0 };
@@ -1759,8 +1794,9 @@ export class PlayerCombat implements PlayerCombatModule {
     const lt = this.lockLive(ctx);
     const t = lt && !this.lockUnseen ? lt : pickSoftTarget(ctx, self, this.wantDir(ctx), L.radius + L.lungeMax + 2 * BODY_SIZE.player.radius);
     if (!t || isMajorEnemy(t) || t.view().ninjaClass === 'heavy') return false;
-    const anim = t.view().anim as string;
-    if (anim === 'knockdown' || anim === 'getUp' || anim === 'launched') return false;
+    // V2.2 S1: the RECEIVER decides (shared optional `launchable?()`: grounded, with a body, not immune, a light class);
+    // absent = it cannot be launched at all (main's blades / archers / phantoms today) → no cue
+    if ((t as EnemyActor).launchable?.() !== true) return false;
     if (surfaceGap(self, t) - COMBAT.strikeDistance > L.lungeMax + EPS && surfaceGap(self, t) > L.radius) return false;
     const g = ctx.physics.groundHeight(t.pos.x, t.pos.z, t.pos.y + 0.5).y;
     if (t.pos.y - g > 0.15) return false; // airborne
@@ -1769,16 +1805,29 @@ export class PlayerCombat implements PlayerCombatModule {
 
   /** A deepWater / killVolume zone within `dist` m along `f` from the feet (the hop's footing validation). */
   private hazardAhead(ctx: SimContext, motor: MotorView, f: Vec3, dist: number): boolean {
+    return this.hazardFree(ctx, motor, f, dist) < dist - 1e-6;
+  }
+
+  /**
+   * How far along `f` (up to `dist`) the body stays out of hazard zones (deepWater / killVolume): at each projected
+   * position the SUPPORTED body box — standing on the ground / deck there, the body's own height (V2.2 S2: a safe deck
+   * above a hazard is safe) — is tested, every ≤ 0.25 m. Returns the distance of the last safe sample.
+   */
+  private hazardFree(ctx: SimContext, motor: MotorView, f: Vec3, dist: number): number {
     const r = BODY_SIZE.player.radius;
+    const h = BODY_SIZE.player.height;
     const n = Math.max(1, Math.ceil(dist / 0.25));
+    let ok = 0;
     for (let k = 1; k <= n; k++) {
       const s = (dist * k) / n;
       const x = motor.pos.x + f.x * s;
       const z = motor.pos.z + f.z * s;
-      const b = { min: { x: x - r, y: motor.pos.y - 2, z: z - r }, max: { x: x + r, y: motor.pos.y + 1, z: z + r } };
-      if (ctx.physics.inZone(b, 'deepWater') || ctx.physics.inZone(b, 'killVolume')) return true;
+      const g = ctx.physics.groundHeight(x, z, motor.pos.y + 0.5).y;
+      const b = { min: { x: x - r, y: g + 0.01, z: z - r }, max: { x: x + r, y: g + h, z: z + r } };
+      if (ctx.physics.inZone(b, 'deepWater') || ctx.physics.inZone(b, 'killVolume')) return ok;
+      ok = s;
     }
-    return false;
+    return dist;
   }
 
   /**

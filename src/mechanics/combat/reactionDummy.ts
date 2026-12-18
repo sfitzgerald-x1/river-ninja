@@ -21,6 +21,14 @@ export class ReactionDummy extends TrainingDummy {
   /** Launches taken in total (tests). */
   launches = 0;
 
+  /** The receiver's own answer (shared `launchable?()`): grounded, with a body, outside its knockdown / launch
+   *  immunity, not down or in the air. */
+  launchable(): boolean {
+    const presence = this.view().presence ?? 1;
+    const bodyless = (this as unknown as { noBodyContact?: boolean }).noBodyContact === true;
+    return this.alive() && this.onGround && !bodyless && presence >= 0.5 && this.downT <= 0 && this.immuneT <= 0 && !this.launched;
+  }
+
   private get onGround(): boolean {
     return (this as unknown as { grounded: boolean }).grounded;
   }

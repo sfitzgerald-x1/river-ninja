@@ -81,7 +81,8 @@ describe('V2.1 B2: a refused sprint / slide attack is a PLAIN swipe along the ca
     const sw = swipes(w).at(-1);
     return { cue, sw, cam, w };
   };
-  for (const slide of [false, true]) {
+  // (the SLIDE attack is never refused — it strikes along the slide, V2.2 B2 — so only the sprint attack falls back)
+  for (const slide of [false]) {
     it(`${slide ? 'slide' : 'sprint'} at 101°: no ${slide ? 'slideAttack' : 'sprintAttack'} cue; the click starts a plain swipe along the camera (not a wide arc, not nothing)`, () => {
       const r = runAt(slide, 101);
       expect(r.cue).toBe(false);
@@ -91,13 +92,12 @@ describe('V2.1 B2: a refused sprint / slide attack is a PLAIN swipe along the ca
       expect(angDiff(yawOfDir(r.sw!.dir), r.cam)).toBeLessThan(1e-6);
     });
   }
-  it('slide at 99°: the attack and its first-frame snap point along the camera (PROBE: whether the motor honours the snap in its slide state)', () => {
+  it('slide at 99° (V2.2 ruling): the slide attack strikes along the slide (+Z), not the camera; the body keeps the slide facing', () => {
     const r = runAt(true, 99);
     expect(r.sw!.kind).toBe('slide');
-    expect(angDiff(yawOfDir(r.sw!.dir), r.cam)).toBeLessThan(1e-6);
-    expect(r.w.directives.at(-1)!.snapYaw).toBeCloseTo(r.cam, 6);
+    expect(angDiff(yawOfDir(r.sw!.dir), 0)).toBeLessThan(0.05);
     r.w.step(emptyInput());
-    console.log(`[B2 probe] slide attack at 99°: body yaw after the snap step ${((r.w.p.yaw * 180) / Math.PI).toFixed(1)}° (camera 99°)`);
+    expect(angDiff(r.w.p.yaw, 0)).toBeLessThan(0.05);
   });
 });
 
