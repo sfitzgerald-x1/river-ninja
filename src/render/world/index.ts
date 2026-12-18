@@ -13,7 +13,7 @@ import { Pond, stillWater } from './pond';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost } from './portal';
-import { SlidingGate } from './gate';
+import { SwingGate } from './gate';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
@@ -44,7 +44,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private stems?: StemBatches;
   private formMaterial: T.ShaderMaterial | null = null;
   private cover: T.Box3[] = [];
-  private gates = new Map<number, SlidingGate>();
+  private gates = new Map<number, SwingGate>();
   private rites?: FortRites;
   private unbindCaches?: () => void;
   private sun?: T.DirectionalLight;
@@ -234,9 +234,9 @@ export class InkWorldRenderer implements WorldRenderer {
       else roof.expandByVector(new T.Vector3((max.x-min.x)*.003,0,(max.z-min.z)*.003));
       this.cover.push(roof);
     }
-    for (const { id, gate } of level.forts) if (gate) {
-      const door = new SlidingGate(gate, formMaterial!);
-      this.gates.set(id, door);
+    for (const fort of level.forts) if (fort.gate) {
+      const door = new SwingGate(fort.gate, fort, formMaterial!);
+      this.gates.set(fort.id, door);
       this.root.add(...door.leaves, door.impact);
     }
     for (const [key, draws] of batches) {
@@ -304,6 +304,10 @@ export class InkWorldRenderer implements WorldRenderer {
   /** Borrow the ponds’ off-scene passes for load-time GPU warm-up. */
   warmExtras() { return this.ponds.map(p => p.warmExtra()); }
 
+  setGateClosing(fortId: number, seconds: number) {
+    this.gates.get(fortId)?.closing(seconds);
+  }
+
   setGateClosed(fortId: number, closed: boolean) {
     const gate = this.gates.get(fortId);
     if (gate) gate.closed = closed;
@@ -313,7 +317,7 @@ export class InkWorldRenderer implements WorldRenderer {
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
     this.rites?.update(time, dt);
-    for (const gate of this.gates.values()) gate.update(dt);
+    for (const gate of this.gates.values()) gate.update(time);
     this.sky?.position.copy(camera.position);
     this.updateFog?.(camera.position.y, camera.userData.overview);
     this.leaves?.update(camera.position, time);
