@@ -340,8 +340,9 @@ export class Player implements PlayerActor {
         const z = m.pos.z + Math.cos(a) * ring * 0.25;
         const g = ctx.physics.groundHeight(x, z, m.pos.y + MOVE.stepHeight);
         if (Math.abs(g.y - m.pos.y) > MOVE.stepHeight) continue;
-        const pos = { x, y: g.y, z };
-        if (!ctx.physics.isFree(m.bounds(undefined, pos)) || !clear(x, z)) continue;
+        // (M-RETURN audit: the reset's footprint placement must not lift the body up a wall)
+        const pos = m.placeBounded({ x, y: g.y, z }, ctx.physics);
+        if (!pos || !ctx.physics.isFree(m.bounds(undefined, pos)) || !clear(x, z)) continue;
         m.reset(pos, ctx.physics, m.yaw);
         return;
       }
