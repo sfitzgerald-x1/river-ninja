@@ -1610,7 +1610,9 @@ export class Motor implements MotorView {
     if (input.pressed.sneak || !d.allowParkour) return this.letGo(n, k);
     // Space: S + Space jumps away, otherwise a climb leap along the held direction (default up)
     if (this.jumpPending && d.allowJump) {
-      if (st.y < -0.5) {
+      // on a vine strand, A / D + Space (or S + Space) jumps off it — there is no sideways climbing to leap along
+      const strandJump = this.isStrand(this.attachSolid) && Math.abs(st.x) > 0.5;
+      if (st.y < -0.5 || strandJump) {
         if (this.climbZone) {
           const back = forwardFromYaw(k.input.cameraYaw);
           this.vel.x = -back.x * MOVE.wallJumpAway;
@@ -1645,6 +1647,7 @@ export class Motor implements MotorView {
       side = st.x * MOVE.climbSideSpeed;
       up = st.y > 0 ? st.y * MOVE.climbUpSpeed : st.y * MOVE.climbDownSpeed;
     }
+    if (this.isStrand(this.attachSolid)) side = 0; // a strand is narrower than the body: no sideways climbing on it
     if (this.attachSolid?.material === 'vine' && !this.climbZone) {
       // vines (plan §9.3): an ordinary climbable face, climbed a little faster
       side *= LOCAL.vineClimbMul;
@@ -1964,11 +1967,18 @@ export class Motor implements MotorView {
     // a corner contact reports two faces: try the one whose normal most opposes the wish (or the velocity) first
     const ref = k.wishMag > 0.1 ? k.wish : vin;
     const walls = this.solidWalls().sort((a, b) => -dotXZ(ref, b.normal) - -dotXZ(ref, a.normal)); // most opposing first (stable on ties)
-    for (const w of walls) {
+    for (const w0 of walls) {
+      let w = w0;
       const n = w.normal;
       const into = -dotXZ(vin, n);
       const toward = -dotXZ(k.wish, n);
       if (toward < LOCAL.towardDot && into < 0.5) continue;
+      // a VINE STRAND flush in a plain wall (the only way up that face): a head-on contact anywhere the body overlaps
+      // the strand at all takes the strand, whichever of the coplanar solids core reported (lead ruling, item f)
+      if (!w.solid.climbable && k.wishMag > 0.1 && toward / k.wishMag >= HEAD_ON_COS) {
+        const strand = this.strandAhead(n);
+        if (strand) w = { normal: n, solid: strand };
+      }
       // SPEED MANTLE (plan §9.3): reaching a ledge at ≥ run speed toward it with forward held pulls straight over — no
       // hang, rising or not; the edge may be anywhere from the waist up to the usual reach above the head
       const fwdHeld = k.wishMag > 0.1 && toward / k.wishMag >= LOCAL.towardDot;
@@ -2004,7 +2014,8 @@ export class Motor implements MotorView {
         this.startWallRun(n, w.solid, vin);
         return;
       }
-      if (climbable && this.climbAllowed()) return this.enterClimb(n, w.solid);
+      // (a strand is taken head-on only: a glancing jump along the wall passes it)
+      if (climbable && this.climbAllowed() && !this.isStrand(w.solid)) return this.enterClimb(n, w.solid);
       // a fall too short to climb yet: keep falling against the face (a climb then attaches from 'air', never from a
       // wall slide); after a wall run the climbable face is just a wall to slide down
       if (climbable && !this.runAir) continue;
@@ -2141,6 +2152,19 @@ export class Motor implements MotorView {
     this.pos.z = p.z;
     this.attachN = { x: nx, y: 0, z: nz };
     this.yaw = yawOf({ x: -nx, y: 0, z: -nz });
+  }
+
+  /** A vine strand: a `material: 'vine'` climbable face narrower than the body (a single flush column). */
+  private isStrand(s: Solid | null): boolean {
+    if (!s?.climbable || s.material !== 'vine' || s.shape === 'cylinder') return false;
+    return Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) < 2 * BODY_R + 0.1;
+  }
+
+  /** A vine strand the body's front overlaps at all (no sideways inset), facing −n. */
+  private strandAhead(n: Vec3): Solid | null {
+    const b = this.bounds();
+    const probe = this.aheadBox(n, 0.08, b.min.y + 0.2, b.max.y - 0.1, false);
+    return this.ctx.physics.querySolids(probe).find((o) => this.isStrand(o)) ?? null;
   }
 
   /** On a face narrower than the body (tree trunks), centre the attachment on it laterally — only into a free pose. */
