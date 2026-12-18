@@ -663,10 +663,10 @@ export class InkVfx implements VfxSystem {
    */
   private bodyHit(physics: PhysicsWorld, at: Vec3, x: number, z: number) {
     let fromY = at.y + 3.5, ceiling = Infinity, any = false;
-    for (let layer = 0; layer < 4; layer++) {
+    for (let layer = 0; layer < 6; layer++) {
       const support = physics.groundHeight(x, z, fromY, this.groundOut), g = support.y, solid = support.solid;
       const below = g + 1.7 < at.y - 3.5; // this layer and everything under it is out of the sphere's reach
-      if (below) break;
+      if (below) return any;
       if (ceiling - g >= 1.7) {
         const qx = clamp(at.x, x - 0.3, x + 0.3), qy = clamp(at.y, g, g + 1.7), qz = clamp(at.z, z - 0.3, z + 0.3);
         if (Math.hypot(qx - at.x, qy - at.y, qz - at.z) <= 3.5) {
@@ -674,10 +674,12 @@ export class InkVfx implements VfxSystem {
           if (!this.layerHit(physics, at, x, z, g)) return false;
         }
       }
-      if (!solid) break; // the terrain: nothing below it
+      if (!solid) return any; // the terrain: nothing below it
       ceiling = solid.box.min.y; fromY = ceiling - 1e-3;
     }
-    return any;
+    // Six supports deep and still not at the ground or out of reach: an unexamined layer could be one combat
+    // misses, so fail CLOSED (dark) rather than claim it.
+    return false;
   }
   /** combat's clearPath for a standard body standing at (x, g, z): any of its four points in clear sight. */
   private layerHit(physics: PhysicsWorld, at: Vec3, x: number, z: number, g: number) {
