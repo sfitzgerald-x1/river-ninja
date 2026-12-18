@@ -53,7 +53,7 @@ describe('combat variety', () => {
   const empress = (anim: CharacterView['anim'], animProgress: number) => ({
     id: 2, kind: 'shogun', boss: 'dragonEmpress', anim, animProgress, telegraph: 'fire', pos: v3(0, 2.5, -10), yaw: Math.PI, hp: 9, height: 2.1,
   } as CharacterView);
-  it('draws the dragon for the Empress’s bolts and the gold comet for the Shogun’s; player and unknown bolts keep the comet', () => {
+  it('draws the dragon for the Empress’s bolts, the gold comet for the Shogun’s and the ink-and-red one for the player’s; unknown bolts keep the comet', () => {
     const player = runner('idle', 0), shogun = { ...windup('shogun'), id: 3, boss: 'shogun', anim: 'idle' } as CharacterView;
     const actors = [player, { ...empress('idle', 0), telegraph: undefined }, shogun];
     const count = (ownerId: number | null, id: number) => {
@@ -65,7 +65,7 @@ describe('combat variety', () => {
     };
     const dragon = count(2, 11), shogunBolt = count(3, 12), playerBolt = count(1, 13), unknown = count(null, 14);
     expect(shogunBolt).toBe(13); // his black comet: six ink-and-gold segments and a pale gold head
-    expect(playerBolt).toBe(unknown + 15); // the comet plus the player's 15-fleck launch spray
+    expect(playerBolt).toBe(16 + 15); // his own ink-and-red comet (7 segments, a red spill, an ember head) plus the 15-fleck launch spray
     expect(dragon).not.toBe(unknown);
     // A readable head on a small budget: well under the first pass's 109 stamps per bolt.
     expect(dragon).toBeGreaterThan(unknown); expect(dragon).toBeLessThanOrEqual(40);
@@ -560,12 +560,14 @@ describe('arena signals', () => {
     const { vfx, bus, ribbons } = harness(), m = new T.Matrix4();
     const player = runner('idle', 0);
     bus.emit('abilityUnlocked', { id: 'phase', pos });
-    function radius(dt: number) {
-      vfx.update(dt, [player], dt); expect(ribbons.count).toBe(3);
+    // The ensō brushes itself round the bell (its arc grows), staying there while the player moves off.
+    const params = ribbons.geometry.getAttribute('params');
+    function arc(dt: number) {
+      vfx.update(dt, [player], dt); expect(ribbons.count).toBe(2);
       ribbons.getMatrixAt(0, m); expect(m.elements[12]).toBe(pos.x); expect(m.elements[14]).toBe(pos.z);
-      return m.elements[0];
+      return Math.abs(params.getZ(0));
     }
-    const start = radius(0.06); player.pos.x = 10; expect(radius(0.2)).toBeGreaterThan(start);
+    const start = arc(0.06); player.pos.x = 10; expect(arc(0.2)).toBeGreaterThan(start);
     vfx.update(1, [player], 1.2); expect(ribbons.count).toBe(0);
   });
   it.each(['sprintAttack', 'slideAttack'] as const)('follows the incoming %s with the correct blade height and trail', anim => {
@@ -954,7 +956,9 @@ describe('four-boss signals', () => {
     vfx.update(0.8, [player], 0); stamps.getMatrixAt(7, second); expect(second.equals(first)).toBe(true);
     player.pos.x = 2; vfx.update(0.01, [player], 4.98); stamps.getMatrixAt(7, second);
     expect(second.elements[12] - first.elements[12]).toBeGreaterThan(1);
-    player.berserk = false; vfx.update(0.02, [player], 5); expect(stamps.count + ribbons.count).toBe(0);
+    // The first inactive frame: the spray stops at once, and only the end burst (two rings, no spray) marks it.
+    player.berserk = false; vfx.update(0.02, [player], 5); expect(stamps.count).toBe(0); expect(ribbons.count).toBe(2);
+    vfx.update(0.4, [player], 5.4); expect(stamps.count + ribbons.count).toBe(0);
     player.berserk = true; vfx.update(0.01, [player], 6); bus.emit('playerRespawn', { pos });
     expect(stamps.count + ribbons.count).toBe(0);
   });
@@ -980,8 +984,10 @@ describe('four-boss signals', () => {
     vfx.update(0.05, [player], 0.15); expect(ribbons.count).toBe(3);
     const m = new T.Matrix4(), axis = new T.Vector3(); ribbons.getMatrixAt(0, m);
     expect(m.elements[12]).toBeCloseTo(1); expect(axis.setFromMatrixColumn(m, 0).length()).toBeLessThan(2);
+    // Near the end its rendered edge (the shader's swell included) reaches out to, never past, 3.5 m.
     vfx.update(0.32, [player], 0.47); ribbons.getMatrixAt(0, m);
-    expect(axis.setFromMatrixColumn(m, 0).length()).toBeCloseTo(3.5, 2);
+    const edge = axis.setFromMatrixColumn(m, 0).length() * (1 + 0.18 * 1.44 * 0.038);
+    expect(edge).toBeGreaterThan(3.3); expect(edge).toBeLessThanOrEqual(3.5);
     bus.emit('throw', { ...bolt, ownerId: 2 }); bus.emit('projectileImpact', impact);
     vfx.update(0.1, [player], 0.57); expect(ribbons.count).toBe(0);
   });
@@ -1933,5 +1939,74 @@ describe('the Shogun (final master)', () => {
       if (Math.abs(new T.Vector3().setFromMatrixColumn(m, 0).length() - 1.24) < 1e-3)
         expect(Math.abs(steady.ribbons.geometry.getAttribute('params').getZ(i))).toBeCloseTo(2 * Math.PI, 5);
     }
+  });
+});
+describe('player abilities', () => {
+  /** Every ring point the ribbon shader can paint, and every stamp's quad corners. */
+  const paint = (ribbons: T.InstancedMesh, stamps: T.InstancedMesh) => {
+    const out: T.Vector3[] = [], m = new T.Matrix4(), params = ribbons.geometry.getAttribute('params');
+    for (let i = 0; i < ribbons.count; i++) {
+      ribbons.getMatrixAt(i, m);
+      const start = params.getY(i), arc = params.getZ(i), width = Math.abs(params.getW(i));
+      for (let k = 0; k <= 64; k++) for (const yy of [-0.5, 0.5]) {
+        const u = k / 64, load = Math.sin(u * Math.PI), wave = Math.sin(u * 22 + width) + 0.44 * Math.sin(u * 58);
+        const r = 1 - (0.5 - yy) * width + load * width * wave * 0.038, a = start + arc * u;
+        out.push(new T.Vector3(r * Math.cos(a), r * Math.sin(a), 0).applyMatrix4(m));
+      }
+    }
+    for (let i = 0; i < stamps.count; i++) {
+      stamps.getMatrixAt(i, m);
+      for (const [x, y] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) out.push(new T.Vector3(x, y, 0).applyMatrix4(m));
+    }
+    return out;
+  };
+  const crosses = (c: T.Vector3Like, p: T.Vector3Like, b: { min: T.Vector3Like; max: T.Vector3Like }) => {
+    let lo = 0, hi = 1;
+    for (const [o, d, min, max] of [[c.x, p.x - c.x, b.min.x, b.max.x], [c.z, p.z - c.z, b.min.z, b.max.z]]) {
+      if (Math.abs(d) < 1e-12) { if (o < min || o > max) return false; continue; }
+      const t1 = (min - o) / d, t2 = (max - o) / d;
+      lo = Math.max(lo, Math.min(t1, t2)); hi = Math.min(hi, Math.max(t1, t2));
+    }
+    return lo <= hi;
+  };
+  const burstAt = (boxes: { min: T.Vector3; max: T.Vector3 }[], at: T.Vector3, normal: T.Vector3) => {
+    const { bus, vfx, ribbons, stamps } = harness(), player = runner('idle', 0);
+    vfx.setLevel({ backdrop: {}, solids: boxes.map((box, id) => ({ id, box, material: 'stone' })) } as unknown as Level);
+    vfx.update(0, [player], 0);
+    bus.emit('throw', { pos: player.pos, ownerId: 1, projectileId: 7, vel: up, kind: 'fireBolt' });
+    bus.emit('projectileImpact', { pos: at, projectileId: 7, onEntity: false, normal });
+    return { vfx, ribbons, stamps, player };
+  };
+  it('keeps the Ink Fire burst’s painted ring, flames and flash out of cover and inside 3.5 m', () => {
+    const at = new T.Vector3(0, 1, -8), pillar = { min: new T.Vector3(1.4, 0, -8.3), max: new T.Vector3(1.9, 3, -7.7) };
+    const { vfx, ribbons, stamps, player } = burstAt([pillar], at, new T.Vector3(0, 1, 0));
+    let farthest = 0;
+    for (const [dt, time] of [[0.05, 0.05], [0.1, 0.15], [0.15, 0.3], [0.08, 0.38]]) {
+      vfx.update(dt, [player], time);
+      for (const p of paint(ribbons, stamps)) {
+        if (Math.abs(p.y - at.y) > 3) continue; // the bolt's own launch spray up by the player
+        const d = Math.hypot(p.x - at.x, p.z - at.z);
+        if (Math.hypot(p.x - player.pos.x, p.z - player.pos.z) < 1.5) continue;
+        farthest = Math.max(farthest, d);
+        expect(d).toBeLessThanOrEqual(3.5 + 1e-6);
+        expect(crosses(at, p, pillar)).toBe(false);
+      }
+    }
+    expect(farthest).toBeGreaterThan(3); // open directions carry it out to its radius
+  });
+  it('bursts only on the open side of the wall it hit', () => {
+    // It hit a wall face at z = −8 (the wall runs from z −8 to −9): nothing may be painted behind the face.
+    const wall = { min: new T.Vector3(-5, 0, -9), max: new T.Vector3(5, 3, -8) }, at = new T.Vector3(0, 1, -8);
+    const { vfx, ribbons, stamps, player } = burstAt([wall], at, new T.Vector3(0, 0, 1));
+    let front = 0;
+    for (const [dt, time] of [[0.1, 0.1], [0.2, 0.3]]) {
+      vfx.update(dt, [player], time);
+      for (const p of paint(ribbons, stamps)) {
+        if (Math.hypot(p.x - player.pos.x, p.z - player.pos.z) < 1.5) continue;
+        expect(p.z).toBeGreaterThan(-8 - 1e-4); // on or in front of the face
+        front++;
+      }
+    }
+    expect(front).toBeGreaterThan(0);
   });
 });

@@ -25,7 +25,7 @@ export class CoverReach {
   readonly sectors: number;
   readonly reach: Float64Array;
   private ax = 1; private az = 0; private bx = 0; private bz = 1; private det = 1; private margin = 0.01;
-  private cx = 0; private cy = 0; private cz = 0; private radius = 0;
+  private cx = 0; private cy = 0; private cz = 0; private radius = 0; private lo = 0.3; private hi = 1.8;
   private us = new Float64Array(4); private vs = new Float64Array(4);
   /** Scratch for `map`. */
   readonly uv = { u: 0, v: 0 };
@@ -40,8 +40,10 @@ export class CoverReach {
   /** How much the inverse map can stretch a world distance in the plane (1 on flat ground). */
   get stretch() { return 1 / Math.max(1e-3, Math.abs(this.det)); }
 
-  compute(level: Partial<Pick<Level, 'solids' | 'forts'>> | undefined, centre: Vec3, radius: number, axis: Vec3, cross: Vec3) {
-    this.cx = centre.x; this.cy = centre.y; this.cz = centre.z; this.radius = radius;
+  /** `lo` / `hi`: the height band (m, relative to the centre) in which a box counts as cover: the body band by
+   * default (a ground blast); an air burst passes ±1.5 m. */
+  compute(level: Partial<Pick<Level, 'solids' | 'forts'>> | undefined, centre: Vec3, radius: number, axis: Vec3, cross: Vec3, lo = 0.3, hi = 1.8) {
+    this.cx = centre.x; this.cy = centre.y; this.cz = centre.z; this.radius = radius; this.lo = lo; this.hi = hi;
     this.ax = axis.x; this.az = axis.z; this.bx = cross.x; this.bz = cross.z;
     this.det = this.ax * this.bz - this.bx * this.az;
     // The plane's normal is axis × cross; its horizontal part is how far a lift along it moves a stroke in XZ.
@@ -100,7 +102,7 @@ export class CoverReach {
   }
 
   private block(b: Box3) {
-    if (b.max.y <= this.cy + 0.3 || b.min.y >= this.cy + 1.8) return;
+    if (b.max.y <= this.cy + this.lo || b.min.y >= this.cy + this.hi) return;
     const us = this.us, vs = this.vs;
     for (let c = 0; c < 4; c++) {
       const m = this.margin, uv = this.map(c & 1 ? b.max.x + m : b.min.x - m, c & 2 ? b.max.z + m : b.min.z - m);
