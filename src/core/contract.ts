@@ -328,11 +328,15 @@ export interface Level {
 
 export type PathSurface = 'earth' | 'stone' | 'stairs' | 'boards';
 /** A walking path's centre line. `earth` and `stone` are painted as a terrain wash from the polyline and width; `stairs`
- *  and `boards` are already solids (stair steps, bridges), so the wash only meets them cleanly. */
+ *  and `boards` are already solids (stair treads, bridge decks): existing solids stay the source of geometry and collision,
+ *  so renderers blend the wash into their ends and never paint across them. */
 export interface LevelPath {
   id: string; // e.g. 'grove', 'toll-road', 'gate-stairs'
-  points: Vec3[]; // centre line on the ground, in walking order (≥ 2)
-  width: number; // m, typically 3–4
+  /** World-space XYZ points on the walkable surface, in walking order (≥ 2): the terrain for earth / stone, the treads or
+   *  deck (not the terrain below) for stairs / boards. */
+  points: Vec3[];
+  /** Full width in metres (width / 2 either side of the centre line), typically 3–4. */
+  width: number;
   surface: PathSurface;
   /** The critical path through the level: painted stronger than side paths and readable from ~30 m. */
   main?: boolean;
