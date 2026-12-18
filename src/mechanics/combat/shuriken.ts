@@ -242,7 +242,7 @@ export class Shuriken implements Cuttable {
     let bestT = limit;
     let target: Actor | null = null;
     for (const a of ctx.actors) {
-      if (!a.alive() || a.faction === this.spec.faction || a.id === this.spec.ownerId || this.passed.has(a.id) || (this.burst && bodyless(a))) continue;
+      if (!a.alive() || a.faction === this.spec.faction || a.id === this.spec.ownerId || this.passed.has(a.id) || ((this.burst || (this.kind === 'shuriken' && this.spec.faction === 'player')) && bodyless(a))) continue;
       const body = a.bounds();
       const h = segmentBox(this.pos, d, inflateBox(body, this.radius));
       if (!h || h.t >= bestT) continue;
