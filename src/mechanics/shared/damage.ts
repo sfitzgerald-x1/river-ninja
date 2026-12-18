@@ -72,6 +72,14 @@ export interface HitResultEx extends HitResult {
   evaded?: boolean;
   /** The target was staggered / poise-broken by this hit. */
   staggered?: boolean;
+  /**
+   * FINISHERS (REWARD.finisher): set ONLY by a receiver that accepted a hit of kind 'finisher' as an EXECUTION — the
+   * attacker is the living player and the target was finishable on that tick (or the hit carried `finisherTier3` and
+   * the target was wounded). Absent when the receiver degraded the finisher to an ordinary swipe, even if that swipe's
+   * damage killed. Combat starts the execution, its protection, the heal and the `finisher` event on this, never on
+   * `killed`; deliverHit reports a non-executed finisher as kind 'swipe'.
+   */
+  executed?: true;
 }
 
 export const NO_HIT: Readonly<HitResultEx> = Object.freeze({ applied: false, damage: 0, killed: false });
@@ -183,18 +191,20 @@ export function makeHit(attacker: Actor | { id: number; pos: Vec3 }, target: Act
 export function deliverHit(ctx: SimContext, target: Actor, hit: MechanicsHitInfo): HitResultEx {
   const res = target.receiveHit(hit, ctx) as HitResultEx;
   if (res.applied) {
+    // a finisher the receiver did not execute landed as an ordinary swipe: the event and the hit-stop say so
+    const kind = (hit.kind as string) === 'finisher' && !res.executed ? ('swipe' as typeof hit.kind) : hit.kind;
     const dir = norm3(hit.knockback);
     ctx.events.emit('hit', {
       attackerId: hit.attackerId,
       targetId: target.id,
       pos: hit.pos,
       damage: res.damage,
-      kind: hit.kind,
+      kind,
       dir: dir.x === 0 && dir.y === 0 && dir.z === 0 ? { x: 0, y: 1, z: 0 } : dir,
       killed: res.killed,
       heavy: hit.heavy,
     });
-    const feel = FEEL[hit.kind];
+    const feel = FEEL[kind];
     if (feel.duration > 0) ctx.events.emit('timeScale', { scale: feel.scale, duration: feel.duration });
     if (feel.trauma > 0) ctx.events.emit('shake', { trauma: res.killed ? Math.min(1, feel.trauma * 1.4) : feel.trauma });
   } else if (!res.evaded && target.alive()) {
