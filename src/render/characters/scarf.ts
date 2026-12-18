@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { BODY_SIZE, type CharacterView } from '../../core/contract';
-import { clamp, smoothstep } from '../../core/math';
+import { clamp, damp, smoothstep } from '../../core/math';
 import { common, peel, type Washes } from './paint';
 
 const count = 27;
@@ -20,6 +20,7 @@ export class Scarf {
   private right = new T.Vector3();
   private fresh = true;
   private gustPhase = 0;
+  private rage = 0;
   readonly mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
   constructor(u: Washes, red: boolean, boss: boolean) {
     const g = new T.BufferGeometry();
@@ -40,6 +41,8 @@ export class Scarf {
       uniforms: { ...u, unfurl: { value: 1 }, width: { value: boss ? 0.148 : 0.106 }, red: { value: red ? 1 : 0 } },
       fog: true,
       side: T.DoubleSide,
+      forceSinglePass: true,
+      defines: { SILK: 1 },
       vertexShader: `
         #include <fog_pars_vertex>
         varying vec2 st;
@@ -153,16 +156,21 @@ export class Scarf {
     const step = clamp(dt, 0, 0.067),
       iterations = Math.max(1, Math.ceil(step * 90));
     const h = step / iterations;
+    const berserk = v.kind === 'player' && v.berserk;
+    // Stop forcing the cloth immediately, retaining its simulated momentum.
+    if (!berserk) this.rage = 0;
     for (let j = 1; j <= iterations && step > 0; j++) {
       pts[0].lerpVectors(this.start, neck, j / iterations);
       const drag = Math.exp(-h * 14);
       // Integrate rather than multiplying global time by a changing speed.
-      this.gustPhase += wind * 4.8 * h;
+      if (berserk) this.rage = damp(this.rage, 1, 15, h);
+      this.gustPhase += (wind * 4.8 + this.rage * 10) * h;
       for (let i = 1; i < count; i++) {
         const p = pts[i],
           f = i / (count - 1);
         const wave = time * 3.25 + this.gustPhase - f * 8.7 + v.id;
         const lateral =
+          this.rage * 0.44 * f * Math.cos(wave) +
           (0.136 + 0.33 * wind) * (1 - 0.68 * settle) * Math.sin(wave * 0.71) * f +
           (v.kind === 'shogun' ? -0.84 : 0.42 + 1.22 * wind) * f +
           breeze * (1.42 * f + 0.12 * Math.sin(wave + 1.2) * Math.min(1, 2 * f));
@@ -170,7 +178,9 @@ export class Scarf {
         this.goal.set(
           pts[0].x + (dx / d) * trail + right.x * lateral,
           pts[0].y +
-            (0.142 + 0.119 * wind + 0.11 * breeze) * (1 - 0.77 * settle) * Math.sin(wave) * Math.min(f * 3, 1) +
+            ((0.142 + 0.119 * wind + 0.11 * breeze) * (1 - 0.77 * settle) + 0.41 * this.rage) *
+              Math.sin(wave) *
+              Math.min(f * 3, 1) +
             f *
               ((v.anim === 'levitate' || v.anim === 'cast'
                 ? -0.35
@@ -188,7 +198,7 @@ export class Scarf {
         if (stream) {
           // Tie the fast ribbon to the apparent wind instead of dragging its
           // idle folds forward. A short wave travels outwards from the knot.
-          const flap = Math.sin(time * 23 - f * 13 + v.id);
+          const flap = Math.sin(time * 23 - f * 13 + v.id) * (1 + 1.15 * this.rage);
           const trailing = len * f * 0.972;
           this.goal.x += stream * (pts[0].x + (dx / d) * trailing + right.x * f * (0.24 + 0.14 * flap) - this.goal.x);
           this.goal.z += stream * (pts[0].z + (dz / d) * trailing + right.z * f * (0.24 + 0.14 * flap) - this.goal.z);
