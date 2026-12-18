@@ -739,7 +739,13 @@ export const BANDIT_KING = {
   height: 2.6,
   bodyWeight: 8,
   hp: 420,
-  damageTakenMul: 0.8,
+  damageTakenMul: 1.0, // in his openings (recoveries, release, wall stun, stagger); measured: at 0.8 a skilled fight ran 100–130 s
+  guardedTakenMul: 0.5, // outside his openings: mashing into his guard pays half
+  armourBreakPoise: 25, // poise only drops in his openings or from hits with at least this much poise damage: a masher never breaks him
+  stunDamageMul: 1.5, // damage taken while WALL-STUNNED (a poise stagger is × 1)
+  idleRelax: 1.2, // s without attacking after which the "not the same attack three times" rule gives way
+  unreachableThrow: { after: 2.5, minRange: 3 }, // a player he cannot reach for this long draws the cleaver from this close
+  walkMaxDrop: 1.6, // m: he never walks or charges off a drop deeper than this
   poise: 90,
   staggerTime: 1.6,
   walkSpeed: 3.4,
