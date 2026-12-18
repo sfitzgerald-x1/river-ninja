@@ -74,6 +74,17 @@ export const MASTER_AI = {
   dirChange: [1.5, 4] as readonly number[], // s between changes of circling direction
   hesitate: [0.2, 0.5] as readonly number[], // s still, on some of those changes…
   hesitateChance: 0.35,
+  // M2.2 TEMPO: inside tempoRange he lets at most tempoMax s pass between the end of an exchange and the next commit
+  // (Infinity = off); he commits to the chain from commitRange (the close-in during its tell covers the rest);
+  // hesitations last ≤ hesitateMax, at most one per exchange when hesitateOnce
+  tempoMax: 1.0 as number,
+  tempoRange: 6,
+  commitRange: 3.0,
+  hesitateMax: 0.3,
+  hesitateOnce: true as boolean,
+  tempoFeint: 0.25, // M2.2: share of tempo commits that open with a feint (the real chain follows it)
+  plantCut1: 0.12 as number | null, // M2.2: a fixed plant before the chain's FIRST cut (null: the seeded plant range)
+  cutAhead: 0.8, // M2.2: cut 1 is measured from the end of its own step, up to this far (0: from where he stands)
   feintEvery: 4, // s at least between feints (a half-step in that commits to nothing)
   feintTime: 0.36, // s in and back
   feintSpeed: 4.5,
@@ -94,7 +105,7 @@ export const MASTER_AI = {
   unreachableAfter: 1.5, // s with no way to reach the player → he cuts projectiles out of the air (and casts from phase 2)
   unreachableReset: 20, // s unreachable → the encounter resets
   roarClear: 0.4, // m kept from the last safe point when the roar's push is shortened
-  windupCloseTo: 1.9, // m: during the chain's tell he closes in to this…
+  windupCloseTo: 1.2, // m: during the chain's tell he closes in to this…
   windupCloseSpeed: M.runSpeed, // …at his full run (a backing player is caught; a roll still beats it)
   attackGap: 0.25, // (the floor of the seeded gap; see `gap`)
   rushCooldown: 2.5,
@@ -281,6 +292,8 @@ export class ShogunMaster implements BossActor {
   private feintStart = -Infinity;
   private feintNext = 0;
   private hesitateUntil = -Infinity;
+  private exchangeEndedAt = -Infinity; // M2.2: the end of his last exchange (the tempo clock)
+  private hesitated = false; // M2.2: a hesitation already spent in this exchange
   private spinCut = false; // the chain's tell turns fast (the answer to a player behind him)
   private feintFollowAt = -1; // a feint that MEANS something: the real chain at this time
   private behindT = 0; // s the player has stood behind him inside 3 m
@@ -1002,6 +1015,8 @@ export class ShogunMaster implements BossActor {
     return this.rng.range(afterRecover ? MASTER_AI.gapFloorAfterRecover : MASTER_AI.gap[0], MASTER_AI.gap[1]);
   }
   private endAction(gap: number): void {
+    this.exchangeEndedAt = this.clock;
+    this.hesitated = false;
     this.preStepped = false;
     this.attack = null;
     this.cooldown = Math.max(this.cooldown, gap);
@@ -1159,6 +1174,40 @@ export class ShogunMaster implements BossActor {
         }
       }
     }
+    // TEMPO (M2.2): inside tempoRange, once tempoMax has passed since his last exchange ended and the gap is spent, the
+    // footwork stops being a substitute for the commit: he goes in (a chain from commitRange, the rush from its range)
+    if (
+      d <= MASTER_AI.tempoRange &&
+      this.cooldown <= 0 &&
+      this.grounded &&
+      this.seen &&
+      this.clock - this.exchangeEndedAt >= MASTER_AI.tempoMax &&
+      !(this.phase === 3 && this.stepDue && this.stepCd <= 0) &&
+      ctx.time >= this.feintUntil &&
+      this.feintFollowAt < 0
+    ) {
+      this.preStepUntil = -Infinity;
+      this.hesitateUntil = -Infinity;
+      // some commits OPEN with a feint (always followed by the real chain): the feint still means something
+      if (d <= MASTER_AI.commitRange + 0.6 && ctx.time >= this.feintNext && !this.opening(p) && this.rng.chance(MASTER_AI.tempoFeint)) {
+        this.feintStart = ctx.time;
+        this.feintUntil = ctx.time + MASTER_AI.feintTime;
+        this.feintFollowAt = ctx.time + this.rng.range(MASTER_AI.feintFollow[0], MASTER_AI.feintFollow[1]);
+        this.feintNext = ctx.time + MASTER_AI.feintEvery + this.rng.range(0, 2);
+        return;
+      }
+      if (d <= MASTER_AI.commitRange) {
+        this.startChain(ctx);
+        return;
+      }
+      if (d >= M.rush.minRange && this.rushCd <= 0 && this.rushReaches(ctx, tp, false)) {
+        this.startRush(ctx, tp);
+        return;
+      }
+      this.moveTo(ctx, tp, M.runSpeed, 0.05);
+      this.wantYaw = yawToward(this.pos, tp);
+      return;
+    }
     // FOOTWORK (M2): a feint (half-step in, no tell), a pre-step (changing the line), a hesitation — else the movement
     if (ctx.time < this.feintUntil) {
       const half = ctx.time - this.feintStart < MASTER_AI.feintTime / 2;
@@ -1179,7 +1228,7 @@ export class ShogunMaster implements BossActor {
     }
     // approaches CURVE: he steers along a heading turned off the line to the player (more when far, none at sword range)
     // toward a point a few metres ahead — the distance checks above / below decide when he stops, not the steering
-    if (ready && d > MASTER_AI.chainRange - 0.2 && d < M.rush.minRange) this.moveTo(ctx, this.arcGoal(tp, d), M.runSpeed, 0.05);
+    if (ready && d > MASTER_AI.commitRange - 0.2 && d < M.rush.minRange) this.moveTo(ctx, this.arcGoal(tp, d), M.runSpeed, 0.05);
     else if (d > MASTER_AI.circleRange[1] + 0.4) this.moveTo(ctx, this.arcGoal(tp, d), M.runSpeed, 0.05);
     else if (d < MASTER_AI.circleRange[0]) this.moveAway(ctx, tp, MASTER_AI.circleSpeed);
     else this.circle(ctx, tp);
@@ -1211,7 +1260,7 @@ export class ShogunMaster implements BossActor {
       }
       return;
     }
-    if (d <= MASTER_AI.chainRange) {
+    if (d <= MASTER_AI.commitRange) {
       // sometimes a side-step first, to change the line (then the chain)
       if (!this.preStepped && !this.playerOpen(p) && this.rng.chance(MASTER_AI.preStepChance)) {
         this.preStepped = true;
@@ -1250,7 +1299,10 @@ export class ShogunMaster implements BossActor {
     if (ctx.time >= this.circleFlipAt && distXZ(this.pos, around) > M.chain.range) {
       this.circleFlipAt = ctx.time + this.rng.range(MASTER_AI.dirChange[0], MASTER_AI.dirChange[1]);
       if (this.rng.chance(0.7)) this.circleSide = -this.circleSide;
-      if (this.rng.chance(MASTER_AI.hesitateChance)) this.hesitateUntil = ctx.time + this.rng.range(MASTER_AI.hesitate[0], MASTER_AI.hesitate[1]);
+      if (this.rng.chance(MASTER_AI.hesitateChance) && !(MASTER_AI.hesitateOnce && this.hesitated)) {
+        this.hesitated = true;
+        this.hesitateUntil = ctx.time + Math.min(MASTER_AI.hesitateMax, this.rng.range(MASTER_AI.hesitate[0], MASTER_AI.hesitate[1]));
+      }
     }
     const t = ctx.time;
     const base = (MASTER_AI.circleRange[0] + MASTER_AI.circleRange[1]) / 2;
@@ -1304,6 +1356,7 @@ export class ShogunMaster implements BossActor {
     this.preStepUntil = -Infinity;
     this.hesitateUntil = -Infinity;
     this.plantFor = this.rng.range(MASTER_AI.plant[0], MASTER_AI.plant[1]);
+    if (MASTER_AI.plantCut1 !== null) this.plantFor = MASTER_AI.plantCut1;
     this.attack = 'chain';
     this.hitOnce = new HitOnce();
     this.setState('chainWindup');
@@ -1320,7 +1373,8 @@ export class ShogunMaster implements BossActor {
     const tg = this.lastCtx?.player;
     this.stepDist = tg ? clamp(distXZ(this.pos, tg.pos) - 2.0, MASTER_AI.cutStep, 1.6) : MASTER_AI.cutStep;
     const dmg = this.cutIndex === 2 ? M.chain.lastDamage : M.chain.damage;
-    this.strikeWedge(ctx, this.yaw, M.chain.range, M.chain.arcDeg, dmg, this.cutIndex);
+    const ahead = this.cutIndex === 0 ? Math.min(this.stepDist, MASTER_AI.cutAhead) : 0;
+    this.strikeWedge(ctx, this.yaw, M.chain.range, M.chain.arcDeg, dmg, this.cutIndex, undefined, ahead);
     if (this.cutIndex < 2) ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'slash', duration: M.chain.gaps[this.cutIndex] });
   }
   private strikeWedge(ctx: SimContext, yaw: number, range: number, arcDeg: number, damage: number, comboIndex: number, top?: number, ahead = 0): void {

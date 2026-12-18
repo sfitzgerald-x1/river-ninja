@@ -1,9 +1,26 @@
 // The Shogun master fairness bench (real player + real kit; the abilities are stand-ins, see bots.ts). Always on: a
 // light subset. MEASURE=1: the full table, 20 seeds per cohort (run once, `--maxWorkers=4`).
 import { describe, expect, it } from 'vitest';
+import { SHOGUN_MASTER as M } from '../../shared/tuning';
 import { masterFight, type Abilities, type MasterBot, type MasterFight } from './bots';
 
-const MEASURE = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE === '1';
+const ENV = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+const MEASURE = ENV.MEASURE === '1';
+// MASTER_OVERRIDE='{"chainRange":2.9,"hp":460}': a candidate's shared numbers, applied IN MEMORY for this bench only (the
+// Mechanics Lead puts the winner into shared tuning)
+const OVERRIDE = ENV.MASTER_OVERRIDE ? (JSON.parse(ENV.MASTER_OVERRIDE) as { chainRange?: number; hp?: number }) : null;
+function withOverride<T>(f: () => T): T {
+  const mm = M as unknown as { hp: number; chain: { range: number } };
+  const keep = { hp: mm.hp, range: mm.chain.range };
+  if (OVERRIDE?.hp !== undefined) mm.hp = OVERRIDE.hp;
+  if (OVERRIDE?.chainRange !== undefined) mm.chain.range = OVERRIDE.chainRange;
+  try {
+    return f();
+  } finally {
+    mm.hp = keep.hp;
+    mm.chain.range = keep.range;
+  }
+}
 const median = (xs: number[]) => {
   if (!xs.length) return NaN;
   const s = [...xs].sort((a, b) => a - b);
@@ -34,7 +51,8 @@ describe('the Shogun master bench (real player + kit; stand-in abilities)', () =
     expect(spam.closeHits + aimed.closeHits).toBe(0);
   }, 300_000);
 
-  it.runIf(MEASURE)('MEASURE: every cohort (20 seeds)', () => {
+  it.runIf(MEASURE)('MEASURE: every cohort (20 seeds)', () => withOverride(() => {
+    if (OVERRIDE) console.log(`[master] shared override in memory: ${JSON.stringify(OVERRIDE)}`);
     const ALL = { berserk: true, fire: true, phase: true };
     const rows = [
       cohort('spam', 'spam', 20),
@@ -49,5 +67,5 @@ describe('the Shogun master bench (real player + kit; stand-in abilities)', () =
       cohort('berserk-only rusher', 'berserkRusher', 20),
     ];
     for (const r of rows) expect(r.closeHits).toBe(0);
-  }, 3_600_000);
+  }), 3_600_000);
 });

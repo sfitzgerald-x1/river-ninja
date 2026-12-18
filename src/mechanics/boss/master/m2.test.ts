@@ -367,3 +367,33 @@ describe('M2.1 pressure', () => {
     expect(landed).toBeGreaterThanOrEqual(12);
   });
 });
+
+describe('M2.2 the first cut', () => {
+  it('a player BACKING AWAY at walk speed with no roll is hit by cut 1 in ≥ 12 of 20 chains; the close-in never reaches body contact', () => {
+    let landed = 0;
+    let closest = Infinity;
+    for (let k = 0; k < 20; k++) {
+      const dist = 2.4 + (k % 5) * 0.15;
+      const w = setupReal(at((k % 3) - 1, 0, 6 - dist));
+      w.run(0.05);
+      engage(w);
+      const m = w.master as unknown as { debugStartAttack(kind: string, c: unknown): boolean; state: string };
+      expect(m.debugStartAttack('chain', w.ctx())).toBe(true);
+      const t0 = w.sim.time;
+      const back = () => {
+        const p = w.player.pos;
+        const b = w.master.pos;
+        return { ...emptyInput(), move: { x: 0, y: -0.5 }, cameraYaw: Math.atan2(b.x - p.x, b.z - p.z) }; // half stick: a walk
+      };
+      for (let i = 0; i < steps(M.chain.telegraph + 0.1); i++) {
+        w.step(back());
+        if (m.state === 'chainWindup') closest = Math.min(closest, distXZ(w.master.pos, w.player.pos));
+      }
+      const hits = w.events('hit', (p) => p.attackerId === MASTER_ID && p.targetId === w.player.id).filter((e) => e.time >= t0);
+      if (hits.length) landed++;
+    }
+    console.log(`[m2] backing player: cut 1 landed in ${landed} / 20 chains; closest during the tell ${closest.toFixed(2)} m`);
+    expect(landed).toBeGreaterThanOrEqual(12);
+    expect(closest).toBeGreaterThanOrEqual(0.45 + 0.35 + 0.2 - 0.05); // no shove: never inside body contact + 0.2 m
+  });
+});
