@@ -177,6 +177,15 @@ export abstract class Architecture {
         if(d>w) this.yaw=Math.PI/2;
         this.hall(Math.max(w,d),h,Math.min(w,d),s.tag==='crimson-pavilion',s.tag!=='temple-hall',s.tag==='ronin-shrine',s.material==='roof');
         break;
+      case 'temple-gate-post': case 'torii-post': case 'ronin-post': {
+        // The physics cylinder owns the shaft, including its downhill footing.
+        const gate = s.tag === 'temple-gate-post', diameter = Math.min(w, d);
+        const color = gate ? lacquer : s.tag === 'ronin-post' ? '#455568' : cinnabar;
+        const shaft = Math.min(h, diameter * (gate ? 4.16 / .85 : 3.98 / .46));
+        if (shaft < h) this.add(shaft16, ink, 0, (h - shaft) / 2, 0, diameter, h - shaft, diameter);
+        this.add(shaft16, color, 0, h - shaft / 2, 0, diameter, shaft, diameter);
+        break;
+      }
       case 'temple-pillar': case 'crimson-pillar': {
         const roundPost=s.shape==='cylinder', shaft=roundPost?shaft16:null;
         const sx=roundPost?Math.min(w,d):w, sz=roundPost?sx:d;
@@ -284,8 +293,6 @@ export abstract class Architecture {
     } else if(d.kind==='pagoda' && d.tag==='temple-gate') {
       for(const side of [-1,1]) for(const z of [-1,1]) {
         const x=side*3.45;
-        this.add(round,lacquer,x,2.45,z,.73,4.9,.73);
-        this.add(round,ink,x,.37,z,.85,.74,.85);
         this.box(gold,x,4.38,z,1.46,.17,1.35);
         this.pendant(side*2.44,4.34,z*1.4,1.32);
       }
@@ -302,9 +309,7 @@ export abstract class Architecture {
     } else if(d.kind==='torii') {
       const red=d.tag==='ronin'?'#455568':cinnabar;
       for(const side of [-1,1]) {
-        this.add(round,red,side*2,2.38,0,.38,4.76,.38,side*.045);
-        this.add(round,ink,side*2.09,.39,0,.46,.78,.46,side*.045);
-        this.box(ink,side*1.91,4.51,0,.64,.13,.63);
+        this.box(ink,side*2.09,4.51,0,.64,.13,.63);
       }
       this.box(red,0,3.74,0,5.63,.24,.26);
       this.box(ink,0,4.16,0,.68,1.02,.46);

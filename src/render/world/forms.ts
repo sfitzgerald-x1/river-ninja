@@ -3,6 +3,7 @@ import type { Decor, Solid, Zone } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { boulder } from './boulder';
 import { Architecture } from './architecture';
+import { portalPosts } from './portal';
 import { Strokes } from './trees';
 import type { Heightfield } from '../../core/terrain';
 
@@ -354,7 +355,18 @@ export class Forms extends Architecture {
     gnarls.dispose();
   }
 
-  decor(d: Decor, ground?: Heightfield) {
+  decor(d: Decor, ground?: Heightfield, posts: readonly Solid[] = []) {
+    // Legacy levels supplied a portal without solids. Only fill missing posts;
+    // matched cylinders (even ones rounded to mm by LevelBuilder) draw once.
+    if (d.kind === 'torii' || d.tag === 'temple-gate') {
+      for (const post of portalPosts(d, ground)) {
+        const { min, max } = post.box;
+        if (!posts.some(({ box }) => Math.abs(box.min.x + box.max.x - min.x - max.x) < .01 &&
+          Math.abs(box.min.z + box.max.z - min.z - max.z) < .01 && Math.abs(box.max.y - max.y) < .01)) {
+          this.solid({ id: d.id, ...post });
+        }
+      }
+    }
     this.origin.copy(d.pos); this.scale = d.scale; this.yaw = d.yaw;
     if (this.ornament(d)) return;
     switch (d.kind) {

@@ -1,7 +1,8 @@
 import { MathUtils } from 'three';
-import type { DecorKind, Level, Solid } from '../../core/contract';
+import type { Decor, DecorKind, Level, Solid } from '../../core/contract';
 import { dirFromYawPitch, Rng } from '../../core/math';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
+import { portalPosts } from '../../render/world/portal';
 
 /** Composition studies only. World owns the shipped route and combat bounds. */
 export const ascentViews:Record<string,[number,number,number,number,number,number]>={
@@ -50,7 +51,9 @@ export function ascent():Level {
   }
   function put(kind:DecorKind,x:number,z:number,scale=1,tag?:string,yaw=0,seed=r.int(1,96012)) {
     const y=field.height(x,z)+(tag==='brazier'?.14+.885*scale:0);
-    level.decor.push({kind,pos:{x,y,z},yaw,scale,seed,id:id++,tag});
+    const d: Decor = {kind,pos:{x,y,z},yaw,scale,seed,id:id++,tag};
+    level.decor.push(d);
+    for (const post of portalPosts(d, field)) level.solids.push({id:id++, ...post});
     if(kind==='blossom'||kind==='maple'||kind==='pine') {
       const width=.688*scale;
       const trunk=solid('trunk',x,z,width,5.59*scale+.56,width,'wood',y-.56);
@@ -84,9 +87,9 @@ export function ascent():Level {
       if(j%3===0) put('stoneLantern',side*7,z,1,'ronin');
     }
     for(const z of [197,209,217]) put('mist',side*6,z,1.18,'ronin');
-    for(const z of [243,251,259,267,275,296,313,326]) put('stoneLantern',side*(z<275?3.45:5.86),z,1.16);
+    for(const z of [243,251,259,267,275,294.6,313,326]) put('stoneLantern',side*(z<275?3.45:5.86),z,1.16);
     for(const z of [302,316,330]) solid('temple-wall',side*22,z,.79,2.7,14);
-    solid('temple-wall',side*13.6,296,17,3.46,.88);
+    solid('temple-wall',side*14,296,16.2,3.46,.88);
     solid('temple-wall',side*20,330,4,3,.78);
     solid('temple-screen',side*17.74,343,.52,8.6,24,'wood');
     solid('temple-screen',side*13.5,331,9,8.6,.48,'wood');
@@ -108,7 +111,7 @@ export function ascent():Level {
   put('torii',0,211,1.64,'ronin');
   for(let j=0;j<8;j++) put('torii',0,247+j*4,1.24);
   for(let i=0;i<30;i++) solid('temple-step',0,281.25+i*.5,10,.18*(i+1),.5,'stone',36);
-  put('pagoda',0,296,1.48,'temple-gate');
+  put('pagoda',0,298.2,1.48,'temple-gate');
   solid('temple-floor',0,343,36,.28,24,'wood',41.26);
   solid('temple-hall',0,343,36,.52,24,'roof',50);
   solid('temple-screen',0,355,36,8.6,.52,'wood');

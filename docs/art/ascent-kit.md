@@ -25,7 +25,16 @@ Eaves, finials, lanterns and the porch are visual dressing **above head height**
 
 ## Field dressing
 
-`Decor.pos` is the foot, yaw 0 looks along +Z. Entries here are non-solid; supply matching supports separately if collision is needed.
+`Decor.pos` is the foot, yaw 0 looks along +Z. For **every** torii and temple gate, emit the paired wood cylinders at build time. The renderer never inserts solids into the level. The pure data helper `portalPosts` in `src/render/world/portal.ts` imports only core types:
+
+```ts
+// d is the Decor returned by the builder, after scale/yaw have been set.
+for (const { box, material, tag, shape } of portalPosts(d, b.hf)) {
+  b.solid(box, material, { tag, shape });
+}
+```
+
+The helper scales the local offsets below, rotates by yaw, adds `pos` and extends each foot to the downhill terrain. `temple-gate-post`: diameter 0.85, height 4.90. `torii-post` (or `ronin-post` for blue): diameter 0.46, height 4.76. Keep a gate on a landing at least `1.425 × scale` past the last tread. The renderer draws the cylinders themselves, then adds only the lintel and ornaments. Older decor-only maps retain visual posts, **not** collision.
 
 - `pagoda` tagged `temple-gate`: double-roof portal. At scale 1, centre posts are X ±3.45, Z ±1; keep the central 4 m absolutely clear. Span including eaves 12 m. `torii`: foot centres X ±2.09; string successive gates at 3–6 m intervals. Scale both width and clearance for mounted/large characters.
 - `stoneLantern`: place in pairs beside steps or bridges. Tag lanterns, `torii` and `mist` with `ronin` for blue. Place low mist in shallow overlapping banks, not one slab at the camera.

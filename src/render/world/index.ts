@@ -5,6 +5,7 @@ import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
 import { Pond, stillWater } from './pond';
 import { Forms } from './forms';
+import { isPortalPost } from './portal';
 import { SlidingGate } from './gate';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
@@ -81,6 +82,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // branches only; changing its scale, yaw or LOD must never move the bark.
     const terrain = new Heightfield(level.terrain);
     const { walls, hanging } = vineRoutes(level.solids, level.zones);
+    const portalSolids = walls.filter(isPortalPost);
     for (const s of walls) if (!upright(s)) {
       batch(s.box.min, f => f.solid(s));
       if (s.tag === 'rock' || s.tag === 'cliff') batch(s.box.min, f => f.scree(s, terrain), true);
@@ -93,7 +95,7 @@ export class InkWorldRenderer implements WorldRenderer {
         batch(d.pos,f=>f.cherry(d,radius,terrain),true);
       }
       if (!['pine', 'bamboo', 'blossom', 'maple', 'grass', 'reeds', 'mist'].includes(d.kind)) {
-        batch(d.pos, f => f.decor(d,terrain), d.kind==='rock');
+        batch(d.pos, f => f.decor(d, terrain, portalSolids), d.kind==='rock');
       }
     }
     if (hanging.length) {

@@ -2,6 +2,9 @@ import * as T from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { ascent } from '../../poc/world-art/ascent';
 import { Heightfield } from '../../core/terrain';
+import { BODY_SIZE } from '../../core/contract';
+import { PhysicsWorld } from '../../core/physics';
+import { isPortalPost, portalPosts } from './portal';
 import { Forms } from './forms';
 import { Pond, stillWater } from './pond';
 import { plantGeometry } from './trees';
@@ -40,6 +43,72 @@ describe('ascent kit',()=>{
         const ray=new T.Raycaster(new T.Vector3(x*(gate?1.87:1.53),y,-8),new T.Vector3(0,0,1));
         expect(ray.intersectObject(mesh)).toHaveLength(0);
       }
+    }
+  });
+  it('grounds all 22 posts and matches the rendered faces to physics, without duplicate shafts', () => {
+    const physics = new PhysicsWorld(level);
+    const posts = level.solids.filter(isPortalPost);
+    expect(posts).toHaveLength(22);
+    const forms = new Forms(), legacy = new Forms();
+    for (const s of posts) forms.solid(s);
+    for (const d of level.decor.filter(d => d.kind === 'torii' || d.tag === 'temple-gate')) {
+      forms.decor(d, field, posts);
+      legacy.decor(d, field);
+    }
+    const g = forms.geometry();
+    expect(g.index!.count).toBe(legacy.geometry().index!.count);
+    const material = new T.MeshBasicMaterial();
+    const ray = new T.Raycaster();
+    let worst = 0;
+    for (const s of posts) {
+      const f = new Forms(); f.solid(s);
+      const mesh = new T.Mesh(f.geometry(), material);
+      const { min, max } = s.box;
+      const x = (min.x + max.x) / 2, z = (min.z + max.z) / 2, r = (max.x - min.x) / 2;
+      expect(s.shape).toBe('cylinder');
+      for (let i = 0; i < 32; i++) {
+        const dx = Math.cos(i * Math.PI / 16), dz = Math.sin(i * Math.PI / 16);
+        const ground = field.height(x + dx*r, z + dz*r);
+        expect(min.y).toBeLessThanOrEqual(ground + .001);
+        if (s.tag === 'temple-gate-post') expect(min.y).toBeCloseTo(ground, 4);
+        for (const height of [.27, 1.55, 3.2]) {
+          const y = ground + height;
+          const from = new T.Vector3(x + dx * (r + .05), y, z + dz * (r + .05));
+          const hit = physics.raycast(from, { x, y, z });
+          expect(hit?.solid?.id).toBe(s.id);
+          ray.set(from, new T.Vector3(-dx, 0, -dz));
+          const face = ray.intersectObject(mesh)[0];
+          worst = Math.max(worst, face.point.distanceTo(new T.Vector3().copy(hit!.point)));
+        }
+      }
+    }
+    expect(worst).toBeLessThan(.013);
+  });
+  it('stops the player at x=2.48 but leaves the middle of the ascent walkable', () => {
+    const physics = new PhysicsWorld(level);
+    const walk = (x: number, start: number, end: number) => {
+      const pos = { x, y: field.height(x, start) + .15, z: start };
+      const body = { pos, ...BODY_SIZE.player, vel: { x: 0, y: 0, z: 0 } };
+      for (let i = 0; i < 900 && pos.z < end; i++) {
+        body.vel.z = 5; body.vel.y = -1;
+        const { walls } = physics.moveAndCollide(body, 1/60, { wasGrounded: true });
+        if (walls.length) return walls[0].solid?.tag;
+      }
+      expect(pos.z).toBeGreaterThanOrEqual(end);
+      return 'clear';
+    };
+    expect(walk(2.48, 244, 250)).toBe('torii-post');
+    expect(walk(5.106, 295.8, 298)).toBe('temple-gate-post');
+    expect(walk(0, 244, 302)).toBe('clear');
+  });
+  it('rotates the entire four-post footprint about a scaled entry, not the world origin', () => {
+    const d = level.decor.find(d => d.tag === 'temple-gate')!;
+    const posts = portalPosts({ ...d, yaw: Math.PI / 2, scale: 2, pos: {x: 9, y: 4, z: 7} });
+    expect(posts).toHaveLength(4);
+    for (const {box: {min, max}} of posts) {
+      expect(Math.abs((max.x+min.x)/2 - 9)).toBeCloseTo(2);
+      expect(Math.abs((max.z+min.z)/2 - 7)).toBeCloseTo(6.9);
+      expect(max.y).toBeCloseTo(13.8);
     }
   });
   it('steps up to the gate in thirty consecutive solid risers and leaves the duel floor empty',()=>{
