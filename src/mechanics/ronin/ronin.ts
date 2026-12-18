@@ -61,6 +61,12 @@ export const RONIN_AI = {
   lostStrikeWithin: 1.5, // s: after losing a phased player, the one step-strike at the last known position starts by then
   turnRate: 6, // rad/s (he is quick on his feet)
   holdTurnRate: 1.2, // rad/s while holding the arena centre for a lost player
+  /** THE HOLLOW HUNT (the Lead's ruling on Phase's 15 s of invisibility): after his one step-strike at the last known
+   *  point he hunts round it — every `cadence` s a FEINT (three portals, one real, its 0.6 s tell; every arrival opens
+   *  his exposed window as always) around a seeded point `radii[k % 3]` m from the last known point on golden-angle
+   *  bearings, so a standing player is cut within a few hunts. Never the player's pose: only the last known point and
+   *  his seed choose the points (a portal still never opens on the player's body — that is physics, not perception). */
+  hunt: { cadence: 3.5, retry: 0.3, radii: [0, 2.5, 4.5] as const },
   evadeHalf: RONIN.evade.time / 2,
   shoutRange: 30,
   counterWindow: 1.0, // s after an evade during which he answers at once (ignoring his attack gap and cooldowns)
@@ -165,6 +171,11 @@ export class HollowRonin implements BossActor {
   private leashOut = 0;
   private lost = false; // the player is phased (lost, not gone)
   private lostStrikeDone = false;
+  // (the hollow hunt) round the last known point
+  private huntFor: Vec3 | null = null;
+  private huntK = 0;
+  private huntNext = 0;
+  private huntBase = 0;
 
   // attacks
   private attack: Attack | null = null;
@@ -708,6 +719,7 @@ export class HollowRonin implements BossActor {
       this.lostAt = ctx.time; // the loss is timed from the transition
       this.lostStrikeDone = false;
     }
+    if (!nowLost && this.lost) this.huntFor = null; // found: the hunt is over
     this.lost = nowLost;
     if (st.untargetable || st.phased) return;
     if (this.state === 'limbo') return; // no body: he perceives nothing that could engage him
@@ -897,6 +909,30 @@ export class HollowRonin implements BossActor {
             this.lostStrikeDone = true;
             return;
           }
+        }
+      }
+      // THE HOLLOW HUNT: feints round the last known point on a cadence (never the player's pose)
+      if (this.lostStrikeDone && this.lastKnown) {
+        const lk = this.lastKnown;
+        const H = RONIN_AI.hunt;
+        if (!this.huntFor || distXZ(this.huntFor, lk) > 0.5) {
+          this.huntFor = { ...lk };
+          this.huntK = 0;
+          this.huntNext = ctx.time;
+          this.huntBase = this.rng.range(0, Math.PI * 2);
+        }
+        if (ctx.time >= this.huntNext - 1e-9 && this.exposedT <= 0 && this.cooldown <= 0 && teleportLockFree(sq, this.id, false)) {
+          const r = H.radii[this.huntK % H.radii.length];
+          const a = this.huntBase + this.huntK * 2.399963;
+          this.huntK++;
+          const t = { x: lk.x + Math.sin(a) * r, y: lk.y, z: lk.z + Math.cos(a) * r };
+          const plan = this.feintTriple(ctx, t) ? this.planPortal(ctx, t, 'feint', false) : null;
+          if (plan && plan.kind === 'feint') {
+            this.commitPortal(ctx, plan);
+            this.huntNext = ctx.time + H.cadence;
+            return;
+          }
+          this.huntNext = ctx.time + H.retry; // no feint round that point: the next sample shortly
         }
       }
       const c = this.arenaCentre();
