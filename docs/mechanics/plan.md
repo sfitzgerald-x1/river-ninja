@@ -362,9 +362,10 @@ of its `groupId` within 28 m gets `notice(…, 'group')`; killing it first preve
 ### Movement (no navmesh in v1)
 
 Steering on the heightfield: seek the goal in a straight line; probe 1.5 m ahead (`groundHeight`, a body-box `isFree`
-check, and a wall contact from `moveAndCollide`) — a step ≤ 0.4 m is walked, an obstacle ≤ 2 m is jumped (11.5 m/s), a
+check, and a wall contact from `moveAndCollide`) — a step ≤ 0.4 m is walked, a solid obstacle up to the usable jump apex (≈ 1.8 m) is jumped (11.5 m/s; continuous walkable slopes are simply walked), a
 drop ≤ 6 m is taken, anything else makes it slide along the wall normal / try the other side for 1 s. Never enter
-`deepWater` or `killVolume`. Unreachable for 2 s (e.g. the player is on a roof) → hold position and throw. Chase 7.5 m/s.
+`deepWater` or `killVolume` — lunges included. A blocked ninja follows the wall in one direction until clear; an
+investigation or return with no net progress for ≈ 6 s ends (look around, go back). Unreachable for 2 s (e.g. the player is on a roof) → hold position and throw. Chase 7.5 m/s.
 v2: climbing pursuers on climbable faces.
 
 ### Combat (alert), coordinated by one `Squad` per `groupId` per Sim
@@ -374,8 +375,11 @@ v2: climbing pursuers on climbable faces.
 - Melee: within 1.9 m → telegraph 0.42 s (`windup`, `enemyTelegraph` 'slash') → lunge 9 m/s for 0.12 s toward the
   player's position at telegraph end, wedge 2.0 m / 110° / ± 1.0 m active 0.10 s (`attack`, `swipe` event), damage 1,
   knockback 7 → `recover` 0.5 s (the punish window) → release the token, rejoin the ring.
-- Throw: telegraph 0.45 s (`enemyTelegraph` 'throw') → shuriken 22 m/s at the player's chest (no lead: strafing or a
-  dodge avoids it); cooldown 2.2–3.4 s; only with line of sight.
+- Throw: telegraph 0.45 s (`enemyTelegraph` 'throw') → shuriken 22 m/s, flat (no gravity), spawned AT the chest and
+  aimed at the player's last observed chest position (no lead: strafing or a dodge avoids it); cooldown 2.2–3.4 s; needs
+  a valid sighting at telegraph start and at release.
+- Ninjas act only on what they perceive: pursuit and aiming use positions from `canSee` / `canHear` / `notice`, never
+  the live position of an unperceived player (`trackGrace` only delays the lose-sight timer).
 - Reactions: 30 HP. Hit → `hurt` 0.3 s with knockback (cancels a telegraph, releases the token); `heavy` → `stagger`
   0.6 s. A surviving hit alerts. Death: `dead` (or `assassinated`), corpse kept 3 s. `view().targetId` = the player's
   id while alert.
