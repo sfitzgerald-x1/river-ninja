@@ -1,13 +1,20 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { Object3D, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { FIXED_DT } from '../../core/contract';
+import { FIXED_DT, type CharacterView, type GameEvents } from '../../core/contract';
+import { deliverHit, makeHit } from '../../mechanics/shared/damage';
 import { harness } from '../../mechanics/boss/testing';
-import { at, setup } from '../../mechanics/boss/master/testkit';
+import { scriptedInput } from '../../core/input';
+import { at, engage, setup, setupReal } from '../../mechanics/boss/master/testkit';
+import { MASTER_AI, MH } from '../../mechanics/boss/master/master';
 import { Library } from '../../render/characters/library';
 import { Rig } from '../../render/characters/pose';
 import { Scarf } from '../../render/characters/scarf';
 import { brushTexture, washes } from '../../render/characters/paint';
+
+// Compare local ranges of motion in units of the original two-metre rig.
+// Floor and strike coordinates below remain in world metres.
+const size = MH / 2;
 
 // Replay actual views (including progress resets and the one-tick idle).
 let library: Library;
@@ -20,6 +27,262 @@ beforeAll(async () => {
   library = new Library(await load('body'), await load('moves'));
 });
 afterAll(() => library.dispose());
+
+// Point VITE_SHOGUN_MAIN at a checkout of 48ce5036 for a matrix-by-matrix
+// comparison. Keep its full replay fingerprints for shallow CI checkouts.
+it.skipIf(size !== 1 || 'foot' in MASTER_AI)('matches main from live 2 m idle through the chain', async () => {
+  const root = import.meta.env.VITE_SHOGUN_MAIN;
+  const MainRig: typeof Rig | undefined =
+    root && (await import(/* @vite-ignore */ `${root}/src/render/characters/pose.ts`)).Rig;
+  const main = MainRig && new MainRig(library, 'shogun', 'shogun');
+  const rig = new Rig(library, 'shogun', 'shogun');
+  const w = setup(at(0, 0, -20));
+  w.sim.events.on('swipe', (e) => rig.swipe(e));
+  const trace = { hood: [] as number[], hips: [] as number[], sword: [] as number[] };
+  const tip = (r: Rig) => new Vector3(0, 0, 1.059 * 1.85).applyMatrix4(r.parts.sword.matrixWorld);
+  for (let tick = -60; tick < 120; tick++) {
+    if (tick === 0) {
+      w.player.pos.z = 1;
+      expect(w.master.debugStartAttack('chain', w.ctx())).toBe(true);
+    }
+    w.step();
+    const v = w.master.view();
+    expect(v.height).toBe(2);
+    expect(v.footwork).toBeUndefined();
+    rig.pose(v, FIXED_DT);
+    if (main) {
+      main.pose(v, FIXED_DT);
+      // Check the pelvis bone as well as the fitted armour socket below.
+      expect(rig.parts.hips.parent!.matrixWorld.elements, `pelvis ${tick}`).toEqual(
+        main.parts.hips.parent!.matrixWorld.elements,
+      );
+      expect(tip(rig), `steel tip ${tick}`).toEqual(tip(main));
+    }
+    for (const key of ['hood', 'hips', 'sword'] as const) {
+      const matrix = rig.parts[key].matrixWorld.elements;
+      if (main) expect(matrix, `${key} ${v.anim} tick ${tick}`).toEqual(main.parts[key].matrixWorld.elements);
+      // Quantise to microns so libm rounding doesn't affect the trace.
+      for (const value of matrix) trace[key].push(Math.round(value * 1e6));
+    }
+  }
+  expect(w.events('swipe')).toHaveLength(3);
+  rig.dispose();
+  main?.dispose();
+  const { createHash } = await import('node:' + 'crypto');
+  const digest = (values: number[]) => createHash('sha256').update(values.join(',')).digest('hex');
+  expect({ hood: digest(trace.hood), hips: digest(trace.hips), sword: digest(trace.sword) }).toEqual({
+    hood: '3ed2fb37ddd1d7bee1c7f396f8d5727e109195e02fd921e894ba05090cac73f3',
+    hips: '32890bccdee8de2e557b50be39f8a7348cd9354633b34ce530176f061a88ca5f',
+    sword: '6583f308d46ca401dafe8caa45ded230621db8b456cc67898bf09efe4c80ad96',
+  });
+});
+
+it('scales the master from the published body and shifts his weight without moving the salute point', () => {
+  const rig = new Rig(library, 'shogun', 'shogun');
+  const v = setup(at(0, 0, -20)).master.view();
+  Object.assign(v, { grounded: true, anim: 'idle', stance: undefined, height: 2 });
+  const { hood, sword, hips } = rig.parts;
+  rig.pose(v, FIXED_DT);
+  const original = new Vector3().setFromMatrixColumn(hood.matrixWorld, 1).length();
+  v.height = 2.5;
+  const shifts: number[] = [];
+  for (let i = 0; i < 150; i++) {
+    rig.pose(v, FIXED_DT);
+    shifts.push(hips.matrixWorld.elements[12]);
+    expect(Math.abs(new Vector3(0, 0, 1.059 * 1.85).applyMatrix4(sword.matrixWorld).y)).toBeLessThan(0.002);
+  }
+  expect(new Vector3().setFromMatrixColumn(hood.matrixWorld, 1).length() / original).toBeCloseTo(1.25, 2);
+  expect(Math.max(...shifts) - Math.min(...shifts)).toBeGreaterThan(0.012);
+  rig.dispose();
+});
+
+it('leads a wrapped turn with the eyes, not the belt', () => {
+  const rig = new Rig(library, 'shogun', 'shogun');
+  const v = setup(at(0, 0, -20)).master.view();
+  Object.assign(v, { grounded: true, anim: 'idle', stance: 'guard', yaw: Math.PI - 0.1, height: 2.5 });
+  const turn = (lookYaw: number) => {
+    v.lookYaw = lookYaw;
+    for (let i = 0; i < 24; i++) rig.pose(v, FIXED_DT);
+    return [rig.parts.hood, rig.parts.chest, rig.parts.hips].map(({ matrixWorld: { elements: e } }) =>
+      Math.atan2(e[8], e[10]),
+    );
+  };
+  const before = turn(v.yaw);
+  const [eyes, chest, belt] = turn(-Math.PI + 0.55).map((angle, i) => angle - before[i]);
+  expect(eyes).toBeGreaterThan(0.45);
+  expect(chest).toBeGreaterThan(0.08);
+  expect(chest).toBeLessThan(eyes * 0.5);
+  expect(Math.abs(belt)).toBeLessThan(0.04);
+  rig.dispose();
+});
+
+it.each([30, 60, 144])('plants a circling master and transfers through the dash and cut at %i Hz', (hz) => {
+  const rig = new Rig(library, 'shogun', 'shogun');
+  const v: CharacterView = {
+    ...setup(at(0, 0, -20)).master.view(),
+    height: 2.5,
+    anim: 'idle',
+    grounded: true,
+    stance: 'guard',
+    yaw: 0,
+    pos: at(0, 0, 0),
+    vel: at(0, 0, 0),
+  };
+  const { footL, footR, hood, hips, handL, handR, sword } = rig.parts;
+  let previous: Vector3[] = [],
+    crosses = 0,
+    contacts = 0;
+  const dt = 1 / hz;
+  const phase = (anim: CharacterView['anim'], seconds: number, move?: CharacterView['footwork']) => {
+    const frames = Math.round(seconds * hz);
+    for (let i = 1; i <= frames; i++) {
+      const p = i / frames;
+      const speed = Math.min(1, p * 6, (1 - p) * 6);
+      const side =
+        anim === 'walk' ? 4.2 * speed : move === 'sidestep' ? -2.2 / seconds : move === 'hop' ? 2.5 / seconds : 0;
+      const forward = move === 'dashIn' ? 20 : move === 'backstep' ? -2.2 / seconds : anim === 'run' ? 8.5 * speed : 0;
+      const turn = anim === 'walk' ? -0.85 * speed : anim === 'idle' && !move ? 3.5 * Math.sin(2 * Math.PI * p) : 0;
+      v.anim = anim;
+      v.animProgress = p;
+      v.animTime = i * dt;
+      v.telegraph = anim === 'windup' ? 'slash' : undefined;
+      v.footwork = move;
+      v.footworkT = p;
+      v.vel.x = side * Math.cos(v.yaw) + forward * Math.sin(v.yaw);
+      v.vel.z = forward * Math.cos(v.yaw) - side * Math.sin(v.yaw);
+      // In game the root can be a full sim tick behind the hint. Deliver
+      // the last 33 cm on the first wind-up sample, not during dashIn.
+      const travel = dt - (move === 'dashIn' && i === 1 ? Math.min(dt, FIXED_DT) : 0);
+      const tail = anim === 'windup' && i === 1 ? 20 * Math.min(dt, FIXED_DT) : 0;
+      v.pos.x += v.vel.x * travel + Math.sin(v.yaw) * tail;
+      v.pos.z += v.vel.z * travel + Math.cos(v.yaw) * tail;
+      v.grounded = move !== 'hop' || p === 1;
+      v.pos.y = v.grounded ? 0 : 0.34 * Math.sin(Math.PI * p);
+      v.yaw += turn * dt;
+      v.lookYaw = v.yaw + 0.16 * turn;
+      rig.pose(v, dt);
+      const points = [footL, footR, hood, hips, handL, handR].map((part) =>
+        new Vector3().setFromMatrixPosition(part.matrixWorld),
+      );
+      points.push(new Vector3(0, 0, 1.059 * 1.85).applyMatrix4(sword.matrixWorld));
+      if (move === 'sidestep' && points[0].x < points[1].x && Math.min(points[0].y, points[1].y) > 0.1) crosses++;
+      for (const foot of points.slice(0, 2)) foot.applyAxisAngle(Object3D.DEFAULT_UP, v.yaw).add(v.pos);
+      if (previous.length) {
+        const label = `${move ?? anim} ${i}/${frames}`;
+        for (let j = 2; j < points.length; j++) {
+          const limit = j === 6 ? 23 : j < 4 ? 4 : 6;
+          expect(points[j].distanceTo(previous[j]) * hz, `${label} joint ${j}`).toBeLessThan(limit);
+        }
+        if (anim === 'walk' || (!move && anim === 'run')) {
+          if (anim === 'walk') expect(Math.min(points[0].y, points[1].y), label).toBeLessThan(0.026);
+          for (const j of [0, 1]) {
+            const foot = points[j],
+              prior = previous[j];
+            if (Math.max(foot.y, prior.y) > 0.04) continue;
+            expect(Math.hypot(foot.x - prior.x, foot.z - prior.z), `${label} foot ${j}`).toBeLessThan(0.001);
+            contacts++;
+          }
+        }
+      }
+      previous = points;
+    }
+  };
+  phase('walk', 1.55);
+  phase('dodge', 0.25, 'sidestep');
+  phase('idle', 0.6);
+  phase('idle', 0.25, 'dashTell');
+  phase('run', 0.2, 'dashIn');
+  phase('windup', 0.5);
+  phase('attack', 0.2);
+  phase('recover', 0.55);
+  phase('dodge', 0.25, 'backstep');
+  phase('idle', 0.35);
+  phase('dodge', 0.3, 'hop');
+  phase('run', 1.5);
+  phase('idle', 0.5);
+  expect(crosses).toBeGreaterThan(0);
+  expect(contacts).toBeGreaterThan(1.65 * hz);
+  rig.dispose();
+});
+
+it.each([30, 60, 144])('keeps the displayed arc when a bound ends between ticks at %i Hz', (hz) => {
+  const dt = 1 / hz;
+  for (const next of ['attack', 'windup', 'recover', 'stagger', 'dodge'] as const) {
+    const rig = new Rig(library, 'shogun', 'shogun');
+    const { footL, footR, hips, hood, sword } = rig.parts;
+    const v = setup(at(0, 0, -20)).master.view();
+    const side = next === 'dodge';
+    const run = next === 'stagger';
+    const dash = !side && !run;
+    // Also exercise a producer with footwork but no size increase. The
+    // hint ends before the run; the rig must remember it through stagger.
+    Object.assign(v, { height: run ? 2 : 2.5, grounded: true, stance: 'guard', yaw: 0, lookYaw: 0 });
+    if (run) rig.pose({ ...v, anim: 'idle', footwork: 'dashTell' }, FIXED_DT);
+    let prior: Vector3[] = [];
+    for (let i = -Math.round(0.9 * hz); i < hz * 0.23; i++) {
+      const t = i * dt;
+      const flying = dash && t >= -0.2 && i < 0;
+      v.anim = i >= 0 ? next : side ? 'walk' : flying || run ? 'run' : 'idle';
+      v.telegraph = v.anim === 'windup' ? 'slash' : undefined;
+      v.animTime = i < 0 ? t + 1 : t;
+      v.animProgress = i < 0 ? 0 : t * 2;
+      v.footwork = flying ? 'dashIn' : i >= 0 && side ? 'sidestep' : undefined;
+      // Last hint can be a tick older than the interpolated position.
+      v.footworkT = flying ? Math.floor((t + 0.2) * 60) / 12 : side && i >= 0 ? t / 0.25 : undefined;
+      v.vel.x = side ? (i < 0 ? 4.2 : -8.8) : 0;
+      v.vel.z = flying ? 20 : run && i < 0 ? 5.4 : 0;
+      v.pos.z = dash ? Math.max(0, Math.min(4, 4 + 20 * t)) : Math.min(t, 0) * v.vel.z;
+      v.pos.x += (side && i === 0 ? 4.2 : v.vel.x) * dt;
+      rig.pose(v, dt);
+      const points = [footL, footR, hips, hood].map((p) => new Vector3().setFromMatrixPosition(p.matrixWorld));
+      points.push(new Vector3(0, 0, 1.059 * 1.85).applyMatrix4(sword.matrixWorld));
+      if (dash && i === 0) expect(points[4].distanceTo(prior[4])).toBeLessThan(0.001);
+      if (i >= 0 && !side) {
+        for (let j = 0; j < points.length; j++) {
+          const limit = j < 2 ? 10 : j === 4 ? 24 : 4;
+          expect(points[j].distanceTo(prior[j]) * hz, `${next} frame ${i} joint ${j}`).toBeLessThan(limit);
+        }
+      }
+      if (side && i === Math.floor(0.125 * hz)) {
+        expect(points[3].x - points[2].x).toBeLessThan(-0.04);
+        expect(points[1].y - points[0].y).toBeGreaterThan(0.1);
+      }
+      prior = points;
+    }
+    rig.dispose();
+  }
+});
+
+// Older mechanics builds have no reactive step. On the footwork producer,
+// trigger it with a real swing and consume its views without injecting vel.
+it.skipIf(!('foot' in MASTER_AI)).each([30, 60, 144])('banks into the live reactive step at %i Hz', (hz) => {
+  const w = setupReal(at(0, 0, -20));
+  const rig = new Rig(library, 'shogun', 'shogun');
+  let tick = 0,
+    travel = 0,
+    lead = 0;
+  for (let frame = 1; frame < hz * 0.4; frame++) {
+    while (tick < Math.floor((frame * 60) / hz)) {
+      if (tick === 2) {
+        w.player.pos.z = 3;
+        engage(w);
+        w.step(scriptedInput(['attack'], ['attack']));
+      } else w.step();
+      tick++;
+    }
+    const v = w.master.view();
+    rig.pose(v, 1 / hz);
+    if (v.footwork !== 'sidestep') continue;
+    // Master starts on the centreline facing -Z. Travel to world -X
+    // leads with the left boot; reversing the step reverses that lead.
+    travel = Math.max(travel, Math.abs(v.pos.x));
+    const { footR, footL } = rig.parts;
+    lead = Math.max(lead, Math.sign(v.pos.x) * (footR.matrixWorld.elements[13] - footL.matrixWorld.elements[13]));
+  }
+  expect(travel).toBeGreaterThan(2);
+  expect(lead).toBeGreaterThan(0.14);
+  rig.dispose();
+});
 
 it.each(['approach', 'chain', 'rush', 'step'] as const)(
   'holds the centred salute through spawn placement, then draws into %s without a wrist pop',
@@ -54,9 +317,9 @@ it.each(['approach', 'chain', 'rush', 'step'] as const)(
         expect(Math.hypot(tip.x, tip.y, tip.z - grip.z, grip.x)).toBeLessThan(0.002);
         expect(footL.matrixWorld.elements[12] - footR.matrixWorld.elements[12]).toBeGreaterThan(0.7);
         for (const hand of [left, right]) {
-          expect(Math.hypot(hand.x, hand.z - grip.z)).toBeLessThan(0.082);
+          expect(Math.hypot(hand.x, hand.z - grip.z)).toBeLessThan(0.082 * size);
           expect(hand.y - grip.y).toBeGreaterThan(0);
-          expect(hand.y - grip.y).toBeLessThan(0.156);
+          expect(hand.y - grip.y).toBeLessThan(0.156 * size);
         }
         expect(left.y - right.y).toBeGreaterThan(0.045);
       }
@@ -68,9 +331,9 @@ it.each(['approach', 'chain', 'rush', 'step'] as const)(
           expect(rig.scene.position.y).toBeGreaterThan(-0.24);
           expect(Math.min(footL.matrixWorld.elements[13], footR.matrixWorld.elements[13])).toBeLessThan(0.025);
         }
-        expect(left.distanceTo(prevL)).toBeLessThan(0.07);
-        expect(right.distanceTo(prevR)).toBeLessThan(0.07);
-        expect(tip.distanceTo(prevTip)).toBeLessThan(0.32);
+        expect(left.distanceTo(prevL)).toBeLessThan(0.07 * size);
+        expect(right.distanceTo(prevR)).toBeLessThan(0.07 * size);
+        expect(tip.distanceTo(prevTip)).toBeLessThan(0.32 * size);
       }
       prevTip.copy(tip);
       prevL.copy(left);
@@ -84,10 +347,16 @@ it.each(['approach', 'chain', 'rush', 'step'] as const)(
 );
 
 it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the swipe tick during %s', (kind) => {
-  const w = setup(at(0, 0, kind === 'step' ? -3 : 4));
+  const w = setup(at(0, 0, kind === 'step' ? -3 : kind === 'chain' ? 1 : 4));
   const r = new Rig(library, 'shogun', 'shogun');
   const prior = new Vector3();
+  let swipe: GameEvents['swipe'] | undefined;
+  w.sim.events.on('swipe', (e) => {
+    swipe = e;
+    r.swipe(e);
+  });
   let hits = 0;
+  let inkVisible = false;
   let max = 0;
   for (let tick = -60; tick <= 170; tick++) {
     if (tick === 0) expect(w.master.debugStartAttack(kind, w.ctx())).toBe(true);
@@ -103,6 +372,31 @@ it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the sw
     if (tick >= 0) max = Math.max(max, prior.distanceTo(tip));
     prior.copy(tip);
     const count = w.events('swipe').length;
+    const visible = r.parts.offhand.matrixWorld.determinant() !== 0;
+    expect(visible && !inkVisible, `ink onset at tick ${tick}`).toBe(count > hits);
+    inkVisible = visible;
+    if (visible) {
+      // Measure from where the wedge fired, not his advancing feet.
+      const edge = r.parts.offhand.matrixWorld;
+      const end = new Vector3(0, 0, 1)
+        .applyMatrix4(edge)
+        .applyAxisAngle(Object3D.DEFAULT_UP, r.yaw)
+        .add(v.pos)
+        .sub(swipe!.pos);
+      const range = Math.hypot(end.x, end.z);
+      expect(new Vector3().setFromMatrixPosition(edge).distanceTo(tip)).toBeLessThan(0.001);
+      expect(range).toBeLessThanOrEqual(swipe!.radius + 1e-6);
+      if (count > hits) {
+        expect(range).toBeCloseTo(swipe!.radius, 3);
+        expect(end.dot(swipe!.dir)).toBeGreaterThan(swipe!.radius - 0.02);
+        // The original two-metre master reaches the same wedge with ink
+        // alone; only the footwork producer adds a physical lunge.
+        if (kind !== 'step' && (size !== 1 || 'foot' in MASTER_AI)) {
+          // Only the wrist's contribution scales; the steel still adds 1.05 m.
+          expect(tip.z).toBeGreaterThan(1.05 + 0.72 * size);
+        }
+      }
+    }
     if (count > hits) {
       expect(tip.z, `strike at tick ${tick}`).toBeGreaterThan(1.3);
       expect(tip.y).toBeLessThan(1.5);
@@ -111,9 +405,209 @@ it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the sw
     }
     if (tick > 5 && (v.anim === 'walk' || v.anim === 'idle')) break;
   }
-  expect(max).toBeLessThan(0.48);
+  expect(max).toBeLessThan(0.48 * size);
   expect(hits).toBe(kind === 'chain' ? 3 : 1);
   r.dispose();
+});
+
+it.each([30, 60, 144])('keeps the 2.5 m master’s steel and ink inside the 2.6 m wedge at %i Hz', (hz) => {
+  for (const kind of ['chain', 'counter', 'step'] as const) {
+    // At 30 Hz cut two lands between renders. Sample near the end of
+    // the following tick, after the advancing root has moved under it.
+    const w = setup(at(0, 0, kind === 'step' ? -3 : kind === 'chain' ? 0 : 4));
+    const rig = new Rig(library, 'shogun', 'shogun');
+    let cue: GameEvents['swipe'] | undefined;
+    let contacts = 0,
+      shown = 0,
+      tick = 0;
+    w.sim.events.on('swipe', (e) => {
+      // The wedge stays at 2.6 m on both the live and larger producers.
+      cue = e;
+      rig.swipe(e);
+      contacts++;
+    });
+    expect(w.master.debugStartAttack(kind, w.ctx())).toBe(true);
+    let previous = w.master.view();
+    for (let frame = 1; frame <= hz * 1.85; frame++) {
+      const t = (frame * 60) / hz + 0.99;
+      while (tick < Math.floor(t)) {
+        previous = w.master.view();
+        w.step();
+        tick++;
+      }
+      const v = w.master.view();
+      if (v.height === 2) v.height = 2.5; // simulate size only on the old producer
+      v.pos = new Vector3().copy(previous.pos).lerp(v.pos, t - tick);
+      rig.pose(v, 1 / hz);
+      const steel = rig.parts.sword.matrixWorld;
+      const tip = new Vector3(0, 0, 1.059 * 1.85).applyMatrix4(steel);
+      expect(Math.hypot(tip.x, tip.z)).toBeLessThanOrEqual(2.6);
+      const edge = rig.parts.offhand.matrixWorld;
+      const first = contacts > shown;
+      if (first) {
+        expect(tip.distanceTo(new Vector3().setFromMatrixPosition(steel))).toBeCloseTo(1.054415, 5);
+        expect(edge.determinant()).not.toBe(0);
+        shown++;
+      }
+      if (!edge.determinant()) continue;
+      expect(new Vector3().setFromMatrixPosition(edge).distanceTo(tip)).toBeLessThan(1e-6);
+      const end = new Vector3(0, 0, 1)
+        .applyMatrix4(edge)
+        .applyAxisAngle(Object3D.DEFAULT_UP, rig.yaw)
+        .add(v.pos)
+        .sub(cue!.pos);
+      const range = Math.hypot(end.x, end.z);
+      if (first) expect(range).toBeCloseTo(2.6, 6);
+      expect(range).toBeLessThanOrEqual(2.6 + 1e-6);
+    }
+    expect(shown).toBe(kind === 'chain' ? 3 : 1);
+    rig.dispose();
+  }
+});
+
+it('uses the emitted radius, or an unscaled 2.6 m in view-only studies', () => {
+  const w = setup(at(0, 0, 4));
+  const bus = new Rig(library, 'shogun', 'shogun');
+  const study = new Rig(library, 'shogun', 'shogun');
+  w.sim.events.on('swipe', (e) => bus.swipe({ ...e, radius: 2.8 }));
+  w.master.debugStartAttack('counter', w.ctx());
+  for (let tick = 0; tick < 60 && !w.events('swipe').length; tick++) {
+    w.step();
+    const v = { ...w.master.view(), height: 2.5 };
+    bus.pose(v, FIXED_DT);
+    study.pose(v, FIXED_DT);
+  }
+  const range = (rig: Rig) => {
+    const end = new Vector3(0, 0, 1).applyMatrix4(rig.parts.offhand.matrixWorld);
+    return Math.hypot(end.x, end.z);
+  };
+  expect(range(bus)).toBeCloseTo(2.8, 6);
+  expect(range(study)).toBeCloseTo(2.6, 6);
+  bus.dispose();
+  study.dispose();
+});
+
+it.each([30, 60, 144])('clips a moving cut to its emitted wedge and fades through poise break at %i Hz', (hz) => {
+  // Two body heights out: 5 m on the scaled producer, 4 m on the old one.
+  const w = setup(at(0, 0, 6 - 2 * MH));
+  const r = new Rig(library, 'shogun', 'shogun');
+  let swipe: GameEvents['swipe'] | undefined;
+  w.sim.events.on('swipe', (e) => {
+    swipe = e;
+    r.swipe(e);
+  });
+  w.master.debugStartAttack('chain', w.ctx());
+  let tick = 0,
+    previous = w.master.view(),
+    prior = 0,
+    staggered = false;
+  for (let frame = 1; frame <= hz * 1.4; frame++) {
+    const t = (frame * 60) / hz;
+    while (tick < Math.floor(t)) {
+      previous = w.master.view();
+      w.step();
+      tick++;
+    }
+    const v = w.master.view();
+    v.pos = new Vector3().copy(previous.pos).lerp(v.pos, t - tick);
+    r.pose(v, 1 / hz);
+    if (swipe?.comboIndex !== 1) continue;
+    const edge = r.parts.offhand.matrixWorld;
+    const length = new Vector3().setFromMatrixColumn(edge, 2).length();
+    const end = new Vector3(0, 0, 1)
+      .applyMatrix4(edge)
+      .applyAxisAngle(Object3D.DEFAULT_UP, r.yaw)
+      .add(v.pos)
+      .sub(swipe.pos);
+    const range = Math.hypot(end.x, end.z);
+    if (!prior) {
+      expect(range).toBeCloseTo(swipe.radius, 4);
+      deliverHit(
+        w.ctx(),
+        w.master,
+        makeHit(w.player, w.master, { kind: 'swipe', heavy: true, damage: 1, poiseDamage: 999, knockback: 0 }),
+      );
+    } else {
+      expect(length).toBeLessThanOrEqual(prior + 1e-6);
+      if (v.anim === 'stagger') {
+        expect(prior - length).toBeLessThan(7 / hz);
+        staggered = true;
+      }
+    }
+    prior = length;
+    if (!length) break;
+    expect(range).toBeLessThanOrEqual(swipe.radius + 1e-6);
+  }
+  expect(staggered).toBe(true);
+  expect(prior).toBe(0);
+  r.dispose();
+});
+
+it.each([30, 60, 144])('shows cut 2 when poise breaks before its first render at %i Hz', (hz) => {
+  const w = setup(at(0, 0, 1)); // 5 m
+  const rig = new Rig(library, 'shogun', 'shogun');
+  const control = new Rig(library, 'shogun', 'shogun');
+  w.sim.events.on('swipe', (e) => rig.swipe(e));
+  w.master.debugStartAttack('chain', w.ctx());
+  let tick = 0,
+    previous = w.master.view();
+  function advance(t: number) {
+    while (tick < Math.floor(t)) {
+      previous = w.master.view();
+      w.step();
+      tick++;
+    }
+    const v = w.master.view();
+    v.pos = new Vector3().copy(previous.pos).lerp(v.pos, t - tick);
+    return v;
+  }
+  const dt = 1 / hz;
+  const edge = rig.parts.offhand.matrixWorld;
+  for (let frame = Math.floor((50 * hz) / 60); frame >= 0; frame--) {
+    const v = advance(50.5 - (frame * 60) / hz);
+    rig.pose(v, dt);
+    control.pose(v, dt);
+  }
+  expect(edge.determinant()).toBe(0);
+  expect(w.events('swipe')).toHaveLength(1);
+  expect(advance(51).anim).toBe('attack');
+  const cue = w.events('swipe')[1].p as GameEvents['swipe'];
+  expect(cue.comboIndex).toBe(1);
+  // Tick 52 interrupts tick 51 before either is drawn. At high rates
+  // deliberately skip the intervening renders, as during a frame hitch.
+  deliverHit(
+    w.ctx(),
+    w.master,
+    makeHit(w.player, w.master, { kind: 'swipe', heavy: true, damage: 1, poiseDamage: 999, knockback: 0 }),
+  );
+  let prior = 0;
+  for (let frame = 0; frame <= Math.ceil(0.25 * hz); frame++) {
+    const v = advance(52.5 + (frame * 60) / hz);
+    expect(v.anim).toBe('stagger');
+    rig.pose(v, dt);
+    control.pose(v, dt);
+    expect(rig.parts.sword.matrixWorld.elements).toEqual(control.parts.sword.matrixWorld.elements);
+    const length = new Vector3().setFromMatrixColumn(edge, 2).length();
+    if (length) {
+      const end = new Vector3(0, 0, 1)
+        .applyMatrix4(edge)
+        .applyAxisAngle(Object3D.DEFAULT_UP, rig.yaw)
+        .add(v.pos)
+        .sub(cue.pos);
+      const range = Math.hypot(end.x, end.z);
+      expect(range).toBeLessThanOrEqual(cue.radius + 1e-6);
+      if (!frame) expect(range).toBeCloseTo(cue.radius, 5);
+    }
+    if (!frame) expect(length).toBeGreaterThan(0);
+    else {
+      expect(length).toBeLessThanOrEqual(prior);
+      if (frame === 1) expect(length).toBeGreaterThan(0);
+    }
+    prior = length;
+  }
+  expect(prior).toBe(0);
+  rig.dispose();
+  control.dispose();
 });
 
 // Compare the final displayed wrists in actor space, excluding rush travel.
@@ -124,7 +618,7 @@ function checkWrists(rig: Rig) {
     for (const hand of ['handL', 'handR'] as const) {
       point.setFromMatrixPosition(rig.parts[hand].matrixWorld);
       if (tick >= 0) {
-        const limit = firstRecovery ? 0.001 : 0.05;
+        const limit = firstRecovery ? 0.001 : 0.05 * size;
         expect(point.distanceTo(previous[hand]), `${hand} tick ${tick}`).toBeLessThan(limit);
       }
       previous[hand].copy(point);
@@ -138,6 +632,7 @@ it.each([1, 4])('meets the airborne swipe above the kabuto (every %i ticks)', (i
   const tip = new Vector3(),
     prev = new Vector3();
   const wrists = checkWrists(rig);
+  w.sim.events.on('swipe', (e) => rig.swipe(e));
   let strikes = 0,
     recovered = false;
   for (let tick = -60; tick < 70; tick++) {
@@ -155,10 +650,11 @@ it.each([1, 4])('meets the airborne swipe above the kabuto (every %i ticks)', (i
     tip.set(0, 0, 1.059 * 1.85).applyMatrix4(blade);
     if (interval === 1) wrists(tick, !recovered && v.anim === 'recover');
     recovered ||= v.anim === 'recover';
-    if (tick >= 0 && interval === 1) expect(tip.distanceTo(prev)).toBeLessThan(0.48);
+    if (tick >= 0 && interval === 1) expect(tip.distanceTo(prev)).toBeLessThan(0.48 * size);
     const swipe = w.events('swipe')[strikes];
     if (swipe) {
       strikes++;
+      expect(rig.parts.offhand.matrixWorld.determinant()).toBe(0);
       const centre = swipe.p.pos as { y: number };
       expect(w.events('hit', (p) => p.kind === 'enemySlash' && Number(p.damage) > 0)).toHaveLength(1);
       expect(w.player.pos.y).toBeGreaterThan(2);
@@ -184,9 +680,9 @@ it.each([6, 10])('presents the point before launch and through the enemyRush hit
   const wrists = checkWrists(rig);
   const onLine = (p: Vector3) => {
     expect(Math.abs(p.x)).toBeLessThan(0.1);
-    expect(p.z).toBeGreaterThan(1.3);
-    expect(p.y).toBeGreaterThan(0.8);
-    expect(p.y).toBeLessThan(1.3);
+    expect(p.z).toBeGreaterThan(1 + 0.3 * size);
+    expect(p.y).toBeGreaterThan(0.8 * size);
+    expect(p.y).toBeLessThan(1.3 * size);
   };
   let launched = false,
     recovered = false,
@@ -200,7 +696,7 @@ it.each([6, 10])('presents the point before launch and through the enemyRush hit
     const v = w.master.view();
     rig.pose(v, FIXED_DT);
     tip.set(0, 0, 1.059 * 1.85).applyMatrix4(rig.parts.sword.matrixWorld);
-    if (tick >= 0) expect(tip.distanceTo(prev)).toBeLessThan(0.48);
+    if (tick >= 0) expect(tip.distanceTo(prev)).toBeLessThan(0.48 * size);
     wrists(tick, !recovered && v.anim === 'recover');
     recovered ||= v.anim === 'recover';
     if (v.anim === 'rush') {
@@ -290,7 +786,7 @@ it('eases both hands through the three discrete fire bolt counts, including lift
     if (v.anim === 'cast') bolts.add(v.animProgress);
     for (const [i, hand] of hands.entries()) {
       const atHand = new Vector3().setFromMatrixPosition(hand.matrixWorld);
-      if (tick >= 0) expect(previous[i].distanceTo(atHand), `hand ${i} tick ${tick}`).toBeLessThan(0.07);
+      if (tick >= 0) expect(previous[i].distanceTo(atHand), `hand ${i} tick ${tick}`).toBeLessThan(0.07 * size);
       previous[i].copy(atHand);
     }
     if (v.anim === 'recover' && !landed) {
