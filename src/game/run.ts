@@ -110,12 +110,13 @@ export class RunTracker {
     );
   }
 
-  /** Begin (or restart) the run. */
-  start(): void {
+  /** Begin (or restart) the run. `bossesDone`: bosses already behind the start (a practice start that skips forts),
+   *  so the next boss in BOSS_ORDER is the one that counts. Real runs start at 0. */
+  start(bossesDone = 0): void {
     this.state = 'running';
     this.time = 0;
     this.kills = 0;
-    this.bosses = 0;
+    this.bosses = Math.max(0, Math.min(BOSS_ORDER.length - 1, Math.floor(bossesDone)));
     this.result = undefined;
     this.winPending = false;
     this.dying = 0;

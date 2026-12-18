@@ -21,6 +21,22 @@ function run(seconds: number, kills: number) {
 }
 
 describe('RunTracker (four-boss run, share to X)', () => {
+  it('a practice start that skipped three forts counts them: beating the Shogun wins', () => {
+    const bus = new EventBus<GameEvents>();
+    const t = new RunTracker(bus, () => PLAYER, () => GAME, () => 1000);
+    t.start(3);
+    expect(t.view().bosses).toBe(3);
+    boss(bus, 'banditKing'); // already behind: ignored
+    expect(t.view().bosses).toBe(3);
+    boss(bus, 'shogun');
+    t.step(0);
+    expect(t.view().state).toBe('won');
+    t.start(); // a real restart counts from zero again
+    expect(t.view().bosses).toBe(0);
+    t.start(99); // clamped: never pre-won
+    expect(t.view().bosses).toBe(3);
+  });
+
   it('counts only the player’s kills and runs the clock while running', () => {
     const { bus, t } = run(12.5, 3);
     kill(bus, 77); // an enemy killing something does not count

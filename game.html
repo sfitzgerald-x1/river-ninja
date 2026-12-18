@@ -8,6 +8,11 @@
   </head>
   <body>
     <canvas id="game"></canvas>
+    <!-- Painted with the HTML, before the module runs: the level build (about 2–3 s for the ascent) and the asset
+         warm-up happen behind it. main.ts fades it out as the player steps out of the ink swipe. -->
+    <div id="boot-veil" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:#efe9dc;color:#151515;font:600 28px Georgia,serif;letter-spacing:.08em;transition:opacity .6s ease">
+      <div style="text-align:center">River Ninja<div style="font:400 15px Georgia,serif;opacity:.6;margin-top:10px;letter-spacing:.04em">grinding ink…</div></div>
+    </div>
     <script type="module" src="./src/game/main.ts"></script>
   </body>
 </html>

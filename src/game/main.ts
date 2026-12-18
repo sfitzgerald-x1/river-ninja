@@ -138,9 +138,21 @@ sim.events.on('playerRespawn', () => (deathDir = undefined));
 // checkpoint respawn the player fades in (CharacterView.presence 0 → 1) while VFX draws the swipe; input is held.
 const SPAWN_DURATION = 0.85;
 let spawnT = 0;
+function hideBootVeil(): void {
+  const v = document.getElementById('boot-veil');
+  if (!v) return;
+  v.style.opacity = '0';
+  v.style.pointerEvents = 'none';
+  setTimeout(() => v.remove(), 700);
+}
 let awaitingStart = true; // until the character models have loaded: hold input, keep the player invisible
 function playerSpawn(reason: 'start' | 'respawn'): void {
-  if (reason === 'start') run.start(); // the run clock starts as the player steps out of the ink swipe
+  if (reason === 'start') {
+    // the run clock starts as the player steps out of the ink swipe; a practice start counts the bosses it skipped,
+    // so beating the next one (e.g. the Shogun from ?at=arena4) still reaches the victory screen
+    run.start(debugStart?.fortsBefore ?? 0);
+    hideBootVeil();
+  }
   awaitingStart = false;
   spawnT = SPAWN_DURATION;
   sim.events.emit('playerSpawn', { pos: { ...player.pos }, yaw: level.spawns.playerYaw, reason, duration: SPAWN_DURATION });
