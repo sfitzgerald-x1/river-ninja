@@ -1,7 +1,9 @@
 import * as T from 'three';
+import { Occluder, pack, type Sight } from '../ink/sight';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Decor, Level, Solid } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
+import { ghostProp } from './forms';
 import { Hamlet, homes } from './hamlet';
 import { Range, ViewPlanes } from './range';
 import { SHADOW_LAYER } from './stems';
@@ -43,18 +45,24 @@ export class Village {
   private spin=new T.Matrix4();
   private turning:T.Matrix4[]=[];
 
-  constructor(level:Level,material:T.ShaderMaterial,rice=plantRice(level).stamps) {
+  constructor(level:Level,material:T.ShaderMaterial,rice=plantRice(level).stamps,sight?:Sight) {
     const solids=level.solids.filter(villageSolid), markers=level.decor.filter(d=>d.tag==='village-front');
     const houses=new Map<string,{yaw:number;straw:boolean}>();
     const houseKey=(s:Solid)=>`${s.leg??0}:${s.group}`;
     const kit=new Hamlet(!!material.defines.FROST);
     const blocks=new Map<number,T.BufferGeometry[]>();
     const groups=new Map<string,Stamp[]>();
+    const props=new Map<string,Occluder[]>();
+    const furnishings=new Set<T.BufferGeometry>();
     let proxies=0;
     // Bake the fixed facades and furnishings of each hamlet together. Keep
     // repeated courses, rice and the moving wheel independently instanced.
-    const facade=(key:string,m:T.Matrix4,leg=0,caster=false)=>{
+    const facade=(key:string,m:T.Matrix4,leg=0,caster=false,decor?:Decor)=>{
       const piece=kit.pattern(key).applyMatrix4(m);
+      if(decor) {
+        piece.computeBoundingBox();
+        if(ghostProp(decor,level.solids,piece.boundingBox!)) furnishings.add(piece);
+      }
       let block=blocks.get(leg);
       if(!block) blocks.set(leg,block=[]);
       block.push(piece);
@@ -102,14 +110,25 @@ export class Village {
       } else add(key,m,key!=='well'&&key!=='village-fence');
     }
     for(const d of level.decor) if(d.tag==='laundry'||d.tag==='village-lamp') {
-      facade(d.tag,new T.Matrix4().makeRotationY(d.yaw).scale(new T.Vector3().setScalar(d.scale)).setPosition(d.pos.x,d.pos.y,d.pos.z),d.leg);
+      const {x,y,z}=d.pos;
+      const transform=new T.Matrix4().makeRotationY(d.yaw).scale(new T.Vector3().setScalar(d.scale)).setPosition(x,y,z);
+      facade(d.tag,transform,d.leg,false,d);
       if(d.tag==='village-lamp') this.lamps.add(d.pos,d.pos.x,d.pos.z);
     }
     for(const m of rice) add('rice',m);
     const facades=new Map<string,T.BufferGeometry>();
     for(const [leg,pieces] of blocks) {
       const key=`facades-${leg}`, geo=mergeGeometries(pieces);
-      for(const piece of pieces) piece.dispose();
+      const rows:Occluder[]=[];
+      let offset=0;
+      for(const piece of pieces) {
+        const end=offset+piece.attributes.position.count;
+        if(furnishings.has(piece)) {
+          rows.push(new Occluder(piece.boundingBox!,offset,end));
+        }
+        offset=end;piece.dispose();
+      }
+      props.set(key,rows);
       geo.computeBoundingSphere();
       const {x,y,z}=geo.boundingSphere!.center;
       facades.set(key,geo.translate(-x,-y,-z));
@@ -120,6 +139,8 @@ export class Village {
       geo.computeBoundingSphere();
       const mesh=new T.InstancedMesh(geo,material,rows.length);
       mesh.name='village-'+key;mesh.renderOrder=-1;mesh.receiveShadow=true;
+      if(key==='rice') sight?.instances(mesh,rows.map(row=>row.transform));
+      if(props.has(key)) sight?.staticBatch(mesh,props.get(key)!);
       this.batches.set(key,mesh);this.meshes.push(mesh);
       for(const row of rows) {
         const e=row.transform.elements;
@@ -162,7 +183,7 @@ export class Village {
         if(!key||d2>(250+r)**2||!this.frustum.intersectsSphere(bound)) continue;
         const m=this.batches.get(key)!;
         if(key==='waterwheel') this.turning[m.count]=transform;
-        m.setMatrixAt(m.count++,transform);
+        pack(m,transform);
       }
       for(let i=0;i<this.meshes.length;i++) {
         const m=this.meshes[i];m.visible=m.count>0;
