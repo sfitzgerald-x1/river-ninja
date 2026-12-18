@@ -278,6 +278,9 @@ export const NINJA = {
   trackGrace: 0.6, // s an alert ninja keeps heading for the player's last OBSERVED position (it may extrapolate the last observed velocity) before the lose-sight timer starts; it never reads the live position of an unperceived player
   meleeRearm: 0.8, // s before a ninja that just attacked may take a melee token again (rotates attackers)
   hurtTime: 0.3,
+  // after a light-hit flinch ends, light hits still damage but do not interrupt for this long (heavy hits always
+  // stagger); a light hit during an active flinch does not restart it. Stops a combo from stun-locking a ninja.
+  hurtImmunity: 0.5,
   staggerTime: 0.6, // heavy hits
   meleeTokens: 2, // max simultaneous melee attackers per group
   throwTokens: 1,
