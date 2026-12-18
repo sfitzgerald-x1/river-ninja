@@ -45,13 +45,13 @@ const poiseBreak = (w: W, k: BanditKing) => {
 };
 
 describe('K9: no henchman starts a wind-up while the King is in an opening', () => {
-  it('each opening — a wall stun, a teeter, a poise break, and the recovery of each attack (flurry, charge, chop, throw): a henchman is refused (and only by the hold); a bandit of ANOTHER group is not; the hold ends on the tick his state leaves it', () => {
+  it("each opening — a wall stun, a teeter, a poise break, the throw's release and the recovery of each attack (flurry, charge, chop, throw): a henchman is refused (and only by the hold); a bandit of ANOTHER group is not; the hold ends on the tick his state leaves it", () => {
     const seen: string[] = [];
     // [name, the world, how to open him, the opening it must be]
     type Case = [string, () => W, (w: W, k: BanditKing) => void, (k: BanditKing) => boolean];
     const recoverOf = (a: string) => (k: BanditKing) => k.currentState() === 'recover' && k.debugInfo().attack === a;
     const cases: Case[] = [
-      ['recovery after the THROW', () => setupReal([kingSpawn(), ...ring(), other()], at(0, 0, -6), campLevel()), (w, k) => expect(k.debugStartAttack('throw', w.ctx())).toBe(true), recoverOf('throw')],
+      ['the THROW (its release, then its recovery)', () => setupReal([kingSpawn(), ...ring(), other()], at(0, 0, -6), campLevel()), (w, k) => expect(k.debugStartAttack('throw', w.ctx())).toBe(true), (k) => (k.currentState() === 'release' || k.currentState() === 'recover') && k.debugInfo().attack === 'throw'],
       ['recovery after the FLURRY', () => setupReal([kingSpawn(), ...ring(), other()], at(4, 0, 4.2), campLevel()), (w, k) => expect(k.debugStartAttack('flurry', w.ctx())).toBe(true), recoverOf('flurry')],
       ['recovery after the CHOP', () => setupReal([kingSpawn(), ...ring(), other()], at(4, 0, -1), campLevel()), (w, k) => expect(k.debugStartAttack('chop', w.ctx())).toBe(true), recoverOf('chop')],
       ['recovery after a CHARGE on open ground (the player stepped out)', () => setupReal([{ ...kingSpawn(), pos: at(-8, 0, -12), yaw: Math.PI / 2 }, ...ring(), other()], at(4, 0, -12), campLevel()), (w, k) => { expect(k.debugStartAttack('charge', w.ctx())).toBe(true); dodgeOut(w, k, at(4, 0, -8.5)); }, recoverOf('charge')],
@@ -83,6 +83,28 @@ describe('K9: no henchman starts a wind-up while the King is in an opening', () 
     }
     console.log(`[k9] refused in: ${seen.join('; ')}`);
     expect(seen.length).toBe(7);
+  });
+
+  it("the THROW: from the release's first tick to the recovery's last, no henchman starts a wind-up (a bandit of another group does) — the hold is the damage rule's openings, one predicate", () => {
+    const w = setupReal([kingSpawn(), ...ring(), other()], at(0, 0, -6), campLevel());
+    w.step();
+    const k = w.king();
+    expect(k.debugStartAttack('throw', w.ctx())).toBe(true);
+    for (const b of w.bandits()) b.notice(w.ctx(), w.player.pos, 'group');
+    expect(runUntil(w, () => k.currentState() === 'release', 3)).toBe(true);
+    const foreign = w.sim.actors.find((a) => isBandit(a) && a.alive() && a.groupId === 77) as BanditActor;
+    expect(tryStart(w, foreign), 'a bandit of another group was held in his release').toBe(true);
+    let ticks = 0;
+    const states = new Set<string>();
+    while (k.currentState() === 'release' || k.currentState() === 'recover') {
+      states.add(k.currentState());
+      expect(k.inOpening()).toBe(k.isOpen());
+      for (const b of henchmen(w)) if (action(b) === 'none') expect(tryStart(w, b), `a henchman started in his ${k.currentState()}`).toBe(false);
+      ticks++;
+      w.step();
+    }
+    expect([...states]).toEqual(['release', 'recover']);
+    expect(ticks).toBeGreaterThanOrEqual(Math.round((0.25 + 0.5) / DT) - 2);
   });
 
   it('the refusal is the hold alone: with the key OFF the same henchman starts its wind-up in the same opening', () => {

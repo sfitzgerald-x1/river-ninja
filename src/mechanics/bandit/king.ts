@@ -307,9 +307,10 @@ export class BanditKing implements BossActor {
   bossInfo(): { name: string; fortId: number; engaged: boolean; phase: 1 | 2 | 3; boss: BossId } {
     return { name: this.name, fortId: this.fortId, engaged: this.engaged, phase: this.phase, boss: this.boss };
   }
-  /** K9: a stun (a wall or a teeter), a poise break or a recovery — his henchmen start no wind-up meanwhile. */
+  /** K9: he is an opening — exactly the damage rule's openings (isOpen: a recovery, a throw's release, a stun — a wall or
+   *  a teeter — or a poise break), one predicate so the two never drift apart; his henchmen start no wind-up meanwhile. */
   inOpening(): boolean {
-    return this.alive() && (this.state === 'stun' || this.state === 'stagger' || this.state === 'recover');
+    return this.alive() && this.isOpen();
   }
   currentState(): KingState {
     return this.state;
