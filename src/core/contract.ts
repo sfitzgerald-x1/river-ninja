@@ -621,6 +621,11 @@ export interface CharacterView {
   motorAnim?: AnimState;
   motorAnimTime?: number;
   motorAnimProgress?: number;
+  /** A boss's footwork between attacks (the Shogun master): the move in progress, or absent. None of these is an
+   *  attack: 'dashTell' is the crouch before 'dashIn'; a hit lands during any of them. `footworkT` runs 0..1
+   *  through that move. Direction comes from `vel`; the hop's height is in the published position. */
+  footwork?: 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop';
+  footworkT?: number;
   /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
    *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
   berserk?: boolean;
@@ -695,6 +700,11 @@ export interface HudView {
   /** Chest of the foe a throw (shuriken E or Fire R) would hit now, with no lock-on (the shared auto-target pick);
    *  null/absent when there is none. The HUD marks it so the player sees who a throw will hit before throwing. */
   throwTarget?: Vec3 | null;
+  /** Fire's own auto-target (chest), published only when Fire is ready and its target differs from `throwTarget` (a fat
+   *  bolt and a dropping shuriken can meet different bodies first; each weapon resolves its own). The HUD draws it as a
+   *  second, flame-tinted mark, distinct from the throw mark and lock-on. Absent/null = Fire's target is the one
+   *  `throwTarget` shows, or Fire has none. */
+  fireTarget?: Vec3 | null;
   paused: boolean;
   dead: boolean;
   /**
@@ -1069,6 +1079,10 @@ export interface WorldRenderer {
    *  after `init` when resuming a run: `rung: false` = the boss is beaten and the bell waits (visible, glowing);
    *  `rung: true` = its ability was already claimed (visible, no glow). Live play keeps using the events. */
   restoreBell?(fortId: number, rung: boolean): void;
+  /** Optional: world-space boxes of everything this renderer DRAWS as overhead cover (roofs and their eaves, canopies,
+   *  covered walkways), which may reach past the collision solids. The game passes them to `VfxSystem.setWeatherCover`
+   *  once after `init`, so sky particles (snow) never fall under a drawn roof. Static for the level's life. */
+  weatherCover?(): readonly Box3[];
   dispose(): void;
 }
 
@@ -1123,6 +1137,9 @@ export interface VfxSystem {
   /** Optional: the live physics (closed gates and other dynamic solids included), so area effects draw only where
    *  their damage query can reach (line of sight). The game calls it once after `setLevel`. */
   setPhysics?(physics: PhysicsWorld): void;
+  /** Optional: the world renderer's drawn overhead cover (`WorldRenderer.weatherCover`). Sky particles must not fall
+   *  under these boxes, in addition to whatever the physics solids cover. The game calls it once after `setPhysics`. */
+  setWeatherCover?(cover: readonly Box3[]): void;
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
   /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */

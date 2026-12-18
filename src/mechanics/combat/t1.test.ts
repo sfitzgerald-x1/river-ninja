@@ -6,13 +6,16 @@
 // who is hit.
 import { describe, expect, it } from 'vitest';
 import type { Action, Actor, EnemySpawn, InputState } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { Rng } from '../../core/math';
 import { createPlayer } from '../player';
 import { TrainingDummy } from '../shared/testing/stubs';
+import { ABILITY, COMBAT } from '../shared/tuning';
 import { createHollowRonin } from '../ronin';
 import type { PlayerOptions } from '../shared/player';
-import { chestOf } from '../shared/targeting';
+import { chestOf, throwAim } from '../shared/targeting';
+import { buildHudView } from '../shared/enemy';
 import { AT, dummy, makeArena, useDepth, wall } from './testing';
 
 const real = (o: PlayerOptions) => createPlayer(o);
@@ -64,8 +67,8 @@ const view = (w: Arena, yaw = 0, pressed: string[] = []): InputState => {
 };
 const mark = (w: Arena): Vec3 | null => (w.kit.combat.hud() as { throwTarget?: Vec3 | null }).throwTarget ?? null;
 /** The id of the dummy (or actor) whose chest the mark names, or null. */
-const marked = (w: Arena, extra: { id: number; chest: Vec3 }[] = []): number | null => {
-  const m = mark(w);
+const marked = (w: Arena, extra: { id: number; chest: Vec3 }[] = [], which: 'throw' | 'fire' = 'throw'): number | null => {
+  const m = which === 'throw' ? mark(w) : ((w.kit.combat.hud() as { fireTarget?: Vec3 | null }).fireTarget ?? null);
   if (!m) return null;
   // (the nearest chest within 0.25 m: the HUD is computed in the player's update, before a walking / just-placed body
   // moves on that step)
@@ -183,34 +186,29 @@ describe('T1: two-tier throw targeting through the real Player and kit', () => {
     const ids = new Set(both.events('hit').filter((h) => h.kind === 'shuriken' || h.kind === 'fire').map((h) => h.targetId));
     expect([...ids]).toEqual([m]);
   });
-  it("T1.2 (the reviewer's close pair): #51 stands in the way of #50 — the mark is #51; R alone hits #51; E + R both hit #51", () => {
-    const lay = () => arena([dummy(50, AT(-20, 12), ALERT), dummy(51, AT(-19.4, 6), ALERT)]);
-    const e = lay();
-    e.step(view(e), 2);
-    expect(marked(e)).toBe(51);
-    const r = lay();
-    arm(r, 'fire');
-    r.step(view(r), 2);
-    expect(marked(r)).toBe(51);
-    r.clear();
-    r.step(view(r, 0, [R]));
-    r.step(view(r), 90);
-    expect(directContact(r, 'fire')).toBe(51);
-    const both = lay();
-    both.step(view(both), 2);
-    expect(marked(both)).toBe(51);
-    both.clear();
-    both.step(view(both, 0, ['throw', R]));
-    both.step(view(both), 90);
-    expect(directContact(both, 'shuriken')).toBe(51);
-    expect(directContact(both, 'fire')).toBe(51);
+  it("T1.2 (the reviewer's close pair), restated per weapon (T1.5): #51 in the way of #50 — each weapon's mark is the body IT contacts first", () => {
+    const o = pressAll(() => arena([dummy(50, AT(-20, 12), ALERT), dummy(51, AT(-19.4, 6), ALERT)]));
+    expect(o.E).toBe(o.mark); // E → throwTarget
+    expect(o.R).toBe(o.fmark ?? o.mark); // R (shurikens in hand) → fireTarget when it differs, else throwTarget
+    expect(o.Ronly).toBe(o.rmark); // R alone → its throwTarget
+    expect(o.ER).toEqual([o.mark, o.fmark ?? o.mark]);
+    expect(o.Ronly).toBe(51); // Fire's 0.30 m bolt meets #51
   });
   /** T1.4: the press tick's mark, then E / R / E + R from the same layout; returns the mark and each weapon's first contact. */
   const pressAll = (make: () => Arena) => {
-    const out: { mark: number | null; E: number | null; R: number | null; ER: [number | null, number | null] } = { mark: null, E: null, R: null, ER: [null, null] };
+    const out: { mark: number | null; fmark: number | null; rmark: number | null; E: number | null; R: number | null; Ronly: number | null; ER: [number | null, number | null] } = { mark: null, fmark: null, rmark: null, E: null, R: null, Ronly: null, ER: [null, null] };
     const m = make();
     m.step(view(m), 3); // (a walking body publishes its velocity after its first update)
     out.mark = marked(m);
+    out.fmark = marked(m, [], 'fire');
+    const mr = make();
+    arm(mr, 'fire');
+    mr.step(view(mr), 3);
+    out.rmark = marked(mr);
+    mr.clear();
+    mr.step(view(mr, 0, [R]));
+    mr.step(view(mr), 90);
+    out.Ronly = directContact(mr, 'fire');
     const e = make();
     e.step(view(e), 3);
     e.clear();
@@ -240,14 +238,15 @@ describe('T1: two-tier throw targeting through the real Player and kit', () => {
       return w;
     });
     expect(o.mark).toBe(51);
-    expect([o.E, o.R, ...o.ER]).toEqual([51, 51, 51, 51]);
+    expect([o.E, o.R, o.Ronly, ...o.ER]).toEqual([51, 51, 51, 51, 51]);
+    expect(o.rmark).toBe(51);
   });
   it("T1.4 (2) THE REAR SHOULDER: #51's centre behind the player — the launch plane: mark #50; both weapons hit #50", () => {
     const o = pressAll(() => arena([dummy(50, AT(-20, 12), ALERT), dummy(51, AT(-19.39, -0.38), ALERT)]));
     expect(o.mark).toBe(50);
-    expect([o.E, o.R, ...o.ER]).toEqual([50, 50, 50, 50]);
+    expect([o.E, o.R, o.Ronly, ...o.ER]).toEqual([50, 50, 50, 50, 50]);
   });
-  it('T1.4 (3) THE SHURIKEN DROP: a low #51 just short of #50 — the falling shuriken meets it: mark #51; both hit #51', () => {
+  it('T1.4 (3) THE SHURIKEN DROP, per weapon (T1.5): a low #51 just short of #50 — the falling shuriken meets #51 (its mark); Fire flies over it to #50 (fireTarget)', () => {
     const o = pressAll(() => {
       const w = arena([dummy(50, AT(-20, 24), ALERT)]);
       const d = lowDummy(dummy(51, AT(-20, 22.55), ALERT), 0.655);
@@ -256,12 +255,17 @@ describe('T1: two-tier throw targeting through the real Player and kit', () => {
       return w;
     });
     expect(o.mark).toBe(51);
-    expect([o.E, o.R, ...o.ER]).toEqual([51, 51, 51, 51]);
+    expect(o.E).toBe(51);
+    expect(o.fmark).toBe(50);
+    expect(o.R).toBe(50);
+    expect(o.rmark).toBe(50);
+    expect(o.Ronly).toBe(50);
+    expect(o.ER).toEqual([51, 50]);
   });
   it('T1.4 (4) NOT HIDDEN: #50 on the crosshair at 12 m beside an unaware #51 near the line — mark #50; both hit #50', () => {
     const o = pressAll(() => arena([dummy(50, AT(-20, 12), ALERT), dummy(51, AT(-19.325, 1.5), { awareness: 'unaware' })]));
     expect(o.mark).toBe(50);
-    expect([o.E, o.R, ...o.ER]).toEqual([50, 50, 50, 50]);
+    expect([o.E, o.R, o.Ronly, ...o.ER]).toEqual([50, 50, 50, 50, 50]);
   });
   it('T1.4 MOVING property: 500 layouts, one or two bodies walking at 2–6 m/s across or along the line — IF a mark is shown at the press, it is the first body each projectile contacts (E, R, R with shurikens, E + R)', () => {
     const mismatches: string[] = [];
@@ -293,12 +297,16 @@ describe('T1: two-tier throw targeting through the real Player and kit', () => {
         if (mode === 'R') arm(w, 'fire');
         w.step(view(w), 3); // (a walking body publishes its velocity after its first update)
         const m = marked(w);
-        const unresolved = (w.kit.combat as unknown as { aimDisagreements: number }).aimDisagreements > 0;
+        const unresolved = false; // (T1.5: no shared decision — rule (c) is gone; releases are counted below)
         w.clear();
         w.step(view(w, 0, mode === 'E' ? ['throw'] : mode === 'E+R' ? ['throw', R] : [R]));
         w.step(view(w), 90);
-        const kc = w.kit.combat as unknown as { aimDisagreements: number; pressPredicted: { shuriken: Actor | null; fire: Actor | null } };
-        disagreements += kc.aimDisagreements;
+        const kc = w.kit.combat as unknown as { aimBrokenAtRelease: number; pressPredicted: { shuriken: Actor | null; fire: Actor | null } };
+        disagreements += kc.aimBrokenAtRelease;
+        if (kc.aimBrokenAtRelease > 0) {
+          unresolvedN++;
+          continue;
+        }
         const cE = mode === 'E' || mode === 'E+R' ? (directContact(w, 'shuriken') ?? -2) : null;
         const cR = mode !== 'E' ? (directContact(w, 'fire') ?? -2) : null;
         // the PREDICTION at the press (what the correction aimed for): the preview's own accuracy
@@ -315,7 +323,7 @@ describe('T1: two-tier throw targeting through the real Player and kit', () => {
         for (const g of [cE, cR]) if (g !== null && g !== m) mismatches.push(`moving layout ${k} · ${mode}: mark #${m}, contact #${g} · ${desc.join(' ')}`);
       }
     }
-    console.log(`[T1.4 moving property] ${named} marked presses · ${mismatches.length} mark (HUD one frame before the press) vs contact mismatches · ${predicted.length} press-time prediction vs contact mismatches · ${disagreements} unresolved weapon disagreements`);
+    console.log(`[T1.4 moving property] ${named} marked presses · ${mismatches.length} mark (HUD one frame before the press) vs contact mismatches · ${predicted.length} press-time prediction vs contact mismatches · ${disagreements} releases broken (rule 3 c)`);
     if (mismatches.length) console.log(['MOVING MISMATCHES', ...mismatches].join('\n'));
     if (predicted.length) console.log(['PREDICTION MISMATCHES', ...predicted].join('\n'));
     console.log(`[T1.4 moving property] ${unresolvedN} presses with an unresolved weapon disagreement (rule c) set aside`);
@@ -324,6 +332,298 @@ describe('T1: two-tier throw targeting through the real Player and kit', () => {
     expect(predicted).toEqual([]);
     expect(named).toBeGreaterThan(800);
   }, 900_000);
+  // ------------------------------------------------------------------------------------------------ T1.5
+  /** The throw / bolt that left after a press: its unit direction. */
+  const shotDir = (w: Arena, kind: string): Vec3 | null => {
+    const e = w.events('throw').find((t) => (kind === 'fireBolt' ? t.kind === 'fireBolt' : t.kind !== 'fireBolt'));
+    if (!e) return null;
+    const l = Math.hypot(e.vel.x, e.vel.y, e.vel.z);
+    return { x: e.vel.x / l, y: e.vel.y / l, z: e.vel.z / l };
+  };
+  const guardScene = (unaware: boolean, portrait: boolean) => {
+    const w = arena([dummy(50, AT(-19.6, 1.1), unaware ? { awareness: 'unaware' } : ALERT)]);
+    const cam = (pressed: string[] = []) => {
+      const i = w.input([], pressed as never);
+      i.cameraPos = { x: -21, y: 1.42, z: -2 };
+      i.aimDir = { x: 0, y: 0, z: 1 };
+      i.cameraYaw = 0;
+      if (portrait) Object.assign(i, { fovY: Math.PI / 3, aspect: 9 / 16 });
+      return i;
+    };
+    return { w, cam };
+  };
+  for (const [name, unaware, portrait] of [
+    ['an UNAWARE guard 25° off the crosshair', true, false],
+    ['an ALERT guard outside a PORTRAIT screen (|NDC x| 1.39)', false, true],
+  ] as const) {
+    it(`T1.5 rule 1 (eligibility before promotion): ${name} — no mark, and neither shot is steered at him (both fly at the crosshair)`, () => {
+      for (const key of ['throw', R] as const) {
+        const { w, cam } = guardScene(unaware, portrait);
+        if (key === R) arm(w, 'fire');
+        w.step(cam(), 3);
+        expect(mark(w)).toBeNull();
+        expect((w.kit.combat.hud() as { fireTarget?: Vec3 | null }).fireTarget ?? null).toBeNull();
+        w.clear();
+        const press = cam([key]);
+        const free = throwAim(w.sim.context(press, FIXED_DT), chestOf(w.p), press, null, null, key === R ? ABILITY.fire.boltSpeed : COMBAT.shurikenSpeed);
+        w.step(press);
+        w.step(cam(), 20);
+        const d = shotDir(w, key === R ? 'fireBolt' : 'shuriken')!;
+        expect(d, `${key}`).not.toBeNull();
+        expect(d.x * free.x + d.y * free.y + d.z * free.z, `${key}: along the crosshair`).toBeGreaterThan(0.999);
+      }
+    });
+  }
+  /** The two static layouts where one decision for both weapons could not be right (seeds 437 / 166). */
+  const SEEDS: [string, () => Arena, number][] = [
+    ['437', () => arena([dummy(60, AT(-21.39, 7.87), ALERT), dummy(61, AT(-17.7, 4.27), ALERT), dummy(62, AT(-23.39, 16.37), ALERT), dummy(70, AT(-20.19, 5.15), ALERT)]), -0.185],
+    ['166', () => arena([dummy(60, AT(-24.98, 18.39), ALERT), dummy(61, AT(-25.32, 18.08), ALERT), dummy(62, AT(-22.62, 6.43), ALERT)], (l) => l.solids.push(wall(9992, -24.15 - 1.5, 0, 3.98, -24.15 + 1.5, 3, 3.98 + 0.4) as never)), -0.121],
+  ];
+  /** Fire's OWN mark this step (combat's state: the HUD shows it as fireTarget only when it differs from throwTarget). */
+  const fireMark = (w: Arena): number | null => (w.kit.combat as unknown as { wAim: { fire: { mark: { id: number } | null } } }).wAim.fire.mark?.id ?? null;
+  const fireAimed = (w: Arena): number | null => (w.kit.combat as unknown as { wAim: { fire: { T: { id: number } | null } } }).wAim.fire.T?.id ?? null;
+  for (const [seed, make, yaw] of SEEDS) {
+    it(`T1.5 rule 2 (per-weapon truth), seed ${seed}: E hits what throwTarget names; R hits what ITS mark names (fireTarget when it differs)`, () => {
+      const w0 = make();
+      w0.step(view(w0, yaw), 3);
+      const mE = marked(w0);
+      const mR = fireMark(w0);
+      const shown = marked(w0, [], 'fire');
+      if (shown !== null) expect(shown).toBe(mR); // the second mark, when published, is Fire's own
+      const e = make();
+      e.step(view(e, yaw), 3);
+      e.clear();
+      e.step(view(e, yaw, ['throw']));
+      e.step(view(e, yaw), 90);
+      if (mE !== null) expect(directContact(e, 'shuriken')).toBe(mE);
+      const r = make();
+      r.step(view(r, yaw), 3);
+      r.clear();
+      r.step(view(r, yaw, [R]));
+      r.step(view(r, yaw), 90);
+      if (mR !== null) expect(directContact(r, 'fire')).toBe(mR);
+      expect(mE !== null || mR !== null).toBe(true);
+    });
+  }
+  it('T1.5 rule 2, the low-cover sweep: with a shuriken in hand, every Fire shot AIMED at #50 that hits it directly was marked for Fire', () => {
+    let fireHits = 0;
+    for (let h = 0.5; h <= 1.3 + 1e-9; h += 0.05) {
+      const make = () => arena([dummy(50, AT(-20, 12), ALERT)], (l) => l.solids.push(wall(9993, -21, 0, 5, -19, h, 5.3) as never));
+      const w = make();
+      w.step(view(w), 3);
+      const mR = fireMark(w);
+      const aimed = fireAimed(w);
+      w.clear();
+      w.step(view(w, 0, [R]));
+      w.step(view(w), 90);
+      // (a cover top above the chest line hides #50 from the picker: no pick → a free, unmarked shot — not a promise)
+      if (directContact(w, 'fire') === 50 && aimed === 50) {
+        fireHits++;
+        expect(mR, `cover ${h.toFixed(2)} m`).toBe(50);
+      }
+    }
+    expect(fireHits).toBeGreaterThan(0);
+  });
+  it('T1.5 rule 3 (the release), seed 0: #50 reverses four ticks after the press — E meets #50 by the re-led or the committed vector, or the release is counted as broken', () => {
+    class Reverser extends MovingDummy {
+      ticks = 0;
+      override update(ctx: Parameters<TrainingDummy['update']>[0]): void {
+        if (this.ticks++ === 7) (this.drive as { x: number }).x = -7.82;
+        super.update(ctx);
+      }
+    }
+    const w = arena([]);
+    const a = new Reverser(dummy(50, AT(-20.042, 9.884), ALERT) as never, { x: 5.05, z: 0 });
+    const b = new MovingDummy(dummy(51, AT(-21.728, 4.05), ALERT) as never, { x: 1.88, z: 0 });
+    for (const d of [a, b]) {
+      w.sim.add(d);
+      (w as unknown as { ds: TrainingDummy[] }).ds.push(d);
+    }
+    w.clear();
+    w.step(view(w), 3);
+    w.clear();
+    w.step(view(w, 0, ['throw']));
+    w.step(view(w), 90);
+    const broken = (w.kit.combat as unknown as { aimBrokenAtRelease: number }).aimBrokenAtRelease;
+    const hit = directContact(w, 'shuriken');
+    console.log(`[T1.5 seed 0] contact #${hit} · broken at release ${broken}`);
+    expect(hit === 50 || broken > 0).toBe(true);
+  });
+  it('T1.5 STRESS (reported, not gated): targets that change motion during the wind-up — per weapon, wrong first body against the press mark, and how much of it rule 3 counted as broken at release', () => {
+    type Profile = 'constant' | 'accelerate' | 'reverse' | 'displace';
+    class ProfileDummy extends MovingDummy {
+      tick = 0;
+      constructor(o: never, drive: { x: number; z: number }, readonly profile: Profile, readonly at: number) {
+        super(o, drive);
+      }
+      override update(ctx: Parameters<TrainingDummy['update']>[0]): void {
+        const d = this.drive as { x: number; z: number };
+        if (this.tick >= this.at && this.profile === 'accelerate' && this.tick < this.at + 4) {
+          // the reviewer's burst: + 1.25 m/s per tick along its course for 4 ticks (+ 5 m/s inside the wind-up), then held
+          const l = Math.hypot(d.x, d.z) || 1;
+          d.x += (d.x / l) * 1.25;
+          d.z += (d.z / l) * 1.25;
+        }
+        if (this.tick === this.at + 4 && this.profile === 'reverse') {
+          d.x *= -1.5;
+          d.z *= -1.5;
+        }
+        if (this.tick === this.at + 4 && this.profile === 'displace') {
+          const l = Math.hypot(d.x, d.z) || 1;
+          this.pos.x += (-d.z / l) * 1.0;
+          this.pos.z += (d.x / l) * 1.0;
+        }
+        this.tick++;
+        super.update(ctx);
+      }
+    }
+    const rows: string[] = [];
+    for (const profile of ['constant', 'accelerate', 'reverse', 'displace'] as const) {
+      let shots = 0;
+      let wrong = 0;
+      let missed = 0;
+      let wrongBroken = 0;
+      let broken = 0;
+      for (let k = 0; k < 180; k++) {
+        for (const mode of ['E', 'R', 'R+ammo'] as const) {
+          const r = new Rng(7000 + k);
+          const w = arena([]);
+          const n = 1 + Math.floor(r.next() * 3);
+          for (let i = 0; i < n; i++) {
+            const ang = (r.next() * 2 - 1) * (40 * Math.PI) / 180;
+            const dist = 5 + r.next() * 14;
+            const spd = 2 + r.next() * 4;
+            const sgn = r.next() < 0.5 ? -1 : 1;
+            const drive = { x: Math.cos(ang) * spd * sgn, z: -Math.sin(ang) * spd * sgn };
+            const d = new ProfileDummy(dummy(60 + i, AT(-20 + Math.sin(ang) * dist, Math.cos(ang) * dist), ALERT) as never, drive, profile, 4);
+            w.sim.add(d);
+            (w as unknown as { ds: TrainingDummy[] }).ds.push(d);
+          }
+          w.clear();
+          if (mode === 'R') arm(w, 'fire');
+          w.step(view(w), 3);
+          w.clear();
+          w.step(view(w, 0, mode === 'E' ? ['throw'] : [R]));
+          w.step(view(w), 90);
+          const kc = w.kit.combat as unknown as { pressPredicted: { shuriken: { id: number } | null; fire: { id: number } | null }; aimBrokenAtRelease: number };
+          const pm = (mode === 'E' ? kc.pressPredicted.shuriken : kc.pressPredicted.fire)?.id ?? null;
+          broken += kc.aimBrokenAtRelease;
+          if (pm === null) continue;
+          shots++;
+          const g = directContact(w, mode === 'E' ? 'shuriken' : 'fire');
+          if (g !== pm) {
+            wrong++;
+            if (g === null) missed++;
+            if (kc.aimBrokenAtRelease > 0) wrongBroken++;
+          }
+        }
+      }
+      rows.push(`${profile.padEnd(10)} ${shots} marked shots · wrong first body ${wrong} (${((100 * wrong) / Math.max(1, shots)).toFixed(2)} %; ${missed} of them hit nothing) · of which counted broken at release ${wrongBroken} · releases broken ${broken}`);
+    }
+    console.log(['── T1.5 STRESS (180 layouts × E / R / R with shurikens; the target changes motion 4 ticks after the press, inside the wind-up)', ...rows].join('\n'));
+    expect(rows).toHaveLength(4);
+  }, 900_000);
+  it("T1.5 (the Empress coder's finding): a FIXED target hovering at her levitation height — the player strafing at walk / run / sprint, 8 / 12 / 16 / 20 m: every marked shuriken and every marked Fire tap hits it", () => {
+    const HOVER = 2.5; // EMPRESS.levitate.height (feet above the ground)
+    class Hover extends TrainingDummy {
+      override update(ctx: Parameters<TrainingDummy['update']>[0]): void {
+        const x = this.pos.x;
+        const z = this.pos.z;
+        super.update(ctx);
+        this.pos.x = x;
+        this.pos.y = HOVER;
+        this.pos.z = z;
+        this.vel.x = this.vel.y = this.vel.z = 0;
+      }
+    }
+    const rows: string[] = [];
+    let marks = 0;
+    let presses = 0;
+    for (const cam of ['tracking', 'fixed'] as const) for (const gait of ['walk', 'run', 'sprint'] as const) {
+      for (const dist of [8, 12, 16, 20]) {
+        for (const weapon of ['shuriken', 'fire'] as const) {
+          let hit = 0;
+          let shown = 0;
+          for (const side of [1, -1]) {
+            for (const runup of [0.5, 0.8]) {
+              const w = arena([]);
+              const tgt = new Hover({ ...dummy(50, AT(-20, dist), ALERT), pos: { x: -20, y: HOVER, z: dist } } as never);
+              w.sim.add(tgt);
+              (w as unknown as { ds: TrainingDummy[] }).ds.push(tgt);
+              if (weapon === 'fire') arm(w, 'fire');
+              let t = 0;
+              /** The camera tracks her (a player keeps her on screen); the stick strafes across that view. */
+              const strafe = (pressed: string[] = []): InputState => {
+                const c = chestOf(w.p);
+                // tracking: the camera keeps her centred; fixed: the mouse stays still and she drifts across the screen
+                const yaw = cam === 'tracking' ? Math.atan2(tgt.pos.x - c.x, tgt.pos.z - c.z) : 0;
+                const i = view(w, yaw, pressed);
+                i.move = { x: side * (gait === 'walk' ? 0.4 : 1), y: 0 };
+                i.down.right = side > 0;
+                i.down.left = side < 0;
+                if (gait === 'sprint') {
+                  i.down.sprint = true;
+                  i.held.sprint = t;
+                }
+                t += FIXED_DT;
+                return i;
+              };
+              for (let k = 0; k < Math.round(runup / FIXED_DT); k++) w.step(strafe());
+              const m = marked(w, [{ id: 50, chest: chestOf(tgt) }]);
+              presses++;
+              w.clear();
+              w.step(strafe([weapon === 'shuriken' ? 'throw' : R]));
+              for (let k = 0; k < 90; k++) w.step(strafe());
+              if (m === 50) {
+                shown++;
+                marks++;
+                const g = directContact(w, weapon);
+                if (g === 50) hit++;
+                expect(g, `${gait} ${dist} m ${weapon} side ${side} run-up ${runup}`).toBe(50);
+              }
+            }
+          }
+          rows.push(`${cam.padEnd(8)} ${gait.padEnd(6)} ${String(dist).padStart(2)} m ${weapon.padEnd(8)} marked ${shown}/4 · hit ${hit}/${shown}`);
+        }
+      }
+    }
+    console.log(['── T1.5 strafing past a hovering target (2 sides × 2 run-ups per row)', ...rows].join('\n'));
+    expect(marks).toBeGreaterThan(presses / 2); // (with a still camera she can drift out of the aim cone: then the nearest-on-screen tier marks her)
+  });
+  it('T1.5 through the REAL HUD assembly (buildHudView): Fire\'s target differs → hud.fireTarget is its chest and hud.throwTarget the shuriken\'s; no Fire charge → no fireTarget; agreeing → fireTarget absent', () => {
+    // the shuriken-drop layout: the falling shuriken meets the low #51, the flat bolt flies over it to #50
+    const make = () => {
+      const w = arena([dummy(50, AT(-20, 24), ALERT)]);
+      const d = lowDummy(dummy(51, AT(-20, 22.55), ALERT), 0.655);
+      w.sim.add(d);
+      (w as unknown as { ds: TrainingDummy[] }).ds.push(d);
+      return w;
+    };
+    const yaw = 0;
+    const hudOf = (w: Arena) => buildHudView(w.sim.actors, w.p);
+    const w = make();
+    w.step(view(w, yaw), 3);
+    const h = hudOf(w);
+    const tE = marked(w);
+    const tR = fireMark(w);
+    expect(tE).not.toBeNull();
+    expect(tR).not.toBeNull();
+    expect([tE, tR]).toEqual([51, 50]);
+    const chestOfId = (id: number) => chestOf(w.ds.find((d) => d.id === id)!);
+    expect(h.throwTarget).toEqual(expect.objectContaining({ x: expect.closeTo(chestOfId(tE!).x, 0), z: expect.closeTo(chestOfId(tE!).z, 0) }));
+    expect(h.fireTarget).toEqual(expect.objectContaining({ x: expect.closeTo(chestOfId(tR!).x, 0), z: expect.closeTo(chestOfId(tR!).z, 0) }));
+    // the same layout with no Fire charge
+    const n = make();
+    Object.assign((n.kit.combat as unknown as { ab: object }).ab, { fireCharges: 0, fireRecharge: ABILITY.fire.recharge }); // all three spent, the next one 7 s away
+    n.step(view(n, yaw), 3);
+    expect(hudOf(n).throwTarget).not.toBeNull();
+    expect('fireTarget' in hudOf(n)).toBe(false);
+    // an agreeing layout: one enemy on the crosshair
+    const g = arena([dummy(50, AT(-20, 12), ALERT)]);
+    g.step(view(g), 3);
+    expect(marked(g)).toBe(50);
+    expect('fireTarget' in hudOf(g)).toBe(false);
+  });
   /** Layout × mode pairs a SHARED rule still lets through (sent to the lead; a new mismatch outside this list fails). */
   const KNOWN_SHARED = new Set<string>([]);
   it('property (T1.2): over 1,000 random layouts with close pairs — E, R with no shurikens, R with shurikens in hand, and E + R on one step: IF a mark is shown, it is the FIRST BODY each projectile contacts (splash on others is allowed; an unmarked throw flies free)', () => {
@@ -363,7 +663,6 @@ describe('T1: two-tier throw targeting through the real Player and kit', () => {
         const yaw = (rng.next() * 2 - 1) * 0.3;
         w.step(view(w, yaw), 2);
         const m = marked(w);
-        const unresolved = (w.kit.combat as unknown as { aimDisagreements: number }).aimDisagreements > 0;
         expect(m).not.toBe(-1);
         w.clear();
         w.step(view(w, yaw, mode === 'E' ? ['throw'] : mode === 'E+R' ? ['throw', R] : [R]));
@@ -372,18 +671,27 @@ describe('T1: two-tier throw targeting through the real Player and kit', () => {
           known++;
           continue;
         }
-        const got: number[] = [];
-        if (mode === 'E' || mode === 'E+R') got.push(directContact(w, 'shuriken') ?? -2);
-        if (mode !== 'E') got.push(directContact(w, 'fire') ?? -2);
-        if (m !== null) {
+        // T1.5: PER WEAPON — each weapon's own mark at its press (combat's record of what its preview promised) against
+        // what its projectile contacted first; a release the world changed after the press is counted, not a mismatch
+        const kc = w.kit.combat as unknown as { pressPredicted: { shuriken: { id: number } | null; fire: { id: number } | null }; aimBrokenAtRelease: number };
+        const broken = kc.aimBrokenAtRelease > 0;
+        const pairs: [string, number | null, number][] = [];
+        if (mode === 'E' || mode === 'E+R') pairs.push(['E', kc.pressPredicted.shuriken?.id ?? null, directContact(w, 'shuriken') ?? -2]);
+        if (mode !== 'E') pairs.push(['R', kc.pressPredicted.fire?.id ?? null, directContact(w, 'fire') ?? -2]);
+        for (const [wpn, pm, g] of pairs) {
+          if (pm === null) {
+            unnamed++; // (an UNMARKED throw flies free and may hit what it meets — only a shown mark is a promise)
+            continue;
+          }
           named++;
-          for (const g of got) if (g !== m) (unresolved ? unresolvedCases : mismatches).push(`layout ${k} · ${mode}: mark #${m}, contact #${g} · ${ds.map((d) => `#${d.id}@(${d.pos.x.toFixed(2)},${d.pos.z.toFixed(2)})`).join(' ')}${walled ? ` · wall x ${wx.toFixed(2)} z ${wz.toFixed(2)}` : ''} · yaw ${yaw.toFixed(3)}`);
-        } else unnamed++; // (T1.3 ruling: an UNMARKED throw flies free and may hit what it meets — only a shown mark is a promise)
+          if (g !== pm) (broken ? unresolvedCases : mismatches).push(`layout ${k} · ${mode} · ${wpn}: mark #${pm}, contact #${g} · ${ds.map((d) => `#${d.id}@(${d.pos.x.toFixed(2)},${d.pos.z.toFixed(2)})`).join(' ')}${walled ? ` · wall x ${wx.toFixed(2)} z ${wz.toFixed(2)}` : ''} · yaw ${yaw.toFixed(3)}`);
+        }
+        void m;
       }
     }
     if (mismatches.length) console.log(['MISMATCHES', ...mismatches].join('\n'));
-    console.log(`[T1.2 property] ${named} marked presses, ${unnamed} unmarked, ${known} known shared-rule cases skipped, ${unresolvedCases.length} presses where the two weapons still disagreed after the second pass (rule c)`);
-    if (unresolvedCases.length) console.log(['UNRESOLVED (rule c)', ...unresolvedCases].join('\n'));
+    console.log(`[T1.5 static property, per weapon] ${named} marked shots, ${unnamed} unmarked, ${known} known shared-rule cases skipped, ${unresolvedCases.length} broken at release (rule 3 c)`);
+    if (unresolvedCases.length) console.log(['BROKEN AT RELEASE (rule 3 c)', ...unresolvedCases].join('\n'));
     expect(mismatches).toEqual([]);
     expect(named).toBeGreaterThan(2000);
     expect(unnamed).toBeGreaterThan(0);
