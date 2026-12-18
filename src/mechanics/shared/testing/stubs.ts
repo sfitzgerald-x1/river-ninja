@@ -15,6 +15,7 @@ import { deliverHit, EVADED, Health, NO_HIT, type HitResultEx } from '../damage'
 import type { AlertReason, EnemyActor, ShurikenFactory } from '../enemy';
 import { applyGravity, placeOnGround } from '../kinematics';
 import { assassinationOpening, isUnawareForAssassination, type StealthProfile } from '../perception';
+import { applySeparation } from '../separation';
 import { FREE, noCombat, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../player';
 import { MOVE, PLAYER, PLAYER_ID, STEALTH } from '../tuning';
 
@@ -255,6 +256,7 @@ export class StubPlayer implements PlayerActor, MotorView {
   private step(ctx: SimContext, d: MotorDirective): void {
     this.vel.y = applyGravity(this.vel.y, ctx.dt, ctx.input.down.jump, d.gravityScale);
     const wasGrounded = this.grounded;
+    if (this.alive()) applySeparation(ctx, this, this.body(), wasGrounded); // bodies are solid (a dodge passes through)
     const c = ctx.physics.moveAndCollide(this.body(), ctx.dt, { wasGrounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     this.grounded = c.grounded;
     this.wallNormal = null;

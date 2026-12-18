@@ -107,7 +107,7 @@ export class Input {
     if (canvas) {
       on(canvas, 'mousedown', (e) => {
         if (this.pointerLock && !this.locked()) {
-          canvas.requestPointerLock?.();
+          (canvas.requestPointerLock?.() as Promise<void> | undefined)?.catch?.(() => {}); // headless / denied: ignore
           return; // first click only captures
         }
         const a: Action | null = e.button === 0 ? 'attack' : e.button === 2 ? 'throw' : e.button === 1 ? 'lock' : null;

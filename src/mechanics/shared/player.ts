@@ -26,6 +26,7 @@ import type { Actor, AnimState, ProjectileLike, SimContext } from '../../core/co
 import type { Vec3 } from '../../core/math';
 import type { ShurikenFactory } from './enemy';
 import type { StealthProfile } from './perception';
+import { MOVE } from './tuning';
 
 /** Coarse locomotion mode of the motor — what combat needs to know. The motor may have finer internal states. */
 export type MotorMode =
@@ -65,8 +66,16 @@ export interface MotorView {
   center(): Vec3;
 }
 
-/** Modes in which a new attack may START. */
+/** Modes in which an attack may be in progress. */
 export const canAttackIn = (m: MotorMode): boolean => m === 'ground' || m === 'air' || m === 'swim';
+/**
+ * May a NEW attack (swipe, assassination) start right now? True in the attack modes, and also in the tail of a dodge
+ * roll (from MOVE.dodgeCancelFrom, after the i-frames): combat starts the action, and the motor — seeing a directive
+ * with `anim` during that tail — ends the roll on the same step (it does NOT call interrupt('dodge'/'parkour') for it).
+ * The air dash cannot be attack-cancelled.
+ */
+export const canStartAttack = (motor: Pick<MotorView, 'mode' | 'modeTime'>): boolean =>
+  canAttackIn(motor.mode) || (motor.mode === 'dodge' && motor.modeTime >= MOVE.dodgeCancelFrom - 1e-9);
 /** Modes in which a shuriken may be thrown (also while sliding, wall-running, climbing or hanging). */
 export const canThrowIn = (m: MotorMode): boolean => m !== 'dodge' && m !== 'airDash' && m !== 'mantle' && m !== 'hurt' && m !== 'dead';
 

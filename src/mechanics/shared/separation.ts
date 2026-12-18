@@ -10,6 +10,8 @@
 //     an enemy is the core defensive move;
 //   - dead actors, and actors the caller excludes, are ignored.
 // The push is a position correction expressed as a velocity for this step only — never add it to the actor's own vel.
+// Overlaps are resolved in one step (up to 14 m/s) and the inward part of the actor's own velocity is removed, so a
+// sprinting player cannot run through a ninja, and nobody can walk through the shogun.
 import type { Actor, CharacterKind, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { isPlayerActor } from './player';
@@ -19,19 +21,26 @@ export const BODY_WEIGHT: Record<CharacterKind, number> = { player: 1, ninja: 1,
 const passesThrough = (a: Actor): boolean => isPlayerActor(a) && a.motor.dodgeInvulnerable;
 
 export interface SeparationOptions {
-  /** Fraction of the overlap removed per second (default 14: an overlap is mostly gone in ~0.1 s). */
-  rate?: number;
-  /** Cap on the push speed, m/s (default 7). */
+  /** Fraction of an overlap removed per step by the yielding body (default 1: resolved at once, up to maxSpeed). */
+  stiffness?: number;
+  /** Cap on the push speed, m/s (default 14 — above sprint speed, so nobody runs through a body). */
   maxSpeed?: number;
   /** Extra actors to ignore (e.g. a target being assassinated, a squad-mate in the same lunge). */
   ignore?: (other: Actor) => boolean;
 }
 
-/** Horizontal push velocity (m/s) for `self` this step; {0,0,0} when nothing overlaps or `self` passes through. */
-export function separationPush(ctx: SimContext, self: Actor, opts: SeparationOptions = {}): Vec3 {
-  const out = { x: 0, y: 0, z: 0 };
+interface Contact {
+  /** Unit horizontal direction from the other body toward self. */
+  nx: number;
+  nz: number;
+  depth: number;
+  /** 0..1: the part of the correction that is mine (0 = I am much heavier and do not yield). */
+  yielding: number;
+}
+
+function contacts(ctx: SimContext, self: Actor, opts: SeparationOptions): Contact[] {
+  const out: Contact[] = [];
   if (!self.alive() || passesThrough(self)) return out;
-  const rate = opts.rate ?? 14;
   const sb = self.bounds();
   const sr = (sb.max.x - sb.min.x) / 2;
   const sw = BODY_WEIGHT[self.kind];
@@ -53,13 +62,20 @@ export function separationPush(ctx: SimContext, self: Actor, opts: SeparationOpt
       d = 1;
     }
     const ow = BODY_WEIGHT[o.kind];
-    const share = ow / (sw + ow); // how much of the correction is mine
-    const yielding = sw >= ow * 5 ? 0 : share; // I am much heavier: I do not move at all
-    const k = depth * rate * yielding;
-    out.x += (dx / d) * k;
-    out.z += (dz / d) * k;
+    out.push({ nx: dx / d, nz: dz / d, depth, yielding: sw >= ow * 5 ? 0 : ow / (sw + ow) });
   }
-  const max = opts.maxSpeed ?? 7;
+  return out;
+}
+
+/** Horizontal push velocity (m/s) for `self` this step; {0,0,0} when nothing overlaps or `self` passes through. */
+export function separationPush(ctx: SimContext, self: Actor, opts: SeparationOptions = {}): Vec3 {
+  const out = { x: 0, y: 0, z: 0 };
+  const k = (opts.stiffness ?? 1) / Math.max(ctx.dt, 1e-4);
+  for (const c of contacts(ctx, self, opts)) {
+    out.x += c.nx * c.depth * c.yielding * k;
+    out.z += c.nz * c.depth * c.yielding * k;
+  }
+  const max = opts.maxSpeed ?? 14;
   const l = Math.hypot(out.x, out.z);
   if (l > max) {
     out.x *= max / l;
@@ -69,12 +85,26 @@ export function separationPush(ctx: SimContext, self: Actor, opts: SeparationOpt
 }
 
 /**
- * Move `self`'s body by the separation push through physics (so nobody is pushed into a wall or off its ground
- * snapping). Call once per step before the actor's own moveAndCollide. Returns true when a push was applied.
+ * Make `self` solid against the bodies it overlaps. Call once per step BEFORE the actor's own moveAndCollide:
+ *   1. BLOCK: when `body.vel` is given, the part of the actor's own horizontal velocity that points INTO an overlapped
+ *      body it must yield to is removed (so running at a body stops at it instead of tunnelling through);
+ *   2. PUSH OUT: the body is moved by the separation push through physics (nobody is pushed into a wall).
+ * Returns true when a contact was resolved. A dodging player is unaffected and affects nobody.
  */
-export function applySeparation(ctx: SimContext, self: Actor, body: { pos: Vec3; radius: number; height: number }, grounded: boolean, opts: SeparationOptions = {}): boolean {
+export function applySeparation(ctx: SimContext, self: Actor, body: { pos: Vec3; vel?: Vec3; radius: number; height: number }, grounded: boolean, opts: SeparationOptions = {}): boolean {
+  const cs = contacts(ctx, self, opts);
+  if (cs.length === 0) return false;
+  if (body.vel) {
+    for (const c of cs) {
+      if (c.yielding === 0) continue;
+      const into = -(body.vel.x * c.nx + body.vel.z * c.nz); // > 0: moving toward the other body
+      if (into > 0) {
+        body.vel.x += c.nx * into;
+        body.vel.z += c.nz * into;
+      }
+    }
+  }
   const push = separationPush(ctx, self, opts);
-  if (push.x === 0 && push.z === 0) return false;
-  ctx.physics.moveAndCollide({ pos: body.pos, vel: push, radius: body.radius, height: body.height }, ctx.dt, { wasGrounded: grounded });
+  if (push.x !== 0 || push.z !== 0) ctx.physics.moveAndCollide({ pos: body.pos, vel: push, radius: body.radius, height: body.height }, ctx.dt, { wasGrounded: grounded });
   return true;
 }

@@ -24,7 +24,8 @@ export interface Stage {
   beginOverlay(): CanvasRenderingContext2D;
 }
 
-export function createStage(parent: HTMLElement = document.body): Stage {
+/** Pass `signal` to remove the canvases and the resize listener on teardown (HMR). Renderer disposal stays with the caller. */
+export function createStage(parent: HTMLElement = document.body, signal?: AbortSignal): Stage {
   const canvas = document.createElement('canvas');
   canvas.id = 'game';
   canvas.tabIndex = 0;
@@ -53,8 +54,9 @@ export function createStage(parent: HTMLElement = document.body): Stage {
       fn(stage.width, stage.height, stage.dpr);
     },
     applyCamera(rig) {
-      camera.position.set(rig.position.x, rig.position.y, rig.position.z);
-      camera.lookAt(rig.target.x, rig.target.y, rig.target.z);
+      const sh = rig.shake ?? { x: 0, y: 0, z: 0 };
+      camera.position.set(rig.position.x + sh.x, rig.position.y + sh.y, rig.position.z + sh.z);
+      camera.lookAt(rig.target.x + sh.x, rig.target.y + sh.y, rig.target.z + sh.z);
       if (camera.fov !== rig.fov) {
         camera.fov = rig.fov;
         camera.updateProjectionMatrix();
@@ -90,7 +92,8 @@ export function createStage(parent: HTMLElement = document.body): Stage {
     stage.dpr = dpr;
     for (const fn of listeners) fn(w, h, dpr);
   };
-  window.addEventListener('resize', resize);
+  window.addEventListener('resize', resize, { signal });
+  signal?.addEventListener('abort', () => { canvas.remove(); overlay.remove(); }, { once: true });
   resize();
   canvas.focus();
   return stage;
