@@ -87,9 +87,14 @@ describe('tuning envelope (discrete 60 Hz integration, see kinematics.ts)', () =
     expect(COMBAT.comboChainFrom).toBeGreaterThanOrEqual(COMBAT.swipes[0].startup + COMBAT.swipes[0].active - 1e-9);
     expect(MOVE.dodgeCancelFrom).toBeGreaterThanOrEqual(MOVE.dodgeIFrameEnd);
   });
-  it('a full combo deals 34 and kills a ninja; a ninja needs maxHp hits; spin poise outweighs swipes', () => {
-    expect(COMBAT.swipes.reduce((s, w) => s + w.damage, 0)).toBe(34);
-    expect(NINJA.hp).toBeLessThanOrEqual(34);
+  it('a full combo (34) nearly kills a ninja and a full-charge spin does; a ninja needs maxHp hits; spin poise outweighs swipes', () => {
+    const combo = COMBAT.swipes.reduce((s, w) => s + w.damage, 0);
+    expect(combo).toBe(34);
+    // the combo alone leaves at most one light swipe of health; combo + one swipe, or one full-charge spin, kills
+    expect(NINJA.hp).toBeGreaterThan(combo);
+    expect(NINJA.hp).toBeLessThanOrEqual(combo + COMBAT.swipes[0].damage);
+    expect(COMBAT.spin.damageMax).toBeGreaterThanOrEqual(NINJA.hp);
+    expect(Math.ceil(NINJA.hp / COMBAT.shurikenDamage)).toBe(COMBAT.shurikenMax);
     expect(PLAYER.maxHp / NINJA.slashDamage).toBe(5);
     expect(COMBAT.spin.poiseMax).toBeGreaterThan(3 * COMBAT.swipes[0].poise);
   });
@@ -633,7 +638,7 @@ describe('enemy seams', () => {
     throwShuriken(ctx, stubShuriken, { ownerId: p.id, faction: 'player', pos: p.center(), vel: { x: 0, y: 0, z: COMBAT.shurikenSpeed }, damage: COMBAT.shurikenDamage, poiseDamage: COMBAT.shurikenPoise, hitKind: 'shuriken' });
     for (let i = 0; i < 40; i++) sim.step(emptyInput(), FIXED_DT);
     expect(log.map((e) => e[0])).toEqual(expect.arrayContaining(['throw', 'projectileImpact', 'hit']));
-    expect(d.hp()).toBe(NINJA.hp - COMBAT.shurikenDamage);
+    expect(d.hp()).toBe(d.maxHp() - COMBAT.shurikenDamage); // the training dummy keeps its own fixed HP
     expect(poiseOf(d.log[0])).toBe(COMBAT.shurikenPoise);
   });
   it('a shuriken resolves its earliest impact: nearest body first, and a wall before a body behind it', () => {

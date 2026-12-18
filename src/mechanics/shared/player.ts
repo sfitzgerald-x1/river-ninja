@@ -65,9 +65,10 @@ export interface MotorView {
   /** Running on the water surface (mode stays 'ground'). Optional: motors without water never set it. */
   readonly skimming?: boolean;
   /**
-   * A jump press is buffered and will fire as soon as the directive allows a jump (MOVE.jumpBuffer). Combat must
-   * treat it like a jump press when deciding a jump-cancel, or the motor jumps while the swipe keeps running.
-   * Optional: motors without an input buffer never set it.
+   * A jump press is buffered and will STILL be valid through the upcoming motor step (the motor projects its buffer
+   * by the current dt: a press that expires during the next step reports false) — it fires as soon as the directive
+   * allows a jump (MOVE.jumpBuffer). Combat must treat it like a jump press when deciding a jump-cancel, or the motor
+   * jumps while the swipe keeps running. Optional: motors without an input buffer never set it.
    */
   readonly jumpBuffered?: boolean;
   /** Chest point: origin of melee wedges, thrown shurikens and line-of-sight checks. */

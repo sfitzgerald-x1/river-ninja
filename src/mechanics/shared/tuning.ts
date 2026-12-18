@@ -257,7 +257,7 @@ export const STEALTH = {
 } as const;
 
 export const NINJA = {
-  hp: 30,
+  hp: 40, // a 3-hit combo (34) leaves a sliver and the finisher knocks the ninja away; a full-charge spin (40) kills outright; five shurikens; assassinations always kill
   patrolSpeed: 2.2,
   investigateSpeed: 3.5,
   chaseSpeed: 7.5, // slower than the player's run (8.5): you can always disengage
@@ -304,7 +304,7 @@ export const NINJA = {
   throwHoldMax: 2.5, // s a thrower keeps its token while it has no line of sight
   trackGrace: 0.6, // s an alert ninja keeps heading for the player's last OBSERVED position (it may extrapolate the last observed velocity) before the lose-sight timer starts; it never reads the live position of an unperceived player
   meleeRearm: 0.8, // s before a ninja that just attacked may take a melee token again (rotates attackers)
-  hurtTime: 0.3,
+  hurtTime: 0.2,
   // after a light-hit flinch ends, light hits still damage but do not interrupt for this long (heavy hits always
   // stagger); a light hit during an active flinch does not restart it. Stops a combo from stun-locking a ninja.
   hurtImmunity: 0.5,
@@ -353,7 +353,7 @@ export const SHOGUN = {
     chainChance: 0.5, chainTelegraph: 0.55,
   },
   /** Overhead slam: sphere `radius` centred `reach` m in front, then a ground shockwave ring expanding from that point. */
-  slam: { telegraph: 0.9, active: 0.12, recover: 1.3, reach: 2.6, radius: 2.8, damage: 3, knockback: 9, range: 3.4, halfAngleDeg: 60, trauma: 0.55, secondRingDelay: 0.4, waveSpeed: 12, waveRange: 9, waveBand: 0.7, waveThickness: 0.8, waveDamage: 1 },
+  slam: { telegraph: 0.9, active: 0.12, recover: 1.3, reach: 2.6, radius: 2.8, damage: 3, damageEnraged: 3 /* slam damage in phase 3, by the phase snapshotted at the telegraph */, knockback: 9, range: 3.4, halfAngleDeg: 60, trauma: 0.55, secondRingDelay: 0.4, waveSpeed: 12, waveRange: 9, waveBand: 0.7, waveThickness: 0.8, waveDamage: 1 },
   /** Lunge: dashes along his yaw; capsule of `radius` from his chest to `reach` m ahead. Hitting a wall stuns him. */
   // rangeMax ≈ dashSpeed × dashTime + reach (6.75 + 2.6): he only thrusts when the dash can actually arrive.
   thrust: { telegraph: 0.55, dashSpeed: 15, dashTime: 0.45, recover: 0.8, wallStun: 1.2, reach: 2.6, radius: 1.2, damage: 2, knockback: 13, rangeMin: 5, rangeMax: 9, halfAngleDeg: 20 },
