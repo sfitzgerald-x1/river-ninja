@@ -1,0 +1,46 @@
+import type { DecorKind, Level, LevelPath } from '../../core/contract';
+import { Rng } from '../../core/math';
+import { Heightfield, terrainFromFn } from '../../core/terrain';
+import { makeTestLevel } from '../../core/testLevel';
+
+/** Same valley, vegetation seeds, stones and sun on both passes. Only the
+ * Level.paths input changes. The last 12 m are a paved forecourt. */
+export function walkStudy(bare: boolean): Level {
+  const level=makeTestLevel(), rng=new Rng(38942);
+  level.terrain=terrainFromFn(-48,-20,1,97,145,(x,z)=>
+    .17*Math.sin(.19*z)+.14*Math.sin(.36*x+.18*z)+.016*z+
+    Math.max(0,Math.abs(x)-9)**1.28*(.17+.06*Math.sin(z*.21)));
+  level.terrain.paint=level.terrain.heights.map(()=>1);
+  level.backdrop.fog=.008;
+  level.solids=[]; level.zones=[]; level.rivers=[]; level.forts=[]; level.decor=[];
+  const terrain=new Heightfield(level.terrain);
+  const point=(x:number,z:number)=>({x,y:terrain.height(x,z),z});
+  const place=(kind:DecorKind,x:number,z:number,scale:number,tag?:string)=>{
+    level.decor.push({id:level.decor.length+1,seed:rng.int(1,100000),pos:point(x,z),kind,scale,tag,yaw:rng.range(0,6.28)});
+  };
+  const center=(z:number)=>z<58 ? 1.55*Math.sin(z*.18)*Math.sin(Math.PI*z/58) : 0;
+  const earth:LevelPath={id:'approach',surface:'earth',main:true,width:3.9,
+    points:Array.from({length:37},(_,i)=>point(center(i*2-12),i*2-12))};
+  const court:LevelPath={id:'court',surface:'stone',main:true,width:10,points:[point(0,60),point(0,72)]};
+  if(!bare) level.paths=[earth,court];
+  for(let i=0;i<650;i++) {
+    const x=rng.range(-21,21), z=rng.range(-11,97);
+    if(Math.abs(x-center(z))<(z>54 && z<87 ? 11 : 2.65)) continue;
+    place(Math.abs(x)>13 && i%7===0?'pine':'bamboo',x,z,rng.range(.85,1.52));
+  }
+  for(let i=0;i<920;i++) {
+    const z=rng.range(-9,90), x=rng.range(-11,11);
+    place('grass',x,z,rng.range(.34,.82),i%8===0?'fern':undefined);
+  }
+  for(const side of [-1,1]) {
+    for(let z=-8;z<59;z+=rng.range(.46,1.26)) {
+      const size=rng.range(.23,.68);
+      place('rock',center(z)+side*(1.89+.4*size+rng.range(-.11,.1)),z,size,'path-edge');
+    }
+    place('stoneLantern',5.55*side,61,1.25);
+    place('maple',7.1*side,66,1.24);
+  }
+  place('blossom',-2.85,78,2.25);
+  place('campfire',1.65,75,1);
+  return level;
+}
