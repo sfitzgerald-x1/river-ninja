@@ -722,7 +722,7 @@ export const BANDIT = {
   visionRange: 18,
   hearingMul: 0.8,
   swing: { telegraph: 0.55, active: 0.12, recover: 0.7, range: 2.3, arcDeg: 150, damage: 1, cooldown: 1.4 },
-  maxWindups: 3, // per squad at once (poor discipline) — still spaced by the squad's slash spacing (0.25 s)
+  maxWindups: 2, // per squad at once = the squad's melee tokens (NINJA.meleeTokens); their sloppiness is the long tell, wide swing and flinching, not a third attacker. Spaced by the squad's slash spacing (0.25 s)
   noShuriken: true,
   sitStandUp: 0.8,
 } as const;
