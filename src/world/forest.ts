@@ -61,6 +61,9 @@ export interface GroveSpec {
   cz: number;
   rx: number;
   rz: number;
+  /** The grove's extent: an ellipse (default, a thin fringe toward its rim) or a box (full density up to its sides —
+   *  for a grove whose accept rule bounds it, e.g. a valley floor wall to wall). */
+  shape?: 'ellipse' | 'box';
   /** Authored paths carved through the grove besides the two meandering ones (e.g. the critical path). */
   paths?: [number, number][][];
   /** Width of the authored paths (default BAMBOO.pathWidth). */
@@ -206,7 +209,7 @@ export function bambooGrove(b: LevelBuilder, spec: GroveSpec, rng: Rng, allowed:
     const x = spec.cx + rng.range(-spec.rx, spec.rx);
     const z = spec.cz + rng.range(-spec.rz, spec.rz);
     const { u, v } = toLocal(x, z);
-    const rr = Math.hypot(u / L, v / S);
+    const rr = spec.shape === 'box' ? Math.max(Math.abs(u) / L, Math.abs(v) / S) : Math.hypot(u / L, v / S);
     const edge = 1 + 0.18 * (edgeNoise(x, z) * 2 - 1) - rr; // > 0 inside the (wobbly) ellipse
     let dn = Math.min(1, Math.max(0, noise(x, z) * 1.4 - 0.2)) * Math.min(1, Math.max(0, edge / 0.3));
     if (spec.flank && spec.lanes?.length) {

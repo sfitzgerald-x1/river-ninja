@@ -47,6 +47,9 @@ export const STONE_SIZE = 1.3;
 export const SPAWN_GROVE = { name: 'bamboo valley', cx: 56, cz: -300, rx: 52, rz: 152, zEnd: -165 } as const; // (the ellipse overruns both ends: its thin fringe lies outside the floor)
 /** The sakura glade: round, 24 m across — the only clearing on the road through the bamboo. */
 export const GLADE = { x: SPAWN_AXIS.to[0], z: SPAWN_AXIS.to[1], r: 12 } as const;
+/** The reveal's river-bank clearing (cut 1A-2b): the last 20 m of the bamboo road before the reveal open onto the river —
+ *  no canes within `bank` m of the river's bank there; grass, reeds and a few rocks instead. */
+export const REVEAL_CLEARING = { z0: SPAWN_GROVE.zEnd - 20, bank: 6 } as const;
 /** The view corridor out of the spawn (x/z lines; no cane within `half` m, denser bamboo beyond): to the fire and to
  *  the sakura's trunk. */
 /** The spawn camera (core's rig at the spawn pose: 6.3 m behind the player, 3.1 m over the feet) and the sight lines the
@@ -472,7 +475,7 @@ function vergePlanting(b: LevelBuilder, rng: Rng): { plants: number; canes: numb
             const [x, z] = at(edge + rng.range(0.8, 1.8));
             const h = rng.range(3, 6.5);
             const scale = r3(h / DECOR_SIZE.bamboo.h);
-            if (bad(x, z, 0.5) || near(x, z, BAMBOO.spacing[0] + 0.05) > 0 || blocksSight(x, z, h, scale)) continue;
+            if (bad(x, z, 0.5) || inRevealClearing(b, x, z) || near(x, z, BAMBOO.spacing[0] + 0.05) > 0 || blocksSight(x, z, h, scale)) continue;
             // the density cap holds with it: ≤ 0.7 canes per m² in every 4 × 4 m window round it
             const local: { x: number; z: number }[] = [{ x, z }];
             for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) for (const c of grid.get(`${Math.floor(x / 2) + i},${Math.floor(z / 2) + j}`) ?? []) if (Math.abs(c.x - x) < 4.5 && Math.abs(c.z - z) < 4.5) local.push(c);
@@ -879,6 +882,30 @@ function wetAt(b: LevelBuilder, x: number, z: number, margin = 0.4): boolean {
   return false;
 }
 
+/** In the reveal's river-bank clearing: the last 20 m of the road, within REVEAL_CLEARING.bank m (+ r) of the bank. */
+function inRevealClearing(b: LevelBuilder, x: number, z: number, r = 0): boolean {
+  if (z < REVEAL_CLEARING.z0 - r) return false;
+  const rv = riverAt(b, x, z);
+  return rv.d < rv.half + REVEAL_CLEARING.bank + r;
+}
+
+/** The reveal's river bank: grass and reeds along the water, a few rocks (decor; the rock rule: ≤ 0.5 m, no collider). */
+function revealBank(b: LevelBuilder, rng: Rng): void {
+  const near = (x: number, z: number) => roadDistXZ(x, z) < 2.4 || nearSolid(b, x, z, 0.4) || wetAt(b, x, z, 0.2) || b.hf.slopeDeg(x, z) > 32;
+  let rocks = 0;
+  jitterGrid(rectXZ(20, REVEAL_CLEARING.z0, 60, SPAWN_GROVE.zEnd + 2), 1.6, rng, (x, z) => {
+    if (!inRevealClearing(b, x, z) || near(x, z)) return;
+    const rv = riverAt(b, x, z);
+    const fromBank = rv.d - rv.half;
+    if (fromBank < 1.6 && rng.next() < 0.7) b.decorAt('grass', x, z, { tag: 'reed', scale: rng.range(0.9, 1.4), yaw: rng.range(0, Math.PI * 2) });
+    else if (rng.next() < 0.45) b.decorAt('grass', x, z, { scale: rng.range(0.6, 1.0), yaw: rng.range(0, Math.PI * 2) });
+    else if (rocks < 6 && rng.next() < 0.08) {
+      rocks++;
+      b.decorAt('rock', x, z, { tag: 'bank', scale: rng.range(0.25, 0.45), yaw: rng.range(0, Math.PI * 2) });
+    }
+  });
+}
+
 /** The road grove's thicket zones: per 4 m band of the valley, one zone each side of the road from the canes' outer
  *  edge to the road's rock line (half width + 0.3 m), split round the glade and any solid; the road and the glade
  *  stay open. Returns the zones' footprints (the foliage keeps off them). */
@@ -926,9 +953,18 @@ function roadThickets(b: LevelBuilder, g: BambooGrove): ReturnType<typeof rectXZ
         let tr = b.terrainRange(r);
         // where the floor rises to a wall's foot, give up the outer metres (the side away from the road) until the
         // patch follows the ground (≤ 3 m of relief under it)
+        // (… or from the inner side where the low ground is there: a bank dropping to the river)
         while (tr.max - tr.min > 3 && r.x1 - r.x0 > 2) {
-          r = outer < 0 ? rectXZ(r.x0 + 1, r.z0, r.x1, r.z1) : rectXZ(r.x0, r.z0, r.x1 - 1, r.z1);
-          tr = b.terrainRange(r);
+          const a = rectXZ(r.x0 + 1, r.z0, r.x1, r.z1);
+          const c = rectXZ(r.x0, r.z0, r.x1 - 1, r.z1);
+          const ta = b.terrainRange(a);
+          const tc = b.terrainRange(c);
+          const ra = ta.max - ta.min;
+          const rc = tc.max - tc.min;
+          // the outer side by preference (ties), the other when it lowers the relief more
+          const takeA = outer < 0 ? ra <= rc : ra < rc;
+          r = takeA ? a : c;
+          tr = takeA ? ta : tc;
         }
         const n = canes.filter((c) => c.x >= r.x0 && c.x <= r.x1 && c.z >= r.z0 && c.z <= r.z1).length;
         if (n >= 2 && tr.max - tr.min <= 3) pieces.push({ r, outer });
@@ -1150,6 +1186,8 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
       cz: SPAWN_GROVE.cz,
       rx: SPAWN_GROVE.rx,
       rz: SPAWN_GROVE.rz,
+      // (the floor is bounded by the accept rule below — wall to wall, gate to reveal — so no thinning fringe inside it)
+      shape: 'box',
       paths: [road],
       pathWidth: 3.6,
       clearings: [{ ...GLADE }],
@@ -1164,10 +1202,11 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
     },
     rng,
     // the valley floor only: between the gate and the river opening, below the walls' feet, off water and solids
-    (x, z, R) => z > SPAWN_GATE.z1 + 0.6 + R && z < SPAWN_GROVE.zEnd + 1 - R && b.th(x, z) <= floorTop(z) && b.hf.slopeDeg(x, z) <= 32 && !nearSolid(b, x, z, R + 0.4) && !wetAt(b, x, z, 1.0),
+    (x, z, R) => z > SPAWN_GATE.z1 + 0.6 + R && z < SPAWN_GROVE.zEnd + 1 - R && b.th(x, z) <= floorTop(z) && b.hf.slopeDeg(x, z) <= 32 && !nearSolid(b, x, z, R + 0.4) && !wetAt(b, x, z, 1.0) && !inRevealClearing(b, x, z, R),
     60000, // (the grove now spans the whole 270 m valley floor)
   );
   const thick = roadThickets(b, grove);
+  revealBank(b, new Rng(seed * 211 + 5));
   mark('bamboo');
   // the worn earth paths are edged with small stones (decor, no collider) on both sides; the verge is planted
   pathEdgeRocks(b, new Rng(seed * 131 + 17));

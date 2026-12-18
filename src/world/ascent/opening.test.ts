@@ -4,12 +4,32 @@
 // along the path · … · random structures … incomplete … Houses/walls should only exist if they are complete."
 import { describe, expect, it } from 'vitest';
 import { PhysicsWorld } from '../../core/physics';
-import { buildAscent, GLADE, SPAWN_GROVE } from './build';
+import { buildAscent, GLADE, REVEAL_CLEARING, SPAWN_GROVE } from './build';
 import { ascentOf } from './memo';
 import { reachClosure } from './closure';
 import { SPAWN_GATE } from './layout';
 import { structureProblems } from './validate';
 
+/** Distance (m) from (x, z) to the nearest flowing river's bank (negative in the water). */
+function bankDist(level: ReturnType<typeof buildAscent>, x: number, z: number): number {
+  let best = Infinity;
+  for (const r of level.rivers) {
+    if (!(r.flow > 0)) continue;
+    for (let i = 1; i < r.points.length; i++) {
+      const a = r.points[i - 1];
+      const c = r.points[i];
+      const ex = c.x - a.x;
+      const ez = c.y - a.y;
+      const L2 = ex * ex + ez * ez || 1;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.y) * ez) / L2));
+      const half = (r.widths[i - 1] + (r.widths[i] - r.widths[i - 1]) * t) / 2;
+      best = Math.min(best, Math.hypot(x - (a.x + ex * t), z - (a.y + ez * t)) - half);
+    }
+  }
+  return best;
+}
+/** The top of the valley sides' walkable toe over the road (m). */
+const TOE_TOP = 5;
 const roadOf = (level: ReturnType<typeof buildAscent>) => level.paths!.find((p) => p.id === 'grove')!;
 /** Distance (x/z) from the road's centre line and the road's height there. */
 function nearRoad(level: ReturnType<typeof buildAscent>, x: number, z: number): { d: number; y: number } {
@@ -47,7 +67,7 @@ describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
     expect(cl.reachedIn(dom).filter((n) => n.z < SPAWN_GATE.z0).length).toBe(0);
   });
 
-  it('the valley floor: from the spawn the reach closure (MOTOR_REACH) reaches nothing up on the valley walls; the bamboo covers ≥ 95 % of the floor beside the road and the glade', { timeout: 120_000 }, () => {
+  it('the valley floor: from the spawn the reach closure (MOTOR_REACH) reaches nothing above the walkable toe of the valley sides (nothing behind the gate); the bamboo covers ≥ 95 % of the floor beside the road and the glade', { timeout: 120_000 }, () => {
     const level = ascentOf(1);
     const sp = level.spawns.player;
     const dom = { x0: 0, z0: SPAWN_GATE.z0 - 4, x1: 110, z1: SPAWN_GROVE.zEnd };
@@ -65,8 +85,10 @@ describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
       const r = nearRoad(level, n.x, n.z);
       const over = n.y - r.y;
       if (over > worst.y) worst = { y: over, x: n.x, z: n.z };
-      // (the great sakura's trunk top and branch are the glade's perch, 4.6 m)
-      if (over > 3 && !(n.solid && n.solid.tag === 'trunk')) high++;
+      // the valley sides are a walkable talus TOE (the terrain coder's band: 30–45°, 3–4 m; with the motor's footing the
+      // real player stands up to ≈ 3.4 m over the road there — the review's gate stand points) under a hillside it slides
+      // off: nothing reached may be above the toe band (5 m over the road)
+      if (over > TOE_TOP && !(n.solid && n.solid.tag === 'trunk')) high++;
     }
     // the floor: every reached ground cell; the bamboo's thicket zones cover it outside the road (its half width + 2.5 m)
     // and the glade
@@ -85,15 +107,30 @@ describe('cut 1A: the opening stretch (spawn → the first fort)', () => {
       // (the river runs inside the valley now: its water and the metre of bank beside it are not floor — a thicket is
       // never over water)
       if ([[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => phys.waterAt(n.x + dx, n.z + dz))) continue;
+      // (the reveal's river-bank clearing is open by design — the last 20 m, within 6 m of the bank)
+      if (n.z >= REVEAL_CLEARING.z0 && bankDist(level, n.x, n.z) < REVEAL_CLEARING.bank) continue;
+      // (the toe is not floor: the floor is the valley bottom, ≤ 30° and within 1.5 m of the road's height)
+      if (phys.terrain.slopeDeg(n.x, n.z) > 30 || n.y - r.y > 1.5) continue;
       floor++;
       if (thickets.some((t) => n.x >= t.box.min.x && n.x <= t.box.max.x && n.z >= t.box.min.z && n.z <= t.box.max.z)) covered++;
       else miss.set(`${Math.floor(n.x / 10) * 10},${Math.floor(n.z / 10) * 10}`, (miss.get(`${Math.floor(n.x / 10) * 10},${Math.floor(n.z / 10) * 10}`) ?? 0) + 1);
     }
     if (covered / floor < 0.95) console.log(`uncovered floor (10 m bins): ${[...miss].sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, v]) => `${k}:${v}`).join(' ')}`);
-    console.log(`opening: ${nodes.length} reached cells from the spawn; behind the gate ${behind}; above the road + 3 m ${high} (highest ${worst.y.toFixed(1)} m at (${worst.x.toFixed(1)}, ${worst.z.toFixed(1)})); floor beside the road ${floor} cells, thicket-covered ${((covered / floor) * 100).toFixed(1)} %`);
+    console.log(`opening: ${nodes.length} reached cells from the spawn; behind the gate ${behind}; above the toe band (road + ${TOE_TOP} m) ${high} (highest ${worst.y.toFixed(1)} m at (${worst.x.toFixed(1)}, ${worst.z.toFixed(1)})); floor beside the road ${floor} cells, thicket-covered ${((covered / floor) * 100).toFixed(1)} %`);
     if (behind) console.log(`behind the gate: ${behindAt.join(' | ')}`);
+    expect(behind).toBe(0);
     expect(high).toBe(0);
     expect(covered / floor).toBeGreaterThanOrEqual(0.95);
+  });
+
+  it('the reveal opens onto the river: no cane within 6 m of the bank in the last 20 m before the reveal; reeds and grass there', { timeout: 30_000 }, () => {
+    const level = ascentOf(1);
+    const canes = level.decor.filter((d) => d.kind === 'bamboo' && d.pos.z >= REVEAL_CLEARING.z0 && d.pos.z <= SPAWN_GROVE.zEnd + 2 && bankDist(level, d.pos.x, d.pos.z) < REVEAL_CLEARING.bank - 0.05);
+    expect(canes.map((c) => `(${c.pos.x.toFixed(1)}, ${c.pos.z.toFixed(1)})`)).toEqual([]);
+    const reeds = level.decor.filter((d) => d.kind === 'grass' && d.tag === 'reed' && d.pos.z >= REVEAL_CLEARING.z0 && d.pos.z <= SPAWN_GROVE.zEnd + 2);
+    const rocks = level.decor.filter((d) => d.kind === 'rock' && d.tag === 'bank');
+    console.log(`reveal bank: ${reeds.length} reeds, ${rocks.length} rocks`);
+    expect(reeds.length).toBeGreaterThan(8);
   });
 
   it('the glade is the only clearing on the road: no open stretch longer than 6 m beside the road outside it (canes within 6 m of the road every 6 m)', { timeout: 30_000 }, () => {

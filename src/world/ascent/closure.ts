@@ -11,9 +11,24 @@ import { box3, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { ASCENT } from './layout';
 
-/** MOTOR_REACH (src/mechanics/shared/motorReach.ts, mirrored): ≤ 7.5 m up from the last stood surface; 18 m across when
- *  the landing is ≤ 2 m higher, 14 m when higher; thin stems (faces < 1.2 m) are only landed on (double jump ≤ 3.5 m). */
-export const REACH = { up: 7.5, across: 18, acrossUp: 14, flatRise: 2, stem: 1.2, landOn: 3.5 } as const;
+/** MOTOR_REACH (src/mechanics/shared/motorReach.ts, mirrored), calibrated on the real motor (cut 1A-2b: the A1 chains
+ *  driven edge by edge):
+ *  - landing ON a surface (terrain or a top): ≤ landOn 3.5 m up (the double jump), across ≤ 17 m on the level (the
+ *    sprint + double jump + dash, comfortable) less 2 m per metre up;
+ *  - higher only onto a SOLID's edge: a ledge grab ≤ 5.98 m up from ≤ grabAcross 8 m, or a run-up / kick ladder ≤ 6.61 m
+ *    from ≤ 4 m (beside the face) — terrain is never grabbed: a steep bank is walked (cell by cell) or not at all;
+ *  - the across-distance depends on the RUN-UP behind the launch (walkable straight ground along the launch direction):
+ *    ≤ 9 m with under 4 m, 17 m with ≥ 8 m (acrossFor), over hazards the same as over ground;
+ *  - thin stems (faces < 1.2 m) are only landed on. */
+export const REACH = { up: 6.61, across: 17, acrossShort: 9, runFull: 8, runShort: 4, perRise: 2, landOn: 3.5, grab: 5.98, grabAcross: 8, wallAcross: 4, stem: 1.2 } as const;
+
+/** Interim (until MOTOR_REACH.air): the level across-distance for a run-up of `run` m — 9 m under 4 m, 17 m from 8 m,
+ *  linear between; the same over water / hazards as over ground (air does not care what is below). */
+export function acrossFor(run: number): number {
+  if (run >= REACH.runFull) return REACH.across;
+  if (run <= REACH.runShort) return REACH.acrossShort;
+  return REACH.acrossShort + ((run - REACH.runShort) / (REACH.runFull - REACH.runShort)) * (REACH.across - REACH.acrossShort);
+}
 const C = 1; // cell size (m)
 
 export interface Rect {
@@ -121,8 +136,8 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
    * and every solid there except u's and v's own, their tops ≤ u.y + REACH.up (a landing higher than u lowers that
    * ceiling by the climb still to do).
    */
-  const clear = (u: CNode, v: CNode) => {
-    const ceil = u.y + REACH.up;
+  const clear = (u: CNode, v: CNode, maxUp: number) => {
+    const ceil = u.y + maxUp;
     const d = Math.hypot(v.x - u.x, v.z - u.z);
     const n = Math.max(1, Math.ceil(d / 0.25));
     for (let i = 1; i < n; i++) {
@@ -138,6 +153,40 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
       }
     }
     return true;
+  };
+  /** Run-up behind node u along the launch direction (dx, dz) (unit): straight walkable ground (or u's own top) at
+   *  u's height, up to REACH.runFull; cached per node × 16 directions. */
+  const runCache = new Map<number, number>();
+  const runUp = (ui: number, dx: number, dz: number): number => {
+    const b = (Math.round((Math.atan2(dx, dz) / (Math.PI * 2)) * 16) + 16) % 16;
+    const key = ui * 16 + b;
+    const hit = runCache.get(key);
+    if (hit !== undefined) return hit;
+    const a = (b / 16) * Math.PI * 2;
+    const ux = Math.sin(a);
+    const uz = Math.cos(a);
+    const u = nodes[ui];
+    let run = 0;
+    let py = u.y;
+    for (let t = 0.5; t <= REACH.runFull + 1e-6; t += 0.5) {
+      const x = u.x - ux * t;
+      const z = u.z - uz * t;
+      let y: number;
+      if (u.solid) {
+        const bx = u.solid.box;
+        if (x < bx.min.x || x > bx.max.x || z < bx.min.z || z > bx.max.z) break;
+        y = bx.max.y;
+      } else {
+        const g = phys.groundHeight(x, z, py + 0.5);
+        y = g.y;
+        if (Math.abs(y - py) > 0.45 || phys.terrain.slopeDeg(x, z) > MAX_WALK_SLOPE_DEG) break;
+      }
+      if (inHazard(x, z, y) || !phys.isFree(box3(x - 0.3, y + 0.35, z - 0.3, x + 0.3, y + 1.6, z + 0.3))) break;
+      run = t;
+      py = y;
+    }
+    runCache.set(key, run);
+    return run;
   };
   while (queue.length) {
     const ui = queue.pop()!;
@@ -160,11 +209,18 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
           const climb = !!v.solid?.climbable && h <= 3 && u.y >= v.solid.box.min.y - 1 && u.y <= v.solid.box.max.y;
           if (!climb) {
             if (dy > REACH.up) continue;
-            // across: 18 m when the landing is ≤ 2 m higher (sprint + double jump + dash), 14 m when higher
-            if (h > (dy <= REACH.flatRise ? REACH.across : REACH.acrossUp)) continue;
-            // a thin stem (a face < 1.2 m: posts, trunks) is no run-up or grab surface: only landed on (≤ 3.5 m up)
-            if (v.solid && Math.min(v.solid.box.max.x - v.solid.box.min.x, v.solid.box.max.z - v.solid.box.min.z) < REACH.stem && dy > REACH.landOn) continue;
-            if (!clear(u, v)) continue;
+            const stem = !!v.solid && Math.min(v.solid.box.max.x - v.solid.box.min.x, v.solid.box.max.z - v.solid.box.min.z) < REACH.stem;
+            if (dy <= REACH.landOn) {
+              // landed on: across the run-up's reach less 2 m per metre up
+              const less = REACH.perRise * Math.max(0, dy);
+              if (h > REACH.across - less) continue;
+              if (h > REACH.acrossShort - less && h > acrossFor(runUp(ui, (v.x - u.x) / h, (v.z - u.z) / h)) - less) continue;
+            } else {
+              // higher: only a solid's edge (not terrain, not a thin stem) — a ledge grab, or a run-up / kicks beside it
+              if (!v.solid || stem) continue;
+              if (!(dy <= REACH.grab && h <= REACH.grabAcross) && !(h <= REACH.wallAcross)) continue;
+            }
+            if (!clear(u, v, Math.max(REACH.landOn, dy) + 1)) continue;
           }
           reached[vi] = 1;
           parent[vi] = ui;
