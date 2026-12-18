@@ -567,13 +567,13 @@ describe('S9 — a respawn cancels the attack', () => {
     expect(squadFor(w.sim.physics, 1).throwers.has(900)).toBe(false);
   });
 
-  it('a teleport (> 6 m in one step) without any event is detected the same way', () => {
+  it('a PERCEIVED teleport (> 6 m between two perceived samples) without any event is detected the same way (v4.1 S5a: an unperceived one is not)', () => {
     const w = setup([spawn(900, at(-10, 0, 6), PI)], at(-10, 0, 4.5));
     w.run(0.1);
     const n = w.ninjas[0];
     n.notice(w.ctx(), w.player.pos, 'group');
     for (let i = 0; i < 120 && w.events('enemyTelegraph').length === 0; i++) w.step();
-    w.player.pos.x = -30; // moved by something that emits nothing
+    w.player.pos.z = -3; // moved by something that emits nothing — straight back, still in its view
     w.step();
     expect(n.debug().action).not.toBe('windup');
     expect(squadFor(w.sim.physics, 1).melee.has(900)).toBe(false);

@@ -6,7 +6,7 @@ import type { Rig } from './pose';
 import type { Bow } from './bow';
 
 const up = new T.Vector3(0, 1, 0);
-const supports = new Map<Costume, Float32Array[]>();
+const supports = new Map<Costume | 'player', Float32Array[]>();
 const hip = joints.indexOf('hips'),
   chest = joints.indexOf('chest'),
   hood = joints.indexOf('hood');
@@ -14,10 +14,10 @@ const hip = joints.indexOf('hips'),
 // Keep the exact silhouette in socket-local coordinates. The hip panels,
 // hat brim and bow can all extend much further than the skin. Group once
 // per costume so projecting a plane only takes one dot product per point.
-function points(role: Costume, geometry?: T.BufferGeometry) {
+export function costumePoints(role: Costume | 'player', geometry?: T.BufferGeometry) {
   const cached = supports.get(role);
   if (cached) return cached;
-  const g = geometry ?? model('ninja', role);
+  const g = geometry ?? (role === 'player' ? model('player') : model('ninja', role));
   const groups: number[][] = joints.map(() => []);
   const { position, swatch } = g.attributes;
   for (let i = 0; i < position.count; i++) {
@@ -27,6 +27,18 @@ function points(role: Costume, geometry?: T.BufferGeometry) {
   if (!geometry) g.dispose();
   supports.set(role, packed);
   return packed;
+}
+
+export function panelFloor(matrix: T.Matrix4, pts: Float32Array, n: T.Vector3) {
+  const m = matrix.elements;
+  if (!(m[0] || m[1] || m[2])) return Infinity;
+  const x = n.x * m[0] + n.y * m[1] + n.z * m[2];
+  const y = n.x * m[4] + n.y * m[5] + n.z * m[6];
+  const z = n.x * m[8] + n.y * m[9] + n.z * m[10];
+  const d = n.x * m[12] + n.y * m[13] + n.z * m[14];
+  let min = Infinity;
+  for (let i = 0; i < pts.length; i += 3) min = Math.min(min, d + x * pts[i] + y * pts[i + 1] + z * pts[i + 2]);
+  return min;
 }
 
 export class GroundFit {
@@ -41,7 +53,7 @@ export class GroundFit {
   private panels = [hip, chest, hood].map((index) => ({ index, folded: new T.Matrix4() }));
 
   constructor(role: Costume, geometry?: T.BufferGeometry) {
-    this.support = points(role, geometry);
+    this.support = costumePoints(role, geometry);
   }
 
   reset() {
@@ -105,16 +117,8 @@ export class GroundFit {
       rig.parts.hips.matrixWorld.elements[13] - 0.115,
       delta + rig.skinFloor(n),
     );
-    for (let j = 0; j < this.support.length; j++) {
-      const m = rig.matrices[j].elements,
-        pts = this.support[j];
-      if (!pts.length || !(m[0] || m[1] || m[2])) continue;
-      const x = n.x * m[0] + n.y * m[1] + n.z * m[2];
-      const y = n.x * m[4] + n.y * m[5] + n.z * m[6];
-      const z = n.x * m[8] + n.y * m[9] + n.z * m[10];
-      const d = n.x * m[12] + n.y * m[13] + n.z * m[14] + delta;
-      for (let i = 0; i < pts.length; i += 3) min = Math.min(min, d + x * pts[i] + y * pts[i + 1] + z * pts[i + 2]);
-    }
+    for (let j = 0; j < this.support.length; j++)
+      min = Math.min(min, delta + panelFloor(rig.matrices[j], this.support[j], n));
     // Clearance is a constraint, not an animation weight. Even a barely
     // tilted costume must clear the uphill edge at its displayed position.
     const lift = Math.max(0, 0.004 - min) / Math.max(0.1, this.normal.y);

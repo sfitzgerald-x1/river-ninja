@@ -1956,6 +1956,12 @@ export class Motor implements MotorView {
   }
 
   private mantleStep(k: Ctl): void {
+    if (this.mantlePath.length < 2) {
+      // (M-CRASH: never index an empty route — no move under way: ordinary air physics)
+      this.mantlePath = [];
+      this.setMode('air');
+      return this.airStep(k);
+    }
     const T = this.mantleDur;
     const t = clamp(this.modeTime / T, 0, 1);
     const path = this.mantlePath;
@@ -2064,6 +2070,7 @@ export class Motor implements MotorView {
   private pathAt(s: number): Vec3 {
     const p = this.mantlePath;
     const c = this.mantleCum;
+    if (p.length === 0) return { ...this.pos }; // (M-CRASH: never index an empty route)
     for (let i = 1; i < p.length; i++) {
       if (s <= c[i] + EPS || i === p.length - 1) {
         const seg = c[i] - c[i - 1];
@@ -2576,6 +2583,7 @@ export class Motor implements MotorView {
   private trySpeedMantle(L: Ledge, k: Ctl, vin: Vec3): boolean {
     const entry = lenXZ(vin);
     if (!this.tryMantle(L, k)) return false;
+    if (this.mode !== 'mantle' || this.mantlePath.length < 2) return true; // (M-CRASH: done / aborted on its first step)
     this.mantleDur = LOCAL.speedMantleTime;
     if (this.mantleExit.x === 0 && this.mantleExit.z === 0) return true; // (a perch: arrive standing)
     const fwd = { x: -L.normal.x, y: 0, z: -L.normal.z };
@@ -2834,7 +2842,7 @@ export class Motor implements MotorView {
 
   private tryMantle(L: Ledge, k: Ctl, vault = false, exitSpeed: number = MOVE.mantleExitSpeed): boolean {
     const path = this.planPath(L.dest, L.top + LOCAL.mantleClearance, L.normal, L.destH);
-    if (!path) return false; // (planPath's samples are checked against hazard zones too: pathFree)
+    if (!path || path.length < 2) return false; // (planPath's samples are checked against hazard zones too: pathFree)
     // an occupied landing (where the move ENDS — beyond the wall for a vault): no vault / mantle, just collide / hang
     if (this.occupied(L.dest, L.destH) || this.occupied(path[path.length - 1], L.destH)) return false;
     this.mantlePath = path;
@@ -2943,7 +2951,9 @@ export class Motor implements MotorView {
       if (this.tryMantle(L, k, true, exit)) {
         // SPEED VAULT (plan §9.3): at ≥ run speed the vault takes as long as the entry speed needs to cover it, so the
         // horizontal speed never drops (a thin fence or rail goes by in one quick arc); slower approaches as before
-        if (fast) {
+        // (M-CRASH: tryMantle runs the move's FIRST step at once — it can already have completed or aborted, which
+        //  clears mantlePath; only a vault still under way gets its duration)
+        if (fast && this.mode === 'mantle' && this.mantlePath.length >= 2) {
           const p = this.mantlePath;
           const horiz = Math.hypot(p[p.length - 1].x - p[0].x, p[p.length - 1].z - p[0].z);
           this.mantleDur = clamp(horiz / speed, LOCAL.vaultMinTime, MOVE.vaultTime);

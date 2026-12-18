@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { GroundFit } from './ground';
+import { DeathFall } from './fall';
 import { UpperBlend } from './upper';
 import {
   BODY_SIZE,
@@ -159,6 +160,7 @@ export class Rig {
   private clock = 0;
   private boss: boolean;
   private master: boolean;
+  readonly fall?: DeathFall;
   private disciplines?: Disciplines;
   readonly motion?: Motion;
   private reach: { joint: T.Object3D; limit: number }[] = [];
@@ -261,7 +263,10 @@ export class Rig {
               ? 0.934
               : 0.901;
     for (const bone of body.skeleton.bones) this.nodes[bone.name] = bone;
-    if (kind === 'player') this.upper = new UpperBlend(this.nodes.spine_01);
+    if (kind === 'player') {
+      this.upper = new UpperBlend(this.nodes.spine_01);
+      this.fall = new DeathFall(body.geometry, geometry);
+    }
     if (variant === 'heavy') {
       this.scale = 1.099;
       this.heavy = new Heavy(this.nodes);
@@ -340,6 +345,7 @@ export class Rig {
   }
   private choose(v: CharacterView, right: boolean) {
     const a = v.anim;
+    if (this.fall?.active) return this.fall.clip;
     if (strafing(v)) return 'Sword_Idle';
     if (this.heavy && a !== 'dead' && a !== 'assassinated')
       return a === 'walk' || a === 'run' ? 'Walk_Loop' : 'Idle_Loop';
@@ -427,7 +433,8 @@ export class Rig {
       this.closing = this.ground?.approach(v, this.groundSampler) ?? -v.vel.y;
       this.landing += clamp(smoothstep(3, 8, this.closing) - this.landing, -limit, limit);
     } else this.flight = this.landing = 0;
-    if (stroke(a)) seconds = 0.15;
+    if (this.fall?.active) seconds = this.fall.seconds;
+    else if (stroke(a)) seconds = 0.15;
     else if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
     else if (a === 'wallCling') seconds = 0;
     // Strike with the hips still low. Slide_Exit ends in a running stride;
@@ -479,7 +486,7 @@ export class Rig {
     const changed = this.active?.getClip() !== clip;
     if (changed || this.blended) {
       for (const { bone, from, pos, raw, rawPos } of this.blend) {
-        if (changed) {
+        if (changed && !this.fall?.active) {
           from.copy(bone.quaternion);
           pos.copy(bone.position);
         }
@@ -516,6 +523,7 @@ export class Rig {
     }
     // A delayed render may sample the action for the first time at impact.
     if (a === 'swipe' || a === 'airSwipe' || a === 'dropAttack') this.fade = Math.max(this.fade, Math.min(1, p / 0.16));
+    if (this.fall?.active) this.fade = this.fall.weight;
     const act = this.active!;
     act.time =
       name.endsWith('_Loop') || (name === 'Sword_Idle' && a !== 'alerted')
@@ -777,7 +785,16 @@ export class Rig {
   }
   pose(v: CharacterView, dt: number) {
     // A repeated hit-stop sample must not spend another frame of catch-up.
-    if (dt === 0 && this.upper?.held(v)) return;
+    if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
+    // Snapshot *before* undoing the previous frame's IK, parkour bank,
+    // weapon overlay and contact offsets. Reuse the mixer's fade buffers.
+    if (this.fall && v.anim === 'dead' && !this.fall.active && this.active) {
+      this.fall.capture(this, v.animTime);
+      for (const { bone, from, pos } of this.blend) {
+        from.copy(bone.quaternion);
+        pos.copy(bone.position);
+      }
+    }
     this.upper?.begin(v, this, dt);
     this.contacts.restore();
     this.heavy?.restore();
@@ -804,7 +821,11 @@ export class Rig {
     const run = a === 'wallRun',
       climb = cling || a === 'climb' || a === 'wallRunUp' || a === 'wallSlide' || a === 'ledgeHang' || a === 'shimmy';
     const right = !!n && n.x * Math.cos(v.yaw) - n.z * Math.sin(v.yaw) > 0;
-    this.yaw = v.yaw;
+    if (this.fall?.active) {
+      this.scene.quaternion.identity();
+      this.parts.hips.rotation.y = 0;
+    }
+    this.yaw = this.fall?.update(v) ?? v.yaw;
     if (n && (run || climb)) this.yaw = yawOf(n) + (run ? ((right ? -1 : 1) * Math.PI) / 2 : Math.PI);
     if (cling) this.launchYaw = this.clingYaw = this.yaw;
     else if (a !== 'wallJump') this.clingYaw = undefined;
@@ -892,9 +913,9 @@ export class Rig {
     }
     // Crouched throws and silent kills can start under a low ceiling.
     // Solve the legs before applying non-uniform vertical compression.
-    const lowPlayer = v.kind === 'player' && v.height < 1.35;
+    const lowPlayer = v.kind === 'player' && v.height < 1.35 && !this.fall?.active;
     if (lowPlayer) this.contacts.plant(v, this.nodes, this.yaw, false, this.fade, dt);
-    if (v.height < 1.35 && !swept) {
+    if (v.height < 1.35 && !swept && !this.fall?.active) {
       // A rolling ninja can be supported by the shoulder or hood. Never pull
       // those below the floor just because the soles are above the head.
       const sole = this.support(this.lib.sole, this.wallAxis.copy(up).negate());
@@ -967,7 +988,15 @@ export class Rig {
     )
       (this.disciplines ??= new Disciplines()).pose(v, this, this.contacts, this.scale);
     if (this.master && this.drawn && a !== 'levitate' && a !== 'cast') this.fitReach();
-    this.upper?.finish(this, this.contacts);
+    if (!this.fall?.active) this.upper?.finish(this, this.contacts);
+    if (this.fall?.active) {
+      this.chestRest.copy(this.nodes.spine_01.quaternion);
+      this.headRest.copy(this.nodes.Head.quaternion);
+      this.restoreTorso = true;
+      this.fall.recoil(this.nodes.spine_01, this.yaw, false);
+      this.fall.recoil(this.nodes.Head, this.yaw, true);
+      this.fall.settle(v, this);
+    }
     // Arm IK refreshes the forearm children. Ease out of the last displayed
     // reveal, even when a hit interrupts the slide before stand-up starts.
     const sliding = a === 'slide' || a === 'slideAttack';
