@@ -39,6 +39,8 @@ interface Ring {
   delay: number;
   /** The HitOnce of the attack that released it (shared with the impact and its sibling ring). */
   once: HitOnce;
+  /** Its damage, fixed by the phase snapshotted at the slam's telegraph (ringDamage). */
+  damage: number;
 }
 
 /** The attack in progress: its definition, the phase it was started in (everything it does uses that phase), its hits. */
@@ -68,6 +70,10 @@ export interface ShogunDebug {
   outside: number;
   /** Seconds the player has been out of reach overhead; ≥ UNREACHABLE_WAIT → he goes to wait below him. */
   unreachable: number;
+  /** Remaining detour waypoints around a solid that blocked his walk, or null. */
+  detour: Vec3[] | null;
+  /** Anti-air lockout left (s) after a whiffed anti-air. */
+  antiAirLock: number;
   courtyard: Box3;
 }
 
@@ -95,15 +101,26 @@ const WP_REACHED = 0.3;
 /** Detours tried (alternating sides) before he rests DETOUR_REST s and starts over. */
 const DETOUR_TRIES = 4;
 const DETOUR_REST = 2;
-/**
- * Solids lower than this above his feet do not block his walk line. 0.05 m: core's step-up does not lift a 0.85 m-radius
- * body (groundUnder probes 0.9 × radius; repro sent to the Mechanics Lead) — raise to the step height (0.4) once fixed.
- */
-const WALK_STEP_OVER = 0.05;
+/** Solids up to this above his feet do not block his walk line: core's step-up (default stepHeight) walks him onto them. */
+const WALK_STEP_OVER = 0.4;
 /** A dash steps over solids up to the default step height; taller ones stop it (a wall → stun). */
 const DASH_STEP_OVER = 0.4;
 /** Footprint outside the courtyard by more than this (m): he shuffles back in before he may attack. */
 const INSIDE_TOL = 0.02;
+
+/** An attack's damage by the phase snapshotted at its telegraph: phase 3 uses `damageEnraged` where the attack has one. */
+function damageOf(a: { def: AttackDef; phase: 1 | 2 | 3 }): number {
+  return a.phase === 3 && a.def.damageEnraged !== undefined ? a.def.damageEnraged : a.def.damage;
+}
+
+/**
+ * A slam's shockwave damage by the snapshotted phase: waveDamage, scaled in phase 3 like the impact
+ * (× damageEnraged / damage). Equal values today (3 / 3) → 1 in every phase; with damage 1 / damageEnraged 2 → 1, then 2.
+ */
+function ringDamage(phase: 1 | 2 | 3): number {
+  const s = ATTACKS.slam;
+  return phase === 3 && s.damageEnraged !== undefined && s.damage > 0 ? (slam.waveDamage * s.damageEnraged) / s.damage : slam.waveDamage;
+}
 
 export class Shogun implements BossActor {
   readonly kind = 'shogun' as const;
@@ -161,6 +178,9 @@ export class Shogun implements BossActor {
   private detourRest = 0;
   /** Anti-air lockout (s) after a whiffed anti-air; cleared when he tries a ground attack. */
   private antiAirLock = 0;
+  /** Outside the courtyard and body-blocked from walking back in: the clear lateral point he aims for instead. */
+  private shuffleAim: Vec3 | null = null;
+  private shuffleWin = { x: 0, z: 0, t: 0 };
   private readonly rng: Rng;
   private readonly spawn: EnemySpawn;
 
@@ -316,7 +336,7 @@ export class Shogun implements BossActor {
         }
         if (!target) break;
         // footprint outside the courtyard (knocked / spawned there): shuffle back in first; attacks resume once inside
-        slide = this.inwardSlide(dt);
+        slide = this.inwardSlide(ctx);
         if (slide) {
           this.turnToward(yawToward(this.pos, target.pos), SHOGUN.turnRate, dt);
           break;
@@ -483,17 +503,69 @@ export class Shogun implements BossActor {
     return clamped;
   }
 
-  /** Already outside (knocked / placed there)? A world-space walk back to the nearest inside point, else null. */
-  private inwardSlide(dt: number): { x: number; z: number } | null {
-    if (this.outside2(this.pos.x, this.pos.z) <= INSIDE_TOL) return null;
+  /**
+   * Already outside (knocked / placed there)? A world-space walk back to the nearest inside point, else null. If a body
+   * blocks that walk (0.4 s with < 25 % progress) he aims for a clear lateral point inside instead — bodies stay solid
+   * (blockAgainstBodies), and keepInside() never lets him go further out.
+   */
+  private inwardSlide(ctx: SimContext): { x: number; z: number } | null {
+    const dt = ctx.dt;
+    if (this.outside2(this.pos.x, this.pos.z) <= INSIDE_TOL) {
+      this.shuffleAim = null;
+      this.shuffleWin.t = 0;
+      return null;
+    }
     const c = this.courtyard;
-    const tx = clamp(this.pos.x, c.min.x + BOSS_RADIUS, c.max.x - BOSS_RADIUS);
-    const tz = clamp(this.pos.z, c.min.z + BOSS_RADIUS, c.max.z - BOSS_RADIUS);
-    const dx = tx - this.pos.x;
-    const dz = tz - this.pos.z;
+    const inside = { x: clamp(this.pos.x, c.min.x + BOSS_RADIUS, c.max.x - BOSS_RADIUS), y: this.pos.y, z: clamp(this.pos.z, c.min.z + BOSS_RADIUS, c.max.z - BOSS_RADIUS) };
+    const w = this.shuffleWin;
+    if (w.t === 0) {
+      w.x = this.pos.x;
+      w.z = this.pos.z;
+    }
+    w.t += dt;
+    if (w.t >= STUCK_TIME - EPS) {
+      const moved = Math.hypot(this.pos.x - w.x, this.pos.z - w.z);
+      if (moved < SHOGUN.walkSpeed * STUCK_TIME * STUCK_RATIO) this.shuffleAim = this.lateralEntry(ctx, inside);
+      w.t = 0;
+    }
+    if (this.shuffleAim && distXZ(this.pos, this.shuffleAim) <= WP_REACHED) this.shuffleAim = null;
+    const aim = this.shuffleAim ?? inside;
+    const dx = aim.x - this.pos.x;
+    const dz = aim.z - this.pos.z;
     const d = Math.hypot(dx, dz);
+    if (d < 1e-6) return null;
     const v = Math.min(SHOGUN.walkSpeed, d / dt);
     return { x: (dx / d) * v, z: (dz / d) * v };
+  }
+
+  /** A clear point inside, beside `inside` along the courtyard line, that no living body occupies and no solid blocks. */
+  private lateralEntry(ctx: SimContext, inside: Vec3): Vec3 | null {
+    const nx = inside.x - this.pos.x;
+    const nz = inside.z - this.pos.z;
+    const nl = Math.hypot(nx, nz) || 1;
+    const lat = { x: -nz / nl, z: nx / nl };
+    const feet = this.groundFeet(ctx);
+    const free = (p: Vec3): boolean => {
+      for (const a of ctx.actors) {
+        if (a === this || !a.alive()) continue;
+        const b = a.bounds();
+        if (Math.hypot(a.pos.x - p.x, a.pos.z - p.z) < BOSS_RADIUS + (b.max.x - b.min.x) / 2 + 0.1) return false;
+      }
+      const len = Math.hypot(p.x - this.pos.x, p.z - this.pos.z);
+      const n = Math.max(1, Math.ceil(len / 0.25));
+      for (let i = 1; i <= n; i++) {
+        const t = i / n;
+        if (this.solidAt(ctx, this.pos.x + (p.x - this.pos.x) * t, this.pos.z + (p.z - this.pos.z) * t, feet, WALK_STEP_OVER)) return false;
+      }
+      return true;
+    };
+    for (const off of [1.3, 1.6, 1.9, 2.5]) {
+      for (const sgn of [1, -1]) {
+        const p = this.clampInside({ x: inside.x + lat.x * off * sgn, y: inside.y, z: inside.z + lat.z * off * sgn });
+        if (free(p)) return p;
+      }
+    }
+    return null;
   }
 
   /**
@@ -545,7 +617,7 @@ export class Shogun implements BossActor {
     const cap = thrustCapsule(this.pos, this.yaw);
     for (const t of targetsInCapsule(ctx, cap.a, cap.b, cap.radius, hostileTo(this.faction))) {
       if (!a.once.first(t.id)) continue;
-      const res = deliverHit(ctx, t, makeHit(this, t, { kind: 'shogunHeavy', heavy: true, damage: a.def.damage, knockback: a.def.knockback }));
+      const res = deliverHit(ctx, t, makeHit(this, t, { kind: 'shogunHeavy', heavy: true, damage: damageOf(a), knockback: a.def.knockback }));
       if (res.applied) a.landed = true;
     }
     const f = forwardFromYaw(this.yaw);
@@ -619,13 +691,14 @@ export class Shogun implements BossActor {
     return this.walkSpeedToward(target.pos);
   }
 
-  /** Forward walking speed (≤ walkSpeed, ≤ `cap`) — 0 if facing too far off `aim` or the step would leave the courtyard. */
+  /**
+   * Forward walking speed (≤ walkSpeed, ≤ `cap`), or 0 if facing too far off `aim`. No pre-move courtyard check: the
+   * per-axis keepInside() invariant after the physical move clips only the outward component, so along a courtyard edge
+   * he still slides tangentially (B3: a whole-move rejection froze his pursuit along the walls).
+   */
   private walkSpeedToward(aim: Vec3, cap: number = SHOGUN.walkSpeed): number {
     if (Math.abs(angleDiff(this.yaw, yawToward(this.pos, aim))) >= WALK_CONE) return 0;
-    const v = Math.min(SHOGUN.walkSpeed, cap);
-    const f = forwardFromYaw(this.yaw);
-    const walk = v * FIXED_DT;
-    return this.footprintInside(this.pos.x + f.x * walk, this.pos.z + f.z * walk) ? v : 0;
+    return Math.min(SHOGUN.walkSpeed, cap);
   }
 
   /** Grounded, or an unsupported blip ≤ COYOTE s with the ground right below (stepping, a bump — never off a ledge). */
@@ -824,8 +897,9 @@ export class Shogun implements BossActor {
       // shockwaves only start from a point he can reach (never beyond a wall), and share the attack's HitOnce
       const center = reachableSlamCenter(ctx.physics, this.pos, this.yaw);
       if (center) {
-        this.rings.push({ center, radius: 0, delay: 0, once: a.once });
-        if (a.phase === 3) this.rings.push({ center: { ...center }, radius: 0, delay: slam.secondRingDelay, once: a.once });
+        const damage = ringDamage(a.phase);
+        this.rings.push({ center, radius: 0, delay: 0, once: a.once, damage });
+        if (a.phase === 3) this.rings.push({ center: { ...center }, radius: 0, delay: slam.secondRingDelay, once: a.once, damage });
       }
     }
     this.activeFrame(ctx);
@@ -846,7 +920,7 @@ export class Shogun implements BossActor {
     }
     for (const t of targets) {
       if (!a.once.first(t.id)) continue; // a dodged contact also uses up the attack for that target
-      const res = deliverHit(ctx, t, makeHit(this, t, { kind: 'shogunHeavy', heavy: true, damage: a.def.damage, knockback: a.def.knockback }));
+      const res = deliverHit(ctx, t, makeHit(this, t, { kind: 'shogunHeavy', heavy: true, damage: damageOf(a), knockback: a.def.knockback }));
       if (res.applied) a.landed = true;
     }
   }
@@ -864,7 +938,7 @@ export class Shogun implements BossActor {
       if (ring.radius > slam.waveRange + EPS) continue;
       for (const t of targetsInRing(ctx, ring.center, ring.radius, slam.waveThickness, slam.waveBand, hostileTo(this.faction))) {
         if (!ring.once.first(t.id)) continue;
-        deliverHit(ctx, t, makeHit(this, t, { kind: 'shogunHeavy', heavy: true, damage: slam.waveDamage, knockback: slam.knockback, from: ring.center }));
+        deliverHit(ctx, t, makeHit(this, t, { kind: 'shogunHeavy', heavy: true, damage: ring.damage, knockback: slam.knockback, from: ring.center }));
       }
       keep.push(ring);
     }
@@ -962,6 +1036,9 @@ export class Shogun implements BossActor {
     if (!this.engaged) {
       ctx.events.emit('bossEngaged', { enemyId: this.id, fortId: this.fortId, name: this.name });
       this.outside = 0;
+      this.detour = null; // a detour of the walk home is not this fight's
+      this.detourTries = 0;
+      this.detourRest = 0;
       this.enter('approach');
     }
   }
@@ -970,7 +1047,10 @@ export class Shogun implements BossActor {
   private cancelFight(ctx: SimContext): void {
     ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId }); // the gate re-opens
     this.unreachable = 0;
+    this.detour = null;
     this.detourTries = 0;
+    this.detourRest = 0;
+    this.antiAirLock = 0;
     this.attack = null;
     this.rings = [];
     this.forceNext = null;
@@ -1072,6 +1152,8 @@ export class Shogun implements BossActor {
       pendingRoars: this.pendingRoars,
       outside: this.outside,
       unreachable: this.unreachable,
+      detour: this.detour ? this.detour.wps.map((w) => ({ ...w })) : null,
+      antiAirLock: this.antiAirLock,
       courtyard: this.courtyard,
     };
   }

@@ -48,9 +48,13 @@ interface BotOpts {
   seed: number;
   punish: 'all' | 'windows';
   maxTime: number;
+  /** Neutral hover distance (m): close = 2.6–3.6 (in his sweep / slam range); mobile = 6–8 (thrust range), backing off in roars. */
+  hover: [number, number];
+  mobile: boolean;
 }
-const PERFECT: BotOpts = { reaction: 0, jitter: 0, miss: 0, seed: 1, punish: 'all', maxTime: 400 };
-const HUMAN = (seed: number): BotOpts => ({ reaction: 0.3, jitter: 0.05, miss: 0.25, seed, punish: 'windows', maxTime: 400 });
+const PERFECT: BotOpts = { reaction: 0, jitter: 0, miss: 0, seed: 1, punish: 'all', maxTime: 400, hover: [2.6, 3.6], mobile: false };
+const HUMAN = (seed: number): BotOpts => ({ reaction: 0.3, jitter: 0.05, miss: 0.25, seed, punish: 'windows', maxTime: 400, hover: [2.6, 3.6], mobile: false });
+const MOBILE = (seed: number): BotOpts => ({ ...HUMAN(seed), hover: [6, 8], mobile: true });
 
 /** One scripted fight with the real player + kit (see BotOpts). */
 function goodFight(bot: BotOpts = PERFECT) {
@@ -92,7 +96,7 @@ function goodFight(bot: BotOpts = PERFECT) {
       holdAttack = 0;
       const e = tele()!;
       const cur = seen.at(-1);
-      const hover = () => aimed(p, boss, [...keep, ...(dist > 3.6 ? (['forward'] as Action[]) : dist < 2.6 ? (['back'] as Action[]) : [])]);
+      const hover = () => aimed(p, boss, [...keep, ...(dist > bot.hover[1] ? (['forward'] as Action[]) : dist < bot.hover[0] ? (['back'] as Action[]) : [])]);
       if (cur && (cur.missed || n * DT < cur.react)) return hover(); // not (yet) noticed
       const left = e.duration * (1 - v.animProgress);
       const chained = e.kind === 'sweep' && e.duration < SHOGUN.sweep.telegraph * SHOGUN.enrageTelegraphMul - 1e-6;
@@ -102,10 +106,11 @@ function goodFight(bot: BotOpts = PERFECT) {
       if (e.kind === 'sweep' && !(chained && e.duration < 0.5) && left <= 0.2 && m().grounded && dist < SHOGUN.sweep.radius + 1) return aimed(p, boss, ['jump'], ['jump']);
       if (e.kind === 'slam' && left <= LEAD * DT && m().mode !== 'dodge') return aimed(p, boss, ['forward'], ['dodge']); // roll through, behind him
       if (e.kind === 'thrust' && left <= DT * 1.5 && m().mode !== 'dodge') return aimed(p, boss, ['right'], ['dodge']);
-      return aimed(p, boss, [...keep, ...(dist > 3.6 ? (['forward'] as Action[]) : dist < 2.6 ? (['back'] as Action[]) : [])]);
+      return aimed(p, boss, [...keep, ...(dist > bot.hover[1] ? (['forward'] as Action[]) : dist < bot.hover[0] ? (['back'] as Action[]) : [])]);
     }
     // 3. punish windows: recover / stagger / wall stun / roar (he cannot interrupt any of them)
     const window = boss.currentState();
+    if (bot.mobile && window === 'roar') return aimed(p, boss, [...keep, 'back']); // mobile: retreat during the roar
     const open = window === 'recover' || window === 'stagger' || window === 'stun' || (bot.punish === 'all' && window === 'roar');
     const rem = (1 - v.animProgress) * (window === 'stagger' ? SHOGUN.staggerTime : window === 'stun' ? SHOGUN.thrust.wallStun : window === 'roar' ? SHOGUN.roarTime : 0.9);
     const behind = Math.abs(((yawToward(boss.pos, p.pos) - boss.yaw + 3 * Math.PI) % (2 * Math.PI)) - Math.PI) > (110 * Math.PI) / 180;
@@ -131,7 +136,7 @@ function goodFight(bot: BotOpts = PERFECT) {
     }
     holdAttack = 0;
     // 4. neutral: hover at 2.6–3.6 m in front of him (he attacks; we answer and punish)
-    return aimed(p, boss, [...keep, ...(dist > 3.6 ? (['forward'] as Action[]) : dist < 2.6 ? (['back'] as Action[]) : [])]);
+    return aimed(p, boss, [...keep, ...(dist > bot.hover[1] ? (['forward'] as Action[]) : dist < bot.hover[0] ? (['back'] as Action[]) : [])]);
   };
   boss.notice(h.ctx(), p.pos, 'boss');
   const byState: Record<string, number> = {};
@@ -216,44 +221,31 @@ describe.runIf(MEASURE)('exploratory measurements (MEASURE=1)', () => {
     expect(SHOGUN.hp).toBe(saved.hp);
   }, 120_000);
 
-  it('"decent human" bot, 100 seeds (0.30 s ± 50 ms reactions, 25 % missed telegraphs, punishes recover / stagger / stun only); also with thrust damage 1', () => {
-    const T = ATTACKS.thrust as unknown as { damage: number };
-    const SL = ATTACKS.slam as unknown as { damage: number };
-    const saved = T.damage;
-    const savedSlam = SL.damage;
-    try {
-      for (const [thrustDamage, slamDamage] of [
-        [saved, savedSlam],
-        [1, savedSlam],
-        [saved, 1],
-      ]) {
-        T.damage = thrustDamage;
-        SL.damage = slamDamage;
-        const wins: number[] = [];
-        const deaths: number[] = [];
-        let damage = 0;
-        let timeouts = 0;
-        const teleTotal: Record<string, number> = {};
-        const dmgBy: Record<string, number> = {};
-        for (let seed = 1; seed <= 100; seed++) {
-          const r = goodFight(HUMAN(seed));
-          damage += r.damageTaken;
-          for (const [k, v] of Object.entries(r.tally)) teleTotal[k] = (teleTotal[k] ?? 0) + v;
-          for (const x of r.hitsTaken) {
-            const k = x.split('@')[0];
-            dmgBy[k] = (dmgBy[k] ?? 0) + Number(x.split('dmg ')[1].split(' ')[0]);
-          }
-          if (r.killed) wins.push(r.t);
-          else if (r.playerHp <= 0) deaths.push(r.t);
-          else timeouts++;
+  it('"decent human" bots, 100 seeds each (0.30 s ± 50 ms reactions, 25 % missed telegraphs, punish recover / stagger / stun only): close and mobile', () => {
+    for (const [name, make] of [
+      ['close', HUMAN],
+      ['mobile', MOBILE],
+    ] as const) {
+      const wins: number[] = [];
+      const deaths: number[] = [];
+      let damage = 0;
+      let timeouts = 0;
+      const teleTotal: Record<string, number> = {};
+      const dmgBy: Record<string, number> = {};
+      for (let seed = 1; seed <= 100; seed++) {
+        const r = goodFight(make(seed));
+        damage += r.damageTaken;
+        for (const [k, v] of Object.entries(r.tally)) teleTotal[k] = (teleTotal[k] ?? 0) + v;
+        for (const x of r.hitsTaken) {
+          const k = x.split('@')[0];
+          dmgBy[k] = (dmgBy[k] ?? 0) + Number(x.split('dmg ')[1].split(' ')[0]);
         }
-        console.log(`[measure] human bot (hp ${SHOGUN.hp}, damageTakenMul ${SHOGUN.damageTakenMul}, poise ${SHOGUN.poise}, shuriken ×${SHOGUN.shurikenTakenMul}, damage sweep ${ATTACKS.sweep.damage} / slam ${ATTACKS.slam.damage} / ring ${SHOGUN.slam.waveDamage} / thrust ${thrustDamage} / anti-air ${ATTACKS.upSlash.damage}, slam recover ${ATTACKS.slam.recover}, chain ${SHOGUN.sweep.chainTelegraph}): wins ${wins.length}/100, median winning TTK ${median(wins).toFixed(1)} s, median death time ${median(deaths).toFixed(1)} s, timeouts ${timeouts}, cumulative damage taken ${damage} (${(damage / 100).toFixed(2)} per fight); telegraphs ${JSON.stringify(teleTotal)}; damage taken by last telegraph kind ${JSON.stringify(dmgBy)}`);
+        if (r.killed) wins.push(r.t);
+        else if (r.playerHp <= 0) deaths.push(r.t);
+        else timeouts++;
       }
-    } finally {
-      T.damage = saved;
-      SL.damage = savedSlam;
+      console.log(`[measure] ${name} human bot (hp ${SHOGUN.hp}, damageTakenMul ${SHOGUN.damageTakenMul}, poise ${SHOGUN.poise}, damage sweep ${ATTACKS.sweep.damage} / slam ${ATTACKS.slam.damage}→${ATTACKS.slam.damageEnraged} / ring ${SHOGUN.slam.waveDamage} / thrust ${ATTACKS.thrust.damage} / anti-air ${ATTACKS.upSlash.damage}, slam recover ${ATTACKS.slam.recover}, chain ${SHOGUN.sweep.chainTelegraph}): wins ${wins.length}/100, median winning TTK ${median(wins).toFixed(1)} s, median death time ${median(deaths).toFixed(1)} s, timeouts ${timeouts}, damage taken ${(damage / 100).toFixed(2)} per fight; telegraphs ${JSON.stringify(teleTotal)}; damage by attack ${JSON.stringify(dmgBy)}`);
     }
-    expect(ATTACKS.thrust.damage).toBe(saved);
-    expect(ATTACKS.slam.damage).toBe(savedSlam);
-  }, 600_000);
+    expect(true).toBe(true);
+  }, 900_000);
 });

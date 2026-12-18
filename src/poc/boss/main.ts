@@ -193,7 +193,7 @@ pocOverlay('Shogun Boss', [
   `C or Ctrl: sneak — E (or click) on the "Assassinate" prompt behind him, or plunging onto him, before he notices = ambush (${Math.round(SHOGUN.ambushDamageFrac * 100)} % once)`,
   `T: teleport (wall top → plunge over his head, still unaware → courtyard → outside → by the south wall to bait a thrust) · 1 / 2 / 3: force phase · G: ghost · Z: reset`,
   'The gate closes behind you when he engages and opens again when he is defeated or disengages (T outside → 6 s leash → he walks home, the gate opens).',
-  `Demo attacks now: V slam · 4 thrust (phase 2+ at ${SHOGUN.thrust.rangeMin}–${SHOGUN.thrust.rangeMax} m; bait him into a wall → wall stun) · 5 anti-air (phase 2+ vs a player above him)`,
+  `Demo attacks now: V slam (${SHOGUN.slam.damage} pips, ${SHOGUN.slam.damageEnraged} when telegraphed in phase 3) · 4 thrust (phase 2+ at ${SHOGUN.thrust.rangeMin}–${SHOGUN.thrust.rangeMax} m; bait him into a wall → wall stun) · 5 anti-air (phase 2+ vs a player above him)`,
   'F1: debug layer — attack volumes on the ground (red outline = wind-up, filled = active; dark ring = shockwave) + boss state / timers · B: greybox characters + POC bars ⇄ ink + HUD',
 ]);
 

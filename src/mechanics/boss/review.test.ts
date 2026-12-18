@@ -79,7 +79,8 @@ describe('B2 — one slam (impact + every ring) hits a target at most once', () 
       expect(peakRings).toBe(2); // both rings really ran
       const applied = bossHits(h).filter((e) => e.targetId === h.player.id);
       expect(applied).toHaveLength(1);
-      expect([SHOGUN.slam.damage, SHOGUN.slam.waveDamage]).toContain(applied[0].damage); // impact, or a ring when he got out of it
+      // a phase-3 slam: impact = damageEnraged, ring = waveDamage × damageEnraged / damage (impact, or a ring when he got out of it)
+      expect([SHOGUN.slam.damageEnraged, (SHOGUN.slam.waveDamage * SHOGUN.slam.damageEnraged) / SHOGUN.slam.damage]).toContain(applied[0].damage);
     });
   }
 });

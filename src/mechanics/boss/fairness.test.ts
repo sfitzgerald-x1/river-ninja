@@ -9,7 +9,6 @@ import { scriptedInput } from '../../core/input';
 import { box3, distXZ } from '../../core/math';
 import { createPlayer } from '../player';
 import { StubPlayer } from '../shared/testing/stubs';
-import { jumpArc } from '../shared/kinematics';
 import { yawToward } from '../shared/targeting';
 import { MOVE, PLAYER, SHOGUN } from '../shared/tuning';
 import { BOSS_ID, harness, type Harness, type HarnessOptions, type TestPlayer } from './testing';
@@ -220,11 +219,9 @@ describe.each(['stub', 'real'] as const)('fairness with the %s player', (kind: K
     checkChain(h, chainRun(h, 'release-at-apex'));
   });
 
-  // Space held until near landing = the longest airtime (jumpArc held). Arithmetically avoidable only when the chain's
-  // telegraph ≥ that airtime − the first sweep's active time; with sweep.chainTelegraph 0.55 it is not (0.733 − 0.16 =
-  // 0.573) — the reason for the 0.60 tuning. Runs whenever the tuning allows it.
-  const heldOk = sweep.chainTelegraph >= jumpArc(MOVE.jumpSpeed, true).airTime - sweep.active;
-  it.runIf(heldOk)('chained sweep (phase 2): both sweeps jumped in a row with Space HELD until near landing', () => {
+  // Space held until near landing = the longest airtime. Not guarded by the chain telegraph: the scripted policy jumps the
+  // first sweep early enough that even the held arc lands in time for the chained one (N1 of the v2-B re-review).
+  it('chained sweep (phase 2): both sweeps jumped in a row with Space HELD until near landing', () => {
     const h = H({ player: { x: 0, y: 0, z: 2 } });
     toPhase(h, 2);
     checkChain(h, chainRun(h, 'until-near-landing'));

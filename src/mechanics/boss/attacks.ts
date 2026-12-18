@@ -30,6 +30,8 @@ export interface AttackDef {
   active: number;
   recover: number;
   damage: number;
+  /** Damage when the attack was telegraphed in phase 3 (the slam: SHOGUN.slam.damageEnraged); default `damage`. */
+  damageEnraged?: number;
   knockback: number;
   /** He picks it when the player's feet are within `rangeMin`…`range` m (horizontal, centre to centre)… */
   rangeMin: number;
@@ -74,6 +76,7 @@ export const ATTACKS: Readonly<Record<AttackId, AttackDef>> = {
     active: slam.active,
     recover: slam.recover,
     damage: slam.damage,
+    damageEnraged: slam.damageEnraged,
     knockback: slam.knockback,
     rangeMin: 0,
     range: slam.range,
