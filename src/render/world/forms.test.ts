@@ -59,6 +59,31 @@ describe('collidable ink architecture', () => {
     mesh.geometry.dispose();
   });
 
+  it('rounds the upper bark more than the root without cutting away the perch', () => {
+    const box = box3(-.36, -.6, -.36, .36, 5.59, .36);
+    const mesh = meshFor({ box, tag: 'trunk', id: 43, material: 'wood', climbable: true });
+    const gaps = [0, 2, 5.58].map(y => {
+      const hit = new T.Raycaster(new T.Vector3(1, y, .359), new T.Vector3(-1, 0, 0)).intersectObject(mesh)[0];
+      return .36 - hit.point.x;
+    });
+    expect(gaps[0]).toBeGreaterThan(0);
+    expect(gaps[0]).toBeLessThan(gaps[1]);
+    expect(gaps[1]).toBeLessThan(gaps[2]);
+    expect(Math.max(...gaps)).toBeLessThan(.04);
+    mesh.geometry.dispose();
+  });
+
+  it('keeps daylight between the rounded canes within a single clump solid', () => {
+    const mesh = meshFor({ box: box3(-.5, -.6, -.5, .5, 5.78, .5), tag: 'trunk', id: 39, material: 'bamboo' });
+    const through = (x: number) => new T.Raycaster(new T.Vector3(x, 1, 2), new T.Vector3(0, 0, -1)).intersectObject(mesh);
+    expect(through(0).length).toBeGreaterThanOrEqual(3);
+    expect(through(.2)).toHaveLength(0);
+    expect(through(-.2)).toHaveLength(0);
+    expect(through(.4).length).toBeGreaterThan(0);
+    expect(through(-.4).length).toBeGreaterThan(0);
+    mesh.geometry.dispose();
+  });
+
   it('leaves just one rock face on the landing plane', () => {
     const s: Solid = { id: 3, material: 'rock', box: box3(0, 0, 0, 6, 3, 4) };
     const ray = new T.Raycaster(new T.Vector3(2.18, 4, 1.71), new T.Vector3(0, -1, 0));

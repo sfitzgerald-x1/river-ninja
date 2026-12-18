@@ -21,7 +21,7 @@ function clip(polygon: Section[], distance: (p: Section) => number) {
 }
 
 export function riverGeometry(r: River) {
-  const positions: number[] = [], uv: number[] = [], indices: number[] = [];
+  const positions: number[] = [], uv: number[] = [], indices: number[] = [], falls: number[] = [];
   const tangents = r.points.slice(1).map((p, i) => new T.Vector2().subVectors(p, r.points[i]).normalize());
   const turns = tangents.map((v, i) => i ? Math.atan2(tangents[i - 1].cross(v), tangents[i - 1].dot(v)) : 0);
   let along = 0;
@@ -40,6 +40,10 @@ export function riverGeometry(r: River) {
       positions.push(x, sample.surfaceY, z);
       uv.push(u / Math.max(1e-6, sample.halfWidth), along + T.MathUtils.clamp(s, 0, length));
     }
+    // Match the shader's .74 normal-Y threshold. Only the sloping ribbons
+    // can cascade: joint fans, end caps and vertical seams are ordinary water.
+    const drop = r.surfaceY[i + 1] - r.surfaceY[i];
+    const ribbon = length < .74 * Math.hypot(length, drop) ? falls : indices;
     for (const side of [-1, 1]) {
       // Split at u=0 so every segment keeps its full centreline, even at a sharp bend.
       let poly = [{ s: 0, u: 0 }, { s: 0, u: side * start }, { s: length, u: side * end }, { s: length, u: 0 }];
@@ -47,7 +51,7 @@ export function riverGeometry(r: River) {
       poly = clip(poly, p => length - p.s - Math.tan(after / 2) * p.u);
       const base = positions.length / 3;
       for (const p of poly) vertex(p.s, p.u);
-      for (let k = 2; k < poly.length; k++) indices.push(base, base + k - 1, base + k);
+      for (let k = 2; k < poly.length; k++) ribbon.push(base, base + k - 1, base + k);
     }
     function fan(s: number, radius: number, angle: number, turn: number) {
       const base = positions.length / 3;
@@ -89,9 +93,15 @@ export function riverGeometry(r: River) {
     if (i === tangents.length - 1) fan(length, end, -Math.PI / 2, Math.PI);
     along += length;
   }
-  const geo = new T.BufferGeometry();
-  geo.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
-  geo.setIndex(indices);
-  return geo;
+  const position = new T.Float32BufferAttribute(positions, 3), coords = new T.Float32BufferAttribute(uv, 2);
+  return [indices, falls].map((index, cascade) => {
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', position);
+    geo.setAttribute('uv', coords);
+    geo.setIndex(index);
+    const box = geo.boundingBox = new T.Box3(), p = new T.Vector3();
+    for (const i of index) box.expandByPoint(p.fromBufferAttribute(position, i));
+    geo.boundingSphere = box.getBoundingSphere(new T.Sphere());
+    return { geo, cascade: Boolean(cascade) };
+  }).filter(({ geo }) => geo.index!.count);
 }

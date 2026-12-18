@@ -249,7 +249,11 @@ describe('receiveHit flow + health', () => {
     expect(r.p.hp()).toBe(PLAYER.maxHp - 1);
     const back = { ...r.p.pos };
     expect(r.p.body.isSafeSpot(back)).toBe(true);
-    expect(back.z).toBeLessThan(POOL.min.z - 0.35 - 0.5 + 0.01);
+    // margin measured against the zone box for the standing body (0.5 m sideways, 0.1 m below the feet): a bank above
+    // the zone top may be closer than 0.5 m horizontally (v2 review B1 / world-review addendum)
+    const b = r.p.bounds();
+    expect(overlapsPool({ min: { x: b.min.x - 0.5, y: b.min.y - 0.1, z: b.min.z - 0.5 }, max: { x: b.max.x + 0.5, y: b.max.y, z: b.max.z + 0.5 } })).toBe(false);
+    expect(back.z).toBeLessThan(POOL.min.z); // on the south bank
     for (let i = 0; i < Math.ceil((PLAYER.hurtInvuln + 1) / FIXED_DT); i++) {
       r.step();
       expect(overlapsPool(r.p.bounds())).toBe(false);

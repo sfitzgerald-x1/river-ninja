@@ -5,7 +5,7 @@ import type { Box3, Vec3 } from '../core/math';
 import { box3, boxesOverlap } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import { FEET_LIFT } from './metrics';
-import type { RectXZ } from './terrain';
+import { terrainRangeExact, type RectXZ } from './terrain';
 
 export interface SolidOpts {
   tag?: string;
@@ -87,33 +87,9 @@ export class LevelBuilder {
     return { x: r3(x), y: r3(this.groundAt(x, z, radius, fromY) + FEET_LIFT), z: r3(z) };
   }
 
-  /** Min / max terrain over an x/z rectangle: every grid vertex inside it plus edge samples every `step` m. */
-  terrainRange(rect: RectXZ, step = 1): { min: number; max: number } {
-    let min = Infinity;
-    let max = -Infinity;
-    const take = (h: number) => {
-      if (h < min) min = h;
-      if (h > max) max = h;
-    };
-    const d = this.terrain;
-    const c0 = Math.max(0, Math.ceil((rect.x0 - d.originX) / d.cellSize - 1e-9));
-    const c1 = Math.min(d.cols - 1, Math.floor((rect.x1 - d.originX) / d.cellSize + 1e-9));
-    const r0 = Math.max(0, Math.ceil((rect.z0 - d.originZ) / d.cellSize - 1e-9));
-    const r1 = Math.min(d.rows - 1, Math.floor((rect.z1 - d.originZ) / d.cellSize + 1e-9));
-    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) take(d.heights[r * d.cols + c]);
-    const nx = Math.max(1, Math.ceil((rect.x1 - rect.x0) / step));
-    const nz = Math.max(1, Math.ceil((rect.z1 - rect.z0) / step));
-    for (let i = 0; i <= nx; i++) {
-      const x = rect.x0 + ((rect.x1 - rect.x0) * i) / nx;
-      take(this.th(x, rect.z0));
-      take(this.th(x, rect.z1));
-    }
-    for (let j = 0; j <= nz; j++) {
-      const z = rect.z0 + ((rect.z1 - rect.z0) * j) / nz;
-      take(this.th(rect.x0, z));
-      take(this.th(rect.x1, z));
-    }
-    return { min, max };
+  /** Exact lowest / highest terrain over a rectangle (grid vertices, corners and grid-line crossings of its edges). */
+  terrainRange(rect: RectXZ): { min: number; max: number } {
+    return terrainRangeExact(this.hf, this.terrain, rect);
   }
 
   /** True when no solid lies within `margin` (x/z) of the box. */

@@ -97,9 +97,9 @@ function build(): World {
     new TrainingDummy({ id: 60, kind: 'shogun', pos: { x: -25, y: 0, z: 9 }, yaw: Math.PI, hp: 320, damageTakenMul: 0.5, reviveAfter: 5 }),
     // unaware, back turned to the spawn: sneak up behind it (C) and press E
     new TrainingDummy({ id: 61, pos: { x: -27, y: 0, z: -3 }, yaw: 0, hp: 30, reviveAfter: 4, awareness: 'unaware' }),
-    // unaware at the foot of the crate stack (3 m + 2 m, climbable, at x 10, z 28): climb it and drop on it
+    // unaware at the foot of the crate stack (3 m + 2 m, climbable, at x 10, z 28): jump onto each crate, then drop on it
     new TrainingDummy({ id: 62, pos: { x: 12.4, y: 0, z: 28 }, yaw: Math.PI / 2, hp: 30, reviveAfter: 4, awareness: 'unaware' }),
-    // unaware below the 6.4 m cliff ledge (z 79–80): climb the cliff, hang under the ledge or stand on it, E plunges
+    // unaware below the 6.4 m cliff ledge (z 79–80): jump onto the cliff and climb, hang under the ledge or stand on it, E plunges
     new TrainingDummy({ id: 63, pos: { x: 0, y: 0, z: 77.4 }, yaw: Math.PI, hp: 30, reviveAfter: 4, awareness: 'unaware' }),
     // the sentry (throws enemy shurikens)
     new TrainingDummy({ id: SENTRY_ID, pos: { x: -8, y: 0, z: 13 }, yaw: Math.PI, hp: 30, reviveAfter: 5 }),
@@ -480,7 +480,7 @@ pocOverlay('Combat & Weapons', [
   'Left click or F: shadow swipe (tap ×3 = combo); hold, then release = charge spin',
   'Right click or R: shuriken at the screen centre (lock target if locked)',
   'Q / middle click: lock nearest screen centre; aim nearer another target and press again to switch, otherwise unlock',
-  'Parkour: jump onto a wall or tree to climb (running into it does not start a climb); run at the crates to wall-run up and grab their edge',
+  'Parkour: jump onto a wall, crate or tree to climb (running into it does not start a climb)',
   'E (or left click) when "Assassinate" shows: sneak up behind the unaware dummy (west); or get up the crates (north-east) or the cliff (far north, under its ledge) and plunge onto the one below — from a climb or a ledge hang, E lets go and plunges',
   'Swipes cut the sentry\'s red shurikens out of the air · T: sentry on / off',
   'V: sticky sneak on / off (no need to hold C) · 1 2 3 4: slow motion 1× ½× ¼× ⅒× (inspect animations; VFX and ink-mode shake slow down too)',

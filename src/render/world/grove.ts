@@ -1,25 +1,33 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Level, Zone } from '../../core/contract';
+import type { Level, Solid, Zone } from '../../core/contract';
+import { Stem } from './stems';
 import { Rng, type Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
-import { plantGeometry, type Plant } from './trees';
+import { horizonCrown, plantGeometry, type Plant } from './trees';
 import { fanBrush } from './foliage';
 
 export const treeKey = (x: number, z: number) => `${Math.round(x * 1000)}:${Math.round(z * 1000)}`;
 
 // World rounds decor and both collider faces separately to millimetres. A
 // reconstructed centre can differ by half a millimetre on either axis.
-export function trunkCenters(level: Level) {
-  const centers = new Set<string>();
-  for (const { tag, box: { min, max } } of level.solids) {
-    if (tag !== 'trunk' || max.y - min.y <= Math.max(max.x - min.x, max.z - min.z)) continue;
+export function upright({ tag, box: { min, max } }: Solid) {
+  return tag === 'trunk' && max.y - min.y > Math.max(max.x - min.x, max.z - min.z);
+}
+
+function trunkCenters(level: Level, stems: Stem[]) {
+  const centers = new Map<string, Stem>();
+  for (const solid of level.solids) {
+    if (!upright(solid)) continue;
+    const { min, max } = solid.box;
+    const stem = new Stem(solid);
+    stems.push(stem);
     // In integer millimetres, accept either neighbour of a half-mm centre.
     const x = (Math.round(min.x * 1000) + Math.round(max.x * 1000)) / 2;
     const z = (Math.round(min.z * 1000) + Math.round(max.z * 1000)) / 2;
     for (const a of [Math.floor(x), Math.ceil(x)]) for (const b of [Math.floor(z), Math.ceil(z)]) {
-      centers.add(`${a}:${b}`);
+      centers.set(`${a}:${b}`, stem);
     }
   }
   return centers;
@@ -72,6 +80,7 @@ class Stand {
     const matrix = new T.Matrix4().makeRotationY(yaw);
     matrix.scale(new T.Vector3(scale, scale, scale)).setPosition(p.x, p.y, p.z);
     this.transforms.push(matrix);
+    return matrix;
   }
 
   build(material: T.Material, templates: Map<string, T.BufferGeometry>, terrain: Heightfield) {
@@ -100,7 +109,7 @@ class Stand {
   }
 
   update(eye: T.Vector3) {
-    const near = small(this.kind) ? 21 : 42, far = small(this.kind) ? 64 : 190;
+    const near = small(this.kind) ? 21 : 42, far = small(this.kind) ? 64 : this.variant === 3 ? horizonDistance : 190;
     this.near.count = this.far.count = 0;
     for (const m of this.transforms) {
       const e = m.elements;
@@ -120,20 +129,30 @@ class Stand {
   }
 }
 
+const horizonDistance = 130;
+
 export class Grove {
+  readonly stems: Stem[] = [];
+  private crowns: { kind: Plant; stem: Stem; matrix: T.Matrix4 }[] = [];
+  private projection = new T.Matrix4();
+  private previous = new T.Matrix4();
+  private frustum = new T.Frustum();
   private stands = new Map<string, Stand>();
+  private horizon = new Map<Plant, T.InstancedMesh>();
   private eye = new T.Vector3(Infinity, Infinity, Infinity);
   readonly meshes: T.InstancedMesh[] = [];
 
   constructor(level: Level) {
-    const trunks = trunkCenters(level);
+    const trunks = trunkCenters(level, this.stems), paired = new Map<Plant, number>();
     const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, slope?: Zone) => {
-      const rigid = (kind === 'pine' || kind === 'blossom' || kind === 'bamboo') && trunks.has(treeKey(p.x, p.z));
+      const rigid = (kind === 'pine' || kind === 'blossom' || kind === 'bamboo') && trunks.get(treeKey(p.x, p.z));
+      if (rigid) paired.set(kind, (paired.get(kind) ?? 0) + 1);
       const variant = rigid ? 3 : kind === 'pine' ? Math.abs(seed) % 3 : 0;
       const span = slope ? 8 : small(kind) ? 24 : 60;
       const key = `${kind}-${variant}:${slope?.id}:${Math.floor(p.x / span)}:${Math.floor(p.z / span)}`;
       if (!this.stands.has(key)) this.stands.set(key, new Stand(kind, variant, slope));
-      this.stands.get(key)!.place(p, scale, yaw);
+      const matrix = this.stands.get(key)!.place(p, scale, yaw);
+      if (rigid) this.crowns.push({ kind, stem: rigid, matrix });
     };
     const terrain = new Heightfield(level.terrain);
     const coverZones = level.zones.filter(z => z.kind === 'grass');
@@ -162,7 +181,7 @@ export class Grove {
       }
     }
     if (!this.stands.size) return;
-    const materials = new Map<boolean, T.Material>(), templates = new Map<string, T.BufferGeometry>();
+    const materials = new Map<boolean, T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
     for (const stand of this.stands.values()) {
       const blossom = stand.kind === 'blossom';
       if (!materials.has(blossom)) {
@@ -176,11 +195,56 @@ export class Grove {
       }
       this.meshes.push(...stand.build(materials.get(blossom)!, templates, terrain));
     }
+    // One draw per species across all distant stands, not one per spatial bucket.
+    for (const [kind, size] of paired) {
+      const { map, alphaTest } = materials.get(kind === 'blossom')!;
+      const wash = new T.MeshBasicMaterial({ map, alphaTest, vertexColors: true, side: T.DoubleSide });
+      const mesh = new T.InstancedMesh(horizonCrown(kind), wash, size);
+      mesh.geometry.computeBoundingSphere();
+      mesh.frustumCulled = false; // CPU culling uses the combined bark + fan sphere.
+      mesh.name = `${kind}-horizon`;
+      mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      mesh.count = 0;
+      this.horizon.set(kind, mesh);
+      this.meshes.push(mesh);
+    }
+    const sphere = new T.Sphere();
+    for (const { stem, kind, matrix } of this.crowns) {
+      const g = this.horizon.get(kind)!.geometry;
+      stem.bounds.union(sphere.copy(g.boundingSphere!).applyMatrix4(matrix));
+    }
   }
 
-  update(eye: T.Vector3) {
-    if (this.eye.distanceToSquared(eye) < 1) return;
-    this.eye.copy(eye);
-    for (const stand of this.stands.values()) stand.update(eye);
+  update(view: T.Vector3 | T.PerspectiveCamera) {
+    const camera = view instanceof T.PerspectiveCamera ? view : undefined;
+    const eye = view instanceof T.PerspectiveCamera ? view.position : view;
+    const moved = this.eye.distanceToSquared(eye) >= 1;
+    if (camera) {
+      camera.updateWorldMatrix(true, false);
+      this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      if (!moved && this.previous.equals(this.projection)) return false;
+      this.previous.copy(this.projection);
+      this.frustum.setFromProjectionMatrix(this.projection);
+    } else if (!moved) return false;
+    if (moved) {
+      this.eye.copy(eye);
+      for (const stand of this.stands.values()) stand.update(eye);
+    }
+    for (const stem of this.stems) stem.visible = !camera || this.frustum.intersectsSphere(stem.bounds);
+    for (const mesh of this.horizon.values()) mesh.count = 0;
+    for (const { kind, matrix, stem } of this.crowns) {
+      if (!stem.visible) continue;
+      // Match the distance snapshot used to partition stands, even on turns.
+      const e = matrix.elements;
+      const d2 = (e[12] - this.eye.x) ** 2 + (e[13] - this.eye.y) ** 2 + (e[14] - this.eye.z) ** 2;
+      if (d2 <= horizonDistance ** 2) continue;
+      const mesh = this.horizon.get(kind)!;
+      mesh.setMatrixAt(mesh.count++, matrix);
+    }
+    for (const mesh of this.horizon.values()) {
+      mesh.visible = mesh.count > 0;
+      if (mesh.visible) mesh.instanceMatrix.needsUpdate = true;
+    }
+    return true;
   }
 }

@@ -78,3 +78,15 @@ export function rig(spawn: Vec3, opts: { yaw?: number; combat?: PlayerCombatModu
   log.length = 0;
   return r;
 }
+
+/**
+ * Hold `spec`, pressing Space on step 0 and holding it through the rise (no jump cut): climbs attach only from the air,
+ * so tests JUMP onto faces (user rule).
+ */
+export const jumpOnto =
+  (spec: InputSpec = { down: ['forward'] }) =>
+  (i: number): InputSpec => {
+    if (i >= 30) return spec;
+    const down = [...(spec.down ?? []), 'jump' as const];
+    return i === 0 ? { ...spec, down, pressed: [...(spec.pressed ?? []), 'jump'] } : { ...spec, down };
+  };

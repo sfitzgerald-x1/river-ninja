@@ -5,8 +5,7 @@ import { Rng } from '../../core/math';
 const ink = '#23232b', timber = '#4e3832', tile = '#414e5e', ivory = '#f4eadd';
 const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#516276', cedar = '#823e28';
 // Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
-const bark = '#23262b', cane = '#414945';
-const finishes = new Map([[bark, 6], [cane, 7], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5]]);
+const finishes = new Map([[ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5]]);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
  * duplicating box corners for hard normals. These immutable templates never reach the GPU. */
@@ -116,13 +115,49 @@ export class Forms {
     this.yaw = yaw;
   }
 
+  // Pack a radial lighting vector into RG and a cane-specific node phase
+  // into B. Only the two bark finishes use these channels instead of tint.
+  private stem(x: number, z: number, rx: number, rz: number, h: number, cane: boolean, phase: number) {
+    const sides = cane ? 8 : 12, base = this.points.length / 3;
+    const rings = cane ? [0, h] : [0, Math.min(1.16, .48 * h), h];
+    for (let j = 0; j < rings.length; j++) {
+      // A subtle flare at the root, easing into rounded shoulders. Keep
+      // the four cardinal points on the box; even at the crown the corner
+      // cut is at most 40 mm on each axis.
+      const bevel = Math.min(rx * .65, rz * .65, [.009, .037, .0399][j]);
+      for (let i = 0; i < sides; i++) {
+        const a = i * 2 * Math.PI / sides, nx = Math.cos(a), nz = Math.sin(a);
+        let dx = nx * rx, dz = nz * rz;
+        if (!cane && i % 3) {
+          dx = Math.sign(nx) * (rx - (Math.abs(nx) < .7 ? bevel : 0));
+          dz = Math.sign(nz) * (rz - (Math.abs(nz) < .7 ? bevel : 0));
+        }
+        this.points.push(this.origin.x + x + dx, this.origin.y + rings[j], this.origin.z + z + dz);
+        this.colors.push(Math.round(127.5 * (nx + 1)), Math.round(127.5 * (nz + 1)), phase, cane ? 7 : 6);
+        if (!j) continue;
+        const top = base + j * sides, p = top + i, q = top + (i + 1) % sides;
+        this.indices.push(p - sides, p, q - sides, q - sides, p, q);
+        if (j === rings.length - 1 && i > 0 && i < sides - 1) {
+          this.indices.push(top, q, p, base, base + i, base + i + 1);
+        }
+      }
+    }
+  }
+
   solid(s: Solid) {
     const { min: a, max: b } = s.box, w = b.x - a.x, h = b.y - a.y, d = b.z - a.z;
     const r = new Rng(s.id);
     this.origin.set(a.x + w / 2, a.y, a.z + d / 2); this.scale = 1; this.yaw = 0;
     if (s.tag === 'trunk' && h > Math.max(w, d)) {
-      // No root flare, yaw, taper or solid-independent scaling at the contact faces.
-      this.box(s.material === 'bamboo' ? cane : bark, 0, h / 2, 0, w, h, d);
+      if (s.material === 'bamboo') {
+        // A clump collider encloses several separate canes, not a timber post.
+        this.stem(0, 0, w * .123, d * .123, h, true, r.int(0, 255));
+        for (const side of [-1, 1]) {
+          const a = r.range(.08, .116), b = r.range(.082, .117);
+          this.stem(side * w * (.5 - a), 0, w * a, d * a, h * r.range(.84, .99), true, r.int(0, 255));
+          this.stem(0, side * d * (.5 - b), w * b, d * b, h * r.range(.86, .98), true, r.int(0, 255));
+        }
+      } else this.stem(0, 0, w / 2, d / 2, h, false, r.int(0, 255));
       return; // No projecting cliff grips on narrow trunks.
     } else if (s.material === 'roof') this.landing(0, w, h, d);
     else if (s.material === 'plaster' || s.tag === 'house') this.dwelling(0, w, h, d);
@@ -301,12 +336,14 @@ export class Forms {
     for (let y = .18; y < h; y += .35) this.box('#96816a', 0, y, 0, w, .07, .07);
   }
 
-  mesh(material: T.Material) {
+  mesh(material: T.Material) { return new T.Mesh(this.geometry(), material); }
+
+  geometry() {
     const g = new T.BufferGeometry();
     g.setAttribute('position', new T.Float32BufferAttribute(this.points, 3));
     g.setAttribute('color', new T.Uint8BufferAttribute(this.colors, 4, true));
     g.setIndex(this.indices);
     this.points = []; this.colors = []; this.indices = [];
-    return new T.Mesh(g, material);
+    return g;
   }
 }

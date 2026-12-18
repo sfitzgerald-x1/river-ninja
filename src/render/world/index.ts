@@ -5,14 +5,16 @@ import { contact } from './contact';
 import { Forms } from './forms';
 import { SlidingGate } from './gate';
 import { terrainTiles } from './tiles';
-import { Grove } from './grove';
-import { ground, inkField, riverMesh, washMaterial } from './pigment';
+import { Grove, upright } from './grove';
+import { StemBatches, SHADOW_LAYER } from './stems';
+import { ground, inkField, riverMeshes, washMaterial } from './pigment';
 import { mountains, skydome, mist } from './sky';
 
 export class InkWorldRenderer implements WorldRenderer {
   private root = new T.Group();
   private sky?: T.Mesh;
   private grove?: Grove;
+  private stems?: StemBatches;
   private gates = new Map<number, SlidingGate>();
   private sun?: T.DirectionalLight;
   private sunOffset = new T.Vector3();
@@ -36,14 +38,15 @@ export class InkWorldRenderer implements WorldRenderer {
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     Object.assign(sun.shadow.camera, { left: -34, right: 34, top: 34, bottom: -34, near: 1, far: 204 });
+    sun.shadow.camera.layers.enable(SHADOW_LAYER);
     sun.shadow.camera.updateProjectionMatrix();
     sun.shadow.bias = -.00036; sun.shadow.normalBias = .039;
     const field = inkField(b.seed);
     this.sky = skydome(b);
     this.root.add(new T.HemisphereLight('#fffaf2', '#9dafc0', 1.96), sun, sun.target, this.sky, ...mountains(level));
     const wash = washMaterial(field, b, true);
-    Object.assign(wash.uniforms, contact(level));
-    for (const tile of terrainTiles(ground(level.terrain, wash))) {
+    Object.assign(wash.uniforms, contact(level, field));
+    for (const tile of terrainTiles(ground(level.terrain, wash), 80)) {
       tile.receiveShadow = true;
       this.root.add(tile);
     }
@@ -56,26 +59,33 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     // The solid owns the complete contact surface. Paired decor contributes
     // branches only; changing its scale, yaw or LOD must never move the bark.
-    for (const s of level.solids) batch(s.box.min, f => f.solid(s));
+    for (const s of level.solids) if (!upright(s)) batch(s.box.min, f => f.solid(s));
     for (const d of level.decor) {
       if (!['pine', 'bamboo', 'blossom', 'grass', 'reeds', 'mist'].includes(d.kind)) batch(d.pos, f => f.decor(d));
     }
     for (const z of level.zones) if (z.kind === 'climb') batch(z.box.min, f => f.ladder(z));
-    const formMaterial = batches.size || level.forts.some(f => f.gate) ? washMaterial(field, b) : null, forms = new Forms();
+    this.grove = new Grove(level);
+    const formMaterial = batches.size || this.grove.stems.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
+    const forms = new Forms();
     for (const { id, gate } of level.forts) if (gate) {
       const door = new SlidingGate(gate, formMaterial!);
       this.gates.set(id, door);
-      this.root.add(...door.leaves);
+      this.root.add(...door.leaves, door.impact);
     }
     for (const draws of batches.values()) {
       for (const draw of draws) draw(forms);
       const mesh = forms.mesh(formMaterial!);
+      // Write the fort and village silhouettes before shading the ground behind them.
+      mesh.renderOrder = -1;
       mesh.receiveShadow = mesh.castShadow = true;
       this.root.add(mesh);
     }
-    this.grove = new Grove(level);
+    if (this.grove.stems.length) {
+      this.stems = new StemBatches(this.grove.stems, formMaterial!, this.sunOffset);
+      this.root.add(...this.stems.meshes);
+    }
     for (const mesh of this.grove.meshes) this.root.add(mesh);
-    for (const m of [...level.rivers.map(r => riverMesh(r, field, b)), mist(level, field)]) {
+    for (const m of [...level.rivers.flatMap(r => riverMeshes(r, field, b)), mist(level, field)]) {
       m.receiveShadow = true;
       this.root.add(m); this.animated.push(m.material);
     }
@@ -90,7 +100,7 @@ export class InkWorldRenderer implements WorldRenderer {
   update(camera: T.PerspectiveCamera, time: number, dt: number) {
     for (const gate of this.gates.values()) gate.update(dt);
     this.sky?.position.copy(camera.position);
-    this.grove?.update(camera.position);
+    if (this.grove?.update(camera)) this.stems?.update(camera.position);
     if (this.sun) {
       // Snap the shadow volume in light space so static edges do not swim while running.
       const shadow = this.sun.shadow.camera, target = this.sun.target.position;
@@ -117,7 +127,7 @@ export class InkWorldRenderer implements WorldRenderer {
       }
     }
     for (const item of resources) item.dispose();
-    this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined;
+    this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
     this.gates.clear(); this.root.clear(); this.animated = []; this.sky = undefined;
     this.restore?.(); this.restore = undefined;
   }

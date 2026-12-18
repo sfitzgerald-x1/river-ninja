@@ -62,7 +62,7 @@ const shadowVertex = `
   #include <common>
   #include <shadowmap_pars_vertex>`;
 const cast = `
-  vec4 worldPosition = modelMatrix*vec4(position,1.);
+  vec4 worldPosition = vec4(p,1.);
   vec3 transformedNormal = normalMatrix*normal;
   #include <shadowmap_vertex>`;
 const shadowFragment = `
@@ -89,13 +89,19 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       varying vec3 p,n,tint;
       varying float finish;
       void main(){
-        p=(modelMatrix*vec4(position,1.)).xyz; n=normal; tint=color.rgb;
+        vec4 local=vec4(position,1.);
+        tint=color.rgb;
+        #ifdef USE_INSTANCING
+          local=instanceMatrix*local;
+          tint.b=fract(tint.b+dot(instanceMatrix[3].xz,vec2(.212,.351)));
+        #endif
+        p=(modelMatrix*local).xyz; n=normal;
         #ifdef USE_COLOR_ALPHA
           finish=color.a*255.;
         #else
           finish=0.;
         #endif
-        vec4 mvPosition=modelViewMatrix*vec4(position,1.);
+        vec4 mvPosition=modelViewMatrix*local;
         gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
         ${cast}
@@ -110,6 +116,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       ${inkWash}
       #ifdef TERRAIN
         uniform sampler2D contactMap;
+        uniform bool rawContact;
         uniform vec4 bounds;
       #endif
       void main(){
@@ -119,19 +126,30 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           // Face normals from world derivatives let neighbouring facets share vertices.
           vec3 N=normalize(cross(dFdx(p),dFdy(p)));
         #endif
-        vec3 weights=N*N; weights*=weights; weights/=dot(weights,vec3(1.));
-        vec2 f=texture2D(field,p.zy*.104).rg*weights.x+texture2D(field,p.xz*.104).rg*weights.y+
-               texture2D(field,p.xy*.104).rg*weights.z;
-        float pool=texture2D(field,p.xz*.033+p.y*.014).r-.5;
-        float grain=f.r-.5;
         float slope=1.-smoothstep(.54,.91,N.y);
+        vec2 f=texture2D(field,p.xz*.104).rg;
+        if(slope>0.) {
+          vec3 weights=N*N; weights*=weights; weights/=dot(weights,vec3(1.));
+          f=f*weights.y+texture2D(field,p.zy*.104).rg*weights.x+texture2D(field,p.xy*.104).rg*weights.z;
+        }
+        float grain=f.r-.5;
+        #ifdef TERRAIN
+          vec4 ground=texture2D(contactMap,(p.xz-bounds.xy+grain*.72)/bounds.zw);
+          // First frame only if the worker is still packing the mip-ready atlas.
+          if(rawContact){
+            ground.gb=smoothstep(vec2(.04,.12),vec2(.65,.75),ground.rr-ground.gb);
+            ground.r=.27+.73*ground.r*ground.r;
+            ground.a=texture2D(field,p.xz*.033+p.y*.014).r;
+          }
+          float pool=ground.a-.5;
+        #else
+          float pool=texture2D(field,p.xz*.033+p.y*.014).r-.5;
+        #endif
         float light=dot(N,sun)+grain*.34;
         float facing=abs(dot(N,normalize(cameraPosition-p)));
         vec3 col=tint;
         #ifdef TERRAIN
-          vec3 ground=texture2D(contactMap,(p.xz-bounds.xy+grain*.72)/bounds.zw).rgb;
-          float road=smoothstep(.04,.65,ground.r-ground.g+.23*grain);
-          float petals=smoothstep(.12,.75,ground.r-ground.b+.41*grain);
+          float road=ground.g, petals=ground.b;
           vec3 fine=texture2D(field,p.xz*.187).rgb;
           float stain=pool+.52*grain+.35*(fine.r-.5);
           float edge=smoothstep(.045,.12,stain);
@@ -143,7 +161,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           col=mix(col,vec3(.035,.045,.045),min(.92,marks));
           col=mix(col,vec3(.83,.21,.18),petals*smoothstep(.42,.68,fine.b));
           col=mix(col,vec3(.15,.215,.257),slope);
-          col*=ground.r*ground.r*.73+.27;
+          col*=ground.r;
         #endif
         vec3 shadow=shadowTint();
         float level=clamp(.67+light*.56-(1.-shadow.g)*.73,0.,1.);
@@ -175,11 +193,24 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             paperInk*=1.26-.83*edge-.61*scuff;
             paperInk+=.09*smoothstep(.24,.58,streak)*scuff;
           } else if(finish>5.5) {
-            vec2 scar=texture2D(inkMap,vec2(p.y*.135,across*2.6+.085*streak)).rg;
-            float band=finish>6.5 ? smoothstep(.02,.07,abs(fract(p.y*1.45+.16*grain)-.5)) : 1.;
-            float veins=smoothstep(.58,.78,scar.g)*scar.r;
-            paperInk=tint*(.52+1.82*smoothstep(.34,.65,scar.g)+.43*streak);
-            paperInk=(paperInk+vec3(.11,.10,.091)*veins)*(.36+.64*band);
+            // RG encodes the continuous radial normal, B a per-stem seed.
+            vec3 radial=normalize(vec3(tint.r*2.-1.,N.y,tint.g*2.-1.));
+            float wrap=smoothstep(-.7,.79,dot(radial,sun));
+            float rim=abs(dot(radial,normalize(cameraPosition-p)));
+            float phase=6.283*tint.b;
+            vec2 scar=texture2D(inkMap,vec2(p.y*.135,across*1.85+.085*streak+.048*sin(p.y*2.+phase))).rg;
+            if(finish>6.5) {
+              float node=p.y*(1.24+.39*tint.b)+.14*sin(p.y*2.21+phase)+phase+.095*grain;
+              float line=fract(node)-.5, aa=min(.19,fwidth(node)*.6);
+              float band=1.-smoothstep(.018,.052+aa,abs(line));
+              float lip=1.-smoothstep(.01,.041+aa,abs(line-.058));
+              paperInk=vec3(.072,.10,.071)*(.71+.59*scar.g+.32*streak)*(1.-.79*band+.76*lip);
+            } else {
+              float veins=smoothstep(.58,.78,scar.g)*scar.r;
+              paperInk=vec3(.024,.025,.029)*(.41+1.46*smoothstep(.34,.65,scar.g)+.43*streak);
+              paperInk+=vec3(.11,.10,.091)*veins;
+            }
+            paperInk*=(.34+wrap*1.16)*(.31+.87*rim);
           } else if(finish>4.5) paperInk=tint*(.93+grain);
         #endif
         // Broken vertical mineral washes on steep terrain and built cliff faces.
@@ -194,7 +225,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         }
         col=paperInk*(1.+grain*.5+pool*.36);
         col*=1.+(f.g-.5)*(.14+.92*slope);
-        col+=max(0.,f.g-.71)*slope*.48*smoothstep(.06,.23,tint.b);
+        if(finish<5.5) col+=max(0.,f.g-.71)*slope*.48*smoothstep(.06,.23,tint.b);
         gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),1.);
         #include <fog_fragment>
         #include <colorspace_fragment>
@@ -207,9 +238,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
 export { ground } from './ground';
 
 /** Continuous lateral/length coordinates keep strokes flowing through polyline joints. */
-export function riverMesh(r: River, field: T.Texture, b: Backdrop) {
-  const geo = riverGeometry(r);
-  return new T.Mesh(geo, new T.ShaderMaterial({
+export function riverMeshes(r: River, field: T.Texture, b: Backdrop) {
+  return riverGeometry(r).map(({ geo, cascade }) => new T.Mesh(geo, new T.ShaderMaterial({
+    defines: cascade ? { CASCADE: 1 } : {},
     uniforms: { ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow } }, fog: true, lights: true, side: T.DoubleSide,
     vertexShader: `
       #include <fog_pars_vertex>
@@ -261,18 +292,19 @@ export function riverMesh(r: River, field: T.Texture, b: Backdrop) {
         ink+=.61*eddy+.22*(1.-smoothstep(0.,.58,r));
         ink+=.53*(1.-smoothstep(0.,.012+fwidth(x),abs(abs(x)-.966+.038*tooth)));
         col=mix(col,vec3(.03,.09,.15),clamp(ink,0.,.9));
+        #ifdef CASCADE
         // On steep reaches stretch the loaded brush in the gravity direction.
         // Keep the split jets fixed at the lip but animate foam within them.
         vec3 face=normalize(cross(dFdx(p),dFdy(p)));
-        // Vertical seam stitches between neighbouring reaches are not falls.
-        float cascade=step(.015,abs(face.y))*(1.-smoothstep(.28,.74,abs(face.y)));
+        float cascade=1.-smoothstep(.28,.74,abs(face.y));
         vec3 jet=texture2D(field,vec2((p.y+time*8.)*.035,x*1.74)).rgb;
         float ribbon=texture2D(field,vec2(x*.88,.013*p.y+.011*jet.r)).r;
         float white=smoothstep(.24,.56,ribbon+.47*(jet.r-.5)+.53*jet.b-.29*abs(x));
         col=mix(col,mix(vec3(.125,.24,.32),vec3(.98,.98,.94),white),cascade);
+        #endif
         gl_FragColor=vec4(max(col*shadowTint(),vec3(.02)),1.);
         #include <fog_fragment>
         #include <colorspace_fragment>
       }`,
-  }));
+  })));
 }
