@@ -369,7 +369,7 @@ export interface CharacterView {
   comboIndex: number;
   /** Optional: the attack an enemy/boss is winding up (set during 'windup', same kinds as GameEvents.enemyTelegraph),
    *  so the character renderer can pick the matching pre-strike pose. Absent = unknown (renderer falls back). */
-  telegraph?: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust';
+  telegraph?: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust' | 'shoot' | 'leap';
   /** Charge 0..1 while in chargeWindup. */
   charge: number;
   grounded: boolean;
@@ -456,7 +456,7 @@ export interface GameEvents {
   assassinate: { attackerId: number; targetId: number; pos: Vec3; yaw: number };
   /** reason (optional): what changed the awareness — VFX/HUD may mark 'body' (found a corpse) differently from 'sight'. */
   awareness: { enemyId: number; pos: Vec3; level: Awareness; reason?: 'sight' | 'noise' | 'hit' | 'group' | 'body' | 'boss' };
-  enemyTelegraph: { enemyId: number; pos: Vec3; kind: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust'; duration: number };
+  enemyTelegraph: { enemyId: number; pos: Vec3; kind: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust' | 'shoot' | 'leap'; duration: number };
   bossEngaged: { enemyId: number; fortId: number; name: string };
   bossDefeated: { enemyId: number; fortId: number };
   /** The shogun gave up (leash / player death) and walks home: the fort gate re-opens. */
