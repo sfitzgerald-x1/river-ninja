@@ -158,6 +158,9 @@ type Kind = 'ribbons' | 'stamps' | 'decals' | 'drops';
 export class Batch {
   readonly mesh: T.InstancedMesh<T.BufferGeometry, T.ShaderMaterial | T.ShaderMaterial[]>;
   private params: T.InstancedBufferAttribute;
+  // Flat stamps only: an optional angular clip in XZ about (x, z) = (cx, cz), keeping
+  // [start, start + span]; span 0 draws everything. Fire tells end exactly at a wall's ray.
+  private clip?: T.InstancedBufferAttribute;
   private texture?: T.Texture;
   // Decals borrow the air stamps' atlas. Only the batch that painted it owns its lifetime.
   constructor(scene: T.Scene, readonly capacity: number, kind: Kind, stamps?: Batch) {
@@ -168,6 +171,10 @@ export class Batch {
     this.params = new T.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(T.DynamicDrawUsage);
     geometry.setAttribute('params', this.params);
     const volume = ribbon || drop;
+    if (!volume) {
+      this.clip = new T.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(T.DynamicDrawUsage);
+      geometry.setAttribute('clip', this.clip);
+    }
     const makePass = (core: boolean) => {
       const mat = new T.ShaderMaterial({
         transparent: !core, depthWrite: core, side: drop ? T.FrontSide : T.DoubleSide, forceSinglePass: true, toneMapped: false,
@@ -178,8 +185,10 @@ export class Batch {
         varying vec2 st;
         varying vec3 world, rest;
         ${ribbon ? 'varying float wetPull;' : ''}
+        ${volume ? '' : 'attribute vec4 clip; varying vec4 vClip, vRays;'}
         void main() {
           dye = vec4(instanceColor, params.x);
+          ${volume ? '' : 'vClip = clip; vRays = vec4(cos(clip.z), sin(clip.z), cos(clip.z + clip.w), sin(clip.z + clip.w));'}
           ${drop ? `
           st = vec2(position.x+.5, uv.x);
           vec3 p = position;
@@ -218,7 +227,19 @@ export class Batch {
         varying vec2 st;
         varying vec3 world, rest;
         ${ribbon ? 'varying float wetPull;' : ''}
+        ${volume ? '' : 'varying vec4 vClip, vRays;'}
         void main() {
+          ${volume ? '' : `
+          // Keep only the wedge [start, start + span] about the clip centre, in XZ. Signed distances
+          // to the two bounding rays (no atan), with a margin of about a pixel: a fragment that
+          // touches a boundary ray counts as outside, so nothing paints past a wall.
+          vec2 rel = world.xz - vClip.xy;
+          float margin = max(fwidth(world.x), fwidth(world.z));
+          float fromStart = vRays.x * rel.y - vRays.y * rel.x, toEnd = vRays.z * rel.y - vRays.w * rel.x;
+          bool inside = vClip.w <= 3.14159265
+            ? fromStart >= margin && toEnd <= -margin
+            : !(toEnd > -margin && fromStart < margin);
+          if (vClip.w > 0. && !inside) discard;`}
           vec3 col = dye.rgb;
           float a = dye.a;
           ${volume ? `
@@ -272,21 +293,33 @@ export class Batch {
     this.mesh.setColorAt(0, new T.Color());
     this.mesh.instanceColor!.setUsage(T.DynamicDrawUsage);
     this.mesh.count = 0; this.mesh.frustumCulled = false;
+    // Ground decals (stains, burning ground, the Empress's charge mark) go down before every
+    // ribbon, drop and stamp, so tells and spray always paint over them.
     this.mesh.renderOrder = stamps ? 5 : ribbon ? 6 : drop ? 7 : 8;
     this.mesh.name = `Ink ${kind}`;
     scene.add(this.mesh);
   }
 
   add(m: T.Matrix4, color: T.Color, alpha: number, a: number, b = 0, c = 0) {
-    if (this.mesh.count >= this.capacity || alpha <= 0) return;
+    if (this.mesh.count >= this.capacity || alpha <= 0) return -1;
     const i = this.mesh.count++;
     this.mesh.setMatrixAt(i, m); this.mesh.setColorAt(i, color);
     this.params.setXYZW(i, alpha, a, b, c);
+    this.clip?.setXYZW(i, 0, 0, 0, 0);
+    return i;
+  }
+  /** A flat stamp drawn only within [start, start + span] (radians, XZ, from +X towards +Z)
+   * about (cx, cz). The clip is per fragment, so width and tilt never cross the bound. */
+  addClipped(m: T.Matrix4, color: T.Color, alpha: number, tile: number, cx: number, cz: number, start: number, span: number) {
+    const i = this.add(m, color, alpha, tile);
+    if (i >= 0 && span > 0 && span < Math.PI * 2) this.clip?.setXYZW(i, cx, cz, start, span);
+    return i;
   }
   flush() {
     this.mesh.visible = this.mesh.count > 0;
     if (!this.mesh.visible) return;
     this.mesh.instanceMatrix.needsUpdate = this.mesh.instanceColor!.needsUpdate = this.params.needsUpdate = true;
+    if (this.clip) this.clip.needsUpdate = true;
   }
   dispose() {
     this.mesh.removeFromParent(); this.mesh.dispose();
