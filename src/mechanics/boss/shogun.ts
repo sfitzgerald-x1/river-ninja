@@ -302,7 +302,7 @@ export class Shogun implements BossActor {
     const inYard = !!target && boxContains(this.courtyard, target.pos);
     if (this.engaged) {
       this.outside = inYard ? 0 : this.outside + dt;
-      if (!target || this.outside >= SHOGUN.leashTime - EPS) this.cancelFight(ctx);
+      if (!target || this.outside >= SHOGUN.leashTime - EPS) this.cancelFight(ctx, !!ctx.player && !ctx.player.alive());
     }
     // 2. Shockwaves of the fight in progress.
     this.updateRings(ctx);
@@ -1042,9 +1042,16 @@ export class Shogun implements BossActor {
     }
   }
 
-  /** The fight is over for now (player dead / ghosted / gone too long): drop everything of it and walk home. */
-  private cancelFight(ctx: SimContext): void {
+  /** The fight is over for now (player dead / ghosted / gone too long): drop everything of it and walk home. On the
+   *  player's DEATH (B-RESUME: the run goes on from the last shrine) the encounter resets in full — FULL health, phase 1,
+   *  no roar owed — so the player's return is a fresh fight; a ghosted or leashed player leaves his health as it is. */
+  private cancelFight(ctx: SimContext, playerDied = false): void {
     ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId }); // the gate re-opens
+    if (playerDied) {
+      this.health.hp = this.health.max;
+      this.phase = 1;
+      this.pendingRoars = 0;
+    }
     this.unreachable = 0;
     this.detour = null;
     this.detourTries = 0;
