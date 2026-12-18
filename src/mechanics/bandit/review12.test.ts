@@ -2,13 +2,17 @@
 // BANDIT_KING.flurry.range 1.9 m (blade + grace; set here in memory until the shared diff lands). He gets the hits back
 // with FOOTWORK: a front-loaded step-in during the tell and each re-tell (≤ 1.2 m per swing), PLANTED for the swing,
 // never closer than body contact, and along his courtyard's edge toward a player just past it.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { distXZ } from '../../core/math';
 import { kingSpawn } from './arena';
 import { ascentCampLevel } from './ascent';
 import { KING_AI } from './king';
 import { at, flatLevel, setup } from './kingkit';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const DT = FIXED_DT;
 

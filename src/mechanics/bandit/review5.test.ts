@@ -3,7 +3,7 @@
 //           landing the vault is called off (the bandit leaves; the King owes the arrival again)
 //   S1 the contact gate covers cleavers    S2 wave timers reset with the fight    S3 a gone bandit is fully inert
 //   S4 the arena perimeter is a SOFT line (plan §11.2a): leaving disengages and resets him; the perch stands mid-yard
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Action, InputState, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
@@ -17,6 +17,10 @@ import type { BanditActor } from './bandit';
 import { contactAllowed, noteContact } from './common';
 import { KING_AI } from './king';
 import { at, flatLevel, setup, setupReal, spawn, zone, type World } from './kingkit';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const DT = FIXED_DT;
 const K = BANDIT_KING;
