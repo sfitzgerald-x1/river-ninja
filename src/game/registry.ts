@@ -7,8 +7,10 @@ import { InkCharacterRenderer } from '../render/characters';
 import { createShogun } from '../mechanics/boss';
 import { createCombatKit } from '../mechanics/combat';
 import { createNinja } from '../mechanics/enemies';
+import { createHeavy } from '../mechanics/heavy';
+import { createPhantom } from '../mechanics/phantom';
 import { createPlayer } from '../mechanics/player';
-import { buildHudView, spawnEnemies } from '../mechanics/shared/enemy';
+import { buildHudView, byClass, spawnEnemies } from '../mechanics/shared/enemy';
 import { InkPost } from '../render/ink';
 import { InkVfx } from '../render/vfx';
 import { InkWorldRenderer } from '../render/world';
@@ -37,10 +39,14 @@ export const components = {
     kit = createCombatKit();
     const p = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat });
     sim.add(p); // player first: enemies see this step's player state
+    // subscribe the player to game events now, so a playerSpawn emitted before the first fixed step is not lost
+    (p as { bindEvents?: (events: Sim['events']) => void }).bindEvents?.(sim.events);
     return p;
   },
   spawnEnemies(sim: Sim, level: Level): void {
-    spawnEnemies(level, { ninja: createNinja, shogun: createShogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+    // enemy classes by EnemySpawn.ninjaClass; classes whose module has not landed yet (archer) fall back to blades
+    const ninja = byClass({ blade: createNinja, heavy: createHeavy, phantom: createPhantom });
+    spawnEnemies(level, { ninja, shogun: createShogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
   },
   createWorldRenderer: (): WorldRenderer => new InkWorldRenderer(),
   createCharacterRenderer: (): CharacterRenderer => new InkCharacterRenderer(),

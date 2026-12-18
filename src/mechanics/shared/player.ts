@@ -47,6 +47,10 @@ export type MotorMode =
 
 /** Read-only motor state for combat, AI helpers and tests. Values are those at the end of the previous step. */
 export interface MotorView {
+  /** Optional: seconds since the last wall kick of this airtime (Infinity / absent when none) — combat's drop attack. */
+  readonly sinceWallKick?: number;
+  /** Optional: metres of air under the feet (to terrain / solids), 0 when grounded. */
+  readonly airHeight?: number;
   readonly pos: Vec3; // feet
   readonly vel: Vec3;
   /** Body facing yaw. */
@@ -101,6 +105,11 @@ export interface AnimOverride {
   comboIndex?: number;
   charge?: number;
   aim?: Vec3 | null;
+  /**
+   * `progress` at which this attack's forward step is complete and the feet are planted (it varies with rhythm and
+   * whiffs). The Player copies it into CharacterView.plantAt for the character renderer. Absent = no step.
+   */
+  plantAt?: number;
 }
 
 /**
