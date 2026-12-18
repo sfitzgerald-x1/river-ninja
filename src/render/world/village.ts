@@ -5,7 +5,7 @@ import type { Vec3 } from '../../core/math';
 import { Hamlet, homes } from './hamlet';
 import { Range, ViewPlanes } from './range';
 import { SHADOW_LAYER } from './stems';
-import { paddies, plantRice } from './paddies';
+import { plantRice } from './paddies';
 
 const pieces=new Set([...homes,'porch','village-roof','well','waterwheel','village-fence',
   'run-plaster','run-rock','broken-bridge','broken-stair']);
@@ -43,7 +43,7 @@ export class Village {
   private spin=new T.Matrix4();
   private turning:T.Matrix4[]=[];
 
-  constructor(level:Level,material:T.ShaderMaterial,plots=paddies(level)) {
+  constructor(level:Level,material:T.ShaderMaterial,rice=plantRice(level).stamps) {
     const solids=level.solids.filter(villageSolid), markers=level.decor.filter(d=>d.tag==='village-front');
     const houses=new Map<string,{yaw:number;straw:boolean}>();
     const houseKey=(s:Solid)=>`${s.leg??0}:${s.group}`;
@@ -105,7 +105,7 @@ export class Village {
       facade(d.tag,new T.Matrix4().makeRotationY(d.yaw).scale(new T.Vector3().setScalar(d.scale)).setPosition(d.pos.x,d.pos.y,d.pos.z),d.leg);
       if(d.tag==='village-lamp') this.lamps.add(d.pos,d.pos.x,d.pos.z);
     }
-    if(plots.size) plantRice(plots,level,m=>add('rice',m));
+    for(const m of rice) add('rice',m);
     const facades=new Map<string,T.BufferGeometry>();
     for(const [leg,pieces] of blocks) {
       const key=`facades-${leg}`, geo=mergeGeometries(pieces);

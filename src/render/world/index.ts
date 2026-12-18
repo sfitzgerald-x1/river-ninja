@@ -18,7 +18,7 @@ import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
 import { Village, villageDecor, villageSolid } from './village';
-import { paddies, terraceWash } from './paddies';
+import { paddies, plantRice, terraceWash } from './paddies';
 import { Grove, upright } from './grove';
 import { StemBatches, SHADOW_LAYER } from './stems';
 import { ground, inkField, riverMeshes, washMaterial } from './pigment';
@@ -192,7 +192,9 @@ export class InkWorldRenderer implements WorldRenderer {
       f.litter(litter(patch,paths,terrain));
       if(patch.seed%3===0) f.shingle([{...patch,size:.21+.023*(patch.seed%11)}],terrain);
     },true);
-    this.grove = new Grove(level, paths, camp?.tree.pos, camp?.fire.pos);
+    // Share the exact placement pass between the rice mesh and fallback grass.
+    const crop=plantRice(level,plots);
+    this.grove = new Grove(level, paths, camp?.tree.pos, camp?.fire.pos, crop.cover);
     if (events && this.grove.canes.length) {
       this.rustle=ambushRustle(events,this.grove.canes);
       this.root.add(this.rustle.mesh);
@@ -212,7 +214,7 @@ export class InkWorldRenderer implements WorldRenderer {
       return variant;
     };
     if(hasVillage) {
-      this.village=new Village(level,plainInstances ??= instanceWash(),plots);
+      this.village=new Village(level,plainInstances ??= instanceWash(),crop.stamps);
       this.root.add(...this.village.meshes,...this.village.lights);
     }
     const sites=this.village?.smoke.length?level.decor.concat(this.village.smoke):level.decor;

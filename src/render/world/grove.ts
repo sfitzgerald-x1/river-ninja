@@ -2,7 +2,7 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CharacterView, Level, Solid, Zone } from '../../core/contract';
 import { Stem } from './stems';
-import { riceZones } from './paddies';
+import { plantRice, RiceCover } from './paddies';
 import { forestReach, Range, surveyView, ViewPlanes } from './range';
 import { CaneSpring, leanCane } from './bamboo';
 import { WalkingPaths } from './paths';
@@ -216,17 +216,21 @@ export class Grove {
   private eye = new T.Vector3(Infinity, Infinity, Infinity);
   readonly meshes: T.InstancedMesh[] = [];
 
-  constructor(level: Level, paths = new WalkingPaths(level.paths), gladeTree?: Vec3, fire?: Vec3) {
+  constructor(level: Level, paths = new WalkingPaths(level.paths), gladeTree?: Vec3, fire?: Vec3, rice=plantRice(level).cover) {
     const trunks = trunkCenters(level, this.stems), paired = new Map<Plant, number>();
     const spawn=level.spawns.player;
     const sight=fire && new T.Vector2(fire.x-spawn.x,fire.z-spawn.z);
     const reach=sight?.length()??0;
     sight?.normalize();
     this.horizonDistance=level.chunks?.length ? 190 : 130;
-    const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, slope?: Zone, hillside = false) => {
+    const terrain = this.terrain = new Heightfield(level.terrain);
+    const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, zone?: Zone, hillside = false) => {
       // Include the outer blades, not just the root. Cull after drawing
       // placement randomness so nearby cover keeps its original seed.
-      if (small(kind)) {
+      // A dry path through a paddy still grants concealment. Its fallback
+      // must survive the decorative path clearance, just like the rice.
+      const bund=zone?.tag==='paddy';
+      if (small(kind) && !bund) {
         const radius = kind==='scrub' ? 2.7 : kind==='bush' ? 1.8 : kind==='fern' ? 1.03 : kind==='cover' ? .96 : .75;
         if (paths.overlaps(p.x, p.z, scale*radius)) return;
       }
@@ -257,7 +261,8 @@ export class Grove {
         this.stems.push(rigid);
       }
       if (rigid) paired.set(kind, (paired.get(kind) ?? 0) + 1);
-      const variant = rigid ? 3 : kind === 'pine' ? Math.abs(seed) % 3 : 0;
+      const variant = rigid ? 3 : bund ? 1 : kind === 'pine' ? Math.abs(seed) % 3 : 0;
+      const slope = zone && sloped(p, zone.box.min.y, terrain) ? zone : undefined;
       const span = slope ? 8 : small(kind) ? 24 : 60;
       const key = level.chunks?.length && !slope ? `${kind}-${variant}` :
         `${kind}-${variant}:${slope?.id}:${Math.floor(p.x / span)}:${Math.floor(p.z / span)}`;
@@ -308,7 +313,6 @@ export class Grove {
         this.trees.push({ kind, seed, stem, matrix, scenery: !rigid, glade: p===gladeTree });
       }
     };
-    const terrain = this.terrain = new Heightfield(level.terrain);
     const coverZones = level.zones.filter(z => z.kind === 'grass');
     for (const d of level.decor) {
       const { kind, pos, scale, yaw, seed } = d;
@@ -336,19 +340,17 @@ export class Grove {
     }
     // Thickets describe stealth, not extra stems. Leave walkways exactly
     // where World placed them; the authored trees supply all overhead cover.
-    const rice=riceZones(level);
     for (const zone of coverZones) {
-      if(rice.has(zone)) continue;
       const { min, max } = zone.box, r = new Rng(zone.id);
-      for (let x = min.x; x < max.x; x += .81) for (let z = min.z; z < max.z; z += .82) {
-        const px = x + r.range(0, Math.min(.55, max.x - x));
-        const pz = z + r.range(0, Math.min(.55, max.z - z));
-        const y = Math.max(min.y, terrain.height(px, pz));
+      const grass=(x:number,z:number)=>{
+        const y = Math.max(min.y, terrain.height(x,z));
         const cover = Math.min(1.2, max.y - y);
-        if (cover <= 0) continue;
-        const p = { x: px, y, z: pz };
-        const slope = sloped(p, min.y, terrain) ? zone : undefined;
-        plant('cover', p, cover * r.range(.91, 1), r.range(0, 6.28), 0, slope);
+        if (cover <= 0) return;
+        plant('cover', {x,y,z}, cover * r.range(.91, 1), r.range(0, 6.28), 0, zone);
+      };
+      if(zone.tag==='paddy') (rice.get(zone) ?? new RiceCover(zone)).gaps(grass);
+      else for (let x = min.x; x < max.x; x += .81) for (let z = min.z; z < max.z; z += .82) {
+        grass(x + r.range(0, Math.min(.55, max.x - x)), z + r.range(0, Math.min(.55, max.z - z)));
       }
     }
     for(const stem of this.stems) this.visibleStems.add(stem,stem.transform.elements[12],stem.transform.elements[14]);

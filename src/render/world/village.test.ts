@@ -6,7 +6,7 @@ import { journeyStudy } from '../../poc/world-art/journey';
 import { campfires } from './campfire';
 import { homes } from './hamlet';
 import { Grove } from './grove';
-import { paddies, riceZones, terraceWash } from './paddies';
+import { paddies, plantRice, terraceWash } from './paddies';
 import { Village } from './village';
 
 function study(snow=false) {
@@ -128,12 +128,51 @@ it('uses the rice itself for stealth cover, with no duplicate dry grass or reeds
   expect(n).toBeGreaterThan(200);
 });
 
+it('fills a dry cross-bund with visible cover without doubling up the wet rows',()=>{
+  const level=journeyStudy();
+  const {heights,cols,originX,originZ}=level.terrain;
+  for(let x=19;x<=23;x++) for(let z=10;z<=12;z++) heights[(z-originZ)*cols+x-originX]=14.55;
+  const eye=new T.Vector3(21,14.55,11), grove=new Grove(level);
+  const kit=new Village(level,new T.ShaderMaterial());
+  const camera=new T.PerspectiveCamera(100,2,.1,600);
+  camera.position.set(21,28,11);camera.lookAt(eye);
+  kit.update(camera,0);grove.update(eye);
+  const p=new T.Vector3(), m=new T.Matrix4(), shoots:T.Vector3[]=[], blades:T.Vector3[]=[];
+  for(const mesh of kit.meshes) if(mesh.name==='village-rice') for(let i=0;i<mesh.count;i++) {
+    mesh.getMatrixAt(i,m);shoots.push(new T.Vector3().setFromMatrixPosition(m));
+  }
+  // Drape bakes multiple clumps into one patch. Inspect the visible blades,
+  // not its instance origin, which could be centred over an empty strip.
+  for(const mesh of grove.meshes) if(mesh.visible&&mesh.name.startsWith('cover-')) {
+    const a=mesh.geometry.attributes.position;
+    for(let i=0;i<mesh.count;i++) {
+      mesh.getMatrixAt(i,m);
+      for(let j=0;j<a.count;j++) {
+        p.fromBufferAttribute(a,j).applyMatrix4(m);
+        if(p.y>eye.y+.24) blades.push(p.clone());
+      }
+    }
+  }
+  const near=(points:T.Vector3[],x:number,z:number,r=1)=>points.some(p=>(p.x-x)**2+(p.z-z)**2<r*r);
+  expect(near(shoots,21,11)).toBe(false);
+  expect(near(blades,21,11)).toBe(true);
+  for(let x=19;x<=23;x+=.5) for(let z=10;z<=12;z+=.5) expect(near(blades,x,z),`${x},${z}`).toBe(true);
+  for(const [x,z] of [[21,8.5],[21,15],[28,11],[35,11]]) {
+    expect(near(shoots,x,z)).toBe(true);
+    // The adjacent strip starts just 1 m from the first wet row; its blade
+    // tips can fan out over the bank, but must not reach the row itself.
+    expect(near(blades,x,z,.55),`${x},${z}`).toBe(false);
+  }
+});
+
 it('keeps visible cover when a paddy marker belongs to a different leg',()=>{
   const level=journeyStudy();
+  // Decorative path clearance must not erase an authored hiding place.
+  level.paths=[{id:'bund',surface:'earth',width:2.5,points:[{x:18,y:14,z:14},{x:24,y:14,z:14}]}];
   const marker=level.decor.find(d=>d.tag==='paddy')!;
   marker.leg=3;
   expect(paddies(level).size).toBe(2);
-  expect(riceZones(level).has(level.zones[0])).toBe(false);
+  expect(plantRice(level).cover.has(level.zones[0])).toBe(false);
   const grove=new Grove(level),eye=new T.Vector3(21,14,14);
   grove.update(eye);
   const clumps=grove.meshes.filter(m=>m.name.startsWith('cover-')&&m.visible);
@@ -148,11 +187,11 @@ it('keeps visible cover when a paddy marker belongs to a different leg',()=>{
 
 it('steps down to the mill race with level beds and a dry bund around each plot',()=>{
   const level=journeyStudy(),terrain=new Heightfield(level.terrain);
-  const plots=riceZones(level);
+  const plots=plantRice(level).cover;
   expect(plots.size).toBe(3);
   let previous=Infinity;
-  for(const [{box:{min,max}},river] of [...plots].reverse()) {
-    const y=river.surfaceY[0];
+  for(const {box:{min,max}} of [...plots.keys()].reverse()) {
+    const y=level.rivers.find(r=>r.points[0].x===(min.x+max.x)/2)!.surfaceY[0];
     expect(y).toBeLessThan(previous);
     previous=y;
     for(let x=min.x-1;x<=max.x+1;x++) for(let z=min.z-1;z<=max.z+1;z++) {
