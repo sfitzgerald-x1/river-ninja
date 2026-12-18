@@ -48,7 +48,7 @@ describe('B1: the reviewer\u2019s own fixtures (exact ticks)', () => {
 });
 
 // ================================================================================================= the widened search
-type Geo = { name: string; solids: (h: number) => Solid[]; never: number; reach?: number; moving?: boolean; vanish?: Solid; flicker?: Solid; noLanding?: boolean; phase?: boolean; pit?: number };
+type Geo = { name: string; solids: (h: number) => Solid[]; never: number; reach?: number; moving?: boolean; vanish?: Solid; flicker?: Solid; noLanding?: boolean; phase?: boolean; airSteps?: boolean; pit?: number };
 const GEOS: Geo[] = [
   { name: 'single wall', solids: (h) => [P(5201, -25, -1, 20, 25, h, 23)], never: 7.5 },
   { name: 'inside corner (90°)', solids: (h) => [P(5211, -25, -1, 20, 25, h, 23), P(5212, -4, -1, -10, -2, h, 20)], never: 7.5 },
@@ -75,6 +75,12 @@ const GEOS: Geo[] = [
   // coyote take-off off that edge with the late double jump / dash (the long-jump technique) into the face
   { name: 'deck edge, 4 m pit, single wall', solids: (h) => [P(5351, -25, -4, -30, 25, 0, 16), P(5352, -25, -4, 20, 25, h, 23)], never: 7.5, pit: 3 },
   { name: 'deck edge, 1.5 m pit, 3 m alley', solids: (h) => [P(5361, -6, -4, -30, 6, 0, 18.5), ...alleyWalls(3, h).map((s, k) => ({ ...s, id: 5362 + k, box: { min: { ...s.box.min, y: -4, z: 20 }, max: { ...s.box.max, z: 90 } } }))], never: 7.5, pit: 3 },
+  // v5.1: TWO free Phase steps in the air (ABILITY.phase.airSteps), each in any direction, at random moments of the
+  // airtime (the motor's lockout and per-airtime count apply) — a step never adds height
+  { name: 'single wall with two air steps', solids: (h) => [P(5371, -25, -1, 20, 25, h, 23)], never: 7.5, phase: true, airSteps: true },
+  { name: 'alley 3 m with two air steps', solids: (h) => alleyWalls(3, h).map((s, k) => ({ ...s, id: 5372 + k, box: { min: { ...s.box.min, y: -1, z: -10 }, max: { ...s.box.max, z: 90 } } })), never: 7.5, phase: true, airSteps: true },
+  { name: 'inside corner with two air steps', solids: (h) => [P(5375, -25, -1, 20, 25, h, 23), P(5376, -4, -1, -10, -2, h, 20)], never: 7.5, phase: true, airSteps: true },
+  { name: 'deck edge, 4 m pit, single wall, two air steps', solids: (h) => [P(5377, -25, -4, -30, 25, 0, 16), P(5378, -25, -4, 20, 25, h, 23)], never: 7.5, pit: 3, phase: true, airSteps: true },
   { name: 'alley 3 m with a moving facing wall', solids: (h) => alleyWalls(3, h).map((s, k) => ({ ...s, id: 5260 + k, box: { min: { ...s.box.min, y: -1, z: -10 }, max: { ...s.box.max, z: 90 } } })), never: 7.5, moving: true },
 ];
 
@@ -124,12 +130,16 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
   const coyote = Math.round(rng.range(0, 5));
   // (edge geometries: half the trials run to the edge and take off ONLY by the coyote jump)
   const edgeOnly = g.pit ? rng.next() < 0.5 : false;
+  // (v5.1: the second air step, drawn last so the earlier geometries' trials are unchanged)
+  const phaseAt2 = g.airSteps ? phaseAt + Math.round(rng.range(20, 100)) : -1;
+  const phaseYaw2 = g.airSteps ? rng.range(-Math.PI, Math.PI) : 0;
   let maxY = 0;
   let contactAt = -1;
   let djDone = false;
   for (let i = 0; i < 420; i++) {
     for (const t of turns) if (t.at === i) yaw = t.yaw;
     if (i === phaseAt) phaseReq = { x: Math.sin(phaseYaw), z: Math.cos(phaseYaw) }; // (v4.1: the motor's phaseStep, every direction)
+    if (i === phaseAt2) phaseReq = { x: Math.sin(phaseYaw2), z: Math.cos(phaseYaw2) };
     if (vanish) {
       if (r.p.motor.mode === 'mantle') vanish = null;
       r.sim.physics.setDynamicSolids(vanish ? [vanish] : []);
