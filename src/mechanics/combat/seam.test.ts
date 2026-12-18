@@ -231,9 +231,10 @@ describe('combat on the real parkour player', () => {
   it('a charging player still makes an emergency ledge grab when falling past a ledge (charge cancelled, no hazard)', () => {
     for (const y0 of [10, 13]) {
       for (const charging of [false, true]) {
-        // a 6 m block (face at z 10) with deep water in front of it; the player falls straight past its edge and
-        // pushes toward the face once below its top
-        const w = makeArena(real, AT(0, 9.62, y0), 0, [], (l) => {
+        // a 6 m block (face at z 10) with deep water in front of it; the player falls straight past its edge — the body
+        // clears the face by a real 0.15 m gap (box max z 9.85), so no ground probe can stand it on the edge — and pushes
+        // toward the face once below its top
+        const w = makeArena(real, AT(0, 9.5, y0), 0, [], (l) => {
           l.solids.push({ id: 9001, box: box3(-2, 0, 10, 2, 6, 12), material: 'stone' });
           l.zones.push({ id: 9002, kind: 'deepWater', box: box3(-3, -1, 6, 3, 1.2, 10) });
         });
@@ -367,5 +368,33 @@ describe('the POC plunge demo is reachable by parkour', () => {
       expect(w.p.pos.y).toBeGreaterThan(4.9);
       expect(w.kit.combat.hud().prompt, `x ${x} wall ${wallIn}`).toBe(expected);
     }
+  });
+});
+
+describe('silent assassinations on the real player (directive side; the motor-side noise check is movement\'s)', () => {
+  it('every assassinate step of a ledge plunge and of a behind kill carries quiet: true and no noise', () => {
+    const w = makeArena((o) => createPlayer(o), AT(0, 79.05, 6.45), Math.PI, [dummy(50, AT(0, 77.3), { awareness: 'unaware', yaw: Math.PI, hp: 30 })]);
+    w.settle();
+    w.clear();
+    w.step(w.input([], ['interact']));
+    let n = 0;
+    while (w.kit.combat.phase() !== 'idle' && n++ < 120) w.step();
+    expect(w.events('assassinate')).toHaveLength(1);
+    const steps = w.directives.filter((d) => d.anim?.anim === 'assassinate');
+    expect(steps.length).toBeGreaterThan(stepAt(COMBAT.assassinTime));
+    expect(steps.every((d) => d.quiet === true && d.noise === undefined)).toBe(true);
+    expect(w.directives.at(-1)!.quiet).toBeUndefined();
+
+    const b = makeArena((o) => createPlayer(o), AT(-20, 0), 0, [dummy(50, AT(-20, 1.8), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+    b.settle();
+    b.step(b.input(['sneak']), 15);
+    b.clear();
+    b.step(b.input(['sneak'], ['interact']));
+    n = 0;
+    while (b.kit.combat.phase() !== 'idle' && n++ < 120) b.step(b.input(['sneak']));
+    expect(b.events('assassinate')).toHaveLength(1);
+    const bs = b.directives.filter((d) => d.anim?.anim === 'assassinate');
+    expect(bs.length).toBe(stepAt(COMBAT.assassinTime));
+    expect(bs.every((d) => d.quiet === true && d.noise === undefined)).toBe(true);
   });
 });

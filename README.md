@@ -40,3 +40,14 @@ Right hand on the mouse (look / aim); everything else is under the left hand.
 ## Development
 
 See [AGENTS.md](AGENTS.md) for architecture, the interface contract, file ownership and validation.
+
+## Hosted test builds
+
+Every push to `main` is built and published to GitHub Pages (`.github/workflows/pages.yml`):
+
+- Build gallery: https://sfitzgerald-x1.github.io/river-ninja/
+- Integrated game: https://sfitzgerald-x1.github.io/river-ninja/game.html (`?test=1` for the greybox test range)
+- Component pages: https://sfitzgerald-x1.github.io/river-ninja/pages/<movement|combat|enemies|boss|world|world-art|characters|vfx>.html
+
+Character animation: Quaternius Universal Animation Library 1+2 (CC0) — see `public/models/LICENSE-UAL.txt`.
+
