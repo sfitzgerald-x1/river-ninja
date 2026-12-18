@@ -18,6 +18,7 @@ import { ascentClosure } from '../../world/ascent/validate';
 import { closedLevel, placeStart, type P3 } from './motorAttempts';
 
 const T = { timeout: 900_000 };
+const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 
 /** The line's solids round a seal (the gate's posts, lintel, leaves; a cut wall beside it). */
 const lineSolids = (L: Level, seal: Box3) => [seal, ...L.solids.filter((s) => s.tag !== 'temple-step' && Math.max(seal.min.x - s.box.max.x, 0, s.box.min.x - seal.max.x) <= 1 && Math.max(seal.min.z - s.box.max.z, 0, s.box.min.z - seal.max.z) <= 1 && s.box.max.y > seal.min.y + 1).map((s) => s.box)];
@@ -51,6 +52,37 @@ function tries(lv: Level, a: P3, b: P3, onto: 'solid' | 'terrain', line: Box3[],
   return { bad, best, noStart: false };
 }
 
+/** A3's nine wall-pair launch spots × running / standing × 30 jittered long jumps toward the seal. */
+function wallPairRun(L: Level, lv: Level): { bad: number; best: number; top: number } {
+  const A = arenasOf(L).find((a) => a.stop === 'A3')!;
+  const f = L.forts.find((ff) => ff.id === A.fortId)!;
+  const seal = f.seal![0];
+  const line = lineSolids(L, seal);
+  const w = L.solids.find((s) => s.tag === 'temple-wall' && 53.5 >= s.box.min.x - 0.01 && 53.5 <= s.box.max.x + 0.01 && 135.5 >= s.box.min.z - 0.01 && 135.5 <= s.box.max.z + 0.01)!;
+  expect(w, 'the standing wall pair').toBeTruthy();
+  const target = { x: (seal.min.x + seal.max.x) / 2, y: Math.max(...line.map((b) => b.max.y)), z: (seal.min.z + seal.max.z) / 2 };
+  let bad = 0;
+  let best = -Infinity;
+  for (const x of [w.box.min.x + 0.4, (w.box.min.x + w.box.max.x) / 2, w.box.max.x - 0.4])
+    for (const z of [w.box.min.z + 0.4, (w.box.min.z + w.box.max.z) / 2, w.box.max.z - 0.4])
+      for (const standing of [false, true]) {
+        const r = tries(lv, { x, y: w.box.max.y, z }, target, 'solid', line, seal, 30, standing);
+        bad += r.bad;
+        best = Math.max(best, r.best);
+      }
+  return { bad, best, top: target.y };
+}
+
+describe.skipIf(!env.MEASURE)('MEASURE=1: A3\'s 540 wall-pair long jumps on seeds 1, 2, 7, 42', () => {
+  for (const seed of [1, 2, 7, 42])
+    it(`seed ${seed}`, T, () => {
+      const L = ascentOf(seed);
+      const r = wallPairRun(L, closedLevel(L));
+      console.log(`MEASURE hard line A3 (seed ${seed}): 540 long jumps, ${r.bad} on or past the line; best landing ${r.best.toFixed(2)} (gate top ${r.top.toFixed(2)})`);
+      expect(r.bad).toBe(0);
+    });
+});
+
 describe('the hard lines against the real motor (seed 1, longJump)', () => {
   const L = ascentOf(1);
   const lv = closedLevel(L);
@@ -81,23 +113,8 @@ describe('the hard lines against the real motor (seed 1, longJump)', () => {
   }
 
   it('A3: nine launch spots on the standing wall pair\'s top toward the seal (running and standing) — 30 tries each, none on or past the line', T, () => {
-    const A = arenasOf(L).find((a) => a.stop === 'A3')!;
-    const f = L.forts.find((ff) => ff.id === A.fortId)!;
-    const seal = f.seal![0];
-    const line = lineSolids(L, seal);
-    const w = L.solids.find((s) => s.tag === 'temple-wall' && 53.5 >= s.box.min.x - 0.01 && 53.5 <= s.box.max.x + 0.01 && 135.5 >= s.box.min.z - 0.01 && 135.5 <= s.box.max.z + 0.01)!;
-    expect(w, 'the standing wall pair').toBeTruthy();
-    const target = { x: (seal.min.x + seal.max.x) / 2, y: Math.max(...line.map((b) => b.max.y)), z: (seal.min.z + seal.max.z) / 2 };
-    let bad = 0;
-    let best = -Infinity;
-    for (const x of [w.box.min.x + 0.4, (w.box.min.x + w.box.max.x) / 2, w.box.max.x - 0.4])
-      for (const z of [w.box.min.z + 0.4, (w.box.min.z + w.box.max.z) / 2, w.box.max.z - 0.4])
-        for (const standing of [false, true]) {
-          const r = tries(lv, { x, y: w.box.max.y, z }, target, 'solid', line, seal, 30, standing);
-          bad += r.bad;
-          best = Math.max(best, r.best);
-        }
-    console.log(`hard line A3 (the wall pair → the gate): 540 long jumps, ${bad} on or past the line; best landing ${best.toFixed(2)} (gate top ${target.y.toFixed(2)})`);
-    expect(bad).toBe(0);
+    const r = wallPairRun(L, lv);
+    console.log(`hard line A3 (the wall pair → the gate): 540 long jumps, ${r.bad} on or past the line; best landing ${r.best.toFixed(2)} (gate top ${r.top.toFixed(2)})`);
+    expect(r.bad).toBe(0);
   });
 });

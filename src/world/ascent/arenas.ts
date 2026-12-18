@@ -397,7 +397,7 @@ export function hilltopTemple(b: LevelBuilder): Fort {
   ])
     b.decorAt('campfire', fx, fz, { scale: 1, tag: 'brazier', y: y + 0.885 });
   // the pagoda behind the hall: the landmark seen from the valley floor
-  b.decorAt('pagoda', 0, 288, { scale: 1.6, yaw: 0 });
+  b.decorAt('pagoda', 0, 288, { scale: 1.6, yaw: 0, y: Math.round(b.th(0, 288) * 1000) / 1000 }); // (on the terrain: a rock there is rounded later)
   const door = box3(-5, y, hall.z0, 5, y + 6, hall.z0 + 1);
   const court = rectXZ(-18, 246, 18, 270);
   const boss = bossSpawn(b, 'shogun', 4, 0, 263, Math.PI, y);
