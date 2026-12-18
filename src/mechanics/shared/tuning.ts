@@ -260,6 +260,7 @@ export const DROP = {
   minHeight: 2.5, // m of air under the feet needed to start a dive…
   kickWindow: 0.45, // …or any height ≥ kickMinHeight within this long after a wall kick
   kickMinHeight: 1.5,
+  launchRise: 2.0, // m: otherwise the airtime must have begun from a surface at least this far above the landing surface (a plain jump / double jump from the same level never dives)
   diveSpeed: 26, // m/s downward, reached at once (the dive is committed: no steering, no cancel)
   aimRadius: 4, // a hostile within this horizontal distance of the point below the player pulls the dive onto it…
   aimMaxAngleDeg: 55, // …if it lies within this angle of straight down
@@ -277,7 +278,8 @@ export const DROP = {
   fullHeight: 8, // m fallen for the maximum
   landHit: 0.25, // landing recovery after a dive that damaged someone (then swipe / dodge as usual)
   landMiss: 0.55, // after a dive that hit nobody: rooted, no dodge for landMissLock
-  landMissLock: 0.3,
+  landMissLock: 0.2, // (0.3 left 7 escape frames beside a fresh blade wind-up; 0.2 leaves 13)
+  landGraze: 0.4, // landing recovery when only the shockwave connected: no free combo step
   noise: 12, // m: a drop attack is loud
 } as const;
 
@@ -289,7 +291,12 @@ export const FEEL = {
   enemySlash: { scale: 0.1, duration: 0.1, trauma: 0.35 },
   enemyShuriken: { scale: 0.3, duration: 0.06, trauma: 0.25 },
   enemyArrow: { scale: 0.3, duration: 0.07, trauma: 0.3 }, // an archer's arrow (HitKind 'enemyArrow' once the contract has it)
-  drop: { scale: 0.08, duration: 0.12, trauma: 0.5 }, // the drop attack's direct hit (HitKind 'drop' once the contract has it)
+  drop: { scale: 0.08, duration: 0.12, trauma: 0.5 }, // the drop attack's direct hit
+  // --- §11 abilities and bosses (HitKinds 'rush' / 'fire' / 'enemyRush' / 'enemyFire' once the contract has them) ---
+  rush: { scale: 0.1, duration: 0.1, trauma: 0.45 }, // the player's Rush dash-strike
+  fire: { scale: 0.6, duration: 0.03, trauma: 0.15 }, // ink fire: burst and burning ticks (light)
+  enemyRush: { scale: 0.15, duration: 0.12, trauma: 0.7 }, // a boss's charge / rush connecting
+  enemyFire: { scale: 0.5, duration: 0.05, trauma: 0.35 }, // a boss's fire on the player
   shogunHeavy: { scale: 0.05, duration: 0.14, trauma: 0.7 },
   hazard: { scale: 1, duration: 0, trauma: 0.3 },
   perfectDodge: { scale: 0.35, duration: 0.25, trauma: 0 },
@@ -405,7 +412,7 @@ export const ARCHER = {
   // --- lookout: an unaware archer scans the routes its post watches (EnemySpawn.watch) ---
   watchRange: 32, // m: it sees a player on a watched route this far while unaware
   watchRadius: 6, // m (horizontal) around a watch point that counts as "on the route"
-  watchDwell: 2.5, // s facing each watch point…
+  watchDwell: 3.5, // s facing each watch point… (2.5 shot a careless run-up 56 %, 3.5 shoots 69 %: one archer should watch ONE direction)
   postDwell: 3, // …and facing its post yaw in between
   release: 0.2, // release pose after the telegraph
   cooldownMin: 2.2,
