@@ -20,7 +20,7 @@ import { makeTestLevel } from '../../core/testLevel';
 import type { EnemyActor, EnemyDeps } from '../shared/enemy';
 import type { PlayerActor, PlayerOptions } from '../shared/player';
 import { chestOf } from '../shared/targeting';
-import { COMBAT, KNOCKDOWN, MOVE, NINJA, PLAYER, STROKES } from '../shared/tuning';
+import { ABILITY, COMBAT, KNOCKDOWN, MOVE, NINJA, PLAYER, STROKES } from '../shared/tuning';
 import { DEPTH, swipeTiming, type DepthConfig, type SwipeRhythm } from './depth';
 import { createCombatKit } from './kit';
 
@@ -188,7 +188,8 @@ export const decentBot =
     return (s) => {
       for (const e of s.events) if (e.type === 'swipe' && e.p.ownerId === s.me.id) lastSwipe = { t: e.time, idx: e.p.comboIndex as number, rhythm: e.p.rhythm as SwipeRhythm | undefined };
       for (const n of s.enemies) {
-        if (n.anim === 'windup' && prev.get(n.id) !== 'windup' && s.dist(n) < 3.2 && rng.next() >= 0.2) planned.push(s.t + 0.25);
+        // (plan §11.17: a tell — 0.25 ± 0.04 s, 20 % missed; the 0–3 frames come from the fight's seeded reaction delay)
+        if (n.anim === 'windup' && prev.get(n.id) !== 'windup' && s.dist(n) < 3.2 && rng.next() >= 0.2) planned.push(s.t + 0.25 + (rng.next() * 2 - 1) * 0.04);
         prev.set(n.id, n.anim);
       }
       const near = nearest(s);
@@ -816,6 +817,85 @@ export const berserkMashBot: BotMaker = (rng) => {
   };
 };
 
+// ---------------------------------------------------------------------------------------------- A9 kit bots
+const FIRE_LV = ABILITY.fire.levelTimes;
+/** Is Berserk running (the HUD's `active`)? (abReady is null while it runs: it reads "ready to press".) */
+const berserking = (s: BotSense): boolean => !!s.abilities?.find((a) => a.id === 'berserk')?.active;
+/** (diagnostics) Fire holds started and released by the A9 bots in this process. */
+export const holdStats = { started: 0, released: 0 };
+/** A9 FIRE-HOLD MASHER: SPAM, and with 3 Fire charges and a PACK (≥ 2 enemies within 4 m of the nearest) it holds R to
+ *  level 3 (until the hold passes levelTimes[1]) and releases into it; Berserk when ready. */
+export const fireHoldMashBot: BotMaker = (rng) => {
+  const spam = spamBot(rng);
+  let holdFrom = -Infinity;
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return spam(s);
+    const fire = abReady(s, 'fire');
+    if (holdFrom > -Infinity) {
+      const rate = berserking(s) ? ABILITY.berserk.attackRate : 1;
+      if ((s.t - holdFrom) * rate < FIRE_LV[1] + 0.05) return s.aim(s.chest(near), ['ability2']);
+      holdFrom = -Infinity;
+      holdStats.released++;
+      return s.aim(s.chest(near)); // release
+    }
+    const i = spam(s);
+    if (abReady(s, 'berserk') && s.dist(near) < 5) press(i, 'ability1');
+    const pack = s.enemies.filter((n) => Math.hypot(n.pos.x - near.pos.x, n.pos.z - near.pos.z) < 4).length >= 2;
+    if (fire && (fire.charges ?? 0) >= 3 && pack) {
+      holdFrom = s.t;
+      holdStats.started++;
+      return s.aim(s.chest(near), ['ability2'], ['ability2']);
+    }
+    return i;
+  };
+};
+/** A9: X, then spam E (a throw every step) on top of SPAM — throws at ×2 in Berserk. */
+export const berserkThrowSpamBot: BotMaker = (rng) => {
+  const spam = spamBot(rng);
+  return (s) => {
+    const i = spam(s);
+    const near = nearest(s);
+    if (!near) return i;
+    if (abReady(s, 'berserk') && s.dist(near) < 8) press(i, 'ability1');
+    press(i, 'throw');
+    return i;
+  };
+};
+/** A9: X, then spam R taps (three in ~0.75 s in Berserk) on top of SPAM; a level-3 hold if 3 charges are back. */
+export const berserkFireSpamBot: BotMaker = (rng) => {
+  const spam = spamBot(rng);
+  const hold = fireHoldMashBot(rng);
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return spam(s);
+    const fire = abReady(s, 'fire');
+    if ((fire?.charges ?? 0) >= 3 && !berserking(s)) return hold(s);
+    const i = spam(s);
+    if (abReady(s, 'berserk') && s.dist(near) < 8) press(i, 'ability1');
+    if (fire && s.t * 60 % 2 < 1) press(i, 'ability2'); // a tap on alternate steps (released on the next)
+    return i;
+  };
+};
+/** A9 STEP-SPAM: SPAM with a free Phase step sideways on every visible tell and whenever the lockout allows. */
+export const stepSpamBot: BotMaker = (rng) => {
+  const spam = spamBot(rng);
+  let lastStep = -Infinity;
+  return (s) => {
+    const i = spam(s);
+    const near = nearest(s);
+    if (!near) return i;
+    const tell = s.enemies.some((n) => n.anim === 'windup' && s.dist(n) < 4);
+    if (s.t - lastStep >= ABILITY.phase.stepLockout && (tell || rng.next() < 0.5)) {
+      lastStep = s.t;
+      (i.down as Record<string, boolean>).left = true;
+      i.move = { x: -1, y: 0 };
+      press(i, 'ability3');
+    }
+    return i;
+  };
+};
+
 /**
  * BERSERK → MASH → PHASE AWAY → FIRE (the abilities reviewer's loop): X when ready and mash while it lasts; when it
  * ends, a Phase step straight back (half a charge) and Ink Fire at the nearest; mash again in between. Never dodges.
@@ -1023,6 +1103,8 @@ export interface FightResult {
   /** V3: Phase steps taken, and how many of them the motor refused (snapResult 'blocked' → refunded). */
   phaseSteps?: number;
   phaseBlocked?: number;
+  /** A9: damage dealt by source. */
+  damage?: { melee: number; shuriken: number; fire: number };
 }
 
 export function fight(o: FightOpts): FightResult {
@@ -1161,7 +1243,22 @@ export function fight(o: FightOpts): FightResult {
     phaseSteps: log.filter((e) => (e.type as string) === 'abilityUsed' && e.p.id === 'phase' && !!e.p.to).length,
     phaseBlocked: (kit.combat as unknown as { ab: { stepsRefunded: number } }).ab.stepsRefunded,
     phaseUses: log.filter((e) => (e.type as string) === 'abilityUsed' && e.p.id === 'phase' && !e.p.to).length,
+    damage: damageBySource(log, pid),
   };
+}
+
+/** A9: the player's damage dealt by source (hit events): melee (sword, drop, assassination), shuriken, Fire. */
+export function damageBySource(log: readonly { type: string; p: Record<string, unknown> }[], pid: number): { melee: number; shuriken: number; fire: number } {
+  const out = { melee: 0, shuriken: 0, fire: 0 };
+  for (const e of log) {
+    if (e.type !== 'hit' || e.p.attackerId !== pid) continue;
+    const k = e.p.kind as string;
+    const d = e.p.damage as number;
+    if (k === 'fire') out.fire += d;
+    else if (k === 'shuriken') out.shuriken += d;
+    else out.melee += d;
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------------------------------------ layouts & tables
@@ -1223,6 +1320,8 @@ export interface GauntletOpts {
   reactMax?: number;
 }
 export interface GauntletSummary {
+  /** A9: median damage dealt per run by source. */
+  damage: { melee: number; shuriken: number; fire: number };
   runs: number;
   wins: number;
   /** Median clear time of the wins (s), NaN without wins. */
@@ -1260,9 +1359,10 @@ export function runGauntlet(o: GauntletOpts): GauntletSummary {
     const f = Math.min(waves, Math.floor(r.kills / (o.size ?? 4)) + 1);
     diedIn[f] = (diedIn[f] ?? 0) + 1;
   }
-  return { runs: n, wins: won.length, clear: med(won.map((r) => r.clear)), pipsLost: med(rs.map((r) => r.pipsLost)), pipsLostOnWins: med(won.map((r) => r.pipsLost)), berserksPerRun: berserks / n, diedIn };
+  const dmed = (k: 'melee' | 'shuriken' | 'fire') => med(rs.map((r) => r.damage?.[k] ?? 0));
+  return { damage: { melee: dmed('melee'), shuriken: dmed('shuriken'), fire: dmed('fire') }, runs: n, wins: won.length, clear: med(won.map((r) => r.clear)), pipsLost: med(rs.map((r) => r.pipsLost)), pipsLostOnWins: med(won.map((r) => r.pipsLost)), berserksPerRun: berserks / n, diedIn };
 }
 /** One printable line for a GauntletSummary. */
 export const gauntletRow = (name: string, g: GauntletSummary): string =>
-  `${name.padEnd(36)} ${String(g.wins).padStart(2)}/${g.runs} · clear ${Number.isNaN(g.clear) ? '—' : g.clear.toFixed(2) + ' s'} · pips lost ${g.pipsLost} (wins ${Number.isNaN(g.pipsLostOnWins) ? '—' : g.pipsLostOnWins}) · Berserks / run ${g.berserksPerRun.toFixed(2)} · died in fight ${JSON.stringify(g.diedIn)}`;
+  `${name.padEnd(36)} ${String(g.wins).padStart(2)}/${g.runs} · clear ${Number.isNaN(g.clear) ? '—' : g.clear.toFixed(2) + ' s'} · pips lost ${g.pipsLost} (wins ${Number.isNaN(g.pipsLostOnWins) ? '—' : g.pipsLostOnWins}) · Berserks / run ${g.berserksPerRun.toFixed(2)} · died in fight ${JSON.stringify(g.diedIn)} · dmg melee/shuriken/fire ${g.damage.melee.toFixed(0)}/${g.damage.shuriken.toFixed(0)}/${g.damage.fire.toFixed(0)}`;
 
