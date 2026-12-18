@@ -7,7 +7,7 @@ const DOUBLE_PUSH_MS = 280;
 const HOLD_MS = 200;
 const DRAG_PX = 10;
 export const abilityButtons = ['ability1', 'ability2', 'ability3'] as const;
-export const buttons = ['jump', 'dodge', 'throw', 'sneak', 'lock', ...abilityButtons] as const;
+export const buttons = ['jump', 'dodge', 'throw', 'sneak', 'lock', 'heavy', ...abilityButtons] as const;
 export type Button = (typeof buttons)[number];
 type Contacts = ArrayLike<{ identifier: number }>;
 
