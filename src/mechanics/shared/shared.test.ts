@@ -1043,6 +1043,22 @@ describe('anyEngaged (regeneration only out of combat)', () => {
     expect(guard.alive()).toBe(false);
     expect(anyEngaged(ctx(), p)).toBe(false); // the dead do not count
   });
+  it('a boss counts by bossInfo().engaged alone: alert while waiting at its post after a disengage does not stop regeneration', () => {
+    const { sim, ctx } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const boss = new TrainingDummy({ id: 80, pos: AT(-15, 12), awareness: 'alert' });
+    let engaged = false;
+    (boss as unknown as { bossInfo: () => unknown }).bossInfo = () => ({ name: 'Boss', fortId: 1, engaged, phase: 1 });
+    for (const a of [p, boss]) sim.add(a);
+    expect(boss.awareness()).toBe('alert');
+    expect(anyEngaged(ctx(), p)).toBe(false); // waiting at its post, reporting alert, not in its fight
+    engaged = true;
+    expect(anyEngaged(ctx(), p)).toBe(true);
+    (boss as unknown as { aware: string }).aware = 'unaware'; // a boss that has lost an invisible player is still engaged
+    expect(anyEngaged(ctx(), p)).toBe(true);
+    engaged = false;
+    expect(anyEngaged(ctx(), p)).toBe(false);
+  });
 });
 
 describe('MOTOR_REACH with Phase: two air steps add distance, never height', () => {
