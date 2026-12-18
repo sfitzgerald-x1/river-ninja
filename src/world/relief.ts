@@ -1278,6 +1278,10 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
           const r = vz2 + dr;
           if (c < 0 || r < 0 || c >= tc.cols || r >= tc.rows) continue;
           const i = r * tc.cols + c;
+          // only a vertex under the FOOT's water (one under the upper water keeps its bed: lowering it to the foot
+          // dug a column of upper water over a plunge-deep bed — a swimmer's elevator up the fall)
+          const own = ri.surfaceAt(tc.vx(c), tc.vz(r));
+          if (own !== null && own > sy + 0.5) continue;
           if (H0[i] > sy - 0.4) H0[i] = sy - 0.4;
         }
     }
@@ -1479,6 +1483,22 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
     b.solid(box3(box.min.x, r.min - 0.5, box.min.z, box.max.x, r.max + rng.range(0.5, 1.1), box.max.z), 'rock', { tag: 'rock' });
     keep.push({ x0: box.min.x, z0: box.min.z, x1: box.max.x, z1: box.max.z });
   }
+  // FLAT BREAKERS: a boulder (1.2–2.4 m) at every 12 m lattice point of open flat ground with nothing within 8 m (no
+  // empty meadow wider than ≈ 25 m off the paths), off the paths, pads and containment bands
+  for (let z = g.originZ + 8; z < g.originZ + (g.rows - 4) * g.cellSize; z += 12)
+    for (let x = g.originX + 8; x < g.originX + (g.cols - 4) * g.cellSize; x += 12) {
+      const px = x + rng.range(-3, 3);
+      const pz = z + rng.range(-3, 3);
+      if (info.pathD[vi(px, pz)] < 5 || nearWater(px, pz, 2) || !floorOK(px - 1.5, pz - 1.5, px + 1.5, pz + 1.5, SEAL_KEEP)) continue;
+      if (hf.slopeDeg(px, pz) > 8 || b.query(box3(px - 8, -1e4, pz - 8, px + 8, 1e4, pz + 8)).length) continue;
+      if (info.layout.stops.some((st) => [...(st.pad ? [st.pad] : []), ...(st.annex ?? [])].some((pr) => px > pr.x0 - 3 && px < pr.x1 + 3 && pz > pr.z0 - 3 && pz < pr.z1 + 3))) continue;
+      const w = rng.range(1.2, 2.4);
+      const rr = b.terrainRange(rectXZ(px - w / 2, pz - w / 2, px + w / 2, pz + w / 2));
+      const bx6 = box3(px - w / 2, rr.min - 0.4, pz - w / 2, px + w / 2, rr.max + rng.range(0.9, 2), pz + w / 2);
+      if (!free(bx6, 0.9)) continue;
+      b.solid(bx6, 'rock', { tag: 'rock' });
+      keep.push({ x0: bx6.min.x, z0: bx6.min.z, x1: bx6.max.x, z1: bx6.max.z });
+    }
   // --- STAGE 2 ---------------------------------------------------------------------------------------------------
   // OPENERS (plan §11.11): at each squad off the arenas, a plain RUNNABLE rock face beside the path on the approach
   // (6.5–8 m long, 3.2–3.5 m tall, 1.4 m thick, 1.2–2 m off the path's edge) ending at a GRAB ledge block whose flat
@@ -2414,6 +2434,14 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
       }
   }
   const pathFloor = (i: number) => info.pathD[i] <= PATH_SHOULDER + 0.2;
+  // deep-water HAZARD zones: entering one costs a pip and respawns the player on safe ground — never a way on
+  const hazard = new Uint8Array(n);
+  for (const zn of level.zones) {
+    if (zn.kind !== 'deepWater') continue;
+    const zb = zn.box;
+    for (let r = Math.max(0, Math.ceil((zb.min.z - t.originZ) / cs)); r <= Math.min(R - 1, Math.floor((zb.max.z - t.originZ) / cs)); r++)
+      for (let c = Math.max(0, Math.ceil((zb.min.x - t.originX) / cs)); c <= Math.min(C - 1, Math.floor((zb.max.x - t.originX) / cs)); c++) hazard[r * C + c] = 1;
+  }
   const arenas = layout.stops.filter((s) => s.boss);
   const out: ContainmentResult[] = [];
   const RC = Math.ceil(CONTAIN.reachH / cs);
@@ -2457,7 +2485,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
           const cc = c + dc;
           if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
           const j = rr * C + cc;
-          if (seen[j]) continue;
+          if (seen[j] || hazard[j]) continue;
           const ok = !Number.isNaN(water[j]) ? water[j] - water[i] <= 0.6 : (stand[j] && g[j] - water[i] <= 1.2) || climb[j];
           if (ok) {
             seen[j] = 1;
@@ -2474,7 +2502,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
           const cc = c + dc;
           if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
           const j = rr * C + cc;
-          if (!seen[j] && g[j] <= g[i]) {
+          if (!seen[j] && !hazard[j] && g[j] <= g[i]) {
             seen[j] = 1;
             parent[j] = i;
             q.push(j);
@@ -2488,7 +2516,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         const cc = c + dc;
         if (rr < 0 || rr >= R || cc < 0 || cc >= C) continue;
         const j = rr * C + cc;
-        if (seen[j]) continue;
+        if (seen[j] || hazard[j]) continue;
         const near1 = Math.abs(dr) <= 1 && Math.abs(dc) <= 1;
         const hj = Number.isNaN(water[j]) ? g[j] : water[j];
         if (!(hj <= top || (near1 && climb[j]))) continue;

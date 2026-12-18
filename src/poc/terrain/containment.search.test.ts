@@ -142,10 +142,17 @@ function randomRun(a: Arena, spot: Arena['spots'][number], rng: Rng): { crossed:
   const { sim, player } = fresh();
   const m = player.motor;
   // a start on ground the arena's flood reached (never across a thin feature from the spot)
-  let start = { x: spot.low.x, y: 0, z: spot.low.z };
-  for (let k = 0; k < 8; k++) {
-    const c = { x: spot.low.x + rng.range(-3, 3), y: 0, z: spot.low.z + rng.range(-3, 3) };
-    if (a.mask[vIdx(c.x, c.z)] && info.shelfIndex(c.x, c.z) <= a.ga) {
+  // (snapped to a grid vertex the flood reached, on walkable ground: a point inside a wall's one-cell face would stand
+  // the body high up the face — somewhere no player gets)
+  const snap = (x: number, z: number) => ({ x: T.originX + Math.round((x - T.originX) / T.cellSize) * T.cellSize, y: 0, z: T.originZ + Math.round((z - T.originZ) / T.cellSize) * T.cellSize });
+  const walkable = (q: Vec3) => {
+    const h = T.heights[vIdx(q.x, q.z)];
+    return [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([dx, dz]) => Math.abs(T.heights[vIdx(q.x + dx * T.cellSize, q.z + dz * T.cellSize)] - h) <= 2);
+  };
+  let start = snap(spot.low.x, spot.low.z);
+  for (let k = 0; k < 12; k++) {
+    const c = snap(spot.low.x + rng.range(-4, 4), spot.low.z + rng.range(-4, 4));
+    if (a.mask[vIdx(c.x, c.z)] && info.shelfIndex(c.x, c.z) <= a.ga && walkable(c)) {
       start = c;
       break;
     }

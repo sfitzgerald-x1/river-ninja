@@ -23,7 +23,7 @@ import { buildRiverValley, validateLevel, valleySites } from '../../world';
 import { LANDFORM_INFO, LANDFORM_TABLE, siteField, SLOPE_BANDS, terrainMetrics, valleyLandforms, type LandformFeature } from '../../world/landforms';
 import { terrainMax as terrainMaxAt, walkerSpot } from '../world/placement';
 import { ASCENT } from '../../world/ascent/layout';
-import { buildAscentPreview, bypassAnalysis, layoutSites, type AscentPreview, type BiomeKind } from '../../world/relief';
+import { buildAscentPreview, bypassAnalysis, layoutSites, sealBoxes, type AscentPreview, type BiomeKind } from '../../world/relief';
 
 const params = new URLSearchParams(location.search);
 const seed = Number(params.get('seed') ?? 1) || 1;
@@ -200,7 +200,7 @@ function showcases(): void {
     const a3 = st('A3');
     showcase = [
       spot('the lower valley from the spawn grove', st('spawn').centre[0], st('spawn').centre[1] + 30, st('A1').centre[0], st('A1').centre[1]),
-      spot('the pond shelf from the south', pond.centre[0] + 10, pond.centre[1] - pond.rz - 32, pond.centre[0], pond.centre[1]),
+      spot('the pond shelf and its island', pond.centre[0] + pond.rx * 0.9, pond.centre[1] - pond.rz * 0.2, pond.island.centre[0], pond.island.centre[1]),
       spot('the slot ravine (the thousand gates)', cq ? (cq.lane.x0 + cq.lane.x1) / 2 : 41, cq ? cq.lane.z0 - 14 : 72, cq ? (cq.lane.x0 + cq.lane.x1) / 2 : 41, cq ? cq.lane.z1 : 100),
       spot('the cascade gorge past the sunken shrine', a3.centre[0] + 6, a3.centre[1] - 50, 84, 150),
       spot('the hilltop temple from the great stair', 40, 160, 0, 244),
@@ -212,7 +212,21 @@ function showcases(): void {
       const mx = (L.x0 + L.x1) / 2;
       const mz = (L.z0 + L.z1) / 2;
       showcase.push(free.axis === 'z' ? spot('the free slot cut', mx + 9, L.z0 - 14, mx, mz) : spot('the free slot cut', L.x0 - 14, mz + 9, mx, mz));
-    }
+    } else showcase.push(null);
+    // v3: each seal line from inside its arena (8), a fall with its rock work (9), an opener line (0 / Shift+0)
+    const pi = (worlds.get(true) ?? world)?.preview?.info;
+    const seals = pi ? sealBoxes(ASCENT, pi) : [];
+    const sealSpot = (id: string, name: string) => {
+      const sb = seals.find((q) => q.arena === id);
+      if (!sb) return null;
+      const s = sb.at;
+      return spot(name, s.x - s.dx * 22 + s.dz * 8, s.z - s.dz * 22 - s.dx * 8, s.x + s.dx * 6, s.z + s.dz * 6);
+    };
+    showcase.push(sealSpot('A1', "A1's seal line from inside the toll camp"), sealSpot('A2', "A2's seal line from the lantern court"), sealSpot('A3', "A3's seal line from the sunken shrine"));
+    const fw = pi?.fallWork.find((f) => f.pieces > 2) ?? pi?.fallWork[0];
+    showcase.push(fw ? spot(`the rock work at the ${fw.drop.toFixed(0)} m fall`, fw.x - 16, fw.z - 20, fw.x, fw.z - 3) : null);
+    const op = pi?.openers[0];
+    showcase.push(op ? spot(`the opener at ${op.name} (runnable face → grab ledge)`, (op.face.x0 + op.face.x1) / 2 - 10, (op.face.z0 + op.face.z1) / 2 - 12, op.ledge.x, op.ledge.z) : null);
     return;
   }
   const lv = worlds.get(true)?.level ?? shown ?? buildRiverValley(seed, { landforms: valleyLandforms });
@@ -324,10 +338,10 @@ function toggleLandforms(): void {
   updatePanel();
 }
 
-const keys: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4, Digit6: 5, Digit7: 6 };
+const keys: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4, Digit6: 5, Digit7: 6, Digit8: 7, Digit9: 8, Digit0: 9 };
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
-  if (keys[e.code] !== undefined) goShowcase(e.shiftKey && keys[e.code] === 0 ? 5 : keys[e.code]);
+  if (keys[e.code] !== undefined) goShowcase(ascentMode ? (e.shiftKey ? keys[e.code] + 10 : keys[e.code]) : e.shiftKey && keys[e.code] === 0 ? 5 : keys[e.code]);
   else if (e.code === 'KeyG') goOverview();
   else if (e.code === 'KeyB') greybox = !greybox;
   else if (e.code === 'KeyO') {
@@ -376,7 +390,7 @@ function updatePanel(): void {
       '<b>Tab</b>: fly ↔ play (the real player, starting where the camera looks)',
       'Play (terrain playground: no enemies, no combat here): W A S D move · mouse look (click to capture, Esc releases) · Space jump (jump onto walls / rocks to climb; double jump in the air; jump into a wall, Space again to wall-kick) · Shift tap dodge roll, hold Shift sprint · C or Ctrl sneak (slide when sprinting) · in the game also: left click sword · E shuriken · Q lock-on · X / R / F abilities',
       'Fly: W A S D move · mouse look · Space up · C down · hold Shift fast',
-      `Showcases (1–7): ${showcase.map((f, k) => `${k + 1} ${f?.name ?? '—'}`).join(' · ')} · G overview from the south`,
+      `Showcases (1–9, 0, Shift+1 …): ${showcase.map((f, k) => `${k === 9 ? 0 : k > 9 ? `⇧${k - 9}` : k + 1} ${f?.name ?? '—'}`).join(' · ')} · G overview from the south`,
       'URL: ?level=ascent &view=1…7 or G, &lf=0, &ov=1…3, &grey=1, &play=1 (&at=x,z[,yawDeg]), &cam=x,y,z,lookX,lookY,lookZ, &clean=1',
     ]);
     if (params.get('clean') === '1') panel.classList.add('hidden');
