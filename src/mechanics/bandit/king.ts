@@ -32,7 +32,7 @@ import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, BANDIT_KING, COMBAT, MOVE } from '../shared/tuning';
 import { BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
-import { addActor, admitId, duplicateFound, GONE_BOX, KING_OF_SQUAD, purgeEchoesOf, purgeStale, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
+import { addActor, admitId, clearContact, duplicateFound, eligibleOwner, GONE_BOX, KING_OF_SQUAD, purgeClaims, purgeEchoesOf, purgeStale, releaseId, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
 
 const K = BANDIT_KING;
 export const KING_R = K.radius;
@@ -289,6 +289,44 @@ export class BanditKing implements BossActor {
   /** K9.3: a duplicate King (a second one live in the sim for his group): nothing of him acts, is hit or is seen. */
   private inert = false;
   private admitted = false;
+  /** K-RESUME: retired (the game removes him right after): nothing of this instance runs again. */
+  private retired = false;
+  /**
+   * K-RESUME — contract `Actor.retire`: the game is about to REMOVE him (his unbeaten group re-spawned on a run resume).
+   * He leaves nothing behind: an engaged King emits `bossDisengaged` (the gate opens); his attack, leap and slash echoes
+   * are dropped; his cleavers in flight are cut at once; his squad claims (roster entry, reservations, tokens, the
+   * group's King, the contact stamp he made) and his id are released — only what THIS object holds, never a same-id
+   * successor's. He installs no bus handler and wraps nothing on another object, so there is nothing else to remove.
+   * His henchmen are retired by the game one by one (each releases its own claims).
+   */
+  /** A FALLEN King keeps his id reserved while his body is in the sim (until he is retired or removed). */
+  holdsId(): boolean {
+    return !this.retired && !this.inert;
+  }
+  /** Rejected by the admitted owner of his id or group: inert in every build (dev throws, production logs once). */
+  rejectDuplicate(_ctx: SimContext, ownerId?: number): void {
+    if (this.inert || this.retired || this.admitted) return; // an admitted King is never rejected: he is the owner
+    this.inert = true;
+    duplicateFound(`Bandit King (the group's King is ${ownerId ?? '?'})`, this.id, this.groupId);
+  }
+  retire(ctx: SimContext): void {
+    if (this.retired) return;
+    // only the King who still OWNS the encounter opens its gate (a late retire of a replaced King changes nothing)
+    const owns = !!this.squad && KING_OF_SQUAD.get(this.squad) === this;
+    if (this.engaged && owns) ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId });
+    this.abortAttack();
+    this.cutCleavers();
+    const sq = this.squad;
+    if (sq) {
+      if (sq.members.get(this.id) === this) purgeClaims(sq, this.id);
+      if (KING_OF_SQUAD.get(sq) === this) KING_OF_SQUAD.delete(sq);
+      clearContact(sq, this);
+    }
+    releaseId(ctx, this);
+    this.resetLatched = false;
+    this.retired = true;
+    this.squad = null;
+  }
   /**
    * K9.3 / K9.4 ADMISSION (idempotent), at the start of every entry point that can engage, hurt or alert him (update,
    * receiveHit, notice): ONE King per group and one owner per id. A predecessor no longer in the sim (removed without
@@ -298,16 +336,24 @@ export class BanditKing implements BossActor {
    * his squad except admission.
    */
   private admit(ctx: SimContext): boolean {
-    if (this.inert) return false;
+    if (this.inert || this.retired) return false;
     if (this.admitted) return true;
     const sq = squadFor(ctx.physics, this.groupId);
+    // ONE King per group, the same tie-break as one owner per id: a registered King live in the sim keeps it; else the
+    // EARLIEST eligible King of the group in the current sim does (an earlier one not yet admitted still wins)
     const owner = KING_OF_SQUAD.get(sq);
-    const groupTaken = !!owner && owner !== this && owner.alive() && ctx.actors.includes(owner as unknown as Actor);
+    const kingOfGroup = (a: Actor): a is BanditKing => isKing(a) && a.groupId === this.groupId && eligibleOwner(a);
+    // the registered King keeps the group while he is IN THE SIM (alive, or fallen: a defeated group gets no new King)
+    const live = owner && owner !== this && ctx.actors.includes(owner as unknown as Actor) && !(owner as unknown as BanditKing).gone() ? owner : null;
+    const first = live ? null : ctx.actors.find(kingOfGroup);
+    const groupTaken = live ?? (first && first !== this ? first : null);
     if (groupTaken || !admitId(ctx, this)) {
       this.inert = true;
-      duplicateFound(`Bandit King (the group's King is ${groupTaken ? owner!.id : this.id})`, this.id, this.groupId);
+      duplicateFound(`Bandit King (the group's King is ${groupTaken ? groupTaken.id : this.id})`, this.id, this.groupId);
       return false;
     }
+    // the owner rejects every LATER live King of its group now (an untouched duplicate never takes over later)
+    for (const a of ctx.actors) if (a !== this && kingOfGroup(a)) a.rejectDuplicate(ctx, this.id);
     purgeStale(sq, ctx.actors);
     purgeEchoesOf(sq, this.id);
     KING_OF_SQUAD.set(sq, this);
@@ -317,11 +363,11 @@ export class BanditKing implements BossActor {
     return true;
   }
   alive(): boolean {
-    return !this.inert && this.health.alive;
+    return !this.inert && !this.retired && this.health.alive;
   }
-  /** Contract `Actor.gone()`: a duplicate is removed after the actor loop (never the original, never his corpse). */
+  /** Contract `Actor.gone()`: a duplicate (or a retired King) is removed after the actor loop (never his corpse). */
   gone(): boolean {
-    return this.inert;
+    return this.inert || this.retired;
   }
   hp(): number {
     return this.health.hp;
@@ -370,6 +416,9 @@ export class BanditKing implements BossActor {
   // ---------------------------------------------------------------- hits: armour, poise, ambush
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.admit(ctx) || !this.alive()) return NO_HIT;
+    // K-RESUME.1: the player lies dead — he is resetting his camp (full health): a late hit (a shuriken already in
+    // flight) is cut like a chip throw (shared delivery emits `deflect`): no damage, no engagement, no alert
+    if (!ctx.player || !ctx.player.alive()) return { applied: false, damage: 0, killed: false };
     const p = ctx.player;
     const fromPlayer = !!p && p.id === hit.attackerId;
     // CHIP FROM COVER (K8a.4): once armed — and while a chip-timeout reset is latched (K8a.5) — thrown projectiles are cut
@@ -473,6 +522,8 @@ export class BanditKing implements BossActor {
   // ---------------------------------------------------------------- engagement
   private engage(ctx: SimContext): void {
     if (!this.alive() || this.resetLatched) return; // latched after a chip timeout: no re-engagement (K8a.5)
+    // K-RESUME: a DEAD player starts no fight (a henchman's shout or a stray hit between the death and the resume)
+    if (!ctx.player || !ctx.player.alive()) return;
     if (this.aware !== 'alert') {
       this.aware = 'alert';
       ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level: 'alert', reason: 'boss' });
@@ -578,6 +629,9 @@ export class BanditKing implements BossActor {
       placeOnGround(ctx.physics, this.pos, KING_R);
     }
     if (!this.admit(ctx)) return;
+    // the group's King — alive or fallen, while he is in the sim — keeps it: a later King of his id or group added
+    // since his admission is rejected before it is ever touched (no second bossDefeated from a duplicate)
+    for (const a of ctx.actors) if (a !== this && isKing(a) && (a.id === this.id || a.groupId === this.groupId) && eligibleOwner(a)) a.rejectDuplicate(ctx, this.id);
     this.squad!.join(this);
     this.health.tick(dt);
     this.stateTime += dt;
@@ -597,6 +651,8 @@ export class BanditKing implements BossActor {
     this.perceive(ctx);
     const p = ctx.player;
     // leash / death first: nothing of an abandoned fight acts this step
+    // a dead player ends a latched chip reset too (the resume starts a normal encounter)
+    if (this.resetLatched && (!p || !p.alive())) this.resetLatched = false;
     if (this.engaged) {
       if (!p || !p.alive()) {
         this.disengage(ctx);
@@ -1480,8 +1536,8 @@ export class BanditKing implements BossActor {
   private contact(ctx: SimContext, t: Actor): boolean {
     // once per strike; a strike withheld by the gate stays withheld for its whole active window
     if (!this.once.first(t.id)) return false;
-    if (t === ctx.player && this.squad && !contactAllowed(this.squad, this.id, ctx.time)) return false;
-    if (t === ctx.player && this.squad) noteContact(this.squad, this.id, ctx.time);
+    if (t === ctx.player && this.squad && !contactAllowed(this.squad, this.id, ctx.time, ctx)) return false;
+    if (t === ctx.player && this.squad) noteContact(this.squad, this.id, ctx.time, this);
     return true;
   }
 
