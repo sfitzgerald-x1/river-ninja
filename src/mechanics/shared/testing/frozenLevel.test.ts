@@ -71,4 +71,28 @@ describe('frozen test levels (cropLevel / freezeLevel / thawLevel)', () => {
     expect(whole.terrain.heights).toEqual(full.terrain.heights);
     expect(whole.decor).toEqual([]);
   });
+
+  it('a crop whose heights are flat (a plateau) but whose paint varies stores only the paint\'s window, and still round-trips', () => {
+    const lvl = cropLevel(full, box, { name: 'flat' });
+    const t = lvl.terrain;
+    t.heights = t.heights.map(() => 20);
+    t.paint = t.heights.map((_h, i) => {
+      const c = i % t.cols;
+      const r = (i - c) / t.cols;
+      return c >= 10 && c <= 14 && r >= 10 && r <= 14 ? ((c + r) % 3) + 1 : 0; // a 5 × 5 painted patch near the origin corner
+    });
+    const json = freezeLevel(lvl);
+    const stored = JSON.parse(json) as { terrain: { win: number[] } };
+    const [c0, r0, c1, r1] = stored.terrain.win;
+    expect(c1 - c0).toBeLessThanOrEqual(7); // the patch (+ an edge line each side), not out to the grid's far corner
+    expect(r1 - r0).toBeLessThanOrEqual(7);
+    const back = thawLevel(json);
+    expect(back.terrain.heights).toEqual(t.heights);
+    expect(back.terrain.paint).toEqual(t.paint);
+    // flat in both: the smallest window there is
+    t.paint = t.heights.map(() => 1);
+    const w = (JSON.parse(freezeLevel(lvl)) as { terrain: { win: number[] } }).terrain.win;
+    expect(w).toEqual([0, 0, 1, 1]);
+    expect(thawLevel(freezeLevel(lvl)).terrain.paint).toEqual(t.paint);
+  });
 });
