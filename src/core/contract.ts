@@ -621,6 +621,11 @@ export interface CharacterView {
   motorAnim?: AnimState;
   motorAnimTime?: number;
   motorAnimProgress?: number;
+  /** A boss's footwork between attacks (the Shogun master): the move in progress, or absent. None of these is an
+   *  attack: 'dashTell' is the crouch before 'dashIn'; a hit lands during any of them. `footworkT` runs 0..1
+   *  through that move. Direction comes from `vel`; the hop's height is in the published position. */
+  footwork?: 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop';
+  footworkT?: number;
   /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
    *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
   berserk?: boolean;
@@ -695,6 +700,11 @@ export interface HudView {
   /** Chest of the foe a throw (shuriken E or Fire R) would hit now, with no lock-on (the shared auto-target pick);
    *  null/absent when there is none. The HUD marks it so the player sees who a throw will hit before throwing. */
   throwTarget?: Vec3 | null;
+  /** Fire's own auto-target (chest), published only when Fire is ready and its target differs from `throwTarget` (a fat
+   *  bolt and a dropping shuriken can meet different bodies first; each weapon resolves its own). The HUD draws it as a
+   *  second, flame-tinted mark, distinct from the throw mark and lock-on. Absent/null = Fire's target is the one
+   *  `throwTarget` shows, or Fire has none. */
+  fireTarget?: Vec3 | null;
   paused: boolean;
   dead: boolean;
   /**

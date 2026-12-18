@@ -18,7 +18,7 @@ import { buildHudView, byClass, spawnEnemies, type EnemyFactory } from '../mecha
 import { InkPost } from '../render/ink';
 import { InkVfx } from '../render/vfx';
 import { InkWorldRenderer } from '../render/world';
-import { buildAscent, buildRiverValley } from '../world';
+import { buildAscent } from '../world';
 import { makeTestLevel } from '../core/testLevel';
 import { InkHud } from '../ui';
 
@@ -33,12 +33,11 @@ const landed: Record<string, boolean> = {
   boss: true,
 };
 
-/** Which level the game loads, from the page's query string. Default: the river valley, for now. `?level=ascent` (and
- *  `?seed=N`) opts into the designed ascent; it becomes the default once its hard lines are re-verified against the
- *  measured long-jump reach (Mechanics Lead, MOTOR_REACH.air). */
+/** Which level the game loads, from the page's query string: the ascent (user, 2026-12-18: "lets make sure we land
+ *  ascent and remove the river valley concept"). `?seed=N` picks another ascent seed; `?test` the greybox test range.
+ *  A stale `?level=…` from an old link is ignored. */
 export function chooseLevel(q: URLSearchParams): Level {
   if (q.has('test')) return makeTestLevel();
-  if (q.get('level') !== 'ascent') return buildRiverValley();
   const seed = Math.floor(Number(q.get('seed') ?? 1));
   return buildAscent(Number.isFinite(seed) && seed > 0 ? seed : 1);
 }
@@ -60,8 +59,8 @@ function enemyFactories(): { ninja: EnemyFactory; shogun: EnemyFactory } {
 let kit = createCombatKit();
 
 export const components = {
-  // ?level=ascent: the designed climb (bamboo road → four bosses; opt-in until its hard lines are re-verified),
-  // ?seed=N another ascent seed, ?test=1 the greybox test range (handy for checking a single mechanic). Default: valley.
+  // The ascent (bamboo road → four bosses up the mountain); ?seed=N another ascent seed, ?test=1 the greybox test range
+  // (handy for checking a single mechanic).
   buildLevel: (): Level => chooseLevel(new URLSearchParams(location.search)),
   createPlayer(sim: Sim, level: Level): Actor {
     kit = createCombatKit();
