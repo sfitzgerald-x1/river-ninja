@@ -105,6 +105,7 @@ function reset(): void {
   const shogun = withBanditKing(createShogun, { henchmen: sc.henchmen });
   spawnEnemies(level, { ninja: byClass({ blade: createNinja, bandit: createBandit }), shogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
   vfx.attach(sim.events);
+  vfx.setLevel(level); // as the game does: VFX reads the level (the King's slam ring is clipped by its cover)
   hud.attach(sim.events);
   prevPos.clear();
   log.length = 0;
@@ -362,7 +363,7 @@ const loop = new Loop({
       ink.sync(views, frameDt, t);
       ink.syncProjectiles(projectiles, frameDt, t);
     }
-    vfx.update(frameDt, views, t);
+    vfx.update(frameDt, views, t, projectiles, []); // the projectile snapshots (the thrown cleaver's ghost trail); this page has no fire field
     fx.visible = debug;
     if (debug) drawFx();
     world.update();
