@@ -254,7 +254,7 @@ export const COMBAT = {
   spin: { active: 0.25, recovery: 0.3, cancelFrom: 0.12, radiusMin: 3.0, radiusMax: 3.8, halfHeight: 1.1, damageMin: 22, damageMax: 40, poiseMin: 30, poiseMax: 55, knockback: 11, heavyFrom: 0.5, speedMin: 4.5, speedMax: 8, gravityScale: 0.2 },
   // --- soft targeting (no lock needed): swipes turn toward and step up to the best nearby enemy ---
   softRange: 3.6, // = how far the first swipe's step can actually reach from rest (a swipe never turns toward a target it cannot hit)
-  softHalfAngle: 60 * D, // around the wanted attack direction (move input → else camera forward)
+  softHalfAngle: 45 * D, // around the attack bearing = the CAMERA's look direction at the press (user: "You should attack in the direction you are looking/clicking"); was 60° around the move input. A live lock still wins.
   /**
    * FOOTWORK (user: "the extra steps during combat are also a bit too much … crabwalking"): one decisive
    * displacement per attack, and none when it is not needed.
