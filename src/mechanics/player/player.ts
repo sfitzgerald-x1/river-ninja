@@ -1,7 +1,7 @@
 // The Player actor (3D): composes the parkour Motor + Health + an injected PlayerCombatModule and implements
 // PlayerActor. Follows the per-step order, the receiveHit flow, the no-stale-state rules and the hazard rule of
 // docs/mechanics/plan.md §1.1 (reference: shared/testing/stubs.ts StubPlayer).
-import type { AbilityId, Awareness, CharacterView, ControlCue, GameEvents, HitInfo, SimContext } from '../../core/contract';
+import type { AbilityId, Awareness, CharacterView, Checkpoint, ControlCue, GameEvents, HitInfo, SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
@@ -673,16 +673,32 @@ export class Player implements PlayerActor {
     }
   }
 
+  /**
+   * Legacy (PLAIN) checkpoints: in range (PLAYER.checkpointRadius in plan and height) the player is healed to full, and
+   * the NEAREST one in range becomes the respawn point and the hazard-return anchor, with one `checkpoint` event when it
+   * CHANGES (P-SHRINE: two plain checkpoints in range used to alternate and emit both every tick). Shrines
+   * (`Checkpoint.shrine`) are resume points for the game shell, not checkpoints: never healed at, never an event, never
+   * a respawn / hazard-return pose.
+   */
   private checkpoints(ctx: SimContext): void {
+    let near: Checkpoint | null = null;
+    let best = Infinity;
     for (const cp of ctx.level.checkpoints) {
-      if (distXZ(cp.pos, this.body.pos) > PLAYER.checkpointRadius || Math.abs(cp.pos.y - this.body.pos.y) > PLAYER.checkpointRadius) continue;
-      if (this.health.hp < this.health.max) this.health.heal(this.health.max);
-      if (this.checkpointId !== cp.id) {
-        this.checkpointId = cp.id;
-        this.respawnPoint = { ...cp.pos };
-        this.body.checkpoint = { ...cp.pos };
-        ctx.events.emit('checkpoint', { id: cp.id, pos: { ...cp.pos } });
+      if (cp.shrine) continue;
+      const d = distXZ(cp.pos, this.body.pos);
+      if (d > PLAYER.checkpointRadius || Math.abs(cp.pos.y - this.body.pos.y) > PLAYER.checkpointRadius) continue;
+      if (d < best) {
+        best = d;
+        near = cp;
       }
+    }
+    if (!near) return;
+    if (this.health.hp < this.health.max) this.health.heal(this.health.max);
+    if (this.checkpointId !== near.id) {
+      this.checkpointId = near.id;
+      this.respawnPoint = { ...near.pos };
+      this.body.checkpoint = { ...near.pos };
+      ctx.events.emit('checkpoint', { id: near.id, pos: { ...near.pos } });
     }
   }
 

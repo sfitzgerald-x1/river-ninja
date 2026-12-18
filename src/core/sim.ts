@@ -22,9 +22,9 @@ export class Sim {
   private pendingSpawns: Actor[] = [];
   private readonly activation: boolean;
   private stepCount = 0;
-  /** Activation bookkeeping per actor id: the sim time its last update simulated up to, and whether it is dormant. */
-  private lastUpdate = new Map<number, number>();
-  private dormantIds = new Set<number>();
+  /** Activation bookkeeping per actor INSTANCE (not id: two actors can briefly share an id around a resume swap): the sim time its last update simulated up to, and whether it is dormant. */
+  private lastUpdate = new WeakMap<Actor, number>();
+  private dormant = new WeakSet<Actor>();
   /** Reused per-actor context (only its dt differs from the step's). */
   private thinCtx: SimContext | null = null;
 
@@ -83,34 +83,34 @@ export class Sim {
     for (const a of this.actors) {
       const sleepy = pl !== null && a !== pl && a.faction !== 'player' && a.canSleep?.() === true;
       if (!sleepy) {
-        this.dormantIds.delete(a.id);
-        this.lastUpdate.set(a.id, end);
+        this.dormant.delete(a);
+        this.lastUpdate.set(a, end);
         a.update(ctx);
         continue;
       }
       const d = Math.hypot(a.pos.x - pl.pos.x, a.pos.z - pl.pos.z);
-      const wasDormant = this.dormantIds.has(a.id);
+      const wasDormant = this.dormant.has(a);
       const dormantAt = wasDormant ? ACTIVATION.dormant - ACTIVATION.hysteresis : ACTIVATION.dormant;
       if (d > dormantAt) {
-        this.dormantIds.add(a.id);
+        this.dormant.add(a);
         continue;
       }
       if (wasDormant) {
         // waking: one fixed step, no catch-up on the time it slept
-        this.dormantIds.delete(a.id);
-        this.lastUpdate.set(a.id, end);
+        this.dormant.delete(a);
+        this.lastUpdate.set(a, end);
         a.update(ctx);
         continue;
       }
       if (d <= ACTIVATION.full || ACTIVATION.thinEvery <= 1) {
-        this.lastUpdate.set(a.id, end);
+        this.lastUpdate.set(a, end);
         a.update(ctx);
         continue;
       }
       if ((this.stepCount + a.id) % ACTIVATION.thinEvery !== 0) continue;
-      const last = this.lastUpdate.get(a.id);
+      const last = this.lastUpdate.get(a);
       const thinDt = last === undefined ? ctx.dt : end - last;
-      this.lastUpdate.set(a.id, end);
+      this.lastUpdate.set(a, end);
       const tc = this.thinCtx ?? (this.thinCtx = { ...ctx });
       Object.assign(tc, ctx);
       tc.dt = thinDt;

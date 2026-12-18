@@ -5,6 +5,9 @@ import { FIXED_DT, type Action, type CharacterView, type GameEvents } from '../.
 import { scriptedInput } from '../../core/input';
 import { Sim } from '../../core/sim';
 import { createCombatKit } from '../../mechanics/combat';
+import { AT, makeArena } from '../../mechanics/combat/testing';
+import { createNinja } from '../../mechanics/enemies';
+import { spawn } from '../../mechanics/enemies/testkit';
 import { createPlayer } from '../../mechanics/player';
 import { graveyard } from '../../mechanics/ronin/testkit';
 import { InkCharacterRenderer } from '../../render/characters';
@@ -25,6 +28,40 @@ beforeAll(async () => {
 afterAll(() => {
   renderer.dispose();
   vi.restoreAllMocks();
+});
+
+it('starts swipe and shuriken ink on the hit step despite opposite damage timer ordering', () => {
+  function replay(action: 'attack' | 'throw') {
+    const w = makeArena((o) => createPlayer(o), AT(-20, 0), 0);
+    const n = createNinja(spawn(970, AT(-20, action === 'attack' ? 1.6 : 6), 0), w.sim.physics.level, {
+      shuriken: w.kit.shuriken,
+    });
+    w.sim.add(n);
+    w.settle();
+    renderer.sync([], 0, 0);
+    renderer.attach(w.sim.events, () => w.sim.time + FIXED_DT);
+    function draw(dt: number) {
+      renderer.sync([n.view()], dt, w.sim.time);
+      return renderer['actors'].get(n.id)!['coats'][0].uniforms.impact.value as number;
+    }
+    draw(0);
+    for (let i = 0; i < 45 && !w.events('hit').length; i++) {
+      const input = w.input([], i === 0 ? [action] : [], i === 1 ? [action] : []);
+      input.cameraPos = { x: -20, y: 1.4, z: -3 };
+      input.aimDir = { x: 0, y: 0, z: 1 };
+      w.step(input);
+    }
+    expect(w.events('hit')[0]).toMatchObject({ targetId: n.id, kind: action === 'attack' ? 'swipe' : 'shuriken' });
+    const samples = [draw(FIXED_DT), draw(0)]; // contact and hit-stop
+    w.step(w.input([]), 2); // skip the next render
+    samples.push(draw(2 * FIXED_DT), draw(0));
+    w.step(w.input([]), 3);
+    samples.push(draw(3 * FIXED_DT));
+    return samples;
+  }
+  for (const samples of [replay('attack'), replay('throw')]) {
+    [1, 1, 0.9376, 0.9376, 0.2843].forEach((expected, i) => expect(samples[i]).toBeCloseTo(expected, 3));
+  }
 });
 
 function range() {
