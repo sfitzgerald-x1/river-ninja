@@ -101,18 +101,41 @@ export class Player implements PlayerActor {
     // M-RETURN 8: an exempt body is not a licence to walk THROUGH it — while they overlap, the part of the player's own
     // velocity toward its centre is removed (sideways and outward are free): he can leave the overlap, never cross it
     if (body.vel && !passesThroughBodies(this)) {
+      // M-RETURN 9: against ALL exempt contacts together — the closest velocity in the cone of allowed directions
+      // (v · n ≤ 0 for every exempt body's direction n): v itself, else its projection onto one boundary that
+      // satisfies all the others, else zero; then verified. Never one projection per body in actor order (clipping
+      // against one could steer him into another)
+      const ns: { x: number; z: number }[] = [];
       for (const id of this.passThrough) {
         const o = ctx.actors.find((a) => a.id === id);
         if (!o) continue;
         const dx = o.pos.x - body.pos.x;
         const dz = o.pos.z - body.pos.z;
         const d = Math.hypot(dx, dz);
-        if (d < 1e-9) continue;
-        const into = (body.vel.x * dx + body.vel.z * dz) / d;
-        if (into > 0) {
-          body.vel.x -= (dx / d) * into;
-          body.vel.z -= (dz / d) * into;
+        if (d >= 1e-9) ns.push({ x: dx / d, z: dz / d });
+      }
+      if (ns.length) {
+        const ok = (x: number, z: number) => ns.every((n) => x * n.x + z * n.z <= 1e-9);
+        const vx = body.vel.x;
+        const vz = body.vel.z;
+        let best: { x: number; z: number } | null = ok(vx, vz) ? { x: vx, z: vz } : null;
+        if (!best) {
+          let keep = -Infinity;
+          for (const n of ns) {
+            const into = vx * n.x + vz * n.z;
+            if (into <= 0) continue;
+            const px = vx - n.x * into;
+            const pz = vz - n.z * into;
+            const k = px * vx + pz * vz; // (the closest projection keeps the most of v)
+            if (ok(px, pz) && k > keep) {
+              keep = k;
+              best = { x: px, z: pz };
+            }
+          }
         }
+        if (!best || !ok(best.x, best.z)) best = { x: 0, z: 0 };
+        body.vel.x = best.x;
+        body.vel.z = best.z;
       }
     }
     const before = { ...body.pos };
