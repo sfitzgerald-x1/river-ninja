@@ -15,6 +15,7 @@ import { createStage } from '../core/three';
 import { createTouchControls } from '../ui/touch';
 import { prepareNav } from '../mechanics/enemies';
 import { fireField } from '../mechanics/shared/fire';
+import { frames, warmUp, type WarmExtra } from '../perf/warmup';
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime } from './run';
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
@@ -277,9 +278,19 @@ const loop = new Loop({
 });
 loop.start();
 if (debugStart || DEBUG_UI) mountDebugMenu();
-// step out of the ink swipe once the character models are loaded (VFX is attached above); hold input until then
+// step out of the ink swipe once the character models and the streamed forest are in (VFX is attached above) and every
+// shader program + GPU pipeline is warm (perf: first-sight compiles stalled up to 267 ms mid-run in the ascent; the
+// warm-up costs ≈ 90 ms of load). Hold input until then.
 const charsReady = (chars as { ready?: Promise<void> }).ready;
-void (charsReady ?? Promise.resolve()).catch(() => undefined).then(() => playerSpawn('start'));
+const worldReady = (world as { ready?: Promise<void> }).ready;
+const warmDraw = () => (post ? post.render(stage.renderer, stage.scene, stage.camera, sim.time) : stage.renderer.render(stage.scene, stage.camera));
+void Promise.all([charsReady, worldReady].map((p) => (p ?? Promise.resolve()).catch(() => undefined)))
+  .then(() => frames(2)) // one chars.sync builds the actors
+  // off-scene render paths (the ponds' mirror scenes into their own targets) are warmed too
+  .then(() => warmUp(stage.renderer, stage.scene, stage.camera, warmDraw, (world as { warmExtras?(): WarmExtra[] }).warmExtras?.() ?? []))
+  .catch((e) => console.warn('GPU warm-up skipped:', e))
+  .then(() => frames(3)) // let the GPU drain the warm-up draw (everything unculled) before the run clock starts
+  .then(() => playerSpawn('start'));
 
 /** Minimal run-end screen (the ink HUD replaces it once it draws HudView.run); the DOM share link sits below it. */
 function drawRunEnd(ctx: CanvasRenderingContext2D, rv: NonNullable<HudView['run']>): void {
