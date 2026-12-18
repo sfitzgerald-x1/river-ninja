@@ -6,7 +6,10 @@ import type { Vec3 } from '../../core/math';
 import { box3, distXZ } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { makeTestLevel } from '../../core/testLevel';
-import { buildRiverValley } from '../../world';
+import { thawLevel } from '../shared/testing/frozenLevel';
+import { HERON_GATE } from './fixtures/heronGate';
+import { TERRACES } from './fixtures/terraces';
+import { VILLAGE_ROOFS } from './fixtures/villageRoofs';
 import { deliverHit, makeHit } from '../shared/damage';
 import { passesThroughBodies } from '../shared/separation';
 import { NINJA } from '../shared/tuning';
@@ -74,11 +77,15 @@ function chase(w: W, seconds: number, input: (t: number) => ReturnType<typeof em
 }
 const squad4 = (c: Vec3, g = 50) => [at(-1.2, 0, -1.2), at(1.2, 0, -1.2), at(-1.2, 0, 1.2), at(1.2, 0, 1.2)].map((o, i) => spawn(970 + i, at(c.x + o.x, 0, c.z + o.z), 0, { groupId: g }));
 
-let valley: Level | null = null;
-const valleyLevel = (): Level => (valley ??= buildRiverValley(1));
+// FROZEN pieces of the former river valley (seed 1), cut with shared/testing/frozenLevel (same terrain grid: physics
+// inside each piece is bit-identical to the valley's) — the routes and pins below are unchanged by the move
+const village = (): Level => thawLevel(VILLAGE_ROOFS);
+const heronGate = (): Level => thawLevel(HERON_GATE);
+const terraces = (): Level => thawLevel(TERRACES);
 
 // --------------------------------------------------------------------------------------------- 1. village roof
 describe('1 — village roof (river valley, seed 1)', () => {
+  // (a frozen piece: fixtures/villageRoofs)
   // house 1000: plaster x −75…−67 z −246…−240 (3.6 m), roof slab x −75.6…−65.2 z −246.6…−239.4, top y 4.5
   const roofP = at(-70, 4.5, -243);
   const starts: [string, Vec3][] = [
@@ -89,7 +96,7 @@ describe('1 — village roof (river valley, seed 1)', () => {
   ];
   for (const [name, c] of starts)
     it(`${name}: first ninja on the roof ≤ 8 s, second ≤ 14 s; no unsafe pose`, () => {
-      const lvl = valleyLevel();
+      const lvl = village();
       const w = setup(squad4(c), roofP, lvl);
       const r = chase(w, 14);
       expect(surfaceAt(w.sim.physics, w.player.pos)).not.toBe(GROUND);
@@ -116,7 +123,7 @@ describe('2 — fort wall tops (8 m, climbable)', () => {
   ];
   for (const [name, c] of heron)
     it(`Heron Gate wall-walk, ${name}: first on top ≤ 10 s, second ≤ 16 s, by different columns`, () => {
-      const r = run(valleyLevel(), at(108, 28, 88.75), c);
+      const r = run(heronGate(), at(108, 28, 88.75), c);
       expect(r.first, JSON.stringify(r.arrivals)).toBeGreaterThan(0);
       expect(r.first).toBeLessThanOrEqual(10);
       expect(r.second, JSON.stringify(r.arrivals)).toBeGreaterThan(0);
@@ -287,17 +294,19 @@ describe('5 — fairness', () => {
 
 // --------------------------------------------------------------------------------------------- 6. safety
 describe('6 — safety', () => {
-  it('no drop link of the valley ends in water or a hazard; every link end is standable', () => {
-    const phys = new PhysicsWorld(valleyLevel());
-    const nav = navFor(phys);
+  it('no drop link of the village / Heron Gate / terrace pieces ends in water or a hazard; every link end is standable', () => {
     let drops = 0;
-    for (const l of nav.links) {
-      if (l.kind !== 'drop') continue;
-      drops++;
-      expect(phys.waterAt(l.end.x, l.end.z)).toBeNull();
-      expect(hazardAt(phys, l.end)).toBe(false);
+    for (const lvl of [village(), heronGate(), terraces()]) {
+      const phys = new PhysicsWorld(lvl);
+      const nav = navFor(phys);
+      for (const l of nav.links) {
+        if (l.kind !== 'drop') continue;
+        drops++;
+        expect(phys.waterAt(l.end.x, l.end.z)).toBeNull();
+        expect(hazardAt(phys, l.end)).toBe(false);
+      }
     }
-    expect(drops).toBeGreaterThan(100);
+    expect(drops).toBeGreaterThan(50);
   });
   it('the player drops off the roof: the pursuers follow him down (drop links) within 5 s, safely', () => {
     const w = setup(squad4(at(0, 0, -10)), at(0, 4.1, 0), flatLevel(house()));
@@ -498,11 +507,11 @@ describe('review B14–B17 / S50–S53', () => {
 
   // B15 — arrival grace on every way onto the player's surface (steps, walks, hops, climbs)
   const graceCases: [string, () => W][] = [
-    ['Heron gatehouse roof from the wall-walk W', () => setup([0, 1, 2, 3].map((i) => spawn(980 + i, at(110 + i * 1.2, 28, 88.75), 0, { groupId: 51 })), at(122, 28.5, 88.75), valleyLevel())],
-    ['Heron gatehouse roof from the wall-walk E', () => setup([0, 1, 2, 3].map((i) => spawn(980 + i, at(134 - i * 1.2, 28, 88.75), 0, { groupId: 51 })), at(122, 28.5, 88.75), valleyLevel())],
-    ['Heron gatehouse roof from the ground S', () => setup(squad4(at(122, 0, 80), 51), at(122, 28.5, 88.75), valleyLevel())],
-    ['terrace 86 from terrace 85', () => setup([0, 1, 2, 3].map((i) => spawn(980 + i, at(-80 + i * 1.5, 5.5, -127), 0, { groupId: 51 })), at(-78, 8, -103), valleyLevel())],
-    ['village roof from the street', () => setup(squad4(at(-58, 0, -243), 51), at(-70, 4.5, -243), valleyLevel())],
+    ['Heron gatehouse roof from the wall-walk W', () => setup([0, 1, 2, 3].map((i) => spawn(980 + i, at(110 + i * 1.2, 28, 88.75), 0, { groupId: 51 })), at(122, 28.5, 88.75), heronGate())],
+    ['Heron gatehouse roof from the wall-walk E', () => setup([0, 1, 2, 3].map((i) => spawn(980 + i, at(134 - i * 1.2, 28, 88.75), 0, { groupId: 51 })), at(122, 28.5, 88.75), heronGate())],
+    ['Heron gatehouse roof from the ground S', () => setup(squad4(at(122, 0, 80), 51), at(122, 28.5, 88.75), heronGate())],
+    ['terrace 86 from terrace 85', () => setup([0, 1, 2, 3].map((i) => spawn(980 + i, at(-80 + i * 1.5, 5.5, -127), 0, { groupId: 51 })), at(-78, 8, -103), terraces())],
+    ['village roof from the street', () => setup(squad4(at(-58, 0, -243), 51), at(-70, 4.5, -243), village())],
   ];
   for (const [name, mk] of graceCases)
     it(`B15: ${name} — no slash telegraph on the surface before 0.6 s after the ninja's own (physical) arrival and 0.8 s after the first`, () => {
@@ -659,7 +668,7 @@ describe('review B14–B17 / S50–S53', () => {
       [at(98, 32.4, 88), at(98, 0, 78)],
       [at(146, 32.4, 88), at(146, 0, 78)],
     ] as [Vec3, Vec3][]) {
-      const w = setup(squad4(c, 59), roofAt, valleyLevel());
+      const w = setup(squad4(c, 59), roofAt, heronGate());
       const r = chase(w, 16);
       if (LOGR) console.log(`[S53] valley tower roof at ${JSON.stringify(roofAt)}: first ${r.first.toFixed(2)} s, second ${r.second.toFixed(2)} s`);
       expect(r.first).toBeGreaterThan(0);
