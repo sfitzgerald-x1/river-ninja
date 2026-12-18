@@ -1,4 +1,6 @@
-import { ABILITY_ORDER, type AbilityView, type HudView } from '../../core/contract';
+import { ABILITY_ORDER, type AbilityView, type CharacterView } from '../../core/contract';
+import { CombatHints, type TouchHud } from './hints';
+import { ringOffset, unavailable } from './abilities';
 import type { Input } from '../../core/input';
 import { abilityButtons, buttons, Gestures, RADIUS, type Button } from './gestures';
 import { ring, seal } from './ink';
@@ -7,13 +9,14 @@ import './touch.css';
 export interface TouchControls {
   readonly active: boolean;
   /** Call alongside HUD updates. Unchanged frames do no DOM work. */
-  update(hud: Pick<HudView, 'prompt' | 'lockOn' | 'paused' | 'dead' | 'abilities' | 'run'>): void;
+  update(hud: TouchHud, views?: readonly CharacterView[]): void;
   dispose(): void;
 }
 
 const labels: Record<Button, string> = {
-  ability1: 'Rush', ability2: 'Ink Fire — hold to charge, release to throw', ability3: 'Shadow Step',
-  jump: 'Jump', dodge: 'Dodge', throw: 'Throw shuriken', sneak: 'Sneak', lock: 'Lock on', interact: 'Interact',
+  ability1: 'Berserk — invincible for 5 seconds', ability2: 'Fire — tap for a blast',
+  ability3: 'Phase — move to teleport, stand still to turn invisible',
+  jump: 'Jump', dodge: 'Dodge', throw: 'Throw shuriken', sneak: 'Sneak', lock: 'Lock on',
 };
 
 // Quantize arcs to one percent. No fresh strings or DOM writes on unchanged frames.
@@ -35,7 +38,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   stick.style.width = stick.style.height = `${RADIUS * 2}px`;
   const keys = {} as Record<Button, HTMLButtonElement>;
   for (const b of buttons) keys[b] = layer.querySelector(`[data-action="${b}"]`)!;
-  keys.interact.hidden = true;
+  const hints = new CombatHints(keys.throw);
   keys.sneak.setAttribute('aria-pressed', 'false');
   keys.lock.setAttribute('aria-pressed', 'false');
   const abilities = abilityButtons.map((action, i) => {
@@ -43,7 +46,8 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
     key.hidden = true;
     key.classList.add('ability');
     const arc = key.querySelector('.progress')!;
-    let shown = false, cooling = false, charging = false, offset = -1;
+    const pips = key.querySelectorAll('.pip');
+    let shown = false, disabled = false, active = false, offset = -1, charges = -1;
     return (views?: AbilityView[]) => {
       let ability: AbilityView | undefined;
       if (views) for (const v of views) if (v.id === ABILITY_ORDER[i]) ability = v;
@@ -57,19 +61,23 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         return;
       }
       if (!shown) { key.hidden = false; shown = true; }
-      const busy = ability.cooldown > 0;
-      if (cooling !== busy) {
-        cooling = busy;
+      const busy = unavailable(ability);
+      if (disabled !== busy) {
+        disabled = busy;
         key.setAttribute('aria-disabled', String(busy));
       }
-      const charge = ability.charging;
-      if (charging !== (charge !== undefined)) {
-        charging = charge !== undefined;
-        key.classList.toggle('charging', charging);
+      const running = (ability.active ?? 0) > 0;
+      if (active !== running) {
+        active = running;
+        key.classList.toggle('active', active);
       }
-      // Gold fills clockwise to ready; while aiming Ink Fire it measures charge instead.
-      const fraction = charge !== undefined ? 1 - charge : busy ? ability.cooldown / (ability.cooldownMax || 1) : 0;
-      const next = Math.round(100 * Math.min(1, Math.max(0, fraction)));
+      const remaining = ability.charges ?? (busy ? 0 : pips.length);
+      if (pips.length && charges !== remaining) {
+        charges = remaining;
+        pips.forEach((pip, j) => pip.classList.toggle('filled', j < charges));
+        key.setAttribute('aria-label', `${labels[action]}, ${charges} remaining`);
+      }
+      const next = ringOffset(ability);
       if (offset !== next) {
         offset = next;
         arc.setAttribute('stroke-dashoffset', offsets[next]);
@@ -77,7 +85,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
     };
   });
   const coarse = matchMedia('(pointer: coarse)');
-  let active = coarse.matches, disabled = false, ended = false, locked = false, prompt: string | null = null;
+  let active = coarse.matches, disabled = false, ended = false, locked = false;
   layer.hidden = !active;
   document.body.appendChild(layer);
 
@@ -140,6 +148,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         // Consume spent seals rather than letting the tap fall through as a sword swipe.
         if (button?.hidden || button?.getAttribute('aria-disabled') === 'true') continue;
         const role = button?.dataset.action as Button | undefined;
+        if (role === 'throw') hints.thrown();
         gestures.start(id, x, y, role ?? (x < window.innerWidth / 2 ? 'stick' : 'look'));
       } else {
         gestures.drag(id, x, y, e.timeStamp);
@@ -167,7 +176,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
 
   return {
     get active() { return active; },
-    update(hud) {
+    update(hud, views) {
       const finished = !!hud.run && hud.run.state !== 'running';
       const hide = hud.paused || hud.dead || finished;
       if (disabled !== hide || ended !== finished) {
@@ -176,12 +185,9 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         reset();
         layer.hidden = !active || hide;
       }
-      if (active && !hide) for (const update of abilities) update(hud.abilities);
-      if (prompt !== hud.prompt) {
-        prompt = hud.prompt;
-        keys.interact.hidden = !prompt;
-        if (prompt) keys.interact.setAttribute('aria-label', prompt);
-      }
+      if (!active || hide) return;
+      for (const update of abilities) update(hud.abilities);
+      hints.update(hud, views);
       if (locked !== !!hud.lockOn) {
         locked = !!hud.lockOn;
         keys.lock.setAttribute('aria-pressed', String(locked));

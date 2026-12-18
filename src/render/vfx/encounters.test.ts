@@ -58,9 +58,21 @@ it('renders both cleavers with opposite inclinations and suppresses near-camera 
   expect(stamps.list).toHaveLength(0);
 });
 
+it.each([-1, 1])('leans both Phase swipes along direction %i and trails behind the arrival', sign => {
+  const dir = new T.Vector3(sign * 4, 0, 0);
+  fx.step(center, dir, 0.25, false); fx.step(dir, dir, 0.25, true);
+  const [depart, arrive] = stamps.list.filter(s => s.kind === Stamp.Rift);
+  expect(Math.sign(depart.transform.elements[4])).toBe(sign);
+  expect(Math.sign(arrive.transform.elements[4])).toBe(sign);
+  const streaks = stamps.list.filter(s => Math.abs(s.transform.elements[0]) > 2 && s.kind === Stamp.Brush);
+  expect(streaks).toHaveLength(6);
+  for (const s of streaks) expect(s.transform.elements[12] * sign).toBeGreaterThan(0);
+  for (const s of streaks) expect(s.transform.elements[12] * sign).toBeLessThan(4);
+});
+
 it('keeps all study transforms finite even along the view axis', () => {
   fx.levitate(center, 2.1, 0.86); fx.rush(center, camera.position, 0.95, false);
-  fx.burst(center, center, 1.4, 0.56); fx.step(center, 0.12, true);
+  fx.burst(center, 1.4, 0.56); fx.step(center, center, 0.12, true);
   fx.fireball(center, up); fx.spectral(center, 1, false);
   for (const list of [stamps.list, ribbons.list]) {
     expect(list.length).toBeGreaterThan(0);

@@ -36,16 +36,69 @@
 .rn-touch svg { display: block; width: 100%; height: 100%; pointer-events: none; }
 .rn-touch button svg { transition: transform 85ms ease-out; }
 .rn-touch button.held svg { transform: scale(.9); }
-.rn-touch button.held, .rn-touch button[aria-pressed="true"], .rn-touch [data-action="interact"],
+.rn-touch button.held, .rn-touch button[aria-pressed="true"],
 .rn-touch .sprint { color: var(--seal); }
 .rn-touch [data-action="jump"] { width: 53%; height: 35.33%; right: 0; bottom: 31%; }
 .rn-touch [data-action="dodge"] { left: 0; bottom: 15%; }
-.rn-touch [data-action="throw"] { left: 0; bottom: 48%; }
+.rn-touch [data-action="throw"] { left: -3%; bottom: 60%; width: 49%; height: 32.67%; }
+.rn-touch .ammo {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  min-width: 1.15em;
+  padding: 0 .08em;
+  font: bold 16px/1.3 Georgia, serif;
+  font-variant-numeric: tabular-nums;
+  border-radius: 47% 54% 48% 45%;
+  color: #fff9e8;
+  background: var(--seal);
+  box-shadow: 0 0 0 1.5px #fff9e8;
+  pointer-events: none;
+}
+.rn-touch [data-action="throw"][aria-disabled="true"] svg { opacity: .55; }
+.rn-touch [data-action="throw"][aria-disabled="true"] .ammo { background: var(--ink); }
+/* The ink label and wash don't capture taps; the whole right canvas stays playable. */
+.rn-touch .touch-hint {
+  position: absolute;
+  right: 0;
+  bottom: 104%;
+  pointer-events: none;
+  white-space: nowrap;
+  color: #fff9e8;
+  padding: 7px 13px;
+  font: 14px/1.25 Georgia, serif;
+}
+.rn-touch .touch-hint::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: rgb(22 28 36 / 87%);
+  clip-path: polygon(3% 10%, 65% 1%, 98% 6%, 95% 15%, 100% 20%, 97% 83%, 100% 87%, 69% 93%, 2% 97%, 4% 84%, 0 80%);
+}
+.rn-touch .touch-hint::after {
+  content: '';
+  position: absolute;
+  top: 92%;
+  right: calc(1.88 * var(--unit) - 7px);
+  width: 14px;
+  height: 10px;
+  background: var(--seal);
+  clip-path: polygon(0 0, 100% 0, 44% 100%);
+}
+.rn-touch .touch-hint.strike { bottom: 110%; }
+.rn-touch .touch-hint.strike::before { background: rgb(153 34 20 / 92%); }
+.rn-touch .touch-hint.strike::after {
+  inset: -32px -8px;
+  width: auto;
+  height: auto;
+  z-index: -2;
+  background: radial-gradient(ellipse, #e551324d, transparent 72%);
+  clip-path: none;
+}
 .rn-touch [data-action="sneak"] { right: 6%; bottom: 0; }
 .rn-touch [data-action="lock"] { right: 6%; bottom: 69%; }
-.rn-touch [data-action="interact"] { left: 0; bottom: 81%; }
-/* A separate, slightly smaller inner column. Fixed slots keep learned positions
-   stable as the next bell is rung, even with the contextual blade visible. */
+/* Fixed slots keep learned positions stable as the next bell is rung. */
 .rn-touch .ability {
   right: calc(100% + .2 * var(--unit));
   width: max(48px, .9 * var(--unit));
@@ -56,9 +109,11 @@
 .rn-touch [data-action="ability3"] { bottom: 64%; }
 .rn-touch .ability .mark { fill: #ffe2a0; }
 .rn-touch .ability .progress { stroke: #efc477; }
-.rn-touch .ability[aria-disabled="true"] .mark { opacity: .4; }
-.rn-touch .ability.charging { color: var(--seal); }
-.rn-touch .ability.charging .progress { stroke: #fff9e8; stroke-width: 6; }
+.rn-touch .ability[aria-disabled="true"]:not(.active) .mark { opacity: .4; }
+.rn-touch .ability.active { color: var(--seal); }
+.rn-touch .ability.active .progress { stroke: #fff9e8; stroke-width: 6; }
+.rn-touch .ability .pip { fill: var(--ink); stroke: #efc477; stroke-width: 1.5; }
+.rn-touch .ability .pip.filled { fill: #ffe2a0; stroke: var(--ink); }
 .rn-touch .stick {
   position: absolute;
   opacity: 0;

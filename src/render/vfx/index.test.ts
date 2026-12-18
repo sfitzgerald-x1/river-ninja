@@ -112,7 +112,8 @@ describe('four-boss signals', () => {
     const { bus, vfx, stamps } = harness();
     const king = windup('shogun'); king.boss = 'banditKing'; king.pos = v3(0, 0, -6);
     bus.emit('bossEngaged', { enemyId: king.id, boss: king.boss, name: 'The Bandit King', fortId: 1 });
-    bus.emit('abilityUsed', { id: 'rush', ownerId: king.id, pos: v3(0, 0, -8), dir: v3(0, 0, 1) });
+    king.pos.z = -8; vfx.update(1 / 60, [king], 0.9);
+    king.anim = 'rush'; king.pos.z = -6;
     vfx.update(1 / 60, [king], 1);
     const dust: number[] = [], transform = new T.Matrix4();
     for (let i = 0; i < stamps.count; i++) if (stamps.geometry.getAttribute('params').getY(i) === Stamp.Mist) {
@@ -120,10 +121,49 @@ describe('four-boss signals', () => {
     }
     expect(Math.min(...dust)).toBeLessThan(-0.48); expect(Math.max(...dust)).toBeGreaterThan(0.48);
   });
+  it('sustains Berserk spray from live snapshots, freezes with simulation time and stops on the first inactive frame', () => {
+    const { vfx, stamps, ribbons, bus } = harness(), player = runner('idle', 0);
+    player.berserk = true;
+    vfx.update(0.01, [player], 0); expect(stamps.count).toBeGreaterThan(60); expect(ribbons.count).toBe(6);
+    const first = new T.Matrix4(), second = new T.Matrix4(); stamps.getMatrixAt(7, first);
+    vfx.update(0.8, [player], 0); stamps.getMatrixAt(7, second); expect(second.equals(first)).toBe(true);
+    player.pos.x = 2; vfx.update(0.01, [player], 4.98); stamps.getMatrixAt(7, second);
+    expect(second.elements[12] - first.elements[12]).toBeGreaterThan(1);
+    player.berserk = false; vfx.update(0.02, [player], 5); expect(stamps.count + ribbons.count).toBe(0);
+    player.berserk = true; vfx.update(0.01, [player], 6); bus.emit('playerRespawn', { pos });
+    expect(stamps.count + ribbons.count).toBe(0);
+  });
+  it('draws the Phase veil, breaks once at the new position, never repeats on reset', () => {
+    const { vfx, bus, stamps, drops, ribbons } = harness(), player = runner('idle', 0);
+    player.phased = true; vfx.update(0.01, [player], 0.2);
+    expect(stamps.count).toBeGreaterThan(40); expect(drops.count + ribbons.count).toBe(0);
+    player.pos.x = 2; player.phased = false; vfx.update(0.01, [player], 0.21);
+    expect(ribbons.count).toBe(1); expect(drops.count).toBeGreaterThan(20);
+    const m = new T.Matrix4(); ribbons.getMatrixAt(0, m); expect(m.elements[12]).toBeCloseTo(2);
+    vfx.update(1, [player], 1.21); expect(stamps.count + ribbons.count + drops.count).toBe(0);
+    player.phased = true; vfx.update(0.01, [player], 2); bus.emit('runStart', { at: 0 });
+    player.phased = false; vfx.update(0.01, [player], 0); expect(ribbons.count + drops.count).toBe(0);
+  });
+  it('bursts player Fire at impact, even if the bolt never reached a snapshot, not at cast or on boss impact', () => {
+    const { vfx, bus, ribbons } = harness(), player = runner('idle', 0);
+    vfx.update(0, [player], 0);
+    const impact = { pos: v3(1, 1, -6), projectileId: 7, onEntity: true, normal: up };
+    const bolt = { pos: player.pos, ownerId: 1, projectileId: 7, vel: up, kind: 'fireBolt' as const };
+    bus.emit('abilityUsed', { ownerId: 1, id: 'fire', pos: player.pos, dir: up });
+    vfx.update(0.1, [player], 0.1); expect(ribbons.count).toBe(0);
+    bus.emit('throw', bolt); bus.emit('projectileImpact', impact);
+    vfx.update(0.05, [player], 0.15); expect(ribbons.count).toBe(3);
+    const m = new T.Matrix4(), axis = new T.Vector3(); ribbons.getMatrixAt(0, m);
+    expect(m.elements[12]).toBeCloseTo(1); expect(axis.setFromMatrixColumn(m, 0).length()).toBeLessThan(2);
+    vfx.update(0.32, [player], 0.47); ribbons.getMatrixAt(0, m);
+    expect(axis.setFromMatrixColumn(m, 0).length()).toBeCloseTo(3.5, 2);
+    bus.emit('throw', { ...bolt, ownerId: 2 }); bus.emit('projectileImpact', impact);
+    vfx.update(0.1, [player], 0.57); expect(ribbons.count).toBe(0);
+  });
   it('routes a player step through the ink swipe, not an enemy portal warning', () => {
     const { bus, vfx, ribbons, stamps } = harness();
     const player = runner('idle', 0);
-    bus.emit('abilityUsed', { id: 'shadowStep', ownerId: 1, pos: player.pos, dir: up });
+    bus.emit('abilityUsed', { id: 'phase', ownerId: 1, pos: player.pos, dir: up });
     bus.emit('teleport', { actorId: 1, phase: 'appear', from: pos, to: player.pos, duration: 0.3 });
     vfx.update(0.12, [player], 0.12); expect(ribbons.count).toBe(1);
     const tile = stamps.geometry.getAttribute('params');
