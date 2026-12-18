@@ -304,11 +304,7 @@ export class PhysicsWorld {
     let bb = bodyBox(body);
     // solids
     let hit: Solid | null = null;
-    // Resolve against the NEAREST blocking face along the move first (statics and dynamics together): resolving a
-    // farther solid first could leave the body embedded in a nearer one (e.g. a closing gate in front of a wall).
-    const cands = this.querySolids(bb);
-    if (cands.length > 1) cands.sort(d > 0 ? (p, q) => p.box.min[ax] - q.box.min[ax] : (p, q) => q.box.max[ax] - p.box.max[ax]);
-    for (const s of cands) {
+    for (const s of this.querySolids(bb)) {
       // ignore solids we are standing on top of (within epsilon)
       if (s.box.max.y <= body.pos.y + EPS) continue;
       hit = s;
