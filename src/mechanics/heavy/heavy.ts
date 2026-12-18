@@ -13,6 +13,7 @@
 //   body, wall, unsupported drop, hazard or the leash; no velocity survives it.
 //   poise ≤ 0 → 'stagger' (open, damage × staggerDamageMul) → poise refilled.  Leash: never further than guardLeash
 //   from its post (it holds the edge facing the player, then walks back and re-guards).
+import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { restoreStep, snapStep } from '../boss/shared/stepguard';
@@ -151,6 +152,11 @@ export class HeavyActor implements EnemyActor {
   private hitFilter: ((hit: HitInfo, ctx: SimContext) => boolean) | null = null; // (job 3.6) a boss-installed refusal
   private resetDue = false; // its boss disengaged (an encounter reset): back to the post, full HP and poise, unaware
   private unlistenBoss: (() => void)[] = [];
+  /** (B-RESUME.2 C) removed from the sim by the game (`retire`): nothing of this instance acts any more */
+  retired = false;
+  /** (B-RESUME.3) a second LIVE actor with an id already live in this sim: rejected before it registers anything — inert */
+  inert = false;
+  private idClaimed = false;
   private escortRestUntil = -Infinity;
   private holdGoal: Vec3 | null = null;
   private holdGoalAt = -Infinity;
@@ -251,6 +257,7 @@ export class HeavyActor implements EnemyActor {
   }
   private readonly boundsMemo = new BoundsMemo();
   alive(): boolean {
+    if (this.inert) return false;
     return !this.dead;
   }
   hp(): number {
@@ -343,6 +350,8 @@ export class HeavyActor implements EnemyActor {
   }
 
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
+    if (!this.claimId(ctx)) return;
+    if (ctx.player && !ctx.player.alive()) return; // (B-RESUME.3) no alarm is taken while the player is dead (the death beat)
     if (this.dead) return;
     if (reason === 'group' || reason === 'hit' || reason === 'boss') {
       this.becomeAlert(ctx, reason, at);
@@ -360,6 +369,7 @@ export class HeavyActor implements EnemyActor {
 
   // ---------------------------------------------------------------- hits: armour + poise, never a flinch
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    if (!this.claimId(ctx)) return NO_HIT;
     if (this.dead) return NO_HIT;
     // (job 3.6) a filter its boss installed is asked FIRST: true = refuse — not applied (the shared delivery emits one
     // `deflect`), no damage, no poise, no alert, no awareness change, no reaction
@@ -453,11 +463,56 @@ export class HeavyActor implements EnemyActor {
     this.unlisten = null;
     this.unlistenDrop?.();
     this.unlistenDrop = null;
+    for (const u of this.unlistenBoss) u(); // (B-RESUME.2) a dead guard keeps no bus handler for the rest of the run
+    this.unlistenBoss = [];
     this.hitFilter = null; // (job 3.7a) a dead guard keeps no boss callback
+  }
+
+  /**
+   * (B-RESUME.2 C) The game is about to REMOVE this living heavy (an unbeaten boss's group re-spawned on a resume, or a
+   * road group reset): any wind-up or strike is aborted (no hit is delivered), its token, ring slot, slash reservation
+   * and intervals released, its listeners and hit filter dropped. After this nothing of the instance affects the sim.
+   * On a dead heavy: a no-op (it holds nothing).
+   */
+  /** (B-RESUME.3) the id claim, made before ANY handler, squad join, engagement or hit of this instance */
+  private claimId(ctx: SimContext): boolean {
+    if (this.inert) return false;
+    if (!this.idClaimed) {
+      this.idClaimed = true;
+      if (!claimLiveId(ctx, this, 'heavy')) return false;
+    }
+    return true;
+  }
+
+  retire(ctx: SimContext): void {
+    void ctx;
+    if (this.retired) return;
+    this.retired = true;
+    if (this.inert) return; // an inert duplicate holds nothing — and must never release the original's claims
+    if (!this.dead) {
+      this.abortAttack();
+      this.releaseMelee();
+      this.endAction();
+      if (this.squad) {
+        this.squad.release(this.id);
+        this.squad.cancelSlash(this.id);
+        this.squad.releaseIntervalsOf(this.id);
+      }
+    }
+    if (this.squad && this.squad.members.get(this.id) === (this as unknown)) this.squad.members.delete(this.id);
+    this.unlisten?.();
+    this.unlisten = null;
+    this.unlistenDrop?.();
+    this.unlistenDrop = null;
+    for (const u of this.unlistenBoss) u();
+    this.unlistenBoss = [];
+    this.hitFilter = null;
   }
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
+    if (this.retired) return;
+    if (!this.claimId(ctx)) return;
     const dt = ctx.dt;
     if (!this.placed) {
       this.placed = true;
@@ -484,7 +539,24 @@ export class HeavyActor implements EnemyActor {
     }
     this.now = ctx.time;
     this.restorePending = false; // a restore not followed by its event in the same step: nothing to swallow later
-    if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
+    if (!this.squad) {
+      this.squad = squadFor(ctx.physics, this.groupId);
+      // (B-RESUME) a FRESH heavy finding a different member under its id (its predecessor, removed by the game's resume)
+      // inherits none of its tokens, slot, slash reservation or intervals
+      const prev = this.squad.members.get(this.id);
+      if (prev && prev !== (this as unknown)) {
+        // (B-RESUME.2 D) a predecessor is a member no longer in the sim, or RETIRED; a LIVE same-id actor is rejected
+        if (ctx.actors.includes(prev as unknown as Actor) && !(prev as unknown as { retired?: boolean }).retired) {
+          const msg = `same-id live duplicate: heavy id ${this.id} (group ${this.groupId}) joins squad ${this.squad.groupId}, where actor id ${prev.id} (group ${(prev as unknown as { groupId?: number }).groupId ?? '?'}) is still live — a spawn id must be unique`;
+          if (import.meta.env?.PROD) console.error(msg);
+          else throw new Error(msg);
+        } else {
+          this.squad.release(this.id);
+          this.squad.cancelSlash(this.id);
+          this.squad.releaseIntervalsOf(this.id);
+        }
+      }
+    }
     this.squad.join(this);
     this.health.tick(dt);
     this.steer.clearOutputs();
@@ -543,6 +615,7 @@ export class HeavyActor implements EnemyActor {
     if (this.action === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
     this.perceive(ctx);
     this.escortBoss = this.aware === 'alert' ? this.findEscortBoss(ctx) : null;
+    if (ctx.player && !ctx.player.alive()) this.shoutIn = null; // (B-RESUME.3) a shout queued before the death is dropped
     if (this.shoutIn !== null) {
       this.shoutIn -= dt;
       if (this.shoutIn <= 0) this.shout(ctx);
