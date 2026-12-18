@@ -474,6 +474,10 @@ export class HeavyActor implements EnemyActor {
    * and intervals released, its listeners and hit filter dropped. After this nothing of the instance affects the sim.
    * On a dead heavy: a no-op (it holds nothing).
    */
+  /** (B-RESUME.4) its ACTUAL death (a corpse) — not a bodyless moment: a corpse no longer owns its id */
+  idDead(): boolean {
+    return this.dead;
+  }
   /** (B-RESUME.3) the id claim, made before ANY handler, squad join, engagement or hit of this instance */
   private claimId(ctx: SimContext): boolean {
     if (this.inert) return false;
@@ -545,19 +549,14 @@ export class HeavyActor implements EnemyActor {
       // inherits none of its tokens, slot, slash reservation or intervals
       const prev = this.squad.members.get(this.id);
       if (prev && prev !== (this as unknown)) {
-        // (B-RESUME.2 D) a predecessor is a member no longer in the sim, or RETIRED; a LIVE same-id actor is rejected
-        if (ctx.actors.includes(prev as unknown as Actor) && !(prev as unknown as { retired?: boolean }).retired) {
-          const msg = `same-id live duplicate: heavy id ${this.id} (group ${this.groupId}) joins squad ${this.squad.groupId}, where actor id ${prev.id} (group ${(prev as unknown as { groupId?: number }).groupId ?? '?'}) is still live — a spawn id must be unique`;
-          if (import.meta.env?.PROD) console.error(msg);
-          else throw new Error(msg);
-        } else {
-          this.squad.release(this.id);
-          this.squad.cancelSlash(this.id);
-          this.squad.releaseIntervalsOf(this.id);
-        }
+        // (B-RESUME.4) the id claim has already made this heavy the id's owner: a different member under the id is its
+        // predecessor (removed, retired or dead) — only its claims are dropped
+        this.squad.release(this.id);
+        this.squad.cancelSlash(this.id);
+        this.squad.releaseIntervalsOf(this.id);
       }
     }
-    this.squad.join(this);
+    if (!this.dead) this.squad.join(this); // (B-RESUME.4) a corpse never rejoins: a fresh same-id heavy takes the id over
     this.health.tick(dt);
     this.steer.clearOutputs();
     this.steer.tick(dt);

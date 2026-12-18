@@ -191,12 +191,9 @@ export function cancelInterval(sq: Squad, ownerId: number): void {
 export function purgePredecessor(sq: Squad, self: { id: number; groupId?: number }, ctx: SimContext): void {
   const prev = sq.members.get(self.id);
   if (!prev || prev === (self as unknown)) return;
-  // (B-RESUME.2 D) a predecessor is a member whose actor is no longer in the sim or was RETIRED; a LIVE actor with the
-  // same id is a spawn-contract violation — rejected, never stripped of its claims
-  if (ctx.actors.includes(prev as unknown as Actor) && !(prev as unknown as { retired?: boolean }).retired) {
-    rejectDuplicateId(self, prev as unknown as { id: number; groupId?: number }, sq.groupId);
-    return;
-  }
+  // (B-RESUME.4) the id claim (boss/shared/liveIds) has already made this instance the id's owner, so a different member
+  // under the id is its predecessor — removed, retired or dead — and only its claims are dropped
+  void ctx;
   releaseClaimsOf(sq, self.id);
 }
 /** Every claim keyed by `id` in `sq`: melee / throw / climb tokens, ring slot, slash reservation, the squad's intervals,
@@ -207,13 +204,6 @@ export function releaseClaimsOf(sq: Squad, id: number): void {
   sq.releaseIntervalsOf(id);
   releaseTeleportLock(sq, id);
   cancelInterval(sq, id);
-}
-/** (B-RESUME.2 D) Two LIVE actors with one id in one squad: thrown in dev / tests; in a production build logged, and the
- *  live actor keeps its claims. */
-export function rejectDuplicateId(fresh: { id: number; groupId?: number }, live: { id: number; groupId?: number }, squadGroup: number): void {
-  const msg = `same-id live duplicate: actor id ${fresh.id} (group ${fresh.groupId ?? '?'}) joins squad ${squadGroup}, where actor id ${live.id} (group ${live.groupId ?? '?'}) is still live — a spawn id must be unique`;
-  if (import.meta.env?.PROD) console.error(msg);
-  else throw new Error(msg);
 }
 /** May `id` land a strike at `at` (not within `spacing` of another owner's reserved window)? */
 export function intervalAllows(sq: Squad, id: number, at: number, spacing = 0.25): boolean {
@@ -663,6 +653,10 @@ export class PhantomActor implements EnemyActor {
    * sequence is cancelled (portals closed, no strike), every claim of its id released, its listeners dropped. After
    * this nothing of the instance affects the sim. On a dead phantom: a no-op (it holds nothing).
    */
+  /** (B-RESUME.4) its ACTUAL death (a corpse) — not a bodyless moment: a corpse no longer owns its id */
+  idDead(): boolean {
+    return this.dead;
+  }
   /** (B-RESUME.3) the id claim, made before ANY handler, squad join, engagement or hit of this instance */
   private claimId(ctx: SimContext): boolean {
     if (this.inert) return false;
@@ -723,7 +717,7 @@ export class PhantomActor implements EnemyActor {
       this.squad = squadFor(ctx.physics, this.groupId);
       purgePredecessor(this.squad, this, ctx); // (B-RESUME) a re-spawned group inherits nothing of the removed one
     }
-    this.squad.join(this);
+    if (!this.dead) this.squad.join(this); // (B-RESUME.4) a corpse never rejoins: a fresh same-id phantom takes the id over
     this.health.tick(dt);
     this.steer.clearOutputs();
     this.steer.tick(dt);
