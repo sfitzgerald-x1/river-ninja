@@ -18,6 +18,9 @@ import { Motor } from './motor';
 export type PlayerOptionsEx = PlayerOptions & { autoRespawn?: boolean };
 const SPAWN_CLEAR_RADIUS = 1.5;
 
+/** v5.0: a failed boundary-water ('deepWater' zone) return search is retried every this many ticks while he is in it. */
+const WATER_RETRY_TICKS = 10;
+
 export class Player implements PlayerActor {
   readonly id: number;
   readonly kind = 'player' as const;
@@ -59,6 +62,10 @@ export class Player implements PlayerActor {
   private lastClear: Vec3 | null = null;
   private unwedgeT = 0;
   private warnedUnsafeSpawn = false;
+  /** v5.0: ticks until a failed boundary-water return search is retried (he swims meanwhile). */
+  private waterRetryT = 0;
+  /** Hazard returns made so far (boundary water and kill volumes alike; a probe for tests — a water return emits nothing). */
+  hazardReturns = 0;
   /** M-RETURN 7: bodies the player passes through (a separation push from them was refused by a hazard) until clear. */
   private passThrough = new Set<number>();
   private regenT = 0;
@@ -272,6 +279,7 @@ export class Player implements PlayerActor {
 
   respawn(pos: Vec3, ctx: SimContext): void {
     this.passThrough.clear();
+    this.waterRetryT = 0;
     this.body.reset(pos, ctx.physics);
     this.health.reset();
     this.deadTime = 0;
@@ -447,7 +455,31 @@ export class Player implements PlayerActor {
     }
     // hazards: −1 pip (not during the mercy window), back to safe ground (dead only at 0 HP)
     const b = m.bounds();
-    if ((ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2)) {
+    const killing = ctx.physics.inZone(b, 'killVolume') || m.pos.y < ctx.level.bounds.min.y + 2;
+    const water = !killing && ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater');
+    if (!water) this.waterRetryT = 0;
+    // v5.0 (user ruling: WATER NEVER HURTS THE PLAYER): a 'deepWater' zone is boundary water — "the current" returns
+    // him to the last safe ground (the same search and pose rules) with no pip, no playerDamaged, no hurt, no mercy
+    // window; combat is interrupted as 'hazard' only (buffered attacks dropped, a still Phase ends), never as 'hurt'.
+    // A failed search costs nothing: he stays and swims, and it is retried every WATER_RETRY_TICKS while he is in it.
+    // (A kill volume / the kill plane wins over water: unchanged below.)
+    if (water) {
+      if (this.waterRetryT > 0) this.waterRetryT--;
+      else {
+        const safe = this.findReturn(ctx);
+        if (!safe) this.waterRetryT = WATER_RETRY_TICKS - 1;
+        else {
+          m.reset(safe, ctx.physics, m.yaw, true); // (the validated pose as is — no second placement)
+          this.hazardReturns++;
+          this.combat.interrupt('hazard' as Parameters<PlayerCombatModule['interrupt']>[0]);
+          this.phased = false;
+          if (this.berserk) return; // (the ability and the action carry on, as for every hazard return)
+          this.clearCombatState();
+          return;
+        }
+      }
+    }
+    if (killing) {
       // M-RETURN 6: decide lethal-or-normal BEFORE emitting anything — the last pip dies without a search; otherwise the
       // return pose is found first, and no pose anywhere is ONE damage event (all remaining HP) + ONE death (Berserk or
       // not: it is not a hit). Berserk: the hazard still returns him to safe ground, without a pip (ABILITY.berserk.hazardReturn)
@@ -461,6 +493,7 @@ export class Player implements PlayerActor {
         ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
       }
       m.reset(safe, ctx.physics, m.yaw, true); // (M-RETURN 4: the validated pose as is — no second placement)
+      this.hazardReturns++;
       // (a hazard return ends a still Phase — combat decides what else 'hazard' ends)
       this.combat.interrupt('hazard' as Parameters<PlayerCombatModule['interrupt']>[0]);
       this.phased = false;
