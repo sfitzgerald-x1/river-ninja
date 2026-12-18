@@ -1,5 +1,5 @@
 // Test helpers for the player module (not used by game code).
-import type { Action, GameEvents, InputState, Level } from '../../core/contract';
+import type { Action, GameEvents, InputState, Level, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
@@ -90,3 +90,21 @@ export const jumpOnto =
     const down = [...(spec.down ?? []), 'jump' as const];
     return i === 0 ? { ...spec, down, pressed: [...(spec.pressed ?? []), 'jump'] } : { ...spec, down };
   };
+
+/**
+ * Standing ON a solid whose top is `top` (± 0.05): grounded, supported by that very solid (groundSolid), the body
+ * centre over its box, the feet at its top — a height-only check can be satisfied anywhere on the map.
+ */
+export function onTop(r: Rig, top: number, pred: (s: Solid) => boolean = () => true): boolean {
+  const s = r.p.body.groundSolid;
+  if (!r.p.motor.grounded || !s || !pred(s)) return false;
+  const b = s.box;
+  return Math.abs(b.max.y - top) < 0.05 && Math.abs(r.p.pos.y - top) < 0.06 && r.p.pos.x >= b.min.x && r.p.pos.x <= b.max.x && r.p.pos.z >= b.min.z && r.p.pos.z <= b.max.z;
+}
+
+/** until() that fails loudly on timeout, naming the goal, the position and the mode. Inputs stop on success. */
+export function reach(r: Rig, cond: () => boolean, s: InputSpec | ((i: number) => InputSpec), n: number, what: string): number {
+  const k = r.until(cond, s, n);
+  if (k < 0) throw new Error(`${what}: not reached in ${n} steps — at ${JSON.stringify(r.p.pos)} (${r.p.motor.mode})`);
+  return k;
+}

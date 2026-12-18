@@ -258,6 +258,8 @@ export class Motor implements MotorView {
   private runAir = false;
   /** A jump left the ground / a wall this very step. */
   private takeoffTick = false;
+  /** The current wall run (and the airtime after it) started without a jump (ground, slide, walk off an edge). */
+  private runFromGround = false;
   /** Recent shoreline: the last grounded pose that was dry and hazard-free (centre of the hazard-return search). */
   shore: Vec3 = { x: 0, y: 0, z: 0 };
   /** Last checkpoint (set by the Player): a fallback of the validated return search. */
@@ -381,6 +383,7 @@ export class Motor implements MotorView {
     this.lastImpactY = 0;
     this.jumpAir = false;
     this.runAir = false;
+    this.runFromGround = false;
     this.fallT = 0;
     this.vPre = { x: 0, y: 0, z: 0 };
     this.clearQueued();
@@ -516,6 +519,7 @@ export class Motor implements MotorView {
     if (this.grounded || this.mode === 'ground' || this.mode === 'slide' || this.mode === 'dodge') {
       this.jumpAir = false;
       this.runAir = false;
+      this.runFromGround = false;
       this.fallT = 0;
     } else if (this.mode === 'air' || this.mode === 'airDash' || this.mode === 'hurt') this.fallT += dt;
     // the ONE water-run budget keeps counting across surface jumps and re-landings on the water
@@ -1211,7 +1215,7 @@ export class Motor implements MotorView {
       this.setMode('ground');
       return;
     }
-    if (this.runUp || movingUp) {
+    if ((this.runUp || movingUp) && !this.noGrabFromGroundRun(this.attachSolid)) {
       const L = this.ledgeAhead(n);
       if (L && this.tryHang(L, k)) return;
     }
@@ -1283,7 +1287,7 @@ export class Motor implements MotorView {
     }
     if (toward) {
       const L = this.ledgeAhead(n);
-      if (L && this.tryHang(L, k)) return;
+      if (L && !this.noGrabFromGroundRun(L.solid) && this.tryHang(L, k)) return;
     }
     if (!this.touching(n)) return this.leaveWall(n);
     this.wallCoyoteT = 0;
@@ -1603,6 +1607,15 @@ export class Motor implements MotorView {
   }
 
   /** User rule: a climb attaches only while airborne in an airtime that began with a jump, or after a real fall. */
+  /**
+   * Lead ruling (v2.1 item 5): a grounded player is never lifted onto a CLIMBABLE wall without Space — no ledge grab
+   * during (or in the airtime after) a wall run that started without a jump, when the wall is climbable. Plain walls
+   * keep along-run → ledge hang → mantle; a run that started from a jump may grab any edge.
+   */
+  private noGrabFromGroundRun(solid: Solid | null): boolean {
+    return this.runFromGround && !!solid?.climbable;
+  }
+
   private climbAllowed(): boolean {
     if (this.takeoffTick) return false; // never on the takeoff tick itself: a climb is entered from 'air'
     return this.jumpAir || (!this.runAir && this.fallT >= MOVE.climbMinAirTime - EPS);
@@ -1636,7 +1649,7 @@ export class Motor implements MotorView {
       if (toward < LOCAL.towardDot && into < 0.5) continue;
       if (this.vel.y <= MOVE.ledgeGrabMaxVy) {
         const L = this.ledgeAhead(n);
-        if (L && this.tryHang(L, k)) return;
+        if (L && !this.noGrabFromGroundRun(L.solid) && this.tryHang(L, k)) return;
       }
       const faceH = this.faceTop(n) - this.pos.y;
       // Climbable faces (user rule + lead ruling): a jump INTO the face while holding toward it within
@@ -1668,6 +1681,7 @@ export class Motor implements MotorView {
     const tan = { x: vin.x + n.x * into, y: 0, z: vin.z + n.z * into };
     const angle = Math.atan2(into, lenXZ(tan)) / DEG;
     this.markWall(solid, n, 'run');
+    this.runFromGround = !this.jumpAir; // from the ground, a slide, or a walk off an edge — anything but a jumped airtime
     this.runAir = true;
     this.jumpAir = false;
     this.attachN = { ...n };
@@ -2110,6 +2124,7 @@ export class Motor implements MotorView {
     this.jumpAir = true;
     this.takeoffTick = kind !== 'wall' || this.mode !== 'climb'; // (a climb leap stays attached)
     this.runAir = false;
+    this.runFromGround = false;
     this.ctx.events.emit('jump', { id: this.id, pos: { ...this.pos }, kind });
   }
 
