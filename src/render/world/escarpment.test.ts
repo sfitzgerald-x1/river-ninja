@@ -1,6 +1,9 @@
 import * as T from 'three';
 import { describe, expect, it } from 'vitest';
 import { box3 } from '../../core/math';
+import { BODY_SIZE } from '../../core/contract';
+import { PhysicsWorld } from '../../core/physics';
+import { buildAscent, RELIEF_OF } from '../../world/ascent/build';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
 import { escarpments, scarpRock } from './escarpment';
@@ -13,6 +16,8 @@ function shelf(rise=12) {
   l.solids=[]; l.forts=[]; l.rivers=[]; l.paths=[]; l.zones=[];
   l.terrain=terrainFromFn(-96,-10,2,97,12,(_,z)=>z<0?4:4+rise);
   l.terrain.paint=l.terrain.heights.map(()=>1);
+  l.terrain.arenaEdges=[];
+  for(let i=1;i<96;i++) l.terrain.arenaEdges.push(5*97+i,4*97+i);
   l.falls=[{lip:{x:0,y:16,z:0},foot:{x:0,y:4,z:-2},halfWidth:4,drop:12,dir:{x:0,z:-1}}];
   return l;
 }
@@ -20,6 +25,71 @@ function shelf(rise=12) {
 const build=(l:ReturnType<typeof shelf>)=>escarpments(l,new WalkingPaths(l.paths));
 
 describe('waterfall escarpments',()=>{
+  const ascent=buildAscent(1);
+  // Support the integration fixture before the generator emits the new
+  // optional tags. Always use the real tags when available.
+  const {terrain}=ascent;
+  if(!terrain.arenaEdges) {
+    const {shelfIndex,arenaGroups,containD}=RELIEF_OF.get(ascent)!;
+    const {cols,originX,originZ,cellSize:c,heights}=terrain;
+    const shelf=(i:number)=>shelfIndex(originX+i%cols*c,originZ+Math.floor(i/cols)*c);
+    terrain.arenaEdges=[];
+    for(let i=0;i<heights.length;i++) if(!containD[i]) {
+      for(const j of [i-1,i+1,i-cols,i+cols]) if(Math.abs(j%cols-i%cols)<=1 && heights[i]>heights[j]
+        && arenaGroups.some(g=>shelf(i)>g && shelf(j)<=g)) terrain.arenaEdges.push(i,j);
+    }
+  }
+  const cliffs=build(ascent);
+
+  it('only inks and dresses edges across an actual ascent arena exit',()=>{
+    const info=RELIEF_OF.get(ascent)!, {cellSize:c,cols,originX,originZ}=ascent.terrain;
+    const exits=new Set<number>();
+    for(const {x,z,nx,nz} of cliffs.faces) {
+      const foot=info.shelfIndex(x,z),lip=info.shelfIndex(x-c*nx,z-c*nz);
+      const exit=info.arenaGroups.find(g=>foot<=g && lip>g);
+      expect(exit,`non-exit cluster ${x},${z}`).toBeDefined();
+      exits.add(exit!);
+    }
+    expect([...exits].sort()).toEqual(info.arenaGroups);
+    const field=new Heightfield(ascent.terrain);
+    for(const face of cliffs.faces) {
+      const g=scarpRock(face,field),p=g.attributes.position;
+      // Each six-sided blade ends in a single buried apex, including the
+      // partial-height spurs. No broad landing triangles above the lip.
+      for(let i=18;i<p.count;i+=20) expect(p.getY(i)).toBeLessThan(field.height(p.getX(i),p.getZ(i))-.15);
+      g.dispose();
+    }
+    const mask=cliffs.mask!;
+    for(let i=0;i<mask.length;i++) if(mask[i]) expect(info.containD[i],`mask vertex ${i}`).toBe(0);
+    for(const [x,z] of [[96,110],[122,164],[122,166],[124,164],[124,166]]) {
+      expect(mask[(z-originZ)/c*cols+(x-originX)/c]).toBe(0);
+    }
+  });
+
+  it('keeps the A1 chipped crest under the real player footprint at the reported false landing',()=>{
+    const x=-46.175,z=-107.865,physics=new PhysicsWorld(ascent);
+    const body={...BODY_SIZE.player,pos:{x,y:20,z},vel:{x:0,y:-6,z:0}};
+    for(let i=0;i<30;i++) {
+      const hit=physics.moveAndCollide(body,1/60);
+      if(hit.grounded) { expect(hit.groundSolid).toBeFalsy(); break; }
+    }
+    expect(body.vel.y).toBe(0);
+    expect(body.pos.y).toBeCloseTo(18.449,2);
+    const forms=new Forms();
+    for(const f of cliffs.faces) if(Math.hypot(f.x-x,f.z-z)<5) forms.escarpment(f,physics.terrain);
+    const material=new T.MeshBasicMaterial({side:T.DoubleSide}),mesh=forms.mesh(material);
+    const ray=new T.Raycaster();ray.ray.direction.set(0,-1,0);
+    let top=-Infinity;
+    for(let dx=-10;dx<=10;dx++) for(let dz=-10;dz<=10;dz++) {
+      ray.ray.origin.set(x+dx*body.radius/10,25,z+dz*body.radius/10);
+      const y=ray.intersectObject(mesh)[0]?.point.y;
+      if(y!==undefined) top=Math.max(top,y);
+    }
+    expect(Number.isFinite(top)).toBe(true);
+    expect(top).toBeLessThan(body.pos.y+.05);
+    mesh.geometry.dispose(); material.dispose();
+  });
+
   it('keeps the original ground, paint and solids; masks just the lip and foot of the sheer break',()=>{
     const l=shelf(),before=structuredClone(l),{mask,faces}=build(l);
     expect(faces.length).toBeGreaterThan(20);
@@ -43,9 +113,10 @@ describe('waterfall escarpments',()=>{
       expect(faces).toHaveLength(0);
       expect(mask?.some(Boolean)).toBe(false);
     }
-    const l=shelf(); l.falls=[];
-    expect(build(l).faces).toHaveLength(0);
-    expect(build(l).mask).toBeUndefined();
+    const l=shelf(); l.terrain.arenaEdges=undefined;
+    expect(build(l)).toEqual({faces:[]});
+    const dry=shelf(); dry.falls=[];
+    expect(build(dry)).toEqual({faces:[]});
   });
 
   it('leaves room for the spill, seals, climbing faces, ford and stair route',()=>{
@@ -68,7 +139,7 @@ describe('waterfall escarpments',()=>{
     for(let seed=1;seed<=20;seed++) {
       const rock=scarpRock({x:0,y:0,z:-2,nx:0,nz:-1,rise:12,seed},field);
       const p=rock.attributes.position;
-      for(let i=0;i<p.count;i++) expect(p.getY(i)).toBeLessThan(field.height(p.getX(i),0)+1.141);
+      for(let i=0;i<p.count;i++) expect(p.getY(i)).toBeLessThan(field.height(p.getX(i),0)+.001);
       rock.dispose();
     }
   });
@@ -98,7 +169,7 @@ describe('waterfall escarpments',()=>{
       g.dispose(); batch.dispose();
     }
     expect(chips).toBeGreaterThan(0);
-    expect(tallest).toBeGreaterThan(16.5);
-    expect(tallest).toBeLessThan(17.15);
+    expect(tallest).toBeGreaterThan(15.5);
+    expect(tallest).toBeLessThan(16);
   });
 });

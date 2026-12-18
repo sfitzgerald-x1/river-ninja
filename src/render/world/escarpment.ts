@@ -10,13 +10,12 @@ export interface Scarp extends Vec3 {
   nx:number; nz:number; rise:number; seed:number;
 }
 
-/** Find the exposed side of a one-cell step, without depending on the
- * generator's shelf labels. One cluster at most per lip vertex. Keep
- * the full footprint away from the climbing line, seals and water. */
+/** Only authored arena exits. Wash both sides of a turn, but place at
+ * most one cluster per lip, on the steeper of its tagged faces. */
 export function escarpments(level:Level, paths:WalkingPaths) {
-  const {cols,rows,originX,originZ,cellSize:c,heights:h}=level.terrain;
+  const {cols,originX,originZ,cellSize:c,heights:h,arenaEdges}=level.terrain;
   const faces:Scarp[]=[],falls=level.falls;
-  if(!falls?.length) return {faces};
+  if(!arenaEdges?.length || !falls?.length) return {faces};
   const mask=new Uint8Array(h.length);
   const openings=level.solids.filter(s=>s.climbable || s.tag?.startsWith('gate') ||
     s.tag==='stairs' || s.tag==='seal' || s.tag==='runnable').map(s=>s.box);
@@ -25,20 +24,23 @@ export function escarpments(level:Level, paths:WalkingPaths) {
     if(fort.gate) openings.push(fort.gate);
     if(fort.seal) openings.push(...fort.seal);
   }
-  const neighbours=[1,-1,cols,-cols], threshold=Math.max(3,c*Math.tan(70*Math.PI/180));
-  for(let row=1;row<rows-1;row++) for(let col=1;col<cols-1;col++) {
-    const i=row*cols+col;
-    let low=i;
-    for(const step of neighbours) if(h[i+step]<h[low]) low=i+step;
-    const rise=h[i]-h[low];
-    if(rise<threshold) continue;
-    const nx=low%cols-col,nz=Math.floor(low/cols)-row;
-    const x=originX+(col+nx)*c,z=originZ+(row+nz)*c;
-    // Follow only the waterfall tiers, never the distant mountain walls.
+  const threshold=Math.max(3,c*Math.tan(70*Math.PI/180));
+  const steps=new Map<number,number>();
+  for(let k=0;k<arenaEdges.length;k+=2) {
+    const i=arenaEdges[k],low=arenaEdges[k+1];
+    if(h[i]-h[low]<threshold) continue;
+    const x=originX+(low%cols)*c,z=originZ+Math.floor(low/cols)*c;
+    // Stay on the waterfall tiers, not their continuation up the mountains.
     if(!falls.some(f=>Math.abs(h[low]-f.foot.y)<5 && Math.abs(h[i]-f.lip.y)<8 &&
       Math.hypot(x-f.foot.x,z-f.foot.z)<145)) continue;
     // The wash spans the whole face, including the gaps between stones.
     mask[i]=mask[low]=255;
+    if(h[low]<h[steps.get(i)??i]) steps.set(i,low);
+  }
+  for(const [i,low] of steps) {
+    const rise=h[i]-h[low];
+    const nx=low%cols-i%cols,nz=Math.floor(low/cols)-Math.floor(i/cols);
+    const x=originX+(low%cols)*c,z=originZ+Math.floor(low/cols)*c;
     const seed=Math.imul(i,17239)^level.backdrop.seed;
     // Let the wash carry stretches between outcrops. The tallest bands
     // catch more splinters; don't erect a second continuous parapet.
@@ -70,8 +72,8 @@ export function scarpRock(face:Scarp,field:Heightfield) {
     for(let d=0;d<Math.abs(u);d+=run) {
       const to=Math.min(d+run,Math.abs(u)),step=to*Math.sign(u);
       const side=field.height(lipX+nz*step,lipZ-nx*step)-y;
-      if(side<h-1.14) {
-        u=Math.sign(u)*(d+(to-d)*(prev-h+1.14)/(prev-side));
+      if(side<h) {
+        u=Math.sign(u)*(d+(to-d)*(prev-h)/(prev-side));
         break;
       }
       prev=side;
@@ -82,7 +84,9 @@ export function scarpRock(face:Scarp,field:Heightfield) {
     xyz.push(px,root ? Math.min(y+h,field.height(px,pz)-.16) : y+h,pz);
   }
   const lean=r.range(-.45,.45), crest=r.chance(.77);
-  const height=crest ? rise+r.range(.27,1.14) : rise*r.range(.45,.86);
+  // The apex is sunk in the lip itself. A broad fan just above the lip
+  // would look like a landing with no supporting physics beneath it.
+  const height=crest ? rise-r.range(.16,.49) : rise*r.range(.45,.86);
   const count=r.int(2,3),width=r.range(1.54,2.18),depth=r.range(.36,.71);
   const sides=6;
   for(let k=0;k<count;k++) {
@@ -94,14 +98,14 @@ export function scarpRock(face:Scarp,field:Heightfield) {
     for(let i=0;i<sides;i++) {
       const angle=phase+(i+r.range(-.16,.16))*Math.PI*2/sides;
       const a=Math.cos(angle),b=Math.sin(angle),fault=r.range(.76,1.04);
-      const drop=Math.min(1.7,(end-start)*.27)*(.54+.28*a+.16*b);
+      const drop=Math.min(2.8,(end-start)*.25)*(.79+.18*a+.12*b);
       const knee=start+(end-start)*(.48+.18*a);
       for(let j=0;j<3;j++) {
         const h=j===0 ? start : j===1 ? knee : end-drop;
         const span=fault*(j===0?1:j===1?r.range(.71,1.07):r.range(.59,1.02));
         const along=offset+radius*a*span+lean*h/rise;
-        const inset=j===0&&start>0 ? -depth : j===2 ? -.13 : .08;
-        const out=depth*b*span+inset-run*Math.max(0,Math.min(1,h/rise));
+        const inset=j===0&&start>0 ? -depth : j===2 ? -.06 : .08;
+        const out=depth*b*span*(j===2?.62:1)+inset-run*Math.max(0,h/rise);
         vertex(along,h,out,j===0);
         const p=base+i*3+j,q=base+(i+1)%sides*3+j;
         if(j) index.push(p-1,p,q-1,q-1,p,q);
@@ -109,7 +113,8 @@ export function scarpRock(face:Scarp,field:Heightfield) {
         if(j===2) index.push(p,base+sides*3,q);
       }
     }
-    vertex(offset+lean*end/rise-.24*radius,end,-run*Math.min(1,end/rise));
+    // Rake the shoulders into one buried point, not a flat exposed cap.
+    vertex(k===0 ? 0 : offset,end,k===0 && crest ? -run : -run*end/rise-.18,true);
     vertex(0,start,-run*Math.max(0,start/rise)-.14,true);
   }
   const geometry=new T.BufferGeometry();
