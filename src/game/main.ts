@@ -130,6 +130,7 @@ const vfxGroundSampler: GroundSampler = (x, z, nearY) => {
 };
 vfx?.setGroundSampler?.(vfxGroundSampler);
 vfx?.setLevel?.(level); // weather: falling snow by altitude (Backdrop.snow)
+vfx?.setPhysics?.(sim.physics); // live occlusion for area effects (the Fire burst draws only where it can hit)
 chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
 hud?.attach(sim.events);

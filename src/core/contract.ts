@@ -1003,6 +1003,9 @@ export interface VfxSystem {
   setGroundSampler?(sample: GroundSampler): void;
   /** Optional: the level, for weather such as falling snow (`Backdrop.snow` via `snowAt`). Called once after init. */
   setLevel?(level: Pick<Level, 'backdrop'>): void;
+  /** Optional: the live physics (closed gates and other dynamic solids included), so area effects draw only where
+   *  their damage query can reach (line of sight). The game calls it once after `setLevel`. */
+  setPhysics?(physics: PhysicsWorld): void;
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
   /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */
