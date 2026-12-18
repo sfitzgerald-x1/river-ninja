@@ -80,6 +80,8 @@ export interface FightOptions {
   /** MEASUREMENT ONLY (R5): the second guard is out of the court until she reaches phase 2. */
   secondAtPhase2?: boolean;
   trace?: (line: string) => void;
+  /** Called after every sim step (diagnostics). */
+  onStep?: (w: Court) => void;
 }
 
 /** One fight in the POC court. Win = the Empress defeated; loss = the player died (or maxTime). */
@@ -498,6 +500,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       reserve = null;
     }
     w.step(guarded(policy()));
+    o.onStep?.(w);
     t += DT;
     if (E.alive()) {
       distSum += distXZ(E.pos, p.pos);

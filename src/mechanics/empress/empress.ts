@@ -68,6 +68,7 @@ export const EMPRESS_AI = {
   respawnJump: 6,
   firePathCell: 0.5, // m cells of the fire-path admission (validated edges, player-wide: firepath.ts)
   landClear: 0.2, // m kept between her body and another's when she lands
+  committedWait: 1.0, // s: E12 a body under her COMMITTED landing column is waited on this long, then she re-plans
   cutCommit: 0.6, // fraction of a cut's tell after which it is committed (stops tracking)
   castCommit: 0.25, // s before the release a cast is committed (telegraphCommitted)
 } as const;
@@ -254,7 +255,7 @@ export class EmpressActor implements BossActor {
   private anim: AnimState = 'idle';
   private animTime = 0;
   /** Counters for tests / bots. */
-  readonly stats = { casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0, touchdownsRefused: 0, airCasts: 0 };
+  readonly stats = { casts: { fan: 0, line: 0, ring: 0 } as Record<Pattern, number>, breaks: 0, staggers: 0, dashes: 0, hops: 0, held: 0, engagements: 0, resets: 0, releaseHeld: 0, releaseCancelled: 0, fineReach: 0, deflected: 0, unreachResets: 0, refusedIgnitions: 0, depenetrations: 0, glides: 0, touchdownsRefused: 0, airCasts: 0, airStuns: 0 };
 
   constructor(
     spawn: EnemySpawn,
@@ -392,6 +393,8 @@ export class EmpressActor implements BossActor {
     this.pendingRelease = null;
     this.staggerOnLanding = false;
     this.stunOnLanding = false;
+    this.relaxedLanding = false;
+    this.airStun = false;
     this.dropDrift = null;
     this.shurikenHits = 0;
     this.lastKnown = null;
@@ -690,6 +693,8 @@ export class EmpressActor implements BossActor {
   private breakCast(ctx: SimContext, isCast = true): void {
     if (isCast) this.stats.breaks++;
     this.dropDrift = null;
+    this.airStun = false;
+    this.relaxedLanding = false;
     this.staggerOnLanding = false;
     this.castQueue = [];
     this.pendingRelease = null;
@@ -842,6 +847,25 @@ export class EmpressActor implements BossActor {
         // toward it, a swept vertical fall, and the touchdown validated on the step she would touch down; a failed check
         // (lit after the drift began, a wall stopped the drift, a body under her, water) → the normal recovery: back to her
         // hover, a normal descent, and the stun from THAT landing
+        if (this.airStun) {
+          // E12: the stun served hovering at 1 m above the ground under her (eased there), then a normal descent
+          kinematic = true;
+          const g = ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + 0.05).y;
+          const want = g + 1.0;
+          const ny = this.pos.y + clamp(want - this.pos.y, -3 * ctx.dt, 3 * ctx.dt);
+          const next = { x: this.pos.x, y: ny, z: this.pos.z };
+          if (ctx.physics.isFree(this.standBox(next)) && !this.selfBlocked(ctx, next)) this.pos.y = ny;
+          this.vel = { x: 0, y: 0, z: 0 };
+          this.baseY = g;
+          this.levH = this.pos.y - g;
+          if (this.dropLandedAt !== null && ctx.time - this.dropLandedAt >= TUNE.breakStun - 1e-9) {
+            this.airStun = false;
+            this.dropLandedAt = null;
+            this.poise = EMPRESS.poise;
+            this.setAct('descend');
+          }
+          break;
+        }
         if (!this.grounded) {
           kinematic = true;
           this.dropFall(ctx);
@@ -916,8 +940,15 @@ export class EmpressActor implements BossActor {
       this.committed = false;
       this.col = null;
       this.airGlide = false;
+      this.bodyWaitT = 0;
     }
   }
+  /** E12: time spent waiting on a body under a COMMITTED column (re-plans after committedWait s). */
+  private bodyWaitT = 0;
+  /** E12: when the broken cast's stun became owed (the recovery's bound runs from it); the relaxed landing after it. */
+  private stunOwedAt = 0;
+  private relaxedLanding = false;
+  private airStun = false;
   /** E9 (b): past airRecastAt she glides toward her post at hover height and re-casts from the air. */
   private airGlide = false;
   private airGlideT = 0;
@@ -1005,6 +1036,26 @@ export class EmpressActor implements BossActor {
    */
   private descendStep(ctx: SimContext): void {
     this.descAge += ctx.dt;
+    // E12: the recovery with the stun owed is bounded — 2 × descent.deadline after the break she comes down on the nearest
+    // column valid by the broken-cast rule (radii + bodyMargin from bodies), or serves the stun hovering at 1 m
+    if (this.stunOnLanding && !this.relaxedLanding && ctx.time - this.stunOwedAt >= 2 * EMPRESS.descent.deadline - 1e-9) {
+      this.relaxedLanding = true;
+      const c = this.nearestDropColumn(ctx);
+      if (c) {
+        this.col = null;
+        this.committed = true;
+        if (distXZ(c, this.pos) < 1e-6) {
+          this.glideTo = null;
+          this.col = c;
+          this.descY0 = this.pos.y;
+          this.descT = 0;
+          this.finalChecked = true;
+        } else this.glideTo = c;
+      } else {
+        this.startAirStun(ctx);
+        return;
+      }
+    }
     // E9 (b): she never has to land — not down airRecastAt s after the descent began, she glides toward her post at hover
     // height and casts again from the air (a full charge and tell); after that cast she tries to come down again
     if (!this.airGlide && !this.stunOnLanding && this.descAge >= EMPRESS.air.recastAt - 1e-9) {
@@ -1066,6 +1117,15 @@ export class EmpressActor implements BossActor {
           this.col = null;
           this.startGlide(ctx);
         }
+      } else {
+        // E12: a committed column held by a body is waited on at most committedWait s, then she re-plans (normal rules)
+        this.bodyWaitT += ctx.dt;
+        if (this.bodyWaitT >= EMPRESS_AI.committedWait - 1e-9) {
+          this.bodyWaitT = 0;
+          this.committed = false;
+          this.col = null;
+          this.startGlide(ctx);
+        }
       }
       return;
     }
@@ -1085,7 +1145,7 @@ export class EmpressActor implements BossActor {
     // E9 (a): the column is validated ON THE STEP SHE WOULD TOUCH DOWN, on every attempt (after a retry, after the
     // deadline): ≥ glideClear m from every living body, dry, unburnt, in her court, standable — else she rises back to her
     // hover height and re-plans (she never accepts a known-bad floor)
-    if (t >= 1 - 1e-9 && !this.touchOk(ctx, col)) {
+    if (t >= 1 - 1e-9 && !(this.relaxedLanding ? !!this.dropColumnOk(ctx, col.x, col.z, this.pos.y) : this.touchOk(ctx, col))) {
       this.stats.touchdownsRefused++;
       this.col = null;
       this.finalChecked = false;
@@ -1111,6 +1171,7 @@ export class EmpressActor implements BossActor {
       if (this.stunOnLanding) {
         // E10: a broken cast that fell into deep water recovered to hover; the stun starts at this landing
         this.stunOnLanding = false;
+        this.relaxedLanding = false;
         this.setAct('drop');
         this.dropLandedAt = ctx.time + ctx.dt; // as a direct broken-cast landing: 91 grounded frames
       } else if (this.staggerOnLanding) {
@@ -1207,6 +1268,13 @@ export class EmpressActor implements BossActor {
     const ground = ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + 0.05).y;
     const ny = Math.max(ground, this.pos.y + this.vel.y * ctx.dt);
     const down = { x: this.pos.x, y: ny, z: this.pos.z };
+    // E12: the FULL body is swept against solids for the vertical step (a panel clipping her side); first contact → a
+    // failed touchdown (the recovery), never depenetration
+    if (!ctx.physics.isFree(bodyBox({ pos: { x: down.x, y: down.y + 0.01, z: down.z }, radius: R, height: H - 0.01 }))) {
+      this.stats.touchdownsRefused++;
+      this.dropRecover(ctx, ground);
+      return;
+    }
     const blocked = this.selfBlocked(ctx, down);
     if (!blocked && ny > ground + 1e-6) {
       this.vel = { x: vx, y: this.vel.y, z: vz };
@@ -1228,8 +1296,41 @@ export class EmpressActor implements BossActor {
     this.stats.touchdownsRefused++;
     this.dropRecover(ctx, ground);
   }
+  /** E12: the nearest column in her court valid by the broken-cast rule (dropColumnOk), reachable at her height. */
+  private nearestDropColumn(ctx: SimContext): Vec3 | null {
+    const here = this.dropColumnOk(ctx, this.pos.x, this.pos.z, this.pos.y);
+    if (here && this.columnClear(ctx, here, this.pos.y)) return here;
+    let best: Vec3 | null = null;
+    let bd = Infinity;
+    const r = this.courtRect;
+    for (let x = r.x0 + 0.5; x < r.x1; x += 0.5)
+      for (let z = r.z0 + 0.5; z < r.z1; z += 0.5) {
+        const d = Math.hypot(x - this.pos.x, z - this.pos.z);
+        if (d >= bd) continue;
+        const c = this.dropColumnOk(ctx, x, z, this.pos.y);
+        if (c && this.columnClear(ctx, c, this.pos.y) && this.pathClear(ctx, c, this.pos.y)) {
+          bd = d;
+          best = c;
+        }
+      }
+    return best;
+  }
+  /** E12: nowhere to come down — the stun is served in the air, a 'stagger' hover at 1 m (hittable by a standing swipe). */
+  private startAirStun(ctx: SimContext): void {
+    this.stunOnLanding = false;
+    this.relaxedLanding = false;
+    this.airStun = true;
+    this.glideTo = null;
+    this.col = null;
+    this.setAct('drop');
+    this.grounded = false;
+    this.dropLandedAt = ctx.time + ctx.dt;
+    this.stats.airStuns++;
+  }
+
   /** E11 (d): the broken cast cannot come down here — back to her hover, a normal descent elsewhere; the stun is owed. */
   private dropRecover(ctx: SimContext, ground: number): void {
+    if (!this.stunOnLanding) this.stunOwedAt = ctx.time;
     this.stunOnLanding = true;
     this.dropDrift = null;
     this.baseY = Math.min(ground, this.pos.y);
@@ -2762,7 +2863,7 @@ export class EmpressActor implements BossActor {
       case 'stagger':
         return 'stagger';
       case 'drop':
-        return this.grounded ? 'stagger' : 'fall'; // a broken cast: falling under gravity, then the stun on the ground
+        return this.grounded || this.airStun ? 'stagger' : 'fall'; // a broken cast: falling under gravity, then the stun on the ground (E12: or in the air)
       case 'flinch':
         return 'hurt';
       default: {
