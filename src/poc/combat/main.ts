@@ -560,7 +560,6 @@ function drawRhythm(ctx: CanvasRenderingContext2D): void {
   ctx.fillStyle = P.ink;
   const lab = r.last ? `${r.last.air ? 'air ' : ''}swipe ${r.last.index + 1}: ${r.last.rhythm === 'normal' ? 'normal' : r.last.rhythm}${r.last.whiffed ? ' · WHIFF' : ''}` : '—';
   const charging = W.kit.combat.phase() === 'windup' ? '   hold attack: charge — you can step slowly while holding it' : '';
-  ctx.fillText(KEYS_LINE, x0, y0 - 24);
   ctx.fillText(`timing window (orange) · now (red)   ${lab}${charging}${r.riposteLeft > 0 ? `   RIPOSTE ${(r.riposteLeft * 1000).toFixed(0)} ms` : ''}`, x0, y0 - 8);
   if (r.last) {
     const s = stage.project({ x: W.player.pos.x, y: W.player.pos.y + 2.3, z: W.player.pos.z });

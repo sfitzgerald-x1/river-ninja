@@ -65,12 +65,15 @@ export const DEPTH_OFF: Partial<DepthConfig> = { whiffCost: false, rhythm: false
  */
 export function stepVelocity(dist: number, T: number, t0: number, dt: number, k?: number): number {
   if (dt <= 0 || T <= 0 || t0 >= T) return 0;
-  const s = (tau: number) => {
-    const u = Math.min(1, Math.max(0, tau / T));
-    if (k === undefined) return dist * (1 - (1 - u) * (1 - u));
-    return (dist * (u - Math.pow(u, k + 1) / (k + 1)) * (k + 1)) / k;
-  };
-  return (s(t0 + dt) - s(t0)) / dt;
+  return (stepDisplacement(dist, T, t0 + dt, k) - stepDisplacement(dist, T, t0, k)) / dt;
+}
+
+/** The step curve's displacement at time `tau` (0 … dist; `dist` from T on). See stepVelocity. */
+export function stepDisplacement(dist: number, T: number, tau: number, k?: number): number {
+  if (T <= 0) return dist;
+  const u = Math.min(1, Math.max(0, tau / T));
+  if (k === undefined) return dist * (1 - (1 - u) * (1 - u));
+  return (dist * (u - Math.pow(u, k + 1) / (k + 1)) * (k + 1)) / k;
 }
 
 /** How a swipe was pressed (rhythm) — 'normal' is the first swipe of a combo, an air swipe, or everything with rhythm off. */
