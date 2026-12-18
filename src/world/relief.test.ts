@@ -5,12 +5,13 @@ import { Heightfield } from '../core/terrain';
 import { ASCENT } from './ascent/layout';
 import { BENCH } from './bench';
 import { escapeAnalysis, LANDFORM_INFO, largestFlat, SLOPE_BANDS, terrainMetrics } from './landforms';
-import { buildAscentPreview, bypassAnalysis, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings } from './relief';
+import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings } from './relief';
 import { validateLevel } from './validate';
 import { RiverIndex } from './water';
 
 vi.setConfig({ testTimeout: 120_000 });
 const CROSSINGS = new Map<number, string>();
+const CONTAINS = new Map<number, string>();
 const SEEDS = BENCH ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : [1, 2, 3];
 
 /** The rock solids the terrain adds (relief + landforms): everything but trunks. */
@@ -42,7 +43,7 @@ describe('the ascent relief', () => {
       }
       // the hilltop is in view from the spawn grove's north edge and the pond's south shore
       const sights = sightTargets(ASCENT).map((st) => ({ name: st.name, ...sightClearance(lv, st.from, st.to) }));
-      for (const s of sights) expect(s.min, s.name).toBeGreaterThan(0.5);
+      for (const s of sights) expect(s.min, `${s.name} at (${s.at.map((v) => v.toFixed(1))})`).toBeGreaterThan(0.5);
       // water: the river's surface never rises downstream; the pond is still, ≥ 1.2 m deep in its middle ring, its rim
       // shallow (≤ 0.4 m over the first 2 m), the island dry to ≥ 6.5 m from its centre, the north landing dry
       const r = lv.rivers[0];
@@ -81,6 +82,15 @@ describe('the ascent relief', () => {
       const bs = bypassAnalysis(lv, ASCENT, p.info, { seals: seals.map((q) => q.box) });
       for (const b of bs) expect(b.bypass, `sealed ${b.from} → ${b.to}: ${b.trail}`).toBe(false);
       CROSSINGS.set(seed, JSON.stringify(stepCrossings(ASCENT, p.info).map((q) => [q.path, q.from, q.to, q.x, q.z])));
+      // CONTAINMENT with the real motor's reach (7.5 m chain cap from any standable, 14 m across, rock / tor / log /
+      // seal tops and climbable tree perches as launch points, seals closed): no arena's flood gets beyond its line, and
+      // every line stands ≥ 8 m over the highest reached standable within 12 m of it on the low side
+      const cont = containmentReport(lv, ASCENT, p.info);
+      CONTAINS.set(seed, cont.map((c) => `${c.arena}: margin ${c.margin.toFixed(2)} m (line (${c.lineAt.join(', ')}) over ${c.lowKind} (${c.lowAt.join(', ')}))${c.crossed ? ` CROSSED at ${c.crossAt}` : ''}`).join(' · '));
+      for (const c of cont) {
+        expect(c.crossed, `${c.arena} crossed: ${c.trail}`).toBe(false);
+        expect(c.margin, `${c.arena} line (${c.lineAt}) over ${c.lowKind} (${c.lowAt})`).toBeGreaterThanOrEqual(CONTAIN.rule);
+      }
       // escapes: no pocket on any shelf
       const esc = shelfEscapes(lv, p.info, p.sites);
       for (const e of esc) expect(e.pockets, `shelf ${e.shelf} pocket at ${e.example}`).toBe(0);
@@ -115,6 +125,7 @@ describe('the ascent relief', () => {
           `  pads ${pads.map((e) => `${e.id} ${e.err.toFixed(2)}`).join(' · ')}\n  grades ${grades.map((g) => `${g.id}${g.stairs ? ' (stairs)' : ''} ${g.max.toFixed(0)}°`).join(' · ')}\n` +
           `  sight ${sights.map((s) => `${s.name} ${s.min.toFixed(1)} m`).join(' · ')}; pond deepest ${deepest.toFixed(2)} m\n` +
           `  bypass ${by.map((b) => `${b.from}→${b.to} reached shelf ${b.shelfReached}/${b.shelfNext}`).join(' · ')}; sealed ${bs.map((b) => `${b.from}→${b.to} ${b.shelfReached}/${b.shelfNext}`).join(' · ')}; seals ${seals.map((q) => `${q.arena} (${q.at.x.toFixed(1)}, ${q.at.z.toFixed(1)}) y ${q.at.y.toFixed(1)}`).join(' · ')}\n` +
+          `  containment ${CONTAINS.get(seed)}\n` +
           `  escapes ${esc.map((e) => `shelf ${e.shelf}: ${e.pockets} pockets, ${e.floors} floors (${e.floorFails} leave by a lower shelf)`).join(' · ')}\n` +
           `  landforms ${JSON.stringify(li?.counts)}`,
       );
