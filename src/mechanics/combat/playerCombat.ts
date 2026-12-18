@@ -20,7 +20,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { throwShuriken, type ShurikenFactory } from '../shared/enemy';
 import { boxInWedge, clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { assassinationSnap, findAssassinationTarget, isUnawareForAssassination, type AssassinationTarget } from '../shared/perception';
-import { canAttackIn, canStartAttack, canThrowIn, FREE, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
+import { canAttackIn, canStartAttack, canThrowIn, FREE, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
 import { chestOf, pickSoftTarget, stepTowardTarget, throwDirection, yawToward } from '../shared/targeting';
 import { COMBAT, MOVE, STEALTH } from '../shared/tuning';
 import { LockOn } from './lockOn';
@@ -34,6 +34,16 @@ const PLUNGE_STRIKE_GAP = 0.3;
 const PLUNGE_MAX_XZ = 14;
 /** A plunge that lands this far above the target's head (stuck on a ledge) is abandoned instead of striking. */
 const PLUNGE_ABORT_GAP = 1.0;
+/**
+ * Assassination anim: the strike lands at exactly this progress in both variants (plan §1.6) — a plunge's fall is
+ * 0 → STRIKE_PROGRESS, a behind-kill starts there; then STRIKE_PROGRESS → 1 over COMBAT.assassinTime.
+ */
+export const STRIKE_PROGRESS = 0.3;
+/** Modes the body is attached to a wall in: a plunge may start from them (the motor lets go on the snapYaw). */
+const ATTACHED_MODES: readonly MotorMode[] = ['climb', 'ledgeHang', 'wallSlide', 'wallRun'];
+/** Throws: everywhere canThrowIn allows EXCEPT hanging on a wall (plan §3: ground, air, slide, wall run, swim). */
+const NO_THROW_MODES: readonly MotorMode[] = ['climb', 'ledgeHang', 'wallSlide'];
+export const canThrowNow = (m: MotorMode): boolean => canThrowIn(m) && !NO_THROW_MODES.includes(m);
 /** A plunge whose feet end up this far below the target's feet has missed it. */
 const PLUNGE_BELOW = 0.5;
 /** Lower bound on the plunge's time-to-impact estimate (one 60 Hz step). */
@@ -97,7 +107,7 @@ interface PlungeAction {
   yaw: number;
   /** The motor has left the ground since the plunge began (stepping off a ledge takes a few steps). */
   airborne: boolean;
-  /** Estimated fall time to the target's head (anim progress spans plunge + COMBAT.assassinTime). */
+  /** Estimated fall time to the target's head (anim progress 0 → STRIKE_PROGRESS over it, clamped until contact). */
   est: number;
 }
 interface AssassinAction {
@@ -106,7 +116,7 @@ interface AssassinAction {
   first: boolean;
   yaw: number;
   snapTo: Vec3 | null;
-  /** Seconds the plunge before this strike took (0 for 'behind'): anim progress spans plunge + COMBAT.assassinTime. */
+  /** Seconds the plunge before this strike took (0 for 'behind'); reported in animTime. */
   lead: number;
 }
 /** Every action records whether it started in the cancellable tail of a dodge roll (see canStartAttack). */
@@ -250,7 +260,7 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     this.advance(ctx, self, motor);
     // ONE predicate for the prompt and for its activation: idle, a mode that can attack, a valid opening
-    this.assassin = this.action === null && canStartAttack(motor) ? findAssassinationTarget(ctx, self) : null;
+    this.assassin = this.action === null ? this.opening(ctx, self, motor) : null;
     const before = this.action;
     this.start(ctx, self, motor);
     if (this.action && this.action !== before) this.action.inRoll = motor.mode === 'dodge';
@@ -317,12 +327,22 @@ export class PlayerCombat implements PlayerCombatModule {
     }
   }
 
+  /**
+   * The assassination opening the prompt advertises (and a press would take): any opening when an attack may start;
+   * from a wall (climb / hang / wall slide / wall run) only a plunge ('above') — E lets go and plunges.
+   */
+  private opening(ctx: SimContext, self: PlayerActor, motor: MotorView): AssassinationTarget | null {
+    if (canStartAttack(motor)) return findAssassinationTarget(ctx, self);
+    if (!ATTACHED_MODES.includes(motor.mode)) return null;
+    const o = findAssassinationTarget(ctx, self);
+    return o?.kind === 'above' ? o : null;
+  }
+
   /** Start a new action from presses / holds. */
   private start(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
     const input = ctx.input;
-    if (!canStartAttack(motor)) return;
     const a = this.action;
-    // assassination replaces the swipe when the prompt shows
+    // assassination replaces the swipe when the prompt shows (this.assassin is only set where it may start)
     if (!a && this.assassin && (input.pressed.interact || input.pressed.attack)) {
       const { target, kind } = this.assassin;
       this.buffer = 0;
@@ -337,6 +357,7 @@ export class PlayerCombat implements PlayerCombatModule {
       this.assassin = null;
       return;
     }
+    if (!canStartAttack(motor)) return;
     // charge: the swipe finished and the press that started it is still held (or was released on this very step
     // having reached the threshold: windup + release in one step)
     if (!a && this.chargeArmed && (this.holding || this.releasedNow) && this.holdT >= COMBAT.chargeHold - EPS) {
@@ -525,7 +546,7 @@ export class PlayerCombat implements PlayerCombatModule {
       th.t += ctx.dt;
       if (th.released && th.t >= COMBAT.throwAnimTime - EPS) th = this.throwing = null;
     }
-    if (input.pressed.throw && !busy && (!th || th.released) && this.ammo > 0 && this.throwCd <= EPS && canThrowIn(motor.mode)) {
+    if (input.pressed.throw && !busy && (!th || th.released) && this.ammo > 0 && this.throwCd <= EPS && canThrowNow(motor.mode)) {
       this.ammo--;
       this.throwCd = COMBAT.throwCooldown;
       th = this.throwing = { t: 0, dir: throwDirection(ctx, self, motor.center(), input, this.lock.target), released: false };
@@ -533,7 +554,7 @@ export class PlayerCombat implements PlayerCombatModule {
     if (!th || th.released || th.t < COMBAT.throwStartup - EPS) return;
     const a = this.action;
     if (a?.kind === 'swipe' && inActive(a.t, a.spec)) return; // never during the sword's active frames
-    if (!canThrowIn(motor.mode)) return;
+    if (!canThrowNow(motor.mode)) return;
     th.released = true;
     const chest = motor.center();
     // aim taken at the press (what was under the crosshair then); a lock target is re-aimed from the current chest
@@ -638,7 +659,7 @@ export class PlayerCombat implements PlayerCombatModule {
           setVelXZ: { x: vx, z: vz },
           setVelY: -COMBAT.assassinPlungeSpeed,
           invulnerable: true,
-          anim: { anim: 'assassinate', time: a.t, progress: clamp(Math.min(a.t, a.est) / (a.est + COMBAT.assassinTime), 0, 1) },
+          anim: { anim: 'assassinate', time: a.t, progress: STRIKE_PROGRESS * Math.min(1, a.t / a.est) },
         };
         if (a.first) d.snapYaw = a.yaw;
         return d;
@@ -648,7 +669,7 @@ export class PlayerCombat implements PlayerCombatModule {
           ...ROOTED,
           targetId: lock.targetId,
           invulnerable: true,
-          anim: { anim: 'assassinate', time: a.lead + a.t, progress: clamp((a.lead + a.t) / (a.lead + COMBAT.assassinTime), 0, 1) },
+          anim: { anim: 'assassinate', time: a.lead + a.t, progress: STRIKE_PROGRESS + (1 - STRIKE_PROGRESS) * clamp(a.t / COMBAT.assassinTime, 0, 1) },
         };
         if (a.first) {
           d.snapYaw = a.yaw;

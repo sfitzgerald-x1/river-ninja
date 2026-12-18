@@ -3,8 +3,11 @@
 // best target within COMBAT.lockRetargetRange, else unlock. Emits `lockOn` on every change.
 import type { Actor, SimContext } from '../../core/contract';
 import { dist3 } from '../../core/math';
-import { chestOf, lockStillValid, lockVisible, pickLockTarget } from '../shared/targeting';
+import { angleTo, chestOf, lockStillValid, lockVisible, pickLockTarget } from '../shared/targeting';
 import { COMBAT } from '../shared/tuning';
+
+/** Q while locked switches only to a target at least this much nearer the screen centre (plan §1.3). */
+export const LOCK_SWITCH_MARGIN = (5 * Math.PI) / 180;
 
 export class LockOn {
   target: Actor | null = null;
@@ -49,8 +52,15 @@ export class LockOn {
     // an unlock decided outside update() (death / respawn) goes out first, even if Q relocks on this same step
     if (this.pendingEvent && !this.target) this.set(ctx, null);
     if (ctx.input.pressed.lock) {
-      if (this.target) this.set(ctx, null);
-      else this.set(ctx, pickLockTarget(ctx, self, ctx.input));
+      const cur = this.target;
+      if (!cur) this.set(ctx, pickLockTarget(ctx, self, ctx.input));
+      else {
+        // Q while locked: switch to the candidate nearest the screen centre when it is clearly (≥ LOCK_SWITCH_MARGIN)
+        // nearer the centre than the current target; otherwise release
+        const alt = pickLockTarget(ctx, self, ctx.input, cur);
+        const centre = (a: Actor) => angleTo(ctx.input.cameraPos, ctx.input.aimDir, chestOf(a));
+        this.set(ctx, alt && centre(alt) <= centre(cur) - LOCK_SWITCH_MARGIN + 1e-9 ? alt : null);
+      }
       return;
     }
     const t = this.target;

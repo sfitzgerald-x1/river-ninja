@@ -1,6 +1,6 @@
 // POC page: Combat & Weapons (3D). A playable third-person arena on the test range meadow:
 // shadow-swipe combo, charge spin, shurikens, lock-on, sneak / plunge assassinations, enemy shurikens to dodge or cut.
-// Player = StubPlayer (until the movement module lands) + the real combat kit, on the greybox world.
+// Player = the real parkour player (createPlayer, src/mechanics/player) + the real combat kit, on the greybox world.
 // INK mode (default): the game's renderers — InkCharacterRenderer (rigged ink characters driven by CharacterView),
 // InkVfx (swipe trails, charge ring, sparks from GameEvents) and InkHud (from buildHudView).
 // GREYBOX mode (B): capsule characters + the POC's own sword-trail sectors, text HUD and shuriken markers.
@@ -21,7 +21,8 @@ import { createStage } from '../../core/three';
 import { createCombatKit, type CombatKitEx } from '../../mechanics/combat';
 import { buildHudView, throwShuriken } from '../../mechanics/shared/enemy';
 import { chestOf } from '../../mechanics/shared/targeting';
-import { StubPlayer, TrainingDummy } from '../../mechanics/shared/testing/stubs';
+import { createPlayer, type Player } from '../../mechanics/player';
+import { TrainingDummy } from '../../mechanics/shared/testing/stubs';
 import { NINJA } from '../../mechanics/shared/tuning';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkVfx } from '../../render/vfx';
@@ -50,12 +51,15 @@ input.camera = cam;
 
 /**
  * Spawn presets for quick testing / headless screenshots: `?at=arena` starts 3 m from a dummy, `?at=behind` starts sneak-distance behind the unaware dummy
- * (hold C for the prompt), `?at=steps` on top of the rock steps above the plunge dummy. Default: the arena entrance.
+ * (hold C or toggle V for the prompt), `?at=crates` on top of the crate stack above the plunge dummy, `?at=ledge` on the
+ * 6.4 m cliff ledge above the second plunge dummy. Default: the arena entrance.
  */
 const PRESETS: Record<string, { x: number; y: number; z: number }> = {
   arena: { x: -16, y: 0, z: 0.6 },
   behind: { x: -27, y: 0, z: -4.6 },
-  steps: { x: 0.4, y: 2.95, z: 20.8 },
+  // at the +X edge of the top crate: the crate itself would block the line down to the dummy from its middle
+  crates: { x: 10.9, y: 5.01, z: 28 },
+  ledge: { x: 0, y: 6.45, z: 79.1 },
 };
 const SPAWN = PRESETS[new URLSearchParams(location.search).get('at') ?? ''] ?? { x: -16, y: 0, z: -7 };
 /** The enemy sentry that throws shurikens at you (dodge them with Shift or cut them out of the air with a swipe). */
@@ -64,7 +68,7 @@ const SENTRY_ID = 70;
 interface World {
   sim: Sim;
   kit: CombatKitEx;
-  player: StubPlayer;
+  player: Player;
   dummies: TrainingDummy[];
 }
 
@@ -83,7 +87,7 @@ const trails: { mesh: THREE.Mesh; t: number; life: number }[] = [];
 function build(): World {
   const sim = new Sim(level);
   const kit = createCombatKit();
-  const player = new StubPlayer({ spawn: SPAWN, yaw: 0, combat: kit.combat });
+  const player = createPlayer({ spawn: SPAWN, yaw: 0, combat: kit.combat });
   sim.add(player); // the player first: enemies see this step's state
   const ninja = (id: number, x: number, z: number) => new TrainingDummy({ id, pos: { x, y: 0, z }, yaw: Math.PI, hp: 30, reviveAfter: 3 });
   const dummies = [
@@ -93,8 +97,10 @@ function build(): World {
     new TrainingDummy({ id: 60, kind: 'shogun', pos: { x: -25, y: 0, z: 9 }, yaw: Math.PI, hp: 320, damageTakenMul: 0.5, reviveAfter: 5 }),
     // unaware, back turned to the spawn: sneak up behind it (C) and press E
     new TrainingDummy({ id: 61, pos: { x: -27, y: 0, z: -3 }, yaw: 0, hp: 30, reviveAfter: 4, awareness: 'unaware' }),
-    // unaware at the foot of the rock steps (top block 2.9 m at x 0.4, z 20.8): climb the steps and drop on it
-    new TrainingDummy({ id: 62, pos: { x: 0.4, y: 0, z: 23.1 }, yaw: 0, hp: 30, reviveAfter: 4, awareness: 'unaware' }),
+    // unaware at the foot of the crate stack (3 m + 2 m, climbable, at x 10, z 28): climb it and drop on it
+    new TrainingDummy({ id: 62, pos: { x: 12.4, y: 0, z: 28 }, yaw: Math.PI / 2, hp: 30, reviveAfter: 4, awareness: 'unaware' }),
+    // unaware below the 6.4 m cliff ledge (z 79–80): climb the cliff, hang under the ledge or stand on it, E plunges
+    new TrainingDummy({ id: 63, pos: { x: 0, y: 0, z: 77.4 }, yaw: Math.PI, hp: 30, reviveAfter: 4, awareness: 'unaware' }),
     // the sentry (throws enemy shurikens)
     new TrainingDummy({ id: SENTRY_ID, pos: { x: -8, y: 0, z: 13 }, yaw: Math.PI, hp: 30, reviveAfter: 5 }),
   ];
@@ -247,7 +253,7 @@ function updateDebug(): void {
   if (!debug) return;
   const out: number[] = [];
   for (const a of W.sim.actors) if (a.alive()) boxLines(out, a.bounds());
-  const vol = W.kit.combat.activeVolume(W.player);
+  const vol = W.kit.combat.activeVolume(W.player.motor);
   if (vol && 'wedge' in vol) {
     const w = vol.wedge;
     const mid = Math.atan2(w.dir.x, w.dir.z);
@@ -330,7 +336,7 @@ function drawStatus(ctx: CanvasRenderingContext2D): void {
   const c = W.kit.combat;
   ctx.font = 'bold 12px monospace';
   ctx.textAlign = 'left';
-  const text = `${inkMode ? 'INK' : 'GREYBOX'} (B) · combo ${c.comboIndex() + 1}/3 · ${c.phase()}${W.player.sneaking ? ' · SNEAK' : ''}${stickySneak ? ' (V)' : ''} · sentry ${sentryOn ? 'on' : 'off'} (T)${debug ? ' · F1 debug' : ''}${slowmo !== 1 ? ` · ${slowmo}×` : ''}${paused ? ' · PAUSED' : ''}`;
+  const text = `${inkMode ? 'INK' : 'GREYBOX'} (B) · combo ${c.comboIndex() + 1}/3 · ${c.phase()}${W.player.motor.sneaking ? ' · SNEAK' : ''} · ${W.player.motor.mode}${stickySneak ? ' (V)' : ''} · sentry ${sentryOn ? 'on' : 'off'} (T)${debug ? ' · F1 debug' : ''}${slowmo !== 1 ? ` · ${slowmo}×` : ''}${paused ? ' · PAUSED' : ''}`;
   const w = ctx.measureText(text).width;
   const x = (stage.width - w) / 2;
   ctx.fillStyle = 'rgba(242,238,228,0.78)';
@@ -359,7 +365,7 @@ function drawGreyHud(ctx: CanvasRenderingContext2D, hud: ReturnType<typeof build
   ctx.fillStyle = P.ink;
   ctx.fillText(`Combo ${c.comboIndex() + 1}/3   ${c.phase()}`, x, y + 11);
   y += 20;
-  ctx.fillText(`${W.player.sneaking ? 'SNEAK ' : ''}${hud.lockOn ? 'LOCKED ' : ''}${sentryOn ? 'sentry on' : 'sentry off'}${debug ? '  [F1 debug]' : ''}`, x, y + 11);
+  ctx.fillText(`${W.player.motor.sneaking ? 'SNEAK ' : ''}${hud.lockOn ? 'LOCKED ' : ''}${sentryOn ? 'sentry on' : 'sentry off'}${debug ? '  [F1 debug]' : ''}`, x, y + 11);
 
   if (hud.prompt) {
     ctx.font = 'bold 24px serif';
@@ -473,11 +479,11 @@ pocOverlay('Combat & Weapons', [
   'Left click or F: shadow swipe (tap ×3 = combo); hold, then release = charge spin',
   'Right click or R: shuriken at the screen centre (lock target if locked)',
   'Q or middle click: lock on / off (strafe around the target)',
-  'E (or left click) when "Assassinate" shows: sneak up behind the unaware dummy (west), or climb the rock steps (north-east) and drop on the one below',
+  'E (or left click) when "Assassinate" shows: sneak up behind the unaware dummy (west); or climb the crates (north-east) or the cliff (far north, under its ledge) and plunge onto the one below — from a climb or a ledge hang, E lets go and plunges',
   'Swipes cut the sentry\'s red shurikens out of the air · T: sentry on / off',
   'V: sticky sneak on / off (no need to hold C) · 1 2 3 4: slow motion 1× ½× ¼× ⅒× (inspect animations)',
   'B: ink renderers (game characters, VFX, HUD) ⇄ greybox + POC overlay · Tab: pause',
-  'F1: hit volumes + body boxes · G: reset · page ?at=arena / ?at=behind / ?at=steps: start near the dummies / an assassination',
+  'F1: hit volumes + body boxes · G: reset · page ?at=arena / behind / crates / ledge: start near the dummies / an assassination',
 ]);
 
 window.addEventListener('keydown', (e) => {
