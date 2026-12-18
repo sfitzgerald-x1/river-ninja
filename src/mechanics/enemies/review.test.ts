@@ -389,10 +389,14 @@ describe('S6 — live ring spread and the pool detour', () => {
       stable++;
       const c = w.player.pos;
       const slots = ringers.map((id) => sq.slots.get(id)!);
-      for (const sl of slots) expect(Math.abs(distXZ(sl, c) - ringRadius())).toBeLessThan(0.05);
+      // on one of the two rings round the shared centre (inner, or the outer overflow ring: S32 / S34)
+      for (const sl of slots) expect(Math.min(Math.abs(distXZ(sl, c) - ringRadius()), Math.abs(distXZ(sl, c) - ringRadius() - TACTICS.outerRingStep))).toBeLessThan(0.05);
       const b = slots.map((sl) => yawOf({ x: sl.x - c.x, y: 0, z: sl.z - c.z }));
+      const outer = slots.map((sl) => distXZ(sl, c) > ringRadius() + 1);
       for (let i = 0; i < b.length; i++)
-        for (let j = i + 1; j < b.length; j++) expect(Math.abs(Math.atan2(Math.sin(b[i] - b[j]), Math.cos(b[i] - b[j])))).toBeGreaterThanOrEqual((TACTICS.ringMinSepDeg * PI) / 180 - 1e-6); // S28: ringers ≥ ringMinSepDeg apart (and from the attackers)
+        for (let j = i + 1; j < b.length; j++)
+          if (outer[i] === outer[j]) expect(Math.abs(Math.atan2(Math.sin(b[i] - b[j]), Math.cos(b[i] - b[j])))).toBeGreaterThanOrEqual((TACTICS.ringMinSepDeg * PI) / 180 - 1e-6); // S28: same-ring slots ≥ ringMinSepDeg apart
+          else expect(distXZ(slots[i], slots[j])).toBeGreaterThanOrEqual(TACTICS.slotMinDist - 1e-6); // across the two rings: S32
     });
     expect(stable).toBeGreaterThan(60);
   });
