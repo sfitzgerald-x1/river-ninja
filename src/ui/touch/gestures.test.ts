@@ -1,0 +1,157 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Gestures, RADIUS } from './gestures';
+
+function setup() {
+  const input = { setVirtual: vi.fn(), addLook: vi.fn() };
+  const g = new Gestures(input, 1);
+  const attack: boolean[] = [];
+  input.setVirtual.mockImplementation(down => attack.push(!!down.attack));
+  return { input, g, attack };
+}
+
+afterEach(() => vi.useRealTimers());
+
+describe('floating stick', () => {
+  it('starts at the contact, filters jitter and scales travel continuously', () => {
+    const { g } = setup();
+    g.start(0, 70, 280, 'stick');
+    g.drag(0, 73, 276, 0);
+    expect(Math.hypot(g.move.x, g.move.y)).toBe(0);
+    g.drag(0, 70, 253, 10);
+    expect(g.move.y).toBeCloseTo(0.5);
+    expect(g.down.sprint).toBe(false);
+    g.drag(0, 70 + RADIUS, 280, 20);
+    expect(g.down.sprint).toBe(true);
+    g.drag(0, 130, 200, 30);
+    expect(g.move.x).toBeCloseTo(0.6);
+    expect(g.move.y).toBeCloseTo(0.8);
+    expect(Math.hypot(g.stick.dx, g.stick.dy)).toBeCloseTo(RADIUS);
+    g.end(0, 130, 200, false);
+    expect(g.move).toEqual({ x: 0, y: 0 });
+    expect(g.down.sprint).toBe(false);
+  });
+
+  it('double-pushes through neutral, not on consecutive moves or slow pushes', () => {
+    const { g } = setup();
+    g.start(1, 100, 100, 'stick');
+    g.drag(1, 100, 70, 0);
+    g.drag(1, 100, 69, 30);
+    expect(g.down.sprint).toBe(false);
+    g.drag(1, 100, 100, 90);
+    g.drag(1, 100, 70, 140);
+    expect(g.down.sprint).toBe(true);
+    g.drag(1, 100, 100, 180);
+    expect(g.down.sprint).toBe(false);
+    g.drag(1, 100, 70, 600);
+    expect(g.down.sprint).toBe(false);
+  });
+});
+
+describe('look and sword share the right thumb', () => {
+  it('pulses attack on a short tap but never on a cancelled tap', () => {
+    vi.useFakeTimers();
+    const { g, input, attack } = setup();
+    g.start(1, 250, 240, 'look');
+    vi.advanceTimersByTime(199);
+    expect(attack).toEqual([]);
+    g.end(1, 259, 240, false);
+    expect(attack).toEqual([true, false]);
+    g.start(2, 260, 240, 'look');
+    g.end(2, 260, 240, true);
+    vi.advanceTimersByTime(300);
+    expect(attack.filter(Boolean)).toHaveLength(1);
+    expect(input.addLook).not.toHaveBeenCalled();
+  });
+
+  it('holds attack at 200 ms and releases it on lift', () => {
+    vi.useFakeTimers();
+    const { g, attack } = setup();
+    g.start(2, 250, 240, 'look');
+    vi.advanceTimersByTime(200);
+    expect(attack).toEqual([true]);
+    vi.advanceTimersByTime(800);
+    g.end(2, 250, 240, false);
+    expect(attack).toEqual([true, false]);
+  });
+
+  it('counts initial motion, commits at 10 px and never taps on drag-back or a fast flick', () => {
+    vi.useFakeTimers();
+    const { g, input, attack } = setup();
+    g.start(1, 210, 300, 'look');
+    g.drag(1, 213, 303, 5);
+    expect(input.addLook).not.toHaveBeenCalled();
+    g.drag(1, 216, 308, 10);
+    vi.advanceTimersByTime(500);
+    g.end(1, 210, 300, false);
+    g.start(2, 220, 300, 'look');
+    g.end(2, 260, 300, false);
+    expect(input.addLook.mock.calls).toEqual([[6, 8], [-6, -8], [40, 0]]);
+    expect(attack).not.toContain(true);
+  });
+});
+
+describe('independent touch identifiers', () => {
+  it('keeps roles across halves and ignores competing fingers', () => {
+    const { g, input } = setup();
+    g.start(7, 90, 200, 'stick');
+    g.start(3, 250, 220, 'look');
+    g.start(0, 315, 350, 'jump');
+    g.start(5, 20, 100, 'stick');
+    g.start(6, 300, 300, 'jump');
+    g.drag(7, 250, 200, 50);
+    g.drag(3, 110, 180, 60);
+    g.end(6, 300, 300, false);
+    g.end(5, 20, 100, true);
+    expect(g.down.jump).toBe(true);
+    expect(g.move.x).toBe(1);
+    expect(input.addLook).toHaveBeenCalledWith(-140, -40);
+    g.end(3, 110, 180, false);
+    g.end(0, 315, 350, true);
+    expect(g.down.jump).toBe(false);
+    expect(g.down.sprint).toBe(true);
+  });
+
+  it('releases only the cancelled finger, even while charging', () => {
+    vi.useFakeTimers();
+    const { g } = setup();
+    g.start(3, 300, 430, 'look');
+    g.start(5, 270, 560, 'lock');
+    g.start(7, 280, 600, 'throw');
+    vi.advanceTimersByTime(250);
+    g.end(5, 270, 560, true);
+    expect(g.down).toMatchObject({ attack: true, lock: false, throw: true });
+    g.end(3, 300, 430, true);
+    expect(g.down).toMatchObject({ attack: false, throw: true });
+    g.end(7, 280, 600, false);
+    expect(g.down.throw).toBe(false);
+  });
+
+  it('keeps stealth on at the rim until jump, dodge or another toggle', () => {
+    const { g } = setup();
+    g.start(1, 80, 200, 'stick');
+    g.start(2, 300, 300, 'sneak');
+    g.end(2, 300, 300, false);
+    g.drag(1, 80, 120, 0);
+    expect(g.down.sneak).toBe(true);
+    expect(g.down.sprint).toBe(false);
+    g.start(3, 300, 200, 'dodge');
+    expect(g.down.sneak).toBe(false);
+    expect(g.down.sprint).toBe(true);
+  });
+
+  it('clears held actions, stick, pending charge and owners on reset', () => {
+    vi.useFakeTimers();
+    const { g, attack } = setup();
+    g.start(1, 80, 200, 'stick');
+    g.drag(1, 80, 140, 10);
+    g.start(2, 250, 220, 'look');
+    g.start(3, 300, 300, 'throw');
+    g.reset();
+    vi.advanceTimersByTime(500);
+    expect(attack).not.toContain(true);
+    expect(Object.values(g.down).some(Boolean)).toBe(false);
+    expect(g.move).toEqual({ x: 0, y: 0 });
+    g.start(4, 300, 300, 'throw');
+    expect(g.down.throw).toBe(true);
+  });
+});

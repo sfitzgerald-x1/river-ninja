@@ -1,0 +1,115 @@
+// Run with `node src/poc/touch/check.mjs`. Use Chromium's touch pipeline, not mouse emulation.
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+import { createServer } from 'vite';
+
+const server = await createServer({ server: { host: '127.0.0.1', port: 5183, strictPort: true } });
+const browser = await chromium.launch({ headless: true });
+try {
+  await server.listen();
+  const url = 'http://127.0.0.1:5183/pages/touch.html';
+  const errors = [];
+  const onError = err => errors.push(err.message);
+  const page = await browser.newPage({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
+  page.on('pageerror', onError);
+  const cdp = await page.context().newCDPSession(page);
+  const send = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const read = selector => page.locator(selector).textContent();
+  const expectText = (selector, text) => page.waitForFunction(([s, t]) => document.querySelector(s).textContent.includes(t), [selector, text]);
+  const button = name => page.locator(`[data-action="${name}"]`);
+  const shot = name => page.screenshot({ path: `shots/touch-${name}.png` });
+  await page.goto(url, { waitUntil: 'networkidle' });
+  await button('jump').waitFor();
+  assert.equal(await button('interact').isVisible(), false);
+  const sizes = await page.locator('.rn-touch button:visible').evaluateAll(bs => bs.map(b => Math.min(b.offsetWidth, b.offsetHeight)));
+  assert.equal(sizes.length, 5);
+  assert.ok(sizes.every(size => size >= 48));
+  await shot('portrait');
+  await page.touchscreen.tap(298, 412);
+  await expectText('#last', 'attack');
+  await shot('attack');
+
+  const left = { id: 1, x: 86, y: 685 }, right = { id: 2, x: 240, y: 480 };
+  await send('touchStart', left);
+  await page.locator('.stick.live').waitFor();
+  left.y -= 60;
+  await send('touchMove', left);
+  await expectText('#held', 'sprint');
+  assert.equal(await read('#move'), '0.00, 1.00');
+  await shot('stick');
+  const box = await button('jump').boundingBox();
+  const moved = { ...right, x: right.x + 40 };
+  // Queue the drag without a round trip that could exceed the hold threshold on SwiftShader.
+  await Promise.all([
+    send('touchStart', left, right),
+    send('touchMove', left, moved),
+    send('touchStart', left, moved, { id: 3, x: box.x + box.width / 2, y: box.y + box.height / 2 }),
+  ]);
+  await expectText('#look', '80, 0');
+  await expectText('#held', 'jump + sprint');
+  assert.equal(await read('#held'), 'jump + sprint');
+  await shot('multi');
+  await send('touchEnd');
+  await expectText('#held', '—');
+  assert.equal(await read('#last'), 'jump');
+  await send('touchStart', right);
+  await expectText('#held', 'attack');
+  await send('touchEnd');
+  await expectText('#held', '—');
+
+  // Pinch out from near the centre; check the scale during and after, not just on reload.
+  await page.evaluate(() => {
+    window.touchLog = [];
+    for (const type of ['touchstart', 'touchmove', 'touchend']) {
+      window.addEventListener(type, e => window.touchLog.push([e.type, e.defaultPrevented, visualViewport.scale]));
+    }
+  });
+  await send('touchStart', { id: 1, x: 165, y: 400 }, { id: 2, x: 225, y: 400 });
+  for (let d = 20; d <= 120; d += 20) {
+    await send('touchMove', { id: 1, x: 165 - d, y: 400 }, { id: 2, x: 225 + d, y: 400 });
+  }
+  await send('touchEnd');
+  await page.touchscreen.tap(280, 410);
+  await page.touchscreen.tap(280, 410);
+  const zoom = await page.evaluate(() => {
+    const canvas = document.querySelector('#game');
+    const gestures = ['gesturestart', 'gesturechange', 'gestureend'].map(type =>
+      !canvas.dispatchEvent(new Event(type, { cancelable: true, bubbles: true })));
+    return { gestures, log: window.touchLog, scale: visualViewport.scale, scroll: [scrollX, scrollY] };
+  });
+  console.log('Pinch / double tap:', zoom);
+  assert.ok(zoom.log.some(([type]) => type === 'touchmove'));
+  assert.ok(zoom.log.every(([, prevented, scale]) => prevented && scale === 1));
+  assert.ok(zoom.gestures.every(Boolean));
+  assert.equal(zoom.scale, 1);
+  assert.deepEqual(zoom.scroll, [0, 0]);
+
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.goto(url + '?target', { waitUntil: 'networkidle' });
+  assert.equal(await button('interact').isVisible(), false);
+  await button('sneak').tap();
+  await expectText('#held', 'sneak');
+  await button('interact').waitFor();
+  await shot('landscape');
+  await button('interact').tap();
+  await expectText('#last', 'interact');
+  await button('interact').waitFor({ state: 'hidden' });
+  await page.close();
+  const desktop = await browser.newPage();
+  desktop.on('pageerror', onError);
+  await desktop.goto(url, { waitUntil: 'networkidle' });
+  assert.equal(await desktop.locator('.rn-touch').isHidden(), true);
+  // Hybrid device: a fine primary pointer does not preclude a first real touch.
+  await desktop.locator('#game').evaluate(canvas => {
+    const first = new Touch({ identifier: 0, target: canvas, clientX: 90, clientY: 320 });
+    canvas.dispatchEvent(new TouchEvent('touchstart', { changedTouches: [first], bubbles: true, cancelable: true }));
+  });
+  await desktop.locator('.stick.live').waitFor();
+  await desktop.evaluate(() => window.dispatchEvent(new Event('blur')));
+  assert.equal(await desktop.locator('.stick.live').count(), 0);
+  assert.deepEqual(errors, []);
+  console.log('PASS: 5 thumb targets, move + look + jump, tap, hold, zoom guards, context, desktop.');
+} finally {
+  await browser.close();
+  await server.close();
+}
