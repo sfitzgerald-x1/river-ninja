@@ -3531,48 +3531,150 @@ export class Motor implements MotorView {
     const h = this.height;
     const ground = this.grounded && (this.mode === 'ground' || this.mode === 'slide' || this.mode === 'dodge');
     const step = LOCAL.pathSample;
-    const slopeRise = Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180) * step + 0.01;
+    const fr = BODY_R * 0.9; // (the five-point footprint physics stands on — walking's support rule)
+    const FOOT = [[0, 0], [-fr, -fr], [fr, -fr], [-fr, fr], [fr, fr]];
     const path: { p: Vec3; s: number }[] = [];
     let prev = { ...this.pos };
     for (let s = step; s <= A.distance + 1e-9; s += step) {
       const q = { x: this.pos.x + ux * s, y: prev.y, z: this.pos.z + uz * s };
       if (ground) {
-        const g = ph.groundHeight(q.x, q.z, prev.y + MOVE.stepHeight + 0.01);
-        const rise = g.y - prev.y;
-        const walkable = g.solid ? true : ph.terrain.normal(q.x, q.z).y >= STEEP_NY;
-        if (rise > (g.solid ? MOVE.stepHeight : slopeRise) + 1e-9 || (rise > 0.01 && !walkable)) break; // a rise it could not walk
-        if (rise >= -MOVE.snapDown) q.y = Math.max(g.y, prev.y - MOVE.snapDown) + LOCAL.restEps; // follow the ground down / up
+        // v4.2: FOOTPRINT-aware support (the leading corners meet a ramp, kerb, step or stair before the centre does);
+        // when the body's box itself meets a riser first, the step-up walking uses (≤ stepHeight, walkable, head room)
+        const reach = prev.y + MOVE.stepHeight + 0.01;
+        const support = (pts: number[][]) => {
+          let top = -Infinity;
+          let walk = true;
+          for (const [dx, dz] of pts) {
+            const g = ph.groundHeight(q.x + dx, q.z + dz, reach);
+            if (g.y > top) {
+              top = g.y;
+              walk = !!g.solid || ph.terrain.normal(q.x + dx, q.z + dz).y >= STEEP_NY;
+            }
+          }
+          return { top, walk };
+        };
+        let { top, walk } = support(FOOT);
+        if (!ph.isFree(this.bounds(h, { ...q, y: Math.max(top + LOCAL.restEps, prev.y - MOVE.snapDown) }))) {
+          const er = BODY_R - 0.002;
+          const box = support([[-er, -er], [er, -er], [-er, er], [er, er], [0, er], [0, -er], [er, 0], [-er, 0]]);
+          if (box.top > top) ({ top, walk } = box);
+        }
+        const rise = top - prev.y;
+        if (rise > MOVE.stepHeight + 1e-9 || (rise > 0.01 && !walk)) break; // a rise it could not walk
+        if (rise >= -MOVE.snapDown) q.y = Math.max(top + LOCAL.restEps, prev.y - MOVE.snapDown); // follow the ground
         // (ground falling away further: crossed at the current height)
-        if (q.y > prev.y + 1e-9 && !walkable) break;
       }
+      // v4.2: CONTINUOUS sweep — the body's box over the whole segment (the union of its boxes at both ends, at the
+      // higher of the two heights: a step up lifts in place, a step down drops at the far end), so a solid or kill
+      // volume narrower than the sample spacing between two samples cannot be skipped; and the pose itself
       const b = this.bounds(h, q);
-      if (!ph.isFree(b) || ph.inZone(b, 'killVolume')) break; // the first solid / kill-volume face ends it
+      const yy = Math.max(prev.y, q.y);
+      const b0 = this.bounds(h, { x: prev.x, y: yy, z: prev.z });
+      const b1 = this.bounds(h, { x: q.x, y: yy, z: q.z });
+      const sweep: Box3 = {
+        min: { x: Math.min(b0.min.x, b1.min.x), y: yy, z: Math.min(b0.min.z, b1.min.z) },
+        max: { x: Math.max(b0.max.x, b1.max.x), y: yy + h, z: Math.max(b0.max.z, b1.max.z) },
+      };
+      if (!ph.isFree(b) || !ph.isFree(sweep) || ph.inZone(b, 'killVolume') || ph.inZone(sweep, 'killVolume')) break;
       path.push({ p: q, s });
       prev = q;
     }
-    // the end: back along the path to the last point that is not inside a living body (contact − 0.1 m) and has
-    // standable, hazard-free ground within safeDrop below it
+    if (!path.length) return null;
+    const last = path[path.length - 1].s;
+    /** The pose at travel distance t along the path (linear between samples). */
+    const poseAt = (t: number): Vec3 => {
+      if (t >= last) return { ...path[path.length - 1].p };
+      let a: { p: Vec3; s: number } = { p: this.pos, s: 0 };
+      for (const n of path) {
+        if (n.s >= t) {
+          const f = (t - a.s) / (n.s - a.s);
+          return { x: a.p.x + (n.p.x - a.p.x) * f, y: a.p.y + (n.p.y - a.p.y) * f, z: a.p.z + (n.p.z - a.p.z) * f };
+        }
+        a = n;
+      }
+      return { ...path[path.length - 1].p };
+    };
+    const STANDOFF = 0.1;
+    /** A living body within the stand-off AHEAD of t along the path (contact − 0.1 m), sampled finer than any body. */
+    const crowded = (t: number) => {
+      for (let k = 0; k <= 4; k++) {
+        const u = Math.min(last, t + ((STANDOFF - 1e-4) * k) / 4);
+        if (this.occupied(poseAt(u), h)) return true;
+        if (u >= last) break;
+      }
+      return false;
+    };
+    /** Standable, hazard-free ground within safeDrop below p (SETTLED feet compared), never deep water. */
+    const endOk = (p: Vec3) => {
+      const g = ph.groundHeight(p.x, p.z, p.y + 0.01);
+      const land = { x: p.x, y: g.y + LOCAL.restEps, z: p.z };
+      if (p.y - land.y > A.safeDrop + 1e-9) return false;
+      if (!this.standable(land)) return false;
+      if (this.inHazard(this.bounds(STAND_HEIGHT, land)) || this.inHazard(this.bounds(h, p))) return false;
+      const w = ph.waterAt(land.x, land.z);
+      return !(w && w.depth >= MOVE.shallowDepth && land.y < w.surfaceY); // never ends in deep water
+    };
     for (let i = path.length - 1; i >= 0; i--) {
       const { p, s } = path[i];
       if (s < A.minDistance - 1e-9) return null;
-      if (this.occupied(p, h)) {
-        // shortened to contact − 0.1 m: skip back a further 0.1 m past the body
-        i -= Math.ceil(0.1 / step);
-        if (i < 0) return null;
-        while (i >= 0 && this.occupied(path[i].p, h)) i--;
-        if (i < 0 || path[i].s < A.minDistance - 1e-9) return null;
-        i++;
+      if (this.occupied(p, h)) continue; // (inside a body: further back)
+      if (crowded(s)) {
+        // the exact contact point ahead of s (bisection), then the end at contact − 0.1 m
+        let lo = s;
+        let hi = Math.min(last, s + STANDOFF);
+        for (let k = 0; k < 14; k++) {
+          const mid = (lo + hi) / 2;
+          if (this.occupied(poseAt(mid), h)) hi = mid;
+          else lo = mid;
+        }
+        const t = hi - STANDOFF;
+        if (t < A.minDistance - 1e-9) return null;
+        const q = poseAt(t);
+        if (!this.occupied(q, h) && !crowded(t) && endOk(q)) return q;
         continue;
       }
-      const g = ph.groundHeight(p.x, p.z, p.y + 0.01);
-      if (p.y - g.y > A.safeDrop + 1e-9) continue;
-      const land = { x: p.x, y: g.y + LOCAL.restEps, z: p.z };
-      if (!this.standable(land)) continue;
-      const lb = this.bounds(STAND_HEIGHT, land);
-      if (this.inHazard(lb) || this.inHazard(this.bounds(h, p))) continue;
-      const w = ph.waterAt(land.x, land.z);
-      if (w && w.depth >= MOVE.shallowDepth && land.y < w.surfaceY) continue; // never ends in deep water
-      return { ...p };
+      if (endOk(p)) return { ...p };
+    }
+    return null;
+  }
+
+  /**
+   * v4.2: a clear pose for the end of a wedged still Phase — `stored` (the last pose during it that overlapped no body)
+   * re-validated NOW (free, supported within snapDown, out of hazards and deep water, no living body), else the nearest
+   * such pose within 1.5 m; each reached by a swept straight line from where he is. Null: stay (separation works).
+   */
+  unwedgeTarget(stored: Vec3 | null): Vec3 | null {
+    const ph = this.ctx.physics;
+    const clear = (at: Vec3): Vec3 | null => {
+      const g = ph.groundHeight(at.x, at.z, at.y + MOVE.stepHeight);
+      if (!Number.isFinite(g.y) || at.y - g.y > MOVE.snapDown + 0.05) return null;
+      const p = { x: at.x, y: g.y + LOCAL.restEps, z: at.z };
+      const b = this.bounds(STAND_HEIGHT, p);
+      if (!ph.isFree(b) || this.inHazard(b) || this.occupied(p, STAND_HEIGHT)) return null;
+      const w = ph.waterAt(p.x, p.z);
+      if (w && w.depth >= MOVE.shallowDepth && p.y < w.surfaceY) return null;
+      return p;
+    };
+    const swept = (to: Vec3) => {
+      const n = Math.max(1, Math.ceil(Math.hypot(to.x - this.pos.x, to.z - this.pos.z) / 0.05));
+      const y = Math.max(this.pos.y, to.y);
+      for (let k = 1; k <= n; k++) {
+        const b = this.bounds(STAND_HEIGHT, { x: this.pos.x + ((to.x - this.pos.x) * k) / n, y, z: this.pos.z + ((to.z - this.pos.z) * k) / n });
+        if (!ph.isFree(b) || ph.inZone(b, 'killVolume')) return false;
+      }
+      return true;
+    };
+    if (stored) {
+      const v = clear(stored);
+      if (v && swept(v)) return v;
+    }
+    for (let r = 0.1; r <= 1.5 + 1e-9; r += 0.1) {
+      const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.1));
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        const v = clear({ x: this.pos.x + Math.cos(a) * r, y: this.pos.y, z: this.pos.z + Math.sin(a) * r });
+        if (v && swept(v)) return v;
+      }
     }
     return null;
   }
@@ -4062,10 +4164,17 @@ export class Motor implements MotorView {
       // (v4.1: a SPRINT-ATTACK drive is capped at sprint speed on unsupported travel — off a ledge it never outruns a
       //  sprint; other combat impulses are not capped)
       const unsupported = () => {
+        // v4.2: the ACTUAL destination's support — the five-point footprint there (what physics stands it on) within
+        // snapDown of the feet, not a projected slope allowance (a 0.31–0.5 m deck edge passed that); stairs down
+        // (one riser ≤ snapDown under the footprint) stay supported travel
+        // (airborne already — off the ledge, descending onto the ground below — is unsupported travel too)
+        if (!wasGrounded) return true;
         const dt = this.ctx.dt;
-        const g = this.ctx.physics.groundHeight(this.pos.x + x * dt, this.pos.z + z * dt, this.pos.y + 0.05).y;
-        // (stairs / slopes down at a walkable grade are supported travel: not capped; a drop steeper than that is a ledge)
-        return this.pos.y - g > MOVE.snapDown + Math.hypot(x, z) * dt * Math.tan((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
+        const fr = BODY_R * 0.9;
+        let top = -Infinity;
+        for (const [dx, dz] of [[0, 0], [-fr, -fr], [fr, -fr], [-fr, fr], [fr, fr]])
+          top = Math.max(top, this.ctx.physics.groundHeight(this.pos.x + x * dt + dx, this.pos.z + z * dt + dz, this.pos.y + 0.05).y);
+        return this.pos.y - LOCAL.restEps - top > MOVE.snapDown + 1e-6; // (settled feet: a riser of exactly snapDown is a step)
       };
       if (d.anim?.anim === 'sprintAttack' && l > MOVE.sprintSpeed && unsupported()) {
         x *= MOVE.sprintSpeed / l;

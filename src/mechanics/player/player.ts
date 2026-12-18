@@ -336,7 +336,12 @@ export class Player implements PlayerActor {
     if (this.phased && !this.wedged(ctx)) this.lastClear = { ...m.pos };
     if (this.unwedgeT > 0) {
       if (!this.wedged(ctx)) this.unwedgeT = 0;
-      else if (--this.unwedgeT === 0 && this.lastClear) m.reset(this.lastClear, ctx.physics, m.yaw);
+      else if (--this.unwedgeT === 0) {
+        // (v4.2: the stored clear pose re-validated now — a new body or hazard there → the nearest valid clear pose within
+        //  1.5 m, swept from here; none → stay and let separation work)
+        const t = m.unwedgeTarget(this.lastClear);
+        if (t) m.reset(t, ctx.physics, m.yaw, true);
+      }
     }
     // 4. stealth outputs
     const dd = this.directive;
