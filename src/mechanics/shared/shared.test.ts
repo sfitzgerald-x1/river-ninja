@@ -15,6 +15,7 @@ import { separationPush } from './separation';
 import { aimPoint, chestOf, lockStillValid, pickLockTarget, pickSoftTarget, stepTowardTarget, throwDirection, yawToward } from './targeting';
 import { StubPlayer, stubShuriken, TrainingDummy } from './testing/stubs';
 import { ARCHER, CLASS_VARIANCE, COMBAT, DROP, HEAVY, MOVE, NINJA, PHANTOM, PLAYER, REACH, SHOGUN, STEALTH } from './tuning';
+import { MOTOR_REACH, lineLimit } from './motorReach';
 
 // Flat meadow of the test range near the spawn (terrain ≈ 0 there).
 const AT = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
@@ -886,5 +887,23 @@ describe('ink caches: PlayerActor.heal', () => {
     expect(p.hp()).toBe(p.maxHp());
     p.health.hp = 0;
     expect(p.heal(1)).toBe(0); // a dead player is not healed
+  });
+});
+
+describe('MOTOR_REACH: design limits for parkour lines', () => {
+  it('a mandatory move stays within 65 % of the measured max and within the comfortable value; optional within 85 %', () => {
+    const sprint = MOTOR_REACH.jump.gap.sprint['0'];
+    expect(lineLimit(sprint, true)).toBeCloseTo(sprint.max * 0.65, 5);
+    expect(lineLimit(sprint, true)).toBeLessThanOrEqual(sprint.comfortable);
+    expect(lineLimit(sprint, false)).toBe(sprint.comfortable); // 85 % of max would exceed what jittered inputs reach
+    // every measured pair is ordered, so no limit can exceed the motor
+    const walk = (o: unknown): void => {
+      if (o && typeof o === 'object') {
+        const r = o as Record<string, unknown>;
+        if (typeof r.max === 'number' && typeof r.comfortable === 'number') expect(r.comfortable).toBeLessThanOrEqual(r.max);
+        else for (const v of Object.values(r)) walk(v);
+      }
+    };
+    walk(MOTOR_REACH);
   });
 });
