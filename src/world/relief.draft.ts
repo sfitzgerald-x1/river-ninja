@@ -45,7 +45,7 @@ export const VALLEY_RIVER: P3[] = [
   [53.35, 2.7, -277.8], // (ii) the stepping stones
   [44, 2.6, -282], [38, 2.5, -292], [36, 2.4, -302], [38, 2.3, -314], [44, 2.2, -326], [46, 2.1, -340], [48, 2.0, -352], [52, 1.85, -361.5],
   [58.23, 1.75, -363.56], // (i) the plank bridge — the river crosses the road square (west → east), not along it
-  [64, 1.65, -365.5], [68, 1.5, -373], [68.5, 1.4, -385], [68.5, 1.2, -400], [69.5, 0.9, -418],
+  [64, 1.65, -365.5], [68, 1.5, -373], [68.5, 1.4, -385], [71.5, 1.2, -400], [72, 0.9, -418], // (≈ 3 m east of the road bench past the spawn: a planted verge and a wandering lip)
   [69.5, 0.6, -434], // the water arch
   [69.5, 0.4, -447], [69.5, 0.3, -460],
 ];
