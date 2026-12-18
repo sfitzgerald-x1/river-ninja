@@ -29,21 +29,20 @@ import { bodyBox, type Body } from '../../core/physics';
 import { hazardAt, Squad, squadFor, Steering } from '../enemies';
 import { animOf, hitIs, isAmbushHit } from '../heavy/ambush';
 import { claimTeleportLock, releaseTeleportLock, teleportLockFree, wantTeleportLock } from '../phantom';
-import { playerView } from '../phantom/appear';
+import { blinkSpotOk, findEvadePoint, findPortal, gateSideOf, type Blinker } from './blink';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, poiseOf, type HitResultEx } from '../shared/damage';
 import { fortOf, isEnemyActor, type AlertReason, type BossActor, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
-import { canSee, inPlayerView, stealthOf } from '../shared/perception';
+import { canSee, stealthOf } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
-import { AMBUSH, COMBAT, MOVE, NINJA, RONIN } from '../shared/tuning';
+import { ABILITY, AMBUSH, COMBAT, MOVE, NINJA, RONIN } from '../shared/tuning';
 
 export const R = RONIN.radius;
 export const H = RONIN.height;
 const CHEST = H * 0.62;
-const WALK_NORMAL_Y = Math.cos((50 * Math.PI) / 180);
 
 /** Ronin timings not in the shared table (propose to the lead after measuring). */
 export const RONIN_AI = {
@@ -63,7 +62,9 @@ export const RONIN_AI = {
   evadeHalf: RONIN.evade.time / 2,
   shoutRange: 30,
   counterWindow: 1.0, // s after an evade during which he answers at once (ignoring his attack gap and cooldowns)
-  risingCutBelow: 2.6, // m: a portal may open this far below a perched player; the cut then rises to reach him
+  risingCutBelow: 2.6,
+  priorityMax: 0.5, // s a pending priority claim on the teleport lock may block his phantoms
+  priorityBackoff: 1.0, // s before he claims priority again after one expired // m: a portal may open this far below a perched player; the cut then rises to reach him
 } as const;
 
 type State =
@@ -149,7 +150,6 @@ export class HollowRonin implements BossActor {
   private leashOut = 0;
   private lost = false; // the player is phased (lost, not gone)
   private lostStrikeDone = false;
-  private lostSince = 0;
 
   // attacks
   private attack: Attack | null = null;
@@ -177,6 +177,11 @@ export class HollowRonin implements BossActor {
   /** The last portal search's rejections by reason (debug). */
   portalRejects = { ground: 0, spot: 0, line: 0 };
   private counterUntil = -Infinity;
+  private lostAt = -Infinity;
+  private priorityAt = -Infinity;
+  private priorityBackoff = -Infinity;
+  private tellLen: number = RONIN.stepStrike.tell;
+  private feintCentre: Vec3 | null = null;
 
   constructor(spawn: EnemySpawn, level: Level, private readonly deps: EnemyDeps) {
     this.id = spawn.id;
@@ -276,126 +281,45 @@ export class HollowRonin implements BossActor {
     return { ...this.post };
   }
   private gateSide(p: Vec3): boolean | null {
-    const f = this.fort;
-    if (!f || !this.gateClosed || !f.gate) return null;
-    const g = f.gate;
-    const c = f.courtyard;
-    const axis: 'x' | 'z' = g.max.z - g.min.z < g.max.x - g.min.x ? 'z' : 'x';
-    const mid = (g.min[axis] + g.max[axis]) / 2;
-    const inner = (c.min[axis] + c.max[axis]) / 2;
-    return (p[axis] - mid) * (inner - mid) >= 0;
+    return gateSideOf(this.fort, this.gateClosed, p);
   }
+
 
   /**
    * Can his body stand at `p`? In bounds and in his arena; the ground under the centre at the feet (corners within
    * 0.3 m, walkable slope); body clear of solids and of other living bodies; no hazard; never in enemy-burning fire;
    * never across a closed gate from where he is now.
    */
-  spotOk(ctx: SimContext, p: Vec3, opts: { ignore?: Actor } = {}): boolean {
-    const lb = ctx.level.bounds;
-    if (p.x - R < lb.min.x || p.x + R > lb.max.x || p.z - R < lb.min.z || p.z + R > lb.max.z) return false;
-    if (!this.inArena(p)) return false;
-    const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.2);
-    if (!Number.isFinite(g.y) || p.y - g.y > 0.15 || p.y < g.y - 0.05) return false;
-    for (const [sx, sz] of [
-      [-R, -R],
-      [R, -R],
-      [-R, R],
-      [R, R],
-    ]) {
-      if (Math.abs(ctx.physics.groundHeight(p.x + sx, p.z + sz, p.y + 0.2).y - g.y) > 0.3) return false;
-    }
-    if (!g.solid && ctx.physics.terrain.normal(p.x, p.z).y < WALK_NORMAL_Y) return false;
-    const box = bodyBox({ pos: { x: p.x, y: p.y + 0.03, z: p.z }, radius: R, height: H - 0.05 });
-    if (!ctx.physics.isFree(box)) return false;
-    if (hazardAt(ctx.physics, p) || ctx.physics.inZone(box, 'killVolume') || ctx.physics.inZone(box, 'deepWater')) return false;
-    if (fireField(ctx.physics).burns(ctx, p, 'enemy')) return false;
-    const side = this.gateSide(this.pos);
-    if (side !== null && this.gateSide(p) !== side) return false;
-    for (const a of ctx.actors) {
-      if (a === this || a === opts.ignore || !a.alive()) continue;
-      const b = a.bounds();
-      if (b.max.y <= p.y || b.min.y >= p.y + H) continue;
-      if (distXZ(a.pos, p) < R + (b.max.x - b.min.x) / 2 + 0.15) return false;
-    }
-    return true;
+  /** This body as the shared blink rules see it (ronin/blink.ts). */
+  /** `sideRef`: the position whose side of a closed gate counts (a teleport keeps the side it started on). */
+  private blinker(sideRef?: Vec3): Blinker {
+    const side = this.gateSide(sideRef ?? this.pos);
+    return {
+      self: this,
+      pos: this.pos,
+      yaw: this.yaw,
+      radius: R,
+      height: H,
+      chest: CHEST,
+      inArena: (p) => this.inArena(p),
+      sameSide: (p) => side === null || this.gateSide(p) === side,
+    };
+  }
+  spotOk(ctx: SimContext, p: Vec3, opts: { ignore?: Actor; sideRef?: Vec3 } = {}): boolean {
+    return blinkSpotOk(ctx, this.blinker(opts.sideRef), p, opts.ignore);
   }
 
-  private groundAt(ctx: SimContext, x: number, z: number, fromY: number): Vec3 | null {
-    const g = ctx.physics.groundHeight(x, z, fromY);
-    return Number.isFinite(g.y) ? { x, y: g.y + 0.001, z } : null;
-  }
-
-  /**
-   * The evade point: 4 radii (distanceMin…Max) × 16 bearings, starting AWAY from the hit's source and alternating
-   * sides; the first valid one wins (deterministic). Out of a fireball's burst (`avoid`, radius) when given.
-   */
+  /** The evade point (blink.findEvadePoint): 4 radii distanceMin…Max, away from the hit's source; out of a burst. */
   private findEvadePoint(ctx: SimContext, from: Vec3, avoid?: { at: Vec3; radius: number }): Vec3 | null {
     const e = RONIN.evade;
-    let ax = this.pos.x - from.x;
-    let az = this.pos.z - from.z;
-    if (Math.hypot(ax, az) < 1e-3) {
-      const f = forwardFromYaw(this.yaw + Math.PI);
-      ax = f.x;
-      az = f.z;
-    }
-    const base = Math.atan2(ax, az);
     const radii = [e.distanceMin, (e.distanceMin * 2 + e.distanceMax) / 3, (e.distanceMin + e.distanceMax * 2) / 3, e.distanceMax];
     this.evadeCandidates = [];
-    for (let i = 0; i < 16; i++) {
-      const a = base + ((i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI) / 8;
-      for (const r of radii) {
-        const g = this.groundAt(ctx, this.pos.x + Math.sin(a) * r, this.pos.z + Math.cos(a) * r, this.pos.y + 3);
-        if (!g) continue;
-        // never through a wall: a clear line at waist height from where he stands (a grave stone does not block it)
-        const ok =
-          this.spotOk(ctx, g) &&
-          (!avoid || distXZ(g, avoid.at) >= avoid.radius + R + 0.3) &&
-          ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 1.0, z: this.pos.z }, { x: g.x, y: g.y + 1.0, z: g.z });
-        this.evadeCandidates.push({ pos: g, ok });
-        if (ok) return g;
-      }
-    }
-    return null;
+    return findEvadePoint(ctx, this.blinker(), from, radii, avoid, this.evadeCandidates);
   }
 
-  /**
-   * A step-strike portal around `target`: 3 radii (the cut reaches) × 16 bearings starting straight behind the player's
-   * view; out of the camera's view first, then beside / in view. Valid spot + a clear line chest to chest.
-   */
+  /** A step-strike portal (blink.findPortal): the player's level first, then below a perched player (a RISING cut). */
   private findPortal(ctx: SimContext, target: Vec3, preferHidden: boolean, exclude: Vec3[] = []): Vec3 | null {
-    // first at the player's level; a player on a perch (a broken wall, a grave) gets a portal at its foot (below) and a
-    // RISING cut (see cut)
-    return this.findPortalBand(ctx, target, preferHidden, exclude, -1.0) ?? this.findPortalBand(ctx, target, preferHidden, exclude, -RONIN_AI.risingCutBelow);
-  }
-  private findPortalBand(ctx: SimContext, target: Vec3, preferHidden: boolean, exclude: Vec3[], below: number): Vec3 | null {
-    const p = ctx.player;
-    const view = p ? playerView(p) : { yaw: 0 };
-    let fallback: Vec3 | null = null;
-    this.portalRejects = { ground: 0, spot: 0, line: 0 };
-    for (let i = 0; i < 16; i++) {
-      const a = view.yaw + Math.PI + ((i % 2 ? 1 : -1) * Math.ceil(i / 2) * Math.PI) / 8;
-      for (const r of RONIN_AI.stepRadii) {
-        const g = this.groundAt(ctx, target.x + Math.sin(a) * r, target.z + Math.cos(a) * r, target.y + 1.5);
-        if (!g || g.y - target.y > 1.0 || g.y - target.y < below) {
-          this.portalRejects.ground++;
-          continue;
-        }
-        if (exclude.some((q) => distXZ(q, g) < RONIN_AI.feintSpacing)) continue;
-        if (!this.spotOk(ctx, g, { ignore: p ?? undefined })) {
-          this.portalRejects.spot++;
-          continue;
-        }
-        if (!ctx.physics.lineOfSight({ x: g.x, y: g.y + CHEST, z: g.z }, { x: target.x, y: target.y + CHEST, z: target.z })) {
-          this.portalRejects.line++;
-          continue;
-        }
-        const hidden = !p || !inPlayerView(ctx, p, { x: g.x, y: g.y + CHEST, z: g.z }, 60);
-        if (hidden || !preferHidden) return g;
-        fallback ??= g;
-      }
-    }
-    return fallback;
+    return findPortal(ctx, this.blinker(), target, preferHidden, { radii: RONIN_AI.stepRadii, exclude, spacing: RONIN_AI.feintSpacing, bands: [-1.0, -RONIN_AI.risingCutBelow] }, this.portalRejects);
   }
 
   // ---------------------------------------------------------------- engagement
@@ -415,10 +339,31 @@ export class HollowRonin implements BossActor {
     }
   }
 
+  /**
+   * THE reset (player death, leash): every outstanding portal closed (`teleportCancelled` each), claim and reservation
+   * released, HP / phase / poise / presence / timers restored, a body that was mid-teleport put back where it can
+   * stand — then exactly one `bossDisengaged`.
+   */
   private disengage(ctx: SimContext): void {
-    this.cancelAttack();
+    const midTeleport = this.state === 'evade' || this.state === 'stepVanish' || this.state === 'stepTell';
+    this.cancelAttack(ctx, 'lost');
+    if (midTeleport && this.vanishFrom && this.spotOk(ctx, this.vanishFrom, { sideRef: this.vanishFrom })) this.pos = { ...this.vanishFrom };
     this.engaged = false;
+    this.health.hp = this.health.max;
+    this.phase = 1;
     this.poise = RONIN.poise;
+    this.poiseIdle = Infinity;
+    this.presence = 1;
+    this.exposedT = 0;
+    this.cooldown = 0;
+    this.stepCooldown = 0;
+    this.dashCooldown = 0;
+    this.counterUntil = -Infinity;
+    this.lostStrikeDone = false;
+    this.lostAt = -Infinity;
+    this.leashOut = 0;
+    this.evadeTo = null;
+    this.priorityAt = -Infinity;
     this.setState('return');
     ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId() });
   }
@@ -431,6 +376,8 @@ export class HollowRonin implements BossActor {
   // ---------------------------------------------------------------- hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.alive()) return NO_HIT;
+    // an accepted evade is ATOMIC: from acceptance through arrival nothing lands (the window opens at arrival)
+    if (this.state === 'evade') return EVADED;
     // not physically there (vanishing / gone / early portal): the hit finds nothing
     if (this.presence < 0.5) return EVADED;
     const fireTick = hit.kind === 'fire' && poiseOf(hit) === 0;
@@ -470,7 +417,7 @@ export class HollowRonin implements BossActor {
       this.poise -= poiseHit * (ambush ? AMBUSH.bossPoiseMul : 1);
       if (this.poise <= 0) {
         this.poise = 0;
-        this.cancelAttack();
+        this.cancelAttack(ctx, 'hit');
         this.setState('stagger');
         staggered = true;
       }
@@ -479,7 +426,7 @@ export class HollowRonin implements BossActor {
   }
 
   private die(ctx: SimContext): void {
-    this.cancelAttack();
+    this.cancelAttack(ctx, 'death'); // his portals close; his phantoms are not touched
     this.presence = 1;
     this.exposedT = 0;
     this.setState('dead');
@@ -501,12 +448,36 @@ export class HollowRonin implements BossActor {
 
   // ---------------------------------------------------------------- evade
   private startEvade(ctx: SimContext, to: Vec3): void {
-    this.cancelAttack();
+    this.cancelAttack(ctx, 'hit');
     this.evades++;
     this.evadeTo = { ...to };
     this.vanishFrom = { ...this.pos };
     this.setState('evade');
     ctx.events.emit('teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to: { ...to }, duration: RONIN_AI.evadeHalf });
+  }
+
+  /** An evade whose destination went bad: back where he vanished if that still holds, else a fresh evade point; the
+   *  bad destination's portal is closed (`teleportCancelled`). False = nowhere yet (he stays unseen and retries). */
+  private evadeFallback(ctx: SimContext): boolean {
+    const bad = this.evadeTo ?? this.pos;
+    const side = this.vanishFrom ?? this.pos;
+    let to: Vec3 | null = null;
+    if (this.vanishFrom && this.spotOk(ctx, this.vanishFrom, { sideRef: side })) to = { ...this.vanishFrom };
+    else {
+      const p = ctx.player;
+      const here = { ...this.pos };
+      if (this.vanishFrom) this.pos = { ...this.vanishFrom };
+      to = this.findEvadePoint(ctx, p?.pos ?? here);
+      this.pos = here;
+      if (to && !this.spotOk(ctx, to, { sideRef: side })) to = null;
+    }
+    if (!to) {
+      this.presence = 0;
+      return false;
+    }
+    emitPortal(ctx, 'teleportCancelled', { actorId: this.id, pos: { ...bad }, reason: 'blocked' });
+    this.evadeTo = to;
+    return true;
   }
 
   // ---------------------------------------------------------------- per step
@@ -537,11 +508,22 @@ export class HollowRonin implements BossActor {
     this.cooldown = Math.max(0, this.cooldown - dt);
     this.stepCooldown = Math.max(0, this.stepCooldown - dt);
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
-    if (this.state !== 'stagger') {
+    this.perceive(ctx);
+    if (this.state !== 'stagger' && !this.lost) {
+      // (no regeneration while the player is phased: lost, not gone)
       this.poiseIdle += dt;
       if (this.poiseIdle >= RONIN_AI.poiseRegenDelay) this.poise = Math.min(RONIN.poise, this.poise + RONIN_AI.poiseRegen * dt);
     }
-    this.perceive(ctx);
+    // the encounter's end is decided BEFORE any state runs: the player dead or gone, or outside the arena too long
+    if (this.engaged) {
+      const p = ctx.player;
+      if (!p || !p.alive()) {
+        this.disengage(ctx);
+      } else if (!this.lost) {
+        this.leashOut = this.inArena(p.pos) ? 0 : this.leashOut + dt;
+        if (this.leashOut >= RONIN_AI.leashTime) this.disengage(ctx);
+      }
+    }
     this.run(ctx);
     this.integrate(ctx);
     this.updateAnim(dt);
@@ -552,7 +534,12 @@ export class HollowRonin implements BossActor {
     this.seen = false;
     if (!p || !p.alive()) return;
     const st = stealthOf(p);
-    this.lost = this.engaged && !!st.phased;
+    const nowLost = this.engaged && !!st.phased;
+    if (nowLost && !this.lost) {
+      this.lostAt = ctx.time; // the loss is timed from the transition
+      this.lostStrikeDone = false;
+    }
+    this.lost = nowLost;
     if (st.untargetable || st.phased) return;
     const s = canSee(ctx, this, p, { range: RONIN_AI.vision.range, halfAngleDeg: RONIN_AI.vision.halfAngleDeg, upDeg: RONIN_AI.vision.upDeg, downDeg: RONIN_AI.vision.downDeg, eyeHeight: RONIN_AI.vision.eyeHeight });
     const close = distXZ(p.pos, this.pos) < 3.5; // he feels a player right next to him
@@ -561,7 +548,6 @@ export class HollowRonin implements BossActor {
       this.lastKnown = { ...p.pos };
       if (!this.engaged && this.inArena(p.pos)) this.engage(ctx);
     }
-    if (!this.lost) this.lostStrikeDone = false;
   }
 
   private target(ctx: SimContext): Actor | null {
@@ -591,13 +577,23 @@ export class HollowRonin implements BossActor {
         if (this.stateT < half) this.presence = clamp(1 - this.stateT / half, 0, 1);
         else {
           if (this.evadeTo && distXZ(this.pos, this.evadeTo) > 1e-6) {
-            ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...this.vanishFrom! }, to: { ...this.evadeTo }, duration: half });
-            this.pos = { ...this.evadeTo };
+            // re-check the destination BEFORE relocating (a gate may have closed over it, fire been lit on it)
+            if (!this.spotOk(ctx, this.evadeTo, { sideRef: this.vanishFrom ?? this.pos })) {
+              if (!this.evadeFallback(ctx)) return; // nowhere: stays unseen, retries next step
+            }
+            ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...this.vanishFrom! }, to: { ...this.evadeTo! }, duration: half });
+            this.pos = { ...this.evadeTo! };
             this.vel = { x: 0, y: 0, z: 0 };
             if (p) this.yaw = this.wantYaw = yawToward(this.pos, p.pos);
           }
           this.presence = clamp((this.stateT - half) / half, 0, 1);
           if (this.stateT >= RONIN.evade.time - 1e-9) {
+            // …and AGAIN before becoming physical
+            if (!this.spotOk(ctx, this.pos, { sideRef: this.vanishFrom ?? this.pos })) {
+              this.evadeTo = null;
+              if (!this.evadeFallback(ctx)) return;
+              this.pos = { ...this.evadeTo! };
+            }
             this.presence = 1;
             this.evadeTo = null;
             this.exposedT = RONIN.exposed; // any teleport of his own opens the window
@@ -619,6 +615,9 @@ export class HollowRonin implements BossActor {
         return;
       case 'recover':
         if (this.stateT >= this.recoverFor - 1e-9) {
+          // the strike is long past its spacing margin: drop its reservation (and the lock)
+          this.squad?.cancelSlash(this.id);
+          this.reserved = false;
           this.releaseLock();
           this.attack = null;
           this.cooldown = RONIN_AI.attackGap;
@@ -631,10 +630,16 @@ export class HollowRonin implements BossActor {
         return;
       }
       case 'stepTell': {
-        const tell = this.attack === 'feint' ? RONIN.feint.tell : RONIN.stepStrike.tell;
+        const tell = this.tellLen;
         // the real portal fills: step-strike 0 → 1 over its tell; feint: nothing for the first half, then 0 → 1
         const startFill = this.attack === 'feint' ? tell / 2 : 0;
-        this.presence = clamp((this.stateT - startFill) / (tell - startFill), 0, 1);
+        const next = clamp((this.stateT - startFill) / (tell - startFill), 0, 1);
+        // the PHYSICAL hand-off (presence reaching 0.5): re-check the spot once more
+        if (this.presence < 0.5 && next >= 0.5 && !this.spotOk(ctx, this.pos, { ignore: ctx.player ?? undefined, sideRef: this.vanishFrom ?? this.pos })) {
+          this.abortPortal(ctx, 'blocked');
+          return;
+        }
+        this.presence = next;
         const tgt = this.target(ctx);
         if (tgt) this.wantYaw = yawToward(this.pos, tgt.pos);
         else if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
@@ -644,7 +649,14 @@ export class HollowRonin implements BossActor {
       case 'dashWindup': {
         const tgt = this.target(ctx);
         if (this.stateT < 0.35 && tgt) this.wantYaw = yawToward(this.pos, tgt.pos);
-        else if (this.stateT >= 0.35 && this.dashYaw === Infinity) this.dashYaw = this.yaw;
+        else if (this.stateT >= 0.35 && this.dashYaw === Infinity) {
+          this.dashYaw = this.yaw;
+          // facing locked: re-predict the contact and move the reservation there if the squad allows it
+          if (tgt) {
+            const at = this.dashContactAt(ctx, tgt, ctx.time + (RONIN.iaiDash.telegraph - this.stateT));
+            if (this.squad!.canSlash(this.id, at)) this.squad!.reserveSlash(this.id, at);
+          }
+        }
         if (this.stateT >= RONIN.iaiDash.telegraph - 1e-9) {
           if (this.dashYaw === Infinity) this.dashYaw = this.yaw;
           this.yaw = this.dashYaw;
@@ -674,36 +686,29 @@ export class HollowRonin implements BossActor {
   private idle(ctx: SimContext, dt: number): void {
     const p = ctx.player;
     const sq = this.squad!;
-    // the player dead / gone (not merely phased): disengage
-    if (!p || !p.alive()) {
-      this.disengage(ctx);
-      return;
-    }
-    // LEASH: outside his arena for leashTime → disengage (paused while the player is phased: lost, not gone)
-    if (!this.lost) {
-      this.leashOut = this.inArena(p.pos) ? 0 : this.leashOut + dt;
-      if (this.leashOut >= RONIN_AI.leashTime) {
-        this.disengage(ctx);
-        return;
-      }
-    }
-    // LOST (phased): one step-strike at the last known position within lostStrikeWithin, then hold the centre, turning
+    if (!p || !p.alive() || !this.engaged) return; // (the reset ran before dispatch)
+    // LOST (phased): a committed attack has finished (he is idle); ONE step-strike at the last known position within
+    // lostStrikeWithin of the later of the loss and this idle — never inside his own exposed window, only holding the
+    // lock — then he holds the centre, turning
     if (this.lost) {
-      wantTeleportLock(sq, this.id, false);
+      this.withdrawPriority(sq);
       if (!this.lostStrikeDone && this.lastKnown) {
-        this.lostSince += dt;
-        if (this.lostSince <= RONIN_AI.lostStrikeWithin && this.tryPortalAttack(ctx, this.lastKnown, 'step', false)) {
-          this.lostStrikeDone = true;
-          return;
+        const base = Math.max(this.lostAt, ctx.time - this.stateT);
+        if (ctx.time - base > RONIN_AI.lostStrikeWithin) this.lostStrikeDone = true;
+        else if (this.exposedT <= 0 && this.cooldown <= 0) {
+          const plan = this.planPortal(ctx, this.lastKnown, 'step', false);
+          if (plan && teleportLockFree(sq, this.id, false)) {
+            this.commitPortal(ctx, plan);
+            this.lostStrikeDone = true;
+            return;
+          }
         }
-        if (this.lostSince > RONIN_AI.lostStrikeWithin) this.lostStrikeDone = true;
       }
       const c = this.arenaCentre();
       if (distXZ(this.pos, c) > 0.8) this.moveTo(ctx, c, RONIN.walkSpeed, 0.6);
       else this.wantYaw = this.yaw + RONIN_AI.holdTurnRate * dt;
       return;
     }
-    this.lostSince = 0;
     const tp = p.pos;
     const d = distXZ(this.pos, tp);
     this.wantYaw = yawToward(this.pos, tp);
@@ -715,7 +720,7 @@ export class HollowRonin implements BossActor {
     }
     this.wantYaw = yawToward(this.pos, tp);
     if (this.cooldown > 0 || !this.grounded || !this.seen) {
-      wantTeleportLock(sq, this.id, false);
+      this.withdrawPriority(sq);
       return;
     }
     // choose: the dash from range (clear line, not more often than its cooldown), else a portal attack; right after an
@@ -728,65 +733,131 @@ export class HollowRonin implements BossActor {
       }
     }
     // never vanish during the post-teleport window: it is the player's (only the dash counters inside it)
-    if (this.exposedT > 0) return;
-    if (this.stepCooldown > 0 && !counter) return;
+    if (this.exposedT > 0 || (this.stepCooldown > 0 && !counter)) {
+      this.withdrawPriority(sq);
+      return;
+    }
     const kind: Attack = this.phase === 2 && this.rng.chance(RONIN_AI.feintChance) ? 'feint' : 'step';
-    wantTeleportLock(sq, this.id, true); // priority: phantoms do not start a sequence while he waits for the lock
-    if (this.tryPortalAttack(ctx, tp, kind, true)) this.counterUntil = -Infinity;
+    const plan = this.planPortal(ctx, tp, kind, true);
+    if (!plan) {
+      // no portal reaches him (a high perch) and no dash: GROUNDED FALLBACK — no priority claimed (his phantoms keep
+      // fighting); he walks in as close as the ground allows (under the perch, with a line to him) and holds
+      this.withdrawPriority(sq);
+      if (d > 2.0) this.moveTo(ctx, tp, RONIN.walkSpeed, 2.0);
+      this.wantYaw = yawToward(this.pos, tp);
+      return;
+    }
+    if (teleportLockFree(sq, this.id, false)) {
+      this.commitPortal(ctx, plan);
+      this.counterUntil = -Infinity;
+      return;
+    }
+    // a viable portal, but a phantom holds the lock: PRIORITY, for at most priorityMax, then back off
+    if (ctx.time < this.priorityBackoff) return;
+    if (this.priorityAt === -Infinity) {
+      this.priorityAt = ctx.time;
+      wantTeleportLock(sq, this.id, true);
+    } else if (ctx.time - this.priorityAt > RONIN_AI.priorityMax) {
+      this.withdrawPriority(sq);
+      this.priorityBackoff = ctx.time + RONIN_AI.priorityBackoff;
+    }
+  }
+
+  /** Withdraw a pending priority claim on the squad's teleport lock (failed retry, dash start, exit, reset). */
+  private withdrawPriority(sq: Squad): void {
+    wantTeleportLock(sq, this.id, false);
+    this.priorityAt = -Infinity;
   }
 
   // ---------------------------------------------------------------- portal attacks (step-strike / feint)
-  private tryPortalAttack(ctx: SimContext, target: Vec3, kind: Attack, preferHidden: boolean): boolean {
+  /** A viable portal attack now: a portal (and, for a feint, TWO more valid ones — else a plain step-strike), and a free
+   *  strike slot in the squad. Null = not viable (no priority is claimed for it). */
+  private planPortal(ctx: SimContext, target: Vec3, kind: Attack, preferHidden: boolean): PortalPlan | null {
     const sq = this.squad!;
-    if (!teleportLockFree(sq, this.id, false)) return false;
-    const landAt = ctx.time + RONIN.evade.time + (kind === 'feint' ? RONIN.feint.tell : RONIN.stepStrike.tell);
-    if (!sq.canSlash(this.id, landAt)) return false;
     const portal = this.findPortal(ctx, target, preferHidden);
-    if (!portal) return false;
+    if (!portal) return null;
     const fakes: Vec3[] = [];
     if (kind === 'feint') {
       for (let k = 1; k < RONIN.feint.portals; k++) {
         const f = this.findPortal(ctx, target, false, [portal, ...fakes]);
         if (f) fakes.push(f);
       }
+      if (fakes.length < RONIN.feint.portals - 1) {
+        kind = 'step';
+        fakes.length = 0;
+      }
     }
+    const tell = kind === 'feint' ? RONIN.feint.tell : RONIN.stepStrike.tell;
+    const landAt = ctx.time + RONIN.evade.time + tell;
+    if (!sq.canSlash(this.id, landAt)) return null;
+    return { kind, portal, fakes, tell, landAt, target: { ...target } };
+  }
+  private commitPortal(ctx: SimContext, plan: PortalPlan): void {
+    const sq = this.squad!;
+    this.withdrawPriority(sq);
     claimTeleportLock(sq, this.id);
     this.holdsLock = true;
-    sq.reserveSlash(this.id, landAt);
+    sq.reserveSlash(this.id, plan.landAt);
     this.reserved = true;
-    this.attack = kind;
-    this.portal = portal;
-    this.cutTargetY = target.y;
-    this.fakePortals = fakes;
+    this.attack = plan.kind;
+    this.portal = plan.portal;
+    this.tellLen = plan.tell;
+    this.cutTargetY = plan.target.y;
+    this.fakePortals = plan.fakes;
+    this.feintCentre = plan.target;
     this.vanishFrom = { ...this.pos };
     this.hitOnce = new HitOnce();
     this.stepCooldown = RONIN.stepStrike.cooldown;
     this.setState('stepVanish');
-    ctx.events.emit('teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to: { ...portal }, duration: RONIN.evade.time });
+    emitPortal(ctx, 'teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to: { ...plan.portal }, duration: RONIN.evade.time }, 0);
+  }
+  /** Tests / POC: plan + commit in one (returns whether it started). */
+  private tryPortalAttack(ctx: SimContext, target: Vec3, kind: Attack, preferHidden: boolean): boolean {
+    if (!teleportLockFree(this.squad!, this.id, false)) return false;
+    const plan = this.planPortal(ctx, target, kind, preferHidden);
+    if (!plan) return false;
+    this.commitPortal(ctx, plan);
     return true;
   }
 
   private openPortal(ctx: SimContext): void {
     const portal = this.portal!;
-    // revalidate: something may have moved into it, a gate closed, fire was lit
-    if (!this.spotOk(ctx, portal, { ignore: ctx.player ?? undefined })) {
-      // back where he vanished (it was valid a moment ago; else it stays where it is), no strike
-      ctx.events.emit('teleportCancelled', { actorId: this.id, pos: { ...portal }, reason: 'blocked' });
-      this.cancelAttack();
-      this.presence = 1;
-      this.exposedT = RONIN.exposed;
-      this.setState('idle');
+    const side = this.vanishFrom ?? this.pos;
+    // revalidate EVERY portal before relocating: something may have moved into one, a gate closed, fire was lit
+    if (!this.spotOk(ctx, portal, { ignore: ctx.player ?? undefined, sideRef: side })) {
+      this.abortPortal(ctx, 'blocked');
       return;
     }
-    const tell = this.attack === 'feint' ? RONIN.feint.tell : RONIN.stepStrike.tell;
+    if (this.attack === 'feint' && !this.fakePortals.every((f) => this.spotOk(ctx, f, { ignore: ctx.player ?? undefined, sideRef: side }))) {
+      // a fake went bad: a plain step-strike from the real one (same tell length: the reservation holds)
+      this.attack = 'step';
+      this.fakePortals = [];
+    }
+    const tell = this.tellLen;
     this.pos = { ...portal };
     this.vel = { x: 0, y: 0, z: 0 };
     this.presence = 0;
     const tgt = ctx.player;
     if (tgt) this.yaw = this.wantYaw = yawToward(this.pos, tgt.pos);
-    for (const to of [portal, ...this.fakePortals]) ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...this.vanishFrom! }, to: { ...to }, duration: tell });
-    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...portal }, kind: 'leap', duration: tell });
+    [portal, ...this.fakePortals].forEach((to, k) => emitPortal(ctx, 'teleport', { actorId: this.id, phase: 'appear', from: { ...this.vanishFrom! }, to: { ...to }, duration: tell }, k));
+    // a feint's telegraph names the PLAYER's position (the centre of the three): nothing gives the real one away
+    const telePos = this.attack === 'feint' ? { ...(this.feintCentre ?? portal) } : { ...portal };
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: telePos, kind: 'leap', duration: tell });
     this.setState('stepTell');
+  }
+  /** A portal attack that cannot complete: its portals close, the body goes back where it can stand (where it vanished,
+   *  else a fresh point), no strike; the lock and the reservation are released. */
+  private abortPortal(ctx: SimContext, reason: string): void {
+    const side = this.vanishFrom ?? this.pos;
+    this.cancelAttack(ctx, reason);
+    if (this.vanishFrom && this.spotOk(ctx, this.vanishFrom, { sideRef: side })) this.pos = { ...this.vanishFrom };
+    else {
+      const to = this.findEvadePoint(ctx, ctx.player?.pos ?? this.pos);
+      if (to) this.pos = to;
+    }
+    this.presence = 1;
+    this.exposedT = RONIN.exposed;
+    this.setState('idle');
   }
 
   private cut(ctx: SimContext): void {
@@ -798,9 +869,9 @@ export class HollowRonin implements BossActor {
     ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, 20), radius: w.radius, arc: w.arc, comboIndex: 0, air: false });
     for (const t of targetsInWedge(ctx, w, hostileTo(this.faction))) {
       if (!this.hitOnce.first(t.id)) continue;
-      deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', heavy: true, damage: RONIN.stepStrike.damage, knockback: 7 }));
+      this.deliverSpaced(ctx, t, makeHit(this, t, { kind: 'enemySlash', heavy: true, damage: RONIN.stepStrike.damage, knockback: 7 }));
     }
-    for (const f of this.fakePortals) ctx.events.emit('teleportCancelled', { actorId: this.id, pos: { ...f }, reason: 'feint' });
+    this.fakePortals.forEach((f, k) => emitPortal(ctx, 'teleportCancelled', { actorId: this.id, pos: { ...f }, reason: 'feint' }, k + 1));
     this.fakePortals = [];
     this.reserved = false;
     this.exposedT = RONIN.exposed; // the arrival is a teleport of his own
@@ -833,11 +904,23 @@ export class HollowRonin implements BossActor {
     return this.inArena(next) || !this.inArena(from);
   }
 
+  /**
+   * The dash's possible contact interval is [t0, t1] (the dash itself); refuse it while another member's landing falls
+   * within slashSpacing of either end (the union covers [t0 − 0.25, t1 + 0.25]); reserve the PREDICTED contact (re-
+   * predicted when his facing locks); and at contact the blade is withheld if another landing is too close (see
+   * deliverSpaced). TODO: Squad.reserveInterval(key, ownerId, from, to) (on rn/enemies) reserves [t0, t1] outright.
+   */
+  private dashContactAt(ctx: SimContext, p: Actor, t0: number): number {
+    const reach = Math.max(0, distXZ(this.pos, p.pos) - R - RONIN.iaiDash.halfWidth);
+    return t0 + clamp(reach / (RONIN.iaiDash.distance / RONIN.iaiDash.time), 0, RONIN.iaiDash.time);
+  }
   private startDash(ctx: SimContext, p: Actor): boolean {
     const sq = this.squad!;
-    const landAt = ctx.time + RONIN.iaiDash.telegraph + RONIN.iaiDash.time / 2;
-    if (!sq.canSlash(this.id, landAt)) return false;
-    sq.reserveSlash(this.id, landAt);
+    const t0 = ctx.time + RONIN.iaiDash.telegraph;
+    const t1 = t0 + RONIN.iaiDash.time;
+    if (!sq.canSlash(this.id, t0) || !sq.canSlash(this.id, t1)) return false;
+    this.withdrawPriority(sq);
+    sq.reserveSlash(this.id, this.dashContactAt(ctx, p, t0));
     this.reserved = true;
     this.attack = 'dash';
     this.hitOnce = new HitOnce();
@@ -891,14 +974,20 @@ export class HollowRonin implements BossActor {
     const b = { x: this.pos.x + f.x * 0.6, y: this.pos.y + CHEST, z: this.pos.z + f.z * 0.6 };
     for (const t of targetsInCapsule(ctx, a, b, RONIN.iaiDash.halfWidth, hostileTo(this.faction), { origin: { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z } })) {
       if (!this.hitOnce.first(t.id)) continue;
-      deliverHit(ctx, t, makeHit(this, t, { kind: 'enemyRush', heavy: true, damage: RONIN.iaiDash.damage, knockback: 9 }));
+      this.deliverSpaced(ctx, t, makeHit(this, t, { kind: 'enemyRush', heavy: true, damage: RONIN.iaiDash.damage, knockback: 9 }));
     }
     this.vel.x = 0;
     this.vel.z = 0;
   }
 
   // ---------------------------------------------------------------- cancel / lock
-  private cancelAttack(): void {
+  /** Stop whatever attack is in progress: every outstanding portal closes (`teleportCancelled` with its id), the
+   *  reservation and the lock / priority are released, presence is normalised. */
+  private cancelAttack(ctx: SimContext, reason: string): void {
+    if (this.state === 'stepVanish' && this.portal) emitPortal(ctx, 'teleportCancelled', { actorId: this.id, pos: { ...this.portal }, reason }, 0);
+    if (this.state === 'stepTell' && this.portal)
+      [this.portal, ...this.fakePortals].forEach((q, k) => emitPortal(ctx, 'teleportCancelled', { actorId: this.id, pos: { ...q }, reason }, k));
+    if (this.state === 'evade' && this.evadeTo) emitPortal(ctx, 'teleportCancelled', { actorId: this.id, pos: { ...this.evadeTo }, reason });
     const sq = this.squad;
     if (sq && this.reserved) sq.cancelSlash(this.id);
     this.reserved = false;
@@ -907,12 +996,19 @@ export class HollowRonin implements BossActor {
     this.portal = null;
     this.fakePortals = [];
     this.dashLeft = 0;
+    if (this.state !== 'evade') this.presence = 1;
+  }
+  /** Every Ronin strike: withheld if another squad member's landing is within slashSpacing of now (pre-mercy spacing). */
+  private deliverSpaced(ctx: SimContext, t: Actor, hit: HitInfo): void {
+    const sq = this.squad;
+    if (sq && !sq.canSlash(this.id, ctx.time)) return;
+    deliverHit(ctx, t, hit);
   }
   private releaseLock(): void {
     const sq = this.squad;
     if (!sq) return;
     if (this.holdsLock) releaseTeleportLock(sq, this.id);
-    wantTeleportLock(sq, this.id, false);
+    this.withdrawPriority(sq);
     this.holdsLock = false;
   }
 
@@ -979,7 +1075,7 @@ export class HollowRonin implements BossActor {
       case 'stepVanish':
         return clamp(t / RONIN.evade.time, 0, 1);
       case 'stepTell':
-        return clamp(t / (this.attack === 'feint' ? RONIN.feint.tell : RONIN.stepStrike.tell), 0, 1);
+        return clamp(t / this.tellLen, 0, 1);
       case 'dashWindup':
         return clamp(t / RONIN.iaiDash.telegraph, 0, 1);
       case 'dash':
@@ -1067,7 +1163,7 @@ export class HollowRonin implements BossActor {
     if (!p || !this.alive()) return false;
     this.lastKnown = { ...p.pos };
     this.engage(ctx);
-    this.cancelAttack();
+    this.cancelAttack(ctx, 'hit');
     this.setState('idle');
     this.exposedT = 0;
     if (kind === 'dash') return this.startDash(ctx, p);
@@ -1083,7 +1179,25 @@ export class HollowRonin implements BossActor {
 }
 
 /** The player's fireball burst radius (shared FIRE once it carries it; plan §11.3: 3.5 m). */
-const COMBAT_FIRE_BURST = 3.5;
+const COMBAT_FIRE_BURST = ABILITY.fire.burstRadius;
+
+interface PortalPlan {
+  kind: Attack;
+  portal: Vec3;
+  fakes: Vec3[];
+  tell: number;
+  landAt: number;
+  target: Vec3;
+}
+
+/**
+ * `teleport` / `teleportCancelled` with an optional `portalId` (0 = the real portal, 1 / 2 = a feint's fakes): the field
+ * is requested on the contract (one actor can show three portals at once); set here, the one place, until it lands.
+ */
+function emitPortal(ctx: SimContext, type: 'teleport' | 'teleportCancelled', payload: Record<string, unknown>, portalId?: number): void {
+  const e = portalId === undefined ? payload : { ...payload, portalId };
+  (ctx.events as unknown as { emit(type: string, payload: unknown): void }).emit(type, e);
+}
 
 /** GameEvents.bossPhase is requested from the captain; until then it is emitted here (the one place), untyped. */
 function emitBossPhase(ctx: SimContext, e: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss: 'hollowRonin' }): void {

@@ -167,6 +167,10 @@ export function wantTeleportLock(sq: Squad, id: number, want: boolean): void {
   if (want) seqPriority.set(sq, id);
   else if (seqPriority.get(sq) === id) seqPriority.delete(sq);
 }
+/** Tests: the raw lock record (whoever claimed it last and has not released it) and the pending priority claim. */
+export function teleportLockRecord(sq: Squad): { holder: number | null; priority: number | null } {
+  return { holder: seqLock.get(sq) ?? null, priority: seqPriority.get(sq) ?? null };
+}
 /** Which member holds the lock while sequencing (debug / tests). */
 export function teleportLockHolder(sq: Squad): number | null {
   const holder = seqLock.get(sq);

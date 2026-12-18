@@ -42,7 +42,7 @@ describe('the Hollow Ronin bench (real player + kit, base kit)', () => {
 
   it.runIf(MEASURE)('MEASURE: spam / decent / skilled / second × alone / three phantoms (20 seeds)', () => {
     const rows = [];
-    for (const phantoms of [0, 3]) for (const kind of ['spam', 'decent', 'skilled', 'second'] as RoninBot[]) rows.push(cohort(kind, 20, phantoms));
+    for (const phantoms of [0, 3]) for (const kind of ['spam', 'aimed', 'decent', 'skilled', 'second', 'kiter', 'kiterNoDodge'] as RoninBot[]) rows.push(cohort(kind, 20, phantoms));
     for (const r of rows) expect(r.closeHits).toBe(0);
   }, 3_600_000);
 });

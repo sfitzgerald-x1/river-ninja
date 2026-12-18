@@ -29,7 +29,7 @@ export function aimedAt(from: Actor, target: Actor, down: Action[] = [], pressed
   return i;
 }
 
-export type RoninBot = 'spam' | 'decent' | 'skilled' | 'second';
+export type RoninBot = 'spam' | 'aimed' | 'decent' | 'skilled' | 'second' | 'kiter' | 'kiterNoDodge';
 export interface RoninFight {
   won: boolean;
   died: boolean;
@@ -70,6 +70,17 @@ export function roninFight(kind: RoninBot, seed: number, opts: { phantoms?: numb
   const policy = (): InputState => {
     n++;
     const now = w.sim.time;
+    if (kind === 'aimed' && r.alive()) {
+      // mashes at the Ronin himself, walking in, never dodging
+      const go: Action[] = distXZ(p.pos, r.pos) > 2.0 ? ['forward'] : [];
+      return n % 7 === 0 ? aimedAt(p, r, go, ['attack']) : aimedAt(p, r, go);
+    }
+    if (kind === 'kiterNoDodge' && r.alive()) {
+      // keeps 8–11 m and throws whenever it can; never dodges
+      const d = distXZ(p.pos, r.pos);
+      const mv: Action[] = d < 8 ? ['back'] : d > 11 ? ['forward'] : [];
+      return n % 12 === 0 ? aimedAt(p, r, mv, ['throw']) : aimedAt(p, r, mv);
+    }
     if (kind === 'spam') {
       const t = nearest();
       if (!t) return scriptedInput([]);
@@ -88,6 +99,11 @@ export function roninFight(kind: RoninBot, seed: number, opts: { phantoms?: numb
       const left = urgent.dur - (now - urgent.t);
       if (left <= LEAD * DT && left > 0 && p.motor.mode !== 'dodge') return aimedAt(p, owner, [urgent.kind === 'rush' ? 'left' : 'back'], ['dodge']);
       if (left > 0) return aimedAt(p, owner, []);
+    }
+    if (kind === 'kiter' && r.alive()) {
+      const d = distXZ(p.pos, r.pos);
+      const mv: Action[] = d < 8 ? ['back'] : d > 11 ? ['forward'] : [];
+      return n % 12 === 0 ? aimedAt(p, r, mv, ['throw']) : aimedAt(p, r, mv);
     }
     // punish: the Ronin while EXPOSED; a phantom in its recovery
     if (r.alive() && r.view().exposed) {
