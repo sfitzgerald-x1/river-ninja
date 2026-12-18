@@ -101,6 +101,11 @@ export interface AnimOverride {
   comboIndex?: number;
   charge?: number;
   aim?: Vec3 | null;
+  /**
+   * `progress` at which this attack's forward step is complete and the feet are planted (it varies with rhythm and
+   * whiffs). The Player copies it into CharacterView.plantAt for the character renderer. Absent = no step.
+   */
+  plantAt?: number;
 }
 
 /**
