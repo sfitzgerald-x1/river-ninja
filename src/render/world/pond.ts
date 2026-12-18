@@ -125,6 +125,9 @@ export class Pond {
     this.last.makeScale(0,0,0);
   }
 
+  /** Warm the same scene and render target that will draw the reflection. */
+  warmExtra() { return { scene:this.scene, target:this.target }; }
+
   update(renderer:T.WebGLRenderer,camera:T.Camera,time:number) {
     this.mesh.material.uniforms.time.value=time;
     this.vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);

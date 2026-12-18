@@ -1,7 +1,7 @@
 // THE BANDIT KING: identity / major rules, ambush, armour and poise, every attack (tell, damage, answer window with the
 // real player, line of sight), the wall stun (palisade, crate, ledge, closed gate, thin cover), henchmen (start, waves,
 // cap, entry points), enrage, engage / disengage / reset / defeat events, a phased player, determinism and cost.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Action, HitKind } from '../../core/contract';
 import { BOSS_NAMES, FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
@@ -14,6 +14,10 @@ import { AMBUSH, BANDIT_KING } from '../shared/tuning';
 import { CAMP, campLevel, kingSpawn } from './arena';
 import { KING_AI, type BanditKing } from './king';
 import { at, flatLevel, setup, setupReal, solid, zone, type World } from './kingkit';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const DT = FIXED_DT;
 const K = BANDIT_KING;
@@ -205,7 +209,7 @@ describe('the Bandit King: CHARGE', () => {
     expect(k.pos.z).toBeGreaterThan(-1.4 + K.radius - 0.01);
   });
 
-  it(`he stops at a LEDGE or deep water and TEETERS ${KING_AI.ledgeTeeter} s (a shorter opening than a wall's, plain damage; only a SOLID gives the full stun) — never off it or in`, () => {
+  it(`he stops at a LEDGE or deep water and TEETERS ${KING_AI.ledgeTeeter} s (a shorter opening than a wall's 1.6 s, at the same × stunDamageMul — K8b) — never off it or in`, () => {
     for (const lvl of [flatLevel([], [], (_x, z) => (z < -2 ? -4 : 0)), flatLevel([], [zone('deepWater', box3(-20, -3, -20, 20, 0.3, -2))])]) {
       const { w, k } = duel(8, false, lvl);
       k.debugStartAttack('charge', w.ctx());
@@ -218,7 +222,7 @@ describe('the Bandit King: CHARGE', () => {
       expect(k.pos.y).toBeGreaterThan(-0.3);
       expect(w.events('wallContact', (e) => e.id === k.id)).toHaveLength(0);
       const r = hitKing(w, k, 'swipe', 10, 0);
-      expect(r.damage).toBeCloseTo(10 * K.damageTakenMul, 6); // × 1 (a wall's stun: × stunDamageMul)
+      expect(r.damage).toBeCloseTo(10 * K.damageTakenMul * K.stunDamageMul, 6); // a real opening (K8b): × stunDamageMul, like a wall's stun
       const n = untilState(w, k, () => k.currentState() !== 'stun', undefined, steps(2));
       expect(n * DT).toBeLessThanOrEqual(KING_AI.ledgeTeeter + DT);
     }

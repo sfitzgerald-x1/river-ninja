@@ -2,7 +2,7 @@
 // discovery is decided for the whole group before anyone springs (B2); the King keeps the pressure on a target down the
 // bank or beyond an open side (B3); the bank teeters at oblique angles (S1); a fort whose only entrance is its closed
 // gate keeps a wave queued (S2).
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { EnemySpawn, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { box3, distXZ, forwardFromYaw } from '../../core/math';
@@ -14,6 +14,10 @@ import { ASCENT, ascentCampLevel } from './ascent';
 import { KING_AI } from './king';
 import { at, setup, type World } from './kingkit';
 import { ROAD, roadAmbushers, roadLevel } from './road';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const DT = FIXED_DT;
 const K = BANDIT_KING;

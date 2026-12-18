@@ -153,6 +153,13 @@ export interface TerrainData {
   heights: number[];
   /** Optional per-vertex surface paint 0..255 (renderer hint: 0 earth, 1 grass, 2 rock, 3 sand/shore, 4 path). Same layout as heights. */
   paint?: number[];
+  /**
+   * Optional, renderer-only: the grid edges that cross an arena-exit escarpment (the sheer faces at the arena exits,
+   * A1–A3 on the ascent). Flat list of directed [lipIndex, footIndex] pairs of row-major vertex indices into `heights`
+   * (index = row * cols + col), each pair cardinal neighbours, lip above foot. Renderers use it to confine cliff-face
+   * dressing (strata, outcrops) to those faces exactly; physics and gameplay ignore it. Absent = no tagged faces.
+   */
+  arenaEdges?: number[];
 }
 export const MAX_WALK_SLOPE_DEG = 50;
 
@@ -187,7 +194,8 @@ export type ZoneKind =
   | 'thicket' // dense bamboo / undergrowth: hides the player while inside (sneaking or not; sprinting rustles = noise)
   | 'shadow' // under roofs / dense canopy: reduces enemy vision
   | 'fortInterior' // inside a fort courtyard (boss arena; camera may tighten)
-  | 'deepWater' // falling in costs a pip and respawns on safe ground
+  | 'deepWater' // boundary water ("the current"): returns the player to safe ground, NO damage. Water never hurts the
+  //               player (user, 2026-12-18); ordinary deep water outside a zone is swum. Placed only where a boundary needs it.
   | 'killVolume' // out of the world
   | 'climb'; // vines / ropes / nets: climbable volume without a solid
 export interface Zone {
@@ -545,6 +553,15 @@ export interface CharacterView {
   /** The Hollow Ronin's / Shogun's punish window right after a teleport (0.9 s / 0.7 s): normally hard to hit, he is
    *  open while true. VFX/Characters cue it. Absent = false. */
   exposed?: boolean;
+  /** Seconds left in the current `exposed` window (recoveries included), when the producer knows it. Renderers drain
+   *  their countdown from it. Absent = unknown: renderers show the window without a countdown. */
+  exposedLeft?: number;
+  /** When `anim` is an upper-body override over locomotion (e.g. the player's Fire `cast`), the motor's own animation
+   *  underneath it, its clock and its progress, so the renderer can keep the legs on the real locomotion (a double jump
+   *  or a landing during the cast) instead of latching the state it saw before the override. Absent = no override. */
+  motorAnim?: AnimState;
+  motorAnimTime?: number;
+  motorAnimProgress?: number;
   /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
    *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
   berserk?: boolean;
@@ -786,7 +803,14 @@ export interface GameEvents {
    *  or a fire ring around `a` with `radius`) for `duration` seconds before it lands. */
   groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
     /** Sim-clock time (s, ctx.time) the tell was cast, so renderers age it from the cast tick, not the render frame. Absent = legacy render-to-render aging. */
-    startTime?: number };
+    startTime?: number;
+    /** fireRing only: the clear reach (m) from `a` along each of N rays, sampled once at release with the same
+     *  line-of-sight test the ring's damage uses. Ray i points along XZ (cos 2πi/N, 0, sin 2πi/N): angle 0 = +X, turning
+     *  toward +Z. A ring point at radius r on ray i is live (drawn and damaging) only while r <= reach[i]; each sample is
+     *  capped at `radius` (a clear ray carries exactly `radius`). Strictly between rays i and (i + 1) % N, draw the ring
+     *  only where r <= min(reach[i], reach[(i + 1) % N]) (conservative at a pillar's edge). Any N >= 4 (96 recommended: 3.75°, so a 0.5 m pillar at 3 m shadows about 2 rays). Absent =
+     *  unobstructed. (fireLine needs no field: the emitter clips `b` back to the first wall along a → b.) */
+    reach?: number[] };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
   bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId };
   /** The shogun gave up (leash / player death) and walks home: the fort gate re-opens. */
@@ -965,6 +989,13 @@ export interface CharacterRenderer {
    *  slides, deaths) fit slopes instead of sinking. The sampler allocates its result: call it on state entry or a
    *  few times per downed body, not per bone per frame. Viewers without a world can skip it (flat ground at y = 0). */
   setGroundSampler?(sample: GroundSampler): void;
+  /** Optional: subscribe to game events (e.g. `teleport` for a Phase step's real launch point and destination,
+   *  `abilityUsed` for the Fire release). The game calls it once, right after `init`. Renderers must still work
+   *  from views alone when it is never called (POC pages without an event bus).
+   *  `eventTime` (optional): the sim time an event emitted inside the current fixed step belongs to, i.e. the END of
+   *  that step (its state is what the next rendered views show). Valid while handling events raised by actors and
+   *  projectiles during `Sim.step`; renderers fall back to their own clock when it is absent. */
+  attach?(events: EventBus<GameEvents>, eventTime?: () => number): void;
   dispose(): void;
 }
 
@@ -982,6 +1013,9 @@ export interface VfxSystem {
   setGroundSampler?(sample: GroundSampler): void;
   /** Optional: the level, for weather such as falling snow (`Backdrop.snow` via `snowAt`). Called once after init. */
   setLevel?(level: Pick<Level, 'backdrop'>): void;
+  /** Optional: the live physics (closed gates and other dynamic solids included), so area effects draw only where
+   *  their damage query can reach (line of sight). The game calls it once after `setLevel`. */
+  setPhysics?(physics: PhysicsWorld): void;
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
   /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */

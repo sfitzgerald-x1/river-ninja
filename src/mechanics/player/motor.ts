@@ -23,16 +23,21 @@
 //     grace — after a staggered two-key release on the ground the body keeps the world-space diagonal it was moving
 //     along until it stops or a key is held (never in the air). The body yaw IS the published view yaw, so every
 //     no-stick fallback (backstep, unsteered air dash, a no-stick jump's facing) goes where the body visibly faces.
-import type { AnimState, ControlCue, GameEvents, InputState, Level, SimContext, Solid, SurfaceKind } from '../../core/contract';
+import type { AnimState, ControlCue, FireZoneView, GameEvents, InputState, Level, SimContext, Solid, SurfaceKind } from '../../core/contract';
 import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec2, Vec3 } from '../../core/math';
 import { angleDiff, boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
 import { bodyBox, type Contacts, type WallContact } from '../../core/physics';
+import { fireField } from '../shared/fire';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { FREE, type MotorDirective, type MotorMode, type MotorView } from '../shared/player';
-import { COMBAT, MOVE, PLAYER, REACH, STEEP } from '../shared/tuning';
+import { ABILITY, COMBAT, FIRE, MOVE, PLAYER, REACH, STEEP } from '../shared/tuning';
 
 export const BODY_R = BODY_SIZE.player.radius;
+/** Pick 2 / v4.9: a Phase step ends at least this far (m) from hostile burning ground (body footprint to the patch
+ *  edge) — more than one tick of sprint (0.21 m), so the commit tick's own ground movement cannot reach the fire.
+ *  (To mirror as shared ABILITY.phase.fireClearance.) */
+const PHASE_FIRE_CLEARANCE = 0.3;
 export const STAND_HEIGHT = BODY_SIZE.player.height;
 const EPS = 1e-6;
 const DEG = Math.PI / 180;
@@ -48,6 +53,10 @@ export const LOCAL = {
   climbLeapTime: 0.2,
   /** Body top sits this far below the ledge top while hanging. */
   hangDrop: 0.1,
+  /** R7 standing: the share of the footprint that must be supported, the narrowest contributing top, the terrain grid. */
+  standMinArea: 0.15,
+  standMinWidth: 0.12,
+  standBlock: 0.05, // m: heightfield cells finer than this are judged at their own nodes, all in the band (R8c)
   /** s a released key of a held keyboard diagonal still counts (M-8DIR: no facing snap on a two-key release). */
   keyReleaseGrace: 0.07,
   /** rad/s: the minimum (linear) body turn onto the heading for keyboard input — 45° in ≈ 0.065 s. */
@@ -73,6 +82,11 @@ export const LOCAL = {
   pathSample: 0.1,
   /** Physics resting epsilon: a body rests this far above its support (core/physics EPS). */
   restEps: 0.001,
+  /** m: the assassination snapTo is refused beyond this ground-plane distance (v4.1); upward, above
+   *  COMBAT.assassinLevelTolerance (a behind assassination legitimately snaps a victim's step higher). */
+  snapMaxDist: 4.5,
+  /** m: a hazard return settles no higher than this above the shore / last safe ground it searches around (M-RETURN). */
+  returnMaxRise: 1.0,
   /** Feet at least this far under the surface count as wading (speed × waterSpeedMul, loud). */
   wadeMinDepth: 0.05,
   /** A jump into a climbable face within this angle of its normal climbs even at sprint speed (lead ruling). */
@@ -217,6 +231,8 @@ export const SPEED_CAP = Math.max(MOVE.sprintSpeed + 1.5, MOVE.slideMaxSpeed);
 const STEEP_NY = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 
 /** cos(climbHeadOnDeg), with a 1e-9 tolerance so an exact 30° approach is head-on in every orientation (float rounding). */
+/** The slide attack's anim (shared seam canSlideAttack). */
+const isSlideAttack = (d: MotorDirective): boolean => d.anim?.anim === 'slideAttack';
 const HEAD_ON_COS = Math.cos(LOCAL.climbHeadOnDeg * (Math.PI / 180)) - 1e-9;
 
 type JumpKind = GameEvents['jump']['kind'];
@@ -322,6 +338,11 @@ export class Motor implements MotorView {
   private standTicks = 0;
   /** This grounded stretch has STOOD (standTicks reached 2): walking off its edge keeps coyote time. Reset on landing. */
   private stood = false;
+  /** This step's directive drives the body (an attack: setVelXZ, or an anim with moveScale ≤ 0): no sprint, no skim start,
+   *  no slide / vault / wall run entered from the forced velocity. */
+  private driven = false;
+  /** The SLIDE ATTACK holds the slide's low profile (crouched, no jump) until its directive ends. */
+  private slideAtk = false;
   airJumpAvailable = true;
   airDashAvailable = true;
   private jumpCutArmed = false;
@@ -435,6 +456,8 @@ export class Motor implements MotorView {
   /** MotorView.moveIntent: the world-space unit direction the motor propels toward this step from the keys / stick held
    *  NOW (zero when none) — combat's directional lights read it. */
   moveIntent: { x: number; z: number } = { x: 0, z: 0 };
+  /** MotorView.snapResult: what became of this step's snapTo — 'applied' / 'blocked'; undefined when none was asked. */
+  snapResult: 'applied' | 'blocked' | undefined = undefined;
   /** The facing the release grace holds this step (world yaw), else null. */
   private kbFaceYaw: number | null = null;
   /** This step's move input is digital (keyboard): the faster, linear facing turn applies. */
@@ -449,6 +472,10 @@ export class Motor implements MotorView {
   /** (debug / tests) this airtime's wall history: fresh on every grounded step. */
   get wallHistory(): { runUpUsed: boolean; kicks: number; kickLog: number; baseY: number; standTicks: number } {
     return { runUpUsed: this.jumpRunUpUsed, kicks: this.kicks, kickLog: this.kickLog.length, baseY: this.kickBaseY, standTicks: this.standTicks };
+  }
+  /** MotorView.steepContact: the feet rest on a non-walkable slope this step (the body is about to slide). */
+  get steepContact(): boolean {
+    return !!this.steepN || this.steepSliding;
   }
   get kickCount(): number {
     return this.kicks;
@@ -570,7 +597,8 @@ export class Motor implements MotorView {
    * Teleport and clear every state (respawn / hazard return / POC teleport). Lifts the feet onto the ground and
    * resolves ground support immediately, so the first actionable tick on the ground is a ground action.
    */
-  reset(pos: Vec3, physics: SimContext['physics'] | null, yaw = this.yaw): void {
+  /** `settled`: `pos` is an already validated, settled pose (a hazard return) — placed as is, no second ground placement. */
+  reset(pos: Vec3, physics: SimContext['physics'] | null, yaw = this.yaw, settled = false): void {
     this.clearKeyboard(); // (a respawn / teleport forgets the keyboard history)
     this.pos.x = pos.x;
     this.pos.y = pos.y;
@@ -605,6 +633,7 @@ export class Motor implements MotorView {
     this.freshReset();
     this.standTicks = 0; // (the reset itself refreshed; standing is then counted by groundTick)
     this.stood = true;
+    this.slideAtk = false;
     this.runUp = false;
     this.runSpeed = 0;
     this.climbZone = false;
@@ -663,7 +692,11 @@ export class Motor implements MotorView {
     this.mode = 'air';
     this.modeTime = 0;
     if (physics) {
-      placeOnGround(physics, this.pos, BODY_R);
+      // (M-RETURN 2: a bounded placement — a pose whose footprint corners straddle a wall keeps its own height)
+      if (!settled) {
+        const q = this.placeBounded(this.pos, physics);
+        this.pos.y = q ? q.y : this.centreGround(this.pos, physics); // (refused: onto the ground under the centre)
+      }
       this.placed = true;
       this.resolveSupport(physics);
       if (this.isSafeSpotIn(physics, this.pos)) this.lastSafe = { ...this.pos };
@@ -709,6 +742,12 @@ export class Motor implements MotorView {
 
   // ------------------------------------------------------------------ step
   step(ctx: SimContext, input: InputState, d: MotorDirective = FREE): MotorStepResult {
+    // dodgeNow: dodge this step exactly as if the dodge key had just been pressed (same eligibility, same i-frames)
+    if (d.dodgeNow && !input.pressed.dodge) input = { ...input, pressed: { ...input.pressed, dodge: true } };
+    // an attack drives the body this step: its forced velocity starts no slide / vault / wall run / skim
+    this.driven = !!d.setVelXZ || (!!d.anim && d.moveScale <= 0);
+    // (v4.1: airborne too — no wall run / speed mantle entered from a forced drive, whatever the frame started as)
+    if (this.driven && d.allowParkour) d = { ...d, allowParkour: false };
     this.ctx = ctx;
     this.d = d;
     const dt = ctx.dt;
@@ -755,13 +794,52 @@ export class Motor implements MotorView {
     //   mantle / vault / air dash    | aborts the move → air     | queued, applied on exit    | queued, applied on exit     | never affects
     //   (scripted)                   | (from the valid pose)     |                            | (a zero XZ is not queued)   | scripted moves
     const scripted = this.mode === 'mantle' || this.mode === 'airDash';
-    if (d.snapTo) {
-      const to = { x: d.snapTo.x, y: d.snapTo.y + 0.02, z: d.snapTo.z };
-      if (ctx.physics.isFree(this.bounds(this.height, to))) {
-        if (scripted || ATTACHED.includes(this.mode)) this.detachScripted();
+    this.snapResult = undefined;
+    let phase = d.phaseStep ? this.phaseEnd(d.phaseStep, ctx.physics, ctx) : null;
+    // (v4.3: 'applied' only with REAL displacement — at least minDistance on the ground plane; else nothing moves)
+    if (phase && Math.hypot(phase.x - this.pos.x, phase.z - this.pos.z) < ABILITY.phase.minDistance - 1e-9) phase = null;
+    if (d.phaseStep && !phase) this.snapResult = 'blocked'; // (shortened below minDistance: nothing moves)
+    const snapAsk = phase ?? (d.phaseStep ? null : d.snapTo ?? null);
+    if (snapAsk) {
+      const to = phase ? { ...phase } : { x: snapAsk.x, y: snapAsk.y + 0.02, z: snapAsk.z };
+      // (v4.1) the assassination snap is BOUNDED: never more than LOCAL.snapMaxRise above the feet (it never grants
+      // height), never more than LOCAL.snapMaxDist away on the ground plane; and (as before) the body must fit
+      const bounded = !!phase || (to.y - this.pos.y <= COMBAT.assassinLevelTolerance + 0.02 + 1e-9 && Math.hypot(to.x - this.pos.x, to.z - this.pos.z) <= LOCAL.snapMaxDist + 1e-9);
+      if (!bounded || !ctx.physics.isFree(this.bounds(this.height, to))) this.snapResult = 'blocked'; // (nothing moves: combat refunds)
+      else {
+        this.snapResult = 'applied';
+        if (scripted) this.detachScripted(); // (a mantle / air dash: aborted into the air from the valid pose)
+        else if (ATTACHED.includes(this.mode)) {
+          // ends climb / hang / wall run into 'air' (no re-grab for ledgeRegrabDelay); the velocity is KEPT
+          const v = { ...this.vel };
+          this.detachScripted();
+          this.vel.x = v.x;
+          this.vel.y = v.y;
+          this.vel.z = v.z;
+        }
+        const tx = to.x - this.pos.x;
+        const tz = to.z - this.pos.z;
+        const travel = Math.hypot(tx, tz);
         this.pos.x = to.x;
         this.pos.y = to.y;
         this.pos.z = to.z;
+        // a relocation is not a landing: standing is counted afresh (no wall-budget / double-jump refresh from it)
+        this.standTicks = 0;
+        if (phase) {
+          // (grounded only where the end rests on its support; a phase across a drop ends in the air at its height)
+          const g = ctx.physics.groundHeight(to.x, to.z, to.y + 0.01);
+          if (to.y - g.y > 0.06) {
+            this.grounded = false;
+            this.canCoyote = false;
+            if (this.mode === 'ground' || this.mode === 'slide') this.setMode('air');
+          }
+        }
+        if (travel >= 1) {
+          // a TELEPORT (the PHASE step): carry on along the travel direction at no more than run speed
+          const sp = Math.min(this.speedXZ(), MOVE.runSpeed);
+          this.vel.x = (tx / travel) * sp;
+          this.vel.z = (tz / travel) * sp;
+        }
         if (this.skimming) {
           // an assassination snap ends a water run (no instant re-skim)
           this.skimming = false;
@@ -830,8 +908,8 @@ export class Motor implements MotorView {
     this.updateSprint(k);
     // a STEP directive (a maxSpeed at or below walk speed — the charge pose): the sprint keys do nothing
     const stepMode = d.maxSpeed !== undefined && d.maxSpeed <= MOVE.walkSpeed + 1e-9;
-    if (stepMode) {
-      this.sprintHeld = false;
+    if (stepMode || this.driven) {
+      this.sprintHeld = false; // (a sprint attack ends the sprint: the lunge is combat's)
       this.sprintBrake = false;
     }
     this.dodgeInvulnerable = false;
@@ -938,7 +1016,8 @@ export class Motor implements MotorView {
     if (dt !== undefined) this.lastDt = dt; // the UPCOMING step's dt: jumpBuffered projects through it (S2)
     if (this.placed) return;
     this.placed = true;
-    placeOnGround(ph, this.pos, BODY_R);
+    const q = this.placeBounded(this.pos, ph); // (M-RETURN 2: never lifted up a wall)
+    this.pos.y = q ? q.y : this.centreGround(this.pos, ph);
     this.resolveSupport(ph);
   }
 
@@ -984,6 +1063,12 @@ export class Motor implements MotorView {
     const { input, d } = k;
     if (this.skimming) return this.skimStep(k);
     this.qualifyStanding();
+    if (this.slideAtk) {
+      if (isSlideAttack(d)) return this.slideAttackStep(k);
+      // the attack is over: stand up if there is headroom (else stay crouched — sneaking — until there is)
+      this.slideAtk = false;
+      if (!input.down.sneak) this.tryStand();
+    }
     if (this.jumpPending && d.allowJump && this.tryStand()) {
       this.jump(MOVE.jumpSpeed, 'ground', true);
       return this.airMove(k);
@@ -1008,6 +1093,35 @@ export class Motor implements MotorView {
       return;
     }
     if (d.allowParkour && !this.crouched && this.groundParkour(k)) return;
+    if (this.groundWater()) return;
+    this.groundTick(c);
+  }
+
+  /**
+   * One step of a SLIDE ATTACK (combat drives it): the slide's low profile (crouch height — it still passes under what
+   * the slide passes under), no jump / long jump / slide restart / parkour, and the slide's momentum — combat's setVelXZ
+   * when it sends one (already applied this step), else the slide's own friction along the current direction.
+   */
+  private slideAttackStep(k: Ctl): void {
+    const { d } = k;
+    const dt = this.ctx.dt;
+    this.jumpPending = false;
+    this.crouch();
+    if (!d.setVelXZ) {
+      const sp = this.speedXZ();
+      if (sp > 1e-6) {
+        const f = Math.max(0, sp - MOVE.slideFriction * dt) / sp;
+        this.vel.x *= f;
+        this.vel.z *= f;
+      }
+    }
+    if (d.snapYaw === undefined && this.speedXZ() > 0.5) this.yaw = yawOf(this.vel);
+    this.vel.y = applyGravity(this.vel.y, dt, false, d.gravityScale);
+    const c = this.move(true);
+    if (!this.grounded) {
+      this.leaveGround();
+      return;
+    }
     if (this.groundWater()) return;
     this.groundTick(c);
   }
@@ -1058,6 +1172,8 @@ export class Motor implements MotorView {
    * at the surface plus the vertical path up to it free of solids.
    */
   private canSkim(surfaceY: number): boolean {
+    // a water run starts only from the player's own speed — never from an attack's forced velocity (a running one is kept)
+    if (this.driven) return false;
     if (this.speedXZ() < MOVE.skimMinSpeed || this.skimSpent) return false;
     if (this.skimRun && this.skimT >= MOVE.skimTime - EPS) return false;
     if (this.pos.y < surfaceY - MOVE.skimSurfaceTol) return false;
@@ -1566,6 +1682,14 @@ export class Motor implements MotorView {
   private slideStep(k: Ctl): void {
     const { input, d } = k;
     const dt = this.ctx.dt;
+    // SLIDE ATTACK (canSlideAttack): combat's 'slideAttack' anim ends the slide on this step and hands the body over —
+    // ground mode (an attack mode: no interrupt), still crouched; groundStep keeps the low profile while it lasts
+    if (isSlideAttack(d)) {
+      this.crawling = false;
+      this.slideAtk = true;
+      this.setMode('ground');
+      return this.groundStep(k);
+    }
     if (this.jumpPending && d.allowJump && this.tryStand()) {
       this.crawling = false;
       this.jump(MOVE.slideJumpSpeed, 'ground', true); // long jump: horizontal speed kept
@@ -1578,6 +1702,7 @@ export class Motor implements MotorView {
       return this.dodgeStep(k);
     }
     let speed = this.speedXZ();
+    const startedCrawling = this.crawling; // (the slide branch already steered on the tick the slide becomes a crawl)
     if (!this.crawling) {
       this.slideT += dt;
       if (k.wishMag > 0.1) this.slideYaw = dampAngle(this.slideYaw, yawOf(k.wish), MOVE.slideSteerRate, dt);
@@ -1593,7 +1718,7 @@ export class Motor implements MotorView {
       //  active frames and the recovery; an ordinary crawl keeps its snap to the stick)
       const cut = d.anim?.anim === 'slideAttack';
       if (k.wishMag > 0.1 && !cut) this.slideYaw = yawOf(k.wish);
-      else if (k.wishMag > 0.1 && (d.anim?.time ?? Infinity) < COMBAT.slideAttack.startup - EPS) this.slideYaw = dampAngle(this.slideYaw, yawOf(k.wish), MOVE.slideSteerRate, dt);
+      else if (k.wishMag > 0.1 && startedCrawling && (d.anim?.time ?? Infinity) < COMBAT.slideAttack.startup - EPS) this.slideYaw = dampAngle(this.slideYaw, yawOf(k.wish), MOVE.slideSteerRate, dt);
       speed = MOVE.slideEndSpeed;
       if (this.canStand()) return this.endSlide(k);
     }
@@ -1996,15 +2121,31 @@ export class Motor implements MotorView {
     const path = this.mantlePath;
     const to = path[path.length - 1];
     if (t >= 1 - EPS) {
-      if (!this.ctx.physics.isFree(this.bounds(this.mantleH, to))) return this.abortMantle(); // something moved in
-      if (this.inHazard(this.bounds(this.mantleH, to))) return this.abortMantle(); // (D2: a hazard over the landing)
-      if (this.occupied(to, this.mantleH)) return this.abortMantle(); // … or a living body stepped onto the landing
+      // (R8: a rejected RAISED destination rolls back to the approach side — never left up near the landing)
+      const raised = !this.vaulting && path.length > 0 && to.y > path[0].y + 0.3;
+      if (!this.ctx.physics.isFree(this.bounds(this.mantleH, to))) return this.abortMantle(raised); // something moved in
+      if (this.inHazard(this.bounds(this.mantleH, to))) return this.abortMantle(raised); // (D2: a hazard over the landing)
+      if (this.occupied(to, this.mantleH)) return this.abortMantle(raised); // … or a living body stepped onto the landing
+      {
+        // the SETTLED pose (onto the current support) must be free, unoccupied and outside every hazard too
+        const sup0 = this.standable(to) ? this.supportUnder(to) : null;
+        if (sup0 !== null && to.y - sup0 <= 0.06 + EPS) {
+          const at0 = { x: to.x, y: sup0 + 0.001, z: to.z };
+          const b0 = this.bounds(this.mantleH, at0);
+          if (this.inHazard(b0) || this.occupied(at0, this.mantleH)) return this.abortMantle(true);
+        }
+      }
       this.pos.x = to.x;
       this.pos.y = to.y;
       this.pos.z = to.z;
       this.height = this.mantleH;
       this.crouched = this.mantleH < STAND_HEIGHT;
       const keep = this.vaulting || k.stick.y > 0.5 || k.wishMag > 0.5;
+      const wasVault = this.vaulting;
+      const start = path[0];
+      // (R7) the COMPLETION tick validates the support too: a mantle whose landing is gone grants no rise — back to the
+      // approach side (unoccupied, outside hazards) or the safe-ground fallback, never finished in the air up there
+      if (!wasVault && to.y > start.y + 0.3 && (this.supportUnder(to) === null || !this.standable(to))) return this.abortMantle(true);
       this.vel.x = keep ? this.mantleExit.x : 0;
       this.vel.z = keep ? this.mantleExit.z : 0;
       this.vel.y = 0;
@@ -2049,7 +2190,7 @@ export class Motor implements MotorView {
     if (!this.ctx.physics.isFree(this.bounds(this.mantleH, p))) return this.abortMantle(); // a (dynamic) solid moved in
     if (this.inHazard(this.bounds(this.mantleH, p))) return this.abortMantle(); // (re-checked: never mantle into a hazard)
     // (D1) the landing's support must still be there: a platform that vanished mid-move gives no rise
-    if (this.supportUnder(to) === null) return this.abortMantle();
+    if (this.supportUnder(to) === null) return this.abortMantle(true); // (back to the approach side: no rise from it)
     this.mantleS = s;
     this.pos.x = p.x;
     this.pos.y = p.y;
@@ -2063,23 +2204,29 @@ export class Motor implements MotorView {
   }
 
   /** The path got blocked mid-move: back to the last free pose, drop the route, resume air physics. */
-  private abortMantle(): void {
+  private abortMantle(approachSide = false): void {
     // the last valid pose may be covered too (a solid sweeping in): walk back along the traversed samples to a pose
-    // that is free NOW; failing that, the validated safe-ground fallback (review S2)
+    // that is free NOW; failing that, the validated safe-ground fallback (review S2). `approachSide`: the landing is
+    // gone or unsafe — back to where the move started (the approach side), so the aborted move grants no rise
     const ph = this.ctx.physics;
-    const free = (q: Vec3) => ph.isFree(this.bounds(this.mantleH, q)) && !this.inHazard(this.bounds(this.mantleH, q)); // (D2)
-    let back: Vec3 | null = free(this.lastValid) ? { ...this.lastValid } : null;
+    // (R7: a candidate must also be unoccupied by a living body; an approach-side return never keeps height above the
+    //  move's start — when the start is covered the fallback is safe ground, not a higher pose on the path)
+    const free = (q: Vec3) => ph.isFree(this.bounds(this.mantleH, q)) && !this.inHazard(this.bounds(this.mantleH, q)) && !this.occupied(q, this.mantleH); // (D2)
+    const startY = this.mantlePath.length ? this.mantlePath[0].y : -Infinity;
+    const low = (q: Vec3) => !approachSide || q.y <= startY + 0.05;
+    let back: Vec3 | null = approachSide && this.mantlePath.length && free(this.mantlePath[0]) ? { ...this.mantlePath[0] } : null;
+    if (!back && low(this.lastValid)) back = free(this.lastValid) ? { ...this.lastValid } : null;
     if (!back && this.mantlePath.length) {
       for (let s = this.mantleS; s >= -EPS && !back; s -= LOCAL.pathSample) {
         const q = this.pathAt(Math.max(0, s));
-        if (free(q)) back = q;
+        if (low(q) && free(q)) back = q;
       }
     }
-    if (!back) back = this.safeReturn(ph); // validated ring / checkpoint / spawn search — never a rejected pose
+    if (!back) back = this.safeReturn(ph, approachSide ? startY + 0.05 : Infinity); // validated search — never a rejected pose
     if (!back) {
-      // nothing validates anywhere (pathological): the designer spawn, placed on the ground
-      back = { ...ph.level.spawns.player };
-      placeOnGround(ph, back, BODY_R);
+      // nothing validates anywhere (R8c): FAIL EXPLICITLY — no placement at a rejected pose; the mantle ends in place as
+      // an ordinary fall from the current pose (gravity takes over)
+      back = { ...this.pos };
     }
     this.pos.x = back.x;
     this.pos.y = back.y;
@@ -2161,55 +2308,145 @@ export class Motor implements MotorView {
   }
 
   /**
-   * STANDABLE support at p: the body's centre over walkable support (a solid top, or terrain with a walkable normal)
-   * within 6 cm below the feet, or at least two of the four footprint corners (≈ a quarter of the footprint) —
-   * a sliver under a toe is collision, not a place to stand.
+   * STANDABLE support at p (R7 / R8 — ONE area rule, no centre-height cut): the support within MOVE.stepHeight below the
+   * feet covers ≥ LOCAL.standMinArea of the footprint (a 2R × 2R square), measured as the UNION of the supporting
+   * regions clipped to the footprint — each part of the footprint counted once:
+   *  - walkable solid tops at least LOCAL.standMinWidth wide in their narrow dimension (a cylinder as its area-equal
+   *    inscribed square), exact rectangle union;
+   *  - walkable terrain by heightfield CELL (a cell counts where its clipped part's height range meets the band and its
+   *    gradient is walkable; cells finer than LOCAL.standBlock are judged in blocks that must be walkable throughout),
+   *    grouped into 4-connected PATCHES — a patch narrower than standMinWidth in either axis contributes nothing.
+   * Slivers, rails, stacked trims, needles and aliasing ridges are not floors; stairs (any seam), slopes up to the walk
+   * limit, broad banks, beams ≥ 0.12 m, perches and decks are.
    */
   private standable(p: Vec3): boolean {
     const ph = this.ctx.physics;
-    /** The walkable support id under (x, z) within 6 cm below the feet (a solid's id, −1 terrain), else null. */
-    const at = (x: number, z: number): number | null => {
-      const g = ph.groundHeight(x, z, p.y + 0.05);
-      if (p.y - g.y > 0.06) return null;
-      if (g.solid) return g.solid.id;
-      return ph.terrain.normal(x, z).y >= STEEP_NY ? -1 : null;
-    };
-    // TERRAIN (R6 M1): grounded on walkable terrain per the solver — its support is the highest uphill footprint
-    // sample, so the centre sample sits below the feet on any slope — is standing (never the steep slide)
-    if (this.grounded && this.groundSolid === null && !this.steepN && !this.steepSliding && ph.terrain.normal(p.x, p.z).y >= STEEP_NY && Math.abs(p.y - this.pos.y) < 1e-6 && p.y - this.footprintTerrain(p.x, p.z) <= 0.06)
-      return true; // (… and the terrain really is the support: the feet on its highest footprint sample)
-    // STAIRS (R6 M2): contiguous walkable treads count as one support — a solid top within stepHeight below the feet
-    // that touches / overlaps (in plan) the solid the body stands on is the same surface (separate slivers do not touch)
-    const S = this.grounded && Math.abs(p.y - this.pos.y) < 1e-6 ? this.groundSolid : null;
-    const touches = (o: Solid): boolean =>
-      !!S && (o === S || (o.box.min.x <= S.box.max.x + 0.02 && o.box.max.x >= S.box.min.x - 0.02 && o.box.min.z <= S.box.max.z + 0.02 && o.box.max.z >= S.box.min.z - 0.02 && Math.abs(o.box.max.y - S.box.max.y) <= MOVE.stepHeight + 1e-6));
-    const tread = (x: number, z: number): number | null => {
-      if (!S) return null;
-      const g = ph.groundHeight(x, z, p.y + 0.05);
-      return g.solid && p.y - g.y <= MOVE.stepHeight + 0.06 && touches(g.solid) ? S.id : null;
-    };
-    // the CENTRE over walkable support (keeps narrow beams, posts and wall tops)
-    if (at(p.x, p.z) !== null || tread(p.x, p.z) !== null) return true;
-    // else ONE connected surface (one solid, or the terrain) under ≥ 30 % of the footprint area, reaching within half a
-    // radius of the centre — counting corner hits is out (review B2: two narrow strips on one side are not a floor)
     const R = BODY_R;
-    const by = new Map<number, { n: number; near: boolean }>();
-    let total = 0;
-    for (let i = -3; i <= 3; i++)
-      for (let j = -3; j <= 3; j++) {
-        const dx = (i / 3) * R;
-        const dz = (j / 3) * R;
-        if (dx * dx + dz * dz > R * R + 1e-9) continue;
-        total++;
-        const id = at(p.x + dx, p.z + dz) ?? tread(p.x + dx, p.z + dz);
-        if (id === null) continue;
-        const e = by.get(id) ?? { n: 0, near: false };
-        e.n++;
-        if (Math.hypot(dx, dz) <= 0.5 * R + 1e-9) e.near = true;
-        by.set(id, e);
+    const A = 4 * R * R;
+    const lo = p.y - MOVE.stepHeight;
+    const hi = p.y + 0.06;
+    const W = LOCAL.standMinWidth - 1e-9;
+    const x0 = p.x - R, x1 = p.x + R, z0 = p.z - R, z1 = p.z + R;
+    type Rect = [number, number, number, number]; // x0, x1, z0, z1 (clipped to the footprint)
+    const clip = (ax: number, bx: number, az: number, bz: number): Rect | null => {
+      const r: Rect = [Math.max(ax, x0), Math.min(bx, x1), Math.max(az, z0), Math.min(bz, z1)];
+      return r[1] - r[0] > 1e-9 && r[3] - r[2] > 1e-9 ? r : null;
+    };
+    // --- solids: eligible tops, clipped
+    const solids: Rect[] = [];
+    const fp: Box3 = { min: { x: x0, y: lo - 0.01, z: z0 }, max: { x: x1, y: p.y + 0.01, z: z1 } };
+    for (const s of ph.querySolids(fp)) {
+      const b = s.box;
+      if (b.max.y < lo - EPS || b.max.y > p.y + 0.01) continue; // (a top above the feet is an obstacle, not support)
+      let bx0 = b.min.x, bx1 = b.max.x, bz0 = b.min.z, bz1 = b.max.z;
+      if (Math.min(bx1 - bx0, bz1 - bz0) < W) continue; // a sliver / rail / trim: collision, not a floor
+      if (s.shape === 'cylinder') {
+        const cx = (bx0 + bx1) / 2, cz = (bz0 + bz1) / 2;
+        const h = (Math.min(bx1 - bx0, bz1 - bz0) / 2) * Math.sqrt(Math.PI) / 2; // area-equal square half-side
+        bx0 = cx - h; bx1 = cx + h; bz0 = cz - h; bz1 = cz + h;
       }
-    for (const e of by.values()) if (e.near && e.n >= 0.3 * total) return true;
-    return false;
+      const r = clip(bx0, bx1, bz0, bz1);
+      if (r) solids.push(r);
+    }
+    // --- terrain: walkable cells / blocks, then 4-connected patches
+    const terrain: Rect[] = [];
+    if (!this.steepSliding) {
+      const t = ph.terrain;
+      const d = t.data;
+      const cs = d.cellSize;
+      // the judged unit is the heightfield CELL itself (R8c: a 5 cm block's five samples could all hit ridge tops while
+      // the cells between them are floor — every cell is judged on its own, and only valid cells join a patch)
+      const fine = cs < LOCAL.standBlock;
+      const blk = cs;
+      const ox = d.originX;
+      const oz = d.originZ;
+      const i0 = Math.floor((x0 - ox) / blk), i1 = Math.floor((x1 - ox - 1e-9) / blk);
+      const j0 = Math.floor((z0 - oz) / blk), j1 = Math.floor((z1 - oz - 1e-9) / blk);
+      const ni = i1 - i0 + 1, nj = j1 - j0 + 1;
+      const ok = new Uint8Array(ni * nj);
+      const rects: (Rect | null)[] = new Array(ni * nj).fill(null);
+      for (let i = 0; i < ni; i++)
+        for (let j = 0; j < nj; j++) {
+          const r = clip(ox + (i0 + i) * blk, ox + (i0 + i + 1) * blk, oz + (j0 + j) * blk, oz + (j0 + j + 1) * blk);
+          if (!r) continue;
+          if (fine) {
+            // a fine cell is judged at its own four NODES (read straight from the grid) — the whole cell must be support:
+            // every node in the band and the cell's own gradient walkable
+            const ci = Math.min(Math.max(i0 + i, 0), d.cols - 2), cj = Math.min(Math.max(j0 + j, 0), d.rows - 2);
+            const h00 = d.heights[cj * d.cols + ci], h10 = d.heights[cj * d.cols + ci + 1];
+            const h01 = d.heights[(cj + 1) * d.cols + ci], h11 = d.heights[(cj + 1) * d.cols + ci + 1];
+            if (h00 < lo || h00 > hi || h10 < lo || h10 > hi || h01 < lo || h01 > hi || h11 < lo || h11 > hi) continue;
+            const gx = (h10 - h00 + h11 - h01) / (2 * cs), gz = (h01 - h00 + h11 - h10) / (2 * cs);
+            if (1 / Math.sqrt(1 + gx * gx + gz * gz) < STEEP_NY) continue;
+            ok[i * nj + j] = 1;
+            rects[i * nj + j] = r;
+            continue;
+          }
+          const pts = [[r[0], r[2]], [r[1], r[2]], [r[0], r[3]], [r[1], r[3]], [(r[0] + r[1]) / 2, (r[2] + r[3]) / 2]];
+          let mn = Infinity, mx = -Infinity, all = true;
+          for (const [x, z] of pts) {
+            const h = t.height(x, z);
+            mn = Math.min(mn, h);
+            mx = Math.max(mx, h);
+            if (h < lo || h > hi) all = false;
+          }
+          const cx = (r[0] + r[1]) / 2, cz = (r[2] + r[3]) / 2;
+          // a coarse cell meets the band somewhere (real broad ground)
+          void all;
+          const inBand = mx >= lo && mn <= hi;
+          if (!inBand || t.normal(cx, cz).y < STEEP_NY) continue;
+          ok[i * nj + j] = 1;
+          rects[i * nj + j] = r;
+        }
+      const seen = new Uint8Array(ni * nj);
+      for (let k = 0; k < ni * nj; k++) {
+        if (!ok[k] || seen[k]) continue;
+        const comp: number[] = [];
+        const stack = [k];
+        seen[k] = 1;
+        let ax = Infinity, bx = -Infinity, az = Infinity, bz = -Infinity;
+        while (stack.length) {
+          const c = stack.pop()!;
+          comp.push(c);
+          const r = rects[c]!;
+          ax = Math.min(ax, r[0]); bx = Math.max(bx, r[1]); az = Math.min(az, r[2]); bz = Math.max(bz, r[3]);
+          const ci = Math.floor(c / nj), cj = c % nj;
+          for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const a = ci + di, bb = cj + dj;
+            if (a < 0 || a >= ni || bb < 0 || bb >= nj) continue;
+            const n = a * nj + bb;
+            if (ok[n] && !seen[n]) {
+              seen[n] = 1;
+              stack.push(n);
+            }
+          }
+        }
+        if (bx - ax < W || bz - az < W) continue; // a patch narrower than standMinWidth: not a floor
+        for (const c of comp) terrain.push(rects[c]!);
+      }
+    }
+    // --- the union, each part once (terrain cells never overlap each other; solids may overlap anything)
+    let area = 0;
+    for (const r of terrain) area += (r[1] - r[0]) * (r[3] - r[2]);
+    if (solids.length) {
+      const xs = [...new Set(solids.flatMap((r) => [r[0], r[1]]))].sort((a, b) => a - b);
+      const zs = [...new Set(solids.flatMap((r) => [r[2], r[3]]))].sort((a, b) => a - b);
+      for (let i = 0; i + 1 < xs.length; i++)
+        for (let j = 0; j + 1 < zs.length; j++) {
+          const cx = (xs[i] + xs[i + 1]) / 2, cz = (zs[j] + zs[j + 1]) / 2;
+          if (!solids.some((r) => cx > r[0] && cx < r[1] && cz > r[2] && cz < r[3])) continue;
+          const cell = (xs[i + 1] - xs[i]) * (zs[j + 1] - zs[j]);
+          // (already counted as terrain? subtract the overlap so the footprint part counts once)
+          let over = 0;
+          for (const r of terrain) {
+            const w = Math.min(xs[i + 1], r[1]) - Math.max(xs[i], r[0]);
+            const h = Math.min(zs[j + 1], r[3]) - Math.max(zs[j], r[2]);
+            if (w > 0 && h > 0) over += w * h;
+          }
+          area += cell - over;
+        }
+    }
+    return area >= LOCAL.standMinArea * A - 1e-9;
   }
 
   /** The support height under the CENTRE of p (≤ 6 cm below the feet), else null. */
@@ -2853,6 +3090,53 @@ export class Motor implements MotorView {
     return true;
   }
 
+  /** Pick 2 / v4.8 / v4.10: does the body's footprint at feet `q`, grown by `grow`, touch fire that burns the player?
+   *  (per hostile patch: patchBurns) */
+  private fireBurns(ctx: SimContext, q: Vec3, grow: number, exempt?: ReadonlySet<number>): boolean {
+    // per hostile patch, against the footprint grown by `grow` — or by 0 for a patch in `exempt` (v4.9: the patches he
+    // started in)
+    return fireField(ctx.physics).views().some((v) => this.patchBurns(ctx, v, q, exempt?.has(v.id) ? 0 : grow));
+  }
+  /**
+   * v4.9 / v4.10: does hostile patch `v` burn the footprint at feet `q` grown by `grow`? The field's own rule per point
+   * (within the radius, inside the height band, and DRY — water deeper than FIRE.waterDepth puts that point out), and
+   * the patch is unsafe if ANY point of the grown footprint inside it is dry. Sampled: the centre, the four corners,
+   * the four edge midpoints and the point nearest the patch centre; when every one of those inside the patch is
+   * submerged (it might still hide a dry point between them), a 5 cm grid over the grown footprint decides — only a
+   * fully submerged overlap is safe.
+   */
+  private patchBurns(ctx: SimContext, v: FireZoneView, q: Vec3, grow: number): boolean {
+    if (v.faction === 'player' || q.y < v.pos.y - FIRE.below || q.y > v.pos.y + FIRE.height) return false;
+    const r = BODY_R + grow;
+    const nx = Math.min(q.x + r, Math.max(q.x - r, v.pos.x));
+    const nz = Math.min(q.z + r, Math.max(q.z - r, v.pos.z));
+    if (Math.hypot(nx - v.pos.x, nz - v.pos.z) > v.radius) return false; // (no overlap at all)
+    const inside = (x: number, z: number) => Math.hypot(x - v.pos.x, z - v.pos.z) <= v.radius;
+    const dry = (x: number, z: number) => {
+      const w = ctx.physics.waterAt(x, z);
+      return !(w && w.depth > FIRE.waterDepth);
+    };
+    const named: [number, number][] = [[nx, nz], [q.x, q.z]];
+    for (const sx of [-1, 0, 1]) for (const sz of [-1, 0, 1]) if (sx || sz) named.push([q.x + sx * r, q.z + sz * r]);
+    for (const [x, z] of named) if (inside(x, z) && dry(x, z)) return true;
+    // every named point inside the patch is submerged: establish that the whole overlap is (a 5 cm grid)
+    const n = Math.max(2, Math.ceil((2 * r) / 0.05));
+    for (let i = 0; i <= n; i++)
+      for (let j = 0; j <= n; j++) {
+        const x = q.x - r + (2 * r * i) / n;
+        const z = q.z - r + (2 * r * j) / n;
+        if (inside(x, z) && dry(x, z)) return true;
+      }
+    return false;
+  }
+  /** v4.8: the feet height the five-point footprint would settle at below `p` (the highest support under it). */
+  private footLandY(ph: SimContext['physics'], p: Vec3): number {
+    const fr = BODY_R * 0.9;
+    let y = -Infinity;
+    for (const [ox, oz] of [[0, 0], [-fr, -fr], [fr, -fr], [-fr, fr], [fr, fr]]) y = Math.max(y, ph.groundHeight(p.x + ox, p.z + oz, p.y + 0.01).y);
+    return y + LOCAL.restEps;
+  }
+
   /** Mantle onto a ledge along a validated collision-free path; false (nothing changes) when no path fits. */
   /**
    * A living body (enemy, dummy…) stands where a vault / mantle would land: centres closer than the two radii (review:
@@ -2967,8 +3251,10 @@ export class Motor implements MotorView {
       const beyond = { ...this.pos };
       beyond[ax] = far + s * (BODY_R + 0.05);
       beyond.y = ph.groundHeight(beyond.x, beyond.z, top + 0.05).y;
+      const y0 = beyond.y;
       placeOnGround(ph, beyond, BODY_R, 0.5);
-      if (beyond.y >= this.pos.y - 1.5) cands.push(beyond);
+      // (M-RETURN audit: never a landing the footprint placement lifted up a wall)
+      if (beyond.y >= this.pos.y - 1.5 && beyond.y - y0 <= MOVE.stepHeight + 1e-9) cands.push(beyond);
     }
     const onTop = { ...this.pos, y: top + 0.01 };
     onTop[ax] = face + s * (BODY_R + 0.05);
@@ -3204,30 +3490,57 @@ export class Motor implements MotorView {
    * MOVE.safeReturnRadius), then the last safe ground and its rings, then the checkpoint, then the level spawn — each
    * accepted only at its settled, validated pose. Null when nothing anywhere validates.
    */
-  safeReturn(ph: SimContext['physics']): Vec3 | null {
-    const cands: Vec3[] = [];
-    const around = (base: Vec3) => {
-      cands.push({ ...base });
-      for (let r = 0.5; r <= MOVE.safeReturnRadius + 1e-9; r += 0.5) {
-        const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
-        for (let i = 0; i < n; i++) {
-          const a = (i / n) * Math.PI * 2;
-          const x = base.x + Math.cos(a) * r;
-          const z = base.z + Math.sin(a) * r;
-          cands.push({ x, y: ph.groundHeight(x, z, base.y + 1.5).y, z });
+  safeReturn(ph: SimContext['physics'], capY = Infinity, anchorsIgnoreBodies = false): Vec3 | null {
+    // M-RETURN: a return goes to the bank the player came from, never UP — every candidate around the shore / the last
+    // safe ground settles no more than LOCAL.returnMaxRise above that base (and placedSafe refuses any candidate the
+    // footprint placement would lift more than a step: a footprint straddling a wall is rejected, not raised)
+    // (M-RETURN 3: the checkpoint and the spawn are searched AROUND too — an authored point straddling a cliff edge is
+    //  replaced by a nearby pose physics accepts; M-RETURN 4/5: an authored base is first normalised to the ground
+    //  supporting its CENTRE, so the rise cap is measured from there. One search — no refinement, no retry: a level
+    //  whose spawn / checkpoints are valid standing poses always validates here)
+    this.returnSearches++;
+    const anchors: Vec3[] = [];
+    if (this.checkpoint) anchors.push({ ...this.checkpoint, y: this.centreGround(this.checkpoint, ph) });
+    const sp = ph.level.spawns.player;
+    anchors.push({ ...sp, y: this.centreGround(sp, ph) });
+    const bases: Vec3[] = [{ ...this.shore }, { ...this.lastSafe }, ...anchors];
+    // (M-RETURN 5: never a pose at or under the level's kill cutoff — the same `bounds.min.y + 2` the Player kills at)
+    const floor = ph.level.bounds.min.y + 2;
+    let bodies = true;
+    const tryAt = (c: Vec3, maxY: number): Vec3 | null => {
+      const placed = this.placedSafe(c, ph);
+      // (R8: never onto a living body; a caller's height cap — a mantle rollback never ends above the move's start)
+      return placed && placed.y > floor && placed.y <= Math.min(maxY, capY) + 1e-9 && !(bodies && this.occupied(placed, STAND_HEIGHT)) ? placed : null;
+    };
+    const search = (list: Vec3[]): Vec3 | null => {
+      for (const base of list) {
+        const maxY = base.y + LOCAL.returnMaxRise;
+        const hit = tryAt({ ...base }, maxY);
+        if (hit) return hit;
+        for (let r = 0.5; r <= MOVE.safeReturnRadius + 1e-9; r += 0.5) {
+          const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
+          for (let i = 0; i < n; i++) {
+            const a = (i / n) * Math.PI * 2;
+            const x = base.x + Math.cos(a) * r;
+            const z = base.z + Math.sin(a) * r;
+            const h = tryAt({ x, y: ph.groundHeight(x, z, base.y + 1.5).y, z }, maxY);
+            if (h) return h;
+          }
         }
       }
+      return null;
     };
-    around(this.shore);
-    around(this.lastSafe);
-    if (this.checkpoint) cands.push({ ...this.checkpoint });
-    cands.push({ ...ph.level.spawns.player });
-    for (const c of cands) {
-      const placed = this.placedSafe(c, ph);
-      if (placed) return placed;
-    }
-    return null;
+    const free = search(bases);
+    if (free || !anchorsIgnoreBodies) return free;
+    // M-RETURN 6: occupancy by a living body never invalidates an AUTHORED anchor (checkpoint, spawn) — with no free pose
+    // anywhere, the anchors (and their rings) are taken ignoring bodies; ordinary separation parts them (the player is in
+    // his hurt-invulnerability window). Lethal only when no pose is valid ignoring bodies.
+    bodies = false;
+    return search(anchors);
   }
+
+  /** How many safe-return searches this motor has run (tests: a failed return searches once, never every tick). */
+  returnSearches = 0;
 
   /**
    * The box tested against 'deepWater' hazard zones (M4). Normally the body; while swimming or sunk in deep water (not
@@ -3248,9 +3561,357 @@ export class Motor implements MotorView {
 
   /** Where a reset at `c` would place the feet (placeOnGround), if that placed pose is a safe spot; else null. */
   placedSafe(c: Vec3, ph: SimContext['physics']): Vec3 | null {
+    const p = this.placeBounded(c, ph);
+    // (M-RETURN 2: when the bound refuses the lift, the pose is judged where it actually STANDS — on the centre's ground)
+    const s = this.safePose(ph, p ?? { ...c, y: this.centreGround(c, ph) });
+    // (M-RETURN 3: accepted only where the normal collision solver leaves it — one idle physics step must not move it)
+    return s && this.settles(s, ph) ? s : null;
+  }
+
+  /**
+   * The PHASE step's end pose (v4.1, PlayerDirective.phaseStep, ABILITY.phase), or null when it is shortened below
+   * minDistance. Travel is HORIZONTAL along `dir`, at most `distance`, the whole body swept in pathSample steps: the first
+   * solid or kill-volume face ends it at the last free point. It never grants height: grounded, the path follows
+   * WALKABLE ground (a rise steeper than the walk limit or a step above stepHeight ends it like a wall; ground falling
+   * away by more than snapDown is crossed at the current height); airborne, the feet keep their height. Living bodies
+   * are passed through, but the end is never inside one (shortened to contact − 0.1 m); the end needs standable,
+   * hazard-free ground within safeDrop below it (else shortened to the last point that has it). Pick 2: the end is
+   * never on BURNING ground lit by the other side (shared fireField): the body's footprint grown by PHASE_FIRE_CLEARANCE
+   * touches no hostile patch — a step ACROSS fire onto clear ground is fine (the far end is tried first), a step into
+   * fire stops short; when he STARTS in fire any end out of it will do (no standoff); his own side's fire never counts.
+   */
+  private phaseEnd(dir: { x: number; z: number }, ph: SimContext['physics'], ctx?: SimContext): Vec3 | null {
+    const A = ABILITY.phase;
+    const l = Math.hypot(dir.x, dir.z);
+    if (!(l > 1e-6)) return null;
+    const ux = dir.x / l, uz = dir.z / l;
+    const h = this.height;
+    const ground = this.grounded && (this.mode === 'ground' || this.mode === 'slide' || this.mode === 'dodge');
+    const step = LOCAL.pathSample;
+    const fr = BODY_R * 0.9; // (the five-point footprint physics stands on — walking's support rule)
+    const FOOT = [[0, 0], [-fr, -fr], [fr, -fr], [-fr, fr], [fr, fr]];
+    const path: { p: Vec3; s: number }[] = [];
+    let prev = { ...this.pos };
+    // v4.4: once the path loses walkable support (ground falling away beyond snapDown) its height is FIXED for the rest
+    // of the sweep — no step-up onto a far face (a far deck at the same height or lower is a valid end; higher: a wall)
+    let floating = !ground;
+    for (let s = step; s <= A.distance + 1e-9; s += step) {
+      const q = { x: this.pos.x + ux * s, y: prev.y, z: this.pos.z + uz * s };
+      if (!floating) {
+        // v4.2: FOOTPRINT-aware support (the leading corners meet a ramp, kerb, step or stair before the centre does);
+        // when the body's box itself meets a riser first, the step-up walking uses (≤ stepHeight, walkable, head room)
+        const reach = prev.y + MOVE.stepHeight + 0.01;
+        const support = (pts: number[][]) => {
+          let top = -Infinity;
+          let walk = true;
+          for (const [dx, dz] of pts) {
+            const g = ph.groundHeight(q.x + dx, q.z + dz, reach);
+            if (g.y > top) {
+              top = g.y;
+              walk = !!g.solid || ph.terrain.normal(q.x + dx, q.z + dz).y >= STEEP_NY;
+            }
+          }
+          return { top, walk };
+        };
+        let { top, walk } = support(FOOT);
+        if (!ph.isFree(this.bounds(h, { ...q, y: Math.max(top + LOCAL.restEps, prev.y - MOVE.snapDown) }))) {
+          const er = BODY_R - 0.002;
+          const box = support([[-er, -er], [er, -er], [-er, er], [er, er], [0, er], [0, -er], [er, 0], [-er, 0]]);
+          if (box.top > top) ({ top, walk } = box);
+        }
+        const rise = top - prev.y;
+        if (rise > MOVE.stepHeight + 1e-9 || (rise > 0.01 && !walk)) break; // a rise it could not walk
+        if (rise >= -MOVE.snapDown) q.y = Math.max(top + LOCAL.restEps, prev.y - MOVE.snapDown); // follow the ground
+        else floating = true; // (ground falling away further: crossed at the current height, from here on)
+      }
+      // CONTINUOUS sweep (v4.2; v4.4: by the actual time of overlap): the body's box moved over the whole segment at the
+      // higher of the two heights (a step up lifts in place, a step down drops at the far end) — a solid or kill volume
+      // narrower than the sample spacing cannot be skipped, and a corner passed diagonally is not hit by mistake
+      const b = this.bounds(h, q);
+      const yy = Math.max(prev.y, q.y);
+      const lift = this.bounds(h, { x: prev.x, y: yy, z: prev.z });
+      if (!ph.isFree(lift) || ph.inZone(lift, 'killVolume')) break;
+      if (!ph.isFree(b) || ph.inZone(b, 'killVolume') || !this.sweepClear(prev.x, prev.z, q.x, q.z, yy, h)) {
+        // v4.5: stopped by a solid / kill volume inside this segment — end at its first contact (bisected to < 1 mm
+        // along the segment at the segment's height), not at the previous sample
+        let lo = 0;
+        let hiF = 1;
+        const L = Math.hypot(q.x - prev.x, q.z - prev.z);
+        const pt = (f: number) => ({ x: prev.x + (q.x - prev.x) * f, y: yy, z: prev.z + (q.z - prev.z) * f });
+        while ((hiF - lo) * L > 0.0005) {
+          const mid = (lo + hiF) / 2;
+          const m = pt(mid);
+          const mb = this.bounds(h, m);
+          if (ph.isFree(mb) && !ph.inZone(mb, 'killVolume') && this.sweepClear(prev.x, prev.z, m.x, m.z, yy, h)) lo = mid;
+          else hiF = mid;
+        }
+        if (lo * L > 1e-4) path.push({ p: pt(lo), s: s - step + lo * L });
+        break;
+      }
+      path.push({ p: q, s });
+      prev = q;
+    }
+    if (!path.length) return null;
+    const last = path[path.length - 1].s;
+    /** The pose at travel distance t along the path (linear between samples). */
+    const poseAt = (t: number): Vec3 => {
+      if (t >= last) return { ...path[path.length - 1].p };
+      let a: { p: Vec3; s: number } = { p: this.pos, s: 0 };
+      for (const n of path) {
+        if (n.s >= t) {
+          const f = (t - a.s) / (n.s - a.s);
+          return { x: a.p.x + (n.p.x - a.p.x) * f, y: a.p.y + (n.p.y - a.p.y) * f, z: a.p.z + (n.p.z - a.p.z) * f };
+        }
+        a = n;
+      }
+      return { ...path[path.length - 1].p };
+    };
+    const STANDOFF = 0.1;
+    /** A living body within the stand-off AHEAD of t along the path (contact − 0.1 m), sampled finer than any body. */
+    const crowded = (t: number) => {
+      for (let k = 0; k <= 4; k++) {
+        const u = Math.min(last, t + ((STANDOFF - 1e-4) * k) / 4);
+        if (this.occupied(poseAt(u), h)) return true;
+        if (u >= last) break;
+      }
+      return false;
+    };
+    // pick 2 / v4.8 / v4.9: hostile fire at the END — the footprint grown by PHASE_FIRE_CLEARANCE (≥ 0 when he started
+    // in fire) at the ground under the centre, at the feet as placed, and at the footprint's landing below them; an
+    // AIRBORNE end is validated at that end and the landing column directly below it — where his own air speed carries
+    // him AFTER the step is his own jump (ballistic), not the step's. The resolved step is never rewound (v4.9: contact
+    // state, events and resources come from the published pose). KNOWN BOUNDARY: the fire state is as of this actor's
+    // turn in the step (a patch a LATER actor lights on this very tick is not seen).
+    // (v4.9: the patches he STARTED in only need the end clear of them (≥ 0); every other one keeps the full clearance)
+    const startIn = new Set<number>();
+    if (ctx) for (const v of fireField(ph).views()) if (this.patchBurns(ctx, v, this.pos, 0)) startIn.add(v.id);
+    const burning = (q: Vec3): boolean => (ctx ? this.fireBurns(ctx, q, PHASE_FIRE_CLEARANCE, startIn) : false);
+    /** Standable, hazard-free ground within safeDrop below p (SETTLED feet compared), never deep water nor fire. */
+    const endOk = (p: Vec3) => {
+      const g = ph.groundHeight(p.x, p.z, p.y + 0.01);
+      const land = { x: p.x, y: g.y + LOCAL.restEps, z: p.z };
+      if (p.y - land.y > A.safeDrop + 1e-9) return false;
+      if (!this.standable(land)) return false;
+      if (this.inHazard(this.bounds(STAND_HEIGHT, land)) || this.inHazard(this.bounds(h, p))) return false;
+      // (pick 2 / v4.8: never onto hostile burning ground — as placed, and as it would settle)
+      if (burning(land) || burning(p) || burning({ x: p.x, y: this.footLandY(ph, p), z: p.z })) return false;
+      const w = ph.waterAt(land.x, land.z);
+      return !(w && w.depth >= MOVE.shallowDepth && land.y < w.surfaceY); // never ends in deep water
+    };
+    for (let i = path.length - 1; i >= 0; i--) {
+      const { p, s } = path[i];
+      if (s < A.minDistance - 1e-9) return null;
+      if (this.occupied(p, h)) continue; // (inside a body: further back)
+      if (crowded(s)) {
+        // the exact contact point ahead of s (bisection), then the end at contact − 0.1 m
+        let lo = s;
+        let hi = Math.min(last, s + STANDOFF);
+        for (let k = 0; k < 14; k++) {
+          const mid = (lo + hi) / 2;
+          if (this.occupied(poseAt(mid), h)) hi = mid;
+          else lo = mid;
+        }
+        const t = hi - STANDOFF;
+        if (t < A.minDistance - 1e-9) return null;
+        const q = poseAt(t);
+        if (!this.occupied(q, h) && !crowded(t) && endOk(q)) return q;
+        continue;
+      }
+      if (endOk(p)) return { ...p };
+    }
+    return null;
+  }
+
+  /**
+   * v4.4: the body box (radius BODY_R, height h, feet at y) moved STRAIGHT and horizontally from (ax, az) to (bx, bz)
+   * touches no solid, no kill volume and no terrain — judged by the actual time of overlap per candidate (the swept
+   * AABB: overlap on every axis at the same time; the enclosing box only FINDS candidates). v4.5: a ROUND solid by the
+   * exact time the body's box meets its circle (the body centre's path against the rectangle rounded by the circle's
+   * radius); TERRAIN by traversing the heightfield cells each of the five footprint paths crosses and taking the exact
+   * maximum of the bilinear surface along each piece — nothing narrower than a sample can be skipped.
+   */
+  sweepClear(ax: number, az: number, bx: number, bz: number, y: number, h: number): boolean {
+    const ph = this.ctx.physics;
+    const R = BODY_R;
+    const dx = bx - ax;
+    const dz = bz - az;
+    const enc: Box3 = { min: { x: Math.min(ax, bx) - R, y, z: Math.min(az, bz) - R }, max: { x: Math.max(ax, bx) + R, y: y + h, z: Math.max(az, bz) + R } };
+    const span = (a0: number, d: number, lo: number, hi: number): [number, number] => {
+      // centre(t) = a0 + d·t; the body [c − R, c + R] overlaps (lo, hi) while c − R < hi and c + R > lo
+      if (Math.abs(d) < 1e-12) return a0 - R < hi && a0 + R > lo ? [0, 1] : [1, 0];
+      let t0 = (lo - R - a0) / d;
+      let t1 = (hi + R - a0) / d;
+      if (t0 > t1) [t0, t1] = [t1, t0];
+      return [Math.max(0, t0), Math.min(1, t1)];
+    };
+    /** The time interval [t0, t1] the moving body overlaps box `o` on every axis at once, or null. */
+    const when = (o: Box3): [number, number] | null => {
+      if (o.max.y <= y || o.min.y >= y + h) return null;
+      const [x0, x1] = span(ax, dx, o.min.x, o.max.x);
+      const [z0, z1] = span(az, dz, o.min.z, o.max.z);
+      const t0 = Math.max(x0, z0);
+      const t1 = Math.min(x1, z1);
+      return t0 < t1 ? [t0, t1] : null;
+    };
+    /** The body centre's path (open interval, unclipped) inside |x − cx| < hx, |z − cz| < hz. */
+    const rect = (cx: number, cz: number, hx: number, hz: number): [number, number] => {
+      const ax0 = (lo: number, hi: number, a0: number, d: number): [number, number] => {
+        if (Math.abs(d) < 1e-12) return a0 > lo && a0 < hi ? [-Infinity, Infinity] : [1, 0];
+        const t0 = (lo - a0) / d;
+        const t1 = (hi - a0) / d;
+        return t0 < t1 ? [t0, t1] : [t1, t0];
+      };
+      const [x0, x1] = ax0(cx - hx, cx + hx, ax, dx);
+      const [z0, z1] = ax0(cz - hz, cz + hz, az, dz);
+      return [Math.max(x0, z0), Math.min(x1, z1)];
+    };
+    /** The body centre's path (open interval) inside the circle (px, pz, r). */
+    const disc = (px: number, pz: number, r: number): [number, number] => {
+      const fx = ax - px;
+      const fz = az - pz;
+      const A = dx * dx + dz * dz;
+      const B = 2 * (fx * dx + fz * dz);
+      const C = fx * fx + fz * fz - r * r;
+      if (A < 1e-18) return C < 0 ? [-Infinity, Infinity] : [1, 0];
+      const D = B * B - 4 * A * C;
+      if (D <= 0) return [1, 0];
+      const q = Math.sqrt(D);
+      return [(-B - q) / (2 * A), (-B + q) / (2 * A)];
+    };
+    /** Does the moving body's box ever overlap the round solid (circle-vs-rectangle, the physics' own rule)? */
+    const roundHit = (b: Box3): boolean => {
+      const cx = (b.min.x + b.max.x) / 2;
+      const cz = (b.min.z + b.max.z) / 2;
+      const rc = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
+      // the body box overlaps the circle while its CENTRE is inside the rectangle (half R) rounded by rc — a convex
+      // set, so the path meets it in one interval: the union of its two slabs and four corner discs
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const [t0, t1] of [rect(cx, cz, R + rc, R), rect(cx, cz, R, R + rc), disc(cx - R, cz - R, rc), disc(cx + R, cz - R, rc), disc(cx - R, cz + R, rc), disc(cx + R, cz + R, rc)]) {
+        if (t0 < t1) {
+          lo = Math.min(lo, t0);
+          hi = Math.max(hi, t1);
+        }
+      }
+      return Math.max(lo, 0) < Math.min(hi, 1);
+    };
+    for (const sd of ph.querySolids(enc)) {
+      if (!when(sd.box)) continue;
+      if ((sd as { shape?: string }).shape !== 'cylinder') return false;
+      if (roundHit(sd.box)) return false;
+    }
+    for (const z of ph.level.zones) if (z.kind === 'killVolume' && when(z.box)) return false;
+    // terrain: the five footprint paths (centre + corners at 0.9 R, the physics' clearance samples), cell by cell —
+    // within a cell the bilinear surface along a straight path is a quadratic in t: its exact maximum per piece
+    const T = ph.terrain;
+    const td = T.data;
+    const cs = td.cellSize;
+    const fr = R * 0.9;
+    for (const [ox, oz] of [[0, 0], [-fr, -fr], [fr, -fr], [-fr, fr], [fr, fr]]) {
+      const px = ax + ox;
+      const pz = az + oz;
+      const ts = [0, 1];
+      // breakpoints: every interior grid line, AND both exact clamp coordinates Heightfield.height() uses (origin and
+      // origin + (n − 1.000001)·cell) — beyond a clamp the surface is constant along that axis, so a piece straddling
+      // it is not one quadratic (v4.6)
+      const cross = (p0: number, d: number, g0: number, n: number) => {
+        if (Math.abs(d) < 1e-12) return;
+        const lo = Math.min(p0, p0 + d);
+        const hi = Math.max(p0, p0 + d);
+        const at = (X: number) => {
+          if (X > lo && X < hi) {
+            const t = (X - p0) / d;
+            if (t > 0 && t < 1) ts.push(t);
+          }
+        };
+        at(g0);
+        at(g0 + (n - 1.000001) * cs);
+        for (let k = Math.max(1, Math.ceil((lo - g0) / cs)); k <= n - 2 && g0 + k * cs < hi; k++) at(g0 + k * cs);
+      };
+      cross(px, dx, td.originX, td.cols);
+      cross(pz, dz, td.originZ, td.rows);
+      ts.sort((a, b) => a - b);
+      const hAt = (t: number) => T.height(px + dx * t, pz + dz * t);
+      for (let i = 0; i + 1 < ts.length; i++) {
+        const t0 = ts[i];
+        const t1 = ts[i + 1];
+        if (t1 - t0 < 1e-12) continue;
+        const f0 = hAt(t0);
+        const f1 = hAt(t1);
+        const tm = (t0 + t1) / 2;
+        const fm = hAt(tm);
+        let top = Math.max(f0, f1, fm);
+        const w = (t1 - t0) / 2;
+        const qa = (f0 + f1 - 2 * fm) / (2 * w * w);
+        const qb = (f1 - f0) / (2 * w);
+        if (qa < -1e-12) {
+          const tv = tm - qb / (2 * qa);
+          if (tv > t0 && tv < t1) top = Math.max(top, fm - (qb * qb) / (4 * qa));
+        }
+        if (y < top - 0.001) return false; // (the physics EPS)
+      }
+    }
+    return true;
+  }
+
+  /**
+   * v4.2: a clear pose for the end of a wedged still Phase — `stored` (the last pose during it that overlapped no body)
+   * re-validated NOW (free, supported within snapDown, out of hazards and deep water, no living body), else the nearest
+   * such pose within 1.5 m; each reached by a swept straight line from where he is. Null: stay (separation works).
+   */
+  unwedgeTarget(stored: Vec3 | null): Vec3 | null {
+    const ph = this.ctx.physics;
+    const clear = (at: Vec3): Vec3 | null => {
+      const g = ph.groundHeight(at.x, at.z, at.y + MOVE.stepHeight);
+      if (!Number.isFinite(g.y) || at.y - g.y > MOVE.snapDown + 0.05) return null;
+      const p = { x: at.x, y: g.y + LOCAL.restEps, z: at.z };
+      const b = this.bounds(STAND_HEIGHT, p);
+      if (!ph.isFree(b) || this.inHazard(b) || this.occupied(p, STAND_HEIGHT)) return null;
+      const w = ph.waterAt(p.x, p.z);
+      if (w && w.depth >= MOVE.shallowDepth && p.y < w.surfaceY) return null;
+      return p;
+    };
+    // (v4.4: every rollback is a CONTINUOUS sweep of the real body, and never longer than 1.5 m — the cached pose too)
+    const swept = (to: Vec3) =>
+      Math.hypot(to.x - this.pos.x, to.z - this.pos.z) <= 1.5 + 1e-9 && this.sweepClear(this.pos.x, this.pos.z, to.x, to.z, Math.max(this.pos.y, to.y), STAND_HEIGHT);
+    if (stored) {
+      const v = clear(stored);
+      if (v && swept(v)) return v;
+    }
+    for (let r = 0.1; r <= 1.5 + 1e-9; r += 0.1) {
+      const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.1));
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        const v = clear({ x: this.pos.x + Math.cos(a) * r, y: this.pos.y, z: this.pos.z + Math.sin(a) * r });
+        if (v && swept(v)) return v;
+      }
+    }
+    return null;
+  }
+
+  /** One idle physics step from `p` (standing body, zero velocity, grounded) leaves it within the rest epsilon. */
+  settles(p: Vec3, ph: SimContext['physics']): boolean {
+    const body = { pos: { ...p }, vel: { x: 0, y: 0, z: 0 }, radius: BODY_R, height: STAND_HEIGHT };
+    ph.moveAndCollide(body, FIXED_DT, { wasGrounded: true, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    return Math.abs(body.pos.y - p.y) <= LOCAL.restEps + 0.002 && Math.hypot(body.pos.x - p.x, body.pos.z - p.z) <= 0.002;
+  }
+
+  /**
+   * placeOnGround with a bound (M-RETURN): the footprint placement raises the feet to the highest terrain under its
+   * corners — unbounded, so a pose beside a cliff would land on its top. Null when it would lift the feet more than
+   * MOVE.stepHeight above `c` (the footprint straddles a wall: rejected, not raised).
+   */
+  placeBounded(c: Vec3, ph: SimContext['physics']): Vec3 | null {
     const p = { ...c };
     placeOnGround(ph, p, BODY_R);
-    return this.safePose(ph, p);
+    // (the lift is measured from the ground under the CENTRE — an authored pose below the ground still rises onto it)
+    return p.y - this.centreGround(c, ph) > MOVE.stepHeight + 1e-9 ? null : p;
+  }
+
+  /** The feet height on the ground under the centre of `c` (reach 1.5 m up, as placeOnGround), never below `c`. */
+  centreGround(c: Vec3, ph: SimContext['physics']): number {
+    const g = ph.groundHeight(c.x, c.z, c.y + 1.5).y;
+    return Math.max(c.y, g + 0.01);
   }
 
   isSafeSpot(pos: Vec3): boolean {
@@ -3709,6 +4370,25 @@ export class Motor implements MotorView {
       if (this.mode === 'swim' && l > MOVE.swimSpeed) {
         x *= MOVE.swimSpeed / l;
         z *= MOVE.swimSpeed / l;
+      }
+      // (v4.1: a SPRINT-ATTACK drive is capped at sprint speed on unsupported travel — off a ledge it never outruns a
+      //  sprint; other combat impulses are not capped)
+      const unsupported = () => {
+        // v4.2: the ACTUAL destination's support — the five-point footprint there (what physics stands it on) within
+        // snapDown of the feet, not a projected slope allowance (a 0.31–0.5 m deck edge passed that); stairs down
+        // (one riser ≤ snapDown under the footprint) stay supported travel
+        // (airborne already — off the ledge, descending onto the ground below — is unsupported travel too)
+        if (!wasGrounded) return true;
+        const dt = this.ctx.dt;
+        const fr = BODY_R * 0.9;
+        let top = -Infinity;
+        for (const [dx, dz] of [[0, 0], [-fr, -fr], [fr, -fr], [-fr, fr], [fr, fr]])
+          top = Math.max(top, this.ctx.physics.groundHeight(this.pos.x + x * dt + dx, this.pos.z + z * dt + dz, this.pos.y + 0.05).y);
+        return this.pos.y - LOCAL.restEps - top > MOVE.snapDown + 1e-6; // (settled feet: a riser of exactly snapDown is a step)
+      };
+      if (d.anim?.anim === 'sprintAttack' && l > MOVE.sprintSpeed && unsupported()) {
+        x *= MOVE.sprintSpeed / l;
+        z *= MOVE.sprintSpeed / l;
       }
       this.vel.x = x;
       this.vel.z = z;

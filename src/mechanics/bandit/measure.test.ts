@@ -2,10 +2,14 @@
 // brief demands (spam loses, skill wins, the encounter's squad spacing holds). MEASURE=1 runs 40 seeds per bot and
 // asserts the boss-one DESIGN gates (GATE below). The reading bots (skilled, decent, camper) press the sword in the
 // kit's rhythm; the spammer mashes. Run it with --maxWorkers=1.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BANDIT_KING } from '../shared/tuning';
 import { fight, type BotKind, type FightResult } from './bots';
 import { CONTACT_STATS } from './common';
+
+// CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
+// time in the bandit suite (2.6 s) — instead of vitest's 5 s default; tests that set their own budget keep it
+vi.setConfig({ testTimeout: 30_000 });
 
 const MEASURE = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE === '1';
 /** MEASURE: the 40-fight cohorts (seeds 1–40) the K6 tuning was set from; always on: a 3-seed subset. */
@@ -38,13 +42,22 @@ function summary(name: string, rs: FightResult[]): string {
  */
 const GATE = { spamWinsMax: 1, panicWinsMax: 2, decentWins: [24, 32], skilledWinsMin: 36, skilledMedianWin: [70, 110], skilledMedianPipsMax: 2 } as const;
 
-describe(`Bandit King vs bots (real player + kit, ${ARENA} camp, ${SEEDS} seeded starts; HP ${BANDIT_KING.hp}, flurry gap ${BANDIT_KING.flurry.gap} s, enrage tells × ${BANDIT_KING.enrageTellMul})`, () => {
-  it('SPAM LOSES: attacking every 7 frames and never dodging, the spammer dies', () => {
-    const rs = runs('spam');
-    console.log('[king-bots] ' + summary('spam', rs));
-    expectSpacing(rs);
-    if (MEASURE) expect(rs.filter((r) => r.won).length).toBeLessThanOrEqual(GATE.spamWinsMax);
-    else expect(rs.filter((r) => r.died).length).toBe(SEEDS);
+
+describe(`Bandit King vs bots (real player + kit, ${ARENA} camp, ${SEEDS} seeded starts; HP ${BANDIT_KING.hp}, reach ${BANDIT_KING.flurry.range} m, flurry gap ${BANDIT_KING.flurry.gap} s, enrage tells × ${BANDIT_KING.enrageTellMul})`, () => {
+  it('SPAM LOSES: attacking every 7 frames and never dodging, the spammer dies (always on: BOTH camps, pinned)', () => {
+    if (MEASURE) {
+      const rs = runs('spam');
+      console.log('[king-bots] ' + summary('spam', rs));
+      expectSpacing(rs);
+      expect(rs.filter((r) => r.won).length).toBeLessThanOrEqual(GATE.spamWinsMax);
+      return;
+    }
+    for (const camp of ['ascent', 'toll'] as const) {
+      const rs = Array.from({ length: SEEDS }, (_, s) => fight('spam', s + 1, { camp }));
+      console.log(`[king-bots] ${camp}: ` + summary('spam', rs));
+      expectSpacing(rs);
+      expect(rs.filter((r) => r.died).length).toBe(SEEDS);
+    }
   }, 3_600_000);
 
   it('SKILL WINS: the skilled bot beats the King; the whole encounter keeps the squad spacing (0 violations)', () => {

@@ -1,5 +1,36 @@
 import * as T from 'three';
-import type { LevelPath, Solid, TerrainData } from '../../core/contract';
+import type { Decor, LevelPath, Solid, TerrainData } from '../../core/contract';
+import { Rng } from '../../core/math';
+import type { Heightfield } from '../../core/terrain';
+
+// Respect every authored knot. Insert guards on very long chords so a
+// hairpin cannot bow an entire straight off its graded shelf.
+export function trail(path:LevelPath) {
+  const knots:T.Vector3[]=[];
+  for(const p of path.points) {
+    const a=knots.at(-1),b=new T.Vector3(p.x,0,p.z);
+    if(a?.equals(b)) continue;
+    if(a && (path.surface==='earth'||path.surface==='stone')) {
+      const n=Math.ceil(a.distanceTo(b)/3.5);
+      for(let j=1;j<n;j++) knots.push(a.clone().lerp(b,j/n));
+    }
+    knots.push(b);
+  }
+  if(knots.length<2 || path.surface==='boards'||path.surface==='stairs') return knots;
+  const curve=new T.CatmullRomCurve3(knots,false,'centripetal');
+  const points=[knots[0]];
+  for(let i=1;i<knots.length;i++) {
+    const n=Math.ceil(knots[i-1].distanceTo(knots[i])/.38);
+    for(let j=1;j<=n;j++) {
+      const b=j===n?knots[i]:curve.getPoint((i-1+j/n)/(knots.length-1));
+      const a=points.at(-1)!,steps=Math.ceil(a.distanceTo(b)/.5);
+      for(let k=1;k<=steps;k++) {
+        points.push(k===steps?b:a.clone().lerp(b,k/steps));
+      }
+    }
+  }
+  return points;
+}
 
 /** The same metre-space stroke drives both the ground pigment and the
  * clearance of foliage. Rounded joins; flat ends tuck under the first
@@ -13,11 +44,16 @@ class Stroke {
   readonly minZ: number;
   readonly maxX: number;
   readonly maxZ: number;
-  constructor(readonly path: LevelPath, readonly i: number, readonly start: number, readonly total: number) {
+  readonly turn:number;
+  constructor(readonly path: LevelPath, readonly i: number, readonly start: number, readonly total: number, radius:number) {
     const a=path.points[i-1], b=path.points[i];
     this.length=Math.hypot(b.x-a.x,b.z-a.z);
     this.dx=(b.x-a.x)/this.length; this.dz=(b.z-a.z)/this.length;
-    const r=this.radius=path.width*.5;
+    this.radius=radius;
+    const prev=path.points[Math.max(0,i-4)],next=path.points[Math.min(path.points.length-1,i+3)];
+    const vx=b.x-prev.x,vz=b.z-prev.z,ux=next.x-a.x,uz=next.z-a.z;
+    this.turn=path.surface==='earth' ? (vx*uz-vz*ux)/(Math.hypot(vx,vz)*Math.hypot(ux,uz)||1) : 0;
+    const r=radius*(1+.33*Math.abs(this.turn));
     this.minX=Math.min(a.x,b.x)-r; this.minZ=Math.min(a.z,b.z)-r;
     this.maxX=Math.max(a.x,b.x)+r; this.maxZ=Math.max(a.z,b.z)+r;
   }
@@ -26,12 +62,14 @@ class Stroke {
   inset(x:number,z:number) {
     const a=this.path.points[this.i-1];
     const along=(x-a.x)*this.dx+(z-a.z)*this.dz;
-    const across=Math.abs((x-a.x)*this.dz-(z-a.z)*this.dx);
+    const across=(x-a.x)*this.dz-(z-a.z)*this.dx;
+    // Pedestrians cut the inside only, never widening the outside bank.
+    const cut=Math.max(0,-this.turn*across)*.245;
     // Keep the end feather independent of collinear sampling density.
     // Built openings are clipped from the union after all bends are drawn.
     const beyond=Math.max(0,-along,along-this.length);
     const alongPath=this.start+along;
-    return Math.min(this.radius-Math.sqrt(beyond*beyond+across*across),
+    return Math.min(this.radius+cut-Math.sqrt(beyond*beyond+across*across),
       alongPath+.18,this.total-alongPath+.18);
   }
 }
@@ -42,14 +80,20 @@ export class WalkingPaths {
     if (!paths) return;
     for(const path of paths) {
       if (!(path.width>0)) continue;
-      const points=path.points.filter((p,i,a)=>!i || p.x!==a[i-1].x || p.z!==a[i-1].z);
+      const points=trail(path);
       const clean={...path,points};
       const distance=[0];
       for(let i=1;i<points.length;i++) {
         const a=points[i-1], b=points[i];
         distance.push(distance[i-1]+Math.hypot(b.x-a.x,b.z-a.z));
       }
-      for(let i=1;i<points.length;i++) this.strokes.push(new Stroke(clean,i,distance[i-1],distance[points.length-1]));
+      const total=distance.at(-1)!;
+      for(let i=1;i<points.length;i++) {
+        const s=(distance[i-1]+distance[i])*.5;
+        const feather=T.MathUtils.smoothstep(Math.min(s,total-s),0,3);
+        const wander=path.surface==='earth' ? feather*(.1*Math.sin(s*.39)+.05*Math.sin(s*.82)) : 0;
+        this.strokes.push(new Stroke(clean,i,distance[i-1],total,path.width*.5*(1+wander)));
+      }
     }
   }
 
@@ -59,6 +103,26 @@ export class WalkingPaths {
       if (s.inset(x,z)>=-pad) return true;
     }
     return false;
+  }
+
+  /** Re-seat only World's existing edging. Retain authored gaps; do not
+   * generate a second, evenly spaced string of stones beside the wash. */
+  edging(d:Decor,ground:Heightfield) {
+    const r=new Rng(d.seed^0x60cda),{x,z}=d.pos;
+    if(r.chance(.17)) return;
+    let best:Stroke|undefined,depth=-Infinity;
+    for(const s of this.strokes) {
+      if(s.path.surface!=='earth' || x<s.minX-2 || x>s.maxX+2 || z<s.minZ-2 || z>s.maxZ+2) continue;
+      const inset=s.inset(x,z);
+      if(inset>depth) { best=s;depth=inset; }
+    }
+    if(!best || depth< -1.4 || depth>.9) return;
+    const a=best.path.points[best.i-1];
+    const sign=Math.sign((x-a.x)*best.dz-(z-a.z)*best.dx);
+    const off=sign*(depth+r.range(.11,.46)),along=r.range(-.3,.3);
+    const px=x+off*best.dz+along*best.dx,pz=z-off*best.dx+along*best.dz;
+    if(this.overlaps(px,pz,.04)) return;
+    return {...d,scale:d.scale*r.range(.7,1.18),pos:{x:px,z:pz,y:ground.height(px,pz)}};
   }
 
   /** Bake only the stroke bounds, once. Max-union is independent of order

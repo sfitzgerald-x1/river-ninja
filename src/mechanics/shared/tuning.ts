@@ -176,7 +176,7 @@ export const PLAYER = {
   hitstun: 0.25, // s without control after a hit
   hitstunHeavy: 0.4, // …after a `heavy` hit (shogun strikes always stagger the player)
   hurtInvuln: 0.8, // s of invulnerability after a hit (from the hit)
-  hazardDamage: 1, // deepWater / killVolume: lose this many pips and return to the last safe ground (dead only at 0 HP)
+  hazardDamage: 1, // killVolume / the kill plane: lose this many pips and return to the last safe ground (dead only at 0 HP). WATER NEVER HURTS (user rule): a 'deepWater' zone returns him with NO pip lost (see shared/player.ts)
   hitFlashTime: 0.18,
   regenDelay: 8, // s without damage before regen starts
   regenInterval: 4, // s per pip
@@ -218,7 +218,7 @@ export const COMBAT = {
     halfHeight: 1.1,
     damage: 12,
     poise: 14,
-    knockback: 9, // m/s along the player's HEADING (not radial): ≈ 1.8 m of push on a blade; heavies / bosses barely move
+    knockback: 4.5, // m/s along the player's HEADING (not radial): ≈ 0.8 m of push on a blade, so the target stays in reach of the linked light (was 9 / ≈ 1.8 m: the opener pushed its own follow-up out of range); heavies / bosses barely move
     lift: 0.15,
     heavy: false, // a flinch + the push; it does not stagger
   },
@@ -673,7 +673,7 @@ export const REACH = {
 export const ABILITY = {
   berserk: {
     duration: 5, // s INVINCIBLE: no damage, no hitstun, no knockback, no stagger, no burn ticks; hits on him "deflect"
-    cooldown: 30, // s, counted from the moment berserk ENDS (AbilityView.active shows the 5 s, then cooldown the 30)
+    cooldown: 30, // s, counted from the PRESS (ruled: up 5 s in every 30; AbilityView.active shows the 5 s, cooldown the rest)
     damageMul: 1, // no damage boost: invincibility is the whole ability
     hazardReturn: true, // deep water / kill plane still return him to safe ground — without costing a pip
   },
@@ -686,8 +686,11 @@ export const ABILITY = {
     boltRadius: 0.3,
     range: 26, // m: bursts on the first solid, hostile body or the ground — or in the air at this range
     burstRadius: 3.5, // m, needs a clear line from the burst point
-    damage: 18, // to every hostile in the burst (HitKind 'fire'); not `heavy`
+    castBreakWeight: 2, // a DIRECT Fire hit counts as this many shurikens toward a casting boss's cast-break count (the Empress, the Shogun master); splash and burn ticks count 0
+    damage: 18, // the DIRECT hit (HitKind 'fire', `thrown`); not `heavy`
     poise: 25,
+    splashDamage: 18, // everyone else in the burst (`splash`). MEASURED on 45 carry-over gauntlets (SPAM + all three): 11 / 15 → 21 clears, 18 / 25 → 15 clears (the gate: ≤ one third). A weaker splash leaves half-dead blades standing round a masher; the full burst does not help him. Kept as its own key so the direct hit and the splash can differ later
+    splashPoise: 25,
     knockback: 10, // m/s radially away from the burst point: the push-back
     lift: 0.25,
     selfSafe: true, // never hurts or pushes the player
@@ -703,7 +706,8 @@ export const ABILITY = {
     distance: 6, // m in the stick direction (camera-relative)
     minDistance: 1.5, // shortened below this by geometry → refused (no charge spent)
     vanish: 0.1, // s gone (`presence` 0; `teleport` vanish / appear events)
-    iframes: 0.2, // s invulnerable from the press
+    iframes: 0.2, // s invulnerable from the press: EXACTLY 12 ticks at 60 Hz
+    iframeGap: 0.15, // s that must separate two protected windows (a step's, a dodge's) in either order: a step inside the gap moves without i-frames; a dodge waits it out
     safeDrop: 4, // m: standable, hazard-free ground within this below the end point (air phases allowed)
     keepSpeed: true,
     // never through solids or closed gates (clear chest line), never into a body, deep water or a kill volume
@@ -745,7 +749,7 @@ export const BANDIT = {
   chaseSpeed: 7.0, // slower than a blade (8.5+): a runner out-paces them
   visionRange: 18,
   hearingMul: 0.8,
-  swing: { telegraph: 0.55, active: 0.12, recover: 0.7, range: 2.3, arcDeg: 150, damage: 1, cooldown: 1.4 },
+  swing: { telegraph: 0.55, active: 0.12, recover: 0.7, bladeReach: 1.6, arcDeg: 150, damage: 1, cooldown: 1.4 }, // bladeReach = the wedge's radius from the bandit's centre: the cleaver's measured tip (Characters: 1.485–1.605 m over the active frames); the target's body radius adds to it (≈ 1.95 m centre to centre on the player; 2.10 m on the box diagonal)
   maxWindups: 2, // per squad at once = the squad's melee tokens (NINJA.meleeTokens); their sloppiness is the long tell, wide swing and flinching, not a third attacker. Spaced by the squad's slash spacing (0.25 s)
   noShuriken: true,
   sitStandUp: 0.8,
@@ -756,7 +760,7 @@ export const BANDIT_KING = {
   radius: 0.8,
   height: 2.6,
   bodyWeight: 8,
-  hp: 420,
+  hp: 380, // 420 → 380 with the contact changes below (K8b, 20 seeds, ascent camp: spam 0, panic 0, decent 16, skilled 19 at ≈ 95–103 s, deck camper never clean)
   damageTakenMul: 1.0, // in his openings (recoveries, release, wall stun, stagger); measured: at 0.8 a skilled fight ran 100–130 s
   guardedTakenMul: 0.5, // outside his openings: mashing into his guard pays half
   armourBreakPoise: 25, // poise only drops in his openings or from hits with at least this much poise damage: a masher never breaks him
@@ -768,11 +772,11 @@ export const BANDIT_KING = {
   staggerTime: 1.6,
   walkSpeed: 3.4,
   turnRate: 3.2,
-  charge: { telegraph: 0.7, speed: 17, maxDistance: 14, halfWidth: 1.2, damage: 2, wallStun: 1.6, recover: 0.8, minRange: 6, turnRate: 0.6 },
-  flurry: { telegraph: 0.5, gap: 0.42, swings: 3, range: 3.0, arcDeg: 140, damage: 1, recover: 0.9 },
+  charge: { telegraph: 0.7, speed: 17, maxDistance: 14, contactMargin: 0.1, damage: 2, wallStun: 1.6, recover: 0.8, minRange: 6, turnRate: 0.6 }, // contact = his BODY swept along his travel + contactMargin (hits at ≈ 1.15 m centre to centre)
+  flurry: { telegraph: 0.5, gap: 0.42, swings: 3, range: 1.9, arcDeg: 140, damage: 1, recover: 0.9 }, // range 3.0 → 1.9: the blade's real reach on the Characters model; paid for by a planted step-in (≤ 1.2 m per swing), not by shorter tells
   chop: { telegraph: 0.8, radius: 3.0, damage: 2, recover: 1.0, minRange: 4, maxRange: 11 },
   cleaverThrow: { telegraph: 0.6, speed: 20, damage: 1, minRange: 9, cooldown: 5 },
-  henchmen: { start: 3, waves: [0.66, 0.33], waveSizes: [1, 2], maxAlive: 4 }, // waveSizes per threshold (measured: one grunt at 66 % lifts a decent player from 12 to 16 wins in 20; spam still 0); `waveSize` is the old uniform value, removed once the King reads waveSizes
+  henchmen: { start: 3, waves: [0.66, 0.33], waveSizes: [1, 2], maxAlive: 4, holdInOpenings: true }, // holdInOpenings: while the King is in a stun, teeter, poise break or recovery no henchman STARTS a wind-up (one already winding up finishes): a punish window is a duel. Measured on the bench standard (plan §11.17), decent on 40 seeds: without 28 wins / 12 deaths, with 34 / 5 at 95 s; henchman pips in his openings 39 → 7; spam with henchmen still 0 of 20. Earlier note: // waveSizes per threshold (measured: one grunt at 66 % lifts a decent player from 12 to 16 wins in 20; spam still 0); `waveSize` is the old uniform value, removed once the King reads waveSizes
   enrageBelow: 0.33, // tells × enrageTellMul, two charges in a row
   enrageTellMul: 1.0, // enrage = two charges in a row at FULL-length tells. Measured on 40 fights per cohort (flurry gap 0.42 + this): spam 0, panic 0, decent 31, skilled 38 (≈ 75 s, 1–2 pips); at 0.85 / gap 0.35 decent won 10 of 20
   leash: 26,
@@ -782,7 +786,7 @@ export const BANDIT_KING = {
 export const EMPRESS = {
   radius: 0.4,
   height: 1.8,
-  hp: 300, // measured on 20 seeds with two full guards (tokenRest 2.5, fire tail 1.0): 300 → decent 55 %, skilled 85 % in 74 s; 330 → decent 40 %, skilled 85 % in 84 s; 360 → decent ≈ 50 % of 10, skilled ≈ 90 s
+  hp: 300, // measured on 20 seeds with two full guards (tokenRest 2.5, fire tail 1.0; see `fireTail`): 300 → decent 55 %, skilled 85 % in 74 s; 330 → decent 40 %, skilled 85 % in 84 s; 360 → decent ≈ 50 % of 10, skilled ≈ 90 s
   damageTakenMul: 1,
   poise: 70,
   staggerTime: 1.5,
@@ -795,9 +799,43 @@ export const EMPRESS = {
   burn: 4, // s every cast leaves burning ground
   maxBurnFrac: 0.35, // of the court floor at once (she holds a cast that would exceed it)
   castCooldown: 3.2,
-  twoCut: { telegraph: 0.5, gap: 0.3, range: 2.4, arcDeg: 140, damage: 1, recover: 0.8 },
+  twoCut: { telegraph: 0.5, gap: 0.35, range: 2.4, arcDeg: 140, damage: 1, recover: 0.8 },
   guards: 2, // heavy samurai — the user's spec; they take TURNS (she holds one of the squad's two melee tokens while engaged) and none starts a wind-up while her fire is in the air
+  fireTail: 1.5, // s after her last fire lands before a guard may start a wind-up. Measured (E7, 20 seeds, two full guards, hp 300): 1.0 → decent 55 %, skilled 95 % (95 % of wins losing ≤ 2 pips); 1.5 → decent 70 %, skilled 90 % (78 %), spam 0 in both
+  // Promoted from the module's local table (E8–E11 rules; values as measured / reviewed there):
+  air: { recastAt: 4.0, glideMax: 1.0, under: 3, dropDrift: 3, dropDriftSpeed: 12 }, // not landed 4.0 s after a descent began → hover over a SAFE column and cast from the air; a player within `under` m of her ground point gets the ring. A BROKEN cast drifts at most `dropDrift` m (exactly) to a safe column
+  descent: { deadline: 2.5, commitRadius: 4, touchCheck: 0.5, glideClear: 2, bodyMargin: 0.1, landHold: 0.5 }, // a normal landing needs `glideClear` m from every living body; a broken-cast landing only radii + `bodyMargin`. Every touchdown is validated on its own step
+  unreach: { answer: 2.5, reset: 20, reachEvery: 0.5 }, // the unreachable-player rule: answer with fire after 2.5 s, reset (latched) after 20 s; reachability refreshed every 0.5 s and at every commit
+  move: { keepMin: 8, keepMax: 14, closeDash: 5, hopEvery: 10, hopMaxRise: 4.5, stuckDash: 1.0 }, // she keeps 8–14 m; dashes away inside 5 m; hops onto a pillar top (≤ 4.5 m) every ≈ 10 s
+  timing: { releaseHoldMax: 0.8, fireLead: 0.6, castPose: 0.35, descend: 0.3 },
   leash: 26,
+} as const;
+
+/**
+ * What the player's motor requires of a pose it will RETURN the player to after a hazard (kill volume, deep water, out
+ * of bounds) — and therefore what `validateLevel` must require of every authored anchor (player spawn, checkpoint,
+ * section start, shrine): a level whose anchors pass these can never reach the motor's lethal "no valid return pose".
+ * The motor (src/mechanics/player `placedSafe`) is the source of truth; these are its numbers (movement M-RETURN 6).
+ * An authored anchor is first moved to the ground under its centre.
+ */
+export const RETURN_POSE = {
+  radius: 0.35, // the standing body, as an axis-aligned box
+  height: 1.7,
+  footprint: 0.9, // support is sampled at the centre and four corners at ± footprint × radius (± 0.315 m)
+  killCutoffAbove: 2, // settled feet must be STRICTLY above level.bounds.min.y + this (so flat ground at y 0 needs bounds.min.y < −2)
+  minBoundsBelowGround: 3, // validator rule: level.bounds.min.y at least this far below the level's lowest walkable ground
+  supportReach: 0.3, // every footprint sample within this of the support top (a solid top or terrain)
+  solidCentreTol: 0.05, // on a static solid: the centre within this of its top
+  terrainNormalY: 0.8, // on terrain: the centre's normal y ≥ this (≈ 36.9°)
+  terrainSampleDrop: 0.5, // … and every sample within this of the top
+  maxLift: 0.4, // the footprint placement may raise the feet at most this above the ground under the centre (= the step height)
+  hazardMarginXZ: 0.5, // the standing box inflated by this sideways …
+  hazardMarginY: 0.1, // … and this below touches no kill volume or deep-water zone (so the centre is ≥ 0.85 m from a hazard sideways: an opening must be wider than 1.70 m)
+  dryAbove: 0.02, // feet above any water surface by more than this
+  settleTolY: 0.003, // one idle physics step moves the pose at most this vertically …
+  settleTolXZ: 0.002, // … and this horizontally
+  insideBounds: true, // the whole standing box inside level.bounds
+  bodiesIgnored: true, // a living body standing on an authored anchor does not invalidate it
 } as const;
 
 /** THE HOLLOW RONIN (boss 3; src/mechanics/ronin). Hard to hit except right after a teleport; three phantoms. */
@@ -832,7 +870,7 @@ export const SHOGUN_MASTER = {
   chain: { telegraph: 0.5, gaps: [0.35, 0.6], range: 2.6, arcDeg: 140, damage: 2, lastDamage: 2, recover: 0.9 }, // the third cut is delayed. damage 2 (was 1): measured with stand-in abilities, a decent player wins 14 of 20 instead of 19 of 20; skilled still 20 of 20
   counter: { lightHits: 2, within: 0.8, sidestep: 0.25, telegraph: 0.35, damage: 2, recover: 0.8 },
   rush: { telegraph: 0.6, distance: 10, time: 0.25, halfWidth: 1.0, damage: 2, recover: 0.9, minRange: 5 },
-  fire: { levitate: 2.0, charge: 1.0, burn: 4, patchRadius: 2.2, bolts: 3, breakShurikens: 3, breakStun: 1.5, cooldown: 6 },
+  fire: { levitate: 2.0, charge: 1.0, burn: 4, patchRadius: 2.2, bolts: 3, breakShurikens: 4, breakStun: 1.0, cooldown: 6 }, // breakShurikens 4 (was 3), the Empress's count; a direct Fire counts ABILITY.fire.castBreakWeight. breakStun 1.0 (was 1.5), MEASURED with the production abilities and an honest-reaction bench (20 fights): decent + all three 19 → 17 of 20, skilled + all three 18 of 20 in 117 s; damage dealt in break stuns 67.5 → 45.2 a fight
   step: { tell: 0.45, exposed: 0.7, everyNthCombo: 3, cooldown: 4 },
   leash: 30,
 } as const;

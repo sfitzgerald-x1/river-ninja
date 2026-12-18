@@ -3,45 +3,47 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { createInkMaterial } from '../ink';
 import type { Stem } from './stems';
+import type { Backdrop } from '../../core/contract';
+import { frost } from './snow';
+import { crownCut, crownEnd, crownWidth, reduceCrown } from './crown';
+import type { Heightfield } from '../../core/terrain';
 
 export interface Sapling {
-  kind: 'pine' | 'blossom' | 'maple';
+  kind: 'pine' | 'blossom' | 'maple' | 'summer';
   seed: number;
   stem: Stem;
   matrix: T.Matrix4;
   scenery?: boolean;
+  glade?: boolean;
 }
 
 export function cultivar(kind: Sapling['kind'], seed: number, height: number) {
   const h = Math.imul(seed ^ (seed >>> 16), 0x45d9f3b) >>> 0;
   if (kind === 'blossom') return `CherryBlossom_${1 + ((h >>> 6) % 5)}`;
-  if (kind === 'maple') return `Maple_${1 + ((h >>> 7) % 6)}`;
+  if (kind === 'maple' || kind === 'summer') return `${kind==='summer'?'Summer':'Maple'}_${1 + ((h >>> 7) % 6)}`;
   if (height >= 11) return `GiantPine_${1 + h % 3}`;
   if (h % 13 === 0) return `TwistedTree_${1 + h % 3}`;
   if (h % 7 === 0) return `CommonTree_${1 + h % 3}`;
   return `Pine_${1 + h % 5}`;
 }
 
-type Part = { geometry: T.BufferGeometry; material: T.Material };
-// Keep the old cherry and its two low forks together at the overlook.
-// The proxy pass must switch on the very same frame as the detailed kit.
-export function crownRange(kind:string, matrix:T.Matrix4, horizon:number) {
-  return kind==='blossom' && matrix.getMaxScaleOnAxis()>=1.65 ? Math.max(horizon,190) : horizon;
-}
-
+type Part = { geometry: T.BufferGeometry; material: T.Material; reduced?: T.BufferGeometry };
 type Row = { matrix: T.Matrix4; anchor: T.Matrix4; stem: Stem; scenery?: boolean; kind:Sapling['kind'] };
-type Batch = { rows: Row[]; near: T.InstancedMesh[]; mid: T.InstancedMesh[] };
+type Batch = { rows: Row[]; near: T.InstancedMesh[]; mid: T.InstancedMesh[]; far?: T.InstancedMesh[] };
 
 /** One file shares the bark and cutout textures across all variants.
  * Quantization inserts an offset and a scale at the parent node. Bake that once,
  * in float space, so all daughter meshes can use one decor transform. */
-export async function readForest() {
+export async function readForest(signal?: AbortSignal, backdrop?: Backdrop) {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   // Relative production builds share this chunk under dist/assets/ between
   // game.html and pages/*.html. Their document-relative roots differ.
   const base = import.meta.env.BASE_URL;
   const root = base === './' ? new URL(/* @vite-ignore */ '../nature/', import.meta.url).href : `${base}nature/`;
-  const { scene } = await loader.loadAsync(`${root}forest.glb`);
+  // A superseding level must not join the old loader's stalled URL request.
+  const response = await fetch(`${root}forest.glb`, { signal });
+  if (!response.ok) throw new Error(`Forest request failed: ${response.status}`);
+  const { scene } = await loader.parseAsync(await response.arrayBuffer(), root);
   scene.updateMatrixWorld();
   const variants = new Map<string, Part[]>();
   const images = new Set<T.Texture>();
@@ -59,6 +61,7 @@ export async function readForest() {
         const leaf = source.name.startsWith('Leaves'), pink = source.name.includes('Cherry');
         const ink = createInkMaterial({ color: !leaf ? '#484242' : pink ? '#f9b5aa' : '#425255',
           side: T.DoubleSide, scale: 9, strength: 1.24, nature: leaf ? pink ? 'bloom' : 'needle' : 'bark' });
+        if(leaf && !pink && backdrop) frost(ink,backdrop);
         ink.map = map;
         ink.alphaTest = leaf ? .33 : 0;
         ink.shadowSide = T.DoubleSide;
@@ -78,26 +81,55 @@ export async function readForest() {
   }
   // Reuse decoded hardwoods. Only the leaf material differs — the branch
   // forks, pressure textures, alpha masks and packed geometry remain shared.
-  const autumn = new Set<T.Material>();
-  for (let i = 0; i < 6; i++) {
+  const seasonal = new Set<T.Material>();
+  for (const summer of [false,true]) for (let i = 0; i < 6; i++) {
     const source = `${i < 3 ? 'CommonTree' : 'TwistedTree'}_${i % 3 + 1}`;
-    variants.set(`Maple_${i + 1}`, variants.get(source)!.map(part => {
+    variants.set(`${summer?'Summer':'Maple'}_${i + 1}`, variants.get(source)!.map(part => {
       if (!(part.material instanceof T.MeshLambertMaterial) || !part.material.alphaTest) return part;
-      const material = createInkMaterial({ color: i % 2 ? '#ed4420' : '#ffae2f',
-        side: T.DoubleSide, scale: 9, strength: 1.24, nature: 'maple' });
+      const material = createInkMaterial({ color: summer ? '#6e963d' : i % 2 ? '#ed4420' : '#ffae2f',
+        side: T.DoubleSide, scale: 9, strength: 1.24, nature: summer?'summer':'maple' });
       material.map = part.material.map;
       material.alphaTest = part.material.alphaTest;
       material.shadowSide = T.DoubleSide;
-      autumn.add(material);
+      seasonal.add(material);
       return { geometry: part.geometry, material };
     }));
   }
+  // Share the two hardwood seasons' reductions too. Keep the original
+  // bark material on conifers and leaders, which have no morph attribute.
+  const reductions=new Map<T.BufferGeometry,T.BufferGeometry>();
+  const bark=new Map<T.Material,T.MeshLambertMaterial>();
+  for(const [key,parts] of variants) if(/^(CherryBlossom|Maple|Summer)_/.test(key)) {
+    for(let i=0;i<parts.length;i++) {
+      const {geometry,material}=parts[i];
+      if(!(material instanceof T.MeshLambertMaterial)) continue;
+      let ink=material;
+      if(!material.alphaTest) {
+        if(!bark.has(material)) {
+          const branch=createInkMaterial({color:material.color,side:T.DoubleSide,scale:9,strength:1.24,nature:'bark'});
+          branch.map=material.map; branch.shadowSide=T.DoubleSide;
+          bark.set(material,branch);seasonal.add(branch);
+        }
+        ink=bark.get(material)!;
+      }
+      ink.defines={...ink.defines,INK_CROWN_END:crownEnd,INK_CROWN_WIDTH:crownWidth};
+      const reduced=reductions.get(geometry)??reduceCrown(geometry,!!material.alphaTest);
+      reductions.set(geometry,reduced);
+      parts[i]={geometry,material:ink,reduced};
+    }
+  }
+  // A few small trees end below head height. Join those boles to their
+  // lifted forks with a slim, tapered leader in the existing bark wash.
+  const leader=new T.CylinderGeometry(.32,.48,1,8).translate(0,.5,0);
+  leader.computeBoundingSphere();
+  variants.set('Leader',[{geometry:leader,material:variants.get('CommonTree_1')![0].material}]);
   for (const m of surfaces.keys()) m.dispose();
   return { variants, dispose() {
-    for (const [name, parts] of variants) if (!name.startsWith('Maple_')) {
+    for (const [name, parts] of variants) if (!name.startsWith('Maple_') && !name.startsWith('Summer_')) {
       for (const part of parts) part.geometry.dispose();
     }
-    for (const m of autumn) m.dispose();
+    for (const g of reductions.values()) g.dispose();
+    for (const m of seasonal) m.dispose();
     for (const m of surfaces.values()) m.dispose();
     for (const map of images) {
       map.dispose();
@@ -106,15 +138,124 @@ export async function readForest() {
   } };
 }
 
+// Bound the underside of each cultivar once, not millions of transformed
+// vertices per level. Assign whole triangles to their lowest 5% height band.
+function canopyProfile(parts:Part[]) {
+  const bands=new Map<number,{floor:number;radius:number;lever:number}>();
+  for(const {geometry} of parts) {
+    const p=geometry.attributes.position, index=geometry.index;
+    for(let i=0;i<(index?.count??p.count);i+=3) {
+      let floor=Infinity, radius2=0, lever=0;
+      for(let j=i;j<i+3;j++) {
+        const k=index?.getX(j)??j, y=p.getY(k);
+        floor=Math.min(floor,y);
+        radius2=Math.max(radius2,p.getX(k)**2+p.getZ(k)**2);
+        lever=Math.max(lever,Math.abs(y-.405));
+      }
+      const id=Math.floor(floor*20);
+      const band=bands.get(id)??{floor,radius:0,lever:0};
+      band.floor=Math.min(floor,band.floor);
+      band.radius=Math.max(band.radius,Math.sqrt(radius2));
+      band.lever=Math.max(band.lever,lever);
+      bands.set(id,band);
+    }
+  }
+  return [...bands.values()];
+}
+
+// Bilinear terrain reaches its maximum at a corner of a clipped grid cell.
+function uphill(field:Heightfield,x:number,z:number,r:number) {
+  const {originX,originZ,cellSize}=field.data;
+  let high=-Infinity;
+  for(let i=Math.floor((x-r-originX)/cellSize);i<=Math.ceil((x+r-originX)/cellSize);i++) {
+    const u=T.MathUtils.clamp(originX+i*cellSize,x-r,x+r);
+    for(let j=Math.floor((z-r-originZ)/cellSize);j<=Math.ceil((z+r-originZ)/cellSize);j++) {
+      const v=T.MathUtils.clamp(originZ+j*cellSize,z-r,z+r);
+      high=Math.max(high,field.height(u,v));
+    }
+  }
+  return high;
+}
+
 export class Forest {
   readonly meshes: T.InstancedMesh[] = [];
   private batches: Batch[] = [];
-  constructor(trees: Sapling[], kit: Awaited<ReturnType<typeof readForest>>) {
+  constructor(trees: Sapling[], kit: Awaited<ReturnType<typeof readForest>>, terrain?:Heightfield) {
     const groups = new Map<string, Row[]>();
-    for (const { kind, matrix, seed, stem, scenery } of trees) {
+    const profiles=new Map<string,ReturnType<typeof canopyProfile>>();
+    const leaders:Row[]=[];
+    for (const { kind, matrix, seed, stem, scenery, glade } of trees) {
       const height = 8.6 * matrix.getMaxScaleOnAxis();
       const key = cultivar(kind, seed, height);
       if (!groups.has(key)) groups.set(key, []);
+      if(stem.forked) {
+        // The decoded branch bases are at 40–41% of the model. Pivot
+        // there, preserving the anchor for culling, sway and reflections.
+        // Two opposing, unequal low grafts close the underside of the
+        // crown. Each uses the same bark & leaf draws as the main leader.
+        const cherry=kind==='blossom', scale=matrix.elements[5];
+        const x=matrix.elements[12],root=matrix.elements[13],z=matrix.elements[14];
+        const profile=profiles.get(key)??canopyProfile(kit.variants.get(key)!);
+        profiles.set(key,profile);
+        const top=stem.box.max.y;
+        let join=top;
+        for(const side of [0,-1,1]) {
+          const rise=side ? (cherry?4.15:4.98)+.53*side : cherry?8:9.1;
+          const spread=(cherry?10.7:12.8)*(side ? .72 : 1);
+          const lift=2.34+.16*Math.sin(seed*2.41)+side*.19;
+          const lean=side*(cherry?3.29:2.81);
+          // Keep 2.24 m of clearance even on a small tree. Beside a cliff
+          // shorten the uphill reach rather than lifting a fork up the wall.
+          let width=1, pivot=lift*scale;
+          if(terrain) for(;;width*=.75) {
+            pivot=lift*scale;
+            for(const band of profile) {
+              const r=width*scale*(spread*band.radius+Math.abs(lean)*band.lever);
+              const high=Math.max(0,uphill(terrain,x,z,r)-root);
+              pivot=Math.max(pivot,high+2.24+(.405-band.floor)*rise*scale);
+            }
+            if(root+pivot<=top+.54 || width<.1) break;
+          }
+          const graft=new T.Matrix4().makeRotationY(side*2.17).scale(new T.Vector3(spread*width,rise,spread*width));
+          graft.elements[4]+=lean*width;
+          graft.setPosition(-.405*lean*width,pivot/scale-.405*rise,0);
+          const world=matrix.clone().multiply(graft);
+          join=Math.max(join,root+pivot+.13);
+          groups.get(key)!.push({matrix:world,anchor:matrix,stem,scenery,kind});
+        }
+        if(join>top && kit.variants.has('Leader')) {
+          const diameter=Math.min(stem.box.max.x-stem.box.min.x,stem.box.max.z-stem.box.min.z);
+          const leader=new T.Matrix4().makeScale(diameter,join-top+.08,diameter).setPosition(x,top-.08,z);
+          leaders.push({matrix:leader,anchor:matrix,stem,scenery,kind});
+        }
+        continue;
+      }
+      if (glade && !scenery) {
+        // The glade bole ends well below the model's natural fork. Register
+        // every brush at the actual cut in the decoded bark, not at y=0.
+        const parts=kit.variants.get(key)!;
+        let cut=Infinity;
+        for (const {geometry} of parts) {
+          const p=geometry.attributes.position;
+          for(let i=0;i<p.count;i++) cut=Math.min(cut,p.getY(i));
+        }
+        const scale=matrix.elements[5], x=matrix.elements[12], z=matrix.elements[14];
+        // A high fan, trailing limbs and a fourth spray folded down toward
+        // the camp. Shear begins at the joint; all four still share draws.
+        for(const [turn,width,rise,depth,dx,dz] of [
+          [0,13.6,12.4,12.8,-1,1],
+          [-1.97,10.8,8.6,9.6,-3.2,-2.9],
+          [2.32,11,7.2,10.2,4.5,2.6],
+          [.87,8.3,5.4,8.6,2.5,-3.7],
+        ]) {
+          const m=matrix.clone().multiply(new T.Matrix4().makeRotationY(turn));
+          m.scale(new T.Vector3(width,rise,depth));
+          m.elements[4]=dx*scale; m.elements[6]=dz*scale;
+          m.setPosition(x-cut*dx*scale,stem.box.max.y-.39-cut*rise*scale,z-cut*dz*scale);
+          groups.get(key)!.push({matrix:m,anchor:matrix,stem,kind});
+        }
+        continue;
+      }
       // Short, non-climbable stems end at 45%, not 65%. Stretch the upper
       // graft down to meet that shoulder while leaving the treetop in place.
       const reach = (stem.box.max.y - matrix.elements[13]) / height < .55 ? 1.28 : 1;
@@ -136,19 +277,20 @@ export class Forest {
         }
       }
     }
+    if(leaders.length) groups.set('Leader',leaders);
     for (const [key, rows] of groups) {
       const parts = kit.variants.get(key)!;
-      const batch = (near: boolean) => parts.map(({ geometry, material }) => {
-        const mesh = new T.InstancedMesh(geometry, material, rows.length);
+      const batch = (tier:'near'|'mid'|'far') => parts.map(({ geometry, material, reduced }) => {
+        const mesh = new T.InstancedMesh(tier==='far' ? reduced! : geometry, material, rows.length);
         mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
-        mesh.name = `${key}-${near ? 'near' : 'mid'}`;
+        mesh.name = `${key}-${tier}`;
         mesh.visible = false; mesh.count = 0;
-        mesh.castShadow = near; mesh.receiveShadow = near;
+        mesh.castShadow = mesh.receiveShadow = tier==='near';
         mesh.frustumCulled = false;
         this.meshes.push(mesh);
         return mesh;
       });
-      this.batches.push({rows, near:batch(true), mid:batch(false)});
+      this.batches.push({rows,near:batch('near'),mid:batch('mid'),far:parts.every(p=>p.reduced)?batch('far'):undefined});
       for (const { stem, matrix } of rows) for (const { geometry } of parts) {
         stem.bounds.union(geometry.boundingSphere!.clone().applyMatrix4(matrix));
       }
@@ -165,19 +307,32 @@ export class Forest {
   }
 
   update(eye: T.Vector3, horizon: number) {
-    for (const mesh of this.meshes) mesh.count = 0;
-    for (const { rows, near, mid } of this.batches) {
-      for (const { matrix, anchor, stem, scenery, kind } of rows) {
-        const range=crownRange(kind,anchor,horizon);
-        const e = anchor.elements;
+    for (let i=0;i<this.meshes.length;i++) this.meshes[i].count=0;
+    for (let i=0;i<this.batches.length;i++) {
+      const {rows,near,mid,far}=this.batches[i];
+      for (let j=0;j<rows.length;j++) {
+        const {matrix,anchor,stem,scenery,kind}=rows[j],e=anchor.elements;
         const d = (e[12]-eye.x)**2 + (e[13]-eye.y)**2 + (e[14]-eye.z)**2;
-        // Unpaired scenery has no silhouette batch past the horizon.
-        if (scenery) stem.active = d <= range*range;
-        if (d > range*range || (!stem.visible && d > 42*42)) continue;
-        for (const mesh of d <= 42*42 ? near : mid) mesh.setMatrixAt(mesh.count++, matrix);
+        if(kind==='pine') {
+          if(scenery) stem.active=d<=horizon*horizon;
+          if(d>horizon*horizon) continue;
+        }
+        if(!stem.visible && d>42*42) continue;
+        let meshes=d<=42*42 ? near : mid;
+        if(far && meshes===mid) {
+          // Use the individual graft's origin and scale, as in the shader.
+          const a=matrix.elements;
+          const span=Math.max(1,(a[0]*a[0]+a[1]*a[1]+a[2]*a[2])/(crownWidth*crownWidth));
+          const r=(a[12]-eye.x)**2+(a[13]-eye.y)**2+(a[14]-eye.z)**2;
+          if(r>crownCut*span) meshes=far;
+        }
+        for(let k=0;k<meshes.length;k++) {
+          const mesh=meshes[k];mesh.setMatrixAt(mesh.count++,matrix);
+        }
       }
     }
-    for (const mesh of this.meshes) {
+    for (let i=0;i<this.meshes.length;i++) {
+      const mesh=this.meshes[i];
       mesh.visible = mesh.count > 0;
       if (mesh.visible) mesh.instanceMatrix.needsUpdate = true;
     }

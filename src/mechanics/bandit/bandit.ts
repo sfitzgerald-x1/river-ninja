@@ -17,7 +17,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
-import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
+import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrownHit } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
@@ -25,7 +25,7 @@ import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssa
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
 import { BANDIT, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
-import { ANIM_GET_UP, ANIM_KNOCKDOWN, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
+import { ANIM_GET_UP, ANIM_KNOCKDOWN, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
 
 export const R = BODY_SIZE.ninja.radius;
 /** A mid-vault retarget's alternate touchdown lies within this (m, horizontal) / VAULT_ALT_DY (m) of the original. */
@@ -65,7 +65,10 @@ export const BANDIT_AI = {
   sitStandAfter: 1.0, // s of continued suspicion before a seated bandit stands up to look
   seatedHeight: 1.15, // m: hit box while seated / in the first half of the stand-up
   // combat
-  swingStart: 2.0, // m (centre to centre): starts its wind-up this close
+  // m (centre to centre): starts its wind-up this close — unchanged: the wind-up's shuffle (windupShuffle to
+  // shuffleStop) carries it inside the blade's reach before the strike; starting closer crowded the player (the King's
+  // fight: decent 13 / 20, skilled 16 / 20 at 1.75 m vs 15 / 20 and 20 / 20 at 2.0 m, B-REACH bench)
+  swingStart: 2.0,
   swingDy: 1.0, // m: max |Δy| of the feet for a swing
   swingConeDeg: 70, // the player within this of its facing
   engageDistance: 1.5, // m it walks in to while it has (or may take) a token
@@ -287,9 +290,10 @@ export class BanditActor implements EnemyActor {
   // ---------------------------------------------------------------- Actor basics
   bounds(): Box3 {
     // a body that has left takes no room anywhere (nothing can collide with or target it)
-    if (this.left) return { min: { x: 0, y: -1e6, z: 0 }, max: { x: 0, y: -1e6, z: 0 } };
-    return bodyBox({ pos: this.pos, radius: R, height: this.lowPose() ? BANDIT_AI.seatedHeight : H });
+    if (this.left) return GONE_BOX;
+    return this.boundsMemo.get(this.pos, R, this.lowPose() ? BANDIT_AI.seatedHeight : H);
   }
+  private readonly boundsMemo = new BoundsMemo();
   private lowPose(): boolean {
     if (this.dead) return false;
     if (this.seated || this.action === 'down') return true;
@@ -449,7 +453,7 @@ export class BanditActor implements EnemyActor {
     if (this.action === 'vault') return EVADED;
     // standing down after its King's latched reset (K8a.6): a thrown hit from that player outside the arena is cut like
     // one at the King — no damage, no alert (shared delivery emits `deflect`); attacks from inside are never refused
-    if (hit.kind === 'shuriken' && ctx.player && hit.attackerId === ctx.player.id && this.ignorePlayer?.(ctx.player.pos)) return { applied: false, damage: 0, killed: false };
+    if (isThrownHit(hit) && ctx.player && hit.attackerId === ctx.player.id && this.ignorePlayer?.(ctx.player.pos)) return { applied: false, damage: 0, killed: false };
     // struck in its hiding place (a silent assassination is not a strike): the whole group springs
     if (this.lurking && hit.kind !== 'assassination') {
       this.found = false;
@@ -1477,7 +1481,9 @@ export class BanditActor implements EnemyActor {
   wedge(): Wedge {
     const yaw = this.action === 'active' ? this.attackYaw : this.yaw;
     const c = { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z };
-    return { ...facingWedge(c, yaw, SWING.range, SWING.arcDeg, 0), yMin: this.pos.y - 0.2, yMax: this.pos.y + H };
+    // B-REACH: the swing hits only where the steel goes — the wedge's radius is the blade (BANDIT.swing.bladeReach, the
+    // cleaver's measured tip) from the grunt's centre; the target's own body adds its radius (the wedge tests its box)
+    return { ...facingWedge(c, yaw, SWING.bladeReach, SWING.arcDeg, 0), yMin: this.pos.y - 0.2, yMax: this.pos.y + H };
   }
 
   private setAction(a: Action, len: number): void {

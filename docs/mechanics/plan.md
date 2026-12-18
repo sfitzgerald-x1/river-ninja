@@ -1113,3 +1113,219 @@ postions. I find the wall running and jumping to be very nice, I want to feel in
 - **Proof.** Per line: a reach-model check in `validateLevel`, and the real player driven by the route bot with
   input jitter (mandatory lines 5 of 5 at ± 3 ticks; optional 4 of 5 at ± 2 ticks), plus the fall test (drop out at
   each move: lands safe, walks back). Par times are measured, and each SHORTCUT must beat the path it skips.
+
+### 11.12 The ascent, second pass (the user's directions after playing the first cuts)
+
+These REPLACE the parts of §11.2 and §11.11 they contradict (forest per stretch, cliff-walled valley, climbable trees).
+
+- **The opening.** User: "No path through the bamboo … The forrest is not nearly large enough … It should fill the
+  valley, which is tight … You start on the path/road with a closed gate behind you … The clearing is the only clearing
+  in the bamboo along the path which has a large sakura tree with an enemy camp by the fire … The road continues on from
+  there before opening to a river and clearing that shows the first fort … You can get ambushed on the road from enemies
+  hiding in the bamboo … Houses/walls should only exist if they are complete." and "it should feel long through the
+  bamboo for a bit … The river runs along side and occasionally crosses to the other side of the valley path."
+  So: spawn ON the road in front of a complete closed gatehouse spanning the valley's throat; ≈ 185 m of road through
+  bamboo that fills the floor wall to wall; ONE glade (great sakura, campfire ON THE GROUND, bandits seated round it);
+  ≈ 95 m more to the reveal of the river and the Bandit King's camp. The river runs inside the valley and the road
+  crosses it three times (bridge, stepping stones, ford). Encounter order: a scout on the road → the bridge → an ambush
+  → a patrol pair → the stones → the glade → an ambush at the ford → the reveal. At the fort: fight through the front
+  (two heavy samurai) or take the stepping-stone line over the palisade.
+- **The spawn frame** (an acceptance test). User: "a clear and established path in front of you lined with rocks … a
+  different color ground to show its well worn. You should be able to see an enemy ahead as well as the big clearing
+  with the sakura tree in the distance with the fire". From the default camera at spawn: road with edge stones from the
+  feet, the scout 20–30 m ahead, the sakura crown and the smoke column down the corridor — tested by sight lines.
+- **A carved valley, not a walled corridor.** User: "make these cliffs more natural, carve the path out of the valley, a
+  valley doesnt have these sheer cliffs with sharp edges" and "I want to see the valley walls as I look up in this
+  area". Each side has THREE BANDS: a walkable talus toe (30–45°, 3–4 m of rise) starting 10–20 m from the road's edge;
+  a STEEP HILLSIDE of 55–65° (above the motor's 50° walk limit: the player slides back) tall enough that no jump, double
+  jump, dash, kick or run-up tops it — this is the containment, proved by the reach flood and a real-motor search; a
+  rounded crest out of reach. Sides stand ≥ 30 m above the road within ≈ 40 m of it; floor bamboo is 8–12 m, and bamboo
+  (decor only on the steep band — no trunk colliders there) climbs the hillsides in thinning layers. No knife ridges.
+  Vertical rock only as DECLARED features (the falls, the slot ravine, the temple rock). Where the road runs on a slope
+  it is a cut-and-fill bench. Parkour faces are rock bands set into a hillside (≥ 50 % buried), never free-standing.
+- **Paths.** User: "the paths need a bit of rounding" then "the path bends too perfectly now, I want it to meander a
+  bit". One centreline per path: a spline through the layout's control points (minimum turn radius 8 m on roads, 5 m on
+  narrow paths) plus a seeded lateral wander (0.5–1.5 m, wavelength 8–25 m) that fades out before bridges, gates and
+  stairs; points every ≤ 2 m on curves. `Level.paths`, the route driver, patrols, edge stones, the road bench and the
+  validators all read that one line.
+- **Seasons by leg.** User: "in the first level, sakuras should be all we see … a sakura forest giving way to a summer
+  forrest. Then, on the 3rd leg, maple with orange and red … finally just bamboo and snow when approaching the shogun."
+  Leg 1 (→ Bandit King): the bamboo road, every other tree sakura. Leg 2 (→ Dragon Empress, the pond): sakura giving
+  way to summer green and cedar. Leg 3 (→ Hollow Ronin; the lantern-lined torii avenue, the ravine bridge): maple in
+  red and orange. Leg 4 (the great stair, the temple): bamboo only, in snow (`Backdrop.snow`: starts at the end of leg
+  3, full before the temple forecourt; visual only). A species allow-list per leg is a validator rule.
+- **Trees are scenery.** User: "they should have more foliage and thicker canopys, climbing them is not important".
+  Tree colliders are plain trunk cylinders, never climbable, never perches. Routes use walls, rock bands and roofs.
+- **Dense by default.** User: "dense with foliage outside of forts and the occasional clearings/camps and river
+  banks". Openness is declared (forts, the glade, banks, courts, the path); everything else is foliage.
+- **Water.** User: "make sure the river isnt folding like this". A river is REACHES of ≤ 10° that never rise
+  downstream; every height step is a `Fall` (`Level.falls`) with a pool below; no water surface on a fall's face.
+  Physics and the renderer read the same records. A FALL IS A WALL: hazard zones at each lip and pool.
+- **Rock.** Natural rock is terrain relief, or clusters of 2–4 overlapping ROUND solids seated into a slope; no lone
+  drum taller than 1.2 m, no box rock larger than 0.5 m. Boxes are for man-made, complete things.
+- **Structures.** Every wall, house, roof, fence, deck or gate solid belongs to a declared site; a house has a roof
+  and four walls; a wall run ends against something. Resting decor (fires, lanterns, tents, sitters) stands on terrain
+  or a declared floor.
+- **The temple** (the user's reference: a two-storey vermilion gate hall above a grand stair; and a golden pavilion in
+  snow). Forecourt 44 × 26 m → a triple stone stair with komainu and lanterns → the vermilion gate hall (the arena's
+  gate) → the Shogun's court 44 × 40 m in front of a black-and-gold hall 30 × 14 m. The gate hall's roof line is an
+  optional one-way drop into the court.
+
+### 11.13 Rulings from the review rounds (mechanics)
+
+- **No enemy is teleported to "safe footing".** A launched or pushed enemy's own motion never ENTERS a hazard (the
+  sideways part is undone, the vertical kept; fall columns use the full footprint). If its landing spot is lost under
+  it, it falls where physics takes it. A flying boss may GLIDE (swept, at dash speed) to a free landing; never a snap.
+- **Encounter resets walk.** On a reset, guards and henchmen heal at once and walk home; they are not placed.
+- **An unanswerable player gets no free damage.** Every boss: from the second hit it cannot answer (unseen or
+  unreachable thrower) projectiles are cut; after 20 s the encounter resets and LATCHES — the same player cannot
+  re-engage it from the same place by sight or by throwing; reachable ground, the leash or a blade ends the latch.
+- **Ambushes** trigger by position (stealth and Phase do not prevent the spring; they keep the player unknown after
+  it). One class per ambush group. One 0.6 s tell per group; no strike before 0.8 s after it. A found lurker stays
+  passive and assassinable.
+- **Attacks read the click.** Direction comes from the raw stick and the camera bearing at the press, snapshotted per
+  buffered press. A slide attack strikes along the slide; its wedge may turn ≤ 25° in total; the motor holds the
+  heading through the active frames.
+- **Standing** (what refreshes the double jump, the dash and the wall budget) is the UNION of supported area under the
+  footprint (≥ 15 %, no part narrower than 0.12 m), on slopes ≤ 50°. Nothing ≥ 7.5 m is topped without a vine or a
+  climbable face, with or without a Phase step. Heightfield cells in levels are ≥ 0.5 m.
+- **Hazard returns** put the player back on the bank he came from: never more than a step up, never onto a body, never
+  above the move's start; with nowhere valid, a mantle rollback is an ordinary fall.
+- **Abilities** keep the user's numbers (Berserk 5 s / 30 s from the press; Fire 3 charges, 18 damage; Phase in halves)
+  and are judged on a three-fight GAUNTLET with health and cooldowns carried over: mashing with all three clears ≤ 4 of
+  15, decent ≥ 10, skilled ≥ 14. The motor resolves dodge evasion and the perfect dodge BEFORE Berserk's refusal.
+- **Dragon Empress, view states.** `levitate` is controlled flight (rise, hold, normal descent, glide); `cast` the
+  release; `recover` the landing; `fall` then `stagger` only for a broken cast (the stun counts from the landing). A
+  break that resolves on the release's own step cancels that release. Fire never passes a solid present at ignition.
+  Two full guards (the user's spec) that take turns; her health is the balance lever.
+- **Bandit King, contact.** Hits match the body: flurry reach 1.9 m with a planted step-in (≤ 1.2 m per swing, never
+  into a living body); the charge sweeps his body, not a lane ahead of it. Openings — wall stun and the teeter at a
+  bank's lip (× 1.5), the over-run recovery (× 1.0) — pay for it, not shorter tells.
+
+### 11.14 Rulings from the second review night (mechanics)
+
+These supersede §11.13 where they differ.
+
+- **Nothing an ability grants is published before the motor has answered.** Combat sends `phaseStep`; the Player calls
+  `afterMotor` in the same step, right after the motor's step; combat commits the half charge, the 12 protected ticks,
+  the blink and the events there, only on `'applied'` with real displacement. A blocked step changes nothing — there is
+  nothing to refund. The motor sweeps the step continuously, steps up only what walking could, never grants height and
+  ends 0.1 m short of a body.
+- **Ability clocks run in sim time.** `tickClocks` is called on every step combat does not update (hurt, knocked down,
+  the dead beat, the spawn-in). A still Phase refills 10 s after the PRESS, like Berserk's cooldown.
+- **Fire** is a thrown hit: direct and splash both 18 damage / 25 poise (measured on 45 carry-over gauntlets: a weaker
+  splash HELPED a masher — 21 clears against 15). It never takes the sword's downed bonus; a body the bolt passed is
+  not in its splash; a cut bolt gives one deflect and no burst; it re-leads at release only at a target still visible.
+- **Abilities, the fairness gate:** mashing with all three clears at most ONE THIRD of 45 carry-over gauntlets (15 of
+  45 measured). Single-fight loops with a fresh Berserk each fight are not evidence (the same loop clears 6 of 45).
+- **Openers.** A sprint slash or slide cut that hits a BODY opens a timed link into light two; an early press forfeits
+  it and clicks inside the forfeited window are consumed; late clicks after a whiff buffer as for any attack. No cue or
+  prompt is shown for a link that cannot happen. The sprint push is 4.5 m/s (≈ 0.8 m).
+- **Hazard returns have no fallback.** The motor searches once (authored anchors and rings round the last safe
+  ground; a living body never invalidates an authored anchor). With no valid pose the return is LETHAL — one damage
+  event, one death — and no hazard is ever suppressed. `RETURN_POSE` (shared) is the motor's definition of a valid
+  pose and the level validator's rule for every spawn, checkpoint, section start and shrine.
+- **Bodies that move themselves check what they will stand on.** Bandit King: support under the whole footprint as
+  physics does; body room at his real 2.6 m at the grounded height (a kerb under a beam is a wall). The contact effect
+  is at the contact.
+- **Heavy guards of a boss.** A hit filter the boss installs; a walk home that routes round fire inside the court;
+  pushes that would put a guard in fire or outside the court are rejected. A lane is blocked only by an ACTUAL stall;
+  with both sides stalled the guard waits and retries every 3 s or when a blocker moves or the fire changes — no
+  prediction from who stands where. Fire on its post: it steps out and returns when the patch is gone.
+- **Dragon Empress.** A staged release whose break cutoff is a sim tick; every reset (leash, death, unreachable, with
+  reachability refreshed) is resolved before a release is published; the player's death silences her and ends every
+  delivery loop at once. Every touchdown is validated on its own step. Not down 4 s after a descent began → she casts
+  from the air over a safe column, aiming from the decision step (a ring on a player within 3 m under her). A broken
+  cast drifts ≤ 3.0 m to the nearest safe column not under a body; a failed touchdown uses the normal recovery and the
+  stun starts at that landing. `groundTell.reach` tells VFX where a ring actually reaches; lanes are clipped at walls.
+- **Shogun master's latch** ends on reachability only after 0.5 s grounded on reachable ground, re-checked fresh.
+- **Archer lookouts.** Group membership is fixed per dwell; the clamp interval is recomputed every frame from live
+  bearings (a point within 0.15 m keeps its last valid bearing); an empty interval regroups at once; a return home
+  invalidates the groups. Invariant: every covered point with a valid bearing is within 40° of the requested heading.
+- **Landing practice.** One pick per landing where possible (a squash onto main's files). A head that is strictly
+  better than main lands with a narrow, harmless finding listed; a regression against main never does. Fix passes do
+  not add behaviour beyond the finding.
+
+### 11.15 The motor's real reach and the hard-line rule (measured; replaces every "within 18 m" in §11.2a / §11.11)
+
+**What was measured** (movement, with the real `Player`; shared `MOTOR_REACH.air` / `MOTOR_REACH.lip`,
+`airReach()`, `lipReach()`, `AIR_REACH_MAX`, `LINE_TOP_MARGIN`):
+- **Air reach.** The best technique is a jump inside coyote time just past an edge, the double jump about 0.6 s and the
+  dash about 1.2 s after take-off. It buys airtime, not height. Level gap: 24.4 m onto a deck from any run-up of 2 m or
+  more (15.6 m standing), 23.0 m onto bare terrain. Dropping 4 m: 27.8 m. Onto a solid edge 4 m up: 19.8 m (ledge
+  grab). Onto terrain: 20.2 m at +2 m, 16.6 m at +3.5 m, never at +4 m. The older `jump.gap` values (18 m level) timed
+  both at the apex and are not a containment bound.
+- **Lip reach.** The highest solid top landed on, above the LAUNCH surface, by distance to the face: 6.7 m within 5 m,
+  5.9 m at 10 m, 5.8 m at 15 m, 3.9 m at 20 m, below the launch at 25 m, not reached beyond about 30 m.
+- **Vertical budget.** Re-searched with coyote take-offs and deck-edge launches: nothing at or above 7.5 m is topped
+  without a vine or climbable face (19 fixtures).
+
+**The hard-line rule.**
+- A solid top T on a hard line (seal door, lintel, cut wall, gatehouse, the opening gate and its wings) must satisfy
+  `T.y > S.y + lipReach(distance) + LINE_TOP_MARGIN` for every standable surface S on its low side, terrain and
+  deck / wall / platform tops alike, unless T is roofed and so not a landing.
+- Bare terrain beyond a line is never grabbed: it must be more than 4 m above S, or at least 2 m beyond
+  `airReach(runUp, rise, 'terrain', 'max')` × 1.05.
+- The reach closure uses `airReach(…, 'max')` × 1.05 with the run-up actually available behind the launch point;
+  terrain is landed on up to +3.5 m only; an arc over water or a kill volume is no shorter than one over ground.
+- Parkour lines use `airReach(…, 'comfort')` and the §11.11 line rule.
+
+**Proof standard.** A random-input real-motor search is not proof of containment. A crossing the closure reports is
+driven with the movement module's `jumpkit` (`longJump`, `highJump`) for 30 jittered attempts; one success is a real
+crossing. Every confirmed crossing is fixed in geometry and pinned as an always-on real-motor regression using the
+exact tries that succeeded.
+
+**Found this way.** Arena 3's seal top could be grabbed from the kick pair's top (4.2 m over the floor, about 18 m
+away, 4.7 m lower than the seal top): 4 landings in 1,080 jittered long jumps. The gate is raised.
+
+### 11.16 Rulings since §11.14
+
+- **Bandit grunt's swing.** The hit wedge's radius is the drawn blade (1.6 m; the target's radius adds to it). The
+  wind-up still starts at 2.0 m. A perfect dodge needs steel that actually reaches; the careful bench bot rolls late
+  and through. The vertical band stays at −0.2…+1.7 m: any band at or below 1.4 m lets "hold jump on the tell" beat
+  five grunts almost unhurt (0.10 pips against 1.95), with no cooldown. Honest vertical steel would need a grunt answer
+  to an airborne target; not built.
+- **Heavy guards' walk home: closed.** A lane counts as blocked only after an actual stall; both lanes' blocker records
+  survive timed retries. Accepted gap: pacing when a squad-mate steps aside and back every few seconds.
+- **Archer lookouts: closed at close lane 6.** Lane coverage times survive regrouping; a point gains its place in the
+  scan when it gains a bearing. Accepted gap: a scripted shove timed against the turn can keep one lane unwatched. No
+  turn-direction latch (it made the lookout spin).
+- **Hazard return: closed.** A push that would put the player into a hazard is undone; while that body still overlaps
+  him he may leave the overlap but not deepen it, clipped against all such bodies together; only bodies that pushed
+  toward the hazard are exempt. Accepted gap: a wall beside him can cancel one component and let him pass a boss.
+- **Escort crowding: no change.** A guard without the token inside 4.5 m is in its own recovery or walking back out.
+- **Dragon Empress.** A stun owed for 5 s is served in the air; a ring's damage is capped by the reach it published.
+
+### 11.17 The bench standard, and rulings since §11.16
+
+**The bench standard (every boss and squad bench).** Two earlier versions were dishonest: bots that punished on the
+first frame of an opening flattered "decent" (the Shogun's median win 86 s, really much longer), and bots that put
+every opening through a reaction timer understated it (a decent bot dealt 265 damage in the Bandit King's recoveries
+against the skilled bot's 2,450). A person reacts to a tell and anticipates what follows an attack he has recognised.
+1. **A tell** (the start of an attack, or any cue the player could not predict): the bot's reaction time and miss
+   chance, one roll per occurrence from the cue's first visible frame. Decent: 0.25 ± 0.04 s plus a seeded 0–3 frames,
+   20 % missed. Skilled: 0–3 frames, none missed.
+2. **What follows a recognised attack** (the end of its active frames, its recovery, a stun or stagger the player
+   caused, a landing after a leap he saw): anticipated. The bot may act at the predictable moment with a timing error:
+   decent a seeded ± 0.08 s, skilled 0–3 frames late. Only if the bot did not miss that attack's tell.
+   An anticipated punish never enters a hit area that is still telegraphed (a landing ring, a ground tell, a fire
+   lane): the bot waits outside its edge and enters when the hit has resolved, its error applied only as lateness.
+3. **Reach.** It commits to a punish only if its timing, the time to close at sprint and one swipe's start-up fit the
+   window with 0.1 s to spare, decided once per opening.
+4. Nothing fires on a first frame; a cue is cleared when it ends, also while a higher-priority action runs; no bot reads
+   hidden state; the seed must vary the runs; rows that gate a decision use 40 seeds.
+Rows without the abilities a real run has at that fight are diagnostics and gate nothing.
+
+**Abilities, as landed.** Berserk's 30 s cooldown starts when the effect ends (a 35 s cycle); from the press, a masher's
+second Berserk fell inside a 33 s gauntlet. Cooldowns run while hurt or dead. A Phase step commits only after the motor
+answers and never ends on ground burning for the other side, with 0.3 m of clearance; a resolved step is never rewound.
+Fire and the shuriken never spend themselves on a target with no body while another target is valid. The real Player
+must implement what the game calls (`grantAbility`, `clearAbilities`, `restore`): optional `x?.()` calls fail silently.
+
+**One cast-break rule for casting bosses.** `breakShurikens` thrown hits (4 for the Empress and the Shogun master); a
+shuriken counts 1, a direct Fire `ABILITY.fire.castBreakWeight` (2), splash and burn ticks 0; a drop attack breaks at
+once. The master's break stun is 1.0 s.
+
+**Level order.** The validator floods the whole map from the spawn and from past each seal with every seal closed and
+must not reach past the next seal; run-up is direction-independent (the motor keeps sprint speed through a turn). The
+temple is not a hard line: the Shogun is the last boss, so its approach is an open stair and its court is soft-bounded.

@@ -7,7 +7,6 @@ import { Loop } from '../../core/loop';
 import { clamp, forwardFromYaw, v3, yawOf } from '../../core/math';
 import { createStage } from '../../core/three';
 import { InkVfx } from '../../render/vfx';
-import type { GroundTell } from '../../render/vfx/fireTell';
 import { InkPost } from '../../render/ink';
 import { InkHud } from '../../ui';
 import type { ControlCue } from '../../ui/cues';
@@ -46,6 +45,25 @@ pocOverlay(runMode ? 'The ascent · run study' : 'Ink & shadow', runMode ? [
   '<b>Tab / P</b> Pause · Z lessons', '<b>Mouse</b> Orbit · zoom',
   '<b>4</b> Restore health', '<b>W</b> Show movement',
 ], 'right', controls.signal).classList.add('hidden');
+
+// Weather study: the game drives snow and pollen from Backdrop.snow and the player's height; here sliders do.
+{
+  const panel = document.createElement('div'), query = new URLSearchParams(location.search);
+  panel.style.cssText = 'position:fixed;left:14px;bottom:12px;z-index:20;display:grid;grid-template-columns:auto auto 34px;gap:2px 8px;'
+    + 'align-items:center;font:italic 15px "Iowan Old Style",Georgia,serif;color:#151515;background:#faf6edd9;padding:5px 10px;border-radius:3px';
+  for (const [name, key, set] of [['Snow', 'snow', (v: number) => vfx.setSnowIntensity(v)], ['Pollen', 'pollen', (v: number) => vfx.setPollenIntensity(v)]] as const) {
+    const slider = document.createElement('input'), value = document.createElement('span');
+    slider.type = 'range'; slider.min = '0'; slider.max = '1'; slider.step = '0.05'; slider.name = key;
+    slider.value = query.get(key) ?? '0';
+    const apply = () => { set(Number(slider.value)); value.textContent = Number(slider.value).toFixed(2); };
+    slider.addEventListener('input', apply, listeners);
+    // Keys stay with the study; the sliders only take the pointer.
+    slider.addEventListener('keydown', e => e.preventDefault(), listeners);
+    panel.append(name, slider, value); apply();
+  }
+  document.body.append(panel);
+  controls.signal.addEventListener('abort', () => panel.remove());
+}
 
 function actor(id: number, x: number, z: number): CharacterView {
   return {
@@ -384,7 +402,7 @@ function action(code: string) {
     case 'KeyO': bladeStudy('wide'); break;
     case 'Digit9': case 'Digit0': {
       reset(); pitch = 0.6; distance = 6.25;
-      const tell: GroundTell = code === 'Digit9'
+      const tell: GameEvents['groundTell'] = code === 'Digit9'
         ? { ownerId: guard.id, kind: 'fireLine', a: v3(-2.7, 0, 0.9), b: v3(2.7, 0, -1.55), halfWidth: 0.86, duration: 1.2, startTime: time }
         : { ownerId: guard.id, kind: 'fireRing', a: v3(0, 0, -0.37), radius: 3.2, halfWidth: 0.52, duration: 1.6, startTime: time };
       events.emit('groundTell', tell); break;

@@ -51,6 +51,8 @@ export function ascentSolids(): Solid[] {
     S(box3(6, 0, -9, 8.5, 1.6, -7), 'crate'),
     S(box3(2, 0, 9, 3.6, 1.2, 10.6), 'crate'),
     S(box3(-14.4, 0, 6, -12, 2.0, 8), 'crate'),
+    // the bank's face: a thin climbable revetment (the parkour line's last step) — a body down in the river climbs back
+    S(box3(ASCENT.bankX, -ASCENT.bankDrop, -CAMP.inner, ASCENT.bankX + 0.15, 0, CAMP.inner), 'bank', c),
     // the watch deck + its kick-gap partner
     S(box3(ASCENT.deck.min.x, 0, ASCENT.deck.min.z, ASCENT.deck.max.x, ASCENT.deck.top, ASCENT.deck.max.z), 'platform', c),
     S(box3(ASCENT.kick.min.x, 0, ASCENT.kick.min.z, ASCENT.kick.max.x, ASCENT.kick.top, ASCENT.kick.max.z), 'platform', c),
@@ -96,11 +98,7 @@ export function ascentCampLevel(opts: { extraSolids?: Solid[]; enemies?: EnemySp
     // 0.25 m cells: the bank is a 2.75 m drop within one cell (a bank, not a ramp)
     terrain: terrainFromFn(-60, -60, 0.25, 481, 481, (x) => ground(x)),
     solids: [...ascentSolids(), ...(opts.extraSolids ?? [])],
-    // the bank's face is climbable (the parkour line's last step): a body knocked down into the river climbs back
-    zones: [
-      { id: 1, kind: 'fortInterior', box: fort.courtyard, tag: 'camp' },
-      { id: 2, kind: 'climb', box: box3(ASCENT.bankX - 0.05, -ASCENT.bankDrop, -CAMP.inner, ASCENT.bankX + 0.6, 0.3, CAMP.inner), tag: 'bank' },
-    ],
+    zones: [{ id: 1, kind: 'fortInterior', box: fort.courtyard, tag: 'camp' }],
     rivers: [{ points: [{ x: 22, y: -60 }, { x: 22, y: 60 }], widths: [15, 15], surfaceY: [surf, surf], flow: 0.6 }],
     decor,
     spawns: { player: { x: 0, y: 0, z: -24 }, playerYaw: 0, enemies: opts.enemies ?? [] },

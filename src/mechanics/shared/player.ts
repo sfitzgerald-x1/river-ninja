@@ -17,8 +17,14 @@
 // 'hurt' or 'dead', right after a respawn, and from the step a dodge starts, the directive in force is FREE (no combat
 // anim, invulnerability or noise). Death clears stealth outputs (hidden false, noise 0); respawn resets every motor
 // flag (i-frames, cooldowns, crouch height, contacts, sprint latch).
-// HAZARDS: 'deepWater' and 'killVolume' cost PLAYER.hazardDamage pips and return the player to the last safe ground
-// (dead only at 0 HP) — they are not an instant kill.
+// HAZARDS: a 'killVolume' (and the kill plane under the level) costs PLAYER.hazardDamage pips and returns the player
+// to the last safe ground (dead only at 0 HP) — not an instant kill.
+// WATER NEVER HURTS THE PLAYER (user rule, "can we fix it such that you cant take damage in water"): shallow water is
+// waded, deep water is swum, and a 'deepWater' ZONE is BOUNDARY water — the current returns him to the last safe
+// ground with no pip lost, no `playerDamaged` and no hurt reaction; if no return pose is found he keeps swimming
+// (never damage, never death). Levels place 'deepWater' zones only where a boundary needs one (a fall's lip and
+// plunge, rapids at the level's edge), never on a crossing, a river mouth, a pond the player uses, or an arena floor.
+// Fire does not burn in water deeper than FIRE.waterDepth; hits from enemies land in water as anywhere else.
 // CONTROLS (user rule): every action is on the left hand or a mouse button. Mechanics read only logical actions from
 // ctx.input (core/input.ts owns the bindings): dodge = Shift PRESS / gamepad B (Shift still held ≥ MOVE.sprintHold →
 // sprint), sneak / slide = C or Ctrl, attack = LMB (assassinate when the prompt shows), heavy = RMB / gamepad RB,
@@ -58,8 +64,8 @@ export interface MotorView {
    */
   readonly moveIntent?: { x: number; z: number };
   /**
-   * Optional: what became of the last step's `snapTo` — 'applied' (the body is there) or 'blocked' (it did not fit
-   * and nothing moved); absent when no snap was asked. Combat refunds a blocked PHASE step.
+   * Optional: what became of the last step's `snapTo` or `phaseStep` — 'applied' (the body moved; a phase step may
+   * have been shortened) or 'blocked' (nothing moved); absent when neither was asked. Combat refunds a blocked PHASE step.
    */
   readonly snapResult?: 'applied' | 'blocked';
   readonly pos: Vec3; // feet
@@ -172,11 +178,29 @@ export interface MotorDirective {
   /** One-shot: replace vertical velocity before moving (pogo, plunge). */
   setVelY?: number;
   /**
-   * One-shot: teleport feet here if the body fits (assassination snap, the PHASE step). Applies in ground, air, slide,
-   * dodge and swim; it ENDS climb, hang and wall run into 'air' (no ledge re-grab for MOVE.ledgeRegrabDelay); velocity
-   * is kept. When the body does not fit nothing moves and the motor reports `MotorView.snapResult` 'blocked'.
+   * One-shot: teleport feet here if the body fits (the ASSASSINATION snap; short and scripted). Applies in ground, air,
+   * slide, dodge and swim; it ENDS climb, hang and wall run into 'air' (no ledge re-grab for MOVE.ledgeRegrabDelay);
+   * velocity is kept. The motor REFUSES ('blocked', nothing moves) a target the body does not fit, one that is more than
+   * COMBAT.assassinLevelTolerance (1.0 m: a victim standing a step higher) ABOVE the current feet — a snap never
+   * grants real height — or one more than 4.5 m away on the ground plane. The PHASE step does NOT use this: see `phaseStep`.
    */
   snapTo?: Vec3;
+  /**
+   * One-shot: the PHASE step — a unit direction on the ground plane (world space). The MOTOR owns every rule, from
+   * ABILITY.phase, so no caller can ask for an invalid pose:
+   *  - travel is HORIZONTAL, at most `distance`; the whole body is SWEPT along it — the first solid (a closed gate, a
+   *    5 cm panel, a kill volume's face) ends it at the last free point; living bodies are passed through but the END
+   *    is never inside one (shortened to contact − 0.1 m);
+   *  - it never grants height: from the ground the path may follow WALKABLE ground up or down (≤ MAX_WALK_SLOPE_DEG,
+   *    steps ≤ MOVE.stepHeight) and a rise it could not walk ends it like a wall; from the air the feet keep their
+   *    height (it is not a landing: no double-jump, dash, kick-count or lift-budget refresh);
+   *  - the end needs standable, hazard-free ground within `safeDrop` below it (else shortened to the last point that
+   *    has it); never ends in deep water or a kill volume;
+   *  - shortened below `minDistance` → nothing moves.
+   * Result in `MotorView.snapResult`: 'applied' (moved; possibly shortened — read `pos`) or 'blocked' (nothing moved;
+   * combat refunds the half charge). From climb / hang / wall run it ends in 'air' as `snapTo` does.
+   */
+  phaseStep?: { x: number; z: number };
   /** One-shot: start a dodge this step exactly as if the dodge key had just been pressed (combat's late-lock dodge buffer). Subject to `allowDodge`. */
   dodgeNow?: boolean;
   /** Combat-granted invulnerability this step (assassination, warp i-frames, BERSERK: also no hitstun / knockback — the Player skips its hurt reaction entirely while set). */
@@ -270,6 +294,20 @@ export interface PlayerCombatModule {
    */
   interrupt(reason: InterruptReason): void;
   hud(): CombatHud;
+  /**
+   * Optional: advance ability clocks (cooldowns, recharges, active time) on a step where the Player does NOT call
+   * `update` (hurt, knocked down, dead-beat): timers never pause, and the HUD stays truthful. The Player calls it
+   * exactly once on each such step; `update` advances the clocks itself on the others.
+   */
+  tickClocks?(ctx: SimContext): void;
+  /**
+   * Optional: called by the Player in the SAME step, right after the motor has consumed this step's directive and
+   * before any later actor updates. `motor` is the motor's view AFTER its step (so `snapResult` answers the
+   * `phaseStep` / `snapTo` just sent). Combat commits a move's cost and effects HERE — the charge, the blink,
+   * i-frames and events of a Phase step only on 'applied' with real displacement; a 'blocked' step changes nothing.
+   * Nothing an ability grants may be published before the motor has answered.
+   */
+  afterMotor?(ctx: SimContext, self: PlayerActor, motor: MotorView): void;
   /** Optional (THE RUN, plan §11): unlock a boss ability (idempotent). */
   grantAbility?(id: AbilityId): void;
   /** Optional: lock every ability again and clear their cooldowns (a new run). */

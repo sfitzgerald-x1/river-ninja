@@ -80,7 +80,7 @@ export interface InkOptions {
   /** Internal fan-brush atlas: the blank gutter carries wood, the rest is foliage. */
   foliage?: boolean;
   /** Neutral Quaternius albedo, with artist cutouts kept in alpha. */
-  nature?: 'bloom' | 'needle' | 'bark' | 'maple';
+  nature?: 'bloom' | 'needle' | 'bark' | 'maple' | 'summer';
 }
 
 /** Three handles skinning, instancing, lights, shadow maps, fog and output conversion.
@@ -96,10 +96,29 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
     Object.assign(shader.uniforms, uniforms, {
       inkShade: { value: shade }, inkCustom: { value: shadowColor !== undefined }, inkScale: { value: scale },
     });
-    shader.vertexShader = `varying vec3 inkPos;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `
+    const bloom=nature==='bloom' ? 'varying float bloomTier;' : '';
+    shader.vertexShader = `${bloom}
+      #ifdef INK_CROWN_END
+        attribute vec3 crownTarget;
+      #endif
+      varying vec3 inkPos;\n${shader.vertexShader}`.replace('#include <begin_vertex>', `
       inkPos = position;
-      #include <begin_vertex>`);
+      #ifdef INK_BLOOM
+        bloomTier=0.;
+        #ifdef USE_INSTANCING
+          bloomTier=smoothstep(10.,17.,length(instanceMatrix[0].xyz));
+        #endif
+      #endif
+      #include <begin_vertex>
+      #if defined(INK_CROWN_END) && defined(USE_INSTANCING)
+        // Continuous, camera-relative detail reduction, not alpha dithering.
+        // Keep the original rest-space wash and full-sized landmark trees.
+        float reach=max(1.,length(instanceMatrix[0].xyz)/float(INK_CROWN_WIDTH));
+        float range=distance(cameraPosition,instanceMatrix[3].xyz)/reach;
+        transformed=mix(transformed,crownTarget,smoothstep(51.,float(INK_CROWN_END),range));
+      #endif`);
     shader.fragmentShader = `${inkWash}
+      ${bloom}
       varying vec3 inkPos;
       uniform vec3 inkShade;
       uniform float inkScale;
@@ -114,20 +133,30 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
       vec3 deep = inkCustom ? inkShade : diffuseColor.rgb*vec3(.29,.34,.43);
       vec3 tint = loadInk(inkPos*inkScale,diffuseColor.rgb,deep,(intensity-.23)*1.16,1.-facing);
       outgoingLight=mix(outgoingLight,tint,.87)+totalEmissiveRadiance*.87;
-      #if defined(INK_BLOOM) || defined(INK_NEEDLE) || defined(INK_MAPLE)
+      #if defined(INK_BLOOM) || defined(INK_NEEDLE) || defined(INK_MAPLE) || defined(INK_SUMMER)
         // One continuous mass of wash across a spray, not a hard crease at
         // every change in the orientation of a leaf card.
         vec2 pos = inkPos.xz * 2.8 + vec2(inkPos.y*1.42,inkPos.y*.46);
         vec4 wet = texture2D(inkMap,pos);
         float i = clamp(.26 + .42*inkPos.y + (wet.r-.5)*1.36 + (wet.g-.5)*.52,0.,1.);
-        #ifdef INK_MAPLE
+        #ifdef INK_SUMMER
+          vec3 green=mix(vec3(.009,.049,.024),vec3(.19,.39,.068),i*i);
+          outgoingLight=mix(green,outgoingLight,.28)+vec3(.12,.084,.014)*smoothstep(.52,.88,wet.b)*i;
+        #elif defined(INK_MAPLE)
           vec3 red = mix(vec3(.16,.009,.008),vec3(1.,.087,.024),i);
           vec3 gold = mix(vec3(.27,.033,.003),vec3(1.,.447,.054),i);
           float tip = smoothstep(.22,.79,wet.b+diffuse.g-.18);
           outgoingLight = mix(mix(red,gold,tip),outgoingLight,.2);
         #elif defined(INK_BLOOM)
           vec3 rose = mix(vec3(.42,.066,.065),vec3(1.,.77,.679),i);
-          outgoingLight = mix(rose,outgoingLight,.19);
+          // Plum ink beneath the old cherry's low sprays, clean paper at
+          // the tips. Use model-space height so a raking bough stays lit.
+          float tipped=smoothstep(.42,.92,inkPos.y+.21*(wet.b-.5));
+          float blush=clamp(.50*i+.63*tipped,0.,1.);
+          vec3 petals=mix(vec3(.29,.043,.085),vec3(1.,.55,.54),blush);
+          petals=mix(petals,vec3(1.,.88,.82),smoothstep(.63,.99,blush));
+          petals=mix(rose,petals,.8);
+          outgoingLight = mix(mix(rose,petals,bloomTier),outgoingLight,.19);
         #else
           outgoingLight = mix(vec3(.009,.014,.019),vec3(.098,.147,.14),i*i)*.71 + .42*outgoingLight;
         #endif
@@ -138,6 +167,11 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
         outgoingLight = .004 + (.65 + bristle*1.22)*outgoingLight;
       #endif
       #if defined(INK_GROVE) && defined(USE_MAP)
+        #ifdef INK_CANE_TIPS
+          // A dilute, distant stroke rather than a solid fringe over the ridge.
+          float haze=smoothstep(12.,76.,length(vViewPosition));
+          outgoingLight=mix(mix(outgoingLight,diffuseColor.rgb,.58),vec3(.66,.68,.63),.59*haze);
+        #else
         if(vMapUv.x > .15) {
           // Opposing faces share one wet bloom, not a faceted normal response.
           float bloom = texture2D(inkMap,inkPos.xz*.32+inkPos.y*.19).r;
@@ -156,6 +190,7 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
           outgoingLight*=.38+smoothstep(.33,.68,hair.g)*1.25;
           outgoingLight+=vec3(.071,.077,.086)*smoothstep(.67,.88,hair.g)*hair.r;
         }
+        #endif
       #endif
       #include <opaque_fragment>`);
   };

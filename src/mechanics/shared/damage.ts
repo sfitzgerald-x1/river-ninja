@@ -32,10 +32,18 @@ export interface MechanicsHitInfo extends HitInfo {
   launch?: number;
   /** A burst's hit on anyone but its direct target (`pos` = the burst origin): area damage, not an aimed blow. */
   splash?: boolean;
+  /**
+   * The hit arrives by a PROJECTILE the attacker threw (the player's Fire bolt and its burst; shurikens are recognised
+   * by their kind). Receivers that cut projectiles out of the air — a boss answering chip damage it cannot reach, a
+   * latched reset — test `isThrownHit`, never `kind === 'shuriken'` alone.
+   */
+  thrown?: boolean;
 }
 
 /** The armour / guard multiplier a receiver applies to this hit: `mul`, or 1 when the hit pierces a reduction. */
 export const armourMul = (hit: HitInfo, mul: number): number => ((hit as MechanicsHitInfo).pierce && mul < 1 ? 1 : mul);
+/** True for a hit delivered by something thrown: a shuriken, or any hit marked `thrown` (the player's Fire). */
+export const isThrownHit = (hit: HitInfo): boolean => hit.kind === 'shuriken' || (hit as MechanicsHitInfo).thrown === true;
 /** Launch speed carried by a hit (0 = none). */
 export const launchOf = (hit: HitInfo): number => (hit as MechanicsHitInfo).launch ?? 0;
 
