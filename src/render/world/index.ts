@@ -98,7 +98,7 @@ export class InkWorldRenderer implements WorldRenderer {
         const radius=stem ? Math.min(stem.box.max.x-stem.box.min.x,stem.box.max.z-stem.box.min.z)*.5 : .344*d.scale;
         batch(d.pos,f=>f.cherry(d,radius,terrain),true);
       }
-      if (!['pine', 'bamboo', 'blossom', 'maple', 'grass', 'reeds', 'mist'].includes(d.kind)) {
+      if (!['pine', 'bamboo', 'blossom', 'maple', 'grass', 'reeds', 'mist', 'routeMarker'].includes(d.kind)) {
         batch(d.pos, f => f.decor(d, terrain, portalSolids), d.kind==='rock');
       }
     }
