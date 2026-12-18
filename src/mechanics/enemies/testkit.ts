@@ -124,6 +124,11 @@ export function flatLevel(solids: Solid[] = [], zones: Zone[] = [], height: (x: 
   };
 }
 
+/** Flat ground ±200 m (resume / activation specs that need 120–150 m distances), plus the given solids and zones. */
+export function wideFlat(solids: Solid[] = [], zones: Zone[] = []): Level {
+  return { ...flatLevel(solids, zones), bounds: box3(-200, -30, -200, 200, 60, 200), terrain: terrainFromFn(-200, -200, 2, 201, 201, () => 0) };
+}
+
 // ------------------------------------------------------------------------------------------ E-SLEEP activation harness
 /** A world whose Sim runs with core's activation on (`new Sim(level, { activation: true })`, ACTIVATION). */
 export function setupActivated(spawns: EnemySpawn[], playerAt: Vec3, level: Level = makeTestLevel(), playerYaw = 0) {

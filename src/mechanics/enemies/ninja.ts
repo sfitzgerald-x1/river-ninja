@@ -2,7 +2,7 @@
 // Senses the player ONLY through shared/perception (canSee / canHear) or positions communicated through notice();
 // it never reads the player's live position otherwise. Deals every hit through shared/damage deliverHit.
 // Numbers come from shared/tuning NINJA / MOVE; NINJA_AI holds the few behaviour timings the table does not cover.
-import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, SurfaceKind } from '../../core/contract';
+import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, ProjectileLike, SimContext, SurfaceKind } from '../../core/contract';
 import { ACTIVATION, BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle, yawOf } from '../../core/math';
@@ -167,6 +167,7 @@ export const SLEEP = {
   ambushReach: ACTIVATION.full - 5,
   arenaMargin: 2, // m around a fort courtyard: an arena post
   fireNear: 1.5, // m beyond a burning patch's radius (+ body radius): close enough to keep it awake
+  sleptCap: 30, // s: at most this much slept time is credited to its cooldowns on waking
 } as const;
 
 const isHazardKind = (k: string): boolean => (HAZARD_ZONES as readonly string[]).includes(k);
@@ -861,7 +862,13 @@ export class NinjaActor implements EnemyActor {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
+    if (this.retired) return;
     const dt = ctx.dt;
+    // E-SLEEP.1: the time it slept (the Sim skipped it while dormant) — what this update's dt does not cover; cooldowns
+    // that would have run out meanwhile run out now (capped). Every-step and thin updates leave nothing uncovered.
+    const slept = this.lastUpdateAt === -Infinity ? 0 : ctx.time - this.lastUpdateAt - dt;
+    this.lastUpdateAt = ctx.time;
+    if (slept > 1e-6) this.elapseSlept(Math.min(slept, SLEEP.sleptCap));
     if (!this.placed) {
       this.placed = true;
       placeOnGround(ctx.physics, this.pos, R);
@@ -890,8 +897,23 @@ export class NinjaActor implements EnemyActor {
         };
       } else this.unlisten = offRespawn;
     }
-    if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
-    this.squad.join(this);
+    if (!this.squad && !this.squadRejected) {
+      let sq = squadFor(ctx.physics, this.groupId);
+      // the PREDECESSOR (E-SLEEP.1): an actor with this id that left the sim without retire() leaves stale claims —
+      // drop them; a LIVE same-id actor still in the sim keeps its membership and this one is refused
+      const prev = sq.members.get(this.id);
+      if (prev && prev !== this) {
+        if (prev.alive() && ctx.actors.includes(prev as unknown as Actor)) {
+          this.squadRejected = true;
+          console.warn(`[enemies] ninja ${this.id}: a live actor with this id is already in group ${this.groupId} — not joining`);
+        } else {
+          sq.leave(this.id);
+          sq = squadFor(ctx.physics, this.groupId); // (its last member gone, the registry built a fresh squad)
+        }
+      }
+      if (!this.squadRejected) this.squad = sq;
+    }
+    this.squad?.join(this);
     // DISTRACTION: a player projectile hitting a solid within STEALTH.noiseImpact draws an unaware / suspicious ninja to
     // the impact point (investigate only: it never alerts on its own; alert / searching ninjas ignore it)
     const ears = earsFor(ctx);
@@ -1193,18 +1215,23 @@ export class NinjaActor implements EnemyActor {
   }
   /**
    * E-SLEEP (Actor.canSleep, the Sim's `activation`): may the Sim skip or thin this blade's updates? True ONLY while
-   * that cannot be noticed: it has updated at least once (placed, listening, in its squad), it is 'unaware' and doing
-   * nothing but its idle (guard / seated / patrol walk) — no action, no forced move, push, lunge or brake pending, no
+   * that cannot be noticed: it has updated at least once (placed, listening, in its squad), it has no patrol route,
+   * it is 'unaware' and doing nothing but standing idle (guard / seated / at its post) — no action, no forced move, push, lunge or brake pending, no
    * distraction scan / glance / flourish / pending shout, not returning to its post, on the ground — its squad is wholly
    * at rest (nobody stirred, no token held, the ambush not sprung, not a boss's escort), no unread distraction noise
    * is waiting in the Sim's ears, no burning patch near it, and it is not one of the never-sleeping posts (boss group,
-   * arena, a long-reach ambush). A dead body may sleep (it only lies there; corpse expiry is dt-correct).
+   * arena, a long-reach ambush). A dead body sleeps only once it has expired (and lies on the ground).
    * O(1): field reads and the squad's counters; allocates nothing. Events (a hit, a squad-mate's relay, a fire lit)
    * change these fields directly, so the very next evaluation sees them without an update.
    */
   canSleep(): boolean {
-    if (!this.placed || !this.squad || this.neverSleeps) return false;
-    if (this.dead) return this.grounded;
+    if (!this.placed || !this.squad || this.neverSleeps || this.retired || this.squadRejected) return false;
+    // a body keeps ticking until it has expired (its expiry clock runs in update: a dormant corpse would never expire
+    // and could be "discovered" long after the full-rate run had removed it — E-SLEEP.1)
+    if (this.dead) return this.grounded && this.corpseExpired();
+    // PATROLS NEVER SLEEP (E-SLEEP.1): a thinned or frozen patrol is somewhere else when the player arrives — only the
+    // motionless sleep (idle guards, seated resters, blades standing at their post)
+    if (this.patrolRoute !== null) return false;
     if (this.aware !== 'unaware' || this.action !== 'none' || !this.grounded) return false;
     if (this.push !== null || this.forceVel !== null || this.brakeNext || this.lungeLeft > 0) return false;
     if (this.scanT > 0 || this.glanceT > 0 || this.flourish > 0 || this.shoutIn !== null || this.returning) return false;
@@ -1214,9 +1241,51 @@ export class NinjaActor implements EnemyActor {
     return this.squad.atRest();
   }
   private neverSleeps = false;
+  /** It keeps its squad's stirred set itself (Squad.atRest reads other classes' awareness() instead). */
+  readonly reportsStirred = true;
+  /** Retired by the game (Actor.retire): nothing of this instance runs any more. */
+  private retired = false;
+  /** A LIVE actor with the same id already holds this squad membership: this one never joins (and never sleeps). */
+  private squadRejected = false;
+  /** Sim time of its last update (E-SLEEP.1: the time it slept is what the next update did not cover). */
+  private lastUpdateAt = -Infinity;
+  /** Its own projectiles thrown (the ones still in flight are removed on retire). */
+  private readonly thrown: ProjectileLike[] = [];
   private earsRef: { readonly lastSeq: number } | null = null;
   /** Burning patches (fireZone ids) lit within reach of this blade (kept by the fireZone / fireZoneEnd events). */
   private readonly firesNear = new Set<number>();
+
+  /** Cooldowns and timers that would have run out while the Sim skipped it (E-SLEEP.1). */
+  private elapseSlept(t: number): void {
+    this.throwCooldown = Math.max(0, this.throwCooldown - t);
+    this.meleeRearm = Math.max(0, this.meleeRearm - t);
+    this.backstepCd = Math.max(0, this.backstepCd - t);
+    this.flinchImmunity = Math.max(0, this.flinchImmunity - t);
+    this.downImmunity = Math.max(0, this.downImmunity - t);
+    this.health.tick(t);
+    if (this.dead) this.deadTime += t;
+  }
+
+  /**
+   * Actor.retire (captain #196): the game is about to REMOVE this living blade (a boss group re-spawned on resume).
+   * The same teardown as its death and more: every claim released (melee / throw / climb tokens, ring slot, slash and
+   * interval reservations, its squad membership and stirred entry), its shurikens in flight removed, every event
+   * handler it registered removed — and nothing of this instance runs afterwards (update returns at once).
+   */
+  retire(_ctx: SimContext): void {
+    if (this.retired) return;
+    this.retired = true;
+    this.interruptAction();
+    this.releaseTokens();
+    this.clearRoute();
+    for (const p of this.thrown) {
+      const q = p as ProjectileLike & { cut?: () => void; isStuck?: () => boolean };
+      if (q.alive() && !q.isStuck?.()) q.cut?.();
+    }
+    this.thrown.length = 0;
+    this.stopListening();
+    if (this.squad && this.squad.members.get(this.id) === this) this.squad.leave(this.id);
+  }
 
   /**
    * May a launcher throw it into the air right now? ONE predicate for the combat cue and the receiver: alive, standing
@@ -1453,31 +1522,16 @@ export class NinjaActor implements EnemyActor {
       return;
     }
     this.role = 'patrol';
-    // E-SLEEP: a COARSE update (the Sim's thin rate: ctx.dt up to 4 steps) quantises the pause's end and the arrival
-    // to its own cadence — both are compensated so a thinned patrol keeps the full-rate timing (a pause that ended
-    // more than a step ago walks on in this same update; an arrival noticed late starts its pause from when the body
-    // actually crossed the arrival radius). One-step updates take neither branch (bit-identical to before).
-    const coarse = ctx.dt > FIXED_DT * 1.5;
     if (this.routePause > 0) {
       this.routePause -= ctx.dt;
-      if (this.routePause <= 0) {
-        this.routeIdx = (this.routeIdx + 1) % this.patrolRoute.length;
-        if (!(coarse && -this.routePause >= FIXED_DT)) return;
-      } else {
-        this.wantYaw = yawToward(this.pos, this.patrolRoute[(this.routeIdx + 1) % this.patrolRoute.length]);
-        return;
-      }
+      if (this.routePause <= 0) this.routeIdx = (this.routeIdx + 1) % this.patrolRoute.length;
+      else this.wantYaw = yawToward(this.pos, this.patrolRoute[(this.routeIdx + 1) % this.patrolRoute.length]);
+      return;
     }
     const r = this.travel(ctx, this.patrolRoute[this.routeIdx], NINJA.patrolSpeed, 0.2, NINJA_AI.returnCap);
     if (r === 'arrived') {
       this.routeFails = 0;
       this.routePause = NINJA_AI.patrolPause;
-      if (coarse) {
-        // inside the 0.2 m arrival radius since (0.2 − d) / speed — at most this update's extra steps
-        const d = distXZ(this.pos, this.patrolRoute[this.routeIdx]);
-        const v = Math.max(0.3, Math.hypot(this.vel.x, this.vel.z));
-        this.routePause -= Math.min(ctx.dt - FIXED_DT, Math.max(0, (0.2 - d) / v));
-      }
     } else if (r === 'stuck' || r === 'blocked') {
       // unreachable patrol point: skip it; if none is reachable, stand guard here
       if (++this.routeFails >= this.patrolRoute.length) {
@@ -2730,7 +2784,8 @@ export class NinjaActor implements EnemyActor {
           }
           const dir = norm3(sub3(chestOf(p), chest));
           this.aim = dir;
-          throwShuriken(ctx, this.deps.shuriken, {
+          if (this.thrown.length > 8) for (let i = this.thrown.length - 1; i >= 0; i--) if (!this.thrown[i].alive()) this.thrown.splice(i, 1);
+          this.thrown[this.thrown.length] = throwShuriken(ctx, this.deps.shuriken, {
             ownerId: this.id,
             faction: 'enemy',
             hitKind: 'enemyShuriken',
