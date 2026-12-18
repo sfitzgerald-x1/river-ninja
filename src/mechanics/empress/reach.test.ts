@@ -25,7 +25,7 @@ function toTell(w: Court) {
 }
 
 describe('groundTell.reach and the clipped lane', () => {
-  it('a ring beside a wall and a pillar: a point at bearing θ, distance d is inside the ring\'s damaging footprint iff d ≤ reach[ray(θ)] (200 points; the neighbouring rays at silhouette edges)', () => {
+  it("a ring beside a wall and a pillar: the contract's footprint (between rays i and i + 1: d ≤ min of the two) always hurts; beyond the max of the two it never does (200 points)", () => {
     const w = start('ring');
     // a wall 3.5 m south of the centre and a pillar 4 m east, closed before the release
     w.sim.physics.setDynamicSolids([
@@ -47,10 +47,14 @@ describe('groundTell.reach and the clipped lane', () => {
       const z = c.z + Math.sin(th) * d;
       if (!ctx.physics.isFree(box3(x - 0.05, c.y + 0.25, z - 0.05, x + 0.05, c.y + 1.2, z + 0.05))) continue; // inside a solid
       n++;
-      const i = Math.round((th * N) / (2 * Math.PI)) % N;
-      const fits = [i, (i + 1) % N, (i + N - 1) % N].map((j) => d <= g.reach![j] + 1e-6);
+      // the contract's rule: strictly between rays i and i + 1 the ring is drawn where d ≤ min(reach[i], reach[i + 1]);
+      // there it must hurt; beyond max(reach[i], reach[i + 1]) it must not (between the two: a pillar's silhouette edge)
+      const i = Math.floor((th * N) / (2 * Math.PI)) % N;
+      const j = (i + 1) % N;
+      const drawn = d <= Math.min(g.reach![i], g.reach![j]) + 1e-6;
+      const beyond = d > Math.max(g.reach![i], g.reach![j]) + 1e-6;
       const h = hurts(x, z);
-      if (h !== fits[0] && !(fits[1] === h || fits[2] === h)) bad++;
+      if ((drawn && !h) || (beyond && h)) bad++;
     }
     const short = g.reach!.filter((r) => r < EMPRESS.ring.outer - 1e-6).length;
     console.log(`reach: ${N} rays, ${short} shortened (min ${Math.min(...g.reach!).toFixed(2)} m); ${n} sampled points, ${bad} disagree with the damage test`);

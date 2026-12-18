@@ -2726,7 +2726,7 @@ export class EmpressActor implements BossActor {
 
   private groundTell(ctx: SimContext, e: { kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number; reach?: number[] }): void {
     // startTime: when it was cast (sim clock), so VFX draws a contracting ring at its true radius between renders
-    (ctx.events.emit as unknown as (t: string, p: unknown) => void)('groundTell', { ownerId: this.id, ...e, startTime: ctx.time });
+    ctx.events.emit('groundTell', { ownerId: this.id, ...e, startTime: ctx.time });
   }
 
   // ---------------------------------------------------------------- squad slash spacing (every landing reserved)
