@@ -687,9 +687,9 @@ export class Player implements PlayerActor {
       ...(this.spawning ? { presence: this.pendingSpawn ? 0 : 1 - this.spawnT / this.spawnDur } : this.vanish ? { presence: 0 } : this.phased ? { presence: 0.25 } : {}),
       ...(this.berserk ? { berserk: true } : {}),
       // the motor's own animation under an UPPER-BODY override (Fire's cast, the shuriken throw, the charge wind-up —
-      // the legs keep running / jumping / landing beneath them): CharacterView.motorAnim / Time / Progress (captain's
-      // contract PR; typed cast until it lands); absent when no such override replaces `anim`
-      ...(o && UPPER_BODY.has(o.anim) ? ({ motorAnim: m.anim, motorAnimTime: m.animTime, motorAnimProgress: m.animProgress() } as object) : {}),
+      // the legs keep running / jumping / landing beneath them): CharacterView.motorAnim / Time / Progress (contract
+      // #179); absent when no such override replaces `anim`
+      ...(o && UPPER_BODY.has(o.anim) ? { motorAnim: m.anim, motorAnimTime: m.animTime, motorAnimProgress: m.animProgress() } : {}),
       ...(this.phased ? { phased: true } : {}),
     };
   }
