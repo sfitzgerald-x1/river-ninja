@@ -4,7 +4,7 @@
 import type { Actor, BossId, CharacterRenderer, Hud, HudView, Level, PostProcessor, VfxSystem, WorldRenderer } from '../core/contract';
 import type { Sim } from '../core/sim';
 import { InkCharacterRenderer } from '../render/characters';
-import { createShogun } from '../mechanics/boss';
+import { createShogun, createShogunMaster } from '../mechanics/boss';
 import { createCombatKit } from '../mechanics/combat';
 import { createArcher } from '../mechanics/archer';
 import { createBandit, createBanditKing } from '../mechanics/bandit';
@@ -18,7 +18,7 @@ import { buildHudView, byClass, spawnEnemies, type EnemyFactory } from '../mecha
 import { InkPost } from '../render/ink';
 import { InkVfx } from '../render/vfx';
 import { InkWorldRenderer } from '../render/world';
-import { buildRiverValley } from '../world';
+import { buildAscent, buildRiverValley } from '../world';
 import { makeTestLevel } from '../core/testLevel';
 import { InkHud } from '../ui';
 
@@ -33,6 +33,14 @@ const landed: Record<string, boolean> = {
   boss: true,
 };
 
+/** Which level the game loads, from the page's query string. Default: the ascent, seed 1. */
+export function chooseLevel(q: URLSearchParams): Level {
+  if (q.has('test')) return makeTestLevel();
+  if (q.get('level') === 'valley') return buildRiverValley();
+  const seed = Math.floor(Number(q.get('seed') ?? 1));
+  return buildAscent(Number.isFinite(seed) && seed > 0 ? seed : 1);
+}
+
 /** Route `kind: 'shogun'` spawns by `EnemySpawn.boss` to each boss's module; unlisted bosses use `fallback`. */
 export function byBoss(bosses: Partial<Record<BossId, EnemyFactory>>, fallback: EnemyFactory): EnemyFactory {
   return (spawn, level, deps) => (spawn.boss ? (bosses[spawn.boss] ?? fallback) : fallback)(spawn, level, deps);
@@ -42,8 +50,9 @@ export function byBoss(bosses: Partial<Record<BossId, EnemyFactory>>, fallback: 
 let kit = createCombatKit();
 
 export const components = {
-  // ?test=1 loads the greybox test range instead (handy for checking a single mechanic).
-  buildLevel: (): Level => (new URLSearchParams(location.search).has('test') ? makeTestLevel() : buildRiverValley()),
+  // The run is the ASCENT (the designed climb: bamboo road → four bosses). ?level=valley loads the older river valley,
+  // ?test=1 the greybox test range (handy for checking a single mechanic), ?seed=N another ascent seed.
+  buildLevel: (): Level => chooseLevel(new URLSearchParams(location.search)),
   createPlayer(sim: Sim, level: Level): Actor {
     kit = createCombatKit();
     // autoRespawn off: the run is one life; a dead player stays down through the death beat (main.ts FALL_BEAT)
@@ -56,7 +65,8 @@ export const components = {
   spawnEnemies(sim: Sim, level: Level): void {
     // enemy classes by EnemySpawn.ninjaClass; classes whose module has not landed yet (archer) fall back to blades
     const ninja = byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit });
-    const shogun = byBoss({ hollowRonin: createHollowRonin, banditKing: createBanditKing, dragonEmpress: createDragonEmpress }, createShogun);
+    // boss: 'shogun' is the redesigned master swordsman (#98, model #133); spawns without a boss id keep the old Shogun
+    const shogun = byBoss({ shogun: createShogunMaster, hollowRonin: createHollowRonin, banditKing: createBanditKing, dragonEmpress: createDragonEmpress }, createShogun);
     spawnEnemies(level, { ninja, shogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
   },
   createWorldRenderer: (): WorldRenderer => new InkWorldRenderer(),

@@ -19,6 +19,7 @@ import { frames, warmUp, type WarmExtra } from '../perf/warmup';
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime } from './run';
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
+import { Pickups } from './pickups';
 
 const stage = createStage();
 const level = components.buildLevel();
@@ -40,6 +41,7 @@ const gates = new GateController(sim); // fort gates close while a shogun is eng
 
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
+const pickups = Pickups.of(level);
 components.spawnEnemies(sim, level);
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
 prepareNav(sim.physics);
@@ -209,6 +211,7 @@ const loop = new Loop({
       si = { ...emptyInput(), cameraYaw: i.cameraYaw, cameraPitch: i.cameraPitch, cameraPos: i.cameraPos, aimDir: i.aimDir };
     }
     sim.step(si, FIXED_DT * scale);
+    pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
     run.step(FIXED_DT * scale);
     gates.step();
   },
