@@ -367,6 +367,8 @@ export class EmpressActor implements BossActor {
     return this.health.hp <= this.health.max * 0.5 ? 2 : 1;
   }
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
+    if (this.retired) return;
+    this.adopt(ctx);
     if (this.dead || this.latched !== null) return;
     if (reason === 'noise' || reason === 'body') {
       if (!this.engaged) this.wantYaw = yawToward(this.pos, at);
@@ -440,6 +442,7 @@ export class EmpressActor implements BossActor {
     this.dropTokens();
     this.standDownGuards(ctx, true);
     this.clearAll(ctx);
+    this.clearContact(ctx);
     this.health.reset();
     this.poise = EMPRESS.poise;
     this.castQueue = [];
@@ -547,6 +550,7 @@ export class EmpressActor implements BossActor {
       return refused();
     }
     noteContact(sq, by, c.time);
+    this.lastStamp = { t: c.time, by };
     const r = inner(hit, c);
     this.deliveries.push({ t: c.time, attackerId: hit.attackerId, kind: hit.kind, admitted: true, applied: r.applied });
     return r;
@@ -565,27 +569,71 @@ export class EmpressActor implements BossActor {
    * opens). Safe twice; on a defeated Empress it only makes sure nothing is attached.
    */
   retire(ctx: SimContext): void {
+    this.teardown(ctx, true);
+  }
+  /** retire's body; `announce` false: a fallback purge whose successor already owns the gate state (no stale disengage). */
+  private teardown(ctx: SimContext, announce: boolean): void {
     if (this.retired) return;
     const wasEngaged = this.engaged && !this.dead;
     this.retired = true;
+    this.adopted = true; // a retired instance never adopts (nor registers) later
     for (const u of this.unlisten) u();
     this.unlisten = [];
     this.detachGate();
     const reg = REGISTRY.get(ctx.physics);
     if (reg?.get(this.id) === this) reg.delete(this.id);
-    if (this.dead) return;
+    // EMP-RETIRE.1 (a): every guard she ever filtered is cleared — living or not, in the sim or not
     this.latched = null;
     this.syncGuardFilters(ctx);
+    if (this.dead) return;
     this.dropTokens();
     this.squad?.release(this.id);
     this.squad?.cancelSlash(this.id);
     this.clearAll(ctx);
+    this.clearContact(ctx);
     this.pendingRelease = null;
     this.castQueue = [];
     this.silenced = true;
     this.engaged = false;
-    if (wasEngaged) ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId });
+    if (wasEngaged && announce) ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId });
   }
+  /**
+   * EMP-RETIRE.1 (B1): adopt this sim's registry slot for her spawn id — ONE idempotent step run at the START of every
+   * path by which she can act or engage (update, receiveHit, notice), whichever comes first. A LIVE same-id Empress still
+   * in the sim is a duplicate (rejected); a predecessor removed without retire() is torn down now, and announces its
+   * disengagement only if she is not engaged at this moment (if she is, the gate state is hers).
+   */
+  private adopt(ctx: SimContext): void {
+    if (this.adopted) return;
+    this.adopted = true;
+    let reg = REGISTRY.get(ctx.physics);
+    if (!reg) REGISTRY.set(ctx.physics, (reg = new Map()));
+    const prev = reg.get(this.id);
+    if (prev && prev !== this) {
+      if (prev.alive() && ctx.actors.includes(prev)) {
+        this.adopted = false;
+        throw new Error(`Dragon Empress ${this.id}: a live Empress with the same id is still in the sim`);
+      }
+      prev.teardown(prev.liveCtx ?? ctx, !this.engaged);
+    }
+    if (!this.dead) reg.set(this.id, this);
+  }
+  private adopted = false;
+  /**
+   * EMP-RETIRE.1 (B2): the encounter's contact stamp (bandit/common's one-per-squad record, written only by her gate in
+   * her group) is cleared when SHE or a member that is no longer living / in the sim made it — a still-living guard's
+   * spacing stands. Done with the existing API: a stamp at −∞ never withholds anything.
+   */
+  private clearContact(ctx: SimContext): void {
+    const st = this.lastStamp;
+    if (!st || !this.squad) return;
+    const by = st.by;
+    const living = by >= 0 && by !== this.id && ctx.actors.some((a) => a.id === by && a !== this && a.alive());
+    if (living) return;
+    noteContact(this.squad, 0, -Infinity);
+    this.lastStamp = null;
+  }
+  private lastStamp: { t: number; by: number } | null = null;
   /** (tests) has she been retired? */
   isRetired(): boolean {
     return this.retired;
@@ -599,6 +647,7 @@ export class EmpressActor implements BossActor {
   // ---------------------------------------------------------------- hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (this.dead || this.retired) return NO_HIT;
+    this.adopt(ctx);
     const p = ctx.player;
     // E7 / E8: latched against him: anything of his that is not a BLADE — a shuriken, his Fire bolt or its burst, a burn
     // tick of his fire — is burned / refused (no damage, no engage); only a blade hit ends the latch
@@ -767,6 +816,7 @@ export class EmpressActor implements BossActor {
   private standDownLatch(ctx: SimContext): void {
     this.latched = null;
     this.syncGuardFilters(ctx);
+    this.clearContact(ctx); // EMP-RETIRE.1 (B2): nothing of the old encounter spaces his first hit after the resume
   }
   private silence(ctx: SimContext): void {
     if (this.dead) return;
@@ -828,22 +878,13 @@ export class EmpressActor implements BossActor {
     if (this.retired) return;
     const dt = ctx.dt;
     this.lastTime = ctx.time;
+    this.adopt(ctx);
     if (!this.fire) {
-      // EMP-RETIRE safety net: an Empress with this id already registered in this sim — a LIVE one still in the sim is a
-      // duplicate (rejected); one removed without retire() is purged now (its hooks, claims and fire go)
-      let reg = REGISTRY.get(ctx.physics);
-      if (!reg) REGISTRY.set(ctx.physics, (reg = new Map()));
-      const prev = reg.get(this.id);
-      if (prev && prev !== this) {
-        if (prev.alive() && ctx.actors.includes(prev)) throw new Error(`Dragon Empress ${this.id}: a live Empress with the same id is still in the sim`);
-        prev.retire(prev.liveCtx ?? ctx);
-      }
-      reg.set(this.id, this);
       this.fire = fireField(ctx.physics);
       placeOnGround(ctx.physics, this.pos, R);
       this.supportY = this.pos.y;
       this.squad = squadFor(ctx.physics, this.groupId);
-      this.unlisten.push(
+      if (!this.dead) this.unlisten.push(
         ctx.events.on('playerRespawn', () => {
           this.respawned = true;
           this.standDownLatch(this.liveCtx ?? ctx);
@@ -1732,13 +1773,24 @@ export class EmpressActor implements BossActor {
           return !!p && hit.attackerId === latched && p.id === latched && isThrownHit(hit);
         }
       : null;
-    for (const a of ctx.actors) {
-      if (a === this || !a.alive() || !isEnemyActor(a) || a.groupId !== this.groupId) continue;
-      const g = a as unknown as { setHitFilter?: (fn: ((hit: HitInfo, c: SimContext) => boolean) | null) => void };
-      if (typeof g.setHitFilter === 'function') g.setHitFilter(filter);
+    type Filterable = { setHitFilter?: (fn: ((hit: HitInfo, c: SimContext) => boolean) | null) => void };
+    if (want) {
+      for (const a of ctx.actors) {
+        if (a === this || !a.alive() || !isEnemyActor(a) || a.groupId !== this.groupId) continue;
+        const g = a as unknown as Filterable;
+        if (typeof g.setHitFilter === 'function') {
+          g.setHitFilter(filter);
+          this.filterRecipients.add(g);
+        }
+      }
+    } else {
+      // EMP-RETIRE.1 (a): clear exactly the guards she filtered — living or not, still in the sim or not
+      for (const g of this.filterRecipients) g.setHitFilter?.(null);
+      this.filterRecipients.clear();
     }
     this.filtersOn = want;
   }
+  private readonly filterRecipients = new Set<{ setHitFilter?: (fn: ((hit: HitInfo, c: SimContext) => boolean) | null) => void }>();
   /** E7 (tests): is she latched against an unreachable player? */
   isLatched(): boolean {
     return this.latched !== null;

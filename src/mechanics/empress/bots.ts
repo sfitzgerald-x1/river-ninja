@@ -100,7 +100,7 @@ export interface FightOptions {
   onStep?: (w: Court) => void;
   /** Bench probes: called once before the first step; with every input the bot sends; when a cue is first NOTICED. */
   setup?: (w: Court) => void;
-  onInput?: (w: Court, i: InputState) => void;
+  onInput?: (w: Court, i: InputState, branch: string) => void;
   onNotice?: (cue: string, startedAt: number, noticedAt: number) => void;
 }
 
@@ -353,6 +353,8 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   });
   let n = 0;
   let pressBerserk = false;
+  /** The policy branch that produced this step's input (bench probes read it). */
+  let branch = '';
   let lastAtk = -99;
   let lastThrow = -99;
   let holdCharge = 0;
@@ -412,6 +414,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   const policy = (): InputState => {
     n++;
     const now = w.sim.time;
+    branch = '';
     if (kind === 'spam') return spamPolicy();
     perceive();
     const d = E.debug();
@@ -486,7 +489,10 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       const imminent = tells.some((t) => !t.miss && t.kind !== 'fire' && now - t.t >= t.react && t.dur - (now - t.t) < 0.3 && t.dur - (now - t.t) > -0.1);
       if (burningAt(p.pos) && sees('burn') && !imminent) {
         const s = safeSpot();
-        if (s) return at(E.pos, [...keysToward(E.pos, s), 'sprint']);
+        if (s) {
+          branch = 'burnOut';
+          return at(E.pos, [...keysToward(E.pos, s), 'sprint']);
+        }
       }
       // 1d. heavy tells / her two-cut (as the heavy bench answers them)
       const urgent = tells
@@ -532,9 +538,11 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       const lockOnHer = (p.hud() as { lockOn?: Vec3 | null }).lockOn;
       if (!lockOnHer || distXZ(lockOnHer, E.pos) > 1) {
         lastThrow = now - COMBAT.throwCooldown + 2 * DT;
+        branch = 'levitateThrow';
         return aimedAt(p, E.pos, herChest(), [], ['lock']);
       }
       lastThrow = now;
+      branch = 'levitateThrow';
       return aimedAt(p, E.pos, herChest(), [], ['throw']);
     }
     // 2b. punish her when she is open
@@ -543,6 +551,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     const open = d.act === 'recover' || d.act === 'drop' || d.act === 'stagger' || d.act === 'cutRecover' || d.act === 'flinch';
     const guarded = heavies.some((h) => h.alive() && distXZ(h.pos, E.pos) < 4.5 && h.view().anim !== 'recover' && h.view().anim !== 'stagger');
     if ((open || d.act === 'descend') && herOpening && E.alive() && !guarded && commits(herOpening, E.pos)) {
+      branch = 'punishHer';
       if (dE > 1.9) {
         // (2b) never INTO a drawn hit area that has not resolved: wait at its edge
         const step = { x: p.pos.x + ((E.pos.x - p.pos.x) / dE) * 1.2, y: 0, z: p.pos.z + ((E.pos.z - p.pos.z) / dE) * 1.2 };
@@ -663,7 +672,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       reserve = null;
     }
     const input = guarded(policy());
-    o.onInput?.(w, input);
+    o.onInput?.(w, input, branch);
     w.step(input);
     o.onStep?.(w);
     t += DT;
