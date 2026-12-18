@@ -45,7 +45,7 @@ describe('collidable ink architecture', () => {
   });
 
   it.each(['wood', 'bamboo'] as const)('keeps %s trunk bark on every collision face without projecting grips', material => {
-    const box = box3(-3.8, .9, 42, -3.1, 9, 42.7);
+    const box = material === 'bamboo' ? box3(-3.8,.9,42,-3.6,9,42.2) : box3(-3.8, .9, 42, -3.1, 9, 42.7);
     const mesh = meshFor({ box, tag: 'trunk', id: 53, material, climbable: true });
     mesh.geometry.computeBoundingBox();
     for (const axis of ['x','y','z'] as const) for (const sign of [-1, 1]) {
@@ -73,14 +73,12 @@ describe('collidable ink architecture', () => {
     mesh.geometry.dispose();
   });
 
-  it('keeps daylight between the rounded canes within a single clump solid', () => {
-    const mesh = meshFor({ box: box3(-.5, -.6, -.5, .5, 5.78, .5), tag: 'trunk', id: 39, material: 'bamboo' });
+  it('renders a single slender cane rather than multiple shells in a thin cylinder', () => {
+    const mesh = meshFor({ box: box3(-.1, -.6, -.1, .1, 5.78, .1), shape:'cylinder', tag: 'trunk', id: 39, material: 'bamboo' });
     const through = (x: number) => new T.Raycaster(new T.Vector3(x, 1, 2), new T.Vector3(0, 0, -1)).intersectObject(mesh);
-    expect(through(0).length).toBeGreaterThanOrEqual(3);
-    expect(through(.2)).toHaveLength(0);
-    expect(through(-.2)).toHaveLength(0);
-    expect(through(.4).length).toBeGreaterThan(0);
-    expect(through(-.4).length).toBeGreaterThan(0);
+    expect(through(.025)).toHaveLength(1);
+    expect(through(.101)).toHaveLength(0);
+    expect(through(-.101)).toHaveLength(0);
     mesh.geometry.dispose();
   });
 

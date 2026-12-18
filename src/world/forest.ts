@@ -5,7 +5,7 @@ import type { LevelBuilder } from './builder';
 import { TREE, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
 import type { RectXZ } from './terrain';
 
-export type TreeKind = Extract<DecorKind, 'pine' | 'bamboo' | 'blossom'>;
+export type TreeKind = Extract<DecorKind, 'pine' | 'bamboo' | 'blossom' | 'maple'>;
 
 /**
  * A tree: its decor entry plus its trunk collider (metrics.ts TREE: square, centred on the decor, sunk into the terrain,
@@ -24,7 +24,7 @@ export function tree(b: LevelBuilder, kind: TreeKind, x: number, z: number, scal
     const top = y + trunkRise(kind, scale);
     const probe = box3(rect.x0, b.terrainRange(rect).min - 1, rect.z0, rect.x1, top + 1, rect.z1);
     if (!b.clearOf(probe, TREE.minGap)) return false;
-    b.grounded(rect, top, kind === 'bamboo' ? 'bamboo' : 'wood', { tag: 'trunk', climbable: trunkClimbable(kind, scale) });
+    b.grounded(rect, top, kind === 'bamboo' ? 'bamboo' : 'wood', { tag: 'trunk', climbable: trunkClimbable(kind, scale), shape: 'cylinder' });
   }
   b.decorAt(kind, x, z, { scale, yaw, y });
   return true;

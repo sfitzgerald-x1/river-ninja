@@ -80,7 +80,7 @@ export function trunkRise(kind: string, scale: number): number {
   return kind === 'bamboo' ? TREE.bambooTopRatio * h : h >= TREE.climbH ? TREE.perchRatio * h : TREE.crownBaseRatio * h;
 }
 export const trunkClimbable = (kind: string, scale: number): boolean => kind !== 'bamboo' && treeHeight(kind, scale) >= TREE.climbH;
-export const TREE_KINDS = new Set(['pine', 'blossom', 'bamboo']);
+export const TREE_KINDS = new Set(['pine', 'blossom', 'maple', 'bamboo']);
 
 /** Tags of solids that must stand on (and be sunk into) the terrain. */
 export const GROUNDED_TAGS = new Set(['cliff', 'terrace', 'fort-wall', 'tower', 'house', 'trunk', 'pillar', 'wall']);
@@ -92,6 +92,7 @@ export const GROUNDED_TAGS = new Set(['cliff', 'terrace', 'fort-wall', 'tower', 
 export const DECOR_SIZE: Record<string, { h: number; w: number }> = {
   pine: { h: 8.6, w: 9.4 },
   blossom: { h: 8.6, w: 9.4 },
+  maple: { h: 8.6, w: 9.4 },
   bamboo: { h: 6.8, w: 4.1 },
   grass: { h: 0.92, w: 1.18 },
   reeds: { h: 1.48, w: 1.5 },

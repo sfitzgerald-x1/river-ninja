@@ -138,5 +138,6 @@ export function buildHudView(actors: readonly Actor[], player: Actor | null, pau
     lockOn: p?.lockOn ?? null,
     paused,
     dead: p?.dead ?? (player ? !player.alive() : false),
+    ...(p?.affordances ? { affordances: p.affordances } : {}),
   };
 }
