@@ -25,6 +25,12 @@ export function swing(v: CharacterView) {
   }
 }
 
+// Keep both outer bearings visible for one 15 Hz sample. The edge is
+// already moving on the first damage tick; the hands wind up before it.
+export function sweepBearing(p: number) {
+  return (smoothstep(0.145, 0.6, p) - 0.5) * ((220 * Math.PI) / 180) - 0.89 * smoothstep(0.75, 1, p);
+}
+
 export function hop(v: CharacterView) {
   const end = v.plantAt ?? 0.34 / 0.36;
   if (end <= 0) return 1;

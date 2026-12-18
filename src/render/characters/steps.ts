@@ -52,6 +52,7 @@ export class CombatSteps {
   private authored = new T.Quaternion();
   private momentum: CharacterView['anim'] | '' = '';
   private stagger = false;
+  private settling = false;
 
   // Remember the last rendered stance, not frame zero of the next clip.
   remember(v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number) {
@@ -88,6 +89,7 @@ export class CombatSteps {
     const release = this.holding && a === 'chargeSpin';
     this.holding = a === 'chargeWindup';
     if (a !== 'hurt') this.stagger = false;
+    if (!v.grounded || stroke(a) || a === 'sprintAttack' || a === 'slideAttack') this.settling = false;
     if (v.grounded && stroke(a)) {
       this.strokeStep(v, nodes, yaw, dx, dz, contacts);
       return true;
@@ -97,17 +99,20 @@ export class CombatSteps {
       return true;
     }
     if (this.momentum) {
-      // Preserve the last combat supports through recoil. A shoe caught in
-      // flight needs a fresh landing clock, not the old travel deadline.
-      this.stagger = a === 'hurt' && stroke(this.momentum);
+      // A slow render can cross both the plant deadline and the end of the
+      // attack. Finish airborne shoes on display time, including into gait.
+      const settle = v.grounded && stroke(this.momentum);
+      this.stagger = a === 'hurt' && settle;
       for (let i = 0; i < 2; i++) {
         const shoe = this.shoes[i];
-        if (this.stagger && shoe.phase < 1) {
+        if (settle && shoe.phase < 1) {
+          this.settling = true;
           shoe.from.copy(shoe.point);
+          shoe.landing.copy(shoe.goal);
           shoe.startYaw = shoe.yaw;
           shoe.elapsed = shoe.phase = 0;
           shoe.duration = 0.12;
-          shoe.lift = 0.055;
+          shoe.lift = this.stagger ? 0.055 : 0;
         } else shoe.phase = 1;
       }
       this.momentum = '';
@@ -123,7 +128,7 @@ export class CombatSteps {
       a === 'dropLand' ||
       ((a === 'throw' || a === 'cast') && speedXZ <= 9.5);
     const locked = strafing(v);
-    const recovering = this.active && (a === 'idle' || this.stagger);
+    const recovering = this.active && (a === 'idle' || this.stagger || this.settling);
     // Let the last airborne stride land before handing its world anchor to
     // the gait solver. No fresh strides during this short outgoing blend.
     const leaving = this.active && !locked && (gait || a === 'sprint') && Math.hypot(dx, dz) <= 1;
@@ -224,7 +229,7 @@ export class CombatSteps {
     // A support leg can run out of reach before the opposite foot lands.
     // Test the actual ankle (including heel roll), not the toe-to-goal gap.
     // At low frame rates both feet may already need to leave the ground.
-    const deadline = this.stagger ? undefined : v.plantAt;
+    const deadline = this.stagger || this.settling ? undefined : v.plantAt;
     const planted = deadline !== undefined && v.animProgress >= deadline;
     const progress = deadline === undefined ? 0 : planted ? 1 : v.animProgress / deadline;
     const liftFront = this.endangered(v, nodes, yaw, this.next);
@@ -297,12 +302,13 @@ export class CombatSteps {
         const w = smoothstep(edge, 1 - edge, s.phase);
         s.point.lerpVectors(s.from, s.landing, w);
         s.point.y += s.lift * Math.sin(Math.PI * s.phase);
-        if (this.stagger && s.phase < 1) s.point.y = Math.max(0.035, s.point.y);
+        if ((this.settling || this.stagger) && s.phase < 1) s.point.y = Math.max(0.035, s.point.y);
         s.yaw = s.startYaw + w * angleDiff(s.startYaw, s.angle);
       }
     }
     this.apply(v, nodes, yaw, contacts);
     const grounded = Math.min(this.shoes[0].phase, this.shoes[1].phase);
+    if (grounded === 1) this.settling = false;
     // A low guard provides lateral reach. Dip on loading, rise in transit;
     // the next pose consumes this before solving the planted ankles.
     const lift = Math.sin(Math.PI * grounded);

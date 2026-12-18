@@ -167,18 +167,22 @@ export class UpperBlend {
     }
     // Interpolate the grip offset, not the tip's world position: even an
     // interrupted draw or sheathe must follow the final blended hand.
+    // The wide cut deliberately takes the long signed path. A shortest-arc
+    // catch-up or per-render angular cap erases its far side at 15 Hz.
+    const sweeping = this.last === 'wideSlash' && this.sample > 0 && this.sample <= 0.75;
     if (!this.scale.x) this.q.copy(this.start);
-    else if (this.startSize.x && t < 1) {
+    else if (!sweeping && this.startSize.x && t < 1) {
       this.q.slerp(this.start, 1 - this.step);
       this.start.copy(this.q);
     }
-    if (this.tracking && this.bladeSize.x && this.scale.x) {
+    if (!sweeping && this.tracking && this.bladeSize.x && this.scale.x) {
       const turn = this.previousBlade.angleTo(this.q);
       const limit = this.last && stroke(this.last) ? 0.44 : bladeTurn;
       if (turn > limit) this.q.slerp(this.previousBlade, 1 - limit / turn);
     }
     this.offset.lerp(this.startOffset, 1 - t).add(this.hand.setFromMatrixPosition(rig.parts.handR.matrixWorld));
-    rig.parts.sword.matrixWorld.compose(this.offset, this.q, this.scale.lerp(this.startSize, 1 - t));
+    const reveal = sweeping ? Math.max(t, smoothstep(0, 0.18, this.sample)) : t;
+    rig.parts.sword.matrixWorld.compose(this.offset, this.q, this.scale.lerp(this.startSize, 1 - reveal));
     // The second grip follows the displayed weapon, including when a slow
     // frame banked part of the overhead cut for the next render.
     if (this.last === 'heavyAttack' && t === 1) {

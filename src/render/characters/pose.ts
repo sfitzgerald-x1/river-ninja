@@ -937,10 +937,11 @@ export class Rig {
       pivot.setPosition(this.diff.copy(wrist).applyMatrix4(pivot).negate().add(wrist));
       sword.premultiply(pivot);
     }
+    const fitting = swept && (a !== 'launched' || v.vel.y <= 0);
     if (v.ninjaClass === 'archer') {
       this.parts.sash.matrixWorld.makeScale(0, 0, 0);
       this.bow ??= new Bow();
-      if (!swept || !this.ground || (a === 'launched' && !this.landing)) this.bow.pose(v, this.parts);
+      if (!fitting || !this.ground) this.bow.pose(v, this.parts);
     }
     if (
       (this.boss && this.variant) ||
@@ -974,9 +975,8 @@ export class Rig {
       this.point.setScalar(this.trim);
       for (const j of slideTrim) this.parts[j].matrixWorld.scale(this.point);
     }
-    if (swept && (a !== 'launched' || this.landing))
-      this.ground?.fit(v, this, this.groundSampler, this.bow, this.landing);
-    else this.ground?.reset();
+    if (fitting) this.ground?.fit(v, this, this.groundSampler, this.bow, this.landing);
+    else if (a !== 'launched') this.ground?.reset();
   }
   dispose() {
     this.mixer.stopAllAction();

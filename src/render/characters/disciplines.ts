@@ -3,7 +3,7 @@ import type { CharacterView } from '../../core/contract';
 import { smoothstep } from '../../core/math';
 import type { Contacts } from './contacts';
 import type { Rig } from './pose';
-import { stroke, swing } from './strikes';
+import { stroke, sweepBearing, swing } from './strikes';
 
 const axis = new T.Vector3(0, 0, 1);
 const sides = [-1, 1];
@@ -80,8 +80,7 @@ export class Disciplines {
     } else {
       // Sweep through the forward axis, never take the short quaternion
       // path behind the head. Backward slash clears before take-off.
-      const arc = ((a === 'wideSlash' ? 220 : 160) * Math.PI) / 180;
-      const theta = (s - 0.5) * arc - ease * 0.89;
+      const theta = a === 'wideSlash' ? sweepBearing(p) : (s - 0.5) * ((160 * Math.PI) / 180) - ease * 0.89;
       const x = Math.sin(theta),
         z = Math.cos(theta);
       this.point.set(-0.1 + 0.54 * x, 1.18 - 0.29 * s, 0.21 + 0.5 * z);

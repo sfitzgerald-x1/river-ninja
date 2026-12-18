@@ -1174,7 +1174,11 @@ describe('3D character renderer', () => {
           }
           if (active) flight = Math.max(flight, Math.min(prev[0].y, prev[1].y));
           const next = new T.Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld);
-          if (i >= 0) tipStep = Math.max(tipStep, next.distanceTo(tip));
+          // An active wide cut can cover more than a metre between slow
+          // renders. Check its speed, and still cap every draw/recovery step.
+          if (anim === 'wideSlash' && active && v.animProgress <= 0.75) {
+            expect(next.distanceTo(tip)).toBeLessThan(42 / hz);
+          } else if (i >= 0) tipStep = Math.max(tipStep, next.distanceTo(tip));
           tip.copy(next);
           if (active && i >= 3) {
             const bearing = Math.atan2(sword.matrixWorld.elements[8], sword.matrixWorld.elements[10]);
@@ -1209,6 +1213,124 @@ describe('3D character renderer', () => {
         }
         r.dispose();
       }
+  });
+
+  it.each(['idle', 'walk'] as const)('lands a skipped 340 ms back-slash plant into %s at 15 Hz', (exit) => {
+    const r = new Rig(library, 'player'),
+      v = hero();
+    const feet = [r.parts.footR, r.parts.footL];
+    r.pose(v, 1 / 15);
+    for (let i = 0; i < 13; i++) {
+      const t = i / 15,
+        u = Math.max(0, Math.min(1, (t - 0.14) / 0.2));
+      v.anim = i <= 5 ? 'backSlash' : exit;
+      v.animTime = i <= 5 ? t : t - 0.36;
+      v.animProgress = i <= 5 ? t / 0.36 : 0;
+      v.plantAt = i <= 5 ? 0.34 / 0.36 : undefined;
+      v.vel.z = i > 5 && exit === 'walk' ? 1.2 : 0;
+      v.pos.z = -2.2 * u * (2 - u) + v.vel.z * (t - 0.36);
+      r.pose(v, 1 / 15);
+      for (const foot of feet) {
+        const h = foot.matrixWorld.elements[13];
+        if (i === 5) expect(h).toBeGreaterThan(0.04);
+        if (i === 7 || (i >= 8 && exit === 'idle')) expect(h).toBeLessThan(0.02);
+      }
+    }
+    r.dispose();
+  });
+
+  it.each([15, 30])('shows the signed wide cut and resamples its tip arc on offset %i Hz frames', (hz) => {
+    const map = brushTexture();
+    for (const offset of [0, 0.15, 0.4, 0.65, 0.85, 0.99]) {
+      const r = new Rig(library, 'player'),
+        v = hero(),
+        root = new T.Group(),
+        trail = new Traces(map, false);
+      r.pose(v, 1 / hz);
+      v.anim = 'wideSlash';
+      let low = Infinity,
+        high = -Infinity,
+        swept = 0,
+        last = -Infinity;
+      for (let i = 0; (i + offset) / hz < 0.46 * 0.75; i++) {
+        v.animTime = (i + offset) / hz;
+        v.animProgress = v.animTime / 0.46;
+        r.pose(v, 1 / hz);
+        trail.update(v, r, root, v.animTime);
+        const m = r.parts.sword.matrixWorld.elements;
+        if (Math.hypot(m[8], m[10]) < 1e-6) continue;
+        const yaw = Math.atan2(m[8], m[10]);
+        expect(yaw).toBeGreaterThanOrEqual(last - 1e-6);
+        low = Math.min(low, yaw);
+        high = Math.max(high, yaw);
+        last = yaw;
+        const t = trail.mesh.geometry.attributes.tangent;
+        for (let j = t.count - 4; j >= t.count - 16; j -= 2) {
+          if (Math.hypot(t.getX(j), t.getZ(j)) < 1e-6) continue;
+          const angle = Math.atan2(t.getX(j), t.getZ(j));
+          if (angle > low + 0.06 && angle < yaw - 0.06) swept++;
+          if (Math.hypot(t.getX(j + 2), t.getZ(j + 2)) > 1e-6)
+            expect(Math.abs(Math.atan2(t.getX(j + 2), t.getZ(j + 2)) - angle)).toBeLessThan(0.58);
+        }
+      }
+      expect(((high - low) * 180) / Math.PI).toBeCloseTo(220, 1);
+      expect(swept).toBeGreaterThan(5);
+      trail.dispose();
+      r.dispose();
+    }
+    map.dispose();
+  });
+
+  it('clears a 33 degree uphill plane on descent and throughout get-up', () => {
+    const g = model('ninja', 'blade'),
+      r = new Rig(library, 'ninja', 'blade', g),
+      v = hero();
+    const grade = Math.tan((33 * Math.PI) / 180);
+    const sample = vi.fn((_x: number, z: number) => ({
+      y: z * grade,
+      normal: new T.Vector3(0, 1, -grade).normalize(),
+    }));
+    r.groundSampler = sample;
+    v.kind = 'ninja';
+    v.ninjaClass = 'blade';
+    v.anim = 'launched';
+    v.grounded = false;
+    v.vel.y = 9.5;
+    v.vel.z = 5;
+    let rising = 0,
+      descent = 0;
+    for (let i = 1; rising <= 24 && i <= 90; i++) {
+      if (v.anim === 'launched') {
+        v.pos.z += v.vel.z / 60;
+        v.vel.y -= 32 / 60;
+        v.pos.y += v.vel.y / 60;
+        v.animTime = i / 60;
+        if (v.pos.y <= grade * v.pos.z) {
+          v.anim = 'getUp';
+          v.grounded = true;
+          v.vel.y = v.vel.z = 0;
+          v.pos.y = grade * v.pos.z;
+        }
+      }
+      if (v.anim === 'getUp') {
+        v.animProgress = rising / 24;
+        v.animTime = rising++ / 60;
+      }
+      r.pose(v, 1 / 60);
+      if (v.vel.y > 0) continue;
+      if (!v.grounded) descent++;
+      let clearance = Infinity;
+      samples(r, g, (point, joint) => {
+        const m = r.parts[joint].matrixWorld.elements;
+        if (m[0] || m[1] || m[2]) clearance = Math.min(clearance, v.pos.y + point.y - grade * (point.z + v.pos.z));
+      });
+      expect(clearance, `frame ${i}`).toBeGreaterThanOrEqual(-0.001);
+    }
+    expect(descent).toBeGreaterThan(2);
+    expect(rising).toBe(25);
+    expect(sample).toHaveBeenCalledTimes(2);
+    g.dispose();
+    r.dispose();
   });
 
   it.each(['blade', 'phantom', 'archer', 'bandit'] as const)(
