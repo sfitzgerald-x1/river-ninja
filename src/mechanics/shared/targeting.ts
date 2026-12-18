@@ -165,10 +165,10 @@ function isOblivious(a: Actor): boolean {
  *      vertical FOV and 16:9), so a steep pitch, a shoulder offset or a narrow window never admits someone the HUD
  *      cannot mark, and a wide one never hides someone it can; and within throwAutoConeDeg of the camera heading as
  *      seen from the player. Best = smallest distance from `origin`.
- * Valid: alive, hostile, within `range` of `origin` (the chest), visible from `origin`, and REACHABLE: no other living
- * hostile's body would be touched first by a straight projectile of radius throwClearRadius flying chest → chest (the
- * fatter Fire bolt would burst on it, so the mark would name one enemy while R hit another; the body in the way is
- * itself a candidate and, being nearer and close to the line, takes the pick). An enemy that has NOT
+ * Valid: alive, hostile, within `range` of `origin` (the chest) and visible from `origin`. WHO THE PROJECTILE ACTUALLY
+ * CONTACTS FIRST is not decided here: a straight sight line cannot know a led target, a shuriken's drop or a fat bolt.
+ * The caller (combat) previews the real trajectory of each weapon at this pick and, when the first body contacted is
+ * someone else, takes THAT body as the target and marks it — so the mark is always who gets hit. An enemy that has NOT
  * noticed the player (awareness 'unaware' / 'suspicious') is valid only in tier 1 and only within throwAutoUnawareDeg
  * of the aim ray: aim decides in stealth, a throw aimed past a patrol still flies where it is aimed.
  * STICKY: `prev` (last step's pick) is kept while it is valid in the SAME tier as the best candidate unless that
@@ -189,76 +189,6 @@ const TIE = 1e-9;
 /** The HUD projector accepts a point while |NDC x|, |NDC y| ≤ this (core/three.ts `project`). */
 export const THROW_SCREEN_NDC = 1.2;
 
-/**
- * Where does the segment `o` → `o + d` (t in 0…1) ENTER box `b` inflated by `r` on every axis? Returns the entry t (0 if
- * `o` is already inside), or Infinity if it misses. A slab test: allocation-free.
- */
-function entryT(o: Vec3, dx: number, dy: number, dz: number, b: { min: Vec3; max: Vec3 }, r: number): number {
-  let t0 = 0;
-  let t1 = 1;
-  // x
-  if (Math.abs(dx) < 1e-9) {
-    if (o.x < b.min.x - r || o.x > b.max.x + r) return Infinity;
-  } else {
-    let a = (b.min.x - r - o.x) / dx;
-    let c = (b.max.x + r - o.x) / dx;
-    if (a > c) { const s = a; a = c; c = s; } // prettier-ignore
-    if (a > t0) t0 = a;
-    if (c < t1) t1 = c;
-    if (t0 > t1) return Infinity;
-  }
-  // y
-  if (Math.abs(dy) < 1e-9) {
-    if (o.y < b.min.y - r || o.y > b.max.y + r) return Infinity;
-  } else {
-    let a = (b.min.y - r - o.y) / dy;
-    let c = (b.max.y + r - o.y) / dy;
-    if (a > c) { const s = a; a = c; c = s; } // prettier-ignore
-    if (a > t0) t0 = a;
-    if (c < t1) t1 = c;
-    if (t0 > t1) return Infinity;
-  }
-  // z
-  if (Math.abs(dz) < 1e-9) {
-    if (o.z < b.min.z - r || o.z > b.max.z + r) return Infinity;
-  } else {
-    let a = (b.min.z - r - o.z) / dz;
-    let c = (b.max.z + r - o.z) / dz;
-    if (a > c) { const s = a; a = c; c = s; } // prettier-ignore
-    if (a > t0) t0 = a;
-    if (c < t1) t1 = c;
-    if (t0 > t1) return Infinity;
-  }
-  return t0;
-}
-
-/**
- * REACHABLE: would a straight projectile of radius COMBAT.throwClearRadius from `origin` to (cx, cy, cz) (the chest of
- * `target`) touch another living hostile's body BEFORE it touches `target`? Bodies are their bounds (axis-aligned
- * boxes) inflated by that radius — exact for a box across a diagonal line, where a cylinder of the half-width
- * under-counts by up to 0.15 m. A body behind the origin never counts; one the projectile would reach within 1 cm of
- * the target itself does not (two enemies shoulder to shoulder do not hide each other). Allocation-free apart from
- * bounds().
- */
-function bodyInTheWay(ctx: SimContext, player: Actor, target: Actor, origin: Vec3, cx: number, cy: number, cz: number): boolean {
-  const dx = cx - origin.x;
-  const dy = cy - origin.y;
-  const dz = cz - origin.z;
-  const len = Math.hypot(dx, dy, dz);
-  if (len < 1e-3) return false;
-  const r = COMBAT.throwClearRadius;
-  let tTarget = entryT(origin, dx, dy, dz, target.bounds(), r);
-  if (tTarget === Infinity) tTarget = 1;
-  const slack = 0.01 / len;
-  for (const o of ctx.actors) {
-    if (o === target || o === player || o.faction === player.faction || !o.alive()) continue;
-    const b = o.bounds();
-    // behind the origin: the projectile flies away from it
-    if (((b.min.x + b.max.x) / 2 - origin.x) * dx + ((b.min.z + b.max.z) / 2 - origin.z) * dz <= 0) continue;
-    if (entryT(origin, dx, dy, dz, b, r) < tTarget - slack) return true;
-  }
-  return false;
-}
 function throwScore(ctx: SimContext, player: Actor, origin: Vec3, view: View, range: number, a: Actor, beatTier: number, beatScore: number, beatDist: number): number {
   _tier = 0;
   if (a === player || a.faction === player.faction || !a.alive()) return Infinity;
@@ -282,13 +212,15 @@ function throwScore(ctx: SimContext, player: Actor, origin: Vec3, view: View, ra
   const tol = Math.min((COMBAT.throwAimMaxDeg * Math.PI) / 180, (COMBAT.throwAimConeDeg * Math.PI) / 180 + Math.atan2(COMBAT.throwAimMargin, Math.max(el, 1e-6)));
   let tier = 0;
   let score = Infinity;
+  // ON SCREEN (both tiers): in front of the camera and inside the HUD projector's bounds — a narrow (portrait) window
+  // can cut off a target that is still within the aim cone, and a mark the HUD cannot draw must never be picked
+  const onScreen = depth > 0.1 && Math.abs(ex * _rx + ez * _rz) <= depth * _tanX && Math.abs(ex * _ux + ey * _uy + ez * _uz) <= depth * _tanY;
+  if (!onScreen) return Infinity;
   if (aim <= (oblivious ? Math.min(tol, (COMBAT.throwAutoUnawareDeg * Math.PI) / 180) : tol)) {
     tier = 1;
     score = aim;
-  } else if (!oblivious && depth > 0.1) {
-    const sx = Math.abs(ex * _rx + ez * _rz);
-    const sy = Math.abs(ex * _ux + ey * _uy + ez * _uz);
-    if (sx <= depth * _tanX && sy <= depth * _tanY) {
+  } else if (!oblivious) {
+    {
       const flat = Math.hypot(dx, dz);
       const head = flat < 1e-6 ? 0 : Math.acos(Math.max(-1, Math.min(1, (dx * _hx + dz * _hz) / flat)));
       if (head <= (COMBAT.throwAutoConeDeg * Math.PI) / 180) {
@@ -304,7 +236,6 @@ function throwScore(ctx: SimContext, player: Actor, origin: Vec3, view: View, ra
   _chest.y = cy;
   _chest.z = cz;
   if (!ctx.physics.lineOfSight(origin, _chest)) return Infinity;
-  if (bodyInTheWay(ctx, player, a, origin, cx, cy, cz)) return Infinity;
   _tier = tier;
   _dist = dist;
   return score;
