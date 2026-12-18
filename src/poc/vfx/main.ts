@@ -11,7 +11,8 @@ import { InkPost } from '../../render/ink';
 import { InkHud } from '../../ui';
 import { rehearsal, contactShadows } from './study';
 
-const stage = createStage(), { scene, camera, canvas } = stage;
+const controls = new AbortController(), listeners = { signal: controls.signal };
+const stage = createStage(document.body, controls.signal), { scene, camera, canvas } = stage;
 const post = new InkPost();
 stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
 const events = new EventBus<GameEvents>(), vfx = new InkVfx(), hud = new InkHud();
@@ -27,7 +28,7 @@ pocOverlay('Ink & shadow', [
   '<b>C</b> Hide · E finish', '<b>B</b> Shogun',
   '<b>W</b> Splash · S step', '<b>D</b> Wall contact',
   '<b>Tab</b> Pause · 4 reset', '<b>Mouse</b> Orbit · zoom',
-]);
+], 'right', controls.signal);
 
 function actor(id: number, x: number, z: number): CharacterView {
   return {
@@ -39,6 +40,11 @@ function actor(id: number, x: number, z: number): CharacterView {
 }
 const player = actor(1, -0.54, 1.34), enemy = actor(2, 0.45, -0.72), guard = actor(3, 2.24, -2.95);
 const cast = [player, enemy, guard];
+const windupDuration = 0.87;
+function stopWindup(a: CharacterView) {
+  if (a.anim !== 'windup') return;
+  a.anim = 'idle'; a.animTime = a.animProgress = 0;
+}
 const shadows = contactShadows(scene, cast);
 function faceOff() {
   const direction = new T.Vector3();
@@ -70,6 +76,7 @@ function launch() {
 }
 function strike(a: CharacterView, heavy = false, killed = false) {
   const hurt = a === player; a.hitFlash = 1;
+  if (a.kind === 'ninja' || killed) stopWindup(a);
   events.emit('hit', { attackerId: hurt ? enemy.id : player.id, targetId: a.id, pos: chest(a), damage: 1,
     kind: hurt ? 'enemySlash' : killed ? 'assassination' : 'swipe', dir: hurt ? v3(-1, 0.31, 0.38) : v3(1, 0.36, -0.24), killed, heavy });
   if (a === guard && view.boss) view.boss.hp = view.boss.hp > 1 ? view.boss.hp - 1 : view.boss.maxHp;
@@ -101,7 +108,7 @@ function reset() {
   view.dead = false; view.paused = false; view.hp = player.hp = view.maxHp;
   view.shuriken = view.shurikenMax; view.boss = null; view.lockOn = null;
   guard.kind = 'ninja'; guard.height = 1.7;
-  for (const a of cast) { a.awareness = 'unaware'; a.hitFlash = 0; }
+  for (const a of cast) { stopWindup(a); a.awareness = 'unaware'; a.hitFlash = 0; }
   cancelAttack(); framing = player.comboIndex = combo = 0; yaw = 0.23; pitch = 0.235; distance = 5.45;
   jump = dodge = swingTime = -1; player.pos.x = -0.54; player.pos.y = 0; player.grounded = true;
   faceOff(); player.anim = 'idle'; player.hidden = view.hidden = false; view.prompt = null;
@@ -109,6 +116,7 @@ function reset() {
   events.emit('playerRespawn', { pos: player.pos });
 }
 function toggleBoss() {
+  stopWindup(guard);
   if (view.boss) {
     events.emit('bossDefeated', { enemyId: guard.id, fortId: 1 });
     guard.kind = 'ninja'; guard.height = 1.7; view.boss = null;
@@ -162,22 +170,22 @@ function action(code: string) {
       a.awareness = code === 'Digit1' ? 'suspicious' : code === 'Digit2' ? 'alert' : 'unaware';
       events.emit('awareness', { enemyId: a.id, pos: a.pos, level: a.awareness }); break;
     case 'KeyT':
-      events.emit('enemyTelegraph', { enemyId: a.id, pos: chest(a), duration: 0.87, kind: view.boss ? 'slam' : 'slash' }); break;
+      a.anim = 'windup'; a.animTime = a.animProgress = 0;
+      events.emit('enemyTelegraph', { enemyId: a.id, pos: chest(a), duration: windupDuration, kind: view.boss ? 'slam' : 'slash' }); break;
     case 'KeyB': toggleBoss(); if (view.lockOn) lock.copy(chest(target())); break;
   }
 }
-const controls = new AbortController(), listeners = { signal: controls.signal };
 window.addEventListener('keydown', e => {
   if (e.code === 'Tab') e.preventDefault();
   if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) action(e.code);
 }, listeners);
 window.addEventListener('keyup', e => { if (e.code === 'KeyF') release(); }, listeners);
 window.addEventListener('blur', cancelAttack, listeners);
-canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('contextmenu', e => e.preventDefault(), listeners);
 canvas.addEventListener('mousedown', e => {
   if (document.pointerLockElement !== canvas) { canvas.requestPointerLock()?.catch(() => {}); return; }
   action(e.button === 2 ? 'KeyR' : e.button === 1 ? 'KeyQ' : view.prompt ? 'KeyE' : 'KeyF');
-});
+}, listeners);
 window.addEventListener('mouseup', e => { if (!e.button) release(); }, listeners);
 document.addEventListener('pointerlockchange', cancelAttack, listeners);
 document.addEventListener('mousemove', e => {
@@ -185,14 +193,17 @@ document.addEventListener('mousemove', e => {
     yaw -= e.movementX * 0.005; pitch = clamp(pitch + e.movementY * 0.004, -0.06, 1.28);
   }
 }, listeners);
-canvas.addEventListener('wheel', e => { distance = clamp(distance + e.deltaY * 0.01, 3.65, 6.25); });
+canvas.addEventListener('wheel', e => { distance = clamp(distance + e.deltaY * 0.01, 3.65, 6.25); }, listeners);
 
 function step(dt: number) {
   if (view.paused || view.dead) return;
   time += dt;
   for (const a of cast) {
     a.hitFlash = Math.max(0, a.hitFlash - dt * 7); a.animTime += dt;
-    if (a !== player) a.anim = a.hitFlash > 0 ? 'hurt' : 'idle';
+    if (a.anim === 'windup') {
+      if (a.animTime >= windupDuration) stopWindup(a);
+      else a.animProgress = a.animTime / windupDuration;
+    } else if (a !== player) a.anim = a.hitFlash > 0 ? 'hurt' : 'idle';
   }
   if (jump >= 0) {
     const t = clamp((time - jump) / 0.74, 0, 1);
@@ -280,7 +291,8 @@ function render(alpha: number, dt: number) {
 const loop = new Loop({ step, render });
 loop.start();
 if (import.meta.hot) import.meta.hot.dispose(() => {
-  loop.stop(); controls.abort(); vfx.dispose(); characters.dispose?.(); post.dispose();
+  loop.stop(); controls.abort(); events.clear();
+  vfx.dispose(); characters.dispose?.(); post.dispose();
   scene.traverse(node => {
     if (node instanceof T.DirectionalLight) node.shadow.dispose();
     if (node instanceof T.InstancedMesh) node.dispose();
@@ -290,5 +302,5 @@ if (import.meta.hot) import.meta.hot.dispose(() => {
       else node.material.dispose();
     }
   });
-  stage.renderer.dispose(); canvas.remove(); stage.overlay.remove();
+  stage.renderer.dispose();
 });

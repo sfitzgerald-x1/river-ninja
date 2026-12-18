@@ -7,6 +7,9 @@ import { InkVfx } from './index';
 
 const pos = v3(3, 2, 1);
 const up = v3(0, 1, 0);
+const windup = (kind: 'ninja' | 'shogun' = 'ninja') => ({
+  id: 2, kind, anim: 'windup', pos, hp: 4, height: kind === 'ninja' ? 1.7 : 2.9,
+} as CharacterView);
 function harness() {
   // Build real Three batches in Node. Only the initial texture-painting surface needs a shim.
   const ctx = new Proxy({ canvas: {}, globalAlpha: 1, createRadialGradient: () => ({ addColorStop() {} }) }, {
@@ -128,18 +131,40 @@ describe('InkVfx', () => {
 
   it('runs projectile travel and warnings on the simulation clock at half speed and hit-stop', () => {
     const { bus, vfx, stamps } = harness();
-    vfx.update(0, [], 20);
+    const actors = [windup()];
+    vfx.update(0, actors, 20);
     bus.emit('throw', { ownerId: 1, pos, vel: v3(10, 0, 0), projectileId: 3 });
     bus.emit('enemyTelegraph', { enemyId: 2, pos, kind: 'slash', duration: 0.3 });
     const m = new T.Matrix4();
     for (const dt of [0.4, 0.6]) {
-      vfx.update(dt, [], 20.2);
+      vfx.update(dt, actors, 20.2);
       expect(stamps.count).toBe(3);
       stamps.getMatrixAt(0, m);
       expect(m.elements[12] + m.elements[0] / 2).toBeCloseTo(pos.x + 2);
     }
-    vfx.update(0.22, [], 20.31); expect(stamps.count).toBe(1);
-    vfx.update(0.54, [], 20.85); expect(stamps.count).toBe(0);
+    vfx.update(0.22, actors, 20.31); expect(stamps.count).toBe(1);
+    vfx.update(0.54, actors, 20.85); expect(stamps.count).toBe(0);
+  });
+
+  it.each(['ninja', 'shogun'] as const)('handles nonlethal hits during %s windup before a new pose arrives', kind => {
+    const { bus, vfx, stamps } = harness();
+    const actors = [windup(kind)];
+    bus.emit('enemyTelegraph', { enemyId: 2, pos, kind: 'slash', duration: 1 });
+    vfx.update(0.1, actors, 0.1); expect(stamps.count).toBe(2);
+    bus.emit('hit', { attackerId: 1, targetId: 2, pos, damage: 1, kind: 'swipe', dir: up, killed: false, heavy: false });
+    // Hit particles expire in real time; the unchanged simulation view is still winding up.
+    vfx.update(0.61, actors, 0.1); expect(stamps.count).toBe(kind === 'shogun' ? 2 : 0);
+  });
+
+  it.each(['hurt', 'stagger', 'despawn'] as const)('drops both warning stamps on %s even in hit-stop', state => {
+    const { bus, vfx, stamps } = harness();
+    const actor = windup(state === 'stagger' ? 'shogun' : 'ninja');
+    bus.emit('enemyTelegraph', { enemyId: 2, pos, kind: 'slash', duration: 1 });
+    vfx.update(0.1, [actor], 0.1); expect(stamps.count).toBe(2);
+    if (state !== 'despawn') actor.anim = state;
+    vfx.update(0, state === 'despawn' ? [] : [actor], 0.1); expect(stamps.count).toBe(0);
+    actor.anim = 'windup';
+    vfx.update(0.01, [actor], 0.11); expect(stamps.count).toBe(0);
   });
 
   it('preserves active charges and warnings across cosmetic bursts until release', () => {
@@ -149,12 +174,13 @@ describe('InkVfx', () => {
     bus.emit('enemyTelegraph', { enemyId: 2, pos, kind: 'slash', duration: 1 });
     bus.emit('awareness', { enemyId: 2, pos, level: 'alert' });
     for (let i = 0; i < 150; i++) bus.emit('land', { id: i, pos, impact: 25 });
-    vfx.update(0.6, [owner], 0.6);
+    const actors = [owner, windup()];
+    vfx.update(0.6, actors, 0.6);
     const project = vi.fn(() => ({ visible: false, x: 0, y: 0 }));
     vfx.drawScreen(ctx, 640, 480, 0.6, project);
     expect(project).toHaveBeenCalledOnce(); expect(ribbons.count).toBe(2); expect(stamps.count).toBe(4);
     bus.emit('chargeRelease', { ownerId: 1, pos, radius: 3, charge: 1 });
-    vfx.update(0.6, [owner], 1.2); expect(ribbons.count).toBe(0);
+    vfx.update(0.6, actors, 1.2); expect(ribbons.count).toBe(0);
   });
 
   it('caps burst workloads and removes only the impacted trail', () => {
