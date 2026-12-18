@@ -78,9 +78,35 @@ function rollWindow(sc: Scenario, dirn: 'back' | 'left' | 'right' | 'forward'): 
   return best;
 }
 
+/** The RUSH (no swipe event): the player 8 m in front; frames (from its tell's first frame) in which starting a roll in
+ *  `dirn` avoids its hit, longest contiguous run. */
+function rushWindow(dirn: 'back' | 'left' | 'right'): number {
+  const sc: Scenario = { name: 'rush', dist: 8 - DELTA, attack: 'rush', tell: M.rush.telegraph, combo: 0 };
+  const hitAt = (w: W, t0: number) => w.events('hit', (p) => p.attackerId === MASTER_ID && p.targetId === w.player.id).find((e) => e.time >= t0)?.time;
+  const ref = start(sc);
+  ref.w.run(2);
+  const h0 = hitAt(ref.w, ref.t0);
+  expect(h0).toBeDefined();
+  const hitFrame = Math.round((h0! - ref.t0) / FIXED_DT);
+  const ok: number[] = [];
+  for (let k = 0; k <= 50; k++) {
+    const { w, t0 } = start(sc);
+    let i = 0;
+    for (let f = 0; f < hitFrame + 30; f++) w.step(i++ === hitFrame - k ? scriptedInput([dirn], ['dodge']) : emptyInput());
+    if (hitAt(w, t0) === undefined) ok.push(k);
+  }
+  let best = 0;
+  let run = 0;
+  for (let k = 0; k <= 50; k++) {
+    run = ok.includes(k) ? run + 1 : 0;
+    best = Math.max(best, run);
+  }
+  return best;
+}
+
 // the 1.0× values (rn/boss, this file) — tip distance in m, roll windows in frames
 const BASE_TIP: Record<string, number> = { 'chain cut 1': 1.746, 'chain cut 2': 2.334, 'chain cut 3': 2.34, counter: 0.12, 'shadow-step strike': 0.869 };
-const BASE_ROLL: Record<string, number> = { 'chain cut 1 / back': 28, 'chain cut 1 / left': 17, 'chain cut 1 / right': 17, 'chain cut 1 / forward': 28, 'counter / back': 35, 'shadow-step strike / forward (away)': 39 };
+const BASE_ROLL: Record<string, number> = { 'chain cut 1 / back': 28, 'chain cut 1 / left': 17, 'chain cut 1 / right': 17, 'chain cut 1 / forward': 28, 'counter / back': 35, 'shadow-step strike / forward (away)': 39, 'rush / back': 13, 'rush / left': 32, 'rush / right': 32 };
 // the one window that is not kept: a roll TOWARD / through him out of the shadow step meets his 0.11 m wider body sooner
 // (the body is multiplicative by the Lead's ruling) — 24 frames at 1.0×, 21 at 1.25×
 const TOWARD_MIN = 21;
@@ -95,6 +121,7 @@ describe('SHOGUN-PRESENCE: tip invariance (1.25× against 1.0×)', () => {
     // (the shadow step opens BEHIND the player: 'back' rolls toward / through him, 'forward' rolls away)
     rolls['shadow-step strike / back (toward him)'] = rollWindow(SCENARIOS[4], 'back');
     rolls['shadow-step strike / forward (away)'] = rollWindow(SCENARIOS[4], 'forward');
+    for (const d of ['back', 'left', 'right'] as const) rolls[`rush / ${d}`] = rushWindow(d);
     console.log(`[presence] delta ${DELTA.toFixed(3)} · TIP ${JSON.stringify(Object.fromEntries(Object.entries(tips).map(([k, v]) => [k, +v.toFixed(3)])))} · ROLL ${JSON.stringify(rolls)}`);
     for (const [k, v] of Object.entries(BASE_TIP)) expect(Math.abs(tips[k] - v)).toBeLessThanOrEqual(0.05);
     for (const [k, v] of Object.entries(BASE_ROLL)) expect(Math.abs(rolls[k] - v)).toBeLessThanOrEqual(2);
