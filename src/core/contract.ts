@@ -272,6 +272,10 @@ export interface Fort {
   gate?: Box3;
   /** Run arenas: where the shrine bell appears when this arena's mini-boss falls (ability unlock + full heal). */
   shrine?: Vec3;
+  /** Run arenas: boxes that block the WAY ONWARD from level load until this fort's boss is defeated, then open for good.
+   *  The gate controller adds them as dynamic solids at load and removes them on `bossDefeated` (emitting `gate` with
+   *  `seal: true`). `gate` keeps its meaning (closes on engage, opens on defeat / disengage); point it at the entrance. */
+  seal?: Box3[];
 }
 
 export interface Checkpoint {
@@ -376,7 +380,13 @@ export type AnimState =
   | 'rush' // a charging dash-strike (Bandit King, Shogun, player Rush)
   | 'levitate' // hovering while charging a fire attack (Dragon Empress, Shogun, player Ink Fire charge)
   | 'cast' // releasing a fire attack
-  | 'shadowStep'; // a short ink teleport-strike (Hollow Ronin, Shogun, player Shadow Step)
+  | 'shadowStep' // a short ink teleport-strike (Hollow Ronin, Shogun)
+  // sprint / slide attacks (user) and their reactions
+  | 'sprintAttack' // attack while sprinting: a lunging rush slash that pushes the target back
+  | 'slideAttack' // attack while sliding: a low leg cut
+  | 'knockdown' // a light enemy swept off its feet (leg cut): on the ground, cannot act
+  | 'getUp' // rising from a knockdown
+  | 'berserk'; // the player's Berserk activation flourish (the live state is CharacterView.berserk)
 
 export type Awareness = 'unaware' | 'suspicious' | 'alert' | 'searching';
 
@@ -605,7 +615,7 @@ export type ControlCue =
 // ---------------------------------------------------------------------------
 // EVENTS (mechanics -> VFX / UI / audio / camera). See src/core/events.ts for the bus.
 // ---------------------------------------------------------------------------
-export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'enemyArrow' | 'drop' | 'shogunHeavy' | 'hazard' | 'rush' | 'fire' | 'enemyRush' | 'enemyFire';
+export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'enemyArrow' | 'drop' | 'shogunHeavy' | 'hazard' | 'rush' | 'fire' | 'enemyRush' | 'enemyFire' | 'sprintSlash' | 'legSweep';
 export type SurfaceKind = SolidMaterial | 'terrain' | 'grass' | 'water';
 
 export interface GameEvents {
@@ -635,6 +645,8 @@ export interface GameEvents {
   enemyTelegraph: { enemyId: number; pos: Vec3; kind: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust' | 'shoot' | 'leap' | 'rush' | 'fire'; duration: number };
   bossEngaged: { enemyId: number; fortId: number; name: string; /** which boss (absent: legacy shogun) */ boss?: BossId };
   bossDefeated: { enemyId: number; fortId: number; boss?: BossId };
+  /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
+  bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId };
   /** The shogun gave up (leash / player death) and walks home: the fort gate re-opens. */
   bossDisengaged: { enemyId: number; fortId: number };
   /** A phantom ninja vanishes (phase 'vanish' at `from`) and re-appears ('appear' at `to`) through an ink-swipe portal.
@@ -651,7 +663,8 @@ export interface GameEvents {
   /** A timed-swipe window opens (combat depth: pressing attack inside it chains a stronger "timed" swipe) — VFX glint. */
   swipeWindow: { ownerId: number; duration: number };
   /** A fort gate closed (shogun engaged) or opened (defeated / disengaged). Emitted by the gate controller. */
-  gate: { fortId: number; closed: boolean };
+  /** A fort's gate closed / opened; `seal` = the run arena's exit seal opened for good (see Fort.seal). */
+  gate: { fortId: number; closed: boolean; seal?: boolean };
   playerDamaged: { hp: number; maxHp: number; amount: number };
   playerDied: { pos: Vec3 };
   playerRespawn: { pos: Vec3 };
@@ -761,6 +774,9 @@ export interface WorldRenderer {
   update(camera: THREE.PerspectiveCamera, time: number, dt: number): void;
   /** Optional: animate a fort's gate door (Fort.gate) closed/open. The game calls it on GameEvents.gate. */
   setGateClosed?(fortId: number, closed: boolean): void;
+  /** Optional: a run arena's exit seal (Fort.seal) opened for good. Seals are drawn CLOSED from level load (read them
+   *  from the level); the game calls this on GameEvents.gate with `seal: true` when that fort's boss is defeated. */
+  setSealOpen?(fortId: number): void;
   dispose(): void;
 }
 
