@@ -15,12 +15,25 @@ for (const p of pages) input[p.replace(/\.html$/, '')] = resolve(root, 'pages', 
 // at build time; the card image sits beside it as share-card.png (public/). Without it the tags fall back to relative paths
 // (fine locally; X only fetches cards from a public address anyway).
 function shareCard(): Plugin {
+  const esc = (v: string): string =>
+    v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return {
     name: 'river-ninja-share-card',
     transformIndexHtml(html) {
-      const page = process.env.VITE_GAME_URL ?? '';
-      const image = page ? new URL('share-card.png', page).href : './share-card.png';
-      return html.replaceAll('%SHARE_CARD_URL%', image).replaceAll('%GAME_PAGE_URL%', page || './game.html');
+      if (!html.includes('%SHARE_CARD_URL%') && !html.includes('%GAME_PAGE_URL%')) return html; // only game.html
+      let page = './game.html';
+      let image = './share-card.png';
+      const env = process.env.VITE_GAME_URL ?? '';
+      if (env) {
+        try {
+          const base = new URL(env); // must be absolute (scheme + host) for X / OG
+          page = base.href;
+          image = new URL('share-card.png', base).href;
+        } catch {
+          console.warn(`[share-card] VITE_GAME_URL is not an absolute URL (${env}); using relative card URLs`);
+        }
+      }
+      return html.replace(/%SHARE_CARD_URL%/g, () => esc(image)).replace(/%GAME_PAGE_URL%/g, () => esc(page));
     },
   };
 }
