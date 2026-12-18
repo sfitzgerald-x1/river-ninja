@@ -219,7 +219,7 @@ describe.skipIf(!MEASURE)('depth bench — tables (MEASURE=1; env ONLY=<variant 
         for (let s = 0; s < 600 && first < 0; s++) {
           const d = Math.hypot(ar.pos.x - w.p.pos.x, ar.pos.z - w.p.pos.z);
           const yaw = Math.atan2(ar.pos.x - w.p.pos.x, ar.pos.z - w.p.pos.z);
-          const fire = !pressed && (how === 'sprint' ? d <= 4.5 : how === 'thrust' ? d <= 6.6 : d <= 3.0);
+          const fire = !pressed && (how === 'sprint' ? d <= 4.5 : how === 'thrust' ? d <= STROKES.thrust.reach + STROKES.thrust.lungeMax : d <= 3.0);
           const i = w.input(how === 'sprint' ? ['forward', 'sprint'] : ['forward'], fire ? ['attack'] : []);
           i.cameraYaw = yaw;
           if (fire) pressed = true;

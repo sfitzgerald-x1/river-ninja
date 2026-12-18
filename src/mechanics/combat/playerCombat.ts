@@ -54,8 +54,8 @@ export const HEAVY_ANIM: AnimState = 'heavyAttack';
 export const LAUNCHER_ANIM: AnimState = 'launcher';
 export const HEAVY_HIT: HitKind = 'heavy';
 export const LAUNCHER_HIT: HitKind = 'launcher';
-export const CUE_HEAVY = 'heavy' as ControlCue;
-export const CUE_LAUNCHER = 'launcher' as ControlCue;
+export const CUE_HEAVY: ControlCue = 'heavy';
+export const CUE_LAUNCHER: ControlCue = 'launcher';
 const isStroke = (m: SpecialMove | undefined): m is Stroke => m === 'heavy' || m === 'launcher';
 /** The 'heavy' cue shows for an armoured / committed soft or locked target within this (m). */
 const HEAVY_CUE_RANGE = 8;
