@@ -475,38 +475,63 @@ export class PhysicsWorld {
       const h = s.shape === 'cylinder' ? segmentCylinder(from, d, s) : segmentBox(from, d, s.box);
       if (h && (!best || h.t < best.t)) best = { t: h.t, normal: h.normal, solid: s, point: { x: from.x + d.x * h.t, y: from.y + d.y * h.t, z: from.z + d.z * h.t } };
     }
-    // terrain march
-    const len = Math.hypot(d.x, d.y, d.z);
-    const stepLen = this.terrain.data.cellSize * 0.5;
-    const n = Math.max(1, Math.ceil(len / stepLen));
+    // terrain: the bilinear heightfield is piecewise-quadratic along a segment, with kinks where the ray crosses
+    // cell boundaries. March over those crossings (so a crest on a grid line between two samples cannot be skipped),
+    // and inside each piece test the parabola's minimum as well as its end; bisect the earliest sign change.
     const maxT = best ? best.t : 1;
-    let prevT = 0;
-    let prevAbove = from.y - this.terrain.height(from.x, from.z);
-    if (prevAbove < 0) return best && best.t === 0 ? best : { t: 0, normal: this.terrain.normal(from.x, from.z), solid: null, point: { ...from } };
-    for (let i = 1; i <= n; i++) {
-      const t = (i / n) * 1;
-      if (t > maxT + 1e-9) break;
-      const px = from.x + d.x * t;
-      const pz = from.z + d.z * t;
-      const above = from.y + d.y * t - this.terrain.height(px, pz);
-      if (above < 0) {
-        // bisect
-        let lo = prevT;
-        let hi = t;
-        for (let k = 0; k < 10; k++) {
-          const mid = (lo + hi) / 2;
-          const a = from.y + d.y * mid - this.terrain.height(from.x + d.x * mid, from.z + d.z * mid);
-          if (a < 0) hi = mid;
-          else lo = mid;
-        }
-        const pt = { x: from.x + d.x * hi, y: from.y + d.y * hi, z: from.z + d.z * hi };
-        if (!best || hi < best.t) best = { t: hi, normal: this.terrain.normal(pt.x, pt.z), solid: null, point: pt };
-        break;
+    const f = (t: number) => from.y + d.y * t - this.terrain.height(from.x + d.x * t, from.z + d.z * t);
+    if (f(0) < 0) return best && best.t === 0 ? best : { t: 0, normal: this.terrain.normal(from.x, from.z), solid: null, point: { ...from } };
+    const td = this.terrain.data;
+    const ts: number[] = [0, maxT];
+    const cross = (o: number, dd: number, origin: number) => {
+      if (Math.abs(dd) < 1e-12) return;
+      const a = (o - origin) / td.cellSize;
+      const b = (o + dd * maxT - origin) / td.cellSize;
+      for (let k = Math.ceil(Math.min(a, b)); k <= Math.floor(Math.max(a, b)); k++) {
+        const t = (origin + k * td.cellSize - o) / dd;
+        if (t > 0 && t < maxT) ts.push(t);
       }
-      prevT = t;
-      prevAbove = above;
+    };
+    cross(from.x, d.x, td.originX);
+    cross(from.z, d.z, td.originZ);
+    ts.sort((p, q) => p - q);
+    for (let i = 1; i < ts.length; i++) {
+      const t0 = ts[i - 1];
+      const t1 = ts[i];
+      if (t1 - t0 < 1e-12) continue;
+      const fa = f(t0);
+      const fm = f((t0 + t1) / 2);
+      const fb = f(t1);
+      // f(u) on u ∈ [0, 1] through the three samples: fa + B u + A u²
+      const A = 2 * fa - 4 * fm + 2 * fb;
+      const B = -3 * fa + 4 * fm - fb;
+      const cands = [0.5, 1];
+      if (A > 1e-12) {
+        const uv = -B / (2 * A);
+        if (uv > 0 && uv < 1) cands.push(uv);
+      }
+      cands.sort((p, q) => p - q);
+      let lo = t0;
+      let hit = -1;
+      for (const u of cands) {
+        const t = t0 + (t1 - t0) * u;
+        if (f(t) < 0) {
+          hit = t;
+          break;
+        }
+        lo = t;
+      }
+      if (hit < 0) continue;
+      let hi = hit;
+      for (let k = 0; k < 24; k++) {
+        const mid = (lo + hi) / 2;
+        if (f(mid) < 0) hi = mid;
+        else lo = mid;
+      }
+      const pt = { x: from.x + d.x * hi, y: from.y + d.y * hi, z: from.z + d.z * hi };
+      if (!best || hi < best.t) best = { t: hi, normal: this.terrain.normal(pt.x, pt.z), solid: null, point: pt };
+      break;
     }
-    void prevAbove;
     return best;
   }
 
