@@ -132,7 +132,9 @@ class ActorInk {
       this.ribbons = unravel(this.wash);
       this.root.add(this.ribbons);
     }
-    scene.add(this.root, this.scarf.mesh);
+    scene.add(this.root);
+    // Ronin haori tails live in the socket batch and unravel with the spirit.
+    if (variant !== 'hollowRonin') scene.add(this.scarf.mesh);
   }
   private update(v: CharacterView, dt: number, time: number, clothDt: number) {
     // Held Phase reports 0.25 to gameplay, not a quarter-assembled body.
@@ -179,6 +181,7 @@ class ActorInk {
     this.scarf.mesh.visible =
       this.root.visible &&
       silk > 0 &&
+      this.variant !== 'hollowRonin' &&
       !floating &&
       this.variant !== 'heavy' &&
       this.variant !== 'banditKing' &&

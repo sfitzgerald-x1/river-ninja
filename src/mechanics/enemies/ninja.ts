@@ -443,8 +443,25 @@ export class NinjaActor implements EnemyActor {
    * (S45: shurikens aimed over its head miss); the motor body and the stand-up headroom stay the standing H.
    */
   bounds(): Box3 {
-    return bodyBox({ pos: this.pos, radius: R, height: this.lowPose() ? NINJA_AI.seatedHeight : H });
+    // An IMMUTABLE snapshot (v5.4): the same object may be returned while the actor has not moved. Callers keep a box
+    // for the length of a function (often two actors' at once, a `before` and an `after`), so it is never mutated in
+    // place — a moved / re-posed actor gets a NEW box; the old one stays valid. Frozen, so a caller that writes to it
+    // throws (strict mode) instead of corrupting later readers.
+    const h = this.lowPose() ? NINJA_AI.seatedHeight : H;
+    const k = this.boundsKey;
+    if (this.boundsBox && k.x === this.pos.x && k.y === this.pos.y && k.z === this.pos.z && k.h === h) return this.boundsBox;
+    const b = bodyBox({ pos: this.pos, radius: R, height: h });
+    Object.freeze(b.min);
+    Object.freeze(b.max);
+    this.boundsBox = Object.freeze(b);
+    k.x = this.pos.x;
+    k.y = this.pos.y;
+    k.z = this.pos.z;
+    k.h = h;
+    return this.boundsBox;
   }
+  private boundsBox: Box3 | null = null;
+  private readonly boundsKey = { x: NaN, y: NaN, z: NaN, h: NaN };
   private lowPose(): boolean {
     return !this.dead && (this.seated || this.action === 'down' || ((this.action === 'standUp' || this.action === 'getUp') && this.actionT < (this.action === 'getUp' ? KNOCKDOWN.getUp : NINJA_AI.standUpTime) / 2));
   }
@@ -2997,6 +3014,7 @@ export class NinjaActor implements EnemyActor {
     // included); a push may never shove the ninja into a hazard
     if (!this.dead) {
       const before = { ...this.pos };
+      const airborneBefore = !this.grounded;
       applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
       // a squad-mate in a kinematic manoeuvre (hop, face, hang, mantle, drop-out) cannot yield its half: the walker
       // takes the whole correction, so nobody ends inside a pursuer's validated pose
@@ -3030,6 +3048,23 @@ export class NinjaActor implements EnemyActor {
             this.vel.x += ux * into;
             this.vel.z += uz * into;
           }
+        }
+      }
+      // …and an AIRBORNE body (a launched blade) never into a hazard, or over one (its full-footprint fall column), that
+      // it was not already in or above — judged against the pose from BEFORE separation (v5.5 / v5.5b; the phantom's
+      // fix). Only for a body that was airborne before separation (a grounded one keeps the path below exactly): on a
+      // rejection the FULL pre-separation position is restored (x, y AND z — a separation step-up never survives the
+      // rollback); the vertical velocity is left alone
+      if (airborneBefore && (this.pos.x !== before.x || this.pos.y !== before.y || this.pos.z !== before.z)) {
+        const prevBox = bodyBox({ pos: before, radius: R, height: H });
+        const prevCol: Box3 = { min: { x: prevBox.min.x, y: footprintGround(ctx.physics, before), z: prevBox.min.z }, max: prevBox.max };
+        const nowBox = bodyBox({ pos: this.pos, radius: R, height: H });
+        const nowCol: Box3 = { min: { x: nowBox.min.x, y: footprintGround(ctx.physics, this.pos), z: nowBox.min.z }, max: nowBox.max };
+        const bad = ctx.physics.zonesAt(nowCol).some((z) => isHazardKind(z.kind) && !boxesOverlap(z.box, prevCol));
+        if (bad) {
+          this.pos.x = before.x;
+          this.pos.y = before.y;
+          this.pos.z = before.z;
         }
       }
       // …nor over the edge of the surface it stands on (a squad-mate pressing it toward a terrace edge)
