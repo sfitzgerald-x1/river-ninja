@@ -2,10 +2,25 @@ import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 import type { Rig } from './pose';
 
-const ends = ['handL', 'footL', 'handR', 'footR', 'sword'] as const;
+// The last stroke has unique radial expansion; leave the blade last.
+const ends = [
+  'handL',
+  'footL',
+  'handR',
+  'footR',
+  'hood',
+  'neck',
+  'hips',
+  'armL',
+  'armR',
+  'shinL',
+  'shinR',
+  'sword',
+] as const;
+const washWidths = [0.13, 0.21, 0.17, 0.08, 0.08, 0.093, 0.093];
 const samples = 8;
 
-/** One batch for the five pressure trails. Keep actual world-space tip history
+/** One batch for blade, limb trails and the lighter sprint echo. Keep actual world-space tip history
  * rather than painting a repeated sprite: the arc then survives camera motion. */
 export class Traces {
   private points = Array.from({ length: samples * ends.length }, () => new T.Vector3());
@@ -51,7 +66,9 @@ export class Traces {
         #include <fog_pars_vertex>
         attribute vec3 tangent;
         varying vec2 st;
+        varying float echo;
         void main(){
+          echo = gl_VertexID>=${4 * samples * 2} && gl_VertexID<${(ends.length - 1) * samples * 2} ? 1. : 0.;
           vec4 mvPosition=modelViewMatrix*vec4(position,1.);
           vec3 perp=cross(mat3(modelViewMatrix)*tangent,mvPosition.xyz);
           float taper=.018+pow(max(0.,sin(3.14159*pow(uv.x,.68))),.62);
@@ -69,13 +86,15 @@ export class Traces {
         uniform sampler2D brush;
         uniform vec3 pigment;
         varying vec2 st;
+        varying float echo;
         void main(){
           float d=abs(st.y);
           vec4 bristle=texture2D(brush,vec2(st.y*.21+.014*sin(st.x*7.),st.x*.47));
           float broken=bristle.r+.18*bristle.a;
           float edge=d+.29*broken+.06*sin(st.x*10.);
           if(edge>.94 || broken+st.x*.37+edge*.091>.82)discard;
-          gl_FragColor=vec4(pigment,(1.-st.x)*(.74-.42*d)*(.85+.36*bristle.b));
+          float pressure=mix(1.,.26,echo);
+          gl_FragColor=vec4(pigment,pressure*(1.-st.x)*(.74-.42*d)*(.85+.36*bristle.b));
           #include <colorspace_fragment>
           #include <fog_fragment>
         }`,
@@ -85,7 +104,8 @@ export class Traces {
   update(v: CharacterView, rig: Rig, root: T.Group, time: number) {
     const a = v.anim,
       slash = a === 'swipe' || a === 'airSwipe' || a === 'chargeSpin' || a === 'sweep' || a === 'slam';
-    this.mesh.visible = !v.hidden && (slash || a === 'sprint' || a === 'dodge');
+    const fast = rig.motion?.intensity ?? 0;
+    this.mesh.visible = !v.hidden && (slash || fast > 0.18 || a === 'dodge');
     if (!this.mesh.visible) {
       this.mode = '';
       return;
@@ -107,6 +127,13 @@ export class Traces {
       const joint = ends[i],
         blade = joint === 'sword',
         first = i * samples;
+      const echo = i >= 4 && !blade;
+      // Slashes and sprint have disjoint trail groups. Clear stale geometry
+      // only on a transition, then skip all unused transforms.
+      if ((echo && !fast) || (blade && !slash)) {
+        if (reset) tangent.array.fill(0, first * 6, (first + samples) * 6);
+        continue;
+      }
       const extent = blade ? (v.kind === 'shogun' ? 1.85 : 1) : 0;
       this.now
         .set(0, 0.122 * extent, 1.059 * extent)
@@ -130,14 +157,14 @@ export class Traces {
           this.bladeAxes[0].lerp(this.edge, 1 / step);
         }
       }
-      const width = blade ? (slash ? 0.061 : 0) : 0.038;
+      const width = blade ? 0.061 : echo ? washWidths[i - 4] * fast : 0.038;
       for (let j = 0; j < samples; j++) {
         const point = this.points[first + j];
         this.delta.subVectors(
           this.points[first + Math.min(samples - 1, j + 1)],
           this.points[first + Math.max(0, j - 1)],
         );
-        const thickness = Math.min(width, this.delta.length() * 0.51);
+        const thickness = Math.min(width, this.delta.length() * (echo ? 1.35 : 0.51));
         if (blade) this.delta.copy(this.bladeAxes[j]);
         this.delta.setLength(thickness);
         for (let k = 2 * (first + j); k < 2 * (first + j) + 2; k++) {

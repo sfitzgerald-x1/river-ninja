@@ -199,6 +199,7 @@ export interface River {
 /** Purely visual set-dressing (no collision unless the world builder also adds a Solid). */
 export type DecorKind =
   | 'pine'
+  | 'campfire' // a camp fire (flames + ink-brush smoke trail); not collidable; `scale` ≈ fire size
   | 'maple' // autumn maple (orange / red, falling leaves); same nominal size + trunk-collision rule as pine / blossom
   | 'bamboo'
   | 'grass'
@@ -238,6 +239,9 @@ export interface EnemySpawn {
   fortId?: number;
   /** For ninjas: their class (default 'blade'). */
   class?: NinjaClass;
+  /** Unalerted idle: 'sit' = resting (e.g. around a camp fire, facing `yaw`); stands up when it becomes suspicious /
+   *  alerted. Absent = stand / patrol as usual. */
+  rest?: 'sit';
 }
 
 /** A fort: walls the player can scale, roofs, gates, and a courtyard arena where a shogun waits. */
@@ -304,6 +308,8 @@ export type AnimState =
   | 'fall'
   | 'land'
   | 'crouch'
+  | 'sit' // resting on the ground (enemies around a camp fire); 'standUp' plays on alert
+  | 'standUp'
   | 'sneak'
   | 'slide'
   // parkour
@@ -369,7 +375,7 @@ export interface CharacterView {
   comboIndex: number;
   /** Optional: the attack an enemy/boss is winding up (set during 'windup', same kinds as GameEvents.enemyTelegraph),
    *  so the character renderer can pick the matching pre-strike pose. Absent = unknown (renderer falls back). */
-  telegraph?: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust';
+  telegraph?: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust' | 'shoot' | 'leap';
   /** Charge 0..1 while in chargeWindup. */
   charge: number;
   grounded: boolean;
@@ -456,7 +462,7 @@ export interface GameEvents {
   assassinate: { attackerId: number; targetId: number; pos: Vec3; yaw: number };
   /** reason (optional): what changed the awareness — VFX/HUD may mark 'body' (found a corpse) differently from 'sight'. */
   awareness: { enemyId: number; pos: Vec3; level: Awareness; reason?: 'sight' | 'noise' | 'hit' | 'group' | 'body' | 'boss' };
-  enemyTelegraph: { enemyId: number; pos: Vec3; kind: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust'; duration: number };
+  enemyTelegraph: { enemyId: number; pos: Vec3; kind: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust' | 'shoot' | 'leap'; duration: number };
   bossEngaged: { enemyId: number; fortId: number; name: string };
   bossDefeated: { enemyId: number; fortId: number };
   /** The shogun gave up (leash / player death) and walks home: the fort gate re-opens. */

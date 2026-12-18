@@ -94,6 +94,7 @@ export class Squad {
   leaveRing(id: number): void {
     this.ringers.delete(id);
     this.slots.delete(id);
+    this.held.delete(id);
   }
   /** Drop every token / slot `id` holds. */
   release(id: number): void {
@@ -135,10 +136,23 @@ export class Squad {
     return this.slots.get(id) ?? null;
   }
 
+  /** Per ringer: the bearing (around the centre) and ring it holds, kept while it stays feasible and separated (S34). */
+  private readonly held = new Map<number, { yaw: number; outer: boolean }>();
+
+  /**
+   * Ring assignment (TACTICS.exposure). STABLE (S34): a ringer keeps its previous bearing while that bearing is still
+   * ≥ ringMinSepDeg from both ACTUAL attackers and from the ringers already placed, and its slot still validates; only
+   * invalid slots are repaired. A repair takes, from a bounded set of candidate bearings (every ringBearingStepDeg),
+   * the clear, feasible one closest to the ringer's current bearing — inner ring first, else the outer ring
+   * (ringRadius + outerRingStep). Every destination is validated (support, solids, hazards) and kept ≥ slotMinDist from
+   * every other assigned slot (S32); with no valid candidate the ringer keeps its last valid slot (if it still
+   * validates and is clear) or holds where it stands — never an unvalidated point.
+   */
   private assign(time: number, phys: PhysicsWorld | null = null): void {
     this.assignedAt = time;
     this.prune(this.ringers);
-    for (const id of this.slots.keys()) if (!this.ringers.has(id)) this.slots.delete(id);
+    for (const id of [...this.slots.keys()]) if (!this.ringers.has(id)) this.slots.delete(id);
+    for (const id of [...this.held.keys()]) if (!this.ringers.has(id)) this.held.delete(id);
     const center = this.center!;
     const bearing = (p: Vec3) => yawOf({ x: p.x - center.x, y: 0, z: p.z - center.z });
     const atts = [...this.melee].map((m) => this.members.get(m)).filter((m): m is SquadMember => !!m?.alive());
@@ -155,71 +169,117 @@ export class Squad {
       const base = atts[0] ? bearing(atts[0].pos) : bearing(first.pos) - Math.PI / (ids.length + 1);
       const rel = (m: number) => ((((bearing(this.members.get(m)!.pos) - base) % TAU) + TAU) % TAU) || TAU;
       const order = ids.sort((a, b) => rel(a) - rel(b) || a - b);
-      order.forEach((m, i) => this.slots.set(m, this.feasible(phys, at(base + ((i + 1) * TAU) / (order.length + 1), radius))));
+      const placed: Vec3[] = [];
+      order.forEach((m, i) => {
+        const q = this.feasible(phys, at(base + ((i + 1) * TAU) / (order.length + 1), radius), placed);
+        const slot = q ?? this.fallback(phys, m, placed);
+        placed.push(slot);
+        this.slots.set(m, slot);
+      });
       return;
     }
-    // EXPOSURE (S28): candidate bearings every ringMinSepDeg from the first attacker; any within ringMinSepDeg of an
-    // ACTUAL attacker's bearing is rejected; ringers take the rest in bearing order (so they are ≥ ringMinSepDeg from
-    // each other and from both attackers); overflow waits on an outer ring at the bearings farthest from the attackers
     const sep = (TACTICS.ringMinSepDeg * Math.PI) / 180;
-    const cap = Math.max(1, Math.floor(360 / TACTICS.ringMinSepDeg));
     const attB = atts.map((a) => bearing(a.pos));
-    const base = attB.length ? attB[0] : bearing(this.members.get(ids[0])!.pos);
-    const clear = (y: number) => attB.every((b) => Math.abs(angleDiff(y, b)) >= sep - 1e-6);
-    const inner: number[] = [];
-    for (let k = 0; k < cap; k++) {
-      const y = base + (k * TAU) / cap;
-      if (clear(y)) inner.push(y);
-    }
-    const rel = (y: number) => (((y - base) % TAU) + TAU) % TAU;
-    inner.sort((a, b) => rel(a) - rel(b));
-    const relM = (m: number) => rel(bearing(this.members.get(m)!.pos)) || TAU;
-    const order = ids.sort((a, b) => relM(a) - relM(b) || a - b);
-    const rest = Math.max(0, order.length - inner.length);
-    // outer bearings: evenly spread, rotated to keep the most clearance from the attackers
-    const outer: number[] = [];
-    if (rest > 0) {
-      let bestOff = 0;
-      let bestClear = -1;
-      for (let o = 0; o < 12; o++) {
-        const off = (o * TAU) / (12 * rest);
-        let c = Infinity;
-        for (let k = 0; k < rest; k++) for (const b of attB) c = Math.min(c, Math.abs(angleDiff(base + off + (k * TAU) / rest, b)));
-        if (c > bestClear) {
-          bestClear = c;
-          bestOff = off;
+    const innerB: number[] = [];
+    const outerB: number[] = [];
+    const placed: Vec3[] = atts.map((a) => ({ ...a.pos }));
+    // inner ring: ≥ ringMinSepDeg from both attackers' bearings (one swipe wedge never catches two); the outer ring is
+    // out of reach anyway — it only keeps slotMinDist from the attackers' bodies (in `valid`) and its own spacing
+    const clearOf = (y: number, outer: boolean) =>
+      (outer || attB.every((b) => Math.abs(angleDiff(y, b)) >= sep - 1e-6)) && (outer ? outerB : innerB).every((b) => Math.abs(angleDiff(y, b)) >= sep - 1e-6);
+    const place = (m: number, yaw: number, outer: boolean, slot: Vec3) => {
+      (outer ? outerB : innerB).push(yaw);
+      placed.push(slot);
+      this.slots.set(m, slot);
+      this.held.set(m, { yaw, outer });
+    };
+    const todo: number[] = [];
+    // 1. keep: previous bearings that are still clear and feasible
+    for (const m of ids) {
+      const h = this.held.get(m);
+      if (h && clearOf(h.yaw, h.outer)) {
+        const q = this.feasible(phys, at(h.yaw, h.outer ? radius + TACTICS.outerRingStep : radius), placed);
+        if (q) {
+          place(m, h.yaw, h.outer, q);
+          continue;
         }
       }
-      for (let k = 0; k < rest; k++) outer.push(base + bestOff + (k * TAU) / rest);
+      todo.push(m);
     }
-    order.forEach((m, i) => {
-      const p = i < inner.length ? at(inner[i], radius) : at(outer[i - inner.length], radius + TACTICS.outerRingStep);
-      this.slots.set(m, this.feasible(phys, p));
-    });
+    // 2. repair: the clear, feasible candidate bearing nearest the ringer's current bearing (inner ring first)
+    const step = (TACTICS.ringBearingStepDeg * Math.PI) / 180;
+    const n = Math.round(TAU / step);
+    const base = attB.length ? attB[0] : 0;
+    for (const m of todo) {
+      // slot identity: repair from the bearing it held (a small move), else from where it stands
+      const mine = this.held.get(m)?.yaw ?? bearing(this.members.get(m)!.pos);
+      let done = false;
+      const cands: number[] = [];
+      for (let k = 0; k < n; k++) cands.push(base + k * step);
+      cands.sort((a, b) => Math.abs(angleDiff(a, mine)) - Math.abs(angleDiff(b, mine)));
+      const near = (y: number) => Math.abs(angleDiff(y, mine)) <= (TACTICS.ringRepairArcDeg * Math.PI) / 180;
+      // nearby first (inner, then outer at about the same bearing), only then across the circle: a repair is a short
+      // move, not a run round the player (S34)
+      for (const [outer, nearOnly] of [[false, true], [true, true], [false, false], [true, false]] as const) {
+        for (const y of cands) {
+          if (nearOnly && !near(y)) break;
+          if (!clearOf(y, outer)) continue;
+          const q = this.feasible(phys, at(y, outer ? radius + TACTICS.outerRingStep : radius), placed);
+          if (!q) continue;
+          place(m, y, outer, q);
+          done = true;
+          break;
+        }
+        if (done) break;
+      }
+      if (!done) {
+        // 3. no valid bearing: the last valid slot if it still validates and is clear; else hold where it stands
+        const slot = this.fallback(phys, m, placed);
+        placed.push(slot);
+        this.slots.set(m, slot);
+        this.held.delete(m);
+      }
+    }
+  }
+
+  /** Last valid slot (revalidated, clear of the others) or a hold on the member's current footing. */
+  private fallback(phys: PhysicsWorld | null, m: number, placed: Vec3[]): Vec3 {
+    const last = this.slots.get(m);
+    if (last) {
+      const q = this.valid(phys, last, placed);
+      if (q) return q;
+    }
+    return { ...this.members.get(m)!.pos };
+  }
+
+  /** A standable destination at `q`: support within 1 m of the centre height, body clear of solids and hazards. */
+  private valid(phys: PhysicsWorld | null, q: Vec3, placed: Vec3[]): Vec3 | null {
+    if (placed.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < TACTICS.slotMinDist && Math.abs(o.y - q.y) < H)) return null;
+    if (!phys || !this.center) return q;
+    const c = this.center;
+    const g = groundTop(phys, q.x, q.z, c.y + 1);
+    if (Math.abs(g.y - c.y) > 1) return null;
+    const feet = { x: q.x, y: g.y, z: q.z };
+    if (!phys.isFree(bodyBox({ pos: { ...feet, y: feet.y + 0.02 }, radius: R, height: H - 0.05 }))) return null;
+    if (hazardAt(phys, feet, STEER.hazardMargin)) return null;
+    if (placed.some((o) => Math.hypot(o.x - feet.x, o.z - feet.z) < TACTICS.slotMinDist && Math.abs(o.y - feet.y) < H)) return null;
+    return feet;
   }
 
   /**
-   * A slot a body can stand on (S28): floor support within 1 m of the player's perceived height, body clear of solids
-   * and hazards; else the nearest valid point toward the centre (bounded march); else the centre-ward end of it.
+   * The slot at `p` if valid, else the nearest valid point on the same bearing toward the centre (a bounded inward march
+   * down to 1.2 m from it); null when none validates — never an unvalidated point (S32).
    */
-  private feasible(phys: PhysicsWorld | null, p: Vec3): Vec3 {
-    if (!phys || !this.center) return p;
-    const c = this.center;
-    const ok = (q: Vec3): Vec3 | null => {
-      const g = groundTop(phys, q.x, q.z, c.y + 1);
-      if (Math.abs(g.y - c.y) > 1) return null;
-      const feet = { x: q.x, y: g.y, z: q.z };
-      if (!phys.isFree(bodyBox({ pos: { ...feet, y: feet.y + 0.02 }, radius: R, height: H - 0.05 }))) return null;
-      if (hazardAt(phys, feet, STEER.hazardMargin)) return null;
-      return feet;
-    };
+  private feasible(phys: PhysicsWorld | null, p: Vec3, placed: Vec3[]): Vec3 | null {
+    const c = this.center!;
     const d = Math.hypot(p.x - c.x, p.z - c.z);
+    const inner = Math.min(1, 1.2 / Math.max(d, 1e-6));
     for (let k = 0; k <= 16; k++) {
-      const f = 1 - (k / 16) * (1 - Math.min(1, 1.2 / Math.max(d, 1e-6)));
-      const q = ok({ x: c.x + (p.x - c.x) * f, y: c.y, z: c.z + (p.z - c.z) * f });
+      const f = 1 - (k / 16) * (1 - inner);
+      const q = this.valid(phys, { x: c.x + (p.x - c.x) * f, y: c.y, z: c.z + (p.z - c.z) * f }, placed);
       if (q) return q;
     }
-    return { x: c.x + (p.x - c.x) * Math.min(1, 1.2 / Math.max(d, 1e-6)), y: c.y, z: c.z + (p.z - c.z) * Math.min(1, 1.2 / Math.max(d, 1e-6)) };
+    return null;
   }
 
   // ------------------------------------------------------------ fairness + turtling

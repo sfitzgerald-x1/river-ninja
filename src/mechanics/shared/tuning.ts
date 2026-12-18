@@ -417,6 +417,41 @@ export const PHANTOM = {
   maxTries: 3,
 } as const;
 
+/**
+ * 'heavy': the blue-armoured samurai with a two-handed katana who guards fort fronts (plan §10.2). Slow, armoured,
+ * poise-based like a small shogun: light hits never flinch it; it staggers only when its poise breaks. Every attack
+ * costs 2 pips and is slow and readable. No blocking: armour and poise instead.
+ */
+export const HEAVY = {
+  radius: 0.5, // body (BODY_SIZE has no entry for it: the heavy's bounds() uses these)
+  height: 2.05,
+  hp: 90,
+  damageTaken: 0.6, // armour: a 3-hit combo deals 20, a full spin 24
+  shurikenTaken: 0.3, // shurikens are chip damage only
+  staggeredTaken: 1.5, // while poise-broken the armour is open: a combo deals 51
+  poise: 60, // swipes 8 / 8 / 16, a full spin 55 (a spin after one combo breaks it), assassination 55
+  poiseRegen: 10, // per s after poiseRegenDelay
+  poiseRegenDelay: 2.5,
+  staggerTime: 1.6, // poise break: open, hittable, cannot act
+  walkSpeed: 3.2, // it never runs: disengage at will
+  turnRate: 3.5, // rad/s — slow to turn: get behind it
+  turnRateWindup: 1.2, // it barely tracks during a wind-up: sidestep the committed strike
+  visionRange: 14,
+  visionRangeAlert: 22,
+  guardLeash: 14, // m from its post; beyond it walks back
+  // --- attacks (each: telegraph kind, wind-up, active, recovery; all 2 pips) ---
+  damage: 2,
+  cleave: { telegraph: 0.8, active: 0.12, recover: 1.3, range: 3.4, halfWidth: 0.7, knockback: 6 }, // 'slam': overhead, a narrow line — sidestep; the longest punish window
+  sweep: { telegraph: 0.7, active: 0.14, recover: 1.0, radius: 3.2, arcDeg: 170, halfHeight: 0.9, knockback: 9 }, // 'sweep': wide and waist-high — roll through it or jump it
+  thrust: { telegraph: 0.6, active: 0.2, recover: 1.1, lunge: 5, halfWidth: 0.55, knockback: 8, minRange: 3.5, maxRange: 7 }, // 'thrust': a lunge down a line at a player who keeps away
+  attackCooldown: 0.9, // s between the end of one recovery and the next wind-up
+  // --- anti-spam: light hits taken inside spamWindow without a poise break → a shove ---
+  spamHits: 3,
+  spamWindow: 1.6,
+  shove: { telegraph: 0.28, active: 0.1, recover: 0.5, radius: 2.0, arcDeg: 150, damage: 0, knockback: 12, stun: 0.35 }, // 'slash' tell; no damage, but it throws the player back and opens the next attack
+  assassinable: true, // unaware, from behind while sneaking or by a plunge: dies like any ninja
+} as const;
+
 export const SHOGUN = {
   hp: 480,
   damageTakenMul: 0.35,
