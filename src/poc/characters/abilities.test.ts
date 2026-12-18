@@ -107,6 +107,32 @@ it.each([true, false])('ages Fire through three missed release ticks (event cloc
 
 // Like game/main, sample the latest directive at the interpolated body root.
 const rates = [30, 60, 144];
+it('faces the real stationary cast aim even when the motor reports idle', () => {
+  const { sim, player, actor } = range();
+  const fallback = new Rig(renderer['library']!, 'player');
+  let samples = 0;
+  for (let tick = -22; tick < 8; tick++) {
+    sim.step(scriptedInput([], tick === 0 ? ['ability2'] : [], [], Math.PI / 2), FIXED_DT);
+    const v = player.view();
+    renderer.sync([v], FIXED_DT, sim.time);
+    fallback.pose({ ...v, motorAnim: undefined, motorAnimTime: undefined, motorAnimProgress: undefined }, FIXED_DT);
+    if (v.anim !== 'cast') continue;
+    samples++;
+    expect(v.motorAnim).toBe('idle');
+    const { root, rig } = actor();
+    const aim = Math.atan2(v.aim!.x, v.aim!.z);
+    expect(aim).toBeGreaterThan(0.9);
+    expect(root.rotation.y).toBeCloseTo(aim);
+    const hand = new Vector3(0, 0.085, 0).applyMatrix4(rig.parts.handR.matrixWorld).applyQuaternion(root.quaternion);
+    const previous = new Vector3(0, 0.085, 0)
+      .applyMatrix4(fallback.parts.handR.matrixWorld)
+      .applyAxisAngle(new Vector3(0, 1, 0), fallback.yaw);
+    expect(hand.distanceTo(previous)).toBeLessThan(0.002);
+  }
+  expect(samples).toBeGreaterThan(5);
+  fallback.dispose();
+});
+
 it.each(rates)('meets the Fire flick in a continuous running stride at %i Hz', (hz) => {
   for (const sprint of [false, true]) {
     const { sim, player, actor } = range();
@@ -245,6 +271,10 @@ it.each(rates)('keeps the actual jumping and falling shoes through an airborne c
     const plain = createPlayer({ spawn: { x: 0, y: 0, z: -11 }, yaw: 0, combat: createCombatKit().combat });
     compare.add(plain);
     const control = new Rig(renderer['library']!, 'player');
+    let muzzle: Vector3 | undefined;
+    sim.events.on('abilityUsed', (e) => {
+      if (e.id === 'fire') muzzle = new Vector3().copy(e.pos).addScaledVector(e.dir, 0.4);
+    });
     let frame = 0,
       drift = 0,
       casts = 0;
@@ -271,6 +301,18 @@ it.each(rates)('keeps the actual jumping and falling shoes through an airborne c
         // VFX and HUD still consume the original cast after the body pose.
         renderer.sync([Object.freeze(v)], 1 / hz, sim.time);
         control.pose(ref, 1 / hz);
+        // The 30 Hz replay skips tick 45. Do not pin a later frame to a
+        // stale muzzle: check the handoff only on the release tick itself.
+        if (fire === 37 && second === 39 && tick === 45 && alpha < 1e-6) {
+          const { rig, root } = actor();
+          const palm = new Vector3(0, 0.085, 0)
+            .applyMatrix4(rig.parts.handR.matrixWorld)
+            .applyQuaternion(root.quaternion)
+            .add(root.position);
+          expect(v.anim).toBe('doubleJump');
+          expect(muzzle!.distanceTo(sim.projectiles[0].view().pos)).toBeLessThan(0.002);
+          expect(palm.distanceTo(muzzle!)).toBeLessThan(0.002);
+        }
         for (const key of ['hips', 'thighL', 'thighR', 'footL', 'footR'] as const) {
           const a = new Vector3().setFromMatrixPosition(actor().rig.parts[key].matrixWorld);
           const b = new Vector3().setFromMatrixPosition(control.parts[key].matrixWorld);

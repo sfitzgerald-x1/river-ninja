@@ -932,7 +932,9 @@ export class Rig {
       this.launchYaw += angleDiff(this.launchYaw, v.yaw);
       this.yaw = this.clingYaw + (this.launchYaw - this.clingYaw) * smoothstep(0.035, 0.215, v.animTime);
     }
-    if (throwing(v) && v.aim && (v.kind !== 'player' || Math.hypot(v.vel.x, v.vel.z) < 0.3)) this.yaw = yawOf(v.aim);
+    // The motor supplies the base clip, not the stationary cast's facing.
+    if (throwing(view) && view.aim && (view.kind !== 'player' || Math.hypot(view.vel.x, view.vel.z) < 0.3))
+      this.yaw = yawOf(view.aim);
     if (v.ninjaClass === 'archer' && (drawingBow(v) || a === 'bowRelease') && v.aim) this.yaw = yawOf(v.aim);
     this.seat?.update(v, this);
     this.ambushRise = a === 'standUp' && !!this.seat && !this.seat.active;

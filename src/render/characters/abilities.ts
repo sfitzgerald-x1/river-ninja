@@ -197,6 +197,28 @@ export class PlayerAbilities {
     this.goal.lerp(this.pivot.setFromMatrixPosition(hand.matrixWorld), 1 - weight);
     ik.reachJoint(hand, this.goal, false, this.pole.set(side, -0.55, -0.46));
   }
+  // The double-jump curl can pull the shoulder behind the launch point
+  // by more than an arm length. Turn the chest just far enough to put the
+  // palm in reach, without stretching either bone or moving the pelvis.
+  private leanIntoFire(hand: T.Object3D, scale: number, weight: number) {
+    const forearm = hand.parent!;
+    const reach = (hand.position.length() + forearm.position.length() + 0.085) * scale - 0.006;
+    const shoulder = this.left.setFromMatrixPosition(forearm.parent!.matrixWorld);
+    if (shoulder.distanceToSquared(this.goal) <= reach * reach) return;
+    const spine = this.bones.spine_01;
+    this.pivot.setFromMatrixPosition(spine.matrixWorld);
+    shoulder.sub(this.pivot);
+    const target = this.right.subVectors(this.goal, this.pivot);
+    // Law of cosines at the spine pivot for the limiting shoulder angle.
+    const cosine =
+      (shoulder.lengthSq() + target.lengthSq() - reach * reach) / (2 * shoulder.length() * target.length());
+    const angle = shoulder.angleTo(target) - Math.acos(Math.min(1, Math.max(-1, cosine)));
+    this.dir.crossVectors(shoulder, target);
+    if (this.dir.lengthSq() < 1e-10) return;
+    this.dir.normalize().applyQuaternion(spine.parent!.getWorldQuaternion(this.turn).invert());
+    spine.quaternion.premultiply(this.q.setFromAxisAngle(this.dir, weight * Math.min(0.7, angle)));
+    spine.updateMatrixWorld(true);
+  }
   private fire(v: CharacterView, rig: Rig, ik: Contacts) {
     const { handR, handL } = rig.parts;
     const p = this.casting ? v.animProgress : 1;
@@ -211,8 +233,6 @@ export class PlayerAbilities {
       weight * (0.32 - 0.78 * running - 0.42 * Math.abs(side)),
       weight * (-0.45 + 0.95 * thrust + 0.92 * side),
     );
-    this.goal.set(0.51, 1.06, -0.23).multiplyScalar(v.height / 1.7);
-    this.arm(ik, handL, weight, 1);
     if (this.casting) {
       this.goal.set(0, v.height * 0.6, 0).addScaledVector(this.dir.copy(this.aim).applyAxisAngle(up, -rig.yaw), 0.4);
     } else {
@@ -228,6 +248,7 @@ export class PlayerAbilities {
       );
     }
     this.goal.lerp(this.pivot.set(-0.44, v.height * 0.72, 0.45), 1 - thrust);
+    if (!v.grounded) this.leanIntoFire(handR, rig.scene.scale.x, weight * thrust);
     // The palm is 8.5 cm along the hand bone, not at its wrist pivot.
     this.dir.subVectors(this.goal, this.pivot.setFromMatrixPosition(handR.parent!.parent!.matrixWorld)).normalize();
     this.turn.setFromUnitVectors(up, this.dir);
@@ -236,6 +257,8 @@ export class PlayerAbilities {
       .lerp(this.pivot.setFromMatrixPosition(handR.matrixWorld), 1 - weight);
     this.turn.slerp(handR.getWorldQuaternion(this.q), 1 - weight);
     ik.reachJoint(handR, this.goal, false, this.pole.set(-1, -0.35, -0.6), this.turn);
+    this.goal.set(0.51, 1.06, -0.23).multiplyScalar(v.height / 1.7);
+    this.arm(ik, handL, weight, 1);
   }
   apply(v: CharacterView, rig: Rig, ik: Contacts, dt: number) {
     const a = v.anim;
