@@ -577,7 +577,8 @@ export interface VfxSystem {
   setGroundSampler?(sample: GroundSampler): void;
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
-  update(dt: number, views: readonly CharacterView[], time: number): void;
+  /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */
+  update(dt: number, views: readonly CharacterView[], time: number, projectiles?: readonly ProjectileView[]): void;
   /** 2D overlay canvas pass (hit flashes, perfect-dodge ink vignette, awareness glyphs …). CSS pixels. */
   drawScreen(ctx: CanvasRenderingContext2D, width: number, height: number, time: number, project: ScreenProjector): void;
   /** Current camera shake offset (meters) the game adds to the camera position. */
