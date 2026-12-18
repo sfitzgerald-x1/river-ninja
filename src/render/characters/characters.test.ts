@@ -2362,7 +2362,7 @@ describe('3D character renderer', () => {
         thrower = new Rig(library, 'player');
       v.anim = 'sprint';
       v.vel.z = 12.5;
-      for (let i = -10; i <= 30; i++) {
+      for (let i = -10; i <= 42; i++) {
         v.animTime = (i + 10) * FIXED_DT;
         run.pose(v, FIXED_DT);
         const throwing = i >= 0 && i < 27;
@@ -2373,14 +2373,21 @@ describe('3D character renderer', () => {
         for (const joint of ['hips', 'footL', 'footR'] as const)
           expect(thrower.parts[joint].matrixWorld.equals(run.parts[joint].matrixWorld)).toBe(true);
         expect(thrower.yaw).toBe(run.yaw);
-        if (i === 6) {
+        if (anim === 'throw' && i === 6) {
           const dir = new T.Vector3()
             .setFromMatrixPosition(thrower.parts.handR.matrixWorld)
             .sub(new T.Vector3().setFromMatrixPosition(thrower.parts.upperR.matrixWorld))
             .normalize();
           expect(dir.dot({ x: 0.6, y: 0, z: 0.8 })).toBeCloseTo(1);
         }
-        if (!throwing) expect(thrower.parts.handR.matrixWorld.equals(run.parts.handR.matrixWorld)).toBe(true);
+        // Fire gathers first, then meets the bolt (not a shoulder ray).
+        // With no event bus the first non-cast view supplies the release.
+        if (anim === 'cast' && i >= 22 && i <= 27) {
+          const palm = new T.Vector3(0, 0.085, 0).applyMatrix4(thrower.parts.handR.matrixWorld);
+          expect(palm.distanceTo(new T.Vector3(0.24, v.height * 0.6, 0.32))).toBeLessThan(0.002);
+        }
+        if (i < 0 || i >= (anim === 'throw' ? 27 : 40))
+          expect(thrower.parts.handR.matrixWorld.equals(run.parts.handR.matrixWorld)).toBe(true);
       }
       thrower.dispose();
       run.dispose();
@@ -3174,6 +3181,57 @@ describe('3D character renderer', () => {
     expect(scene.getObjectByName('player')!.visible).toBe(true);
     expect(scene.getObjectByName('ninja')!.visible).toBe(false);
     renderer.dispose();
+  });
+
+  it('prewarms the thrown iron and the five live Phase passes without leaking a visible prop or ghost', async () => {
+    const scene = new T.Scene(),
+      renderer = new InkCharacterRenderer(),
+      v = hero();
+    renderer.init(scene);
+    await renderer.ready;
+    expect(renderer.warmVariants()).toHaveLength(0);
+    renderer.sync([v], FIXED_DT, 0);
+    const iron = scene.getObjectByName('cleaver-warm') as T.Mesh;
+    expect(iron.visible).toBe(false);
+    expect(iron.parent).toBe(scene.getObjectByName('player'));
+    expect(scene.children).toHaveLength(2);
+    const variants = renderer.warmVariants();
+    expect(variants).toHaveLength(1);
+    const layers: T.ShaderMaterial[] = [];
+    scene.traverse((o) => {
+      if (o instanceof T.Mesh && o.visible && o.material.uniforms?.ghost) layers.push(o.material);
+    });
+    expect(layers).toHaveLength(5);
+    const state = () => layers.map((m) => [m.transparent, m.depthWrite, m.uniforms.ghost.value]);
+    const initial = state();
+    variants[0].apply();
+    const warm = state();
+    expect(warm.every(([transparent, depth, ghost]) => transparent && !depth && ghost === 1)).toBe(true);
+    variants[0].restore();
+    expect(state()).toEqual(initial);
+    renderer.sync([{ ...v, phased: true, presence: 0.25 }], FIXED_DT, FIXED_DT);
+    expect(state()).toEqual(warm);
+    renderer.syncProjectiles(
+      [
+        {
+          kind: 'cleaver',
+          id: 7,
+          owner: 'enemy',
+          pos: new T.Vector3(),
+          vel: new T.Vector3(1, 0, 0),
+          spin: 0,
+          stuck: false,
+        },
+      ],
+      FIXED_DT,
+      0.1,
+    );
+    const thrown = scene.children.at(-1)!.children[0] as T.Mesh;
+    expect(thrown.material).toBe(iron.material);
+    expect(thrown.geometry).toBe(iron.geometry);
+    expect(iron.visible).toBe(false);
+    renderer.dispose();
+    expect(scene.children).toHaveLength(0);
   });
 
   it.each(['first frame', 'from full presence'])(
