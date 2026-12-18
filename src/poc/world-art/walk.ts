@@ -5,7 +5,7 @@ import { makeTestLevel } from '../../core/testLevel';
 
 /** Same valley, vegetation seeds, stones and sun on both passes. Only the
  * Level.paths input changes. The last 12 m are a paved forecourt. */
-export function walkStudy(bare: boolean): Level {
+export function walkStudy(bare: boolean, round=false): Level {
   const level=makeTestLevel(), rng=new Rng(38942);
   level.terrain=terrainFromFn(-48,-20,1,97,145,(x,z)=>
     .17*Math.sin(.19*z)+.14*Math.sin(.36*x+.18*z)+.016*z+
@@ -40,6 +40,7 @@ export function walkStudy(bare: boolean): Level {
   ] as const) {
     const y=terrain.height(x,z);
     level.solids.push({id:level.solids.length+80,tag,material:'rock',climbable:h>4,
+      shape:round && tag!=='cut-wall' ? 'cylinder' : 'box',
       box:box3(x-w/2,y-.62,z-w/2,x+w/2,y+h,z+w/2)});
   }
   const court:LevelPath={id:'court',surface:'stone',main:true,width:10,points:[point(0,60),point(0,72)]};

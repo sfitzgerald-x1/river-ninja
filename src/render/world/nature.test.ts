@@ -27,6 +27,20 @@ it('fits a round woody stem to the narrowest and widest solids at ground, middle
   geometry.dispose(); material.dispose();
 });
 
+it('retains all three old cherry grafts at 140 m without extending nearby ordinary cherries',()=>{
+  const geometry=new T.SphereGeometry(.4);geometry.computeBoundingSphere();
+  const material=new T.MeshBasicMaterial();
+  const seed=6,variants=new Map([[cultivar('blossom',seed,16),[{geometry,material}]]]);
+  const trees=[1.9,1].map((s,id)=>({kind:'blossom' as const,seed,matrix:new T.Matrix4().makeScale(s,s,s),
+    stem:new Stem({id,tag:'trunk',material:'wood',box:box3(-.3,0,-.3,.3,5,.3)})}));
+  const forest=new Forest(trees,{variants,dispose(){}});
+  for(const [distance,count] of [[125,4],[140,3],[190,3],[191,0]]) {
+    forest.update(new T.Vector3(distance,0,0),130);
+    expect(forest.meshes[1].count).toBe(count);
+  }
+  for(const m of forest.meshes)m.dispose(); geometry.dispose();material.dispose();
+});
+
 it('uses stable variants, preserving decor yaw and scale across the two model batches', () => {
   const stem = new Stem({id: 12, tag: 'trunk', material: 'wood', box: box3(-.3, 0, -.3, .3, 5, .3)});
   const matrix = new T.Matrix4().makeRotationY(1.2).scale(new T.Vector3(.9, .9, .9));

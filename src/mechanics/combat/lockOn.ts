@@ -33,12 +33,12 @@ export class LockOn {
   /** Best replacement when the locked target dies: the screen-centre pick if it is close, else the nearest visible hostile. */
   private retarget(ctx: SimContext, self: Actor, dead: Actor): Actor | null {
     const origin = chestOf(self);
-    const pick = pickLockTarget(ctx, self, ctx.input, dead);
+    const pick = seenOrNull(pickLockTarget(ctx, self, ctx.input, dead));
     if (pick && dist3(chestOf(pick), origin) <= COMBAT.lockRetargetRange) return pick;
     let best: Actor | null = null;
     let bestD: number = COMBAT.lockRetargetRange;
     for (const a of ctx.actors) {
-      if (a === self || a === dead || a.faction === self.faction || !a.alive()) continue;
+      if (a === self || a === dead || a.faction === self.faction || !a.alive() || !seen(a)) continue;
       const d = dist3(chestOf(a), origin);
       if (d <= bestD && lockVisible(ctx, self, a)) {
         bestD = d;
@@ -55,7 +55,7 @@ export class LockOn {
   switchCandidate(ctx: SimContext, self: Actor): Actor | null {
     const cur = this.target;
     if (!cur) return null;
-    const alt = pickLockTarget(ctx, self, ctx.input, cur);
+    const alt = seenOrNull(pickLockTarget(ctx, self, ctx.input, cur));
     const centre = (a: Actor) => angleTo(ctx.input.cameraPos, ctx.input.aimDir, a === cur && this.heldPoint ? this.heldPoint : chestOf(a));
     return alt && centre(alt) <= centre(cur) - LOCK_SWITCH_MARGIN + 1e-9 ? alt : null;
   }
@@ -71,7 +71,7 @@ export class LockOn {
     if (this.pendingEvent && !this.target) this.set(ctx, null);
     if (ctx.input.pressed.lock) {
       const cur = this.target;
-      if (!cur) this.set(ctx, pickLockTarget(ctx, self, ctx.input));
+      if (!cur) this.set(ctx, seenOrNull(pickLockTarget(ctx, self, ctx.input)));
       else this.set(ctx, this.switchCandidate(ctx, self)); // a clearly nearer candidate, else release
       return;
     }
@@ -109,3 +109,8 @@ export function hiddenButAlive(ctx: SimContext, t: Actor): boolean {
   if (hp !== undefined && hp <= 0) return false;
   return (v.presence ?? 1) < PHANTOM.hittablePresence;
 }
+
+/** Visible enough to be locked (presence ≥ PHANTOM.hittablePresence): a bodyless / vanished enemy is never a NEW lock,
+ *  a switch or a retarget (an existing lock still survives an ordinary vanish). */
+const seen = (a: Actor): boolean => (a.view().presence ?? 1) >= PHANTOM.hittablePresence;
+const seenOrNull = (a: Actor | null): Actor | null => (a && seen(a) ? a : null);
