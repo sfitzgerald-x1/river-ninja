@@ -114,4 +114,10 @@ describe('PhysicsWorld 3D', () => {
     }
     expect(s.pos.y).toBeGreaterThan(w.terrainHeight(6, 34) - 0.02);
   });
+
+  it('test level: slide tunnel has a 1.1 m gap', () => {
+    const w = new PhysicsWorld(makeTestLevel());
+    expect(w.isFree(box3(18.6, 12.01, 89.6, 19.4, 13.06, 90.4))).toBe(true);
+    expect(w.isFree(box3(18.6, 12.01, 89.6, 19.4, 13.3, 90.4))).toBe(false);
+  });
 });
