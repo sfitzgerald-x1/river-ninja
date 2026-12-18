@@ -42,7 +42,7 @@ it('owns the run-end screen even when the legacy death flag is set, then resets 
     fillText.mockClear(); hud.update(0.3, view); hud.draw(c, 1280, 720, 0, vi.fn());
     return fillText.mock.calls.map(([text]) => text);
   }
-  bus.emit('abilityUnlocked', { id: 'inkFire', pos: v3() });
+  bus.emit('abilityUnlocked', { id: 'fire', pos: v3() });
   expect(draw()).toEqual(['Defeated', '01:13.750', '17 kills   ·   2/4 bosses defeated', expect.stringContaining('New run')]);
   const result = { time: 99, kills: 28, bosses: 4, completed: true, at: 123 };
   view.run = { ...result, result, rank: null, state: 'won' };
@@ -68,13 +68,13 @@ it('dismisses only the engaged boss title on first attack, not the ability cerem
   }
   const engage = () => bus.emit('bossEngaged', { enemyId: 5, name: 'The Hollow Ronin', boss: 'hollowRonin', fortId: 3 });
   const blink = (actorId: number) => bus.emit('teleport', { actorId, phase: 'vanish', from: pos, to: pos, duration: 0.4 });
-  engage(); blink(5); expect(labels()).not.toContain('The Hollow Ronin'); // 3 → F, before first draw
+  engage(); blink(5); expect(labels()).not.toContain('The Hollow Ronin'); // 3 → click, before first draw
   engage(); blink(1); expect(labels()).toContain('The Hollow Ronin');
   bus.emit('enemyTelegraph', { enemyId: 5, kind: 'fire', duration: 1, pos });
   expect(labels()).not.toContain('The Hollow Ronin');
-  engage(); bus.emit('abilityUsed', { ownerId: 5, id: 'rush', pos, dir: pos });
+  engage(); bus.emit('abilityUsed', { ownerId: 5, id: 'fire', pos, dir: pos });
   expect(labels()).not.toContain('The Hollow Ronin');
-  bus.emit('abilityUnlocked', { id: 'shadowStep', pos }); blink(5);
+  bus.emit('abilityUnlocked', { id: 'phase', pos }); blink(5);
   expect(labels()).toContain('NEW ABILITY'); hud.dispose();
 });
 
@@ -91,14 +91,14 @@ it('projects a visible target only and adds the assassination binding once', () 
   hud.update(0.01, view); hud.draw(c, 640, 480, 0, project);
   expect(project).toHaveBeenCalledWith(view.lockOn);
   expect(translate).toHaveBeenCalledWith(334, 71);
-  expect(fillText.mock.calls.slice(-2).map(([text]) => text)).toEqual(['F / Click', 'Assassinate']);
+  expect(fillText.mock.calls.slice(-2).map(([text]) => text)).toEqual(['Click', 'Assassinate']);
   translate.mockClear(); project.mockReturnValue({ visible: false, x: 334, y: 71 });
-  view.prompt = 'F / Click — Assassinate'; hud.update(0.01, view); hud.draw(c, 640, 480, 0, project);
+  view.prompt = 'Click — Assassinate'; hud.update(0.01, view); hud.draw(c, 640, 480, 0, project);
   expect(translate).not.toHaveBeenCalledWith(334, 71);
   expect(wash).toHaveBeenCalledOnce();
   expect(translate).toHaveBeenCalledWith(320, 240);
   translate.mockClear(); view.hidden = false;
   hud.update(1, view); hud.draw(c, 640, 480, 0, project);
   expect(translate).not.toHaveBeenCalledWith(320, 240);
-  expect(fillText.mock.calls.slice(-2).map(([text]) => text)).toEqual(['F / Click', 'Assassinate']);
+  expect(fillText.mock.calls.slice(-2).map(([text]) => text)).toEqual(['Click', 'Assassinate']);
 });

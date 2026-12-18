@@ -72,7 +72,7 @@ it('ignores denied storage, learns wall and air actions, and distinguishes proje
   expect(save).toHaveBeenCalledTimes(3);
 });
 
-it('teaches E for auto-aimed shuriken and F / Click for assassinations in cues and the sheet', () => {
+it('teaches E for auto-aimed shuriken and Click for assassinations in cues and the sheet', () => {
   const { view, tick, q } = setup(); view.mouseLocked = true; view.affordances = ['throw']; tick(25);
   const text: string[] = [];
   const c = new Proxy({ globalAlpha: 1, fillText: (s: string) => text.push(s) }, {
@@ -81,25 +81,45 @@ it('teaches E for auto-aimed shuriken and F / Click for assassinations in cues a
   drawCues(c, 1280, 720, q, view); expect(text.slice(0, 2)).toEqual(['E', 'Throw shuriken (auto-aims)']);
   text.length = 0; pauseSheet(c, 1280, 720, false);
   expect(text[text.indexOf('Throw shuriken (auto-aims)') - 1]).toBe('E');
-  expect(text[text.indexOf('Assassinate from behind') - 1]).toBe('F / Click');
-  expect(text[text.indexOf('Plunge from above an unaware foe') - 1]).toBe('F / Click');
+  expect(text[text.indexOf('Assassinate from behind') - 1]).toBe('Click');
+  expect(text[text.indexOf('Plunge from above an unaware foe') - 1]).toBe('Click');
   expect(text.filter(s => s === 'E')).toHaveLength(1);
+  for (const [key, name] of [['X', 'Berserk'], ['R', 'Fire'], ['F', 'Phase']]) {
+    expect(text.filter(s => s === key)).toHaveLength(1);
+    expect(text[text.indexOf(key) + 1].startsWith(name)).toBe(true);
+  }
+  expect(text.filter(s => s.includes('sprint') || s.startsWith('Sprint')).every(s => text[text.indexOf(s) - 1] !== 'X')).toBe(true);
+  expect(text.join(' ')).not.toMatch(/Click \/ F|F \/ Click|Shadow Step|Ink Fire/);
   text.length = 0; view.prompt = 'Ring shrine bell'; tick(); drawCues(c, 1280, 720, q, view);
-  expect(text.slice(0, 2)).toEqual(['F / Click', 'Strike the bell']);
+  expect(text.slice(0, 2)).toEqual(['Click', 'Strike the bell']);
 });
 
-it('still teaches shuriken after three Ink Fire casts and accepts both shuriken event forms', () => {
+it.each([['berserk', 'X', 'Berserk'], ['fire', 'R', 'Fire'], ['phase', 'F', 'Phase']] as const)('teaches %s only when spendable, even during partial recharge', (id, key, title) => {
+  const { q, view, tick } = setup(); view.affordances = []; view.lockOn = pos;
+  const skill = { id, unlocked: false, cooldown: 7, cooldownMax: 10, charges: 0 };
+  view.abilities = [skill]; expect(tick(20)).toBeUndefined();
+  skill.unlocked = true; expect(tick(20)).toBeUndefined();
+  skill.charges = id === 'phase' ? 0.5 : 1;
+  expect(tick(20)).toBe(id);
+  const text: string[] = [];
+  const c = new Proxy({ globalAlpha: 1, fillText: (s: string) => text.push(s) }, {
+    get: (o, k) => Reflect.get(o, k) ?? (() => {}),
+  }) as unknown as CanvasRenderingContext2D;
+  drawCues(c, 1280, 720, q, view); expect(text).toEqual([key, title]);
+});
+
+it('still teaches shuriken after three Fire casts and accepts both shuriken event forms', () => {
   let saved = '{}';
   vi.stubGlobal('localStorage', { getItem: () => saved, setItem: (_: string, s: string) => { saved = s; } });
   const { bus, view, tick } = setup(); view.affordances = []; tick();
   const shot = { ownerId: id, pos, vel: pos, projectileId: 9 };
   for (let i = 0; i < 3; i++) {
-    bus.emit('abilityUsed', { ownerId: id, pos, dir: pos, id: 'inkFire' });
+    bus.emit('abilityUsed', { ownerId: id, pos, dir: pos, id: 'fire' });
     bus.emit('throw', { ...shot, kind: 'fireBolt' });
   }
   view.affordances = ['throw']; expect(tick(20)).toBe('throw');
   bus.emit('throw', shot); bus.emit('throw', { ...shot, kind: 'shuriken' });
-  expect(JSON.parse(saved)).toEqual({ inkFire: 3, throw: 2 });
+  expect(JSON.parse(saved)).toEqual({ fire: 3, throw: 2 });
 });
 
 it('resets saved mastery only on the pause sheet and detaches its shortcut on resume', () => {
@@ -136,7 +156,7 @@ it.each([0, 3])('keeps the attack prompt after lesson timeout with %i saved assa
   view.prompt = 'Assassinate';
   for (const frames of [1, 35, 325]) {
     tick(frames); fillText.mockClear(); drawCues(c, 1280, 720, q, view);
-    expect(fillText.mock.calls.map(([text]) => text)).toEqual(['F / Click', 'Assassinate']);
+    expect(fillText.mock.calls.map(([text]) => text)).toEqual(['Click', 'Assassinate']);
   }
   expect(q.current).toBeUndefined();
   view.prompt = null; expect(tick(60)).toBe('move');

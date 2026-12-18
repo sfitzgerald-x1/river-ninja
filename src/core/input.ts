@@ -22,7 +22,7 @@ const KEYMAP: Record<string, Action> = {
   KeyQ: 'lock',
   KeyX: 'ability1', // Berserk (Bandit King's ability)
   KeyR: 'ability2', // Fire (Dragon Empress's ability)
-  KeyF: 'ability3', // Warp (Hollow Ronin's ability)
+  KeyF: 'ability3', // Phase (Hollow Ronin's ability)
   Tab: 'pause',
   KeyP: 'pause',
   Escape: 'pause',

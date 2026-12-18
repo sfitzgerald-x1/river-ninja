@@ -70,7 +70,7 @@ export const CROUCH_HEIGHT = 1.05;
  *  dodge:    Shift tap        (gamepad B / RB)  — dodge roll / air dash with i-frames. There is NO block.
  *  sprint:   Shift hold while moving (motor decides: tap = dodge, hold ≥ 0.2 s = sprint) (gamepad L3)
  *  attack:   left mouse       (gamepad X / RT) — tap: shadow swipe; hold ≥ CHARGE_HOLD then release: circular charge spin.
- *            (F is the Warp ability; X Berserk; R Fire — user design 2026-12-18.)
+ *            (F is the Phase ability; X Berserk; R Fire — user design 2026-12-18.)
  *  throw:    E (also R; right mouse untaught) (gamepad Y) — shuriken; auto-aims at the nearest eligible enemy in range
  *            (a lock-on target wins). User: "Maybe e is shuriken".
  *  ASSASSINATE = attack (F / left click) when the assassination prompt shows — no separate key (user: "assassinate is
@@ -97,7 +97,7 @@ export type Action =
   | 'pause'
   | 'debug'
   /** Boss abilities, unlocked one per mini-boss (see AbilityId; user design 2026-12-18): ability1 = Berserk (X),
-   *  ability2 = Fire (R), ability3 = Warp (F). Left hand. */
+   *  ability2 = Fire (R), ability3 = Phase (F). Left hand. */
   | 'ability1'
   | 'ability2'
   | 'ability3';
@@ -504,20 +504,23 @@ export const BOSS_NAMES: Record<BossId, string> = {
  *  - berserk (X, from the Bandit King): an ink-spray aura shows you are enraged; invincible for 5 s; 30 s cooldown.
  *  - fire (R, from the Dragon Empress): a secondary ranged attack with area damage and push-back; 3 charges that refill
  *    more slowly than shurikens.
- *  - warp (F, from the Hollow Ronin): warp in the direction you push the stick; up to 2 warps, then a 10 s cooldown.
+ *  - phase (F, from the Hollow Ronin): pushing a direction PHASES (teleports) you that way and costs HALF the phase
+ *    charge; pressing it while not moving makes you invisible and undetectable for up to 5 s, until you attack, and
+ *    costs the WHOLE charge. 10 s cooldown to refill.
  */
-export type AbilityId = 'berserk' | 'fire' | 'warp';
-export const ABILITY_ORDER: readonly AbilityId[] = ['berserk', 'fire', 'warp'];
+export type AbilityId = 'berserk' | 'fire' | 'phase';
+export const ABILITY_ORDER: readonly AbilityId[] = ['berserk', 'fire', 'phase'];
 export interface AbilityView {
   id: AbilityId;
   unlocked: boolean;
   /** Seconds of cooldown left (0 = ready); for charge-based abilities, time until the next charge. */
   cooldown: number;
   cooldownMax: number;
-  /** Charge-based abilities (fire: 3, warp: 2): charges available now / at most. Absent = a single-use ability. */
+  /** Charge-based abilities: charges available now / at most (fire: 3; phase: 1, spent in halves — a directional phase
+   *  uses 0.5, invisibility uses 1, so `charges` can be fractional). Absent = a single-use ability. */
   charges?: number;
   chargesMax?: number;
-  /** Seconds left of an active effect (berserk's invincibility); absent when not active. */
+  /** Seconds left of an active effect (berserk's invincibility, phase invisibility); absent when not active. */
   active?: number;
   /** 0..1 while holding to charge (if an ability charges); absent otherwise. */
   charging?: number;
