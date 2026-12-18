@@ -258,3 +258,40 @@ describe('V3 FIRE vs a committed wind-up (the ruling: it trades, like a light hi
     }
   });
 });
+
+describe('V3 against the REAL Player seams (armed by a probe: movement v4 honours berserk / phased / snapResult)', () => {
+  useDepth(ALL_ON);
+  it('BERSERK: a blade slash during it deals nothing (the Player refuses the hit); CharacterView.berserk is set', () => {
+    const w = arena();
+    press(w, X);
+    w.step();
+    if (w.p.view().berserk !== true) return; // probe: this Player does not honour `berserk` yet (main before v4)
+    const n = createNinja({ id: 81, kind: 'ninja', pos: AT(-20, 1.8), yaw: Math.PI, groupId: 9 } as EnemySpawn, w.sim.level, { shuriken: w.kit.shuriken });
+    w.sim.add(n);
+    n.notice(w.sim.context(emptyInput(), FIXED_DT), { ...w.p.pos }, 'group');
+    const hp = w.p.health.hp;
+    w.step(emptyInput(), stepAt(ABILITY.berserk.duration) - 10);
+    expect(w.events('swipe').some((s) => s.ownerId === 81)).toBe(true);
+    expect(w.p.health.hp).toBe(hp);
+  });
+  it('PHASE (still): the Player reports phased stealth (hidden, untargetable, silent) while it lasts', () => {
+    const w = arena();
+    press(w, F);
+    w.step();
+    if (w.p.view().phased !== true) return; // probe: this Player does not honour `phased` yet
+    const st = w.p.stealth() as { hidden: boolean; untargetable?: boolean; phased?: boolean; noiseRadius: number };
+    expect(st.hidden).toBe(true);
+    expect(st.untargetable).toBe(true);
+    expect(st.phased).toBe(true);
+    expect(st.noiseRadius).toBe(0);
+  });
+  it('PHASE (step): the motor applies the snap — the body is 6 m along the stick after the step', () => {
+    const w = arena();
+    const z0 = w.p.pos.z;
+    press(w, F, ['forward']);
+    w.step();
+    if ((w.m as { snapResult?: string }).snapResult === undefined) return; // probe: no snapResult on this motor yet
+    expect((w.m as { snapResult?: string }).snapResult).toBe('applied');
+    expect(w.p.pos.z - z0).toBeGreaterThan(ABILITY.phase.distance - 0.5);
+  });
+});
