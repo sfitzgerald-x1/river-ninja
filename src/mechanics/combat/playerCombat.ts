@@ -423,7 +423,9 @@ export class PlayerCombat implements PlayerCombatModule {
    *  accepted attack: a sword action, a throw or a cast (never an assassination); used once, on its first strike. */
   private shadow: { action?: CombatAction; throw?: object; cast?: object; at?: number } | null = null;
   /** A4 Fire: the STICKY pick shared by the mark and the press (the marked enemy is the one that gets hit). */
-  private readonly fireAim = new AutoAim();
+  private readonly fireAim = new AutoAim(ABILITY.fire.range);
+  /** (one predicate instance: no closure per step) */
+  private readonly bodied = (a: Actor): boolean => !bodyless(a);
   /** A2: the sim time of the last ability-clock tick (the Player skips combat.update while hurt: the clocks catch up). */
   private abilityTime = NaN;
   /** B1: the look and stick at the last accepted attack / heavy press (what a buffered press executes with). */
@@ -754,7 +756,7 @@ export class PlayerCombat implements PlayerCombatModule {
     this.throwPossible = this.ammo > 0 && this.throwCd <= EPS && canThrowIn(motor.mode) && (!this.throwing || this.throwing.released) && !busy;
     // (A6: a target without a body — a Ronin's evade, a phantom mid-teleport — is never ranked: it cannot shadow a
     // valid alternate)
-    if (this.throwPossible && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), input, (a) => !bodyless(a));
+    if (this.throwPossible && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), input, this.bodied);
     this.handleThrow(ctx, self, motor);
     this.handleCast(ctx, self, motor);
     // PHASE (still) ends on ANY attack (swipe, release, throw, fire, drop, sprint / slide attack, assassination): that
@@ -2401,7 +2403,7 @@ export class PlayerCombat implements PlayerCombatModule {
       if (d) d.invulnerable = true;
     }
     if (d) {
-      if (this.throwPossible && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), ctx.input, (a) => !bodyless(a));
+      if (this.throwPossible && DEPTH.throwAuto) this.autoAim.update(ctx, self, motor.center(), ctx.input, this.bodied);
       this.cues = this.affordances(ctx, self, motor, d);
     }
     const to = { ...motor.pos };
@@ -2435,7 +2437,7 @@ export class PlayerCombat implements PlayerCombatModule {
   private fireTargetAt(ctx: SimContext, self: PlayerActor, origin: Vec3, view: SimContext['input']): Actor | null {
     const lt = this.lockLive(ctx);
     if (lt && !bodyless(lt) && ctx.physics.lineOfSight(origin, chestOf(lt))) return lt;
-    return DEPTH.throwAuto ? this.fireAim.update(ctx, self, origin, view, (a) => !bodyless(a)) : null;
+    return DEPTH.throwAuto ? this.fireAim.update(ctx, self, origin, view, this.bodied) : null;
   }
 
   /** The bolt's unit direction: led at ABILITY.fire.boltSpeed onto `target`, else straight along the aim. */
