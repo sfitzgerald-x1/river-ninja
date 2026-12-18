@@ -33,7 +33,7 @@ import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
 
 /** The controls as the game teaches them (main's key map, captain PR #37). */
-const KEYS_LINE = 'left click: sword (hold: charge) · Shift: dodge (hold: sprint) · E: shuriken · left click when prompted: assassinate · X Berserk · R Fire · F Phase (when unlocked)';
+const KEYS_LINE = 'left click: sword (hold: charge; assassinate when prompted) · right click: heavy stroke (after two swipes: the launcher) · E: shuriken · Shift: dodge (hold: sprint) · C / Ctrl: sneak · Q: lock-on · X Berserk · R Fire · F Phase (when unlocked)';
 const stage = createStage();
 const level: Level = makeTestLevel();
 /** Drop-attack platforms over the arena (4 m and 8 m), each with a dummy below its edge: T teleports onto them. */

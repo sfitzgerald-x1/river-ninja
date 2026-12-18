@@ -53,6 +53,10 @@ export const DEPTH = {
   // C4. THROW AUTO-TARGET (plan §11.9): throws go to the lock, else the shared pickThrowTarget choice (led); off = the
   // old crosshair-biased throwDirection (kept for the before / after bench).
   throwAuto: true,
+
+  // V1 (measured): a heavy that saw another press during its start-up / active frames has no H → L link — the link
+  // rewards a deliberate follow-up, not alternating mash (MIXED-MASH 14 / 15 → see the STROKESVAR cohort).
+  linkMashGuard: true,
 };
 export type DepthConfig = typeof DEPTH;
 /** Every switch off: today's sword (the bench's baseline). */
