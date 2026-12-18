@@ -312,11 +312,15 @@ export class Guard {
       // even 1 tick at dash speed can otherwise drag the knee 33 cm.
       const duration = airborne === 'dashIn' ? 0.2 : airborne === 'hop' ? 0.3 : 0.25;
       if (flight) {
-        // A reversed sidestep can still be interpolating *out* of the
-        // previous stalk. Only the motor knows the new direction then.
-        const across = v.footwork || speedXZ > 0 ? v.vel.x * cos - v.vel.z * sin : dx * cos - dz * sin;
-        if (!this.heading && Math.abs(across) > 0.0001) this.heading = Math.sign(across);
         const phase = v.footworkT ?? v.animProgress;
+        // On a reversal the displayed root can still be finishing the
+        // stalk. Prefer the motor, but a direct glide may report only
+        // residual forward velocity. Wait for travel in the new step.
+        if (!this.heading) {
+          const lateral = v.vel.x * cos - v.vel.z * sin;
+          const across = Math.abs(lateral) > speedXZ * 0.25 ? lateral : phase > 0 ? dx * cos - dz * sin : 0;
+          if (Math.abs(across) > 0.0001) this.heading = Math.sign(across);
+        }
         this.flightT = clamp(this.flightT + dt / duration, phase - FIXED_DT / duration, phase);
       } else {
         // Continue the displayed arc even if an attack cancels the hint
@@ -379,7 +383,10 @@ export class Guard {
         if (!b.returning) b.toe.y = v.pos.y;
         continue;
       }
-      let elapsed = Math.max(this.time - b.takeoff, b.phase * b.duration + dt);
+      // Valley guards use the original absolute stride clock. Integrating
+      // phase again changes which sample owns touchdown at high rates.
+      let elapsed = this.time - b.takeoff;
+      if (master) elapsed = Math.max(elapsed, b.phase * b.duration + dt);
       if (master && travel > 3) {
         // Shorten an in-flight step on acceleration. Never rewind it, even
         // when a full run begins before the first slow transfer lands.

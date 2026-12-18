@@ -3,8 +3,9 @@ import { Object3D, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FIXED_DT, type CharacterView } from '../../core/contract';
 import { harness } from '../../mechanics/boss/testing';
-import { at, setup } from '../../mechanics/boss/master/testkit';
-import { MH } from '../../mechanics/boss/master/master';
+import { scriptedInput } from '../../core/input';
+import { at, engage, setup, setupReal } from '../../mechanics/boss/master/testkit';
+import { MASTER_AI, MH } from '../../mechanics/boss/master/master';
 import { Library } from '../../render/characters/library';
 import { Rig } from '../../render/characters/pose';
 import { Scarf } from '../../render/characters/scarf';
@@ -199,6 +200,37 @@ it.each([30, 60, 144])('keeps the displayed arc when a bound ends between ticks 
   }
 });
 
+// Older mechanics builds have no reactive step. On the footwork producer,
+// trigger it with a real swing and consume its views without injecting vel.
+it.skipIf(!('foot' in MASTER_AI)).each([30, 60, 144])('banks into the live reactive step at %i Hz', (hz) => {
+  const w = setupReal(at(0, 0, -20));
+  const rig = new Rig(library, 'shogun', 'shogun');
+  let tick = 0,
+    travel = 0,
+    lead = 0;
+  for (let frame = 1; frame < hz * 0.4; frame++) {
+    while (tick < Math.floor((frame * 60) / hz)) {
+      if (tick === 2) {
+        w.player.pos.z = 3;
+        engage(w);
+        w.step(scriptedInput(['attack'], ['attack']));
+      } else w.step();
+      tick++;
+    }
+    const v = w.master.view();
+    rig.pose(v, 1 / hz);
+    if (v.footwork !== 'sidestep') continue;
+    // Master starts on the centreline facing -Z. Travel to world -X
+    // leads with the left boot; reversing the step reverses that lead.
+    travel = Math.max(travel, Math.abs(v.pos.x));
+    const { footR, footL } = rig.parts;
+    lead = Math.max(lead, Math.sign(v.pos.x) * (footR.matrixWorld.elements[13] - footL.matrixWorld.elements[13]));
+  }
+  expect(travel).toBeGreaterThan(2);
+  expect(lead).toBeGreaterThan(0.14);
+  rig.dispose();
+});
+
 it.each(['approach', 'chain', 'rush', 'step'] as const)(
   'holds the centred salute through spawn placement, then draws into %s without a wrist pop',
   (mode) => {
@@ -266,6 +298,7 @@ it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the sw
   const r = new Rig(library, 'shogun', 'shogun');
   const prior = new Vector3();
   let hits = 0;
+  let inkVisible = false;
   let max = 0;
   for (let tick = -60; tick <= 170; tick++) {
     if (tick === 0) expect(w.master.debugStartAttack(kind, w.ctx())).toBe(true);
@@ -281,6 +314,11 @@ it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the sw
     if (tick >= 0) max = Math.max(max, prior.distanceTo(tip));
     prior.copy(tip);
     const count = w.events('swipe').length;
+    if (kind !== 'step') {
+      const visible = r.parts.offhand.matrixWorld.determinant() !== 0;
+      expect(visible && !inkVisible, `ink onset at tick ${tick}`).toBe(count > hits);
+      inkVisible = visible;
+    }
     if (count > hits) {
       if (kind !== 'step') {
         // In this costume the off-hand palette slot is the tapered ink

@@ -67,7 +67,10 @@ export class Disciplines {
         ? 1 - p
         : Math.min(p, 1 - p);
     this.extension = 1 - smoothstep(0, tail ? 1.9 : v.anim === 'windup' ? 0.72 : 0.5, travel);
-    this.edge = 1 - smoothstep(0.045, tail ? 0.74 : 0.245, travel);
+    // The body anticipates the cut, the ink cannot. Only 'attack' and
+    // the progress reset on each swipe are contact cues. Never mirror
+    // the previous cut's ink into the approach to the next one.
+    this.edge = v.anim === 'attack' ? 1 - smoothstep(0.045, tail ? 0.74 : 0.245, tail ? travel : p) : 0;
   }
 
   // A single taper from the actual tip to the leading edge of the cut.
