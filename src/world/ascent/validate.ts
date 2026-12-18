@@ -375,8 +375,9 @@ export function riverProblems(level: Level): string[] {
   return out;
 }
 
-/** The paths already rounded and meandered (cut 1A-2: leg 1); the rest follow cut by cut. */
-export const ROUNDED_PATHS = ['grove', 'toll-road', 'A1-floor'];
+/** The paths rounded and meandered: every walked path but the stairs (axis-aligned treads), the shrine alley and the
+ *  slot ravine (straight between their walls), the pond's hops and — until the next cut — the thousand gates. */
+export const ROUNDED_PATHS = ['grove', 'toll-road', 'A1-floor', 'A2-floor', 'A3-floor', 'temple-gate', 'A4-floor'];
 /** ROUNDED, MEANDERING PATHS: at every interior point the heading changes ≤ 15° and the turn radius is ≥ 8 m on roads
  *  (≥ 3.6 m wide) / 5 m on narrower paths; points ≤ 2 m apart on curves (≤ 6 m on straights); and the path actually
  *  meanders about its control spline (lateral deviation: standard deviation ≥ 0.25 m, maximum ≤ 1.6 m). */

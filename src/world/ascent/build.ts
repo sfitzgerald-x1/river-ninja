@@ -8,8 +8,8 @@ import { box3, clamp, Rng } from '../../core/math';
 import type { Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { LevelBuilder } from '../builder';
-import { bambooGrove, GROVE_DATA, jitterGrid, nearSolid, tree, type BambooGrove, type TreeKind } from '../forest';
-import { DECOR_ROCK_MAX_H, DECOR_SIZE, FEET_LIFT, plainTrunk } from '../metrics';
+import { bambooGrove, densestWindow, GROVE_DATA, jitterGrid, nearSolid, tree, type BambooGrove, type TreeKind } from '../forest';
+import { BAMBOO, DECOR_ROCK_MAX_H, DECOR_SIZE, FEET_LIFT, plainTrunk } from '../metrics';
 import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../sites';
 import { roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
@@ -370,39 +370,123 @@ const EARTH_PATHS = new Set(['grove', 'toll-road', 'A1-floor']);
 function levelPaths(): LevelPath[] {
   return ASCENT.paths.map((p) => ({ id: p.id, points: p.points.map(([x, y, z]) => ({ x, y, z })), width: p.width, surface: pathSurface(p), main: true }));
 }
-/** Small stones lining both edges of every earth path outside the arenas: every 1–2 m, irregular (spacing, offset
- *  ± 0.25 m from the edge line, size, yaw; one in eight skipped), never on any path, in water or against a solid. */
+/** THE ROAD'S EDGING (the user: "a clear and established path … lined with rocks to denote it"): stones on both edges
+ *  of every earth road outside the arenas, every 1–2 m with irregular gaps (one in ten skipped; offset ± 0.25 m from the
+ *  edge line, so never fence-straight), mixed sizes 0.15–0.45 m tall with a 0.5 m marker stone now and then, set
+ *  40 % into the ground, a few doubled. Decor 'rock' tag 'path-edge' (≤ 0.5 m: no collider), scale = height / 1.1. */
 function pathEdgeRocks(b: LevelBuilder, rng: Rng): number {
   const segs: [number, number, number, number, number][] = [];
   for (const rv of b.rivers) for (let k = 1; k < rv.points.length; k++) segs.push([rv.points[k - 1].x, rv.points[k - 1].y, rv.points[k].x, rv.points[k].y, Math.max(rv.widths[k - 1], rv.widths[k]) / 2 + 0.4]);
   const wet = (x: number, z: number) => segs.some(([ax, az, bx, bz, m]) => Math.hypot(...nearestOn([ax, 0, az], [bx, 0, bz], x, z)) < m);
   const onPath = (x: number, z: number) => ASCENT.paths.some((p) => p.points.some((q, k) => k > 0 && Math.hypot(...nearestOn(p.points[k - 1], q, x, z)) < p.width / 2 + 0.15));
   const inArena = (x: number, z: number) => ASCENT.stops.some((st) => st.kind === 'arena' && st.pad && x > st.pad.x0 - 2 && x < st.pad.x1 + 2 && z > st.pad.z0 - 2 && z < st.pad.z1 + 2);
+  const H = DECOR_SIZE.rock.h;
   let n = 0;
+  const put = (x: number, z: number, h: number) => {
+    if (onPath(x, z) || wet(x, z) || inArena(x, z) || nearSolid(b, x, z, 0.4)) return;
+    b.decorAt('rock', r3(x), r3(z), { scale: r3(h / H), yaw: r3(rng.range(0, Math.PI * 2)), tag: 'path-edge', y: r3(b.th(x, z) - 0.4 * h) });
+    n++;
+  };
   for (const p of ASCENT.paths.filter((q) => pathSurface(q) === 'earth' && q.id !== 'A1-floor')) {
     const pts = p.points;
+    for (const side of [-1, 1]) {
+      let carry = rng.range(0, 1.5);
+      for (let k = 1; k < pts.length; k++) {
+        const [ax, , az] = pts[k - 1];
+        const [bx, , bz] = pts[k];
+        const len = Math.hypot(bx - ax, bz - az);
+        if (len < 1e-6) continue;
+        const nx = (bz - az) / len;
+        const nz = -(bx - ax) / len;
+        let t = carry;
+        for (; t < len; t += rng.range(1, 2)) {
+          const off = p.width / 2 + 0.3 + rng.range(-0.25, 0.25);
+          const roll = rng.next();
+          const h = roll < 0.08 ? 0.48 : rng.range(0.15, 0.45);
+          if (rng.next() < 0.1) continue;
+          const x = ax + ((bx - ax) * t) / len + side * nx * off;
+          const z = az + ((bz - az) * t) / len + side * nz * off;
+          put(x, z, h);
+          // now and then a smaller stone tucked beside it
+          if (rng.next() < 0.15) put(x + side * nx * 0.35 + rng.range(-0.2, 0.2), z + side * nz * 0.35 + rng.range(-0.2, 0.2), Math.min(h, rng.range(0.12, 0.25)));
+        }
+        carry = t - len;
+      }
+    }
+  }
+  return n;
+}
+
+/** THE VERGE (the forest starts AT the road): ferns, grass and low shrubs from 0.3 m off the road's edge, and thin young
+ *  canes (3–6.5 m; decor 'bamboo' tag 'young') from 0.8 m — kept ≥ 0.9 m from any other cane, out of the opening's
+ *  sight lines (each cane's drawn silhouette + 0.5 m), off water, solids, the glade and the arenas. */
+function vergePlanting(b: LevelBuilder, rng: Rng): { plants: number; canes: number } {
+  const out = { plants: 0, canes: 0 };
+  const canes: { x: number; z: number }[] = b.decor.filter((d) => d.kind === 'bamboo').map((d) => ({ x: d.pos.x, z: d.pos.z }));
+  const grid = new Map<string, { x: number; z: number }[]>();
+  const key = (x: number, z: number) => `${Math.floor(x / 2)},${Math.floor(z / 2)}`;
+  for (const c of canes) grid.set(key(c.x, c.z), [...(grid.get(key(c.x, c.z)) ?? []), c]);
+  const near = (x: number, z: number, r: number) => {
+    let n = 0;
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) for (const c of grid.get(`${Math.floor(x / 2) + i},${Math.floor(z / 2) + j}`) ?? []) if (Math.hypot(c.x - x, c.z - z) < r) n++;
+    return n;
+  };
+  const C = SPAWN_CAMERA;
+  const blocksSight = (x: number, z: number, h: number, scale: number) =>
+    sightTargets().some((t) => {
+      const dx = t.x - C.x;
+      const dz = t.z - C.z;
+      const L2 = dx * dx + dz * dz;
+      const k = ((x - C.x) * dx + (z - C.z) * dz) / L2;
+      if (k <= 0 || k >= 1) return false;
+      const lat = Math.hypot(C.x + dx * k - x, C.z + dz * k - z);
+      return lat < (DECOR_SIZE.bamboo.w / 2) * scale + 0.5 && b.th(x, z) + h > C.y + (t.y - C.y) * k - 0.5;
+    });
+  const inArena = (x: number, z: number) => ASCENT.stops.some((st) => st.kind === 'arena' && st.pad && x > st.pad.x0 - 2 && x < st.pad.x1 + 2 && z > st.pad.z0 - 2 && z < st.pad.z1 + 2);
+  const bad = (x: number, z: number, clear: number) => wetAt(b, x, z, 0.3) || nearSolid(b, x, z, clear) || inArena(x, z) || Math.hypot(x - GLADE.x, z - GLADE.z) < GLADE.r + 1 || onAnyPath(x, z, 0.25);
+  for (const id of ['grove', 'toll-road']) {
+    const p = path(id);
+    const pts = p.points;
+    const edge = p.width / 2;
     for (const side of [-1, 1]) {
       for (let k = 1; k < pts.length; k++) {
         const [ax, , az] = pts[k - 1];
         const [bx, , bz] = pts[k];
         const len = Math.hypot(bx - ax, bz - az);
+        if (len < 1e-6) continue;
         const nx = (bz - az) / len;
         const nz = -(bx - ax) / len;
-        for (let t = rng.range(0, 1.5); t < len; t += rng.range(1, 2)) {
-          const off = p.width / 2 + 0.3 + rng.range(-0.25, 0.25);
-          const scale = r3(rng.range(0.2, 0.45));
-          const yaw = r3(rng.range(0, Math.PI * 2));
-          if (rng.next() < 0.12) continue;
-          const x = ax + ((bx - ax) * t) / len + side * nx * off;
-          const z = az + ((bz - az) * t) / len + side * nz * off;
-          if (onPath(x, z) || wet(x, z) || inArena(x, z) || nearSolid(b, x, z, 0.5)) continue;
-          b.decorAt('rock', r3(x), r3(z), { scale, yaw, tag: 'path-edge', y: r3(b.th(x, z)) });
-          n++;
+        for (let t = rng.range(0, 0.9); t < len; t += rng.range(0.7, 1.3)) {
+          const at = (off: number): [number, number] => [ax + ((bx - ax) * t) / len + side * nx * off, az + ((bz - az) * t) / len + side * nz * off];
+          // a low plant on the verge
+          {
+            const [x, z] = at(edge + rng.range(0.3, 1.4));
+            if (!bad(x, z, 0.3)) {
+              const r = rng.next();
+              b.decorAt('grass', r3(x), r3(z), { scale: r3(rng.range(0.45, 0.85)), yaw: r3(rng.range(0, Math.PI * 2)), ...(r < 0.45 ? { tag: 'fern' } : r < 0.75 ? { tag: 'shrub' } : {}) });
+              out.plants++;
+            }
+          }
+          // a young cane behind it, every other step or so
+          if (rng.next() < 0.55) {
+            const [x, z] = at(edge + rng.range(0.8, 1.8));
+            const h = rng.range(3, 6.5);
+            const scale = r3(h / DECOR_SIZE.bamboo.h);
+            if (bad(x, z, 0.5) || near(x, z, BAMBOO.spacing[0] + 0.05) > 0 || blocksSight(x, z, h, scale)) continue;
+            // the density cap holds with it: ≤ 0.7 canes per m² in every 4 × 4 m window round it
+            const local: { x: number; z: number }[] = [{ x, z }];
+            for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) for (const c of grid.get(`${Math.floor(x / 2) + i},${Math.floor(z / 2) + j}`) ?? []) if (Math.abs(c.x - x) < 4.5 && Math.abs(c.z - z) < 4.5) local.push(c);
+            if (densestWindow(local, BAMBOO.window).n > Math.floor(BAMBOO.maxDensity * BAMBOO.window * BAMBOO.window)) continue;
+            b.decorAt('bamboo', r3(x), r3(z), { scale, yaw: r3(rng.range(0, Math.PI * 2)), y: r3(b.th(x, z)), tag: 'young' });
+            const c = { x, z };
+            grid.set(key(x, z), [...(grid.get(key(x, z)) ?? []), c]);
+            out.canes++;
+          }
         }
       }
     }
   }
-  return n;
+  return out;
 }
 
 // ------------------------------------------------------------------------------------------------ enemies
@@ -608,6 +692,27 @@ function placeEnemies(b: LevelBuilder): void {
       if (g.arena) e.groupId = 90 + Number(g.stop.slice(1));
     });
   }
+}
+
+/** THE AMBUSHERS' SCREENS: a crescent of tall shrubs (decor 'grass' tag 'shrub', ≈ 2 m) between each ambusher and the
+ *  road — bamboo stems are see-through at eye height, so the bush hides him from the road until he springs. */
+function ambushScreens(b: LevelBuilder): number {
+  const road = [...path('grove').points, ...path('toll-road').points];
+  let n = 0;
+  for (const e of b.enemies) {
+    if (!e.ambush) continue;
+    let best = road[0];
+    for (const q of road) if (Math.hypot(q[0] - e.pos.x, q[2] - e.pos.z) < Math.hypot(best[0] - e.pos.x, best[2] - e.pos.z)) best = q;
+    const toward = Math.atan2(best[0] - e.pos.x, best[2] - e.pos.z);
+    for (const da of [-70, -35, 0, 35, 70]) {
+      const a = toward + (da * Math.PI) / 180;
+      const x = e.pos.x + Math.sin(a) * 1.5;
+      const z = e.pos.z + Math.cos(a) * 1.5;
+      b.decorAt('grass', r3(x), r3(z), { scale: 2.2, yaw: r3(a), tag: 'shrub', y: r3(b.th(x, z)) });
+      n++;
+    }
+  }
+  return n;
 }
 
 /** Checkpoints along the run (each within 2.5 m of a path line). */
@@ -999,6 +1104,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // --- enemies, the start, checkpoints
   b.nextNinjaId(100);
   placeEnemies(b);
+  ambushScreens(b);
   const first = path('grove').points;
   // the player starts ON the road, 8 m in front of the closed gate, looking down the road (the view axis)
   b.playerStart(SPAWN_AXIS.from[0], SPAWN_AXIS.from[1], yawTo(SPAWN_AXIS.to[0] - SPAWN_AXIS.from[0], SPAWN_AXIS.to[1] - SPAWN_AXIS.from[1]));
@@ -1039,8 +1145,9 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
     60000, // (the grove now spans the whole 270 m valley floor)
   );
   const thick = roadThickets(b, grove);
-  // the worn earth paths are edged with small stones (decor, no collider) on both sides
+  // the worn earth paths are edged with small stones (decor, no collider) on both sides; the verge is planted
   pathEdgeRocks(b, new Rng(seed * 131 + 17));
+  vergePlanting(b, new Rng(seed * 173 + 41));
   foliage(b, rng, tc.riverDist, tc.cols, ascentBiome(b.terrain, info), { ...info, keepOut: [...info.keepOut, ...lineKeepOut(), ...thick] });
   // the valley sides' slide band (≥ 46°): the terrain coder's slope forest, decor only (tag 'slope…'), no colliders
   plantSlopeForest(b, info, new Rng(seed * 6007 + 29));

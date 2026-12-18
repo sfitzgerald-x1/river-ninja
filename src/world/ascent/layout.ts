@@ -152,7 +152,16 @@ export const PATH_FIXED: Record<string, [number, number][]> = {};
  *  on every seed, so the terrain benches one centreline), faded to zero over 6 m before every fixed feature (the ends,
  *  `fixed` arc intervals: a bridge deck, a crossing), damped where it would bend tighter than `minR`, then resampled
  *  ≤ 2 m. */
-export function meander(id: string, pts: [number, number, number][], minR: number, fixed: [number, number][] = []): [number, number, number][] {
+export function meander(id: string, pts: [number, number, number][], minR: number, fixed: [number, number][] = [], densify = false): [number, number, number][] {
+  // (sampled ≤ 1.6 m before the wander, so the wandered line keeps ≤ 2 m between points)
+  const dense0: [number, number, number][] = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const [a, c] = [pts[i - 1], pts[i]];
+    const n = densify ? Math.max(1, Math.ceil(Math.hypot(c[0] - a[0], c[2] - a[2]) / 1.6)) : 1;
+    for (let j = 1; j < n; j++) dense0.push([Math.round((a[0] + ((c[0] - a[0]) * j) / n) * 100) / 100, Math.round((a[1] + ((c[1] - a[1]) * j) / n) * 100) / 100, Math.round((a[2] + ((c[2] - a[2]) * j) / n) * 100) / 100]);
+    dense0.push(c);
+  }
+  pts = dense0;
   PATH_BASE[id] = pts;
   if (pts.length < 3) return pts;
   let h = 2166136261;
@@ -262,7 +271,7 @@ export interface Leg {
   trees: LegTree[];
 }
 export const LEGS: Leg[] = [
-  { id: 'leg 1: the bamboo road', season: 'spring', paths: ['grove', 'toll-road', 'A1-floor'], trees: [{ kind: 'bamboo' }, { kind: 'bamboo', tag: 'cane' }, { kind: 'blossom' }, { kind: 'blossom', tag: 'great-tree' }] },
+  { id: 'leg 1: the bamboo road', season: 'spring', paths: ['grove', 'toll-road', 'A1-floor'], trees: [{ kind: 'bamboo' }, { kind: 'bamboo', tag: 'cane' }, { kind: 'bamboo', tag: 'young' }, { kind: 'blossom' }, { kind: 'blossom', tag: 'great-tree' }] },
   { id: 'leg 2: sakura into summer', season: 'spring-summer', paths: ['gate-stairs', 'alley', 'pond-stairs', 'pond-crossing', 'court-stairs', 'A2-floor'], trees: [{ kind: 'blossom' }, { kind: 'blossom', tag: 'great-tree' }, { kind: 'maple', tag: 'summer' }, { kind: 'pine', tag: 'cedar' }] },
   { id: 'leg 3: the turning maples', season: 'autumn', paths: ['thousand-gates', 'ravine', 'shrine-stairs', 'A3-floor'], trees: [{ kind: 'maple' }] },
   { id: 'leg 4: bamboo in the snow', season: 'winter', paths: ['great-stair', 'temple-gate', 'upper-stair', 'A4-floor'], trees: [{ kind: 'bamboo' }, { kind: 'bamboo', tag: 'cane' }] },
@@ -366,12 +375,14 @@ export const ASCENT: AscentLayout = {
       ],
     },
     { id: 'court-stairs', name: 'the court stairs', width: 3, stairs: true, torii: 0, points: [[-30, 21, -15.5], [-30, 24, -2]] },
-    { id: 'A2-floor', name: 'across the lantern court', width: 3, points: [[-30, 24, -2], [-20, 24, 15], [-11, 24, 30]] },
+    { id: 'A2-floor', name: 'across the lantern court', width: 3, points: spline([[-30, 24, -2], [-20, 24, 15], [-11, 24, 30]], undefined, [-6, 26, 45]) /* (rounded, no wander: it threads the court's pillars) */ },
     {
       id: 'thousand-gates',
       name: 'the thousand gates',
       width: 2.6,
       torii: 3.5,
+      // (not respline'd yet: the avenue's ramps, the A2 exit's seal and the terrain's stair cut follow these points —
+      // it snakes with the next cut, agreed with the terrain coder)
       points: [
         [-11, 24, 30],
         [-6, 26, 45],
@@ -382,7 +393,7 @@ export const ASCENT: AscentLayout = {
     },
     { id: 'ravine', name: 'the slot ravine', width: 3, points: [[41, 36, 86], [41, 36, 95.5]] },
     { id: 'shrine-stairs', name: 'the shrine stairs (out of the cut)', width: 3, stairs: true, torii: 0, points: [[41, 36, 95.5], [41, 46, 117]] },
-    { id: 'A3-floor', name: 'through the sunken shrine', width: 3, points: [[41, 46, 117], [46, 46, 133], [46, 46, 149]] },
+    { id: 'A3-floor', name: 'through the sunken shrine', width: 3, points: meander('A3-floor', spline([[41, 46, 117], [46, 46, 133], [46, 46, 149]]), 5, [], true) },
     {
       id: 'great-stair',
       name: 'the great stair',
@@ -395,9 +406,9 @@ export const ASCENT: AscentLayout = {
         [40, 62, 205],
       ],
     },
-    { id: 'temple-gate', name: 'through the temple gate', width: 4, points: [[40, 62, 205], [40, 62, 214], [48, 62, 224], [48, 62, 230]] },
+    { id: 'temple-gate', name: 'through the temple gate', width: 4, points: meander('temple-gate', spline([[40, 62, 205], [40, 62, 209], [41, 62, 213.5], [43.4, 62, 218], [46.4, 62, 222.4], [47.8, 62, 226.6], [48, 62, 230]]), 8, [], true) },
     { id: 'upper-stair', name: 'the upper stair', width: 4, stairs: true, points: [[48, 62, 230], [26, 72, 230]] },
-    { id: 'A4-floor', name: 'the temple court and the great hall', width: 4, points: [[26, 72, 230], [0, 72, 230], [0, 72, 246], [0, 72, 258]] },
+    { id: 'A4-floor', name: 'the temple court and the great hall', width: 4, points: meander('A4-floor', spline([[26, 72, 230], [12, 72, 230], [5.9, 72, 231.6], [1.6, 72, 235.9], [0, 72, 242], [0, 72, 258]]), 8, [], true) },
   ],
   river: {
     width: 10,
