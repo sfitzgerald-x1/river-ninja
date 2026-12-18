@@ -332,3 +332,172 @@ export function maxRiverSlope(level: Level): number {
       }
   return m;
 }
+
+/** The motor's water-run tolerances, until the movement coder's measured numbers land (the stricter wins). */
+export const WATER_RUN = {
+  /** A kerb: a surface step (m) between two samples 0.25 m apart that differs from the steps either side of it (the
+   *  level's target; the motor follows ≤ 0.15 m at a join and ≤ 20 % slope within a record — the movement coder). */
+  kerb: 0.02,
+  /** Nothing within this (m) under the surface where a run passes or starts (a bar, a bank lip). */
+  hidden: 0.3,
+  /** A bank a runner leaves or enters: a step ≤ this (m) … */
+  step: 0.34,
+  /** … or a ramp ≤ this (°) … */
+  rampDeg: 25,
+  /** … or a clear drop of at least this (m): nothing in between (an ambiguous lip catches the feet). */
+  drop: 1,
+} as const;
+
+/**
+ * WATER IS SMOOTH TO RUN ON (the user, 18:09: "make sure all water is smooth for when running on it"; the lead's rule):
+ * what the motor samples — core's `PhysicsWorld.waterAt`, the first record that covers a point with water over its ground —
+ * checked on a 0.25 m grid over every record, and across every record every 2 m:
+ *  1. CONTINUITY: no KERB — a step between two neighbouring wet samples larger than WATER_RUN.kerb that differs by more
+ *     than WATER_RUN.kerb from the steps on both sides of it (a riffle's even slope is no kerb, a seam, a sawtooth or a
+ *     lip is) — except within 3 m of a declared fall's lip or foot: only a declared fall ends a run;
+ *  2. NOTHING HIDDEN: across a record, from its deepest point out to either bank the bed never rises and falls again
+ *     within WATER_RUN.hidden of the surface (a bar or a bank lip under the water), and no rock solid's top lies within
+ *     (0, WATER_RUN.hidden] under the surface it stands in (stepping stones stand above it);
+ *  3. BANKS: where the water ends, the ground within 2 m beyond it is a step (≤ WATER_RUN.step at 0.5 m), a ramp
+ *     (≤ tan WATER_RUN.rampDeg × 1 m at 1 m) or a clear drop (≥ WATER_RUN.drop within 2 m) — never an ambiguous lip.
+ * Returns problems, the worst first per rule (at most 40).
+ */
+export function waterRunProblems(level: Level, waterAt: (x: number, z: number) => { surfaceY: number; depth: number; river: River } | null, ground: (x: number, z: number) => number, falls: readonly Fall[] = []): string[] {
+  const out: string[] = [];
+  const nearFall = (x: number, z: number) => falls.some((f) => Math.hypot(f.lip.x - x, f.lip.z - z) < 3 || Math.hypot(f.foot.x - x, f.foot.z - z) < 3);
+  const h = 0.25;
+  // 1. kerbs, along x and along z
+  let kerbs = 0;
+  const kerbAt: string[] = [];
+  const kerbCells = new Set<number>();
+  for (const rv of level.rivers) {
+    let x0 = Infinity;
+    let z0 = Infinity;
+    let x1 = -Infinity;
+    let z1 = -Infinity;
+    for (const [k, p] of rv.points.entries()) {
+      const w = rv.widths[k] / 2 + 1;
+      x0 = Math.min(x0, p.x - w);
+      x1 = Math.max(x1, p.x + w);
+      z0 = Math.min(z0, p.y - w);
+      z1 = Math.max(z1, p.y + w);
+    }
+    for (const axis of [0, 1]) {
+      const [a0, a1, b0, b1] = axis === 0 ? [x0, x1, z0, z1] : [z0, z1, x0, x1];
+      for (let b = Math.floor(b0 / h) * h; b <= b1; b += h) {
+        const ys: (number | null)[] = [];
+        for (let a = Math.floor(a0 / h) * h; a <= a1; a += h) {
+          const [x, z] = axis === 0 ? [a, b] : [b, a];
+          const w = nearFall(x, z) ? null : waterAt(x, z);
+          ys.push(w && w.river === rv ? w.surfaceY : w ? w.surfaceY : null);
+        }
+        for (let k = 1; k + 2 < ys.length; k++) {
+          const [p, q, r, s] = [ys[k - 1], ys[k], ys[k + 1], ys[k + 2]];
+          if (q === null || r === null) continue;
+          const d = r - q;
+          if (Math.abs(d) <= WATER_RUN.kerb) continue;
+          const dp = p === null ? 0 : q - p;
+          const dn = s === null ? 0 : s - r;
+          if (Math.abs(d - dp) > WATER_RUN.kerb && Math.abs(d - dn) > WATER_RUN.kerb) {
+            kerbs++;
+            const a = Math.floor(a0 / h) * h + k * h;
+            const [x, z] = axis === 0 ? [a, b] : [b, a];
+            const cell = Math.floor(x / 4) * 100000 + Math.floor(z / 4);
+            if (!kerbCells.has(cell) && kerbAt.length < 8) kerbAt.push(`(${x.toFixed(2)}, ${z.toFixed(2)}) ${q.toFixed(3)}→${r.toFixed(3)}`);
+            kerbCells.add(cell);
+          }
+        }
+      }
+    }
+  }
+  if (kerbs) out.push(`water: ${kerbs} kerb(s) in ${kerbCells.size} 4 m cell(s) on the surface a runner meets (> ${WATER_RUN.kerb} m, not a riffle's slope, not at a declared fall): ${kerbAt.join(', ')}`);
+  // 2 + 3. cross-sections every 2 m along every record
+  let hidden = 0;
+  let lips = 0;
+  const hiddenAt: string[] = [];
+  const lipAt: string[] = [];
+  for (const rv of level.rivers) {
+    for (let k = 0; k + 1 < rv.points.length; k++) {
+      const A = rv.points[k];
+      const B = rv.points[k + 1];
+      const L = Math.hypot(B.x - A.x, B.y - A.y);
+      if (L < 1e-6) continue;
+      const ux = (B.x - A.x) / L;
+      const uz = (B.y - A.y) / L;
+      for (let t = 0; t < L; t += 2) {
+        const cx = A.x + ux * t;
+        const cz = A.y + uz * t;
+        if (nearFall(cx, cz)) continue;
+        const hw = (rv.widths[k] + (rv.widths[k + 1] - rv.widths[k]) * (t / L)) / 2;
+        for (const side of [-1, 1]) {
+          // out from the centre to the bank: the bed (depth) never rises then falls again within `hidden` of the surface
+          let minDepth = Infinity;
+          let lastWet: { d: number; y: number } | null = null;
+          let u = 0;
+          for (; u <= hw + 3; u += h) {
+            const x = cx - uz * u * side;
+            const z = cz + ux * u * side;
+            const w = waterAt(x, z);
+            if (!w || w.river !== rv) break;
+            if (w.depth < minDepth) minDepth = w.depth;
+            else if (minDepth < WATER_RUN.hidden && w.depth > minDepth + 0.05) {
+              hidden++;
+              if (hiddenAt.length < 6) hiddenAt.push(`(${x.toFixed(1)}, ${z.toFixed(1)}) a bar ${minDepth.toFixed(2)} m under`);
+              break;
+            }
+            lastWet = { d: u, y: w.surfaceY };
+          }
+          if (!lastWet) continue;
+          // the bank beyond the water's edge
+          const at = (dd: number) => {
+            const x = cx - uz * (lastWet!.d + dd) * side;
+            const z = cz + ux * (lastWet!.d + dd) * side;
+            const w = waterAt(x, z);
+            return w ? null : ground(x, z) - lastWet!.y;
+          };
+          const h05 = at(0.5);
+          const h1 = at(1);
+          const hmax = Math.max(...[0.5, 1, 1.5, 2].map((dd) => at(dd) ?? -Infinity));
+          if (h05 === null || h1 === null) continue; // (more water beyond: another record's)
+          const stepOk = h05 <= WATER_RUN.step && h1 <= WATER_RUN.step + Math.tan((WATER_RUN.rampDeg * Math.PI) / 180) * 0.5;
+          const rampOk = h1 <= Math.tan((WATER_RUN.rampDeg * Math.PI) / 180) * 1 + 0.02;
+          const dropOk = hmax >= WATER_RUN.drop;
+          if (!stepOk && !rampOk && !dropOk) {
+            lips++;
+            if (lipAt.length < 6) lipAt.push(`(${(cx - uz * (lastWet.d + 0.5) * side).toFixed(1)}, ${(cz + ux * (lastWet.d + 0.5) * side).toFixed(1)}) +${h05.toFixed(2)} / +${h1.toFixed(2)} / max +${hmax.toFixed(2)}`);
+          }
+        }
+      }
+    }
+  }
+  if (hidden) out.push(`water: ${hidden} bar(s) or lip(s) within ${WATER_RUN.hidden} m under the surface: ${hiddenAt.join(', ')}`);
+  if (lips) out.push(`water: ${lips} ambiguous bank lip(s) (not a step ≤ ${WATER_RUN.step} m, a ramp ≤ ${WATER_RUN.rampDeg}° or a drop ≥ ${WATER_RUN.drop} m): ${lipAt.join(', ')}`);
+  // NO SOLID STANDS UP OUT OF WATER A RUNNER USES (the movement coder's diagnosis: a runner mantles onto it): no solid
+  // (but a stepping stone — a crossing, not a run) with its top above the surface over water, or within 1 m of a mouth or
+  // a join (a record's end); a top under the surface is run over. A declared fall ends a run: its rock work (within 4 m
+  // of its lip or foot) is its own
+  // (a record's end at a declared fall is the fall, not a join; the fall's own rock work — its climbing rocks, its pool's
+  // rim — stands within 14 m of its foot, where a run has ended)
+  const atFall = (x: number, z: number, r: number) => falls.some((f) => Math.hypot(f.lip.x - x, f.lip.z - z) < r || Math.hypot(f.foot.x - x, f.foot.z - z) < r);
+  const ends = level.rivers
+    .flatMap((rv) => [{ ...rv.points[0], r: rv.widths[0] / 2 }, { ...rv.points[rv.points.length - 1], r: rv.widths[rv.widths.length - 1] / 2 }])
+    .filter((e) => !atFall(e.x, e.y, 3));
+  const sub: string[] = [];
+  for (const s of level.solids) {
+    if (s.tag === 'stepping-stone' || s.tag === 'seal') continue;
+    const B = s.box;
+    const cx0 = (B.min.x + B.max.x) / 2;
+    const cz0 = (B.min.z + B.max.z) / 2;
+    if (atFall(cx0, cz0, 14)) continue;
+    const m = ends.some((e) => Math.hypot(e.x - cx0, e.y - cz0) < e.r + 3) ? 1 : 0;
+    let wet: { surfaceY: number } | null = null;
+    for (const [qx, qz] of [[cx0, cz0], [B.min.x - m, B.min.z - m], [B.max.x + m, B.min.z - m], [B.min.x - m, B.max.z + m], [B.max.x + m, B.max.z + m]]) {
+      const w = waterAt(qx, qz);
+      if (w && (!wet || w.surfaceY > wet.surfaceY)) wet = w;
+    }
+    if (!wet || B.max.y <= wet.surfaceY + 0.05 || B.min.y > wet.surfaceY + 2.5) continue;
+    sub.push(`solid ${s.id} ${s.tag ?? s.material} (${((B.min.x + B.max.x) / 2).toFixed(1)}, ${((B.min.z + B.max.z) / 2).toFixed(1)}) top +${(B.max.y - wet.surfaceY).toFixed(2)} m`);
+  }
+  if (sub.length) out.push(`water: ${sub.length} solid(s) standing up out of (or within 1 m of) runnable water: ${sub.slice(0, 8).join(', ')}`);
+  return out;
+}

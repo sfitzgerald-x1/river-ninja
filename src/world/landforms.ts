@@ -1105,7 +1105,7 @@ function placeRocks(b: LevelBuilder, ctx: LandformCtx, opts: LandformOptions = {
 
   prof('r:risers', t0);
   // --- river: stepping-stone crossings and rapids rocks
-  if (!opts.noStones) riverRocks(P, st, ctx.river, rng, features, lines);
+  if (!opts.noStones) riverRocks(P, st, ctx.river, rng, features, lines, !!opts.noRapids);
 
   prof('r:river', t0);
   // --- boulder fields laid out as flow lines (vault, jump, climb)
@@ -1446,7 +1446,7 @@ function clearTrees(b: LevelBuilder, boxes: Box3[], gap: number): void {
 /** Trunk ids the last placeRocks took out (diagnostics). */
 const CLEARED: number[] = [];
 
-function riverRocks(P: RockPlacer, st: State, river: River, rng: Rng, features: LandformFeature[], lines: FlowLine[]): void {
+function riverRocks(P: RockPlacer, st: State, river: River, rng: Rng, features: LandformFeature[], lines: FlowLine[], noRapids = false): void {
   const crossings_ = P.sites.filter((s) => s.kind === 'crossing');
   const idx = new RiverIndex(river);
   const hf = P.hf;
@@ -1507,7 +1507,7 @@ function riverRocks(P: RockPlacer, st: State, river: River, rng: Rng, features: 
   // rapids rocks in the riffles
   let rapids = 0;
   let shown = 0;
-  for (let k = 0; k + 1 < p.length && P.count < ROCK_BUDGET - 60; k++) {
+  for (let k = 0; k + 1 < p.length && P.count < ROCK_BUDGET - 60 && !noRapids; k++) {
     if (!calm(k)) continue;
     const segLen = cum[k + 1] - cum[k];
     for (let s = 2; s < segLen; s += 3.5) {
@@ -1636,6 +1636,9 @@ export interface LandformOptions {
   dense?: boolean;
   /** Skip the river stones (stepping stones, rapids rocks). */
   noStones?: boolean;
+  /** Skip only the rapids rocks (rocks standing up in the riffles: a water-runner mantles onto them — the ascent's water
+   *  is runnable everywhere; the stepping stones stay). */
+  noRapids?: boolean;
   /** Skip the flat breakers (lone boulders dropped into flat meadows: they read as concrete blocks — the ascent breaks
    *  its flats with foliage instead). */
   noFlatBreakers?: boolean;
