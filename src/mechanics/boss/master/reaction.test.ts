@@ -89,3 +89,41 @@ it('a second opening after a gap hidden by fire priority starts a new dwell',()=
   expect(attacks.length).toBeGreaterThan(0);
   expect(attacks[0]-44).toBeGreaterThanOrEqual(13);
 });
+
+// RULE 2 (anticipation): after a chain the bot SAW, its first punish input comes within ± 0.08 s of the recovery's first
+// frame (decent; skilled 0–3 frames late); after a chain whose tell it MISSED, no punish of that recovery
+function chainPunish(kind: MasterBot, seed: number) {
+  let start = -1;
+  let recoverAt = -1;
+  const f = masterFight(kind, seed, { maxTime: 3.2, abilities: none, onStep: (m0, p, t) => {
+    const m = m0 as any;
+    if (start < 0) {
+      start = t;
+      const c: SimContext = { ...m.lastCtx, time: t };
+      p.teleport({ x: 0, y: .001, z: 2.4 }, c);
+      m.cooldown = m.fireCd = m.rushCd = m.stepCd = 500;
+      m.startChain(c);
+      return;
+    }
+    if (recoverAt < 0 && m.debug().state === 'recover') recoverAt = t;
+  } });
+  return { recoverAt, chain: f.punishStarts.filter((s) => s.src === 'chain') };
+}
+it('anticipation: a seen chain is punished at its recovery ± 0.08 s (decent) / 0–3 frames late (skilled); a missed one is not', () => {
+  const seenSeed = [0, 1, 2, 3, 4, 5].find((n) => !cueReact(n, 'decent', true).miss)!;
+  const missSeed = Array.from({ length: 100 }, (_, i) => i).find((n) => cueReact(n, 'decent', true).miss)!;
+  const a = chainPunish('decent', seenSeed);
+  const b = chainPunish('decent', missSeed);
+  console.log('anticipation decent seen', seenSeed, a, 'missed', missSeed, b);
+  expect(a.recoverAt).toBeGreaterThan(0);
+  expect(a.chain.length).toBe(1);
+  expect(Math.abs(a.chain[0].t - a.recoverAt)).toBeLessThanOrEqual(0.08 + dt + 1e-9);
+  expect(b.chain).toEqual([]);
+  for (const n of [0, 1, 2, 3]) {
+    const s = chainPunish('skilled', n);
+    expect(s.chain.length, `skilled ${n}`).toBe(1);
+    const late = Math.round((s.chain[0].t - s.recoverAt) / dt);
+    expect(late, `skilled ${n}`).toBeGreaterThanOrEqual(0);
+    expect(late, `skilled ${n}`).toBeLessThanOrEqual(3);
+  }
+});
