@@ -196,7 +196,7 @@ describe('A3 · 5–6: Fire release aim and the mark', () => {
 
 describe('A3 · 4: the clocks', () => {
   useDepth(ALL_ON);
-  it('tickClocks advances the clocks once per step (idempotent with update) and clears the cues; a still Phase is full again 10 s after its PRESS', () => {
+  it('tickClocks advances the clocks once per step (idempotent with update) and clears the cues; a still Phase is full again 10 s after its invisibility ENDS (A9)', () => {
     const w = arena();
     w.step(w.input([], ['ability1' as Action]));
     const ctx = w.sim.context(emptyInput(), FIXED_DT); // (the next step's time: one tick on)
@@ -209,7 +209,9 @@ describe('A3 · 4: the clocks', () => {
     const s = arena();
     s.step(s.input([], [F]));
     expect(s.directives.at(-1)!.phased).toBe(true);
-    s.step(emptyInput(), stepAt(ABILITY.phase.recharge) + 1);
+    s.step(emptyInput(), stepAt(ABILITY.phase.invisible + ABILITY.phase.recharge) - 3);
+    expect(views(s)[2].charges).toBe(0); // (15 s invisible, then 10 s of refill)
+    s.step(emptyInput(), 5);
     expect(views(s)[2].charges).toBe(1);
   });
 });

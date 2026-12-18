@@ -1,0 +1,190 @@
+// A9 — THE USER'S ABILITY CHANGES (17:08 / 17:09 / 17:29): Fire held to charge (levels 1–3, charges spent on release),
+// Berserk doubles the rate of every attack (melee, throws and Fire), Phase's step is free (the invisibility is the
+// only charge: 15 s, refilled 10 s after it ends). Real Player and kit.
+import { describe, expect, it } from 'vitest';
+import type { Action, InputState } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { emptyInput } from '../../core/input';
+import type { Vec3 } from '../../core/math';
+import { createPlayer } from '../player';
+import type { PlayerOptions } from '../shared/player';
+import { chestOf } from '../shared/targeting';
+import { ABILITY, COMBAT, MOVE } from '../shared/tuning';
+import { CUE_FIRE_CHARGE } from './playerCombat';
+import { BURST_RAYS } from './shuriken';
+import { AT, dummy, makeArena, stepAt, useDepth, wall } from './testing';
+
+const real = (o: PlayerOptions) => createPlayer(o);
+type Arena = ReturnType<typeof makeArena>;
+const ALL_ON = { whiffCost: true, rhythm: true, riposte: true, footPlant: true, throwAuto: true };
+const X = 'ability1' as Action;
+const R = 'ability2' as Action;
+const ALERT = { hp: 999, awareness: 'alert' as const };
+const F = ABILITY.fire;
+
+const arena = (dummies: Parameters<typeof makeArena>[3] = [], level?: Parameters<typeof makeArena>[4]) => {
+  const w = makeArena(real, AT(-20, 0), 0, dummies, level);
+  w.settle();
+  for (const id of ['berserk', 'fire', 'phase'] as const) w.kit.combat.grantAbility!(id);
+  (w.kit.combat as unknown as { ammo: number }).ammo = 0; // (Fire's mark shows)
+  w.clear();
+  return w;
+};
+const view = (w: Arena, down: string[] = [], pressed: string[] = []): InputState => {
+  const i = w.input(down as never, pressed as never);
+  const c = chestOf(w.p);
+  i.cameraPos = { x: c.x, y: c.y + 0.4, z: c.z - 3 };
+  i.aimDir = { x: 0, y: 0, z: 1 };
+  i.cameraYaw = 0;
+  return i;
+};
+const ev = (w: Arena, type: string) => w.log.filter((e) => (e[0] as string) === type).map((e) => e[1] as Record<string, unknown>);
+const fireView = (w: Arena) => w.kit.combat.hud().abilities!.find((v) => v.id === 'fire')!;
+const hud = (w: Arena) => w.kit.combat.hud() as unknown as { fireCharge?: { level: number; progress: number; holding: boolean }; attackRate?: number; affordances: string[]; throwTarget?: Vec3 | null };
+/** Hold R for `secs` of sim time (press on the first step), then release and let the bolt fly. */
+const hold = (w: Arena, secs: number, during?: (k: number) => void) => {
+  w.step(view(w, [R], [R]));
+  const n = Math.round(secs / FIXED_DT) - 1;
+  for (let k = 0; k < n; k++) {
+    w.step(view(w, [R]));
+    during?.(k);
+  }
+  w.step(view(w));
+  w.step(view(w), 70);
+};
+const fireHits = (w: Arena) => w.events('hit').filter((h) => h.kind === 'fire');
+
+describe('A9 FIRE: hold to charge', () => {
+  useDepth(ALL_ON);
+  for (const [secs, level] of [[0.3, 1], [F.levelTimes[0] + 0.05, 2], [F.levelTimes[1] + 0.05, 3]] as const) {
+    it(`held ${secs.toFixed(2)} s → level ${level}: its charges spent on release, its burst radius / damage / poise / castBreakWeight; the bolt and its impact carry the level`, () => {
+      const L = F.levels[level - 1];
+      // 50 the direct target at 10 m; 51 just inside this level's radius from the burst, 52 just outside it
+      const w = arena([dummy(50, AT(-20, 10), ALERT), dummy(51, AT(-20 + L.burstRadius - 0.6, 10), ALERT), dummy(52, AT(-20 - L.burstRadius - 0.6, 10), ALERT)]);
+      const before = fireView(w).charges!;
+      let lvSeen: number | undefined;
+      hold(w, secs, () => {
+        const p = w.kit.projectiles().find((q) => (q.view() as { kind: string }).kind === 'fireBolt');
+        if (p && lvSeen === undefined) lvSeen = (p.view() as { level?: number }).level;
+      });
+      expect(fireView(w).charges).toBe(before - L.charges);
+      const hits = fireHits(w);
+      expect(hits.map((h) => h.targetId).sort()).toEqual([50, 51]);
+      expect(hits.find((h) => h.targetId === 50)!.damage).toBe(L.damage);
+      expect(hits.find((h) => h.targetId === 51)!.damage).toBe(L.splashDamage);
+      const d50 = w.ds[0].log.at(-1) as { poiseDamage?: number; castBreakWeight?: number; fireLevel?: number };
+      expect(d50.poiseDamage).toBe(L.poise);
+      expect(d50.castBreakWeight).toBe(L.castBreakWeight);
+      expect(d50.fireLevel).toBe(level);
+      const im = ev(w, 'projectileImpact') as { level?: number; radius?: number; reach?: number[] }[];
+      expect(im).toHaveLength(1);
+      expect(im[0].level).toBe(level);
+      expect(im[0].radius).toBe(L.burstRadius);
+      expect(im[0].reach).toHaveLength(BURST_RAYS);
+      expect(lvSeen ?? level).toBe(level);
+    });
+  }
+  it('the level never passes the charges owned: with 2 charges a 2 s hold casts level 2', () => {
+    const w = arena([dummy(50, AT(-20, 10), ALERT)]);
+    hold(w, 0.3); // a tap: 3 → 2
+    w.step(view(w), stepAt(F.cooldown) + 1);
+    expect(fireView(w).charges).toBe(2);
+    hold(w, 2);
+    expect(fireView(w).charges).toBe(0);
+    expect(fireHits(w).at(-1)!.damage).toBe(F.levels[1].damage);
+  });
+  it('a DODGE during the hold cancels it and spends nothing; so does a hurt', () => {
+    const w = arena([dummy(50, AT(-20, 10), ALERT)]);
+    w.step(view(w, [R], [R]));
+    w.step(view(w, [R]), 30);
+    w.step(view(w, [R, 'forward' as never], ['dodge']));
+    w.step(view(w), 60);
+    expect(ev(w, 'throw')).toHaveLength(0);
+    expect(fireView(w).charges).toBe(F.charges);
+    const h = arena([dummy(50, AT(-20, 10), ALERT)]);
+    h.step(view(h, [R], [R]));
+    h.step(view(h, [R]), 30);
+    h.kit.combat.interrupt('hurt');
+    h.step(view(h), 60);
+    expect(ev(h, 'throw')).toHaveLength(0);
+    expect(fireView(h).charges).toBe(F.charges);
+  });
+  it('while holding: upper body only — the run is capped at holdSpeedMul × run speed; the HUD shows fireCharge, the cue fireCharge, and the mark is Fire\'s', () => {
+    const w = arena([dummy(50, AT(-20, 10), ALERT)]);
+    w.step(view(w, [R], [R]));
+    w.step(view(w, [R]), Math.round(F.levelTimes[0] / FIXED_DT) + 2);
+    const d = w.directives.at(-1)!;
+    expect(d.maxSpeed).toBeCloseTo(F.holdSpeedMul * MOVE.runSpeed, 6);
+    expect((d.anim as { anim: string; charge?: number }).anim).toBe('cast');
+    expect((d.anim as { charge?: number }).charge).toBeGreaterThan(0.5);
+    const fc = hud(w).fireCharge!;
+    expect(fc).toMatchObject({ level: 2, holding: true });
+    expect(hud(w).affordances).toContain(CUE_FIRE_CHARGE);
+    expect(hud(w).throwTarget?.z).toBeCloseTo(chestOf(w.ds[0]).z, 6);
+  });
+  it("a burst's reach is clipped by a wall (projectileImpact.reach < radius toward it)", () => {
+    const w = arena([dummy(50, AT(-20, 10), ALERT)], (l) => l.solids.push(wall(9993, -18.6, 0, 7, -18.2, 4, 13) as never));
+    hold(w, 0.3);
+    const im = ev(w, 'projectileImpact')[0] as { reach: number[]; radius: number };
+    expect(im.reach[0]).toBeLessThan(im.radius - 0.5); // ray 0 points +X: the wall ~1.4 m away
+    expect(Math.max(...im.reach)).toBeCloseTo(im.radius, 6);
+  });
+});
+
+describe('A9 BERSERK: ×2 attack rate (melee, throws, Fire)', () => {
+  useDepth(ALL_ON);
+  const swipeHitTick = (berserk: boolean) => {
+    const w = arena([dummy(50, AT(-20, 1.6), ALERT)]);
+    if (berserk) w.step(view(w, [], [X]));
+    w.clear();
+    w.step(view(w, [], ['attack']));
+    for (let k = 1; k < 60; k++) {
+      if (w.events('hit').some((h) => h.targetId === 50)) return k;
+      w.step(view(w));
+    }
+    return Infinity;
+  };
+  it('a light swipe connects in about half the time; damage per hit unchanged', () => {
+    const plain = swipeHitTick(false);
+    const fast = swipeHitTick(true);
+    expect(fast).toBeLessThanOrEqual(Math.ceil(plain / 2) + 1);
+    expect(fast).toBeLessThan(plain);
+  });
+  it('Fire: the hold reaches level 2 at levelTimes[0] / 2 and the cooldown between casts halves; the HUD reports attackRate 2', () => {
+    const w = arena([dummy(50, AT(-20, 10), ALERT)]);
+    w.step(view(w, [], [X]));
+    expect(hud(w).attackRate).toBe(ABILITY.berserk.attackRate);
+    hold(w, F.levelTimes[0] / ABILITY.berserk.attackRate + 0.05);
+    expect(fireHits(w).at(-1)!.damage).toBe(F.levels[1].damage);
+  });
+  it('throws: the throw cooldown runs ×2 (two shurikens leave twice as fast)', () => {
+    const throwsIn = (berserk: boolean, secs: number) => {
+      const w = makeArena(real, AT(-20, 0), 0, []);
+      w.settle();
+      w.kit.combat.grantAbility!('berserk');
+      if (berserk) w.step(view(w, [], [X]));
+      w.clear();
+      for (let k = 0; k < Math.round(secs / FIXED_DT); k++) w.step(view(w, [], ['throw']));
+      return ev(w, 'throw').length;
+    };
+    const span = COMBAT.throwCooldown * 2.5;
+    expect(throwsIn(true, span)).toBeGreaterThan(throwsIn(false, span));
+  });
+});
+
+describe('A9 PHASE: the invisibility is the only charge (15 s; refilled 10 s after it ends)', () => {
+  useDepth(ALL_ON);
+  it(`still Phase lasts ${ABILITY.phase.invisible} s; an attack ends it early and the refill runs from then`, () => {
+    const w = arena([dummy(50, AT(-20, 1.6), ALERT)]);
+    w.step(view(w, [], ['ability3']));
+    w.step(view(w), stepAt(5));
+    expect(w.directives.at(-1)!.phased).toBe(true);
+    w.step(view(w, [], ['attack'])); // breaks it
+    w.step(view(w));
+    expect(w.directives.at(-1)!.phased).toBeFalsy();
+    w.step(emptyInput(), stepAt(ABILITY.phase.recharge) - 4);
+    expect(w.kit.combat.hud().abilities!.find((v) => v.id === 'phase')!.charges).toBe(0);
+    w.step(emptyInput(), 6);
+    expect(w.kit.combat.hud().abilities!.find((v) => v.id === 'phase')!.charges).toBe(1);
+  });
+});

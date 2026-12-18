@@ -16,7 +16,8 @@ export class AbilityState {
   fireCharges: number = ABILITY.fire.charges;
   fireRecharge = 0;
   fireCd = 0;
-  // PHASE: one charge spent in halves; full again `recharge` after the last use (a step, or the END of an invisibility)
+  // PHASE (A9, user: "the invisible mode from phase will be the only part that has charge now"): the step is FREE; the
+  // one charge is spent by the invisibility and is full again `recharge` after the invisibility ENDS
   phaseCharge = 1;
   phaseSince = Infinity;
   /** Invisibility left (the still form). */
@@ -61,7 +62,8 @@ export class AbilityState {
         this.berserkCd = Math.max(0, this.berserkCd - Math.max(0, dt - left));
       } else this.berserkLeft = left - dt;
     } else this.berserkCd = Math.max(0, this.berserkCd - dt);
-    this.fireCd = Math.max(0, this.fireCd - dt);
+    // (A9: the cooldown BETWEEN casts is attack rate — ×2 in Berserk; the charge refill is not)
+    this.fireCd = Math.max(0, this.fireCd - dt * (this.berserkLeft > 0 ? ABILITY.berserk.attackRate : 1));
     if (this.fireCharges < ABILITY.fire.charges) {
       this.fireRecharge -= dt;
       if (this.fireRecharge <= EPS) {
@@ -70,13 +72,20 @@ export class AbilityState {
       }
     }
     this.vanishLeft = Math.max(0, this.vanishLeft - dt);
+    let refillDt = dt;
     if (this.stillLeft > 0) {
-      this.stillLeft = Math.max(0, this.stillLeft - dt);
-      if (this.stillLeft <= EPS) this.endStill();
+      const left = this.stillLeft;
+      if (left <= dt + EPS) {
+        this.endStill(); // the refill starts at the invisibility's END …
+        refillDt = Math.max(0, dt - left); // … and runs only for the part of this step after it
+      } else {
+        this.stillLeft = left - dt;
+        refillDt = 0;
+      }
     }
-    // A3: the refill runs from the last USE's press (a step, or the still form's activation) — also while invisible
-    if (this.phaseCharge < 1) {
-      this.phaseSince += dt;
+    // A9: the refill runs from the END of the invisibility (never while it lasts; a step costs nothing)
+    if (this.phaseCharge < 1 && this.stillLeft <= 0) {
+      this.phaseSince += refillDt;
       if (this.phaseSince >= ABILITY.phase.recharge - EPS) this.phaseCharge = 1;
     }
   }
@@ -99,21 +108,25 @@ export class AbilityState {
   fireReady(): boolean {
     return this.unlocked('fire') && this.fireCharges >= 1 && this.fireCd <= EPS;
   }
-  spendFire(): void {
+  /** A9: a released cast spends `n` charges (its level's), at the release; one back every `recharge` as before. */
+  spendFire(n = 1): void {
     if (this.fireCharges >= ABILITY.fire.charges) this.fireRecharge = ABILITY.fire.recharge;
-    this.fireCharges--;
+    this.fireCharges = Math.max(0, this.fireCharges - n);
     this.fireCd = ABILITY.fire.cooldown;
   }
+  /** A9: the step is free (`stepCost` 0): only the unlock and no invisibility running (the motor owns the lockout). */
   stepReady(): boolean {
     return this.unlocked('phase') && this.stillLeft <= 0 && this.phaseCharge >= ABILITY.phase.stepCost - EPS;
   }
   stillReady(): boolean {
     return this.unlocked('phase') && this.stillLeft <= 0 && this.phaseCharge >= ABILITY.phase.stillCost - EPS;
   }
-  /** A3: commit a Phase step the MOTOR applied (half a charge, the refill from now, the blink). */
+  /** A3/A9: commit a Phase step the MOTOR applied: its cost (`stepCost`, 0 now — the refill is untouched) and the blink. */
   spendStep(): void {
-    this.phaseCharge = Math.max(0, this.phaseCharge - ABILITY.phase.stepCost);
-    this.phaseSince = 0;
+    if (ABILITY.phase.stepCost > 0) {
+      this.phaseCharge = Math.max(0, this.phaseCharge - ABILITY.phase.stepCost);
+      this.phaseSince = 0;
+    }
     this.vanishLeft = ABILITY.phase.vanish;
   }
   /** Phase steps the motor refused or did not answer (bench / tests): nothing was spent. */
@@ -121,14 +134,15 @@ export class AbilityState {
   refuseStep(): void {
     this.stepsRefunded++;
   }
-  /** The still form: the whole charge; the refill runs from this press (full again ABILITY.phase.recharge later). */
+  /** The still form: the whole charge, invisible for ABILITY.phase.invisible (15 s); no refill while it lasts. */
   startStill(): void {
     this.phaseCharge = Math.max(0, this.phaseCharge - ABILITY.phase.stillCost);
     this.phaseSince = 0;
     this.stillLeft = ABILITY.phase.invisible;
   }
-  /** The invisibility ends (attack, damage, hazard, time); the refill already runs from its press. */
+  /** The invisibility ends (attack, damage, hazard, time): the refill starts NOW (full again `recharge` later). */
   endStill(): void {
+    if (this.stillLeft > 0) this.phaseSince = 0;
     this.stillLeft = 0;
   }
 

@@ -67,6 +67,8 @@ export const CUE_HEAVY: ControlCue = 'heavy';
 export const CUE_BERSERK = 'berserk' as ControlCue;
 export const CUE_FIRE = 'fire' as ControlCue;
 export const CUE_PHASE = 'phase' as ControlCue;
+/** A9: hold R to charge Fire (proposed ControlCue 'fireCharge'). */
+export const CUE_FIRE_CHARGE = 'fireCharge' as ControlCue;
 export const CUE_LAUNCHER: ControlCue = 'launcher';
 const isStroke = (m: SpecialMove | undefined): m is Stroke => m === 'heavy' || m === 'launcher';
 /** The 'heavy' cue shows for an armoured / committed soft or locked target within this (m). */
@@ -407,7 +409,12 @@ export class PlayerCombat implements PlayerCombatModule {
   /** V3: the boss abilities' state (charges, cooldowns, active effects). */
   readonly ab = new AbilityState();
   /** V3 Fire: a cast under way (the bolt leaves the hand at ABILITY.fire.startup). */
-  private casting: { t: number; dir: Vec3; target: Actor | null; shadow?: boolean } | null = null;
+  /** FIRE's cast (A9: hold to charge). `holding` while R is down (the press step counts as held); `level` 1–3 by hold
+   *  time (ABILITY.fire.levelTimes), never past the charges owned; the charges are spent and the bolt leaves on release
+   *  (at the earliest `startup` after the press). */
+  private casting: { t: number; dir: Vec3; target: Actor | null; shadow?: boolean; holding: boolean; held: number; level: 1 | 2 | 3 } | null = null;
+  /** A9: the last committed Phase step's clock (the motor's stepLockout, mirrored for the cue and the press). */
+  private lastStepAt = -Infinity;
   /** A2 Phase: this step's phaseStep direction (one-shot), and the step whose motor result must still be read. */
   private phaseDir: { x: number; z: number } | null = null;
   private phasePending: { from: Vec3; dir: Vec3; gapOk: boolean; time: number } | null = null;
@@ -491,7 +498,10 @@ export class PlayerCombat implements PlayerCombatModule {
       lockOn: this.lock.target ? (this.lockUnseen && this.lockSeen ? { ...this.lockSeen } : chestOf(this.lock.target)) : null,
       throwTarget: this.throwTargetNow,
       abilities: this.ab.views(),
-    };
+      // A9 (proposed HudView fields): Fire's charge while R is held, and the attack rate (2 in Berserk)
+      ...(this.casting?.holding ? { fireCharge: this.fireChargeView() } : {}),
+      ...(this.attackRate() !== 1 ? { attackRate: this.attackRate() } : {}),
+    } as CombatHud & { affordances: ControlCue[] };
   }
 
   // ---- V3 abilities (PlayerCombatModule's optional seam)
@@ -633,7 +643,7 @@ export class PlayerCombat implements PlayerCombatModule {
         this.regenT = 0;
       }
     } else this.regenT = 0;
-    this.throwCd = Math.max(0, this.throwCd - dt);
+    this.throwCd = Math.max(0, this.throwCd - dt * this.attackRate());
     if (this.carryAttack) this.carryAttack = false;
     else this.buffer = Math.max(0, this.buffer - dt);
     this.heavyBuffer = input.pressed.heavy ? COMBAT.attackBuffer : Math.max(0, this.heavyBuffer - dt);
@@ -690,7 +700,7 @@ export class PlayerCombat implements PlayerCombatModule {
         }
       }
     } else if (this.holding) {
-      this.holdT += dt;
+      this.holdT += dt * this.attackRate();
       if (!input.down.attack) {
         this.holding = false;
         this.releasedNow = true;
@@ -715,7 +725,7 @@ export class PlayerCombat implements PlayerCombatModule {
     } else this.lockUnseen = true;
     const a = this.action;
     if (a) {
-      a.t += dt;
+      a.t += dt * (a.kind === 'swipe' || a.kind === 'windup' || a.kind === 'spin' ? this.attackRate() : 1);
       a.first = false;
     }
     // an action in progress dies when the motor leaves the modes that can attack (the real Player also interrupts)
@@ -881,7 +891,9 @@ export class PlayerCombat implements PlayerCombatModule {
     // cast could start now (the same gates as the press: idle, a charge ready, a throwing mode), and it names the
     // FIRST body along the bolt's own path (its speed and radius), cover first → no mark
     const fireNow = !a && !this.casting && this.ab.fireReady() && canThrowIn(motor.mode) && !busy;
-    if (!(throwReady && this.throwPossible) && fireNow && DEPTH.throwAuto) {
+    // A9: while R is HELD (charging) the mark is Fire's — the release goes where it points
+    const fireHeld = !!this.casting?.holding;
+    if (DEPTH.throwAuto && (fireHeld || (!(throwReady && this.throwPossible) && fireNow))) {
       const ft = this.fireTargetAt(ctx, self, motor.center(), ctx.input);
       intended = this.firstBodyOnThrow(ctx, self, motor, ft, true);
     }
@@ -898,7 +910,12 @@ export class PlayerCombat implements PlayerCombatModule {
       const idle = !a && !this.casting;
       if (this.ab.berserkReady()) out.push(CUE_BERSERK);
       if (idle && this.ab.fireReady() && canThrowIn(motor.mode)) out.push(CUE_FIRE);
-      if (idle && (this.ab.stepReady() || this.ab.stillReady())) out.push(CUE_PHASE);
+      // A9: 'fireCharge' — a charged cast is possible (≥ 2 charges: hold R) or one is being held
+      if (this.casting?.holding || (idle && this.ab.fireReady() && this.ab.fireCharges >= 2 - EPS && canThrowIn(motor.mode))) out.push(CUE_FIRE_CHARGE);
+      // the step (free) whenever the motor would take one: off its lockout, and in the air only with air steps left
+      const airLeft = (motor as { airPhaseLeft?: number }).airPhaseLeft;
+      const stepOk = this.ab.stepReady() && this.stepLockoutOver() && (motor.grounded || airLeft === undefined || airLeft > 0);
+      if (idle && (stepOk || this.ab.stillReady())) out.push(CUE_PHASE);
     }
     return out;
   }
@@ -1022,7 +1039,7 @@ export class PlayerCombat implements PlayerCombatModule {
           if (opensLink(a) && DEPTH.rhythm) {
             this.prevActiveEnd = this.rclock - over;
             // (an opener already forfeited by an early click never shows the cue)
-            this.window = { opens: this.prevActiveEnd + DEPTH.timedWindowStart, closes: this.prevActiveEnd + DEPTH.timedWindowEnd, announced: !!a.linkForfeit };
+            this.window = { opens: this.prevActiveEnd + DEPTH.timedWindowStart / this.attackRate(), closes: this.prevActiveEnd + DEPTH.timedWindowEnd / this.attackRate(), announced: !!a.linkForfeit };
           }
         }
         if (this.last && this.action === a) this.last.whiffed = a.whiffed;
@@ -1194,7 +1211,7 @@ export class PlayerCombat implements PlayerCombatModule {
     a.offBody = body ? { x: motor.pos.x - body.pos.x, y: 0, z: motor.pos.z - body.pos.z } : null;
     if (hit) {
       this.prevActiveEnd = this.rclock;
-      this.window = DEPTH.rhythm ? { opens: this.rclock + DEPTH.timedWindowStart, closes: this.rclock + DEPTH.timedWindowEnd, announced: false } : null;
+      this.window = DEPTH.rhythm ? { opens: this.rclock + DEPTH.timedWindowStart / this.attackRate(), closes: this.rclock + DEPTH.timedWindowEnd / this.attackRate(), announced: false } : null;
     }
   }
 
@@ -1548,7 +1565,7 @@ export class PlayerCombat implements PlayerCombatModule {
       // this swipe's real start by its nominal start-up + active, so a hit-stop freeze during the swing cannot move it —
       // a metronomic player is judged the same whether the blow connects or not
       this.prevActiveEnd = this.rclock + spec.startup + spec.active;
-      this.window = DEPTH.rhythm && index < 2 ? { opens: this.prevActiveEnd + DEPTH.timedWindowStart, closes: this.prevActiveEnd + DEPTH.timedWindowEnd, announced: false } : null;
+      this.window = DEPTH.rhythm && index < 2 ? { opens: this.prevActiveEnd + DEPTH.timedWindowStart / this.attackRate(), closes: this.prevActiveEnd + DEPTH.timedWindowEnd / this.attackRate(), announced: false } : null;
     }
     const dir = forwardFromYaw(yaw);
     const extra: SwipeEventExtra = { rhythm, timed: rhythm === 'timed', riposte: rhythm === 'riposte' };
@@ -1881,6 +1898,7 @@ export class PlayerCombat implements PlayerCombatModule {
       }
       const r = this.stepDrive(ctx, motor, f, a.stepDist, a.stepT, st, a.done, a.stepFrom !== undefined ? a.stepT : a.spec.startup + a.spec.active, a.rhythm === 'riposte' || a.move === 'sprint' ? DEPTH.riposteCurveK : undefined, (v) =>
         t ? (!a.struck && t.alive() && ctx.actors.includes(t) ? stepTowardTarget(self, t, v, ctx.dt) : 0) : v,
+      this.attackRate(),
       );
       if (a.struck || r.finished) a.driving = false;
       a.done += r.v * ctx.dt;
@@ -1901,7 +1919,7 @@ export class PlayerCombat implements PlayerCombatModule {
       if (a.done < dist - 1e-3 && a.t < s.active + STEP_CATCHUP - EPS) {
         if (!onFoot) {
           // an airborne spin (started in the air): its drive as planned, no support to sweep
-          const v = stepVelocity(dist, T, a.t, ctx.dt);
+          const v = stepVelocity(dist, T, a.t, ctx.dt * this.attackRate()) * this.attackRate();
           a.done += v * ctx.dt;
           return { x: f.x * v, z: f.z * v };
         }
@@ -1909,7 +1927,7 @@ export class PlayerCombat implements PlayerCombatModule {
           a.done = dist; // S2: the spin's drive never enters a hazard zone either
           return { x: 0, z: 0 };
         }
-        const r = this.stepDrive(ctx, motor, f, dist, T, a.t, a.done, s.active, undefined, (v) => v);
+        const r = this.stepDrive(ctx, motor, f, dist, T, a.t, a.done, s.active, undefined, (v) => v, this.attackRate());
         a.done = r.finished ? dist : a.done + r.v * ctx.dt;
         return { x: f.x * r.v, z: f.z * r.v };
       }
@@ -2028,12 +2046,14 @@ export class PlayerCombat implements PlayerCombatModule {
     lungeEnd: number,
     k: number | undefined,
     cap: (v: number) => number,
+    rate = 1,
   ): { v: number; finished: boolean } {
     const dt = ctx.dt;
     if (dt <= 0) return { v: 0, finished: false };
     const left = dist - done;
     if (left <= 1e-3 || t >= Math.max(T, lungeEnd) + STEP_CATCHUP - EPS) return { v: 0, finished: true };
-    const want = Math.max(0, Math.min(left, stepDisplacement(dist, T, t + dt, k) - done));
+    // (A9 Berserk: the action's clock runs `rate` × this step — the curve is read that far ahead, covered in one step)
+    const want = Math.max(0, Math.min(left, stepDisplacement(dist, T, t + dt * rate, k) - done));
     let v = cap(want / dt);
     let sr = this.supportedRun(ctx, motor, f, v * dt);
     if (sr.slow && v > SHALLOW_SPEED) {
@@ -2284,7 +2304,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const busy = this.action?.kind === 'assassinate' || this.action?.kind === 'plunge';
     let th = this.throwing;
     if (th) {
-      th.t += ctx.dt;
+      th.t += ctx.dt * this.attackRate();
       if (th.released && th.t >= COMBAT.throwAnimTime - EPS) th = this.throwing = null;
     }
     if (input.pressed.throw && !busy && (!th || th.released) && this.ammo > 0 && this.throwCd <= EPS && canThrowIn(motor.mode)) {
@@ -2343,17 +2363,21 @@ export class PlayerCombat implements PlayerCombatModule {
     // A2: its target is picked AT THE PRESS with the throw's eligibility rules — the live lock in sight, else a fresh
     // auto pick (never the shuriken's cached one, whatever the shuriken ammo) — and led at the BOLT's speed
     if (pr.ability2 && idle && this.ab.fireReady() && canThrowIn(motor.mode)) {
-      this.ab.spendFire();
+      // A9: nothing is spent at the press — the charges go on RELEASE (a dodge, a stagger or death cancels for free)
       const origin = motor.center();
       const target = this.fireTargetAt(ctx, self, origin, input);
-      this.casting = { t: 0, dir: this.boltDir(ctx, origin, input, target), target };
+      this.casting = { t: 0, dir: this.boltDir(ctx, origin, input, target), target, holding: true, held: 0, level: 1 };
       this.lastAttackAt = this.clock; // an attack: it ends a still Phase
     }
     // PHASE (F): with the stick → the 6 m step (half a charge); standing still → invisibility (the whole charge)
     if (pr.ability3 && idle && this.ab.unlocked('phase') && this.ab.stillLeft <= 0) {
       const mv = input.move;
       if (Math.hypot(mv.x, mv.y) > ABILITY.phase.stickDeadzone) {
-        if (!this.ab.stepReady()) return;
+        // A9: the step is FREE; the motor enforces stepLockout (mirrored here so a press inside it sends nothing)
+        if (!this.ab.stepReady() || !this.stepLockoutOver()) return;
+        // in the air only while the motor reports air steps left (ABILITY.phase.airSteps per airborne period; absent = unknown)
+        const airLeft = (motor as { airPhaseLeft?: number }).airPhaseLeft;
+        if (!motor.grounded && airLeft !== undefined && airLeft <= 0) return;
         const w = moveDirWorld(input);
         const l = Math.hypot(w.x, w.z) || 1;
         const dir = { x: w.x / l, y: 0, z: w.z / l };
@@ -2393,6 +2417,7 @@ export class PlayerCombat implements PlayerCombatModule {
       return;
     }
     this.ab.spendStep();
+    this.lastStepAt = this.clock;
     const d = this.lastDirective;
     if (d) d.vanish = true;
     if (p.gapOk) {
@@ -2456,14 +2481,32 @@ export class PlayerCombat implements PlayerCombatModule {
   private handleCast(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
     const c = this.casting;
     if (!c) return;
-    c.t += ctx.dt;
-    if (c.t < ABILITY.fire.startup - EPS) return;
+    c.t += ctx.dt * this.attackRate(); // (Berserk: the start-up and the hold run ×2 — level 2 at 0.5 s, level 3 at 0.875 s)
+    const F = ABILITY.fire;
+    // A9 HOLD TO CHARGE: while R stays down the level climbs (levelTimes) up to the charges owned; the press step itself
+    // counts as held (a tap releases on the step after it, or on the press step when no hold is reported)
+    if (c.holding) {
+      const down = !!(ctx.input.down as Record<string, boolean>).ability2;
+      if (down) c.held = c.t;
+      else c.holding = false;
+      c.level = this.fireLevel(c.held);
+    }
+    if (c.holding || c.t < F.startup - EPS) return;
     this.casting = null;
     if (this.ab.stillLeft > 0) {
       this.ab.endStill();
       c.shadow = true;
     }
-    const F = ABILITY.fire;
+    const level = Math.min(c.level, Math.max(1, Math.floor(this.ab.fireCharges + EPS))) as 1 | 2 | 3;
+    const L = F.levels[level - 1];
+    this.ab.spendFire(L.charges);
+    // a TAP keeps the press's target and aim (A2 / A4: the marked enemy at the press is the one hit); a CHARGED release
+    // aims where the mark is at the release (the hold may have turned the camera)
+    if (c.held >= F.levelTimes[0] - EPS) {
+      const o = motor.center();
+      c.target = this.fireTargetAt(ctx, self, o, ctx.input);
+      c.dir = this.boltDir(ctx, o, ctx.input, c.target);
+    }
     const chest = motor.center();
     const t0 = c.target;
     const seen = !!t0 && t0.alive() && ctx.actors.includes(t0) && !bodyless(t0) && ctx.physics.lineOfSight(chest, chestOf(t0));
@@ -2479,13 +2522,51 @@ export class PlayerCombat implements PlayerCombatModule {
       radius: F.boltRadius,
       gravity: 0,
       life: F.range / F.boltSpeed,
+      // A9: the bolt carries its level (ProjectileView.level; projectileImpact level / radius / reach)
+      level,
+      burstRadius: L.burstRadius,
     };
     const shadow = !!c.shadow;
-    const bolt: Shuriken = new Shuriken(ctx.nextId(), spec as never, (cx, at, contact) => this.fireBurst(cx, self, at, shadow, contact, bolt.passedIds()));
+    const bolt: Shuriken = new Shuriken(ctx.nextId(), spec as never, (cx, at, contact) => this.fireBurst(cx, self, at, shadow, contact, bolt.passedIds(), level));
     ctx.spawnProjectile(bolt);
     this.deps.track?.(bolt); // in the kit's projectile registry like every other projectile (cuts, clean-up)
     ctx.events.emit('throw', { ownerId: self.id, projectileId: bolt.id, pos: { ...chest }, vel: { ...spec.vel }, kind: 'fireBolt' });
-    ctx.events.emit('abilityUsed', { ownerId: self.id, id: 'fire', pos: { ...chest }, dir });
+    ctx.events.emit('abilityUsed', { ownerId: self.id, id: 'fire', pos: { ...chest }, dir, level } as never);
+  }
+
+  /** A9: the cast level for `held` seconds of holding R — 2 at levelTimes[0], 3 at levelTimes[1] — capped by charges. */
+  private fireLevel(held: number): 1 | 2 | 3 {
+    const T = ABILITY.fire.levelTimes;
+    const byTime = held >= T[1] - EPS ? 3 : held >= T[0] - EPS ? 2 : 1;
+    return Math.max(1, Math.min(byTime, Math.floor(this.ab.fireCharges + EPS))) as 1 | 2 | 3;
+  }
+
+  /** A9: HudView.fireCharge — the level the release would cast, progress toward the NEXT level (1 at the top level
+   *  the charges allow), and whether R is held. */
+  fireChargeView(): { level: 1 | 2 | 3; progress: number; holding: boolean } {
+    const c = this.casting;
+    if (!c) return { level: 1, progress: 0, holding: false };
+    const T = ABILITY.fire.levelTimes;
+    const max = Math.max(1, Math.min(3, Math.floor(this.ab.fireCharges + EPS)));
+    const level = c.level;
+    const from = level === 1 ? 0 : T[level - 2];
+    const to = level === 3 ? Infinity : T[level - 1];
+    const progress = level >= max ? 1 : clamp((c.held - from) / (to - from), 0, 1);
+    return { level, progress, holding: c.holding };
+  }
+
+  /** A9: may a Phase step be sent now (the motor's stepLockout since the last committed step)? */
+  private stepLockoutOver(): boolean {
+    return this.clock >= this.lastStepAt + ABILITY.phase.stepLockout - EPS;
+  }
+
+  /** A9 BERSERK (user: "Berserk should also up your rate of attack by double" · "Also throws and Fire"): the rate EVERY
+   *  timed part of an attack runs at this step — melee swings, the throw's wind-up and recovery, Fire's start-up, hold
+   *  and cooldown between casts (ABILITY.berserk.attackRate while active). The input buffer, the ammo / charge refills,
+   *  dodges and movement are not attacks: real time. Applied per step, so an attack that crosses Berserk's start or end
+   *  changes pace there. */
+  attackRate(): number {
+    return this.ab.berserkLeft > 0 ? ABILITY.berserk.attackRate : 1;
   }
 
   /**
@@ -2494,14 +2575,16 @@ export class PlayerCombat implements PlayerCombatModule {
    * evaded → the bolt flies on ('evaded'); REFUSED (a receiver that rejects thrown hits) → the bolt is cut — one
    * `deflect`, no burst ('refused'); applied → the burst hits the others.
    */
-  private fireBurst(ctx: SimContext, self: PlayerActor, at: Vec3, shadow: boolean, contact?: Actor, passed: ReadonlySet<number> = new Set()): 'ok' | 'evaded' | 'refused' {
-    const F = ABILITY.fire;
+  private fireBurst(ctx: SimContext, self: PlayerActor, at: Vec3, shadow: boolean, contact?: Actor, passed: ReadonlySet<number> = new Set(), level: 1 | 2 | 3 = 1): 'ok' | 'evaded' | 'refused' {
+    const F = { ...ABILITY.fire, ...ABILITY.fire.levels[level - 1] };
     const mul = shadow ? ABILITY.phase.strikeDamageMul : 1;
     // the bolt's DIRECT target takes `damage` / `poise`; everyone else in the burst the SPLASH values (`splash: true`)
     const hitOf = (t: Actor, direct: boolean): HitInfo =>
       ({
         ...makeHit(self, t, { kind: 'fire', damage: (direct ? F.damage : F.splashDamage) * mul, poiseDamage: direct ? F.poise : F.splashPoise, knockback: F.knockback, from: at, lift: F.lift, heavy: shadow && ABILITY.phase.strikeHeavy }),
         thrown: true,
+        castBreakWeight: F.castBreakWeight, // A9: the burst's weight against a boss's cast (proposed MechanicsHitInfo field)
+        fireLevel: level,
         ...(direct ? {} : { splash: true }),
       }) as HitInfo;
     // (ordinary hit delivery: deliverHit is the sole `deflect` emitter, and Fire never takes the sword's downed bonus)
@@ -2536,7 +2619,14 @@ export class PlayerCombat implements PlayerCombatModule {
       this.phaseDir = null;
     }
     // the cast: an upper-body overlay (like the throw: it never slows a run)
-    if (this.casting && !d.anim) out.anim = { anim: 'cast' as AnimState, time: this.casting.t, progress: clamp(this.casting.t / ABILITY.fire.startup, 0, 1), aim: this.casting.dir };
+    if (this.casting && !d.anim) {
+      // A9: while R is held the cast shows the charge across the hold (CharacterView.charge 0–1 up to level 3's time)
+      const c = this.casting;
+      const charge = c.holding ? clamp(c.held / ABILITY.fire.levelTimes[1], 0, 1) : undefined;
+      out.anim = { anim: 'cast' as AnimState, time: c.t, progress: c.holding ? charge! : clamp(c.t / ABILITY.fire.startup, 0, 1), aim: c.dir, ...(charge !== undefined ? { charge } : {}) };
+      // holding: upper body only — the run is capped at holdSpeedMul × run speed, no sprint
+      if (c.holding) out.maxSpeed = Math.min(out.maxSpeed ?? Infinity, ABILITY.fire.holdSpeedMul * MOVE.runSpeed);
+    }
     void motor;
     return out;
   }
