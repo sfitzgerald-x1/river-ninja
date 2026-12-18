@@ -89,8 +89,8 @@ export const LOCAL = {
   /**
    * Footprint following (review v2.2 B1): during the slide the body's downward speed is extended just enough to
    * reach the NEXT step's real terrain support (max of the centre and the four 0.9 R corners — core's samples), so the
-   * feet never hover a few mm above it on curved slopes. Never faster than this (m/s): a bigger drop is a real
-   * drop-off and the body falls normally.
+   * feet never hover a few mm above it on curved slopes. This bounds only that support-follow EXTENSION (m/s), not the
+   * body's whole vertical velocity: a bigger needed drop is a real drop-off, and the body then falls normally.
    */
   steepFollowMaxVy: 18,
   /** m/s added beyond the exact follow speed so the next step reaches (and is resolved onto) the support. */
@@ -307,6 +307,8 @@ export class Motor implements MotorView {
   private steepS = 0;
   /** Last steep normal slid on, and consecutive frames without steep contact during the slide (hysteresis). */
   private lastSteepN: Vec3 | null = null;
+  /** Horizontal speed the current steep slide was entered with (caps the ground slide out of it). */
+  private steepEntryH = 0;
   private steepMiss = 0;
   /** Recent shoreline: the last grounded pose that was dry and hazard-free (centre of the hazard-return search). */
   shore: Vec3 = { x: 0, y: 0, z: 0 };
@@ -1078,7 +1080,11 @@ export class Motor implements MotorView {
     const sinT = Math.sqrt(1 - ny * ny);
     const down = unitXZ({ x: n.x, y: 0, z: n.z }); // horizontal fall line (the normal leans downhill)
     const side = { x: -down.z, y: 0, z: down.x };
-    if (this.steepS === 0) this.steepS = Math.max(0, dotXZ(this.vel, down)) / Math.max(ny, 0.2); // carry downhill speed in
+    if (this.steepS === 0) {
+      // carry the downhill speed in AS IS (re-review B1: dividing by the normal's y inflated a sprint ×3 on steep faces)
+      this.steepS = Math.max(0, dotXZ(this.vel, down));
+      this.steepEntryH = lenXZ(this.vel);
+    }
     const acc = MOVE.gravity * (sinT - LOCAL.steepFriction * ny) - LOCAL.steepDrag * this.steepS;
     this.steepS = Math.max(0, this.steepS + acc * dt);
     let lateral = dotXZ(this.vel, side);
@@ -1098,6 +1104,14 @@ export class Motor implements MotorView {
       if (vy > -LOCAL.steepFollowMaxVy && vy < 0) this.vel.y = Math.min(this.vel.y, vy - LOCAL.steepFollowMargin);
     }
     if (Math.hypot(this.vel.x, this.vel.z) > 0.3) this.yaw = dampAngle(this.yaw, yawOf(this.vel), MOVE.turnRate, dt); // feet-first down the fall line
+  }
+
+  /** Terminal surface speed of the steep slide on a slope with normal `n` (gravity along it = friction + drag). */
+  private steepTerminal(n: Vec3 | null): number {
+    if (!n) return 0;
+    const ny = clamp(n.y, 0, 1);
+    const sinT = Math.sqrt(1 - ny * ny);
+    return Math.max(0, (MOVE.gravity * (sinT - LOCAL.steepFriction * ny)) / LOCAL.steepDrag);
   }
 
   /** Core's terrain support under a footprint at (x, z): the highest of the centre and the four 0.9 R corners. */
@@ -1187,7 +1201,9 @@ export class Motor implements MotorView {
       if (d.allowParkour && sneakSlide && fromSlide && surfaceSpeed >= MOVE.slideMinSpeed) {
         const dir = unitXZ(this.vel);
         if (lenXZ(dir) > 0) {
-          const sp = Math.max(this.speedXZ(), surfaceSpeed);
+          // hard guard: never faster than the speed the steep slide was entered with or that slope's terminal speed
+          const cap = Math.max(this.steepEntryH, this.steepTerminal(this.lastSteepN));
+          const sp = Math.min(Math.max(this.speedXZ(), surfaceSpeed), cap);
           this.vel.x = dir.x * sp;
           this.vel.z = dir.z * sp;
         }

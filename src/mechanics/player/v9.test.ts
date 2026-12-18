@@ -248,3 +248,82 @@ describe('v2.3 interaction: the slide with the sprint key held / released', () =
     expect(released.pos.z).toBeCloseTo(held.pos.z, 6);
   });
 });
+
+// ---------------------------------------------------------------------------------------------- slide entry speed
+describe('re-review B1: a sprint into a steep slide never multiplies speed (slide entry speed fix)', () => {
+  /** Flat ground to z 10, a slope at `deg` rising to a plateau `h` m high. */
+  const descent = (deg: number, h: number) => (l: Level) => {
+    const g = Math.tan((deg * Math.PI) / 180);
+    l.terrain = terrainFromFn(-30, -10, 0.25, 241, 401, (_x, z) => (z < 10 ? 0 : Math.min(h, (z - 10) * g)));
+    bare(l);
+  };
+  /**
+   * Hold W + X until the steep slide starts, then forward + C through the bottom; press Space on the first ground /
+   * slide tick there. Returns the speed right after that jump and the horizontal distance of the next 0.5 s.
+   */
+  function launch(r: Rig, yaw: number, pre: (i: number) => InputSpec | null = () => null, flatZ: number | null = null) {
+    let phase = 0;
+    let exit = -1;
+    let from: { x: number; z: number } | null = null;
+    let after = 0;
+    let maxSpeed = 0;
+    for (let i = 0; i < 900; i++) {
+      if (phase === 0 && r.p.body.steepSliding) phase = 1;
+      // (a jump or dash that clears a short descent entirely lands on the flat: launch from there all the same)
+      if (phase === 0 && flatZ !== null && r.p.pos.z < flatZ && r.p.motor.grounded) phase = 1;
+      let input: InputSpec;
+      if (phase === 0) input = pre(i) ?? { down: ['forward', 'sprint'], yaw };
+      else if (phase === 1 && (r.p.motor.mode === 'slide' || (r.p.motor.mode === 'ground' && r.p.motor.grounded))) {
+        input = { down: ['forward', 'sneak', 'jump'], pressed: ['jump'], yaw };
+        phase = 2;
+      } else if (phase === 1) input = { down: ['forward', 'sneak'], yaw };
+      else input = { down: ['forward'], yaw };
+      r.step(input);
+      maxSpeed = Math.max(maxSpeed, r.p.body.speedXZ());
+      if (phase === 2 && exit < 0) {
+        exit = r.p.body.speedXZ();
+        from = { x: r.p.pos.x, z: r.p.pos.z };
+      } else if (phase === 2 && from) {
+        after++;
+        if (after === 30) return { exit, dist: Math.hypot(r.p.pos.x - from.x, r.p.pos.z - from.z), maxSpeed };
+      }
+    }
+    throw new Error(`never launched: phase ${phase} at ${JSON.stringify(r.p.pos)} in ${r.p.motor.mode}`);
+  }
+  for (const x of [79.2, 74.6])
+    it(`real valley (${x}, 20, 8.7): sprint into the steep slide, C through the bottom, Space — exit ≤ 16 m/s, ≤ 8.5 m in 0.5 s`, () => {
+      const valley = buildRiverValley();
+      const r = rig({ x, y: 20.002, z: 8.7 }, { yaw: 0, level: (l) => Object.assign(l, valley) });
+      const t = launch(r, 0);
+      console.info(`slide entry repro x ${x}: exit ${t.exit.toFixed(2)} m/s, ${t.dist.toFixed(2)} m in 0.5 s, max ${t.maxSpeed.toFixed(2)} m/s`);
+      expect(t.exit).toBeLessThanOrEqual(16);
+      expect(t.dist).toBeLessThanOrEqual(8.5);
+    });
+  const ENTRIES: [string, (edge: number, r: Rig, yaw: number) => (i: number) => InputSpec | null][] = [
+    ['sprint off the edge', () => () => null],
+    ['a jump into the slope', (edge, r, yaw) => () => (r.p.motor.grounded && r.p.pos.z < edge + 1.2 ? { down: ['forward', 'sprint', 'jump'], pressed: ['jump'], yaw } : null)],
+    ['a double jump into the slope', (edge, r, yaw) => () => {
+      if (r.p.motor.grounded && r.p.pos.z < edge + 1.2) return { down: ['forward', 'sprint', 'jump'], pressed: ['jump'], yaw };
+      if (!r.p.motor.grounded && r.p.vel.y < 0.5 && r.p.body.airJumpAvailable) return { down: ['forward', 'sprint', 'jump'], pressed: ['jump'], yaw };
+      return null;
+    }],
+    ['an air dash into the slope', (edge, r, yaw) => () => {
+      if (r.p.motor.grounded && r.p.pos.z < edge + 1.2) return { down: ['forward', 'sprint', 'jump'], pressed: ['jump'], yaw };
+      if (!r.p.motor.grounded && r.p.vel.y < 1 && r.p.body.airDashAvailable) return { down: ['forward', 'sprint', 'dodge'], pressed: ['dodge'], yaw };
+      return null;
+    }],
+  ];
+  for (const deg of [52, 60, 70])
+    for (const h of [5, 12, 23])
+      it(`${h} m descent at ${deg}°: every entry (sprint / jump / double jump / air dash) + C + Space exits ≤ 16 m/s`, () => {
+        const edge = 10 + h / Math.tan((deg * Math.PI) / 180);
+        const out: string[] = [];
+        for (const [name, mk] of ENTRIES) {
+          const r = rig({ x: 0, y: h, z: edge + 6 }, { yaw: Math.PI, level: descent(deg, h) });
+          const t = launch(r, Math.PI, mk(edge, r, Math.PI), 10);
+          out.push(`${name}: exit ${t.exit.toFixed(2)}`);
+          expect(t.exit, out.join('; ')).toBeLessThanOrEqual(16);
+        }
+        console.info(`slide entry ${h} m at ${deg}°: ${out.join('; ')}`);
+      });
+});
