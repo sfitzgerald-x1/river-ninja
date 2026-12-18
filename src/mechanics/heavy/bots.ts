@@ -1,13 +1,20 @@
 // Scripted player bots for the heavy-samurai measurements (test-only; imported by *.test.ts). Real player + real kit.
+// Every bot works against a GROUP (heavies + blades): it reads the tells of every living enemy, answers the most urgent
+// one (the soonest strike), punishes whichever enemy is open (recovery / stagger / hurt), and retargets after a kill.
+//   spam    — attacks the nearest living enemy every 7 frames, walks in, never dodges
+//   panic   — rolls (seeded direction) the instant ANY tell appears; otherwise mashes like spam
+//   skilled — frame-perfect answers (cleave: sidestep; sweep / shove / blade slash: roll through; thrust / throw: roll
+//             sideways), punishes open enemies (charge spin into a heavy's long recovery, else the combo)
+//   decent  — skilled with a 0.25 s ± 0.04 reaction and 20 % of the tells missed
 import type { Action, Actor, InputState } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { distXZ, norm3, Rng, sub3 } from '../../core/math';
 import type { Player } from '../player';
 import { chestOf, yawToward } from '../shared/targeting';
-import { MOVE } from '../shared/tuning';
-import type { HeavyActor } from './heavy';
-import { at, setupReal, spawn, flatLevel } from './testkit';
+import { HEAVY, MOVE } from '../shared/tuning';
+import { isHeavy, type HeavyActor } from './heavy';
+import { at, flatLevel, setupReal, spawn } from './testkit';
 
 const DT = FIXED_DT;
 
@@ -31,123 +38,159 @@ export interface FightResult {
   damageBy: Record<string, number>;
   staggers: number;
   shoves: number;
-  /** When the heavy fell (s), or null. */
+  /** When the first heavy fell (s), or null. */
   heavyDownAt: number | null;
 }
 
-/** Bot policies: `spam` (attack every 7 frames, never dodges), `skilled` (frame-perfect answers + punishes), `decent`. */
-export type BotKind = 'spam' | 'skilled' | 'decent';
+export type BotKind = 'spam' | 'panic' | 'skilled' | 'decent';
 
 /**
- * One fight of the real player against one heavy (plus optional blades) on flat ground; seed varies the start bearing /
- * distance (and the decent bot's reaction jitter and misses).
+ * One fight of the real player against `heavies` heavies (default 1) and `blades` blades on flat ground; `seed` varies
+ * the start (and the decent bot's reactions / misses, the panic bot's roll directions). Ends when the player or every
+ * enemy is down, or at maxTime.
  */
-export function fight(kind: BotKind, seed: number, opts: { blades?: number; maxTime?: number } = {}): FightResult {
+export function fight(kind: BotKind, seed: number, opts: { heavies?: number; blades?: number; maxTime?: number } = {}): FightResult {
   const rng = new Rng(0x7e57 + seed * 977);
   const bearing = rng.range(-0.6, 0.6);
   const dist = rng.range(4, 6);
-  const heavyAt = at(Math.sin(bearing) * dist, 0, Math.cos(bearing) * dist);
-  const spawns = [spawn(301, heavyAt, bearing + Math.PI)];
-  for (let b = 0; b < (opts.blades ?? 0); b++) spawns.push(spawn(401 + b, at((b ? 3 : -3) + heavyAt.x, 0, heavyAt.z + 1.5), Math.PI, 'blade'));
+  const c = at(Math.sin(bearing) * dist, 0, Math.cos(bearing) * dist);
+  const nh = opts.heavies ?? 1;
+  const spawns = [];
+  for (let k = 0; k < nh; k++) spawns.push(spawn(301 + k, at(c.x + (k - (nh - 1) / 2) * 2.2, 0, c.z + (k % 2) * 1.2), bearing + Math.PI));
+  for (let b = 0; b < (opts.blades ?? 0); b++) spawns.push(spawn(401 + b, at((b ? 3.5 : -3.5) + c.x, 0, c.z + 1.5), Math.PI, 'blade'));
   const w = setupReal(spawns, at(0, 0, 0), flatLevel(), bearing);
   const p = w.player as unknown as Player;
-  const h = w.heavies[0] as HeavyActor;
   w.step();
   for (const e of w.enemies) (e as unknown as { notice(c: unknown, a: unknown, r: string): void }).notice(w.ctx(), { ...p.pos }, 'group');
-  const m = () => p.motor;
   const LEAD = Math.ceil(MOVE.dodgeIFrameStart / DT) + 1;
-  // telegraph tracking (for skilled / decent): when each started, whether the decent bot will miss it, reaction time
-  const tells: { t: number; kind: string; dur: number; enemy: number; miss: boolean; react: number }[] = [];
-  w.sim.events.on('enemyTelegraph', (e) => tells.push({ t: w.sim.time, kind: e.kind, dur: e.duration, enemy: e.enemyId, miss: kind === 'decent' && rng.next() < 0.2, react: kind === 'decent' ? 0.25 + rng.range(-0.04, 0.04) : 0 }));
+  const tells: { t: number; kind: string; dur: number; enemy: number; miss: boolean; react: number; answered: boolean }[] = [];
+  w.sim.events.on('enemyTelegraph', (e) =>
+    tells.push({ t: w.sim.time, kind: e.kind, dur: e.duration, enemy: e.enemyId, miss: kind === 'decent' && rng.next() < 0.2, react: kind === 'decent' ? 0.25 + rng.range(-0.04, 0.04) : 0, answered: false }),
+  );
   let pips = 0;
   w.sim.events.on('playerDamaged', (e) => (pips += e.amount));
+  const heavies = w.heavies as HeavyActor[];
+  const first = heavies[0];
   const damageBy: Record<string, number> = {};
   w.sim.events.on('hit', (e) => {
-    if (e.attackerId !== p.id || e.targetId !== h.id) return;
-    const k = `${h.debug().action}/${e.kind}`;
+    if (e.attackerId !== p.id) return;
+    const t = w.enemies.find((x) => x.id === e.targetId);
+    const k = `${t && isHeavy(t) ? (t as HeavyActor).debug().action : 'blade'}/${e.kind}`;
     damageBy[k] = (damageBy[k] ?? 0) + e.damage;
   });
   let staggers = 0;
-  let heavyDownAt: number | null = null;
-  let prev = h.debug().action;
+  const prevAction = new Map<number, string>();
   let n = 0;
   let holdCharge = 0;
   let lastAtk = -99;
   let sidestepUntil = -1;
   let sideSign = 1;
+  let panicUntil = -1;
+  let panicDir: Action = 'left';
   const maxT = opts.maxTime ?? 60;
+  const living = () => w.enemies.filter((e) => e.alive());
+  const nearest = () => living().sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
+  const isOpen = (e: Actor) => {
+    const a = e.view().anim;
+    return a === 'recover' || a === 'stagger' || a === 'hurt';
+  };
+  const mash = (): InputState => {
+    const t = nearest();
+    if (!t) return scriptedInput([]);
+    const go: Action[] = distXZ(p.pos, t.pos) > 2.0 ? ['forward'] : [];
+    return n % 7 === 0 ? aimed(p, t, go, ['attack']) : aimed(p, t, go);
+  };
   const policy = (): InputState => {
     n++;
     const now = w.sim.time;
-    const d = h.debug();
-    const dist = distXZ(p.pos, h.pos);
-    if (kind === 'spam') {
-      // mash attack every 7 frames at the nearest living enemy (the heavy first), walk in when out of reach, never dodge
-      const t = h.alive() ? h : w.enemies.filter((e) => e.alive()).sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
-      if (!t) return aimed(p, h, []);
-      const go: Action[] = distXZ(p.pos, t.pos) > 2.0 ? ['forward'] : [];
-      if (n % 7 === 0) return aimed(p, t, go, ['attack']);
-      return aimed(p, t, go);
-    }
-    // skilled / decent: answer the heavy's current telegraph (the most recent one of an enemy still winding up)
-    const tell = [...tells].reverse().find((t) => now - t.t < t.dur + 0.3);
-    if (tell && h.alive()) {
-      const left = tell.dur - (now - tell.t);
-      const noticed = !tell.miss && now - tell.t >= tell.react;
-      if (noticed && left > -0.25) {
-        holdCharge = 0;
-        if (tell.kind === 'slam' && left > -0.15) {
-          // cleave: sidestep out of the narrow line
-          if (sidestepUntil < now) {
-            sidestepUntil = now + left + 0.15;
-            sideSign = n % 2 ? 1 : -1;
-          }
-          return aimed(p, h, [sideSign > 0 ? 'right' : 'left']);
-        }
-        if ((tell.kind === 'sweep' || tell.kind === 'slash') && left <= LEAD * DT && left > 0 && m().mode !== 'dodge') return aimed(p, h, ['forward'], ['dodge']); // roll through
-        if (tell.kind === 'thrust' && left <= LEAD * DT && left > 0 && m().mode !== 'dodge') return aimed(p, h, ['right'], ['dodge']); // roll sideways
-        if (left > 0) return aimed(p, h, dist < 3 ? ['back'] : []);
+    if (kind === 'spam') return mash();
+    if (kind === 'panic') {
+      const fresh = tells.find((t) => !t.answered && now - t.t < t.dur);
+      if (fresh) {
+        fresh.answered = true;
+        panicDir = (['left', 'right', 'back', 'forward'] as Action[])[Math.floor(rng.next() * 4)];
+        panicUntil = now + 0.05;
+        const t = nearest();
+        return t ? aimed(p, t, [panicDir], ['dodge']) : scriptedInput([panicDir], ['dodge']);
       }
+      if (now < panicUntil) {
+        const t = nearest();
+        return t ? aimed(p, t, [panicDir]) : scriptedInput([panicDir]);
+      }
+      return mash();
     }
-    // punish windows: recovery and stagger; else keep a respectful distance (just outside its reach)
-    const open = d.action === 'recover' || d.action === 'stagger';
+    // skilled / decent: the most urgent tell of a living enemy (soonest strike) that this bot noticed
+    const urgent = tells
+      .filter((t) => {
+        const e = w.enemies.find((x) => x.id === t.enemy);
+        return !!e && e.alive() && !t.miss && now - t.t >= t.react && now - t.t < t.dur + 0.3;
+      })
+      .sort((a, b) => a.t + a.dur - (b.t + b.dur))[0];
+    if (urgent) {
+      const owner = w.enemies.find((x) => x.id === urgent.enemy)!;
+      const left = urgent.dur - (now - urgent.t);
+      holdCharge = 0;
+      if (urgent.kind === 'slam' && left > -0.15) {
+        if (sidestepUntil < now) {
+          sidestepUntil = now + left + 0.15;
+          sideSign = n % 2 ? 1 : -1;
+        }
+        return aimed(p, owner, [sideSign > 0 ? 'right' : 'left']);
+      }
+      const dodging = p.motor.mode === 'dodge';
+      if ((urgent.kind === 'sweep' || urgent.kind === 'slash') && left <= LEAD * DT && left > 0 && !dodging) return aimed(p, owner, ['forward'], ['dodge']);
+      if ((urgent.kind === 'thrust' || urgent.kind === 'throw' || urgent.kind === 'shoot') && left <= LEAD * DT && left > 0 && !dodging) return aimed(p, owner, ['right'], ['dodge']);
+      if (left > 0) return aimed(p, owner, distXZ(p.pos, owner.pos) < 3 ? ['back'] : []);
+    }
+    // punish: the nearest OPEN enemy; else keep a respectful distance from the nearest one
+    const open = living()
+      .filter(isOpen)
+      .sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
     if (open) {
-      if (dist > 1.9) return aimed(p, h, ['forward']);
-      // charge-spin to break poise when the window is long enough (a cleave's recovery / a fresh stagger), else combo
-      const left = d.action === 'stagger' ? 1.6 - d.actionT : (d.attack === 'cleave' ? 1.3 : d.attack === 'thrust' ? 1.1 : 1.0) - d.actionT;
-      if (holdCharge > 0) {
-        holdCharge += DT;
-        if (holdCharge >= 0.95 || left < 0.25) {
-          holdCharge = 0;
-          return aimed(p, h, []);
+      const dist = distXZ(p.pos, open.pos);
+      if (dist > 1.9) return aimed(p, open, ['forward']);
+      if (isHeavy(open)) {
+        const d = (open as HeavyActor).debug();
+        const left = d.action === 'stagger' ? HEAVY.staggerTime - d.actionT : (d.attack === 'cleave' ? HEAVY.cleave.recover : d.attack === 'thrust' ? HEAVY.thrust.recover : HEAVY.sweep.recover) - d.actionT;
+        if (holdCharge > 0) {
+          holdCharge += DT;
+          if (holdCharge >= 0.95 || left < 0.25) {
+            holdCharge = 0;
+            return aimed(p, open, []);
+          }
+          return aimed(p, open, ['attack']);
         }
-        return aimed(p, h, ['attack']);
-      }
-      if (d.action === 'recover' && d.poise <= 40 && left >= 1.1) {
-        holdCharge = DT;
-        return aimed(p, h, ['attack'], ['attack']);
+        if (d.action === 'recover' && d.poise <= 40 && left >= 1.1) {
+          holdCharge = DT;
+          return aimed(p, open, ['attack'], ['attack']);
+        }
       }
       if (n - lastAtk >= 9) {
         lastAtk = n;
-        return aimed(p, h, [], ['attack']);
+        return aimed(p, open, [], ['attack']);
       }
-      return aimed(p, h, []);
+      return aimed(p, open, []);
     }
     holdCharge = 0;
-    if (dist > 3.0) return aimed(p, h, ['forward']);
-    if (dist < 2.4) return aimed(p, h, ['back']);
-    return aimed(p, h, []);
+    const t = nearest();
+    if (!t) return scriptedInput([]);
+    const dist = distXZ(p.pos, t.pos);
+    if (dist > 3.0) return aimed(p, t, ['forward']);
+    if (dist < 2.4) return aimed(p, t, ['back']);
+    return aimed(p, t, []);
   };
   let t = 0;
-  // the fight lasts until the player or EVERY enemy is down
-  for (let k = 0; k < Math.round(maxT / DT) && w.enemies.some((e) => e.alive()) && p.alive(); k++) {
+  let heavyDownAt: number | null = null;
+  for (let k = 0; k < Math.round(maxT / DT) && living().length > 0 && p.alive(); k++) {
     w.step(policy());
     t += DT;
-    const a = h.debug().action;
-    if (a === 'stagger' && prev !== 'stagger') staggers++;
-    if (heavyDownAt === null && !h.alive()) heavyDownAt = t;
-    prev = a;
+    for (const h of heavies) {
+      const a = h.debug().action;
+      if (a === 'stagger' && prevAction.get(h.id) !== 'stagger') staggers++;
+      prevAction.set(h.id, a);
+    }
+    if (heavyDownAt === null && heavies.some((h) => !h.alive())) heavyDownAt = t;
   }
-  const shoves = w.events('enemyTelegraph', (e) => e.kind === 'slash' && e.enemyId === h.id).length;
-  return { won: !w.enemies.some((e) => e.alive()), died: !p.alive(), t, pipsLost: pips, heavyHp: h.hp(), damageBy, staggers, shoves, heavyDownAt };
+  const shoves = w.events('enemyTelegraph', (e) => e.kind === 'slash' && heavies.some((h) => h.id === e.enemyId)).length;
+  return { won: living().length === 0, died: !p.alive(), t, pipsLost: pips, heavyHp: first.hp(), damageBy, staggers, shoves, heavyDownAt };
 }
