@@ -21,6 +21,7 @@ export class Scarf {
   private fw = new T.Vector3();
   private right = new T.Vector3();
   private capeFront = new T.Vector3();
+  private capeBack: number | undefined;
   private slipstream = 0;
   private fresh = true;
   private gustPhase = 0;
@@ -139,12 +140,11 @@ export class Scarf {
   }
   update(v: CharacterView, neck: T.Vector3, yaw: number, dt: number, time: number, floor?: T.Plane) {
     // Cloth lags turns, but the back of the armour follows the actor.
-    const master = this.cape && v.boss === 'shogun';
-    let back = 0;
-    if (master) {
+    this.capeBack = undefined;
+    if (this.cape && v.boss === 'shogun') {
       this.capeFront.set(Math.sin(yaw), 0, Math.cos(yaw));
       // The airborne wrist trails the shoulder before the spawn salute.
-      back = this.delta.subVectors(v.pos, neck).dot(this.capeFront) - (v.anim === 'fall' ? 0.35 : 0.204);
+      this.capeBack = this.delta.subVectors(v.pos, neck).dot(this.capeFront) - (v.anim === 'fall' ? 0.35 : 0.204);
       this.slipstream = damp(this.slipstream, v.anim === 'rush' ? 1 : 0, v.anim === 'rush' ? 28 : 6, dt);
     }
     yaw += this.turnLag;
@@ -337,8 +337,8 @@ export class Scarf {
         // Braking a rush can send the free end past the hilt. Keep each
         // vertical section behind the cuirass, with room for the folds to
         // trail instead of piling every section onto the same plane.
-        if (master) {
-          const clearance = back - u * (1.24 + 1.02 * this.slipstream);
+        if (this.capeBack !== undefined) {
+          const clearance = this.capeBack - u * (1.24 + 1.02 * this.slipstream);
           p.addScaledVector(this.capeFront, Math.min(0, clearance - p.dot(this.capeFront)));
           p.y = clamp(p.y, -0.14 - u * 0.52, 0.14 + u * 0.47);
         }
