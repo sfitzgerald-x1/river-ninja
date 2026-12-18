@@ -32,7 +32,8 @@ function list(names: string[]): string {
 /** ▰▰▱▱ — bosses down out of the run's four. */
 const bossBar = (n: number): string => '▰'.repeat(n) + '▱'.repeat(Math.max(0, BOSS_ORDER.length - n));
 
-/** The post text for a finished run (X adds the game link after it). Kept well under 280 characters with the link. */
+/** The post text for a finished run, WITHOUT the link (shareIntentUrl puts the link on its own last line). Kept well under
+ *  280 characters with the link. */
 export function shareText(r: RunResult): string {
   const kills = `${r.kills} ${r.kills === 1 ? 'kill' : 'kills'}`;
   const time = formatRunTime(r.time);
@@ -42,7 +43,6 @@ export function shareText(r: RunResult): string {
       '',
       `${bossBar(BOSS_ORDER.length)} ${BOSS_ORDER.length}/${BOSS_ORDER.length} bosses · ${kills} · not one death`,
       'One life. Can you beat my time?',
-      '#RiverNinja',
     ].join('\n');
   const down = BOSS_ORDER.slice(0, r.bosses).map((b) => mid(BOSS_NAMES[b]));
   const next = mid(BOSS_NAMES[BOSS_ORDER[Math.min(r.bosses, BOSS_ORDER.length - 1)]]);
@@ -54,13 +54,13 @@ export function shareText(r: RunResult): string {
     '',
     `${bossBar(r.bosses)} ${r.bosses}/${BOSS_ORDER.length} bosses · ${kills} · ${time}`,
     'One life up the valley. Can you reach the Shogun?',
-    '#RiverNinja',
   ].join('\n');
 }
 
 /** X (Twitter) web intent for the post: text + a link to the game. */
 export function shareIntentUrl(r: RunResult, gameUrl: string): string {
-  const q = new URLSearchParams({ text: shareText(r), url: gameUrl });
+  // The link goes in the text as its own last line (the intent's `url` parameter would put it at X's chosen spot).
+  const q = new URLSearchParams({ text: gameUrl ? `${shareText(r)}\n\n${gameUrl}` : shareText(r) });
   return `https://x.com/intent/post?${q.toString()}`;
 }
 

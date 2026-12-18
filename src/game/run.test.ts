@@ -43,7 +43,8 @@ describe('RunTracker (four-boss run, share to X)', () => {
     expect(ends).toHaveLength(1);
     const u = new URL(v.shareUrl!);
     expect(u.origin + u.pathname).toBe('https://x.com/intent/post');
-    expect(u.searchParams.get('url')).toBe(GAME);
+    expect(u.searchParams.get('url')).toBeNull();
+    expect(u.searchParams.get('text')!.split('\n').at(-1)).toBe(GAME); // the link is the bottom row
     expect(u.searchParams.get('text')).toContain('7:42.3');
     expect(u.searchParams.get('text')).toContain('58 kills');
     t.step(5);
@@ -60,7 +61,7 @@ describe('RunTracker (four-boss run, share to X)', () => {
     const text = shareText(v.result!);
     expect(text).toContain('I cut down the Bandit King, then the road to the Dragon Empress claimed me.');
     expect(text).toContain('▰▱▱▱ 1/4 bosses · 1 kill · 1:30.0');
-    expect(text).toContain('#RiverNinja');
+    expect(text).not.toContain('#');
     kill(bus); // nothing counts after the end
     expect(t.view().kills).toBe(1);
   });
@@ -99,7 +100,9 @@ describe('RunTracker (four-boss run, share to X)', () => {
     expect(formatRunTime(9.99)).toBe('0:10.0');
     expect(formatRunTime(59.99)).toBe('1:00.0');
     const url = shareIntentUrl({ time: 30, kills: 2, bosses: 4, completed: true, at: 0 }, 'https://a.test/?x=1&y=2');
-    expect(new URL(url).searchParams.get('url')).toBe('https://a.test/?x=1&y=2');
+    const posted = new URL(url).searchParams.get('text')!;
+    expect(posted.endsWith('\n\nhttps://a.test/?x=1&y=2')).toBe(true); // the link is the bottom row
+    expect(new URL(url).searchParams.get('url')).toBeNull();
   });
 
   it('share copy: tells the story of the run, scores it, and stays under 280 characters with the link', () => {
