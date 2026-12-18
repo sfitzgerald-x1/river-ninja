@@ -19,8 +19,10 @@ import { terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
 import type { EnemyActor, EnemyDeps } from '../shared/enemy';
 import type { PlayerActor, PlayerOptions } from '../shared/player';
+import { makeHit } from '../shared/damage';
 import { chestOf } from '../shared/targeting';
-import { COMBAT, KNOCKDOWN, MOVE, NINJA, PLAYER, STROKES } from '../shared/tuning';
+import { finishable } from './reward';
+import { ABILITY, COMBAT, KNOCKDOWN, MOVE, NINJA, PLAYER, STROKES } from '../shared/tuning';
 import { DEPTH, swipeTiming, type DepthConfig, type SwipeRhythm } from './depth';
 import { createCombatKit } from './kit';
 
@@ -188,7 +190,8 @@ export const decentBot =
     return (s) => {
       for (const e of s.events) if (e.type === 'swipe' && e.p.ownerId === s.me.id) lastSwipe = { t: e.time, idx: e.p.comboIndex as number, rhythm: e.p.rhythm as SwipeRhythm | undefined };
       for (const n of s.enemies) {
-        if (n.anim === 'windup' && prev.get(n.id) !== 'windup' && s.dist(n) < 3.2 && rng.next() >= 0.2) planned.push(s.t + 0.25);
+        // (plan §11.17: a tell — 0.25 ± 0.04 s, 20 % missed; the 0–3 frames come from the fight's seeded reaction delay)
+        if (n.anim === 'windup' && prev.get(n.id) !== 'windup' && s.dist(n) < 3.2 && rng.next() >= 0.2) planned.push(s.t + 0.25 + (rng.next() * 2 - 1) * 0.04);
         prev.set(n.id, n.anim);
       }
       const near = nearest(s);
@@ -816,6 +819,177 @@ export const berserkMashBot: BotMaker = (rng) => {
   };
 };
 
+// ---------------------------------------------------------------------------------------------- A9 kit bots
+const FIRE_LV = ABILITY.fire.levelTimes;
+/** Is Berserk running (the HUD's `active`)? (abReady is null while it runs: it reads "ready to press".) */
+const berserking = (s: BotSense): boolean => !!s.abilities?.find((a) => a.id === 'berserk')?.active;
+/** (diagnostics) Fire holds started and released by the A9 bots in this process. */
+export const holdStats = { started: 0, released: 0 };
+/** A9 FIRE-HOLD MASHER: SPAM, and with 3 Fire charges and a PACK (≥ 2 enemies within 4 m of the nearest) it holds R to
+ *  level 3 (until the hold passes levelTimes[1]) and releases into it; Berserk when ready. */
+export const fireHoldMashBot: BotMaker = (rng) => {
+  const spam = spamBot(rng);
+  let holdFrom = -Infinity;
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return spam(s);
+    const fire = abReady(s, 'fire');
+    if (holdFrom > -Infinity) {
+      const rate = berserking(s) ? ABILITY.berserk.attackRate : 1;
+      if ((s.t - holdFrom) * rate < FIRE_LV[1] + 0.05) return s.aim(s.chest(near), ['ability2']);
+      holdFrom = -Infinity;
+      holdStats.released++;
+      return s.aim(s.chest(near)); // release
+    }
+    const i = spam(s);
+    if (abReady(s, 'berserk') && s.dist(near) < 5) press(i, 'ability1');
+    const pack = s.enemies.filter((n) => Math.hypot(n.pos.x - near.pos.x, n.pos.z - near.pos.z) < 4).length >= 2;
+    if (fire && (fire.charges ?? 0) >= 3 && pack) {
+      holdFrom = s.t;
+      holdStats.started++;
+      return s.aim(s.chest(near), ['ability2'], ['ability2']);
+    }
+    return i;
+  };
+};
+/** A9: X, then spam E (a throw every step) on top of SPAM — throws at ×2 in Berserk. */
+export const berserkThrowSpamBot: BotMaker = (rng) => {
+  const spam = spamBot(rng);
+  return (s) => {
+    const i = spam(s);
+    const near = nearest(s);
+    if (!near) return i;
+    if (abReady(s, 'berserk') && s.dist(near) < 8) press(i, 'ability1');
+    press(i, 'throw');
+    return i;
+  };
+};
+/** A9: X, then spam R taps (three in ~0.75 s in Berserk) on top of SPAM; a level-3 hold if 3 charges are back. */
+export const berserkFireSpamBot: BotMaker = (rng) => {
+  const spam = spamBot(rng);
+  const hold = fireHoldMashBot(rng);
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return spam(s);
+    const fire = abReady(s, 'fire');
+    if ((fire?.charges ?? 0) >= 3 && !berserking(s)) return hold(s);
+    const i = spam(s);
+    if (abReady(s, 'berserk') && s.dist(near) < 8) press(i, 'ability1');
+    if (fire && s.t * 60 % 2 < 1) press(i, 'ability2'); // a tap on alternate steps (released on the next)
+    return i;
+  };
+};
+/** A9 STEP-SPAM: SPAM with a free Phase step sideways on every visible tell and whenever the lockout allows. */
+export const stepSpamBot: BotMaker = (rng) => {
+  const spam = spamBot(rng);
+  let lastStep = -Infinity;
+  return (s) => {
+    const i = spam(s);
+    const near = nearest(s);
+    if (!near) return i;
+    const tell = s.enemies.some((n) => n.anim === 'windup' && s.dist(n) < 4);
+    if (s.t - lastStep >= ABILITY.phase.stepLockout && (tell || rng.next() < 0.5)) {
+      lastStep = s.t;
+      (i.down as Record<string, boolean>).left = true;
+      i.move = { x: -1, y: 0 };
+      press(i, 'ability3');
+    }
+    return i;
+  };
+};
+
+// ---------------------------------------------------------------------------------------------- A10 reward bots
+/** A10 MASHER: the attack button every 4 frames whenever an enemy is within 3.5 m (a finisher whenever the prompt
+ *  shows: the button IS the finisher there). */
+export const mash4Bot: BotMaker = () => {
+  let lastPress = -Infinity;
+  return (s) => {
+    const near = nearest(s);
+    if (!near) return emptyInput();
+    const press = s.dist(near) <= 3.5 && s.t - lastPress >= 4 * FIXED_DT - 1e-9;
+    if (press) lastPress = s.t;
+    return approach(s, near, press ? ['attack'] : []);
+  };
+};
+/** A10 FINISHER FISHER: fights only to create and take finishers — the heavy to break an enemy, the button on the
+ *  'Finish' prompt at once; otherwise keeps 3 m off and dodges tells (decent timing). */
+export const finisherFisherBot: BotMaker = (rng) => withLaunchFinish(decentNoSwing(rng), (s, near) => s.dist(near) < 2.2 && !THREAT.has(near.anim))(rng);
+/** (the fisher's base: decent's dodging and approach, never a swing of its own) */
+const decentNoSwing = (rng: Rng): BotMaker => {
+  const decent = decentBot(NO_RHYTHM)(rng);
+  return () => (s) => {
+    const i = decent(s);
+    (i.pressed as Record<string, boolean>).attack = false;
+    return i;
+  };
+};
+/**
+ * A10: wrap a bot with THE LAUNCHER → FINISHER play: when `start(s, near)` holds it opens with light, light, heavy (the
+ * launcher: the window the bot itself opened is anticipated — plan §11.17) and presses the button on the 'Finish'
+ * prompt (out of the launcher's recovery, REWARD.finisher.cancelsRecovery); any 'Finish' prompt is always taken.
+ */
+export const withLaunchFinish =
+  (inner: BotMaker, start: (s: BotSense, near: CharacterView) => boolean): BotMaker =>
+  (rng) => {
+    const bot = inner(rng);
+    let phase = 0; // 0 idle · 1 light one sent · 2 light two sent · 3 launcher sent (waiting for the prompt)
+    let at = -Infinity;
+    let lights = 0;
+    return (s) => {
+      for (const e of s.events) if (e.type === 'swipe' && e.p.ownerId === s.me.id && phase > 0 && phase < 3) lights = Math.max(lights, (e.p.comboIndex as number) + 1);
+      const near = nearest(s);
+      if (!near) {
+        phase = 0;
+        return bot(s);
+      }
+      if (s.prompt === 'Finish') {
+        phase = 0;
+        return s.aim(s.chest(near), [], ['attack']);
+      }
+      if (phase === 0 && start(s, near)) {
+        phase = 1;
+        at = s.t;
+        lights = 0;
+        return s.aim(s.chest(near), [], ['attack']);
+      }
+      if (phase === 1 && lights >= 1 && s.t - at >= 0.26) {
+        phase = 2;
+        at = s.t;
+        return s.aim(s.chest(near), [], ['attack']);
+      }
+      if (phase === 2 && lights >= 2 && s.t - at >= 0.26) {
+        phase = 3;
+        at = s.t;
+        return s.aim(s.chest(near), [], ['heavy']);
+      }
+      if (phase > 0 && s.t - at > 1.4) phase = 0; // (the string fell apart: back to the inner bot)
+      if (phase > 0) return s.aim(s.chest(near));
+      return bot(s);
+    };
+  };
+/** A10: the bench standard's finisher play for decent / skilled / the streak holder — at ≤ 3 pips, a target ALONE within
+ *  reach (no other enemy within 4 m of it), not winding up: launcher → finisher. */
+export const lowHpLoneTarget = (s: BotSense, near: CharacterView): boolean =>
+  s.hp <= 3 && s.dist(near) < 2.2 && !THREAT.has(near.anim) && s.enemies.filter((n) => n !== near && Math.hypot(n.pos.x - near.pos.x, n.pos.z - near.pos.z) < 4).length === 0;
+/** A10 STREAK HOLDER: decent with everything, takes every finisher, and while holding a tier backs off from two or more
+ *  enemies within 3 m (safety first: the streak ends only when hit). */
+export const streakHolderBot: BotMaker = (rng) => {
+  const inner = withLaunchFinish(withAbilities(decentBot(NO_RHYTHM)), lowHpLoneTarget)(rng);
+  let streak = 0;
+  return (s) => {
+    for (const e of s.events) {
+      if ((e.type as string) === 'streak') streak = e.p.count as number;
+    }
+    const near = nearest(s);
+    if (!near) return inner(s);
+    if (s.prompt === 'Finish') return s.aim(s.chest(near), [], ['attack']);
+    const crowd = s.enemies.filter((n) => s.dist(n) < 3).length;
+    if (streak >= REWARD_TIER1 && crowd >= 2) return s.aim(s.chest(near), ['back']);
+    return inner(s);
+  };
+};
+const REWARD_TIER1 = 3;
+
 /**
  * BERSERK → MASH → PHASE AWAY → FIRE (the abilities reviewer's loop): X when ready and mash while it lasts; when it
  * ends, a Phase step straight back (half a charge) and Ink Fire at the nearest; mash again in between. Never dodges.
@@ -994,6 +1168,12 @@ export interface FightOpts {
   vary?: boolean;
   /** With `vary`: the largest reaction delay in frames (default REACT_MAX = 3; the skilled bot leads its rolls for it). */
   reactMax?: number;
+  /** A10 SNEAK: the first squad is NOT alerted at the start (a camp: guards facing its centre, unaware). */
+  unaware?: boolean;
+  /** A10: the player starts with this many pips. */
+  startHp?: number;
+  /** A10 SNEAK: every guard of the first squad faces this yaw (a camp looking away from the approach). */
+  campYaw?: number;
 }
 
 export interface FightResult {
@@ -1023,6 +1203,12 @@ export interface FightResult {
   /** V3: Phase steps taken, and how many of them the motor refused (snapResult 'blocked' → refunded). */
   phaseSteps?: number;
   phaseBlocked?: number;
+  /** A9: damage dealt by source. */
+  damage?: { melee: number; shuriken: number; fire: number };
+  /** A10: the reward's numbers. */
+  reward?: RewardStats;
+  /** A10: the player's pips at the end of the fight. */
+  hpEnd?: number;
 }
 
 export function fight(o: FightOpts): FightResult {
@@ -1056,7 +1242,7 @@ export function fight(o: FightOpts): FightResult {
       // (vary: a point in a 0.75 m disc around the ring slot, from the seed)
       const jr = o.vary ? 0.75 * Math.sqrt(vrng.next()) : 0;
       const ja = o.vary ? vrng.next() * 2 * Math.PI : 0;
-      const spawn: EnemySpawn = { id: 960 + w * 20 + k, kind: 'ninja', pos: { x: at.x + Math.sin(a) * radius + Math.sin(ja) * jr, y: 0, z: at.z + Math.cos(a) * radius + Math.cos(ja) * jr }, yaw: a + Math.PI, groupId: 10 + w };
+      const spawn: EnemySpawn = { id: 960 + w * 20 + k, kind: 'ninja', pos: { x: at.x + Math.sin(a) * radius + Math.sin(ja) * jr, y: 0, z: at.z + Math.cos(a) * radius + Math.cos(ja) * jr }, yaw: w === 0 && o.campYaw !== undefined ? o.campYaw : a + Math.PI, groupId: 10 + w };
       const make = o.enemyAt ? o.enemyAt(k) : o.enemy;
       const e = make(spawn, level, { shuriken: kit.shuriken });
       enemies.push(e);
@@ -1068,7 +1254,12 @@ export function fight(o: FightOpts): FightResult {
   const ctx = () => sim.context(emptyInput(), FIXED_DT);
   for (let i = 0; i < 12; i++) sim.step(emptyInput(), FIXED_DT);
   const alertAt = sim.time;
-  for (const e of enemies) e.notice(ctx(), player.pos, 'group');
+  if (!o.unaware) for (const e of enemies) e.notice(ctx(), player.pos, 'group');
+  if (o.startHp !== undefined) {
+    const from = { id: 9999, pos: { x: player.pos.x + 30, y: 0, z: player.pos.z - 30 } };
+    player.receiveHit(makeHit(from, player, { kind: 'enemySlash', damage: Math.max(0, player.maxHp() - o.startHp), knockback: 0, heavy: false }), ctx());
+    for (let i = 0; i < Math.round(1.2 / FIXED_DT); i++) sim.step(emptyInput(), FIXED_DT);
+  }
   const waves = o.waves ?? 1;
   let waveNo = 0;
   let gapLeft = -1;
@@ -1130,6 +1321,8 @@ export function fight(o: FightOpts): FightResult {
     sim.step(queued.length > reactFrames ? queued.shift()! : emptyInput(), FIXED_DT);
   }
   if (!died && clear < 0 && !enemies.some((e) => e.alive())) clear = sim.time - alertAt;
+  // (A10: a few more steps so combat books the LAST kill — the streak, the spill, a heal — the clear time is taken)
+  if (!died) for (let i = 0; i < 3; i++) sim.step(emptyInput(), FIXED_DT);
   const pid = player.id;
   const swipes = log.filter((e) => e.type === 'swipe' && e.p.ownerId === pid);
   // (every blade stroke counts: swipes, the heavy / launcher, the sprint / slide attack — not shurikens, drops or spins)
@@ -1161,7 +1354,69 @@ export function fight(o: FightOpts): FightResult {
     phaseSteps: log.filter((e) => (e.type as string) === 'abilityUsed' && e.p.id === 'phase' && !!e.p.to).length,
     phaseBlocked: (kit.combat as unknown as { ab: { stepsRefunded: number } }).ab.stepsRefunded,
     phaseUses: log.filter((e) => (e.type as string) === 'abilityUsed' && e.p.id === 'phase' && !e.p.to).length,
+    damage: damageBySource(log, pid),
+    reward: rewardStats(log, pid, sim.time),
+    hpEnd: player.alive() ? player.hp() : 0,
   };
+}
+
+/** A10: the reward's numbers for one fight / gauntlet, from the events. */
+export interface RewardStats {
+  finishers: number;
+  healed: { finisher: number; boss: number; assassination: number };
+  /** Kills by how (playerKill.how). */
+  kills: { hit: number; finisher: number; assassination: number; thrown: number; fire: number };
+  spill: { fire: number; phase: number; berserk: number };
+  bestStreak: number;
+  maxTier: number;
+  /** Seconds spent at tier ≥ 1, ≥ 2 and 3. */
+  tierTime: [number, number, number];
+}
+export function rewardStats(log: readonly { type: string; p: Record<string, unknown>; time: number }[], pid: number, end: number): RewardStats {
+  const out: RewardStats = { finishers: 0, healed: { finisher: 0, boss: 0, assassination: 0 }, kills: { hit: 0, finisher: 0, assassination: 0, thrown: 0, fire: 0 }, spill: { fire: 0, phase: 0, berserk: 0 }, bestStreak: 0, maxTier: 0, tierTime: [0, 0, 0] };
+  let tier = 0;
+  let since = 0;
+  const close = (t: number) => {
+    for (let k = 1; k <= 3; k++) if (tier >= k) out.tierTime[k - 1] += t - since;
+    since = t;
+  };
+  for (const e of log) {
+    const t = e.type as string;
+    if (t === 'finisher' && e.p.attackerId === pid) out.finishers++;
+    else if (t === 'heal') {
+      if (e.p.source === 'boss') out.healed.boss += e.p.amount as number;
+      else if (e.p.source === 'assassination') out.healed.assassination += e.p.amount as number;
+      else out.healed.finisher += e.p.amount as number;
+    } else if (t === 'playerKill') {
+      const how = e.p.how as keyof RewardStats['kills'];
+      if (how in out.kills) out.kills[how]++;
+    } else if (t === 'inkSpill') {
+      out.spill.fire += e.p.fire as number;
+      out.spill.phase += e.p.phase as number;
+      out.spill.berserk += e.p.berserk as number;
+    } else if (t === 'streak') {
+      close(e.time);
+      tier = e.p.tier as number;
+      out.maxTier = Math.max(out.maxTier, tier);
+      out.bestStreak = Math.max(out.bestStreak, e.p.count as number);
+    }
+  }
+  close(end);
+  return out;
+}
+
+/** A9: the player's damage dealt by source (hit events): melee (sword, drop, assassination), shuriken, Fire. */
+export function damageBySource(log: readonly { type: string; p: Record<string, unknown> }[], pid: number): { melee: number; shuriken: number; fire: number } {
+  const out = { melee: 0, shuriken: 0, fire: 0 };
+  for (const e of log) {
+    if (e.type !== 'hit' || e.p.attackerId !== pid) continue;
+    const k = e.p.kind as string;
+    const d = e.p.damage as number;
+    if (k === 'fire') out.fire += d;
+    else if (k === 'shuriken') out.shuriken += d;
+    else out.melee += d;
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------------------------------------ layouts & tables
@@ -1223,6 +1478,11 @@ export interface GauntletOpts {
   reactMax?: number;
 }
 export interface GauntletSummary {
+  /** A10: medians per run (finishers, pips healed by source, spill seconds, best streak, time at tiers ≥1/≥2/3), and how
+   *  many runs reached tier 3 / healed more than 4 pips from finishers. */
+  reward: { finishers: number; healedFinisher: number; healedBoss: number; healedAssassination: number; maxHealAssassination: number; kills: { hit: number; finisher: number; assassination: number; thrown: number; fire: number }; spill: { fire: number; phase: number; berserk: number }; bestStreak: number; tierTime: [number, number, number]; tier3Runs: number; heal4Runs: number; maxHealFinisher: number };
+  /** A9: median damage dealt per run by source. */
+  damage: { melee: number; shuriken: number; fire: number };
   runs: number;
   wins: number;
   /** Median clear time of the wins (s), NaN without wins. */
@@ -1260,9 +1520,100 @@ export function runGauntlet(o: GauntletOpts): GauntletSummary {
     const f = Math.min(waves, Math.floor(r.kills / (o.size ?? 4)) + 1);
     diedIn[f] = (diedIn[f] ?? 0) + 1;
   }
-  return { runs: n, wins: won.length, clear: med(won.map((r) => r.clear)), pipsLost: med(rs.map((r) => r.pipsLost)), pipsLostOnWins: med(won.map((r) => r.pipsLost)), berserksPerRun: berserks / n, diedIn };
+  const dmed = (k: 'melee' | 'shuriken' | 'fire') => med(rs.map((r) => r.damage?.[k] ?? 0));
+  const rw = rs.map((r) => r.reward!);
+  const reward = {
+    finishers: med(rw.map((x) => x.finishers)),
+    healedFinisher: med(rw.map((x) => x.healed.finisher)),
+    healedBoss: med(rw.map((x) => x.healed.boss)),
+    healedAssassination: med(rw.map((x) => x.healed.assassination)),
+    maxHealAssassination: Math.max(0, ...rw.map((x) => x.healed.assassination)),
+    kills: { hit: med(rw.map((x) => x.kills.hit)), finisher: med(rw.map((x) => x.kills.finisher)), assassination: med(rw.map((x) => x.kills.assassination)), thrown: med(rw.map((x) => x.kills.thrown)), fire: med(rw.map((x) => x.kills.fire)) },
+    spill: { fire: med(rw.map((x) => x.spill.fire)), phase: med(rw.map((x) => x.spill.phase)), berserk: med(rw.map((x) => x.spill.berserk)) },
+    bestStreak: med(rw.map((x) => x.bestStreak)),
+    tierTime: [med(rw.map((x) => x.tierTime[0])), med(rw.map((x) => x.tierTime[1])), med(rw.map((x) => x.tierTime[2]))] as [number, number, number],
+    tier3Runs: rw.filter((x) => x.maxTier >= 3).length,
+    heal4Runs: rw.filter((x) => x.healed.finisher > 4).length,
+    maxHealFinisher: Math.max(0, ...rw.map((x) => x.healed.finisher)),
+  };
+  return {
+    reward, damage: { melee: dmed('melee'), shuriken: dmed('shuriken'), fire: dmed('fire') }, runs: n, wins: won.length, clear: med(won.map((r) => r.clear)), pipsLost: med(rs.map((r) => r.pipsLost)), pipsLostOnWins: med(won.map((r) => r.pipsLost)), berserksPerRun: berserks / n, diedIn };
 }
 /** One printable line for a GauntletSummary. */
 export const gauntletRow = (name: string, g: GauntletSummary): string =>
-  `${name.padEnd(36)} ${String(g.wins).padStart(2)}/${g.runs} · clear ${Number.isNaN(g.clear) ? '—' : g.clear.toFixed(2) + ' s'} · pips lost ${g.pipsLost} (wins ${Number.isNaN(g.pipsLostOnWins) ? '—' : g.pipsLostOnWins}) · Berserks / run ${g.berserksPerRun.toFixed(2)} · died in fight ${JSON.stringify(g.diedIn)}`;
+  `${name.padEnd(36)} ${String(g.wins).padStart(2)}/${g.runs} · clear ${Number.isNaN(g.clear) ? '—' : g.clear.toFixed(2) + ' s'} · pips lost ${g.pipsLost} (wins ${Number.isNaN(g.pipsLostOnWins) ? '—' : g.pipsLostOnWins}) · Berserks / run ${g.berserksPerRun.toFixed(2)} · died in fight ${JSON.stringify(g.diedIn)} · dmg melee/shuriken/fire ${g.damage.melee.toFixed(0)}/${g.damage.shuriken.toFixed(0)}/${g.damage.fire.toFixed(0)}`;
+/** A10: the reward line for a GauntletSummary. */
+export const rewardRow = (name: string, g: GauntletSummary): string => {
+  const r = g.reward;
+  return `${name.padEnd(36)} finishers ${r.finishers} · healed finisher/assassination/boss ${r.healedFinisher}/${r.healedAssassination}/${r.healedBoss} (max finisher ${r.maxHealFinisher}, >4 in ${r.heal4Runs} runs; max assassination ${r.maxHealAssassination}) · kills hit/finisher/assassination/thrown/fire ${r.kills.hit}/${r.kills.finisher}/${r.kills.assassination}/${r.kills.thrown}/${r.kills.fire} · spill fire/phase/berserk ${r.spill.fire.toFixed(1)}/${r.spill.phase.toFixed(1)}/${r.spill.berserk.toFixed(1)} s · best streak ${r.bestStreak} · tier 3 in ${r.tier3Runs}/${g.runs} runs · time at tier ≥1/≥2/3 ${r.tierTime.map((t) => t.toFixed(1)).join('/')} s`;
+};
 
+
+// ------------------------------------------------------------------------------------------------ A10 stealth heal
+/**
+ * THE RECEIVERS' FINISHER RULE, emulated on main's blades until the enemies' E-FINISH (with `executed`) lands: a hit
+ * of kind 'finisher' from the living player is an EXECUTION (lethal, `executed: true`) while the blade is finishable
+ * on that tick (combat's state fallback: stagger, knockdown, launched); otherwise an ordinary non-heavy 'swipe'.
+ */
+export const withFinisherReceivers =
+  (make: EnemyMaker): EnemyMaker =>
+  (spawn, level, deps) => {
+    const inner = make(spawn, level, deps);
+    // (a REAL E-FINISH receiver — it publishes finishable() and answers `executed` itself — is used as it is)
+    if (typeof (inner as { finishable?: unknown }).finishable === 'function') return inner;
+    const recv = inner.receiveHit.bind(inner);
+    inner.receiveHit = (hit: HitInfo, ctx: SimContext) => {
+      if ((hit.kind as string) !== 'finisher') return recv(hit, ctx);
+      const pl = ctx.player;
+      if (pl && pl.alive() && hit.attackerId === pl.id && finishable(inner)) {
+        const res = recv({ ...hit, damage: inner.hp() + 1, pierce: true } as HitInfo, ctx);
+        return res.killed ? { ...res, executed: true } : res;
+      }
+      return recv({ ...hit, kind: 'swipe', heavy: false } as HitInfo, ctx);
+    };
+    return inner;
+  };
+
+/** FARMING (A10): the masher with all three — Berserk and Fire taps on cooldown — who goes invisible whenever the
+ *  charge is full and assassinates one engaged enemy each cycle (phaseAssassinBot's approach to its back). */
+export const phaseFarmBot: BotMaker = (rng) => {
+  const inner = phaseAssassinBot(rng);
+  let lastFire = -Infinity;
+  return (s) => {
+    const i = inner(s);
+    if (!nearest(s)) return i;
+    const phased = !!s.me.phased || (s.abilities?.find((a) => a.id === 'phase')?.active ?? 0) > 0;
+    if (!phased) {
+      if (abReady(s, 'berserk')) press(i, 'ability1');
+      if (abReady(s, 'fire') && s.t - lastFire > 0.55) {
+        press(i, 'ability2');
+        lastFire = s.t;
+      }
+    }
+    return i;
+  };
+};
+
+/** SNEAK (A10): through a camp of unaware guards — to the back of the nearest guard that has not noticed him,
+ *  crouched, and the assassination when the prompt shows; once anyone is alerted, `fallback` fights. */
+export const sneakBot =
+  (fallback: BotMaker): BotMaker =>
+  (rng) => {
+    const fight = fallback(rng);
+    return (s) => {
+      const alerted = s.enemies.some((e) => e.awareness === 'alert' || e.awareness === 'searching');
+      const quiet = s.enemies.filter((e) => e.awareness === 'unaware' || e.awareness === 'suspicious');
+      if (alerted || !quiet.length) return fight(s);
+      const near = quiet.reduce((b, e) => (s.dist(e) < s.dist(b) ? e : b));
+      const back = { x: near.pos.x - Math.sin(near.yaw) * 1.3, y: near.pos.y, z: near.pos.z - Math.cos(near.yaw) * 1.3 };
+      const d = Math.hypot(back.x - s.me.pos.x, back.z - s.me.pos.z);
+      const i = s.aim(s.chest(near), ['sneak']);
+      const yaw = Math.atan2(back.x - s.me.pos.x, back.z - s.me.pos.z) - i.cameraYaw;
+      if (d > 0.35) {
+        i.move = { x: -Math.sin(yaw), y: Math.cos(yaw) };
+        i.down.forward = true;
+      }
+      if (s.prompt === 'Assassinate') press(i, 'attack');
+      return i;
+    };
+  };
