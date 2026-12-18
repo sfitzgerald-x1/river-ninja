@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { CharacterView } from '../../core/contract';
+import { BODY_SIZE, type CharacterView } from '../../core/contract';
 import { clamp } from '../../core/math';
 import { common, type Washes } from './paint';
 
@@ -85,6 +85,16 @@ export class Scarf {
     const rest = len / (count - 1),
       speed = Math.hypot(v.vel.x, v.vel.z);
     const wind = clamp(speed / 8, 0, 1);
+    const surface = v.anim === 'swim' ? v.pos.y + 0.45 : null;
+    // A cross-wind opens the fold to the chase camera at rest. Let the
+    // apparent wind take over completely at running speed.
+    const breeze = v.kind === 'player' && v.grounded && surface === null ? 1 - wind : 0;
+    // Keep the whole camera-facing strip, not just its centreline, on the
+    // playable side of the contact plane. The spline uses convex weights.
+    const n = v.wallNormal;
+    const plane = n
+      ? n.x * v.pos.x + n.z * v.pos.z - BODY_SIZE[v.kind].radius + this.mesh.material.uniforms.width.value
+      : 0;
     this.facing.setFromAxisAngle(T.Object3D.DEFAULT_UP, yaw);
     const fw = this.fw.set(0, 0, 1).applyQuaternion(this.facing),
       right = this.right.set(-1, 0, 0).applyQuaternion(this.facing);
@@ -95,7 +105,15 @@ export class Scarf {
     if (reset) {
       for (let i = 0; i < count; i++) {
         const f = i / (count - 1);
-        pts[i].set(neck.x - fw.x * len * f, neck.y - 0.31 * f, neck.z - fw.z * len * f);
+        const side = breeze * f * (1.72 + 0.23 * Math.sin(f * 7));
+        const trail = len * f * (1 - 0.34 * breeze);
+        pts[i].set(
+          neck.x - fw.x * trail + right.x * side,
+          surface !== null
+            ? neck.y + (surface + 0.095 - neck.y) * f
+            : neck.y - 0.31 * f + breeze * 0.14 * Math.sin(f * 8),
+          neck.z - fw.z * trail + right.z * side,
+        );
         prev[i].copy(pts[i]);
       }
       this.fresh = false;
@@ -114,19 +132,22 @@ export class Scarf {
           f = i / (count - 1);
         const wave = time * 3.25 + this.gustPhase - f * 8.7 + v.id;
         const lateral =
-          (0.136 + 0.33 * wind) * Math.sin(wave * 0.71) * f + (v.kind === 'shogun' ? -1.48 : 0.42 + 1.22 * wind) * f;
-        const trail = len * f * (0.943 + 0.012 * wind);
+          (0.136 + 0.33 * wind) * Math.sin(wave * 0.71) * f +
+          (v.kind === 'shogun' ? -1.48 : 0.42 + 1.22 * wind) * f +
+          breeze * (1.42 * f + 0.12 * Math.sin(wave + 1.2) * Math.min(1, 2 * f));
+        const trail = len * f * (0.943 + 0.012 * wind - 0.32 * breeze);
         this.goal.set(
           pts[0].x + (dx / d) * trail + right.x * lateral,
           pts[0].y +
-            (0.142 + 0.119 * wind) * Math.sin(wave) * Math.min(f * 3, 1) +
-            f * ((v.kind === 'shogun' ? 1.14 : 0.38) + wind * 0.21 - v.vel.y * 0.105),
+            (0.142 + 0.119 * wind + 0.11 * breeze) * Math.sin(wave) * Math.min(f * 3, 1) +
+            f * ((v.kind === 'shogun' ? 1.14 : 0.38) + wind * 0.21 + 0.4 * breeze - v.vel.y * 0.105),
           pts[0].z + (dz / d) * trail + right.z * lateral,
         );
+        if (surface !== null) this.goal.y = surface + 0.095 + 0.052 * Math.sin(wave);
         this.delta.subVectors(p, prev[i]).multiplyScalar(drag);
         prev[i].copy(p);
         p.add(this.delta).lerp(this.goal, (56 + 92 * wind) * h * h);
-        p.y -= h * h * (8 + f * 30 * (1 - wind));
+        if (surface === null) p.y -= h * h * (8 + f * 30 * (1 - wind));
       }
       for (let pass = 0; pass < 5; pass++)
         for (let i = 1; i < count; i++) {
@@ -137,7 +158,15 @@ export class Scarf {
           const strain = Math.max(0, 1 - rest / Math.max(0.00001, this.delta.length()));
           if (i > 1 && pass < 4) a.addScaledVector(this.delta, strain * 0.5);
           b.addScaledVector(this.delta, -strain * (i === 1 || pass === 4 ? 1 : 0.5));
-          if (v.grounded) b.y = Math.max(b.y, v.pos.y + 0.105);
+          // Project history too: a contact correction is not a launch impulse.
+          if (surface !== null) {
+            b.y = Math.max(b.y, surface + 0.04);
+            if (pass === 4) prev[i].y = Math.max(prev[i].y, surface + 0.04);
+          } else if (v.grounded) b.y = Math.max(b.y, v.pos.y + 0.105);
+          if (n) {
+            b.addScaledVector(n, Math.max(0, plane - b.dot(n)));
+            if (pass === 4) prev[i].addScaledVector(n, Math.max(0, plane - prev[i].dot(n)));
+          }
         }
     }
     this.mesh.position.copy(neck);

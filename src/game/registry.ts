@@ -3,7 +3,6 @@
 // Swapping a stub for the real thing is a small change here.
 import type { Actor, CharacterRenderer, Hud, HudView, Level, PostProcessor, VfxSystem, WorldRenderer } from '../core/contract';
 import type { Sim } from '../core/sim';
-import { makeTestLevel } from '../core/testLevel';
 import { InkCharacterRenderer } from '../render/characters';
 import { createShogun } from '../mechanics/boss';
 import { createCombatKit } from '../mechanics/combat';
@@ -13,10 +12,12 @@ import { buildHudView, spawnEnemies } from '../mechanics/shared/enemy';
 import { InkPost } from '../render/ink';
 import { InkVfx } from '../render/vfx';
 import { InkWorldRenderer } from '../render/world';
+import { buildRiverValley } from '../world';
+import { makeTestLevel } from '../core/testLevel';
 import { InkHud } from '../ui';
 
 const landed: Record<string, boolean> = {
-  'world layout': false,
+  'world layout': true,
   'ink world art': true,
   characters: true,
   'VFX & HUD': true,
@@ -30,7 +31,8 @@ const landed: Record<string, boolean> = {
 let kit = createCombatKit();
 
 export const components = {
-  buildLevel: (): Level => makeTestLevel(),
+  // ?test=1 loads the greybox test range instead (handy for checking a single mechanic).
+  buildLevel: (): Level => (new URLSearchParams(location.search).has('test') ? makeTestLevel() : buildRiverValley()),
   createPlayer(sim: Sim, level: Level): Actor {
     kit = createCombatKit();
     const p = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat });
