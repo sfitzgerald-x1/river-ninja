@@ -1181,6 +1181,71 @@ describe('re-review (B2 at release, S1 flanks / posts, S2 projectile liveness)',
   });
 });
 
+describe('posted lookouts keep to their post surface (last re-review)', () => {
+  const stairsPlatform = () => {
+    const solids = [solid(box3(-4, 0, 14, 4, 3.1, 22)), solid(box3(-5, 0, 3, 5, 4, 3.5))];
+    for (let i = 0; i < 10; i++) solids.push(solid(box3(-1, 0, 14 - 0.5 * (i + 1), 1, 3.1 - 0.3 * (i + 1), 14 - 0.5 * i)));
+    return flatLevel(solids);
+  };
+
+  it('a posted archer on a 3.1 m platform with stairs, the player hidden behind a wall: it never goes below the top − 0.3 m in 60 s; it holds / watches', () => {
+    const w = arena([archerSpawn(970, at(0, 3.1, 18), PI)], at(0, 0, 0), { level: stairsPlatform() });
+    const a = w.archers[0];
+    a.setWatch([at(-6, 0, 6), at(6, 0, 6)]);
+    w.run(0.1);
+    w.alertAll();
+    let minY = Infinity;
+    const roles = new Set<string>();
+    w.run(60, () => w.input(), () => {
+      minY = Math.min(minY, a.pos.y);
+      roles.add(a.debug().role);
+    });
+    console.log(`posted on the stair platform: min height ${minY.toFixed(2)} m (top 3.1), ${distXZ(a.pos, at(0, 0, 18)).toFixed(2)} m from its post at the end, roles ${[...roles].join(' ')}, ends ${a.debug().role} / ${a.awareness()}`);
+    expect(minY).toBeGreaterThanOrEqual(3.1 - 0.3);
+  });
+
+  it('retreat with the player climbing onto its platform: it backs to the far edge, jabs when cornered, never jumps off', () => {
+    const w = arena([archerSpawn(972, at(0, 3.1, 18), PI)], at(0, 0, 0), { level: stairsPlatform(), player: 'stub' });
+    const a = w.archers[0];
+    a.setWatch([at(-6, 0, 6), at(6, 0, 6)]);
+    w.run(0.1);
+    w.alertAll();
+    w.run(1);
+    const p = w.player as unknown as { pos: Vec3 };
+    let minY = Infinity;
+    p.pos = at(0, 3.1, 14.6); // he tops the stairs
+    w.run(8, () => w.input(), () => {
+      minY = Math.min(minY, a.pos.y);
+      // he follows it across the platform, 1.2 m short of it
+      const d = distXZ(a.pos, p.pos);
+      if (d > 1.3) {
+        const k = Math.min(0.1, d - 1.2) / d;
+        p.pos = { x: p.pos.x + (a.pos.x - p.pos.x) * k, y: 3.1, z: p.pos.z + (a.pos.z - p.pos.z) * k };
+      }
+    });
+    const jabs = w.events('enemyTelegraph', (q) => q.enemyId === a.id && q.kind === 'slash').length;
+    console.log(`posted retreat on its platform: min height ${minY.toFixed(2)} m; ended at (${a.pos.x.toFixed(1)}, ${a.pos.z.toFixed(1)}); jabs ${jabs}`);
+    expect(minY).toBeGreaterThanOrEqual(3.1 - 0.3);
+    expect(jabs).toBeGreaterThanOrEqual(1);
+  });
+
+  it('three blocked returns never move a posted archer\'s anchor (to 1 mm)', () => {
+    // a post-sized block 0.78 m short of home: the walk back is blocked there
+    const w = arena([archerSpawn(974, at(0, 0, 18), PI)], at(0, 0, -30), { level: flatLevel([solid(box3(-0.45, 0, 17.55, 0.45, 2, 18.45))]), player: 'stub' });
+    const a = w.archers[0];
+    a.setWatch([at(-6, 0, 6)]);
+    const anchor = { ...(a as unknown as { post: Vec3 }).post };
+    for (let i = 0; i < 3; i++) {
+      a.pos = at(4 + i, 0, 12);
+      (a as unknown as { returning: boolean }).returning = true;
+      w.run(4);
+      const post = (a as unknown as { post: Vec3 }).post;
+      expect(Math.abs(post.x - anchor.x)).toBeLessThan(1e-3);
+      expect(Math.abs(post.z - anchor.z)).toBeLessThan(1e-3);
+    }
+  });
+});
+
 describe('determinism and cost', () => {
   const scenario = () => {
     const w = arena([archerSpawn(830, at(-6, 0, 20), PI), archerSpawn(831, at(6, 0, 24), PI), bladeSpawn(832, at(0, 0, 8), PI)], at(0, 0, 0));

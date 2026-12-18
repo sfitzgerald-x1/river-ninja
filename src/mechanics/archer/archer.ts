@@ -66,6 +66,7 @@ export const ARCHER_AI = {
   // --- positioning ---
   replan: 0.4, // s between position searches
   flankMinRange: 9, // m: the closest a flank move after two sight-aborted draws goes (ARCHER has no minRange key)
+  postSurfaceDy: 0.2, // m: a posted lookout's post surface (|ground − post height| within this)
   flankMemory: 20, // s a tried flank point is not tried again (same last-known point)
   flankMemoryCount: 4, // tried flank points remembered
   ringRadii: [2.5, 5, 8] as readonly number[], // m: candidate points around itself…
@@ -727,6 +728,18 @@ export class ArcherActor implements EnemyActor {
   private moveTo(ctx: SimContext, goal: Vec3, speed: number, arrive: number, face = true): SteerResult {
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, speed, arrive, ctx.dt);
     this.wish = { ...this.steer.wish };
+    if (this.keepsPost() && (this.wish.x || this.wish.z)) {
+      // the step ahead (body radius + a short look-ahead) must stay on the post's surface; else it holds here
+      const l = Math.hypot(this.wish.x, this.wish.z);
+      const ax = this.pos.x + (this.wish.x / l) * (R + 0.25);
+      const az = this.pos.z + (this.wish.z / l) * (R + 0.25);
+      const g = this.standY(ctx.physics, ax, az, this.pos.y + 0.5);
+      if (Math.abs(g - this.post.y) > ARCHER_AI.postSurfaceDy) {
+        this.wish = { x: 0, z: 0 };
+        this.postHeld = true;
+        return 'blocked';
+      }
+    }
     if (face && this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
     return r;
   }
@@ -739,9 +752,10 @@ export class ArcherActor implements EnemyActor {
       else {
         const r = this.moveTo(ctx, this.post, NINJA.patrolSpeed * v, 0.25);
         if (r !== 'moving') {
-          // a POSTED lookout never redefines its post (it keeps walking back); others settle where they are blocked
+          // a POSTED lookout keeps its ORIGINAL anchor: blocked within 1 m it stands there; further away it holds and keeps
+          // trying (it never adopts a new post); others settle where they are blocked
           if (r === 'blocked' && this.watch.length && distXZ(this.pos, this.post) > 1) return;
-          if (r === 'blocked') this.post = { ...this.pos };
+          if (r === 'blocked' && !this.watch.length) this.post = { ...this.pos };
           this.returning = false;
           this.wantYaw = this.postYaw;
           if (this.rests) this.sitting = true;
@@ -841,6 +855,7 @@ export class ArcherActor implements EnemyActor {
    * hazard, the body volume free of solids.
    */
   walkLen(phys: PhysicsWorld, from: Vec3, dir: Vec3, maxLen: number): number {
+    const keep = this.keepsPost(from);
     let prevY = from.y;
     let ok = 0;
     const st = ARCHER_AI.walkSample;
@@ -856,10 +871,20 @@ export class ArcherActor implements EnemyActor {
       if (rise > MOVE.stepHeight && (!g.solid ? phys.terrain.normal(x, z).y < WALK_NORMAL_Y : rise > JUMP_CLEARANCE)) break;
       if (hazardAt(phys, { x, y: g.y, z }, 0.12)) break;
       if (!phys.isFree(bodyBox({ pos: { x, y: g.y + 0.06, z }, radius: R * 0.9, height: H - 0.1 }))) break;
+      if (keep && Math.abs(g.y - this.post.y) > ARCHER_AI.postSurfaceDy) break; // a posted lookout keeps to its post's surface
       prevY = g.y;
       ok = s;
     }
     return ok;
+  }
+
+  /**
+   * A POSTED archer (one with watch points) standing on its post's surface never leaves that surface by its own choice:
+   * every movement decision (firing points, the no-line advance, retreat, flank, search / investigate, the return) is
+   * limited to it. Knocked off, it may walk back by any walkable route (the rule applies only while on the surface).
+   */
+  private keepsPost(at: Vec3 = this.pos): boolean {
+    return this.watch.length > 0 && Math.abs(at.y - this.post.y) <= ARCHER_AI.postSurfaceDy;
   }
 
   private standY(phys: PhysicsWorld, x: number, z: number, nearY: number): number {
@@ -1135,6 +1160,8 @@ export class ArcherActor implements EnemyActor {
     return reach(g) && fresh(g) ? g : null;
   }
   private relocate: Vec3 | null = null;
+  /** A posted lookout's movement was refused at its surface's edge this step (tests / debug). */
+  postHeld = false;
   /** Flank points tried (S1): not retried for the same last-known point within flankMemory s. */
   private flanksTried: { pos: Vec3; lk: Vec3; at: number }[] = [];
   private investigateAfterWatch = false;
