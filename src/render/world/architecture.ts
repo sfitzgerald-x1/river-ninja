@@ -265,11 +265,11 @@ export abstract class Architecture {
         break;
       }
       case 'gatepost':
-        this.box(lacquer,0,h*.5,0,w,h,d);
-        this.box(stone,0,h*.048,0,w+.038,h*.094,d+.038);
+        this.box(lacquer,0,h*.5,0,w,h,d*.98);
+        this.box(stone,0,h*.047,0,w+.014,h*.094,d);
         for(const f of [.107,.568,.692,.927]) {
-          this.box(ink,0,h*f,0,w+.024,h*.026,d+.024);
-          this.box(gold,0,h*f,0,w+.04,h*.006,d+.04);
+          this.box(ink,0,h*f,0,w*.99,h*.026,d*.99);
+          this.box(gold,0,h*f,0,w+.008,h*.006,d);
         }
         break;
       case 'gate-door': case 'seal': case 'gatehouse': case 'gatehouse-roof': {

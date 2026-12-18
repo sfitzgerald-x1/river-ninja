@@ -15,6 +15,15 @@ function meshFor(s: Solid) {
 }
 
 describe('collidable ink architecture', () => {
+  it('keeps the opening gatepost cap inside its palisade joints',()=>{
+    const mesh=meshFor({id:501,tag:'gatepost',group:1300,material:'wood',box:box3(56,7.616,-435.3,57.2,22.1,-432.7)});
+    const p=mesh.geometry.attributes.position;
+    const cap=Array.from({length:p.count},(_,i)=>i).filter(i=>p.getY(i)>22.099).map(i=>p.getX(i));
+    expect(Math.min(...cap)).toBeCloseTo(56,4);
+    expect(Math.max(...cap)).toBeCloseTo(57.2,4);
+    mesh.geometry.dispose();
+  });
+
   it.each([false,true])('keeps flush court piers in front of the plaster and coping on both axes (turned %s)',turned=>{
     const box=(width:number)=>turned ? box3(0,24,0,.5,27,width) : box3(0,24,0,width,27,.5);
     const solid={id:1,material:'stone' as const,tag:'wall-post',box:box(.7)};

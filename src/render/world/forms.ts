@@ -230,7 +230,7 @@ export class Forms extends TollKit {
     // The 3 cm reveal clears the 23 mm pilasters. Don't bias the whole draw,
     // alter the collision box or expand the toll gate's vault clearance.
     const pier = s.tag==='wall-post' && s.group!==101;
-    const reveal = pier ? .03 : s.tag==='gatepost' ? .012 : 0;
+    const reveal = pier ? .03 : 0;
     const lift = pier ? .018 : 0;
     const w=b.x-a.x+2*reveal, d=b.z-a.z+2*reveal, h=b.y-a.y+2*lift;
     this.origin.set((a.x+b.x)/2,a.y-lift,(a.z+b.z)/2); this.scale = 1; this.yaw = 0;
