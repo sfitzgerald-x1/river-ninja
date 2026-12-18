@@ -214,11 +214,12 @@ describe('auto-target for throws (targeting.ts)', () => {
     w.run(0.3);
     const origin = p.motor.center();
     a.pos.y = b.pos.y = p.pos.y;
-    // b is 0.05° off the ray at 5 m, a exactly on it at 19 m: the angle decides, not the distance
-    b.pos.x = -15 + 5 * Math.tan((0.05 * Math.PI) / 180);
+    // b is 10° off the ray at 5 m, a 2° off it at 19 m (neither stands in the other's line): the angle decides, not the distance
+    b.pos.x = -15 - 5 * Math.tan((10 * Math.PI) / 180);
+    a.pos.x = -15 + 19 * Math.tan((2 * Math.PI) / 180);
     const ahead = { cameraPos: origin, aimDir: { x: 0, y: 0, z: 1 } };
-    expect(Math.abs(p.motor.center().x - a.pos.x)).toBeLessThan(1e-9);
     expect(pickThrowTarget(w.ctx(), p, origin, ahead)?.id).toBe(50);
+    a.pos.x = -15;
     // a target at exactly the range, a few degrees off: in (no floating-point edge)
     b.pos = AT(40, 5, p.pos.y);
     const deg3 = (3 * Math.PI) / 180;
@@ -240,6 +241,37 @@ describe('auto-target for throws (targeting.ts)', () => {
     b.pos = AT(40, 5, p.pos.y);
     a.pos = AT(-20, 14, p.pos.y);
     expect(pickThrowTarget(w.ctx(), p, o2, down)).toBeNull();
+  });
+
+  it('REACHABLE: a body standing in the line takes the pick from the enemy behind it; ON SCREEN follows the real projection when the view gives it', () => {
+    const w = world();
+    const p = new StubPlayer({ spawn: AT(-20, 0) });
+    const back = new TrainingDummy({ id: 50, pos: AT(-20, 12) }); // dead ahead, 12 m
+    const front = new TrainingDummy({ id: 51, pos: AT(-19.4, 6) }); // 0.6 m off the line at 6 m: Fire's bolt would clip it
+    for (const a of [p, back, front]) w.sim.add(a);
+    w.run(0.3);
+    p.pos.x = -20;
+    p.pos.z = 0;
+    back.pos.y = front.pos.y = p.pos.y;
+    const origin = p.motor.center();
+    const ahead = { cameraPos: origin, aimDir: { x: 0, y: 0, z: 1 } };
+    expect(pickThrowTarget(w.ctx(), p, origin, ahead)?.id).toBe(51); // the one in the way, not the one on the crosshair behind it
+    front.pos = AT(-18.4, 6, p.pos.y); // 1.6 m off the line: clear
+    expect(pickThrowTarget(w.ctx(), p, origin, ahead)?.id).toBe(50);
+    front.pos = AT(-19.6, 11.8, p.pos.y); // shoulder to shoulder with the target: does not hide it
+    expect(pickThrowTarget(w.ctx(), p, origin, ahead)?.id).toBe(50);
+    // ON SCREEN by the real projection: the same layout at three window shapes (camera 3 m behind, looking +Z, 60° FOV)
+    const cam = { x: -20, y: origin.y + 0.4, z: -3 };
+    const view = (aspect: number) => ({ cameraPos: cam, aimDir: { x: 0, y: 0, z: 1 }, fovY: Math.PI / 3, aspect });
+    back.pos = AT(40, 5, p.pos.y);
+    front.pos = AT(-13.48, 3.3, p.pos.y); // 46° off the camera's centre: outside a 4:3 window (42.7°), inside 16:9 (50.9°)
+    expect(pickThrowTarget(w.ctx(), p, origin, view(4 / 3))).toBeNull();
+    expect(pickThrowTarget(w.ctx(), p, origin, view(16 / 9))?.id).toBe(51);
+    front.pos = AT(-9.27, 6, p.pos.y); // 50° off: inside 16:9 and 21:9 (58.3°), outside 4:3
+    expect(pickThrowTarget(w.ctx(), p, origin, view(21 / 9))?.id).toBe(51);
+    expect(pickThrowTarget(w.ctx(), p, origin, view(4 / 3))).toBeNull();
+    // with no projection on the view: the 16:9 constants
+    expect(pickThrowTarget(w.ctx(), p, origin, { cameraPos: cam, aimDir: { x: 0, y: 0, z: 1 } })?.id).toBe(51);
   });
 
   it('an enemy behind a wall is skipped, in both tiers', () => {
