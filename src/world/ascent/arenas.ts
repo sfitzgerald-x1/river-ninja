@@ -63,7 +63,8 @@ function sealBox(b: LevelBuilder, stopId: string): Box3 | null {
   const xs = [s.x - uz * half, s.x + uz * half, s.x + ux * 0.3, s.x - ux * 0.3];
   const zs = [s.z + ux * half, s.z - ux * half, s.z + uz * 0.3, s.z - uz * 0.3];
   const y = b.groundAt(s.x, s.z, 0, b.th(s.x, s.z) + 1);
-  return box3(Math.min(...xs), y, Math.min(...zs), Math.max(...xs), y + 8, Math.max(...zs));
+  const floor = Math.round(y * 1000) / 1000;
+  return box3(Math.min(...xs), floor, Math.min(...zs), Math.max(...xs), floor + 8, Math.max(...zs));
 }
 
 export const ARENAS: ArenaInfo[] = [];
@@ -143,7 +144,7 @@ export function tollCamp(b: LevelBuilder): Fort {
   b.decorAt('banner', 14, -148.5, { yaw: -Math.PI / 2 });
   b.decorAt('banner', 14, -141.5, { yaw: -Math.PI / 2 });
   // the toll bridge over the river (deck at the road's height)
-  bridge(b, { axis: 'x', from: 17.5, to: 33.5, at: -145, width: 3.2, deckY: y + 0.02, group: 2001 });
+  bridge(b, { axis: 'x', from: P.x1, to: 35.5, at: -145, width: 3.2, deckY: y + 0.02, group: 2001 });
   const gate = box3(-2.5, y, P.z1 - 0.5, 2.5, y + 4.5, P.z1);
   const court = rectXZ(P.x0 + 2, P.z0 + 2, P.x1 - 2, P.z1 - 2);
   const boss = bossSpawn(b, 'banditKing', 1, 0, -146, 0, y);
