@@ -98,6 +98,19 @@ const exitUnion = (b: Box3, zs: readonly Box3[]): number => {
   };
   return Math.min(along('x', 'z', 1), along('x', 'z', -1), along('z', 'x', 1), along('z', 'x', -1));
 };
+/**
+ * The lunge's collision support: the highest ground under the body's footprint (centre + corners), the corners taken
+ * LUNGE_LIP inside the full radius — the engine's own full-footprint support, kept a hair conservative so a lunge never
+ * ends with the footprint exactly on an edge (where the engine already lets go). Take-off, planning and the resolved
+ * strike all use it (v4.3 blocker: an inward lunge from a supported lip keeps its reach).
+ */
+const LUNGE_LIP = 0.07;
+const lungeSupportAt = (phys: SimContext['physics'], x: number, z: number, fromY: number): number => {
+  const r = R - LUNGE_LIP;
+  let y = -Infinity;
+  for (const [sx, sz] of [[0, 0], [-r, -r], [r, -r], [-r, r], [r, r]]) y = Math.max(y, phys.groundHeight(x + sx, z + sz, fromY).y);
+  return y;
+};
 const isHazardKind = (k: string): boolean => (HAZARD_ZONES as readonly string[]).includes(k);
 const unionBoxes = (a: Box3, b: Box3): Box3 => ({
   min: { x: Math.min(a.min.x, b.min.x), y: Math.min(a.min.y, b.min.y), z: Math.min(a.min.z, b.min.z) },
@@ -2039,7 +2052,7 @@ export class NinjaActor implements EnemyActor {
    * each axis alone (safe components are kept). Returns the resolved feet position, or null (refused).
    */
   /** (Returns the accepted displacement too: dx, dz — the whole step or one axis of it.) */
-  private resolvedMove(ctx: SimContext, dx: number, dz: number, maxDrop: number, support0: number, vy = 0): { pos: Vec3; dx: number; dz: number } | null {
+  private resolvedMove(ctx: SimContext, dx: number, dz: number, maxDrop: number, support0: number, vy = 0, fullFootprint = false): { pos: Vec3; dx: number; dz: number } | null {
     const phys = ctx.physics;
     const startBox = bodyBox({ pos: this.pos, radius: R, height: H });
     // the fall column under the body (its footprint down to the ground below it). The START is judged generously (any
@@ -2074,7 +2087,9 @@ export class NinjaActor implements EnemyActor {
       // inside zones it already touches: only progress toward an exit from their UNION (v4.3 S-a: overlapping water)
       if (touched.length && touched.some((z) => boxesOverlap(end, z)) && exitUnion(end, touched) >= exitUnion(startBox, touched) - 1e-6) return null;
       // support under the body's INNER half (a body whose centre hangs over an edge is not supported there)
-      if (Number.isFinite(maxDrop) && support0 - innerSupport(phys, tmp.pos.x, tmp.pos.z, tmp.pos.y + MOVE.stepHeight + 0.05) > maxDrop) return null;
+      // (the lunge: the full-footprint collision support, as its take-off support and its planning — v4.3 blocker)
+      const sup = fullFootprint ? lungeSupportAt(phys, tmp.pos.x, tmp.pos.z, tmp.pos.y + MOVE.stepHeight + 0.05) : innerSupport(phys, tmp.pos.x, tmp.pos.z, tmp.pos.y + MOVE.stepHeight + 0.05);
+      if (Number.isFinite(maxDrop) && support0 - sup > maxDrop) return null;
       return { pos: tmp.pos, dx: mx, dz: mz };
     };
     return tryMove(dx, dz) ?? (dx !== 0 && dz !== 0 ? (tryMove(dx, 0) ?? tryMove(0, dz)) : null);
@@ -2601,7 +2616,7 @@ export class NinjaActor implements EnemyActor {
   }
 
   /**
-   * How far the lunge may travel (≤ want) before the support under the body's inner half falls more than
+   * How far the lunge may travel (≤ want) before the collision support under its footprint falls more than
    * TACTICS.pushMaxDrop below the support it began on (v4.3 B-a) — a DROP limit only: steps up, solids and bodies are
    * judged as before (safeTravel, the resolved movement, bodyClearance).
    */
@@ -2609,7 +2624,9 @@ export class NinjaActor implements EnemyActor {
     const probeY = this.pos.y + MOVE.stepHeight + 0.05;
     let ok = 0;
     for (let s = 0.05; s <= want + 1e-9; s += 0.05) {
-      const g = innerSupport(ctx.physics, this.pos.x + this.lungeDir.x * s, this.pos.z + this.lungeDir.z * s, probeY);
+      // the SAME full-footprint collision support as the take-off (lungeSupport): a blade grounded on a lip by the
+      // engine's rule is supported there, so an inward lunge keeps its reach (v4.3 blocker)
+      const g = lungeSupportAt(ctx.physics, this.pos.x + this.lungeDir.x * s, this.pos.z + this.lungeDir.z * s, probeY);
       if (this.lungeSupport - g > TACTICS.pushMaxDrop) return ok;
       ok = s;
     }
@@ -2629,7 +2646,7 @@ export class NinjaActor implements EnemyActor {
     // truncated before hazards / deep drops, and at body contact with any living actor in the path (B7)
     // v4.3 B-a: the lunge never drops more than TACTICS.pushMaxDrop below the support it starts from (planning here,
     // the resolved movement in integrate() against the same support)
-    this.lungeSupport = groundTop(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
+    this.lungeSupport = groundTop(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y; // (the engine's full footprint: it IS standing there)
     this.lungeLeft = Math.min(safeTravel(ctx.physics, this.pos, this.lungeDir, want), this.lungeDropTravel(ctx, want), this.bodyClearance(ctx, this.lungeDir));
     this.lungeSpeed = this.lungeLeft / NINJA.slashLungeTime;
     const w = this.slashWedge();
@@ -2812,7 +2829,7 @@ export class NinjaActor implements EnemyActor {
       // (1.5 m); heavy knockback (stagger / hurt) Infinity — off any ledge onto ground, never into a hazard
       const limit = this.action === 'backstep' ? TACTICS.defensiveMaxDrop : this.action === 'strike' ? TACTICS.pushMaxDrop : Infinity;
       const support0 = this.action === 'backstep' ? this.backstepSupport : this.action === 'strike' ? this.lungeSupport : groundTop(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
-      const r = this.resolvedMove(ctx, this.vel.x * dt, this.vel.z * dt, limit, support0, this.vel.y);
+      const r = this.resolvedMove(ctx, this.vel.x * dt, this.vel.z * dt, limit, support0, this.vel.y, this.action === 'strike');
       this.noteRefused(this.vel.x, this.vel.z, r ? r.dx : 0, r ? r.dz : 0);
       this.vel.x = r ? r.dx / dt : 0;
       this.vel.z = r ? r.dz / dt : 0;
