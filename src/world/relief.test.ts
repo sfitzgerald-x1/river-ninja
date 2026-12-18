@@ -4,12 +4,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { Heightfield } from '../core/terrain';
 import { ASCENT } from './ascent/layout';
 import { BENCH } from './bench';
-import { LANDFORM_INFO, largestFlat, SLOPE_BANDS, terrainMetrics } from './landforms';
-import { buildAscentPreview, bypassAnalysis, layoutRiver, padErrors, pathGrades, shelfEscapes, sightClearance, sightTargets } from './relief';
+import { escapeAnalysis, LANDFORM_INFO, largestFlat, SLOPE_BANDS, terrainMetrics } from './landforms';
+import { buildAscentPreview, bypassAnalysis, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings } from './relief';
 import { validateLevel } from './validate';
 import { RiverIndex } from './water';
 
 vi.setConfig({ testTimeout: 120_000 });
+const CROSSINGS = new Map<number, string>();
 const SEEDS = BENCH ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : [1, 2, 3];
 
 /** The rock solids the terrain adds (relief + landforms): everything but trunks. */
@@ -73,12 +74,22 @@ describe('the ascent relief', () => {
       // the seal: off the paths, no arena's shelf reaches the next arena's
       const by = bypassAnalysis(lv, ASCENT, p.info);
       for (const b of by) expect(b.bypass, `${b.from} → ${b.to}: ${b.trail}`).toBe(false);
+      // the gates the structures coder builds: one seal per arena where its exit path first climbs out of its shelf
+      // (paths open, only the seals closed) — the seals hold; and the crossings are the same on every seed
+      const seals = sealBoxes(ASCENT, p.info);
+      expect(seals.map((q) => q.arena)).toEqual(['A1', 'A2', 'A3']);
+      const bs = bypassAnalysis(lv, ASCENT, p.info, { seals: seals.map((q) => q.box) });
+      for (const b of bs) expect(b.bypass, `sealed ${b.from} → ${b.to}: ${b.trail}`).toBe(false);
+      CROSSINGS.set(seed, JSON.stringify(stepCrossings(ASCENT, p.info).map((q) => [q.path, q.from, q.to, q.x, q.z])));
       // escapes: no pocket on any shelf
       const esc = shelfEscapes(lv, p.info, p.sites);
       for (const e of esc) expect(e.pockets, `shelf ${e.shelf} pocket at ${e.example}`).toBe(0);
       // the landform pass respects the provisional sites (pads, paths, lanes, the pond, posts)
       // (rocks of the relief itself are checked by validateLevel and the bypass flood)
-      const m = terrainMetrics(lv, p.sites);
+      // slope bands on the ground a player can reach (the motor's edge cases matter only there) and on all of it
+      const reach = escapeAnalysis(lv, p.sites, { drops: 0 });
+      const m = terrainMetrics(lv, p.sites, (x, z) => reach.isReachable(x, z));
+      const mAll = terrainMetrics(lv, p.sites);
       const flat = largestFlat(lv, p.sites);
       // no flat empty ground larger than 25 × 25 m off the sites, the 45–52° band small, the rock budget
       expect(flat.size, `largest flat at (${flat.x}, ${flat.z})`).toBeLessThanOrEqual(25);
@@ -97,15 +108,20 @@ describe('the ascent relief', () => {
       for (const t of p.info.tors) expect(t.above).toBeGreaterThanOrEqual(3);
       const li = LANDFORM_INFO.get(lv.terrain);
       console.log(
-        `ascent seed ${seed}: build ${p.ms.total.toFixed(0)} ms (relief ${p.ms.relief.toFixed(0)} · landforms ${p.ms.landforms.toFixed(0)} · water ${p.ms.water.toFixed(0)}); rocks ${rockCount(p)}; tors ${p.info.tors.length}; cuts ${p.info.cuts.map((c) => c.name).join(', ')}; largest flat ${flat.size} m; ${SLOPE_BANDS.map((b, i) => `${b.name} ${(m.bands[i] * 100).toFixed(1)}%`).join(' | ')}\n` +
+        `ascent seed ${seed}: build ${p.ms.total.toFixed(0)} ms (relief ${p.ms.relief.toFixed(0)} · landforms ${p.ms.landforms.toFixed(0)} · water ${p.ms.water.toFixed(0)}); rocks ${rockCount(p)}; tors ${p.info.tors.length}; cuts ${p.info.cuts.map((c) => c.name).join(', ')}; largest flat ${flat.size} m; reachable ground: ${SLOPE_BANDS.map((b, i) => `${b.name} ${(m.bands[i] * 100).toFixed(1)}%`).join(' | ')}; all ground: 45–52° ${(mAll.bands[3] * 100).toFixed(1)}%\n` +
           `  pads ${pads.map((e) => `${e.id} ${e.err.toFixed(2)}`).join(' · ')}\n  grades ${grades.map((g) => `${g.id}${g.stairs ? ' (stairs)' : ''} ${g.max.toFixed(0)}°`).join(' · ')}\n` +
           `  sight ${sights.map((s) => `${s.name} ${s.min.toFixed(1)} m`).join(' · ')}; pond deepest ${deepest.toFixed(2)} m\n` +
-          `  bypass ${by.map((b) => `${b.from}→${b.to} reached shelf ${b.shelfReached}/${b.shelfNext}`).join(' · ')}\n` +
+          `  bypass ${by.map((b) => `${b.from}→${b.to} reached shelf ${b.shelfReached}/${b.shelfNext}`).join(' · ')}; sealed ${bs.map((b) => `${b.from}→${b.to} ${b.shelfReached}/${b.shelfNext}`).join(' · ')}; seals ${seals.map((q) => `${q.arena} (${q.at.x.toFixed(1)}, ${q.at.z.toFixed(1)}) y ${q.at.y.toFixed(1)}`).join(' · ')}\n` +
           `  escapes ${esc.map((e) => `shelf ${e.shelf}: ${e.pockets} pockets, ${e.floors} floors (${e.floorFails} leave by a lower shelf)`).join(' · ')}\n` +
           `  landforms ${JSON.stringify(li?.counts)}`,
       );
       if (BENCH) expect(p.ms.total).toBeLessThan(400);
     });
+
+  it('the step crossings (the seal points) are the same on every seed', () => {
+    for (const seed of SEEDS) if (!CROSSINGS.has(seed)) return; // the per-seed tests fill the table
+    expect(new Set(CROSSINGS.values()).size).toBe(1);
+  });
 
   it('deterministic: two builds of a seed are identical', () => {
     const hash = (p: ReturnType<typeof buildAscentPreview>) => {

@@ -1705,7 +1705,8 @@ export const FLAT_SLOPE = 8;
  * the slope-band shares (of ground no solid covers — terrain under a rock is not walked on) and the largest flat empty
  * meadow (largest square of vertices with slope < FLAT_SLOPE that no site, water or solid footprint touches).
  */
-export function terrainMetrics(level: Level, sites: readonly Site[]): TerrainMetrics {
+/** `only`: count only the ground it accepts (e.g. the cells a player can reach). */
+export function terrainMetrics(level: Level, sites: readonly Site[], only?: (x: number, z: number) => boolean): TerrainMetrics {
   const t = level.terrain;
   const hf = new Heightfield(t);
   const rivers = level.rivers.map((r) => new RiverIndex(r));
@@ -1732,7 +1733,7 @@ export function terrainMetrics(level: Level, sites: readonly Site[]): TerrainMet
       const x = t.originX + c * t.cellSize;
       const z = t.originZ + r * t.cellSize;
       const i = r * t.cols + c;
-      if (!inB(x, z) || siteD[i] <= 0 || !dry(x, z)) continue;
+      if (!inB(x, z) || siteD[i] <= 0 || !dry(x, z) || (only && !only(x, z))) continue;
       counted[i] = 1;
       if (hf.slopeDeg(x, z) < FLAT_SLOPE) plain[i] = plainBare[i] = 1;
     }

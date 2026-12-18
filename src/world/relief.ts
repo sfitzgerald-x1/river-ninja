@@ -15,7 +15,7 @@ import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout
 import { LevelBuilder } from './builder';
 import { tree, type TreeKind } from './forest';
 import { createLandforms, escapeAnalysis, LANDFORM_INFO, siteField, type LandformOptions } from './landforms';
-import { fbm, valueNoise } from './noise';
+import { fbm, ridged, valueNoise } from './noise';
 import type { LandformCtx, LandformHook, Site } from './sites';
 import { siteTouching } from './sites';
 import { rectXZ, TerrainComposer, type CarveSample } from './terrain';
@@ -37,9 +37,7 @@ const BANK = 1.1;
 const BANK_REACH = 22;
 const POND_SHORE = 0.6;
 const POND_RIM = 3;
-/** Rock bands that bound the valley (wall height above the side slopes, run). */
-const WALL_RISE = 28;
-const WALL_GRADE = 3.4;
+
 /** Open valley floor kept round every pad, path and the river (m) before the sides rise. */
 const FLOOR_MARGIN = 26;
 /** The landform pass leaves this much ground on both sides of a shelf step alone (no height change, no solid): a
@@ -177,6 +175,80 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       }
     return best.y;
   };
+  // --- the valley floor: every feature's x extent per z, widened and smoothed
+  const zs: number[] = [];
+  for (let z = tc.originZ; z <= tc.maxZ + 1e-6; z += tc.cellSize) zs.push(z);
+  const lo = new Float64Array(zs.length).fill(Infinity);
+  const hi = new Float64Array(zs.length).fill(-Infinity);
+  const zi = (z: number) => Math.round((z - tc.originZ) / tc.cellSize);
+  const mark = (x0: number, x1: number, z0: number, z1: number) => {
+    for (let r = Math.max(0, zi(z0)); r <= Math.min(zs.length - 1, zi(z1)); r++) {
+      lo[r] = Math.min(lo[r], x0);
+      hi[r] = Math.max(hi[r], x1);
+    }
+  };
+  for (const s of layout.stops) {
+    const p = s.pad ?? { x0: s.centre[0] - 6, z0: s.centre[1] - 6, x1: s.centre[0] + 6, z1: s.centre[1] + 6 };
+    mark(p.x0 - FLOOR_MARGIN, p.x1 + FLOOR_MARGIN, p.z0 - 10, p.z1 + 10);
+  }
+  for (const q of paths)
+    for (let i = 0; i + 1 < q.pts.length; i++) {
+      const a = q.pts[i];
+      const b = q.pts[i + 1];
+      const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 2));
+      for (let k = 0; k <= n; k++) {
+        const x = a.x + ((b.x - a.x) * k) / n;
+        const z = a.z + ((b.z - a.z) * k) / n;
+        mark(x - q.p.width / 2 - FLOOR_MARGIN, x + q.p.width / 2 + FLOOR_MARGIN, z - 2, z + 2);
+      }
+    }
+  for (let i = 0; i + 1 < river.length; i++) {
+    const a = river[i];
+    const b = river[i + 1];
+    const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 2));
+    for (let k = 0; k <= n; k++) {
+      const x = a.x + ((b.x - a.x) * k) / n;
+      const z = a.z + ((b.z - a.z) * k) / n;
+      mark(x - layout.river.width / 2 - FLOOR_MARGIN, x + layout.river.width / 2 + FLOOR_MARGIN, z - 2, z + 2);
+    }
+  }
+  mark(pond.centre[0] - pond.rx - 14, pond.centre[0] + pond.rx + 14, pond.centre[1] - pond.rz - 10, pond.centre[1] + pond.rz + 10);
+  // the sight lines to the hilltop (from the spawn grove's north edge and from the pond) run over the valley floor
+  for (const [fx, fz, tx, tz] of sightLines(layout)) {
+    const n = Math.ceil(Math.hypot(tx - fx, tz - fz) / 2);
+    for (let k = 0; k <= n; k++) {
+      const x = fx + ((tx - fx) * k) / n;
+      const z = fz + ((tz - fz) * k) / n;
+      mark(x - 8, x + 8, z - 2, z + 2);
+    }
+  }
+  // rows without features: nearest marked row
+  for (let r = 0; r < zs.length; r++)
+    if (!(lo[r] < Infinity)) {
+      let a = r;
+      let b = r;
+      while (a >= 0 && !(lo[a] < Infinity)) a--;
+      while (b < zs.length && !(lo[b] < Infinity)) b++;
+      const j = a < 0 ? b : b >= zs.length ? a : r - a <= b - r ? a : b;
+      if (j >= 0 && j < zs.length) {
+        lo[r] = lo[j];
+        hi[r] = hi[j];
+      }
+    }
+  // a running max over ± 14 m, then a running mean over ± 10 m: a smooth valley, never narrower than its features
+  const W = 7;
+  const lo2 = lo.map((_, r) => Math.min(...Array.from({ length: 2 * W + 1 }, (_, k) => lo[clamp(r + k - W, 0, zs.length - 1)])));
+  const hi2 = hi.map((_, r) => Math.max(...Array.from({ length: 2 * W + 1 }, (_, k) => hi[clamp(r + k - W, 0, zs.length - 1)])));
+  const M = 5;
+  const lo3 = lo2.map((_, r) => Array.from({ length: 2 * M + 1 }, (_, k) => lo2[clamp(r + k - M, 0, zs.length - 1)]).reduce((s, v) => s + v, 0) / (2 * M + 1));
+  const hi3 = hi2.map((_, r) => Array.from({ length: 2 * M + 1 }, (_, k) => hi2[clamp(r + k - M, 0, zs.length - 1)]).reduce((s, v) => s + v, 0) / (2 * M + 1));
+  const floorEdges = (z: number): [number, number] => {
+    const f = clamp((z - tc.originZ) / tc.cellSize, 0, zs.length - 1.000001);
+    const r = Math.floor(f);
+    const t = f - r;
+    return [lo3[r] * (1 - t) + lo3[r + 1] * t, hi3[r] * (1 - t) + hi3[r + 1] * t];
+  };
+
   // --- SHELVES: the levels grouped by height (levels ≤ RAMP_MAX apart share a group; bigger steps get virtual levels
   // every ≤ BAND_PER m), every feature a seed of its group (pads, annexes, path pieces, river pieces, the pond); a vertex
   // belongs to the group of its nearest seed (per-group chamfer distance, wobbled away from the seeds: natural cliff
@@ -307,10 +379,13 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       const z = tc.vz(r);
       let best = Infinity;
       let g0 = 0;
+      // the wobble (natural cliff lines) on the valley floor only: on the sides the steps run straight up the walls
+      const [fxl, fxr] = floorEdges(z);
+      const offSide = 1 - smoothstep(0, 12, Math.max(fxl - x, x - fxr));
       for (let g = 0; g < G; g++) {
         const dg = dist[g][i];
         if (dg >= 1e5) continue;
-        const v = dg + 4 * valueNoise(x / 21 + g * 7.3, z / 21, seed + 41 + g) * smoothstep(3, 12, dg);
+        const v = dg + 4 * valueNoise(x / 21 + g * 7.3, z / 21, seed + 41 + g) * smoothstep(3, 12, dg) * offSide;
         if (v < best) {
           best = v;
           g0 = g;
@@ -438,80 +513,6 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
   const bands: Band[] = thresholds.map((t, k) => ({ lo: groups[k].hi, hi: groups[k + 1].lo, at: t }));
 
 
-  // --- the valley floor: every feature's x extent per z, widened and smoothed
-  const zs: number[] = [];
-  for (let z = tc.originZ; z <= tc.maxZ + 1e-6; z += tc.cellSize) zs.push(z);
-  const lo = new Float64Array(zs.length).fill(Infinity);
-  const hi = new Float64Array(zs.length).fill(-Infinity);
-  const zi = (z: number) => Math.round((z - tc.originZ) / tc.cellSize);
-  const mark = (x0: number, x1: number, z0: number, z1: number) => {
-    for (let r = Math.max(0, zi(z0)); r <= Math.min(zs.length - 1, zi(z1)); r++) {
-      lo[r] = Math.min(lo[r], x0);
-      hi[r] = Math.max(hi[r], x1);
-    }
-  };
-  for (const s of layout.stops) {
-    const p = s.pad ?? { x0: s.centre[0] - 6, z0: s.centre[1] - 6, x1: s.centre[0] + 6, z1: s.centre[1] + 6 };
-    mark(p.x0 - FLOOR_MARGIN, p.x1 + FLOOR_MARGIN, p.z0 - 10, p.z1 + 10);
-  }
-  for (const q of paths)
-    for (let i = 0; i + 1 < q.pts.length; i++) {
-      const a = q.pts[i];
-      const b = q.pts[i + 1];
-      const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 2));
-      for (let k = 0; k <= n; k++) {
-        const x = a.x + ((b.x - a.x) * k) / n;
-        const z = a.z + ((b.z - a.z) * k) / n;
-        mark(x - q.p.width / 2 - FLOOR_MARGIN, x + q.p.width / 2 + FLOOR_MARGIN, z - 2, z + 2);
-      }
-    }
-  for (let i = 0; i + 1 < river.length; i++) {
-    const a = river[i];
-    const b = river[i + 1];
-    const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 2));
-    for (let k = 0; k <= n; k++) {
-      const x = a.x + ((b.x - a.x) * k) / n;
-      const z = a.z + ((b.z - a.z) * k) / n;
-      mark(x - layout.river.width / 2 - FLOOR_MARGIN, x + layout.river.width / 2 + FLOOR_MARGIN, z - 2, z + 2);
-    }
-  }
-  mark(pond.centre[0] - pond.rx - 14, pond.centre[0] + pond.rx + 14, pond.centre[1] - pond.rz - 10, pond.centre[1] + pond.rz + 10);
-  // the sight lines to the hilltop (from the spawn grove's north edge and from the pond) run over the valley floor
-  for (const [fx, fz, tx, tz] of sightLines(layout)) {
-    const n = Math.ceil(Math.hypot(tx - fx, tz - fz) / 2);
-    for (let k = 0; k <= n; k++) {
-      const x = fx + ((tx - fx) * k) / n;
-      const z = fz + ((tz - fz) * k) / n;
-      mark(x - 8, x + 8, z - 2, z + 2);
-    }
-  }
-  // rows without features: nearest marked row
-  for (let r = 0; r < zs.length; r++)
-    if (!(lo[r] < Infinity)) {
-      let a = r;
-      let b = r;
-      while (a >= 0 && !(lo[a] < Infinity)) a--;
-      while (b < zs.length && !(lo[b] < Infinity)) b++;
-      const j = a < 0 ? b : b >= zs.length ? a : r - a <= b - r ? a : b;
-      if (j >= 0 && j < zs.length) {
-        lo[r] = lo[j];
-        hi[r] = hi[j];
-      }
-    }
-  // a running max over ± 14 m, then a running mean over ± 10 m: a smooth valley, never narrower than its features
-  const W = 7;
-  const lo2 = lo.map((_, r) => Math.min(...Array.from({ length: 2 * W + 1 }, (_, k) => lo[clamp(r + k - W, 0, zs.length - 1)])));
-  const hi2 = hi.map((_, r) => Math.max(...Array.from({ length: 2 * W + 1 }, (_, k) => hi[clamp(r + k - W, 0, zs.length - 1)])));
-  const M = 5;
-  const lo3 = lo2.map((_, r) => Array.from({ length: 2 * M + 1 }, (_, k) => lo2[clamp(r + k - M, 0, zs.length - 1)]).reduce((s, v) => s + v, 0) / (2 * M + 1));
-  const hi3 = hi2.map((_, r) => Array.from({ length: 2 * M + 1 }, (_, k) => hi2[clamp(r + k - M, 0, zs.length - 1)]).reduce((s, v) => s + v, 0) / (2 * M + 1));
-  const floorEdges = (z: number): [number, number] => {
-    const f = clamp((z - tc.originZ) / tc.cellSize, 0, zs.length - 1.000001);
-    const r = Math.floor(f);
-    const t = f - r;
-    return [lo3[r] * (1 - t) + lo3[r + 1] * t, hi3[r] * (1 - t) + hi3[r + 1] * t];
-  };
-
   // --- zones (south → north): lower valley, pond shelf, upper slopes, the crown; weights blend over 30 m
   const zA = (levels.find((L) => groupOf(L.y) > 0)?.z ?? -1e9) - 20; // the first climb out of the lower valley
   const a2 = levels.find((L) => L.id === 'A2');
@@ -527,26 +528,45 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     return { l, m, u, t };
   };
   void a3;
-  const wallUp = (e: number) => Math.min(WALL_RISE, e * WALL_GRADE) + 0.45 * Math.max(0, e - WALL_RISE / WALL_GRADE);
+  /** The valley wall e m beyond the side slope's top: three sheer faces (9–12 m over 2.4 m) with ledges 3–6 m deep
+   *  between them (trees on the ledges), then the high country rising to a broken skyline of ridged peaks and notches. */
+  const wallUp = (e: number, x: number, z: number): number => {
+    const FACE = 1;
+    let h = 0;
+    let pos = 0;
+    for (let k = 0; k < 3; k++) {
+      const fh = 10.5 + 1.5 * valueNoise(x / 37 + k * 5.1, z / 37, seed + 61 + k);
+      if (e < pos + FACE) return h + fh * ((e - pos) / FACE);
+      h += fh;
+      pos += FACE;
+      const lw = 4.5 + 1.5 * valueNoise(x / 29 + k * 3.7, z / 29, seed + 71 + k);
+      if (e < pos + lw) return h + 0.12 * (e - pos);
+      h += 0.12 * lw;
+      pos += lw;
+    }
+    const over = e - pos;
+    const peaks = 42 * Math.max(0, ridged(x, z, seed + 81, 70, 3) - 0.35) + 10 * fbm(x, z, seed + 83, 30, 2);
+    return h + 0.4 * over + Math.max(0, peaks) * smoothstep(4, 30, over);
+  };
   /** The valley side at distance d (m) beyond the floor edge. */
   const side = (d: number, z: number, x: number): number => {
     if (d <= 0) return 0;
     const w = zoneW(z);
     const jit = 0.6 * valueNoise(x / 7, z / 7, seed + 7);
     // lower valley: rice-terrace steps (1.25 m every 6 m, walkable risers), then the rock wall
-    const lower = d < 36 ? 1.25 * Math.floor(d / 6 + jit * 0.3) + 0.04 * d : 1.25 * 6 + 1.44 + wallUp(d - 36);
+    const lower = d < 36 ? 1.25 * Math.floor(d / 6 + jit * 0.3) + 0.04 * d : 1.25 * 6 + 1.44 + wallUp(d - 36, x, z);
     // pond shelf: low rock shores rising gently, then the wall
-    const mid = d < 16 ? 0.36 * d : 5.8 + wallUp(d - 16);
+    const mid = d < 16 ? 0.36 * d : 5.8 + wallUp(d - 16, x, z);
     // upper valley: steep cedar slopes (≈ 37°), then a rock band
-    const up = d < 18 ? 0.75 * d : 13.5 + wallUp(d - 18);
+    const up = d < 18 ? 0.75 * d : 13.5 + wallUp(d - 18, x, z);
     // the crown: bald rock falling to sheer cliffs
-    const top = d < 10 ? 0.25 * d : 2.5 + wallUp(d - 10);
+    const top = d < 10 ? 0.25 * d : 2.5 + wallUp(d - 10, x, z);
     return w.l * lower + w.m * mid + w.u * up + w.t * top;
   };
   const B = layout.bounds;
   const rim = (x: number, z: number) => {
     const e = Math.min(x - B.x0, B.x1 - x, z - B.z0, B.z1 - z);
-    return 50 * (1 - smoothstep(0, 16, e));
+    return 30 * (1 - smoothstep(0, 8, e));
   };
 
   // --- per vertex: the shelf + sides + noise
@@ -564,6 +584,33 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       h += 0.35 * fbm(x, z, seed + 11, 28, 3) + (d > 0 ? 1.4 * fbm(x, z, seed + 13, 36, 3) * smoothstep(0, 10, d) : 0);
       offPath[r * cols + c] = h;
       H[r * cols + c] = h;
+    }
+  }
+
+  // --- RIBS: where a shelf step runs up the valley sides (> 2 m beyond the floor edge) the ground along it stands ≥ 9 m
+  // over everything within 6 m — a rock spur down the wall. Without it a ledge of the lower shelf's wall can meet the
+  // upper shelf's side slope at one height where the step runs obliquely, and the step would vanish there.
+  {
+    const src = H.slice();
+    const R = 3;
+    for (let r = 0; r < tc.rows; r++) {
+      const z = tc.vz(r);
+      const [xl, xr] = floorEdges(z);
+      for (let c = 0; c < cols; c++) {
+        const i = r * cols + c;
+        if (bdist[i] > 2) continue;
+        const x = tc.vx(c);
+        const d = Math.max(xl - x, x - xr);
+        if (d <= 2) continue;
+        let m = -Infinity;
+        for (let dr = -R; dr <= R; dr++)
+          for (let dc = -R; dc <= R; dc++) {
+            const rr = r + dr;
+            const cc = c + dc;
+            if (rr >= 0 && rr < tc.rows && cc >= 0 && cc < cols) m = Math.max(m, src[rr * cols + cc]);
+          }
+        H[i] = Math.max(H[i], m + 9 * smoothstep(2, 4, d));
+      }
     }
   }
 
@@ -665,7 +712,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
   const ox = tc.originX;
   const oz = tc.originZ;
   const cs = tc.cellSize;
-  const carveCut = (name: string, L: Rect, axis: 'x' | 'z', y0: number, y1: number, ramp: number) => {
+  const carveCut = (name: string, L: Rect, axis: 'x' | 'z', y0: number, y1: number, ramp: number, floorAt?: (u: number) => number) => {
     const [a0, a1] = axis === 'z' ? [L.x0, L.x1] : [L.z0, L.z1];
     const o = axis === 'z' ? ox : oz;
     const v1 = o + Math.ceil((a0 - o) / cs - 1 - 1e-9) * cs; // first vertex row below the lane
@@ -678,7 +725,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     tc.forEachIn(rect, (i, x, z) => {
       const u = axis === 'z' ? z : x;
       const t = clamp((u - l0) / (l1 - l0), 0, 1);
-      let f = y0 + (y1 - y0) * t;
+      let f = floorAt ? floorAt(clamp(u, l0, l1)) : y0 + (y1 - y0) * t;
       if (ramp > 0 && (u < l0 || u > l1)) {
         const out = u < l0 ? l0 - u : u - l1;
         f += (H[i] - f) * clamp(out / ramp, 0, 1);
@@ -694,7 +741,8 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     const mz = (L.z0 + L.z1) / 2;
     const y0 = cq.axis === 'z' ? pathYAt(mx, L.z0) : pathYAt(L.x0, mz);
     const y1 = cq.axis === 'z' ? pathYAt(mx, L.z1) : pathYAt(L.x1, mz);
-    carveCut(cq.name, L, cq.axis, y0, y1, 0);
+    // the lane floor follows the path's own heights (a flat stretch, then the first treads of a stair)
+    carveCut(cq.name, L, cq.axis, y0, y1, 0, (u) => (cq.axis === 'z' ? pathYAt(mx, u) : pathYAt(u, mz)));
   }
   // the free cut: 24 m long, 3.2 m between the walls, 5.5 m deep, 9 m ramps at both ends, on open shelf ground
   {
@@ -1350,9 +1398,10 @@ export interface BypassResult {
  * away, can a player reach the next arena's shelf? Moves on the vertex grid (8 neighbours): walk (rise ≤ tan 50° × 2 m on
  * terrain), any drop, a jump onto terrain ≤ 3.2 m (jump + double jump), a jump + ledge grab onto a solid top ≤ 3.6 m, a
  * climbable solid (any height), a WALL KICK between two plain faces 2–4.5 m apart (up to 6.5 m), swimming between river
- * cells whose surfaces differ ≤ 0.5 m and out onto a bank ≤ 1.2 m above the water.
+ * cells whose surfaces differ ≤ 0.5 m and out onto a bank ≤ 1.2 m above the water; PHASE: a ≤ 6 m horizontal teleport
+ * (from the jump apex: ≤ 3.2 m up, ≤ 4 m down) over nothing higher than the apex.
  */
-export function bypassAnalysis(level: Level, layout: AscentLayout, info: ReliefInfo): BypassResult[] {
+export function bypassAnalysis(level: Level, layout: AscentLayout, info: ReliefInfo, opts: { seals?: Box3[] } = {}): BypassResult[] {
   const t = level.terrain;
   const C = t.cols;
   const n = C * t.rows;
@@ -1377,7 +1426,11 @@ export function bypassAnalysis(level: Level, layout: AscentLayout, info: ReliefI
       const s = ri.surfaceAt(x, z);
       if (s !== null && s - g[i] > 0.8) water[i] = s;
     }
-    if (info.pathD[i] < PATH_BLEND + 1 && !onPad(x, z)) blocked[i] = 1;
+    // without seals every path corridor is closed (the strict test: no way round any gate); with seals the paths are
+    // open and only the seal boxes are closed (grown by 1 m: a 0.6 m gate between two 2 m vertex rows still blocks)
+    if (opts.seals) {
+      if (opts.seals.some((sb) => x >= sb.min.x - 1 && x <= sb.max.x + 1 && z >= sb.min.z - 1 && z <= sb.max.z + 1)) blocked[i] = 1;
+    } else if (info.pathD[i] < PATH_BLEND + 1 && !onPad(x, z)) blocked[i] = 1;
   }
   const cover = (bx: Box3, fn: (i: number) => void) => {
     const c0 = Math.max(0, Math.ceil((bx.min.x - t.originX) / cs));
@@ -1485,6 +1538,30 @@ export function bypassAnalysis(level: Level, layout: AscentLayout, info: ReliefI
           parent[j] = i;
           q.push(j);
         }
+      // PHASE: a horizontal teleport ≤ 6 m (from the jump apex: up to 3.2 m higher; never to a point > 4 m above the
+      // ground), never through anything standing above the apex on the way
+      if (stand[i] && Number.isNaN(water[i])) {
+        const r0 = (i - c) / C;
+        for (const [dr, dc, kmax] of PHASE_DIRS) {
+          for (let k = 2; k <= kmax; k++) {
+            const rr = r0 + dr * k;
+            const cc = c + dc * k;
+            if (rr < 0 || rr >= t.rows || cc < 0 || cc >= C) break;
+            const j = rr * C + cc;
+            let clear = true;
+            for (let m = 1; m < k && clear; m++) {
+              const mi = (r0 + dr * m) * C + c + dc * m;
+              if (g[mi] > g[i] + 3.2 || blocked[mi]) clear = false; // never through a closed gate
+            }
+            if (!clear) break;
+            const hj = Number.isNaN(water[j]) ? g[j] : water[j]; // into water: its surface is where the body lands
+            if (seen[j] || blocked[j] || !stand[j] || hj > g[i] + 3.2 || hj < g[i] - 4) continue;
+            seen[j] = 1;
+            parent[j] = i;
+            q.push(j);
+          }
+        }
+      }
     }
     // the seal: off the path the flood must not reach the next arena's shelf (an intermediate shelf between two bands
     // of the same climb is reported, not failed: the band above it still seals)
@@ -1494,6 +1571,8 @@ export function bypassAnalysis(level: Level, layout: AscentLayout, info: ReliefI
   return out;
 }
 const ESC_BANK = 1.2;
+/** PHASE directions on the 2 m grid: [dRow, dCol, max steps] (≤ 6 m: 3 straight, 2 diagonal). */
+const PHASE_DIRS: [number, number, number][] = [[0, 1, 3], [0, -1, 3], [1, 0, 3], [-1, 0, 3], [1, 1, 2], [1, -1, 2], [-1, 1, 2], [-1, -1, 2]];
 
 /**
  * Escapes per shelf: every standable cell of a shelf that a player can reach from that shelf's paths must get back to
@@ -1525,6 +1604,62 @@ export function shelfEscapes(level: Level, info: ReliefInfo, sites: readonly Sit
     }
     void t;
     out.push({ shelf: s, pockets: pockets.length, floors: floors.length, floorFails: fails, example });
+  }
+  return out;
+}
+
+export interface StepCrossing {
+  path: string;
+  from: number;
+  to: number;
+  x: number;
+  z: number;
+  y: number;
+  /** Unit direction of the path there (x, z). */
+  dx: number;
+  dz: number;
+  width: number;
+}
+
+/** Where every path crosses a shelf step (its height group changes): the places a seal gate closes a climb. */
+export function stepCrossings(layout: AscentLayout, info: ReliefInfo): StepCrossing[] {
+  const out: StepCrossing[] = [];
+  for (const p of layout.paths) {
+    let prev = -1;
+    for (let k = 0; k + 1 < p.points.length; k++) {
+      const [ax, ay, az] = p.points[k];
+      const [bx, by, bz] = p.points[k + 1];
+      const L = Math.hypot(bx - ax, bz - az);
+      if (L < 1e-6) continue;
+      for (let u = 0; u <= L; u += 0.5) {
+        const x = ax + ((bx - ax) * u) / L;
+        const z = az + ((bz - az) * u) / L;
+        const si = info.shelfIndex(x, z);
+        if (prev >= 0 && si !== prev) out.push({ path: p.id, from: prev, to: si, x, z, y: ay + ((by - ay) * u) / L, dx: (bx - ax) / L, dz: (bz - az) / L, width: p.width });
+        prev = si;
+      }
+    }
+  }
+  return out;
+}
+
+/** The seal per arena (but the last): a gate across the exit path where it first climbs out of the arena's shelf (path
+ *  width + 1 m shoulders each side, 0.6 m thick, 8 m tall), as the structures coder builds them (SEAL_AT). */
+export function sealBoxes(layout: AscentLayout, info: ReliefInfo): { arena: string; at: StepCrossing; box: Box3 }[] {
+  const xs = stepCrossings(layout, info);
+  const out: { arena: string; at: StepCrossing; box: Box3 }[] = [];
+  const arenas = layout.stops.filter((s) => s.boss);
+  for (const a of arenas.slice(0, -1)) {
+    const p = a.pad!;
+    const g = info.shelfIndex((p.x0 + p.x1) / 2, (p.z0 + p.z1) / 2);
+    const c = xs.find((q) => q.from === g && q.to === g + 1);
+    if (!c) continue;
+    const half = c.width / 2 + 1;
+    const nx = -c.dz;
+    const nz = c.dx;
+    const pts = [-1, 1].flatMap((s1) => [-1, 1].map((s2) => [c.x + nx * half * s1 + c.dx * 0.3 * s2, c.z + nz * half * s1 + c.dz * 0.3 * s2]));
+    const box = box3(Math.min(...pts.map((q) => q[0])), c.y, Math.min(...pts.map((q) => q[1])), Math.max(...pts.map((q) => q[0])), c.y + 8, Math.max(...pts.map((q) => q[1])));
+    out.push({ arena: a.id, at: c, box });
   }
   return out;
 }
