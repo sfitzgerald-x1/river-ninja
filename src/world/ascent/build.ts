@@ -56,7 +56,11 @@ export const REVEAL_CLEARING = { z0: SPAWN_GROVE.zEnd - 20, bank: 6 } as const;
  *  opening frame needs to pass OVER the bamboo: to the great sakura's crown and the fire's smoke column. The bamboo along
  *  them is drawn shorter (a height band, never a cleared strip). */
 export const SPAWN_CAMERA = { x: 62.39, y: 13.1, z: -431.3 } as const;
+let SIGHT_TARGETS: { x: number; y: number; z: number }[] | null = null;
 export function sightTargets(): { x: number; y: number; z: number }[] {
+  return (SIGHT_TARGETS ??= sightTargetsOf());
+}
+function sightTargetsOf(): { x: number; y: number; z: number }[] {
   const t = GREAT_TREES.sakura;
   const g = stopY('camp');
   const h = DECOR_SIZE.blossom.h * t.scale;
@@ -551,19 +555,40 @@ function ROAD_AT(s: number, off = 0): { x: number; z: number; yaw: number } {
 }
 
 /** Distance (m, x/z) from the grove road's centre line (the spawn → reveal road and the toll road). */
+let ROAD_GRID: { cells: Map<number, number[]>; segs: [number, number, number, number][] } | null = null;
+/** (exact within ROAD_GRID_M; farther: some value ≥ it — every caller tests well inside: the verge's 2.4 m, the
+ *  canes' height cap's 12 m) */
+const ROAD_GRID_M = 16;
 function roadDistXZ(x: number, z: number): number {
-  let best = Infinity;
-  for (const id of ['grove', 'toll-road']) {
-    const pts = ASCENT.paths.find((p) => p.id === id)!.points;
-    for (let k = 1; k < pts.length; k++) {
-      const [ax, , az] = pts[k - 1];
-      const [bx, , bz] = pts[k];
-      if (Math.min(Math.abs(ax - x), Math.abs(bx - x)) > best + 3 || Math.min(Math.abs(az - z), Math.abs(bz - z)) > best + 3) continue;
-      const dx = bx - ax;
-      const dz = bz - az;
-      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
-      best = Math.min(best, Math.hypot(ax + dx * t - x, az + dz * t - z));
+  if (!ROAD_GRID) {
+    const cells = new Map<number, number[]>();
+    const segs: [number, number, number, number][] = [];
+    for (const id of ['grove', 'toll-road']) {
+      const pts = ASCENT.paths.find((p) => p.id === id)!.points;
+      for (let k = 1; k < pts.length; k++) {
+        const [ax, , az] = pts[k - 1];
+        const [bx, , bz] = pts[k];
+        const sid = segs.push([ax, az, bx, bz]) - 1;
+        for (let i = Math.floor((Math.min(ax, bx) - ROAD_GRID_M) / 4); i <= Math.floor((Math.max(ax, bx) + ROAD_GRID_M) / 4); i++)
+          for (let j = Math.floor((Math.min(az, bz) - ROAD_GRID_M) / 4); j <= Math.floor((Math.max(az, bz) + ROAD_GRID_M) / 4); j++) {
+            const kk = i * 100003 + j;
+            const l = cells.get(kk);
+            if (l) l.push(sid);
+            else cells.set(kk, [sid]);
+          }
+      }
     }
+    ROAD_GRID = { cells, segs };
+  }
+  const l = ROAD_GRID.cells.get(Math.floor(x / 4) * 100003 + Math.floor(z / 4));
+  if (!l) return ROAD_GRID_M;
+  let best = ROAD_GRID_M;
+  for (const sid of l) {
+    const [ax, az, bx, bz] = ROAD_GRID.segs[sid];
+    const dx = bx - ax;
+    const dz = bz - az;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+    best = Math.min(best, Math.hypot(ax + dx * t - x, az + dz * t - z));
   }
   return best;
 }
