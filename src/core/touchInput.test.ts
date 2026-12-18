@@ -2,10 +2,17 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { Input } from './input';
 
 // minimal window stub: the Input constructor only registers listeners
+// minimal window stub that can dispatch the key / blur listeners the Input registers
+const listeners = new Map<string, ((e: unknown) => void)[]>();
 beforeAll(() => {
-  const g = globalThis as unknown as { window?: unknown };
-  if (!g.window) g.window = { addEventListener: () => undefined, removeEventListener: () => undefined };
+  (globalThis as unknown as { window: unknown }).window = {
+    addEventListener: (t: string, fn: (e: unknown) => void) => listeners.set(t, [...(listeners.get(t) ?? []), fn]),
+    removeEventListener: () => undefined,
+  };
 });
+const fire = (type: string, code = '') => {
+  for (const fn of listeners.get(type) ?? []) fn({ code, repeat: false, preventDefault: () => undefined });
+};
 
 describe('Input virtual (touch) controls', () => {
   it('a virtual joystick drives move and virtual buttons press / release actions like a pad', () => {
@@ -44,5 +51,67 @@ describe('Input virtual (touch) controls', () => {
     expect(l.x).toBe(15);
     expect(l.y).toBe(-3);
     expect(inp.takeLook(1 / 60).x).toBe(0);
+  });
+
+  it('keyboard and touch holding the same action never double-press or release early', () => {
+    listeners.clear();
+    const inp = new Input();
+    inp.setVirtual({ attack: true }, { x: 0, y: 0 });
+    expect(inp.sample().pressed.attack).toBe(true);
+    fire('keydown', 'KeyF'); // F = attack while the touch button already holds it
+    const a = inp.sample();
+    expect(a.pressed.attack).toBe(false);
+    fire('keyup', 'KeyF'); // releasing the key must not release the touch hold
+    const b = inp.sample();
+    expect(b.released.attack).toBe(false);
+    expect(b.down.attack).toBe(true);
+  });
+
+  it('window blur releases virtual controls', () => {
+    listeners.clear();
+    const inp = new Input();
+    inp.setVirtual({ sprint: true }, { x: 0, y: 1 });
+    inp.sample();
+    fire('blur');
+    const s = inp.sample();
+    expect(s.down.sprint).toBe(false);
+    expect(s.released.sprint).toBe(true);
+    expect(s.move.y).toBe(0);
+  });
+
+  it('a virtual jump clears a toggled sneak, like the Space key', () => {
+    listeners.clear();
+    const inp = new Input();
+    fire('keydown', 'KeyC'); // toggle sneak on
+    expect(inp.sample().down.sneak).toBe(true);
+    inp.setVirtual({ jump: true }, { x: 0, y: 0 });
+    expect(inp.sample().down.sneak).toBe(false);
+  });
+
+  it('mouse buttons merge with keys and touch through one path (no double press, no early release)', () => {
+    listeners.clear();
+    const canvasListeners = new Map<string, ((e: unknown) => void)[]>();
+    const canvas = {
+      addEventListener: (t: string, fn: (e: unknown) => void) => canvasListeners.set(t, [...(canvasListeners.get(t) ?? []), fn]),
+      removeEventListener: () => undefined,
+      focus: () => undefined,
+    } as unknown as HTMLElement;
+    const inp = new Input(canvas);
+    (inp as unknown as { pointerLock: boolean }).pointerLock = false;
+    const mouse = (type: string, button: number) => {
+      const e = { button, preventDefault: () => undefined };
+      for (const fn of canvasListeners.get(type) ?? []) fn(e);
+      for (const fn of listeners.get(type) ?? []) fn(e);
+    };
+    mouse('mousedown', 0); // left click = attack
+    expect(inp.sample().pressed.attack).toBe(true);
+    fire('keydown', 'KeyF'); // F while the mouse already holds attack: no second press
+    expect(inp.sample().pressed.attack).toBe(false);
+    fire('keyup', 'KeyF'); // releasing F must not release the held mouse button
+    const a = inp.sample();
+    expect(a.released.attack).toBe(false);
+    expect(a.down.attack).toBe(true);
+    mouse('mouseup', 0);
+    expect(inp.sample().released.attack).toBe(true);
   });
 });

@@ -51,6 +51,7 @@ renderer interfaces (`WorldRenderer`, `PostProcessor`, `CharacterRenderer`, `Vfx
 | Shogun boss & fort (Opus) | `src/mechanics/boss/**`, `pages/boss.html`, `src/poc/boss/**` |
 | Phantom ninja class (Opus, boss coder) | `src/mechanics/phantom/**`, `pages/phantom.html`, `src/poc/phantom/**` |
 | Heavy samurai class (Opus, boss coder) | `src/mechanics/heavy/**`, `pages/heavy.html`, `src/poc/heavy/**` |
+| Archer ninja class (Opus) | `src/mechanics/archer/**`, `pages/archer.html`, `src/poc/archer/**` |
 | World structures (Opus) | `src/world/**` EXCEPT the terrain files below (assembly `riverValley.ts`, structures, forts, roofs, route, forest, validate, builder, metrics, testkit, index + tests), `pages/world.html`, `src/poc/world/**` |
 | World terrain (Opus) | `src/world/terrain.ts`, `src/world/noise.ts`, `src/world/water.ts`, `src/world/landforms.ts` (+ their tests), `pages/terrain.html`, `src/poc/terrain/**` — plugs into the assembly only via the `landforms` hook; changes heights only outside the exported `SITES` keep-outs |
 | World art / art direction (Astra) | `src/render/world/**`, `public/nature/**` + `scripts/build-nature.mjs` (CC0 tree models, see below), `src/render/ink/**` (shared ink shaders/materials/post), `docs/art/**`, `pages/world-art.html`, `src/poc/world-art/**` |

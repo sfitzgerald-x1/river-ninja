@@ -37,7 +37,7 @@ export class Scarf {
       g.setAttribute(k, new T.BufferAttribute(new Float32Array(ribbonCount * 6), 3).setUsage(T.DynamicDrawUsage));
     g.boundingSphere = new T.Sphere(new T.Vector3(), 5);
     const mat = new T.ShaderMaterial({
-      uniforms: { ...u, width: { value: boss ? 0.148 : 0.106 }, red: { value: red ? 1 : 0 } },
+      uniforms: { ...u, unfurl: { value: 1 }, width: { value: boss ? 0.148 : 0.106 }, red: { value: red ? 1 : 0 } },
       fog: true,
       side: T.DoubleSide,
       vertexShader: `
@@ -59,8 +59,12 @@ export class Scarf {
       fragmentShader:
         common +
         `
-        uniform float red;
+        uniform float red,unfurl;
         void main(){
+          if(unfurl<1.){
+            float bristles=texture2D(brush,vec2(st.x*.5,st.y*.4)).a;
+            if(st.x>unfurl-min(.13,1.-unfurl)*(.6*abs(st.y)+.4*bristles)) discard;
+          }
           float v=st.y+.124*sin(st.x*13.+st.y*2.);
           float grain=texture2D(brush,vec2(.41*v,st.x*2.4)).r + .23*texture2D(brush,vec2(st.x*4.,v)).r;
           float wet=texture2D(brush,vec2(.11*v+.055*sin(st.x*10.),st.x*.67)).b;

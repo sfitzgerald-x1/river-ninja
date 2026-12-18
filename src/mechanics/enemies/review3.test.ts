@@ -60,7 +60,7 @@ export function combo(start: number, forward: boolean, interval: number, support
   return { s, maxTravel, coast };
 }
 const CASES: [number, boolean, number][] = [];
-for (const start of [1.3, 1.9, 2.5, 3.1]) for (const fwd of [false, true]) for (const iv of [10, 12, 15, 18]) CASES.push([start, fwd, iv]);
+for (const start of [1.3, 1.9, 2.5, 3.1]) for (const fwd of [false, true]) for (const iv of [15, 17, 19, 21]) CASES.push([start, fwd, iv]); // presses in the timed window (combat DEPTH.rhythm)
 
 describe('B13 — the back-step leaves the sword combo intact', () => {
   it('isolated (no squad-mate within 8 m): the full same-target combo lands in ≥ 85 % of 32 cases; displacement ≤ 1.25 + 0.15 m, no coasting', () => {

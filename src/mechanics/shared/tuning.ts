@@ -252,6 +252,35 @@ export const COMBAT = {
 } as const;
 
 /** Hit-stop + shake per hit kind (deliverHit emits them). scale/duration feed `timeScale`, trauma feeds `shake`. */
+/**
+ * DROP ATTACK (plan §10.4): attack while falling from height dives onto the ground below. The direct hit and the
+ * shockwave grow with the height fallen DURING THE DIVE; a dive that hits nobody costs a long landing.
+ */
+export const DROP = {
+  minHeight: 2.5, // m of air under the feet needed to start a dive…
+  kickWindow: 0.45, // …or any height ≥ kickMinHeight within this long after a wall kick
+  kickMinHeight: 1.5,
+  diveSpeed: 26, // m/s downward, reached at once (the dive is committed: no steering, no cancel)
+  aimRadius: 4, // a hostile within this horizontal distance of the point below the player pulls the dive onto it…
+  aimMaxAngleDeg: 55, // …if it lies within this angle of straight down
+  startup: 0.08, // hang before the dive (the tell: 'dropAttack' starts, the landing ring appears)
+  directRadius: 1.3, // the hit under the blade
+  directDamageMin: 20, // at minHeight
+  directDamageMax: 40, // at fullHeight and above
+  directPoiseMin: 30,
+  directPoiseMax: 60, // from fullHeight it breaks a heavy samurai's poise outright
+  waveRadiusMin: 2.5,
+  waveRadiusMax: 3.6,
+  waveDamageMin: 6,
+  waveDamageMax: 12, // light: flinches blades, knocks them back, never interrupts a committed strike
+  waveKnockback: 7,
+  fullHeight: 8, // m fallen for the maximum
+  landHit: 0.25, // landing recovery after a dive that damaged someone (then swipe / dodge as usual)
+  landMiss: 0.55, // after a dive that hit nobody: rooted, no dodge for landMissLock
+  landMissLock: 0.3,
+  noise: 12, // m: a drop attack is loud
+} as const;
+
 export const FEEL = {
   swipe: { scale: 0.1, duration: 0.05, trauma: 0.15 },
   spin: { scale: 0.05, duration: 0.09, trauma: 0.35 },
@@ -260,6 +289,7 @@ export const FEEL = {
   enemySlash: { scale: 0.1, duration: 0.1, trauma: 0.35 },
   enemyShuriken: { scale: 0.3, duration: 0.06, trauma: 0.25 },
   enemyArrow: { scale: 0.3, duration: 0.07, trauma: 0.3 }, // an archer's arrow (HitKind 'enemyArrow' once the contract has it)
+  drop: { scale: 0.08, duration: 0.12, trauma: 0.5 }, // the drop attack's direct hit (HitKind 'drop' once the contract has it)
   shogunHeavy: { scale: 0.05, duration: 0.14, trauma: 0.7 },
   hazard: { scale: 1, duration: 0, trauma: 0.3 },
   perfectDodge: { scale: 0.35, duration: 0.25, trauma: 0 },
@@ -425,10 +455,10 @@ export const PHANTOM = {
 export const HEAVY = {
   radius: 0.5, // body (BODY_SIZE has no entry for it: the heavy's bounds() uses these)
   height: 2.05,
-  hp: 90,
+  hp: 180,
   damageTaken: 0.6, // armour: a 3-hit combo deals 20, a full spin 24
   shurikenTaken: 0.3, // shurikens are chip damage only
-  staggeredTaken: 1.5, // while poise-broken the armour is open: a combo deals 51
+  staggeredTaken: 1.5, // while poise-broken: × 1.5 on top of the armour (a combo deals 30.6, a full spin 36)
   poise: 60, // swipes 8 / 8 / 16, a full spin 55 (a spin after one combo breaks it), assassination 55
   poiseRegen: 10, // per s after poiseRegenDelay
   poiseRegenDelay: 2.5,
@@ -436,6 +466,7 @@ export const HEAVY = {
   walkSpeed: 3.2, // it never runs: disengage at will
   turnRate: 3.5, // rad/s — slow to turn: get behind it
   turnRateWindup: 1.2, // it barely tracks during a wind-up: sidestep the committed strike
+  cleaveTurnRate: 0.5, // the narrow cleave tracks even less: a plain sidestep at run speed beats it
   visionRange: 14,
   visionRangeAlert: 22,
   guardLeash: 14, // m from its post; beyond it walks back
@@ -443,12 +474,12 @@ export const HEAVY = {
   damage: 2,
   cleave: { telegraph: 0.8, active: 0.12, recover: 1.3, range: 3.4, halfWidth: 0.7, knockback: 6 }, // 'slam': overhead, a narrow line — sidestep; the longest punish window
   sweep: { telegraph: 0.7, active: 0.14, recover: 1.0, radius: 3.2, arcDeg: 170, halfHeight: 0.9, knockback: 9 }, // 'sweep': wide and waist-high — roll through it or jump it
-  thrust: { telegraph: 0.6, active: 0.2, recover: 1.1, lunge: 5, halfWidth: 0.55, knockback: 8, minRange: 3.5, maxRange: 7 }, // 'thrust': a lunge down a line at a player who keeps away
+  thrust: { telegraph: 0.6, active: 0.2, recover: 1.1, lunge: 5, reach: 1.2, halfWidth: 0.55, knockback: 8, minRange: 3.5, maxRange: 7 }, // 'thrust': a lunge down a line at a player who keeps away
   attackCooldown: 0.9, // s between the end of one recovery and the next wind-up
   // --- anti-spam: light hits taken inside spamWindow without a poise break → a shove ---
   spamHits: 3,
   spamWindow: 1.6,
-  shove: { telegraph: 0.28, active: 0.1, recover: 0.5, radius: 2.0, arcDeg: 150, damage: 0, knockback: 12, stun: 0.35 }, // 'slash' tell; no damage, but it throws the player back and opens the next attack
+  shove: { telegraph: 0.33, active: 0.1, recover: 0.5, radius: 2.0, arcDeg: 150, damage: 0, knockback: 12, stun: 0.35 }, // 'slash' tell; no damage, but it throws the player back and opens the next attack
   assassinable: true, // unaware, from behind while sneaking or by a plunge: dies like any ninja
 } as const;
 

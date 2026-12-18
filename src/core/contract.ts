@@ -317,6 +317,7 @@ export type AnimState =
   | 'wallRunUp' // running straight up a wall
   | 'wallSlide'
   | 'wallJump'
+  | 'wallCling' // brief stick on a wall before a kick (≤ 0.35 s); body to the wall, see wallNormal
   | 'climb' // on a climbable face; see wallNormal + climbDir
   | 'ledgeHang'
   | 'mantle'
@@ -338,6 +339,9 @@ export type AnimState =
   | 'portal' // phantom crouched inside its ink portal (presence rising), about to leap out
   | 'leapStrike' // phantom leaping out of the portal into its strike
   | 'assassinate'
+  | 'dropAttack' // the dive: blade down, falling fast; animProgress 0 → 1 over the predicted dive duration
+  | 'dropLand' // impact pose + landing recovery (0.25 s on a hit, 0.55 s on a miss)
+  | 'shove' // heavy samurai shoving a player who keeps swiping into its guard window
   | 'windup' // enemy/boss telegraph
   | 'attack' // enemy strike
   | 'sweep' // boss horizontal sweep
@@ -376,6 +380,9 @@ export interface CharacterView {
   /** Optional: the attack an enemy/boss is winding up (set during 'windup', same kinds as GameEvents.enemyTelegraph),
    *  so the character renderer can pick the matching pre-strike pose. Absent = unknown (renderer falls back). */
   telegraph?: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust' | 'shoot' | 'leap';
+  /** The telegraphed attack is COMMITTED (light hits no longer interrupt it; e.g. a blade's slash past its commit point).
+   *  Mechanics set it; renderers mark the moment (VFX brush-lock / pose accent). Absent = not committed / unknown. */
+  telegraphCommitted?: boolean;
   /** Charge 0..1 while in chargeWindup. */
   charge: number;
   grounded: boolean;
@@ -466,20 +473,21 @@ export type ControlCue =
   | 'switchTarget'
   | 'assassinate'
   | 'plunge'
+  | 'dropAttack'
   | 'cutArrow'
   | 'releaseMouse';
 
 // ---------------------------------------------------------------------------
 // EVENTS (mechanics -> VFX / UI / audio / camera). See src/core/events.ts for the bus.
 // ---------------------------------------------------------------------------
-export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'enemyArrow' | 'shogunHeavy' | 'hazard';
+export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'enemyArrow' | 'drop' | 'shogunHeavy' | 'hazard';
 export type SurfaceKind = SolidMaterial | 'terrain' | 'grass' | 'water';
 
 export interface GameEvents {
   /** Sword swipe started. The arc lies in the plane through `pos` with normal `planeNormal` (flat swipe: up).
    *  `dir` is the arc's BISECTOR (unit, the centre of the swept wedge); `arc` is the total swept angle (radians);
    *  `radius` its reach. Sweep sense: even comboIndex sweeps right-handed about planeNormal, odd sweeps back. */
-  swipe: { ownerId: number; pos: Vec3; dir: Vec3; planeNormal: Vec3; radius: number; arc: number; comboIndex: number; air: boolean };
+  swipe: { ownerId: number; pos: Vec3; dir: Vec3; planeNormal: Vec3; radius: number; arc: number; comboIndex: number; air: boolean; /** pressed inside a swipeWindow: the stronger timed swipe */ timed?: boolean };
   chargeStart: { ownerId: number; pos: Vec3 };
   chargeRelease: { ownerId: number; pos: Vec3; radius: number; charge: number };
   hit: { attackerId: number; targetId: number; pos: Vec3; damage: number; kind: HitKind; dir: Vec3; killed: boolean; heavy: boolean };
@@ -507,6 +515,16 @@ export interface GameEvents {
   /** A phantom ninja vanishes (phase 'vanish' at `from`) and re-appears ('appear' at `to`) through an ink-swipe portal.
    *  `duration` is the phase length in seconds; VFX draws the swipe/portal, characters dissolve via CharacterView.presence. */
   teleport: { actorId: number; phase: 'vanish' | 'appear'; from: Vec3; to: Vec3; duration: number };
+  /** A phantom's teleport was aborted (killed / interrupted mid-vanish, no valid appear point): VFX closes its portal. */
+  teleportCancelled: { actorId: number; pos: Vec3; reason: string };
+  /** A drop attack (dive) begins: `to` = predicted landing point, `radius` = shockwave radius, `duration` = time to impact.
+   *  VFX: dive streak + a landing ring telegraphing the spot. */
+  dropStart: { ownerId: number; from: Vec3; to: Vec3; duration: number; radius: number };
+  /** The dive lands: `height` = metres fallen during the dive (scales the shockwave); `hit` = it damaged at least one enemy
+   *  (a miss gets the longer recovery and reads as a thud). */
+  dropImpact: { ownerId: number; pos: Vec3; radius: number; height: number; hit: boolean };
+  /** A timed-swipe window opens (combat depth: pressing attack inside it chains a stronger "timed" swipe) — VFX glint. */
+  swipeWindow: { ownerId: number; duration: number };
   /** A fort gate closed (shogun engaged) or opened (defeated / disengaged). Emitted by the gate controller. */
   gate: { fortId: number; closed: boolean };
   playerDamaged: { hp: number; maxHp: number; amount: number };

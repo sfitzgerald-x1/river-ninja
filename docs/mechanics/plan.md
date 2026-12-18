@@ -721,7 +721,7 @@ poise 60 instead of flinching — a 3-hit combo (32 poise) never breaks it, a co
 broken = 1.6 s stagger at × 1.5 damage. Three attacks, 2 pips each: cleave ('slam', 0.8 s tell, a narrow 3.4 m line,
 1.3 s recovery — sidestep and punish), sweep ('sweep', 0.7 s, 170° at waist height — roll through or jump), thrust
 ('thrust', 0.6 s, a 5 m lunge at a player who keeps away — sidestep). Three light hits inside 1.6 s without a poise
-break draw a shove (0.28 s tell, no damage, knockback 12): mashing into its armour throws you out and into its next
+break draw a shove (0.33 s tell, no damage, knockback 12): mashing into its armour throws you out and into its next
 attack. No blocking. Dies to an assassination or a plunge while unaware; cannot follow onto roofs.
 
 ### 10.3 Combat with risk (combat + enemies; measured with scripted bots)
@@ -750,3 +750,48 @@ No stamina bar: rhythm gives mashing its cost without a second resource to watch
 kit): spam bot loses ≥ 60 % of fights or ends on ≤ 1 pip; a masher who panic-rolls loses ≥ 3 pips; a skilled bot (timed
 swipes, dodges on telegraphs, ripostes) wins ≥ 90 % losing ≤ 1 pip in 6–10 s; a decent bot (0.25 s reactions, 20 %
 missed dodges) wins ≥ 70 % with 2–3 pips left. Before / after tables decide.
+
+### 10.4 Wall kicks, the drop attack, close quarters
+
+User: "we should also design close quarters areas with walls … some sort of wall jumping capability that is intuitive and
+doesnt make it hard to scale veritcal walls [easy to use, but tall walls must not become trivial] … sprinting and
+jumping into a wall from the side, then jumping again to gain height and come down with a drop attack. (drop attacks
+in general should be a thing to encourage vertical exploration)".
+
+**Wall kick (movement).** One forgiving rule set for every airborne wall contact that is not a head-on climb:
+
+- Airborne contact with a wall at speed STICKS: an along-run when the approach is glancing, otherwise a short CLING
+  (≈ 0.35 s, sliding slowly; anim 'wallCling'). Head-on (≤ 30°) into a climbable face still climbs; head-on into a
+  plain wall while rising still runs up it.
+- Space on the wall, up to 0.15 s before touching it (buffer) or 0.15 s after leaving it (wall coyote), KICKS: up and
+  away at a fixed angle — no aiming; the stick only biases it along the wall. A kick into a facing wall sticks again:
+  two walls 2.5–4 m apart are a zig-zag climb.
+- Tall walls stay tall: the FIRST kick off a wall gains full height (≈ 1.7 m); further kicks off the SAME wall give
+  no height (they only push away) until a different wall or the ground is touched; at most 4 kicks per airtime; kicks
+  never restore the double jump or the air dash. Budget the motor must meet: from the ground, a single plain wall ≤ 7 m
+  edge with every trick combined; an alley 2.5–4 m wide reaches roofs up to ≈ 6.5 m; nothing reaches a 9 m edge
+  without a climbable face or a vine.
+- The flow window keeps speed through kicks; a kick's push-off is never a speed source beyond the sprint cap + the
+  existing wall-run entry.
+
+**Drop attack (combat; `DROP`).** Attack while falling with ≥ 2.5 m of air under the feet — or within 0.45 s of a wall
+kick from ≥ 1.5 m — dives: a 0.08 s hang (the tell: 'dropAttack', `dropStart` draws the landing ring), then straight
+down at 26 m/s, pulled onto a hostile within 4 m of the point below. Landing: a direct hit under the blade (radius
+1.3 m; 20–40 damage and 30–60 poise by height fallen, `heavy`, HitKind 'drop') and a light shockwave (radius 2.5–3.6 m,
+6–12 damage, knockback). From 8 m it kills a blade and breaks a heavy samurai's poise. A dive that damages nobody
+costs a 0.55 s landing with no dodge for 0.3 s; a hit lands in 0.25 s and chains into swipes. It is loud (12 m). Lower
+or level contacts stay the air swipe; an UNAWARE enemy below still offers the silent plunge assassination (E / click
+on the prompt) instead.
+
+**Close quarters (world).** Walled spaces built from believable things — village alleys between houses, walled garden
+courtyards, the fort's barracks yard / outer ward, a ravine with rock walls (solids) — with facing PLAIN walls 2.5–4 m
+apart and 4–6.5 m tall, ledges or roofs above, and enemies placed below so the player can kick up and drop in. One on
+the critical path before the fort approach (the ambush beat is an alley), one inside the fort's outer ward.
+
+**Heavy samurai — rulings after the v1 review.** HP 180 (a mashing bot never wins; a decent bot beats one heavy ≈ 95 %,
+the gate group of two heavies and two blades ≈ 60 %; more HP only slows fights). HYPER-ARMOUR: sword swipes landing
+during its wind-up or strike deal damage but no poise; any single hit with poise ≥ 25 (charge spin, drop attack)
+always counts. Every attack INCLUDING the shove goes through the squad's slash spacing and melee tokens (admission:
+`canSlash` first, then the token). The thrust travels exactly its 5 m and is then rooted; it never leaves supported
+ground. The cleave tracks at `cleaveTurnRate` 0.5 rad/s so a sidestep at run speed beats it. A visible drop attack
+(`dropStart`) makes an uncommitted heavy step out of the landing ring; one committed to a strike takes the hit.
