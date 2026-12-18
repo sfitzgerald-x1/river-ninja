@@ -206,7 +206,8 @@ describe('the ascent relief', () => {
       const mAll = terrainMetrics(lv, p.sites);
       // (off the bands beside containment lines: within a chain's reach + 2 m of a line nothing may stand — no rock,
       // no climbable tree — so that ground is plain on purpose; the flat rule counts the rest)
-      const flat = terrainMetrics(lv, p.sites, (x, z) => p.info.containD[vIdx(x, z)] >= CONTAIN.reachH + 2).flat;
+      // (foliage breaks a meadow: the ascent has no flat breakers — its flats are filled with trees, canes and undergrowth)
+      const flat = terrainMetrics(lv, p.sites, (x, z) => p.info.containD[vIdx(x, z)] >= CONTAIN.reachH + 2, true).flat;
       // no flat empty ground larger than 25 × 25 m off the sites, the 45–52° band small, the rock budget
       expect(flat.size, `largest flat at (${flat.x}, ${flat.z})`).toBeLessThanOrEqual(25);
       expect(m.bands[3]).toBeLessThan(0.035);

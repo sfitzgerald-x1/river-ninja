@@ -876,14 +876,15 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     const mid = d < 16 ? k * 0.36 * d : k * 5.8 + wallUp(d - 16, x, z);
     // upper valley: steep cedar slopes (≈ 37°), then a rock band
     const up = d < 18 ? k * 0.75 * d : k * 13.5 + wallUp(d - 18, x, z);
-    // the crown: bald rock falling to sheer cliffs
-    const top = d < 10 ? k * 0.25 * d : k * 2.5 + wallUp(d - 10, x, z);
+    // the crown: the hilltop FALLS AWAY round the temple in four terraces (1.2 m down every 6 m: walkable risers, a
+    // terraced forecourt for the structures coder's trees and lanterns, open views — no pit), then the rock rises
+    const top = d < 24 ? -k * 1.2 * Math.min(4, Math.floor(d / 6 + jit * 0.2)) : -k * 4.8 + wallUp(d - 24, x, z);
     return w.l * lower + w.m * mid + w.u * up + w.t * top;
   };
   /** Where the walkable side slope ends (m beyond the floor edge) at z: the wall's first face starts there. */
   const slopeEnd = (z: number) => {
     const w = zoneW(z);
-    return w.l * 36 + w.m * 16 + w.u * 18 + w.t * 10;
+    return w.l * 36 + w.m * 16 + w.u * 18 + w.t * 24;
   };
   const B = layout.bounds;
   const rim = (x: number, z: number) => {
@@ -1722,10 +1723,13 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
         const w = vault ? rng.range(1.1, 1.6) : rng.range(1.6, 2.6);
         const r = b.terrainRange(rectXZ(x - w / 2, z - w / 2, x + w / 2, z + w / 2));
         if (r.max - r.min > 0.8) continue;
+        // never a lone slab on flat ground: only at the foot of a bank (the ground 3.5 m further out from the path
+        // stands ≥ 1.2 m higher — the rock is a piece of the slope behind it)
+        if (b.th(x - tz * side * 3.5, z + tx * side * 3.5) - r.min < 1.2) continue;
         const h = vault ? rng.range(0.9, 1.15) : rng.range(1.6, 2.4);
         const bx3 = box3(x - w / 2, r.min - 0.4, z - w / 2, x + w / 2, r.max + h, z + w / 2);
         if (!free(bx3, 0.8)) continue;
-        b.solid(bx3, 'rock', { tag: 'rock' });
+        b.solid(bx3, 'rock', { tag: 'outcrop' });
         keep.push({ x0: bx3.min.x, z0: bx3.min.z, x1: bx3.max.x, z1: bx3.max.z });
       }
       acc = 0;
@@ -1743,25 +1747,11 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
     const box = box3(x - s / 2, 0, z - s / 2, x + s / 2, 0, z + s / 2);
     if (siteTouching(sites, box) || b.query(box3(box.min.x - 1, -1e4, box.min.z - 1, box.max.x + 1, 1e4, box.max.z + 1)).length) continue;
     const r = b.terrainRange(rectXZ(box.min.x, box.min.z, box.max.x, box.max.z));
-    b.solid(box3(box.min.x, r.min - 0.5, box.min.z, box.max.x, r.max + rng.range(0.5, 1.1), box.max.z), 'rock', { tag: 'rock' });
+    b.solid(box3(box.min.x, r.min - 0.5, box.min.z, box.max.x, r.max + rng.range(0.5, 1.1), box.max.z), 'rock', { tag: 'outcrop' });
     keep.push({ x0: box.min.x, z0: box.min.z, x1: box.max.x, z1: box.max.z });
   }
-  // FLAT BREAKERS: a boulder (1.2–2.4 m) at every 12 m lattice point of open flat ground with nothing within 8 m (no
-  // empty meadow wider than ≈ 25 m off the paths), off the paths, pads and containment bands
-  for (let z = g.originZ + 8; z < g.originZ + (g.rows - 4) * g.cellSize; z += 12)
-    for (let x = g.originX + 8; x < g.originX + (g.cols - 4) * g.cellSize; x += 12) {
-      const px = x + rng.range(-3, 3);
-      const pz = z + rng.range(-3, 3);
-      if (info.pathD[vi(px, pz)] < 5 || nearWater(px, pz, 2) || !floorOK(px - 1.5, pz - 1.5, px + 1.5, pz + 1.5, SEAL_KEEP)) continue;
-      if (hf.slopeDeg(px, pz) > 8 || b.query(box3(px - 8, -1e4, pz - 8, px + 8, 1e4, pz + 8)).length) continue;
-      if (info.layout.stops.some((st) => [...(st.pad ? [st.pad] : []), ...(st.annex ?? [])].some((pr) => px > pr.x0 - 3 && px < pr.x1 + 3 && pz > pr.z0 - 3 && pz < pr.z1 + 3))) continue;
-      const w = rng.range(1.2, 2.4);
-      const rr = b.terrainRange(rectXZ(px - w / 2, pz - w / 2, px + w / 2, pz + w / 2));
-      const bx6 = box3(px - w / 2, rr.min - 0.4, pz - w / 2, px + w / 2, rr.max + rng.range(0.9, 2), pz + w / 2);
-      if (!free(bx6, 0.9)) continue;
-      b.solid(bx6, 'rock', { tag: 'rock' });
-      keep.push({ x0: bx6.min.x, z0: bx6.min.z, x1: bx6.max.x, z1: bx6.max.z });
-    }
+  // (no flat breakers: lone boulders dropped on flat ground read as concrete blocks — the Opus re-review; the dense
+  // foliage fills the flats instead, and the flat metric counts it)
   // --- STAGE 2 ---------------------------------------------------------------------------------------------------
   // OPENERS (plan §11.11): at each squad off the arenas, a plain RUNNABLE rock face beside the path on the approach
   // (6.5–8 m long, 3.2–3.5 m tall, 1.4 m thick, 1.2–2 m off the path's edge) ending at a GRAB ledge block whose flat
@@ -1933,7 +1923,7 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
       const rr = b.terrainRange(rectXZ(x - w / 2, z - w / 2, x + w / 2, z + w / 2));
       const bx5 = box3(x - w / 2, rr.min - 0.4, z - w / 2, x + w / 2, rr.max + rng.range(0.8, 1.6), z + w / 2);
       if (nearWater(x, z, 0.8) || rr.max - rr.min > 1.2 || !free(bx5, 0.85) || info.pathD[vi(x, z)] < 4) continue;
-      b.solid(bx5, 'rock', { tag: 'rock' });
+      b.solid(bx5, 'rock', { tag: 'outcrop' });
       keep.push({ x0: bx5.min.x, z0: bx5.min.z, x1: bx5.max.x, z1: bx5.max.z });
       pieces.push(bx5);
     }
@@ -1999,7 +1989,7 @@ export function reliefProtect(info: ReliefInfo): (x: number, z: number) => boole
 
 /** The landform pass for the ascent: the library re-referenced to the shelves, the seal bands and walls protected. */
 export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): LandformHook {
-  return createLandforms({ floorRef: (x, z) => info.shelf(x, z), protect: reliefProtect(info), noTerraces: true, dense: true, ...opts });
+  return createLandforms({ floorRef: (x, z) => info.shelf(x, z), protect: reliefProtect(info), noTerraces: true, dense: true, noFlatBreakers: true, ...opts });
 }
 
 // ---------------------------------------------------------------------------------------------- biome

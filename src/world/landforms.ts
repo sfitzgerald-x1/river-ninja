@@ -1125,7 +1125,7 @@ function placeRocks(b: LevelBuilder, ctx: LandformCtx, opts: LandformOptions = {
   // --- break up every flat empty meadow still wider than FLAT_TARGET
   const flats = new FlatTracker(b, st);
   const flatBefore = flats.largest().size;
-  for (let k = 0; k < 40 && P.count < ROCK_BUDGET - 4; k++) {
+  for (let k = 0; k < 40 && P.count < ROCK_BUDGET - 4 && !opts.noFlatBreakers; k++) {
     const f = flats.largest();
     if (f.size <= FLAT_TARGET) break;
     const cx = f.x;
@@ -1636,6 +1636,9 @@ export interface LandformOptions {
   dense?: boolean;
   /** Skip the river stones (stepping stones, rapids rocks). */
   noStones?: boolean;
+  /** Skip the flat breakers (lone boulders dropped into flat meadows: they read as concrete blocks — the ascent breaks
+   *  its flats with foliage instead). */
+  noFlatBreakers?: boolean;
   /** Reference ground for terraces / set pieces / gullies (default: the river surface at the same z). */
   floorRef?: (x: number, z: number) => number;
   /** Ground the pass must leave alone like a site (no height change, no solid). */
@@ -1706,7 +1709,9 @@ export const FLAT_SLOPE = 8;
  * meadow (largest square of vertices with slope < FLAT_SLOPE that no site, water or solid footprint touches).
  */
 /** `only`: count only the ground it accepts (e.g. the cells a player can reach). */
-export function terrainMetrics(level: Level, sites: readonly Site[], only?: (x: number, z: number) => boolean): TerrainMetrics {
+/** `foliage`: trees, canes and undergrowth decor break a meadow too (the ascent: a dense level's flats are filled, not
+ *  empty). */
+export function terrainMetrics(level: Level, sites: readonly Site[], only?: (x: number, z: number) => boolean, foliage = false): TerrainMetrics {
   const t = level.terrain;
   const hf = new Heightfield(t);
   const rivers = level.rivers.map((r) => new RiverIndex(r));
@@ -1763,6 +1768,9 @@ export function terrainMetrics(level: Level, sites: readonly Site[], only?: (x: 
     mark(plain, s.box.min.x, s.box.min.z, s.box.max.x, s.box.max.z, t.cellSize / 2, 0);
     if (s.tag !== 'trunk') mark(plainBare, s.box.min.x, s.box.min.z, s.box.max.x, s.box.max.z, t.cellSize / 2, 0);
   }
+  if (foliage)
+    for (const d of level.decor)
+      if (d.kind === 'pine' || d.kind === 'maple' || d.kind === 'blossom' || d.kind === 'bamboo' || d.kind === 'grass' || d.kind === 'reeds' || d.kind === 'rock') mark(plain, d.pos.x, d.pos.z, d.pos.x, d.pos.z, t.cellSize / 2, 0);
   const square = (arr: Uint8Array): FlatPatch => {
     const dp = new Uint16Array(n);
     let best = 0;
