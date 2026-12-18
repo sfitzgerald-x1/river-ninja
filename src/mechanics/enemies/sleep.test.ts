@@ -304,8 +304,8 @@ describe('E-SLEEP (d): an event flips canSleep() false on the very next evaluati
 });
 
 // --------------------------------------------------------------------------------------------- (f) cost
-describe('E-SLEEP (f): canSleep() is O(1) — no scan of the actors or of the squad', () => {
-  it('reads no actor list and no squad membership (a trapped squad map and actor list throw)', () => {
+describe('E-SLEEP (f): canSleep() cost — no squad-membership walk; the per-step group read is the only O(actors) part', () => {
+  it('reads no squad membership map (trapped); with the step\'s time, ONE group read per step, however often it is asked', () => {
     const w = setup([spawn(970, at(0, 0, 0), 0), spawn(971, at(5, 0, 0), 0)], at(100, 0, 100), wideFlat());
     w.run(0.1);
     const n = w.ninjas[0];
@@ -316,6 +316,7 @@ describe('E-SLEEP (f): canSleep() is O(1) — no scan of the actors or of the sq
       },
     });
     const saved = sq.members;
+    const stepCtx = w.sim.context(emptyInput(), FIXED_DT); // (taken before the trap)
     Object.defineProperty(sq, 'members', { value: trap, configurable: true });
     const actors = w.sim.actors;
     Object.defineProperty(w.sim, 'actors', {
@@ -328,7 +329,11 @@ describe('E-SLEEP (f): canSleep() is O(1) — no scan of the actors or of the sq
       let t = 0;
       for (let i = 0; i < 10000; i++) if (n.canSleep()) t++;
       expect(t).toBe(10000);
-      expect(NinjaActor.prototype.canSleep.length).toBe(0); // (no context argument: it cannot reach the world)
+      // (E-SLEEP.3: the group read — non-blade members, a living boss of the group in the sim — is cached per step when
+      // the step's context is passed; core's contract call has none, so it then reads once per call)
+      const r0 = sq.othersReads;
+      for (let i = 0; i < 1000; i++) n.canSleep(stepCtx);
+      expect(sq.othersReads - r0).toBe(1);
     } finally {
       Object.defineProperty(sq, 'members', { value: saved, configurable: true });
       Object.defineProperty(w.sim, 'actors', { value: actors, configurable: true, writable: true });
@@ -682,7 +687,8 @@ describe('E-SLEEP.2 (review): live duplicates, same-step replacement, retired in
     const r0 = sq.othersReads;
     for (let i = 0; i < 60; i++) {
       w.step(emptyInput());
-      for (const n of w.ninjas) n.canSleep();
+      const ctx = w.ctx();
+      for (const n of w.ninjas) n.canSleep(ctx); // (with the step's time: once per step)
     }
     const perStep = (sq.othersReads - r0) / 60;
     if (LOG) console.log(`[sleep 2] mixed-squad reads per step: ${perStep.toFixed(2)}`);
@@ -724,5 +730,124 @@ describe('E-SLEEP.1 (review): cooldowns run out while it sleeps', () => {
     const b = run(true);
     if (LOG) console.log(`[sleep cd] throw cooldown after 30 s: ${a.throwCd} (full) / ${b.throwCd} (activation)`);
     expect(b).toEqual(a);
+  });
+});
+
+describe('E-SLEEP.3 (review): stateless id ownership, rejected actors in no roster, the per-step mixed read, no coasting', () => {
+  const PRODENV = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
+  const quietProduction = <T>(fn: () => T): T => {
+    const prev = PRODENV.NODE_ENV;
+    PRODENV.NODE_ENV = 'production';
+    const err = console.error;
+    console.error = () => undefined;
+    try {
+      return fn();
+    } finally {
+      PRODENV.NODE_ENV = prev;
+      console.error = err;
+    }
+  };
+  const sp3 = (x: number, z: number, id = 1901, extra: Partial<EnemySpawn> = {}) => spawn(id, at(x, 0, z), 0, { groupId: 90, ...extra });
+  it('1: the EARLIER actor in sim order owns the id even when the later one is touched first; a death frees it for a replacement (the corpse stays discoverable); a rejected one never takes over', () => {
+    quietProduction(() => {
+      const w = setup([sp3(0, 4), sp3(1, 4)], at(0, 0, 50), wideFlat());
+      const [a, b] = w.ninjas;
+      // the SECOND is hit before either has updated: it is rejected, the first owns the id
+      const pre = deliverHit(w.ctx(), b, makeHit(w.player, b, { kind: 'swipe', damage: 10, knockback: 0 }));
+      w.step(emptyInput());
+      const sq = squadFor(w.sim.physics, 90);
+      expect(pre.applied).toBe(false);
+      expect(b.alive()).toBe(false);
+      expect(a.alive()).toBe(true);
+      expect(sq.members.get(1901)).toBe(a);
+      // the owner dies; a replacement added while its corpse remains takes the id
+      expect(deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'assassination', damage: 999, knockback: 0 })).killed).toBe(true);
+      const c = createNinja(sp3(0, 6), w.sim.level, { shuriken: stubShuriken }) as NinjaActor;
+      w.sim.add(c);
+      w.step(emptyInput());
+      w.run(0.2);
+      expect(c.alive()).toBe(true);
+      expect(sq.members.get(1901)).toBe(c);
+      expect(sq.corpses).toContain(a); // still a body to discover
+      expect(a.corpseExpired()).toBe(false);
+      // the rejected one stays rejected
+      expect(b.alive()).toBe(false);
+      expect(deliverHit(w.ctx(), b, makeHit(w.player, b, { kind: 'swipe', damage: 10, knockback: 0 })).applied).toBe(false);
+      // and the corpse is discovered by a squad-mate that looks at it
+      const mate = createNinja(sp3(0, 12, 1902), w.sim.level, { shuriken: stubShuriken }) as NinjaActor;
+      w.sim.add(mate);
+      (mate as unknown as { yaw: number }).yaw = Math.PI;
+      w.run(3, emptyInput(), () => (w.player.health.invuln = 5));
+      expect(w.events('awareness', (p) => p.reason === 'body').length).toBeGreaterThan(0);
+    });
+  });
+  it('2b: a REJECTED ambusher is in no roster — it never rises nor emits anything when its squad springs', () => {
+    quietProduction(() => {
+      const ambush = { at: at(0, 0, 0), radius: 6 };
+      const w = setup([sp3(0, 45, 1911), sp3(3, 4, 1912, { ambush })], at(0, 0, -40), wideFlat());
+      w.run(0.1);
+      const d = createNinja(sp3(-3, 4, 1911, { ambush }), w.sim.level, { shuriken: stubShuriken }) as NinjaActor;
+      w.sim.add(d);
+      w.step(emptyInput());
+      expect(d.alive()).toBe(false);
+      const before = w.log.length;
+      w.player.pos = at(0, 0, 0);
+      w.run(0.5);
+      expect(w.events('ambush').length).toBe(1); // the real ambusher sprang
+      expect(d.ambushPhase()).toBe('hidden');
+      expect(d.debug().awareness).toBe('unaware');
+      // (any event under id 1911 since is the far ORIGINAL's, at its own position — none comes from the duplicate's spot)
+      expect(w.log.slice(before).filter((e) => e.p.enemyId === 1911 && Math.abs((e.p as { pos: Vec3 }).pos.z - d.pos.z) < 1)).toEqual([]);
+    });
+  });
+  it('3: the mixed read is per STEP (no actor-count or blade-update invalidation): a same-count swap — a raw-removed alert heavy, a placeholder replaced by a living shogun at 150 m — is seen on the very next evaluation', () => {
+    const w = setupActivated([sp3(0, 0, 1921)], at(0, 0, 100), wideFlat());
+    const heavy = createHeavy({ id: 1922, kind: 'ninja', class: 'heavy', pos: at(3, 0, 0), yaw: 0, groupId: 90 } as EnemySpawn, w.sim.level, { shuriken: stubShuriken });
+    w.sim.add(heavy);
+    w.run(0.25);
+    heavy.notice(w.ctx(), w.player.pos, 'group');
+    expect(w.ninjas[0].canSleep()).toBe(false);
+    const placeholder = { id: 1923, alive: () => false, update: () => undefined, faction: 'enemy', pos: at(0, 0, 0) } as unknown as Actor;
+    w.sim.actors.splice(w.sim.actors.indexOf(heavy as unknown as Actor), 1, placeholder);
+    expect(w.ninjas[0].canSleep(), 'the raw-removed heavy no longer keeps it awake').toBe(true);
+    const w3 = setupActivated([sp3(0, 0, 1931, { groupId: 93 })], at(0, 0, 150), wideFlat());
+    w3.sim.add(placeholder);
+    w3.run(1);
+    expect(w3.ninjas[0].canSleep()).toBe(true);
+    const boss = createShogun({ id: 1932, kind: 'shogun', pos: at(5, 0, 0), yaw: 0, groupId: 93 } as EnemySpawn, w3.sim.level, { shuriken: stubShuriken });
+    w3.sim.actors.splice(w3.sim.actors.indexOf(placeholder), 1, boss as unknown as Actor);
+    let eligible = 0;
+    for (let i = 0; i < 60; i++) {
+      if (w3.ninjas[0].canSleep()) eligible++;
+      w3.step(emptyInput());
+    }
+    expect(eligible, 'a living shogun of the group keeps it awake on every step').toBe(0);
+    // with the step's time the read is cached for that step only
+    const sq = squadFor(w.sim.physics, 90);
+    const r0 = sq.othersReads;
+    const ctx = w.ctx();
+    for (let k = 0; k < 5; k++) w.ninjas[0].canSleep(ctx);
+    expect(sq.othersReads - r0).toBe(1);
+    const next = { ...ctx, time: ctx.time + FIXED_DT };
+    for (let k = 0; k < 5; k++) w.ninjas[0].canSleep(next);
+    expect(sq.othersReads - r0).toBe(2);
+  });
+  it('4: no coasting — canSleep() only once the blade has stopped; a single-post guard asleep at 90 m is position-identical to full rate', () => {
+    for (const wait of [5, 30]) {
+      const run = (activation: boolean) => {
+        const w = (activation ? setupActivated : setup)([sp3(0, 0, 1941, { patrol: [at(1.2, 0, 0.8)] })], at(0, 0, 90), wideFlat());
+        let sleptMoving = 0;
+        for (let i = 0; i < wait * 60; i++) {
+          const n = w.ninjas[0];
+          if (n.canSleep() && (n.view().vel.x !== 0 || n.view().vel.z !== 0)) sleptMoving++;
+          w.step(emptyInput());
+        }
+        return { pos: { ...w.ninjas[0].pos }, sleptMoving };
+      };
+      const a = run(false);
+      const b = run(true);
+      expect(b.sleptMoving).toBe(0);
+      expect(b.pos).toEqual(a.pos);
+    }
   });
 });

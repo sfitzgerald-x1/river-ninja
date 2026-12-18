@@ -161,12 +161,18 @@ const supportOverlap = (phys: SimContext['physics'], pos: Vec3, topY: number): n
  * the player, every ACTIVATION.thinEvery-th step out to ACTIVATION.dormant (120 m; ctx.dt = the time since its last
  * update), not at all beyond (waking within dormant − hysteresis, 110 m).
  */
-/** E-SLEEP.2: the live blade per spawn id, per simulation (keyed by its physics world). */
-const LIVE_IDS = new WeakMap<object, Map<number, NinjaActor>>();
-function liveClaims(world: object): Map<number, NinjaActor> {
-  let m = LIVE_IDS.get(world);
-  if (!m) LIVE_IDS.set(world, (m = new Map()));
-  return m;
+/**
+ * E-SLEEP.3 — the OWNER of a spawn id (stateless, as boss/shared/liveIds.ts): the FIRST actor with it in sim order
+ * (`ctx.actors`) that is not dead (its actual death, never `alive()`), not retired and not rejected. A death, a retire
+ * or a removal from the sim frees the id at once; the earlier-inserted actor is the original, whichever is touched first.
+ */
+function idOwner(ctx: SimContext, id: number): Actor | null {
+  for (const a of ctx.actors) {
+    if (a.id !== id) continue;
+    const c = a as Actor & { idDead?: () => boolean; inert?: boolean; retired?: boolean };
+    if (typeof c.idDead === 'function' && !c.retired && !c.inert && !c.idDead()) return a;
+  }
+  return null;
 }
 /** Ids whose duplicate was already logged, per simulation (a production build logs each once). */
 const loggedDuplicates = new WeakMap<object, Set<number>>();
@@ -437,7 +443,8 @@ export class NinjaActor implements EnemyActor {
   private climbBlockedT = 0;
 
   // bodies, climbing
-  private readonly bodiesSeen = new Set<number>();
+  /** Bodies already seen (by the body itself: a fresh member may take a dead one's id — E-SLEEP.3). */
+  private readonly bodiesSeen = new Set<object>();
   private bodyAt: Vec3 | null = null;
   private bodyOf: CorpseActor | null = null;
   private alertReason: AlertReason | null = null;
@@ -571,7 +578,7 @@ export class NinjaActor implements EnemyActor {
       holdsThrow: !!this.squad?.throwers.has(this.id),
       slot: this.squad?.slots.get(this.id) ?? null,
       following: this.steer.following,
-      bodiesSeen: [...this.bodiesSeen],
+      bodiesSeen: [...this.bodiesSeen].map((b) => (b as { id: number }).id),
       holdsClimb: !!this.squad?.climbers.has(this.id),
       alertReason: this.alertReason,
       flinchImmunity: this.flinchImmunity,
@@ -689,7 +696,6 @@ export class NinjaActor implements EnemyActor {
     this.clearRoute();
     this.unreachable = false;
     this.cutThrown();
-    this.squad?.standDown();
     this.lastKnown = null;
     this.sighting = null;
     this.seen = false;
@@ -706,7 +712,10 @@ export class NinjaActor implements EnemyActor {
     this.suspTime = 0;
     this.seatedSusp = 0;
     this.arrived = false;
-    if (this.squad) for (const m of this.squad.members.values()) if (m !== this && !m.alive()) this.bodiesSeen.add(m.id);
+    if (this.squad) {
+      for (const m of this.squad.members.values()) if (m !== this && !m.alive()) this.bodiesSeen.add(m);
+      for (const m of this.squad.corpses) this.bodiesSeen.add(m);
+    }
     const lurk = this.lurking;
     if (this.ambush) {
       this.found = false;
@@ -983,8 +992,16 @@ export class NinjaActor implements EnemyActor {
       this.heardSeq = ears.lastSeq;
     }
     if (this.standDownPending) {
+      // E-RESUME.1: ONE squad-level stand-down per event, before any member runs perception or ambush logic this step —
+      // the first member to update resets the squad and every pending member of it (dormant ones too); a member that
+      // already stood down this step is not reset again (one cue per ambush, never a second spring)
+      this.squad?.standDown();
+      for (const m of ctx.actors) {
+        if (!(m instanceof NinjaActor) || m.groupId !== this.groupId || !m.standDownPending) continue;
+        m.standDownPending = false;
+        if (m.alive()) m.standDown(ctx);
+      }
       this.standDownPending = false;
-      if (!this.dead) this.standDown(ctx);
     }
     this.health.tick(dt);
     this.steer.clearOutputs();
@@ -1274,7 +1291,7 @@ export class NinjaActor implements EnemyActor {
    * O(1): field reads and the squad's counters; allocates nothing. Events (a hit, a squad-mate's relay, a fire lit)
    * change these fields directly, so the very next evaluation sees them without an update.
    */
-  canSleep(): boolean {
+  canSleep(ctx?: SimContext): boolean {
     // an inert duplicate or a retired instance never acts: let the Sim skip it (it is never ticked at full rate)
     if (this.admission === 'inert' || this.retired) return true;
     if (!this.placed || !this.squad || this.neverSleeps || this.standDownPending || this.rearm) return false;
@@ -1285,12 +1302,14 @@ export class NinjaActor implements EnemyActor {
     // motionless sleep (idle guards, seated resters, blades standing at their post)
     if (this.patrolRoute !== null) return false;
     if (this.aware !== 'unaware' || this.action !== 'none' || !this.grounded) return false;
+    // E-SLEEP.3: only once it has STOPPED — no residual speed, no movement requested (a frozen coast would be noticed)
+    if (this.vel.x !== 0 || this.vel.z !== 0 || this.steer.wish.x !== 0 || this.steer.wish.z !== 0) return false;
     if (this.push !== null || this.forceVel !== null || this.brakeNext || this.lungeLeft > 0) return false;
     if (this.scanT > 0 || this.glanceT > 0 || this.flourish > 0 || this.shoutIn !== null || this.returning) return false;
     if (this.firesNear.size > 0) return false;
     if (this.earsRef !== null && this.earsRef.lastSeq > this.heardSeq) return false;
     if (this.lurking && this.found) return false;
-    return this.squad.atRest();
+    return this.squad.atRest(ctx?.time);
   }
   private neverSleeps = false;
   /** Killed by a finisher: the corpse opens with the 'finished' pose (FINISH.finishedTime). */
@@ -1323,33 +1342,27 @@ export class NinjaActor implements EnemyActor {
       this.admission = 'inert';
       return false;
     }
-    const claims = liveClaims(ctx.physics);
-    const prev = claims.get(this.id);
-    if (prev && prev !== this) {
-      if (ctx.actors.includes(prev) && !prev.retired && prev.admission !== 'inert') {
-        this.admission = 'inert';
-        const msg = `[enemies] same-id live duplicate rejected: a second blade with id ${this.id} while the original is still live — it is inert (a spawn id must be unique)`;
-        if (isProductionBuild()) {
-          let logged = loggedDuplicates.get(ctx.physics);
-          if (!logged) loggedDuplicates.set(ctx.physics, (logged = new Set()));
-          if (!logged.has(this.id)) {
-            logged.add(this.id);
-            console.error(msg);
-          }
-        } else throw new Error(msg);
-        return false;
-      }
-      if (!prev.retired) prev.retire(ctx); // the predecessor's claims, listeners and shurikens, while it still owns them
+    const owner = idOwner(ctx, this.id);
+    if (owner && owner !== this) {
+      this.admission = 'inert';
+      const msg = `[enemies] same-id live duplicate rejected: a second blade with id ${this.id} while an earlier one is still live — it is inert (a spawn id must be unique)`;
+      if (isProductionBuild()) {
+        let logged = loggedDuplicates.get(ctx.physics);
+        if (!logged) loggedDuplicates.set(ctx.physics, (logged = new Set()));
+        if (!logged.has(this.id)) {
+          logged.add(this.id);
+          console.error(msg);
+        }
+      } else throw new Error(msg);
+      return false;
     }
-    claims.set(this.id, this);
     this.admission = 'admitted';
-    let sq = squadFor(ctx.physics, this.groupId);
+    const sq = squadFor(ctx.physics, this.groupId);
     const holder = sq.members.get(this.id);
-    if (holder && holder !== this) {
-      // a member of another class (or older code) left this id behind without retiring: drop its stale claims
-      sq.leave(this.id);
-      sq = squadFor(ctx.physics, this.groupId); // (its last member gone, the registry built a fresh squad)
-    }
+    // the PREDECESSOR holding this id in the squad: a blade removed from the sim without retire() (or superseded by
+    // this earlier one) is retired now, while it still owns its claims, listeners and shurikens; a CORPSE stays a body
+    // the squad can discover (Squad.join keeps it); another class's stale entry is dropped by join
+    if (holder && holder !== this && holder instanceof NinjaActor && !holder.retired && !holder.dead) holder.retire(ctx);
     this.squad = sq;
     sq.join(this);
     sq.observe(ctx);
@@ -1358,6 +1371,14 @@ export class NinjaActor implements EnemyActor {
     return true;
   }
   private admission: 'pending' | 'admitted' | 'inert' = 'pending';
+  /** Rejected as a same-id duplicate (boss/shared/liveIds interop: an inert actor never owns an id). */
+  get inert(): boolean {
+    return this.admission === 'inert';
+  }
+  /** Its ACTUAL death — a death frees its id (liveIds interop). */
+  idDead(): boolean {
+    return this.dead;
+  }
 
   /** Its event handlers (registered once, on admission; all removed by stopListening on death / retire). */
   private listen(ctx: SimContext): void {
@@ -1445,8 +1466,7 @@ export class NinjaActor implements EnemyActor {
     this.clearRoute();
     this.cutThrown();
     if (owns) this.squad!.leave(this.id);
-    const claims = liveClaims(ctx.physics);
-    if (claims.get(this.id) === this) claims.delete(this.id);
+    void ctx;
   }
 
   /**
@@ -1505,20 +1525,33 @@ export class NinjaActor implements EnemyActor {
     if (!sq) return;
     const eye = this.eye();
     const f = forwardFromYaw(this.yaw);
-    for (const a of sq.members.values()) {
+    // (members, then the bodies of members whose id a fresh member took — E-SLEEP.3)
+    for (const a of sq.members.values()) if (this.considerBody(ctx, sq, a, eye, f)) return;
+    for (let i = sq.corpses.length - 1; i >= 0; i--) {
+      const c = sq.corpses[i] as SquadMember & { corpseExpired?: () => boolean };
+      if (c.corpseExpired?.() || !ctx.actors.includes(c as unknown as Actor)) {
+        sq.corpses.splice(i, 1);
+        continue;
+      }
+      if (this.considerBody(ctx, sq, c, eye, f)) return;
+    }
+  }
+  /** One candidate body: discovered now (true) or not. */
+  private considerBody(ctx: SimContext, sq: Squad, a: SquadMember, eye: Vec3, f: Vec3): boolean {
+    {
       // every class that leaves a corpse (blade, archer, phantom, heavy): `hasCorpse`, read only through Actor members
       // (only real sim actors: a squad may hold non-living PLACEHOLDER members — the archer's landing reservations)
-      if (a === this || a.alive() || !isActorLike(a) || !hasCorpse(a) || a.corpseExpired() || this.bodiesSeen.has(a.id) || !ctx.actors.includes(a)) continue;
-      const diedAt = sq.deathTime(a.id, ctx.time);
-      if (!this.bodyInView(ctx, a, eye, f)) continue;
-      this.bodiesSeen.add(a.id);
+      if (a === this || a.alive() || !isActorLike(a) || !hasCorpse(a) || a.corpseExpired() || this.bodiesSeen.has(a) || !ctx.actors.includes(a)) return false;
+      const diedAt = sq.deathTime(a, ctx.time);
+      if (!this.bodyInView(ctx, a, eye, f)) return false;
+      this.bodiesSeen.add(a);
       this.bodyAt = { ...a.pos };
       this.bodyDiedAt = diedAt;
       this.bodyOf = a;
       // a searching ninja keeps searching but goes to the body first (S18); others turn suspicious and walk to it
       if (this.aware === 'searching') this.arrived = false;
       else this.becomeSuspicious(ctx, a.pos, 'body');
-      return;
+      return true;
     }
   }
 
@@ -2074,7 +2107,7 @@ export class NinjaActor implements EnemyActor {
       this.coverBelow();
       return false;
     }
-    this.commitLink(ctx, link);
+    this.commitLink(ctx, link, home);
     return true;
   }
 
@@ -2156,7 +2189,7 @@ export class NinjaActor implements EnemyActor {
   }
 
   /** Commit to a manoeuvre (the hop / grab / climb / drop starts now; the commitment is visible and audible). */
-  private commitLink(ctx: SimContext, link: NavLink): void {
+  private commitLink(ctx: SimContext, link: NavLink, home: boolean): void {
     this.apprT = 0;
     this.apprBest = Infinity;
     if (link.kind !== 'walk' && link.kind !== 'drop') this.squad?.linkUse.set(link.id, { start: { ...link.start }, time: ctx.time });
@@ -2164,7 +2197,8 @@ export class NinjaActor implements EnemyActor {
     this.linkFrom = { ...this.pos };
     this.holdT = 0;
     const squad = this.squad!;
-    if (link.kind !== 'drop' && ctx.time - squad.pursuitShoutAt > PURSUIT.shoutGap) {
+    // (E-RESUME.1: never on the way HOME, and only from an alert blade — no awareness cue without a real encounter)
+    if (!home && this.aware === 'alert' && link.kind !== 'drop' && ctx.time - squad.pursuitShoutAt > PURSUIT.shoutGap) {
       // the first commit of a chase shouts (the alert event the HUD / VFX already hear)
       squad.pursuitShoutAt = ctx.time;
       this.shoutFlash = 0.6;
@@ -2788,7 +2822,7 @@ export class NinjaActor implements EnemyActor {
     sq.ambushAt = ctx.time;
     // the ROSTER from the sim's actors (v5.1): every ambush-marked BLADE of the group, registered with the squad yet or
     // not; the cover patch is the centroid of all their SPAWN points (the struck / killed one included)
-    const roster = ctx.actors.filter((a): a is NinjaActor => a instanceof NinjaActor && a.groupId === this.groupId && !!a.ambush);
+    const roster = ctx.actors.filter((a): a is NinjaActor => a instanceof NinjaActor && a.groupId === this.groupId && !!a.ambush && a.admission !== 'inert' && !a.retired);
     warnMixedAmbush(ctx, this.groupId);
     const c = { x: 0, y: 0, z: 0 };
     for (const m of roster) {
@@ -2806,7 +2840,7 @@ export class NinjaActor implements EnemyActor {
   }
   /** This ambusher rises (the tell); its first strike starts no sooner than ambushNoStrike after `eventAt`. */
   private spring(ctx: SimContext, eventAt: number): void {
-    if (!this.lurking || this.dead) return;
+    if (!this.lurking || this.dead || this.admission === 'inert' || this.retired) return;
     this.lurking = false;
     this.found = false;
     this.riseFrames = Math.max(1, Math.round(NINJA_AI.ambushTell / FIXED_DT));

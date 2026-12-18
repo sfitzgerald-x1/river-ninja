@@ -225,3 +225,64 @@ describe('E-RESUME: the player dies, the game resumes him at a shrine — blades
   });
 });
 void ({} as NinjaActor);
+
+describe('E-RESUME.1 (review): one squad-level stand-down per event; no alert on the way home', () => {
+  const auto = { autoRespawn: false };
+  const killNow = (w: W) => {
+    w.player.health.hp = 1;
+    w.player.health.invuln = 0;
+    expect(deliverHit(w.ctx(), w.player, makeHit(w.ninjas[0] as unknown as Actor, w.player, { kind: 'swipe', damage: 5, knockback: 0 })).killed).toBe(true);
+  };
+  it('a shrine INSIDE the road trigger: a fresh approach, a live reload and a death + resume each spring the ambush exactly once', () => {
+    for (const mode of ['fresh', 'live reload', 'death resume'] as const) {
+      const ambush = { at: at(0, 0, 0), radius: 6 };
+      const w = setupReal([spawn(2711, at(-3, 0, 4), 0, { groupId: 81, ambush }), spawn(2712, at(3, 0, 4), 0, { groupId: 81, ambush }), spawn(2713, at(0, 0, 5), 0, { groupId: 81, ambush })], at(0, 0, -40), wideFlat(), 0, auto);
+      w.run(0.2);
+      if (mode === 'death resume') {
+        killNow(w);
+        w.run(2);
+      }
+      if (mode === 'fresh') w.player.teleport(at(0, 0, 0), w.ctx());
+      else {
+        w.player.respawn(at(0, 0, 0), w.ctx());
+        w.player.restore(w.ctx());
+      }
+      w.run(1.5, emptyInput(), () => (w.player.health.invuln = 5));
+      const cues = w.events('ambush');
+      if (LOG) console.log(`[resume.1] ${mode}: ambush cues ${cues.length}`);
+      expect(cues.length, mode).toBe(1);
+    }
+  });
+  it('a blade that dropped from its roof post to pursue climbs home after the death WITHOUT any alert cue', () => {
+    for (const height of [1.4, 2.4, 4.1]) {
+      const level = wideFlat([solid(box3(-2, 0, -2, 2, height - 0.3, 2), 'plaster'), { ...solid(box3(-2.3, height - 0.3, -2.3, 2.3, height, 2.3), 'roof'), tag: 'roof' }]);
+      const w = setupReal([spawn(2721, at(0, height, 0), 0)], at(0, 0, 10), level, 0, auto);
+      const n = w.ninjas[0];
+      w.run(0.05);
+      n.notice(w.ctx(), w.player.pos, 'group');
+      let down = false;
+      for (let i = 0; i < 900 && !down; i++) {
+        w.player.health.invuln = 5;
+        w.step(emptyInput());
+        down = n.pos.y < 0.2 && n.view().grounded;
+      }
+      expect(down, `dropped from ${height} m`).toBe(true);
+      killNow(w);
+      const t = w.sim.time;
+      w.run(2);
+      w.player.respawn(at(0, 0, -150), w.ctx());
+      w.player.restore(w.ctx());
+      let home = false;
+      for (let i = 0; i < 1200 && !home; i++) {
+        w.player.health.invuln = 5;
+        w.step(emptyInput());
+        home = Math.hypot(n.pos.x - n['post'].x, n.pos.z - n['post'].z) < 1 && Math.abs(n.pos.y - n['post'].y) < 0.3;
+      }
+      const alerts = w.events('awareness', (p) => p.level === 'alert').filter((e) => e.time >= t);
+      if (LOG) console.log(`[resume.1] home climb ${height} m: home ${home}, alert cues after the death ${alerts.length}`);
+      expect(home, `home at ${height} m`).toBe(true);
+      expect(alerts.length, `alert cues after the death (${height} m)`).toBe(0);
+      expect(n.debug().awareness).toBe('unaware');
+    }
+  });
+});
