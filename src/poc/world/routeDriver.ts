@@ -1,6 +1,7 @@
 // Scripted "player" for level tests and the POC autopilot: steers the REAL player (createPlayer) along a declared
 // route, pressing jump / sneak / sprint where the leg's declared move needs it: a 'climb' leg JUMPS at the face and holds
-// toward it (climbs start from the air), a 'jumpUp' jumps at the ledge, a 'gap' sprints and jumps at the edge. Pure.
+// toward it (climbs start from the air), a 'jumpUp' jumps at the ledge, a 'gap' sprints and jumps at the edge (and jumps
+// onto a climbable lip it meets). Rule (the user's): anything climbable the route goes UP is entered by a jump. Pure.
 import type { Actor, GameEvents, InputState } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -48,6 +49,7 @@ export function driveRoute(sim: Sim, player: Player, route: RoutePoint[], opts: 
   let i = 1;
   let jumpCool = 0;
   let sneakCool = 0;
+  let holdJump = false;
   const physics = sim.physics;
   const ahead = (p: Vec3, yaw: number, d: number) => ({ x: p.x + Math.sin(yaw) * d, y: p.y, z: p.z + Math.cos(yaw) * d });
   for (; i < route.length && !failure; i++) {
@@ -69,6 +71,9 @@ export function driveRoute(sim: Sim, player: Player, route: RoutePoint[], opts: 
       if ((opts.sneak === true || (typeof opts.sneak === 'number' && i >= opts.sneak)) && move !== 'gap' && move !== 'climb' && move !== 'jumpUp' && move !== 'vault') down.push('sneak');
       jumpCool -= FIXED_DT;
       sneakCool -= FIXED_DT;
+      // a gap jump holds Space through the airborne phase (a tap is cut short by the variable jump height)
+      if (holdJump && m.grounded && jumpCool < 0.5) holdJump = false;
+      if (holdJump) down.push('jump');
       if (m.grounded && jumpCool <= 0) {
         if (move === 'climb') {
           // climbs start from the AIR: a face within 1 m ahead → jump; holding forward then grabs it on contact
@@ -87,12 +92,16 @@ export function driveRoute(sim: Sim, player: Player, route: RoutePoint[], opts: 
             jumpCool = 0.6;
           }
         } else if (move === 'gap') {
-          // the ground drops away just ahead → sprint jump
+          // the ground drops away just ahead at sprint speed → sprint jump; a CLIMBABLE lip right ahead (a jump that fell
+          // short, or the far side of the pit) → jump onto it: climbs only start from the air
           const a = ahead(p, yaw, 0.9);
           const g = physics.groundHeight(a.x, a.z, p.y + 0.5).y;
-          if (g < p.y - 1) {
+          const from = { ...p, y: p.y + 1 };
+          const lip = physics.raycast(from, ahead(from, yaw, 1.35));
+          if ((g < p.y - 1 && Math.hypot(m.vel.x, m.vel.z) > 10) || lip?.solid?.climbable) {
             pressed.push('jump');
             jumpCool = 0.6;
+            holdJump = true;
           }
         }
       }

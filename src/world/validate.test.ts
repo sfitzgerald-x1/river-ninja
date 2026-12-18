@@ -62,7 +62,7 @@ function mini(): Level {
 const broken = (fn: (l: Level) => void): string[] => {
   const l = structuredClone(mini());
   fn(l);
-  return validateLevel(l);
+  return validateLevel(l, { fine: true, hazardStretch: () => true });
 };
 const expectProblem = (fn: (l: Level) => void, re: RegExp) => {
   const p = broken(fn);
@@ -80,6 +80,18 @@ describe('validateLevel', () => {
       g.min.z += d;
       g.max.z += d;
     }, /gate box intrudes into the courtyard|gap next to the gate/);
+    // G1: a second ground-level opening is rejected (single-door contract)
+    expectProblem((l) => {
+      const e = l.forts[0].entrances[0];
+      l.forts[0].entrances.push({ min: { ...e.min, x: e.min.x + 10 }, max: { ...e.max, x: e.min.x + 13 } });
+    }, /2 ground-level openings/);
+    // G2: the door's faces must be the opening's
+    expectProblem((l) => (l.forts[0].gate!.min.y -= 1), /gate threshold/);
+    expectProblem((l) => {
+      const g = l.forts[0].gate!;
+      g.min.z += 0.4;
+      g.max.z -= 0.4; // 1.5 → 0.7 m thick
+    }, /inner\/outer face/);
   });
 
   it('trees: collision = the visible trunk (one centred, sized, grounded trunk per tree; saplings exempt)', () => {
@@ -107,11 +119,29 @@ describe('validateLevel', () => {
     expectProblem((l) => (l.solids.find((s) => s.tag === 'trunk')!.box.min.y = 0.2), /sunk/);
     expectProblem((l) => l.solids.push({ id: 9999, box: box3(41, 0, -40.2, 41.6, 3, -39.8), material: 'rock', tag: 'rock' }), /within 1.2 m of solid 9999/);
     expectProblem((l) => (l.checkpoints[0].pos = { x: 40, y: 0.02, z: -41.1 }), /within 1 m of checkpoint/);
+    expectProblem((l) => {
+      const t = l.solids.find((s) => s.tag === 'trunk' && s.material === 'bamboo')!;
+      t.material = 'rock';
+      t.climbable = true;
+      t.box.max.y += 2;
+    }, /material rock/);
+    expectProblem((l) => (l.solids.find((s) => s.tag === 'trunk' && s.material === 'bamboo')!.climbable = true), /climbable true, .* bamboo must be false/);
+    expectProblem((l) => (l.solids.find((s) => s.tag === 'trunk' && s.material === 'bamboo')!.box.max.y += 2), /top .* needs terrain \+/);
+    expectProblem((l) => delete l.solids.find((s) => s.tag === 'trunk' && s.material === 'wood')!.climbable, /climbable false, .* pine must be true/);
   });
 
 
   it('accepts a well-formed level', () => {
     expect(validateLevel(mini())).toEqual([]);
+    expect(validateLevel(mini(), { fine: true, hazardStretch: () => true })).toEqual([]);
+  });
+
+  it('deep water is a hazard only where the level says so (swimmable elsewhere)', () => {
+    const l = structuredClone(mini());
+    const t = l.terrain;
+    for (let r = 0; r < t.rows; r++) for (let c = 13; c <= 17; c++) t.heights[r * t.cols + c] = -3;
+    expect(validateLevel(l, { fine: true }).some((p) => /touches no deepWater/.test(p))).toBe(false);
+    expect(validateLevel(l, { fine: true, hazardStretch: () => true }).some((p) => /touches no deepWater/.test(p))).toBe(true);
   });
 
   it('terrain: heights length, bounds inside, killVolume', () => {
@@ -168,7 +198,16 @@ describe('validateLevel', () => {
     expectProblem((l) => {
       const t = l.terrain;
       for (let c = 0; c < t.cols; c++) t.heights[Math.round((-10 + 100) / 2) * t.cols + c] = 2;
-    }, /patrol leg 0 .* (climbs|slope)/);
+    }, /patrol leg 0 .* (climbs|grade)/);
+    // a smooth 38° ramp: every 0.5 m step stays under the 0.4 m auto step, but the grade is over the 35° walk limit
+    expectProblem((l) => {
+      const t = l.terrain;
+      for (const z of [-12, -10, -8])
+        for (let c = 0; c < t.cols; c++) {
+          const x = -100 + c * 2;
+          t.heights[Math.round((z + 100) / 2) * t.cols + c] = Math.min(Math.max(0, x + 16), 6) * Math.tan((38 * Math.PI) / 180);
+        }
+    }, /patrol leg 0 .* \d+° grade/);
   });
 
   it('S5: spawns need the centre ground ± 0.05, 1.9 m clearance (isFree) and ≤ 0.8 m of water', () => {
@@ -226,7 +265,7 @@ describe('validateLevel', () => {
       l.zones = l.zones.filter((zz) => zz.kind !== 'deepWater');
       if (zones === 'auto') deepWaterBoxes(l.rivers[0], new Heightfield(t), l.bounds).forEach((b, i) => l.zones.push({ id: 5000 + i, kind: 'deepWater', box: b }));
       if (zones === 'slab') l.zones.push({ id: 6000, kind: 'deepWater', box: box3(-76, -6, -40, -64, -0.85, 40) });
-      return validateLevel(l);
+      return validateLevel(l, { fine: true, hazardStretch: () => true });
     };
     expect(make('auto')).toEqual([]);
     expect(make('none').some((p) => /standing .* deep .* touches no deepWater zone/.test(p))).toBe(true);

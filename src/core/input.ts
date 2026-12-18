@@ -18,8 +18,8 @@ const KEYMAP: Record<string, Action> = {
   KeyF: 'attack',
   KeyR: 'throw',
   KeyE: 'interact',
-  KeyC: 'sneak',
-  ControlLeft: 'sneak',
+  ControlLeft: 'sneak', // hold
+  // KeyC toggles sneak (see TOGGLES) — tap once instead of holding a key while steering
   KeyQ: 'lock',
   KeyX: 'sprint',
   Tab: 'pause',
@@ -27,6 +27,10 @@ const KEYMAP: Record<string, Action> = {
   Escape: 'pause',
   F1: 'debug',
 };
+
+/** Keys that TOGGLE an action instead of holding it. Pressing dodge / sprint / jump clears a sneak toggle. */
+const TOGGLES: Record<string, Action> = { KeyC: 'sneak' };
+const CLEARS_SNEAK_TOGGLE: Action[] = ['dodge', 'sprint', 'jump'];
 
 // Standard gamepad mapping button indices.
 const PADMAP: Partial<Record<number, Action>> = {
@@ -72,6 +76,10 @@ export class Input {
   private padMove: Vec2 = { x: 0, y: 0 };
   private padLook: Vec2 = { x: 0, y: 0 };
   private lookAcc: Vec2 = { x: 0, y: 0 };
+  /** Keyboard keys currently held, per action (KEYMAP). */
+  private keyHeld: Record<Action, boolean> = rec(false);
+  /** Toggled actions (TOGGLES, e.g. C = sneak). */
+  private toggled: Record<Action, boolean> = rec(false);
   private wheelAcc = 0;
   private disposers: (() => void)[] = [];
   camera: CameraSource | null = null;
@@ -88,24 +96,33 @@ export class Input {
       this.disposers.push(() => t.removeEventListener(type, fn as EventListener));
     };
     on(window, 'keydown', (e) => {
+      const t = TOGGLES[e.code];
+      if (t) {
+        e.preventDefault();
+        if (!e.repeat) this.setToggle(t, !this.toggled[t]);
+        return;
+      }
       const a = KEYMAP[e.code];
       if (!a) return;
       if (e.code === 'Escape' && this.locked()) return; // Esc releases the pointer first
       e.preventDefault();
-      if (!this.raw[a]) this.latchedPress[a] = true;
-      this.raw[a] = true;
+      if (CLEARS_SNEAK_TOGGLE.includes(a)) this.setToggle('sneak', false);
+      this.keyHeld[a] = true;
+      this.refresh(a);
     });
     on(window, 'keyup', (e) => {
+      if (TOGGLES[e.code]) return;
       const a = KEYMAP[e.code];
       if (!a) return;
       e.preventDefault();
-      if (this.raw[a]) this.latchedRelease[a] = true;
-      this.raw[a] = false;
+      this.keyHeld[a] = false;
+      this.refresh(a);
     });
     on(window, 'blur', () => {
       for (const a of ACTIONS) {
-        if (this.raw[a]) this.latchedRelease[a] = true;
-        this.raw[a] = false;
+        this.keyHeld[a] = false;
+        this.toggled[a] = false;
+        this.refresh(a);
       }
     });
     if (canvas) {
@@ -153,6 +170,24 @@ export class Input {
       }, { passive: false });
       on(canvas, 'contextmenu', (e) => e.preventDefault());
     }
+  }
+
+  /** Whether a toggle action (e.g. sneak on C) is currently on. */
+  isToggled(a: Action): boolean {
+    return this.toggled[a];
+  }
+
+  private setToggle(a: Action, on: boolean): void {
+    if (this.toggled[a] === on) return;
+    this.toggled[a] = on;
+    this.refresh(a);
+  }
+
+  private refresh(a: Action): void {
+    const v = this.keyHeld[a] || this.toggled[a];
+    if (v && !this.raw[a]) this.latchedPress[a] = true;
+    if (!v && this.raw[a]) this.latchedRelease[a] = true;
+    this.raw[a] = v;
   }
 
   locked(): boolean {

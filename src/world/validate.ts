@@ -3,8 +3,9 @@ import type { Fort, Level, River, Solid } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
 import { bodyBox, PhysicsWorld } from '../core/physics';
-import { BODY, ENVELOPE, FEET_LIFT, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkHalfWidth } from './metrics';
+import { BODY, ENVELOPE, FEET_LIFT, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
 import { polyDist } from './riverValley';
+import { footprintGrade, terrainRangeExact } from './terrain';
 import { DEEP_MIN, RiverIndex, WADE_MAX } from './water';
 
 const MAX_GRID = 4096;
@@ -21,8 +22,31 @@ const insideBox = (outer: Box3, inner: Box3, eps = 1e-3) =>
   inner.max.z <= outer.max.z + eps;
 
 export interface ValidateOptions {
-  /** Skip the O(n²) solid-gap check (large hand-made test levels). */
+  /** Skip the solid-gap check (large hand-made test levels). */
   skipGaps?: boolean;
+  /**
+   * Run the body-scale water check (tests, POC): standing bodies on a 1 m grid over every river and a 0.125 m grid where
+   * the surface is steep. Off by default so a game-start validation stays fast.
+   */
+  fine?: boolean;
+  /**
+   * Where deep water (≥ 1.5 m over the feet) must be a 'deepWater' hazard. Elsewhere deep water is plain swimmable
+   * water. Default: nowhere (only the shallow-water safety rule applies).
+   */
+  hazardStretch?: (x: number, z: number) => boolean;
+}
+
+type WaterAt = (x: number, z: number) => { surfaceY: number } | null;
+/** physics.waterAt through a spatial river index (same nearest-segment rule as core riverSample). */
+function indexedWater(level: Level, phys: PhysicsWorld): WaterAt {
+  const idx = level.rivers.map((r) => new RiverIndex(r));
+  return (x, z) => {
+    for (const i of idx) {
+      const s = i.sample(x, z);
+      if (s && s.dist <= s.halfWidth && s.surfaceY - phys.terrain.height(x, z) > 0) return { surfaceY: s.surfaceY };
+    }
+    return null;
+  };
 }
 
 export function validateLevel(level: Level, opts: ValidateOptions = {}): string[] {
@@ -73,6 +97,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
 
   if (out.some((s) => s.startsWith('solid') && s.includes('empty'))) return out;
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
+  const water = indexedWater(level, phys);
   const hf = phys.terrain;
 
   // ------------------------------------------------------------------ solids: grounding + wedge gaps
@@ -81,11 +106,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
     // crates standing on the terrain (not stacked) are load-bearing too
     const standingCrate = s.tag === 'crate' && b.min.y <= Math.max(hf.height(b.min.x, b.min.z), hf.height(b.max.x, b.max.z), hf.height(b.min.x, b.max.z), hf.height(b.max.x, b.min.z)) + 0.05;
     if (!s.tag || (!GROUNDED_TAGS.has(s.tag) && !standingCrate)) continue;
-    let minT = Infinity;
-    const sx = Math.max(1, Math.ceil((b.max.x - b.min.x) / 2));
-    const sz = Math.max(1, Math.ceil((b.max.z - b.min.z) / 2));
-    for (let i = 0; i <= sx; i++)
-      for (let j = 0; j <= sz; j++) minT = Math.min(minT, hf.height(b.min.x + ((b.max.x - b.min.x) * i) / sx, b.min.z + ((b.max.z - b.min.z) * j) / sz));
+    const minT = terrainRangeExact(hf, t, { x0: b.min.x, z0: b.min.z, x1: b.max.x, z1: b.max.z }).min;
     if (b.min.y > minT - MIN_SINK + 0.02) out.push(`solid ${s.id} (${s.tag}): bottom ${b.min.y.toFixed(2)} must be sunk ≥ ${MIN_SINK} m below the terrain under it (lowest ${minT.toFixed(2)})`);
   }
   if (!opts.skipGaps) out.push(...gapProblems(level.solids, phys));
@@ -135,7 +156,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
       e.patrol.forEach((p, i) => onGround(`${e.kind} ${e.id} patrol[${i}]`, p, size.radius, clear));
       const pts = e.patrol.length > 2 ? [...e.patrol, e.patrol[0]] : e.patrol;
       for (let i = 0; i < pts.length - 1; i++) {
-        const why = patrolSegmentProblem(phys, pts[i], pts[i + 1], size.radius, size.height);
+        const why = patrolSegmentProblem(phys, water, pts[i], pts[i + 1], size.radius, size.height);
         if (why) out.push(`${e.kind} ${e.id}: patrol leg ${i} ${fmt(pts[i])} → ${fmt(pts[i + 1])} ${why}`);
       }
     }
@@ -205,7 +226,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
         }
       }
     }
-    out.push(...waterHazardProblems(ri, r, level, phys, B));
+    if (opts.fine) out.push(...waterHazardProblems(ri, r, level, phys, B, opts.hazardStretch ?? (() => false)));
     return 0;
   });
 
@@ -230,7 +251,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
 }
 
 /** Walkable straight line between two patrol points (1 m samples). */
-function patrolSegmentProblem(phys: PhysicsWorld, a: Vec3, b: Vec3, radius: number, height: number): string | null {
+function patrolSegmentProblem(phys: PhysicsWorld, water: WaterAt, a: Vec3, b: Vec3, radius: number, height: number): string | null {
   const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.5));
   let prev = a.y - FEET_LIFT;
   for (let k = 1; k <= n; k++) {
@@ -239,10 +260,14 @@ function patrolSegmentProblem(phys: PhysicsWorld, a: Vec3, b: Vec3, radius: numb
     const g = phys.groundHeight(x, z, prev + ENVELOPE.autoStep + 0.01);
     if (g.y - prev > ENVELOPE.autoStep + 0.01) return `climbs ${(g.y - prev).toFixed(2)} m at (${x.toFixed(1)}, ${z.toFixed(1)})`;
     if (prev - g.y > 1) return `drops ${(prev - g.y).toFixed(2)} m at (${x.toFixed(1)}, ${z.toFixed(1)})`;
-    if (!g.solid && phys.terrain.slopeDeg(x, z) > ENVELOPE.walkSlopeDeg) return `crosses a ${phys.terrain.slopeDeg(x, z).toFixed(0)}° slope at (${x.toFixed(1)}, ${z.toFixed(1)})`;
+    if (!g.solid) {
+      const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      const gr = footprintGrade(phys.terrain, x, z, (b.x - a.x) / len, (b.z - a.z) / len, radius);
+      if (gr > ENVELOPE.walkSlopeDeg) return `crosses a ${gr.toFixed(0)}° grade at (${x.toFixed(1)}, ${z.toFixed(1)}) (walk ≤ ${ENVELOPE.walkSlopeDeg}°)`;
+    }
     const hit = phys.querySolids(box3(x - radius, g.y + ENVELOPE.autoStep, z - radius, x + radius, g.y + height, z + radius));
     if (hit.length) return `is blocked by solid ${hit[0].id}${hit[0].tag ? ` (${hit[0].tag})` : ''} at (${x.toFixed(1)}, ${z.toFixed(1)})`;
-    const w = phys.waterAt(x, z);
+    const w = water(x, z);
     if (w && w.surfaceY - g.y > WADE_MAX) return `wades ${(w.surfaceY - g.y).toFixed(2)} m deep water at (${x.toFixed(1)}, ${z.toFixed(1)})`;
     prev = g.y;
   }
@@ -333,7 +358,7 @@ function enclosureProblems(f: Fort, floorY: number, phys: PhysicsWorld): string[
  * the channel) must touch no 'deepWater' zone where its feet are < 0.8 m under the surface, and must touch one where
  * they are ≥ 1.5 m under it.
  */
-function waterHazardProblems(ri: number, r: River, level: Level, phys: PhysicsWorld, B: Box3): string[] {
+function waterHazardProblems(ri: number, r: River, level: Level, phys: PhysicsWorld, B: Box3, hazard: (x: number, z: number) => boolean): string[] {
   const out: string[] = [];
   const idx = new RiverIndex(r);
   const deep = level.zones.filter((z) => z.kind === 'deepWater');
@@ -373,7 +398,7 @@ function waterHazardProblems(ri: number, r: River, level: Level, phys: PhysicsWo
     const res = bodyInWater(phys, buckets.get(key(Math.floor(x / G), Math.floor(z / G))) ?? [], x, z, s.surfaceY, rad);
     if (!res) return;
     if (res.depth < WADE_MAX && res.zone && shallowBad++ < 3) out.push(`river ${ri}: a body wading ${res.depth.toFixed(2)} m deep at (${x}, ${z}) touches deepWater zone ${res.zone}`);
-    if (res.depth >= DEEP_MIN && !res.zone && deepBad++ < 3) out.push(`river ${ri}: a body standing ${res.depth.toFixed(2)} m deep at (${x}, ${z}) touches no deepWater zone`);
+    if (res.depth >= DEEP_MIN && !res.zone && hazard(x, z) && deepBad++ < 3) out.push(`river ${ri}: a body standing ${res.depth.toFixed(2)} m deep at (${x}, ${z}) touches no deepWater zone`);
   };
   // coarse pass: 1 m grid over the whole channel
   for (let z = Math.ceil(z0); z <= z1; z += 1) for (let x = Math.ceil(x0); x <= x1; x += 1) probe(x, z);
@@ -416,6 +441,66 @@ export function bodyInWater(phys: PhysicsWorld, deep: { id: number; box: Box3 }[
 }
 
 /**
+ * Fort.gate (the door the gate controller closes while the shogun fights): an axis-aligned box that plugs a ground-level
+ * opening in the wall exactly — at least 0.5 m thick, from the threshold up to the lintel, overlapping no static solid
+ * by more than 0.02 m, no gap over 0.05 m to the wall on either side, clear of the courtyard and the shogun's post.
+ */
+function gateProblems(f: Fort, floorY: number, phys: PhysicsWorld, level: Level): string[] {
+  const out: string[] = [];
+  const ground = f.entrances.filter((e) => e.min.y <= floorY + 0.3 && e.max.y >= floorY + 2);
+  if (!f.gate) return ground.length ? [`fort ${f.id}: has a ground-level gate opening but no Fort.gate box`] : [];
+  const g = f.gate;
+  if (!sizeOk(g)) return [`fort ${f.id}: gate box is empty`];
+  // single-door contract: the gate is the only ground-level way in
+  if (ground.length > 1) out.push(`fort ${f.id}: ${ground.length} ground-level openings — only one (the gate) is allowed`);
+  const match = ground.find((e) => boxesOverlap(e, g));
+  if (!match) out.push(`fort ${f.id}: the gate box sits in no declared ground-level opening`);
+  else {
+    // the door's six faces are the opening's: threshold, lintel, both jambs, both wall faces (depth)
+    const T = 0.05;
+    const along: 'x' | 'z' = match.max.x - match.min.x >= match.max.z - match.min.z ? 'x' : 'z';
+    const across: 'x' | 'z' = along === 'x' ? 'z' : 'x';
+    const face = (what: string, a: number, b: number) => {
+      if (Math.abs(a - b) > T) out.push(`fort ${f.id}: gate ${what} at ${a.toFixed(2)}, the opening's is at ${b.toFixed(2)}`);
+    };
+    face('threshold', g.min.y, match.min.y);
+    face('lintel', g.max.y, match.max.y);
+    face(`jamb (min ${along})`, g.min[along], match.min[along]);
+    face(`jamb (max ${along})`, g.max[along], match.max[along]);
+    face(`inner/outer face (min ${across})`, g.min[across], match.min[across]);
+    face(`inner/outer face (max ${across})`, g.max[across], match.max[across]);
+  }
+  const sx = g.max.x - g.min.x;
+  const sz = g.max.z - g.min.z;
+  if (Math.min(sx, sz) < 0.5) out.push(`fort ${f.id}: gate is ${Math.min(sx, sz).toFixed(2)} m thick (≥ 0.5)`);
+  if (g.min.y > floorY + 0.05) out.push(`fort ${f.id}: gate starts ${(g.min.y - floorY).toFixed(2)} m above the threshold`);
+  for (const s of phys.querySolids(g)) {
+    const ov = Math.min(...(['x', 'y', 'z'] as const).map((k) => Math.min(s.box.max[k], g.max[k]) - Math.max(s.box.min[k], g.min[k])));
+    if (ov > 0.02) out.push(`fort ${f.id}: gate overlaps solid ${s.id}${s.tag ? ` (${s.tag})` : ''} by ${ov.toFixed(2)} m`);
+  }
+  // sealed: just outside each side of the door (across the opening) and just above it there is wall / lintel
+  const alongX = sx >= sz;
+  const midY = (g.min.y + g.max.y) / 2;
+  const probes = alongX
+    ? [
+        { x: g.min.x - 0.05, y: midY, z: (g.min.z + g.max.z) / 2 },
+        { x: g.max.x + 0.05, y: midY, z: (g.min.z + g.max.z) / 2 },
+      ]
+    : [
+        { x: (g.min.x + g.max.x) / 2, y: midY, z: g.min.z - 0.05 },
+        { x: (g.min.x + g.max.x) / 2, y: midY, z: g.max.z + 0.05 },
+      ];
+  probes.push({ x: (g.min.x + g.max.x) / 2, y: g.max.y + 0.05, z: (g.min.z + g.max.z) / 2 });
+  for (const p of probes)
+    if (!phys.querySolids(box3(p.x - 0.005, p.y - 0.005, p.z - 0.005, p.x + 0.005, p.y + 0.005, p.z + 0.005)).length)
+      out.push(`fort ${f.id}: gap next to the gate at (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`);
+  if (boxesOverlap(g, f.courtyard)) out.push(`fort ${f.id}: gate box intrudes into the courtyard`);
+  const boss = level.spawns.enemies.find((e) => e.id === f.bossSpawnId);
+  if (boss && boxesOverlap(g, bodyBox({ pos: boss.pos, radius: BODY.shogun.radius, height: BODY.shogun.height }))) out.push(`fort ${f.id}: gate box overlaps the shogun's post`);
+  return out;
+}
+
+/**
  * Trees: collision = the visible trunk. Every pine / blossom / bamboo decor at least TREE.saplingH tall has exactly one
  * 'trunk' solid centred on it (≤ 1 cm) with the half-width of metrics.ts `trunkHalfWidth`; every 'trunk' solid belongs
  * to exactly one tree; trunks keep TREE.minGap from every other solid and TREE.laneClear from patrol legs, spawns,
@@ -451,6 +536,11 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
     const hw = trunkHalfWidth(d.kind, scale);
     if (Math.abs((s.box.max.x - s.box.min.x) / 2 - hw) > 0.002 || Math.abs((s.box.max.z - s.box.min.z) / 2 - hw) > 0.002)
       report(`trunk ${s.id}: half-width ${((s.box.max.x - s.box.min.x) / 2).toFixed(3)} m, tree decor ${d.id} needs ${hw.toFixed(3)}`);
+    const material = d.kind === 'bamboo' ? 'bamboo' : 'wood';
+    if (s.material !== material) report(`trunk ${s.id}: material ${s.material}, a ${d.kind} trunk is ${material}`);
+    if (!!s.climbable !== trunkClimbable(d.kind, scale)) report(`trunk ${s.id}: climbable ${!!s.climbable}, a ${treeHeight(d.kind, scale).toFixed(2)} m ${d.kind} must be ${trunkClimbable(d.kind, scale)}`);
+    const top = phys.terrain.height(d.pos.x, d.pos.z) + trunkRise(d.kind, scale);
+    if (Math.abs(s.box.max.y - top) > 0.002) report(`trunk ${s.id}: top ${s.box.max.y.toFixed(3)}, needs terrain + ${trunkRise(d.kind, scale).toFixed(3)} = ${top.toFixed(3)}`);
   }
   for (const s of trunks) if ((owners.get(s.id) ?? 0) !== 1) report(`trunk ${s.id} at (${cx(s).toFixed(2)}, ${cz(s).toFixed(2)}): belongs to ${owners.get(s.id) ?? 0} tree decor (needs exactly 1; a fallen trunk is tagged 'log')`);
   // clearance: other solids, lanes, spawns, checkpoints
@@ -465,59 +555,32 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
   }
   for (const c of level.checkpoints) lanes.push({ what: `checkpoint ${c.id}`, line: pt(c.pos.x, c.pos.z) });
   lanes.push({ what: 'the player start', line: pt(level.spawns.player.x, level.spawns.player.z) });
+  // lane bounding boxes (grown by the clearance + the widest trunk) so each trunk only measures the lanes near it
+  const reach = TREE.laneClear + 0.8;
+  const laneBox = lanes.map((l) => ({
+    x0: Math.min(...l.line.map((p) => p[0])) - reach,
+    x1: Math.max(...l.line.map((p) => p[0])) + reach,
+    z0: Math.min(...l.line.map((p) => p[1])) - reach,
+    z1: Math.max(...l.line.map((p) => p[1])) + reach,
+  }));
   const g = TREE.minGap;
   for (const s of trunks) {
     const b = s.box;
     const others = phys.querySolids(box3(b.min.x - g + 1e-3, b.min.y, b.min.z - g + 1e-3, b.max.x + g - 1e-3, b.max.y + g, b.max.z + g - 1e-3)).filter((o) => o.id !== s.id);
     if (others.length) report(`trunk ${s.id}: within ${g} m of solid ${others[0].id}${others[0].tag ? ` (${others[0].tag})` : ''}`);
     const hw = (b.max.x - b.min.x) / 2;
-    for (const l of lanes)
-      if (polyDist(l.line, cx(s), cz(s)) - hw < TREE.laneClear) {
+    const x = cx(s);
+    const z = cz(s);
+    for (let li = 0; li < lanes.length; li++) {
+      const lb = laneBox[li];
+      if (x < lb.x0 || x > lb.x1 || z < lb.z0 || z > lb.z1) continue;
+      const l = lanes[li];
+      if (polyDist(l.line, x, z) - hw < TREE.laneClear) {
         report(`trunk ${s.id}: within ${TREE.laneClear} m of ${l.what}`);
         break;
       }
+    }
   }
   if (bad > 12) out.push(`… ${bad - 12} more tree problems`);
-  return out;
-}
-
-/**
- * Fort.gate (the door the gate controller closes while the shogun fights): an axis-aligned box that plugs a ground-level
- * opening in the wall exactly — at least 0.5 m thick, from the threshold up to the lintel, overlapping no static solid
- * by more than 0.02 m, no gap over 0.05 m to the wall on either side, clear of the courtyard and the shogun's post.
- */
-function gateProblems(f: Fort, floorY: number, phys: PhysicsWorld, level: Level): string[] {
-  const out: string[] = [];
-  const opening = f.entrances.find((e) => e.min.y <= floorY + 0.3 && e.max.y >= floorY + 2);
-  if (!f.gate) return opening ? [`fort ${f.id}: has a ground-level gate opening but no Fort.gate box`] : [];
-  const g = f.gate;
-  if (!sizeOk(g)) return [`fort ${f.id}: gate box is empty`];
-  const sx = g.max.x - g.min.x;
-  const sz = g.max.z - g.min.z;
-  if (Math.min(sx, sz) < 0.5) out.push(`fort ${f.id}: gate is ${Math.min(sx, sz).toFixed(2)} m thick (≥ 0.5)`);
-  if (g.min.y > floorY + 0.05) out.push(`fort ${f.id}: gate starts ${(g.min.y - floorY).toFixed(2)} m above the threshold`);
-  for (const s of phys.querySolids(g)) {
-    const ov = Math.min(...(['x', 'y', 'z'] as const).map((k) => Math.min(s.box.max[k], g.max[k]) - Math.max(s.box.min[k], g.min[k])));
-    if (ov > 0.02) out.push(`fort ${f.id}: gate overlaps solid ${s.id}${s.tag ? ` (${s.tag})` : ''} by ${ov.toFixed(2)} m`);
-  }
-  // sealed: just outside each side of the door (across the opening) and just above it there is wall / lintel
-  const alongX = sx >= sz;
-  const midY = (g.min.y + g.max.y) / 2;
-  const probes = alongX
-    ? [
-        { x: g.min.x - 0.05, y: midY, z: (g.min.z + g.max.z) / 2 },
-        { x: g.max.x + 0.05, y: midY, z: (g.min.z + g.max.z) / 2 },
-      ]
-    : [
-        { x: (g.min.x + g.max.x) / 2, y: midY, z: g.min.z - 0.05 },
-        { x: (g.min.x + g.max.x) / 2, y: midY, z: g.max.z + 0.05 },
-      ];
-  probes.push({ x: (g.min.x + g.max.x) / 2, y: g.max.y + 0.05, z: (g.min.z + g.max.z) / 2 });
-  for (const p of probes)
-    if (!phys.querySolids(box3(p.x - 0.005, p.y - 0.005, p.z - 0.005, p.x + 0.005, p.y + 0.005, p.z + 0.005)).length)
-      out.push(`fort ${f.id}: gap next to the gate at (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`);
-  if (boxesOverlap(g, f.courtyard)) out.push(`fort ${f.id}: gate box intrudes into the courtyard`);
-  const boss = level.spawns.enemies.find((e) => e.id === f.bossSpawnId);
-  if (boss && boxesOverlap(g, bodyBox({ pos: boss.pos, radius: BODY.shogun.radius, height: BODY.shogun.height }))) out.push(`fort ${f.id}: gate box overlaps the shogun's post`);
   return out;
 }
