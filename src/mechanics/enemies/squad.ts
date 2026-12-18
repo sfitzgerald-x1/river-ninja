@@ -59,6 +59,7 @@ export class Squad {
     if (isBossActor(a) || extra.kind === 'shogun') this.bosses.add(m.id);
     // members that do not keep the stirred set themselves (every class but the blade): read lazily by atRest()
     if (!extra.reportsStirred) this.others.add(m.id);
+    this.othersValid = false;
   }
   /** A member leaves (removed from the sim: retire, or a predecessor's stale claims): every claim it held is dropped. */
   leave(id: number): void {
@@ -69,10 +70,36 @@ export class Squad {
     this.bosses.delete(id);
     this.others.delete(id);
     this.members.delete(id);
+    this.othersValid = false;
     // the whole group left (a boss group replaced on resume): the registry forgets this squad, so the fresh members
     // build a new one — exactly as at level load
-    if (this.members.size === 0) this.onEmpty?.();
+    if (this.members.size === 0) {
+      this.busOff?.();
+      this.busOff = null;
+      this.onEmpty?.();
+    }
   }
+  /**
+   * A blade member's step (E-SLEEP.2): the sim's actor list (to drop members removed raw) and the step's time (the
+   * mixed-squad read is cached per step); the squad also hears `awareness` events, so a non-blade member's change is
+   * seen even while every blade sleeps.
+   */
+  observe(ctx: { actors: readonly unknown[]; time: number; events: { on(type: 'awareness', fn: () => void): () => void } }): void {
+    this.actorsRef = ctx.actors;
+    if (!this.busOff) this.busOff = ctx.events.on('awareness', () => (this.othersValid = false));
+    if (ctx.time !== this.seenTime) {
+      this.seenTime = ctx.time;
+      this.othersValid = false;
+    }
+  }
+  private actorsRef: readonly unknown[] | null = null;
+  private busOff: (() => void) | null = null;
+  private seenTime = NaN;
+  private seenLen = -1;
+  private othersValid = false;
+  private othersRest = true;
+  /** Reads of non-blade members' awareness (tests: once per step per squad). */
+  othersReads = 0;
   /** Set by the registry (squadFor): drop this squad from it once its last member has left. */
   onEmpty: (() => void) | null = null;
 
@@ -122,13 +149,43 @@ export class Squad {
   atRest(): boolean {
     if (this.stirred.size !== 0 || this.melee.size !== 0 || this.throwers.size !== 0 || this.climbers.size !== 0 || this.ambushAt !== null) return false;
     if (this.bosses.size !== 0 && this.hasBoss()) return false;
-    // MIXED squads (E-SLEEP.1): a member of another class is read directly — it cannot be forgotten (O(others))
-    if (this.others.size !== 0)
+    // the sim's actor list changed size (a spawn, a raw removal): read again
+    if (this.actorsRef && this.actorsRef.length !== this.seenLen) {
+      this.seenLen = this.actorsRef.length;
+      this.othersValid = false;
+    }
+    // MIXED squads and RUNTIME BOSSES (E-SLEEP.1/.2): read directly — nothing has to remember to register — once per
+    // step (or after an `awareness` event, a join / leave, a spawn / removal): a non-blade member no longer in the sim
+    // is dropped (removed raw); a living boss of any class (bossInfo, or the legacy shogun) in this group — a member or
+    // merely in the sim — or a stirred non-blade member keeps the squad awake
+    if (!this.othersValid) {
+      this.othersValid = true;
+      this.othersReads++;
+      let rest = true;
+      let gone: number[] | null = null;
       for (const id of this.others) {
-        const m = this.members.get(id) as (SquadMember & { awareness?: () => string }) | undefined;
-        if (m && m.alive() && typeof m.awareness === 'function' && m.awareness() !== 'unaware') return false;
+        const m = this.members.get(id) as (SquadMember & { awareness?: () => string; kind?: string }) | undefined;
+        if (!m) continue;
+        if (this.actorsRef && !this.actorsRef.includes(m)) {
+          (gone ??= []).push(id);
+          continue;
+        }
+        if (!m.alive()) continue;
+        if (isBossActor(m as unknown as Actor) || m.kind === 'shogun' || (typeof m.awareness === 'function' && m.awareness() !== 'unaware')) rest = false;
       }
-    return true;
+      if (gone) for (const id of gone) this.leave(id);
+      if (rest && this.actorsRef)
+        for (const x of this.actorsRef) {
+          const a = x as Actor & { groupId?: number; kind?: string };
+          if (a.groupId === this.groupId && a.alive() && (isBossActor(a) || a.kind === 'shogun')) {
+            rest = false;
+            break;
+          }
+        }
+      this.othersValid = true;
+      this.othersRest = rest;
+    }
+    return this.othersRest;
   }
 
   private prune(set: Set<number>): void {
