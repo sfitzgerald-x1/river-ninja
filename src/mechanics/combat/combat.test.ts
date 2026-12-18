@@ -1,0 +1,696 @@
+import { describe, expect, it } from 'vitest';
+import type { Action, GameEvents, InputState } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { emptyInput, scriptedInput } from '../../core/input';
+import { forwardFromYaw, type Vec3 } from '../../core/math';
+import { Sim } from '../../core/sim';
+import { makeTestLevel } from '../../core/testLevel';
+import { makeHit, poiseOf, type MechanicsHitInfo } from '../shared/damage';
+import { throwShuriken } from '../shared/enemy';
+import { deg, swipePlaneNormal } from '../shared/hitbox';
+import type { MotorDirective, PlayerCombatModule } from '../shared/player';
+import { chestOf } from '../shared/targeting';
+import { StubPlayer, TrainingDummy, type DummyOptions } from '../shared/testing/stubs';
+import { COMBAT, MOVE, STEALTH } from '../shared/tuning';
+import { createCombatKit } from './kit';
+import { createShuriken } from './shuriken';
+
+const AT = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
+/** Index (0 = the press step) of the first step at or after `t` seconds into an action. */
+const stepAt = (t: number) => Math.ceil(t / FIXED_DT - 1e-6);
+type Ev = [keyof GameEvents, any];
+
+/** Flat meadow arena: the player (added first) + dummies, an event log and a directive recorder. */
+function arena(spawn: Vec3 = AT(-20, 0), yaw = 0, dummies: DummyOptions[] = []) {
+  const sim = new Sim(makeTestLevel());
+  const log: Ev[] = [];
+  sim.events.onAny((t, p) => log.push([t, p]));
+  const kit = createCombatKit();
+  const directives: MotorDirective[] = [];
+  const spy: PlayerCombatModule = {
+    update: (c, s, m) => {
+      const d = kit.combat.update(c, s, m);
+      directives.push(d);
+      return d;
+    },
+    interrupt: (r) => kit.combat.interrupt(r),
+    hud: () => kit.combat.hud(),
+  };
+  const p = new StubPlayer({ spawn, yaw, combat: spy });
+  sim.add(p);
+  const ds = dummies.map((o) => {
+    const d = new TrainingDummy(o);
+    sim.add(d);
+    return d;
+  });
+  let cameraYaw = yaw;
+  const step = (i: InputState = emptyInput(), n = 1) => {
+    for (let k = 0; k < n; k++) {
+      i.cameraYaw = cameraYaw;
+      sim.step(i, FIXED_DT);
+    }
+  };
+  const input = (down: Action[] = [], pressed: Action[] = [], released: Action[] = []) => scriptedInput(down, pressed, released, cameraYaw);
+  /** Press then release on the next step (a tap). */
+  const tap = (a: Action, down: Action[] = []) => {
+    step(input(down, [a]));
+    step(input(down, [], [a]));
+  };
+  const events = (t: keyof GameEvents) => log.filter((e) => e[0] === t).map((e) => e[1]);
+  const settle = (n = 20) => step(emptyInput(), n);
+  return {
+    sim,
+    log,
+    kit,
+    p,
+    ds,
+    step,
+    input,
+    tap,
+    events,
+    settle,
+    directives,
+    setCamera: (y: number) => (cameraYaw = y),
+    clear: () => {
+      log.length = 0;
+      directives.length = 0;
+    },
+  };
+}
+
+const dummy = (id: number, pos: Vec3, o: Partial<DummyOptions> = {}): DummyOptions => ({ id, pos, hp: 100, ...o });
+
+describe('shadow swipe', () => {
+  it('a tap is one swipe; the hit lands only in active frames, once per target, through deliverHit', () => {
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.8))]);
+    w.settle();
+    w.clear();
+    const hpAt: number[] = [];
+    w.step(w.input([], ['attack']));
+    hpAt.push(w.ds[0].hp());
+    w.step(w.input([], [], ['attack']));
+    hpAt.push(w.ds[0].hp());
+    for (let i = 0; i < 30; i++) {
+      w.step();
+      hpAt.push(w.ds[0].hp());
+    }
+    expect(w.events('swipe')).toHaveLength(1);
+    // startup untouched, the hit on the first active frame
+    const first = stepAt(COMBAT.swipes[0].startup);
+    expect(hpAt.slice(0, first)).toEqual(Array(first).fill(100));
+    expect(hpAt[first]).toBe(90);
+    expect(hpAt[hpAt.length - 1]).toBe(90);
+    const hits = w.events('hit');
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({ kind: 'swipe', damage: 10, targetId: 50, heavy: false });
+    expect(w.events('timeScale')).toHaveLength(1);
+    expect(w.events('shake').length).toBeGreaterThan(0);
+    expect(poiseOf(w.ds[0].log[0])).toBe(COMBAT.swipes[0].poise);
+  });
+
+  it('three presses: comboIndex 0,1,2 and 34 applied; the finisher is heavy; a 4th press starts a new combo', () => {
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.8))]);
+    w.settle();
+    w.clear();
+    for (let i = 0; i < 3; i++) {
+      w.tap('attack');
+      w.step(emptyInput(), 8);
+    }
+    w.step(emptyInput(), 40);
+    w.tap('attack');
+    w.step(emptyInput(), 20);
+    expect(w.events('swipe').map((s) => s.comboIndex)).toEqual([0, 1, 2, 0]);
+    const hits = w.events('hit');
+    expect(hits.slice(0, 3).reduce((s, h) => s + h.damage, 0)).toBe(34);
+    expect(hits.slice(0, 3).map((h) => h.heavy)).toEqual([false, false, true]);
+    expect(poiseOf(w.ds[0].log[2])).toBe(COMBAT.swipes[2].poise);
+  });
+
+  it('a 30 HP dummy dies on the third hit with 30 applied; an armoured dummy takes half', () => {
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.8), { hp: 30 }), dummy(51, AT(-14, 1.8), { kind: 'shogun', hp: 320, damageTakenMul: 0.5 })]);
+    w.settle();
+    for (let i = 0; i < 3; i++) {
+      w.tap('attack');
+      w.step(emptyInput(), 8);
+    }
+    w.step(emptyInput(), 30);
+    const hits = w.events('hit').filter((h) => h.targetId === 50);
+    expect(hits).toHaveLength(3);
+    expect(hits.reduce((s, h) => s + h.damage, 0)).toBe(30);
+    expect(hits[2].killed).toBe(true);
+    expect(w.ds[0].alive()).toBe(false);
+    // armour: walk to the shogun dummy and swipe once
+    w.p.pos.x = -14;
+    w.p.pos.z = -0.2;
+    w.step(emptyInput(), 5);
+    w.clear();
+    w.tap('attack');
+    w.step(emptyInput(), 20);
+    expect(w.events('hit')[0]).toMatchObject({ targetId: 51, damage: 5 });
+    expect(w.ds[1].hp()).toBe(315);
+  });
+
+  it('swipe events carry the bisector dir, arc and planeNormal (mirrored facing)', () => {
+    const w = arena(AT(-20, 0), -Math.PI / 2); // faces -X
+    w.settle();
+    w.clear();
+    w.tap('attack');
+    const e = w.events('swipe')[0];
+    expect(e.dir.x).toBeCloseTo(-1, 5);
+    expect(e.dir.z).toBeCloseTo(0, 5);
+    expect(e.arc).toBeCloseTo(deg(COMBAT.swipes[0].arcDeg));
+    expect(e.radius).toBe(COMBAT.swipes[0].radius);
+    const n = swipePlaneNormal(e.dir, COMBAT.swipes[0].tiltDeg);
+    expect(e.planeNormal.x).toBeCloseTo(n.x);
+    expect(e.planeNormal.y).toBeCloseTo(n.y);
+    expect(e.planeNormal.z).toBeCloseTo(n.z);
+    expect(e).toMatchObject({ comboIndex: 0, air: false, ownerId: w.p.id });
+    expect(e.pos.y).toBeCloseTo(w.p.center().y, 1);
+  });
+
+  it('soft target: with the camera 40° off the swipe still turns to and hits the nearby dummy', () => {
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.8))]);
+    w.settle();
+    w.setCamera(deg(40));
+    w.clear();
+    w.tap('attack');
+    w.step(emptyInput(), 10);
+    expect(w.events('hit')).toHaveLength(1);
+    expect(w.events('swipe')[0].dir.z).toBeCloseTo(1, 2);
+    expect(w.p.yaw).toBeCloseTo(0, 2);
+  });
+
+  it('soft target: of two dummies the one along the held move direction is chosen', () => {
+    // cameraYaw 0: 'right' = world -X
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.8)), dummy(51, AT(-21.8, 0))]);
+    w.settle();
+    w.clear();
+    w.step(w.input(['right'], ['attack']));
+    w.step(w.input(['right'], [], ['attack']));
+    w.step(w.input(['right']), 8);
+    expect(w.events('swipe')[0].dir.x).toBeCloseTo(-1, 2);
+    expect(w.events('hit')[0].targetId).toBe(51);
+  });
+
+  it('the step closes in but stops at strike distance', () => {
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 2.6))]);
+    w.settle();
+    const z0 = w.p.pos.z;
+    w.tap('attack');
+    w.step(emptyInput(), 20);
+    const gap = 2.6 - w.p.pos.z - 0.7; // vs. where the dummy stood (the hit knocks it back)
+    expect(w.p.pos.z - z0).toBeGreaterThan(0.4);
+    expect(gap).toBeGreaterThanOrEqual(COMBAT.strikeDistance - 0.1); // ≤ one 60 Hz step of lunge past it
+    expect(gap).toBeLessThan(COMBAT.strikeDistance + 0.2);
+    expect(w.events('hit')).toHaveLength(1); // closed in and landed
+    // no target: the full step along the camera forward
+    const v = arena(AT(-20, 0), 0);
+    v.settle();
+    v.step(v.input([], ['attack']));
+    expect(v.p.vel.z).toBeCloseTo(COMBAT.swipes[0].step, 5);
+  });
+
+  it('a swipe pressed while running at a dummy 3 m away closes in and lands', () => {
+    const w = arena(AT(-20, -6), 0, [dummy(50, AT(-20, 3.5))]);
+    w.settle();
+    let n = 0;
+    while (w.p.pos.z < 0.5 && n++ < 120) w.step(w.input(['forward']));
+    w.step(w.input(['forward'], ['attack']));
+    w.step(w.input(['forward'], [], ['attack']));
+    w.step(w.input(['forward']), 10);
+    expect(w.events('hit')).toHaveLength(1);
+  });
+
+  it('directive per phase: one-shots only on the first step, rooting, turn lock, noise while active', () => {
+    const w = arena(AT(-20, 0), 0);
+    w.settle();
+    w.clear();
+    w.tap('attack');
+    w.step(emptyInput(), 30);
+    const d = w.directives;
+    const s0 = COMBAT.swipes[0];
+    const act = stepAt(s0.startup);
+    const rec = stepAt(s0.startup + s0.active);
+    const end = stepAt(s0.startup + s0.active + s0.recovery);
+    expect(d[0]).toMatchObject({ snapYaw: 0, moveScale: COMBAT.swipeMoveScale, allowTurn: false, allowDodge: true, allowJump: false });
+    expect(d[0].anim).toMatchObject({ anim: 'swipe', comboIndex: 0 });
+    for (const x of d.slice(1)) expect(x.snapYaw).toBeUndefined();
+    // the lunge is held through startup + active, never in recovery
+    expect(d.slice(0, rec).every((x) => x.setVelXZ !== undefined)).toBe(true);
+    expect(d.slice(rec).every((x) => x.setVelXZ === undefined)).toBe(true);
+    expect(d[act - 1].noise).toBeUndefined();
+    expect(d[act].noise).toBe(STEALTH.noiseAttack);
+    expect(d[rec].noise).toBeUndefined();
+    expect(d[rec]).toMatchObject({ allowJump: true, allowParkour: true }); // recovery
+    // progress spans startup + active + recovery
+    expect(d[0].anim!.progress).toBe(0);
+    expect(d[rec].anim!.progress).toBeCloseTo((rec * FIXED_DT) / (s0.startup + s0.active + s0.recovery), 5);
+    expect(d[end - 1].anim!.progress).toBeGreaterThan(0.9);
+    expect(d[end].anim).toBeUndefined(); // done
+    expect(d[end].moveScale).toBe(1);
+  });
+
+  it('a dodge during recovery interrupts the swipe', () => {
+    const w = arena(AT(-20, 0), 0);
+    w.settle();
+    w.tap('attack');
+    w.step(emptyInput(), stepAt(COMBAT.swipes[0].startup + COMBAT.swipes[0].active) + 1); // recovery
+    expect(w.kit.combat.phase()).toBe('swipe');
+    w.step(w.input([], ['dodge']));
+    expect(w.p.mode).toBe('dodge');
+    expect(w.kit.combat.phase()).toBe('idle');
+    expect(w.p.view().anim).toBe('dodge');
+  });
+
+  it('air swipe: gravity 0.5 while active, pogo on a hit, two per airtime', () => {
+    const w = arena(AT(-20, 0, 1.0), 0, [dummy(50, AT(-20, 1.5))]);
+    w.step(); // airborne
+    expect(w.p.grounded).toBe(false);
+    w.clear();
+    w.tap('attack');
+    w.step(emptyInput(), 6);
+    const e = w.events('swipe')[0];
+    expect(e).toMatchObject({ air: true });
+    expect(w.events('hit')).toHaveLength(1);
+    const pogo = w.directives.filter((d) => d.setVelY !== undefined);
+    expect(pogo).toHaveLength(1);
+    expect(pogo[0].setVelY).toBe(COMBAT.airSwipe.pogoVy);
+    expect(w.directives[0].anim?.anim).toBe('airSwipe');
+    expect(w.directives[stepAt(COMBAT.airSwipe.startup)].gravityScale).toBe(COMBAT.airSwipe.gravityScale);
+    const airTotal = COMBAT.airSwipe.startup + COMBAT.airSwipe.active + COMBAT.airSwipe.recovery;
+    expect(w.directives[6].anim!.progress).toBeCloseTo((6 * FIXED_DT) / airTotal, 5);
+
+    const v = arena(AT(-20, 0, 9), 0);
+    v.step();
+    v.tap('attack');
+    v.step(emptyInput(), stepAt(COMBAT.airSwipe.startup + COMBAT.airSwipe.active + COMBAT.airSwipe.recovery) - 1);
+    v.tap('attack');
+    v.step(emptyInput(), 2);
+    v.tap('attack');
+    expect(v.p.grounded).toBe(false);
+    expect(v.events('swipe')).toHaveLength(2);
+  });
+
+  it('walls block melee: neither swipe nor spin hits a dummy behind the shaft wall', () => {
+    const w = arena(AT(-45.4, 74), Math.PI / 2, [dummy(50, AT(-43.6, 74))]);
+    w.settle();
+    w.tap('attack');
+    w.step(emptyInput(), 20);
+    w.step(w.input([], ['attack']));
+    w.step(w.input(['attack']), 60);
+    w.step(w.input([], [], ['attack']));
+    w.step(emptyInput(), 30);
+    expect(w.events('chargeRelease')).toHaveLength(1);
+    expect(w.events('hit')).toHaveLength(0);
+    expect(w.ds[0].hp()).toBe(100);
+  });
+});
+
+describe('circular charge attack', () => {
+  it('hold 1.0 s + release = spin at charge 1: 40 damage, heavy, full radius', () => {
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 2.6), { hp: 200 })]);
+    w.settle();
+    w.clear();
+    w.step(w.input([], ['attack']));
+    w.step(w.input(['attack']), 60);
+    expect(w.kit.combat.phase()).toBe('windup');
+    expect(w.kit.combat.hud().charge).toBeCloseTo(1, 5);
+    expect(w.events('chargeStart')).toHaveLength(1);
+    w.step(w.input([], [], ['attack']));
+    w.step(emptyInput(), 40);
+    const rel = w.events('chargeRelease');
+    expect(rel).toHaveLength(1);
+    expect(rel[0].charge).toBeCloseTo(1, 5);
+    expect(rel[0].radius).toBeCloseTo(COMBAT.spin.radiusMax, 5);
+    const spin = w.events('hit').filter((h) => h.kind === 'spin');
+    expect(spin).toHaveLength(1);
+    expect(spin[0]).toMatchObject({ damage: 40, heavy: true });
+    expect(poiseOf(w.ds[0].log.find((h) => h.kind === 'spin')!)).toBeCloseTo(COMBAT.spin.poiseMax);
+    expect(w.kit.combat.hud().charge).toBe(0);
+  });
+
+  it('windup and spin directives', () => {
+    const w = arena(AT(-20, 0), 0);
+    w.settle();
+    w.step(w.input([], ['attack']));
+    w.step(w.input(['attack']), 30);
+    w.clear();
+    w.step(w.input(['attack']));
+    expect(w.directives[0]).toMatchObject({ moveScale: COMBAT.chargeMoveScale, maxSpeed: MOVE.runSpeed, allowParkour: false });
+    expect(w.directives[0].anim?.anim).toBe('chargeWindup');
+    expect(w.directives[0].anim!.charge).toBeCloseTo(w.kit.combat.hud().charge, 5);
+    expect(w.directives[0].anim!.progress).toBe(w.directives[0].anim!.charge);
+    expect(w.directives[0].anim!.charge).toBeCloseTo((31 * FIXED_DT - COMBAT.chargeHold) / (COMBAT.chargeFull - COMBAT.chargeHold), 4);
+    w.clear();
+    w.step(w.input([], [], ['attack']));
+    w.step(emptyInput(), 30);
+    const d = w.directives;
+    const sp = COMBAT.spin;
+    const rec = stepAt(sp.active);
+    const cancel = stepAt(sp.active + sp.cancelFrom);
+    expect(d[0].snapYaw).toBeDefined();
+    expect(d[0]).toMatchObject({ gravityScale: sp.gravityScale, allowDodge: false, allowJump: false });
+    expect(d[0].setVelXZ).toBeDefined();
+    expect(d[1].snapYaw).toBeUndefined();
+    expect(d[rec - 1].setVelXZ).toBeDefined();
+    expect(d[rec].setVelXZ).toBeUndefined(); // recovery
+    expect(d[cancel - 1].allowDodge).toBe(false);
+    expect(d[cancel].allowDodge).toBe(true); // cancellable from cancelFrom into recovery
+    expect(d[0].anim).toMatchObject({ anim: 'chargeSpin', progress: 0 });
+    expect(d[rec].anim!.progress).toBeCloseTo((rec * FIXED_DT) / (sp.active + sp.recovery), 5);
+  });
+
+  it('a release at 0.2 s is just the swipe', () => {
+    const w = arena(AT(-20, 0), 0);
+    w.settle();
+    w.step(w.input([], ['attack']));
+    w.step(w.input(['attack']), 12);
+    w.step(w.input([], [], ['attack']));
+    w.step(emptyInput(), 60);
+    expect(w.events('swipe')).toHaveLength(1);
+    expect(w.events('chargeStart')).toHaveLength(0);
+    expect(w.events('chargeRelease')).toHaveLength(0);
+  });
+
+  it("interrupt('hurt') clears the charge", () => {
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 5))]);
+    w.settle();
+    w.step(w.input([], ['attack']));
+    w.step(w.input(['attack']), 40);
+    expect(w.kit.combat.hud().charge).toBeGreaterThan(0);
+    w.p.receiveHit(makeHit(w.ds[0], w.p, { kind: 'enemySlash', damage: 1, knockback: 3 }), w.sim.context(emptyInput(), FIXED_DT));
+    expect(w.kit.combat.hud().charge).toBe(0);
+    expect(w.kit.combat.phase()).toBe('idle');
+    w.step(w.input(['attack']), 40);
+    w.step(w.input([], [], ['attack']));
+    w.step(emptyInput(), 20);
+    expect(w.events('chargeRelease')).toHaveLength(0);
+  });
+});
+
+describe('lock-on', () => {
+  it('picks the screen-centre enemy, sends faceYaw, retargets on death, drops beyond range', () => {
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 10)), dummy(51, AT(-16, 8))]);
+    w.settle();
+    w.clear();
+    const i = w.input([], ['lock']);
+    i.cameraPos = { x: -20, y: 2.5, z: -5 };
+    w.step(i);
+    expect(w.events('lockOn')).toEqual([{ targetId: 50 }]);
+    w.step();
+    expect(w.directives[1].targetId).toBe(50);
+    expect(w.directives[1].faceYaw).toBeCloseTo(0, 5);
+    expect(w.p.view().targetId).toBe(50);
+    const hl = w.kit.combat.hud().lockOn!;
+    expect(hl.z).toBeCloseTo(chestOf(w.ds[0]).z, 5);
+    // kill the target → jump to the other one within lockRetargetRange
+    w.ds[0].health.damage(999);
+    w.step();
+    expect(w.events('lockOn').at(-1)).toEqual({ targetId: 51 });
+    // beyond lockBreakRange → unlock
+    w.ds[1].pos.z = 60;
+    w.step();
+    expect(w.events('lockOn').at(-1)).toEqual({ targetId: null });
+    expect(w.kit.combat.hud().lockOn).toBeNull();
+    expect(w.directives.at(-1)!.faceYaw).toBeUndefined();
+  });
+
+  it('drops after lockLoseSight without line of sight; Q toggles off; survives hurt, drops on death', () => {
+    const w = arena(AT(-42.5, 64), 0, [dummy(50, AT(-42.5, 74))]);
+    w.settle();
+    const i = w.input([], ['lock']);
+    i.cameraPos = { x: -42.5, y: 2.5, z: 59 };
+    w.step(i);
+    expect(w.kit.combat.lock.target?.id).toBe(50);
+    w.ds[0].pos.x = -46; // behind the shaft's west wall
+    w.step(emptyInput(), 60);
+    expect(w.kit.combat.lock.target?.id).toBe(50);
+    w.step(emptyInput(), 65);
+    expect(w.kit.combat.lock.target).toBeNull();
+    // toggle on / off
+    w.ds[0].pos.x = -42.5;
+    w.step(i);
+    expect(w.kit.combat.lock.target?.id).toBe(50);
+    w.kit.combat.interrupt('hurt');
+    expect(w.kit.combat.lock.target?.id).toBe(50);
+    w.step(i);
+    expect(w.kit.combat.lock.target).toBeNull();
+    w.step(i);
+    w.kit.combat.interrupt('dead');
+    expect(w.kit.combat.lock.target).toBeNull();
+    w.step();
+    expect(w.events('lockOn').at(-1)).toEqual({ targetId: null });
+  });
+});
+
+describe('shuriken', () => {
+  it('ammo decrements, regenerates on schedule, never exceeds max; empty = no throw', () => {
+    const w = arena(AT(-20, 0), 0);
+    w.settle();
+    w.clear();
+    w.tap('throw');
+    expect(w.kit.combat.hud().shuriken).toBe(4);
+    const rel = stepAt(COMBAT.throwStartup);
+    w.step(emptyInput(), rel - 2);
+    expect(w.events('throw')).toHaveLength(0);
+    w.step();
+    expect(w.events('throw')).toHaveLength(1); // released at throwStartup
+    w.step(emptyInput(), 40);
+    const d = w.directives;
+    const animEnd = stepAt(COMBAT.throwAnimTime);
+    expect(d[0].anim).toMatchObject({ anim: 'throw', progress: 0, aim: null });
+    expect(d[rel].anim!.aim).not.toBeNull();
+    expect(d[rel].anim!.progress).toBeCloseTo((rel * FIXED_DT) / COMBAT.throwAnimTime, 5);
+    expect(d[animEnd - 1].anim?.anim).toBe('throw');
+    expect(d[animEnd].anim).toBeUndefined();
+    expect(d.every((x) => x.moveScale === 1 && x.setVelXZ === undefined)).toBe(true);
+    w.step(emptyInput(), Math.round(COMBAT.shurikenRegen / FIXED_DT) - 2 - rel - 40 - 2);
+    expect(w.kit.combat.hud().shuriken).toBe(4);
+    w.step(emptyInput(), 4);
+    expect(w.kit.combat.hud().shuriken).toBe(5);
+    w.step(emptyInput(), 600);
+    expect(w.kit.combat.hud().shuriken).toBe(5);
+    for (let k = 0; k < 6; k++) {
+      w.tap('throw');
+      w.step(emptyInput(), stepAt(COMBAT.throwCooldown));
+    }
+    expect(w.events('throw')).toHaveLength(6); // 1 + 5: the sixth press found no ammo
+    expect(w.kit.combat.hud().shuriken).toBe(0);
+  });
+
+  it('throwing is an overlay: a run keeps its speed', () => {
+    const w = arena(AT(-20, -5), 0);
+    w.settle();
+    w.step(w.input(['forward']), 30);
+    const v0 = w.p.vel.z;
+    w.step(w.input(['forward'], ['throw']));
+    w.step(w.input(['forward']), 10);
+    expect(w.events('throw')).toHaveLength(1);
+    expect(w.p.vel.z).toBeCloseTo(v0, 3);
+  });
+
+  it('hits the nearest body in line (any insertion order), not the one behind it; doubles on an unaware target', () => {
+    const w = arena(AT(-20, 0), 0, [dummy(51, AT(-20, 10)), dummy(50, AT(-20, 6), { awareness: 'unaware' })]);
+    w.settle();
+    const i = w.input([], ['throw']);
+    i.cameraPos = { x: -20, y: 2.2, z: -5 };
+    w.step(i);
+    w.step(emptyInput(), 40);
+    const hits = w.events('hit');
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({ targetId: 50, kind: 'shuriken', damage: COMBAT.shurikenDamage * COMBAT.shurikenSneakMul });
+    expect(w.ds[0].hp()).toBe(100); // id 51, the far one (inserted first)
+    expect(poiseOf(w.ds[1].log[0])).toBe(COMBAT.shurikenPoise);
+    expect(w.events('projectileImpact')[0]).toMatchObject({ onEntity: true });
+    // alert target: plain damage
+    const v = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 6))]);
+    v.settle();
+    const j = v.input([], ['throw']);
+    j.cameraPos = { x: -20, y: 2.2, z: -5 };
+    v.step(j);
+    v.step(emptyInput(), 40);
+    expect(v.events('hit')[0].damage).toBe(COMBAT.shurikenDamage);
+  });
+
+  it('sticks in a wall and in the terrain, then disappears after shurikenStuckTime', () => {
+    const w = arena(AT(0, 74), 0); // the cliff face is at z 80
+    w.settle();
+    const i = w.input([], ['throw']);
+    i.cameraPos = { x: 0, y: 2.5, z: 69 };
+    w.step(i);
+    w.step(emptyInput(), 20);
+    const imp = w.events('projectileImpact');
+    expect(imp).toHaveLength(1);
+    expect(imp[0]).toMatchObject({ onEntity: false });
+    expect(imp[0].pos.z).toBeCloseTo(80, 1);
+    expect(w.sim.projectiles[0].view()).toMatchObject({ stuck: true });
+    w.step(emptyInput(), Math.round(COMBAT.shurikenStuckTime / FIXED_DT) + 2);
+    expect(w.sim.projectiles).toHaveLength(0);
+    // terrain: aim at the ground
+    const v = arena(AT(-20, 0), 0);
+    v.settle();
+    const j = v.input([], ['throw']);
+    j.cameraPos = { x: -20, y: 4, z: -5 };
+    j.aimDir = { x: 0, y: -0.35, z: 0.94 };
+    v.step(j);
+    v.step(emptyInput(), 40);
+    const t = v.events('projectileImpact');
+    expect(t).toHaveLength(1);
+    expect(t[0].onEntity).toBe(false);
+    expect(t[0].pos.y).toBeLessThan(0.3);
+  });
+
+  it('a fast shuriken never tunnels through a body (swept test)', () => {
+    const w = arena(AT(-20, -6), 0, [dummy(50, AT(-20, 6))]);
+    w.settle();
+    const ctx = w.sim.context(emptyInput(), FIXED_DT);
+    // 120 m/s = 2 m per step: wider than the 0.7 m body
+    throwShuriken(ctx, createShuriken, { ownerId: 1, faction: 'player', pos: { x: -20, y: 1, z: 4.2 }, vel: { x: 0, y: 0, z: 120 }, damage: 8, hitKind: 'shuriken' });
+    w.step(emptyInput(), 3);
+    expect(w.events('hit')).toHaveLength(1);
+  });
+
+  it('aims at the lock target', () => {
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-14, 8))]);
+    w.settle();
+    const i = w.input([], ['lock']);
+    i.cameraPos = { x: -20, y: 2.5, z: -5 };
+    i.aimDir = { x: 0.55, y: -0.05, z: 0.83 };
+    w.step(i);
+    expect(w.kit.combat.lock.target?.id).toBe(50);
+    w.tap('throw'); // camera now looks straight ahead
+    w.step(emptyInput(), 30);
+    expect(w.events('hit')[0]?.targetId).toBe(50);
+  });
+
+  it('enemy shurikens are faction-agnostic and get cut by an active swipe', () => {
+    const w = arena(AT(-20, 0), 0);
+    w.settle();
+    const ctx = w.sim.context(emptyInput(), FIXED_DT);
+    // an enemy shuriken hanging in front of the player (slow), registered in the kit
+    const s = throwShuriken(ctx, w.kit.shuriken, { ownerId: 900, faction: 'enemy', pos: { x: -20, y: 1.1, z: 1.6 }, vel: { x: 0, y: 0, z: -0.1 }, damage: 1, hitKind: 'enemyShuriken', life: 5 });
+    expect(w.kit.projectiles()).toContain(s);
+    w.clear();
+    w.tap('attack');
+    w.step(emptyInput(), 6);
+    expect(s.alive()).toBe(false);
+    expect(w.events('deflect')).toEqual([{ attackerId: w.p.id, targetId: s.id, pos: expect.any(Object) }]);
+    expect(w.kit.projectiles()).not.toContain(s);
+    // and it would have hit the player (enemyShuriken through deliverHit, no sneak bonus on the player)
+    const v = arena(AT(-20, 0), 0);
+    v.settle();
+    const c2 = v.sim.context(emptyInput(), FIXED_DT);
+    throwShuriken(c2, v.kit.shuriken, { ownerId: 900, faction: 'enemy', pos: { x: -20, y: 1.1, z: 5 }, vel: { x: 0, y: 0, z: -20 }, damage: 1, hitKind: 'enemyShuriken' });
+    v.step(emptyInput(), 30);
+    expect(v.events('hit')[0]).toMatchObject({ kind: 'enemyShuriken', damage: 1, targetId: 1 });
+  });
+});
+
+describe('assassination', () => {
+  const behind = (o: Partial<DummyOptions> = {}) => arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.8), { awareness: 'unaware', yaw: 0, hp: 30, ...o })]);
+
+  it('from behind requires sneaking: standing behind = swipe; sneaking behind = kill (emits assassinate before hit)', () => {
+    const s = behind();
+    s.settle();
+    s.tap('attack');
+    s.step(emptyInput(), 10);
+    expect(s.events('assassinate')).toHaveLength(0);
+    expect(s.events('swipe')).toHaveLength(1);
+    expect(s.ds[0].awareness()).toBe('alert');
+
+    const w = behind();
+    w.settle();
+    w.step(w.input(['sneak']), 10);
+    expect(w.kit.combat.hud().prompt).toBe('Assassinate');
+    w.clear();
+    w.step(w.input(['sneak'], ['attack']));
+    expect(w.ds[0].alive()).toBe(false);
+    const order = w.log.filter((e) => e[0] === 'assassinate' || e[0] === 'hit').map((e) => e[0]);
+    expect(order).toEqual(['assassinate', 'hit']);
+    expect(w.events('hit')[0]).toMatchObject({ kind: 'assassination', killed: true, heavy: true });
+    expect((w.ds[0].log[0] as MechanicsHitInfo).poiseDamage).toBeDefined();
+    expect(w.events('swipe')).toHaveLength(0);
+    const d0 = w.directives[0];
+    expect(d0).toMatchObject({ moveScale: 0, allowJump: false, allowDodge: false, allowParkour: false, invulnerable: true, setVelXZ: { x: 0, z: 0 } });
+    expect(d0.snapTo).toBeDefined();
+    expect(d0.snapYaw).toBeCloseTo(0);
+    w.step(w.input(['sneak']), 10);
+    expect(w.directives[5]).toMatchObject({ invulnerable: true, setVelXZ: { x: 0, z: 0 } });
+    expect(w.directives[5].snapTo).toBeUndefined();
+    expect(w.directives[5].anim!.progress).toBeCloseTo((5 * FIXED_DT) / COMBAT.assassinTime, 5);
+    expect(w.p.view().anim).toBe('assassinate');
+    w.step(emptyInput(), stepAt(COMBAT.assassinTime));
+    expect(w.kit.combat.phase()).toBe('idle');
+  });
+
+  it('E (interact) also assassinates', () => {
+    const w = behind();
+    w.settle();
+    w.step(w.input(['sneak']), 10);
+    w.step(w.input(['sneak'], ['interact']));
+    expect(w.events('assassinate')).toHaveLength(1);
+    expect(w.ds[0].alive()).toBe(false);
+  });
+
+  it('refused in front and when alert (a normal swipe happens)', () => {
+    for (const o of [{ yaw: Math.PI }, { awareness: 'alert' as const }]) {
+      const w = behind(o);
+      w.settle();
+      w.step(w.input(['sneak']), 10);
+      expect(w.kit.combat.hud().prompt).toBeNull();
+      w.step(w.input(['sneak'], ['attack']));
+      w.step(w.input(['sneak']), 10);
+      expect(w.events('assassinate')).toHaveLength(0);
+      expect(w.events('swipe')).toHaveLength(1);
+    }
+  });
+
+  it('from above needs no sneak: the plunge lands on the target from the 6.4 m ledge, then ROOTED', () => {
+    const w = arena(AT(0, 79.05, 6.45), Math.PI, [dummy(50, AT(0, 77.3), { awareness: 'unaware', yaw: Math.PI, hp: 30 })]);
+    w.settle();
+    expect(w.p.pos.y).toBeGreaterThan(6.3);
+    expect(w.kit.combat.hud().prompt).toBe('Assassinate');
+    w.clear();
+    w.step(w.input([], ['interact']));
+    expect(w.directives[0]).toMatchObject({ invulnerable: true, allowDodge: false, allowJump: false, setVelY: -COMBAT.assassinPlungeSpeed });
+    let n = 0;
+    while (w.ds[0].alive() && n++ < 60) w.step();
+    expect(w.ds[0].alive()).toBe(false);
+    expect(n * FIXED_DT).toBeLessThan(COMBAT.assassinPlungeMaxTime);
+    expect(w.events('assassinate')).toHaveLength(1);
+    expect(w.events('hit')[0]).toMatchObject({ kind: 'assassination' });
+    expect(Math.hypot(w.p.pos.x - w.ds[0].pos.x, w.p.pos.z - w.ds[0].pos.z)).toBeLessThan(1.2);
+    w.step(emptyInput(), 3);
+    expect(w.directives.at(-1)).toMatchObject({ setVelXZ: { x: 0, z: 0 }, invulnerable: true });
+    expect(Math.hypot(w.p.vel.x, w.p.vel.z)).toBe(0);
+    // one progress ramp over plunge + strike pose: monotonic, 0 → 1
+    const prog = w.directives.filter((d) => d.anim?.anim === 'assassinate').map((d) => d.anim!.progress);
+    expect(prog[0]).toBe(0);
+    for (let k = 1; k < prog.length; k++) expect(prog[k]).toBeGreaterThanOrEqual(prog[k - 1] - 0.02);
+    w.step(emptyInput(), stepAt(COMBAT.assassinTime));
+    const all = w.directives.filter((d) => d.anim?.anim === 'assassinate').map((d) => d.anim!.progress);
+    expect(all.at(-1)).toBeGreaterThan(0.95);
+  });
+
+  it('a drop from mid-air above the target kills without sneaking (attack button)', () => {
+    const w = arena(AT(-20, 0, 5), 0, [dummy(50, AT(-19, 0), { awareness: 'unaware', hp: 30 })]);
+    w.step();
+    expect(w.p.grounded).toBe(false);
+    w.step(w.input([], ['attack']));
+    w.step(emptyInput(), 40);
+    expect(w.events('swipe')).toHaveLength(0);
+    expect(w.events('assassinate')).toHaveLength(1);
+    expect(w.ds[0].alive()).toBe(false);
+  });
+});
+
+describe('kit', () => {
+  it('createCombatKit wires the combat module and a registry-backed factory', () => {
+    const kit = createCombatKit();
+    expect(typeof kit.combat.update).toBe('function');
+    expect(kit.projectiles()).toHaveLength(0);
+    const w = arena();
+    const s = kit.shuriken(w.sim.context(emptyInput(), FIXED_DT), { ownerId: 1, faction: 'player', pos: AT(0, 0, 1), vel: { ...forwardFromYaw(0) }, damage: 1, hitKind: 'shuriken' });
+    expect(kit.projectiles()).toEqual([s]);
+  });
+});
