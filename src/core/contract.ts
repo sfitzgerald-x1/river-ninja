@@ -773,8 +773,9 @@ export interface WorldRenderer {
   /** Build meshes for the level and add them to the scene (also lights, fog, sky). Called once per level. */
   /** `events` (optional): the sim's event bus, for world reactions to play (shrine bells on bossDefeated, …). */
   init(level: Level, scene: THREE.Scene, renderer: THREE.WebGLRenderer, events?: EventBus<GameEvents>): void;
-  /** Per frame: animate water/foliage, stream detail near the camera. */
-  update(camera: THREE.PerspectiveCamera, time: number, dt: number): void;
+  /** Per frame: animate water/foliage, stream detail near the camera. `actors` (optional): this frame's character
+   *  views, so foliage can react to bodies (bamboo canes bend out of a body's way and spring back; grass parts). */
+  update(camera: THREE.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]): void;
   /** Optional: animate a fort's gate door (Fort.gate) closed/open. The game calls it on GameEvents.gate. */
   setGateClosed?(fortId: number, closed: boolean): void;
   /** Optional: a run arena's exit seal (Fort.seal) opened for good. Seals are drawn CLOSED from level load (read them
