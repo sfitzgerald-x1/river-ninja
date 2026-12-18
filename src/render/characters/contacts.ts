@@ -311,6 +311,13 @@ export class Contacts {
     this.save(upper);
     this.save(lower);
     this.save(wrist);
+    this.reachJoint(wrist, goal, braking, pole, orientation);
+  }
+  // UpperBlend already saved the entire subtree. Do not push a second
+  // copy onto the four-limb restore stack when fitting its blended wrists.
+  reachJoint(wrist: T.Object3D, goal: T.Vector3, braking = false, pole?: T.Vector3, orientation?: T.Quaternion) {
+    const lower = wrist.parent!,
+      upper = lower.parent!;
     if (orientation) this.tip.copy(orientation);
     else wrist.getWorldQuaternion(this.tip);
     const a = this.start.setFromMatrixPosition(upper.matrixWorld),

@@ -16,7 +16,7 @@ export interface TouchControls {
 const labels: Record<Button, string> = {
   ability1: 'Berserk — invincible for 5 seconds', ability2: 'Fire — tap for a blast',
   ability3: 'Phase — move to teleport, stand still to turn invisible',
-  jump: 'Jump', dodge: 'Dodge', throw: 'Throw shuriken', sneak: 'Sneak', lock: 'Lock on',
+  jump: 'Jump', dodge: 'Dodge', throw: 'Throw shuriken', sneak: 'Sneak', lock: 'Lock on', heavy: 'Heavy strike',
 };
 
 // Quantize arcs to one percent. No fresh strings or DOM writes on unchanged frames.
@@ -148,7 +148,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         // Consume spent seals rather than letting the tap fall through as a sword swipe.
         if (button?.hidden || button?.getAttribute('aria-disabled') === 'true') continue;
         const role = button?.dataset.action as Button | undefined;
-        if (role === 'throw') hints.thrown();
+        if (role === 'throw' || role === 'heavy') hints.used(role);
         gestures.start(id, x, y, role ?? (x < window.innerWidth / 2 ? 'stick' : 'look'));
       } else {
         gestures.drag(id, x, y, e.timeStamp);
