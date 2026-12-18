@@ -753,6 +753,9 @@ export interface Actor {
   maxHp(): number;
   awareness(): Awareness;
   canBeAssassinatedBy?(attacker: Actor): boolean;
+  /** Optional: true once this actor should leave the simulation for good (a despawned reinforcement, a fled
+   *  henchman). The Sim removes it after the current step's actor loop. Dead bodies are NOT gone (corpses stay). */
+  gone?(): boolean;
   receiveHit(hit: HitInfo, ctx: SimContext): HitResult;
   update(ctx: SimContext): void;
   view(): CharacterView;
@@ -776,6 +779,9 @@ export interface SimContext {
   actors: Actor[];
   player: Actor | null;
   spawnProjectile(p: ProjectileLike): void;
+  /** Add an actor mid-step (boss reinforcements). It joins `actors` after this step's actor loop, so every actor is
+   *  updated at most once per step and the new one first updates next step. Use `nextId()` for its id. */
+  spawnActor(a: Actor): void;
   nextId(): number;
 }
 
