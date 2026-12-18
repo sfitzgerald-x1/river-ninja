@@ -1,7 +1,8 @@
 import * as T from 'three';
 import { FlyCamera, ThirdPersonCamera } from '../../core/camera';
 import { pocOverlay } from '../../core/canvas';
-import type { CharacterView, DecorKind } from '../../core/contract';
+import type { CharacterView, DecorKind, GameEvents } from '../../core/contract';
+import { EventBus } from '../../core/events';
 import { Rng, dirFromYawPitch } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { PhysicsWorld } from '../../core/physics';
@@ -187,7 +188,8 @@ if (valley && query.has('door')) for (const fort of level.forts) fort.gate ??= f
 const sim = kit ? new Sim(level) : undefined;
 const doors = sim && new GateController(sim);
 const vfx = sim && new InkVfx();
-world.init(level, stage.scene, stage.renderer, sim?.events);
+const events=walk ? new EventBus<GameEvents>() : sim?.events;
+world.init(level, stage.scene, stage.renderer, events);
 if (sim && vfx) {
   sim.events.on('gate', ({fortId, closed, seal}) => seal ? world.setSealOpen(fortId) : world.setGateClosed(fortId, closed));
   vfx.init(stage.scene, stage.camera); vfx.attach(sim.events);
@@ -196,7 +198,7 @@ let claimed = false, collected = false;
 stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
 const overlay = pocOverlay('River Ninja · Ink valley', [
   'WASD fly · mouse look · Shift fast · Space / C rise / fall',
-  ...(walk ? ['R approach · 1 court · 2 / 3 smoke at 60 / 90 m · 4 deck and stairs · 5 gate · add &bare for unpainted'] : sprint ? ['Bench grove sprint · B toggle rigid / bending · R replay'] : kit ? ['G / V previous / next landmark · Q summit · R reset · K spend cache', 'Tab entrance · F defeat boss · B ring bell · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
+  ...(walk ? ['R approach · 1 court · 2 / 3 smoke at 60 / 90 m · 4 deck and stairs · 5 gate · B ambush · add &bare for unpainted'] : sprint ? ['Bench grove sprint · B toggle rigid / bending · R replay'] : kit ? ['G / V previous / next landmark · Q summit · R reset · K spend cache', 'Tab entrance · F defeat boss · B ring bell · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
     'Q vista · G / V walk grove from either end · R reset · F fort',
     'Z close-up · 1/2 chase in grove / on path · hold B to animate',
     'Add ?valley=village for the 600 m valley tour',
@@ -346,6 +348,11 @@ window.addEventListener('keydown', e => {
   keys.add(e.code);
   if (e.repeat) return;
   if (walk) {
+    if (e.code==='KeyB') {
+      const x=3.55,z=8;
+      events?.emit('ambush',{groupId:1,pos:{x,y:terrain.height(x,z),z},duration:.6});
+      return;
+    }
     if (e.code==='Digit1') return walkView(58,-.19);
     if (e.code==='Digit2') return walkView(15,.055);
     if (e.code==='Digit3') return walkView(-15,.055);

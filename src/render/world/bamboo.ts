@@ -74,13 +74,24 @@ export class CaneSpring {
   private phase = 0;
   private driverId?: number;
   private side = 0;
+  private shake?: {age:number; duration:number; force:number; angle:number; x:number; z:number};
 
   constructor(private readonly stem: Stem, private readonly crown?: T.Matrix4) {
     this.rest = crown?.clone();
     this.x = stem.transform.elements[12];
     this.z = stem.transform.elements[14];
     // Include displacement and flutter at frustum and shadow edges.
-    stem.bounds.radius += .5;
+    stem.bounds.radius += 1.36; // Combined reach of pressure and an ambush pulse.
+  }
+
+  // Keep the short ambush signal separate from body pressure. The next
+  // spring step must never inherit the signal's position or velocity.
+  rustle(pos: {x:number;y:number;z:number}, duration:number) {
+    const dist=Math.hypot(this.x-pos.x,this.z-pos.z);
+    if(dist>=4.5 || Math.abs(this.stem.box.min.y+.6-pos.y)>3 || !(duration>0)) return;
+    const shaft=this.stem.transform.elements;
+    this.shake={age:0,duration,force:.86*(1-T.MathUtils.smoothstep(dist,1.4,4.5)),
+      angle:this.x*7.8+this.z*4.5, x:this.shake?.x??shaft[4], z:this.shake?.z??shaft[6]};
   }
 
   update(actors: readonly Body[], dt: number) {
@@ -104,8 +115,9 @@ export class CaneSpring {
       this.side = 0;
     }
     const shaft = this.stem.transform.elements;
-    let x = shaft[4], z = shaft[6], tx = 0, tz = 0;
-    if (!driver && !x && !z && !this.vx && !this.vz) return false;
+    const shake=this.shake;
+    let x = shake?.x??shaft[4], z = shake?.z??shaft[6], tx = 0, tz = 0;
+    if (!shake && !driver && !x && !z && !this.vx && !this.vz) return false;
     if (driver) {
       const {pos,vel} = driver;
       const speed = Math.sqrt(vel.x*vel.x + vel.z*vel.z);
@@ -128,7 +140,7 @@ export class CaneSpring {
       const force = push / Math.sqrt(tx*tx + tz*tz);
       tx *= force; tz *= force;
     }
-    if (x===tx && z===tz && !this.vx && !this.vz) return false;
+    if (!shake && x===tx && z===tz && !this.vx && !this.vz) return false;
     // Exact critically damped response to this frame's load. A ~100 ms
     // lag under a moving hand, with no separate spring kick on release.
     const elapsed = Math.min(dt,.1);
@@ -150,6 +162,16 @@ export class CaneSpring {
     this.vz = (this.vz-omega*az)*decay;
     if ((x-tx)**2+(z-tz)**2 < 1e-6 && this.vx**2+this.vz**2 < .0002) {
       x = tx; z = tz; this.vx = this.vz = 0;
+    }
+    if(shake) {
+      shake.x=x; shake.z=z;
+      const u=(shake.age+=dt)/shake.duration;
+      if(u>=1-1e-8) this.shake=undefined;
+      else {
+        const phase=shake.age*33+shake.angle;
+        const pulse=shake.force*T.MathUtils.smoothstep(u,0,.095)*(1-T.MathUtils.smoothstep(u,.67,1));
+        x+=pulse*Math.sin(phase); z+=pulse*.72*Math.cos(phase);
+      }
     }
     shaft[4] = x; shaft[6] = z;
     if (this.crown && this.rest) {

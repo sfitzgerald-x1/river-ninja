@@ -141,7 +141,7 @@ export class Grove {
   readonly stems: Stem[] = [];
   readonly trees: Sapling[] = [];
   private forest?: Forest;
-  private readonly canes: CaneSpring[] = [];
+  readonly canes: CaneSpring[] = [];
   private readonly bambooStands: Stand[] = [];
   private crowns: { kind: Plant; stem: Stem; matrix: T.Matrix4 }[] = [];
   private projection = new T.Matrix4();

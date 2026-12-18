@@ -17,6 +17,7 @@ import { StemBatches, SHADOW_LAYER } from './stems';
 import { ground, inkField, riverMeshes, washMaterial } from './pigment';
 import { mapleLeaves } from './leaves';
 import { campfires } from './campfire';
+import { ambushRustle } from './rustle';
 import { createInkMaterial } from '../ink/material';
 import { vineRoutes, vines } from './vines';
 import { mountains, skydome, mist, surveyFog } from './sky';
@@ -28,6 +29,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private updateFog?: ReturnType<typeof surveyFog>;
   private grove?: Grove;
   private hearth?: ReturnType<typeof campfires>;
+  private rustle?: ReturnType<typeof ambushRustle>;
   private leaves?: ReturnType<typeof mapleLeaves>;
   private stems?: StemBatches;
   private gates = new Map<number, SlidingGate>();
@@ -128,6 +130,10 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const z of level.zones) if (z.kind === 'climb' && z.tag !== 'vine') batch(z.box.min, f => f.ladder(z));
     this.grove = new Grove(level, paths);
+    if (events && this.grove.canes.length) {
+      this.rustle=ambushRustle(events,this.grove.canes);
+      this.root.add(this.rustle.mesh);
+    }
     this.hearth = campfires(level.decor,field);
     if (this.hearth) this.root.add(this.hearth.mesh,this.hearth.lamp);
     if (level.decor.some(d => d.kind === 'maple' || (d.kind === 'blossom' && d.scale>=1.65))) {
@@ -194,6 +200,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.updateFog?.(camera.position.y, camera.userData.overview);
     this.leaves?.update(camera.position, time);
     this.hearth?.update(camera.position,time);
+    this.rustle?.update(dt);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
     // prevents oscillating foliage when standing on the transition radius.
@@ -219,6 +226,7 @@ export class InkWorldRenderer implements WorldRenderer {
   dispose() {
     this.root.removeFromParent();
     this.rites?.dispose(); this.rites = undefined;
+    this.rustle?.off(); this.rustle = undefined;
     this.unbindCaches?.(); this.unbindCaches = undefined;
     for(const pond of this.ponds) pond.dispose();
     this.ponds=[]; this.renderer=undefined;
