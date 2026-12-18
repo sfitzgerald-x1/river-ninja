@@ -97,7 +97,13 @@ export class InkWorldRenderer implements WorldRenderer {
     const portalSolids = walls.filter(isPortalPost);
     for (const s of walls) if (!upright(s)) {
       batch(s.box.min, f => f.solid(s));
-      if (s.tag === 'rock' || s.tag === 'cliff') batch(s.box.min, f => f.scree(s, terrain), true);
+      const rubble=s.tag==='rock' || s.tag==='cliff' || s.tag==='outcrop';
+      // Break up long run-wall silhouettes as well, but keep the face and
+      // launch clear. No loose stones on the approach or in cut corridors.
+      if (rubble || (s.material==='rock' && s.tag==='runnable')) batch(s.box.min, f => {
+        if(rubble) f.scree(s, terrain);
+        if(s.material==='rock' && s.tag!=='outcrop') f.moss(s);
+      }, true);
     }
     for (const d of level.decor) {
       if (bellMarker(d)) continue;

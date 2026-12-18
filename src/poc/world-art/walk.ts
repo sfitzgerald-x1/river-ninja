@@ -9,7 +9,9 @@ export function walkStudy(bare: boolean): Level {
   const level=makeTestLevel(), rng=new Rng(38942);
   level.terrain=terrainFromFn(-48,-20,1,97,145,(x,z)=>
     .17*Math.sin(.19*z)+.14*Math.sin(.36*x+.18*z)+.016*z+
-    Math.max(0,Math.abs(x)-9)**1.28*(.17+.06*Math.sin(z*.21)));
+    Math.max(0,Math.abs(x)-9)**1.28*(.17+.06*Math.sin(z*.21))+
+    // World 1A: a 12 m rise over one 2 m cell at the valley mouth.
+    12*Math.min(1,Math.max(0,(Math.abs(x)-6-Math.max(0,z+17)*.54)/2)));
   level.terrain.paint=level.terrain.heights.map(()=>1);
   level.backdrop.fog=.008;
   level.solids=[]; level.zones=[]; level.rivers=[]; level.forts=[]; level.decor=[];
@@ -31,6 +33,15 @@ export function walkStudy(bare: boolean): Level {
     {id:9,tag:'gatehouse',material:'wood',box:box3(-4.8,foot+6.5,-19,4.8,foot+10,-17)},
     {id:10,tag:'gatehouse-roof',material:'roof',box:box3(-6,foot+10,-19.5,6,foot+10.6,-16.5)},
   );
+  // Natural bank cover beside a cut face and a climbable tor with its step.
+  for (const [x,z,w,h,tag] of [
+    [-5.9,70,1.84,1.16,'outcrop'],[-8.4,75,3.57,4.08,'rock'],
+    [-6.4,75,1.68,1.78,'rock'],[-9.6,82,5,2.8,'cut-wall'],
+  ] as const) {
+    const y=terrain.height(x,z);
+    level.solids.push({id:level.solids.length+80,tag,material:'rock',climbable:h>4,
+      box:box3(x-w/2,y-.62,z-w/2,x+w/2,y+h,z+w/2)});
+  }
   const court:LevelPath={id:'court',surface:'stone',main:true,width:10,points:[point(0,60),point(0,72)]};
   // Short right-angle approach behind the camp. The deck and stone
   // treads are actual solids; neither surface should receive road paint.

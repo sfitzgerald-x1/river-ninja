@@ -18,7 +18,9 @@ At `?valley=cherry`, `?valley=trunks` and `?valley=canes`, press **T** to inspec
 
 ### Walking paths
 
-`pages/world-art.html?valley=walk` shows a curved approach and a paved forecourt at 1.62 m. **R** returns to the approach, **1** visits the court, **2** / **3** sight the signal fire from 60 / 90 m, and `&bare` removes only `Level.paths`. The rock edging stays in place for comparison.
+`pages/world-art.html?valley=walk` shows a curved approach and a paved forecourt at 1.62 m. **R** returns to the approach, **1** visits the court, **2** / **3** sight the signal fire from 60 / 90 m, and `&bare` removes only `Level.paths`. The rock edging stays in place for comparison. **4** shows the bent deck approach, **5** turns back to the closed gate, **6** shows natural bank cover and a stepping tor, **7** looks up the 12 m bank. **B** at the approach triggers the 0.6 s ambush tell.
+
+Use `material: 'rock'` for fractured slate, including the `cut-wall`, `runnable` and `grab` tags. Contact faces follow the authored solid; the separate moss fringe is soft and never defines a landing. Tag non-landing bank cover, pond shore and plunge-pool rocks `outcrop` for a raked, bevelled crown. Use `rock` for a full walkable top with a soft fringe and ground scree. Keep pond steps in group 2003 to omit the moss. A sheer heightfield gets mineral joints from its actual triangle slope; do not add a wall on top of it.
 
 Author full widths in metres. Earth and stone share a two-channel terrain mask with rounded bends, dry edges and square ends. Start and finish on the first step or plank; do not paint an earth path under the span. Mark the primary approach `main`. Keep tree trunks, stealth zones and enemies in World’s layout; ground tufts and fallen leaves yield to the marked walking surface. For irregular low edging use `rock` decor tagged `path-edge` with scale equal to the nominal long diameter in metres. A non-brazier `campfire` within 16 m of a `blossom` of scale ≥1.65 raises a drifting signal above the canopy.
 

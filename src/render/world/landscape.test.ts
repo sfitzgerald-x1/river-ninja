@@ -8,6 +8,73 @@ import { buildRiverValley } from '../../world';
 import { surveyDensity, surveyFog } from './sky';
 import { vineRoutes, vines } from './vines';
 
+it('sculpts only outcrop shoulders and keeps a full-width belt and true peak',()=>{
+  const f=new Forms();
+  for(const id of [12,17,35,61,105]) {
+    f.solid({id,box:box3(-1,0,-1.25,1,2,1.25),material:'rock',tag:'outcrop'});
+    const g=f.geometry(), {position:p,color:c}=g.attributes;
+    const belt=new T.Box3(), crown=new T.Box3(), v=new T.Vector3();
+    for(let i=0;i<p.count;i++) {
+      if(Math.round(c.getW(i)*255)!==9) continue;
+      v.fromBufferAttribute(p,i);
+      if(v.y>.1 && v.y<.8) belt.expandByPoint(v);
+      if(v.y>1.7) crown.expandByPoint(v);
+    }
+    expect(belt.min.x).toBe(-1); expect(belt.max.x).toBe(1);
+    expect(belt.min.z).toBe(-1.25); expect(belt.max.z).toBe(1.25);
+    expect(crown.max.y).toBe(2);
+    expect(crown.min.y).toBeLessThan(1.83);
+    expect(crown.max.x-crown.min.x).toBeLessThan(1.65);
+    expect(crown.max.z-crown.min.z).toBeLessThan(2.05);
+    g.dispose();
+  }
+});
+
+it.each(['rock','cliff','cut-wall','runnable','grab'])('gives %s a fractured, patinated crown without a box cap', tag=>{
+  const f=new Forms();
+  f.solid({id:10,box:box3(0,-.6,0,3,3.2,2),material:'rock',tag});
+  const g=f.geometry(), {position:p,color:c}=g.attributes;
+  const rim=new Set<number>();
+  for(let i=0;i<p.count;i++) {
+    expect(Math.round(c.getW(i)*255)).toBe(9);
+    if(Math.abs(p.getY(i)-3.2)<.001 && p.getZ(i)<.01) rim.add(Math.round(p.getZ(i)*1000));
+  }
+  expect(rim.size).toBeGreaterThan(3);
+  g.dispose();
+});
+
+it('keeps shoulder moss off the landing centre and off pond stones',()=>{
+  const f=new Forms(), rock={id:77,tag:'rock',box:box3(-1,0,-1,1,2,1),material:'rock' as const};
+  f.moss(rock);
+  const g=f.geometry(), p=g.attributes.position;
+  expect(p.count).toBeGreaterThan(40);
+  for(let i=0;i<p.count;i++) {
+    const outside=Math.max(Math.abs(p.getX(i)),Math.abs(p.getZ(i)));
+    expect(outside).toBeGreaterThan(.76); expect(outside).toBeLessThan(1.53);
+    expect(p.getY(i)).toBeLessThan(2.38);
+  }
+  f.moss({...rock,group:2003});
+  const pond=f.geometry(); expect(pond.attributes.position.count).toBe(0);
+  pond.dispose(); g.dispose();
+});
+
+it('drapes the ends of run walls, never the central banner or landing',()=>{
+  for(const alongX of [true,false]) {
+    const w=alongX ? 4 : .7, d=alongX ? .7 : 4;
+    const forms=new Forms();
+    forms.moss({id:135,material:'rock',tag:'runnable',box:box3(-w,0,-d,w,4,d)});
+    const g=forms.geometry(), p=g.attributes.position;
+    const draped=new Set<number>();
+    for(let i=0;i<p.count;i++) {
+      const along=alongX?p.getX(i):p.getZ(i);
+      expect(Math.abs(along)).toBeGreaterThan(1);
+      if(p.getY(i)<3) draped.add(Math.sign(along));
+    }
+    expect(draped.size).toBe(2);
+    g.dispose();
+  }
+});
+
 it('keeps playable boulder tops flush, including the four collision corners', () => {
   const mat = new T.MeshBasicMaterial();
   for (const [w,h,d] of [[2,2.4,3],[1.5,.5,1.5],[11,1.85,.8]]) {
