@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { panorama } from './sky';
+import { riverGeometry } from './river';
+import { inkUniforms, inkWash } from '../ink/material';
 import type { Backdrop, River, TerrainData } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { brush, pigment, sheet, wash } from '../ink/brush';
@@ -42,35 +43,62 @@ export function inkField(seed: number) {
 }
 
 const uniforms = (field: T.Texture, b: Backdrop) => ({
-  ...T.UniformsUtils.clone(T.UniformsLib.fog), field: { value: field }, sun: { value: new T.Vector3().copy(b.sunDir).normalize() },
+  ...T.UniformsUtils.merge([T.UniformsLib.fog, T.UniformsLib.lights]), field: { value: field }, sun: { value: new T.Vector3().copy(b.sunDir).normalize() },
 });
+
+// The same directional PCF map grounds the river, walkable solids and heightfield.
+const shadowVertex = `
+  #include <common>
+  #include <shadowmap_pars_vertex>`;
+const cast = `
+  vec4 worldPosition = modelMatrix*vec4(position,1.);
+  vec3 transformedNormal = normalMatrix*normal;
+  #include <shadowmap_vertex>`;
+const shadowFragment = `
+  #include <common>
+  #include <packing>
+  #include <shadowmap_pars_fragment>
+  uniform bool receiveShadow;
+  #include <shadowmask_pars_fragment>
+  vec3 shadowTint() {
+    float strength=(1.-getShadowMask())*(1.-smoothstep(21.,32.,distance(cameraPosition,p)));
+    return mix(vec3(1.),vec3(.41,.52,.68),strength);
+  }`;
 
 /** Vertex pigment is the base wash. Up-facing surfaces catch paper; the steepest surfaces
  * receive a second, much drier pass. All samples are world-anchored, even on merged props. */
 export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
-  return new T.ShaderMaterial({
-    uniforms: uniforms(field, b), vertexColors: true, fog: true, defines: terrain ? { TERRAIN: 1 } : {},
+  const material = new T.ShaderMaterial({
+    uniforms: uniforms(field, b), vertexColors: true, lights: true, fog: true, defines: terrain ? { TERRAIN: 1 } : {},
     vertexShader: `
       #include <fog_pars_vertex>
+      ${shadowVertex}
       varying vec3 p,n,tint;
       void main(){
         p=position; n=normal; tint=color;
         vec4 mvPosition=modelViewMatrix*vec4(position,1.);
         gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
+        ${cast}
       }`,
     fragmentShader: `
       #include <fog_pars_fragment>
       varying vec3 p,n,tint;
       uniform sampler2D field;
       uniform vec3 sun;
+      ${shadowFragment}
+      ${inkWash}
       #ifdef TERRAIN
         uniform sampler2D contactMap;
         uniform vec4 bounds;
-        ${panorama}
       #endif
       void main(){
-        vec3 N=normalize(n);
+        #ifdef TERRAIN
+          vec3 N=normalize(n);
+        #else
+          // Face normals from world derivatives let neighbouring facets share vertices.
+          vec3 N=normalize(cross(dFdx(p),dFdy(p)));
+        #endif
         vec3 weights=N*N; weights*=weights; weights/=dot(weights,vec3(1.));
         vec2 f=texture2D(field,p.zy*.104).rg*weights.x+texture2D(field,p.xz*.104).rg*weights.y+
                texture2D(field,p.xy*.104).rg*weights.z;
@@ -78,35 +106,39 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         float grain=f.r-.5;
         float slope=1.-smoothstep(.54,.91,N.y);
         float light=dot(N,sun)+grain*.34;
-        float band=.61+.21*smoothstep(-.22,-.12,light)+.18*smoothstep(.24,.35,light);
+        float facing=abs(dot(N,normalize(cameraPosition-p)));
         vec3 col=tint;
         #ifdef TERRAIN
           col=mix(col,vec3(.18,.265,.34),slope);
-          col=mix(col,vec3(.40,.49,.46),clamp(.24+pool+p.y*.009,0.,.76)*(1.-slope));
+          col=mix(col,vec3(.21,.29,.226),clamp(.24+pool+p.y*.006,0.,.66)*(1.-slope));
           col+=pool*.116+grain*.07;
-          float shadow=texture2D(contactMap,(p.xz-bounds.xy)/bounds.zw+.002*grain).r;
-          col*=shadow*shadow*.87+.13;
+          float contact=texture2D(contactMap,(p.xz-bounds.xy)/bounds.zw+.002*grain).r;
+          col*=contact*contact*.63+.37;
         #endif
-        col*=band*(1.+grain*.39+pool*.33);
-        col*=1.+(f.g-.5)*(.27+1.3*slope);
-        col+=max(0.,f.g-.71)*slope*.88*smoothstep(.06,.23,tint.b);
-        gl_FragColor=vec4(max(col,vec3(.005)),1.);
-        #include <fog_fragment>
+        vec3 shadow=shadowTint();
+        float level=clamp(.62+light*.73-(1.-shadow.g)*.85,0.,1.);
         #ifdef TERRAIN
-          vec3 ray=p-cameraPosition;
-          float farWash=smoothstep(.41,1.08,length(ray)*fogDensity+.16*slope+.116*grain);
-          gl_FragColor.rgb=mix(gl_FragColor.rgb,mountain(normalize(ray)),farWash);
+          vec3 paperInk=loadInk(p*.155,col,col*vec3(.52,.60,.74),level,(1.-facing)*slope);
+        #else
+          vec3 paperInk=loadInk(p*.39,col,col*vec3(.36,.43,.56),level,1.-facing);
         #endif
+        col=paperInk*(1.+grain*.5+pool*.36);
+        col*=1.+(f.g-.5)*(.14+.92*slope);
+        col+=max(0.,f.g-.71)*slope*.48*smoothstep(.06,.23,tint.b);
+        gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),1.);
+        #include <fog_fragment>
         #include <colorspace_fragment>
       }`,
   });
+  Object.assign(material.uniforms, inkUniforms(material, terrain ? .71 : 1.07));
+  return material;
 }
 
 export function ground(data: TerrainData, material: T.Material) {
   const { cols, rows, heights, cellSize, paint } = data;
   const g = new T.PlaneGeometry(1, 1, cols - 1, rows - 1), a = g.attributes.position;
   const colors = new Float32Array(a.count * 3);
-  const tones = ['#e9e2d2', '#c2cec0', '#8a9aa6', '#f7ecdd', '#d7c4ab'].map(c => new T.Color(c));
+  const tones = ['#c6b79e', '#a8b695', '#8a9aa6', '#f7ecdd', '#d7c4ab'].map(c => new T.Color(c));
   for (let i = 0; i < a.count; i++) {
     const col = i % cols, row = Math.floor(i / cols);
     a.setXYZ(i, data.originX + col * cellSize, heights[i], data.originZ + row * cellSize);
@@ -123,37 +155,26 @@ export function ground(data: TerrainData, material: T.Material) {
 
 /** Continuous lateral/length coordinates keep strokes flowing through polyline joints. */
 export function riverMesh(r: River, field: T.Texture, b: Backdrop) {
-  const points: number[] = [], uv: number[] = [], index: number[] = [];
-  let length = 0;
-  for (let i = 0; i < r.points.length; i++) {
-    const p = r.points[i], a = r.points[i - 1] ?? p, next = r.points[i + 1] ?? p;
-    const dx = next.x - a.x, dz = next.y - a.y;
-    const radius = r.widths[i] * .5 / (Math.hypot(dx, dz) || 1);
-    length += Math.hypot(p.x - a.x, p.y - a.y);
-    for (const side of [-1, 1]) {
-      points.push(p.x - side * dz * radius, r.surfaceY[i], p.y + side * dx * radius);
-      uv.push(side, length);
-    }
-    const j = i * 2;
-    if (i) index.push(j - 2, j - 1, j, j, j - 1, j + 1);
-  }
-  const geo = new T.BufferGeometry();
-  geo.setAttribute('position', new T.Float32BufferAttribute(points, 3));
-  geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2)); geo.setIndex(index);
+  const geo = riverGeometry(r);
   return new T.Mesh(geo, new T.ShaderMaterial({
-    uniforms: { ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow } }, fog: true, side: T.DoubleSide,
+    uniforms: { ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow } }, fog: true, lights: true, side: T.DoubleSide,
     vertexShader: `
       #include <fog_pars_vertex>
+      ${shadowVertex}
       varying vec2 river;
+      varying vec3 p;
       void main(){
-        river=uv;
+        river=uv; p=position;
         vec4 mvPosition=modelViewMatrix*vec4(position,1.);
         gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
+        ${cast}
       }`,
     fragmentShader: `
       #include <fog_pars_fragment>
       varying vec2 river;
+      varying vec3 p;
+      ${shadowFragment}
       uniform sampler2D field;
       uniform float time, flow;
       void main(){
@@ -172,7 +193,7 @@ export function riverMesh(r: River, field: T.Texture, b: Backdrop) {
         col+=smoothstep(.45,.63,current)*smoothstep(.5,.99,line)*.34*loading;
         col*=1.-.79*smoothstep(.53,.72,current)*smoothstep(.14,.98,-line)*loading;
         col*=1.-.68*smoothstep(.91,.96,abs(x));
-        gl_FragColor=vec4(max(col,vec3(.02)),1.);
+        gl_FragColor=vec4(max(col*shadowTint(),vec3(.02)),1.);
         #include <fog_fragment>
         #include <colorspace_fragment>
       }`,

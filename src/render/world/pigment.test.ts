@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { describe, expect, it } from 'vitest';
+import { riverSample } from '../../core/physics';
 import { makeTestLevel } from '../../core/testLevel';
 import { terrainFromFn } from '../../core/terrain';
 import { ground, riverMesh } from './pigment';
@@ -18,21 +19,24 @@ describe('ink terrain', () => {
     }
   });
 
-  it('shares bank vertices at bends and preserves widths, levels and flow distance', () => {
+  it('matches riverSample on slopes, inner and outer bends, banks and round caps', () => {
     const level = makeTestLevel();
     const river = { points: [{ x: 0, y: -3 }, { x: 0, y: 1 }, { x: 3, y: 5 }], widths: [2, 4, 6], surfaceY: [2, 1, -1], flow: 2 };
-    const { geometry: g } = riverMesh(river, new T.Texture(), level.backdrop);
-    const p = g.getAttribute('position');
-    expect(g.index?.count).toBe(12);
-    expect(p.count).toBe(6);
-    for (let i = 0; i < river.points.length; i++) {
-      const a = new T.Vector3().fromBufferAttribute(p, 2 * i);
-      const b = new T.Vector3().fromBufferAttribute(p, 2 * i + 1);
-      expect(a.distanceTo(b)).toBeCloseTo(river.widths[i]);
-      expect(a.y).toBe(river.surfaceY[i]);
-      expect((a.x + b.x) / 2).toBeCloseTo(river.points[i].x);
-      expect((a.z + b.z) / 2).toBeCloseTo(river.points[i].y);
-      expect(g.getAttribute('uv').getY(2 * i)).toBeCloseTo([0, 4, 9][i]);
+    for (const sign of [-1, 1]) {
+      const r = { ...river, points: river.points.map(p => ({ x: sign * p.x, y: p.y })) };
+      const m = riverMesh(r, new T.Texture(), level.backdrop);
+      const ray = new T.Raycaster(new T.Vector3(), new T.Vector3(0, -1, 0));
+      for (const [u, z] of [[0, -1], [1.5, 3], [-1.8, 1], [0, 1], [1, .4], [1, .9], [-1.3, 2],
+        [1.49, -1], [1.51, -1], [-2.02, 1], [0, -3.98], [0, -4.01], [3, 7.96], [3, 8.01]]) {
+        const x = u * sign, sample = riverSample(r, x, z)!;
+        ray.ray.origin.set(x, 12, z);
+        const hit = ray.intersectObject(m)[0];
+        if (sample.dist > sample.halfWidth) expect(hit).toBeUndefined();
+        else {
+          expect(hit?.point.y, `surface at ${x}, ${z}`).toBeCloseTo(sample.surfaceY, 4);
+          expect(hit?.uv?.y).toBeCloseTo(sample.along, 4);
+        }
+      }
     }
   });
 });

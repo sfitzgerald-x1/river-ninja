@@ -22,7 +22,9 @@ const composite = `
     float grain = (fibre.r-.5)*fibre.a;
     float z = distanceAt(st);
     float fade = exp(-.00076*z*z);
-    vec2 radius = pixel * (1.+fade*.60) * clamp(1.+grain*10.,.8,1.28);
+    vec4 fibres = texture2D(paper,gl_FragCoord.xy/vec2(3340.,1620.));
+    float pressure=clamp(.92+(fibres.r-.5)*fibres.a*36.+grain*16.,.03,1.4);
+    vec2 radius = pixel * (1.+fade*.68) * (.56+.49*pressure);
     vec2 x=vec2(radius.x,0.), y=vec2(0.,radius.y);
     float l=distanceAt(st-x), r=distanceAt(st+x), b=distanceAt(st-y), t=distanceAt(st+y);
     vec2 width = z*radius*span;
@@ -32,21 +34,25 @@ const composite = `
     vec3 base = texture2D(pigment,st).rgb;
     vec3 bleed = (texture2D(pigment,st-x).rgb+texture2D(pigment,st+x).rgb+
       texture2D(pigment,st-y).rgb+texture2D(pigment,st+y).rgb)*.25;
-    vec3 color = mix(base,bleed,clamp(.15+grain*4.,.04,.38));
-    color = mix(color,vec3(.006,.008,.013),stroke*fade*.73);
+    vec3 color = mix(base,bleed,clamp(.08+grain*2.,.02,.18));
+    color = mix(color,vec3(.006,.008,.013),stroke*fade*min(.83,pressure*.59));
     vec2 corner = st-.5;
     color *= 1.-.21*dot(corner,corner);
     gl_FragColor = vec4(color,1.);
     #include <colorspace_fragment>
-    gl_FragColor.rgb += grain*1.55;
+    gl_FragColor.rgb += grain*.62;
   }`;
 
 export class InkPost implements PostProcessor {
   private target = new T.WebGLRenderTarget(1, 1, { colorSpace: T.SRGBColorSpace, depthTexture: new T.DepthTexture(1, 1) });
   private paper = new T.CanvasTexture(paperGrain(1121));
   private screen = new T.Scene();
+  // On Retina screens run the multi-tap composite at scene resolution. Only a
+  // single bilinear, colour-managed blit runs at the full display resolution.
+  private resolved?: T.WebGLRenderTarget;
+  private blit = new T.Mesh(new T.PlaneGeometry(2, 2), new T.MeshBasicMaterial({ depthTest: false, depthWrite: false }));
   private camera = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  private quad = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({
+  private quad = new T.Mesh(this.blit.geometry, new T.ShaderMaterial({
     uniforms: {
       pigment: { value: this.target.texture }, depthMap: { value: this.target.depthTexture },
       paper: { value: this.paper }, pixel: { value: new T.Vector2() },
@@ -65,6 +71,14 @@ export class InkPost implements PostProcessor {
     const scale = Math.min(dpr, 1920 / width, 1080 / height);
     const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
     this.target.setSize(w, h);
+    if (scale < dpr) {
+      this.resolved ??= new T.WebGLRenderTarget(w, h, { colorSpace: T.SRGBColorSpace, depthBuffer: false });
+      this.resolved.setSize(w, h);
+      this.blit.material.map = this.resolved.texture;
+    } else {
+      this.resolved?.dispose(); this.resolved = undefined;
+      this.blit.material.map = null;
+    }
     this.quad.material.uniforms.pixel.value.set(1 / w, 1 / h);
   }
 
@@ -73,13 +87,21 @@ export class InkPost implements PostProcessor {
     u.planes.value.set(camera.near, camera.far);
     u.span.value.set(2 / matrix[0], 2 / matrix[5]);
     const previous = renderer.getRenderTarget();
-    renderer.setRenderTarget(this.target);
-    renderer.render(scene, camera);
-    renderer.setRenderTarget(previous);
-    renderer.render(this.screen, this.camera);
+    try {
+      renderer.setRenderTarget(this.target);
+      renderer.render(scene, camera);
+      if (this.resolved) {
+        renderer.setRenderTarget(this.resolved);
+        renderer.render(this.screen, this.camera);
+      }
+    } finally {
+      renderer.setRenderTarget(previous);
+    }
+    renderer.render(this.resolved ? this.blit : this.screen, this.camera);
   }
 
   dispose() {
+    this.resolved?.dispose(); this.blit.material.dispose();
     this.target.dispose(); this.paper.dispose(); this.quad.geometry.dispose(); this.quad.material.dispose();
   }
 }
