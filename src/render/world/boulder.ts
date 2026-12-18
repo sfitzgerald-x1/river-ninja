@@ -8,11 +8,16 @@ export function fracturedRock(radius:number,h:number,seed:number) {
   const rng=new Rng(seed),phase=rng.range(0,Math.PI*2);
   const n=Math.max(10,2*Math.ceil(Math.PI*.63/Math.acos(1-Math.min(.028/radius,.4))));
   const chord=radius*(1-Math.cos(1.26*Math.PI/n));
-  const chipLimit=.098-chord, gouge=.116-chord;
+  const chipLimit=.098-chord, gouge=.063-chord;
   const points:number[]=[],patina:number[]=[],index:number[]=[];
   const rows=8, peak=rows*n, relief=Math.min(.049,h*.09);
   const profile=seed%3; // cross-bedded slab, stepped fault, slumped dome
   const angle=(i:number)=>phase+2*Math.PI*(i+(i%2)*.26)/n;
+  // R carries wash pressure. GB are a signed inward offset in metres for
+  // the distant silhouette. Only the shoulder moves; the belly stays put.
+  const paint=(tone:number,a:number,inset=0)=>patina.push(tone,
+    (128-Math.round(96*inset*Math.cos(a)))/255,(128-Math.round(96*inset*Math.sin(a)))/255);
+  const bevel=(a:number)=>Math.min(.62*radius,.42*h,1.24)*(.78+.16*Math.cos(a-2*phase)+.06*Math.sin(3*a+phase));
   for(let i=0;i<n;i++) {
     const a=angle(i),x=Math.cos(a),z=Math.sin(a);
     const cheek=Math.sin(3*a+phase),shear=Math.sin(2*a-phase),fault=rng.next();
@@ -23,19 +28,20 @@ export function fracturedRock(radius:number,h:number,seed:number) {
     const chip=chipLimit*(.69+.22*drop+.09*fault);
     // The low cheek starts rolling over well down the face. Keep the
     // last 10 cm of chamfer separate from the walkable, chipped crest.
-    const roll=Math.min(.66*radius,h*.47)*(.13+.78*drop+.09*fault);
+    const roll=Math.min(1.28*radius,h*.68)*(.52+.39*drop+.09*fault);
     const shoulder=h-Math.max(roll,1.2*relief);
     const knee=shoulder*(.47+.21*shear+.16*fault);
     const levels=[0,Math.min(.055,h*.045),knee*.86,knee,shoulder,
       shoulder+(h+relief*edge-shoulder)*(.27+.36*ramp),h+relief*edge,
       h+relief*(.81*edge+.17*cheek)];
-    const cuts=[.103,-.002,-gouge*(.55+.45*cheek),-.003,-gouge*drop,-chip*(1-drop)*.7,-chip];
-    const values=[.29,.57,.09,.84,.28+.29*shear,.36+.53*drop,.48+.37*edge,.59+.33*shear];
+    const cuts=[0,-.002,-gouge*(.55+.45*cheek),0,-gouge*drop,-chip*(1-drop)*.7,-chip];
+    const values=[.04,.06,.095,.18,.44+.15*shear,.81+.16*drop,.97,.99];
+    const inset=bevel(a),fade=[0,0,0,0,.14,.44,1,.55];
     for(let row=0;row<levels.length;row++) {
       const top=row===rows-1;
-      const d=top ? (.66+.11*shear-.1*drop)*radius : radius+Math.max(-.25*radius,cuts[row]);
+      const d=top ? .55*(radius-chip) : radius+Math.max(-.25*radius,cuts[row]);
       points.push(d*x,levels[row],d*z);
-      patina.push(values[row]*(.58+.42*fault),.5+.5*x,.5+.5*z);
+      paint(values[row]*(.76+.24*fault+.19*tilt),a,inset*fade[row]);
       const j=i*levels.length+row,k=((i+1)%n)*levels.length+row;
       if(row && row!==6) index.push(j-1,j,k-1,k-1,j,k);
       if(top) index.push(j,peak,k);
@@ -43,8 +49,8 @@ export function fracturedRock(radius:number,h:number,seed:number) {
     }
   }
   // Offset the high point so one dipped cheek runs into the next rock.
-  points.push(-radius*.32*Math.cos(phase*2),h+relief,-radius*.32*Math.sin(phase*2),0,0,0);
-  patina.push(.95,.615,.41,.12,.5,.5);
+  points.push(-radius*.12*Math.cos(phase*2),h+relief,-radius*.12*Math.sin(phase*2),0,0,0);
+  paint(1,0);paint(.035,0);
 
   // A square foot can land on a sliver of the circle. Carry the fracture
   // planes out to that contact instead of ending them at the chipped ridge.
@@ -62,7 +68,7 @@ export function fracturedRock(radius:number,h:number,seed:number) {
       const cut=Math.max(0,Math.cos(5*(a+arc*t)-phase))**4;
       const y=T.MathUtils.lerp(points[3*j+1],points[3*k+1],t)*(1-cut)+cut*(h-relief);
       points.push(radius*x,y,radius*z);
-      patina.push(.28+.14*Math.cos(arc*t+a+phase),.5+.5*x,.5+.5*z);
+      paint(.78+.16*Math.cos(arc*t+a+phase),a+arc*t,bevel(a+arc*t));
       // Fan each half of the arc to its nearest pair of ridge vertices.
       const anchor=s<steps/2?j:k;
       index.push(anchor-1,at,next,at,anchor,next);

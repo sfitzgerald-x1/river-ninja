@@ -140,6 +140,16 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         p=(modelMatrix*local).xyz; n=normal;
         #ifdef USE_COLOR_ALPHA
           finish=color.a*255.;
+          // Preserve the physical landing within chase range. Further away
+          // blend out the contact lip into the stone's rounded silhouette.
+          if(finish>31.5) {
+            vec2 roll=(tint.gb*255.-128.)/96.*smoothstep(7.5,15.,distance(cameraPosition,p));
+            local.xz+=roll;
+            local.y-=.47*dot(roll,roll);
+            p=(modelMatrix*local).xyz;
+            finish-=32.;
+            tint=finish<.5 ? vec3(.69,.72,.76)*tint.r : vec3(.19,.26,.06);
+          }
         #elif defined(WALKING_PATHS)
           finish=damp;
         #else

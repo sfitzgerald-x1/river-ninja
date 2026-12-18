@@ -172,6 +172,34 @@ it('keeps every exposed study flank and all trailing moss inside the cylinder',(
   }
 });
 
+it('rolls both landform tags into a pale asymmetric crown without moving their blocking footprint',()=>{
+  const field=new Heightfield(terrainFromFn(-5,-5,.5,21,21,(x,z)=>.07*x-.03*z));
+  for(const tag of ['rock','outcrop']) for(const [id,r,h] of [[901,1,1.7],[902,1.25,3.8],[917,.65,.8]]) {
+    const f=new Forms(),s={id,tag,shape:'cylinder' as const,material:'rock' as const,box:box3(-r,-.2,-r,r,h,r)};
+    f.solid(s,field);
+    const g=f.geometry(),{position:p,color:c}=g.attributes;
+    let widest=0,crest=0,low=Infinity,high=0,foot=Infinity,light=0,dark=1;
+    for(let i=0;i<p.count;i++) {
+      // Reconstruct the far endpoint from the actual packed bytes. Every
+      // intermediate shoulder lies on the segment between these endpoints.
+      expect(Math.round(c.getW(i)*255)).toBe(32);
+      const x=p.getX(i),z=p.getZ(i),y=p.getY(i);
+      const d=Math.hypot(x+(c.getY(i)*255-128)/96,z+(c.getZ(i)*255-128)/96);
+      widest=Math.max(widest,d,Math.hypot(x,z));
+      if(y<h-.06) {
+        if(y<0) {foot=Math.min(foot,y);dark=Math.min(dark,c.getX(i));}
+        continue;
+      }
+      light=Math.max(light,c.getX(i));crest=Math.max(crest,d);
+      if(Math.hypot(x,z)>r-.001) {low=Math.min(low,d);high=Math.max(high,d);}
+    }
+    expect(foot).toBeLessThan(-.1);expect(light-dark).toBeGreaterThan(.8);
+    expect(widest).toBeCloseTo(r,4);expect(crest).toBeLessThan(.85*r);
+    expect(high-low).toBeGreaterThan(.07*r);
+    g.dispose();
+  }
+});
+
 it('leaves a bare dressed rim, with broken moss patches inset from the collision circle',()=>{
   const field=new Heightfield(terrainFromFn(-6,-6,.5,25,25,(x,z)=>.47*x+.28*z));
   const ray=new T.Raycaster(),mat=new T.MeshBasicMaterial({side:T.DoubleSide});
@@ -215,17 +243,19 @@ it('keeps natural crowns chipped within 10 cm, irregular flanks within 12 cm and
     const f=new Forms(),h=3.1;
     f.solid({id,tag:'outcrop',material:'rock',shape:'cylinder',box:box3(-radius,-.62,-radius,radius,h,radius)},field);
     const mesh=f.mesh(mat),p=mesh.geometry.attributes.position;
-    let narrow=radius,wide=radius;
+    mesh.geometry.computeBoundingBox();
+    const foot=mesh.geometry.boundingBox!.min.y;
+    let narrow=radius,wide=0;
     for(let i=0;i<p.count;i++) {
       const x=p.getX(i),z=p.getZ(i),y=p.getY(i),r=Math.hypot(x,z);
       if(y>h-.3) expect(r).toBeLessThanOrEqual(radius+.00001);
       if(y>h-.05 && r>radius*.5) narrow=Math.min(r,narrow);
       expect(y).toBeLessThan(h+.05);
-      if(r>radius+.00001) expect(y).toBeLessThan(field.height(x,z));
+      if(y===foot) expect(y).toBeLessThan(field.height(x,z)-.07);
       wide=Math.max(wide,r);
     }
     expect(narrow).toBeLessThan(radius-.015);
-    expect(wide).toBeGreaterThan(radius+.09);
+    expect(wide).toBeLessThanOrEqual(radius+.00001);
     for(let j=0;j<96;j++) {
       const a=j*Math.PI/48,x=Math.cos(a),z=Math.sin(a);
       ray.ray.direction.set(-x,0,-z);
