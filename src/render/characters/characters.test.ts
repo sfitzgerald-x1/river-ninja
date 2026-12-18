@@ -66,6 +66,33 @@ function samples(r: Rig, g: T.BufferGeometry, measure: (p: T.Vector3, joint: Joi
 }
 
 describe('3D character renderer', () => {
+  it.each(['player', 'blade', 'archer', 'phantom', 'heavy', 'shogun'] as const)(
+    'keeps one level, tapered eye cut on the head of the %s',
+    (role) => {
+      const kind = role === 'player' || role === 'shogun' ? role : 'ninja';
+      const g = model(kind, role === 'player' || role === 'shogun' ? undefined : role);
+      const { position, swatch, uv } = g.attributes;
+      const sections = new Map<number, T.Box3>();
+      const p = new T.Vector3();
+      for (let i = 0; i < position.count; i++) {
+        if (swatch.getZ(i) >= 0) continue;
+        expect(joints[swatch.getX(i)]).toBe('hood');
+        const t = uv.getY(i),
+          box = sections.get(t) ?? new T.Box3();
+        sections.set(t, box.expandByPoint(p.fromBufferAttribute(position, i)));
+      }
+      const centre = sections.get(0.5)!;
+      const height = centre.getCenter(p).y;
+      expect(height).toBeGreaterThan(role === 'heavy' ? 0 : 0.06);
+      const thickness = centre.getSize(p).y;
+      expect(thickness).toBeLessThan(0.065);
+      for (const [t, box] of sections) {
+        expect(box.getCenter(p).y).toBeCloseTo(height, 5);
+        if (t === 0 || t === 1) expect(box.getSize(p).y).toBeLessThan(thickness * 0.1);
+      }
+      g.dispose();
+    },
+  );
   it.each(['player', 'ninja', 'shogun'] as const)('fits the neutral %s skin into the collision box', (kind) => {
     const v = hero(),
       r = new Rig(library, kind),
@@ -569,6 +596,407 @@ describe('3D character renderer', () => {
       rig.dispose();
     },
   );
+  it.each(['swipe', 'airSwipe', 'chargeWindup', 'chargeSpin', 'throw', 'assassinate', 'dropLand', 'run'] as const)(
+    'grounds %s through travel, braking and a facing change',
+    (anim) => {
+      const v = hero(),
+        rig = new Rig(library, 'player');
+      const previous = [new T.Vector3(), new T.Vector3()],
+        samples = [0, 0],
+        lifts = [0, 0];
+      const toe = new T.Vector3();
+      const lateral = anim === 'run' || anim === 'chargeWindup';
+      const speed = lateral ? 3.825 : anim === 'swipe' ? 9 : anim === 'chargeSpin' ? 8 : 3;
+      for (let i = -3; i < 45; i++) {
+        if (i >= 0) {
+          v.anim = anim;
+          v.targetId = lateral ? 900 : null;
+          v.grounded = anim !== 'airSwipe' || i >= 5;
+          if (anim === 'assassinate') v.height = i < 4 ? 1.05 : 1.7;
+          const start = anim === 'swipe' ? (i < 15 ? 0 : i < 31 ? 15 : 31) : 0;
+          v.comboIndex = start === 0 ? 0 : start === 15 ? 1 : 2;
+          v.animTime = (i - start) * FIXED_DT;
+          v.animProgress = Math.min(1, v.animTime / (anim === 'swipe' ? 0.3 : 0.55));
+          v.yaw = lateral ? -0.017 * i : 0;
+          // Integrated 3.6 m target: 8 ticks at 9 m/s on the first swipe,
+          // shorter steps on the chained hits. Include render alpha .35.
+          const velocity =
+            anim === 'swipe'
+              ? i < 8
+                ? 9
+                : i >= 15 && i < 19
+                  ? 2.86
+                  : i >= 31 && i < 39
+                    ? 0.95
+                    : 0
+              : i < 30
+                ? speed
+                : 0;
+          const axis = lateral ? 'x' : 'z';
+          v.pos[axis] += (0.35 * velocity + 0.65 * v.vel[axis]) * FIXED_DT;
+          v.vel[axis] = velocity;
+        }
+        rig.pose(v, FIXED_DT);
+        for (let j = 0; j < 2; j++) {
+          const last = previous[j];
+          toe
+            .setFromMatrixPosition((j ? rig.parts.footR : rig.parts.footL).matrixWorld)
+            .applyAxisAngle(T.Object3D.DEFAULT_UP, rig.yaw)
+            .add(v.pos);
+          if (i >= 0 && (anim !== 'airSwipe' || i > 5)) {
+            const h = Math.max(toe.y, last.y);
+            if (h < 0.017) samples[j]++;
+            if (h < 0.03)
+              expect(Math.hypot(toe.x - last.x, toe.z - last.z), `frame ${i}, foot ${j}`).toBeLessThan(0.003);
+            if (toe.y > 0.06 && last.y <= 0.06) lifts[j]++;
+            if (anim === 'swipe' && i === 0) expect(j ? toe.y : -toe.y).toBeLessThan(j ? 0.03 : -0.05);
+          }
+          last.copy(toe);
+        }
+      }
+      expect(Math.min(...samples)).toBeGreaterThan(2);
+      expect(Math.min(...lifts)).toBeGreaterThanOrEqual(anim === 'chargeWindup' ? 2 : 1);
+      // Half a second of locked lateral travel fits two long steps plus
+      // an entry transfer, not a running-in-place cycle on each foot.
+      if (anim === 'run') expect(lifts[0] + lifts[1]).toBeLessThanOrEqual(4);
+      rig.dispose();
+    },
+  );
+  it.each(['walk', 'run'] as const)(
+    'uses the free %s cycle with a selected target unless actually strafing',
+    (anim) => {
+      const v = hero(),
+        free = new Rig(library, 'player'),
+        locked = new Rig(library, 'player');
+      const speed = anim === 'walk' ? 2.5 : 8.5;
+      v.anim = anim;
+      for (let i = 0; i < 100; i++) {
+        v.yaw = 1.7 + 0.02 * i;
+        v.animTime = i * FIXED_DT;
+        v.vel.x = speed * Math.sin(v.yaw);
+        v.vel.z = speed * Math.cos(v.yaw);
+        v.pos.x += v.vel.x * FIXED_DT;
+        v.pos.z += v.vel.z * FIXED_DT;
+        free.pose(v, FIXED_DT);
+        locked.pose({ ...v, targetId: 32 }, FIXED_DT);
+        for (const j of ['footL', 'footR', 'hips', 'handR'] as const)
+          expect(locked.parts[j].matrixWorld.equals(free.parts[j].matrixWorld)).toBe(true);
+      }
+      v.yaw += Math.PI;
+      locked.pose({ ...v, targetId: 32 }, FIXED_DT);
+      expect(locked.mixer.existingAction(library.clips.get('Sword_Idle')!)?.isScheduled()).toBe(true);
+      free.dispose();
+      locked.dispose();
+    },
+  );
+  it('holds both support shoes through five seconds of wide steps around a lock', () => {
+    const rig = new Rig(library, 'player'),
+      v = hero();
+    const last = [new T.Vector3(), new T.Vector3()];
+    const lifts = [0, 0],
+      supports = [0, 0];
+    v.targetId = 900;
+    for (let i = -4; i < 300; i++) {
+      if (i >= 0) {
+        v.anim = 'run';
+        v.animTime = i * FIXED_DT;
+        v.yaw = (i * FIXED_DT * 6.5) / 4.5;
+        v.vel.x = -6.5 * Math.cos(v.yaw);
+        v.vel.z = 6.5 * Math.sin(v.yaw);
+        v.pos.x += v.vel.x * FIXED_DT;
+        v.pos.z += v.vel.z * FIXED_DT;
+      }
+      rig.pose(v, FIXED_DT);
+      for (const [j, foot] of [rig.parts.footL, rig.parts.footR].entries()) {
+        const toe = new T.Vector3()
+          .setFromMatrixPosition(foot.matrixWorld)
+          .applyAxisAngle(T.Object3D.DEFAULT_UP, rig.yaw)
+          .add(v.pos);
+        const q = last[j];
+        if (i >= 0 && q.y <= 0.03) {
+          if (toe.y > 0.03) lifts[j]++;
+          else {
+            expect(Math.hypot(toe.x - q.x, toe.z - q.z)).toBeLessThan(0.003);
+            supports[j]++;
+          }
+        }
+        q.copy(toe);
+      }
+    }
+    expect(Math.min(...supports)).toBeGreaterThan(55);
+    expect(Math.min(...lifts)).toBeGreaterThanOrEqual(13);
+    expect(Math.max(...lifts)).toBeLessThanOrEqual(17);
+    rig.dispose();
+  });
+  // Recorded game.html?test=1, alpha .35. Attack ticks 0/15/31 for the
+  // combos; otherwise hold attack, walk from tick 20 and run out of spin.
+  // Replay the recorded motor speeds, not the current combat tuning.
+  it.each([
+    { range: 3, sample: 1, release: 0 },
+    { range: 3.6, sample: 1, release: 0 },
+    { range: 3.6, sample: 4, release: 0 },
+    { range: 28, sample: 1, release: 55 },
+    { range: 28, sample: 1, release: 62 },
+    { range: 28, sample: 1, release: 63 },
+    { range: 28, sample: 1, release: 70 },
+  ])(
+    'keeps steps reachable with $range m target, render stride $sample and release $release',
+    ({ range, sample, release }) => {
+      const v = hero(),
+        rig = new Rig(library, 'player');
+      const prev = [new T.Vector3(), new T.Vector3()];
+      const second =
+        range === 3 ? [6.5122, 7.0753, 7.7263, 8.4979, 9, 9, 9, 9] : [4.9901, 5.5531, 6.2042, 6.9758, 7.9228, 9];
+      const first = range === 3 ? 5 : 8;
+      const stepsPerHit = [0, 0, 0];
+      let lifts = 0,
+        contacts = 0;
+      for (let i = -8; i <= (release ? release + 73 : 60); i++) {
+        const start = release
+          ? i < 18
+            ? 0
+            : i < release
+              ? 18
+              : i < release + 33
+                ? release
+                : release + 33
+          : i < 15
+            ? 0
+            : i < 31
+              ? 15
+              : 31;
+        const t = i - start;
+        let speed = 0;
+        if (i < 0) v.animTime = (8 + i) * FIXED_DT;
+        else if (!release) {
+          v.anim = 'swipe';
+          v.comboIndex = start === 0 ? 0 : start === 15 ? 1 : 2;
+          const hit = start === 0 ? first : start === 15 ? second.length : 8;
+          v.animTime = (t - Math.max(0, Math.min(3, t - hit)) * 0.9) * FIXED_DT;
+          v.animProgress = v.animTime / [0.3, 0.32, 0.5][v.comboIndex];
+          if (t < hit)
+            speed =
+              start === 0
+                ? first === 5
+                  ? 50 / 7
+                  : 9
+                : start === 15
+                  ? second[t]
+                  : range === 3
+                    ? 2.5359
+                    : t === 0
+                      ? 4.2945
+                      : 4.4311;
+        } else {
+          v.anim = i < 18 ? 'swipe' : i < release ? 'chargeWindup' : i < release + 33 ? 'chargeSpin' : 'run';
+          v.animTime = t * FIXED_DT;
+          v.charge = v.anim === 'chargeWindup' ? Math.min(1, t / 42) : 0;
+          v.animProgress = start === 0 ? t / 18 : start === 18 ? v.charge : t / 33;
+          speed =
+            start === 0
+              ? Math.max(0, 9 - (Math.max(0, i - 8) * 7) / 6)
+              : start === 18
+                ? Math.min(3.825, Math.max(0, i - 19))
+                : start === release
+                  ? Math.max(3.825, 8 - (Math.max(0, t - 14) * 7) / 6)
+                  : Math.min(8.5, 4.825 + t);
+        }
+        v.pos.z += (0.35 * speed + 0.65 * v.vel.z) * FIXED_DT;
+        v.vel.z = speed;
+        if ((i + 1) % sample) continue;
+        rig.pose(v, sample * FIXED_DT);
+        for (const [j, foot] of [rig.parts.footL, rig.parts.footR].entries()) {
+          const p = new T.Vector3()
+            .setFromMatrixPosition(foot.matrixWorld)
+            .applyAxisAngle(T.Object3D.DEFAULT_UP, rig.yaw)
+            .add(v.pos);
+          const q = prev[j];
+          if (i >= 0) {
+            if (v.anim === 'run') {
+              if (t === 0) {
+                // Preserve the lead shoe's forward arc, not just the other
+                // shoe's anchor. A fresh run clip starts on the wrong leg.
+                expect(p.z - q.z).toBeGreaterThan(-0.003);
+                expect(Math.abs(p.x - q.x)).toBeLessThan(0.035);
+              }
+              expect(Math.hypot(p.x - q.x, p.z - q.z)).toBeLessThan(0.41);
+            } else expect(p.y).toBeLessThan(0.2);
+            expect(Math.abs(p.y - q.y)).toBeLessThan(0.17);
+            if (p.y < 0.03 && q.y < 0.03) {
+              contacts++;
+              expect(Math.hypot(p.x - q.x, p.z - q.z), `foot ${j} tick ${i}`).toBeLessThan(0.003);
+            }
+            // Count the full arc, not only lifts that jump 30 mm in one frame.
+            if (p.y > 0.06 && q.y <= 0.06) lifts++;
+            if (p.y > 0.03 && q.y <= 0.03 && v.anim === 'swipe') stepsPerHit[v.comboIndex]++;
+            if (sample === 4 && i === 3) expect(p.y).toBeGreaterThan(0.06);
+          }
+          q.copy(p);
+        }
+      }
+      expect(contacts).toBeGreaterThan(2);
+      expect(lifts).toBeGreaterThan(1);
+      if (!release && sample === 1) expect(Math.max(...stepsPerHit)).toBeLessThanOrEqual(2);
+      rig.dispose();
+    },
+  );
+  it('lets the travelling scarf fall and settle under a fully drawn blade', () => {
+    const brush = brushTexture();
+    const scarf = new Scarf(washes(brush), true, false);
+    const v = hero();
+    v.anim = 'chargeWindup';
+    v.vel.z = 1.15;
+    const neck = new T.Vector3(0, 1.4, 0);
+    let low = Infinity,
+      high = -Infinity;
+    for (let i = 0; i < 360; i++) {
+      v.charge = v.animProgress = Math.min(i / 42, 1);
+      v.pos.z = neck.z = v.vel.z * i * FIXED_DT;
+      scarf.update(v, neck, 0, FIXED_DT, i * FIXED_DT);
+      if (i < 120) continue;
+      const height = scarf.points.at(-1)!.y;
+      low = Math.min(low, height);
+      high = Math.max(high, height);
+    }
+    expect(low).toBeGreaterThan(0.1);
+    expect(high).toBeLessThan(neck.y);
+    expect(high - low).toBeLessThan(0.15);
+    scarf.dispose();
+    brush.dispose();
+  });
+  it.each([0.9, 1, 1.1, 1.15, 1.2, 1.4])(
+    'takes deliberate steps at %s m/s without restarting the full draw',
+    (speed) => {
+      const r = new Rig(library, 'player'),
+        v = hero();
+      v.anim = 'chargeWindup';
+      v.vel.z = speed;
+      v.charge = v.animProgress = 1;
+      const last = [new T.Vector3(), new T.Vector3()];
+      const start = new T.Vector3();
+      let low = Infinity,
+        high = -Infinity;
+      let lifts = 0,
+        air = 0,
+        frames = 0;
+      for (let i = 0; i < 120; i++) {
+        v.pos.z = speed * i * FIXED_DT;
+        v.animTime = 1 + i * FIXED_DT;
+        r.pose(v, FIXED_DT);
+        const tip = new T.Vector3(0, 0.122, 1.059).applyMatrix4(r.parts.sword.matrixWorld);
+        // Weight compresses into the knee, but no sword travel relative
+        // to the torso and no cycling of the arms or the blade.
+        high = Math.max(high, tip.y);
+        low = Math.min(low, tip.y);
+        tip.sub(new T.Vector3().setFromMatrixPosition(r.parts.chest.matrixWorld));
+        if (i === 0) start.copy(tip);
+        expect(tip.z).toBeLessThan(-0.8);
+        expect(tip.distanceTo(start)).toBeLessThan(0.001);
+        let up = 0;
+        for (let j = 0; j < 2; j++) {
+          const p = new T.Vector3().setFromMatrixPosition((j ? r.parts.footR : r.parts.footL).matrixWorld).add(v.pos),
+            q = last[j];
+          expect(p.y).toBeLessThan(0.16);
+          if (p.y > 0.03) {
+            up++;
+            if (q.y <= 0.03) lifts++;
+          } else if (i && q.y <= 0.03) expect(Math.hypot(p.x - q.x, p.z - q.z)).toBeLessThan(0.003);
+          q.copy(p);
+        }
+        expect(up).toBeLessThan(2);
+        air = up ? air + 1 : 0;
+        frames = Math.max(air, frames);
+      }
+      expect(high - low).toBeGreaterThan(0.02);
+      expect(high - low).toBeLessThan(0.045);
+      expect(lifts).toBeGreaterThanOrEqual(3);
+      expect(lifts).toBeLessThanOrEqual(4);
+      expect(frames).toBeGreaterThanOrEqual(18);
+      r.dispose();
+    },
+  );
+  it.each([18, 31, 45, 52, 59, 66])('starts the spin on the held frame, mid-stride release tick %i', (tick) => {
+    const r = new Rig(library, 'player'),
+      v = hero();
+    v.anim = 'chargeWindup';
+    v.vel.z = 1.4;
+    for (let i = 0; i < tick; i++) {
+      v.pos.z += 1.4 * FIXED_DT;
+      v.animTime = i * FIXED_DT;
+      v.charge = v.animProgress = Math.min(i / 42, 1);
+      r.pose(v, FIXED_DT);
+    }
+    const blade = r.parts.sword.matrixWorld.clone();
+    const feet = [r.parts.footL, r.parts.footR];
+    const last = feet.map((f) => new T.Vector3().setFromMatrixPosition(f.matrixWorld).add(v.pos));
+    const start = v.pos.z;
+    v.anim = 'chargeSpin';
+    v.plantAt = 0.18;
+    v.vel.z = 0;
+    for (let i = 0; i <= 12; i++) {
+      v.animTime = i * FIXED_DT;
+      v.animProgress = i / 33;
+      v.pos.z = start + 0.63 * (1 - (1 - Math.min(i / 6, 1)) ** 2);
+      r.pose(v, FIXED_DT);
+      if (!i) {
+        const m = r.parts.sword.matrixWorld;
+        expect(Math.abs(m.elements[13] - blade.elements[13])).toBeLessThan(0.013);
+        for (let k = 0; k < 16; k++) if (k !== 13) expect(m.elements[k]).toBeCloseTo(blade.elements[k], 6);
+      }
+      for (const [j, f] of feet.entries()) {
+        const p = new T.Vector3().setFromMatrixPosition(f.matrixWorld).add(v.pos),
+          q = last[j];
+        const travel = Math.hypot(p.x - q.x, p.z - q.z);
+        if (!i) expect(travel).toBeLessThan(0.15);
+        if (Math.max(p.y, q.y) < 0.03) expect(travel).toBeLessThan(0.003);
+        q.copy(p);
+      }
+    }
+    expect(r.parts.sword.matrixWorld.equals(blade)).toBe(false);
+    r.dispose();
+  });
+  it('releases an unreachable support even if a hitch skipped the whole plant window', () => {
+    const rig = new Rig(library, 'player'),
+      v = hero();
+    rig.pose(v, FIXED_DT * 4);
+    v.anim = 'swipe';
+    v.plantAt = 0.133;
+    v.pos.z = 0.55;
+    const previous = new T.Vector3();
+    for (const i of [3, 7, 11, 15]) {
+      v.animProgress = i / 18;
+      v.animTime = i / 60;
+      rig.pose(v, FIXED_DT * 4);
+      const toe = new T.Vector3().setFromMatrixPosition(rig.parts.footR.matrixWorld);
+      if (i === 3) {
+        expect(toe.y).toBeGreaterThan(0.03);
+        expect(toe.y).toBeLessThan(0.17);
+      } else {
+        expect(toe.y).toBeLessThan(0.03);
+        if (i > 7) expect(Math.hypot(toe.x - previous.x, toe.z - previous.z)).toBeLessThan(0.003);
+      }
+      previous.copy(toe);
+    }
+    rig.dispose();
+  });
+  it.each([0.133, 0.187])('lands the lead foot on the supplied swipe deadline %s', (plantAt) => {
+    const rig = new Rig(library, 'player'),
+      v = hero();
+    rig.pose(v, FIXED_DT);
+    v.anim = 'swipe';
+    v.plantAt = plantAt;
+    for (let i = 0; i < 8; i++) {
+      v.animProgress = i / 18;
+      v.animTime = i / 60;
+      const t = Math.min(1, (i + 1) / (plantAt * 18));
+      v.pos.z = 0.55 * (2 * t - t * t);
+      rig.pose(v, FIXED_DT);
+      const h = new T.Vector3().setFromMatrixPosition(rig.parts.footL.matrixWorld).y;
+      if (v.animProgress < plantAt) expect(h).toBeGreaterThan(0.03);
+      else expect(h).toBeLessThan(0.03);
+    }
+    rig.dispose();
+  });
   it.each([0.35, 1])('preserves toe XZ on the current W + Shift → S pivot at render alpha %s', (alpha) => {
     // Current flat-ground motor trace (f0c9784). Same 90 tick input as below,
     // now accelerating into sprint at 18 m/s² and turning at a faster rate.
@@ -1291,6 +1719,155 @@ describe('3D character renderer', () => {
     expect(scene.children.length).toBe(2);
     renderer.dispose();
   });
+  it.each([
+    ['banditKing', 2.6, 0.8],
+    ['dragonEmpress', 1.8, 0.4],
+    ['hollowRonin', 1.85, 0.4],
+    ['shogun', 2, 0.45],
+  ] as const)('fits the named %s, excluding loose cloth and weapons', (boss, height, radius) => {
+    const r = new Rig(library, 'shogun', boss),
+      g = model('shogun', boss);
+    const box = new T.Box3();
+    let torso = 0;
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss, height };
+    for (let i = 0; i < 12; i++) {
+      v.animTime = i * 0.134;
+      r.pose(v, FIXED_DT);
+      samples(r, g, (p, j) => {
+        if (j === 'offhand' || j === 'sword') return;
+        box.expandByPoint(p);
+        if (j === 'hood' || (j === 'chest' && boss !== 'hollowRonin')) torso = Math.max(torso, Math.hypot(p.x, p.z));
+      });
+    }
+    expect(box.max.y).toBeLessThan(height + 0.025);
+    expect(box.max.y).toBeGreaterThan(height * 0.92);
+    expect(torso).toBeLessThan(radius + 0.055);
+    g.dispose();
+    r.dispose();
+  });
+  it('keeps both Empress fans on their own wrists through carry, ascent and release', () => {
+    const r = new Rig(library, 'shogun', 'dragonEmpress'),
+      g = model('shogun', 'dragonEmpress');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'dragonEmpress', height: 1.8 };
+    const hands = [
+      ['sword', 'handR'],
+      ['offhand', 'handL'],
+    ] as const;
+    for (const [weapon] of hands) {
+      const swatch = g.attributes.swatch;
+      let ribs = 0;
+      for (let i = 0; i < swatch.count; i++)
+        if (joints[swatch.getX(i)] === weapon && g.attributes.position.getZ(i) > 0.5) ribs++;
+      expect(ribs).toBeGreaterThan(100);
+    }
+    for (const a of ['idle', 'walk', 'levitate', 'cast', 'fall', 'recover'] as const) {
+      v.anim = a;
+      v.grounded = a === 'idle' || a === 'walk' || a === 'recover';
+      for (let i = 0; i <= 12; i++) {
+        v.animProgress = i / 12;
+        v.animTime = i * FIXED_DT;
+        r.pose(v, FIXED_DT);
+        for (const [weapon, hand] of hands) {
+          const m = r.parts[weapon].matrixWorld;
+          expect(m.determinant()).toBeGreaterThan(0.25);
+          const grip = new T.Vector3().setFromMatrixPosition(m);
+          const wrist = new T.Vector3().setFromMatrixPosition(r.parts[hand].matrixWorld);
+          expect(grip.distanceTo(wrist)).toBeCloseTo(0.04, 2);
+          expect(Math.sign(m.elements[8])).toBe(weapon === 'sword' ? -1 : 1);
+        }
+      }
+    }
+    g.dispose();
+    r.dispose();
+  });
+  it('keeps both cleavers in their own hands and releases only the thrown one', () => {
+    const r = new Rig(library, 'shogun', 'banditKing');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6 };
+    for (const a of ['idle', 'windup', 'rush', 'attack', 'jump', 'slam', 'throw'] as const) {
+      v.anim = a;
+      v.telegraph = a === 'windup' ? 'rush' : undefined;
+      for (let i = 0; i <= 8; i++) {
+        v.animProgress = i / 8;
+        r.pose(v, FIXED_DT);
+        for (const [weapon, hand] of [
+          ['sword', 'handR'],
+          ['offhand', 'handL'],
+        ] as const) {
+          const m = r.parts[weapon].matrixWorld;
+          if (a === 'throw' && i > 2 && weapon === 'sword') expect(m.determinant()).toBe(0);
+          else
+            expect(
+              new T.Vector3()
+                .setFromMatrixPosition(m)
+                .distanceTo(new T.Vector3().setFromMatrixPosition(r.parts[hand].matrixWorld)),
+            ).toBeCloseTo(0.06, 2);
+        }
+      }
+    }
+    r.dispose();
+  });
+  it.each(['player', 'dragonEmpress', 'shogun'] as const)(
+    'raises both hands for %s fire and leaves height to mechanics',
+    (role) => {
+      const boss = role === 'player' ? undefined : role;
+      const kind = boss ? 'shogun' : 'player';
+      const r = new Rig(library, kind, boss);
+      const v: CharacterView = {
+        ...hero(),
+        kind,
+        boss,
+        anim: 'levitate',
+        grounded: false,
+        height: role === 'shogun' ? 2 : 1.8,
+        animProgress: 0.85,
+      };
+      for (let i = 0; i < 16; i++) r.pose(v, FIXED_DT);
+      const wrist = r.parts.handL.matrixWorld.elements,
+        y = wrist[13];
+      expect(Math.min(y, r.parts.handR.matrixWorld.elements[13])).toBeGreaterThan(1.25);
+      expect(Math.abs(r.parts.footL.matrixWorld.elements[13] - r.parts.footR.matrixWorld.elements[13])).toBeGreaterThan(
+        0.14,
+      );
+      const z = wrist[14];
+      v.pos.y = 2.5;
+      r.pose(v, FIXED_DT);
+      expect(wrist[13]).toBeCloseTo(y, 4);
+      v.anim = 'cast';
+      v.animProgress = 0.43;
+      r.pose(v, FIXED_DT);
+      expect(wrist[14]).toBeGreaterThan(z + 0.06);
+      expect(v.pos.y).toBe(2.5);
+      expect(r.parts.sword.matrixWorld.determinant() > 0).toBe(role === 'dragonEmpress');
+      r.dispose();
+    },
+  );
+  it('changes boss on recycled IDs, turns the exposed Ronin solid and restores the portal', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const v: CharacterView = { ...hero(), kind: 'shogun', height: 1.85 };
+    let previous;
+    for (const boss of [undefined, 'shogun', 'banditKing', 'dragonEmpress', 'hollowRonin'] as const) {
+      v.boss = boss;
+      renderer.sync([v], FIXED_DT, 0);
+      const o = scene.getObjectByName('shogun')!;
+      expect(o).not.toBe(previous);
+      previous = o;
+    }
+    v.anim = 'shadowStep';
+    for (const p of [1, 0.42, 0, 0.22, 1]) {
+      v.presence = p;
+      v.exposed = p === 1;
+      renderer.sync([v], FIXED_DT, p);
+      expect(scene.children.every((o) => o.visible === p > 0)).toBe(true);
+      const root = scene.getObjectByName('shogun')!;
+      const m = (root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material;
+      expect(m.uniforms.spectral.value).toBe(v.exposed ? 0 : 1);
+      expect(m.uniforms.presence.value).toBe(p);
+    }
+    renderer.dispose();
+  });
   it('removes stale IDs, handles kind changes, and disposes all scene objects', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene(),
@@ -1329,6 +1906,11 @@ describe('3D character renderer', () => {
     expect(shape.geometry.boundingBox!.max.z).toBeCloseTo(0, 1);
     expect(scene.children[2].children[1].visible).toBe(false);
     expect(scene.children.length).toBe(3);
+    renderer.syncProjectiles([{ ...star, kind: 'cleaver' }], 0, 0);
+    expect(shape.rotation.x).toBe(star.spin);
+    expect(shape.geometry.getAttribute('color')).toBeDefined();
+    renderer.syncProjectiles([{ ...star, kind: 'fireBolt' }], 0, 0);
+    expect(scene.children.length).toBe(2);
     renderer.syncProjectiles([], 0, 0);
     expect(scene.children.length).toBe(2);
     renderer.dispose();

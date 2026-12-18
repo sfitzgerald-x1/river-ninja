@@ -20,9 +20,10 @@ export const BODY_WEIGHT: Record<CharacterKind, number> = { player: 1, ninja: 1,
 /** A body's push weight: its own `bodyWeight` if it declares one (the heavy samurai: 3), else its kind's. */
 export const bodyWeightOf = (a: Actor): number => (a as { bodyWeight?: number }).bodyWeight ?? BODY_WEIGHT[a.kind];
 
-/** True while `a` ignores body contact both ways (a player in dodge i-frames). Use it when clipping your own planned
- *  travel (lunges, dashes) against other bodies, so the rule matches applySeparation. */
-export const passesThroughBodies = (a: Actor): boolean => isPlayerActor(a) && a.motor.dodgeInvulnerable;
+/** True while `a` ignores body contact both ways: a player in dodge i-frames, or one not there yet (the spawn-in ink
+ *  swipe: `stealth().untargetable`). Use it when clipping your own planned travel (lunges, dashes) against other
+ *  bodies, so the rule matches applySeparation. */
+export const passesThroughBodies = (a: Actor): boolean => isPlayerActor(a) && (a.motor.dodgeInvulnerable || !!a.stealth().untargetable);
 const passesThrough = passesThroughBodies;
 
 export interface SeparationOptions {

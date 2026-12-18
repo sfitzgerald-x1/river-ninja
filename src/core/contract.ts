@@ -41,7 +41,7 @@ export type CharacterKind = 'player' | 'ninja' | 'shogun';
  *  - 'phantom' — ink assassin: after spotting the player it vanishes in an ink swipe and re-appears out of sight
  *                (behind / above / flank) to strike — see GameEvents.teleport
  */
-export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy';
+export type NinjaClass = 'blade' | 'archer' | 'phantom' | 'heavy' | 'bandit';
 // 'heavy' — blue-armoured samurai foot soldier (user, 2026-12-18): heavy samurai armour, large two-handed katana (nōdachi),
 //           slow, heavy telegraphed attacks that cost 2 hearts (pips); guards fort fronts / gates. Not stealthy, not a climber.
 
@@ -69,10 +69,14 @@ export const CROUCH_HEIGHT = 1.05;
  *  jump:     Space            (gamepad A)
  *  dodge:    Shift tap        (gamepad B / RB)  — dodge roll / air dash with i-frames. There is NO block.
  *  sprint:   Shift hold while moving (motor decides: tap = dodge, hold ≥ 0.2 s = sprint) (gamepad L3)
- *  attack:   left mouse / F   (gamepad X / RT) — tap: shadow swipe; hold ≥ CHARGE_HOLD then release: circular charge spin.
- *  throw:    right mouse / R  (gamepad Y)      — shuriken along the camera ray (soft lock-on assists).
- *  interact: E                (gamepad X when a prompt shows) — CONTEXT action: assassinate when the prompt shows,
- *            otherwise interact (doors, pickups). Left click also assassinates when the prompt shows.
+ *  attack:   left mouse       (gamepad X / RT) — tap: shadow swipe; hold ≥ CHARGE_HOLD then release: circular charge spin.
+ *            (F is the Phase ability; X Berserk; R Fire — user design 2026-12-18.)
+ *  throw:    E (right mouse also works, untaught) (gamepad Y) — shuriken; auto-aims at the nearest eligible enemy in
+ *            range (a lock-on target wins). User: "Maybe e is shuriken".
+ *  abilities: X Berserk · R Fire · F Phase (ability1 / 2 / 3; see AbilityId).
+ *  ASSASSINATE = attack (left click) when the assassination prompt shows — no separate key (user: "assassinate is
+ *            just attack when in the conditions for an assassination"). Never on heavies or bosses (user).
+ *  interact: (no keyboard key; gamepad X) — non-combat context actions only; prefer contextual attack / proximity.
  *  sneak:    C or Ctrl (hold) (gamepad LB / LT)
  *  lock:     Q / middle mouse (gamepad R3)     — toggle soft lock-on to the enemy nearest the screen centre.
  *  pause:    Tab / P / Esc when the pointer is not captured (gamepad Start)
@@ -92,8 +96,13 @@ export type Action =
   | 'sneak'
   | 'lock'
   | 'pause'
-  | 'debug';
-export const ACTIONS: readonly Action[] = ['forward', 'back', 'left', 'right', 'jump', 'dodge', 'sprint', 'attack', 'throw', 'interact', 'sneak', 'lock', 'pause', 'debug'];
+  | 'debug'
+  /** Boss abilities, unlocked one per mini-boss (see AbilityId; user design 2026-12-18): ability1 = Berserk (X),
+   *  ability2 = Fire (R), ability3 = Phase (F). Left hand. */
+  | 'ability1'
+  | 'ability2'
+  | 'ability3';
+export const ACTIONS: readonly Action[] = ['forward', 'back', 'left', 'right', 'jump', 'dodge', 'sprint', 'attack', 'throw', 'interact', 'sneak', 'lock', 'pause', 'debug', 'ability1', 'ability2', 'ability3'];
 
 /** Per-simulation-step input snapshot. Edge flags (`pressed`/`released`) are true for exactly one sim step. */
 export interface InputState {
@@ -229,6 +238,9 @@ export interface Decor {
 export interface EnemySpawn {
   id: number; // also the actor id; unique, > PLAYER id 1, < 10000
   kind: 'ninja' | 'shogun';
+  /** Which run boss this spawn is (AI factory selection, character look). `kind: 'shogun'` without `boss` = the legacy
+   *  shogun. */
+  boss?: BossId;
   pos: Vec3; // feet
   yaw: number;
   /** Enemies sharing a groupId alert together and coordinate. */
@@ -258,6 +270,8 @@ export interface Fort {
   /** Optional door box in the main gate opening. While the shogun is engaged the game's gate controller
    *  (src/core/gates.ts) adds it as a dynamic solid and emits GameEvents.gate; renderers draw the door from it. */
   gate?: Box3;
+  /** Run arenas: where the shrine bell appears when this arena's mini-boss falls (ability unlock + full heal). */
+  shrine?: Vec3;
 }
 
 export interface Checkpoint {
@@ -357,13 +371,21 @@ export type AnimState =
   | 'hurt'
   | 'stagger'
   | 'dead'
-  | 'assassinated';
+  | 'assassinated'
+  // four-boss run: boss + player abilities
+  | 'rush' // a charging dash-strike (Bandit King, Shogun, player Rush)
+  | 'levitate' // hovering while charging a fire attack (Dragon Empress, Shogun, player Ink Fire charge)
+  | 'cast' // releasing a fire attack
+  | 'shadowStep'; // a short ink teleport-strike (Hollow Ronin, Shogun, player Shadow Step)
 
 export type Awareness = 'unaware' | 'suspicious' | 'alert' | 'searching';
 
 export interface CharacterView {
   id: number;
   kind: CharacterKind;
+  /** Which run boss this actor is (copied from its EnemySpawn.boss), so its look is right before engagement. Absent = not
+   *  a run boss (or the legacy shogun). */
+  boss?: BossId;
   /** Ninja class (archer / phantom look + animations); absent = 'blade'. */
   ninjaClass?: NinjaClass;
   /** 0..1 visibility for phantoms mid-teleport (0 = vanished); absent = 1. Renderers dissolve the body into ink. */
@@ -382,10 +404,19 @@ export interface CharacterView {
   comboIndex: number;
   /** Optional: the attack an enemy/boss is winding up (set during 'windup', same kinds as GameEvents.enemyTelegraph),
    *  so the character renderer can pick the matching pre-strike pose. Absent = unknown (renderer falls back). */
-  telegraph?: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust' | 'shoot' | 'leap';
+  telegraph?: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust' | 'shoot' | 'leap' | 'rush' | 'fire';
   /** The telegraphed attack is COMMITTED (light hits no longer interrupt it; e.g. a blade's slash past its commit point).
    *  Mechanics set it; renderers mark the moment (VFX brush-lock / pose accent). Absent = not committed / unknown. */
   telegraphCommitted?: boolean;
+  /** Phase of the current attack, when the producer knows it: renderers time anticipation / follow-through on it. */
+  attackPhase?: 'startup' | 'active' | 'recovery';
+  /** The Hollow Ronin's / Shogun's punish window right after a teleport (0.9 s / 0.7 s): normally hard to hit, he is
+   *  open while true. VFX/Characters cue it. Absent = false. */
+  exposed?: boolean;
+  /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
+   *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
+  berserk?: boolean;
+  phased?: boolean;
   /** The animProgress (0..1) at which this attack's forward step is complete and the feet are planted (e.g. swipe 1:
    *  0.187, 0.133 on a whiff). Mechanics set it during attacks; Characters plant the feet from here on. Absent = unknown. */
   plantAt?: number;
@@ -416,7 +447,8 @@ export interface CharacterView {
 
 export interface ProjectileView {
   id: number;
-  kind: 'shuriken' | 'kunai' | 'arrow';
+  /** 'fireBolt': a thrown flame (player Ink Fire, Dragon Empress, Shogun); 'cleaver': the Bandit King's thrown cleaver. */
+  kind: 'shuriken' | 'kunai' | 'arrow' | 'fireBolt' | 'cleaver';
   owner: Faction;
   pos: Vec3;
   vel: Vec3;
@@ -435,7 +467,7 @@ export interface HudView {
   /** Charge 0..1 while charging the spin attack. */
   charge: number;
   /** Boss bar when engaged with a shogun, else null. */
-  boss: { name: string; hp: number; maxHp: number } | null;
+  boss: { name: string; hp: number; maxHp: number; /** which boss (title card, bar styling); absent on legacy shoguns */ id?: BossId } | null;
   hidden: boolean;
   /** Context prompt e.g. 'Assassinate' when available. */
   prompt: string | null;
@@ -453,6 +485,93 @@ export interface HudView {
   player?: CharacterView;
   /** Pointer lock state (the game fills it): the HUD shows "Esc — free the mouse" while locked, "Click — look" when not. */
   mouseLocked?: boolean;
+  /** The player's boss abilities, always all three in AbilityId order (locked ones greyed). Absent = no ability system. */
+  abilities?: AbilityView[];
+  /** The current run (the game fills it). Absent = free play (POC pages). */
+  run?: RunView;
+}
+
+// ---------------------------------------------------------------------------
+// THE RUN: climb the valley and defeat the four bosses in order without dying; a local leaderboard ranks completed runs.
+// ---------------------------------------------------------------------------
+export type BossId = 'banditKing' | 'dragonEmpress' | 'hollowRonin' | 'shogun';
+/** Run order (mini-bosses first; each unlocks one ability) and display names. */
+export const BOSS_ORDER: readonly BossId[] = ['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun'];
+export const BOSS_NAMES: Record<BossId, string> = {
+  banditKing: 'The Bandit King',
+  dragonEmpress: 'The Dragon Empress',
+  hollowRonin: 'The Hollow Ronin',
+  shogun: 'The Shogun',
+};
+
+/**
+ * One ability per mini-boss (user design, 2026-12-18):
+ *  - berserk (X, from the Bandit King): an ink-spray aura shows you are enraged; invincible for 5 s; 30 s cooldown.
+ *  - fire (R, from the Dragon Empress): a secondary ranged attack with area damage and push-back; 3 charges that refill
+ *    more slowly than shurikens.
+ *  - phase (F, from the Hollow Ronin): pushing a direction PHASES (teleports) you that way and costs HALF the phase
+ *    charge; pressing it while not moving makes you invisible and undetectable for up to 5 s, until you attack, and
+ *    costs the WHOLE charge. 10 s cooldown to refill.
+ */
+export type AbilityId = 'berserk' | 'fire' | 'phase';
+export const ABILITY_ORDER: readonly AbilityId[] = ['berserk', 'fire', 'phase'];
+export interface AbilityView {
+  id: AbilityId;
+  unlocked: boolean;
+  /** Seconds of cooldown left (0 = ready); for charge-based abilities, time until the next charge. */
+  cooldown: number;
+  cooldownMax: number;
+  /** Charge-based abilities: charges available now / at most (fire: 3; phase: 1, spent in halves — a directional phase
+   *  uses 0.5, invisibility uses 1, so `charges` can be fractional). Absent = a single-use ability. */
+  charges?: number;
+  chargesMax?: number;
+  /** Seconds left of an active effect (berserk's invincibility, phase invisibility); absent when not active. */
+  active?: number;
+  /** 0..1 while holding to charge (if an ability charges); absent otherwise. */
+  charging?: number;
+}
+
+/** A finished run as stored on the leaderboard. Only COMPLETED runs are ranked (by time, ascending); kills are a column. */
+export interface RunResult {
+  /** Run time in seconds (simulation clock, pauses excluded). */
+  time: number;
+  kills: number;
+  /** Bosses defeated (4 = completed). */
+  bosses: number;
+  completed: boolean;
+  /** Wall-clock end time (ms since epoch). */
+  at: number;
+}
+
+export interface RunView {
+  state: 'running' | 'won' | 'dead';
+  /** Seconds since runStart (simulation clock). */
+  time: number;
+  kills: number;
+  /** Bosses defeated so far (0..4); the next boss is BOSS_ORDER[bosses]. */
+  bosses: number;
+  /** On the end screen: this run's result, its rank (1-based) when it placed (completed runs only), and the top entries.
+   *  Restart: R, Space or click (the game listens). */
+  result?: RunResult;
+  /** undefined while running; null when finished but unranked (death, or slower than the top entries); else 1-based. */
+  rank?: number | null;
+  /** Stored leaderboard: DESCOPED for now (user) — the game leaves it absent. */
+  leaderboard?: readonly RunResult[];
+  /** On the end screen: an X (Twitter) post intent with this run's score and a link to the game. The game shows a
+   *  "Share on X" link that opens it; the HUD may also draw the score card it describes. */
+  shareUrl?: string;
+}
+
+/** A burning ground patch (Dragon Empress / Shogun / player Ink Fire), from the shared fire-field registry. Never on
+ *  water. The game passes these to VfxSystem.update each frame; GameEvents.fireZone / fireZoneEnd bracket its life. */
+export interface FireZoneView {
+  id: number;
+  pos: Vec3;
+  radius: number;
+  /** Seconds since creation, and total lifetime. */
+  age: number;
+  duration: number;
+  faction: Faction;
 }
 
 /** Player actions the HUD can teach with a contextual key cue (left-hand keys + mouse; see the controls table above). */
@@ -486,7 +605,7 @@ export type ControlCue =
 // ---------------------------------------------------------------------------
 // EVENTS (mechanics -> VFX / UI / audio / camera). See src/core/events.ts for the bus.
 // ---------------------------------------------------------------------------
-export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'enemyArrow' | 'drop' | 'shogunHeavy' | 'hazard';
+export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'enemyArrow' | 'drop' | 'shogunHeavy' | 'hazard' | 'rush' | 'fire' | 'enemyRush' | 'enemyFire';
 export type SurfaceKind = SolidMaterial | 'terrain' | 'grass' | 'water';
 
 export interface GameEvents {
@@ -513,9 +632,9 @@ export interface GameEvents {
   assassinate: { attackerId: number; targetId: number; pos: Vec3; yaw: number };
   /** reason (optional): what changed the awareness — VFX/HUD may mark 'body' (found a corpse) differently from 'sight'. */
   awareness: { enemyId: number; pos: Vec3; level: Awareness; reason?: 'sight' | 'noise' | 'hit' | 'group' | 'body' | 'boss' };
-  enemyTelegraph: { enemyId: number; pos: Vec3; kind: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust' | 'shoot' | 'leap'; duration: number };
-  bossEngaged: { enemyId: number; fortId: number; name: string };
-  bossDefeated: { enemyId: number; fortId: number };
+  enemyTelegraph: { enemyId: number; pos: Vec3; kind: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust' | 'shoot' | 'leap' | 'rush' | 'fire'; duration: number };
+  bossEngaged: { enemyId: number; fortId: number; name: string; /** which boss (absent: legacy shogun) */ boss?: BossId };
+  bossDefeated: { enemyId: number; fortId: number; boss?: BossId };
   /** The shogun gave up (leash / player death) and walks home: the fort gate re-opens. */
   bossDisengaged: { enemyId: number; fortId: number };
   /** A phantom ninja vanishes (phase 'vanish' at `from`) and re-appears ('appear' at `to`) through an ink-swipe portal.
@@ -541,6 +660,23 @@ export interface GameEvents {
    *  the player's CharacterView.presence ramps 0 → 1 over `duration` s (input locked meanwhile). */
   playerSpawn: { pos: Vec3; yaw: number; reason: 'start' | 'respawn'; duration: number };
   lockOn: { targetId: number | null };
+  /** A mini-boss's shrine bell was rung: the ability unlocks (and the player is fully healed). */
+  abilityUnlocked: { id: AbilityId; pos: Vec3 };
+  /** An ability was used by the player (Berserk / Fire / Phase). Berserk: `pos` only (the aura follows
+   *  CharacterView.berserk). Fire: the shot also emits `throw` with kind 'fireBolt'. Phase: DIRECTIONAL when `to` is set
+   *  (also emits `teleport` vanish/appear from `pos` to `to`); STATIONARY invisibility when `to` is absent (live state in
+   *  CharacterView.phased). Bosses' own moves use their telegraphs / teleport / fireZone events. */
+  abilityUsed: { ownerId: number; id: AbilityId; pos: Vec3; dir: Vec3; to?: Vec3 };
+  /** A fire zone is created: stable id, exact lifetime. */
+  fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number };
+  /** A fire zone is removed (expired, quenched by water, arena reset). */
+  fireZoneEnd: { id: number };
+  /** A run starts (game start or restart). */
+  /** `at` = wall-clock ms since epoch (like RunResult.at); elapsed run time is simulation seconds, pauses excluded. */
+  runStart: { at: number };
+  /** The run ended: victory over the Shogun, or the player died (a run allows no deaths). */
+  /** `rank`: null when unranked (death, or slower than the top entries), else 1-based. */
+  runEnd: { result: RunResult; rank: number | null };
   /** Camera shake request (0..1 trauma). */
   shake: { trauma: number };
   /** Request brief time slow (hit-stop / perfect dodge). */
@@ -662,7 +798,8 @@ export interface VfxSystem {
   /** `dt` = REAL frame seconds (screen effects); `time` = SIMULATION seconds (slows with hit-stop) — advance
    *  world effects tied to simulated motion (projectile trails, telegraphs) by the delta of `time`. */
   /** `projectiles` (optional): this frame's ProjectileViews, for arrow/shuriken trails that follow the real ballistic path. */
-  update(dt: number, views: readonly CharacterView[], time: number, projectiles?: readonly ProjectileView[]): void;
+  /** `fireZones` (optional): this frame's burning ground patches (FireZoneView), for the ink-fire area-denial drawing. */
+  update(dt: number, views: readonly CharacterView[], time: number, projectiles?: readonly ProjectileView[], fireZones?: readonly FireZoneView[]): void;
   /** 2D overlay canvas pass (hit flashes, perfect-dodge ink vignette, awareness glyphs …). CSS pixels. */
   drawScreen(ctx: CanvasRenderingContext2D, width: number, height: number, time: number, project: ScreenProjector): void;
   /** Current camera shake offset (meters) the game adds to the camera position. */
@@ -674,4 +811,6 @@ export interface Hud {
   attach(events: EventBus<GameEvents>): void;
   update(dt: number, hud: HudView): void;
   draw(ctx: CanvasRenderingContext2D, width: number, height: number, time: number, project: ScreenProjector): void;
+  /** True once the HUD draws HudView.run itself (timer, end screen, leaderboard); the game then skips its fallback. */
+  readonly drawsRun?: boolean;
 }

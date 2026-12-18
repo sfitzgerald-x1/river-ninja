@@ -1,0 +1,175 @@
+import { ABILITY_ORDER, type AbilityId, type AbilityView, type RunView } from '../core/contract';
+import { PALETTE as P } from '../core/palette';
+import { clamp } from '../core/math';
+import { streak } from '../render/vfx/brush';
+import { dye, seal, summit } from './crest';
+
+type Ctx = CanvasRenderingContext2D;
+const type = '"Iowan Old Style", Georgia, serif';
+const script = '"Kaiti SC", "Baskerville", Georgia, serif';
+const roman = ['I', 'II', 'III', 'IV'];
+export const powers = {
+  berserk: ['X', 'Berserk'], fire: ['R', 'Fire'], phase: ['F', 'Phase'],
+} as const satisfies Record<AbilityId, readonly [string, string]>;
+const instructions = ['Invincible for 5 seconds · 30 s cooldown', 'Blast foes back · 3 charges', 'Move to teleport (½) · Stand still to vanish for 5 s (full)'];
+const pad = (v: number) => String(v).padStart(2, '0');
+export function clock(seconds: number, precise = false) {
+  const ticks = Math.round(seconds * 1000);
+  return `${pad(Math.floor(ticks / 60000))}:${pad(Math.floor(ticks / 1000) % 60)}` +
+    (precise ? `.${String(ticks % 1000).padStart(3, '0')}` : '');
+}
+
+function pull(c: Ctx, x: number, y: number, w: number, h: number, color: string) {
+  c.save(); c.translate(x, y); streak(c, w, h, color, 730); c.restore();
+}
+
+function heading(c: Ctx, text: string, x: number, y: number, color: string) {
+  c.fillStyle = color; c.font = `bold 14px ${type}`; c.letterSpacing = '2.5px';
+  c.fillText(text, x, y); c.letterSpacing = '0px';
+}
+
+/** Opening pull at the top of the view leaves enemy and ground tells unobstructed. */
+export function inscription(c: Ctx, w: number, h: number, age: number, index: number, bossName: string, key?: string) {
+  const unlock = key !== undefined;
+  const dur = unlock ? 3.7 : 2.45;
+  if (age >= dur) return;
+  const a = clamp(age / 0.24, 0, 1), t = 1 - (1 - a) ** 3;
+  const scale = Math.min(1.22, (w - 12) / 603, h / 620, w >= 850 ? (w - 414) / 510 : 1);
+  const top = w < 850 && h > 520 ? Math.min(212, 138 + 54 * scale) : Math.max(64, 92 * scale);
+  c.save(); c.translate(w / 2, top); c.scale(scale, scale);
+  c.globalAlpha = Math.min(a, (dur - age) * 2.8);
+  c.save(); c.beginPath(); c.rect(-360, -72, 720 * t, 144); c.clip();
+  pull(c, -370, -14, 753, 96, P.ink); pull(c, -347, 12, 718, 85, P.ink);
+  pull(c, -181, 42, 388, 3, dye[index]); c.restore();
+  c.globalAlpha *= t; c.translate(-12 * (1 - t), 0);
+  c.textAlign = 'center'; seal(c, index, -167, 0, 1.5);
+  heading(c, unlock ? 'NEW ABILITY' : `BOSS   ${roman[index]}   /   IV`, 25, -14, dye[index]);
+  c.fillStyle = P.eyeWhite; c.font = `italic bold ${unlock ? 37 : 39}px ${script}`;
+  c.fillText(unlock ? `${powers[ABILITY_ORDER[index]][1]}    ·    ${key}` : bossName, 24, 25, 294);
+  if (unlock) {
+    c.font = `bold 17px ${type}`; c.strokeStyle = P.paper; c.lineWidth = 4; c.lineJoin = 'round';
+    c.strokeText(instructions[index], 0, 69); c.fillStyle = P.ink; c.fillText(instructions[index], 0, 69);
+  }
+  c.restore();
+}
+
+/** Quiet running total, opposite the health brush. */
+export function counter(c: Ctx, w: number, scale: number, time: string, kills: number) {
+  c.save(); c.translate(w - 15, 17); c.scale(scale, scale);
+  c.globalAlpha = 0.8; pull(c, -192, 16, 245, 36, P.paper); c.globalAlpha = 1;
+  c.textAlign = 'right'; c.fillStyle = P.ink; c.font = `bold 20px ${type}`; c.fillText(time, -80, 21);
+  pull(c, -75, 14, 17, 2.2, P.scarfRed);
+  c.font = `bold 15px ${type}`; c.fillText(`${kills} ${kills === 1 ? 'kill' : 'kills'}`, -3, 20, 53);
+  c.restore();
+}
+
+function slot(c: Ctx, index: number, skill: AbilityView) {
+  if (!skill.unlocked) {
+    c.save(); c.globalAlpha *= 0.62; c.fillStyle = P.paper;
+    c.beginPath(); c.arc(0, 0, 18, 0, Math.PI * 2); c.fill();
+    seal(c, index, 0, 0, 0.8, 0); c.restore(); return;
+  }
+  const { cooldown, cooldownMax, charges = 0, chargesMax = 0, active = 0 } = skill;
+  const key = powers[skill.id][0];
+  // A partially filled dial is not a lockout if there's a pip left to spend.
+  const refill = clamp(1 - cooldown / Math.max(cooldownMax, 0.001), 0, 1);
+  const phase = skill.id === 'phase';
+  const timer = active > 0 ? clamp(active / 5, 0, 1) : refill;
+  seal(c, index, 0, 0, 1, phase ? 0 : timer, charges > 0);
+  if (phase) {
+    // Two split outer strokes show spendable halves, never fractional refill.
+    // A thin inner sweep is the timer (remaining veil or next recharge).
+    for (let j = 0; j < 2; j++) {
+      const start = Math.PI * (j - 0.5);
+      c.strokeStyle = charges * 2 > j ? dye[index] : P.washDeep; c.lineWidth = 3.8;
+      c.beginPath(); c.arc(0, 0, 20, start + 0.09, start + Math.PI - 0.09); c.stroke();
+    }
+    if (active > 0 || cooldown > 0) {
+      c.strokeStyle = P.eyeWhite; c.lineWidth = 1.4;
+      c.beginPath(); c.arc(0, 0, 16, -Math.PI / 2, Math.PI * (2 * timer - 0.5)); c.stroke();
+    }
+  }
+  c.textAlign = 'center'; c.font = `bold 16px ${type}`; c.lineWidth = 3;
+  if (active > 0 || (cooldown > 0 && !charges)) {
+    const text = active > 0 ? `${Math.ceil(active)}s` : String(Math.ceil(cooldown));
+    if (active > 0) {
+      c.fillStyle = phase ? '#19304c' : P.scarfRed; c.beginPath(); c.arc(0, 0, 15, 0, Math.PI * 2); c.fill();
+    }
+    c.strokeStyle = active > 0 && !phase ? P.enemyRedDark : P.ink; c.strokeText(text, 0, 5);
+    c.fillStyle = P.eyeWhite; c.fillText(text, 0, 5);
+  }
+  for (let j = 0; !phase && j < chargesMax; j++) {
+    const x = (j - (chargesMax - 1) / 2) * 11;
+    c.fillStyle = P.ink; c.beginPath(); c.arc(x, 26, 5, 0, 7); c.fill();
+    c.fillStyle = j < charges ? dye[index] : P.washDeep;
+    c.beginPath(); c.arc(x, 26, j < charges ? 3.4 : 1.6, 0, 7); c.fill();
+  }
+  c.strokeStyle = P.paper; c.strokeText(key, 0, 48); c.fillStyle = P.ink; c.fillText(key, 0, 48);
+}
+
+/** All temporal state is cosmetic. The game supplies elapsed run time and remaining
+ * cooldowns, including during a pause, so no second game clock can drift here. */
+export class RunInk {
+  private age = Infinity;
+  private index = 0;
+  private boss = '';
+  private introActor?: number;
+  private tick = -1;
+  private label = '';
+  clear() { this.age = Infinity; this.introActor = undefined; }
+  introduce(index: number, name: string, actor: number) {
+    this.age = 0; this.index = index; this.boss = name; this.introActor = actor;
+  }
+  dismissIntro(actor: number) { if (this.introActor === actor) this.clear(); }
+  unlock(index: number) {
+    this.age = 0; this.index = index; this.boss = ''; this.introActor = undefined;
+  }
+  update(dt: number) { this.age += dt; }
+  draw(c: Ctx, w: number, h: number, scale: number, elapsed?: number, kills = 0, abilities?: readonly AbilityView[], hidden = false) {
+    if (elapsed !== undefined) {
+      const tick = Math.floor(elapsed);
+      if (tick !== this.tick) { this.label = clock(tick); this.tick = tick; }
+      counter(c, w, Math.min(scale, (w - 34) / 362), this.label, kills);
+    }
+    if (abilities?.length) {
+      c.save(); c.translate(17 + 27 * scale, 17 + (hidden ? 121 : 83) * scale);
+      c.scale(scale, scale);
+      for (const skill of abilities) {
+        const i = ABILITY_ORDER.indexOf(skill.id);
+        c.save(); c.translate(54 * i, 0); slot(c, i, skill); c.restore();
+      }
+      c.restore();
+    }
+    if (this.age < 3.7) inscription(c, w, h, this.age, this.index, this.boss, this.boss ? undefined : powers[ABILITY_ORDER[this.index]][0]);
+  }
+}
+
+/** Single run above the game's DOM share link. Its bottom is at 84% of the
+ * viewport; leave room for the label to wrap on narrow portrait displays. */
+export function results(c: Ctx, w: number, h: number, run: RunView) {
+  const score = run.result ?? run, won = run.state === 'won';
+  const room = Math.max(1, h * 0.84 - (w < 460 ? 104 : 64));
+  const scale = Math.min(1.55, w / 385, room / 446);
+  c.save(); c.globalAlpha = 0.925; c.fillStyle = P.paper; c.fillRect(0, 0, w, h); c.globalAlpha = 1;
+  c.textAlign = 'center'; c.save(); c.translate(w / 2, room / 2); c.scale(scale, scale);
+  summit(c, 0, won ? -115 : -100, 1.05, won);
+  if (!won) c.translate(0, 15);
+  c.fillStyle = P.ink; c.font = `italic bold 65px ${script}`;
+  c.fillText(won ? 'Victory' : 'Defeated', 0, 34);
+  pull(c, -146, 45, 306, 4, P.scarfRed);
+  c.font = `bold 45px ${type}`; c.fillText(clock(score.time, true), 0, 102, 335);
+  c.font = `bold 22px ${type}`;
+  c.fillText(`${score.kills} ${score.kills === 1 ? 'kill' : 'kills'}   ·   ${score.bosses}/4 bosses defeated`, 0, 142, 350);
+  if (won) {
+    c.font = `italic bold 24px ${script}`; c.fillStyle = P.enemyRedDark;
+    c.fillText('No deaths', 0, 185);
+    pull(c, -93, 177, 34, 2.7, P.scarfRed); pull(c, 62, 177, 34, 2.7, P.scarfRed);
+  }
+  c.restore();
+  // Below the share link, independent of the height of the printed score.
+  c.translate(w / 2, h * 0.92);
+  const hint = Math.min(1.25, w / 325, h / 370); c.scale(hint, hint);
+  c.fillStyle = P.ink; c.font = `bold 18px ${type}`;
+  c.fillText('R   /   Space   /   Click    ·    New run', 0, 3, 300);
+  pull(c, -95, 14, 211, 2.7, P.scarfRed); c.restore();
+}

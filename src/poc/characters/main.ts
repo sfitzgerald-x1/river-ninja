@@ -6,6 +6,7 @@ import { createStage } from '../../core/three';
 import { InkPost } from '../../render/ink';
 import { InkCharacterRenderer } from '../../render/characters';
 import { contactWall, paper, shadows } from './paper';
+import { ascent, titles, studyHeight } from './ascent';
 import './style.css';
 
 const stage = createStage(),
@@ -41,6 +42,7 @@ const help = pocOverlay('Motion controls', [
   'Q / E pose · R circle · Space jump · Z / X charge · Tab pause',
   'G climb · J wall kick + dive · B archer · P phantom',
   'H heavy · I ink entry · K camp',
+  '4–7 bosses · 8 bandit · 9 abilities · T turntable · U slow charge',
 ]);
 help.querySelector('.hint')!.innerHTML = 'V: ink post · C: toggle guide　·　<a href="../index.html">All builds</a>';
 stage.onResize((w, h, dpr) => {
@@ -119,6 +121,26 @@ let running = false,
   start = 0,
   jump = -1;
 let study = '';
+let role = 0,
+  turn = false;
+function showcase(n: number, rotating = false) {
+  change(0);
+  role = n;
+  turn = rotating;
+  study = 'ascent';
+  focus = n === 5 ? 0 : n === 4 ? 1 : 2;
+  flip = orbit = 0;
+  zoom = 1;
+  pitch = 0.114;
+}
+function holdStudy() {
+  change(0);
+  study = 'hold';
+  focus = 0;
+  orbit = 1.16;
+  flip = 0;
+  zoom = 1;
+}
 function change(i: number) {
   study = '';
   select.selectedIndex = (i + states.length) % states.length;
@@ -152,6 +174,20 @@ document.querySelector('#prev')!.addEventListener('click', () => change(select.s
 window.addEventListener('keydown', (e) => {
   if (e.repeat && !['KeyX', 'KeyZ'].includes(e.code)) return;
   switch (e.code) {
+    case 'Digit4':
+    case 'Digit5':
+    case 'Digit6':
+    case 'Digit7':
+    case 'Digit8':
+    case 'Digit9':
+      showcase(Number(e.code.slice(-1)) - 4);
+      break;
+    case 'KeyT':
+      showcase(role, study !== 'ascent' || !turn);
+      break;
+    case 'KeyU':
+      holdStudy();
+      break;
     case 'KeyJ':
       change(0);
       study = 'kick';
@@ -416,6 +452,23 @@ function view(kind: CharacterKind, i: number): CharacterView {
     v.animTime = u < 1.27 ? u : u < 2.17 ? u - 1.27 : u < 2.48 ? u - 2.17 : u - 2.48;
     v.animProgress = v.animTime / (u < 1.27 ? 1.27 : u < 2.17 ? 0.9 : u < 2.48 ? 0.31 : 0.52);
   }
+  if (study === 'ascent') ascent(v, role, t, turn, flip);
+  if (study === 'hold') {
+    const cycle = t % 4,
+      spin = cycle >= 3.2;
+    v.yaw = flip;
+    v.aim = forwardFromYaw(v.yaw);
+    v.anim = spin ? 'chargeSpin' : 'chargeWindup';
+    v.animTime = spin ? cycle - 3.2 : cycle;
+    v.charge = Math.min(1, cycle / 0.7);
+    v.animProgress = spin ? Math.min(1, v.animTime / 0.55) : v.charge;
+    const walk = 1.15 * v.aim.z;
+    v.vel.z = spin ? 0 : walk;
+    v.pos.x = 0;
+    v.pos.z = Math.min(cycle, 3.2) * walk;
+    v.plantAt = spin ? 0.18 : undefined;
+    if (spin) v.pos.z += v.aim.z * 0.63 * (1 - (1 - Math.min(1, v.animTime / 0.1)) ** 2);
+  }
   return v;
 }
 const kinds: CharacterKind[] = ['player', 'ninja', 'shogun'];
@@ -455,7 +508,7 @@ function frame(now: number) {
     s.position.set(v.pos.x, 0, v.pos.z);
   }
   cast.sync(views, dt, time);
-  const release = (v: CharacterView) => (v.kind === 'player' ? 0.1 / 0.45 : 0);
+  const release = (v: CharacterView) => (v.boss === 'banditKing' ? 0.25 : v.kind === 'player' ? 0.1 / 0.45 : 0);
   const stars = views
     .filter((v) => v.anim === 'bowRelease' || (v.anim === 'throw' && v.animProgress >= release(v)))
     .map((v) => {
@@ -464,7 +517,7 @@ function frame(now: number) {
         d = archer ? 0.91 + v.animTime * 12 : 0.74 + (v.animProgress - release(v)) * 4;
       return {
         id: v.id,
-        kind: archer ? ('arrow' as const) : ('shuriken' as const),
+        kind: v.boss === 'banditKing' ? ('cleaver' as const) : archer ? ('arrow' as const) : ('shuriken' as const),
         owner: v.kind === 'player' ? ('player' as const) : ('enemy' as const),
         pos: { x: v.pos.x + d * f.x, y: archer ? 1.32 + d * f.y : 1, z: v.pos.z + d * f.z },
         vel: f,
@@ -484,22 +537,26 @@ function frame(now: number) {
     selected?.pos.z ?? 0,
   );
   if (study === 'kick') target.y = 1.06 + views[0].pos.y * 0.92;
+  const exhibit = study === 'ascent';
+  if (exhibit) target.y = 0.49 * studyHeight[role] + views[0].pos.y;
   camera.fov = 33;
   camera.updateProjectionMatrix();
   const distance =
-    (running
-      ? 5.97
-      : selected
-        ? study === 'heavy'
-          ? 8.53
-          : study === 'kick'
-            ? 7.44
-            : b
-              ? 8.27
-              : 5.42
-        : paired
-          ? 7.38
-          : 8.78) *
+    (exhibit
+      ? studyHeight[role] * 2.92
+      : running
+        ? 5.97
+        : selected
+          ? study === 'heavy'
+            ? 8.53
+            : study === 'kick'
+              ? 7.44
+              : b
+                ? 8.27
+                : 5.42
+          : paired
+            ? 7.38
+            : 8.78) *
     zoom *
     Math.max(1, (study === 'spawn' ? 1.5 : selected || paired ? 1.04 : 1.72) / camera.aspect);
   const angle =
@@ -537,12 +594,33 @@ function frame(now: number) {
       return;
     c.fillStyle = '#201e21';
     c.font = `${stage.width < 740 ? 16 : 24}px Georgia`;
-    c.fillText(study === 'heavy' ? 'Gate Samurai' : v.ninjaClass ? display(v.ninjaClass) : names[indices[i]], x, y);
+    c.fillText(
+      exhibit
+        ? titles[role]
+        : study === 'heavy'
+          ? 'Gate Samurai'
+          : v.ninjaClass
+            ? display(v.ninjaClass)
+            : names[indices[i]],
+      x,
+      y,
+    );
     c.fillStyle = '#ab2316';
     c.font = '11px system-ui';
     c.letterSpacing = '2px';
-    const action =
-      study === 'spawn'
+    const action = exhibit
+      ? turn
+        ? 'Turntable'
+        : v.exposed
+          ? 'Exposed'
+          : v.anim === 'levitate'
+            ? 'Ink Fire · charge'
+            : v.anim === 'cast'
+              ? 'Ink Fire · release'
+              : v.telegraph
+                ? `Windup · ${display(v.telegraph)}`
+                : display(v.anim)
+      : study === 'spawn'
         ? 'Ink entry'
         : study === 'heavy' && v.telegraph
           ? `Windup · ${v.telegraph === 'slash' ? 'shove' : v.telegraph}`
@@ -566,8 +644,27 @@ function frame(now: number) {
   });
   requestAnimationFrame(frame);
 }
+// Reproducible plates: ?study=5&tick=98 or ?study=U&tick=145. Replay
+// the cloth and plant clocks too, rather than seeking the skeleton alone.
+function openStudy() {
+  const query = new URLSearchParams(location.search);
+  const key = query.get('study');
+  if (key?.toUpperCase() === 'U') holdStudy();
+  else if (key && /^[4-9]$/.test(key)) showcase(Number(key) - 4, query.has('turn'));
+  else return;
+  const tick = Number(query.get('tick'));
+  if (!query.has('tick') || !Number.isInteger(tick) || tick < 0 || tick > 900) return;
+  for (let i = 0; i <= tick; i++) {
+    time = i / 60;
+    cast.sync([view(kinds[focus], focus)], 1 / 60, time);
+  }
+  pause();
+}
 cast.ready
-  ?.then(() => requestAnimationFrame(frame))
+  ?.then(() => {
+    openStudy();
+    requestAnimationFrame(frame);
+  })
   .catch((error) => {
     help.textContent = 'Could not load the UAL character models. Reload to try again.';
     console.error(error);
