@@ -35,9 +35,13 @@ export const GROVE_CONTROLS: P3[] = [
 export const TOLL_CONTROLS: P3[] = [[42, 4.8, -163], [42.6, 5.1, -157.5], [41.6, 5.5, -151.8], [38.5, 5.85, -147.2], [33.5, 6, -145], [26, 6, -145], [16, 6, -145]];
 /** The river from under the A1 bridge down the valley to the gate's water arch and the culvert behind it (5 m wide). */
 export const VALLEY_RIVER: P3[] = [
-  [28, 4.4, -152], [32, 4.3, -166], [37, 4.15, -180], [45, 4.0, -193], [54, 3.8, -203],
-  [62.4, 3.5, -210.0], // (iii) the ford
-  [70, 3.4, -216], [73, 3.3, -228], [72, 3.2, -242], [70, 3.1, -256], [70, 3.0, -266], [69, 2.9, -275], [62, 2.8, -282],
+  // THE BANDIT KING'S WADING REACH (cut 1, stage 1A): along the camp's east side the river runs 2.6 m under the camp's
+  // floor (surface 3.4), 0.4 m deep, against the pad's edge (x ≈ 16.5) — a riffle from (19, 6, −105) down to it
+  // (≤ 9°: no fall, no face) — and the valley's river below runs ≈ 1 m lower than before as far as z −275
+  [21.5, 3.4, -122], [21.5, 3.4, -140], [19, 3.4, -152], [20, 3.39, -158],
+  [32, 3.35, -166], [37, 3.3, -180], [45, 3.25, -193], [54, 3.2, -203],
+  [62.4, 3.15, -210.0], // (iii) the ford
+  [70, 3.1, -216], [73, 3.05, -228], [72, 3.0, -242], [70, 2.97, -256], [70, 2.94, -266], [69, 2.9, -275], [62, 2.8, -282],
   [53.35, 2.7, -277.8], // (ii) the stepping stones
   [44, 2.6, -282], [38, 2.5, -292], [36, 2.4, -302], [38, 2.3, -314], [44, 2.2, -326], [46, 2.1, -340], [48, 2.0, -352], [52, 1.85, -361.5],
   [58.23, 1.75, -363.56], // (i) the plank bridge — the river crosses the road square (west → east), not along it
@@ -126,7 +130,7 @@ export function ascent1ADraft(): AscentLayout {
   toll.points = catmullRom(TOLL_CONTROLS);
   // the river's tail after the A1 bridge runs down the valley beside the road
   const rp = L.river.points;
-  const k = rp.findIndex((p) => p[0] === 26 && p[2] === -140);
+  const k = rp.findIndex((p) => p[0] === 19 && p[2] === -105);
   L.river.points = [...rp.slice(0, k + 1), ...VALLEY_RIVER];
   for (const g of L.groups) if (g.stop === 'camp') g.at = [52, -259];
   // leg 4: the temple ground (DRAFT, above)
