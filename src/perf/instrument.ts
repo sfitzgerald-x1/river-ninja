@@ -30,6 +30,7 @@ export interface Captured {
   renderer: THREE.WebGLRenderer | null;
   scene: THREE.Scene | null;
   three: THREE.PerspectiveCamera | null;
+  post: InkPost | null;
   /** performance.now() when the player first stepped out of the ink swipe (the game is interactive) */
   spawnAt: number;
   /** performance.now() when the first frame rendered */
@@ -68,7 +69,7 @@ function wrap(proto: object, name: string, probe: Probe, ch: Channel): void {
 const PHYSICS = ['querySolids', 'isFree', 'groundHeight', 'zonesAt', 'inZone', 'waterAt', 'moveAndCollide', 'raycast', 'lineOfSight'];
 
 export function instrument(probe: Probe): Captured {
-  const cap: Captured = { sim: null, player: null, camera: null, renderer: null, scene: null, three: null, spawnAt: 0, firstFrameAt: 0, bootedAt: 0, invulnerable: false, driver: null,
+  const cap: Captured = { post: null, sim: null, player: null, camera: null, renderer: null, scene: null, three: null, spawnAt: 0, firstFrameAt: 0, bootedAt: 0, invulnerable: false, driver: null,
     driverError(e) {
       console.error('[perf] driver failed:', e);
       cap.driver = null;
@@ -199,6 +200,7 @@ export function instrument(probe: Probe): Captured {
   const origPost = InkPost.prototype.render;
   InkPost.prototype.render = function (this: InkPost, ...a: Parameters<InkPost['render']>) {
     sceneInPost = 0;
+    cap.post = this;
     const t0 = now();
     origPost.apply(this, a);
     probe.add('post', now() - t0 - sceneInPost);

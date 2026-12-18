@@ -13,6 +13,8 @@ import { Probe } from '../../perf/probe';
 import { buildReport, framesCsv, type PerfReport } from '../../perf/report';
 import { Rail, lookAround, type RailPoint } from '../../perf/route';
 import { stressFoliage } from '../../perf/stress';
+import { frames, warmUp } from '../../perf/warmup';
+import { InkCharacterRenderer } from '../../render/characters';
 
 const q = new URLSearchParams(location.search);
 const scripted = q.has('run');
@@ -21,9 +23,26 @@ const look = Number(q.get('look') ?? 1);
 const tail = Number(q.get('tail') ?? 2); // seconds held at the route's end
 const foliage = q.has('foliage') ? Number(q.get('foliage') || 1) : 0; // synthetic dense foliage (density knob)
 const levelName = q.get('level') === 'ascent' ? 'ascent' : 'valley';
+const warm = q.get('warm') === '1'; // the load-time GPU warm-up (src/perf/warmup.ts) before the player spawns
 
 const probe = new Probe();
 const cap = instrument(probe);
+if (warm) {
+  // what the game entry would do (diff proposed for src/game/main.ts): hold the spawn until the character models are
+  // in, let one sync build the actors, then warm every program + pipeline with one full draw
+  const init = InkCharacterRenderer.prototype.init;
+  InkCharacterRenderer.prototype.init = function (this: InkCharacterRenderer, scene) {
+    init.call(this, scene);
+    const ready = (this as { ready?: Promise<void> }).ready ?? Promise.resolve();
+    (this as { ready?: Promise<void> }).ready = ready.then(async () => {
+      await frames(2);
+      const { renderer, scene: sc, three, post } = cap;
+      if (!renderer || !sc || !three) return;
+      perf.warm = await warmUp(renderer, sc, three, () => (post ? post.render(renderer, sc, three, 0) : renderer.render(sc, three)));
+      probe.note(`warm-up ${perf.warm.ms.toFixed(0)} ms, +${perf.warm.programs} programs, ${perf.warm.objects} objects`);
+    });
+  };
+}
 const perf = {
   probe,
   cap,
@@ -33,6 +52,7 @@ const perf = {
   load: {} as Record<string, number>,
   csv: () => '',
   gpu: '',
+  warm: null as null | { ms: number; programs: number; objects: number },
   level: {} as { stress?: { added: number; byKind: Record<string, number> }; decor?: number; solids?: number; zones?: number; actors?: number; byKind?: Record<string, number> },
 };
 (window as unknown as { __perf: typeof perf }).__perf = perf;
