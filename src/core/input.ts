@@ -75,6 +75,9 @@ export class Input {
   private padDown = rec(false);
   private padMove: Vec2 = { x: 0, y: 0 };
   private padLook: Vec2 = { x: 0, y: 0 };
+  /** Virtual (touch) controls: set by the on-screen joystick / buttons layer (src/ui/touch). */
+  private touchDown = rec(false);
+  private touchMove: Vec2 = { x: 0, y: 0 };
   private lookAcc: Vec2 = { x: 0, y: 0 };
   /** Keyboard keys currently held, per action (KEYMAP). */
   private keyHeld: Record<Action, boolean> = rec(false);
@@ -190,6 +193,21 @@ export class Input {
     this.raw[a] = v;
   }
 
+  /**
+   * Virtual controls (mobile touch layer): which actions its buttons currently hold and the joystick vector
+   * (x = strafe right, y = forward, length ≤ 1). Merged with keyboard / gamepad in `sample()` exactly like a pad.
+   */
+  setVirtual(down: Partial<Record<Action, boolean>>, move: Vec2): void {
+    for (const a of ACTIONS) this.touchDown[a] = !!down[a];
+    this.touchMove = { x: move.x, y: move.y };
+  }
+  /** Add a camera look delta in pixels (touch-drag look), like mouse movement under pointer lock. */
+  addLook(dx: number, dy: number): void {
+    this.lookAcc.x += dx;
+    this.lookAcc.y += dy;
+    this.lastLookAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  }
+
   locked(): boolean {
     return typeof document !== 'undefined' && !!document.pointerLockElement;
   }
@@ -230,7 +248,7 @@ export class Input {
     const pressed = rec(false);
     const released = rec(false);
     for (const a of ACTIONS) {
-      const d = this.raw[a] || this.padDown[a];
+      const d = this.raw[a] || this.padDown[a] || this.touchDown[a];
       down[a] = d;
       pressed[a] = this.latchedPress[a] || (d && !this.prevDown[a]);
       released[a] = this.latchedRelease[a] || (!d && this.prevDown[a]);
@@ -251,7 +269,8 @@ export class Input {
     }
     const kx = (down.right ? 1 : 0) - (down.left ? 1 : 0);
     const ky = (down.forward ? 1 : 0) - (down.back ? 1 : 0);
-    let move = Math.hypot(this.padMove.x, this.padMove.y) > Math.hypot(kx, ky) ? { ...this.padMove } : { x: kx, y: ky };
+    let move: Vec2 = { x: kx, y: ky };
+    for (const m of [this.padMove, this.touchMove]) if (Math.hypot(m.x, m.y) > Math.hypot(move.x, move.y)) move = { ...m };
     const ml = Math.hypot(move.x, move.y);
     if (ml > 1) move = { x: move.x / ml, y: move.y / ml };
     const cam = this.camera;
