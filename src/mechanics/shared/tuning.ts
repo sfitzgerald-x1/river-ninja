@@ -754,6 +754,47 @@ export const ABILITY = {
   },
 } as const;
 
+/**
+ * KILL REWARDS (user: "Ink spill + finishers (heal, faster ability recharge, streak)" · "partial pips sound confusing …
+ * We should make this healing more worth the risk" · "I really like the kill streak idea" · regen: "Yes, no regen
+ * during fights" + "we need something in boss fights to give health back" → "Add the bleeding-boss rule (2 heals per
+ * fight)" · score: "streak kills count 1.5/2/3×, best streak shown" · the streak "Ends only when hit": "if I want to
+ * bring a streak into a boss fight, this is a good reason to handle the fodder before the boss"). Whole pips only.
+ */
+export const REWARD = {
+  // FINISHER: the attack button on a FINISHABLE enemy in front (isFinishable: fodder — blade, bandit, archer — while
+  // staggered, knocked down or launched; a HEAVY after a guard break at or below heavyHpFrac; never a boss, never
+  // anything that does not count as a kill). It kills outright. Assassination is unchanged and does not heal.
+  finisher: {
+    range: 2.2, // m, the soft-target cone in front
+    duration: 0.6, // s: the execution (anim 'finisher')
+    protect: 0.45, // s of protection from its start; the last 0.15 s are exposed
+    protectGap: 1.5, // s that must separate two PROTECTED finishers: one inside the gap still kills, without protection
+    heavyHpFrac: 0.5,
+  },
+  // INK SPILL: every kill by the player adds recharge to his abilities (seconds; × finisherMul for a finisher, × the
+  // streak's spillMul). Berserk: never while it is active, and at most berserkCap seconds off any one cooldown (it
+  // doubles attack rate: uncapped, kills made in Berserk would buy the next Berserk).
+  spill: { fire: 2, phase: 2, berserk: 1.5, berserkCap: 12, finisherMul: 2 },
+  // STREAK: consecutive kills without TAKING DAMAGE (a hit turned away by Berserk is not damage). It ends only when he
+  // is hit or dies — no timeout: it carries across a leg and into a boss fight. Index = tier 0…3.
+  streak: {
+    tiers: [3, 6, 10], // kills in hand for tier 1 / 2 / 3
+    weight: [1, 1.5, 2, 3], // a kill's score weight, by the tier BEFORE that kill (GameEvents.playerKill.weight)
+    spillMul: [1, 1.5, 2, 3],
+    finisherHeal: [1, 1, 2, 2], // pips a finisher heals
+    tier3FinishHpFrac: 0.5, // tier 3: any fodder at or below this health is finishable, staggered or not ("if testing shows mashers can't reach it")
+  },
+  // THE BLEEDING BOSS: each time a boss drops below a threshold he holds one more ink bead (CharacterView.inkBeads,
+  // at most thresholds.length, kept until taken). A sword hit by the player inside a BREAK THE PLAYER CAUSED (a broken
+  // cast, a poise break, a wall stun / teeter from a baited charge, a forced evade's exposed window) takes one: `heal`
+  // pips. Hits in ordinary recoveries never do.
+  boss: { thresholds: [2 / 3, 1 / 3], heal: 1 },
+  // REGENERATION (PLAYER.regen*) runs only while NO enemy is engaged with the player: none suspicious, searching, alert
+  // or fighting, and no boss fight active (a boss that has LOST an invisible player is still engaged).
+  regenOnlyUnengaged: true,
+} as const;
+
 /** Burning ground (shared/fire.ts). Fire never exists on water and never burns a body standing in water. */
 export const FIRE = {
   height: 1.8, // m above the patch that still burns (jump over a thin line of it)
