@@ -5,7 +5,7 @@ import { createInkMaterial } from '../ink';
 import type { Stem } from './stems';
 
 export interface Sapling {
-  kind: 'pine' | 'blossom' | 'maple';
+  kind: 'pine' | 'blossom' | 'maple' | 'summer';
   seed: number;
   stem: Stem;
   matrix: T.Matrix4;
@@ -15,7 +15,7 @@ export interface Sapling {
 export function cultivar(kind: Sapling['kind'], seed: number, height: number) {
   const h = Math.imul(seed ^ (seed >>> 16), 0x45d9f3b) >>> 0;
   if (kind === 'blossom') return `CherryBlossom_${1 + ((h >>> 6) % 5)}`;
-  if (kind === 'maple') return `Maple_${1 + ((h >>> 7) % 6)}`;
+  if (kind === 'maple' || kind === 'summer') return `${kind==='summer'?'Summer':'Maple'}_${1 + ((h >>> 7) % 6)}`;
   if (height >= 11) return `GiantPine_${1 + h % 3}`;
   if (h % 13 === 0) return `TwistedTree_${1 + h % 3}`;
   if (h % 7 === 0) return `CommonTree_${1 + h % 3}`;
@@ -78,26 +78,26 @@ export async function readForest() {
   }
   // Reuse decoded hardwoods. Only the leaf material differs — the branch
   // forks, pressure textures, alpha masks and packed geometry remain shared.
-  const autumn = new Set<T.Material>();
-  for (let i = 0; i < 6; i++) {
+  const seasonal = new Set<T.Material>();
+  for (const summer of [false,true]) for (let i = 0; i < 6; i++) {
     const source = `${i < 3 ? 'CommonTree' : 'TwistedTree'}_${i % 3 + 1}`;
-    variants.set(`Maple_${i + 1}`, variants.get(source)!.map(part => {
+    variants.set(`${summer?'Summer':'Maple'}_${i + 1}`, variants.get(source)!.map(part => {
       if (!(part.material instanceof T.MeshLambertMaterial) || !part.material.alphaTest) return part;
-      const material = createInkMaterial({ color: i % 2 ? '#ed4420' : '#ffae2f',
-        side: T.DoubleSide, scale: 9, strength: 1.24, nature: 'maple' });
+      const material = createInkMaterial({ color: summer ? '#6e963d' : i % 2 ? '#ed4420' : '#ffae2f',
+        side: T.DoubleSide, scale: 9, strength: 1.24, nature: summer?'summer':'maple' });
       material.map = part.material.map;
       material.alphaTest = part.material.alphaTest;
       material.shadowSide = T.DoubleSide;
-      autumn.add(material);
+      seasonal.add(material);
       return { geometry: part.geometry, material };
     }));
   }
   for (const m of surfaces.keys()) m.dispose();
   return { variants, dispose() {
-    for (const [name, parts] of variants) if (!name.startsWith('Maple_')) {
+    for (const [name, parts] of variants) if (!name.startsWith('Maple_') && !name.startsWith('Summer_')) {
       for (const part of parts) part.geometry.dispose();
     }
-    for (const m of autumn) m.dispose();
+    for (const m of seasonal) m.dispose();
     for (const m of surfaces.values()) m.dispose();
     for (const map of images) {
       map.dispose();

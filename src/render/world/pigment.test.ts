@@ -5,9 +5,22 @@ import { makeTestLevel } from '../../core/testLevel';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { ground, riverMeshes } from './pigment';
 import { terrainTiles } from './tiles';
+import { snowBand } from './snow';
+import { snowAt } from '../../core/snow';
 
 // Geometry tests need no WebGL or canvas and protect the renderer → physics alignment.
 describe('ink terrain', () => {
+  it('matches core accumulation for ground and bamboo, including invalid or absent bands',()=>{
+    const level=makeTestLevel(),b=level.backdrop;
+    for(const snow of [undefined,{line:0,full:0},{line:0,full:NaN},{line:30,full:22}]) {
+      b.snow=snow;
+      expect(snowBand(b)).toBeUndefined();
+    }
+    b.snow={line:47,full:58};
+    const band=snowBand(b)!;
+    for(const h of [0,47,49,52.5,57,58,90])
+      expect(T.MathUtils.clamp((h-band.x)*band.y,0,1)).toBeCloseTo(snowAt(level,h));
+  });
   it('preserves row-major heights, origin, spacing and up-facing normals', () => {
     const data = terrainFromFn(-12, 14, 3, 4, 5, (x, z) => x * .2 + z * .11);
     const { geometry: g } = ground(data, new T.MeshBasicMaterial());
