@@ -119,6 +119,8 @@ export interface RayHit {
  *  valley (seed 1): densest-forest moveAndCollide 12.77 → 1.71 ms / 1,000 steps (same 452 contacts), 20k mixed 3–30 m
  *  raycasts 64.2 → 59.5 ms (same 7,715 hits), world build ≈ 0.4 ms either way. */
 const CELL = 4;
+/** Zone broad-phase cell (m): zones are few and large (rivers, groves, arenas) next to thousands of solids. */
+const ZONE_CELL = 8;
 const EPS = 0.001;
 /** Max distance per collision sub-step (prevents tunnelling at parkour speeds). */
 const MAX_STEP = 0.2;
@@ -223,12 +225,69 @@ export class PhysicsWorld {
     return { y: best, solid };
   }
 
+  /** Zones overlapping `b` (optionally of one kind), in level order. Broad-phase: an 8 m grid of zone indices, rebuilt
+   *  lazily whenever `level.zones` is replaced or changes length (the ascent has ≈ 1,080 zones; a linear scan per query
+   *  per actor per step showed). To edit a zone's bounds or reorder zones at runtime, REPLACE `level.zones` with a new
+   *  array (in-place edits of the same length are not seen by the grid). */
   zonesAt(b: Box3, kind?: ZoneKind): Zone[] {
-    return this.level.zones.filter((z) => (kind === undefined || z.kind === kind) && boxesOverlap(z.box, b));
+    const zs = this.level.zones;
+    const out: Zone[] = [];
+    for (const i of this.zoneCandidates(b)) {
+      const z = zs[i];
+      if ((kind === undefined || z.kind === kind) && boxesOverlap(z.box, b)) out.push(z);
+    }
+    return out;
   }
   inZone(b: Box3, kind: ZoneKind): boolean {
-    for (const z of this.level.zones) if (z.kind === kind && boxesOverlap(z.box, b)) return true;
+    const zs = this.level.zones;
+    for (const i of this.zoneCandidates(b)) if (zs[i].kind === kind && boxesOverlap(zs[i].box, b)) return true;
     return false;
+  }
+
+  private zoneGrid = new Map<number, number[]>();
+  private zoneGridOf: Zone[] | null = null;
+  private zoneGridLen = -1;
+  private zoneMarks: Uint32Array = new Uint32Array(0);
+  private zoneStamp = 0;
+
+  /** Indices of zones whose grid cells the box touches, ascending (level order), each once. */
+  private zoneCandidates(b: Box3): number[] {
+    const zs = this.level.zones;
+    if (this.zoneGridOf !== zs || this.zoneGridLen !== zs.length) {
+      this.zoneGrid.clear();
+      for (let i = 0; i < zs.length; i++) {
+        const zb = zs[i].box;
+        for (let cx = Math.floor(zb.min.x / ZONE_CELL); cx <= Math.floor(zb.max.x / ZONE_CELL); cx++)
+          for (let cz = Math.floor(zb.min.z / ZONE_CELL); cz <= Math.floor(zb.max.z / ZONE_CELL); cz++) {
+            const k = this.key(cx, cz);
+            let arr = this.zoneGrid.get(k);
+            if (!arr) this.zoneGrid.set(k, (arr = []));
+            arr.push(i);
+          }
+      }
+      this.zoneGridOf = zs;
+      this.zoneGridLen = zs.length;
+      this.zoneMarks = new Uint32Array(zs.length);
+      this.zoneStamp = 0;
+    }
+    if (this.zoneStamp === 0xffffffff) {
+      this.zoneMarks.fill(0); // Uint32Array marks would truncate a larger stamp: wrap around safely
+      this.zoneStamp = 0;
+    }
+    const st = ++this.zoneStamp;
+    const out: number[] = [];
+    for (let cx = Math.floor(b.min.x / ZONE_CELL); cx <= Math.floor(b.max.x / ZONE_CELL); cx++)
+      for (let cz = Math.floor(b.min.z / ZONE_CELL); cz <= Math.floor(b.max.z / ZONE_CELL); cz++) {
+        const arr = this.zoneGrid.get(this.key(cx, cz));
+        if (!arr) continue;
+        for (const i of arr) {
+          if (this.zoneMarks[i] === st) continue;
+          this.zoneMarks[i] = st;
+          out.push(i);
+        }
+      }
+    if (out.length > 1) out.sort((p, q) => p - q);
+    return out;
   }
 
   /** Water at x/z: surface height and depth (surface − terrain), or null when not in a river. */
