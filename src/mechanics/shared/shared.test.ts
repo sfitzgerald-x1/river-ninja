@@ -1044,3 +1044,44 @@ describe('anyEngaged (regeneration only out of combat)', () => {
     expect(anyEngaged(ctx(), p)).toBe(false); // the dead do not count
   });
 });
+
+describe('MOTOR_REACH with Phase: two air steps add distance, never height', () => {
+  it('airReachPhase: beyond the plain air reach at every rise; max ≥ comfort; safe between grid points', async () => {
+    const { airReach, airReachPhase, MOTOR_REACH, AIR_REACH_PHASE_MAX, AIR_REACH_MAX } = await import('./motorReach');
+    expect(AIR_REACH_PHASE_MAX).toBe(Math.max(...MOTOR_REACH.airPhase.maxSolid));
+    expect(AIR_REACH_PHASE_MAX).toBeGreaterThan(AIR_REACH_MAX + 9);
+    for (const rise of MOTOR_REACH.airPhase.rise) {
+      expect(airReachPhase(rise, 'solid', 'max')).toBeGreaterThan(airReach(2, rise, 'solid', 'max') + 9);
+      for (const onto of ['solid', 'terrain'] as const) expect(airReachPhase(rise, onto, 'max')).toBeGreaterThanOrEqual(airReachPhase(rise, onto, 'comfort'));
+    }
+    expect(airReachPhase(0, 'solid', 'max')).toBe(34.99);
+    expect(airReachPhase(0.5, 'solid', 'max')).toBe(34.99); // between 0 and 1: the lower rise's (larger) reach
+    expect(airReachPhase(0.5, 'solid', 'comfort')).toBeLessThanOrEqual(28.8); // …and a lower bound for a parkour line
+    expect(airReachPhase(4.5, 'solid', 'max')).toBe(0);
+    expect(airReachPhase(4, 'terrain', 'max')).toBe(0); // terrain 4 m up is never reached, with or without steps
+    expect(airReachPhase(-6, 'solid', 'max')).toBeGreaterThan(37.91);
+    expect(airReachPhase(-6, 'solid', 'comfort')).toBe(26.4);
+  });
+  it('lipReachPhase: launch + 6.7 m at most; an 8.2 m line is safe from its foot, not from a deck 2 m up within 20 m', async () => {
+    const { lipReachPhase, lipReach, LINE_TOP_MARGIN, MOTOR_REACH } = await import('./motorReach');
+    const L = MOTOR_REACH.lipPhase;
+    for (let r = 0; r < L.launch.length; r++) for (const v of L.top[r]) if (Number.isFinite(v)) expect(v).toBeLessThanOrEqual(Math.max(L.launch[r], 0) + 6.7 + 1e-9); // from below the foot he can first reach the foot's own ground
+    // from the foot (launch 0): never above the plain vertical rule
+    for (const d of [0, 3, 8, 12, 18, 24, 33]) expect(lipReachPhase(0, d)).toBeLessThanOrEqual(6.7);
+    expect(8.2).toBeGreaterThan(lipReachPhase(0, 0) + LINE_TOP_MARGIN);
+    expect(8.2).toBeGreaterThan(lipReachPhase(-3, 12) + LINE_TOP_MARGIN);
+    // from a deck 2 m up: unsafe out to 20 m (8.57 at 20 m), safe again from 25 m (7.05 + 0.8 < 8.2)
+    expect(lipReachPhase(2, 18)).toBeGreaterThan(8.2 - LINE_TOP_MARGIN);
+    expect(lipReachPhase(2, 20)).toBe(8.57);
+    expect(8.2).toBeGreaterThan(lipReachPhase(2, 25) + LINE_TOP_MARGIN);
+    // farther than the plain reach holds: at 20 m plain = launch + 3.93, with Phase launch + 6.57
+    expect(lipReachPhase(0, 20)).toBeGreaterThan(lipReach(20) + 2);
+    // conservative between rows and beyond the table
+    expect(lipReachPhase(1, 10)).toBe(lipReachPhase(2, 10));
+    expect(lipReachPhase(-3, 10)).toBe(5.87); // not monotone below the foot: the larger of the −4 and −2 rows
+    expect(lipReachPhase(8, 10)).toBeCloseTo(lipReachPhase(6, 10) + 2, 9);
+    expect(lipReachPhase(-9, 10)).toBe(lipReachPhase(-4, 10));
+    expect(lipReachPhase(0, 40)).toBe(-Infinity);
+    expect(lipReachPhase(-4, 36)).toBe(-Infinity);
+  });
+});
