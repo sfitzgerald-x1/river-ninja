@@ -1407,13 +1407,44 @@ describe('a posted lookout and distractions', () => {
     for (const g of gaps) expect(g).toBeGreaterThanOrEqual(a.scanCycle() - FIXED_DT - 1e-6);
   });
 
-  it('B1: footstep / sprint noise never starts a distraction dwell for a posted lookout (it looks toward the sound the usual way)', () => {
+  /** Seconds of SCAN actually performed (unaware at its post, scanning) — the lookout's own scan clock. */
+  const scanClock = (a: ArcherActor) => (a as unknown as { watchT: number }).watchT;
+
+  it("B1': sustained sprint noise for 60 s (behind a wall, every step): one bounded look per episode, then a full scan — turned toward the noise ≤ 25 % of the time", () => {
     const { w, a } = posted();
-    for (let k = 0; k < 20; k++) {
-      a.notice(w.ctx(), at(4, 0, 10), 'noise');
-      w.run(0.5);
-      expect((a as unknown as { distractUntil: number }).distractUntil).toBe(-Infinity);
-    }
+    let looking = 0;
+    w.run(60, () => {
+      a.notice(w.ctx(), at(8, 0, 12), 'noise'); // footsteps / sprint every step
+      return w.input();
+    }, () => {
+      if (a.awareness() === 'suspicious') looking += FIXED_DT;
+    });
+    console.log(`B1' sprint noise: turned toward it ${looking.toFixed(2)} of 60 s (${((100 * looking) / 60).toFixed(1)} %)`);
+    expect(looking).toBeLessThanOrEqual(0.25 * 60);
+    expect((a as unknown as { distractUntil: number }).distractUntil <= w.sim.time + ARCHER_AI.noiseLook).toBe(true); // never an impact-length dwell
+  });
+
+  it("B1': mixed — after an impact dwell, sprint noise cannot overwrite it and a second impact is refused until a FULL scan has been performed", () => {
+    const { w, a } = posted();
+    const starts: { t: number; scan: number }[] = [];
+    const ends: { t: number; scan: number }[] = [];
+    let was = false;
+    w.run(60, () => {
+      a.notice(w.ctx(), at(8, 0, 12), 'noise'); // sprint noise every step
+      impact(a, at(-6, 0, 12)); // and an impact every step
+      return w.input();
+    }, () => {
+      const imp = (a as unknown as { lookKind: string }).lookKind === 'impact' && a.awareness() === 'suspicious';
+      if (imp && !was) starts.push({ t: w.sim.time, scan: scanClock(a) });
+      if (!imp && was) ends.push({ t: w.sim.time, scan: scanClock(a) });
+      was = imp;
+      // the impact target is never replaced by the sprint noise while the impact look runs
+      if (imp) expect(distXZ((a as unknown as { stim: Vec3 }).stim, at(-6, 0, 12))).toBeLessThan(1e-6);
+    });
+    const scanned = starts.slice(1).map((s0, i) => s0.scan - ends[i].scan);
+    console.log(`B1' mixed: ${starts.length} impact looks; scan performed between them ${scanned.map((x) => x.toFixed(2)).join(' / ')} s (cycle ${a.scanCycle().toFixed(1)} s)`);
+    expect(starts.length).toBeGreaterThanOrEqual(1);
+    for (const x of scanned) expect(x).toBeGreaterThanOrEqual(a.scanCycle() - FIXED_DT - 1e-6);
   });
 });
 
@@ -1491,6 +1522,36 @@ describe('launch safety (B3, S2)', () => {
     console.log(`B3: head reached ${top.toFixed(2)} m under a kill volume at 5.65 m; alive ${a.alive()}`);
     expect(a.alive()).toBe(true);
     expect(top).toBeLessThanOrEqual(5.65 + 0.05);
+  });
+
+  it("B3': launched beside an elevated kill volume, an airborne blade overlapping it on the safe side: separation never pushes it into the volume", () => {
+    const level = flatLevel([], [{ id: 7985, kind: 'killVolume', box: box3(0.45, 1.0, -3, 4, 4, 3) }]);
+    const w = arena([archerSpawn(998, at(0, 0, 0), PI), bladeSpawn(999, at(-3, 0, 0), 0)], at(-10, 0, -10), { level, player: 'stub' });
+    w.run(0.2);
+    const a = w.archers[0];
+    const b = w.blades[0];
+    deliverHit(w.ctx(), a, { ...makeHit(w.player, a, { kind: 'swipe', damage: 3, knockback: 1, heavy: true }), launch: LAUNCH.vy } as never);
+    let entered = 0;
+    w.run(1.2, undefined, () => {
+      // the blade overlaps it from the safe (−x) side, in the air beside it
+      b.pos = { x: a.pos.x - 0.3, y: a.pos.y, z: a.pos.z };
+      if (hazardAt(w.sim.physics, a.pos)) entered++;
+    });
+    console.log(`B3': steps inside the kill volume ${entered}; alive ${a.alive()}; final x ${a.pos.x.toFixed(2)}`);
+    expect(entered).toBe(0);
+    expect(a.alive()).toBe(true);
+  });
+
+  it("S': a leg sweep on an AIRBORNE archer is an ordinary flinch: no knockdown, its fall speed kept", () => {
+    const w = arena([archerSpawn(1000, at(0, 6, 6), PI)], at(0, 0, 0), { player: 'stub' });
+    const a = w.archers[0];
+    w.step();
+    w.run(0.3);
+    const vy = a.vel.y;
+    expect(vy).toBeLessThan(0);
+    deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'legSweep', damage: 2, knockback: 2 }));
+    expect(a.knockdown().state).toBeNull();
+    expect(a.vel.y).toBeLessThanOrEqual(vy + 1e-9);
   });
 
   it('S2: a first launcher hit on an archer that is already FALLING does not reverse its fall', () => {

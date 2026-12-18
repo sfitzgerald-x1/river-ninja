@@ -66,6 +66,7 @@ export const ARCHER_AI = {
   // --- positioning ---
   replan: 0.4, // s between position searches
   flankMinRange: 9, // m: the closest a flank move after two sight-aborted draws goes (ARCHER has no minRange key)
+  noiseLook: 3, // s a posted lookout looks toward ordinary noise (footsteps, a sprint, a landing): one bounded look per episode
   postRadius: 2.5, // m (horizontal) round its anchor: a posted lookout's roaming disc (∩ its connected surface)
   postSurfaceDy: 0.2, // m: a posted lookout's post surface (|ground − post height| within this). ASSUMES posts are authored on LEVEL surfaces (platforms, wall-walks, towers) — a world-validator rule; on a sloped post this band confines it to ≈ 1 m
   flankMemory: 20, // s a tried flank point is not tried again (same last-known point)
@@ -198,7 +199,9 @@ export class ArcherActor implements EnemyActor {
   /** A posted lookout's distraction dwell: until when it looks, how often it restarted, when it may be distracted again. */
   private distractUntil = -Infinity;
   private distractRestarts = 0;
-  private distractImmuneUntil = -Infinity;
+  /** Seconds of actual scanning still owed before a new look episode is accepted. */
+  private scanOwed = 0;
+  private lookKind: 'impact' | 'noise' = 'impact';
   /** Routes its post covers (lookout scan + extended sight toward them while unaware). */
   private watch: Vec3[] = [];
   private watchT = 0;
@@ -415,7 +418,7 @@ export class ArcherActor implements EnemyActor {
   private expireDistraction(ctx: SimContext): void {
     if (this.distractUntil === -Infinity || ctx.time < this.distractUntil) return;
     this.distractUntil = -Infinity;
-    this.distractImmuneUntil = ctx.time + this.scanCycle();
+    this.scanOwed = this.scanCycle(); // measured in scan PROGRESS, not wall time
     if (this.aware === 'suspicious') this.becomeUnaware(ctx);
   }
   /** `impact`: the noise is a thrown projectile's landing (a distraction); footsteps / sprint / landings are not. */
@@ -423,13 +426,25 @@ export class ArcherActor implements EnemyActor {
     // a POSTED lookout and a DISTRACTION (a thrown projectile's impact only): it turns and LOOKS at it for distractDwell,
     // without walking; a second one during the dwell restarts it at most once; then a full scan sweep before another.
     // Other noise (footsteps, a sprint, a landing) makes it suspicious the usual way: it looks toward the sound's source.
-    if (this.watch.length && reason === 'noise' && impact) {
-      if (ctx.time < this.distractImmuneUntil) return;
-      if (this.aware === 'suspicious' && this.distractUntil > ctx.time) {
-        if (this.distractRestarts >= 1) return;
-        this.distractRestarts++;
-      } else this.distractRestarts = 0;
-      this.distractUntil = ctx.time + ARCHER.distractDwell;
+    if (this.watch.length && reason === 'noise') {
+      this.expireDistraction(ctx); // noise can arrive outside update (notice): a look that is over arms its scan first
+      // ONE bounded look per episode; a new episode only after a full scan has actually been PERFORMED (scan progress)
+      const active = this.aware === 'suspicious' && this.distractUntil > ctx.time;
+      if (!impact) {
+        // ordinary noise (footsteps, a sprint, a landing): one bounded look toward the sound — never over an active look
+        if (active || this.scanOwed > 0) return;
+        this.lookKind = 'noise';
+        this.distractRestarts = 1; // a noise look never restarts
+        this.distractUntil = ctx.time + ARCHER_AI.noiseLook;
+      } else {
+        if (this.scanOwed > 0) return;
+        if (active && this.lookKind === 'impact') {
+          if (this.distractRestarts >= 1) return;
+          this.distractRestarts++;
+        } else this.distractRestarts = 0;
+        this.lookKind = 'impact';
+        this.distractUntil = ctx.time + ARCHER.distractDwell;
+      }
       this.stim = { ...at };
       this.wantYaw = yawToward(this.pos, at);
       this.returning = false;
@@ -527,7 +542,7 @@ export class ArcherActor implements EnemyActor {
       this.releaseMelee();
       this.unland('jab');
       this.vel = { x: hit.knockback.x * 0.2, y: launchOf(hit), z: hit.knockback.z * 0.2 };
-    } else if (hit.kind === 'legSweep' && this.downImmune <= 0) {
+    } else if (hit.kind === 'legSweep' && this.downImmune <= 0 && this.grounded) {
       // the slide attack's leg cut: KNOCKED DOWN — on the ground, then getting up; cannot act; pending attacks and
       // tokens released (arrows already loosed keep their landing reservations)
       this.react = 'down';
@@ -833,6 +848,7 @@ export class ArcherActor implements EnemyActor {
       if (!this.sitting && this.watch.length) {
         // lookout scan: its post yaw (postDwell), then each watched direction (watchDwell), in turn
         this.watchT += ctx.dt;
+        this.scanOwed = Math.max(0, this.scanOwed - ctx.dt);
         const y = this.scanYaw();
         if (y !== null) this.wantYaw = y;
       }
@@ -1631,7 +1647,10 @@ export class ArcherActor implements EnemyActor {
     }
     if (!this.dead) {
       const before = { ...this.pos };
+      const wasInHazard = hazardAt(ctx.physics, before);
       applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
+      // the forced-move rule for separation pushes too (airborne or not): never into a hazard it was not already in
+      if (!wasInHazard && (this.pos.x !== before.x || this.pos.z !== before.z || this.pos.y !== before.y) && hazardAt(ctx.physics, this.pos)) this.pos = before;
       if ((this.pos.x !== before.x || this.pos.z !== before.z) && !this.footingOk(ctx.physics, this.pos.x, this.pos.z) && this.footingOk(ctx.physics, before.x, before.z)) this.pos = before;
       // never off its surface: not by steering, not by a knockback, not by a push
       if (this.vel.x !== 0 || this.vel.z !== 0) {
