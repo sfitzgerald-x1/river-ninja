@@ -84,7 +84,6 @@ export const EMPRESS_AI = {
   landGlide: 12, // m/s she glides toward a slid landing while she comes down
   landClear: 0.2, // m kept between her body and another's when she lands
   stuckDash: 1.0, // s without progress toward her band → she dashes out / hops
-  cut2Gap: 0.35, // s between the two cuts (≥ 21 frames; shared twoCut.gap is 0.3)
   cutCommit: 0.6, // fraction of a cut's tell after which it is committed (stops tracking)
   castCommit: 0.25, // s before the release a cast is committed (telegraphCommitted)
 } as const;
@@ -718,6 +717,12 @@ export class EmpressActor implements BossActor {
       }
       case 'move':
         this.behave(ctx);
+        // a levitation starts rising on the step it is decided (the view's vel.y > 0 from its first frame)
+        if ((this.act as Act) === 'rise') {
+          this.actT = ctx.dt;
+          kinematic = true;
+          this.castStep(ctx);
+        }
         break;
       case 'hover':
         kinematic = this.hover(ctx);
@@ -914,6 +919,7 @@ export class EmpressActor implements BossActor {
       this.vel = { x: 0, y: 0, z: 0 };
       this.supportY = this.baseY;
       this.grounded = true;
+      ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: this.descendFrom * 2 / EMPRESS_AI.descend });
       this.setAct('recover');
     }
   }
@@ -1436,10 +1442,10 @@ export class EmpressActor implements BossActor {
     const o: FirePathOptions = { rect: this.courtRect, cell: EMPRESS_AI.firePathCell, candidates: discs.map((d) => ({ pos: d.pos, radius: d.r })) };
     const inNew = (q: Vec3) => discs.some((d) => Math.hypot(q.x - d.pos.x, q.z - d.pos.z) <= d.r + 0.35);
     const inFire = (q: Vec3) => inNew(q) || this.fire!.burns(ctx, q, 'player');
-    // where she is reached: under / beside her — or, when that spot itself lies in the new fire (he stands under her
-    // hover and her bolts land round them both), the edge of that fire next to her
+    // where she is reached: under / beside her — or, when that spot itself burns (her bolts landed round them both, or
+    // she stands in her own patch), the edge of that fire next to her
     const at = this.reachPoint(ctx, P);
-    const goals = inNew(at) ? this.escapePoints(ctx, at, inFire) : [at];
+    const goals = inFire(at) ? this.escapePoints(ctx, at, inFire) : [at];
     if (!goals.length) return false;
     // he is not in the new fire: one flood from where he stands (his own burning ground may be walked out of)
     if (!inNew(P)) {
@@ -1522,12 +1528,17 @@ export class EmpressActor implements BossActor {
     }
     this.levTarget = h;
     this.charge = charge;
+    this.recast = false;
+    this.riseDone = false;
     this.setAct('rise');
-    // (the release is committed one step after the charge completes, B4: the tell lasts until then)
-    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration: EMPRESS.levitate.rise + charge + FIXED_DT });
+    // the rise starts this step; the release is committed one step after the charge completes (B4): rise + charge
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration: EMPRESS.levitate.rise + charge });
     return true;
   }
   private levTarget = 0;
+  /** Phase two: the levitation's second pattern is charging (its `charge` restarts from 0). */
+  private recast = false;
+  private riseDone = false;
   /** The hover height she descends from (the descent's ease starts there). */
   private descendFrom = 0;
   private charge = 0;
@@ -1540,13 +1551,20 @@ export class EmpressActor implements BossActor {
 
   private castStep(ctx: SimContext): void {
     const lev = EMPRESS.levitate;
+    // the frame the rise completes is still a RISING frame (vel.y > 0); the hold starts on the next (its clock as if it
+    // had begun at the completion, so the release timing is unchanged)
+    if (this.act === 'rise' && this.riseDone) {
+      this.riseDone = false;
+      this.setAct('charge');
+      this.actT = ctx.dt;
+    }
     if (this.act === 'rise') {
       const t = clamp(this.actT / lev.rise, 0, 1);
       const want = this.levTarget * (1 - (1 - t) * (1 - t));
       // swept per step: a body / solid moved over her stops the rise where she is (she hovers lower)
       if (this.bodyFree(ctx, { x: this.pos.x, y: this.baseY + want, z: this.pos.z }, 0)) this.levH = want;
       else this.levTarget = this.levH;
-      if (t >= 1 - 1e-9) this.setAct('charge');
+      if (t >= 1 - 1e-9) this.riseDone = true;
     } else if (this.act === 'charge') {
       // she tracks him while he is in her court (a player outside it is not a target for her line / ring)
       if (this.castTarget && this.perceived && this.insideCourt(this.perceived, 0)) this.castTarget = { ...this.perceived };
@@ -1565,6 +1583,8 @@ export class EmpressActor implements BossActor {
           this.castCd = 1.0;
           this.descendFrom = this.levH;
           this.setAct('descend');
+          this.descendStep(ctx);
+          return;
         } else if (!blocked) {
           if (late > 1e-9) this.stats.releaseHeld++;
           this.pendingRelease = { pat: this.castQueue.shift()!, P: { ...(this.castTarget ?? this.pos) } };
@@ -1582,6 +1602,7 @@ export class EmpressActor implements BossActor {
             if (this.mayLand('cast', at - 0.05, at + 0.05)) {
               this.land('cast', at - 0.05, at + 0.05);
               this.charge = 0.4;
+              this.recast = true;
               this.setAct('charge');
               return;
             }
@@ -1592,10 +1613,14 @@ export class EmpressActor implements BossActor {
         this.castsDone++;
         this.descendFrom = this.levH;
         this.setAct('descend');
+        this.descendStep(ctx); // the descent's first frame already moves down (the view's vel.y < 0)
+        return;
       }
     }
+    // the view's vel.y is truthful (the renderer tells rise / hold apart by its sign): > 0 rising, 0 holding
+    const y0 = this.pos.y;
     this.pos.y = this.baseY + this.levH;
-    this.vel = { x: 0, y: 0, z: 0 };
+    this.vel = { x: 0, y: (this.pos.y - y0) / ctx.dt, z: 0 };
   }
 
   /** B4: the release decided last step goes out now — unless the cast was broken / cancelled in between. */
@@ -1762,9 +1787,9 @@ export class EmpressActor implements BossActor {
     return true;
   }
 
-  /** (a) the second cut follows ≥ 21 frames after the first (its own tell in between). */
+  /** (a) the second cut follows EMPRESS.twoCut.gap (0.35 s, ≥ 21 frames) after the first, its own tell in between. */
   private cutGap(): number {
-    return Math.max(EMPRESS.twoCut.gap, EMPRESS_AI.cut2Gap);
+    return EMPRESS.twoCut.gap;
   }
   private cutStep(ctx: SimContext): void {
     const due = this.cutsLeft === 2 ? EMPRESS.twoCut.telegraph : EMPRESS.twoCut.telegraph + this.cutGap();
@@ -1798,6 +1823,7 @@ export class EmpressActor implements BossActor {
       if (this.levH > 0) {
         this.descendFrom = this.levH;
         this.setAct('descend');
+        this.descendStep(ctx);
         return true;
       }
       this.setAct('move');
@@ -2028,7 +2054,7 @@ export class EmpressActor implements BossActor {
       case 'cast':
         return 'cast';
       case 'descend':
-        return 'fall';
+        return 'levitate'; // the NORMAL descent is controlled flight ('fall' is only the broken cast's drop)
       case 'recover':
       case 'cutRecover':
         return 'recover';
@@ -2050,6 +2076,21 @@ export class EmpressActor implements BossActor {
         return sp > 5 ? 'run' : sp > 0.4 ? 'walk' : 'idle';
       }
     }
+  }
+
+  /**
+   * E6.1 — CharacterView.charge for her cast: rises from 0 over the rise + hold of the levitation and reaches 1 at the
+   * release (held at 1 while R2 holds the release); a phase-two recast restarts it from 0 over its own short charge; 0 in
+   * every other state (the descent included).
+   */
+  private castCharge(): number {
+    const rise = EMPRESS.levitate.rise;
+    if (this.act === 'rise') return clamp(this.actT / (rise + this.charge), 0, 1);
+    if (this.act === 'charge') {
+      if (this.pendingRelease || this.actT >= this.charge - 1e-9) return 1;
+      return this.recast ? clamp(this.actT / Math.max(0.01, this.charge), 0, 1) : clamp((rise + this.actT) / (rise + this.charge), 0, 1);
+    }
+    return 0;
   }
 
   private updateAnim(dt: number): void {
@@ -2078,8 +2119,8 @@ export class EmpressActor implements BossActor {
       animTime: this.animTime,
       animProgress: this.progress(),
       comboIndex: this.act === 'cutTell' ? 2 - this.cutsLeft : 0,
-      charge: this.act === 'charge' ? clamp(this.actT / Math.max(0.01, this.charge), 0, 1) : 0,
-      grounded: this.grounded && !this.levitating(),
+      charge: this.castCharge(),
+      grounded: this.grounded && !this.levitating() && this.act !== 'descend' && this.act !== 'hover',
       wallNormal: null,
       climbDir: null,
       height: H,
