@@ -295,7 +295,11 @@ export class NinjaActor implements EnemyActor {
   ambushPhase(): 'hidden' | 'found' | 'rise' | 'none' {
     return this.lurking ? (this.found ? 'found' : 'hidden') : this.riseFrames > 0 ? 'rise' : 'none';
   }
-  private respawned = false;
+  /** E-RESUME: a playerDied / playerRespawn was heard (set by the event; the next update stands down). */
+  private standDownPending = false;
+  /** E-RESUME: a sprung, unresolved ambusher walking back to its hide; it lies in wait again on arrival. */
+  private rearm = false;
+
   private listening = false;
   private unlisten: (() => void) | null = null;
   /** Id of the (living) player actor this ninja is fighting (view().targetId while alert). */
@@ -646,6 +650,52 @@ export class NinjaActor implements EnemyActor {
   }
 
   /**
+   * E-RESUME (playerDied, and the game's resume / a reload: playerRespawn): the encounter is over. Every attack is
+   * dropped (a knockdown / launch in progress still completes — it is a reaction), every token, slot and pursuit route
+   * released, its shurikens in flight removed, its knowledge of the player forgotten (meter 0: a second approach is a
+   * fresh detection), the bodies it could see counted as known (no new alarm from them), and it walks home unaware.
+   * A sprung but unresolved ambusher walks back to its hide and lies in wait again. Survivors keep their damage.
+   */
+  private standDown(ctx: SimContext): void {
+    this.interruptOffence();
+    this.releaseTokens();
+    this.clearRoute();
+    this.unreachable = false;
+    this.cutThrown();
+    this.squad?.standDown();
+    this.lastKnown = null;
+    this.sighting = null;
+    this.seen = false;
+    this.heard = false;
+    this.sinceSeen = Infinity;
+    this.lostToStealth = false;
+    this.prevPlayerPos = null;
+    this.prevPerceivedAt = -Infinity;
+    this.scanT = 0;
+    this.glanceT = 0;
+    this.flourish = 0;
+    this.shoutIn = null;
+    this.searchT = 0;
+    this.suspTime = 0;
+    this.seatedSusp = 0;
+    this.arrived = false;
+    if (this.squad) for (const m of this.squad.members.values()) if (m !== this && !m.alive()) this.bodiesSeen.add(m.id);
+    const lurk = this.lurking;
+    if (this.ambush) {
+      this.found = false;
+      this.ambushStrikeAt = -Infinity;
+      if (!lurk) {
+        this.riseFrames = 0;
+        this.rearm = true;
+      }
+    }
+    this.becomeUnaware(ctx);
+    this.meter = 0;
+    if (lurk) this.returning = false; // (still in its hide)
+    else if (this.rearm) this.seated = false;
+  }
+
+  /**
    * A squad-mate's shout: alert, and learn the relayed position stamped with its ORIGINAL observation time. An
    * already-alert ninja keeps a fresher observation of its own.
    */
@@ -881,9 +931,12 @@ export class NinjaActor implements EnemyActor {
         if (Math.hypot(f.pos.x - this.pos.x, f.pos.z - this.pos.z) <= f.radius + R + SLEEP.fireNear && Math.abs(f.pos.y - this.pos.y) <= H + SLEEP.fireNear) this.firesNear.add(f.id);
       });
       const offFireEnd = ctx.events.on('fireZoneEnd', (f) => this.firesNear.delete(f.id));
-      const offRespawn0 = ctx.events.on('playerRespawn', () => (this.respawned = true));
+      // E-RESUME: the player's death (and the game's resume at a shrine, or a reload) — stand down at the next update
+      const offRespawn0 = ctx.events.on('playerRespawn', () => (this.standDownPending = true));
+      const offDied = ctx.events.on('playerDied', () => (this.standDownPending = true));
       const offRespawn = () => {
         offRespawn0();
+        offDied();
         offFire();
         offFireEnd();
       };
@@ -926,6 +979,10 @@ export class NinjaActor implements EnemyActor {
           this.hearImpact(ctx, im);
       }
       this.heardSeq = ears.lastSeq;
+    }
+    if (this.standDownPending) {
+      this.standDownPending = false;
+      if (!this.dead) this.standDown(ctx);
     }
     this.health.tick(dt);
     this.steer.clearOutputs();
@@ -1114,19 +1171,10 @@ export class NinjaActor implements EnemyActor {
       this.sinceSeen += dt;
       this.interruptOffence();
       this.releaseTokens();
-      this.respawned = false;
       if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
       if (this.aware === 'alert' && this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime && !this.climbing()) this.becomeSearching(ctx);
       this.discoverBodies(ctx);
       return;
-    }
-    // a respawn of the same player (the playerRespawn event) is a target loss: cancel the attack, release tokens,
-    // search the old spot
-    if (this.respawned) {
-      this.respawned = false;
-      this.interruptOffence();
-      this.releaseTokens();
-      if (this.aware === 'alert') this.becomeSearching(ctx);
     }
     this.discoverBodies(ctx);
     const lostBefore = this.sinceSeen >= NINJA.trackGrace; // he was out of perception (phased, hidden, behind cover)
@@ -1225,7 +1273,7 @@ export class NinjaActor implements EnemyActor {
    * change these fields directly, so the very next evaluation sees them without an update.
    */
   canSleep(): boolean {
-    if (!this.placed || !this.squad || this.neverSleeps || this.retired || this.squadRejected) return false;
+    if (!this.placed || !this.squad || this.neverSleeps || this.retired || this.squadRejected || this.standDownPending || this.rearm) return false;
     // a body keeps ticking until it has expired (its expiry clock runs in update: a dormant corpse would never expire
     // and could be "discovered" long after the full-rate run had removed it — E-SLEEP.1)
     if (this.dead) return this.grounded && this.corpseExpired();
@@ -1272,17 +1320,22 @@ export class NinjaActor implements EnemyActor {
    * interval reservations, its squad membership and stirred entry), its shurikens in flight removed, every event
    * handler it registered removed — and nothing of this instance runs afterwards (update returns at once).
    */
+  /** Remove its own shurikens still in flight (stuck ones stay where they are). */
+  private cutThrown(): void {
+    for (const p of this.thrown) {
+      const q = p as ProjectileLike & { cut?: () => void; isStuck?: () => boolean };
+      if (q.alive() && !q.isStuck?.()) q.cut?.();
+    }
+    this.thrown.length = 0;
+  }
+
   retire(_ctx: SimContext): void {
     if (this.retired) return;
     this.retired = true;
     this.interruptAction();
     this.releaseTokens();
     this.clearRoute();
-    for (const p of this.thrown) {
-      const q = p as ProjectileLike & { cut?: () => void; isStuck?: () => boolean };
-      if (q.alive() && !q.isStuck?.()) q.cut?.();
-    }
-    this.thrown.length = 0;
+    this.cutThrown();
     this.stopListening();
     if (this.squad && this.squad.members.get(this.id) === this) this.squad.leave(this.id);
   }
@@ -1502,9 +1555,16 @@ export class NinjaActor implements EnemyActor {
         // home by links (drops) when the post is on another surface
         if (this.mySurface(ctx) !== this.postSurface(ctx) && this.pursue(ctx, this.post, true)) return;
         const r = this.travel(ctx, this.post, NINJA.patrolSpeed, 0.25, NINJA_AI.returnCap);
-        if (r === 'arrived') {
+        if (r === 'arrived' || (r === 'stuck' && this.rearm)) {
           this.returning = false;
           this.wantYaw = this.postYaw;
+          if (this.rearm) {
+            // E-RESUME: back in its hide — it lies in wait again (unsprung, unfound)
+            this.rearm = false;
+            this.lurking = true;
+            this.found = false;
+            this.seated = false;
+          }
         } else if (r === 'stuck') {
           // the post itself is unreachable: stand guard where it is
           this.post = { ...this.pos };
