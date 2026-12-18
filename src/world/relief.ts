@@ -438,6 +438,26 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
       }
     }
   }
+  // slivers: a cell (not a seed) with ≤ 2 of its 8 neighbours in its own group takes their most common group (two
+  // passes) — a 1–2 cell tongue of a lower shelf poking into a higher one is a slot nobody can stand in or leave
+  for (let pass = 0; pass < 2; pass++) {
+    const cnt = new Int32Array(G);
+    for (let r = 1; r < tc.rows - 1; r++)
+      for (let c = 1; c < cols0 - 1; c++) {
+        const i = r * cols0 + c;
+        const g0 = label[i];
+        if (dist[g0][i] === 0) continue;
+        cnt.fill(0);
+        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if (dr || dc) cnt[label[i + dr * cols0 + dc]]++;
+        if (cnt[g0] > 2) continue;
+        let best = g0;
+        for (let g = 0; g < G; g++) if (cnt[g] > cnt[best]) best = g;
+        if (best === g0) continue;
+        label[i] = best;
+        const gr = groups[best];
+        shelfY[i] = gr.lo === gr.hi ? gr.lo : clamp(srcY[best][i], gr.lo, gr.hi);
+      }
+  }
   // the sight lines to the hilltop: under each line (± 10 m, off pads and paths) the shelf is capped at the highest
   // level ≥ 3 m below the line (only ever lowered: a stepped notch, never a ramp)
   const sightCaps = sightTargets(layout).map((st) => ({ st, L: Math.hypot(st.to[0] - st.from[0], st.to[2] - st.from[2]) }));
@@ -988,8 +1008,11 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
     return (!!k && k.dist < k.halfWidth + m) || wet(x, z, m);
   };
   const free = (bx: Box3, gap = 0.6) => !siteTouching(sites, bx) && b.query(box3(bx.min.x - gap, -1e4, bx.min.z - gap, bx.max.x + gap, 1e4, bx.max.z + gap)).length === 0;
+  const lr = layoutRiver(info.layout);
+  const fallPts = [...lr.fallAfter].map((k) => lr.points[k]);
   const floorOK = (x0: number, z0: number, x1: number, z1: number, seal: number) => {
     for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1], [(x0 + x1) / 2, (z0 + z1) / 2]]) {
+      if (fallPts.some((f) => Math.hypot(f.x - x, f.z - z) < 16)) return false;
       const [xl, xr] = info.floorEdges(z);
       if (x < xl + 1 || x > xr - 1 || info.boundaryDistance(x, z) < seal) return false;
     }
@@ -1074,26 +1097,7 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
       acc = 0;
     }
   }
-  // falls: a rock on each bank at the lip (outside the water)
-  const rp = water.river.points;
-  for (let k = 0; k + 1 < rp.length; k++) {
-    const drop = water.river.surfaceY[k] - water.river.surfaceY[k + 1];
-    if (drop < 2) continue;
-    const ex = rp[k + 1].x - rp[k].x;
-    const ez = rp[k + 1].y - rp[k].y;
-    const l = Math.hypot(ex, ez) || 1;
-    for (const side of [-1, 1]) {
-      const off = water.river.widths[k] / 2 + 1.6;
-      const x = rp[k].x - (ez / l) * off * side;
-      const z = rp[k].y + (ex / l) * off * side;
-      const s = rng.range(2, 3.2);
-      const box = box3(x - s / 2, 0, z - s / 2, x + s / 2, 0, z + s / 2);
-      if (siteTouching(sites, box)) continue;
-      const r = b.terrainRange(rectXZ(box.min.x, box.min.z, box.max.x, box.max.z));
-      b.solid(box3(box.min.x, r.min - 0.6, box.min.z, box.max.x, r.max + rng.range(1, 2.2), box.max.z), 'rock', { tag: 'rock' });
-      keep.push({ x0: box.min.x, z0: box.min.z, x1: box.max.x, z1: box.max.z });
-    }
-  }
+  // (no rocks at the falls' lips: a lip is a shelf step, and a rock there is a stair up it — stage 2 rock work)
   // the pond's rock shore: a rock every ≈ 9 m round the water's edge (off the paths and sites)
   const n = Math.round((2 * Math.PI * Math.sqrt((pond.rx ** 2 + pond.rz ** 2) / 2)) / 9);
   for (let k = 0; k < n; k++) {
@@ -1133,9 +1137,15 @@ export function layoutSites(layout: AscentLayout): Site[] {
   return out;
 }
 
-/** Ground the landform pass must leave alone in the ascent: ± 6 m round every band line (the seal), the valley walls. */
+/** Ground the landform pass must leave alone in the ascent: SEAL_KEEP m round every shelf step, 16 m round every fall,
+ *  the valley walls. */
 export function reliefProtect(info: ReliefInfo): (x: number, z: number) => boolean {
+  // the falls too: the carve slopes the upper shelf's bank toward the water there, so a landform rise just below a fall
+  // could close the step
+  const { points, fallAfter } = layoutRiver(info.layout);
+  const falls = [...fallAfter].map((k) => points[k]);
   return (x, z) => {
+    if (falls.some((f) => Math.hypot(f.x - x, f.z - z) < 16)) return true;
     if (info.boundaryDistance(x, z) < SEAL_KEEP) return true;
     const [xl, xr] = info.floorEdges(z);
     return x < xl - 2 || x > xr + 2;
