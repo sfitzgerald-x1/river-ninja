@@ -38,6 +38,8 @@ export const BODY_R = BODY_SIZE.player.radius;
  *  edge) — more than one tick of sprint (0.21 m), so the commit tick's own ground movement cannot reach the fire.
  *  (To mirror as shared ABILITY.phase.fireClearance.) */
 const PHASE_FIRE_CLEARANCE = 0.3;
+/** v4.10 / v4.11: the spacing (m) of the world-aligned lattice that settles a fire overlap whose named samples are wet. */
+const FIRE_GRID = 0.05;
 export const STAND_HEIGHT = BODY_SIZE.player.height;
 const EPS = 1e-6;
 const DEG = Math.PI / 180;
@@ -89,6 +91,7 @@ export const LOCAL = {
   returnMaxRise: 1.0,
   /** Feet at least this far under the surface count as wading (speed × waterSpeedMul, loud). */
   wadeMinDepth: 0.05,
+  waterRunStep: 0.15, // M-WATER: a water run follows a surface step where one water record meets another (river → pond, reach → reach): down up to this at each join, up out of this ONE budget per run
   /** A jump into a climbable face within this angle of its normal climbs even at sprint speed (lead ruling). */
   climbHeadOnDeg: 30,
   /** The uphill sample of the lip exception must be within this of the footprint support (m). */
@@ -421,6 +424,9 @@ export class Motor implements MotorView {
   private skimSpent = false;
   /** A water run is under way since the last dry support: skimT counts its ONE budget (skimming + airtime). */
   private skimRun = false;
+  /** M-WATER.1: the surface rise taken at water JOINS in this run — ONE LOCAL.waterRunStep budget per run, reset only
+   *  where a new run starts (a cascade landing, an airborne interval or a further join never resets it). */
+  private skimJoinUp = 0;
   private swimCalmT = 0;
   private swimRestored = false;
   private mantleS = 0;
@@ -1189,6 +1195,7 @@ export class Motor implements MotorView {
     if (!this.skimRun) {
       this.skimRun = true;
       this.skimT = 0;
+      this.skimJoinUp = 0;
     }
     this.wading = false;
     this.pos.y = surfaceY;
@@ -1259,10 +1266,19 @@ export class Motor implements MotorView {
       this.setMode('air');
       return;
     }
-    // follow the surface only up to skimFollowSlope, and only into a free pose (review S1)
+    // follow the surface only up to skimFollowSlope, and only into a free pose (review S1) — M-WATER: and across a
+    // surface STEP of up to LOCAL.waterRunStep between two water records or along a riffle (a few cm where a river
+    // meets a pond), without a stop or an airborne tick; a bigger drop is a cascade (airborne; the run resumes below)
     const run = Math.hypot(this.pos.x - from.x, this.pos.z - from.z);
     const dy = w.surfaceY - this.pos.y;
-    const maxDy = MOVE.skimFollowSlope * run + 1e-4;
+    // (the step tolerance only where the water RECORD changes under him — a join; within one record a steep surface is
+    // rapids / a fall and keeps the skimFollowSlope limit: review S1)
+    // A step DOWN at a join keeps its own LOCAL.waterRunStep; a step UP comes out of ONE waterRunStep budget per run
+    // (skimJoinUp) — never a staircase of joins (review B1: +0.15 m at every join climbed 9.3 m in one run).
+    const join = ph.waterAt(from.x, from.z)?.river !== w.river;
+    const grade = MOVE.skimFollowSlope * run;
+    const allowance = dy > 0 ? LOCAL.waterRunStep - this.skimJoinUp : LOCAL.waterRunStep;
+    const maxDy = Math.max(grade, join ? allowance : 0) + 1e-4;
     if (dy < -maxDy) {
       // over a lip (waterfall, steep rapids): airborne, fall
       this.skimming = false;
@@ -1283,6 +1299,7 @@ export class Motor implements MotorView {
       if (!c.grounded) this.setMode('air');
       return;
     }
+    if (join && dy > grade + 1e-4) this.skimJoinUp += dy;
     this.pos.y = w.surfaceY;
     this.grounded = true;
     this.footT -= dt;
@@ -1628,6 +1645,13 @@ export class Motor implements MotorView {
     // resting on a too-steep slope (not rising away from it); one or two missed contact frames on curved terrain keep
     // the slide (hysteresis) while still descending onto the same slope
     let n: Vec3 | null = this.vel.y <= 0 ? this.steepN : null;
+    // M-WATER (iv): sprinting off a bank whose face is steep terrain, out over water — a projectile, not a slide down
+    // the bank's face (the slide turned 12.5 m/s into a drop and no water run could start): fast, not yet sliding,
+    // moving out along the slope's fall line, water below the feet
+    if (n && !this.steepSliding && this.speedXZ() >= MOVE.skimMinSpeed && this.vel.x * n.x + this.vel.z * n.z > 0) {
+      const w = this.ctx.physics.waterAt(this.pos.x, this.pos.z);
+      if (w && w.surfaceY < this.pos.y) n = null;
+    }
     if (n) this.steepMiss = 0;
     else if (this.steepSliding && this.vel.y <= 0 && this.steepMiss < STEEP.graceTicks && this.lastSteepN && this.nearSteepSupport()) {
       n = this.lastSteepN;
@@ -3092,11 +3116,15 @@ export class Motor implements MotorView {
 
   /** Pick 2 / v4.8 / v4.10: does the body's footprint at feet `q`, grown by `grow`, touch fire that burns the player?
    *  (per hostile patch: patchBurns) */
-  private fireBurns(ctx: SimContext, q: Vec3, grow: number, exempt?: ReadonlySet<number>): boolean {
+  private fireBurns(ctx: SimContext, q: Vec3, grow: number, exempt?: ReadonlySet<number>, dryMemo?: Map<string, boolean>): boolean {
     // per hostile patch, against the footprint grown by `grow` — or by 0 for a patch in `exempt` (v4.9: the patches he
     // started in)
-    return fireField(ctx.physics).views().some((v) => this.patchBurns(ctx, v, q, exempt?.has(v.id) ? 0 : grow));
+    return fireField(ctx.physics).views().some((v) => this.patchBurns(ctx, v, q, exempt?.has(v.id) ? 0 : grow, dryMemo));
   }
+  /** v4.11: fire-lattice samples taken (a cost probe for tests); the dry lattice points per footprint position of
+   *  the current phaseEnd search. */
+  fireGridSamples = 0;
+  private fireDryPts = new Map<string, number[]>();
   /**
    * v4.9 / v4.10: does hostile patch `v` burn the footprint at feet `q` grown by `grow`? The field's own rule per point
    * (within the radius, inside the height band, and DRY — water deeper than FIRE.waterDepth puts that point out), and
@@ -3105,29 +3133,62 @@ export class Motor implements MotorView {
    * submerged (it might still hide a dry point between them), a 5 cm grid over the grown footprint decides — only a
    * fully submerged overlap is safe.
    */
-  private patchBurns(ctx: SimContext, v: FireZoneView, q: Vec3, grow: number): boolean {
+  private patchBurns(ctx: SimContext, v: FireZoneView, q: Vec3, grow: number, dryMemo?: Map<string, boolean>): boolean {
     if (v.faction === 'player' || q.y < v.pos.y - FIRE.below || q.y > v.pos.y + FIRE.height) return false;
     const r = BODY_R + grow;
     const nx = Math.min(q.x + r, Math.max(q.x - r, v.pos.x));
     const nz = Math.min(q.z + r, Math.max(q.z - r, v.pos.z));
     if (Math.hypot(nx - v.pos.x, nz - v.pos.z) > v.radius) return false; // (no overlap at all)
+    // whether a DRY point of the overlap exists depends only on the plan position: shared across the heights tested
+    const key = dryMemo ? `p|${q.x},${q.z},${r},${v.id}` : '';
+    const known = dryMemo?.get(key);
+    if (known !== undefined) return known;
     const inside = (x: number, z: number) => Math.hypot(x - v.pos.x, z - v.pos.z) <= v.radius;
+    // (the field's water rule per point; memoised per point for the whole search — every patch and candidate share it)
     const dry = (x: number, z: number) => {
+      const wk = dryMemo ? `w|${x},${z}` : '';
+      const c = dryMemo?.get(wk);
+      if (c !== undefined) return c;
       const w = ctx.physics.waterAt(x, z);
-      return !(w && w.depth > FIRE.waterDepth);
+      const d = !(w && w.depth > FIRE.waterDepth);
+      dryMemo?.set(wk, d);
+      return d;
     };
+    let out = false;
     const named: [number, number][] = [[nx, nz], [q.x, q.z]];
     for (const sx of [-1, 0, 1]) for (const sz of [-1, 0, 1]) if (sx || sz) named.push([q.x + sx * r, q.z + sz * r]);
-    for (const [x, z] of named) if (inside(x, z) && dry(x, z)) return true;
-    // every named point inside the patch is submerged: establish that the whole overlap is (a 5 cm grid)
-    const n = Math.max(2, Math.ceil((2 * r) / 0.05));
-    for (let i = 0; i <= n; i++)
-      for (let j = 0; j <= n; j++) {
-        const x = q.x - r + (2 * r * i) / n;
-        const z = q.z - r + (2 * r * j) / n;
-        if (inside(x, z) && dry(x, z)) return true;
+    for (const [x, z] of named)
+      if (inside(x, z) && dry(x, z)) {
+        out = true;
+        break;
       }
-    return false;
+    if (!out) {
+      // every named point inside the patch is submerged: establish that the whole overlap is — the DRY points of the 5 cm
+      // lattice over the grown footprint, anchored to the CANDIDATE footprint with v4.10's exact arithmetic (v4.11.1: a
+      // world-aligned lattice sampled other points and changed real decisions), found once per footprint position and
+      // shared by every patch and height; the patch burns if any of them lies inside it
+      const fk = `f|${q.x},${q.z},${r}`;
+      let pts = dryMemo ? this.fireDryPts.get(fk) : undefined;
+      if (!pts) {
+        pts = [];
+        const n = Math.max(2, Math.ceil((2 * r) / FIRE_GRID));
+        for (let i = 0; i <= n; i++)
+          for (let j = 0; j <= n; j++) {
+            const x = q.x - r + (2 * r * i) / n;
+            const z = q.z - r + (2 * r * j) / n;
+            this.fireGridSamples++;
+            if (dry(x, z)) pts.push(x, z);
+          }
+        if (dryMemo) this.fireDryPts.set(fk, pts);
+      }
+      for (let k = 0; k < pts.length; k += 2)
+        if (inside(pts[k], pts[k + 1])) {
+          out = true;
+          break;
+        }
+    }
+    dryMemo?.set(key, out);
+    return out;
   }
   /** v4.8: the feet height the five-point footprint would settle at below `p` (the highest support under it). */
   private footLandY(ph: SimContext['physics'], p: Vec3): number {
@@ -3559,6 +3620,37 @@ export class Motor implements MotorView {
     return b;
   }
 
+  /**
+   * P-ANCHORS: the nearest VALID return pose to the body — the current pose itself when it validates (placedSafe: the
+   * RETURN_POSE rules, and above the kill cutoff), else the nearest of the rings around it (0.5 m steps out to
+   * MOVE.safeReturnRadius), never more than LOCAL.returnMaxRise above the feet — and puts the motor's own anchors there:
+   * `shore` and `lastSafe` (the Player sets its checkpoint anchor from the result). Null — and nothing changes — when
+   * nothing near validates (the previous anchors stay, so the next hazard is never made lethal by this call).
+   */
+  resetReturnAnchors(ph: SimContext['physics']): Vec3 | null {
+    const floor = ph.level.bounds.min.y + 2;
+    const maxY = this.pos.y + LOCAL.returnMaxRise;
+    const ok = (c: Vec3) => {
+      const p = this.placedSafe(c, ph);
+      return p && p.y > floor && p.y <= maxY + 1e-9 ? p : null;
+    };
+    let pose = ok({ ...this.pos });
+    for (let r = 0.5; !pose && r <= MOVE.safeReturnRadius + 1e-9; r += 0.5) {
+      const n = Math.max(8, Math.round((2 * Math.PI * r) / 0.5));
+      for (let i = 0; i < n && !pose; i++) {
+        const a = (i / n) * Math.PI * 2;
+        const x = this.pos.x + Math.cos(a) * r;
+        const z = this.pos.z + Math.sin(a) * r;
+        pose = ok({ x, y: ph.groundHeight(x, z, this.pos.y + 1.5).y, z });
+      }
+    }
+    if (!pose) return null;
+    this.shore = { ...pose };
+    this.lastSafe = { ...pose };
+    this.checkpoint = { ...pose };
+    return pose;
+  }
+
   /** Where a reset at `c` would place the feet (placeOnGround), if that placed pose is a safe spot; else null. */
   placedSafe(c: Vec3, ph: SimContext['physics']): Vec3 | null {
     const p = this.placeBounded(c, ph);
@@ -3685,7 +3777,9 @@ export class Motor implements MotorView {
     // (v4.9: the patches he STARTED in only need the end clear of them (≥ 0); every other one keeps the full clearance)
     const startIn = new Set<number>();
     if (ctx) for (const v of fireField(ph).views()) if (this.patchBurns(ctx, v, this.pos, 0)) startIn.add(v.id);
-    const burning = (q: Vec3): boolean => (ctx ? this.fireBurns(ctx, q, PHASE_FIRE_CLEARANCE, startIn) : false);
+    const dryMemo = new Map<string, boolean>(); // (v4.11: one dry-overlap answer per plan position and patch)
+    this.fireDryPts.clear();
+    const burning = (q: Vec3): boolean => (ctx ? this.fireBurns(ctx, q, PHASE_FIRE_CLEARANCE, startIn, dryMemo) : false);
     /** Standable, hazard-free ground within safeDrop below p (SETTLED feet compared), never deep water nor fire. */
     const endOk = (p: Vec3) => {
       const g = ph.groundHeight(p.x, p.z, p.y + 0.01);

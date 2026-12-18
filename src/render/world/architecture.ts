@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { Decor, Solid } from '../../core/contract';
 import { Rng } from '../../core/math';
+import { roofStrips, RoofTemplate } from './roofCover';
 
 const ink='#23232b', gold='#e29f42', cinnabar='#c43522', slate='#414e5e';
 const lamp='#ffac52', screen='#dfc9aa', stone='#80888c', lacquer='#562625';
@@ -47,7 +48,14 @@ function hip(width:number,depth:number,rise:number,lower:number,upper:number) {
 /** Local-space kit. Forms bakes these into the same spatial ink batches as
  * ordinary houses; even the individual cusps and pendants cost no draws. */
 export abstract class Architecture {
-  constructor(protected readonly winter=false) {}
+  constructor(protected readonly winter=false, protected readonly cover?: T.Box3[] | RoofTemplate) {}
+  protected points: number[] = [];
+  protected indices: number[] = [];
+  protected recordRoof(start:number) {
+    const {cover,points,indices,yaw}=this,end=indices.length;
+    if(cover instanceof RoofTemplate) cover.parts.push((out,matrix)=>roofStrips(out,points,indices,start,end,yaw,matrix));
+    else if(cover) roofStrips(cover,points,indices,start,end,yaw);
+  }
   protected yaw=0;
   protected abstract capBox(c:string,x:number,y:number,z:number,w:number,h:number,d:number):void;
   protected abstract box(c:string,x:number,y:number,z:number,w:number,h:number,d:number,tilt?:number):void;
@@ -62,19 +70,23 @@ export abstract class Architecture {
   }
 
   protected roof(y:number,w:number,d:number,h:number,trim:string) {
+    const start=this.indices.length;
     const lip=Math.min(.21,h*.125);
     const skin=hip(w,d,h,0,1);
     this.add(skin,slate,0,y,0,1,1,1);
     // Give the upturned corners a dark soffit when seen from the stairs.
     skin.index!.array.reverse();
     this.add(skin,ink,0,y-lip,0,1,1,1); skin.dispose();
+    this.recordRoof(start);
     const yaw=this.yaw;
     for(let face=0;face<4;face++) {
       this.yaw=yaw+face*Math.PI/2;
       const span=face%2?d:w, z=(face%2?w:d)*.5;
       const n=Math.min(24,Math.max(8,Math.ceil(span/.78)));
+      const fascia=this.indices.length;
       this.sweep(ink,y-lip*.5,z,span+.05,lip+.02,.14,h*.23);
       this.sweep(trim,y-lip*.38,z+.076,span+.05,lip*.21,.025,h*.23);
+      this.recordRoof(fascia);
       for(let j=0;j<n;j+=2) {
         const u=(j+.5)*2/n-1, dy=h*.23*u**4;
         const tilt=Math.atan(h*1.84*u**3/span);
@@ -95,6 +107,7 @@ export abstract class Architecture {
   // Shallow tiled cap, including the ridge, entirely within the authored
   // envelope. Unlike the palace these gates meet the cut on both sides.
   protected gateRoof(y:number,w:number,d:number,h:number) {
+    const start=this.indices.length;
     this.box(ink,0,y+h*.092,0,w*.99,h*.184,d*.83);
     const skin=hip(w,d,h*.69,0,1);
     this.add(skin,slate,0,y+h*.16,0,1,1,1);
@@ -110,6 +123,7 @@ export abstract class Architecture {
         this.add(bead,'#516276',w*.5*u,y+h*(.215+.159*u**4),side*d*.461,w*.56/n,h*.29,d*.076);
       }
     }
+    this.recordRoof(start);
   }
 
   private barredDoor(w:number,h:number,d:number,r:Rng) {
@@ -182,12 +196,15 @@ export abstract class Architecture {
         const a=sign*Math.atan(24*(lift((i+1)/12)-lift(i/12))/w);
         const width=w/24/Math.cos(a)+.014;
         this.box(red?'#ae3222':ink,sign*x*w*.5,y+rise*.5,z,w/24+.01,rise+.14,.37);
+        // Measure the inclined tile, not the low beam across the front.
+        const start=this.indices.length;
         this.box(slate,sign*x*w*.5,y+rise+.13,z-.42,width,.24,1.46,a);
+        this.recordRoof(start);
         this.box(gold,sign*x*w*.5,y+rise+.06,z+.335,width,.055,.07,a);
       }
-      this.pendant(sign*w*.38,y,z,1.14);
     }
     this.box(red?cinnabar:lacquer,0,y-.079,z,w+.15,.18,.55);
+    for(const sign of [-1,1]) this.pendant(sign*w*.38,y,z,1.14);
     for(let i=0;i<12;i++) {
       const a=i*Math.PI/6, r=h*.126;
       this.add(bead,gold,r*Math.cos(a),y+h*.33+r*Math.sin(a),z+.21,r*1.43,r*.58,.088,a);
@@ -274,6 +291,7 @@ export abstract class Architecture {
   // The hard-line roof doubles as a landing. Sweep the *underside* of
   // the tiled course and keep its crown flush across the whole lintel.
   private sealRoof(w:number,h:number,d:number) {
+    const start=this.indices.length;
     if(d>w) this.yaw=Math.PI/2;
     const span=Math.max(w,d),depth=Math.min(w,d);
     this.box(lacquer,0,h*.48,0,span-.05,h*.96,depth-.16);
@@ -295,6 +313,7 @@ export abstract class Architecture {
       this.sweep(ink,.307*h,side*(depth/2-.046),span,.168*h,.077,.25*h);
       this.sweep('#aa773c',.212*h,side*(depth/2-.036),span,.036*h,.068,.25*h);
     }
+    this.recordRoof(start);
   }
 
   protected landmark(s:Solid,w:number,h:number,d:number) {
@@ -514,8 +533,10 @@ export abstract class Architecture {
       this.add(silk,ink,0,-.07,0,1.36,.43,1.36);
       this.add(round,gold,0,.01,0,1.31,.09,1.31);
     } else if(d.kind==='house' && d.tag==='bandit-tent') {
+      const start=this.indices.length;
+      for(const side of [-1,1]) this.box('#705645',side*1.15,1.25,0,3.51,.11,4.7,-side*.811);
+      this.recordRoof(start);
       for(const side of [-1,1]) {
-        this.box('#705645',side*1.15,1.25,0,3.51,.11,4.7,-side*.811);
         for(const z of [-2.21,2.21]) this.box(ink,side*1.22,1.32,z,3.83,.141,.18,-side*.811);
       }
       this.box('#4e3832',0,2.53,0,.14,.16,5.37);
@@ -543,8 +564,10 @@ export abstract class Architecture {
       this.box(red,0,3.74,0,5.63,.24,.26);
       this.box(ink,0,4.16,0,.68,1.02,.46);
       for(const side of [-1,1]) this.add(bead,gold,0,4.17,side*.23,.32,.32,.038);
+      const start=this.indices.length;
       this.sweep(ink,4.97,0,7.24,.22,.69,.48);
       this.sweep(red,4.75,0,7.04,.27,.43,.43);
+      this.recordRoof(start);
       this.sweep('#bd9961',3.31,0,3.88,.05,.067,.363,2);
       for(let j=-6;j<=6;j+=2) {
         const u=j/6;

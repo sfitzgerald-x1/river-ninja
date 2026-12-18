@@ -1,7 +1,7 @@
 // Component registry for the integrated game. Owned by the captain.
 // Each entry points at the real module once its branch is merged into main; until then a stub.
 // Swapping a stub for the real thing is a small change here.
-import type { Actor, BossId, CharacterRenderer, EnemySpawn, Hud, HudView, Level, PostProcessor, VfxSystem, WorldRenderer } from '../core/contract';
+import type { BossId, CharacterRenderer, EnemySpawn, Hud, HudView, Level, PostProcessor, VfxSystem, WorldRenderer } from '../core/contract';
 import type { Sim } from '../core/sim';
 import { InkCharacterRenderer } from '../render/characters';
 import { createShogun, createShogunMaster } from '../mechanics/boss';
@@ -14,6 +14,7 @@ import { createPhantom } from '../mechanics/phantom';
 import { createHollowRonin } from '../mechanics/ronin';
 import { createDragonEmpress } from '../mechanics/empress';
 import { createPlayer } from '../mechanics/player';
+import type { PlayerActor } from '../mechanics/shared/player';
 import { buildHudView, byClass, spawnEnemies, type EnemyFactory } from '../mechanics/shared/enemy';
 import { InkPost } from '../render/ink';
 import { InkVfx } from '../render/vfx';
@@ -62,7 +63,7 @@ export const components = {
   // The ascent (bamboo road → four bosses up the mountain); ?seed=N another ascent seed, ?test=1 the greybox test range
   // (handy for checking a single mechanic).
   buildLevel: (): Level => chooseLevel(new URLSearchParams(location.search)),
-  createPlayer(sim: Sim, level: Level): Actor {
+  createPlayer(sim: Sim, level: Level): PlayerActor {
     kit = createCombatKit();
     // autoRespawn off: the run is one life; a dead player stays down through the death beat (main.ts FALL_BEAT)
     const p = createPlayer({ spawn: level.spawns.player, yaw: level.spawns.playerYaw, combat: kit.combat, autoRespawn: false });

@@ -21,7 +21,7 @@ import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
 import { ShrineBells, restoreBells, type BellPlayer } from './shrines';
-import { BossFights, ShrineTracker, replaceGroups, resolveResumePose, resumePlayer, type ResumablePlayer, resumePoint, shrinesOf } from './resume';
+import { BossFights, ShrineTracker, replaceGroups, resolveResumePose, resumePlayer, resumePoint, shrinesOf } from './resume';
 import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, persistableKilled, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
@@ -92,7 +92,16 @@ if (saved) {
   level.spawns.playerYaw = spawnYaw = pt.yaw;
 }
 // after the debug start: the controller snapshots the arena seals into solids at construction
-const gates = new GateController(sim); // fort gates close while a shogun is engaged
+// fort gates close while a shogun is engaged: behind the player, never on him or between him and the camera
+const camSeg = { from: cam.target, to: { x: 0, y: 0, z: 0 } };
+const gates = new GateController(sim, {
+  swing: true,
+  camera: () => {
+    camSeg.from = cam.target;
+    cam.idealEye(camSeg.to);
+    return camSeg;
+  },
+});
 
 // --- mechanics ---------------------------------------------------------------------------------
 const player = components.createPlayer(sim, level);
@@ -166,7 +175,9 @@ const world = components.createWorldRenderer();
 world.init(level, stage.scene, stage.renderer, sim.events);
 // a restored run: show the bells its beaten bosses earned (revealed, or already rung) without replaying any event
 if (saved) restoreBells(world, level, saved.beaten, saved.rung);
-sim.events.on('gate', ({ fortId, closed, seal }) => (seal ? world.setSealOpen?.(fortId) : world.setGateClosed?.(fortId, closed)));
+sim.events.on('gate', ({ fortId, closed, seal, closeIn }) =>
+  seal ? world.setSealOpen?.(fortId) : closeIn !== undefined ? world.setGateClosing?.(fortId, closeIn) : world.setGateClosed?.(fortId, closed),
+);
 const chars = components.createCharacterRenderer();
 chars.init(stage.scene);
 // the sim time an in-step event belongs to (the end of that step; slow-motion steps are shorter than FIXED_DT)
@@ -386,7 +397,7 @@ function resumeAfterDeath(si: SimContext['input']): void {
   // respawn() emits `playerRespawn` with the resume pose on sim.events (enemies stand down on it; our handler above
   // starts the ink-swipe spawn facing spawnYaw); restore() refills HP, shurikens and ability charges; the hazard-return
   // anchors (shore, last safe ground, checkpoint) move to the resume pose
-  resumePlayer(player as unknown as ResumablePlayer<SimContext>, pose.pos, ctx);
+  resumePlayer(player, pose.pos, ctx);
   cam.snap(player.pos, pt.yaw);
   if (pt.name) toast(pt.name);
   saveDue = true;

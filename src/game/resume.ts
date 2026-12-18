@@ -6,7 +6,8 @@
 //     toward the next main-path point — or at the run's spawn when none was reached.
 //   - The pose is validated like a hazard return (shared RETURN_POSE); a failed stored pose falls back to the shrine's own
 //     position (searched around, then as authored: the player's respawn snaps it to the ground).
-import type { Checkpoint, Level, Solid, ZoneKind } from '../core/contract';
+import type { Checkpoint, Level, SimContext, Solid, ZoneKind } from '../core/contract';
+import type { PlayerActor } from '../mechanics/shared/player';
 import type { Box3, Vec3 } from '../core/math';
 import { yawOf } from '../core/math';
 import { RETURN_POSE } from '../mechanics/shared/tuning';
@@ -268,32 +269,13 @@ export function groupActorIds(actors: readonly { id: number; faction: string; gr
   return out;
 }
 
-/** What a resume needs of the player (Player satisfies it structurally): the respawn + restore seams, and the
- *  hazard-return anchors the player / motor keep. */
-export interface ResumablePlayer<C> {
-  readonly pos: Vec3;
-  respawn(pos: Vec3, ctx: C): void;
-  restore?(ctx: C): void;
-  /** Player.respawnPoint: fed to Motor.checkpoint on every hazard-return search. */
-  respawnPoint?: Vec3;
-  /** Player.body (Motor): the return search tries `shore`, then `lastSafe`, then `checkpoint`, then the level spawn. */
-  body?: { checkpoint: Vec3 | null; shore: Vec3; lastSafe: Vec3 };
-}
-
 /**
- * Put the player back at a resume pose: `respawn` (emits playerRespawn with the pose), `restore` (full HP + refill),
- * then move EVERY hazard-return anchor to the placed pose. `respawn` alone resets `lastSafe` only: the shore (the first
- * return base) would still be where he fell, and the checkpoint anchor the last PLAIN checkpoint touched, so a hazard
- * right after resuming could send him back down the road.
+ * Put the player back at a resume pose: `respawn` (places him, emits playerRespawn with the pose, and resets every
+ * hazard-return anchor — shore, last safe ground, checkpoint — to it, PlayerActor contract), then `restore` (full HP +
+ * refill). Typed through PlayerActor: no private field is touched, so a rename upstream fails to compile instead of
+ * silently skipping the reset.
  */
-export function resumePlayer<C>(p: ResumablePlayer<C>, pos: Vec3, ctx: C): void {
+export function resumePlayer(p: Pick<PlayerActor, 'respawn' | 'restore'>, pos: Vec3, ctx: SimContext): void {
   p.respawn(pos, ctx);
   p.restore?.(ctx);
-  const at = { ...p.pos };
-  if (p.respawnPoint) p.respawnPoint = { ...at };
-  if (p.body) {
-    p.body.checkpoint = { ...at };
-    p.body.shore = { ...at };
-    p.body.lastSafe = { ...at };
-  }
 }

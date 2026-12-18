@@ -139,12 +139,17 @@ export abstract class TollKit extends Architecture {
     } else if(d.kind==='house' && d.tag==='bandit-tent') {
       // Cloth only: preserve the existing open A-frame, its ridge, width
       // and entrances. Patch panels and bindings lie along the old slopes.
+      // Project the two halves together: the ridge is not an exposed edge.
+      const start=this.indices.length;
       for(const side of [-1,1]) {
         for(let i=-3;i<=3;i++) {
           const z=i*.67;
           this.box(i===-3 || i===3 ? wine : i%2 ? '#9c7254' : '#a37a5c',side*1.15,1.25,z,3.51,.102,.67,-side*.811);
           this.box(bark,side*1.15,1.25,z+.32,3.53,.138,.044,-side*.811);
         }
+      }
+      this.recordRoof(start);
+      for(const side of [-1,1]) {
         for(const z of [-2.21,2.21]) this.box(ink,side*1.22,1.32,z,3.83,.141,.18,-side*.811);
         for(const u of [.17,.76,.82]) this.box(u===.76 ? straw : wine,side*(2.3*u+.063),2.5*(1-u)+.062,0,.115,.04,4.68,-side*.811);
       }
