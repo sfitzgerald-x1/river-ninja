@@ -315,7 +315,8 @@ describe('B — the flinch rule (anti-stunlock)', () => {
     w.run(0.05);
     return { w, n: w.ninjas[0] };
   };
-  const light = (w: W, n: NinjaActor, dmg = 1) => deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: dmg, knockback: 0 }));
+  // light hits by shuriken: the base flinch rule (a sword hit may trigger the TACTICS back-step instead)
+  const light = (w: W, n: NinjaActor, dmg = 1) => deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'shuriken', damage: dmg, knockback: 0 }));
   const heavy = (w: W, n: NinjaActor) => deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'swipe', damage: 1, knockback: 0, heavy: true }));
   const hurtFrames = (w: W, n: NinjaActor) => {
     let f = 0;
@@ -375,16 +376,46 @@ describe('B — the flinch rule (anti-stunlock)', () => {
     light(w, n);
     expect(n.debug().action).toBe('hurt');
   });
-  it('heavy hits always stagger — during a hurt and inside the immunity — and reset the immunity', () => {
+  it('heavy hits always stagger — during a hurt and inside the immunity — and clear the immunity; none follows a stagger (S25)', () => {
     const { w, n } = duel();
     light(w, n);
-    heavy(w, n);
-    expect(n.debug().action).toBe('stagger');
-    w.run(NINJA.staggerTime + 0.02);
-    expect(n.debug().flinchImmunity).toBeGreaterThan(0);
-    heavy(w, n);
+    heavy(w, n); // during a hurt
     expect(n.debug().action).toBe('stagger');
     expect(n.debug().flinchImmunity).toBe(0);
+    w.run(NINJA.staggerTime + 0.02);
+    // the player earned the opening: no immunity after a stagger, the next light hit flinches normally
+    expect(n.debug().flinchImmunity).toBe(0);
+    light(w, n);
+    expect(n.debug().action).toBe('hurt');
+    w.run(NINJA.hurtTime + 0.02);
+    expect(n.debug().flinchImmunity).toBeGreaterThan(0);
+    heavy(w, n); // inside the immunity
+    expect(n.debug().action).toBe('stagger');
+    expect(n.debug().flinchImmunity).toBe(0);
+  });
+  it('S25: a light hit during a stagger deals damage and leaves the stagger and its timer untouched; a heavy restarts it', () => {
+    const { w, n } = duel();
+    heavy(w, n);
+    w.run(0.1);
+    const hp = n.health.hp;
+    light(w, n, 2);
+    expect(n.health.hp).toBe(hp - 2);
+    expect(n.debug().action).toBe('stagger');
+    let frames = 0;
+    w.run(1, emptyInput(), () => {
+      if (n.debug().action === 'stagger') frames++;
+    });
+    expect(Math.abs(frames - Math.round((NINJA.staggerTime - 0.1) * 60))).toBeLessThanOrEqual(1);
+    // heavy restarts it
+    const b = duel();
+    heavy(b.w, b.n);
+    b.w.run(0.3);
+    heavy(b.w, b.n);
+    let f2 = 0;
+    b.w.run(1.2, emptyInput(), () => {
+      if (b.n.debug().action === 'stagger') f2++;
+    });
+    expect(Math.abs(f2 - Math.round(NINJA.staggerTime * 60))).toBeLessThanOrEqual(1);
   });
   it('a climber is knocked off by any hit, even inside the immunity window', () => {
     const w = setup([spawn(900, at(0, 0, 0), 0)], at(0, 5, 9), flatLevel([WALL()]));

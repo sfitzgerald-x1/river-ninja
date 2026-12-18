@@ -4,9 +4,10 @@ import { describe, expect, it } from 'vitest';
 import type { InputState } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
-import { dist3, distXZ, norm3, sub3, yawOf } from '../../core/math';
+import { dist3, distXZ, norm3, Rng, sub3, yawOf } from '../../core/math';
 import { chestOf } from '../shared/targeting';
-import { NINJA } from '../shared/tuning';
+import { NINJA, PLAYER } from '../shared/tuning';
+import { swipeReach, TACTICS } from './tactics';
 import { squadFor } from './index';
 import { at, setupReal, spawn } from './testkit';
 
@@ -35,57 +36,180 @@ const squad4 = (cx: number, cz: number, g = 10) => [
 
 const fmt = (t: number) => (t < 0 ? 'never' : t.toFixed(2));
 
-/** A 4-squad on a ring of `radius` around (−10, 10) facing in; the player at the centre shifted by `offset` along x. */
-function goodPlay(radius: number, offset: number) {
+interface FightOpts {
+  size?: number;
+  bot?: 'good' | 'decent';
+  seed?: number;
+}
+interface FightResult {
+  won: boolean;
+  clear: number; // s after the alert (−1: not cleared)
+  pips: number; // player HP lost
+  slashes: number; // completed ninja slashes (strikes)
+  playerSwipes: number;
+  multi: number; // player swipes that hit 2+ ninjas
+  attackerReach: number; // ninja-seconds melee-token holders spent inside a standing swipe's reach
+  ringerReach: number; // ninja-seconds everyone else spent there
+  perfect: number;
+  throws: number;
+  combos: number; // player combos whose first swipe hit a ninja
+  c2: number; // … whose swipe 2 hit that same ninja
+  c3: number; // … whose swipe 3 hit it
+  c123: number; // … all three
+}
+
+/**
+ * One fight: a squad of `size` evenly on a ring of `radius` around (−10, 10) facing in; the player at the centre
+ * shifted by `offset` along x. Bots: 'good' — rolls through every close telegraph at 86 % (frame-perfect) and swipes
+ * at any exposed ninja within 3 m; 'decent' — reacts 0.25 s after a close telegraph starts and misses 20 % of those
+ * dodges (seeded), same offence. Ends when the squad is dead (win) or the player dies (loss), at most 60 s.
+ */
+function fight(radius: number, offset: number, o: FightOpts = {}): FightResult {
+  const size = o.size ?? 4;
+  const bot = o.bot ?? 'good';
+  const rng = new Rng(o.seed ?? 1);
   const cx = -10;
   const cz = 10;
-  const w = setupReal(
-    [
-      spawn(960, at(cx, 0, cz + radius), PI, { groupId: 10 }),
-      spawn(961, at(cx + radius, 0, cz), -PI / 2, { groupId: 10 }),
-      spawn(962, at(cx - radius, 0, cz), PI / 2, { groupId: 10 }),
-      spawn(963, at(cx, 0, cz - radius), 0, { groupId: 10 }),
-    ],
-    at(cx + offset, 0, cz),
-  );
+  const spawns = Array.from({ length: size }, (_, k) => {
+    const a = (k * 2 * PI) / size;
+    return spawn(960 + k, at(cx + Math.sin(a) * radius, 0, cz + Math.cos(a) * radius), a + PI, { groupId: 10 });
+  });
+  const w = setupReal(spawns, at(cx + offset, 0, cz));
   w.run(0.2);
   const alertAt = w.sim.time;
   for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+  const sq = squadFor(w.sim.physics, 10);
   let swingAt = -1;
-  const rolledFor = new Set<number>();
+  const handled = new Set<string>();
+  const planned: number[] = []; // decent bot: scheduled dodge times
   let clear = -1;
-  w.run(60, () => {
-    const t = w.sim.time;
-    const alive = w.ninjas.filter((n) => n.alive());
-    if (!alive.length) {
-      if (clear < 0) clear = t - alertAt;
-      return emptyInput();
-    }
-    for (const n of alive) {
-      const d = n.debug();
-      if (d.action === 'windup' && n.view().animProgress > 0.86 && distXZ(n.pos, w.player.pos) < 3.2 && !rolledFor.has(n.id * 1000 + Math.floor(t))) {
-        rolledFor.add(n.id * 1000 + Math.floor(t));
-        return aimAt(w, chestOf(n), ['forward'], ['dodge']);
+  let lost = false;
+  let attackerReach = 0;
+  let ringerReach = 0;
+  const reach = swipeReach();
+  const prevAction = new Map<number, string>();
+  w.run(
+    60,
+    () => {
+      const t = w.sim.time;
+      const alive = w.ninjas.filter((n) => n.alive());
+      if (!alive.length || lost) {
+        if (!alive.length && clear < 0) clear = t - alertAt;
+        return emptyInput();
       }
-    }
-    const prey = alive
-      .filter((n) => ['recover', 'hurt', 'stagger', 'throwRelease', 'none'].includes(n.debug().action) && distXZ(n.pos, w.player.pos) < 3)
-      .sort((a, b) => distXZ(a.pos, w.player.pos) - distXZ(b.pos, w.player.pos))[0];
-    if (prey && t - swingAt > 0.12) {
-      swingAt = t;
-      return aimAt(w, chestOf(prey), [], ['attack']);
-    }
-    const tgt = alive.sort((a, b) => distXZ(a.pos, w.player.pos) - distXZ(b.pos, w.player.pos))[0];
-    return distXZ(tgt.pos, w.player.pos) > 2.5 ? aimAt(w, chestOf(tgt), ['forward']) : aimAt(w, chestOf(tgt));
-  });
-  return {
-    clear,
-    dmg: w.events('playerDamaged').reduce((s, e) => s + (e.p.amount as number), 0),
-    deaths: w.events('playerDied').length,
-    perfect: w.events('perfectDodge').length,
-    slashes: w.events('swipe', (p) => p.ownerId !== w.player.id).length,
-    throws: w.events('throw', (p) => p.ownerId !== w.player.id).length,
+      for (const n of alive) {
+        const d = n.debug();
+        const close = distXZ(n.pos, w.player.pos) < 3.2;
+        if (bot === 'good') {
+          const key = `${n.id}:${Math.floor(t)}`;
+          if (d.action === 'windup' && n.view().animProgress > 0.86 && close && !handled.has(key)) {
+            handled.add(key);
+            return aimAt(w, chestOf(n), ['forward'], ['dodge']);
+          }
+        } else if (d.action === 'windup' && prevAction.get(n.id) !== 'windup' && close) {
+          if (rng.next() >= 0.2) planned.push(t + 0.25); // reacts 0.25 s after the telegraph starts; misses 20 %
+        }
+        prevAction.set(n.id, d.action);
+      }
+      if (bot === 'decent') {
+        const due = planned.findIndex((pt) => pt <= t);
+        if (due >= 0) {
+          planned.splice(due, 1);
+          const tgt = alive.sort((a, b) => distXZ(a.pos, w.player.pos) - distXZ(b.pos, w.player.pos))[0];
+          return aimAt(w, chestOf(tgt), ['forward'], ['dodge']);
+        }
+      }
+      const prey = alive
+        .filter((n) => ['recover', 'hurt', 'stagger', 'throwRelease', 'none', 'backstep'].includes(n.debug().action) && distXZ(n.pos, w.player.pos) < 3)
+        .sort((a, b) => distXZ(a.pos, w.player.pos) - distXZ(b.pos, w.player.pos))[0];
+      if (prey && t - swingAt > 0.12) {
+        swingAt = t;
+        return aimAt(w, chestOf(prey), [], ['attack']);
+      }
+      const tgt = alive.sort((a, b) => distXZ(a.pos, w.player.pos) - distXZ(b.pos, w.player.pos))[0];
+      return distXZ(tgt.pos, w.player.pos) > 2.5 ? aimAt(w, chestOf(tgt), ['forward']) : aimAt(w, chestOf(tgt));
+    },
+    () => {
+      if (w.events('playerDied').length) lost = true;
+      if (lost || clear >= 0) return;
+      for (const n of w.ninjas) {
+        if (!n.alive() || distXZ(n.pos, w.player.pos) > reach) continue;
+        if (sq.melee.has(n.id)) attackerReach += 1 / 60;
+        else ringerReach += 1 / 60;
+      }
+    },
+  );
+  const pid = w.player.id;
+  const swipes = w.events('swipe', (p) => p.ownerId === pid).map((e) => e.time);
+  const hits = w.events('hit', (p) => p.attackerId === pid && (p.kind === 'swipe' || p.kind === 'spin'));
+  let multi = 0;
+  for (let k = 0; k < swipes.length; k++) {
+    const t0 = swipes[k];
+    const t1 = k + 1 < swipes.length ? swipes[k + 1] : Infinity;
+    const targets = new Set(hits.filter((h) => h.time >= t0 && h.time < t1).map((h) => h.p.targetId));
+    if (targets.size >= 2) multi++;
+  }
+  // combo connect: for each swipe with comboIndex 0 that hit a ninja, did swipes 1 and 2 of the same combo hit it?
+  const sw = w.events('swipe', (p) => p.ownerId === pid);
+  const hitBy = (k: number) => {
+    const t0 = sw[k].time;
+    const t1 = k + 1 < sw.length ? sw[k + 1].time : Infinity;
+    return new Set(hits.filter((h) => h.time >= t0 && h.time < t1).map((h) => h.p.targetId as number));
   };
+  let combos = 0;
+  let c2 = 0;
+  let c3 = 0;
+  let c123 = 0;
+  for (let k = 0; k < sw.length; k++) {
+    if (sw[k].p.comboIndex !== 0) continue;
+    const first = [...hitBy(k)][0];
+    if (first === undefined) continue;
+    combos++;
+    const s2 = k + 1 < sw.length && sw[k + 1].p.comboIndex === 1 && hitBy(k + 1).has(first);
+    const s3 = k + 2 < sw.length && sw[k + 1].p.comboIndex === 1 && sw[k + 2].p.comboIndex === 2 && hitBy(k + 2).has(first);
+    if (s2) c2++;
+    if (s3) c3++;
+    if (s2 && s3) c123++;
+  }
+  return {
+    combos,
+    c2,
+    c3,
+    c123,
+    won: clear >= 0 && !lost,
+    clear,
+    pips: Math.min(PLAYER.maxHp, w.events('playerDamaged').reduce((acc, e) => acc + (e.p.amount as number), 0)),
+    slashes: w.events('swipe', (p) => p.ownerId !== pid).length,
+    playerSwipes: swipes.length,
+    multi,
+    attackerReach,
+    ringerReach,
+    perfect: w.events('perfectDodge').length,
+    throws: w.events('throw', (p) => p.ownerId !== pid).length,
+  };
+}
+
+const LAYOUTS: [number, number][] = [];
+for (let r = 3; r <= 5 + 1e-9; r += 0.5) for (const off of [-0.6, 0, 0.6]) LAYOUTS.push([r, off]);
+const median = (a: number[]) => (a.length ? [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)] : NaN);
+function summary(rs: FightResult[]): string {
+  const cleared = rs.filter((r) => r.won).map((r) => r.clear);
+  const swipes = rs.reduce((a, r) => a + r.playerSwipes, 0);
+  const multi = rs.reduce((a, r) => a + r.multi, 0);
+  return [
+    `won ${rs.filter((r) => r.won).length}/${rs.length}`,
+    `clear median ${fmt(median(cleared) ?? -1)} s (${fmt(Math.min(...cleared))}–${fmt(Math.max(...cleared))})`,
+    `pips lost median ${median(rs.map((r) => r.pips))} (max ${Math.max(...rs.map((r) => r.pips))})`,
+    `ninja slashes median ${median(rs.map((r) => r.slashes))}`,
+    `2+ swipes ${((100 * multi) / Math.max(1, swipes)).toFixed(0)} %`,
+    `attacker s in reach median ${median(rs.map((r) => r.attackerReach)).toFixed(2)}`,
+    `ringer s in reach median ${median(rs.map((r) => r.ringerReach)).toFixed(2)}`,
+    (() => {
+      const n = rs.reduce((a, r) => a + r.combos, 0);
+      const pc = (k: 'c2' | 'c3' | 'c123') => ((100 * rs.reduce((a, r) => a + r[k], 0)) / Math.max(1, n)).toFixed(0);
+      return `combo connect (of ${n} first hits): swipe 2 ${pc('c2')} %, swipe 3 ${pc('c3')} %, all three ${pc('c123')} %`;
+    })(),
+  ].join(' · ');
 }
 
 describe.skipIf(!on)('measurements (real player)', () => {
@@ -142,24 +266,41 @@ describe.skipIf(!on)('measurements (real player)', () => {
     expect(true).toBe(true);
   });
 
-  it('a "good play" bot vs the 4-squad (reference fight + layout sweep)', () => {
-    const rows: string[] = [];
-    const ref = goodPlay(3, 0);
-    console.log(`[good-play] reference (radius 3, offset 0): cleared ${fmt(ref.clear)} s after the alert · damage ${ref.dmg} · deaths ${ref.deaths} · perfect dodges ${ref.perfect} · ninja slashes ${ref.slashes} · ninja throws ${ref.throws}`);
-    const clears: number[] = [];
-    const dmgs: number[] = [];
-    for (let r = 3; r <= 5 + 1e-9; r += 0.5)
-      for (const off of [-0.6, 0, 0.6]) {
-        const m = goodPlay(r, off);
-        if (m.clear >= 0) clears.push(m.clear);
-        dmgs.push(m.dmg);
-        rows.push(`r=${r.toFixed(1)} off=${off >= 0 ? '+' : ''}${off.toFixed(1)}: clear ${fmt(m.clear)} s, dmg ${m.dmg}, deaths ${m.deaths}`);
-      }
-    console.log('[sweep]\n' + rows.join('\n'));
-    const med = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
-    console.log(`[sweep] cleared ${clears.length}/${rows.length} · median clear ${fmt(med(clears) ?? -1)} s · min ${fmt(Math.min(...clears))} · max ${fmt(Math.max(...clears))} · median damage ${med(dmgs)} · max damage ${Math.max(...dmgs)}`);
+  it('tactics variants: the good-play bot over 15 layouts (env VARIANTS=name:key=v,...;name2:...)', () => {
+    const variants: [string, Partial<typeof TACTICS>][] = (env.VARIANTS ?? 'all on:')
+      .split(';')
+      .filter((v) => v.trim())
+      .map((v) => {
+        const [name, kvs] = v.split(':');
+        const o: Record<string, number | boolean> = {};
+        for (const kv of (kvs ?? '').split(',').filter((x) => x)) {
+          const [key, val] = kv.split('=');
+          o[key] = val === 'true' || val === 'on' ? true : val === 'false' || val === 'off' ? false : Number(val);
+        }
+        return [name, o as Partial<typeof TACTICS>];
+      });
+    const base = { ...TACTICS };
+    for (const [name, o] of variants) {
+      Object.assign(TACTICS, base, o);
+      const rs = LAYOUTS.map(([r, off]) => fight(r, off));
+      console.log(`[variant] ${name}: ${summary(rs)}`);
+    }
+    Object.assign(TACTICS, base);
     expect(true).toBe(true);
-  });
+  }, 900_000);
+
+  it('a decent (not frame-perfect) bot: 0.25 s reaction, 20 % missed dodges — 4-squad and 6-squad', () => {
+    const base = { ...TACTICS };
+    for (const [name, o] of [['v2 (all off)', { exposure: false, pincer: false, backstep: false, turtle: false, longWindup: false }], ['chosen', {}]] as [string, Partial<typeof TACTICS>][]) {
+      Object.assign(TACTICS, base, o);
+      for (const size of [4, 6]) {
+        const rs = LAYOUTS.map(([r, off], k) => fight(r, off, { size, bot: 'decent', seed: 101 + k }));
+        console.log(`[decent ${size}-squad, ${name}] ${summary(rs)}`);
+      }
+    }
+    Object.assign(TACTICS, base);
+    expect(true).toBe(true);
+  }, 900_000);
 
   it('sprint escape: the player sprints straight away from the alerted squad', () => {
     const w = setupReal(squad4(-10, 10), at(-10, 0, 14));
