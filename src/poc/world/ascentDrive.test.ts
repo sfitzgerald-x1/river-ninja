@@ -40,6 +40,9 @@ describe('the ascent with the real player', () => {
     console.log(`ascent, no enemies: ${r.legs}/${ASCENT_ROUTE.length - 1} legs in ${(r.steps * FIXED_DT).toFixed(0)} s sim, checkpoints ${r.checkpoints.join(',')}, hp ${r.hp}`);
     expect(r.failure).toBeNull();
     expect(new Set(r.checkpoints).size).toBe(level.checkpoints.length);
+    // the resume shrines are reached in route order (the game marks one reached within 4 m)
+    const shrineIds = level.checkpoints.filter((c) => c.shrine).map((c) => c.id);
+    expect(r.checkpoints.filter((id, k, all) => shrineIds.includes(id) && all.indexOf(id) === k)).toEqual(shrineIds);
     expect(r.damage).toBe(0);
     expect(player.hp()).toBe(player.maxHp());
   });
