@@ -335,6 +335,9 @@ export interface CharacterView {
   animProgress: number;
   /** Swipe combo step 0,1,2… (alternating swipe arcs). */
   comboIndex: number;
+  /** Optional: the attack an enemy/boss is winding up (set during 'windup', same kinds as GameEvents.enemyTelegraph),
+   *  so the character renderer can pick the matching pre-strike pose. Absent = unknown (renderer falls back). */
+  telegraph?: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust';
   /** Charge 0..1 while in chargeWindup. */
   charge: number;
   grounded: boolean;
