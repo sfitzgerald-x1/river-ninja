@@ -36,6 +36,8 @@ describe('RunTracker (four-boss run, share to X)', () => {
     boss(bus, 'hollowRonin');
     expect(t.view().state).toBe('running');
     boss(bus, 'shogun');
+    expect(t.view().state).toBe('running'); // victory is finalised at the end of the step
+    t.step(0);
     const v = t.view();
     expect(v).toMatchObject({ state: 'won', rank: null, result: { time: 462.34, kills: 58, bosses: 4, completed: true } });
     expect(ends).toHaveLength(1);
@@ -56,15 +58,45 @@ describe('RunTracker (four-boss run, share to X)', () => {
     expect(v).toMatchObject({ state: 'dead', rank: null, result: { completed: false, bosses: 1, kills: 1 } });
     expect(ends[0].rank).toBeNull();
     expect(shareText(v.result!)).toContain('1 of 4 bosses');
-    expect(shareText(v.result!)).toContain('the Dragon Empress');
+    expect(shareText(v.result!)).toContain('I fell on the way to the Dragon Empress');
     expect(shareText(v.result!)).toContain('1 kill,');
     kill(bus); // nothing counts after the end
     expect(t.view().kills).toBe(1);
   });
 
+  it("the final boss's lethal hit counts as a kill (bossDefeated fires before hit in the same step)", () => {
+    const { bus, t } = run(100, 0);
+    for (const b of ['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun'] as const) {
+      boss(bus, b); // receiveHit emits bossDefeated …
+      kill(bus); // … before deliverHit emits the lethal hit
+    }
+    t.step(1 / 60);
+    expect(t.view()).toMatchObject({ state: 'won', kills: 4, bosses: 4 });
+  });
+
+  it('only the NEXT boss in order counts; legacy, skipped and duplicate bosses are ignored', () => {
+    const { bus, t } = run(10, 0);
+    boss(bus, 'shogun'); // skipped ahead: ignored
+    bus.emit('bossDefeated', { enemyId: 5, fortId: 1 }); // legacy shogun without a boss id: ignored
+    boss(bus, 'banditKing');
+    boss(bus, 'banditKing'); // duplicate: ignored
+    t.step(0);
+    expect(t.view()).toMatchObject({ state: 'running', bosses: 1 });
+  });
+
+  it('a death in the same step as the final boss falls takes precedence', () => {
+    const { bus, t } = run(100, 0);
+    for (const b of ['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun'] as const) boss(bus, b);
+    bus.emit('playerDied', { pos: { x: 0, y: 0, z: 0 } });
+    t.step(1 / 60);
+    expect(t.view().state).toBe('dead');
+  });
+
   it('formats times and encodes the intent', () => {
     expect(formatRunTime(0)).toBe('0:00.0');
     expect(formatRunTime(65.25)).toBe('1:05.3');
+    expect(formatRunTime(9.99)).toBe('0:10.0');
+    expect(formatRunTime(59.99)).toBe('1:00.0');
     const url = shareIntentUrl({ time: 30, kills: 2, bosses: 4, completed: true, at: 0 }, 'https://a.test/?x=1&y=2');
     expect(new URL(url).searchParams.get('url')).toBe('https://a.test/?x=1&y=2');
   });

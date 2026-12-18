@@ -40,8 +40,16 @@ shareLink.rel = 'noopener noreferrer';
 shareLink.textContent = 'Share your run on X';
 shareLink.hidden = true;
 document.body.appendChild(shareLink);
+// At the run's end: free the mouse (share link clickable), stop pointer-lock capture clicks, retire the touch layer, and
+// let a fresh tap / click anywhere on the view restart (the DOM share link sits outside the canvas, so it never restarts).
+let runEnded = false;
 sim.events.on('runEnd', () => {
-  if (document.pointerLockElement) document.exitPointerLock(); // free the mouse so the share link can be clicked
+  runEnded = true;
+  input.pointerLock = false;
+  if (document.pointerLockElement) document.exitPointerLock();
+  touch.dispose();
+  // a NEW press after the end screen is up (the killing blow's own click / tap must not restart instantly)
+  setTimeout(() => stage.canvas.addEventListener('pointerdown', () => location.reload(), { once: true }), 400);
 });
 cam.snap(player.pos, level.spawns.playerYaw);
 
@@ -145,21 +153,24 @@ const loop = new Loop({
   render(alpha, frameDt) {
     const t = sim.time;
     const look = input.takeLook(frameDt);
-    cam.look(look.x, look.y);
-    cam.zoom(input.takeWheel());
+    const wheel = input.takeWheel();
+    if (!runEnded) {
+      cam.look(look.x, look.y); // the frozen end-of-run view ignores look / zoom
+      cam.zoom(wheel);
+    }
     const views: CharacterView[] = sim.actors.map((a) => {
       const v = a.view();
       const p = prevPos.get(a.id);
-      if (p && !paused) v.pos = { x: p.x + (v.pos.x - p.x) * alpha, y: p.y + (v.pos.y - p.y) * alpha, z: p.z + (v.pos.z - p.z) * alpha };
+      if (p && !paused && !runEnded) v.pos = { x: p.x + (v.pos.x - p.x) * alpha, y: p.y + (v.pos.y - p.y) * alpha, z: p.z + (v.pos.z - p.z) * alpha };
       return v;
     });
     const pv = views.find((v) => v.id === player.id);
     if (pv && (spawnT > 0 || awaitingStart)) pv.presence = awaitingStart ? 0 : Math.min(pv.presence ?? 1, 1 - spawnT / SPAWN_DURATION);
     if (vfx) cam.shake = vfx.shakeOffset();
-    if (pv) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv) });
+    if (pv && !runEnded) cam.follow(pv.pos, frameDt, sim.physics, { autoYaw: followYaw(pv) });
     stage.applyCamera(cam);
 
-    const dt = paused ? 0 : frameDt;
+    const dt = paused || runEnded ? 0 : frameDt;
     chars.sync(views, dt, t);
     const projectiles = sim.projectiles.map((p) => p.view());
     chars.syncProjectiles(projectiles, dt, t);
@@ -168,9 +179,9 @@ const loop = new Loop({
     const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
     if (touch.active) hv.affordances = []; // desktop key lessons (WASD, Space…) would overlap the touch buttons
-    touch.update(hv);
+    hv.run = run.view(); // before the touch layer: it hides its buttons on the end screens
+    if (!runEnded) touch.update(hv);
     if (pv) hv.player = pv;
-    hv.run = run.view();
     hud?.update(frameDt, hv);
     if (hv.run.shareUrl) {
       if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;
@@ -190,10 +201,11 @@ const loop = new Loop({
       ctx.restore();
     }
     vfx?.drawScreen(ctx, stage.width, stage.height, t, stage.project);
-    hud?.draw(ctx, stage.width, stage.height, t, stage.project);
-    // fallback end screen until the HUD draws HudView.run itself (it sets `drawsRun`)
+    // run over and the HUD does not draw HudView.run yet (`drawsRun`): the fallback end screen INSTEAD of the HUD (its
+    // old "Defeated — press to respawn" card must not show behind it)
     const rv = hv.run;
     if (rv.state !== 'running' && !hud?.drawsRun) drawRunEnd(ctx, rv);
+    else hud?.draw(ctx, stage.width, stage.height, t, stage.project);
     if (paused && !hud) {
       ctx.fillStyle = 'rgba(242,238,228,0.6)';
       ctx.fillRect(0, 0, stage.width, stage.height);
