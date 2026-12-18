@@ -23,7 +23,7 @@ const controller = new AbortController(), { signal } = controller;
 const query = new URLSearchParams(location.search), kit = query.get('kit');
 const valley = kit || query.get('valley');
 const walk = valley==='walk';
-const stage = createStage(document.body, signal), level = walk ? walkStudy(query.has('bare')) : kit ? ascent() : valley ? buildRiverValley() : makeTestLevel();
+const stage = createStage(document.body, signal), level = walk ? walkStudy(query.has('bare'),query.has('round')) : kit ? ascent() : valley ? buildRiverValley() : makeTestLevel();
 const terrain = new Heightfield(level.terrain);
 const world = new InkWorldRenderer(), post = new InkPost(), cam = new FlyCamera();
 function dressStudy() {
