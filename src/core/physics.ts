@@ -4,7 +4,7 @@
 import type { Level, River, Solid, Zone, ZoneKind } from './contract';
 import { MAX_WALK_SLOPE_DEG } from './contract';
 import type { Box3, Vec3 } from './math';
-import { boxesOverlap, segmentBox } from './math';
+import { boxesOverlap } from './math';
 
 /** Does solid `s` overlap box `b`? Boxes by AABB; 'cylinder' solids by circle-vs-rect in x/z (plus the y range). */
 export function solidOverlaps(s: Solid, b: Box3): boolean {
@@ -18,49 +18,154 @@ export function solidOverlaps(s: Solid, b: Box3): boolean {
   return (px - cx) ** 2 + (pz - cz) ** 2 < r * r;
 }
 
+/**
+ * Math.hypot(a, b) without its allocation (V8 boxes the arguments of every hypot call: a hot-path garbage source). The
+ * same algorithm as V8's builtin (scale by the larger magnitude, Kahan-compensated sum, sqrt × max), so results are
+ * bit-identical to Math.hypot in Chrome / node — which keeps nearest-segment ties and every contact normal unchanged.
+ */
+export function hypot2(a: number, b: number): number {
+  const x = Math.abs(a);
+  const y = Math.abs(b);
+  if (x === Infinity || y === Infinity) return Infinity;
+  if (x !== x || y !== y) return NaN;
+  const max = Math.max(x, y);
+  if (max === 0) return 0;
+  let sum = 0;
+  let comp = 0;
+  let n = x / max;
+  let summand = n * n - comp;
+  let pre = sum + summand;
+  comp = pre - sum - summand;
+  sum = pre;
+  n = y / max;
+  summand = n * n - comp;
+  pre = sum + summand;
+  comp = pre - sum - summand;
+  sum = pre;
+  return Math.sqrt(sum) * max;
+}
+
 /** Horizontal unit normal pointing from a cylinder solid's axis toward (x, z). */
 function radialNormal(s: Solid, x: number, z: number): Vec3 {
   const dx = x - (s.box.min.x + s.box.max.x) / 2;
   const dz = z - (s.box.min.z + s.box.max.z) / 2;
-  const l = Math.hypot(dx, dz) || 1;
+  const l = hypot2(dx, dz) || 1;
   return { x: dx / l, y: 0, z: dz / l };
 }
 
-/** Segment vs vertical cylinder (inscribed in s.box): entry t in [0,1] and normal, or null. */
-function segmentCylinder(from: Vec3, d: Vec3, s: Solid): { t: number; normal: Vec3 } | null {
+/** Scratch for the allocation-free segment tests: the hit's normal kind and where to evaluate it. */
+interface SegHit {
+  t: number;
+  /** 0: box face (nx, ny, nz) · 1: cylinder side (radial at px, pz) · 2: cylinder cap (0, ny, 0) */
+  kind: number;
+  nx: number;
+  ny: number;
+  nz: number;
+  px: number;
+  pz: number;
+}
+
+/** The normal object of a SegHit (allocated: it is part of a returned hit). */
+function segNormal(s: Solid, h: SegHit): Vec3 {
+  if (h.kind === 1) return radialNormal(s, h.px, h.pz);
+  if (h.kind === 2) return { x: 0, y: h.ny, z: 0 };
+  return { x: h.nx, y: h.ny, z: h.nz };
+}
+
+/** segmentCylinder without allocation: fills `out`, returns whether it hit (same arithmetic, same tie rules). */
+function segCylInto(fx: number, fy: number, fz: number, dx: number, dy: number, dz: number, s: Solid, out: SegHit): boolean {
   const cx = (s.box.min.x + s.box.max.x) / 2;
   const cz = (s.box.min.z + s.box.max.z) / 2;
   const r = Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2;
-  const ox = from.x - cx;
-  const oz = from.z - cz;
-  const inY = (t: number) => {
-    const y = from.y + d.y * t;
-    return y >= s.box.min.y - 1e-9 && y <= s.box.max.y + 1e-9;
-  };
+  const ox = fx - cx;
+  const oz = fz - cz;
+  const lo = s.box.min.y - 1e-9;
+  const hi = s.box.max.y + 1e-9;
   // starts inside the cylinder (within its height): hit at t=0
-  if (ox * ox + oz * oz <= r * r && inY(0)) return { t: 0, normal: radialNormal(s, from.x, from.z) };
-  const a = d.x * d.x + d.z * d.z;
-  let best: { t: number; normal: Vec3 } | null = null;
+  if (ox * ox + oz * oz <= r * r && fy >= lo && fy <= hi) {
+    out.t = 0;
+    out.kind = 1;
+    out.px = fx;
+    out.pz = fz;
+    return true;
+  }
+  const a = dx * dx + dz * dz;
+  let found = false;
   if (a > 1e-12) {
-    const bq = 2 * (ox * d.x + oz * d.z);
+    const bq = 2 * (ox * dx + oz * dz);
     const c = ox * ox + oz * oz - r * r;
     const disc = bq * bq - 4 * a * c;
     if (disc >= 0) {
       const t = (-bq - Math.sqrt(disc)) / (2 * a);
-      if (t >= 0 && t <= 1 && inY(t)) best = { t, normal: radialNormal(s, from.x + d.x * t, from.z + d.z * t) };
+      const y = fy + dy * t;
+      if (t >= 0 && t <= 1 && y >= lo && y <= hi) {
+        found = true;
+        out.t = t;
+        out.kind = 1;
+        out.px = fx + dx * t;
+        out.pz = fz + dz * t;
+      }
     }
   }
-  // caps (top / bottom)
-  if (Math.abs(d.y) > 1e-12) {
-    for (const [y, ny] of [[s.box.max.y, 1], [s.box.min.y, -1]] as const) {
-      const t = (y - from.y) / d.y;
-      if (t < 0 || t > 1 || (best && t >= best.t)) continue;
-      const x = from.x + d.x * t - cx;
-      const z = from.z + d.z * t - cz;
-      if (x * x + z * z <= r * r) best = { t, normal: { x: 0, y: ny, z: 0 } };
+  // caps (top, then bottom)
+  if (Math.abs(dy) > 1e-12) {
+    for (let k = 0; k < 2; k++) {
+      const y = k === 0 ? s.box.max.y : s.box.min.y;
+      const t = (y - fy) / dy;
+      if (t < 0 || t > 1 || (found && t >= out.t)) continue;
+      const x = fx + dx * t - cx;
+      const z = fz + dz * t - cz;
+      if (x * x + z * z <= r * r) {
+        found = true;
+        out.t = t;
+        out.kind = 2;
+        out.ny = k === 0 ? 1 : -1;
+      }
     }
   }
-  return best;
+  return found;
+}
+
+/** math.segmentBox without allocation (slab test, axes x, y, z in order, the same strict tie rules). */
+function segBoxInto(fx: number, fy: number, fz: number, dx: number, dy: number, dz: number, b: Box3, out: SegHit): boolean {
+  let tmin = 0;
+  let tmax = 1;
+  let nx = 0;
+  let ny = 0;
+  let nz = 0;
+  for (let ax = 0; ax < 3; ax++) {
+    const od = ax === 0 ? dx : ax === 1 ? dy : dz;
+    const oo = ax === 0 ? fx : ax === 1 ? fy : fz;
+    const mn = ax === 0 ? b.min.x : ax === 1 ? b.min.y : b.min.z;
+    const mx = ax === 0 ? b.max.x : ax === 1 ? b.max.y : b.max.z;
+    if (Math.abs(od) < 1e-12) {
+      if (oo < mn || oo > mx) return false;
+      continue;
+    }
+    let t1 = (mn - oo) / od;
+    let t2 = (mx - oo) / od;
+    let sgn = -1;
+    if (t1 > t2) {
+      const tt = t1;
+      t1 = t2;
+      t2 = tt;
+      sgn = 1;
+    }
+    if (t1 > tmin) {
+      tmin = t1;
+      nx = ax === 0 ? sgn : 0;
+      ny = ax === 1 ? sgn : 0;
+      nz = ax === 2 ? sgn : 0;
+    }
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return false;
+  }
+  out.t = tmin;
+  out.kind = 0;
+  out.nx = nx;
+  out.ny = ny;
+  out.nz = nz;
+  return true;
 }
 import { Heightfield } from './terrain';
 
@@ -76,6 +181,20 @@ export const bodyBox = (b: { pos: Vec3; radius: number; height: number }): Box3 
   min: { x: b.pos.x - b.radius, y: b.pos.y, z: b.pos.z - b.radius },
   max: { x: b.pos.x + b.radius, y: b.pos.y + b.height, z: b.pos.z + b.radius },
 });
+
+/** bodyBox into `out` (feet at `y`): the same arithmetic, no allocation. */
+function fillBodyBox(out: Box3, b: { pos: Vec3; radius: number; height: number }, y: number): Box3 {
+  out.min.x = b.pos.x - b.radius;
+  out.min.y = y;
+  out.min.z = b.pos.z - b.radius;
+  out.max.x = b.pos.x + b.radius;
+  out.max.y = y + b.height;
+  out.max.z = b.pos.z + b.radius;
+  return out;
+}
+
+const box = (): Box3 => ({ min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } });
+const segHit = (): SegHit => ({ t: 0, kind: 0, nx: 0, ny: 0, nz: 0, px: 0, pz: 0 });
 
 export interface WallContact {
   /** Horizontal unit normal pointing out of the wall toward the body. */
@@ -174,9 +293,36 @@ export class PhysicsWorld {
     this.dynamic = list;
   }
 
-  /** All solids whose box overlaps `b`. */
+  /** All solids whose box overlaps `b`: statics in insertion order, then dynamic solids in list order. A new array the
+   *  caller may keep. */
   querySolids(b: Box3): Solid[] {
-    const out: Solid[] = [];
+    return this.queryInto(b, []);
+  }
+
+  // Scratch (allocation-free steady state). Each internal call site owns its list / box: a list is valid until that
+  // site's next call; none is ever returned to a caller.
+  private readonly qCands: Solid[] = [];
+  private readonly qGround: Solid[] = [];
+  private readonly qUnder: Solid[] = [];
+  private readonly qCeil: Solid[] = [];
+  private readonly qProbe: Solid[] = [];
+  private readonly qRay: Solid[] = [];
+  private readonly faceKeys: number[] = [];
+  private readonly bMove = box();
+  private readonly bFree = box();
+  private readonly bPush = box();
+  private readonly bUnder = box();
+  private readonly bProbe = box();
+  private readonly bRay = box();
+  private readonly hit = segHit();
+  private readonly hitBest = segHit();
+  private readonly ts: number[] = [];
+  private readonly under = { y: 0, solid: null as Solid | null };
+  private readonly byOrder = (p: Solid, q: Solid): number => (this.order.get(p) ?? 0) - (this.order.get(q) ?? 0);
+
+  /** querySolids into `out` (cleared first); returns `out`. */
+  private queryInto(b: Box3, out: Solid[]): Solid[] {
+    out.length = 0;
     const st = ++this.stamp;
     for (let cx = Math.floor(b.min.x / CELL); cx <= Math.floor(b.max.x / CELL); cx++)
       for (let cz = Math.floor(b.min.z / CELL); cz <= Math.floor(b.max.z / CELL); cz++) {
@@ -190,7 +336,7 @@ export class PhysicsWorld {
       }
     // insertion sort by insertion order: allocation-free (Array#sort allocates its sort state on every call), and the
     // candidate lists are short; long lists keep the library sort
-    if (out.length > 24) out.sort((p, q) => (this.order.get(p) ?? 0) - (this.order.get(q) ?? 0));
+    if (out.length > 24) out.sort(this.byOrder);
     else
       for (let i = 1; i < out.length; i++) {
         const v = out[i];
@@ -206,9 +352,26 @@ export class PhysicsWorld {
     return out;
   }
 
+  /** Does any solid (static or dynamic) overlap `b`? (= querySolids(b).length > 0, without building the list) */
+  private anyOverlap(b: Box3): boolean {
+    const st = ++this.stamp;
+    for (let cx = Math.floor(b.min.x / CELL); cx <= Math.floor(b.max.x / CELL); cx++)
+      for (let cz = Math.floor(b.min.z / CELL); cz <= Math.floor(b.max.z / CELL); cz++) {
+        const arr = this.grid.get(this.key(cx, cz));
+        if (!arr) continue;
+        for (const s of arr) {
+          if (this.marks.get(s) === st) continue;
+          this.marks.set(s, st);
+          if (solidOverlaps(s, b)) return true;
+        }
+      }
+    for (const s of this.dynamic) if (solidOverlaps(s, b)) return true;
+    return false;
+  }
+
   /** Is this box free of solids and above the terrain? */
   isFree(b: Box3): boolean {
-    if (this.querySolids(b).length) return false;
+    if (this.anyOverlap(b)) return false;
     // Terrain clearance uses the SAME footprint as groundUnder (centre + corners at 0.9 of the half-width), so a body
     // resting on a slope at its support height is free there (snap-down and stand-up checks rely on this).
     const t = this.terrain;
@@ -226,8 +389,9 @@ export class PhysicsWorld {
 
   private groundProbe: Box3 = { min: { x: 0, y: -1e6, z: 0 }, max: { x: 0, y: 0, z: 0 } };
 
-  /** Highest walkable surface at x/z at or below `fromY` (terrain or box top). */
-  groundHeight(x: number, z: number, fromY = Infinity): { y: number; solid: Solid | null } {
+  /** Highest walkable surface at x/z at or below `fromY` (terrain or box top). Pass `out` to have it filled and
+   *  returned instead of a new object (allocation-free). */
+  groundHeight(x: number, z: number, fromY = Infinity, out?: { y: number; solid: Solid | null }): { y: number; solid: Solid | null } {
     let best = this.terrain.height(x, z);
     let solid: Solid | null = null;
     const probe = this.groundProbe; // reused: querySolids reads it synchronously and keeps no reference
@@ -236,22 +400,26 @@ export class PhysicsWorld {
     probe.max.x = x + 0.01;
     probe.max.y = fromY;
     probe.max.z = z + 0.01;
-    for (const s of this.querySolids(probe)) {
+    for (const s of this.queryInto(probe, this.qGround)) {
       if (s.box.max.y <= fromY + EPS && s.box.max.y > best) {
         best = s.box.max.y;
         solid = s;
       }
     }
-    return { y: best, solid };
+    if (!out) return { y: best, solid };
+    out.y = best;
+    out.solid = solid;
+    return out;
   }
 
   /** Zones overlapping `b` (optionally of one kind), in level order. Broad-phase: an 8 m grid of zone indices, rebuilt
    *  lazily whenever `level.zones` is replaced or changes length (the ascent has ≈ 1,080 zones; a linear scan per query
    *  per actor per step showed). To edit a zone's bounds or reorder zones at runtime, REPLACE `level.zones` with a new
-   *  array (in-place edits of the same length are not seen by the grid). */
-  zonesAt(b: Box3, kind?: ZoneKind): Zone[] {
+   *  array (in-place edits of the same length are not seen by the grid). Pass `out` to have it cleared, filled and
+   *  returned instead of a new array (allocation-free). */
+  zonesAt(b: Box3, kind?: ZoneKind, out: Zone[] = []): Zone[] {
     const zs = this.level.zones;
-    const out: Zone[] = [];
+    out.length = 0;
     for (const i of this.zoneCandidates(b)) {
       const z = zs[i];
       if ((kind === undefined || z.kind === kind) && boxesOverlap(z.box, b)) out.push(z);
@@ -269,8 +437,10 @@ export class PhysicsWorld {
   private zoneGridLen = -1;
   private zoneMarks: Uint32Array = new Uint32Array(0);
   private zoneStamp = 0;
+  private readonly zoneOut: number[] = [];
 
-  /** Indices of zones whose grid cells the box touches, ascending (level order), each once. */
+  /** Indices of zones whose grid cells the box touches, ascending (level order), each once. A scratch list, valid until
+   *  the next call (both callers iterate it at once). */
   private zoneCandidates(b: Box3): number[] {
     const zs = this.level.zones;
     if (this.zoneGridOf !== zs || this.zoneGridLen !== zs.length) {
@@ -295,7 +465,8 @@ export class PhysicsWorld {
       this.zoneStamp = 0;
     }
     const st = ++this.zoneStamp;
-    const out: number[] = [];
+    const out = this.zoneOut;
+    out.length = 0;
     for (let cx = Math.floor(b.min.x / ZONE_CELL); cx <= Math.floor(b.max.x / ZONE_CELL); cx++)
       for (let cz = Math.floor(b.min.z / ZONE_CELL); cz <= Math.floor(b.max.z / ZONE_CELL); cz++) {
         const arr = this.zoneGrid.get(this.key(cx, cz));
@@ -319,11 +490,13 @@ export class PhysicsWorld {
     return out;
   }
 
+  private readonly river = { dist: 0, halfWidth: 0, surfaceY: 0, along: 0 };
+
   /** Water at x/z: surface height and depth (surface − terrain), or null when not in a river. */
   waterAt(x: number, z: number): { surfaceY: number; depth: number; river: River } | null {
     for (const r of this.level.rivers) {
       // no cached broad phase: River points / widths may be edited in place (contract), so every call reads them live
-      const s = riverSample(r, x, z);
+      const s = riverSampleInto(r, x, z, this.river);
       if (s && s.dist <= s.halfWidth) {
         const depth = s.surfaceY - this.terrain.height(x, z);
         if (depth > 0) return { surfaceY: s.surfaceY, depth, river: r };
@@ -354,11 +527,12 @@ export class PhysicsWorld {
     // snap down slopes / stairs
     if (!c.grounded && opts.wasGrounded && body.vel.y <= 0) {
       const g = this.groundUnder(body, body.pos.y + EPS);
-      if (g && body.pos.y - g.y <= snap && this.isFree({ ...bodyBox({ ...body, pos: { ...body.pos, y: g.y + EPS } }) })) {
+      if (g && body.pos.y - g.y <= snap && this.isFree(fillBodyBox(this.bFree, body, g.y + EPS))) {
+        const normal = this.groundNormal(body, g.solid);
         body.pos.y = g.y + EPS;
         c.grounded = true;
         c.groundSolid = g.solid;
-        c.groundNormal = g.normal;
+        c.groundNormal = normal;
       }
     }
     // touch probes for walls when not moving into them
@@ -370,8 +544,15 @@ export class PhysicsWorld {
     return c;
   }
 
-  /** Highest ground under the body footprint at or below `fromY`. */
-  private groundUnder(body: Body, fromY: number): { y: number; solid: Solid | null; normal: Vec3 } | null {
+  /** The ground normal groundUnder reports (allocated: callers keep it in Contacts): +Y on a solid, else the terrain
+   *  normal under the body's centre. */
+  private groundNormal(body: Body, solid: Solid | null): Vec3 {
+    return solid ? { x: 0, y: 1, z: 0 } : this.terrain.normal(body.pos.x, body.pos.z);
+  }
+
+  /** Highest ground under the body footprint at or below `fromY`: a scratch result valid until the next call (its
+   *  normal comes from groundNormal, evaluated before the body moves). */
+  private groundUnder(body: Body, fromY: number): { y: number; solid: Solid | null } | null {
     const r = body.radius * 0.9;
     let best = -Infinity;
     let solid: Solid | null = null;
@@ -383,8 +564,14 @@ export class PhysicsWorld {
     // uses the full box, so a narrower support probe left a body that had just stepped up onto a lip — or was
     // leaving a box edge — unsupported while still overlapping the edge (wide bodies never got up a 0.3 m step).
     const rs = body.radius;
-    const probe: Box3 = { min: { x: body.pos.x - rs, y: fromY - 50, z: body.pos.z - rs }, max: { x: body.pos.x + rs, y: fromY + EPS, z: body.pos.z + rs } };
-    for (const s of this.querySolids(probe)) {
+    const probe = this.bUnder;
+    probe.min.x = body.pos.x - rs;
+    probe.min.y = fromY - 50;
+    probe.min.z = body.pos.z - rs;
+    probe.max.x = body.pos.x + rs;
+    probe.max.y = fromY + EPS;
+    probe.max.z = body.pos.z + rs;
+    for (const s of this.queryInto(probe, this.qUnder)) {
       const top = s.box.max.y;
       if (top <= fromY + EPS && top > best) {
         best = top;
@@ -392,19 +579,27 @@ export class PhysicsWorld {
       }
     }
     if (best === -Infinity) return null;
-    const normal = solid ? { x: 0, y: 1, z: 0 } : t.normal(body.pos.x, body.pos.z);
-    return { y: best, solid, normal };
+    const out = this.under;
+    out.y = best;
+    out.solid = solid;
+    return out;
+  }
+
+  /** Does a solid overlapping `b` rise above `y`? (= querySolids(b).some(s => s.box.max.y > y)) */
+  private anyAbove(b: Box3, y: number): boolean {
+    for (const s of this.queryInto(b, this.qProbe)) if (s.box.max.y > y) return true;
+    return false;
   }
 
   private stepHoriz(body: Body, ax: 'x' | 'z', d: number, c: Contacts, stepH: number): void {
     if (d === 0) return;
     body.pos[ax] += d;
-    let bb = bodyBox(body);
+    let bb = fillBodyBox(this.bMove, body, body.pos.y);
     // solids
     let hit: Solid | null = null;
     // Resolve against the NEAREST blocking face along the move first (statics and dynamics together): resolving a
     // farther solid first could leave the body embedded in a nearer one (e.g. a closing gate in front of a wall).
-    const cands = this.querySolids(bb);
+    const cands = this.queryInto(bb, this.qCands);
     // Step-up first: if every solid the proposed footprint touches is low enough to step onto, climb straight to the
     // highest of them (a low lip in front of a higher step must not stall the body at the lip).
     if (stepH > 0 && cands.length) {
@@ -419,7 +614,7 @@ export class PhysicsWorld {
         top = Math.max(top, s.box.max.y);
       }
       // (falls through: the solid loop below skips tops now under the feet, and the terrain checks still apply)
-      if (allLow && top > -Infinity && this.isFree(bodyBox({ ...body, pos: { ...body.pos, y: top + EPS } }))) body.pos.y = top + EPS;
+      if (allLow && top > -Infinity && this.isFree(fillBodyBox(this.bFree, body, top + EPS))) body.pos.y = top + EPS;
     }
     if (cands.length > 1) {
       // distance of each solid's ACTUAL blocking face along the move (round stems: the circle's face at this footprint)
@@ -433,7 +628,22 @@ export class PhysicsWorld {
         const h = g < r ? Math.sqrt(r * r - g * g) : 0;
         return d > 0 ? c - h : -(c + h);
       };
-      cands.sort((p, q) => face(p) - face(q));
+      // stable insertion sort on precomputed keys (= Array#sort by face(p) − face(q), without its allocations)
+      const keys = this.faceKeys;
+      keys.length = cands.length;
+      for (let i = 0; i < cands.length; i++) keys[i] = face(cands[i]);
+      for (let i = 1; i < cands.length; i++) {
+        const v = cands[i];
+        const k = keys[i];
+        let j = i - 1;
+        while (j >= 0 && keys[j] > k) {
+          cands[j + 1] = cands[j];
+          keys[j + 1] = keys[j];
+          j--;
+        }
+        cands[j + 1] = v;
+        keys[j + 1] = k;
+      }
     }
     for (const s of cands) {
       // ignore solids we are standing on top of (within epsilon)
@@ -441,8 +651,7 @@ export class PhysicsWorld {
       hit = s;
       // try step-up
       if (stepH > 0 && s.box.max.y - body.pos.y <= stepH) {
-        const up = { ...body, pos: { ...body.pos, y: s.box.max.y + EPS } };
-        if (this.isFree(bodyBox(up))) {
+        if (this.isFree(fillBodyBox(this.bFree, body, s.box.max.y + EPS))) {
           body.pos.y = s.box.max.y + EPS;
           hit = null;
           continue;
@@ -459,7 +668,7 @@ export class PhysicsWorld {
         const r = Math.min(hit.box.max.x - hit.box.min.x, hit.box.max.z - hit.box.min.z) / 2;
         const px = Math.max(bb.min.x, Math.min(cx, bb.max.x));
         const pz = Math.max(bb.min.z, Math.min(cz, bb.max.z));
-        const dist = Math.hypot(px - cx, pz - cz);
+        const dist = hypot2(px - cx, pz - cz);
         const ox = body.pos.x;
         const oz = body.pos.z;
         let pushed = false;
@@ -469,7 +678,7 @@ export class PhysicsWorld {
           const push = r - dist + EPS;
           body.pos.x += nx * push;
           body.pos.z += nz * push;
-          if (this.querySolids(bodyBox(body)).some((s) => s.box.max.y > body.pos.y + EPS)) {
+          if (this.anyAbove(fillBodyBox(this.bPush, body, body.pos.y), body.pos.y + EPS)) {
             body.pos.x = ox;
             body.pos.z = oz;
           } else {
@@ -503,7 +712,7 @@ export class PhysicsWorld {
       return;
     }
     // terrain: too-steep rise blocks
-    bb = bodyBox(body);
+    bb = fillBodyBox(this.bMove, body, body.pos.y);
     const t = this.terrain;
     const lead = ax === 'x' ? (d > 0 ? bb.max.x : bb.min.x) : d > 0 ? bb.max.z : bb.min.z;
     const hx = ax === 'x' ? lead : body.pos.x;
@@ -540,7 +749,7 @@ export class PhysicsWorld {
   /** Undo an axis step into too-steep terrain; report it as a wall whose normal points down the slope. */
   private blockSlope(body: Body, ax: 'x' | 'z', d: number, c: Contacts, nx: number, nz: number): void {
     body.pos[ax] -= d;
-    const l = Math.hypot(nx, nz) || 1;
+    const l = hypot2(nx, nz) || 1;
     c.walls.push({ normal: { x: nx / l, y: 0, z: nz / l }, solid: null });
     c.impact[ax] = body.vel[ax];
     body.vel[ax] = 0;
@@ -549,11 +758,11 @@ export class PhysicsWorld {
   private stepY(body: Body, d: number, c: Contacts): void {
     const prev = body.pos.y;
     body.pos.y += d;
-    const bb = bodyBox(body);
+    const bb = fillBodyBox(this.bMove, body, body.pos.y);
     if (d > 0) {
       // the LOWEST ceiling above the head wins (never stop at a higher one and end inside a lower neighbour)
       let ceil: Solid | null = null;
-      for (const s of this.querySolids(bb)) {
+      for (const s of this.queryInto(bb, this.qCeil)) {
         if (s.box.min.y >= prev + body.height - EPS && (!ceil || s.box.min.y < ceil.box.min.y)) ceil = s;
       }
       if (ceil) {
@@ -571,10 +780,11 @@ export class PhysicsWorld {
     // falling / resting: find ground under the footprint between prev and new feet
     const g = this.groundUnder(body, prev + EPS);
     if (g && body.pos.y <= g.y + EPS) {
+      const normal = this.groundNormal(body, g.solid);
       body.pos.y = g.y + EPS;
-      c.grounded = c.grounded || (g.solid !== null || g.normal.y >= WALK_NORMAL_Y);
+      c.grounded = c.grounded || (g.solid !== null || normal.y >= WALK_NORMAL_Y);
       c.groundSolid = g.solid;
-      c.groundNormal = g.normal;
+      c.groundNormal = normal;
       if (body.vel.y < 0) {
         c.impact.y = body.vel.y;
         body.vel.y = 0;
@@ -583,76 +793,155 @@ export class PhysicsWorld {
   }
 
   private probeWalls(body: Body, c: Contacts): void {
-    const bb = bodyBox(body);
+    const bb = fillBodyBox(this.bMove, body, body.pos.y);
     const e = 0.05;
-    const probes: [Box3, Vec3][] = [
-      [{ min: { x: bb.max.x, y: bb.min.y + 0.2, z: bb.min.z }, max: { x: bb.max.x + e, y: bb.max.y - 0.1, z: bb.max.z } }, { x: -1, y: 0, z: 0 }],
-      [{ min: { x: bb.min.x - e, y: bb.min.y + 0.2, z: bb.min.z }, max: { x: bb.min.x, y: bb.max.y - 0.1, z: bb.max.z } }, { x: 1, y: 0, z: 0 }],
-      [{ min: { x: bb.min.x, y: bb.min.y + 0.2, z: bb.max.z }, max: { x: bb.max.x, y: bb.max.y - 0.1, z: bb.max.z + e } }, { x: 0, y: 0, z: -1 }],
-      [{ min: { x: bb.min.x, y: bb.min.y + 0.2, z: bb.min.z - e }, max: { x: bb.max.x, y: bb.max.y - 0.1, z: bb.min.z } }, { x: 0, y: 0, z: 1 }],
-    ];
-    for (const [p, n] of probes) {
-      const s = this.querySolids(p)[0];
-      if (s) c.walls.push({ normal: s.shape === 'cylinder' ? radialNormal(s, body.pos.x, body.pos.z) : n, solid: s });
+    const p = this.bProbe;
+    // four thin slabs round the body (+x, −x, +z, −z, in that order); the first-authored solid in each is the wall
+    for (let k = 0; k < 4; k++) {
+      p.min.y = bb.min.y + 0.2;
+      p.max.y = bb.max.y - 0.1;
+      if (k < 2) {
+        p.min.x = k === 0 ? bb.max.x : bb.min.x - e;
+        p.max.x = k === 0 ? bb.max.x + e : bb.min.x;
+        p.min.z = bb.min.z;
+        p.max.z = bb.max.z;
+      } else {
+        p.min.x = bb.min.x;
+        p.max.x = bb.max.x;
+        p.min.z = k === 2 ? bb.max.z : bb.min.z - e;
+        p.max.z = k === 2 ? bb.max.z + e : bb.min.z;
+      }
+      const s = this.queryInto(p, this.qProbe)[0];
+      if (s)
+        c.walls.push({
+          normal: s.shape === 'cylinder' ? radialNormal(s, body.pos.x, body.pos.z) : { x: k === 0 ? -1 : k === 1 ? 1 : 0, y: 0, z: k === 2 ? -1 : k === 3 ? 1 : 0 },
+          solid: s,
+        });
     }
   }
 
   /** Segment raycast against solids and terrain. */
   raycast(from: Vec3, to: Vec3): RayHit | null {
-    const d = { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
+    const h = this.hitBest;
+    const kind = this.castInto(from, to, h);
+    if (kind === RAY_MISS) return null;
+    const t = h.t;
+    if (kind === RAY_SOLID) {
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const dz = to.z - from.z;
+      return { t, normal: segNormal(this.raySolid!, h), solid: this.raySolid, point: { x: from.x + dx * t, y: from.y + dy * t, z: from.z + dz * t } };
+    }
+    if (kind === RAY_INSIDE) return { t: 0, normal: this.terrain.normal(from.x, from.z), solid: null, point: { ...from } };
+    const pt = { x: h.px, y: h.ny, z: h.pz };
+    return { t, normal: this.terrain.normal(pt.x, pt.z), solid: null, point: pt };
+  }
+
+  /** True if nothing blocks the straight line between a and b (enemy sight lines). Allocation-free. */
+  lineOfSight(a: Vec3, b: Vec3): boolean {
+    return this.castInto(a, b, this.hitBest) === RAY_MISS;
+  }
+
+  private raySolid: Solid | null = null;
+
+  /** Push the grid-line crossings of one axis into `ts` (as raycast's terrain march). */
+  private crossings(ts: number[], o: number, dd: number, origin: number, maxT: number): void {
+    if (Math.abs(dd) < 1e-12) return;
+    const cs = this.terrain.data.cellSize;
+    const a = (o - origin) / cs;
+    const b = (o + dd * maxT - origin) / cs;
+    for (let k = Math.ceil(Math.min(a, b)); k <= Math.floor(Math.max(a, b)); k++) {
+      const t = (origin + k * cs - o) / dd;
+      if (t > 0 && t < maxT) ts.push(t);
+    }
+  }
+
+  /**
+   * The raycast, allocation-free: returns RAY_MISS / RAY_SOLID (hit in `out` + this.raySolid) / RAY_INSIDE (starts under
+   * the terrain) / RAY_TERRAIN (t in out.t, the point in out.px, out.ny (y), out.pz).
+   */
+  private castInto(from: Vec3, to: Vec3, out: SegHit): number {
+    const fx = from.x;
+    const fy = from.y;
+    const fz = from.z;
+    const dx = to.x - fx;
+    const dy = to.y - fy;
+    const dz = to.z - fz;
     // broad-phase bounds are padded a hair so a zero-width axis-aligned ray exactly on a seam between two coplanar
     // boxes still collects both candidates (boxesOverlap is strict); the exact segment tests below are unchanged
     const PAD = 1e-6;
-    const q: Box3 = {
-      min: { x: Math.min(from.x, to.x) - PAD, y: Math.min(from.y, to.y) - PAD, z: Math.min(from.z, to.z) - PAD },
-      max: { x: Math.max(from.x, to.x) + PAD, y: Math.max(from.y, to.y) + PAD, z: Math.max(from.z, to.z) + PAD },
-    };
-    let best: RayHit | null = null;
-    for (const s of this.querySolids(q)) {
-      const h = s.shape === 'cylinder' ? segmentCylinder(from, d, s) : segmentBox(from, d, s.box);
-      if (h && (!best || h.t < best.t)) best = { t: h.t, normal: h.normal, solid: s, point: { x: from.x + d.x * h.t, y: from.y + d.y * h.t, z: from.z + d.z * h.t } };
+    const q = this.bRay;
+    q.min.x = Math.min(fx, to.x) - PAD;
+    q.min.y = Math.min(fy, to.y) - PAD;
+    q.min.z = Math.min(fz, to.z) - PAD;
+    q.max.x = Math.max(fx, to.x) + PAD;
+    q.max.y = Math.max(fy, to.y) + PAD;
+    q.max.z = Math.max(fz, to.z) + PAD;
+    let found = false;
+    const h = this.hit;
+    for (const s of this.queryInto(q, this.qRay)) {
+      const ok = s.shape === 'cylinder' ? segCylInto(fx, fy, fz, dx, dy, dz, s, h) : segBoxInto(fx, fy, fz, dx, dy, dz, s.box, h);
+      if (ok && (!found || h.t < out.t)) {
+        found = true;
+        out.t = h.t;
+        out.kind = h.kind;
+        out.nx = h.nx;
+        out.ny = h.ny;
+        out.nz = h.nz;
+        out.px = h.px;
+        out.pz = h.pz;
+        this.raySolid = s;
+      }
     }
     // terrain: the bilinear heightfield is piecewise-quadratic along a segment, with kinks where the ray crosses
     // cell boundaries. March over those crossings (so a crest on a grid line between two samples cannot be skipped),
     // and inside each piece test the parabola's minimum as well as its end; bisect the earliest sign change.
-    const maxT = best ? best.t : 1;
-    const f = (t: number) => from.y + d.y * t - this.terrain.height(from.x + d.x * t, from.z + d.z * t);
-    if (f(0) < 0) return best && best.t === 0 ? best : { t: 0, normal: this.terrain.normal(from.x, from.z), solid: null, point: { ...from } };
+    const maxT = found ? out.t : 1;
+    const hf = this.terrain; // terrain clearance of the segment at t: fy + dy·t − height(fx + dx·t, fz + dz·t)
+    if (fy + dy * 0 - hf.height(fx + dx * 0, fz + dz * 0) < 0) return found && out.t === 0 ? RAY_SOLID : RAY_INSIDE;
     const td = this.terrain.data;
-    const ts: number[] = [0, maxT];
-    const cross = (o: number, dd: number, origin: number) => {
-      if (Math.abs(dd) < 1e-12) return;
-      const a = (o - origin) / td.cellSize;
-      const b = (o + dd * maxT - origin) / td.cellSize;
-      for (let k = Math.ceil(Math.min(a, b)); k <= Math.floor(Math.max(a, b)); k++) {
-        const t = (origin + k * td.cellSize - o) / dd;
-        if (t > 0 && t < maxT) ts.push(t);
+    const ts = this.ts;
+    ts.length = 0;
+    ts.push(0, maxT);
+    this.crossings(ts, fx, dx, td.originX, maxT);
+    this.crossings(ts, fz, dz, td.originZ, maxT);
+    // ascending (numbers: any correct sort gives the same sequence); insertion sort is allocation-free for the usual
+    // few dozen crossings, very long rays keep the library sort
+    if (ts.length > 96) ts.sort(ascending);
+    else
+      for (let i = 1; i < ts.length; i++) {
+        const v = ts[i];
+        let j = i - 1;
+        while (j >= 0 && ts[j] > v) {
+          ts[j + 1] = ts[j];
+          j--;
+        }
+        ts[j + 1] = v;
       }
-    };
-    cross(from.x, d.x, td.originX);
-    cross(from.z, d.z, td.originZ);
-    ts.sort((p, q) => p - q);
     for (let i = 1; i < ts.length; i++) {
       const t0 = ts[i - 1];
       const t1 = ts[i];
       if (t1 - t0 < 1e-12) continue;
-      const fa = f(t0);
-      const fm = f((t0 + t1) / 2);
-      const fb = f(t1);
+      const fa = fy + dy * t0 - hf.height(fx + dx * t0, fz + dz * t0);
+      const tm = (t0 + t1) / 2;
+      const fm = fy + dy * tm - hf.height(fx + dx * tm, fz + dz * tm);
+      const fb = fy + dy * t1 - hf.height(fx + dx * t1, fz + dz * t1);
       // f(u) on u ∈ [0, 1] through the three samples: fa + B u + A u²
       const A = 2 * fa - 4 * fm + 2 * fb;
       const B = -3 * fa + 4 * fm - fb;
-      const cands = [0.5, 1];
+      // candidates 0.5, 1 and the parabola's minimum when inside (0, 1), visited in ascending order
+      let uv = 2;
       if (A > 1e-12) {
-        const uv = -B / (2 * A);
-        if (uv > 0 && uv < 1) cands.push(uv);
+        const m = -B / (2 * A);
+        if (m > 0 && m < 1) uv = m;
       }
-      cands.sort((p, q) => p - q);
       let lo = t0;
       let hit = -1;
-      for (const u of cands) {
+      for (let k = 0; k < 3; k++) {
+        const u = uv < 0.5 ? (k === 0 ? uv : k === 1 ? 0.5 : 1) : uv < 1 ? (k === 0 ? 0.5 : k === 1 ? uv : 1) : k === 0 ? 0.5 : k === 1 ? 1 : 2;
+        if (u > 1) break;
         const t = t0 + (t1 - t0) * u;
-        if (f(t) < 0) {
+        if (fy + dy * t - hf.height(fx + dx * t, fz + dz * t) < 0) {
           hit = t;
           break;
         }
@@ -662,25 +951,38 @@ export class PhysicsWorld {
       let hi = hit;
       for (let k = 0; k < 24; k++) {
         const mid = (lo + hi) / 2;
-        if (f(mid) < 0) hi = mid;
+        if (fy + dy * mid - hf.height(fx + dx * mid, fz + dz * mid) < 0) hi = mid;
         else lo = mid;
       }
-      const pt = { x: from.x + d.x * hi, y: from.y + d.y * hi, z: from.z + d.z * hi };
-      if (!best || hi < best.t) best = { t: hi, normal: this.terrain.normal(pt.x, pt.z), solid: null, point: pt };
+      if (!found || hi < out.t) {
+        out.t = hi;
+        out.px = fx + dx * hi;
+        out.ny = fy + dy * hi; // the point's y
+        out.pz = fz + dz * hi;
+        return RAY_TERRAIN;
+      }
       break;
     }
-    return best;
-  }
-
-  /** True if nothing blocks the straight line between a and b (enemy sight lines). */
-  lineOfSight(a: Vec3, b: Vec3): boolean {
-    return this.raycast(a, b) === null;
+    return found ? RAY_SOLID : RAY_MISS;
   }
 }
 
+const RAY_MISS = 0;
+const RAY_SOLID = 1;
+const RAY_INSIDE = 2;
+const RAY_TERRAIN = 3;
+const ascending = (p: number, q: number): number => p - q;
+
 /** Nearest point on a river centreline: distance, interpolated half-width and surface height. */
 export function riverSample(r: River, x: number, z: number): { dist: number; halfWidth: number; surfaceY: number; along: number } | null {
-  // nearest segment tracked in scalars: one result object per call (was one per closer segment found)
+  const out = { dist: 0, halfWidth: 0, surfaceY: 0, along: 0 };
+  return riverSampleInto(r, x, z, out);
+}
+
+/** riverSample into `out` (returned), or null: allocation-free. */
+export function riverSampleInto<T extends { dist: number; halfWidth: number; surfaceY: number; along: number }>(r: River, x: number, z: number, out: T): T | null {
+  // nearest segment tracked in scalars (one result object per call at most; was one per closer segment), distances by
+  // hypot2 (= Math.hypot bit for bit, without its allocation) so equidistant segments tie-break exactly as before
   let found = false;
   let bDist = 0;
   let bHalf = 0;
@@ -696,7 +998,22 @@ export function riverSample(r: River, x: number, z: number): { dist: number; hal
     const t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.y) * ez) / l2));
     const px = a.x + ex * t;
     const pz = a.y + ez * t;
-    const dist = Math.hypot(x - px, z - pz);
+    // = hypot2(x − px, z − pz), inlined: a call returning a double boxes it in V8 when not inlined (per segment)
+    const ax = Math.abs(x - px);
+    const az = Math.abs(z - pz);
+    let dist: number;
+    if (ax === Infinity || az === Infinity) dist = Infinity;
+    else if (ax !== ax || az !== az) dist = NaN;
+    else {
+      const max = Math.max(ax, az);
+      if (max === 0) dist = 0;
+      else {
+        // V8's Kahan-compensated sum of two terms: the first step's compensation is always 0
+        const n1 = ax / max;
+        const n2 = az / max;
+        dist = Math.sqrt(n1 * n1 + n2 * n2) * max;
+      }
+    }
     if (!found || dist < bDist) {
       found = true;
       bDist = dist;
@@ -706,5 +1023,10 @@ export function riverSample(r: River, x: number, z: number): { dist: number; hal
     }
     acc += Math.sqrt(l2);
   }
-  return found ? { dist: bDist, halfWidth: bHalf, surfaceY: bSurf, along: bAlong } : null;
+  if (!found) return null;
+  out.dist = bDist;
+  out.halfWidth = bHalf;
+  out.surfaceY = bSurf;
+  out.along = bAlong;
+  return out;
 }
