@@ -353,7 +353,7 @@ export const SHOGUN = {
     chainChance: 0.5, chainTelegraph: 0.55,
   },
   /** Overhead slam: sphere `radius` centred `reach` m in front, then a ground shockwave ring expanding from that point. */
-  slam: { telegraph: 0.9, active: 0.12, recover: 1.3, reach: 2.6, radius: 2.8, damage: 3, knockback: 9, range: 3.4, halfAngleDeg: 60, trauma: 0.55, secondRingDelay: 0.4, waveSpeed: 12, waveRange: 9, waveBand: 0.7, waveThickness: 0.8, waveDamage: 1 },
+  slam: { telegraph: 0.9, active: 0.12, recover: 1.3, reach: 2.6, radius: 2.8, damage: 3, damageEnraged: 3 /* slam damage in phase 3, by the phase snapshotted at the telegraph */, knockback: 9, range: 3.4, halfAngleDeg: 60, trauma: 0.55, secondRingDelay: 0.4, waveSpeed: 12, waveRange: 9, waveBand: 0.7, waveThickness: 0.8, waveDamage: 1 },
   /** Lunge: dashes along his yaw; capsule of `radius` from his chest to `reach` m ahead. Hitting a wall stuns him. */
   // rangeMax ≈ dashSpeed × dashTime + reach (6.75 + 2.6): he only thrusts when the dash can actually arrive.
   thrust: { telegraph: 0.55, dashSpeed: 15, dashTime: 0.45, recover: 0.8, wallStun: 1.2, reach: 2.6, radius: 1.2, damage: 2, knockback: 13, rangeMin: 5, rangeMax: 9, halfAngleDeg: 20 },
