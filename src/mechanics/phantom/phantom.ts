@@ -1444,7 +1444,12 @@ export class PhantomActor implements EnemyActor {
     if (!this.dead) {
       const before = { ...this.pos };
       applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
-      if ((this.pos.x !== before.x || this.pos.z !== before.z) && !safeFooting(ctx.physics, before, this.pos.x, this.pos.z) && safeFooting(ctx.physics, before, before.x, before.z)) this.pos = before;
+      const pushed = this.pos.x !== before.x || this.pos.z !== before.z;
+      if (pushed && !safeFooting(ctx.physics, before, this.pos.x, this.pos.z) && safeFooting(ctx.physics, before, before.x, before.z)) this.pos = before;
+      // job 3.4: an AIRBORNE body's separation push is judged like any airborne travel, against the PRE-separation pose:
+      // it may not put the body into a kill volume / deep water, nor its landing column over one, that it was not in /
+      // above before — only the unsafe push is rejected (the vertical motion stays; nothing is restored from a saved column)
+      else if (pushed && !this.grounded && (this.hazardEntered(ctx, before) || (this.columnHazard(ctx, this.pos) && !this.columnHazard(ctx, before)))) this.pos = before;
     }
     if (!this.dead && (this.vel.x !== 0 || this.vel.z !== 0)) {
       const nx = this.pos.x + this.vel.x * dt;
