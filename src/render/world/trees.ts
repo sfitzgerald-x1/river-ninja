@@ -93,11 +93,23 @@ class Strokes {
 function pine(g: Strokes, rng: Rng, blossom: boolean, rigid: boolean) {
   const fine = g.detail, direction = rng.range(0, 6.28), lean = rng.range(.6, 2.1);
   const greens = ['#32393c', '#566365', '#616c72', '#414747'];
-  const pinks = ['#824140', '#c97168', '#bd9d93'];
+  const pinks = ['#faaca0', '#ee807b', '#ffd2bd', '#ed968e'];
   const crown = (p: T.Vector3, size: number) => {
     const tone = () => fine.pick(blossom ? pinks : greens);
-    g.pad(p, size * .27, size * .15, size * .24, tone(), 7);
-    for (let j = 0; j < (g.near ? 13 : 4); j++) {
+    if (blossom) {
+      // Split the brush at the twig tips. Leave room for the dark fork to show
+      // through clusters, rather than wrapping the whole branch in a pink pad.
+      for (let j = 0; j < (g.near ? 4 : 2); j++) {
+        const a = j * 2.4 + p.x, tip = p.clone().add(radial(a, size * fine.range(.36, .81), size * fine.range(.03, .54)));
+        if (g.near) g.stem(p, tip, .026, .005, '#291e21', 3);
+        const width = size * (g.near ? fine.range(.45, .81) : .97);
+        g.fan(tip, width, tone(), a, fine.range(.46, 1.4));
+        if (g.near) g.fan(tip, width * .86, tone(), a + 1.48, fine.range(.1, 1.24));
+      }
+      return;
+    }
+    if (g.near) g.pad(p, size * .27, size * .15, size * .24, tone(), 7);
+    for (let j = 0; j < (g.near ? 13 : 3); j++) {
       const a = j * 2.4, offset = j < 4 ? .1 : fine.range(.36, .92);
       const leaf = p.clone().add(radial(a, size * offset, size * fine.range(-.11, .21)));
       g.fan(leaf, size * (j < 4 ? .93 : fine.range(.44, .76)), tone(), a, j === 0 ? .03 : fine.range(.43, 1.22));
@@ -106,12 +118,16 @@ function pine(g: Strokes, rng: Rng, blossom: boolean, rigid: boolean) {
   let last = new V(0, -.48, 0);
   for (let i = 0; i < 6; i++) {
     const foot = radial(i * 1.047, rng.range(.55, 1.3), -.34);
-    g.stem(new V(0, .42, 0), foot, .19, .019);
+    if (!rigid && g.near) g.stem(new V(0, .42, 0), foot, .19, .019);
   }
   for (let i = 1; i <= 8; i++) {
-    const joint = radial(direction + rng.range(-.16, .16), rigid ? .035 * Math.sin(i) : lean * i / 8 + .28 * Math.sin(i * 1.76), i * .83);
+    const joint = radial(direction + rng.range(-.16, .16), rigid ? 0 : lean * i / 8 + .28 * Math.sin(i * 1.76), i * .83);
     const width = rigid ? .315 - i * .013 : .288 - i * .029;
-    g.stem(last, joint, width + .055, width, bark, g.near ? 9 : 5);
+    if (!rigid && blossom) joint.add(radial(direction + i * 1.19, .29, 0));
+    // The solid already supplies paired trunks. Only a slender leader joins
+    // the crown forks above short stumps; it stays inside the bark below.
+    if (!rigid) g.stem(last, joint, width + .055, width, bark, g.near ? 9 : 5);
+    else if (i >= 4) g.stem(last, joint, .072, .055);
     last = joint;
     if (i < 3) continue;
     const count = i === 8 ? 1 : 2;
@@ -120,26 +136,30 @@ function pine(g: Strokes, rng: Rng, blossom: boolean, rigid: boolean) {
       const span = (4.6 - .45 * i) * rng.range(.71, 1.21);
       const elbow = joint.clone().add(radial(a, span * .54, rng.range(-.14, .55)));
       const tip = elbow.clone().add(radial(a + rng.range(-.47, .47), span * .46, rng.range(.34, .79)));
-      g.stem(joint, elbow, width * .74, width * .45);
-      g.stem(elbow, tip, width * .51, .037);
+      const radius = width * (blossom ? .65 : 1);
+      if (g.near) {
+        g.stem(joint, elbow, radius * .74, radius * .45);
+        g.stem(elbow, tip, radius * .51, .027);
+      } else g.stem(joint, tip, radius * .7, .03);
       crown(tip, rng.range(.72, 1.23));
       const fork = elbow.clone().add(radial(a + 1.3, span * .34, rng.range(.45, 1.1)));
-      g.stem(elbow, fork, width * .44, .025);
+      g.stem(g.near ? elbow : joint.clone().lerp(tip, .54), fork, radius * .44, .022);
       crown(fork, rng.range(.45, .85));
     }
   }
   crown(last.add(new V(0, .32, 0)), 1.09);
 }
 
-function cane(g: Strokes, r: Rng) {
+function cane(g: Strokes, r: Rng, rigid: boolean) {
   for (let i = 0; i < 4; i++) {
-    const base = radial(i * 2.4, .45, -.23), step = radial(i * 2.4, r.range(.02, .14), r.range(.57, .91));
-    g.stem(base.clone().sub(step), base.clone().addScaledVector(step, 8), .086, .042, '#4b5350');
+    const base = radial(i * 2.4, rigid ? 0 : .45, -.23);
+    const step = radial(i * 2.4, rigid ? 0 : r.range(.02, .14), rigid ? .76 + .04 * i : r.range(.57, .91));
+    if (!rigid) g.stem(base.clone().sub(step), base.clone().addScaledVector(step, 8), .086, .042, '#4b5350');
     for (let j = 1; j <= 8; j++) {
       const node = base.clone().addScaledVector(step, j);
-      if (g.near) g.stem(node, node.clone().add(new V(0, .048, 0)), .094, .078, '#22292a');
+      if (!rigid && g.near) g.stem(node, node.clone().add(new V(0, .048, 0)), .094, .078, '#22292a');
       if (j < 3) continue;
-      const a = r.range(0, Math.PI * 2), tip = node.clone().add(radial(a, .83, .41));
+      const a = r.range(0, Math.PI * 2), tip = node.clone().add(radial(a, rigid ? 1.19 : .83, .41));
       g.stem(node, tip, .035, .008, '#293731', 3);
       for (let k = 0; k < (g.near ? 9 : 3); k++) {
         const from = node.clone().lerp(tip, g.detail.range(.2, 1));
@@ -154,8 +174,8 @@ export function plantGeometry(kind: Plant, variant: number, near: boolean) {
   const g = new Strokes(near, new Rng(432 + variant)), r = new Rng(782 + variant * 761);
   if (kind === 'pine' || kind === 'blossom') pine(g, r, kind === 'blossom', variant === 3);
   else if (kind === 'bamboo') {
-    if (variant === 3) g.stem(new V(0,-.1,0), new V(0,5.95,0), .24, .15, '#4b5350');
-    cane(g, r);
+    if (variant === 3) g.stem(new V(0,1.4,0), new V(0,6.82,0), .056, .029, '#4b5350');
+    cane(g, r, variant === 3);
   }
   else if (kind === 'bush') {
     for (let i = 0; i < (near ? 12 : 5); i++) {
