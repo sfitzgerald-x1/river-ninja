@@ -149,3 +149,146 @@ export function highJump(sim: Sim, p: Player, o: HighJumpOpts): JumpResult & { p
   }
   return { standing: p.motor.grounded && p.motor.mode === 'ground', landed: { ...p.pos }, mode: p.motor.mode, ticks: i, jumped: true, peak };
 }
+
+// ================================================================================================= wall run (M-WALL)
+/** Best-known exit timings (ticks after leaving the wall) measured by wallReach.ts: for the farthest reach the double
+ *  jump goes at the apex of the exit (or at once when the exit has no rise) and the air dash late. */
+export const WALL_EXIT_TIMING = { kick: { dj: 26, dash: 50 }, jumpOff: { dj: 18, dash: 44 } } as const;
+
+export interface WallRunOpts {
+  /** The runnable face on the ground plane: he runs from `from` toward `to` (the side he approaches from is the side he runs on). */
+  wall: { from: { x: number; z: number }; to: { x: number; z: number } };
+  /** 'sprint' / 'run': a ground entry (he runs into the face); 'jump': a sprint jump ≈ 1.2 m before it; 'onWall': he is
+   *  already running on it (a chained section). Default 'jump'. */
+  entry?: 'sprint' | 'run' | 'jump' | 'onWall';
+  /** 'kick': Space mid-run (a kick away), then steer at `target`; 'jumpOff': run off the face's end, then steer at
+   *  `target`; 'toWall': kick at `target` (a point on the opposite face, ahead) and run on it; 'none': only the run. */
+  exit: 'kick' | 'jumpOff' | 'toWall' | 'none';
+  /** Where the exit heads (world x / z). Required except for 'none'. */
+  target?: { x: number; z: number };
+  /** Seconds into the run for a 'kick' / 'toWall' exit (default 0.45). */
+  kickAfter?: number;
+  /** Spend the double jump / the air dash after the exit (default true / true), at these ticks after leaving the wall
+   *  (default WALL_EXIT_TIMING). */
+  double?: boolean;
+  dash?: boolean;
+  djTick?: number;
+  dashTick?: number;
+  /** The aim point on the face for the approach, metres from `from` along it (default 2.5). */
+  aimAlong?: number;
+  jitter?: Jitter;
+  maxTicks?: number;
+}
+export interface WallRunResult {
+  /** A wall run started on the face. */
+  ran: boolean;
+  /** Metres run along the face (projected on from → to) and the feet's height change over the run. */
+  ranAlong: number;
+  runDy: number;
+  runTime: number;
+  /** 'toWall': a run started on the opposite face. */
+  onWall: boolean;
+  /** Grounded in ground mode at the end (a grab mantled counts). */
+  standing: boolean;
+  /** Where the feet ended. */
+  ended: Vec3;
+  /** The first pose he stood on after leaving the wall (null: none — 'toWall' / 'none', or he never landed). */
+  firstGround: Vec3 | null;
+  /** He touched water (feet at or below a surface) after the run began. */
+  wet: boolean;
+  mode: string;
+  ticks: number;
+}
+
+/** Drive the real player through one wall-run section (see WallRunOpts). */
+export function wallRun(sim: Sim, p: Player, o: WallRunOpts): WallRunResult {
+  const J = jit(o.jitter);
+  const f = o.wall.from;
+  const t = o.wall.to;
+  const L = Math.hypot(t.x - f.x, t.z - f.z);
+  const u = { x: (t.x - f.x) / L, z: (t.z - f.z) / L };
+  let n = { x: -u.z, z: u.x };
+  if ((p.pos.x - f.x) * n.x + (p.pos.z - f.z) * n.z < 0) n = { x: -n.x, z: -n.z };
+  const along = (q: { x: number; z: number }) => (q.x - f.x) * u.x + (q.z - f.z) * u.z;
+  const off = (q: { x: number; z: number }) => (q.x - f.x) * n.x + (q.z - f.z) * n.z;
+  const entry = o.entry ?? 'jump';
+  const aim = { x: f.x + u.x * (o.aimAlong ?? 2.5), z: f.z + u.z * (o.aimAlong ?? 2.5) };
+  const runYaw = Math.atan2(u.x, u.z);
+  const approachYaw = (entry === 'onWall' ? runYaw : yawTo(p, aim)) + J.yaw;
+  const a = Math.abs(Math.asin(Math.max(-1, Math.min(1, Math.sin(approachYaw) * n.x + Math.cos(approachYaw) * n.z))));
+  const sprint = entry !== 'run';
+  const kickTick = Math.max(1, Math.round((o.kickAfter ?? 0.45) / DT) + J.tick());
+  const timing = o.exit === 'kick' || o.exit === 'toWall' ? WALL_EXIT_TIMING.kick : WALL_EXIT_TIMING.jumpOff;
+  const dj = o.double === false ? null : Math.max(1, (o.djTick ?? timing.dj) + J.tick());
+  const dash = o.dash === false ? null : Math.max(1, (o.dashTick ?? timing.dash) + J.tick());
+  const jumpAt = J.tick() * 0.05;
+  let jumped = entry === 'onWall';
+  let runStart = -1;
+  let runA0 = 0;
+  let runY0 = 0;
+  let ranAlong = 0;
+  let runDy = 0;
+  let runTime = 0;
+  let left = -1; // tick he left the (first) wall
+  let kicked = false;
+  let onWall = false;
+  let wet = false;
+  let firstGround: Vec3 | null = null;
+  const y0 = p.pos.y;
+  let i = 0;
+  for (; i < (o.maxTicks ?? 600); i++) {
+    const m = p.motor;
+    const pressed: Action[] = [];
+    if (!jumped && entry === 'jump' && m.grounded && off(p.pos) <= 0.35 + 1.2 * Math.sin(a) + 0.2 + jumpAt) {
+      pressed.push('jump');
+      jumped = true;
+    }
+    if (runStart < 0 && m.mode === 'wallRun') {
+      runStart = i;
+      runA0 = along(p.pos);
+      runY0 = p.pos.y;
+    }
+    const running = runStart >= 0 && left < 0;
+    if (running && m.mode === 'wallRun' && (o.exit === 'kick' || o.exit === 'toWall') && !kicked && i - runStart >= kickTick) {
+      pressed.push('jump');
+      kicked = true;
+    }
+    if (running && m.mode !== 'wallRun') {
+      left = i;
+      ranAlong = along(p.pos) - runA0;
+      runDy = p.pos.y - runY0;
+      runTime = (i - runStart) * DT;
+    }
+    if (left >= 0 && o.exit !== 'toWall' && o.exit !== 'none') {
+      if (dj !== null && i === left + dj) pressed.push('jump');
+      if (dash !== null && i === left + dash) pressed.push('dodge');
+    }
+    let yaw = running ? runYaw : left >= 0 && o.target ? yawTo(p, o.target) : approachYaw;
+    if (running && kicked && o.target) yaw = yawTo(p, o.target);
+    const rising = !m.grounded && p.vel.y > 0 && m.mode !== 'wallRun';
+    const down: Action[] = ['forward', ...(sprint ? (['sprint'] as Action[]) : []), ...(pressed.includes('jump') || (rising && runStart < 0) ? (['jump'] as Action[]) : []), ...(pressed.includes('dodge') ? (['dodge'] as Action[]) : [])];
+    sim.step(inp({ yaw, down, pressed }), DT);
+    if (runStart >= 0) {
+      const w = sim.physics.waterAt(p.pos.x, p.pos.z);
+      if (w && p.pos.y <= w.surfaceY) wet = true;
+    }
+    if (p.motor.mode === 'ledgeHang') sim.step(inp({ yaw, down: ['forward'], pressed: ['jump'] }), DT);
+    if (o.exit === 'none' && left >= 0) break;
+    if (o.exit === 'toWall' && kicked && left >= 0 && p.motor.mode === 'wallRun' && i > left + 2) {
+      onWall = true;
+      break;
+    }
+    if (left >= 0 && p.motor.grounded && p.motor.mode === 'ground') {
+      firstGround = { ...p.pos };
+      break;
+    }
+    if (runStart < 0 && jumped && p.motor.grounded && i > 20) break; // (never stuck: no run)
+    if (p.pos.y < y0 - 40) break;
+  }
+  if (runStart >= 0 && left < 0) {
+    ranAlong = along(p.pos) - runA0;
+    runDy = p.pos.y - runY0;
+    runTime = (i - runStart) * DT;
+  }
+  return { ran: runStart >= 0, ranAlong, runDy, runTime, onWall, standing: p.motor.grounded && p.motor.mode === 'ground', ended: { ...p.pos }, firstGround, wet, mode: p.motor.mode, ticks: i };
+}
