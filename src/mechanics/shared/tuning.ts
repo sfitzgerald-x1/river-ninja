@@ -112,6 +112,30 @@ export const MOVE = {
   skimDecel: 1.5,
   swimSpeed: 3.5, // deeper water outside 'deepWater' zones
   waterJumpMul: 0.8,
+  // ONE water-run budget (skimTime, counting skim + airtime) per departure from dry ground; skim contact restores
+  // nothing; double jump / air dash come back from dry ground, a finished mantle, a climb / hang, or swimRecover s
+  // of calm swimming below skimMinSpeed (one of each).
+  skimSurfaceTol: 0.3, // a skim starts only with the feet within this of the surface (a submerged body swims up)
+  skimFollowSlope: 0.2, // the skim follows the surface up to this slope; steeper drops go airborne (waterfalls)
+  swimRecover: 0.5,
+  swimFloat: 0.45, // feet this far below the surface while swimming
+  swimReachDown: 1.2,
+  swimAccel: 14,
+  swimStroke: 0.6, // s between stroke splashes
+  swimEnterDepth: 0.6,
+  swimExitHysteresis: 0.1,
+  waterNoiseMul: 2, // wading / swimming is loud, even when sneaking
+  splashWade: 0.3,
+  splashSkim: 1,
+  splashStroke: 0.35,
+  // --- safe ground for hazard returns (the return goes to the shoreline, within safeReturnRadius of the last dry pose) ---
+  safeNormalY: 0.8, // terrain counts as safe support at or above this ground-normal y
+  safeSlopeDrop: 0.5, // … with all five footprint samples within this height of each other
+  hazardMarginXZ: 0.5, // the standing body keeps this far from hazard zones sideways
+  hazardMarginY: 0.1, // … and this far above them
+  safeReturnRadius: 3,
+  // --- climbing under a lip ---
+  overhangReach: 0.9, // ledge probe height when climbing directly under an overhang (tower roofs)
   // --- landing ---
   hardLandSpeed: 16, // impact above this: 'land' anim for landTime, no speed loss
   landTime: 0.12,
@@ -144,8 +168,8 @@ export const COMBAT = {
    * the start. The finisher is `heavy` (staggers ninjas). Even comboIndex sweeps right-handed about planeNormal, odd back.
    */
   swipes: [
-    { startup: 0.06, active: 0.08, recovery: 0.16, radius: 2.1, arcDeg: 140, halfHeight: 1.0, tiltDeg: 20, damage: 10, poise: 8, knockback: 5, step: 5, heavy: false },
-    { startup: 0.06, active: 0.08, recovery: 0.18, radius: 2.1, arcDeg: 140, halfHeight: 1.0, tiltDeg: -20, damage: 10, poise: 8, knockback: 5, step: 5, heavy: false },
+    { startup: 0.06, active: 0.08, recovery: 0.16, radius: 2.1, arcDeg: 140, halfHeight: 1.0, tiltDeg: 20, damage: 10, poise: 8, knockback: 3, step: 9, heavy: false },
+    { startup: 0.06, active: 0.08, recovery: 0.18, radius: 2.1, arcDeg: 140, halfHeight: 1.0, tiltDeg: -20, damage: 10, poise: 8, knockback: 3, step: 9, heavy: false },
     { startup: 0.12, active: 0.1, recovery: 0.28, radius: 2.5, arcDeg: 110, halfHeight: 1.3, tiltDeg: 75, damage: 14, poise: 16, knockback: 9, step: 8, heavy: true },
   ],
   comboChainFrom: 0.16, // s into a swipe (= end of the first two swipes' active frames) from which a buffered press chains the next step, cancelling recovery
@@ -159,7 +183,7 @@ export const COMBAT = {
   chargeMoveScale: 0.45,
   spin: { active: 0.25, recovery: 0.3, cancelFrom: 0.12, radiusMin: 3.0, radiusMax: 3.8, halfHeight: 1.1, damageMin: 22, damageMax: 40, poiseMin: 30, poiseMax: 55, knockback: 11, heavyFrom: 0.5, speedMin: 4.5, speedMax: 8, gravityScale: 0.2 },
   // --- soft targeting (no lock needed): swipes turn toward and step up to the best nearby enemy ---
-  softRange: 4.5,
+  softRange: 3.6, // = how far the first swipe's step can actually reach from rest (a swipe never turns toward a target it cannot hit)
   softHalfAngle: 60 * D, // around the wanted attack direction (move input → else camera forward)
   strikeDistance: 1.3, // the swipe step stops this far (surface to surface) from the soft / locked target
   // --- lock-on (Q / middle mouse toggles) ---
@@ -278,6 +302,9 @@ export const NINJA = {
   trackGrace: 0.6, // s an alert ninja keeps heading for the player's last OBSERVED position (it may extrapolate the last observed velocity) before the lose-sight timer starts; it never reads the live position of an unperceived player
   meleeRearm: 0.8, // s before a ninja that just attacked may take a melee token again (rotates attackers)
   hurtTime: 0.3,
+  // after a light-hit flinch ends, light hits still damage but do not interrupt for this long (heavy hits always
+  // stagger); a light hit during an active flinch does not restart it. Stops a combo from stun-locking a ninja.
+  hurtImmunity: 0.5,
   staggerTime: 0.6, // heavy hits
   meleeTokens: 2, // max simultaneous melee attackers per group
   throwTokens: 1,

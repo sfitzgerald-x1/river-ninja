@@ -1,85 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import type { Action, GameEvents, InputState } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
-import { emptyInput, scriptedInput } from '../../core/input';
+import { emptyInput } from '../../core/input';
 import { forwardFromYaw, type Vec3 } from '../../core/math';
-import { Sim } from '../../core/sim';
-import { makeTestLevel } from '../../core/testLevel';
 import { makeHit, poiseOf, type MechanicsHitInfo } from '../shared/damage';
 import { throwShuriken } from '../shared/enemy';
 import { deg, swipePlaneNormal } from '../shared/hitbox';
-import type { MotorDirective, PlayerCombatModule } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import { findAssassinationTarget } from '../shared/perception';
-import { StubPlayer, TrainingDummy, type DummyOptions } from '../shared/testing/stubs';
+import { StubPlayer, type DummyOptions } from '../shared/testing/stubs';
 import { COMBAT, MOVE, STEALTH } from '../shared/tuning';
 import { createCombatKit } from './kit';
+import { STRIKE_PROGRESS } from './playerCombat';
+import { canThrowIn, type MotorDirective, type MotorView } from '../shared/player';
+import { LOCK_SWITCH_MARGIN } from './lockOn';
+import { AT, dummy, makeArena, stepAt, wall } from './testing';
 import { createShuriken } from './shuriken';
 
-const AT = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
-/** Index (0 = the press step) of the first step at or after `t` seconds into an action. */
-const stepAt = (t: number) => Math.ceil(t / FIXED_DT - 1e-6);
-type Ev = [keyof GameEvents, any];
-
-/** Flat meadow arena: the player (added first) + dummies, an event log and a directive recorder. */
-function arena(spawn: Vec3 = AT(-20, 0), yaw = 0, dummies: DummyOptions[] = []) {
-  const sim = new Sim(makeTestLevel());
-  const log: Ev[] = [];
-  sim.events.onAny((t, p) => log.push([t, p]));
-  const kit = createCombatKit();
-  const directives: MotorDirective[] = [];
-  const spy: PlayerCombatModule = {
-    update: (c, s, m) => {
-      const d = kit.combat.update(c, s, m);
-      directives.push(d);
-      return d;
-    },
-    interrupt: (r) => kit.combat.interrupt(r),
-    hud: () => kit.combat.hud(),
-  };
-  const p = new StubPlayer({ spawn, yaw, combat: spy });
-  sim.add(p);
-  const ds = dummies.map((o) => {
-    const d = new TrainingDummy(o);
-    sim.add(d);
-    return d;
-  });
-  let cameraYaw = yaw;
-  const step = (i: InputState = emptyInput(), n = 1, dt = FIXED_DT) => {
-    for (let k = 0; k < n; k++) {
-      i.cameraYaw = cameraYaw;
-      sim.step(i, dt);
-    }
-  };
-  const input = (down: Action[] = [], pressed: Action[] = [], released: Action[] = []) => scriptedInput(down, pressed, released, cameraYaw);
-  /** Press then release on the next step (a tap). */
-  const tap = (a: Action, down: Action[] = []) => {
-    step(input(down, [a]));
-    step(input(down, [], [a]));
-  };
-  const events = (t: keyof GameEvents) => log.filter((e) => e[0] === t).map((e) => e[1]);
-  const settle = (n = 20) => step(emptyInput(), n);
-  return {
-    sim,
-    log,
-    kit,
-    p,
-    ds,
-    step,
-    input,
-    tap,
-    events,
-    settle,
-    directives,
-    setCamera: (y: number) => (cameraYaw = y),
-    clear: () => {
-      log.length = 0;
-      directives.length = 0;
-    },
-  };
-}
-
-const dummy = (id: number, pos: Vec3, o: Partial<DummyOptions> = {}): DummyOptions => ({ id, pos, hp: 100, ...o });
+/** Flat meadow arena with the StubPlayer (pure combat-logic tests; seam tests run both players in seam.test.ts). */
+const arena = (spawn: Vec3 = AT(-20, 0), yaw = 0, dummies: DummyOptions[] = []) => makeArena((o) => new StubPlayer(o), spawn, yaw, dummies);
 
 describe('shadow swipe', () => {
   it('a tap is one swipe; the hit lands only in active frames, once per target, through deliverHit', () => {
@@ -203,7 +141,7 @@ describe('shadow swipe', () => {
     // the lunge closes in at the speed that would reach strike distance by the end of the active frames, and stops
     // on the very tick the blade connects (first active frame): it never passes strike distance
     const s0 = COMBAT.swipes[0];
-    const lungeV = (2.6 - 0.7 - COMBAT.strikeDistance) / (s0.startup + s0.active);
+    const lungeV = Math.min(s0.step, (2.6 - 0.7 - COMBAT.strikeDistance) / (s0.startup + s0.active));
     expect(w.p.pos.z - z0).toBeCloseTo(lungeV * stepAt(s0.startup) * FIXED_DT, 2);
     expect(gap).toBeGreaterThanOrEqual(COMBAT.strikeDistance - 0.02);
     expect(gap).toBeLessThan(COMBAT.strikeDistance + 0.35);
@@ -480,7 +418,12 @@ describe('shuriken', () => {
     w.step(emptyInput(), 40);
     const d = w.directives;
     const animEnd = stepAt(COMBAT.throwAnimTime);
-    expect(d[0].anim).toMatchObject({ anim: 'throw', progress: 0, aim: null });
+    // aim is present for the whole throw (from the wind-up), not only after the release
+    expect(d[0].anim).toMatchObject({ anim: 'throw', progress: 0 });
+    const a0 = d[0].anim!.aim!;
+    expect(Math.hypot(a0.x, a0.y, a0.z)).toBeCloseTo(1, 5);
+    expect(d.slice(0, stepAt(COMBAT.throwAnimTime)).every((x) => x.anim?.anim === 'throw' && x.anim.aim !== null)).toBe(true);
+    expect(w.p.view().aim).toBeNull(); // and cleared once the throw anim is over
     expect(d[rel].anim!.aim).not.toBeNull();
     expect(d[rel].anim!.progress).toBeCloseTo((rel * FIXED_DT) / COMBAT.throwAnimTime, 5);
     expect(d[animEnd - 1].anim?.anim).toBe('throw');
@@ -644,7 +587,9 @@ describe('assassination', () => {
     w.step(w.input(['sneak']), 10);
     expect(w.directives[5]).toMatchObject({ invulnerable: true, setVelXZ: { x: 0, z: 0 } });
     expect(w.directives[5].snapTo).toBeUndefined();
-    expect(w.directives[5].anim!.progress).toBeCloseTo((5 * FIXED_DT) / COMBAT.assassinTime, 5);
+    // plan §1.6: a behind-kill starts at the strike frame (STRIKE_PROGRESS) on the kill step, then → 1 over assassinTime
+    expect(d0.anim!.progress).toBeCloseTo(STRIKE_PROGRESS, 9);
+    expect(w.directives[5].anim!.progress).toBeCloseTo(STRIKE_PROGRESS + (1 - STRIKE_PROGRESS) * ((5 * FIXED_DT) / COMBAT.assassinTime), 5);
     expect(w.p.view().anim).toBe('assassinate');
     w.step(emptyInput(), stepAt(COMBAT.assassinTime));
     expect(w.kit.combat.phase()).toBe('idle');
@@ -693,6 +638,11 @@ describe('assassination', () => {
     // one progress ramp over plunge + strike pose: monotonic, 0 → 1
     const prog = w.directives.filter((d) => d.anim?.anim === 'assassinate').map((d) => d.anim!.progress);
     expect(prog[0]).toBe(0);
+    // plan §1.6: the fall runs 0 → STRIKE_PROGRESS (never past it before contact); the kill step reports exactly it
+    const killStep = w.directives.findIndex((d) => d.anim?.anim === 'assassinate' && d.setVelY === undefined);
+    expect(killStep).toBeGreaterThan(0);
+    for (const d of w.directives.slice(0, killStep)) expect(d.anim!.progress).toBeLessThanOrEqual(STRIKE_PROGRESS + 1e-12);
+    expect(w.directives[killStep].anim!.progress).toBeCloseTo(STRIKE_PROGRESS, 9);
     for (let k = 1; k < prog.length; k++) expect(prog[k]).toBeGreaterThanOrEqual(prog[k - 1] - 0.02);
     w.step(emptyInput(), stepAt(COMBAT.assassinTime));
     const all = w.directives.filter((d) => d.anim?.anim === 'assassinate').map((d) => d.anim!.progress);
@@ -723,11 +673,7 @@ describe('kit', () => {
 });
 
 // ------------------------------------------------------------------------------------------------ review fixes
-const wall = (id: number, minX: number, minY: number, minZ: number, maxX: number, maxY: number, maxZ: number) => ({
-  id,
-  box: { min: { x: minX, y: minY, z: minZ }, max: { x: maxX, y: maxY, z: maxZ } },
-  material: 'stone' as const,
-});
+
 
 describe('review B1: the plunge strikes only on contact', () => {
   const plunge = (y = 5) => {
@@ -937,6 +883,9 @@ describe('review S5: lock-on loses removed actors and never swallows an unlock e
 describe('review S6: the prompt shows only when the assassination can start', () => {
   it('hidden during a swipe (E does nothing then), shown and working after; cleared by an interrupt', () => {
     const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 1.2), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+    // a wall right behind the player stops the untargeted lunge whatever COMBAT.swipes[0].step is, so the player stays
+    // within assassinBehindRange of the dummy's back
+    w.sim.physics.setDynamicSolids([wall(9001, -21, 0, -0.9, -19, 3, -0.5)]);
     w.settle();
     w.setCamera(Math.PI); // the swipe goes the other way (-Z), away from the dummy
     w.step(w.input([], ['attack']));
@@ -1192,5 +1141,143 @@ describe('re-review N12: charge values are not biased', () => {
     expect(chargeFor(0.65)).toBeCloseTo(0.5, 12);
     expect(spinFor(chargeFor(COMBAT.chargeHold)).damage).toBe(COMBAT.spin.damageMin);
     expect(spinFor(chargeFor(39 * FIXED_DT)).heavy).toBe(true);
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ v2 B
+describe('lock-on switching (plan §1.3): Q while locked switches when another target is ≥ 5° nearer the centre', () => {
+  const CAM = { x: -20, y: 2.5, z: -5 };
+  const dirTo = (p: { x: number; y: number; z: number }) => {
+    const d = { x: p.x - CAM.x, y: p.y - CAM.y, z: p.z - CAM.z };
+    const l = Math.hypot(d.x, d.y, d.z);
+    return { x: d.x / l, y: d.y / l, z: d.z / l };
+  };
+  /** Unit direction `alpha` radians from a toward b on their great circle. */
+  const between = (a: { x: number; y: number; z: number }, b: typeof a, alpha: number) => {
+    const th = Math.acos(a.x * b.x + a.y * b.y + a.z * b.z);
+    const ka = Math.sin(th - alpha) / Math.sin(th);
+    const kb = Math.sin(alpha) / Math.sin(th);
+    return { x: a.x * ka + b.x * kb, y: a.y * ka + b.y * kb, z: a.z * ka + b.z * kb, th };
+  };
+  const setup = () => {
+    const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 10)), dummy(51, AT(-15, 10))]);
+    w.settle();
+    const q = (aim: { x: number; y: number; z: number }) => {
+      const i = w.input([], ['lock']);
+      i.cameraPos = { ...CAM };
+      i.aimDir = { x: aim.x, y: aim.y, z: aim.z };
+      w.step(i);
+    };
+    const A = () => dirTo(chestOf(w.ds[0]));
+    const B = () => dirTo(chestOf(w.ds[1]));
+    q(A());
+    expect(w.kit.combat.lock.target?.id).toBe(50);
+    w.clear();
+    return { w, q, A, B };
+  };
+  it('aim nearer the second target → Q switches to it (lockOn emitted)', () => {
+    const { w, q, B } = setup();
+    q(B());
+    expect(w.kit.combat.lock.target?.id).toBe(51);
+    expect(w.events('lockOn')).toEqual([{ targetId: 51 }]);
+  });
+  it('aim on the current target → Q unlocks', () => {
+    const { w, q, A } = setup();
+    q(A());
+    expect(w.kit.combat.lock.target).toBeNull();
+    expect(w.events('lockOn')).toEqual([{ targetId: null }]);
+  });
+  it('the 5° threshold, both sides', () => {
+    const margin = LOCK_SWITCH_MARGIN;
+    for (const [extra, switches] of [[deg(0.3), true], [-deg(0.3), false]] as const) {
+      const { w, q, A, B } = setup();
+      const th = between(A(), B(), 0).th;
+      // angle to A = alpha, to B = th − alpha: B is nearer by 2·alpha − th
+      const alpha = (th + margin) / 2 + extra / 2;
+      q(between(A(), B(), alpha));
+      expect(w.kit.combat.lock.target?.id ?? null).toBe(switches ? 51 : null);
+    }
+  });
+});
+
+describe('throw modes (shared canThrowIn)', () => {
+  it('ground, air, slide, wall run, swim: yes; climb, ledge hang, wall slide, mantle, dodge, air dash, hurt, dead: no', () => {
+    for (const m of ['ground', 'air', 'slide', 'wallRun', 'swim'] as const) expect(canThrowIn(m), m).toBe(true);
+    for (const m of ['climb', 'ledgeHang', 'wallSlide', 'mantle', 'dodge', 'airDash', 'hurt', 'dead'] as const) expect(canThrowIn(m), m).toBe(false);
+  });
+});
+
+describe('lock switching ranks strictly by screen-centre angle (three candidates, both insertion orders)', () => {
+  // camera at chest height looking +Z, so the angles are purely horizontal
+  const CAM = { x: -20, y: 1.02, z: -5 };
+  const at = (deg_: number, z: number) => AT(-20 + (z - CAM.z) * Math.tan(deg(deg_)), z);
+  for (const curDeg of [5.5, 9]) {
+    for (const order of ['cur-far-near', 'near-far-cur'] as const) {
+      it(`current at ${curDeg}° / 10 m, candidates ≈ 0° / 20 m and 1° / 4 m (${order}): Q switches to the ≈ 0° one`, () => {
+        const cur = dummy(50, at(curDeg, 10));
+        const far = dummy(51, at(0.05, 20));
+        const near = dummy(52, at(1, 4));
+        const list = order === 'cur-far-near' ? [cur, far, near] : [near, far, cur];
+        const w = arena(AT(-20, 0), 0, list);
+        w.settle();
+        const c = w.ds.find((d) => d.id === 50)!;
+        const q = (aim: { x: number; y: number; z: number }) => {
+          const i = w.input([], ['lock']);
+          i.cameraPos = { ...CAM };
+          i.aimDir = aim;
+          w.step(i);
+        };
+        const ch = chestOf(c);
+        const d = { x: ch.x - CAM.x, y: ch.y - CAM.y, z: ch.z - CAM.z };
+        const l = Math.hypot(d.x, d.y, d.z);
+        q({ x: d.x / l, y: d.y / l, z: d.z / l }); // lock the current one (aim straight at it)
+        expect(w.kit.combat.lock.target?.id).toBe(50);
+        w.clear();
+        q({ x: 0, y: 0, z: 1 }); // look straight ahead
+        expect(w.kit.combat.lock.target?.id).toBe(51);
+        expect(w.events('lockOn')).toEqual([{ targetId: 51 }]);
+      });
+    }
+  }
+});
+
+describe('swim rule', () => {
+  it("swimming: four attacks chain swipe 0, 1, 2, 0 — never 'airSwipe', no setVelY, no setVelXZ", () => {
+    const w = arena(AT(-20, -10), 0);
+    w.settle();
+    // a minimal fake MotorView in 'swim' (main's motors never report it): combat is driven directly
+    const pos = { x: -20, y: -0.6, z: -10 };
+    const motor: MotorView = {
+      pos,
+      vel: { x: 0, y: 0, z: 0 },
+      yaw: 0,
+      mode: 'swim',
+      modeTime: 1,
+      grounded: false,
+      wallNormal: null,
+      height: 1.7,
+      sneaking: false,
+      sprinting: false,
+      dodgeInvulnerable: false,
+      center: () => ({ x: pos.x, y: pos.y + 1.02, z: pos.z }),
+    };
+    const ds: MotorDirective[] = [];
+    const step = (pressed: boolean) => {
+      const i = w.input([], pressed ? ['attack'] : []);
+      ds.push(w.kit.combat.update(w.sim.context(i, FIXED_DT), w.p, motor));
+    };
+    const total2 = COMBAT.swipes[2].startup + COMBAT.swipes[2].active + COMBAT.swipes[2].recovery;
+    for (let k = 0; k < 4; k++) {
+      step(true);
+      // chain points for 0 → 1 → 2; after the finisher let it run out before the 4th press
+      for (let n = 0; n < (k < 2 ? stepAt(COMBAT.comboChainFrom) : stepAt(total2) + 2) - 1; n++) step(false);
+    }
+    const swipes = w.events('swipe');
+    expect(swipes.map((e) => e.comboIndex)).toEqual([0, 1, 2, 0]);
+    expect(swipes.every((e) => !e.air)).toBe(true);
+    expect(ds.some((d) => d.anim?.anim === 'airSwipe')).toBe(false);
+    expect(ds.filter((d) => d.anim?.anim === 'swipe').length).toBeGreaterThan(0);
+    expect(ds.every((d) => d.setVelY === undefined)).toBe(true);
+    expect(ds.every((d) => d.setVelXZ === undefined)).toBe(true);
   });
 });

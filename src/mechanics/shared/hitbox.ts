@@ -179,8 +179,16 @@ export function targetsInWedge(ctx: SimContext, wedge: Wedge, filter: ActorFilte
 }
 
 /** Actors whose body touches the sphere (optionally only inside the height band yMin..yMax) and is reachable from its centre. */
-export function targetsInSphere(ctx: SimContext, center: Vec3, radius: number, filter: ActorFilter, opts: HitQueryOptions & { yMin?: number; yMax?: number } = {}): Actor[] {
-  return query(ctx, filter, opts, center, (b) => (opts.yMin === undefined || b.max.y >= opts.yMin) && (opts.yMax === undefined || b.min.y <= opts.yMax) && sphereOverlapsBox(center, radius, b));
+export function targetsInSphere(ctx: SimContext, center: Vec3, radius: number, filter: ActorFilter, opts: HitQueryOptions & { yMin?: number; yMax?: number; feetMin?: number } = {}): Actor[] {
+  // yMin / yMax: the body must reach into the band (any part). feetMin: the body's FEET must be at or above this
+  // height (overhead attacks that must not catch a body standing on the attacker's ground).
+  return query(
+    ctx,
+    filter,
+    opts,
+    center,
+    (b) => (opts.yMin === undefined || b.max.y >= opts.yMin) && (opts.yMax === undefined || b.min.y <= opts.yMax) && (opts.feetMin === undefined || b.min.y >= opts.feetMin - 1e-9) && sphereOverlapsBox(center, radius, b),
+  );
 }
 
 /** Actors whose body touches the capsule a→b and is reachable from `a`. */
