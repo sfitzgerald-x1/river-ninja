@@ -39,7 +39,7 @@ scene.add(sun);
 const help = pocOverlay('Motion controls', [
   'Drag to orbit · Wheel zoom · 1–3 focus · F turn',
   'Q / E pose · R circle · Space jump · Z / X charge · Tab pause',
-  'G climb · B archer · P phantom',
+  'G climb · J wall kick + dive · B archer · P phantom',
   'H heavy · I ink entry · K camp',
 ]);
 help.querySelector('.hint')!.innerHTML = 'V: ink post · C: toggle guide　·　<a href="../index.html">All builds</a>';
@@ -64,7 +64,10 @@ const states: AnimState[] = [
   'wallRun',
   'wallRunUp',
   'wallSlide',
+  'wallCling',
   'wallJump',
+  'dropAttack',
+  'dropLand',
   'climb',
   'ledgeHang',
   'mantle',
@@ -149,6 +152,13 @@ document.querySelector('#prev')!.addEventListener('click', () => change(select.s
 window.addEventListener('keydown', (e) => {
   if (e.repeat && !['KeyX', 'KeyZ'].includes(e.code)) return;
   switch (e.code) {
+    case 'KeyJ':
+      change(0);
+      study = 'kick';
+      focus = 0;
+      orbit = 1.18;
+      zoom = 1;
+      break;
     case 'KeyH':
     case 'KeyI':
     case 'KeyK':
@@ -290,7 +300,7 @@ function view(kind: CharacterKind, i: number): CharacterView {
   const wallNormal =
     anim === 'wallRun'
       ? r
-      : ['wallRunUp', 'wallSlide', 'wallJump', 'climb', 'ledgeHang'].includes(anim)
+      : ['wallRunUp', 'wallSlide', 'wallCling', 'wallJump', 'climb', 'ledgeHang'].includes(anim)
         ? { x: -f.x, y: 0, z: -f.z }
         : null;
   const tells = b ? (['sweep', 'slam', 'thrust', 'slash'] as const) : (['slash', 'throw'] as const);
@@ -309,7 +319,10 @@ function view(kind: CharacterKind, i: number): CharacterView {
     comboIndex: Math.floor(t / 1.19) % 3,
     charge: charge.valueAsNumber / 100,
     grounded:
-      pos.y === 0 && !['jump', 'doubleJump', 'fall', 'climb', 'wallRun', 'wallRunUp', 'wallJump'].includes(anim),
+      pos.y === 0 &&
+      !['jump', 'doubleJump', 'fall', 'climb', 'wallRun', 'wallRunUp', 'wallCling', 'wallJump', 'dropAttack'].includes(
+        anim,
+      ),
     wallNormal,
     climbDir: { x: 0.35, y: 0.93 },
     height: low ? CROUCH_HEIGHT : BODY_SIZE[kind].height,
@@ -330,7 +343,37 @@ function view(kind: CharacterKind, i: number): CharacterView {
     v.vel.y = direction * 1.42;
     v.climbDir = { x: 0, y: direction };
   }
-  if (study === 'heavy') {
+  if (study === 'kick') {
+    // Half speed: alternate the quick hit recovery and the longer miss.
+    const u = (t * 0.5) % 2;
+    const recovery = Math.floor(t / 4) % 2 ? 0.55 : 0.25;
+    const leg = clamp(u - 0.35, 0, 0.4);
+    const dive = clamp((u - 0.75) / 0.36, 0, 1);
+    const phases = [
+      ['wallCling', 0.35],
+      ['wallJump', 0.75],
+      ['dropAttack', 1.11],
+      ['dropLand', 1.11 + recovery],
+      ['idle', 2],
+    ] as const;
+    let from = 0;
+    for (const [action, until] of phases) {
+      if (u < until) {
+        v.anim = action;
+        v.animTime = u - from;
+        v.animProgress = v.animTime / (until - from);
+        break;
+      }
+      from = until;
+    }
+    v.wallNormal = u < 0.35 ? { x: 0, y: 0, z: 1 } : null;
+    v.yaw = u < 0.35 ? Math.PI : 0;
+    v.grounded = u >= 1.11;
+    v.pos.y = (1.2 + 8 * leg - 10 * leg * leg) * (1 - dive);
+    v.pos.z = 5 * leg + dive * 0.45;
+    v.vel.z = v.anim === 'wallJump' ? 5 : v.anim === 'dropAttack' ? 1.25 : 0;
+    v.vel.y = v.anim === 'wallJump' ? 8 - 20 * leg : v.anim === 'dropAttack' ? -2.8 / 0.36 : 0;
+  } else if (study === 'heavy') {
     v.ninjaClass = 'heavy';
     v.height = 2.05;
     // Slow the strikes in this in-place study to show the two-hand grip.
@@ -343,7 +386,7 @@ function view(kind: CharacterKind, i: number): CharacterView {
       v.animProgress = v.animTime / (v.anim === 'alerted' ? 0.4 : 1.6);
       if (v.anim === 'walk') v.vel = { x: 3.2 * f.x, y: 0, z: 3.2 * f.z };
     } else {
-      v.anim = u < 0.85 ? 'idle' : u < 1.85 ? 'windup' : u < 2.32 ? (k === 'slash' ? 'attack' : k) : 'recover';
+      v.anim = u < 0.85 ? 'idle' : u < 1.85 ? 'windup' : u < 2.32 ? (k === 'slash' ? 'shove' : k) : 'recover';
       v.telegraph = v.anim === 'windup' ? k : undefined;
       v.animTime = u < 0.85 ? u : u < 1.85 ? u - 0.85 : u < 2.32 ? u - 1.85 : u - 2.32;
       v.animProgress = v.animTime / (u < 0.85 ? 0.85 : u < 1.85 ? 1 : u < 2.32 ? 0.47 : 1.28);
@@ -392,9 +435,15 @@ function frame(now: number) {
   const selected = indices.length === 1 ? views[0] : undefined;
   for (const ring of rings) ring.visible = paired;
   const contact =
-    selected && ['wallRun', 'wallRunUp', 'wallSlide', 'climb'].includes(selected.anim) && selected.wallNormal;
-  wall.visible = !!contact;
-  if (contact) {
+    study !== 'kick' &&
+    selected &&
+    ['wallRun', 'wallRunUp', 'wallSlide', 'wallCling', 'climb'].includes(selected.anim) &&
+    selected.wallNormal;
+  wall.visible = !!contact || study === 'kick';
+  if (study === 'kick') {
+    wall.position.set(views[0].pos.x, 1.94, -BODY_SIZE.player.radius);
+    wall.rotation.y = 0;
+  } else if (contact) {
     wall.position.copy(selected.pos).addScaledVector(contact, -BODY_SIZE[selected.kind].radius);
     wall.position.y = selected?.anim === 'climb' ? 1.94 : 0.83;
     wall.rotation.y = yawOf(contact);
@@ -402,7 +451,7 @@ function frame(now: number) {
   for (const s of shade) s.visible = false;
   for (const v of views) {
     const s = shade[v.id - 1];
-    s.visible = !contact && (v.presence ?? 1) === 1;
+    s.visible = !contact && (v.presence ?? 1) === 1 && (study !== 'kick' || v.pos.y < 0.4);
     s.position.set(v.pos.x, 0, v.pos.z);
   }
   cast.sync(views, dt, time);
@@ -434,10 +483,23 @@ function frame(now: number) {
         : 1.241,
     selected?.pos.z ?? 0,
   );
+  if (study === 'kick') target.y = 1.06 + views[0].pos.y * 0.92;
   camera.fov = 33;
   camera.updateProjectionMatrix();
   const distance =
-    (running ? 5.97 : selected ? (study === 'heavy' ? 8.53 : b ? 8.27 : 5.42) : paired ? 7.38 : 8.78) *
+    (running
+      ? 5.97
+      : selected
+        ? study === 'heavy'
+          ? 8.53
+          : study === 'kick'
+            ? 7.44
+            : b
+              ? 8.27
+              : 5.42
+        : paired
+          ? 7.38
+          : 8.78) *
     zoom *
     Math.max(1, (study === 'spawn' ? 1.5 : selected || paired ? 1.04 : 1.72) / camera.aspect);
   const angle =
@@ -484,8 +546,8 @@ function frame(now: number) {
         ? 'Ink entry'
         : study === 'heavy' && v.telegraph
           ? `Windup · ${v.telegraph === 'slash' ? 'shove' : v.telegraph}`
-          : study === 'heavy' && v.anim === 'attack'
-            ? 'Shove'
+          : study === 'kick' && v.anim === 'dropLand'
+            ? `Drop land · ${Math.floor((time - start) / 4) % 2 ? 'miss' : 'hit'}`
             : (v.presence ?? 1) < 1
               ? v.anim === 'idle'
                 ? 'Vanish'

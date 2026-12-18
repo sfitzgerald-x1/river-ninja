@@ -61,10 +61,10 @@ export class Heavy {
     if (a === 'windup') {
       const k = v.telegraph;
       this.strike = k === 'sweep' || k === 'thrust' || k === 'slash' ? k : 'slam';
-    } else if (a === 'attack') this.strike = 'slash';
+    } else if (a === 'shove' || a === 'attack') this.strike = 'slash';
     else if (a === 'slam' || a === 'sweep' || a === 'thrust') this.strike = a;
     const k = this.strike;
-    const active = a === 'attack' || a === 'slam' || a === 'sweep' || a === 'thrust';
+    const active = a === 'shove' || a === 'attack' || a === 'slam' || a === 'sweep' || a === 'thrust';
     let from = guard,
       to = guard,
       t = 0;

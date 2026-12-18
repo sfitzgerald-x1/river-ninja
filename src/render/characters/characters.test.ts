@@ -168,41 +168,117 @@ describe('3D character renderer', () => {
     scarf.dispose();
     brush.dispose();
   });
-  it.each(['wallRun', 'climb', 'wallRunUp'] as const)('plants %s contact surfaces on both wall sides', (anim) => {
+  it.each(['wallRun', 'climb', 'wallRunUp', 'wallCling'] as const)(
+    'plants %s contact surfaces on both wall sides',
+    (anim) => {
+      const v = hero(),
+        r = new Rig(library, 'player'),
+        g = model('player');
+      v.anim = anim;
+      v.grounded = false;
+      v.vel.z = 10;
+      for (const side of [-1, 1])
+        for (let i = 0; i < 12; i++) {
+          v.yaw = side * 1.3;
+          v.animTime = i / 15;
+          v.climbDir = { x: 0.6 * side, y: 0.8 };
+          const normal = new T.Vector3().copy(rightFromYaw(v.yaw + 0.032)).multiplyScalar(side);
+          v.wallNormal = normal;
+          r.pose(v, 1 / 30);
+          let maximum = -Infinity;
+          const axis = normal.clone().applyAxisAngle(T.Object3D.DEFAULT_UP, -r.yaw).negate();
+          const p = new T.Vector3();
+          const support = (indices: number[]) => {
+            let m = -Infinity;
+            for (const index of indices) m = Math.max(m, r.body.getVertexPosition(index, p).dot(axis));
+            return m;
+          };
+          samples(r, g, (p, j) => {
+            if (j !== 'sash') maximum = Math.max(maximum, -p.dot(normal));
+          });
+          const c = library.contacts;
+          const contacts =
+            anim === 'wallRun'
+              ? [Math.max(support(c.foot_r), support(c.foot_l)), support(side < 0 ? c.hand_r : c.hand_l)]
+              : anim === 'wallCling'
+                ? [support(c.foot_l), support(c.foot_r), support(c.hand_r)]
+                : Object.values(c).map(support);
+          if (anim === 'wallCling') expect(support(c.hand_l)).toBeLessThan(0.15);
+          expect(maximum).toBeLessThanOrEqual(BODY_SIZE.player.radius + 0.01);
+          for (const reach of contacts)
+            expect(Math.abs(BODY_SIZE.player.radius - reach), `${anim} ${side} ${i}: ${reach}`).toBeLessThan(0.01);
+        }
+    },
+  );
+  it('loads on the wall, kicks the low foot out and turns away after wallNormal clears', () => {
+    const v = hero(),
+      r = new Rig(library, 'player');
+    v.anim = 'wallCling';
+    v.wallNormal = { x: 0, y: 0, z: 1 };
+    v.grounded = false;
+    r.pose(v, FIXED_DT);
+    const height = r.parts.hips.matrixWorld.elements[13];
+    v.animTime = 0.35;
+    r.pose(v, FIXED_DT);
+    expect(r.parts.hips.matrixWorld.elements[13]).toBeLessThan(height - 0.08);
+    v.wallNormal = null;
+    v.anim = 'wallJump';
+    for (let i = 0; i <= 15; i++) {
+      v.animTime = i * FIXED_DT;
+      v.yaw = i <= 6 ? -0.001 : 0.001;
+      const previous = r.yaw;
+      r.pose(v, FIXED_DT);
+      expect(Math.abs(r.yaw - previous)).toBeLessThan(0.5);
+      if (i === 0) expect(Math.cos(r.yaw)).toBeCloseTo(-1);
+      if (i === 3) expect(r.parts.footR.matrixWorld.elements[14]).toBeGreaterThan(0.46);
+    }
+    expect(Math.cos(r.yaw)).toBeCloseTo(1);
+    r.dispose();
+  });
+  it.each([
+    [0.15, 0.25],
+    [0.6, 0.55],
+  ])('leads a %s s dive with the blade and recovers in %s s', (dive, recovery) => {
     const v = hero(),
       r = new Rig(library, 'player'),
       g = model('player');
-    v.anim = anim;
+    const point = new T.Vector3(),
+      impact = new T.Vector3();
+    v.anim = 'fall';
     v.grounded = false;
-    v.vel.z = 10;
-    for (const side of [-1, 1])
-      for (let i = 0; i < 12; i++) {
-        v.yaw = side * 1.3;
-        v.animTime = i / 15;
-        v.climbDir = { x: 0.6 * side, y: 0.8 };
-        const normal = new T.Vector3().copy(rightFromYaw(v.yaw + 0.032)).multiplyScalar(side);
-        v.wallNormal = normal;
-        r.pose(v, 1 / 30);
-        let maximum = -Infinity;
-        const axis = normal.clone().applyAxisAngle(T.Object3D.DEFAULT_UP, -r.yaw).negate();
-        const p = new T.Vector3();
-        const support = (indices: number[]) => {
-          let m = -Infinity;
-          for (const index of indices) m = Math.max(m, r.body.getVertexPosition(index, p).dot(axis));
-          return m;
-        };
-        samples(r, g, (p, j) => {
-          if (j !== 'sash') maximum = Math.max(maximum, -p.dot(normal));
-        });
-        const c = library.contacts;
-        const contacts =
-          anim === 'wallRun'
-            ? [Math.max(support(c.foot_r), support(c.foot_l)), support(side < 0 ? c.hand_r : c.hand_l)]
-            : Object.values(c).map(support);
-        expect(maximum).toBeLessThanOrEqual(BODY_SIZE.player.radius + 0.01);
-        for (const reach of contacts)
-          expect(Math.abs(BODY_SIZE.player.radius - reach), `${anim} ${side} ${i}: ${reach}`).toBeLessThan(0.01);
+    r.pose(v, FIXED_DT);
+    for (const anim of ['dropAttack', 'dropLand'] as const) {
+      v.anim = anim;
+      v.grounded = anim === 'dropLand';
+      const frames = Math.round((v.grounded ? recovery : dive) / FIXED_DT);
+      for (let i = 0; i <= frames; i++) {
+        v.animTime = i * FIXED_DT;
+        v.animProgress = i / frames;
+        r.pose(v, FIXED_DT);
+        const blade = r.parts.sword.matrixWorld;
+        point.set(0, 0.122, 1.059).applyMatrix4(blade);
+        expect(r.drawn).toBe(true);
+        if (!v.grounded) {
+          expect(blade.elements[13] - point.y).toBeGreaterThan(0.65);
+          if (i === frames) impact.copy(point);
+        } else {
+          let minimum = Infinity;
+          samples(r, g, (p, j) => {
+            if (j === 'sword') minimum = Math.min(minimum, p.y);
+          });
+          expect(minimum).toBeGreaterThan(0);
+          if (i === 0) {
+            expect(point.distanceTo(impact)).toBeLessThan(0.001);
+            expect(point.y).toBeLessThan(0.035);
+            expect(r.parts.hips.matrixWorld.elements[13]).toBeLessThan(0.5);
+          }
+        }
       }
+    }
+    expect(r.parts.hips.matrixWorld.elements[13]).toBeGreaterThan(0.75);
+    expect(point.y).toBeGreaterThan(0.74);
+    g.dispose();
+    r.dispose();
   });
   it('keeps every blade vertex above the floor throughout recovery, slam, and all swipes', () => {
     const v = hero();
@@ -1069,7 +1145,7 @@ describe('3D character renderer', () => {
         expect(contact.z).toBeGreaterThan(2);
         expect(contact.y).toBeLessThan(1.65);
       }
-      v.anim = telegraph === 'slash' ? 'attack' : telegraph;
+      v.anim = telegraph === 'slash' ? 'shove' : telegraph;
       v.telegraph = undefined;
       for (let i = 0; i <= 20; i++) {
         v.animProgress = i / 20;
