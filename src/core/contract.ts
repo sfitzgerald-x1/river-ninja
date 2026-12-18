@@ -194,7 +194,8 @@ export type ZoneKind =
   | 'thicket' // dense bamboo / undergrowth: hides the player while inside (sneaking or not; sprinting rustles = noise)
   | 'shadow' // under roofs / dense canopy: reduces enemy vision
   | 'fortInterior' // inside a fort courtyard (boss arena; camera may tighten)
-  | 'deepWater' // falling in costs a pip and respawns on safe ground
+  | 'deepWater' // boundary water ("the current"): returns the player to safe ground, NO damage. Water never hurts the
+  //               player (user, 2026-12-18); ordinary deep water outside a zone is swum. Placed only where a boundary needs it.
   | 'killVolume' // out of the world
   | 'climb'; // vines / ropes / nets: climbable volume without a solid
 export interface Zone {
