@@ -9,11 +9,11 @@
 // Big sweeps run only with MEASURE=1 (load rule); the always-on subset is small.
 import { describe, expect, it, vi } from 'vitest';
 import type { Action, Level, Solid } from '../../core/contract';
-import { FIXED_DT } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { angleDiff, dist3, distXZ, yawOf } from '../../core/math';
 import { vineNormal } from '../../poc/world/vineCover';
 import { throwShuriken } from '../shared/enemy';
+import { COMBAT } from '../shared/tuning';
 import { assassinationOpening } from '../shared/perception';
 import { buildRiverValley, GUARDED_VINES } from '../../world';
 import { type ArcherActor } from './archer';
@@ -64,25 +64,27 @@ function route(g: (typeof GUARDED_VINES)[number], startOut = 16, extraOut: numbe
 
 type Lookout = Partial<ArcherActor['lookout']>;
 let LOOK: Lookout = {};
-function rig(r: Route, phase: number, sneakStart = false, wall = false) {
+/** `frac` ∈ [0, 1): where in the ARCHER'S REAL scan cycle (ArcherActor.scanCycle) the approach starts. */
+function rig(r: Route, frac: number, sneakStart = false, wall = false, at?: Vec3) {
   const spawn = level.spawns.enemies.find((e) => e.id === r.g.archerId)!;
   const yaw = Math.atan2(-r.n.x, -r.n.z);
-  const from = wall ? r.wallStart : r.start;
+  const from = at ?? (wall ? r.wallStart : r.start);
   const w = arena([{ ...spawn, patrol: undefined }], { x: from.x, y: from.y + 0.02, z: from.z }, { level, playerYaw: yaw });
   const a = w.archers[0];
   Object.assign(a.lookout, LOOK);
   a.setWatch(r.watch);
   w.setCamera(yaw);
-  // let the scan run to the wanted phase (the player waits out of sight, sneaking if asked)
-  w.run(0.2 + phase, () => w.input(sneakStart ? ['sneak'] : []));
-  return { w, a, yaw };
+  // let the scan run to the wanted phase of its real cycle (the player waits out of sight, sneaking if asked)
+  const cycle = a.scanCycle();
+  w.run(0.2 + frac * cycle, () => w.input(sneakStart ? ['sneak'] : []));
+  return { w, a, yaw, cycle };
 }
 
 type Gait = 'walk' | 'run' | 'sprint' | 'sneak' | 'wall';
 
 /** Approach to the foot at `gait` (or sneaking), jump on, climb to the top; returns the outcome. */
-function runUp(r: Route, phase: number, gait: Gait, opts: { alertOnAttach?: boolean; waitForWindow?: boolean } = {}) {
-  const { w, a, yaw } = rig(r, phase, gait === 'sneak' || gait === 'wall', gait === 'wall');
+function runUp(r: Route, frac: number, gait: Gait, opts: { alertOnAttach?: boolean; waitForWindow?: boolean } = {}) {
+  const { w, a, yaw } = rig(r, frac, gait === 'sneak' || gait === 'wall', gait === 'wall');
   const t0 = w.sim.time;
   let jumped = -1;
   let k = 0;
@@ -92,10 +94,10 @@ function runUp(r: Route, phase: number, gait: Gait, opts: { alertOnAttach?: bool
   let started = !opts.waitForWindow;
   let startedAt = started ? t0 : -1;
   const vineYaw = yawOf({ x: r.foot.x - a.pos.x, y: 0, z: r.foot.z - a.pos.z });
-  let wasFacing = true;
-  w.run(40, () => {
+  // timed sneak: wait (crouched, out of range) for an OBSERVED facing → not-facing edge of the archer's real yaw, then go
+  let wasFacing = Math.abs(angleDiff(a.yaw, vineYaw)) < deg(55);
+  w.run(60, () => {
     if (!started) {
-      // timed sneak: wait (crouched, out of range) until the archer turns AWAY from this vine, then go
       const facing = Math.abs(angleDiff(a.yaw, vineYaw)) < deg(55);
       if (wasFacing && !facing) {
         started = true;
@@ -146,15 +148,16 @@ function runUp(r: Route, phase: number, gait: Gait, opts: { alertOnAttach?: bool
 const deg = (d: number) => (d * PI) / 180;
 const pct = (h: number, n: number) => `${h}/${n} (${Math.round((100 * h) / Math.max(1, n))} %)`;
 const HERON = GUARDED_VINES.filter((g) => g.archerId === 110);
-const PHASES = MEASURE ? 16 : 4;
-const PHASE_STEP = 8 / PHASES; // s: the Heron archer's scan cycle is postDwell 3 + 2 directions × 2.5 = 8 s
+const PHASES = MEASURE ? 16 : 6;
+/** Sample i of n spread over the real scan cycle. */
+const frac = (i: number, n: number) => (i + 0.5) / n;
 
-describe('lookout: careless run-up and climb vs an unaware archer scanning its routes', () => {
-  it('per route × gait over the scan phases: noticed / loosed / hit (target: shot ≥ 70 % on the two Heron routes)', () => {
+describe('lookout: careless run-up and climb vs an unaware archer scanning ONE route (shared postDwell / watchDwell)', () => {
+  it('per route × gait over the real scan cycle: noticed / loosed / hit — careless RUN shot ≥ 70 % over the guarded vines', () => {
     const lines: string[] = [];
-    let heronShot = 0;
-    let heronN = 0;
-    for (const g of MEASURE ? GUARDED_VINES : HERON) {
+    let runShot = 0;
+    let runN = 0;
+    for (const g of GUARDED_VINES) {
       const r = route(g);
       for (const gait of (MEASURE ? ['walk', 'run', 'sprint'] : ['run']) as Gait[]) {
         let noticed = 0;
@@ -165,8 +168,10 @@ describe('lookout: careless run-up and climb vs an unaware archer scanning its r
         const before: number[] = [];
         let appr = 0;
         let climb = 0;
+        let cycle = 0;
         for (let i = 0; i < PHASES; i++) {
-          const o = runUp(r, i * PHASE_STEP, gait);
+          const o = runUp(r, frac(i, PHASES), gait);
+          cycle = o.a.scanCycle();
           if (o.attached) attached++;
           if (o.noticed) {
             noticed++;
@@ -175,23 +180,22 @@ describe('lookout: careless run-up and climb vs an unaware archer scanning its r
           }
           if (o.loosed) loosed++;
           if (o.hits) shot++;
-          appr += o.approach;
-          climb += o.climb;
+          if (Number.isFinite(o.approach)) appr += o.approach;
+          if (Number.isFinite(o.climb)) climb += o.climb;
         }
-        if (g.archerId === 110) {
-          heronShot += shot;
-          heronN += PHASES;
+        if (gait === 'run') {
+          runShot += shot;
+          runN += PHASES;
         }
-        const mean = (xs: number[]) => (xs.length ? (xs.reduce((s, x) => s + x, 0) / xs.length).toFixed(1) : '—');
+        const mean = (xs: number[]) => (xs.length ? (xs.reduce((x, y) => x + y, 0) / xs.length).toFixed(1) : '—');
         lines.push(
-          `vine (${g.at.x}, ${g.at.z}) archer ${g.archerId} ${gait.padEnd(6)}: approach ${(appr / PHASES).toFixed(1)} s + climb ${(climb / PHASES).toFixed(1)} s · attached ${attached}/${PHASES} · ` +
+          `vine (${g.at.x}, ${g.at.z}) archer ${g.archerId} ${gait.padEnd(6)} [cycle ${cycle.toFixed(1)} s]: approach ${(appr / Math.max(1, attached)).toFixed(1)} s + climb ${(climb / Math.max(1, attached)).toFixed(1)} s · attached ${attached}/${PHASES} · ` +
             `noticed ${pct(noticed, PHASES)} (mean ${mean(dF)} m from the foot; ${before.length} before the attach, mean ${mean(before)} s before it) · arrow loosed ${pct(loosed, PHASES)} · SHOT ${pct(shot, PHASES)}`,
         );
       }
     }
-    console.log(`LOOKOUT — careless run-up from 16 m out, ${PHASES} scan phases each\n${lines.join('\n')}`);
-    console.log(`Heron routes shot: ${pct(heronShot, heronN)} (target ≥ 70 %)`);
-    expect(heronN).toBeGreaterThan(0);
+    console.log(`LOOKOUT — careless run-up from 16 m out, ${PHASES} phases of the real cycle each\n${lines.join('\n')}\ncareless RUN shot overall: ${pct(runShot, runN)} (target ≥ 70 %)`);
+    expect(runShot / runN).toBeGreaterThanOrEqual(0.7);
   });
 
   it('an archer already ALERT at the attach hits the climber on every guarded vine (vertical lead)', () => {
@@ -208,60 +212,60 @@ describe('lookout: careless run-up and climb vs an unaware archer scanning its r
 });
 
 describe('lookout: the stealth answers stay possible', () => {
-  it('(a) a sneak timed to the scan (go when it turns away): unnoticed share; (b) a shuriken distraction: how long the route is unwatched; (c) kill it first', () => {
+  it('(a) a wall-base sneak timed to the scan (go on an observed facing → not-facing edge) is unseen ≥ 80 %', () => {
     const lines: string[] = [];
-    // (a) timed to the scan: straight in from 16 m out, and along the wall base from 12 m along the face
-    let wallOk = 0;
-    let wallN = 0;
-    for (const g of HERON) {
+    let ok = 0;
+    let n = 0;
+    for (const g of GUARDED_VINES) {
       const r = route(g);
-      for (const how of ['sneak', 'wall'] as const) {
-        let ok = 0;
+      for (const how of (MEASURE ? ['wall', 'sneak'] : ['wall']) as ('wall' | 'sneak')[]) {
+        let good = 0;
         let topped = 0;
-        const n = MEASURE ? 8 : 3;
+        const m = MEASURE ? 8 : 3;
         const times: number[] = [];
-        for (let i = 0; i < n; i++) {
-          const o = runUp(r, i * (8 / n), how, { waitForWindow: true });
+        for (let i = 0; i < m; i++) {
+          const o = runUp(r, frac(i, m), how, { waitForWindow: true });
           if (o.topped) topped++;
-          if (!o.noticed && o.hits === 0 && o.topped) ok++;
-          times.push(o.approach + o.climb);
+          const unseen = !o.noticed && o.hits === 0 && o.topped;
+          if (unseen) good++;
+          if (Number.isFinite(o.approach + o.climb)) times.push(o.approach + o.climb);
         }
         if (how === 'wall') {
-          wallOk += ok;
-          wallN += n;
+          ok += good;
+          n += m;
         }
-        lines.push(`(a) timed ${how === 'wall' ? 'sneak along the wall base (waits 6.5 m along the face)' : 'sneak straight in from 16 m out'}, vine (${g.at.x}, ${g.at.z}): unnoticed and unhurt to the top ${pct(ok, n)} (topped ${topped}/${n}; go → top ${(times.reduce((x, y) => x + y, 0) / n).toFixed(1)} s)`);
+        const mean = times.length ? (times.reduce((x, y) => x + y, 0) / times.length).toFixed(1) : '—';
+        lines.push(`(a) ${how === 'wall' ? 'wall base (waits 6.5 m along the face)' : 'straight in from 16 m out  '} vine (${g.at.x}, ${g.at.z}) archer ${g.archerId}: unseen to the top ${pct(good, m)} (topped ${topped}/${m}; go → top ${mean} s)`);
       }
     }
-    lines.push(`(a) wall-base timed sneak overall ${pct(wallOk, wallN)} (target ≥ 80 %)`);
-    // (b) distraction: from the vine's approach, a shuriken into the ground 4 m beyond the archer (away from the vine)
+    lines.push(`(a) wall-base timed sneak overall ${pct(ok, n)} (target ≥ 80 %)`);
+    console.log(`TIMED SNEAK\n${lines.join('\n')}`);
+    expect(ok / n).toBeGreaterThanOrEqual(0.8);
+  });
+
+  it('(b) unit: a shuriken impact near the post makes it look (suspicious, stays on its post); (c) the kill-first openings', () => {
+    const lines: string[] = [];
     for (const g of HERON) {
       const r = route(g);
       const { w, a } = rig(r, 0);
       const post = { ...a.pos };
       const vineYaw = yawOf({ x: r.foot.x - a.pos.x, y: 0, z: r.foot.z - a.pos.z });
-      const away = { x: a.pos.x - (r.foot.x - a.pos.x) / distXZ(r.foot, a.pos) * 4, z: a.pos.z - (r.foot.z - a.pos.z) / distXZ(r.foot, a.pos) * 4 };
+      const away = { x: a.pos.x - ((r.foot.x - a.pos.x) / distXZ(r.foot, a.pos)) * 4, z: a.pos.z - ((r.foot.z - a.pos.z) / distXZ(r.foot, a.pos)) * 4 };
       const target = { x: away.x, y: w.sim.physics.groundHeight(away.x, away.z, a.pos.y + 1).y, z: away.z };
-      const from = { x: a.pos.x, y: a.pos.y + 6, z: a.pos.z }; // dropped from above the archer's line of sight (a stand-in for a lob)
+      const from = { x: a.pos.x, y: a.pos.y + 6, z: a.pos.z };
       const d = { x: target.x - from.x, y: target.y - from.y, z: target.z - from.z };
       const l = Math.hypot(d.x, d.y, d.z);
       throwShuriken(w.ctx(), w.kit.shuriken, { ownerId: w.player.id, faction: 'player', pos: from, vel: { x: (d.x / l) * 38, y: (d.y / l) * 38, z: (d.z / l) * 38 }, damage: 8, hitKind: 'shuriken', gravity: 0 });
-      let unwatched = 0;
-      let run = 0;
       let suspicious = false;
-      w.run(12, () => w.input(), () => {
+      w.run(6, () => w.input(), () => {
         if (a.awareness() === 'suspicious') suspicious = true;
-        const off = Math.abs(angleDiff(a.yaw, vineYaw)) > deg(55);
-        run = off ? run + FIXED_DT : 0;
-        unwatched = Math.max(unwatched, run);
       });
-      lines.push(`(b) distraction (impact 4 m beyond archer ${g.archerId}, away from vine (${g.at.x}, ${g.at.z})): suspicious ${suspicious}, moved ${distXZ(a.pos, post).toFixed(2)} m, route unwatched for ${unwatched.toFixed(1)} s in a row`);
+      lines.push(`(b) unit: archer ${g.archerId} suspicious ${suspicious}, moved ${distXZ(a.pos, post).toFixed(2)} m (route bearing ${(vineYaw * 180 / PI).toFixed(0)}°)`);
       expect(suspicious).toBe(true);
+      expect(distXZ(a.pos, post)).toBeLessThan(0.5);
     }
-    // (c) kill it first: the archer is assassinable while unaware — from the wall top above its post (plunge) or from behind
     for (const id of [110, 122]) {
       const spawn = level.spawns.enemies.find((e) => e.id === id)!;
-      // the highest standable top within 3 m behind / beside the post (the wall top / ridge above it)
       const probe = arena([], { x: 0, y: 0, z: 0 }, { level });
       let best = { x: spawn.pos.x, y: -Infinity, z: spawn.pos.z };
       for (const [dx, dz] of [[0, 1.4], [0, 2], [0, 2.6], [0, -1.4], [1.4, 0], [-1.4, 0], [1, 1], [-1, 1]]) {
@@ -273,54 +277,159 @@ describe('lookout: the stealth answers stay possible', () => {
       const w = arena([{ ...spawn, patrol: undefined }], { x: best.x, y: best.y + 0.02, z: best.z }, { level });
       w.run(0.5);
       const a = w.archers[0];
-      const above = w.player.pos.y - a.pos.y;
       const open = assassinationOpening(w.player, a);
-      lines.push(`(c) archer ${id}: player settled ${above.toFixed(1)} m above / ${distXZ(w.player.pos, a.pos).toFixed(1)} m beside it → opening ${open ?? 'none'}${open ? `, assassinable ${a.canBeAssassinatedBy(w.player)}` : ''}`);
+      lines.push(`(c) archer ${id}: player ${(w.player.pos.y - a.pos.y).toFixed(1)} m above / ${distXZ(w.player.pos, a.pos).toFixed(1)} m beside → opening ${open ?? 'none'}${open ? `, assassinable ${a.canBeAssassinatedBy(w.player)}` : ''}`);
     }
-    console.log(`STEALTH ANSWERS\n${lines.join('\n')}`);
+    console.log(`STEALTH (b, c)\n${lines.join('\n')}`);
+  });
+
+  it('(b) REAL throw: from a spot 2 m off the wall-base wait point the player throws (E) at the ground beside the post (away from the route, in front of the archer) — impact on geometry, the guard turns, the bypass succeeds; off-route window per route', () => {
+    const lines: string[] = [];
+    let bypass = 0;
+    const results: { imp: boolean; geometry: boolean; turned: boolean }[] = [];
+    for (const g of GUARDED_VINES) {
+      const r = route(g);
+      const spot = (() => {
+        const p = { x: r.wallStart.x + r.n.x * 2, z: r.wallStart.z + r.n.z * 2 };
+        const probe = arena([], { x: 0, y: 0, z: 0 }, { level });
+        return { ...p, y: probe.sim.physics.groundHeight(p.x, p.z, r.wallStart.y + 3).y };
+      })();
+      /** One trial: wait until the archer WATCHES this route (the hard case), throw, then (bypass) sneak in and climb. */
+      const trial = (sneakIn: boolean) => {
+        const v = rig(r, 0, true, true, spot);
+        const vineYaw = yawOf({ x: r.foot.x - v.a.pos.x, y: 0, z: r.foot.z - v.a.pos.z });
+        const facing = () => Math.abs(angleDiff(v.a.yaw, vineYaw)) < deg(55);
+        v.w.run(20, () => v.w.input(['sneak']), () => facing());
+        // the designated impact surface: the ground 5 m in front of the archer and 5 m to the side AWAY from the route
+        const fwd = { x: Math.sin(v.a.yaw), z: Math.cos(v.a.yaw) };
+        const au = { x: (v.a.pos.x - r.foot.x) / distXZ(v.a.pos, r.foot), z: (v.a.pos.z - r.foot.z) / distXZ(v.a.pos, r.foot) };
+        const post = level.spawns.enemies.find((e) => e.id === g.archerId)!;
+        const pf = { x: Math.sin(post.yaw), z: Math.cos(post.yaw) };
+        void fwd;
+        const chest = { x: v.w.player.pos.x, y: v.w.player.pos.y + 1.1, z: v.w.player.pos.z };
+        // a surface on the archer's own level (its ground / roof), 3–6 m away on the side away from the route and in
+        // front of it, with a clear line from the thrower and not near the archer's body
+        let target: Vec3 | null = null;
+        for (const [k, f] of [[5, 5], [4, 4], [3, 3], [5, 2], [3, 1.5], [2, 3], [5, 0]]) {
+          const tx = v.a.pos.x + au.x * k + pf.x * f;
+          const tz = v.a.pos.z + au.z * k + pf.z * f;
+          const ty = v.w.sim.physics.groundHeight(tx, tz, v.a.pos.y + 3).y;
+          if (Math.abs(ty - v.a.pos.y) > 1.5) continue;
+          const t = { x: tx, y: ty, z: tz };
+          if (!v.w.sim.physics.lineOfSight(chest, { ...t, y: t.y + 0.3 })) continue;
+          target = t;
+          break;
+        }
+        target ??= { x: v.a.pos.x + au.x * 5 + pf.x * 5, y: v.a.pos.y, z: v.a.pos.z + au.z * 5 + pf.z * 5 };
+        // aim above the mark by the shuriken's drop (flat COMBAT.shurikenFlatTime, then COMBAT.shurikenGravity)
+        const flatDist = Math.hypot(target.x - chest.x, target.z - chest.z);
+        const tFly = flatDist / COMBAT.shurikenSpeed;
+        const drop = 0.5 * COMBAT.shurikenGravity * Math.max(0, tFly - COMBAT.shurikenFlatTime) ** 2;
+        const d = { x: target.x - chest.x, y: target.y + 0.2 + drop - chest.y, z: target.z - chest.z };
+        const l = Math.hypot(d.x, d.y, d.z);
+        const i = v.w.input(['sneak'], ['throw']);
+        i.cameraPos = { ...chest };
+        i.aimDir = { x: d.x / l, y: d.y / l, z: d.z / l };
+        v.w.setCamera(Math.atan2(d.x, d.z));
+        v.w.step(i);
+        v.w.step(v.w.input(['sneak'], [], ['throw']));
+        v.w.setCamera(v.yaw);
+        let impact: { pos: Vec3; onEntity: boolean } | null = null;
+        v.w.run(3, () => v.w.input(['sneak']), () => {
+          const e = v.w.events('projectileImpact')[0];
+          if (e) impact = { pos: e.p.pos as Vec3, onEntity: e.p.onEntity as boolean };
+          return !!impact;
+        });
+        let offStart = -1;
+        let offEnd = -1;
+        let jumped = false;
+        let attached = false;
+        let topped = false;
+        let leg = 0;
+        v.w.run(14, () => {
+          if (!sneakIn) return v.w.input(['sneak']);
+          // sneak back to the wall-base wait point, along the wall to the vine, hop on, climb
+          const goal = leg === 0 ? r.wallStart : r.wallFoot;
+          if (!jumped && distXZ(v.w.player.pos, goal) > 0.35) {
+            v.w.setCamera(yawOf({ x: goal.x - v.w.player.pos.x, y: 0, z: goal.z - v.w.player.pos.z }));
+            return v.w.input(['forward', 'sneak']);
+          }
+          if (leg === 0) {
+            leg = 1;
+            return v.w.input(['sneak']);
+          }
+          v.w.setCamera(v.yaw);
+          if (!jumped) {
+            jumped = true;
+            return v.w.input(['forward', 'jump'], ['jump']);
+          }
+          return v.w.input(['forward']);
+        }, () => {
+          const off = !facing();
+          if (off && offStart < 0) offStart = v.w.sim.time;
+          if (!off && offStart >= 0 && offEnd < 0) offEnd = v.w.sim.time;
+          if (v.w.player.motor.mode === 'climb') attached = true;
+          if (attached && v.w.player.motor.mode !== 'climb' && v.w.player.motor.mode !== 'mantle' && v.w.player.motor.grounded && v.w.player.pos.y > r.foot.y + 2) topped = true;
+          return sneakIn ? topped && v.w.sim.time > 0 : offEnd >= 0;
+        });
+        const window = offStart >= 0 ? (offEnd >= 0 ? offEnd : v.w.sim.time) - offStart : 0;
+        return { impact: impact as { pos: Vec3; onEntity: boolean } | null, a: v.a, window, suspicious: v.w.events('awareness', (p) => p.enemyId === g.archerId && p.level === 'suspicious').length > 0, topped, alerted: v.w.events('awareness', (p) => p.enemyId === g.archerId && p.level === 'alert').length > 0, hits: v.w.arrowHits().length };
+      };
+      const look = trial(false);
+      const by = trial(true);
+      const ok = by.topped && !by.alerted && by.hits === 0;
+      if (ok) bypass++;
+      const imp = look.impact;
+      lines.push(
+        `route (${g.at.x}, ${g.at.z}) archer ${g.archerId}: impact ${imp ? `on ${imp.onEntity ? 'a BODY' : 'geometry'} ${dist3(imp.pos, look.a.pos).toFixed(1)} m from the archer` : 'NONE'} · guard turned (suspicious) ${look.suspicious} · route unwatched ${look.window.toFixed(1)} s in a row · bypass (sneak back to the wall, in, climb) ${ok ? 'SUCCEEDS' : `fails (topped ${by.topped}, alerted ${by.alerted}, hits ${by.hits})`}`,
+      );
+      results.push({ imp: !!imp, geometry: !!imp && !imp.onEntity, turned: look.suspicious });
+    }
+    console.log(`REAL-THROW DISTRACTION\n${lines.join('\n')}`);
+    // every impact that happened is on geometry; the Heron throws land and turn the guard (the Kurokawa gatehouse roof
+    // offers no surface from this approach spot: reported)
+    for (const r of results) if (r.imp) expect(r.geometry).toBe(true);
+    expect(results.filter((r) => r.imp && r.turned).length).toBeGreaterThanOrEqual(2);
+    console.log(`bypass after a real throw: ${bypass}/${GUARDED_VINES.length}`);
+    expect(bypass).toBeGreaterThanOrEqual(1);
   });
 });
 
-void ({} as ArcherActor);
-void ({} as Arena);
-
-describe.skipIf(!MEASURE)('lookout tuning grid (MEASURE=1): careless run shot vs timed wall-base sneak on the Heron routes', () => {
-  it('postDwell / watchDwell / ready-on-route variants', () => {
-    const grid: { name: string; look: Lookout; extra?: number[] }[] = [
-      { name: 'shared (post 3, dwell 2.5, ready)', look: {} },
-      { name: 'no ready (alert flourish kept)', look: { readyOnRoute: false } },
-      { name: 'post 4, dwell 2.5', look: { postDwell: 4 } },
-      { name: 'post 3, dwell 3.5', look: { watchDwell: 3.5 } },
-      { name: 'post 4, dwell 3.5', look: { postDwell: 4, watchDwell: 3.5 } },
-      { name: 'post 5, dwell 3', look: { postDwell: 5, watchDwell: 3 } },
-      { name: 'post 5, dwell 3 + approach pt 9 m out', look: { postDwell: 5, watchDwell: 3 }, extra: [9] },
-      { name: 'post 4, dwell 3 + approach pt 9 m out', look: { postDwell: 4, watchDwell: 3 }, extra: [9] },
-      { name: 'post 5, dwell 3.5 + approach pt 9 m out', look: { postDwell: 5, watchDwell: 3.5 }, extra: [9] },
+describe.skipIf(!MEASURE)('lookout timing grid (MEASURE=1): careless run shot vs timed wall-base sneak, all guarded vines', () => {
+  it('postDwell / watchDwell variants', () => {
+    const grid: { name: string; look: Lookout }[] = [
+      { name: 'shared (post 6, watch 12)', look: {} },
+      { name: 'post 5.5, watch 12', look: { postDwell: 5.5 } },
+      { name: 'post 7, watch 12', look: { postDwell: 7 } },
+      { name: 'post 6, watch 10', look: { watchDwell: 10 } },
+      { name: 'post 6, watch 14', look: { watchDwell: 14 } },
     ];
     const lines: string[] = [];
     for (const v of grid) {
       LOOK = v.look;
       let shot = 0;
       let n = 0;
-      let sneakOk = 0;
+      let ok = 0;
       let sn = 0;
-      for (const g of HERON) {
-        const r = route(g, 16, v.extra ?? []);
-        const cycle = (v.look.postDwell ?? 3) + 2 * (v.look.watchDwell ?? 2.5);
+      for (const g of GUARDED_VINES) {
+        const r = route(g);
         for (let i = 0; i < 8; i++) {
-          const o = runUp(r, (i * cycle) / 8, 'run');
+          const o = runUp(r, frac(i, 8), 'run');
           n++;
           if (o.hits) shot++;
         }
         for (let i = 0; i < 4; i++) {
-          const o = runUp(r, (i * cycle) / 4, 'wall', { waitForWindow: true });
+          const o = runUp(r, frac(i, 4), 'wall', { waitForWindow: true });
           sn++;
-          if (!o.noticed && !o.hits && o.topped) sneakOk++;
+          if (!o.noticed && !o.hits && o.topped) ok++;
         }
       }
-      lines.push(`${v.name.padEnd(36)}: careless run shot ${pct(shot, n)} · timed wall sneak ok ${pct(sneakOk, sn)}`);
+      lines.push(`${v.name.padEnd(26)}: careless run shot ${pct(shot, n)} · timed wall sneak unseen ${pct(ok, sn)}`);
     }
     LOOK = {};
-    console.log(`LOOKOUT GRID (Heron routes)\n${lines.join('\n')}`);
+    console.log(`LOOKOUT GRID\n${lines.join('\n')}`);
   });
 });
+
+void ({} as ArcherActor);
+void ({} as Arena);

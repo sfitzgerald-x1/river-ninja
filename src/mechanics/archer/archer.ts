@@ -23,15 +23,15 @@ import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf, type Box3 } from '../../core/math';
 import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
-import { groundTop, hazardAt, JUMP_CLEARANCE, NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
+import { groundTop, hazardAt, JUMP_CLEARANCE, NinjaActor, Squad, squadFor, Steering, type SquadMember, type SteerResult } from '../enemies';
 import { deliverHit, Health, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { classVariance, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
-import { assassinationOpening, canHear, canSee, detectionRate, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
+import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
-import { ARCHER, MOVE, NINJA, STEALTH } from '../shared/tuning';
+import { ARCHER, KNOCKDOWN, MOVE, NINJA, STEALTH } from '../shared/tuning';
 import { flightClear, flightPath, pathNearBoxes, solveShot, type ArrowShot } from './ballistics';
 import { shotBookFor, type ShotBook } from './shots';
 
@@ -58,7 +58,7 @@ export const ARCHER_AI = {
   bowHeight: 1.35, // m above the feet: where the arrow leaves
   bowForward: 0.45, // m in front of the body axis
   friendlyClear: 0.6, // m: a living squad-mate this close to the solved path (anywhere before the target) blocks the shot
-  friendlyMax: 12, // bodies checked (the nearest)
+  friendlyMax: 12, // other (non-squad) enemies checked, the nearest; every squad-mate is always checked
   friendlyStopShort: 0.5, // m before the aim point where the friendly check ends (the target's own body)
   spacingDrawMargin: 0.1, // s added to ARCHER.shotSpacing when a draw starts (the arrival is an estimate then)
   spacingLockMargin: 0.04, // s added at lock time (exact arrival at the aim point; contact may be one step earlier)
@@ -91,8 +91,20 @@ const WALK_NORMAL_Y = Math.cos((MAX_WALK_SLOPE_DEG * Math.PI) / 180);
 const deg = (d: number) => (d * Math.PI) / 180;
 
 type Shot = 'none' | 'draw' | 'release' | 'jab' | 'jabStrike' | 'jabRecover';
-type React = 'none' | 'hurt' | 'stagger';
+type React = 'none' | 'hurt' | 'stagger' | 'down' | 'getUp';
+
+/** Knockdown animation names (contract AnimState gains 'knockdown' / 'getUp' with the slide-attack PR): one typed helper. */
+const KD_ANIM = (s: 'knockdown' | 'getUp'): AnimState => s as AnimState;
+/** The player's slide attack (contract HitKind 'legSweep' lands with the same PR). */
+const isLegSweep = (hit: HitInfo): boolean => (hit.kind as string) === 'legSweep';
 export type ArcherRole = 'guard' | 'sit' | 'patrol' | 'return' | 'investigate' | 'search' | 'hold' | 'reposition' | 'retreat' | 'cornered' | 'perch' | 'seek' | 'shoot';
+
+interface Landing {
+  from: number;
+  to: number;
+  /** The two squad proxies holding [from, to]. */
+  ids: [number, number];
+}
 
 /** What the POC debug draw and tests read. */
 export interface ArcherDebug {
@@ -209,8 +221,12 @@ export class ArcherActor implements EnemyActor {
   private holdsMelee = false;
   /** This archer's committed landings (the current draw, arrows in flight, the jab): the squad's single slash slot holds
    *  the earliest; when it has landed the next one is re-reserved (a jab never erases an arrow still in flight). */
-  private readonly lands = new Map<string, number>();
-  private reservedSlash: number | null = null;
+  private readonly lands = new Map<string, Landing>();
+  /** Squad proxies holding this archer's landing reservations (see `land`). */
+  private readonly proxies = new Map<number, SquadMember>();
+  private proxySeq = 0;
+  /** s of knockdown immunity left (KNOCKDOWN.immunity after getting up: another leg cut only flinches). */
+  private downImmune = 0;
   private hitOnce = new HitOnce();
   private goal: Vec3 | null = null;
   private retreatTo: Vec3 | null = null;
@@ -282,6 +298,15 @@ export class ArcherActor implements EnemyActor {
     }
     return (this.watchDirs = dirs.map((d) => d.yaw));
   }
+  /** The lookout scan's real cycle (s): postDwell + watchDwell × clustered directions; 0 without watch points. */
+  scanCycle(): number {
+    const n = this.scanDirs().length;
+    return n ? this.lookout.postDwell + this.lookout.watchDwell * n : 0;
+  }
+  /** The clustered scan directions (yaw from its post). */
+  scanDirections(): number[] {
+    return [...this.scanDirs()];
+  }
   /** The yaw the lookout scan wants at scan time `t` (null: its post yaw). Exposed for tests / the POC. */
   scanYaw(t = this.watchT): number | null {
     const dirs = this.scanDirs();
@@ -310,7 +335,8 @@ export class ArcherActor implements EnemyActor {
     return this.aware;
   }
   canBeAssassinatedBy(attacker: Actor): boolean {
-    return this.alive() && isUnawareForAssassination(this.awareness()) && assassinationOpening(attacker, this) !== null;
+    // a light enemy: assassinable when unaware — or by a PHASED attacker it cannot perceive, whatever its awareness
+    return this.alive() && (isUnawareForAssassination(this.awareness()) || isPhased(attacker)) && assassinationOpening(attacker, this) !== null;
   }
   isDead(): boolean {
     return this.dead;
@@ -337,7 +363,7 @@ export class ArcherActor implements EnemyActor {
       cooldown: this.cooldown,
       meter: this.meter,
       react: this.react,
-      reservations: this.book ? [...this.book.arrivals.entries()] : [],
+      reservations: this.book ? [...this.book.arrivals.entries()].map(([id, w]): [number, number] => [id, w.to]) : [],
       candidates: this.candidates,
       searches: this.searches,
       sinceSeen: this.sinceSeen,
@@ -433,11 +459,26 @@ export class ArcherActor implements EnemyActor {
       this.die(ctx, silent);
       return { applied: true, damage: r.damage, killed: true };
     }
-    // every light hit flinches (ARCHER.hurtImmunity 0: a flinch restarts); heavy hits stagger
-    const heavy = hit.heavy || this.react === 'stagger';
-    this.react = heavy ? 'stagger' : 'hurt';
-    this.reactT = this.react === 'stagger' && !hit.heavy ? this.reactT : 0;
-    this.vel = { ...hit.knockback };
+    if (this.react === 'down' || this.react === 'getUp') {
+      // downed: normal damage, never a longer down time (KNOCKDOWN.noExtend)
+      return { applied: true, damage: r.damage, killed: false };
+    }
+    if (isLegSweep(hit) && this.downImmune <= 0) {
+      // the slide attack's leg cut: KNOCKED DOWN — on the ground, then getting up; cannot act; pending attacks and
+      // tokens released (arrows already loosed keep their landing reservations)
+      this.react = 'down';
+      this.reactT = 0;
+      this.releaseMelee();
+      this.unland('jab');
+      this.vel = { x: hit.knockback.x * 0.3, y: 0, z: hit.knockback.z * 0.3 };
+    } else {
+      // every light hit flinches (ARCHER.hurtImmunity 0: a flinch restarts); heavy hits stagger; a leg cut inside the
+      // knockdown immunity only flinches
+      const heavy = hit.heavy || this.react === 'stagger';
+      this.react = heavy ? 'stagger' : 'hurt';
+      this.reactT = this.react === 'stagger' && !hit.heavy ? this.reactT : 0;
+      this.vel = { ...hit.knockback };
+    }
     this.grounded = false;
     this.flourish = 0;
     this.standT = 0;
@@ -445,7 +486,7 @@ export class ArcherActor implements EnemyActor {
     const p = ctx.player;
     const seenAttacker = !!p && p.alive() && p.id === hit.attackerId && distXZ(p.pos, this.pos) <= ARCHER_AI.hitRevealRange;
     this.becomeAlert(ctx, 'hit', seenAttacker ? p!.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
-    return { applied: true, damage: r.damage, killed: false, staggered: this.react === 'stagger' };
+    return { applied: true, damage: r.damage, killed: false, staggered: this.react === 'stagger' || this.react === 'down' };
   }
 
   private die(ctx: SimContext, silent: boolean): void {
@@ -510,9 +551,18 @@ export class ArcherActor implements EnemyActor {
       if (this.shoutIn <= 0) this.shout(ctx);
     }
 
+    this.downImmune = Math.max(0, this.downImmune - dt);
     if (this.react !== 'none') {
       this.reactT += dt;
-      if (this.reactT >= (this.react === 'hurt' ? NINJA.hurtTime : NINJA.staggerTime) - 1e-9) this.react = 'none';
+      if (this.reactT >= this.reactLength() - 1e-9) {
+        if (this.react === 'down') {
+          this.react = 'getUp';
+          this.reactT = 0;
+        } else {
+          if (this.react === 'getUp') this.downImmune = KNOCKDOWN.immunity;
+          this.react = 'none';
+        }
+      }
     } else if (this.shot !== 'none') this.runShot(ctx);
     else if (this.standT > 0) {
       // standing up from 'sit': rooted
@@ -959,16 +1009,25 @@ export class ArcherActor implements EnemyActor {
   private estimateArrival(ctx: SimContext, bow: Vec3, Pc: Vec3): number {
     return ctx.time + ARCHER.drawTelegraph + solveShot(bow, Pc).flight;
   }
+  /**
+   * An arrow's landing as a conservative INTERVAL: it is timed to the target's centre, but first body contact comes
+   * earlier by (player radius + arrow radius) / horizontal speed, plus one fixed step of sampling.
+   */
+  private arrowWindow(at: number, vel?: Vec3): { from: number; to: number } {
+    const vh = vel ? Math.hypot(vel.x, vel.z) : ARCHER.arrowSpeed;
+    return { from: at - (BODY_SIZE.player.radius + ARCHER.arrowRadius) / Math.max(1, vh) - FIXED_DT, to: at };
+  }
 
   private tryDraw(ctx: SimContext, P: Vec3, bow: Vec3): boolean {
     const book = this.book!;
     const sq = this.squad!;
     const at = this.estimateArrival(ctx, bow, this.chestAt(P));
-    if (!book.canLand(this.id, at, ARCHER.shotSpacing + ARCHER_AI.spacingDrawMargin)) return false;
-    if (!this.mayLand(at, 'draw')) return false;
+    const win = this.arrowWindow(at);
+    if (!book.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingDrawMargin)) return false;
+    if (!this.mayLand('draw', win.from, win.to)) return false;
     void sq;
-    book.reserve(this.id, at);
-    this.land(ctx, 'draw', at);
+    book.reserve(this.id, win.from, win.to);
+    this.land(ctx, 'draw', win.from, win.to);
     this.shot = 'draw';
     this.shotT = 0;
     this.unseenInDraw = 0;
@@ -1054,8 +1113,7 @@ export class ArcherActor implements EnemyActor {
         this.role = 'cornered';
         if (this.shotT >= ARCHER.jabTelegraph - 1e-9) {
           this.jabStrike(ctx);
-          this.lands.delete('jab');
-          this.syncSlash();
+          this.unland('jab');
           this.shot = 'jabStrike';
           this.shotT = 0;
         }
@@ -1119,26 +1177,32 @@ export class ArcherActor implements EnemyActor {
     const book = this.book!;
     const sq = this.squad!;
     void sq;
-    if (!book.canLand(this.id, arrival, ARCHER.shotSpacing + ARCHER_AI.spacingLockMargin) || !this.mayLand(arrival, 'draw')) {
+    const win = this.arrowWindow(arrival, shot.vel);
+    if (!book.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingLockMargin) || !this.mayLand('draw', win.from, win.to)) {
       this.abortShot('spacing');
       return false;
     }
-    book.reserve(this.id, arrival);
-    this.land(ctx, 'draw', arrival);
+    book.reserve(this.id, win.from, win.to);
+    this.land(ctx, 'draw', win.from, win.to);
     this.locked = shot;
     return true;
   }
 
-  /** The nearest ≤ friendlyMax living enemies (not itself) within `reach` m. */
+  /** Every living member of its own group, plus the nearest ≤ friendlyMax other living enemies within `reach` m. */
   private friends(ctx: SimContext, reach: number): Box3[] {
+    const own: Box3[] = [];
     const near: { d: number; b: Box3 }[] = [];
     for (const a of ctx.actors) {
       if (a === this || !a.alive() || a.faction !== 'enemy') continue;
+      if (isEnemyActor(a) && a.groupId === this.groupId) {
+        own.push(a.bounds());
+        continue;
+      }
       const d = dist3(a.pos, this.pos);
       if (d <= reach) near.push({ d, b: a.bounds() });
     }
     near.sort((x, y) => x.d - y.d);
-    return near.slice(0, ARCHER_AI.friendlyMax).map((n) => n.b);
+    return own.concat(near.slice(0, ARCHER_AI.friendlyMax).map((n) => n.b));
   }
   /** Is a squad-mate within friendlyClear of the solved flight path (until friendlyStopShort before the aim point)? */
   friendOnPath(ctx: SimContext, bow: Vec3, shot: ArrowShot): boolean {
@@ -1152,6 +1216,11 @@ export class ArcherActor implements EnemyActor {
   private loose(ctx: SimContext): void {
     const shot = this.locked!;
     const bow = this.bow!;
+    // the firing decision is re-checked AT RELEASE (not only at the lock, 15 steps earlier) — the aim is NOT recomputed
+    // (a sidestep after the lock must still work): sight now, no squad-mate stepped into the lane, nothing closed it
+    if (!this.seen) return this.abortShot('sight');
+    if (this.friendOnPath(ctx, bow, shot)) return this.abortShot('friendly');
+    if (!flightClear(ctx.physics, bow, shot.vel, shot.flight)) return this.abortShot('blocked');
     throwShuriken(ctx, this.deps.shuriken, {
       kind: 'arrow',
       radius: ARCHER.arrowRadius,
@@ -1166,9 +1235,7 @@ export class ArcherActor implements EnemyActor {
       life: ARCHER.arrowLife,
     });
     this.shotsFired++;
-    const at = this.lands.get('draw');
-    this.lands.delete('draw');
-    if (at !== undefined) this.lands.set(`arrow${this.shotsFired}`, at);
+    this.rekey('draw', `arrow${this.shotsFired}`);
     this.shot = 'release';
     this.shotT = 0;
   }
@@ -1178,10 +1245,9 @@ export class ArcherActor implements EnemyActor {
     if (this.shot === 'draw') {
       this.aborts[reason]++;
       this.book?.cancel(this.id);
-      this.lands.delete('draw');
+      this.unland('draw');
       this.cooldown = Math.max(this.cooldown, ARCHER_AI.abortCooldown * this.variance.cooldown);
-    } else if (this.shot === 'jab') this.lands.delete('jab');
-    this.syncSlash();
+    } else if (this.shot === 'jab') this.unland('jab');
     if (this.shot === 'jab' || this.shot === 'jabStrike' || this.shot === 'jabRecover') this.releaseMelee();
     if (this.shot === 'release') this.cooldown = this.rng.range(ARCHER.cooldownMin, ARCHER.cooldownMax) * this.variance.cooldown;
     this.shot = 'none';
@@ -1195,10 +1261,10 @@ export class ArcherActor implements EnemyActor {
   private tryJab(ctx: SimContext): void {
     const sq = this.squad!;
     const landAt = ctx.time + ARCHER.jabTelegraph;
-    if (!this.mayLand(landAt, 'jab')) return;
+    if (!this.mayLand('jab', landAt - FIXED_DT, landAt)) return;
     if (!sq.requestMelee(this.id)) return;
     this.holdsMelee = true;
-    this.land(ctx, 'jab', landAt);
+    this.land(ctx, 'jab', landAt - FIXED_DT, landAt);
     this.shot = 'jab';
     this.shotT = 0;
     this.hitOnce = new HitOnce();
@@ -1227,39 +1293,71 @@ export class ArcherActor implements EnemyActor {
   /** Drop pending attacks and tokens; arrows already loosed keep their landing reservations (they still arrive). */
   private releaseSquad(): void {
     this.abortShot('lost');
-    this.lands.delete('draw');
-    this.lands.delete('jab');
-    this.syncSlash();
+    this.unland('draw');
+    this.unland('jab');
     this.releaseMelee();
     this.squad?.release(this.id);
   }
 
   // ---------------------------------------------------------------- slash spacing (squad) for every landing
-  /** May a landing at `at` be added: no squad-mate's slash within slashSpacing, nor another landing of its own? */
-  private mayLand(at: number, key: string): boolean {
-    if (!this.squad!.canSlash(this.id, at)) return false;
-    for (const [k, t] of this.lands) if (k !== key && Math.abs(t - at) < ARCHER_AI.slashSpacing) return false;
-    return true;
+  // EVERY pending landing of this archer — the current draw, each arrow in flight, the jab — is reserved with the squad
+  // at once, as an INTERVAL [from, to] held by two squad PROXY members (ids ≥ 1e6, alive() false: invisible to tokens,
+  // rings, separation and body discovery; Squad.canSlash honours their reservations until cancelled). A mate can never
+  // reserve on top of a jab while an arrow is in flight, nor inside an arrow's early-contact window.
+  private proxy(): SquadMember {
+    const id = 1_000_000 + this.id * 64 + (this.proxySeq++ % 64);
+    let m = this.proxies.get(id);
+    if (!m) {
+      const self = this;
+      m = { id, get pos() { return self.pos; }, alive: () => false };
+      this.proxies.set(id, m);
+    }
+    this.squad!.join(m);
+    return m;
   }
-  private land(ctx: SimContext, key: string, at: number): void {
-    this.lands.set(key, at);
-    this.syncSlash(ctx.time);
+  /** May `key` land over [from, to]: no squad-mate's slash (nor another landing of its own) within slashSpacing? */
+  private mayLand(key: string, from: number, to: number): boolean {
+    const sq = this.squad!;
+    const old = this.lands.get(key);
+    if (old) for (const id of old.ids) sq.cancelSlash(id); // its own previous estimate does not count
+    const ok = sq.canSlash(this.id, from) && sq.canSlash(this.id, to);
+    if (old) {
+      sq.reserveSlash(old.ids[0], old.from);
+      sq.reserveSlash(old.ids[1], old.to);
+    }
+    return ok;
   }
-  /** The squad's single slot holds the EARLIEST pending landing; landed ones are dropped and the next re-reserved. */
-  private syncSlash(now = -Infinity): void {
-    const sq = this.squad;
-    if (!sq) return;
-    for (const [k, t] of this.lands) if (t < now) this.lands.delete(k); // landed: the next one takes the slot
-    let first: number | null = null;
-    for (const t of this.lands.values()) if (first === null || t < first) first = t;
-    if (first === this.reservedSlash) return;
-    this.reservedSlash = first;
-    if (first === null) sq.cancelSlash(this.id);
-    else sq.reserveSlash(this.id, first);
+  private land(ctx: SimContext, key: string, from: number, to: number): void {
+    this.unland(key);
+    const ids: [number, number] = [this.proxy().id, this.proxy().id];
+    this.squad!.reserveSlash(ids[0], from);
+    this.squad!.reserveSlash(ids[1], to);
+    this.lands.set(key, { from, to, ids });
+    void ctx;
   }
-  /** Landing times this archer holds (tests / debug). */
+  private unland(key: string): void {
+    const l = this.lands.get(key);
+    if (!l) return;
+    for (const id of l.ids) this.squad?.cancelSlash(id);
+    this.lands.delete(key);
+  }
+  private rekey(from: string, to: string): void {
+    const l = this.lands.get(from);
+    if (!l) return;
+    this.lands.delete(from);
+    this.lands.set(to, l);
+  }
+  /** Drop landings that are over (their interval has passed). */
+  private syncSlash(now: number): void {
+    for (const [k, l] of this.lands) if (l.to < now) this.unland(k);
+  }
+  /** Landing times (interval ends) this archer holds (tests / debug). */
   landings(): number[] {
-    return [...this.lands.values()].sort((a, b) => a - b);
+    return [...this.lands.values()].map((l) => l.to).sort((a, b) => a - b);
+  }
+  /** Landing intervals (tests / debug). */
+  landingWindows(): { from: number; to: number }[] {
+    return [...this.lands.values()].map((l) => ({ from: l.from, to: l.to })).sort((a, b) => a.to - b.to);
   }
 
   // ---------------------------------------------------------------- body
@@ -1319,9 +1417,28 @@ export class ArcherActor implements EnemyActor {
   }
 
   // ---------------------------------------------------------------- view
+  private reactLength(): number {
+    switch (this.react) {
+      case 'hurt':
+        return NINJA.hurtTime;
+      case 'stagger':
+        return NINJA.staggerTime;
+      case 'down':
+        return KNOCKDOWN.down;
+      case 'getUp':
+        return KNOCKDOWN.getUp;
+      default:
+        return 0;
+    }
+  }
+
+  /** Knockdown state (tests / debug): 'down' | 'getUp' | null, and the immunity left. */
+  knockdown(): { state: 'down' | 'getUp' | null; immune: number } {
+    return { state: this.react === 'down' || this.react === 'getUp' ? this.react : null, immune: this.downImmune };
+  }
+
   private progress(): number {
-    if (this.react === 'hurt') return clamp(this.reactT / NINJA.hurtTime, 0, 1);
-    if (this.react === 'stagger') return clamp(this.reactT / NINJA.staggerTime, 0, 1);
+    if (this.react !== 'none') return clamp(this.reactT / this.reactLength(), 0, 1);
     switch (this.shot) {
       case 'draw':
         return clamp(this.shotT / ARCHER.drawTelegraph, 0, 1);
@@ -1344,6 +1461,8 @@ export class ArcherActor implements EnemyActor {
     if (this.dead) return this.assassinated ? 'assassinated' : 'dead';
     if (this.react === 'hurt') return 'hurt';
     if (this.react === 'stagger') return 'stagger';
+    if (this.react === 'down') return KD_ANIM('knockdown');
+    if (this.react === 'getUp') return KD_ANIM('getUp');
     switch (this.shot) {
       case 'draw':
         return 'bowDraw';

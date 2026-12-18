@@ -8,7 +8,7 @@ import { bodyBox } from '../../core/physics';
 import { deliverHit, makeHit } from '../shared/damage';
 import { hasCorpse, throwShuriken } from '../shared/enemy';
 import { assassinationOpening } from '../shared/perception';
-import { ARCHER, NINJA } from '../shared/tuning';
+import { ARCHER, KNOCKDOWN, NINJA } from '../shared/tuning';
 import { hazardAt, squadFor } from '../enemies';
 import { ArcherActor, ARCHER_AI } from './archer';
 import { flightPath, pathNearBoxes, solveShot } from './ballistics';
@@ -553,7 +553,20 @@ describe('squad fairness', () => {
     expect(lanes.releases).toBeGreaterThanOrEqual(1); // it found another lane
   });
 
-  it('mixed squad that really shoots: archer on a rise + 2 blades engaging from the sides, 20 s — ≥ 3 arrows arrive, none within 0.25 s of a slash, none loosed past a blade', () => {
+  /** Real arrow ARRIVAL times on the player: projectileImpact on his body, or the step it passed him in i-frames. */
+  function arrowArrivals(w: Arena): number[] {
+    const arrows = new Set(w.releases().map((e) => e.p.projectileId as number));
+    return w.events('projectileImpact', (p) => arrows.has(p.projectileId as number) && p.onEntity === true).map((e) => e.time);
+  }
+  /** Melee landings of the squad (strike events of everyone but archers) and melee hits on the player. */
+  function meleeLandings(w: Arena, ids: number[]): number[] {
+    const set = new Set(ids);
+    const swipes = w.events('swipe', (p) => set.has(p.ownerId as number)).map((e) => e.time);
+    const hits = w.events('hit', (p) => set.has(p.attackerId as number) && p.targetId === w.player.id).map((e) => e.time);
+    return [...swipes, ...hits];
+  }
+
+  it('mixed squad that really shoots: archer on a rise + 2 blades engaging from the sides, 40 s — ≥ 3 arrows land (real impacts), none within 0.25 s of a slash, none loosed past a blade', () => {
     // a 2 m rise 20 m ahead; the blades start wide on both flanks
     const level = flatLevel([solid(box3(-5, 0, 19, 5, 2, 25), 'rock')]);
     const w = arena([archerSpawn(850, at(0, 2, 20), PI), bladeSpawn(851, at(-9, 0, 3), PI / 2), bladeSpawn(852, at(9, 0, 3), -PI / 2)], at(0, 0, 0), { level });
@@ -561,31 +574,46 @@ describe('squad fairness', () => {
     w.run(0.1);
     w.alertAll();
     const heal = w.player as unknown as { health: { heal(n: number): void } };
-    const closest = new Map<number, { d: number; t: number }>();
-    w.run(20, () => w.input(), () => {
+    w.run(40, () => w.input(), () => {
       lanes.tick();
-      const c = { x: w.player.pos.x, y: w.player.pos.y + 1.0, z: w.player.pos.z };
-      for (const p of w.sim.projectiles) {
-        const v = p.view();
-        if (v.kind !== 'arrow' || v.stuck) continue;
-        const d = dist3(v.pos, c);
-        const o = closest.get(p.id);
-        if (!o || d < o.d) closest.set(p.id, { d, t: w.sim.time });
-      }
       heal.health.heal(5); // keep the target standing: this measures the squad, not the player's survival
     });
-    // arrived = hit the player, or passed within 1 m of his chest (dodged / knocked aside by a slash)
-    const arrived = [...closest.entries()].filter(([, c]) => c.d <= 1).map(([, c]) => c.t);
-    const slashes = w.events('swipe', (p) => p.ownerId === 851 || p.ownerId === 852).map((e) => e.time);
-    let close = 0;
-    for (const t of arrived) for (const x of slashes) if (Math.abs(t - x) < 0.25 - FIXED_DT - 1e-6) close++;
+    const arrived = arrowArrivals(w);
+    const melee = meleeLandings(w, [851, 852]);
+    let gap = Infinity;
+    for (const t of arrived) for (const x of melee) gap = Math.min(gap, Math.abs(t - x));
     const a = w.archers[0];
-    console.log(`MIXED SQUAD 20 s: ${lanes.releases} arrows loosed, ${arrived.length} arrived (hit or within 1 m), ${w.arrowHits().length} hits, ${slashes.length} blade slashes, arrow-slash gaps < 0.25 s: ${close}, friendly aborts ${a.aborts.friendly}, spacing aborts ${a.aborts.spacing}`);
+    console.log(`MIXED SQUAD 40 s: ${lanes.releases} arrows loosed, ${arrived.length} landed on the player (projectileImpact), ${w.arrowHits().length} damaging hits, ${melee.length} blade strikes / hits, closest arrow-to-melee gap ${gap.toFixed(3)} s, friendly aborts ${a.aborts.friendly}, spacing aborts ${a.aborts.spacing}`);
     expect(arrived.length).toBeGreaterThanOrEqual(3);
-    expect(slashes.length).toBeGreaterThanOrEqual(1);
-    expect(close).toBe(0);
+    expect(melee.length).toBeGreaterThanOrEqual(1);
+    expect(gap).toBeGreaterThanOrEqual(0.25 - 1e-6);
     expect(lanes.violations).toBe(0);
     expect(lanes.first6).toBe(0);
+  });
+
+  it('two archers + two blades + a heavy + a phantom (one squad): no arrow lands within 0.25 s of any melee landing (real timestamps); report the closest gap', () => {
+    const level = flatLevel([solid(box3(-12, 0, 19, 12, 2, 25), 'rock')]);
+    const spawns = [
+      archerSpawn(870, at(-6, 2, 21), PI),
+      archerSpawn(871, at(6, 2, 22), PI),
+      bladeSpawn(872, at(-9, 0, 3), PI / 2),
+      bladeSpawn(873, at(9, 0, 3), -PI / 2),
+      bladeSpawn(874, at(0, 0, 9), PI, { class: 'heavy' }),
+      bladeSpawn(875, at(5, 0, 8), PI, { class: 'phantom' }),
+    ];
+    const w = arena(spawns, at(0, 0, 0), { level });
+    w.run(0.1);
+    w.alertAll();
+    const heal = w.player as unknown as { health: { heal(n: number): void } };
+    w.run(40, () => w.input(), () => heal.health.heal(5));
+    const arrived = arrowArrivals(w);
+    const melee = meleeLandings(w, [872, 873, 874, 875]);
+    let gap = Infinity;
+    for (const t of arrived) for (const x of melee) gap = Math.min(gap, Math.abs(t - x));
+    const byKind = (id: number) => w.events('hit', (p) => p.attackerId === id && p.targetId === w.player.id).length;
+    console.log(`BIG SQUAD 40 s: ${w.releases().length} arrows loosed, ${arrived.length} landed; melee hits: blades ${byKind(872) + byKind(873)}, heavy ${byKind(874)}, phantom ${byKind(875)}; ${melee.length} melee landings; closest arrow-to-melee gap ${gap.toFixed(3)} s`);
+    expect(arrived.length).toBeGreaterThanOrEqual(2);
+    expect(gap).toBeGreaterThanOrEqual(0.25 - 1e-6);
   });
 
   it('a jab never erases an arrow still in flight: the squad slot holds the earlier landing, then the jab', () => {
@@ -603,14 +631,199 @@ describe('squad fairness', () => {
     expect(l.length).toBe(2);
     expect(l[0]).toBeCloseTo(arrowAt, 6);
     const jabAt = l[1];
-    // the arrow's landing is still reserved with the squad (a blade may not slash on it) …
+    // BOTH landings are reserved with the squad at once: a mate can slash on neither the arrow nor the jab …
     expect(sq.canSlash(861, arrowAt)).toBe(false);
-    // … and once the arrow has landed, the jab's landing is re-reserved
+    expect(sq.canSlash(861, jabAt)).toBe(false); // before the arrow arrives
+    // … nor inside the arrow's early-contact window
+    const win = a.landingWindows()[0];
+    expect(win.from).toBeLessThan(win.to);
+    expect(sq.canSlash(861, win.from - 0.2)).toBe(false);
+    // … and once the arrow has landed, the jab's landing is still held
     expect(jabAt - arrowAt).toBeGreaterThanOrEqual(ARCHER_AI.slashSpacing - 1e-9);
     w.run(arrowAt - w.sim.time + 0.05);
     expect(w.sim.time).toBeLessThan(jabAt);
     expect(a.landings()).toEqual([jabAt]);
     expect(sq.canSlash(861, jabAt)).toBe(false);
+  });
+});
+
+describe('B1: the firing decision is re-checked at RELEASE (no re-aim)', () => {
+  /** Run until the aim locks; returns the archer. */
+  const toLock = (w: Arena) => {
+    w.run(0.1);
+    w.archers[0].notice(w.ctx(), { ...w.player.pos }, 'group');
+    w.run(3, undefined, () => w.archers[0].debug().locked);
+    expect(w.archers[0].debug().locked).toBe(true);
+    return w.archers[0];
+  };
+
+  it('a squad-mate who steps into the lane after the lock: no arrow (aborted at release)', () => {
+    const w = arena([archerSpawn(880, at(0, 0, 18), PI), bladeSpawn(881, at(8, 0, 9), 0, { groupId: 1 })], at(0, 0, 0));
+    const a = toLock(w);
+    // the blade steps into the lane 9 m down it
+    const blade = w.blades[0] as unknown as { pos: Vec3 };
+    blade.pos.x = 0.1;
+    blade.pos.z = 9;
+    w.run(0.4);
+    expect(w.releases().length).toBe(0);
+    expect(a.aborts.friendly).toBe(1);
+  });
+
+  it('a player who hides after the lock (sneaks into tall grass): no arrow — shot only while seen', () => {
+    // tall grass starts just off his left shoulder; he is already crouched (sneaking hides only IN grass)
+    const level = flatLevel([], [{ id: 7900, kind: 'grass', box: box3(0.4, 0, -2, 6, 1.2, 2) }]);
+    const w = arena([archerSpawn(882, at(0, 0, 18), PI)], at(0, 0, 0), { level });
+    w.run(0.1);
+    w.archers[0].notice(w.ctx(), { ...w.player.pos }, 'group');
+    const a = w.archers[0];
+    w.run(3, () => w.input(['sneak']), () => a.debug().locked);
+    expect(a.debug().locked).toBe(true);
+    expect(w.player.stealth().hidden).toBe(false);
+    let hidden = false;
+    w.run(0.6, () => w.input(['sneak', 'left']), () => {
+      if (w.player.stealth().hidden) hidden = true;
+    });
+    expect(hidden).toBe(true);
+    expect(w.releases().length).toBe(0);
+    expect(a.aborts.sight).toBe(1);
+  });
+
+  it('a gate closed after the lock: no arrow into it', () => {
+    const w = arena([archerSpawn(883, at(0, 0, 18), PI)], at(0, 0, 0));
+    const a = toLock(w);
+    w.sim.physics.setDynamicSolids([{ id: 7901, box: box3(-3, 0, 9, 3, 5, 9.5), material: 'wood', tag: 'gate' }]);
+    w.run(0.4);
+    expect(w.releases().length).toBe(0);
+    expect(a.aborts.blocked + a.aborts.sight).toBeGreaterThanOrEqual(1);
+  });
+
+  it('the aim is NOT recomputed at release: a sidestep after the lock still avoids the arrow', () => {
+    const w = arena([archerSpawn(884, at(0, 0, 20), PI)], at(0, 0, 0));
+    toLock(w);
+    w.run(1.5, () => w.input(['left']));
+    expect(w.releases().length).toBe(1);
+    expect(w.arrowHits().length).toBe(0);
+  });
+});
+
+describe('knockdown (slide attack leg cut) and the sprint attack push', () => {
+  const legSweep = (w: Arena, a: ArcherActor, damage = 4) => deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'legSweep' as never, damage, knockback: 4 }));
+
+  it('a leg cut knocks it down: 0.7 s knockdown + 0.4 s getUp, no acting, draw aborted, token released, normal damage, hits never extend it; then 3 s immunity (a second cut only flinches)', () => {
+    const w = arena([archerSpawn(890, at(0, 0, 14), PI)], at(0, 0, 0));
+    w.run(0.1);
+    w.alertAll();
+    const a = w.archers[0];
+    w.run(2, undefined, () => a.view().anim === 'bowDraw');
+    expect(a.view().anim).toBe('bowDraw');
+    const hp0 = a.hp();
+    legSweep(w, a);
+    w.step();
+    expect(a.hp()).toBe(hp0 - 4);
+    expect(String(a.view().anim)).toBe('knockdown');
+    expect(a.aborts.hit).toBe(1);
+    expect(a.landings().length).toBe(0);
+    // a hit while down: damage only, the down time is not extended
+    w.run(0.4);
+    deliverHit(w.ctx(), a, makeHit(w.player, a, { kind: 'swipe', damage: 2, knockback: 1 }));
+    expect(a.hp()).toBe(hp0 - 6);
+    w.run(KNOCKDOWN.down - 0.4 + 0.05);
+    expect(String(a.view().anim)).toBe('getUp');
+    w.run(KNOCKDOWN.getUp);
+    expect(a.knockdown().state).toBe(null);
+    expect(a.knockdown().immune).toBeGreaterThan(KNOCKDOWN.immunity - 0.1);
+    expect(w.releases().length).toBe(0); // no shot from the ground
+    // inside the immunity a second leg cut only flinches
+    legSweep(w, a, 1);
+    w.step();
+    expect(a.view().anim).toBe('hurt');
+    // after it, a leg cut knocks it down again
+    w.run(KNOCKDOWN.immunity + 0.2);
+    legSweep(w, a, 1);
+    w.step();
+    expect(String(a.view().anim)).toBe('knockdown');
+  });
+
+  it('a knocked-down archer releases its melee token and its jab reservation', () => {
+    const level = flatLevel([solid(box3(-3, 0, 1, 3, 5, 2)), solid(box3(1, 0, -3, 2, 5, 2))]);
+    const w = arena([archerSpawn(891, at(0.3, 0, 0.4), -PI * 0.75)], at(-0.6, 0, -0.6), { level, playerYaw: PI / 4 });
+    w.run(0.1);
+    w.alertAll();
+    const a = w.archers[0];
+    w.run(3, undefined, () => a.view().anim === 'windup');
+    expect(a.view().anim).toBe('windup');
+    const sq = squadFor(w.sim.physics, 1);
+    expect(sq.melee.has(891)).toBe(true);
+    legSweep(w, a);
+    expect(sq.melee.has(891)).toBe(false);
+    expect(a.landings().length).toBe(0);
+  });
+
+  it('a sprint attack push cannot carry it off its perch (per-tick guard: no drop > 1.5 m, no hazard)', () => {
+    const level = flatLevel([solid(box3(-3, 0, 17, 3, 6, 23), 'rock')]);
+    const w = arena([archerSpawn(892, at(0, 6, 17.6), PI)], at(0, 6, 21), { level });
+    const g = guard(w);
+    w.run(0.3, undefined, g);
+    const a = w.archers[0];
+    // pushed toward the edge (−z) along the attacker's heading, hard
+    deliverHit(w.ctx(), a, { attackerId: w.player.id, kind: 'sprintSlash' as never, damage: 3, knockback: { x: 0, y: 2, z: -14 }, pos: { ...a.pos }, heavy: false });
+    w.run(1.5, undefined, g);
+    expect(a.pos.y).toBeGreaterThan(5.9);
+  });
+});
+
+describe('player abilities: PHASE (invisible, undetectable) and the FIRE burst push', () => {
+  /** A stub player whose published stealth profile can be switched to PHASE. */
+  const phaseable = (w: Arena) => {
+    const p = w.player as unknown as { stealth(): ReturnType<Arena['player']['stealth']> };
+    const base = p.stealth.bind(p);
+    let phased = false;
+    // the published PHASE profile; `sneaking` stays what the motor says (a 'behind' opening still needs the crouch)
+    p.stealth = () => (phased ? { sneaking: base().sneaking, hidden: true, untargetable: true, phased: true, noiseRadius: 0 } : base());
+    return (on: boolean) => (phased = on);
+  };
+
+  it('phase during a draw: the release-time sight check aborts it; no arrow while phased; it searches the last perceived position', () => {
+    const w = arena([archerSpawn(895, at(0, 0, 16), PI)], at(0, 0, 0), { player: 'stub' });
+    const setPhase = phaseable(w);
+    w.run(0.1);
+    w.alertAll();
+    const a = w.archers[0];
+    w.run(3, undefined, () => a.view().anim === 'bowDraw');
+    expect(a.view().anim).toBe('bowDraw');
+    setPhase(true);
+    w.run(5);
+    expect(w.releases().length).toBe(0);
+    expect(a.aborts.sight).toBeGreaterThanOrEqual(1);
+    expect(['searching', 'unaware']).toContain(a.awareness());
+    expect(a.debug().sinceSeen).toBeGreaterThan(4);
+  });
+
+  it('a phased attacker may assassinate it even while it is ALERT (isPhased); not phased, an alert archer is not assassinable', () => {
+    // the archer faces +z, the (sneaking) player 1.5 m behind it
+    const w = arena([archerSpawn(896, at(0, 0, 2), 0)], at(0, 0, 0.5), { player: 'stub' });
+    const setPhase = phaseable(w);
+    w.run(0.3, () => w.input(['sneak']));
+    const a = w.archers[0];
+    a.notice(w.ctx(), at(0, 0, 30), 'group'); // alert — and looking the other way (rooted in its alert flourish)
+    w.run(0.1, () => w.input(['sneak']));
+    expect(a.awareness()).toBe('alert');
+    expect(a.canBeAssassinatedBy(w.player)).toBe(false);
+    setPhase(true);
+    expect(assassinationOpening(w.player, a)).toBe('behind');
+    expect(a.canBeAssassinatedBy(w.player)).toBe(true);
+  });
+
+  it('a FIRE burst (18 damage, 10 m/s push from the burst point) at a perch edge cannot carry it off (per-tick guard)', () => {
+    const level = flatLevel([solid(box3(-3, 0, 17, 3, 6, 23), 'rock')]);
+    const w = arena([archerSpawn(897, at(0, 6, 17.6), PI)], at(0, 6, 21), { level });
+    const g = guard(w);
+    w.run(0.3, undefined, g);
+    const a = w.archers[0];
+    deliverHit(w.ctx(), a, { attackerId: w.player.id, kind: 'fire' as never, damage: 18, knockback: { x: 0, y: 3, z: -10 }, pos: { x: 0, y: 7, z: 19 }, heavy: false });
+    expect(a.alive()).toBe(true);
+    w.run(1.5, undefined, g);
+    expect(a.pos.y).toBeGreaterThan(5.9);
   });
 });
 

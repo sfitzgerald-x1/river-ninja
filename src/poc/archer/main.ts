@@ -238,8 +238,8 @@ function drawOverlay(ctx: CanvasRenderingContext2D): void {
 
 pocOverlay('Archer Ninja', [
   'Real player + real combat on the greybox range. Click the view to capture the mouse; Esc releases it.',
-  'W A S D move · Space jump · Shift tap: dodge roll (i-frames) / hold Shift or X: sprint · Ctrl hold / C toggle: sneak',
-  'Left click or F: sword — a swipe CUTS an arrow out of the air (time it on the arrow) · R or right click: shuriken · E: assassinate · Q: lock-on',
+  'W A S D move · Space jump · Shift tap: dodge roll (i-frames) / hold Shift: sprint · Ctrl hold / C toggle: sneak',
+  'Left click: sword — a swipe CUTS an arrow out of the air (time it on the arrow); it assassinates when the prompt shows · E: shuriken · Q: lock-on',
   'The archer draws for 0.9 s (red ring + "shoot" telegraph), its aim freezes 0.25 s before release: sidestep, sprint-carve or roll then. Standing still is hit.',
   'Close to 7 m and it breaks off (slower than your run — catch it); on a perch ≥ 2 m above you it holds until you climb up. Cornered: a telegraphed dagger jab.',
   'T next scene: 20 m in the open → 6 m perch over the cliff → hill archer + 2 blades → two archers on the fort wall · V alert the scene · G ghost',

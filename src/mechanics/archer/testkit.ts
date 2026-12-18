@@ -8,6 +8,8 @@ import { Sim } from '../../core/sim';
 import { terrainFromFn } from '../../core/terrain';
 import { createCombatKit } from '../combat';
 import { createNinja, NinjaActor } from '../enemies';
+import { createHeavy } from '../heavy';
+import { createPhantom } from '../phantom';
 import { createPlayer } from '../player';
 import { byClass, type EnemyActor } from '../shared/enemy';
 import type { PlayerActor } from '../shared/player';
@@ -24,7 +26,7 @@ export const at = (x: number, y: number, z: number): Vec3 => ({ x, y, z });
 export const archerSpawn = (id: number, pos: Vec3, yaw: number, extra: Partial<EnemySpawn> = {}): EnemySpawn => ({ id, kind: 'ninja', pos, yaw, groupId: 1, class: 'archer', ...extra });
 export const bladeSpawn = (id: number, pos: Vec3, yaw: number, extra: Partial<EnemySpawn> = {}): EnemySpawn => ({ id, kind: 'ninja', pos, yaw, groupId: 1, ...extra });
 
-export const factory = byClass({ blade: createNinja, archer: createArcher });
+export const factory = byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom });
 
 let nextSolid = 7000;
 export const solid = (b: Box3, material: Solid['material'] = 'stone', extra: Partial<Solid> = {}): Solid => ({ id: nextSolid++, box: b, material, ...extra });
