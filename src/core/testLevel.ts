@@ -54,9 +54,11 @@ export function makeTestLevel(): Level {
 
   // grass field + tunnel (on the plateau top, y = 12)
   Z('grass', box3(-25, 12, 86, 10, 13.2, 100), 'field');
-  S(box3(14, 12, 88, 24, 13.1, 92), 'rock', { tag: 'tunnel-roof' }); // low slab: slide under (gap 1.1 m)
-  S(box3(14, 13.1, 88, 24, 16, 92), 'rock', { tag: 'tunnel' });
-  S(box3(14, 12, 87, 24, 13.1, 87.4), 'rock', { tag: 'tunnel-wall' });
+  // low tunnel along x (14..24): 1.1 m clearance (y 12..13.1) — slide through; walls close both long sides
+  S(box3(14, 13.1, 87.6, 24, 13.5, 92.4), 'rock', { tag: 'tunnel-roof' });
+  S(box3(14, 13.5, 87.6, 24, 16, 92.4), 'rock', { tag: 'tunnel' });
+  S(box3(14, 12, 87.6, 24, 13.1, 88), 'rock', { tag: 'tunnel-wall' });
+  S(box3(14, 12, 92, 24, 13.1, 92.4), 'rock', { tag: 'tunnel-wall' });
 
   // fort on the meadow past the plateau: z 150..190 (terrain returns to 0 after z 108)
   const fx0 = -20;
