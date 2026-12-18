@@ -896,7 +896,7 @@ export const STROKES = {
    * Light enemies on the ground are LAUNCHED (LAUNCH below); a heavy samurai and bosses take the poise only
    * (8 + 8 + 45 = 61 ≥ HEAVY.poise: the full string breaks a fresh heavy samurai).
    */
-  launcher: { startup: 0.16, active: 0.1, recovery: 0.36, radius: 2.5, arcDeg: 100, halfHeight: 1.6, tiltDeg: 85, damage: 14, poise: 45, knockback: 1.5, lungeMax: 1.2, stepFree: 0.5 },
+  launcher: { startup: 0.16, active: 0.1, recovery: 0.36, radius: 2.5, arcDeg: 100, halfHeight: 1.6, tiltDeg: 85, damage: 8, /* measured at 14: L, L, launcher, jump-cancel, two air swipes = 56.5 vs 40 for the plain timed combo (+41 %); 8 → ≈ +26 % (target +20–30 %) */ poise: 45, knockback: 1.5, lungeMax: 1.2, stepFree: 0.5 },
   /**
    * LINK (H → L): only when the heavy HIT, a light press from `from` s into its recovery cancels the rest and starts
    * the light combo at step 2 (so H, L, L-finisher or H, L, H). A whiffed heavy has no link.
