@@ -299,6 +299,10 @@ export class Shogun implements BossActor {
    * fight is cancelled (attack aborted, shockwaves cleared, `bossDisengaged` so the gate controller OPENS); an idle one
    * only drops its shockwaves. After this nothing of the instance affects the sim. On a beaten Shogun: a no-op.
    */
+  /** (B-RESUME.4) its ACTUAL death (a corpse) — not a bodyless moment: a corpse no longer owns its id */
+  idDead(): boolean {
+    return this.state === 'dead';
+  }
   /** (B-RESUME.3) the id claim, made before ANY handler, squad join, engagement or hit of this instance */
   private claimId(ctx: SimContext): boolean {
     if (this.inert) return false;

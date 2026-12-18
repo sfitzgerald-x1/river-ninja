@@ -608,6 +608,10 @@ export class HollowRonin implements BossActor {
    * is emitted so the gate controller OPENS. After this nothing of the instance affects the sim. On a dead (beaten)
    * Ronin: a no-op.
    */
+  /** (B-RESUME.4) its ACTUAL death (a corpse) — not a bodyless moment: a corpse no longer owns its id */
+  idDead(): boolean {
+    return this.state === 'dead';
+  }
   /** (B-RESUME.3) the id claim, made before ANY handler, squad join, engagement or hit of this instance */
   private claimId(ctx: SimContext): boolean {
     if (this.inert) return false;
@@ -653,7 +657,7 @@ export class HollowRonin implements BossActor {
       this.squad = squadFor(ctx.physics, this.groupId);
       purgePredecessor(this.squad, this, ctx); // (B-RESUME) a re-spawned group inherits nothing of the removed one
     }
-    this.squad.join(this);
+    if (this.state !== 'dead') this.squad.join(this); // (B-RESUME.4) a corpse never rejoins
     this.health.tick(dt);
     this.steer.clearOutputs();
     this.steer.tick(dt);

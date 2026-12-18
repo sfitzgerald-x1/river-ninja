@@ -10,7 +10,7 @@ import { snowAt } from '../../core/snow';
 // lone tree on a cliff above the forest cannot borrow density from below.
 function canopy(decor:readonly Decor[]) {
   const grid=new Map<string,Decor[]>();
-  const trees=decor.filter(d=>d.kind==='pine'||d.kind==='bamboo'||d.kind==='maple'||d.kind==='blossom');
+  const trees=decor.filter(d=>d.kind==='pine'||d.kind==='bamboo'||(d.kind==='maple' && d.tag!=='shrub')||d.kind==='blossom');
   for(const d of trees) {
     const key=`${Math.floor(d.pos.x/8)}:${Math.floor(d.pos.z/8)}`;
     if(!grid.has(key)) grid.set(key,[]);
