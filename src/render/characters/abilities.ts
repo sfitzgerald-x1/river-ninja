@@ -39,6 +39,7 @@ export class PlayerAbilities {
   private braceDepth = 0;
   private airBrace = 0;
   private torso: { bone: T.Object3D; displayed: T.Quaternion; target: T.Quaternion }[];
+  private collar = new T.Vector3();
   private sleeve = new T.Vector3();
   private wrist = new T.Vector3();
   private extended = false;
@@ -130,6 +131,7 @@ export class PlayerAbilities {
     rig.parts.handR.matrixWorld.copy(this.gripR);
     rig.parts.sword.matrixWorld.copy(this.weapon);
     if (this.extended) {
+      this.bones.clavicle_r.position.copy(this.collar);
       this.bones.lowerarm_r.position.copy(this.sleeve);
       this.bones.hand_r.position.copy(this.wrist);
       this.extended = false;
@@ -335,7 +337,8 @@ export class PlayerAbilities {
     const t = this.roarAge;
     const plant = v.grounded ? 1 - smoothstep(0, 1.8, Math.hypot(v.vel.x, v.vel.z)) : 0;
     const gather = smoothstep(0, 0.058, t) * (1 - smoothstep(0.058, 0.15, t));
-    const flare = smoothstep(0.023, 0.15, t) * (1 - smoothstep(0.214, 0.43, t));
+    const release = 1 - smoothstep(0.214, 0.43, t);
+    const flare = smoothstep(0.023, 0.15, t) * release;
     const brace = smoothstep(0, 0.106, t) * (1 - smoothstep(0.176, 0.43, t));
     // Ease back to air arms if still in flight. On touchdown, take the
     // stance from its own landing ramp, not from the older event clock.
@@ -350,9 +353,12 @@ export class PlayerAbilities {
     this.rotate(
       this.bones.spine_01,
       0.15 * gather + pitch * flare,
-      0.16 * gather + (0.12 + 0.54 * this.airBrace) * flare,
+      0.16 * gather + (0.12 + 0.54 * this.airBrace + 0.2 * plant) * flare,
     );
-    this.rotate(this.bones.clavicle_r, 0, 0.85 * flare);
+    // Wind the planted sword shoulder into the cross-body cut before the
+    // eruption. A fast swing can have just two visible active samples.
+    const lead = Math.min(1, t / 0.135) * release;
+    this.rotate(this.bones.clavicle_r, -0.35 * plant * flare, T.MathUtils.lerp(0.85 * flare, 2.08 * lead, plant));
     this.rotate(this.bones.Head, 0.12 * gather - 0.16 * flare, 0);
     const { handR, handL, sword } = rig.parts;
     const y = 0.13 * (1 - plant);
@@ -380,10 +386,9 @@ export class PlayerAbilities {
     this.goal.copy(this.roarRight).addScaledVector(this.dir, 0.076 * this.roarSize);
     sword.matrixWorld.compose(this.goal, this.roarBlade, this.left.setScalar(this.roarSize));
   }
-  // Measure in rig space, before changing any parent. One fraction for
-  // the entire chain keeps a turn from piling up on the neck or escaping
-  // through a clavicle. The moving clip remains the target through contact.
-  private carryTorso(dt: number, entering: boolean) {
+  // Measure in rig space before changing any parent. Keep the same angle
+  // budget on every joint even when the shoulder leads the torso.
+  private carryTorso(dt: number, entering: boolean, sweep = false) {
     let angle = 0;
     for (const j of this.torso) {
       j.bone.getWorldQuaternion(j.target).normalize();
@@ -398,23 +403,44 @@ export class PlayerAbilities {
     }
     const step = limit / angle;
     for (const { bone, displayed, target } of this.torso) {
-      displayed.slerp(target, step);
+      if (bone === this.bones.clavicle_r) {
+        // Aim into the outgoing arc rather than chasing the incoming grip.
+        // For other strikes lead only if the wrist would be out of reach.
+        const shoulder = this.dir.copy(this.bones.upperarm_r.position).applyQuaternion(displayed);
+        const aim = this.goal.setFromMatrixPosition(this.gripR).sub(this.pivot.setFromMatrixPosition(bone.matrixWorld));
+        if (sweep) aim.set(0.6, -0.26, 0.44);
+        if (sweep || aim.distanceToSquared(shoulder) > 0.48 * 0.48) {
+          this.q.setFromUnitVectors(shoulder.normalize(), aim.normalize());
+          target.copy(displayed).premultiply(this.q);
+        }
+        displayed.rotateTowards(target, limit);
+      } else if (sweep) displayed.rotateTowards(target, limit);
+      else displayed.slerp(target, step);
       bone.quaternion.copy(bone.parent!.getWorldQuaternion(this.turn).invert()).multiply(displayed);
     }
     this.bones.spine_01.updateMatrixWorld(true);
     return true;
   }
-  // The authored grip may already be at full extension while the shoulder
-  // is still turning. Give just the missing reach to the two sleeve links,
-  // never to the blade, torso, or foot solver. Undo it before the next mix.
+  // A little scapular glide lets the shoulder come across the ribs without
+  // pulling on the neck. Never ask the two arm links for more than 14%.
   private grip(rig: Rig, ik: Contacts) {
-    const { upperarm_r: shoulder, lowerarm_r: elbow, hand_r: hand } = this.bones;
+    const { clavicle_r: collar, upperarm_r: shoulder, lowerarm_r: elbow, hand_r: hand } = this.bones;
     const goal = this.goal.setFromMatrixPosition(this.gripR);
     const distance = this.pivot.setFromMatrixPosition(shoulder.matrixWorld).distanceTo(goal);
-    const reach = (elbow.position.length() + hand.position.length()) * rig.scene.scale.x;
-    const length = (distance + 0.001) / reach;
+    const scale = rig.scene.scale.x;
+    const reach = (elbow.position.length() + hand.position.length()) * scale;
+    const length = Math.min(1.14, (distance + 0.001) / reach);
     if (length > 1) {
       this.extended = true;
+      this.collar.copy(collar.position);
+      const glide = Math.min(0.07 * scale, distance + 0.001 - reach * length);
+      if (glide > 0) {
+        const slide = this.dir
+          .subVectors(goal, this.pivot)
+          .applyQuaternion(collar.parent!.getWorldQuaternion(this.turn).invert());
+        collar.position.addScaledVector(slide, glide / (distance * scale));
+        collar.updateMatrixWorld(true);
+      }
       this.sleeve.copy(elbow.position);
       this.wrist.copy(hand.position);
       elbow.position.multiplyScalar(length);
@@ -437,6 +463,11 @@ export class PlayerAbilities {
       this.grip(rig, ik);
       ik.reachJoint(handL, this.goal.setFromMatrixPosition(this.gripL));
       sword.matrixWorld.copy(this.weapon);
+      // When even the capped reach is short, carry the steel with the palm
+      // for this sample. Re-evaluate the live attack on the next one.
+      this.dir.setFromMatrixPosition(handR.matrixWorld).sub(this.before.setFromMatrixPosition(this.gripR));
+      if (this.dir.lengthSq() > 1e-8)
+        sword.matrixWorld.setPosition(this.pivot.setFromMatrixPosition(this.weapon).add(this.dir));
       return;
     }
     ik.reachJoint(handL, this.goal.setFromMatrixPosition(this.gripL).lerp(this.roarLeft, weight));
@@ -529,7 +560,8 @@ export class PlayerAbilities {
       const elapsed = Math.max(this.now - this.drawAt, v.animTime - this.drawStart);
       const duration = a === 'sprintAttack' || a === 'heavyAttack' ? 0.09 : 0.058;
       const draw = v.attackPhase === 'recovery' ? 0 : 1 - smoothstep(-0.012, duration, elapsed);
-      if (this.carryTorso(dt, entering) || draw) this.drawFromRoar(rig, ik, draw, contact);
+      const sweep = a === 'swipe' && v.comboIndex % 3 === 0 && v.attackPhase !== 'recovery';
+      if (this.carryTorso(dt, entering, sweep) || draw) this.drawFromRoar(rig, ik, draw, contact);
       return;
     }
     if (follow) this.follow(v, rig);

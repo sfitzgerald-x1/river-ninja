@@ -472,7 +472,8 @@ it.each(draws)('carries the Berserk torso through attacks at $hz Hz (skip startu
         previous: new Quaternion(),
       }));
       const tip = new Vector3();
-      const context = `${anim} at ${rate}×, ${hz} Hz, ${skip ? 'missed draw' : 'full startup'}`;
+      const live = rate === 1 && anim === 'swipe';
+      const context = `${anim} at ${live ? 'live speed' : `${rate}×`}, ${hz} Hz, ${skip ? 'missed draw' : 'full startup'}`;
       let frame = 0,
         last = -1,
         entered = false,
@@ -485,9 +486,10 @@ it.each(draws)('carries the Berserk torso through attacks at $hz Hz (skip startu
         const directional = key === 'forward' || key === 'back' || key === 'right';
         const held: Action[] =
           key === 'sprint' ? ['forward', 'sprint'] : jump || (directional && tick >= 42) ? [key] : [];
-        // Keep the source swing unbuffed so these two recordings remain
-        // exactly 1× and 2× even when combat itself accelerates Berserk.
-        if (tick === 33)
+        // Reproduce the standing swipe through the actual ability binding.
+        // Synthesize only the overlay for the clock-controlled recordings
+        // so combat's own speed multiplier cannot double them again.
+        if (!live && tick === 33)
           sim.events.emit('abilityUsed', {
             ownerId: player.id,
             id: 'berserk',
@@ -495,9 +497,11 @@ it.each(draws)('carries the Berserk torso through attacks at $hz Hz (skip startu
             dir: player.view().vel,
           });
         const strike = key === 'heavy' ? 'heavy' : 'attack';
-        sim.step(scriptedInput(held, jump ? ['jump'] : tick === 42 ? [strike] : []), FIXED_DT);
+        const pressed: Action[] = jump ? ['jump'] : live && tick === 33 ? ['ability1'] : tick === 42 ? [strike] : [];
+        sim.step(scriptedInput(held, pressed), FIXED_DT);
         if (tick > 42 && rate === 2) sim.step(scriptedInput(held), FIXED_DT);
-        const v = { ...player.view(), berserk: tick >= 33, attackRate: rate };
+        const v = live ? player.view() : { ...player.view(), berserk: tick >= 33, attackRate: rate };
+        if (live && tick === 42) expect(v.berserk).toBe(true);
         for (; frame * 60 < (tick + 1) * hz; frame++) {
           if (skip && v.attackPhase === 'startup') continue;
           const dt = (frame - last) / hz;
@@ -523,8 +527,16 @@ it.each(draws)('carries the Berserk torso through attacks at $hz Hz (skip startu
             if (!skip) expect(tip.distanceTo(next), context).toBeLessThan(0.16);
             entered = true;
           }
+          // Check the length of each link, not the shoulder-to-hand chord:
+          // a bent elbow could otherwise conceal an overstretched sleeve.
+          for (const name of ['lowerarm_r', 'hand_r']) {
+            const length = rig['nodes'][name].position.length();
+            expect(length, `${context}, ${name} tick ${tick}`).toBeLessThanOrEqual(
+              1.15 * control['nodes'][name].position.length(),
+            );
+          }
           if (tick >= 42 && v.attackPhase !== 'active') {
-            for (const name of ['lowerarm_r', 'hand_r']) {
+            for (const name of ['clavicle_r', 'lowerarm_r', 'hand_r']) {
               expect(rig['nodes'][name].position.equals(control['nodes'][name].position), context).toBe(true);
             }
           }
