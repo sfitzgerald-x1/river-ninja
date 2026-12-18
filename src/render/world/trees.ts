@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { Rng } from '../../core/math';
 
-export type Plant = 'pine' | 'cedar' | 'maple' | 'blossom' | 'bamboo' | 'grass' | 'cover' | 'reeds' | 'bush' | 'fern';
+export type Plant = 'pine' | 'cedar' | 'summer' | 'maple' | 'blossom' | 'bamboo' | 'grass' | 'cover' | 'reeds' | 'bush' | 'fern';
 const V = T.Vector3;
 const radial = (angle: number, span: number, rise: number) => new V(span * Math.cos(angle), rise, span * Math.sin(angle));
 const bark = '#202328';
@@ -133,12 +133,12 @@ export class Strokes {
   }
 }
 
-function pine(g: Strokes, rng: Rng, blossom: boolean, rigid: boolean, autumn: boolean) {
+function pine(g: Strokes, rng: Rng, blossom: boolean, rigid: boolean, kind: Plant) {
   const fine = g.detail, direction = rng.range(0, 6.28), lean = rng.range(.6, 2.1);
   const greens = ['#32393c', '#566365', '#616c72', '#414747'];
-  const pinks = autumn ? ['#ed6927','#c1361f','#f79522','#932918'] : ['#faaca0', '#ee807b', '#ffd2bd', '#ed968e'];
+  const hardwood = kind==='summer' ? ['#6c923f','#9db853','#597d3e','#38573b'] : kind==='maple' ? ['#ed6927','#c1361f','#f79522','#932918'] : ['#faaca0', '#ee807b', '#ffd2bd', '#ed968e'];
   const crown = (p: T.Vector3, size: number) => {
-    const tone = () => fine.pick(blossom ? pinks : greens);
+    const tone = () => fine.pick(blossom ? hardwood : greens);
     if (blossom) {
       // Split the brush at the twig tips. Leave room for the dark fork to show
       // through clusters, rather than wrapping the whole branch in a pink pad.
@@ -248,7 +248,7 @@ export function horizonCrown(kind: Plant) {
       g.fan(new V(0,4.62+2.22*i,0),1.93-.39*i,'#315646',a,1.49);
     return g.finish();
   }
-  const bamboo = kind === 'bamboo', tint = bamboo ? '#809478' : kind === 'maple' ? '#da602b' : kind === 'blossom' ? '#faa397' : '#424e51';
+  const bamboo = kind === 'bamboo', tint = bamboo ? '#809478' : kind==='summer' ? '#698e44' : kind === 'maple' ? '#da602b' : kind === 'blossom' ? '#faa397' : '#424e51';
   for (let j = 0; j < 3; j++) {
     const p = radial(j * 2.4, bamboo ? .12 : .44, bamboo ? 4.76+j*1.17 : 3.65+j*1.34);
     const size = bamboo ? .84-.18*j : 3.06 - j * .44;
@@ -259,7 +259,7 @@ export function horizonCrown(kind: Plant) {
 
 export function plantGeometry(kind: Plant, variant: number, near: boolean) {
   const g = new Strokes(near, new Rng(432 + variant)), r = new Rng(782 + variant * 761);
-  if (kind === 'pine' || kind === 'blossom' || kind === 'maple') pine(g, r, kind !== 'pine', variant === 3, kind === 'maple');
+  if (kind === 'pine' || kind === 'blossom' || kind === 'maple' || kind==='summer') pine(g, r, kind !== 'pine', variant === 3, kind);
   else if(kind==='cedar') cedar(g,r);
   else if (kind === 'bamboo') {
     cane(g, r, variant === 3);

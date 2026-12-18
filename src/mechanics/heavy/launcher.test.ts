@@ -31,3 +31,27 @@ describe('§11.10: light, light, launcher on a fresh heavy', () => {
     expect(h.view().anim).not.toBe('launched');
   });
 });
+
+describe('job 3.5: the player Fire on a heavy samurai', () => {
+  it('a committed wind-up TRADES with it (not interrupted); its 10 m/s push never carries it into a kill volume', () => {
+    const level = flatLevel();
+    level.zones.push({ id: 7600, kind: 'killVolume', box: { min: { x: -6, y: -1, z: 3.4 }, max: { x: 6, y: 3, z: 12 } } });
+    const w = setup([spawn(301, at(0, 0, 2.6), Math.PI)], at(0, 0, 0), level, 0);
+    w.run(0.05);
+    alertOn(w, w.heavies[0] as never);
+    const h = w.heavies[0] as unknown as { debugStartAttack(k: string, c: unknown): boolean; debug(): { action: string }; hp(): number; alive(): boolean; bounds(): never };
+    expect(h.debugStartAttack('cleave', w.ctx())).toBe(true);
+    w.step();
+    const hp0 = h.hp();
+    deliverHit(w.ctx(), w.heavies[0], { ...makeHit(w.player as never, w.heavies[0], { kind: 'fire', damage: 18, poiseDamage: 25, heavy: false, knockback: 0 }), thrown: true, knockback: { x: 0, y: 0, z: 10 } } as HitInfo);
+    expect(h.hp()).toBeLessThan(hp0);
+    expect(h.debug().action).toBe('windup'); // traded, not interrupted
+    let overlap = 0;
+    for (let i = 0; i < 90; i++) {
+      w.step();
+      if (w.sim.physics.inZone(h.bounds(), 'killVolume')) overlap++;
+    }
+    expect(overlap).toBe(0);
+    expect(h.alive()).toBe(true);
+  });
+});

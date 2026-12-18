@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { ascent } from '../../poc/world-art/ascent';
-import { Heightfield } from '../../core/terrain';
+import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { BODY_SIZE } from '../../core/contract';
 import { PhysicsWorld } from '../../core/physics';
 import { isPortalPost, portalPosts } from './portal';
@@ -55,6 +55,113 @@ describe('ascent kit',()=>{
     const c=g.attributes.color;
     for(const finish of [2,3,4,5]) expect(c.array.some((v,i)=>i%4===3&&v===finish)).toBe(true);
     g.dispose(); (mesh.material as T.Material).dispose();
+  });
+  it('caps a mossy toro at 2.15 m with four amber windows and a buried foot',()=>{
+    const forms=new Forms();
+    const slope=new Heightfield(terrainFromFn(-2,-2,.25,17,17,(x,z)=>.69*x-.53*z));
+    const decor={id:31,kind:'stoneLantern' as const,tag:'toro',pos:{x:0,y:0,z:0},yaw:0,scale:1,seed:13};
+    forms.decor(decor,slope);
+    const small=forms.geometry();small.computeBoundingBox();
+    expect(small.boundingBox!.max.y).toBeLessThan(1);small.dispose();
+    const solid={id:13,tag:'toro',material:'stone' as const,shape:'cylinder' as const,
+      box:{min:{x:-.22,y:-.7,z:-.22},max:{x:.22,y:2,z:.22}}};
+    const malformed={...solid,shape:'box' as const};
+    forms.decor(decor,slope,[malformed]);
+    const fallback=forms.geometry();fallback.computeBoundingBox();
+    expect(fallback.boundingBox!.max.y).toBeLessThan(1);fallback.dispose();
+    forms.solid(malformed,slope);
+    const plain=forms.geometry();
+    expect(plain.attributes.color.array.some((c,i)=>i%4===3 && c===5)).toBe(false);
+    plain.dispose();
+    forms.solid(solid,slope);
+    forms.decor(decor,slope,[solid]);
+    const g=forms.geometry();g.computeBoundingBox();
+    expect(g.boundingBox!.max.y).toBeCloseTo(2.15,3);
+    expect(g.boundingBox!.min.y).toBeLessThan(-.61);
+    const c=g.attributes.color,p=g.attributes.position;
+    const glowing=new Set<string>();let moss=0;
+    for(let i=0;i<p.count;i++) {
+      const finish=Math.round(c.getW(i)*255);
+      if(finish===10) moss++;
+      if(finish===5 && p.getY(i)>1.3 && p.getY(i)<1.86)
+        glowing.add(`${Math.sign(p.getX(i))}:${Math.sign(p.getZ(i))}`);
+    }
+    expect(glowing.size).toBeGreaterThanOrEqual(4);
+    expect(moss).toBeGreaterThan(80);
+    g.dispose();
+  });
+  it('lets a grounded player walk under the first eave at z=245 until the shaft stops them',()=>{
+    const physics=new PhysicsWorld(level), lamp=level.solids.find(s=>s.id===10000)!;
+    const {min,max}=lamp.box, x=(min.x+max.x)/2, z=245;
+    expect((min.z+max.z)/2).toBe(z);
+    const pos={x:0,y:field.height(0,z),z};
+    const body={pos,...BODY_SIZE.player,vel:{x:0,y:0,z:0}};
+    for(let i=0;i<90;i++) {
+      body.vel.x=Math.sign(x)*4; body.vel.y=-1;
+      const {walls,grounded}=physics.moveAndCollide(body,1/60,{wasGrounded:true});
+      expect(grounded).toBe(true);
+      // Touch probes also report nearby walls before velocity is blocked.
+      if(body.vel.x!==0) continue;
+      expect(walls[0].solid?.id,`stopped ${Math.abs(x-pos.x).toFixed(3)} m from centre`).toBe(lamp.id);
+      expect(Math.abs(x-pos.x)).toBeCloseTo(body.radius+.22,2);
+      return;
+    }
+    throw new Error('missed the shaft');
+  });
+  it('supports a falling player at the visible stone, including diagonal overlaps with the finial',()=>{
+    const physics=new PhysicsWorld(level), lamp=level.solids.find(s=>s.id===10000)!;
+    const {min,max}=lamp.box, x=(min.x+max.x)/2, z=(min.z+max.z)/2;
+    const f=new Forms();f.solid(lamp,field);
+    const mat=new T.MeshBasicMaterial({side:T.DoubleSide}),mesh=f.mesh(mat);
+    const ray=new T.Raycaster();ray.ray.direction.set(0,-1,0);
+    for(const offset of [.6,.45,.3,0]) for(let j=0;j<24;j++) {
+      const a=j*Math.PI/12, pos={x:x+offset*Math.cos(a),y:max.y+1,z:z+offset*Math.sin(a)};
+      ray.ray.origin.copy(pos);
+      const stone=ray.intersectObject(mesh)[0].point.y;
+      const body={pos,...BODY_SIZE.player,vel:{x:0,y:-4,z:0}};
+      let landed=false;
+      for(let i=0;i<25 && !landed;i++) landed=physics.moveAndCollide(body,1/60).grounded;
+      expect(landed).toBe(true);
+      expect(Math.abs(pos.y-stone),`r=${offset}, angle=${j*15}°`).toBeLessThan(.075);
+    }
+    mesh.geometry.dispose();mat.dispose();
+  });
+  it('matches the narrow shafts and wide eaves of all eight torii-walk lights to separate cylinders',()=>{
+    const physics=new PhysicsWorld(level),lights=level.solids.filter(s=>s.tag==='toro');
+    expect(lights).toHaveLength(8);
+    for(const s of lights) {
+      const {min,max}=s.box,x=(min.x+max.x)/2,z=(min.z+max.z)/2,y=max.y-1.1;
+      const d=level.decor.find(d=>d.tag==='toro' && d.pos.x===x && d.pos.z===z)!;
+      const shade=level.solids.find(t=>t.tag==='toro-eave' && Math.abs(t.box.min.x+.67-x)<.001 && Math.abs(t.box.min.z+.67-z)<.001)!;
+      expect(shade.box.min.y).toBeCloseTo(max.y,5);
+      const cap=level.solids.find(t=>t.tag==='toro-cap' && Math.abs(t.box.min.x+.07-x)<.001 && Math.abs(t.box.min.z+.07-z)<.001)!;
+      expect(cap.box.min.y).toBeCloseTo(shade.box.max.y,5);
+      const forms=new Forms();forms.solid(s,field);forms.solid(shade,field);forms.solid(cap,field);forms.decor(d,field,lights);
+      const g=forms.geometry();g.computeBoundingBox();
+      expect(g.boundingBox!.max.y).toBeCloseTo(cap.box.max.y,4);
+      const p=g.attributes.position, radius=(max.x-min.x)/2;
+      const mat=new T.MeshBasicMaterial({side:T.DoubleSide}),mesh=new T.Mesh(g,mat);
+      let eave=0;
+      for(let i=0;i<p.count;i++) {
+        const r=Math.hypot(p.getX(i)-x,p.getZ(i)-z);
+        if(p.getY(i)>d.pos.y+1.8) eave=Math.max(eave,r);
+        else if(p.getY(i)>d.pos.y+.3) expect(r).toBeLessThan(radius+.04);
+      }
+      expect(eave).toBeCloseTo((shade.box.max.x-shade.box.min.x)/2,4);
+      for(let j=0;j<12;j++) {
+        const dx=Math.cos(j*Math.PI/6),dz=Math.sin(j*Math.PI/6);
+        expect(g.boundingBox!.min.y).toBeLessThan(field.height(x+.49*dx,z+.49*dz));
+        const ray=new T.Raycaster(new T.Vector3(x+dx,y,z+dz),new T.Vector3(-dx,0,-dz));
+        const contact=physics.raycast(ray.ray.origin,{x,y,z})!;
+        expect(contact.solid?.id).toBe(s.id);
+        expect(Math.abs(ray.intersectObject(mesh)[0].distance-(1-radius))).toBeLessThan(.01);
+        const offset=eave-.01, across=(h:number)=>physics.raycast({x:x+dx-dz*offset,y:h,z:z+dz+dx*offset},
+          {x:x-dx-dz*offset,y:h,z:z-dz+dx*offset});
+        expect(across(y)?.solid).not.toBe(s);
+        expect(across(max.y+.01)?.solid?.id).toBe(shade.id);
+      }
+      mat.dispose();g.dispose();
+    }
   });
   it('keeps the passage clear below the swept gate and successive torii',()=>{
     const portals=level.decor.filter(d=>d.kind==='torii'||d.tag==='temple-gate');
@@ -207,6 +314,10 @@ describe('still-water reflection',()=>{
     expect(pond.mesh.material.uniforms.time.value).toBe(1);
     expect(setRenderTarget).toHaveBeenLastCalledWith(original);
     const scene:T.Scene=render.mock.calls[0][0];
+    const warm=pond.warmExtra();
+    expect(warm.scene).toBe(scene);
+    expect(warm.target).toBe(setRenderTarget.mock.calls[0][0]);
+    expect(warm.target.texture).toBe(pond.mesh.material.uniforms.pool.value);
     const reflected=scene.children[0].children[0];
     expect(reflected.getWorldPosition(new T.Vector3()).y).toBeCloseTo(2*river.surfaceY[0]-3);
     camera.lookAt(0,5,-40); camera.updateMatrixWorld(); pond.update(renderer,camera,2);
