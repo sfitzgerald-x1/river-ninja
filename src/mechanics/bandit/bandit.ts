@@ -14,7 +14,7 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { angleDiff, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
+import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrownHit } from '../shared/damage';
@@ -57,6 +57,7 @@ export const BANDIT_AI = {
   // --- the AMBUSH (K8) ---
   ambushFound: 2, // m (XZ): the player this close to a hidden ambusher has FOUND it (it stays passive: the opening)
   ambushFoundKeep: 3, // m (XZ): …while he stays this close
+  sleepTriggerReach: 55, // m (K-SLEEP): an ambusher whose trigger reaches farther than this from its hide never sleeps
   ambushBand: 3, // m: the vertical band of the trigger and of discovery (a route above or below springs nothing)
   ambushRise: 0.6, // s: the tell — it rises out of the bamboo (rustle, 'standUp') before it moves
   ambushNoStrike: 0.8, // s after the spring before its first strike may land
@@ -885,6 +886,36 @@ export class BanditActor implements EnemyActor {
     this.becomeUnaware(ctx);
     this.ignoreBodies(ctx);
   }
+  private neverSleeps = false;
+  /**
+   * K-SLEEP (Actor.canSleep, the Sim's `activation`, off by default): may the Sim thin or skip this bandit's updates?
+   * True ONLY while that cannot be noticed — a bandit OUTSIDE forts that has been admitted (placed, in its squad), is
+   * 'unaware' and MOTIONLESS (seated, at its post, or lying in wait): no action, no patrol route, no move or turn
+   * requested, no residual speed or push, no flourish / pending shout / stimulus / detection meter, not rising or
+   * re-arming, not returning to its post, on the ground; its squad at rest (no token held, no ambush sprung, every living
+   * mate unaware, no unseen body of its group lying fresh); never a King's henchman, never a post inside a fort, never an
+   * ambusher whose trigger reaches beyond sleepTriggerReach of its hide (the player inside its trigger is then always
+   * within the Sim's full-rate radius). A body sleeps only once it has expired. Field reads and a walk over its own small
+   * squad; allocates nothing. Every event that wakes it (a hit, a shout, a notice) changes these fields directly, so the
+   * next evaluation sees it without an update.
+   */
+  canSleep(_ctx?: SimContext): boolean {
+    if (this.left || this.retired) return true; // inert / gone: nothing of it runs
+    const sq = this.squad;
+    if (!this.admitted || !sq || !this.placed || this.neverSleeps || KING_OF_SQUAD.has(sq)) return false;
+    if (this.dead) return this.grounded && this.corpseExpired();
+    if (this.route !== null || this.aware !== 'unaware' || this.action !== 'none' || !this.grounded) return false;
+    if (this.vel.x !== 0 || this.vel.z !== 0 || this.wish.x !== 0 || this.wish.z !== 0 || this.pushing || Math.abs(angleDiff(this.yaw, this.wantYaw)) > 1e-9) return false;
+    if (this.flourish > 0 || this.shoutIn !== null || this.stim !== null || this.bodyAt !== null || this.meter > 0) return false;
+    if (this.riseFrames > 0 || this.rearm || this.fleeTo || (this.lurking && this.found)) return false;
+    if (!this.lurking && !this.seated && distXZ(this.pos, this.post) > 0.4) return false;
+    if (sq.melee.size > 0 || sq.throwers.size > 0 || sprungGroups.has(sq) || sq.center !== null) return false;
+    for (const m of sq.members.values()) {
+      if (m === this || !(m instanceof BanditActor)) continue;
+      if (m.alive() ? m.aware !== 'unaware' : !m.left && !m.corpseExpired() && !this.bodiesSeen.has(m.id)) return false;
+    }
+    return true;
+  }
   /** Rejected by the admitted owner of its id: inert in every build (dev throws, production logs once). */
   rejectDuplicate(_ctx: SimContext, _ownerId?: number): void {
     if (this.left || this.retired || this.admitted) return;
@@ -902,6 +933,11 @@ export class BanditActor implements EnemyActor {
       return false;
     }
     const sq = squadFor(ctx.physics, this.groupId);
+    // K-SLEEP: a post inside a fort's courtyard, or a road ambush whose trigger reaches beyond SLEEP_REACH of its hide,
+    // never sleeps (decided once: posts inside forts and triggers do not move)
+    this.neverSleeps =
+      (ctx.level.forts ?? []).some((f) => boxContains(f.courtyard, this.post)) ||
+      (!!this.ambush && distXZ(this.ambushHome, this.ambush.at) + this.ambush.radius > BANDIT_AI.sleepTriggerReach);
     purgeStale(sq, ctx.actors);
     const w = windupsOf(sq);
     for (const id of [...w]) if (!sq.members.has(id) && id !== this.id) w.delete(id);
