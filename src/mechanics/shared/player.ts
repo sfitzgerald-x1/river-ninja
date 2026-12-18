@@ -288,6 +288,12 @@ export interface PlayerCombatModule {
    */
   interrupt(reason: InterruptReason): void;
   hud(): CombatHud;
+  /**
+   * Optional: advance ability clocks (cooldowns, recharges, active time) on a step where the Player does NOT call
+   * `update` (hurt, knocked down, dead-beat): timers never pause, and the HUD stays truthful. The Player calls it
+   * exactly once on each such step; `update` advances the clocks itself on the others.
+   */
+  tickClocks?(ctx: SimContext): void;
   /** Optional (THE RUN, plan §11): unlock a boss ability (idempotent). */
   grantAbility?(id: AbilityId): void;
   /** Optional: lock every ability again and clear their cooldowns (a new run). */
