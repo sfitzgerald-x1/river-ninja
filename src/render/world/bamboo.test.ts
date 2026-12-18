@@ -29,7 +29,7 @@ it.each([30,60,120])('lags a passing body at %i Hz and settles without crossing 
       expect(left.stem.transform.elements[4]).toBeCloseTo(-shaft[4],7);
       const node=new T.Vector3(0,4.1,0).applyMatrix4(right.crown);
       const tip=new T.Vector3(0,8,0).applyMatrix4(right.crown);
-      expect(node.x-.1).toBeCloseTo(shaft[4]*.25,6);
+      expect(node.x-.1).toBeCloseTo(shaft[4]*.465544,6);
       expect(Math.hypot(tip.x-.1-shaft[4],tip.z-shaft[6])).toBeLessThan(.008);
       expect(tip.x-.1).toBeGreaterThanOrEqual(-1e-8);
       const travel=Math.hypot(tip.x-.1,tip.z);
@@ -67,6 +67,69 @@ it('returns monotonically to rest when a sustained load is removed',()=>{
     previous=x;
   }
   expect(previous).toBe(0);
+});
+
+it.each([-1,1])('never crosses rest after a three-frame opposing handoff (side %i)', side => {
+  const {spring,stem,crown} = cane();
+  const a=body(-side*.2,0,6.5), b={...body(side*.1,.31,-6.5),id:2};
+  for(let i=-16;i<=10;i++) {
+    a.pos.z=i*6.5/60;
+    spring.update([a],1/60);
+  }
+  for(let i=0;i<3;i++) {
+    a.pos.z+=6.5/60;
+    b.pos.z=.31-i*6.5/60;
+    spring.update([a,b],1/60);
+  }
+  // The driver disappears under load. The previous driver has also left.
+  a.pos.z+=6.5/60;
+  b.presence=0;
+  const offset=()=>[side*stem.transform.elements[4],side*new T.Vector3(0,8,0).applyMatrix4(crown).x];
+  let last=offset();
+  expect(last[0]).toBeCloseTo(.027,3);
+  for(let i=0;i<60;i++) {
+    spring.update([a,b],1/60);
+    const next=offset();
+    for(let k=0;k<2;k++) {
+      expect(next[k]).toBeGreaterThanOrEqual(0);
+      expect(next[k]).toBeLessThanOrEqual(last[k]);
+    }
+    last=next;
+  }
+  expect(last.every(v=>v===0)).toBe(true);
+});
+
+it('pins soil and smoothly distributes the shoulder load into the leader and its shadow',()=>{
+  const {stem,spring,crown}=cane();
+  const runner=body(-.1,0,6.5);
+  const batch=new StemBatches([stem],new T.MeshBasicMaterial(),new T.Vector3(0,1,0));
+  const [near,,shadow]=batch.meshes;
+  expect(near.geometry).toBe(shadow.geometry);
+  const {position,uv}=near.geometry.attributes;
+  const rings: {ring:number; y:number; weight:number}[]=[];
+  for(let i=0;i<position.count;i++) {
+    if(i>0 && position.getY(i)===position.getY(i-1)) continue;
+    rings.push({y:uv.getX(i),weight:uv.getY(i),ring:Math.round(position.getY(i)*100)});
+  }
+  expect(rings[0].weight).toBe(0);
+  expect(rings[1].weight).toBe(0);
+  const fork=rings.findIndex(q=>q.ring===51);
+  for(let i=-16;i<=0;i++) {
+    runner.pos.z=i*6.5/60;
+    spring.update([runner],1/60);
+  }
+  const bend=stem.transform.elements[4];
+  expect(rings.find(q=>q.ring===25)!.weight*bend).toBeGreaterThan(.03);
+  for(let i=0;i<60;i++) spring.update([runner],1/60);
+  const angle=(slope:number)=>Math.atan(slope/.85)*180/Math.PI;
+  const segments=rings.slice(2,fork+1).map((r,i)=>angle(stem.transform.elements[4]*
+    (r.weight-rings[i+1].weight)/(r.y-rings[i+1].y)));
+  for(let i=1;i<segments.length;i++) expect(Math.abs(segments[i]-segments[i-1])).toBeLessThan(.3);
+  expect(segments.at(-1)).toBeCloseTo(angle(crown.elements[4]),4);
+  expect(segments.at(-2)).toBeCloseTo(angle(crown.elements[4]),4);
+  for(const mesh of batch.meshes) {
+    mesh.dispose(); mesh.geometry.dispose(); (mesh.material as T.Material).dispose(); mesh.customDepthMaterial?.dispose();
+  }
 });
 
 it('resolves multiple actors by proximity and ignores bodies outside the live stem', () => {
@@ -157,7 +220,7 @@ it('updates decor-only shaft, crown and caster on a fixed camera without introdu
   expect(shadow.instanceMatrix.array).toEqual(near.instanceMatrix.array);
   expect(shadow.customDepthMaterial).toBeDefined();
   const m=new T.Matrix4(); grove.meshes[0].getMatrixAt(0,m);
-  expect(new T.Vector3(0,4.1,0).applyMatrix4(m).x).toBeCloseTo(.25*bend,5);
+  expect(new T.Vector3(0,4.1,0).applyMatrix4(m).x).toBeCloseTo(.465544*bend,5);
   for(let i=0;i<120;i++) grove.update(eye,1/60);
   expect(grove.stems[0].transform.equals(rest)).toBe(true);
   for (const mesh of [...batches.meshes,...grove.meshes]) {

@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { Solid } from '../../core/contract';
 import { Forms } from './forms';
-import { caneDepth } from './bamboo';
+import { caneDepth, caneProfile } from './bamboo';
 
 /** Shared conservative bound for both draws; never drop a tree whose bark or
  * brush tips cross a frustum plane. Expanded when Grove attaches a crown. */
@@ -67,6 +67,7 @@ function caneTemplate(legacyBox: boolean) {
   forms.solid({ id: 73, material: 'bamboo', tag: 'trunk',
     box: { min: { x: -half, y: 0, z: -half }, max: { x: half, y: 6, z: half } } });
   const geometry = forms.geometry().scale(1 / width, 1 / 6, 1 / width);
+  caneProfile(geometry);
   if (legacyBox) {
     const p=geometry.attributes.position;
     for(let i=0;i<p.count;i++) {
