@@ -1,4 +1,5 @@
 import type { GameEvents, Hud, HudView, ScreenProjector } from '../core/contract';
+import type { Vec3 } from '../core/math';
 import type { EventBus } from '../core/events';
 import { clamp } from '../core/math';
 import { PALETTE as P } from '../core/palette';
