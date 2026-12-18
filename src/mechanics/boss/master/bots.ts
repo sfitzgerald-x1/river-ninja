@@ -353,7 +353,7 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   let lastAtk = -99;
   const open = () => {
     const st = m.debug().state;
-    return st === 'recover' || st === 'stun' || st === 'stagger' || m.exposed();
+    return st === 'recover' || st === 'footRecover' || st === 'stun' || st === 'stagger' || m.exposed(); // (footRecover: what follows his sidestep — seen, not predicted)
   };
   const fireNear = () => fireField(w.sim.physics).burns(w.ctx(), p.pos, 'player');
   /** Mash + every ability pressed the moment it is ready (the gauntlet's ABILITY-MASH). */

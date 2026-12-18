@@ -79,12 +79,23 @@ const REACH_STOP = M.radius + BODY_SIZE.player.radius + 0.05 + REACH_DELTA;
 
 /** Master timings not in the shared table (propose to the lead after measuring). */
 export const MASTER_AI = {
+  /** SHOGUN-PRESENCE B — FOOTWORK between attacks (tells and openings unchanged; none of these moves is an attack, and a
+   *  hit lands during every one of them). REACT: a light swing STARTED with him at the edge of its reach (reach − 0.3 …
+   *  reach + 0.8, the reach being the swing's radius + his body) → a side- or backstep, then a short recover (an
+   *  opening); real-time cooldown, at most one per two swings. DASH: from `dash.from` (his reach band + the delta) a
+   *  crouch tell, then a dash that ends at his chain range, into the chain's own tell. HOP: after a whiffed chain's full
+   *  recover or a broken cast's full stun, a hop to a new angle round the player. */
+  foot: {
+    react: { band: [-0.3, 0.8] as const, dist: 2.4, time: 0.25, recover: 0.35, cooldown: 2.5, perSwings: 2 },
+    dash: { tell: 0.25, time: 0.2, maxDist: 4, from: [4 + REACH_DELTA, 6 + REACH_DELTA] as const, cooldown: 4 },
+    hop: { time: 0.3, dist: 2.5, height: 0.35, turnDeg: 60 },
+  },
   scale: MASTER_SCALE, // (SHOGUN-PRESENCE) the one size constant — see MASTER_SCALE
   vision: { range: 30, halfAngleDeg: 85, upDeg: 60, downDeg: 60, eyeHeight: MH - 0.15 },
   feel: 3.0, // m: he feels a player this close even out of sight
   chainRange: 3.0 + REACH_DELTA, // m: starts the chain at or inside this (the cut reaches 2.6 from his chest + a step) (+ the reach delta)
-  circleRange: [2.4 + REACH_DELTA, 3.4 + REACH_DELTA] as readonly number[], // (+ the reach delta)
-  circleSpeed: 3.2,
+  circleRange: [3.5 + REACH_DELTA, 6.0 + REACH_DELTA] as readonly number[], // B (i) STALK: a band 3.5–6 m from him (+ the reach delta), was 2.4–3.4
+  circleSpeed: 4.2, // B (i) the stalk's pace (was 3.2)
   cutStep: 0.6, // m he steps with each cut (unscaled: tip invariance)
   cutStepTime: 0.12,
   cutKnockback: 5,
@@ -97,9 +108,9 @@ export const MASTER_AI = {
   decelOmega: 26, // …≈ 0.18 s to a stop
   weightShift: 0.15, // s 'planted' after stopping from a run
   plant: [0.12, 0.2] as readonly number[], // s feet still before a committed tell ends
-  circleBreath: 0.6, // m the circling radius breathes around sword range
+  circleBreath: 1.25, // m the stalking radius drifts round the band's middle (B (i): the whole 3.5–6 m band; was 0.6)
   circleSpeedMin: 0.6, // × circleSpeed (to 1.0)
-  dirChange: [1.5, 4] as readonly number[], // s between changes of circling direction
+  dirChange: [1.5, 3] as readonly number[], // s between changes of circling direction // (B (i): direction flips every 1.5–3 s)
   hesitate: [0.2, 0.5] as readonly number[], // s still, on some of those changes…
   hesitateChance: 0.35,
   // M2.2 TEMPO: inside tempoRange he lets at most tempoMax s pass between the end of an exchange and the next commit
@@ -190,6 +201,8 @@ type State =
   | 'stagger'
   | 'roar'
   | 'dodge'
+  | 'foot' // B: a footwork move (sidestep / backstep / dashTell / dashIn / hop)
+  | 'footRecover' // B: the short recover after a reactive step (an opening)
   | 'return'
   | 'waiting'
   | 'limbo' // a step that went bad: bodyless and untouchable, ≤ 1 s looking for a free point (shared blink rules)
@@ -265,6 +278,14 @@ export class ShogunMaster implements BossActor {
   private leashOut = 0;
   private lost = false;
   private lostRushDone = false;
+  // B — footwork
+  private foot: { kind: 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop'; from: Vec3; to: Vec3; dur: number; floorY: number } | null = null;
+  private reactCd = 0;
+  private dashCd = 0;
+  private swingsSinceStep: number = MASTER_AI.foot.react.perSwings;
+  private lastSwingKey = '';
+  private hopDue = false;
+  private bladeLanded = false;
   /** (B-RESUME.2) the player's alive → dead transition, seen on his own update: only a DEATH ends in a blink home */
   private playerWasAlive = true;
   private deathHome = false;
@@ -421,6 +442,7 @@ export class ShogunMaster implements BossActor {
     return this.fort?.id ?? -1;
   }
   private setState(s: State): void {
+    if (s !== 'foot') this.foot = null;
     if (s !== 'idle') {
       // a real action (a counter, a chain, a stagger…) ENDS a feint: no frame shows feint and a real tell together
       this.feintUntil = -Infinity;
@@ -891,6 +913,16 @@ export class ShogunMaster implements BossActor {
     this.exposedT = Math.max(0, this.exposedT - dt);
     this.cooldown = Math.max(0, this.cooldown - dt);
     this.rushCd = Math.max(0, this.rushCd - dt);
+    this.reactCd = Math.max(0, this.reactCd - dt); // (B) real time
+    this.dashCd = Math.max(0, this.dashCd - dt);
+    {
+      // (B) the player's light swing STARTING (view anim 'swipe', a new combo index) — what he sees, not a prediction
+      const pl = ctx.player;
+      const pv = pl && pl.alive() && this.engaged && !this.lost ? pl.view() : null;
+      const key = pv && pv.anim === 'swipe' ? `swipe${pv.comboIndex}` : '';
+      if (key && key !== this.lastSwingKey && pl) this.onPlayerSwing(ctx, pl, pv!.comboIndex);
+      this.lastSwingKey = key;
+    }
     this.fireCd = Math.max(0, this.fireCd - dt);
     this.stepCd = Math.max(0, this.stepCd - dt);
     this.frame++;
@@ -991,7 +1023,42 @@ export class ShogunMaster implements BossActor {
         }
         return;
       case 'stun':
-        if (t >= M.fire.breakStun - 1e-9) this.endAction(this.nextGap(false));
+        if (t >= M.fire.breakStun - 1e-9) {
+          if (this.startHop(ctx)) return; // (B) after the FULL stun: a reposition hop
+          this.endAction(this.nextGap(false));
+        }
+        return;
+      case 'foot': {
+        const f = this.foot;
+        if (!f) {
+          this.endAction(0.1);
+          return;
+        }
+        const k = clamp(t / f.dur, 0, 1);
+        if (f.kind !== 'dashTell' && !this.glideChecked(ctx, f.from, f.to, k)) f.from = f.to = { ...this.pos };
+        if (f.kind === 'hop') this.pos.y = f.floorY + 4 * MASTER_AI.foot.hop.height * k * (1 - k);
+        const tg = this.target(ctx);
+        if (tg) this.trackYaw(tg.pos);
+        if (k >= 1) {
+          if (f.kind === 'dashTell') {
+            this.startDashIn(ctx);
+            return;
+          }
+          if (f.kind === 'dashIn') {
+            this.startChain(ctx); // the chain's own, unchanged tell
+            return;
+          }
+          if (f.kind === 'hop') {
+            this.pos.y = f.floorY;
+            this.endAction(0.2);
+            return;
+          }
+          this.setState('footRecover');
+        }
+        return;
+      }
+      case 'footRecover':
+        if (t >= MASTER_AI.foot.react.recover - 1e-9) this.endAction(0.15);
         return;
       case 'recover':
         if (t >= this.recoverFor - 1e-9) {
@@ -1001,6 +1068,10 @@ export class ShogunMaster implements BossActor {
             return;
           }
           this.rushChains = false;
+          if (this.hopDue) {
+            this.hopDue = false;
+            if (this.startHop(ctx)) return;
+          }
           this.endAction(this.nextGap(true));
         }
         return;
@@ -1049,6 +1120,7 @@ export class ShogunMaster implements BossActor {
         } else if (t >= this.cutAt + 0.12) {
           this.combos++;
           if (this.phase === 3 && this.combos % M.step.everyNthCombo === 0) this.stepDue = true;
+          this.hopDue = !this.bladeLanded; // (B) a WHIFFED chain: a reposition hop after its full recover
           this.startRecover(M.chain.recover);
         }
         return;
@@ -1202,6 +1274,83 @@ export class ShogunMaster implements BossActor {
     this.attack = null;
     this.cooldown = Math.max(this.cooldown, gap);
     this.setState('idle');
+  }
+  // ---------------------------------------------------------------- B: footwork
+  /** The player's light swing STARTED (view anim 'swipe', a new combo index): a reactive step when he stands at the
+   *  edge of its reach — never out of his own wind-ups, recoveries, stuns or casts (only from idle), one per two swings,
+   *  a real-time cooldown. */
+  private onPlayerSwing(ctx: SimContext, p: Actor, combo: number): void {
+    this.swingsSinceStep++;
+    const R = MASTER_AI.foot.react;
+    if (this.state !== 'idle' || !this.grounded || this.reactCd > 0 || this.swingsSinceStep < R.perSwings || this.lost) return;
+    const reach = COMBAT.swipes[Math.min(2, Math.max(0, combo))].radius + MR;
+    const d = distXZ(this.pos, p.pos);
+    if (d < reach + R.band[0] || d > reach + R.band[1]) return;
+    const ax = this.pos.x - p.pos.x;
+    const az = this.pos.z - p.pos.z;
+    const l = Math.hypot(ax, az) || 1;
+    const side = this.rng.chance(0.5) ? 1 : -1;
+    const dirs: [typeof this.foot extends infer F ? (F extends { kind: infer K } ? K : never) : never, number, number][] = [
+      ['sidestep', (-az / l) * side, (ax / l) * side],
+      ['sidestep', (az / l) * side, (-ax / l) * side],
+      ['backstep', ax / l, az / l],
+    ];
+    for (const [kind, dx, dz] of dirs) {
+      const c = { x: this.pos.x + dx * R.dist, y: this.pos.y, z: this.pos.z + dz * R.dist };
+      if (!this.glideOk(ctx, c)) continue;
+      this.foot = { kind, from: { ...this.pos }, to: c, dur: R.time, floorY: this.pos.y };
+      this.setState('foot');
+      this.reactCd = R.cooldown;
+      this.swingsSinceStep = 0;
+      return;
+    }
+  }
+  /** B (iii): the dash's crouch tell (he stands; `footwork` 'dashTell'), then `startDashIn`. */
+  private startDashTell(ctx: SimContext, tp: Vec3): boolean {
+    void tp;
+    if (!this.grounded) return false;
+    this.foot = { kind: 'dashTell', from: { ...this.pos }, to: { ...this.pos }, dur: MASTER_AI.foot.dash.tell, floorY: this.pos.y };
+    this.setState('foot');
+    this.dashCd = MASTER_AI.foot.dash.cooldown;
+    void ctx;
+    return true;
+  }
+  /** The dash itself: straight at the player, ending at his chain range (never through the player, never a push). */
+  private startDashIn(ctx: SimContext): void {
+    const tg = this.target(ctx);
+    if (!tg) {
+      this.endAction(0.1);
+      return;
+    }
+    const d = distXZ(this.pos, tg.pos);
+    const travel = clamp(d - (MASTER_AI.commitRange - 0.2), 0, MASTER_AI.foot.dash.maxDist);
+    const ux = (tg.pos.x - this.pos.x) / (d || 1);
+    const uz = (tg.pos.z - this.pos.z) / (d || 1);
+    let to = { x: this.pos.x + ux * travel, y: this.pos.y, z: this.pos.z + uz * travel };
+    if (!this.glideOk(ctx, to)) to = { ...this.pos }; // (no clear line: he starts the chain from here)
+    this.foot = { kind: 'dashIn', from: { ...this.pos }, to, dur: MASTER_AI.foot.dash.time, floorY: this.pos.y };
+    this.setState('foot');
+  }
+  /** B (iv): a reposition hop to a new angle round the player (after a FULL opening). False: no valid landing. */
+  private startHop(ctx: SimContext): boolean {
+    const tg = this.target(ctx);
+    if (!tg || !this.grounded) return false;
+    const H = MASTER_AI.foot.hop;
+    const d = Math.max(MASTER_AI.commitRange, distXZ(this.pos, tg.pos));
+    const a0 = yawToward(tg.pos, this.pos);
+    const turn = (H.turnDeg * Math.PI) / 180;
+    const first = this.rng.chance(0.5) ? 1 : -1;
+    for (const s of [first, -first]) {
+      const a = a0 + s * turn;
+      let to = { x: tg.pos.x + Math.sin(a) * d, y: this.pos.y, z: tg.pos.z + Math.cos(a) * d };
+      const dd = distXZ(this.pos, to);
+      if (dd > H.dist) to = { x: this.pos.x + ((to.x - this.pos.x) / dd) * H.dist, y: this.pos.y, z: this.pos.z + ((to.z - this.pos.z) / dd) * H.dist };
+      if (!this.glideOk(ctx, to)) continue;
+      this.foot = { kind: 'hop', from: { ...this.pos }, to, dur: H.time, floorY: this.pos.y };
+      this.setState('foot');
+      return true;
+    }
+    return false;
   }
   private startRecover(t: number): void {
     this.recoverFor = t;
@@ -1417,6 +1566,8 @@ export class ShogunMaster implements BossActor {
     }
     // approaches CURVE: he steers along a heading turned off the line to the player (more when far, none at sword range)
     // toward a point a few metres ahead — the distance checks above / below decide when he stops, not the steering
+    // B (iii) DASH-IN: from his dash band a crouch tell and a dash that ends at his chain range — instead of walking in
+    if (ready && this.dashCd <= 0 && d >= MASTER_AI.foot.dash.from[0] && d <= MASTER_AI.foot.dash.from[1] && this.startDashTell(ctx, tp)) return;
     if (ready && d > MASTER_AI.commitRange - 0.2 && d < RUSH_MIN) this.moveTo(ctx, this.arcGoal(tp, d), M.runSpeed, 0.05);
     else if (d > MASTER_AI.circleRange[1] + 0.4) this.moveTo(ctx, this.arcGoal(tp, d), M.runSpeed, 0.05);
     else if (d < MASTER_AI.circleRange[0]) this.moveAway(ctx, tp, MASTER_AI.circleSpeed);
@@ -1562,6 +1713,7 @@ export class ShogunMaster implements BossActor {
     this.plantFor = this.rng.range(MASTER_AI.plant[0], MASTER_AI.plant[1]);
     if (MASTER_AI.plantCut1 !== null) this.plantFor = MASTER_AI.plantCut1;
     this.attack = 'chain';
+    this.bladeLanded = false;
     this.hitOnce = new HitOnce();
     this.setState('chainWindup');
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'slash', duration: M.chain.telegraph });
@@ -1600,7 +1752,10 @@ export class ShogunMaster implements BossActor {
     if (a === ctx.player && !this.gateOpen(ctx)) return;
     // the gate counts every damaging DELIVERY that reaches the player — before his mercy decides (a hit his mercy
     // refuses still closes the gate: spacing is enforced before mercy, not by it)
-    if (a === ctx.player && damage > 0) this.lastPlayerDamage = ctx.time;
+    if (a === ctx.player && damage > 0) {
+      this.lastPlayerDamage = ctx.time;
+      this.bladeLanded = true; // (B) this exchange's blade reached him (no reposition hop after it)
+    }
     deliverHit(ctx, a, makeHit(this, a, { kind, heavy: true, damage, knockback: knock }));
   }
   /** A live bolt about to reach the player while the gate is shut fizzles (cut: no damage, no fire). */
@@ -2118,7 +2273,7 @@ export class ShogunMaster implements BossActor {
   private integrate(ctx: SimContext): void {
     const dt = ctx.dt;
     const nonPhysical = this.bodyless(); // no collision / separation of his own while he has no body
-    const kinematicY = this.state === 'levitate' || this.state === 'cast' || this.state === 'descend';
+    const kinematicY = this.state === 'levitate' || this.state === 'cast' || this.state === 'descend' || (this.state === 'foot' && this.foot?.kind === 'hop');
     if (this.state === 'rush' && this.rushLeft > 0 && !this.rushStopped) this.rushStep(ctx);
     if (!nonPhysical && this.state !== 'rush' && this.state !== 'dead') {
       const free = this.state === 'idle' || this.state === 'return' || this.state === 'chainWindup';
@@ -2187,7 +2342,7 @@ export class ShogunMaster implements BossActor {
         this.vel.y = NINJA.jumpSpeed; // vaults low solids
         this.grounded = false;
       }
-      if (this.state !== 'counterStep' && this.state !== 'dodge') {
+      if (this.state !== 'counterStep' && this.state !== 'dodge' && this.state !== 'foot') {
         // B2 (job 3.2): a body pressing into him may move him only within his YIELD budget and only onto safe footing
         // inside his arena, judged from the LAST SAFE pose (this one); otherwise the push is undone — he is the heavier
         // body and the player's own separation resolves the contact (the player slides off him)
@@ -2318,6 +2473,10 @@ export class ShogunMaster implements BossActor {
       case 'counterStep':
       case 'dodge':
         return 'dodge';
+      case 'foot':
+        return this.foot?.kind === 'dashTell' ? 'idle' : this.foot?.kind === 'dashIn' ? 'run' : 'dodge';
+      case 'footRecover':
+        return 'idle';
       case 'rush':
         return 'rush';
       case 'levitate':
@@ -2376,6 +2535,8 @@ export class ShogunMaster implements BossActor {
       grounded: this.grounded,
       wallNormal: null,
       climbDir: null,
+      footwork: this.state === 'foot' && this.foot ? this.foot.kind : undefined,
+      footworkT: this.state === 'foot' && this.foot ? clamp(this.stateT / Math.max(this.foot.dur, 1e-6), 0, 1) : undefined,
       height: MH,
       hp: this.health.hp,
       maxHp: this.health.max,
