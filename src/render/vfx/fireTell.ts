@@ -153,15 +153,16 @@ export class FireTell {
     // the old render-to-render simulation delta.
     this.remaining = this.endTime === undefined ? this.remaining - simDt : Math.min(this.duration, this.endTime - time);
     if (this.remaining <= 1e-9) { this.remaining = 0; return; }
-    const t = 1 - this.remaining / this.duration;
-    if (this.diameter) this.contract(this.remaining / this.duration);
+    // One fraction for both the geometry and the wall cutoff: a ring whose every ray reaches
+    // exactly `radius` is live on its first frame (3.2 · 1.6 / 1.6 is not 3.2 in floats).
+    const fraction = this.remaining / this.duration, t = 1 - fraction;
+    if (this.diameter) this.contract(fraction);
     const pressure = 0.68 + t * 0.32, flash = Math.max(0, t * 5 - 4);
     this.right.set(1, 0, 0).applyQuaternion(camera.quaternion);
     // A piece behind a wall stays dark until the closing ring is inside it (r <= limit, exactly).
-    const ringRadius = this.diameter ? this.radius * this.remaining / this.duration : 0;
-    const live = (j: number) => ringRadius <= this.pieceLimit[(j + this.pieces) % this.pieces];
+    const ringRadius = this.diameter ? this.radius * fraction : 0;
     for (let j = 0; j < this.pieces; j++) {
-      if (!live(j)) continue;
+      if (!(ringRadius <= this.pieceLimit[j])) continue;
       const i = this.pieceEdge[j], t0 = this.pieceT0[j], t1 = this.pieceT1[j];
       const next = (i + 1) % this.edges, a = this.points[i], b = this.points[next];
       const axis = this.along.subVectors(b, a), len = axis.length();
@@ -169,9 +170,9 @@ export class FireTell {
       axis.normalize(); this.normal.addVectors(this.normals[i], this.normals[next]);
       this.across.crossVectors(this.normal, axis).normalize();
       this.normal.crossVectors(axis, this.across);
-      // Brushes overlap their live neighbours by a quarter edge for a continuous stroke, but stop
-      // at a dark one: they never paint into the shadow of a wall.
-      const lo = t0 - (live(j - 1) ? 0.24 : 0), hi = t1 + (live(j + 1) ? 0.24 : 0);
+      // Brushes overlap their live neighbours by up to a quarter edge for a continuous stroke,
+      // but the quad ends at the first dark piece: never paints into the shadow of a wall.
+      const lo = t0 - this.overlap(j, -1, ringRadius), hi = t1 + this.overlap(j, 1, ringRadius);
       this.p.lerpVectors(a, b, (lo + hi) / 2);
       const span = len * (hi - lo) / 1.48;
       const order = Math.min(i, this.edges - i - 1) * 2 / this.edges;
@@ -188,14 +189,28 @@ export class FireTell {
       // Dragon-scale flames: one tongue per piece (one per edge when nothing is clipped),
       // alternately a tall scarlet tongue and a short gold scale, all swept the same way
       // along the boundary. They stand on the exact live boundary and face the camera.
-      this.p.lerpVectors(a, b, (t0 + t1) / 2); this.p.y += 0.018;
+      // Same height as before the split: just above the last band drawn.
+      this.p.lerpVectors(a, b, (t0 + t1) / 2); this.p.y += lit ? 0.018 : 0.009;
       const tall = i % 2 === 0;
       const h = (0.16 + lit * (0.17 + 0.1 * Math.sin(13 * i - t * 19) + 0.23 * flash)) * (tall ? 1 : 0.62);
       this.q.copy(camera.quaternion).multiply(this.roll.setFromAxisAngle(z, -0.55 * axis.dot(this.right)));
       this.p.y += h * 0.36;
-      this.m.compose(this.p, this.q, this.scale.set(tall ? 0.3 : 0.2, h, 1));
+      // A tongue on a short piece is no wider than the piece.
+      this.m.compose(this.p, this.q, this.scale.set(Math.min(tall ? 0.3 : 0.2, len * (t1 - t0)), h, 1));
       stamps.add(this.m, tall ? red : lit > 0.3 ? heat : orange, 0.8 + lit * 0.2, Stamp.Rise);
     }
+  }
+
+  /** How far (in edge lengths, up to 0.24) the brush may run past piece `j` on side `side`
+   * through live neighbours before the first dark one. Unbounded on a fully live ring. */
+  private overlap(j: number, side: -1 | 1, ringRadius: number) {
+    let room = 0;
+    for (let k = 1; k < this.pieces && room < 0.24; k++) {
+      const n = (j + side * k + this.pieces * k) % this.pieces;
+      if (!(ringRadius <= this.pieceLimit[n])) return room;
+      room += this.pieceT1[n] - this.pieceT0[n];
+    }
+    return 0.24;
   }
 
   private edge(stamps: Batch, len: number, width: number, color: T.Color) {

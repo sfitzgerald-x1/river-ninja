@@ -334,6 +334,34 @@ describe('combat variety', () => {
       expect(all.filter(a => a > 353)).not.toHaveLength(0);
       expect(all.filter(a => a > 0.5 && a < 15)).toHaveLength(0); // rays 0–2 bracket the blocked arcs
     });
+    it('keeps every brush footprint, not just its centre, out of a dark sector', () => {
+      for (const [n, blocked] of [[96, [2]], [160, [1, 2]], [47, [1]], [200, [5]], [96, [0, 95]]] as const) {
+        const { stamps } = ring(Array.from({ length: n }, (_, i) => ((blocked as readonly number[]).includes(i) ? 3 : 8)));
+        const step = 360 / n, dark: [number, number][] = blocked.map(k => [(k - 1) * step, (k + 1) * step]);
+        const params = stamps.geometry.getAttribute('params'), m = new T.Matrix4(), c = new T.Vector3(), half = new T.Vector3();
+        const deg = (x: number, z: number) => Math.atan2(z - point.z, x - point.x) * 180 / Math.PI;
+        let brushes = 0;
+        for (let i = 0; i < stamps.count; i++) {
+          if (params.getY(i) !== Stamp.Brush) continue;
+          stamps.getMatrixAt(i, m); c.setFromMatrixPosition(m); half.setFromMatrixColumn(m, 0).multiplyScalar(0.5);
+          let from = deg(c.x - half.x, c.z - half.z), to = deg(c.x + half.x, c.z + half.z);
+          if (from > to) [from, to] = [to, from];
+          if (to - from > 180) [from, to] = [to, from + 360]; // straddles ±180°
+          for (const [d0, d1] of dark) for (const shift of [-360, 0, 360]) {
+            // Open interval: a quad may end exactly on the boundary ray. Instance matrices are
+            // float32 (about 1e-5° at 8 m); the old quarter-edge overlap leaked about 1.8°.
+            expect(Math.min(to, d1 + shift) - Math.max(from, d0 + shift)).toBeLessThanOrEqual(1e-4);
+          }
+          brushes++;
+        }
+        expect(brushes).toBeGreaterThan(100);
+      }
+    });
+    it('draws the full ring on its first frame when every ray reaches exactly the radius', () => {
+      const { vfx, stamps, bus } = harness(); vfx.update(0, [], 0);
+      bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 3.2, halfWidth: 0.8, a: point, duration: 1.6, startTime: 0, reach: Array.from({ length: 96 }, () => 3.2) });
+      vfx.update(0.016, [], 0); expect(stamps.count).toBe(48 * 4);
+    });
     it('lights a blocked arc exactly when the ring reaches it, not a hair before', () => {
       // Radius 8 closing over 1.6 s: 4 m at exactly 0.8 s. Wall at 4 m everywhere.
       const wall = Array.from({ length: 96 }, () => 4);
