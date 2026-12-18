@@ -17,7 +17,8 @@ afterAll(() => {
   vi.restoreAllMocks();
 });
 import * as T from 'three';
-import { BODY_SIZE, FIXED_DT, type CharacterView } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT, type CharacterView, type GameEvents } from '../../core/contract';
+import { EventBus } from '../../core/events';
 import { rightFromYaw } from '../../core/math';
 import { InkCharacterRenderer } from './index';
 import { Rig } from './pose';
@@ -297,6 +298,92 @@ describe('3D character renderer', () => {
       expect(spy.mock.calls.filter(([view]) => view === v)).toHaveLength(tick);
     } finally {
       spy.mockRestore();
+      renderer.dispose();
+    }
+  });
+  it('shares a brief sim-timed impact across enemy layers, including held poses, without flashing the hull white', async () => {
+    const renderer = new InkCharacterRenderer();
+    renderer.init(new T.Scene());
+    await renderer.ready;
+    const me = hero();
+    const enemies: CharacterView[] = [];
+    for (const ninjaClass of ['blade', 'archer', 'phantom', 'heavy', 'bandit'] as const)
+      enemies.push({ ...hero(), kind: 'ninja', ninjaClass, id: enemies.length + 2 });
+    for (const boss of ['banditKing', 'hollowRonin', 'dragonEmpress', 'shogun'] as const)
+      enemies.push({ ...hero(), kind: 'shogun', boss, height: BODY_SIZE.shogun.height, id: enemies.length + 2 });
+    me.pos.z = -100;
+    const views = [me, ...enemies];
+    try {
+      renderer.sync(views, FIXED_DT, 0);
+      const layers = enemies.map(({ id }) => {
+        const actor = renderer['actors'].get(id)!;
+        return [...actor['coats'], actor.scarf.mesh.material];
+      });
+      expect(layers[5].some((mat) => mat.defines.PELT)).toBe(true);
+      let time = 0;
+      function sample(tick: number, elapsed: number, expected: number) {
+        for (const v of enemies) v.hitFlash = Math.max(0, 1 - (tick * FIXED_DT) / 0.18);
+        renderer.sync(views, elapsed, (time += elapsed));
+        for (const [i, v] of enemies.entries()) {
+          const actor = renderer['actors'].get(v.id)!;
+          const impact = layers[i][0].uniforms.impact;
+          expect(impact.value).toBeCloseTo(expected, 3);
+          for (const [j, mat] of layers[i].entries()) {
+            expect(actor['coats'][j] ?? actor.scarf.mesh.material).toBe(mat);
+            expect(mat.uniforms.impact).toBe(impact);
+            expect(mat.uniforms.flash.value).toBe(0);
+          }
+        }
+      }
+      sample(0, FIXED_DT, 1);
+      sample(1, FIXED_DT, 1);
+      sample(2, FIXED_DT, 0.9376);
+      sample(5, 3 * FIXED_DT, 0.2843); // skip two renders
+      sample(5, 0, 0.2843); // pause
+      sample(8, 3 * FIXED_DT, 0);
+      sample(0, FIXED_DT, 1); // another hit before the old timer would expire
+    } finally {
+      renderer.dispose();
+    }
+  });
+  it('samples hit time synchronously on the latest hit even when the far pose is held', async () => {
+    const renderer = new InkCharacterRenderer();
+    renderer.init(new T.Scene());
+    await renderer.ready;
+    const me = hero();
+    const enemy: CharacterView = { ...hero(), id: 2, kind: 'ninja', pos: { x: 0, y: 0, z: 46 } };
+    const views = [me, enemy];
+    const events = new EventBus<GameEvents>();
+    let stepEnd = 1;
+    renderer.attach(events, () => stepEnd);
+    try {
+      renderer.sync(views, FIXED_DT, stepEnd);
+      const actor = renderer['actors'].get(enemy.id)!;
+      const impact = actor['coats'][0].uniforms.impact;
+      const hit: GameEvents['hit'] = {
+        kind: 'swipe',
+        attackerId: me.id,
+        targetId: enemy.id,
+        pos: enemy.pos,
+        dir: me.vel,
+        damage: 1,
+        killed: false,
+        heavy: false,
+      };
+      events.emit('hit', hit);
+      stepEnd += 3 * FIXED_DT;
+      events.emit('hit', hit);
+      stepEnd += 2 * FIXED_DT;
+      renderer.sync(views, 5 * FIXED_DT, stepEnd);
+      expect(impact.value).toBeCloseTo(0.9376, 3);
+      const pose = vi.spyOn(actor.rig, 'pose');
+      stepEnd += FIXED_DT;
+      events.emit('hit', hit);
+      renderer.sync(views, FIXED_DT, stepEnd);
+      expect(pose).not.toHaveBeenCalled();
+      expect(impact.value).toBe(1);
+      pose.mockRestore();
+    } finally {
       renderer.dispose();
     }
   });
