@@ -411,7 +411,7 @@ v2: climbing pursuers on climbable faces.
   without a living target.
 - Ninja bodies are solid on every step, lunges included: the lunge's travel is clipped at body contact (squad-mates
   and the player); the slash wedge reaches from there.
-- Reactions: 30 HP. Hit → `hurt` 0.3 s with knockback (cancels a telegraph, releases the token); `heavy` → `stagger`
+- Reactions: 40 HP (a 3-hit combo deals 34: the finisher knocks a sliver-health ninja away; a full-charge spin kills; five shurikens). Light hit → `hurt` 0.2 s with knockback (cancels a telegraph, releases the token) — but a light hit during an active flinch does not restart it, and for 0.5 s after a flinch ends light hits deal damage without interrupting (a telegraphed slash comes out through your combo: dodge, or use the finisher / spin). A stagger is a guaranteed punish window: light hits never shorten it and no immunity follows it; `heavy` → `stagger`
   0.6 s. A surviving hit alerts. Death: `dead` (or `assassinated`), corpse kept 3 s. `view().targetId` = the player's
   id while alert.
 

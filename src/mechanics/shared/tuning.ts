@@ -257,7 +257,7 @@ export const STEALTH = {
 } as const;
 
 export const NINJA = {
-  hp: 30,
+  hp: 40, // a 3-hit combo (34) leaves a sliver and the finisher knocks the ninja away; a full-charge spin (40) kills outright; five shurikens; assassinations always kill
   patrolSpeed: 2.2,
   investigateSpeed: 3.5,
   chaseSpeed: 7.5, // slower than the player's run (8.5): you can always disengage
@@ -304,7 +304,7 @@ export const NINJA = {
   throwHoldMax: 2.5, // s a thrower keeps its token while it has no line of sight
   trackGrace: 0.6, // s an alert ninja keeps heading for the player's last OBSERVED position (it may extrapolate the last observed velocity) before the lose-sight timer starts; it never reads the live position of an unperceived player
   meleeRearm: 0.8, // s before a ninja that just attacked may take a melee token again (rotates attackers)
-  hurtTime: 0.3,
+  hurtTime: 0.2,
   // after a light-hit flinch ends, light hits still damage but do not interrupt for this long (heavy hits always
   // stagger); a light hit during an active flinch does not restart it. Stops a combo from stun-locking a ninja.
   hurtImmunity: 0.5,
