@@ -662,6 +662,33 @@ describe('3D character renderer', () => {
       rig.dispose();
     },
   );
+  it.each(['walk', 'run'] as const)(
+    'uses the free %s cycle with a selected target unless actually strafing',
+    (anim) => {
+      const v = hero(),
+        free = new Rig(library, 'player'),
+        locked = new Rig(library, 'player');
+      const speed = anim === 'walk' ? 2.5 : 8.5;
+      v.anim = anim;
+      for (let i = 0; i < 100; i++) {
+        v.yaw = 1.7 + 0.02 * i;
+        v.animTime = i * FIXED_DT;
+        v.vel.x = speed * Math.sin(v.yaw);
+        v.vel.z = speed * Math.cos(v.yaw);
+        v.pos.x += v.vel.x * FIXED_DT;
+        v.pos.z += v.vel.z * FIXED_DT;
+        free.pose(v, FIXED_DT);
+        locked.pose({ ...v, targetId: 32 }, FIXED_DT);
+        for (const j of ['footL', 'footR', 'hips', 'handR'] as const)
+          expect(locked.parts[j].matrixWorld.equals(free.parts[j].matrixWorld)).toBe(true);
+      }
+      v.yaw += Math.PI;
+      locked.pose({ ...v, targetId: 32 }, FIXED_DT);
+      expect(locked.mixer.existingAction(library.clips.get('Sword_Idle')!)?.isScheduled()).toBe(true);
+      free.dispose();
+      locked.dispose();
+    },
+  );
   it('holds both support shoes through five seconds of wide steps around a lock', () => {
     const rig = new Rig(library, 'player'),
       v = hero();
@@ -1715,6 +1742,41 @@ describe('3D character renderer', () => {
     expect(box.max.y).toBeLessThan(height + 0.025);
     expect(box.max.y).toBeGreaterThan(height * 0.92);
     expect(torso).toBeLessThan(radius + 0.055);
+    g.dispose();
+    r.dispose();
+  });
+  it('keeps both Empress fans on their own wrists through carry, ascent and release', () => {
+    const r = new Rig(library, 'shogun', 'dragonEmpress'),
+      g = model('shogun', 'dragonEmpress');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'dragonEmpress', height: 1.8 };
+    const hands = [
+      ['sword', 'handR'],
+      ['offhand', 'handL'],
+    ] as const;
+    for (const [weapon] of hands) {
+      const swatch = g.attributes.swatch;
+      let ribs = 0;
+      for (let i = 0; i < swatch.count; i++)
+        if (joints[swatch.getX(i)] === weapon && g.attributes.position.getZ(i) > 0.5) ribs++;
+      expect(ribs).toBeGreaterThan(100);
+    }
+    for (const a of ['idle', 'walk', 'levitate', 'cast', 'fall', 'recover'] as const) {
+      v.anim = a;
+      v.grounded = a === 'idle' || a === 'walk' || a === 'recover';
+      for (let i = 0; i <= 12; i++) {
+        v.animProgress = i / 12;
+        v.animTime = i * FIXED_DT;
+        r.pose(v, FIXED_DT);
+        for (const [weapon, hand] of hands) {
+          const m = r.parts[weapon].matrixWorld;
+          expect(m.determinant()).toBeGreaterThan(0.25);
+          const grip = new T.Vector3().setFromMatrixPosition(m);
+          const wrist = new T.Vector3().setFromMatrixPosition(r.parts[hand].matrixWorld);
+          expect(grip.distanceTo(wrist)).toBeCloseTo(0.04, 2);
+          expect(Math.sign(m.elements[8])).toBe(weapon === 'sword' ? -1 : 1);
+        }
+      }
+    }
     g.dispose();
     r.dispose();
   });

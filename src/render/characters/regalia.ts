@@ -448,8 +448,14 @@ export function empress(b: Brush) {
       8,
       0.003,
     );
-  // A folding war fan, ribs radiating from the hand rather than the wrist.
-  b.joint = 'sword';
+  // Twin war fans. Mirror the grip transforms, not the winding of the ribs.
+  for (const joint of ['sword', 'offhand'] as const) {
+    b.joint = joint;
+    warFan(b);
+  }
+}
+
+function warFan(b: Brush) {
   for (let i = 0; i <= 12; i++) {
     const a = (i - 6) * 0.148,
       x = sin(a),

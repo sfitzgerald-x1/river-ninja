@@ -8,6 +8,7 @@ import { enemyTime, swipeTime } from './strikes';
 import { Motion } from './motion';
 import { Heavy } from './heavy';
 import { Contacts } from './contacts';
+import { strafing } from './steps';
 import { Bow, drawingBow } from './bow';
 
 const actions: Partial<Record<AnimState, string>> = {
@@ -302,7 +303,7 @@ export class Rig {
   }
   private choose(v: CharacterView, right: boolean) {
     const a = v.anim;
-    if (v.kind === 'player' && v.targetId != null && (a === 'walk' || a === 'run')) return 'Sword_Idle';
+    if (strafing(v)) return 'Sword_Idle';
     if (this.heavy && a !== 'dead' && a !== 'assassinated')
       return a === 'walk' || a === 'run' ? 'Walk_Loop' : 'Idle_Loop';
     if (a === 'rush' || (a === 'windup' && v.telegraph === 'rush'))

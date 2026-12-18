@@ -3,6 +3,15 @@ import type { CharacterView } from '../../core/contract';
 import { angleDiff, clamp, smoothstep } from '../../core/math';
 import type { Contacts } from './contacts';
 
+// A target can remain selected during a free run. Use the lateral stance
+// only outside the forward cone, never just because the HUD has a lock.
+export function strafing(v: CharacterView) {
+  if (v.kind !== 'player' || v.targetId == null || (v.anim !== 'walk' && v.anim !== 'run')) return false;
+  const { x, z } = v.vel;
+  const forward = x * Math.sin(v.yaw) + z * Math.cos(v.yaw);
+  return forward <= 0.5 * Math.hypot(x, z);
+}
+
 class Shoe {
   point = new T.Vector3();
   from = new T.Vector3();
@@ -82,7 +91,7 @@ export class CombatSteps {
       a === 'assassinate' ||
       a === 'dropLand' ||
       (a === 'throw' && speedXZ <= 9.5);
-    const locked = v.targetId != null && gait;
+    const locked = strafing(v);
     const recovering = this.active && a === 'idle';
     // Let the last airborne stride land before handing its world anchor to
     // the gait solver. No fresh strides during this short outgoing blend.

@@ -111,8 +111,10 @@ export class Disciplines {
           this.rotation.setFromAxisAngle(this.dir.set(1, 0, 0), 2.04 + 0.76 * lift),
         );
       }
-      if (fan) this.hold(handR, sword, k * 0.813, -0.747, 0.55 - 0.47 * release, 0.35, -0.48);
-      else sword.matrixWorld.makeScale(0, 0, 0);
+      if (fan) {
+        this.hold(handR, sword, k * 0.813, -0.747, 0.55 - 0.47 * release, 0.35, 0.76);
+        this.hold(handL, offhand, k * 0.813, 0.747, 0.55 - 0.47 * release, 0.35, -0.76);
+      } else sword.matrixWorld.makeScale(0, 0, 0);
     } else if (a === 'rush' || preparing || a === 'shadowStep' || a === 'portal') {
       const shadow = a === 'shadowStep' || a === 'portal';
       const plant = a === 'rush' ? (v.plantAt ?? 0) : 0;
@@ -142,14 +144,17 @@ export class Disciplines {
         0.83,
       );
     } else if (fan) {
-      if (a === 'idle')
+      if (a === 'idle') {
         contacts.solve(
           handR,
           this.point.set(-0.36, 1.145, 0.273).multiplyScalar(k),
           false,
           this.pole.set(-1, -1, -0.3),
         );
-      this.hold(handR, sword, k * 0.772, -0.84, 0.66, 0.094, 0);
+        contacts.solve(handL, this.point.set(0.37, 1.016, 0.24).multiplyScalar(k), false, this.pole.set(1, -1, -0.3));
+      }
+      this.hold(handR, sword, k * 0.772, -0.84, 0.66, 0.094, 0.33);
+      this.hold(handL, offhand, k * 0.772, 0.84, 0.37, 0.15, -0.77);
     } else if (a === 'idle') {
       // A narrow, low guard, with a hand at the hip instead of a roar.
       const ronin = v.boss === 'hollowRonin';
