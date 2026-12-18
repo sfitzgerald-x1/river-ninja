@@ -840,15 +840,39 @@ below the hilltop, cascades past the ronin's shrine, fills the pond, falls to th
 Everything outside the paths is foliage and landform (cedar, pine, maple, bamboo, ferns; outcrops, terraces, gullies).
 Close quarters, wall-kick walls, drop-in perches, vines and thickets follow the earlier rules. Path length ≈ 650 m.
 
-### 11.3 Abilities (combat; one per mini-boss, mirroring the Shogun's three masteries)
+### 11.3 Abilities (combat; one per mini-boss — the USER's design)
 
-Each has its own cooldown shown on the HUD; none costs ammo. Left hand: V, G, Z (index, index stretch, ring finger).
+User: "bandit king -> berserk (x), you gain an ink spray effect around you that shows you are enraged, you are
+invincible for 5 seconds with a 30 second cool down · Dragon empress -> fire attacks (r), you get a secondary ranged
+attack that has AoE and push back. Three charges, slower refill than shuriken. · Shadow Ronin -> warp (f), you can
+warp in the direction you push, you get up to 2 warps with a small cool down (10 seconds)" · then: "actually lets
+call warp -> phase. pressing phase while not moving, makes you invisible and undetectable for up to 5 seconds until
+you attack again. This uses your phase charge fully, while phasing in a direction to teleport only uses half a charge."
+Keys: X berserk, R fire, F phase (attack is left click; sprint is Shift held; E throws). Numbers: shared `ABILITY`.
 
-| Ability (from) | Key | What | Risk |
+| Ability (from) | Key | What | Limits |
 |---|---|---|---|
-| RUSH (Bandit King) | V, or attack while sprinting ≥ 0.4 s | 0.15 s plant, then a 7 m dash-strike in 0.22 s along the aim / lock: 18 damage, poise 30 (pierces hyper-armour), staggers blades, passes through light enemies; stops at walls and ledges | 0.4 s recovery, no i-frames; cooldown 4 s |
-| INK FIRE (Dragon Empress) | G: hold to charge, release to throw | charging lifts the player ≈ 1.2 m and roots him (0.4–1.2 s); release throws an ink-flame that bursts (radius 3 → 4.5 m, 16 → 28 damage) and leaves fire for 3 s (6 / s; enemies route around it) | a hit while charging drops him and cancels it; cooldown 8 s |
-| SHADOW STEP (Hollow Ronin) | Z | an instant 6 m step in the move direction — or behind the locked target within 9 m — through enemies and across gaps, never through solids; 0.25 s of i-frames; the next swipe within 0.6 s is a step-strike (× 1.5, heavy from behind) | needs a valid standable end point; cooldown 5 s |
+| BERSERK (Bandit King) | X | 5 s INVINCIBLE: no damage, hitstun, knockback, stagger or burn ticks — hits on him deflect; he keeps full control (attacks, dodges, parkour as normal). No damage boost. Hazards still return him to safe ground, free. | 30 s cooldown from the moment it ends |
+| FIRE (Dragon Empress) | R | a fireball (projectile 'fireBolt', 24 m/s, auto-aimed and led exactly like a shuriken) that BURSTS on the first solid, body or the ground: every hostile within 3.5 m takes 18 (+ poise 25) and is pushed 10 m/s away from the burst. Never hurts the player; leaves no burning ground. | 3 charges, one back every 7 s; 0.5 s between casts |
+| PHASE (Hollow Ronin) | F | ONE charge spent in halves. WITH the stick pushed: an instant 6 m ink-swipe teleport that way — over gaps, through enemy lines, from ground or air, 0.2 s of i-frames, speed kept; never through solids or closed gates, never into a body, hazard or beyond a survivable drop; costs HALF a charge. STANDING STILL: invisible and undetectable for up to 5 s — never seen, silent, untargetable, passes through bodies — until he attacks; costs the WHOLE charge (needs a full one). | the charge is full again 10 s after the last use |
+
+PHASE, the still form — rules:
+- ENDS on any attack (swipe, charge release, throw, fire, drop, sprint / slide attack, assassination), on taking
+  damage (area attacks and burning ground can still hit him) and on a hazard; moving, jumping, parkour, dodging and
+  Berserk do not end it. The 10 s recharge starts when it ends.
+- The attack that ends it strikes "from the shadows": × 1.5 damage and it staggers light enemies.
+- Enemies LOSE him: nothing perceives him; alert enemies search his last known position; strikes already committed
+  still swing where he was. LIGHT enemies (blade, archer, phantom, bandit) can be assassinated from behind / above
+  while he is phased, whatever their awareness; majors never.
+- BOSSES are not trivialised: a phased player is LOST, not GONE — the boss stays engaged (no reset, gate shut, no
+  poise / HP regen), strikes his last known position once with an area attack (King: flurry; Empress: fire ring;
+  Ronin: a step-strike there; Shogun: a sweep), then holds the arena centre, turning, until he reappears. The
+  Hollow Ronin's POISED evade works against the shadow strike too.
+
+"Almost equals" with the Shogun: he rushes (the player's sprint attack and warp answer it), casts fire (the player's
+fire trades with it; water and phase steps avoid it) and steps (berserk covers a mistake; phase matches his mobility).
+Bosses keep their own kits (§11.4); the Hollow Ronin's POISED evade also evades a fireball's burst only if he is the
+direct target, and berserk does not stop bosses attacking.
 
 ### 11.4 The bosses (each its own module; numbers go to shared tables after the first measured build)
 
