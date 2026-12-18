@@ -5,7 +5,6 @@ import { ThirdPersonCamera } from '../../core/camera';
 import { EventBus } from '../../core/events';
 import { v3 } from '../../core/math';
 import { InkVfx } from './index';
-import type { GroundTell } from './fireTell';
 import { Stamp } from './ink';
 
 const pos = v3(3, 2, 1);
@@ -297,7 +296,7 @@ describe('combat variety', () => {
     const { vfx, stamps, bus } = harness();
     // A wall 3 m out across the first eighth of the ring (0°–45°, +X towards +Z); open elsewhere.
     const reach = Array.from({ length: 96 }, (_, i) => (i < 12 ? 3 : 8));
-    bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6, reach } as GroundTell);
+    bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6, reach });
     const m = new T.Matrix4(), angles = () => Array.from({ length: stamps.count }, (_, i) => {
       stamps.getMatrixAt(i, m);
       return (Math.atan2(m.elements[14] - point.z, m.elements[12] - point.x) + 2 * Math.PI) % (2 * Math.PI) * 180 / Math.PI;
@@ -310,6 +309,37 @@ describe('combat variety', () => {
     vfx.update(0.64, [], 1.44); expect(angles().filter(a => a > 2 && a < 43)).not.toHaveLength(0);
     // Every drawn stamp is still on the exact ring.
     for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); expect(Math.hypot(m.elements[12], m.elements[14] + 6)).toBeCloseTo(0.8, 1); }
+  });
+  describe('fire ring reach', () => {
+    const angle = (m: T.Matrix4) => (Math.atan2(m.elements[14] - point.z, m.elements[12] - point.x) + 2 * Math.PI) % (2 * Math.PI) * 180 / Math.PI;
+    const angles = (stamps: T.InstancedMesh) => { const m = new T.Matrix4(); return Array.from({ length: stamps.count }, (_, i) => { stamps.getMatrixAt(i, m); return angle(m); }); };
+    const ring = (reach: number[], time = 0) => {
+      const { vfx, stamps, bus } = harness();
+      vfx.update(0, [], 0);
+      bus.emit('groundTell', { ownerId: 2, kind: 'fireRing', radius: 8, halfWidth: 0.8, a: point, duration: 1.6, reach, startTime: 0 });
+      vfx.update(0.016, [], time);
+      return { vfx, stamps };
+    };
+    it('darkens only the arc between the rays around one blocked ray', () => {
+      // 96 rays, only ray 2 (7.5°) blocked at 3 m: dark strictly between 3.75° and 11.25°.
+      const { stamps } = ring(Array.from({ length: 96 }, (_, i) => (i === 2 ? 3 : 8)));
+      const all = angles(stamps);
+      expect(all.filter(a => a > 4 && a < 11)).toHaveLength(0);
+      expect(all.filter(a => a > 0.5 && a < 3.75)).not.toHaveLength(0); // the clear arc before
+      expect(all.filter(a => a > 11.25 && a < 15)).not.toHaveLength(0); // and after, in the same edges
+    });
+    it('keeps the last edge live at the 47-ray seam when only ray 1 is blocked', () => {
+      const { stamps } = ring(Array.from({ length: 47 }, (_, i) => (i === 1 ? 3 : 8)));
+      const all = angles(stamps);
+      expect(all.filter(a => a > 353)).not.toHaveLength(0);
+      expect(all.filter(a => a > 0.5 && a < 15)).toHaveLength(0); // rays 0–2 bracket the blocked arcs
+    });
+    it('lights a blocked arc exactly when the ring reaches it, not a hair before', () => {
+      // Radius 8 closing over 1.6 s: 4 m at exactly 0.8 s. Wall at 4 m everywhere.
+      const wall = Array.from({ length: 96 }, () => 4);
+      expect(ring(wall, 0.8).stamps.count).toBeGreaterThan(0);
+      expect(ring(wall, 0.8 - 1e-7).stamps.count).toBe(0); // r = 4.0000005 m: no tolerance band
+    });
   });
   it('keeps a lit ring at four stamps per edge: three bands and one dragon-scale tongue', () => {
     const { vfx, stamps, bus } = harness();

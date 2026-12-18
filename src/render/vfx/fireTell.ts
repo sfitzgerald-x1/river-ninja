@@ -8,10 +8,15 @@ const up = new T.Vector3(0, 1, 0);
 const maxEdges = 48, radialSteps = 4, quarterCap = 5;
 // A straight chord's midpoint sits inside its circle. Centre each brush on the actual damage radius.
 const radialCorrection = 1 / Math.cos(Math.PI / maxEdges);
-/** `reach` (fireRing): the clear reach (m) along N rays from `a`, ray i at angle 2πi/N from +X
- * towards +Z. A ring point at radius r on a ray is live only while r <= reach. Absent: unobstructed. */
-export type GroundTell = GameEvents['groundTell'] & { startTime?: number; reach?: readonly number[] };
+type GroundTell = GameEvents['groundTell'];
 const vectors = (count: number) => Array.from({ length: count }, () => new T.Vector3());
+/** Where the ray at angle φ (from the chord's first end) crosses a chord spanning `wedge`. */
+const chord = (phi: number, wedge: number) => {
+  if (phi <= 0) return 0;
+  if (phi >= wedge) return 1;
+  const s0 = Math.sin(phi), s1 = Math.sin(wedge - phi);
+  return s0 / (s0 + s1);
+};
 
 /** A lane lights all at once after a warning. A ring is already dangerous
  * while it closes. Sample terrain only when the spell is released. */
@@ -25,8 +30,14 @@ export class FireTell {
   private normals = vectors(maxEdges);
   private diameter = 0;
   private radius = 0;
-  // Per-edge wall limit for a ring (m), from `reach` at release: an edge is drawn only inside it.
-  private limits = new Float32Array(maxEdges).fill(Infinity);
+  // The boundary as pieces in angular order, split where the wall limit changes: piece j covers
+  // t ∈ [t0, t1] of edge `edge` and is live while the ring's radius <= limit. Built at release;
+  // capacity grows only when a release brings more rays than any before.
+  private pieces = 0;
+  private pieceEdge = new Int32Array(2 * maxEdges);
+  private pieceT0 = new Float64Array(2 * maxEdges);
+  private pieceT1 = new Float64Array(2 * maxEdges);
+  private pieceLimit = new Float64Array(2 * maxEdges);
   private centre = new T.Vector3();
   // Four 2 m intervals for an 8 m ring. Interpolate height and normal along
   // each spoke without calling the allocating terrain sampler during draw.
@@ -59,7 +70,6 @@ export class FireTell {
       }
     } else {
       if (!b || !(halfWidth > 0)) return;
-      this.limits.fill(Infinity);
       const dir = this.along.subVectors(b, a).setY(0), length = dir.length();
       if (length < 0.001) return;
       this.diameter = 0;
@@ -88,26 +98,43 @@ export class FireTell {
         p.y = (support?.y ?? p.y) + 0.064;
         this.normals[i].copy(support?.normal ?? up);
       }
+      this.clip();
     }
     this.owner = e.ownerId; this.remaining = this.duration = e.duration;
     this.endTime = e.startTime === undefined ? undefined : e.startTime + e.duration;
   }
 
-  /** Reduce the mechanics' rays to one limit per edge: the nearest wall over every ray the
-   * edge spans, including the rays bracketing its two ends. Once per release. */
+  /** Split the ring at the mechanics' rays (#131): strictly between rays k and k + 1 the ring is
+   * live only while r <= min(reach[k], reach[k + 1]), and exactly on a ray while r <= reach[k].
+   * Each edge is cut where that limit changes. Once per release, never per frame. */
   private clip(reach?: readonly number[]) {
-    this.limits.fill(Infinity);
-    const n = reach?.length ?? 0;
-    if (!reach || n < 4) return;
-    const step = maxEdges / n; // edges per ray
-    for (let i = 0; i < maxEdges; i++) {
-      let limit = Infinity;
-      for (let k = Math.floor(i / step); k <= Math.ceil((i + 1) / step); k++) {
-        const r = reach[((k % n) + n) % n];
-        if (Number.isFinite(r) && r >= 0) limit = Math.min(limit, r);
-      }
-      this.limits[i] = limit;
+    this.pieces = 0;
+    const n = reach?.length ?? 0, rays = this.diameter && reach && n >= 4 ? n : 0;
+    if (this.pieceT0.length < this.edges + rays) {
+      const size = this.edges + rays + maxEdges;
+      this.pieceEdge = new Int32Array(size); this.pieceT0 = new Float64Array(size);
+      this.pieceT1 = new Float64Array(size); this.pieceLimit = new Float64Array(size);
     }
+    const clear = (k: number) => { const r = reach![k % rays]; return Number.isFinite(r) && r >= 0 ? r : Infinity; };
+    const wedge = Math.PI * 2 / this.edges;
+    for (let i = 0; i < this.edges; i++) {
+      if (!rays) { this.piece(i, 0, 1, Infinity); continue; }
+      // The ray intervals [k, k + 1) this edge overlaps, by integer bounds: no float seam at the wrap.
+      const first = Math.floor(i * rays / this.edges), last = Math.ceil((i + 1) * rays / this.edges) - 1;
+      const a0 = i * wedge, a1 = a0 + wedge;
+      for (let k = first; k <= last; k++) {
+        const from = Math.max(a0, k * Math.PI * 2 / rays), to = Math.min(a1, (k + 1) * Math.PI * 2 / rays);
+        if (to <= from) continue;
+        // A ray exactly on the edge's start is in the interval that begins there.
+        this.piece(i, chord(from - a0, wedge), chord(to - a0, wedge), Math.min(clear(k), clear(k + 1)));
+      }
+    }
+  }
+  private piece(edge: number, t0: number, t1: number, limit: number) {
+    const j = this.pieces - 1;
+    if (j >= 0 && this.pieceEdge[j] === edge && this.pieceLimit[j] === limit) { this.pieceT1[j] = t1; return; }
+    this.pieceEdge[this.pieces] = edge; this.pieceT0[this.pieces] = t0;
+    this.pieceT1[this.pieces] = t1; this.pieceLimit[this.pieces++] = limit;
   }
 
   private contract(fraction: number) {
@@ -130,32 +157,38 @@ export class FireTell {
     if (this.diameter) this.contract(this.remaining / this.duration);
     const pressure = 0.68 + t * 0.32, flash = Math.max(0, t * 5 - 4);
     this.right.set(1, 0, 0).applyQuaternion(camera.quaternion);
-    // A ring edge behind a wall stays dark until the closing ring passes inside it.
+    // A piece behind a wall stays dark until the closing ring is inside it (r <= limit, exactly).
     const ringRadius = this.diameter ? this.radius * this.remaining / this.duration : 0;
-    for (let i = 0; i < this.edges; i++) {
-      if (ringRadius > this.limits[i] + 1e-6) continue;
+    const live = (j: number) => ringRadius <= this.pieceLimit[(j + this.pieces) % this.pieces];
+    for (let j = 0; j < this.pieces; j++) {
+      if (!live(j)) continue;
+      const i = this.pieceEdge[j], t0 = this.pieceT0[j], t1 = this.pieceT1[j];
       const next = (i + 1) % this.edges, a = this.points[i], b = this.points[next];
       const axis = this.along.subVectors(b, a), len = axis.length();
       if (len < 1e-6) continue;
       axis.normalize(); this.normal.addVectors(this.normals[i], this.normals[next]);
       this.across.crossVectors(this.normal, axis).normalize();
       this.normal.crossVectors(axis, this.across);
-      this.p.lerpVectors(a, b, 0.5);
+      // Brushes overlap their live neighbours by a quarter edge for a continuous stroke, but stop
+      // at a dark one: they never paint into the shadow of a wall.
+      const lo = t0 - (live(j - 1) ? 0.24 : 0), hi = t1 + (live(j + 1) ? 0.24 : 0);
+      this.p.lerpVectors(a, b, (lo + hi) / 2);
+      const span = len * (hi - lo) / 1.48;
       const order = Math.min(i, this.edges - i - 1) * 2 / this.edges;
       const lit = this.diameter ? 1 : T.MathUtils.smoothstep(t + 0.05, order, order + 0.08);
       // The damage test is in XZ. Preserve that width on sloping ground.
       const band = this.diameter / Math.max(0.1, Math.hypot(this.across.x, this.across.z));
-      this.edge(stamps, len, band ? band + 0.14 : 0.55 * pressure, soot);
+      this.edge(stamps, span, band ? band + 0.14 : 0.55 * pressure, soot);
       this.p.y += 0.009;
-      this.edge(stamps, len, band || 0.23 + 0.13 * lit, red);
+      this.edge(stamps, span, band || 0.23 + 0.13 * lit, red);
       if (lit) {
         this.p.y += 0.009;
-        this.edge(stamps, len, (band ? band * (0.34 + 0.16 * flash) : (0.11 + 0.1 * flash) * lit), heat);
+        this.edge(stamps, span, (band ? band * (0.34 + 0.16 * flash) : (0.11 + 0.1 * flash) * lit), heat);
       }
-      // Dragon-scale flames: one tongue per edge, alternately a tall scarlet
-      // tongue and a short gold scale, all swept the same way along the boundary.
-      // They stand on the exact edge and face the camera, so they trace it even
-      // at a grazing angle. One stamp each, as before.
+      // Dragon-scale flames: one tongue per piece (one per edge when nothing is clipped),
+      // alternately a tall scarlet tongue and a short gold scale, all swept the same way
+      // along the boundary. They stand on the exact live boundary and face the camera.
+      this.p.lerpVectors(a, b, (t0 + t1) / 2); this.p.y += 0.018;
       const tall = i % 2 === 0;
       const h = (0.16 + lit * (0.17 + 0.1 * Math.sin(13 * i - t * 19) + 0.23 * flash)) * (tall ? 1 : 0.62);
       this.q.copy(camera.quaternion).multiply(this.roll.setFromAxisAngle(z, -0.55 * axis.dot(this.right)));
