@@ -1,10 +1,11 @@
 import * as T from 'three';
 import { BODY_SIZE, type CharacterKind, type CharacterView, type AnimState } from '../../core/contract';
-import { clamp, yawOf } from '../../core/math';
+import { clamp, smoothstep, yawOf } from '../../core/math';
 import { joints, type Joint } from './model';
 import type { Library } from './library';
 import { enemyTime, swipeTime } from './strikes';
 import { Motion } from './motion';
+import { Heavy } from './heavy';
 import { Contacts } from './contacts';
 import { Bow, drawingBow } from './bow';
 
@@ -102,6 +103,7 @@ export class Rig {
   private active?: T.AnimationAction;
   private pitch?: T.AnimationAction;
   private bow?: Bow;
+  private heavy?: Heavy;
   private contacts = new Contacts();
   // Blend from the last displayed local pose, including any unfinished fade.
   // Dropping the oldest mixer action on walk → run → sprint caused a one-frame snap.
@@ -188,6 +190,7 @@ export class Rig {
   constructor(
     private lib: Library,
     kind: CharacterKind,
+    variant?: CharacterView['ninjaClass'],
   ) {
     const { body, scene } = lib.instance();
     this.scene = scene;
@@ -196,7 +199,12 @@ export class Rig {
     this.boss = kind === 'shogun';
     this.scale = this.boss ? 1.325 : 0.901;
     for (const bone of body.skeleton.bones) this.nodes[bone.name] = bone;
-    if (!this.boss) this.motion = new Motion(this.nodes);
+    if (variant === 'heavy') {
+      this.scale = 1.099;
+      this.heavy = new Heavy(this.nodes);
+      this.nodes.upperarm_l.scale.setScalar(1.1);
+      this.nodes.upperarm_r.scale.setScalar(1.1);
+    } else if (!this.boss) this.motion = new Motion(this.nodes);
     this.blend = body.skeleton.bones.map((bone) => ({
       bone,
       from: new T.Quaternion(),
@@ -261,6 +269,10 @@ export class Rig {
   }
   private choose(v: CharacterView, right: boolean) {
     const a = v.anim;
+    if (this.heavy && a !== 'dead' && a !== 'assassinated')
+      return a === 'walk' || a === 'run' ? 'Walk_Loop' : 'Idle_Loop';
+    if (a === 'sit') return 'GroundSit_Idle_Loop';
+    if (a === 'standUp') return 'GroundSit_Exit';
     if (this.motion?.rolling) return 'Roll';
     if (a === 'swipe') return light[v.comboIndex % 3];
     if (a === 'wallRun' || a === 'wallJump')
@@ -317,7 +329,9 @@ export class Rig {
       a === 'thrust' ||
       a === 'bowRelease' ||
       (a === 'throw' && !layer);
-    if (a === 'leapStrike') seconds = clip.duration * (0.065 + 0.16 * p);
+    if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
+    else if (a === 'standUp') seconds = p * clip.duration;
+    else if (a === 'leapStrike') seconds = clip.duration * (0.065 + 0.16 * p);
     else if (this.contacts.clip) seconds = this.contacts.sample * clip.duration;
     else if (name.startsWith('Bow_')) {
       if (name === 'Bow_Notch') seconds = p * clip.duration;
@@ -360,7 +374,7 @@ export class Rig {
     }
     const rate = gait[name];
     if (rate) {
-      const pace = speed > 0.02 ? clamp(speed / (rate * this.scale), 0.18, 2.65) : 1;
+      const pace = speed > 0.02 ? clamp(speed / (rate * this.scale * (this.heavy ? 1.26 : 1)), 0.18, 2.65) : 1;
       this.clock = changed ? v.animTime * pace : this.clock + dt * pace;
       seconds = this.clock;
     }
@@ -486,6 +500,49 @@ export class Rig {
     const offset = this.diff.setFromMatrixPosition(sword.matrixWorld).sub(grip);
     sword.matrixWorld.setPosition(grip.setFromMatrixPosition(handR.matrixWorld).add(offset));
   }
+  // Fold the ankles across one another for agura, then open the knees
+  // back into the UAL foot plants before the hips leave the ground.
+  private seated(v: CharacterView) {
+    const fold = v.anim === 'sit' ? 1 : 1 - smoothstep(0.02, 0.33, v.animProgress);
+    if (!fold) return;
+    for (let s = -1; s <= 1; s += 2) {
+      const hand = s < 0 ? this.nodes.hand_r : this.nodes.hand_l;
+      const wrist = this.point.setFromMatrixPosition(hand.matrixWorld);
+      wrist.lerp(
+        this.diff.set(0.245 * s, 0.285, this.scene.position.z - 0.117),
+        v.anim === 'sit' ? 1 : 1 - smoothstep(0, 0.16, v.animProgress),
+      );
+      this.contacts.solve(hand, wrist, false, this.wallAxis.set(s, -0.65, 0));
+      const foot = s < 0 ? this.nodes.foot_r : this.nodes.foot_l;
+      const ankle = this.point.setFromMatrixPosition(foot.matrixWorld);
+      ankle.lerp(
+        this.diff.set(-s * 0.042, s < 0 ? 0.102 : 0.166, this.scene.position.z + (s < 0 ? 0.081 : 0.045)),
+        fold,
+      );
+      this.contacts.solve(foot, ankle, false, this.wallAxis.set(s, 0.36, 0.48));
+      foot.parent!.getWorldQuaternion(this.rot);
+      this.rotation.setFromAxisAngle(this.wallAxis.copy(up).applyQuaternion(this.rot.invert()), -s * fold * 1.54);
+      foot.quaternion.premultiply(this.rotation);
+      foot.updateMatrixWorld(true);
+    }
+  }
+  // GroundSit_Exit plants the right palm behind the hip before pushing up.
+  // Lay the katana there, edge out, then follow the socket as the palm lifts.
+  private restingBlade(v: CharacterView) {
+    const p = v.anim === 'sit' ? 0 : v.animProgress;
+    const blade = this.parts.sword.matrixWorld;
+    blade.decompose(this.point, this.rot, this.diff);
+    const take = clamp((p - 0.16) / 0.086, 0, 1);
+    this.point.lerp(this.wallAxis.set(-0.306, 0.072, this.scene.position.z - 0.444), 1 - take);
+    this.point.y = Math.max(0.072, this.point.y);
+    const draw = clamp((p - 0.382) / 0.35, 0, 1);
+    this.rotation.setFromAxisAngle(up, -0.77);
+    this.rot.slerp(this.rotation, 1 - draw * draw * (3 - 2 * draw));
+    blade.compose(this.point, this.rot, this.diff);
+    this.parts.sash.matrixWorld.makeScale(0, 0, 0);
+    // The split tails would otherwise hang through the ground under the seat.
+    if (p < 0.54) this.parts.hips.matrixWorld.makeScale(0, 0, 0);
+  }
   private blade() {
     const sword = this.parts.sword;
     sword.rotation.set(0, 0, 0);
@@ -514,6 +571,7 @@ export class Rig {
   }
   pose(v: CharacterView, dt: number) {
     this.contacts.restore();
+    this.heavy?.restore();
     this.motion?.restore(v, dt);
     this.motion?.update(v, dt);
     for (const [bone, pos] of this.restore) bone.position.copy(pos);
@@ -544,7 +602,7 @@ export class Rig {
     this.animate(v, dt, right);
     this.drawn =
       v.ninjaClass !== 'archer' &&
-      (armed.has(a) || this.boss) &&
+      (armed.has(a) || this.boss || !!this.heavy || a === 'sit' || a === 'standUp') &&
       a !== 'dead' &&
       a !== 'assassinated' &&
       !(a === 'windup' && v.telegraph === 'throw');
@@ -552,6 +610,8 @@ export class Rig {
     // Raise the leading shoulder without lifting the kicking feet clear of the water.
     if (a === 'swim') this.tilt(-0.13 * this.fade, 0.06 * this.fade);
     this.scene.position.set(0, this.boss ? 0.035 : 0, 0).add(this.contacts.offset);
+    if (a === 'sit' || a === 'standUp')
+      this.scene.position.z += 0.197 * (a === 'sit' ? 1 : 1 - smoothstep(0.31, 0.61, v.animProgress));
     if (this.boss) {
       this.scene.scale.x *= 0.79;
       this.scene.scale.z *= 0.82;
@@ -559,6 +619,10 @@ export class Rig {
     // Stow the sheath along the thigh rather than sticking out of the river.
     this.parts.sash.rotation.x = a === 'swim' ? -1.52 : -0.26;
     this.scene.updateMatrixWorld(true);
+    if (this.heavy && this.drawn) {
+      this.heavy.pose(v, this, this.contacts, this.fade);
+      return;
+    }
     if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded);
     const roll = this.motion?.rolling || a === 'dodge';
     if (roll) {
@@ -614,7 +678,9 @@ export class Rig {
     if (a === 'slide')
       for (const j of ['hips', 'thighR', 'thighL', 'armR', 'armL'] as const)
         this.parts[j].matrixWorld.makeScale(0, 0, 0);
-    if (this.drawn) this.blade();
+    if (a === 'sit' || a === 'standUp') this.seated(v);
+    if (this.drawn && (a === 'sit' || a === 'standUp')) this.restingBlade(v);
+    else if (this.drawn) this.blade();
     else this.parts.sword.matrixWorld.makeScale(0, 0, 0);
     if (v.ninjaClass === 'archer') {
       this.parts.sash.matrixWorld.makeScale(0, 0, 0);

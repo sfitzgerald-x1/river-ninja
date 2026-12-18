@@ -28,6 +28,7 @@ export const KEEP = {
     'Idle_Loop', 'Idle_LookAround_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Jog_Fwd_LeanL_Loop', 'Jog_Fwd_LeanR_Loop',
     'Sprint_Enter', 'Sprint_Loop', 'Sprint_Exit', 'Jump_Start', 'Jump_Loop', 'Jump_Land', 'BackFlip', 'Roll',
     'Dodge_Left', 'Dodge_Right', 'Crouch_Enter', 'Crouch_Idle_Loop', 'Crouch_Fwd_Loop', 'Crouch_Exit',
+    'GroundSit_Idle_Loop', 'GroundSit_Exit',
     'Climb_Enter', 'Climb_Idle_Loop', 'Climb_Up_Loop', 'Climb_Down_Loop', 'Climb_Left_Loop', 'Climb_Right_Loop',
     'Climb_Exit', 'ClimbLedge', 'Swim_Fwd_Loop', 'Swim_Idle_Loop', 'Hit_Chest', 'Hit_Head', 'Hit_Stomach',
     'Death01', 'Death02', 'Kick', 'Sword_Idle', 'Sword_Attack', 'Sword_Attack_Standing', 'Turn90_L', 'Turn90_R',
