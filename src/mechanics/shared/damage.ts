@@ -10,7 +10,7 @@
 import type { Actor, HitInfo, HitKind, HitResult, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { boxCenter, clamp, norm3 } from '../../core/math';
-import { FEEL } from './tuning';
+import { ABILITY, FEEL } from './tuning';
 
 /**
  * Mechanics-internal hit: the contract HitInfo plus poise damage. Everything built by makeHit() is one.
@@ -38,12 +38,28 @@ export interface MechanicsHitInfo extends HitInfo {
    * latched reset — test `isThrownHit`, never `kind === 'shuriken'` alone.
    */
   thrown?: boolean;
+  /** The CHARGE LEVEL of the player's Fire bolt that made this hit (direct or splash): 1 a tap, 2 / 3 held
+   *  (ABILITY.fire.levels). Absent = 1. Damage, poise and knockback already arrive as values on the hit; receivers read
+   *  the level only through `castBreakOf`. */
+  level?: 1 | 2 | 3;
 }
 
 /** The armour / guard multiplier a receiver applies to this hit: `mul`, or 1 when the hit pierces a reduction. */
 export const armourMul = (hit: HitInfo, mul: number): number => ((hit as MechanicsHitInfo).pierce && mul < 1 ? 1 : mul);
 /** True for a hit delivered by something thrown: a shuriken, or any hit marked `thrown` (the player's Fire). */
 export const isThrownHit = (hit: HitInfo): boolean => hit.kind === 'shuriken' || (hit as MechanicsHitInfo).thrown === true;
+/**
+ * A hit's weight toward a casting boss's cast-break count (the Dragon Empress, the Shogun master: `breakShurikens`
+ * thrown hits break a cast): a shuriken 1; a DIRECT Fire bolt by its charge level — ABILITY.fire.levels[level − 1]
+ * .castBreakWeight (2 / 3 / 4, so a level-3 bolt breaks a cast alone); a Fire burst's splash and any burn tick 0;
+ * everything else 0 (a drop attack breaks a cast by its own rule).
+ */
+export function castBreakOf(hit: HitInfo): number {
+  if (hit.kind === 'shuriken') return 1;
+  const h = hit as MechanicsHitInfo;
+  if (hit.kind !== 'fire' || h.thrown !== true || h.splash === true) return 0;
+  return ABILITY.fire.levels[Math.min(3, Math.max(1, h.level ?? 1)) - 1].castBreakWeight;
+}
 /** Launch speed carried by a hit (0 = none). */
 export const launchOf = (hit: HitInfo): number => (hit as MechanicsHitInfo).launch ?? 0;
 

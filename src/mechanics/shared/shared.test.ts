@@ -999,3 +999,26 @@ describe('wall-run reach (shared/wallReach.ts)', () => {
     expect(m.slot.maxFeet).toBeLessThanOrEqual(WALL_RUN_CONTAINMENT.liftCap);
   });
 });
+
+import { castBreakOf } from './damage';
+import { ABILITY as AB, EMPRESS as EMP, SHOGUN_MASTER as SM } from './tuning';
+describe('castBreakOf: one cast-break rule for casting bosses', () => {
+  const base = { attackerId: 1, damage: 10, heavy: false, pos: { x: 0, y: 0, z: 0 }, dir: { x: 0, y: 0, z: 1 }, knockback: { x: 0, y: 0, z: 0 } };
+  const hit = (o: object) => ({ ...base, ...o }) as never as import('../../core/contract').HitInfo;
+  it('a shuriken 1; a direct Fire 2 / 3 / 4 by level (absent = 1); splash, burn ticks and swords 0', () => {
+    expect(castBreakOf(hit({ kind: 'shuriken' }))).toBe(1);
+    expect(castBreakOf(hit({ kind: 'fire', thrown: true }))).toBe(AB.fire.levels[0].castBreakWeight);
+    expect(castBreakOf(hit({ kind: 'fire', thrown: true, level: 2 }))).toBe(AB.fire.levels[1].castBreakWeight);
+    expect(castBreakOf(hit({ kind: 'fire', thrown: true, level: 3 }))).toBe(AB.fire.levels[2].castBreakWeight);
+    expect(castBreakOf(hit({ kind: 'fire', thrown: true, level: 3, splash: true }))).toBe(0);
+    expect(castBreakOf(hit({ kind: 'fire' }))).toBe(0); // a burn tick: not thrown
+    expect(castBreakOf(hit({ kind: 'swipe' }))).toBe(0);
+    expect(AB.fire.levels[0].castBreakWeight).toBe(AB.fire.castBreakWeight);
+  });
+  it('a level-3 bolt breaks a cast alone; a tap never does', () => {
+    for (const need of [SM.fire.breakShurikens, EMP.levitate.breakShurikens]) {
+      expect(AB.fire.levels[2].castBreakWeight).toBeGreaterThanOrEqual(need);
+      expect(AB.fire.levels[0].castBreakWeight).toBeLessThan(need);
+    }
+  });
+});
