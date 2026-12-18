@@ -435,7 +435,7 @@ describe('mobility safety, squad, events, stealth rules', () => {
     expect(s.dashes).toBeGreaterThanOrEqual(1);
   });
 
-  it('with her two heavies: no two hits on the player from different attackers within 0.25 s (burn ticks exempt)', () => {
+  it('with her two heavies: no two hits on the player from different attackers within 0.25 s (burn ticks included: FireSpec.admit)', () => {
     const w = court({ heavies: true, playerAt: { x: 0, y: 0, z: -2 } });
     w.run(0.1);
     w.engage();

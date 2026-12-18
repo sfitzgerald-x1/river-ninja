@@ -23,7 +23,7 @@ import { bodyBox, type Body } from '../../core/physics';
 import { flightPath, solveShot, type ArrowParams } from './ballistics';
 import { hazardAt, Squad, squadFor, Steering, type SquadMember } from '../enemies';
 import { deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx } from '../shared/damage';
-import { fortOf, isEnemyActor, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type ShurikenSpec } from '../shared/enemy';
+import { fortOf, isEnemyActor, throwShuriken, type AlertReason, type BossActor, type EnemyDeps } from '../shared/enemy';
 import { fireField, type FireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
@@ -135,8 +135,6 @@ export interface EmpressDebug {
 const deg = (d: number) => (d * Math.PI) / 180;
 const BOLT: ArrowParams = { speed: EMPRESS.fan.speed, gravity: EMPRESS_AI.bolt.gravity, flatTime: EMPRESS_AI.bolt.flatTime, life: EMPRESS_AI.bolt.life };
 
-/** The fire-bolt projectile kind (ShurikenSpec.kind widens to 'fireBolt' with the shared diff; one cast until then). */
-const FIRE_BOLT = 'fireBolt' as unknown as NonNullable<ShurikenSpec['kind']>;
 
 export class EmpressActor implements BossActor {
   readonly id: number;
@@ -1172,7 +1170,7 @@ export class EmpressActor implements BossActor {
       const f = forwardFromYaw(y);
       const vel = { x: f.x * ch * BOLT.speed, y: shot.dir.y * BOLT.speed, z: f.z * ch * BOLT.speed };
       const proj = throwShuriken(ctx, this.deps.shuriken, {
-        kind: FIRE_BOLT,
+        kind: 'fireBolt',
         radius: EMPRESS_AI.bolt.radius,
         ownerId: this.id,
         faction: 'enemy',
@@ -1191,7 +1189,7 @@ export class EmpressActor implements BossActor {
 
   private boltLanded(ctx: SimContext, at: Vec3): void {
     const g = ctx.physics.groundHeight(at.x, at.z, at.y + 0.5);
-    this.fire?.ignite(ctx, { ownerId: this.id, faction: 'enemy', pos: { x: at.x, y: g.y, z: at.z }, radius: TUNE.fanPatch, duration: EMPRESS.burn, hitKind: 'enemyFire' });
+    this.fire?.ignite(ctx, { ownerId: this.id, faction: 'enemy', pos: { x: at.x, y: g.y, z: at.z }, radius: TUNE.fanPatch, duration: EMPRESS.burn, hitKind: 'enemyFire', admit: this.admitBurn });
   }
 
   ringRadius(e: RingEffect, now: number): number {
@@ -1223,7 +1221,7 @@ export class EmpressActor implements BossActor {
         }
       }
       if (r <= 0) {
-        this.fire?.ignite(ctx, { ownerId: this.id, faction: 'enemy', pos: { ...e.centre }, radius: EMPRESS_AI.ringCentrePatch, duration: EMPRESS.burn, hitKind: 'enemyFire' });
+        this.fire?.ignite(ctx, { ownerId: this.id, faction: 'enemy', pos: { ...e.centre }, radius: EMPRESS_AI.ringCentrePatch, duration: EMPRESS.burn, hitKind: 'enemyFire', admit: this.admitBurn });
         this.effects.splice(i, 1);
       }
     }
@@ -1250,7 +1248,7 @@ export class EmpressActor implements BossActor {
       const x = e.a.x + ((e.b.x - e.a.x) * i) / n;
       const z = e.a.z + ((e.b.z - e.a.z) * i) / n;
       const y = ctx.physics.groundHeight(x, z, e.a.y + 1).y;
-      this.fire?.ignite(ctx, { ownerId: this.id, faction: 'enemy', pos: { x, y, z }, radius: EMPRESS.line.halfWidth, duration: EMPRESS.burn, hitKind: 'enemyFire' });
+      this.fire?.ignite(ctx, { ownerId: this.id, faction: 'enemy', pos: { x, y, z }, radius: EMPRESS.line.halfWidth, duration: EMPRESS.burn, hitKind: 'enemyFire', admit: this.admitBurn });
     }
   }
 
@@ -1371,6 +1369,13 @@ export class EmpressActor implements BossActor {
     }
     return false;
   }
+  /**
+   * Her burning ground's admission gate (FireSpec.admit): a burn tick on the player is held (retried next step) while a
+   * squad landing — a guard's strike, her own cast or cut — is reserved within the squad's slash spacing of now, so no two
+   * hits on him land within 0.25 s across steel, bolt and burn.
+   */
+  private readonly admitBurn = (ctx: SimContext, _victim: Actor): boolean => !this.squad || this.squad.canSlash(4_000_000 + this.id, ctx.time);
+
   /** Tokens (tests / debug). */
   tokens(): { own: boolean; second: boolean } {
     return { own: this.holdsToken, second: this.secondHeld };

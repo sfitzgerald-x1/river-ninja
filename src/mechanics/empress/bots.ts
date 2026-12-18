@@ -67,6 +67,9 @@ export interface FightOptions {
   berserk?: boolean;
   /** With heavies: how many fight (1 removes the second guard from the court; a measurement for the design). */
   heavyCount?: number;
+  /** Bot strategy vs the guards: 'hunt' (v1: walk up to the nearest guard and bait it) or 'escort' (default since the
+   *  H-ESCORT footwork: leave the holding guards alone, punish a guard only right after its strike, play her). */
+  guardPlay?: 'hunt' | 'escort';
   /** MEASUREMENT ONLY (R5): ESCORT guard stats — hp 120 (a fresh Health), poise 45 at the start (the heavy refills to its
    *  own HEAVY.poise after a stagger: the module has no per-spawn override yet). */
   escort?: boolean;
@@ -405,7 +408,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     // combo — and otherwise hold 2.4–3.0 m from the nearest one, waiting for its strike to answer and punish
     const liveH = heavies.filter((h) => h.alive());
     const hOpen = liveH.filter((h) => (h.view().anim === 'recover' || h.view().anim === 'stagger') && !burningAt(h.pos)).sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
-    if (hOpen) {
+    if (hOpen && ((o.guardPlay ?? 'escort') === 'hunt' || distXZ(hOpen.pos, p.pos) < 4.5)) {
       if (distXZ(hOpen.pos, p.pos) > 1.9) return at(hOpen.pos, ['forward']);
       const hd = hOpen.debug();
       const left = hd.action === 'stagger' ? HEAVY.staggerTime - hd.actionT : (hd.attack === 'cleave' ? HEAVY.cleave.recover : hd.attack === 'thrust' ? HEAVY.thrust.recover : HEAVY.sweep.recover) - hd.actionT;
@@ -428,7 +431,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       return at(hOpen.pos, []);
     }
     holdCharge = 0;
-    if (liveH.length) {
+    if (liveH.length && (o.guardPlay ?? 'escort') === 'hunt') {
       const h = liveH.sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
       const dh = distXZ(p.pos, h.pos);
       if (dh > 3.0) {
