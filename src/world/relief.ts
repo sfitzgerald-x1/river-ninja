@@ -4754,3 +4754,92 @@ export function escarpmentArt(tc: TerrainComposer, info: ReliefInfo, water: read
     }
   return n;
 }
+
+/** One escarpment face run (World Art's anchor data for rock meshes against the face): the lip (top edge) and the
+ *  foot below it, point by point (≤ 4 m apart), with the face's height at each point. */
+export interface EscarpmentFace {
+  /** The arena whose hard line this is (its stop id). */
+  arena: string;
+  lip: [number, number, number][];
+  foot: [number, number, number][];
+  height: number[];
+}
+
+/**
+ * THE ESCARPMENTS AS DATA: for each arena's hard line, the runs of the step between its shelf (and below) and the
+ * shelves above — every upper-side vertex beside a low-side vertex, chained along the line (a run breaks where the
+ * line breaks: the stair cut, the river, a gap > 6 m), thinned to ≤ 4 m spacing. Faces under 3 m (the river's notch, a
+ * cut's floor) are left out.
+ */
+export function escarpmentFaces(terrain: TerrainData, layout: AscentLayout, info: ReliefInfo): EscarpmentFace[] {
+  const C = terrain.cols;
+  const R = terrain.rows;
+  const cs = terrain.cellSize;
+  const H = terrain.heights;
+  const arenas = layout.stops.filter((s) => s.boss && s.pad).slice(0, -1);
+  const out: EscarpmentFace[] = [];
+  const lab = (c: number, r: number) => info.shelfIndex(terrain.originX + c * cs, terrain.originZ + r * cs);
+  arenas.forEach((stop, k) => {
+    const ga = info.arenaGroups[k];
+    const pick = new Map<number, number>(); // upper vertex → its lowest low-side neighbour
+    for (let r = 1; r < R - 1; r++)
+      for (let c = 1; c < C - 1; c++) {
+        if (lab(c, r) <= ga) continue;
+        const i = r * C + c;
+        let best = -1;
+        for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          if (lab(c + dc, r + dr) > ga) continue;
+          const j = (r + dr) * C + c + dc;
+          if (best < 0 || H[j] < H[best]) best = j;
+        }
+        if (best >= 0 && H[i] - H[best] >= 3) pick.set(i, best);
+      }
+    const left = new Set(pick.keys());
+    const nb = (i: number) => {
+      const c = i % C;
+      const r = (i - c) / C;
+      const o: number[] = [];
+      for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if (dc || dr) o.push((r + dr) * C + c + dc);
+      return o;
+    };
+    while (left.size) {
+      // start a run at an end: a vertex with at most one picked neighbour (or any, for a loop)
+      let start = -1;
+      for (const i of left) if (nb(i).filter((j) => left.has(j)).length <= 1) { start = i; break; }
+      if (start < 0) start = left.values().next().value as number;
+      const run: number[] = [];
+      let cur = start;
+      while (cur >= 0) {
+        run.push(cur);
+        left.delete(cur);
+        const next = nb(cur).filter((j) => left.has(j));
+        // (prefer the edge neighbour over the diagonal: the line walks cell by cell)
+        const diag = (j: number) => (j % C !== cur % C && Math.floor(j / C) !== Math.floor(cur / C) ? 1 : 0);
+        cur = next.length ? next.sort((a, b) => diag(a) - diag(b))[0] : -1;
+      }
+      if (run.length < 3) continue;
+      const face: EscarpmentFace = { arena: stop.id, lip: [], foot: [], height: [] };
+      const at = (i: number) => [terrain.originX + (i % C) * cs, terrain.originZ + Math.floor(i / C) * cs];
+      let last = -1;
+      run.forEach((i, n) => {
+        // (≤ 4 m apart: keep a point when skipping it would leave a longer gap to the next)
+        if (last >= 0 && n !== run.length - 1) {
+          const [ax, az] = at(last);
+          const [bx, bz] = at(run[n + 1]);
+          if (Math.hypot(bx - ax, bz - az) <= 4) return;
+        }
+        last = i;
+        const j = pick.get(i)!;
+        const x = terrain.originX + (i % C) * cs;
+        const z = terrain.originZ + Math.floor(i / C) * cs;
+        const xf = terrain.originX + (j % C) * cs;
+        const zf = terrain.originZ + Math.floor(j / C) * cs;
+        face.lip.push([x, +H[i].toFixed(2), z]);
+        face.foot.push([xf, +H[j].toFixed(2), zf]);
+        face.height.push(+(H[i] - H[j]).toFixed(2));
+      });
+      out.push(face);
+    }
+  });
+  return out;
+}
