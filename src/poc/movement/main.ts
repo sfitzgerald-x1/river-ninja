@@ -133,7 +133,7 @@ pocOverlay('Movement & Parkour', [
   'Space: jump · double jump · wall jump · climb leap · mantle from a hang · long jump out of a slide',
   'Shift tap: dodge roll / air dash (i-frames) · hold Shift or X: sprint (latches while you keep moving)',
   'C or Ctrl: sneak (hold, slow) · slide (press while running) · let go of a wall / ledge',
-  'Run or jump into walls to wall-run (along or up; not on tree trunks) · jump onto a wall or tree to climb (blue-edged faces; W/S/A/D on the wall)',
+  'Jump onto a wall or tree to climb (blue-edged faces; W/S/A/D on the wall) · running into a climbable face just stops you · run into plain walls to wall-run (along or up; along climbable ones only at an angle; never on trees)',
   'Ledges: grabbed automatically, W or Space mantles, S + Space jumps away · low walls vault at speed',
   'Water: wade in the shallows · sprint onto a river to run on the water (≤ 1.6 s per trip from dry ground; Shift = air dash off it) · swim in deep water, Space jumps out — in deep water you cannot dodge: get out',
   'B: ink rig + VFX + HUD ⇄ greybox + debug HUD · F1: debug HUD · T: teleport to the next feature · G: respawn at start · H or `: hide this panel',

@@ -100,33 +100,36 @@ describe('(II) climbing starts only from the air', () => {
       expect(climbedAirborne).toBe(true);
       expect(r.events('jump').map((e) => e.kind)).toEqual(['ground']);
     });
-  it('a wall run up the fort wall ends in a wall slide, not a climb', () => {
-    const r = rig({ x: -10, y: 0, z: 138 }, { yaw: NORTH });
-    r.until(() => r.p.motor.mode === 'wallRun', { down: ['forward', 'sprint'] }, 200);
+  // (pass 5, B1: a grounded HEAD-ON sprint at a climbable face no longer wall-runs at all — see v4.test.ts; the only
+  // grounded wall run on a climbable face is a glancing run ALONG it)
+  it('a glancing wall run along the climbable cliff ends in a wall slide / fall, never a climb', () => {
+    const yaw = 0.8;
+    const r = rig({ x: 8, y: 0, z: 70 }, { yaw });
+    r.until(() => r.p.motor.mode === 'wallRun', { down: ['forward', 'sprint'], yaw }, 200);
     expect(r.p.motor.mode).toBe('wallRun');
     const seen = new Set<MotorMode>();
     r.until(() => r.p.motor.grounded, () => {
       seen.add(r.p.motor.mode);
-      return { down: ['forward', 'sprint'] };
+      return { down: ['forward', 'sprint'], yaw };
     }, 300);
-    expect(seen.has('wallSlide')).toBe(true);
     expect(seen.has('climb')).toBe(false);
   });
-  it('a wall jump off that run, then a (double) jump back onto the face, climbs — entered from air', () => {
-    const r = rig({ x: -10, y: 0, z: 138 }, { yaw: NORTH });
-    r.until(() => r.p.motor.mode === 'wallRun' && r.p.motor.modeTime > 0.2, { down: ['forward', 'sprint'] }, 200);
-    r.step({ down: ['forward', 'jump'], pressed: ['jump'] });
+  it('a wall jump off that run, then an air dash back onto the face, climbs (the wall jump made it a jumped airtime)', () => {
+    const yaw = 0.8;
+    const r = rig({ x: -20, y: 0, z: 70 }, { yaw }); // west: room along the cliff before its end
+    r.until(() => r.p.motor.mode === 'wallRun' && r.p.motor.modeTime > 0.1, { down: ['forward', 'sprint'], yaw }, 200);
+    r.step({ down: ['forward', 'jump'], pressed: ['jump'], yaw });
     expect(r.events('jump').at(-1)?.kind).toBe('wall');
-    r.until(() => r.p.body.vel.y <= 1, { down: ['forward', 'jump'] }, 60);
-    r.step({ down: ['forward', 'jump'], pressed: ['jump'] });
-    expect(r.events('jump').at(-1)?.kind).toBe('double');
+    r.run(Math.ceil(MOVE.wallJumpLock / DT) + 1, { down: ['jump'], yaw: NORTH });
+    r.step({ down: ['forward', 'jump'], pressed: ['dodge'], yaw: NORTH }); // dash straight back at the face
+    expect(r.p.motor.mode).toBe('airDash');
     let prev: MotorMode = r.p.motor.mode;
     const n = r.until(() => r.p.motor.mode === 'climb', () => {
       prev = r.p.motor.mode;
-      return { down: ['forward', 'jump'] };
+      return { down: ['forward', 'jump'], yaw: NORTH };
     }, 120);
     expect(n).toBeGreaterThan(0);
-    expect(prev).toBe('air');
+    expect(['air', 'airDash']).toContain(prev); // airborne, never wallRun / wallSlide / ground
   });
   it('falling off a ledge beside a climbable face (no jump), holding toward it, climbs after climbMinAirTime', () => {
     const level = (l: Level) => l.solids.push({ id: 960, box: box3(-20, 0, -2, -16, 3, 2), material: 'stone' }, { id: 961, box: box3(-22, 0, 3.2, -14, 10, 4.2), material: 'stone', climbable: true });

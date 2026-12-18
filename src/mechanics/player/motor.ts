@@ -5,7 +5,9 @@
 // physics.moveAndCollide moves the body by vel·dt.
 //
 // Mode overview (MotorMode → finer internal flags):
-//   ground  — run / sprint (latched) / walk / sneak / crouch; vault + wall-run + climb entries on wall contact
+//   ground  — run / sprint (latched) / walk / sneak / crouch; vault + wall-run entries on wall contact (never a climb:
+//             climbs attach only from the air — a jump-started airtime or a real fall — and head-on contact with a
+//             climbable face on the ground just stops the body)
 //   air     — jump, double jump, wall jump, coyote, buffer, apex hang, jump cut
 //   slide   — slide, long jump out, crawl (`crawling`) under low ceilings
 //   dodge / airDash — i-frame windows (the roll's tail is jump- and attack-cancellable)
@@ -20,7 +22,7 @@
 import type { AnimState, GameEvents, InputState, Level, SimContext, Solid, SurfaceKind } from '../../core/contract';
 import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec2, Vec3 } from '../../core/math';
-import { boxContainsXZ, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
+import { boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
 import { bodyBox, type Contacts, type WallContact } from '../../core/physics';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { FREE, type MotorDirective, type MotorMode, type MotorView } from '../shared/player';
@@ -252,6 +254,8 @@ export class Motor implements MotorView {
   private fallT = 0;
   /** This airtime contained a wall run: no climb until a jump (a wall run never turns into a climb by itself). */
   private runAir = false;
+  /** A jump left the ground / a wall this very step. */
+  private takeoffTick = false;
   /** Recent shoreline: the last grounded pose that was dry and hazard-free (centre of the hazard-return search). */
   shore: Vec3 = { x: 0, y: 0, z: 0 };
   /** Last checkpoint (set by the Player): a fallback of the validated return search. */
@@ -373,6 +377,9 @@ export class Motor implements MotorView {
     this.skidT = 0;
     this.footT = 0;
     this.lastImpactY = 0;
+    this.jumpAir = false;
+    this.runAir = false;
+    this.fallT = 0;
     this.vPre = { x: 0, y: 0, z: 0 };
     this.clearQueued();
     this.skimming = false;
@@ -435,6 +442,7 @@ export class Motor implements MotorView {
     this.d = d;
     const dt = ctx.dt;
     this.lastDt = dt;
+    this.takeoffTick = false;
     const prevMode = this.mode;
     this.res = { dodgeStarted: false, landImpact: 0, modeChanged: false };
     this.prepare(ctx.physics);
@@ -599,7 +607,8 @@ export class Motor implements MotorView {
    * One-time placement + ground support resolution (feet onto the ground footprint, grounded on supported ground).
    * The Player calls it BEFORE combat.update on the first update, so combat sees a grounded motor on tick one.
    */
-  prepare(ph: SimContext['physics']): void {
+  prepare(ph: SimContext['physics'], dt?: number): void {
+    if (dt !== undefined) this.lastDt = dt; // the UPCOMING step's dt: jumpBuffered projects through it (S2)
     if (this.placed) return;
     this.placed = true;
     placeOnGround(ph, this.pos, BODY_R);
@@ -956,7 +965,7 @@ export class Motor implements MotorView {
       const L = this.ledgeAhead(n, MOVE.ledgeReachUp, MOVE.swimReachDown);
       if (L && L.top < this.pos.y + this.height - MOVE.ledgeReachDown && this.tryMantle(L, k)) return;
       if (L && this.tryHang(L, k)) return;
-      if (wall.solid.climbable && this.climbableFace(n)) return this.enterClimb(n, wall.solid);
+      if (wall.solid.climbable && this.climbableFace(n, wall.solid)) return this.enterClimb(n, wall.solid);
     }
   }
 
@@ -1345,13 +1354,15 @@ export class Motor implements MotorView {
     if (up > 0) {
       // directly under a lip (a roof slab over the face): look further up for its top surface (review R-d)
       const under = !this.ctx.physics.isFree(this.bounds(this.height, { x: this.pos.x, y: this.pos.y + 0.05, z: this.pos.z }));
-      const L = this.ledgeAhead(n, under ? MOVE.overhangReach : MOVE.ledgeReachUp);
+      // look down to the knees too: a climb that attached with the body top already above a short face's top (a
+      // partial-stick jump onto a crate) must still auto-mantle, not run off the face into a wall slide (M3)
+      const L = this.ledgeAhead(n, under ? MOVE.overhangReach : MOVE.ledgeReachUp, Math.max(MOVE.ledgeReachDown, this.height - 0.4));
       if (L) {
         if (leaping && this.tryHang(L, k)) return; // a leap ends in a hang …
         if (!leaping && this.tryMantle(L, k)) return; // … plain climbing tops out on its own
       }
     }
-    if (!this.climbableFace(n)) {
+    if (!this.climbableFace(n, this.attachSolid)) {
       if (Math.abs(side) > 0.01 && Math.abs(up) < 0.01) {
         // sideways off the edge of the climbable face: stay on it
         this.pos.x = before.x;
@@ -1523,6 +1534,7 @@ export class Motor implements MotorView {
   }
   /** May this wall still grant a wall run this airtime? */
   canRunOn(s: Solid, n: Vec3): boolean {
+    if (s.tag === 'trunk') return false; // never wall-run on a tree (bamboo clumps can be wider than wallRunMinWidth)
     const width = Math.abs(n.x) > Math.abs(n.z) ? s.box.max.z - s.box.min.z : s.box.max.x - s.box.min.x;
     if (width < MOVE.wallRunMinWidth) return false; // tree trunks / posts: no wall run, sprinting in just stops you
     return !this.sameWall(s, n) || (!this.usedRan && !this.usedJumped);
@@ -1558,7 +1570,11 @@ export class Motor implements MotorView {
     return this.walls.some((w) => w.solid !== null && w.normal.x * n.x + w.normal.z * n.z > 0.9);
   }
 
-  /** Grounded wall contact: vault low obstacles, run up / along tall faces, grab climbable ones. */
+  /**
+   * Grounded wall contact: vault low obstacles, run up / along tall faces. Climbable faces are never climbed from the
+   * ground, and a head-on contact (within climbHeadOnDeg of the normal) never wall-runs them either — the body stops;
+   * a glancing sprint may still run ALONG a climbable face (never up it).
+   */
   private groundParkour(k: Ctl): boolean {
     const vin = this.vPre;
     const speed = lenXZ(vin);
@@ -1570,20 +1586,23 @@ export class Motor implements MotorView {
       const faceH = this.faceTop(n) - this.pos.y;
       if (speed >= MOVE.vaultMinSpeed && faceH <= MOVE.vaultMaxHeight && faceH > MOVE.stepHeight && this.tryVault(n, speed, k)) return true;
       if (this.attachCd > 0) continue;
+      // head-on at a climbable face on the ground: stop there (no wall run carrying the body up — user rule, B1)
+      if (w.solid.climbable && k.wishMag > 0.1 && toward / k.wishMag >= Math.cos(LOCAL.climbHeadOnDeg * DEG)) continue;
       if (faceH >= MOVE.wallMinHeight && speed >= MOVE.wallRunMinSpeed && into > 0.5 && this.canRunOn(w.solid, n)) {
         const angle = Math.atan2(into, Math.sqrt(Math.max(0, speed * speed - into * into))) / DEG;
+        if (w.solid.climbable && angle > MOVE.wallRunAlongMaxAngleDeg) continue; // climbable: only ALONG, never up
         if (angle >= MOVE.wallRunMinApproachDeg) {
           this.startWallRun(n, w.solid, vin);
           return true;
         }
       }
-      // climbable faces are NOT climbed from the ground: the body just stops against them (user rule)
     }
     return false;
   }
 
   /** User rule: a climb attaches only while airborne in an airtime that began with a jump, or after a real fall. */
   private climbAllowed(): boolean {
+    if (this.takeoffTick) return false; // never on the takeoff tick itself: a climb is entered from 'air'
     return this.jumpAir || (!this.runAir && this.fallT >= MOVE.climbMinAirTime - EPS);
   }
 
@@ -1605,7 +1624,9 @@ export class Motor implements MotorView {
     if (this.attachCd > 0) return; // just let go: nothing re-attaches yet
     const vin = this.vPre;
     const speed = lenXZ(vin);
-    for (const w of this.solidWalls()) {
+    // a corner contact reports two faces: try the one whose normal most opposes the wish (or the velocity) first
+    const walls = this.solidWalls().sort((a, b) => -dotXZ(k.wishMag > 0.1 ? k.wish : vin, a.normal) < -dotXZ(k.wishMag > 0.1 ? k.wish : vin, b.normal) ? 1 : -1);
+    for (const w of walls) {
       const n = w.normal;
       const into = -dotXZ(vin, n);
       const toward = -dotXZ(k.wish, n);
@@ -1617,7 +1638,9 @@ export class Motor implements MotorView {
       const faceH = this.faceTop(n) - this.pos.y;
       // Climbable faces (user rule + lead ruling): a jump INTO the face while holding toward it within
       // climbHeadOnDeg of its normal climbs at any speed; a glancing approach may wall-run; otherwise climb.
-      const climbable = w.solid.climbable && toward >= LOCAL.towardDot && this.climbableFace(n);
+      // "holding toward the face" is about the stick's DIRECTION (a half-stick walk on a diagonal still counts)
+      const towardDir = k.wishMag > 0.1 ? toward / k.wishMag : 0;
+      const climbable = w.solid.climbable && towardDir >= LOCAL.towardDot && this.climbableFace(n, w.solid);
       const headOn = k.wishMag > 0.1 && toward / k.wishMag >= Math.cos(LOCAL.climbHeadOnDeg * DEG);
       if (climbable && this.climbAllowed() && headOn) return this.enterClimb(n, w.solid);
       if (faceH >= MOVE.wallMinHeight && speed >= MOVE.wallRunMinSpeed && this.canRunOn(w.solid, n)) {
@@ -1675,6 +1698,7 @@ export class Motor implements MotorView {
   }
 
   private enterClimb(n: Vec3, solid: Solid | null): void {
+    if (solid) this.centreOnNarrow(n, solid);
     this.attachN = { ...n };
     this.attachSolid = solid;
     this.climbZone = false;
@@ -1690,6 +1714,19 @@ export class Motor implements MotorView {
     this.yaw = yawOf({ x: -n.x, y: 0, z: -n.z });
     this.setMode('climb');
     this.emitWallContact(n);
+  }
+
+  /** On a face narrower than the body (tree trunks), centre the attachment on it laterally — only into a free pose. */
+  private centreOnNarrow(n: Vec3, solid: Solid): void {
+    const alongX = Math.abs(n.z) > Math.abs(n.x); // the face runs along X when its normal is ±Z
+    const lo = alongX ? solid.box.min.x : solid.box.min.z;
+    const hi = alongX ? solid.box.max.x : solid.box.max.z;
+    if (hi - lo >= 2 * BODY_R + 0.1) return;
+    const c = (lo + hi) / 2;
+    const to = alongX ? { x: c, y: this.pos.y, z: this.pos.z } : { x: this.pos.x, y: this.pos.y, z: c };
+    if (!this.ctx.physics.isFree(this.bounds(this.height, to))) return;
+    this.pos.x = to.x;
+    this.pos.z = to.z;
   }
 
   private enterClimbZone(): void {
@@ -1834,7 +1871,7 @@ export class Motor implements MotorView {
   }
 
   /** Thin box just in front of the body face toward −n (depth `d`), between y0 and y1. */
-  private aheadBox(n: Vec3, d: number, y0: number, y1: number): Box3 {
+  private aheadBox(n: Vec3, d: number, y0: number, y1: number, inset = true): Box3 {
     const b = this.bounds();
     const box: Box3 = { min: { x: b.min.x, y: y0, z: b.min.z }, max: { x: b.max.x, y: y1, z: b.max.z } };
     if (n.x < -0.5) {
@@ -1851,6 +1888,7 @@ export class Motor implements MotorView {
       box.min.z = b.min.z - d;
     }
     // shrink sideways a little so a neighbouring face does not count
+    if (!inset) return box;
     if (Math.abs(n.x) > 0.5) {
       box.min.z += 0.05;
       box.max.z -= 0.05;
@@ -1876,10 +1914,17 @@ export class Motor implements MotorView {
     return top;
   }
 
-  /** Is there a climbable solid face in front of the body (toward −n) over most of its height? */
-  private climbableFace(n: Vec3): boolean {
+  /**
+   * Is there a climbable solid face in front of the body (toward −n) over most of its height? `solid` (the CONTACTED or
+   * attached solid) is authoritative: its unshrunk overlap with the probe counts, so a corner contact with a few mm of
+   * lateral overlap still climbs (review B2). The sideways inset applies only when searching for OTHER solids.
+   */
+  private climbableFace(n: Vec3, solid: Solid | null = null): boolean {
     const b = this.bounds();
-    return this.ctx.physics.querySolids(this.aheadBox(n, 0.08, b.min.y + 0.2, b.max.y - 0.1)).some((o) => o.climbable);
+    const y0 = b.min.y + 0.2;
+    const y1 = b.max.y - 0.1;
+    if (solid?.climbable && boxesOverlap(this.aheadBox(n, 0.08, y0, y1, false), solid.box)) return true;
+    return this.ctx.physics.querySolids(this.aheadBox(n, 0.08, y0, y1)).some((o) => o.climbable);
   }
 
   private inClimbZone(): boolean {
@@ -1950,6 +1995,21 @@ export class Motor implements MotorView {
       if (placed) return placed;
     }
     return null;
+  }
+
+  /**
+   * The box tested against 'deepWater' hazard zones (M4). Normally the body; while swimming or sunk in deep water (not
+   * skimming) the whole WATER COLUMN under the footprint, from the river bed up to the head — the world's hazard boxes
+   * sit well under the surface so wading above them is free, and a floating swimmer's body never reaches them.
+   */
+  hazardBox(ph: SimContext['physics']): Box3 {
+    const b = this.bounds();
+    if (this.skimming) return b;
+    const w = ph.waterAt(this.pos.x, this.pos.z);
+    const deep = !!w && w.depth >= MOVE.shallowDepth && this.pos.y < w.surfaceY - 0.02;
+    if (this.mode !== 'swim' && !deep) return b;
+    b.min.y = Math.min(b.min.y, ph.groundHeight(this.pos.x, this.pos.z, this.pos.y + 0.01).y);
+    return b;
   }
 
   /** Where a reset at `c` would place the feet (placeOnGround), if that placed pose is a safe spot; else null. */
@@ -2040,6 +2100,7 @@ export class Motor implements MotorView {
   private emitJump(kind: JumpKind): void {
     this.lastJump = kind;
     this.jumpAir = true;
+    this.takeoffTick = kind !== 'wall' || this.mode !== 'climb'; // (a climb leap stays attached)
     this.runAir = false;
     this.ctx.events.emit('jump', { id: this.id, pos: { ...this.pos }, kind });
   }

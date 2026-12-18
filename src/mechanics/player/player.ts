@@ -151,7 +151,7 @@ export class Player implements PlayerActor {
       return;
     }
     // one-time placement + ground support BEFORE combat reads the motor (first update; respawn resolves its own)
-    m.prepare(ctx.physics);
+    m.prepare(ctx.physics, ctx.dt); // also hands the motor this step's dt (MotorView.jumpBuffered projects through it)
     this.regen(dt);
     this.checkpoints(ctx);
     // 2. combat decides (not consulted while hurt: the directive is FREE)
@@ -171,7 +171,7 @@ export class Player implements PlayerActor {
     }
     // hazards: −1 pip (not during the mercy window), back to safe ground (dead only at 0 HP)
     const b = m.bounds();
-    if (ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(b, 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2) {
+    if (ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2) {
       if (this.health.invuln <= 0) {
         const r = this.health.damage(PLAYER.hazardDamage, PLAYER.hurtInvuln);
         this.regenT = 0;
