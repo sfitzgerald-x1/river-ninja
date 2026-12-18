@@ -158,7 +158,7 @@ const panel = pocOverlay('World Construction', [
   `Validator: <b>${findings.length ? `${findings.length} finding(s) — V to list` : 'valid (0 findings)'}</b>`,
   'Fly: W A S D move · mouse look (click to capture, Esc releases) · Space up · C down · hold Shift fast',
   '1–5: jump to a region (1 village · 2 river · 3 pine terraces · 4 bamboo cliffs · 5 Heron Gate) · Shift+1 / Shift+2 / Shift+3: 6 gorge · 7 plateau · 8 keep site · G: whole-valley overview (M, 6–8 also work)',
-  'Tab: walk where you look (greybox demo player on the nearest walkable spot, third-person camera, Shift / X sprint, Space jump) · Tab again: fly',
+  'Tab: walk where you look (greybox demo player on the nearest walkable spot, third-person camera, Shift / X sprint, Space jump; in the game: jump onto a wall or tree to climb it) · Tab again: fly',
   'V: validator findings · T: labels',
   'Markers: black post = player start · blue post = checkpoint · red cone = ninja (line = patrol) · gold block = shogun · yellow box = fort · orange = courtyard · green = entrance. Blue edges = climbable.',
   'URL: ?view=1…8 or G, &v=1, &walk=1, &seed=N, &clean=1 (panel hidden)',
