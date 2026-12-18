@@ -1,0 +1,799 @@
+// Validation for the ascent: the shared level rules (validateLevel, with the arena variants) plus what the run's
+// arenas, posts and paths promise — each arena's clear fight floor, drop perches and kick pairs, the Bandit King's
+// charge lanes, the Empress's water refuge, no dead-end corners in the Ronin's graveyard, level posts for the heavies,
+// archers' watch points in range and in sight, a hidden spawn, budgets. `ascentSealProblems` (tests) floods the walkable
+// ground with the arena gates closed: nothing beyond an arena is reachable but through it.
+import type { EnemySpawn, Level, Solid } from '../../core/contract';
+import { box3, boxContainsXZ, boxesOverlap, type Box3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { validateLevel, type ValidateOptions } from '../validate';
+import { arenasOf, classOfSpawn, type ArenaInfo } from './arenas';
+import { GROVES, RELIEF_OF } from './build';
+import { ASCENT, legAt, LEGS, PATH_BASE, PATH_FIXED, stop } from './layout';
+import { inCorridor } from './relief';
+import { reliefFeatures, sheerFaces } from '../relief';
+import { beyondSeal, reachClosure, type Closure, type CNode } from './closure';
+import { lineProblems } from './lines';
+import { validateWater, withFalls } from '../water';
+import { validateRocks } from '../landforms';
+
+/** Archer lookouts (src/mechanics/shared/tuning.ts ARCHER.maxRange; ≤ 8 points by ruling); chest = 0.6 × body height. */
+export const WATCH = { maxRange: 30, maxPoints: 8, chest: 1.02 } as const;
+/** Level budgets for the ascent. */
+export const ASCENT_BUDGET = { solids: 2500, decorMin: 3000 } as const;
+/** Every arena's floor rules: the clear radius (ArenaInfo), perches 2.5–8 m up, kick pairs where the boss needs them. */
+export const KICK_REQUIRED = new Set(['A1', 'A2', 'A4']);
+
+/** The arenas of THIS level (carried on it by the builder). */
+const arenas = (level: Level): ArenaInfo[] => arenasOf(level);
+
+/** Solids standing on the floor between `lo` and `hi` above it, under an x/z rect. */
+const solidsIn = (phys: PhysicsWorld, x0: number, z0: number, x1: number, z1: number, y0: number, y1: number): Solid[] => phys.querySolids(box3(x0, y0, z0, x1, y1, z1));
+
+function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  for (const A of arenas(level)) {
+    const f = level.forts.find((ff) => ff.id === A.fortId);
+    if (!f) {
+      out.push(`arena ${A.stop}: no fort ${A.fortId}`);
+      continue;
+    }
+    const c = f.courtyard;
+    const y = A.floorY;
+    const at = `arena ${A.stop} (${f.name})`;
+    // --- the largest clear circle on the floor (1 m grid of centres; nothing body-high within the radius, inside the floor)
+    const blockers = solidsIn(phys, c.min.x, c.min.z, c.max.x, c.max.z, y + 0.1, y + 1.9);
+    let best = 0;
+    for (let x = c.min.x; x <= c.max.x; x += 1)
+      for (let z = c.min.z; z <= c.max.z; z += 1) {
+        let r = Math.min(x - c.min.x, c.max.x - x, z - c.min.z, c.max.z - z);
+        for (const s of blockers) r = Math.min(r, Math.hypot(Math.max(s.box.min.x - x, 0, x - s.box.max.x), Math.max(s.box.min.z - z, 0, z - s.box.max.z)));
+        best = Math.max(best, r);
+      }
+    if (best < A.clearRadius) out.push(`${at}: the largest clear circle is ${best.toFixed(1)} m (needs ${A.clearRadius})`);
+    // --- decks: ≥ 1 raised boss-usable deck (top 2.6–4.5 m, ≥ 2 × 2 m, 3 m headroom; the hall's beams to 5 m), none
+    // within 18 m of the HARD line (the way-on seal)
+    const sealBox = f.seal?.[f.seal.length - 1];
+    const decks = A.decks.map((id) => level.solids.find((s) => s.id === id)).filter((s): s is Solid => !!s);
+    const bossDeck = (s: Solid) => {
+      const cx = (s.box.min.x + s.box.max.x) / 2;
+      const cz = (s.box.min.z + s.box.max.z) / 2;
+      return s.box.max.x - s.box.min.x >= 2 - 1e-6 && s.box.max.z - s.box.min.z >= 2 - 1e-6 && phys.isFree(box3(cx - 0.85, s.box.max.y + 0.02, cz - 0.85, cx + 0.85, s.box.max.y + 3, cz + 0.85));
+    };
+    const hi = A.roofed ? 5 : 4.5;
+    if (!A.roofed && !decks.some((s) => s.box.max.y - y >= 2.6 - 1e-6 && s.box.max.y - y <= hi + 1e-6 && bossDeck(s))) out.push(`${at}: no raised deck (top 2.6–${hi} m, ≥ 2 × 2 m, 3 m headroom)`);
+    for (const s of decks) {
+      if (s.box.max.y - y > hi + 1e-6) out.push(`${at}: deck ${s.id} stands ${(s.box.max.y - y).toFixed(1)} m (≤ ${hi})`);
+      if (!bossDeck(s)) out.push(`${at}: deck ${s.id} (${s.tag}) is not boss-usable (≥ 2 × 2 m, 3 m headroom)`);
+      if (sealBox) {
+        const d = Math.hypot(Math.max(sealBox.min.x - s.box.max.x, 0, s.box.min.x - sealBox.max.x), Math.max(sealBox.min.z - s.box.max.z, 0, s.box.min.z - sealBox.max.z));
+        if (d < 18 - 1e-6) out.push(`${at}: deck ${s.id} stands ${d.toFixed(1)} m from the hard line (the way-on seal; ≥ 18)`);
+      }
+    }
+    // --- the soft perimeter: ≤ 4 m tall
+    for (const r of A.perimeter) {
+      const cx = (r.x0 + r.x1) / 2;
+      const cz = (r.z0 + r.z1) / 2;
+      const top = Math.max(...phys.querySolids(box3(cx - 0.05, y - 5, cz - 0.05, cx + 0.05, y + 40, cz + 0.05)).map((s) => s.box.max.y), y);
+      if (top - y > 4 + 1e-6) out.push(`${at}: the perimeter at (${cx.toFixed(1)}, ${cz.toFixed(1)}) stands ${(top - y).toFixed(1)} m (a soft line ≤ 4 m)`);
+    }
+    // --- the entrance door (Fort.gate): ≥ 3 m wide, 3.2–4 m tall
+    const g = f.gate;
+    if (!g) out.push(`${at}: no entrance door (Fort.gate)`);
+    else if (Math.max(g.max.x - g.min.x, g.max.z - g.min.z) < 3 - 1e-6 || g.max.y - g.min.y < 3.2 - 1e-6 || (!A.roofed && g.max.y - g.min.y > 4 + 1e-6))
+      out.push(`${at}: the entrance door is ${Math.max(g.max.x - g.min.x, g.max.z - g.min.z).toFixed(1)} × ${(g.max.y - g.min.y).toFixed(1)} m (≥ 3 wide, 3.2–4 tall)`);
+    // --- the way on: sealed (Fort.seal: the stair-foot seal) and a shrine bell spot (arenas 1–3)
+    if (A.exit) {
+      if (!f.seal?.length) out.push(`${at}: no Fort.seal (the way-on seal)`);
+      const sh = f.shrine;
+      if (!sh) out.push(`${at}: no shrine bell spot (Fort.shrine)`);
+      else {
+        const near = phys.querySolids(box3(sh.x - 3, y + 0.1, sh.z - 3, sh.x + 3, y + 1.9, sh.z + 3)).filter((s) => Math.hypot(Math.max(s.box.min.x - sh.x, 0, sh.x - s.box.max.x), Math.max(s.box.min.z - sh.z, 0, sh.z - s.box.max.z)) < 3);
+        if (near.length) out.push(`${at}: the shrine bell is within 3 m of solid ${near[0].id} (${near[0].tag})`);
+        if (Math.abs(phys.groundHeight(sh.x, sh.z, y + 1).y - y) > 0.2) out.push(`${at}: the shrine bell is not on the arena floor`);
+        if (phys.waterAt(sh.x, sh.z)) out.push(`${at}: the shrine bell stands in water`);
+        if (!boxContainsXZ(c, sh.x, sh.z)) out.push(`${at}: the shrine bell is off the fight floor`);
+        const centre = { x: (c.min.x + c.max.x) / 2, y: y + 1.5, z: (c.min.z + c.max.z) / 2 };
+        if (!phys.lineOfSight(centre, { x: sh.x, y: y + 1.5, z: sh.z })) out.push(`${at}: the shrine bell cannot be seen from the arena's centre`);
+      }
+    }
+    // --- the boss and his squad (the modules key on these): A1 the Bandit King + bandits; A2 the Dragon Empress + two
+    // heavies IN HER group; A3 the Hollow Ronin + three phantoms in his group; A4 the Shogun
+    {
+      const boss = level.spawns.enemies.find((e) => e.id === f.bossSpawnId);
+      const want: Record<string, { cls: string; n: number } | null> = { banditKing: { cls: 'bandit', n: 1 }, dragonEmpress: { cls: 'heavy', n: 2 }, hollowRonin: { cls: 'phantom', n: 3 }, shogun: null };
+      if (!boss) out.push(`${at}: no boss spawn ${f.bossSpawnId}`);
+      else {
+        if (boss.boss !== A.boss) out.push(`${at}: the boss spawn is ${boss.boss ?? 'unset'} (needs ${A.boss})`);
+        const w = want[A.boss];
+        if (w) {
+          const pool = level.spawns.enemies.filter((e) => e.groupId === boss.groupId && e.id !== boss.id);
+          const n = pool.filter((e) => classOfSpawn(e) === w.cls).length;
+          const wrong = pool.filter((e) => classOfSpawn(e) !== w.cls);
+          if (n < w.n) out.push(`${at}: ${n} ${w.cls}(s) in the boss's group ${boss.groupId} (needs ${w.n})`);
+          if (wrong.length) out.push(`${at}: the boss's group holds ${wrong.map((e) => `${e.id} (${classOfSpawn(e)})`).join(', ')} (only ${w.cls}s)`);
+        }
+      }
+    }
+    // --- kick pairs: two facing plain faces 2.5–4 m apart, each ≥ 1.2 m wide, 4–4.5 m tall (deck blocks; the hall's pillars)
+    let pairs = 0;
+    for (const k of A.kickPairs) {
+      const L = k.lane;
+      const cx = (L.x0 + L.x1) / 2;
+      const cz = (L.z0 + L.z1) / 2;
+      const yy = y + 2;
+      const half = (k.axis === 'z' ? L.x1 - L.x0 : L.z1 - L.z0) / 2 + 0.6;
+      const d = k.axis === 'z' ? { x: 1, z: 0 } : { x: 0, z: 1 };
+      const a = phys.raycast({ x: cx, y: yy, z: cz }, { x: cx - d.x * half, y: yy, z: cz - d.z * half });
+      const b = phys.raycast({ x: cx, y: yy, z: cz }, { x: cx + d.x * half, y: yy, z: cz + d.z * half });
+      const why = (() => {
+        if (!a?.solid || !b?.solid) return 'a side has no face';
+        const w = Math.hypot(b.point.x - a.point.x, b.point.z - a.point.z);
+        if (w < 2.5 - 1e-6 || w > 4 + 1e-6) return `faces ${w.toFixed(2)} m apart (2.5–4)`;
+        for (const s of [a.solid, b.solid]) {
+          if (s.climbable) return `solid ${s.id} is climbable (kick faces are plain)`;
+          const wide = k.axis === 'z' ? s.box.max.z - s.box.min.z : s.box.max.x - s.box.min.x;
+          if (wide < 1.2 - 1e-6) return `solid ${s.id}'s face is ${wide.toFixed(2)} m wide (≥ 1.2)`;
+          if (s.box.max.y - y < 4 - 1e-6) return `solid ${s.id} is ${(s.box.max.y - y).toFixed(2)} m tall (≥ 4)`;
+          // outside the roofed hall a kick pair's blocks are decks: 4–4.5 m tall, their tops boss-usable
+          if (!A.roofed && s.box.max.y - y > 4.5 + 1e-6) return `solid ${s.id} is ${(s.box.max.y - y).toFixed(2)} m tall (a deck block ≤ 4.5)`;
+          if (!A.roofed && !A.decks.includes(s.id)) return `solid ${s.id} is not one of the arena's decks (a kick pair is the gap between two decks)`;
+        }
+        return null;
+      })();
+      if (why) out.push(`${at}: kick pair at (${cx.toFixed(1)}, ${cz.toFixed(1)}): ${why}`);
+      else pairs++;
+    }
+    if (KICK_REQUIRED.has(A.stop) && pairs < 1) out.push(`${at}: no kick pair (needs ≥ 1)`);
+    // --- the Bandit King's charge lanes: ≥ 16 m long, 2.4 m wide, clear, ending in a solid ≥ 2 m tall
+    for (const [i, l] of A.chargeLanes.entries()) {
+      const R = l.rect;
+      const len = l.axis === 'x' ? R.x1 - R.x0 : R.z1 - R.z0;
+      const wide = l.axis === 'x' ? R.z1 - R.z0 : R.x1 - R.x0;
+      const hit = solidsIn(phys, R.x0, R.z0, R.x1, R.z1, y + 0.3, y + 2.2);
+      const ex = l.axis === 'x' ? (l.end > 0 ? R.x1 : R.x0) : (R.x0 + R.x1) / 2;
+      const ez = l.axis === 'z' ? (l.end > 0 ? R.z1 : R.z0) : (R.z0 + R.z1) / 2;
+      const wall = solidsIn(phys, ex - 0.8, ez - 0.8, ex + 0.8, ez + 0.8, y + 0.5, y + 2).filter((s) => s.box.max.y >= y + 2);
+      if (len < 16 || wide < 2.4) out.push(`${at}: charge lane ${i} is ${len.toFixed(1)} × ${wide.toFixed(1)} m (≥ 16 × 2.4)`);
+      if (hit.length) out.push(`${at}: charge lane ${i} is blocked by solid ${hit[0].id} (${hit[0].tag})`);
+      if (!wall.length) out.push(`${at}: charge lane ${i} does not end in a wall`);
+    }
+    if (A.boss === 'banditKing' && A.chargeLanes.length < 2) out.push(`${at}: needs ≥ 2 charge lanes`);
+    // --- the Empress's refuge: a still, ankle-deep channel ≥ 3 m wide across her floor (fire does not burn on water)
+    if (A.boss === 'dragonEmpress') {
+      const ok = level.rivers.some(
+        (r) =>
+          r.flow === 0 &&
+          r.points.every((p) => boxContainsXZ(c, p.x, p.y)) &&
+          Math.min(...r.widths) >= 3 &&
+          r.points.every((p, i) => {
+            const depth = r.surfaceY[i] - phys.terrain.height(p.x, p.y);
+            return depth > 0.05 && depth <= 0.5;
+          }),
+      );
+      if (!ok) out.push(`${at}: no still, ankle-deep water channel ≥ 3 m wide on the floor (her fire's refuge)`);
+    }
+    // --- the Ronin's graveyard: no dead-end corner — no standable cell whose open ways (8 directions, 4 m) all lie within one 90° sector
+    if (A.boss === 'hollowRonin') {
+      let dead = 0;
+      let first = '';
+      for (let x = c.min.x + 0.5; x <= c.max.x - 0.5; x += 1)
+        for (let z = c.min.z + 0.5; z <= c.max.z - 0.5; z += 1) {
+          if (!phys.isFree(box3(x - 0.35, y + 0.4, z - 0.35, x + 0.35, y + 1.7, z + 0.35))) continue;
+          const dirs: number[] = [];
+          for (let k = 0; k < 8; k++) {
+            const ax = Math.sin((k * Math.PI) / 4);
+            const az = Math.cos((k * Math.PI) / 4);
+            const tx = x + ax * 4;
+            const tz = z + az * 4;
+            if (!boxContainsXZ(c, tx, tz) && !f.entrances.some((e) => boxContainsXZ(e, tx, tz))) continue;
+            if (!phys.raycast({ x, y: y + 1, z }, { x: tx, y: y + 1, z: tz })) dirs.push(k);
+          }
+          // a dead end: the open ways all lie within one 90° sector (a pocket you can only back out of)
+          const pocket = dirs.length === 0 || (dirs.length === 1) || (dirs.length === 2 && ((dirs[1] - dirs[0]) % 8 === 1 || (dirs[0] - dirs[1] + 8) % 8 === 1));
+          if (pocket) {
+            dead++;
+            first ||= `(${x.toFixed(1)}, ${z.toFixed(1)})`;
+          }
+        }
+      if (dead) out.push(`${at}: ${dead} dead-end cell(s), first at ${first}`);
+    }
+  }
+  return out;
+}
+
+/** A heavy's post: level ground (± 0.4 m) and nothing body-high within 4 m. */
+function heavyProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  for (const e of level.spawns.enemies) {
+    if (classOfSpawn(e) !== 'heavy') continue;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let a = 0; a < 16; a++)
+      for (const r of [1, 2, 3, 4]) {
+        const x = e.pos.x + Math.sin((a * Math.PI) / 8) * r;
+        const z = e.pos.z + Math.cos((a * Math.PI) / 8) * r;
+        const h = phys.groundHeight(x, z, e.pos.y + 0.5).y;
+        lo = Math.min(lo, h);
+        hi = Math.max(hi, h);
+      }
+    if (hi - lo > 0.4 + 1e-6) out.push(`heavy ${e.id}: ground within 4 m varies ${(hi - lo).toFixed(2)} m (≤ 0.4)`);
+    const near = phys.querySolids(box3(e.pos.x - 4, e.pos.y + 0.45, e.pos.z - 4, e.pos.x + 4, e.pos.y + 2.05, e.pos.z + 4)).filter((s) => Math.hypot(Math.max(s.box.min.x - e.pos.x, 0, e.pos.x - s.box.max.x), Math.max(s.box.min.z - e.pos.z, 0, e.pos.z - s.box.max.z)) < 4);
+    if (near.length) out.push(`heavy ${e.id}: solid ${near[0].id} (${near[0].tag}) within 4 m of its post`);
+  }
+  return out;
+}
+
+/** Archer lookouts: ≤ 8 points, each within reach (3D, from the chest) and in clear sight. */
+function watchProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  for (const e of level.spawns.enemies) {
+    if (!e.watch) continue;
+    if (e.watch.length > WATCH.maxPoints) out.push(`enemy ${e.id}: ${e.watch.length} watch points (≤ ${WATCH.maxPoints})`);
+    const chest = { x: e.pos.x, y: e.pos.y + WATCH.chest, z: e.pos.z };
+    for (const w of e.watch) {
+      const d = Math.hypot(w.x - chest.x, w.y - chest.y, w.z - chest.z);
+      if (d > WATCH.maxRange) out.push(`enemy ${e.id}: watch point (${w.x}, ${w.y}, ${w.z}) is ${d.toFixed(1)} m away (≤ ${WATCH.maxRange})`);
+      else if (!phys.lineOfSight(chest, w)) out.push(`enemy ${e.id}: no clear line to its watch point (${w.x}, ${w.y}, ${w.z})`);
+    }
+    if (classOfSpawn(e) === 'archer' && !e.watch.length) out.push(`archer ${e.id}: watches nothing`);
+    // a posted archer never leaves its post surface: it is level (± 0.1 m) over a 2 × 1.5 m area round the post
+    if (classOfSpawn(e) === 'archer') {
+      const y0 = phys.groundHeight(e.pos.x, e.pos.z, e.pos.y + 0.3).y;
+      const flat = (hx: number, hz: number) => {
+        for (let dx = -hx; dx <= hx + 1e-9; dx += 0.25)
+          for (let dz = -hz; dz <= hz + 1e-9; dz += 0.25) if (Math.abs(phys.groundHeight(e.pos.x + dx, e.pos.z + dz, y0 + 0.3).y - y0) > 0.1) return false;
+        return true;
+      };
+      if (!flat(1, 0.75) && !flat(0.75, 1)) out.push(`archer ${e.id}: its post is not a level 2 × 1.5 m surface (± 0.1 m)`);
+    }
+  }
+  for (const e of level.spawns.enemies) if (classOfSpawn(e) === 'archer' && !e.watch) out.push(`archer ${e.id}: no watch points (each guarded route has its own archer)`);
+  return out;
+}
+
+/** The declared building sites (builder group ids): every built structure belongs to one of them. */
+export const STRUCTURE_SITES: Record<number, string> = {
+  1320: 'the river crossings of the bamboo road (the plank bridge, the stepping stones, the ford)',
+  101: "the Bandit King's toll camp",
+  102: "the Dragon Empress's lantern court",
+  103: "the Hollow Ronin's sunken shrine (ruins)",
+  104: "the Shogun's hilltop temple",
+  1100: 'the path stairs and torii',
+  1101: 'the shrine alley',
+  1103: 'the avenue watch platform',
+  1104: "the temple gate archer's platform",
+  1300: 'the spawn gate',
+  1310: 'the sakura camp',
+  2001: 'the pond bridge',
+  2002: 'the pond bridge',
+  2003: 'the pond crossing',
+};
+/** Ruins may end in free (broken) wall ends. */
+const RUIN_SITES = new Set([103]);
+const STRUCTURE_TAGS = new Set(['wall', 'wall-post', 'house', 'woodshed', 'shed-roof', 'roof', 'fence', 'palisade', 'deck', 'platform', 'crate', 'plinth', 'temple-wall', 'shrine-wall', 'crimson-pavilion', 'temple-hall', 'gatepost', 'gate-door', 'gatehouse', 'gatehouse-roof', 'beam', 'pillar', 'temple-pillar', 'temple-beam', 'bridge', 'door', 'seal']);
+const WALL_TAGS = new Set(['wall', 'palisade', 'temple-wall', 'shrine-wall', 'fence']);
+
+/**
+ * NO INCOMPLETE OR STRAY STRUCTURES (cut 1A, the user: "Houses/walls should only exist if they are complete"):
+ *  - every structure solid (walls, houses, roofs, fences, palisades, decks, crates, plinths, pillars, beams, bridges,
+ *    gates — by tag or by material plaster / roof) belongs to a DECLARED SITE (its builder group), or lies inside a
+ *    fort's bounds;
+ *  - a house / shed has a roof covering its footprint;
+ *  - a wall run is terminated at both ends (against another solid or rising ground), except at a declared ruin.
+ */
+export function structureProblems(level: Level, phys: PhysicsWorld): { problems: string[]; siteless: number } {
+  const out: string[] = [];
+  const inFort = (sd: Solid) => (level.forts ?? []).some((f) => sd.box.min.x >= f.bounds.min.x - 0.5 && sd.box.max.x <= f.bounds.max.x + 0.5 && sd.box.min.z >= f.bounds.min.z - 0.5 && sd.box.max.z <= f.bounds.max.z + 0.5);
+  const isStructure = (sd: Solid) => STRUCTURE_TAGS.has(sd.tag ?? '') || sd.material === 'plaster' || sd.material === 'roof';
+  let siteless = 0;
+  for (const sd of level.solids) {
+    if (!isStructure(sd)) continue;
+    if ((sd.group !== undefined && STRUCTURE_SITES[sd.group]) || inFort(sd)) continue;
+    siteless++;
+    if (out.length < 8) out.push(`structure solid ${sd.id} (${sd.tag ?? sd.material}) at (${((sd.box.min.x + sd.box.max.x) / 2).toFixed(1)}, ${((sd.box.min.z + sd.box.max.z) / 2).toFixed(1)}): belongs to no declared site`);
+  }
+  for (const sd of level.solids) {
+    if (sd.tag !== 'house' && sd.tag !== 'woodshed') continue;
+    const roof = level.solids.some((r) => r.material === 'roof' && r.box.min.y >= sd.box.max.y - 0.6 && r.box.min.x <= sd.box.min.x + 0.05 && r.box.max.x >= sd.box.max.x - 0.05 && r.box.min.z <= sd.box.min.z + 0.05 && r.box.max.z >= sd.box.max.z - 0.05);
+    if (!roof) out.push(`house ${sd.id}: no roof over its footprint`);
+  }
+  const ends: string[] = [];
+  for (const sd of level.solids) {
+    if (!WALL_TAGS.has(sd.tag ?? '') || (sd.group !== undefined && RUIN_SITES.has(sd.group))) continue;
+    const b = sd.box;
+    const alongX = b.max.x - b.min.x >= b.max.z - b.min.z;
+    const y = (b.min.y + b.max.y) / 2;
+    const probes = alongX
+      ? [{ x: b.min.x - 0.3, z: (b.min.z + b.max.z) / 2 }, { x: b.max.x + 0.3, z: (b.min.z + b.max.z) / 2 }]
+      : [{ x: (b.min.x + b.max.x) / 2, z: b.min.z - 0.3 }, { x: (b.min.x + b.max.x) / 2, z: b.max.z + 0.3 }];
+    const inner = alongX
+      ? [{ x: b.min.x + 0.2, z: (b.min.z + b.max.z) / 2 }, { x: b.max.x - 0.2, z: (b.min.z + b.max.z) / 2 }]
+      : [{ x: (b.min.x + b.max.x) / 2, z: b.min.z + 0.2 }, { x: (b.min.x + b.max.x) / 2, z: b.max.z - 0.2 }];
+    for (const [i, q] of probes.entries()) {
+      const covers = (o: Solid, p: { x: number; z: number }) => o.id !== sd.id && p.x >= o.box.min.x - 0.05 && p.x <= o.box.max.x + 0.05 && p.z >= o.box.min.z - 0.05 && p.z <= o.box.max.z + 0.05 && o.box.max.y >= y && o.box.min.y <= y;
+      // terminated: by another solid beyond the end, by rising ground, or by an end post standing over the end
+      const solid = level.solids.some((o) => covers(o, q) || (o.tag === 'wall-post' && covers(o, inner[i])));
+      if (!solid && phys.terrainHeight(q.x, q.z) < y) ends.push(`wall ${sd.id} (${sd.tag}) at (${((b.min.x + b.max.x) / 2).toFixed(1)}, ${((b.min.z + b.max.z) / 2).toFixed(1)}): a free end at (${q.x.toFixed(1)}, ${q.z.toFixed(1)})`);
+    }
+  }
+  out.push(...ends.slice(0, 10));
+  if (ends.length > 10) out.push(`… ${ends.length - 10} more free wall ends`);
+  return { problems: out, siteless };
+}
+
+/** The solids that are walkable floors of their site (decor and sitters may rest on them): seat logs, decks, bridges,
+ *  lantern plinths, stair treads. Tree trunks, boughs, rocks and crates are not. */
+export const FLOOR_TAGS = new Set(['seat', 'platform', 'bridge', 'plinth', 'deck', 'temple-step', 'gatehouse-roof']);
+/** True when a declared floor's top lies within `tol` of y under (x, z) (and nothing else is the support). */
+function onDeclaredFloor(level: Level, x: number, z: number, y: number, tol: number): boolean {
+  return level.solids.some((sd) => FLOOR_TAGS.has(sd.tag ?? '') && x >= sd.box.min.x - 0.05 && x <= sd.box.max.x + 0.05 && z >= sd.box.min.z - 0.05 && z <= sd.box.max.z + 0.05 && Math.abs(sd.box.max.y - y) <= tol);
+}
+/** Kinds of decor that REST on something (never hang or float): fires, lanterns, tents, route banners and chalk. */
+const RESTING = (d: { kind: string; tag?: string }) => (d.kind === 'campfire' && d.tag !== 'brazier') /* a brazier is a bowl on its own legs */ || d.kind === 'lantern' || d.kind === 'stoneLantern' || (d.kind === 'routeMarker' && d.tag !== 'flags') || (d.kind === 'house' && d.tag === 'bandit-tent');
+
+/** Resting decor sits on the terrain or on a declared floor of its site (|y − support| ≤ 0.1 m) — never on a tree's
+ *  trunk or bough, a rock, a crate, or anything else above the ground. */
+export function restingProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  for (const d of level.decor) {
+    if (!RESTING(d)) continue;
+    const t = phys.terrainHeight(d.pos.x, d.pos.z);
+    const onGround = Math.abs(d.pos.y - t) <= 0.1;
+    if (onGround || onDeclaredFloor(level, d.pos.x, d.pos.z, d.pos.y, 0.1)) continue;
+    const under = level.solids.find((sd) => d.pos.x >= sd.box.min.x - 0.05 && d.pos.x <= sd.box.max.x + 0.05 && d.pos.z >= sd.box.min.z - 0.05 && d.pos.z <= sd.box.max.z + 0.05 && Math.abs(sd.box.max.y - d.pos.y) <= 0.1);
+    if (out.length < 8) out.push(`decor ${d.id} (${d.kind}${d.tag ? ` ${d.tag}` : ''}) at (${d.pos.x.toFixed(1)}, ${d.pos.y.toFixed(2)}, ${d.pos.z.toFixed(1)}): ${under ? `rests on solid ${under.id} (${under.tag ?? under.material}) — not a floor` : `floats ${(d.pos.y - t).toFixed(2)} m over the terrain`}`);
+  }
+  return out;
+}
+
+/** (Superseded in validateAscent by the terrain coder's `validateWater`; kept for its tests.) The river never folds: every flowing reach descends (never rising downstream) at ≤ 10° per segment, and every
+ *  height change between consecutive reaches is exactly one `Fall` (lip at the upper reach's end, foot at the lower's
+ *  start). */
+export function riverProblems(level: Level): string[] {
+  const out: string[] = [];
+  const reaches = level.rivers.filter((r) => r.flow > 0);
+  const falls = ((level as Level & { falls?: { lip: { x: number; y: number; z: number }; foot: { x: number; y: number; z: number } }[] }).falls ?? []);
+  for (const [ri, r] of reaches.entries())
+    for (let k = 1; k < r.points.length; k++) {
+      const run = Math.hypot(r.points[k].x - r.points[k - 1].x, r.points[k].y - r.points[k - 1].y);
+      const dy = r.surfaceY[k] - r.surfaceY[k - 1];
+      const deg = (Math.atan2(Math.abs(dy), run) * 180) / Math.PI;
+      if (dy > 1e-6 || deg > 10 + 1e-6) out.push(`river reach ${ri} segment ${k} at (${r.points[k].x.toFixed(1)}, ${r.points[k].y.toFixed(1)}): ${dy > 0 ? 'rises downstream' : `drops at ${deg.toFixed(1)}°`} (≤ 10°, a fall is its own record)`);
+    }
+  for (let i = 1; i < reaches.length; i++) {
+    const a = reaches[i - 1];
+    const b = reaches[i];
+    const ya = a.surfaceY[a.surfaceY.length - 1];
+    const yb = b.surfaceY[0];
+    const pa = a.points[a.points.length - 1];
+    const pb = b.points[0];
+    if (Math.abs(ya - yb) < 0.05) continue;
+    const n = falls.filter((f) => Math.hypot(f.lip.x - pa.x, f.lip.z - pa.y) < 8 && Math.hypot(f.foot.x - pb.x, f.foot.z - pb.y) < 8).length;
+    if (n !== 1) out.push(`river: reaches ${i - 1} → ${i} change height ${(ya - yb).toFixed(1)} m at (${pa.x.toFixed(1)}, ${pa.y.toFixed(1)}) with ${n} falls (exactly one)`);
+  }
+  return out;
+}
+
+/** The paths already rounded and meandered (cut 1A-2: leg 1); the rest follow cut by cut. */
+export const ROUNDED_PATHS = ['grove', 'toll-road', 'A1-floor'];
+/** ROUNDED, MEANDERING PATHS: at every interior point the heading changes ≤ 15° and the turn radius is ≥ 8 m on roads
+ *  (≥ 3.6 m wide) / 5 m on narrower paths; points ≤ 2 m apart on curves (≤ 6 m on straights); and the path actually
+ *  meanders about its control spline (lateral deviation: standard deviation ≥ 0.25 m, maximum ≤ 1.6 m). */
+export function pathShapeProblems(paths = ASCENT.paths.filter((p) => ROUNDED_PATHS.includes(p.id)), base = PATH_BASE, fixed = PATH_FIXED): string[] {
+  const out: string[] = [];
+  for (const p of paths) {
+    const P = p.points;
+    const minR = p.width >= 3.6 ? 8 : 5;
+    for (let k = 1; k < P.length; k++) {
+      const seg = Math.hypot(P[k][0] - P[k - 1][0], P[k][2] - P[k - 1][2]);
+      if (k + 1 < P.length) {
+        const h1 = Math.atan2(P[k][0] - P[k - 1][0], P[k][2] - P[k - 1][2]);
+        const h2 = Math.atan2(P[k + 1][0] - P[k][0], P[k + 1][2] - P[k][2]);
+        let d = Math.abs(h2 - h1);
+        if (d > Math.PI) d = 2 * Math.PI - d;
+        const seg2 = Math.hypot(P[k + 1][0] - P[k][0], P[k + 1][2] - P[k][2]);
+        const R = d < 1e-9 ? Infinity : (seg + seg2) / 2 / d;
+        if ((d * 180) / Math.PI > 15 + 1e-6 || R < minR - 1e-6) out.push(`path '${p.id}' at (${P[k][0]}, ${P[k][2]}): turns ${((d * 180) / Math.PI).toFixed(1)}° (radius ${R.toFixed(1)} m; ≤ 15°, ≥ ${minR} m)`);
+        if (d > (1 * Math.PI) / 180 && seg > 2.05) out.push(`path '${p.id}' at (${P[k][0]}, ${P[k][2]}): ${seg.toFixed(1)} m between points on a curve (≤ 2)`);
+      }
+      if (seg > 6.05) out.push(`path '${p.id}' at (${P[k][0]}, ${P[k][2]}): ${seg.toFixed(1)} m between points (≤ 6)`);
+    }
+    const b = base[p.id];
+    if (b && b.length >= 2) {
+      // lateral deviation from the base spline, measured away from the fixed features (± 6 m fade)
+      const arc: number[] = [0];
+      for (let k = 1; k < b.length; k++) arc.push(arc[k - 1] + Math.hypot(b[k][0] - b[k - 1][0], b[k][2] - b[k - 1][2]));
+      const held = (sArc: number) => (fixed[p.id] ?? []).some(([a, c]) => sArc > a - 6 && sArc < c + 6);
+      const dev: number[] = [];
+      let maxAll = 0;
+      for (const [x, , z] of P) {
+        let best = Infinity;
+        let bs = 0;
+        for (let k = 1; k < b.length; k++) {
+          const dx = b[k][0] - b[k - 1][0];
+          const dz = b[k][2] - b[k - 1][2];
+          const t = Math.max(0, Math.min(1, ((x - b[k - 1][0]) * dx + (z - b[k - 1][2]) * dz) / (dx * dx + dz * dz || 1)));
+          const d = Math.hypot(b[k - 1][0] + dx * t - x, b[k - 1][2] + dz * t - z);
+          if (d < best) (best = d), (bs = arc[k - 1] + t * (arc[k] - arc[k - 1]));
+        }
+        maxAll = Math.max(maxAll, best);
+        if (!held(bs)) dev.push(best);
+      }
+      if (dev.length === 0) dev.push(0);
+      const mean = dev.reduce((a, v) => a + v, 0) / dev.length;
+      const sd = Math.sqrt(dev.reduce((a, v) => a + (v - mean) ** 2, 0) / dev.length + mean * mean);
+      const max = maxAll;
+      if (sd < 0.25) out.push(`path '${p.id}': wanders ${sd.toFixed(2)} m (rms) from its spline — it should meander (≥ 0.25)`);
+      if (max > 1.6) out.push(`path '${p.id}': wanders up to ${max.toFixed(2)} m from its spline (≤ 1.6)`);
+    }
+  }
+  return out.slice(0, 12);
+}
+
+/** DEBUG STARTS: a section beyond a sealed arena skips that arena's boss — `skip` ≥ the bosses behind it (its leg's
+ *  index); and the beats are all there (spawn, ambushes, crossings, glade, reveal, every arena entry, every later leg's
+ *  start, every line's start, every cache). */
+export function sectionProblems(level: Level): string[] {
+  const out: string[] = [];
+  const secs = level.sections ?? [];
+  for (const sc of secs) {
+    const leg = legAt(sc.pos.x, sc.pos.z);
+    const need = leg ? LEGS.indexOf(leg) : 0;
+    if ((sc.skip ?? 0) < need) out.push(`section '${sc.id}' at (${sc.pos.x.toFixed(1)}, ${sc.pos.z.toFixed(1)}): on ${leg!.id}, behind ${need} sealed arena(s), but skip ${sc.skip ?? 0}`);
+  }
+  const ids = new Set(secs.map((q) => q.id));
+  const want = ['spawn', 'bridge', 'stones', 'ford', 'glade', 'reveal', 'A1-entry', 'A2-entry', 'A3-entry', 'A4-entry', 'leg-2', 'leg-3', 'leg-4', ...(level.routes ?? []).map((r) => `line-${r.id}`), ...(level.pickups ?? []).map((p) => `cache-${p.id}`)];
+  for (const groupId of new Set(level.spawns.enemies.filter((e) => (e as { ambush?: unknown }).ambush).map((e) => e.groupId))) want.push(`ambush-${groupId}`);
+  for (const id of want) if (!ids.has(id)) out.push(`section '${id}': missing (a debug start for every beat)`);
+  return out;
+}
+
+/** THE CARVED VALLEY (the terrain coder's rule): no face steeper than 70° and taller than 4 m outside its declared
+ *  features (the falls, the slot ravine, the river's gorge at the gate, the temple rock). */
+export function reliefShapeProblems(level: Level): string[] {
+  const info = RELIEF_OF.get(level);
+  if (!info) return [];
+  // (the whole map, the terrain's declared features exempt; faces within 4 m of the level's bounds are outside the
+  // playable world)
+  const B = level.bounds;
+  const faces = sheerFaces(level, reliefFeatures(info).inFeature).filter((f) => f.x > B.min.x + 4 && f.x < B.max.x - 4 && f.z > B.min.z + 4 && f.z < B.max.z - 4);
+  return faces.slice(0, 6).map((f) => `relief: a sheer face ${f.h.toFixed(1)} m tall at (${f.x.toFixed(1)}, ${f.z.toFixed(1)}) outside the declared cliffs (> 70°, > 4 m)`).concat(faces.length > 6 ? [`relief: … ${faces.length - 6} more sheer faces`] : []);
+}
+
+/** THE SEASONS BY LEG: every tree decor (and its trunk) is one its leg allows; tree trunks are plain cylinders — never
+ *  climbable — reaching above 2.2 m (no step to stand on). */
+export function legProblems(level: Level): { problems: string[]; table: Record<string, Record<string, number>> } {
+  const out: string[] = [];
+  const table: Record<string, Record<string, number>> = {};
+  const TREES = new Set(['pine', 'maple', 'blossom', 'bamboo']);
+  let bad = 0;
+  // (the slope forest is planted by the terrain coder's leg rule — the legs end at each boss arena's north edge — so it
+  // is checked by that rule)
+  const legEnds = ASCENT.stops.filter((q) => q.boss && q.pad).map((q) => q.pad!.z1).sort((p, q) => p - q);
+  const legByZ = (z: number) => LEGS[Math.min(LEGS.length - 1, legEnds.filter((e) => z > e).length)];
+  for (const d of level.decor) {
+    if (!TREES.has(d.kind)) continue;
+    const leg = d.tag?.startsWith('slope') ? legByZ(d.pos.z) : legAt(d.pos.x, d.pos.z);
+    if (!leg) continue;
+    const key = `${d.kind}${d.tag ? `/${d.tag}` : ''}`;
+    (table[leg.id] ??= {})[key] = (table[leg.id][key] ?? 0) + 1;
+    // (the slide band's slope forest, tag 'slope…', is the terrain coder's: its kind must still be the leg's)
+    const slope = d.tag?.startsWith('slope');
+    // (a slope tree within 1.5 m of a leg's end may be either leg's: the planter jitters its point after choosing)
+    const okSlope = slope && [-1.5, 0, 1.5].some((dz) => legByZ(d.pos.z + dz).trees.some((t) => t.kind === d.kind));
+    if (!okSlope && !leg.trees.some((t) => t.kind === d.kind && (slope || (t.tag ?? undefined) === (d.tag ?? undefined))) && bad++ < 8) out.push(`${leg.id} (${leg.season}): a ${key} at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}) — this leg allows ${leg.trees.map((t) => t.kind + (t.tag ? `/${t.tag}` : '')).join(', ')}`);
+  }
+  if (bad > 8) out.push(`… ${bad - 8} more trees out of season`);
+  for (const sd of level.solids) {
+    if (sd.tag !== 'trunk') continue;
+    if (sd.climbable) out.push(`tree trunk ${sd.id} at (${((sd.box.min.x + sd.box.max.x) / 2).toFixed(1)}, ${((sd.box.min.z + sd.box.max.z) / 2).toFixed(1)}): climbable (trees are for looks)`);
+  }
+  return { problems: out.slice(0, 16), table };
+}
+
+/** A campfire stands on the terrain (± 0.1 m), never on a solid (a branch, a deck) — and never under ≤ 2 m of one. */
+export function campfireProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  for (const d of level.decor) {
+    if (d.kind !== 'campfire' || d.tag === 'brazier') continue;
+    const t = phys.terrainHeight(d.pos.x, d.pos.z);
+    if (Math.abs(d.pos.y - t) > 0.1) out.push(`campfire ${d.id} at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}): y ${d.pos.y.toFixed(2)} is not on the terrain (${t.toFixed(2)})`);
+    const over = level.solids.find((sd) => d.pos.x > sd.box.min.x - 0.3 && d.pos.x < sd.box.max.x + 0.3 && d.pos.z > sd.box.min.z - 0.3 && d.pos.z < sd.box.max.z + 0.3 && sd.box.max.y > t - 0.05 && sd.box.min.y < t + 2);
+    if (over) out.push(`campfire ${d.id}: solid ${over.id} (${over.tag ?? over.material}) on or just above it`);
+  }
+  return out;
+}
+
+/** No ground cover on a path: grass, reeds, bamboo, trees and loose rocks (not the path-edge stones) keep their centres
+ *  outside every main path's width. */
+export function pathCoverProblems(level: Level): string[] {
+  const kinds = new Set(['grass', 'reeds', 'bamboo', 'rock', 'pine', 'blossom', 'maple']);
+  const out: string[] = [];
+  const paths = (level.paths ?? []).filter((p) => p.main);
+  for (const d of level.decor) {
+    if (!kinds.has(d.kind) || d.tag === 'path-edge' || d.tag === 'great-tree') continue;
+    for (const p of paths) {
+      let best = Infinity;
+      for (let k = 1; k < p.points.length; k++) {
+        const a = p.points[k - 1];
+        const b = p.points[k];
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const L2 = dx * dx + dz * dz || 1;
+        const t = Math.max(0, Math.min(1, ((d.pos.x - a.x) * dx + (d.pos.z - a.z) * dz) / L2));
+        best = Math.min(best, Math.hypot(a.x + dx * t - d.pos.x, a.z + dz * t - d.pos.z));
+      }
+      if (best < p.width / 2) {
+        if (out.length < 8) out.push(`decor ${d.id} (${d.kind}) at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}): on the path '${p.id}' (${best.toFixed(2)} m from its centre line)`);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** No enemy sees the spawn: it sees the player's chest when it is within 30 m, the line from its eye is clear and the
+ *  spawn lies inside its forward view (± 60° of its facing; anything within 8 m counts as seen whatever the facing) —
+ *  the grove's first scout stands in the opening frame with his back to the player. */
+function spawnProblems(level: Level, phys: PhysicsWorld): string[] {
+  const p = level.spawns.player;
+  const chest = { x: p.x, y: p.y + 1.2, z: p.z };
+  const out = level.spawns.enemies
+    .filter((e: EnemySpawn) => {
+      const eye = { x: e.pos.x, y: e.pos.y + 1.55, z: e.pos.z };
+      const d = Math.hypot(eye.x - chest.x, eye.y - chest.y, eye.z - chest.z);
+      if (d > 30 || !phys.lineOfSight(eye, chest)) return false;
+      if (d <= 8) return true;
+      const off = Math.abs(Math.atan2(Math.sin(Math.atan2(chest.x - eye.x, chest.z - eye.z) - e.yaw), Math.cos(Math.atan2(chest.x - eye.x, chest.z - eye.z) - e.yaw)));
+      return off <= Math.PI / 3;
+    })
+    .map((e) => `enemy ${e.id}: sees the spawn`);
+  // ground posts (everyone but archers and bosses; sitters always) stand on the terrain or on a DECLARED floor of their
+  // site (a seat log, a deck, a bridge…): within 0.12 m of it
+  for (const e of level.spawns.enemies) {
+    if (e.kind === 'shogun' || (classOfSpawn(e) === 'archer' && e.rest !== 'sit')) continue;
+    const t = phys.terrain.height(e.pos.x, e.pos.z);
+    if (onDeclaredFloor(level, e.pos.x, e.pos.z, e.pos.y, 0.12)) continue;
+    if (e.pos.y - t > 0.12 + 1e-6) out.push(`enemy ${e.id}${e.rest === 'sit' ? ' (sitting)' : ''}: stands ${(e.pos.y - t).toFixed(2)} m over the terrain at (${e.pos.x.toFixed(1)}, ${e.pos.z.toFixed(1)}) — a ground post is on the ground`);
+  }
+  // fire never on water
+  for (const d of level.decor) if (d.kind === 'campfire' && d.tag !== 'brazier' && phys.waterAt(d.pos.x, d.pos.z)) out.push(`decor ${d.id} (campfire) at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}): a fire on water`);
+  // no hazard zone on or within 3 m of the main path
+  const hz = level.zones.filter((z) => z.kind === 'deepWater' || z.kind === 'killVolume');
+  for (const path of ASCENT.paths)
+    for (let k = 1; k < path.points.length; k++) {
+      const [ax, ay, az] = path.points[k - 1];
+      const [bx, by, bz] = path.points[k];
+      const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az)));
+      for (let i = 0; i <= n; i++) {
+        const x = ax + ((bx - ax) * i) / n;
+        const z = az + ((bz - az) * i) / n;
+        const y = ay + ((by - ay) * i) / n;
+        const z0 = hz.find((h) => h.box.max.y > y - 6 && h.box.min.y < y + 3 && Math.hypot(Math.max(h.box.min.x - x, 0, x - h.box.max.x), Math.max(h.box.min.z - z, 0, z - h.box.max.z)) < 3 + path.width / 2);
+        if (z0) {
+          out.push(`path ${path.id}: a ${z0.kind} zone ${z0.id} within 3 m at (${x.toFixed(1)}, ${z.toFixed(1)})`);
+          i = n + 1;
+          k = path.points.length;
+        }
+      }
+    }
+  return out;
+}
+
+/**
+ * THE REACH CLOSURE per open arena (closure.ts; plan §11.2a): from the arena's floor and its approach, every surface the
+ * motor can stand on, relaying. (1) With the seals closed — the entrance closed and open — nothing on the way on past
+ * the seal (the HARD line) is reached. (2) Every reached top on the pad is cover (≤ 0.6 m), a deck (≤ 4.5 m) or a soft
+ * perimeter wall top (≤ 4 m); within 18 m of the pad nothing reached stands > 4.5 m over the floor. Returns the problems
+ * and a row per arena: the highest reached top on the pad (m over the floor) and the hard line's margin (the seal's top
+ * over the highest surface reached within 18 m of it).
+ */
+export function ascentClosure(level: Level): { problems: string[]; table: { arena: string; highestOnPad: number; hardMargin: number; reached: number }[] } {
+  const problems: string[] = [];
+  const table: { arena: string; highestOnPad: number; hardMargin: number; reached: number }[] = [];
+  for (const A of arenas(level)) {
+    const f = level.forts.find((ff) => ff.id === A.fortId);
+    if (!f || A.roofed || !f.seal?.length) continue;
+    const seal = f.seal[f.seal.length - 1];
+    const at = `arena ${A.stop}`;
+    const pad = stop(A.stop).pad!;
+    const probes = beyondSeal(seal);
+    const xs = [pad.x0, pad.x1, seal.min.x, seal.max.x, ...probes.map((p) => p.x)];
+    const zs = [pad.z0, pad.z1, seal.min.z, seal.max.z, ...probes.map((p) => p.z)];
+    const dom = { x0: Math.min(...xs) - 22, z0: Math.min(...zs) - 22, x1: Math.max(...xs) + 22, z1: Math.max(...zs) + 22 };
+    const c = f.courtyard;
+    const starts = [
+      { x: (c.min.x + c.max.x) / 2 + 3, z: (c.min.z + c.max.z) / 2 + 3, y: A.floorY },
+      { x: A.entry[0], z: A.entry[1], y: A.floorY },
+    ];
+    let lastClosure: Closure | null = null;
+    for (const open of [false, true]) {
+      const cl = reachClosure(level, dom, starts, [...(open || !f.gate ? [] : [f.gate]), ...f.seal]);
+      lastClosure = cl;
+      for (const p of probes) {
+        const hit = cl.reachedIn({ x0: p.x - 1.5, z0: p.z - 1.5, x1: p.x + 1.5, z1: p.z + 1.5 }).find((n) => n.y >= p.y - 2);
+        if (hit) {
+          problems.push(`${at}: the reach closure crosses the HARD line (entrance ${open ? 'open' : 'closed'}): the way on at (${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)}) is reached via ${cl.chain(cl.nodes.indexOf(hit)).join(' → ')}`);
+          break;
+        }
+      }
+    }
+    const cl = lastClosure!;
+    const y = A.floorY;
+    const near = { x0: pad.x0 - 18, z0: pad.z0 - 18, x1: pad.x1 + 18, z1: pad.z1 + 18 };
+    const onPad = (n: CNode) => n.x >= pad.x0 && n.x <= pad.x1 && n.z >= pad.z0 && n.z <= pad.z1;
+    const onPerim = (s: Solid) => A.perimeter.some((r) => Math.abs(s.box.min.x - r.x0) < 1e-3 && Math.abs(s.box.max.x - r.x1) < 1e-3 && Math.abs(s.box.min.z - r.z0) < 1e-3 && Math.abs(s.box.max.z - r.z1) < 1e-3);
+    // a perimeter wall's end post (flush with the wall, inside its footprint) is part of that wall
+    const isPerim = (s: Solid) => onPerim(s) || (s.tag === 'wall-post' && A.perimeter.some((r) => s.box.min.x >= r.x0 - 1e-3 && s.box.max.x <= r.x1 + 1e-3 && s.box.min.z >= r.z0 - 1e-3 && s.box.max.z <= r.z1 + 1e-3));
+    let highestOnPad = 0;
+    const flagged = new Set<number>();
+    for (const n of cl.reachedIn(near)) {
+      if (!n.solid) continue;
+      const h = n.y - y;
+      if (onPad(n)) {
+        highestOnPad = Math.max(highestOnPad, h);
+        const ok = h <= 0.6 + 1e-6 || (A.decks.includes(n.solid.id) && h <= 4.5 + 1e-6) || (isPerim(n.solid) && h <= 4 + 1e-6) || (n.solid.tag === 'door' && h <= 4 + 1e-6);
+        if (!ok && !flagged.has(n.solid.id)) {
+          flagged.add(n.solid.id);
+          problems.push(`${at}: solid ${n.solid.id} (${n.solid.tag}) — a reachable top ${h.toFixed(1)} m over the floor on the pad (cover ≤ 0.6, a deck ≤ 4.5, a perimeter wall ≤ 4)`);
+        }
+      } else if (h > 4.5 + 1e-6 && !flagged.has(n.solid.id)) {
+        flagged.add(n.solid.id);
+        problems.push(`${at}: solid ${n.solid.id} (${n.solid.tag}) — a reachable top ${h.toFixed(1)} m over the floor within 18 m of the pad (≤ 4.5, or out of reach)`);
+      }
+    }
+    // nothing climbable within 18 m of the hard line (the seal), and no solid of mine standable > 0.6 m over the seal's
+    // floor on the lower side within 18 m (the arena's side of the seal)
+    {
+      const sx = (seal.min.x + seal.max.x) / 2;
+      const sz = (seal.min.z + seal.max.z) / 2;
+      const ac = { x: (c.min.x + c.max.x) / 2, z: (c.min.z + c.max.z) / 2 };
+      const dSeal = Math.hypot(sx - ac.x, sz - ac.z);
+      for (const sd of level.solids) {
+        const d = Math.hypot(Math.max(seal.min.x - sd.box.max.x, 0, sd.box.min.x - seal.max.x), Math.max(seal.min.z - sd.box.max.z, 0, sd.box.min.z - seal.max.z));
+        if (d >= 18) continue;
+        if (sd.climbable) problems.push(`${at}: climbable solid ${sd.id} (${sd.tag}) ${d.toFixed(1)} m from the hard line (none within 18 m)`);
+        const lower = Math.hypot((sd.box.min.x + sd.box.max.x) / 2 - ac.x, (sd.box.min.z + sd.box.max.z) / 2 - ac.z) < dSeal;
+        const w = Math.min(sd.box.max.x - sd.box.min.x, sd.box.max.z - sd.box.min.z);
+        if (lower && w >= 0.12 && sd.box.max.y > seal.min.y + 0.6 + 1e-6 && sd.box.max.y < seal.max.y && sd.tag !== 'temple-step' && (A.decks.includes(sd.id) || sd.group === 100 + A.fortId))
+          problems.push(`${at}: solid ${sd.id} (${sd.tag}) stands ${(sd.box.max.y - seal.min.y).toFixed(1)} m ${d.toFixed(1)} m from the hard line (nothing > 0.6 m within 18 m)`);
+      }
+    }
+    // the hard line's margin: the seal's top over the highest surface reached within 18 m of it (lower side)
+    const sx = (seal.min.x + seal.max.x) / 2;
+    const sz = (seal.min.z + seal.max.z) / 2;
+    let hiNear = -Infinity;
+    cl.nodes.forEach((n, i) => {
+      if (cl.reached[i] && Math.hypot(n.x - sx, n.z - sz) <= 18) hiNear = Math.max(hiNear, n.y);
+    });
+    table.push({ arena: A.stop, highestOnPad, hardMargin: seal.max.y - hiNear, reached: cl.reached.reduce((a, v) => a + v, 0) });
+  }
+  return { problems, table };
+}
+
+/** Every ascent rule (empty = valid). */
+export function validateAscent(level: Level, opts: ValidateOptions = {}): string[] {
+  const out = validateLevel(level, { squadMin: 2, minCourtyard: 24, enclosure: false, gateRules: false, trunks: 'plain', ...opts });
+  const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
+  // a level with forts but no arena info would silently skip every arena and closure rule
+  if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
+  if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
+  if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
+  return out;
+}
+
+/**
+ * Inside a grove its carved PATHS are concealed (a 'thicket' zone over them): sampling each path every 0.25 m inside
+ * 85 % of the grove's radii, outside its clearings, the longest stretch out of every thicket zone is ≤ 2.5 m.
+ */
+export function grovePathProblems(level: Level): string[] {
+  const out: string[] = [];
+  const zones = level.zones.filter((z) => z.kind === 'thicket');
+  const hidden = (x: number, z: number) => zones.some((zz) => x >= zz.box.min.x && x <= zz.box.max.x && z >= zz.box.min.z && z <= zz.box.max.z);
+  for (const g of GROVES.get(level) ?? []) {
+    if (g.spec.road) continue; // a road grove's road is open by design (the visible way)
+    const { cx, cz, rx, rz } = g.spec;
+    for (const [pi, p] of g.paths.entries()) {
+      let run = 0;
+      let worst = 0;
+      let at: [number, number] = [0, 0];
+      for (let i = 0; i + 1 < p.length; i++) {
+        const [ax, az] = p[i];
+        const [bx, bz] = p[i + 1];
+        const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.25));
+        for (let k = 0; k < n; k++) {
+          const x = ax + ((bx - ax) * k) / n;
+          const z = az + ((bz - az) * k) / n;
+          const inside = ((x - cx) / (rx * 0.85)) ** 2 + ((z - cz) / (rz * 0.85)) ** 2 <= 1;
+          // (a clearing's edge: the thicket cells are 4 m, a clearing's cell stays open)
+          const open = g.clearings.some((c) => Math.hypot(x - c.x, z - c.z) <= c.r + 2.5);
+          if (inside && !open && !hidden(x, z)) {
+            run += Math.hypot(bx - ax, bz - az) / n;
+            if (run > worst) (worst = run), (at = [x, z]);
+          } else run = 0;
+        }
+      }
+      if (worst > 2.5 + 1e-6) out.push(`grove '${g.spec.name}' path ${pi}: exposed for ${worst.toFixed(1)} m near (${at[0].toFixed(1)}, ${at[1].toFixed(1)}) outside a clearing (≤ 2.5)`);
+    }
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------------------------------------ sealing (tests)
+/**
+ * Walkable flood on a 1 m grid over the corridor (paths, pads and 12 m around): a cell is reached when a standing body
+ * there touches no solid above step height and no hazard, its support (terrain or a solid top) within 0.45 m of the
+ * cell it came from. Water is swum (not a hazard). Returns a reach test.
+ */
+export function floodWalk(level: Level, extra: Box3[], start: { x: number; z: number }): (x: number, z: number) => boolean {
+  const phys = new PhysicsWorld({ ...level, solids: [...level.solids, ...extra.map((b, i) => ({ id: 90000 + i, box: b, material: 'wood' as const }))] });
+  const hazards = level.zones.filter((z) => z.kind === 'deepWater' || z.kind === 'killVolume');
+  const B = ASCENT.bounds;
+  const W = B.x1 - B.x0 + 1;
+  const key = (x: number, z: number) => (z - B.z0) * W + (x - B.x0);
+  const seen = new Map<number, number>(); // key → support y
+  const sx = Math.round(start.x);
+  const sz = Math.round(start.z);
+  const stack: [number, number, number][] = [[sx, sz, phys.groundHeight(sx, sz).y]];
+  seen.set(key(sx, sz), stack[0][2]);
+  const free = (x: number, z: number, y: number) => {
+    const body = box3(x - 0.35, y + 0.45, z - 0.35, x + 0.35, y + 1.7, z + 0.35);
+    return phys.isFree(body) && !hazards.some((h) => boxesOverlap(h.box, box3(x - 0.35, y, z - 0.35, x + 0.35, y + 1.7, z + 0.35)));
+  };
+  while (stack.length) {
+    const [x, z, y] = stack.pop()!;
+    for (const [dx, dz] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      const nx = x + dx;
+      const nz = z + dz;
+      if (nx < B.x0 || nx > B.x1 || nz < B.z0 || nz > B.z1 || seen.has(key(nx, nz))) continue;
+      if (!inCorridor(nx, nz, 12)) continue;
+      const ny = phys.groundHeight(nx, nz, y + 0.45).y;
+      if (Math.abs(ny - y) > 0.45 || ny < y - 0.45) continue;
+      // the midpoint too (a 0.5 m gate or palisade between two cells)
+      const my = phys.groundHeight(x + dx / 2, z + dz / 2, Math.max(y, ny) + 0.45).y;
+      if (!free(nx, nz, ny) || !free(x + dx / 2, z + dz / 2, my)) continue;
+      seen.set(key(nx, nz), ny);
+      stack.push([nx, nz, ny]);
+    }
+  }
+  return (x: number, z: number) => {
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) if (seen.has(key(Math.round(x) + dx, Math.round(z) + dz))) return true;
+    return false;
+  };
+}
+
+/** With every arena's exit gate closed nothing beyond it is walkable from the spawn; with all open, the Shogun's hall is. */
+export function ascentSealProblems(level: Level): string[] {
+  const out: string[] = [];
+  const next: Record<number, string> = { 1: 'stairs', 2: 'gates', 3: 'gate' };
+  const nextAt = (id: string): { x: number; z: number } => {
+    const s = stop(id);
+    return { x: s.centre[0], z: s.centre[1] };
+  };
+  for (const f of level.forts) {
+    if (!next[f.id] || !f.gate) continue;
+    // from INSIDE this arena with its gate closed (the others open), the stop beyond it is out of reach
+    const inside = { x: (f.courtyard.min.x + f.courtyard.max.x) / 2 + 3, z: (f.courtyard.min.z + f.courtyard.max.z) / 2 + 3 };
+    // the seals (Fort.seal: the exit door + the way-on seal) closed: with the entrance closed or open, the way on stays
+    // out of reach on foot
+    // the way on: a point on the path 14 m past the seal (the next stretch)
+    const sealBox = f.seal?.[f.seal.length - 1];
+    const probe = sealBox ? beyondSeal(sealBox)[6] : null;
+    const beyond = probe ? { x: probe.x, z: probe.z } : nextAt(next[f.id]);
+    for (const open of [false, true]) {
+      const reach = floodWalk(level, [...(open ? [] : [f.gate]), ...(f.seal ?? [])], inside);
+      if (reach(beyond.x, beyond.z)) out.push(`arena ${f.id} (${f.name}): with its seals closed and its entrance ${open ? 'open' : 'closed'} the way on (${next[f.id]}) is still reachable`);
+    }
+    // the boss falls (bossDefeated: the seals open, the gate opens): the way on is a WALK from the arena's floor
+    if (!floodWalk(level, [], inside)(beyond.x, beyond.z)) out.push(`arena ${f.id} (${f.name}): with its seals open the way on (${next[f.id]}) is not a walk`);
+  }
+  return out;
+}
+export { boxContainsXZ };

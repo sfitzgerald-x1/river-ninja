@@ -32,7 +32,29 @@ export interface CarveOptions {
   bankReach?: number;
 }
 
+/** What `carveRiver` knows about a vertex it carves (passed to `TerrainComposer.riverShaper`). */
+export interface CarveSample {
+  /** Vertex index. */
+  i: number;
+  x: number;
+  z: number;
+  /** Distance to the centreline (m). */
+  dist: number;
+  halfWidth: number;
+  surfaceY: number;
+  /** Centreline water depth interpolated from CarveOptions.depths. */
+  depth: number;
+  /** Nearest segment and the parameter along it. */
+  seg: number;
+  t: number;
+}
+
 export class TerrainComposer {
+  /**
+   * Optional river-bed shaper (the landform pass sets it before the carve): receives the carve's target height for a
+   * vertex and returns the one to use instead. The carve still only lowers terrain. Null (default): the plain carve.
+   */
+  riverShaper: ((target: number, s: CarveSample) => number) | null = null;
   readonly heights: Float64Array;
   readonly paint: Uint8Array;
   /** Per-vertex distance to the nearest river centreline (Infinity when far); filled by carveRiver. */
@@ -169,6 +191,9 @@ export class TerrainComposer {
     const bestS = new Float32Array(n);
     const bestD = new Float32Array(n);
     const dist = new Float32Array(n).fill(Infinity); // per call: a second river must not see the first one's distances
+    const shaper = this.riverShaper;
+    const bestSeg = shaper ? new Int32Array(n) : null;
+    const bestT = shaper ? new Float32Array(n) : null;
     const pts = river.points;
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i];
@@ -185,6 +210,10 @@ export class TerrainComposer {
           bestHw[v] = (river.widths[i] + (river.widths[i + 1] - river.widths[i]) * t) / 2;
           bestS[v] = river.surfaceY[i] + (river.surfaceY[i + 1] - river.surfaceY[i]) * t;
           bestD[v] = opts.depths[i] + (opts.depths[i + 1] - opts.depths[i]) * t;
+          if (bestSeg && bestT) {
+            bestSeg[v] = i;
+            bestT[v] = t;
+          }
         }
       });
     }
@@ -195,7 +224,11 @@ export class TerrainComposer {
       const hw = bestHw[v];
       if (d > hw + reach) continue;
       const s = bestS[v];
-      const target = d < hw ? s - bestD[v] * (1 - (d / hw) ** 2) - 0.12 * (1 - d / hw) : s + (d - hw) * bankSlope;
+      let target = d < hw ? s - bestD[v] * (1 - (d / hw) ** 2) - 0.12 * (1 - d / hw) : s + (d - hw) * bankSlope;
+      if (shaper && bestSeg && bestT) {
+        const c = v % this.cols;
+        target = shaper(target, { i: v, x: this.vx(c), z: this.vz((v - c) / this.cols), dist: d, halfWidth: hw, surfaceY: s, depth: bestD[v], seg: bestSeg[v], t: bestT[v] });
+      }
       if (target < this.heights[v]) this.heights[v] = target;
     }
   }
