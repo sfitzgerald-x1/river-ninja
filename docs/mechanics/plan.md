@@ -308,11 +308,11 @@ Files: `src/mechanics/combat/**` (`playerCombat.ts`, `lockOn.ts`, `shuriken.ts`,
 
 | Input | Action |
 |---|---|
-| left mouse / F | shadow swipe (tap ×3 = combo); keep held ≥ 0.3 s then release = circular charge spin |
-| right mouse / R | throw a shuriken at the screen centre (lock target if locked) |
-| E (or left mouse) when the prompt shows | assassinate |
+| left mouse (gamepad X) | shadow swipe (tap ×3 = combo); keep held ≥ 0.3 s then release = circular charge spin; assassinate when the prompt shows |
+| right mouse (gamepad RB) | the HEAVY stroke (§11.10) |
+| E | throw a shuriken (lock target → auto-target → along the aim, §11.9) |
 | Q / middle mouse | lock on to the enemy nearest the screen centre / unlock |
-| Shift | dodge (cancels a swipe) |
+| Shift (gamepad B) | dodge (cancels a swipe) |
 
 ### State machine (inside `PlayerCombatModule`)
 
@@ -462,7 +462,7 @@ safely when it stops being valid).
 ### POC `pages/enemies.html` (port 5176)
 
 Third-person on the test range with its ninja groups plus a 4-ninja squad near the spawn. Player = `StubPlayer` with a
-tiny POC-local attack (F / left mouse = 10-damage wedge with soft target; E or attack on a `findAssassinationTarget`
+tiny POC-local attack (left mouse = 10-damage wedge with soft target; E or attack on a `findAssassinationTarget`
 result = assassination) until combat merges. Debug (F1, on by default): vision cones drawn on the ground, tinted by
 meter; the player's noise ring; awareness labels (`stage.project`); ring slots and tokens; last-known-position marker.
 G = ghost (enemies ignore the player), T = teleport between groups.
@@ -887,25 +887,31 @@ answer with a ≥ 8-frame window; damage 1–2 pips; adds and boss share squad s
 0.25 s); `telegraphCommitted` set while a light hit will not interrupt; a mashing bot must lose every boss; targets
 are for the bots — a "decent" bot (0.25 s reactions, 20 % missed tells) and a "skilled" one.
 
-1. **THE BANDIT KING** (large, radius 0.8 m, height 2.6 m; 420 HP, damage taken × 0.8, poise 90). Rash: short tells
+1. **THE BANDIT KING** (large, radius 0.8 m, height 2.6 m; 420 HP, poise 90; damage taken × 0.5 while GUARDED —
+   outside his openings — × 1.0 in his openings (recoveries, release, stagger) and × 1.5 while wall-stunned; his poise
+   only drops in openings or from hits of ≥ 25 poise; the heavy stroke pierces the guard). Rash: short tells
    for his size, long reach, punishable recklessness. CHARGE — a 0.7 s snort-and-scrape tell, then a 14 m bull rush
    (2 pips); into a wall, crate stack or palisade he is STUNNED 1.6 s (the intended punish; a sidestep or roll through
    works). CLEAVER FLURRY — three swings (0.5 s tell, then 0.35 s apart, 1 pip each), ends in a 0.9 s recovery.
    LEAPING CHOP — jumps to the player's position (0.8 s, landing ring), 2 pips in 3 m. CLEAVER THROW at range (1 pip,
-   cuttable). Henchmen: 3 BANDITS at the start; 2 more vault the palisade at 66 % and at 33 % (never more than 4
-   alive). Below 33 % he enrages (tells × 0.85, charges twice in a row). Targets: skilled 60–90 s, 0–1 pip; decent wins
+   cuttable; against a player perched out of reach he throws every 2.5 s and leaps onto the perch). Henchmen: 3 BANDITS
+   at the start; 1 more vaults the palisade at 66 % and 2 at 33 % (never more than 4 alive; they flee when he falls). Below 33 % he enrages (tells × 0.85, charges twice in a row). Targets: skilled 60–90 s, 0–1 pip; decent wins
    ≥ 60 %.
-   BANDIT (new ninja class): a cleaver brawler — 30 HP, slower and louder than a blade (walk-in, 0.55 s wide swing,
-   1 pip), poor discipline (up to 3 may wind up at once, but spaced), flinches on every hit, no shurikens, no ring.
+   BANDIT (new ninja class): a cleaver brawler — 50 HP, slower and louder than a blade (walk-in, 0.55 s wide swing,
+   1 pip), at most 2 wind up at once and only from ≥ 100° apart around the player; a flinch is followed by 0.9 s in
+   which light hits no longer flinch, and a swing past 60 % of its tell trades; no shurikens, no ring.
 2. **THE DRAGON EMPRESS** (human size; 360 HP, poise 70). Mobility and area denial. She dashes 9 m between points and
    hops onto lanterns and pillars. FIRE: she LEVITATES 2.5 m and charges 1.2 s (the tell), then casts one of — a FAN
    (five bolts in 60°), a LINE (a wall of fire across the court), a RING (closing on the player's position) — each
    leaving burning ground for 4 s (1 pip per second in it; at most 35 % of the court burning; never on water). While
-   levitating she is out of sword reach: answer with shurikens (3 hits break the cast and drop her, stunned 1.5 s), a
-   drop attack from a lantern or wall kick, or — later — Shadow Step. After every cast she lands for 1.2 s. In melee:
-   a fast two-cut (0.5 s tell). Two HEAVY SAMURAI guard her (never more: the two-heavies rule). Targets: skilled
+   levitating she is out of sword reach: answer with shurikens (4 hits break the cast and drop her, stunned 1.5 s), a
+   drop attack from a lantern or wall kick, or a Fire burst. After every cast she lands for 1.2 s. In melee: a fast
+   two-cut (0.5 s tell). Two HEAVY SAMURAI guard her (the user's spec; never more) and they TAKE TURNS: at most one
+   is in a wind-up or strike at a time (she holds one of the squad's two melee tokens while engaged), and neither
+   starts a wind-up while her fire is airborne (from her cast's release until its last fire has landed + 0.5 s) — fire
+   and steel never have to be dodged together. Targets: skilled
    80–110 s; decent wins ≥ 50 %.
-3. **THE HOLLOW RONIN** (human size; 300 HP, poise 60). Hard to hit except right after a teleport. POISED (default):
+3. **THE HOLLOW RONIN** (human size; 360 HP, poise 60). Hard to hit except right after a teleport. POISED (default):
    any sword hit that would land makes him teleport away untouched (a free evade, 0.3 s) — shurikens too. EXPOSED:
    for 0.9 s after any teleport of his own (attack or evade) and during his recoveries he cannot evade and takes
    × 1.25 — the view says so (`exposed`). Attacks: STEP-STRIKE — vanishes, a portal opens behind / beside the player
@@ -990,8 +996,8 @@ feels like the player is crabwalking."
 
 User: "Maybe e is shuriken, and assassinate is just attack when in the conditions for an assassination" · "shurikens
 should auto lock on the nearest eligible enemy when within range" · "assassination should not work on major enemies".
-- E (also R, right click) throws. Assassinate = attack (F / left click) while the prompt shows; nothing needs a
-  keyboard `interact`.
+- E throws (gamepad: its throw button). Assassinate = attack (left click) while the prompt shows; nothing needs a
+  keyboard `interact`. Right click / RB is the heavy stroke (§11.10); R and F are abilities; dodge is Shift / B.
 - AUTO-TARGET (`pickThrowTarget`, `throwAim`): lock-on target first; else the best eligible hostile — alive, visible
   from the chest, within 20 m and within 65° of the camera heading; nearest wins, with enemies near the screen centre
   counted as closer; the pick is sticky. An enemy that has not noticed the player is eligible only within
