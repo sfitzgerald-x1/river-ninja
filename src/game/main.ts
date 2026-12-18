@@ -56,6 +56,7 @@ pocOverlay('River Ninja — integrated build', [
   'Move: W A S D · Jump: Space · Dodge: Shift (tap) / sprint (hold) · Sneak: C or Ctrl',
   'Sword: left click or F (hold to charge spin) · Shuriken: right click or R · Assassinate / interact: E',
   'Lock-on: Q · Pause: Tab or P · Mouse wheel: camera distance',
+  'Add ?test=1 to the URL for the greybox test range instead of the river valley.',
 ]);
 
 const loop = new Loop({
