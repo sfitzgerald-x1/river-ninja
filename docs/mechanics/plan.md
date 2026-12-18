@@ -312,7 +312,7 @@ idle ─interact or attack pressed, assassination target→ assassinate (plunge 
 idle ─attack pressed→ swipe[i] (startup → active → recovery)     airborne → airSwipe (max 2 per airtime)
 swipe[i] ─press buffered, from 0.16 s in→ swipe[i+1]  (i = 0,1,2; after 2 the combo ends)
 swipe ─attack still held 0.30 s after the press and the swipe finished→ chargeWindup ─release→ chargeSpin → recover → idle
-any (canThrowIn) ─throw pressed, ammo > 0→ throw (overlay: never slows a run; not during swipe active frames)
+any (canThrowIn: ground, air, slide, wall run, swim — not climb / ledge hang / wall slide / mantle) ─throw pressed, ammo > 0→ throw (overlay: never slows a run; not during swipe active frames)
 any ─interrupt(hurt | dead | dodge | parkour | respawn)→ idle (charge lost; lock kept except on dead / respawn)
 lock: Q toggles; maintained every step per §1.3
 ```

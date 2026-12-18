@@ -421,7 +421,8 @@ export interface GameEvents {
   throw: { ownerId: number; projectileId: number; pos: Vec3; vel: Vec3 };
   projectileImpact: { projectileId: number; pos: Vec3; normal: Vec3; onEntity: boolean };
   assassinate: { attackerId: number; targetId: number; pos: Vec3; yaw: number };
-  awareness: { enemyId: number; pos: Vec3; level: Awareness };
+  /** reason (optional): what changed the awareness — VFX/HUD may mark 'body' (found a corpse) differently from 'sight'. */
+  awareness: { enemyId: number; pos: Vec3; level: Awareness; reason?: 'sight' | 'noise' | 'hit' | 'group' | 'body' | 'boss' };
   enemyTelegraph: { enemyId: number; pos: Vec3; kind: 'slash' | 'throw' | 'sweep' | 'slam' | 'thrust'; duration: number };
   bossEngaged: { enemyId: number; fortId: number; name: string };
   bossDefeated: { enemyId: number; fortId: number };
