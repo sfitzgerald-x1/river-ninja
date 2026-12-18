@@ -218,3 +218,20 @@ describe('V2.5: the slide cut\'s whole span fits one 25° window', () => {
     expect(r.hit).toBeLessThanOrEqual(open.hit + 2);
   });
 });
+
+describe('V2.6: the directional verb reads the RAW stick at the click; MotorView.moveIntent is ignored', () => {
+  useDepth(ALL_ON);
+  for (const [stick, want] of [
+    [['back'], 'back'],
+    [[], undefined],
+    [['forward'], 'thrust'],
+  ] as [Action[], string | undefined][]) {
+    it(`a stale moveIntent pointing sideways, the stick ${stick.length ? stick[0] : 'neutral'} at the click → ${want ?? 'a plain swipe'}`, () => {
+      const w = makeArena(real, AT(-20, 0), 0);
+      w.settle();
+      Object.defineProperty(w.m, 'moveIntent', { value: { x: -1, z: 0 }, configurable: true });
+      w.step(w.input(stick, ['attack']));
+      expect(swipes(w)[0]?.style).toBe(want);
+    });
+  }
+});
