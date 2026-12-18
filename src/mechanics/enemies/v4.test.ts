@@ -1454,6 +1454,83 @@ describe('v5.1 — ambush trigger, discovery, evidence order, lethal hits, roste
       expect(entered, k).toBe(0);
     }
   });
+  it('7c (v5.5): a separation push on a RISING launched blade never carries it into a hazard (judged against the pose before separation) — the phantom fixture', () => {
+    for (const k of ['killVolume', 'deepWater'] as const) {
+      // a thin hazard slab beside it in the air (x ≥ 0.40, y 2.19–2.35); launcher 8 damage, 1.5 m/s carry (sideways,
+      // along +z), 11.5 m/s lift; once its body spans the slab's height the player walks into it from −x, pressing it
+      // toward the slab (the rise itself never enters: the airborne guard)
+      const w = setup([spawn(900, at(0, 0, 0), PI / 2)], at(-3, 0, 0), flatLevel([], [zone(k, box3(0.4, 2.19, -5, 5, 2.35, 5))]));
+      const n = w.ninjas[0];
+      w.run(0.05);
+      n['health'].hp = 999;
+      const h = makeHit(w.player, n, { kind: 'launcher' as HitKind, damage: 8, knockback: 0, heavy: true }) as ReturnType<typeof makeHit> & { launch?: number };
+      h.launch = LAUNCH.vy;
+      h.knockback = { x: 0, y: 0, z: 1.5 };
+      deliverHit(w.ctx(), n, h);
+      expect(n.debug().action, k).toBe('launched');
+      let frames = 0;
+      let pushed = 0;
+      w.run(2, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        const b = n.bounds();
+        // walking into it (0.2 m of overlap every frame) while its body spans the slab's height and his
+        if (b.max.y > 2.19 && b.min.y < 1.6) {
+          w.player.pos = { x: n.pos.x - 0.5, y: 0, z: n.pos.z };
+          pushed++;
+        } else w.player.pos = { x: -3, y: 0, z: 0 };
+        if (n.alive() && w.sim.physics.inZone(n.bounds(), k)) frames++;
+      });
+      expect(pushed, k).toBeGreaterThan(3);
+      if (LOG) console.log(`[v5.5 separation] ${k}: overlap frames ${frames}, alive ${n.alive()}, x ${n.pos.x.toFixed(3)}`);
+      expect(frames, k).toBe(0);
+      expect(n.alive(), k).toBe(true);
+    }
+  });
+  it('7d (v5.5b): a GROUNDED blade pushed toward a kerb never steps up into a hazard slab (the airborne-only guard; the grounded path as before)', () => {
+    for (const k of ['killVolume', 'deepWater'] as const) {
+      const level = flatLevel([solid(box3(0.4, 0, -5, 5, 0.36, 5))], [zone(k, box3(-2, 1.9, -5, 2, 2.02, 5))]);
+      const w = setup([spawn(900, at(0, 0, 0), PI / 2)], at(-3, 0, 0), level);
+      const n = w.ninjas[0];
+      w.run(0.05);
+      expect(n['grounded'], k).toBe(true);
+      w.player.pos = at(-0.35, 0, 0);
+      w.step();
+      if (LOG) console.log(`[v5.5b kerb] ${k}: after one step x ${n.pos.x.toFixed(3)} y ${n.pos.y.toFixed(3)} alive ${n.alive()}`);
+      expect(n.pos.y, k).toBeLessThan(0.05);
+      expect(n.alive(), k).toBe(true);
+      expect(w.sim.physics.inZone(n.bounds(), k), k).toBe(false);
+    }
+  });
+  it('7e (v5.5b): a SQUAD-MATE pressing a rising launched blade toward a hazard slab — 0 hazard entries', () => {
+    for (const k of ['killVolume', 'deepWater'] as const) {
+      const w = setup([spawn(900, at(0, 0, 0), PI / 2), spawn(901, at(-4, 0, 0), PI / 2)], at(-8, 0, 6), flatLevel([], [zone(k, box3(0.4, 2.19, -5, 5, 2.35, 5))]));
+      const n = w.ninjas.find((x) => x.id === 900)!;
+      const mate = w.ninjas.find((x) => x.id === 901)!;
+      w.run(0.05);
+      n['health'].hp = 999;
+      const h = makeHit(w.player, n, { kind: 'launcher' as HitKind, damage: 8, knockback: 0, heavy: true }) as ReturnType<typeof makeHit> & { launch?: number };
+      h.launch = LAUNCH.vy;
+      h.knockback = { x: 0, y: 0, z: 1.5 };
+      deliverHit(w.ctx(), n, h);
+      expect(n.debug().action, k).toBe('launched');
+      let frames = 0;
+      let pressed = 0;
+      w.run(2, emptyInput(), () => {
+        w.player.health.invuln = 5;
+        const b = n.bounds();
+        if (b.max.y > 2.19 && b.min.y < 1.6) {
+          mate.pos.x = n.pos.x - 0.45;
+          mate.pos.z = n.pos.z;
+          pressed++;
+        }
+        if (n.alive() && w.sim.physics.inZone(n.bounds(), k)) frames++;
+      });
+      if (LOG) console.log(`[v5.5b mate] ${k}: pressed ${pressed} frames, overlap frames ${frames}, alive ${n.alive()}`);
+      expect(pressed, k).toBeGreaterThan(3);
+      expect(frames, k).toBe(0);
+      expect(n.alive(), k).toBe(true);
+    }
+  });
   it('7 (v5.2): a launch whose descent is held by a hazard (the lift removed) is never teleported — the guard lets go after 0.3 s and it FALLS; never through a wall, onto a separate platform or into a body', () => {
     const launcher = (w: ReturnType<typeof setup>, n: NinjaActor) => {
       const h = makeHit(w.player, n, { kind: 'launcher' as HitKind, damage: 1, knockback: 0, heavy: true }) as ReturnType<typeof makeHit> & { launch?: number };
