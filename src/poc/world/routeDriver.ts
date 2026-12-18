@@ -18,6 +18,9 @@ export interface DriveResult {
   failure: string | null;
   steps: number;
   checkpoints: number[];
+  /** Resume shrines reached (feet within 4 m horizontally of a `Checkpoint.shrine`, as the game shell marks them; shrines
+   *  emit no `checkpoint` event — movement's P-SHRINE), once each, in the order reached. */
+  shrines: number[];
   damage: number;
   hp: number;
   /** Most of the leg failures in practice: the motor mode history around the stop. */
@@ -42,6 +45,8 @@ export function driveRoute(sim: Sim, player: Player, route: RoutePoint[], opts: 
   const checkpoints: number[] = [];
   let damage = 0;
   const offCp = sim.events.on('checkpoint', (e: GameEvents['checkpoint']) => checkpoints.push(e.id));
+  const shrines: number[] = [];
+  const shrineList = sim.level.checkpoints.filter((c) => c.shrine);
   const offDmg = sim.events.on('playerDamaged', (e: GameEvents['playerDamaged']) => (damage += e.amount));
   const modes: string[] = [];
   let steps = 0;
@@ -136,6 +141,7 @@ export function driveRoute(sim: Sim, player: Player, route: RoutePoint[], opts: 
       input.aimDir = { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) };
       sim.step(input, FIXED_DT);
       steps++;
+      for (const c of shrineList) if (!shrines.includes(c.id) && Math.hypot(player.pos.x - c.pos.x, player.pos.z - c.pos.z) <= 4) shrines.push(c.id);
       if (modes[modes.length - 1] !== m.mode) {
         modes.push(m.mode);
         if (modes.length > 12) modes.shift();
@@ -154,5 +160,5 @@ export function driveRoute(sim: Sim, player: Player, route: RoutePoint[], opts: 
   offCp?.();
   offDmg?.();
   const done = failure ? i - 1 : route.length - 1;
-  return { legs: done, ok: !failure, failure, steps, checkpoints, damage, hp: (player as Actor).hp(), lastModes: modes };
+  return { legs: done, ok: !failure, failure, steps, checkpoints, shrines, damage, hp: (player as Actor).hp(), lastModes: modes };
 }
