@@ -8,11 +8,13 @@
 import type { Actor, AnimState, Awareness, CharacterKind, CharacterView, Facing, HitInfo, ProjectileLike, SimContext } from '../../../core/contract';
 import { BODY_SIZE, CROUCH_HEIGHT } from '../../../core/contract';
 import type { AABB, Vec2 } from '../../../core/math';
-import { approach, overlaps } from '../../../core/math';
+import { approach, inflate } from '../../../core/math';
 import { bodyBounds, type Body } from '../../../core/physics';
 import { deliverHit, EVADED, Health, NO_HIT, type HitResultEx } from '../damage';
 import type { AlertReason, EnemyActor, ShurikenFactory } from '../enemy';
-import { assassinationGeometry, isUnawareForAssassination, type StealthProfile } from '../perception';
+import { segmentRectT } from '../hitbox';
+import { applyGravity } from '../kinematics';
+import { assassinationOpening, isUnawareForAssassination, type StealthProfile } from '../perception';
 import { FREE, noCombat, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../player';
 import { MOVE, PLAYER, PLAYER_ID, STEALTH } from '../tuning';
 
@@ -39,6 +41,7 @@ export class StubPlayer implements PlayerActor, MotorView {
   private hidden = false;
   private noise = 0;
   private deadTime = 0;
+  private hurtFor: number = PLAYER.hitstun;
   private spawn: Vec2;
 
   constructor(opts: PlayerOptions) {
@@ -83,14 +86,38 @@ export class StubPlayer implements PlayerActor, MotorView {
     }
   }
 
+  /** Drop everything combat asked for and every stealth output (hurt / death / respawn). */
+  private clearCombatState(): void {
+    this.directive = FREE;
+    this.dodgeInvulnerable = false;
+    this.hidden = false;
+    this.noise = 0;
+  }
+
   respawn(pos: Vec2, ctx: SimContext): void {
     this.pos = { ...pos };
     this.vel = { x: 0, y: 0 };
     this.health.reset();
     this.deadTime = 0;
-    this.setMode('air');
+    this.dodgeCooldown = 0;
+    this.perfectDodged = false;
+    this.sneaking = false;
+    this.height = BODY_SIZE.player.h;
+    this.grounded = false;
+    this.wallSide = 0;
+    this.clearCombatState();
+    this.mode = 'air';
+    this.modeTime = 0;
     this.combat.interrupt('respawn');
     ctx.events.emit('playerRespawn', { pos: { ...pos } });
+  }
+
+  private die(ctx: SimContext): void {
+    this.setMode('dead');
+    this.sneaking = false;
+    this.clearCombatState();
+    this.combat.interrupt('dead');
+    ctx.events.emit('playerDied', { pos: { ...this.pos } });
   }
 
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
@@ -106,12 +133,12 @@ export class StubPlayer implements PlayerActor, MotorView {
     const r = this.health.damage(hit.damage, PLAYER.hurtInvuln);
     ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
     this.vel = { ...hit.knockback };
-    if (r.killed) {
-      this.setMode('dead');
-      this.combat.interrupt('dead');
-      ctx.events.emit('playerDied', { pos: { ...this.pos } });
-    } else {
+    if (r.killed) this.die(ctx);
+    else {
       this.setMode('hurt');
+      this.modeTime = 0;
+      this.hurtFor = hit.heavy ? PLAYER.hitstunHeavy : PLAYER.hitstun;
+      this.clearCombatState();
       this.combat.interrupt('hurt');
     }
     return { applied: true, damage: r.damage, killed: r.killed };
@@ -125,13 +152,14 @@ export class StubPlayer implements PlayerActor, MotorView {
     this.modeTime += dt;
     this.dodgeCooldown = Math.max(0, this.dodgeCooldown - dt);
     if (this.mode === 'dead') {
+      this.directive = FREE;
       this.deadTime += dt;
       if (this.deadTime >= PLAYER.respawnDelay) this.respawn(this.spawn, ctx);
-      else this.step(ctx, 0, FREE);
+      else this.step(ctx, FREE);
       return;
     }
-    if (this.mode === 'hurt' && this.modeTime >= PLAYER.hitstun) this.setMode(this.grounded ? 'ground' : 'air');
-    // 2. combat decides, returns the directive
+    if (this.mode === 'hurt' && this.modeTime >= this.hurtFor) this.setMode(this.grounded ? 'ground' : 'air');
+    // 2. combat decides, returns the directive (not consulted while hurt: the directive is FREE)
     const d = (this.directive = this.mode === 'hurt' ? FREE : this.combat.update(ctx, this, this));
     // 3. motor
     if (d.face) this.facing = d.face;
@@ -153,34 +181,37 @@ export class StubPlayer implements PlayerActor, MotorView {
         this.dodgeCooldown = MOVE.dodgeCooldown;
         this.perfectDodged = false;
         this.setMode('dodge');
+        this.directive = FREE; // the dodge cancels the combat action: its anim / invulnerability must not linger
         this.combat.interrupt('dodge');
         ctx.events.emit('dodge', { id: this.id, pos: { ...this.pos }, dir: { x: this.dodgeDir, y: 0 }, air: !this.grounded });
       }
     }
+    const m = this.directive; // FREE if a dodge just started
     this.sneaking = input.down.sneak && this.grounded && this.mode === 'ground';
     this.height = this.sneaking || this.mode === 'dodge' ? CROUCH_HEIGHT : BODY_SIZE.player.h;
     if (this.mode !== 'dodge' && this.mode !== 'hurt') {
-      if (ax !== 0 && d.allowTurn) this.facing = ax > 0 ? 1 : -1;
-      const top = Math.min(this.sneaking ? MOVE.sneakSpeed : MOVE.runSpeed, d.maxSpeed ?? Infinity);
-      const target = ax * top * d.moveScale;
-      const rate = this.grounded ? (ax !== 0 ? MOVE.groundAccel : MOVE.groundDecel) : ax !== 0 ? MOVE.airAccel : MOVE.airDecel;
-      if (d.setVelX === undefined) this.vel.x = approach(this.vel.x, target, rate * dt);
-      if (input.pressed.jump && this.grounded && d.allowJump) {
+      if (ax !== 0 && m.allowTurn) this.facing = ax > 0 ? 1 : -1;
+      const top = Math.min(this.sneaking ? MOVE.sneakSpeed : MOVE.runSpeed, m.maxSpeed ?? Infinity);
+      const target = ax * top * m.moveScale;
+      const rate = this.grounded ? (ax !== 0 && m.moveScale > 0 ? MOVE.groundAccel : MOVE.groundDecel) : ax !== 0 ? MOVE.airAccel : MOVE.airDecel;
+      if (m.setVelX === undefined) this.vel.x = approach(this.vel.x, target, rate * dt);
+      if (input.pressed.jump && this.grounded && m.allowJump) {
         this.vel.y = -MOVE.jumpSpeed;
         ctx.events.emit('jump', { id: this.id, pos: { ...this.pos }, kind: 'ground' });
       }
     }
-    this.step(ctx, ax, d);
+    this.step(ctx, m);
+    if (!this.alive()) return;
     // stealth outputs
-    this.hidden = this.sneaking && ctx.physics.inZone(this.bounds(), 'grass') && !d.anim;
+    this.hidden = this.sneaking && ctx.physics.inZone(this.bounds(), 'grass') && !m.anim;
     const speed = Math.abs(this.vel.x);
     const moveNoise = !this.grounded || speed < 20 ? 0 : this.sneaking ? STEALTH.noiseSneak : speed > MOVE.runSpeed * 0.6 ? STEALTH.noiseRun : STEALTH.noiseWalk;
-    this.noise = Math.max(moveNoise, d.noise ?? 0);
+    this.noise = Math.max(moveNoise, m.noise ?? 0);
   }
 
-  private step(ctx: SimContext, _ax: number, d: MotorDirective): void {
-    const g = MOVE.gravity * (this.vel.y > 0 ? MOVE.fallGravityMul : 1) * d.gravityScale;
-    this.vel.y = Math.min(MOVE.maxFallSpeed, this.vel.y + g * ctx.dt);
+  /** Semi-implicit Euler (tuning.ts convention): gravity into velocity first, then move. */
+  private step(ctx: SimContext, d: MotorDirective): void {
+    this.vel.y = applyGravity(this.vel.y, ctx.dt, ctx.input.down.jump, d.gravityScale);
     const body: Body = { pos: this.pos, vel: this.vel, w: BODY_SIZE.player.w, h: this.height };
     const c = ctx.physics.moveAndCollide(body, ctx.dt);
     const wasGrounded = this.grounded;
@@ -188,11 +219,18 @@ export class StubPlayer implements PlayerActor, MotorView {
     this.wallSide = c.wallLeft ? -1 : c.wallRight ? 1 : 0;
     if (this.grounded && !wasGrounded) ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: c.impactY });
     if (this.mode === 'ground' || this.mode === 'air') this.setMode(this.grounded ? 'ground' : 'air');
-    if (ctx.physics.inZone(this.bounds(), 'killPlane') && this.alive()) {
-      this.health.damage(this.health.hp);
-      this.setMode('dead');
-      this.combat.interrupt('dead');
-      ctx.events.emit('playerDied', { pos: { ...this.pos } });
+    // hazard rule: lose PLAYER.hazardDamage and return to safe ground (the stub's "safe ground" is its spawn)
+    const b = this.bounds();
+    if (this.alive() && (ctx.physics.inZone(b, 'killPlane') || ctx.physics.inZone(b, 'deepWater'))) {
+      const r = this.health.damage(PLAYER.hazardDamage, PLAYER.hurtInvuln);
+      ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
+      if (r.killed) this.die(ctx);
+      else {
+        this.pos = { ...this.spawn };
+        this.vel = { x: 0, y: 0 };
+        this.clearCombatState();
+        this.combat.interrupt('hurt');
+      }
     }
   }
 
@@ -294,7 +332,7 @@ export class TrainingDummy implements EnemyActor {
     ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level: next });
   }
   canBeAssassinatedBy(attacker: Actor): boolean {
-    return this.alive() && isUnawareForAssassination(this.aware) && assassinationGeometry(attacker, this) !== null;
+    return this.alive() && isUnawareForAssassination(this.aware) && assassinationOpening(attacker, this) !== null;
   }
 
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
@@ -321,7 +359,7 @@ export class TrainingDummy implements EnemyActor {
         this.aware = this.opts.awareness ?? 'alert';
       }
     }
-    this.vel.y = Math.min(MOVE.maxFallSpeed, this.vel.y + MOVE.gravity * ctx.dt);
+    this.vel.y = applyGravity(this.vel.y, ctx.dt, false);
     if (this.grounded) this.vel.x = approach(this.vel.x, 0, 1800 * ctx.dt);
     const c = ctx.physics.moveAndCollide({ pos: this.pos, vel: this.vel, w: this.size.w, h: this.size.h }, ctx.dt);
     this.grounded = !!c.ground;
@@ -373,12 +411,22 @@ export const stubShuriken: ShurikenFactory = (ctx, spec) => {
         return;
       }
       const next = { x: pos.x + vel.x * c.dt, y: pos.y + vel.y * c.dt };
+      // earliest impact along this step's segment wins: solids (raycast t) vs hostile bodies (entry t)
       const wall = c.physics.raycast(pos, next);
-      const box: AABB = { x: Math.min(pos.x, next.x) - 6, y: Math.min(pos.y, next.y) - 6, w: Math.abs(next.x - pos.x) + 12, h: Math.abs(next.y - pos.y) + 12 };
-      const target = c.actors.find((a) => a.alive() && a.faction !== spec.faction && overlaps(a.bounds(), box));
+      let bestT = wall ? wall.t : Infinity;
+      let target: Actor | null = null;
+      for (const a of c.actors) {
+        if (!a.alive() || a.faction === spec.faction) continue;
+        const t = segmentRectT(pos, next, inflate(a.bounds(), 6));
+        if (t !== null && t < bestT) {
+          bestT = t;
+          target = a;
+        }
+      }
       if (target) {
-        deliverHit(c, target, { attackerId: spec.ownerId, kind: spec.hitKind, damage: spec.damage, knockback: { x: Math.sign(vel.x) * 120, y: -40 }, pos: { ...next }, heavy: false });
-        c.events.emit('projectileImpact', { projectileId: id, pos: { ...next }, normal: { x: -Math.sign(vel.x), y: 0 }, onEntity: true });
+        const at = { x: pos.x + (next.x - pos.x) * bestT, y: pos.y + (next.y - pos.y) * bestT };
+        deliverHit(c, target, { attackerId: spec.ownerId, kind: spec.hitKind, damage: spec.damage, knockback: { x: Math.sign(vel.x) * 120, y: -40 }, pos: at, heavy: false });
+        c.events.emit('projectileImpact', { projectileId: id, pos: { ...at }, normal: { x: -Math.sign(vel.x), y: 0 }, onEntity: true });
         live = false;
         return;
       }

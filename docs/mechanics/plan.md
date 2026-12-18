@@ -21,8 +21,8 @@ Everything here stays inside the contract (`src/core/contract.ts`): units px / s
 core (captain)          contract, physics, sim, input, events
 mechanics/shared (lead) tuning.ts · player.ts · damage.ts · hitbox.ts · perception.ts · enemy.ts · testing/stubs.ts
 mechanics/player        createPlayer(opts): PlayerActor            — motor + health + (injected) combat
-mechanics/combat        createPlayerCombat(): PlayerCombatModule   — swipes, charge spin, shuriken, assassination
-                        createShuriken: ShurikenFactory
+mechanics/combat        createCombatKit(): { combat: PlayerCombatModule; shuriken: ShurikenFactory }
+                        — swipes, charge spin, shuriken, assassination; one kit per Sim (it owns the shuriken registry)
 mechanics/enemies       createNinja: EnemyFactory                  — perception, awareness FSM, squad tactics
 mechanics/boss          createShogun: EnemyFactory                 — shogun FSM, phases, arena
 world                   buildRiverValley(): Level, LevelBuilder, validateLevel
@@ -30,15 +30,17 @@ world                   buildRiverValley(): Level, LevelBuilder, validateLevel
 
 Rules: no mechanics module imports another mechanics module's folder — only `core/**` and `mechanics/shared/**`.
 Cross-module needs are injected by the page/game: `createPlayer({ combat })`, `createNinja(spawn, level, { shuriken })`.
+Integration convention for every body: semi-implicit Euler at `FIXED_DT` (gravity into velocity, then move) — `shared/kinematics.ts`.
 `src/world/**` imports only `core/**` (it copies the `REACH` envelope numbers it needs from §7; its POC page may import mechanics).
 
 Wiring (every POC page and the game):
 
 ```ts
 const sim = new Sim(level);
-const player = createPlayer({ spawn: level.spawns.player, combat: createPlayerCombat({ shuriken: createShuriken }) });
+const kit = createCombatKit();                       // one per Sim: player combat + the shuriken factory share a registry
+const player = createPlayer({ spawn: level.spawns.player, combat: kit.combat });
 sim.add(player);
-spawnEnemies(level, { ninja: createNinja, shogun: createShogun }, { shuriken: createShuriken }, (a) => sim.add(a));
+spawnEnemies(level, { ninja: createNinja, shogun: createShogun }, { shuriken: kit.shuriken }, (a) => sim.add(a));
 // per step: sim.step(input.sample(), FIXED_DT * timeScale)      per frame: buildHudView(sim.actors, sim.player, paused)
 ```
 
@@ -57,7 +59,9 @@ Per step, inside `PlayerActor.update(ctx)`:
 
 `MotorDirective` is rebuilt every step (stateless), so nothing can leave the motor locked:
 `moveScale` (0 = rooted), `gravityScale`, `allowJump / allowDodge / allowTurn / allowParkour`, `maxSpeed`, one-shots
-`face`, `setVelX`, `setVelY`, `snapTo`, plus `invulnerable`, `noise`, `anim`. `FREE` = no constraint.
+`face`, `setVelX`, `setVelY`, `snapTo`, plus `invulnerable`, `noise`, `anim`. `FREE` = no constraint. `moveScale: 0` only
+removes input (momentum still slides under friction); `ROOTED` also forces `setVelX: 0` and refuses jump, dodge, turning and
+parkour — the assassination uses `{ ...ROOTED, invulnerable: true, anim }` on every step.
 
 The Player calls `combat.interrupt(reason)` on `'hurt' | 'dead' | 'respawn' | 'dodge' | 'parkour'` (parkour = the motor
 entered a mode where `canAttackIn(mode)` is false). `testing/stubs.ts` `StubPlayer` is the reference implementation of this
@@ -65,8 +69,15 @@ seam; `createPlayer` must pass the same seam tests in `shared.test.ts` (adapt th
 
 `receiveHit` on the player, in order: dead → `NO_HIT`; dodge i-frames → emit `perfectDodge` once per dodge, return `EVADED`;
 mercy invulnerability or `directive.invulnerable` → `EVADED`; else damage, knockback, `playerDamaged`, hitstun
-(`PLAYER.hitstun`) + mercy window (`PLAYER.hurtInvuln`), `combat.interrupt('hurt')`; at 0 HP `playerDied`, respawn after
-`PLAYER.respawnDelay` at the last checkpoint.
+(`PLAYER.hitstun`, or `PLAYER.hitstunHeavy` for a `heavy` hit) + mercy window (`PLAYER.hurtInvuln`),
+`combat.interrupt('hurt')`; at 0 HP `playerDied`, respawn after `PLAYER.respawnDelay` at the last checkpoint.
+
+No stale state: while the motor is `hurt` or `dead`, and right after a respawn or the start of a dodge, the directive in force
+is `FREE` (no combat anim, invulnerability or noise). Death clears `hidden` and noise. Respawn resets every motor flag (i-frames,
+cooldowns, crouch height, contacts).
+
+Hazards (`deepWater`, `killPlane`) are not an instant kill: lose `PLAYER.hazardDamage` (1 pip), return to the last safe ground
+with the mercy window; dead only at 0 HP.
 
 ### 1.2 Damage — `shared/damage.ts`, `shared/hitbox.ts`
 
@@ -74,7 +85,16 @@ mercy invulnerability or `directive.invulnerable` → `EVADED`; else damage, kno
   or invulnerability stopped it (not when a dodge evaded it), plus `timeScale` hit-stop and `shake` from `FEEL`.
 - Victims emit only their own events (`playerDamaged`, `playerDied`, `perfectDodge`, `bossDefeated`).
 - Shapes: `facingArc` + `targetsInArc` (sword arcs), `targetsInCircle` (spin), `frontRect` + `targetsInRect` (boss), `HitOnce`
-  (one hit per target per swing).
+  (one hit per target per swing). **Walls block melee:** every query requires `clearPath` from the attack origin (arc / circle
+  centre, or the `origin` argument of `targetsInRect` = the attacker's torso centre) to the target's body; opt out with
+  `throughWalls` / `origin: null` only for attacks meant to penetrate.
+- Stagger and poise (captain decision, `contract.ts` `HitInfo.heavy`): a `heavy` hit always staggers ninjas
+  (`NINJA.staggerTime`) and the player (`PLAYER.hitstunHeavy`). Shoguns ignore hit-stagger and stagger only when their poise
+  pool breaks. Poise damage travels on the hit as `MechanicsHitInfo.poiseDamage` (`HitSpec.poiseDamage` → `makeHit` →
+  `deliverHit` → `receiveHit`; read it with `poiseOf(hit)`). Combat sets it from `COMBAT` (swipe 8, finisher 16, air swipe 8,
+  spin 30→55 by charge, shuriken 2); it is never scaled by HP resistance. Heavy player hits: finisher, spin at charge ≥ 0.5,
+  assassination.
+- Projectiles resolve the earliest impact along the step's segment (`segmentRectT` against bodies vs. the solid `raycast` `t`).
 
 ### 1.3 Perception and stealth — `shared/perception.ts`
 
@@ -82,8 +102,13 @@ mercy invulnerability or `directive.invulnerable` → `EVADED`; else damage, kno
   not attacking.
 - Enemies sense only through `canSee` (cone + range + line of sight; `shadow` zones × 0.55 range; hidden → seen only within
   48 px), `detectionRate` (meter fill per second) and `canHear` (noise radius, ignores walls).
-- Assassination: enemies implement `canBeAssassinatedBy` = alive ∧ awareness ∈ {unaware, suspicious} ∧
-  `assassinationGeometry(attacker, this)`; combat calls `findAssassinationTarget` every step.
+- Assassination: `assassinationOpening(attacker, target)` is the rule — `'above'` (attacker's feet 16–170 px over the target's
+  head, within 44 px horizontally: a drop or a perch) needs no sneak; `'behind'` (within 60 px of the target's back, bodies
+  level) requires the attacker to be **sneaking**, read from `stealth().sneaking` (motor state at the end of the previous step,
+  not raw input — pressing sneak and attack together swipes). An airborne attacker is never sneaking, so only `'above'`
+  applies in the air. Enemies implement `canBeAssassinatedBy` = alive ∧ awareness ∈ {unaware, suspicious} ∧
+  `assassinationOpening(attacker, this)`; combat calls `findAssassinationTarget` every step (it re-checks the opening and
+  line of sight).
 
 ### 1.4 Event conventions (agreed with VFX)
 
@@ -93,7 +118,8 @@ mercy invulnerability or `directive.invulnerable` → `EVADED`; else damage, kno
 | `chargeStart` / `chargeRelease` | torso centre | `chargeRelease.radius` = actual hit radius |
 | `hit` / `deflect` | contact point (default: target body centre) | emitted by `deliverHit` only |
 | `jump` / `land` / `dodge` / `wallContact` / `footstep` | feet | `footstep` every 0.28 s walking, 0.2 s running, 0.15 s sprinting |
-| `awareness` / `enemyTelegraph` | enemy feet | telegraph `duration` = time until the strike becomes active |
+| `awareness` / `enemyTelegraph` | enemy feet | every ninja slash and throw and every boss attack emits one at wind-up start; `duration` = the real (phase-scaled) time until the strike becomes active; kinds: ninja `slash` / `throw`, boss `sweep` / `slam` / `thrust`, boss up-slash → `slash` |
+| `assassinate` | target body centre | emitted by player combat once per successful assassination or shogun ambush, before its `hit`; `facing` = attacker's facing toward the target |
 | `throw` | spawn point | via `throwShuriken` only |
 | `splash` | water surface point | size 0..1 |
 
@@ -111,7 +137,8 @@ air/ground ─wall @≥300 or up held→ wallRun ─0.45 s→ wallSlide      gro
 wallRun/wallSlide/air ─climbable face or climb zone + toward/up→ climb ─top→ mantle → ground
 air/wallSlide/climb ─ledge in reach→ ledgeHang ─up/toward/jump→ mantle ; ─away+jump→ air ; ─down→ air
 ground ─dodge→ dodge(roll) → ground        air ─dodge→ airDash → air
-any ─hit→ hurt(0.25 s) → ground/air        any ─0 HP / killPlane / deepWater→ dead → respawn
+any ─hit→ hurt(0.25 s, heavy 0.4 s) → ground/air      any ─0 HP→ dead → respawn at checkpoint
+any ─killPlane / deepWater→ −1 pip, back to last safe ground (dead only at 0 HP)
 ground/air in 'water' ─ |vx| ≥ 430 at surface→ waterSkip (counts as ground) ; else swim
 ```
 
@@ -124,7 +151,7 @@ wallJump; the rest one to one (`wallSlide`, `wallRun`, `climb`, `ledgeHang`, `ma
 | Group | Values |
 |---|---|
 | Ground | sneak 110, walk 150, run 360, sprint 540 px/s. Sprint is momentum: after 0.45 s of continuous running the cap ramps to 540 over 0.5 s; 0.25 s of grace keeps it through jumps, wall contact and slides. Accel 3000, decel 3600, turn 5400 px/s². |
-| Jump | gravity 2300 rising, × 1.5 falling, × 0.6 at the apex while jump is held; terminal 1100. Jump 830 px/s → 150 px apex in 0.36 s; release cuts vy × 0.45 (min hop ≈ 40 px). Double jump 740 px/s (+119 px), once per airtime; restored by ground, wall jump, climb, ledge. |
+| Jump | gravity 2300 rising, × 1.5 falling, × 0.6 at the apex while jump is held; terminal 1100. Integrated semi-implicitly at 60 Hz (velocity first, then position; `kinematics.ts`). Jump 850 px/s → 151 px apex in 0.37 s (measured at 60 Hz); release cuts vy × 0.45 (min hop ≈ 40 px). Double jump 760 px/s (+120 px), once per airtime; restored by ground, wall jump, climb, ledge. |
 | Forgiveness | coyote 0.10 s, jump buffer 0.12 s, wall coyote 0.10 s, wall stick 0.15 s, ledge re-grab delay 0.2 s. |
 | Walls | wall slide caps fall at 160. Wall jump (±460, −780), 0.14 s input lock toward the wall. Wall run: contact at ≥ 300 px/s or holding up → −620 px/s decaying over 0.45 s (≈ 190 px), once per wall until grounded or wall-jumped. |
 | Climb | `climbable` faces and `climb` zones: up 230, down 320, sideways (zones) 180. Jump + up = climb leap (−700, re-grabs, 0.25 s cooldown). Jump away = wall jump. Reaching the top mantles automatically. |
@@ -132,19 +159,21 @@ wallJump; the rest one to one (`wallSlide`, `wallRun`, `climb`, `ledgeHang`, `ma
 | Slide | down at ≥ 260 px/s: speed × 1.1 (cap 640), friction 500, ≤ 0.55 s, body 30 px tall. Jump out = long jump (vx kept, −760). Under a low ceiling the slide becomes a 160 px/s crawl until there is headroom. |
 | Dodge | roll 0.32 s, 640 → 380 px/s (≈ 165 px), i-frames 0.03–0.24 s, body 30 px, cooldown 0.45 s from start. Air dash 0.18 s at 760 px/s in 8 directions, gravity off, i-frames 0.02–0.16 s, one per airtime, exits at 60 % speed. |
 | Water | `water`: ≥ 430 px/s at the surface runs on it for up to 1.2 s (decays 60 px/s²), else swim (speed × 0.55, gravity × 0.35, jump × 0.8). `deepWater` / `killPlane`: lose 1 pip and return to the last safe ground (dead only at 0 HP). |
-| Health | 5 pips. Hitstun 0.25 s, mercy 0.8 s. Regen 1 pip per 4 s after 8 s without damage. Checkpoints (within 70 px) heal fully and set the respawn. |
+| Health | 5 pips. Hitstun 0.25 s (heavy 0.4 s), mercy 0.8 s. Regen 1 pip per 4 s after 8 s without damage. Checkpoints (within 70 px) heal fully and set the respawn. |
 | Stealth out | `sneak` held on the ground: 110 px/s, body 30 px, noise 0. Noise radii: walk 110, run 200, sprint 280, hard landing 240 (one step). |
 
-Derived envelope (`REACH`, used by the world): single jump 150 px up, double 265; flat gap 235 px running, 350 sprinting.
+Derived envelope (`REACH`, used by the world; asserted against the discrete integration in `shared.test.ts`): single jump
+150 px up, double 265; flat gap 235 px running, 350 sprinting (measured: 151, 271, 252, 378).
 
 ### Acceptance
 
-- Unit tests (scripted input on `makeTestLevel()`): jump apex 150 ± 4 px; variable jump; coyote and buffer both work at their
+- Unit tests (scripted input on `makeTestLevel()`): jump apex 151 ± 3 px with jump held (60 Hz, semi-implicit); variable jump; coyote and buffer both work at their
   limits and fail one frame beyond; double jump once; wall jump climbs the test shaft (x 3900–4120) to the top; wall run gains
   ≥ 170 px; climb + auto-mantle tops the 520 px cliff (x 3350); ledge grab from a short jump; slide passes the 40 px tunnel
   (x 4810–5210) and cannot stand up inside it; dodge travels 150–180 px and reports i-frames only inside the window; air dash
   once per airtime; sprint reaches 540 and clears the 250 px gap (x 2200–2450) without double jump; water skip crosses the
-  test gap pool; one-way drop-through with down + jump; no tunnelling at 1100 px/s; `receiveHit` flow of §1.1; seam tests.
+  test gap pool; one-way drop-through with down + jump; no tunnelling at 1100 px/s; `receiveHit` flow of §1.1; the seam tests
+  of `shared.test.ts` ("player seam", "rooting and stale state", hazards) re-run against `createPlayer`.
 - A scripted "flow run" test traverses x 200 → 5300 of the test level with a fixed input script in under 22 s of sim time.
 - Emits `jump`, `land`, `dodge`, `wallContact`, `footstep`, `splash`, `playerDamaged`, `playerDied`, `playerRespawn`,
   `checkpoint`, `perfectDodge` per §1.4.
@@ -160,7 +189,9 @@ ledge) then v2 (wall run, vault, water, polish).
 
 ## 3. Combat and weapons — `rn/combat`
 
-Files: `src/mechanics/combat/**` (`playerCombat.ts`, `shuriken.ts`, `index.ts`, tests), `pages/combat.html`, `src/poc/combat/**`.
+Files: `src/mechanics/combat/**` (`playerCombat.ts`, `shuriken.ts`, `kit.ts`, `index.ts`, tests), `pages/combat.html`,
+`src/poc/combat/**`. Exports: `createCombatKit()` (the integration entry point), plus `createPlayerCombat(deps)` and
+`createShuriken` (registry-less, for tests and stubs).
 
 ### State machine (inside `PlayerCombatModule`)
 
@@ -182,25 +213,36 @@ any ─interrupt(hurt | dead | dodge | parkour | respawn)→ idle (charge lost)
 | Air swipe | 0.04 / 0.08 / 0.14 | 64 px, −100°→100° | 10 | `gravityScale` 0.5 while active; on hit pogo `setVelY` −260; two per airtime |
 | Charge spin | windup from 0.30 s held, full at 1.0 s; spin 0.22 active, 0.25 recovery (dodge / jump cancel from 0.10) | circle 96→120 px by charge | 22→40, knockback 520, heavy at charge ≥ 0.5 | windup: `moveScale` 0.45, `maxSpeed` run; spin: `setVelX` facing × 200→400, `gravityScale` 0.2 |
 | Shuriken | 0.06 startup, 0.22 between throws | 1100 px/s, flat 0.25 s then gravity 300, life 1.6 s, radius 6 | 8 (× 2 on an unaware target) | none (throw while running, sliding, wall-sliding, climbing, hanging) |
-| Assassination | 0.40 s | `findAssassinationTarget` | 9999, kind `assassination` | `snapTo` behind the target ('behind') or `setVelY` +900 onto it ('above'), `moveScale` 0, `invulnerable` |
+| Assassination | 0.40 s | `findAssassinationTarget` | 9999, kind `assassination`, heavy | every step `{ ...ROOTED, invulnerable: true, anim }` (velocity x forced to 0; no jump, dodge, turn, parkour); first step adds `snapTo` + `face` ('behind') or `setVelY` +900 ('above', then normal gravity onto the target) |
 
 - Combo: buffer 0.15 s; chain from 0.10 s into the swipe; index resets 0.45 s after the last swipe.
 - Ammo: 5 shurikens, +1 every 2.5 s below max. Aim: `aimWorld` (mouse) → `aimDir` (stick) → 8-way `axis` → facing.
   A shuriken sticks in solids for 4 s (emits `projectileImpact`; enemies treat it as a noise of radius 220) and is swept
   (segment vs. bounds) so it cannot tunnel.
 - `swipe` emits at startup with the arc of `facingArc(motor.center(), facing, …)`; `noise` 180 in the directive while active.
+- Every hit sets `poiseDamage` from `COMBAT` (§1.2). The finisher, a spin at charge ≥ 0.5 and the assassination are `heavy`.
+- `assassinate` is emitted once per assassination (pos = target body centre, facing toward the target), then the hit.
 - HUD: `hud()` returns ammo, charge 0..1, prompt `'Assassinate'` when a target exists.
-- `createShuriken: ShurikenFactory` is faction-agnostic (enemies use it with `hitKind: 'enemyShuriken'`); a player swipe's
-  active arc destroys enemy shurikens inside it (emit `deflect` at the shuriken).
+- `createShuriken: ShurikenFactory` is faction-agnostic (enemies use it with `hitKind: 'enemyShuriken'`) and resolves the
+  earliest impact (`segmentRectT` vs. `raycast`).
+- Shuriken cutting (v2) — access path: `createCombatKit()` owns a per-kit registry (a plain array) of the live shurikens its
+  `shuriken` factory created; each registered projectile exposes a combat-internal `cut(ctx)` that kills it. During a swipe's or
+  spin's active frames player combat tests every registered live, un-stuck, enemy-faction shuriken's position against the
+  active shape (`rectInArc` on a 12 px box / circle distance) and calls `cut`: the shuriken dies and combat emits
+  `deflect { attackerId: player id, targetId: projectile id, pos: shuriken pos }`. The registry drops dead projectiles each
+  player update, so nothing leaks; two kits (two Sims) share nothing.
 
 ### Acceptance
 
 - Unit tests with `StubPlayer` + `TrainingDummy` + `scriptedInput`: tap = one swipe, hit lands only in active frames and once
-  per target; 3 presses = 3 distinct `comboIndex` and 34 total damage (kills a 30 HP dummy); 4th press starts a new combo;
+  per target; 3 presses = 3 distinct `comboIndex` and 34 applied damage on a ≥ 34 HP dummy, while a 30 HP dummy dies on the
+  third hit with 30 applied (`Health` clamps overkill); 4th press starts a new combo;
   hold 1.0 s + release = spin with charge 1, 40 damage, heavy; release at 0.2 s = no spin; dodge during recovery interrupts;
   hurt clears charge; ammo decrements, regenerates on schedule, never exceeds 5; shuriken hits the first hostile, sticks in a
-  wall, sneak-shot doubles; assassination from behind and from above kills an unaware dummy, is refused from the front and
-  when alert; `deliverHit` used for every hit (events asserted); armoured dummy (× 0.5) takes half.
+  wall, sneak-shot doubles, and with two bodies in line the nearer is hit; assassination kills an unaware dummy from behind
+  while sneaking and from above without sneaking, is refused standing (not sneaking) behind, from the front and when alert,
+  emits `assassinate`, and roots a running player on the spot; no swipe, spin or shuriken hits through a wall; `poiseDamage`
+  on every hit; `deliverHit` used for every hit (events asserted); armoured dummy (× 0.5) takes half.
 - Works unchanged when `StubPlayer` is replaced by `createPlayer` (after movement merges).
 
 ### POC `pages/combat.html` (port 5175)
@@ -219,7 +261,7 @@ Files: `src/mechanics/enemies/**` (`ninja.ts`, `squad.ts`, `index.ts` exporting 
 ### Awareness FSM (per ninja; emits `awareness` on every change)
 
 ```
-unaware (patrol between EnemySpawn.patrol, or guard) 
+unaware (patrol between EnemySpawn.patrol, or guard)
   ─meter ≥ 0.35 or noise heard→ suspicious (turn, pause 0.6 s, walk to the stimulus at 150, 3 s) ─nothing→ unaware
   ─meter ≥ 1, hit, or group shout→ alert (combat)
 alert ─no sight 2.5 s→ searching (go to last known position, sweep facing, 5 s) ─seen→ alert ; ─timeout→ unaware (walk back to post)
@@ -236,11 +278,12 @@ Group: 0.5 s after a ninja goes alert it shouts — every living member of its `
   current attacker) or a throw slot (260–460 px with line of sight).
 - Melee: close to 54 px → telegraph 0.42 s (`windup`, `enemyTelegraph` 'slash') → lunge 260 px/s for 0.12 s, arc 58 px active
   0.10 s, damage 1, knockback 320 → recover 0.5 s (the punish window) → reposition.
-- Throw: telegraph 0.45 s → shuriken 620 px/s, damage 1, aimed at the player's current centre (dodgeable); cooldown 2.2–3.4 s.
+- Throw: telegraph 0.45 s (`enemyTelegraph` 'throw' with that duration) → shuriken 620 px/s, damage 1, aimed at the player's current centre (dodgeable); cooldown 2.2–3.4 s.
 - Movement: chase 300 px/s (below the player's 360 run), accel 2200, jumps steps and gaps (760 px/s jump) when the path
   needs it, drops off ledges, never enters `deepWater`. v1 does not climb; if the player is unreachable for 2 s a ninja
   switches to throwing.
-- Reactions: 30 HP. A hit → `hurt` 0.3 s with knockback (interrupts a telegraph); heavy → `stagger` 0.6 s. Any hit on a
+- Reactions: 30 HP. A hit → `hurt` 0.3 s with knockback (interrupts a telegraph); `heavy` → always `stagger` 0.6 s.
+  `canBeAssassinatedBy` uses `assassinationOpening` (§1.3). Any hit on a
   non-alert ninja alerts it (if it survives). Death: `dead` (or `assassinated`), corpse kept 3 s.
 
 ### Acceptance
@@ -281,15 +324,18 @@ player dead or out of the arena for 6 s → return to centre, regain poise (not 
 | Sweep | player within 150 px in front | 0.70 s | low box 170 × 70 in front, 0.16 s | 2, knockback 620 | 0.9 s | jump over or roll through |
 | Slam | within 120 px, or after a whiffed sweep | 0.90 s | box 130 × 200 in front, then a ground wave 28 px tall, 420 px/s for 260 px | 3 (wave 1) | 1.3 s | sidestep behind; jump the wave |
 | Thrust (phase 2+) | 160–420 px away | 0.55 s | dash 520 px/s for 0.45 s, box 90 × 60 | 2, knockback 700 | 0.8 s; hitting a wall stuns him 1.2 s | dodge through, bait into a wall |
-| Up-slash (phase 2+) | player above within 140 px | 0.40 s | arc 140 px overhead, 0.12 s | 2 | 0.7 s | air dash away |
+| Up-slash (phase 2+) | player above within 140 px | 0.40 s (`enemyTelegraph` kind `slash`) | arc 140 px overhead, 0.12 s | 2 | 0.7 s | air dash away |
 
 - 320 HP; damage taken × 0.5 (shuriken × 0.25); knockback × 0.15; light hits never stagger. All attacks are `heavy`,
   kind `shogunHeavy`.
-- Poise 100: swipe 8, finisher 16, spin 30–55 by charge (not halved); regenerates 12/s after 2 s without a hit. At 0:
-  stagger 1.8 s, then poise refills.
+- Poise 100, reduced by `poiseOf(hit)` (swipe 8, finisher 16, spin 30–55 by charge, shuriken 2; never halved); regenerates
+  12/s after 2 s without a hit. At 0: stagger 1.8 s, then poise refills. This is his ONLY stagger: `heavy` alone never
+  interrupts him.
+- Every attack emits `enemyTelegraph` at wind-up start with its real duration (× 0.8 in phase 3). Attack boxes use
+  `targetsInRect(ctx, box, torsoCentre, …)` so they do not hit through walls.
 - Phases by HP: 1 (> 60 %) sweep + slam; 2 (≤ 60 %) adds thrust, up-slash, and sweep → sweep chains; 3 (≤ 30 %) telegraphs
   × 0.8 and the slam wave travels both ways. Each phase change: 1 s roar (`stagger`-immune), `shake`.
-- Ambush: an unengaged shogun reports `canBeAssassinatedBy` true from behind / above; that hit deals 30 % of max HP once,
+- Ambush: an unengaged shogun reports `canBeAssassinatedBy` true per `assassinationOpening` (sneaking behind, or above); that hit deals 30 % of max HP once,
   engages him and staggers him 1 s. Afterwards he cannot be assassinated.
 - `bossInfo()` feeds the HUD boss bar through `buildHudView`.
 
