@@ -106,7 +106,10 @@ export class AbilityState {
     this.iframesLeft = ABILITY.phase.iframes;
   }
   /** The motor reported the snap 'blocked': nothing moved — the half charge comes back. */
+  /** Phase steps the motor refused (bench / tests). */
+  stepsRefunded = 0;
   refundStep(): void {
+    this.stepsRefunded++;
     this.phaseCharge = Math.min(1, this.phaseCharge + ABILITY.phase.stepCost);
     this.vanishLeft = 0;
   }

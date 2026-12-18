@@ -9,7 +9,7 @@
 // BOTS see only what a player could see: character / projectile VIEWS, the player's own HUD and the event stream
 // (telegraphs, hits, perfect dodges, their own swipes). They never read enemy internals. Each bot is a closure
 // (it may remember what it saw) returning the step's InputState.
-import type { AbilityId, AbilityView, Actor, CharacterView, EnemySpawn, GameEvents, HitInfo, InputState, Level, ProjectileView, SimContext } from '../../core/contract';
+import type { AbilityId, AbilityView, CharacterView, EnemySpawn, GameEvents, HitInfo, InputState, Level, ProjectileView, SimContext } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
@@ -641,19 +641,6 @@ export const withHeavyPlay =
     };
   };
 
-/**
- * THE ABILITY SHIM (bench only, until the real Player honours the directive fields — movement's v4): while combat's
- * Berserk runs, every hit on the player is refused (applied: false — no damage, hitstun or knockback); while the still
- * Phase runs, the player's stealth reads hidden / untargetable / phased / silent.
- */
-export function abilityShim(player: Actor, combat: { ab: { berserkLeft: number; stillLeft: number } }): void {
-  const p = player as unknown as { receiveHit: (h: unknown, c: unknown) => unknown; stealth: () => Record<string, unknown> };
-  const hit = p.receiveHit.bind(player);
-  const stealth = p.stealth.bind(player);
-  p.receiveHit = (h, c) => (combat.ab.berserkLeft > 0 ? { applied: false, damage: 0, killed: false } : hit(h, c));
-  p.stealth = () => (combat.ab.stillLeft > 0 ? { ...stealth(), hidden: true, untargetable: true, phased: true, noiseRadius: 0 } : stealth());
-}
-
 const abReady = (s: BotSense, id: AbilityId): AbilityView | null => {
   const v = s.abilities?.find((a) => a.id === id);
   if (!v || !v.unlocked) return null;
@@ -824,7 +811,7 @@ export interface FightOpts {
   maxTime?: number;
   /** Start the player on a pillar this tall (m) at its spawn point (the "from above" cohort). */
   pillar?: number;
-  /** V3: abilities unlocked for this fight (with the ABILITY SHIM: see abilityShim). */
+  /** V3: abilities unlocked for this fight (the real Player honours their directive fields). */
   abilities?: readonly AbilityId[];
   /** V3 GAUNTLET: this many squads in a row (default 1); between them `waveGap` s of no enemies (walking); pips,
    *  charges and cooldowns carry over (no heal); each later squad spawns around the player where he stands. */
@@ -856,6 +843,9 @@ export interface FightResult {
   /** V3: the player's assassinations, and still-Phase uses (abilityUsed phase without `to`). */
   assassinations?: number;
   phaseUses?: number;
+  /** V3: Phase steps taken, and how many of them the motor refused (snapResult 'blocked' → refunded). */
+  phaseSteps?: number;
+  phaseBlocked?: number;
 }
 
 export function fight(o: FightOpts): FightResult {
@@ -872,10 +862,8 @@ export function fight(o: FightOpts): FightResult {
   sim.events.onAny((type, p) => log.push({ type, p: p as Record<string, unknown>, time: sim.time }));
   const kit = createCombatKit();
   const player = o.player({ spawn: { x: px, y: o.pillar ?? 0, z: cz }, yaw: 0, combat: kit.combat });
-  if (o.abilities?.length) {
-    for (const id of o.abilities) kit.combat.grantAbility?.(id);
-    abilityShim(player, kit.combat as unknown as { ab: { berserkLeft: number; stillLeft: number } });
-  }
+  // (V3: the abilities through the REAL seams — the Player honours berserk / phased / vanish / snapTo itself)
+  if (o.abilities?.length) for (const id of o.abilities) kit.combat.grantAbility?.(id);
   sim.add(player);
   const enemies: EnemyActor[] = [];
   let wave: EnemyActor[] = [];
@@ -983,6 +971,8 @@ export function fight(o: FightOpts): FightResult {
     dives: log.filter((e) => (e.type as string) === 'dropStart' && e.p.ownerId === pid).length,
     kills: enemies.filter((e) => !e.alive()).length,
     assassinations: log.filter((e) => e.type === 'assassinate' && e.p.attackerId === pid).length,
+    phaseSteps: log.filter((e) => (e.type as string) === 'abilityUsed' && e.p.id === 'phase' && !!e.p.to).length,
+    phaseBlocked: (kit.combat as unknown as { ab: { stepsRefunded: number } }).ab.stepsRefunded,
     phaseUses: log.filter((e) => (e.type as string) === 'abilityUsed' && e.p.id === 'phase' && !e.p.to).length,
   };
 }

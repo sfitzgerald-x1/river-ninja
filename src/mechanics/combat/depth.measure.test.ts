@@ -296,12 +296,19 @@ describe.skipIf(!MEASURE)('depth bench — tables (MEASURE=1; env ONLY=<variant 
     const FD = ABILITY.fire as { damage: number };
     const keep = FD.damage;
     const g = { waves: 3, waveGap: 8, size: 4, enemy: createNinja };
-    const lines = ['── GAUNTLET · 3 × 4-squad, 8 s apart, carry-over · 15 runs (ALL ON) · clear = from the first alert to the last kill', HEADER];
-    const run = (name: string, bot: BotMaker, abilities: AbilityId[]) => lines.push(row(name, runCohort({ ...base, ...g, bot, abilities })));
+    const lines = ['── GAUNTLET · 3 × 4-squad, 8 s apart, carry-over · 15 runs (ALL ON) · REAL seams (no shim) · clear = first alert → last kill', HEADER];
+    let steps = 0;
+    let blocked = 0;
+    const run = (name: string, bot: BotMaker, abilities: AbilityId[]) => {
+      const rs = runCohort({ ...base, ...g, bot, abilities });
+      steps += rs.reduce((a, r) => a + (r.phaseSteps ?? 0), 0);
+      blocked += rs.reduce((a, r) => a + (r.phaseBlocked ?? 0), 0);
+      lines.push(row(name, rs));
+    };
     run('SPAM', spamBot, []);
     run('SPAM + berserk', withAbilityMash(spamBot), ['berserk']);
     run('SPAM + all three', withAbilityMash(spamBot), ALL);
-    for (const dmg of [18, 12]) {
+    for (const dmg of [18]) {
       FD.damage = dmg;
       run(`SPAM + fire (damage ${dmg})`, withAbilityMash(spamBot), ['fire']);
       run(`SPAM + all three (fire ${dmg})`, withAbilityMash(spamBot), ALL);
@@ -311,6 +318,7 @@ describe.skipIf(!MEASURE)('depth bench — tables (MEASURE=1; env ONLY=<variant 
     FD.damage = keep;
     run('DECENT', decentBot(hintFor()), []);
     run('SKILLED', skilledBot(hintFor()), []);
+    lines.push(`   Phase steps: ${steps} taken, ${blocked} refused by the motor (snapResult 'blocked')`);
     Object.assign(DEPTH, DEFAULTS);
     console.log(lines.join('\n'));
     expect(true).toBe(true);
