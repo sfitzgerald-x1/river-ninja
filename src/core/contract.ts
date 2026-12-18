@@ -427,7 +427,7 @@ export interface HudView {
 // ---------------------------------------------------------------------------
 // EVENTS (mechanics -> VFX / UI / audio / camera). See src/core/events.ts for the bus.
 // ---------------------------------------------------------------------------
-export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'shogunHeavy' | 'hazard';
+export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'enemyArrow' | 'shogunHeavy' | 'hazard';
 export type SurfaceKind = SolidMaterial | 'terrain' | 'grass' | 'water';
 
 export interface GameEvents {
