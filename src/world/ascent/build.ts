@@ -854,12 +854,8 @@ function foliage(b: LevelBuilder, rng: Rng, riverDist: Float32Array, cols: numbe
     if (bm.noClimbable || SEAL_SPOTS.some((q) => Math.hypot(q.x - x, q.z - z) < 20)) return;
     tree(b, kind, x, z, scale, yaw, { climbable: false, rise: pt.rise, halfWidth: pt.half, tag });
   });
-  // understory: ferns and shrubs between the trees; tufts of grass on the corridor's aprons
-  jitterGrid(rectXZ(B.x0 + 4, B.z0 + 4, B.x1 - 4, B.z1 - 4), 7, rng, (x, z) => {
-    if (inCorridor(x, z, 5) || onAnyPath(x, z, 0.5) || rd(x, z) < 7 || inPond(x, z, 1) || b.hf.slopeDeg(x, z) > 42) return;
-    if (nearSolid(b, x, z, 0.6)) return;
-    b.decorAt('grass', x, z, { scale: rng.range(0.8, 1.4), yaw: rng.range(0, Math.PI * 2), tag: rng.next() < 0.55 ? 'fern' : 'shrub' });
-  });
+  // understory: the terrain coder's plantUndergrowth (the coverage rule, by season) fills every walkable cell near a path
+  // after the solids (below); here only tufts of grass on the corridor's aprons
   jitterGrid(rectXZ(B.x0 + 4, B.z0 + 4, B.x1 - 4, B.z1 - 4), 4, rng, (x, z) => {
     if (!inCorridor(x, z, 3.5) || inCorridor(x, z, 0.6) || onAnyPath(x, z, 0.5) || rd(x, z) < 6.5 || inPond(x, z, 0.5) || b.hf.slopeDeg(x, z) > 30) return;
     if (nearSolid(b, x, z, 0.5)) return;
@@ -1485,10 +1481,37 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
       const d = b.decor[i];
       const p = d.pos;
       const season = legAt(p.x, p.z)?.season;
-      if (p.x < bounds.min.x || p.x > bounds.max.x || p.z < bounds.min.z || p.z > bounds.max.z || onAnyPath(p.x, p.z, 0.3) || (d.kind === 'bamboo' && season !== 'winter')) b.decor.splice(i, 1);
-      else if (d.kind === 'maple' && d.tag === 'shrub' && legAt(p.x, p.z)?.season !== 'autumn') b.decor[i] = { ...d, kind: 'grass', scale: r3(Math.max(0.8, (d.scale ?? 1) * 3)) };
+      if (p.x < bounds.min.x || p.x > bounds.max.x || p.z < bounds.min.z || p.z > bounds.max.z || onAnyPath(p.x, p.z, 0.3) || d.kind === 'bamboo') b.decor.splice(i, 1);
+      else if (d.kind === 'maple' && d.tag === 'shrub' && season !== 'autumn') b.decor[i] = { ...d, kind: 'grass', scale: r3(Math.max(0.8, (d.scale ?? 1) * 3)) };
     }
-    undergrowthThickets(b, b.decor.slice(n0));
+    // (its bamboo goes too — my foliage plants leg 4's canes, the road grove leg 1's: the cane budget)
+    void undergrowthThickets;
+    // THE DECOR BUDGET (the performance worker's: ≤ 16 000 decor, ≤ 12 500 undergrowth, ≤ 3 500 canes — aim ≤ 14 500):
+    // ground cover (grass of every tag, reeds, the maple scrub, pebbles and moss stones) keeps full density within 12 m
+    // of a path — what the player walks through and sees from the road — and thins with the distance beyond, to 25 % by
+    // 40 m; none in a thicket's interior (> 4 m inside its edge: hidden behind the canes). Path-edge stones, bank rocks and
+    // the ambushers' screens (all within 12 m) are untouched; decor has no collider, so nothing the closure reads changes.
+    const thick = b.zones.filter((z) => z.kind === 'thicket');
+    // (and leg 4's bamboo forest — my foliage's canes beyond leg 1: the road grove and its verge keep full density)
+    const cover = (d: { kind: string; tag?: string; pos: { x: number; z: number } }) =>
+      d.kind === 'grass' || d.kind === 'reeds' || (d.kind === 'maple' && d.tag === 'shrub') || (d.kind === 'rock' && (!d.tag || d.tag === 'moss')) || (d.kind === 'bamboo' && d.tag === 'cane' && legAt(d.pos.x, d.pos.z)?.season === 'winter');
+    const hash = (x: number, z: number) => {
+      const v = Math.sin(x * 12.9898 + z * 78.233 + seed * 0.1373) * 43758.5453;
+      return v - Math.floor(v);
+    };
+    let w = 0;
+    for (let r = 0; r < b.decor.length; r++) {
+      const d = b.decor[r];
+      let keep = true;
+      if (cover(d)) {
+        const dist = info.pathD[vtx(d.pos.x, d.pos.z)];
+        const p = dist <= 12 ? 1 : Math.max(0.25, 1 - (0.75 * (dist - 12)) / 28);
+        if (p < 1 && hash(d.pos.x, d.pos.z) >= p) keep = false;
+        if (keep && d.kind !== 'rock' && d.kind !== 'bamboo' && thick.some((z) => d.pos.x > z.box.min.x + 4 && d.pos.x < z.box.max.x - 4 && d.pos.z > z.box.min.z + 4 && d.pos.z < z.box.max.z - 4)) keep = false;
+      }
+      if (keep) b.decor[w++] = d;
+    }
+    b.decor.length = w;
   }
   mark('undergrowth');
   // --- hazards: the flowing river (not the pond, not the court's channel), a kill volume under everything
