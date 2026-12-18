@@ -679,7 +679,7 @@ export class PlayerCombat implements PlayerCombatModule {
         const inWindow = !!w && opensLink(o) && this.rclock >= w.opens - EPS && this.rclock <= w.closes + EPS;
         const early = !o.activeDone || (!!w && this.rclock < w.opens - EPS);
         if (inWindow && !o.linkForfeit) o.linkPress = true;
-        else if (early || (o.linkForfeit && !(w && this.rclock > w.closes + EPS))) {
+        else if (early || (o.linkForfeit && inWindow)) {
           o.linkForfeit = true;
           if (w) w.announced = true; // (the beat stays for classification; no cue for a window that cannot be used)
           this.buffer = 0;
@@ -804,7 +804,9 @@ export class PlayerCombat implements PlayerCombatModule {
     const a = this.action;
     const me = chestOf(self);
     // a press now would start a swipe: idle, or a ground swipe at its chain point (the same rule as start())
-    const chainable = !!a && a.kind === 'swipe' && !a.air && a.index < 2 && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS;
+    const openerCanChain = a?.kind !== 'swipe' || !isOpener(a.move) ||
+      (opensLink(a) && !a.linkForfeit && !!this.window && this.rclock >= this.window.opens - EPS && this.rclock <= this.window.closes + EPS);
+    const chainable = !!a && a.kind === 'swipe' && !a.air && a.index < 2 && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS && openerCanChain;
     const free = canStartAttack(motor) && (!a || chainable);
     // the timed window advertises only while a timed follow-up is actually possible (a chainable swipe, or idle within
     // the combo with a next step to come)
