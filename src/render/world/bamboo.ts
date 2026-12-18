@@ -32,7 +32,8 @@ export function caneDepth() {
   return depth;
 }
 
-type Body = Pick<CharacterView, 'pos' | 'vel' | 'height' | 'hp' | 'presence'>;
+type Body = Pick<CharacterView, 'id' | 'pos' | 'vel' | 'height' | 'hp' | 'presence'>;
+const reach = 1.48, takeoverMargin = .1, sideDeadband = .1;
 
 /** One spring per stalk, not per actor. A moving body parts canes to either
  * side of its line of travel instead of flipping them through itself as it
@@ -44,6 +45,8 @@ export class CaneSpring {
   private vx = 0;
   private vz = 0;
   private phase = 0;
+  private driverId?: number;
+  private side = 0;
 
   constructor(private readonly stem: Stem, private readonly crown?: T.Matrix4) {
     this.rest = crown?.clone();
@@ -54,28 +57,40 @@ export class CaneSpring {
   }
 
   update(actors: readonly Body[], dt: number) {
-    let nearest: Body | undefined, best = 1.48 ** 2;
+    // Views may be rebuilt or reordered. Track only the id across frames;
+    // the incumbent must still pass every live/range check this frame.
+    let current: Body | undefined, currentD2 = Infinity;
+    let driver: Body | undefined, best = reach ** 2;
     for (let i=0; i<actors.length; i++) {
       const a = actors[i];
       const d2 = (this.x-a.pos.x)**2 + (this.z-a.pos.z)**2;
-      if (d2 >= best || a.hp <= 0 || a.presence === 0 || a.pos.y > this.stem.box.max.y ||
+      if (d2 >= reach ** 2 || a.hp <= 0 || a.presence === 0 || a.pos.y > this.stem.box.max.y ||
         a.pos.y + a.height < this.stem.box.min.y + .6) continue;
-      nearest = a; best = d2;
+      if (a.id === this.driverId) { current = a; currentD2 = d2; }
+      if (d2 < best) { driver = a; best = d2; }
+    }
+    if (current && current !== driver && Math.sqrt(best) + takeoverMargin > Math.sqrt(currentD2) + 1e-9) {
+      driver = current; best = currentD2;
+    }
+    if (driver?.id !== this.driverId) {
+      this.driverId = driver?.id;
+      this.side = 0;
     }
     const shaft = this.stem.transform.elements;
     let x = shaft[4], z = shaft[6], tx = 0, tz = 0;
-    if (!nearest && !x && !z && !this.vx && !this.vz) return false;
-    if (nearest) {
-      const {pos,vel} = nearest;
+    if (!driver && !x && !z && !this.vx && !this.vz) return false;
+    if (driver) {
+      const {pos,vel} = driver;
       const speed = Math.sqrt(vel.x*vel.x + vel.z*vel.z);
       const distance = Math.sqrt(best);
-      const push = (.62 + .52*Math.min(1,speed/7)) * (1-T.MathUtils.smoothstep(distance,.21,1.48));
+      const push = (.62 + .52*Math.min(1,speed/7)) * (1-T.MathUtils.smoothstep(distance,.21,reach));
       const dx = this.x-pos.x, dz = this.z-pos.z;
       if (speed > .25) {
-        const side = dx*vel.z - dz*vel.x < 0 ? -1 : 1;
+        const crossTrack = (dx*vel.z - dz*vel.x) / speed;
+        if (!this.side || Math.abs(crossTrack) > sideDeadband) this.side = crossTrack < 0 ? -1 : 1;
         // A little radial pressure ahead of and behind the shoulders.
-        tx = side*vel.z/speed + .38*dx;
-        tz = -side*vel.x/speed + .38*dz;
+        tx = this.side*vel.z/speed + .38*dx;
+        tz = -this.side*vel.x/speed + .38*dz;
       } else if (distance > .001) {
         tx = dx; tz = dz;
       } else {
@@ -87,7 +102,7 @@ export class CaneSpring {
     if (x===tx && z===tz && !this.vx && !this.vz) return false;
     // Quick sustained contact; a softer underdamped release. Substeps keep
     // the same response at 30/60/120 Hz and bound work after a paused tab.
-    const loaded = !!nearest && best < 1.1 ** 2;
+    const loaded = !!driver && best < 1.1 ** 2;
     const k = loaded ? 1600 : 185, damping = loaded ? 57 : 11;
     const elapsed = Math.min(dt,.1), steps = Math.ceil(elapsed*120);
     if (!steps) return false;

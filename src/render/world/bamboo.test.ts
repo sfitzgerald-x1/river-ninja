@@ -43,7 +43,7 @@ it.each([30,60,120])('parts to both sides under a sprint at %i Hz, then overshoo
 
 it('resolves multiple actors by proximity and ignores bodies outside the live stem', () => {
   const {spring,stem} = cane();
-  const other = body(-.55,0,0), nearest = body(.06,0,0);
+  const other = {...body(-.55,0,0),id:2}, nearest = body(.06,0,0);
   const outside = [body(1.51,0,7), {...body(.1,0,7),hp:0}, {...body(.1,0,7),presence:0},body(0,0,7)];
   outside[3].pos.y=10;
   expect(spring.update(outside,1/60)).toBe(false);
@@ -54,6 +54,61 @@ it('resolves multiple actors by proximity and ignores bodies outside the live st
   for(let i=0;i<32;i++) spring.update([nearest,other],1/60);
   expect(stem.transform.elements[4]).toBeLessThan(idle-.45);
   expect(spring.update([],0)).toBe(false);
+});
+
+it.each([-1,1])('holds side %i through a 4 cm sprint correction until clear of the deadband', side => {
+  const {spring,stem} = cane();
+  const runner = body(-side*.02,-1.3,6.5);
+  const bend = () => side*stem.transform.elements[4];
+  for (let i=0; i<12; i++) {
+    spring.update([runner],1/60);
+    runner.pos.z += 6.5/60;
+  }
+  expect(bend()).toBeGreaterThan(.9);
+  runner.pos.x = side*.02;
+  for (let i=0; i<4; i++) {
+    spring.update([runner],1/60);
+    runner.pos.z += 6.5/60;
+    expect(bend()).toBeGreaterThan(.9);
+  }
+  // The threshold is a distance, not a cross product scaled by speed.
+  runner.pos.x = side*.099;
+  for (let i=0; i<8; i++) spring.update([runner],1/60);
+  expect(bend()).toBeGreaterThan(.8);
+  runner.pos.x = side*.101;
+  for (let i=0; i<8; i++) spring.update([runner],1/60);
+  expect(bend()).toBeLessThan(-.8);
+});
+
+it('retains the live driver across a 2 mm lead change, but transfers at 10 cm', () => {
+  const {spring,stem} = cane();
+  const left = body(-.35,0,6.5), right = {...body(.351,0,6.5),id:2};
+  for (let i=0; i<12; i++) spring.update([left,right],1/60);
+  expect(stem.transform.elements[4]).toBeGreaterThan(.95);
+  // Fresh views in reversed order: retain by id, not reference or slot.
+  for (const x of [.349,.251]) {
+    right.pos.x = x;
+    for (let i=0; i<12; i++) spring.update([{...right},{...left}],1/60);
+    expect(stem.transform.elements[4]).toBeGreaterThan(.95);
+  }
+  right.pos.x = .25;
+  for (let i=0; i<12; i++) spring.update([left,right],1/60);
+  expect(stem.transform.elements[4]).toBeLessThan(-.95);
+});
+
+it.each(['dead','absent','vanished','distant'])('forgets the side immediately when the driver is %s', reason => {
+  const {spring,stem} = cane();
+  const runner = body(-.02,0,6.5);
+  for (let i=0; i<12; i++) spring.update([runner],1/60);
+  const lost = body(reason==='distant' ? -1.5 : -.02,0,6.5);
+  if (reason==='dead') lost.hp = 0;
+  if (reason==='vanished') lost.presence = 0;
+  const before = stem.transform.elements[4];
+  spring.update(reason==='absent' ? [] : [lost],1/60);
+  expect(stem.transform.elements[4]).toBeLessThan(before);
+  runner.pos.x = .02;
+  for (let i=0; i<8; i++) spring.update([runner],1/60);
+  expect(stem.transform.elements[4]).toBeLessThan(-.95);
 });
 
 it('updates decor-only shaft, crown and caster on a fixed camera without introducing solids', () => {

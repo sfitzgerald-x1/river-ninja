@@ -237,7 +237,8 @@ function showSample(view: number) {
   void loadRig();
 }
 async function loadRig() {
-  preview = true; overlay.classList.add('hidden');
+  preview = true;
+  if (!sprint) overlay.classList.add('hidden');
   if (sample || loading) return;
   loading = true;
   try {
