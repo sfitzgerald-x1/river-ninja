@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { CharacterView, GameEvents, GroundSampler, ProjectileView, ScreenProjector, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
-import { clamp, Rng, type Vec3 } from '../../core/math';
+import { clamp, forwardFromYaw, Rng, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
 import { crescent, finisher, glint, mark, portalFlick } from './brush';
 import { Batch, Stamp } from './ink';
@@ -351,7 +351,7 @@ export class InkVfx implements VfxSystem {
         this.cancel('spawn', -1);
         const s = this.stroke('spawn', e.pos, e.duration);
         this.ground(s, 0.035);
-        s.dir.set(Math.sin(e.yaw), 0, Math.cos(e.yaw));
+        s.dir.copy(forwardFromYaw(e.yaw));
       }),
       bus.on('teleport', e => {
         this.cancel('mark', e.actorId);

@@ -15,7 +15,7 @@ const controls = new AbortController(), listeners = { signal: controls.signal };
 const stage = createStage(document.body, controls.signal), { scene, camera, canvas } = stage;
 const post = new InkPost();
 stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
-const events = new EventBus<GameEvents>(), vfx = new InkVfx(), hud = new InkHud();
+const events = new EventBus<GameEvents>(), vfx = new InkVfx(), hud = new InkHud('river-ninja.sandbox.lessons.v1');
 rehearsal(stage); vfx.attach(events); vfx.init(scene, camera); hud.attach(events);
 const characters = new InkCharacterRenderer();
 characters.init(scene);
@@ -30,8 +30,9 @@ pocOverlay('Ink & shadow', [
   '<b>5</b> Phantom', '<b>6</b> Rear portal',
   '<b>7</b> Ink respawn', '<b>8</b> Heavy · −2 pips',
   '<b>A</b> Arrow · stick', '<b>A then Z</b> Cut arrow',
-  '<b>Tab</b> Pause · 4 reset', '<b>Mouse</b> Orbit · zoom',
-], 'right', controls.signal);
+  '<b>Tab / P</b> Pause · Z lessons', '<b>Mouse</b> Orbit · zoom',
+  '<b>4</b> Restore health', '<b>W</b> Show movement',
+], 'right', controls.signal).classList.add('hidden');
 
 function actor(id: number, x: number, z: number): CharacterView {
   return {
@@ -73,7 +74,7 @@ function faceOff() {
 faceOff();
 const view: HudView = {
   hp: 5, maxHp: 5, shuriken: 5, shurikenMax: 5, charge: 0, boss: null,
-  hidden: false, prompt: null, paused: false, dead: false, lockOn: null,
+  hidden: false, prompt: null, paused: false, dead: false, lockOn: null, player, affordances: [],
 };
 const aim = new T.Vector3(), lock = new T.Vector3(), focus = new T.Vector3();
 const normal = new T.Vector3(0, 1, 0), across = v3(1, 0, 0);
@@ -81,7 +82,7 @@ const chest = (a: CharacterView) => v3(a.pos.x, a.pos.y + a.height * 0.55, a.pos
 const target = () => view.boss ? guard : enemy;
 let yaw = 0.23, pitch = 0.235, distance = 5.45;
 let time = 0, held = -1, swingTime = -1, lastThrow = 0, combo = 0, jump = -1, dodge = -1;
-let serial = 10, framing = 0;
+let serial = 10, framing = 0, walkingUntil = 0, sprintUntil = 0;
 const visibleShots: ProjectileView[] = [];
 const shots = Array.from({ length: 5 }, () => ({ id: 0, kind: 'shuriken' as const, owner: 'player' as const,
   pos: new T.Vector3(), vel: new T.Vector3(), life: 0, spin: 0, stuck: false }));
@@ -216,6 +217,7 @@ function reset() {
   guard.kind = 'ninja'; guard.height = 1.7;
   for (const a of cast) { stopWindup(a); a.awareness = 'unaware'; a.hitFlash = 0; }
   cancelAttack(); framing = player.comboIndex = combo = 0; yaw = 0.23; pitch = 0.235; distance = 5.45;
+  walkingUntil = sprintUntil = 0;
   jump = dodge = swingTime = -1; player.pos.x = -0.54; player.pos.y = 0; player.grounded = true;
   faceOff(); player.anim = 'idle'; player.hidden = view.hidden = false; view.prompt = null;
   for (const s of shots) s.life = 0;
@@ -238,7 +240,7 @@ function action(code: string) {
     const respawn = view.dead || code === 'Digit7';
     reset(); if (respawn) entrance('respawn'); return;
   }
-  if (code === 'Tab') {
+  if (code === 'Tab' || code === 'KeyP') {
     view.paused = !view.paused;
     if (view.paused) cancelAttack();
     return;
@@ -251,7 +253,7 @@ function action(code: string) {
     case 'Digit5': case 'Digit6': teleport(code === 'Digit6'); break;
     case 'Digit8': heavyStrike(); break;
     case 'KeyA': drawBow(); break;
-    case 'KeyW': events.emit('splash', { pos, size: 1.3 }); break;
+    case 'KeyW': walkingUntil = time + 0.8; events.emit('splash', { pos, size: 1.3 }); break;
     case 'KeyS': events.emit('footstep', { id, pos, run: true, surface: 'earth' }); break;
     case 'KeyD': events.emit('wallContact', { id, pos: chest(player), normal: across }); break;
     case 'KeyZ':
@@ -260,8 +262,9 @@ function action(code: string) {
       break;
     case 'KeyV':
     case 'ShiftLeft':
-      if (code === 'KeyV') events.emit('perfectDodge', { id, pos });
       events.emit('dodge', { id, pos, dir: across, air: jump >= 0 });
+      if (code === 'KeyV') events.emit('perfectDodge', { id, pos });
+      else sprintUntil = time + 1.4;
       dodge = time; break;
     case 'Space':
       events.emit('jump', { id, pos, kind: jump < 0 ? 'ground' : 'double' });
@@ -270,7 +273,7 @@ function action(code: string) {
     case 'KeyX': takeHit(1); break;
     case 'KeyE':
       events.emit('assassinate', { attackerId: id, targetId: enemy.id, pos: chest(enemy), yaw: player.yaw });
-      strike(enemy, true, true); break;
+      strike(enemy, true, true); view.prompt = null; break;
     case 'KeyC':
       player.hidden = view.hidden = !view.hidden;
       view.prompt = view.hidden ? 'Assassinate' : null; break;
@@ -352,7 +355,7 @@ function step(dt: number) {
     const duration = player.anim === 'chargeSpin' ? 0.48 : 0.3;
     player.animProgress = clamp((time - swingTime) / duration, 0, 1);
     if (player.animProgress === 1) {
-      player.anim = dodge >= 0 ? 'dodge' : jump >= 0 ? (time - jump < 0.37 ? 'jump' : 'fall') : player.hidden ? 'crouch' : 'idle';
+      player.anim = dodge >= 0 ? 'dodge' : jump >= 0 ? (time - jump < 0.37 ? 'jump' : 'fall') : player.hidden ? 'crouch' : time < sprintUntil ? 'sprint' : time < walkingUntil ? 'run' : 'idle';
       player.animProgress = dodge >= 0 ? (time - dodge) / 0.62 : 0;
     }
   }
@@ -390,6 +393,20 @@ function clearOrbit(radius: number) {
 }
 function render(alpha: number, dt: number) {
   const delta = view.paused || view.dead ? 0 : dt;
+  // Rehearse learning with mock opportunities; sandbox progress never retires game lessons.
+  view.mouseLocked = document.pointerLockElement === canvas;
+  const cues = view.affordances!; cues.length = 0;
+  if (spawnTime < 0) {
+    if (player.grounded) cues.push('move', 'jump', 'sprint', 'sneak');
+    if (view.prompt) cues.push('assassinate');
+    if (target().awareness === 'alert' || view.boss || view.lockOn) {
+      cues.push('attack', 'charge');
+      if (!view.lockOn) cues.push('lockOn');
+      if (view.shuriken) cues.push('throw');
+    }
+    if (target().anim === 'windup') cues.push('dodge');
+    if (flight >= 0 && !arrow.stuck) cues.push('cutArrow');
+  }
   hud.update(delta, view);
   document.body.classList.toggle('interlude', view.paused || view.dead);
   // Follow the player's shoulder; orbit freely without changing the event planes.
@@ -416,11 +433,11 @@ function render(alpha: number, dt: number) {
 }
 const loop = new Loop({ step, render });
 // Let the rig finish loading before the first brush stroke.
-void Promise.resolve(characters.ready).then(() => {
+void Promise.resolve(characters.ready).catch(() => undefined).then(() => {
   if (!controls.signal.aborted) { entrance('start'); loop.start(); }
 });
 if (import.meta.hot) import.meta.hot.dispose(() => {
-  loop.stop(); controls.abort(); events.clear();
+  loop.stop(); controls.abort(); hud.dispose(); events.clear();
   vfx.dispose(); characters.dispose?.(); post.dispose();
   scene.traverse(node => {
     if (node instanceof T.DirectionalLight) node.shadow.dispose();

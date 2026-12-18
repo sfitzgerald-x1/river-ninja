@@ -1,0 +1,134 @@
+import type { ControlCue, HudView } from '../core/contract';
+import { clamp, smoothstep } from '../core/math';
+import { PALETTE as P } from '../core/palette';
+import { crescent, streak } from '../render/vfx/brush';
+import type { CueQueue } from './cues';
+
+type Ctx = CanvasRenderingContext2D;
+type Label = readonly [key: string, verb: string];
+const labels: Record<ControlCue, Label> = {
+  look: ['Click', 'Look around'], releaseMouse: ['Esc', 'Free the mouse'],
+  move: ['W A S D', 'Move'], jump: ['Space', 'Jump'], doubleJump: ['Space', 'Jump again'],
+  sprint: ['Shift', 'Hold to sprint'], dodge: ['Shift', 'Tap to dodge'], sneak: ['C', 'Toggle sneak'],
+  slide: ['C', 'Slide while running'], climb: ['Space', 'Jump onto the wall to climb'],
+  wallRun: ['Shift', 'Sprint along the wall'], wallJump: ['Space', 'Wall jump'],
+  ledge: ['A / D', 'Shimmy'], mantle: ['Space', 'Pull up'], waterRun: ['Shift', 'Sprint across water'],
+  swim: ['W A S D', 'Swim'], attack: ['Left click', 'Strike'], charge: ['Left click', 'Hold to charge'],
+  throw: ['Right click', 'Throw shuriken'], lockOn: ['Q', 'Lock on'], switchTarget: ['Q', 'Aim at another foe to switch'],
+  assassinate: ['E', 'Assassinate'], plunge: ['E', 'Plunge attack'], cutArrow: ['Left click', 'Cut the arrow'],
+};
+function lesson(id: ControlCue, v: HudView): Label {
+  if (id === 'climb' && v.player && !v.player.grounded) return ['W', 'Hold toward the wall'];
+  if (id === 'wallJump' && v.player?.anim === 'climb') return ['S + Space', 'Jump away'];
+  if (id === 'charge' && v.charge) return [v.mouseLocked ? 'Left click' : 'F', 'Release to spin'];
+  // The first click captures the pointer instead of attacking.
+  if (v.mouseLocked === false) {
+    if (id === 'throw') return ['R', labels[id][1]];
+    if (id === 'attack' || id === 'charge' || id === 'cutArrow') return ['F', labels[id][1]];
+  }
+  return labels[id];
+}
+const serif = '"Iowan Old Style", Georgia, serif';
+const face = `bold 17px ${serif}`;
+const keyWidth = (text: string) => Math.max(32, text.length * 9.6 + 17);
+
+/** A slightly skewed, open-corner ink key with one dry lower edge. */
+function keycap(c: Ctx, key: string) {
+  const w = keyWidth(key);
+  c.save(); c.lineJoin = 'round'; c.lineWidth = 3.5; c.strokeStyle = P.paper; c.fillStyle = P.ink;
+  c.beginPath(); c.moveTo(2, -13); c.lineTo(w - 2, -14); c.lineTo(w, -10); c.lineTo(w - 1, 12);
+  c.lineTo(0, 13); c.lineTo(-1, 9); c.closePath(); c.stroke(); c.fill();
+  c.font = face; c.fillStyle = P.eyeWhite; c.textAlign = 'center'; c.fillText(key, w / 2, 5.5, w - 6);
+  c.translate(-2, 15); streak(c, w + 6, 2.6, P.ink, 238); c.restore();
+}
+
+function caption(c: Ctx, [key, verb]: Label, x: number, y: number, scale: number, opacity: number) {
+  if (opacity <= 0) return;
+  c.save(); c.translate(x, y + (1 - opacity) * 6); c.scale(scale, scale); c.globalAlpha = opacity;
+  c.font = `italic bold 24px ${serif}`;
+  const w = keyWidth(key), len = Math.min(292, c.measureText(verb)?.width ?? 160);
+  c.translate(-(w + len + 12) / 2, 0);
+  c.save(); c.translate(-24, 6); c.globalAlpha *= 0.83; streak(c, len + w + 88, 33, P.paper, 902); c.restore();
+  keycap(c, key); c.translate(w + 12, 0);
+  c.lineJoin = 'round'; c.strokeStyle = P.paper; c.lineWidth = 4; c.textAlign = 'left';
+  c.strokeText(verb, 0, 7, len); c.fillStyle = P.ink; c.fillText(verb, 0, 7, len);
+  c.translate(-6, 13); streak(c, (len + 22) * opacity, 3.6, P.scarfRed, 127); c.restore();
+}
+
+function mouseHint(c: Ctx, width: number, height: number, scale: number, q: CueQueue) {
+  if (q.locked === undefined) return;
+  const small = q.locked && q.lockAge > 4;
+  const fade = small ? smoothstep(4, 4.3, q.lockAge) : 1 - (q.locked ? smoothstep(3.7, 4, q.lockAge) : 0);
+  c.save(); c.translate(width - (small ? 53 : 128) * scale, height - 33 * scale);
+  c.scale(scale, scale); c.globalAlpha = fade;
+  if (small) {
+    c.translate(-31, 0); c.scale(0.78, 0.78);
+    c.lineWidth = 7; c.strokeStyle = P.paper; c.beginPath(); c.arc(10, -4, 6, Math.PI, 2 * Math.PI); c.stroke();
+    c.strokeStyle = P.ink; c.lineWidth = 3; c.stroke();
+    c.fillStyle = P.paper; c.fillRect(-2, -6, 24, 19); c.fillStyle = P.ink; c.fillRect(0, -4, 20, 15);
+    c.fillStyle = P.paper; c.fillRect(9, 0, 2, 7); c.translate(27, 0); keycap(c, 'Esc');
+  } else caption(c, q.locked ? labels.releaseMouse : labels.look, 0, 0, 0.85, fade);
+  c.restore();
+}
+
+export function drawCues(c: Ctx, w: number, h: number, q: CueQueue, v: HudView) {
+  const scale = Math.min(clamp(h / 720, 0.82, 1.28), w / 438);
+  const lift = v.boss ? 123 : w / scale < 880 ? 83 : 55;
+  const custom = v.prompt && !/assassinate|plunge/i.test(v.prompt);
+  const intro = !v.boss && !custom && !q.current && q.locked === false && q.lockAge < 2.4;
+  if (intro) {
+    const alpha = smoothstep(0, 0.2, q.lockAge) * (1 - smoothstep(2.1, 2.4, q.lockAge));
+    caption(c, labels.look, w / 2, h - lift * scale, scale, alpha);
+    caption(c, ['Tab', 'Controls'], w - 108 * scale, h - 33 * scale, 0.8 * scale, alpha);
+    return;
+  }
+  const narrowBoss = v.boss && w / scale < 1040;
+  const y = h - lift * scale - (narrowBoss ? 46 : 0);
+  if (custom) caption(c, ['E', v.prompt!.replace(/^\[?E\b\]?\s*[—:\-]?\s*/i, '')], w / 2, y, scale, 1);
+  else if (q.current) caption(c, lesson(q.current, v), w / 2, y, scale, q.alpha);
+  mouseHint(c, w, narrowBoss ? h - 89 : h, scale, q);
+}
+
+// The sheet is the only full reference. In portrait, flow both columns into one.
+const movement: Label[] = [
+  ['W A S D', 'Move relative to the camera'], ['Space', 'Jump · press again in air'],
+  ['Shift', 'Tap to dodge or air dash'], ['Shift / X', 'Hold to sprint · run on water'],
+  ['Ctrl / C', 'Hold Ctrl or tap C to sneak'], ['Ctrl / C', 'Slide while running · drop from wall'],
+  ['Space', 'Jump toward a tree or wall to climb'], ['W A S D', 'Climb or swim · Space to leap'],
+  ['Shift', 'Sprint beside a wall to wall-run'], ['S + Space', 'Jump away from wall or ledge'],
+  ['A / D', 'Shimmy · W or Space to pull up'],
+];
+const combat: Label[] = [
+  ['Left click / F', 'Strike · time it to cut an arrow'], ['Left click / F', 'Hold, then release to spin'],
+  ['Right click / R', 'Throw a shuriken'], ['E', 'Interact · assassinate from behind'], ['E', 'Plunge from above an unaware foe'],
+  ['Q / Middle', 'Lock on or release'], ['Aim + Q', 'Switch to a centered enemy'],
+  ['Click', 'Capture mouse · move to look'], ['Wheel', 'Adjust camera distance'],
+  ['Esc', 'Free the mouse'], ['Tab / P', 'Pause or resume'],
+];
+
+function column(c: Ctx, title: string, rows: Label[], x: number, y: number) {
+  c.save(); c.translate(x, y); c.textAlign = 'left';
+  c.font = `italic bold 27px ${serif}`; c.fillStyle = P.enemyRedDark; c.fillText(title, 0, 0);
+  c.translate(-10, 10); streak(c, 392, 3.4, P.ink, 188); c.translate(10, 24);
+  for (const [key, verb] of rows) {
+    c.save(); c.scale(Math.min(0.83, 121 / keyWidth(key)), 0.83); keycap(c, key); c.restore();
+    c.font = `18px ${serif}`; c.fillStyle = P.ink; c.fillText(verb, 137, 6, 293); c.translate(0, 33);
+  }
+  c.restore();
+}
+export function pauseSheet(c: Ctx, w: number, h: number, reset: boolean) {
+  c.save(); c.globalAlpha = 0.94; c.fillStyle = P.paper; c.fillRect(0, 0, w, h);
+  const tall = w / h < 0.97;
+  const scale = Math.min(w / (tall ? 480 : 960), h / (tall ? 1010 : 602), 1.55);
+  c.translate(w / 2, h / 2); c.scale(scale, scale);
+  const top = tall ? -442 : -239;
+  c.save(); c.translate(0, top); c.globalAlpha = 0.18; crescent(c, 59, -1, 6.2, 20, P.scarfRed, 18); c.restore();
+  c.globalAlpha = 1; c.fillStyle = P.ink; c.textAlign = 'center'; c.font = `italic bold 56px ${serif}`;
+  c.fillText('Paused', 0, top + 16);
+  column(c, 'Movement & parkour', movement, tall ? -211 : -445, top + 65);
+  column(c, 'Sword & camera', combat, tall ? -211 : 18, top + (tall ? 476 : 65));
+  c.translate(0, -top + 20); c.font = `italic bold 19px ${serif}`;
+  c.fillStyle = P.enemyRedDark; c.fillText(reset ? 'Lessons reset' : 'Z  ·  Reset lessons', -109, 0);
+  c.fillStyle = P.ink; c.fillText('Tab  ·  Resume', 104, 0);
+  c.restore();
+}
