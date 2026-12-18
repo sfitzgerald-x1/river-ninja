@@ -1,17 +1,24 @@
 import * as T from 'three';
 import { pocOverlay } from '../../core/canvas';
-import type { CharacterView, GameEvents, HudView } from '../../core/contract';
+import type { CharacterRenderer, CharacterView, GameEvents, HudView, ProjectileView } from '../../core/contract';
+import { InkCharacterRenderer } from '../../render/characters';
 import { EventBus } from '../../core/events';
 import { Loop } from '../../core/loop';
 import { clamp, forwardFromYaw, v3, yawOf } from '../../core/math';
 import { createStage } from '../../core/three';
 import { InkVfx } from '../../render/vfx';
-import { InkHud, shuriken } from '../../ui';
-import { rehearsal, standIns } from './study';
+import { InkPost } from '../../render/ink';
+import { InkHud } from '../../ui';
+import { rehearsal, contactShadows } from './study';
 
-const stage = createStage(), { scene, camera, canvas } = stage;
+const controls = new AbortController(), listeners = { signal: controls.signal };
+const stage = createStage(document.body, controls.signal), { scene, camera, canvas } = stage;
+const post = new InkPost();
+stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
 const events = new EventBus<GameEvents>(), vfx = new InkVfx(), hud = new InkHud();
-rehearsal(scene); vfx.attach(events); vfx.init(scene, camera); hud.attach(events);
+rehearsal(stage); vfx.attach(events); vfx.init(scene, camera); hud.attach(events);
+const characters: CharacterRenderer = new InkCharacterRenderer();
+characters.init(scene);
 pocOverlay('Ink & shadow', [
   '<b>F</b> Swipe · hold to spin', '<b>R</b> Throw at center',
   '<b>Shift</b> Dodge', '<b>V</b> Perfect dodge',
@@ -21,7 +28,7 @@ pocOverlay('Ink & shadow', [
   '<b>C</b> Hide · E finish', '<b>B</b> Shogun',
   '<b>W</b> Splash · S step', '<b>D</b> Wall contact',
   '<b>Tab</b> Pause · 4 reset', '<b>Mouse</b> Orbit · zoom',
-]);
+], 'right', controls.signal);
 
 function actor(id: number, x: number, z: number): CharacterView {
   return {
@@ -32,29 +39,44 @@ function actor(id: number, x: number, z: number): CharacterView {
   };
 }
 const player = actor(1, -0.54, 1.34), enemy = actor(2, 0.45, -0.72), guard = actor(3, 2.24, -2.95);
-const cast = [player, enemy, guard], show = standIns(scene, cast);
+const cast = [player, enemy, guard];
+const windupDuration = 0.87;
+function stopWindup(a: CharacterView) {
+  if (a.anim !== 'windup') return;
+  a.anim = 'idle'; a.animTime = a.animProgress = 0;
+}
+const shadows = contactShadows(scene, cast);
+function faceOff() {
+  const direction = new T.Vector3();
+  player.yaw = yawOf(direction.subVectors(enemy.pos, player.pos));
+  for (const foe of [enemy, guard]) foe.yaw = yawOf(direction.subVectors(player.pos, foe.pos));
+}
+faceOff();
 const view: HudView = {
   hp: 5, maxHp: 5, shuriken: 5, shurikenMax: 5, charge: 0, boss: null,
   hidden: false, prompt: null, paused: false, dead: false, lockOn: null,
 };
-const aim = new T.Vector3(0.15, 1.01, -0.17), lock = new T.Vector3();
+const aim = new T.Vector3(), lock = new T.Vector3(), focus = new T.Vector3();
 const normal = v3(0, 1, 0), across = v3(1, 0, 0);
 const chest = (a: CharacterView) => v3(a.pos.x, a.pos.y + a.height * 0.55, a.pos.z);
 const target = () => view.boss ? guard : enemy;
-let yaw = 0.62, pitch = 0.39, distance = 7.78;
+let yaw = 0.23, pitch = 0.235, distance = 5.45;
 let time = 0, held = -1, swingTime = -1, lastThrow = 0, combo = 0, jump = -1, dodge = -1;
-let serial = 0;
-const shots = Array.from({ length: 5 }, () => ({ id: 0, pos: new T.Vector3(), vel: new T.Vector3(), life: 0 }));
+let serial = 0, framing = 0;
+const visibleShots: ProjectileView[] = [];
+const shots = Array.from({ length: 5 }, () => ({ id: 0, kind: 'shuriken' as const, owner: 'player' as const,
+  pos: new T.Vector3(), vel: new T.Vector3(), life: 0, spin: 0, stuck: false }));
 function launch() {
   if (view.shuriken <= 0) return;
   const s = shots[serial++ % shots.length]; s.id = serial; s.life = 0.78;
   s.pos.copy(chest(player));
-  s.vel.copy(view.lockOn ?? aim).sub(s.pos).normalize().multiplyScalar(13);
+  s.vel.copy(view.lockOn ?? focus).sub(s.pos).normalize().multiplyScalar(13);
   events.emit('throw', { ownerId: player.id, projectileId: s.id, pos: s.pos, vel: s.vel });
   view.shuriken--; lastThrow = time;
 }
 function strike(a: CharacterView, heavy = false, killed = false) {
   const hurt = a === player; a.hitFlash = 1;
+  if (a.kind === 'ninja' || killed) stopWindup(a);
   events.emit('hit', { attackerId: hurt ? enemy.id : player.id, targetId: a.id, pos: chest(a), damage: 1,
     kind: hurt ? 'enemySlash' : killed ? 'assassination' : 'swipe', dir: hurt ? v3(-1, 0.31, 0.38) : v3(1, 0.36, -0.24), killed, heavy });
   if (a === guard && view.boss) view.boss.hp = view.boss.hp > 1 ? view.boss.hp - 1 : view.boss.maxHp;
@@ -74,26 +96,27 @@ function release() {
     const air = jump >= 0;
     player.yaw = yawOf(new T.Vector3().subVectors(target().pos, player.pos));
     const dir = forwardFromYaw(player.yaw);
-    const lean = air ? -0.92 : combo === 1 ? 0.36 : -0.29;
+    const lean = air ? -0.92 : combo === 1 ? -0.44 : 0.56;
     const planeNormal = new T.Vector3(-dir.z * lean, air ? 0.39 : 1, dir.x * lean).normalize();
     events.emit('swipe', { ownerId, pos: chest(player), dir, planeNormal, radius: 2.14,
       arc: air ? 3.92 : 2.98, comboIndex: combo, air });
-    player.anim = air ? 'airSwipe' : 'swipe';
+    player.anim = air ? 'airSwipe' : 'swipe'; player.comboIndex = combo;
   }
-  held = -1; swingTime = time; player.charge = view.charge = 0;
+  held = -1; swingTime = time; player.charge = view.charge = 0; player.animTime = player.animProgress = 0;
 }
 function reset() {
   view.dead = false; view.paused = false; view.hp = player.hp = view.maxHp;
   view.shuriken = view.shurikenMax; view.boss = null; view.lockOn = null;
   guard.kind = 'ninja'; guard.height = 1.7;
-  for (const a of cast) { a.awareness = 'unaware'; a.hitFlash = 0; }
-  cancelAttack(); combo = 0; yaw = 0.62; pitch = 0.39; distance = 7.78;
+  for (const a of cast) { stopWindup(a); a.awareness = 'unaware'; a.hitFlash = 0; }
+  cancelAttack(); framing = player.comboIndex = combo = 0; yaw = 0.23; pitch = 0.235; distance = 5.45;
   jump = dodge = swingTime = -1; player.pos.x = -0.54; player.pos.y = 0; player.grounded = true;
-  player.anim = 'idle'; player.hidden = view.hidden = false; view.prompt = null;
+  faceOff(); player.anim = 'idle'; player.hidden = view.hidden = false; view.prompt = null;
   for (const s of shots) s.life = 0;
   events.emit('playerRespawn', { pos: player.pos });
 }
 function toggleBoss() {
+  stopWindup(guard);
   if (view.boss) {
     events.emit('bossDefeated', { enemyId: guard.id, fortId: 1 });
     guard.kind = 'ninja'; guard.height = 1.7; view.boss = null;
@@ -104,7 +127,7 @@ function toggleBoss() {
   }
 }
 function action(code: string) {
-  if (code === 'KeyH') return;
+  if (code === 'KeyH' || code === 'Backquote') return;
   if (code === 'Digit4' || view.dead) { reset(); return; }
   if (code === 'Tab') {
     view.paused = !view.paused;
@@ -147,34 +170,41 @@ function action(code: string) {
       a.awareness = code === 'Digit1' ? 'suspicious' : code === 'Digit2' ? 'alert' : 'unaware';
       events.emit('awareness', { enemyId: a.id, pos: a.pos, level: a.awareness }); break;
     case 'KeyT':
-      events.emit('enemyTelegraph', { enemyId: a.id, pos: chest(a), duration: 0.87, kind: view.boss ? 'slam' : 'slash' }); break;
+      a.anim = 'windup'; a.animTime = a.animProgress = 0;
+      events.emit('enemyTelegraph', { enemyId: a.id, pos: chest(a), duration: windupDuration, kind: view.boss ? 'slam' : 'slash' }); break;
     case 'KeyB': toggleBoss(); if (view.lockOn) lock.copy(chest(target())); break;
   }
 }
 window.addEventListener('keydown', e => {
   if (e.code === 'Tab') e.preventDefault();
   if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) action(e.code);
-});
-window.addEventListener('keyup', e => { if (e.code === 'KeyF') release(); });
-window.addEventListener('blur', cancelAttack);
-canvas.addEventListener('contextmenu', e => e.preventDefault());
+}, listeners);
+window.addEventListener('keyup', e => { if (e.code === 'KeyF') release(); }, listeners);
+window.addEventListener('blur', cancelAttack, listeners);
+canvas.addEventListener('contextmenu', e => e.preventDefault(), listeners);
 canvas.addEventListener('mousedown', e => {
   if (document.pointerLockElement !== canvas) { canvas.requestPointerLock()?.catch(() => {}); return; }
   action(e.button === 2 ? 'KeyR' : e.button === 1 ? 'KeyQ' : view.prompt ? 'KeyE' : 'KeyF');
-});
-window.addEventListener('mouseup', e => { if (!e.button) release(); });
-document.addEventListener('pointerlockchange', cancelAttack);
+}, listeners);
+window.addEventListener('mouseup', e => { if (!e.button) release(); }, listeners);
+document.addEventListener('pointerlockchange', cancelAttack, listeners);
 document.addEventListener('mousemove', e => {
   if (document.pointerLockElement === canvas && !view.paused) {
-    yaw -= e.movementX * 0.005; pitch = clamp(pitch + e.movementY * 0.004, 0.11, 1.08);
+    yaw -= e.movementX * 0.005; pitch = clamp(pitch + e.movementY * 0.004, -0.06, 1.28);
   }
-});
-canvas.addEventListener('wheel', e => { distance = clamp(distance + e.deltaY * 0.01, 5.6, 11); });
+}, listeners);
+canvas.addEventListener('wheel', e => { distance = clamp(distance + e.deltaY * 0.01, 3.65, 6.25); }, listeners);
 
 function step(dt: number) {
   if (view.paused || view.dead) return;
   time += dt;
-  for (const a of cast) a.hitFlash = Math.max(0, a.hitFlash - dt * 7);
+  for (const a of cast) {
+    a.hitFlash = Math.max(0, a.hitFlash - dt * 7); a.animTime += dt;
+    if (a.anim === 'windup') {
+      if (a.animTime >= windupDuration) stopWindup(a);
+      else a.animProgress = a.animTime / windupDuration;
+    } else if (a !== player) a.anim = a.hitFlash > 0 ? 'hurt' : 'idle';
+  }
   if (jump >= 0) {
     const t = clamp((time - jump) / 0.74, 0, 1);
     player.pos.y = 4 * t * (1 - t) * 1.64;
@@ -193,11 +223,19 @@ function step(dt: number) {
     if (player.anim !== 'chargeWindup') events.emit('chargeStart', { ownerId: 1, pos: player.pos });
     player.anim = 'chargeWindup';
     player.charge = view.charge = clamp((time - held - 0.23) / 0.71, 0, 1);
-  } else if (time - swingTime > 0.24) player.anim = dodge >= 0 ? 'dodge' : 'idle';
+    player.animProgress = player.charge;
+  } else {
+    const duration = player.anim === 'chargeSpin' ? 0.48 : 0.3;
+    player.animProgress = clamp((time - swingTime) / duration, 0, 1);
+    if (player.animProgress === 1) {
+      player.anim = dodge >= 0 ? 'dodge' : jump >= 0 ? (time - jump < 0.37 ? 'jump' : 'fall') : player.hidden ? 'crouch' : 'idle';
+      player.animProgress = dodge >= 0 ? (time - dodge) / 0.62 : 0;
+    }
+  }
   if (view.shuriken < view.shurikenMax && time - lastThrow > 1.3) { view.shuriken++; lastThrow = time; }
   for (const s of shots) {
     if (s.life <= 0) continue;
-    s.pos.addScaledVector(s.vel, dt); s.life -= dt;
+    s.pos.addScaledVector(s.vel, dt); s.life -= dt; s.spin += dt * 27;
     const a = s.pos.distanceToSquared(enemy.pos) < s.pos.distanceToSquared(guard.pos) ? enemy : guard;
     const hit = Math.hypot(a.pos.x - s.pos.x, a.pos.z - s.pos.z) < 0.46 && s.pos.y <= a.height;
     if (s.pos.y <= 0 || hit || s.life <= 0) {
@@ -208,20 +246,61 @@ function step(dt: number) {
   }
 }
 const origin = new T.Vector3();
+// A sightline from the player's torso to the requested orbit. Lift the camera only
+// across the arc occluded by a guard, with a shoulder of clearance on either side.
+function clearOrbit(radius: number) {
+  const x = aim.x + Math.sin(yaw) * radius * Math.cos(pitch) - player.pos.x;
+  const z = aim.z + Math.cos(yaw) * radius * Math.cos(pitch) - player.pos.z;
+  const len = Math.max(0.001, Math.hypot(x, z));
+  let elevation = Math.max(pitch, 0.01);
+  for (let i = 1; i < cast.length; i++) {
+    const foe = cast[i], dx = foe.pos.x - player.pos.x, dz = foe.pos.z - player.pos.z;
+    const along = (x * dx + z * dz) / len;
+    if (along < 0 || along > len + 1.6) continue;
+    const clearance = foe.height * 0.48;
+    const weight = clamp((clearance + 0.95 - Math.abs(x * dz - z * dx) / len) / 0.95, 0, 1);
+    const high = Math.atan2(foe.height + 0.18, Math.max(0.3, along - clearance));
+    elevation = Math.max(elevation, pitch + (high - pitch) * weight);
+  }
+  origin.setFromSphericalCoords(radius, Math.PI / 2 - elevation, yaw);
+}
 function render(alpha: number, dt: number) {
   const delta = view.paused || view.dead ? 0 : dt;
   hud.update(delta, view);
   document.body.classList.toggle('interlude', view.paused || view.dead);
-  origin.setFromSphericalCoords(distance * Math.max(1, 1.26 / camera.aspect), Math.PI / 2 - pitch, yaw);
+  // Follow the player's shoulder; orbit freely without changing the event planes.
+  // Ease back during windup to keep the whole shock front in frame at steep angles.
+  const wide = player.anim === 'chargeSpin' ? 1 : player.charge;
+  framing += (wide - framing) * (1 - Math.exp(-delta * 10));
+  const radius = distance + framing * 1.24;
+  aim.copy(player.pos); aim.x += 0.58 * (1 - framing); aim.y = 1.04 + player.pos.y * 0.56 - 0.32 * framing;
+  aim.z -= 0.89 * (1 - framing);
+  clearOrbit(radius);
   camera.position.copy(aim).add(origin).add(vfx.shakeOffset()); camera.lookAt(aim);
-  show(time, yaw); vfx.update(delta, cast, time);
-  stage.renderer.render(scene, camera);
+  focus.copy(aim).addScaledVector(origin, -1.1 / radius);
+  characters.sync(cast, delta, time); shadows();
+  visibleShots.length = 0;
+  for (const s of shots) if (s.life > 0) visibleShots.push(s);
+  characters.syncProjectiles(visibleShots, delta, time);
+  vfx.update(delta, cast, time);
+  post.render(stage.renderer, scene, camera, time);
   const c = stage.beginOverlay();
-  c.fillStyle = '#101012';
-  for (const s of shots) if (s.life > 0) {
-    const p = stage.project(s.pos); if (p.visible) shuriken(c, p.x, p.y, 12, time * 27);
-  }
   vfx.drawScreen(c, stage.width, stage.height, time, stage.project);
   hud.draw(c, stage.width, stage.height, time, stage.project);
 }
-new Loop({ step, render }).start();
+const loop = new Loop({ step, render });
+loop.start();
+if (import.meta.hot) import.meta.hot.dispose(() => {
+  loop.stop(); controls.abort(); events.clear();
+  vfx.dispose(); characters.dispose?.(); post.dispose();
+  scene.traverse(node => {
+    if (node instanceof T.DirectionalLight) node.shadow.dispose();
+    if (node instanceof T.InstancedMesh) node.dispose();
+    if (node instanceof T.Mesh) {
+      node.geometry.dispose();
+      if (Array.isArray(node.material)) node.material.forEach(m => m.dispose());
+      else node.material.dispose();
+    }
+  });
+  stage.renderer.dispose();
+});
