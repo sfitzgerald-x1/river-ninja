@@ -68,25 +68,25 @@ describe('waterfall escarpments',()=>{
 
   it('keeps the A1 chipped crest under the real player footprint at the reported false landing',()=>{
     const x=-46.175,z=-107.865,physics=new PhysicsWorld(ascent);
-    // The gate rim can rise with the lintel. Probe the same centre and
-    // inset corners as PhysicsWorld, not a fixed height from an old seed.
-    const r=BODY_SIZE.player.radius*.9;
-    let landing=physics.terrainHeight(x,z);
-    for(const dx of [-r,r]) for(const dz of [-r,r]) landing=Math.max(landing,physics.terrainHeight(x+dx,z+dz));
-    const body={...BODY_SIZE.player,pos:{x,y:landing+1,z},vel:{x:0,y:-6,z:0}};
+    const body={...BODY_SIZE.player,pos:{x,y:20,z},vel:{x:0,y:-6,z:0}};
     for(let i=0;i<30;i++) {
       const hit=physics.moveAndCollide(body,1/60);
       if(hit.grounded) { expect(hit.groundSolid).toBeFalsy(); break; }
     }
     expect(body.vel.y).toBe(0);
-    expect(body.pos.y).toBeCloseTo(landing,2);
+    // The gate approach was regraded. Use the live contact samples rather
+    // than pinning this renderer regression to a superseded terrain height.
+    const r=.9*body.radius;
+    const support=Math.max(physics.terrainHeight(x,z),...[-r,r].flatMap(dx=>
+      [-r,r].map(dz=>physics.terrainHeight(x+dx,z+dz))));
+    expect(body.pos.y).toBeCloseTo(support,2);
     const forms=new Forms();
     for(const f of cliffs.faces) if(Math.hypot(f.x-x,f.z-z)<5) forms.escarpment(f,physics.terrain);
     const material=new T.MeshBasicMaterial({side:T.DoubleSide}),mesh=forms.mesh(material);
     const ray=new T.Raycaster();ray.ray.direction.set(0,-1,0);
     let top=-Infinity;
     for(let dx=-10;dx<=10;dx++) for(let dz=-10;dz<=10;dz++) {
-      ray.ray.origin.set(x+dx*body.radius/10,landing+6,z+dz*body.radius/10);
+      ray.ray.origin.set(x+dx*body.radius/10,25,z+dz*body.radius/10);
       const y=ray.intersectObject(mesh)[0]?.point.y;
       if(y!==undefined) top=Math.max(top,y);
     }

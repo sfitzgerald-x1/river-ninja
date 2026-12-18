@@ -1,7 +1,10 @@
 import * as T from 'three';
-import type { River } from '../../core/contract';
+import { crestWash } from './falls';
+import type { Fall, River } from '../../core/contract';
 import type { Grove } from './grove';
 import { riverGeometry } from './river';
+import { confluence, mouthWash } from './confluence';
+import type { Heightfield } from '../../core/terrain';
 
 export const stillWater=(r:River)=>r.flow===0 && r.points.some(p=>p.x!==r.points[0].x || p.y!==r.points[0].y) && r.surfaceY.every(y=>y===r.surfaceY[0]);
 
@@ -21,7 +24,9 @@ export class Pond {
   private readonly y:number;
   private readonly bole=new T.CylinderGeometry(.43,.5,1,7).translate(0,.5,0);
 
-  constructor(r:River, field:T.Texture) {
+  readonly mouth:ReturnType<typeof confluence>;
+  constructor(r:River, field:T.Texture,rivers:readonly River[]=[],terrain?:Heightfield,falls?:readonly Fall[]) {
+    this.mouth=terrain && confluence(r,rivers,terrain,falls);
     this.y=r.surfaceY[0];
     this.mirror.scale.y=-1;
     this.mirror.position.y=2*this.y;
@@ -31,7 +36,8 @@ export class Pond {
     this.bounds=geometry.boundingBox!;
     this.mesh=new T.Mesh(geometry,new T.ShaderMaterial({
       fog:true, side:T.DoubleSide,
-      uniforms:{...T.UniformsUtils.clone(T.UniformsLib.fog),time:{value:0},pool:{value:this.target.texture},field:{value:field}},
+      defines:{MOUTH:!!this.mouth},
+      uniforms:{...this.mouth?.uniforms,...T.UniformsUtils.clone(T.UniformsLib.fog),time:{value:0},pool:{value:this.target.texture},field:{value:field}},
       vertexShader:`#include <fog_pars_vertex>
         varying vec4 clip;
         varying vec3 p;
@@ -44,6 +50,8 @@ export class Pond {
       fragmentShader:`#include <fog_pars_fragment>
         uniform sampler2D pool,field;
         uniform float time;
+        ${crestWash}
+        ${mouthWash}
         varying vec4 clip;
         varying vec3 p;
         void main(){
@@ -61,8 +69,12 @@ export class Pond {
           vec3 image=texture2D(pool,clamp(uv+delta,.002,.998)).rgb;
           float glancing=1.-abs(normalize(cameraPosition-p).y);
           vec3 water=mix(vec3(.041,.157,.176),vec3(.26,.414,.42),.56+brush.r);
-          vec3 tint=mix(water,image,.49+glancing*.31);
+          vec3 tint=mix(water,image,.41+glancing*.31);
+          tint+=vec3(.13,.16,.19)*brush.g;
           tint+=vec3(.83,.85,.79)*(.32*circle+.26*smoothstep(.27,.43,brush.g+ripple*.12));
+          #ifdef MOUTH
+            tint=confluence(tint,p.xz,true);
+          #endif
           gl_FragColor=vec4(tint,1.);
           #include <fog_fragment>
           #include <colorspace_fragment>

@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { riverGeometry } from './river';
+import { mouthWash, type confluence } from './confluence';
 import type { Crossing } from './toll';
 import { capContact, crestWash, feeds, receives } from './falls';
 import { caneCurve } from './bamboo';
@@ -108,7 +109,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         varying float rimHeight,plank;
       #endif
       #ifdef TERRAIN
-        attribute vec4 paintMix;
+        attribute vec4 paintMix,canopy;
+        varying vec4 grove;
         varying vec4 surfaceMix;
       #endif
       #ifdef WALKING_PATHS
@@ -121,7 +123,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         vec4 local=vec4(position,1.);
         tint=color.rgb;
         #ifdef TERRAIN
-          surfaceMix=paintMix;
+          surfaceMix=paintMix; grove=canopy;
         #endif
         #ifdef USE_INSTANCING
           // Only trunks and canes store a random seed in blue. Moving
@@ -170,6 +172,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       #endif
       #ifdef TERRAIN
         varying vec4 surfaceMix;
+        varying vec4 grove;
         uniform sampler2D contactMap;
         #ifdef TOLL
           uniform vec2 toll;
@@ -214,7 +217,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           vec3 fine=texture2D(field,p.xz*.187).rgb;
           // An escarpment often joins two grass-painted shelves. Expose
           // bedrock between them without repainting the walkable edges.
-          float cliff=surfaceMix.a*(1.-smoothstep(.31,.46,plane.y));
+          // A stair cut may have grass or snow at both ends like a fall.
+          // Only the sheer intervening plane accepts the broken bedrock.
+          float cutBank=grove.a*(1.-smoothstep(22.,49.,length(cameraPosition-p)));
+          float cliff=max(surfaceMix.a,cutBank)*(1.-smoothstep(.31,.46,plane.y));
           float mineralSlope=slope*max(surfaceMix.b,cliff);
         #else
           float cliff=1.-step(.5,abs(finish-13.));
@@ -278,6 +284,21 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           vec3 hillside=soil*(.88+.41*grain+.29*pool-.32*marks)+stone*surfaceMix.b;
           float painted=dot(surfaceMix.rgb,vec3(1.));
           col+=slope*(hillside-col*painted);
+          // Damp pools of loam in the court, oak-ochre litter below
+          // maples. Paint first so paving and powder remain authoritative.
+          float apron=grove.a*(1.-slope)*(1.-surfaceMix.b);
+          float leaf=grove.r;
+          vec3 loam=mix(vec3(.45,.317,.167),vec3(.233,.283,.113),
+            smoothstep(-.12,.23,stain+.29*grove.g-.2*leaf));
+          loam*=.82+.54*grain+.23*fine.g-.51*marks;
+          loam+=vec3(.133,.018,.0)*leaf;
+          // A second dry brush at leaf scale, softened by the field mips.
+          vec3 dry=texture2D(field,p.xz*vec2(1.61,2.7)+.061*grain).rgb;
+          float flecks=smoothstep(.57,.81,dry.g+.44*stain+.25*grain);
+          loam*=.73+.59*dry.r-.36*dry.b;
+          loam=mix(loam,vec3(.89,.265,.041),flecks*leaf*.85);
+          loam=mix(loam,vec3(.79,.421,.339),flecks*grove.b*.75);
+          col=mix(col,loam,.77*apron);
           #ifdef WALKING_PATHS
             // A broad, lighter centre and two broken foot tracks. Perturb
             // pressure, not the lookup coordinates: keep mips stable when
@@ -298,6 +319,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             clay*=.91+.17*tread-.33*fine.b+.41*tooth-.33*water-.3*scuff;
             clay=mix(clay,vec3(.118,.166,.053),grass*.84);
             vec3 flags=flagstones(p.xz,fine.rg,grain);
+            float mortar=apron*(1.-smoothstep(.36,.81,track.g));
+            flags*=1.-mortar*vec3(.23,.26,.41)*(.69+.72*stain);
             vec3 surface=mix(clay,flags,smoothstep(.04,.51,track.g));
             col=mix(col,surface,mask);
             #ifdef TOLL
@@ -359,7 +382,27 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           if(finish>.5 && finish<1.5) {
             // Lime plaster: tea stains and thin runnels, not the mineral wash.
             float stain=smoothstep(.49,.76,streak+.5*pool+.21*grain);
-            paperInk=mix(paperInk,vec3(.92,.81,.66),.44+grain*.36)*(1.-.35*stain);
+            if(tint.r<.12) {
+              // Sill: tint.g is local course height on each wall run.
+              float ivy=1.-smoothstep(.24,.67,tint.g-.4*grain-.38*pool-.52*stain);
+              float joint=fract(p.y*2.6+.09*grain);
+              float cut=smoothstep(.014,.041+fwidth(p.y)*3.,joint);
+              vec3 base=mix(vec3(.108,.103,.091),vec3(.347,.31,.224),streak);
+              paperInk=mix(base,vec3(.111,.153,.044),ivy*.89)*(.36+.88*level+.56*grain)*(.48+.52*cut);
+            } else if(tint.r<.42) {
+              // Glazed barrel ends and the shadow below the round tiles.
+              float u=across*3.35;
+              vec2 end=vec2(fract(u)-.5,(tint.g-.53)*.76);
+              float aa=min(.48,fwidth(u));
+              float roll=1.-smoothstep(.26,.31+aa,length(end));
+              float lip=1.-smoothstep(.014,.063+aa,abs(length(end)-.24));
+              float light=.48+.46*tint.g+.23*grain+.17*level;
+              float ridge=smoothstep(.78,.94,tint.g);
+              paperInk=vec3(.07,.088,.096)*light*(.68+.46*roll+.41*lip+.34*ridge);
+            } else if(tint.r<.84) {
+              paperInk=mix(paperInk,vec3(.92,.81,.66),.54+grain*.36)*(1.-.48*stain);
+              paperInk*=vec3(1.,.962,.87);
+            } else paperInk=mix(paperInk,vec3(.92,.81,.66),.44+grain*.36)*(1.-.35*stain);
           } else if(finish>1.5 && finish<2.5) {
             vec2 panel=vec2(across*4.7,p.y*3.55);
             vec2 spacing=abs(fract(panel)-.5);
@@ -653,6 +696,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
               float rim=smoothstep(.84,.98,fault)*smoothstep(.12,.78,parting+.27*grain);
               paperInk*=1.+cliff*(recess*(.53+.61*split+.54*fault)-.84);
               paperInk+=cliff*rim*vec3(.25,.176,.093)*(1.-4.*width);
+              // Celadon gathers in wet faults; the exposed cheek takes the
+              // same warm wash as the valley boulders across both meshes.
+              float fern=smoothstep(.49,.76,vein.g+.24*grain+.25*damp-.14*fault);
+              vec3 moss=vec3(.125,.174,.061)*(.29+.53*level+.54*grain+.42*ledge);
+              paperInk=mix(paperInk*mix(vec3(1.),vec3(1.24,1.08,.91),cliff),moss,cliff*fern*recess*.78);
             }
           #ifndef TERRAIN
           }
@@ -713,7 +761,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
 export { ground } from './ground';
 
 /** Continuous lateral/length coordinates keep strokes flowing through polyline joints. */
-export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: readonly Fall[] = [], crossings:readonly Solid[] = [], toll?:Crossing) {
+export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: readonly Fall[] = [], crossings:readonly Solid[] = [], toll?:Crossing, mouth?:ReturnType<typeof confluence>) {
   const geo=riverGeometry(r);
   const site=toll?.river===r ? toll : undefined;
   const landing=site ? new T.Vector2(site.x,site.z) : null;
@@ -746,8 +794,8 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
     // Still ponds own their reflection over a same-height outlet. Bias
     // only raster depth, never move the sampled swim plane.
     polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1,
-    defines:{PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
-    uniforms: { ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
+    defines:{MOUTH:!!mouth,PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
+    uniforms: { ...mouth?.uniforms, ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
       ford:{value:ford}, stones:{value:stones}, landing:{value:landing}, piles:{value:piles},
       stoneBounds:{value:new T.Vector4(bounds.min.x,bounds.min.y,bounds.max.x,bounds.max.y)},
       pool:{value:pool}, span:{value:hit?.width??0}, lip:{value:lip}, width:{value:upper?.halfWidth??0},
@@ -773,6 +821,8 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
       ${shadowFragment}
       uniform sampler2D field;
       uniform float time, flow;
+      ${crestWash}
+      ${mouthWash}
       #ifdef TOLL
         uniform vec2 landing;
         #if PILE_COUNT > 0
@@ -790,7 +840,6 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
         uniform float width;
         uniform vec3 cap;
         uniform vec4 lip;
-        ${crestWash}
       #endif
       #ifdef PLUNGE
       uniform vec4 pool;
@@ -901,6 +950,9 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
           float head=smoothstep(.53,.93,rim)*smoothstep(-.06,.23,dot(deltaCap,lip.zw)/cap.z)
             *(1.-smoothstep(width,width+.53,bank));
           col=mix(col,crestWash(p.xz,lip,time,field),head);
+        #endif
+        #ifdef MOUTH
+          col=confluence(col,p.xz,false);
         #endif
         gl_FragColor=vec4(max(col,vec3(.02)),1.);
         #include <fog_fragment>
