@@ -418,6 +418,10 @@ export class Motor implements MotorView {
   private kicks = 0;
   private kickLog: FaceKey[] = [];
   /** Wall kicks so far this airtime (debug / tests). */
+  /** (debug / tests) this airtime's wall history: fresh on every grounded step. */
+  get wallHistory(): { runUpUsed: boolean; kicks: number; kickLog: number; baseY: number } {
+    return { runUpUsed: this.jumpRunUpUsed, kicks: this.kicks, kickLog: this.kickLog.length, baseY: this.kickBaseY };
+  }
   get kickCount(): number {
     return this.kicks;
   }
@@ -1202,9 +1206,13 @@ export class Motor implements MotorView {
       this.canCoyote = false;
       return this.airMove(k);
     }
+    // the height origin follows the swimmer's float position (no kick / resource refresh): a swimmer that surfaced from
+    // the bed grabs a bank as one that entered at the surface does
+    this.kickBaseY = this.pos.y;
     if (this.jumpPending && d.allowJump) {
       this.splash(0.5);
       this.jump(MOVE.jumpSpeed * MOVE.waterJumpMul, 'ground', true);
+      this.runUpEligible = false; // (the run up belongs to an ordinary ground jump, not a swim jump)
       return this.airMove(k);
     }
     if (this.speedXZ() < MOVE.skimMinSpeed) this.calmTick();
@@ -1936,6 +1944,7 @@ export class Motor implements MotorView {
       this.airJumpAvailable = true;
       this.flow(); // a vault / mantle keeps the chain's speed
       this.dryReset();
+      this.freshReset(); // (standing on the top: a new airtime starts here — fresh walls, run up, kicks, height origin)
       this.applyQueued();
       this.setMode('ground');
       return;
@@ -2866,6 +2875,7 @@ export class Motor implements MotorView {
     };
     // (thin round stems — bamboo canes — are never grab targets: their tops are not ledges)
     // … and (the aggregate height budget) no plain edge above this airtime's edge cap — climbing is the way up there
+    // (+ 0.05 m allowance for contact tolerance: the demonstrated ceiling is a 6.70 m edge from flat ground)
     const edgeCap = this.kickBaseY + LOCAL.liftCap + STAND_HEIGHT + MOVE.ledgeReachUp + 0.05;
     const cands = ph
       .querySolids(probe)
@@ -3416,6 +3426,9 @@ export class Motor implements MotorView {
       }
     } else this.footT = 0;
     if (!this.grounded || this.skimming) return;
+    // EVERY grounded step (landing, step-up, slide, a mantle's last frame, a bank out of the water, a snap) is the single
+    // place the wall history resets: fresh walls, a new run up, no kicks, the height origin at the feet
+    this.freshReset();
     const dry = !water || this.pos.y > water.surfaceY + 0.02;
     if (!dry && sp < MOVE.skimMinSpeed) this.calmTick(); // standing / wading in water
     if (dry) {

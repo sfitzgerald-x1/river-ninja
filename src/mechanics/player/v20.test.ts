@@ -58,12 +58,13 @@ describe('charge step: a crisp slow step while holding the pose', () => {
           r.step({});
           if (stopped < 0 && r.p.body.speedXZ() <= 0.05) stopped = i + 1;
         }
+        expect(stopped).toBeGreaterThan(0);
         expect(stopped * DT).toBeLessThanOrEqual(0.08 + 1e-9);
         const at = { ...r.p.pos };
         r.run(120, {});
         expect(Math.hypot(r.p.pos.x - at.x, r.p.pos.z - at.z)).toBeLessThan(0.01); // (no downhill creep)
       });
-  it('eight stick directions: 1.4 ± 0.1 m/s in that direction, the body held on faceYaw (back-steps and strafes do not turn it)', () => {
+  it(`eight stick directions: ${CAP} ± 0.1 m/s in that direction (velocity components checked), the body held on faceYaw (back-steps and strafes do not turn it)`, () => {
     for (const [name, move] of DIRS) {
       const r = rig({ x: 0, y: 0, z: 0 }, { combat: charging(), level: slopeLevel(0) });
       r.run(30, {});
@@ -72,9 +73,16 @@ describe('charge step: a crisp slow step while holding the pose', () => {
       expect(sp, name).toBeGreaterThan(CAP - 0.1);
       expect(sp, name).toBeLessThan(CAP + 0.1);
       expect(Math.abs(r.p.yaw - FACE), name).toBeLessThan(0.02);
+      // the same stick without the charge directive gives the camera-relative wish direction: the step follows it
+      const free = rig({ x: 0, y: 0, z: 0 }, { level: slopeLevel(0) });
+      free.run(30, {});
+      free.run(10, { move });
+      const fs = free.p.body.speedXZ();
+      expect(r.p.vel.x, `${name} vx`).toBeCloseTo((free.p.vel.x / fs) * sp, 1);
+      expect(r.p.vel.z, `${name} vz`).toBeCloseTo((free.p.vel.z / fs) * sp, 1);
     }
   });
-  it('sprint held (X or Shift held) does nothing under the step: still 1.4 m/s, not sprinting', () => {
+  it('sprint held (X or Shift held) does nothing under the step: still the cap, not sprinting', () => {
     for (const spec of [{ down: ['sprint'] }, { down: ['dodge'], held: { dodge: 1 } }] as InputSpec[]) {
       const r = rig({ x: 0, y: 0, z: 0 }, { combat: charging(), level: slopeLevel(0) });
       r.run(30, {});

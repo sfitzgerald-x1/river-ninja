@@ -137,7 +137,7 @@ const telegraphs: { id: number; until: number }[] = [];
 pocOverlay('Movement & Parkour', [
   'Click the view to capture the mouse (look around); Esc releases it',
   'W A S D: move (camera-relative)',
-  'Sword: left click or F (hold to charge the spin) · shuriken: right click or R · assassinate: E · lock-on: Q',
+  'Sword: left click or F (hold to charge the spin) · shuriken: right click, E or R · assassinate: attack when the prompt shows · lock-on: Q',
   'Space: jump · double jump · wall jump · climb leap · mantle from a hang · long jump out of a slide',
   'Shift: dodge roll / air dash at once (i-frames) · keep holding and you sprint out of the roll · X: sprint without a roll (only while held)',
   'Hold Left Ctrl or tap C to toggle sneak · press while running to slide · release a wall / ledge',
