@@ -205,16 +205,22 @@ describe('the Bandit King: CHARGE', () => {
     expect(k.pos.z).toBeGreaterThan(-1.4 + K.radius - 0.01);
   });
 
-  it('he stops at a LEDGE (stunned), never charges off it or into deep water', () => {
+  it(`he stops at a LEDGE or deep water and TEETERS ${KING_AI.ledgeTeeter} s (a shorter opening than a wall's, plain damage; only a SOLID gives the full stun) — never off it or in`, () => {
     for (const lvl of [flatLevel([], [], (_x, z) => (z < -2 ? -4 : 0)), flatLevel([], [zone('deepWater', box3(-20, -3, -20, 20, 0.3, -2))])]) {
       const { w, k } = duel(8, false, lvl);
       k.debugStartAttack('charge', w.ctx());
       untilState(w, k, () => k.currentState() === 'charge');
       w.player.pos.x += 3;
-      untilState(w, k, () => k.currentState() === 'stun', undefined, steps(1.2));
+      untilState(w, k, () => k.currentState() !== 'charge', undefined, steps(1.2));
       expect(k.currentState()).toBe('stun');
       expect(k.pos.z).toBeGreaterThan(-2);
+      expect(k.pos.z).toBeLessThan(-2 + K.radius + 0.6); // he ran to the edge
       expect(k.pos.y).toBeGreaterThan(-0.3);
+      expect(w.events('wallContact', (e) => e.id === k.id)).toHaveLength(0);
+      const r = hitKing(w, k, 'swipe', 10, 0);
+      expect(r.damage).toBeCloseTo(10 * K.damageTakenMul, 6); // × 1 (a wall's stun: × stunDamageMul)
+      const n = untilState(w, k, () => k.currentState() !== 'stun', undefined, steps(2));
+      expect(n * DT).toBeLessThanOrEqual(KING_AI.ledgeTeeter + DT);
     }
   });
 
