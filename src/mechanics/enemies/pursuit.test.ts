@@ -261,6 +261,8 @@ describe('5 — fairness', () => {
     const tells = new Map<number, number>(); // ninja → frames of its current 'slash' tell
     w.run(14, emptyInput(), () => {
       assertSafe(w);
+      // (once the player has died the encounter is over: blades stand down — E-RESUME — and a later one is a new episode)
+      if (w.events('playerDied').length) return;
       const t = w.sim.time;
       for (const n of w.ninjas) {
         if (!n.alive()) continue;

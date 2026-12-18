@@ -71,9 +71,9 @@ export function setup(spawns: EnemySpawn[], playerAt: Vec3, level: Level = makeT
 }
 
 /** A world with the REAL player (createPlayer) wired to the REAL combat kit; ninjas throw the kit's shurikens. */
-export function setupReal(spawns: EnemySpawn[], playerAt: Vec3, level: Level = makeTestLevel(), playerYaw = 0) {
+export function setupReal(spawns: EnemySpawn[], playerAt: Vec3, level: Level = makeTestLevel(), playerYaw = 0, opts: { autoRespawn?: boolean } = {}) {
   const kit = createCombatKit();
-  return world(spawns, level, createPlayer({ spawn: playerAt, yaw: playerYaw, combat: kit.combat }), kit.shuriken);
+  return world(spawns, level, createPlayer({ spawn: playerAt, yaw: playerYaw, combat: kit.combat, ...opts }), kit.shuriken);
 }
 
 export type World = ReturnType<typeof setup>;
