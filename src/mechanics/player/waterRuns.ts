@@ -124,10 +124,7 @@ export function waterTrial(level: Level, t: WaterTrial, opts: { hz?: number; max
       else if (along >= target) return out('noEntry', `passed the target without a water run at ${where()}`);
       continue;
     }
-    if (along >= target && (a.skimming || dry() || pendingAir)) {
-      if (pendingAir?.join) airAtJoin++;
-      return out('crossed', where());
-    }
+    if (along >= target && (a.skimming || dry() || pendingAir)) return out('crossed', where());
     if (b.skimming && a.skimming) {
       // running: an abrupt loss of speed is an obstruction
       if (a.speed < b.speed - MOVE.skimDecel * dt - 0.3) return out('stop', `${b.speed.toFixed(2)} → ${a.speed.toFixed(2)} m/s at ${where()}`);
@@ -136,8 +133,7 @@ export function waterTrial(level: Level, t: WaterTrial, opts: { hz?: number; max
     if (pendingAir) {
       // airborne over water after a run: resumed (a cascade, or a footing loss at a join), sank, or reached dry ground
       if (a.skimming) {
-        if (pendingAir.join) airAtJoin++;
-        else cascades++;
+        if (!pendingAir.join) cascades++;
         pendingAir = null;
         continue;
       }
@@ -160,6 +156,9 @@ export function waterTrial(level: Level, t: WaterTrial, opts: { hz?: number; max
         continue;
       }
       pendingAir = { snap: b, join: join || (!!a.river && a.river === b.river && Math.abs(a.surfaceY - b.surfaceY) < MOVE.skimFollowSlope * MOVE.sprintSpeed * dt) };
+      // (review: recorded ONCE, the moment the airborne loss is observed — not when the interval resolves, so a later
+      // bank, return zone or timeout cannot erase it; a grounded transition is a real bank, not an airborne failure)
+      if (pendingAir.join && !pr.body.grounded) airAtJoin++;
       continue;
     }
   }
