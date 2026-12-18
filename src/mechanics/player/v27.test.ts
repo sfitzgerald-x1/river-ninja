@@ -133,7 +133,9 @@ describe('M4: the jump away from a plain hang obeys the four-kick limit', () => 
     let checked = false;
     for (let i = 0; i < 260; i++) {
       const hanging = r.p.motor.mode === 'ledgeHang';
-      if (hanging && r.p.body.kickCount >= LOCAL.maxKicks && !checked) {
+      if (hanging && !checked) {
+        // (whatever the script spent so far: the kicks are made spent here, so the drop-away rule is always exercised)
+        (r.p.body as unknown as { kicks: number }).kicks = LOCAL.maxKicks;
         const k0 = r.p.body.kickCount;
         r.step({ move: { x: 0, y: -1 }, down: ['back', 'jump'], pressed: ['jump'] });
         expect(r.p.body.kickCount).toBe(k0);
@@ -147,6 +149,7 @@ describe('M4: the jump away from a plain hang obeys the four-kick limit', () => 
       maxKicks = Math.max(maxKicks, r.p.body.kickCount);
     }
     expect(maxKicks).toBeLessThanOrEqual(LOCAL.maxKicks);
+    expect(checked, 'the spent-kicks hang was reached and its back + Space checked').toBe(true);
   });
   it('with a kick left, the jump away from a plain hang is recorded as a kick off that face (a second one off it gives no height)', () => {
     const r = rig({ x: 0, y: 0, z: 2 }, { level: alley() });

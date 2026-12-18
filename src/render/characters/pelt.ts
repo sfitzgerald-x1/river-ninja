@@ -21,6 +21,8 @@ class Lock {
     rest: new T.Vector3(),
     speed: new T.Vector3(),
     width: 0,
+    ringWidth: 0,
+    ringDepth: 0,
     length: 0,
   }));
   constructor(
@@ -61,6 +63,8 @@ class Lock {
         b.width = (0.258 + 0.06 * cos(phase)) * w ** 0.81;
       }
       b.width += 0.001;
+      b.ringWidth = b.width * (1 + 0.127 * sin(2.4 * i + phase));
+      b.ringDepth = (layer === 0 ? 0.64 : 0.455) * b.ringWidth;
       if (i) b.length = b.rest.distanceTo(this.nodes[i - 1].rest);
     }
   }
@@ -126,6 +130,10 @@ export class Pelt {
   private bounce = 0;
   private grounded = true;
   private seeded = false;
+  private step = 0;
+  private hack = 0;
+  private bend = 0;
+  private contact = 0;
   constructor() {
     const counts = [16, 22, 20, 14];
     for (let layer = 0; layer < counts.length; layer++)
@@ -157,7 +165,7 @@ export class Pelt {
       .setAttribute('swatch', dye);
     this.geometry.boundingSphere = new T.Sphere(new T.Vector3(0, 1, 0), 5);
   }
-  update(r: Rig, v: CharacterView, dt: number, time: number) {
+  private fitColliders(r: Rig) {
     const parts = r.parts,
       c = this.colliders;
     for (let i = 0; i < 2; i++) {
@@ -185,8 +193,11 @@ export class Pelt {
     }
     this.anchor.setFromMatrixPosition(parts.neck.matrixWorld);
     this.anchor.z -= 0.095;
+  }
+  update(r: Rig, v: CharacterView, dt: number, time: number, clothDt = dt) {
+    this.fitColliders(r);
     if (this.seeded && dt <= 0) return;
-    const reset = !this.seeded || dt > 0.15 || this.delta.subVectors(this.anchor, this.prior).lengthSq() > 1;
+    const reset = !this.seeded || clothDt > 0.15 || this.delta.subVectors(this.anchor, this.prior).lengthSq() > 1;
     this.seeded = true;
     this.prior.copy(this.anchor);
     const turn = angleDiff(this.yaw, r.yaw);
@@ -196,64 +207,81 @@ export class Pelt {
     this.grounded = v.grounded;
     this.bristle = damp(this.bristle, v.hp < 0.33 * v.maxHp ? 1 : 0, 6, dt);
     this.charge = damp(this.charge, v.anim === 'rush' ? 1 : 0, 9, dt);
-    const hack = v.anim === 'attack' ? Math.sin(v.animProgress * PI) * (v.comboIndex === 1 ? 1 : -1) : 0;
-    const steps = Math.max(1, Math.min(6, Math.ceil(dt * 60))),
-      h = Math.min(1 / 60, dt / steps);
+    this.hack = v.anim === 'attack' ? Math.sin(v.animProgress * PI) * (v.comboIndex === 1 ? 1 : -1) : 0;
+    // Turn, landing and rage envelopes follow the actor. Only the strand
+    // integrator spends the renderer's bounded cloth budget.
+    const steps = Math.max(1, Math.min(6, Math.ceil(clothDt * 60)));
+    this.step = Math.min(1 / 60, clothDt / steps);
+    this.contact = Math.min(0.135, 8.1 * this.step);
     for (let l = 0; l < this.locks.length; l++) {
-      const strand = this.locks[l],
-        nodes = strand.nodes,
-        back = strand.layer >= 2;
-      const wave = 2.82 * time + 0.73 * strand.side + 0.29 * sin(strand.phase);
-      nodes[0].p.copy(this.anchor).add(nodes[0].rest);
-      for (let sub = 0; sub < steps; sub++) {
-        for (let j = 1; j <= sections; j++) {
-          const n = nodes[j],
-            t = j / sections,
-            prev = nodes[j - 1];
-          const ripple = sin(wave - 4 * t),
-            lag = back ? 0.83 : 0.23;
-          this.goal.copy(n.rest).add(this.anchor);
-          this.goal.x +=
-            t * lag * (0.15 * ripple + 0.236 * this.turn + 0.53 * hack) - 0.69 * t * this.charge * n.rest.x;
-          this.goal.y +=
-            t *
-            lag *
-            (0.166 * cos(wave - 5 * t) +
-              0.42 * this.bristle +
-              0.65 * this.charge +
-              0.48 * this.bounce * sin(t * 5 - 1));
-          this.goal.z -= t * (0.59 * this.charge + 0.2 * this.bristle) * lag;
-          if (strand.layer === 0) this.goal.y -= 0.059 * t;
-          const p = n.p;
-          if (reset) {
-            p.copy(this.goal);
-            n.speed.setScalar(0);
-          } else {
-            const stiffness = back ? 175 + 246 * (1 - t) : 520;
-            n.speed
-              .addScaledVector(this.temp.subVectors(this.goal, p), stiffness * h)
-              .multiplyScalar(Math.exp(-(back ? 12 : 19) * h));
-            p.addScaledVector(n.speed, h);
-          }
-          // Bend the guide away from contact. Do not project individual
-          // vertices across the limb axis: this inverts whole triangles
-          // on a fast hack. The final armhole is cut per fragment below.
-          this.temp.copy(p);
-          for (let k = 0; k < c.length; k++) c[k].separate(this.temp, n.width * 0.57);
-          p.lerp(this.temp, Math.min(0.135, 8.1 * h));
-          this.temp.subVectors(p, prev.p);
-          // A bend spring favours the local curl of the neighbouring
-          // fibres; unconstrained tip-to-root inertia otherwise kinks at
-          // the first link to meet a turning shoulder.
-          this.goal.subVectors(n.rest, prev.rest);
-          this.temp.lerp(this.goal, (back ? 10.8 : 21) * h).setLength(n.length);
-          p.copy(prev.p).add(this.temp);
-        }
-      }
+      const strand = this.locks[l];
+      this.integrate(strand, time, reset, steps);
       this.draw(strand, l * stride);
     }
     this.bounce *= Math.exp(-dt * 6);
     this.position.needsUpdate = this.normal.needsUpdate = true;
+  }
+  // Keep the numerical kernels small so the JIT can unbox their scalars
+  // without waiting for the whole actor update to become hot.
+  private integrate(strand: Lock, time: number, reset: boolean, steps: number) {
+    const h = this.step,
+      nodes = strand.nodes,
+      back = strand.layer >= 2;
+    this.bend = (back ? 10.8 : 21) * h;
+    const wave = 2.82 * time + 0.73 * strand.side + 0.29 * sin(strand.phase);
+    nodes[0].p.copy(this.anchor).add(nodes[0].rest);
+    for (let sub = 0; sub < steps; sub++) {
+      for (let j = 1; j <= sections; j++) {
+        const n = nodes[j],
+          t = j / sections,
+          prev = nodes[j - 1];
+        const ripple = sin(wave - 4 * t),
+          lag = back ? 0.83 : 0.23;
+        this.goal.copy(n.rest).add(this.anchor);
+        this.goal.x +=
+          t * lag * (0.15 * ripple + 0.236 * this.turn + 0.53 * this.hack) - 0.69 * t * this.charge * n.rest.x;
+        this.goal.y +=
+          t *
+          lag *
+          (0.166 * cos(wave - 5 * t) + 0.42 * this.bristle + 0.65 * this.charge + 0.48 * this.bounce * sin(t * 5 - 1));
+        this.goal.z -= t * (0.59 * this.charge + 0.2 * this.bristle) * lag;
+        if (strand.layer === 0) this.goal.y -= 0.059 * t;
+        const p = n.p;
+        if (reset) {
+          p.copy(this.goal);
+          n.speed.setScalar(0);
+        } else {
+          const stiffness = back ? 175 + 246 * (1 - t) : 520;
+          n.speed
+            .addScaledVector(this.temp.subVectors(this.goal, p), stiffness * h)
+            .multiplyScalar(Math.exp(-(back ? 12 : 19) * h));
+          p.addScaledVector(n.speed, h);
+        }
+        this.constrain(n, prev);
+      }
+    }
+  }
+  private constrain(n: Lock['nodes'][number], prev: Lock['nodes'][number]) {
+    const p = n.p,
+      c = this.colliders;
+    // Bend the guide away from contact. Do not project individual
+    // vertices across the limb axis: this inverts whole triangles
+    // on a fast hack. The final armhole is cut per fragment below.
+    this.temp.copy(p);
+    for (let k = 0; k < c.length; k++) c[k].separate(this.temp, n.width * 0.57);
+    const dx = p.x + (this.temp.x - p.x) * this.contact - prev.p.x;
+    const dy = p.y + (this.temp.y - p.y) * this.contact - prev.p.y;
+    const dz = p.z + (this.temp.z - p.z) * this.contact - prev.p.z;
+    // A bend spring favours the local curl of the neighbouring
+    // fibres; unconstrained tip-to-root inertia otherwise kinks at
+    // the first link to meet a turning shoulder.
+    const x = dx + (n.rest.x - prev.rest.x - dx) * this.bend;
+    const y = dy + (n.rest.y - prev.rest.y - dy) * this.bend;
+    const z = dz + (n.rest.z - prev.rest.z - dz) * this.bend;
+    const inv = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
+    p.x = prev.p.x + x * inv * n.length;
+    p.y = prev.p.y + y * inv * n.length;
+    p.z = prev.p.z + z * inv * n.length;
   }
   private draw(lock: Lock, start: number) {
     const nodes = lock.nodes;
@@ -262,26 +290,29 @@ export class Pelt {
     if (lock.layer === 1) this.across.set(0, 0, 1);
     else this.across.set(1, 0, 0);
     for (let j = 0; j <= sections; j++) {
-      const n = nodes[j],
-        w = n.width * (1 + 0.127 * sin(2.4 * j + lock.phase));
+      const n = nodes[j];
       this.tangent.subVectors(nodes[Math.min(sections, j + 1)].p, nodes[Math.max(0, j - 1)].p).normalize();
       this.outward.crossVectors(this.tangent, this.across).normalize();
       this.across.crossVectors(this.outward, this.tangent);
-      for (let k = 0; k <= facets; k++) {
-        const a = ring[k],
-          i = start + j * (facets + 1) + k;
-        const p = this.temp
-          .copy(n.p)
-          .addScaledVector(this.across, w * a.x)
-          .addScaledVector(this.outward, (lock.layer === 0 ? 0.64 : 0.455) * w * a.y);
-        this.position.setXYZ(i, p.x, Math.max(0.018, p.y), p.z);
-        this.normal.setXYZ(
-          i,
-          this.across.x * a.x + this.outward.x * a.y,
-          this.across.y * a.x + this.outward.y * a.y,
-          this.across.z * a.x + this.outward.z * a.y,
-        );
-      }
+      this.writeRing(n, 3 * (start + j * (facets + 1)));
+    }
+  }
+  private writeRing(n: Lock['nodes'][number], i: number) {
+    const { p, ringWidth: width, ringDepth: depth } = n;
+    const position = this.position.array,
+      normal = this.normal.array,
+      u = this.across,
+      v = this.outward;
+    for (let k = 0; k <= facets; k++, i += 3) {
+      const { x, y } = ring[k],
+        a = width * x,
+        b = depth * y;
+      position[i] = p.x + u.x * a + v.x * b;
+      position[i + 1] = Math.max(0.018, p.y + u.y * a + v.y * b);
+      position[i + 2] = p.z + u.z * a + v.z * b;
+      normal[i] = u.x * x + v.x * y;
+      normal[i + 1] = u.y * x + v.y * y;
+      normal[i + 2] = u.z * x + v.z * y;
     }
   }
 }
