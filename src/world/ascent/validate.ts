@@ -466,6 +466,158 @@ export function reliefShapeProblems(level: Level): string[] {
 
 /** NO ROAD UNDER WATER: every `Level.paths` point stands on ground (or a deck / stone) at least 0.1 m over any river
  *  surface there — except inside a declared ford (the paved crossing's ± 4 m) and still shallow water (A2's channel). */
+/**
+ * WATER NEVER HURTS THE PLAYER (the user's standing rule): a 'deepWater' zone is a BOUNDARY only. (a) None within 3 m (plan)
+ * of a path point, a crossing (deck, stone, ford paving), an arena's courtyard, a checkpoint or a river's mouth (where a
+ * river meets the pond); (b) each is tagged 'boundary:fall' (inside its fall's lip–foot footprint + 1 m) or
+ * 'boundary:edge' (beyond the playable edge: behind the spawn gate, or outside the level's walkable bounds); (c) each has a
+ * standable return pose on the playable side within 12 m; (d) no kill volume overlaps a water surface or a deep-water zone.
+ */
+export function waterZoneProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  const deep = level.zones.filter((z) => z.kind === 'deepWater');
+  const planD = (b: Box3, x: number, z: number) => Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z));
+  const pts: { x: number; z: number; what: string }[] = [];
+  for (const p of level.paths ?? []) for (const q of p.points) pts.push({ x: q.x, z: q.z, what: `path '${p.id}'` });
+  for (const s of level.solids) if (s.tag === 'bridge' || s.tag === 'stepping-stone' || s.tag === 'ford-paving') pts.push({ x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2, what: `crossing ${s.tag} ${s.id}` });
+  for (const c of level.checkpoints) pts.push({ x: c.pos.x, z: c.pos.z, what: `checkpoint ${c.id}` });
+  const P = ASCENT.pond;
+  for (const r of level.rivers) {
+    // a river's mouth: its end point nearest the pond's shore, when it lies within 2 m of the shore
+    for (const e of [r.points[0], r.points[r.points.length - 1]]) {
+      const k = Math.hypot((e.x - P.centre[0]) / P.rx, (e.y - P.centre[1]) / P.rz);
+      if (Math.abs(k - 1) * Math.min(P.rx, P.rz) < 2) pts.push({ x: e.x, z: e.y, what: 'a river mouth' });
+    }
+  }
+  const falls = withFalls(level).falls ?? [];
+  const S = ASCENT.stops.find((st) => st.kind === 'spawn');
+  for (const z of deep) {
+    const at = `deepWater zone ${z.id} '${z.tag ?? ''}'`;
+    // (a)
+    const near = pts.find((p) => planD(z.box, p.x, p.z) < 3);
+    if (near) out.push(`${at}: within 3 m of ${near.what} at (${near.x.toFixed(1)}, ${near.z.toFixed(1)}) — water never hurts: no zone where the player walks or swims`);
+    for (const f of level.forts) if (planD(z.box, Math.max(f.courtyard.min.x, Math.min((z.box.min.x + z.box.max.x) / 2, f.courtyard.max.x)), Math.max(f.courtyard.min.z, Math.min((z.box.min.z + z.box.max.z) / 2, f.courtyard.max.z))) < 3) out.push(`${at}: within 3 m of arena ${f.id}'s courtyard`);
+    // (b)
+    const tag = z.tag ?? '';
+    if (tag === 'boundary:fall') {
+      const inFall = falls.some((f) => {
+        const x0 = Math.min(f.lip.x, f.foot.x) - f.halfWidth - 1, x1 = Math.max(f.lip.x, f.foot.x) + f.halfWidth + 1;
+        const z0 = Math.min(f.lip.z, f.foot.z) - f.halfWidth - 1, z1 = Math.max(f.lip.z, f.foot.z) + f.halfWidth + 1;
+        return z.box.min.x >= x0 && z.box.max.x <= x1 && z.box.min.z >= z0 && z.box.max.z <= z1;
+      });
+      if (!inFall) out.push(`${at}: a 'boundary:fall' zone outside every fall's lip–foot footprint + 1 m`);
+    } else if (tag === 'boundary:edge') {
+      const behindGate = z.box.max.z <= -433 + 0.5 && S;
+      if (!behindGate) out.push(`${at}: a 'boundary:edge' zone that is not beyond the playable edge (behind the spawn gate)`);
+    } else out.push(`${at}: not a boundary ('boundary:fall' or 'boundary:edge') — water never hurts the player`);
+    // (c) a standable return pose on the playable side within 12 m
+    let ok = false;
+    const cx = (z.box.min.x + z.box.max.x) / 2;
+    const cz = (z.box.min.z + z.box.max.z) / 2;
+    for (let r = 1; r <= 12 && !ok; r += 1)
+      for (let a = 0; a < 16 && !ok; a++) {
+        const x = Math.max(z.box.min.x, Math.min(cx, z.box.max.x)) + Math.sin((a * Math.PI) / 8) * (planD(z.box, cx, cz) + r + Math.max(z.box.max.x - z.box.min.x, z.box.max.z - z.box.min.z) / 2);
+        const zz = cz + Math.cos((a * Math.PI) / 8) * (r + Math.max(z.box.max.x - z.box.min.x, z.box.max.z - z.box.min.z) / 2);
+        if (planD(z.box, x, zz) > 12 || (tag === 'boundary:edge' && zz < -433)) continue;
+        const g = phys.groundHeight(x, zz, 200).y;
+        if (phys.terrain.slopeDeg(x, zz) > MAX_WALK_SLOPE_DEG || phys.waterAt(x, zz) || deep.some((d) => planD(d.box, x, zz) === 0)) continue;
+        if (phys.isFree(box3(x - 0.3, g + 0.4, zz - 0.3, x + 0.3, g + 1.9, zz + 0.3))) ok = true;
+      }
+    if (!ok) out.push(`${at}: no standable return pose on the playable side within 12 m`);
+  }
+  // (d)
+  for (const k of level.zones.filter((z) => z.kind === 'killVolume')) {
+    if (deep.some((d) => boxesOverlap(d.box, k.box))) out.push(`kill volume ${k.id} '${k.tag ?? ''}' overlaps a deep-water zone`);
+    let wet = false;
+    for (let x = k.box.min.x; x <= k.box.max.x && !wet; x += 2)
+      for (let z = k.box.min.z; z <= k.box.max.z && !wet; z += 2) {
+        const w = phys.waterAt(x, z);
+        if (w && w.surfaceY >= k.box.min.y && w.surfaceY <= k.box.max.y) wet = true;
+      }
+    if (wet) out.push(`kill volume ${k.id} '${k.tag ?? ''}' holds a water surface (a lethal drop is a dry gorge or the kill plane)`);
+  }
+  return out;
+}
+
+/** A river record's surface, width and plan distance at the point of its centreline nearest (x, z). */
+function riverNearest(r: Level['rivers'][number], x: number, z: number): { d: number; half: number; y: number } {
+  let best = { d: Infinity, half: 0, y: 0 };
+  for (let k = 0; k + 1 < r.points.length; k++) {
+    const a = r.points[k];
+    const b = r.points[k + 1];
+    const dx = b.x - a.x;
+    const dz = b.y - a.y;
+    const L2 = dx * dx + dz * dz || 1;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.y) * dz) / L2));
+    const d = Math.hypot(a.x + dx * t - x, a.y + dz * t - z);
+    if (d < best.d) best = { d, half: (r.widths[k] + (r.widths[k + 1] - r.widths[k]) * t) / 2, y: r.surfaceY[k] + (r.surfaceY[k + 1] - r.surfaceY[k]) * t };
+  }
+  return best;
+}
+
+/** Where two water records meet: each river end lying in (or within 1 m of) another record's water. */
+export function waterJoins(level: Level): { x: number; z: number; y: number; other: number; otherY: number; river: number }[] {
+  const out: { x: number; z: number; y: number; other: number; otherY: number; river: number }[] = [];
+  level.rivers.forEach((r, ri) => {
+    const n = r.points.length;
+    for (const k of [0, n - 1]) {
+      const e = r.points[k];
+      level.rivers.forEach((q, qi) => {
+        if (qi === ri) return;
+        const m = riverNearest(q, e.x, e.y);
+        if (m.d <= m.half + 1) out.push({ x: e.x, z: e.y, y: r.surfaceY[k], other: qi, otherY: m.y, river: ri });
+      });
+    }
+  });
+  return out;
+}
+
+/** RUNNABLE WATER (the lead's rules from the movement coder's water-run diagnosis, 18:40): (e) no deep-water zone over
+ *  water a runner reaches — a zone beside runnable water keeps ≥ 0.85 m inside the water's edge and its top ≥ 0.3 m under
+ *  the surface (the culvert behind the spawn gate is beyond the playable edge); (f) at every join of two water records
+ *  the surfaces agree within 0.15 m unless a declared fall sits at the join (a drop, never a rise); (g) no loose rock
+ *  stands above the surface inside runnable water, and no solid at all within 1 m of a mouth (a join) — a run ends on it. */
+export function runnableWaterProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  const falls = withFalls(level).falls ?? [];
+  // (e)
+  for (const z of level.zones.filter((q) => q.kind === 'deepWater' && q.tag !== 'boundary:edge')) {
+    let bad: string | null = null;
+    for (let x = z.box.min.x; x <= z.box.max.x + 1e-6 && !bad; x += 0.5)
+      for (let zz = z.box.min.z; zz <= z.box.max.z + 1e-6 && !bad; zz += 0.5) {
+        const w = phys.waterAt(x, zz);
+        if (!w || z.box.max.y < w.surfaceY - 0.3) continue;
+        const edge = [0, 1, 2, 3, 4, 5, 6, 7].some((a) => !phys.waterAt(x + Math.sin((a * Math.PI) / 4) * 0.85, zz + Math.cos((a * Math.PI) / 4) * 0.85));
+        if (edge || z.box.max.y > w.surfaceY - 0.3) bad = `(${x.toFixed(1)}, ${zz.toFixed(1)})`;
+      }
+    if (bad) out.push(`deepWater zone ${z.id} '${z.tag ?? ''}' lies over runnable water at ${bad} (its top within 0.3 m of the surface or within 0.85 m of the water's edge): a runner there is returned`);
+  }
+  // (f)
+  const joins = waterJoins(level);
+  for (const j of joins) {
+    const diff = j.y - j.otherY;
+    if (Math.abs(diff) <= 0.15) continue;
+    const fall = falls.find((f) => Math.min(Math.hypot(f.lip.x - j.x, f.lip.z - j.z), Math.hypot(f.foot.x - j.x, f.foot.z - j.z)) <= Math.max(3, f.halfWidth + 1));
+    if (fall && fall.drop > 0) continue;
+    out.push(`water join at (${j.x.toFixed(1)}, ${j.z.toFixed(1)}): river ${j.river}'s surface ${j.y.toFixed(2)} meets river ${j.other}'s ${j.otherY.toFixed(2)} (${diff > 0 ? '+' : ''}${diff.toFixed(2)} m, > 0.15) with no declared fall there`);
+  }
+  // (g)
+  const DESIGNED = new Set(['bridge', 'stepping-stone', 'ford-paving', 'seal']);
+  for (const sd of level.solids) {
+    const b = sd.box;
+    const cx = (b.min.x + b.max.x) / 2;
+    const cz = (b.min.z + b.max.z) / 2;
+    const mouth = joins.find((j) => Math.hypot(Math.max(b.min.x - j.x, 0, j.x - b.max.x), Math.max(b.min.z - j.z, 0, j.z - b.max.z)) < 1);
+    const w = phys.waterAt(cx, cz);
+    if (mouth && !DESIGNED.has(sd.tag ?? '') && b.max.y > mouth.y + 0.05) {
+      out.push(`solid ${sd.id} (${sd.tag ?? sd.material}) stands within 1 m of the water join at (${mouth.x.toFixed(1)}, ${mouth.z.toFixed(1)}), top ${b.max.y.toFixed(2)} over the surface ${mouth.y.toFixed(2)}: a run along the seam ends on it`);
+      continue;
+    }
+    if (w && sd.material === 'rock' && !DESIGNED.has(sd.tag ?? '') && b.max.y > w.surfaceY + 0.05) out.push(`rock ${sd.id} (${sd.tag ?? 'untagged'}) stands ${(b.max.y - w.surfaceY).toFixed(2)} m out of runnable water at (${cx.toFixed(1)}, ${cz.toFixed(1)})`);
+  }
+  return out;
+}
+
 /** A bridge deck: the union of one group's contiguous 'bridge' solids, with its span axis and both ends. */
 export interface BridgeDeck { group: number | undefined; box: Box3; axis: 'x' | 'z'; ids: number[] }
 export function bridgeDecks(level: Level): BridgeDeck[] {
@@ -899,7 +1051,7 @@ export function validateAscent(level: Level, options: ValidateOptions & { order?
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems);
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;

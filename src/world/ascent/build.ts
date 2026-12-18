@@ -1513,9 +1513,18 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   mark('undergrowth');
   // --- hazards: the flowing river (not the pond, not the court's channel), a kill volume under everything
   // (merged: a few large boxes, each ceiling between the wading line and the deep bodies' feet — ascent/hazards.ts)
-  for (const box of mergedDeepWater(water.reaches, [water.pond, channel], b.hf, bounds).boxes) b.zone('deepWater', box, 'river');
-  // the falls' hazards (the terrain coder's single source: lips, the pools under each face, the plunge pools)
-  for (const hz of ascentWaterHazards(water, b.hf, bounds)) b.zone('deepWater', hz.box, hz.tag);
+  // WATER NEVER HURTS THE PLAYER (the user's ruling): deep water is swum, shallow water waded — no 'deepWater' zone on the
+  // river, the pond, a mouth, a crossing, a wading reach or a fall's lip and pool (every fall drops downstream: no swimmer
+  // climbs one, and going down one never skips the run's order, which climbs). The only deep-water zones left are
+  // BOUNDARIES: the culvert behind the spawn gate where the river leaves the level ('boundary:edge'). The whole-map order
+  // check proves the rest swimmable without a way round a seal (the closure walks calm water).
+  {
+    // (the culvert's stacked boxes as ONE boundary: from the gate line south to the level's edge)
+    const gorge = ascentWaterHazards(water, b.hf, bounds).filter((hz) => hz.tag === 'closed-gorge').map((hz) => hz.box);
+    if (gorge.length) b.zone('deepWater', box3(Math.min(...gorge.map((g) => g.min.x)), Math.min(...gorge.map((g) => g.min.y)), Math.min(...gorge.map((g) => g.min.z)), Math.max(...gorge.map((g) => g.max.x)), Math.max(...gorge.map((g) => g.max.y)), Math.max(...gorge.map((g) => g.max.z))), 'boundary:edge');
+  }
+  void mergedDeepWater;
+  void channel;
   b.zone('killVolume', box3(B.x0 - 10, -90, B.z0 - 10, B.x1 + 10, -30, B.z1 + 10), 'below-world');
   const backdrop: Backdrop = { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: -0.2, y: 0.38, z: 0.9 }, fog: 0.0035, seed, snow: { ...SNOW } };
   mark('zones');
