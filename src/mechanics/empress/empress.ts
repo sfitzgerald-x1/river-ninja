@@ -39,6 +39,9 @@ export const H = EMPRESS.height;
 
 /** Empress timings / geometry not in the shared table. */
 export const EMPRESS_AI = {
+  /** VARIANT (the lead's request; default OFF, not measured): while she is in an opening no guard STARTS a wind-up — the
+   *  heavy asks her live through inOpening() (the Bandit King's hook name). Off: inOpening() is always false. */
+  holdGuardsInOpening: false,
   dashSub: 0.2, // m sub-steps of a dash (each checked)
   hopRange: 9, // m: a pillar top within this horizontal distance can be hopped onto
   hopTime: 0.55,
@@ -634,6 +637,15 @@ export class EmpressActor implements BossActor {
     this.lastStamp = null;
   }
   private lastStamp: { t: number; by: number } | null = null;
+  /**
+   * VARIANT hook (default off: EMPRESS_AI.holdGuardsInOpening): is she alive and OPEN for damage right now — her landing
+   * recovery, the broken-cast stun (falling or grounded), a poise-break stagger, her two-cut recovery? Her heavies ask it
+   * live before starting a wind-up (one already winding up finishes). Always false while the variant is off.
+   */
+  inOpening(): boolean {
+    if (!EMPRESS_AI.holdGuardsInOpening || this.dead || this.retired) return false;
+    return this.act === 'recover' || this.act === 'drop' || this.act === 'stagger' || this.act === 'cutRecover' || this.airStun;
+  }
   /** (tests) has she been retired? */
   isRetired(): boolean {
     return this.retired;
