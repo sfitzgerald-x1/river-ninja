@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { sightGLSL } from './sight';
+import { sightAlpha, sightSelect, sightVertex } from './sight';
 import { Rng, clamp } from '../../core/math';
 import { pigment } from './brush';
 
@@ -126,10 +126,17 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
         float range=distance(cameraPosition,instanceMatrix[3].xyz)/reach;
         transformed=mix(transformed,crownTarget,smoothstep(51.,float(INK_CROWN_END),range));
       #endif`);
-    if(material.userData.sight) shader.uniforms.sight=material.userData.sight;
+    if(material.userData.sight) {
+      shader.uniforms.sightPass=material.userData.sight;
+      // Instance green is coverage, not a tint. Retain the authored vertex colour.
+      shader.vertexShader=sightVertex+'\n'+shader.vertexShader
+        .replace('#include <color_vertex>', T.ShaderChunk.color_vertex.replace('vColor.rgb *= instanceColor.rgb;', ''))
+        .replace('#include <project_vertex>',`#include <project_vertex>\n${sightSelect}`);
+    }
     shader.fragmentShader = `${inkWash}
       #ifdef INK_SIGHT
-        ${sightGLSL}
+        uniform float sightPass;
+        varying float vGhost;
       #endif
       ${fan}
       ${bloom}
@@ -211,9 +218,7 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
         #endif
       #endif
       #include <opaque_fragment>
-      #ifdef INK_SIGHT
-        gl_FragColor.a*=sightNib(cameraPosition-vViewPosition*mat3(viewMatrix));
-      #endif`);
+      ${sightAlpha}`);
   };
   return material;
 }

@@ -1,11 +1,13 @@
 import * as T from 'three';
 import type { PostProcessor } from '../../core/contract';
 import { paperGrain } from './brush';
+import { GHOST_LAYER, sceneSight } from './sight';
 
 // Opposing tangent pairs reconstruct the two view-space normals at each crease directly
 // from perspective depth. No second scene draw, override material, or alpha-card masks.
 const composite = `
-  uniform sampler2D pigment, depthMap, paper;
+  uniform sampler2D pigment, depthMap, paper, ghost, ghostDepth;
+  uniform bool hasGhost;
   uniform vec2 pixel, planes, span;
   varying vec2 st;
   float distanceAt(vec2 uv) {
@@ -69,12 +71,26 @@ const composite = `
     float pressureFade=1.-.56*line;
     color*=pressureFade*pressureFade;
     color+=grain*1.9*sqrt(max(color,vec3(.0001)));
+    // Blend one nearest surface, never a stack of alpha cards. The original
+    // scene depth (including the scarf and enemy) remains untouched.
+    if(hasGhost) {
+      float g=texture2D(ghostDepth,st).x;
+      if(g<texture2D(depthMap,st).x) {
+        vec4 wash=texture2D(ghost,st);
+        vec2 dx=vec2(pixel.x,0.),dy=vec2(0.,pixel.y);
+        float back=max(max(texture2D(ghostDepth,st+dx).x,texture2D(ghostDepth,st-dx).x),
+                       max(texture2D(ghostDepth,st+dy).x,texture2D(ghostDepth,st-dy).x));
+        float contour=smoothstep(.03,.09,(back-g)/max(.00001,1.-g));
+        color=mix(color,mix(wash.rgb,vec3(.003),contour),wash.a);
+      }
+    }
     gl_FragColor = vec4(max(color,vec3(0.)),1.);
     #include <colorspace_fragment>
   }`;
 
 export class InkPost implements PostProcessor {
   private target = new T.WebGLRenderTarget(1, 1, { colorSpace: T.SRGBColorSpace, depthTexture: new T.DepthTexture(1, 1) });
+  private ghost = new T.WebGLRenderTarget(1, 1, { colorSpace:T.SRGBColorSpace, depthTexture:new T.DepthTexture(1,1) });
   private paper = new T.CanvasTexture(paperGrain(1121));
   private screen = new T.Scene();
   // On Retina screens run the multi-tap composite at scene resolution. Only a
@@ -85,6 +101,7 @@ export class InkPost implements PostProcessor {
   private quad = new T.Mesh(this.blit.geometry, new T.ShaderMaterial({
     uniforms: {
       pigment: { value: this.target.texture }, depthMap: { value: this.target.depthTexture },
+      ghost:{ value:this.ghost.texture }, ghostDepth:{ value:this.ghost.depthTexture }, hasGhost:{ value:false },
       paper: { value: this.paper }, pixel: { value: new T.Vector2() },
       planes: { value: new T.Vector2() }, span: { value: new T.Vector2() },
     },
@@ -101,6 +118,7 @@ export class InkPost implements PostProcessor {
     const scale = Math.min(dpr, 1920 / width, 1080 / height);
     const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
     this.target.setSize(w, h);
+    this.ghost.setSize(w,h);
     if (scale < dpr) {
       this.resolved ??= new T.WebGLRenderTarget(w, h, { colorSpace: T.SRGBColorSpace, depthBuffer: false });
       this.resolved.setSize(w, h);
@@ -117,14 +135,28 @@ export class InkPost implements PostProcessor {
     u.planes.value.set(camera.near, camera.far);
     u.span.value.set(2 / matrix[0], 2 / matrix[5]);
     const previous = renderer.getRenderTarget();
+    const sight=sceneSight.get(scene);
+    const layers=camera.layers.mask, shadows=renderer.shadowMap.autoUpdate;
+    u.hasGhost.value=!!sight?.active;
     try {
+      if(sight?.active) sight.pass.value=1;
       renderer.setRenderTarget(this.target);
       renderer.render(scene, camera);
+      if(sight?.active) {
+        sight.pass.value=2;
+        camera.layers.set(GHOST_LAYER);
+        renderer.shadowMap.autoUpdate=false;
+        renderer.setRenderTarget(this.ghost);
+        renderer.render(scene,camera);
+      }
       if (this.resolved) {
         renderer.setRenderTarget(this.resolved);
         renderer.render(this.screen, this.camera);
       }
     } finally {
+      if(sight) sight.pass.value=0;
+      renderer.shadowMap.autoUpdate=shadows;
+      camera.layers.mask=layers;
       renderer.setRenderTarget(previous);
     }
     renderer.render(this.resolved ? this.blit : this.screen, this.camera);
@@ -132,6 +164,6 @@ export class InkPost implements PostProcessor {
 
   dispose() {
     this.resolved?.dispose(); this.blit.material.dispose();
-    this.target.dispose(); this.paper.dispose(); this.quad.geometry.dispose(); this.quad.material.dispose();
+    this.ghost.dispose(); this.target.dispose(); this.paper.dispose(); this.quad.geometry.dispose(); this.quad.material.dispose();
   }
 }

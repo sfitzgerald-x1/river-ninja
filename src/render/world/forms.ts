@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { Occluder } from '../ink/sight';
 import type { Decor, Fall, Solid, Zone } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { boulder, cutRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
@@ -8,6 +9,16 @@ import { portalPosts } from './portal';
 import { scarpRock, type Scarp } from './escarpment';
 import { Strokes } from './trees';
 import type { Heightfield } from '../../core/terrain';
+
+// Eligibility is opt-in at the decor placement, never inferred from ink,
+// material, shared batch, or a solid's tag. A backed prop stays physical.
+export function ghostProp(d:Decor,walls:readonly Solid[]) {
+  if(!(d.kind==='lantern'||d.kind==='stoneLantern'||d.kind==='banner'||d.kind==='fence'||
+       d.tag==='laundry'||d.tag==='village-lamp'||(d.kind==='house'&&d.tag==='bandit-tent'))) return false;
+  const {x,y,z}=d.pos;
+  return !walls.some(({box:{min,max}})=>x>=min.x-.05&&x<=max.x+.05&&z>=min.z-.05&&z<=max.z+.05&&
+    max.y>y+.12&&min.y<y+2.6*d.scale);
+}
 
 /** Overhangs per side, in metres. The trim straddles the cap's lower seam. */
 export function stoneLedge(height: number, tag: Solid['tag']) {
@@ -77,12 +88,15 @@ export class Forms extends TollKit {
   private plasterRun = false;
   private colors: number[] = [];
 
-  // Bit 5 in the existing pigment byte identifies small occluders even
-  // when they share the same draw as a roof or a whole fortress wall.
+  // Per-prop bounds and vertex span survive welding into a static cell.
+  props:Occluder[]=[];
   markProp(draw:()=>void) {
-    const start=this.colors.length;
+    const start=this.points.length;
     draw();
-    for(let i=start+3;i<this.colors.length;i+=4) this.colors[i]|=32;
+    if(this.points.length===start) return;
+    const box=new T.Box3(),p=new T.Vector3();
+    for(let i=start;i<this.points.length;i+=3) box.expandByPoint(p.fromArray(this.points,i));
+    this.props.push(new Occluder(box,start/3,this.points.length/3));
   }
   protected origin = new T.Vector3();
   protected scale = 1;

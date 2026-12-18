@@ -205,8 +205,8 @@ export class Hamlet extends Forms {
       }
       this.yaw=0;
     }
-    else if(key==='laundry') this.markProp(()=>this.washing());
-    else if(key==='village-lamp') this.markProp(()=>this.lanternAt(0,0,0,1));
+    else if(key==='laundry') this.washing();
+    else if(key==='village-lamp') this.lanternAt(0,0,0,1);
     else if(key==='run-rock'||key==='run-plaster') this.traverse(key==='run-rock');
     else if(key==='village-fence') {
       for(let i=0;i<11;i++) this.box(i%2?wood:beam,(i-5)*.092,.473,0,.07,.946,.68);

@@ -1,83 +1,189 @@
 import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 
-// Current sightline and four short-lived snapshots. The live line follows
-// camera shake immediately; the old lines leave the wash to dry for 200 ms.
-const samples=5, hold=.2, cadence=hold/(samples-1);
-export class Sight {
-  readonly lines=new Float32Array(samples*8);
-  readonly uniform={value:this.lines};
-  private elapsed=0;
-  private slot=1;
+// Only the nearest ghost contributes, even behind a dozen overlapping cards.
+// Pass 0 = ordinary render (reflections, previews without post), 1 = world,
+// 2 = foreground pigment on its own depth attachment. Shadows are unchanged.
+export const GHOST_LAYER=29;
+export const sightVertex=`
+  #ifdef INK_SIGHT
+    uniform float sightPass;
+    varying float vGhost;
+    #if defined(WELDED) && !defined(USE_INSTANCING_COLOR)
+      attribute float sightFade;
+    #endif
+    void selectSurface() {
+      vGhost=0.;
+      #ifdef USE_INSTANCING_COLOR
+        vGhost=instanceColor.g;
+      #elif defined(WELDED)
+        vGhost=sightFade;
+      #endif
+      if(sightPass>0. && (sightPass>1.5)!=(vGhost>0.)) gl_Position=vec4(2.,2.,2.,1.);
+    }
+  #endif`;
+export const sightSelect=`
+  #ifdef INK_SIGHT
+    selectSurface();
+  #endif`;
+export const sightAlpha=`
+  #ifdef INK_SIGHT
+    if(sightPass>1.5) gl_FragColor.a=1.-.82*vGhost;
+  #endif`;
 
-  clear() { this.lines.fill(0);this.elapsed=0;this.slot=1; }
+/** One envelope per *placement*, independent of GPU compaction, camera
+ * sampling cadence and nearby actors. A wider exit band prevents chatter. */
+export class Occluder {
+  private held=false;
+  private amount=0;
+  private releaseFrom=0;
+  private last=0;
+  constructor(readonly bounds:T.Box3,readonly start=0,readonly end=0) {}
+
+  step(eye:T.Vector3,delta:T.Vector3,dt:number,now:number) {
+    const b=this.bounds;
+    // A culled row keeps its own envelope, not the new occupant of its slot.
+    // Age it while it was out of range without visiting the entire forest.
+    if(this.amount>0 && now-this.last>dt+1e-6) {
+      this.amount=Math.max(0,this.amount-(now-this.last-dt)/.24);
+      this.held=false;
+    }
+    this.last=now;
+    if(!this.amount && (eye.x<b.min.x-17||eye.x>b.max.x+17||eye.z<b.min.z-17||eye.z>b.max.z+17)) return 0;
+    const pad=this.held ? .54 : .36;
+    // Segment/slab test. Avoid Ray/Raycaster hits and result allocations.
+    let entry=0,exit=1;
+    for(let i=0;i<3;i++) {
+      const o=eye.getComponent(i), d=delta.getComponent(i);
+      const lo=b.min.getComponent(i)-pad-o, hi=b.max.getComponent(i)+pad-o;
+      if(Math.abs(d)<1e-6) {
+        if(lo>0||hi<0) { exit=-1;break; }
+      } else {
+        entry=Math.max(entry,(d>0?lo:hi)/d);
+        exit=Math.min(exit,(d>0?hi:lo)/d);
+      }
+    }
+    this.held=entry<=exit;
+    if(this.held) {
+      this.amount=Math.min(1,this.amount+dt/.09);
+      this.releaseFrom=this.amount;
+    } else this.amount=Math.max(0,this.amount-this.releaseFrom*dt/.24);
+    return this.amount*this.amount*(3-2*this.amount);
+  }
+  reset() { this.held=false;this.amount=0; }
+}
+
+interface Batch {
+  mesh:T.Mesh;
+  data:T.BufferAttribute;
+  rows:Occluder[];
+  slots?:Array<Occluder|undefined>;
+}
+
+// Matching a placement at pack time (not by a rounded position) also works
+// for moving bamboo. The red channel remains reserved for bark variation.
+const placements=new WeakMap<T.InstancedMesh,Map<T.Matrix4,Occluder>>();
+export function pack(mesh:T.InstancedMesh,transform:T.Matrix4) {
+  const slot=mesh.count++;
+  mesh.setMatrixAt(slot,transform);
+  const map=placements.get(mesh);
+  if(!map) return;
+  const row=map.get(transform);
+  mesh.userData.sightSlots[slot]=row;
+}
+
+export const sceneSight=new WeakMap<T.Scene,Sight>();
+
+export class Sight {
+  readonly pass={ value:0 };
+  private batches:Batch[]=[];
+  private readonly delta=new T.Vector3();
+  private scene?:T.Scene;
+  private first=true;
+  private now=0;
+  active=0;
+
+  attach(scene:T.Scene) { this.scene=scene;sceneSight.set(scene,this); }
+
+  staticBatch(mesh:T.Mesh,rows:Occluder[]) {
+    if(!rows.length) return;
+    const data=new T.BufferAttribute(new Uint8Array(mesh.geometry.attributes.position.count),1,true).setUsage(T.DynamicDrawUsage);
+    mesh.geometry.setAttribute('sightFade',data);
+    this.batches.push({mesh,data,rows});
+  }
+
+  instances(mesh:T.InstancedMesh,matrices:readonly T.Matrix4[]) {
+    if(!matrices.length) return;
+    const material=mesh.material;
+    if(material instanceof T.MeshLambertMaterial) {
+      material.userData.sight=this.pass;
+      material.defines={...material.defines,INK_SIGHT:1};
+    }
+    const map=new Map<T.Matrix4,Occluder>(),rows:Occluder[]=[];
+    const g=mesh.geometry;
+    if(!g.boundingBox) g.computeBoundingBox();
+    for(const m of matrices) {
+      const row=new Occluder(g.boundingBox!.clone().applyMatrix4(m));
+      map.set(m,row);rows.push(row);
+    }
+    placements.set(mesh,map);
+    const slots=mesh.userData.sightSlots=new Array(mesh.instanceMatrix.count);
+    const data=mesh.instanceColor??=new T.InstancedBufferAttribute(new Float32Array(slots.length*3),3).setUsage(T.DynamicDrawUsage);
+    this.batches.push({mesh,data,rows,slots});
+  }
 
   update(camera:T.PerspectiveCamera,dt:number,actors?:readonly CharacterView[]) {
     let player:CharacterView|undefined;
     if(actors) for(let i=0;i<actors.length;i++) if(actors[i].kind==='player') {player=actors[i];break;}
-    const v=this.lines,eye=camera.position;
-    if(!player||camera.userData.overview) { if(v[3]) this.clear();return; }
-    const dx=player.pos.x-eye.x, dy=player.pos.y+1.17-eye.y,dz=player.pos.z-eye.z;
-    const length=Math.sqrt(dx*dx+dy*dy+dz*dz);
-    if(length<.1||length>16) { this.clear();return; }
-    dt=Math.max(dt,0);
-    for(let i=11;i<v.length;i+=8) v[i]=Math.max(0,v[i]-dt/hold);
-    this.elapsed+=dt;
-    // Keep even a very brief obstruction when a fast turn moves past it
-    // between samples. Never refresh an old line using the new camera.
-    const jump=(eye.x-v[0])**2+(eye.y-v[1])**2+(eye.z-v[2])**2>.32**2;
-    if(this.elapsed>=cadence||jump) {
-      if(v[3]&&dt<hold) {
-        v.copyWithin(8*this.slot,0,8);
-        v[8*this.slot+3]=1-dt/hold;
-        if(++this.slot===samples) this.slot=1;
-      }
-      this.elapsed%=cadence;
+    const eye=camera.position,d=this.delta;
+    if(player) d.copy(player.pos).sub(eye).y+=player.height*.60; // same chest point as targeting
+    if(!player||camera.userData.overview||d.lengthSq()>256||d.lengthSq()<.01) {
+      if(!this.first) this.clear();
+      return;
     }
-    v[0]=eye.x;v[1]=eye.y;v[2]=eye.z;v[3]=1;
-    v[4]=dx/length;v[5]=dy/length;v[6]=dz/length;v[7]=length;
+    dt=this.first ? .1 : Math.min(.025,Math.max(0,dt));
+    this.now+=dt;
+    this.first=false;
+    this.active=0;
+    for(let i=0;i<this.batches.length;i++) {
+      const {mesh,data,rows,slots}=this.batches[i];
+      let active=false,dirty=false;
+      if(slots) {
+        const n=(mesh as T.InstancedMesh).count;
+        for(let j=0;j<n;j++) {
+          const row=slots[j];
+          const value=row?Math.fround(row.step(eye,d,dt,this.now)):0;
+          if(data.getY(j)!==value) {data.setY(j,value);dirty=true;}
+          if(value) active=true;
+        }
+      } else {
+        for(let j=0;j<rows.length;j++) {
+          const row=rows[j], value=Math.round(row.step(eye,d,dt,this.now)*255);
+          if(data.array[row.start]!==value) {
+            data.array.fill(value,row.start,row.end);dirty=true;
+          }
+          if(value) active=true;
+        }
+      }
+      if(dirty) data.needsUpdate=true;
+      if(active && mesh.visible) {mesh.layers.enable(GHOST_LAYER);this.active++;}
+      else mesh.layers.disable(GHOST_LAYER);
+    }
   }
 
-  foliage(meshes:readonly T.Mesh[]) {
-    for(const mesh of meshes) {
-      const m=mesh.material;
-      if(m instanceof T.MeshLambertMaterial) {
-        m.userData.sight=this.uniform;
-        m.defines={...m.defines,INK_SIGHT:1};
-      }
+  clear() {
+    this.active=0;this.first=true;this.pass.value=0;
+    for(let j=0;j<this.batches.length;j++) {
+      const {rows,mesh,data,slots}=this.batches[j];
+      for(let k=0;k<rows.length;k++) rows[k].reset();
+      mesh.layers.disable(GHOST_LAYER);
+      if(slots) for(let i=0;i<data.count;i++) data.setY(i,0);
+      else data.array.fill(0);
+      data.needsUpdate=true;
     }
+  }
+  dispose() {
+    if(this.scene && sceneSight.get(this.scene)===this) sceneSight.delete(this.scene);
+    this.scene=undefined;this.batches.length=0;this.active=0;this.first=true;
   }
 }
-
-// The screen-door threshold is identical through *all* layers, so even six
-// overlapping leaf cards retain just one faint impression. No alpha sorting,
-// additional passes, shadow holes or time-varying noise. Alpha remains the
-// outline pressure consumed by InkPost, not blend opacity.
-export const sightGLSL=`
-  uniform vec4 sight[${samples*2}];
-  float sightNib(vec3 point) {
-    if(sight[0].w==0.) return 1.;
-    vec3 offset=point-sight[0].xyz;
-    if(dot(offset,offset)>324.) return 1.;
-    float ghost=0.;
-    for(int i=0;i<${samples*2};i+=2) {
-      vec4 eye=sight[i], axis=sight[i+1];
-      vec3 v=point-eye.xyz;
-      float d=dot(v,axis.xyz);
-      vec3 side=v-d*axis.xyz;
-      float t=clamp(d/max(axis.w,.1),0.,1.);
-      // A tall, feathered aperture keeps narrow trunks legible across
-      // the viewport rather than cutting a round hole through the cane.
-      side.y*=.34;
-      float radius=.33+.57*t;
-      float fade=1.-smoothstep(.32,1.,dot(side,side)/(radius*radius));
-      fade*=smoothstep(-.12,.08,d)*smoothstep(-.08,.21,axis.w-d);
-      ghost=max(ghost,fade*smoothstep(0.,1.,eye.w));
-    }
-    if(ghost>0.) {
-      vec2 pixel=floor(gl_FragCoord.xy);
-      float grain=fract(52.982*fract(dot(pixel,vec2(.06711056,.00583715))));
-      if(grain<ghost*.82) discard;
-    }
-    return 1.-.91*ghost;
-  }`;

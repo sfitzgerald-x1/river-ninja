@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { pack, type Sight } from '../ink/sight';
 import { Range, forestReach, surveyView } from './range';
 import type { Solid } from '../../core/contract';
 import { Forms } from './forms';
@@ -26,7 +27,7 @@ export class Stem {
     this.transform.multiply(new T.Matrix4().makeRotationY(yaw));
   }
 
-  constructor(s: Solid) {
+  constructor(s: Solid,readonly collidable=false) {
     this.box = new T.Box3(new T.Vector3().copy(s.box.min), new T.Vector3().copy(s.box.max));
     this.bounds = this.box.getBoundingSphere(new T.Sphere());
     this.bamboo = s.material === 'bamboo';
@@ -103,7 +104,7 @@ export class StemBatches {
   private readonly proxies: T.InstancedMesh[] = [];
   private readonly direction: T.Vector3;
 
-  constructor(stems: Stem[], material: T.Material, sun: T.Vector3) {
+  constructor(stems: Stem[], material: T.Material, sun: T.Vector3,sight?:Sight) {
     for(const stem of stems) this.range.add(stem,stem.transform.elements[12],stem.transform.elements[14]);
     this.direction = sun.clone().normalize();
     for (const slot of [0,1,2,3]) {
@@ -115,6 +116,7 @@ export class StemBatches {
         const mesh = new T.InstancedMesh(geometry, material, capacity);
         mesh.name = `${bamboo ? 'canes' : slot===3 ? 'hardwood' : 'bark'}-${near ? 'near' : 'far'}`;
         if(!bamboo) mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(T.DynamicDrawUsage);
+        if(near&&bamboo) sight?.instances(mesh,stems.filter(s=>s.batch===slot&&!s.collidable).map(s=>s.transform));
         mesh.castShadow = false;
         mesh.receiveShadow = true;
         mesh.renderOrder = -1;
@@ -161,7 +163,7 @@ export class StemBatches {
         const near = dx*dx + dy*dy + dz*dz <= 28*28;
         const target = this.bark[slot * 2 + (near ? 0 : 1)];
         target.instanceColor?.setX(target.count,stem.bark);
-        target.setMatrixAt(target.count++, stem.transform);
+        pack(target,stem.transform);
       }
       // Enclose the 68 m sun square, including texel snapping, in a cylinder.
       // Do not use the view frustum for shadows; light can enter from behind.
