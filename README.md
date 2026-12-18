@@ -28,9 +28,10 @@ Right hand on the mouse (look / aim); everything else is under the left hand.
 | Look / aim | mouse (click the view to capture; Esc releases) | right stick |
 | Move (camera-relative) | W A S D | left stick |
 | Jump (wall-jump, ledge-jump) | Space | A |
-| Dodge (tap) / sprint (hold) | Shift | B / RB, L3 |
+| Dodge (tap) / sprint (hold) | Shift | B, L3 |
 | Sword: tap = shadow swipe, hold & release = charge spin | left click | X / RT |
 | Shuriken (auto-aims at the nearest enemy in range) | E | Y |
+| Heavy stroke (reserved; lands with the combat-variety pass) | right click | RB |
 | Assassinate (from behind, unseen; never on heavies / bosses) | left click when prompted | X / RT when prompted |
 | Berserk (from the Bandit King): invincible 5 s, 30 s cooldown | X | — |
 | Fire (from the Dragon Empress): ranged AoE blast, 3 charges | R | — |
