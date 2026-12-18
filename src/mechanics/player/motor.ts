@@ -427,6 +427,12 @@ export class Motor implements MotorView {
   private kbPrev: { x: number; y: number } | null = null;
   private kbGraceT = 0;
   private kbGraceDir: { x: number; y: number } = { x: 0, y: 0 };
+  private kbStopHold = false;
+  /** MotorView.moveIntent: the world-space unit direction the motor propels toward this step from the keys / stick held
+   *  NOW (zero when none) — combat's directional lights read it. */
+  moveIntent: { x: number; z: number } = { x: 0, z: 0 };
+  /** The facing the release grace holds this step (world yaw), else null. */
+  private kbFaceYaw: number | null = null;
   /** This step's move input is digital (keyboard): the faster, linear facing turn applies. */
   private digital = false;
   private usedLook = false;
@@ -561,6 +567,7 @@ export class Motor implements MotorView {
    * resolves ground support immediately, so the first actionable tick on the ground is a ground action.
    */
   reset(pos: Vec3, physics: SimContext['physics'] | null, yaw = this.yaw): void {
+    this.clearKeyboard(); // (a respawn / teleport forgets the keyboard history)
     this.pos.x = pos.x;
     this.pos.y = pos.y;
     this.pos.z = pos.z;
@@ -724,7 +731,7 @@ export class Motor implements MotorView {
     this.sincePress += dt;
     this.sneakPressT += dt;
     const live = this.mode !== 'dead' && this.mode !== 'hurt';
-    input = this.keyboard8(input, live, dt);
+    this.keyboard8(input, live, dt);
     if (live && input.pressed.jump) {
       this.jumpPending = true;
       this.sincePress = 0;
@@ -791,6 +798,8 @@ export class Motor implements MotorView {
 
     let wish = live ? moveDirWorld(input) : { x: 0, y: 0, z: 0 };
     const rawWish = { ...wish };
+    const wl = lenXZ(wish);
+    this.moveIntent = wl > 1e-6 ? { x: wish.x / wl, z: wish.z / wl } : { x: 0, z: 0 };
     if (this.lockT > 0) {
       const into = -dotXZ(wish, this.lockN);
       if (into > 0) wish = { x: wish.x + this.lockN.x * into, y: 0, z: wish.z + this.lockN.z * into };
@@ -3506,7 +3515,7 @@ export class Motor implements MotorView {
       const v = moving ? d.maxSpeed * Math.min(1, k.wishMag) * d.moveScale : 0;
       const a = Math.max(COMBAT.chargeStepAccel, MOVE.groundAccel);
       steerXZ(this.vel, dir.x * v, dir.z * v, a * dt);
-      if (!strafing) this.turnBody(k, false, d.snapYaw !== undefined);
+      if (!strafing) this.turnBody(k, false, d.snapYaw !== undefined, false); // (the charge step: no keyboard grace)
       return;
     }
     let top: number = this.crouched ? MOVE.sneakSpeed : this.sprintHeld ? MOVE.sprintSpeed : d.faceYaw !== undefined ? MOVE.strafeSpeed : k.wishMag < 0.5 ? MOVE.walkSpeed : MOVE.runSpeed;
@@ -3567,9 +3576,9 @@ export class Motor implements MotorView {
     return v;
   }
 
-  private turnBody(k: Ctl, strafing: boolean, turnLock: boolean): void {
+  private turnBody(k: Ctl, strafing: boolean, turnLock: boolean, graceOk = true): void {
     if (!strafing && k.d.allowTurn && !turnLock && this.speedXZ() > 0.5) {
-      const target = yawOf(this.vel);
+      const target = graceOk && this.kbFaceYaw !== null ? this.kbFaceYaw : yawOf(this.vel);
       const damped = dampAngle(this.yaw, target, this.sprintHeld ? MOVE.sprintCarveRate : MOVE.turnRate, this.ctx.dt);
       if (!this.digital) this.yaw = damped;
       else {
@@ -3584,43 +3593,54 @@ export class Motor implements MotorView {
   }
 
   /**
-   * KEYBOARD 8-WAY (M-8DIR, user: "8 directional movements for when two directions are pressed at once"). Digital input
-   * only (the move components are exactly 0 / ±1, or ±√½ after core's normalisation); analog sticks pass untouched.
-   * RELEASE GRACE: when one key of a held diagonal is released, the diagonal stays the wanted direction for
-   * LOCAL.keyReleaseGrace — releasing the second key inside it stops along the diagonal (no snap to the cardinal);
-   * if the grace expires with one key still held, the body turns to that cardinal. A PRESS acts at once (no latency).
+   * KEYBOARD 8-WAY (M-8DIR 2, user: "8 directional movements for when two directions are pressed at once"). The input is
+   * NEVER changed: propulsion, steering and every decision use the keys held now. Digital input only (move components
+   * exactly 0 / ±1, or ±√½ after core's normalisation) gets the FACING rules: a linear LOCAL.keyTurnRate turn (turnBody),
+   * and a FACING-ONLY release grace — one key of a held diagonal released: the facing holds the diagonal for
+   * LOCAL.keyReleaseGrace (no swing toward the cardinal); the second released inside it: the body brakes as always and
+   * its facing stays on the diagonal until it stops or a key is held again; the grace expires with a key still held:
+   * the facing turns to the heading. A fresh key press, analog input, death and reset() cancel it.
    */
-  private keyboard8(input: InputState, live: boolean, dt: number): InputState {
+  private keyboard8(input: InputState, live: boolean, dt: number): void {
     const m = input.move;
     const on = (v: number) => Math.abs(v) < 1e-9 || Math.abs(Math.abs(v) - 1) < 1e-9 || Math.abs(Math.abs(v) - Math.SQRT1_2) < 1e-6;
     const digital = live && on(m.x) && on(m.y) && (Math.abs(m.x) < 1e-9 || Math.abs(m.y) < 1e-9 || Math.abs(Math.abs(m.x) - Math.abs(m.y)) < 1e-6);
     this.digital = digital && (Math.abs(m.x) > 1e-9 || Math.abs(m.y) > 1e-9);
-    if (!digital) {
-      this.kbPrev = null;
-      this.kbGraceT = 0;
-      return input;
-    }
+    if (!digital) return this.clearKeyboard();
     const cur = { x: Math.sign(Math.round(m.x * 2)), y: Math.sign(Math.round(m.y * 2)) };
     const prev = this.kbPrev;
     this.kbPrev = cur;
     const g = this.kbGraceDir;
-    const subset = (c: { x: number; y: number }, d: { x: number; y: number }) => (c.x === 0 || c.x === d.x) && (c.y === 0 || c.y === d.y);
+    const none = cur.x === 0 && cur.y === 0;
     const oneKey = (c: { x: number; y: number }) => (c.x === 0) !== (c.y === 0);
+    const within = (c: { x: number; y: number }, d: { x: number; y: number }) => (c.x === 0 || c.x === d.x) && (c.y === 0 || c.y === d.y);
+    const noNewKey = !!prev && within(cur, prev); // (a FRESH press cancels the grace)
     let hold = false;
-    if (this.kbGraceT > 0) {
+    if (this.kbStopHold) hold = none; // (both released inside the grace: the facing stays until a key is held again)
+    else if (this.kbGraceT > 0) {
       this.kbGraceT -= dt;
-      // the other key still held (a subset of the grace diagonal): keep the diagonal until the grace runs out; both
-      // released: stop (zero input — the body decelerates along its diagonal); anything else (a press): act at once
-      if (oneKey(cur) && subset(cur, g) && this.kbGraceT > 1e-9) hold = true;
+      if (none && noNewKey) this.kbStopHold = hold = true;
+      else if (oneKey(cur) && within(cur, g) && noNewKey && this.kbGraceT > 1e-9) hold = true;
       else this.kbGraceT = 0;
-    } else if (prev && prev.x !== 0 && prev.y !== 0 && oneKey(cur) && subset(cur, prev)) {
+    } else if (prev && prev.x !== 0 && prev.y !== 0 && oneKey(cur) && within(cur, prev)) {
       this.kbGraceDir = { ...prev };
       this.kbGraceT = LOCAL.keyReleaseGrace;
       hold = true;
     }
-    if (!hold) return input;
-    const d = this.kbGraceDir;
-    return { ...input, move: { x: d.x * Math.SQRT1_2, y: d.y * Math.SQRT1_2 } };
+    if (!hold) {
+      this.kbStopHold = false;
+      this.kbFaceYaw = null;
+      return;
+    }
+    const w = moveDirWorld({ ...input, move: { x: this.kbGraceDir.x * Math.SQRT1_2, y: this.kbGraceDir.y * Math.SQRT1_2 } });
+    this.kbFaceYaw = yawOf(w);
+  }
+
+  private clearKeyboard(): void {
+    this.kbPrev = null;
+    this.kbGraceT = 0;
+    this.kbStopHold = false;
+    this.kbFaceYaw = null;
   }
 
   private airControl(k: Ctl): void {
@@ -3643,7 +3663,7 @@ export class Motor implements MotorView {
       this.vel.x += this.lockN.x * (pushN - now);
       this.vel.z += this.lockN.z * (pushN - now);
     }
-    if (!strafing && d.allowTurn && d.snapYaw === undefined && this.speedXZ() > 0.5) this.yaw = dampAngle(this.yaw, yawOf(this.vel), MOVE.turnRate, dt);
+    if (!strafing && d.allowTurn && d.snapYaw === undefined && this.speedXZ() > 0.5) this.yaw = dampAngle(this.yaw, this.kbFaceYaw ?? yawOf(this.vel), MOVE.turnRate, dt);
   }
 
   private airSteer(k: Ctl, dt: number): void {
