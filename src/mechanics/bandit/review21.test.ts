@@ -178,11 +178,20 @@ describe('K9: no henchman starts a wind-up while the King is in an opening', () 
     expect(k2.inOpening()).toBe(false);
   });
 
+  it('ONE King per group: a second living King registering the same squad is a dev-time error naming both', () => {
+    const w = setupReal([kingSpawn(), { ...kingSpawn(), id: 901, pos: at(-4, 0, 6) }, ...ring()], at(0, 0, -6), campLevel());
+    expect(() => {
+      for (let i = 0; i < 5; i++) w.step();
+    }).toThrow(/two Bandit Kings share squad .*(900.*901|901.*900)/);
+  });
+
   it("with the key OFF the fight is byte-identical to main's (pinned fingerprints of three seeded fights)", () => {
     H.holdInOpenings = false;
     try {
-      expect(fingerprint('decent', 1, 60)).toBe('2f58f76a');
-      expect(fingerprint('decent', 2, 60)).toBe('2c4c85a5');
+      // pinned on the K9.2 bench (the fingerprint runs the bench bots: a bench change re-pins it) and checked equal to the
+      // same bench driving the pre-K9 game files (bandit.ts / common.ts / king.ts from main before the K9 pick)
+      expect(fingerprint('decent', 1, 60)).toBe('245c2d04');
+      expect(fingerprint('decent', 2, 60)).toBe('c89683d4');
       expect(fingerprint('spam', 1, 30)).toBe('137f7348');
     } finally {
       H.holdInOpenings = true;

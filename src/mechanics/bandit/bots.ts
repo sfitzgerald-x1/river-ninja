@@ -87,7 +87,11 @@ export interface Anticipation {
   from: { x: number; z: number } | null;
   decided: boolean;
   go: boolean;
+  /** The first frame the bot SAW the threat resolve (the leap landed, the charge stopped) — RULE 2b. */
+  resolvedAt: number | null;
+  /** The first frame the punish was the EMITTED input, and its first emitted attack. */
   actedAt: number | null;
+  attackAt: number | null;
 }
 
 interface Tell {
@@ -135,7 +139,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       if (ant!.count >= BANDIT_KING.flurry.swings) ant!.predicted = w.sim.time + e.duration + KING_AI.flurryActive;
       return;
     }
-    ant = { kind: e.kind, miss: tell.miss, err: decent ? crng.range(-0.08, 0.08) : frames03(), count: 1, predicted: e.kind === 'throw' ? w.sim.time + e.duration : null, hitWall: false, from: null, decided: false, go: false, actedAt: null };
+    ant = { kind: e.kind, miss: tell.miss, err: decent ? crng.range(-0.08, 0.08) : frames03(), count: 1, predicted: e.kind === 'throw' ? w.sim.time + e.duration : null, hitWall: false, from: null, decided: false, go: false, resolvedAt: null, actedAt: null, attackAt: null };
     antLog.push(ant);
   });
   const rings: { t: number; to: { x: number; y: number; z: number }; dur: number; radius: number; miss: boolean; react: number }[] = [];
@@ -301,29 +305,58 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     const go: Action[] = distXZ(p.pos, t.pos) > (isKing(t) ? 2.6 : 1.9) ? ['forward'] : [];
     return n % 7 === 0 ? aimed(p, t, go, ['attack']) : aimed(p, t, go);
   };
-  /** RULE 2b: an attack that DRAWS its hit area (the leap's landing ring) is never entered early — the bot waits outside
-   *  the edge and goes in when the hit has resolved; its timing error applies only as lateness. */
-  const antErr = (a: Anticipation): number => (a.kind === 'slam' ? Math.abs(a.err) : a.err);
-  /** RULE 2 + 3: act on the anticipated opening at (predicted moment + timing error), only if the tell was seen and
-   *  the bot can reach him in time (decided once); while it lasts, close and strike in rhythm. */
+  /**
+   * RULE 2b: a threat that is DRAWN or in MOTION at the predictable moment — the leap (its landing ring), the charge (his
+   * body running down its line) — is never closed into before it VISIBLY RESOLVES: the bot goes in only after it has
+   * seen him land / stop (at least one observed tick), its timing error applied as lateness. The flurry's third swing
+   * (nothing drawn) keeps its ± error: being early there is the honest risk.
+   */
+  const mustResolve = (a: Anticipation): boolean => a.kind === 'slam' || a.kind === 'rush';
+  /** Time (s) the player needs to close `d` m from its current speed when SPRINTING (the command the punish issues):
+   *  ground acceleration up to run speed, then sprintAccel up to sprint speed. */
+  const sprintTime = (d: number): number => {
+    let v = Math.min(Math.hypot(p.vel.x, p.vel.z), MOVE.sprintSpeed);
+    let x = 0;
+    let t = 0;
+    while (x < d && t < 3) {
+      v = v < MOVE.runSpeed ? Math.min(MOVE.runSpeed, v + MOVE.groundAccel * DT) : Math.min(MOVE.sprintSpeed, v + MOVE.sprintAccel * DT);
+      x += v * DT;
+      t += DT;
+    }
+    return t;
+  };
+  /**
+   * RULE 2 + 3: the anticipated punish as a SIDE-EFFECT-FREE candidate: its input, or null. Nothing is recorded here —
+   * `commitAnticipation` records it only when the policy actually SELECTS it (the emitted input). The reach decision
+   * (once per opening) budgets the movement the punish commands: a sprint, with its acceleration.
+   */
   const anticipated = (now: number, k: BanditKing | null, kd: number): InputState | null => {
     if (!ant || ant.miss || ant.predicted === null || !k) return null;
-    if (now < ant.predicted + antErr(ant) - 1e-9) return null;
+    let at = ant.predicted + ant.err;
+    if (mustResolve(ant)) {
+      if (ant.resolvedAt === null) return null;
+      at = Math.max(ant.predicted, ant.resolvedAt) + Math.max(Math.abs(ant.err), DT);
+    }
+    if (now < at - 1e-9) return null;
     const K = BANDIT_KING;
     const nominal = ant.kind === 'slash' ? K.flurry.recover : ant.kind === 'slam' ? K.chop.recover : ant.kind === 'throw' ? KING_AI.throwRecover : ant.hitWall ? K.charge.wallStun : K.charge.recover;
+    const start = mustResolve(ant) ? ant.resolvedAt! : ant.predicted;
     if (!ant.decided) {
       ant.decided = true;
-      const close = Math.max(0, kd - 2.6) / MOVE.sprintSpeed;
-      ant.go = close + COMBAT.swipes[0].startup + 0.1 <= ant.predicted + nominal - now;
+      ant.go = sprintTime(Math.max(0, kd - 2.6)) + COMBAT.swipes[0].startup + 0.1 <= start + nominal - now;
     }
-    if (!ant.go || now > ant.predicted + nominal) return null;
-    if (ant.actedAt === null) ant.actedAt = now;
-    if (kd > 2.6) return aimed(p, k, kd > 5 ? ['forward', 'sprint'] : ['forward']);
-    if (n - lastAtk >= RHYTHM) {
-      lastAtk = n;
-      return aimed(p, k, [], ['attack']);
-    }
+    if (!ant.go || now > start + nominal) return null;
+    if (kd > 2.6) return aimed(p, k, ['forward', 'sprint']);
+    if (n - lastAtk >= RHYTHM) return aimed(p, k, [], ['attack']);
     return aimed(p, k, []);
+  };
+  /** The policy selected the anticipated punish: record it (the first emitted frame, and its first emitted attack). */
+  const commitAnticipation = (inp: InputState, now: number): InputState => {
+    if (ant) {
+      if (ant.actedAt === null) ant.actedAt = now;
+      if (inp.pressed.attack && ant.attackAt === null) ant.attackAt = now;
+    }
+    return inp;
   };
   const policy = (): InputState => {
     n++;
@@ -370,6 +403,11 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
         ant.hitWall = toWall < left;
         ant.predicted = now + Math.min(left, toWall) / BANDIT_KING.charge.speed;
       }
+    }
+    // RULE 2b: the first frame the bot SEES the threat resolve — he has landed (grounded, out of the leap) / stopped running
+    if (k && kv && ant && mustResolve(ant) && ant.resolvedAt === null && ant.predicted !== null) {
+      const landed = ant.kind === 'slam' ? kv.grounded && kv.anim !== 'slam' && now >= ant.predicted - 0.2 : kv.anim !== 'rush' && kv.anim !== 'windup' && !!ant.from;
+      if (landed) ant.resolvedAt = now;
     }
     const antPunish = anticipated(now, k, kd);
     if (now < sideUntil && !antPunish) return along(p, sideYaw, k ?? nearest() ?? null);
@@ -431,7 +469,6 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       const edge = Math.min(p.pos.x - deck.min.x, deck.max.x - p.pos.x, p.pos.z - deck.min.z, deck.max.z - p.pos.z);
       if (edge < 0.6) return along(p, Math.atan2(cx - p.pos.x, cz - p.pos.z), k, ['forward', 'sneak']);
       if (n - lastAtk >= 24) {
-        lastAtk = n;
         return aimed(p, k, [], ['throw']);
       }
       return aimed(p, k, []);
@@ -448,12 +485,19 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       }
     }
     // RULE 2: the anticipated punish of a recognised attack (it leaves the back-off as the attack's last active frames end)
-    if (antPunish) return antPunish;
-    // 2. the most urgent noticed tell of a living enemy
+    if (antPunish) return commitAnticipation(antPunish, now);
+    // 2. the most urgent noticed tell of a living enemy — retired as soon as its VISIBLE occurrence ends: a tell is live
+    // while its owner still shows it (telegraphing), and through the 0.2 s grace only while the strike it announced runs
+    // (an interrupted tell — a poise break, a flinch — is gone at once)
+    const tellVisible = (t: Tell, e: Actor): boolean => {
+      const v = e.view();
+      if (now - t.t < t.dur) return v.anim === 'windup' || v.telegraph === t.kind;
+      return v.anim === 'attack' || v.anim === 'rush' || v.anim === 'slam' || v.anim === 'throw' || v.anim === 'windup';
+    };
     const urgent = tells
       .filter((t) => {
         const e = w.sim.actors.find((x) => x.id === t.enemy);
-        return !!e && e.alive() && !t.miss && now - t.t >= t.react && now - t.t < t.dur + 0.2;
+        return !!e && e.alive() && !t.miss && now - t.t >= t.react && now - t.t < t.dur + 0.2 && tellVisible(t, e);
       })
       .sort((a, b) => a.t + a.dur - (b.t + b.dur))[0];
     if (urgent) {
@@ -490,7 +534,6 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       if (r) {
         cues.answer('riposte', now);
         riposted = true;
-        lastAtk = n;
         return aimed(p, r, [], ['attack']);
       }
     }
@@ -498,7 +541,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     const threat = tells
       .filter((t) => {
         const e = w.sim.actors.find((x) => x.id === t.enemy);
-        return !!e && e.alive() && isBandit(e) && !t.miss && now - t.t >= t.react && now - t.t < t.dur && distXZ(e.pos, p.pos) < gruntReact;
+        return !!e && e.alive() && isBandit(e) && !t.miss && now - t.t >= t.react && now - t.t < t.dur && tellVisible(t, e) && distXZ(e.pos, p.pos) < gruntReact;
       })
       .sort((a, b) => a.t + a.dur - (b.t + b.dur))[0];
     if (threat) {
@@ -506,7 +549,6 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       const left = threat.dur - (now - threat.t);
       const d = distXZ(p.pos, owner.pos);
       if (d <= 2.3 && left > 0.12 && n - lastAtk >= RHYTHM) {
-        lastAtk = n;
         return aimed(p, owner, [], ['attack']);
       }
       if (kind === 'skilled' && canRoll()) {
@@ -532,7 +574,6 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       cues.answer('open', now);
       if (kd > 2.6) return aimed(p, k, kd > 5 ? ['forward', 'sprint'] : ['forward']);
       if (n - lastAtk >= RHYTHM) {
-        lastAtk = n;
         return aimed(p, k, [], ['attack']);
       }
       return aimed(p, k, []);
@@ -545,7 +586,6 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       const bd = distXZ(bandit.pos, p.pos);
       if (bd > 1.8) return aimed(p, bandit, ['forward']);
       if (n - lastAtk >= RHYTHM) {
-        lastAtk = n;
         return aimed(p, bandit, [], ['attack']);
       }
       return aimed(p, bandit, []);
@@ -560,7 +600,6 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     if (!t) return scriptedInput([]);
     if (distXZ(t.pos, p.pos) > 1.8) return aimed(p, t, ['forward']);
     if (n - lastAtk >= RHYTHM) {
-      lastAtk = n;
       return aimed(p, t, [], ['attack']);
     }
     return aimed(p, t, []);
@@ -571,6 +610,8 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     if (king && !king.alive()) break;
     if (road && (!living().length || (p.pos.z > ROAD.end && living().every((a) => isBandit(a) && a.isLurking())))) break;
     const inp = policy();
+    // the sword's rhythm counts the attacks (and throws) the bot actually EMITTED — never a candidate it did not select
+    if (inp.pressed.attack || inp.pressed.throw) lastAtk = n;
     w.step(inp);
     opts.onStep?.(w);
     if (king) {

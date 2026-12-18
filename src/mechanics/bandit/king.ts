@@ -544,7 +544,13 @@ export class BanditKing implements BossActor {
     }
     if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
     this.squad.join(this);
-    KING_OF_SQUAD.set(this.squad, this); // K9: his henchmen ask whether he is in an opening
+    // K9: his henchmen ask whether he is in an opening. ONE King per group: a second living King registering the same
+    // squad would silently take his henchmen — a dev-time error naming both (the level validator owns the rule)
+    const owner = KING_OF_SQUAD.get(this.squad);
+    if (owner !== this) {
+      if (owner && owner.alive()) throw new Error(`two Bandit Kings share squad ${this.groupId}: ${owner.id} and ${this.id} — one King per group`);
+      KING_OF_SQUAD.set(this.squad, this);
+    }
     this.health.tick(dt);
     this.stateTime += dt;
     this.wish = { x: 0, z: 0 };

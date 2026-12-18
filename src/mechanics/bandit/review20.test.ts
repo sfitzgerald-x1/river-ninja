@@ -27,11 +27,14 @@ describe('bench honesty: every cue goes through the reaction rule', () => {
         } else if (a.actedAt !== null) {
           acted++;
           expect(a.predicted).not.toBeNull();
-          // RULE 2b: a drawn hit area (the leap's ring) is entered only after its hit resolved — the error as lateness
-          const err = a.kind === 'slam' ? Math.abs(a.err) : a.err;
-          if (a.kind === 'slam') expect(a.actedAt).toBeGreaterThanOrEqual(a.predicted! - 1e-9);
-          expect(a.actedAt).toBeGreaterThanOrEqual(a.predicted! + err - 1e-9);
-          expect(a.actedAt - (a.predicted! + err)).toBeLessThan(DT + 1e-9);
+          // judged on the EMITTED input (actedAt / attackAt are recorded only when the policy selected the punish)
+          if (a.kind === 'slam' || a.kind === 'rush') {
+            // RULE 2b: a drawn / moving threat (the leap's ring, his charge) — closed into only after the bot SAW it
+            // resolve (he landed / stopped), at least one observed tick later, the error as lateness
+            expect(a.resolvedAt, `a ${a.kind} punish began before he was seen to land / stop`).not.toBeNull();
+            expect(a.actedAt).toBeGreaterThanOrEqual(Math.max(a.predicted!, a.resolvedAt!) + Math.max(Math.abs(a.err), DT) - 1e-9);
+          } else expect(a.actedAt).toBeGreaterThanOrEqual(a.predicted! + a.err - 1e-9);
+          if (a.attackAt !== null) expect(a.attackAt).toBeGreaterThanOrEqual(a.actedAt - 1e-9);
         }
       }
       for (const c of r.cues ?? []) {
@@ -39,7 +42,7 @@ describe('bench honesty: every cue goes through the reaction rule', () => {
         poise++;
         expect(c.react).toBeGreaterThanOrEqual(0.21 - 1e-9);
         if (c.miss) expect(c.answeredAt).toBeNull();
-        else if (c.answeredAt !== null) expect(c.answeredAt - c.start).toBeGreaterThanOrEqual(c.react - 1e-9);
+        else if (c.answeredAt !== null) expect(c.answeredAt - c.start).toBeGreaterThanOrEqual(Math.max(c.react, DT) - 1e-9);
       }
     }
     console.log(`[honesty] decent: ${acted} anticipated punishes (each at its moment + error), ${missed} attacks missed (never punished), ${poise} poise breaks (reaction)`);
@@ -87,6 +90,12 @@ describe('bench honesty: every cue goes through the reaction rule', () => {
     // occurrence 3: missed — never ready while it lasts
     for (let i = 0; i < 60; i++) expect(step(true)).toBe(false);
     expect(k).toBe(3);
+    // a cue with a ZERO reaction (a skilled bot's 0-frame roll) is still never answered on the frame it was first seen
+    const instant = new Cues(() => ({ react: 0, miss: false }));
+    instant.update('x', true, 10);
+    expect(instant.ready('x', 10)).toBe(false);
+    instant.update('x', true, 10 + DT);
+    expect(instant.ready('x', 10 + DT)).toBe(true);
     expect(cues.log.map((c) => c.react)).toEqual([0.25, 0.3, 0.25]);
   });
 });

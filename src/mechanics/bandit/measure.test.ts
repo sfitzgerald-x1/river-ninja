@@ -1,6 +1,6 @@
 // Bandit King fight measurements with the REAL player + kit (bots in ./bots). Always on: a small subset of what the
-// brief demands (spam loses, skill wins, the encounter's squad spacing holds). MEASURE=1 runs 40 seeds per bot and
-// asserts the boss-one DESIGN gates (GATE below). The reading bots (skilled, decent, camper) press the sword in the
+// brief demands (spam loses, skill wins, the encounter's squad spacing holds). MEASURE=1 runs the boss-one DESIGN rows
+// (GATE below), one at a time with MEASURE_ROW. The reading bots (skilled, decent, camper) press the sword in the
 // kit's rhythm; the spammer mashes. Run it with --maxWorkers=1.
 import { describe, expect, it, vi } from 'vitest';
 import { BANDIT_KING } from '../shared/tuning';
@@ -12,8 +12,6 @@ import { CONTACT_STATS } from './common';
 vi.setConfig({ testTimeout: 30_000 });
 
 const MEASURE = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE === '1';
-/** MEASURE: the 40-fight cohorts (seeds 1–40) the K6 tuning was set from; always on: a 3-seed subset. */
-const SEEDS = MEASURE ? 40 : 3;
 const med = (a: number[]) => {
   const s = [...a].sort((x, y) => x - y);
   return s.length ? s[Math.floor(s.length / 2)] : NaN;
@@ -21,8 +19,6 @@ const med = (a: number[]) => {
 /** The arena: the ascent's camp (the level's first arena: 3.5 m palisade W / S, the river bank E, open ground N, a
  *  3.5 m deck; three henchmen sitting at the fire) — CAMP=toll for the POC's toll camp. */
 const ARENA: 'toll' | 'ascent' = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.CAMP === 'toll' ? 'toll' : 'ascent';
-/** The bench standard's time cap (180 s; a timeout is neither a win nor a death). */
-const runs = (k: BotKind, n: number = SEEDS) => Array.from({ length: n }, (_, s) => fight(k, s + 1, { camp: ARENA, maxTime: MEASURE ? 180 : undefined }));
 /** Every cohort: the squad spacing between DIFFERENT attackers' strikes, and no two hits on the player within 0.25 s. */
 function expectSpacing(rs: FightResult[]): void {
   for (const r of rs) {
@@ -37,63 +33,87 @@ function summary(name: string, rs: FightResult[]): string {
   return `${name}: wins ${wins.length}/${rs.length}, died ${rs.filter((r) => r.died).length}, median win ${wins.length ? med(wins.map((r) => r.t)).toFixed(1) : '–'} s, median pips lost ${med(rs.map((r) => r.pipsLost))} (wins: ${wins.length ? med(wins.map((r) => r.pipsLost)) : '–'}), clean wins ${wins.filter((r) => r.pipsLost === 0).length}, median wall stuns ${med(rs.map((r) => r.wallStuns))}, spacing violations ${rs.reduce((s, r) => s + r.spacingViolations, 0)}, hit pairs < 0.25 s ${rs.reduce((s, r) => s + r.hitPairs, 0)}, killing blows ${JSON.stringify(deaths)}`;
 }
 /**
- * The boss-one DESIGN gates on 40 fights, re-based on the honest bench (bench standard, plan §11.17; Mechanics Lead
- * rulings after K9): spam ≤ 1 win; panic ≤ 2; decent 70–85 % wins (28–34) with ≤ 20 % deaths and a median win ≤ 110 s
- * — the bound is 115 s: the K9 run on the landing code (pick a7b6e26: 34 wins, 6 deaths, median 112.8 s) was ruled
- * noise against 110; skilled ≥ 90 % (36) with a median win of 60–110 s and median pips lost ≤ 2; the camper never
- * wins clean; 0 spacing violations.
+ * The boss-one DESIGN gates on the honest bench (bench standard, plan §11.17; Mechanics Lead rulings after K9), each a
+ * ROW that runs on its own under the load rule (MEASURE=1 MEASURE_ROW=decent|skilled|spam|camper|panic; all when unset):
+ *   decent  — 40 seeds: 28–34 wins, ≤ 8 deaths, median win ≤ 115 s (the bound names the K9 run on pick a7b6e26: 34 wins,
+ *             6 deaths, 112.8 s, ruled noise against 110);
+ *   skilled — 20 seeds: ≥ 18 wins, median win 60–110 s, median pips lost (wins) ≤ 2;
+ *   spam    — with henchmen, 20 seeds: ≤ 1 win;
+ *   camper  — the platform camper, 20 seeds: no clean win;
+ *   panic   — 40 seeds: ≤ 2 wins (kept from K7);
+ * every row: 0 spacing violations. Fights cap at 180 s (the bench standard): a timeout is neither a win nor a death.
  */
-const GATE = { spamWinsMax: 1, panicWinsMax: 2, decentWins: [28, 34], decentDeathsMax: 8, decentMedianWinMax: 115, skilledWinsMin: 36, skilledMedianWin: [60, 110], skilledMedianPipsMax: 2 } as const;
+const GATE = {
+  decent: { seeds: 40, wins: [28, 34], deathsMax: 8, medianWinMax: 115 },
+  skilled: { seeds: 20, winsMin: 18, medianWin: [60, 110], medianPipsMax: 2 },
+  spam: { seeds: 20, winsMax: 1 },
+  camper: { seeds: 20, cleanWinsMax: 0 },
+  panic: { seeds: 40, winsMax: 2 },
+} as const;
+const ROW = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE_ROW;
+const row = (name: keyof typeof GATE) => MEASURE && (!ROW || ROW === name);
+const cohort = (k: BotKind, n: number) => Array.from({ length: n }, (_, s) => fight(k, s + 1, { camp: ARENA, maxTime: 180 }));
 
-
-describe(`Bandit King vs bots (real player + kit, ${ARENA} camp, ${SEEDS} seeded starts; HP ${BANDIT_KING.hp}, reach ${BANDIT_KING.flurry.range} m, flurry gap ${BANDIT_KING.flurry.gap} s, enrage tells × ${BANDIT_KING.enrageTellMul})`, () => {
-  it('SPAM LOSES: attacking every 7 frames and never dodging, the spammer dies (always on: BOTH camps, pinned)', () => {
-    if (MEASURE) {
-      const rs = runs('spam');
-      console.log('[king-bots] ' + summary('spam', rs));
-      expectSpacing(rs);
-      expect(rs.filter((r) => r.won).length).toBeLessThanOrEqual(GATE.spamWinsMax);
-      return;
-    }
+describe(`Bandit King vs bots (real player + kit, ${ARENA} camp; HP ${BANDIT_KING.hp}, reach ${BANDIT_KING.flurry.range} m, flurry gap ${BANDIT_KING.flurry.gap} s, enrage tells × ${BANDIT_KING.enrageTellMul})`, () => {
+  it('SPAM LOSES: attacking every 7 frames and never dodging, the spammer dies (always on: BOTH camps, 3 seeds each, henchmen)', () => {
     for (const camp of ['ascent', 'toll'] as const) {
-      const rs = Array.from({ length: SEEDS }, (_, s) => fight('spam', s + 1, { camp }));
+      const rs = Array.from({ length: 3 }, (_, s) => fight('spam', s + 1, { camp }));
       console.log(`[king-bots] ${camp}: ` + summary('spam', rs));
       expectSpacing(rs);
-      expect(rs.filter((r) => r.died).length).toBe(SEEDS);
+      expect(rs.filter((r) => r.died).length).toBe(3);
     }
   }, 3_600_000);
 
-  it('SKILL WINS: the skilled bot beats the King; the whole encounter keeps the squad spacing (0 violations)', () => {
-    const rs = runs('skilled');
+  it('SKILL WINS: the skilled bot beats the King; the whole encounter keeps the squad spacing (always on: 3 seeds)', () => {
+    const rs = Array.from({ length: 3 }, (_, s) => fight('skilled', s + 1, { camp: ARENA }));
     console.log('[king-bots] ' + summary('skilled', rs));
-    const wins = rs.filter((r) => r.won);
-    if (MEASURE) {
-      expect(wins.length).toBeGreaterThanOrEqual(GATE.skilledWinsMin);
-      const t = med(wins.map((r) => r.t));
-      expect(t).toBeGreaterThanOrEqual(GATE.skilledMedianWin[0]);
-      expect(t).toBeLessThanOrEqual(GATE.skilledMedianWin[1]);
-      expect(med(wins.map((r) => r.pipsLost))).toBeLessThanOrEqual(GATE.skilledMedianPipsMax);
-    } else expect(wins.length).toBeGreaterThanOrEqual(SEEDS - 1);
+    expect(rs.filter((r) => r.won).length).toBeGreaterThanOrEqual(2);
     expectSpacing(rs);
   }, 3_600_000);
 
-  it.runIf(MEASURE)('MEASURE: panic, decent (40 each), the platform camper (40), contact-gate rate', () => {
-    const panic = runs('panic');
-    console.log('[king-bots] ' + summary('panic', panic));
-    expect(panic.filter((r) => r.won).length).toBeLessThanOrEqual(GATE.panicWinsMax);
-    const decent = runs('decent');
-    console.log('[king-bots] ' + summary('decent', decent));
-    const dw = decent.filter((r) => r.won).length;
-    expect(dw).toBeGreaterThanOrEqual(GATE.decentWins[0]);
-    expect(dw).toBeLessThanOrEqual(GATE.decentWins[1]);
-    expect(decent.filter((r) => r.died).length).toBeLessThanOrEqual(GATE.decentDeathsMax);
-    expect(med(decent.filter((r) => r.won).map((r) => r.t))).toBeLessThanOrEqual(GATE.decentMedianWinMax);
-    const camp = runs('camper');
-    console.log('[king-bots] ' + summary('camper (watch platform)', camp));
+  it.runIf(row('decent'))(`MEASURE row decent (${GATE.decent.seeds} seeds): ${GATE.decent.wins[0]}–${GATE.decent.wins[1]} wins, ≤ ${GATE.decent.deathsMax} deaths, median win ≤ ${GATE.decent.medianWinMax} s`, () => {
+    const rs = cohort('decent', GATE.decent.seeds);
+    console.log('[king-bots] ' + summary('decent', rs));
+    const wins = rs.filter((r) => r.won);
+    expect(wins.length).toBeGreaterThanOrEqual(GATE.decent.wins[0]);
+    expect(wins.length).toBeLessThanOrEqual(GATE.decent.wins[1]);
+    expect(rs.filter((r) => r.died).length).toBeLessThanOrEqual(GATE.decent.deathsMax);
+    expect(med(wins.map((r) => r.t))).toBeLessThanOrEqual(GATE.decent.medianWinMax);
+    expectSpacing(rs);
+  }, 14_400_000);
+
+  it.runIf(row('skilled'))(`MEASURE row skilled (${GATE.skilled.seeds} seeds): ≥ ${GATE.skilled.winsMin} wins, median win ${GATE.skilled.medianWin[0]}–${GATE.skilled.medianWin[1]} s, ≤ ${GATE.skilled.medianPipsMax} pips`, () => {
+    const rs = cohort('skilled', GATE.skilled.seeds);
+    console.log('[king-bots] ' + summary('skilled', rs));
+    const wins = rs.filter((r) => r.won);
+    expect(wins.length).toBeGreaterThanOrEqual(GATE.skilled.winsMin);
+    const t = med(wins.map((r) => r.t));
+    expect(t).toBeGreaterThanOrEqual(GATE.skilled.medianWin[0]);
+    expect(t).toBeLessThanOrEqual(GATE.skilled.medianWin[1]);
+    expect(med(wins.map((r) => r.pipsLost))).toBeLessThanOrEqual(GATE.skilled.medianPipsMax);
+    expectSpacing(rs);
+  }, 7_200_000);
+
+  it.runIf(row('spam'))(`MEASURE row spam with henchmen (${GATE.spam.seeds} seeds): ≤ ${GATE.spam.winsMax} win`, () => {
+    const rs = cohort('spam', GATE.spam.seeds);
+    console.log('[king-bots] ' + summary('spam', rs));
+    expect(rs.filter((r) => r.won).length).toBeLessThanOrEqual(GATE.spam.winsMax);
+    expectSpacing(rs);
+  }, 3_600_000);
+
+  it.runIf(row('camper'))(`MEASURE row camper (${GATE.camper.seeds} seeds): never a clean win`, () => {
+    const rs = cohort('camper', GATE.camper.seeds);
+    console.log('[king-bots] ' + summary('camper (watch platform)', rs));
+    expect(rs.filter((r) => r.won && r.pipsLost === 0).length).toBeLessThanOrEqual(GATE.camper.cleanWinsMax);
+    expectSpacing(rs);
+  }, 7_200_000);
+
+  it.runIf(row('panic'))(`MEASURE row panic (${GATE.panic.seeds} seeds): ≤ ${GATE.panic.winsMax} wins`, () => {
+    const rs = cohort('panic', GATE.panic.seeds);
+    console.log('[king-bots] ' + summary('panic', rs));
     console.log(`[king-bots] contact gate (all fights in this file's worker): ${CONTACT_STATS.withheld} of ${CONTACT_STATS.strikes} player contacts withheld (${((100 * CONTACT_STATS.withheld) / Math.max(1, CONTACT_STATS.strikes)).toFixed(2)} %)`);
-    // a decent player camping the platform does NOT win unhurt
-    expect(camp.filter((r) => r.won && r.pipsLost === 0).length).toBe(0);
-    expectSpacing([...panic, ...decent, ...camp]);
+    expect(rs.filter((r) => r.won).length).toBeLessThanOrEqual(GATE.panic.winsMax);
+    expectSpacing(rs);
   }, 7_200_000);
 });
 

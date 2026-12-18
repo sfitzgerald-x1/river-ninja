@@ -134,7 +134,7 @@ export function addActor(ctx: SimContext, a: Actor): void {
  * registers his squad here; a henchman asks him LIVE, so the hold ends the moment his state leaves the opening: on the
  * same tick for henchmen that update after him, on the next tick for any that update before him.
  */
-export const KING_OF_SQUAD = new WeakMap<object, { inOpening(): boolean }>();
+export const KING_OF_SQUAD = new WeakMap<object, { readonly id: number; alive(): boolean; inOpening(): boolean }>();
 
 export const CONTACT_SPACING = 0.25;
 const lastContact = new WeakMap<Squad, { t: number; by: number }>();

@@ -70,9 +70,10 @@ export class Cues {
     this.live.set(key, rec);
     if (this.keepLog) this.log.push(rec);
   }
-  ready(key: string, now: number): boolean {
+  /** Answerable: not missed, its reaction elapsed — and never on the frame it was first seen (at least one observed tick). */
+  ready(key: string, now: number, dt = 1 / 60): boolean {
     const c = this.live.get(key);
-    return !!c && !c.miss && now - c.start >= c.react - 1e-9;
+    return !!c && !c.miss && now - c.start >= Math.max(c.react, dt) - 1e-9;
   }
   /** The live occurrence of `key` (its first frame, roll), or null. */
   current(key: string): Readonly<CueRecord> | null {
