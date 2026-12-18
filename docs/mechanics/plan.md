@@ -1004,3 +1004,38 @@ should auto lock on the nearest eligible enemy when within range" · "assassinat
   behind-kill, no plunge. An unaware major takes an AMBUSH instead (`AMBUSH`): the first hit from behind or above
   deals × 2; a heavy is poise-broken by it, a boss takes × 2 poise damage. Light enemies (blade, archer, phantom,
   bandit) are assassinated as before.
+
+### 11.10 A second verb, directional attacks, the dodge-counter (main's mouse-camera combat)
+
+User: "keep investing in the current combat direction on main" (the alternative — a chase camera with the mouse free
+for flicks or right-hand buttons — is explored on the standalone branch `rn/steer`, never merged without the user's
+say). Numbers: `STROKES`, `LAUNCH` (shared tuning); `MechanicsHitInfo.pierce` / `.launch`, `armourMul`, `launchOf`.
+
+- **HEAVY — right click** (action `heavy`). One committed brush stroke: 0.28 s start-up (a dodge cancels only its
+  first 0.12 s; any hit on the player interrupts it), planted through 0.42 s of recovery, 22 damage, 40 poise. It
+  PIERCES armour and guard (the heavy samurai's × 0.6, the Bandit King's guard), staggers light enemies and interrupts
+  a COMMITTED wind-up. Never chains into itself; a whiff pays the usual costs. Hold does nothing (the charged verb is
+  the spin on left click).
+- **Mixes.** L → H: the heavy comes out faster (0.2 s). **L, L, H = LAUNCHER**: a rising cut that throws light
+  enemies into the air (`LAUNCH`: ≈ 0.6 s; up to 3 air hits juggle; they land into a get-up; launch and knockdown
+  share one immunity clock); a heavy samurai and bosses take its 45 poise instead (L, L, H breaks a fresh heavy
+  samurai). **H → L**: only when the heavy HIT, a light press links into light step 2. A true feint (cancelling the
+  heavy's wind-up into a light) waits until an enemy reacts to wind-ups.
+- **Directional lights** — the stick at the press, against the attack bearing (lock → soft target → camera), no new
+  keys; neutral = the plain combo. FORWARD (as step 1, target out of plain reach): THRUST, a 3.2 m line stab that
+  lunges 2.4 m and hits everything on the line — the gap closer. BACK: RETREATING SLASH, a wide cut and a 2.2 m hop
+  back (no i-frames, no chain, 1.5 s cooldown, validated footing). SIDEWAYS: WIDE ARC, 220° with a short sidestep —
+  for a ring of enemies, weaker on one.
+- **Dodge-counter.** The perfect-dodge riposte (§10.3) stays on left click; right click inside the same window is a
+  heavy with 0.08 s start-up.
+- **Who needs what.** Blade: timed lights; its committed strike is beaten by a dodge or a heavy. Heavy samurai:
+  heavies / L, L, H (armour and poise), never light mashing. Bandits: wide arc and spin for the swarm; a heavy cuts
+  through their flinch immunity. Archer: thrust and sprint attack to close; lights cut arrows. Phantom: the
+  after-teleport window; thrust reaches it. Bandit King: heavies pierce his guard, the wall stun is still the big
+  opening. Ronin: unchanged — only his exposed window counts. Empress: break the cast, punish the landing.
+- **Fairness gates** (bots, real kit): a heavy-mash bot and a back-slash kiter lose like light mash does (4-squad:
+  ≤ 40 % wins or ≥ 4 pips lost); skilled play with the new verbs clears a 4-squad no slower than today and beats two
+  heavy samurai faster than light-only play; every boss bench is re-run with a heavy-mash cohort.
+- **Order.** Combat: V1 = heavy + pierce + L / H mixes + launcher + counter-heavy; V2 = directional lights; then the
+  abilities (§11.3). Receivers (blade, archer, bandit, phantom: launched; heavy samurai, King: pierce) follow V1 as
+  small commits per module.
