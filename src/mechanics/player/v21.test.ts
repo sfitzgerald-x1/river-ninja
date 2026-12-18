@@ -46,13 +46,17 @@ describe('B1: the reviewer\u2019s own fixtures (exact ticks)', () => {
 });
 
 // ================================================================================================= the widened search
-type Geo = { name: string; solids: (h: number) => Solid[]; never: number; reach?: number; moving?: boolean };
+type Geo = { name: string; solids: (h: number) => Solid[]; never: number; reach?: number; moving?: boolean; vanish?: Solid };
 const GEOS: Geo[] = [
   { name: 'single wall', solids: (h) => [P(5201, -25, -1, 20, 25, h, 23)], never: 7.5 },
   { name: 'inside corner (90°)', solids: (h) => [P(5211, -25, -1, 20, 25, h, 23), P(5212, -4, -1, -10, -2, h, 20)], never: 7.5 },
   { name: 'three walls (3 m U)', solids: (h) => [P(5221, -3, -1, 20, 3, h, 23), P(5222, -3, -1, -10, -1.5, h, 20), P(5223, 1.5, -1, -10, 3, h, 20)], never: 7.5 },
   { name: 'four-sided shaft (3 × 3 m)', solids: (h) => [P(5231, -3, -1, 1.5, 3, h, 3), P(5232, -3, -1, -4.5, 3, h, -3), P(5233, -3, -1, -3, -1.5, h, 1.5), P(5234, 1.5, -1, -3, 3, h, 1.5)], never: 7.5 },
   ...[2.5, 3, 4, 5].map((w, i) => ({ name: `alley ${w} m`, solids: (h: number) => alleyWalls(w, h).map((s, k) => ({ ...s, id: 5240 + i * 2 + k, box: { min: { ...s.box.min, y: -1, z: -10 }, max: { ...s.box.max, z: 90 } } })), never: 7.5, reach: w <= 4 ? 6.5 : undefined })),
+  // a 5 m DYNAMIC platform in front of the wall, removed the moment a mantle starts (review of f13edf9, B)
+  { name: 'disappearing 5 m platform before the wall', solids: (h) => [P(5271, -20, -1, 23, 20, h, 29)], never: 7.5, vanish: P(5272, -20, -1, 20, 20, 5, 23) },
+  // the reviewer's 2 × 2 cm toe sliver at y 5.05 on the west wall of a 3 m alley (S1)
+  { name: 'alley 3 m with a toe sliver at 5 m', solids: (h) => [P(5281, -3, -1, -10, -1.5, h, 90), P(5282, 1.5, -1, -10, 3, h, 90), P(5283, -1.5, 4.85, 23.12, -1.48, 5.05, 23.14)], never: 7.5 },
   { name: 'alley 3 m with a moving facing wall', solids: (h) => alleyWalls(3, h).map((s, k) => ({ ...s, id: 5260 + k, box: { min: { ...s.box.min, y: -1, z: -10 }, max: { ...s.box.max, z: 90 } } })), never: 7.5, moving: true },
 ];
 
@@ -65,6 +69,7 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
   const rng = new Rng(seed);
   const solids = g.solids(h);
   const moving = g.moving ? solids.pop()! : null;
+  let vanish = g.vanish ?? null;
   const r = rig({ x: rng.range(-0.8, 0.8), y: 0, z: rng.range(-14, 0) }, { level: flatLevel(solids) });
   const base: Action[] = rng.next() < 0.6 ? ['forward', 'sprint'] : ['forward'];
   let yaw = rng.range(-1.3, 1.3);
@@ -79,6 +84,10 @@ function trickster(g: Geo, h: number, seed: number): { top: boolean; maxY: numbe
   let djDone = false;
   for (let i = 0; i < 420; i++) {
     for (const t of turns) if (t.at === i) yaw = t.yaw;
+    if (vanish) {
+      if (r.p.motor.mode === 'mantle') vanish = null;
+      r.sim.physics.setDynamicSolids(vanish ? [vanish] : []);
+    }
     if (moving) {
       const dx = Math.sin(i * (Math.PI / 60)) * 1;
       r.sim.physics.setDynamicSolids([{ ...moving, box: { min: { ...moving.box.min, x: moving.box.min.x + dx }, max: { ...moving.box.max, x: moving.box.max.x + dx } } }]);

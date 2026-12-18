@@ -306,6 +306,8 @@ export class Motor implements MotorView {
   /** Seconds since the body left the ground without jumping (coyote). */
   airTime = 0;
   private canCoyote = false;
+  /** Consecutive grounded steps on STANDABLE support (see standable()); ≥ 2 (or a real landing) refreshes the budget. */
+  private standTicks = 0;
   airJumpAvailable = true;
   airDashAvailable = true;
   private jumpCutArmed = false;
@@ -419,8 +421,8 @@ export class Motor implements MotorView {
   private kickLog: FaceKey[] = [];
   /** Wall kicks so far this airtime (debug / tests). */
   /** (debug / tests) this airtime's wall history: fresh on every grounded step. */
-  get wallHistory(): { runUpUsed: boolean; kicks: number; kickLog: number; baseY: number } {
-    return { runUpUsed: this.jumpRunUpUsed, kicks: this.kicks, kickLog: this.kickLog.length, baseY: this.kickBaseY };
+  get wallHistory(): { runUpUsed: boolean; kicks: number; kickLog: number; baseY: number; standTicks: number } {
+    return { runUpUsed: this.jumpRunUpUsed, kicks: this.kicks, kickLog: this.kickLog.length, baseY: this.kickBaseY, standTicks: this.standTicks };
   }
   get kickCount(): number {
     return this.kicks;
@@ -572,6 +574,7 @@ export class Motor implements MotorView {
     this.stickT = 0;
     this.lockT = 0;
     this.freshReset();
+    this.standTicks = 0; // (the reset itself refreshed; standing is then counted by groundTick)
     this.runUp = false;
     this.runSpeed = 0;
     this.climbZone = false;
@@ -845,7 +848,8 @@ export class Motor implements MotorView {
     }
     this.waterEntrySplash();
     // (the height-budget base: the ground, or the current height while climbing a climbable face)
-    if ((this.grounded && (this.mode === 'ground' || this.mode === 'slide')) || this.mode === 'climb') this.kickBaseY = this.pos.y;
+    // (standing = the shared standable predicate held ≥ 2 steps: a toe on a sliver never rebases it)
+    if ((this.grounded && (this.mode === 'ground' || this.mode === 'slide') && this.standTicks >= 2) || this.mode === 'climb') this.kickBaseY = this.pos.y;
     // GLOBAL horizontal speed cap (review of flow A): nothing in parkour may exceed max(sprint + 1.5, slideMaxSpeed);
     // the air dash keeps its own fixed speed
     {
@@ -1060,6 +1064,7 @@ export class Motor implements MotorView {
       this.skimming = false;
       this.splash(MOVE.splashSkim);
       this.jump(MOVE.jumpSpeed, 'ground', true);
+      this.runUpEligible = false; // (the run up belongs to an ordinary ground jump, not a skim jump)
       return this.airMove(k);
     }
     let speed = Math.max(0, this.speedXZ() - MOVE.skimDecel * dt);
@@ -1937,14 +1942,24 @@ export class Motor implements MotorView {
       this.vel.x = keep ? this.mantleExit.x : 0;
       this.vel.z = keep ? this.mantleExit.z : 0;
       this.vel.y = 0;
-      this.grounded = true;
       this.vaulting = false;
       this.mantlePath = [];
+      if (!this.standable(to)) {
+        // the landing surface is gone (a removed / moved platform): no ground, no refresh, no ground or coyote jump
+        this.grounded = false;
+        this.canCoyote = false;
+        this.standTicks = 0;
+        this.applyQueued();
+        this.setMode('air');
+        return;
+      }
+      this.standTicks = 2;
+      this.grounded = true;
       this.airDashAvailable = true; // R2: a finished mantle restores the air dash
       this.airJumpAvailable = true;
       this.flow(); // a vault / mantle keeps the chain's speed
       this.dryReset();
-      this.freshReset(); // (standing on the top: a new airtime starts here — fresh walls, run up, kicks, height origin)
+      this.freshReset(); // (standing on the top — re-probed above: a new airtime starts here)
       this.applyQueued();
       this.setMode('ground');
       return;
@@ -2060,6 +2075,35 @@ export class Motor implements MotorView {
   /** A parkour move happened: pause the overspeed bleed for the flow window (plan §9.3). */
   private flow(): void {
     this.flowT = LOCAL.flowWindow;
+  }
+
+  /**
+   * STANDABLE support at p: the body's centre over walkable support (a solid top, or terrain with a walkable normal)
+   * within 6 cm below the feet, or at least two of the four footprint corners (≈ a quarter of the footprint) —
+   * a sliver under a toe is collision, not a place to stand.
+   */
+  private standable(p: Vec3): boolean {
+    const ph = this.ctx.physics;
+    const at = (x: number, z: number): boolean => {
+      const g = ph.groundHeight(x, z, p.y + 0.05);
+      if (p.y - g.y > 0.06) return false;
+      return !!g.solid || ph.terrain.normal(x, z).y >= STEEP_NY;
+    };
+    if (at(p.x, p.z)) return true;
+    const r = BODY_R - 0.005; // (the body's own corners: core supports a box top under the full radius)
+    let n = 0;
+    for (const [dx, dz] of [[-r, -r], [-r, r], [r, -r], [r, r]]) if (at(p.x + dx, p.z + dz)) n++;
+    return n >= 2;
+  }
+
+  /** Standing on real ground: a fresh wall history, and (dry ground) the double jump and air dash back. */
+  private standRefresh(): void {
+    this.freshReset();
+    const w = this.ctx.physics.waterAt(this.pos.x, this.pos.z);
+    if (!w || this.pos.y > w.surfaceY + 0.02) {
+      this.airJumpAvailable = true;
+      this.airDashAvailable = true;
+    }
   }
 
   /** Ground, a climb or a ledge hang make every wall fresh again. */
@@ -3093,7 +3137,8 @@ export class Motor implements MotorView {
     this.runAir = false;
     this.fallT = 0;
     this.setMode('air');
-    this.canCoyote = !this.steepN; // stepping onto a too-steep slope is not leaving ground: no coyote jump from it
+    // stepping onto a too-steep slope is not leaving ground, and a toe on a sliver was never standing: no coyote jump
+    this.canCoyote = !this.steepN && this.standTicks >= 2;
     this.airTime = 0;
     this.crawling = false;
     this.tryStand();
@@ -3128,19 +3173,21 @@ export class Motor implements MotorView {
     const impact = Math.max(0, this.lastImpactY);
     if (impact >= LOCAL.minLandImpact) this.ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact });
     this.res.landImpact = impact;
-    // only DRY ground restores the double jump / air dash (a wading bed counts like calm swimming: see groundTick)
     const w = this.ctx.physics.waterAt(this.pos.x, this.pos.z);
-    if (!w || this.pos.y > w.surfaceY + 0.02) {
-      this.airJumpAvailable = true;
-      this.airDashAvailable = true;
-    } else {
+    if (w && this.pos.y <= w.surfaceY + 0.02) {
       this.swimCalmT = 0;
       this.swimRestored = false;
     }
     this.jumpCutArmed = false;
     this.lastJump = null;
     this.canCoyote = false;
-    this.freshReset();
+    // only a STANDABLE landing refreshes the budget: at once after a real landing (vertical speed absorbed), else
+    // after standTicks ≥ 2 grounded steps on standable support (groundTick) — never from a toe on a sliver
+    this.standTicks = 0;
+    if (impact >= LOCAL.minLandImpact && this.standable(this.pos)) {
+      this.standTicks = 2;
+      this.standRefresh();
+    }
     this.leapT = 0;
     this.footT = 0;
     if (impact > MOVE.hardLandSpeed) this.landT = MOVE.landTime;
@@ -3426,9 +3473,10 @@ export class Motor implements MotorView {
       }
     } else this.footT = 0;
     if (!this.grounded || this.skimming) return;
-    // EVERY grounded step (landing, step-up, slide, a mantle's last frame, a bank out of the water, a snap) is the single
-    // place the wall history resets: fresh walls, a new run up, no kicks, the height origin at the feet
-    this.freshReset();
+    // EVERY grounded step (landing, step-up, slide, a mantle's last frame, a bank out of the water, a snap) passes here;
+    // the budget refreshes only on STANDABLE support held for ≥ 2 steps (the same predicate land() uses)
+    this.standTicks = this.standable(this.pos) ? this.standTicks + 1 : 0;
+    if (this.standTicks >= 2) this.standRefresh();
     const dry = !water || this.pos.y > water.surfaceY + 0.02;
     if (!dry && sp < MOVE.skimMinSpeed) this.calmTick(); // standing / wading in water
     if (dry) {
