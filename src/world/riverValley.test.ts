@@ -35,6 +35,21 @@ function towerBoxes(l: Level, group: number) {
   });
 }
 
+/** The nearest water of any reach (the river is split at its falls), as the physics samples it. */
+function riverSampler(level: Level): { sample(x: number, z: number): ReturnType<RiverIndex['sample']> } {
+  const idx = level.rivers.map((r) => new RiverIndex(r));
+  return {
+    sample(x: number, z: number) {
+      let best: ReturnType<RiverIndex['sample']> = null;
+      for (const i of idx) {
+        const s = i.sample(x, z);
+        if (s && (!best || s.dist < best.dist)) best = s;
+      }
+      return best;
+    },
+  };
+}
+
 describe('buildRiverValley', () => {
   it('is valid (fast default pass and the full body-scale water pass)', () => {
     expect(validateLevel(level)).toEqual([]);
@@ -96,7 +111,7 @@ describe('buildRiverValley', () => {
 
   it('B2: shallow wading never touches deep water; deep water always does (reviewer coordinates)', () => {
     const phys = new PhysicsWorld(level);
-    const idx = new RiverIndex(level.rivers[0]);
+    const idx = riverSampler(level);
     const deep = level.zones.filter((z) => z.kind === 'deepWater');
     for (const [x, z] of [
       [9.47, -123],
@@ -114,7 +129,7 @@ describe('buildRiverValley', () => {
 
   it('B2: waterfall — historical repro coordinates, explicit shallow and deep anchors', () => {
     const phys = new PhysicsWorld(level);
-    const idx = new RiverIndex(level.rivers[0]);
+    const idx = riverSampler(level);
     const deep = level.zones.filter((z) => z.kind === 'deepWater');
     const at = (x: number, z: number) => {
       const s = idx.sample(x, z);
@@ -154,7 +169,7 @@ describe('buildRiverValley', () => {
 
   it('B2: waterfall — 0.125 m sweep of z 211–224 bank to bank with standing-footprint depths', () => {
     const phys = new PhysicsWorld(level);
-    const idx = new RiverIndex(level.rivers[0]);
+    const idx = riverSampler(level);
     const deep = level.zones.filter((z) => z.kind === 'deepWater');
     let n = 0;
     const bad: string[] = [];
@@ -168,7 +183,7 @@ describe('buildRiverValley', () => {
         if (r.depth < 0.8 && r.zone !== null) bad.push(`shallow ${r.depth.toFixed(3)} at (${x}, ${z}) touches ${r.zone}`);
         if (r.depth >= 1.5 && r.zone === null) bad.push(`deep ${r.depth.toFixed(3)} at (${x}, ${z}) touches nothing`);
       }
-    expect(n).toBeGreaterThan(2000);
+    expect(n).toBeGreaterThan(1500); // (fewer since the reach above the falls ends at its lip: no water down the face)
     expect(bad.slice(0, 10)).toEqual([]);
   });
 
@@ -281,7 +296,8 @@ describe('buildRiverValley', () => {
       expect(east, `east ridge at z ${z}`).toBeGreaterThan(40);
       expect(west, `west ridge at z ${z}`).toBeGreaterThan(40);
     }
-    const r = level.rivers[0];
+    // (the river is split at its falls: the long reach below the gorge's falls)
+    const r = level.rivers.reduce((a, b) => (b.points.length > a.points.length ? b : a));
     expect(Math.min(...r.widths)).toBeGreaterThanOrEqual(10);
     expect(Math.max(...r.widths)).toBeLessThanOrEqual(16);
     for (const i of [10, 40, 60, 80]) {
