@@ -3358,6 +3358,9 @@ function plantPreviewForest(b: LevelBuilder, biome: (x: number, z: number) => Bi
       // (trees stand on walkable ground or as decor on the slopes: no trunk collider on the slide band)
       if (b.hf.slopeDeg(px, pz) > (kind === 'bamboo' ? 35 : 45)) continue; // (walkable ground: the slopes are the slope forest's; canes where their thicket can stand)
       if (info.keepOut.some((k) => px > k.x0 - 2 && px < k.x1 + 2 && pz > k.z0 - 2 && pz < k.z1 + 2)) continue;
+      // (no trunk on a forest walk's lantern verge: the verge + the widest trunk's radius, measured at the tree itself —
+      // the biome reads the path distance on the 2 m grid)
+      if (kind !== 'bamboo' && onWalkVerge(info, px, pz, GRADE.verge + 0.5 + 0.45)) continue;
       // bamboo is decor only (it bends out of the way; no collider anywhere): clumps on this 6 m grid are ≥ 1.4 m apart
       if (kind === 'bamboo') {
         // (not by the water: a cane's thicket patch may not stand over it)

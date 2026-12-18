@@ -1075,25 +1075,22 @@ function roadThickets(b: LevelBuilder, g: BambooGrove): ReturnType<typeof rectXZ
       for (let pc = 0; pc < nPieces && xb - xa >= 1; pc++) {
         const pa = xa + ((xb - xa) * pc) / nPieces;
         const pb = xa + ((xb - xa) * (pc + 1)) / nPieces;
-        let r = rectXZ(r3(pa), za, r3(pb), zb);
-        let tr = b.terrainRange(r);
-        // where the floor rises to a wall's foot, give up the outer metres (the side away from the road) until the
-        // patch follows the ground (≤ 3 m of relief under it)
-        // (… or from the inner side where the low ground is there: a bank dropping to the river)
-        while (tr.max - tr.min > 3 && r.x1 - r.x0 > 2) {
-          const a = rectXZ(r.x0 + 1, r.z0, r.x1, r.z1);
-          const c = rectXZ(r.x0, r.z0, r.x1 - 1, r.z1);
-          const ta = b.terrainRange(a);
-          const tc = b.terrainRange(c);
-          const ra = ta.max - ta.min;
-          const rc = tc.max - tc.min;
-          // the outer side by preference (ties), the other when it lowers the relief more
-          const takeA = outer < 0 ? ra <= rc : ra < rc;
-          r = takeA ? a : c;
-          tr = takeA ? ta : tc;
-        }
-        const n = canes.filter((c) => c.x >= r.x0 && c.x <= r.x1 && c.z >= r.z0 && c.z <= r.z1).length;
-        if (n >= 2 && tr.max - tr.min <= 3) pieces.push({ r, outer });
+        // a patch follows its ground (≤ 3 m of relief under it): where the floor rises to a wall's foot or drops to the
+        // river's bank, the piece splits in halves until each half does — both halves keep their canes' cover (trimming
+        // one side away left the floor beside the road bare where the bank fell to the water)
+        const fit = (r: ReturnType<typeof rectXZ>): void => {
+          const tr = b.terrainRange(r);
+          if (tr.max - tr.min > 3) {
+            if (r.x1 - r.x0 < 2) return;
+            const m = r3((r.x0 + r.x1) / 2);
+            fit(rectXZ(r.x0, r.z0, m, r.z1));
+            fit(rectXZ(m, r.z0, r.x1, r.z1));
+            return;
+          }
+          const n = canes.filter((c) => c.x >= r.x0 && c.x <= r.x1 && c.z >= r.z0 && c.z <= r.z1).length;
+          if (n >= 2) pieces.push({ r, outer });
+        };
+        fit(rectXZ(r3(pa), za, r3(pb), zb));
       }
       x = Math.max(x, bb);
     }
