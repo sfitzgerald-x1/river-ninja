@@ -429,6 +429,29 @@ describe('perception', () => {
     expect(canHear({ x: p.pos.x + 5, y: 12, z: p.pos.z }, p)).toBe(true);
     expect(canHear({ x: p.pos.x + 12, y: 12, z: p.pos.z }, p)).toBe(false);
   });
+  it('assassination from a box top: the opening is seen over the edge (line tested from the head too)', () => {
+    const { sim, ctx } = world();
+    // on the test range's top crate (top at y 5), 1.8 m back from the target standing at its foot
+    const p = new StubPlayer({ spawn: { x: 10.6, y: 5, z: 28 } });
+    const d = new TrainingDummy({ id: 50, pos: { x: 12.4, y: 0, z: 28 }, yaw: 0, awareness: 'unaware' });
+    sim.add(p);
+    sim.add(d);
+    p.pos.x = 10.6;
+    p.pos.y = 5;
+    p.pos.z = 28;
+    const pb = p.bounds();
+    const chest = { x: 10.6, y: (pb.min.y + pb.max.y) / 2, z: 28 };
+    const db = d.bounds();
+    // the chest-level lines are cut by the crate edge …
+    expect(sim.physics.lineOfSight(chest, { x: 12.4, y: (db.min.y + db.max.y) / 2, z: 28 })).toBe(false);
+    // … but the opening is found
+    expect(assassinationGeometry(p, d)).toBe('above');
+    expect(findAssassinationTarget(ctx(), p)).toMatchObject({ target: d, kind: 'above' });
+    // a real wall between them still blocks it
+    sim.physics.setDynamicSolids([{ id: 9001, box: { min: { x: 11.4, y: 0, z: 26 }, max: { x: 11.6, y: 9, z: 30 } }, material: 'stone' } as never]);
+    expect(findAssassinationTarget(ctx(), p)).toBeNull();
+    sim.physics.setDynamicSolids([]);
+  });
   it('assassination: behind needs sneaking, above does not, never from the front or when alert', () => {
     const { sim, ctx } = world();
     const p = new StubPlayer({ spawn: AT(-15, 8.5) });
