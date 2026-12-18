@@ -3183,6 +3183,57 @@ describe('3D character renderer', () => {
     renderer.dispose();
   });
 
+  it('prewarms the thrown iron and the five live Phase passes without leaking a visible prop or ghost', async () => {
+    const scene = new T.Scene(),
+      renderer = new InkCharacterRenderer(),
+      v = hero();
+    renderer.init(scene);
+    await renderer.ready;
+    expect(renderer.warmVariants()).toHaveLength(0);
+    renderer.sync([v], FIXED_DT, 0);
+    const iron = scene.getObjectByName('cleaver-warm') as T.Mesh;
+    expect(iron.visible).toBe(false);
+    expect(iron.parent).toBe(scene.getObjectByName('player'));
+    expect(scene.children).toHaveLength(2);
+    const variants = renderer.warmVariants();
+    expect(variants).toHaveLength(1);
+    const layers: T.ShaderMaterial[] = [];
+    scene.traverse((o) => {
+      if (o instanceof T.Mesh && o.visible && o.material.uniforms?.ghost) layers.push(o.material);
+    });
+    expect(layers).toHaveLength(5);
+    const state = () => layers.map((m) => [m.transparent, m.depthWrite, m.uniforms.ghost.value]);
+    const initial = state();
+    variants[0].apply();
+    const warm = state();
+    expect(warm.every(([transparent, depth, ghost]) => transparent && !depth && ghost === 1)).toBe(true);
+    variants[0].restore();
+    expect(state()).toEqual(initial);
+    renderer.sync([{ ...v, phased: true, presence: 0.25 }], FIXED_DT, FIXED_DT);
+    expect(state()).toEqual(warm);
+    renderer.syncProjectiles(
+      [
+        {
+          kind: 'cleaver',
+          id: 7,
+          owner: 'enemy',
+          pos: new T.Vector3(),
+          vel: new T.Vector3(1, 0, 0),
+          spin: 0,
+          stuck: false,
+        },
+      ],
+      FIXED_DT,
+      0.1,
+    );
+    const thrown = scene.children.at(-1)!.children[0] as T.Mesh;
+    expect(thrown.material).toBe(iron.material);
+    expect(thrown.geometry).toBe(iron.geometry);
+    expect(iron.visible).toBe(false);
+    renderer.dispose();
+    expect(scene.children).toHaveLength(0);
+  });
+
   it.each(['first frame', 'from full presence'])(
     'holds Phase without a portal (%s), then fades back in 200 ms',
     async (entry) => {

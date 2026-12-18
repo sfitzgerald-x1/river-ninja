@@ -21,6 +21,8 @@ import { Scarf } from './scarf';
 import { Traces } from './traces';
 import { ToeInk } from './toes';
 
+type WarmVariant = { name: string; apply(): void; restore(): void };
+
 class ActorInk {
   root = new T.Group();
   rig: Rig;
@@ -155,6 +157,34 @@ class ActorInk {
     // Ronin haori tails live in the socket batch and unravel with the spirit.
     if (variant !== 'hollowRonin') scene.add(this.scarf.mesh);
   }
+  private phasePass(translucent: boolean) {
+    if (this.coats[0].transparent === translucent) return;
+    for (let i = 0; i <= this.coats.length; i++) {
+      const m = this.coats[i] ?? this.scarf.mesh.material;
+      m.transparent = translucent;
+      m.depthWrite = !translucent;
+      m.needsUpdate = true;
+    }
+  }
+  // Warm the same five materials and program keys as held Phase. Do not
+  // advance the veil clock, move the player or simulate a second frame.
+  phaseVariant(): WarmVariant {
+    let oldGhost = 0;
+    let oldPass = false;
+    return {
+      name: 'player: held Phase (translucent coats)',
+      apply: () => {
+        oldGhost = this.wash.ghost.value;
+        oldPass = this.coats[0].transparent;
+        this.wash.ghost.value = 1;
+        this.phasePass(true);
+      },
+      restore: () => {
+        this.phasePass(oldPass);
+        this.wash.ghost.value = oldGhost;
+      },
+    };
+  }
   private update(v: CharacterView, dt: number, time: number, clothDt: number) {
     // Held Phase reports 0.25 to gameplay, not a quarter-assembled body.
     const heldPhase = this.kind === 'player' && v.phased;
@@ -185,15 +215,7 @@ class ActorInk {
       // Depth stipple becomes a field of black edges under the ink pass.
       // Keep depth testing against scenery, but let the paper show through
       // without writing any ghost fragments into the contour depth buffer.
-      const translucent = this.ghost > 0;
-      if (this.coats[0].transparent !== translucent) {
-        for (let i = 0; i <= this.coats.length; i++) {
-          const m = this.coats[i] ?? this.scarf.mesh.material;
-          m.transparent = translucent;
-          m.depthWrite = !translucent;
-          m.needsUpdate = true;
-        }
-      }
+      this.phasePass(this.ghost > 0);
     }
     this.wash.phantom.value = this.variant === 'phantom' ? 1 : 0;
     this.wash.spectral.value = this.variant === 'hollowRonin' && !v.exposed ? 1 : 0;
@@ -297,6 +319,11 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private releaseBasis = new T.Matrix4();
   private localRotation = new T.Quaternion();
   private iron = new T.MeshBasicMaterial({ vertexColors: true });
+  warmVariants(): WarmVariant[] {
+    const variants: WarmVariant[] = [];
+    for (const actor of this.actors.values()) if (actor.kind === 'player') variants.push(actor.phaseVariant());
+    return variants;
+  }
   private thrownCleaver() {
     if (!this.axe) {
       const b = new Brush();
@@ -391,6 +418,14 @@ export class InkCharacterRenderer implements CharacterRenderer {
         const shape = this.shapes.get(key) ?? model(v.kind, variant);
         this.shapes.set(key, shape);
         actor = new ActorInk(v.kind, variant, this.library, shape, this.brush, this.scene);
+        if (v.kind === 'player') {
+          // The load-time exposure pass draws hidden children. Use the real
+          // cleaver geometry and iron program, never a projectile-pool entry.
+          const warm = new T.Mesh(this.thrownCleaver(), this.iron);
+          warm.name = 'cleaver-warm';
+          warm.visible = false;
+          actor.root.add(warm);
+        }
         this.actors.set(v.id, actor);
       }
       if (actor.hearth) this.light(actor.hearth, v);
