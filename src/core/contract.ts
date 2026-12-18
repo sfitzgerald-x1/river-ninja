@@ -436,6 +436,8 @@ export interface HudView {
    * teaches the matching key on first encounters and fades once the player has used it. Absent = unknown.
    */
   affordances?: ControlCue[];
+  /** The player's CharacterView this frame (the game fills it): anim-based cue mastery, filtering the player's events. */
+  player?: CharacterView;
   /** Pointer lock state (the game fills it): the HUD shows "Esc — free the mouse" while locked, "Click — look" when not. */
   mouseLocked?: boolean;
 }
