@@ -406,19 +406,41 @@ describe('combat on the real parkour player', () => {
 });
 
 describe('the POC plunge demo is reachable by parkour', () => {
-  it('climb the crate stack at (10, 28) by holding forward (dummy already in place), then E plunges onto it', () => {
+  it('get up the crate stack at (10, 28) by jumping onto each crate (dummy already in place), then E plunges onto it', () => {
     const w = makeArena((o) => createPlayer(o), AT(14, 28.85), -Math.PI / 2, [dummy(62, AT(12.4, 28), { awareness: 'unaware', yaw: Math.PI / 2, hp: 30 })]);
     w.setCamera(-Math.PI / 2); // facing −X: forward = −X
     w.settle();
-    let n = 0;
-    while (!(w.m.grounded && w.p.pos.y > 4.9) && n++ < 200) w.step(w.input(['forward']));
-    expect(w.p.pos.y).toBeGreaterThan(4.9); // wall run → ledge hang → mantle, twice, past the dummy
+    /**
+     * User rule: nothing starts going up a climbable face unless you jump. Walk slowly to ≈ 0.8 m from the face at
+     * x = faceX, jump, hold toward it (0.6 stick) — the attach (a climb or a direct ledge grab) must come straight from
+     * the air — then hold forward until standing on top (y > topY).
+     */
+    const jumpUp = (faceX: number, topY: number) => {
+      let n = 0;
+      while (w.p.bounds().min.x - faceX > 0.8 && n++ < 240) w.step(lean(w.input(), 0.3));
+      expect(w.m.grounded).toBe(true);
+      w.step(lean(w.input(['forward', 'jump'], ['jump'])));
+      let prev = w.m.mode;
+      n = 0;
+      while (w.m.mode !== 'climb' && w.m.mode !== 'ledgeHang' && w.m.mode !== 'mantle' && n++ < 90) {
+        prev = w.m.mode;
+        w.step(lean(w.input(['forward', 'jump'])));
+      }
+      expect(['climb', 'ledgeHang', 'mantle']).toContain(w.m.mode);
+      expect(prev).toBe('air'); // air → attach: never a grounded run-up into a wall run / climb
+      n = 0;
+      while (!(w.m.grounded && w.p.pos.y > topY - 0.1) && n++ < 240) w.step(w.input(['forward'])); // attached: full stick up / over
+      expect(w.p.pos.y).toBeGreaterThan(topY - 0.1);
+    };
+    jumpUp(11.5, 3); // the 3 m crate (x 8.5–11.5)
+    jumpUp(11, 5); // the 2 m crate on top (x 9–11)
+    expect(w.p.pos.y).toBeGreaterThan(4.9);
     w.step(emptyInput(), 5);
     expect(w.ds[0].alive()).toBe(true);
     expect(w.kit.combat.hud().prompt).toBe('Assassinate');
     w.clear();
     w.step(w.input([], ['interact']));
-    n = 0;
+    let n = 0;
     while (w.ds[0].alive() && n++ < 60) w.step();
     expect(w.events('assassinate')).toHaveLength(1);
     expect(w.ds[0].alive()).toBe(false);

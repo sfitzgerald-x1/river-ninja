@@ -20,7 +20,7 @@ Everything stays inside the 3D contract (`src/core/contract.ts`): meters and sec
 5. **Fragile.** 5 HP pips. A ninja slash is 1, a shogun hit 2–3. Survival = i-frames and positioning.
 6. **Stealth is a shortcut, not a mode.** Unseen + sneaking behind, or plunging from above = instant kill. Being seen
    starts a short clock (the shout delay) before the squad knows.
-7. **Shoguns are walls.** Slow, half damage taken, never flinch from hits; beaten by reading long telegraphs, punishing
+7. **Shoguns are walls.** Slow, about a third of damage taken, never flinch from hits; beaten by reading long telegraphs, punishing
    long recoveries and breaking poise.
 
 ## 1. Architecture
@@ -224,7 +224,10 @@ Running or jumping into a wall wall-runs (faces at least 1.2 m wide — tree tru
 running into a climbable face on the ground just stops you. To climb a cliff, fort wall or tree you JUMP onto it: a
 climb attaches while airborne and holding toward the face, in an airtime that began with a jump of any kind or a real
 fall (≥ 0.15 s) — at any speed: a jump into a climbable face while holding toward it (within 30° of its normal)
-climbs rather than wall-runs; wall-running along a climbable cliff needs a glancing approach. A wall run never turns into a climb by itself (it ends in a wall slide; Space wall-jumps, and jumping
+climbs rather than wall-runs; wall-running along a climbable cliff needs a glancing approach (≥ 30° off the normal).
+On the ground, head-on contact with a climbable face never starts a wall run either (no unrequested run-up): you stop.
+Non-climbable walls keep their grounded run-up; trees (solids tagged `trunk`, bamboo clumps included) are never wall-run;
+a run aimed off a trunk's centre deflects around it. A wall run never turns into a climb by itself (it ends in a wall slide; Space wall-jumps, and jumping
 back onto the face climbs). Ledges are grabbed automatically, low walls are vaulted or mantled, and a climbable face or
 ledge can be grabbed from the water. Climbing enemy pursuers follow the same rule (they hop onto the face).
 
@@ -452,15 +455,18 @@ player dead or outside the courtyard for 6 s → walk back to his post, refill p
 
 | Attack | Use when | Telegraph | Hit | Damage | Recover | Answer |
 |---|---|---|---|---|---|---|
-| Sweep | player within 3.8 m, inside his front 160° | 0.70 s | wedge 4.4 m / 160°, only 1.1 m tall from his feet, 0.16 s | 2, knockback 11 | 0.9 s | jump over it, or roll through |
-| Slam | within 3.4 m, or after a whiffed sweep | 0.90 s | sphere 2.8 m centred 2.6 m in front, then a ground ring expanding 12 m/s to 9 m (0.7 m tall, 0.8 m thick) | 3 (ring 1) | 1.3 s | sidestep behind him; jump the ring |
+| Sweep | player within 3.8 m, inside his front 160° | 0.70 s | wedge 4.4 m / 160°, only 1.1 m tall from his feet, 0.16 s | 1, knockback 11 | 0.9 s | jump over it, or roll through |
+| Slam | within 3.4 m, or after a whiffed sweep | 0.90 s | sphere 2.8 m centred 2.6 m in front, then a ground ring expanding 12 m/s to 9 m (0.7 m tall, 0.8 m thick) | 1 in phases 1–2, 2 in phase 3 — fixed by the phase at the telegraph; the ring deals the same | 1.8 s | sidestep behind him; jump the ring |
 | Thrust (phase 2+) | 5–9 m away, within 20° of his facing, clear line | 0.55 s | dash 15 m/s for 0.45 s along his yaw; capsule radius 1.2 m reaching 2.6 m ahead | 2, knockback 13 | 0.8 s; hitting a wall head-on (within 45°) stuns him 1.2 s with ×1.5 damage taken (poise not refilled); he stops at the courtyard boundary and before drops | dodge sideways or through; bait him into a wall |
-| Anti-air (phase 2+) | player above him within 3.4 m | 0.40 s (telegraph kind `slash`) | sphere 3.4 m centred 3.2 m above his feet, 0.12 s | 2 | 0.7 s | air dash away |
+| Anti-air (phase 2+) | player above him within 3.4 m | 0.40 s (telegraph kind `slash`) | sphere 3.4 m centred 3.2 m above his feet, 0.12 s; only bodies whose feet are ≥ 1 m above his | 1 | 0.7 s | air dash away |
 
-- 320 HP; damage taken × 0.5 (shuriken × 0.25); knockback × 0.15. All his attacks: kind `shogunHeavy`, `heavy: true`.
-- Poise 100, reduced by `poiseOf(hit)`; regenerates 12/s after 2 s without a hit. At 0: stagger 1.8 s (`staggered: true`
+- 480 HP; damage taken × 0.35 (shuriken × 0.40); knockback × 0.15. He hits harder than a ninja where it counts (thrust 2,
+  enraged slam 2) but a sweep or an early slam costs one pip, so a mistake in phase 1 is survivable. Measured on the real
+  player and kit: a frame-perfect bot wins in ≈ 60 s untouched; a decent one (0.3 s reactions, misses a quarter of the
+  telegraphs) wins about a third of its fights in ≈ 68 s; shuriken-only from a safe perch takes ≈ 6 minutes. All his attacks: kind `shogunHeavy`, `heavy: true`.
+- Poise 140, reduced by `poiseOf(hit)`; regenerates 12/s after 2 s without a hit. At 0: stagger 1.8 s (`staggered: true`
   on that hit), then poise refills. It is his only stagger.
-- Phases by HP: 1 (> 60 %) sweep + slam; 2 (≤ 60 %) adds thrust, anti-air and sweep → sweep chains (50 %, mirrored, 0.55 s telegraph so it can be jumped again); 3 (≤ 30 %)
+- Phases by HP: 1 (> 60 %) sweep + slam; 2 (≤ 60 %) adds thrust, anti-air and sweep → sweep chains (50 %, mirrored, 0.60 s telegraph so it can be jumped again); 3 (≤ 30 %)
   telegraphs × 0.8 and a second ring 0.4 s after the first. Each phase change: 1 s roar, `shake`.
 - Ambush: while dormant `canBeAssassinatedBy` follows `assassinationOpening`; that hit deals 30 % of max HP once,
   engages him and staggers him 1 s. Afterwards he cannot be assassinated.
@@ -471,7 +477,7 @@ player dead or outside the courtyard for 6 s → walk back to his post, refill p
 - Unit tests with `StubPlayer` on a small courtyard level: dormant until the player is inside and seen; `bossEngaged`
   once; each attack's telegraph and active timing and its `enemyTelegraph` duration; sweep hits a standing player,
   misses a jumping one and one behind him; the ring misses a jumping player; a roll through the sweep gives
-  `perfectDodge`; thrust wall-stun; damage × 0.5, shuriken × 0.25; hits never interrupt a telegraph; poise break after
+  `perfectDodge`; thrust wall-stun; damage and shuriken multipliers from `SHOGUN`; hits never interrupt a telegraph; poise break after
   the expected hits, stagger × 1.5 damage, poise regen; phases at 60 % / 30 %; ambush 30 % once; a player circling
   behind him at run speed out-turns him; `bossDefeated` once; boss bar only while engaged. Deterministic.
 
