@@ -337,6 +337,7 @@ export class ArcherActor implements EnemyActor {
     this.frozenScan = null;
     this.lastBearing.clear();
     this.lastCovered.clear();
+    this.servingLane = null;
   }
 
   /** Scan directions: the watch points clustered by bearing from the post (one dwell per direction, not per point). */
@@ -411,9 +412,14 @@ export class ArcherActor implements EnemyActor {
     const half = deg(NINJA.visionHalfAngleDeg - ARCHER_AI.watchConeMarginDeg);
     for (const q of this.watchPts[i] ?? []) {
       const b = distXZ(this.pos, q) >= ARCHER_AI.watchCoincident ? yawToward(this.pos, q) : this.lastBearing.get(q);
-      if (b !== undefined && Math.abs(wrapAngle(b - h)) <= half + 1e-9) this.lastCovered.set(q, t);
+      if (b !== undefined && Math.abs(wrapAngle(b - h)) <= half + 1e-9) {
+        this.lastCovered.set(q, t);
+        if (q === this.servingLane) this.servingLane = null; // served: the next regroup picks the next most overdue lane
+      }
     }
   }
+  /** The lane a mid-dwell regroup is serving until the body has covered it (hysteresis: rapid regroups cannot flip it). */
+  private servingLane: Vec3 | null = null;
   private readonly lastCovered = new Map<Vec3, number>();
   /**
    * Close lane 6: a point with no valid bearing when the dwell's groups were decided is PENDING; the moment it acquires one
@@ -436,10 +442,22 @@ export class ArcherActor implements EnemyActor {
       f.order = this.overdueOrder(f.groups);
     }
   }
-  /** Group indices, the group with the most overdue member (least recently covered; never covered first) first. */
+  /**
+   * Group indices, the group holding the lane being served first (kept until the body has covered it), else the group with
+   * the most overdue member (least recently covered; never covered first); the rest by how overdue they are.
+   */
   private overdueOrder(groups: ScanGroup[]): number[] {
-    const due = (g: ScanGroup) => Math.min(...g.pts.map((q) => this.lastCovered.get(q) ?? -Infinity));
-    return groups.map((_, k) => k).sort((a, b) => due(groups[a]) - due(groups[b]) || a - b);
+    const covered = (q: Vec3) => this.lastCovered.get(q) ?? -Infinity;
+    const due = (g: ScanGroup) => Math.min(...g.pts.map(covered));
+    if (!this.servingLane || !groups.some((g) => g.pts.includes(this.servingLane!))) {
+      let best: Vec3 | null = null;
+      for (const g of groups) for (const q of g.pts) if (!best || covered(q) < covered(best)) best = q;
+      this.servingLane = best;
+    }
+    const serving = this.servingLane;
+    return groups
+      .map((_, k) => k)
+      .sort((a, b) => Number(!groups[a].pts.includes(serving!)) - Number(!groups[b].pts.includes(serving!)) || due(groups[a]) - due(groups[b]) || a - b);
   }
 
   /**

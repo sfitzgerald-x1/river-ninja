@@ -89,3 +89,34 @@ it('independent active-group invariant on 96 stationary placements and random su
  for(const points of shapes)for(const d of [.5,1.2,2.4])for(let b=0;b<360;b+=45)test(points,ray(origin,b,d),1080,false);
  test(watch,A,3600,true);console.log('INVARIANT',checks,worst);expect(worst).toBeLessThanOrEqual(40+1e-7);
 });
+
+it('close lane 6 invariant: under seeded random sub-0.5 m nudges every second, every lane with a valid bearing is covered by the BODY at least once every (cycle + one group share)', () => {
+  const pts = [ray(origin, 0, 2), ray(origin, 35, 2.5), ray(origin, -50, 3), ray(origin, 115, 1.5), ray(origin, -160, 2.2)];
+  const { a, w, s } = mk(pts, origin, 0);
+  let seed = 991;
+  const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const last = pts.map(() => 0);
+  const gaps = pts.map(() => 0);
+  const L = a.lookout;
+  let maxShare = 0;
+  for (let i = 0; i < 60 * 120; i++) {
+    if (i % 60 === 30) a.pos = ray(origin, 360 * rand(), 0.49 * rand());
+    w.step();
+    const t = w.sim.time;
+    const f = s.frozenScan;
+    if (f && f.groups.length) maxShare = Math.max(maxShare, L.watchDwell / f.groups.length);
+    pts.forEach((q, k) => {
+      const b = distXZ(a.pos, q) >= 0.15 ? bearing(a.pos, q) : s.lastBearing.get(q);
+      if (b === undefined) return;
+      if (gap(a.yaw, b) <= 40 + 1e-7) {
+        gaps[k] = Math.max(gaps[k], t - last[k]);
+        last[k] = t;
+      }
+    });
+  }
+  const tEnd = w.sim.time;
+  pts.forEach((_, k) => (gaps[k] = Math.max(gaps[k], tEnd - last[k])));
+  const bound = a.scanCycle() + L.watchDwell; // the cycle plus the largest possible group share (one group: the whole dwell)
+  console.log('LANE_GAPS', JSON.stringify(gaps.map((g) => +g.toFixed(2))), 'bound', bound, 'cycle', a.scanCycle(), 'largest share seen', maxShare);
+  expect(Math.max(...gaps)).toBeLessThanOrEqual(bound + 1e-6);
+});
