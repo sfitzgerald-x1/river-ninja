@@ -17,7 +17,8 @@ afterAll(() => {
   vi.restoreAllMocks();
 });
 import * as T from 'three';
-import { BODY_SIZE, FIXED_DT, type CharacterView } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT, type CharacterView, type GameEvents } from '../../core/contract';
+import { EventBus } from '../../core/events';
 import { rightFromYaw } from '../../core/math';
 import { InkCharacterRenderer } from './index';
 import { Rig } from './pose';
@@ -218,6 +219,47 @@ describe('3D character renderer', () => {
       sample(5, 0, 0.2843); // pause
       sample(8, 3 * FIXED_DT, 0);
       sample(0, FIXED_DT, 1); // another hit before the old timer would expire
+    } finally {
+      renderer.dispose();
+    }
+  });
+  it('samples hit time synchronously on the latest hit even when the far pose is held', async () => {
+    const renderer = new InkCharacterRenderer();
+    renderer.init(new T.Scene());
+    await renderer.ready;
+    const me = hero();
+    const enemy: CharacterView = { ...hero(), id: 2, kind: 'ninja', pos: { x: 0, y: 0, z: 46 } };
+    const views = [me, enemy];
+    const events = new EventBus<GameEvents>();
+    let stepEnd = 1;
+    renderer.attach(events, () => stepEnd);
+    try {
+      renderer.sync(views, FIXED_DT, stepEnd);
+      const actor = renderer['actors'].get(enemy.id)!;
+      const impact = actor['coats'][0].uniforms.impact;
+      const hit: GameEvents['hit'] = {
+        kind: 'swipe',
+        attackerId: me.id,
+        targetId: enemy.id,
+        pos: enemy.pos,
+        dir: me.vel,
+        damage: 1,
+        killed: false,
+        heavy: false,
+      };
+      events.emit('hit', hit);
+      stepEnd += 3 * FIXED_DT;
+      events.emit('hit', hit);
+      stepEnd += 2 * FIXED_DT;
+      renderer.sync(views, 5 * FIXED_DT, stepEnd);
+      expect(impact.value).toBeCloseTo(0.9376, 3);
+      const pose = vi.spyOn(actor.rig, 'pose');
+      stepEnd += FIXED_DT;
+      events.emit('hit', hit);
+      renderer.sync(views, FIXED_DT, stepEnd);
+      expect(pose).not.toHaveBeenCalled();
+      expect(impact.value).toBe(1);
+      pose.mockRestore();
     } finally {
       renderer.dispose();
     }

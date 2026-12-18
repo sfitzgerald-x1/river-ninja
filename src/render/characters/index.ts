@@ -33,6 +33,7 @@ class ActorInk {
   private pelt?: Pelt;
   hearth?: T.Vector4;
   private wash;
+  hitAt = -Infinity;
   private ribbons?: ReturnType<typeof unravel>;
   private neck = new T.Vector3();
   private ghost = 0;
@@ -47,7 +48,7 @@ class ActorInk {
   // cue is active so its last frame can't linger when the cue clears.
   sync(v: CharacterView, dt: number, time: number, offBeat: boolean) {
     if (this.kind === 'player') this.wash.flash.value = clamp(v.hitFlash, 0, 1);
-    else this.wash.impact.sample(v.hitFlash);
+    else this.wash.impact.sample(time - this.hitAt, v.hitFlash);
     this.pending += dt;
     const quiet =
       (v.anim === 'idle' || v.anim === 'walk' || v.anim === 'sit') &&
@@ -390,11 +391,17 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private lastSync = 0;
   private offFire?: () => void;
   private offStep?: () => void;
+  private offHit?: () => void;
   attach(events: EventBus<GameEvents>, eventTime?: () => number) {
     this.offFire?.();
     this.offStep?.();
+    this.offHit?.();
     // The game can give us the exact end of this step, even when scaled.
     // Event-only viewers assume the first fixed tick since their last pose.
+    this.offHit = events.on('hit', (e) => {
+      const actor = this.actors.get(e.targetId);
+      if (actor && actor.kind !== 'player') actor.hitAt = eventTime?.() ?? this.lastSync + FIXED_DT;
+    });
     this.offFire = events.on('abilityUsed', (e) =>
       this.actors.get(e.ownerId)?.rig.abilities?.use(e, eventTime?.() ?? this.lastSync + FIXED_DT),
     );
@@ -520,6 +527,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   dispose() {
     this.offFire?.();
     this.offStep?.();
+    this.offHit?.();
     this.actors.forEach((a) => a.dispose());
     this.actors.clear();
     this.hearths.length = this.lamps.length = 0;

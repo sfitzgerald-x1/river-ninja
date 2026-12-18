@@ -66,12 +66,14 @@ export function washes(map: T.Texture) {
 export type Washes = ReturnType<typeof washes>;
 
 // A numeric uniform shared by the enemy's skin, costume, pelt and silk.
-// hitFlash already counts down in sim time from damage, even on a held pose.
-// Of its 180 ms, hold the first 18 ms and ease to dry ink by 119 ms.
+// Melee can tick health before the frame ends; projectiles hit afterwards.
+// Use the same end-of-step timestamp for both. Views-only galleries use
+// the 180 ms health countdown (18 ms peak, dry ink by 119 ms).
 class Impact {
   value = 0;
-  sample(remaining: number) {
-    this.value = remaining > 0.34 ? smoothstep(0.34, 0.9, remaining) : 0;
+  sample(age: number, remaining: number) {
+    if (!Number.isFinite(age) || age < 0) age = (1 - remaining) * 0.18;
+    this.value = age < 0.1188 ? 1 - smoothstep(0.018, 0.1188, age) : 0;
   }
 }
 
@@ -137,7 +139,12 @@ export const common = `
           float rim=1.-smoothstep(.08,.73,grazing);
         #endif
         vec3 stain=mix(vec3(.97,.063,.025),vec3(1.,.71,.35),rim*rim*rim);
+        // Red cloth and red ink share a hue. Lift lit threads toward
+        // warm paper, without bleaching black seams or bright metal.
+        float lit=smoothstep(.13,.60,max(max(pigment.r,pigment.g),pigment.b));
         pigment=mix(pigment,stain,impact*(.18+.62*rim));
+        vec3 paper=max(vec3(1.,.78,.48)-pigment,vec3(0.));
+        pigment+=min(.50*paper,vec3(.28,.34,.22))*impact*lit*(.85+.15*rim);
       }
     #endif
     gl_FragColor=sRGBTransferEOTF(vec4(mix(clamp(pigment,0.,1.),vec3(1.,.95,.83),flash),1.));
