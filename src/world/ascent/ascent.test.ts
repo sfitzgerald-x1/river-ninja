@@ -307,3 +307,28 @@ describe('the ascent: debug starts (Level.sections)', () => {
     expect(validateAscent(c).join('\n')).toMatch(/section 'floating' .*not resting on the ground/);
   });
 });
+
+describe('the ascent: return poses (the motor falls back on the checkpoint, then the spawn)', () => {
+  it('the spawn, every checkpoint and every section is a valid return pose — a spawn against a 10 m shelf, a checkpoint in a kill volume and a section on a 55° slope are caught', () => {
+    const poseProblems = (l: Level) => validateAscent(l).filter((p) => /return pose|hazard zone/.test(p));
+    expect(poseProblems(level)).toEqual([]);
+    const phys = new PhysicsWorld(level);
+    // a spawn 0.3 m from a 10 m shelf's face, its footprint reaching under the shelf's foot
+    const a = structuredClone(level);
+    const sp = a.spawns.player;
+    a.solids.push({ id: 99400, box: box3(sp.x + 0.05, sp.y - 2, sp.z - 3, sp.x + 6, sp.y + 10, sp.z + 3), material: 'rock', tag: 'cliff' });
+    expect(poseProblems(a).concat(validateAscent(a)).join('\n')).toMatch(/player start .*(not a return pose — the ground under its footprint varies|no 1\.9 m clearance)/);
+    // a checkpoint inside a kill volume
+    const b = structuredClone(level);
+    const cp = b.checkpoints[0].pos;
+    b.zones.push({ id: 99401, kind: 'killVolume', box: box3(cp.x - 1, cp.y - 1, cp.z - 1, cp.x + 1, cp.y + 2, cp.z + 1) });
+    expect(poseProblems(b).join('\n')).toMatch(/checkpoint .*(inside a hazard zone|hazard zone within 0\.3 m)/);
+    // a section on a ≥ 55° slope (a hillside's slide band)
+    let steep: { x: number; z: number } | null = null;
+    for (let x = 20; x < 110 && !steep; x += 1) for (let z = -400; z < -200 && !steep; z += 1) if (level.terrain && phys.terrain.slopeDeg(x, z) >= 55) steep = { x, z };
+    expect(steep).not.toBeNull();
+    const c = structuredClone(level);
+    c.sections!.push({ id: 'steep', name: 'on the slide band', pos: { x: steep!.x, y: phys.terrainHeight(steep!.x, steep!.z) + 0.02, z: steep!.z }, yaw: 0 });
+    expect(poseProblems(c).join('\n')).toMatch(/section 'steep' .*not a return pose/);
+  }, 120_000);
+});

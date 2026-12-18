@@ -149,7 +149,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
     return s;
   };
   /** A body standing at p: on the ground under its centre (± 0.05 m), with clearance, out of deep water and hazards. */
-  const onGround = (what: string, p: Vec3, radius: number, clearance: number) => {
+  const onGround = (what: string, p: Vec3, radius: number, clearance: number, returnPose = false) => {
     if (!Number.isFinite(p.x + p.y + p.z)) return out.push(`${what}: non-finite position`);
     if (!boxContainsXZ(B, p.x, p.z) || p.y < B.min.y || p.y > B.max.y) return out.push(`${what} ${fmt(p)}: outside level.bounds`);
     const g = phys.groundHeight(p.x, p.z, p.y + 0.05).y;
@@ -164,17 +164,30 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
     const surface = surfaceAt(p.x, p.z);
     if (surface !== null && surface - p.y > WADE_MAX) out.push(`${what} ${fmt(p)}: stands in ${(surface - p.y).toFixed(2)} m of water (max ${WADE_MAX})`);
     if (level.zones.some((z) => (z.kind === 'deepWater' || z.kind === 'killVolume') && boxesOverlap(z.box, body))) out.push(`${what} ${fmt(p)}: inside a hazard zone`);
+    if (!returnPose) return 0;
+    // A VALID RETURN POSE (the motor's hazard return falls back on the checkpoint, then the spawn): the footprint fully
+    // supported (the ground under its rim varies ≤ the auto-step — no step or cliff edge under it), walkable ground,
+    // no hazard within 0.3 m of the footprint, above the kill cutoff (bounds.min.y + 2)
+    const rim = [[0, 0], ...Array.from({ length: 8 }, (_, i) => [Math.cos((i * Math.PI) / 4) * radius, Math.sin((i * Math.PI) / 4) * radius])].map(([dx, dz]) => phys.groundHeight(p.x + dx, p.z + dz, p.y + ENVELOPE.autoStep + 0.05).y);
+    const spread = Math.max(...rim) - Math.min(...rim);
+    if (spread > ENVELOPE.autoStep + 1e-6) out.push(`${what} ${fmt(p)}: not a return pose — the ground under its footprint varies ${spread.toFixed(2)} m (a step or an edge; ≤ ${ENVELOPE.autoStep})`);
+    if (phys.groundHeight(p.x, p.z, p.y + 0.05).solid === null && hf.slopeDeg(p.x, p.z) > ENVELOPE.walkSlopeDeg + 0.5) out.push(`${what} ${fmt(p)}: not a return pose — stands on a ${hf.slopeDeg(p.x, p.z).toFixed(0)}° slope (walkable ≤ ${ENVELOPE.walkSlopeDeg}°)`);
+    const near = box3(body.min.x - 0.3, body.min.y, body.min.z - 0.3, body.max.x + 0.3, body.max.y, body.max.z + 0.3);
+    if (level.zones.some((z) => (z.kind === 'deepWater' || z.kind === 'killVolume') && boxesOverlap(z.box, near))) out.push(`${what} ${fmt(p)}: not a return pose — a hazard zone within 0.3 m of its footprint`);
+    if (p.y < B.min.y + 2) out.push(`${what} ${fmt(p)}: not a return pose — below the kill cutoff (bounds.min.y + 2)`);
     return 0;
   };
-  onGround('player start', level.spawns.player, BODY.player.radius, ENVELOPE.standClearance);
-  for (const c of level.checkpoints) onGround(`checkpoint ${c.id}`, c.pos, BODY.player.radius, ENVELOPE.standClearance);
+  // (e) no terrain feature smaller than a footprint: heightfield cells ≥ 0.5 m
+  if (level.terrain.cellSize < 0.5) out.push(`terrain: cell size ${level.terrain.cellSize} m (≥ 0.5: no sub-footprint terrain features under a return pose)`);
+  onGround('player start', level.spawns.player, BODY.player.radius, ENVELOPE.standClearance, true);
+  for (const c of level.checkpoints) onGround(`checkpoint ${c.id}`, c.pos, BODY.player.radius, ENVELOPE.standClearance, true);
   // debug starts (`Level.sections`, `?at=<id>`): standing poses like a checkpoint, unique ids, a finite yaw
   const sectionIds = new Set<string>();
   for (const sc of level.sections ?? []) {
     if (sectionIds.has(sc.id)) out.push(`section '${sc.id}': duplicate id`);
     sectionIds.add(sc.id);
     if (!Number.isFinite(sc.yaw)) out.push(`section '${sc.id}': non-finite yaw`);
-    onGround(`section '${sc.id}'`, sc.pos, BODY.player.radius, ENVELOPE.standClearance);
+    onGround(`section '${sc.id}'`, sc.pos, BODY.player.radius, ENVELOPE.standClearance, true);
   }
 
   // ------------------------------------------------------------------ slivers
