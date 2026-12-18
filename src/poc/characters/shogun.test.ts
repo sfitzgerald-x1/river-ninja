@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { Object3D, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { FIXED_DT, type CharacterView } from '../../core/contract';
+import { FIXED_DT, type CharacterView, type GameEvents } from '../../core/contract';
+import { deliverHit, makeHit } from '../../mechanics/shared/damage';
 import { harness } from '../../mechanics/boss/testing';
 import { scriptedInput } from '../../core/input';
 import { at, engage, setup, setupReal } from '../../mechanics/boss/master/testkit';
@@ -294,9 +295,14 @@ it.each(['approach', 'chain', 'rush', 'step'] as const)(
 );
 
 it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the swipe tick during %s', (kind) => {
-  const w = setup(at(0, 0, kind === 'step' ? -3 : 4));
+  const w = setup(at(0, 0, kind === 'step' ? -3 : kind === 'chain' ? 1 : 4));
   const r = new Rig(library, 'shogun', 'shogun');
   const prior = new Vector3();
+  let swipe: GameEvents['swipe'] | undefined;
+  w.sim.events.on('swipe', (e) => {
+    swipe = e;
+    r.swipe(e);
+  });
   let hits = 0;
   let inkVisible = false;
   let max = 0;
@@ -318,19 +324,25 @@ it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the sw
       const visible = r.parts.offhand.matrixWorld.determinant() !== 0;
       expect(visible && !inkVisible, `ink onset at tick ${tick}`).toBe(count > hits);
       inkVisible = visible;
+      if (visible) {
+        // Measure from where the wedge fired, not his advancing feet.
+        const edge = r.parts.offhand.matrixWorld;
+        const end = new Vector3(0, 0, 1)
+          .applyMatrix4(edge)
+          .applyAxisAngle(Object3D.DEFAULT_UP, r.yaw)
+          .add(v.pos)
+          .sub(swipe!.pos);
+        const range = Math.hypot(end.x, end.z);
+        expect(new Vector3().setFromMatrixPosition(edge).distanceTo(tip)).toBeLessThan(0.001);
+        expect(range).toBeLessThanOrEqual(swipe!.radius + 1e-6);
+        if (count > hits) {
+          expect(range).toBeCloseTo(swipe!.radius, 3);
+          expect(end.dot(swipe!.dir)).toBeGreaterThan(swipe!.radius - 0.02);
+          expect(tip.z).toBeGreaterThan(1.77 * size);
+        }
+      }
     }
     if (count > hits) {
-      if (kind !== 'step') {
-        // In this costume the off-hand palette slot is the tapered ink
-        // continuation of the blade, in the same draw as the steel.
-        const edge = r.parts.offhand.matrixWorld;
-        const end = new Vector3(0, 0, 1).applyMatrix4(edge);
-        const range = w.events('swipe')[hits].p.radius as number;
-        expect(new Vector3().setFromMatrixPosition(edge).distanceTo(tip)).toBeLessThan(0.001);
-        expect(Math.hypot(end.x, end.z)).toBeCloseTo(range, 3);
-        expect(end.z).toBeGreaterThan(range - 0.02);
-        expect(tip.z).toBeGreaterThan(1.77 * size);
-      }
       expect(tip.z, `strike at tick ${tick}`).toBeGreaterThan(1.3);
       expect(tip.y).toBeLessThan(1.5);
       expect(Math.abs(tip.x)).toBeLessThan(0.25);
@@ -340,6 +352,62 @@ it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the sw
   }
   expect(max).toBeLessThan(0.48 * size);
   expect(hits).toBe(kind === 'chain' ? 3 : 1);
+  r.dispose();
+});
+
+it.each([30, 60, 144])('clips a moving cut to its emitted wedge and fades through poise break at %i Hz', (hz) => {
+  // Two body heights out: 5 m on the scaled producer, 4 m on the old one.
+  const w = setup(at(0, 0, 6 - 2 * MH));
+  const r = new Rig(library, 'shogun', 'shogun');
+  let swipe: GameEvents['swipe'] | undefined;
+  w.sim.events.on('swipe', (e) => {
+    swipe = e;
+    r.swipe(e);
+  });
+  w.master.debugStartAttack('chain', w.ctx());
+  let tick = 0,
+    previous = w.master.view(),
+    prior = 0,
+    staggered = false;
+  for (let frame = 1; frame <= hz * 1.4; frame++) {
+    const t = (frame * 60) / hz;
+    while (tick < Math.floor(t)) {
+      previous = w.master.view();
+      w.step();
+      tick++;
+    }
+    const v = w.master.view();
+    v.pos = new Vector3().copy(previous.pos).lerp(v.pos, t - tick);
+    r.pose(v, 1 / hz);
+    if (swipe?.comboIndex !== 1) continue;
+    const edge = r.parts.offhand.matrixWorld;
+    const length = new Vector3().setFromMatrixColumn(edge, 2).length();
+    const end = new Vector3(0, 0, 1)
+      .applyMatrix4(edge)
+      .applyAxisAngle(Object3D.DEFAULT_UP, r.yaw)
+      .add(v.pos)
+      .sub(swipe.pos);
+    const range = Math.hypot(end.x, end.z);
+    if (!prior) {
+      expect(range).toBeCloseTo(swipe.radius, 4);
+      deliverHit(
+        w.ctx(),
+        w.master,
+        makeHit(w.player, w.master, { kind: 'swipe', heavy: true, damage: 1, poiseDamage: 999, knockback: 0 }),
+      );
+    } else {
+      expect(length).toBeLessThanOrEqual(prior + 1e-6);
+      if (v.anim === 'stagger') {
+        expect(prior - length).toBeLessThan(7 / hz);
+        staggered = true;
+      }
+    }
+    prior = length;
+    if (!length) break;
+    expect(range).toBeLessThanOrEqual(swipe.radius + 1e-6);
+  }
+  expect(staggered).toBe(true);
+  expect(prior).toBe(0);
   r.dispose();
 });
 

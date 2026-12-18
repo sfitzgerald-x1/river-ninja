@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { CharacterView } from '../../core/contract';
+import type { CharacterView, GameEvents } from '../../core/contract';
 import { smoothstep } from '../../core/math';
 import type { Contacts } from './contacts';
 import type { Rig } from './pose';
@@ -7,6 +7,7 @@ import { stroke, sweepBearing, swing } from './strikes';
 
 const axis = new T.Vector3(0, 0, 1);
 const sides = [-1, 1];
+const inkDuration = 0.3;
 
 // Shared vocabulary: the player's three learned techniques inherit the
 // bosses' pose language. Only move bones and props here: never the motor,
@@ -33,12 +34,14 @@ export class Disciplines {
   private lastCut = -1;
   private inkAge = Infinity;
   private inkLength = 0;
+  private inkCentre = new T.Vector3();
+  private inkRadius = 0;
 
   // All three tells use 'slash'. Measure the duration from two samples:
   // the master's vertical cut takes 0.40 s, counter 0.35 s, chain 0.50 s.
   // The first displayed animTime is zero even when progress is already
   // nonzero. Differences also work with skipped ticks and repeated poses.
-  readSlash(v: CharacterView, dt: number) {
+  readSlash(v: CharacterView, dt: number, swipe?: GameEvents['swipe']) {
     if (v.anim === 'windup' && v.telegraph === 'slash') {
       const advance = v.animProgress - this.slashProgress;
       if (this.slashProgress < 0 || advance < 0) this.rising = false;
@@ -56,9 +59,16 @@ export class Disciplines {
     // Start at full reach even if the first displayed sample is a tick late,
     // then let the ink dry on the render clock across repeated views.
     const cut = this.horizontal && v.anim === 'attack' ? v.comboIndex : -1;
-    if (cut > this.lastCut) this.inkAge = 0;
+    if (cut > this.lastCut) {
+      this.inkAge = 0;
+      // The wedge fires BEFORE the step moves him. For view-only studies
+      // without the bus, use the last planted root before the swipe.
+      if (swipe) this.inkCentre.copy(swipe.pos);
+      this.inkRadius = swipe?.radius ?? 1.3 * v.height;
+    } else if (v.anim === 'stagger') this.inkAge += 1.5 * dt;
     else if (cut >= 0 || v.anim === 'recover') this.inkAge += dt;
     else this.inkAge = Infinity;
+    if (this.inkAge >= inkDuration) this.inkCentre.copy(v.pos);
     this.lastCut = cut;
 
     // Chain progress restarts on contact. The counter instead reports
@@ -83,28 +93,33 @@ export class Disciplines {
   // A single taper from the actual tip to the leading edge of the cut.
   // Use the free offhand slot in the same costume batch; neither the
   // steel nor the arm length changes to fake the final span of the arc.
-  inkEdge(steel: T.Matrix4, edge: T.Matrix4, height: number) {
-    const duration = 0.3,
-      brake = 0.08;
-    const remaining = duration - this.inkAge;
+  inkEdge(steel: T.Matrix4, edge: T.Matrix4, v: CharacterView, yaw: number) {
+    const brake = 0.08;
+    const remaining = inkDuration - this.inkAge;
     if (remaining <= 0) return edge.makeScale(0, 0, 0);
     const tip = this.point.set(0, 0, 1.059 * 1.85).applyMatrix4(steel);
-    if (this.inkAge === 0) {
-      // Solve the reach only at contact. Re-solving against a rotating,
-      // retreating blade would stretch the ink again between samples.
-      const d = this.dir.setFromMatrixColumn(steel, 2).normalize();
-      const a = d.x * d.x + d.z * d.z;
-      const b = tip.x * d.x + tip.z * d.z;
-      const range = 1.3 * height;
-      const c = tip.x * tip.x + tip.z * tip.z - range * range;
-      this.inkLength = a > 0.5 && c < 0 ? (-b + Math.sqrt(b * b - a * c)) / a : 0;
+    // Express the steel tip relative to the fixed swipe centre in the
+    // actor's current frame. Intersect its ray with the horizontal hit disk.
+    const p = this.pole.subVectors(v.pos, this.inkCentre).applyAxisAngle(T.Object3D.DEFAULT_UP, -yaw).add(tip);
+    const d = this.dir.setFromMatrixColumn(steel, 2).normalize();
+    const a = d.x * d.x + d.z * d.z;
+    const b = p.x * d.x + p.z * d.z;
+    const c = p.x * p.x + p.z * p.z - this.inkRadius * this.inkRadius;
+    if (c >= 0) {
+      this.inkAge = Infinity;
+      return edge.makeScale(0, 0, 0);
     }
+    const limit = a > 1e-8 ? (-b + Math.sqrt(b * b - a * c)) / a : this.inkLength;
     // Constant pull, easing to a stop over the last 80 ms. The average
     // speed in that interval is half the initial speed.
     const travel = remaining < brake ? remaining ** 2 / (2 * brake) : remaining - brake / 2;
-    const fraction = travel / (duration - brake / 2);
+    const fraction = travel / (inkDuration - brake / 2);
+    // Shorten the rest of the fade too: no pause or regrowth when the
+    // wrist returns after a forward step clipped the ink.
+    if (this.inkAge === 0) this.inkLength = limit;
+    else this.inkLength = Math.min(this.inkLength, limit / fraction);
     steel.decompose(this.pole, this.rotation, this.dir);
-    const width = fraction * height * 0.5;
+    const width = fraction * v.height * 0.5;
     edge.compose(tip, this.rotation, this.dir.set(width, width, fraction * this.inkLength));
   }
 

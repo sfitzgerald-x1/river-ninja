@@ -10,6 +10,7 @@ import {
   FIXED_DT,
   type CharacterKind,
   type CharacterView,
+  type GameEvents,
   type AnimState,
   type GroundSampler,
 } from '../../core/contract';
@@ -172,6 +173,7 @@ export class Rig {
   readonly guard?: Guard;
   readonly fall?: DeathFall;
   private disciplines?: Disciplines;
+  private swipeCue?: GameEvents['swipe'];
   readonly ronin?: Ronin;
   readonly silks?: Silks;
   readonly motion?: Motion;
@@ -889,6 +891,9 @@ export class Rig {
       sword.updateMatrixWorld(true);
     }
   }
+  swipe(e: GameEvents['swipe']) {
+    if (this.variant === 'shogun') this.swipeCue = e;
+  }
   pose(view: CharacterView, dt: number, clothDt = dt, time?: number) {
     const v = this.abilities?.base(view) ?? view;
     // A repeated hit-stop sample must not spend another frame of catch-up.
@@ -1059,7 +1064,8 @@ export class Rig {
     if (this.guard?.active) this.guard.body(this.scene, this.nodes, this.scale);
     if (this.variant === 'shogun') {
       const cut = (this.disciplines ??= new Disciplines());
-      cut.readSlash(v, dt);
+      cut.readSlash(v, dt, this.swipeCue);
+      this.swipeCue = undefined;
       const lunge = cut.extension;
       if (lunge) {
         this.scene.position.z += 0.17 * this.scale * lunge;
@@ -1191,7 +1197,7 @@ export class Rig {
       this.guard.rememberSword(this.parts.handR, this.parts.sword);
     } else this.guard?.sheathe();
     if (this.variant === 'shogun')
-      this.disciplines!.inkEdge(this.parts.sword.matrixWorld, this.parts.offhand.matrixWorld, v.height);
+      this.disciplines!.inkEdge(this.parts.sword.matrixWorld, this.parts.offhand.matrixWorld, v, this.yaw);
     if (!this.fall?.active) this.upper?.finish(this, this.contacts);
     this.abilities?.apply(view, this, this.contacts, dt);
     if (this.fall?.active) {
