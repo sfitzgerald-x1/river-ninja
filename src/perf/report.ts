@@ -30,6 +30,8 @@ export interface PerfReport {
   longFrames: Probe['longFrames'];
   gpuTiming: boolean;
   durationS: number;
+  /** `&until=`: the section whose ENTRY ends the run, and whether the run got there */
+  until?: { query: string; section: string; entryAt: number; reached: boolean; frame: number };
 }
 
 export function buildReport(p: Probe, from: number, to: number, label: string, where: (frame: number) => string, warmupS = 2): PerfReport {
