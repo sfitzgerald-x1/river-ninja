@@ -14,6 +14,9 @@ import { createPlayer } from '../../mechanics/player';
 import { spawnEnemies } from '../../mechanics/shared/enemy';
 import { ASCENT_ROUTE, buildAscent } from '../../world/ascent';
 import { driveRoute } from './routeDriver';
+import { beyondSeal } from '../../world/ascent/closure';
+/** Each arena's exit on the run (x, z). */
+const A_EXIT: Record<number, [number, number]> = { 1: [0, -124], 2: [-11, 30], 3: [46, 149] };
 
 const level = buildAscent(1);
 
@@ -48,44 +51,31 @@ describe('the ascent with the real player', () => {
     expect(new Set(r.checkpoints).size).toBe(level.checkpoints.length);
   });
 
-  it('closed doors hold the real player (main\'s motor): each arena\'s entrance (Fort.gate) and its exit door (Fort.seal[0]) — the player walks at each door from the arena\'s middle and stays inside; the opened exit lets him walk out', { timeout: 300_000 }, () => {
-    const through = (lv: typeof level, door: Box3, c: Box3) => {
-      const sim = new Sim(lv);
-      const player = createPlayer({ spawn: lv.spawns.player, yaw: 0 });
-      sim.add(player);
-      const gx = (door.min.x + door.max.x) / 2;
-      const gz = (door.min.z + door.max.z) / 2;
-      const start = { x: (c.min.x + c.max.x) / 2, z: (c.min.z + c.max.z) / 2 };
-      player.teleport({ x: start.x, y: sim.physics.groundHeight(start.x, start.z).y + 0.02, z: start.z }, sim.context(emptyInput(), FIXED_DT));
-      const dx = gx - start.x;
-      const dz = gz - start.z;
-      const L = Math.hypot(dx, dz);
-      const beyond = { x: gx + (dx / L) * 6, z: gz + (dz / L) * 6 };
-      const r = driveRoute(sim, player, [{ x: start.x, z: start.z }, { x: gx, z: gz }, { x: beyond.x, z: beyond.z }], { legTimeout: 8 });
-      const p = player.motor.pos;
-      // past: how far the body's centre is beyond the door's OUTER face (the door's thin axis; < 0 = still inside)
-      const alongX = door.max.x - door.min.x < door.max.z - door.min.z;
-      const past = alongX ? (dx > 0 ? p.x - door.max.x : door.min.x - p.x) : dz > 0 ? p.z - door.max.z : door.min.z - p.z;
-      return { failure: r.failure, inside: p.x >= c.min.x - 2.5 && p.x <= c.max.x + 2.5 && p.z >= c.min.z - 2.5 && p.z <= c.max.z + 2.5, past };
-    };
+  it('the seals with the real player (main\'s motor): along the run the closed seal stops him at the stair\'s foot, and with the seals open (bossDefeated) he WALKS 14 m past it (the entrance gate is a soft line: leaving the arena is allowed)', { timeout: 300_000 }, () => {
     for (const f of level.forts.filter((ff) => ff.seal?.length)) {
-      for (const [what, door] of [
-        ['entrance', f.gate!],
-        ['exit', f.seal![0]],
-      ] as const) {
+      const run = (lv: typeof level, pts: { x: number; z: number }[]) => {
+        const sim = new Sim(lv);
+        const player = createPlayer({ spawn: lv.spawns.player, yaw: 0 });
+        sim.add(player);
+        player.teleport({ x: pts[0].x, y: sim.physics.groundHeight(pts[0].x, pts[0].z).y + 0.02, z: pts[0].z }, sim.context(emptyInput(), FIXED_DT));
+        const r = driveRoute(sim, player, pts, { legTimeout: 10 });
+        return { r, p: { ...player.motor.pos } };
+      };
+      const withDoors = (boxes: Box3[]) => {
         const lv = structuredClone(level);
-        lv.solids.push(...[f.gate!, ...f.seal!].map((box, i) => ({ id: 99000 + f.id * 10 + i, box, material: 'wood' as const, tag: 'gate' })));
-        const r = through(lv, door, f.courtyard);
-        expect(r.failure, `arena ${f.id} ${what}: the player stopped at the closed door`).not.toBeNull();
-        expect(r.past, `arena ${f.id} ${what}: still on the arena side of the door`).toBeLessThan(0);
-        expect(r.inside, `arena ${f.id} ${what}: still in the arena`).toBe(true);
-      }
-      // the boss falls: the exit door opens (the way-on seal is further on) and the player walks out without a jump
-      const lv = structuredClone(level);
-      lv.solids.push({ id: 99000 + f.id * 10, box: f.gate!, material: 'wood', tag: 'gate' });
-      const r = through(lv, f.seal![0], f.courtyard);
-      expect(r.failure, `arena ${f.id}: the opened exit lets the player walk out`).toBeNull();
-      expect(r.past, `arena ${f.id}: walked out past the opened exit`).toBeGreaterThan(3);
+        lv.solids.push(...boxes.map((box, i) => ({ id: 99000 + f.id * 10 + i, box, material: 'wood' as const, tag: 'gate' })));
+        return lv;
+      };
+      // the way on: along the run's route from the arena's exit to 14 m past the seal
+      const seal = f.seal![f.seal!.length - 1];
+      const probes = beyondSeal(seal);
+      const exitIdx = ASCENT_ROUTE.findIndex((q) => Math.hypot(q.x - (A_EXIT[f.id]?.[0] ?? 0), q.z - (A_EXIT[f.id]?.[1] ?? 0)) < 1.5);
+      const sIdx = ASCENT_ROUTE.findIndex((q, k) => k > exitIdx && Math.hypot(q.x - probes[6].x, q.z - probes[6].z) < 15);
+      const legs = [...ASCENT_ROUTE.slice(exitIdx, Math.max(sIdx, exitIdx + 1)).map((q) => ({ x: q.x, z: q.z, move: q.move })), { x: probes[6].x, z: probes[6].z }];
+      const sealed = run(withDoors([...f.seal!]), legs);
+      expect(sealed.r.failure, `arena ${f.id}: the closed seal stops the walk`).not.toBeNull();
+      const open = run(withDoors([]), legs);
+      expect(open.r.failure, `arena ${f.id}: with the seals open the way on is a walk (${open.r.failure})`).toBeNull();
     }
   });
 });

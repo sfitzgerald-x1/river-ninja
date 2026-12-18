@@ -10,13 +10,13 @@ import { bambooGrove, GROVE_DATA, jitterGrid, nearSolid, tree, type BambooGrove,
 import { DECOR_ROCK_MAX_H, DECOR_SIZE, greatTrunk } from '../metrics';
 import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../sites';
 import { rectXZ } from '../terrain';
-import { BOSS_IDS, buildArenas, setClass } from './arenas';
+import { ARENAS, BOSS_IDS, buildArenas, keepArenas, setClass } from './arenas';
 import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
 import { ASCENT, stop, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
 import { trunkClimbable } from '../metrics';
-import { attachLines, buildLines, lineKeepOut, STREAM } from './lines';
+import { attachLines, buildLines, LESSON_CLEARING, lineKeepOut, STREAM } from './lines';
 import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, layoutRiver, RELIEF, sealBoxes, type Biome, type ReliefInfo } from '../relief';
 import type { Box3 } from '../../core/math';
 
@@ -97,8 +97,11 @@ function toriiAlong(b: LevelBuilder): void {
           const pz = z + cz * s * TORII.postX * sc;
           return b.query(box3(px - 1.2, -1e4, pz - 1.2, px + 1.2, 1e4, pz + 1.2)).every((o) => o.tag === 'temple-step');
         });
-        const nearSeal = SEAL_SPOTS.some((q) => Math.hypot(q.x - x, q.z - z) < 5);
-        if (clear && !nearSeal && !TORII_PLACED.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < 4.5)) torii(b, r3(x), r3(z), yawTo(bx - ax, bz - az), sc);
+        // no torii within 18 m of a seal: a post top there would be a relay over the hard line
+        const nearSeal = SEAL_SPOTS.some((q) => Math.hypot(q.x - x, q.z - z) < 18 + TORII.postX);
+        // …nor within 18 m of an arena pad (a post top there would be a perch over the fight: plan §11.2a)
+        const nearArena = ASCENT.stops.some((st) => st.kind === 'arena' && st.pad && x > st.pad.x0 - 18 - TORII.postX && x < st.pad.x1 + 18 + TORII.postX && z > st.pad.z0 - 18 - TORII.postX && z < st.pad.z1 + 18 + TORII.postX);
+        if (clear && !nearSeal && !nearArena && !TORII_PLACED.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < 4.5)) torii(b, r3(x), r3(z), yawTo(bx - ax, bz - az), sc);
         next += p.torii;
       }
       run += len;
@@ -199,7 +202,7 @@ interface Post {
 const POSTS: Record<number, Post[]> = {
   1: [
     { x: 33.6, z: -193.2, yaw: yawTo(CAMP_FIRE.x - 33.6, CAMP_FIRE.z + 193.2), sit: true },
-    { x: 35.5, z: -193.8, yaw: 0, sit: true },
+    { x: 36.2, z: -193.8, yaw: 0, sit: true },
     { x: 37.4, z: -193.2, yaw: yawTo(CAMP_FIRE.x - 37.4, CAMP_FIRE.z + 193.2), sit: true },
     { x: 33.2, z: -190.6, yaw: yawTo(CAMP_FIRE.x - 33.2, CAMP_FIRE.z + 190.6), sit: true },
   ],
@@ -213,6 +216,10 @@ const POSTS: Record<number, Post[]> = {
     { x: 7.5, z: -147, yaw: -Math.PI / 2 },
     { x: -18, z: -140.5, yaw: Math.PI / 2 },
     { x: -0.5, z: -158.5, yaw: 0 },
+  ],
+  13: [
+    { x: -22, z: -116.5, yaw: yawTo(22, -7.5) },
+    { x: -26.5, z: -120, yaw: yawTo(26.5, -4), patrol: [[-26.5, -120], [-14, -121]] },
   ],
   3: [
     { x: -38, z: -88.5, yaw: Math.PI },
@@ -246,9 +253,9 @@ const POSTS: Record<number, Post[]> = {
   7: [
     { x: 40, z: 163, yaw: Math.PI },
     { x: 42, z: 160.6, yaw: Math.PI },
-    { x: 40.6, z: 206.8, yaw: Math.PI },
   ],
   8: [
+    { x: 40.6, z: 206.8, yaw: Math.PI },
     { x: 39.5, z: 219.5, yaw: Math.PI },
     { x: 46, z: 218, yaw: Math.PI },
     { x: 50.8, z: 213, yaw: yawTo(-16.2, 8), onTop: true, watch: [[34.6, 221, 1.2], [38.6, 221, 1.2], [34.6, 221, 5]] },
@@ -282,6 +289,8 @@ function placeEnemies(b: LevelBuilder): void {
       if (cls === 'heavy') e.pos = b.feet(p.x, p.z, 0.5);
       if (p.sit) e.rest = 'sit';
       if (p.watch) e.watch = p.watch.map(([wx, wz, h]) => ({ x: wx, y: r3(b.groundAt(wx, wz) + h), z: wz }));
+      // an arena's squad is the boss's own group (the bosses' escort logic keys on it): group 90 + the arena's fort id
+      if (g.arena) e.groupId = 90 + Number(g.stop.slice(1));
     });
   }
 }
@@ -328,7 +337,10 @@ function foliage(b: LevelBuilder, rng: Rng, riverDist: Float32Array, cols: numbe
     const scale = kind === 'pine' ? rng.range(0.85, 1.5) : kind === 'maple' ? rng.range(0.8, 1.3) : rng.range(0.75, 1.15);
     const yaw = rng.range(0, Math.PI * 2);
     // no climbable tree by a containment line (the biome's noClimbable band) or within 14 m of a seal
-    if (trunkClimbable(kind, Math.round(scale * 1000) / 1000) && (bm.noClimbable || SEAL_SPOTS.some((q) => Math.hypot(q.x - x, q.z - z) < 14))) return;
+    // no climbable tree by a containment line (the biome's noClimbable band), within 20 m of a seal, or within 18 m of an
+    // arena pad (its perch would be a reachable top over the arena: plan §11.2a)
+    const nearArena = ASCENT.stops.some((st) => st.kind === 'arena' && st.pad && x > st.pad.x0 - 18 && x < st.pad.x1 + 18 && z > st.pad.z0 - 18 && z < st.pad.z1 + 18);
+    if (trunkClimbable(kind, Math.round(scale * 1000) / 1000) && (bm.noClimbable || nearArena || SEAL_SPOTS.some((q) => Math.hypot(q.x - x, q.z - z) < 20))) return;
     tree(b, kind, x, z, scale, yaw);
   });
   // understory: ferns and shrubs between the trees; tufts of grass on the corridor's aprons
@@ -376,6 +388,10 @@ function groveThickets(b: LevelBuilder, g: BambooGrove): void {
   const x1 = Math.max(...canes.map((c) => c.x)) + 0.5;
   const z1 = Math.max(...canes.map((c) => c.z)) + 0.5;
   const inClearing = (x: number, z: number) => g.clearings.some((c) => Math.hypot(x - c.x, z - c.z) < c.r + 0.5);
+  const segs: [number, number, number, number, number][] = [];
+  for (const rv of b.rivers) for (let k = 1; k < rv.points.length; k++) segs.push([rv.points[k - 1].x, rv.points[k - 1].y, rv.points[k].x, rv.points[k].y, Math.max(rv.widths[k - 1], rv.widths[k]) / 2 + 0.5]);
+  const overWater = (r: ReturnType<typeof rectXZ>) =>
+    segs.some(([ax, az, bx, bz, m]) => Math.min(ax, bx) - m <= r.x1 && Math.max(ax, bx) + m >= r.x0 && Math.min(az, bz) - m <= r.z1 && Math.max(az, bz) + m >= r.z0 && segRectDist(ax, az, bx, bz, r) <= m);
   const rows: { r: ReturnType<typeof rectXZ>; lo: number; hi: number }[][] = [];
   for (let z = z0; z < z1; z += 4) {
     const row: { r: ReturnType<typeof rectXZ>; lo: number; hi: number }[] = [];
@@ -387,6 +403,8 @@ function groveThickets(b: LevelBuilder, g: BambooGrove): void {
       const tr = b.terrainRange(r);
       if (tr.max - tr.min > 1) continue;
       if (b.query(box3(r.x0, -1e4, r.z0, r.x1, 1e4, r.z1)).length) continue; // thickets are bamboo only (no rock, no wall)
+      // …and never over water (the lesson's stream runs through the grove)
+      if (overWater(r)) continue;
       const last = row[row.length - 1];
       if (last && Math.abs(last.r.x1 - r.x0) < 1e-9 && Math.max(last.hi, tr.max) - Math.min(last.lo, tr.min) <= 1) {
         last.r = rectXZ(last.r.x0, last.r.z0, r.x1, r.z1);
@@ -449,8 +467,20 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   shrineAlley(b, info);
   pondCrossing(b);
   // --- the arenas (Fort records, bosses), the path's torii (clear of the arenas'), the great trees, the camp
+  // each seal fills its cut to the rim (its top is the rim, not a landing below it: plan §11.2a)
   const seals: Record<string, Box3 | null> = {};
-  for (const q of sealList) seals[q.arena] = q.box;
+  for (const q of sealList) {
+    const bx = q.box;
+    let rim = bx.max.y;
+    const wide = bx.max.x - bx.min.x >= bx.max.z - bx.min.z;
+    for (let t = 0; t <= 1.0001; t += 0.1)
+      for (const off of [-1.5, -0.75, 0.75, 1.5]) {
+        const x = wide ? bx.min.x + (bx.max.x - bx.min.x) * t : (bx.min.x + bx.max.x) / 2 + off;
+        const z = wide ? (bx.min.z + bx.max.z) / 2 + off : bx.min.z + (bx.max.z - bx.min.z) * t;
+        rim = Math.max(rim, b.th(x, z));
+      }
+    seals[q.arena] = box3(bx.min.x, bx.min.y, bx.min.z, bx.max.x, r3(rim), bx.max.z);
+  }
   const forts = buildArenas(b, seals);
   toriiAlong(b);
   greatTree(b, GREAT_TREES.sakura.x, GREAT_TREES.sakura.z, GREAT_TREES.sakura.scale, 4.2);
@@ -476,7 +506,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // --- the spawn grove (bamboo, the grove path carved through it, the spawn clearing)
   const grove = bambooGrove(
     b,
-    { ...SPAWN_GROVE, paths: [first.map(([x, , z]) => [x, z] as [number, number])], pathWidth: 2.4, clearings: [{ x: first[0][0], z: first[0][2], r: 3 }] },
+    { ...SPAWN_GROVE, paths: [first.map(([x, , z]) => [x, z] as [number, number])], pathWidth: 2.4, clearings: [{ x: first[0][0], z: first[0][2], r: 3 }, { ...LESSON_CLEARING }] },
     rng,
     (x, z, R) => {
       const A = stop('spawn').annex![0];
@@ -502,6 +532,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   GROVES.set(level, [grove]);
   RELIEF_OF.set(level, info);
   attachLines(level);
+  keepArenas(level, ARENAS.map((a) => ({ ...a })));
   if (hook) HOOK_SOLIDS.set(level, hookSolids);
   void forts;
   void BOSS_IDS;

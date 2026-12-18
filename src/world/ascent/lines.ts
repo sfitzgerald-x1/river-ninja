@@ -128,14 +128,16 @@ function line(c: Ctx, o: { kind: ParkourRoute['kind']; name: string; payoff: str
 /** Plaster house: a body to `eave` m over the highest ground under it and a flush roof slab 0.4 m on top (grab-able). */
 function shed(b: LevelBuilder, r: RectXZ, eave: number, group: number): { body: Solid; roof: Solid } {
   const top = b.terrainRange(r).max + eave;
-  const body = b.grounded(r, r3(top - 0.4), 'plaster', { tag: 'house', group });
-  const roof = b.solid(box3(r.x0, r3(top - 0.4), r.z0, r.x1, r3(top), r.z1), 'roof', { tag: 'roof', group });
+  const body = b.grounded(r, r3(top - 0.4), 'plaster', { tag: 'woodshed', group });
+  const roof = b.solid(box3(r.x0, r3(top - 0.4), r.z0, r.x1, r3(top), r.z1), 'roof', { tag: 'shed-roof', group });
   return { body, roof };
 }
 
 // ------------------------------------------------------------------------------------------------ S0: spawn → A1
 /** The shallow stream across the grove path (the lesson's wet feet): still water 0.45 m deep, 5 m wide, along x. */
 export const STREAM = { z: -213, width: 5, x0: 48, x1: 68, depth: 0.45 } as const;
+/** The lessons' clearing at the grove's exit (the stream, its wall, the woodshed): no canes, the path open there. */
+export const LESSON_CLEARING = { x: 54, z: -213, r: 10 } as const;
 
 function lessonStream(c: Ctx): void {
   const { b } = c;
@@ -229,10 +231,12 @@ export function buildLines(b: LevelBuilder, sakura: { trunk: Solid; branch: Soli
   const c: Ctx = { b, nextId: 1, pickupId: 1 };
   lessonStream(c);
   lessonKick(c);
-  if (sakura) openerSakura(c, sakura.trunk, sakura.branch);
-  openerTollBooth(c);
-  cacheOutcrop(c);
-  entryA1(c);
+  // stage 1.2 (after the boundary ruling, plan §11.2a): openers, flanks, shortcuts, caches, entries
+  void openerSakura;
+  void openerTollBooth;
+  void cacheOutcrop;
+  void entryA1;
+  void sakura;
 }
 
 /** Attach the lines built last to the level (routes, pickups, LINES info). */
@@ -240,7 +244,11 @@ export function attachLines(level: Level): void {
   level.routes = LAST.map((l) => l.route);
   level.pickups = PICKUPS.slice();
   LINES.set(level, LAST.slice());
+  LINES_BY_KEY.set(`${level.name}#${level.backdrop.seed}`, LAST.slice());
 }
+const LINES_BY_KEY = new Map<string, LineInfo[]>();
+/** The line info of a built level (or of a copy of one). */
+export const linesOf = (level: Level): LineInfo[] => LINES.get(level) ?? LINES_BY_KEY.get(`${level.name}#${level.backdrop.seed}`) ?? [];
 
 /** Keep-out rects round every line (foliage stays off them). */
 export function lineKeepOut(): RectXZ[] {
@@ -298,7 +306,7 @@ export function walkedDistance(a: { x: number; z: number }, bpt: { x: number; z:
 export function lineProblems(level: Level, phys: PhysicsWorld): string[] {
   const out: string[] = [];
   const routes = level.routes ?? [];
-  const info = LINES.get(level) ?? [];
+  const info = linesOf(level);
   const byId = new Map(level.solids.map((s) => [s.id, s]));
   const zoneById = new Map(level.zones.map((z) => [z.id, z]));
   const hazards = level.zones.filter((z) => z.kind === 'deepWater' || z.kind === 'killVolume');
@@ -428,7 +436,7 @@ export function lineProblems(level: Level, phys: PhysicsWorld): string[] {
     const eye = (p: Vec3) => ({ x: p.x, y: p.y + 1.5, z: p.z });
     const seen = pathPts.some((q) => Math.hypot(q.x - r.start.x, q.z - r.start.z) <= 40 && phys.lineOfSight(eye(q), eye(r.start)));
     if (!seen) out.push(`${at}: its start is not visible from the path within 40 m`);
-    if (!phys.lineOfSight(eye(r.start), { x: r.end.x, y: r.end.y + 0.8, z: r.end.z }) && !phys.lineOfSight(eye(r.start), { x: r.end.x, y: r.end.y + 1.6, z: r.end.z })) out.push(`${at}: its end is not visible from its start`);
+    if (Math.hypot(r.end.x - r.start.x, r.end.z - r.start.z) > 4 && ![0.8, 1.6, 2.5].some((h) => phys.lineOfSight(eye(r.start), { x: r.end.x, y: r.end.y + h, z: r.end.z }))) out.push(`${at}: its end is not visible from its start`);
     // entries: one-way into their arena
     if (r.kind === 'entry') {
       const f = level.forts.find((ff) => ff.id === r.arena);

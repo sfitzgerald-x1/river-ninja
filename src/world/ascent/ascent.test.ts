@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
-import { box3, type Box3 } from '../../core/math';
+import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { BENCH } from '../bench';
 import { checkRoute } from '../route';
-import { ARENAS, bossOf, BOSS_IDS, classOfSpawn } from './arenas';
+import { ARENAS, arenasOf, bossOf, BOSS_IDS, classOfSpawn } from './arenas';
 import { ASCENT_CHECKPOINTS, ascentSites, buildAscent, GREAT_TREES } from './build';
 import { ASCENT, pathLength, stop } from './layout';
 import { CHANNEL } from './relief';
 import { ASCENT_ROUTE, checkAscentRoute } from './route';
-import { ascentContainment, ascentSealProblems, validateAscent } from './validate';
+import { ascentClosure, ascentSealProblems, validateAscent } from './validate';
 
 const T = { timeout: 120_000 };
 const level = buildAscent(1);
@@ -43,15 +43,15 @@ describe('the ascent (buildAscent)', () => {
     expect(bad).toEqual([]);
   });
 
-  it('counts: four bosses in order, 34 enemies by class, checkpoints, budgets', () => {
+  it('counts: four bosses in order, 36 enemies by class, checkpoints, budgets', () => {
     const bosses = level.spawns.enemies.filter((e) => e.kind === 'shogun');
     expect(bosses.map((e) => bossOf(e))).toEqual(['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun']);
     expect(bosses.map((e) => e.id)).toEqual(Object.values(BOSS_IDS));
     const n = level.spawns.enemies.filter((e) => e.kind === 'ninja');
-    expect(n.length).toBe(34);
+    expect(n.length).toBe(36);
     const by = Object.fromEntries(['bandit', 'blade', 'archer', 'phantom', 'heavy'].map((c) => [c, ofClass(level, c).length]));
     console.log(`enemies by class: ${JSON.stringify(by)}; solids ${level.solids.length}, decor ${level.decor.length}, zones ${level.zones.length}`);
-    expect(by).toEqual({ bandit: 13, blade: 8, archer: 5, phantom: 4, heavy: 4 });
+    expect(by).toEqual({ bandit: 15, blade: 8, archer: 5, phantom: 4, heavy: 4 });
     // never more than two heavies in one fight: per group, and no two heavy groups within 40 m
     for (const g of new Set(n.map((e) => e.groupId))) expect(n.filter((e) => e.groupId === g && classOfSpawn(e) === 'heavy').length).toBeLessThanOrEqual(2);
     expect(level.checkpoints.length).toBe(ASCENT_CHECKPOINTS.length);
@@ -86,7 +86,7 @@ describe('the ascent (buildAscent)', () => {
     expect(mut((l) => (l.rivers = l.rivers.filter((r) => !(r.flow === 0 && r.points.length === 3)))).some((p) => /ankle-deep water channel/.test(p))).toBe(true);
     expect(
       mut((l) => {
-        for (const s of l.solids) if (s.tag === 'palisade' && s.box.max.x - s.box.min.x <= 1 + 1e-6 && s.box.max.z - s.box.min.z >= 6) s.climbable = true;
+        for (const s of l.solids) if (s.tag === 'crate' && s.group === 101 && s.box.max.y - 6 > 4) s.climbable = true;
       }).some((p) => /arena A1 .*kick pair .*climbable/.test(p)),
     ).toBe(true);
     expect(mut((l) => l.solids.push({ id: 99002, box: box3(31.5, 45, 125, 32.2, 48, 131), material: 'stone', tag: 'temple-wall' }, { id: 99003, box: box3(31.5, 45, 124.3, 33.5, 48, 125), material: 'stone', tag: 'temple-wall' })).some((p) => /dead-end cell/.test(p))).toBe(true);
@@ -101,74 +101,73 @@ describe('the ascent (buildAscent)', () => {
     ).toBe(true);
   });
 
-  it('stage 1.1 arena rules (mutations): a perch by the wall, a player-only perch, a missing wall-cap, a narrow entrance, a shrine bell by a wall, an archer off level ground', T, () => {
+  it('stage 1.1b boundary rules (mutations): an 8 m screen by a deck, a climbable pine by the cut, a deck 10 m from the hard line, a 6 m roof beside a deck, a narrow entrance, a shrine bell by a wall, an archer off level ground', T, () => {
     const mut = (fn: (l: Level) => void) => {
       const l = structuredClone(level);
       fn(l);
       return validateAscent(l);
     };
     const has = (p: string[], re: RegExp) => expect(p.some((q) => re.test(q)), `${re} in:\n${p.join('\n')}`).toBe(true);
-    // a 2 × 2 m crate 1.5 m tall 3 m inside A1's west stockade (standable > 0.6 m within 12 m of the line)
-    has(mut((l) => l.solids.push({ id: 99101, box: box3(-12.5, 5.4, -134, -10.5, 7.5, -132), material: 'wood', tag: 'crate' })), /arena A1 .*solid 99101 \(crate\) stands 1\.5 m over the floor .* from the containment line/);
-    // a 1 × 1 m post 3 m tall in A2's central zone: a player-only perch
-    has(mut((l) => l.solids.push({ id: 99102, box: box3(-24, 23, 12.6, -23, 27, 13.6), material: 'wood', tag: 'pillar' })), /arena A2 .*solid 99102 \(pillar\) is a player-only perch/);
-    // A3's caps removed
-    has(mut((l) => (l.solids = l.solids.filter((s) => !(s.tag === 'wall-cap' && s.group === 103)))), /arena A3 .*has no wall-cap to 8\.8 m/);
+    // an 8 m timber screen 4 m from A1's central platform: a reachable top far above every deck
+    has(mut((l) => l.solids.push({ id: 99101, box: box3(-9.8, 5.4, -146, -8.3, 14, -139), material: 'wood', tag: 'palisade' })), /arena A1: solid 99101 \(palisade\) — a reachable top 8\.0 m/);
+    // a climbable pine 6 m from A1's seal on the arena's side
+    const s1 = level.forts[0].seal![0];
+    has(mut((l) => l.solids.push({ id: 99102, box: box3((s1.min.x + s1.max.x) / 2 - 0.3, s1.min.y - 1, s1.min.z - 6.3, (s1.min.x + s1.max.x) / 2 + 0.3, s1.min.y + 6, s1.min.z - 5.7), material: 'wood', tag: 'trunk', climbable: true, shape: 'cylinder' })), /arena A1: climbable solid 99102 \(trunk\) 5\.7 m from the hard line/);
+    // a 4.2 m deck 10 m in front of A1's seal
+    has(mut((l) => l.solids.push({ id: 99103, box: box3(-39.2, 5.4, s1.min.z - 12.4, -36.8, s1.min.y + 4.2, s1.min.z - 10), material: 'wood', tag: 'crate', group: 101 })), /arena A1: solid 99103 \(crate\) stands 4\.2 m 10\.0 m from the hard line/);
+    // a 6 m roof beside A2's 3 m dais (2 m off it)
+    has(mut((l) => l.solids.push({ id: 99104, box: box3(-17.6, 23.4, 12, -14.6, 30, 15), material: 'roof', tag: 'roof' })), /arena A2: solid 99104 \(roof\) — a reachable top 6\.0 m over the floor on the pad/);
     // A1's entrance narrowed to 2 m
     has(
       mut((l) => {
         const g = l.forts[0].gate!;
-        g.min.z += 1.45;
-        g.max.z -= 1.45;
+        g.min.z += 0.6;
+        g.max.z -= 0.6;
       }),
-      /arena A1 .*the entrance door is 2\.0 × 4\.5 m/,
+      /arena A1 .*the entrance door is 2\.0 × 4\.0 m/,
     );
-    // A2's shrine bell moved next to its east wall
     has(mut((l) => (l.forts[1].shrine = { x: -4.5, y: 24.02, z: 15 })), /arena A2 .*the shrine bell is within 3 m of solid/);
-    // a terrace archer moved off its wall top onto the cut's edge
     const arch = ofClass(level, 'archer').find((e) => e.pos.x < -35 && e.pos.z < -85)!;
     has(
       mut((l) => {
         const a = l.spawns.enemies.find((e) => e.id === arch.id)!;
-        a.pos = { ...a.pos, x: -39.6 };
+        a.pos = { ...a.pos, x: -41.0 };
       }),
       new RegExp(`archer ${arch.id}: its post is not a level 2 × 1\\.5 m surface`),
     );
   });
 
-  it('the way-on seals hold the containment line (mutations): lowered 2 m, a climbable pine 6 m off, a 1.5 m lip', T, () => {
-    const mut = (fn: (l: Level, seal: Box3) => void) => {
+  it('bosses and their squads (mutations): an A3 phantom made a blade, the Ronin\'s boss tag removed, an Empress heavy moved out of her group; a sitter on a branch; a kill volume on the path; a fire on water', T, () => {
+    const mut = (fn: (l: Level) => void) => {
       const l = structuredClone(level);
-      const f = l.forts[0];
-      fn(l, f.seal![f.seal!.length - 1]);
+      fn(l);
       return validateAscent(l);
     };
     const has = (p: string[], re: RegExp) => expect(p.some((q) => re.test(q)), `${re} in:\n${p.join('\n')}`).toBe(true);
-    // the arena side of A1's seal: toward A1's floor
-    const f = level.forts[0];
-    const s = f.seal![f.seal!.length - 1];
-    const sc = { x: (s.min.x + s.max.x) / 2, z: (s.min.z + s.max.z) / 2 };
-    const ac = { x: (f.courtyard.min.x + f.courtyard.max.x) / 2, z: (f.courtyard.min.z + f.courtyard.max.z) / 2 };
-    const L = Math.hypot(ac.x - sc.x, ac.z - sc.z);
-    const toward = (d: number) => ({ x: sc.x + ((ac.x - sc.x) / L) * d, z: sc.z + ((ac.z - sc.z) / L) * d });
-    has(mut((_, sb) => (sb.max.y -= 2)), /fort 1 seal: 6\.0 m tall/);
-    const p6 = toward(6);
-    has(mut((l, sb) => l.solids.push({ id: 99201, box: box3(p6.x - 0.3, sb.min.y - 1, p6.z - 0.3, p6.x + 0.3, sb.min.y + 6, p6.z + 0.3), material: 'wood', tag: 'trunk', climbable: true, shape: 'cylinder' })), /fort 1 seal: climbable solid 99201/);
-    const p1 = toward(1.2);
-    has(mut((l, sb) => l.solids.push({ id: 99202, box: box3(p1.x - 0.6, sb.min.y - 0.5, p1.z - 0.6, p1.x + 0.6, sb.min.y + 1.5, p1.z + 0.6), material: 'stone', tag: 'rock' })), /fort 1 seal: solid 99202 \(rock\) is standable 1\.5 m over its floor/);
+    const ronin = level.spawns.enemies.find((e) => e.boss === 'hollowRonin')!;
+    const empress = level.spawns.enemies.find((e) => e.boss === 'dragonEmpress')!;
+    const ph = level.spawns.enemies.find((e) => e.groupId === ronin.groupId && e.kind === 'ninja')!;
+    has(mut((l) => (l.spawns.enemies.find((e) => e.id === ph.id)!.class = 'blade')), /arena A3 .*the boss's group holds .*\(blade\)/);
+    has(mut((l) => delete l.spawns.enemies.find((e) => e.id === ronin.id)!.boss), /arena A3 .*the boss spawn is unset/);
+    const hv = level.spawns.enemies.find((e) => e.groupId === empress.groupId && e.kind === 'ninja')!;
+    has(mut((l) => (l.spawns.enemies.find((e) => e.id === hv.id)!.groupId = 11)), /arena A2 .*1 heavy\(s\) in the boss's group/);
+    const sitter = level.spawns.enemies.find((e) => e.rest === 'sit')!;
+    has(mut((l) => (l.spawns.enemies.find((e) => e.id === sitter.id)!.pos.y += 4.5)), new RegExp(`enemy ${sitter.id} \\(sitting\\): stands 4\\.5`));
+    has(mut((l) => l.zones.push({ id: 99201, kind: 'killVolume', box: box3(54, -5, -244, 58, 1.5, -240) })), /path grove: a killVolume zone 99201/);
+    has(mut((l) => l.decor.push({ id: 99202, kind: 'campfire', pos: { x: -20, y: 23.7, z: 15.75 }, yaw: 0, scale: 1, seed: 1 })), /decor 99202 \(campfire\).*a fire on water/);
   });
 
-  it('containment with the parkour envelope (KICK flood): from inside each open arena, doors and seals closed, nothing outside is reached; a 5 m stockade leaks', T, () => {
-    const { problems, table } = ascentContainment(level);
-    console.log(`containment: ${table.map((r) => `${r.arena}: highest reached within 12 m of the line ${r.highest.toFixed(1)} m, lowest line ${r.lowestLine.toFixed(1)} m`).join('; ')}`);
+  it('the validator reads the arenas of the level it is given (build seed 1, build seed 2, validate the seed-1 level)', T, () => {
+    const before = validateAscent(level);
+    const l2 = buildAscent(2);
+    expect(arenasOf(l2)).not.toBe(arenasOf(level));
+    expect(validateAscent(level)).toEqual(before);
+  });
+
+  it('THE HARD LINE (reach closure, MOTOR_REACH): from each arena\'s floor and approach, seals closed, nothing past the seal is reached; every reachable top on the pad is cover, a deck or a soft wall', T, () => {
+    const { problems, table } = ascentClosure(level);
+    console.log(`reach closure: ${table.map((r) => `${r.arena}: highest reachable top on the pad ${r.highestOnPad.toFixed(1)} m, hard-line margin ${r.hardMargin.toFixed(1)} m, ${r.reached} surfaces`).join('; ')}`);
     expect(problems).toEqual([]);
-    for (const r of table) expect(r.lowestLine - r.highest, `${r.arena}: the line stands ≥ 8 m over the highest surface reached within 12 m of it`).toBeGreaterThanOrEqual(8 - 1e-6);
-    // every stockade wall of A1 lowered to 5 m and its caps and lintels removed: the flood leaves the camp
-    const low = structuredClone(level);
-    const lowY = stop('A1').y + 5;
-    low.solids = low.solids.filter((sd) => !(sd.group === 101 && (sd.tag === 'wall-cap' || sd.tag === 'beam')));
-    for (const sd of low.solids) if (sd.group === 101 && sd.tag === 'palisade' && sd.box.max.y > lowY) sd.box.max.y = lowY;
-    expect(ascentContainment(low).problems.some((p) => /arena A1: the parkour flood leaves it/.test(p))).toBe(true);
   });
 
   it('the Empress\'s channel is water the fire cannot burn on: waterAt along its centre line, dry court 1 m beyond its edge', () => {
@@ -190,7 +189,8 @@ describe('the ascent (buildAscent)', () => {
     const posts = level.solids.filter((s) => s.tag === 'torii-post' || s.tag === 'ronin-post');
     const torii = level.decor.filter((d) => d.kind === 'torii');
     expect(posts.length).toBe(torii.length * 2);
-    expect(torii.length).toBeGreaterThanOrEqual(20);
+    // (no torii within 18 m of a seal or of an arena pad: a post top there is a relay — plan §11.2a)
+    expect(torii.length).toBeGreaterThanOrEqual(12);
     for (const p of posts) expect(p.shape).toBe('cylinder');
     // the hall: a ceiling slab (roof) over an open floor with two pillar rows, beams at 4.5–5 m
     const hall = level.solids.find((s) => s.tag === 'temple-hall')!;
