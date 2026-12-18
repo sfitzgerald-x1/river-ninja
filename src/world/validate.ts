@@ -176,6 +176,7 @@ export function validateLevel(level: Level, opts: ValidateOptions = {}): string[
     out.push(...enclosureProblems(f, floorY, phys));
     if (boss && !(boxContainsXZ(c, boss.pos.x, boss.pos.z) && boss.pos.y >= c.min.y && boss.pos.y <= c.max.y)) out.push(`fort ${f.id}: shogun ${boss.id} stands outside the courtyard`);
     if (!f.entrances.length) out.push(`fort ${f.id}: no entrances`);
+    out.push(...gateProblems(f, floorY, phys, level));
     f.entrances.forEach((e, i) => {
       if (!sizeOk(e)) return out.push(`fort ${f.id}: entrance ${i} is empty`);
       const hit = phys.querySolids(e);
@@ -477,5 +478,46 @@ function treeProblems(level: Level, phys: PhysicsWorld): string[] {
       }
   }
   if (bad > 12) out.push(`… ${bad - 12} more tree problems`);
+  return out;
+}
+
+/**
+ * Fort.gate (the door the gate controller closes while the shogun fights): an axis-aligned box that plugs a ground-level
+ * opening in the wall exactly — at least 0.5 m thick, from the threshold up to the lintel, overlapping no static solid
+ * by more than 0.02 m, no gap over 0.05 m to the wall on either side, clear of the courtyard and the shogun's post.
+ */
+function gateProblems(f: Fort, floorY: number, phys: PhysicsWorld, level: Level): string[] {
+  const out: string[] = [];
+  const opening = f.entrances.find((e) => e.min.y <= floorY + 0.3 && e.max.y >= floorY + 2);
+  if (!f.gate) return opening ? [`fort ${f.id}: has a ground-level gate opening but no Fort.gate box`] : [];
+  const g = f.gate;
+  if (!sizeOk(g)) return [`fort ${f.id}: gate box is empty`];
+  const sx = g.max.x - g.min.x;
+  const sz = g.max.z - g.min.z;
+  if (Math.min(sx, sz) < 0.5) out.push(`fort ${f.id}: gate is ${Math.min(sx, sz).toFixed(2)} m thick (≥ 0.5)`);
+  if (g.min.y > floorY + 0.05) out.push(`fort ${f.id}: gate starts ${(g.min.y - floorY).toFixed(2)} m above the threshold`);
+  for (const s of phys.querySolids(g)) {
+    const ov = Math.min(...(['x', 'y', 'z'] as const).map((k) => Math.min(s.box.max[k], g.max[k]) - Math.max(s.box.min[k], g.min[k])));
+    if (ov > 0.02) out.push(`fort ${f.id}: gate overlaps solid ${s.id}${s.tag ? ` (${s.tag})` : ''} by ${ov.toFixed(2)} m`);
+  }
+  // sealed: just outside each side of the door (across the opening) and just above it there is wall / lintel
+  const alongX = sx >= sz;
+  const midY = (g.min.y + g.max.y) / 2;
+  const probes = alongX
+    ? [
+        { x: g.min.x - 0.05, y: midY, z: (g.min.z + g.max.z) / 2 },
+        { x: g.max.x + 0.05, y: midY, z: (g.min.z + g.max.z) / 2 },
+      ]
+    : [
+        { x: (g.min.x + g.max.x) / 2, y: midY, z: g.min.z - 0.05 },
+        { x: (g.min.x + g.max.x) / 2, y: midY, z: g.max.z + 0.05 },
+      ];
+  probes.push({ x: (g.min.x + g.max.x) / 2, y: g.max.y + 0.05, z: (g.min.z + g.max.z) / 2 });
+  for (const p of probes)
+    if (!phys.querySolids(box3(p.x - 0.005, p.y - 0.005, p.z - 0.005, p.x + 0.005, p.y + 0.005, p.z + 0.005)).length)
+      out.push(`fort ${f.id}: gap next to the gate at (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`);
+  if (boxesOverlap(g, f.courtyard)) out.push(`fort ${f.id}: gate box intrudes into the courtyard`);
+  const boss = level.spawns.enemies.find((e) => e.id === f.bossSpawnId);
+  if (boss && boxesOverlap(g, bodyBox({ pos: boss.pos, radius: BODY.shogun.radius, height: BODY.shogun.height }))) out.push(`fort ${f.id}: gate box overlaps the shogun's post`);
   return out;
 }
