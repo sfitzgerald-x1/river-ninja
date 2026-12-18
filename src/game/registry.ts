@@ -5,13 +5,15 @@ import type { Actor, CharacterRenderer, Hud, HudView, Level, PostProcessor, VfxS
 import { GreyboxCharacters, GreyboxWorld } from '../core/greybox';
 import type { Sim } from '../core/sim';
 import { makeTestLevel } from '../core/testLevel';
+import { InkVfx } from '../render/vfx';
+import { InkHud } from '../ui';
 import { DemoPlayer } from './demoPlayer';
 
 const landed: Record<string, boolean> = {
   'world layout': false,
   'ink world art': false,
   characters: false,
-  'VFX & HUD': false,
+  'VFX & HUD': true,
   movement: false,
   combat: false,
   enemies: false,
@@ -28,8 +30,8 @@ export const components = {
   spawnEnemies(_sim: Sim, _level: Level): void {},
   createWorldRenderer: (): WorldRenderer => new GreyboxWorld(),
   createCharacterRenderer: (): CharacterRenderer => new GreyboxCharacters(),
-  createVfx: (): VfxSystem | null => null,
-  createHud: (): Hud | null => null,
+  createVfx: (): VfxSystem | null => new InkVfx(),
+  createHud: (): Hud | null => new InkHud(),
   createPost: (): PostProcessor | null => null,
   hudView(sim: Sim, paused: boolean): HudView {
     const p = sim.player;

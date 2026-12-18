@@ -5,6 +5,27 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>River Ninja POC — Ink VFX &amp; HUD</title>
     <link rel="stylesheet" href="../src/style.css" />
+    <style>
+      .poc-overlay {
+        top: 16px; left: auto; right: 20px; border: 0; background: none; padding: 0;
+        width: 358px; transform: scale(.9); transform-origin: top right;
+        text-shadow: 0 0 3px #fffaf4, 0 0 8px #fffaf4; font-size: 14px; line-height: 1.27;
+      }
+      .poc-overlay h1 { font-size: 23px; font-weight: 500; font-style: italic; }
+      .poc-overlay h1::before { content: '◆'; color: #c8231c; font-size: 13px; margin-right: 9px; vertical-align: 3px; }
+      .poc-overlay ul { list-style: none; display: grid; grid-template-columns: auto auto; gap: 2px 18px; margin: 6px 0; padding: 0; }
+      .poc-overlay b { display: inline-block; min-width: 36px; color: #7c0f0b; }
+      .poc-overlay .hint { font-size: 13px; opacity: 0.85; border-top: 1px solid #34506e55; padding-top: 5px; }
+      .poc-overlay .hint a { color: #7c0f0b; }
+      body.interlude .poc-overlay { display: none; }
+      @media (max-height: 680px) {
+        .poc-overlay { top: 10px; transform: scale(.85); transform-origin: top right; }
+      }
+      @media (max-width: 650px), (max-height: 540px) {
+        .poc-overlay { top: 8px; right: 9px; transform: scale(.81); transform-origin: top right; background: #faf6edf2; padding: 7px; }
+      }
+      @media (max-width: 480px) { .poc-overlay { top: 89px; } }
+    </style>
   </head>
   <body>
     <script type="module" src="../src/poc/vfx/main.ts"></script>

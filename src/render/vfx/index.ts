@@ -1,0 +1,397 @@
+import * as T from 'three';
+import type { CharacterView, GameEvents, ScreenProjector, VfxSystem } from '../../core/contract';
+import type { EventBus } from '../../core/events';
+import { clamp, Rng, type Vec3 } from '../../core/math';
+import { PALETTE as P } from '../../core/palette';
+import { crescent, finisher, mark } from './brush';
+import { Batch, Stamp } from './ink';
+
+const tau = 2 * Math.PI;
+const unit = (x: number) => clamp(x, 0, 1);
+const up = new T.Vector3(0, 1, 0), right = new T.Vector3(1, 0, 0), front = new T.Vector3(0, 0, 1);
+const ink = new T.Color('#0d0e12'), red = new T.Color(P.enemyRed), gold = new T.Color(P.gold);
+const paper = new T.Color('#fff9e3'), blue = new T.Color(P.washDeep), mist = new T.Color(P.washLight);
+const pink = new T.Color('#ff3926');
+type Type = 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill';
+class Stroke {
+  type: Type = 'wave';
+  life = 0; age = 0; id = 0; radius = 1; arc = 0; power = 0; count = 0;
+  pos = new T.Vector3(); normal = new T.Vector3(); dir = new T.Vector3();
+  color = ink;
+}
+class Fleck {
+  pos = new T.Vector3(); vel = new T.Vector3();
+  life = 0; age = 0; size = 0; stretch = 0; gravity = 0; rotation = 0;
+  color = ink; tile = Stamp.Bead;
+}
+
+/** Two instanced draws, independent of the number of active actors or strands. */
+export class InkVfx implements VfxSystem {
+  private ribbons?: Batch;
+  private stamps?: Batch;
+  private camera?: T.PerspectiveCamera;
+  private views: readonly CharacterView[] = [];
+  private off: (() => void)[] = [];
+  private strokes = Array.from({length: 80}, () => new Stroke());
+  private flecks = Array.from({length: 640}, () => new Fleck());
+  private head = 0; private next = 0;
+  private rand = new Rng(8421);
+  private offset = new T.Vector3();
+  private trauma = 0; private perfect = 0; private damage = 0; private finish = 0;
+  private vignette?: CanvasGradient;
+  private redVignette?: CanvasGradient;
+  // Scratch storage. Basis matrices, billboard axes and camera position are local to this instance.
+  private m = new T.Matrix4(); private scale = new T.Vector3(); private tangent = new T.Vector3();
+  private horizontal = new T.Vector3(); private vertical = new T.Vector3();
+  private p = new T.Vector3(); private v = new T.Vector3(); private q = new T.Quaternion();
+  private roll = new T.Quaternion();
+
+  init(scene: T.Scene, camera: T.PerspectiveCamera) {
+    this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
+    this.stamps = new Batch(scene, this.flecks.length + 2 * this.strokes.length, false);
+    this.ribbons = new Batch(scene, 4 * this.strokes.length, true);
+  }
+  dispose() {
+    for (const unsub of this.off) unsub();
+    this.off.length = 0; this.clear();
+    this.stamps?.dispose(); this.ribbons?.dispose();
+    this.stamps = this.ribbons = this.camera = undefined;
+  }
+  private clear() {
+    this.views = [];
+    for (const f of this.flecks) f.life = 0;
+    for (const s of this.strokes) s.life = 0;
+    this.trauma = this.damage = this.finish = this.perfect = 0; this.offset.setScalar(0);
+    if (this.ribbons && this.stamps) this.ribbons.mesh.count = this.stamps.mesh.count = 0;
+  }
+  private actor(id: number) {
+    for (let i = 0; i < this.views.length; i++) if (this.views[i].id === id) return this.views[i];
+  }
+  private cancel(type: Type, id: number) {
+    for (const s of this.strokes) if (s.type === type && s.id === id) s.life = 0;
+  }
+  private stroke(type: Type, pos: Vec3, life: number, id = -1) {
+    for (let i = 0; i < this.strokes.length && this.strokes[this.next].life; i++) this.next = (this.next + 1) % this.strokes.length;
+    const s = this.strokes[this.next]; this.next = (this.next + 1) % this.strokes.length;
+    s.type = type; s.life = life; s.age = s.count = s.power = s.arc = 0; s.radius = 1; s.color = ink; s.id = id;
+    s.pos.copy(pos); s.normal.copy(up); s.dir.copy(right);
+    return s;
+  }
+  private particle(pos: Vec3, tile: Stamp, color: T.Color, size: number, life: number) {
+    const f = this.flecks[this.head]; this.head = (this.head + 1) % this.flecks.length;
+    f.pos.copy(pos); f.vel.setScalar(0); f.age = 0; f.life = life; f.tile = tile; f.color = color; f.size = size;
+    f.rotation = this.rand.next() * tau; f.stretch = 1; f.gravity = 0;
+    return f;
+  }
+  private scatter(pos: Vec3, dir: Vec3, count: number, speed: number, size: number, color: T.Color, tile = Stamp.Bead) {
+    const rand = this.rand;
+    for (let i = 0; i < count; i++) {
+      const f = this.particle(pos, tile, color, size * (0.19 + rand.next() ** 2), rand.range(0.21, 0.56));
+      f.vel.set(rand.range(-1, 1), rand.range(-0.42, 1.1), rand.range(-1, 1)).addScaledVector(dir, rand.range(0.2, 1.8));
+      f.vel.multiplyScalar(speed * rand.range(0.26, 1));
+      f.stretch = tile === Stamp.Mist ? 1.4 : tile === Stamp.Spark ? 9 : rand.range(1.15, 3.52);
+      f.gravity = tile === Stamp.Mist ? 0.2 : 9;
+    }
+  }
+  private shake(trauma: number) { this.trauma = unit(Math.max(trauma, this.trauma)); }
+  shakeOffset() { return this.offset; }
+
+  private hit(e: GameEvents['hit']) {
+    if (e.killed) {
+      this.cancel('mark', e.targetId); this.cancel('tell', e.targetId); this.cancel('charge', e.targetId);
+    }
+    const actor = this.actor(e.targetId);
+    const color = actor?.kind === 'shogun' ? gold : actor?.kind === 'player' || e.targetId === 1 ? ink : red;
+    const power = e.killed ? 1.65 : e.heavy ? 1.3 : 1;
+    this.v.copy(e.dir).normalize();
+    this.scatter(e.pos, this.v, 52 * power, 6 * power, 0.129 * power, color);
+    this.scatter(e.pos, this.v, 11, 3.4, 0.066, ink, Stamp.Shard);
+    this.scatter(e.pos, this.v, 10, 4.3, 0.34, color, Stamp.Brush);
+    if (color === gold) this.sparks(e.pos, this.v);
+    // Only stamp a known supporting surface. Midair hits have no reliable ground Y in GameEvents.
+    if (actor?.grounded) {
+      const s = this.stroke('spill', actor.pos, 3.4); s.pos.y += 0.018;
+      s.color = color; s.radius = 1.42 * power; s.arc = this.rand.next() * tau;
+    }
+    this.shake(0.4 * power);
+  }
+  private sparks(pos: Vec3, dir: Vec3) {
+    const s = this.stroke('flash', pos, 0.23); s.color = gold; s.radius = 1.4;
+    this.scatter(pos, dir, 22, 5.1, 0.056, gold, Stamp.Spark);
+    this.scatter(pos, dir, 10, 4.9, 0.041, paper, Stamp.Spark);
+  }
+  private dust(pos: Vec3, scale: number, water = false, ring = true) {
+    const power = clamp(scale, 0.31, 2);
+    const color = water ? blue : ink;
+    if (ring) {
+      const s = this.stroke('wave', pos, water ? 0.57 : 0.39); s.pos.y += 0.032;
+      s.color = color; s.radius = power * 1.16; s.arc = this.rand.next() * tau;
+    }
+    this.scatter(pos, up, 10 * power, 0.7 * power, 0.64 * power, water ? mist : ink, Stamp.Mist);
+    this.scatter(pos, up, 16 * power, (water ? 3.5 : 1.6) * power, 0.064 * power, color);
+    if (water) {
+      this.scatter(pos, up, 18, 3.9, 0.105, paper, Stamp.Brush);
+      for (let i = 0; i < 22; i++) {
+        this.v.copy(right).applyAxisAngle(up, i * 2.4);
+        this.p.copy(this.v).multiplyScalar(0.33 * power).add(pos);
+        const f = this.particle(this.p, Stamp.Brush, i % 3 ? blue : paper, 0.098, this.rand.range(0.24, 0.45));
+        f.vel.copy(this.v).multiplyScalar(2.74 * power); f.vel.y = this.rand.range(1.32, 4.62);
+        f.stretch = 4.7; f.gravity = 15;
+      }
+    }
+  }
+  private swipe(e: GameEvents['swipe']) {
+    const s = this.stroke('swipe', e.pos, e.air ? 0.35 : 0.29, e.ownerId);
+    s.normal.copy(e.planeNormal).normalize();
+    if (s.normal.lengthSq() < 0.01) s.normal.copy(up);
+    s.dir.copy(e.dir).projectOnPlane(s.normal);
+    if (s.dir.lengthSq() < 0.0001) s.dir.copy(Math.abs(s.normal.x) < 0.9 ? right : front).projectOnPlane(s.normal);
+    s.dir.normalize(); s.arc = e.arc * (e.comboIndex % 2 ? -1 : 1); s.radius = e.radius;
+    s.power = e.air ? 1.23 : e.comboIndex === 2 ? 1.16 : 1;
+  }
+  attach(bus: EventBus<GameEvents>) {
+    for (const unsub of this.off) unsub();
+    this.clear();
+    this.off = [
+      bus.on('swipe', e => this.swipe(e)),
+      bus.on('chargeStart', e => {
+        this.cancel('charge', e.ownerId); this.stroke('charge', e.pos, Infinity, e.ownerId);
+      }),
+      bus.on('chargeRelease', e => {
+        this.cancel('charge', e.ownerId);
+        const s = this.stroke('spin', e.pos, 0.41 + 0.11 * e.charge);
+        const owner = this.actor(e.ownerId);
+        if (owner) s.pos.y = owner.pos.y;
+        s.pos.y += 0.074; s.radius = e.radius; s.power = unit(e.charge);
+        this.dust(s.pos, 1.52, false, false); this.shake(0.39 + s.power * 0.27);
+      }),
+      bus.on('hit', e => this.hit(e)),
+      bus.on('deflect', e => this.sparks(e.pos, up)),
+      bus.on('jump', e => this.dust(e.pos, e.kind === 'double' ? 1.13 : 0.71)),
+      bus.on('land', e => this.dust(e.pos, e.impact / 10)),
+      bus.on('splash', e => this.dust(e.pos, e.size, true)),
+      bus.on('footstep', e => this.dust(e.pos, e.run ? 0.46 : 0.31, e.surface === 'water', false)),
+      bus.on('wallContact', e => this.scatter(e.pos, e.normal, 14, 2.2, 0.075, ink, Stamp.Shard)),
+      bus.on('dodge', e => {
+        const s = this.stroke('dodge', e.pos, 0.22, e.id); s.dir.copy(e.dir); s.power = e.air ? 1 : 0;
+      }),
+      bus.on('perfectDodge', e => {
+        this.perfect = 1; const s = this.stroke('flash', e.pos, 0.28); s.pos.y += 0.85; s.color = pink;
+      }),
+      bus.on('throw', e => { this.stroke('trail', e.pos, 0.84, e.projectileId).dir.copy(e.vel); }),
+      bus.on('projectileImpact', e => {
+        this.cancel('trail', e.projectileId); this.scatter(e.pos, e.normal, 13, 2.9, 0.087, ink, Stamp.Shard);
+        if (!e.onEntity) this.sparks(e.pos, e.normal);
+      }),
+      bus.on('assassinate', e => {
+        this.finish = 1; this.shake(0.68);
+        this.scatter(e.pos, up, 36, 5, 0.17, red); this.scatter(e.pos, up, 22, 3.6, 0.11, ink);
+      }),
+      bus.on('awareness', e => {
+        this.cancel('mark', e.enemyId);
+        if (e.level !== 'unaware') {
+          const s = this.stroke('mark', e.pos, 1.32, e.enemyId);
+          s.pos.y += 1.96; s.power = e.level === 'alert' ? 1 : 0;
+        }
+      }),
+      bus.on('enemyTelegraph', e => {
+        this.cancel('tell', e.enemyId);
+        const s = this.stroke('tell', e.pos, e.duration, e.enemyId);
+        s.color = e.kind === 'slash' || e.kind === 'throw' ? pink : gold;
+      }),
+      bus.on('playerDamaged', () => { this.damage = 1; }),
+      bus.on('shake', e => this.shake(e.trauma)),
+      bus.on('playerRespawn', () => this.clear()),
+    ];
+  }
+
+  private billboard(p: T.Vector3, tile: Stamp, w: number, h: number, angle: number, color: T.Color, alpha: number) {
+    this.q.copy(this.camera!.quaternion).multiply(this.roll.setFromAxisAngle(front, angle));
+    this.m.compose(p, this.q, this.scale.set(w, h, 1));
+    this.stamps!.add(this.m, color, alpha, tile);
+  }
+  private glint(p: T.Vector3, size: number, color: T.Color) {
+    this.billboard(p, Stamp.Star, size, size, 0, color, 1);
+    this.billboard(p, Stamp.Star, size * 0.63, size * 0.61, 0, paper, 1);
+  }
+  private arc(s: Stroke, radius: number, start: number, sweep: number, width: number,
+              lift: number, alpha: number, color: T.Color, y = 0) {
+    this.tangent.crossVectors(s.normal, s.dir);
+    this.m.makeBasis(s.dir, this.tangent, s.normal).scale(this.scale.set(radius, radius, lift));
+    this.m.setPosition(s.pos.x, s.pos.y + y, s.pos.z);
+    this.ribbons!.add(this.m, color, alpha, start, sweep, width);
+  }
+  private drawStroke(s: Stroke, time: number, dt: number) {
+    const t = s.age / s.life, fade = 1 - t, p = this.p;
+    switch (s.type) {
+      case 'swipe': {
+        const reach = 1 - 0.5 * (1 - unit(s.age / 0.087)) ** 3;
+        const tail = unit((t - 0.4) / 0.62) ** 2;
+        const start = s.arc * (tail - 0.5), span = s.arc * (reach - tail);
+        const radius = s.radius * (0.9 + 0.13 * reach);
+        const a = unit(1.73 * fade), lift = 0.61 * s.power;
+        this.arc(s, radius, start, span, 0.43 * s.power, lift, a, ink);
+        this.arc(s, radius * 1.04, start + 0.039, span * 0.96, 0.047, 0.069, a, ink);
+        this.arc(s, radius * 0.971, start, span * 0.99, 0.043, 0.077, a, paper, 0.04);
+        this.arc(s, radius * 0.81, start - span * 0.09, span, 0.37, lift * 1.6, a * 0.32, ink);
+        // Emit along the newly traversed portion, independent of frame rate.
+        while (s.count < 42 * reach) {
+          const angle = s.arc * (s.count / 42 - 0.5);
+          p.copy(s.dir).applyAxisAngle(s.normal, angle);
+          this.v.copy(s.pos).addScaledVector(p, s.radius * this.rand.range(0.72, 1.02));
+          const fog = s.count++ % 4 === 0;
+          const f = this.particle(this.v, fog ? Stamp.Mist : Stamp.Bead, ink, fog ? 0.82 : this.rand.range(0.021, 0.091), this.rand.range(0.15, 0.39));
+          f.vel.copy(p).multiplyScalar(this.rand.range(0.1, 1.91)).addScaledVector(s.normal, this.rand.range(-1.3, 1.45));
+          f.stretch = fog ? 1 : 2.2;
+        }
+        break;
+      }
+      case 'spin': {
+        const a = unit(fade * 1.78), r = s.radius * (1 - 0.5 * fade ** 7), phase = 9 * t;
+        this.arc(s, r, phase, tau + 0.11, 0.26 + 0.15 * s.power, 0.16, a, ink);
+        this.arc(s, r * 1.04, phase + 3.1, tau, 0.095, 0.08, a, ink, 0.04);
+        this.arc(s, r * 0.96, phase - 2.5, tau, 0.037, 0.04, a, paper, 0.09);
+        // A second calligraphic pull runs vertically through the centre of the flat shock front.
+        s.normal.set(0.38, 0.26, 0.89).normalize(); s.dir.crossVectors(up, s.normal).normalize();
+        this.arc(s, r * 0.59, phase - 1.4, 5.42, 0.28, 0.14, a * 0.91, ink, 0.95);
+        s.normal.copy(up); s.dir.copy(right);
+        while (s.count < 86 * unit(t * 4)) {
+          p.copy(right).applyAxisAngle(up, s.count++ * 2.4);
+          this.v.copy(s.pos).addScaledVector(p, r * this.rand.range(0.84, 1.08));
+          const f = this.particle(this.v, Stamp.Bead, ink, this.rand.range(0.024, 0.106), this.rand.range(0.2, 0.49));
+          f.vel.copy(p).multiplyScalar(1.7); f.vel.y = this.rand.range(0.4, 4.2); f.gravity = 9; f.stretch = 2;
+        }
+        break;
+      }
+      case 'charge': {
+        const a = time * 4, r = 1.25 - s.power * 0.45;
+        this.arc(s, r, a, 5.73, 0.29, 0.3, 0.87, ink, 0.12);
+        this.arc(s, r * 1.08, -a, 5.5, 0.14, 0.32, 1, red, 0.16);
+        p.copy(s.pos).addScaledVector(this.horizontal, 0.42); p.y += 1.06;
+        this.glint(p, 0.58 + s.power * 0.75, pink);
+        while (s.count < s.age * 34) {
+          this.v.copy(right).applyAxisAngle(up, s.count++ * 2.4);
+          p.copy(s.pos).addScaledVector(this.v, r * 1.33); p.y += this.rand.range(0.1, 1.18);
+          const f = this.particle(p, Stamp.Brush, ink, 0.083, 0.41);
+          f.vel.copy(this.v).multiplyScalar(-r * 3); f.stretch = 3;
+        }
+        break;
+      }
+      case 'trail': {
+        const tail = Math.min(0.048, s.age * 0.5);
+        p.copy(s.pos).addScaledVector(s.dir, s.age - tail);
+        this.tangent.subVectors(this.camera!.position, p).cross(s.dir).normalize();
+        this.m.makeBasis(s.dir, this.tangent, front).scale(this.scale.set(tail * 2, 0.115, 1)).setPosition(p);
+        this.stamps!.add(this.m, ink, unit(fade * 3), Stamp.Brush);
+        break;
+      }
+      case 'tell': this.glint(s.pos, (s.color === gold ? 1.92 : 1.36) * (0.59 + t * t + Math.sin(15 * t) * 0.08), s.color); break;
+      case 'flash': this.glint(s.pos, s.radius * fade, s.color); break;
+      case 'wave': {
+        this.arc(s, s.radius * (1 - fade ** 3), s.arc, tau, 0.23, 0.055, fade * 0.78, s.color);
+        if (s.color === blue) this.arc(s, s.radius * t * 1.32, -s.arc, tau, 0.15, 0.03, fade, paper, 0.02);
+        break;
+      }
+      case 'spill': {
+        this.q.setFromAxisAngle(up, s.arc).multiply(this.roll.setFromAxisAngle(right, -Math.PI / 2));
+        const r = s.radius * (0.48 + unit(t * 17) * 0.52);
+        this.m.compose(s.pos, this.q, this.scale.set(r, r * 0.84, 1));
+        this.stamps!.add(this.m, s.color, 0.84 * fade, Stamp.Spill); break;
+      }
+      case 'dodge': {
+        const actor = this.actor(s.id);
+        if (dt && s.count < s.age * 25) {
+          s.count++;
+          const f = this.particle(s.pos, Stamp.Ghost, ink, s.power ? 1.52 : 1.35, 0.29);
+          f.pos.y += f.size * 0.48; f.stretch = s.dir.dot(this.horizontal) < 0 ? -1.17 : 1.17;
+          f.vel.copy(s.dir).multiplyScalar(-0.65); f.rotation = 0;
+          this.scatter(f.pos, f.vel, 4, 1.2, 0.067, ink, Stamp.Brush);
+        }
+        if (actor) s.pos.copy(actor.pos); else s.pos.addScaledVector(s.dir, dt * 10);
+        break;
+      }
+    }
+  }
+
+  update(dt: number, views: readonly CharacterView[], time: number) {
+    this.views = views;
+    this.trauma = unit(this.trauma - dt * 2.63);
+    this.offset.set(Math.sin(time * 105), Math.cos(time * 76) * 0.78, Math.sin(time * 61) * 0.45).multiplyScalar(0.23 * this.trauma ** 2);
+    this.perfect = unit(this.perfect - dt * 2.6); this.damage = unit(this.damage - dt * 3.5); this.finish = unit(this.finish - dt * 2.58);
+    if (!this.stamps || !this.ribbons || !this.camera) return;
+    this.stamps.mesh.count = this.ribbons.mesh.count = 0;
+    this.horizontal.copy(right).applyQuaternion(this.camera.quaternion);
+    this.vertical.copy(up).applyQuaternion(this.camera.quaternion);
+    for (let i = 0; i < this.strokes.length; i++) {
+      const s = this.strokes[i];
+      if (!s.life) continue;
+      s.age += dt;
+      if (s.age >= s.life) { s.life = 0; continue; }
+      if (s.type === 'mark' || s.type === 'charge' || s.type === 'tell') {
+        const actor = this.actor(s.id);
+        if ((actor && actor.hp <= 0) || (s.type === 'charge' && s.age > 0.1 && actor?.anim !== 'chargeWindup')) {
+          s.life = 0; continue;
+        }
+        if (actor) {
+          s.pos.copy(actor.pos); s.power = s.type === 'charge' ? actor.charge : s.power;
+          if (s.type === 'mark') s.pos.y += actor.height + 0.28;
+          if (s.type === 'tell') {
+            s.pos.y += actor.height * 0.74;
+            s.pos.addScaledVector(this.horizontal, -actor.height * 0.26);
+            this.v.subVectors(this.camera.position, s.pos).normalize(); s.pos.addScaledVector(this.v, actor.height * 0.28);
+          }
+        }
+      }
+      this.drawStroke(s, time, dt);
+    }
+    for (let i = 0; i < this.flecks.length; i++) {
+      const f = this.flecks[i]; if (!f.life) continue;
+      f.age += dt;
+      if (f.age >= f.life) { f.life = 0; continue; }
+      f.vel.y -= f.gravity * dt; f.pos.addScaledVector(f.vel, dt);
+      const fade = 1 - f.age / f.life, fog = f.tile === Stamp.Mist, ghost = f.tile === Stamp.Ghost;
+      const size = f.size * (fog ? 1.72 - fade : ghost ? 1 : 0.52 + fade * 0.48);
+      const angle = ghost || fog ? f.rotation : Math.atan2(f.vel.dot(this.vertical), f.vel.dot(this.horizontal));
+      this.billboard(f.pos, f.tile, size * f.stretch, size, angle, f.color, fog ? 0.29 * fade : ghost ? 0.38 * fade : unit(1.79 * fade));
+    }
+    this.stamps.flush(); this.ribbons.flush();
+  }
+
+  drawScreen(c: CanvasRenderingContext2D, w: number, h: number, time: number, project: ScreenProjector) {
+    for (let i = 0; i < this.strokes.length; i++) {
+      const s = this.strokes[i]; if (!s.life || s.type !== 'mark') continue;
+      const p = project(s.pos); if (!p.visible) continue;
+      const scale = 1.22 + 0.48 * Math.sin(Math.PI * unit(s.age * 4.5));
+      c.save(); c.translate(p.x, p.y - 16); c.scale(scale, scale);
+      c.globalAlpha = unit((s.life - s.age) * 4); mark(c, !!s.power); c.restore();
+    }
+    if (!this.perfect && !this.finish && !this.damage) return;
+    c.save(); c.translate(w / 2, h / 2);
+    if (this.perfect || this.damage) {
+      c.save(); c.scale(w * 0.5, h * 0.5);
+      if (!this.vignette) {
+        this.vignette = c.createRadialGradient(0, 0, 0.53, 0, 0, 1.34);
+        this.vignette.addColorStop(0, 'transparent'); this.vignette.addColorStop(1, P.ink);
+        this.redVignette = c.createRadialGradient(0, 0, 0.65, 0, 0, 1.36);
+        this.redVignette.addColorStop(0, 'rgba(180,10,10,0)'); this.redVignette.addColorStop(1, P.enemyRed);
+      }
+      c.globalAlpha = Math.max(this.perfect, this.damage * 0.72);
+      c.fillStyle = this.perfect ? this.vignette : this.redVignette!;
+      c.fillRect(-1, -1, 2, 2);
+      if (this.perfect) {
+        c.globalAlpha *= 0.85; c.scale(0.01, 0.01);
+        crescent(c, 123, 0.5 - this.perfect * 0.7, tau, 31 * this.perfect, P.ink, 120);
+      }
+      c.restore();
+    }
+    if (this.finish) {
+      const f = this.finish;
+      c.rotate(-Math.atan2(h * 0.61, w));
+      const span = Math.hypot(w, h * 0.61);
+      c.translate(-span * 0.69, 0);
+      c.globalAlpha = unit(f * 1.6);
+      finisher(c, span * 1.4 * unit(0.6 + (1 - f) * 2.5), h * 0.115 * f);
+    }
+    c.restore();
+  }
+}

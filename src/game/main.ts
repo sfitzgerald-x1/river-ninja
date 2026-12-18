@@ -31,6 +31,10 @@ chars.init(stage.scene);
 const vfx = components.createVfx();
 vfx?.attach(sim.events);
 vfx?.init(stage.scene, stage.camera);
+vfx?.setGroundSampler?.((x, z, nearY) => {
+  const g = sim.physics.groundHeight(x, z, nearY + 0.5);
+  return { y: g.y, normal: g.solid ? { x: 0, y: 1, z: 0 } : sim.physics.terrain.normal(x, z) };
+});
 const hud = components.createHud();
 hud?.attach(sim.events);
 const post = components.createPost();
@@ -97,7 +101,7 @@ const loop = new Loop({
     const ctx = stage.beginOverlay();
     vfx?.drawScreen(ctx, stage.width, stage.height, t, stage.project);
     hud?.draw(ctx, stage.width, stage.height, t, stage.project);
-    if (paused) {
+    if (paused && !hud) {
       ctx.fillStyle = 'rgba(242,238,228,0.6)';
       ctx.fillRect(0, 0, stage.width, stage.height);
       ctx.fillStyle = '#151515';
