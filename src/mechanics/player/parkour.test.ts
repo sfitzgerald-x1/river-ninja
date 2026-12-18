@@ -64,6 +64,25 @@ describe('walls', () => {
     expect(r.events('wallContact').length).toBeGreaterThanOrEqual(1);
   });
 
+  it('a wall jump off a wall run keeps the tangential speed and pushes off along the normal', () => {
+    const r = rig({ x: 38, y: 0, z: 58 });
+    let jumped = false;
+    expect(
+      r.until(() => r.p.motor.mode === 'wallRun' && r.p.motor.modeTime > 0.4, () => {
+        const j = !jumped && r.p.pos.z > 66 && r.p.motor.grounded;
+        if (j) jumped = true;
+        return { down: ['forward', 'sprint'], yaw: -0.3, pressed: j ? ['jump'] : [] };
+      }, 200),
+    ).toBeGreaterThan(0);
+    const along = r.p.vel.z;
+    expect(along).toBeGreaterThan(MOVE.wallRunSpeed - 0.01);
+    r.step({ down: ['forward', 'jump'], pressed: ['jump'], yaw: -0.3 });
+    expect(r.events('jump').at(-1)?.kind).toBe('wall');
+    expect(r.p.vel.z).toBeCloseTo(along, 1); // tangential kept
+    expect(r.p.vel.x).toBeGreaterThan(MOVE.wallJumpAway - 0.5); // away from the wall (+X), less one step of air steering
+    expect(r.p.vel.y).toBeGreaterThan(MOVE.wallJumpUp - 1);
+  });
+
   it('wall run up + ledge grab + mantle tops the 5 m wall from the ground', () => {
     const r = rig({ x: 39, y: 0, z: 85 }, { yaw: EAST });
     const modes = new Set<MotorMode>();
@@ -115,7 +134,7 @@ describe('climbing + ledges', () => {
 
   it('4-way climbing: A / D move sideways as seen facing the wall, S climbs down', () => {
     const r = rig({ x: 15, y: 0, z: 78 });
-    r.until(() => r.p.motor.mode === 'climb', { down: ['forward'], move: { x: 0, y: 0.3 } }, 120);
+    expect(r.until(() => r.p.motor.mode === 'climb', { down: ['forward'] }, 120)).toBeGreaterThan(0);
     r.run(30, { move: { x: 0, y: 1 } });
     const p0 = { ...r.p.pos };
     r.run(30, { move: { x: 1, y: 0 } }); // D: facing +Z, "right" is −X
@@ -148,7 +167,7 @@ describe('climbing + ledges', () => {
 
   it('climb leap ends in a ledge hang under the 6 m ledge; W mantles onto it', () => {
     const r = rig({ x: 0, y: 0, z: 78 });
-    r.until(() => r.p.motor.mode === 'climb', { down: ['forward'], move: { x: 0, y: 0.3 } }, 120);
+    expect(r.until(() => r.p.motor.mode === 'climb', { down: ['forward'] }, 120)).toBeGreaterThan(0);
     r.until(() => r.p.pos.y > 3.3, { move: { x: 0, y: 1 } }, 200);
     r.run(2);
     r.step({ down: ['jump'], pressed: ['jump'] }); // leap (default up)
@@ -192,10 +211,11 @@ describe('vault + slide', () => {
       return { down: ['forward'] };
     }, 30);
     expect(vaulted).toBe(true);
-    r.run(6, { down: ['forward'] });
-    expect(r.p.pos.z).toBeGreaterThan(20.6);
+    // sampled on the exit step itself
+    expect(r.p.motor.mode).toBe('ground');
     expect(r.p.body.speedXZ()).toBeGreaterThanOrEqual(0.8 * entry);
     expect(r.p.motor.grounded).toBe(true);
+    expect(r.p.pos.z).toBeGreaterThan(20.6);
   });
 
   it('slides through the 1.1 m tunnel (x 14…24, z 88…92) and cannot stand up inside it', () => {
@@ -235,11 +255,17 @@ describe('flow run', () => {
     };
     let phase = 0;
     let jumpedAt = -1;
+    let seenJumps = 0;
+    const recordJumps = () => {
+      const js = r.events('jump');
+      for (; seenJumps < js.length; seenJumps++) note(`jump:${js[seenJumps].kind}`);
+    };
     const done = r.until(
       () => phase === 4 && r.p.motor.grounded && r.p.pos.y > 4.9,
       (i) => {
         const m = r.p.motor;
         const a = r.p.view().anim;
+        recordJumps();
         if (a === 'vault' || a === 'wallRun' || a === 'ledgeHang' || a === 'mantle' || a === 'sprint') note(a);
         if (phase === 0) {
           if (r.p.pos.z > 21) phase = 1;
@@ -255,13 +281,9 @@ describe('flow run', () => {
         if (phase === 2) {
           const aim = yawOf({ x: 33.5 - r.p.pos.x, y: 0, z: 74 - r.p.pos.z }); // a shallow line onto the wall's east face
           const jump = r.p.pos.z > 67 && m.grounded && jumpedAt < 0;
-          if (jump) {
-            jumpedAt = i;
-            note('jump');
-          }
+          if (jump) jumpedAt = i;
           if (m.mode === 'wallRun' && m.modeTime > 0.5) {
             phase = 3;
-            note('wallJump');
             return { down: ['forward', 'jump'], pressed: ['jump'], yaw: aim };
           }
           return { down: ['forward', 'sprint'], yaw: aim, pressed: jump ? ['jump'] : [] };
@@ -273,14 +295,16 @@ describe('flow run', () => {
       },
       1200,
     );
-    const t = (r.sim.time).toFixed(2);
+    recordJumps();
+    const t = r.sim.time.toFixed(2);
     expect(done, `flow run did not finish (sequence ${seen.join(' → ')})`).toBeGreaterThan(0);
-    const order = ['sprint', 'vault', 'jump', 'wallRun', 'wallJump', 'ledgeHang', 'mantle'];
+    expect(jumpedAt).toBeGreaterThan(0);
+    // emitted jump kinds and anims, in order (other entries may interleave)
+    const order = ['sprint', 'vault', 'jump:ground', 'wallRun', 'jump:wall', 'ledgeHang', 'mantle'];
     let k = 0;
     for (const s of seen) if (s === order[k]) k++;
     expect(k, `sequence ${seen.join(' → ')} at t=${t}s`).toBe(order.length);
     expect(r.events('jump').some((e) => e.kind === 'wall')).toBe(true);
     expect(r.sim.time).toBeLessThan(12);
-    console.info(`flow run: ${seen.join(' → ')} in ${t} s of sim time`);
   });
 });

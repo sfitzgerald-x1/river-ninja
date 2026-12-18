@@ -16,11 +16,6 @@ import { deliverHit, makeHit } from '../../mechanics/shared/damage';
 import { TrainingDummy } from '../../mechanics/shared/testing/stubs';
 import { FEEL, MOVE, PLAYER } from '../../mechanics/shared/tuning';
 
-// Headless browsers reject pointer lock on the first click (core Input does not catch the promise): ignore that one.
-window.addEventListener('unhandledrejection', (e) => {
-  if ((e.reason as { name?: string } | null)?.name === 'WrongDocumentError') e.preventDefault();
-});
-
 const stage = createStage();
 const level = makeTestLevel();
 const sim = new Sim(level);
@@ -62,6 +57,7 @@ const FEATURES: { name: string; pos: Vec3; yaw: number }[] = [
 let featureIdx = 0;
 let pending: 'teleport' | 'respawn' | null = null;
 window.addEventListener('keydown', (e) => {
+  if (e.repeat || !player.alive()) return; // no auto-repeat; dead: wait for the respawn
   if (e.code === 'KeyT') pending = 'teleport';
   if (e.code === 'KeyG') pending = 'respawn';
 });
@@ -106,7 +102,7 @@ pocOverlay('Movement & Parkour', [
   'Run or jump into walls to wall-run (along or up) · move into blue-edged faces to climb (W/S/A/D on the wall)',
   'Ledges: grabbed automatically, W or Space mantles, S + Space jumps away · low walls vault at speed',
   'F1: debug HUD · T: teleport to the next feature · G: respawn at start · H or `: hide this panel',
-  'Scripted demos: add ?demo=wallrun, climb, vault or slide to the URL (&pause=wallRun:0.3 freezes on that anim)',
+  'Scripted demos: add ?demo=wallrun, climb, vault or slide to the URL; &amp;pause=&lt;anim&gt;[:seconds] (e.g. &amp;pause=wallRun:0.4) freezes once that anim has played that long',
   'The red dummies near the start swing at you (watch for the red ring): dodge through for a perfect dodge',
 ]);
 
@@ -194,8 +190,8 @@ const DEMOS: Record<string, Demo> = {
     },
   },
 };
-const demo = demoName ? DEMOS[demoName] : undefined;
-/** `&pause=<anim>[:seconds]` freezes the sim once the player's anim has played that long (deterministic screenshots). */
+const demo = demoName && Object.hasOwn(DEMOS, demoName) ? DEMOS[demoName] : undefined;
+/** `&amp;pause=&lt;anim&gt;[:seconds]` freezes the sim once the player's anim has played that long (deterministic screenshots). */
 const pauseSpec = new URLSearchParams(location.search).get('pause');
 const [pauseAnim, pauseAfter] = pauseSpec ? [pauseSpec.split(':')[0], Number(pauseSpec.split(':')[1] ?? 0.2)] : [null, 0];
 if (demo) {
@@ -208,9 +204,10 @@ const loop = new Loop({
     const i = input.sample(dt);
     if (demo) {
       demo.drive(i);
-      cam.yaw = dampAngle(cam.yaw, demoName === 'wallrun' ? -0.9 : i.cameraYaw, 3, FIXED_DT); // wall run: watch from the side
+      cam.yaw = dampAngle(cam.yaw, demoName === 'wallrun' ? -0.9 : i.cameraYaw, 3, FIXED_DT); // wallrun: camera swings out to watch from the side
     }
     if (i.pressed.debug) debug = !debug;
+    if (!player.alive()) pending = null;
     if (pending === 'teleport') {
       featureIdx = (featureIdx + 1) % FEATURES.length;
       const f = FEATURES[featureIdx];

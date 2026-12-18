@@ -9,7 +9,7 @@ import type { StealthProfile } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
 import { MOVE, PLAYER, PLAYER_ID, STEALTH } from '../shared/tuning';
-import { BODY_R, Motor } from './motor';
+import { Motor } from './motor';
 
 export class Player implements PlayerActor {
   readonly id: number;
@@ -33,6 +33,11 @@ export class Player implements PlayerActor {
   constructor(opts: PlayerOptions) {
     this.id = opts.id ?? PLAYER_ID;
     this.body = new Motor(this.id, opts.spawn, opts.yaw ?? 0);
+    // bodies are solid to each other (shared/separation.ts): applied inside every free-moving collision move, with the
+    // velocity the mode has just set, so running at a body stops at it; a dodge passes through
+    this.body.beforeMove = (ctx, body, grounded) => {
+      if (this.alive()) applySeparation(ctx, this, body, grounded);
+    };
     this.respawnPoint = { ...opts.spawn };
     this.combat = opts.combat ?? noCombat();
   }
@@ -94,8 +99,9 @@ export class Player implements PlayerActor {
     ctx.events.emit('playerRespawn', { pos: { ...this.body.pos } });
   }
 
-  /** Teleport without healing or events (POC T key). */
+  /** Teleport without healing or events (POC T key). Ignored while dead (use respawn). */
   teleport(pos: Vec3, ctx: SimContext, yaw?: number): void {
+    if (!this.alive()) return;
     this.body.reset(pos, ctx.physics, yaw);
     this.clearCombatState();
   }
@@ -148,28 +154,32 @@ export class Player implements PlayerActor {
     this.checkpoints(ctx);
     // 2. combat decides (not consulted while hurt: the directive is FREE)
     const d = (this.directive = m.mode === 'hurt' ? FREE : this.combat.update(ctx, this, m));
-    // 3. motor (bodies are solid to each other: separation push first, in the free-moving modes)
-    if (m.mode === 'ground' || m.mode === 'air' || m.mode === 'slide' || m.mode === 'hurt') {
-      applySeparation(ctx, this, { pos: m.pos, radius: BODY_R, height: m.height }, m.grounded);
-    }
+    // 3. motor
     const res = m.step(ctx, ctx.input, d);
     if (res.dodgeStarted) {
       this.directive = FREE; // the dodge cancels the combat action: its anim / invulnerability / noise must not linger
       this.combat.interrupt('dodge');
     } else if (res.modeChanged && !canAttackIn(m.mode) && !['hurt', 'dead'].includes(m.mode as string)) {
       this.combat.interrupt('parkour');
+      // the cancelled action is gone for the rest of this step too; only the lock-on survives
+      const keep: MotorDirective = { ...FREE };
+      if (d.targetId !== undefined) keep.targetId = d.targetId;
+      if (d.faceYaw !== undefined) keep.faceYaw = d.faceYaw;
+      this.directive = keep;
     }
-    // hazards: −1 pip, back to the last safe ground (dead only at 0 HP)
+    // hazards: −1 pip (not during the mercy window), back to safe ground (dead only at 0 HP)
     const b = m.bounds();
     if (ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(b, 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2) {
-      const r = this.health.damage(PLAYER.hazardDamage, PLAYER.hurtInvuln);
-      this.regenT = 0;
-      ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
-      if (r.killed) {
-        this.die(ctx);
-        return;
+      if (this.health.invuln <= 0) {
+        const r = this.health.damage(PLAYER.hazardDamage, PLAYER.hurtInvuln);
+        this.regenT = 0;
+        ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
+        if (r.killed) {
+          this.die(ctx);
+          return;
+        }
       }
-      m.reset(m.lastSafe, ctx.physics);
+      this.returnToSafeGround(ctx);
       this.clearCombatState();
       this.combat.interrupt('hurt');
       return;
@@ -178,6 +188,16 @@ export class Player implements PlayerActor {
     const dd = this.directive;
     this.hidden = m.sneaking && ctx.physics.inZone(b, 'grass') && !dd.anim;
     this.noise = Math.max(this.moveNoise(res.landImpact), dd.noise ?? 0);
+  }
+
+  /** Last safe ground, else the last checkpoint, else the level spawn — each re-validated where it actually lands. */
+  private returnToSafeGround(ctx: SimContext): void {
+    const m = this.body;
+    const cands = [{ ...m.lastSafe }, { ...this.respawnPoint }, { ...ctx.level.spawns.player }];
+    for (const c of cands) {
+      m.reset(c, ctx.physics);
+      if (m.isSafeSpot(m.pos)) return;
+    }
   }
 
   private moveNoise(landImpact: number): number {

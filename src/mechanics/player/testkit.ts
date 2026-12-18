@@ -1,5 +1,5 @@
 // Test helpers for the player module (not used by game code).
-import type { Action, GameEvents, InputState } from '../../core/contract';
+import type { Action, GameEvents, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
@@ -43,8 +43,10 @@ export interface Rig {
   events<K extends keyof GameEvents>(k: K): GameEvents[K][];
 }
 
-export function rig(spawn: Vec3, opts: { yaw?: number; combat?: PlayerCombatModule; settle?: number } = {}): Rig {
-  const sim = new Sim(makeTestLevel());
+export function rig(spawn: Vec3, opts: { yaw?: number; combat?: PlayerCombatModule; settle?: number; level?: (l: Level) => void } = {}): Rig {
+  const level = makeTestLevel();
+  opts.level?.(level);
+  const sim = new Sim(level);
   const log: EventLog = [];
   sim.events.onAny((t, p) => log.push([t, p]));
   const p = createPlayer({ spawn, yaw: opts.yaw ?? 0, combat: opts.combat });

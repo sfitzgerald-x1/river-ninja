@@ -149,7 +149,8 @@ describe('player seam (shared.test.ts reference, against createPlayer)', () => {
     for (let i = 0; i < 4; i++) sim.step(scriptedInput(['forward']), FIXED_DT);
     expect(p.motor).toMatchObject({ mode: 'dodge', dodgeInvulnerable: true, height: CROUCH_HEIGHT });
     p.respawn(AT(-15, 0, 0.05), sim.context(emptyInput(), FIXED_DT));
-    expect(p.motor).toMatchObject({ mode: 'air', dodgeInvulnerable: false, height: BODY_SIZE.player.height });
+    // ground support is resolved on respawn (S-reset): a first-tick Space / Shift is a ground action
+    expect(p.motor).toMatchObject({ mode: 'ground', grounded: true, dodgeInvulnerable: false, height: BODY_SIZE.player.height });
     expect(p.view().invulnerable).toBe(false);
     expect(p.hp()).toBe(PLAYER.maxHp);
     for (let i = 0; i < 5; i++) sim.step(emptyInput(), FIXED_DT);
@@ -227,7 +228,7 @@ describe('receiveHit flow + health', () => {
     r.until(() => r.events('playerRespawn').length > 0, {}, 200);
     expect(r.p.hp()).toBe(PLAYER.maxHp);
     expect(Math.hypot(r.p.pos.x, r.p.pos.z)).toBeLessThan(0.01);
-    expect(r.p.motor.mode).toBe('air');
+    expect(r.p.motor.mode).toBe('ground');
   });
 
   it('regenerates one pip per regenInterval after regenDelay without damage', () => {
@@ -239,47 +240,68 @@ describe('receiveHit flow + health', () => {
     expect(r.p.hp()).toBe(PLAYER.maxHp);
   });
 
-  it('a killVolume costs a pip and returns the player to safe ground; at 1 HP it kills', () => {
-    const r = setup();
-    // the test range's kill volume lies under the terrain; add one on the meadow and walk into it
-    r.sim.level.zones.push({ id: 999, kind: 'killVolume', box: box3(-20, -1, 4, -10, 1, 8) });
-    r.until(() => r.events('playerDamaged').length > 0, { down: ['forward'] }, 120);
+  // B1: the return point keeps a margin from the hazard; the mercy window protects; nothing re-damages
+  const POOL = box3(-24, -4, 44, -12, -0.4, 56); // the test stream's 'deepWater' pool
+  const overlapsPool = (b: ReturnType<typeof box3>) => b.min.x < POOL.max.x && b.max.x > POOL.min.x && b.min.y < POOL.max.y && b.max.y > POOL.min.y && b.min.z < POOL.max.z && b.max.z > POOL.min.z;
+  it('B1: walking into the deep pool costs one pip and returns to safe ground outside the pool margin; no further damage', () => {
+    const r = moveRig({ x: -18, y: 0, z: 36 });
+    r.until(() => r.events('playerDamaged').length > 0, { down: ['forward'] }, 400);
     expect(r.p.hp()).toBe(PLAYER.maxHp - 1);
-    expect(r.p.pos.z).toBeLessThan(4);
-    expect(Math.hypot(r.p.pos.x + 15, r.p.pos.z - 3)).toBeLessThan(1.2);
-    // at 1 HP the hazard kills
+    const back = { ...r.p.pos };
+    expect(r.p.body.isSafeSpot(back)).toBe(true);
+    expect(back.z).toBeLessThan(POOL.min.z - 0.35 - 0.5 + 0.01);
+    for (let i = 0; i < Math.ceil((PLAYER.hurtInvuln + 1) / FIXED_DT); i++) {
+      r.step();
+      expect(overlapsPool(r.p.bounds())).toBe(false);
+    }
+    expect(r.events('playerDamaged')).toHaveLength(1);
+    expect(r.p.hp()).toBe(PLAYER.maxHp - 1);
+  });
+
+  it('B1: when the only recent ground is a 0.6 m rock beside the pool, the return falls back to a valid spot', () => {
+    const r = moveRig({ x: -11.6, y: -0.8, z: 50 }, { level: (l) => l.solids.push({ id: 990, box: box3(-11.95, -1.4, 49.6, -11.25, -0.8, 50.4), material: 'rock', tag: 'rock' }) });
+    expect(r.p.pos.y).toBeCloseTo(-0.8, 1);
+    expect(r.p.body.isSafeSpot(r.p.pos)).toBe(false); // deep river around it, and inside the pool margin
+    r.until(() => r.events('playerDamaged').length > 0, { down: ['right'] }, 120); // camera yaw 0: right = −X, into the pool
+    expect(r.events('playerDamaged')).toHaveLength(1);
+    expect(r.p.body.isSafeSpot(r.p.pos)).toBe(true);
+    expect(Math.hypot(r.p.pos.x - r.sim.level.spawns.player.x, r.p.pos.z - r.sim.level.spawns.player.z)).toBeLessThan(0.1);
+    for (let i = 0; i < Math.ceil((PLAYER.hurtInvuln + 1) / FIXED_DT); i++) r.step();
+    expect(r.events('playerDamaged')).toHaveLength(1);
+  });
+
+  it('hazards respect the mercy window and kill only at 0 HP', () => {
+    const r = moveRig({ x: -18, y: 0, z: 36 });
     r.p.health.hp = 1;
-    r.p.health.invuln = 0;
-    r.p.pos.x = -15;
-    r.p.pos.y = 0.01;
-    r.p.pos.z = 6;
-    r.step();
+    r.until(() => !r.p.alive(), { down: ['forward'] }, 400);
     expect(r.p.alive()).toBe(false);
     expect(r.events('playerDied')).toHaveLength(1);
   });
 });
 
 describe('bodies', () => {
-  it('is solid against a dummy (separation) but rolls straight through it with a dodge', () => {
+  it('sprinting at a dummy from 6 m never gets past it (hard separation)', () => {
     const r = moveRig({ x: -15, y: 0, z: 0 });
-    const d = new TrainingDummy({ id: 50, pos: AT(-15, 4) });
+    const d = new TrainingDummy({ id: 50, pos: AT(-15, 6) });
     r.sim.add(d);
     r.run(5);
-    let minDist = Infinity;
-    r.run(60, { down: ['forward'] }); // walk into it
-    for (let i = 0; i < 20; i++) {
-      r.step({ down: ['forward'] });
-      minDist = Math.min(minDist, Math.hypot(r.p.pos.x - d.pos.x, r.p.pos.z - d.pos.z));
+    let maxZ = -Infinity;
+    for (let i = 0; i < 120; i++) {
+      r.step({ down: ['forward', 'sprint'] });
+      maxZ = Math.max(maxZ, r.p.pos.z);
+      expect(r.p.pos.z).toBeLessThan(d.pos.z);
     }
-    expect(minDist).toBeGreaterThan(0.5);
-    // back off, then roll through
-    r.run(40, { down: ['back'] });
-    r.run(10);
-    const zStart = r.p.pos.z;
+    expect(Math.hypot(r.p.pos.x - d.pos.x, r.p.pos.z - d.pos.z)).toBeGreaterThan(0.6);
+    expect(maxZ).toBeGreaterThan(d.pos.z - 1.2); // it did reach the dummy
+  });
+  it('a dodge roll passes through a dummy and ends on the far side', () => {
+    const r = moveRig({ x: -15, y: 0, z: 0 });
+    const d = new TrainingDummy({ id: 50, pos: AT(-15, 6) });
+    r.sim.add(d);
+    r.until(() => r.p.pos.z > 3.6, { down: ['forward'], move: { x: 0, y: 0.4 } }, 200); // the i-frames (≈ 2.9 m of roll) must carry it into the dummy
     r.step({ down: ['forward'], pressed: ['dodge'] });
     r.until(() => r.p.motor.mode !== 'dodge', { down: ['forward'] }, 60);
-    expect(r.p.pos.z).toBeGreaterThan(d.pos.z + 0.5);
-    expect(r.p.pos.z - zStart).toBeGreaterThan(3.4);
+    expect(r.p.pos.z).toBeGreaterThan(d.pos.z + 0.6);
   });
 });
 
