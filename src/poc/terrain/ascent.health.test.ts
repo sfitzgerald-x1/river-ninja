@@ -10,7 +10,7 @@ import { Sim } from '../../core/sim';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { ASCENT } from '../../world/ascent/layout';
 import { escapeAnalysis, LANDFORM_INFO, type FlowPoint } from '../../world/landforms';
-import { buildAscentPreview } from '../../world/relief';
+import { buildAscentPreview, riverSide } from '../../world/relief';
 import { driveFlow } from './flowDriver';
 
 vi.setConfig({ testTimeout: 300_000 });
@@ -105,6 +105,23 @@ describe('the ascent relief with the real player (preview, seed 1)', () => {
         points: [{ x: sx, z: sz }, { x: fcx + n.x * (half + 1.6), z: fcz + n.z * (half + 1.6) }, { x: fcx, z: fcz, move: 'jumpUp' }, { x: o.ledge.x, z: o.ledge.z, move: 'jumpUp' }],
       });
     }
+    // CUT 1: the A1 river side — over the stones, up the step and the ledge, drop into the camp
+    const rs = riverSide(ASCENT);
+    if (rs) {
+      const a1 = ASCENT.stops.find((q) => q.boss)!;
+      lines.push({
+        name: 'the A1 river side: stones → step → ledge → drop into the camp',
+        kind: 'river-side',
+        points: [
+          { x: rs.cx + rs.hw + 5, z: rs.z },
+          { x: rs.cx + rs.hw + 1.5, z: rs.z },
+          ...[...rs.stones].sort((p1, p2) => p2.x - p1.x).map((st) => ({ x: st.x, z: st.z, move: 'jumpUp' as const })),
+          { x: (rs.step.x0 + rs.step.x1) / 2, z: rs.z, move: 'jumpUp' as const },
+          { x: (rs.ledge.x0 + rs.ledge.x1) / 2, z: rs.z, move: 'jumpUp' as const },
+          { x: a1.pad!.x1 - 4, z: rs.z },
+        ],
+      });
+    }
     const ok: string[] = [];
     const failed: string[] = [];
     const kinds = new Set<string>();
@@ -121,6 +138,7 @@ describe('the ascent relief with the real player (preview, seed 1)', () => {
     expect(kinds.has('tor')).toBe(true);
     expect(kinds.has('cut')).toBe(true);
     if (preview.info.openers.length) expect(kinds.has('opener')).toBe(true);
+    if (rs) expect(kinds.has('river-side'), 'the A1 river side line').toBe(true);
   });
 
   it('≥ 40 real-actor escapes from floors and drops: the player follows the grid way out', () => {

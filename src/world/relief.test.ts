@@ -6,7 +6,7 @@ import { siteRectDistance } from './sites';
 import { ASCENT } from './ascent/layout';
 import { BENCH } from './bench';
 import { escapeAnalysis, LANDFORM_INFO, SLOPE_BANDS, terrainMetrics } from './landforms';
-import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, viewAxis, VIEW_LANE, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings } from './relief';
+import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, riverSide, viewAxis, VIEW_LANE, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings } from './relief';
 import { validateLevel } from './validate';
 import { RiverIndex } from './water';
 
@@ -89,6 +89,23 @@ describe('the ascent relief', () => {
       OPENERS.set(seed, p.info.openers.map((o) => `${o.name} [face ${Math.max(o.face.x1 - o.face.x0, o.face.z1 - o.face.z0).toFixed(1)} × ${(o.face.top - o.face.ground).toFixed(1)} m at (${((o.face.x0 + o.face.x1) / 2).toFixed(0)}, ${((o.face.z0 + o.face.z1) / 2).toFixed(0)}), ledge (${o.ledge.x.toFixed(0)}, ${o.ledge.z.toFixed(0)}) +${o.aboveSquad.toFixed(1)} m]`).join(' · ') + ` · falls ${p.info.fallWork.map((f) => `(${f.x.toFixed(0)}, ${f.z.toFixed(0)}) ${f.drop.toFixed(1)} m: ${f.pieces} rocks${f.climb ? ', climb' : ''}`).join(' · ')}`);
       // (≥ 1 on the always-on seeds; on some RN_BENCH seeds every squad sits in a cut or by a seal: reported, not failed)
       if (seed <= 3) expect(p.info.openers.length, 'openers').toBeGreaterThanOrEqual(1);
+      // cut 1: the A1 RIVER SIDE — stones ≤ 4.4 m apart over wading water (≤ 0.6 m), no hazard within 3 m, a rock step
+      // ≤ 2.2 m over the last stone, the bank ledge 2.5–3 m over the camp floor
+      {
+        const rs = riverSide(ASCENT)!;
+        expect(rs, 'river side').toBeTruthy();
+        expect(rs.stones.length).toBeGreaterThanOrEqual(2);
+        for (let k = 0; k + 1 < rs.stones.length; k++) expect(Math.abs(rs.stones[k].x - rs.stones[k + 1].x)).toBeLessThanOrEqual(4.4);
+        for (const st of rs.stones) expect(rs.surfaceY - hf.height(st.x, st.z), `water at the stone (${st.x.toFixed(1)}, ${st.z})`).toBeLessThanOrEqual(0.6);
+        const hz = lv.zones.filter((zn) => zn.kind === 'deepWater');
+        expect(hz.some((zn) => zn.box.max.x > rs.cx - rs.hw - 3 && zn.box.min.x < rs.cx + rs.hw + 3 && zn.box.max.z > rs.z - 3 && zn.box.min.z < rs.z + 3)).toBe(false);
+        const a1 = ASCENT.stops.find((q) => q.boss)!;
+        expect(rs.ledge.top - a1.y).toBeGreaterThanOrEqual(2.5);
+        expect(rs.ledge.top - a1.y).toBeLessThanOrEqual(3);
+        expect(rs.step.top - rs.stones[rs.stones.length - 1].top).toBeLessThanOrEqual(2.2);
+        expect(rs.ledge.top - rs.step.top).toBeLessThanOrEqual(2.2);
+        expect(lv.solids.some((so) => so.tag === 'grab' && Math.abs(so.box.max.y - rs.ledge.top) < 0.01 && so.box.min.x <= rs.ledge.x0 + 0.01), 'the ledge').toBe(true);
+      }
       // cut 1: the island's wading shelf (0.5 m deep from r to r + 3, then a clean step ≥ 0.5 m within 1 m), and the
       // stepping stones' line over wading water (≤ 0.6 m deep within 3 m of it): never a swim / wade hand-over
       for (let a = 0; a < Math.PI * 2; a += Math.PI / 12) {

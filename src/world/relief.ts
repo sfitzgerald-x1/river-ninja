@@ -1387,6 +1387,20 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
           H[i] = s.y;
         });
   }
+  // the A1 river side: a wading riffle (0.5 m) within 4 m of the stone line (the ledge over the camp is a rock: the
+  // strip between the camp and the water is one grid cell)
+  {
+    const rs = riverSide(layout);
+    if (rs) {
+      tc.forEachIn(rectXZ(rs.cx - rs.hw - 1, rs.z - 5, rs.cx + rs.hw + 1, rs.z + 5), (i, x, z) => {
+        if (Math.abs(x - rs.cx) > rs.hw + 0.5) return;
+        const w = 1 - smoothstep(4, 5, Math.abs(z - rs.z));
+        if (w <= 0) return;
+        const target = rs.surfaceY - 0.5;
+        if (H[i] < target) H[i] = H[i] + (target - H[i]) * w;
+      });
+    }
+  }
   // the pond's stand-in record: chords along x (the structures coder owns the real record: flow 0)
   const pts: { x: number; y: number }[] = [];
   const widths: number[] = [];
@@ -1954,6 +1968,20 @@ export function buildAscentPreview(layout: AscentLayout, seed = 1, opts: { landf
       return sY !== null && (sY <= footY + 0.5 || sY - b.hf.height(x, z) > 3);
     };
     for (const box of deepWaterBoxes(water.river, b.hf, bounds, (x, z) => Math.hypot(x - p.x, z - p.z) < 14 && inPool(x, z))) b.zone('deepWater', box, 'plunge-pool');
+  }
+  // the A1 river side's stones and step (stand-ins: the structures coder places the real ones at these points)
+  const rsd = riverSide(layout);
+  if (rsd) {
+    for (const st of rsd.stones) {
+      const r = b.terrainRange(rectXZ(st.x - st.w / 2, st.z - st.w / 2, st.x + st.w / 2, st.z + st.w / 2));
+      b.solid(box3(st.x - st.w / 2, r.min - 0.4, st.z - st.w / 2, st.x + st.w / 2, st.top, st.z + st.w / 2), 'rock', { tag: 'stepping-stone' });
+    }
+    const S = rsd.step;
+    const r = b.terrainRange(rectXZ(S.x0, S.z0, S.x1, S.z1));
+    b.solid(box3(S.x0, r.min - 0.4, S.z0, S.x1, S.top, S.z1), 'rock', { tag: 'rock' });
+    const Lg = rsd.ledge;
+    const rl = b.terrainRange(rectXZ(Lg.x0, Lg.z0, Lg.x1, Lg.z1));
+    b.solid(box3(Lg.x0, rl.min - 0.4, Lg.z0, Lg.x1, Lg.top, Lg.z1), 'rock', { tag: 'grab' });
   }
   ascentReliefSolids(b, info, water, new Rng(seed * 31 + 7), sites);
   // the seals' stand-ins, closed (the structures coder builds the real doors at the same points: SEAL_AT)
@@ -2687,6 +2715,56 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     out.push({ arena: A.id, crossed: !!crossAt, crossAt, trail, margin, lineAt, lowAt, lowKind, reached: q.length, mask: seen });
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------------------------- the A1 river side
+export interface RiverSide {
+  /** The crossing's line (z), the river's centre and half-width there, its surface. */
+  z: number;
+  cx: number;
+  hw: number;
+  surfaceY: number;
+  /** Stepping stones (centre x, z, top y, side): ≤ 3.4 m apart, 1.4 m wide, 0.35 m over the water. */
+  stones: { x: number; z: number; top: number; w: number }[];
+  /** The rock step on the camp bank's foot (top 1.6–1.9 m over the last stone) and the bank ledge above the camp. */
+  step: { x0: number; z0: number; x1: number; z1: number; top: number };
+  ledge: { x0: number; z0: number; x1: number; z1: number; top: number };
+}
+/**
+ * The Bandit King's camp OPEN TO THE RIVER on its east (cut 1, the user's "parkour stepping stone path that helps you
+ * over the wall"): a stone line over a wading riffle 6 m inside the camp's north edge, a rock step at the camp bank's
+ * foot, a rock ledge 2.7 m over the camp floor to drop in from. The riffle is carved by `ascentWater`; the stones, the
+ * step and the ledge are the structures coder's to place (the preview places stand-ins).
+ */
+export function riverSide(layout: AscentLayout): RiverSide | null {
+  const a1 = layout.stops.find((s) => s.boss && s.pad);
+  if (!a1 || !a1.pad) return null;
+  const P = a1.pad;
+  const z = P.z1 - 6;
+  const { points } = layoutRiver(layout);
+  let cx = NaN;
+  let sY = NaN;
+  for (let k = 0; k + 1 < points.length; k++) {
+    const a = points[k];
+    const b = points[k + 1];
+    if ((a.z - z) * (b.z - z) <= 0 && Math.abs(b.z - a.z) > 1e-6) {
+      const t = (z - a.z) / (b.z - a.z);
+      const x = a.x + (b.x - a.x) * t;
+      if (x > P.x1 && (Number.isNaN(cx) || x < cx)) {
+        cx = x;
+        sY = a.y + (b.y - a.y) * t;
+      }
+    }
+  }
+  if (Number.isNaN(cx)) return null;
+  const hw = layout.river.width / 2;
+  const west = cx - hw; // the camp-side water's edge
+  if (west - P.x1 < 1.5) return null;
+  const stones: RiverSide['stones'] = [];
+  for (let x = cx + hw - 0.6; x > west + 1.2; x -= 3.2) stones.push({ x, z, top: sY + 0.35, w: 1.4 });
+  const step = { x0: west - 0.2, z0: z - 1.2, x1: west + 1.3, z1: z + 1.2, top: sY + 0.35 + 1.7 };
+  const ledge = { x0: P.x1 + 0.4, z0: z - 3, x1: west - 0.2, z1: z + 3, top: a1.y + 2.7 };
+  return { z, cx, hw, surfaceY: sY, stones, step, ledge };
 }
 
 // ---------------------------------------------------------------------------------------------- the spawn frame
