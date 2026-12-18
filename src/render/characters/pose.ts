@@ -966,7 +966,7 @@ export class Rig {
         }
       }
     }
-    this.silks?.advance(this, v, this.contacts, clothDt);
+    this.silks?.advance(this, v, this.contacts, dt, clothDt);
     if (this.king && a !== 'dead') this.king.update(v, this, this.contacts, dt);
     if (cling || (a === 'wallJump' && this.clingYaw !== undefined)) this.kick(v);
     const roll = this.motion?.rolling || a === 'dodge';

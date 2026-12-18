@@ -189,7 +189,7 @@ class ActorInk {
     if (!this.root.visible) return;
     this.rig.pose(v, dt, clothDt);
     if (floating) this.wash.updraft.value.x = this.rig.silks!.wind;
-    this.pelt?.update(this.rig, v, clothDt, time);
+    this.pelt?.update(this.rig, v, dt, time, clothDt);
     this.root.position.copy(v.pos);
     this.root.rotation.y = this.rig.yaw;
     const solid = fallen ? 1 : v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;

@@ -210,6 +210,48 @@ describe('3D character renderer', () => {
       renderer.dispose();
     }
   });
+  it('keeps Empress breathing and wrist sway on elapsed time but defers sleeve springs across a pause', async () => {
+    const renderer = new InkCharacterRenderer();
+    renderer.init(new T.Scene());
+    await renderer.ready;
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'dragonEmpress', anim: 'cast', grounded: false };
+    const spy = vi.spyOn(Rig.prototype, 'pose');
+    try {
+      let elapsed = 0;
+      for (const dt of [0.1, 0, FIXED_DT]) {
+        renderer.sync([v], dt, (elapsed += dt));
+        const rig = spy.mock.instances[0] as unknown as Rig;
+        expect(rig.parts.hips.matrixWorld.elements[13]).toBeCloseTo(0.878 + 0.008 * Math.sin(2.7 * elapsed), 8);
+        expect(rig.silks!.wave).toBeCloseTo(0.035 * Math.sin(3 * elapsed), 8);
+        const springTime = elapsed === 0.1 ? 0.067 : elapsed;
+        expect(rig.silks!.wind).toBeCloseTo(1 - Math.exp(-7 * springTime), 8);
+      }
+    } finally {
+      spy.mockRestore();
+      renderer.dispose();
+    }
+  });
+  it('updates King fury and bristle immediately while only the fur links carry hitch debt', async () => {
+    const renderer = new InkCharacterRenderer(), scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6, hp: 1, maxHp: 10 };
+    const spy = vi.spyOn(Pelt.prototype, 'update');
+    try {
+      let elapsed = 0;
+      for (const dt of [0.1, 0, FIXED_DT]) {
+        renderer.sync([v], dt, (elapsed += dt));
+        const pelt = spy.mock.instances[0] as unknown as Pelt;
+        const coat = scene.getObjectByName('shogun')!.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+        expect(coat.material.uniforms.fury.value).toBe(1);
+        expect(pelt['bristle']).toBeCloseTo(1 - Math.exp(-6 * elapsed), 8);
+        expect(spy.mock.calls.at(-1)![4]).toBeCloseTo(dt === 0.1 ? 0.067 : dt === 0 ? 0 : 0.033 + dt, 9);
+      }
+    } finally {
+      spy.mockRestore();
+      renderer.dispose();
+    }
+  });
   it('retains scarf time across two skipped frames and a 50 ms hitch', async () => {
     const renderer = new InkCharacterRenderer();
     renderer.init(new T.Scene());

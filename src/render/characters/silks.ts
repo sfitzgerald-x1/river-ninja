@@ -32,7 +32,7 @@ export class Silks {
   private drift = 0;
   private speed = 0;
   private flutter = 0;
-  advance(r: Rig, v: CharacterView, contacts: Contacts, dt: number) {
+  advance(r: Rig, v: CharacterView, contacts: Contacts, dt: number, clothDt: number) {
     const a = v.anim;
     // The charge clock resets both at the apex and on a second cast.
     // Follow the actor's height above takeoff instead (also on high ground).
@@ -90,9 +90,9 @@ export class Silks {
     this.yaw = r.yaw;
     // Bounded spring response to turning; the ends follow the bun last.
     this.speed = clamp(this.speed - 7 * twist, -5, 5);
-    const count = Math.ceil(Math.min(0.15, dt) * 60);
+    const count = Math.ceil(Math.min(0.15, clothDt) * 60);
     for (let i = 0; i < count; i++) {
-      const h = Math.min(dt / count, 1 / 60);
+      const h = Math.min(clothDt / count, 1 / 60);
       this.speed = (this.speed - 48 * this.drift * h) * Math.exp(-8 * h);
       this.drift = clamp(this.drift + this.speed * h, -0.64, 0.64);
       this.flutter += (this.lift - this.flutter) * (1 - Math.exp(-7 * h));

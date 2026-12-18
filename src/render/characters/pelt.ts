@@ -157,7 +157,7 @@ export class Pelt {
       .setAttribute('swatch', dye);
     this.geometry.boundingSphere = new T.Sphere(new T.Vector3(0, 1, 0), 5);
   }
-  update(r: Rig, v: CharacterView, dt: number, time: number) {
+  update(r: Rig, v: CharacterView, dt: number, time: number, clothDt = dt) {
     const parts = r.parts,
       c = this.colliders;
     for (let i = 0; i < 2; i++) {
@@ -186,7 +186,7 @@ export class Pelt {
     this.anchor.setFromMatrixPosition(parts.neck.matrixWorld);
     this.anchor.z -= 0.095;
     if (this.seeded && dt <= 0) return;
-    const reset = !this.seeded || dt > 0.15 || this.delta.subVectors(this.anchor, this.prior).lengthSq() > 1;
+    const reset = !this.seeded || clothDt > 0.15 || this.delta.subVectors(this.anchor, this.prior).lengthSq() > 1;
     this.seeded = true;
     this.prior.copy(this.anchor);
     const turn = angleDiff(this.yaw, r.yaw);
@@ -197,8 +197,10 @@ export class Pelt {
     this.bristle = damp(this.bristle, v.hp < 0.33 * v.maxHp ? 1 : 0, 6, dt);
     this.charge = damp(this.charge, v.anim === 'rush' ? 1 : 0, 9, dt);
     const hack = v.anim === 'attack' ? Math.sin(v.animProgress * PI) * (v.comboIndex === 1 ? 1 : -1) : 0;
-    const steps = Math.max(1, Math.min(6, Math.ceil(dt * 60))),
-      h = Math.min(1 / 60, dt / steps);
+    // Turn, landing and rage envelopes follow the actor. Only the strand
+    // integrator spends the renderer's bounded cloth budget.
+    const steps = Math.max(1, Math.min(6, Math.ceil(clothDt * 60))),
+      h = Math.min(1 / 60, clothDt / steps);
     for (let l = 0; l < this.locks.length; l++) {
       const strand = this.locks[l],
         nodes = strand.nodes,
