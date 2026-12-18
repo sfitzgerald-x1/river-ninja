@@ -37,7 +37,7 @@ export class Scarf {
       g.setAttribute(k, new T.BufferAttribute(new Float32Array(ribbonCount * 6), 3).setUsage(T.DynamicDrawUsage));
     g.boundingSphere = new T.Sphere(new T.Vector3(), 5);
     const mat = new T.ShaderMaterial({
-      uniforms: { ...u, width: { value: boss ? 0.189 : 0.106 }, red: { value: red ? 1 : 0 } },
+      uniforms: { ...u, width: { value: boss ? 0.148 : 0.106 }, red: { value: red ? 1 : 0 } },
       fog: true,
       side: T.DoubleSide,
       vertexShader: `
@@ -81,7 +81,7 @@ export class Scarf {
   update(v: CharacterView, neck: T.Vector3, yaw: number, dt: number, time: number) {
     const pts = this.points,
       prev = this.old;
-    const len = v.kind === 'shogun' ? 3.58 : v.kind === 'player' ? 3.04 : 2.53;
+    const len = v.kind === 'shogun' ? 2.96 : v.kind === 'player' ? 3.04 : 2.53;
     const rest = len / (count - 1),
       speed = Math.hypot(v.vel.x, v.vel.z);
     const wind = clamp(speed / 8, 0, 1);
@@ -133,7 +133,7 @@ export class Scarf {
         const wave = time * 3.25 + this.gustPhase - f * 8.7 + v.id;
         const lateral =
           (0.136 + 0.33 * wind) * Math.sin(wave * 0.71) * f +
-          (v.kind === 'shogun' ? -1.48 : 0.42 + 1.22 * wind) * f +
+          (v.kind === 'shogun' ? -0.84 : 0.42 + 1.22 * wind) * f +
           breeze * (1.42 * f + 0.12 * Math.sin(wave + 1.2) * Math.min(1, 2 * f));
         const trail = len * f * (0.943 + 0.012 * wind - 0.32 * breeze);
         this.goal.set(
