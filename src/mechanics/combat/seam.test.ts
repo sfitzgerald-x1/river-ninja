@@ -175,7 +175,7 @@ describe.each(PLAYERS)('combat seam with the %s player', (name, make) => {
     expect(w.events('lockOn')).toEqual([{ targetId: null }]);
   });
 
-  it('lock strafe: the body keeps facing the target while moving sideways', () => {
+  it('lock-on no longer strafes: locked and idle the body faces where it runs; during a swipe and lockFaceHold after it, the target', () => {
     const w = makeArena(make, AT(-20, 0), 0, [dummy(50, AT(-20, 8))]);
     w.settle();
     const i = w.input([], ['lock']);
@@ -185,10 +185,20 @@ describe.each(PLAYERS)('combat seam with the %s player', (name, make) => {
     const x0 = w.p.pos.x;
     w.step(w.input(['right']), 40); // camera yaw 0: right = −X
     expect(w.p.pos.x).toBeLessThan(x0 - 1.5);
-    expect(Math.abs(angleDiff(w.p.yaw, yawToward(w.p.pos, w.ds[0].pos)))).toBeLessThan(0.25);
-    expect(w.p.view().targetId).toBe(50);
-    expect(w.directives.at(-1)!.faceYaw).toBeCloseTo(yawToward(w.p.pos, w.ds[0].pos), 1);
+    expect(w.directives.at(-1)!.faceYaw).toBeUndefined();
+    expect(Math.abs(angleDiff(w.p.yaw, -Math.PI / 2))).toBeLessThan(0.25); // facing −X: where it runs
+    expect(w.p.view().targetId).toBe(50); // the lock itself is kept
     expect(chestOf(w.ds[0]).z).toBeCloseTo(w.kit.combat.hud().lockOn!.z, 5);
+    // a swipe faces the target (snapYaw on its first frame, faceYaw while it runs and lockFaceHold after)
+    w.step(w.input(['right'], ['attack']));
+    expect(w.directives.at(-1)!.snapYaw).toBeCloseTo(yawToward(w.p.pos, w.ds[0].pos), 1);
+    let n = 0;
+    while (w.kit.combat.phase() !== 'idle' && n++ < 60) w.step();
+    const end = w.directives.length;
+    w.step(emptyInput(), stepAt(COMBAT.lockFaceHold) + 3);
+    const after = w.directives.slice(end);
+    expect(after.slice(0, stepAt(COMBAT.lockFaceHold) - 1).every((d) => d.faceYaw !== undefined)).toBe(true);
+    expect(after.at(-1)!.faceYaw).toBeUndefined();
   });
 });
 

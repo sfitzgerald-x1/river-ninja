@@ -129,12 +129,12 @@ describe('shadow swipe', () => {
     expect(gap).toBeGreaterThanOrEqual(COMBAT.strikeDistance - 0.02);
     expect(gap).toBeLessThan(COMBAT.strikeDistance + 0.1);
     expect(w.events('hit')).toHaveLength(1); // closed in and landed
-    // no target: the first step of the ease-out curve along the camera forward
+    // no target: the first step of the short free step (swipeStepFree) along the camera forward
     const v = arena(AT(-20, 0), 0);
     v.settle();
     v.step(v.input([], ['attack']));
     const lungeTime = s0.startup + s0.active;
-    expect(v.p.vel.z).toBeCloseTo(stepVelocity(s0.step * lungeTime, DEPTH.stepFrac.swipe[0] * lungeTime, 0, FIXED_DT), 5);
+    expect(v.p.vel.z).toBeCloseTo(stepVelocity(COMBAT.swipeStepFree[0], DEPTH.stepFrac.swipe[0] * lungeTime, 0, FIXED_DT), 5);
   });
 
   it('a swipe pressed while running at a dummy 3 m away closes in and lands', () => {
@@ -362,7 +362,7 @@ describe('circular charge attack', () => {
 });
 
 describe('lock-on', () => {
-  it('picks the screen-centre enemy, sends faceYaw, retargets on death, drops beyond range', () => {
+  it('picks the screen-centre enemy (targetId; faceYaw only around attacks), retargets on death, drops beyond range', () => {
     const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 10)), dummy(51, AT(-16, 8))]);
     w.settle();
     w.clear();
@@ -372,7 +372,7 @@ describe('lock-on', () => {
     expect(w.events('lockOn')).toEqual([{ targetId: 50 }]);
     w.step();
     expect(w.directives[1].targetId).toBe(50);
-    expect(w.directives[1].faceYaw).toBeCloseTo(0, 5);
+    expect(w.directives[1].faceYaw).toBeUndefined(); // no action: the lock does not turn the body (plan §11.8)
     expect(w.p.view().targetId).toBe(50);
     const hl = w.kit.combat.hud().lockOn!;
     expect(hl.z).toBeCloseTo(chestOf(w.ds[0]).z, 5);

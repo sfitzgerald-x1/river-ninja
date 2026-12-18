@@ -226,6 +226,12 @@ const TELEGRAPH_REACH: Record<NonNullable<CharacterView['telegraph']>, number> =
 const DIVE_MAX_TIME = 3;
 /** D3: how far a moving dive target may pull the landing point away from the ring frozen at the commit (m). */
 const DIVE_TRACK = 0.5;
+/** Horizontal gap between two bodies' surfaces (m), as stepTowardTarget measures it. */
+const surfaceGap = (a: Actor, b: Actor): number => {
+  const ab = a.bounds();
+  const bb = b.bounds();
+  return Math.hypot(b.pos.x - a.pos.x, b.pos.z - a.pos.z) - (ab.max.x - ab.min.x) / 2 - (bb.max.x - bb.min.x) / 2;
+};
 const jumpCancelFrom = (s: SwipeSpec) => Math.max(COMBAT.comboChainFrom, s.startup + s.active);
 const inActive = (t: number, s: { startup: number; active: number }) => t >= s.startup - EPS && t < s.startup + s.active - EPS;
 
@@ -307,6 +313,8 @@ export class PlayerCombat implements PlayerCombatModule {
   private cues: ControlCue[] = [];
   /** Combat clock of the last wall kick (a 'wall' jump event). */
   private kickAt = -Infinity;
+  /** Combat clock until which a locked player still faces the target after an attack / charge / throw. */
+  private faceUntil = -Infinity;
   /** The camera yaw of this step's input (the charge step faces it). */
   private cameraYaw = 0;
   /** D1: feet height of the surface the current airtime began from (ground, roof, ledge, wall / climb let go); NaN
@@ -961,16 +969,31 @@ export class PlayerCombat implements PlayerCombatModule {
     const spec = shapeSwipe(base, index, air, rhythm);
     const want = this.wantDir(ctx);
     const target = rhythm === 'riposte' ? (this.riposteTarget(ctx, self) ?? this.meleeTarget(ctx, self, want)) : this.meleeTarget(ctx, self, want);
-    const yaw = target ? yawToward(motor.pos, target.pos) : yawOf(want);
+    // every attack faces the lock target on its first frame (snapYaw), in reach or not (plan §11.8); the soft / in-reach
+    // target decides the step
+    const lt = this.lock.target && this.lock.target.alive() ? this.lock.target : null;
+    const yaw = target ? yawToward(motor.pos, target.pos) : lt ? yawToward(motor.pos, lt.pos) : yawOf(want);
     // the lunge covers the plain swipe's DISTANCE whatever the rhythm: a timed swipe (shorter start-up) steps faster, a
     // mashed one slower — playing in rhythm never reaches less far than mashing (the riposte has its own dash)
     const lungeScale = (base.startup + base.active) / (spec.startup + spec.active);
-    const step = air ? 0 : rhythm === 'riposte' ? DEPTH.riposteStep : COMBAT.swipes[index].step * lungeScale;
-    this.chargeArmed = this.holding;
     const lungeTime = spec.startup + spec.active;
+    this.chargeArmed = this.holding;
+    // FOOTWORK (plan §11.8: "it feels like the player is crabwalking"): ONE decisive step or none. A target already
+    // within strikeDistance + stepSkipGap (surface to surface): no step at all, planted from frame 0. Otherwise one
+    // lunge that closes the gap to strike distance, at most swipeLungeMax[i]; with no target a short swipeStepFree[i].
+    // The distance is the rule; the ease-out curve inside stepFrac gives the speed (a timed swipe: same distance, faster).
+    let stepDist: number;
+    if (air) stepDist = 0;
+    else if (!DEPTH.footPlant) stepDist = (rhythm === 'riposte' ? DEPTH.riposteStep : COMBAT.swipes[index].step * lungeScale) * lungeTime;
+    else if (target) {
+      const need = surfaceGap(self, target) - COMBAT.strikeDistance;
+      const cap = rhythm === 'riposte' ? DEPTH.riposteStep * lungeTime : COMBAT.swipeLungeMax[index];
+      stepDist = need <= COMBAT.stepSkipGap + EPS ? 0 : Math.min(need, cap);
+    } else stepDist = rhythm === 'riposte' ? DEPTH.riposteStep * lungeTime : COMBAT.swipeStepFree[index];
+    const step = lungeTime > 0 ? stepDist / lungeTime : 0;
     const stepFrac = rhythm === 'riposte' ? DEPTH.stepFrac.riposte : DEPTH.stepFrac.swipe[index];
     this.action = {
-      kind: 'swipe', spec, index, air, t: 0, first: true, yaw, step, driving: !air, stepDist: step * lungeTime, stepT: stepFrac * lungeTime, loose: air,
+      kind: 'swipe', spec, index, air, t: 0, first: true, yaw, step, driving: !air && stepDist > 0, stepDist, stepT: stepFrac * lungeTime, loose: air,
       target, struck: false, once: new HitOnce(), pogo: false, rhythm, startT: this.clock, connected: false, whiffed: false,
       baseTotal: swipeTotal(spec), activeDone: false,
     };
@@ -1287,14 +1310,19 @@ export class PlayerCombat implements PlayerCombatModule {
       comboIndex: a.index,
       attackPhase: swipePhase(a),
     };
-    if (DEPTH.footPlant && !a.air && a.stepDist > 0) anim.plantAt = clamp(a.stepT / a.baseTotal, 0, 1);
+    if (DEPTH.footPlant && !a.air) anim.plantAt = a.stepDist > 0 ? clamp(a.stepT / a.baseTotal, 0, 1) : 0; // 0: planted from frame 0
     return anim;
   }
 
   // ------------------------------------------------------------------------------------------ directive
   private directive(motor: MotorView, pogo: boolean): MotorDirective {
     const lt = this.lock.target;
-    const lock: Partial<MotorDirective> = lt ? { faceYaw: yawToward(motor.pos, lt.pos), targetId: lt.id } : { targetId: null };
+    // LOCK-ON NO LONGER STRAFES (plan §11.8): the body faces the lock target only while an attack / charge / throw
+    // runs and for lockFaceHold after it; otherwise no faceYaw — it faces where it runs, at full speed
+    const fighting = this.action?.kind === 'swipe' || this.action?.kind === 'windup' || this.action?.kind === 'spin' || !!this.throwing;
+    if (fighting) this.faceUntil = this.clock + COMBAT.lockFaceHold;
+    const face = !!lt && (fighting || this.clock <= this.faceUntil + EPS);
+    const lock: Partial<MotorDirective> = lt ? (face ? { faceYaw: yawToward(motor.pos, lt.pos), targetId: lt.id } : { targetId: lt.id }) : { targetId: null };
     const a = this.action;
     if (!a) {
       const d: MotorDirective = { ...FREE, ...lock };

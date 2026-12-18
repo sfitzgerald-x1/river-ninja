@@ -391,8 +391,121 @@ describe('RHYTHM never connects worse than mashing (back-stepping dummy, real pl
           timed += combo(start, fwd, hop, true);
           mashed += combo(start, fwd, hop, false);
         }
+      console.log(`[back-step ${hop} m] swipes landed: timed ${timed} / 24, mashed ${mashed} / 24`);
       expect(timed).toBeGreaterThanOrEqual(mashed);
       expect(timed).toBeGreaterThan(0);
     });
   }
+});
+
+/** A dummy that never moves (hits land, no knockback slide): "a stationary target". */
+class PinnedDummy extends TrainingDummy {
+  private home: { x: number; y: number; z: number } | null = null;
+  override update(ctx: SimContext): void {
+    super.update(ctx);
+    if (!this.home) this.home = { ...this.pos };
+    this.pos.x = this.home.x;
+    this.pos.z = this.home.z;
+    this.vel.x = 0;
+    this.vel.z = 0;
+  }
+}
+
+describe('FOOTWORK (plan §11.8): fewer, decisive steps — no step in reach, one capped lunge out of it, a short free step (real player)', () => {
+  useDepth({ whiffCost: true, rhythm: true, riposte: true, footPlant: true });
+  const gapTo = (w: Arena, d: TrainingDummy) => Math.hypot(d.pos.x - w.p.pos.x, d.pos.z - w.p.pos.z) - 0.7;
+  /** Press attack one step into each timed window (or at once for the first). */
+  const timedPress = (w: Arena) => {
+    if (w.events('swipe').length) {
+      const seen = w.log.filter((e) => (e[0] as string) === 'swipeWindow').length;
+      let n = 0;
+      while (w.log.filter((e) => (e[0] as string) === 'swipeWindow').length === seen && n++ < 60) w.step();
+      w.step();
+    }
+    w.tap('attack');
+  };
+
+  it('in reach (strike distance + stepSkipGap): none of the three combo steps moves the feet; a whole combo on a stationary dummy at 1.5 m moves < 0.1 m', () => {
+    const w = makeArena(real, AT(-20, 0), 0);
+    const d = new PinnedDummy(dummy(50, AT(-20, 1.5), { hp: 9999 }));
+    w.sim.add(d);
+    w.settle();
+    const p0 = flat(w);
+    const windows = () => w.log.filter((e) => (e[0] as string) === 'swipeWindow').length;
+    for (let k = 0; k < 3; k++) {
+      const before = flat(w);
+      const seen = windows();
+      w.tap('attack');
+      // until this swipe's timed window opens (the last one: 20 steps), then the next press goes in it
+      let n = 0;
+      while (windows() === seen && n++ < (k < 2 ? 60 : 20)) w.step();
+      if (k < 2) w.step();
+      expect(dist(before, flat(w)), `swipe ${k + 1}`).toBeLessThan(0.02);
+    }
+    let n = 0;
+    while (w.kit.combat.phase() !== 'idle' && n++ < 60) w.step();
+    expect(w.events('swipe').map((s) => s.comboIndex)).toEqual([0, 1, 2]);
+    expect(w.events('hit').filter((h) => h.targetId === 50)).toHaveLength(3);
+    expect(dist(p0, flat(w))).toBeLessThan(0.1);
+    const plants = w.directives.filter((x) => x.anim?.anim === 'swipe').map((x) => x.anim!.plantAt);
+    expect(plants.every((v) => v === 0)).toBe(true); // planted from frame 0
+  });
+
+  it('out of reach: ONE lunge ending at strike distance ± 0.15 m (swipe 1), and at most swipeLungeMax (swipe 2 from too far)', () => {
+    const w = makeArena(real, AT(-20, 0), 0);
+    const d = new PinnedDummy(dummy(50, AT(-20, 0.7 + COMBAT.strikeDistance + COMBAT.stepSkipGap + 0.9), { hp: 9999 }));
+    w.sim.add(d);
+    w.settle();
+    const z0 = w.p.pos.z;
+    w.tap('attack');
+    w.step(emptyInput(), 25);
+    expect(w.events('hit').filter((h) => h.targetId === 50)).toHaveLength(1);
+    expect(Math.abs(gapTo(w, d) - COMBAT.strikeDistance)).toBeLessThanOrEqual(0.15);
+    expect(w.p.pos.z - z0).toBeLessThanOrEqual(COMBAT.swipeLungeMax[0] + 1e-6);
+    // swipe 2 at a target needing more than its cap: it steps exactly the cap
+    const v = makeArena(real, AT(-20, 0), 0);
+    v.settle();
+    v.tap('attack'); // swipe 1 at air (no target in reach yet)
+    const far = new PinnedDummy(dummy(51, AT(-20, 0), { hp: 9999 }));
+    let n = 0;
+    while (!v.log.some((e) => (e[0] as string) === 'swipeWindow') && n++ < 60) v.step();
+    // place it after swipe 1 planted: beyond swipe 2's cap but inside the soft-target range
+    far.pos = { x: -20, y: 0, z: v.p.pos.z + 0.7 + COMBAT.strikeDistance + COMBAT.swipeLungeMax[1] + 0.25 };
+    v.sim.add(far);
+    v.step();
+    const z1 = v.p.pos.z;
+    v.tap('attack');
+    v.step(emptyInput(), 25);
+    expect(v.events('swipe')[1].comboIndex).toBe(1);
+    expect(v.p.pos.z - z1).toBeGreaterThan(COMBAT.swipeLungeMax[1] - 0.1);
+    expect(v.p.pos.z - z1).toBeLessThanOrEqual(COMBAT.swipeLungeMax[1] + 1e-6);
+  });
+
+  it('no target: the three combo steps move swipeStepFree[i] ± 0.1 m each', () => {
+    const w = makeArena(real, AT(-20, 0), 0);
+    w.settle();
+    const moved: number[] = [];
+    for (let k = 0; k < 3; k++) {
+      const before = flat(w);
+      timedPress(w);
+      let n = 0;
+      while (w.kit.combat.phase() === 'swipe' && (w.directives.at(-1)?.anim as { attackPhase?: string } | undefined)?.attackPhase !== 'recovery' && n++ < 30) w.step();
+      w.step(emptyInput(), 2);
+      moved.push(dist(before, flat(w)));
+    }
+    expect(w.events('swipe').map((s) => s.comboIndex)).toEqual([0, 1, 2]);
+    for (let k = 0; k < 3; k++) expect(Math.abs(moved[k] - COMBAT.swipeStepFree[k]), `swipe ${k + 1}: ${moved[k]}`).toBeLessThanOrEqual(0.1);
+  });
+
+  it('locked and running with no action: full run speed, the body faces where it runs', () => {
+    const w = makeArena(real, AT(-20, 0), 0, [dummy(50, AT(-20, 8))]);
+    w.settle();
+    const i = w.input([], ['lock']);
+    i.cameraPos = { x: -20, y: 2.5, z: -5 };
+    w.step(i);
+    expect(w.kit.combat.lock.target?.id).toBe(50);
+    w.step(w.input(['right']), 50);
+    expect(Math.hypot(w.p.vel.x, w.p.vel.z)).toBeGreaterThan(MOVE.runSpeed - 0.3);
+    expect(Math.abs(Math.atan2(Math.sin(w.p.yaw + Math.PI / 2), Math.cos(w.p.yaw + Math.PI / 2)))).toBeLessThan(0.2);
+  });
 });
