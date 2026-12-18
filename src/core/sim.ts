@@ -13,6 +13,7 @@ export class Sim {
   player: Actor | null = null;
   time = 0;
   private idSeq = 10_000;
+  private pendingSpawns: Actor[] = [];
 
   constructor(public readonly level: Level) {
     this.physics = new PhysicsWorld(level);
@@ -36,17 +37,34 @@ export class Sim {
       actors: this.actors,
       player: this.player,
       spawnProjectile: (p) => this.projectiles.push(p),
+      spawnActor: (a) => this.pendingSpawns.push(a),
       nextId: this.nextId,
     };
   }
 
-  /** One fixed step. Dead non-player actors are kept (their corpse anim plays) until `prune`. */
+  /** One fixed step. Dead non-player actors are kept (their corpse anim plays). After the actor loop, actors spawned
+   *  through `ctx.spawnActor` join and actors whose `gone()` is true leave (in place: `actors` keeps its identity). */
   step(input: InputState = emptyInput(), dt: number): SimContext {
     const ctx = this.context(input, dt);
     for (const a of this.actors) a.update(ctx);
+    this.settleActors();
     for (const p of this.projectiles) p.update(ctx);
     this.projectiles = this.projectiles.filter((p) => p.alive());
     this.time += dt;
     return ctx;
+  }
+
+  private settleActors(): void {
+    if (this.pendingSpawns.length) {
+      for (const a of this.pendingSpawns) this.add(a);
+      this.pendingSpawns.length = 0;
+    }
+    let w = 0;
+    for (let r = 0; r < this.actors.length; r++) {
+      const a = this.actors[r];
+      if (a !== this.player && a.gone?.()) continue;
+      this.actors[w++] = a;
+    }
+    this.actors.length = w;
   }
 }

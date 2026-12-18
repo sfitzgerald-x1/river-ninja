@@ -155,6 +155,13 @@ export class GreyboxCharacters implements CharacterRenderer {
     for (const [id, m] of this.models)
       if (!seen.has(id)) {
         m.root.removeFromParent();
+        m.root.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          mesh.geometry.dispose();
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const mat of mats) mat.dispose();
+        });
         this.models.delete(id);
       }
   }
