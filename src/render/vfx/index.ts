@@ -322,6 +322,7 @@ export class InkVfx implements VfxSystem {
     this.launched.clear();
     for (const warning of this.warnings) warning.remaining = 0;
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
+    this.masterRaging = false; this.streamed = 0; this.struckAt.clear();
     this.leaps.clear(); this.scuff = 0; this.rage = 0;
     this.fireBolts.clear(); this.resetCast(); this.portals.clear(); this.rushing = this.feintOpen = false;
     this.views = []; this.previousTime = this.projectiles = undefined;
@@ -987,6 +988,12 @@ export class InkVfx implements VfxSystem {
         s.dir.copy(forwardFromYaw(e.yaw));
       }),
       bus.on('teleport', e => {
+        // An echo he summoned (`summonedBy`) that is struck and vanishes in the same tick dissolves in a burst of ink.
+        if (e.phase === 'vanish') {
+          const echo = this.actor(e.actorId), struck = this.struckAt.get(e.actorId);
+          const at = this.eventTime?.() ?? this.previousTime ?? 0;
+          if (echo?.summonedBy !== undefined && struck !== undefined && Math.abs(at - struck) < 0.04) this.dissolve(e.from, echo.height);
+        }
         if (!this.portals.teleport(e)) return;
         if (e.phase === 'vanish') this.cancel('appear', e.actorId);
         this.cancel('mark', e.actorId);
@@ -1036,7 +1043,7 @@ export class InkVfx implements VfxSystem {
         this.ground(s, 0.09); s.radius = e.radius; s.power = unit(e.charge);
         this.dust(s.pos, 1.52, false, false); this.shake(0.39 + s.power * 0.27);
       }),
-      bus.on('hit', e => this.hit(e)),
+      bus.on('hit', e => { this.struckAt.set(e.targetId, this.eventTime?.() ?? this.previousTime ?? 0); this.hit(e); }),
       bus.on('deflect', e => {
         if (e.guard) {
           // What met the guard is `kind` alone (#246; read optionally until the contract has it): a thrown shuriken or
@@ -1825,11 +1832,71 @@ export class InkVfx implements VfxSystem {
     this.cancel('rush', id); this.cancel('appear', id); this.cancel('vanish', id); this.cancel('tell', id);
     this.boss = undefined; this.bossActor = -1; this.exposedAt = undefined;
     if (this.enraged === id) this.enraged = -1;
+    this.masterRaging = false;
     // The fight's own marks go with it: his slam, charge scuffs, wall flash and tagged debris.
     this.cancel('slam', id); this.cancel('skid', id); this.cancel('flash', id); this.cancel('flourish', id); this.leaps.delete(id);
     for (const f of this.flecks) if (f.owner === id) f.life = 0;
   }
   private resetCast() { this.cast.peak = 0; this.cast.side = 0; }
+  /** When each actor was last struck (sim time), for an echo struck and gone on the same tick. Ids are reused, not grown. */
+  private struckAt = new Map<number, number>();
+  /** A struck echo of the Shogun dissolving: an ink splash where it stood, its ink and pale shreds lifting away. */
+  private dissolve(pos: Vec3, height: number) {
+    const at = this.w.set(pos.x, pos.y + height * 0.55, pos.z);
+    const s = this.stroke('crush', at, 0.42); s.arc = this.rand.next() * tau;
+    this.scatter(at, up, 30, 3.2, 0.42, ink, Stamp.Bead);
+    this.scatter(at, up, 14, 2.6, 0.3, paper, Stamp.Brush);
+    this.scatter(at, up, 6, 2.2, 0.22, masterGold, Stamp.Shard);
+    for (let i = this.head - 50; i < this.head; i++) {
+      const f = this.flecks[(i + this.flecks.length) % this.flecks.length];
+      if (f.life > f.age) f.gravity = -1.6; // they lift and drift, not fall: the echo unmade
+    }
+  }
+  /** The Shogun's borrowed rage (the Bandit King's power): red ink streaming up off him while `enragedT` lasts, then a
+   *  stagger burst when it ends. `masterRaging` is his last frame's state; `streamed` carries the stream's fractional beads. */
+  private masterRaging = false;
+  private streamed = 0;
+  private rageStream(a: CharacterView, simDt: number) {
+    this.streamed += simDt * 34;
+    this.tagOwner = a.id;
+    while (this.streamed >= 1) {
+      this.streamed -= 1;
+      const rand = this.rand, ang = rand.next() * tau, r = a.height * rand.range(0.12, 0.22);
+      this.p.set(a.pos.x + Math.cos(ang) * r, a.pos.y + a.height * rand.range(0.25, 0.85), a.pos.z + Math.sin(ang) * r);
+      const f = this.particle(this.p, rand.next() < 0.7 ? Stamp.Brush : Stamp.Bead, rand.next() < 0.75 ? red : ink, a.height * rand.range(0.05, 0.1), rand.range(0.45, 0.8));
+      f.vel.set(Math.cos(ang) * 0.5, rand.range(1.4, 2.6), Math.sin(ang) * 0.5); f.gravity = -0.6; f.stretch = rand.range(2.2, 3.6);
+    }
+    this.tagOwner = -1;
+  }
+  private rageBurst(a: CharacterView) {
+    const at = this.w.set(a.pos.x, a.pos.y + a.height * 0.6, a.pos.z);
+    this.tagOwner = a.id;
+    const flash = this.stroke('flash', at, 0.24, a.id); flash.radius = 2.2; flash.color = red; flash.power = 1;
+    this.scatter(at, up, 28, 7, 0.5, red, Stamp.Bead);
+    this.scatter(at, up, 22, 6, 0.55, ink, Stamp.Brush);
+    this.tagOwner = -1;
+    this.shake(0.35);
+  }
+  /** His five-bolt fan (the Empress's power) while he charges it: five brushed rays across the floor, 60° wide around
+   *  his facing, the ways the bolts will fly, growing with the charge. A direction tell, drawn on the floor only. */
+  private fanDir = new T.Vector3();
+  private fanTell(a: CharacterView) {
+    const k = unit(a.castT ?? 0);
+    const g = this.sample?.(a.pos.x, a.pos.z, a.pos.y);
+    const floorY = g?.y ?? a.pos.y;
+    this.v.set(g?.normal.x ?? 0, g?.normal.y ?? 1, g?.normal.z ?? 0);
+    for (let i = 0; i < 5; i++) {
+      const yaw = a.yaw + (i - 2) * (Math.PI / 12), dx = Math.sin(yaw), dz = Math.cos(yaw);
+      const length = 1.6 + 4.4 * k;
+      this.fanDir.set(dx, 0, dz).projectOnPlane(this.v).normalize();
+      this.tangent.crossVectors(this.v, this.fanDir);
+      this.p.set(a.pos.x + dx * (0.6 + length / 2), floorY + 0.05, a.pos.z + dz * (0.6 + length / 2));
+      this.m.makeBasis(this.fanDir, this.tangent, this.v).scale(this.scale.set(length, 0.3, 1)).setPosition(this.p);
+      this.decals!.add(this.m, ink, 0.45 + 0.45 * k, Stamp.Brush);
+      this.m.makeBasis(this.fanDir, this.tangent, this.v).scale(this.scale.set(length * 0.92, 0.08, 1)).setPosition(this.p);
+      this.decals!.add(this.m, masterGold, 0.5 + 0.5 * k, Stamp.Brush);
+    }
+  }
   private bossPaint(time: number, simDt: number) {
     const fx = this.encounters!;
     if (this.bossActor < 0) return;
@@ -1865,7 +1932,15 @@ export class InkVfx implements VfxSystem {
       }
     }
     this.rushing = a.anim === 'rush'; this.bossFoot.copy(a.pos);
-    if (a.id === this.enraged) fx.rage(a.pos, a.height);
+    const master = (a.boss ?? this.boss) === 'shogun';
+    const raging = (a.enragedT ?? 0) > 0;
+    if (a.id === this.enraged || raging) fx.rage(a.pos, a.height);
+    if (master) {
+      if (raging) this.rageStream(a, simDt);
+      else if (this.masterRaging) this.rageBurst(a); // rage spent: the stagger burst
+      this.masterRaging = raging;
+      if (a.castPattern === 'fan' && a.castPhase === 'charge') this.fanTell(a);
+    }
     if (a.exposed) {
       const opening = this.exposedAt === undefined;
       this.exposedAt ??= time;

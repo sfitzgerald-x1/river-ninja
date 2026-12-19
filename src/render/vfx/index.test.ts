@@ -691,6 +691,48 @@ describe('four-boss signals', () => {
     vfx.update(0.02, [], 1, [fire, axe]); expect(stamps.count).toBeGreaterThan(12); expect(ribbons.count).toBe(5); // the blade + 3 tumbling ghosts
     axe.stuck = true; vfx.update(0.02, [], 1, [axe]); expect(stamps.count + ribbons.count).toBe(0);
   });
+  describe('the Shogun’s borrowed powers', () => {
+    const live = (vfx: InkVfx) => (vfx as unknown as { strokes: { type: string; life: number }[] }).strokes.filter(s => s.life).map(s => s.type);
+    const flecks = (vfx: InkVfx) => (vfx as unknown as { flecks: { life: number; age: number; color: T.Color; vel: T.Vector3; gravity: number }[] }).flecks.filter(f => f.life > f.age);
+    const master = () => ({ ...windup('shogun'), id: 4, boss: 'shogun', anim: 'idle', pos: v3(0, 0, -6), height: 2.5, yaw: 0 } as CharacterView);
+    it('streams red ink up off him while enraged, and bursts when the rage is spent', () => {
+      const { vfx, bus } = harness(), m = master();
+      bus.emit('bossEngaged', { enemyId: 4, boss: 'shogun', name: 'The Shogun', fortId: 4 });
+      vfx.update(1 / 60, [m], 1);
+      m.enragedT = 6;
+      for (let t = 1.02; t < 2; t += 1 / 60) vfx.update(1 / 60, [m], t);
+      const rising = flecks(vfx).filter(f => f.color.getHexString() === new T.Color(P.enemyRed).getHexString() && f.vel.y > 1);
+      expect(rising.length).toBeGreaterThan(12);
+      expect(live(vfx)).not.toContain('flash');
+      m.enragedT = undefined; vfx.update(1 / 60, [m], 2.02);
+      expect(live(vfx)).toContain('flash');
+    });
+    it('paints the fan’s five rays on the floor while he charges it, and nothing otherwise', () => {
+      const { vfx, bus, scene } = harness(), m = master();
+      const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+      bus.emit('bossEngaged', { enemyId: 4, boss: 'shogun', name: 'The Shogun', fortId: 4 });
+      vfx.update(1 / 60, [m], 1); const base = decals.count;
+      m.castPattern = 'fan'; m.castPhase = 'charge'; m.castT = 0.5;
+      vfx.update(1 / 60, [m], 1.02); expect(decals.count - base).toBe(10);
+      m.castPattern = 'line'; vfx.update(1 / 60, [m], 1.04); expect(decals.count).toBe(base);
+    });
+    it('dissolves a struck echo that vanishes on the same tick, and only then', () => {
+      const { vfx, bus } = harness(), m = master();
+      const echo = { ...master(), id: 9, kind: 'ninja', boss: undefined, summonedBy: 4, pos: v3(2, 0, -6), height: 1.8 } as CharacterView;
+      const plain = { ...echo, id: 10, summonedBy: undefined } as CharacterView;
+      vfx.update(1 / 60, [m, echo, plain], 1);
+      const crushes = () => live(vfx).filter(t => t === 'crush').length;
+      bus.emit('hit', { attackerId: 1, targetId: 10, pos: v3(2, 1, -6), dir: v3(0, 0, -1), damage: 1, kind: 'swipe' } as GameEvents['hit']);
+      bus.emit('teleport', { actorId: 10, phase: 'vanish', from: v3(2, 0, -6), to: v3(4, 0, -6), duration: 0.2 });
+      expect(crushes()).toBe(0); // not an echo
+      bus.emit('teleport', { actorId: 9, phase: 'vanish', from: v3(2, 0, -6), to: v3(4, 0, -6), duration: 0.2 });
+      expect(crushes()).toBe(0); // an echo, but not struck
+      bus.emit('hit', { attackerId: 1, targetId: 9, pos: v3(2, 1, -6), dir: v3(0, 0, -1), damage: 1, kind: 'swipe' } as GameEvents['hit']);
+      bus.emit('teleport', { actorId: 9, phase: 'vanish', from: v3(2, 0, -6), to: v3(4, 0, -6), duration: 0.2 });
+      expect(crushes()).toBe(1);
+      expect(flecks(vfx).some(f => f.gravity < 0)).toBe(true);
+    });
+  });
   describe('Bandit King', () => {
     const king = (anim: CharacterView['anim'], z: number) => ({ ...windup('shogun'), boss: 'banditKing', anim, pos: v3(0, 0, z) } as CharacterView);
     const engage = (bus: EventBus<GameEvents>) => bus.emit('bossEngaged', { enemyId: 2, boss: 'banditKing', name: 'The Bandit King', fortId: 1 });
