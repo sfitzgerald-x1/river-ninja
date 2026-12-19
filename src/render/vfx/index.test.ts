@@ -2828,3 +2828,70 @@ describe('the heavy’s armour', () => {
     expect(live(vfx).length).toBe(32); // the old gold and paper sparks
   });
 });
+
+describe('the two-stage Shogun’s tells', () => {
+  const engage = (bus: EventBus<GameEvents>) => bus.emit('bossEngaged', { enemyId: 2, boss: 'shogun', name: 'The Shogun', fortId: 4 });
+  const master = (extra: Partial<CharacterView> = {}) => ({ ...windup('shogun'), boss: 'shogun', anim: 'idle', pos: v3(0, 0, -5), height: 2.5, ...extra } as CharacterView);
+  const positions = (mesh: T.InstancedMesh) => {
+    const m = new T.Matrix4(), out: T.Vector3[] = [];
+    for (let i = 0; i < mesh.count; i++) { mesh.getMatrixAt(i, m); out.push(new T.Vector3().setFromMatrixPosition(m)); }
+    return out;
+  };
+  it('ends his clipped fire line flat at its clipped end; the Empress keeps her rounded caps', () => {
+    const line = { kind: 'fireLine', a: v3(0, 0, -6), b: v3(8, 0, -6), halfWidth: 1.1, duration: 1 } as const;
+    const his = harness(); engage(his.bus);
+    his.bus.emit('groundTell', { ...line, ownerId: 2 }); his.vfx.update(0.5, [master()], 0.5);
+    const xs = positions(his.stamps).map(p => p.x);
+    expect(xs.length).toBeGreaterThan(10);
+    expect(Math.max(...xs)).toBeLessThanOrEqual(8 + 0.05); // nothing past the clipped point (was 9.1)
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(-0.05);
+    const hers = harness();
+    hers.bus.emit('bossEngaged', { enemyId: 3, boss: 'dragonEmpress', name: 'The Dragon Empress', fortId: 2 });
+    hers.bus.emit('groundTell', { ...line, ownerId: 3 }); hers.vfx.update(0.5, [], 0.5);
+    expect(Math.max(...positions(hers.stamps).map(p => p.x))).toBeCloseTo(9.1, 1); // her lane burns its caps too
+  });
+  it('marks where each of his bolts will strike while it flies, closing as it arrives, and clears when it is gone', () => {
+    const { bus, vfx, scene } = harness();
+    const terrain = terrainFromFn(-20, -30, 0.5, 81, 81, () => 0);
+    const pillar = { id: 1, box: { min: { x: -1, y: 0, z: 4 }, max: { x: 1, y: 4, z: 5 } }, material: 'stone' } as Solid;
+    const level = { backdrop: {}, terrain, solids: [pillar], zones: [], rivers: [], decor: [], forts: [], spawns: { enemies: [] } } as unknown as Level;
+    vfx.setLevel(level); vfx.setPhysics(new PhysicsWorld(level));
+    engage(bus); const him = master({ pos: v3(0, 2, -5) }); vfx.update(0, [him], 0);
+    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+    // A bolt down to the floor 6 m ahead, and one into the pillar's face.
+    const down = { id: 41, kind: 'fireBolt', owner: 'enemy', pos: v3(0, 3, -5), vel: v3(0, -8.5, 14.7), spin: 0, stuck: false } as const;
+    const wall = { id: 42, kind: 'fireBolt', owner: 'enemy', pos: v3(0, 2, -5), vel: v3(0, 0, 17), spin: 0, stuck: false } as const;
+    for (const s of [down, wall]) bus.emit('throw', { ownerId: 2, projectileId: s.id, pos: s.pos, vel: s.vel, kind: 'fireBolt' });
+    vfx.update(1 / 60, [him], 1 / 60, [down, wall]);
+    const at = positions(decals);
+    const floor = at.filter(p => Math.abs(p.y) < 0.2 && Math.hypot(p.x, p.z - (-5 + 14.7 * 3 / 8.5)) < 1.3);
+    const face = at.filter(p => Math.abs(p.z - 4) < 0.2 && Math.hypot(p.x, p.y - 2) < 1.3);
+    expect(floor.length).toBeGreaterThan(10); expect(face.length).toBeGreaterThan(10);
+    // Closing: the ring is tighter as the bolt nears its mark.
+    const ring = (pts: T.Vector3[], c: T.Vector3) => Math.max(...pts.map(p => p.distanceTo(c)));
+    const mark = new T.Vector3(0, 0, -5 + 14.7 * 3 / 8.5), early = ring(floor, mark);
+    const near = { ...down, pos: v3(0, 0.6, mark.z - 0.6 * 14.7 / 8.5) };
+    vfx.update(1 / 60, [him], 2 / 60, [near, wall]);
+    const later = positions(decals).filter(p => Math.abs(p.y) < 0.2 && p.distanceTo(mark) < 1.3);
+    expect(ring(later, mark)).toBeLessThan(early - 0.2);
+    const past = { ...down, pos: v3(0, -0.5, mark.z + 0.5 * 14.7 / 8.5) }; // through its mark (deflected or missed)
+    vfx.update(1 / 60, [him], 2.5 / 60, [past, wall]);
+    expect(positions(decals).filter(p => Math.abs(p.y) < 0.2 && p.distanceTo(mark) < 1.3).length).toBe(0);
+    vfx.update(1 / 60, [him], 3 / 60, []); // both landed
+    expect(positions(decals).filter(p => p.distanceTo(mark) < 1.3 || Math.abs(p.z - 4) < 0.2).length).toBe(0);
+  });
+  it('holds a glint along his katana through the heavy cut’s tell, and none without it', () => {
+    const { bus, vfx, scene, stamps } = harness(); engage(bus);
+    const blade = scene.userData.masterBlade = { id: 2, time: 0, grip: new T.Vector3(0.4, 1.4, -4.6), tip: new T.Vector3(0.4, 2.6, -4.2), inkTip: new T.Vector3(0.4, 2.8, -4.1) };
+    const near = (p: T.Vector3) => p.distanceTo(blade.tip) < 0.05;
+    vfx.update(1 / 60, [master({ anim: 'windup' })], 0);
+    expect(positions(stamps).filter(near).length).toBe(0);
+    for (let i = 1; i <= 27; i++) { // the 0.45 s tell
+      blade.time = i / 60;
+      vfx.update(1 / 60, [master({ anim: 'windup', heavyCut: true })], i / 60);
+      expect(positions(stamps).filter(near).length).toBe(2); // gold under paper, every frame of the tell
+    }
+    blade.time = 0.5; vfx.update(1 / 60, [master({ anim: 'attack' })], 0.5);
+    expect(positions(stamps).filter(near).length).toBe(0);
+  });
+});

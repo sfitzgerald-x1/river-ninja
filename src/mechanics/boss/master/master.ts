@@ -181,6 +181,11 @@ export const MASTER_AI = {
     // more; a plain step (no echoes) keeps the step's 2. Guards (stringcut.test): no hit of his above 3; a string takes
     // at most 4 (mercy covers the echoes' span, so one echo lands, then this cut); a player at full health survives it.
     stringCutDamage: 3,
+    // (Sol's play of 370c956) the rage SHOWN: `CharacterView.enragedT` is a standing state in stage 2, not a countdown —
+    // every renderer tests only > 0 — published from the first tick of the roar after the armour break, on every tick of
+    // stage 2 while he lives (attacks, staggers, the vanish); never in stage 1 or the kneel. Absent again only at his
+    // death and on a fight reset (VFX's "rage spent" burst)
+    rageShown: 1,
   },
   // STAGE 2's RAGE (the Bandit King's, P1): every tell keeps its full length; the commit tempo shortens (tempoMax, his
   // gap to its floor); light hits build no counter; a rush is followed by a second (its own full tell) after
@@ -401,6 +406,8 @@ export class ShogunMaster implements BossActor {
   private roarsDue = 0;
   /** THE TWO STAGES: 1 armoured, 2 cracked (the rage is stage 2's baseline) */
   private stage: 1 | 2 = 1;
+  /** (the rage shown) his roar after the armour break has begun: `enragedT` on every tick of stage 2 from then */
+  private raging = false;
   /** (the stages) the spawn's `debugHp` ÷ the two pools' total (1 = as tuned) */
   private poolScale = 1;
   /** the armour break's kneel is running (hits capped on stage 2's pool), then its roar */
@@ -656,7 +663,8 @@ export class ShogunMaster implements BossActor {
     return false; // a major: AMBUSH instead
   }
   bossInfo() {
-    return { name: BOSS_NAMES.shogun, fortId: this.fort?.id ?? -1, engaged: this.engaged && this.alive(), phase: this.phase, boss: 'shogun' as const };
+    // (stage: the HUD's two bars — 1 from engagement, 2 from the breaking tick; maxHp() is then stage 2's pool)
+    return { name: BOSS_NAMES.shogun, fortId: this.fort?.id ?? -1, engaged: this.engaged && this.alive(), phase: this.phase, boss: 'shogun' as const, stage: this.stage };
   }
   currentState(): State {
     return this.state;
@@ -668,6 +676,7 @@ export class ShogunMaster implements BossActor {
     return this.fort?.id ?? -1;
   }
   private setState(s: State): void {
+    if (s === 'roar' && this.stage === 2) this.raging = true; // (the rage shown) the roar after the break ignites it
     // (review of 54ddfd62) THE ONE GUARD every start of his passes: in the post-roar second no start state is entered,
     // whatever path asks for it (the starters below also ask `startsLocked()` first, so nothing is half-begun)
     if (s !== this.state && LOCKED_STARTS.has(s) && this.startsLocked()) {
@@ -838,6 +847,7 @@ export class ShogunMaster implements BossActor {
     this.engaged = false;
     this.latched = false; // (job 3.7b) only the UNREACHABLE reset latches him (trackReach sets it after this)
     this.stage = 1; // (the stages) a reset fight is a fresh fight: stage 1's pool, his armour whole
+    this.raging = false;
     this.health.max = this.stagePool(1);
     this.health.hp = this.health.max;
     this.resetBeads(); // (B4u) a reset fight bleeds afresh
@@ -3862,6 +3872,10 @@ export class ShogunMaster implements BossActor {
       ...(tele ? { telegraph: tele, telegraphCommitted: true } : {}),
       exposed: this.exposed(),
       ...(this.stage === 2 ? { armourCracked: true } : {}), // (the stages; contract `armourCracked`, #264)
+      ...(this.raging && this.alive() ? { enragedT: MASTER_AI.stage2.rageShown } : {}), // (the rage shown: a standing state)
+      // (the string's 3-pip cut) true on every tick of his tell when an echo of this vanish SWUNG — final from the tell's
+      // first tick (every echo cut precedes it); a plain step and a string whose echoes all dissolved stay false
+      ...(this.state === 'stepTell' && this.stringCut ? { heavyCut: true } : {}), // (contract #320 `CharacterView.heavyCut`)
       ...(this.castView() ?? {}), // (P2; contract #258 `castPattern` / `castPhase` / `castT`)
       // (P2; #284) where the fan / line WILL go: the aim the code uses and its reach per bolt
       ...(this.castAimYaw !== null && this.castView() && this.castPattern !== 'bolts' ? { castAim: this.castAimYaw, castReach: [...this.castReachM] } : {}),
