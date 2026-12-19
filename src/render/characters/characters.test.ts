@@ -601,6 +601,37 @@ describe('3D character renderer', () => {
     base.dispose();
     regalia.dispose();
   });
+  it('keeps both palms on one tsuka through three different cuts and a braced rush', () => {
+    const rig = new Rig(library, 'shogun', 'shogun');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'shogun', height: 2.5, grounded: true };
+    const { handR, handL, sword } = rig.parts;
+    function sample(anim: CharacterView['anim'], comboIndex: number, animProgress: number, slash = true) {
+      rig.pose({ ...v, anim, comboIndex, animProgress, telegraph: slash ? 'slash' : undefined }, FIXED_DT);
+      const axis = new T.Vector3().setFromMatrixColumn(sword.matrixWorld, 2).normalize();
+      for (const hand of [handR, handL]) {
+        const palm = new T.Vector3().setFromMatrixColumn(hand.matrixWorld, 1).setLength(0.09);
+        palm.add(new T.Vector3().setFromMatrixPosition(hand.matrixWorld));
+        const grip = new T.Vector3().setFromMatrixPosition(sword.matrixWorld);
+        grip.addScaledVector(axis, hand === handR ? 0.05 : -0.104);
+        expect(palm.distanceTo(grip)).toBeLessThan(0.001);
+      }
+      return new T.Vector3(0, 0, masterPointZ).applyMatrix4(sword.matrixWorld);
+    }
+    const high = sample('windup', 0, 0.55);
+    expect(high.y).toBeGreaterThan(2.6);
+    expect(high.x).toBeLessThan(-0.7);
+    expect(sample('attack', 0, 0).z).toBeGreaterThan(1.95);
+    expect(sample('attack', 0, 0.5).y).toBeLessThan(0.8);
+    expect(sample('attack', 1, 0.32).y).toBeGreaterThan(2.25);
+    const start = sample('attack', 1, 0.65);
+    const end = sample('attack', 2, 1, false);
+    expect(end.x - start.x).toBeGreaterThan(2.5);
+    expect(Math.abs(end.y - start.y)).toBeLessThan(0.25);
+    const rush = sample('rush', 0, 0.5, false);
+    expect(rush.z).toBeCloseTo(1.7, 4);
+    expect(rush.y).toBeCloseTo(1.24, 4);
+    rig.dispose();
+  });
   it('drives line and fan gestures from castT even on a first-frame release, without extending the katana', () => {
     const v: CharacterView = {
       ...hero(),

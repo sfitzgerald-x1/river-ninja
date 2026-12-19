@@ -320,7 +320,7 @@ export class Disciplines {
   private released = false;
   private landed = false;
   private previousTime = 0;
-  pose(v: CharacterView, rig: Rig, contacts: Contacts, k: number) {
+  pose(v: CharacterView, rig: Rig, contacts: Contacts, k: number, twoHanded = false) {
     if (stroke(v.anim)) return this.technique(v, rig, contacts);
     const { handR, handL, sword, offhand, footL, footR } = rig.parts;
     const a = v.anim,
@@ -328,7 +328,8 @@ export class Disciplines {
     const king = v.boss === 'banditKing',
       empress = v.boss === 'dragonEmpress';
     const preparing = a === 'windup' && v.telegraph === 'rush';
-    if (a === 'fall' || a === 'stagger') this.fireRecovery = this.descending = false;
+    if (a === 'fall' || a === 'stagger' || twoHanded) this.fireRecovery = this.descending = false;
+    if (twoHanded && a !== 'rush') return;
     // Lost blade span in IK units: lower the planted grip by this amount.
     const size = masterScale(v);
     const shorter = masterBlade * (1 - 1 / size);
@@ -700,6 +701,7 @@ export class Disciplines {
             this.rotation.setFromAxisAngle(this.dir.set(1, 0, 0), 2.106 + (s < 0 ? -0.32 : 0.7) * stride),
           );
         }
+        if (twoHanded) return;
         arc = 0.15;
         reach = 1;
         raise = -0.07 + 0.045 * stride;
