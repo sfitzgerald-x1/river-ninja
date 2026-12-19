@@ -10,6 +10,7 @@ import type { LevelBuilder } from '../builder';
 import { rectXZ } from '../terrain';
 import { platform } from './kit';
 import { channelOf } from './relief';
+import { ASCENT } from './layout';
 import { bossSpawn, deck, DECK_H, DOOR_H, entranceGatehouse, fortRecord, GATEHOUSE_POST, registerArena, softWall, wardsOf, type ArenaFrame, type ArenaInfo, type FortWithLeaves } from './arenaKit';
 
 /** Her court's points as offsets from the pad's (x0, z0) corner (today: the pad is x −37 … −3, z 0 … 30). */
@@ -120,10 +121,15 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   // opening: the STRIP WALL closes it from her pad's north edge to beyond the pavilion's north face, and the REAR WEST WING
   // runs on from it to the seal's west post along the seal's south face — both sheer, their tops at the seal's lintel top
   // (floor + 12: nothing reaches them), so the only way to the seal is through her court's north opening.
+  // JOURNEY ONLY (the lead's ruling): today's layout is the launch's fallback level and has no such strip — her exterior
+  // pieces stand only on the journey's frame; her ward and gatehouse stand on both, and her fight floor is identical.
+  const journey = frame.layout !== ASCENT;
   const strip = R(A2.stripWall);
-  b.grounded(strip, y + A2.gatehouseTop, 'stone', { tag: 'palace-wall', group: g });
-  const backWing = rearWing(seal, strip.x1, Z(A2.pavilion.v0), Z(A2.stripWall.v1), y);
-  if (backWing) b.grounded(backWing, y + A2.gatehouseTop, 'stone', { tag: 'palace-wall', group: g });
+  if (journey) {
+    b.grounded(strip, y + A2.gatehouseTop, 'stone', { tag: 'palace-wall', group: g });
+    const backWing = rearWing(seal, strip.x1, Z(A2.pavilion.v0), Z(A2.stripWall.v1), y);
+    if (backWing) b.grounded(backWing, y + A2.gatehouseTop, 'stone', { tag: 'palace-wall', group: g });
+  }
   const fort: FortWithLeaves = fortRecord(b, 2, "The Dragon Empress's lantern court", court, y, [gate, north], boss.id, gate, [extra], seal ? [seal] : [], { x: X(A2.bell.u), z: Z(A2.bell.v) });
   // HER WARD (fire; `Fort.wards`): four slabs 0.4 m outside the fort's bounds, the floor − 3 to the floor + 14,
   // butt-jointed, over the open east side (z 18 … 30, where the channel runs out of her court toward the thousand gates)
@@ -138,7 +144,7 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   const south = slabs.find((q) => q.max.z <= fort.bounds.min.z + 1e-6 && q.max.x <= house.min.x + 1e-6);
   if (south) slabs.push(box3(house.min.x, house.max.y, south.min.z, house.max.x, south.max.y, south.max.z));
   // the pavilion and the strip wall close the slab's span through them (a slab inside a solid would be a box in a box)
-  const closers = [pavilion, box3(strip.x0, y, strip.z0, strip.x1, y + A2.gatehouseTop, strip.z1)];
+  const closers = journey ? [pavilion, box3(strip.x0, y, strip.z0, strip.x1, y + A2.gatehouseTop, strip.z1)] : [pavilion];
   let ws = slabs;
   for (const c of closers)
     ws = ws.flatMap((s) => {
@@ -151,7 +157,7 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
     });
   // OVER THE STRIP WALL: the slab the split left open between its top (floor + 12) and the ward's (+ 14)
   const northSlab = slabs.find((q) => q.min.z >= fort.bounds.max.z - 1e-6 && q.min.x < strip.x1 - 1e-6 && q.max.x > strip.x0 + 1e-6);
-  if (northSlab) ws.push(box3(strip.x0, y + A2.gatehouseTop, northSlab.min.z, Math.min(strip.x1, northSlab.max.x), northSlab.max.y, northSlab.max.z));
+  if (journey && northSlab) ws.push(box3(strip.x0, y + A2.gatehouseTop, northSlab.min.z, Math.min(strip.x1, northSlab.max.x), northSlab.max.y, northSlab.max.z));
   fort.wards = ws;
   return fort;
 }

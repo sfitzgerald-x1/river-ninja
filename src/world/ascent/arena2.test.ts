@@ -55,10 +55,11 @@ const pair = (p: [number, number] | null, o: Vec3) => (p ? [Math.round((p[0] - o
 function fight(layout: AscentLayout) {
   const { b, fort, info, o } = buildOn(layout);
   return {
-    solids: b.solids.map((s) => rel(s, o)),
+    // (her palace's exterior pieces — tag palace-* — stand on the journey only; the fight is everything else)
+    solids: b.solids.filter((s) => !(s.tag ?? '').startsWith('palace-')).map((s) => rel(s, o)),
     decor: b.decor.map((d) => rel(d, o)),
     spawns: b.enemies.map((e) => rel({ ...e, groupId: e.groupId }, o)),
-    fort: rel(fort, o),
+    fort: rel({ ...fort, wards: undefined }, o), // (her wards: proven on each layout below — they split round the journey's strip wall)
     zones: b.zones.map((z) => rel(z, o)),
     info: rel({ ...info, seal: null, entry: null, exit: null }, o),
     deckTops: info.decks.map((id) => rel(b.solids.find((x) => x.id === id)!.box, o)),
