@@ -237,7 +237,7 @@ export const LEG2_FEATURES = {
   sideStream: { width: 15, points: [[-124, 35.6, -22], [-107, 35.0, -27], [-90, 34.4, -32], [-88, 20, -32.6], [-59.5, 20, -33]] as P3[], fallAt: 2 },
   /** The mill brook: off the west (+x) hillside, along the yard's north edge, a 1.8 m drop at the wheel, then beside the
    *  paddies to the river. */
-  millBrook: { width: 3, points: [[58, 23.6, 121], [40, 23.35, 121], [20, 23.25, 121], [9.5, 23.2, 121], [8, 21.4, 121], [-10, 21.25, 121], [-24, 21.02, 120], [-36, 21.02, 118.5]] as P3[], fallAt: 3 },
+  millBrook: { width: 3, points: [[58, 23.6, 121], [40, 23.35, 121], [20, 23.25, 121], [9.5, 23.2, 121], [8, 21.4, 122], [-10, 21.25, 122], [-24, 21.08, 121.5], [-36, 21.08, 120]] as P3[], fallAt: 3 },
   /** The paddies: four terraces stepping down east (−x) from the yard toward the river (still water, 0.15 m). */
   paddies: [
     { rect: { x0: 0, z0: 90, x1: 8, z1: 116 }, surfaceY: 23.0 },

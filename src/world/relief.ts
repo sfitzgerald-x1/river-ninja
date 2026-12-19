@@ -1807,6 +1807,30 @@ export function gatePostRims(tc: TerrainComposer, info: ReliefInfo): number {
         H[i] = top;
         raised++;
       });
+    // THE WALL BESIDE THE DOOR COMES DOWN AS HILLSIDE (the lead's a2-line frame: "one tall vertical plane"): in front of
+    // the posts' rims, on the arena's side, the ground falls from the lintel's top in two benches — 64°, a 55° setback,
+    // 64° (all steeper than the walk limit: no foothold) — out to 10 m; never the doorway's front (the leaves' swing),
+    // the path or a pad
+    const pads = info.layout.stops.flatMap((q) => [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])]);
+    const lo = alongX ? b.min.x : b.min.z;
+    const hi = alongX ? b.max.x : b.max.z;
+    const prof = (d: number) => (d < 2.4 ? (5 * d) / 2.4 : d < 3.4 ? 5 + 1.43 * (d - 2.4) : 6.43 + 2.05 * (d - 3.4));
+    tc.forEachIn(rectXZ(Math.min(b.min.x, b.max.x) - 16, Math.min(b.min.z, b.max.z) - 16, Math.max(b.min.x, b.max.x) + 16, Math.max(b.min.z, b.max.z) + 16), (i, x, z) => {
+      const t = alongX ? x : z;
+      if (t > lo - 0.5 && t < hi + 0.5) return;
+      if (t < lo - 6 || t > hi + 6) return;
+      const ahead = (x - sb.at.x) * sb.at.dx + (z - sb.at.z) * sb.at.dz;
+      const d = -ahead - 1;
+      if (d < 0 || d > 10) return;
+      if (info.pathD[i] <= PATH_SHOULDER + 0.5 || pads.some((p) => x >= p.x0 - 0.5 && x <= p.x1 + 0.5 && z >= p.z0 - 0.5 && z <= p.z1 + 0.5)) return;
+      // (fading out sideways past 4 m beyond the posts)
+      const side = t < lo ? lo - t : t - hi;
+      const tgt = top - prof(d) - Math.max(0, side - 4) * 3;
+      if (tgt > H[i]) {
+        H[i] = tgt;
+        raised++;
+      }
+    });
   }
   return raised;
 }
@@ -2054,7 +2078,7 @@ export const CUT_WALL_GROUP = 9101;
 export type AscentFall = Fall & { boundary?: boolean };
 
 /** Split a course record at its falls (see `AscentWater.reaches`). */
-function splitAtFalls(river: River, fallAfter: Set<number>): { reaches: River[]; falls: AscentFall[] } {
+function splitAtFalls(river: River, fallAfter: Set<number>, sheetClear: (lip: { x: number; y: number }) => boolean = () => false): { reaches: River[]; falls: AscentFall[] } {
   const reaches: River[] = [];
   const falls: AscentFall[] = [];
   const P = river.points;
@@ -2113,7 +2137,7 @@ function splitAtFalls(river: River, fallAfter: Set<number>): { reaches: River[];
     // stood inside the face: the pale dome in front of the pond's waterfall)
     // (a sheet ≥ 12 m wide only — the pond's waterfall: the river's falls keep their pools as the real-motor falls test
     // proved them)
-    const off = Math.max(2, river.widths[k + 1] / 2 - Math.hypot(P[k + 1].x - P[k].x, P[k + 1].y - P[k].y) + (river.widths[k + 1] >= 12 ? 2.2 : 0.5));
+    const off = Math.max(2, river.widths[k + 1] / 2 - Math.hypot(P[k + 1].x - P[k].x, P[k + 1].y - P[k].y) + (river.widths[k + 1] >= 12 || sheetClear(P[k]) ? 2.2 : 0.5));
     while (j + 1 < P.length && Math.hypot(P[j + 1].x - fx, P[j + 1].y - fz) < off && !fallAfter.has(j)) j++;
     if (j + 1 < P.length && !fallAfter.has(j)) {
       const nx = P[j + 1].x - P[j].x;
@@ -2327,7 +2351,7 @@ export function noBars(tc: TerrainComposer, recs: readonly River[], falls: reado
   const nearFall = (x: number, z: number) => falls.some((f) => Math.hypot(f.lip.x - x, f.lip.z - z) < 3 || Math.hypot(f.foot.x - x, f.foot.z - z) < 3);
   let lowered = 0;
   for (const rv of recs) {
-    const ix = new RiverIndex(rv, 4);
+    const ix = new RiverIndex(rv);
     for (let k = 0; k + 1 < rv.points.length; k++) {
       const A = rv.points[k];
       const B = rv.points[k + 1];
@@ -2810,7 +2834,10 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // no knife on a cut wall's top (the gate posts' rims, the stair cuts): its outer side fills to 57°
   deblade(tc, info, reliefFeatures(info).ribExempt);
   lastFaceFill(tc, info, reliefFeatures(info).inFeature);
-  const split = splitAtFalls(river, fallAfter);
+  // (the journey's leg 2: every fall's plunge reach starts clear of the sheet — the base layout's falls keep the pools
+  // the real-motor falls test proved)
+  const jBand = journeyBand(layout);
+  const split = splitAtFalls(river, fallAfter, (p) => !!jBand && p.y > jBand.z0 && p.y < jBand.z1);
   const falls = split.falls;
   {
     const gi = info.grid;
@@ -2911,7 +2938,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   }
   // (the journey's streams: every vertex under their water ≥ 0.3 m below it — the carve's junctions left a few high)
   for (const rv of jReaches) {
-    const ix = new RiverIndex(rv, 4);
+    const ix = new RiverIndex(rv);
     const xs = rv.points.map((q) => q.x);
     const zs3 = rv.points.map((q) => q.y);
     const hw = Math.max(...rv.widths) / 2;
@@ -2964,7 +2991,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // metres; the centre line stood 0.25 m over the surface 13 m above the lip)
   for (const rv of reaches) {
     if (rv.flow === 0) continue;
-    const ix = new RiverIndex(rv, 4);
+    const ix = new RiverIndex(rv);
     const xs = rv.points.map((q) => q.x);
     const zs4 = rv.points.map((q) => q.y);
     const hw = Math.max(...rv.widths) / 2;
@@ -2982,24 +3009,43 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   noBars(tc, [...reaches, pondRec], falls);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('noBars', tc);
   pondShoreRamp(tc, info, pondRec, layout.pond);
+  // NO WATER STANDS ABOVE ITS OWN BANK (the lead, from the movement coder's A2 trace): every vertex within 1.5 m outside
+  // a record's water line (and under no other water) stands at or above that water's surface — but a fall's own face
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('pre-dry', tc);
+  // (the washed-out gap's pool keeps its depth to its edge: a miss lands in ≥ 1.4 m of water)
+  dryEdges(tc, [...reaches, pondRec], falls, (x, z) => {
+    if (!J) return false;
+    const [fx, fz] = J.gap.from;
+    const [gx, gz] = J.gap.to;
+    return segNear(fx, fz, gx, gz, x, z).d < 6.5;
+  });
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('dry', tc);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('pondShore', tc);
   // THE JOURNEY'S FALLS' FACES (the lead's first-sight frame: a pale wedge of ground standing in front of the sheet):
   // between a fall's lip and its foot, across its width, the ground is the plunge's bed — the face is the lip's own
   // column, the sheet falls clear in front of it
-  const upperIx = jReaches.map((r) => new RiverIndex(r, 4));
+  const upperIx = jReaches.map((r) => new RiverIndex(r));
   for (const f of jFalls) {
     const L = Math.hypot(f.foot.x - f.lip.x, f.foot.z - f.lip.z) || 1;
     const ux = (f.foot.x - f.lip.x) / L;
     const uz = (f.foot.z - f.lip.z) / L;
-    tc.forEachIn(rectXZ(Math.min(f.lip.x, f.foot.x) - f.halfWidth - 2, Math.min(f.lip.z, f.foot.z) - f.halfWidth - 2, Math.max(f.lip.x, f.foot.x) + f.halfWidth + 2, Math.max(f.lip.z, f.foot.z) + f.halfWidth + 2), (i, x, z) => {
+    tc.forEachIn(rectXZ(Math.min(f.lip.x, f.foot.x) - f.halfWidth - 20, Math.min(f.lip.z, f.foot.z) - f.halfWidth - 20, Math.max(f.lip.x, f.foot.x) + f.halfWidth + 20, Math.max(f.lip.z, f.foot.z) + f.halfWidth + 20), (i, x, z) => {
       const a = (x - f.lip.x) * ux + (z - f.lip.z) * uz;
       const lat = Math.abs((x - f.lip.x) * uz - (z - f.lip.z) * ux);
       if (a > 1.2 && a < L + 0.5 && lat <= f.halfWidth + 0.5 && !upperIx.some((u) => { const k = u.sample(x, z); return !!k && k.dist <= k.halfWidth + 2.6 && k.surfaceY > f.foot.y + 1; })) H[i] = Math.min(H[i], f.foot.y - 1.2);
+      // ROCK CHEEKS (the lead: "the sheet stands free of the notch's walls by a visible gap"): beside a wide sheet
+      // (≥ 12 m), from 2 m above the lip to just past the foot, the ground stands at the lip's height + 0.5 within 4 m of
+      // the sheet's edges, falling away outside at 70°
+      if (f.halfWidth >= 6 && a > -2 && a < L + 1.5 && lat > f.halfWidth + 0.4) {
+        const top = f.lip.y + 0.5 - Math.max(0, lat - (f.halfWidth + 4)) * Math.tan((70 * Math.PI) / 180);
+        if (top > H[i]) H[i] = top;
+      }
     });
   }
   paintSlopes(tc);
   // (no face limiter any more: `carveSteps` fills every face outside the declared features — lowering cascaded off the
   // gorges' rims into the floor)
+  if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('end', tc);
   return { river, reaches, falls, closedBelowZ: info.tight ? info.tight.gateZ - 1.5 : null, pond: pondRec, depths, plunges, rough };
 }
 
@@ -3227,7 +3273,9 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
     const ravine = !!cq0 && cq0.wallHeight >= 7;
     const kick = ravine && (cut.axis === 'z' ? L.x1 - L.x0 : L.z1 - L.z0) <= 2.8;
     for (let u = along[0]; u < along[1] - 0.01; u += 4) {
-      const u1 = Math.min(along[1], u + 4.05);
+      // (pieces ABUT exactly — the 5 cm overlap they had made coplanar faces that z-fight in the renderer: the structures
+      // coder's coplanar-faces rule)
+      const u1 = Math.min(along[1], u + 4);
       for (const side of [-1, 1]) {
         const W0 = cut.wall;
         const off = ravine && !kick ? 0.45 + 1.05 * clamp(valueNoise((u + 2) / 9, side * 17, 5501) * 1.4, -1, 1) : 0;
@@ -4057,6 +4105,22 @@ export function buildAscentPreview(
   }
   // the pond's waterfall in full view from the first sight of the pond (the journey): its view cone clear
   clearFallCone(b, layout);
+  // ITS LIP'S ROCK RIM (the lead: "its top edge is ruler-straight"): three rocks straddling the lip, 0.3–0.6 m over the
+  // water, breaking the sheet's top line (a fall ends a run: its own rock work)
+  {
+    const fv = fallView(layout);
+    if (fv) {
+      const L = Math.hypot(fv.foot.x - fv.lip.x, fv.foot.z - fv.lip.z) || 1;
+      const ux = (fv.foot.x - fv.lip.x) / L;
+      const uz = (fv.foot.z - fv.lip.z) / L;
+      for (const [w, s0, h] of [[-0.62, 1.6, 0.45], [0.08, 1.2, 0.3], [0.7, 1.9, 0.6]] as const) {
+        const cx = fv.lip.x + fv.across.x * fv.hw * w + ux * 0.5;
+        const cz = fv.lip.z + fv.across.z * fv.hw * w + uz * 0.5;
+        const r = b.terrainRange(rectXZ(cx - s0 / 2, cz - s0 / 2, cx + s0 / 2, cz + s0 / 2));
+        b.solid(box3(cx - s0 / 2, r.min - 0.6, cz - s0 / 2, cx + s0 / 2, fv.lip.y + h, cz + s0 / 2), 'rock', { tag: 'fall-rim', shape: 'cylinder' });
+      }
+    }
+  }
   b.zone('killVolume', box3(B.x0 - 30, -90, B.z0 - 30, B.x1 + 30, -30, B.z1 + 30), 'below-world');
   const level = b.build(bounds, { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: 0.12, y: 0.34, z: 0.93 }, fog: 0.004, seed, ...(snow ? { snow } : {}) });
   withFalls(level).falls = water.falls.map((f) => ({ lip: { ...f.lip }, foot: { ...f.foot }, dir: { ...f.dir }, halfWidth: f.halfWidth, drop: f.drop }));
@@ -6094,7 +6158,11 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   const inRect = (x: number, z: number) => list.some((f) => { const m = f.kind === 'gorge' ? 2 : 0; return f.name !== 'a stair cut' && !f.name.startsWith('the escarpment') && x >= f.rect.x0 - m && x <= f.rect.x1 + m && z >= f.rect.z0 - m && z <= f.rect.z1 + m; });
   // (the no-blade rule exempts the gorges and the escarpments — NOT the stair cuts: a cut wall's top is no knife either,
   // the lead's a2-line frame)
-  return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z), ribExempt: (x, z) => inRect(x, z) || onLine(x, z) };
+  // (the no-blade rule exempts only the escarpments' bands and the falls' own faces — a knife inside a declared gorge
+  // is still a knife in the player's eye: the lead, the gap's bench end)
+  // (and the rock BEHIND the spawn's closed gate and the level's edge: beyond the playable edge, out of every view)
+  const inFall = (x: number, z: number) => list.some((f) => f.name.startsWith('fall at') || f.name.startsWith("the pond's waterfall") || f.name.startsWith('the rock behind the spawn gate') || f.name === 'the level edge' ? x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1 : false);
+  return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z), ribExempt: (x, z) => inFall(x, z) || onLine(x, z) };
 }
 
 /** The road bench's numbers: the bench reaches 0.6 m beyond the path's edge each side; the uphill cut bank rises at 60°,
@@ -6945,8 +7013,14 @@ export function journeyGround(tc: TerrainComposer, info: ReliefInfo, J: JourneyF
     }
     if (q.d > 40) return;
     const bank = q.y + 0.6;
-    const target = q.d <= hw + 2 ? bank : bank + (q.d - hw - 2) * T58;
-    if (q.d <= hw + 2) H[i] = target;
+    // (within 8 m of the lip the notch's walls close in: the floor ends at the water's edge and the walls rise at 75° —
+    // rock cheeks right against the sheet's edges, the lead's "no visible gap")
+    const dl = Math.hypot(x - lip[0], z - lip[2]);
+    const near = 1 - smoothstep(4, 8, dl);
+    const flat = hw + 2 - (2 + 0.2) * near;
+    const steep = T58 + (Math.tan((75 * Math.PI) / 180) - T58) * near;
+    const target = q.d <= flat ? bank : bank + (q.d - flat) * steep;
+    if (q.d <= flat) H[i] = target;
     else if (H[i] > target) H[i] = target;
   });
   // the paddies (higher terraces first: a shared edge keeps the higher dyke)
@@ -7049,6 +7123,15 @@ export function journeyAfterBench(tc: TerrainComposer, info: ReliefInfo, J: Jour
     const sY = surf(x, z);
     if (sY !== null) H[i] = Math.min(H[i], sY - 1.6);
   });
+  // (the bench's end at the gap: no pointed peak — the lead's gap frame: local peaks come down to their neighbours)
+  for (let round = 0; round < 4; round++)
+    tc.forEachIn(rectXZ(fx - 6, fz - 6, fx + 6, fz + 6), (i) => {
+      const C = tc.cols;
+      const nb = [H[i - 1], H[i + 1], H[i - C], H[i + C]];
+      const mx = Math.max(...nb);
+      const mean = nb.reduce((a, v) => a + v, 0) / 4;
+      if (H[i] > mx && H[i] - mean > 0.8) H[i] = Math.max(mx, mean + 0.3);
+    });
   // the way back up: from the pool's near shore (beside the lane's end, on its open side) to the road behind the lane
   const [l0x, l0z] = J.gap.lane[0];
   const [l1x, l1z] = J.gap.lane[1];
@@ -7273,3 +7356,44 @@ export function cutWallRoll(tc: TerrainComposer, info: ReliefInfo): number {
   return n;
 }
 
+/**
+ * NO WATER ABOVE ITS OWN BANK: a vertex just outside a record's water line (≤ 1.5 m past it) and under no other water,
+ * standing below that water's surface, comes up to it + 0.02 m (raise only). A fall's lip and face (within 3 m of the
+ * lip, downstream of it) keep their drop. Returns the vertices raised.
+ */
+export function dryEdges(tc: TerrainComposer, water: readonly River[], falls: readonly { lip: { x: number; y: number; z: number }; foot: { x: number; z: number }; dir: { x: number; z: number }; halfWidth: number }[], deepKeep: (x: number, z: number) => boolean = () => false): number {
+  const H = tc.heights;
+  const idx = water.map((w) => new RiverIndex(w));
+  // (a fall's face: from 1.5 m above its lip to 1 m past its foot, across its width + 2 m)
+  const faceOf = (x: number, z: number) =>
+    falls.some((f) => {
+      const a = (x - f.lip.x) * f.dir.x + (z - f.lip.z) * f.dir.z;
+      const lat = Math.abs((x - f.lip.x) * f.dir.z - (z - f.lip.z) * f.dir.x);
+      return a > -1.5 && a < Math.hypot(f.foot.x - f.lip.x, f.foot.z - f.lip.z) + 1 && lat < f.halfWidth + 2;
+    });
+  let n = 0;
+  water.forEach((rv, k) => {
+    const hw = Math.max(...rv.widths) / 2;
+    const xs = rv.points.map((q) => q.x);
+    const zs = rv.points.map((q) => q.y);
+    tc.forEachIn(rectXZ(Math.min(...xs) - hw - 2, Math.min(...zs) - hw - 2, Math.max(...xs) + hw + 2, Math.max(...zs) + hw + 2), (i, x, z) => {
+      const h = idx[k].sample(x, z);
+      if (!h || h.dist > h.halfWidth + 3.5) return;
+      // (inside the water line, within 2 m of it (≤ 40 % of the half-width): the bed no deeper than 0.3 m — a shallow margin, so the ground between
+      // the last wet vertex and the first dry one never dips under the surface on the 2 m grid)
+      if (h.dist <= h.halfWidth) {
+        if (h.dist > h.halfWidth - Math.min(2, h.halfWidth * 0.4) && H[i] < h.surfaceY - 0.3 && !faceOf(x, z) && !deepKeep(x, z)) {
+          H[i] = h.surfaceY - 0.3;
+          n++;
+        }
+        return;
+      }
+      if (H[i] >= h.surfaceY + 0.02) return;
+      if (idx.some((o) => { const q = o.sample(x, z); return !!q && q.dist <= q.halfWidth; })) return;
+      if (faceOf(x, z)) return;
+      H[i] = h.surfaceY + 0.02;
+      n++;
+    });
+  });
+  return n;
+}
