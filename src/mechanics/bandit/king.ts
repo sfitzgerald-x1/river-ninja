@@ -107,6 +107,10 @@ export const KING_AI = {
   // up). Read by the leap-landing check, so by the reach check too. Decks and perches up to it stay leapable.
   leapMaxRise: 3.5, // m
   tellAimWait: 0.3, // s
+  // a flurry FOLLOW-UP may take longer to align (the review of cb588548: against a 2 m sprint circle every follow-up
+  // expired inside 0.3 s — the player ends a swing ~160° behind him; at moveTurnRate against a 12.5 m/s orbit he gains
+  // ≈ 5.5° a tick): up to followUpAimWait, the re-tell at its full length once aligned
+  followUpAimWait: 0.6, // s
   chainPendingMax: 1.0, // s an enraged second charge stays pending while he pivots onto its target (then dropped)
   insetMargin: 0.1, // m his footprint keeps inside the courtyard
   outOfReach: 2.0, // m: a target this far outside his courtyard (an open side) is out of his reach — the cleaver, not the edge
@@ -1339,12 +1343,9 @@ export class BanditKing implements BossActor {
       this.reachCheckAt = ctx.time; // the route query ran out of this step's budget: ask again next step
       return;
     }
-    if (this.geomStale) {
-      // the first COMPLETED check on the new geometry: dead spots proven on the old one go (the one he stands on now
-      // is re-proven below if it is still out of reach)
-      this.geomStale = false;
-      this.deadSpots = ok ? [] : this.deadSpots.filter((q) => this.nearSpot(q, p.pos));
-    }
+    // protection is remembered PER SPOT: a completed check says something only about where the player stands NOW — a
+    // dead spot elsewhere goes only when a search proves THAT spot reachable, or it expires (the review of cb588548: a
+    // ground check after a gate change had erased a still-unreachable roof's protection)
     if (ok && phased) return; // the last verdict stands
     if (ok) {
       this.clearReach();
@@ -1362,14 +1363,12 @@ export class BanditKing implements BossActor {
    *  ranged protection (out of reach, its dead spots) stays in force until that re-check completes, and "reachable"
    *  stays until a completed search proves no route (a gate anywhere on the map must not open a window on a perch). */
   private planGen = -1;
-  private geomStale = false;
   private syncGeometry(ctx: SimContext): void {
     if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
     const g = this.planner.sync();
     if (this.planGen === -1) this.planGen = g;
     if (g === this.planGen) return;
     this.planGen = g;
-    this.geomStale = true;
     this.reachCheckAt = ctx.time;
     this.plan = null;
     this.planFull = false;
@@ -2167,7 +2166,7 @@ export class BanditKing implements BossActor {
       return;
     }
     this.echoes.release(this.squad);
-    this.setState('pivot', KING_AI.tellAimWait);
+    this.setState('pivot', KING_AI.followUpAimWait);
   }
   private openRetell(ctx: SimContext): void {
     const len = K.flurry.gap - KING_AI.flurryActive;
