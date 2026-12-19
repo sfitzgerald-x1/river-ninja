@@ -33,6 +33,23 @@ describe('collidable ink architecture', () => {
     expect(stones.map(s=>s.box.max.y)).toEqual([2,2,2,2]);
   });
 
+  it('keeps the stone pier foot clear of a lower return as well as its own wall',()=>{
+    // An unconditional 18 mm skirt hits the return. A flush legacy post
+    // also needs to clear the wall it shares its original bottom with.
+    const pier:Solid={id:1,material:'stone',tag:'wall-post',box:box3(0,1,0,.76,5,.62)};
+    const walls:Solid[]=[.982,1].map((y,i)=>({id:i+2,material:'stone',tag:'temple-wall',
+      box:i ? box3(0,y,0,5,5,.5) : box3(0,y,.5,.5,5,5)}));
+    for(const run of [walls.slice(0,1),walls,walls.slice().reverse()]) {
+      const fit=rockJoints([pier,...run]), mesh=meshFor(fit.get(pier)??pier);
+      mesh.geometry.computeBoundingBox();
+      const foot=mesh.geometry.boundingBox!.min.y;
+      if(run.length===1) expect(foot).toBeCloseTo(1,5);
+      for(const w of run) expect(Math.abs(foot-w.box.min.y)).toBeGreaterThan(.006);
+      expect(pier.box.min.y).toBe(1);
+      mesh.geometry.dispose();
+    }
+  });
+
   it('keeps the opening gatepost cap inside its palisade joints',()=>{
     const mesh=meshFor({id:501,tag:'gatepost',group:1300,material:'wood',box:box3(56,7.616,-435.3,57.2,22.1,-432.7)});
     const p=mesh.geometry.attributes.position;

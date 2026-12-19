@@ -59,7 +59,7 @@ export function confluence(pond:River,rivers:readonly River[],terrain:Heightfiel
   const end=approach?.points.at(-1);
   const roll=spill && end ? new T.Vector2(Math.hypot(end.x-spill.lip.x,end.y-spill.lip.z)+.3,spill.halfWidth+.3) : new T.Vector2();
   const wetUV=new T.Vector4(bounds.min.x,bounds.min.y,1/(dx*n),1/(dz*n));
-  return {streams,y,uniforms:{outlet:{value:outlet},roll:{value:roll},wetMap:{value:map},wetUV:{value:wetUV},drift:{value:dir}}};
+  return {streams,y,spill,uniforms:{outlet:{value:outlet},roll:{value:roll},wetMap:{value:map},wetUV:{value:wetUV},drift:{value:dir}}};
 }
 
 /** Broken sprays on the actual waterline. Reject dry shelves, deep water,

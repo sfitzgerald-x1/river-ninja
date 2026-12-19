@@ -527,6 +527,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
         }
       }
       actor.rig.groundSampler = this.sample;
+      actor.rig.heavy?.watch(v, player);
       const every = actor.cadence(v, player);
       actor.sync(v, dt, time, (this.lodFrame + v.id) % every !== 0);
       if (v.boss === 'banditKing' && v.telegraph === 'throw' && v.animProgress > 0.85) {
