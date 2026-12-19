@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { Guard } from './guard';
+import { TempleDraw } from './draw';
 import { PlayerAbilities } from './abilities';
 import { CampSeat } from './camp';
 import { GroundFit } from './ground';
@@ -173,6 +174,7 @@ export class Rig {
   private boss: boolean;
   private master: boolean;
   readonly guard?: Guard;
+  private readonly templeDraw?: TempleDraw;
   readonly fall?: DeathFall;
   private disciplines?: Disciplines;
   private swipeCue?: GameEvents['swipe'];
@@ -268,6 +270,7 @@ export class Rig {
     this.boss = kind === 'shogun';
     this.master = this.boss && (!variant || variant === 'shogun');
     if (this.master) this.guard = new Guard();
+    if (variant === 'shogun') this.templeDraw = new TempleDraw();
     const legacy = this.master && !variant;
     this.scale = legacy
       ? 1.325
@@ -722,7 +725,9 @@ export class Rig {
     const grip = this.point.setFromMatrixPosition(handR.matrixWorld);
     const size = masterScale(v);
     const body = bodyRadius(v);
-    const extension = this.disciplines ? Math.max(this.disciplines.extension, this.disciplines.rushArm) : 0;
+    const extension = this.disciplines
+      ? Math.max(this.disciplines.extension, this.disciplines.rushArm, this.guard?.drawFreedom ?? 0)
+      : 0;
     for (const { joint, margin } of this.reach) {
       const limit = Math.max(0.059 * size, body - margin * size);
       const e = joint.matrixWorld.elements;
@@ -1209,7 +1214,12 @@ export class Rig {
     }
     if (this.variant === 'shogun')
       this.guard?.fireHands(this.parts.handR, this.parts.handL, this.parts.sword, this.contacts);
-    if (this.guard && this.drawn && a !== 'levitate' && a !== 'cast' && a !== 'berserk') {
+    const drawing = this.guard && this.guard.engage >= 0 && this.templeDraw;
+    if (drawing) {
+      this.fitReach(v);
+      drawing.pose(this, this.contacts);
+      this.guard!.rememberSword(this.parts.handR, this.parts.sword);
+    } else if (this.guard && this.drawn && a !== 'levitate' && a !== 'cast' && a !== 'berserk') {
       this.guard.carry(
         this.parts.handR,
         this.parts.sword,
@@ -1233,6 +1243,7 @@ export class Rig {
       // exactly once, after every carry/interrupt and before joining ink.
       const steel = this.parts.sword.matrixWorld;
       const size = masterScale(v);
+      if (size > 1 && !drawing) this.templeDraw!.dress(this, dt);
       if (size !== 1) steel.scale(this.diff.set(1, 1, 1 / size));
       this.disciplines!.inkEdge(steel, this.parts.offhand.matrixWorld, v, this.yaw);
     }

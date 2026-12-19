@@ -11,7 +11,7 @@ import { Library } from '../../render/characters/library';
 import { Rig } from '../../render/characters/pose';
 import { Scarf } from '../../render/characters/scarf';
 import { Traces } from '../../render/characters/traces';
-import { bodyRadius } from '../../render/characters/dimensions';
+import { bodyRadius, masterPointZ } from '../../render/characters/dimensions';
 import { brushTexture, washes } from '../../render/characters/paint';
 
 // Compare local ranges of motion in units of the original two-metre rig.
@@ -332,6 +332,8 @@ it.skipIf(!('foot' in MASTER_AI)).each([30, 60, 144])('banks into the live react
       if (tick === 2) {
         w.player.pos.z = 3;
         engage(w);
+        // Engage is not a dodge window. Swing on the first combat tick.
+        for (let n = 0; n < 80 && w.master.view().footwork === 'engage'; n++) w.step();
         w.step(scriptedInput(['attack'], ['attack']));
       } else w.step();
       tick++;
@@ -350,6 +352,60 @@ it.skipIf(!('foot' in MASTER_AI)).each([30, 60, 144])('banks into the live react
   rig.dispose();
 });
 
+it.each([30, 60, 144])(
+  'leads with the eyes, draws on planted feet and clears the saya by door close at %i Hz',
+  (hz) => {
+    const w = setup(at(0, 0, -20));
+    const rig = new Rig(library, 'shogun', 'shogun');
+    const { sword, hood, chest, footL, footR, handR, sash, offhand } = rig.parts;
+    const angle = (part: Object3D) => Math.atan2(part.matrixWorld.elements[8], part.matrixWorld.elements[10]);
+    const position = (part: Object3D) => new Vector3().setFromMatrixPosition(part.matrixWorld);
+    for (let i = 0; i < 60; i++) {
+      w.step();
+      rig.pose(w.master.view(), FIXED_DT);
+    }
+    const v = w.master.view();
+    expect(Math.abs(angle(hood))).toBeGreaterThan(0.6);
+    const tip = new Vector3(),
+      previous = new Vector3();
+    let peak = 0,
+      drawn = 0;
+    v.footwork = 'engage';
+    for (let i = 0; i <= Math.ceil(1.2 * hz); i++) {
+      const p = (v.footworkT = Math.min(1, Math.floor((60 * i) / hz) / 72));
+      rig.pose(v, 1 / hz);
+      tip.set(0, 0, masterPointZ).applyMatrix4(sword.matrixWorld);
+      if (i > 0) peak = Math.max(peak, previous.distanceTo(tip));
+      previous.copy(tip);
+      expect(Math.max(position(footL).y, position(footR).y)).toBeLessThan(0.03);
+      expect(offhand.matrixWorld.determinant()).toBe(0);
+      if (p > 0.3 && p < 0.4) {
+        expect(Math.abs(angle(hood))).toBeLessThan(0.12);
+        expect(Math.abs(angle(chest))).toBeGreaterThan(0.18);
+      }
+      if (p < 0.66) {
+        const exposed = position(sword).distanceTo(position(sash));
+        expect(exposed).toBeGreaterThanOrEqual(drawn - 0.001);
+        drawn = exposed;
+        const inSheath = tip.clone().applyMatrix4(sash.matrixWorld.clone().invert());
+        expect(Math.hypot(inSheath.x, inSheath.y)).toBeLessThan(0.001);
+      }
+      if (p >= 0.75) expect(tip.distanceTo(position(sash))).toBeGreaterThan(0.23);
+      if (p > 0.45) expect(position(sword).distanceTo(position(handR))).toBeLessThan(0.05);
+    }
+    expect(peak * hz).toBeLessThan(17);
+    expect(tip.x).toBeLessThan(-1.3);
+    expect(tip.y).toBeGreaterThan(2.25);
+    // The first ordinary guard sample must start on the displayed high key.
+    v.footwork = undefined;
+    v.footworkT = undefined;
+    rig.pose(v, 1 / hz);
+    tip.set(0, 0, masterPointZ).applyMatrix4(sword.matrixWorld);
+    expect(tip.distanceTo(previous)).toBeLessThan(1e-6);
+    rig.dispose();
+  },
+);
+
 it.each(['approach', 'chain', 'rush', 'step'] as const)(
   'holds the centred salute through spawn placement, then draws into %s without a wrist pop',
   (mode) => {
@@ -365,9 +421,10 @@ it.each(['approach', 'chain', 'rush', 'step'] as const)(
     const grip = new Vector3();
     let held = 0,
       ran = false;
-    for (let tick = -150; tick < 24; tick++) {
+    const intro = mode === 'approach' && 'engageBeat' in MASTER_AI ? Math.round(Number(MASTER_AI.engageBeat) * 60) : 0;
+    for (let tick = -150; tick < intro + 24; tick++) {
       if (tick === 0) {
-        w.player.pos.z = mode === 'chain' ? 4 : -3;
+        w.player.pos.z = mode === 'chain' ? 4 : intro ? -11.25 : -3;
         if (mode !== 'approach') expect(w.master.debugStartAttack(mode, w.ctx())).toBe(true);
       }
       // Include the ungrounded first view and the single fall tick.
@@ -398,7 +455,7 @@ it.each(['approach', 'chain', 'rush', 'step'] as const)(
           expect(Math.min(footL.matrixWorld.elements[13], footR.matrixWorld.elements[13])).toBeLessThan(0.025);
         }
         expect(left.distanceTo(prevL)).toBeLessThan(0.07 * size);
-        expect(right.distanceTo(prevR)).toBeLessThan(0.07 * size);
+        expect(right.distanceTo(prevR), `right wrist ${tick} ${view.anim} ${view.footwork}`).toBeLessThan(0.07 * size);
         expect(tip.distanceTo(prevTip)).toBeLessThan(0.32 * size);
       }
       prevTip.copy(tip);
