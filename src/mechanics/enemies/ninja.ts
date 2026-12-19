@@ -8,6 +8,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle, yawOf } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
+import { bodyNearby } from '../shared/rest';
 import { hasCorpse, isEnemyActor, throwShuriken, type AlertReason, type CorpseActor, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
@@ -1272,6 +1273,22 @@ export class NinjaActor implements EnemyActor {
     // a body keeps ticking until it has expired (its expiry clock runs in update: a dormant corpse would never expire
     // and could be "discovered" long after the full-rate run had removed it — E-SLEEP.1)
     if (this.dead) return this.grounded && this.corpseExpired();
+    if (ctx) this.squad.observe(ctx); // (core passes the step's context: ONE group read per step for the squad)
+    if (!this.atRest()) return false;
+    // E-SLEEP.5: never while ANOTHER living body (any group or faction) is close enough to touch it — separation would
+    // move it at full rate (shared bodyNearby; without the step's context, the squad's latest one)
+    const c = ctx ?? (this.squad.lastContext as SimContext | null);
+    if (c && bodyNearby(c, this)) return false;
+    return this.squad.atRest(ctx?.time);
+  }
+  /**
+   * E-SLEEP.5 (shared RestingActor): this blade is doing NOTHING — its own sleep conditions WITHOUT the group check, so
+   * squad-mates of any class (archers, bandits, heavies) can ask it. True for a body, an inert duplicate and a retired
+   * instance (they never act).
+   */
+  atRest(): boolean {
+    if (this.admission === 'inert' || this.retired || this.dead) return true;
+    if (!this.placed || this.neverSleeps || this.standDownPending || this.rearm) return false;
     // PATROLS NEVER SLEEP (E-SLEEP.1): a thinned or frozen patrol is somewhere else when the player arrives — only the
     // motionless sleep (idle guards, seated resters, blades standing at their post)
     if (this.patrolRoute !== null) return false;
@@ -1283,8 +1300,9 @@ export class NinjaActor implements EnemyActor {
     if (this.firesNear.size > 0) return false;
     if (this.earsRef !== null && this.earsRef.lastSeq > this.heardSeq) return false;
     if (this.lurking && this.found) return false;
-    if (ctx) this.squad.observe(ctx); // (core passes the step's context: ONE group read per step for the squad)
-    return this.squad.atRest(ctx?.time);
+    // E-SLEEP.5: a fresh body of its group it has not yet seen lies within its discovery range: it is about to act
+    if (this.unseenBodyNear(this.squad?.lastContext ?? null)) return false;
+    return true;
   }
   private neverSleeps = false;
   /** It keeps its squad's stirred set itself (Squad.atRest reads other classes' awareness() instead). */
@@ -1512,12 +1530,37 @@ export class NinjaActor implements EnemyActor {
       if (this.considerBody(ctx, sq, c, eye, f)) return;
     }
   }
+  /**
+   * A body of its group it has not yet seen (the ONE rule of body discovery, also read by canSleep / atRest): a dead
+   * actor of its group, of any class that leaves a corpse (`hasCorpse`), not expired, still a real actor of the sim.
+   */
+  private unseenBody(ctx: { readonly actors: readonly unknown[] }, a: SquadMember): boolean {
+    return a !== this && !a.alive() && (a as { groupId?: number }).groupId === this.groupId && isActorLike(a) && hasCorpse(a) && !a.corpseExpired() && !this.bodiesSeen.has(a) && ctx.actors.includes(a);
+  }
+  /**
+   * E-SLEEP.5: an UNSEEN body of its group lies within its body-discovery range (NINJA_AI.bodySightRange + 1 m, by
+   * distance alone — conservative: whether the cone would see it is left to the full-rate update). Class-agnostic over
+   * the current actors (a dead archer or bandit of the group counts), with discovery's own rule (`unseenBody`).
+   */
+  private unseenBodyNear(ctx: { readonly actors: readonly unknown[] } | null): boolean {
+    if (!ctx || this.aware === 'alert' || this.bodyAt) return false;
+    const R2 = (NINJA_AI.bodySightRange + 1) ** 2;
+    for (const x of ctx.actors) {
+      const a = x as SquadMember;
+      if (a.alive() || (a as { groupId?: number }).groupId !== this.groupId) continue;
+      const dx = a.pos.x - this.pos.x;
+      const dy = a.pos.y - this.pos.y;
+      const dz = a.pos.z - this.pos.z;
+      if (dx * dx + dy * dy + dz * dz <= R2 && this.unseenBody(ctx, a)) return true;
+    }
+    return false;
+  }
   /** One candidate body: discovered now (true) or not. */
   private considerBody(ctx: SimContext, sq: Squad, a: SquadMember, eye: Vec3, f: Vec3): boolean {
     {
       // every class that leaves a corpse (blade, archer, phantom, heavy): `hasCorpse`, read only through Actor members
       // (only real sim actors: a squad may hold non-living PLACEHOLDER members — the archer's landing reservations)
-      if (a === this || a.alive() || !isActorLike(a) || !hasCorpse(a) || a.corpseExpired() || this.bodiesSeen.has(a) || !ctx.actors.includes(a)) return false;
+      if (!this.unseenBody(ctx, a) || !isActorLike(a) || !hasCorpse(a)) return false; // (the second half narrows the type only)
       const diedAt = sq.deathTime(a, ctx.time);
       if (!this.bodyInView(ctx, a, eye, f)) return false;
       this.bodiesSeen.add(a);

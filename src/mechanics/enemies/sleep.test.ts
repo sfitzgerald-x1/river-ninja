@@ -1026,3 +1026,123 @@ describe('E-SLEEP.4 (review) 3, through the REAL Sim (core #220 passes the step\
     expect(perStep).toBe(1);
   });
 });
+
+describe('E-SLEEP.5: shared rest rule — a mate walking UNAWARE and another group\'s body passing by keep a sleeper awake; the blade publishes atRest()', () => {
+  const near = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z);
+  it('a same-group HEAVY displaced and walking home unaware past a sleeping post blade: the blade is where its full-rate twin is (600 ticks)', () => {
+    const run = (active: boolean) => {
+      const w = (active ? setupActivated : setup)([spawn(4001, at(0, 0, 0), 0, { groupId: 41 })], at(0, 0, 140), wideFlat());
+      const h = createHeavy({ id: 4002, kind: 'ninja', class: 'heavy', pos: at(0, 0, -6), yaw: 0, groupId: 41 } as EnemySpawn, w.sim.level, { shuriken: stubShuriken });
+      w.sim.add(h);
+      w.run(0.5);
+      (h as unknown as { pos: Vec3 }).pos = at(0.3, 0, 7);
+      let moved = 0;
+      const p0 = { ...w.ninjas[0].pos };
+      for (let i = 0; i < 600; i++) {
+        w.step(emptyInput());
+        moved = Math.max(moved, near(w.ninjas[0].pos, p0));
+      }
+      return { pos: { ...w.ninjas[0].pos }, moved };
+    };
+    const off = run(false);
+    const on = run(true);
+    if (LOG) console.log(`[sleep 5] heavy walking home: pushed up to ${off.moved.toFixed(3)} m at full rate, ${on.moved.toFixed(3)} m with activation`);
+    expect(off.moved).toBeGreaterThan(0.05); // (the probe does touch it)
+    expect(on.pos).toEqual(off.pos);
+  });
+  it('ANOTHER GROUP\'s patrol routed through a sleeping blade\'s post: the blade is where its full-rate twin is (600 ticks)', () => {
+    const run = (active: boolean) => {
+      const w = (active ? setupActivated : setup)([spawn(4011, at(0, 0, 0), 0, { groupId: 42 }), spawn(4012, at(0.3, 0, -8), 0, { groupId: 43, patrol: [at(0.3, 0, -8), at(0.3, 0, 8)] })], at(0, 0, 140), wideFlat());
+      let moved = 0;
+      const p0 = { ...w.ninjas[0].pos };
+      for (let i = 0; i < 600; i++) {
+        w.step(emptyInput());
+        moved = Math.max(moved, near(w.ninjas[0].pos, p0));
+      }
+      return { pos: { ...w.ninjas[0].pos }, patrol: { ...w.ninjas[1].pos }, moved };
+    };
+    const off = run(false);
+    const on = run(true);
+    if (LOG) console.log(`[sleep 5] other group's patrol: pushed up to ${off.moved.toFixed(3)} m at full rate, ${on.moved.toFixed(3)} m with activation`);
+    expect(off.moved).toBeGreaterThan(0.02);
+    expect(on.pos).toEqual(off.pos);
+    expect(on.patrol).toEqual(off.patrol);
+  });
+  it('atRest(): true for an idle post blade, false while it walks home / patrols / is aware; never asks the group', () => {
+    const w = setup([spawn(4021, at(0, 0, 0), 0, { groupId: 44 }), spawn(4022, at(5, 0, 0), 0, { groupId: 44, patrol: [at(5, 0, 0), at(5, 0, 10)] })], at(0, 0, 140), wideFlat());
+    w.run(0.5);
+    const [post, pat] = w.ninjas;
+    expect(post.atRest()).toBe(true);
+    expect(pat.atRest()).toBe(false);
+    // its group stirred: atRest is about the blade itself (canSleep is false through the group check)
+    const sq = squadFor(w.sim.physics, 44);
+    sq.setStirred(4099, true);
+    expect(post.atRest()).toBe(true);
+    expect(post.canSleep(w.ctx())).toBe(false);
+    sq.setStirred(4099, false);
+    // a guard walking to its single-point post: not at rest until it stands there
+    const g = setup([spawn(4031, at(0, 0, -5), 0, { groupId: 45, patrol: [at(0, 0, 0)] })], at(0, 0, 140), wideFlat());
+    g.run(0.3);
+    expect(g.ninjas[0].atRest()).toBe(false);
+    g.run(8);
+    expect(g.ninjas[0].atRest()).toBe(true);
+    // aware: never
+    post.notice(w.ctx(), w.player.pos, 'noise');
+    expect(post.atRest()).toBe(false);
+  });
+});
+
+describe('E-SLEEP.5: an UNSEEN fresh body of its group within discovery range keeps the blade awake (the archer reviewer\'s probe)', () => {
+  const g = 1450;
+  const build = (active: boolean, bodyAt: Vec3 = at(3, 0, 2)) => {
+    const w = (active ? setupActivated : setup)([spawn(1400, at(3, 0, 0), 0, { groupId: g }), spawn(1401, bodyAt, 0, { groupId: g })], at(0, 0, 130), wideFlat());
+    const archer = createArcher({ id: 1301, kind: 'ninja', class: 'archer', pos: at(0, 0, 0), yaw: 0, groupId: g } as EnemySpawn, w.sim.level, { shuriken: stubShuriken });
+    w.sim.add(archer);
+    w.run(2); // (120 steps' settle)
+    return { w, archer, blade: w.ninjas[0], mate: w.ninjas[1] };
+  };
+  it('a squad-mate killed beside a dormant blade: its body events and the archer\'s alert land on the same ticks as at full rate', () => {
+    const trace = (active: boolean) => {
+      const { w, archer, blade, mate } = build(active);
+      expect(deliverHit(w.ctx(), mate, makeHit(w.player, mate, { kind: 'assassination', damage: 999, knockback: 0 })).killed).toBe(true);
+      const t0 = w.sim.time;
+      const frames: string[] = [];
+      for (let i = 0; i < 600; i++) {
+        w.step(emptyInput());
+        frames.push(JSON.stringify([blade.pos, blade.yaw, blade.awareness(), archer.pos, archer.awareness()]));
+      }
+      const ev = w.log.filter((e) => e.type === 'awareness' && e.time >= t0).map((e) => [+(e.time - t0).toFixed(4), (e.p as { enemyId: number }).enemyId, (e.p as { level: string }).level, (e.p as { reason: string }).reason]);
+      return { frames, ev };
+    };
+    const full = trace(false);
+    const act = trace(true);
+    if (LOG) console.log(`[sleep 5] body beside a sleeper: ${JSON.stringify(act.ev.slice(0, 4))}`);
+    expect(full.ev.some((e) => e[3] === 'body')).toBe(true);
+    expect(act.ev).toEqual(full.ev);
+    expect(act.frames).toEqual(full.frames);
+  });
+  it('a body it has ALREADY seen, one beyond its discovery range, or an expired one does not keep it awake', () => {
+    // seen
+    const a = build(true);
+    deliverHit(a.w.ctx(), a.mate, makeHit(a.w.player, a.mate, { kind: 'assassination', damage: 999, knockback: 0 }));
+    const ctxA = a.w.sim.context(emptyInput(), FIXED_DT);
+    expect(a.blade.canSleep(ctxA)).toBe(false);
+    (a.blade['bodiesSeen'] as Set<object>).add(a.mate);
+    expect(a.blade.canSleep(ctxA)).toBe(true);
+    // beyond range (14 m away)
+    const b = build(true, at(3, 0, 14));
+    deliverHit(b.w.ctx(), b.mate, makeHit(b.w.player, b.mate, { kind: 'assassination', damage: 999, knockback: 0 }));
+    expect(b.blade.canSleep(b.w.sim.context(emptyInput(), FIXED_DT))).toBe(true);
+    // expired
+    const c = build(true);
+    deliverHit(c.w.ctx(), c.mate, makeHit(c.w.player, c.mate, { kind: 'assassination', damage: 999, knockback: 0 }));
+    (c.mate as unknown as { deadTime: number }).deadTime = 1e6;
+    expect(c.mate.corpseExpired()).toBe(true);
+    expect(c.blade.canSleep(c.w.sim.context(emptyInput(), FIXED_DT))).toBe(true);
+    // atRest() reads the same rule
+    const d = build(true);
+    deliverHit(d.w.ctx(), d.mate, makeHit(d.w.player, d.mate, { kind: 'assassination', damage: 999, knockback: 0 }));
+    d.blade.canSleep(d.w.sim.context(emptyInput(), FIXED_DT));
+    expect(d.blade.atRest()).toBe(false);
+  });
+});
