@@ -85,6 +85,8 @@ export class Guard {
   private step = 0;
   private prior?: CharacterView['anim'];
   private transfer = 1;
+  private cutRelease = false;
+  private releaseWrist = new T.Vector3();
   private lastSword = new T.Matrix4();
   private lastWrist = new T.Vector3();
   private lastLeft = new T.Vector3();
@@ -583,7 +585,9 @@ export class Guard {
 
   // The clip mixer cannot see a procedurally aimed weapon. Transfer the
   // last displayed grip and its blade offset together, never the tip alone.
-  carry(hand: T.Object3D, sword: T.Object3D, contacts: Contacts, solved: boolean, lifting: boolean) {
+  carry(hand: T.Object3D, sword: T.Object3D, contacts: Contacts, solved: boolean, lifting: boolean, twoHanded = false) {
+    if (twoHanded) return;
+    if (this.transfer >= 1) this.cutRelease = false;
     const blade = sword.matrixWorld;
     if (this.switching && this.valid) {
       this.grip.copy(this.lastWrist);
@@ -602,6 +606,7 @@ export class Guard {
       this.rotation.normalize().slerp(this.edge, 1 - t);
       this.pole.lerp(this.size, 1 - t);
       wrist.lerp(this.grip, 1 - t);
+      if (this.cutRelease) this.releaseWrist.copy(wrist);
       // Guard has already saved the arm on the contact restore stack.
       if (solved) contacts.reachJoint(hand, wrist);
       else contacts.solve(hand, wrist);
@@ -644,6 +649,22 @@ export class Guard {
     // overwrite it with the incoming clip before carry has consumed it.
     if (!this.valid || t < 1) this.lastWrist.setFromMatrixPosition(right.matrixWorld);
   }
+  // The temple cut transfers the whole hilt, not two independent arms.
+  startCut(point: T.Vector3, rotation: T.Quaternion, right: T.Vector3, left: T.Vector3) {
+    if (!this.valid) return false;
+    this.lastSword.decompose(point, rotation, this.temp);
+    rotation.normalize();
+    right.copy(this.lastWrist);
+    left.copy(this.lastLeft);
+    return true;
+  }
+  endCutFrame(right: T.Object3D, sword: T.Matrix4) {
+    this.valid = true;
+    this.transfer = 1;
+    this.cutRelease = true;
+    this.lastSword.copy(sword);
+    this.lastWrist.setFromMatrixPosition(right.matrixWorld);
+  }
   sheathe() {
     this.valid = false;
     this.transfer = 1;
@@ -652,6 +673,12 @@ export class Guard {
     // A blade still fully stowed has no rotation to decompose.
     this.valid =
       sword.matrixWorld.elements[0] !== 0 || sword.matrixWorld.elements[1] !== 0 || sword.matrixWorld.elements[2] !== 0;
+    if (this.cutRelease && this.transfer < 1) {
+      const shift = this.temp.setFromMatrixPosition(hand.matrixWorld).sub(this.releaseWrist);
+      shift.multiplyScalar(1 - smoothstep(0, 1, this.transfer));
+      hand.matrixWorld.setPosition(this.ankle.setFromMatrixPosition(hand.matrixWorld).sub(shift));
+      sword.matrixWorld.setPosition(this.ankle.setFromMatrixPosition(sword.matrixWorld).sub(shift));
+    }
     this.lastSword.copy(sword.matrixWorld);
     this.lastWrist.setFromMatrixPosition(hand.matrixWorld);
     // At the boundary keep the exact post-fit grip and blade, even when
