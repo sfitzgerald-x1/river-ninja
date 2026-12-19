@@ -18,7 +18,10 @@ import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
 import type { JourneyCtx, LegStructures } from './types';
 
 type XZ = [number, number];
-export const LEG4_ROAD_IDS = ['snow-road', 'brook-bridge', 'village-road', 'climb-flight-1', 'climb-landing', 'climb-flight-2', 'temple-forecourt', 'gorge-stair', 'gorge-entry', 'gorge-far'];
+/** the snow road through the assassin forest: every `LEG4_ROAD` path whose id starts with 'snow-road', in the layout's
+ *  order (the terrain coder splits it where its width changes: `snow-road`, `snow-road-narrows-1`, `snow-road-2` …) */
+export const SNOW_ROAD_IDS = LEG4_ROAD.filter((p) => p.id.startsWith('snow-road')).map((p) => p.id);
+export const LEG4_ROAD_IDS = [...SNOW_ROAD_IDS, 'brook-bridge', 'village-road', 'climb-flight-1', 'climb-landing', 'climb-flight-2', 'temple-forecourt', 'gorge-stair', 'gorge-entry', 'gorge-far'];
 const J = LEG4_JOURNEY;
 const GJ = J.gorge;
 
@@ -65,6 +68,12 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   const th = (x: number, z: number) => P.hf.height(x, z);
   // (leg 4's own road — `village-road` and `brook-bridge` are leg 2's path ids too: never look them up by id in the layout)
   const pts = (id: string): Vec3[] => (LEG4_ROAD.find((p) => p.id === id)?.points ?? []).map(([x, y, z]) => ({ x, y, z }));
+  /** the snow road as one line: its paths joined, duplicate joints dropped */
+  const snowRoad = (): Vec3[] => {
+    const out: Vec3[] = [];
+    for (const id of SNOW_ROAD_IDS) for (const v of pts(id)) if (!out.length || Math.hypot(out[out.length - 1].x - v.x, out[out.length - 1].z - v.z) > 0.05) out.push(v);
+    return out;
+  };
   const road: Vec3[] = [];
   for (const id of LEG4_ROAD_IDS) for (const v of pts(id)) if (!road.length || Math.hypot(road[road.length - 1].x - v.x, road[road.length - 1].z - v.z) > 0.05) road.push(v);
   P.out.checks.road = road;
@@ -103,7 +112,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
 
   // ---------------------------------------------------------------------------------- the snow road and the clearing
   {
-    const sr = pts('snow-road');
+    const sr = snowRoad();
     // a snow torii on the road past the great stair (> 40 m from A3's seal: its posts' tops are within Phase reach of the
     // line inside that), lanterns every ≈ 25 m on alternating verges
     // (placed by measurement, not by a road point: the first spot along the road where both posts stand ≥ KIT_PHASE.lipMax
@@ -149,7 +158,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   // sprung from a road trigger, their member spans ≥ 25 m of road apart, every hide and trigger ≥ 32 m from the Village
   // shrine. They replace L1 (the blind and its archer).
   {
-    const sr = pts('snow-road');
+    const sr = snowRoad();
     const ch = chainOf(road);
     const snowEnd = chainArc(ch, sr[sr.length - 1].x, sr[sr.length - 1].z).s;
     const SH = LEG4.shrines.village;
