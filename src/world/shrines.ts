@@ -102,6 +102,16 @@ export function zoneDistance(b: Box3, x: number, y: number, z: number): number {
   return Math.hypot(gx, gy, gz);
 }
 
+/** Does the segment a → b pass through the box's x/z footprint (sampled every 0.25 m)? */
+function segHits(a: { x: number; z: number }, b: { x: number; z: number }, z: Box3): boolean {
+  const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.25));
+  for (let i = 0; i <= n; i++) {
+    const x = a.x + ((b.x - a.x) * i) / n, zz = a.z + ((b.z - a.z) * i) / n;
+    if (x >= z.min.x && x <= z.max.x && zz >= z.min.z && zz <= z.max.z) return true;
+  }
+  return false;
+}
+
 /** An enemy's detection reach (m): its unaware vision + 4 (seated bandits × 0.6); 0 for an ambusher (see below). */
 export function detectionReach(e: EnemySpawn): number {
   const cls = (e as { class?: string }).class ?? (e.kind === 'shogun' ? 'boss' : 'ninja');
@@ -381,6 +391,18 @@ export function shrineProblems(level: Level, phys: PhysicsWorld, ch: ChainPt[], 
     if (!level.decor.some((d) => d.kind === 'stoneLantern' && d.tag === SHRINE.markerTag && Math.hypot(d.pos.x - c.pos.x, d.pos.z - c.pos.z) < 4)) out.push(`${at}: no marker ('stoneLantern' '${SHRINE.markerTag}') within 4 m`);
     if (i > 0 && !(arcs[i] > arcs[i - 1])) out.push(`${at}: out of route order (arc ${arcs[i].toFixed(1)} ≤ the previous shrine's ${arcs[i - 1].toFixed(1)})`);
     for (let j = 0; j < i; j++) if (Math.abs(arcs[i] - arcs[j]) < SHRINE_GAP) out.push(`${at}: ${Math.abs(arcs[i] - arcs[j]).toFixed(1)} m of road from ${nm(j)} (≥ ${SHRINE_GAP})`);
+    // its ACTIVATION ZONES (Checkpoint.activateZones): each holds a point of the main line (the player walks through it),
+    // stands ≥ 2 m outside every boss's courtyard (it arms the shrine BEFORE a fight can start) and holds no spawn
+    for (const [k, z] of (c.activateZones ?? []).entries()) {
+      const inside = (x: number, zz: number) => x >= z.min.x && x <= z.max.x && zz >= z.min.z && zz <= z.max.z;
+      if (!ch.some((q) => inside(q.x, q.z)) && !ch.some((q, i) => i > 0 && segHits(ch[i - 1], q, z))) out.push(`${at}: activation zone ${k} holds no point of the main line`);
+      for (const f of level.forts) {
+        const g = Math.max(f.courtyard.min.x - z.max.x, z.min.x - f.courtyard.max.x, f.courtyard.min.z - z.max.z, z.min.z - f.courtyard.max.z);
+        if (g < 2 - 1e-6) out.push(`${at}: activation zone ${k} is ${g.toFixed(1)} m outside fort ${f.id}'s courtyard (≥ 2: it must arm before the fight)`);
+      }
+      const sp = level.spawns.enemies.find((e) => inside(e.pos.x, e.pos.z) && e.pos.y >= z.min.y - 2 && e.pos.y <= z.max.y + 2);
+      if (sp) out.push(`${at}: activation zone ${k} holds enemy ${sp.id}'s spawn`);
+    }
     for (const p of level.checkpoints.filter((q) => !q.shrine)) {
       const d = Math.hypot(p.pos.x - c.pos.x, p.pos.z - c.pos.z);
       if (d < PLAIN_CLEAR) out.push(`${at}: plain checkpoint ${p.id} ${d.toFixed(1)} m away (≥ ${PLAIN_CLEAR}: it would heal through the shrine)`);

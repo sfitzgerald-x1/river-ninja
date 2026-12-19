@@ -7,6 +7,11 @@ import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { buildAscent } from './build';
 import { fortProblems } from './validate';
+import { chainOf, shrineProblems } from '../shrines';
+import { pathChain } from './closure';
+import { ascentShrineApproaches } from './build';
+import { SHRINE_PENDING_FORTS } from './validate';
+import { OPEN_FORTS } from './arenas';
 
 const check = (l: Level) => fortProblems(l, new PhysicsWorld(l)).join(' || ');
 
@@ -38,5 +43,25 @@ describe("the King's ruined fort", () => {
     const a = fid.spawns.enemies.find((e) => e.groupId === 2)!;
     delete a.fortId;
     expect(check(fid)).toMatch(new RegExp(`archer ${a.id} inside fort 1's box: fortId unset`));
+  });
+
+  it("the Fort shrine is armed by walking in: its activation zones on the road, outside the court, no spawn in them — and the rule bites", { timeout: 300_000 }, () => {
+    const base = buildAscent(1);
+    const shr = (l: Level) => shrineProblems(l, new PhysicsWorld(l), chainOf(pathChain()), ascentShrineApproaches(l), SHRINE_PENDING_FORTS, OPEN_FORTS).join(' || ');
+    const fort = base.checkpoints.find((c) => c.name === 'Fort shrine')!;
+    expect(fort.activateZones).toHaveLength(2);
+    expect(shr(base)).toBe('');
+    const inCourt = structuredClone(base);
+    const z0 = inCourt.checkpoints.find((c) => c.name === 'Fort shrine')!.activateZones![0];
+    z0.min.x -= 3;
+    expect(shr(inCourt)).toMatch(/activation zone 0 is -?\d+\.\d m outside fort 1's courtyard/);
+    const sp = structuredClone(base);
+    const z1 = sp.checkpoints.find((c) => c.name === 'Fort shrine')!.activateZones![1];
+    sp.spawns.enemies[0].pos = { x: (z1.min.x + z1.max.x) / 2, y: z1.min.y + 1, z: (z1.min.z + z1.max.z) / 2 };
+    expect(shr(sp)).toMatch(/activation zone 1 holds enemy \d+'s spawn/);
+    const off = structuredClone(base);
+    const z2 = off.checkpoints.find((c) => c.name === 'Fort shrine')!.activateZones![0];
+    for (const v of [z2.min, z2.max]) v.z -= 30;
+    expect(shr(off)).toMatch(/activation zone 0 holds no point of the main line/);
   });
 });

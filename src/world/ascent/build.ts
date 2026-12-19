@@ -16,7 +16,7 @@ import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../sites';
 import { loneTallRocks, roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
-import { ARENAS, BOSS_IDS, buildArenas, keepArenas, OPEN_FORT_SHRINE_SPOTS, OPEN_FORTS, setClass } from './arenas';
+import { ARENAS, BOSS_IDS, buildArenas, FORT_SHRINE_ACTIVATION, keepArenas, OPEN_FORT_SHRINE_SPOTS, OPEN_FORTS, setClass } from './arenas';
 import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
@@ -1760,6 +1760,13 @@ function ascentShrines(level: Level): void {
     spots: a.fort !== undefined && OPEN_FORTS.includes(a.fort) ? OPEN_FORT_SHRINE_SPOTS[a.fort] : undefined,
   }));
   SHRINE_MISSES.push(...addShrines(level, phys, ch, plan, OPEN_FORTS));
+  // the open fort's shrine is ARMED by walking in (Checkpoint.activateZones, #269): through the gatehouse's passage or
+  // the north breach's mouth — it stands off the road in the barracks (the lead's ruling A + the captain's zones)
+  for (const f of level.forts.filter((q) => OPEN_FORTS.includes(q.id))) {
+    const cp = level.checkpoints.find((c) => c.shrine && c.pos.x >= f.bounds.min.x && c.pos.x <= f.bounds.max.x && c.pos.z >= f.bounds.min.z && c.pos.z <= f.bounds.max.z);
+    const y = f.courtyard.min.y;
+    if (cp) cp.activateZones = FORT_SHRINE_ACTIVATION.map((r) => box3(r.x0, y - 1, r.z0, r.x1, y + 4, r.z1));
+  }
 }
 /** The shrines the last build could not place (and why) — for the tests' messages. */
 export const SHRINE_MISSES: string[] = [];
