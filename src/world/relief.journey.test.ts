@@ -22,6 +22,7 @@ import {
   shelfEscapes,
   sightClearance,
   LEG3_SLOT,
+  LEG4_JOURNEY,
   slotPitFloor,
   SWITCHBACKS,
   terrainRibs,
@@ -95,6 +96,34 @@ describe('the journey: leg 2', () => {
           expect(f.box.max.y).toBeGreaterThanOrEqual(S.deck.y + 8);
           expect(f.box.min.y).toBeLessThanOrEqual(S.pit.deepY);
           expect(f.box.max.z).toBeLessThanOrEqual(S.far.lip + 1.01);
+        }
+        // LEG 4 (PLAN-leg4.md): the fight grounds level (≤ 10°) and dry; the temple hill's tops flat at Y; every other
+        // vertex within 38.7 m of them (Phase's level air reach onto a solid × 1.05 + 2 m) under 70.5 — the gorge's own
+        // ground excepted (its line, `slot4`, judges it)
+        {
+          const J = LEG4_JOURNEY;
+          const G = J.gorge;
+          for (const [nm, r] of [['the bamboo clearing', J.clearing], ["the village's middle terrace", { x0: 17, x1: 29, z0: 653, z1: 665 }], ['the landing', J.landing]] as const) {
+            for (let x = r.x0 + 0.5; x <= r.x1 - 0.5; x += 1)
+              for (let z = r.z0 + 0.5; z <= r.z1 - 0.5; z += 1) {
+                expect(hf.slopeDeg(x, z), `${nm} level at (${x}, ${z})`).toBeLessThanOrEqual(10);
+                expect(W.waterAt(x, z), `${nm} dry at (${x}, ${z})`).toBeNull();
+              }
+          }
+          const tops = [J.a4.pad, ...J.a4.annex, G.far, G.farExt];
+          for (const t of tops) for (let x = t.x0 + 1; x <= t.x1 - 1; x += 2) for (let z = t.z0 + 1; z <= t.z1 - 1; z += 2) expect(hf.height(x, z), `the hill's top at (${x}, ${z})`).toBeCloseTo(J.Y, 1);
+          const gz = [G.stair, G.entry, G.pit, G.bay, { x0: G.ramp.x0, x1: G.ramp.x1, z0: G.ramp.zFoot, z1: G.ramp.zTop }, G.faces.west, G.faces.east];
+          const inR = (r: { x0: number; x1: number; z0: number; z1: number }, x: number, z: number, m = 0) => x >= r.x0 - m && x <= r.x1 + m && z >= r.z0 - m && z <= r.z1 + m;
+          const dist = (r: { x0: number; x1: number; z0: number; z1: number }, x: number, z: number) => Math.hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1));
+          const joined = { x0: J.a4.pad.x1, x1: G.farExt.x1, z0: G.far.z0, z1: G.farExt.z1 };
+          let worst = -Infinity;
+          for (let x = -64; x <= 100; x += 2)
+            for (let z = G.stair.z0 - 40; z <= J.boundsZ1 - 2; z += 2) {
+              if ([...tops, joined].some((t) => inR(t, x, z, 2.1)) || gz.some((g) => inR(g, x, z, 2.1))) continue;
+              if (Math.min(...tops.map((t) => dist(t, x, z))) > 38.7) continue;
+              worst = Math.max(worst, hf.height(x, z));
+            }
+          expect(worst, 'the ground round the temple hill').toBeLessThan(70.5);
         }
         // the way back clear: no landform rock on the decks, in the pit, the bay or on the ramp (a faller stalled on one)
         const ways = [
