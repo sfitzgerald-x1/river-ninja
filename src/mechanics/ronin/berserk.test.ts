@@ -1,10 +1,10 @@
 // The Hollow Ronin against Berserk at double rate (the Mechanics Lead's ruling): R2 — a hit the player lands during his
-// Berserk builds no poise on him — and his health RONIN.hp × 1.4 (RONIN_HP; the measured rows are on the constant).
+// Berserk builds no poise on him — and his health RONIN_HP (520 for launch; the measured rows are on the constant).
 import { describe, expect, it } from 'vitest';
 import type { AbilityId, Action } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { deliverHit, makeHit } from '../shared/damage';
-import { ABILITY, RONIN } from '../shared/tuning';
+import { ABILITY } from '../shared/tuning';
 import { aimedAt, roninFight } from './bots';
 import { HollowRonin, RONIN_HP } from './ronin';
 import { at, engage, graveyard, roninSpawns, setupReal } from './testkit';
@@ -42,11 +42,11 @@ function flurry(berserk: boolean, n = 12): { staggered: boolean; poiseDrops: num
 }
 
 describe('the Hollow Ronin against Berserk (R2)', () => {
-  it(`his health is shared RONIN.hp as is = ${RONIN_HP} (the rework: no own multiplier)`, () => {
+  it(`his health is ${RONIN_HP} for launch (the Lead's ruling, from 620; no own multiplier)`, () => {
     const w = setupReal(roninSpawns(0), at(0, 0, -6), graveyard(), 0);
-    expect(w.ronin.hp()).toBe(RONIN.hp);
-    expect(w.ronin.maxHp()).toBe(RONIN.hp);
-    expect(RONIN_HP).toBe(RONIN.hp);
+    expect(RONIN_HP).toBe(520);
+    expect(w.ronin.hp()).toBe(RONIN_HP);
+    expect(w.ronin.maxHp()).toBe(RONIN_HP);
   });
 
   it('a Berserk flurry never staggers him: hits during the player\'s Berserk build no poise', () => {

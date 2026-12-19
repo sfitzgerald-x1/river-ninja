@@ -137,4 +137,6 @@ describe('his real court has no trunks: three seeded fights are unchanged', () =
     expect(fp).toEqual(FP_MAIN);
   }, 300_000);
 });
-const FP_MAIN = ['0:84e744a0:30.00', '1:ce5358f3:30.00', '2:a879d868:30.00'];
+// (re-pinned once for launch health 520: the fights' fingerprints follow his health; the trunk rule's "no change on a
+// court without trunks" was proven at 620 against main 2cb05fc — 84e744a0 / ce5358f3 / a879d868)
+const FP_MAIN = ['0:7bede376:30.00', '1:50a73699:30.00', '2:ae858ec:30.00'];

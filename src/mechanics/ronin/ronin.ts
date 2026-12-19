@@ -162,8 +162,10 @@ export function berserkLive(p: Actor): boolean {
   return (p.view() as { berserk?: boolean }).berserk === true;
 }
 
-/** HIS HEALTH: shared RONIN.hp as is (620, the rework's final number, measured in shared tuning; his own × 1.4 is gone). */
-export const RONIN_HP = RONIN.hp;
+/** HIS HEALTH: 520 for launch (the Mechanics Lead's ruling: the journey row at 620 read 54 and 55 of 120 for the average
+ *  player on two numberings, under the 60–72 band; the health sweep puts 520 near 62). Shared RONIN.hp still says 620 —
+ *  the Lead's tuning file; this line is the one he ruled as the Ronin's own commit. */
+export const RONIN_HP = 520;
 
 export class HollowRonin implements BossActor {
   /** (test hook) R2 switched off */
