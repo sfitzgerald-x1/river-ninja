@@ -24,6 +24,7 @@ import type { Vec3 } from '../../core/math';
 import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf, type Box3 } from '../../core/math';
 import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
 import { groundTop, hazardAt, JUMP_CLEARANCE, NinjaActor, Squad, squadFor, Steering, type SquadMember, type SteerResult } from '../enemies';
+import { groundTopY, type GroundTop } from '../enemies/steer';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { bossHoldsAlliesAt, classVariance, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
@@ -44,6 +45,9 @@ function trunkUnder(phys: PhysicsWorld, x: number, z: number, fromY: number): bo
   }
   return false;
 }
+
+/** walkLen's per-sample ground query result (a scratch: each sample's answer is read before the next query). */
+const WALK_GT: GroundTop = { y: 0, solid: false, trunk: false, yOther: 0, otherSolid: false };
 
 /** Archer timings / geometry not in the shared tuning table (proposals for ARCHER are marked). */
 export const ARCHER_AI = {
@@ -1365,7 +1369,7 @@ export class ArcherActor implements EnemyActor {
       const s = i === n ? maxLen : i * st;
       const x = from.x + dir.x * s;
       const z = from.z + dir.z * s;
-      const g = groundTop(phys, x, z, prevY + JUMP_CLEARANCE + 0.05);
+      const g = groundTop(phys, x, z, prevY + JUMP_CLEARANCE + 0.05, WALK_GT); // (scratch: read before the next sample)
       // a tree TRUNK is scenery (user: "Drop tree climbing"): never jumped, never stood on — the walk ends at it, whatever
       // its height (a 1.8 m trunk column is under the jump clearance and would otherwise count as a hop onto it)
       if (g.y > prevY + 0.05 && trunkUnder(phys, x, z, prevY + JUMP_CLEARANCE + 0.05)) break;
@@ -1408,7 +1412,7 @@ export class ArcherActor implements EnemyActor {
     let prev = p.y;
     for (let i = 1; i <= n; i++) {
       const t = i / n;
-      const g = groundTop(phys, p.x + (a.x - p.x) * t, p.z + (a.z - p.z) * t, prev + ARCHER_AI.postSurfaceDy + 0.05).y;
+      const g = groundTopY(phys, p.x + (a.x - p.x) * t, p.z + (a.z - p.z) * t, prev + ARCHER_AI.postSurfaceDy + 0.05);
       if (Math.abs(g - prev) > ARCHER_AI.postSurfaceDy) return false;
       prev = g;
     }
@@ -1419,7 +1423,7 @@ export class ArcherActor implements EnemyActor {
   private anchorPending = false;
 
   private standY(phys: PhysicsWorld, x: number, z: number, nearY: number): number {
-    return groundTop(phys, x, z, nearY + JUMP_CLEARANCE + 0.05).y;
+    return groundTopY(phys, x, z, nearY + JUMP_CLEARANCE + 0.05);
   }
 
   /**
