@@ -40,6 +40,9 @@ const FORCED_DROP_MAX = 1.5;
 
 /** (ambush) the sim time each ambush group was last resolved (once per step for the whole group). */
 const AMBUSH_RESOLVED = new WeakMap<Squad, number>();
+/** (ambush) a group re-armed by a shrine resume: 'check' until its first step, then 'exit' while a player who resumed
+ *  inside its radius has not yet been beyond radius + 1 m — the road trigger cannot spring it until he has. */
+const AMBUSH_REARM = new WeakMap<Squad, 'check' | 'exit'>();
 
 export const PHANTOM_AI = {
   wardClear: 1.0, // m: an appear spot keeps this far from its fort's boss-ward boxes (the Lead's rule for the ward check)
@@ -550,7 +553,12 @@ export class PhantomActor implements EnemyActor {
     this.discoverAll(ctx, group);
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     if (!p || sq.ambushAt !== null) return;
-    const inTrigger = group.some((a) => a.ambush && distXZ(p.pos, a.ambush.at) <= a.ambush.radius && Math.abs(p.pos.y - a.ambush.at.y) <= PHANTOM_AI.ambushDy);
+    const within = (pad: number) => group.some((a) => a.ambush && distXZ(p.pos, a.ambush.at) <= a.ambush.radius + pad && Math.abs(p.pos.y - a.ambush.at.y) <= PHANTOM_AI.ambushDy);
+    const rearm = AMBUSH_REARM.get(sq);
+    if (rearm === 'check' && within(0)) AMBUSH_REARM.set(sq, 'exit'); // resumed inside: he walks out unharmed first
+    if (AMBUSH_REARM.get(sq) === 'exit' && within(1)) return; // (a hit on a member still springs it)
+    if (rearm) AMBUSH_REARM.delete(sq);
+    const inTrigger = within(0);
     if (inTrigger) this.springGroup(ctx);
   }
   /** A shrine resume: back to hidden at its post, its group's latch cleared — the ambush springs again with its tell.
@@ -572,7 +580,6 @@ export class PhantomActor implements EnemyActor {
     this.vel = { x: 0, y: 0, z: 0 };
     this.yaw = this.wantYaw = this.postYaw;
     this.presence = 1;
-    if (this.squad) this.squad.ambushAt = null;
     this.setAwareness(ctx, 'unaware', this.alertReason);
   }
   /** The group springs (once): discovery is evaluated for the WHOLE group at this pose first; ONE 'ambush' event for the
@@ -840,7 +847,15 @@ export class PhantomActor implements EnemyActor {
     if (!this.dead && !this.unlisten)
       this.unlisten = ctx.events.on('playerRespawn', () => {
         this.respawned = true;
-        if (this.ambush) this.rehideDue = true; // (ambush) a shrine resume: back to hidden, the group re-arms
+        if (this.ambush) {
+          this.rehideDue = true; // (ambush) a shrine resume: back to hidden — each member on its next update, before it acts
+          // THE GROUP re-arms at once (before any trigger is evaluated): its latch cleared; a player who resumed INSIDE
+          // its radius must first get beyond radius + 1 m before the road trigger can spring it
+          if (this.squad) {
+            this.squad.ambushAt = null;
+            AMBUSH_REARM.set(this.squad, 'check');
+          }
+        }
       });
     if (this.rehideDue && !this.dead) this.rehide(ctx);
     {

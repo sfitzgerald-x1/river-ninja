@@ -170,4 +170,45 @@ describe('the phantom ambush (EnemySpawn.ambush)', () => {
       if (ports.length) expect(ports[0].time).toBeGreaterThanOrEqual(amb[0].time);
     }
   });
+
+  it('a resume INSIDE the trigger never springs it: no cue while he stays, exactly one when he leaves and comes back', () => {
+    const rows: string[] = [];
+    for (const [d, deadOne] of [[0, false], [3, false], [4.99, false], [5, false], [3, true]] as [number, boolean][]) {
+      const w = setupReal(trio(), at(0, 0, -4.9), flatLevel());
+      w.run(0.9);
+      expect(w.events('ambush')).toHaveLength(1);
+      if (deadOne) {
+        const v = w.phantoms[0];
+        deliverHit(w.ctx(), v, makeHit(w.player, v, { kind: 'swipe', damage: 99, knockback: 0 }));
+      }
+      deliverHit(w.ctx(), w.player, { ...makeHit(w.phantoms[1], w.player, { damage: 5, kind: 'hazard', knockback: 0 }), heavy: true });
+      w.run(1.0);
+      resumePlayer(w.player, at(0, 0, -d), w.ctx());
+      w.run(2);
+      const inside = w.events('ambush').length - 1;
+      (w.player as B).pos.z = -8; // out past radius + 1
+      w.run(0.5);
+      (w.player as B).pos.z = -2; // and back in
+      w.run(1);
+      const total = w.events('ambush').length - 1;
+      rows.push(`${d} m${deadOne ? ' (one dead)' : ''}: ${inside} cue(s) inside, ${total} after leaving and returning`);
+      expect(inside).toBe(0);
+      expect(total).toBe(1);
+      expect(w.phantoms.filter((ph) => ph.alive()).every((ph) => ph.awareness() !== 'unaware')).toBe(true);
+    }
+    // a resume OUTSIDE (5.3 m), then walking in: one cue
+    const o = setupReal(trio(), at(0, 0, -4.9), flatLevel());
+    o.run(0.9);
+    deliverHit(o.ctx(), o.player, { ...makeHit(o.phantoms[1], o.player, { damage: 5, kind: 'hazard', knockback: 0 }), heavy: true });
+    o.run(1.0);
+    resumePlayer(o.player, at(0, 0, -5.3), o.ctx());
+    o.run(1);
+    const before = o.events('ambush').length - 1;
+    (o.player as B).pos.z = -2;
+    o.run(1);
+    rows.push(`5.3 m: ${before} cue(s) before walking in, ${o.events('ambush').length - 1} after`);
+    expect(before).toBe(0);
+    expect(o.events('ambush').length - 1).toBe(1);
+    console.log(`[ambush] resume inside: ${rows.join(' · ')}`);
+  });
 });
