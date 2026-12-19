@@ -149,37 +149,12 @@ describe('the ambush leash', () => {
   });
 });
 
-// ---------------------------------------------------------------- ONE GROUP AWAKE (the boss reviewer's two findings)
-describe('one ambush group awake at any tick', () => {
+// ---------------------------------------------------------------- the reviewer's handoff pad case (no pad exists)
+describe('the handoff pad is gone', () => {
   const A = at(0, 0, 0), Bp = at(0, 0, -25); // 25 m apart, as the forest's F2 / F3 points
   const two = () => setup([...trio(5, A), ...trio(6, Bp)], at(0, 0, 16), flatLevel(), 0);
-  const groupsAwake = (w: ReturnType<typeof setup>) => new Set(w.phantoms.filter((ph) => !(ph as B).dead && ph.awareness() !== 'unaware').map((ph) => (ph as B).groupId)).size;
   const shoot = (w: ReturnType<typeof setup>, ph: B, damage = 6) => ph.receiveHit(makeHit(w.player, ph, { kind: 'shuriken', damage, knockback: 0 }), w.ctx());
   const member = (w: ReturnType<typeof setup>, g: number) => (w.phantoms as B[]).find((ph) => ph.groupId === g && !ph.dead)!;
-
-  it('(1) A sprung, he runs toward B and SHOOTS a hidden B member before its trigger: the hit lands, B\'s spring waits — never two groups awake, ≤ 3 awake every tick; B springs once when A lets go', () => {
-    const w = two();
-    w.run(0.3);
-    put(w, 0, 2); // A's trigger
-    w.run(1.5, undefined, () => ((w.player as B).health.hp = 5));
-    expect(w.events('ambush').map((e) => e.p.groupId)).toEqual([5]);
-    let most = 0, both = 0;
-    put(w, 0, -19.5); // toward B: beyond A's 18 m leash, outside B's 5 m trigger (5.5 m from its point)
-    const b = member(w, 6);
-    const hp0 = b.hp();
-    shoot(w, b);
-    expect(b.hp()).toBeLessThan(hp0); // the hit landed
-    for (let i = 0; i < 60 * 6; i++) {
-      (w.player as B).health.hp = 5;
-      w.step();
-      most = Math.max(most, awake(w));
-      if (groupsAwake(w) > 1) both++;
-    }
-    console.log('[leash] (1) cues', w.events('ambush').map((e) => `${e.p.groupId}@${e.time.toFixed(2)}`).join(' '), 'most awake', most, 'ticks with two groups', both);
-    expect(both).toBe(0);
-    expect(most).toBeLessThanOrEqual(3);
-    expect(w.events('ambush').map((e) => e.p.groupId)).toEqual([5, 6]); // A let go (the leash: he is 17 m on) → B, once
-  });
 
   it('(2) no free kill at the handoff: 5.8 m from B\'s point, two shots at A — A springs by the hit and COMES FOR HIM; the standing player is struck', () => {
     const w = two();
@@ -201,115 +176,11 @@ describe('one ambush group awake at any tick', () => {
     expect(w.events('ambush').map((e) => e.p.groupId)).toEqual([5]); // B never sprang: he never entered its trigger
   });
 
-  it('(3) PING-PONG: between the groups, a shuriken at each in turn every 1.5 s for 30 s — the awake group reaches its strikes; ≤ 3 awake; never two openers within 0.25 s', () => {
-    const w = two();
-    w.run(0.3);
-    put(w, 0, -12.5); // 12.5 m from both points: outside both triggers, inside both leashes
-    let most = 0, both = 0, lost = 0;
-    for (let k = 0; k < 20; k++) {
-      const t = member(w, k % 2 === 0 ? 5 : 6);
-      if (t) shoot(w, t, 1);
-      w.run(1.5, undefined, () => {
-        if ((w.player as B).hp() < 5) lost += 5 - (w.player as B).hp();
-        (w.player as B).health.hp = 5;
-        most = Math.max(most, awake(w));
-        if (groupsAwake(w) > 1) both++;
-      });
-    }
-    const hits = w.events('hit', (p) => w.phantoms.some((ph) => ph.id === p.attackerId) && (p.damage as number) > 0).map((e) => e.time);
-    let close = 0;
-    for (let i = 1; i < hits.length; i++) if (hits[i] - hits[i - 1] < 0.25) close++;
-    console.log('[leash] (3) ping-pong: pips lost', lost, 'most awake', most, 'ticks with two groups', both, 'cues', w.events('ambush').length);
-    expect(both).toBe(0);
-    expect(most).toBeLessThanOrEqual(3);
-    expect(lost).toBeGreaterThan(0); // the awake group fights him
-    expect(close).toBe(0);
-  });
-
-  it('(4) a held spring is never lost and never doubles: B springs exactly once after A dies; a shrine resume clears a hold', () => {
-    const w = two();
-    w.run(0.3);
-    put(w, 0, -12.5);
-    shoot(w, member(w, 5)); // A by the hit
-    w.run(0.5, undefined, () => ((w.player as B).health.hp = 5));
-    shoot(w, member(w, 6)); // B held
-    shoot(w, member(w, 6)); // a second hit while held: still one spring later
-    w.run(0.5, undefined, () => ((w.player as B).health.hp = 5));
-    expect(w.events('ambush').map((e) => e.p.groupId)).toEqual([5]);
-    for (const ph of w.phantoms as B[]) if (ph.groupId === 5 && !ph.dead) shoot(w, ph, 999); // A dies (a hit lands even in its portal? — retried below)
-    for (let i = 0; i < 600 && (w.phantoms as B[]).some((ph) => ph.groupId === 5 && !ph.dead); i++) {
-      for (const ph of w.phantoms as B[]) if (ph.groupId === 5 && !ph.dead && ph.alive()) shoot(w, ph, 999);
-      (w.player as B).health.hp = 5;
-      w.step();
-    }
-    w.run(1.0, undefined, () => ((w.player as B).health.hp = 5));
-    expect(w.events('ambush').map((e) => e.p.groupId)).toEqual([5, 6]); // B once
-    // a resume clears a hold: a fresh world, B held, then a shrine resume, then A dies — B does not spring by itself
-    const v = two();
-    v.run(0.3);
-    put(v, 0, -12.5);
-    shoot(v, member(v, 5));
-    v.run(0.5, undefined, () => ((v.player as B).health.hp = 5));
-    shoot(v, member(v, 6));
-    v.sim.events.emit('playerRespawn', { pos: { ...(v.player as B).pos } });
-    v.run(1.0, undefined, () => ((v.player as B).health.hp = 5));
-    const cues = v.events('ambush').length;
-    v.run(3.0, undefined, () => ((v.player as B).health.hp = 5));
-    expect(v.events('ambush').length).toBe(cues); // nothing sprang by itself after the resume
-    expect(v.events('ambush').map((e) => e.p.groupId)).toEqual([5]);
-  });
 });
 
 // ---------------------------------------------------------------- the hold is owed only to a group that can fight him
-describe('a held spring waits only behind a group that can strike him', () => {
-  const A = at(0, 0, 0), Bp = at(0, 0, -50);
-  const two = () => setup([...trio(5, A), ...trio(6, Bp)], at(0, 0, -8), flatLevel(), 0);
-  const shoot = (w: ReturnType<typeof setup>, ph: B, damage = 6) => ph.receiveHit(makeHit(w.player, ph, { kind: 'shuriken', damage, knockback: 0 }), w.ctx());
-  const member = (w: ReturnType<typeof setup>, g: number) => (w.phantoms as B[]).find((ph) => ph.groupId === g && !ph.dead)!;
-
-  it('the reviewer\'s case: A hit-sprung, he goes BEYOND ITS REACH (PHANTOM_AI.leash from every post) without crossing B, shoots B — A lets go after the hold and B springs at once with its cue and fights; B is not killed silently', () => {
-    const w = two();
-    w.run(0.3);
-    shoot(w, member(w, 5)); // A by the hit (its trigger never crossed)
-    w.run(0.5, undefined, () => ((w.player as B).health.hp = 5));
-    expect(w.events('ambush').map((e) => e.p.groupId)).toEqual([5]);
-    put(w, 0, -43); // 43+ m from A's posts (> PHANTOM_AI.leash), 7 m from B's point (outside its 5 m trigger)
-    for (const ph of w.phantoms as B[]) if (ph.groupId === 5) expect(Math.hypot((w.player as B).pos.x - ph.post.x, (w.player as B).pos.z - ph.post.z)).toBeGreaterThan(PHANTOM_AI.leash);
-    const tOut = w.sim.time;
-    shoot(w, member(w, 6)); // B: held while A is awake
-    let cueB = -1, struck = false;
-    for (let i = 0; i < 60 * 8; i++) {
-      w.step();
-      if ((w.player as B).hp() < 5) struck = true;
-      (w.player as B).health.hp = 5;
-      const c = w.events('ambush').find((e) => e.p.groupId === 6);
-      if (cueB < 0 && c) cueB = c.time - tOut;
-    }
-    console.log('[leash] out of reach: B cue', cueB.toFixed(3), 's after he left A\'s reach; struck', struck);
-    expect(cueB).toBeGreaterThanOrEqual(PHANTOM_AI.ambushLetGo - 0.02);
-    expect(cueB).toBeLessThanOrEqual(PHANTOM_AI.ambushLetGo + 1 / 60 + 1e-6); // the hold + 1 tick
-    expect(struck).toBe(true); // B fights
-  });
-
-  it('A hit-sprung and he INSIDE its reach (beyond the 18 m leash): A strikes him while he shoots B — the hold stands, and it costs him', () => {
-    const w = two();
-    w.run(0.3);
-    shoot(w, member(w, 5));
-    w.run(0.5, undefined, () => ((w.player as B).health.hp = 5));
-    put(w, 0, -22); // 22 m from A's point (beyond 18 m), within 30 m of its posts; 28 m from B's point
-    let lost = 0;
-    for (let k = 0; k < 8; k++) {
-      const b = member(w, 6);
-      if (b) shoot(w, b, 1);
-      w.run(1.0, undefined, () => {
-        if ((w.player as B).hp() < 5) lost += 5 - (w.player as B).hp();
-        (w.player as B).health.hp = 5;
-      });
-    }
-    console.log('[leash] inside reach: pips lost', lost, 'cues', w.events('ambush').map((e) => e.p.groupId).join(','));
-    expect(w.events('ambush').map((e) => e.p.groupId)).toEqual([5]); // B held throughout
-    expect(lost).toBeGreaterThan(0);
-  });
+describe('the handoff tick, and two groups his own hit woke', () => {
+  const A = at(0, 0, 0);
 
   it('the handoff tick (pinned, the Lead\'s ruling): a released group\'s cut lands then only if its full tell had elapsed; nothing of it on any later tick; never two openers within 0.25 s', () => {
     const near = at(0, 0, -25);
@@ -334,5 +205,43 @@ describe('a held spring waits only behind a group that can strike him', () => {
       for (let i = 1; i < all.length; i++) expect(all[i] - all[i - 1]).toBeGreaterThanOrEqual(0.25);
     }
     console.log('[leash] handoff sweep: A cuts landing on the handoff tick', landedOnHandoff);
+  });
+  it('the reviewer\'s 26 m case NOW WAKES B: A hit-sprung from 26 m, he shoots a hidden B member — B springs AT ONCE with its cue and fights; no hidden member ever takes damage without its group springing', () => {
+    const w = setup([...trio(5, A), ...trio(6, at(0, 0, -40))], at(0, 0, -26), flatLevel(), 0); // 26 m from A's point, 14 m from B's (outside its trigger)
+    w.run(0.3);
+    const shootG = (g: number) => { const ph = (w.phantoms as B[]).find((q) => q.groupId === g && !q.dead && q.alive())!; ph.receiveHit(makeHit(w.player, ph, { kind: 'shuriken', damage: 6, knockback: 0 }), w.ctx()); return ph; };
+    shootG(5); // A by his hit, from 26 m
+    w.run(0.3, undefined, () => ((w.player as B).health.hp = 5));
+    expect(w.events('ambush').map((e) => e.p.groupId)).toEqual([5]);
+    shootG(6); // a hidden B member
+    expect(w.events('ambush').map((e) => e.p.groupId)).toEqual([5, 6]); // at once, with its cue — his doing
+    // every hit of his on a B member came at or after B's cue
+    const cueB = w.events('ambush').find((e) => e.p.groupId === 6)!.time;
+    for (const h of w.events('hit', (p) => w.phantoms.some((ph) => (ph as B).groupId === 6 && ph.id === p.targetId))) expect(h.time).toBeGreaterThanOrEqual(cueB - 1e-9);
+    let struck = false;
+    w.run(8, undefined, () => {
+      if ((w.player as B).hp() < 5) struck = true;
+      (w.player as B).health.hp = 5;
+    });
+    expect(struck).toBe(true);
+  });
+
+  it('two groups awake by his hit: their openers NEVER land within 0.25 s of each other (the spacing is shared across ambush groups)', () => {
+    const w = setup([...trio(5, A), ...trio(6, at(0, 0, -25))], at(0, 0, -12.5), flatLevel(), 0);
+    w.run(0.3);
+    for (const g of [5, 6]) { const ph = (w.phantoms as B[]).find((q) => q.groupId === g)!; ph.receiveHit(makeHit(w.player, ph, { kind: 'shuriken', damage: 1, knockback: 0 }), w.ctx()); }
+    let both = 0;
+    w.run(20, undefined, () => {
+      (w.player as B).health.hp = 5;
+      if (new Set(w.phantoms.filter((ph) => !(ph as B).dead && ph.awareness() !== 'unaware').map((ph) => (ph as B).groupId)).size > 1) both++;
+    });
+    // every strike landing (a swipe — damaging or refused by his hurt-mercy), of both groups
+    const swipes = w.events('swipe', (p) => w.phantoms.some((ph) => ph.id === p.ownerId));
+    const times = swipes.map((e) => e.time);
+    const groupsStruck = new Set(swipes.map((e) => (w.phantoms.find((ph) => ph.id === e.p.ownerId) as B).groupId));
+    console.log('[leash] two groups by his hit: ticks both awake', both, 'strikes', times.length, 'from groups', [...groupsStruck].join(','), 'closest gap', Math.min(...times.slice(1).map((t, i) => t - times[i])).toFixed(3));
+    expect(both).toBeGreaterThan(0); // (both really were awake)
+    expect(groupsStruck.size).toBe(2);
+    for (let i = 1; i < times.length; i++) expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(0.25 - 1e-9);
   });
 });

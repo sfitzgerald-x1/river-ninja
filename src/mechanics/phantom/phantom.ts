@@ -48,9 +48,9 @@ const AMBUSH_REARM = new WeakMap<Squad, 'check' | 'exit'>();
 const AMBUSH_LEASH_AT = new WeakMap<Squad, number>();
 const AMBUSH_FAR = new WeakMap<Squad, number>();
 const AMBUSH_BY_HIT = new WeakSet<Squad>();
-/** (one group awake) a hidden group whose member was HIT while another group was awake: its spring is held until no
- *  other group is awake (then it springs with its cue, as a hit-sprung group); a shrine resume clears the hold. */
-const AMBUSH_HELD = new WeakSet<Squad>();
+/** (across groups) every ambusher's reserved strike landing, per world: openers of two groups awake together (his own hit
+ *  woke the second) never land within PHANTOM_AI.strikeSpacing of each other — the squad's own spacing, shared. */
+const AMBUSH_SLASHES = new WeakMap<object, Map<number, number>>();
 
 export const PHANTOM_AI = {
   wardClear: 1.0, // m: an appear spot keeps this far from its fort's boss-ward boxes (the Lead's rule for the ward check)
@@ -63,13 +63,14 @@ export const PHANTOM_AI = {
   ambushFound: 2, // m (XZ; within ambushDy vertically): a player this close to a still-hidden ambusher has FOUND it
   ambushKeep: 3, // m: a found ambusher stays passive while the player remains this close
   ambushDy: 3, // m: the vertical window of the road trigger and of discovery
-  // THE LEASH (the Mechanics Lead's ruling: an ambush group is tied to its thicket) and ONE GROUP AWAKE: a sprung group
-  // lets go — its living members vanish home and hide, the group re-arms with a fresh cue — when the player has been
-  // beyond ambushLeash of its ambush point for ambushLetGo (not a group his HIT sprang: a shot from beyond it starts a
-  // real fight), or when ANOTHER group springs (by its trigger, a squadmate's shout or its boss). A hidden group HIT while
-  // another is awake takes the hit but holds its spring until no other group is awake. So at most one ambush group is
-  // awake at any tick, whatever the road's shape. 18 m: beyond the farthest hide (17.3 m from its point), so a fight at a
-  // hide is never cut; the 1 s hold keeps the edge from flickering.
+  // THE LEASH (the Mechanics Lead's ruling: an ambush group is tied to its thicket). THE ROAD NEVER SETS MORE THAN ONE
+  // GROUP ON HIM: a group sprung by its road trigger (or a squadmate's shout, or its boss) makes every other awake group
+  // let go on that tick, and lets go itself when the player has been beyond ambushLeash of its point for ambushLetGo —
+  // its living members vanish home and hide, the group re-arms with a fresh cue. WHAT HE WAKES WITH HIS OWN BLADE OR
+  // SHURIKEN IS HIS DOING: a hit on a hidden member springs its group at once with its cue, releases nobody, and that
+  // group has no distance leash — so two groups are awake together ONLY when his own hit woke the second (their openers
+  // still never land within strikeSpacing of each other). 18 m: beyond the farthest hide (17.3 m from its point),
+  // so a fight at a hide is never cut; the 1 s hold keeps the edge from flickering.
   // TODO (after the launch; the Mechanics Lead's rulings): (1) an ambusher never repositions to a spot beyond the leash
   // from its group's point, so a player cannot chase them out of their own thicket (today a player who follows them past
   // 18 m makes the group let go and re-spring on re-entry — the forest walk's seed 18); no re-spring cooldown: a cooldown
@@ -374,6 +375,8 @@ export class PhantomActor implements EnemyActor {
   private gateClosed = false;
   private unlistenGate: (() => void) | null = null;
   /** (B-RESUME.2) the player's alive → dead transition is seen on its own update (a death reset; a living leash is not) */
+  /** (ambush) its world (the physics), for the strike spacing shared across ambush groups */
+  private world: object | null = null;
   private playerWasAlive = true;
   /** (B-RESUME.2 C) removed from the sim by the game (`retire`): nothing of this instance acts any more */
   retired = false;
@@ -498,9 +501,6 @@ export class PhantomActor implements EnemyActor {
     this.setAwareness(ctx, 'suspicious', reason);
   }
   private becomeAlert(ctx: SimContext, reason: AlertReason, at: Vec3 | null, vel: Vec3 | null = null, time = ctx.time): void {
-    // (one group awake) a hidden member whose group's spring is HELD takes the hit but stays hidden — no wake, no shout —
-    // until the held spring rises the whole group with its cue
-    if (this.ambush && this.aware === 'unaware' && this.squad && AMBUSH_HELD.has(this.squad)) return;
     if (at) this.know(at, vel, time);
     this.meter = 1;
     this.sinceSeen = Math.min(this.sinceSeen, 0);
@@ -578,12 +578,6 @@ export class PhantomActor implements EnemyActor {
     this.discoverAll(ctx, group);
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     if (!p || sq.ambushAt !== null) return;
-    if (AMBUSH_HELD.has(sq) && !this.otherAwake(ctx).length) {
-      AMBUSH_HELD.delete(sq);
-      this.springGroup(ctx);
-      AMBUSH_BY_HIT.add(sq);
-      return;
-    }
     const within = (pad: number) => group.some((a) => a.ambush && distXZ(p.pos, a.ambush.at) <= a.ambush.radius + pad && Math.abs(p.pos.y - a.ambush.at.y) <= PHANTOM_AI.ambushDy);
     const rearm = AMBUSH_REARM.get(sq);
     if (rearm === 'check' && within(0)) AMBUSH_REARM.set(sq, 'exit'); // resumed inside: he walks out unharmed first
@@ -640,11 +634,7 @@ export class PhantomActor implements EnemyActor {
     const group = this.livingMembers(ctx);
     if (!p || !group.length) return void AMBUSH_FAR.delete(sq);
     const home = Math.min(...group.map((a) => distXZ(p.pos, a.ambush!.at)));
-    // a group his HIT sprang is exempt from the 18 m leash ONLY while he is within the reach its members will actually
-    // come and strike (PHANTOM_AI.leash from a member's post — the gate of their portals and leaps): "awake" always means
-    // "able to strike him", so a held spring is never parked behind a group that is no threat
-    const outOfReach = group.every((a) => distXZ(p.pos, a.post) > PHANTOM_AI.leash);
-    if (AMBUSH_BY_HIT.has(sq) ? outOfReach : home > PHANTOM_AI.ambushLeash) {
+    if (home > PHANTOM_AI.ambushLeash && !AMBUSH_BY_HIT.has(sq)) {
       if (!AMBUSH_FAR.has(sq)) AMBUSH_FAR.set(sq, ctx.time);
     } else AMBUSH_FAR.delete(sq);
     const far = AMBUSH_FAR.get(sq);
@@ -661,22 +651,22 @@ export class PhantomActor implements EnemyActor {
       if (a instanceof PhantomActor && a.ambush && a.groupId !== this.groupId && !a.dead && !a.retired && a.squad && a.squad.ambushAt !== null && !seen.has(a.groupId)) seen.set(a.groupId, a);
     return [...seen.values()];
   }
-  /** (one group awake) EVERY spring goes through here. A spring by the player's HIT while another group is awake is HELD
-   *  (the hit itself lands); any other spring first makes every other awake group let go, on this same tick. The release
-   *  is judged in the SPRINGING group's update, so by update order it lands on the same tick or the next: an already
-   *  fully-told cut of the released group may land on that tick (fair: its tell was complete), nothing of it after. */
+  /** EVERY spring goes through here. A spring by the player's HIT is his doing: it springs at once with its cue, as on
+   *  main, and releases nobody (a hit-sprung group has no distance leash). Any other spring — its road trigger, a
+   *  squadmate's shout, its boss — first makes every other awake group let go, on this same tick: the road never sets
+   *  more than one group on him. The release is judged in the SPRINGING group's update, so by update order it lands on
+   *  the same tick or the next: an already fully-told cut of the released group may land on that tick (fair: its tell
+   *  was complete), nothing of it after. */
   private springOrHold(ctx: SimContext, byHit: boolean): void {
     const sq = this.squad!;
     if (sq.ambushAt !== null) return;
     if (byHit) {
-      if (this.otherAwake(ctx).length) return void AMBUSH_HELD.add(sq);
       this.springGroup(ctx);
       AMBUSH_BY_HIT.add(sq);
       return;
     }
     for (const o of this.otherAwake(ctx)) o.letGoGroup(ctx, o.livingMembers(ctx));
     this.springGroup(ctx);
-    if (AMBUSH_HELD.delete(sq)) AMBUSH_BY_HIT.add(sq); // (it was hit: a hit-sprung group, no distance leash)
   }
   /** The group lets go: a strike under way is cancelled WITH its tell (the sequencer's path); each living member vanishes
    *  home — hidden at its post from this tick, as after a shrine resume; the group re-arms (a fresh cue on re-entry). */
@@ -939,6 +929,7 @@ export class PhantomActor implements EnemyActor {
       this.placed = true;
       placeOnGround(ctx.physics, this.pos, R);
     }
+    this.world = ctx.physics;
     if (!this.dead && !this.unlisten)
       this.unlisten = ctx.events.on('playerRespawn', () => {
         this.respawned = true;
@@ -951,7 +942,6 @@ export class PhantomActor implements EnemyActor {
             AMBUSH_REARM.set(this.squad, 'check');
             AMBUSH_FAR.delete(this.squad);
             AMBUSH_BY_HIT.delete(this.squad);
-            AMBUSH_HELD.delete(this.squad);
           }
         }
       });
@@ -1467,6 +1457,13 @@ export class PhantomActor implements EnemyActor {
   private reserveStrike(landAt: number): boolean {
     const sq = this.squad!;
     if (!sq.canSlash(this.id, landAt) || !intervalAllows(sq, this.id, landAt)) return false;
+    // (ambush) the spacing holds ACROSS ambush groups too (two awake only when his hit woke the second)
+    const shared = this.ambush && this.world ? AMBUSH_SLASHES.get(this.world) ?? new Map<number, number>() : null;
+    if (shared) {
+      for (const [id, t] of shared) if (id !== this.id && Math.abs(t - landAt) < PHANTOM_AI.strikeSpacing - 1e-9) return false;
+      shared.set(this.id, landAt);
+      AMBUSH_SLASHES.set(this.world!, shared);
+    }
     sq.reserveSlash(this.id, landAt);
     return true;
   }
@@ -1474,6 +1471,7 @@ export class PhantomActor implements EnemyActor {
   private releaseStrikeWindow(): void {
     const sq = this.squad;
     this.holdsStrike = false;
+    if (this.world) AMBUSH_SLASHES.get(this.world)?.delete(this.id);
     if (!sq) return;
     sq.cancelSlash(this.id);
     releaseTeleportLock(sq, this.id);
