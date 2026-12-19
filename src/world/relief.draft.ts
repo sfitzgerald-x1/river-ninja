@@ -38,7 +38,12 @@ export const VALLEY_RIVER: P3[] = [
   // THE BANDIT KING'S WADING REACH (cut 1, stage 1A): along the camp's east side the river runs 2.6 m under the camp's
   // floor (surface 3.4), 0.4 m deep, against the pad's edge (x ≈ 16.5) — a riffle from (19, 6, −105) down to it
   // (≤ 9°: no fall, no face) — and the valley's river below runs ≈ 1 m lower than before as far as z −275
-  [21.5, 3.4, -122], [21.5, 3.4, -140], [19, 3.4, -152], [20, 3.39, -158],
+  // (the gatehouse's footings, z −152 … −147.5 and −142.5 … −138: the course straight along x 21.5, 6.4 m wide beside
+  // the two gate towers (8 m at the passage between them), its west edge at x 18.3, clear
+  // of the gate towers' faces at x 18, its east edge where it was (the toll bridge's bearing dry); the teeter
+  // stretches keep the water at the bank's foot)
+  [21.5, 3.4, -122], [21.5, 3.4, -137.2], [21.5, 3.4, -138.2], [21.5, 3.4, -142.7], [21.5, 3.4, -143.2], [21.5, 3.4, -146.8],
+  [21.5, 3.4, -147.3], [21.5, 3.4, -152], [20, 3.4, -155], [20, 3.39, -158],
   // (the toll-road keeper's clearing at (45.1, −173.7): the course 3–5.5 m west of where it ran, its edge ≈ 11.5 m off)
   [29, 3.35, -166], [31.5, 3.3, -180], [45, 3.25, -193], [54, 3.2, -203],
   [62.4, 3.15, -210.0], // (iii) the ford
@@ -121,7 +126,9 @@ export function ascent1ADraft(): AscentLayout {
   // (x −12 … −4), follow the north ditch's outer side and come round outside the west ditch onto the stair axis — the
   // old line ran along the north wall and through the NW tower and both ditches' corner
   const gs = L.paths.find((p) => p.id === 'gate-stairs');
-  if (gs) gs.points = [[0, 6, -124], [-8, 6, -124], [-8, 6, -113], [-33, 6, -113], [-38, 6, -119.5], [-38, 6, -114], [-38, 14, -92]];
+  // (out by the breach (x −6 … 2), along the strip between the north ditch's rim (z −112) and A1's cut wall (z −108),
+  // round outside the west ditch onto the stair axis: the path's shoulder never over the ditch)
+  if (gs) gs.points = [[0, 6, -124], [-2, 6, -124], [-2, 6, -110], [-33, 6, -110], [-38, 6, -119.5], [-38, 6, -114], [-38, 14, -92]];
   const spawn = L.stops.find((s) => s.kind === 'spawn')!;
   spawn.centre = [62, -425];
   spawn.y = 10;

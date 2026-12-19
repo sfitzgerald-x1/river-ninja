@@ -39,17 +39,20 @@ describe("the Bandit King's camp: no stick on the toe, a way back up from the ri
     });
   for (const seed of [1, 2])
     it(`seed ${seed}: from the river margin under the east bank, back up onto the pad (≤ 20 m to a ramp)`, () => {
-      // (the fort, FORT_BLUFF: back in by the north breach (x −12 … −4) across its causeway, or by the south ditch's
-      // crossing at x 0 — its wall opening is the structures coder's)
-      const outs: [[number, number], [number, number][]][] = [
-        [[17.6, -123], [[18.5, -116], [12, -113], [-8, -114], [-8, -130]]],
-        [[19, -140], [[19, -121], [18.5, -116], [12, -113], [-8, -114], [-8, -130]]],
-        [[19, -155], [[18, -163], [6, -164], [0, -165], [0, -150]]],
+      // (the fort, FORT_BLUFF: back in by the north breach (x −6 … 2) across its causeway; from the south end of the
+      // margin out onto the south apron outside the curtain — no south opening (the lead); the way round to the
+      // gatehouse is the lead's ruling)
+      const outs: [[number, number], [number, number][], number][] = [
+        [[17.6, -123], [[18.5, -116], [12, -113], [-2, -114], [-2, -130]], 5.9],
+        [[19, -140], [[19.5, -121], [18.5, -116], [12, -113], [-2, -114], [-2, -130]], 5.9],
+        [[19, -155], [[19, -163], [14, -167]], 4.2],
+        // (THE SOUTH DITCH: a walker in it leaves east along it onto the apron — no pocket, no south opening)
+        [[-10, -164], [[0, -164.5], [8, -165], [14, -167]], 4.2],
       ];
-      for (const [from, line] of outs) {
+      for (const [from, line, minY] of outs) {
         const { r, at } = run(seed, from, line);
-        expect(r.ok, `margin (${from}) → pad: ${r.failure} at (${at.x.toFixed(1)}, ${at.y.toFixed(1)}, ${at.z.toFixed(1)})`).toBe(true);
-        expect(at.y, 'ends on the pad').toBeGreaterThan(5.9);
+        expect(r.ok, `margin (${from}) → out: ${r.failure} at (${at.x.toFixed(1)}, ${at.y.toFixed(1)}, ${at.z.toFixed(1)})`).toBe(true);
+        expect(at.y, 'ends out of the water').toBeGreaterThan(minY);
       }
     });
 });
