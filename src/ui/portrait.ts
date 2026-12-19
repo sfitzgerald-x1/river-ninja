@@ -1,8 +1,8 @@
 // The power card's portrait: the real player model, in its own small WebGL view, playing the power he just claimed.
 // A private scene with the game's own character renderer and ink VFX, driven by a scripted player view and the same
 // events the game raises (abilityUsed, swipe, teleport, throw, projectileImpact), rendered into a small canvas the
-// card draws. Built once when a power is claimed (a few seconds before the card can show, so it never hitches) and
-// only rendered while a card is on screen. One view object, one views array, one projectile: nothing per frame.
+// card draws. One for the session: built and warmed only behind the loading veil or while paused (the card's warm-up
+// gate), and only rendered while a card is on screen. One view object, one views array, one projectile: nothing per frame.
 import * as T from 'three';
 import { type AbilityId, type CharacterView, type GameEvents, type ProjectileView } from '../core/contract';
 import { EventBus } from '../core/events';
@@ -56,14 +56,14 @@ export class Portrait {
     this.cast.attach(this.bus, () => this.time); this.vfx.attach(this.bus, () => this.time);
     const ready = this.cast.ready;
     if (!ready) { this.failed = true; return; }
-    ready.then(() => {
-      if (this.failed) return;
-      // First sync a player before any event (the renderer needs the actor to exist to take its events).
-      try { this.cast.sync(this.views, 0, this.time); this.ready = true; } catch { this.failed = true; }
-    }, () => { this.failed = true; }); // the model could not load: the card goes on without its demo
+    // The model's arrival only marks it loaded: building the player from it (the first sync) is a warm-up step, so it
+    // waits for the loading veil or a pause like the rest, never landing between frames in play.
+    ready.then(() => { this.loaded = true; }, () => { this.failed = true; }); // no model: the card goes on without its demo
   }
   /** The model failed to load (or the portrait broke): it will never draw; the card shows its text and seal. */
   failed = false;
+  /** The model is in (not yet built into the player: see warmUp). */
+  private loaded = false;
 
   /** Spreads the GPU's first-use cost over idle steps after startup, long before any card: once the model is in, one
    *  step starts a parallel compile of every material, then each step plays a tenth of a second of each demo in turn
@@ -72,12 +72,17 @@ export class Portrait {
   warmed = false;
   private warmStage = 0;
   /** Waiting on the model or on the driver's parallel compile: nothing to do this frame. */
-  get waiting() { return !this.failed && (!this.ready || this.warmStage === 1); }
+  get waiting() { return !this.failed && (!this.loaded || this.warmStage === 1); }
   private rehearsing = 0;
   private rehearsed = 0;
   warmUp(): boolean {
-    if (this.warmed || !this.ready || this.failed) return this.warmed;
+    if (this.warmed || !this.loaded || this.failed) return this.warmed;
     try {
+      if (!this.ready) {
+        // First sync a player before any event (the renderer needs the actor to exist to take its events).
+        this.cast.sync(this.views, 0, this.time); this.ready = true;
+        return false;
+      }
       if (this.warmStage === 0) {
         this.warmStage = 1;
         this.compileAll().then(() => { this.warmStage = 2; }, () => { this.warmStage = 2; });
