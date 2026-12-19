@@ -17,7 +17,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
-import { GroundPlanner, PENDING } from './groundPath';
+import { GroundPlanner, isPartial, PENDING } from './groundPath';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrownHit } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -1580,7 +1580,7 @@ export class BanditActor implements EnemyActor {
       // PENDING (the step's sampling budget ran out): keep the old route, ask again next step
       if (r === PENDING) {
         if (!p0) this.plan = { goal: { ...goal }, path: null, at: -Infinity };
-      } else this.plan = { goal: { ...goal }, path: r, at: ctx.time };
+      } else this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time };
     }
     const path = this.plan?.path;
     if (!path || !path.length) return null;

@@ -10,8 +10,9 @@
 //   volume); two neighbouring cells connect when the rise is ≤ GRID.maxRise and the drop ≤ the body's maxDrop.
 // Cells are cached per PhysicsWorld and body shape (static geometry: a gate's state at first sampling is kept) in typed
 // arrays over the terrain's extent (8 bytes a cell: floor, offset, state and the probed passages to its 8 neighbours).
-// Each query is bounded (GRID.maxNodes expansions): no route within the budget returns null — the caller keeps closing
-// on the straight line (never "unreachable" on that alone). A query is TIME-SLICED: every planner of a PhysicsWorld
+// Each query answers a route, PROVEN none (null: every way out of the start searched inside the window), or a LIMIT
+// (Partial: the expansion cap, or the window clipped a way) with the route to the searched cell nearest the goal — only
+// a proof may make a target unreachable; on a limit the caller keeps closing along the partial and asks again. A query is TIME-SLICED: every planner of a PhysicsWorld
 // shares GRID.stepWork units of work per sim step (a new cell 1 — ≈ 25 µs on a hard one — a new passage probe
 // GRID.edgeWork, an expansion GRID.expandWork); a query that runs out returns PENDING and keeps its search, and the same
 // query next step (the same goal cell, a start within 3 m) resumes it — no route costs a frame more than the budget.
@@ -25,8 +26,9 @@ export const GRID = {
   bodyMul: 0.95, // × the body radius a cell must hold (his straight-line check uses the same)
   maxRise: 0.9, // m between neighbouring cells (a 31° slope over 1.5 m; a riser taller than this is a wall)
   deckAbove: 4.5, // m: a solid top this far above the terrain is a floor (a bridge deck, a camp platform)
-  maxNodes: 12000, // A* expansions per query
-  margin: 25, // m the search window extends beyond the two ends
+  maxNodes: 30000, // A* expansions per query (a LIMIT beyond: no proof)
+  margin: 25, // m the search window first extends beyond the two ends
+  maxMargin: 100, // m it grows to (doubling) while ways lead out of it: exhausted there = PROVEN none
   stepWork: 100, // work units per sim step, shared by every planner of a PhysicsWorld (≈ 2.5 ms at worst)
   edgeWork: 0.05, // units a new passage probe costs (a cell: 1 ≈ 25 µs at worst; a probe ≈ 1.2 µs)
   expandWork: 0.08, // units an A* expansion costs (≈ 2 µs)
@@ -34,7 +36,14 @@ export const GRID = {
 
 /** A query that ran out of this step's sampling budget: call it again next step (it continues where the cache got to). */
 export const PENDING = 'pending' as const;
-export type PathResult = Vec3[] | null | typeof PENDING;
+/** The search hit a LIMIT (its expansion cap, or its window clipped a way it could not follow): no route found, but
+ *  none PROVEN — `partial` leads to the searched cell nearest the goal; keep closing along it and ask again. */
+export interface Partial {
+  partial: Vec3[];
+}
+/** A route, PROVEN none (null: every way out of the start was searched inside the window), PENDING, or a Partial. */
+export type PathResult = Vec3[] | null | typeof PENDING | Partial;
+export const isPartial = (r: PathResult): r is Partial => !!r && typeof r === 'object' && !Array.isArray(r);
 
 interface Cell {
   /** Where in the cell the body stands (its centre, or the first offset that fits — a narrow way off the cell line). */
@@ -292,21 +301,41 @@ export class GroundPlanner {
     if (!this.known(i, j) && !this.spend(1)) return null;
     return this.cell(i, j);
   }
-  /** A search that ran out of its step's budget, kept to resume (same goal cell and goalDy, a start within 3 m). */
-  private open: Search | null = null;
+  /** No cell of the 3 × 3 round the goal is a floor the body stands on within goalDy of the goal's height (sampled;
+   *  the search's own cells mostly — at most nine more). */
+  private goalUnfit(gi: number, gj: number, to: Vec3, goalDy: number): boolean {
+    for (let di = -1; di <= 1; di++)
+      for (let dj = -1; dj <= 1; dj++) {
+        const c = this.cell(gi + di, gj + dj);
+        if (c.ok && Math.abs(c.y - to.y) <= goalDy) return false;
+      }
+    return true;
+  }
+  /** Searches that ran out of their step's budget, kept to resume (same goal cell and goalDy, a start within 3 m) — a
+   *  few at once: one caller's route and its reach check (two goals) must not restart each other every step. */
+  private opens: Search[] = [];
   private search(from0: Vec3, to: Vec3, goalDy: number): PathResult {
     const c = GRID.cell;
     const gi = Math.round(to.x / c);
     const gj = Math.round(to.z / c);
-    const o = this.open;
-    const S: Search =
-      o && o.gi === gi && o.gj === gj && o.goalDy === goalDy && Math.hypot(o.from.x - from0.x, o.from.z - from0.z) <= 3 ? o : newSearch(from0, gi, gj, goalDy);
-    this.open = null;
+    const oi = this.opens.findIndex((o) => o.gi === gi && o.gj === gj && o.goalDy === goalDy && Math.hypot(o.from.x - from0.x, o.from.z - from0.z) <= 3);
+    const S: Search = oi >= 0 ? this.opens[oi] : newSearch(from0, gi, gj, goalDy);
+    if (oi >= 0) this.opens.splice(oi, 1);
+    const keep = () => {
+      this.opens = [...this.opens.filter((o) => !(o.gi === gi && o.gj === gj && o.goalDy === goalDy)), S].slice(-3);
+    };
     const from = S.from;
     const { si, sj, start, gScore, came, pos, closed, heap } = S;
-    const m = Math.ceil(GRID.margin / c);
-    const lo = { i: Math.min(si, gi) - m, j: Math.min(sj, gj) - m };
-    const hi = { i: Math.max(si, gi) + m, j: Math.max(sj, gj) + m };
+    const lo = { i: 0, j: 0 };
+    const hi = { i: 0, j: 0 };
+    const window = () => {
+      const m = Math.ceil(S.margin / c);
+      lo.i = Math.min(si, gi) - m;
+      lo.j = Math.min(sj, gj) - m;
+      hi.i = Math.max(si, gi) + m;
+      hi.j = Math.max(sj, gj) + m;
+    };
+    window();
     const h = (i: number, j: number) => Math.hypot(i - gi, j - gj);
     const push = (f: number, k: number) => {
       heap.push([f, k]);
@@ -342,14 +371,15 @@ export class GroundPlanner {
     const suspend = (k: number, f: number): PathResult => {
       closed.delete(k);
       push(f, k);
-      this.open = S;
+      keep();
       this.lastExpanded = S.expanded;
       return PENDING;
     };
     let found: number | null = null;
+    for (;;) {
     while (heap.length && S.expanded < GRID.maxNodes) {
       if (!this.spend(GRID.expandWork)) {
-        this.open = S;
+        keep();
         this.lastExpanded = S.expanded;
         return PENDING;
       }
@@ -358,9 +388,15 @@ export class GroundPlanner {
       closed.add(k);
       S.expanded++;
       const [i, j] = pos.get(k)!;
+      const hk = h(i, j);
+      if (hk < S.bestH) {
+        S.bestH = hk;
+        S.best = k;
+      }
       const self = this.paidCell(i, j);
       if (!self) return suspend(k, f);
-      if (Math.abs(i - gi) <= 1 && Math.abs(j - gj) <= 1 && (k === start || Math.abs(self.y - to.y) <= goalDy)) {
+      // (the start too must stand within goalDy of the goal's height: a body beside a roof has not reached the player on it)
+      if (Math.abs(i - gi) <= 1 && Math.abs(j - gj) <= 1 && Math.abs((k === start ? Math.min(self.y, from.y) : self.y) - to.y) <= goalDy) {
         found = k;
         break;
       }
@@ -373,7 +409,11 @@ export class GroundPlanner {
           if (!di && !dj) continue;
           const ni = i + di;
           const nj = j + dj;
-          if (ni < lo.i || ni > hi.i || nj < lo.j || nj > hi.j) continue;
+          if (ni < lo.i || ni > hi.i || nj < lo.j || nj > hi.j) {
+            S.clipped = true; // a way leads out of the window: an exhausted search proves nothing yet
+            S.frontier.add(k);
+            continue;
+          }
           const nk = key(ni, nj);
           if (closed.has(nk)) continue;
           const nc = this.paidCell(ni, nj);
@@ -398,17 +438,39 @@ export class GroundPlanner {
           }
         }
     }
-    this.lastExpanded = S.expanded;
-    if (found === null) return null;
-    const out: Vec3[] = [];
-    for (let k: number | undefined = found; k !== undefined && k !== start; k = came.get(k)) {
-      const [i, j] = pos.get(k)!;
-      const cl = this.cell(i, j);
-      out.push({ x: cl.x, y: cl.y, z: cl.z });
+    // exhausted while ways led out of the window: grow it (up to GRID.maxMargin) and go on from where they left
+    if (found === null && !heap.length && S.frontier.size && S.margin < GRID.maxMargin) {
+      S.margin = Math.min(GRID.maxMargin, S.margin * 2);
+      window();
+      for (const k of S.frontier) {
+        closed.delete(k);
+        const [i, j] = pos.get(k)!;
+        push(gScore.get(k)! + h(i, j), k);
+      }
+      S.frontier.clear();
+      S.clipped = false;
+      continue;
     }
-    out.reverse();
-    out.push({ ...to });
-    return out;
+    break;
+    }
+    this.lastExpanded = S.expanded;
+    const trace = (end: number): Vec3[] => {
+      const out: Vec3[] = [];
+      for (let k: number | undefined = end; k !== undefined && k !== start; k = came.get(k)) {
+        const [i, j] = pos.get(k)!;
+        const cl = this.cell(i, j);
+        out.push({ x: cl.x, y: cl.y, z: cl.z });
+      }
+      return out.reverse();
+    };
+    if (found !== null) return [...trace(found), { ...to }];
+    // PROVEN none: no cell next to the goal is a floor the body stands on at the goal's height (a perch too small or too
+    // high for him — wherever the search went), or every way out of the start was searched inside the window
+    // exhausted inside the (fully grown) window: PROVEN none within the search radius
+    if (S.expanded < GRID.maxNodes) return null;
+    if (this.goalUnfit(gi, gj, to, goalDy)) return null;
+    // the expansion cap, or a window that clipped a way: a LIMIT, not a proof — toward the searched cell nearest the goal
+    return { partial: S.best === start ? [] : trace(S.best) };
   }
 }
 
@@ -427,6 +489,14 @@ interface Search {
   closed: Set<number>;
   heap: [number, number][];
   expanded: number;
+  /** the searched cell nearest the goal (the partial route's end) and its heuristic */
+  best: number;
+  bestH: number;
+  /** a neighbour fell outside the window (an exhausted search is then no proof) */
+  clipped: boolean;
+  /** the window's margin now (m) and the searched cells with a way out of it (re-opened when it grows) */
+  margin: number;
+  frontier: Set<number>;
 }
 function newSearch(from: Vec3, gi: number, gj: number, goalDy: number): Search {
   const c = GRID.cell;
@@ -447,5 +517,10 @@ function newSearch(from: Vec3, gi: number, gj: number, goalDy: number): Search {
     closed: new Set(),
     heap: [[Math.hypot(si - gi, sj - gj), start]],
     expanded: 0,
+    best: start,
+    bestH: Math.hypot(si - gi, sj - gj),
+    clipped: false,
+    margin: GRID.margin,
+    frontier: new Set(),
   };
 }
