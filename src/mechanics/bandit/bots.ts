@@ -24,7 +24,7 @@ import { campLevel, kingSpawn, PLATFORM } from './arena';
 import { ASCENT, ascentCampLevel, ascentSpawns } from './ascent';
 import { ROAD, roadAmbushers, roadLevel } from './road';
 import { isBandit } from './bandit';
-import { isKing, KING_AI, type BanditKing } from './king';
+import { isKing, KING_AI, KING_TEST, type BanditKing } from './king';
 import { at, setupReal } from './kingkit';
 
 const DT = FIXED_DT;
@@ -39,8 +39,20 @@ import { aimedAt as aimed, alongYaw as along, Cues, gruntRollReach, type CueReco
  * (skilled, decent, camper) press in rhythm — every 18 frames (0.30 s) — the spammer mashes every 7.
  */
 const RHYTHM = 18;
+/** s the ARENA 1 runner keeps running before it stops dead. */
+const RUNNER_RUN = 40;
 
-export type BotKind = 'spam' | 'facing' | 'panic' | 'skilled' | 'decent' | 'camper';
+export type BotKind = 'spam' | 'facing' | 'panic' | 'skilled' | 'decent' | 'camper' | 'runner' | 'kiter' | 'percher' | 'gateroad';
+
+/** ARENA 1 bench (the open camp): a 4.5 m pillar outside the camp's north opening — too narrow for his feet, nothing to
+ *  walk up: the PERCHER's perch. */
+export const PERCH_PILLAR = { id: 46_101, box: { min: { x: -0.6, y: 0, z: 34.4 }, max: { x: 0.6, y: 4.5, z: 35.6 } }, material: 'stone' as const };
+/** The RUNNER's / KITER's loop outside the camp (north of it, west of the river), in order. */
+const RUN_LOOP = [at(-3.5, 0, -4), at(-3.5, 0, 22), at(-3, 0, 50), at(-45, 0, 50), at(-45, 0, 22), at(-10, 0, 22)];
+/** Where the loop starts again (the first two points lead out of the camp, west of its deck, through the north opening). */
+const LOOP_FROM = 2;
+/** The GATE-AND-ROAD decent player's ground: open, flat, north of the camp, west of the river. */
+const ROAD_HOME = at(-5, 0, 30);
 
 export interface FightResult {
   won: boolean;
@@ -70,6 +82,12 @@ export interface FightResult {
   cues?: CueRecord[];
   /** The anticipated openings (RULE 2) — when opts.cueLog. */
   anticipations?: Anticipation[];
+  /** ARENA 1 rows: the runner's time from stopping to the King within 3.5 m (null: never); damage the King took while he
+   *  could not reach the player; seconds he counted the player unreachable; the player's damage dealt to him. */
+  catchTime?: number | null;
+  dmgWhileUnreachable?: number;
+  unreachableSeconds?: number;
+  kingDamage?: number;
 }
 
 /** RULE 2: an attack of the King the bot recognised (its first tell), and when what follows it is predictable. */
@@ -105,7 +123,16 @@ interface Tell {
 }
 
 /** One fight of the real player against the Bandit King and his henchmen in the toll camp. */
-export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent'; ambush?: number; onStep?: (w: ReturnType<typeof setupReal>) => void; cueLog?: boolean } = {}): FightResult {
+export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent'; ambush?: number; onStep?: (w: ReturnType<typeof setupReal>) => void; cueLog?: boolean; legacy?: boolean } = {}): FightResult {
+  // ARENA 1: the camp before the open-arena ruling (the leash and its reset) for the same-run old / new rows
+  KING_TEST.legacyCamp = !!opts.legacy;
+  try {
+    return fightOnce(kind, seed, opts);
+  } finally {
+    KING_TEST.legacyCamp = false;
+  }
+}
+function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent'; ambush?: number; onStep?: (w: ReturnType<typeof setupReal>) => void; cueLog?: boolean } = {}): FightResult {
   const rng = new Rng(0xba7 + seed * 977);
   const ascent = (opts.camp ?? 'toll') === 'ascent';
   const alone = opts.henchmen === false;
@@ -115,10 +142,10 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
   const w = road
     ? setupReal(roadAmbushers(opts.ambush!), { x: rng.range(-0.8, 0.8), y: 0, z: ROAD.start.z + rng.range(-1, 1) }, roadLevel(), 0, { check: true })
     : ascent
-    ? setupReal(alone ? [kingSpawn()] : ascentSpawns(), start, ascentCampLevel(), 0, { henchmen: opts.henchmen ?? true, check: true })
+    ? setupReal(alone ? [kingSpawn()] : ascentSpawns(), start, ascentCampLevel(kind === 'percher' ? { extraSolids: [{ ...PERCH_PILLAR, box: { min: { ...PERCH_PILLAR.box.min }, max: { ...PERCH_PILLAR.box.max } } }] } : {}), 0, { henchmen: opts.henchmen ?? true, check: true })
     : setupReal([kingSpawn()], start, campLevel(), 0, { henchmen: opts.henchmen ?? true, check: true });
   const p = w.player as unknown as Player;
-  const decent = kind === 'decent' || kind === 'camper';
+  const decent = kind === 'decent' || kind === 'camper' || kind === 'gateroad' || kind === 'kiter';
   const tells: Tell[] = [];
   // the reaction / timing rolls of the honest bench (their own stream: the tell rolls keep their seeds)
   const crng = new Rng(0xc0e5 + seed * 131);
@@ -178,6 +205,8 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       pipsBy[src] = (pipsBy[src] ?? 0) + e.damage;
     }
     if (king && e.targetId === king.id) {
+      kingDamage += e.damage;
+      if (king.cannotReach()) dmgWhileUnreachable += e.damage;
       // a 'stun' is a wall stun when a wall contact started it, else a teeter at a ledge
       const st = king.currentState();
       const key = `${st === 'stun' ? (w.sim.time - wallAt <= BANDIT_KING.charge.wallStun + 0.05 ? 'stun' : 'teeter') : st}/${e.kind}`;
@@ -199,6 +228,16 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
   });
   let wallStuns = 0;
   let teeters = 0;
+  // ARENA 1 rows
+  let kingDamage = 0;
+  let dmgWhileUnreachable = 0;
+  let unreachableTicks = 0;
+  let stopAt: number | null = null;
+  let catchTime: number | null = null;
+  let loopIdx = 0;
+  let kitePhase: 'run' | 'throw' = 'run';
+  let kiteThrows = 0;
+  let perched = false;
   let n = 0;
   let lastAtk = -99;
   let sideUntil = -1;
@@ -366,6 +405,50 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       const yaw = facingYaw ?? (facingYaw = Math.atan2(kingSpawn().pos.x - p.pos.x, kingSpawn().pos.z - p.pos.z));
       return n % 7 === 0 ? along(p, yaw, null, [], ['attack']) : along(p, yaw, null, []);
     }
+    // ---------------- ARENA 1 (the open camp): the runner, the kiter, the percher
+    if (kind === 'runner' || kind === 'kiter' || kind === 'percher') {
+      const k = king && king.alive() ? king : null;
+      const loop = (): InputState => {
+        if (distXZ(p.pos, RUN_LOOP[loopIdx]) < 3) loopIdx = loopIdx + 1 >= RUN_LOOP.length ? LOOP_FROM : loopIdx + 1;
+        const q = RUN_LOOP[loopIdx];
+        return along(p, Math.atan2(q.x - p.pos.x, q.z - p.pos.z), null, ['forward', 'sprint']);
+      };
+      if (kind === 'runner') {
+        // sprints out of the camp and keeps running (never fights) for RUNNER_RUN s, then stops dead
+        if (now < RUNNER_RUN) return loop();
+        if (stopAt === null) stopAt = now;
+        if (catchTime === null && k && distXZ(k.pos, p.pos) <= 3.5) catchTime = now - stopAt;
+        return scriptedInput([]);
+      }
+      if (kind === 'percher') {
+        // engaged (he saw the player walk in), the player climbs to the perch outside the camp: placed on its top
+        if (!perched && now >= 1) {
+          perched = true;
+          Object.assign(p.pos, { x: 0, y: PERCH_PILLAR.box.max.y + 0.001, z: 35 });
+          Object.assign(p.vel, { x: 0, y: 0, z: 0 });
+        }
+        if (!perched || !k) return scriptedInput([]);
+        return n - lastAtk >= 24 ? aimed(p, k, [], ['throw']) : aimed(p, k, []);
+      }
+      // the KITER: out of the camp, opens 30 m on the King, turns and throws three shurikens, runs again
+      if (!k) return scriptedInput([]);
+      const kdist = distXZ(p.pos, k.pos);
+      if (kitePhase === 'run') {
+        if (kdist >= 30 && p.pos.z > 16) {
+          kitePhase = 'throw';
+          kiteThrows = 0;
+        } else return loop();
+      }
+      if (kiteThrows >= 3 || kdist < 12) {
+        kitePhase = 'run';
+        return loop();
+      }
+      if (n - lastAtk >= RHYTHM) {
+        kiteThrows++;
+        return aimed(p, k, [], ['throw']);
+      }
+      return aimed(p, k, []);
+    }
     if (kind === 'panic') {
       const fresh = tells.find((t) => !t.answered && now - t.t < t.dur);
       if (fresh) {
@@ -426,7 +509,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       return along(p, -D90, k ?? null, ['forward'], n % 12 === 0 ? ['jump'] : []); // jump onto the climbable face
     }
     // stepped out through the open north (the arena is the courtyard; outside it the King only throws): back in
-    if (yard && p.pos.y > -1 && (p.pos.z > yard.max.z + 0.5 || p.pos.x < yard.min.x - 0.5 || p.pos.z < yard.min.z - 0.5)) return along(p, Math.atan2(-p.pos.x, -p.pos.z), k ?? null);
+    if (kind !== 'gateroad' && yard && p.pos.y > -1 && (p.pos.z > yard.max.z + 0.5 || p.pos.x < yard.min.x - 0.5 || p.pos.z < yard.min.z - 0.5)) return along(p, Math.atan2(-p.pos.x, -p.pos.z), k ?? null);
     // just up the bank's face, still on its lip (outside the yard): step IN before anything else — never back off the edge
     if (yard && ascent && p.pos.y > -1 && p.pos.x > yard.max.x + 0.1) return along(p, -D90, k ?? null);
     if (kind === 'camper' && k && p.pos.y > 2 && k.pos.y < 1) {
@@ -590,6 +673,12 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       }
       return aimed(p, bandit, []);
     }
+    // ARENA 1 — the GATE-AND-ROAD decent player fights out on the open ground north of the camp: back out there first
+    if (kind === 'gateroad' && yard && (p.pos.z < yard.max.z + 6 || p.pos.x > 8 || distXZ(p.pos, ROAD_HOME) > 16)) {
+      // out of the camp west of its deck, through the north opening, to the open ground (never along the river bank)
+      const q = p.pos.z < yard.max.z ? (p.pos.z < 0.5 && p.pos.x > -3 ? RUN_LOOP[0] : RUN_LOOP[1]) : ROAD_HOME;
+      return along(p, Math.atan2(q.x - p.pos.x, q.z - p.pos.z), k ?? null, ['forward']);
+    }
     // 5. kite the King at 6–8 m (backing off into free ground; walls behind make his charges stun him)
     if (k) {
       if (kd < 6) return along(p, baitYaw(awayYaw(k.pos)) ?? freest(awayYaw(k.pos), ESCAPE), k);
@@ -619,6 +708,7 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
       wallStuns = king.wallStunCount;
       teeters = king.teeterCount;
     }
+    if (king && king.cannotReach()) unreachableTicks++;
     if (opts.trace && (i % (opts.traceEvery ?? 15) === 0)) {
       const kk = king as BanditKing | null;
       const dn = (Object.keys(inp.down) as Action[]).filter((x) => inp.down[x]).join('+');
@@ -657,5 +747,9 @@ export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; hen
     cues: opts.cueLog ? cues.log : undefined,
     anticipations: opts.cueLog ? antLog : undefined,
     henchmenKilled: w.sim.actors.filter((a) => isBandit(a) && !a.alive() && !(a as { isGone(): boolean }).isGone()).length,
+    catchTime: kind === 'runner' ? catchTime : undefined,
+    dmgWhileUnreachable,
+    unreachableSeconds: unreachableTicks * DT,
+    kingDamage,
   };
 }

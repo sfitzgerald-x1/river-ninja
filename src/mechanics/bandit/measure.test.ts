@@ -132,3 +132,42 @@ describe('THE ROAD AMBUSH vs bots (real player + kit, walking the bamboo road; 2
       }
   }, 3_600_000);
 });
+
+/**
+ * ARENA 1 — THE OPEN CAMP bench rows (tables only: no gate yet; MEASURE=1 MEASURE_ROW=arena1, A1_PART=camp|open to run
+ * half): the in-camp rows OLD (KING_TEST.legacyCamp: the leash and its reset, the courtyard-bound King) against NEW on
+ * the same seeds, and the open camp's own rows — the RUNNER (sprints out and keeps running 40 s, then stops), the KITER
+ * (opens 30 m, turns, throws three shurikens, repeats), the PERCHER (on a 4.5 m pillar outside the camp he cannot reach,
+ * throwing) and the GATE-AND-ROAD decent player (fights out on the open ground north of the camp).
+ */
+describe('ARENA 1 (open camp) bench rows', () => {
+  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+  const A1 = MEASURE && ROW === 'arena1';
+  const part = env.A1_PART;
+  const line = (name: string, rs: FightResult[]) => {
+    const wins = rs.filter((r) => r.won);
+    const pipsBy: Record<string, number> = {};
+    for (const r of rs) for (const [k, v] of Object.entries(r.pipsBy)) pipsBy[k] = (pipsBy[k] ?? 0) + v;
+    return `${summary(name, rs)}; timeouts ${rs.filter((r) => !r.won && !r.died).length}; median damage to him ${med(rs.map((r) => r.kingDamage ?? 0)).toFixed(0)}; damage while unreachable ${rs.reduce((s, r) => s + (r.dmgWhileUnreachable ?? 0), 0).toFixed(0)}; median s unreachable ${med(rs.map((r) => r.unreachableSeconds ?? 0)).toFixed(1)}; median win pips ${wins.length ? med(wins.map((r) => r.pipsLost)) : '–'}; pips by source ${JSON.stringify(pipsBy)}`;
+  };
+  it.runIf(A1 && part !== 'open')('in-camp rows, OLD (legacy camp) / NEW (open camp), same seeds', () => {
+    for (const [k, n] of [
+      ['spam', 20],
+      ['decent', 40],
+      ['skilled', 20],
+      ['camper', 20],
+    ] as [BotKind, number][])
+      for (const legacy of [true, false]) {
+        const rs = Array.from({ length: n }, (_, s) => fight(k, s + 1, { camp: 'ascent', maxTime: 180, legacy }));
+        console.log(`[arena1] ${legacy ? 'OLD' : 'NEW'} ` + line(k, rs));
+      }
+  }, 14_400_000);
+  it.runIf(A1 && part !== 'camp')('open-camp rows: runner, kiter, percher, gate-and-road decent', () => {
+    const runner = Array.from({ length: 20 }, (_, s) => fight('runner', s + 1, { camp: 'ascent', maxTime: 75 }));
+    const caught = runner.map((r) => r.catchTime).filter((t): t is number => t !== null && t !== undefined);
+    console.log(`[arena1] ` + line('runner', runner) + `; caught after stopping ${caught.length}/${runner.filter((r) => !r.died).length} (median ${caught.length ? med(caught).toFixed(2) : '–'} s, max ${caught.length ? Math.max(...caught).toFixed(2) : '–'} s)`);
+    console.log(`[arena1] ` + line('kiter', Array.from({ length: 20 }, (_, s) => fight('kiter', s + 1, { camp: 'ascent', maxTime: 180 }))));
+    console.log(`[arena1] ` + line('percher', Array.from({ length: 20 }, (_, s) => fight('percher', s + 1, { camp: 'ascent', maxTime: 90 }))));
+    console.log(`[arena1] ` + line('gateroad', Array.from({ length: 40 }, (_, s) => fight('gateroad', s + 1, { camp: 'ascent', maxTime: 180 }))));
+  }, 14_400_000);
+});
