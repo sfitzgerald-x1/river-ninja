@@ -10,7 +10,7 @@ import { box3, distXZ, Rng } from '../../../core/math';
 import { bodyBox } from '../../../core/physics';
 import { deliverHit, makeHit } from '../../shared/damage';
 import { fireField } from '../../shared/fire';
-import { ABILITY, AMBUSH, SHOGUN_MASTER as M } from '../../shared/tuning';
+import { ABILITY, AMBUSH, SHOGUN_MASTER as M, EMPRESS } from '../../shared/tuning';
 import { MASTER_AI, MH, MR, type ShogunMaster } from './master';
 import { at, engage, pastEngageBeat, HALL, MASTER_ID, masterSpawn, PILLARS, setup, setupReal, solid, templeHall, type World } from './testkit';
 
@@ -243,7 +243,7 @@ describe('fire (phase 2+)', () => {
     expect(w2.master.debug().levitation).toBeLessThan(3.5 - MH);
     expect(inGeometry(w2, w2.master)).toBe(false);
   });
-  it(`breaks: ${M.fire.breakShurikens} thrown hits (a shuriken 1, a DIRECT Fire ${ABILITY.fire.castBreakWeight}; a splash or a burn tick 0) or a drop attack → he falls, stunned ${M.fire.breakStun} s; one short does not`, () => {
+  it(`breaks: ${M.fire.breakShurikens} thrown hits (a shuriken 1, a DIRECT Fire ${ABILITY.fire.castBreakWeight}; a splash or a burn tick 0) or a drop attack → he falls, stunned ${EMPRESS.levitate.breakStun} s (P2: the Empress's break rule); one short does not`, () => {
     // the adopted rule (the Empress's): 4 shurikens · Fire + 2 shurikens · 2 Fires · a drop attack at once; never a splash /
     // a burn tick. (The Fire hits here deal little damage so no phase threshold ends the cast.)
     type H = 'sh' | 'fire' | 'splash' | 'burn' | 'drop';
@@ -302,7 +302,7 @@ describe('fire (phase 2+)', () => {
         w.step();
         n++;
       }
-      expect(Math.abs(n * DT - M.fire.breakStun), label).toBeLessThanOrEqual(2 * DT);
+      expect(Math.abs(n * DT - EMPRESS.levitate.breakStun), label).toBeLessThanOrEqual(2 * DT);
     }
     expect(checkedStunDamage).toBe(true);
     expect(M.fire.breakStun).toBe(1.0); // the master's stun (measured; the Empress keeps 1.5 s)

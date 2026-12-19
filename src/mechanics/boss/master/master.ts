@@ -48,7 +48,7 @@ import { applyGravity, placeOnGround } from '../../shared/kinematics';
 import { canSee, stealthOf } from '../../shared/perception';
 import { applySeparation, passesThroughBodies } from '../../shared/separation';
 import { yawToward } from '../../shared/targeting';
-import { ABILITY, AMBUSH, COMBAT, MOVE, NINJA, SHOGUN_MASTER as M } from '../../shared/tuning';
+import { ABILITY, AMBUSH, COMBAT, EMPRESS, FIRE, MOVE, NINJA, SHOGUN_MASTER as M } from '../../shared/tuning';
 import { DEPTH, swipeTiming, type SwipeEventExtra } from '../../combat/depth';
 /** The player's swing as combat's `swipe` event publishes it (+ depth's extra: the riposte flag; sprint / slide: `kind`). */
 type SwingSeen = GameEvents['swipe'] & Partial<SwipeEventExtra> & { kind?: string };
@@ -79,6 +79,8 @@ export const CHAIN_RANGE = M.chain.range;
 /** (review of 72c708c) what stopped a dash-in's travel (`dashTravel`): nothing, a solid / riser, the player's body, a
  *  hazard (kill volume, deep water, fire), or a drop / no ground. */
 export type DashStop = 'none' | 'solid' | 'body' | 'hazard' | 'drop';
+/** P2: the pattern of his levitated cast (contract `CharacterView.castPattern`) */
+export type CastPattern = 'bolts' | 'line' | 'fan';
 /** his footprint's fire samples (as `footOk`): the centre and four points at his radius, as (dx, dz) pairs */
 const FOOT_RING = [0, 0, MR, 0, -MR, 0, 0, MR, 0, -MR];
 /** m: the longest step a chain cut takes into the player (the shortest is MASTER_AI.cutStep) */
@@ -215,6 +217,11 @@ export const MASTER_AI = {
   riseTime: 0.3,
   descendTime: 0.3,
   fireCoverageCap: 0.3,
+  // P2 THE EMPRESS'S FIRE (the user's final boss: "all three"): his levitated cast takes her patterns in turn — `bolts`
+  // (his own), her ground-drawn LINE and her five-bolt FAN (her numbers: shared EMPRESS.line / EMPRESS.fan) — and HER
+  // break rule for all three (EMPRESS.levitate.breakStun stunned, then EMPRESS.levitate.landRecover exposed). In stage 2
+  // his fire is RARE: the fan or the line only, one cast per `stage2Cooldown` s at most.
+  cast: { patterns: ['bolts', 'line', 'fan'] as readonly CastPattern[], stage2: ['fan', 'line'] as readonly CastPattern[], stage2Cooldown: 18, lineRelease: 0.5, fanRelease: 0.2 },
   fireChanceClose: 0.35, // phase 2+: share of attack decisions that are a cast when fire is ready
   stunDamageMul: 1.5,
   antiAir: { telegraph: 0.4, radius: 1.8, lift: 2.6, damage: 1, recover: 0.6, minAbove: 1.2, maxDist: 3.0 + REACH_DELTA }, // (an attack volume: main's, absolute — SIZE.1)
@@ -462,7 +469,17 @@ export class ShogunMaster implements BossActor {
   private lift = 0;
   private boltsLeft = 0;
   private boltT = 0;
-  private bolts: { p: ProjectileLike; last: Vec3 }[] = [];
+  private bolts: { p: ProjectileLike; last: Vec3; radius: number }[] = [];
+  /** P2: the current cast's pattern, and how many casts this fight (the cycle's index) */
+  private castPattern: CastPattern = 'bolts';
+  private casts = 0;
+  /** P2: the line being drawn (its floor tell) — lit when the release ends */
+  private castLine: { a: Vec3; b: Vec3 } | null = null;
+  /** P2: the fan's / line's aim (yaw) and reach (m) as the release will use them — tracked through the charge, fixed at
+   *  the release (the view's castAim / castReach) */
+  private castAimYaw: number | null = null;
+  private castReachM: number[] = [];
+  private castAimFixed = false;
   private firePatches: number[] = [];
   private breakShurikens = 0;
   private portal: Vec3 | null = null;
@@ -791,6 +808,8 @@ export class ShogunMaster implements BossActor {
     this.stepCd = 0;
     this.rushChains = false;
     this.breaking = false; // (the stages) a reset fight is a fresh fight: stage 1, his armour whole
+    this.casts = 0; // (P2) and his cast cycle starts again at his bolts
+    this.castLine = null;
     this.kneelDealt = 0;
     this.staggerFor = M.staggerTime;
     this.rushPair = 0;
@@ -1315,9 +1334,11 @@ export class ShogunMaster implements BossActor {
         }
         return;
       case 'stun':
-        if (t >= M.fire.breakStun - 1e-9) {
-          if (this.startHop(ctx)) return; // (B) after the FULL stun: a reposition hop
-          this.endAction(this.nextGap(false));
+        // P2 HER break rule, for all three patterns: stunned EMPRESS.levitate.breakStun s, then a landing recovery of
+        // EMPRESS.levitate.landRecover s, exposed
+        if (t >= EMPRESS.levitate.breakStun - 1e-9) {
+          this.exposedT = EMPRESS.levitate.landRecover;
+          this.startRecover(EMPRESS.levitate.landRecover);
         }
         return;
       case 'foot': {
@@ -1502,6 +1523,7 @@ export class ShogunMaster implements BossActor {
         const tgt = this.target(ctx);
         if (tgt) this.trackYaw(tgt.pos);
         else if (this.lastKnown) this.trackYaw(this.lastKnown);
+        this.trackCastAim(ctx);
         this.pos.y = this.floorY + this.lift * clamp(t / MASTER_AI.riseTime, 0, 1);
         if (t >= M.fire.charge - 1e-9) {
           this.setState('cast');
@@ -1512,6 +1534,26 @@ export class ShogunMaster implements BossActor {
       }
       case 'cast': {
         this.pos.y = this.floorY + this.lift;
+        this.trackCastAim(ctx);
+        if (this.castPattern === 'line') {
+          // P2 her LINE: drawn on the floor for EMPRESS.line.telegraph s (the groundTell), then it lights
+          if (!this.castLine) this.startLine(ctx);
+          if (t >= MASTER_AI.cast.lineRelease - 1e-9) {
+            if (this.castLine) this.lightLine(ctx, this.castLine);
+            this.castLine = null;
+            this.setState('descend');
+          }
+          return;
+        }
+        if (this.castPattern === 'fan') {
+          // P2 her FAN: EMPRESS.fan.bolts across EMPRESS.fan.spreadDeg at once, each leaving a small patch
+          if (t < 1e-9 || this.boltsLeft > 0) {
+            this.castFan(ctx);
+            this.boltsLeft = 0;
+          }
+          if (t >= MASTER_AI.cast.fanRelease - 1e-9) this.setState('descend');
+          return;
+        }
         this.boltT -= ctx.dt;
         if (this.boltsLeft > 0 && this.boltT <= 1e-9) {
           this.castBolt(ctx, (this.huntAims?.length ?? M.fire.bolts) - this.boltsLeft);
@@ -1527,7 +1569,7 @@ export class ShogunMaster implements BossActor {
           this.pos.y = this.floorY;
           this.lift = 0;
           this.huntAims = null;
-          this.fireCd = M.fire.cooldown;
+          this.fireCd = this.stage === 2 ? MASTER_AI.cast.stage2Cooldown : M.fire.cooldown; // (P2) rare in stage 2
           // phase 3: fire → step
           if (this.phase === 3) this.stepDue = true;
           this.startRecover(this.phase === 3 ? 0.3 : 1.0);
@@ -2703,6 +2745,13 @@ export class ShogunMaster implements BossActor {
     this.lift = lift;
     this.floorY = this.pos.y;
     this.breakShurikens = 0;
+    // P2 the pattern: stage 1 bolts → line → fan in turn; stage 2 the fan or the line (the blind master's ring is bolts)
+    const cycle = this.stage === 2 ? MASTER_AI.cast.stage2 : MASTER_AI.cast.patterns;
+    this.castPattern = this.huntAims ? 'bolts' : cycle[this.casts % cycle.length];
+    this.casts++;
+    this.castLine = null;
+    this.castAimYaw = null;
+    this.castAimFixed = false;
     this.vel = { x: 0, y: 0, z: 0 };
     this.setState('levitate');
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'fire', duration: M.fire.charge });
@@ -2712,7 +2761,8 @@ export class ShogunMaster implements BossActor {
     this.attack = null;
     this.huntAims = null;
     this.boltsLeft = 0;
-    this.fireCd = M.fire.cooldown;
+    this.castLine = null; // (P2) a line still being drawn never lights
+    this.fireCd = this.stage === 2 ? MASTER_AI.cast.stage2Cooldown : M.fire.cooldown;
     this.vel = { x: this.vel.x, y: 0, z: this.vel.z };
     this.grounded = false;
     this.setState('fall');
@@ -2739,12 +2789,12 @@ export class ShogunMaster implements BossActor {
     }
     this.launchBolt(ctx, from, aim);
   }
-  private launchBolt(ctx: SimContext, from: Vec3, aim: Vec3): void {
+  private launchBolt(ctx: SimContext, from: Vec3, aim: Vec3, speed: number = MASTER_AI.boltSpeed, patch: number = M.fire.patchRadius, damage = 1): void {
     const dx = aim.x - from.x;
     const dy = aim.y - from.y;
     const dz = aim.z - from.z;
     const l = Math.hypot(dx, dy, dz) || 1;
-    const v = MASTER_AI.boltSpeed;
+    const v = speed;
     const spec: ShurikenSpec = {
       kind: 'fireBolt',
       radius: MASTER_AI.boltRadius,
@@ -2752,14 +2802,14 @@ export class ShogunMaster implements BossActor {
       faction: this.faction,
       pos: from,
       vel: { x: (dx / l) * v, y: (dy / l) * v, z: (dz / l) * v },
-      damage: 1,
+      damage,
       hitKind: 'enemyFire',
       gravity: 0,
       flatTime: 10,
       life: l / v + 0.6,
     };
     const proj = throwShuriken(ctx, (c2, s2) => this.gateBolt(this.deps.shuriken(c2, s2)), spec);
-    this.bolts.push({ p: proj, last: { ...from } });
+    this.bolts.push({ p: proj, last: { ...from }, radius: patch });
     this.launched = this.launched.filter((b) => b.alive());
     this.launched.push(proj);
   }
@@ -2814,12 +2864,12 @@ export class ShogunMaster implements BossActor {
         keep.push(b);
         continue;
       }
-      this.ignite(ctx, v.stuck ? v.pos : b.last);
+      this.ignite(ctx, v.stuck ? v.pos : b.last, b.radius);
     }
     this.bolts = keep;
   }
   /** Burning ground at `at` — unless it would burn more than the cap, lands on water, or cuts the last unburnt path. */
-  private ignite(ctx: SimContext, at: Vec3): void {
+  private ignite(ctx: SimContext, at: Vec3, radius: number = M.fire.patchRadius): void {
     if (!this.alive() || !this.engaged) return;
     const g = ctx.physics.groundHeight(at.x, at.z, at.y + 0.5);
     if (!Number.isFinite(g.y) || at.y - g.y > 2.5) return;
@@ -2827,15 +2877,15 @@ export class ShogunMaster implements BossActor {
     const fire = fireField(ctx.physics);
     const r = this.arenaRect();
     const area = (r.x1 - r.x0) * (r.z1 - r.z0);
-    const patch = Math.PI * M.fire.patchRadius * M.fire.patchRadius;
+    const patch = Math.PI * radius * radius;
     if (fire.coverage(r, 'enemy') + patch / area > MASTER_AI.fireCoverageCap) return;
-    if (this.nearKickColumn(ctx, c) || !this.pathSurvives(ctx, c)) return;
+    if (this.nearKickColumn(ctx, c, radius) || !this.pathSurvives(ctx, c, radius)) return;
     // `admit`: the shared gate at the moment a tick is DELIVERED (shared FireSpec.admit; a held tick is retried next step)
     const spec: FireSpec = {
       ownerId: this.id,
       faction: 'enemy',
       pos: c,
-      radius: M.fire.patchRadius,
+      radius,
       duration: M.fire.burn,
       hitKind: 'enemyFire',
       admit: (cx, victim) => {
@@ -2855,17 +2905,17 @@ export class ShogunMaster implements BossActor {
    * Would a new patch at `c` leave a non-burning walkable path (1 m grid, 4-connected) between the player and him?
    * The player's own cell neighbourhood (the patch he may already stand in) counts as passable.
    */
-  pathSurvives(ctx: SimContext, c: Vec3 | null): boolean {
+  pathSurvives(ctx: SimContext, c: Vec3 | null, radius: number = M.fire.patchRadius): boolean {
     const p = this.seenPlayer(ctx);
     if (!p) return true;
     // (the blind master, the Lead's ruling A) while he has LOST the player the flood starts from the LAST KNOWN point —
     // his knowledge: he never reads the invisible player's pose, in either direction. Once the player is visible again
     // every new patch (also a bolt still in flight, checked as it lands) floods from the real pose, as before.
     const from = this.lost && this.lastKnown ? this.lastKnown : p.pos;
-    return fireLeavesPath(ctx, from, this.pos, { rect: this.arenaRect(), candidate: c ? { pos: c, radius: M.fire.patchRadius } : null });
+    return fireLeavesPath(ctx, from, this.pos, { rect: this.arenaRect(), candidate: c ? { pos: c, radius } : null });
   }
   /** The kick approaches stay unburnt: no patch reaching within 0.5 m of a tall, narrow column (a pillar to wall-kick). */
-  private nearKickColumn(ctx: SimContext, c: Vec3): boolean {
+  private nearKickColumn(ctx: SimContext, c: Vec3, radius: number = M.fire.patchRadius): boolean {
     for (const sd of ctx.level.solids) {
       const b = sd.box;
       const w = b.max.x - b.min.x;
@@ -2873,9 +2923,124 @@ export class ShogunMaster implements BossActor {
       if (w > 2.5 || dpt > 2.5 || b.max.y - b.min.y < 3) continue;
       const dx = Math.max(b.min.x - c.x, 0, c.x - b.max.x);
       const dz = Math.max(b.min.z - c.z, 0, c.z - b.max.z);
-      if (Math.hypot(dx, dz) < M.fire.patchRadius + 0.5) return true;
+      if (Math.hypot(dx, dz) < radius + 0.5) return true;
     }
     return false;
+  }
+
+  // ---------------------------------------------------------------- P2: the Empress's patterns
+  /** Her FAN: EMPRESS.fan.bolts bolts across EMPRESS.fan.spreadDeg, centred on the player he sees, all at once. */
+  private castFan(ctx: SimContext): void {
+    const aim0 = this.target(ctx)?.pos ?? this.lastKnown;
+    if (!aim0) return;
+    const from = { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z };
+    const F = EMPRESS.fan;
+    const yaw0 = yawToward(from, aim0);
+    const d = Math.max(2, distXZ(from, aim0));
+    // (castAim / castReach) the volley's centre line and where its bolts meet the floor — fixed from this tick
+    this.castAimYaw = yaw0;
+    this.castReachM = this.fanReaches(ctx, from, yaw0, d, aim0.y + 0.4);
+    this.castAimFixed = true;
+    for (let i = 0; i < F.bolts; i++) {
+      const yaw = yaw0 + (((i / (F.bolts - 1)) - 0.5) * F.spreadDeg * Math.PI) / 180;
+      const aim = { x: from.x + Math.sin(yaw) * d, y: aim0.y + 0.4, z: from.z + Math.cos(yaw) * d };
+      this.launchBolt(ctx, from, aim, F.speed, F.patchRadius, F.damage);
+    }
+  }
+  /** Her LINE: from the floor under him along his facing, EMPRESS.line.length m clipped to the first wall; drawn on the
+   *  floor (`groundTell` fireLine) for EMPRESS.line.telegraph s before it lights. */
+  private startLine(ctx: SimContext): void {
+    const L = EMPRESS.line;
+    const fw = forwardFromYaw(this.yaw);
+    const a = { x: this.pos.x, y: this.floorY, z: this.pos.z };
+    let b = { x: a.x + fw.x * L.length, y: a.y, z: a.z + fw.z * L.length };
+    const hit = ctx.physics.raycast({ x: a.x, y: a.y + 0.5, z: a.z }, { x: b.x, y: b.y + 0.5, z: b.z });
+    if (hit) b = { x: a.x + (b.x - a.x) * hit.t, y: a.y, z: a.z + (b.z - a.z) * hit.t };
+    this.castLine = { a, b };
+    this.castAimYaw = this.yaw; // (castAim / castReach) the line runs along his facing, to the first wall — fixed now
+    this.castReachM = [distXZ(a, b)];
+    this.castAimFixed = true;
+    ctx.events.emit('groundTell', { ownerId: this.id, kind: 'fireLine', a: { ...a }, b: { ...b }, halfWidth: L.halfWidth, duration: L.telegraph, startTime: ctx.time });
+  }
+  /** The line LIGHTS: EMPRESS.line.damage to the player within its half-width on the ground (a jump of FIRE.height
+   *  clears it), and burning ground along it (each disc through the cap and the way-out check). */
+  private lightLine(ctx: SimContext, ln: { a: Vec3; b: Vec3 }): void {
+    const L = EMPRESS.line;
+    const p = this.bodyOf(ctx); // (physical: the lit line against the player's body)
+    const abx = ln.b.x - ln.a.x;
+    const abz = ln.b.z - ln.a.z;
+    const len2 = abx * abx + abz * abz || 1;
+    if (p && p.alive()) {
+      const u = clamp(((p.pos.x - ln.a.x) * abx + (p.pos.z - ln.a.z) * abz) / len2, 0, 1);
+      const q = { x: ln.a.x + abx * u, z: ln.a.z + abz * u };
+      const g = ctx.physics.groundHeight(p.pos.x, p.pos.z, p.pos.y + 0.5);
+      const onGround = !Number.isFinite(g.y) || p.pos.y - g.y <= FIRE.height;
+      if (Math.hypot(p.pos.x - q.x, p.pos.z - q.z) <= L.halfWidth && onGround) this.deal(ctx, p, L.damage, 'enemyFire', 0);
+    }
+    const len = Math.sqrt(len2);
+    const n = Math.max(1, Math.ceil(len / (L.halfWidth * 1.8)));
+    for (let i = 0; i <= n; i++) this.ignite(ctx, { x: ln.a.x + (abx * i) / n, y: ln.a.y + 0.1, z: ln.a.z + (abz * i) / n }, L.halfWidth);
+  }
+  /** (castAim / castReach) while a fan or line is charging: what its release would use NOW (the fan: from his chest at the
+   *  player he sees, its reach where the bolts meet the floor; the line: along his facing, clipped to the first wall) */
+  private trackCastAim(ctx: SimContext): void {
+    if (this.castAimFixed || this.castPattern === 'bolts') return;
+    if (this.castPattern === 'line') {
+      const L = EMPRESS.line;
+      const fw = forwardFromYaw(this.yaw);
+      const a = { x: this.pos.x, y: this.floorY, z: this.pos.z };
+      const b = { x: a.x + fw.x * L.length, y: a.y, z: a.z + fw.z * L.length };
+      const hit = ctx.physics.raycast({ x: a.x, y: a.y + 0.5, z: a.z }, { x: b.x, y: b.y + 0.5, z: b.z });
+      this.castAimYaw = this.yaw;
+      this.castReachM = [hit ? L.length * hit.t : L.length];
+      return;
+    }
+    const aim0 = this.target(ctx)?.pos ?? this.lastKnown;
+    if (!aim0) return;
+    const from = { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z };
+    this.castAimYaw = yawToward(from, aim0);
+    this.castReachM = this.fanReaches(ctx, from, this.castAimYaw, Math.max(2, distXZ(from, aim0)), aim0.y + 0.4);
+  }
+  /** (castReach, per bolt — #284) each fan bolt's horizontal reach, LEFT TO RIGHT from his point of view along the aim
+   *  (+spread/2 … −spread/2 about it): the straight path from his chest to where it meets the floor (or its range),
+   *  clipped to its first solid. */
+  private fanReaches(ctx: SimContext, from: Vec3, yaw0: number, d: number, aimY: number): number[] {
+    const F = EMPRESS.fan;
+    const r = this.fanReach(from, d, aimY);
+    const endY = from.y - ((from.y - aimY) * r) / d; // (the floor where it comes down; higher where it runs out of range)
+    const out: number[] = [];
+    for (let i = F.bolts - 1; i >= 0; i--) {
+      const yaw = yaw0 + (((i / (F.bolts - 1)) - 0.5) * F.spreadDeg * Math.PI) / 180;
+      const end = { x: from.x + Math.sin(yaw) * r, y: endY, z: from.z + Math.cos(yaw) * r };
+      const hit = ctx.physics.raycast(from, end);
+      out.push(hit ? r * hit.t : r);
+    }
+    return out;
+  }
+  /** A fan bolt flies straight (no gravity) from `from` through its aim point `d` m out at height `aimY`: the horizontal
+   *  metres to where that line meets his floor — or, if it never comes down, its range (its life × its speed). */
+  private fanReach(from: Vec3, d: number, aimY: number): number {
+    const F = EMPRESS.fan;
+    const h0 = from.y - this.floorY;
+    const ha = aimY - this.floorY;
+    const l = Math.hypot(d, from.y - aimY);
+    const range = ((l / F.speed + 0.6) * F.speed * d) / l; // (the bolt's life: l / v + 0.6 s, horizontally)
+    return h0 > ha + 1e-6 ? Math.min((d * h0) / (h0 - ha), range) : range;
+  }
+  /** P2 the view's cast fields (contract `castPattern` / `castPhase` / `castT`): absent when not casting. */
+  private castView(): { castPattern: CastPattern; castPhase: 'rise' | 'charge' | 'release' | 'land'; castT: number } | null {
+    const t = this.stateT;
+    if (this.state === 'levitate') {
+      return t < MASTER_AI.riseTime
+        ? { castPattern: this.castPattern, castPhase: 'rise', castT: clamp(t / MASTER_AI.riseTime, 0, 1) }
+        : { castPattern: this.castPattern, castPhase: 'charge', castT: clamp((t - MASTER_AI.riseTime) / Math.max(M.fire.charge - MASTER_AI.riseTime, 1e-6), 0, 1) };
+    }
+    if (this.state === 'cast') {
+      const dur = this.castPattern === 'line' ? MASTER_AI.cast.lineRelease : this.castPattern === 'fan' ? MASTER_AI.cast.fanRelease : M.fire.bolts * MASTER_AI.boltSpacing;
+      return { castPattern: this.castPattern, castPhase: 'release', castT: clamp(t / dur, 0, 1) };
+    }
+    if (this.state === 'descend') return { castPattern: this.castPattern, castPhase: 'land', castT: clamp(t / MASTER_AI.descendTime, 0, 1) };
+    return null;
   }
 
   // ---------------------------------------------------------------- the shadow step
@@ -3386,6 +3551,9 @@ export class ShogunMaster implements BossActor {
       ...(tele ? { telegraph: tele, telegraphCommitted: true } : {}),
       exposed: this.exposed(),
       ...(this.stage === 2 ? { armourCracked: true } : {}), // (the stages; contract `armourCracked`, #264)
+      ...(this.castView() ?? {}), // (P2; contract #258 `castPattern` / `castPhase` / `castT`)
+      // (P2; #284) where the fan / line WILL go: the aim the code uses and its reach per bolt
+      ...(this.castAimYaw !== null && this.castView() && this.castPattern !== 'bolts' ? { castAim: this.castAimYaw, castReach: [...this.castReachM] } : {}),
       ...(this.exposed() && this.exposedT > 0 ? { exposedLeft: this.exposedT } : {}), // the shadow step's exposed window (M.step.exposed)
       ...this.motionHints(),
     };
