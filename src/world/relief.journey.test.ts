@@ -1,0 +1,175 @@
+// THE JOURNEY — leg 2's pilot (the lead's go, 17:38; the beats as the user ordered them, 18:13: the forest with its set
+// piece → the village → the platforming → the boss). Built on the draft `ascentJourneyDraft()` (legs 3–4 moved north 216
+// m and up 6 m); every rule the ascent's relief holds, plus leg 2's own: the road's length and crossings, the pond's
+// waterfall from its hanging valley, the paddies, the washed-out gap and its pool, the court's line.
+import { describe, expect, it, vi } from 'vitest';
+import { PhysicsWorld } from '../core/physics';
+import { Heightfield } from '../core/terrain';
+import {
+  AIR_MARGIN,
+  buildAscentPreview,
+  bypassAnalysis,
+  CONTAIN,
+  containmentReport,
+  fallView,
+  journeyOf,
+  padErrors,
+  pathGrades,
+  reliefFeatures,
+  sealBoxes,
+  sheerFaces,
+  shelfEscapes,
+  sightClearance,
+  terrainRibs,
+} from './relief';
+import { ascentJourneyDraft, LEG2_ROAD } from './relief.draft';
+import { validateLevel } from './validate';
+import { boundaryZoneProblems, validateWater, waterRunProblems, withFalls } from './water';
+
+vi.setConfig({ testTimeout: 600_000 });
+const L = ascentJourneyDraft();
+const J = journeyOf(L)!;
+
+describe('the journey: leg 2', () => {
+  it('the road: ≈ 400 m from the pond stairs to the court, crossing the river twice (the ford, the bridge to the court)', () => {
+    const ids = ['pond-stairs', 'pond-crossing', ...LEG2_ROAD.map((p) => p.id)];
+    let len = 0;
+    for (const id of ids) {
+      const p = L.paths.find((q) => q.id === id)!;
+      for (let k = 0; k + 1 < p.points.length; k++) len += Math.hypot(p.points[k + 1][0] - p.points[k][0], p.points[k + 1][2] - p.points[k][2]);
+    }
+    console.log(`JOURNEY road from the pond stairs to the court: ${len.toFixed(0)} m`);
+    expect(len).toBeGreaterThanOrEqual(380);
+    const a2 = L.stops.find((s) => s.id === 'A2')!;
+    expect(a2.y).toBe(30);
+    expect(a2.pad!.z0).toBeGreaterThanOrEqual(210);
+  });
+
+  for (const seed of [1, 2, 3])
+    it(`seed ${seed}: carved, contained, water a runner can use, the set pieces in place`, () => {
+      const p = buildAscentPreview(L, seed);
+      const lv = p.level;
+      const hf = new Heightfield(lv.terrain);
+      const W = new PhysicsWorld(lv);
+      const feats = reliefFeatures(p.info);
+      expect(sheerFaces(lv, feats.inFeature).map((f) => `(${f.x}, ${f.z}) ${f.h.toFixed(1)} m`), 'undeclared faces').toEqual([]);
+      expect(terrainRibs(lv, feats.ribExempt).map((f) => `(${f.x}, ${f.z}) ${f.drop.toFixed(1)} m`), 'blades').toEqual([]);
+      const isSlope = (d: { tag?: string }) => (d.tag ?? '').split(' ').includes('slope');
+      // (the paddies' markers stand ON the water — World Art's convention: the structures coder's validator exempts them)
+      expect(
+        validateLevel({ ...lv, decor: lv.decor.filter((d) => !isSlope(d) && d.tag !== 'paddy') }).filter((m) => !/^trunk \d+: (half-width|climbable|top)|^… \d+ more tree problems/.test(m)),
+      ).toEqual([]);
+      for (const e of padErrors(lv, L, p.info)) expect(e.err, `${e.id} pad`).toBeLessThanOrEqual(0.2);
+      for (const g of pathGrades(lv, L)) {
+        expect(g.max, `${g.id} grade at ${g.at.map((v) => v.toFixed(1))}`).toBeLessThanOrEqual(g.stairs ? 35 : 20);
+        expect(g.err, `${g.id} height`).toBeLessThanOrEqual(0.7);
+      }
+      // CONTAINMENT: the three lines (A2's now behind the court at y 30) and the opening's valley — no crossing, the
+      // margin, the air and lip rules
+      for (const b of bypassAnalysis(lv, L, p.info)) expect(b.bypass, `${b.from} → ${b.to}: ${b.trail}`).toBe(false);
+      const seals = sealBoxes(L, p.info);
+      expect(seals.map((q) => q.arena)).toEqual(['A1', 'A2', 'A3']);
+      for (const b of bypassAnalysis(lv, L, p.info, { seals: seals.map((q) => q.box) })) expect(b.bypass, `sealed ${b.from} → ${b.to}: ${b.trail}`).toBe(false);
+      for (const c of containmentReport(lv, L, p.info)) {
+        console.log(`JOURNEY seed ${seed} ${c.arena}: margin ${c.margin.toFixed(2)} · air ${c.air ? c.air.hSlack : '—'} · lip ${c.lip ? c.lip.slack : '—'}`);
+        expect(c.crossed, `${c.arena} crossed: ${c.trail}`).toBe(false);
+        expect(c.margin, `${c.arena} line (${c.lineAt}) over ${c.lowKind} (${c.lowAt})`).toBeGreaterThanOrEqual(CONTAIN.rule);
+        if (c.air) expect(c.air.hSlack, `${c.arena} air pair ${c.air.S} → ${c.air.T}`).toBeLessThanOrEqual(-AIR_MARGIN);
+        if (c.lip) expect(c.lip.slack, `${c.arena} lip pair ${c.lip.S} → ${c.lip.T}`).toBeGreaterThan(0);
+      }
+      const a2 = L.stops.find((s) => s.id === 'A2')!;
+      const a2c = containmentReport(lv, L, p.info).find((c) => c.arena === 'A2')!;
+      expect(a2c.lineAt[1], "A2's line behind its court").toBeGreaterThan(a2.pad!.z1);
+      for (const e of shelfEscapes(lv, p.info, p.sites)) expect(e.pockets, `shelf ${e.shelf} pocket at ${e.example}`).toBe(0);
+      // WATER: valid, smooth to run on, no zone on playable water
+      const falls = withFalls(lv).falls ?? [];
+      expect(validateWater(lv, falls)).toEqual([]);
+      const run = waterRunProblems(lv, (x, z) => W.waterAt(x, z), (x, z) => W.terrain.height(x, z), falls);
+      for (const s of run) console.log(`JOURNEY seed ${seed} water: ${s.slice(0, 300)}`);
+      expect(run.filter((s) => /kerb|ambiguous|standing up out of/.test(s))).toEqual([]);
+      // (bars: the residuals named in waterRun.test — the pond's inflow mouth, the spill, A1's wading shelf)
+      expect(Number(run.find((s) => /bar\(s\)/.test(s))?.match(/: (\d+) bar/)?.[1] ?? 0)).toBeLessThanOrEqual(3);
+      expect(boundaryZoneProblems(lv, (x, z) => W.waterAt(x, z))).toEqual([]);
+      // THE POND'S WATERFALL: a side stream from its hanging valley — ≥ 9 m, as wide as the old sheet (10 m), its foot in
+      // a channel at the pond's level; in view from the road's first sight of the pond (the pond stairs' top)
+      const lip = J.sideStream.points[J.sideStream.fallAt];
+      const pf = falls.find((f) => Math.hypot(f.lip.x - lip[0], f.lip.z - lip[2]) < 3)!;
+      expect(pf, "the pond's waterfall").toBeTruthy();
+      expect(pf.lip.y - pf.foot.y).toBeGreaterThanOrEqual(12);
+      expect(2 * (pf as { halfWidth?: number }).halfWidth!).toBeGreaterThanOrEqual(14);
+      expect(pf.foot.y).toBeCloseTo(L.pond.surfaceY, 2);
+      // FROM THE FIRST SIGHT (the pond stairs' top, eye height; the lead): the sheet covers ≥ 12 % of a 60° frame's height
+      // and ≥ 5 % of its width (91.5°), and ≤ 20 % of it is hidden (rays to a 9 × 7 grid on the sheet, against the
+      // terrain and every solid)
+      const fv = fallView(L)!;
+      const dir = (p: { x: number; y: number; z: number }) => {
+        const v = { x: p.x - fv.eye.x, y: p.y - fv.eye.y, z: p.z - fv.eye.z };
+        const n = Math.hypot(v.x, v.y, v.z);
+        return { x: v.x / n, y: v.y / n, z: v.z / n };
+      };
+      const ang = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => (Math.acos(Math.min(1, a.x * b.x + a.y * b.y + a.z * b.z)) * 180) / Math.PI;
+      const vert = ang(dir(fv.lip), dir({ ...fv.lip, y: fv.foot.y }));
+      const L1 = { x: fv.lip.x + fv.across.x * fv.hw, y: fv.lip.y, z: fv.lip.z + fv.across.z * fv.hw };
+      const L2 = { x: fv.lip.x - fv.across.x * fv.hw, y: fv.lip.y, z: fv.lip.z - fv.across.z * fv.hw };
+      const hz = ang(dir({ ...L1, y: fv.eye.y }), dir({ ...L2, y: fv.eye.y }));
+      let hidden = 0;
+      let total = 0;
+      for (let u = 0.06; u < 1; u += 0.11)
+        for (let w = -0.85; w <= 0.86; w += 0.283) {
+          // (on the sheet as drawn: from the lip down to the foot — World Art's waterfall ribbon)
+          const P = { x: fv.lip.x + (fv.foot.x - fv.lip.x) * u + fv.across.x * fv.hw * w, y: fv.lip.y - (fv.lip.y - fv.foot.y) * u, z: fv.lip.z + (fv.foot.z - fv.lip.z) * u + fv.across.z * fv.hw * w };
+          total++;
+          const D = Math.hypot(P.x - fv.eye.x, P.z - fv.eye.z);
+          let blocked = false;
+          for (let s = 1; s < D - 1.5 && !blocked; s += 0.5) {
+            const t = s / D;
+            const x = fv.eye.x + (P.x - fv.eye.x) * t;
+            const y = fv.eye.y + (P.y - fv.eye.y) * t;
+            const z = fv.eye.z + (P.z - fv.eye.z) * t;
+            if (hf.height(x, z) > y) blocked = true;
+            else if (lv.solids.some((so) => x >= so.box.min.x && x <= so.box.max.x && z >= so.box.min.z && z <= so.box.max.z && y >= so.box.min.y && y <= so.box.max.y)) blocked = true;
+          }
+          if (blocked) hidden++;
+        }
+      console.log(`JOURNEY seed ${seed} the fall from the first sight: ${((vert / 60) * 100).toFixed(1)} % of the frame's height, ${((hz / 91.5) * 100).toFixed(1)} % of its width, ${((hidden / total) * 100).toFixed(0)} % hidden`);
+      expect(vert / 60).toBeGreaterThanOrEqual(0.12);
+      expect(hz / 91.5).toBeGreaterThanOrEqual(0.05);
+      expect(hidden / total).toBeLessThanOrEqual(0.2);
+      void sightClearance;
+      // THE PADDIES: four still terraces, 0.15 m of water, banks ≤ 1.2 m, each a 'grass' zone tagged 'paddy' and one
+      // 'reeds' marker on its water
+      const still = lv.rivers.filter((r) => r.flow === 0 && r.points.length === 2);
+      expect(still.length).toBe(4);
+      for (const q of J.paddies) {
+        const cx = (q.rect.x0 + q.rect.x1) / 2;
+        const cz = (q.rect.z0 + q.rect.z1) / 2;
+        const w = W.waterAt(cx, cz);
+        expect(w?.surfaceY, `paddy at (${cx}, ${cz})`).toBeCloseTo(q.surfaceY, 2);
+        expect(w!.depth).toBeLessThanOrEqual(0.2);
+        const rows = lv.zones.filter((z) => z.kind === 'grass' && z.tag === 'paddy' && z.box.min.x >= q.rect.x0 && z.box.max.x <= q.rect.x1);
+        expect(rows.length).toBeGreaterThanOrEqual(8);
+        const covered = rows.reduce((a, z) => a + (z.box.max.z - z.box.min.z), 0) / (q.rect.z1 - q.rect.z0);
+        expect(covered).toBeGreaterThanOrEqual(0.55);
+        expect(covered).toBeLessThanOrEqual(0.7);
+        expect(lv.decor.some((d) => d.kind === 'reeds' && d.tag === 'paddy' && Math.abs(d.pos.x - cx) < 0.1 && Math.abs(d.pos.y - q.surfaceY) < 0.01)).toBe(true);
+      }
+      const tiers = [...J.paddies].sort((a, b) => b.surfaceY - a.surfaceY).map((q) => q.surfaceY);
+      for (let k = 1; k < tiers.length; k++) expect(tiers[k - 1] + 0.3 - (tiers[k] - 0.15)).toBeLessThanOrEqual(1.2);
+      // THE WASHED-OUT GAP: water ≥ 1.4 m deep under the whole gap; the bench ends dry; the way back up a ramp ≤ 25°
+      const [fx, fz] = J.gap.from;
+      const [gx, gz] = J.gap.to;
+      for (let t = 0.1; t <= 0.9; t += 0.1) {
+        const x = fx + (gx - fx) * t;
+        const z = fz + (gz - fz) * t;
+        const w = W.waterAt(x, z);
+        expect(w, `water under the gap at (${x.toFixed(1)}, ${z.toFixed(1)})`).not.toBeNull();
+        expect(w!.depth, `the pool's depth at (${x.toFixed(1)}, ${z.toFixed(1)})`).toBeGreaterThanOrEqual(1.4);
+      }
+      // (the sprint lane's last 1.5 m: dry bench)
+      const [l0x, l0z] = J.gap.lane[0];
+      const [l1x, l1z] = J.gap.lane[1];
+      const ll = Math.hypot(l1x - l0x, l1z - l0z);
+      expect(W.waterAt(l1x - ((l1x - l0x) / ll) * 1.5, l1z - ((l1z - l0z) / ll) * 1.5), 'the near bench end dry').toBeNull();
+      expect(hf.height(J.gap.lane[0][0], J.gap.lane[0][1])).toBeCloseTo(J.gap.road, 0);
+    });
+});

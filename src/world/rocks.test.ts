@@ -64,5 +64,16 @@ describe('natural rock is not a box', () => {
       const rocks = p.level.solids.filter((s) => s.material === 'rock');
       console.log(`rocks seed ${seed}: ${rocks.length} rock solids — ${rocks.filter((s) => s.shape === 'cylinder').length} round, ${rocks.filter((s) => s.shape !== 'cylinder').length} parkour faces / seals; converted ${p.rounded.cylinders} to one round rock, split ${p.rounded.split} slabs into ${p.rounded.pieces} round pieces; ${problems.length} problems${problems.length ? ': ' + problems.slice(0, 4).join(' · ') : ''}`);
       expect(problems).toEqual([]);
+      // no wedge gap between two rocks (a body wedges in a gap under 0.8 m: the structures coder's rule)
+      const wedges: string[] = [];
+      for (let a = 0; a < rocks.length; a++)
+        for (let c = a + 1; c < rocks.length; c++) {
+          const A = rocks[a].box;
+          const B = rocks[c].box;
+          if (A.max.y < B.min.y || B.max.y < A.min.y) continue;
+          const gap = Math.max(A.min.x - B.max.x, B.min.x - A.max.x, A.min.z - B.max.z, B.min.z - A.max.z);
+          if (gap > 0 && gap < 0.8) wedges.push(`${rocks[a].id} / ${rocks[c].id} ${gap.toFixed(2)} m`);
+        }
+      expect(wedges).toEqual([]);
     });
 });
