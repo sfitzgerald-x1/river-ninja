@@ -5781,6 +5781,9 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
       const x = vx(i);
       const z = vz(i);
       if (z < tv.gateZ - 1.5) return true; // behind the gate (anywhere across the level: the river's gorge too)
+      // (the Bandit King's fort's own walls and towers are the arena's, not the valley's: their tops are no wall of it)
+      const FB = FORT_BLUFF.terrace;
+      if (kind[i] !== 0 && x >= FB.x0 - 12 && x <= FB.x1 + 12 && z >= FB.z0 - 12 && z <= FB.z1 + 12) return false;
       if (z >= tv.gateZ - 1.5 && z <= tv.revealZ - 10 && !tv.onFloor(x, z) && Math.abs(x - tv.cx(z)) < tv.width(z) / 2 + 30 && g[i] > info.shelf(tv.cx(z), z) + 6) return true; // up on a wall
       return false;
     }, null));
@@ -5796,10 +5799,13 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     const s0 = stand.slice();
     const k0 = kind.slice();
     const c0 = climb.slice();
-    const bx0 = Math.min(...W.boxes.map((b0) => b0.min.x));
-    const bx1 = Math.max(...W.boxes.map((b0) => b0.max.x));
-    const bz0 = Math.min(...W.boxes.map((b0) => b0.min.z));
-    const bz1 = Math.max(...W.boxes.map((b0) => b0.max.z));
+    // (inside = the walls' bounding rect and the arena's pad and annex: an arena walled by its own hall — A4 — passes its
+    // gate alone)
+    const pads0 = W.inside ? [W.inside] : [st.pad, ...(st.annex ?? [])];
+    const bx0 = Math.min(...W.boxes.map((b0) => b0.min.x), ...pads0.map((p0) => p0.x0));
+    const bx1 = Math.max(...W.boxes.map((b0) => b0.max.x), ...pads0.map((p0) => p0.x1));
+    const bz0 = Math.min(...W.boxes.map((b0) => b0.min.z), ...pads0.map((p0) => p0.z0));
+    const bz1 = Math.max(...W.boxes.map((b0) => b0.max.z), ...pads0.map((p0) => p0.z1));
     for (const b0 of W.boxes) {
       const ca = Math.max(0, Math.ceil((b0.min.x - 1 - t.originX) / t.cellSize));
       const cb = Math.min(C - 1, Math.floor((b0.max.x + 1 - t.originX) / t.cellSize));
@@ -5814,7 +5820,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
           climb[i] = 0;
         }
     }
-    const pads = [st.pad, ...(st.annex ?? [])];
+    const pads = pads0;
     setKit(opts.kitFor?.(W.arena) ?? arenaKit(layout, st));
     const res = floodFrom(`${W.arena}-ward`, (x, z, i) => stand[i] === 1 && pads.some((p0) => x >= p0.x0 && x <= p0.x1 && z >= p0.z0 && z <= p0.z1), (i) => {
       const x = vx(i);
@@ -5834,6 +5840,9 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
 export interface WallsCheck {
   arena: string;
   boxes: Box3[];
+  /** where the flood starts and what counts as inside (with the walls' bounding rect): the fort's courtyard when the
+   *  arena's own hall walls it (A4); default the arena's pad and annex */
+  inside?: Rect;
 }
 
 /** One hard line's containment, as the structures coder's order check and the level reviewer read it. */
@@ -5879,8 +5888,9 @@ export function lineReport(level: Level, layout: AscentLayout, info: ReliefInfo,
       crossAt: c.crossAt,
       trail: c.trail,
       margin: Number.isFinite(c.margin) && !/^slot|valley|-ward$/.test(c.arena) ? c.margin : null,
-      air: c.air ? { slack: Math.max(-c.air.hSlack, -c.air.riseSlack), leak: c.air.leak, rise: c.air.T[1] - c.air.S[1], gap: c.air.gap, S: c.air.S, T: c.air.T } : null,
-      lip: c.lip ? { slack: c.lip.slack, gap: c.lip.gap, S: c.lip.S, T: c.lip.T } : null,
+      // (a ward check's verdict is its wall-aware flood: the air and lip pairs see no walls, so none is reported)
+      air: c.air && !c.arena.endsWith('-ward') ? { slack: Math.max(-c.air.hSlack, -c.air.riseSlack), leak: c.air.leak, rise: c.air.T[1] - c.air.S[1], gap: c.air.gap, S: c.air.S, T: c.air.T } : null,
+      lip: c.lip && !c.arena.endsWith('-ward') ? { slack: c.lip.slack, gap: c.lip.gap, S: c.lip.S, T: c.lip.T } : null,
     }))
     .sort((p, q) => (p.line < q.line ? -1 : p.line > q.line ? 1 : 0));
 }
