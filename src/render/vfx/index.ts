@@ -10,7 +10,7 @@ import { SpeedLines, rush } from './rush';
 import { Encounters, empressPalm } from './encounters';
 import { PortalWarnings } from './portals';
 import { FireTell } from './fireTell';
-import { CutMarks } from './cutMarks';
+import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { cutLife, MasterSwipe } from './masterSwipe';
 import { Pollen, Snow } from './snow';
 import { Wards } from './ward';
@@ -172,6 +172,9 @@ export class InkVfx implements VfxSystem {
   private ribbons?: Batch;
   private stamps?: Batch;
   private decals?: Batch;
+  /** Its own floor batch (a feint's three wedges would crowd every other floor mark out of `decals`); hidden, so no
+   *  draw call, while no mark is up. */
+  private cutDecals?: Batch;
   /** The Hollow Ronin's marked cuts ('cutWedge' ground tells). */
   readonly cutMarks = new CutMarks();
   /** Bound once: a mark whose caster has fallen lifts off. */
@@ -259,7 +262,7 @@ export class InkVfx implements VfxSystem {
     return snowAt(this.level, y);
   }
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
-    this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
+    this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
     this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.snow.roof?.setCover(this.weatherCover);
     this.enemySwipes?.dispose(); this.enemySwipes = new EnemySwipes(scene, camera, this.strokes.length);
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
@@ -270,6 +273,7 @@ export class InkVfx implements VfxSystem {
     this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length, 'stamps');
     this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons');
     this.decals = new Batch(scene, 3 * this.strokes.length, 'decals', this.stamps);
+    this.cutDecals = new Batch(scene, CUT_MARK_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
     this.drops = new Batch(scene, this.flecks.length, 'drops');
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
     // The top support surface for ground marks: the game's ground sampler, or a river's surface
@@ -287,7 +291,7 @@ export class InkVfx implements VfxSystem {
     for (const unsub of this.off) unsub();
     this.off.length = 0; this.clear(); this.lines.dispose();
     this.enemySwipes?.dispose(); this.enemySwipes = undefined;
-    this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
+    this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
     this.snow = this.pollen = undefined; this.scene = undefined;
@@ -320,6 +324,7 @@ export class InkVfx implements VfxSystem {
     this.trauma = this.damage = this.finish = this.perfect = 0; this.offset.setScalar(0);
     if (this.ribbons && this.stamps && this.decals && this.drops) {
       this.ribbons.mesh.count = this.stamps.mesh.count = this.decals.mesh.count = this.drops.mesh.count = 0;
+      if (this.cutDecals) this.cutDecals.mesh.count = 0;
     }
   }
   private actor(id: number) {
@@ -1016,8 +1021,9 @@ export class InkVfx implements VfxSystem {
       bus.on('teleportCancelled', e => {
         this.portals.cancel(e);
         this.closePortal(e.actorId, e.portalId);
-        // A feint's fake portal takes its own mark with it; any other cancel, all of his.
-        this.cutMarks.clear(e.actorId, e.reason === 'feint' ? (e.portalId ?? 0) : undefined);
+        // A cancelled portal takes its own mark with it, whatever the reason (a feint's fake, or 'blocked' / 'moved' /
+        // 'phase' / 'hit'): never another portal's (absent portalId = the actor's single portal, 0).
+        this.cutMarks.clear(e.actorId, e.portalId ?? 0);
         if (e.reason === 'feint') return;
         this.cancel('tell', e.actorId);
         this.cancel('stepIn', e.actorId); this.cancel('stepOut', e.actorId);
@@ -2193,6 +2199,7 @@ export class InkVfx implements VfxSystem {
     this.rage = 0; this.rageKick = 0; // set again by a live activation stroke, on its own sim-time age
     if (!this.stamps || !this.ribbons || !this.decals || !this.drops || !this.camera) return;
     this.drops.mesh.count = this.decals.mesh.count = this.stamps.mesh.count = this.ribbons.mesh.count = 0;
+    if (this.cutDecals) this.cutDecals.mesh.count = 0;
     // The game may have just moved or turned the camera (applyCamera sets only position and
     // quaternion). Projections such as the hit mark's read matrixWorldInverse: refresh it once.
     this.camera.updateMatrixWorld();
@@ -2223,7 +2230,7 @@ export class InkVfx implements VfxSystem {
       if (caster && caster.hp <= 0) w.remaining = 0;
       else w.draw(time, simDt, this.camera, this.stamps);
     }
-    if (this.decals) this.cutMarks.draw(time, this.decals, this.casterDown);
+    if (this.cutDecals) this.cutMarks.draw(time, this.cutDecals, this.casterDown);
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.
     for (const id of this.launched) if (this.actor(id)?.anim !== 'launched') this.launched.delete(id);
     for (const a of views) if (a.anim === 'launched' && !this.launched.has(a.id)) {
@@ -2374,7 +2381,7 @@ export class InkVfx implements VfxSystem {
         this.stamps.add(this.m, f.color, alpha * 0.69, Stamp.Brush);
       }
     }
-    this.decals.flush(); this.stamps.flush(); this.ribbons.flush(); this.drops.flush();
+    this.decals.flush(); this.cutDecals?.flush(); this.stamps.flush(); this.ribbons.flush(); this.drops.flush();
   }
 
   drawScreen(c: CanvasRenderingContext2D, w: number, h: number, _time: number, project: ScreenProjector) {

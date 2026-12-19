@@ -11,17 +11,21 @@ import type { GameEvents, GroundSampler } from '../../core/contract';
 import { PALETTE as P } from '../../core/palette';
 import { type Batch, Stamp } from './ink';
 
-const roninInk = new T.Color('#4a5a70'), ink = new T.Color(P.ink), pale = new T.Color('#c8d0d8');
+// A deep indigo wash (the pale blue-grey of the first cut vanished on the court's grass and paving: only the rim read),
+// a dark rim with a paper line just inside it, so the wedge reads on pale paving and dark stone alike.
+const wash = new T.Color('#27304a'), ink = new T.Color(P.ink), pale = new T.Color('#c8d0d8'), paperLine = new T.Color('#fff4dc');
 const CHIP = 'rgba(255,249,227,0.88)', NUMERAL = P.ink;
 /** Rays across the wedge × pieces along each; rim stamps; the line of the cut; numeral bars. */
 const RAYS = 9, PIECES = 3, RIM = 11, LINE = 2, BARS = 5;
-const POINTS = RAYS * PIECES + RIM + LINE + BARS;
-const RIM0 = RAYS * PIECES, LINE0 = RIM0 + RIM, BAR0 = LINE0 + LINE;
+const POINTS = RAYS * PIECES + RIM * 2 + LINE + BARS;
+const RIM0 = RAYS * PIECES, INNER0 = RIM0 + RIM, LINE0 = INNER0 + RIM, BAR0 = LINE0 + LINE;
 /** How long a mark takes to brush in, and to lift off once its cut has landed. */
 export const CUT_IN = 0.1, CUT_OUT = 0.15;
 /** The numeral bars, from his feet outward, and where the cut's pale line starts past them. */
 const BAR_FROM = 0.95, BAR_STEP = 0.2, LINE_FROM = BAR_FROM + BAR_STEP * BARS;
 const MAX = 8;
+/** Floor stamps one mark can draw at most (edges once, the wash twice, both rims, the line): the batch holds all 8. */
+export const CUT_MARK_STAMPS = MAX * (2 * RAYS * PIECES + 2 * RIM + LINE);
 
 type CutTell = GameEvents['groundTell'];
 
@@ -62,6 +66,7 @@ export class CutMarks {
       put(i * PIECES + j, k.yaw + k.half * (i / ((RAYS - 1) / 2) - 1), 0.35 + (r - 0.35) * (j + 0.5) / PIECES);
     }
     for (let m = 0; m < RIM; m++) put(RIM0 + m, k.yaw + k.half * (m / ((RIM - 1) / 2) - 1), r);
+    for (let m = 0; m < RIM; m++) put(INNER0 + m, k.yaw + k.half * (m / ((RIM - 1) / 2) - 1), r - 0.2);
     for (let j = 0; j < LINE; j++) put(LINE0 + j, k.yaw, LINE_FROM + (r + 0.1 - LINE_FROM) * (j + 0.5) / LINE);
     for (let b = 0; b < BARS; b++) put(BAR0 + b, k.yaw, BAR_FROM + BAR_STEP * b);
   }
@@ -94,12 +99,19 @@ export class CutMarks {
         if ((j + 0.5) / PIECES > reach + 0.2) continue;
         const edge = i === 0 || i === RAYS - 1;
         // Long, wide and overlapping, so the strokes merge into one wash rather than a dotted fan.
-        this.stamp(k, i * PIECES + j, 0, (k.radius - 0.35) / PIECES * 1.7, edge ? 0.14 : span * (1.1 + 0.9 * (j + 1) / PIECES),
-          edge ? ink : roninInk, (edge ? 0.65 : 0.34 + 0.3 * ripe) * fade * weight);
+        const len = (k.radius - 0.35) / PIECES * 1.7, wide = span * (1.1 + 0.9 * (j + 1) / PIECES);
+        if (edge) this.stamp(k, i * PIECES + j, 0, len, 0.17, ink, 0.85 * fade * weight);
+        else {
+          // Two layers (a soft brush stamp alone stays too thin on grass and dark planks), the second narrower.
+          this.stamp(k, i * PIECES + j, 0, len, wide, wash, (0.5 + 0.3 * ripe) * fade * weight);
+          this.stamp(k, i * PIECES + j, 0, len * 0.85, wide * 0.6, wash, (0.4 + 0.3 * ripe) * fade * weight);
+        }
       }
       // The rim: where the blade reaches.
       const rimLen = (2 * k.half * k.radius) / (RIM - 1) * 1.2;
-      for (let m = 0; m < RIM; m++) this.stamp(k, RIM0 + m, 1, rimLen, 0.15, ink, 0.8 * fade * weight);
+      for (let m = 0; m < RIM; m++) this.stamp(k, RIM0 + m, 1, rimLen, 0.2, ink, 0.92 * fade * weight);
+      const innerLen = (2 * k.half * (k.radius - 0.2)) / (RIM - 1) * 1.15;
+      for (let m = 0; m < RIM; m++) this.stamp(k, INNER0 + m, 1, innerLen, 0.07, paperLine, 0.75 * fade);
       // The cut's line: pale, sharpening as it nears.
       for (let j = 0; j < LINE; j++) {
         this.stamp(k, LINE0 + j, 0, (k.radius + 0.1 - LINE_FROM) / LINE * 1.15, 0.08 + 0.05 * ripe, pale, (0.4 + 0.6 * ripe) * fade);

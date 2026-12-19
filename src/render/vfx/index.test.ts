@@ -1624,7 +1624,7 @@ describe('InkVfx', () => {
     bus.emit('shake', { trauma: 5 }); vfx.update(0.01, [], 0.24);
     expect(vfx.shakeOffset().x).not.toBe(0); bus.emit('playerRespawn', { pos });
     expect(vfx.shakeOffset()).toMatchObject(v3()); expect(stamps.count).toBe(0);
-    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(6); // four ink batches, snow and pollen
+    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(7); // four ink batches, the cut-mark batch, snow and pollen
     vfx.dispose(); expect(scene.children).toHaveLength(0);
   });
 
@@ -1825,7 +1825,7 @@ describe('InkVfx', () => {
   it('caps burst workloads and removes only the impacted trail', () => {
     const { bus, vfx, scene, stamps } = harness();
     for (let i = 0; i < 150; i++) bus.emit('land', { id: i, pos, impact: 25 });
-    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(6);
+    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(7);
     expect(stamps.count).toBeLessThanOrEqual(stamps.instanceMatrix.count);
     bus.emit('playerRespawn', { pos });
     for (let i = 1; i <= 2; i++) bus.emit('throw', { ownerId: 1, pos, vel: up, projectileId: i });
@@ -2987,7 +2987,7 @@ describe('the Hollow Ronin’s marked cuts', () => {
   }
   it('draws each cut as a wedge on the floor along its yaw, with its place in the string past the rim', () => {
     const { vfx, bus, scene } = harness();
-    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+    const decals = scene.getObjectByName('Ink cut marks') as T.InstancedMesh;
     vfx.update(1 / 60, [], 0.9); const base = decals.count;
     bus.emit('groundTell', cut(7, 0, { index: 1 })); bus.emit('groundTell', cut(7, 20, { index: 2 }));
     bus.emit('groundTell', cut(7, 40, { index: 3 })); bus.emit('groundTell', cut(7, 60)); // a single cut: no numeral
@@ -3016,7 +3016,7 @@ describe('the Hollow Ronin’s marked cuts', () => {
   });
   it('takes the event exactly as the Ronin emits it (no b, no halfWidth) into a live mark, never into the fire tells', () => {
     const { vfx, bus, scene } = harness();
-    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+    const decals = scene.getObjectByName('Ink cut marks') as T.InstancedMesh;
     vfx.update(1 / 60, [], 0.9); const base = decals.count;
     // ronin.ts emitMark: { ownerId, kind, a, radius, duration, startTime, yaw, halfAngleDeg, portalId, index? }
     bus.emit('groundTell', { ownerId: 7, kind: 'cutWedge', a: v3(0, 0, 0), radius: 2.6, duration: 0.6, startTime: 1, yaw: 0.4, halfAngleDeg: 60, portalId: 0, index: 2 });
@@ -3026,9 +3026,74 @@ describe('the Hollow Ronin’s marked cuts', () => {
     // The fire-tell slots stay idle (before, a 'cutWedge' went there and was dropped for want of `b` / `halfWidth`).
     expect((vfx as unknown as { warnings: { remaining: number }[] }).warnings.every(w => !w.remaining)).toBe(true);
   });
+  for (const top of [0.8, 1.2, 1.6]) it(`across a terrace edge (${top} m): the wedge lies on the surface the player stands on, not the floor under it`, () => {
+    // The game's own VFX sampler (main.ts vfxGroundSampler): physics groundHeight from just above nearY.
+    const terrain = terrainFromFn(-8, -8, 0.25, 65, 65, () => 0);
+    const terrace = { id: 1, box: { min: { x: -3, y: 0, z: 1.5 }, max: { x: 3, y: top, z: 5 } }, material: 'stone' } as Solid;
+    const level = { backdrop: {}, terrain, solids: [terrace], zones: [], rivers: [], decor: [], forts: [], spawns: { enemies: [] } } as unknown as Level;
+    const physics = new PhysicsWorld(level);
+    const sample = (x: number, z: number, nearY: number) => ({ y: physics.groundHeight(x, z, nearY + 0.5).y, normal: { x: 0, y: 1, z: 0 } });
+    const onTop = (x: number, z: number) => Math.abs(x) <= 3 && z >= 1.5 && z <= 5;
+    for (const [from, yaw] of [[v3(0, 0, 0), 0], [v3(0, top, 3.4), Math.PI]] as const) {
+      // Up: he cuts from the floor at a player 2 m away on the terrace. Down: from the terrace top at one on the floor.
+      const { vfx, bus, scene } = harness();
+      vfx.setGroundSampler(sample);
+      const decals = scene.getObjectByName('Ink cut marks') as T.InstancedMesh;
+      vfx.update(1 / 60, [], 0.9); const base = decals.count;
+      bus.emit('groundTell', { ownerId: 7, kind: 'cutWedge', a: from, radius: 2.6, duration: 0.6, startTime: 1, yaw, halfAngleDeg: 60, portalId: 0, index: 1 });
+      vfx.update(1 / 60, [], 1.4);
+      const m4 = new T.Matrix4(), at = new T.Vector3(), sc = new T.Vector3(), q = new T.Quaternion();
+      let nearPlayer = 0;
+      const player = from.y === 0 ? { x: 0, z: 2 } : { x: 0, z: 1.0 };
+      for (let i = base; i < decals.count; i++) {
+        decals.getMatrixAt(i, m4); m4.decompose(at, q, sc);
+        // Every stamp lies on the surface at its own centre: the terrace top over the terrace, the floor off it.
+        expect(at.y).toBeCloseTo((onTop(at.x, at.z) ? top : 0) + 0.05, 3);
+        if (Math.hypot(at.x - player.x, at.z - player.z) < 0.7) nearPlayer++;
+      }
+      expect(nearPlayer).toBeGreaterThan(3); // and the player's own footing is marked
+    }
+  });
+  it('on the Ronin’s layout-2 court (terraces, stairs, rocks): the player’s own footing is marked wherever he stands', () => {
+    // The Lead's layout 2 (arena3.ts design coordinates as world x/z; heights over the court floor at y 46).
+    const F = 46, R = (x0: number, z0: number, x1: number, z1: number, h: number, id: number) =>
+      ({ id, box: { min: { x: x0, y: F, z: z0 }, max: { x: x1, y: F + h, z: z1 } }, material: 'stone' }) as Solid;
+    const solids = [R(33, 138.5, 37, 145.5, 1.2, 1), R(33.5, 145.5, 36.5, 146.1, 0.8, 2), R(33.5, 146.1, 36.5, 146.7, 0.4, 3),
+      R(55.2, 138.5, 59, 144.5, 1.6, 4), R(55.7, 144.5, 58.5, 145.1, 1.2, 5), R(55.7, 145.1, 58.5, 145.7, 0.8, 6), R(55.7, 145.7, 58.5, 146.3, 0.4, 7),
+      R(47, 119.6, 54, 121.2, 0.8, 8), R(34.3, 125.8, 35.7, 127.2, 2.4, 9), R(57, 119.8, 58.6, 121.2, 2.4, 10), R(44, 147.0, 48, 147.8, 2.0, 11)];
+    const terrain = terrainFromFn(20, 100, 0.5, 100, 120, () => F);
+    const level = { backdrop: {}, terrain, solids, zones: [], rivers: [], decor: [], forts: [], spawns: { enemies: [] } } as unknown as Level;
+    const physics = new PhysicsWorld(level);
+    const sample = (x: number, z: number, nearY: number) => ({ y: physics.groundHeight(x, z, nearY + 0.5).y, normal: { x: 0, y: 1, z: 0 } });
+    const cases: [string, Vec3, Vec3][] = [
+      // Each player stands 2.0–2.2 m from the cut, inside its 2.6 m reach.
+      ['floor → NW terrace top (1.2 m)', v3(38.6, F, 142), v3(36.4, F + 1.2, 142)],
+      ['floor → NE terrace top (1.6 m)', v3(53.6, F, 141.5), v3(55.6, F + 1.6, 141.5)],
+      ['NE terrace top → floor below its edge', v3(56.4, F + 1.6, 141.5), v3(54.2, F, 141.5)],
+      ['floor → a stair step (0.8 m)', v3(35, F, 148.0), v3(35, F + 0.8, 145.8)],
+      ['floor → a rock top (2.4 m)', v3(35, F, 129), v3(35, F + 2.4, 126.8)],
+      ['floor → the south terrace (0.8 m)', v3(50.5, F, 123.0), v3(50.5, F + 0.8, 120.8)],
+    ];
+    for (const [name, from, player] of cases) {
+      const { vfx, bus, scene } = harness();
+      vfx.setGroundSampler(sample);
+      const decals = scene.getObjectByName('Ink cut marks') as T.InstancedMesh;
+      vfx.update(1 / 60, [], 0.9); const base = decals.count;
+      const yaw = Math.atan2(player.x - from.x, player.z - from.z);
+      bus.emit('groundTell', { ownerId: 7, kind: 'cutWedge', a: from, radius: 2.6, duration: 0.6, startTime: 1, yaw, halfAngleDeg: 60, portalId: 0, index: 1 });
+      vfx.update(1 / 60, [], 1.4);
+      const m4 = new T.Matrix4(), at = new T.Vector3(), sc = new T.Vector3(), q = new T.Quaternion();
+      let footing = 0;
+      for (let i = base; i < decals.count; i++) {
+        decals.getMatrixAt(i, m4); m4.decompose(at, q, sc);
+        if (Math.hypot(at.x - player.x, at.z - player.z) < 0.6 && Math.abs(at.y - (player.y + 0.05)) < 1e-3) footing++;
+      }
+      expect(footing, name).toBeGreaterThanOrEqual(2);
+    }
+  });
   it('lives from its cast tick until the cut lands, then lifts off', () => {
     const { vfx, bus, scene } = harness();
-    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+    const decals = scene.getObjectByName('Ink cut marks') as T.InstancedMesh;
     vfx.update(1 / 60, [], 0.9); const base = decals.count;
     bus.emit('groundTell', cut(7, 0, { startTime: 1 }));
     vfx.update(1 / 60, [], 0.95); expect(decals.count).toBe(base); // not yet cast
@@ -3036,9 +3101,9 @@ describe('the Hollow Ronin’s marked cuts', () => {
     vfx.update(1 / 60, [], 1.65); expect(decals.count).toBeGreaterThan(base); // lifting off
     vfx.update(1 / 60, [], 1.8); expect(decals.count).toBe(base); expect(vfx.cutMarks.count).toBe(0);
   });
-  it('clears a feint’s fake portal mark at once and keeps the real one; any other cancel clears all of his', () => {
+  it('clears a cancelled portal’s own mark at once, for any reason, and never another portal’s', () => {
     const { vfx, bus, scene } = harness();
-    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+    const decals = scene.getObjectByName('Ink cut marks') as T.InstancedMesh;
     vfx.update(1 / 60, [], 0.9); const base = decals.count;
     for (const id of [0, 1, 2]) bus.emit('groundTell', cut(7, id * 20, { portalId: id }));
     bus.emit('groundTell', cut(8, 60)); // someone else's
@@ -3046,7 +3111,11 @@ describe('the Hollow Ronin’s marked cuts', () => {
     bus.emit('teleportCancelled', { actorId: 7, pos: v3(20, 0, 0), reason: 'feint', portalId: 1 });
     bus.emit('teleportCancelled', { actorId: 7, pos: v3(40, 0, 0), reason: 'feint', portalId: 2 });
     vfx.update(1 / 60, [], 1.22); expect([...marks(decals, base).keys()].sort((a, b) => a - b)).toEqual([0, 60]);
-    bus.emit('teleportCancelled', { actorId: 7, pos: v3(0, 0, 0), reason: 'stagger' });
+    bus.emit('teleportCancelled', { actorId: 7, pos: v3(0, 0, 0), reason: 'hit' }); // no portalId: his single portal (0)
     vfx.update(1 / 60, [], 1.24); expect([...marks(decals, base).keys()]).toEqual([60]);
+    // A 'blocked' fake (not a 'feint') ends only its own portal's mark: the real one stays.
+    for (const id of [0, 1, 2]) bus.emit('groundTell', cut(7, id * 20, { portalId: id, startTime: 1.3 }));
+    bus.emit('teleportCancelled', { actorId: 7, pos: v3(20, 0, 0), reason: 'blocked', portalId: 1 });
+    vfx.update(1 / 60, [], 1.5); expect([...marks(decals, base).keys()].sort((a, b) => a - b)).toEqual([0, 40, 60]);
   });
 });
