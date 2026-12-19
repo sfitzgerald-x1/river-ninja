@@ -56,7 +56,7 @@ describe('Journey palace and sealed shrine',()=>{
   });
 
   it.each([1,42])('supports every reachable eave drop on Journey seed %i',seed=>{
-    // HEAD 1: same bounds on both seeds, different solid IDs (art RNG).
+    // Keep the original drop-through regression even for the retired crowns.
     const solids:Solid[]=[
       box3(-34,42,216,-26,46,217),box3(-8.573,42,251.399,-.794,46,254.498),
       box3(-41.1,28.655,211.9,-37.5,44,215.5),box3(-2.5,27.921,211.9,1.1,44,215.5),
@@ -71,6 +71,9 @@ describe('Journey palace and sealed shrine',()=>{
         expect(r.misses,`${s.tag} #${s.id} at ${r.lowest}`).toBe(0);
         // Even tiers above the movement ceiling currently need no exemption.
         expect(r.landed).toBe(r.drops);
+        // Launch has towers only. palaceContact.mjs enforces the 5 cm limit
+        // unconditionally on every actual piece, including any returning crown.
+        if(s.tag==='palace-tower') expect(r.maxGap,`boot gap #${s.id} at ${r.lowest}`).toBeLessThanOrEqual(.05);
       }
       expect(reachableTrim).toBeLessThan(.30);
     }

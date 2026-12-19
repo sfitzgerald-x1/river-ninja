@@ -456,14 +456,18 @@ export abstract class Architecture {
     const base=tower?foot+3.82:foot;
     // Keep the entire extent opaque, including the top corners behind the hips.
     this.box('#f4eadd',0,(foot+eave)/2,0,w,eave-foot,d);
-    this.box(slate,0,eave+rise/2,0,w,rise,d);
+    const coping=tower ? .11 : 0;
+    this.box(slate,0,eave+(rise-coping)/2,0,w,rise-coping,d);
     if(tower) {
       const roofStart=this.indices.length;
       this.panel(palaceEaves(w,d,1.1,.19),base-1.04);
       this.recordRoof(roofStart);
     }
     const start=this.indices.length;
-    this.panel(palaceEaves(w,d,rise,lip),eave);
+    this.panel(palaceEaves(w,d,rise-coping,lip),eave);
+    // A body centred over a tile can still catch the box top. Carry the flat
+    // coping past the entire hip and lanterns, not just to the wall line.
+    if(tower) this.box(slate,0,h-coping/2,0,w+.56,coping,d+.56);
     this.recordRoof(start);
     for(let f=0;f<4;f++) {
       this.yaw=yaw+Math.PI/2*f;
