@@ -294,6 +294,10 @@ export interface EnemySpawn {
   patrol?: Vec3[];
   /** For shoguns: the fort they guard. */
   fortId?: number;
+  /** TEST BUILDS ONLY, never authored in level data: a boss starts with this many hit points (and uses it as its max),
+   *  so a tester can finish the fight in one blow and check what follows (the power card, the shrine, the next leg).
+   *  The game sets it from `?bosshp=N` (see src/game/registry.ts); boss modules honour it when present. */
+  debugHp?: number;
   /** For ninjas: their class (default 'blade'). */
   class?: NinjaClass;
   /** Unalerted idle: 'sit' = resting (e.g. around a camp fire, facing `yaw`); stands up when it becomes suspicious /
