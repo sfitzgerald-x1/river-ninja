@@ -590,8 +590,18 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     const liveH = heavies.filter((h) => h.alive());
     const hOpen = liveH.filter((h) => (h.view().anim === 'recover' || h.view().anim === 'stagger') && commits(guardOpening.get(h), h.pos) && !burningAt(h.pos)).sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
     if (hOpen && ((o.guardPlay ?? 'escort') === 'hunt' || distXZ(hOpen.pos, p.pos) < 4.5)) {
-      if (distXZ(hOpen.pos, p.pos) > 1.9) return at(hOpen.pos, ['forward']);
       const hop = guardOpening.get(hOpen)!;
+      // HEAVY-GUARD (the flanker rule, the same for today's heavy): a guard's RECOVERY is punished from BEHIND it — it
+      // does not turn while it recovers — and a stagger from wherever he stands
+      const hy = hOpen.yaw;
+      const rel = Math.atan2(p.pos.x - hOpen.pos.x, p.pos.z - hOpen.pos.z) - hy;
+      const offFront = Math.abs(Math.atan2(Math.sin(rel), Math.cos(rel))) > (60 * Math.PI) / 180;
+      if (hop.kind !== 'stagger' && !offFront) {
+        const side = Math.sin(rel) >= 0 ? 1 : -1;
+        const back = { x: hOpen.pos.x + Math.sin(hy + side * 2.4) * 1.4, y: p.pos.y, z: hOpen.pos.z + Math.cos(hy + side * 2.4) * 1.4 };
+        if (!burningAt(back)) return at(back, ['forward', 'sprint']);
+      }
+      if (distXZ(hOpen.pos, p.pos) > 1.9) return at(hOpen.pos, ['forward']);
       const left = hop.end - now;
       if (holdCharge > 0) {
         holdCharge += DT;

@@ -18,7 +18,8 @@ import type { Action, Actor, InputState } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { distXZ, Rng } from '../../core/math';
 import type { Player } from '../player';
-import { HEAVY, MOVE } from '../shared/tuning';
+import { COMBAT, HEAVY, MOVE } from '../shared/tuning';
+import { HEAVY_GUARD } from './heavy';
 import { aimed } from './bots';
 import type { HeavyActor } from './heavy';
 import { at, flatLevel, setupReal, spawn } from './testkit';
@@ -40,6 +41,7 @@ interface Result {
   buckles: number;
   shoves: number;
   heavyHp: number;
+  breaks: Record<string, number>;
   hpAfterBerserk: number | null;
   berserks: number;
   fires: number;
@@ -90,7 +92,8 @@ export function guardFight(kind: Bot, seed: number, maxT = 90): Result {
   const tells: { t: number; kind: string; dur: number; miss: boolean; react: number; done: boolean }[] = [];
   w.sim.events.on('enemyTelegraph', (e) => {
     if (e.enemyId !== h.id) return;
-    tells.push({ t: w.sim.time, kind: e.kind, dur: e.duration, miss: honest && rng.next() < 0.2, react: honest ? 0.25 + rng.range(-0.04, 0.04) : skDelay, done: false });
+    const react = honest ? 0.25 + rng.range(-0.04, 0.04) : kind === 'flanker-skilled' ? 0.15 + Math.floor(rng.next() * 4) * DT : skDelay;
+    tells.push({ t: w.sim.time, kind: e.kind, dur: e.duration, miss: honest && rng.next() < 0.2, react, done: false });
   });
   let pips = 0;
   const hisHits: Record<string, number> = {};
@@ -101,12 +104,15 @@ export function guardFight(kind: Bot, seed: number, maxT = 90): Result {
   });
   const dealt: Record<string, number> = {};
   let preAction = 'none';
+  let lastKind = '';
   w.sim.events.on('hit', (e) => {
     if (e.attackerId !== p.id || e.targetId !== h.id) return;
+    lastKind = e.kind;
     const k = `${side(h, p)}/${stateOf(preAction)}`;
     dealt[k] = (dealt[k] ?? 0) + e.damage;
   });
   let poiseBreaks = 0;
+  const breaks: Record<string, number> = {};
   let buckles = 0;
   let n = 0;
   let lastAtk = -99;
@@ -214,50 +220,86 @@ export function guardFight(kind: Bot, seed: number, maxT = 90): Result {
   /** A point on a circle of radius r round him, `ang` rad from his facing (π = straight behind). */
   const round = (ang: number, r: number) => ({ x: h.pos.x + Math.sin(h.yaw + ang) * r, z: h.pos.z + Math.cos(h.yaw + ang) * r });
   const myAngle = () => Math.atan2(Math.sin(Math.atan2(p.pos.x - h.pos.x, p.pos.z - h.pos.z) - h.yaw), Math.cos(Math.atan2(p.pos.x - h.pos.x, p.pos.z - h.pos.z) - h.yaw));
-  let rollSide: Action = 'right';
+  // THE FLANKER (the lead's policy): wait just outside his reach IN FRONT (≈ 3 m); answer each swing with the dodge it
+  // asks for — sweep / riposte: roll THROUGH past his flank to his back; cleave / thrust: sidestep past the line and step
+  // behind; punish from behind for his recovery (he does not turn in it) and step out before it ends; break his guard
+  // with a FULL charged spin when he is in neutral; circling to outrun his turn only as the fallback after a missed tell
+  let spinHold = 0;
+  let behindUntil = -1; // after a dodge: keep heading for his back until this time
+  let goSide = 1;
   const flank = (noticed: typeof tells): InputState => {
     const now = w.sim.time;
     const urgent = noticed.sort((a, b) => a.t + a.dur - (b.t + b.dur))[0];
     const dodging = p.motor.mode === 'dodge';
     const ang = myAngle();
-    const sideSgn = ang >= 0 ? 1 : -1; // the side of him the player is on
+    const sideSgn = ang >= 0 ? 1 : -1;
+    const d = h.debug();
+    const dist = distXZ(p.pos, h.pos);
+    const flankOrBack = Math.abs(ang) > (60 * Math.PI) / 180;
     if (urgent) {
       const left = urgent.dur - (now - urgent.t);
-      holdCharge = 0;
+      if (spinHold > 0) {
+        spinHold = 0;
+        return aimed(p, h, []); // release: answer the tell
+      }
       if (left > 0) {
-        // answer each swing toward his flank: through the sweep / riposte, sideways from the cleave / thrust
+        goSide = sideSgn;
         if (urgent.kind === 'slam') {
+          // sidestep out of the narrow line (strafe, facing him), then on to his back once it has struck
           if (sidestepUntil < now) {
             sidestepUntil = now + left + 0.15;
-            sideSign = sideSgn;
+            sideSign = n % 2 ? 1 : -1;
           }
-          return aimed(p, h, [sideSign > 0 ? 'left' : 'right'], [], 0);
+          behindUntil = now + left + 0.6;
+          if (left > -0.15) return aimed(p, h, [sideSign > 0 ? 'right' : 'left']);
         }
         if (left <= LEAD * DT && !dodging) {
-          if (urgent.kind === 'sweep' || urgent.kind === 'slash') return aimed(p, h, ['forward'], ['dodge']);
-          rollSide = sideSgn > 0 ? 'left' : 'right';
-          return aimed(p, h, [rollSide], ['dodge']);
+          behindUntil = now + left + 0.9;
+          // sweep / riposte: roll THROUGH past his flank; thrust: roll sideways off the line
+          const goal = urgent.kind === 'thrust' ? round(sideSgn * 1.3, dist) : round(sideSgn * 2.2, 1.6);
+          return toward(goal, ['forward'], ['dodge']);
         }
-        return aimed(p, h, distXZ(p.pos, h.pos) < 2 ? ['back'] : []);
+        // until the roll: hold just outside reach (a thrust is coming at range: stay put)
+        return aimed(p, h, dist < 2.8 ? ['back'] : []);
       }
     }
-    const d = h.debug();
-    const behind = Math.abs(ang) >= (125 * Math.PI) / 180;
-    const flankOrBack = Math.abs(ang) > (60 * Math.PI) / 180;
-    const dist = distXZ(p.pos, h.pos);
-    if (d.action === 'recover' || d.action === 'stagger') {
-      // he does not turn in his recovery: walk round to his back, then punish (a charged spin when it fits)
-      if (!flankOrBack || dist > 1.9) {
-        if (d.action === 'stagger' && dist <= 1.9) return attack(true);
-        return toward(round(Math.PI * (ang >= 0 ? 0.85 : -0.85), 1.4), ['forward', 'sprint']);
+    if (d.action === 'recover' || d.action === 'stagger' || now < behindUntil) {
+      if (d.action === 'stagger') {
+        if (dist > 1.9) return toward(h.pos, ['forward', 'sprint']);
+        return attack(true);
       }
-      return attack(d.action === 'stagger' || behind);
+      if (d.action === 'recover') {
+        goSide = sideSgn;
+        const left = (d.attack === 'cleave' ? HEAVY.cleave.recover : d.attack === 'thrust' ? HEAVY.thrust.recover : d.attack === 'shove' ? HEAVY_GUARD.riposte.recover : HEAVY.sweep.recover) - d.actionT;
+        if (left < 0.2) return toward(round(goSide * 2.6, 3.4), ['forward', 'sprint']); // step out before he can turn
+        if (!flankOrBack || dist > 1.9) return toward(round(goSide * 2.6, 1.4), ['forward', 'sprint']);
+        return attack(true);
+      }
+      return toward(round(goSide * 2.6, 1.6), ['forward', 'sprint']);
     }
     holdCharge = 0;
-    // neutral: circle to his back, outrunning his turn; strike when there
-    if (flankOrBack && dist <= 1.9) return attack(true);
-    const target = round(ang + sideSgn * 0.9 + (Math.abs(ang) > Math.PI - 0.9 ? 0 : 0), dist > 3 ? 2.2 : 2.0);
-    return toward(target, ['forward', 'sprint']);
+    // a missed tell left us inside his reach on his flank / back: keep behind him (outrun his turn)
+    if (flankOrBack && dist <= 1.9 && d.action === 'none') return attack(true);
+    // neutral, in front: a FULL charged spin breaks his guard (released at full charge, from just outside his reach)
+    if (d.action === 'none' && !flankOrBack) {
+      if (spinHold > 0) {
+        spinHold += DT;
+        if (spinHold >= COMBAT.chargeFull + DT) {
+          spinHold = 0;
+          return aimed(p, h, []); // release
+        }
+        return aimed(p, h, dist > 3.0 ? ['attack', 'forward'] : ['attack']);
+      }
+      if (dist <= 3.4) {
+        spinHold = DT;
+        return aimed(p, h, ['attack'], ['attack']);
+      }
+      return aimed(p, h, ['forward']);
+    }
+    // otherwise wait ≈ 3 m in front
+    if (dist > 3.4) return aimed(p, h, ['forward']);
+    if (dist < 2.8) return aimed(p, h, ['back']);
+    return aimed(p, h, []);
   };
   /** Punish: the combo every 9 frames, or a charged spin into a long recovery once his poise is low. */
   const attack = (open: boolean): InputState => {
@@ -290,14 +332,17 @@ export function guardFight(kind: Bot, seed: number, maxT = 90): Result {
     const a = h.debug().action;
     if (a === 'stagger' && prev !== 'stagger') {
       if ((h as unknown as Any).buckled) buckles++;
-      else poiseBreaks++;
+      else {
+        poiseBreaks++;
+        breaks[lastKind || 'other'] = (breaks[lastKind || 'other'] ?? 0) + 1;
+      }
     }
     prev = a;
     if (hpAfterBerserk === null && berserkAt >= 0 && w.sim.time >= berserkAt + 5 - 1e-9) hpAfterBerserk = h.hp();
   }
   if (hpAfterBerserk === null && berserkAt >= 0) hpAfterBerserk = h.hp();
   const shoves = w.events('enemyTelegraph', (e) => e.kind === 'slash' && e.enemyId === h.id).length;
-  return { won: !h.alive(), died: !p.alive(), t, pips, hisHits, dealt, poiseBreaks, buckles, shoves, heavyHp: h.hp(), hpAfterBerserk, berserks, fires };
+  return { won: !h.alive(), died: !p.alive(), t, pips, hisHits, dealt, poiseBreaks, buckles, shoves, heavyHp: h.hp(), hpAfterBerserk, berserks, fires, breaks };
 }
 
 const med = (a: number[]) => {
@@ -320,6 +365,9 @@ describe('HEAVY-GUARD bench smoke (always on): every bot fights one seed to an e
   }, 600_000);
 });
 
+const ALT = Number((globalThis as Any).process?.env?.GRECOVER ?? NaN);
+if (MEASURE && Number.isFinite(ALT)) (HEAVY_GUARD as unknown as { recoverMul: number }).recoverMul = ALT; // the lead's ruling-3 alternative
+
 describe.runIf(MEASURE)('HEAVY-GUARD bench (one heavy alone, real player + kit, 20 seeds, up to 90 s)', () => {
   it('per bot: wins, median time to kill, pips lost, his hits by attack, damage dealt by side × state, poise breaks', () => {
     const rows: string[] = [];
@@ -331,9 +379,10 @@ describe.runIf(MEASURE)('HEAVY-GUARD bench (one heavy alone, real player + kit, 
         `${b.padEnd(8)} won ${wins.length}/${n} (died ${rs.filter((r) => r.died).length}) · median kill ${wins.length ? med(wins.map((r) => r.t)).toFixed(1) : '–'} s · pips lost a fight ${(rs.reduce((s, r) => s + r.pips, 0) / n).toFixed(1)} (median ${med(rs.map((r) => r.pips))}) · median fight ${med(rs.map((r) => r.t)).toFixed(1)} s · his HP left when he won (median) ${rs.some((r) => r.died) ? med(rs.filter((r) => r.died).map((r) => r.heavyHp)).toFixed(0) : '–'}` +
           ` · his hits a fight ${JSON.stringify(per(sum(rs.map((r) => r.hisHits)), n))} · shove tells ${(rs.reduce((s, r) => s + r.shoves, 0) / n).toFixed(1)}` +
           ` · damage dealt a fight by side/state ${JSON.stringify(per(sum(rs.map((r) => r.dealt)), n))} · poise breaks ${(rs.reduce((s, r) => s + r.poiseBreaks, 0) / n).toFixed(2)}, buckles ${(rs.reduce((s, r) => s + r.buckles, 0) / n).toFixed(2)}` +
+          ` · ripostes taken ${(rs.reduce((s, r) => s + (r.hisHits.shove ?? 0), 0) / n).toFixed(2)} · guard breaks by cause (a fight) ${JSON.stringify(per(sum(rs.map((r) => r.breaks)), n))}` +
           ` · his HP after the first Berserk window (median) ${rs.some((r) => r.hpAfterBerserk !== null) ? med(rs.filter((r) => r.hpAfterBerserk !== null).map((r) => r.hpAfterBerserk as number)).toFixed(0) : '–'} · berserks ${(rs.reduce((s, r) => s + r.berserks, 0) / n).toFixed(1)}, fires ${(rs.reduce((s, r) => s + r.fires, 0) / n).toFixed(1)} a fight`,
       );
-      console.log(`GUARD ${rows[rows.length - 1]}`);
+      console.log(`GUARD${Number.isFinite(ALT) ? ` [recoverMul ${ALT}]` : ''} ${rows[rows.length - 1]}`);
     }
   }, 3_600_000);
 });

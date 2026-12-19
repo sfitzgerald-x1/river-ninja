@@ -28,8 +28,8 @@ describe('HEAVY-GUARD: the view surface', () => {
     }
     expect(seen.has('active:heavy')).toBe(true);
     expect(seen.has('recover:light')).toBe(true);
-    (h as unknown as { poise: number }).poise = 1;
-    deliverHit(w.ctx(), h, { ...makeHit(w.player, h, { kind: 'swipe', damage: 0.001, knockback: 0 }), poiseDamage: 999 } as HitInfo);
+    // a guard breaker on his closed front (the slide's leg cut)
+    deliverHit(w.ctx(), h, makeHit(w.player, h, { kind: 'legSweep' as HitKind, damage: 1, knockback: 0 }));
     expect(h.debug().action).toBe('stagger');
     expect(gv(h).guard).toBe('open');
     expect(gv(h).guardBroken).toBe(true);
@@ -65,7 +65,7 @@ describe('HEAVY-GUARD: his front is armour, his back is not', () => {
     deliverHit(w.ctx(), h, { ...makeHit(w.player, h, { kind: kind as HitKind, damage, knockback: 0 }), ...extra } as HitInfo) as ReturnType<typeof deliverHit> & { deflected?: true; armoured?: 'heavy' | 'light' };
   const events = (w: ReturnType<typeof rig>['w'], type: string) => w.events(type as never);
 
-  it('FRONT, neutral: a light swipe and a shuriken are DEFLECTED — 0 HP, 4 poise, a guard deflect; nothing on the hit stream', () => {
+  it('FRONT, neutral: a light swipe and a shuriken are DEFLECTED — 0 HP, 0 POISE (mashing his front never opens him), a guard deflect; nothing on the hit stream', () => {
     const { w, h } = rig();
     const hp0 = h.hp();
     const p0 = h.debug().poise;
@@ -73,9 +73,13 @@ describe('HEAVY-GUARD: his front is armour, his back is not', () => {
     expect(r.applied).toBe(false);
     expect(r.deflected).toBe(true);
     expect(h.hp()).toBe(hp0);
-    expect(h.debug().poise).toBe(p0 - HEAVY_GUARD.deflectPoise);
+    expect(HEAVY_GUARD.deflectPoise).toBe(0);
+    expect(h.debug().poise).toBe(p0);
+    for (let k = 0; k < 30; k++) hitBy(w, h, 'swipe'); // thirty more: his poise never moves, he never staggers
+    expect(h.debug().poise).toBe(p0);
+    expect(h.debug().action).not.toBe('stagger');
     const d = events(w, 'deflect');
-    expect(d.length).toBe(1);
+    expect(d.length).toBe(31);
     expect(events(w, 'hit').length).toBe(0);
     const r2 = hitBy(w, h, 'shuriken', {}, 1);
     expect(r2.deflected).toBe(true);

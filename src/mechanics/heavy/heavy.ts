@@ -80,7 +80,7 @@ export type HeavyAttack = 'cleave' | 'sweep' | 'thrust' | 'shove';
  */
 export const HEAVY_GUARD = {
   arcDeg: 55,
-  deflectPoise: 4,
+  deflectPoise: 0, // the lead's ruling: mashing his front must never open him (was 4: a masher wore his guard down)
   windupMul: 0.25,
   recoverMul: 0.6,
   riposteWindow: 1.2,
@@ -528,7 +528,7 @@ export class HeavyActor implements EnemyActor {
     const p = ctx.player;
     this.becomeAlert(ctx, 'hit', p ? { ...p.pos } : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
     this.poise -= HEAVY_GUARD.deflectPoise;
-    if (this.poise <= 0) {
+    if (HEAVY_GUARD.deflectPoise > 0 && this.poise <= 0) {
       // worn down: his guard gives (the same stagger as a guard break)
       this.poise = 0;
       this.staggerNow(false);
