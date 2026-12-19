@@ -7619,6 +7619,13 @@ export const LEG4_JOURNEY = {
     middle: { x0: 13, z0: 640, x1: 33, z1: 678, y: 63 },
     east: { x0: 35, z0: 640, x1: 56, z1: 678, y: 62 },
     shrine: { x0: -8, z0: 642, x1: -4, z1: 646, y: 64 },
+    /** the entry torii (on the road at the upper terrace's south edge) and the well (upper terrace) */
+    torii: [0, 64, 641] as [number, number, number],
+    well: [4, 64, 664] as [number, number, number],
+    /** THE WATCHTOWER (an archer post in waiting, the lead's ruling 4): its footprint on the lower terrace and its deck's
+     *  top. The deck stands > 7.49 m (Phase's best mantle 6.69 + 0.8) over all ground within 35 m (the landing at 65 is
+     *  the highest) — and over every ROOF within 35 m but the one meant as its way up: `roofMax`. */
+    tower: { x0: 38, x1: 42, z0: 668, z1: 672, top: 76, roofMax: 68.5, reach: 35 },
   },
   landing: { x0: 18, z0: 694, x1: 30, z1: 706, y: 65 },
 };
