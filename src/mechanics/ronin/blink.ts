@@ -48,7 +48,7 @@ export function groundAt(ctx: SimContext, x: number, z: number, fromY: number): 
 }
 
 /** Can `b` stand at `p` (feet)? `ignore`: a body that may overlap (the target of a portal is checked separately). */
-export function blinkSpotOk(ctx: SimContext, b: Blinker, p: Vec3, ignore?: Actor): boolean {
+export function blinkSpotOk(ctx: SimContext, b: Blinker, p: Vec3, ignore?: Actor, opts?: { ignoreFire?: boolean }): boolean {
   const R = b.radius;
   const lb = ctx.level.bounds;
   if (p.x - R < lb.min.x || p.x + R > lb.max.x || p.z - R < lb.min.z || p.z + R > lb.max.z) return false;
@@ -69,7 +69,7 @@ export function blinkSpotOk(ctx: SimContext, b: Blinker, p: Vec3, ignore?: Actor
   const box = bodyBox({ pos: { x: p.x, y: p.y + 0.03, z: p.z }, radius: R, height: b.height - 0.05 });
   if (!ctx.physics.isFree(box)) return false;
   if (hazardAt(ctx.physics, p) || ctx.physics.inZone(box, 'killVolume') || ctx.physics.inZone(box, 'deepWater')) return false;
-  if (fireField(ctx.physics).burns(ctx, p, 'enemy')) return false;
+  if (!opts?.ignoreFire && fireField(ctx.physics).burns(ctx, p, 'enemy')) return false;
   if (!b.sameSide(p)) return false;
   for (const a of ctx.actors) {
     if (a === b.self || a === ignore || !a.alive()) continue;
