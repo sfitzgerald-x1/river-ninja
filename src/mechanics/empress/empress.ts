@@ -317,6 +317,12 @@ export class EmpressActor implements BossActor {
   ) {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
+    // TEST BUILDS ONLY (`?bosshp=N`, a practice run): EnemySpawn.debugHp is her starting AND max health; everything that
+    // is a share of her health (phase two at half, the bead thresholds, a reset's refill) follows the max
+    if (typeof spawn.debugHp === 'number' && spawn.debugHp > 0) {
+      this.health.max = spawn.debugHp;
+      this.health.hp = spawn.debugHp;
+    }
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
