@@ -1260,7 +1260,10 @@ export class Rig {
         blade.setPosition(this.point.lerp(this.diff, this.guard.bladeSalute));
       }
       if (this.templeCuts?.active) this.templeCuts.weapon(this.parts.sword.matrixWorld, this.scale);
-      else this.guard.rememberSword(this.parts.handR, this.parts.sword);
+      else {
+        this.guard.releaseHands(this.scene, this.parts.handR, this.parts.handL, this.parts.sword, this.contacts);
+        this.guard.rememberSword(this.parts.handR, this.parts.sword);
+      }
     } else this.guard?.sheathe();
     if (this.variant === 'shogun') {
       // Keep the transfer cache in body units. Shorten along the blade

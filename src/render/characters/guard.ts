@@ -109,6 +109,9 @@ export class Guard {
   private transfer = 1;
   private cutRelease = false;
   private releaseWrist = new T.Vector3();
+  private returning = false;
+  private releaseRight = new T.Quaternion();
+  private releaseLeft = new T.Quaternion();
   private lastSword = new T.Matrix4();
   private lastWrist = new T.Vector3();
   private lastLeft = new T.Vector3();
@@ -710,6 +713,7 @@ export class Guard {
   carry(hand: T.Object3D, sword: T.Object3D, contacts: Contacts, solved: boolean, lifting: boolean, twoHanded = false) {
     if (twoHanded) return;
     if (this.transfer >= 1) this.cutRelease = false;
+    if (!this.guarding && this.prior !== 'recover' && !this.cutRelease) this.returning = false;
     const blade = sword.matrixWorld;
     if (this.switching && this.valid) {
       this.grip.copy(this.lastWrist);
@@ -792,7 +796,7 @@ export class Guard {
   endCutFrame(right: T.Object3D, sword: T.Matrix4) {
     this.valid = true;
     this.transfer = 1;
-    this.cutRelease = true;
+    this.cutRelease = this.returning = true;
     this.lastSword.copy(sword);
     this.lastWrist.setFromMatrixPosition(right.matrixWorld);
   }
@@ -800,19 +804,58 @@ export class Guard {
     this.valid = false;
     this.transfer = 1;
   }
+  // fitReach compresses each joint independently. On the way back from a
+  // two-handed cut, fit the actual arm to the blended target instead. Work
+  // above the nonuniform scale of the armour, just as for the cut itself.
+  private releaseHand(hand: T.Object3D, goal: T.Vector3, from: T.Quaternion, t: number, contacts: Contacts) {
+    const lower = hand.parent!,
+      upper = lower.parent!;
+    this.basis.copy(upper.parent!.matrixWorld).invert();
+    this.ankle
+      .setFromMatrixPosition(hand.matrixWorld)
+      .lerp(goal, 1 - t)
+      .applyMatrix4(this.basis);
+    this.pole.copy(lower.position).applyMatrix4(upper.matrix);
+    contacts.reachLocal(hand, this.ankle, this.pole);
+    // Interpolate in the avatar frame, not between unrelated forearm-local
+    // rotations. The elbow is free to bend without rolling the gauntlet.
+    this.basis.multiplyMatrices(this.unscale, lower.matrixWorld);
+    this.rotation.setFromRotationMatrix(this.basis).normalize();
+    this.pitch
+      .multiplyQuaternions(this.rotation, hand.quaternion)
+      .normalize()
+      .slerp(from, 1 - t);
+    hand.quaternion.multiplyQuaternions(this.rotation.invert(), this.pitch);
+    hand.updateMatrixWorld(true);
+  }
+  releaseHands(scene: T.Object3D, right: T.Object3D, left: T.Object3D, sword: T.Object3D, contacts: Contacts) {
+    if (!this.returning) return;
+    const t = this.cutRelease ? smoothstep(0, 1, this.transfer) : 1;
+    this.unscale.copy(scene.matrixWorld).invert().premultiply(this.basis.makeRotationFromQuaternion(scene.quaternion));
+    this.lastSword.copy(sword.matrixWorld);
+    this.temp
+      .setFromMatrixPosition(right.matrixWorld)
+      .sub(this.releaseWrist)
+      .multiplyScalar(1 - t);
+    this.releaseHand(right, this.releaseWrist, this.releaseRight, t, contacts);
+    this.releaseHand(left, this.lastLeft, this.releaseLeft, t, contacts);
+    // Arm updates refresh the sword child. Preserve the carried blade.
+    sword.matrixWorld.copy(this.lastSword).setPosition(this.ankle.setFromMatrixPosition(this.lastSword).sub(this.temp));
+  }
   rememberSword(hand: T.Object3D, sword: T.Object3D) {
     if (this.engage >= 0) this.elbow.setFromMatrixPosition(hand.parent!.matrixWorld);
     // A blade still fully stowed has no rotation to decompose.
     this.valid =
       sword.matrixWorld.elements[0] !== 0 || sword.matrixWorld.elements[1] !== 0 || sword.matrixWorld.elements[2] !== 0;
-    if (this.cutRelease && this.transfer < 1) {
-      const shift = this.temp.setFromMatrixPosition(hand.matrixWorld).sub(this.releaseWrist);
-      shift.multiplyScalar(1 - smoothstep(0, 1, this.transfer));
-      hand.matrixWorld.setPosition(this.ankle.setFromMatrixPosition(hand.matrixWorld).sub(shift));
-      sword.matrixWorld.setPosition(this.ankle.setFromMatrixPosition(sword.matrixWorld).sub(shift));
-    }
     this.lastSword.copy(sword.matrixWorld);
     this.lastWrist.setFromMatrixPosition(hand.matrixWorld);
+    if (this.returning) {
+      if (this.switching && this.size.x) {
+        sword.matrixWorld.compose(this.temp.copy(this.grip).add(this.offset), this.edge, this.size);
+        this.lastSword.copy(sword.matrixWorld);
+      }
+      return;
+    }
     // At the boundary keep the exact post-fit grip and blade, even when
     // the new clip's shoulder can't reach the outgoing wrist in one tick.
     if (this.switching && !this.lowering && this.size.x) {
@@ -906,7 +949,21 @@ export class Guard {
       // position was already fitted: release that second compression as
       // the elbow comes back into reach, then store the displayed wrist.
       const left = nodes.hand_l.matrixWorld;
-      if ((v.anim === 'recover' || (this.agile && (v.anim === 'attack' || this.guarding))) && this.transfer < 1) {
+      if (this.cutRelease && this.transfer === 1) {
+        this.unscale
+          .copy(scene.matrixWorld)
+          .invert()
+          .premultiply(this.basis.makeRotationFromQuaternion(scene.quaternion));
+        this.releaseRight
+          .setFromRotationMatrix(this.basis.multiplyMatrices(this.unscale, nodes.hand_r.matrixWorld))
+          .normalize();
+        this.releaseLeft.setFromRotationMatrix(this.basis.multiplyMatrices(this.unscale, left)).normalize();
+      }
+      if (
+        !this.returning &&
+        (v.anim === 'recover' || (this.agile && (v.anim === 'attack' || this.guarding))) &&
+        this.transfer < 1
+      ) {
         this.lastLeft.lerp(this.temp.setFromMatrixPosition(left), smoothstep(0, 1, this.transfer));
         left.setPosition(this.lastLeft);
       } else this.lastLeft.setFromMatrixPosition(left);
