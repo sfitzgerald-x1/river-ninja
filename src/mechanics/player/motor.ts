@@ -775,6 +775,7 @@ export class Motor implements MotorView {
     this.wading = false;
     this.strokeT = 0;
     this.mode = 'air';
+    this.heldUpT = 0; // (LIP-SLIDE: every mode change clears the held-up time)
     this.modeTime = 0;
     if (physics) {
       // (M-RETURN 2: a bounded placement — a pose whose footprint corners straddle a wall keeps its own height)
@@ -818,6 +819,7 @@ export class Motor implements MotorView {
     if (knockback.y > 0) this.grounded = false;
     this.clearSteep(); // a hit (or death) ends the steep slide (S3)
     this.mode = 'hurt';
+    this.heldUpT = 0; // (LIP-SLIDE: every mode change clears the held-up time)
     this.modeTime = 0;
     this.updateAnim(); // the view reflects the hit right away (before the next step)
   }
@@ -825,6 +827,7 @@ export class Motor implements MotorView {
   die(knockback: Vec3 = { x: 0, y: 0, z: 0 }): void {
     this.hurt(knockback, true);
     this.mode = 'dead';
+    this.heldUpT = 0; // (LIP-SLIDE: every mode change clears the held-up time)
     this.updateAnim();
   }
 
@@ -2106,7 +2109,8 @@ export class Motor implements MotorView {
     return this.airMove(k);
   }
 
-  /** LIP-SLIDE: seconds a wall-attached state has been held up from below while not grounded (LOCAL.unstandableRelease). */
+  /** LIP-SLIDE: seconds a wall-attached state has been held up from below while not grounded (LOCAL.unstandableRelease).
+   *  Reset on attaching to a wall and on every mode change: a stretch interrupted by anything else starts again. */
   private heldUpT = 0;
   /** After an attached state's move: true once a DOWNWARD move (`want`, m this step) was held up — he moved less than a
    *  quarter of it — while not grounded, for LOCAL.unstandableRelease; resets whenever he moves down or stands. */
@@ -2909,6 +2913,7 @@ export class Motor implements MotorView {
    * Every airborne vertical run goes through 'up' (review B2.3).
    */
   private startWallRun(n: Vec3, solid: Solid, vin: Vec3, kind: 'ground' | 'along' | 'up' = 'ground'): void {
+    this.heldUpT = 0; // (LIP-SLIDE: attaching to a wall starts the held-up timer afresh)
     if (this.onTopExit()) return; // (NOTREE: no wall state starts off an un-standable top)
     const speed = lenXZ(vin);
     const into = Math.max(0, -dotXZ(vin, n));
@@ -2966,6 +2971,7 @@ export class Motor implements MotorView {
 
   /** CLING: stuck to the wall, sliding down ≤ clingSlide for clingTime, then an ordinary wall slide (mode wallSlide). */
   private startCling(n: Vec3, solid: Solid): void {
+    this.heldUpT = 0; // (LIP-SLIDE: attaching to a wall starts the held-up timer afresh)
     if (this.onTopExit()) return; // (NOTREE: no wall state starts off an un-standable top)
     this.enterWallSlide(n, solid);
     this.runUpEligible = false;
@@ -3114,6 +3120,7 @@ export class Motor implements MotorView {
   }
 
   private enterWallSlide(n: Vec3, solid: Solid | null): void {
+    this.heldUpT = 0; // (LIP-SLIDE: attaching to a wall starts the held-up timer afresh)
     if (this.onTopExit()) return; // (NOTREE: no wall state starts off an un-standable top)
     this.attachN = { ...n };
     this.attachSolid = solid;
@@ -3126,6 +3133,7 @@ export class Motor implements MotorView {
   }
 
   private enterClimb(n: Vec3, solid: Solid | null): void {
+    this.heldUpT = 0; // (LIP-SLIDE: attaching to a wall starts the held-up timer afresh)
     if (this.onTopExit()) return; // (NOTREE: no wall state starts off an un-standable top)
     if (solid && solid.shape !== 'cylinder') this.centreOnNarrow(n, solid);
     this.attachN = { ...n };
@@ -3427,6 +3435,7 @@ export class Motor implements MotorView {
   }
 
   private enterClimbZone(): void {
+    this.heldUpT = 0; // (LIP-SLIDE: attaching to a wall starts the held-up timer afresh)
     if (this.onTopExit()) return; // (NOTREE: no wall state starts off an un-standable top)
     this.climbZone = true;
     this.leapT = 0;
@@ -4556,6 +4565,7 @@ export class Motor implements MotorView {
       this.groundSolid = solid;
       this.clearSteep();
       this.mode = 'ground';
+      this.heldUpT = 0; // (LIP-SLIDE: every mode change clears the held-up time)
       this.modeTime = 0;
       this.airJumpAvailable = true;
       this.airDashAvailable = true;
@@ -4569,6 +4579,7 @@ export class Motor implements MotorView {
     if (this.mode !== m) {
       this.mode = m;
       this.modeTime = 0;
+      this.heldUpT = 0; // (LIP-SLIDE: a held-up stretch never carries across a mode change)
     }
   }
 

@@ -1,6 +1,7 @@
 // THE ASCENT relief (relief.ts): built to the structures coder's layout table, checked per seed. Seeds 1–3 always;
 // RN_BENCH=1 runs 10 seeds and asserts the build-time budget (timings are printed in the normal run).
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
 import { siteRectDistance } from './sites';
 import { ascent1ADraft } from './relief.draft';
@@ -8,6 +9,7 @@ import { ascent1ADraft } from './relief.draft';
 const ASCENT = ascent1ADraft();
 import { BENCH } from './bench';
 import { escapeAnalysis, LANDFORM_INFO, SLOPE_BANDS, terrainMetrics } from './landforms';
+import { FORT_BLUFF, KEEPER_YARD, legBudgetProblems, wedgeCells } from './relief';
 import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, designatedOpen, foliageCoverage, OPEN_REASONS, viewAxis, VIEW_LANE, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings, reliefFeatures,
   sheerFaces,
   terrainRibs, AIR_MARGIN, ascentBiome, plantUndergrowth, templeEdge, GRADE, GRADE_WALKS } from './relief';
@@ -26,6 +28,8 @@ const SEEDS = BENCH ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : [1, 2, 3];
 /** The rock solids the terrain adds (relief + landforms): everything but trunks. */
 const rockCount = (p: ReturnType<typeof buildAscentPreview>) => p.level.solids.filter((s) => s.tag !== 'trunk').length;
 
+const MARGIN = new Map<number, string>();
+afterAll(() => console.log('MARGIN', JSON.stringify([...MARGIN])));
 describe('the ascent relief', () => {
   it('the layout river never rises downstream and every fall is a near-vertical step', () => {
     const { points, fallAfter } = layoutRiver(ASCENT);
@@ -39,6 +43,142 @@ describe('the ascent relief', () => {
       const p = buildAscentPreview(ASCENT, seed);
       const lv = p.level;
       const hf = new Heightfield(lv.terrain);
+      // THE PER-LEG BUDGET (the perf worker's caps, LEG_BUDGET): decor ≤ 7,500 per leg with canes ≤ 3,000 and trees ≤ 1,500,
+      // solids ≤ 1,300, zones ≤ 160; the map ≤ 22,000 decor, 6,000 canes, 3,500 solids, 500 zones
+      expect(legBudgetProblems(lv)).toEqual([]);
+      // THE BANDIT KING'S CAMP (lead 88a18baa): his pad dead flat, and the east bank he teeters on a 2.5–3 m drop to the
+      // wading reach all along it (z −156 … −126)
+      {
+        const a1 = ASCENT.stops.find((s) => s.boss === 'banditKing')!;
+        const P = a1.pad!;
+        let dev = 0;
+        for (let z = P.z0; z <= P.z1; z += 1) for (let x = P.x0; x <= P.x1; x += 1) dev = Math.max(dev, Math.abs(hf.height(x, z) - a1.y));
+        expect(dev, 'the camp pad is flat').toBeLessThan(0.05);
+        // (the teeter stretches: the gate towers' footings stand over the bank between them — FORT_BLUFF.teeter)
+        for (let z = -156; z <= -126; z += 2) {
+          if (!FORT_BLUFF.teeter.some((t) => z >= t.z0 && z <= t.z1) || FORT_BLUFF.footings.some((f) => z >= f.z0 && z <= f.z1)) continue;
+          const d = hf.height(16, z) - hf.height(18, z);
+          expect(d, `the camp's east bank at z ${z}`).toBeGreaterThanOrEqual(2.5);
+          expect(d, `the camp's east bank at z ${z}`).toBeLessThanOrEqual(3.05);
+        }
+        // THE RIVER MARGIN'S WAY OUT (the lead's ruling (a)): every water point of the margin under the east bank (z −156 …
+        // −124) within 20 m of a dry edge from which a walk (1 m steps, ≤ 30°) climbs out — to the south apron or the
+        // terrace (y ≥ 4.2): the north ramp and the apron; the worst distance reported
+        {
+          const ph = new PhysicsWorld(lv);
+          const X0 = 4, X1 = 40, Z0 = -178, Z1 = -100;
+          const W = X1 - X0 + 1, Hn = Z1 - Z0 + 1;
+          const id = (x: number, z: number) => (z - Z0) * W + (x - X0);
+          const wet = new Uint8Array(W * Hn), gy = new Float64Array(W * Hn);
+          for (let z = Z0; z <= Z1; z++) for (let x = X0; x <= X1; x++) { gy[id(x, z)] = hf.height(x, z); wet[id(x, z)] = ph.waterAt(x, z) ? 1 : 0; }
+          const out = new Uint8Array(W * Hn);
+          const q: number[] = [];
+          // (seeds: dry ground ≥ 4.2 m that is itself walkable — every neighbour within a 30° step: never a point on the
+          // bank's face)
+          for (let z = Z0 + 1; z < Z1; z++)
+            for (let x = X0 + 1; x < X1; x++) {
+              const k = id(x, z);
+              if (wet[k] || gy[k] < 4.2) continue;
+              if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => Math.abs(gy[id(x + dx, z + dz)] - gy[k]) > 0.58)) continue;
+              out[k] = 1;
+              q.push(k);
+            }
+          while (q.length) {
+            const k = q.pop()!;
+            const x = (k % W) + X0, z = Math.floor(k / W) + Z0;
+            for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+              const nx = x + dx, nz = z + dz;
+              if (nx < X0 || nx > X1 || nz < Z0 || nz > Z1) continue;
+              const n = id(nx, nz);
+              if (out[n] || wet[n] || Math.abs(gy[n] - gy[k]) > 0.58) continue;
+              out[n] = 1;
+              q.push(n);
+            }
+          }
+          const exits: [number, number][] = [];
+          for (let z = Z0 + 1; z < Z1; z++) for (let x = X0 + 1; x < X1; x++) if (out[id(x, z)] && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => wet[id(x + dx, z + dz)])) exits.push([x, z]);
+          // (the east shore — the toll road's side — is a way out too; the FORT'S side alone is the lead's measure)
+          const worstOf = (ex: [number, number][], xMax = 30) => {
+            let worst = 0, at = '';
+            for (let z = -156; z <= -124; z++)
+              for (let x = 16; x <= xMax; x++) {
+                if (!wet[id(x, z)]) continue;
+                const d = Math.min(...ex.map(([a, c]) => Math.hypot(a - x, c - z)));
+                if (d > worst) { worst = d; at = `(${x}, ${z})`; }
+              }
+            return { worst, at };
+          };
+          const any = worstOf(exits);
+          // (the margin under the bank — the water within 5 m of it, x ≤ 21 — to a way out on the fort's side)
+          const west = worstOf(exits.filter(([x]) => x <= 21), 21);
+          MARGIN.set(seed, `the whole reach to either shore ${any.worst.toFixed(1)} m at ${any.at}; the margin under the bank to the fort's side ${west.worst.toFixed(1)} m at ${west.at}`);
+          expect(any.worst, `the reach's worst distance to a way out, at ${any.at}`).toBeLessThanOrEqual(20);
+          expect(west.worst, `the margin's worst distance to a way out on the fort's side, at ${west.at}`).toBeLessThanOrEqual(20);
+        }
+        // the gate towers' footings: level at the terrace's height (wall boxes sit without gaps or buried faces)
+        // (on the 2 m grid's rows inside each: the last 0.5 m to a tower's face on the passage side falls toward the
+        // passage's teeter drop — the towers' boxes are sunk 1 m to cover it)
+        for (const f of FORT_BLUFF.footings)
+          for (let z = Math.ceil(f.z0 / 2) * 2; z <= Math.floor(f.z1 / 2) * 2 + 1e-9; z += 0.5)
+            for (let x = f.x0; x <= f.x1 + 1e-9; x += 0.5) expect(Math.abs(hf.height(x, z) - FORT_BLUFF.y), `${f.id} footing at (${x}, ${z})`).toBeLessThan(0.1);
+        // THE LEVEL YARD (the toll-road keeper's clearing): 8 m round the post flat (≤ 6° on the interpolated ground), dry,
+        // no thicket or tall-grass zone, no planting, no solid
+        for (const [name, Y] of [["toll-road keeper's yard", KEEPER_YARD]] as const) {
+          let worst = 0;
+          for (let a = 0; a < 360; a += 10)
+            for (let r = 0; r <= Y.r; r += 0.5) {
+              const x = Y.x + Math.cos((a * Math.PI) / 180) * r;
+              const z = Y.z + Math.sin((a * Math.PI) / 180) * r;
+              const g = Math.hypot(hf.height(x + 0.5, z) - hf.height(x - 0.5, z), hf.height(x, z + 0.5) - hf.height(x, z - 0.5));
+              worst = Math.max(worst, (Math.atan(g) * 180) / Math.PI);
+              expect(lv.rivers.some((rv) => { const k = new RiverIndex(rv).sample(x, z); return !!k && k.dist <= k.halfWidth; }), `${name} (${x.toFixed(1)}, ${z.toFixed(1)}) dry`).toBe(false);
+            }
+          expect(worst, `the ${name} is flat`).toBeLessThanOrEqual(6);
+          const near = (b: { min: { x: number; z: number }; max: { x: number; z: number } }) => Math.hypot(Math.max(b.min.x - Y.x, 0, Y.x - b.max.x), Math.max(b.min.z - Y.z, 0, Y.z - b.max.z)) < Y.r;
+          expect(lv.zones.filter((zn) => (zn.kind === 'thicket' || zn.kind === 'grass') && near(zn.box)).length, `no thicket / tall grass in the ${name}`).toBe(0);
+          expect(lv.decor.filter((d) => Math.hypot(d.pos.x - Y.x, d.pos.z - Y.z) < Y.r).length, `no planting in the ${name}`).toBe(0);
+          expect(lv.solids.filter((so) => near(so.box)).map((so) => `${so.id} ${so.tag}`), `no solid in the ${name}`).toEqual([]);
+        }
+        // THE BANDIT KING'S FORT (FORT_BLUFF): the terrace flat within 10 cm under every wall; each ditch 2–3 m deep and
+        // dry; each crossing a walkable grade (≤ 24°) across its ditch; no wedge within 150 m of the court
+        {
+          const F = FORT_BLUFF;
+          let tdev = 0;
+          for (let z = F.terrace.z0; z <= F.terrace.z1; z += 1) for (let x = F.terrace.x0; x <= F.terrace.x1; x += 1) tdev = Math.max(tdev, Math.abs(hf.height(x, z) - F.y));
+          expect(tdev, 'the fort terrace is flat').toBeLessThan(0.1);
+          for (const d of F.ditches) {
+            let lo = Infinity;
+            const mid = (d.from + d.to) / 2;
+            for (let along = mid - 6; along <= mid + 6; along += 1)
+              for (let off = 0; off <= 8; off += 0.5) {
+                const x = d.axis === 'x' ? d.at + d.out * off : along;
+                const z = d.axis === 'x' ? along : d.at + d.out * off;
+                if (F.crossings.some((c) => c.ditch === d.id && Math.abs(along - c.at) < c.half + 8)) continue;
+                lo = Math.min(lo, hf.height(x, z));
+                expect(lv.rivers.some((rv) => { const k = new RiverIndex(rv).sample(x, z); return !!k && k.dist <= k.halfWidth; }), `the ${d.id} ditch is dry at (${x}, ${z})`).toBe(false);
+              }
+            if (lo < Infinity) expect(Math.abs(F.y - lo - d.depth), `the ${d.id} ditch's depth`).toBeLessThan(0.4);
+          }
+          for (const c of F.crossings) {
+            const d = F.ditches.find((q) => q.id === c.ditch)!;
+            let worst = 0;
+            const span = Math.min(d.maxOff, d.depth / Math.tan((F.innerDeg * Math.PI) / 180) + d.floor + d.depth / Math.tan((F.outerDeg * Math.PI) / 180));
+            for (let off = -2; off <= span; off += 0.5) {
+              const x = d.axis === 'x' ? d.at + d.out * off : c.at;
+              const z = d.axis === 'x' ? c.at : d.at + d.out * off;
+              const x2 = d.axis === 'x' ? x + d.out * 0.5 : x;
+              const z2 = d.axis === 'x' ? z : z + d.out * 0.5;
+              worst = Math.max(worst, (Math.atan(Math.abs(hf.height(x2, z2) - hf.height(x, z)) / 0.5) * 180) / Math.PI);
+            }
+            expect(worst, `the ${c.ditch} crossing at ${c.at} is walkable`).toBeLessThanOrEqual(24.5);
+          }
+          const nearCourt = wedgeCells(lv).filter((q) => Math.hypot(q.x - 0, q.z + 140) < 150);
+          expect(nearCourt.map((q) => `(${q.x}, ${q.z})`), 'no wedge within 150 m of the court').toEqual([]);
+        }
+        // the wedge report (a body that slid there can neither slide on nor walk away; the real motor judges each)
+        const w = wedgeCells(lv);
+        console.log(`WEDGES seed ${seed}: ${w.length}${w.length ? ' — ' + w.map((q) => `(${q.x}, ${q.z}) ${q.y.toFixed(1)} m ${q.slope.toFixed(0)}°`).join(' | ') : ''}`);
+      }
       // the level is valid
       // (SET ASIDE until the shared TREE metrics follow the user's direction C — "climbing them is not important": the
       // world's trunk rules still want climbable trunks up to the crown; the preview's trunks are plain 2.5–3.5 m
@@ -130,6 +270,8 @@ describe('the ascent relief', () => {
         const ris = lv.rivers.map((r) => new RiverIndex(r, 8));
         const wAt = (x: number, z: number) => ris.map((ri) => ri.surfaceAt(x, z)).find((v) => v !== null) ?? null;
         for (let z = P.z0; z <= P.z1; z += 2) {
+          // (beside the gate towers' footings the water's edge stands off their faces — FORT_BLUFF.footings)
+          if (FORT_BLUFF.footings.some((f) => z >= f.z0 && z <= f.z1)) continue;
           const s0 = wAt(P.x1 + 2, z);
           expect(s0, `wading water at (${P.x1 + 2}, ${z})`).not.toBeNull();
           expect(a1.y - s0!, `bank at z ${z}`).toBeGreaterThanOrEqual(2.5);

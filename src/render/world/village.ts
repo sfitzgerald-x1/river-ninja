@@ -11,7 +11,9 @@ import { plantRice } from './paddies';
 
 const pieces=new Set([...homes,'porch','village-roof','well','waterwheel','village-fence',
   'run-plaster','run-rock','broken-bridge','broken-stair']);
-export const villageSolid=(s:Solid)=>!!s.tag&&pieces.has(s.tag);
+// The four low walls of the A1 well are stone courses, not four copies
+// of the roofed village well. Let the fort batch own them.
+export const villageSolid=(s:Solid)=>!!s.tag&&pieces.has(s.tag)&&!(s.tag==='well' && s.group===101);
 export const villageDecor=(d:Decor)=>d.tag==='village-front'||d.tag==='village-lamp'||d.tag==='laundry'||d.tag==='paddy';
 
 const center=({box:{min:a,max:b}}:Solid)=>new T.Vector3((a.x+b.x)/2,a.y,(a.z+b.z)/2);

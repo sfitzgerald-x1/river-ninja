@@ -22,7 +22,7 @@ import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from '
 import { GROUND, hopPose, kickPose, kickSweep, navFor, PURSUIT, routeTicket, surfaceAt, sweptHazard, type NavLink } from './nav';
 import { squadFor, type Squad, type SquadMember } from './squad';
 import { slashReach, swipeReach, TACTICS } from './tactics';
-import { groundTop, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel } from './steer';
+import { groundTopY, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTravel, STEER, Steering, type SteerResult, surfaceTravel } from './steer';
 
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
@@ -2453,10 +2453,10 @@ export class NinjaActor implements EnemyActor {
   /** A flank point reachable on the attacker's current surface: standable, no hazard, and no edge on the way. */
   private spotOnSurface(ctx: SimContext, spot: Vec3): boolean {
     const phys = ctx.physics;
-    const g = groundTop(phys, spot.x, spot.z, this.pos.y + MOVE.stepHeight + 0.05);
-    if (Math.abs(g.y - this.pos.y) > TACTICS.defensiveMaxDrop) return false;
-    if (hazardAt(phys, { x: spot.x, y: g.y, z: spot.z })) return false;
-    if (!phys.isFree(bodyBox({ pos: { x: spot.x, y: g.y + 0.02, z: spot.z }, radius: R, height: H - 0.05 }))) return false;
+    const gy = groundTopY(phys, spot.x, spot.z, this.pos.y + MOVE.stepHeight + 0.05);
+    if (Math.abs(gy - this.pos.y) > TACTICS.defensiveMaxDrop) return false;
+    if (hazardAt(phys, { x: spot.x, y: gy, z: spot.z })) return false;
+    if (!phys.isFree(bodyBox({ pos: { x: spot.x, y: gy + 0.02, z: spot.z }, radius: R, height: H - 0.05 }))) return false;
     return !this.onSurface(ctx, spot).clipped;
   }
 
@@ -2563,7 +2563,7 @@ export class NinjaActor implements EnemyActor {
     const len = this.grounded
       ? Math.min(want, Math.max(surfaceTravel(ctx.physics, this.pos, dir, want, TACTICS.pushMaxDrop, true, false), this.inwardTravel(ctx, dir, want)), this.bodyClearance(ctx, dir))
       : Math.min(want, this.bodyClearance(ctx, dir));
-    const support = groundTop(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
+    const support = groundTopY(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05);
     this.push = { dir, from: { ...this.pos }, len, t: 0, support, stuck: 0 };
   }
 
@@ -2723,7 +2723,7 @@ export class NinjaActor implements EnemyActor {
     this.backstepStuck = 0;
     this.backstepDir = dir;
     this.backstepLen = d;
-    this.backstepSupport = groundTop(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
+    this.backstepSupport = groundTopY(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05);
     this.action = 'backstep';
     this.actionT = 0;
     this.backstepCd = TACTICS.backstepCooldown;
@@ -2996,9 +2996,9 @@ export class NinjaActor implements EnemyActor {
         if (step > 0) {
           const nx = this.pos.x + this.backstepDir.x * step;
           const nz = this.pos.z + this.backstepDir.z * step;
-          const g = groundTop(ctx.physics, nx, nz, this.pos.y + MOVE.stepHeight + 0.05);
+          const gy = groundTopY(ctx.physics, nx, nz, this.pos.y + MOVE.stepHeight + 0.05);
           // support only: hazards are judged on the resolved body by the per-zone rule (v4.3 S-a)
-          if (this.backstepSupport - g.y > TACTICS.defensiveMaxDrop) step = 0;
+          if (this.backstepSupport - gy > TACTICS.defensiveMaxDrop) step = 0;
         }
         // the final tick's displacement is applied too (the configured distance is the real one), then it BRAKES
         this.forceVel = { x: (this.backstepDir.x * step) / ctx.dt, y: 0, z: (this.backstepDir.z * step) / ctx.dt };
@@ -3549,7 +3549,7 @@ export class NinjaActor implements EnemyActor {
       // hurt) Infinity — off any ledge onto ground, never into a hazard. The LUNGE's 1.5 m limit is enforced below,
       // after the engine has resolved the step (no sampling here: Infinity, hazards still per zone)
       const limit = this.action === 'backstep' ? TACTICS.defensiveMaxDrop : Infinity;
-      const support0 = this.action === 'backstep' ? this.backstepSupport : groundTop(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05).y;
+      const support0 = this.action === 'backstep' ? this.backstepSupport : groundTopY(ctx.physics, this.pos.x, this.pos.z, this.pos.y + MOVE.stepHeight + 0.05);
       const r = this.resolvedMove(ctx, this.vel.x * dt, this.vel.z * dt, limit, support0, this.vel.y);
       this.noteRefused(this.vel.x, this.vel.z, r ? r.dx : 0, r ? r.dz : 0);
       this.vel.x = r ? r.dx / dt : 0;
@@ -3781,8 +3781,10 @@ export class NinjaActor implements EnemyActor {
       hidden: false,
       aim: this.anim === 'throw' && this.aim ? { ...this.aim } : null,
       targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
-      ...(this.action === 'windup' ? { telegraph: 'slash' as const } : this.action === 'throwWindup' ? { telegraph: 'throw' as const } : {}),
     };
+    // (set, not spread: the same key in the same place, without a throwaway object per view)
+    if (this.action === 'windup') v.telegraph = 'slash';
+    else if (this.action === 'throwWindup') v.telegraph = 'throw';
     // COMMIT CUE (`CharacterView.telegraphCommitted`): true exactly while a light hit would no longer interrupt the
     // slash wind-up (renderers key the "now unstoppable" flash on it)
     v.telegraphCommitted = this.commitCue();
