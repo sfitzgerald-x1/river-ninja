@@ -32,6 +32,7 @@ export const GRID = {
   margin: 25, // m the search window first extends beyond the two ends
   maxMargin: 100, // m it grows to (doubling) while ways lead out of it: exhausted there = PROVEN none
   openSlots: 3, // searches kept open at once per planner (a further request waits its turn)
+  maxExcluded: 8, // route legs one planner keeps excluded at once (the oldest dropped)
   staleAfter: 1, // s: an open search or a waiting request nobody asked for this long is dropped
   stepWork: 100, // work units per sim step, shared by every planner of a PhysicsWorld (≈ 2.5 ms at worst)
   edgeWork: 0.05, // units a new passage probe costs (a cell: 1 ≈ 25 µs at worst; a probe ≈ 1.2 µs)
@@ -55,6 +56,8 @@ interface Cell {
   z: number;
   y: number;
   ok: boolean;
+  /** Its floor is a SOLID's top (a deck, a platform, a step), not the terrain: a rise onto or off it is a riser. */
+  top?: boolean;
 }
 /** Offsets (m) tried inside a cell whose centre does not hold the body, nearest first: a 2 m corridor for a 1.6 m body
  *  leaves a 0.4 m band of centres, so the 0.375 m spacing always finds one (measured: every offset routes). */
@@ -76,6 +79,8 @@ class Store {
   readonly off: Uint8Array;
   /** 0 not sampled, 1 no way, 2 the body stands */
   readonly state: Uint8Array;
+  /** 1: the floor is a solid's top */
+  readonly top: Uint8Array;
   /** per neighbour direction (bit d): passage probed / passage clear */
   readonly eKnown: Uint8Array;
   readonly eOk: Uint8Array;
@@ -96,6 +101,7 @@ class Store {
     this.y = new Float32Array(n);
     this.off = new Uint8Array(n);
     this.state = new Uint8Array(n);
+    this.top = new Uint8Array(n);
     this.eKnown = new Uint8Array(n);
     this.eOk = new Uint8Array(n);
   }
@@ -113,6 +119,9 @@ const stores = new WeakMap<PhysicsWorld, Map<string, Store>>();
 /** The shared per-step sampling budget of a PhysicsWorld: [time of the step, units spent]. */
 const budgets = new WeakMap<PhysicsWorld, { t: number; spent: number }>();
 const key = (i: number, j: number) => i * 1_000_003 + j;
+/** m: the body-fit box starts this far above his step-up limit (MOVE.stepHeight): the physics' own 1 mm (he climbs
+ *  0.401 m and stops at 0.402 m), so a riser of exactly MOVE.stepHeight is not refused by rounding. No more. */
+const BODY_STEP_EPS = 0.001;
 /** Neighbour directions (di, dj) and the opposite of each. */
 const DIRS: [number, number][] = [
   [1, 0],
@@ -134,6 +143,44 @@ export class GroundPlanner {
   lastExpanded = 0;
   /** The step the current query runs in (its shared sampling budget); null: unbudgeted (tests, the bench). */
   private now: number | null = null;
+  /** This query honours the excluded legs (his walking route); a reach check does not (an excluded leg is no proof that
+   *  the player cannot be reached: it must never make him immune). */
+  private avoid = false;
+  /** Route legs (a cell and a direction, both ways) excluded from this planner's searches until a time: a leg the body
+   *  could not walk although the grid said it could (the King's stall). Dropped when a dynamic solid changes. */
+  private excluded: { i: number; j: number; d: number; until: number }[] = [];
+  /** Exclude the leg from `a`'s cell to `b`'s (adjacent cells) until `until` (s); at most GRID.maxExcluded, the oldest
+   *  dropped. Returns false when the two points are not on adjacent cells. Open searches are dropped (their graph moved). */
+  excludeLeg(a: Vec3, b: Vec3, until: number): boolean {
+    const c = GRID.cell;
+    const ai = Math.round(a.x / c);
+    const aj = Math.round(a.z / c);
+    const di = Math.round(b.x / c) - ai;
+    const dj = Math.round(b.z / c) - aj;
+    const d = dirOf(di, dj);
+    if (d < 0) return false;
+    this.excluded.push({ i: ai, j: aj, d, until });
+    while (this.excluded.length > GRID.maxExcluded) this.excluded.shift();
+    this.opens = [];
+    this.waiting.clear();
+    return true;
+  }
+  /** Every excluded leg is open again (a reset fight). */
+  clearExcluded(): void {
+    if (!this.excluded.length) return;
+    this.excluded = [];
+    this.opens = [];
+    this.waiting.clear();
+  }
+  private isExcluded(ai: number, aj: number, d: number): boolean {
+    if (!this.avoid || !this.excluded.length) return false;
+    const [di, dj] = DIRS[d];
+    for (const e of this.excluded) {
+      if (this.now !== null && this.now >= e.until) continue;
+      if ((e.i === ai && e.j === aj && e.d === d) || (e.i === ai + di && e.j === aj + dj && e.d === opposite(d))) return true;
+    }
+    return false;
+  }
   /** The store generation this planner's open searches were made in. */
   private seenGen = 0;
 
@@ -180,6 +227,7 @@ export class GroundPlanner {
       this.seenGen = S.gen;
       this.opens = [];
       this.waiting.clear();
+      this.excluded = []; // the geometry changed: every excluded leg is judged afresh
     }
     return S.gen;
   }
@@ -232,7 +280,7 @@ export class GroundPlanner {
     if (n < 0) return { x: i * GRID.cell, z: j * GRID.cell, y: this.phys.terrainHeight(i * GRID.cell, j * GRID.cell), ok: false };
     if (S.state[n] !== 0) {
       const [ox, oz] = OFFSETS[S.off[n]];
-      return { x: i * GRID.cell + ox, z: j * GRID.cell + oz, y: S.y[n], ok: S.state[n] === 2 };
+      return { x: i * GRID.cell + ox, z: j * GRID.cell + oz, y: S.y[n], ok: S.state[n] === 2, top: S.top[n] === 1 };
     }
     let c: Cell | null = null;
     let off = 0;
@@ -250,28 +298,29 @@ export class GroundPlanner {
         const g = this.phys.groundHeight(x, z, t + (high ? GRID.deckAbove : MOVE.stepHeight + 0.05));
         const y = Number.isFinite(g.y) ? Math.max(g.y, t) : t;
         if (high && y <= t + MOVE.stepHeight + 0.05) break; // no deck over this cell
-        const box: Box3 = bodyBox({ pos: { x, y: y + MOVE.stepHeight + 0.02, z }, radius: r, height: this.height - MOVE.stepHeight - 0.05 });
+        const box: Box3 = bodyBox({ pos: { x, y: y + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 });
         const w = waterAtNear(this.phys, x, z);
         const wet = w ? Math.max(0, w.surfaceY - y) : 0;
         // a tree trunk's (or a ward's) TOP is no floor (shared isUnstandableTop): no cell stands on one
         const top = Number.isFinite(g.y) && g.y >= t && isUnstandableTop(g.solid);
         const ok = !top && this.phys.isFree(box) && !hazardFor(this.phys, { x, y, z }, r, this.height) && wet <= this.maxWade;
-        if (!c) c = { x, z, y, ok };
+        const solidTop = !!g.solid && Number.isFinite(g.y) && g.y > t + 0.05;
+        if (!c) c = { x, z, y, ok, top: solidTop };
         if (ok && !high && wet > 0) {
           // a wadeable river bed with a DECK over it (a bridge): the deck is the floor — the bed under a bridge is not
           // where a route crossing the river runs (it would see the deck's ends as 3 m drops and never cross it)
           const d = this.phys.groundHeight(x, z, t + GRID.deckAbove);
           if (d.solid && Number.isFinite(d.y) && d.y > y + MOVE.stepHeight + 0.05) {
-            const top = bodyBox({ pos: { x, y: d.y + MOVE.stepHeight + 0.02, z }, radius: r, height: this.height - MOVE.stepHeight - 0.05 });
+            const top = bodyBox({ pos: { x, y: d.y + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 });
             if (this.phys.isFree(top) && !hazardFor(this.phys, { x, y: d.y, z }, r, this.height)) {
-              c = { x, z, y: d.y, ok: true };
+              c = { x, z, y: d.y, ok: true, top: true };
               off = o;
               break pass;
             }
           }
         }
         if (ok) {
-          c = { x, z, y, ok };
+          c = { x, z, y, ok, top: solidTop };
           off = o;
           break pass;
         }
@@ -281,6 +330,7 @@ export class GroundPlanner {
     S.y[n] = out.y;
     S.off[n] = out.ok ? off : 0;
     S.state[n] = out.ok ? 2 : 1;
+    S.top[n] = out.top ? 1 : 0;
     S.sampled++;
     return out;
   }
@@ -314,7 +364,27 @@ export class GroundPlanner {
   private step(a: Cell, b: Cell): boolean {
     if (!b.ok) return false;
     const dy = b.y - a.y;
+    // a rise onto a SOLID's top is climbed step by step as his feet do it (each riser no taller than his step: a stair or
+    // a rubble ramp climbs, a 0.75 m deck's edge is a wall to him — the reviewer's retry loop); a terrain slope rises up
+    // to maxRise over a cell
+    if (dy > MOVE.stepHeight && (a.top || b.top) && !this.climbs(a, b)) return false;
     return dy <= GRID.maxRise && -dy <= this.maxDrop;
+  }
+  /** His feet climb from `a`'s floor to `b`'s along the straight line between them: every 0.25 m the floor within a
+   *  step above his feet is found, and the last one is `b`'s (no riser on the way taller than his step). */
+  private climbs(a: Cell, b: Cell): boolean {
+    const n = Math.max(2, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.25));
+    let y = a.y;
+    for (let s = 1; s <= n; s++) {
+      const x = a.x + ((b.x - a.x) * s) / n;
+      const z = a.z + ((b.z - a.z) * s) / n;
+      // (his body's own step-up limit — the motor's MOVE.stepHeight, as he passes it to moveAndCollide — with NO added
+      // allowance: the planner is never more generous than his body; a refused step costs a detour, an accepted one a stall)
+      const g = this.phys.groundHeight(x, z, y + MOVE.stepHeight);
+      if (!Number.isFinite(g.y)) return false;
+      y = Math.max(g.y, this.phys.terrainHeight(x, z));
+    }
+    return Math.abs(y - b.y) <= 0.1;
   }
   /**
    * Nothing solid stands on the straight line between two cells' points (a cell's point may sit anywhere inside it, so a
@@ -344,7 +414,7 @@ export class GroundPlanner {
       const z = a.z + ((b.z - a.z) * s) / n;
       // solids only: the terrain between the points (a bank, a bump) is the cells' and the step rule's business
       const fy = Math.max(y, this.phys.terrainHeight(x, z));
-      ok = this.phys.isFree(bodyBox({ pos: { x, y: fy + MOVE.stepHeight + 0.02, z }, radius: r, height: this.height - MOVE.stepHeight - 0.05 }));
+      ok = this.phys.isFree(bodyBox({ pos: { x, y: fy + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 }));
     }
     if (na >= 0 && ai !== null) {
       const [di, dj] = DIRS[d];
@@ -364,9 +434,10 @@ export class GroundPlanner {
    * ending on a floor within `goalDy` of `to`'s height — or null (no route inside the budget / window). With `now` (the
    * sim time of the calling step) the query shares that step's sampling budget and returns PENDING when it runs out.
    */
-  path(from: Vec3, to: Vec3, goalDy = Infinity, now: number | null = null): PathResult {
+  path(from: Vec3, to: Vec3, goalDy = Infinity, now: number | null = null, avoidExcluded = false): PathResult {
     this.sync();
     this.now = now;
+    this.avoid = avoidExcluded;
     try {
       return this.search(from, to, goalDy);
     } finally {
@@ -399,12 +470,12 @@ export class GroundPlanner {
     const gi = Math.round(to.x / c);
     const gj = Math.round(to.z / c);
     const now = this.now;
-    const qkey = `${gi},${gj},${goalDy}`;
+    const qkey = `${gi},${gj},${goalDy},${this.avoid ? 1 : 0}`;
     if (now !== null) {
       this.opens = this.opens.filter((o) => now - o.touched <= GRID.staleAfter);
       for (const [k, t] of this.waiting) if (now - t > GRID.staleAfter) this.waiting.delete(k);
     }
-    const same = (o: Search) => o.gi === gi && o.gj === gj && o.goalDy === goalDy;
+    const same = (o: Search) => o.gi === gi && o.gj === gj && o.goalDy === goalDy && o.avoid === this.avoid;
     let oi = this.opens.findIndex((o) => same(o) && Math.hypot(o.from.x - from0.x, o.from.z - from0.z) <= 3);
     if (oi < 0 && now !== null) {
       // a new search (an old one for this goal from a start since left behind is replaced): a free slot and its turn
@@ -414,7 +485,7 @@ export class GroundPlanner {
       if (this.opens.length >= GRID.openSlots || first !== qkey) return PENDING;
       this.waiting.delete(qkey);
     }
-    const S: Search = oi >= 0 ? this.opens[oi] : newSearch(from0, gi, gj, goalDy);
+    const S: Search = oi >= 0 ? this.opens[oi] : { ...newSearch(from0, gi, gj, goalDy), avoid: this.avoid };
     if (oi >= 0) this.opens.splice(oi, 1);
     oi = -1;
     S.touched = now ?? 0;
@@ -517,6 +588,8 @@ export class GroundPlanner {
           if (!nc) return suspend(k, f);
           if (!this.step(here, nc)) continue;
           const d = dirOf(di, dj);
+          // an excluded leg is refused on EVERY edge, the start's first move included (apart from the geometry cache)
+          if (this.isExcluded(i, j, d)) continue;
           if (!this.edgeKnown(k === start ? null : i, j, d) && !this.spend(GRID.edgeWork)) return suspend(k, f);
           if (!this.passable(here, nc, k === start ? null : i, j, d)) continue;
           // a diagonal needs both orthogonal neighbours (no corner cutting past a post)
@@ -579,6 +652,8 @@ interface Search {
   gi: number;
   gj: number;
   goalDy: number;
+  /** Searched honouring the planner's excluded legs. */
+  avoid?: boolean;
   start: number;
   gScore: Map<number, number>;
   came: Map<number, number>;
