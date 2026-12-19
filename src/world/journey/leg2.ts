@@ -138,7 +138,7 @@ export function journeyLeg2(ctx: JourneyCtx): LegStructures {
   fence(P, 47.8, 90, 47.97, 100, 1.12); // the yard's west edge
   // the lane's plank bridge over the mill brook (derived: where the lane is wet, + 1.75 m of dry bearing each end)
   crossingDeck(P, phys, 'brook-bridge', pts('village-road'), 3.6);
-  for (const [x, z] of [[18.6, 91], [33.9, 96], [33.6, 117]] as XZ[]) P.decor('lantern', x, z, { y: th(x, z) + 2.68, scale: 1.1, tag: 'village-lamp' });
+  for (const [x, z] of [[18.6, 91], [33.9, 96], [33.6, 117]] as XZ[]) P.decor('stoneLantern', x, z, { tag: 'village-lamp' }); // (standing at grade: the hanging lantern model has no post or bracket — the captain's review)
   P.decor('fence', 13, 98.7, { yaw: 0.2, tag: 'laundry' });
   P.decor('fence', 17.6, 110.4, { yaw: Math.PI / 2, tag: 'laundry' });
   P.decor('campfire', 36.5, 102.5, { scale: 0.9 });
