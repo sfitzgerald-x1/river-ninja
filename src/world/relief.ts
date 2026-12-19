@@ -4107,7 +4107,7 @@ export function buildAscentPreview(
   if (opts.trees !== false) {
     for (const L of plantLegs) plantPreviewForest(b, biome, info, new Rng(legSeed(seed, L.leg, 1)), inLeg(L.leg));
     for (const L of plantLegs)
-      for (const [k, v] of Object.entries(plantSlopeForest(b, info, new Rng(legSeed(seed, L.leg, 2)), inLeg(L.leg)))) slopeForest[k] = (slopeForest[k] ?? 0) + v;
+      for (const [k, v] of Object.entries(plantSlopeForest(b, info, new Rng(legSeed(seed, L.leg, 2)), inLeg(L.leg), undergrowthFalloff(info)))) slopeForest[k] = (slopeForest[k] ?? 0) + v;
   }
   // markers: the start and a checkpoint per stop (the run has none; the preview uses them for the analyses)
   const sp = layout.stops.find((s) => s.kind === 'spawn') ?? layout.stops[0];
@@ -4121,46 +4121,90 @@ export function buildAscentPreview(
     const openAt = designatedOpen(info, water.river);
     for (const L of plantLegs) {
       const here = inLeg(L.leg);
-      plantUndergrowth(b, biome, openAt, new Rng(legSeed(seed, L.leg, 3)), info.keepOut, (x, z) => here(x, z) && nearPath(x, z), (x, z) => b.th(x, z) - info.shelf(x, z), snow?.line);
+      plantUndergrowth(b, biome, openAt, new Rng(legSeed(seed, L.leg, 3)), info.keepOut, (x, z) => here(x, z) && nearPath(x, z), (x, z) => b.th(x, z) - info.shelf(x, z), snow?.line, undergrowthFalloff(info));
     }
     // thicket zones over the canes (bamboo hides you): 4 × 4 m cells holding a cane, merged along x while the ground
     // under the merged box spans ≤ 3 m (a patch follows the ground: top ≤ 5 m over its lowest point)
     const cells = new Map<number, { x: number; z: number }>();
+    const caneN = new Map<number, number>(); // canes per cell (a zone keeps ≥ one cane per 4 × 4 m: validate's support)
     for (const d of b.decor) {
       if (d.kind !== 'bamboo' || (d.tag ?? '').split(' ').includes('slope')) continue; // (no zone on the slopes)
       const cx = Math.floor(d.pos.x / 4);
       const cz = Math.floor(d.pos.z / 4);
       cells.set(cz * 10000 + cx, { x: cx, z: cz });
+      caneN.set(cz * 10000 + cx, (caneN.get(cz * 10000 + cx) ?? 0) + 1);
     }
-    const byRow = new Map<number, number[]>();
-    for (const c of cells.values()) byRow.set(c.z, [...(byRow.get(c.z) ?? []), c.x]);
-    for (const [cz, xs] of byRow) {
-      xs.sort((p1, p2) => p1 - p2);
-      let k = 0;
-      while (k < xs.length) {
-        const wetRi = b.rivers.map((rv) => new RiverIndex(rv, 12));
-        const hasSolid = (cx: number) =>
-          b.query(box3(cx * 4 - 0.1, -1e4, cz * 4 - 0.1, cx * 4 + 4.1, 1e4, cz * 4 + 4.1)).length > 0 ||
-          // (no zone over ground steeper than the walk limit: the slopes' canes are decor only)
-          [[0.5, 0.5], [3.5, 0.5], [0.5, 3.5], [3.5, 3.5], [2, 2]].some(([ox, oz]) => b.hf.slopeDeg(cx * 4 + ox, cz * 4 + oz) > 48) ||
-          [[0, 0], [4, 0], [0, 4], [4, 4], [2, 2]].some(([ox, oz]) => wetRi.some((ri) => ri.surfaceAt(cx * 4 + ox, cz * 4 + oz) !== null)) || // (or water)
-          // (nor over a keep-out: the level yards hold no thicket)
-          info.keepOut.some((ko) => cx * 4 + 4 > ko.x0 && cx * 4 < ko.x1 && cz * 4 + 4 > ko.z0 && cz * 4 < ko.z1);
-        let r0 = b.terrainRange(rectXZ(xs[k] * 4, cz * 4, xs[k] * 4 + 4, cz * 4 + 4));
-        if (r0.max - r0.min > 3 || hasSolid(xs[k])) {
-          k++;
-          continue;
-        }
-        let e = k;
-        while (e + 1 < xs.length && xs[e + 1] === xs[e] + 1 && !hasSolid(xs[e + 1])) {
-          const r1 = b.terrainRange(rectXZ(xs[k] * 4, cz * 4, xs[e + 1] * 4 + 4, cz * 4 + 4));
-          if (r1.max - r1.min > 3) break;
-          r0 = r1;
-          e++;
-        }
-        b.zone('thicket', box3(xs[k] * 4 + 0.05, r0.min - 0.3, cz * 4 + 0.05, xs[e] * 4 + 3.95, r0.min + 4.9, cz * 4 + 3.95), 'bamboo');
-        k = e + 1;
+    // MERGED INTO RECTANGLES (the lead: ≤ 80 thicket zones per leg): a cell is usable when it holds no solid, no steep
+    // ground and no water, lies outside every keep-out and its own ground spans ≤ 3 m; greedily, each unused cell grows
+    // along x, then whole rows along z, while the box's ground spans ≤ 3 m and every cell stays in the same leg (a leg
+    // rebuilt alone makes the same zones)
+    const wetRi = b.rivers.map((rv) => new RiverIndex(rv, 12));
+    const usable = new Map<number, boolean>();
+    const ok = (cx: number, cz: number): boolean => {
+      const k = cz * 10000 + cx;
+      if (!cells.has(k)) return false;
+      const memo = usable.get(k);
+      if (memo !== undefined) return memo;
+      const bad =
+        b.query(box3(cx * 4 - 0.1, -1e4, cz * 4 - 0.1, cx * 4 + 4.1, 1e4, cz * 4 + 4.1)).length > 0 ||
+        // (no zone over ground steeper than the walk limit: the slopes' canes are decor only)
+        [[0.5, 0.5], [3.5, 0.5], [0.5, 3.5], [3.5, 3.5], [2, 2]].some(([ox, oz]) => b.hf.slopeDeg(cx * 4 + ox, cz * 4 + oz) > 48) ||
+        [[0, 0], [4, 0], [0, 4], [4, 4], [2, 2]].some(([ox, oz]) => wetRi.some((ri) => ri.surfaceAt(cx * 4 + ox, cz * 4 + oz) !== null)) || // (or water)
+        // (nor over a keep-out: the level yards hold no thicket)
+        info.keepOut.some((ko) => cx * 4 + 4 > ko.x0 && cx * 4 < ko.x1 && cz * 4 + 4 > ko.z0 && cz * 4 < ko.z1) ||
+        (() => { const r = b.terrainRange(rectXZ(cx * 4, cz * 4, cx * 4 + 4, cz * 4 + 4)); return r.max - r.min > 3; })();
+      usable.set(k, !bad);
+      return !bad;
+    };
+    const legAt = (cz: number) => legOfZ(legs, cz * 4 + 2);
+    // (THE GROVES' LANES BRIDGED: a cell without a cane between two cane cells — the 2.2 m walk-through lanes cut every
+    // grove into single cells — joins the thicket: "a path cell between clumps counts" (validate's cane support))
+    for (const c of [...cells.values()]) {
+      for (const [dx, dz] of [[1, 0], [0, 1]]) {
+        const bx = c.x + dx, bz = c.z + dz;
+        if (!cells.has(bz * 10000 + bx) && cells.has((bz + dz) * 10000 + bx + dx)) cells.set(bz * 10000 + bx, { x: bx, z: bz });
       }
+    }
+    const used = new Set<number>();
+    const order = [...cells.values()].sort((p1, p2) => p1.z - p2.z || p1.x - p2.x);
+    for (const c0 of order) {
+      const k0 = c0.z * 10000 + c0.x;
+      if (used.has(k0) || !ok(c0.x, c0.z)) continue;
+      if (!(caneN.get(k0) ?? 0)) continue; // (a zone starts on a cane cell; a bridge only joins one)
+      const lg = legAt(c0.z);
+      let x1 = c0.x;
+      let canes = caneN.get(k0) ?? 0;
+      let r0 = b.terrainRange(rectXZ(c0.x * 4, c0.z * 4, c0.x * 4 + 4, c0.z * 4 + 4));
+      while (ok(x1 + 1, c0.z) && !used.has(c0.z * 10000 + x1 + 1)) {
+        const add = caneN.get(c0.z * 10000 + x1 + 1) ?? 0;
+        if (canes + add < x1 + 1 - c0.x + 1) break; // (≥ one cane per cell)
+        const r1 = b.terrainRange(rectXZ(c0.x * 4, c0.z * 4, (x1 + 1) * 4 + 4, c0.z * 4 + 4));
+        if (r1.max - r1.min > 3) break;
+        r0 = r1;
+        canes += add;
+        x1++;
+      }
+      // (a trailing bridge with nothing beyond it is dropped)
+      while (x1 > c0.x && !(caneN.get(c0.z * 10000 + x1) ?? 0)) x1--;
+      let z1 = c0.z;
+      for (;;) {
+        const nz = z1 + 1;
+        if (legAt(nz) !== lg) break;
+        let rowOk = true;
+        let add = 0;
+        for (let cx = c0.x; cx <= x1 && rowOk; cx++) {
+          rowOk = ok(cx, nz) && !used.has(nz * 10000 + cx);
+          add += caneN.get(nz * 10000 + cx) ?? 0;
+        }
+        if (!rowOk || add === 0 || canes + add < (x1 - c0.x + 1) * (nz - c0.z + 1)) break;
+        const r1 = b.terrainRange(rectXZ(c0.x * 4, c0.z * 4, x1 * 4 + 4, nz * 4 + 4));
+        if (r1.max - r1.min > 3) break;
+        r0 = r1;
+        canes += add;
+        z1 = nz;
+      }
+      for (let cz = c0.z; cz <= z1; cz++) for (let cx = c0.x; cx <= x1; cx++) used.add(cz * 10000 + cx);
+      b.zone('thicket', box3(c0.x * 4 + 0.05, r0.min - 0.3, c0.z * 4 + 0.05, x1 * 4 + 3.95, r0.min + 4.9, z1 * 4 + 3.95), 'bamboo');
     }
   }
   // the pond's waterfall in full view from the first sight of the pond (the journey): its view cone clear
@@ -5818,6 +5862,10 @@ export function plantUndergrowth(
   /** Backdrop.snow.line (m): above it leg 4's undergrowth is BAMBOO AND SNOW only (the user) — SASA (dwarf bamboo
    *  grass, `grass` tagged 'sasa' for World Art), no ferns or shrubs. Omitted: no snow rule. */
   snowLine?: number,
+  /** THE BUDGET'S FALLOFF (the lead: leg 1's decor under 5,000 per leg in view): the share of UNDERGROUND items (ferns,
+   *  shrubs, grass, maple scrub, sasa, mossy stones — not canes, not reeds) kept at x/z, 0–1; decided by a hash of the
+   *  item's position, so it draws nothing from the cell's stream. Omitted: all kept. */
+  thin?: (x: number, z: number) => number,
 ): Record<string, number> {
   const t = b.terrain;
   const cs = 2;
@@ -5860,8 +5908,17 @@ export function plantUndergrowth(
   // before it drew — a tree of the next leg covering one cell at a leg's seam no longer shifts the whole leg's planting)
   const base = Math.floor(rng0.next() * 2147483646) + 1;
   let rng = rng0;
+  let cellPlaced = 0; // (items planted in the current cell: the budget's falloff never empties a cell)
+  let cellNeed = 1;
   const add = (kind: 'bamboo' | 'grass' | 'reeds' | 'rock' | 'maple', x: number, z: number, tag?: string, scale = 1) => {
+    if (thin && kind !== 'bamboo' && kind !== 'reeds' && cellPlaced >= cellNeed) {
+      // (what the foliage coverage rule asks of a cell always — 2 items near open ground, else 1; each further one at
+      // the falloff × 0.35; a cell steeper than the coverage rule's 45° keeps nothing by right)
+      const keep = 0.35 * thin(x, z);
+      if (keep < 1 && ((Math.imul(Math.round(x * 97) | 0, 73856093) ^ Math.imul(Math.round(z * 97) | 0, 19349663)) >>> 0) / 4294967296 >= keep) return;
+    }
     b.decorAt(kind, x, z, { scale, yaw: rng.range(0, Math.PI * 2), y: b.th(x, z), tag });
+    cellPlaced++;
     const n = kind + (tag ? `:${tag}` : '');
     added[n] = (added[n] ?? 0) + 1;
   };
@@ -5877,6 +5934,8 @@ export function plantUndergrowth(
     for (let c = 0; c < C; c++) {
       const k = r * C + c;
       rng = new Rng((base ^ Math.imul(k + 1, 0x9e3779b1)) >>> 0 || 1);
+      cellPlaced = 0;
+      cellNeed = b.hf.slopeDeg(t.originX + c * cs + cs / 2, t.originZ + r * cs + cs / 2) > 44 ? 0 : od.d[k] <= FOLIAGE.near + 2 ? 2 : 1;
       const x = t.originX + c * cs + cs / 2;
       const z = t.originZ + r * cs + cs / 2;
       // A FOREST WALK'S FRINGE (the lead: the verges the only clear strips): from the lantern verge outward the
@@ -6338,7 +6397,7 @@ export function paintSlopes(tc: TerrainComposer): { grass: number; earth: number
  * is decor only: the floor's cane rules (density caps, clumps, thicket zones) are for walkable ground; on the slopes the
  * rule is "no solid, no zone". Returns the counts per kind.
  */
-export function plantSlopeForest(b: LevelBuilder, info: ReliefInfo, rng: Rng, only?: (x: number, z: number) => boolean): Record<string, number> {
+export function plantSlopeForest(b: LevelBuilder, info: ReliefInfo, rng: Rng, only?: (x: number, z: number) => boolean, thin?: (x: number, z: number) => number): Record<string, number> {
   const L = info.layout;
   const t = b.terrain;
   const feats = reliefFeatures(info);
@@ -6349,7 +6408,13 @@ export function plantSlopeForest(b: LevelBuilder, info: ReliefInfo, rng: Rng, on
   const top = CARVE.toeRise + CARVE.slideRise;
   const counts: Record<string, number> = {};
   const add = (kind: TreeKind, x: number, z: number, scale: number, tag = 'slope') => {
-    b.decorAt(kind, x, z, { scale, yaw: rng.range(0, Math.PI * 2), y: b.th(x, z), tag });
+    const yaw = rng.range(0, Math.PI * 2);
+    // (the budget's falloff — `undergrowthFalloff` — by a hash of the position: the stream is not disturbed)
+    if (thin) {
+      const keep = thin(x, z);
+      if (keep < 1 && ((Math.imul(Math.round(x * 97) | 0, 73856093) ^ Math.imul(Math.round(z * 97) | 0, 19349663)) >>> 0) / 4294967296 >= keep) return;
+    }
+    b.decorAt(kind, x, z, { scale, yaw, y: b.th(x, z), tag });
     counts[kind] = (counts[kind] ?? 0) + 1;
   };
   const cs = 2;
@@ -7669,6 +7734,16 @@ export const FORT_BLUFF = {
 
 /** The fort's footprint — its terrace and ditches: no forest, no undergrowth, no thicket (a designated clearing). */
 export const FORT_FOOTPRINT: Rect = { x0: -34, z0: -168, x1: 16, z1: -112 };
+
+/** THE PLANTING BUDGET'S FALLOFF (the lead, the world coder's rule): undergrowth at full density within 12 m of a path,
+ *  thinning linearly to 25 % by 40 m and staying there — the ground a player walks and sees keeps its cover. */
+export function undergrowthFalloff(info: ReliefInfo): (x: number, z: number) => number {
+  const gi = info.grid;
+  return (x, z) => {
+    const d = info.pathD[clamp(Math.round((z - gi.originZ) / gi.cellSize), 0, gi.rows - 1) * gi.cols + clamp(Math.round((x - gi.originX) / gi.cellSize), 0, gi.cols - 1)];
+    return d <= 12 ? 1 : d >= 40 ? 0.25 : 1 - (0.75 * (d - 12)) / 28;
+  };
+}
 
 /** Shapes the fort's ground (only where the A1 camp is). Returns the vertices changed. */
 export function fortBluff(tc: TerrainComposer, layout: AscentLayout, info?: ReliefInfo): number {
