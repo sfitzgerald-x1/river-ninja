@@ -16,7 +16,7 @@ import { Heightfield } from '../core/terrain';
 import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
 import { LevelBuilder } from './builder';
 import { type TreeKind } from './forest';
-import { buriedShare, createLandforms, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, loneTallRocks, roundRocks, siteField, type LandformOptions } from './landforms';
+import { buriedShare, createLandforms, deferRockDrop, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, loneTallRocks, roundRocks, siteField, type LandformOptions } from './landforms';
 import { fbm, valueNoise } from './noise';
 import type { LandformCtx, LandformHook, Site } from './sites';
 import { siteTouching } from './sites';
@@ -9075,7 +9075,9 @@ export function dropReachRocks(b: LevelBuilder, info: ReliefInfo): number {
         if (B.max.y - gh <= lp + LINE_TOP_MARGIN_MIRROR) hit = true;
       }
     if (hit) {
-      b.solids.splice(i, 1);
+      // (recorded, not removed: `roundRocks` takes it out after it splits it, so its pieces take their ids as on main —
+      // the lead's rule: on today's layout no solid that exists on main changes its id)
+      deferRockDrop(b, so);
       n++;
     }
   }
