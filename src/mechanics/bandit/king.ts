@@ -267,6 +267,14 @@ export class BanditKing implements BossActor {
     opts: KingOptions = {},
   ) {
     this.spawn = spawn;
+    // TEST BUILDS ONLY (`?bosshp=N`, a practice run): EnemySpawn.debugHp is his starting AND max health; everything
+    // expressed as a share of his health (phases, enrage) follows the max. Absent: nothing changes. (Typed through a
+    // cast until the contract field is on main.)
+    const debugHp = (spawn as EnemySpawn & { debugHp?: number }).debugHp;
+    if (typeof debugHp === 'number' && debugHp > 0) {
+      this.health.max = debugHp;
+      this.health.hp = debugHp;
+    }
     this.id = spawn.id;
     this.groupId = spawn.groupId;
     this.pos = { ...spawn.pos };
