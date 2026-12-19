@@ -1289,6 +1289,9 @@ export class ArcherActor implements EnemyActor {
     const jumped = hr === undefined && !!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > ARCHER_AI.respawnJump;
     this.prevHazardReturns = hr ?? null;
     this.prevPlayerPos = { ...p.pos };
+    // a hazard return is a respawn for everything of the archer's: its arrow loosed before it is cut (as on his death and
+    // a shrine resume — the respawn event's stand-down does that) and the arrow's landing reservation cleared
+    if (returned) this.cutArrowInFlight();
     if (this.respawned || returned || jumped) {
       this.respawned = false;
       if (this.aware === 'alert') this.becomeSearching(ctx);
@@ -2379,6 +2382,14 @@ export class ArcherActor implements EnemyActor {
   private cutArrow(): void {
     if (this.arrowProj?.alive()) this.arrowProj.cut?.();
     this.arrowProj = null;
+  }
+  /** Its arrow in flight cut (harmless) and that arrow's landing reservation cleared — the next draw is not held by it. */
+  private cutArrowInFlight(): void {
+    this.cutArrow();
+    if (this.landing?.key === 'arrow') {
+      this.book?.cancel(this.id);
+      this.unland('arrow');
+    }
   }
   /**
    * His death / the run resuming: aggro dropped (unaware, the detection meter from zero), its arrow in flight cut (harmless),
