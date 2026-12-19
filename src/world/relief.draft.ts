@@ -352,6 +352,7 @@ export const LEG4_STOPS = [
   { id: 'village-west', name: "the village's upper terrace", kind: 'path', centre: [1, 659] as [number, number], y: 64, pad: { x0: -10, z0: 640, x1: 11, z1: 678 } },
   { id: 'village-middle', name: "the village's middle terrace", kind: 'path', centre: [23, 659] as [number, number], y: 63, pad: { x0: 13, z0: 640, x1: 33, z1: 678 } },
   { id: 'village-east', name: "the village's lower terrace", kind: 'path', centre: [45, 659] as [number, number], y: 62, pad: { x0: 35, z0: 640, x1: 56, z1: 678 } },
+  { id: 'village-shrine-4', name: "the mountain village's shrine", kind: 'path', centre: [-6, 644] as [number, number], y: 64, pad: { x0: -8, z0: 642, x1: -4, z1: 646 } },
   { id: 'climb-landing', name: 'the landing on the climb', kind: 'path', centre: [24, 700] as [number, number], y: 65, pad: { x0: 18, z0: 694, x1: 30, z1: 706 } },
   { id: 'garden', name: "the temple's garden", kind: 'path', centre: [12, 775] as [number, number], y: 68, pad: { x0: -22, z0: 744, x1: 44, z1: 804 } },
   { id: 'gorge-entry', name: "the gorge's entry deck", kind: 'path', centre: [50, 767] as [number, number], y: 78, pad: { x0: 48, z0: 764, x1: 52, z1: 770 } },
