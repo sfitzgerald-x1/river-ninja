@@ -400,7 +400,9 @@ export const templeWash = `
       if(h<.05) pigment=coal;
     }
     float heat=clamp(.18+.53*(1.-grazing)+.29*drag.b+.19*sin(omen.x*9.+rest.y*9.),0.,.88);
-    pigment+=vec3(.35,.022,.004)*omen.z*(1.-grazing);
+    // Red light between the plates; retain the dark knots and gilt rims.
+    float seam=smoothstep(.61,.95,st.y)*(.7+.3*sin(omen.x*8.+rest.y*3.));
+    pigment+=vec3(.86,.083,.009)*omen.z*(.39*(1.-grazing)+seam);
     pigment=mix(pigment,vec3(1.31,.263,.022)+.53*pigment,charge*heat*smoothstep(.05,.32,pigment.r));
     finishInk(pigment);
     return;
