@@ -16,6 +16,12 @@
 >    reach ≈ 40 m): **≥ 50 m from the court, the annex and the far deck, its roofs non-standable or out of lip reach from
 >    the garden** — else it stands outside the garden as unreachable distant scenery.
 > 5. **Phase drivers:** the movement coder's test-only pick is scheduled before leg 4's ground is finished.
+> **THE WATCHTOWER (settled 11:39, the lead's preference 1 — moved, not raised):** World Art's 4.5 × 4.5 m bell-tower straight
+> on the lower terrace (62) at the terrain coder's spot **x 51…55.5, z 651…655.5** (`LEG4_JOURNEY.village.tower`; my first
+> spot at x 46…50.5, z 645…649.5 fell 0.93 m inside Phase's lip from the forest floor), a 7.2 m body + five 0.38 m courses:
+> the archer on the top course at **71.1**. Every ground within 38 m is ≥ 0.86 m beyond Phase's lip + 0.8 (worst: the
+> brook's floor at (48, 626), 63.67). The way up: the lodging (2 m off, ridge ≈ 68.2) on the roof line teahouse → lodging →
+> tower. No 14 m post; no 68.5 roof cap needed.
 > 6. **Assert per seed:** the pit → far deck margin (8 m vs lip 6.70: 1.3 m); the entry deck and the stair's top against
 >    the annex and the court with the air table (the terrain states 40.2 m against 38.7 m).
 

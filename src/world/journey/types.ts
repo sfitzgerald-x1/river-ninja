@@ -68,7 +68,8 @@ export interface JourneyChecks {
   /** Fight grounds (12 × 12 m) by squad key; `ambush`: the squad springs from cover; `stealth`: a deliberate stealth
    *  set-up off the road (no sight-line rule for either). */
   fights: { key: string; x: number; z: number; ambush?: boolean; stealth?: boolean }[];
-  shrines: { name: string; x: number; z: number }[];
+  /** `zones`: the shrine's `Checkpoint.activateZones` when it cannot stand within 2.5 m of the road (each holds a road point). */
+  shrines: { name: string; x: number; z: number; zones?: Box3[] }[];
   /** The leg's walked line (south → north), for arcs, road distances and sight lines. */
   road: { x: number; y: number; z: number }[];
   roadWidth: number;
@@ -85,7 +86,24 @@ export interface JourneyChecks {
    *  grab cap + 0.8 m: unreachable from inside). */
   farSide?: { pad: { x0: number; z0: number; x1: number; z1: number }; floor: number; above: number }[];
   /** A slot gorge: its two runnable faces' boxes, the entry and far decks and the pit. */
-  gorge?: { east: Box3; west: Box3; entryFace: 'east' | 'west'; entry: { z0: number; z1: number; y: number }; far: { z0: number; z1: number; y: number }; pit: { z0: number; z1: number; floor: number } };
+  gorge?: {
+    east: Box3;
+    west: Box3;
+    entryFace: 'east' | 'west';
+    entry: { z0: number; z1: number; y: number };
+    far: { z0: number; z1: number; y: number };
+    pit: { z0: number; z1: number; floor: number };
+    /** this leg's sizes over `SLOT_GORGE` (leg 4: a 46 m pit, Phase's lip 6.70 over its decks at 78) */
+    sizes?: { pit?: { min: number; max: number }; width?: { min: number; max: number }; reachTop?: number; lift?: number };
+  };
+  /** The leg's kit is PHASE (leg 4, `kitForLeg`): containment's far distance 40 m (KIT_PHASE.lipMax) and the Phase perch rule. */
+  phase?: boolean;
+  /** Surfaces nothing of ours may give a way onto (the Phase perch rule): every top of ours within 40 m of one stands
+   *  below its top − KIT_PHASE.lip(d) (walkways, stair treads and decks on the road excepted). */
+  protected?: { name: string; box: Box3 }[];
+  /** Enemy keep-outs (the lead: none within 40 m of A4's court walls and the far deck; no fight ground or patrol within
+   *  30 m of the gorge's stair, entry deck or way-back ramp). */
+  enemyKeepOut?: { name: string; box: Box3; d: number }[];
   /** The boss court this leg ends at: its fort box, its entrance (gate centre) and the boss's and guards' posts. */
   court?: { box: Box3; gate: { x: number; z: number }; posts: { x: number; y: number; z: number; reach: number }[] };
 }

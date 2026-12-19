@@ -1,0 +1,101 @@
+// THE JOURNEY, LEG 4 (PLAN-leg4.md, approved with rulings): journeyProblems on seeds 1–3, the lead's per-seed reach asserts,
+// the watchtower out of every ground's Phase reach, and the real player on the road.
+import { describe, expect, it } from 'vitest';
+import type { Level } from '../../core/contract';
+import { FIXED_DT } from '../../core/contract';
+import { emptyInput } from '../../core/input';
+import type { Box3 } from '../../core/math';
+import { Sim } from '../../core/sim';
+import { createPlayer, type Player } from '../../mechanics/player';
+import { driveRoute } from '../../poc/world/routeDriver';
+import { KIT_PHASE, LEG4_JOURNEY } from '../relief';
+import type { RoutePoint } from '../riverValley';
+import { composeLeg4 } from './compose';
+import { journeyProblems } from './validate';
+
+const T = { timeout: 900_000 };
+const base = composeLeg4(1);
+const J = LEG4_JOURNEY;
+const G = J.gorge;
+/** what waits on the terrain's later steps (the gorge's pit: step 4) — named, printed, not passed silently */
+const PENDING = /PENDING the terrain's cut/;
+const boxBoxD = (a: Box3, b: Box3) => Math.hypot(Math.max(0, a.min.x - b.max.x, b.min.x - a.max.x), Math.max(0, a.min.z - b.max.z, b.min.z - a.max.z));
+
+describe('the journey, leg 4: journeyProblems', () => {
+  for (const seed of [1, 2, 3])
+    it(`seed ${seed}: clean (the gorge's pit pending the terrain's step 4)`, T, () => {
+      const C = seed === 1 ? base : composeLeg4(seed);
+      const all = journeyProblems(C.level, C.structures, C.ctx);
+      const p = all.filter((q) => !PENDING.test(q));
+      console.log(`JOURNEY leg 4 seed ${seed}: ${p.length} problems${p.length ? '\n  ' + p.join('\n  ') : ''}${all.some((q) => PENDING.test(q)) ? '\n  PENDING: ' + all.filter((q) => PENDING.test(q)).join('; ') : ''}`);
+      if (seed === 1) console.log(`JOURNEY leg 4: solids ${C.counts.before.solids} → ${C.counts.after.solids} (+${C.structures.solids.length} − ${C.applied.removed.trunks} trunks), zones ${C.counts.before.zones} → ${C.counts.after.zones}, decor ${C.counts.before.decor} → ${C.counts.after.decor}`);
+      expect(p).toEqual([]);
+    });
+});
+
+describe('the journey, leg 4: reach (Phase)', () => {
+  it('the watchtower archer: his top beyond every ground within 38 m (lip + 0.8); the roofs that reach him are the roof line', T, () => {
+    const C = base;
+    const archer = C.structures.squads.find((s) => s.key === 'tower')!.members[0];
+    const top = archer.pos.y;
+    const phys = new Sim(structuredClone(C.level)).physics;
+    let worst = { margin: Infinity, x: 0, z: 0, g: 0 };
+    for (let dx = -42; dx <= 42; dx += 1)
+      for (let dz = -42; dz <= 42; dz += 1) {
+        const x = archer.pos.x + dx;
+        const z = archer.pos.z + dz;
+        // (from the tower's footprint, as the terrain coder measures it)
+        const TW = J.village.tower;
+        const d = Math.hypot(Math.max(0, TW.x0 - x, x - TW.x1), Math.max(0, TW.z0 - z, z - TW.z1));
+        if (d > 38) continue;
+        const g = C.level.terrain ? phys.terrain.height(x, z) : 0;
+        const margin = top - (g + KIT_PHASE.lip(d));
+        if (margin < worst.margin) worst = { margin, x, z, g };
+      }
+    console.log(`JOURNEY leg 4 tower: archer top ${top.toFixed(2)} at (${archer.pos.x.toFixed(1)}, ${archer.pos.z.toFixed(1)}); worst ground margin ${worst.margin.toFixed(2)} m at (${worst.x.toFixed(0)}, ${worst.z.toFixed(0)}) ground ${worst.g.toFixed(2)}`);
+    expect(worst.margin).toBeGreaterThan(0.8);
+  });
+
+  it("the entry deck and the stair's top vs the annex and the court: beyond the Phase air reach", T, () => {
+    const entry: Box3 = { min: { x: G.entry.x0, y: 0, z: G.stair.z1 - 2 }, max: { x: G.entry.x1, y: G.entry.y, z: G.entry.z1 } };
+    for (const [name, r] of [['the annex', J.a4.annex[0]], ["the court", J.a4.pad]] as [string, { x0: number; x1: number; z0: number; z1: number }][]) {
+      const d = boxBoxD(entry, { min: { x: r.x0, y: 0, z: r.z0 }, max: { x: r.x1, y: J.Y, z: r.z1 } });
+      const air = KIT_PHASE.airAny(0, 'solid');
+      console.log(`JOURNEY leg 4: the entry deck / stair top → ${name}: ${d.toFixed(1)} m (Phase air ${air.toFixed(2)}, max ${KIT_PHASE.airMax.toFixed(2)})`);
+      expect(d).toBeGreaterThan(KIT_PHASE.airMax);
+    }
+  });
+
+  it('the pit → the far deck: 8 m up against the Phase lip 6.70 (margin ≥ 1.0), once the pit is cut', T, () => {
+    const phys = new Sim(structuredClone(base.level)).physics;
+    const floor = Math.max(...[49, 50, 51].map((x) => phys.terrain.height(x, G.far.z0 - 1.5)));
+    const cut = floor <= G.entry.y - 4;
+    console.log(`JOURNEY leg 4 pit: floor at the far face ${floor.toFixed(2)} (${cut ? 'cut' : 'PENDING the terrain step 4'}); margin ${(G.far.y - floor - KIT_PHASE.lip(1)).toFixed(2)}`);
+    if (cut) expect(G.far.y - floor - KIT_PHASE.lip(1)).toBeGreaterThanOrEqual(1.0);
+  });
+});
+
+describe('the journey, leg 4: the real player', () => {
+  const rig = (l: Level, at: { x: number; z: number }, yaw = 0): { sim: Sim; p: Player } => {
+    const sim = new Sim(structuredClone(l));
+    const p = createPlayer({ spawn: { x: at.x, y: sim.physics.groundHeight(at.x, at.z).y, z: at.z }, yaw });
+    sim.add(p);
+    for (let k = 0; k < 30; k++) sim.step(emptyInput(), FIXED_DT);
+    return { sim, p };
+  };
+  for (const seed of [1, 2, 3])
+    it(`seed ${seed}, the road: the great stair's top → the clearing → the brook → the village (its shrine) → the climb → the forecourt → the gorge's entry deck`, T, () => {
+      const C = seed === 1 ? base : composeLeg4(seed);
+      const route: RoutePoint[] = [];
+      for (const q of C.structures.checks.road) if (q.z <= G.entry.z0 + 2) route.push({ x: q.x, z: q.z });
+      const { sim, p } = rig(C.level, route[0], 0);
+      // the village shrine stands off the road: its `activateZones` arm it (the driver counts only 4 m; we watch the zones)
+      const village = C.level.checkpoints.find((c) => c.name === 'Village shrine')!;
+      let armed = false;
+      const inZone = (q: { x: number; y: number; z: number }) => (village.activateZones ?? []).some((b) => q.x >= b.min.x && q.x <= b.max.x && q.y >= b.min.y && q.y <= b.max.y && q.z >= b.min.z && q.z <= b.max.z);
+      const r = driveRoute(sim, p, route, { legTimeout: 40, onStep: (_s, pl) => void (armed ||= inZone(pl.pos)) });
+      console.log(`JOURNEY leg 4 road seed ${seed}: ${r.legs}/${route.length - 1} legs, ${(r.steps * FIXED_DT).toFixed(0)} s, village shrine armed ${armed}, failure ${r.failure}, at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(2)}, ${p.pos.z.toFixed(1)})`);
+      expect(r.failure).toBeNull();
+      expect(armed || r.shrines.includes(village.id)).toBe(true);
+    });
+});
