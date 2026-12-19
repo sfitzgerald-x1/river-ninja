@@ -1,8 +1,9 @@
 import * as T from 'three';
 import { expect, it, vi } from 'vitest';
 import { Heightfield } from '../../core/terrain';
-import { readForest } from './nature';
+import { cultivar, Forest, readForest } from './nature';
 import { buildRiverValley } from '../../world';
+import { trunkBaseRadius, trunkVariantIndex, TRUNK_COLUMN_HEIGHT } from '../../world/trunks';
 import { makeTestLevel } from '../../core/testLevel';
 import { box3 } from '../../core/math';
 import { Grove } from './grove';
@@ -64,12 +65,110 @@ async function valleyKit() {
   try { return await readForest(); } finally { vi.unstubAllGlobals(); }
 }
 
-it('fits assembled valley hardwoods to their cylinders and keeps streamed branches above head height',async()=>{
+it.each([true,false])('keeps all three seeded silhouettes inside short columns through head height (forked: %s)',forked=>{
+  const g=bole(forked), {position,straight,forks}=g.attributes;
+  const stems:Stem[]=[], seen=new Set<number>();
+  const point=new T.Vector3(),ray=new T.Raycaster(), inward=new T.Vector3();
+  const mat=new T.MeshBasicMaterial({side:T.DoubleSide});
+  let overhang=0,gap=0;
+  for(let seed=0;seed<30 && seen.size<3;seed++) {
+    const stem=new Stem({...tree(0,0),shape:'cylinder',box:box3(-.69,-.63,-.69,.69,1.8,.69)},true);
+    if(forked) stem.fork(.71);
+    stem.grow(seed,0,.71,1.1);
+    if(seen.has(stem.profile)) continue;
+    seen.add(stem.profile); stems.push(stem);
+    expect(point.set(0,stem.soil,0).applyMatrix4(stem.silhouette).length()).toBeLessThan(.0001);
+    expect(point.set(0,1,0).applyMatrix4(stem.silhouette).setY(0).distanceTo(stem.elbow)).toBeLessThan(.0001);
+    // Reconstruct the instance attributes used by the bark vertex shader.
+    // Use the largest collider so the sagitta error is also bounded for saplings.
+    const painted=g.clone(), p=painted.attributes.position;
+    for(let i=0;i<position.count;i++) {
+      const h=straight.getZ(i),y=position.getY(i);
+      const lift=y===0 || y>1 ? y*stem.transform.elements[5]-.63 : h>=0 ? h : 1.8-h*(stem.top-1.8);
+      const x=stem.profile===1 ? straight.getX(i) : stem.profile===2 ? forks.getX(i) : forks.getZ(i);
+      const z=stem.profile===1 ? straight.getY(i) : stem.profile===2 ? forks.getY(i) : forks.getW(i);
+      point.set(x,0,z).applyMatrix4(stem.transform);
+      p.setXYZ(i,point.x,lift,point.z);
+      if(lift<=1.8) overhang=Math.max(overhang,Math.hypot(point.x,point.z)-.69);
+      if(h===-1 && y===1) expect(Math.hypot(point.x-stem.elbow.x,point.z-stem.elbow.z)).toBeLessThan(forked ? .38 : .44);
+    }
+    const mesh=new T.Mesh(painted,mat);
+    for(const height of [.5,1.5]) for(let k=0;k<96;k++) {
+      const angle=k*Math.PI/48;
+      inward.set(Math.cos(angle),0,Math.sin(angle));
+      ray.set(point.copy(inward).negate().setY(height),inward);
+      const hit=ray.intersectObject(mesh)[0];
+      gap=Math.max(gap,hit.distance-.31);
+    }
+    painted.dispose();
+  }
+  expect([...seen].sort()).toEqual([1,2,3]);
+  expect(gap).toBeLessThan(.02);expect(overhang).toBeLessThan(.00001);
+  const batches=new StemBatches(stems,mat,new T.Vector3(0,1,0));
+  const [near,far]=batches.meshes;
+  batches.update(new T.Vector3(0,0,28));
+  const poses=near.instanceColor!.array.slice();
+  expect(near.count).toBe(3);
+  batches.update(new T.Vector3(0,0,29));
+  expect(far.count).toBe(3);expect(far.geometry).toBe(near.geometry);
+  expect(far.instanceColor!.array).toEqual(poses);
+  release(batches.meshes);g.dispose();
+});
+
+it('joins all hardwood and pine cultivars to a short-column tree without bare branches below 2 m', async()=>{
+  const kit=await valleyKit(), wood=new T.Vector3(), pose=new T.Matrix4();
+  let checked=0;
+  for(const kind of ['blossom','maple','summer','pine'] as const) for(const scale of [.8,1.45]) {
+    const keys=new Set<string>();
+    for(let seed=0;seed<1024;seed++) {
+      const key=cultivar(kind,seed,8.6*scale);
+      if(keys.has(key)) continue;
+      keys.add(key);
+      const radius=.18*scale;
+      const stem=new Stem({...tree(0,0),shape:'cylinder',box:box3(-radius,-.5,-radius,radius,1.8,radius)},true);
+      if(kind!=='pine') stem.fork(0);
+      stem.grow(seed,0,0,scale);
+      const matrix=new T.Matrix4().makeScale(scale,scale,scale);
+      const forest=new Forest([{kind,stem,seed,matrix}],kit);
+      forest.update(new T.Vector3(),130);
+      for(const mesh of forest.meshes) {
+        if((mesh.material as T.Material).alphaTest || mesh.name.startsWith('Leader-')) continue;
+        const p=mesh.geometry.attributes.position;
+        for(let j=0;j<mesh.count;j++) {
+          mesh.getMatrixAt(j,pose);
+          let near=Infinity,low=Infinity;
+          for(let i=0;i<p.count;i++) {
+            wood.fromBufferAttribute(p,i).applyMatrix4(pose);
+            if(wood.y<=stem.top) near=Math.min(near,Math.hypot(wood.x-stem.elbow.x,wood.z-stem.elbow.z));
+            if(Math.hypot(wood.x,wood.z)>radius) low=Math.min(low,wood.y);
+          }
+          expect(near,key).toBeLessThan(radius);
+          expect(low,key).toBeGreaterThan(2);
+          checked++;
+        }
+      }
+      for(const mesh of forest.meshes) mesh.dispose();
+    }
+  }
+  expect(checked).toBeGreaterThan(100);kit.dispose();
+});
+
+it.each(['authored','short'])('fits valley hardwoods to %s columns and keeps streamed branches above head height',async mode=>{
   const level=buildRiverValley(), field=new Heightfield(level.terrain), kit=await valleyKit();
   level.zones=[];
   level.decor=level.decor.filter(d=>d.kind==='maple'||d.kind==='blossom');
+  if(mode==='short') for(const solid of level.solids) {
+    if(solid.tag!=='trunk' || solid.material!=='wood') continue;
+    const {min,max}=solid.box, x=(max.x+min.x)/2, z=(max.z+min.z)/2;
+    const d=level.decor.find(d=>Math.abs(d.pos.x-x)<.001 && Math.abs(d.pos.z-z)<.001);
+    if(!d) continue;
+    const r=trunkBaseRadius(d.kind,d.scale,d.seed,d.tag)!;
+    solid.climbable=false;
+    Object.assign(min,{x:x-r,z:z-r});
+    Object.assign(max,{x:x+r,z:z+r,y:d.pos.y+TRUNK_COLUMN_HEIGHT});
+  }
   const grove=new Grove(level), bark=bole(true), v=new T.Vector3();
-  let overhang=0, gap=0, tallest=0, count=0;
+  let overhang=0, gap=0, count=0;
   let clearance=Infinity, grafts=0;
   for(const tree of grove.trees) {
     const {stem,scenery,matrix}=tree;
@@ -77,7 +176,12 @@ it('fits assembled valley hardwoods to their cylinders and keeps streamed branch
     count++;
     const {min,max}=stem.box, radius=Math.min(max.x-min.x,max.z-min.z)/2;
     const cx=(max.x+min.x)/2,cz=(max.z+min.z)/2;
-    tallest=Math.max(tallest,max.y-matrix.elements[13]);
+    if(mode==='short' || max.y-matrix.elements[13]<=TRUNK_COLUMN_HEIGHT+.002) {
+      expect(stem.profile).toBe(1+trunkVariantIndex(tree.seed));
+      expect(stem.top).toBeGreaterThan(max.y);
+      expect(radius).toBeCloseTo(trunkBaseRadius(tree.kind==='summer' ? 'maple' : tree.kind,matrix.elements[5],tree.seed)!,3);
+      continue; // profile-specific radii and surface gaps are ray-tested above
+    }
     let top=-Infinity;
     for(let i=0;i<bark.attributes.position.count;i++) {
       v.fromBufferAttribute(bark.attributes.position,i).applyMatrix4(stem.transform);
@@ -94,12 +198,13 @@ it('fits assembled valley hardwoods to their cylinders and keeps streamed branch
   const joins=new Map<typeof grove.trees[number],number>();
   const owner=(transform:T.Matrix4)=>{
     v.set(0,.405,0).applyMatrix4(transform);
-    return grove.trees.find(t=>Math.abs(t.matrix.elements[12]-v.x)<.001 && Math.abs(t.matrix.elements[14]-v.z)<.001)!;
+    return grove.trees.find(t=>Math.abs(t.matrix.elements[12]+t.stem.elbow.x-v.x)<.001 &&
+      Math.abs(t.matrix.elements[14]+t.stem.elbow.z-v.z)<.001)!;
   };
   grove.reflect((mesh,transforms)=>{
     if(mesh.name==='Leader-near') for(const t of transforms) {
       const tree=owner(t);
-      expect(t.elements[13]).toBeLessThan(tree.stem.box.max.y);
+      expect(t.elements[13]).toBeLessThan(tree.stem.top);
       joins.set(tree,t.elements[13]+t.elements[5]);
     }
   });
@@ -109,11 +214,11 @@ it('fits assembled valley hardwoods to their cylinders and keeps streamed branch
       const tree=owner(transform);
       if(tree.scenery || !tree.stem.forked) continue;
       const {min,max}=tree.stem.box, radius=Math.min(max.x-min.x,max.z-min.z)/2;
-      const cx=(max.x+min.x)/2,cz=(max.z+min.z)/2;
+      const cx=(max.x+min.x)/2+tree.stem.elbow.x,cz=(max.z+min.z)/2+tree.stem.elbow.z;
       const leader=mesh.name==='Leader-near';
       if(!leader) grafts++;
       let attached=false;
-      const tip=joins.get(tree)??max.y;
+      const tip=joins.get(tree)??tree.stem.top;
       for(let i=0;i<p.count;i++) {
         v.fromBufferAttribute(p,i).applyMatrix4(transform);
         const r=Math.hypot(v.x-cx,v.z-cz);
@@ -130,7 +235,6 @@ it('fits assembled valley hardwoods to their cylinders and keeps streamed branch
   expect(grafts).toBe(6*count); // wood + leaves, on all three grafts
   expect(clearance).toBeGreaterThan(2.2);
   expect(count).toBeGreaterThan(0);
-  expect(tallest).toBeGreaterThan(6);
   expect(overhang).toBeLessThan(.00001);
   expect(gap).toBeLessThan(.04);
   bark.dispose();release(grove.meshes);
