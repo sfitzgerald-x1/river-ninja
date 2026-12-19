@@ -48,7 +48,7 @@ export const LEG4 = {
   lake: {
     outline: [[3, 28], [7, 21], [14.5, 16], [17, 11], [23, 9], [29, 10.5], [32, 15], [31, 21], [26.5, 26], [26, 34], [30, 39], [28, 41], [20, 42.5], [11, 41.5], [5, 38], [2, 33]] as XZ[],
     iceDrop: 0.3,
-    island: { dx: 18, dz: 27, r: 2.5, rise: 0.6 },
+    island: { dx: 18, dz: 27, r: 3, rise: 0.75 },
     /** dark rocks at the island's waterline (collider-less decor: World Art draws them; the captain's study) */
     rocks: [[0.4, 0.42], [2.1, 0.5], [3.6, 0.36], [5.0, 0.45]] as XZ[],
     sakura: { scale: 1.35, seed: 11, tag: 'snow-sakura' },
