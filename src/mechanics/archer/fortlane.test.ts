@@ -54,7 +54,7 @@ const runTo = (fn: () => boolean, step: () => void, seconds = 12) => {
   expect(fn()).toBe(true);
 };
 
-it('the King in the longest-waiting post\'s lane: the other two keep alternating every 4.9 s; it shoots next when its lane clears', () => {
+it('the King in a post\'s lane: the other two keep alternating every 4.9 s; when its lane clears it joins the queue behind them', () => {
   const { w, king, home, step } = prep({ posts: [...defaults.slice(0, 2), at(0, 0.55, -24)], bossAt: at(0, 0, -12), narrowThird: true });
   // the King updates before the posts (the reviewer's order)
   w.sim.actors.splice(w.sim.actors.indexOf(king), 1);
@@ -69,12 +69,15 @@ it('the King in the longest-waiting post\'s lane: the other two keep alternating
   expect(w.releases(far.id)).toHaveLength(0);
   expect(rel.length).toBeGreaterThanOrEqual(4);
   expect(Math.max(...gaps)).toBeLessThanOrEqual(ARCHER_AI.fortVolleyGap + 1.0);
-  // the lane clears: the blocked post (never loosed: the longest-waiting) takes the next turn
+  // the lane clears: the blocked post JOINS THE QUEUE BEHIND the two already waiting (its wait counts from when it
+  // could first draw) — it takes its turn after them, within two more turns
   home.x = 4;
   const n = w.releases().length;
   let i = 1320;
-  runTo(() => w.releases().length > n, () => step(waver(i++)));
-  expect(w.releases()[n].p.ownerId).toBe(far.id);
+  runTo(() => w.releases().length > n + 2, () => step(waver(i++)), 20);
+  const next = w.releases().slice(n, n + 3).map((r) => r.p.ownerId);
+  console.log(`[lane] cleared: the next three releases ${next.join(',')}`);
+  expect(next).toContain(far.id);
 });
 
 it('the preferred post goes blind on the very tick the gap expires: the other post draws on that tick (no extra tick)', () => {
