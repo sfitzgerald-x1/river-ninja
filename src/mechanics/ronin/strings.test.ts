@@ -200,3 +200,84 @@ describe('THE HALF-HEALTH BEAT: announced, untouchable, clamped at half, at the 
     expect(w.player.alive()).toBe(true);
   });
 });
+
+describe('THE REVIEW (c2f23ea): a cut only from its mark; the beat is safe and moves nobody; an earned opening is kept', () => {
+  const near = (from: { x: number; z: number }, to: { x: number; z: number }, d: number) => {
+    const l = Math.hypot(from.x - to.x, from.z - to.z) || 1;
+    return at(to.x + ((from.x - to.x) * d) / l, 0, to.z + ((from.z - to.z) * d) / l);
+  };
+  it('the player steps into the marked portal before it turns physical: that cut is CANCELLED, never made from elsewhere (first cut: no cut, no pips)', () => {
+    const { w, r, marks, cuts, pips } = world(3);
+    expect(r.debugStartAttack('step', w.ctx())).toBe(true);
+    for (let i = 0; i < 120 && marks.length < 1; i++) w.step();
+    const origin = { ...w.player.pos };
+    Object.assign(w.player.pos, near(origin, marks[0].a, 0.35));
+    for (let i = 0; i < 120 && (r.view().presence ?? 1) < 0.5 && r.debug().state === 'stepTell'; i++) w.step();
+    Object.assign(w.player.pos, origin);
+    // (that attack is over: aborted, no cut from anywhere — the next attack he starts later is a new one)
+    expect(r.debug().state).not.toBe('stepTell');
+    expect(cuts).toHaveLength(0);
+    expect(pips()).toBe(0);
+    expect(w.events('teleportCancelled', (e) => e.actorId === r.id).length).toBeGreaterThan(0);
+  });
+  it('the same at a string\'s LATER cut: cancelled, and the string ends with the opening its last LANDED cut earned', () => {
+    const { w, r, marks, cuts } = world(3);
+    expect(r.debugStartAttack('step', w.ctx())).toBe(true);
+    for (let i = 0; i < 200 && marks.length < 2; i++) w.step();
+    expect(cuts.length).toBe(1);
+    const origin = { ...w.player.pos };
+    Object.assign(w.player.pos, near(origin, marks[1].a, 0.35));
+    for (let i = 0; i < 120 && r.debug().state === 'stepTell'; i++) w.step();
+    expect(cuts.length).toBe(1); // (no unmarked second cut)
+    expect(r.debug().state).toBe('recover');
+    expect(r.exposed()).toBe(true);
+    expect((r as unknown as { cutMul: number | null; lastCutEarned: number | null }).cutMul).toBe((r as unknown as { lastCutEarned: number | null }).lastCutEarned);
+  });
+  it('a follow-up spot blocked in the bodyless gap: the string ends with the earned recovery (not idle, not an unmarked cut)', () => {
+    const { w, r, cuts } = world(2);
+    expect(r.debugStartAttack('step', w.ctx())).toBe(true);
+    for (let i = 0; i < 200 && cuts.length < 1; i++) w.step();
+    expect(r.debug().state).toBe('stepVanish');
+    const rr = r as unknown as { spotOk: (...a: unknown[]) => boolean };
+    const real = rr.spotOk.bind(r);
+    rr.spotOk = () => false; // (the next spot turns invalid while he is bodyless)
+    for (let i = 0; i < 40 && r.debug().state === 'stepVanish'; i++) w.step();
+    rr.spotOk = real;
+    expect(cuts.length).toBe(1);
+    expect(r.debug().state).toBe('recover');
+    expect(r.exposed()).toBe(true);
+  });
+  it('THE BEAT IS SAFE FROM HIS PHANTOMS: a phantom whose strike is under way is cancelled with its tell; no phantom pip in the beat', () => {
+    const w = setupReal(roninSpawns(1), at(0, 0, -2), graveyard(), 0);
+    w.run(0.05);
+    engage(w);
+    const r = w.ronin;
+    (r as unknown as { cooldown: number }).cooldown = 1e6;
+    const ph = w.phantoms[0];
+    for (let i = 0; i < 600 && w.events('enemyTelegraph', (e) => e.enemyId === ph.id).length === 0; i++) w.step();
+    expect(w.events('enemyTelegraph', (e) => e.enemyId === ph.id).length).toBeGreaterThan(0);
+    const started = w.sim.time;
+    const rh = (r as unknown as { health: { hp: number; max: number } }).health;
+    rh.hp = rh.max * 0.55;
+    expect(deliverHit(w.ctx(), r, makeHit(w.player, r, { kind: 'fire' as HitInfo['kind'], damage: 1000, poiseDamage: 0, heavy: false, knockback: 0 })).applied).toBe(true);
+    expect(r.debug().state).toBe('beat');
+    w.run(0.98);
+    const during = w.events('hit', (e) => e.attackerId === ph.id && e.targetId === w.player.id).filter((e) => e.time >= started);
+    expect(during).toHaveLength(0);
+    expect(w.events('teleportCancelled', (e) => e.actorId === ph.id).length).toBeGreaterThan(0);
+  });
+  it('THE BEAT MOVES NOBODY: a player standing 4 cm off his re-form point on its last tick is not pushed — he forms clear of him', () => {
+    const { w, r } = world(1);
+    const rh = (r as unknown as { health: { hp: number; max: number } }).health;
+    rh.hp = rh.max * 0.55;
+    expect(r.debugStartAttack('step', w.ctx())).toBe(true);
+    for (let i = 0; i < 180 && r.debug().state !== 'recover'; i++) w.step();
+    expect(deliverHit(w.ctx(), r, makeHit(w.player, r, { kind: 'fire' as HitInfo['kind'], damage: 1000, poiseDamage: 0, heavy: false, knockback: 0 })).applied).toBe(true);
+    for (let i = 0; i < 120 && !(r.debug().state === 'beat' && r.debug().stateT >= 59 * DT - 1e-9); i++) w.step();
+    Object.assign(w.player.pos, { x: r.pos.x + 0.04, y: 0.001, z: r.pos.z });
+    const before = { ...w.player.pos };
+    for (let i = 0; i < 15; i++) w.step();
+    expect(distXZ(before, w.player.pos)).toBeLessThan(0.001);
+    expect(distXZ(r.pos, w.player.pos)).toBeGreaterThan(0.7);
+  });
+});
