@@ -10,7 +10,7 @@ import { Heightfield } from '../../core/terrain';
 import { Pond, stillWater } from './pond';
 import { reedBeds } from './confluence';
 import { WalkingPaths } from './paths';
-import { riverMeshes } from './pigment';
+import { riverMeshes, washMaterial } from './pigment';
 import { makeTestLevel } from '../../core/testLevel';
 import { riverGeometry } from './river';
 
@@ -137,6 +137,17 @@ it('shares one wash at the pond mouth and lands every ascent ribbon inside both 
   const ponds=rivers.filter(stillWater).map(r=>new Pond(r,ink,rivers,field,falls));
   const mouth=ponds.find(p=>p.mouth)?.mouth!;
   expect(mouth).toBeDefined();
+  // Only the outlet's terrain may lose pressure, not the whole ascent or
+  // the separate opaque material used for structures and characters' props.
+  const spill=mouth.spill!;
+  expect(falls).toContain(spill);
+  const gorge=washMaterial(ink,backdrop,true,spill);
+  const plain=washMaterial(ink,backdrop,true),prop=washMaterial(ink,backdrop,false,spill);
+  expect(gorge.uniforms.gorge.value.toArray()).toEqual([spill.foot.x,spill.foot.z,spill.halfWidth+6]);
+  expect(gorge.uniforms.inkPass.value).toBe(false);
+  expect(plain.defines.GORGE).toBeUndefined();
+  expect(prop.defines.GORGE).toBeUndefined();
+  for(const m of [gorge,plain,prop]) m.dispose();
   const beds=reedBeds(mouth,field,paths);
   expect(beds.length).toBeGreaterThan(0);
   for(const bed of beds) {

@@ -148,9 +148,21 @@ describe('v4.2 (f): a wedged still Phase re-validates its stored clear pose', ()
       if (changed === 'new occupant') r.sim.add(new TrainingDummy({ id: 92, pos: last }) as unknown as Actor);
       if (changed === 'new hazard') r.sim.level.zones.push({ id: 11, kind: 'killVolume', box: box3(-3, -1, last.z - 0.05, 3, 3, last.z + 0.05) } as Zone);
       const hp = r.p.hud().hp;
+      const wedged = { ...r.p.pos };
       for (let i = 0; i < 6; i++) {
         r.step();
         expect(r.sim.physics.inZone(r.p.bounds(), 'killVolume')).toBe(false);
+        if (i === 0 && changed === 'no change') {
+          // (REVEAL — the reveal tick: clear of every body, and pushed no further than the two radii + the 2 cm skin from
+          //  the wedged pose)
+          for (const a of r.sim.actors) {
+            if (a === r.p || !a.alive()) continue;
+            const b = a.bounds();
+            const ra = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
+            expect(Math.hypot(a.pos.x - r.p.pos.x, a.pos.z - r.p.pos.z)).toBeGreaterThanOrEqual(0.35 + ra - 1e-6);
+            expect(Math.hypot(r.p.pos.x - wedged.x, r.p.pos.z - wedged.z)).toBeLessThanOrEqual(0.35 + ra + 0.02 + 1e-6);
+          }
+        }
       }
       expect(r.p.hud().hp).toBe(hp);
       // (REVEAL: a still Phase ending wedged IS a Phase reveal — on that step he is pushed out of the body (outward,
@@ -158,7 +170,6 @@ describe('v4.2 (f): a wedged still Phase re-validates its stored clear pose', ()
       if (changed === 'no change') {
         const occupied = r.sim.actors.some((a) => a !== r.p && a.alive() && Math.hypot(a.pos.x - r.p.pos.x, a.pos.z - r.p.pos.z) < 0.68);
         expect(occupied).toBe(false);
-        expect(Math.hypot(r.p.pos.x - last.x, r.p.pos.z - last.z)).toBeLessThan(1.5);
       }
       if (changed === 'new occupant') {
         const occupied = r.sim.actors.some((a) => a !== r.p && a.alive() && Math.hypot(a.pos.x - r.p.pos.x, a.pos.z - r.p.pos.z) < 0.68);
