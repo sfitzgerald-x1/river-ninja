@@ -178,7 +178,7 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
     for (let x = r.x0 + 0.7; x < r.x1; x += 1.4) for (let z = r.z0 + 0.7; z < r.z1; z += 1.4) P.decor('grass', x, z, { scale: 1.4, tag: 'tall' });
     fence(P, 35, 365.6, 41, 365.77, 0.9);
   }
-  for (const [x, z] of [[42.9, 373.5], [42.9, 380.5], [51.4, 367.2]] as XZ[]) P.decor('lantern', x, z, { y: th(x, z) + 2.68, scale: 1.1, tag: 'village-lamp' });
+  for (const [x, z] of [[42.9, 373.5], [42.9, 380.5], [51.4, 367.2]] as XZ[]) P.decor('stoneLantern', x, z, { tag: 'village-lamp' }); // (standing at grade: the hanging lantern model has no post or bracket — the captain's review)
   P.decor('campfire', 42.8, 395.2, { scale: 0.9 });
   shrine(P, th, LEG3.shrines.village);
   // K2: the archer on the storehouse ridge (the roof line's payoff), a patrol at the shelf's north end, one resting by a

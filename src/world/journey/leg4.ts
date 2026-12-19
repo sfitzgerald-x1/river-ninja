@@ -30,8 +30,8 @@ export const LEG4 = {
   /** THE ASSASSIN FOREST (the user; the lead's plan): ambushes of phantoms on the snow road — sizes in road order; the first
    *  trigger ≥ `firstAt` m of road; member spans ≥ `spacing` m apart; hides `along` m past the trigger, `lateral` m off the
    *  road's line (tried in order), ≥ radius + 6 m from the trigger; every hide and trigger ≥ `shrineClear` from the Village
-   *  shrine; `narrow`: the two stretches (road arcs) where the canes come to the road's edge */
-  forest: { sizes: [3, 3, 2], firstAt: 2, spacing: 25.5, along: [1.2, 1.8, 2.4], lateral: [10.5, 13.5, 11.5, 15], radius: 4, shrineClear: 30.5, fightGrade: 0.167, narrow: [[14, 22], [40, 48]] as [number, number][] },
+   *  shrine. The narrows (2.5 m, where the canes come to the road's edge) are the road's own `snow-road-narrows*` pieces */
+  forest: { sizes: [3, 3, 3, 2], firstAt: 2, spacing: 25.5, along: [1.2, 1.8, 2.4], lateral: [10.5, 13.5, 16.5, 12, 15], radius: 4, shrineClear: 30.5, fightGrade: 0.167, cane: { along: 1.6, across: 1.5, depth: 7.5 } },
   /** L2 — the climb's landing (the last fight before the gorge) */
   L2: { ground: [24, 700] as XZ, heavy: [24, 703] as XZ, phantom: [20.5, 697.5] as XZ, blade: [27.5, 697.5] as XZ },
   /** THE WATCHTOWER (the lead's ruling: a normal tower moved out of every ground's Phase reach — the terrain coder's spot
@@ -163,6 +163,10 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     const snowEnd = chainArc(ch, sr[sr.length - 1].x, sr[sr.length - 1].z).s;
     const SH = LEG4.shrines.village;
     const CL = J.clearing;
+    // the second clearing (the terrain coder's `forest-clearing-2`, on the lengthened road) is kept clear like the first
+    const CL2 = (J as { clearing2?: { x0: number; z0: number; x1: number; z1: number } }).clearing2;
+    // the narrows: the arcs of the road's own `snow-road-narrows*` pieces (2.5 m: half 1.25)
+    const narrows = SNOW_ROAD_IDS.filter((id) => id.includes('narrows')).map((id) => { const q = pts(id); return [chainArc(ch, q[0].x, q[0].z).s, chainArc(ch, q[q.length - 1].x, q[q.length - 1].z).s] as [number, number]; });
     const F = LEG4.forest;
     const lat = (yaw: number) => ({ x: Math.cos(yaw), z: -Math.sin(yaw) });
     const flat = (x: number, z: number, tol: number) => Math.max(...[[0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]].map(([dx, dz]) => Math.abs(th(x + dx, z + dz) - th(x, z)))) <= tol;
@@ -202,7 +206,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
         for (let u = -2; u <= 8; u += 1) {
           const c = chainAt(ch, t + u);
           let g = 0;
-          for (let x = c.x - 5; x <= c.x + 5 && g <= F.fightGrade; x += 0.5) for (let z = c.z - 5; z <= c.z + 5; z += 0.5) g = Math.max(g, Math.abs(th(x + 0.5, z) - th(x, z)) / 0.5, Math.abs(th(x, z + 0.5) - th(x, z)) / 0.5);
+          for (let x = c.x - 5; x <= c.x + 5 && g <= F.fightGrade; x += 0.5) for (let z = c.z - 5; z <= c.z + 5; z += 0.5) g = Math.max(g, Math.hypot(th(x + 0.5, z) - th(x, z), th(x, z + 0.5) - th(x, z)) / 0.5); // (the gradient's magnitude, as the validator's slope)
           if (g <= F.fightGrade && (!fight || g < fight.grade)) fight = { x: c.x, z: c.z, grade: g };
         }
         if (!fight) continue;
@@ -227,15 +231,17 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     // merged along the road's verges
     const cells = new Map<string, { i: number; j: number; n: number }>();
     const inFight = (x: number, z: number) => fights.some((f) => Math.abs(x - f.x) < 6.5 && Math.abs(z - f.z) < 6.5);
-    const inClearing = (x: number, z: number) => x > CL.x0 - 0.5 && x < CL.x1 + 0.5 && z > CL.z0 - 0.5 && z < CL.z1 + 0.5;
-    const half = 2;
+    const inClearing = (x: number, z: number) => [CL, CL2].some((c) => !!c && x > c.x0 - 0.5 && x < c.x1 + 0.5 && z > c.z0 - 0.5 && z < c.z1 + 0.5);
     let n = 0;
-    for (let t = 1; t <= snowEnd; t += 1.3) {
+    // (the canes ≈ 1.6 m along × 1.5 m across, out to 7.5 m from the road's edge: the terrain coder's own bamboo walls the
+    // road beyond; the leg's decor stays inside its budget on the ≈ 135 m road)
+    for (let t = 1; t <= snowEnd; t += F.cane.along) {
       const q = chainAt(ch, t);
       const L = lat(q.yaw);
-      const narrow = F.narrow.some(([a, b]) => t >= a && t <= b);
+      const narrow = narrows.some(([a, b]) => t >= Math.min(a, b) && t <= Math.max(a, b));
+      const half = narrow ? 1.25 : 2;
       for (const side of [1, -1])
-        for (let off = half + (narrow ? 0.25 : 0.8); off <= half + 12; off += 1.3) {
+        for (let off = half + (narrow ? 0.25 : 0.8); off <= half + F.cane.depth; off += F.cane.across) {
           const jx = ((Math.sin(t * 12.9898 + off * 78.233) * 43758.5453) % 1) * 0.5;
           const jz = ((Math.sin(t * 39.3468 + off * 11.135) * 24634.6345) % 1) * 0.5;
           const x = q.x + L.x * side * off + jx;
@@ -252,7 +258,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
         }
     }
     // thicket cells: ≥ 3 canes, clear of the road (centre ≥ the road's edge + 2.5) and the fight grounds; merged along x
-    const ok = [...cells.values()].filter((c) => c.n >= 3 && chainArc(ch, c.i * 4 + 2, c.j * 4 + 2).d >= half + 2.5 && !inFight(c.i * 4 + 2, c.j * 4 + 2) && !inClearing(c.i * 4 + 2, c.j * 4 + 2));
+    const ok = [...cells.values()].filter((c) => c.n >= 3 && ((a) => a.d >= (narrows.some(([p, q]) => a.s >= Math.min(p, q) && a.s <= Math.max(p, q)) ? 1.25 : 2) + 2.5)(chainArc(ch, c.i * 4 + 2, c.j * 4 + 2)) && !inFight(c.i * 4 + 2, c.j * 4 + 2) && !inClearing(c.i * 4 + 2, c.j * 4 + 2));
     const rows = new Map<number, number[]>();
     for (const c of ok) rows.set(c.j, [...(rows.get(c.j) ?? []), c.i]);
     for (const [j, is] of rows) {
@@ -316,7 +322,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
       P.out.zones.push({ kind: 'grass', box: box3(r.x0, g.min - 0.05, r.z0, r.x1, g.max + 1.2, r.z1), tag: 'snow-reeds' });
       for (let z = r.z0 + 0.8; z < r.z1; z += 1.6) P.decor('reeds', (r.x0 + r.x1) / 2, z, { scale: 1.3, tag: 'snow' });
     }
-    for (const [x, z] of [[3, 650], [24, 668], [40, 662]] as XZ[]) P.decor('lantern', x, z, { y: th(x, z) + 2.68, scale: 1.1, tag: 'village-lamp' });
+    for (const [x, z] of [[3, 650], [24, 668], [40, 662]] as XZ[]) P.decor('stoneLantern', x, z, { tag: 'village-lamp' }); // (standing at grade: the hanging lantern model has no post or bracket — the captain's review)
     // the watchtower archer: alone, on the tower's top, facing north-west over the village road and the climb
     const top = P.ridge(P.out.checks.buildings.find((b) => b.name === 'watchtower')!);
     P.out.squads.push({ key: 'tower', members: [{ kind: 'ninja', class: 'archer', pos: { x: top.x, y: top.y, z: top.z }, yaw: yawOf({ x: 26 - top.x, y: 0, z: 685 - top.z }), watch: [feet(th, 26, 675), feet(th, 24, 694)] }] });
