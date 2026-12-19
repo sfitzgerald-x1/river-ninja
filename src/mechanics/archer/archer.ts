@@ -91,11 +91,17 @@ function settleVolley(v: FortVolley): void {
   if (!ctx || v.settledAt === v.now) return;
   v.settledAt = v.now;
   let engaged = false;
-  for (const a of ctx.actors) if (isBossActor(a) && a.alive() && [...v.members].some((m) => m.fortIdIs(a.bossInfo().fortId)) && a.bossInfo().engaged) engaged = true;
+  let living = false;
+  for (const a of ctx.actors)
+    if (isBossActor(a) && a.alive() && [...v.members].some((m) => m.fortIdIs(a.bossInfo().fortId))) {
+      living = true;
+      if (a.bossInfo().engaged) engaged = true;
+    }
   // (the boss's events record the edges as they happen; the scan — his state final for the step — catches an engagement
   // that came before the record listened, and a fight that ended without an event, e.g. his death)
   if (engaged && !v.engaged) volleyEngaged(v, null); // (not heard: no snapshot — never his live, possibly hidden, position)
-  else if (!engaged && v.engaged) volleyCleared(v);
+  else if (!engaged && v.engaged) volleyCleared(v, !living);
+  if (!living) v.lastAt = -Infinity; // (he is dead or gone: the gap goes with him)
   if (engaged && v.reconciled !== v.engageId) {
     v.reconciled = v.engageId;
     let keep: ArcherActor | null = null;
@@ -132,10 +138,12 @@ function volleyEngaged(v: FortVolley, player: { pos: Vec3; alive(): boolean } | 
   v.engageId++;
   v.snapshot = player && player.alive() ? { ...player.pos } : null;
 }
-/** The fight is over (he died, disengaged or reset): the record is cleared; the next engagement starts clean. */
-function volleyCleared(v: FortVolley): void {
+/** The fight is over (he disengaged, reset or died): the queue and the draw owner are cleared. THE GAP IS THE FORT's: the
+ *  last release (made while he was engaged) is kept across a living boss's disengage / reset, and dropped only once he is
+ *  dead (the posts then behave as on main). */
+function volleyCleared(v: FortVolley, dead = false): void {
   v.engaged = false;
-  v.lastAt = -Infinity;
+  if (dead) v.lastAt = -Infinity;
   v.lastBy = null;
   v.turn.clear();
   v.queue.clear();
