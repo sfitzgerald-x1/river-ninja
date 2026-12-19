@@ -1,4 +1,4 @@
-import type { GameEvents, Hud, HudView, ScreenProjector } from '../core/contract';
+import type { AbilityId, GameEvents, Hud, HudView, ScreenProjector } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import type { EventBus } from '../core/events';
 import { clamp } from '../core/math';
@@ -11,6 +11,7 @@ import { Danger } from './danger';
 import { ABILITY_ORDER, BOSS_ORDER } from '../core/contract';
 import { RunInk, results } from './run';
 import { dye } from './crest';
+import { PowerCard } from './powercard';
 
 type Ctx = CanvasRenderingContext2D;
 const ratio = (a: number, b: number) => b > 0 ? clamp(a / b, 0, 1) : 0;
@@ -151,6 +152,12 @@ function defeated(c: Ctx, width: number, height: number) {
   c.restore();
 }
 
+function reviewFlag(): AbilityId | undefined {
+  if (typeof location === 'undefined') return undefined;
+  const id = new URLSearchParams(location.search).get('powercard');
+  return id === 'berserk' || id === 'fire' || id === 'phase' ? id : undefined;
+}
+
 export class InkHud implements Hud {
   readonly drawsRun = true;
   private view: HudView | null = null;
@@ -176,6 +183,10 @@ export class InkHud implements Hud {
   private conceal = 0;
   private wash?: CanvasGradient;
   private danger = new Danger();
+  /** The card shown when a power is claimed (and on `?powercard=` for review). */
+  readonly card = new PowerCard();
+  /** `?powercard=berserk|fire|phase` on the game page: show that card at once (for review). */
+  private review = reviewFlag();
   private run = new RunInk();
   private cues: CueQueue;
   constructor(storageKey?: string) { this.cues = new CueQueue(storageKey); }
@@ -193,6 +204,7 @@ export class InkHud implements Hud {
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.off = [
       ...this.cues.attach(bus),
+      ...this.card.attach(bus),
       bus.on('bossEngaged', e => {
         this.bossActor = e.enemyId; this.phase = 1; this.phaseTime = 0;
         if (e.boss) this.run.introduce(BOSS_ORDER.indexOf(e.boss), e.name, e.enemyId);
@@ -242,6 +254,8 @@ export class InkHud implements Hud {
     }
     this.danger.update(dt, hud);
     this.cues.update(dt, hud);
+    if (this.review !== undefined) { this.card.force(this.review); this.review = undefined; }
+    this.card.update(dt, hud);
   }
 
   draw(c: Ctx, width: number, height: number, time: number, project: ScreenProjector) {
@@ -284,6 +298,7 @@ export class InkHud implements Hud {
     if (v.hidden) stealth(c);
     c.restore();
     this.run.draw(c, width, height, scale, v.run?.time, v.run?.kills, v.abilities, v.hidden, v.run?.deaths);
+    this.card.draw(c, width, height);
     if (v.lockOn && (this.lockTarget === null || !this.portals.multiple(this.lockTarget))) {
       const p = project(v.lockOn);
       if (p.visible) {

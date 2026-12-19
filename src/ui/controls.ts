@@ -31,10 +31,10 @@ function lesson(id: ControlCue, v: HudView): Label {
 }
 const serif = '"Iowan Old Style", Georgia, serif';
 const face = `bold 17px ${serif}`;
-const keyWidth = (text: string) => Math.max(32, text.length * 9.6 + 17);
+export const keyWidth = (text: string) => Math.max(32, text.length * 9.6 + 17);
 
 /** A slightly skewed, open-corner ink key with one dry lower edge. */
-function keycap(c: Ctx, key: string) {
+export function keycap(c: Ctx, key: string) {
   const w = keyWidth(key);
   c.save(); c.lineJoin = 'round'; c.lineWidth = 3.5; c.strokeStyle = P.paper; c.fillStyle = P.ink;
   c.beginPath(); c.moveTo(2, -13); c.lineTo(w - 2, -14); c.lineTo(w, -10); c.lineTo(w - 1, 12);
