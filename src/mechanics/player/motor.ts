@@ -904,9 +904,10 @@ export class Motor implements MotorView {
           this.vel.z = (tz / travel) * sp;
         }
         if (this.skimming) {
-          // an assassination snap ends a water run (no instant re-skim)
+          // an assassination snap ends a water run (no instant re-skim) — and a rising entry with it (W-ENTRY)
           this.skimming = false;
           this.skimSpent = true;
+          this.skimRising = false;
         }
       }
     }

@@ -285,3 +285,114 @@ describe('v5.3: an airborne step keeps the coyote window', () => {
       expect(done).toBe(true);
     });
 });
+
+// DOCUMENTED, ACCEPTED (the lead, review of v5.3): the "covered launch". Keeping the coyote window through an air step
+// lets a step carry him out from under an overhanging ceiling and then take the ground jump + the double: a deck 3.5 m
+// up whose ceiling (1.78 m clear) reaches 4 m past its edge; a ledge 5.9 m above the deck at 16 m. Main cannot (its
+// coyote expires under the roof). It stays inside the measured Phase tables (launch + 6.7 m at most; lipPhase 6.11 m at
+// 15 m): the landing is asserted no higher than launch + 6.7 m. (The reviewer's roof.cjs / coyote.cjs fly().)
+describe('v5.3 documented: the covered launch (an air step out from under a ceiling keeps the coyote jump)', () => {
+  function fly(steps: number[]) {
+    const h = 3.5;
+    const rise = 5.9;
+    const gap = 16;
+    const { combat } = createCombatKit();
+    const s = [P(7, -5, -1, -18, 5, h, 0), P(8, -5, -1, gap, 5, h + rise, gap + 20), P(9, -40, h + 1.78, -60, 40, h + 10, 4)];
+    const r = rig({ x: 0, y: h, z: -14 }, { combat, settle: 3, level: (l) => { flatLevel(s)(l); l.bounds = box3(-50, -15, -60, 50, 80, 80); } });
+    (r.p as unknown as { grantAbility(id: string): void }).grantAbility('phase');
+    const m = r.p.body as unknown as M & { lastJump: string | null };
+    let prev: Action[] = [];
+    let left = -1;
+    let peak = 0;
+    let ok = false;
+    let landY = -Infinity;
+    for (let i = 0; i < 300; i++) {
+      if (left < 0 && m.mode === 'air') left = i;
+      const t = left < 0 ? -1 : i - left;
+      const ask = steps.includes(t);
+      const j = (left >= 0 && (t === 0 || t === 24)) || m.mode === 'ledgeHang';
+      const down: Action[] = ['forward', 'sprint', ...(j || (r.p.vel.y > 0 && prev.includes('jump') && t !== 23) ? (['jump'] as Action[]) : []), ...(ask ? (['ability3'] as Action[]) : [])];
+      const pressed = down.filter((k) => !prev.includes(k));
+      const released = prev.filter((k) => !down.includes(k));
+      r.step({ down, pressed, released });
+      prev = down;
+      if (left < 0) continue;
+      peak = Math.max(peak, r.p.pos.y - h);
+      if (m.grounded && r.p.pos.z > gap + 0.1 && Math.abs(r.p.pos.y - h - rise) < 0.05) {
+        ok = true;
+        landY = r.p.pos.y;
+        break;
+      }
+      if ((r.p.pos.y < h - 2.25 && r.p.pos.z < gap - 1) || (m.grounded && r.p.pos.y < h - 0.4)) break;
+    }
+    return { ok, peak, landY };
+  }
+  it('F + Space on the first air tick under the roof: he lands on the 5.9 m ledge at 16 m — within launch + 6.7 m', () => {
+    const a = fly([0]);
+    expect(a.ok).toBe(true);
+    expect(a.landY - 3.5).toBeLessThanOrEqual(6.7);
+    expect(a.peak).toBeLessThanOrEqual(6.7);
+  });
+  it('the control without the step: the roof stops the ground jump — no ledge', () => {
+    expect(fly([]).ok).toBe(false);
+  });
+});
+
+// The free Phase steps × the water-run entry (W-ENTRY bc41211): (A) a step taken during a RISING entry ends the run
+// (as any snap does) and adds no height — he swims on from the step's end; (B) a ground step that ends in ≤ 0.8 m of
+// water does not authorise a deep entry: the tick before was not dry ground — he wades (the wading cap keeps him under
+// skimMinSpeed).
+describe('v5.3 × W-ENTRY: a Phase step and the water-run entry', () => {
+  const waterLevel = (fn: (x: number, z: number) => number, rivers: River[]) => (l: Level) => {
+    l.terrain = terrainFromFn(-40, -40, 0.25, 321, 401, fn);
+    l.rivers = rivers;
+    l.zones = [];
+    l.solids = [];
+    l.checkpoints = [];
+    l.spawns.enemies = [];
+    l.forts = [];
+    l.decor = [];
+  };
+  function stepIn(level: (l: Level) => void, y: number, when: (m: M & { skimRising: boolean }, z: number) => boolean) {
+    const { combat } = createCombatKit();
+    const r = rig({ x: 0, y, z: -6 }, { yaw: 0, combat, level });
+    (r.p as unknown as { grantAbility(id: string): void }).grantAbility('phase');
+    const m = r.p.body as unknown as M & { skimRising: boolean; wading: boolean };
+    let at = -1;
+    let yBefore = 0;
+    let surface = 0;
+    let after: { snap?: string; mode: string; skimming: boolean; y: number } | null = null;
+    let laterRun = false;
+    let maxY = -Infinity;
+    for (let t = 0; t < 120; t++) {
+      const press = at < 0 && when(m, r.p.pos.z);
+      if (press) {
+        at = t;
+        yBefore = r.p.pos.y;
+        surface = r.sim.physics.waterAt(r.p.pos.x, r.p.pos.z)?.surfaceY ?? 0;
+      }
+      r.step({ yaw: 0, down: press ? ['forward', 'sprint', 'ability3'] : ['forward', 'sprint'], pressed: press ? ['ability3'] : [] });
+      if (press) after = { snap: m.snapResult, mode: m.mode, skimming: m.skimming, y: r.p.pos.y };
+      if (at >= 0 && t > at) {
+        laterRun ||= m.skimming;
+        maxY = Math.max(maxY, r.p.pos.y);
+      }
+    }
+    return { at, yBefore, surface, after: after!, laterRun, maxY };
+  }
+  it('(A) a step out of a rising entry (0.7 m standing water, deep beyond): applied, the run ends, no height added — he swims', () => {
+    const a = stepIn(waterLevel((_x, z) => (z < 3 ? -0.7 : z < 40 ? -2 : -0.7), [band(0, 40, 0)]), -0.7, (m) => m.skimming && m.skimRising);
+    expect(a.at).toBeGreaterThan(0);
+    expect(a.after.snap).toBe('applied');
+    expect(a.after.skimming).toBe(false);
+    expect(a.after.mode).toBe('swim');
+    expect(a.after.y).toBeLessThanOrEqual(a.yBefore + 1e-9);
+    expect(a.laterRun).toBe(false);
+    expect(a.maxY).toBeLessThan(a.surface);
+  });
+  it('(B) a ground step ending in 0.5 m of water, then a sprint: he wades — no run from the bed', () => {
+    const b = stepIn(waterLevel((_x, z) => (z < 2 ? 0 : -0.5), [band(2, 40, 0)]), 0, (_m, z) => z > -3.5);
+    expect(b.after.snap).toBe('applied');
+    expect(b.laterRun).toBe(false);
+  });
+});

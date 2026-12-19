@@ -7,53 +7,25 @@ import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
 import { EVADED, Health, NO_HIT, type HitResultEx } from '../shared/damage';
-import { isBossActor } from '../shared/enemy';
 import { concealment, movementNoise, type PlayerCamera, type StealthProfile } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
-import * as TUNING from '../shared/tuning';
-import { MOVE, PLAYER, PLAYER_ID, STEALTH, STEEP } from '../shared/tuning';
+import { anyEngaged } from '../shared/engagement';
+import { MOVE, PLAYER, PLAYER_ID, REWARD, STEALTH, STEEP } from '../shared/tuning';
 import { Motor } from './motor';
 
 /**
  * HEALTH (user: "Yes, no regen during fights" · "healing over time should be very slow, as to encourage killing
- * stealthily for health"): shared REWARD.regenOnlyUnengaged / regen.delay / regen.interval / checkpointHeals, read with
- * these defaults until the REWARD block is on main. Tests may override (the regression against main's numbers).
+ * stealthily for health"): shared REWARD.regenOnlyUnengaged / regen.delay / regen.interval / checkpointHeals, and the
+ * engagement rule is shared `anyEngaged` (a boss by its fight state at any distance; any other hostile aware within
+ * REWARD.regen.engageRadius). Tests may override these (the regression against main's numbers).
  */
-const REWARD_KEYS = (TUNING as { REWARD?: { regenOnlyUnengaged?: boolean; regen?: { delay?: number; interval?: number; engageRadius?: number }; checkpointHeals?: boolean } }).REWARD;
 export const HEALTH_RULES = {
-  regenOnlyUnengaged: REWARD_KEYS?.regenOnlyUnengaged ?? true,
-  regenDelay: REWARD_KEYS?.regen?.delay ?? 15,
-  regenInterval: REWARD_KEYS?.regen?.interval ?? 60,
-  /** m, in plan: an ordinary hostile counts as engaged only within this of the player (bosses: at any distance). */
-  engageRadius: REWARD_KEYS?.regen?.engageRadius ?? 60,
-  checkpointHeals: REWARD_KEYS?.checkpointHeals ?? false,
+  regenOnlyUnengaged: REWARD.regenOnlyUnengaged,
+  regenDelay: REWARD.regen.delay,
+  regenInterval: REWARD.regen.interval,
+  checkpointHeals: REWARD.checkpointHeals,
 };
-/**
- * Is any living hostile ENGAGED with the player? The SAME rule as shared `anyEngaged` (engagement.ts @ 6770d55 — not on
- * main yet; switch to that import once it is): a BOSS counts by its own fight state, `bossInfo().engaged`, at any
- * distance, and by nothing else (a boss reports 'alert' while it waits at its post after a disengage or a stand-down,
- * which must not stop regeneration for the rest of the run; one that has LOST an invisible player is still engaged);
- * every other hostile counts while it publishes `awareness()` other than 'unaware' AND stands within
- * REWARD.regen.engageRadius (in plan) of the player. Actors without `awareness()` never count; a dummy that reports one
- * does.
- */
-function engaged(ctx: SimContext, player: { faction: string; pos: Vec3 }): boolean {
-  const r2 = HEALTH_RULES.engageRadius * HEALTH_RULES.engageRadius;
-  for (const a of ctx.actors) {
-    if ((a as unknown) === player || a.faction === player.faction || !a.alive()) continue;
-    if (isBossActor(a)) {
-      if (a.bossInfo().engaged) return true;
-      continue;
-    }
-    const dx = a.pos.x - player.pos.x;
-    const dz = a.pos.z - player.pos.z;
-    if (dx * dx + dz * dz > r2) continue;
-    const aw = (a as { awareness?: () => string }).awareness;
-    if (typeof aw === 'function' && aw.call(a) !== 'unaware') return true;
-  }
-  return false;
-}
 
 /** On release from a spawn-in, an overlapping body moves the player up to this far (m) to the nearest free spot. */
 /** createPlayer's options: the shared PlayerOptions plus `autoRespawn` (default true). */
@@ -768,7 +740,7 @@ export class Player implements PlayerActor {
     }
     // (the engagement scan runs only while a pip could come — not at full HP)
     if (R.regenOnlyUnengaged) {
-      if (engaged(ctx, this)) {
+      if (anyEngaged(ctx, this)) {
         this.unengagedT = 0;
         this.regenT = 0;
         return;
