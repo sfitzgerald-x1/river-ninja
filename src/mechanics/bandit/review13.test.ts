@@ -84,8 +84,7 @@ describe('K8b.1: the step-in respects living bodies and is the tell\'s only trav
     expect(swiped).toBe(true);
   });
   it('a natural approach: walking in at 4 m, the flurry begins — from the tell to the first swipe he travels ≤ the 1.2 m step-in budget (no approach velocity carried in)', () => {
-    // (from 5.5 m since his run: from 7 m he now picks his chop before he is in)
-    const w = setupReal([{ id: 900, kind: 'shogun', boss: 'banditKing', pos: at(0, 0, 5.5), yaw: Math.PI, groupId: 9 }], at(0, 0, 0), flatLevel(), 0, { henchmen: false });
+    const w = setupReal([{ id: 900, kind: 'shogun', boss: 'banditKing', pos: at(0, 0, 7), yaw: Math.PI, groupId: 9 }], at(0, 0, 0), flatLevel(), 0, { henchmen: false });
     const k = w.king();
     const god = () => ((w.player as unknown as { health: { invuln: number } }).health.invuln = 1);
     // engaged and walking in: start the flurry the moment he is 4 m out at walking speed
@@ -94,9 +93,7 @@ describe('K8b.1: the step-in respects living bodies and is the tell\'s only trav
       w.step();
       god();
       const speed = Math.hypot((k as unknown as { vel: { x: number; z: number } }).vel.x, (k as unknown as { vel: { x: number; z: number } }).vel.z);
-      // (since the King's run, 2026-12-19: he comes in at 9 m/s and would pick his own attack inside 4 m — the flurry is
-      // started as he crosses 4.5 m, at his run: still no approach velocity may be carried into the tell)
-      if (k.currentState() === 'approach' && distXZ(k.pos, w.player.pos) <= 4.5 && speed > 2) started = k.debugStartAttack('flurry', w.ctx());
+      if (k.currentState() === 'approach' && distXZ(k.pos, w.player.pos) <= 4 && speed > 2) started = k.debugStartAttack('flurry', w.ctx());
     }
     expect(started).toBe(true);
     const from = { x: k.pos.x, z: k.pos.z };

@@ -103,10 +103,10 @@ function straightApproach(legacy: boolean, dist: number) {
 }
 
 describe('the King closes like a big man chasing you', () => {
-  it('a straight approach from 13 m: beyond runFrom + 1 m he reaches his run (today: his walk) before he picks his attack', () => {
-    const before = straightApproach(true, 13);
-    const after = straightApproach(false, 13);
-    console.log(`[review33] straight approach from 13 m: before peak ${before.peak.toFixed(2)} m/s over ${before.secs.toFixed(2)} s; after ${after.peak.toFixed(2)} m/s over ${after.secs.toFixed(2)} s`);
+  it('a straight approach from 16 m: beyond runFrom + 1 m he reaches his run (today: his walk) before he picks his attack', () => {
+    const before = straightApproach(true, 16);
+    const after = straightApproach(false, 16);
+    console.log(`[review33] straight approach from 16 m: before peak ${before.peak.toFixed(2)} m/s over ${before.secs.toFixed(2)} s; after ${after.peak.toFixed(2)} m/s over ${after.secs.toFixed(2)} s`);
     expect(before.peak).toBeLessThanOrEqual(BANDIT_KING.walkSpeed + 0.05);
     expect(after.peak).toBeGreaterThanOrEqual(0.95 * BANDIT_KING.pursuit.runSpeed);
   });
@@ -125,31 +125,34 @@ describe('the King closes like a big man chasing you', () => {
     expect(after.yawMatches).toBe(true); // the view's yaw is his body yaw
   });
 
-  it('the gait has hysteresis: a player hovering round 4 m makes no more than 2 run / walk changes a second', () => {
+  it('the gait has hysteresis: a player hovering round the run threshold (7.5 m) makes no flicker — every gait keeps at least gaitMin, ≤ 2 changes a second', () => {
     const w = setup([kingSpawn()], at(0, 0, 0), ascentCampLevel(), Math.PI, { henchmen: false });
     const k = w.king();
     w.run(0.1);
     k.notice(w.ctx(), w.player.pos, 'hit');
-    let changes = 0;
+    const changesAt: number[] = [];
     let last = '';
-    let secs = 0;
     w.run(8, undefined, () => {
-      // the player keeps himself 3.2–4.8 m from the King, swinging in and out at 1.5 Hz
-      const want = 4 + 0.8 * Math.sin(2 * Math.PI * 1.5 * w.sim.time);
+      // the player keeps himself 6.7–8.3 m from the King, swinging in and out at 1.5 Hz
+      const want = KING_AI.runFrom + 0.8 * Math.sin(2 * Math.PI * 1.5 * w.sim.time);
       const dx = w.player.pos.x - k.pos.x;
       const dz = w.player.pos.z - k.pos.z;
       const d = Math.hypot(dx, dz) || 1;
       w.player.pos.x = k.pos.x + (dx / d) * want;
       w.player.pos.z = k.pos.z + (dz / d) * want;
       w.player.health.hp = w.player.health.max;
-      if (k.currentState() !== 'approach') return;
-      secs += FIXED_DT;
+      if (k.currentState() !== 'approach') {
+        last = '';
+        return;
+      }
       const a = k.view().anim;
-      if ((a === 'run' && last === 'walk') || (a === 'walk' && last === 'run')) changes++;
+      if ((a === 'run' && last === 'walk') || (a === 'walk' && last === 'run')) changesAt.push(w.sim.time);
       last = a;
     });
-    console.log(`[review33] hover at 4 m: ${changes} gait changes over ${secs.toFixed(2)} s of approach`);
-    expect(changes / Math.max(1, secs)).toBeLessThanOrEqual(2);
+    const gaps = changesAt.slice(1).map((t, i) => t - changesAt[i]);
+    console.log(`[review33] hover at ${KING_AI.runFrom} m: ${changesAt.length} gait changes in 8 s; shortest gap ${gaps.length ? Math.min(...gaps).toFixed(2) : '–'} s`);
+    expect(changesAt.length / 8).toBeLessThanOrEqual(2);
+    for (const g of gaps) expect(g).toBeGreaterThanOrEqual(KING_AI.gaitMin - 1e-6);
   });
 
   it('a tell begun from his run starts planted (no carried slide) and covers what the pre-change King covers from standing', () => {

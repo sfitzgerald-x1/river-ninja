@@ -86,10 +86,13 @@ export const KING_AI = {
   // body turns onto his travel at moveTurnRate (a 90° change of direction in ≈ 0.13 s: no sideways slide), standing he
   // turns onto the player at BANDIT_KING.turnRate as before; the view says 'run' above runAnimAbove. Tell, retell and
   // opening turn rates are untouched. KING_TEST.legacyCamp keeps the old walk (the regression's 28 / 40).
-  runFrom: 4, // m to the target (nominal; with hysteresis: he breaks into his run beyond runAbove, drops to his walk
-  // inside walkBelow, and keeps a gait at least gaitMin s — a player hovering at 4 m makes no run / walk flicker)
-  runAbove: 4.5,
-  walkBelow: 3.5,
+  runFrom: 7.5, // m to the target (nominal; with hysteresis: he breaks into his run beyond runAbove, drops to his walk
+  // inside walkBelow, and keeps a gait at least gaitMin s — a player hovering at the threshold makes no flicker).
+  // 8 / 7 m (the lead's ruling 743d3900, bench decent 40): a run from 4.5 m reached the player before he chose his
+  // charge (charges 7.9 → 3.5 a fight, wall stuns 4.8 → 2.4: decent 26 → 18 of 40); from 8 m he keeps his charge range
+  // and his wall stuns (28 of 40). The charge-priority + longer-run-in-tell variants missed (22 and 16 of 40).
+  runAbove: 8,
+  walkBelow: 7,
   gaitMin: 0.3, // s
   moveTurnRate: 12, // rad/s
   runAnimAbove: 5, // m/s
