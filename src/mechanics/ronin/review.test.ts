@@ -11,7 +11,7 @@ import { teleportLockRecord } from '../phantom';
 import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { RONIN } from '../shared/tuning';
-import { H, R, RONIN_AI, type HollowRonin } from './ronin';
+import { H, R, RONIN_AI, RONIN_HP, type HollowRonin } from './ronin';
 import { at, engage, graveyard, GROUP, RONIN_ID, roninSpawns, setup, solid, type World } from './testkit';
 
 const steps = (s: number) => Math.round(s / FIXED_DT);
@@ -90,7 +90,7 @@ describe('B2: the one reset', () => {
     Object.assign(w.player.pos, { x: 0, y: 0, z: -3 });
     w.run(1.5);
     expect(w.events('bossEngaged').length).toBe(2);
-    expect(r.hp()).toBe(RONIN.hp);
+    expect(r.hp()).toBe(RONIN_HP);
     expect(r.bossInfo().phase).toBe(1);
   });
   it('the player killed just as the feint portals open: every portal closed, one bossDisengaged, presence 1', () => {
@@ -211,7 +211,7 @@ describe('S1 / S2 / S3', () => {
       w.step();
       if (r.debug().state === 'evade') expect(hit(w, r, { damage: 10, poise: 10 }).applied).toBe(false);
     }
-    expect(r.hp()).toBe(RONIN.hp);
+    expect(r.hp()).toBe(RONIN_HP);
     expect(r.poise).toBe(RONIN.poise);
     until(w, () => r.debug().state !== 'evade', 1);
     expect(r.debug().exposedT).toBeCloseTo(RONIN.exposed, 6); // the window opens AT arrival
