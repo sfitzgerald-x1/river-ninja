@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { Heightfield } from '../../core/terrain';
 import { riverSample } from '../../core/physics';
 import { buildAscent } from '../../world';
+import { jointConflicts } from '../../poc/world-art/surfaceJoints';
 import { Forms } from './forms';
 import { SwingGate } from './gate';
 import { InkWorldRenderer } from './index';
@@ -17,6 +18,10 @@ vi.mock('./pigment',async original=>({
 const level=buildAscent(1),site=tollCrossing(level)!;
 const deck=site.bridge.box, walls=level.solids.filter(s=>s.group===101 && s.tag==='palisade');
 const gates=level.forts.find(f=>f.id===1)!.entrances;
+
+it('has no competing coplanar pigment on A1 decks and representative world joints (seed 1)',()=>{
+  expect(jointConflicts(level).slice(0,5)).toEqual([]);
+});
 
 it('keeps one plank surface ahead of its dark backing on all four sides of the kick decks and low crates',()=>{
   const crates=level.solids.filter(s=>s.group===101&&s.tag==='crate');
