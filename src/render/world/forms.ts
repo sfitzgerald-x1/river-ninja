@@ -5,6 +5,7 @@ import { WalkingPaths } from './paths';
 import { boxesOverlap, Rng, type Box3 } from '../../core/math';
 import { boulder, cutRock, forestRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
+import { shrineStage, stele } from './sunken';
 import { boards, TollKit } from './toll';
 import { portalPosts } from './portal';
 import { scarpRock, type Scarp } from './escarpment';
@@ -44,6 +45,8 @@ const cutWall = (s:Solid) => s.group===9101 && s.tag==='runnable' && s.material=
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
 const finishes = new Map([[winterBank, 35], [forestBank, 34], [weatheredBank, 33], [bankStone, 32], [cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of [...planking,...boards]) finishes.set(color, 8);
+const shrineRock='#89939b';
+finishes.set(shrineRock,36);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
  * duplicating box corners for hard normals. These immutable templates never reach the GPU. */
@@ -186,6 +189,8 @@ function capShard(points:number[],first:number,field:Heightfield,x:number,z:numb
  * object transforms or thousands of separate draws for battens, rafters and roof tiles. */
 export class Forms extends TollKit {
   private plasterRun = false;
+  // The original Ascent plinth shares its tag and group but has no terraces.
+  sunkenCourt = false;
   gateOpenings:Box3[]=[];
   private colors: number[] = [];
 
@@ -535,6 +540,32 @@ export class Forms extends TollKit {
     }
     this.plasterRun=false;
     if (built) return;
+    if(s.group===103 && s.material==='stone') {
+      if(s.tag==='ronin-terrace'||s.tag==='ronin-stair'||(s.tag==='plinth'&&this.sunkenCourt)) {
+        for(const g of shrineStage(s,w,h,d)) {
+          this.add(g,'#626962',0,0,0,1,1,1);g.dispose();
+        }
+        return;
+      }
+      if(s.tag==='ronin-rock') {
+        const g=stele(w,h,d);
+        this.add(g,shrineRock,0,0,0,1,1,1);g.dispose();
+        return;
+      }
+      if(s.tag==='torii-beam') {
+        // Fallen crossbar: split lacquer, iron clamps, a worn gilt edge.
+        // Each band owns a slice, including the walkable top.
+        const rise=Math.min(.72,h*.48),base=h-rise;
+        this.box('#465050',0,base*.5,0,w,base,d);
+        this.box(ink,0,base+.04,0,w,.08,d);
+        const bands:[number,string][]=[[0,ink],[.04,cedar],[.17,ink],[.18,'#c59454'],[.19,ink],[.215,cedar],[.785,ink],[.81,'#c59454'],[.82,ink],[.83,cedar],[.96,ink]];
+        for(const [i,[a,c]] of bands.entries()) {
+          const b=bands[i+1]?.[0]??1;
+          this.box(c,(a+b-1)*w/2,h-(rise-.08)/2,0,(b-a)*w,rise-.08,d);
+        }
+        return;
+      }
+    }
     // Only shallow river treads have room for a flared, submerged apron.
     // Deep landings and narrow slots keep the vertical contact profile.
     const ford=s.leg===2 && w<=1.25 && d<=1.25 && h>.38 && h<1.7;
