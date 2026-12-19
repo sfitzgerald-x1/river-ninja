@@ -25,6 +25,20 @@ const labels: Record<Button, string> = {
 const offsets = Array.from({ length: 101 }, (_, i) => String(i));
 
 /** Attach to the full-screen game canvas, leaving menus, mouse and keyboard alone. */
+/** The live layer and its ability buttons (for flashDenied); none while no touch layer exists. */
+let deniedKeys: HTMLButtonElement[] | null = null;
+let deniedLayer: HTMLElement | null = null;
+/** A refused ability press (`abilityDenied`): a short "no" on that power's button (a shake, its ink washed grey, a red
+ *  strike), 0.3 s. A repeat restarts it; a hidden or locked button, or a hidden layer, never shows it (the padlock
+ *  says why). The class goes when its animation ends, or at once if the button locks or hides. */
+export function flashDenied(index: number) {
+  const key = deniedKeys?.[index];
+  if (!key || key.hidden || deniedLayer?.hidden || key.classList.contains('locked')) return;
+  key.classList.remove('denied');
+  void key.offsetWidth; // restart the animation, not stack it
+  key.classList.add('denied');
+}
+
 export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opts: { sensitivity?: number } = {}): TouchControls {
   const events = new AbortController();
   const { signal } = events;
@@ -41,6 +55,10 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   const keys = {} as Record<Button, HTMLButtonElement>;
   for (const b of buttons) keys[b] = layer.querySelector(`[data-action="${b}"]`)!;
   const hints = new CombatHints(keys.throw);
+  const myKeys = abilityButtons.map((b) => keys[b]);
+  deniedKeys = myKeys; deniedLayer = layer;
+  const clearDenied = () => { for (const k of myKeys) k.classList.remove('denied'); };
+  for (const k of myKeys) k.addEventListener('animationend', (e) => { if (e.animationName === 'rn-denied') k.classList.remove('denied'); }, { signal });
   const whyTimers = new Map<HTMLElement, number>();
   const tellLocked = (button: HTMLElement) => {
     // The note sits to the button's left: its whole panel (padding included) wraps within the room there, keeping a
@@ -75,7 +93,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         }
         const lock = !!ability; // no ability view at all: no button
         if (lock !== sealed || key.hidden === lock) {
-          sealed = lock; key.hidden = !lock; key.classList.toggle('locked', lock);
+          sealed = lock; key.hidden = !lock; key.classList.toggle('locked', lock); key.classList.remove('denied');
           if (lock) { key.setAttribute('aria-disabled', 'true'); key.setAttribute('aria-label', lockedLabel); disabled = true; charges = -1; }
         }
         return;
@@ -185,8 +203,11 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         if (target !== canvas && !layer.contains(button)) continue;
         // A power not won yet: say how to earn it (for a moment), and eat the tap.
         if (button?.classList.contains('locked')) { tellLocked(button); continue; }
-        // Consume spent seals rather than letting the tap fall through as a sword swipe.
-        if (button?.hidden || button?.getAttribute('aria-disabled') === 'true') continue;
+        // Consume spent seals rather than letting the tap fall through as a sword swipe. A won power that is spent (no
+        // charge, or cooling down) still takes the press as ITSELF, never melee: combat refuses it (abilityDenied), so
+        // the dial and the button say "no" as the desktop key does.
+        if (button?.hidden) continue;
+        if (button?.getAttribute('aria-disabled') === 'true' && !button.classList.contains('ability')) continue;
         const role = button?.dataset.action as Button | undefined;
         if (role === 'throw' || role === 'heavy') hints.used(role);
         gestures.start(id, x, y, role ?? (x < window.innerWidth / 2 ? 'stick' : 'look'));
@@ -233,6 +254,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         ended = finished;
         reset();
         layer.hidden = !active || hide;
+        if (layer.hidden) clearDenied();
       }
       if (!active || hide) return;
       for (const update of abilities) update(hud.abilities);
@@ -248,6 +270,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
       }
     },
     dispose() {
+      if (deniedKeys === myKeys) { deniedKeys = null; deniedLayer = null; }
       events.abort();
       gestures.reset();
       layer.remove(); pause.remove();
