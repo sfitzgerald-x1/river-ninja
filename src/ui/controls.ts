@@ -85,10 +85,15 @@ export function drawCues(c: Ctx, w: number, h: number, q: CueQueue, v: HudView) 
   const narrowBoss = v.boss && w / scale < 1040;
   const y = h - lift * scale - (narrowBoss ? 46 : 0);
   // The opportunity stays actionable even after the matching lesson retires.
-  if (v.prompt) {
-    const verb = v.prompt.replace(/^\[?(?:(?:Left\s+)?Click|E|F(?:\s*\/\s*Click)?)\b\]?\s*[—:\-]?\s*/i, '');
+  // Finish is combat's own cue alone: a prompt string that says Finish, or an enemy's finishable flag, never shows it.
+  const finish = !!v.affordances?.includes('finish');
+  const verb = v.prompt?.replace(/^\[?(?:(?:Left\s+)?Click|E|F(?:\s*\/\s*Click)?)\b\]?\s*[—:\-]?\s*/i, '');
+  if (v.prompt && verb !== undefined && !/^finish\b/i.test(verb)) {
     const action: Label = /shrine|bell/i.test(verb) ? labels.shrine : [labels.assassinate[0], verb];
     caption(c, action, w / 2, y, scale * 0.91, 1);
+  } else if (finish) {
+    // Combat's own prompt (its 'finish' cue, never the enemy's view flag): shown every time, like Assassinate.
+    caption(c, labels.finish, w / 2, y, scale * 0.91, 1);
   } else if (q.current) caption(c, lesson(q.current, v), w / 2, y, scale, q.alpha);
   mouseHint(c, w, narrowBoss ? h - 89 : h, scale, q);
 }

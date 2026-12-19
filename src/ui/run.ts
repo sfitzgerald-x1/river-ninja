@@ -1,4 +1,4 @@
-import { ABILITY_ORDER, type AbilityId, type AbilityView, type RunResult, type RunView } from '../core/contract';
+import { ABILITY_ORDER, type AbilityId, type AbilityView, type GameEvents, type HudView, type RunResult, type RunView } from '../core/contract';
 import { PALETTE as P } from '../core/palette';
 import { clamp } from '../core/math';
 import { streak } from '../render/vfx/brush';
@@ -76,6 +76,12 @@ export function counter(c: Ctx, w: number, scale: number, time: string, kills: n
   }
   c.restore();
 }
+/** The run's best kill streak, on the end screens (none below a streak of 3, the first tier). */
+let bestFor = -1, bestText = '';
+const bestLabel = (best: number) => {
+  if (best !== bestFor) { bestFor = best; bestText = best >= 3 ? `   ·   best streak ${best}` : ''; }
+  return bestText;
+};
 /** "N deaths", the same words on the running HUD and the end screens. */
 export const deathsLabel = (n: number) => `${n} ${n === 1 ? 'death' : 'deaths'}`;
 
@@ -123,6 +129,45 @@ function slot(c: Ctx, index: number, skill: AbilityView) {
   c.strokeStyle = P.paper; c.strokeText(key, 0, 48); c.fillStyle = P.ink; c.fillText(key, 0, 48);
 }
 
+/**
+ * Ink Fire held to charge, round its dial: a ring in three arcs, one per level. Arcs below the level the release
+ * would cast are full; the current one fills with progress toward the next; the ring burns hotter (orange, then his
+ * scarf red at level 3) and pulses while R is held. Drawn round the dial only, clear of the shuriken row above.
+ */
+function charging(c: Ctx, f: NonNullable<HudView['fireCharge']>, time: number) {
+  // Over the top of the dial only (from lower left round to lower right), leaving its charge pips below clear.
+  const r = 24.5, top = Math.PI * 5 / 6, gap = 0.16, arc = Math.PI * 4 / 9;
+  const hot = f.level >= 3 ? P.scarfRed : '#ff8121', pulse = f.holding ? 0.78 + 0.22 * Math.sin(time * 9) : 1;
+  c.save(); c.lineCap = 'round';
+  for (let j = 0; j < 3; j++) {
+    const a0 = top + j * arc + gap / 2, span = arc - gap;
+    const fill = j < f.level - 1 ? 1 : j === f.level - 1 ? clamp(f.progress, 0, 1) : 0;
+    c.strokeStyle = P.ink; c.lineWidth = 6.5; c.globalAlpha = 0.4;
+    c.beginPath(); c.arc(0, 0, r, a0, a0 + span); c.stroke();
+    c.globalAlpha = 1;
+    if (j < f.level) {
+      // A level reached: its arc inked whole, in the heat of that level.
+      c.strokeStyle = P.ink; c.lineWidth = 6.5; c.beginPath(); c.arc(0, 0, r, a0, a0 + span * Math.max(fill, j < f.level - 1 ? 1 : 0.08)); c.stroke();
+      c.globalAlpha = pulse; c.strokeStyle = hot; c.lineWidth = 3.4;
+      c.beginPath(); c.arc(0, 0, r, a0, a0 + span * Math.max(fill, j < f.level - 1 ? 1 : 0.08)); c.stroke();
+      c.globalAlpha = 1;
+    }
+  }
+  c.restore();
+}
+/** A kill's ink reaching this ability: a pale ink drop sweeping INSIDE its dial (its cooldown arcs run outside), and
+ *  the seconds it gained under the key. */
+function spillTick(c: Ctx, index: number, k: number, label: string) {
+  const top = -Math.PI / 2, sweep = Math.PI * 1.4 * Math.min(1, k * 2.2), fade = 1 - k * k;
+  c.save(); c.lineCap = 'round'; c.globalAlpha *= fade;
+  c.strokeStyle = P.ink; c.lineWidth = 5.5; c.beginPath(); c.arc(0, 0, 12.5, top, top + sweep); c.stroke();
+  c.strokeStyle = P.eyeWhite; c.lineWidth = 2.6; c.beginPath(); c.arc(0, 0, 12.5, top, top + sweep); c.stroke();
+  c.fillStyle = P.eyeWhite; c.beginPath(); c.arc(Math.cos(top + sweep) * 12.5, Math.sin(top + sweep) * 12.5, 2.6, 0, 7); c.fill();
+  c.textAlign = 'center'; c.font = `bold 12px ${type}`; c.lineWidth = 3; c.strokeStyle = P.paper;
+  c.strokeText(label, 0, 64 + 6 * k); c.fillStyle = P.ink; c.fillText(label, 0, 64 + 6 * k);
+  c.restore();
+}
+
 /** All temporal state is cosmetic. The game supplies elapsed run time and remaining
  * cooldowns, including during a pause, so no second game clock can drift here. */
 export class RunInk {
@@ -133,7 +178,19 @@ export class RunInk {
   private tick = -1;
   private label = '';
   private deaths?: number; private deathLabel?: string;
-  clear() { this.age = Infinity; this.introActor = undefined; this.lockAge = Infinity; }
+  clear() { this.age = Infinity; this.introActor = undefined; this.spillAge = 9; this.lockAge = Infinity; }
+  /** A kill's ink spill: the recharge it granted each ability, ticked on that ability's dial. */
+  private spillAge = 9;
+  private spillGain = [0, 0, 0];
+  private spillLabel = ['', '', ''];
+  spill(e: GameEvents['inkSpill']) {
+    for (let i = 0; i < ABILITY_ORDER.length; i++) {
+      const s = e[ABILITY_ORDER[i]];
+      this.spillGain[i] = s > 0 ? s : 0;
+      this.spillLabel[i] = s > 0 ? `+${s < 10 ? s.toFixed(1).replace(/\.0$/, '') : Math.round(s)}s` : '';
+    }
+    this.spillAge = 0;
+  }
   /** Locked-power cue: shown under that power's dial; a repeat press of the same key within LOCKED_GAP is ignored. */
   private lockAge = Infinity; private lockIndex = 0; private now = 0;
   private lockAt = [-Infinity, -Infinity, -Infinity];
@@ -151,8 +208,11 @@ export class RunInk {
   unlock(index: number) {
     this.age = 0; this.index = index; this.boss = ''; this.introActor = undefined;
   }
-  update(dt: number) { this.age += dt; this.lockAge += dt; this.now += dt; }
-  draw(c: Ctx, w: number, h: number, scale: number, elapsed?: number, kills = 0, abilities?: readonly AbilityView[], hidden = false, deaths?: number) {
+  /** A cosmetic clock (the charge ring's pulse). */
+  private clock = 0;
+  update(dt: number) { this.age += dt; this.spillAge += dt; this.clock += dt; this.lockAge += dt; this.now += dt; }
+  draw(c: Ctx, w: number, h: number, scale: number, elapsed?: number, kills = 0, abilities?: readonly AbilityView[], hidden = false, deaths?: number,
+    fireCharge?: HudView['fireCharge']) {
     if (elapsed !== undefined) {
       const tick = Math.floor(elapsed);
       if (tick !== this.tick) { this.label = clock(tick); this.tick = tick; }
@@ -164,7 +224,10 @@ export class RunInk {
       c.scale(scale, scale);
       for (const skill of abilities) {
         const i = ABILITY_ORDER.indexOf(skill.id);
-        c.save(); c.translate(54 * i, 0); slot(c, i, skill); c.restore();
+        c.save(); c.translate(54 * i, 0); slot(c, i, skill);
+        if (skill.id === 'fire' && fireCharge && skill.unlocked) charging(c, fireCharge, this.clock);
+        if (this.spillAge < 0.9 && this.spillGain[i] > 0 && skill.unlocked) spillTick(c, i, this.spillAge / 0.9, this.spillLabel[i]);
+        c.restore();
       }
       if (this.lockAge < LOCKED_CUE) {
         // Brushed in under the pressed power's dial, fading out over its last third.
@@ -189,7 +252,7 @@ export const FALLEN_IN = 1;
 /** Death: a light wash over the fallen body, not a page. The block sits in the
  * upper half so the body (screen centre / lower centre) stays clear, and the
  * title is brushed in left to right as the veil arrives. */
-function fallen(c: Ctx, w: number, h: number, room: number, score: Pick<RunResult, 'time' | 'kills' | 'bosses' | 'deaths'>, age: number) {
+function fallen(c: Ctx, w: number, h: number, room: number, score: Pick<RunResult, 'time' | 'kills' | 'bosses' | 'deaths'>, age: number, best = 0) {
   const veil = span(age, 0, 0.9);
   const s = Math.min(1.4, w / 385, room * 0.55 / 170), cy = room * 0.36;
   c.save();
@@ -220,7 +283,7 @@ function fallen(c: Ctx, w: number, h: number, room: number, score: Pick<RunResul
     c.font = `bold 40px ${type}`; c.fillText(clock(score.time, true), 0, 66, 335);
     c.font = `bold 20px ${type}`;
     c.fillText(`${score.kills} ${score.kills === 1 ? 'kill' : 'kills'}   ·   ${score.bosses}/4 bosses defeated`
-      + (score.deaths !== undefined ? `   ·   ${deathsLabel(score.deaths)}` : ''), 0, 100, 350);
+      + (score.deaths !== undefined ? `   ·   ${deathsLabel(score.deaths)}` : '') + bestLabel(best), 0, 100, 350);
   }
   c.restore();
   return span(age, 0.6, 1);
@@ -229,13 +292,13 @@ function fallen(c: Ctx, w: number, h: number, room: number, score: Pick<RunResul
 /** Single run above the game's DOM share link. Its bottom is at 84% of the
  * viewport; leave room for the label to wrap on narrow portrait displays.
  * `age`: seconds since runEnd. Death fades in over FALLEN_IN; victory is immediate. */
-export function results(c: Ctx, w: number, h: number, run: RunView, age = Infinity) {
+export function results(c: Ctx, w: number, h: number, run: RunView, age = Infinity, best = 0) {
   const score: RunResult | RunView = run.result ?? run, won = run.state === 'won';
   // The run's deaths: the finished result's, else the live view's. A victory with no count is a deathless one: until
   // run resume, a death ends the run.
   const deaths = score.deaths ?? run.deaths ?? (won ? 0 : undefined);
   const room = Math.max(1, h * 0.84 - (w < 460 ? 104 : 64));
-  if (!won) return hint(c, w, h, fallen(c, w, h, room, { time: score.time, kills: score.kills, bosses: score.bosses, deaths }, age));
+  if (!won) return hint(c, w, h, fallen(c, w, h, room, { time: score.time, kills: score.kills, bosses: score.bosses, deaths }, age, best));
   const scale = Math.min(1.55, w / 385, room / 446);
   c.save(); c.globalAlpha = 0.925; c.fillStyle = P.paper; c.fillRect(0, 0, w, h); c.globalAlpha = 1;
   c.textAlign = 'center'; c.save(); c.translate(w / 2, room / 2); c.scale(scale, scale);
@@ -246,7 +309,7 @@ export function results(c: Ctx, w: number, h: number, run: RunView, age = Infini
   pull(c, -146, 45, 306, 4, P.scarfRed);
   c.font = `bold 45px ${type}`; c.fillText(clock(score.time, true), 0, 102, 335);
   c.font = `bold 22px ${type}`;
-  c.fillText(`${score.kills} ${score.kills === 1 ? 'kill' : 'kills'}   ·   ${score.bosses}/4 bosses defeated`, 0, 142, 350);
+  c.fillText(`${score.kills} ${score.kills === 1 ? 'kill' : 'kills'}   ·   ${score.bosses}/4 bosses defeated` + bestLabel(best), 0, 142, 350);
   if (won && deaths === 0) {
     // The flourish is earned: only a run that really never fell.
     c.font = `italic bold 24px ${script}`; c.fillStyle = P.enemyRedDark;
