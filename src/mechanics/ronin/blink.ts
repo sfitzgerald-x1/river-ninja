@@ -8,6 +8,7 @@ import { distXZ, forwardFromYaw } from '../../core/math';
 import { bodyBox } from '../../core/physics';
 import { hazardAt } from '../enemies';
 import { playerView } from '../phantom/appear';
+import { isUnstandableTop } from '../shared/kinematics';
 import { fireField } from '../shared/fire';
 import { inPlayerView } from '../shared/perception';
 
@@ -54,6 +55,8 @@ export function blinkSpotOk(ctx: SimContext, b: Blinker, p: Vec3, ignore?: Actor
   if (!b.inArena(p)) return false;
   const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.2);
   if (!Number.isFinite(g.y) || p.y - g.y > 0.15 || p.y < g.y - 0.05) return false;
+  // a tree trunk's or a boss ward's TOP is no standing place (shared kinematics): never a portal / evade / appear spot
+  if (isUnstandableTop(g.solid)) return false;
   for (const [sx, sz] of [
     [-R, -R],
     [R, -R],
