@@ -584,7 +584,7 @@ export class PhantomActor implements EnemyActor {
     if (AMBUSH_REARM.get(sq) === 'exit' && within(1)) return; // (a hit on a member still springs it)
     if (rearm) AMBUSH_REARM.delete(sq);
     const inTrigger = within(0);
-    if (inTrigger) this.springOrHold(ctx, false);
+    if (inTrigger) this.wakeGroup(ctx, false);
   }
   /** A shrine resume: back to hidden at its post, its group's latch cleared — the ambush springs again with its tell.
    *  Dead members stay dead (a group of three with one dead re-springs with two). */
@@ -657,7 +657,7 @@ export class PhantomActor implements EnemyActor {
    *  more than one group on him. The release is judged in the SPRINGING group's update, so by update order it lands on
    *  the same tick or the next: an already fully-told cut of the released group may land on that tick (fair: its tell
    *  was complete), nothing of it after. */
-  private springOrHold(ctx: SimContext, byHit: boolean): void {
+  private wakeGroup(ctx: SimContext, byHit: boolean): void {
     const sq = this.squad!;
     if (sq.ambushAt !== null) return;
     if (byHit) {
@@ -698,7 +698,7 @@ export class PhantomActor implements EnemyActor {
       // hit or its boss springs the group; ordinary noise and anything else it is blind to while it lies in wait
       if (reason === 'group' || reason === 'hit' || reason === 'boss') {
         if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
-        this.springOrHold(ctx, reason === 'hit');
+        this.wakeGroup(ctx, reason === 'hit');
       }
       return;
     }
@@ -749,9 +749,9 @@ export class PhantomActor implements EnemyActor {
     if (!this.claimId(ctx)) return NO_HIT;
     if (this.dead || !this.bodyPresent()) return NO_HIT;
     const silent = hit.kind === 'assassination';
-    // a hit springs its group (a group his hit sprang has no distance leash) — or, while another group is awake, the hit
-    // lands and the spring is HELD (one group awake)
-    if (this.ambush && !silent && this.squad && this.squad.ambushAt === null && ctx.player && hit.attackerId === ctx.player.id) this.springOrHold(ctx, true);
+    // a hit on a hidden member springs its group AT ONCE with its cue and releases nobody (a hit-sprung group has no
+    // distance leash): two groups are awake together only when his own hit woke the second
+    if (this.ambush && !silent && this.squad && this.squad.ambushAt === null && ctx.player && hit.attackerId === ctx.player.id) this.wakeGroup(ctx, true);
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     // a hit cancels a teleport in progress (vanish / tell; the leap only for a heavy hit): the body is back, fully present,
     // where it safely can be
@@ -1409,8 +1409,9 @@ export class PhantomActor implements EnemyActor {
     if (!this.claimStrikeWindow(ctx)) return;
     const sq = this.squad!;
     const landAt = ctx.time + PHANTOM.appearTell + PHANTOM.leapTime;
-    // S3: the slash slot first, then the token — a rejected attempt never keeps a token
-    if (!sq.canSlash(this.id, landAt) || !intervalAllows(sq, this.id, landAt)) {
+    // S3: the slash slot first (the squad's and, an ambusher, the shared one), then the token — a rejected attempt never
+    // keeps a token
+    if (!this.strikeAllowed(landAt)) {
       this.releaseStrikeWindow();
       this.releaseMelee();
       return;
@@ -1422,7 +1423,7 @@ export class PhantomActor implements EnemyActor {
       }
       this.holdsMelee = true;
     }
-    sq.reserveSlash(this.id, landAt);
+    this.commitStrike(landAt);
     sq.leaveRing(this.id);
     this.role = 'sequence';
     this.ground = true;
@@ -1455,17 +1456,28 @@ export class PhantomActor implements EnemyActor {
    * other member's slash lands within TACTICS.slashSpacing of it (and it of theirs).
    */
   private reserveStrike(landAt: number): boolean {
+    if (!this.strikeAllowed(landAt)) return false;
+    this.commitStrike(landAt);
+    return true;
+  }
+  /** May a strike of its land at `landAt`: the squad's spacing and intervals — and, for an ambusher, the spacing shared
+   *  ACROSS ambush groups (two awake only when his hit woke the second). EVERY strike path checks here: the portal
+   *  (reserveStrike) and the ground-leap fallback. */
+  private strikeAllowed(landAt: number): boolean {
     const sq = this.squad!;
     if (!sq.canSlash(this.id, landAt) || !intervalAllows(sq, this.id, landAt)) return false;
-    // (ambush) the spacing holds ACROSS ambush groups too (two awake only when his hit woke the second)
-    const shared = this.ambush && this.world ? AMBUSH_SLASHES.get(this.world) ?? new Map<number, number>() : null;
-    if (shared) {
-      for (const [id, t] of shared) if (id !== this.id && Math.abs(t - landAt) < PHANTOM_AI.strikeSpacing - 1e-9) return false;
-      shared.set(this.id, landAt);
-      AMBUSH_SLASHES.set(this.world!, shared);
-    }
-    sq.reserveSlash(this.id, landAt);
+    const shared = this.ambush && this.world ? AMBUSH_SLASHES.get(this.world) : undefined;
+    if (shared) for (const [id, t] of shared) if (id !== this.id && Math.abs(t - landAt) < PHANTOM_AI.strikeSpacing - 1e-9) return false;
     return true;
+  }
+  /** Reserves the landing with the squad, and (an ambusher) in the shared record. */
+  private commitStrike(landAt: number): void {
+    if (this.ambush && this.world) {
+      const shared = AMBUSH_SLASHES.get(this.world) ?? new Map<number, number>();
+      shared.set(this.id, landAt);
+      AMBUSH_SLASHES.set(this.world, shared);
+    }
+    this.squad!.reserveSlash(this.id, landAt);
   }
 
   private releaseStrikeWindow(): void {
