@@ -7865,6 +7865,11 @@ export function gorgePlaySpace(layout: AscentLayout): { name: string; x0: number
     for (const [nm, r] of [['stair', G.stair], ['entry deck', G.entry], ['pit', G.pit], ['far deck', G.far], ['bay', G.bay]] as const) out.push({ name: `leg 4's ${nm}`, x0: r.x0, x1: r.x1, z0: r.z0, z1: r.z1 });
     out.push({ name: "leg 4's ramp", x0: G.ramp.x0, x1: G.ramp.x1, z0: G.ramp.zFoot, z1: G.ramp.zTop });
     for (const f of templeGorgeFaces()) out.push({ name: `leg 4's ${f.side} face`, x0: f.box.min.x - m, x1: f.box.max.x + m, z0: f.box.min.z - m, z1: f.box.max.z + m });
+    // (the temple's clean ground beyond the gorge — the annex, the far deck's walk and the block joining them: a grove
+    // there hid the doorway, the journey coder's frames)
+    const J = LEG4_JOURNEY;
+    for (const r of J.a4.annex) out.push({ name: "leg 4's annex", x0: r.x0, x1: r.x1, z0: r.z0, z1: r.z1 });
+    out.push({ name: "leg 4's hill top (the far deck's walk)", x0: J.a4.pad.x1, x1: G.farExt.x1, z0: G.far.z0, z1: G.farExt.z1 });
   }
   return out;
 }
