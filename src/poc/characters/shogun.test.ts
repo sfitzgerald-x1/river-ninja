@@ -1084,6 +1084,52 @@ it.each([1, 4])('meets the airborne swipe above the kabuto (every %i ticks)', (i
   rig.dispose();
 });
 
+it.each([30, 60, 144])('lands both boots from the last displayed rush stride at %i Hz', (hz) => {
+  // Catch a short hit, full compression with a fast follow-up, and a long run-out.
+  for (const distance of [3, 6, 10]) {
+    const w = setupReal(at(0, 0, -20));
+    const rig = new Rig(library, 'shogun', 'shogun');
+    const { bootL, bootR, footL, footR } = rig.parts;
+    const boots = [bootL, bootR, footL, footR];
+    let tick = 0,
+      frames = 0;
+    for (let i = 0; i < 60; i++) w.step();
+    w.player.pos.z = 6 - distance;
+    if (distance === 6) w.master.debugSetPhase(w.ctx(), 3);
+    expect(w.master.debugStartAttack('rush', w.ctx())).toBe(true);
+    let rushed = false;
+    for (let frame = 1; frame <= hz * 2; frame++) {
+      while (tick < Math.floor((frame * 60) / hz)) {
+        w.step();
+        tick++;
+      }
+      const v = w.master.view();
+      if (rushed && v.anim !== 'rush' && v.anim !== 'recover') break;
+      const previous = boots.map((b) => b.matrixWorld.clone());
+      rig.pose(v, 1 / hz);
+      if (v.anim === 'rush') rushed = true;
+      if (!rushed || v.anim !== 'recover') continue;
+      boots.forEach((b, i) => {
+        // Compare fitted actor-space matrices without refreshing the skeleton.
+        const p = new Vector3(),
+          q = new Quaternion(),
+          scale = new Vector3();
+        const prior = new Vector3(),
+          rotation = new Quaternion();
+        previous[i].decompose(prior, rotation, scale);
+        b.matrixWorld.decompose(p, q, scale);
+        expect(p.distanceTo(prior)).toBeLessThan(frames ? 3.5 / hz : 0.005);
+        if (!frames) expect(q.normalize().angleTo(rotation.normalize())).toBeLessThan(0.005);
+        expect(p.y).toBeGreaterThan(0.015);
+        if (i >= 2 && frames / hz >= 0.26) expect(p.y).toBeLessThan(0.025);
+      });
+      frames++;
+    }
+    expect(frames).toBeGreaterThan(0.26 * hz);
+    rig.dispose();
+  }
+});
+
 it.each([6, 10])('presents the point before launch and through the enemyRush hit at %i m', (distance) => {
   const w = setup(at(0, 0, -20));
   const rig = new Rig(library, 'shogun', 'shogun');
