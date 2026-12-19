@@ -94,6 +94,12 @@ export const KING_AI = {
   moveTurnRate: 12, // rad/s
   runAnimAbove: 5, // m/s
   pivotDeg: 45, // ° — from standing, a way off his facing by more than this: he turns first (moveTurnRate), then goes
+  // HE DOES NOT OPEN A TELL OFF TARGET (the lead, from the render review: a flurry tell opened 122° away): an attack he
+  // decides on while his facing is more than tellAimDeg off his target waits — he stands and PIVOTS onto it at
+  // moveTurnRate (neutral: no tell), and the tell opens, at its full length, once he faces within tellAimDeg; after
+  // tellAimWait s of pivoting he re-decides (never opening a tell off target). Turn rates DURING tells are unchanged.
+  tellAimDeg: 30,
+  tellAimWait: 0.3, // s
   insetMargin: 0.1, // m his footprint keeps inside the courtyard
   outOfReach: 2.0, // m: a target this far outside his courtyard (an open side) is out of his reach — the cleaver, not the edge
   decideMin: 0.35, // s between the end of a recovery and his next choice (rash: short)
@@ -770,6 +776,8 @@ export class BanditKing implements BossActor {
     this.steer.clearOutputs();
     this.steer.tick(dt);
     this.gaitT += dt;
+    this.aimPivotYaw = null; // set again by startAttack while he pivots onto an attack's target
+    this.creepPivot = false;
     if (this.state === 'dead') {
       this.deadTime += dt;
       this.pruneGone(ctx);
@@ -1411,6 +1419,11 @@ export class BanditKing implements BossActor {
     return this.gaitRun ? K.pursuit.runSpeed : K.walkSpeed;
   }
   /** His gait (run / walk, with hysteresis) and how long he has kept it. */
+  /** The yaw he pivots onto before an attack's tell (this step), else null; how long he has pivoted for it. */
+  private aimPivotYaw: number | null = null;
+  private aimPivotT = 0;
+  /** He pivots from standing before he goes (this step). */
+  private creepPivot = false;
   private gaitRun = false;
   private gaitT = Infinity; // (the first choice is free; the dwell applies after a change)
   /** CUT WHILE PURSUING: a thrown hit (not a burst's splash) from his front half while he pursues beyond runBeyond. */
@@ -1630,6 +1643,20 @@ export class BanditKing implements BossActor {
 
   /** Squad admission (all of the attack's landing times clear of every squad-mate's), then the tell. */
   private startAttack(ctx: SimContext, a: KingAttack, at: Vec3, second = false): boolean {
+    if (!KING_TEST.legacyCamp) {
+      const want = yawToward(this.pos, at);
+      if (Math.abs(angleDiff(this.yaw, want)) > (KING_AI.tellAimDeg * Math.PI) / 180) {
+        // off target: pivot onto it first (this step: no tell, no steps); re-decide after tellAimWait
+        this.aimPivotYaw = want;
+        this.aimPivotT += ctx.dt;
+        if (this.aimPivotT >= KING_AI.tellAimWait) {
+          this.aimPivotT = 0;
+          this.decideIn = KING_AI.decideMin;
+        }
+        return false;
+      }
+      this.aimPivotT = 0;
+    }
     const sq = this.squad!;
     const tell = this.tellFor(a, second);
     // the landing instants as his state machine will actually reach them: each state lasts whole frames (it ends on
@@ -2585,11 +2612,14 @@ export class BanditKing implements BossActor {
     const wade = !this.campTarget && this.waterDepth(ctx, this.pos.x, this.pos.z, this.pos.y) >= KING_AI.wadeFrom ? K.pursuit.wadeMul : 1;
     // he PIVOTS before he goes: from (near) standing, his wish more than pivotDeg off his facing → he turns first
     // (moveTurnRate) and only creeps until he faces within it — no sideways start
-    let pv = 1;
+    let pv = this.aimPivotYaw !== null && this.locomotion() ? 0 : 1; // pivoting onto an attack's target: he stands
     const wl = Math.hypot(this.wish.x, this.wish.z);
-    if (!rooted && this.locomotion() && wl > 1e-6 && Math.hypot(this.vel.x, this.vel.z) <= 0.5) {
+    if (pv > 0 && !rooted && this.locomotion() && wl > 1e-6 && Math.hypot(this.vel.x, this.vel.z) <= 0.5) {
       const off = Math.abs(angleDiff(this.yaw, Math.atan2(this.wish.x, this.wish.z)));
-      if (off > (KING_AI.pivotDeg * Math.PI) / 180) pv = Math.min(1, 0.45 / wl);
+      if (off > (KING_AI.pivotDeg * Math.PI) / 180) {
+        pv = Math.min(1, 0.45 / wl);
+        this.creepPivot = true;
+      }
     }
     const wx = rooted ? 0 : this.wish.x * wade * pv;
     const wz = rooted ? 0 : this.wish.z * wade * pv;
@@ -2624,6 +2654,12 @@ export class BanditKing implements BossActor {
     this.steer.observeWalls(c.walls);
   }
 
+  /** The yaw he is pivoting onto this step (an attack's target, or his way from standing), else null. */
+  private pivotLook(): number | null {
+    if (!this.locomotion()) return null;
+    if (this.aimPivotYaw !== null) return this.aimPivotYaw;
+    return this.creepPivot ? Math.atan2(this.wish.x, this.wish.z) : null;
+  }
   /** Walking or running between attacks (not the legacy camp): the states whose turning and pivot follow his travel. */
   private locomotion(): boolean {
     return !KING_TEST.legacyCamp && (this.state === 'approach' || this.state === 'hold' || this.state === 'return');
@@ -2632,12 +2668,13 @@ export class BanditKing implements BossActor {
     if (this.state === 'stun' || this.state === 'stagger' || this.state === 'swing' || this.state === 'leap' || this.state === 'charge' || this.state === 'dead') return;
     const loco = this.locomotion();
     const moving = loco && Math.hypot(this.vel.x, this.vel.z) > 0.5;
-    const pivot = loco && !moving && Math.hypot(this.wish.x, this.wish.z) > 0.5;
+    const aim = loco && this.aimPivotYaw !== null;
+    const pivot = aim || (loco && !moving && Math.hypot(this.wish.x, this.wish.z) > 0.5);
     const rate =
       this.state === 'tell' ? (this.attack === 'charge' ? K.charge.turnRate : this.attack === 'flurry' ? KING_AI.flurryTurn : K.turnRate) : this.state === 'retell' ? KING_AI.flurryTurn : moving || pivot ? KING_AI.moveTurnRate : this.state === 'hold' ? (KING_TEST.legacyCamp ? 0 : K.turnRate) : K.turnRate;
     // moving: his body follows his VELOCITY (a big man running at you faces where he goes; the turn onto the player
     // comes when he stops or his tell starts)
-    const want = moving ? Math.atan2(this.vel.x, this.vel.z) : pivot ? Math.atan2(this.wish.x, this.wish.z) : this.wantYaw;
+    const want = aim ? this.aimPivotYaw! : moving ? Math.atan2(this.vel.x, this.vel.z) : pivot ? Math.atan2(this.wish.x, this.wish.z) : this.wantYaw;
     const d = angleDiff(this.yaw, want);
     this.yaw = wrapAngle(this.yaw + clamp(d, -rate * dt, rate * dt));
   }
@@ -2733,6 +2770,9 @@ export class BanditKing implements BossActor {
       aim: null,
       targetId: this.engaged ? this.targetId : null,
       ...(tell && kind ? { telegraph: kind, telegraphCommitted: true } : {}),
+      // PIVOT (turn in place: onto an attack's target before its tell, or onto his way before he goes): the turn's
+      // direction and where his head and shoulders already look
+      ...(this.pivotLook() !== null ? { turnDir: angleDiff(this.yaw, this.pivotLook()!) >= 0 ? (-1 as const) : (1 as const) /* yaw grows to his left (rightFromYaw) */, lookYaw: this.pivotLook()! } : {}),
       ...(phase ? { attackPhase: phase } : {}),
     };
   }

@@ -199,6 +199,43 @@ describe('the King closes like a big man chasing you', () => {
     expect(f.covered).toBeCloseTo(covered0, 6);
   });
 
+  it('no tell opens off target: at every tell\'s first tick he faces the player within tellAimDeg (decent fights, seeds 1–3); the pivot before it is published (turnDir / lookYaw)', () => {
+    let worst = 0;
+    let tells = 0;
+    let pivotTicks = 0;
+    let pivotPublished = 0;
+    for (const seed of [1, 2, 3]) {
+      let last = '';
+      fight('decent', seed, {
+        camp: 'ascent',
+        maxTime: 90,
+        onStep: (w) => {
+          const k = w.sim.actors.find(isKing) as BanditKing | undefined;
+          if (!k || !k.alive()) return;
+          const st = k.currentState();
+          const v = k.view();
+          if (st === 'approach' && v.lookYaw !== undefined) {
+            pivotTicks++;
+            if (v.turnDir === 1 || v.turnDir === -1) pivotPublished++;
+          }
+          if (st === 'tell' && last !== 'tell') {
+            tells++;
+            const want = Math.atan2(w.player.pos.x - k.pos.x, w.player.pos.z - k.pos.z);
+            let e = Math.abs(want - k.yaw) % (2 * Math.PI);
+            if (e > Math.PI) e = 2 * Math.PI - e;
+            worst = Math.max(worst, (e * 180) / Math.PI);
+          }
+          last = st;
+        },
+      });
+    }
+    console.log(`[review33] tells opened: ${tells}, worst facing error at a tell's first tick ${worst.toFixed(1)}°; pivot ticks ${pivotTicks} (${pivotPublished} with turnDir)`);
+    expect(tells).toBeGreaterThan(20);
+    // (the player may move a step between his decision and the tick read here: a few degrees of slack)
+    expect(worst).toBeLessThanOrEqual(KING_AI.tellAimDeg + 6);
+    expect(pivotPublished).toBe(pivotTicks);
+  });
+
   it('in a seeded decent fight no sideways stretch (velocity > 60° off his facing) lasts more than 1 s outside his attacks', () => {
     for (const seed of [1, 2, 3]) {
       let prev: { x: number; z: number } | null = null;
