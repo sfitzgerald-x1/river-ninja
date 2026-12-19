@@ -10,8 +10,23 @@ import { EVADED, Health, NO_HIT, type HitResultEx } from '../shared/damage';
 import { concealment, movementNoise, type PlayerCamera, type StealthProfile } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
-import { MOVE, PLAYER, PLAYER_ID, STEALTH, STEEP } from '../shared/tuning';
+import { regenSuppressed } from '../shared/engagement';
+import { MOVE, PLAYER, PLAYER_ID, REWARD, STEALTH, STEEP } from '../shared/tuning';
 import { Motor } from './motor';
+
+/**
+ * HEALTH (user: "Yes, no regen during fights" · "healing over time should be very slow, as to encourage killing
+ * stealthily for health"): shared REWARD.regenOnlyUnengaged / regen.delay / regen.interval / checkpointHeals, and the
+ * engagement rule is shared `regenSuppressed` (user: "Let slow regeneration run during boss fights": while a boss is in
+ * its fight with him the trickle runs, escorts included; otherwise `anyEngaged` — a boss by its fight state at any
+ * distance, any other hostile aware within REWARD.regen.engageRadius). Tests may override these (the regression against main's numbers).
+ */
+export const HEALTH_RULES = {
+  regenOnlyUnengaged: REWARD.regenOnlyUnengaged,
+  regenDelay: REWARD.regen.delay,
+  regenInterval: REWARD.regen.interval,
+  checkpointHeals: REWARD.checkpointHeals,
+};
 
 /** On release from a spawn-in, an overlapping body moves the player up to this far (m) to the nearest free spot. */
 /** createPlayer's options: the shared PlayerOptions plus `autoRespawn` (default true). */
@@ -72,6 +87,8 @@ export class Player implements PlayerActor {
   /** M-RETURN 7: bodies the player passes through (a separation push from them was refused by a hazard) until clear. */
   private passThrough = new Set<number>();
   private regenT = 0;
+  /** HEALTH: seconds since an enemy was last engaged with him (Infinity: never, or not counted). */
+  private unengagedT = Infinity;
   /** Respawn point: the last checkpoint touched (initially the spawn). */
   respawnPoint: Vec3;
   checkpointId: number | null = null;
@@ -291,6 +308,7 @@ export class Player implements PlayerActor {
     this.resetHazardReturnAnchors();
     this.deadTime = 0;
     this.regenT = 0;
+    this.unengagedT = Infinity;
     this.perfectSerial = -1;
     this.clearCombatState();
     this.combat.interrupt('respawn');
@@ -454,7 +472,7 @@ export class Player implements PlayerActor {
     }
     // one-time placement + ground support BEFORE combat reads the motor (first update; respawn resolves its own)
     m.prepare(ctx.physics, ctx.dt); // also hands the motor this step's dt (MotorView.jumpBuffered projects through it)
-    this.regen(dt);
+    this.regen(ctx);
     this.checkpoints(ctx);
     // 2. combat decides (not consulted while hurt: the directive is FREE, and only combat's clocks run — v4.3)
     const consulted = m.mode !== 'hurt';
@@ -708,22 +726,42 @@ export class Player implements PlayerActor {
     return n;
   }
 
-  private regen(dt: number): void {
+  /**
+   * HEALTH: regeneration — only while NO enemy is engaged with him (HEALTH_RULES.regenOnlyUnengaged), and very slow: a
+   * pip every `regenInterval` s once he has been BOTH unhurt and unengaged for `regenDelay` s. Any damage or any
+   * engagement restarts the delay; an engagement also restarts the interval (nothing is banked through a fight).
+   * restore() fills HP and restarts the interval; respawn() restarts both.
+   */
+  private regen(ctx: SimContext): void {
     const h = this.health;
-    if (h.hp >= h.max || h.sinceHit < PLAYER.regenDelay) {
+    const R = HEALTH_RULES;
+    if (h.hp >= h.max) {
       this.regenT = 0;
       return;
     }
-    this.regenT += dt;
-    if (this.regenT >= PLAYER.regenInterval - 1e-9) {
-      this.regenT -= PLAYER.regenInterval;
+    // (the engagement scan runs only while a pip could come — not at full HP)
+    if (R.regenOnlyUnengaged) {
+      if (regenSuppressed(ctx, this)) {
+        this.unengagedT = 0;
+        this.regenT = 0;
+        return;
+      }
+      this.unengagedT += ctx.dt;
+    }
+    const quiet = R.regenOnlyUnengaged ? Math.min(h.sinceHit, this.unengagedT) : h.sinceHit;
+    if (quiet < R.regenDelay) {
+      this.regenT = 0;
+      return;
+    }
+    this.regenT += ctx.dt;
+    if (this.regenT >= R.regenInterval - 1e-9) {
+      this.regenT -= R.regenInterval;
       h.heal(1);
     }
   }
 
   /**
-   * Legacy (PLAIN) checkpoints: in range (PLAYER.checkpointRadius in plan and height) the player is healed to full, and
-   * the NEAREST one in range becomes the respawn point and the hazard-return anchor, with one `checkpoint` event when it
+   * Legacy (PLAIN) checkpoints: in range (PLAYER.checkpointRadius in plan and height) the NEAREST one in range becomes the respawn point and the hazard-return anchor, with one `checkpoint` event when it
    * CHANGES (P-SHRINE: two plain checkpoints in range used to alternate and emit both every tick). Shrines
    * (`Checkpoint.shrine`) are resume points for the game shell, not checkpoints: never healed at, never an event, never
    * a respawn / hazard-return pose.
@@ -741,7 +779,8 @@ export class Player implements PlayerActor {
       }
     }
     if (!near) return;
-    if (this.health.hp < this.health.max) this.health.heal(this.health.max);
+    // (HEALTH: plain checkpoints never heal — REWARD.checkpointHeals; full restores are a shrine bell and a resume)
+    if (HEALTH_RULES.checkpointHeals && this.health.hp < this.health.max) this.health.heal(this.health.max);
     if (this.checkpointId !== near.id) {
       this.checkpointId = near.id;
       this.respawnPoint = { ...near.pos };
@@ -753,6 +792,9 @@ export class Player implements PlayerActor {
   view(): CharacterView {
     const m = this.body;
     const o = this.directive.anim;
+    // the attack-rate multiplier in effect (2 while Berserk is active), from the combat module's attackRate() — 1 when
+    // the module has none (a stub kit)
+    const rate = (this.combat as { attackRate?: () => number }).attackRate?.() ?? 1;
     return {
       id: this.id,
       kind: 'player',
@@ -786,6 +828,11 @@ export class Player implements PlayerActor {
       // the legs keep running / jumping / landing beneath them): CharacterView.motorAnim / Time / Progress (contract
       // #179); absent when no such override replaces `anim`
       ...(o && UPPER_BODY.has(o.anim) ? { motorAnim: m.anim, motorAnimTime: m.animTime, motorAnimProgress: m.animProgress() } : {}),
+      // v5.1: the Phase step's rate limit for VFX / HUD (contract fields pending — typed cast): seconds until the next
+      // step is allowed (0 = ready), and the air steps left while airborne (absent on the ground)
+      ...({ phaseLock: m.phaseLockT, ...(!m.grounded ? { airPhaseLeft: m.airPhaseLeft } : {}) } as object),
+      // CharacterView.attackRate (contract #250 pending — typed cast): Characters speed the swing poses by it; absent at 1
+      ...(rate !== 1 ? ({ attackRate: rate } as object) : {}),
       ...(this.phased ? { phased: true } : {}),
     };
   }
