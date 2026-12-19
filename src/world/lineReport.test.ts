@@ -2,7 +2,7 @@
 // leg's kit, and the ward check — "nothing leaves with gate + wards solid" — with a mutation (a missing ward slab).
 import { describe, expect, it } from 'vitest';
 import { box3 } from '../core/math';
-import { buildAscentPreview, containmentReport, lineReport, lineReportText, rimReachProblems } from './relief';
+import { buildAscentPreview, containmentReport, lineReport, lineReportText, rimReachProblems, rimReachText } from './relief';
 import { ascent1ADraft, ascentJourneyDraft } from './relief.draft';
 
 describe('the per-leg containment report', () => {
@@ -107,9 +107,13 @@ describe('the per-leg containment report', () => {
     const q = buildAscentPreview(LJ, 1);
     // (one known pair, reported to the lead as its own item: seal 3's top over the stair is within air reach of the river
     // wall's north end — a way BACK from leg 4's side only; from the stair's near side the seal stands ≥ 8.2 m up)
-    const own = rimReachProblems(q.level, LJ).filter((p) => !(p.rim === 'the river wall' && /^seal/.test(p.solid)));
+    const own = rimReachProblems(q.level, LJ).filter((p) => !p.waived && !(p.rim === 'the river wall' && /^seal/.test(p.solid)));
     expect(own, JSON.stringify(own.slice(0, 4))).toEqual([]);
     q.level.solids.push({ id: 3e6, box: box3(39, 56, 488.6, 43, 64, 489.6), material: 'wood', tag: 'gatehouse-lintel' } as (typeof q.level.solids)[number]);
+    // (with a reached set that leaves it out, the same top is WAIVED — listed by name, not counted)
+    const w = rimReachProblems(q.level, LJ, { reachable: (id) => id !== 3e6 });
+    expect(w.filter((p) => p.solid.startsWith('gatehouse-lintel')).every((p) => p.waived)).toBe(true);
+    expect(rimReachText(w).some((l) => l.startsWith('WAIVED') && l.includes('gatehouse-lintel'))).toBe(true);
     const pr = rimReachProblems(q.level, LJ);
     expect(pr.some((p) => p.rim === 'the rim block' && p.solid.startsWith('gatehouse-lintel')), JSON.stringify(pr.slice(0, 3))).toBe(true);
     expect(pr.some((p) => p.rim === 'the river wall'), JSON.stringify(pr.slice(0, 3))).toBe(true);

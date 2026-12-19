@@ -5239,6 +5239,13 @@ export function sealGaps(level: Level, layout: AscentLayout, info: ReliefInfo): 
   return out;
 }
 
+/** THE ONE NARROW-TOP PREDICATE (the lead a8a714e5; agreed with the structures coder, whose closure imports it): a solid's
+ *  top is a landing when it has any width at all — the motor (`groundUnder`) supports the body on any top within its
+ *  radius. Headroom over the top is the caller's own test. */
+export function standableTop(b: Box3): boolean {
+  return Math.min(b.max.x - b.min.x, b.max.z - b.min.z) > 0;
+}
+
 /**
  * MY RIMS ARE NO ONE'S GROUND (the lead's ruling on A3's entrance, the structures coder's chain on 7fd5883: approach
  * posts (59.8) → the rim block (63) → the gatehouse top (64) → the river wall (65.5) → past seal 3). Leg 3's slot-gorge
@@ -5247,7 +5254,7 @@ export function sealGaps(level: Level, layout: AscentLayout, info: ReliefInfo): 
  * top over it beyond the air reach (no drop onto it). Standable: both sides ≥ 0.6 m, not a trunk, not standing on the
  * rim itself. Leg 3's kit. Returns the worst problem per (rim, solid), slack < 0 (empty = the rims hold).
  */
-export function rimReachProblems(level: Level, layout: AscentLayout, opts: { /** the structures coder's closure: only tops it reaches count (default: every standable top) */ reachable?: (solidId: number) => boolean } = {}): { rim: string; solid: string; top: number; at: [number, number]; rimY: number; d: number; slack: number }[] {
+export function rimReachProblems(level: Level, layout: AscentLayout, opts: { /** the structures coder's closure (narrow-top threshold dropped): a top it does not reach is WAIVED — still listed, `waived: true`, so a top that becomes reachable is one line from a failure (the lead a8a714e5) */ reachable?: (solidId: number) => boolean } = {}): { rim: string; solid: string; top: number; at: [number, number]; rimY: number; d: number; slack: number; waived: boolean }[] {
   if (!layout.paths.some((p) => p.id === 'far-deck')) return [];
   const S = LEG3_SLOT;
   const K = kitForLeg(3);
@@ -5266,11 +5273,11 @@ export function rimReachProblems(level: Level, layout: AscentLayout, opts: { /**
         if (h >= rm.y - 0.5) verts.push({ rim: rm.name, x, z, h, ry: rm.y });
       }
   const onRim = (b: Box3) => rims.some((rm) => b.min.x >= rm.x0 - 0.5 && b.max.x <= rm.x1 + 0.5 && b.min.z >= rm.z0 - 0.5 && b.max.z <= rm.z1 + 0.5 && b.min.y >= rm.y - 1.5);
-  const worst = new Map<string, { rim: string; solid: string; top: number; at: [number, number]; rimY: number; d: number; slack: number }>();
+  const worst = new Map<string, { rim: string; solid: string; top: number; at: [number, number]; rimY: number; d: number; slack: number; waived: boolean }>();
   for (const so of level.solids) {
     const B = so.box;
-    if (Math.min(B.max.x - B.min.x, B.max.z - B.min.z) < 0.599 || /^(trunk|tree)/.test(so.tag ?? '') || onRim(B)) continue;
-    if (opts.reachable && !opts.reachable(so.id)) continue;
+    if (!standableTop(B) || /^(trunk|tree)/.test(so.tag ?? '') || onRim(B)) continue;
+    const waived = !!opts.reachable && !opts.reachable(so.id);
     // (a solid at a rim's height that touches it — the slot's faces, topped at the rim — is part of the rim)
     if (verts.some((v) => B.max.y >= v.ry - 0.5 && B.max.y <= v.h + 0.5 && Math.hypot(Math.max(B.min.x - v.x, 0, v.x - B.max.x), Math.max(B.min.z - v.z, 0, v.z - B.max.z)) <= 1.5)) continue;
     for (const v of verts) {
@@ -5288,10 +5295,15 @@ export function rimReachProblems(level: Level, layout: AscentLayout, opts: { /**
       if (slack >= 0) continue;
       const key = `${v.rim}|${so.id}`;
       const w = worst.get(key);
-      if (!w || slack < w.slack) worst.set(key, { rim: v.rim, solid: `${so.tag ?? so.material} #${so.id}`, top: +B.max.y.toFixed(2), at: [v.x, v.z], rimY: +v.h.toFixed(2), d: +d.toFixed(1), slack: +slack.toFixed(2) });
+      if (!w || slack < w.slack) worst.set(key, { rim: v.rim, solid: `${so.tag ?? so.material} #${so.id}`, top: +B.max.y.toFixed(2), at: [v.x, v.z], rimY: +v.h.toFixed(2), d: +d.toFixed(1), slack: +slack.toFixed(2), waived });
     }
   }
-  return [...worst.values()].sort((a, b) => a.slack - b.slack);
+  return [...worst.values()].sort((a, b) => Number(a.waived) - Number(b.waived) || a.slack - b.slack);
+}
+/** The rim check's lines for a log: every failure, the waived ones by name ("waived: unreached") — the assert counts
+ *  only the rest. */
+export function rimReachText(pr: ReturnType<typeof rimReachProblems>): string[] {
+  return pr.map((p) => `${p.waived ? 'WAIVED (unreached)' : 'FAIL'}: ${p.rim} at (${p.at}) ${p.rimY} ← ${p.solid} top ${p.top}, ${p.d} m off, slack ${p.slack}`);
 }
 
 /**
@@ -5570,12 +5582,11 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     const b = s.box;
     if (b.max.y - b.min.y < 0.3) continue;
     if (s.tag === 'trunk' && !s.climbable) continue; // a trunk you cannot climb is an obstacle, not a launch point
-    // a thin stem (a torii post, a lantern pole: both sides < 0.6 m) is neither a landing nor a wall; a top narrower than
-    // 0.6 m on one side (a 0.5 m wall's crest, a seal slab) is still a WALL — it stands in the grid, blocks steps and
-    // flights — but no landing: a top 0.6 m wide is (a body stands on a 0.6 m parapet: the structures coder measured it)
-    // (0.6 m within a millimetre: −118 − (−118.6) is 0.5999… in floating point — the fort's parapets are 0.6 m)
-    if (!s.climbable && b.max.x - b.min.x < 0.599 && b.max.z - b.min.z < 0.599) continue;
-    const thin = !s.climbable && Math.min(b.max.x - b.min.x, b.max.z - b.min.z) < 0.599;
+    // EVERY TOP IS A LANDING (`standableTop`, shared with the structures coder's closure: the motor supports a body on
+    // any top within its radius — the lead a8a714e5). A stem (both sides < 0.6 m: a torii post, a lantern pole) stands
+    // in the grid like any solid, except on a path's floor, where a 2 m cell would close the road it stands beside.
+    const stem = b.max.x - b.min.x < 0.599 && b.max.z - b.min.z < 0.599;
+    const thin = !standableTop(b);
     const cx = (b.min.x + b.max.x) / 2;
     const cz = (b.min.z + b.max.z) / 2;
     const hx = Math.max((b.max.x - b.min.x) / 2, cs / 2 + 0.01);
@@ -5587,6 +5598,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     for (let r = r0; r <= r1; r++)
       for (let c = c0; c <= c1; c++) {
         const i = r * C + c;
+        if (stem && !s.climbable && info.pathD[i] <= PATH_SHOULDER + 0.2) continue;
         if (b.max.y <= g[i] - 0.05 && !Number.isNaN(water[i]) === false) continue;
         if (b.max.y > g[i]) {
           g[i] = b.max.y;
@@ -6094,6 +6106,10 @@ export const MOTOR_PROOFS: MotorProof[] = [
   // kick) + 30 standing high jumps with the grab-and-mantle, seal shut: 0 / 60; the feet top out 3.05 m under the line
   // (the structures coder, 2026-12-19)
   { line: 'A2', kind: 'margin', at: [-4, 18], id: 'A2-post643-motor@fa5c8a5b', tries: 60, crossed: 0 },
+  // its twin on the journey (#433 / #422 / #424 on seeds 1 / 2 / 3), top 33.06, 6.57 m under the line top (4, 39.63, 240)
+  // on seed 1 and 7.38 under (0, 40.44, 244) on seeds 2 and 3: the same two drives, every gate and seal shut, 0 / 60 per
+  // seed; the feet top out 2.3 m (seed 1) and 3.1 m (seeds 2, 3) under the line (the structures coder, 2026-12-19)
+  { line: 'A2', kind: 'margin', at: [-4, 234], id: 'A2-post-journey-motor@7fd5883+local', tries: 60, crossed: 0 },
 ];
 /** A real-motor proof of a containment finding (the structures coder's or the level reviewer's jittered tries). */
 export interface MotorProof {
