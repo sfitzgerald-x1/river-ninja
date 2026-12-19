@@ -70,18 +70,21 @@ describe('the journey, leg 3: the real player', () => {
     for (let k = 0; k < 30; k++) sim.step(emptyInput(), FIXED_DT);
     return { sim, p };
   };
-  it('the road: from past A2 through the gates, over the stream, the waystation (its shrine), up the switchbacks to the gorge deck', T, () => {
-    const road = base.structures.checks.road;
-    const route: RoutePoint[] = [{ x: -6, z: 261 }];
-    for (const q of road) if (q.z > 262 && q.z < G.entryDeck.z0 + 2) route.push({ x: q.x, z: q.z });
-    route.push({ x: 14, z: G.entryDeck.z0 + 2 });
-    const { sim, p } = rig(base.level, route[0], 0.3);
-    const r = driveRoute(sim, p, route, { legTimeout: 40 });
-    console.log(`JOURNEY leg 3 road: ${r.legs}/${route.length - 1} legs, ${(r.steps * FIXED_DT).toFixed(0)} s, shrines ${r.shrines.join(',')}, failure ${r.failure}`);
-    expect(r.failure).toBeNull();
-    const village = base.level.checkpoints.find((c) => c.name === 'Waystation shrine')!;
-    expect(r.shrines).toContain(village.id);
-  });
+  for (const seed of [1, 2, 3])
+    it(`seed ${seed}, the road: from past A2's seal through the gates, over the stream, the waystation (its shrine), up the switchbacks to the gorge deck`, T, () => {
+      const C = seed === 1 ? base : composeLeg3(seed);
+      const road = C.structures.checks.road;
+      // (from the road's first point past A2's seal: the cut bends east round the Empress's annex)
+      const route: RoutePoint[] = [];
+      for (const q of road) if (q.z > 258 && q.z < G.entryDeck.z0 + 2) route.push({ x: q.x, z: q.z });
+      route.push({ x: 14, z: G.entryDeck.z0 + 2 });
+      const { sim, p } = rig(C.level, route[0], 0.3);
+      const r = driveRoute(sim, p, route, { legTimeout: 40 });
+      console.log(`JOURNEY leg 3 road seed ${seed}: ${r.legs}/${route.length - 1} legs from (${route[0].x.toFixed(1)}, ${route[0].z.toFixed(1)}), ${(r.steps * FIXED_DT).toFixed(0)} s, shrines ${r.shrines.join(',')}, failure ${r.failure}`);
+      expect(r.failure).toBeNull();
+      const village = C.level.checkpoints.find((c) => c.name === 'Waystation shrine')!;
+      expect(r.shrines).toContain(village.id);
+    });
 
   it('THE GORGE: two kicks cross 5 / 5; without the chain 0 / 30 by long jump and 0 / 30 by one wall + double jump + dash', T, () => {
     expect(pitCut(base.level), 'the pit is cut').toBe(true);
@@ -150,7 +153,7 @@ describe('the journey, leg 3: the real player', () => {
   it("the pit: a faller walks back by the bay and the ramp to the entry deck; from the pit's 46 floor and its deep end no jump reaches the far deck (30 tries each)", T, () => {
     const back = rig(base.level, { x: SLOT_X, z: 444 }, Math.PI);
     const S = LEG3_SLOT;
-    const way: RoutePoint[] = [{ x: SLOT_X, z: 444 }, { x: SLOT_X, z: (S.bay.z0 + S.bay.z1) / 2 }, { x: (S.bay.x0 + S.bay.x1) / 2, z: (S.bay.z0 + S.bay.z1) / 2 }, { x: (S.ramp.x0 + S.ramp.x1) / 2, z: S.ramp.zFoot }, { x: (S.ramp.x0 + S.ramp.x1) / 2, z: S.ramp.zTop + 0.5 }, { x: SLOT_X, z: G.entryDeck.z0 + 1 }];
+    const way: RoutePoint[] = [{ x: SLOT_X, z: 444 }, { x: SLOT_X, z: (S.bay.z0 + S.bay.z1) / 2 }, { x: (S.bay.x0 + S.bay.x1) / 2, z: (S.bay.z0 + S.bay.z1) / 2 }, { x: S.ramp.x1 - 1.5, z: S.ramp.zFoot }, { x: S.ramp.x1 - 1.5, z: S.ramp.zTop - 0.5 }, { x: SLOT_X, z: G.entryDeck.z0 + 1 }];
     const r = driveRoute(back.sim, back.p, way, { legTimeout: 30 });
     console.log(`JOURNEY gorge way back: ${r.legs}/${way.length - 1} legs, failure ${r.failure}, at (${back.p.pos.x.toFixed(1)}, ${back.p.pos.y.toFixed(2)}, ${back.p.pos.z.toFixed(1)})`);
     expect(r.failure).toBeNull();
