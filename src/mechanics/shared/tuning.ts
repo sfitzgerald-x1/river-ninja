@@ -917,8 +917,8 @@ export const EMPRESS = {
   radius: 0.4,
   height: 1.8,
   // 300 → 330 with the heavy v2 guards (an escort no longer cleaves), measured on main 87faf1d over 120 seeded fights per value
-  // (Berserk-only kit): the average player wins 76 of 120 at 300 and 69 at 330 (target 66–72: harder than the Bandit King,
-  // easier than the Ronin), skilled 120 of 120, Berserk rush 95 of 120, spam 0 of 20; median average win ≈ 64 s. A screen on
+  // (Berserk-only kit): the average player wins 76 of 120 at 300 and 69 at 330 (target 66–72: harder than the Bandit King's
+  // 76 with his hall opened; within noise of the Ronin's 73), skilled 120 of 120, Berserk rush 95 of 120, spam 0 of 20; median average win ≈ 64 s. A screen on
   // seeds 1–40 gave 24 / 21 / 18 wins at 300 / 330 / 360, about 3 of 40 per 30 health. Her phase and bead thresholds are
   // fractions of her max, so this is the only number. (Earlier, with main's old guards on 20 seeds: 300 → decent 55 %,
   // skilled 85 % in 74 s; 330 → decent 40 %.)
