@@ -133,3 +133,48 @@ describe('HEAVY v2 fix pass 6: every switch of mode empties the wait / detour st
     expect(h.fireDetourActive()).toBe(false);
   });
 });
+
+describe('HEAVY v2 fix pass 7: flags flipped INSIDE an update (by his own timers) never reach movement unchecked', () => {
+  // the mode key is checked at the top of every update AND as the last thing before he moves: a flag his own dispatch
+  // flips (the search timing out to unaware, crossing the leash hold) empties a stale wait / detour before integrate
+  for (const flip of ['search timeout → unaware', 'leash hold crossed → walk home'] as const)
+    for (const wait of [false, true])
+      it(`${flip}, with ${wait ? 'a WAIT' : 'a DETOUR'} active: the state is emptied before he moves on that tick (0 m on stale state)`, async () => {
+        const { NINJA } = await import('../shared/tuning');
+        const w = setup([spawn(301, at(0, 0, 0), 0)], at(55, 0, -55), flatLevel());
+        w.step();
+        const h = w.heavies[0] as unknown as Any;
+        Object.assign(h.pos, at(0, 0.001, 7));
+        const ff = fireField(w.sim.physics);
+        ff.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: at(0, 0, 3.6), radius: 0.9, duration: 60, hitKind: 'enemyFire', tick: { damage: 1, interval: 1 } } as never);
+        const search = flip.startsWith('search');
+        // into the mode whose timer will flip: searching toward a point beyond the patch, or alert holding his leash edge
+        h.aware = search ? 'searching' : 'alert';
+        h.flourish = 0;
+        h.lastKnown = search ? at(0, 0, 0) : at(0, 0, -50);
+        h.lastKnownTime = w.ctx().time;
+        h.sinceSeen = 1;
+        h.modeCheck(w.ctx());
+        for (let i = 0; i < 400; i++) {
+          if (search) h.searchT = 0;
+          else h.leashOut = 0;
+          w.step();
+          if (wait ? h.fireWait > 0 && !h.detourPatch : !!h.detourPatch) break;
+        }
+        expect(h.fireDetourActive(), 'set up: active').toBe(true);
+        // the timer one half-tick short of its flip
+        if (search) h.searchT = NINJA.searchTime - 1 / 120;
+        else h.leashOut = HEAVY_AI.leashHold - 1 / 120;
+        h.modeCheck(w.ctx());
+        const old = h.fs;
+        let staleAtIntegrate: boolean | null = null;
+        const integrate = h.integrate.bind(h);
+        h.integrate = (ctx: never) => {
+          staleAtIntegrate = h.fs === old; // the old object reaching movement = stale
+          integrate(ctx);
+        };
+        w.step();
+        expect(search ? h.aware : h.leashOut >= HEAVY_AI.leashHold, 'the flag flipped inside this update').toBe(search ? 'unaware' : true);
+        expect(staleAtIntegrate, 'stale wait / detour state reached movement').toBe(false);
+      });
+});
