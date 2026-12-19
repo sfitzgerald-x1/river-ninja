@@ -10,6 +10,7 @@ import { Encounters, empressPalm } from './encounters';
 import { PortalWarnings } from './portals';
 import { FireTell } from './fireTell';
 import { Pollen, Snow } from './snow';
+import { Wards } from './ward';
 import { snowAt } from '../../core/snow';
 import { PhysicsWorld, riverSampleInto } from '../../core/physics';
 import { BurstMask, CoverReach } from './cover';
@@ -210,7 +211,7 @@ export class InkVfx implements VfxSystem {
   private pollen?: Pollen;
   private pollenOverride?: number;
   private scene?: T.Scene;
-  private level?: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts'>>;
+  private level?: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns'>>;
   private riverHit = { dist: 0, halfWidth: 0, surfaceY: 0, along: 0 };
   private snowOverride?: number;
   private previousTime?: number;
@@ -263,7 +264,10 @@ export class InkVfx implements VfxSystem {
       this.squads.set(e.id, e.groupId);
       if (e.boss === 'hollowRonin') this.roninSquads.add(e.groupId);
     }
+    this.wards?.setLevel(level.forts ?? [], level.spawns?.enemies ?? []);
   }
+  /** Boss wards along the arena edges (fire for the Empress, an ink veil for the Ronin), raised with the gate. */
+  wards?: Wards;
   /** Study pages: force a snow intensity 0..1, or undefined to follow the level again. */
   setSnowIntensity(intensity?: number) { this.snowOverride = intensity; }
   /** Study pages: force the low-valley pollen 0..1, or undefined to follow the level again. */
@@ -286,6 +290,8 @@ export class InkVfx implements VfxSystem {
     this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
     this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.snow.roof?.setCover(this.weatherCover);
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
+    this.wards?.dispose(); this.wards = new Wards(scene);
+    if (this.level) this.wards.setLevel(this.level.forts ?? [], this.level.spawns?.enemies ?? []);
     this.lines.init();
     this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length, 'stamps');
     this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons');
@@ -306,12 +312,13 @@ export class InkVfx implements VfxSystem {
   dispose() {
     for (const unsub of this.off) unsub();
     this.off.length = 0; this.clear(); this.lines.dispose();
-    this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose();
+    this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
     this.snow = this.pollen = undefined; this.scene = undefined;
   }
   private clear() {
     this.encounters?.clear();
+    this.wards?.clear();
     this.launched.clear();
     for (const warning of this.warnings) warning.remaining = 0;
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
@@ -918,6 +925,8 @@ export class InkVfx implements VfxSystem {
     this.off = [
       bus.on('runStart', () => { this.clear(); this.ended = false; }),
       bus.on('runEnd', () => { this.clear(); this.ended = true; }),
+      // The boss ward rises over the gate's swing and is released when the gate opens again.
+      bus.on('gate', e => this.wards?.gate(e.fortId, e.closed, e.closeIn, e.seal, this.eventTime?.() ?? this.previousTime ?? 0)),
       bus.on('bossEngaged', e => {
         this.boss = e.boss; this.bossActor = e.enemyId; this.exposedAt = undefined;
         this.rushing = false; this.bossFoot.setScalar(NaN);
@@ -1927,6 +1936,14 @@ export class InkVfx implements VfxSystem {
     const snow = this.snowIntensity;
     this.snow?.update(snow, time, this.camera, this.scene?.fog, snow > 0 ? this.physics ?? this.levelPhysics() : undefined);
     this.pollen?.update(this.pollenIntensity, time, this.camera, this.scene?.fog);
+    if (this.wards?.wards.length) {
+      let player: CharacterView | undefined, boss: CharacterView | undefined;
+      for (const v of views) {
+        if (v.kind === 'player') player = v;
+        else if ((v.boss === 'dragonEmpress' || v.boss === 'hollowRonin') && v.hp > 0) boss = v;
+      }
+      this.wards.update(time, player?.pos ?? null, boss?.pos ?? null);
+    }
     this.encounters!.begin(time);
     for (const w of this.warnings) {
       if (!w.remaining) continue;
