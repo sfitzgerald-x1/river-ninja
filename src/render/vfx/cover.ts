@@ -203,7 +203,8 @@ export class CoverReach {
 export class BurstMask {
   readonly sectors: number;
   readonly steps: number;
-  readonly radius: number;
+  /** Set per burst: a charged Fire bolt bursts wider (its `radius` from the impact event). */
+  radius: number;
   readonly bits: Uint32Array;
   /** Per ray (sector edges and centres, alternating): bit j = a body at radius j·dr is hit. */
   readonly rays: Uint32Array;
@@ -218,8 +219,8 @@ export class BurstMask {
     this.rays = new Uint32Array(2 * sectors);
   }
   /** Centre it with every cell unknown (closed); the owner fills it outward with `next`. */
-  start(centre: Vec3) {
-    this.cx = centre.x; this.cy = centre.y; this.cz = centre.z;
+  start(centre: Vec3, radius = 3.5) {
+    this.cx = centre.x; this.cy = centre.y; this.cz = centre.z; this.radius = radius;
     this.bits.fill(0); this.rays.fill(0); this.next = 0;
   }
   /** Recompute `bits` from the judged samples: a cell is set when all three of its rays hit at both its ends. */
@@ -233,9 +234,33 @@ export class BurstMask {
   }
   get width() { return tau / this.sectors; }
   get dr() { return this.radius / this.steps; }
+  /**
+   * Centre it on a burst of `radius` whose cover combat already resolved: `reach[i]` is the clear distance along ray i
+   * (along (cos 2πi/N, 0, sin 2πi/N), +X turning toward +Z, as combat casts it), and a sector is drawn to the nearer of
+   * the rays it spans, or to the farther where they differ by more than a metre (thin cover: combat judges each target
+   * by line of sight, so the drawing errs toward the flame that can hit). Complete at once (no judging to fill).
+   */
+  fromReach(centre: Vec3, radius: number, reach: readonly number[]) {
+    this.cx = centre.x; this.cy = centre.y; this.cz = centre.z; this.radius = radius;
+    const n = reach.length, rays = tau / n, w = this.width, dr = this.dr;
+    for (let k = 0; k < this.sectors; k++) {
+      // Plane sector k spans plane angles [k·w, (k+1)·w] (v = −dz), so world angles from +X toward +Z [−(k+1)·w, −k·w].
+      const a0 = -(k + 1) * w, a1 = -k * w;
+      const i0 = Math.floor(a0 / rays + 1e-9), i1 = Math.ceil(a1 / rays - 1e-9);
+      // Within a metre of each other: the nearer ray (conservative at a pillar's edge). Further apart (thin cover beside
+      // open ground), the farther one: combat decides each target by line of sight, so the flame that can hit shows.
+      let lo = Infinity, hi = 0;
+      for (let i = i0; i <= i1; i++) { const r = reach[((i % n) + n) % n]; lo = Math.min(lo, r); hi = Math.max(hi, r); }
+      const limit = Math.min(radius, hi - lo > 1 ? hi : lo);
+      let row = 0;
+      for (let j = 0; j < this.steps; j++) if ((j + 1) * dr <= limit + 1e-9) row |= 1 << j;
+      this.bits[k] = row;
+    }
+    this.next = this.steps + 1;
+  }
   /** Centre it and open every cell (no cover: a study page without physics). */
-  open(centre: Vec3) {
-    this.cx = centre.x; this.cy = centre.y; this.cz = centre.z;
+  open(centre: Vec3, radius = this.radius) {
+    this.cx = centre.x; this.cy = centre.y; this.cz = centre.z; this.radius = radius;
     this.bits.fill((1 << this.steps) - 1); this.next = this.steps + 1;
   }
   /** A world point's plane coordinates about the centre (flat ring: u = dx, v = −dz). */

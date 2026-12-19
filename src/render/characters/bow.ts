@@ -43,7 +43,7 @@ export class Bow {
     const grip = this.grip.set(0, 0.069, 0).applyMatrix4(handL.matrixWorld);
     // Cant the bow about the grip and turn the recurved tips just enough to
     // separate the string from the limbs when viewed along the shot axis.
-    const swept = v.anim === 'launched' || v.anim === 'knockdown' || v.anim === 'getUp';
+    const swept = v.anim === 'launched' || v.anim === 'knockdown' || v.anim === 'getUp' || v.anim === 'finished';
     // Carry the bow parallel to the floor while the archer is on his back.
     // Leave room for the recurved limb and upslope tip as the torso
     // unwinds to vertical during the last part of get-up.
