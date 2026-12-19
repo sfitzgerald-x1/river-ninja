@@ -3,6 +3,7 @@ import {expect, it} from 'vitest';
 import type {CharacterView} from '../../core/contract';
 import {box3} from '../../core/math';
 import {makeTestLevel} from '../../core/testLevel';
+import {buildJourney} from '../../world';
 import {Grove} from './grove';
 import {CaneSpring} from './bamboo';
 import {Stem, StemBatches} from './stems';
@@ -200,6 +201,51 @@ it.each(['dead','absent','vanished','distant'])('forgets the side immediately wh
   runner.pos.x = .02;
   for (let i=0; i<8; i++) spring.update([runner],1/60);
   expect(stem.transform.elements[4]).toBeLessThan(-.15);
+});
+
+it.each([1,42])('keeps every loaded tip inside its compacted Journey batch on seed %i', seed=>{
+  const grove=new Grove(buildJourney(seed));
+  const crowns=grove.meshes.filter(m=>m.geometry.hasAttribute('loadedTip'));
+  const camera=new T.PerspectiveCamera(60,16/9,.1,4000);
+  // At this edge angle only a snow-loaded tip of the last nearby cane is in view.
+  camera.position.set(-26,66.7955,647);
+  camera.lookAt(-20.1745116728,64.0237461477,646.2056031645);
+  grove.update(camera);
+  const frustum=new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  const point=new T.Vector3(),matrix=new T.Matrix4(),eye=camera.position.clone();
+  const checked=new Set<string>();
+  let excess=-Infinity,visibleTips=0;
+  function inspect(edge=false) {
+    for(const mesh of crowns) {
+      const tips=mesh.geometry.attributes.loadedTip;
+      const atEdge=edge && mesh.count===1 && mesh.name.endsWith('-near');
+      for(let i=0;i<mesh.count;i++) {
+        if(!mesh.instanceColor!.getZ(i)) continue;
+        mesh.getMatrixAt(i,matrix);
+        const e=matrix.elements;
+        checked.add(`${mesh.name}:${e[12]}:${e[13]}:${e[14]}`);
+        for(let j=0;j<tips.count;j++) {
+          point.fromBufferAttribute(tips,j).applyMatrix4(matrix);
+          if(atEdge && frustum.containsPoint(point)) {
+            visibleTips++;
+            expect(frustum.intersectsObject(mesh)).toBe(true);
+          }
+          excess=Math.max(excess,mesh.boundingSphere!.distanceToPoint(point));
+        }
+      }
+    }
+  }
+  inspect(true);
+  expect(visibleTips).toBeGreaterThan(0);
+  for(let z=520;z<=880;z+=40) for(let x=-60;x<=60;x+=40) {
+    grove.update(eye.set(x,68,z));
+    inspect();
+  }
+  // Every snowy placement must have been packed and tested in both LODs.
+  expect(checked.size).toBeGreaterThan(0);
+  expect(checked.size).toBe(2*grove.stems.filter(s=>s.frost).length);
+  expect(excess).toBeLessThanOrEqual(0);
+  for(const m of grove.meshes) {m.dispose();m.geometry.dispose();(m.material as T.Material).dispose();}
 });
 
 it('loads only leg-four bamboo without splitting the distance batches', () => {

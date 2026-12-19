@@ -113,6 +113,15 @@ class Stand {
           const bent = plantGeometry(this.kind, this.variant, near, true);
           g.setAttribute('loadedTip', bent.attributes.position);
           g.setAttribute('loadedWash', bent.attributes.color);
+          // Three only measures `position`, not our shader's loadedTip.
+          // Keep the original centre and dry radius for warm instances.
+          g.computeBoundingSphere();
+          const sphere=g.boundingSphere!, tip=new T.Vector3();
+          g.userData.dryRadius=sphere.radius;
+          for(let i=0;i<bent.attributes.position.count;i++) {
+            tip.fromBufferAttribute(bent.attributes.position,i);
+            sphere.radius=Math.max(sphere.radius,tip.distanceTo(sphere.center));
+          }
           bent.dispose();
         }
         // A byte per template vertex, not per tree. Branches and leaves
@@ -172,14 +181,24 @@ class Stand {
     // Bound only the compacted prefix. Three's sphere unions boxed numbers
     // in expandByPoint for each moving crown; use a scalar extent instead.
     const src=mesh.geometry.boundingSphere!, {x,y,z}=src.center;
+    const dryRadius=mesh.geometry.userData.dryRadius??src.radius;
     const e=mesh.instanceMatrix.array;
     let x0=0,y0=0,z0=0,radius=-1;
     for(let i=0;i<mesh.count*16;i+=16) {
       const cx=e[i]*x+e[i+4]*y+e[i+8]*z+e[i+12];
       const cy=e[i+1]*x+e[i+5]*y+e[i+9]*z+e[i+13];
       const cz=e[i+2]*x+e[i+6]*y+e[i+10]*z+e[i+14];
-      const pad=src.radius*Math.sqrt(Math.max(e[i]**2+e[i+1]**2+e[i+2]**2,
-        e[i+4]**2+e[i+5]**2+e[i+6]**2,e[i+8]**2+e[i+9]**2+e[i+10]**2));
+      let pad:number;
+      if(this.snow && mesh.instanceColor!.getZ(i/16)) {
+        // The Y column leans with the cane. Max column length alone can
+        // underbound shear. In the lean plane the two squared stretches
+        // are the eigenvalues of [w², w*lean; w*lean, height²+lean²].
+        const w2=e[i]**2+e[i+2]**2,lean2=e[i+4]**2+e[i+6]**2,h2=e[i+5]**2+lean2;
+        pad=src.radius*Math.sqrt(.5*(w2+h2+Math.sqrt((w2-h2)**2+4*w2*lean2)));
+      } else {
+        pad=dryRadius*Math.sqrt(Math.max(e[i]**2+e[i+1]**2+e[i+2]**2,
+          e[i+4]**2+e[i+5]**2+e[i+6]**2,e[i+8]**2+e[i+9]**2+e[i+10]**2));
+      }
       const dx=cx-x0,dy=cy-y0,dz=cz-z0,dist=Math.sqrt(dx*dx+dy*dy+dz*dz);
       if(radius<0||dist+radius<=pad) {x0=cx;y0=cy;z0=cz;radius=pad;}
       else if(dist+pad>radius) {
