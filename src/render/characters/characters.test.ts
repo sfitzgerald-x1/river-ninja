@@ -4325,9 +4325,10 @@ describe('3D character renderer', () => {
             expect(Math.abs(p.y - prior[j].y) * hz).toBeLessThan(4.6);
           }
           if (p.y > 0.25) inside = Math.min(inside, (j ? -1 : 1) * toe.matrixWorld.elements[12]);
-          if (i > hz && p.y < 0.03) {
-            if (prior[j].y < 0.03) {
-              // Measure ground-plane drift, not the first millimetres of toe lift.
+          // The sole rests at 23 mm. A 29 mm sample is already in flight:
+          // the ankle may shorten its horizontal arc to preserve toe lift.
+          if (i > hz && p.y < 0.02301) {
+            if (prior[j].y < 0.02301) {
               slide = Math.max(slide, Math.hypot(p.x - prior[j].x, p.z - prior[j].z));
               contacts++;
             } else steps++;
@@ -4363,6 +4364,50 @@ describe('3D character renderer', () => {
       }
       r.dispose();
     }
+  });
+  it('releases the King’s trailing boot on its first millimetres of lift during acceleration', () => {
+    const r = new Rig(library, 'shogun', 'banditKing');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6, targetId: 1 };
+    r.pose(v, FIXED_DT);
+    const toe = () => r.parts.footL.matrixWorld.elements[13];
+    for (let i = 0; i < 13; i++) {
+      v.anim = 'walk';
+      v.vel.z = Math.min(5, 0.5 * (i + 1));
+      v.pos.z += v.vel.z * FIXED_DT;
+      r.pose(v, FIXED_DT);
+    }
+    expect(toe()).toBeCloseTo(0.023, 4);
+    v.pos.z += v.vel.z * FIXED_DT;
+    r.pose(v, FIXED_DT);
+    // First airborne sample is 6.83 mm up, not a planted solve at 28 cm.
+    expect(toe()).toBeCloseTo(0.02983, 4);
+    v.pos.z += v.vel.z * FIXED_DT;
+    r.pose(v, FIXED_DT);
+    expect(toe()).toBeGreaterThan(0.03);
+    expect(toe()).toBeLessThan(0.12);
+    r.dispose();
+  });
+  it('turns with the engaged King from crossing travel through the pivot and first locked flurry frame', () => {
+    const r = new Rig(library, 'shogun', 'banditKing');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6, targetId: 1 };
+    const goal = 2.13;
+    for (let i = 0; i < 20; i++) {
+      v.pos.x += 3.4 * FIXED_DT;
+      r.pose({ ...v, anim: 'walk', vel: { x: 3.4, y: 0, z: 0 } }, FIXED_DT);
+    }
+    for (let i = 0; i < 9; i++) {
+      const last = r.yaw;
+      v.yaw += 12 * FIXED_DT;
+      r.pose({ ...v, lookYaw: goal, turnDir: -1 }, FIXED_DT);
+      expect(r.yaw - last).toBeCloseTo(12 * FIXED_DT);
+    }
+    const last = r.yaw;
+    v.yaw += 2.4 * FIXED_DT;
+    r.pose({ ...v, anim: 'windup', telegraph: 'slash', comboIndex: 0 }, FIXED_DT);
+    expect(r.yaw - last).toBeCloseTo(2.4 * FIXED_DT);
+    expect(r.yaw).toBeCloseTo(v.yaw);
+    expect(r.parts.sword.matrixWorld.elements[9]).toBeGreaterThan(0.3);
+    r.dispose();
   });
   it('aims the King and raises the correct cleaver on the first flurry warning after crossing', () => {
     const r = new Rig(library, 'shogun', 'banditKing');

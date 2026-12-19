@@ -76,17 +76,21 @@ export class KingStep {
     const rush = a === 'rush';
     const speed = Math.hypot(v.vel.x, v.vel.z);
     const turning = !reset && v.grounded && a === 'idle' && speed < 0.5 && dt > 0;
-    const pivot = turning ? clamp(angleDiff(this.heading, v.yaw) / (dt * 12), -1, 1) : 0;
+    const pivot = turning
+      ? clamp(v.lookYaw == null ? angleDiff(this.heading, v.yaw) / (dt * 12) : angleDiff(v.yaw, v.lookYaw), -1, 1)
+      : 0;
     this.heading = v.yaw;
     this.pivot = turning ? this.pivot + clamp(pivot - this.pivot, -dt * 18, dt * 18) : 0;
     const moving = v.grounded && (a === 'walk' || a === 'run' || a === 'sprint') && speed >= 0.5;
     const stride = moving || rush;
     const run = rush ? 1 : smoothstep(1.35, 3.15, speed);
     const bearing = moving ? Math.atan2(v.vel.x, v.vel.z) : v.yaw;
-    const target = angleDiff(v.yaw, bearing);
-    // Turn the hips into travel; keep the chest and eyes tracking the
-    // opponent on a crossing step. Give aim back before a strike locks.
-    if (reset || (!moving && (a !== 'idle' || pivot !== 0))) this.turn = target;
+    // An engaged King now turns his motor onto the pursuit and pivots
+    // before a tell. Never add a second root turn while tracking a target:
+    // it would have to disappear the instant the damage wedge locks.
+    // Unopposed travel can still bank freely into a crossing step.
+    const target = v.targetId == null && v.lookYaw == null ? angleDiff(v.yaw, bearing) : 0;
+    if (reset || (a !== 'idle' && !moving)) this.turn = target;
     else this.turn += clamp(angleDiff(this.turn, target), -dt * 13, dt * 13);
     const yaw = (r.yaw = v.yaw + this.turn);
     // Fade out tracking directly behind him; crossing ±π must not whip
@@ -226,6 +230,9 @@ export class KingStep {
           b.world.lerpVectors(b.from, b.goal, smoothstep(0.025, 0.29, u) * smoothstep(0, 1, this.entry));
           b.angle += angleDiff(b.angle, bearing) * smoothstep(0, 0.75, u);
           lift = (0.14 + 0.265 * run) * pass * this.entry;
+          // A wall can cut speed to a creep and restart the same swing a
+          // tick later. Keep its vertical motion; never defer touchdown.
+          if (!reset && !rush) lift = b.lift + clamp(lift - b.lift, -dt * 5.2, dt * 5.2);
         }
         b.phase = 1;
       } else if (b.phase < 1) {
@@ -306,9 +313,7 @@ export class KingStep {
       // During flight shorten the horizontal arc at the requested height.
       // The planted-foot solver otherwise preserves XZ by lifting a trailing
       // ankle all the way up to the hip when a fast charge outruns it.
-      // Keep the last seven millimetres in the planted solver: those
-      // samples still share the same ground contact at high refresh rates.
-      if (b.lift > 0.007) {
+      if (b.lift > 0) {
         const reach = this.legReach(foot);
         const radius = Math.sqrt(Math.max(0, reach * reach - (b.ankle.y - this.offset.y) ** 2));
         this.target.subVectors(b.ankle, this.offset).setY(0).clampLength(0, radius);
