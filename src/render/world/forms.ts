@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { Occluder } from '../ink/sight';
-import type { Decor, Fall, Solid, Zone } from '../../core/contract';
+import type { Decor, Fall, LevelPath, Solid, Zone } from '../../core/contract';
+import { WalkingPaths } from './paths';
 import { boxesOverlap, Rng, type Box3 } from '../../core/math';
 import { boulder, cutRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
@@ -179,6 +180,22 @@ export class Forms extends TollKit {
   private plasterRun = false;
   gateOpenings:Box3[]=[];
   private colors: number[] = [];
+
+  // Relief stones predate the Journey structures and can have no leg.
+  // Use the forest road's verge, not the seed-specific rock IDs or a
+  // global change to the pond, arena and climb silhouettes.
+  private readonly forestBanks=new Set<number>();
+  dressForest(walls:readonly Solid[],paths?:readonly LevelPath[]) {
+    const roads=paths?.filter(p=>p.leg===2 && p.id.startsWith('forest-road'));
+    if(!roads?.length) return;
+    const forest=new WalkingPaths(roads);
+    for(const s of walls) if(naturalRock(s) && s.leg===undefined) {
+      const {min,max}=s.box;
+      if(forest.overlaps((min.x+max.x)/2,(min.z+max.z)/2,12)) this.forestBanks.add(s.id);
+    }
+  }
+
+  private weathered(s:Solid) {return s.leg===2 || this.forestBanks.has(s.id);}
 
   // Per-prop bounds and vertex span survive welding into a static cell.
   props:Occluder[]=[];
@@ -443,8 +460,10 @@ export class Forms extends TollKit {
       if(naturalRock(s)) {
         const radius=Math.min(w,d)*.5;
         this.origin.y=this.footing(radius,a.y,ground);
-        const g=fracturedRock(radius,b.y-this.origin.y,s.id,Math.max(Math.abs(this.origin.x),Math.abs(this.origin.z))+radius,s.leg===2);
-        this.add(g,s.leg===2?weatheredBank:bankStone,0,0,0,1,1,1);g.dispose();
+        const weathered=this.weathered(s);
+        const g=fracturedRock(radius,b.y-this.origin.y,s.id,Math.max(Math.abs(this.origin.x),Math.abs(this.origin.z))+radius,weathered);
+        this.add(g,weathered?weatheredBank:bankStone,0,0,0,1,1,1);g.dispose();
+        if(this.forestBanks.has(s.id) && radius>1.3 && b.y-a.y>2.4) this.forestShoulder(s,radius);
         return;
       }
       // Stepping stones and parkour landings retain their full contact plane.
@@ -708,6 +727,42 @@ export class Forms extends TollKit {
     this.yaw=0;
   }
 
+  /** A windswept shrub growing out of a fissure. Only foliage and roots
+   * can spill past the rim. Bake it with the rock, never the near scree. */
+  private forestShoulder(s:Solid, radius:number) {
+    const r=new Rng(377*s.id+91), f=new Strokes(false,r), phase=r.range(-.75,.75);
+    const v=(a:number,d:number,h:number)=>new T.Vector3(Math.sin(a)*d,h,Math.cos(a)*d);
+    const root=v(phase,.79*radius,-.12), elbow=v(phase-.23,radius-.13,.68);
+    f.stem(root,elbow,.115,.069,'#392d27',5);
+    for(const [a,d,h] of [[-.15,.83,1.1],[.24,.29,1.46],[-.51,.08,.58]]) {
+      const tip=v(phase+a,radius+d,h);
+      f.stem(elbow,tip,.063,.022,'#382723',5);
+      for(let i=0;i<6;i++) {
+        const tuft=tip.clone().add(v(i*2.4,.33,r.range(-.1,.15)));
+        f.pad(tuft,r.range(.31,.59),r.range(.13,.24),.42,r.pick(['#435334','#586338','#273e2c']),6);
+      }
+    }
+    // Broken, oblique curtains in the shade, with the long ends bending
+    // back into the stone instead of a bright level line around its top.
+    for(const a of [phase,phase+2.41,phase+1.09]) {
+      for(let j=-2;j<=2;j++) {
+        const theta=a+.25*j/radius, q=(1-.21*Math.abs(j))*r.range(.61,1.16);
+        let anchor=v(theta,radius-.28,-.06);
+        const length=q*Math.min(r.range(1.4,3.62),(s.box.max.y-s.box.min.y)*.72);
+        for(let i=0;i<=6;i++) {
+          const t=i/6, w=.29*q*(1-.7*t);
+          const end=v(theta+.46*t+.072*Math.sin(i),radius+.09-.15*t,.12*q-length*t);
+          f.ivy(anchor,end,theta,w,'#273626');
+          f.pad(end,w,.71*w,w,i>3?'#22302a':'#303f27',7);
+          for(const sign of [-1,1]) f.blade(end,end.clone().add(v(theta+sign,w*1.3,-w)),theta,w*.42,'#3c502d');
+          anchor=end;
+        }
+      }
+    }
+    const g=f.finish();g.setAttribute('patina',g.attributes.color);
+    this.add(g,moss,0,s.box.max.y-this.origin.y,0,1,1,1);g.dispose();
+  }
+
   /** Choose the wet lip and two exposed ends, not a collar per solid. */
   outcropDetail(patch:readonly Solid[],field:Heightfield,pass:'bank'|'chips'|'all'='all') {
     const selected=new Set<Solid>();
@@ -901,6 +956,26 @@ export class Forms extends TollKit {
     };
     if(s.shape==='cylinder') {
       const radius=Math.min(w,d)*.5;
+      if(pass!=='chips' && this.forestBanks.has(s.id) && radius>1.3) {
+        // Feather the foot into the verge with two fans of bracken.
+        // Root each spray independently on sloping banks. Only the fronds
+        // can stand tall here; the stone chips below stay ankle high.
+        const seed=new Rng(s.id*371),brake=new Strokes(false,seed);
+        for(const side of [1.02,3.02]) for(let j=-4;j<=4;j++) {
+          const a=side+j*.25,reach=radius+seed.range(.06,.42);
+          const x=min.x+w*.5+Math.sin(a)*reach,z=min.z+d*.5+Math.cos(a)*reach;
+          const y=field.height(x,z),origin=new T.Vector3(x,y-.07,z);
+          const height=Math.min(max.y-y-.18,seed.range(1,1.83)*(1-.17*Math.abs(j)));
+          if(height<.24) continue;
+          for(let k=0;k<7;k++) {
+            const theta=a+seed.range(-1.8,1.8), spread=height*seed.range(.2,.79);
+            const tip=origin.clone().add(new T.Vector3(Math.sin(theta)*spread,height*.94-.44*spread,Math.cos(theta)*spread));
+            brake.ivy(origin,tip,theta,.14*height,seed.pick(['#3f4825','#24352a','#42512b']));
+          }
+        }
+        const g=brake.finish();g.setAttribute('patina',g.attributes.color);
+        this.add(g,moss,0,0,0,1,1,1);g.dispose();
+      }
       for(let j=0;j<3;j++) {
         const a=r.range(0,6.28);
         for(let k=0;k<3;k++) {

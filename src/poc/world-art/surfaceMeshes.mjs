@@ -30,6 +30,7 @@ export function surfaces(level,winter) {
   const posts=walls.filter(isPortalPost),lanterns=walls.filter(s=>s.tag==='toro');
   const paths=new WalkingPaths(level.paths,level.solids),toll=tollCrossing(level);
   const f=new Waymarks(!!level.backdrop.snow);
+  f.dressForest(walls,level.paths);
   for(const fort of level.forts) if(fort.gate) {
     f.gateOpenings.push(fort.gate);
     if(toll&&fort.id===1) {f.tollJambs(fort.gate);add('jambs#1',f.geometry());}
