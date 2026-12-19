@@ -983,7 +983,7 @@ export const RETURN_POSE = {
 export const RONIN = {
   radius: 0.4,
   height: 1.85,
-  hp: 620, // THE FINAL NUMBER (rework pick 1, real fight with three phantoms, 120 fights per value at iai 3 pips: 504 → 81 wins, 560 → 76, 620 → 73 with median wins 84–89 s, 680 → 70 but 102–109 s; health buys length more than difficulty). The Ronin's own ×1.4 multiplier is gone with it (his class reads this as is). History: measured at 300 (real player + kit, 20 seeds): skilled 51 s alone / 82 s with 3 phantoms, target 90–120 s → 360 (estimate: ≈ 98 s with phantoms; re-measure)
+  hp: 520, // LAUNCH (2026-12-19, the Mechanics Lead's ruling, put to the user by the captain): in his SHIPPED arena on the journey (layout 2's pieces, the strings rework, real gate controller) 620 read 54 and 55 of 120 for the average player on one numbering of his phantoms and 60 on another, under the 60–72 band; the sweep below puts 520 near 62 / 67. Skilled may read 39–40 of 40; the lever that would help only the average player is his counter (38 of his 65 kills), after launch. WAS 620: THE FINAL NUMBER (rework pick 1, real fight with three phantoms, 120 fights per value at iai 3 pips: 504 → 81 wins, 560 → 76, 620 → 73 with median wins 84–89 s, 680 → 70 but 102–109 s; health buys length more than difficulty). The Ronin's own ×1.4 multiplier is gone with it (his class reads this as is). History: measured at 300 (real player + kit, 20 seeds): skilled 51 s alone / 82 s with 3 phantoms, target 90–120 s → 360 (estimate: ≈ 98 s with phantoms; re-measure)
   poise: 60,
   staggerTime: 1.4,
   evade: { time: 0.3, distanceMin: 4.5, distanceMax: 8 }, // POISED: any hit that would land → he teleports away untouched
