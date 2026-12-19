@@ -690,10 +690,40 @@ describe('3D character renderer', () => {
     const start = sample('attack', 1, 0.65);
     const end = sample('attack', 2, 1, false);
     expect(end.x - start.x).toBeGreaterThan(2.5);
-    expect(Math.abs(end.y - start.y)).toBeLessThan(0.25);
+    // The cross still travels predominantly sideways but must finish
+    // below the belt, not on the same chest-high shelf as the load.
+    expect(start.y - end.y).toBeGreaterThan(0.8);
+    expect(end.y).toBeLessThan(1);
     const rush = sample('rush', 0, 0.5, false);
     expect(rush.z).toBeCloseTo(1.7, 4);
     expect(rush.y).toBeCloseTo(1.24, 4);
+    rig.dispose();
+  });
+  it('does not play the first cut backwards on repeated 144 Hz redraws during hit-stop', () => {
+    const rig = new Rig(library, 'shogun', 'shogun');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'shogun', height: 2.5, grounded: true, telegraph: 'slash' };
+    const { sword } = rig.parts;
+    const frame = 1 / 144;
+    let last: T.Vector3 | undefined;
+    for (let f = -72; f <= 24; f++) {
+      // A4: a hit gives seven 0.1x simulation steps, *not* seven
+      // displayed frames. Include the switch back to full speed.
+      const tick = Math.floor(f * 60 / 144);
+      const elapsed = (Math.min(tick, 7) * 0.1 + Math.max(0, tick - 7)) / 60;
+      v.anim = tick < 0 ? 'windup' : 'attack';
+      v.animTime = tick < 0 ? (tick + 30) / 60 : elapsed;
+      v.animProgress = tick < 0 ? v.animTime / 0.5 : elapsed / 0.35;
+      rig.pose(v, frame, frame, v.animTime);
+      if (tick < 0) continue;
+      const tip = new T.Vector3(0, 0, masterPointZ).applyMatrix4(sword.matrixWorld);
+      const edge = new T.Vector3().setFromMatrixColumn(sword.matrixWorld, 1).normalize();
+      if (last) {
+        const motion = tip.clone().sub(last);
+        expect(motion.dot(edge)).toBeGreaterThanOrEqual(-1e-6);
+        if (tick <= 7) expect(motion.length()).toBeLessThan(0.05);
+      }
+      last = tip;
+    }
     rig.dispose();
   });
   // Use fixed 60 Hz snapshots, including duplicated and missed ticks.
@@ -767,6 +797,33 @@ describe('3D character renderer', () => {
               expect(drift).toBeLessThan(0.008);
             }
           }
+          if (chain && tick >= 35 && tick <= 43) {
+            // Ticks 64–72 in the A4 chain: complete the wrist roll at
+            // the apex, before lowering into the final cut's load.
+            expect(edge.y).toBeLessThan(0);
+            const delta = tip.clone().sub(last);
+            if (delta.y < -0.01) expect(delta.dot(edge)).toBeGreaterThan(0);
+          }
+          if (chain || move === 'step') {
+            const relative = tick - (chain ? 57 : 0);
+            if (relative === -12 || relative === 6) {
+              const grip = new T.Vector3().setFromMatrixPosition(sword.matrixWorld);
+              if (relative < 0) {
+                expect(grip.x).toBeLessThan(-0.3);
+                expect(grip.y).toBeGreaterThan(1.55);
+                for (const hand of [handR, handL]) {
+                  const elbow = new T.Vector3().setFromMatrixPosition(hand.parent!.matrixWorld);
+                  const arm = new T.Vector3().setFromMatrixPosition(hand.parent!.parent!.matrixWorld).sub(elbow);
+                  const forearm = new T.Vector3().setFromMatrixPosition(hand.matrixWorld).sub(elbow);
+                  expect(arm.angleTo(forearm)).toBeLessThan(2.65);
+                }
+              } else {
+                expect(grip.x).toBeGreaterThan(0.3);
+                expect(grip.y).toBeLessThan(1.22);
+                expect(tip.x).toBeGreaterThan(1.25);
+              }
+            }
+          }
           if (hits.some((t) => lastTick < t && t <= tick)) {
             checked++;
             if (move === 'rush') {
@@ -780,7 +837,10 @@ describe('3D character renderer', () => {
               expect(delta.normalize().dot(edge), move).toBeGreaterThan(0.8);
               expect(Math.abs(axis.dot(delta)), move).toBeLessThan(0.55);
               if (move === 'counter') expect(Math.abs(axis.x)).toBeLessThan(0.01);
-              if (move === 'rise') expect(tip.y).toBeCloseTo(2.6, 1);
+              if (move === 'rise') {
+                expect(tip.y).toBeCloseTo(2.6, 1);
+                expect(tip.x).toBeLessThan(-0.95);
+              }
             }
             const joints = [sword, handR, handL, handR.parent!, handL.parent!, bootL, bootR];
             const before = joints.map((joint) => joint.matrixWorld.clone());
