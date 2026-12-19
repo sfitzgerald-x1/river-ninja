@@ -4487,6 +4487,8 @@ export function buildAscentPreview(
     }
     // (leg 4's first view of the temple hill open before the thickets are drawn over the canes)
     clearHillView(b, layout);
+    // (and the gorges' play space bare: before the thickets are drawn over the canes)
+    clearGorgeDecor(b, layout);
     const cells = new Map<number, { x: number; z: number }>();
     const caneN = new Map<number, number>(); // canes per cell (a zone keeps ≥ one cane per 4 × 4 m: validate's support)
     for (const d of b.decor) {
@@ -5353,7 +5355,7 @@ export function phaseGroups(info: ReliefInfo): number[] {
   return out;
 }
 
-export function containmentReport(level: Level, layout: AscentLayout, info: ReliefInfo, opts: { kitFor?: (arenaId: string) => ReachKit | undefined } = {}): ContainmentResult[] {
+export function containmentReport(level: Level, layout: AscentLayout, info: ReliefInfo, opts: { kitFor?: (arenaId: string) => ReachKit | undefined; walls?: WallsCheck[] } = {}): ContainmentResult[] {
   const t = level.terrain;
   const C = t.cols;
   const R = t.rows;
@@ -5783,7 +5785,110 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
       return false;
     }, null));
   }
+  // THE WARD CHECK ("nothing leaves with gate + wards solid" — the structures coder's integration): for each entry, its
+  // gate, ward and exit-seal boxes stand in the grid as WALLS (each box widened by 1 m so a 0.4 m slab covers a vertex
+  // row; raised to its top, unstandable — the flood's own step and flight clearance then cannot pass or overfly them);
+  // the flood starts on the arena's pad (its annex too) and must reach nothing outside the walls' bounding rect
+  for (const W of opts.walls ?? []) {
+    const st = layout.stops.find((q) => q.id === W.arena);
+    if (!st?.pad || !W.boxes.length) continue;
+    const g0 = g.slice();
+    const s0 = stand.slice();
+    const k0 = kind.slice();
+    const c0 = climb.slice();
+    const bx0 = Math.min(...W.boxes.map((b0) => b0.min.x));
+    const bx1 = Math.max(...W.boxes.map((b0) => b0.max.x));
+    const bz0 = Math.min(...W.boxes.map((b0) => b0.min.z));
+    const bz1 = Math.max(...W.boxes.map((b0) => b0.max.z));
+    for (const b0 of W.boxes) {
+      const ca = Math.max(0, Math.ceil((b0.min.x - 1 - t.originX) / t.cellSize));
+      const cb = Math.min(C - 1, Math.floor((b0.max.x + 1 - t.originX) / t.cellSize));
+      const ra = Math.max(0, Math.ceil((b0.min.z - 1 - t.originZ) / t.cellSize));
+      const rb = Math.min(R - 1, Math.floor((b0.max.z + 1 - t.originZ) / t.cellSize));
+      for (let r = ra; r <= rb; r++)
+        for (let c = ca; c <= cb; c++) {
+          const i = r * C + c;
+          g[i] = Math.max(g[i], b0.max.y);
+          stand[i] = 0;
+          kind[i] = 0;
+          climb[i] = 0;
+        }
+    }
+    const pads = [st.pad, ...(st.annex ?? [])];
+    setKit(opts.kitFor?.(W.arena) ?? arenaKit(layout, st));
+    const res = floodFrom(`${W.arena}-ward`, (x, z, i) => stand[i] === 1 && pads.some((p0) => x >= p0.x0 && x <= p0.x1 && z >= p0.z0 && z <= p0.z1), (i) => {
+      const x = vx(i);
+      const z = vz(i);
+      return x < bx0 - 1 || x > bx1 + 1 || z < bz0 - 1 || z > bz1 + 1;
+    }, null);
+    out.push(res);
+    g.set(g0);
+    stand.set(s0);
+    kind.set(k0);
+    climb.set(c0);
+    setKit(KIT_BASE);
+  }
   return out;
+}
+/** A ward check (`containmentReport`'s `walls`): an arena's gate, wards and shut exit seals as boxes. */
+export interface WallsCheck {
+  arena: string;
+  boxes: Box3[];
+}
+
+/** One hard line's containment, as the structures coder's order check and the level reviewer read it. */
+export interface LineReport {
+  line: string;
+  leg: number;
+  kit: 'base' | 'phase';
+  seed: number;
+  crossed: boolean;
+  crossAt: [number, number] | null;
+  trail: string;
+  /** line top − the highest reached standable on the low side; null for a line without a seal top (slot, slot4, wards) */
+  margin: number | null;
+  /** the worst air pair: `slack` > 0 = SAFE (the gap beyond the reach × 1.05, or the rise beyond the landing limit, m);
+   *  `leak` = the motor's table says the jump is made */
+  air: { slack: number; leak: boolean; rise: number; gap: number; S: [number, number, number]; T: [number, number, number] } | null;
+  /** the worst lip pair: `slack` > 0 = SAFE (the top over the best grab at that gap + the margin, m) */
+  lip: { slack: number; gap: number; S: [number, number, number]; T: [number, number, number] } | null;
+}
+/**
+ * THE PER-LEG CONTAINMENT REPORT (the lead's item 2, agreed with the structures coder 11:58 UTC): every hard line of the
+ * level — each arena's seal line, the slot gorges' required-route lines, the tight valley — and every ward check in
+ * `walls`, each judged with its leg's kit; JSON-able, one entry per line, sorted by line. Call it on the ASSEMBLED level
+ * with the relief info the build ran on (`RELIEF_OF.get(level)`) and the layout it was built from.
+ */
+export function lineReport(level: Level, layout: AscentLayout, info: ReliefInfo, seed: number, opts: { walls?: WallsCheck[] } = {}): LineReport[] {
+  const rs = containmentReport(level, layout, info, { walls: opts.walls });
+  const legs = ascentLegs(layout);
+  const legOfLine = (id: string): number => {
+    if (id === 'slot') return legOfZ(legs, LEG3_SLOT.deck.z0);
+    if (id === 'slot4') return legOfZ(legs, LEG4_JOURNEY.gorge.entry.z0);
+    if (id === 'valley') return 1;
+    const st = layout.stops.find((q) => q.id === id.replace(/-ward$/, ''));
+    return st?.pad ? legOfZ(legs, (st.pad.z0 + st.pad.z1) / 2) : 0;
+  };
+  return rs
+    .map((c): LineReport => ({
+      line: c.arena,
+      leg: legOfLine(c.arena),
+      kit: c.kit ?? 'base',
+      seed,
+      crossed: c.crossed,
+      crossAt: c.crossAt,
+      trail: c.trail,
+      margin: Number.isFinite(c.margin) && !/^slot|valley|-ward$/.test(c.arena) ? c.margin : null,
+      air: c.air ? { slack: Math.max(-c.air.hSlack, -c.air.riseSlack), leak: c.air.leak, rise: c.air.T[1] - c.air.S[1], gap: c.air.gap, S: c.air.S, T: c.air.T } : null,
+      lip: c.lip ? { slack: c.lip.slack, gap: c.lip.gap, S: c.lip.S, T: c.lip.T } : null,
+    }))
+    .sort((p, q) => (p.line < q.line ? -1 : p.line > q.line ? 1 : 0));
+}
+/** One line per report: `A3 leg 3 base seed 2: margin 8.25 · air — · lip slack 2.10 · not crossed`. */
+export function lineReportText(r: LineReport): string {
+  const air = r.air ? `air slack ${r.air.slack.toFixed(2)} (gap ${r.air.gap.toFixed(1)}, rise ${r.air.rise.toFixed(1)}${r.air.leak ? ', LEAK' : ''})` : 'air —';
+  const lip = r.lip ? `lip slack ${r.lip.slack.toFixed(2)}` : 'lip —';
+  return `${r.line} leg ${r.leg} ${r.kit} seed ${r.seed}: margin ${r.margin === null ? '—' : r.margin.toFixed(2)} · ${air} · ${lip} · ${r.crossed ? `CROSSED at (${r.crossAt?.join(', ')}): ${r.trail}` : 'not crossed'}`;
 }
 
 // ---------------------------------------------------------------------------------------------- the A1 river side
@@ -7739,15 +7844,52 @@ export function templeGorgeFaces(): { side: 'east' | 'west'; box: Box3 }[] {
 /** No thicket (zone or its canes) farther than this from any path, m (the lead's ruling, 11:08 UTC 2026-12-19). */
 export const THICKET_REACH = 30;
 
+/**
+ * THE GORGES' PLAY SPACE (the lead: "a faller and a wall-runner must see bare stone and floor"): leg 3's and leg 4's
+ * slot gorges — each pit, deck, bay, way-back ramp (and leg 4's stair), and 1.5 m round each face (its running side,
+ * its outer side, its far end). No decor and no landform rock in these rects. [] on a layout without them.
+ */
+export function gorgePlaySpace(layout: AscentLayout): { name: string; x0: number; x1: number; z0: number; z1: number }[] {
+  const out: { name: string; x0: number; x1: number; z0: number; z1: number }[] = [];
+  const m = 1.5;
+  if (layout.paths.some((p) => p.id === 'far-deck')) {
+    const S = LEG3_SLOT;
+    const hw = S.width / 2;
+    out.push({ name: "leg 3's slot (decks, pit)", x0: S.x - hw - 2, x1: S.x + hw + 2, z0: S.deck.z0 - 4, z1: S.far.z1 });
+    out.push({ name: "leg 3's bay", x0: S.bay.x0, x1: S.bay.x1, z0: S.bay.z0, z1: S.bay.z1 });
+    out.push({ name: "leg 3's ramp", x0: S.ramp.x0, x1: S.ramp.x1, z0: S.ramp.zTop, z1: S.ramp.zFoot });
+    for (const f of slotFaces()) out.push({ name: `leg 3's ${f.side} face`, x0: f.box.min.x - m, x1: f.box.max.x + m, z0: f.box.min.z - m, z1: f.box.max.z + m });
+  }
+  if (layout.paths.some((p) => p.id === 'gorge-far')) {
+    const G = LEG4_JOURNEY.gorge;
+    for (const [nm, r] of [['stair', G.stair], ['entry deck', G.entry], ['pit', G.pit], ['far deck', G.far], ['bay', G.bay]] as const) out.push({ name: `leg 4's ${nm}`, x0: r.x0, x1: r.x1, z0: r.z0, z1: r.z1 });
+    out.push({ name: "leg 4's ramp", x0: G.ramp.x0, x1: G.ramp.x1, z0: G.ramp.zFoot, z1: G.ramp.zTop });
+    for (const f of templeGorgeFaces()) out.push({ name: `leg 4's ${f.side} face`, x0: f.box.min.x - m, x1: f.box.max.x + m, z0: f.box.min.z - m, z1: f.box.max.z + m });
+    // (the temple's clean ground beyond the gorge — the annex, the far deck's walk and the block joining them: a grove
+    // there hid the doorway, the journey coder's frames)
+    const J = LEG4_JOURNEY;
+    for (const r of J.a4.annex) out.push({ name: "leg 4's annex", x0: r.x0, x1: r.x1, z0: r.z0, z1: r.z1 });
+    out.push({ name: "leg 4's hill top (the far deck's walk)", x0: J.a4.pad.x1, x1: G.farExt.x1, z0: G.far.z0, z1: G.farExt.z1 });
+  }
+  return out;
+}
+/** Every decor item (fern, cane, bamboo, shrub, grass, rock) in a gorge's play space goes. Returns the items dropped. */
+export function clearGorgeDecor(b: LevelBuilder, layout: AscentLayout): number {
+  const rs = gorgePlaySpace(layout);
+  if (!rs.length) return 0;
+  let n = 0;
+  for (let i = b.decor.length - 1; i >= 0; i--) {
+    const d = b.decor[i];
+    if (rs.some((r) => d.pos.x >= r.x0 && d.pos.x <= r.x1 && d.pos.z >= r.z0 && d.pos.z <= r.z1)) {
+      b.decor.splice(i, 1);
+      n++;
+    }
+  }
+  return n;
+}
 export function dropRocksOffWays(b: LevelBuilder, info: ReliefInfo): number {
-  if (!info.layout.paths.some((p) => p.id === 'far-deck')) return 0;
-  const S = LEG3_SLOT;
-  const hw = S.width / 2;
-  const clear = [
-    { x0: S.x - hw - 2, x1: S.x + hw + 2, z0: S.deck.z0 - 4, z1: S.far.z1 },
-    { x0: S.bay.x0, x1: S.bay.x1, z0: S.bay.z0, z1: S.bay.z1 },
-    { x0: S.ramp.x0, x1: S.ramp.x1, z0: S.ramp.zTop, z1: S.ramp.zFoot },
-  ];
+  const clear = gorgePlaySpace(info.layout);
+  if (!clear.length) return 0;
   const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab', 'bridge']);
   let dropped = 0;
   for (let i = b.solids.length - 1; i >= 0; i--) {

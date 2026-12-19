@@ -12,6 +12,7 @@ import {
   CONTAIN,
   containmentReport,
   fallView,
+  gorgePlaySpace,
   hillView,
   journeyOf,
   legBudgetProblems,
@@ -195,15 +196,19 @@ describe('the journey: leg 2', () => {
             }
           expect(worst, 'the ground round the temple hill').toBeLessThan(70.5);
         }
-        // the way back clear: no landform rock on the decks, in the pit, the bay or on the ramp (a faller stalled on one)
-        const ways = [
-          { x0: S.x - S.width / 2 - 2, x1: S.x + S.width / 2 + 2, z0: S.deck.z0 - 4, z1: S.far.z1 },
-          { x0: S.bay.x0, x1: S.bay.x1, z0: S.bay.z0, z1: S.bay.z1 },
-          { x0: S.ramp.x0, x1: S.ramp.x1, z0: S.ramp.zTop, z1: S.ramp.zFoot },
-        ];
-        const landRocks = lv.solids.filter((so) => so.material === 'rock' && !['stepping-stone', 'seal', 'runnable', 'grab', 'bridge'].includes(so.tag ?? ''));
-        for (const so of landRocks)
-          for (const r of ways) expect(so.box.max.x <= r.x0 - 1 || so.box.min.x >= r.x1 + 1 || so.box.max.z <= r.z0 - 1 || so.box.min.z >= r.z1 + 1, `rock ${so.id} on the slot's ways`).toBe(true);
+        // THE GORGES' PLAY SPACE BARE (both legs): no decor and no landform rock on the decks, in the pits, bays, on the
+        // ramps or within 1.5 m of a face — a faller and a wall-runner see bare stone and floor (a faller stalled on one)
+        {
+          const ps = gorgePlaySpace(L);
+          expect(ps.some((r) => r.name.startsWith("leg 4's"))).toBe(true);
+          const keepTags = ['stepping-stone', 'seal', 'runnable', 'grab', 'bridge'];
+          for (const r of ps) {
+            const d = lv.decor.find((d0) => d0.pos.x >= r.x0 && d0.pos.x <= r.x1 && d0.pos.z >= r.z0 && d0.pos.z <= r.z1);
+            expect(d ? `${d.kind} ${d.id} at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)})` : '', `decor in ${r.name}`).toBe('');
+            const so = lv.solids.find((s0) => s0.material === 'rock' && !keepTags.includes(s0.tag ?? '') && s0.box.max.x > r.x0 && s0.box.min.x < r.x1 && s0.box.max.z > r.z0 && s0.box.min.z < r.z1);
+            expect(so ? `rock ${so.id}` : '', `landform rock in ${r.name}`).toBe('');
+          }
+        }
         const grab = S.deck.y + 6.65 + 0.8;
         for (let z = S.deck.lip + 2; z <= S.far.lip; z += 2) {
           const pz = slotPitFloor(z);
