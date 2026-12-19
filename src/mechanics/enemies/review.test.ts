@@ -534,7 +534,7 @@ describe('B7 — lunges respect solid bodies', () => {
 });
 
 describe('S9 — a respawn cancels the attack', () => {
-  it('a nearby respawn mid-windup: no old swipe, tokens released, searching at the old spot', () => {
+  it('a nearby respawn mid-windup: no old swipe, tokens released, it stands down (E-RESUME: unaware, home; was: searching)', () => {
     const w = setup([spawn(900, at(-10, 0, 6), PI)], at(-10, 0, 4.5));
     w.run(0.1);
     const n = w.ninjas[0];
@@ -547,7 +547,8 @@ describe('S9 — a respawn cancels the attack', () => {
     w.step();
     expect(n.debug().action).not.toBe('windup');
     expect(squadFor(w.sim.physics, 1).melee.has(900)).toBe(false);
-    expect(w.awarenessOf(900).map((e) => e.level)).toContain('searching');
+    expect(n.debug().awareness).toBe('unaware'); // (E-RESUME supersedes S9's "search the old spot")
+    expect(n.debug().meter).toBeLessThan(0.1); // the meter restarted from zero (one step of sight at 0.1 m since)
     w.run(0.45);
     expect(w.events('swipe', (p) => p.ownerId === 900).filter((e) => e.time >= t0)).toEqual([]);
     expect(w.events('playerDamaged').filter((e) => e.time >= t0)).toEqual([]);

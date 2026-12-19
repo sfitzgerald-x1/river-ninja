@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { GHOST_LAYER, Sight } from '../ink/sight';
 import { reedBeds } from './confluence';
 import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
@@ -34,6 +35,7 @@ import { mountains, skydome, mist, surveyFog } from './sky';
 export class InkWorldRenderer implements WorldRenderer {
   private root = new T.Group();
   private forest?: { meshes: T.InstancedMesh[]; dispose(): void };
+  private readonly sight=new Sight();
   private sky?: T.Mesh;
   private updateFog?: ReturnType<typeof surveyFog>;
   private grove?: Grove;
@@ -143,7 +145,7 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
     for(const face of scarps.faces) batch(face,f=>f.escarpment(face,terrain));
     for(const patch of undergrowth(level,terrain,paths,scarps.faces,underpaint))
-      batch(patch,f=>f.litter(patch.leaves,true),true);
+      batch(patch,f=>f.markProp(()=>f.litter(patch.leaves,true)),true);
     for(const patch of outcrops(walls)) batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain),true);
     const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
     for (const s of walls) if (!upright(s)&&!villageSolid(s)) {
@@ -176,7 +178,8 @@ export class InkWorldRenderer implements WorldRenderer {
       }
       if (!['pine', 'bamboo', 'blossom', 'maple', 'grass', 'reeds', 'mist'].includes(d.kind)) {
         const byToll=toll && (d.kind==='torii' ? Math.hypot(d.pos.x-toll.bridge.box.max.x,d.pos.z-toll.z)<2 : toll.camp(d));
-        batch(d.pos, f => f.decor(d, terrain, d.tag==='toro'?lanterns:portalSolids,byToll), d.kind==='rock');
+        batch(d.pos, f => f.markProp(()=>f.decor(d,terrain,d.tag==='toro'?lanterns:portalSolids,byToll),
+          d,level.solids), d.kind==='rock');
       }
     }
     if (hanging.length) {
@@ -199,7 +202,7 @@ export class InkWorldRenderer implements WorldRenderer {
     },true);
     // Share the exact placement pass between the rice mesh and fallback grass.
     const crop=plantRice(level,plots);
-    this.grove = new Grove(level, paths, camp?.tree.pos, camp?.fire.pos, crop.cover);
+    this.grove = new Grove(level, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight);
     if (events && this.grove.canes.length) {
       this.rustle=ambushRustle(events,this.grove.canes);
       this.root.add(this.rustle.mesh);
@@ -210,16 +213,24 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     const hasRites = level.forts.some(f => f.seal?.length || f.shrine);
     const formMaterial = this.formMaterial = hasVillage || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
+    if(formMaterial) {
+      formMaterial.defines.INK_SIGHT=1;
+      formMaterial.uniforms.sightPass=this.sight.pass;
+      Object.assign(formMaterial.defaultAttributeValues,{sightFade:[0]});
+    }
+    this.sight.attach(scene);
     // Three caches the current instancing and instanceColor flags per
     // material. Give each layout its own cache, sharing the live wash.
     let plainInstances: T.ShaderMaterial | undefined, tintedInstances: T.ShaderMaterial | undefined;
     const instanceWash = () => {
       const variant = formMaterial!.clone();
       variant.uniforms = formMaterial!.uniforms;
+      Object.assign(variant.defaultAttributeValues,{sightFade:[0]});
       return variant;
     };
     if(hasVillage) {
-      this.village=new Village(level,plainInstances ??= instanceWash(),crop.stamps);
+      this.village=new Village(level,plainInstances ??= instanceWash(),crop.stamps,this.sight);
+      for(const mesh of this.village.meshes) if(mesh.instanceColor) mesh.material=tintedInstances ??= instanceWash();
       this.root.add(...this.village.meshes,...this.village.lights);
     }
     const sites=this.village?.smoke.length?level.decor.concat(this.village.smoke):level.decor;
@@ -247,6 +258,8 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const [key, draws] of batches) {
       for (const draw of draws) draw(forms);
       const mesh = forms.mesh(formMaterial!);
+      this.sight.staticBatch(mesh,forms.props);
+      forms.props=[];
       // Write the fort and village silhouettes before shading the ground behind them.
       mesh.renderOrder = -1;
       mesh.receiveShadow = true;
@@ -261,7 +274,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(mesh);
     }
     if (this.grove.stems.length) {
-      this.stems = new StemBatches(this.grove.stems, formMaterial!, this.sunOffset);
+      this.stems = new StemBatches(this.grove.stems, formMaterial!, this.sunOffset,this.sight);
       for (const mesh of this.stems.meshes) if (mesh.material === formMaterial) {
         mesh.material = mesh.instanceColor ? (tintedInstances ??= instanceWash()) : (plainInstances ??= instanceWash());
       }
@@ -276,6 +289,7 @@ export class InkWorldRenderer implements WorldRenderer {
       m.receiveShadow = true;
       this.root.add(m); this.animated.push(m.material);
     }
+    for(const item of this.root.children) if(item instanceof T.Light) item.layers.enable(GHOST_LAYER);
     scene.add(this.root);
     const grove = this.grove;
     if (!grove.trees.length) return;
@@ -323,6 +337,7 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   setSealOpen(fortId: number) { this.rites?.open(fortId); }
+  restoreBell(fortId: number, rung: boolean) { this.rites?.restore(fortId, rung); }
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[]) {
     this.rites?.update(time, dt);
@@ -341,6 +356,7 @@ export class InkWorldRenderer implements WorldRenderer {
       far.visible = !near.visible;
     }
     if (this.grove?.update(camera, dt, actors, simDt)) this.stems?.update(camera.position,camera.userData.overview);
+    this.sight.update(camera,dt,actors);
     if (this.sun) {
       // Snap the shadow volume in light space so static edges do not swim while running.
       const shadow = this.sun.shadow.camera, target = this.sun.target.position;
@@ -356,6 +372,7 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   dispose() {
+    this.sight.dispose();
     this.forestLoad?.abort();
     this.forestLoad = undefined;
     this.ready = Promise.resolve();

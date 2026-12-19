@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { sightAlpha, sightSelect, sightVertex } from '../ink/sight';
 import { riverGeometry } from './river';
 import { mouthWash, type confluence } from './confluence';
 import type { Crossing } from './toll';
@@ -105,6 +106,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       varying vec3 p,n,tint;
       uniform vec3 sun;
       varying float finish;
+      ${sightVertex}
       #if defined(FROST) && defined(WELDED)
         varying float rimHeight,plank;
       #endif
@@ -153,6 +155,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         #endif
         vec4 mvPosition=modelViewMatrix*local;
         gl_Position=projectionMatrix*mvPosition;
+        ${sightSelect}
         #include <fog_vertex>
         ${cast}
       }`,
@@ -160,6 +163,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
       #include <fog_pars_fragment>
       varying vec3 p,n,tint;
       varying float finish;
+      #ifdef INK_SIGHT
+        uniform float sightPass;
+        varying float vGhost;
+      #endif
       uniform sampler2D field;
       uniform vec3 sun;
       ${shadowFragment}
@@ -780,6 +787,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         #endif
         if(finish<5.5) col+=max(0.,f.g-.71)*slope*.48*smoothstep(.06,.23,tint.b);
         gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),nib);
+        ${sightAlpha}
         #if NUM_POINT_LIGHTS > 0
           for(int j=0;j<NUM_POINT_LIGHTS;j++) {
             vec3 flame=pointLights[j].position-(viewMatrix*vec4(p,1.)).xyz;
