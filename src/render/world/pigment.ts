@@ -98,7 +98,7 @@ const shadowFragment = `
 
 /** Vertex pigment is the base wash. Up-facing surfaces catch paper; the steepest surfaces
  * receive a second, much drier pass. All samples are world-anchored, even on merged props. */
-export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
+export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spill?: Fall) {
   const material = new T.ShaderMaterial({
     uniforms: uniforms(field, b), vertexColors: true, lights: true, fog: true, defines: terrain ? { TERRAIN: 1 } : { WELDED: 1 },
     vertexShader: `
@@ -192,6 +192,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         varying vec4 surfaceMix;
         varying vec4 grove;
         uniform sampler2D contactMap;
+        #ifdef GORGE
+          uniform bool inkPass;
+          uniform vec3 gorge;
+        #endif
         #ifdef TOLL
           uniform vec2 toll;
         #endif
@@ -826,6 +830,15 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);
           paperInk=mix(paperInk,powder,depth);
         #endif
+        #ifdef GORGE
+          // Grazing depth jumps in the plunge gorge draw two long, rigid
+          // arcs. Break the stroke with the existing world-space rock grain.
+          if(inkPass) {
+            float bank=1.-smoothstep(gorge.z,gorge.z+5.,distance(p.xz,gorge.xy));
+            float dry=smoothstep(.42,.66,fine.g+grain*.64);
+            nib*=1.-bank*slope*(1.-.31*dry);
+          }
+        #endif
         col=paperInk*(1.+grain*.5+pool*.36);
         col*=1.+(f.g-.5)*(.14+.92*slope);
         #ifndef TERRAIN
@@ -845,6 +858,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
         #include <colorspace_fragment>
       }`,
   });
+  if(terrain && spill) {
+    material.defines.GORGE=1;
+    material.uniforms.gorge={value:new T.Vector3(spill.foot.x,spill.foot.z,spill.halfWidth+6)};
+    withNib(material);
+  }
   const band=snowBand(b);
   if(band) {
     material.defines.FROST=1;
