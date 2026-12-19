@@ -313,11 +313,30 @@ describe('the counter reads Berserk at the impact tick', () => {
     expect(r.landed).toBe(1);
     expect(r.counter).toBe(false);
   });
-  it('the swing landing on the tick Berserk ENDS draws the counter (the live state is off; the view may still say on)', () => {
-    const r = run('end');
-    console.log(`[berserk] counter, Berserk ends on the impact tick: landed ${r.landed}, live ${r.live}, view ${r.view}, state ${r.st}`);
-    expect(r.landed).toBe(1);
-    expect(r.live).toBe(false);
-    expect(r.counter).toBe(true);
+  it('around the tick Berserk ENDS the counter follows the LIVE state at impact on every tick (the view may still say on)', () => {
+    // (a scan: under the abilities kit Berserk doubles the attack rate, so a swing begun inside it lands sooner — each row
+    // primes the counted hit on every tick until its swing lands, and reads the live state at that impact)
+    const rows: { live: boolean; counter: boolean }[] = [];
+    const impact = impactTicks();
+    for (const before of [impact + 4, impact + 2, impact + 1, impact, impact - 1, impact - 2, Math.max(1, impact - 4)]) {
+      const x = rig();
+      x.step(['ability1']);
+      const dur = Math.round(ABILITY.berserk.duration / (1 / 60));
+      for (let i = 0; i < dur - before - 1; i++) x.step();
+      x.reset();
+      x.step(['attack'], ['attack']);
+      for (let i = 0; i < 60 && !x.hits.length; i++) {
+        x.b.counterHits = [x.w.sim.time];
+        x.step();
+      }
+      if (!x.hits.length) continue;
+      const st = (x.w.master.debug() as { state: string }).state;
+      const live = ((x.w.player as unknown as { hud(): { abilities?: { id: string; active?: number }[] } }).hud().abilities?.find((a) => a.id === 'berserk')?.active ?? 0) > 0;
+      rows.push({ live, counter: st === 'counterWindup' || st === 'counterStep' });
+    }
+    console.log(`[berserk] counter around the end: ${rows.map((r) => `live ${r.live} → ${r.counter ? 'counter' : 'none'}`).join(' · ')}`);
+    expect(rows.some((r) => r.live)).toBe(true);
+    expect(rows.some((r) => !r.live)).toBe(true);
+    for (const r of rows) expect(r.counter).toBe(!r.live);
   });
 });
