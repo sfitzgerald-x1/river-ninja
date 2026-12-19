@@ -1252,14 +1252,16 @@ export class BanditKing implements BossActor {
   private updateReach(ctx: SimContext, p: Actor): void {
     if (ctx.time < this.reachCheckAt) return;
     this.reachCheckAt = ctx.time + K.pursuit.reachCheckEvery;
-    // while the player is untargetable (a Phase step, the stationary invisibility) the LAST verdict stands: a blink is no
-    // evidence of a way to him — only a confirmed route or a valid leap to where he actually is restores "reachable"
-    if (this.isPhased(p)) return;
+    // while the player is untargetable (a Phase step, the stationary invisibility) "reachable" is never restored: a blink
+    // is no evidence of a way to him — the checks still run, and a PROVEN failure still counts (a player who turns
+    // invisible on a perch the moment he reaches it does not keep the verdict he climbed it with)
+    const phased = this.isPhased(p);
     const ok = this.canReach(ctx, p.pos);
     if (ok === null) {
       this.reachCheckAt = ctx.time; // the route query ran out of this step's budget: ask again next step
       return;
     }
+    if (ok && phased) return; // the last verdict stands
     if (ok) {
       this.clearReach();
       this.deadSpots = this.deadSpots.filter((q) => !this.nearSpot(q, p.pos));
