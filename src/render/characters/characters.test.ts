@@ -3125,6 +3125,63 @@ describe('3D character renderer', () => {
     expect(crossing).toBe(true);
     r.dispose();
   });
+  it.each([30, 60, 144])('plants heavy toes on a 19° cross-slope at %i Hz', (hz) => {
+    const r = new Rig(library, 'ninja', 'heavy');
+    const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'heavy', height: 2.05, anim: 'walk', yaw: 0.55 };
+    const normal = new T.Vector3(0, 1, -0.35).normalize();
+    let calls = 0;
+    r.groundSampler = (_, z) => {
+      ++calls;
+      return { y: z * 0.35, normal };
+    };
+    for (let i = 0; i < hz * 2; i++) {
+      const z = Math.cos(v.yaw) * i * 3.2 / hz;
+      v.pos = { x: Math.sin(v.yaw) * i * 3.2 / hz, y: 0.35 * z, z };
+      r.pose(v, 1 / hz);
+      let support = Infinity;
+      for (const toe of [r.parts.footL, r.parts.footR]) {
+        const p = new T.Vector3().setFromMatrixPosition(toe.matrixWorld).applyAxisAngle(T.Object3D.DEFAULT_UP, r.yaw);
+        support = Math.min(support, p.add(v.pos).dot(normal));
+      }
+      expect(support).toBeGreaterThan(-0.002);
+      expect(support).toBeLessThan(0.02);
+    }
+    expect(calls).toBeLessThan(65); // cached across a plant, not two queries per display frame
+    r.dispose();
+  });
+  it.each(['sweep', 'slam'] as const)('leads with the edge through a fixed 60 Hz %s rendered at 144 Hz', (anim) => {
+    const r = new Rig(library, 'ninja', 'heavy');
+    const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'heavy', height: 2.05 };
+    const tell = anim === 'sweep' ? 42 : 48, live = anim === 'sweep' ? 0.14 : 0.12;
+    const prior = new T.Vector3();
+    for (let i = 0; ; i++) {
+      // Only the root gets interpolated by the game; two or three
+      // consecutive display frames share exactly the same action clock.
+      const tick = Math.floor(i * 60 / 144);
+      if (tick >= tell + 60 * live) break;
+      const loading = tick < tell;
+      v.anim = loading ? 'windup' : anim;
+      v.telegraph = loading ? anim : undefined;
+      v.animTime = loading ? tick / 60 : (tick - tell) / 60;
+      v.animProgress = loading ? tick / tell : v.animTime / live;
+      r.pose(v, 1 / 144);
+      const sword = r.parts.sword.matrixWorld;
+      const tip = new T.Vector3(0, 0.122, 1.059).applyMatrix4(sword);
+      if (!loading) {
+        const velocity = tip.clone().sub(prior);
+        const edge = new T.Vector3(0, 1, 0).transformDirection(sword);
+        expect(velocity.length()).toBeLessThan(v.animProgress === 0 ? 0.31 : 0.39);
+        if (v.animProgress < 0.5) {
+          expect(velocity.length()).toBeGreaterThan(0.05);
+          expect(edge.dot(velocity.normalize())).toBeGreaterThan(0.96);
+        }
+        r.pose(v, 0); // paused game keeps the exact last displayed pose
+        expect(new T.Vector3(0, 0.122, 1.059).applyMatrix4(sword).distanceTo(tip)).toBeLessThan(1e-5);
+      }
+      prior.copy(tip);
+    }
+    r.dispose();
+  });
   it.each([30, 60, 144])('drives both fists through the heavy contact volumes at %i Hz', (hz) => {
     for (const [anim, kind, tell, active, recovery, step] of [
       ['sweep', 'sweep', 0.7, 0.14, 1, 0.65],

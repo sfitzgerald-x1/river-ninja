@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { CharacterView } from '../../core/contract';
+import type { CharacterView, GroundSampler } from '../../core/contract';
 import { angleDiff, clamp, damp, smoothstep } from '../../core/math';
 import type { Contacts } from './contacts';
 
@@ -15,6 +15,32 @@ class Boot {
   rotation = new T.Quaternion();
   landing = new T.Vector3();
   facing = 0;
+  // GroundSampler allocates. Keep a local contact plane for the life of a
+  // plant; refresh only on landing, a new patch, or a change of floor.
+  private origin = new T.Vector3(Infinity, 0, 0);
+  private normal = new T.Vector3();
+  private landed = false;
+  private sampledAt = 0;
+  ground(sample: GroundSampler, x: number, z: number, y: number, local: T.Vector3) {
+    const planted = this.point.y < 1e-5;
+    const dx = x - this.origin.x, dz = z - this.origin.z;
+    if ((planted && !this.landed) || dx * dx + dz * dz > 0.0625 || Math.abs(y - this.sampledAt) > 0.45) {
+      const floor = sample(x, z, y);
+      this.sampledAt = y;
+      this.origin.set(x, floor.y, z);
+      this.normal.copy(floor.normal);
+    }
+    this.landed = planted;
+    const n = local.copy(this.normal);
+    if (n.y < 0.6) n.copy(up);
+    const offset = this.origin.y - y - ((x - this.origin.x) * n.x + (z - this.origin.z) * n.z) / n.y;
+    // Don't chase a deep ravine or put a toe on an overhead platform.
+    if (!Number.isFinite(offset) || Math.abs(offset) > 0.4) {
+      n.copy(up);
+      return 0;
+    }
+    return offset + 0.111 * (1 / n.y - 1);
+  }
 }
 
 /** One support in arena space, one free foot. Predict only the landing,
@@ -165,7 +191,10 @@ export class HeavyStep {
     this.weight = damp(this.weight, -s * lift, 22, dt);
   }
 
-  plant(v: CharacterView, scene: T.Object3D, n: Record<string, T.Object3D>, ik: Contacts, release: number) {
+  plant(
+    v: CharacterView, scene: T.Object3D, n: Record<string, T.Object3D>, ik: Contacts, release: number,
+    sample?: GroundSampler,
+  ) {
     let lower = 0;
     for (let i = 0; i < 2; ++i) {
       const b = this.boots[i], foot = i ? n.foot_l : n.foot_r;
@@ -182,6 +211,12 @@ export class HeavyStep {
       const bend = angleDiff(this.yaw!, b.angle);
       const roll = (i ? -0.65 : 1.3) * b.point.y;
       b.rotation.setFromAxisAngle(up, bend).multiply(this.pitch.setFromAxisAngle(right, 2.106 + roll));
+      if (sample && v.grounded) {
+        const world = this.point.copy(target).applyAxisAngle(up, this.yaw!).add(v.pos);
+        target.y += b.ground(sample, world.x, world.z, v.pos.y, this.pole);
+        this.pole.applyAxisAngle(up, -this.yaw!);
+        b.rotation.premultiply(this.pitch.setFromUnitVectors(up, this.pole));
+      }
       const calf = foot.parent!;
       const hip = this.point.setFromMatrixPosition(calf.parent!.matrixWorld);
       const knee = this.pole.setFromMatrixPosition(calf.matrixWorld);
@@ -190,7 +225,7 @@ export class HeavyStep {
       lower = Math.max(lower, hip.y - Math.sqrt(Math.max(0, reach * reach - hip.x * hip.x - hip.z * hip.z)));
     }
     if (lower > 0) {
-      scene.position.y -= Math.min(0.18, lower);
+      scene.position.y -= Math.min(0.32, lower);
       scene.updateMatrixWorld(true);
     }
     for (let i = 0; i < 2; ++i) {
