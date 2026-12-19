@@ -198,10 +198,40 @@ export const MOTOR_REACH = {
     dist: [0, 2, 5, 10, 15, 20, 25],
     rise: [6.39, 6.7, 6.7, 5.89, 5.81, 3.93, -0.65],
   },
+  // WITH THE PHASE ABILITY (movement `airPhase` / `lipPhase`, rn/movement a5df12c; free steps, ABILITY.phase.airSteps
+  // = 2 per airborne period). Only where the player HAS Phase: the leg after its bell, and practice starts that grant
+  // it. An air step adds DISTANCE, never height: the vertical rule (launch + 6.7 m) is unchanged, it just holds farther
+  // out. A 2 m run-up (full sprint); edge to edge, landing standing; `max` = the best timing found (coyote take-off,
+  // one step early in the rise, one late with the dash), `comfort` = 24 of 30 jittered tries.
+  airPhase: {
+    rise: [-4, -2, -1, 0, 1, 2, 3, 3.5, 4],
+    maxSolid: [37.91, 36.45, 35.82, 34.99, 34.78, 33.95, 32.9, 32.28, 31.06],
+    comfortSolid: [26.4, 30.2, 29.8, 28.8, 29.3, 28.8, 23.2, 23.2, 21.2],
+    maxTerrain: [36.84, 35.8, 34.95, 34.14, 33.19, 31.45, 26.38, 25.77, 0],
+    comfortTerrain: [30.9, 29.9, 29.3, 28.8, 28.3, 21.3, 20.6, 19.7, 0],
+  },
+  // The highest lip landed on, in metres ABOVE THE LINE'S FOOT, by the launch surface's height relative to that foot
+  // (rows) and the horizontal distance from the launch edge to the face (columns). −Infinity = not reached. At 40 m
+  // nothing is reached. Each row is the row below + the launch difference (height comes from the launch, not the steps).
+  lipPhase: {
+    launch: [-4, -2, 0, 2, 4, 6],
+    dist: [0, 5, 10, 15, 20, 25, 30, 35],
+    top: [
+      [1.24, 5.29, 5.87, 5.24, 5.24, 5.24, 5.24, -Infinity],
+      [3.24, 5.24, 5.24, 5.24, 5.24, 5.24, 5.24, 5.24],
+      [5.24, 6.69, 6.69, 6.11, 6.57, 5.05, 5.24, 5.24],
+      [7.24, 8.69, 8.69, 8.11, 8.57, 7.05, 6.13, 2.9],
+      [9.24, 10.69, 10.69, 10.11, 10.57, 9.05, 8.13, 4.9],
+      [11.24, 12.69, 12.69, 12.11, 12.57, 11.05, 10.13, 6.9],
+    ],
+  },
 } as const;
 
 /** The largest measured air reach at any run-up and rise in the table (m): the radius a containment rule must search. */
 export const AIR_REACH_MAX = 27.78;
+
+/** The largest measured air reach WITH two Phase air steps (m): the containment search radius where the player has Phase. */
+export const AIR_REACH_PHASE_MAX = 37.91;
 
 /** Margin a hard line's top keeps over the measured lip reach (m): 6.7 + 0.8 = the 7.5 m vertical budget. */
 export const LINE_TOP_MARGIN = 0.8;
@@ -253,4 +283,60 @@ export function airReach(runUp: number, rise: number, onto: 'solid' | 'terrain',
     for (let k = 0; k < A.rise.length; k++) if (A.rise[k] <= rise + 1e-9) j = k;
   } else j = A.rise.findIndex((h) => h >= rise - 1e-9);
   return row[j];
+}
+
+/**
+ * Air reach WITH the Phase ability's two air steps (full-sprint run-up), a safe lookup between grid points like
+ * airReach: 'max' (an upper bound, for containment) takes the next LOWER rise, 'comfort' (a lower bound, for parkour
+ * lines) the next HIGHER. Rise above 4 → 0; below −4 → 'comfort' uses −4, 'max' extrapolates the last segment's slope.
+ */
+export function airReachPhase(rise: number, onto: 'solid' | 'terrain', mode: 'max' | 'comfort'): number {
+  const A = MOTOR_REACH.airPhase;
+  const t = onto === 'solid' ? (mode === 'max' ? A.maxSolid : A.comfortSolid) : mode === 'max' ? A.maxTerrain : A.comfortTerrain;
+  const R = A.rise;
+  if (rise > R[R.length - 1] + 1e-9) return 0;
+  if (rise < R[0] - 1e-9) return mode === 'comfort' ? t[0] : t[0] + ((t[0] - t[1]) / (R[1] - R[0])) * (R[0] - rise);
+  let j = 0;
+  if (mode === 'max') {
+    for (let k = 0; k < R.length; k++) if (R[k] <= rise + 1e-9) j = k; // next lower rise: more reach
+  } else {
+    j = R.findIndex((r) => r >= rise - 1e-9); // next higher rise: less reach
+  }
+  // a comfort table can dip below a harder neighbour (jitter): a lower bound never exceeds the easier entries
+  if (mode === 'comfort') {
+    let lo: number = t[j];
+    for (let k = 0; k < j; k++) lo = Math.min(lo, t[k]);
+    return lo;
+  }
+  let v: number = t[j];
+  for (let k = j; k < t.length; k++) v = Math.max(v, t[k]);
+  return v;
+}
+
+/**
+ * WITH Phase: the highest lip (m above the LINE'S FOOT) a player can land on from a launch surface `launch` metres
+ * above that foot (negative = below), at horizontal distance `dist` from the face — an UPPER bound for containment:
+ * the larger of the two launch rows that bracket `launch` (the table is not monotone below the foot: a player
+ * launched from below can reach the foot's own ground and top foot + 5.24 m from there), above +6 m the +6 row + the
+ * excess (height comes 1 : 1 from the launch), below −4 m the −4 row; and in that row the largest value at the
+ * distance grid point at or below `dist` or any farther one. −Infinity beyond 40 m. A hard line of height H above its
+ * foot is safe from that surface when H > lipReachPhase(launch, dist) + LINE_TOP_MARGIN.
+ */
+export function lipReachPhase(launch: number, dist: number): number {
+  const L = MOTOR_REACH.lipPhase;
+  if (dist >= 40) return -Infinity;
+  const n = L.launch.length;
+  let hi = L.launch.findIndex((h) => h >= launch - 1e-9);
+  let extra = 0;
+  if (hi < 0) {
+    hi = n - 1;
+    extra = launch - L.launch[hi];
+  }
+  let lo = hi;
+  if (extra === 0 && hi > 0 && L.launch[hi] > launch + 1e-9) lo = hi - 1;
+  let i = 0;
+  for (let k = 0; k < L.dist.length; k++) if (L.dist[k] <= Math.max(0, dist) + 1e-9) i = k;
+  let top = -Infinity;
+  for (let r = lo; r <= hi; r++) for (let k = i; k < L.dist.length; k++) top = Math.max(top, L.top[r][k]);
+  return top + extra;
 }

@@ -24,7 +24,7 @@ import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
-import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
+import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { ANIM_GET_UP, ANIM_KNOCKDOWN, admitId, clearContact, duplicateFound, KING_OF_SQUAD, purgeStale, releaseId, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
 
@@ -41,6 +41,9 @@ const CHEST = 1.15;
 
 /** Bandit behaviour timings / distances not in the shared table. */
 /** Ambush groups (by squad) that have sprung: once per group. */
+/** The finisher HitKind and the victim's 'finished' anim (contract additions pending: typed through casts until then). */
+const FINISHER_KIND = 'finisher';
+const FINISHED_ANIM = 'finished' as AnimState;
 /** A sprung ambush, per squad: the GENERATION that sprang (the member objects), so a late clean-up of an old instance
  *  never clears a fresh group's mark (K-RESUME.1). */
 const sprungGroups = new WeakMap<object, Set<object>>();
@@ -468,6 +471,28 @@ export class BanditActor implements EnemyActor {
     // standing down after its King's latched reset (K8a.6): a thrown hit from that player outside the arena is cut like
     // one at the King — no damage, no alert (shared delivery emits `deflect`); attacks from inside are never refused
     if (isThrownHit(hit) && ctx.player && hit.attackerId === ctx.player.id && this.ignorePlayer?.(ctx.player.pos)) return { applied: false, damage: 0, killed: false };
+    // K-FINISH — THE RECEIVER RULE (every class): a 'finisher' is LETHAL only from the LIVING PLAYER while this bandit
+    // is finishable ON THIS TICK by its own published flag, or with the streak's tier-3 marker on a wounded bandit not
+    // lying in wait, rising or dead. Any other finisher lands as an ORDINARY light hit (a non-heavy 'swipe') with its own
+    // stated damage, through the normal path below — never `executed`.
+    if ((hit.kind as string) === FINISHER_KIND && !this.finisherLethal(hit, ctx)) hit = { ...hit, kind: 'swipe', heavy: false };
+    if ((hit.kind as string) === FINISHER_KIND) {
+      const r = this.health.damage(Math.max(hit.damage, this.health.hp));
+      this.mine()?.noteHurt(ctx.time);
+      this.die(false, { ...hit, knockback: { x: 0, y: 0, z: 0 } });
+      const own = this.mine();
+      if (own) {
+        own.release(this.id); // its tokens, on this very tick
+        windupsOf(own).delete(this.id);
+      }
+      this.vel = { x: 0, y: 0, z: 0 };
+      this.pushing = false;
+      this.finishedHold = REWARD.finisher.duration;
+      const by = ctx.actors.find((a) => a.id === hit.attackerId);
+      if (by) this.yaw = this.wantYaw = yawToward(this.pos, by.pos);
+      this.updateAnim(0); // the 'finished' pose from this very tick
+      return { applied: true, damage: r.damage, killed: true, executed: true };
+    }
     // K-RESUME.1: the player lies dead — a late hit (a shuriken already in flight) deals its damage and nothing else:
     // no spring, no alert, no reaction
     const playerDead = !ctx.player || !ctx.player.alive();
@@ -888,6 +913,29 @@ export class BanditActor implements EnemyActor {
     this.ignoreBodies(ctx);
   }
   private neverSleeps = false;
+  /** K-FINISH: seconds left of the 'finished' pose (an executed corpse held in place). */
+  private finishedHold = 0;
+  /**
+   * K-FINISH: may the player's FINISHER execute it now? Fodder while it is OPEN: STAGGERED (NINJA.staggerTime, a heavy
+   * hit), KNOCKED DOWN (KNOCKDOWN.down) or GETTING UP (KNOCKDOWN.getUp). Henchmen too. Never dead, never lying in wait
+   * or rising from an ambush, never in the air over a palisade.
+   */
+  finishable(): boolean {
+    if (this.dead || this.left || this.retired || this.lurking || this.riseFrames > 0) return false;
+    return this.action === 'stagger' || this.action === 'down' || this.action === 'getUp';
+  }
+  /** K-FINISH: at or below REWARD.streak.tier3FinishHpFrac of its health (finishable at streak tier 3, open or not). */
+  wounded(): boolean {
+    if (this.dead || this.left || this.retired || this.lurking || this.riseFrames > 0 || this.action === 'vault') return false;
+    return this.health.hp <= this.health.max * REWARD.streak.tier3FinishHpFrac + 1e-9;
+  }
+  /** K-FINISH: is a 'finisher' hit lethal here (the rule every class shares)? */
+  private finisherLethal(hit: HitInfo, ctx: SimContext): boolean {
+    const pl = ctx.player;
+    if (!pl || !pl.alive() || hit.attackerId !== pl.id) return false;
+    if (this.finishable()) return true;
+    return (hit as { finisherTier3?: boolean }).finisherTier3 === true && this.wounded();
+  }
   /**
    * K-SLEEP (Actor.canSleep, the Sim's `activation`, off by default): may the Sim thin or skip this bandit's updates?
    * True ONLY while that cannot be noticed — a bandit OUTSIDE forts that has been admitted (placed, in its squad), is
@@ -1014,7 +1062,10 @@ export class BanditActor implements EnemyActor {
     this.jumpWish = false;
     if (this.dead) {
       this.deadTime += dt;
-      if (!this.left) this.integrate(ctx);
+      // K-FINISH: an executed bandit holds the 'finished' pose IN PLACE (an airborne one too: no fall, no drift) for
+      // REWARD.finisher.duration, then drops like any corpse
+      if (this.finishedHold > 0) this.finishedHold = Math.max(0, this.finishedHold - dt);
+      else if (!this.left) this.integrate(ctx);
       this.updateAnim(dt);
       return;
     }
@@ -1870,6 +1921,7 @@ export class BanditActor implements EnemyActor {
   }
 
   private currentAnim(): AnimState {
+    if (this.dead && this.finishedHold > 0) return FINISHED_ANIM;
     if (this.dead) return this.assassinated ? 'assassinated' : 'dead';
     switch (this.action) {
       case 'windup':
@@ -1942,6 +1994,8 @@ export class BanditActor implements EnemyActor {
       ...(this.left ? { presence: 0 } : {}),
       ...(this.action === 'windup' ? { telegraph: 'slash' as const, ...(this.committedSwing() ? { telegraphCommitted: true } : {}) } : {}),
       ...(phase ? { attackPhase: phase } : {}),
+      // K-FINISH (CharacterView.finishable / wounded: contract addition pending, typed through a cast until it lands)
+      ...({ finishable: this.finishable(), wounded: this.wounded() } as object),
     };
   }
 

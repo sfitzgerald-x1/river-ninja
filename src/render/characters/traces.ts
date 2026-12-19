@@ -117,6 +117,7 @@ export class Traces {
       slash =
         wide ||
         a === 'swipe' ||
+        (a === 'finisher' && v.animProgress >= 0.18 && v.animProgress < 0.73) ||
         (stroke(a) && swing(v) > 0 && v.animProgress < 0.66) ||
         ((a === 'sprintAttack' || a === 'slideAttack') && v.animProgress < 0.43) ||
         a === 'airSwipe' ||

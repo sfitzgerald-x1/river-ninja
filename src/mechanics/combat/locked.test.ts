@@ -108,6 +108,31 @@ describe('LOCKED POWERS: abilityLocked once per press of a power not yet won', (
     c.step(emptyInput(), 3);
     expect(locked(c)).toEqual(['phase']);
   });
+  it('v2: Phase in the AIR — a locked F (stick held) emits once; won, air steps (allowed or refused by the air limit) emit nothing', () => {
+    for (const won of [false, true]) {
+      const w = arena(won ? IDS : []);
+      w.step(w.input(['jump' as Action], ['jump' as Action]));
+      w.step(w.input(['jump' as Action]), 6);
+      expect(w.m.grounded, `won ${won}`).toBe(false);
+      for (let k = 0; k < 4; k++) {
+        w.step(w.input(['forward' as Action], [KEY.phase]));
+        w.step(w.input(['forward' as Action]), 2);
+      }
+      expect(locked(w), `won ${won}`).toEqual(won ? [] : ['phase', 'phase', 'phase', 'phase']);
+    }
+  });
+  it('v2: Fire HOLD-TO-CHARGE — a locked R held 2 s through a swing (the press buffered mid-combo) emits once, at the press', () => {
+    const w = arena();
+    w.step(w.input([], ['attack']));
+    w.step(emptyInput(), 2);
+    w.step(w.input([KEY.fire], [KEY.fire]));
+    const at = w.events('abilityLocked').length;
+    expect(at).toBe(1);
+    w.step(w.input([KEY.fire]), stepAt(2));
+    w.step(w.input([], [], [KEY.fire]));
+    w.step(emptyInput(), 10);
+    expect(locked(w)).toEqual(['fire']);
+  });
   it('with every power won the event never fires', () => {
     const w = arena(IDS);
     for (let k = 0; k < 40; k++) {

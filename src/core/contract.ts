@@ -668,8 +668,10 @@ export interface CharacterView {
    *  attack: 'dashTell' is the crouch before 'dashIn'; a hit lands during any of them. `footworkT` runs 0..1
    *  through that move. Direction comes from `vel`; the hop's height is in the published position.
    *  'engage' is the beat as he engages from dormant: he turns to face the player and draws; no attack. `footworkT`
-   *  runs 0 → 1 over it. */
-  footwork?: 'engage' | 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop';
+   *  runs 0 → 1 over it.
+   *  The heavy samurai (v2): 'pivot' is his turn-in-place step toward the player in neutral; 'stepIn' is the step into a
+   *  cut during its wind-up (the hit volume follows the steel). Neither is an attack. */
+  footwork?: 'engage' | 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop' | 'pivot' | 'stepIn';
   footworkT?: number;
   /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
    *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
@@ -945,7 +947,7 @@ export type ControlCue =
 // ---------------------------------------------------------------------------
 // EVENTS (mechanics -> VFX / UI / audio / camera). See src/core/events.ts for the bus.
 // ---------------------------------------------------------------------------
-export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'enemyArrow' | 'drop' | 'shogunHeavy' | 'hazard' | 'rush' | 'fire' | 'enemyRush' | 'enemyFire' | 'sprintSlash' | 'legSweep' | 'heavy' | 'launcher';
+export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'enemyArrow' | 'drop' | 'shogunHeavy' | 'hazard' | 'rush' | 'fire' | 'enemyRush' | 'enemyFire' | 'sprintSlash' | 'legSweep' | 'heavy' | 'launcher' | 'finisher';
 export type SurfaceKind = SolidMaterial | 'terrain' | 'grass' | 'water';
 
 export interface GameEvents {

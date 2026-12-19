@@ -26,7 +26,7 @@
 import type { AnimState, ControlCue, FireZoneView, GameEvents, InputState, Level, SimContext, Solid, SurfaceKind } from '../../core/contract';
 import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec2, Vec3 } from '../../core/math';
-import { angleDiff, boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
+import { angleDiff, box3, boxContainsXZ, boxesOverlap, clamp, dampAngle, forwardFromYaw, lerp, rightFromYaw, smoothstep, yawOf } from '../../core/math';
 import { bodyBox, type Contacts, type WallContact } from '../../core/physics';
 import { fireField } from '../shared/fire';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
@@ -34,6 +34,12 @@ import { FREE, type MotorDirective, type MotorMode, type MotorView } from '../sh
 import { ABILITY, COMBAT, FIRE, MOVE, PLAYER, REACH, STEEP } from '../shared/tuning';
 
 export const BODY_R = BODY_SIZE.player.radius;
+/** v5.1: the free Phase step's motor rules — shared ABILITY.phase.stepLockout / airSteps (the defaults hold until those
+ *  keys are on main): the lockout between two applied steps, and the steps per AIRBORNE period. */
+const PHASE_V51 = {
+  stepLockout: (ABILITY.phase as { stepLockout?: number }).stepLockout ?? 0.5,
+  airSteps: (ABILITY.phase as { airSteps?: number }).airSteps ?? 2,
+};
 /** Pick 2 / v4.9: a Phase step ends at least this far (m) from hostile burning ground (body footprint to the patch
  *  edge) — more than one tick of sprint (0.21 m), so the commit tick's own ground movement cannot reach the fire.
  *  (To mirror as shared ABILITY.phase.fireClearance.) */
@@ -311,6 +317,9 @@ function steerXZ(vel: Vec3, tx: number, tz: number, step: number): void {
   }
 }
 
+/** REVEAL: the clearance (m) a reveal push leaves beyond touching (the overlap is resolved by exactly overlap + skin). */
+const REVEAL_SKIN = 0.02;
+
 /** Static solids of a level (moving / runtime-dynamic solids are never "safe ground"). */
 const staticSolids = new WeakMap<Level, Set<Solid>>();
 function isStatic(level: Level, s: Solid): boolean {
@@ -356,6 +365,12 @@ export class Motor implements MotorView {
   private slideAtk = false;
   airJumpAvailable = true;
   airDashAvailable = true;
+  /** v5.1: Phase steps left in this AIRBORNE period (PHASE_V51.airSteps; refilled exactly where the air dash is). */
+  airPhaseLeft: number = PHASE_V51.airSteps;
+  /** v5.1: seconds until the next Phase step is allowed (PHASE_V51.stepLockout after an APPLIED step; 0 = ready). */
+  phaseLockT = 0;
+  /** v5.1: why the last phaseStep was blocked ('lockout' / 'airSteps' / 'geometry'); undefined when not blocked. */
+  phaseBlock: 'lockout' | 'airSteps' | 'state' | 'geometry' | undefined = undefined;
   private jumpCutArmed = false;
   lastJump: JumpKind | null = null;
   // --- sprint ---
@@ -647,6 +662,7 @@ export class Motor implements MotorView {
     this.jumpCutArmed = false;
     this.airJumpAvailable = true;
     this.airDashAvailable = true;
+    this.airPhaseLeft = PHASE_V51.airSteps; // (v5.1: the air steps come back with the air dash)
     this.lastJump = null;
     this.wallCoyoteT = Infinity;
     this.lastWallSolid = null;
@@ -783,6 +799,7 @@ export class Motor implements MotorView {
     this.lastDt = dt;
     this.takeoffTick = false;
     const prevMode = this.mode;
+    this.phaseLockT = this.phaseLockT - dt > 1e-9 ? this.phaseLockT - dt : 0;
     this.res = { dodgeStarted: false, landImpact: 0, modeChanged: false };
     this.prepare(ctx.physics);
     this.time += dt;
@@ -824,10 +841,26 @@ export class Motor implements MotorView {
     //   (scripted)                   | (from the valid pose)     |                            | (a zero XZ is not queued)   | scripted moves
     const scripted = this.mode === 'mantle' || this.mode === 'airDash';
     this.snapResult = undefined;
-    let phase = d.phaseStep ? this.phaseEnd(d.phaseStep, ctx.physics, ctx) : null;
+    this.phaseBlock = undefined;
+    // v5.1 (user: free steps, "two phases in the air for each jump"): the motor rate-limits the step itself —
+    // PHASE_V51.stepLockout between two applied steps, at most airSteps per airborne period; a step refused here
+    // costs nothing ('blocked') and moves nothing
+    // v5.2 (review B3): an AIR step is anything but standing on dry ground the refill rule accepts — `grounded` alone is
+    // not enough (a skim is grounded; a 5 cm tread touched for one tick is grounded, then gone)
+    const airStep = !(this.grounded && this.stood && !this.skimming);
+    const wasGrounded = this.grounded; // (v5.3: an airborne step keeps the coyote window it had — a step never changes the jumps)
+    // v5.2 (review B1): a step is taken only from GROUND states, FREE AIR (airborne, not attached) and calm SWIMMING —
+    // never while a move lifts him or holds him on geometry (mantle / vault, ledge hang, climb, wall run / cling,
+    // hurt): a step out of a mantle kept its partial lift and enabled a double jump from it (an 8.2 m gate topped)
+    const freeState = this.mode === 'ground' || this.mode === 'slide' || this.mode === 'dodge' || this.mode === 'air' || this.mode === 'airDash' || this.mode === 'swim';
+    const gate = d.phaseStep ? (!freeState ? 'state' : this.phaseLockT > 1e-9 ? 'lockout' : airStep && this.airPhaseLeft <= 0 ? 'airSteps' : null) : null;
+    let phase = d.phaseStep && !gate ? this.phaseEnd(d.phaseStep, ctx.physics, ctx) : null;
     // (v4.3: 'applied' only with REAL displacement — at least minDistance on the ground plane; else nothing moves)
     if (phase && Math.hypot(phase.x - this.pos.x, phase.z - this.pos.z) < ABILITY.phase.minDistance - 1e-9) phase = null;
-    if (d.phaseStep && !phase) this.snapResult = 'blocked'; // (shortened below minDistance: nothing moves)
+    if (d.phaseStep && !phase) {
+      this.snapResult = 'blocked'; // (shortened below minDistance, or refused by the lockout / the air steps: nothing moves)
+      this.phaseBlock = gate ?? 'geometry';
+    }
     const snapAsk = phase ?? (d.phaseStep ? null : d.snapTo ?? null);
     if (snapAsk) {
       const to = phase ? { ...phase } : { x: snapAsk.x, y: snapAsk.y + 0.02, z: snapAsk.z };
@@ -837,6 +870,10 @@ export class Motor implements MotorView {
       if (!bounded || !ctx.physics.isFree(this.bounds(this.height, to))) this.snapResult = 'blocked'; // (nothing moves: combat refunds)
       else {
         this.snapResult = 'applied';
+        if (phase) {
+          this.phaseLockT = PHASE_V51.stepLockout; // (v5.1)
+          if (airStep) this.airPhaseLeft = Math.max(0, this.airPhaseLeft - 1);
+        }
         if (scripted) this.detachScripted(); // (a mantle / air dash: aborted into the air from the valid pose)
         else if (ATTACHED.includes(this.mode)) {
           // ends climb / hang / wall run into 'air' (no re-grab for ledgeRegrabDelay); the velocity is KEPT
@@ -859,7 +896,7 @@ export class Motor implements MotorView {
           const g = ctx.physics.groundHeight(to.x, to.z, to.y + 0.01);
           if (to.y - g.y > 0.06) {
             this.grounded = false;
-            this.canCoyote = false;
+            if (wasGrounded) this.canCoyote = false; // (a ground step over a drop: no coyote from it; an air step: unchanged)
             if (this.mode === 'ground' || this.mode === 'slide') this.setMode('air');
           }
         }
@@ -870,9 +907,10 @@ export class Motor implements MotorView {
           this.vel.z = (tz / travel) * sp;
         }
         if (this.skimming) {
-          // an assassination snap ends a water run (no instant re-skim)
+          // an assassination snap ends a water run (no instant re-skim) — and a rising entry with it (W-ENTRY)
           this.skimming = false;
           this.skimSpent = true;
+          this.skimRising = false;
         }
       }
     }
@@ -2618,6 +2656,7 @@ export class Motor implements MotorView {
     if (!w || this.pos.y > w.surfaceY + 0.02) {
       this.airJumpAvailable = true;
       this.airDashAvailable = true;
+    this.airPhaseLeft = PHASE_V51.airSteps; // (v5.1: the air steps come back with the air dash)
     }
   }
 
@@ -3024,6 +3063,7 @@ export class Motor implements MotorView {
     this.freshReset();
     this.airJumpAvailable = true;
     this.airDashAvailable = true; // a climb restores both (water ruling)
+    this.airPhaseLeft = PHASE_V51.airSteps; // (v5.1: the air steps come back with the air dash)
     this.jumpCutArmed = false;
     this.lastJump = null;
     this.yaw = yawOf({ x: -n.x, y: 0, z: -n.z });
@@ -3191,6 +3231,7 @@ export class Motor implements MotorView {
     this.freshReset();
     this.airJumpAvailable = true;
     this.airDashAvailable = true;
+    this.airPhaseLeft = PHASE_V51.airSteps; // (v5.1: the air steps come back with the air dash)
     this.jumpCutArmed = false;
     this.lastJump = null;
     this.setMode('climb');
@@ -3210,6 +3251,7 @@ export class Motor implements MotorView {
       this.freshReset();
       this.airJumpAvailable = true;
       this.airDashAvailable = true;
+    this.airPhaseLeft = PHASE_V51.airSteps; // (v5.1: the air steps come back with the air dash)
     }
     this.jumpCutArmed = false;
     this.lastJump = null;
@@ -3398,6 +3440,25 @@ export class Motor implements MotorView {
   }
 
   /** The box overlaps a kill volume or a deep-water hazard zone (review B4: no grab / transfer / mantle into one). */
+  /**
+   * v5.2 (review B2): the box an end pose is judged by against hazard zones — the SAME volume the hazard itself uses
+   * (hazardBox): the body, or, when the end is under the water surface (a swimmer's or a submerged end), the whole water
+   * column under the footprint down to the bed — an authored boundary-water zone sits well under the surface.
+   */
+  private endHazardBox(ph: SimContext['physics'], h: number, p: Vec3): Box3 {
+    const b = this.bounds(h, p);
+    const w = ph.waterAt(p.x, p.z);
+    if (w && w.depth >= MOVE.shallowDepth && p.y < w.surfaceY - 0.02) b.min.y = Math.min(b.min.y, ph.groundHeight(p.x, p.z, p.y + 0.01).y);
+    return b;
+  }
+  /** v5.2 (B2): the end is clear of hazards as judged by endHazardBox — and of BOUNDARY WATER by PHASE_FIRE_CLEARANCE
+   *  sideways too, so the commit tick's own movement (≤ run speed) cannot carry him in (as for hostile fire, v4.9). */
+  private endInHazard(ph: SimContext['physics'], h: number, p: Vec3): boolean {
+    const b = this.endHazardBox(ph, h, p);
+    if (this.inHazard(b)) return true;
+    const c = PHASE_FIRE_CLEARANCE;
+    return ph.inZone(box3(b.min.x - c, b.min.y, b.min.z - c, b.max.x + c, b.max.y, b.max.z + c), 'deepWater');
+  }
   private inHazard(b: Box3): boolean {
     const ph = this.ctx.physics;
     return ph.inZone(b, 'killVolume') || ph.inZone(b, 'deepWater');
@@ -3900,8 +3961,16 @@ export class Motor implements MotorView {
       const g = ph.groundHeight(p.x, p.z, p.y + 0.01);
       const land = { x: p.x, y: g.y + LOCAL.restEps, z: p.z };
       if (p.y - land.y > A.safeDrop + 1e-9) return false;
+      // v5.1 (safeDrop ∞): an end IN THE AIR needs no standable ground below — free air movement; only the end itself
+      // must be clear of a kill volume / deep-water zone and the landing column clear of fire (below); a deepWater zone
+      // under it is fine (he would be returned, unhurt)
+      const airborneEnd = p.y - land.y > 0.06;
+      if (airborneEnd) {
+        if (this.endInHazard(ph, h, p)) return false;
+        return !(burning(land) || burning(p) || burning({ x: p.x, y: this.footLandY(ph, p), z: p.z }));
+      }
       if (!this.standable(land)) return false;
-      if (this.inHazard(this.bounds(STAND_HEIGHT, land)) || this.inHazard(this.bounds(h, p))) return false;
+      if (this.inHazard(this.bounds(STAND_HEIGHT, land)) || this.endInHazard(ph, h, p)) return false;
       // (pick 2 / v4.8: never onto hostile burning ground — as placed, and as it would settle)
       if (burning(land) || burning(p) || burning({ x: p.x, y: this.footLandY(ph, p), z: p.z })) return false;
       const w = ph.waterAt(land.x, land.z);
@@ -4068,6 +4137,91 @@ export class Motor implements MotorView {
    * re-validated NOW (free, supported within snapDown, out of hazards and deep water, no living body), else the nearest
    * such pose within 1.5 m; each reached by a swept straight line from where he is. Null: stay (separation works).
    */
+  /**
+   * REVEAL (abilities review; a PHASE reveal only): the pose that takes him out of every given body's circle on the step
+   * the Phase ends, or null when none is valid. Each overlapping body in turn (deepest first): OUTWARD along the line
+   * from its centre to his by exactly the overlap + REVEAL_SKIN; that blocked → the two perpendiculars; neither → the
+   * nearest valid pose ON HIS OWN SIDE of that body (the half-plane he is in) no further than his radius + the body's +
+   * the skin. NEVER through the body's centre (no opposite-side fallback). A pose is valid when the standing body is free
+   * there, the WHOLE path to it is swept clear (never across a wall, a ward or a seal face), it is in no hazard, it
+   * overlaps no other listed body, and — grounded — it has ground within stepHeight of the feet (never off a deeper drop)
+   * that is not a trunk or ward top. Velocity and mode are the caller's (untouched). Every displacement is therefore
+   * ≤ BODY_R + the body's radius + REVEAL_SKIN.
+   */
+  revealPose(bodies: { x: number; z: number; r: number }[]): Vec3 | null {
+    const ph = this.ctx.physics;
+    const grounded = this.grounded;
+    const h = this.height;
+    const clearOf = (p: Vec3, except?: { x: number; z: number; r: number }) =>
+      bodies.every((b) => b === except || Math.hypot(p.x - b.x, p.z - b.z) >= BODY_R + b.r + REVEAL_SKIN * 0.5);
+    const valid = (from: Vec3, x: number, z: number): Vec3 | null => {
+      let y = from.y;
+      if (grounded) {
+        const g = ph.groundHeight(x, z, from.y + MOVE.stepHeight);
+        if (!Number.isFinite(g.y) || Math.abs(from.y - LOCAL.restEps - g.y) > MOVE.stepHeight + 1e-6) return null;
+        if (g.solid && (g.solid.tag === 'trunk' || g.solid.tag === 'ward')) return null;
+        y = g.y + LOCAL.restEps;
+      }
+      const t = { x, y, z };
+      if (!ph.isFree(this.bounds(h, t)) || this.inHazard(this.bounds(h, t))) return null;
+      if (!this.sweepClear(from.x, from.z, x, z, Math.max(from.y, y), h)) return null;
+      return t;
+    };
+    let p: Vec3 = { ...this.pos };
+    const order = bodies
+      .map((b) => ({ b, over: BODY_R + b.r - Math.hypot(p.x - b.x, p.z - b.z) }))
+      .filter((o) => o.over > 0)
+      .sort((a, b) => b.over - a.over);
+    for (const { b } of order) {
+      const dx = p.x - b.x;
+      const dz = p.z - b.z;
+      const d = Math.hypot(dx, dz);
+      const need = BODY_R + b.r + REVEAL_SKIN;
+      if (d >= need - REVEAL_SKIN) continue; // (cleared by an earlier push)
+      let n: { x: number; z: number };
+      if (d > 1e-6) n = { x: dx / d, z: dz / d };
+      else {
+        const f = forwardFromYaw(this.yaw);
+        n = { x: -f.x, z: -f.z }; // (dead centre: his own side is behind him)
+      }
+      const perp = Math.sqrt(Math.max(0, need * need - d * d));
+      const tries = [
+        { x: b.x + n.x * need, z: b.z + n.z * need }, // outward: the overlap + the skin
+        { x: p.x - n.z * perp, z: p.z + n.x * perp },
+        { x: p.x + n.z * perp, z: p.z - n.x * perp },
+      ];
+      let got: Vec3 | null = null;
+      for (const t of tries) {
+        const v = valid(p, t.x, t.z);
+        if (v && clearOf(v, b) && Math.hypot(v.x - b.x, v.z - b.z) >= need - 1e-6) {
+          got = v;
+          break;
+        }
+      }
+      if (!got) {
+        // the nearest valid pose on his own side of this body (the half-plane (q − b)·n ≥ 0), within `need` of him
+        search: for (let r = 0.05; r <= need + 1e-9; r += 0.05) {
+          const k = Math.max(8, Math.round((2 * Math.PI * r) / 0.05));
+          for (let i = 0; i < k; i++) {
+            const a = (i / k) * Math.PI * 2;
+            const x = p.x + Math.cos(a) * r;
+            const z = p.z + Math.sin(a) * r;
+            if ((x - b.x) * n.x + (z - b.z) * n.z < 0) continue;
+            if (Math.hypot(x - b.x, z - b.z) < need - 1e-6) continue;
+            const v = valid(p, x, z);
+            if (v && clearOf(v, b)) {
+              got = v;
+              break search;
+            }
+          }
+        }
+      }
+      if (!got) return null; // (no valid pose: the ordinary separation / unwedge timer take it)
+      p = got;
+    }
+    return clearOf(p) ? p : null;
+  }
+
   unwedgeTarget(stored: Vec3 | null): Vec3 | null {
     const ph = this.ctx.physics;
     const clear = (at: Vec3): Vec3 | null => {
@@ -4191,6 +4345,7 @@ export class Motor implements MotorView {
       this.modeTime = 0;
       this.airJumpAvailable = true;
       this.airDashAvailable = true;
+    this.airPhaseLeft = PHASE_V51.airSteps; // (v5.1: the air steps come back with the air dash)
     }
   }
 
@@ -4721,6 +4876,7 @@ export class Motor implements MotorView {
       this.swimRestored = true;
       this.airJumpAvailable = true;
       this.airDashAvailable = true;
+    this.airPhaseLeft = PHASE_V51.airSteps; // (v5.1: the air steps come back with the air dash)
     }
   }
 
