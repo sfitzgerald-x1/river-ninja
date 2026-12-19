@@ -661,6 +661,11 @@ export interface CharacterView {
   climbDir: Vec2 | null;
   /** Body height currently in use (crouch/slide shrink it). */
   height: number;
+  /**
+   * Body radius currently in use (m), when it differs from `BODY_SIZE[kind].radius` (the 2.5 m Shogun master: 0.5625).
+   * Absent = `BODY_SIZE[kind].radius`. Renderers size contacts, armour, cloth and traces from it.
+   */
+  radius?: number;
   hp: number;
   maxHp: number;
   /** True during i-frames (dodge). Renderer may ghost / afterimage. */
