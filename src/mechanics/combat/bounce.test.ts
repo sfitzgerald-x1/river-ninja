@@ -112,9 +112,7 @@ describe('THE SWING BOUNCE (the real heavy)', () => {
         s.w.step(s.w.input([]));
         ticks++;
       }
-      // (Berserk's ×2 attack rate is the abilities' A9: without it the recoil keeps its 0.25 s)
-      const rate = (s.w.kit.combat as unknown as { attackRate?: () => number }).attackRate ? (ABILITY.berserk as { attackRate?: number }).attackRate ?? 1 : 1;
-      const want = SWING_RECOIL / (berserk ? rate : 1);
+      const want = SWING_RECOIL / (berserk ? ABILITY.berserk.attackRate : 1);
       expect(Math.abs(ticks * FIXED_DT - want), `berserk ${berserk}`).toBeLessThanOrEqual(FIXED_DT + 1e-9);
     }
   });
