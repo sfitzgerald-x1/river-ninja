@@ -140,3 +140,95 @@ describe('the perch rule: a perched player is answered by his step in every stag
     expect(r.totalLost).toBe(r.fromHits); // nothing beyond his hits, fall or not
   });
 });
+
+// ---------------------------------------------------------------- the boss reviewer's four (7803403), in the real hall
+import type { Vec3 } from '../../../core/math';
+import { GateController } from '../../../core/gates';
+import { deliverHit, makeHit } from '../../shared/damage';
+import { buildAscent } from '../../../world/ascent/build';
+import { pastEngageBeat, pastPostRoar } from './testkit';
+
+describe('the boss reviewer\'s four on 7803403 (the real hall)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  type B = any;
+  const L = buildAscent(1);
+  const S = L.spawns.enemies.find((e) => e.boss === 'shogun' && e.fortId === 4)!;
+  const C = L.forts.find((f) => f.id === 4)!.courtyard;
+  const ox = C.min.x - 4, oz = C.min.z - 30, y = S.pos.y;
+  const P = (x: number, z: number, h = 0) => at(ox + x, y + h + 0.002, oz + z); // pad coordinates (the reviewer's)
+  const dist = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z);
+  const create = (q: Vec3, stage = 1) => {
+    const w = setupReal(P(22, 39), S, L, 0);
+    const g = new GateController(w.sim);
+    w.run(0.05);
+    engage(w);
+    pastEngageBeat(w);
+    if (stage === 2) { w.master.debugSetPhase(w.ctx(), 3); pastPostRoar(w); }
+    Object.assign(w.player.pos, q);
+    (w.player as B).body.vel = { x: 0, y: 0, z: 0 };
+    return { w, g, m: w.master as B, p: w.player as B };
+  };
+  /** Holds the player grounded at q (kept alive) for `seconds`; his step landings (height over his floor, distance). */
+  const hold = (q: Vec3, seconds: number, stage = 1, prep?: (m: B) => void) => {
+    const { w, g, m, p } = create(q, stage);
+    prep?.(m);
+    let hits = 0;
+    for (let k = 0; k < seconds * 60; k++) {
+      Object.assign(p.pos, q); p.body.vel = { x: 0, y: 0, z: 0 };
+      const hp = p.hp();
+      w.step(); g.step();
+      if (p.hp() < hp) hits++;
+      p.health.hp = p.health.max;
+    }
+    const landings = w.events('teleport', (e) => e.phase === 'appear' && e.actorId === m.id).map((e) => ({ t: e.time, h: (e.p.to as Vec3).y - y, d: dist(q, e.p.to as Vec3) }));
+    return { w, m, hits, landings, resets: w.events('bossDisengaged').length };
+  };
+
+  it('(1) a grounded player beside the end pillar (pad 10.52 / 49): he steps onto the BEAM next to him, never to a stale floor point', () => {
+    const r = hold(P(10.52, 49, 5), 30);
+    console.log('[perch] (1) landings', JSON.stringify(r.landings.map((l) => [+l.t.toFixed(2), +l.h.toFixed(2), +l.d.toFixed(2)])), 'hits', r.hits, 'resets', r.resets);
+    expect(r.landings.length).toBeGreaterThan(0);
+    expect(r.landings.every((l) => Math.abs(l.h - 5) < 0.2 && l.d < 2.6)).toBe(true); // every landing ON the beam beside him
+    expect(r.hits).toBeGreaterThan(0);
+    expect(r.resets).toBe(0);
+  });
+
+  it('(2) the walkable beam tip (pad 10.52 / 49.67), where no step spot fits: no reset (322 HP stays 322 or less); he answers it — bolts, from where they clear the edge', () => {
+    // (a free player — not held in place: a bolt's knockback off the tip is an answer too)
+    const { w, g, m, p } = create(P(10.52, 49.67, 5));
+    m.health.hp = 322;
+    let hits = 0, offTip = -1;
+    for (let k = 0; k < 42 * 60; k++) {
+      const hp = p.hp();
+      w.step(); g.step();
+      if (p.hp() < hp) hits++;
+      p.health.hp = p.health.max;
+      if (offTip < 0 && p.pos.y < y + 4) offTip = w.sim.time;
+    }
+    const casts = w.events('enemyTelegraph', (e) => e.kind === 'fire').length;
+    console.log('[perch] (2) tip: hits', hits, 'off the tip at', offTip.toFixed(2), 'casts', casts, 'resets', w.events('bossDisengaged').length, 'his hp', m.hp());
+    expect(w.events('bossDisengaged').length).toBe(0);
+    expect(m.hp()).toBeLessThanOrEqual(322);
+    expect(hits).toBeGreaterThan(0);
+  });
+
+  it('(3) STAGE 2 on the centre crossbeam (pad 22 / 41.5), where his usual rings fit: the first landing is the parent\'s (an original ring, 1.70 m), not a perch ring', () => {
+    const r = hold(P(22, 41.5, 5), 12, 2);
+    console.log('[perch] (3) stage 2 crossbeam landings', JSON.stringify(r.landings.map((l) => [+l.t.toFixed(2), +l.h.toFixed(2), +l.d.toFixed(2)])));
+    expect(r.landings.length).toBeGreaterThan(0);
+    expect(r.landings[0].d).toBeGreaterThanOrEqual(1.69); // the usual rings (1.7+), never 1.4 / 1.15 while one of them fits
+    expect(Math.abs(r.landings[0].h - 5)).toBeLessThan(0.2);
+  });
+
+  it('(4) the thrown-hit cut is for a PERCHED player only: a player on the floor lands his shuriken on him stranded on a beam; a perched one does not', () => {
+    for (const where of ['below', 'above'] as const) {
+      const { w, g, m } = create(where === 'above' ? P(22, 41.5, 5) : P(22, 41.5));
+      if (where === 'below') Object.assign(m.pos, P(22, 41.5, 5));
+      m.stepCd = 99;
+      for (let k = 0; k < 94; k++) { w.step(); g.step(); } // past the unreachable time (1.5 s)
+      const res = deliverHit(w.ctx(), m, makeHit(w.player, m, { kind: 'shuriken', damage: 1, poiseDamage: 0, heavy: false, knockback: 0 }));
+      console.log('[perch] (4)', where, 'applied', res.applied);
+      expect(res.applied, where).toBe(where === 'below');
+    }
+  });
+});

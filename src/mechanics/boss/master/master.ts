@@ -37,7 +37,7 @@ import { bodyBox, type Body } from '../../../core/physics';
 import { hazardAt, Steering } from '../../enemies';
 import { isAmbushHit } from '../../heavy/ambush';
 import { fireLeavesPath } from '../../shared/firepath';
-import { blinkSpotOk, findPortal, gateSideOf, handoffGapFor, safePointNear, type Blinker } from '../../ronin/blink';
+import { blinkSpotOk, findPortal, gateSideOf, handoffGapFor, safePointNear, type Blinker, type PortalRejects } from '../../ronin/blink';
 import { wardClearOf } from '../../phantom';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, poiseOf, type HitResultEx, DELIBERATE_EVADES } from '../../shared/damage';
 import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type ShurikenSpec } from '../../shared/enemy';
@@ -258,10 +258,10 @@ export const MASTER_AI = {
   antiAir: { telegraph: 0.4, radius: 1.8, lift: 2.6, damage: 1, recover: 0.6, minAbove: 1.2, maxDist: 3.0 + REACH_DELTA }, // (an attack volume: main's, absolute — SIZE.1)
   stepRadii: [1.7 + REACH_DELTA, 2.0 + REACH_DELTA, 2.3 + REACH_DELTA] as readonly number[], // (+ the reach delta)
   stepBands: [-1.0, -2.6] as readonly number[],
-  // (the perch rule) a PERCHED target (> 2 m above him) also takes these nearer rings, after the usual ones: a beam
-  // between the hall's pillars is a 3.8 m segment, and a player in its middle has no spot 1.7–2.3 m away (the bodies
-  // stay clear at 1.15: 0.91 m of combined radii)
-  perchStepRadii: [1.7 + REACH_DELTA, 2.0 + REACH_DELTA, 2.3 + REACH_DELTA, 1.4, 1.15] as readonly number[],
+  // (the perch rule) a PERCHED target (grounded, > 2 m above him) also takes these nearer rings — searched only when NO
+  // spot fits on the usual rings at any bearing: a beam between the hall's pillars is a 3.8 m segment, and a player in
+  // its middle has no spot 1.7–2.3 m away (the bodies stay clear at 1.15: 0.91 m of combined radii)
+  perchExtraRadii: [1.4, 1.15] as readonly number[],
   stepVanish: 0.3,
   lostSightTime: 1.5,
   roarTime: 1.2,
@@ -602,6 +602,8 @@ export class ShogunMaster implements BossActor {
   private boltNotices: { pos: Vec3; vel: Vec3 }[] = [];
   private unreachableT = 0;
   private playerGrounded = true; // (the perch rule) the player stood on something at the last reach check
+  private playerAbove = false; // (the perch rule) … and stood > 2 m above him (a perch; not HIM stranded above the player)
+  private perchCast = false; // (the perch rule) this cast is the bolts answer to a perch his step cannot reach
   private perchT = 0; // (the perch rule) s the player has stood > 2 m above him (or HE > 3 m above the player) without a break
   private unreachable = false;
   /** (job 3.7b, plan §11.13) after his UNREACHABLE reset the same player cannot re-engage him by sight or a thrown hit;
@@ -756,6 +758,11 @@ export class ShogunMaster implements BossActor {
   private lastCtx: SimContext | null = null;
 
   // ---------------------------------------------------------------- arena
+  /** Inside his fort's whole structure (its bounds, in plan); no fort → never. */
+  private inHall(p: Vec3): boolean {
+    const b = this.fort?.bounds;
+    return !!b && p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
+  }
   inArena(p: Vec3): boolean {
     if (this.fort) {
       const c = this.fort.courtyard;
@@ -971,7 +978,7 @@ export class ShogunMaster implements BossActor {
     if (this.untouchable()) return { applied: false, damage: 0, killed: false }; // the roar / the sidestep: deflect
     // an UNREACHABLE player cannot farm him: projectiles are cut out of the air (shared delivery emits the deflect)
     // shurikens AND the player's thrown Fire — also from a player PERCHED that long (the perch rule: he is coming)
-    if ((this.unreachable || this.perchT >= MASTER_AI.unreachableAfter) && isThrownHit(hit)) return { applied: false, damage: 0, killed: false };
+    if ((this.unreachable || (this.playerAbove && this.perchT >= MASTER_AI.unreachableAfter)) && isThrownHit(hit)) return { applied: false, damage: 0, killed: false };
     if (this.latched) {
       // (job 3.7b) latched: thrown hits and burn ticks are cut (no damage, no re-engagement); a real MELEE hit lands and
       // ends the latch
@@ -1083,6 +1090,7 @@ export class ShogunMaster implements BossActor {
     const dy = tp.y - this.pos.y;
     const grounded = !!tpl.view().grounded; // (a perch is STOOD on: a jump 2 m over his head is not one)
     this.playerGrounded = grounded;
+    this.playerAbove = grounded && dy > 2.0;
     this.perchT = grounded && (dy > 2.0 || dy < -MASTER_AI.strandedBelow) ? this.perchT + ctx.dt : 0;
     if (ctx.time - this.reachAt >= 0.15) {
       this.reachAt = ctx.time;
@@ -1096,7 +1104,9 @@ export class ShogunMaster implements BossActor {
     this.unreachableT += ctx.dt;
     if (this.unreachableT >= MASTER_AI.unreachableAfter) this.unreachable = true;
     const free = this.state === 'idle' || this.state === 'recover' || this.state === 'waiting' || this.state === 'return';
-    if (this.unreachableT >= MASTER_AI.unreachableReset - 1e-9 && free) {
+    // (the perch rule) INSIDE HIS HALL he never resets because of where the player stands: the doors are shut for the
+    // whole fight, so "unreachable for 20 s" cannot mean the player has left (the reset stays for a player outside it)
+    if (this.unreachableT >= MASTER_AI.unreachableReset - 1e-9 && free && !this.inHall(tp)) {
       this.disengage(ctx);
       this.latched = true; // (job 3.7b) the perched player cannot farm him after the reset
       // (job 3.9b) a fresh latch starts with no cached reachability
@@ -2203,7 +2213,20 @@ export class ShogunMaster implements BossActor {
     // UNREACHABLE (tracked every step in trackReach): he holds, facing him, and cuts projectiles out of the air; from
     // phase 2 he casts
     if (this.unreachable) {
-      if (this.phase >= 2 && this.fireCd <= 0 && this.cooldown <= 0 && this.grounded) this.startFire(ctx);
+      // (the perch rule) a perched player inside his hall whom his step cannot reach is answered by BOLTS — in every
+      // phase, on the cast's ordinary tell and cooldown, from where his bolts clear the perch's edge: until his cast
+      // point (levitated chest) has a clear line to the player's chest he gives ground first; the other unreachable cases
+      // as before (from phase 2, the cast's own pattern; outside the hall, no bolts — the reset)
+      const perchCast = this.playerAbove && this.perchT >= MASTER_AI.unreachableAfter && this.inHall(tp);
+      if (perchCast && !ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + M.fire.levitate + CHEST, z: this.pos.z }, { x: tp.x, y: tp.y + 0.4, z: tp.z })) {
+        if (this.grounded) this.giveGround(ctx, tp);
+        return;
+      }
+      if ((this.phase >= 2 || perchCast) && this.fireCd <= 0 && this.cooldown <= 0 && this.grounded) {
+        this.perchCast = perchCast;
+        this.startFire(ctx);
+        this.perchCast = false;
+      }
       return;
     }
     // BERSERK: he gives ground and circles; from phase 2 he casts — he feeds no hits into invincibility
@@ -2227,7 +2250,10 @@ export class ShogunMaster implements BossActor {
     const stranded = above < -MASTER_AI.strandedBelow;
     const perchStep = (perched && (this.phase === 3 || this.perchT >= MASTER_AI.unreachableAfter)) || (stranded && this.perchT >= MASTER_AI.unreachableAfter);
     if (this.cooldown <= 0 && this.grounded && (this.notSeenT > MASTER_AI.lostSightTime || perchStep)) {
-      if ((this.phase === 3 || perchStep) && this.stepCd <= 0 && this.startStep(ctx, this.lastKnown ?? tp)) return;
+      // (the perch rule) a step answering a player STANDING on a perch (or him stranded) goes for the point the reach
+      // check passed — where the player stands NOW (lastKnown goes stale while a pillar hides him); otherwise as always
+      const standing = perchStep && (this.playerAbove || stranded);
+      if ((this.phase === 3 || perchStep) && this.stepCd <= 0 && this.startStep(ctx, standing ? tp : (this.lastKnown ?? tp))) return;
       if (this.notSeenT > MASTER_AI.lostSightTime && this.lastKnown && this.rushCd <= 0 && this.rushReaches(ctx, this.lastKnown, true)) {
         this.startRush(ctx, this.lastKnown);
         return;
@@ -2555,7 +2581,7 @@ export class ShogunMaster implements BossActor {
     // (the perch rule) a player on a top his shadow step reaches is answered, never "unreachable": in phase 3 as always,
     // and in every phase for a player perched > 2 m above him — so no 20 s reset while such a top exists
     const dy = tp.y - this.pos.y;
-    if ((this.phase === 3 || (grounded && (dy > 2.0 || dy < -MASTER_AI.strandedBelow))) && findPortal(ctx, b, tp, false, { radii: this.stepRadiiFor(tp), bands: MASTER_AI.stepBands }, undefined, this.destBody(ctx)) !== null) return true;
+    if ((this.phase === 3 || (grounded && (dy > 2.0 || dy < -MASTER_AI.strandedBelow))) && this.stepPortal(ctx, tp, false) !== null) return true;
     return false;
   }
 
@@ -2944,8 +2970,8 @@ export class ShogunMaster implements BossActor {
     this.breakShurikens = 0;
     // P2 the pattern: stage 1 bolts → line → fan in turn; stage 2 the fan or the line (the blind master's ring is bolts)
     const cycle = this.stage === 2 ? MASTER_AI.cast.stage2 : MASTER_AI.cast.patterns;
-    this.castPattern = this.huntAims ? 'bolts' : cycle[this.casts % cycle.length];
-    this.casts++;
+    this.castPattern = this.huntAims || this.perchCast ? 'bolts' : cycle[this.casts % cycle.length];
+    if (!this.perchCast) this.casts++; // (a perch answer does not advance his pattern cycle)
     this.castLine = null;
     this.castAimYaw = null;
     this.castAimFixed = false;
@@ -3253,15 +3279,19 @@ export class ShogunMaster implements BossActor {
   }
 
   // ---------------------------------------------------------------- the shadow step
-  /** (the perch rule) his step's rings round a target: the nearer perch rings only for a GROUNDED target > 2 m above him. */
-  private stepRadiiFor(target: Vec3): readonly number[] {
-    return this.playerGrounded && target.y - this.pos.y > 2.0 ? MASTER_AI.perchStepRadii : MASTER_AI.stepRadii;
+  /** His step's portal round `target`: the usual rings over every bearing first; only when none fits, and only for a
+   *  GROUNDED target > 2 m above him (the perch rule), the nearer perch rings — so wherever a usual ring works, the
+   *  landing is exactly the one it always was. */
+  private stepPortal(ctx: SimContext, target: Vec3, live: boolean, rejects?: PortalRejects): Vec3 | null {
+    const p = findPortal(ctx, this.blinker(), target, live, { radii: MASTER_AI.stepRadii, bands: MASTER_AI.stepBands }, rejects, this.destBody(ctx));
+    if (p || !(this.playerGrounded && target.y - this.pos.y > 2.0)) return p;
+    return findPortal(ctx, this.blinker(), target, live, { radii: MASTER_AI.perchExtraRadii, bands: MASTER_AI.stepBands }, rejects, this.destBody(ctx));
   }
   private startStep(ctx: SimContext, target: Vec3): boolean {
     if (this.startsLocked()) return false;
     // (the PORTAL selection is not a damage query: it judges his own scaled body / chest — SIZE.1 leaves it so; the
     // strike from the portal is a BLADE_H / BLADE_CHEST wedge)
-    const portal = findPortal(ctx, this.blinker(), target, true, { radii: this.stepRadiiFor(target), bands: MASTER_AI.stepBands }, this.stepRejects, this.destBody(ctx));
+    const portal = this.stepPortal(ctx, target, true, this.stepRejects);
     if (!portal) return false;
     this.attack = 'step';
     this.stepDue = false;
@@ -3377,7 +3407,7 @@ export class ShogunMaster implements BossActor {
       this.lateAim = false;
       const pl = this.seenPlayer(ctx);
       if (pl) {
-        const np = findPortal(ctx, this.blinker(), pl.pos, true, { radii: this.stepRadiiFor(pl.pos), bands: MASTER_AI.stepBands }, this.stepRejects, this.destBody(ctx));
+        const np = this.stepPortal(ctx, pl.pos, true, this.stepRejects);
         if (np) {
           this.portal = np;
           this.stepTargetY = pl.pos.y;

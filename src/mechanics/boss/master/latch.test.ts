@@ -15,6 +15,9 @@ const fireHit = (w: { player: unknown }, target: unknown, extra: Partial<Mechani
 function perched() {
   const level = templeHall();
   level.solids.push(solid(box3(7.4, 0, -8.6, 8.6, 4.6, -7.4), 'stone', 'perch'));
+  // (the perch rule) the 20 s reset now applies only to a player OUTSIDE his hall's bounds (inside, the doors are shut:
+  // he answers instead) — this fixture's fort bounds stop at x 7.0, so the pillar top (x 7.4–8.6) is outside them
+  level.forts[0] = { ...level.forts[0], bounds: { ...level.forts[0].bounds, max: { ...level.forts[0].bounds.max, x: 7.0 } } };
   const w = setup(at(8, 4.6, -8), masterSpawn(), level);
   w.run(0.05);
   engage(w);

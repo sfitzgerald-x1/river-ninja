@@ -161,9 +161,12 @@ describe('M2.1 review: gates and transitions', () => {
     expect(worst).toBeLessThanOrEqual(MASTER_AI.turnRate * FIXED_DT + 1e-6);
   });
   for (const phase of [1, 2, 3] as const) {
-    it(`S-d: an unreachable player (a narrow pillar top) resets the encounter at ${MASTER_AI.unreachableReset} s in phase ${phase}`, () => {
+    it(`S-d: an unreachable player (a narrow pillar top) OUTSIDE his hall's bounds resets the encounter at ${MASTER_AI.unreachableReset} s in phase ${phase}`, () => {
       const level = templeHall();
       level.solids.push(solid(box3(7.4, 0, -8.6, 8.6, 6.0, -7.4), 'stone', 'perch'));
+    // (the perch rule) the 20 s reset now applies only to a player OUTSIDE his hall's bounds (inside, the doors are shut:
+      // he answers instead) — this fixture's fort bounds stop at x 7.0, so the pillar top (x 7.4–8.6) is outside them
+      level.forts[0] = { ...level.forts[0], bounds: { ...level.forts[0].bounds, max: { ...level.forts[0].bounds.max, x: 7.0 } } };
       const w = setup(at(8, 6.0, -8), masterSpawn(), level);
       w.run(0.05);
       engage(w);
@@ -173,6 +176,22 @@ describe('M2.1 review: gates and transitions', () => {
       const d = w.events('bossDisengaged');
       expect(d.length).toBeGreaterThanOrEqual(1);
       expect(d[0].time - t0).toBeLessThanOrEqual(MASTER_AI.unreachableReset + 2.0); // a roar / a committed action may finish first
+    });
+    it(`(the perch rule) the same pillar top INSIDE his hall in phase ${phase}: no reset in ${MASTER_AI.unreachableReset + 3} s, and he answers it`, () => {
+      const level = templeHall();
+      level.solids.push(solid(box3(7.4, 0, -8.6, 8.6, 6.0, -7.4), 'stone', 'perch'));
+      const w = setup(at(8, 6.0, -8), masterSpawn(), level);
+      w.run(0.05);
+      engage(w);
+      if (phase > 1) priv(w).debugSetPhase(w.ctx(), phase);
+      const hp0 = w.player.hp();
+      let lost = 0;
+      w.run(MASTER_AI.unreachableReset + 3, undefined, () => {
+        lost += Math.max(0, hp0 - w.player.hp());
+        (w.player as unknown as { health: { hp: number } }).health.hp = hp0;
+      });
+      expect(w.events('bossDisengaged').length).toBe(0);
+      expect(lost).toBeGreaterThan(0);
     });
   }
   it('S-e: the player dies while he stands in hostile fire → his reset body is NOT left in it', () => {
