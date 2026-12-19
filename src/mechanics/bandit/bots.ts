@@ -39,10 +39,15 @@ import { aimedAt as aimed, alongYaw as along, Cues, gruntRollReach, type CueReco
  * (skilled, decent, camper) press in rhythm — every 18 frames (0.30 s) — the spammer mashes every 7.
  */
 const RHYTHM = 18;
+/** The orbit striker's circle (m) round him, and the flank it swipes from (rad off his facing). */
+const ORBIT_R = 2;
+const ORBIT_FLANK = Math.PI / 3;
+/** The orbit striker's swing: turned onto him for the swipe's frame (true) or swung along the circle (false). */
+export const ORBIT_OPTS = { aimSwipe: true };
 /** s the ARENA 1 runner keeps running before it stops dead. */
 const RUNNER_RUN = 40;
 
-export type BotKind = 'spam' | 'facing' | 'panic' | 'skilled' | 'decent' | 'camper' | 'runner' | 'kiter' | 'percher' | 'gateroad';
+export type BotKind = 'spam' | 'facing' | 'panic' | 'skilled' | 'decent' | 'camper' | 'runner' | 'kiter' | 'percher' | 'gateroad' | 'orbit';
 
 /** ARENA 1 bench (the open camp): a 4.5 m pillar outside the camp's north opening — too narrow for his feet, nothing to
  *  walk up: the PERCHER's perch. */
@@ -450,6 +455,34 @@ function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchm
         return aimed(p, k, [], ['throw']);
       }
       return aimed(p, k, []);
+    }
+    // ---------------- the ORBIT STRIKER (lead 73b1f780): sprints a 2 m circle round him and swipes (light strings only)
+    // whenever it is at his flank or back and in reach; rolls away as a tell opening on it lands (his, or a henchman's
+    // within reach). Skilled reactions (0–3 frames). Henchmen are otherwise ignored.
+    if (kind === 'orbit') {
+      const k = king && king.alive() ? king : null;
+      if (!k) return scriptedInput([]);
+      const kd = distXZ(p.pos, k.pos);
+      const due = tells
+        .filter((t) => {
+          const e = w.sim.actors.find((x) => x.id === t.enemy);
+          return !!e && e.alive() && now - t.t >= t.react && now - t.t < t.dur + DT && distXZ(e.pos, p.pos) < (isKing(e) ? 4.6 : 3.2);
+        })
+        .sort((a, b) => a.t + a.dur - (b.t + b.dur))[0];
+      if (due && canRoll()) {
+        const owner = w.sim.actors.find((x) => x.id === due.enemy)!;
+        const left = due.dur - (now - due.t);
+        if (left <= LEAD * DT && left > -DT) return roll(freest(awayYaw(owner.pos), ESCAPE), owner);
+      }
+      if (kd > 4) return aimed(p, k, ['forward', 'sprint']);
+      const b = Math.atan2(p.pos.x - k.pos.x, p.pos.z - k.pos.z);
+      const steer = Math.max(-2, Math.min(2, (ORBIT_R - kd) * 1.2));
+      const moveYaw = b + Math.atan2(1, steer);
+      let off = Math.abs(b - k.view().yaw) % (2 * Math.PI);
+      if (off > Math.PI) off = 2 * Math.PI - off;
+      const flank = off > ORBIT_FLANK;
+      if (kd <= 2.6 && flank && n - lastAtk >= RHYTHM) return ORBIT_OPTS.aimSwipe ? aimed(p, k, [], ['attack']) : along(p, moveYaw, k, ['forward', 'sprint'], ['attack']);
+      return along(p, moveYaw, k, ['forward', 'sprint']);
     }
     if (kind === 'panic') {
       const fresh = tells.find((t) => !t.answered && now - t.t < t.dur);

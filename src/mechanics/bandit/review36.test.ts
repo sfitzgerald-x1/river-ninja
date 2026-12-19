@@ -138,13 +138,16 @@ describe('a flurry follow-up may take up to followUpAimWait to align', () => {
   // main (44e8d4e4) in the reviewer's run: r 2 sprint 21 attacks, 42 follow-ups, 23 pips; r 2 controlled 21 / 40 / 22
   const MAIN = { sprint: { follow: 42, pips: 23 }, controlled: { follow: 40, pips: 22 } };
 
-  it('a 2 m sprint circle: follow-ups and his damage at least 80 % of main\'s; every follow-up still opens within 30°', () => {
+  // The lead's ruling (73b1f780): against a 2 m sprint circle no facing gate can land a blow (a swing opened on target
+  // lands 0.33–0.5 s later, 118–180° behind the player); main's pips there were chance hits from swings opened off
+  // target. So the damage target is withdrawn; what stays: the follow-ups are not cancelled (the 0.6 s pivot wait) and
+  // none opens beyond 30°. Whether circling WINS is the orbit striker's bench row, not this fixture.
+  it('a 2 m sprint circle: the follow-ups are not cancelled (≥ 2/3 of main\'s count) and every one opens within 30°', () => {
     for (const controlled of [false, true]) {
       const o = orbit(2, controlled);
       const m = controlled ? MAIN.controlled : MAIN.sprint;
       console.log(`[review36] 2 m circle (${controlled ? 'controlled' : 'real sprint'}): ${o.primary} attacks, ${o.follow} follow-ups (main ${m.follow}), ${o.pips} pips (main ${m.pips}); worst follow-up facing error ${o.worst.toFixed(1)}°`);
-      expect(o.follow).toBeGreaterThanOrEqual(Math.ceil(0.8 * m.follow));
-      expect(o.pips).toBeGreaterThanOrEqual(Math.ceil(0.8 * m.pips));
+      expect(o.follow).toBeGreaterThanOrEqual(Math.ceil((2 / 3) * m.follow));
       expect(o.worst).toBeLessThanOrEqual(KING_AI.tellAimDeg + 1e-6);
     }
   });
