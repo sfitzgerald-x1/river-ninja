@@ -472,7 +472,7 @@ describe('the player\'s abilities (stand-ins)', () => {
     w.step();
     expect(m.debug().state).not.toBe('dodge');
   });
-  it('PHASE: lost, not gone — one rush at the last known position, then he holds the centre; the shadow strike lands but never staggers', () => {
+  it('PHASE: lost, not gone — one rush at the last known position, then he HUNTS round it (fire rings / blind chains); the shadow strike lands but never staggers', () => {
     const w = engaged(at(6, 0, -6));
     const m = w.master;
     w.run(0.5);
@@ -481,7 +481,8 @@ describe('the player\'s abilities (stand-ins)', () => {
     w.run(5);
     expect(w.events('bossDisengaged').length).toBe(0);
     expect(w.events('enemyTelegraph', (p) => p.enemyId === MASTER_ID && p.kind === 'rush').filter((e) => e.time > t0).length).toBe(1);
-    expect(distXZ(m.pos, at(0, 0, 0))).toBeLessThan(1.5);
+    // (the blind master) the hunt: a fire ring or a blind chain after the rush, never a disengage
+    expect(w.events('enemyTelegraph', (p) => p.enemyId === MASTER_ID && (p.kind === 'fire' || p.kind === 'slash')).filter((e) => e.time > t0).length).toBeGreaterThan(0);
     (w.player as unknown as { stealth: () => object }).stealth = () => ({ sneaking: false, hidden: false, noiseRadius: 6 });
     m.poise = 5;
     w.step();
