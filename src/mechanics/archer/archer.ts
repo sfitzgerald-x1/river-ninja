@@ -42,25 +42,90 @@ interface FortVolley {
   members: Set<ArcherActor>;
   lastAt: number;
   lastBy: number | null;
-  /** Whether the fort's boss was engaged when this record last looked (the reconcile / clear transitions). */
+  /** Whether the fort's boss was engaged at the last settle (the engagement's edges). */
   engaged: boolean;
-  /** Each member's last release while the boss was engaged (the rotation: the longest-waiting post goes first). */
+  /** Counts the engagements: a member alerted for this one carries the same number (engageSeen). */
+  engageId: number;
+  /** Each member's last release while the boss was engaged (the turn's tie-break). */
   turn: Map<number, number>;
-  /** THE TURN (one admission check): this step's BIDS — posts whose own, real draw check admitted a draw this step (its
-   *  sighting, range, line, lane, hold, duel radius, its shot book) — settled once every member that updates has
-   *  updated: the longest-waiting bidder draws on that step. */
+  /** This step's BIDS: posts whose own, real draw check admits a draw now (the fort's gap aside). */
   bids: { a: ArcherActor; P: Vec3; bow: Vec3 }[];
-  /** Each member's last update (sim s); this step's time and the previous step's. */
+  /** THE QUEUE: each able post's place — the step it last BECAME able to draw (a post that could not, for a step, leaves
+   *  it and joins again behind those already waiting). */
+  queue: Map<number, number>;
+  /** THE FORT's DRAW UNDER WAY (its owner): released on the step its owner did not update, died, retired or ended it. */
+  drawing: ArcherActor | null;
+  /** Each member's last update (sim s); this step's time; the step last settled; this step's context. */
   stamp: Map<number, number>;
   now: number;
-  prevT: number;
+  settledAt: number;
+  ctx: SimContext | null;
+  /** The player's feet where he last STOOD (ground, a ledge, a climb): the duel radius's height test. */
+  supportY: number | null;
 }
 const VOLLEYS = new WeakMap<object, Map<number, FortVolley>>();
+/** The player's anims that count as SUPPORTED besides standing (the duel radius's height test: where he last stood). */
+const SUPPORTED = new Set<string>(['climb', 'ledgeHang', 'shimmy', 'mantle']);
+
+/**
+ * FORT VOLLEY — SETTLED ONCE PER STEP, AFTER EVERY ACTOR HAS UPDATED (from the sim's post-loop `gone()` query, the first
+ * fort member it reaches), so nothing depends on who updates first:
+ *  - the ENGAGEMENT's edges (his state final for the step): on the step he engages every living post of the fort is
+ *    alerted to the player's position (a post already alert has it refreshed) and of the draws under way only the
+ *    earliest survives; on the step he dies, disengages or resets the record is cleared;
+ *  - THE FORT's DRAW UNDER WAY is released on the step its owner did not update (culled), died, retired or ended it;
+ *  - THE QUEUE: a post that bid this step keeps its place, or joins at the back; one that did not, leaves it;
+ *  - THE AWARD: when no draw is under way and ARCHER_AI.fortVolleyGap has passed since the fort's last release, the
+ *    bidder first in the queue (ties: the longest since its own last release, then the lower id) draws, on this step.
+ */
+function settleVolley(v: FortVolley): void {
+  const ctx = v.ctx;
+  if (!ctx || v.settledAt === v.now) return;
+  v.settledAt = v.now;
+  let engaged = false;
+  for (const a of ctx.actors) if (isBossActor(a) && a.alive() && [...v.members].some((m) => m.fortIdIs(a.bossInfo().fortId)) && a.bossInfo().engaged) engaged = true;
+  if (engaged !== v.engaged) {
+    v.engaged = engaged;
+    if (engaged) {
+      v.engageId++;
+      let keep: ArcherActor | null = null;
+      for (const m of v.members) if (m.alive() && m.drawStartedAt() !== null && (!keep || m.drawStartedAt()! < keep.drawStartedAt()!)) keep = m;
+      for (const m of v.members) if (m !== keep && m.alive() && m.drawStartedAt() !== null) m.dropDraw('volley');
+      v.drawing = keep;
+      const pl = ctx.player;
+      if (pl && pl.alive()) for (const m of v.members) if (m.alive()) m.fortAlert(ctx, v.engageId, pl.pos);
+    } else {
+      v.lastAt = -Infinity;
+      v.lastBy = null;
+      v.turn.clear();
+      v.queue.clear();
+      v.drawing = null;
+    }
+  }
+  const bids = v.bids;
+  v.bids = [];
+  if (!engaged) return;
+  const d = v.drawing;
+  if (d && (!d.alive() || d.isRetired() || v.stamp.get(d.id) !== v.now || d.drawStartedAt() === null)) v.drawing = null;
+  const bidIds = new Set(bids.map((b) => b.a.id));
+  for (const id of [...v.queue.keys()]) if (!bidIds.has(id)) v.queue.delete(id);
+  for (const b of bids) if (!v.queue.has(b.a.id)) v.queue.set(b.a.id, v.now);
+  if (v.drawing || v.now - v.lastAt < ARCHER_AI.fortVolleyGap - 1e-9) return;
+  const q = (b: (typeof bids)[number]) => v.queue.get(b.a.id) ?? v.now;
+  const t = (b: (typeof bids)[number]) => v.turn.get(b.a.id) ?? -Infinity;
+  const order = bids.slice().sort((a, b) => q(a) - q(b) || t(a) - t(b) || a.a.id - b.a.id);
+  for (const b of order)
+    if (b.a.alive() && b.a.awardDraw(ctx, b.P, b.bow)) {
+      v.drawing = b.a;
+      v.queue.delete(b.a.id);
+      break;
+    }
+}
 function volleyOf(phys: object, fortId: number): FortVolley {
   let m = VOLLEYS.get(phys);
   if (!m) VOLLEYS.set(phys, (m = new Map()));
   let v = m.get(fortId);
-  if (!v) m.set(fortId, (v = { members: new Set(), lastAt: -Infinity, lastBy: null, engaged: false, turn: new Map(), bids: [], stamp: new Map(), now: -Infinity, prevT: -Infinity }));
+  if (!v) m.set(fortId, (v = { members: new Set(), lastAt: -Infinity, lastBy: null, engaged: false, engageId: 0, turn: new Map(), bids: [], queue: new Map(), drawing: null, stamp: new Map(), now: -Infinity, settledAt: -Infinity, ctx: null, supportY: null }));
   return v;
 }
 
@@ -403,6 +468,8 @@ export class ArcherActor implements EnemyActor {
   readonly aborts: Record<'sight' | 'hit' | 'friendly' | 'blocked' | 'spacing' | 'lost' | 'hold' | 'duel' | 'volley', number> = { sight: 0, hit: 0, friendly: 0, blocked: 0, spacing: 0, lost: 0, hold: 0, duel: 0, volley: 0 };
   /** FORT VOLLEY: when this archer's current (or last) draw started (sim s). */
   private drawAt = -Infinity;
+  /** FORT VOLLEY: the fort engagement this archer was alerted for (FortVolley.engageId). */
+  private engageSeen = 0;
 
   // reactions / death
   private react: React = 'none';
@@ -995,13 +1062,22 @@ export class ArcherActor implements EnemyActor {
       const v = volleyOf(ctx.physics, this.fortId);
       v.members.add(this);
       if (v.now !== ctx.time) {
-        // the fort's first update this step: last step's unsettled bids (none, unless a member skipped its update) lapse
-        v.prevT = v.now;
+        // the fort's first update this step: a fresh set of bids; where the player last stood
         v.now = ctx.time;
         v.bids = [];
+        v.ctx = ctx;
+        const pl = ctx.player;
+        if (pl && pl.alive()) {
+          const pv = pl.view();
+          if (pv.grounded || SUPPORTED.has(pv.anim) || v.supportY === null) v.supportY = pl.pos.y;
+        }
       }
       v.stamp.set(this.id, ctx.time);
-      this.reconcileVolley(ctx);
+      // a post that was not alerted with the fort (culled, asleep or spawned when he engaged) gets it on its first update
+      if (v.engaged && this.engageSeen !== v.engageId && ctx.player && ctx.player.alive()) {
+        this.engageSeen = v.engageId;
+        this.notice(ctx, { ...ctx.player.pos }, 'boss');
+      }
     }
     if (!this.squad) {
       this.squad = squadFor(ctx.physics, this.groupId);
@@ -1089,7 +1165,13 @@ export class ArcherActor implements EnemyActor {
     }
     this.integrate(ctx);
     this.updateAnim(dt);
-    this.settleVolley(ctx);
+  }
+
+  /** The sim asks every actor after its actor loop; an archer never leaves by it. A fort archer uses the call — the
+   *  first of its fort each step, after EVERY actor has updated — to settle the fort's volley (settleVolley). */
+  gone(): boolean {
+    if (this.fortId !== undefined && this.phys) settleVolley(volleyOf(this.phys, this.fortId));
+    return false;
   }
 
   private perceive(ctx: SimContext): void {
@@ -1351,7 +1433,12 @@ export class ArcherActor implements EnemyActor {
         this.startLook();
       }
     } else this.lookAround(ctx.dt);
-    if (this.searchT >= NINJA.searchTime) this.becomeUnaware(ctx);
+    if (this.searchT >= NINJA.searchTime) {
+      // a post of a fort whose boss is ENGAGED never calms while the fight lasts: it keeps searching (no assassination);
+      // after the fight its ordinary timer runs again
+      if (this.fortId !== undefined && this.fortBossEngaged(ctx)) this.searchT = 0;
+      else this.becomeUnaware(ctx);
+    }
   }
 
   // ---------------------------------------------------------------- combat: geometry helpers
@@ -1606,11 +1693,11 @@ export class ArcherActor implements EnemyActor {
     const range = dist3(bow, Pc);
     // (a target reeling from a hit is not drawn on: where he ends up is anyone's guess)
     const reeling = ctx.player ? ['hurt', 'stagger'].includes(ctx.player.view().anim) : false;
-    if (this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.fortVolleyBlocks(ctx) && ctx.physics.lineOfSight(bow, Pc)) {
+    if (this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && ctx.physics.lineOfSight(bow, Pc)) {
       if (!pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear)) {
         if (this.fortVolleyLive(ctx)) {
-          // THE FORT VOLLEY: this post's own draw check admits a draw — it BIDS for the turn (settleVolley: the
-          // longest-waiting bidder draws on this step) and holds its aim meanwhile
+          // THE FORT VOLLEY: this post's own draw check admits a draw — it BIDS (settleVolley, once every actor has
+          // updated: the post first in the fort's queue draws on this step, when the fort's gap is open) and holds its aim
           if (this.drawAdmits(ctx, bow, Pc)) {
             volleyOf(ctx.physics, this.fortId!).bids.push({ a: this, P: { ...P }, bow: { ...bow } });
             this.role = 'hold';
@@ -1959,8 +2046,8 @@ export class ArcherActor implements EnemyActor {
   }
 
   /** FORT DUEL RADIUS: is the player within ARCHER_AI.fortDuelRadius (in plan) of the body of this archer's fort's
-   *  ENGAGED boss, his feet within ARCHER_AI.fortDuelHeight of the boss's feet (on the King's level)? (No fortId, no
-   *  player, the boss not in his fight: false.) */
+   *  ENGAGED boss, his feet — where he last STOOD, hung or climbed — within ARCHER_AI.fortDuelHeight of the boss's feet
+   *  (on the King's level)? (No fortId, no player, the boss not in his fight: false.) */
   private inBossDuel(ctx: SimContext): boolean {
     const pl = ctx.player;
     if (this.fortId === undefined || !pl || !pl.alive() || ARCHER_AI.fortDuelRadius <= 0) return false;
@@ -1969,7 +2056,9 @@ export class ArcherActor implements EnemyActor {
       const b = a.bounds();
       const dx = Math.max(b.min.x - pl.pos.x, 0, pl.pos.x - b.max.x);
       const dz = Math.max(b.min.z - pl.pos.z, 0, pl.pos.z - b.max.z);
-      if (dx * dx + dz * dz < ARCHER_AI.fortDuelRadius * ARCHER_AI.fortDuelRadius && Math.abs(pl.pos.y - a.pos.y) <= ARCHER_AI.fortDuelHeight + 1e-9) return true;
+      // the height test uses WHERE HE LAST STOOD (a jump, fall, dash or wall run keeps the status he had when he stood)
+      const y = volleyOf(ctx.physics, this.fortId).supportY ?? pl.pos.y;
+      if (dx * dx + dz * dz < ARCHER_AI.fortDuelRadius * ARCHER_AI.fortDuelRadius && Math.abs(y - a.pos.y) <= ARCHER_AI.fortDuelHeight + 1e-9) return true;
     }
     return false;
   }
@@ -1978,72 +2067,30 @@ export class ArcherActor implements EnemyActor {
     for (const a of ctx.actors) if (isBossActor(a) && a.alive() && a.bossInfo().fortId === this.fortId && a.bossInfo().engaged) return true;
     return false;
   }
-  /**
-   * FORT VOLLEY — while the fort's boss is engaged: (a) one draw at a time per fort — none while another archer of the
-   * fort is drawing, nor within ARCHER_AI.fortVolleyGap of the fort's last release, nor at a player inside the duel
-   * radius; (b) THE TURN: a post whose own draw check admits a draw BIDS, and settleVolley gives the draw to the
-   * longest-waiting bidder on that step — there is no second predicate that can disagree with the real check. Not
-   * engaged (the approach, after his fall): no limit. No fortId: never.
-   */
-  private fortVolleyBlocks(ctx: SimContext): boolean {
-    if (!this.fortVolleyLive(ctx)) return false;
-    const v = volleyOf(ctx.physics, this.fortId!);
-    if (this.inBossDuel(ctx)) return true;
-    if (ctx.time - v.lastAt < ARCHER_AI.fortVolleyGap - 1e-9) return true;
-    for (const m of v.members) if (m !== this && m.alive() && m.shot === 'draw') return true;
-    return false;
-  }
   /** Does the fort volley govern this archer's draws now (a fortId, its boss engaged)? */
   private fortVolleyLive(ctx: SimContext): boolean {
     return this.fortId !== undefined && this.fortBossEngaged(ctx);
   }
-
-  /**
-   * FORT VOLLEY — THE TURN: once every member of the fort that updates has updated on this step (the living ones that
-   * also updated on the previous step: a sleeper is not waited for), the bidders are taken in waiting order (the
-   * longest since its own last release first) and the first whose draw still goes through (tryDraw, the same check)
-   * draws, on this step.
-   */
-  private settleVolley(ctx: SimContext): void {
-    if (this.fortId === undefined) return;
-    const v = volleyOf(ctx.physics, this.fortId);
-    if (!v.bids.length) return;
-    for (const m of v.members) {
-      if (!m.alive() || m.retired) continue;
-      const t = v.stamp.get(m.id) ?? -Infinity;
-      if (t !== v.now && t >= v.prevT) return; // it updates every step and has not updated on this one yet
-    }
-    const bids = v.bids.slice().sort((a, b) => (v.turn.get(a.a.id) ?? -Infinity) - (v.turn.get(b.a.id) ?? -Infinity));
-    v.bids = [];
-    for (const b of bids) if (b.a.alive() && b.a.shot === 'none' && b.a.tryDraw(ctx, b.P, b.bow)) break;
+  /** FORT VOLLEY (settleVolley): is `id` this archer's fort? */
+  fortIdIs(id: number): boolean {
+    return this.fortId === id;
   }
-
-  /**
-   * FORT VOLLEY — the engagement's edges, once per step per fort (whichever of its archers updates first): on the step
-   * its boss ENGAGES at most one draw under way survives (the earliest started; the others are dropped, abort
-   * 'volley'); on the step he dies, disengages or resets the fort's record is cleared, so the next engagement starts
-   * clean (no wait on the old fight's last release).
-   */
-  private reconcileVolley(ctx: SimContext): void {
-    if (this.fortId === undefined) return;
-    const v = volleyOf(ctx.physics, this.fortId);
-    const engaged = this.fortBossEngaged(ctx);
-    if (engaged === v.engaged) return;
-    v.engaged = engaged;
-    if (engaged) {
-      let keep: ArcherActor | null = null;
-      for (const m of v.members) if (m.alive() && m.shot === 'draw' && (!keep || m.drawAt < keep.drawAt)) keep = m;
-      for (const m of v.members) if (m !== keep && m.alive() && m.shot === 'draw') m.abortShot('volley');
-      // HIS WHOLE FORT KNOWS (the lead's ruling): every living post archer of the fort is alerted to the player's
-      // position, as if it had heard the fight — it still needs its own line to draw, loses him normally, and calms down
-      // by its ordinary timers after he falls or disengages
-      const pl = ctx.player;
-      if (pl && pl.alive()) for (const m of v.members) if (m.alive() && m.aware !== 'alert') m.notice(ctx, { ...pl.pos }, 'boss');
-    } else {
-      v.lastAt = -Infinity;
-      v.lastBy = null;
-      v.turn.clear();
-    }
+  /** FORT VOLLEY: when its draw under way started (null: none). */
+  drawStartedAt(): number | null {
+    return this.shot === 'draw' ? this.drawAt : null;
+  }
+  /** FORT VOLLEY: drop its draw under way. */
+  dropDraw(reason: keyof ArcherActor['aborts']): void {
+    if (this.shot === 'draw') this.abortShot(reason);
+  }
+  /** FORT VOLLEY: the award — start the draw it bid for this step (the same tryDraw the draw goes through). */
+  awardDraw(ctx: SimContext, P: Vec3, bow: Vec3): boolean {
+    return this.shot === 'none' && this.tryDraw(ctx, P, bow);
+  }
+  /** HIS WHOLE FORT KNOWS: alerted (or its position refreshed) for this engagement. */
+  fortAlert(ctx: SimContext, engageId: number, at: Vec3): void {
+    this.engageSeen = engageId;
+    this.notice(ctx, { ...at }, 'boss');
   }
 
   private abortShot(reason: keyof ArcherActor['aborts']): void {
