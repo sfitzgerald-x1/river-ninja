@@ -10,13 +10,39 @@ export interface Scarp extends Vec3 {
   nx:number; nz:number; rise:number; seed:number;
 }
 
+/** The climb, gorge and court have sheer terrain cuts joining flat painted
+ * shelves. Paint the existing triangles: no second wall, foothold or LOD.
+ * The shader rejects the horizontal side of a marked crest. */
+function passBanks(level:Level) {
+  const {cols,rows,originX,originZ,cellSize,heights}=level.terrain;
+  const cheeks=level.solids.filter(s=>s.leg===4&&s.tag==='run-rock'&&s.box.max.y-s.box.min.y>12);
+  if(!cheeks.length) return;
+  // The long (west) wall starts below the ramp. Anchor the survey to its
+  // toe so the same cuts are inked regardless of boot or chunk order.
+  const {min,max}=cheeks.reduce((a,b)=>a.box.min.z<b.box.min.z?a:b).box;
+  const mask=new Uint8Array(heights.length);
+  const first=Math.max(0,Math.floor((min.z-76-originZ)/cellSize));
+  const last=Math.min(rows-1,Math.ceil((max.z+70-originZ)/cellSize));
+  const left=Math.max(0,Math.floor((min.x-84-originX)/cellSize));
+  const right=Math.min(cols-1,Math.ceil((max.x+10-originX)/cellSize));
+  const steep=2.4*cellSize;
+  for(let row=first;row<last;row++) for(let col=left;col<right;col++) {
+    const i=row*cols+col;
+    if(heights[i]>max.y+6) continue;
+    if(Math.abs(heights[i]-heights[i+1])>steep) mask[i]=mask[i+1]=255;
+    if(Math.abs(heights[i]-heights[i+cols])>steep) mask[i]=mask[i+cols]=255;
+  }
+  return mask;
+}
+
 /** Only authored arena exits. Wash both sides of a turn, but place at
  * most one cluster per lip, on the steeper of its tagged faces. */
 export function escarpments(level:Level, paths:WalkingPaths) {
   const {cols,originX,originZ,cellSize:c,heights:h,arenaEdges}=level.terrain;
   const faces:Scarp[]=[],falls=level.falls;
-  if(!arenaEdges?.length || !falls?.length) return {faces};
-  const mask=new Uint8Array(h.length);
+  const banks=passBanks(level);
+  if(!arenaEdges?.length || !falls?.length) return {faces,mask:banks};
+  const mask=banks??new Uint8Array(h.length);
   const openings=level.solids.filter(s=>s.climbable || s.tag?.startsWith('gate') ||
     s.tag==='stairs' || s.tag==='seal' || s.tag==='runnable').map(s=>s.box);
   for(const zone of level.zones) if(zone.kind==='climb') openings.push(zone.box);

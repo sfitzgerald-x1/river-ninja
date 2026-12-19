@@ -8,6 +8,7 @@ const shaft=new T.CylinderGeometry(.5,.5,1,12), bead=new T.SphereGeometry(.5,10,
 const pin=shaft.clone().rotateX(Math.PI/2);
 // Only the visible end of each tile, not a hidden cylinder through the roof.
 const rondel=new T.CircleGeometry(.5,7);
+const crest=new T.CircleGeometry(.5,12);
 const sprig=new T.BufferGeometry().setAttribute('position',new T.Float32BufferAttribute([
   -.085,0,0, .085,0,0, -.095,.56,0, .15,.56,0, .08,.93,.06, .26,.92,.06, .49,1,.13,
 ],3)).setIndex([0,1,2,2,1,3,2,3,4,4,3,5,4,5,6]);
@@ -28,6 +29,28 @@ export class Hamlet extends Forms {
     }
     this.box(ink,x,y,z+.196*s,.075*s,.235*s,.026*s);
     this.box(ink,x,y+.05*s,z+.196*s,.161*s,.029*s,.021*s);
+  }
+
+  /** Dark cedar snow boards, lattice vents and a plaster family mark
+   * on the three otherwise blank sides facing the mountain road. */
+  private snowStore() {
+    for(let side=1;side<=3;side++) {
+      this.yaw=side*Math.PI/2;
+      const end=side!==2,z=end?4:3,span=end?6:8;
+      for(let i=0;i<span*3;i++) this.box(i%3?beam:wood,(i+.5)/3-span/2,.94,z+.016,.316,1.13,.045);
+      for(const y of [.52,1.48,3.75]) this.capBox(beam,0,y,z+.026,span-.09,.11,.101);
+      for(const sign of [-1,1]) {
+        const x=sign*span*.32;
+        this.box(beam,x,2.87,z+.021,1.3,.91,.074);
+        this.box(ink,x,2.87,z+.063,1.1,.76,.037);
+        for(let i=-2;i<=2;i++) this.box(plaster,x+i*.2,2.87,z+.088,.064,.8,.044);
+        this.box(beam,sign*(span*.5-.09),2.61,z+.017,.14,2.01,.066);
+      }
+      this.box(ink,0,2.78,z+.02,.81,.81,.057,Math.PI/4);
+      this.add(crest,'#d9af69',0,2.78,z+.065,.52,.52,1);
+      this.box(ink,0,2.78,z+.079,.23,.23,.023,Math.PI/4);
+    }
+    this.yaw=0;
   }
 
   private homestead(kind:string) {
@@ -97,7 +120,7 @@ export class Hamlet extends Forms {
     }
   }
 
-  private belfry() {
+  private belfry(watch:boolean) {
     this.box(stone,0,.43,0,4,.86,4);
     this.box(beam,0,2.31,0,3.94,2.9,3.94);
     this.box(ink,0,3.83,0,4,.14,4);
@@ -112,6 +135,20 @@ export class Hamlet extends Forms {
       this.add(bell,bronze,0,4.65,1.33,1,1,1);
       for(const y of [4.74,5.36,5.49]) this.add(shaft,'#be8a41',0,y,1.33,y<5?1.16:1.02,.047,y<5?1.16:1.02);
       for(const sign of [-1,1]) this.box(red,sign*1.35,6.16,1.84,.17,1.15,.19,-sign*.81);
+      if(watch) {
+        // A pair of split, ochre-edged clan pennants on each face. Keep
+        // the crossbeam, bell and the archer's whole roof line clear.
+        for(const sign of [-1,1]) {
+          const x=sign*1.28;
+          this.box('#a62418',x,3.03,2.022,.7,2.53,.038);
+          this.add(crest,'#e9c989',x,3.57,2.053,.49,.49,1);
+          this.add(crest,'#962416',x,3.61,2.065,.32,.31,1);
+          for(const dx of [-.31,.31]) this.box('#dab782',x+dx,3.04,2.046,.027,2.47,.016);
+          for(let j=-1;j<=1;j++) this.box('#a62418',x+.23*j,1.69,2.024,.22,.4-.17*Math.abs(j),.031,.035*j);
+        }
+        this.box(ink,0,6.84,1.97,.081,.079,.54);
+        this.lanternAt(0,6.42,2.21,1.28);
+      }
     }
     this.yaw=0;
   }
@@ -243,6 +280,18 @@ export class Hamlet extends Forms {
     return this.geometry().scale(1/.3,1/height,1/.3);
   }
 
+  /** A buried sill ties both posts to the broken deck even where the
+   * terrain rounds away beneath the outer post. No exposed new tread. */
+  bridgeSill(width:number) {
+    this.box(beam,0,-.213,-.36,width-.026,.214,1.06);
+    for(const sign of [-1,1]) {
+      const x=sign*(width*.5-.15);
+      this.box(wood,x,-.336,-.25,.213,.174,1.44);
+      this.box(ink,x,-.342,-.78,.232,.188,.063);
+    }
+    return this.geometry();
+  }
+
   private brokenSpan() {
     for(const x of [-.39,0,.39]) this.box(beam,x,.27,0,.13,.54,1);
     // Planks and pitch seams tile one contact plane. The joists splinter
@@ -262,7 +311,8 @@ export class Hamlet extends Forms {
 
   pattern(key:string) {
     let w=1,h=1,d=1;
-    if(key==='bell-tower') { this.belfry();w=d=4;h=7; }
+    if(key==='bell-tower'||key==='watchtower') { this.belfry(key==='watchtower');w=d=4;h=7; }
+    else if(key==='snow-store') { this.homestead('storehouse');this.snowStore();w=8;h=4;d=6; }
     else if(homes.includes(key)) { this.homestead(key);w=8;h=4;d=6; }
     else if(key==='straw'||key==='tiles') { this.course(key==='straw');w=9;h=.36;d=7; }
     else if(key==='waterwheel') { this.wheel();w=h=3;d=.8; }
@@ -284,7 +334,15 @@ export class Hamlet extends Forms {
       this.yaw=0;
     }
     else if(key==='laundry') this.washing();
-    else if(key==='village-lamp') this.lanternAt(0,0,0,1);
+    else if(key==='village-lamp'||key==='snow-lamp') {
+      this.lanternAt(0,0,0,1);
+      if(key==='snow-lamp') {
+        this.box(beam,.47,-.98,0,.108,3.15,.108);
+        this.capBox(ink,.24,.41,0,.83,.103,.16);
+        this.box(ink,0,.32,0,.033,.107,.033);
+        for(const y of [.28,-1.96]) this.box(red,.47,y,0,.121,.076,.122);
+      }
+    }
     else if(key==='run-rock'||key==='run-plaster') this.traverse(key==='run-rock');
     else if(key==='village-fence') {
       for(let i=0;i<11;i++) this.box(i%2?wood:beam,(i-5)*.092,.473,0,.07,.946,.68);

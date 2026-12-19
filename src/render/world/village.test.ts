@@ -39,16 +39,37 @@ it('draws one shale shell per pass wall and packs deck-relative chalk with its v
   material.dispose();
 });
 
-it('turns both snapped rope ends into the gap without changing post height or deck width',()=>{
+it('follows the snow banners, not the middle of a 17 m slab or a different leg',()=>{
+  const level=journeyStudy(true),material=new T.ShaderMaterial();
+  level.solids=[{id:1,leg:4,material:'rock',tag:'run-rock',box:box3(51.8,69.5,764,53,86.5,816)},
+    {id:2,leg:4,material:'rock',tag:'run-rock',box:box3(57,69.5,776,58.2,86.5,816)}];
+  level.decor=[{id:1,leg:3,kind:'routeMarker',tag:'banner',pos:{x:53.05,y:75,z:775},yaw:1.57,scale:1,seed:1},
+    {id:2,leg:4,kind:'routeMarker',tag:'banner',pos:{x:53.05,y:78.6,z:775},yaw:1.57,scale:1,seed:2},
+    {id:3,leg:4,kind:'routeMarker',tag:'banner',pos:{x:56.95,y:78.6,z:789},yaw:-1.57,scale:1,seed:3}];
+  const kit=new Village(level,material,[]),eye=new T.PerspectiveCamera(90,1,.01,250);
+  const mesh=kit.meshes.find(m=>m.name==='village-run-rock')!;
+  for(const z of [760,787,819,775]) {
+    eye.position.set(55,80,z);eye.lookAt(55,78,792);kit.update(eye,0);
+    expect(mesh.count).toBe(2);
+    for(let i=0;i<2;i++) expect(mesh.instanceColor!.getZ(i)).toBeCloseTo(78.6-69.5,4);
+  }
+  for(const m of kit.meshes) { m.geometry.dispose();m.dispose(); }
+  material.dispose();
+});
+
+it.each([3,4] as const)('turns both snapped rope ends into the gap on leg %i without changing post height or deck width',(leg)=>{
   const level=journeyStudy(false),material=new T.ShaderMaterial({side:T.DoubleSide});
   level.decor=[];
   level.solids=[{id:1,leg:3,material:'wood',tag:'broken-bridge',box:box3(0,-.44,0,1.3,.03,1.2)},
     {id:2,leg:3,material:'wood',tag:'broken-bridge-post',box:box3(0,-.4,-.55,.3,1.15,-.25)},
     {id:3,leg:3,material:'wood',tag:'broken-bridge',box:box3(0,-.44,8,1.3,.03,11.6)},
     {id:4,leg:3,material:'wood',tag:'broken-bridge-post',box:box3(1,-.4,11.6,1.3,.55,11.9)}];
+  for(const s of level.solids) s.leg=leg;
+  // The snow entry stub is wider than it is long. Its joists still run north.
+  if(leg===4) level.solids[0].box.max.x=2.5;
   const village=new Village(level,material,[]),eye=new T.PerspectiveCamera(90,1,.01,250);
   eye.position.set(0,15,5);eye.lookAt(0,0,5);village.update(eye,0);
-  const posts=village.meshes.find(m=>m.name==='village-facades-3')!;
+  const posts=village.meshes.find(m=>m.name===`village-facades-${leg}`)!;
   const matrix=new T.Matrix4(),p=new T.Vector3(),position=posts.geometry.attributes.position;
   posts.getMatrixAt(0,matrix);
   const ends=[new T.Box3(),new T.Box3()];
@@ -60,6 +81,10 @@ it('turns both snapped rope ends into the gap without changing post height or de
   expect(ends[1].max.z).toBeLessThan(8);expect(ends[1].min.z).toBeGreaterThan(7.7);
   for(const end of ends) expect(end.min.y).toBeLessThan(-1);
   const deck=village.meshes.find(m=>m.name==='village-broken-bridge')!;
+  for(let i=0;i<deck.count;i++) {
+    deck.getMatrixAt(i,matrix);
+    expect(matrix.elements[2]).toBeCloseTo(0,6);
+  }
   for(const [x,z,y] of [[.15,-.4,1.15],[1.15,11.75,.55],[1.29,.01,.03],[.01,11.59,.03]]) {
     const ray=new T.Raycaster(new T.Vector3(x,2,z),new T.Vector3(0,-1,0));
     expect(ray.intersectObject(y>.1?posts:deck,false)[0].point.y).toBeCloseTo(y,4);

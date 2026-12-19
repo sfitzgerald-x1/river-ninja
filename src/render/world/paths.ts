@@ -75,12 +75,35 @@ class Stroke {
   }
 }
 
+/** Faint snow tracks from the snow village road to the occupied thresholds.
+ * Use the same paint atlas and foliage clearances, never another ground mesh.
+ * Both villages have a 'village-road'; only the snow road has these terraces. */
+function snowTracks(paths:readonly LevelPath[],solids:readonly Solid[]):LevelPath[] {
+  const road=paths.find(p=>p.id==='village-road'&&p.leg===4);
+  if(!road?.points.length) return [];
+  const tracks:LevelPath[]=[];
+  for(const s of solids) if(s.leg===4 && (s.tag==='porch'||s.tag==='well'||s.tag==='storehouse')) {
+    const {min:a,max:b}=s.box;
+    const door={x:(a.x+b.x)/2,y:a.y,z:s.tag==='storehouse'?b.z:(a.z+b.z)/2};
+    const dist=(p:typeof door)=>Math.hypot(p.x-door.x,p.z-door.z);
+    // The lower tea porch opens into snow reeds. Feed that lane from the
+    // inn's end rather than trampling the stealth strip under the eaves.
+    const tea=s.tag==='porch'&&solids.some(h=>h.leg===4&&h.group===s.group&&h.tag==='teahouse');
+    const inn=tea&&solids.find(h=>h.leg===4&&h.tag==='lodging');
+    const start=inn?{x:inn.box.min.x-2,y:a.y,z:inn.box.max.z-2}:road.points.reduce((u,v)=>dist(u)<dist(v)?u:v);
+    if(dist(start)<2||dist(start)>24) continue;
+    const bend={x:(start.x+door.x)/2+(inn?1:0),y:a.y,z:start.z*.62+door.z*.38};
+    tracks.push({leg:4,id:`snow-track-${s.id}`,points:[start,bend,door],width:1.48,surface:'earth'});
+  }
+  return tracks;
+}
+
 export class WalkingPaths {
   private readonly strokes: Stroke[]=[];
   constructor(paths?: readonly LevelPath[],solids:readonly Solid[]=[]) {
     if (!paths) return;
     const crossings=solids.filter(s=>s.tag==='bridge'||s.tag==='ford-paving'||s.tag==='stepping-stone'||s.tag==='temple-step');
-    for(const path of paths) {
+    for(const path of [...paths,...snowTracks(paths,solids)]) {
       if (!(path.width>0)) continue;
       const points=trail(path);
       const clean={...path,points};

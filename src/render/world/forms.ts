@@ -91,7 +91,7 @@ export function rockJoints(walls:readonly Solid[]) {
   // A row of touching cylinders can have overlapping horizontal caps.
   // Seat alternate stones 6 mm lower, preserving each complete footprint.
   const settled:Solid[]=[];
-  for(const s of walls) if((s.tag==='cliff'&&s.shape==='cylinder') || (s.leg===3&&naturalRock(s))) {
+  for(const s of walls) if((s.tag==='cliff'&&s.shape==='cylinder') || ((s.leg===3||s.leg===4)&&naturalRock(s))) {
     const {min:a,max:b}=s.box;
     const diameter=Math.min(b.x-a.x,b.z-a.z);
     const neighbors=settled.filter(({box:{min:c,max:d}})=>
@@ -415,8 +415,9 @@ export class Forms extends TollKit {
       if(naturalRock(s)) {
         const radius=Math.min(w,d)*.5;
         this.origin.y=this.footing(radius,a.y,ground);
-        const g=fracturedRock(radius,b.y-this.origin.y,s.id,Math.max(Math.abs(this.origin.x),Math.abs(this.origin.z))+radius,s.leg===2);
-        this.add(g,s.leg===2?weatheredBank:bankStone,0,0,0,1,1,1);g.dispose();
+        const split=s.leg===4?'alpine':s.leg===2;
+        const g=fracturedRock(radius,b.y-this.origin.y,s.id,Math.max(Math.abs(this.origin.x),Math.abs(this.origin.z))+radius,split);
+        this.add(g,split?weatheredBank:bankStone,0,0,0,1,1,1);g.dispose();
         return;
       }
       // Stepping stones and parkour landings retain their full contact plane.
@@ -695,7 +696,9 @@ export class Forms extends TollKit {
       }
       if(selected.has(rock)) continue;
       selected.add(rock);
-      if(pass!=='bank') this.moss(rock,field);
+      // High country talus replaces the green tuft pass. Keep the whole
+      // silhouette in the permanent bank batch, including its torn foot.
+      if(pass!=='bank'&&rock.leg!==4) this.moss(rock,field);
       this.scree(rock,field,ceiling,pass);
     }
   }
@@ -873,9 +876,11 @@ export class Forms extends TollKit {
     };
     if(s.shape==='cylinder') {
       const radius=Math.min(w,d)*.5;
-      for(let j=0;j<3;j++) {
-        const a=r.range(0,6.28);
-        for(let k=0;k<3;k++) {
+      const snow=s.leg===4&&naturalRock(s);
+      const sides=snow?Math.max(5,Math.ceil(5*radius)):3;
+      for(let j=0;j<sides;j++) {
+        const a=snow?j*6.283/sides:r.range(0,6.28);
+        for(let k=0;k<(snow?2:3);k++) {
           const angle=a+r.range(-.4,.4), range=radius+r.next()**2*.77;
           const x=min.x+w*.5+Math.sin(angle)*range,z=min.z+d*.5+Math.cos(angle)*range;
           const y=field.height(x,z);
@@ -885,7 +890,8 @@ export class Forms extends TollKit {
           const bank=naturalRock(s) && range-radius<.52;
           if(pass!=='all' && bank!==(pass==='bank')) continue;
           const scale=bank ? .9-.78*(range-radius)+.84*size : size, relief=bank ? .44 : .036;
-          this.add(stone,shale,x,y,z,scale,scale*(bank ? .81 : .24),scale*.83,tilt);
+          if(bank && snow) this.add(stone,shale,x,y,z,scale*(1.2+.7*size),scale*1.17,scale*1.54,tilt);
+          else this.add(stone,shale,x,y,z,scale,scale*(bank ? .81 : .24),scale*.83,tilt);
           drape(first,y,relief,Math.min(max.y-.14,landing));
           capShard(this.points,first,field,x,z,relief);
         }
@@ -997,8 +1003,9 @@ export class Forms extends TollKit {
         const { min, max } = post.box;
         if (!posts.some(({ box }) => Math.abs(box.min.x + box.max.x - min.x - max.x) < .01 &&
           Math.abs(box.min.z + box.max.z - min.z - max.z) < .01 &&
-          // Raised portal shafts can extend well above the legacy lintel.
-          box.max.y >= max.y - .01 && box.min.y < max.y)) {
+          // On sloped steps a sanmon post can finish below the roof base
+          // (4.90) but still meet the underside of its gold bracket (4.295).
+          box.max.y >= max.y - (post.tag==='temple-gate-post'?.605*d.scale:0) - .01 && box.min.y < max.y)) {
           this.solid({ id: d.id, ...post });
         }
       }

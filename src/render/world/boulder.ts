@@ -4,7 +4,7 @@ import { Rng } from '../../core/math';
 /** Natural basalt only. Broad fault planes alternate with short chip faces.
  * Limit chord loss per edge, leaving the remaining radial allowance for
  * chipping. One continuous shell, no coplanar topping discs or lips. */
-export function fracturedRock(radius:number,h:number,seed:number,extent=radius,weathered=false) {
+export function fracturedRock(radius:number,h:number,seed:number,extent=radius,weathered:boolean|'alpine'=false) {
   const rng=new Rng(seed),phase=rng.range(0,Math.PI*2);
   const n=Math.max(10,2*Math.ceil(Math.PI*.63/Math.acos(1-Math.min(.028/radius,.4))));
   const chord=radius*(1-Math.cos(1.26*Math.PI/n));
@@ -50,10 +50,21 @@ export function fracturedRock(radius:number,h:number,seed:number,extent=radius,w
       values[2]=.24+.34*lean+.21*split;
       values[3]=.39+.19*edge+.23*lean;
       values[4]=.71+.22*tilt-.14*shear;
+      if(weathered==='alpine') {
+        // A windward bulge tapers to a chipped crown. Lean it against the
+        // sheared side, keeping the knee inside the same 12 cm tolerance.
+        // Paint a single sloping cap across both rows, not a white disc.
+        const ice=T.MathUtils.clamp(.5+.42*tilt+.31*shear+.18*split,0,1);
+        cuts[1]=T.MathUtils.lerp(-depth,Math.min(.113,radius*.22),ice);
+        values[1]=.08+.15*ice;
+        values[2]=.11+.87*ice;
+        values[3]=.16+.98*ice;
+        values[4]=.59+.43*ice;
+      }
     }
     for(let row=0;row<levels.length;row++) {
       const top=row===rows-1;
-      const d=top ? .55*(radius-chip) : radius+Math.min(0,cuts[row]);
+      const d=top ? .55*(radius-chip) : radius+cuts[row];
       points.push(d*x,levels[row],d*z);
       paint(values[row]*(.76+.24*fault+.19*tilt));
       const j=i*levels.length+row,k=((i+1)%n)*levels.length+row;
@@ -84,7 +95,8 @@ export function fracturedRock(radius:number,h:number,seed:number,extent=radius,w
       const cut=Math.max(0,Math.cos(4*(a+arc*t)-phase))**2;
       const y=T.MathUtils.lerp(points[3*j+1],points[3*k+1],t)*(1-cut)+cut*(h-relief);
       points.push(radius*x,y,radius*z);
-      paint((weathered?.35:.59)+.26*Math.cos(arc*t+a+phase)-.14*cut);
+      if(weathered==='alpine') paint(T.MathUtils.lerp(patina[3*j],patina[3*k],t)/.69-.09*cut);
+      else paint((weathered?.35:.59)+.26*Math.cos(arc*t+a+phase)-.14*cut);
       // Fan each half of the arc to its nearest pair of ridge vertices.
       const anchor=s<steps/2?j:k;
       index.push(anchor-1,at,next,at,anchor,next);
