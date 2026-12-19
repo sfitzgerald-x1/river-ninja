@@ -666,6 +666,9 @@ export interface CharacterView {
    *  plays more fast and aggressive", and "give him an updated model when the armor break happens"): true from the
    *  armour-break beat on (stage 2). Renderers draw the cracked-armour model and the shatter. Absent = intact. */
   armourCracked?: boolean;
+  /** The Hollow Ronin's second half (user: "a visible half-health change"): true from the first tick of his half-health
+   *  beat on (he re-forms in it). Renderers draw his second-half look. Absent = first half. */
+  secondHalf?: boolean;
   /** The Shogun master's heavy finisher: true during the tell of the cut that ends a vanish string in which at least one
    *  echo actually swung, the one cut that costs 3 pips. It is final from the tell's first tick. Renderers draw a distinct
    *  held tell (e.g. a blade glint) so the extra damage reads before it lands. Absent = an ordinary cut. */
@@ -1006,7 +1009,16 @@ export interface GameEvents {
   bossDefeated: { enemyId: number; fortId: number; boss?: BossId };
   /** A ground-shaped attack tell VFX draws on the floor (Dragon Empress: a fire line from `a` to `b` with `halfWidth`,
    *  or a fire ring around `a` with `radius`) for `duration` seconds before it lands. */
-  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+  groundTell: { ownerId: number; kind: 'fireLine' | 'fireRing' | 'cutWedge'; a: Vec3; b?: Vec3; radius?: number; halfWidth?: number; duration: number;
+    /** cutWedge (the Hollow Ronin's marked cut: the ground under a cut he WILL make from `a`, shown `duration` s before
+     *  it lands): the cut's facing (rad, yaw 0 = +Z); the wedge is centred on it, from `a` out to `radius` m, ±
+     *  `halfAngleDeg` either side. */
+    yaw?: number;
+    halfAngleDeg?: number;
+    /** cutWedge: this cut's place in its string (1 = first). Absent = a single cut (a step-strike or a feint's portal). */
+    index?: number;
+    /** cutWedge: the teleport portal the mark belongs to (`teleport.portalId`; absent = the actor's single portal). */
+    portalId?: number;
     /** Sim-clock time (s, ctx.time) the tell was cast, so renderers age it from the cast tick, not the render frame. Absent = legacy render-to-render aging. */
     startTime?: number;
     /** fireRing only: the clear reach (m) from `a` along each of N rays, sampled once at release with the same
@@ -1017,7 +1029,11 @@ export interface GameEvents {
      *  unobstructed. (fireLine needs no field: the emitter clips `b` back to the first wall along a → b.) */
     reach?: number[] };
   /** A boss entered a new fight phase (phase 1 at engage; 2 / 3 as its health thresholds pass). HUD / VFX / music cue. */
-  bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId };
+  bossPhase: { enemyId: number; fortId: number; phase: 1 | 2 | 3; boss?: BossId;
+    /** An ANNOUNCED change (the Hollow Ronin's half-health beat): its length in seconds, from this tick — he is
+     *  untouchable, vanishes and re-forms at the court centre from a marked portal. HUD / audio play the sting on it.
+     *  Absent = a silent phase step. */
+    beat?: number };
   /** The shogun gave up (leash / player death) and walks home: the fort gate re-opens. */
   bossDisengaged: { enemyId: number; fortId: number };
   /** A phantom ninja vanishes (phase 'vanish' at `from`) and re-appears ('appear' at `to`) through an ink-swipe portal.

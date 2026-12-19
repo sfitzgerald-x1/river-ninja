@@ -177,7 +177,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           #ifdef USE_INSTANCING_COLOR
             if(abs(finish-15.)<.5 && instanceColor.b>0. && color.b>.25) finish=15.25;
           #endif
-          if(finish>31.5) finish=finish>32.5?-2.:-1.; // bank stone: mineral wash, dry nib, no roof rim
+          if(finish>31.5) finish=31.-floor(finish+.5); // bank stone: mineral wash, dry nib, no roof rim
         #elif defined(WALKING_PATHS)
           finish=damp;
         #else
@@ -466,6 +466,18 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               paperInk*= (.33+.67*crack)*(.28+.72*joint+.57*ledgeLight);
               paperInk=mix(paperInk,vec3(.051,.087,.031)*(.6+.6*face),undercut*.67);
               paperInk+=vec3(.26,.236,.197)*plate*ledgeLight*(1.-smoothstep(.54,.68,joint));
+            }
+            if(finish< -2.5) {
+              // Single cleft continuing over the crown, then branching
+              // through the mineral beds. Keep its dark centre at distance.
+              float fault=tint.r-.56+.13*abs(tint.b-.62)+.128*abs(fract(2.8*tint.b+.13)-.5)+.052*(patina.b-.5)+.009*grain;
+              float branch=fault+.46*(tint.b-.57)+.04*(patina.g-.5);
+              float cut=min(abs(fault),abs(branch)*1.78+max(0.,.54-tint.b));
+              float width=min(.016,fwidth(fault));
+              float core=1.-smoothstep(.006,.014+width,cut);
+              float rim=1.-smoothstep(.003,.012+width,abs(fault-.018));
+              paperInk+=vec3(.27,.24,.19)*rim;
+              paperInk*=1.-.985*core;
             }
             nib=mix(.89,.06+.38*split,smoothstep(.12,.4,wash+.36*(patina.g-.5)));
           } else if(finish>.5 && finish<1.5) {
@@ -888,6 +900,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             depth=max(depth,.97*snow*lip*step(0.,N.y));
             if(finish>8.5) depth*=.78+.16*drift;
             depth*=1.-.46*plank; // foot-worn planks
+            if(rimHeight>.5 && abs(finish-5.)<.5) depth=0.; // hot brazier grate
           #endif
           float sunlit=clamp(.84*level+.22*N.y+.36*fleck,0.,1.);
           vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);

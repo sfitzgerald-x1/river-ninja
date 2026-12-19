@@ -110,6 +110,10 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
     .map((c, i) => ({ c, k: key(c, i) }))
     .sort((a, b) => a.k - b.k)
     .map(({ c }, i) => ({ ...c, id: i + 1 }));
+  // HER PALACE's TWO CROWNS DROPPED FOR LAUNCH (the lead's ruling: a box cannot carry the pitched roof drawn under its top —
+  // a body stood 1.7 m over the roof — and the rear one was reached from behind; they come back with a collider that fits
+  // their roof): the `palace-crown` solids are filtered out; the towers, terrace, strip wall and rear wing stay
+  level.solids = level.solids.filter((q) => q.tag !== 'palace-crown');
   (level as Level & { preview?: boolean }).preview = true;
   if (parts) JOURNEY_PARTS.set(level, parts);
   return level;

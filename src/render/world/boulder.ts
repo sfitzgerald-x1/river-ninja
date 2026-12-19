@@ -1,6 +1,50 @@
 import * as T from 'three';
 import { Rng } from '../../core/math';
 
+/** Forest-road relief. Keep the full collision disc at the outer rim,
+ * but cant it across an open fault. The foot, waist and two broken
+ * shelves use both sides of the 12 cm radial allowance. */
+export function forestRock(radius:number,h:number,seed:number) {
+  const points:number[]=[],patina:number[]=[],index:number[]=[];
+  const phase=new Rng(seed*377+91).range(-.75,.75);
+  // Even the chord between two recessed vertices must fit the cylinder.
+  const n=Math.max(24,Math.ceil(Math.PI/Math.acos(1-.00045/radius)));
+  const span=Math.min(.11,radius*.15,h*.064), recess=Math.min(.06,h*.04);
+  const rows=8;
+  for(let i=0;i<n;i++) {
+    const a=2*Math.PI*i/n, x=Math.cos(a),z=Math.sin(a);
+    const slope=Math.sin(a+.52+phase),split=Math.cos(a-phase-1.12);
+    const block=Math.sin(3*a+phase)+.41*Math.cos(7*a);
+    const chip=block>0?.94:-.84, cheek=Math.sin(a*2+phase);
+    const knuckle=T.MathUtils.clamp(.695+.13*block,.59,.85);
+    // Carve down from the collision plane. Carry the tilt mostly at the
+    // broken edge, keeping the central landing within 2 cm of the feet.
+    const fault=Math.max(0,1-Math.abs(split)*4);
+    const rim=h-recess*T.MathUtils.clamp(.5-.8*slope-.18*chip+.42*fault,0,1);
+    const inner=h-recess*(.16-.1*slope-.05*chip);
+    const bands=[0,h*(.26+.08*cheek),h*(.44+.06*cheek),h*(.52+.05*cheek),
+      h*knuckle,h*(.89+.02*slope),rim,inner];
+    const offsets=[1,chip,.22*chip-.75,1,.83*chip,-.96,0];
+    const tones=[.08,.14,.13,.39,.19+.13*chip,.29+.16*slope,.47+.26*slope,.63];
+    for(let row=0;row<rows;row++) {
+      const d=row===7?radius*.63:radius+span*offsets[row];
+      points.push(d*x,bands[row],d*z);
+      // R locates one continuous crack through the crown and both cheeks;
+      // B locates its fork above the waist. G is the local mineral value.
+      patina.push(.5+.36*split*d/radius,tones[row],bands[row]/h);
+      const k=rows*i+row,l=rows*((i+1)%n)+row;
+      if(row) index.push(k-1,k,l-1,l-1,k,l);
+      if(row===rows-1) index.push(k,rows*n,l);
+      if(!row) index.push(k,l,rows*n+1);
+    }
+  }
+  points.push(0,h-.25*recess,0,0,0,0);patina.push(.5,.31,.97,.5,.05,0);
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(points,3));
+  g.setAttribute('patina',new T.Float32BufferAttribute(patina,3));
+  return g.setIndex(index);
+}
+
 /** Natural basalt only. Broad fault planes alternate with short chip faces.
  * Limit chord loss per edge, leaving the remaining radial allowance for
  * chipping. One continuous shell, no coplanar topping discs or lips. */
