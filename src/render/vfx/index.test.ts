@@ -2183,6 +2183,45 @@ describe('scaled master swipe reach', () => {
   const cuts: Partial<GameEvents['swipe']>[] = [
     {}, { comboIndex: 1 }, { comboIndex: 2 }, { air: true }, { style: 'wide' }, { style: 'heavy' }, { style: 'launcher' },
   ];
+  /** The farthest ribbon VERTEX of one swipe in 3D from its centre over its whole life: the ribbon shader's own
+   *  placement (ink.ts) of the 73 × 11 sweep vertices, through each instance's matrix. */
+  const reach3d = (height: number, boss: CharacterView['boss'], e: Partial<GameEvents['swipe']>) => {
+    const { bus, vfx, ribbons } = harness();
+    const master = { kind: 'shogun', id: 9, boss, pos: v3(0, 0, -8), anim: 'attack', vel: v3(0, 0, 0), height, hp: 40, grounded: true } as CharacterView;
+    vfx.update(0, [master], 0);
+    const centre = new T.Vector3(0, 1.2, -8);
+    bus.emit('swipe', { ownerId: 9, pos: centre.clone(), dir: v3(0, 0, 1), planeNormal: v3(0, 1, 0), comboIndex: 0, air: false,
+      arc: 2.2, radius: 2.6, ...e } as GameEvents['swipe']);
+    const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), p = new T.Vector3();
+    let far = 0;
+    for (let t = 1; t <= 40; t++) {
+      vfx.update(1 / 60, [master], t / 60);
+      for (let k = 0; k < ribbons.count; k++) {
+        ribbons.getMatrixAt(k, m);
+        const w = params.getW(k), width = Math.abs(w), wet = w < 0, start = params.getY(k), sweep = params.getZ(k);
+        for (let i = 0; i <= 72; i++) {
+          const u = i / 72, pressure = Math.pow(Math.sin(Math.PI * u), 0.61), load = Math.sin(u * Math.PI);
+          const wave = Math.sin(u * 22 + width) + 0.44 * Math.sin(u * 58), curl = wet ? load * (load * 0.33 - 0.13) : 0;
+          const angle = start + sweep * u;
+          for (let j = 0; j <= 10; j++) {
+            const theta = j / 10 * Math.PI * 2, yv = 0.5 * Math.cos(theta);
+            const py = pressure * yv, pz = pressure * (0.24 * Math.sin(theta) - 0.61 * yv);
+            const r = 1 - (0.5 - py) * width + load * width * wave * 0.038;
+            p.set(r * Math.cos(angle), r * Math.sin(angle), pz + curl + load * wave * 0.029).applyMatrix4(m);
+            far = Math.max(far, p.distanceTo(centre));
+          }
+        }
+      }
+    }
+    return far;
+  };
+  it('keeps every ribbon vertex of the 2.5 m master’s swipes within the emitted radius in 3D (the live anti-air at 1.8 m)', () => {
+    for (const radius of [1.8, 2.6]) for (const cut of cuts) {
+      const far = reach3d(2.5, 'shogun', { ...cut, radius });
+      expect(far, `${radius} ${JSON.stringify(cut)}`).toBeLessThanOrEqual(radius);
+      expect(far, `${radius} ${JSON.stringify(cut)}`).toBeGreaterThan(radius * 0.97);
+    }
+  });
   it('keeps the 2.5 m master’s ink inside his published 2.6 m wedge and 1.8 m anti-air sphere, every cut', () => {
     for (const radius of [2.6, 1.8]) for (const cut of cuts) {
       const far = reach(2.5, 'shogun', { ...cut, radius });
