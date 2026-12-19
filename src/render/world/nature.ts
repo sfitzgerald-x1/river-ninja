@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { pack, type Sight } from '../ink/sight';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { createInkMaterial } from '../ink';
@@ -182,7 +183,7 @@ export class Forest {
   readonly meshes: T.InstancedMesh[] = [];
   private batches: Batch[] = [];
   private entries=new Range<{row:Row;batch:Batch}>(forestReach);
-  constructor(trees: Sapling[], kit: Awaited<ReturnType<typeof readForest>>, terrain?:Heightfield) {
+  constructor(trees: Sapling[], kit: Awaited<ReturnType<typeof readForest>>, terrain?:Heightfield,sight?:Sight) {
     const groups = new Map<string, Row[]>();
     const profiles=new Map<string,ReturnType<typeof canopyProfile>>();
     const leaders:Row[]=[];
@@ -286,6 +287,8 @@ export class Forest {
         const mesh = new T.InstancedMesh(tier==='far' ? reduced! : geometry, material, rows.length);
         mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
         mesh.name = `${key}-${tier}`;
+        // Alpha-tested foliage only. Trunk, branch and leader geometry stays solid.
+        if(tier==='near'&&material.alphaTest) sight?.instances(mesh,rows.filter(row=>!row.stem.collidable).map(row=>row.matrix));
         mesh.visible = false; mesh.count = 0;
         mesh.castShadow = mesh.receiveShadow = tier==='near';
         mesh.frustumCulled = false;
@@ -334,7 +337,7 @@ export class Forest {
           if(r>crownCut*span) meshes=far;
         }
         for(let k=0;k<meshes.length;k++) {
-          const mesh=meshes[k];mesh.setMatrixAt(mesh.count++,matrix);
+          pack(meshes[k],matrix);
         }
     }
     for (let i=0;i<this.meshes.length;i++) {
