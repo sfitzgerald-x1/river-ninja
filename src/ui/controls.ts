@@ -20,7 +20,7 @@ const labels: Record<ControlCue, Label> = {
   assassinate: ['Left click', 'Assassinate'], plunge: ['Left click', 'Plunge attack'], dropAttack: ['Left click', 'Dive strike'],
   cutArrow: ['Left click', 'Cut the arrow'], shrine: ['Click', 'Strike the bell'],
   sprintAttack: ['Shift + Left click', 'Rush slash'], slideAttack: ['C + Left click', 'Leg sweep'],
-  finish: ['Left click', 'Finish'], fireCharge: ['Hold R', 'Charge Fire'],
+  finish: ['Left click', 'Finish'], fireCharge: ['Hold R', 'Charge Dragon’s Breath'],
   ...powers,
 };
 function lesson(id: ControlCue, v: HudView): Label {
@@ -31,10 +31,10 @@ function lesson(id: ControlCue, v: HudView): Label {
 }
 const serif = '"Iowan Old Style", Georgia, serif';
 const face = `bold 17px ${serif}`;
-const keyWidth = (text: string) => Math.max(32, text.length * 9.6 + 17);
+export const keyWidth = (text: string) => Math.max(32, text.length * 9.6 + 17);
 
 /** A slightly skewed, open-corner ink key with one dry lower edge. */
-function keycap(c: Ctx, key: string) {
+export function keycap(c: Ctx, key: string) {
   const w = keyWidth(key);
   c.save(); c.lineJoin = 'round'; c.lineWidth = 3.5; c.strokeStyle = P.paper; c.fillStyle = P.ink;
   c.beginPath(); c.moveTo(2, -13); c.lineTo(w - 2, -14); c.lineTo(w, -10); c.lineTo(w - 1, 12);
@@ -107,8 +107,8 @@ const movement: Label[] = [
   ['Shift', 'Hold beside a wall to wall-run'], ['Space', 'Jump diagonally at a wall in a sprint'],
   ['Space', 'Kick off · repeat on the facing wall'], ['S + Space', 'Jump away from climb or ledge'],
   ['W / Space', 'Pull up from a ledge'],
-  [powers.berserk[0], 'Berserk · invincible for 5 s'], [powers.fire[0], 'Fire · blast foes back · 3 charges'],
-  [powers.phase[0], 'Phase · move to hop (½) · still to hide (1)'],
+  [powers.berserk[0], 'Berserk · invincible for 5 s'], [powers.fire[0], 'Dragon’s Breath · blast foes back'],
+  [powers.phase[0], 'Phase · move: phase jump · still: vanish'],
 ];
 /** Both movement lists end with the powers in ABILITY_ORDER so locked hints align on either input. */
 const touchMovement: Label[] = [
@@ -116,8 +116,8 @@ const touchMovement: Label[] = [
   ['Jump', 'Tap again in the air to double jump'], ['Jump', 'Leap at a wall or tree to climb'],
   ['Stick', 'Climb or swim · jump to leap away'], ['Jump', 'Kick off a wall or pull up from a ledge'],
   ['Dodge', 'Roll or dash'], ['Sneak', 'Toggle sneak · slide while running'],
-  ['Tap seal', 'Berserk · invincible for 5 s'], ['Tap seal', 'Fire · blast foes back · 3 charges'],
-  ['Tap seal', 'Phase · move to hop (½) · still to hide (1)'],
+  ['Tap seal', 'Berserk · invincible for 5 s'], ['Tap seal', 'Dragon’s Breath · blast foes back'],
+  ['Tap seal', 'Phase · move: phase jump · still: vanish'],
 ];
 const touchCombat: Label[] = [
   ['Drag right side', 'Look around and aim'], ['Tap right side', 'Strike · time it to cut an arrow'],
@@ -164,7 +164,7 @@ function column(c: Ctx, title: string, rows: Label[], x: number, y: number, abil
     c.save(); if (shut) c.globalAlpha *= 0.38;
     c.save(); c.scale(Math.min(0.83, 121 / keyWidth(key)), 0.83); keycap(c, key); c.restore();
     c.restore();
-    c.font = shut ? `italic 18px ${serif}` : `18px ${serif}`; c.fillStyle = shut ? P.washDeep : P.ink;
+    c.font = shut ? `italic 16px ${serif}` : `18px ${serif}`; c.fillStyle = shut ? P.washDeep : P.ink;
     if (shut) { c.save(); c.translate(146, 0); lock(c); c.restore(); }
     c.fillText(shut ? lockedRows[power] : verb, shut ? 160 : 137, 6, shut ? 270 : 293); c.translate(0, spacing);
   }
