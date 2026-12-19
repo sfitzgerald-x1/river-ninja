@@ -63,13 +63,16 @@ export function ascentRivers(L: AscentLayout = ASCENT): { upper: River; lower: R
   }
   const pond: River = { points: ring, widths, surfaceY: ring.map(() => P.surfaceY), flow: 0 };
   const A2 = L.stops.find((s) => s.id === 'A2')!;
+  // (her court's channel in HER frame: pad-relative, = CHANNEL on today's layout — on the journey it was carved at today's
+  // absolute place, outside her court)
+  const CH = channelOf(A2);
   const channel: River = {
     points: [
-      { x: CHANNEL.x0, y: CHANNEL.z },
-      { x: (CHANNEL.x0 + CHANNEL.x1) / 2, y: CHANNEL.z },
-      { x: CHANNEL.x1, y: CHANNEL.z },
+      { x: CH.x0, y: CH.z },
+      { x: (CH.x0 + CH.x1) / 2, y: CH.z },
+      { x: CH.x1, y: CH.z },
     ],
-    widths: [CHANNEL.width, CHANNEL.width, CHANNEL.width],
+    widths: [CH.width, CH.width, CH.width],
     surfaceY: [A2.y - 0.05, A2.y - 0.05, A2.y - 0.05],
     flow: 0,
   };

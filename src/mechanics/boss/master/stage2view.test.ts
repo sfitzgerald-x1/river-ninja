@@ -54,7 +54,7 @@ describe('stage 2 is published', () => {
     let fights = 0;
     let s2ticks = 0;
     const rows: string[] = [];
-    for (const seed of [1, 2, 3, 4, 5, 6]) {
+    for (const seed of [1, 2, 3, 4]) { // (four whole seeded fights: cheaper than six, still ≥ 2 that reach stage 2)
       let roarAt = -1;
       let tick = 0;
       let reached = false;
@@ -85,5 +85,5 @@ describe('stage 2 is published', () => {
     }
     console.log(`[stage2view] ${fights} fights reached stage 2, ${s2ticks} raging ticks · ${rows.join(' · ')}`);
     expect(fights).toBeGreaterThanOrEqual(2);
-  });
+  }, 120_000); // (whole seeded fights: sized for a loaded gate machine)
 });

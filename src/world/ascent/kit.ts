@@ -57,6 +57,12 @@ export const toriiScale = (width: number): number => Math.max(1, Math.round(((wi
 /** Every torii placed so far (x, z) — path torii keep clear of the arenas' own. Reset per build. */
 export const TORII_PLACED: [number, number][] = [];
 
+/** The sunken shrine's torii posts' collider height over the ground (m) where they are COLUMNS AT THE BASE (nothing to stand
+ *  on: on the journey their 7.8 m tops were the launch from the approach onto the rim block and the gatehouse — the lead's
+ *  ruling, the drawn torii unchanged). `RONIN_COLUMNS.on` is set per build: the journey's layout only (today's posts stand). */
+export const RONIN_POST_H = 0.4;
+export const RONIN_COLUMNS = { on: false };
+
 /** A torii over the path at (x, z) facing along `yaw`: the decor plus its two round post colliders ('torii-post'). */
 export function torii(b: LevelBuilder, x: number, z: number, yaw: number, scale: number, tag?: string): Solid[] {
   TORII_PLACED.push([x, z]);
@@ -69,8 +75,9 @@ export function torii(b: LevelBuilder, x: number, z: number, yaw: number, scale:
     const pz = z + cz * s * TORII.postX * scale;
     const r = (TORII.postD * scale) / 2;
     const rect = rectXZ(px - r, pz - r, px + r, pz + r);
-    // the spectral torii of the sunken shrine has blue posts ('ronin-post')
-    out.push(b.grounded(rect, b.terrainRange(rect).max + TORII.postH * scale, 'wood', { tag: tag === 'ronin' ? 'ronin-post' : 'torii-post', shape: 'cylinder' }));
+    // the spectral torii of the sunken shrine has blue posts ('ronin-post'); on the journey their colliders are base columns
+    const h = tag === 'ronin' && RONIN_COLUMNS.on ? RONIN_POST_H : TORII.postH * scale;
+    out.push(b.grounded(rect, b.terrainRange(rect).max + h, 'wood', { tag: tag === 'ronin' ? 'ronin-post' : 'torii-post', shape: 'cylinder' }));
   }
   return out;
 }

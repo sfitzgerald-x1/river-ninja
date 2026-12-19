@@ -1,6 +1,7 @@
 // Component registry for the integrated game. Owned by the captain.
 // Each entry points at the real module once its branch is merged into main; until then a stub.
 // Swapping a stub for the real thing is a small change here.
+import { gatedSearch } from './debugGate';
 import type { BossId, CharacterRenderer, EnemySpawn, Hud, HudView, Level, PostProcessor, VfxSystem, WorldRenderer } from '../core/contract';
 import type { Sim } from '../core/sim';
 import { InkCharacterRenderer } from '../render/characters';
@@ -65,7 +66,7 @@ function enemyFactories(): { ninja: EnemyFactory; shogun: EnemyFactory } {
   const ninja = byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit });
   // boss: 'shogun' is the redesigned master swordsman (#98, model #133); spawns without a boss id keep the old Shogun
   const bosses = byBoss({ shogun: createShogunMaster, hollowRonin: createHollowRonin, banditKing: createBanditKing, dragonEmpress: createDragonEmpress }, createShogun);
-  const hp = debugBossHp(typeof location === 'undefined' ? '' : location.search);
+  const hp = debugBossHp(gatedSearch());
   const shogun: EnemyFactory = hp === undefined ? bosses : (spawn, level, deps) => bosses({ ...spawn, debugHp: hp }, level, deps);
   return { ninja, shogun };
 }
@@ -76,7 +77,7 @@ let kit = createCombatKit();
 export const components = {
   // The ascent (bamboo road → four bosses up the mountain); ?seed=N another ascent seed, ?test=1 the greybox test range
   // (handy for checking a single mechanic).
-  buildLevel: (): Level => chooseLevel(new URLSearchParams(location.search)),
+  buildLevel: (): Level => chooseLevel(new URLSearchParams(gatedSearch())),
   createPlayer(sim: Sim, level: Level): PlayerActor {
     kit = createCombatKit();
     // autoRespawn off: the run is one life; a dead player stays down through the death beat (main.ts FALL_BEAT)

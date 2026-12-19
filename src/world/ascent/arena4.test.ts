@@ -72,7 +72,8 @@ describe('arena 4: the pin (his fight, relative to his pad)', () => {
     const slab = r.solids.find((s) => s.tag === 'temple-hall')!;
     expect(slab.box).toEqual([3, A4_HALL_H, 29, 41, A4_HALL_H + 0.6, 55]);
     expect(r.solids.filter((s) => s.tag === 'temple-beam').map((s) => s.box[1])).toEqual([4.5, 4.5, 4.5]);
-    expect(r.decor.filter((d) => d.tag === 'brazier').map((d) => [d.x, d.z]).sort()).toEqual([[37, 35], [37, 49], [7, 35], [7, 49]].sort());
+    // the four SOLID braziers (the user's ruling, 2026-12-19): 0.8 × 0.8 m, 1.0 m above the floor, the decor on top
+    expect(r.decor.filter((d) => d.tag === 'brazier').map((d) => [d.x, d.z]).sort()).toEqual([[37, 32], [37, 50], [7, 32], [7, 50]].sort());
     expect(r.arena.kickPairs).toEqual([{ axis: 'x', lane: [10.9, 34.6, 12.1, 38.4] }]);
     expect(r.arena.entry).toEqual([22, 29]);
     expect(r.arena.roofed).toBe(true);
@@ -238,4 +239,32 @@ describe('arena 4: the drive', () => {
     expect(Math.abs(q.y - hall.min.y - 0.5)).toBeLessThan(0.1);
     expect(res.damage).toBe(0);
   });
+});
+
+// NOTHING ON MAIN IS RENUMBERED (the reviewer, on the braziers: the renderer seeds meshes from solid ids): today's level
+// has MAIN's solids with their ids — the only existing ids whose boxes change are the Empress's two south-wall pieces cut
+// back at her gatehouse and their two end posts, which move with the walls' ends (head 1) — and the solids added since
+// main's level was built are appended after every other: the four braziers (on main), then her gatehouse's posts and
+// lintel. Pins: the hash of every solid but the appended ones, ids included, seeds 1–3; the appended ones' ids follow.
+describe('nothing on main is renumbered', () => {
+  const r6 = (v: number) => Math.round(v * 1e6) / 1e6 + 0;
+  const withIds = (ss: readonly Solid[]) => {
+    const s = ss.map((q) => JSON.stringify([q.id, r6(q.box.min.x), r6(q.box.min.y), r6(q.box.min.z), r6(q.box.max.x), r6(q.box.max.y), r6(q.box.max.z), q.tag ?? '', q.material, q.group ?? null, q.shape ?? '', !!q.climbable])).join('\n');
+    let a = 0x811c9dc5, b = 0x01000193 ^ 0x5bd1e995;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193) >>> 0; b = Math.imul(b ^ c, 0x01000193) >>> 0; }
+    return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0') + ':' + ss.length;
+  };
+  const LATE = new Set(['brazier', 'gatehouse', 'gatehouse-lintel']);
+  const late = (q: Solid) => LATE.has(q.tag ?? '') && (q.tag === 'brazier' || q.group === 102);
+  const PIN: Record<number, string> = { 1: '6598ededf1517cf8:964', 2: '536cf8d8ec40b487:962', 3: '6e17bc023d4c0891:961' };
+  for (const seed of [1, 2, 3])
+    it(`seed ${seed}: main's solids with their ids, then the four braziers, then her gatehouse`, () => {
+      const l = buildAscent(seed);
+      const rest = l.solids.filter((q) => !late(q));
+      const tail = l.solids.filter(late);
+      expect(withIds(rest)).toBe(PIN[seed]);
+      expect(tail.map((q) => q.tag)).toEqual(['brazier', 'brazier', 'brazier', 'brazier', 'gatehouse', 'gatehouse', 'gatehouse-lintel']);
+      const top = Math.max(...rest.map((q) => q.id));
+      expect(tail.map((q) => q.id)).toEqual(tail.map((_, i) => top + 1 + i));
+    }, 600_000);
 });

@@ -175,7 +175,10 @@ describe('abilityDenied: one event per refused press, with its reason', () => {
 // A refused press changes nothing: the same script on main and here gives the same per-tick trace once abilityDenied is
 // stripped (pinned against main 6c41414: MAIN_TRACE).
 const ENV = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
-const MAIN_TRACE = ENV.DENIED_MAIN_TRACE ?? '9591087b'; // (main 6c41414, the same script: 0 events there)
+// RE-PINNED for ABILITY.phase.invisible 10 s (the user's 17:08 ruling; was 9591087b at 15 s): proven the way the pin was
+// made — on main 0308a33c with invisible = 10 and abilityDenied stripped (playerCombat.ts as before the denied pick,
+// 737bca9d), the same script's trace is f49286ea with 0 events, equal to what this test computes with the event emitted.
+const MAIN_TRACE = ENV.DENIED_MAIN_TRACE ?? 'f49286ea';
 it('a refused press changes no meter and no state (trace identical to main with abilityDenied stripped)', () => {
   const w = arena(IDS, (l) => l.solids.push(wall(9997, -23, 0, 1.0, -17, 4, 1.4) as never));
   const script: [Action[], Action[]][] = [];

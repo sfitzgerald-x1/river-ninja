@@ -30,6 +30,8 @@ export function surfaces(level,winter) {
   const posts=walls.filter(isPortalPost),lanterns=walls.filter(s=>s.tag==='toro');
   const paths=new WalkingPaths(level.paths,level.solids),toll=tollCrossing(level);
   const f=new Waymarks(!!level.backdrop.snow);
+  f.dressForest(walls,level.paths);
+  f.palaceCourt=walls.some(s=>s.tag==='palace-tower');
   for(const fort of level.forts) if(fort.gate) {
     f.gateOpenings.push(fort.gate);
     if(toll&&fort.id===1) {f.tollJambs(fort.gate);add('jambs#1',f.geometry());}
@@ -77,7 +79,7 @@ export function surfaces(level,winter) {
     } else if(d.kind==='routeMarker') {
       if(d.scale>0&&['banner','flags','chalk'].includes(d.tag)) f.marker(d,walls);
     } else if(d.kind==='rock'&&d.tag==='path-edge') continue;
-    else f.decor(d,ground,d.tag==='toro'?lanterns:posts,toll && (d.kind==='torii'?Math.hypot(d.pos.x-toll.bridge.box.max.x,d.pos.z-toll.z)<2:toll.camp(d)));
+    else f.decor(d,ground,d.tag==='brazier'?walls:d.tag==='toro'?lanterns:posts,toll && (d.kind==='torii'?Math.hypot(d.pos.x-toll.bridge.box.max.x,d.pos.z-toll.z)<2:toll.camp(d)));
     add(`${d.tag??d.kind}#${d.id}`,f.geometry());
   }
   for(const d of paths.stones(level,ground)) {

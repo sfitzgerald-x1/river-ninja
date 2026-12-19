@@ -159,7 +159,8 @@ export const MASTER_AI = {
   // attack, bolt and patch of his ends; a kneel (`stagger`, exposed) of breakKneel s in which hits land on stage 2's pool,
   // capped at kneelCapFrac of it; then his roar (untouchable); his first attack ≥ firstAttack s after it. STAGE 2
   // (cracked): pools[1] HP, poise poise2, the Bandit King's RAGE as his baseline (`rage`).
-  stages: { pools: [340, 440] as readonly number[], fireAt: 0.6, breakKneel: 2.5, kneelCapFrac: 0.15, firstAttack: 1.0, poise2: 90 },
+  // (the user's ruling, 2026-12-19: four braziers in the hall, stage 1 kept hard, stage 2 "down by 20") pools 340 / 420
+  stages: { pools: [340, 420] as readonly number[], fireAt: 0.6, breakKneel: 2.5, kneelCapFrac: 0.15, firstAttack: 1.0, poise2: 90 },
   // STAGE 2, CRACKED (the bench's V14, the Mechanics Lead's pick): hits outside an OPENING (a recovery, a stagger / stun /
   // broken cast, an exposed window, the kneel) deal `outsideOpening` × (the armour is cracked, not gone); his tempo commits
   // the chain from as far as its first cut reaches (DASH_CHAIN_MAX) with a gap floor of `gapFloor` s after a recovery;
@@ -227,7 +228,9 @@ export const MASTER_AI = {
   attackGap: 0.25, // (the floor of the seeded gap; see `gap`)
   rushCooldown: 2.5,
   rushRecoverChained: 0.3, // phase 3: a rush that lands near the player flows into the chain
-  /** THE BLIND MASTER (the Lead's ruling on 15 s of Phase invisibility): after his first strike at the last known point
+  /** THE BLIND MASTER (the Lead's ruling on Phase invisibility — 10 s since the user's ruling of 2026-12-19, was 15 s;
+   *  two rings still fit: measured on the moving row at 10 s, his first ring starts 1.1–3.25 s after the player goes
+   *  invisible and his second 4.5–6.7 s after, in 20 of 20 seeds): after his first strike at the last known point
    *  he HUNTS — every `gap` s a target-free action: a FIRE RING (his own cast and tell; one bolt per floor point of
    *  `rings` round the last known point — 3 at 2.0 m and 7 at 5.0 m: one cast burns ≈ 91 % of the 7 m disk round it, two
    *  ≈ 99 % — rotated `ringRotDeg` per cast; `ringCooldown` s; under the cover cap and the safe-path rule like every

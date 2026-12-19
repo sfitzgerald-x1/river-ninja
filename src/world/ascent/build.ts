@@ -18,7 +18,8 @@ import { loneTallRocks, roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
 import { vinedBlock } from '../structures';
 import { arenaFrames, ARENAS, BOSS_IDS, buildArenas, closedCourt, FORT_POST_ARCHERS, TEMPLE_CLIFF_GROUP, type ArenaFrame, FORT_SHRINE_ACTIVATION, keepArenas, OPEN_FORT_SHRINE_SPOTS, OPEN_FORTS, setClass } from './arenas';
-import { platform, stairs, templeGate, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
+import { LATE_SOLIDS } from './arenaKit';
+import { platform, RONIN_COLUMNS, stairs, templeGate, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentLayout, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
 import { curtainFrame, trimAtLips, withFalls } from '../water';
@@ -38,12 +39,16 @@ const own = (z: number) => z < CUT;
 /** The layout trimmed to what I author: paths wholly south of the cut, groups posted there (an arena's escort only with
  *  its arena), the bells and close-quarters lanes there. */
 function trimmedLayout(L: AscentLayout, cut: number, on: readonly string[]): AscentLayout {
-  if (cut === Infinity && on.length === 4) return L;
+  if (L === ASCENT && cut === Infinity && on.length === 4) return L;
+  // (on another layout my generic pieces — stairs, torii, the alley — take only the paths that are MINE by id: the
+  // journey's own legs build their own roads and stairs; a built arena's guards and bells stand in its frame past the cut)
+  const mine = L === ASCENT ? null : new Set(ASCENT.paths.map((p) => p.id));
+  const arenaOwn = (stop: string, arena?: boolean) => !!arena && on.includes(stop);
   return {
     ...L,
-    paths: L.paths.filter((p) => p.points.every((q) => q[2] < cut)),
-    groups: L.groups.filter((g) => g.at[1] < cut && !(g.arena && !on.includes(g.stop)) && !(g.fort !== undefined && !on.includes(`A${g.fort}`))),
-    bells: L.bells.filter((q) => q.at[1] < cut && on.includes(q.stop)),
+    paths: L.paths.filter((p) => p.points.every((q) => q[2] < cut) && (!mine || mine.has(p.id))),
+    groups: L.groups.filter((g) => (g.at[1] < cut || arenaOwn(g.stop, g.arena)) && !(g.arena && !on.includes(g.stop)) && !(g.fort !== undefined && !on.includes(`A${g.fort}`))),
+    bells: L.bells.filter((q) => on.includes(q.stop) && (q.at[1] < cut || q.stop !== 'spawn')),
     closeQuarters: L.closeQuarters.filter((c) => c.lane.z1 < cut),
   };
 }
@@ -61,6 +66,11 @@ export interface AscentOptions {
   /** Arenas not built that stand as a CLOSED COURT (walled, the gate shut): stop id → its gate box on TODAY's layout
    *  (moved by the arena's frame). */
   closed?: Record<string, Box3>;
+  /** Arenas built as SEAL-ONLY FORTS (the lead's ruling for a closed arena): the arena's own walls, hall and exit seal in its
+   *  frame, no boss and nothing of its garrison spawned, no `gate`, `entrances: []`, `bossSpawnId: -1`, and `seal` =
+   *  [its shut entrance (seal[0]: the captain's chapter end keys on it), its exit seal]: solid from the level's start
+   *  through the GateController, both removed by a debug skip that covers the fort. Listed in `arenas` or not. */
+  sealed?: readonly string[];
   /** Called on the built level after the planting, before the finished-level passes (the journey's `applyLeg`). */
   extend?: (level: Level, ctx: { info: ReliefInfo; layout: AscentLayout; seed: number }) => void;
   /** The level's name (default 'The Ascent'). */
@@ -794,11 +804,31 @@ const POSTS: Record<number, Post[]> = {
   ],
 };
 
+/** A group's posts in the BUILT layout's frame: an arena's own group (its guards, its fort's post archers) moves with its
+ *  arena's frame (today's layout: unchanged). */
+function postsOf(g: { id: number; stop: string; arena?: boolean; fort?: number }): Post[] | undefined {
+  const posts = POSTS[g.id];
+  const id = g.arena ? g.stop : g.fort !== undefined ? `A${g.fort}` : null;
+  if (!posts || !id || LY === ASCENT) return posts;
+  const f = arenaFrames(LY).find((q) => q.stop.id === id);
+  if (!f || (f.dx === 0 && f.dz === 0)) return posts;
+  const m = ([x, z]: [number, number]): [number, number] => [r3(x + f.dx), r3(z + f.dz)];
+  return posts.map((p) => ({
+    ...p,
+    x: r3(p.x + f.dx),
+    z: r3(p.z + f.dz),
+    patrol: p.patrol?.map(m),
+    watch: p.watch?.map(([x, z, h]) => [r3(x + f.dx), r3(z + f.dz), h] as [number, number, number]),
+    ambush: p.ambush && { ...p.ambush, x: r3(p.ambush.x + f.dx), z: r3(p.ambush.z + f.dz) },
+  }));
+}
+
 /** Where bodies stand on the terrain (posts on the ground, patrol ends, checkpoints): flattened in the relief. */
 function groundSpots(): [number, number][] {
   const out: [number, number][] = ASCENT_CHECKPOINTS.filter(([, z]) => own(z));
-  for (const [gid, posts] of Object.entries(POSTS)) {
-    if (!OWN.groups.some((g) => g.id === Number(gid))) continue;
+  for (const g of OWN.groups) {
+    const posts = postsOf(g);
+    if (!posts) continue;
     for (const p of posts) {
       if (p.onTop) continue;
       out.push([p.x, p.z]);
@@ -811,7 +841,7 @@ function groundSpots(): [number, number][] {
 function placeEnemies(b: LevelBuilder): void {
   for (const g of OWN.groups) {
     if (g.fort !== undefined && !POST_ARCHERS) continue; // (the fort's post archers, switched off)
-    const posts = POSTS[g.id];
+    const posts = postsOf(g);
     if (!posts || posts.length !== g.members.length) throw new Error(`ascent group ${g.id}: ${posts?.length ?? 0} posts for ${g.members.length} members`);
     const spawns = b.squad(
       g.id,
@@ -1481,13 +1511,37 @@ function arenaApproach(b: LevelBuilder, f: ArenaFrame, when: 'before' | 'after')
   }
 }
 
+/** A closed arena as a SEAL-ONLY FORT (see AscentOptions.sealed): its record loses its boss and its doors, its shut
+ *  entrance becomes seal[0] before its exit seal, and nothing of it is spawned (its boss, its group 90 + id, its posts,
+ *  anything inside its bounds). */
+function sealOnly(level: Level, sealed: readonly string[]): void {
+  for (const id of sealed) {
+    const f = level.forts.find((q) => `A${q.id}` === id);
+    if (!f) continue;
+    const entry = f.gate ?? f.entrances[0];
+    const bossId = f.bossSpawnId;
+    const B = f.bounds;
+    level.spawns.enemies = level.spawns.enemies.filter((e) => e.id !== bossId && e.fortId !== f.id && e.groupId !== 90 + f.id && !(e.pos.x >= B.min.x && e.pos.x <= B.max.x && e.pos.z >= B.min.z && e.pos.z <= B.max.z));
+    // (then its own WARD RING, the lead's ruling: an arena whose sides only its wards close — the Ronin's slot, 13–14 m side
+    // gaps, walls a player mantles — stays closed all round from the level's start; seal[0] stays the door)
+    f.seal = [...(entry ? [entry] : []), ...(f.seal ?? []), ...((f as { wards?: Box3[] }).wards ?? [])];
+    delete f.gate;
+    delete f.gateLeaves;
+    delete f.gateCloseTime;
+    delete (f as { wards?: unknown }).wards;
+    delete f.shrine;
+    f.entrances = [];
+    f.bossSpawnId = -1;
+  }
+}
+
 export const BUILD_PROFILE: Record<string, number> = {};
 export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   POST_ARCHERS = opts.postArchers ?? FORT_POST_ARCHERS;
   const prev = [LY, OWN, CUT, ARENAS_ON] as const;
   LY = opts.layout ?? ASCENT;
   CUT = opts.cut ?? Infinity;
-  ARENAS_ON = opts.arenas ?? ['A1', 'A2', 'A3', 'A4'];
+  ARENAS_ON = [...new Set([...(opts.arenas ?? ['A1', 'A2', 'A3', 'A4']), ...(opts.sealed ?? [])])];
   OWN = trimmedLayout(LY, CUT, ARENAS_ON);
   // (a module still in today's absolute coordinates refuses another layout itself: `todayOnly`; my own authored
   // content south of the cut is leg 1 + the pond's half of leg 2, which the journey layout keeps exactly)
@@ -1551,6 +1605,8 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   mark('reliefSolids');
   // --- the path: stairs, torii, the alley, the ravine, the pond crossing
   TORII_PLACED.length = 0;
+  RONIN_COLUMNS.on = LY !== ASCENT; // (the sunken stair's torii as base columns: on the journey only)
+  LATE_SOLIDS.length = 0;
   for (const p of OWN.paths) stairs(b, p, 1100);
   shrineAlley(b, info);
   pondCrossing(b);
@@ -1809,11 +1865,18 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   GROVES.set(level, [grove]);
   RELIEF_OF.set(level, info);
   attachLines(level);
-  const mineSections = ascentSections(level).filter((q) => own(q.pos.z));
+  // (mine south of the cut, and every BUILT arena's own entry start in its frame — `A2-entry` on the journey)
+  const mineSections = ascentSections(level).filter((q) => own(q.pos.z) || (LY !== ASCENT && /^A\d-entry$/.test(q.id) && ARENAS_ON.includes(q.id.slice(0, 2))));
   level.sections = [...mineSections, ...extSections.filter((q) => !mineSections.some((m) => m.id === q.id))];
   ascentShrines(level);
+  sealOnly(level, opts.sealed ?? []);
   keepArenas(level, ARENAS.map((a) => ({ ...a })));
   if (hook) HOOK_SOLIDS.set(level, hookSolids);
+  // the arenas' LATE solids last, ids past every other (no existing solid renumbered: the renderer seeds meshes from ids)
+  {
+    let id = Math.max(0, ...level.solids.map((q) => q.id)) + 1;
+    for (const q of [...LATE_SOLIDS].sort((u, v) => (u.rank ?? 0) - (v.rank ?? 0))) level.solids.push({ id: id++, box: box3(r3(q.box.min.x), r3(q.box.min.y), r3(q.box.min.z), r3(q.box.max.x), r3(q.box.max.y), r3(q.box.max.z)), material: q.material, tag: q.tag, group: q.group });
+  }
   mark('finish');
   void forts;
   void BOSS_IDS;

@@ -192,7 +192,7 @@ export class InkWorldRenderer implements WorldRenderer {
       }
       if (!['pine', 'bamboo', 'blossom', 'maple', 'grass', 'reeds', 'mist'].includes(d.kind)) {
         const byToll=toll && (d.kind==='torii' ? Math.hypot(d.pos.x-toll.bridge.box.max.x,d.pos.z-toll.z)<2 : toll.camp(d));
-        batch(d.pos, f => f.markProp(()=>f.decor(d,terrain,d.tag==='toro'?lanterns:portalSolids,byToll),
+        batch(d.pos, f => f.markProp(()=>f.decor(d,terrain,d.tag==='brazier'?walls:d.tag==='toro'?lanterns:portalSolids,byToll),
           d,level.solids), d.kind==='rock');
       }
     }
@@ -262,6 +262,8 @@ export class InkWorldRenderer implements WorldRenderer {
     if (this.rites) for (const bell of this.rites.bells.values()) this.cover.push(...bell.roofs);
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
+    forms.dressForest(walls,level.paths);
+    forms.palaceCourt=walls.some(s=>s.tag==='palace-tower');
     // The instanced village bypasses Forms. Its roof courses already reach
     // over the porches; include the tile lip but not the exposed deck.
     for (const s of walls) if (s.tag==='village-roof' || (s.tag==='well' && villageSolid(s))) {

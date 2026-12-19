@@ -331,6 +331,42 @@ it('leaves a bare dressed rim, with broken moss patches inset from the collision
   mat.dispose();
 });
 
+it('cuts the tilt below the landing plane only on unassigned forest-road outcrops',()=>{
+  const stone={id:23,material:'rock' as const,tag:'rock',shape:'cylinder' as const,box:box3(-2,-.3,-2,2,4,2)};
+  const sample=(id:string,x:number)=>{
+    const f=new Forms();
+    f.dressForest([stone],[{leg:2,id,width:3,surface:'earth',points:[{x,y:0,z:-10},{x,y:0,z:10}]}]);
+    f.solid(stone);
+    const g=f.geometry(),p=g.attributes.position,c=g.attributes.color.array;
+    const rim:number[]=[],flank:number[]=[],finishes=new Set<number>();
+    for(let i=0;i<p.count;i++) {
+      const finish=c[4*i+3];finishes.add(finish);
+      if(finish<32) continue;
+      if(finish===34 && p.getY(i)>stone.box.max.y) throw Error('raised forest stone');
+      const radius=Math.hypot(p.getX(i),p.getZ(i));
+      if(Math.abs(radius-2)<.0001 && p.getY(i)>3.75) rim.push(p.getY(i));
+      if(p.getY(i)>.1 && p.getY(i)<3.75) flank.push(radius);
+    }
+    if(finishes.has(34)) {
+      const field=new Heightfield(terrainFromFn(-6,-6,.5,25,25,(x,z)=>.07*x-.03*z));
+      for(const pass of ['bank','chips'] as const) f.outcropDetail([stone],field,pass);
+      const skirt=f.geometry(), colors=skirt.attributes.color.array;
+      expect(colors.some((v,i)=>i%4===3 && (v===9 || v===12))).toBe(false); // no loose shale or basalt
+      skirt.dispose();
+    }
+    g.dispose();return {rim,flank,finishes};
+  };
+  const bank=sample('forest-road',9),bare=sample('toll-road',9);
+  expect(bare.finishes).toEqual(new Set([32]));
+  expect(sample('forest-road',26).finishes).toEqual(bare.finishes);
+  expect(bank.finishes).toEqual(new Set([34,10]));
+  expect(bank.rim.length).toBeGreaterThan(100);
+  expect(Math.max(...bank.rim)-Math.min(...bank.rim)).toBeGreaterThan(.055);
+  expect(bank.rim.every(y=>y<=4 && y>=3.93999)).toBe(true);
+  expect(Math.max(...bank.flank)-Math.min(...bank.flank)).toBeGreaterThan(.2);
+  expect(bank.flank.every(r=>Math.abs(r-2)<.12)).toBe(true);
+});
+
 it('keeps natural crowns chipped within 10 cm, irregular flanks within 12 cm and the foot below grade',()=>{
   const field=new Heightfield(terrainFromFn(-6,-6,.5,25,25,(x,z)=>.61*x+.29*z));
   const mat=new T.MeshBasicMaterial(),ray=new T.Raycaster();
