@@ -10,7 +10,7 @@ import { emptyInput, scriptedInput } from '../../../core/input';
 import { SHOGUN_MASTER as M } from '../../shared/tuning';
 import { fireLeavesPath } from '../../shared/firepath';
 import { MASTER_AI } from './master';
-import { at, engage, MASTER_ID, masterSpawn, setup, setupReal, solid, templeHall, zone } from './testkit';
+import { at, engage, pastEngageBeat, MASTER_ID, masterSpawn, setup, setupReal, solid, templeHall, zone } from './testkit';
 import { setup as heavySetup, alertOn, flatLevel, spawn as heavySpawn } from '../../heavy/testkit';
 
 const steps = (s: number) => Math.round(s / FIXED_DT);
@@ -101,9 +101,11 @@ describe('M2.3: a rejected grounded step-up', () => {
 
 describe('M2.3: the whiff counter is armed first', () => {
   it("SHOULD: a player 2.95 m in front starts a heavy attack ('heavyAttack' stand-in) and misses → the counter, not a chain", () => {
-    const w = setup(at(0, 0, 6 - 2.95), masterSpawn(at(0, 0, 6)), templeHall());
+    // (SHOGUN-PRESENCE: re-based by his reach delta — the counter's trigger distance is a stand-off)
+    const w = setup(at(0, 0, 6 - (2.95 + MASTER_AI.chainRange - 3.0)), masterSpawn(at(0, 0, 6)), templeHall());
     w.run(0.05);
     engage(w);
+    pastEngageBeat(w); // (SHOGUN-PRESENCE B: after the engage beat)
     w.run(0.6);
     const m = w.master as unknown as Priv;
     for (let i = 0; i < steps(3) && m.state !== 'idle'; i++) w.step();
