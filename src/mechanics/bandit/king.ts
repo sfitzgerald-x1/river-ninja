@@ -508,6 +508,14 @@ export class BanditKing implements BossActor {
   inOpening(): boolean {
     return this.alive() && this.isOpen();
   }
+  /**
+   * Shared `BossActor.holdsAllies` (the fort's post archers, their own group, read it by fort through
+   * `bossHoldsAlliesAt`): exactly what `bossHoldsSquad` tells his henchmen — true while he is in one of his openings
+   * (a recovery, his cleaver's release, a wall stun or teeter, a poise break) and the hold rule is on.
+   */
+  holdsAllies(): boolean {
+    return BANDIT_KING.henchmen.holdInOpenings && this.inOpening();
+  }
   currentState(): KingState {
     return this.state;
   }

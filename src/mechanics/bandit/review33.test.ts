@@ -9,6 +9,7 @@ import { BANDIT_KING } from '../shared/tuning';
 import { kingSpawn } from './arena';
 import { ascentCampLevel } from './ascent';
 import { fight } from './bots';
+import { bossHoldsSquad } from './common';
 import { isKing, KING_AI, KING_TEST, type BanditKing, type KingAttack } from './king';
 import { at, setup } from './kingkit';
 
@@ -234,6 +235,28 @@ describe('the King closes like a big man chasing you', () => {
     // (the player may move a step between his decision and the tick read here: a few degrees of slack)
     expect(worst).toBeLessThanOrEqual(KING_AI.tellAimDeg + 6);
     expect(pivotPublished).toBe(pivotTicks);
+  });
+
+  it('holdsAllies() (shared BossActor, the fort\'s post archers) says exactly what bossHoldsSquad tells his henchmen, every tick of a decent fight', () => {
+    let ticks = 0;
+    let held = 0;
+    let differ = 0;
+    fight('decent', 1, {
+      camp: 'ascent',
+      maxTime: 90,
+      onStep: (w) => {
+        const k = w.sim.actors.find(isKing) as BanditKing | undefined;
+        if (!k) return;
+        const a = k.holdsAllies();
+        const b = bossHoldsSquad(w.ctx(), k.groupId);
+        ticks++;
+        if (a) held++;
+        if (a !== b) differ++;
+      },
+    });
+    console.log(`[review33] holdsAllies: ${held} of ${ticks} ticks held, ${differ} differing from bossHoldsSquad`);
+    expect(held).toBeGreaterThan(60);
+    expect(differ).toBe(0);
   });
 
   it('in a seeded decent fight no sideways stretch (velocity > 60° off his facing) lasts more than 1 s outside his attacks', () => {
