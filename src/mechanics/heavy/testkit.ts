@@ -14,6 +14,7 @@ import type { PlayerActor } from '../shared/player';
 import { StubPlayer, stubShuriken } from '../shared/testing/stubs';
 import type { HeavyActor } from './heavy';
 import { createHeavy } from './index';
+import { createPhantom } from '../phantom';
 
 export interface Logged {
   type: keyof GameEvents;
@@ -26,7 +27,7 @@ export function spawn(id: number, pos: Vec3, yaw: number, cls: NinjaClass = 'hea
   return { id, kind: 'ninja', class: cls, pos, yaw, groupId: 1, ...extra };
 }
 
-const factory = byClass({ blade: createNinja, heavy: createHeavy });
+const factory = byClass({ blade: createNinja, heavy: createHeavy, phantom: createPhantom });
 
 function world<P extends PlayerActor>(spawns: EnemySpawn[], level: Level, player: P, shuriken: ShurikenFactory) {
   const sim = new Sim(level);
