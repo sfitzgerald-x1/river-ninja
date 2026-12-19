@@ -81,6 +81,19 @@ export const KING_AI = {
   eyeHeight: 2.4,
   // movement
   stopDistance: 2.3, // m (centre to centre) he walks in to
+  // A BIG MAN CHASING YOU (user, from play): beyond runFrom he closes at his RUN (BANDIT_KING.pursuit.runSpeed, the
+  // pursuit's speed reused), inside it he walks the last steps in; while he MOVES outside his tells and openings his
+  // body turns onto his travel at moveTurnRate (a 90° change of direction in ≈ 0.13 s: no sideways slide), standing he
+  // turns onto the player at BANDIT_KING.turnRate as before; the view says 'run' above runAnimAbove. Tell, retell and
+  // opening turn rates are untouched. KING_TEST.legacyCamp keeps the old walk (the regression's 28 / 40).
+  runFrom: 4, // m to the target (nominal; with hysteresis: he breaks into his run beyond runAbove, drops to his walk
+  // inside walkBelow, and keeps a gait at least gaitMin s — a player hovering at 4 m makes no run / walk flicker)
+  runAbove: 4.5,
+  walkBelow: 3.5,
+  gaitMin: 0.3, // s
+  moveTurnRate: 12, // rad/s
+  runAnimAbove: 5, // m/s
+  pivotDeg: 45, // ° — from standing, a way off his facing by more than this: he turns first (moveTurnRate), then goes
   insetMargin: 0.1, // m his footprint keeps inside the courtyard
   outOfReach: 2.0, // m: a target this far outside his courtyard (an open side) is out of his reach — the cleaver, not the edge
   decideMin: 0.35, // s between the end of a recovery and his next choice (rash: short)
@@ -756,6 +769,7 @@ export class BanditKing implements BossActor {
     this.wish = { x: 0, z: 0 };
     this.steer.clearOutputs();
     this.steer.tick(dt);
+    this.gaitT += dt;
     if (this.state === 'dead') {
       this.deadTime += dt;
       this.pruneGone(ctx);
@@ -1105,7 +1119,7 @@ export class BanditKing implements BossActor {
       }
       if (this.flankGoal) {
         this.walkTo(ctx, this.flankGoal, 0.3);
-        this.wantYaw = yawToward(this.pos, at);
+        if (KING_TEST.legacyCamp) this.wantYaw = yawToward(this.pos, at); // (today's King faced the target sliding round)
         return;
       }
     } else this.flurryBlocked = false;
@@ -1386,8 +1400,19 @@ export class BanditKing implements BossActor {
 
   /** His walking speed toward a target `d` m away: beyond pursuit.runBeyond (open camp) he RUNS. */
   private pursuitSpeed(d: number): number {
-    return !KING_TEST.legacyCamp && d > K.pursuit.runBeyond ? K.pursuit.runSpeed : K.walkSpeed;
+    if (KING_TEST.legacyCamp) return K.walkSpeed;
+    if (this.gaitT >= KING_AI.gaitMin) {
+      const want = this.gaitRun ? d >= KING_AI.walkBelow : d > KING_AI.runAbove;
+      if (want !== this.gaitRun) {
+        this.gaitRun = want;
+        this.gaitT = 0;
+      }
+    }
+    return this.gaitRun ? K.pursuit.runSpeed : K.walkSpeed;
   }
+  /** His gait (run / walk, with hysteresis) and how long he has kept it. */
+  private gaitRun = false;
+  private gaitT = Infinity; // (the first choice is free; the dwell applies after a change)
   /** CUT WHILE PURSUING: a thrown hit (not a burst's splash) from his front half while he pursues beyond runBeyond. */
   private cutsWhilePursuing(p: Actor, hit: HitInfo): boolean {
     if (!this.pursuingBeyond(p)) return false;
@@ -2558,8 +2583,16 @@ export class BanditKing implements BossActor {
     const rooted = this.state !== 'approach' && this.state !== 'hold' && this.state !== 'dormant' && this.state !== 'return';
     // OPEN CAMP: wading (water at least wadeFrom deep under his feet) he walks at pursuit.wadeMul
     const wade = !this.campTarget && this.waterDepth(ctx, this.pos.x, this.pos.z, this.pos.y) >= KING_AI.wadeFrom ? K.pursuit.wadeMul : 1;
-    const wx = rooted ? 0 : this.wish.x * wade;
-    const wz = rooted ? 0 : this.wish.z * wade;
+    // he PIVOTS before he goes: from (near) standing, his wish more than pivotDeg off his facing → he turns first
+    // (moveTurnRate) and only creeps until he faces within it — no sideways start
+    let pv = 1;
+    const wl = Math.hypot(this.wish.x, this.wish.z);
+    if (!rooted && this.locomotion() && wl > 1e-6 && Math.hypot(this.vel.x, this.vel.z) <= 0.5) {
+      const off = Math.abs(angleDiff(this.yaw, Math.atan2(this.wish.x, this.wish.z)));
+      if (off > (KING_AI.pivotDeg * Math.PI) / 180) pv = Math.min(1, 0.45 / wl);
+    }
+    const wx = rooted ? 0 : this.wish.x * wade * pv;
+    const wz = rooted ? 0 : this.wish.z * wade * pv;
     const rate = 30 * dt;
     const dx = wx - this.vel.x;
     const dz = wz - this.vel.z;
@@ -2591,11 +2624,21 @@ export class BanditKing implements BossActor {
     this.steer.observeWalls(c.walls);
   }
 
+  /** Walking or running between attacks (not the legacy camp): the states whose turning and pivot follow his travel. */
+  private locomotion(): boolean {
+    return !KING_TEST.legacyCamp && (this.state === 'approach' || this.state === 'hold' || this.state === 'return');
+  }
   private turn(dt: number): void {
     if (this.state === 'stun' || this.state === 'stagger' || this.state === 'swing' || this.state === 'leap' || this.state === 'charge' || this.state === 'dead') return;
+    const loco = this.locomotion();
+    const moving = loco && Math.hypot(this.vel.x, this.vel.z) > 0.5;
+    const pivot = loco && !moving && Math.hypot(this.wish.x, this.wish.z) > 0.5;
     const rate =
-      this.state === 'tell' ? (this.attack === 'charge' ? K.charge.turnRate : this.attack === 'flurry' ? KING_AI.flurryTurn : K.turnRate) : this.state === 'retell' ? KING_AI.flurryTurn : this.state === 'hold' ? (KING_TEST.legacyCamp ? 0 : K.turnRate) : K.turnRate;
-    const d = angleDiff(this.yaw, this.wantYaw);
+      this.state === 'tell' ? (this.attack === 'charge' ? K.charge.turnRate : this.attack === 'flurry' ? KING_AI.flurryTurn : K.turnRate) : this.state === 'retell' ? KING_AI.flurryTurn : moving || pivot ? KING_AI.moveTurnRate : this.state === 'hold' ? (KING_TEST.legacyCamp ? 0 : K.turnRate) : K.turnRate;
+    // moving: his body follows his VELOCITY (a big man running at you faces where he goes; the turn onto the player
+    // comes when he stops or his tell starts)
+    const want = moving ? Math.atan2(this.vel.x, this.vel.z) : pivot ? Math.atan2(this.wish.x, this.wish.z) : this.wantYaw;
+    const d = angleDiff(this.yaw, want);
     this.yaw = wrapAngle(this.yaw + clamp(d, -rate * dt, rate * dt));
   }
 
@@ -2635,6 +2678,7 @@ export class BanditKing implements BossActor {
     }
     if (!this.grounded) return 'fall';
     const sp = Math.hypot(this.vel.x, this.vel.z);
+    if (sp > KING_AI.runAnimAbove && !KING_TEST.legacyCamp) return 'run';
     if (sp > 0.3) return 'walk';
     return 'idle';
   }
