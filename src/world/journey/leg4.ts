@@ -302,7 +302,10 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     // THE FALLEN BRIDGE at both lips (as leg 3): stubs and posts between the run lines — 1.4 m off the entry face's (the
     // west: the first and the last run), 0.6 m off the other's; the far posts snapped stumps (the court is < 30 m)
     const sides = [
-      { x0: runX.west + 1.4, x1: runX.east - 0.1, lip: GJ.entry.z1, y: GJ.entry.y, dir: 1, key: 'entry', post: 1.15 },
+      // (the entry posts snapped short too: a post's top is a standing place, and at 1.15 m (top 79.15) the faces' tops (86.5)
+      // were 7.35 m up from it at 0.1–2 m — inside the Phase lip (6.70 + 0.8 at ≤ 10 m): a grab onto a face top, then a walk
+      // to the far deck (the terrain coder's catch). At 0.6 m the faces' tops stand 7.9 m over it)
+      { x0: runX.west + 1.4, x1: runX.east - 0.1, lip: GJ.entry.z1, y: GJ.entry.y, dir: 1, key: 'entry', post: 0.6 },
       { x0: runX.west + 1.4, x1: runX.east - 0.6, lip: GJ.far.z0, y: GJ.far.y, dir: -1, key: 'far', post: 0.55 },
     ];
     for (const b of sides) {

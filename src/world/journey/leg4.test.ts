@@ -241,3 +241,18 @@ describe('the journey, leg 4: the gorge WITH PHASE (the real combat kit, Phase g
     expect(reached).toBe(0);
   });
 });
+
+// NO GRAB ONTO A FACE's TOP FROM ANYTHING OF OURS (the terrain coder's catch: the entry stub's posts at 79.15 were 7.35 m under
+// the faces' tops at 0.1–2 m, inside the Phase lip 6.70 + 0.8): every top of ours within 10 m of a gorge face stands ≥ 7.5 m
+// under the faces' tops (decks and treads included).
+describe("the journey, leg 4: nothing of ours under a face's top within the Phase lip", () => {
+  it('every top within 10 m of either face: ≥ 7.5 m under the faces\' top', T, () => {
+    const g = base.structures.checks.gorge!;
+    const faceTop = Math.min(g.east.max.y, g.west.max.y);
+    const [s0, s1] = base.structures.applied!.solids;
+    const near = base.level.solids.filter((q) => q.id >= s0 && q.id < s1 && q.tag !== 'run-rock' && Math.min(...[g.east, g.west].map((F) => Math.hypot(Math.max(F.min.x - q.box.max.x, 0, q.box.min.x - F.max.x), Math.max(F.min.z - q.box.max.z, 0, q.box.min.z - F.max.z)))) <= 10);
+    const worst = near.reduce((m, q) => (q.box.max.y > m.box.max.y ? q : m), near[0]);
+    console.log(`JOURNEY leg 4 faces: ${near.length} tops of ours within 10 m; the highest ${worst.tag} at ${worst.box.max.y.toFixed(2)} — ${(faceTop - worst.box.max.y).toFixed(2)} m under the faces' top ${faceTop}`);
+    for (const q of near) expect(faceTop - q.box.max.y, `${q.tag} #${q.id}`).toBeGreaterThanOrEqual(7.5);
+  });
+});
