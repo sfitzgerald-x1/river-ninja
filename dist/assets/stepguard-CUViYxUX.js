@@ -1,0 +1,1 @@
+import{r as e}from"./snow-CUPtZAZx.js";var t=(e,t,n)=>({pos:{...e},velY:t.y,grounded:n});function n(t,n,r,i){let a=e({pos:n,radius:r,height:i});return t.physics.inZone(a,`killVolume`)||t.physics.inZone(a,`deepWater`)}function r(e,t,n){return e.x=n.pos.x,e.y=n.pos.y,e.z=n.pos.z,t.x=0,t.z=0,t.y=n.velY,n.grounded}export{r as n,t as r,n as t};

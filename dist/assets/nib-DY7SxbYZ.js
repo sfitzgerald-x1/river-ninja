@@ -1,0 +1,1 @@
+var e=new WeakMap,t=new WeakSet;function n(e){let n=e.uniforms.inkPass={value:!1};return e.onBeforeRender=e=>{let r=e.getRenderTarget();n.value=r!==null&&t.has(r)},e}export{t as n,n as r,e as t};

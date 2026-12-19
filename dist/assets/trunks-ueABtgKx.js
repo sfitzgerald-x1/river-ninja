@@ -1,0 +1,1 @@
+var e=e=>(Math.imul(e^e>>>16,73244475)>>>10)%3,t=[.22,.18,.28],n=1.8,r=.3;function i(n,i,a,o){if(n===`bamboo`)return null;let s=o===`great-tree`?r:t[e(a)];return Math.round(s*i*1e3)/1e3}export{i as n,e as r,n as t};
