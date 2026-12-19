@@ -119,14 +119,20 @@ export class EnemySwipes {
           if (feet.z < -.1) gap = min(gap, clearance(feet,head,.47,0.));
           if (gap <= 0.) discard;
           float alpha; vec3 color;
-          if (paint.x > 1.5) {
-            bool claw = paint.x > 4.5;
-            vec2 q = abs(paint.xy - vec2(claw ? 6. : 3.,0.));
-            float taper = claw ? 3. : 5.;
-            float ray = min(q.x + taper*q.y, taper*q.x + q.y);
-            alpha = 1. - smoothstep(claw ? .6 : .15,1.,ray);
+          if (paint.x > 4.5) {
+            // A pulled brush: fine split tail, coloured belly, sharp glint at the leading end.
+            float u = .5 * (paint.x - 5.);
+            float width = min(.05 + .84*u, 4.2*(1.-u));
+            float y = (paint.y + 1.32*(u-.5)*(u-.5)) / max(.01,width);
+            float split = smoothstep(.04,.15,abs(y+.39)) + smoothstep(.28,.65,u);
+            alpha = (1.-smoothstep(.80,1.,abs(y))) * min(1.,split) * smoothstep(0.,.28,u);
+            color = mix(wash, rim, 1.-smoothstep(.26,.63,abs(y-.22)));
+            color = mix(color, vec3(1.,.99,.92), smoothstep(.08,.80,u)*(1.-smoothstep(.08,.28,abs(y-.24))));
+          } else if (paint.x > 1.5) {
+            vec2 q = abs(paint.xy - vec2(3.,0.));
+            float ray = min(q.x + 5.*q.y, 5.*q.x + q.y);
+            alpha = 1. - smoothstep(.15,1.,ray);
             color = mix(rim, vec3(1.,.96,.8), 1.-smoothstep(0.,.36,ray));
-            if (claw) color = mix(color, wash, smoothstep(.46,.74,ray));
           } else {
             float u = paint.x, y = paint.y + .07*sin(19.*u) + .035*sin(49.*u);
             float grain = .93 + .05*sin(36.*y + u*6.) + .02*sin(76.*y);
@@ -199,11 +205,36 @@ export class EnemySwipes {
       actor.boss === 'dragonEmpress' ? flame : actor.ninjaClass === 'phantom' ? violet : vermilion;
     const guard = cleaver ? 0.21 : 0.105;
     const strength = 0.93 * (1 - T.MathUtils.smoothstep(s.age, 0.10, enemyCutLife));
-    // The Empress changes hands on the hit tick, already in recovery. Give that claw
-    // a brief ink-edged flare rather than inventing travel to the previous hand.
-    const claw = actor.boss === 'dragonEmpress' && path !== this.fallback;
-    const spark = 1 - (claw ? T.MathUtils.smoothstep(s.age, 0.045, 0.18) : T.MathUtils.smoothstep(s.age, 0, 0.078));
-    if (spark) {
+    const claw = actor.boss === 'dragonEmpress';
+    const accent = path !== this.fallback && (claw || actor.boss === 'hollowRonin');
+    const spark = 1 - (accent ? T.MathUtils.smoothstep(s.age, 0.045, 0.18) : T.MathUtils.smoothstep(s.age, 0, 0.078));
+    if (spark && accent) {
+      // Reuse the spark quad. Once bound, this stroke never falls back to an event
+      // arc again. Freeze its impact frame in the pooled vectors so a camera
+      // turn or a returning wrist can't reverse the flash.
+      if (first) {
+        s.from.copy(path.points[0]);
+        let tail = 0;
+        while (path.linked(tail)) tail++;
+        this.p.subVectors(s.from, path.points[tail]);
+        this.eye.subVectors(camera.position, s.from).normalize();
+        this.p.projectOnPlane(this.eye);
+        // The Empress switches hands at contact. Use the signed cut tangent
+        // when there's no visible travel, never the previous hand's tip.
+        if (this.p.lengthSq() > 0.04) s.dir.copy(this.p).normalize();
+        else s.dir.crossVectors(s.normal, s.dir).multiplyScalar(Math.sign(s.arc)).projectOnPlane(this.eye).normalize();
+        s.normal.crossVectors(s.dir, this.eye);
+        // Run below the Ronin's blade and above the Empress's knuckles.
+        if (claw ? s.normal.y < 0 : s.normal.y > 0) s.normal.negate();
+      }
+      const head = (claw ? 0.41 : -0.49) + 0.51 * T.MathUtils.smoothstep(s.age, 0, 0.14);
+      for (let i = 0; i < 4; i++) {
+        const u = i < 2 ? 0 : 1, y = i % 2 ? -1 : 1;
+        this.p.copy(s.from).addScaledVector(s.dir, head - (1 - u) * 1.48)
+          .addScaledVector(s.normal, (claw ? 0.35 : 0.23) + y * (claw ? 0.36 : 0.28));
+        this.vertex(s, 5 + 2 * u, y, spark, body, edge, guard);
+      }
+    } else if (spark) {
       // Anchor once beside the striking edge, outside the protected steel or knuckles.
       if (first) {
         const dx = this.tip.x - this.grip.x * this.tip.z / this.grip.z;
@@ -216,10 +247,9 @@ export class EnemySwipes {
       }
       for (let i = 0; i < 4; i++) {
         const x = i < 2 ? -1 : 1, y = i % 2 ? -1 : 1;
-        if (claw) this.p.set(x * 0.41 - y * 0.15, x * 0.25 + y * 0.246, 0);
-        else this.p.set(x * 0.19, y * 0.15, 0);
+        this.p.set(x * 0.19, y * 0.15, 0);
         this.p.applyQuaternion(camera.quaternion).add(s.from);
-        this.vertex(s, (claw ? 6 : 3) + x, y, spark, body, edge, guard);
+        this.vertex(s, 3 + x, y, spark, body, edge, guard);
       }
     }
     const width = jab ? 0.085 : cleaver ? 0.17 : spirit ? 0.225 : 0.145;

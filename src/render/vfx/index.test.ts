@@ -1862,6 +1862,40 @@ describe('enemy weapon trails', () => {
     expect(mesh.geometry.drawRange.count).toBe(12); // spark and original segment only
     for (let i = 4; i < 8; i++) expect(vertex(mesh, i).x).toBeLessThan(-0.7);
   });
+  it.each(['hollowRonin', 'dragonEmpress'] as const)('carries the %s accent along the contact direction, not the returning wrist', (boss) => {
+    const { bus, vfx, scene } = harness();
+    const actor = { ...enemy(2), kind: 'shogun' as const, boss };
+    const claw = boss === 'dragonEmpress';
+    vfx.attach(bus, () => 1.1); // impact on the last tick of a 100 ms catch-up
+    const socket = { time: 1, weapon: 0, tip: new T.Vector3(-0.8, 1, -5), grip: centre.clone() };
+    scene.userData.weaponTips = new Map([[actor.id, socket]]);
+    vfx.update(0, [actor], 1);
+    socket.time = 1.1; socket.tip.x = 0.45;
+    if (claw) socket.weapon = 1;
+    bus.emit('swipe', { ...swipe(actor.id, 2.6), comboIndex: 1 });
+    vfx.update(0, [actor], 1.1);
+    const mesh = trails(scene), g = mesh.geometry;
+    // Same-hand travel goes right. A fresh offhand must use the signed
+    // event tangent (left) and must not span the old claw's socket.
+    const sign = claw ? -1 : 1;
+    const mid = (i: number) => vertex(mesh, i).lerp(vertex(mesh, i + 1), 0.5);
+    const head = mid(2);
+    expect(g.drawRange.count).toBe(claw ? 6 : 12);
+    expect((head.x - mid(0).x) * sign).toBeGreaterThan(1);
+    expect(g.getAttribute('brush').getX(2)).toBe(7);
+    vfx.update(0.1, [actor], 1.1); // hit-stop
+    expect(mid(2)).toEqual(head);
+    socket.time = 1.2; socket.tip.x -= sign * 0.7;
+    vfx.update(0.1, [actor], 1.2);
+    expect((mid(2).x - head.x) * sign).toBeGreaterThan(0.25);
+    expect(vertex(mesh, 4).lerp(vertex(mesh, 5), 0.5).distanceTo(socket.tip)).toBeLessThan(1e-5);
+    for (let i = 0; i < 4; i++) expect(vertex(mesh, i).distanceTo(centre)).toBeLessThan(2.6);
+    const count = g.drawRange.count;
+    vfx.update(0.016, [actor], 1.216); // one missing socket
+    expect(g.drawRange.count).toBe(count);
+    vfx.update(0.07, [actor], 1.286);
+    expect(g.drawRange.count).toBe(count - 6); // only the accent expires
+  });
   it('never draws a bridge between alternating claws or transfers a live stroke to the new hand', () => {
     const { bus, vfx, scene } = harness();
     const actor = { ...enemy(2), kind: 'shogun' as const, boss: 'dragonEmpress' as const };
