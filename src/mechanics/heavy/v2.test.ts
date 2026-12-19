@@ -356,3 +356,64 @@ describe('HEAVY v2: from his FRONT a Berserk hit never builds poise; from his fl
     expect(run(true)).toBeCloseTo(run(false), 9);
   });
 });
+
+describe('HEAVY v2 fix pass: standing IN fire, a step may only lead out — never deeper (the reviewer\'s case: patch at z 1, r 1.1)', () => {
+  it('the closing step, the sweep step and the cleave step from inside the patch: never end deeper in it than he started', async () => {
+    const { fireField } = await import('../shared/fire');
+    for (const move of ['stepIn', 'sweep', 'cleave'] as const) {
+      const w = setup([spawn(301, at(0, 0, 0), 0)], at(0, 0, 4.5), flatLevel());
+      w.step();
+      const h = w.heavies[0] as unknown as Any;
+      h.notice(w.ctx(), { ...w.player.pos }, 'group');
+      h.flourish = 0;
+      h.cooldown = 0;
+      h.history = ['thrust', 'thrust'];
+      h.grounded = true;
+      const ff = fireField(w.sim.physics);
+      ff.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: at(0, 0, 1), radius: 1.1, duration: 10, hitKind: 'enemyFire', tick: { damage: 1, interval: 1 } } as never);
+      const depth = (q: { x: number; z: number }) => Math.max(0, 1.1 - Math.hypot(q.x, q.z - 1));
+      const d0 = depth(h.pos);
+      expect(ff.burns(w.ctx(), h.pos, 'player')).toBe(true);
+      if (move !== 'stepIn') h.debugStartAttack(move, w.ctx());
+      // the step itself (the closing step's footwork / the swing's tell): his ordinary walk is not a step of this rule
+      let deepest = d0;
+      let start = d0;
+      for (let i = 0; i < 75; i++) {
+        const stepping = move === 'stepIn' ? !!h.fw : h.action === 'windup';
+        if (!stepping) start = depth(h.pos);
+        w.step();
+        const nowStepping = move === 'stepIn' ? h.fw?.kind === 'stepIn' : h.action === 'windup';
+        if (nowStepping && ff.burns(w.ctx(), h.pos, 'player')) deepest = Math.max(deepest, depth(h.pos) - start + d0);
+        if (move !== 'stepIn' && h.action !== 'windup') break;
+      }
+      expect(deepest, move).toBeLessThanOrEqual(d0 + 1e-6);
+    }
+  });
+});
+
+describe('HEAVY v2 fix pass: the fire veto on every move of his own will (a lone heavy walking home)', () => {
+  it('a patch ignites on his walk home: he never crosses it (he waits at its edge or goes round)', async () => {
+    const { fireField } = await import('../shared/fire');
+    const w = setup([spawn(301, at(0, 0, 0), 0)], at(30, 0, -30), flatLevel());
+    w.step();
+    const h = w.heavies[0] as unknown as Any;
+    // displaced from his post, unaware: he walks home along z
+    Object.assign(h.pos, { x: 0, y: 0.001, z: 7 });
+    const ff = fireField(w.sim.physics);
+    let lit = false;
+    let burned = 0;
+    let home = -1;
+    for (let i = 1; i <= 600; i++) {
+      if (!lit && h.pos.z < 5.5) {
+        ff.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: at(0, 0, 3.6), radius: 0.9, duration: 30, hitKind: 'enemyFire', tick: { damage: 1, interval: 1 } } as never);
+        lit = true;
+      }
+      w.step();
+      if (ff.burns(w.ctx(), h.pos, 'player')) burned++;
+      if (home < 0 && Math.hypot(h.pos.x, h.pos.z) < 0.6) home = i / 60;
+    }
+    console.log(`[heavy v2] walk home through a patch lit on his path: lit ${lit}, ticks in fire ${burned}, home at ${home.toFixed(2)} s, ended at (${h.pos.x.toFixed(2)}, ${h.pos.z.toFixed(2)})`);
+    expect(lit).toBe(true);
+    expect(burned).toBe(0);
+  });
+});

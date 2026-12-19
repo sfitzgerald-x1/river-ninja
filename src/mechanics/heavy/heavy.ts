@@ -769,8 +769,21 @@ export class HeavyActor implements EnemyActor {
    */
   private footOk(ctx: SimContext, from: Vec3, next: Vec3): boolean {
     if (distXZ(next, this.post) > HEAVY.guardLeash + 1e-6 && distXZ(next, this.post) > distXZ(from, this.post)) return false;
-    if (this.burnsPlayerSide(ctx, { x: next.x, y: from.y, z: next.z }) && !this.burnsPlayerSide(ctx, from)) return false;
+    // fire: never into it; standing in it, only a step that ends clear of it or nearer its edge (a way out) — never deeper
+    if (this.fireInto(ctx, from, next)) return false;
     return this.lungeOk(ctx, from, next, true, 0);
+  }
+  /** A move from `from` to `next` that goes INTO player-burning fire: into a patch he is not in, or deeper into one he is in. */
+  private fireInto(ctx: SimContext, from: Vec3, next: Vec3): boolean {
+    const to = { x: next.x, y: from.y, z: next.z };
+    if (!this.burnsPlayerSide(ctx, to)) return false;
+    return !this.burnsPlayerSide(ctx, from) || this.fireDepth(ctx, to) >= this.fireDepth(ctx, from) - 1e-6;
+  }
+  /** How deep `q` stands inside the player-burning fire: the largest (radius − distance) over the patches covering it. */
+  private fireDepth(ctx: SimContext, q: Vec3): number {
+    let d = 0;
+    for (const z of fireField(ctx.physics).views()) if (z.faction !== 'player') d = Math.max(d, z.radius - distXZ(q, z.pos));
+    return d;
   }
   /** HEAVY v2: the sweep's last tested bearing (deg), for the progressive sector. */
   private sweepPrevDeg: number | null = null;
@@ -804,9 +817,15 @@ export class HeavyActor implements EnemyActor {
     if (!fw) return;
     this.fw = null;
     this.wish = { x: 0, z: 0 };
+    // a cancelled or vetoed footwork OWNS THAT TICK: he stops, and nothing else moves him until his next think
+    this.vel.x = 0;
+    this.vel.z = 0;
+    this.fwHalt = true;
     if (fw.kind === 'stepIn') this.releaseMelee();
     if (lostTarget && this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
   }
+  /** HEAVY v2 fix pass: a footwork was cancelled this step — it owns the tick (no other behaviour moves him). */
+  private fwHalt = false;
   /** HEAVY v2 fix pass: PERCEPTION IS CHECKED EVERY TICK OF EVERY FOOTWORK (called each step before he acts). */
   private footworkPerception(): void {
     if (this.fw && !this.seen && !this.heard) this.cancelFootwork(true);
@@ -817,8 +836,9 @@ export class HeavyActor implements EnemyActor {
     // neither sees nor hears (gone into Phase or a thicket, or within the lose-sight grace) cancels it, and he turns
     // toward the last-known point at his neutral rate
     if (!this.seen && !this.heard) {
+      if (!this.fw) return false;
       this.cancelFootwork(true);
-      return false;
+      return true; // (the cancelled footwork owns this tick)
     }
     if (this.fw) {
       const fw = this.fw;
@@ -841,13 +861,13 @@ export class HeavyActor implements EnemyActor {
       const next = { x: this.pos.x + fw.dir.x * speed * dt, y: this.pos.y, z: this.pos.z + fw.dir.z * speed * dt };
       if (!this.footOk(ctx, this.pos, next)) {
         this.cancelFootwork(false);
-        return false;
+        return true; // (the vetoed footwork owns this tick: he stops)
       }
       this.wish = { x: fw.dir.x * speed, z: fw.dir.z * speed };
       fw.moved += Math.hypot(this.vel.x, this.vel.z) * dt;
       return true;
     }
-    if (this.readBroken(ctx)) return false;
+    if (this.readBroken(ctx) || this.topExit) return false; // (no footwork starts while he slides off a trunk top)
     const P = HEAVY_V2.pivot;
     if (this.pivotCd <= 0 && off > P.offDeg && dxz <= P.within) {
       // a crossover step WITH the player's circling (along his tangent, the way he is going — so his bearing changes
@@ -1074,6 +1094,7 @@ export class HeavyActor implements EnemyActor {
     this.stepInCd = Math.max(0, this.stepInCd - dt);
     this.watchRoll(ctx);
     if (this.action !== 'none' && this.fw) this.fw = null; // (an action took over: a closing step's token is the cut's)
+    this.fwHalt = false;
     this.perceive(ctx);
     this.escortBoss = this.aware === 'alert' ? this.findEscortBoss(ctx) : null;
     if (ctx.player && !ctx.player.alive()) {
@@ -1098,6 +1119,9 @@ export class HeavyActor implements EnemyActor {
       if (this.moveTo(ctx, this.evadeTo, 0.15) !== 'moving') this.endEvade(ctx);
     } else if (this.evadeTo) {
       this.endEvade(ctx); // expired: back to normal behaviour next step
+    } else if (this.fwHalt) {
+      // (a footwork cancelled in perception this step owns it: he stands)
+      this.wish = { x: 0, z: 0 };
     } else if (this.flourish > 0) {
       if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
     } else {
@@ -2017,6 +2041,9 @@ export class HeavyActor implements EnemyActor {
    * shove. Returns whether it started.
    */
   private startAttack(ctx: SimContext, id: HeavyAttack, p: Actor): boolean {
+    // NOTHING of his STARTS while he slides off a trunk / ward top (an attack or a queued riposte waits for real ground;
+    // a riposte whose window has passed by then is simply dropped)
+    if (this.topExit) return false;
     const def = HEAVY_ATTACKS[id];
     const landAt = ctx.time + def.telegraph;
     const sq = this.squad!;
@@ -2496,9 +2523,12 @@ export class HeavyActor implements EnemyActor {
       if (!this.supported(ctx, this.pos, nx, nz) && this.supported(ctx, this.pos, this.pos.x, this.pos.z)) {
         this.vel.x = 0;
         this.vel.z = 0;
-      } else if ((this.escortBoss || this.stoodDown || this.groupBossId !== null) && this.burnsPlayerSide(ctx, { x: nx, y: this.pos.y, z: nz }) && !this.burnsPlayerSide(ctx, this.pos)) {
-        // a boss's guard (escorting, stood down or walking home) waits at the fire's edge — independent of whether its
-        // boss is still engaged (job 3.2 S1)
+      } else if ((this.escortBoss || this.stoodDown || this.groupBossId !== null || !rooted) && this.fireInto(ctx, this.pos, { x: nx, y: this.pos.y, z: nz })) {
+        // HEAVY v2 fix pass — THE FIRE VETO EVERY MOVE OF HIS OWN WILL PASSES (his approach, his walk home, a guard's
+        // escort footwork; the footwork and swing steps check it too, in footOk): never into fire he is not in, and from
+        // inside it only a way out. A knock or a launch (he is rooted then) is not his will and is exempt; a boss's guard
+        // (escorting, stood down or walking home) waits at the fire's edge whatever it is doing (job 3.2 S1); the
+        // thrust's committed lunge keeps its own rule.
         this.vel.x = 0;
         this.vel.z = 0;
         this.fireBlocked = true;
