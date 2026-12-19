@@ -24,7 +24,7 @@ import { InkCharacterRenderer } from './index';
 import { Rig } from './pose';
 import { masterBlade } from './disciplines';
 import { model, joints, shellInk, shellGold, type Joint } from './model';
-import { masterPointZ } from './dimensions';
+import { masterPointZ, masterSwordScale } from './dimensions';
 import { steel, stroke, iron, laced } from './shogun';
 import { Scarf } from './scarf';
 import { Pelt } from './pelt';
@@ -898,18 +898,30 @@ describe('3D character renderer', () => {
       const { position: p, swatch: s } = g.attributes;
       const points: number[] = [];
       let tip = 0,
-        extension = 0;
+        extension = 0,
+        guardRadius = 0,
+        guardEnd = 0,
+        goldVertices = 0;
       for (let i = 0; i < p.count; i++) {
         const joint = joints[s.getX(i)];
         if (joint === 'sword') tip = Math.max(tip, p.getZ(i));
         if (joint === 'offhand') extension = Math.max(extension, p.getZ(i));
+        // The thinner gold guard is the only new hilt geometry. Compare
+        // the handle and all six wraps, including the last one under it.
+        if (joint === 'sword' && s.getY(i) === 41 && ++goldVertices > 6 * 9 * 11) {
+          guardRadius = Math.max(guardRadius, Math.hypot(p.getX(i), p.getY(i)));
+          guardEnd = Math.max(guardEnd, p.getZ(i));
+          continue;
+        }
         if ((joint === 'sword' && p.getZ(i) < 0.27) || joint === 'bootR' || joint === 'bootL')
           points.push(s.getX(i), p.getX(i), p.getY(i), p.getZ(i));
       }
-      return { points, tip, extension };
+      return { points, tip, extension, guardRadius, guardEnd };
     };
     const temple = samples(regalia);
     expect(temple.points).toEqual(samples(base).points);
+    expect(temple.guardRadius).toBeCloseTo(0.111, 3);
+    expect(temple.guardEnd).toBeGreaterThan(0.154 * masterSwordScale);
     // The old bevels overhung both sockets by a few microns. Test the
     // actual contract points, not the maxima of that roughened surface.
     expect(temple.tip).toBe(Math.fround(masterPointZ));
@@ -973,6 +985,109 @@ describe('3D character renderer', () => {
     expect(rush.z).toBeCloseTo(1.7, 4);
     expect(rush.y).toBeCloseTo(1.24, 4);
     rig.dispose();
+  });
+  // Use fixed 60 Hz snapshots, including duplicated and missed ticks.
+  // Sight along the actual mesh (+Y is the bevel, +Z the point). A tip
+  // travelling the right arc on the flat or spine is still a failed cut.
+  it.each([30, 60, 144])('drives the temple katana edge-first at %i Hz', (hz) => {
+    for (const armourCracked of [false, true]) {
+      for (const move of ['chain', 'counter', 'rise', 'step', 'rush', 'dash'] as const) {
+        const rig = new Rig(library, 'shogun', 'shogun');
+        const { handR, handL, sword, bootR, bootL } = rig.parts;
+        const actor: CharacterView = {
+          ...hero(), kind: 'shogun', boss: 'shogun', height: 2.5, stance: 'guard', armourCracked,
+        };
+        const tell = { chain: 30, counter: 21, rise: 24, step: 27, rush: 36, dash: 30 }[move];
+        const chain = move === 'chain' || move === 'dash';
+        const hits = chain ? [0, 21, 57] : [0];
+        const end = chain ? 73 : 8;
+        let last = new T.Vector3();
+        let lastTick = -100, checked = 0;
+        let minForward = 1, maxGap = 0;
+        const boots = [new T.Vector3(), new T.Vector3()];
+        const pre = move === 'dash' ? 28 : move === 'step' ? 17 : 0;
+        for (let f = -Math.ceil((tell + pre + 54) * hz / 60); f < (end + 22) * hz / 60; f++) {
+          const tick = Math.floor(f * 60 / hz);
+          const v = { ...actor };
+          const wind = tick + tell;
+          if (wind >= -pre && wind < 0) {
+            if (move === 'step') {
+              v.anim = 'shadowStep';
+              v.animProgress = (wind + pre + 1) / (pre + 1);
+              v.animTime = (wind + pre) / 60;
+            } else {
+              v.footwork = wind < -13 ? 'dashTell' : 'dashIn';
+              v.footworkT = wind < -13 ? (wind + pre) / 15 : (wind + 13) / 13;
+            }
+          } else if (wind >= 0 && tick < 0) {
+            v.anim = move === 'step' ? 'shadowStep' : 'windup';
+            v.telegraph = move === 'rush' ? 'rush' : move === 'step' ? 'leap' : 'slash';
+            v.animTime = wind / 60;
+            v.animProgress = wind / tell;
+          } else if (tick >= 0 && tick < end) {
+            v.anim = move === 'rush' ? 'rush' : 'attack';
+            v.animTime = tick / 60;
+            if (chain && tick < 57) v.telegraph = 'slash';
+            v.comboIndex = !chain || tick < 21 || tick >= 65 ? 0 : tick < 57 ? 1 : 2;
+            v.animProgress = !chain ? tick / 15 : tick < 21 ? tick / 21 : tick < 57 ? (tick - 21) / 36
+              : tick < 65 ? (tick - 57) / 7.2 : (tick - 65) / 54;
+          } else if (tick >= end) {
+            v.anim = 'recover';
+            v.animTime = (tick - end) / 60;
+            v.animProgress = (tick - end) / 32;
+          }
+          rig.pose(v, 1 / hz);
+          const axis = new T.Vector3().setFromMatrixColumn(sword.matrixWorld, 2).normalize();
+          const edge = new T.Vector3().setFromMatrixColumn(sword.matrixWorld, 1).normalize();
+          const tip = new T.Vector3(0, 0, masterPointZ).applyMatrix4(sword.matrixWorld);
+          if (wind >= -pre) {
+            minForward = Math.min(minForward, axis.z);
+            for (const hand of [handR, handL]) {
+              const wrist = new T.Vector3().setFromMatrixPosition(hand.matrixWorld);
+              const palm = new T.Vector3().setFromMatrixColumn(hand.matrixWorld, 1).setLength(0.09).add(wrist);
+              const grip = new T.Vector3().setFromMatrixPosition(sword.matrixWorld);
+              grip.addScaledVector(axis, hand === handR ? 0.05 : -0.104);
+              const socket = hand.position.clone().applyMatrix4(hand.parent!.matrixWorld);
+              maxGap = Math.max(maxGap, palm.distanceTo(grip), wrist.distanceTo(socket));
+            }
+          }
+          if (move === 'step' && wind >= -pre && tick < end) {
+            for (const [i, boot] of [bootR, bootL].entries()) {
+              const drift = new T.Vector3().setFromMatrixPosition(boot.matrixWorld).distanceTo(boots[i]);
+              expect(drift).toBeLessThan(0.008);
+            }
+          }
+          if (hits.some((t) => lastTick < t && t <= tick)) {
+            checked++;
+            if (move === 'rush') {
+              expect(edge.y).toBeLessThan(-0.95);
+              expect(tip.z).toBeCloseTo(1.7, 3);
+              for (const [i, boot] of [bootR, bootL].entries())
+                expect(new T.Vector3().setFromMatrixPosition(boot.matrixWorld).distanceTo(boots[i])).toBeLessThan(0.08);
+            } else {
+              const delta = tip.clone().sub(last);
+              expect(delta.length() * hz, move).toBeGreaterThan(6);
+              expect(delta.normalize().dot(edge), move).toBeGreaterThan(0.8);
+              expect(Math.abs(axis.dot(delta)), move).toBeLessThan(0.55);
+              if (move === 'counter') expect(Math.abs(axis.x)).toBeLessThan(0.01);
+              if (move === 'rise') expect(tip.y).toBeCloseTo(2.6, 1);
+            }
+            const joints = [sword, handR, handL, handR.parent!, handL.parent!, bootL, bootR];
+            const before = joints.map((joint) => joint.matrixWorld.clone());
+            rig.pose({ ...v }, 0);
+            for (const [i, joint] of joints.entries()) expect(joint.matrixWorld.equals(before[i])).toBe(true);
+          }
+          boots[0].setFromMatrixPosition(bootR.matrixWorld);
+          boots[1].setFromMatrixPosition(bootL.matrixWorld);
+          last = tip;
+          lastTick = tick;
+        }
+        expect(checked).toBe(hits.length);
+        expect(minForward, move).toBeGreaterThan(0);
+        expect(maxGap, move).toBeLessThan(0.001);
+        rig.dispose();
+      }
+    }
   });
   it('shatters once per life, including late joins and two actors sharing one wardrobe', async () => {
     const renderer = new InkCharacterRenderer(),
