@@ -81,6 +81,12 @@ it.each([3,4] as const)('turns both snapped rope ends into the gap on leg %i wit
   expect(ends[1].max.z).toBeLessThan(8);expect(ends[1].min.z).toBeGreaterThan(7.7);
   for(const end of ends) expect(end.min.y).toBeLessThan(-1);
   const deck=village.meshes.find(m=>m.name==='village-broken-bridge')!;
+  if(leg===4) {
+    const down=new T.Raycaster(new T.Vector3(2.35,1,-.75),new T.Vector3(0,-1,0));
+    expect(down.intersectObject(posts,false)).toHaveLength(0); // no false tread before the post
+    down.ray.origin.set(2.35,1,-.4);
+    expect(down.intersectObject(posts,false)[0].point.y).toBeLessThan(-.2); // supported below deck
+  }
   for(let i=0;i<deck.count;i++) {
     deck.getMatrixAt(i,matrix);
     expect(matrix.elements[2]).toBeCloseTo(0,6);

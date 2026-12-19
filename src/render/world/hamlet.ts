@@ -280,14 +280,13 @@ export class Hamlet extends Forms {
     return this.geometry().scale(1/.3,1/height,1/.3);
   }
 
-  /** A buried sill ties both posts to the broken deck even where the
-   * terrain rounds away beneath the outer post. No exposed new tread. */
+  /** The outer post hangs over the falling bank. Tie it back along the
+   * joist, strictly inside the post width. No false plank at the lip. */
   bridgeSill(width:number) {
-    this.box(beam,0,-.213,-.36,width-.026,.214,1.06);
     for(const sign of [-1,1]) {
       const x=sign*(width*.5-.15);
-      this.box(wood,x,-.336,-.25,.213,.174,1.44);
-      this.box(ink,x,-.342,-.78,.232,.188,.063);
+      this.box(wood,x,-.336,-.044,.213,.174,.95);
+      this.box(ink,x,-.342,-.47,.232,.188,.063);
     }
     return this.geometry();
   }
