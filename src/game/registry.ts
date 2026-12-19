@@ -43,6 +43,15 @@ export function chooseLevel(q: URLSearchParams): Level {
   return buildAscent(Number.isFinite(seed) && seed > 0 ? seed : 1);
 }
 
+/** Test builds: `?bosshp=N` (N ≥ 1) starts every boss with N hit points, so a tester can finish a fight in one blow and
+ *  see what follows (the power card, the shrine bell). Absent or invalid = normal health. The run counts as practice. */
+export function debugBossHp(search: string): number | undefined {
+  const raw = new URLSearchParams(search).get('bosshp');
+  if (raw === null) return undefined;
+  const n = Math.floor(Number(raw));
+  return Number.isFinite(n) && n >= 1 ? n : undefined;
+}
+
 /** Route `kind: 'shogun'` spawns by `EnemySpawn.boss` to each boss's module; unlisted bosses use `fallback`. */
 export function byBoss(bosses: Partial<Record<BossId, EnemyFactory>>, fallback: EnemyFactory): EnemyFactory {
   return (spawn, level, deps) => (spawn.boss ? (bosses[spawn.boss] ?? fallback) : fallback)(spawn, level, deps);
@@ -52,7 +61,9 @@ function enemyFactories(): { ninja: EnemyFactory; shogun: EnemyFactory } {
   // enemy classes by EnemySpawn.ninjaClass; classes whose module has not landed yet (archer) fall back to blades
   const ninja = byClass({ blade: createNinja, archer: createArcher, heavy: createHeavy, phantom: createPhantom, bandit: createBandit });
   // boss: 'shogun' is the redesigned master swordsman (#98, model #133); spawns without a boss id keep the old Shogun
-  const shogun = byBoss({ shogun: createShogunMaster, hollowRonin: createHollowRonin, banditKing: createBanditKing, dragonEmpress: createDragonEmpress }, createShogun);
+  const bosses = byBoss({ shogun: createShogunMaster, hollowRonin: createHollowRonin, banditKing: createBanditKing, dragonEmpress: createDragonEmpress }, createShogun);
+  const hp = debugBossHp(typeof location === 'undefined' ? '' : location.search);
+  const shogun: EnemyFactory = hp === undefined ? bosses : (spawn, level, deps) => bosses({ ...spawn, debugHp: hp }, level, deps);
   return { ninja, shogun };
 }
 
