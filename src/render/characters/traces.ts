@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 import type { Rig } from './pose';
 import { StrokeWeight } from './paint';
+import { masterPointZ, masterScale, masterSwordScale } from './dimensions';
 import { stroke, sweepBearing, swing } from './strikes';
 
 // The last stroke has unique radial expansion; leave the blade last.
@@ -145,6 +146,11 @@ export class Traces {
     // History is world-aligned; cancel the parent's live rotation.
     this.mesh.quaternion.copy(root.quaternion).invert();
     const { position, tangent } = this.mesh.geometry.attributes;
+    // The scaled master's point is on-axis. The final socket already
+    // shortens it to the base blade length; don't scale it a second time.
+    const straight = masterScale(v) !== 1;
+    const tipY = straight ? 0 : 0.122 * (rig.guard ? masterSwordScale : 1);
+    const tipZ = rig.guard ? masterPointZ : 1.059;
     for (let i = 0; i < ends.length; i++) {
       const joint = ends[i],
         blade = joint === 'sword',
@@ -156,14 +162,16 @@ export class Traces {
         if (reset) tangent.array.fill(0, first * 6, (first + samples) * 6);
         continue;
       }
-      const extent = blade ? (v.kind === 'shogun' && (!v.boss || v.boss === 'shogun') ? 1.85 : 1) : 0;
       this.now
-        .set(0, 0.122 * extent, 1.059 * extent)
+        .set(0, blade ? tipY : 0, blade ? tipZ : 0)
         .applyMatrix4(rig.parts[joint].matrixWorld)
         .applyQuaternion(root.quaternion)
         .add(root.position);
       if (blade)
-        this.edge.set(0, 0.122, 1.059).transformDirection(rig.parts.sword.matrixWorld).applyQuaternion(root.quaternion);
+        this.edge
+          .set(0, straight ? 0 : 0.122, 1.059)
+          .transformDirection(rig.parts.sword.matrixWorld)
+          .applyQuaternion(root.quaternion);
       const prev = this.points[first];
       const restart = reset || prev.distanceToSquared(this.now) > 1.44;
       // Resample long frames so a slow GPU cannot stretch the trail across the screen.

@@ -5,8 +5,9 @@ import { EndClock, RunTracker, SHARE_REVEAL_S, formatRunTime, levelLink, shareIn
 
 const PLAYER = 1;
 const GAME = 'https://example.test/river-ninja/game.html';
-const kill = (bus: EventBus<GameEvents>, attackerId = PLAYER) =>
-  bus.emit('hit', { attackerId, targetId: 50, pos: { x: 0, y: 0, z: 0 }, damage: 99, kind: 'swipe', dir: { x: 1, y: 0, z: 0 }, killed: true, heavy: false });
+let nextTarget = 50; // each kill a different spawn id (a spawn id counts once)
+const kill = (bus: EventBus<GameEvents>, attackerId = PLAYER, targetId = nextTarget++) =>
+  bus.emit('hit', { attackerId, targetId, pos: { x: 0, y: 0, z: 0 }, damage: 99, kind: 'swipe', dir: { x: 1, y: 0, z: 0 }, killed: true, heavy: false });
 const boss = (bus: EventBus<GameEvents>, id: GameEvents['bossDefeated']['boss']) => bus.emit('bossDefeated', { enemyId: 900, fortId: 1, boss: id });
 
 function run(seconds: number, kills: number) {

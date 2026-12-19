@@ -629,8 +629,10 @@ export interface CharacterView {
   motorAnimProgress?: number;
   /** A boss's footwork between attacks (the Shogun master): the move in progress, or absent. None of these is an
    *  attack: 'dashTell' is the crouch before 'dashIn'; a hit lands during any of them. `footworkT` runs 0..1
-   *  through that move. Direction comes from `vel`; the hop's height is in the published position. */
-  footwork?: 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop';
+   *  through that move. Direction comes from `vel`; the hop's height is in the published position.
+   *  'engage' is the beat as he engages from dormant: he turns to face the player and draws; no attack. `footworkT`
+   *  runs 0 → 1 over it. */
+  footwork?: 'engage' | 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop';
   footworkT?: number;
   /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
    *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
@@ -659,6 +661,11 @@ export interface CharacterView {
   climbDir: Vec2 | null;
   /** Body height currently in use (crouch/slide shrink it). */
   height: number;
+  /**
+   * Body radius currently in use (m), when it differs from `BODY_SIZE[kind].radius` (the 2.5 m Shogun master: 0.5625).
+   * Absent = `BODY_SIZE[kind].radius`. Renderers size contacts, armour, cloth and traces from it.
+   */
+  radius?: number;
   hp: number;
   maxHp: number;
   /** True during i-frames (dodge). Renderer may ghost / afterimage. */
@@ -673,6 +680,15 @@ export interface CharacterView {
   aim: Vec3 | null;
   /** Lock-on target actor id (player), or the actor this enemy is targeting, else null. */
   targetId: number | null;
+  /** Enemies that guard (the heavy samurai). What a hit on the FRONT arc meets right now:
+   *  'deflect' = stopped (neutral: idle, approach, circle, turn); 'heavy' = lands at × 0.25 (his wind-up and active swing);
+   *  'light' = lands at × 0.6 (his recovery); 'open' = no guard (staggered, dead). Flanks and back are always open.
+   *  Absent = the actor does not guard. Characters draw the guard pose from 'deflect' (no new `anim` state). */
+  guard?: 'deflect' | 'heavy' | 'light' | 'open';
+  /** Half-angle of the guarded front arc about `yaw`, degrees (the heavy: 55). */
+  guardArcDeg?: number;
+  /** True while a guard break has him staggered (`anim: 'stagger'`; finishable at or below half health). */
+  guardBroken?: boolean;
 }
 
 export interface ProjectileView {
@@ -862,9 +878,15 @@ export interface GameEvents {
     style?: 'thrust' | 'back' | 'wide' | 'heavy' | 'launcher' };
   chargeStart: { ownerId: number; pos: Vec3 };
   chargeRelease: { ownerId: number; pos: Vec3; radius: number; charge: number };
-  hit: { attackerId: number; targetId: number; pos: Vec3; damage: number; kind: HitKind; dir: Vec3; killed: boolean; heavy: boolean };
-  /** A hit that dealt no damage (i-frames, armour). */
-  deflect: { attackerId: number; targetId: number; pos: Vec3 };
+  hit: { attackerId: number; targetId: number; pos: Vec3; damage: number; kind: HitKind; dir: Vec3; killed: boolean; heavy: boolean;
+    /** The hit landed through armour at a reduced multiplier: 'heavy' × 0.25, 'light' × 0.6. Absent on a full hit. */
+    armoured?: 'heavy' | 'light' };
+  /** A hit that dealt no damage (i-frames, armour, a guard). */
+  deflect: { attackerId: number; targetId: number; pos: Vec3;
+    /** The blow's direction, as in `hit`. */
+    dir?: Vec3;
+    /** True when it met a GUARD (a sword swing bounces), not i-frames or invulnerability. */
+    guard?: boolean };
   dodge: { id: number; pos: Vec3; dir: Vec3; air: boolean };
   /** A dodge that avoided an attack inside its i-frames — VFX flourish + slow-mo hook. */
   perfectDodge: { id: number; pos: Vec3 };
@@ -1093,6 +1115,11 @@ export interface WorldRenderer {
   /** Optional: a run arena's exit seal (Fort.seal) opened for good. Seals are drawn CLOSED from level load (read them
    *  from the level); the game calls this on GameEvents.gate with `seal: true` when that fort's boss is defeated. */
   setSealOpen?(fortId: number): void;
+  /** Optional: the run has ended (victory or death) and the sim clock is now frozen for good behind the end screen;
+   *  the game calls it once on GameEvents.runEnd. A renderer may finish an animation still in flight (e.g. the final
+   *  gate swinging open on victory) on wall time from here on. Before this call, a zero frame `dt` means an ordinary
+   *  pause: keep sim-driven animations on the sim clock. */
+  endRun?(victory: boolean): void;
   /** Optional: restore a fort's shrine bell from a saved run, with no events and no effects. The game calls it once
    *  after `init` when resuming a run: `rung: false` = the boss is beaten and the bell waits (visible, glowing);
    *  `rung: true` = its ability was already claimed (visible, no glow). Live play keeps using the events. */
