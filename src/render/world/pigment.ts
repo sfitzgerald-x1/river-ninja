@@ -939,7 +939,9 @@ export { ground } from './ground';
 
 /** Continuous lateral/length coordinates keep strokes flowing through polyline joints. */
 export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: readonly Fall[] = [], crossings:readonly Solid[] = [], toll?:Crossing, mouth?:ReturnType<typeof confluence>) {
-  const geo=riverGeometry(r);
+  const f=falls.find(drop=>receives(r,drop));
+  const upper=falls.find(drop=>feeds(r,drop));
+  const geo=riverGeometry(r,f,upper);
   const site=toll?.river===r ? toll : undefined;
   const landing=site ? new T.Vector2(site.x,site.z) : null;
   const piles=site ? site.piers.map(({box:{min,max}})=>new T.Vector3((min.x+max.x)/2,(min.z+max.z)/2,(max.x-min.x)/2)) : [];
@@ -961,11 +963,9 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
   else bounds.set(new T.Vector2(),new T.Vector2());
   if(!geo.index!.count) return [];
   // Foam belongs to the wet pool surface. Never project a plane through the bank.
-  const f=falls.find(drop=>receives(r,drop));
   const hit=f && capContact(r,false,f.halfWidth,0,f);
   const pool=hit && f ? new T.Vector4(hit.x,hit.z,f.dir.x,f.dir.z) : null;
   const end=r.points.at(-1)!;
-  const upper=falls.find(drop=>feeds(r,drop));
   const lip=upper ? new T.Vector4(upper.lip.x,upper.lip.z,upper.dir.x,upper.dir.z) : null;
   const water=new T.Mesh(geo, new T.ShaderMaterial({
     // Still ponds own their reflection over a same-height outlet. Bias

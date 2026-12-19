@@ -3,10 +3,10 @@ import { expect, it } from 'vitest';
 import type { Fall, River } from '../../core/contract';
 import { riverSample } from '../../core/physics';
 import { nibTargets } from '../ink/nib';
-import { feeds, receives, waterfall } from './falls';
+import { feeds, receives, shelf, waterfall } from './falls';
 import { buildRiverValley } from '../../world';
 import { buildAscent } from '../../world/ascent/build';
-import { Heightfield } from '../../core/terrain';
+import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { Pond, stillWater } from './pond';
 import { reedBeds } from './confluence';
 import { WalkingPaths } from './paths';
@@ -67,12 +67,17 @@ function wet(sheet:T.Mesh,head:T.Mesh,pool:T.Mesh) {
   for(const [j,mesh] of [[0,head],[stride-1,pool]] as const) for(let k=j;k<p.count;k+=stride) {
     const a=new T.Vector3().fromBufferAttribute(p,k),b=new T.Vector3().fromBufferAttribute(p,Math.min(k+stride,p.count-stride+j));
     for(const f of [0,.5]) {
-      ray.ray.origin.lerpVectors(a,b,f);ray.ray.origin.y+=2;
+      ray.ray.origin.lerpVectors(a,b,f);
+      const sheetY=ray.ray.origin.y;
+      ray.ray.origin.y=p.getY(k-j)+2;
       const hit=ray.intersectObject(mesh)[0];
       expect(hit,`dry row ${j} at ${k} + ${f}`).toBeDefined();
       if(j===0) expect(hit.point.y).toBeCloseTo(a.y,5);
-      else expect(hit.point.y).toBeGreaterThan(a.y);
-      expect(hit.point.y).toBeLessThan(p.getY(k+(j?-1:1)));
+      else {
+        expect(hit.point.y).toBeGreaterThan(sheetY);
+        // The last row follows the bed. Deep pools also submerge the toe.
+        expect(hit.point.y).toBeLessThan(Math.max(p.getY(k-1),p.getY(k-2)));
+      }
     }
   }
 }
@@ -123,11 +128,39 @@ it.each([2,5])('draws the full %i m half-span with foam and wash on unequal reac
     expect(p.getX(j)).toBeCloseTo(halfWidth,5);
     expect(p.getX(p.count-4+j)).toBeCloseTo(-halfWidth,5);
   }
-  for(let i=0;i<p.count;i+=4) expect(Math.hypot(p.getX(i),p.getZ(i)+7)).toBeLessThan(6);
+  for(let i=0;i<p.count;i+=4) {
+    expect(p.getZ(i)).toBe(f.lip.z);
+    expect(p.getY(i)).toBe(f.lip.y);
+    expect(p.getY(i+1)).toBeLessThan(f.lip.y);
+  }
   wet(sheet,head,pool);
   expect(head.material.defines.CREST).toBe(true);
   expect(pool.material.defines.PLUNGE).toBe(true);
   expect(pool.material.uniforms.span.value).toBe(halfWidth);
+  for(const m of [head,pool,sheet,mist]) {m.geometry.dispose();m.material.dispose();} field.dispose();
+});
+
+it('turns at the full straight lip and tracks a sloping face even when both reaches bend',()=>{
+  const f:Fall={lip:{x:0,y:28,z:0},foot:{x:0,y:21.35,z:-1.97},dir:{x:0,z:-1},drop:6.65,halfWidth:5};
+  const hf=new Heightfield(terrainFromFn(-6,-2,2,7,2,(x,z)=>z===0?27.65:20+x*.15));
+  const upper=course([[-3,28,12],[0,28,5.1]]),lower=course([[3,21.35,-6.4],[11,21,-22]]);
+  const field=new T.Texture(), backdrop=makeTestLevel().backdrop;
+  const [head]=riverMeshes(upper,field,backdrop,[f]),[pool]=riverMeshes(lower,field,backdrop,[f]);
+  const [sheet,mist]=waterfall(f,field,[upper,lower],hf);
+  wet(sheet,head,pool);
+  expect(head.geometry.boundingBox!.min.z).toBe(0);
+  const p=sheet.geometry.attributes.position;
+  for(let i=0;i<p.count;i+=4) {
+    const x=p.getX(i);
+    expect(p.getZ(i)).toBe(0);
+    expect(x).toBeCloseTo((2*i/(p.count-4)-1)*f.halfWidth,5);
+    for(const t of [.1,.4,.8]) {
+      const y=T.MathUtils.lerp(p.getY(i+1),p.getY(i+2),t);
+      const z=T.MathUtils.lerp(p.getZ(i+1),p.getZ(i+2),t);
+      expect(hf.height(x,z)).toBeLessThan(y);
+      expect(hf.height(x,z+.1)).toBeGreaterThan(y);
+    }
+  }
   for(const m of [head,pool,sheet,mist]) {m.geometry.dispose();m.material.dispose();} field.dispose();
 });
 
@@ -166,7 +199,7 @@ it('shares one wash at the pond mouth and lands every ascent ribbon inside both 
   for(const f of falls!) {
     const [head]=riverMeshes(rivers.find(r=>feeds(r,f))!,ink,backdrop,falls);
     const [pool]=riverMeshes(rivers.find(r=>receives(r,f))!,ink,backdrop,falls);
-    const [sheet,mist]=waterfall(f,ink,rivers);
+    const [sheet,mist]=waterfall(f,ink,rivers,field);
     wet(sheet,head,pool);
     // The receiver's mask must follow the actual, often off-axis foot.
     const {pool:{value:center},contact:{value:arc}}=pool.material.uniforms;
@@ -175,11 +208,19 @@ it('shares one wash at the pond mouth and lands every ascent ribbon inside both 
       const x=row.getX(k)-center.x,z=row.getZ(k)-center.y;
       const u=(z*arc.x-x*arc.y)/arc.z;
       const sag=arc.w*(1-Math.sqrt(Math.max(0,1-u*u)));
-      expect(Math.abs(x*arc.x+z*arc.y+sag)).toBeLessThan(.01);
-      expect(row.getY(k)+.34).toBeCloseTo(sheet.material.uniforms.poolY.value,4);
+      if(shelf(f)) {
+        const i=k-stride+1;
+        expect(row.getY(i)).toBeCloseTo(f.lip.y,4);
+        expect((row.getX(i)-f.lip.x)*f.dir.x+(row.getZ(i)-f.lip.z)*f.dir.z).toBeCloseTo(0,4);
+        expect(row.getY(k)).toBeLessThan(sheet.material.uniforms.poolY.value);
+        expect(Math.abs(x*arc.x+z*arc.y)).toBeLessThan(1);
+      } else {
+        expect(Math.abs(x*arc.x+z*arc.y+sag)).toBeLessThan(.01);
+        expect(row.getY(k)+.34).toBeCloseTo(sheet.material.uniforms.poolY.value,4);
+      }
     }
     if(f.lip.x===lip.x && f.lip.z===lip.y) {
-      // Both rows of the curved crest, including the upstream ends,
+      // Both rows at the crest, including the upstream ends,
       // must be in the full-strength region of the common wash.
       const p=sheet.geometry.attributes.position;
       for(let i=0;i<p.count;i+=p.count/45) for(const j of [i,i+1]) {
