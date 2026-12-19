@@ -156,12 +156,13 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
   for (const s of phys.querySolids(box3(dom.x0, -1e4, dom.z0, dom.x1, 1e4, dom.z1))) {
     if (s.tag === 'trunk' && !CLOSURE_OPTS.trunkTopsStandable) continue; // a tree's top is no standing place (the motor's 'trunk' stem)
     const w = Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);
-    if (w < 0.12) continue;
+    // (no width threshold: the motor's groundUnder supports a body on ANY top within its radius — the journey coder's find;
+    // the lead's ruling: one predicate with the terrain coder's report, min side > 0)
     const y = s.box.max.y;
     const pts: [number, number][] = [[(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2]];
     for (let x = Math.ceil(s.box.min.x - 0.5) + 0.5; x < s.box.max.x; x += C) for (let z = Math.ceil(s.box.min.z - 0.5) + 0.5; z < s.box.max.z; z += C) pts.push([x, z]);
     for (const [x, z] of pts) {
-      const hw = Math.min(0.2, w / 2 - 1e-3);
+      const hw = Math.max(0.005, Math.min(0.2, w / 2 - 1e-3));
       if (!phys.isFree(box3(x - hw, y + 0.02, z - hw, x + hw, y + 1.6, z + hw))) continue;
       if (inHazard(x, z, y)) continue;
       add({ x, z, y, solid: s });
@@ -170,13 +171,25 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
   const reached = new Uint8Array(nodes.length);
   const parent = new Int32Array(nodes.length).fill(-1);
   const queue: number[] = [];
+  // a start seeds the surface AT ITS HEIGHT (within 1.5 m), in its cell or within 2 m round it — never a top far above
+  // it (an arena's entry point under its gatehouse's lintel seeded the lintel's top, 12 m up: a false way out)
   for (const st of starts) {
-    const k = idx(st.x, st.z);
-    if (k < 0 || !cell[k].length) continue;
-    const i = cell[k].reduce((b, j) => (Math.abs(nodes[j].y - st.y) < Math.abs(nodes[b].y - st.y) ? j : b));
-    if (!reached[i]) {
-      reached[i] = 1;
-      queue.push(i);
+    let best = -1;
+    let bestD = Infinity;
+    for (let dz = -2; dz <= 2; dz += C)
+      for (let dx = -2; dx <= 2; dx += C) {
+        const k = idx(st.x + dx, st.z + dz);
+        if (k < 0) continue;
+        for (const j of cell[k]) {
+          const dy = Math.abs(nodes[j].y - st.y);
+          if (dy > 1.5) continue;
+          const d = Math.hypot(dx, dz) + dy;
+          if (d < bestD) (bestD = d), (best = j);
+        }
+      }
+    if (best >= 0 && !reached[best]) {
+      reached[best] = 1;
+      queue.push(best);
     }
   }
   const R = Math.ceil(SEARCH / C);

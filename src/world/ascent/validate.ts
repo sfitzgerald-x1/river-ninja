@@ -1499,7 +1499,13 @@ export function roofProblems(level: Level): string[] {
 
 /** `order: false` skips the whole-map order check (seconds per level: the mutation tests of other rules skip it; its own
  *  always-on test and the clean-validation test run it). */
-export function validateAscent(level: Level, options: ValidateOptions & { order?: boolean; layout?: AscentLayout } = {}): string[] {
+/** `scope`: judge only MY content — south of `cut` — and the built arenas (within 20 m of a fort's bounds); the rest of the
+ *  level is another owner's, judged by its own validator (the journey's legs: `journeyProblems`). The hard-line, order,
+ *  closure and arena rules always judge the whole level. */
+export interface AscentScope {
+  cut: number;
+}
+export function validateAscent(level: Level, options: ValidateOptions & { order?: boolean; layout?: AscentLayout; scope?: AscentScope } = {}): string[] {
   const prev = VL;
   VL = options.layout ?? ASCENT;
   try {
@@ -1508,18 +1514,86 @@ export function validateAscent(level: Level, options: ValidateOptions & { order?
     VL = prev;
   }
 }
-function validateOn(level: Level, options: ValidateOptions & { order?: boolean; layout?: AscentLayout }): string[] {
-  const { order = true, layout: _layout, ...opts } = options;
+function validateOn(level: Level, options: ValidateOptions & { order?: boolean; layout?: AscentLayout; scope?: AscentScope }): string[] {
+  const { order = true, layout: _layout, scope, ...opts } = options;
   void _layout;
   // (squadMin 1: a lone scout is his own encounter — one group per encounter, so alerting him wakes no ambush)
   const out = validateLevel(level, { squadMin: 1, minCourtyard: 24, enclosure: false, gateRules: false, trunks: 'plain', ...opts });
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys, VL), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain(VL)), ascentShrineApproaches(level), SHRINE_PENDING_FORTS, OPEN_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level), ...sectionQuietProblems(level, phys), ...coplanarProblems(level), ...teachingHeavyProblems(level, phys), ...wetRockProblems(level, phys), ...curtainThrough(level, phys), ...fortProblems(level, phys), ...legBudgetProblems(level));
+  const local = [...out.splice(0), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain(VL)), ascentShrineApproaches(level), SHRINE_PENDING_FORTS, OPEN_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level), ...sectionQuietProblems(level, phys), ...coplanarProblems(level), ...teachingHeavyProblems(level, phys), ...wetRockProblems(level, phys), ...curtainThrough(level, phys), ...fortProblems(level, phys), ...legBudgetProblems(level)];
+  // (in scope: no coordinates → a whole-level rule, kept; else south of the cut or at a built arena)
+  const forts = level.forts ?? [];
+  const inScope = (p: string): boolean => {
+    if (!scope) return true;
+    const m = /\((-?[\d.]+), (-?[\d.]+)(?:, (-?[\d.]+))?\)/.exec(p);
+    if (!m) return true;
+    const x = +m[1];
+    const z = m[3] !== undefined ? +m[3] : +m[2];
+    return z < scope.cut || forts.some((f) => x >= f.bounds.min.x - 20 && x <= f.bounds.max.x + 20 && z >= f.bounds.min.z - 20 && z <= f.bounds.max.z + 20);
+  };
+  out.push(...lineProblems(level, phys, VL), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...gateApproach(level).problems, ...local.filter(inScope));
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;
+}
+
+/** A gate's approach: the protected tops' lip slack floor (m) — the line margin 0.8 plus room for a player trying things
+ *  at a door (the lead's ruling on A3's entrance). */
+export const GATE_APPROACH_SLACK = 1.5;
+export interface GateApproach { stop: string; highestGround: number; highestGroundAt: string; tightest: number; tightestAt: string }
+/**
+ * THE ROAD ARRIVES AT AN ARENA'S GATE LOW (the lead's ruling, A3's entrance on the journey): from every standable point
+ * the approach reaches within 30 m of an entrance gate — ground or a solid's top, the closure started on the road's points
+ * outside the fort (none past the arena's own seal), gate and seals shut — every PROTECTED top of that arena (its
+ * gatehouse's posts and lintel, its wards; seal lintels are the line rule's) stands at least the lip reach at that distance
+ * + the line margin (0.8) + GATE_APPROACH_SLACK above it (the slack as the line rule measures it, ≥ 1.5). Perimeter walls are not protected (3–4.5 m by design; the wards close them). The highest
+ * reached ground within 30 m is reported, not asserted.
+ */
+export function gateApproach(level: Level): { problems: string[]; gates: GateApproach[] } {
+  const problems: string[] = [];
+  const gates: GateApproach[] = [];
+  for (const A of arenasOf(level)) {
+    const f = level.forts.find((q) => q.id === A.fortId);
+    if (!f?.gate) continue;
+    const g = f.gate;
+    const gc = { x: (g.min.x + g.max.x) / 2, z: (g.min.z + g.max.z) / 2 };
+    const B = f.bounds;
+    const inBox = (x: number, z: number) => x >= B.min.x && x <= B.max.x && z >= B.min.z && z <= B.max.z;
+    const cc = { x: (B.min.x + B.max.x) / 2, z: (B.min.z + B.max.z) / 2 };
+    const seal = f.seal?.[f.seal.length - 1];
+    const sc = seal ? { x: (seal.min.x + seal.max.x) / 2, z: (seal.min.z + seal.max.z) / 2 } : null;
+    // (past the seal: beyond its plane, away from the court)
+    const past = (x: number, z: number) => !!sc && (x - sc.x) * (sc.x - cc.x) + (z - sc.z) * (sc.z - cc.z) > 0;
+    const road = (level.paths ?? []).flatMap((p) => p.points).filter((q) => {
+      const d = Math.hypot(q.x - gc.x, q.z - gc.z);
+      return d < 45 && d > 4 && !inBox(q.x, q.z) && !past(q.x, q.z);
+    });
+    if (!road.length) continue;
+    const cl = reachClosure(level, { x0: gc.x - 70, z0: gc.z - 70, x1: gc.x + 70, z1: gc.z + 70 }, road.map((q) => ({ x: q.x, z: q.z, y: q.y })), [g, ...(f.seal ?? [])]);
+    const tops = [
+      ...level.solids.filter((s) => s.group === 100 + f.id && /gatehouse|lintel/.test(s.tag ?? '')).map((s) => ({ b: s.box, what: `${s.tag} ${s.id}` })),
+      ...((f as { wards?: Box3[] }).wards ?? []).map((b, i) => ({ b, what: `ward ${i}` })),
+    ];
+    const gate: GateApproach = { stop: A.stop, highestGround: -Infinity, highestGroundAt: '', tightest: Infinity, tightestAt: '' };
+    cl.nodes.forEach((n, i) => {
+      if (!cl.reached[i] || inBox(n.x, n.z) || past(n.x, n.z)) return;
+      const at = `(${n.x.toFixed(1)}, ${n.y.toFixed(1)}, ${n.z.toFixed(1)})${n.solid ? ` ${n.solid.tag} ${n.solid.id}` : ''}`;
+      if (!n.solid && Math.hypot(n.x - gc.x, n.z - gc.z) <= 30 && n.y - A.floorY > gate.highestGround) (gate.highestGround = n.y - A.floorY), (gate.highestGroundAt = at);
+      if (Math.hypot(n.x - gc.x, n.z - gc.z) > 30) return;
+      for (const t of tops) {
+        const d = Math.hypot(Math.max(t.b.min.x - n.x, 0, n.x - t.b.max.x), Math.max(t.b.min.z - n.z, 0, n.z - t.b.max.z));
+        const need = lipReach(d);
+        if (!Number.isFinite(need)) continue;
+        const sl = t.b.max.y - (n.y + lipReach(d) + LINE_TOP_MARGIN);
+        if (sl < gate.tightest) (gate.tightest = sl), (gate.tightestAt = `${t.what} (top ${t.b.max.y.toFixed(2)}) from ${at}, ${d.toFixed(1)} m`);
+      }
+    });
+    gates.push(gate);
+    if (gate.tightest < GATE_APPROACH_SLACK) problems.push(`arena ${A.stop}: the gate's approach reaches within lip reach + 0.8 + ${GATE_APPROACH_SLACK} m of ${gate.tightestAt} (slack ${gate.tightest.toFixed(2)} m)`);
+  }
+  return { problems, gates };
 }
 
 /**

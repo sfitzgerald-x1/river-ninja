@@ -22,6 +22,7 @@ import { platform, stairs, templeGate, torii, TORII, TORII_PLACED, toriiScale, w
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentLayout, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
 import { curtainFrame, trimAtLips, withFalls } from '../water';
+import { LINE_TOP_MARGIN, lipReach } from '../airReach';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
 import { attachLines, buildLines, lineKeepOut } from './lines';
 import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, designatedOpen, FOLIAGE_REACH, layoutRiver, plantSlopeForest, plantUndergrowth, RELIEF, sealBoxes, templeEdge, type Biome, type ReliefInfo } from '../relief';
@@ -149,10 +150,12 @@ const nearestOn = (a: [number, number, number], b: [number, number, number], x: 
 };
 
 // ------------------------------------------------------------------------------------------------ sites
-let sitesMemo: Site[] | null = null;
+// (memoised PER LAYOUT: a journey build after today's in the same process must not reuse today's keep-outs — World Art's
+// duplicate 'slot-wall' rocks)
+let sitesMemo: { ly: AscentLayout; sites: Site[] } | null = null;
 /** Keep-out shapes for the landform hook: every flat, every path corridor, the crossings, the vine foot. */
 export function ascentSites(): Site[] {
-  if (sitesMemo) return sitesMemo;
+  if (sitesMemo && sitesMemo.ly === LY) return sitesMemo.sites;
   const out: Site[] = [];
   for (const s of LY.stops) for (const r of [...(s.pad ? [s.pad] : []), ...(s.annex ?? [])]) out.push({ kind: 'pad', name: s.id, rect: rectXZ(r.x0, r.z0, r.x1, r.z1), margin: 2 });
   for (const p of LY.paths) out.push({ kind: 'route', name: p.id, line: p.points.map(([x, , z]) => [x, z]), margin: p.width / 2 + 3 });
@@ -160,7 +163,8 @@ export function ascentSites(): Site[] {
   const P = LY.pond;
   out.push({ kind: 'crossing', name: 'mirror pond', rect: rectXZ(P.centre[0] - P.rx, P.centre[1] - P.rz, P.centre[0] + P.rx, P.centre[1] + P.rz), margin: 2 });
   out.push({ kind: 'vine', name: 'temple cliff vine', rect: rectXZ(30, 216, 38, 226), margin: 2 });
-  return (sitesMemo = out);
+  sitesMemo = { ly: LY, sites: out };
+  return out;
 }
 
 // ------------------------------------------------------------------------------------------------ pieces
@@ -650,12 +654,12 @@ function ROAD_AT(s: number, off = 0): { x: number; z: number; yaw: number } {
 }
 
 /** Distance (m, x/z) from the grove road's centre line (the spawn → reveal road and the toll road). */
-let ROAD_GRID: { cells: Map<number, number[]>; segs: [number, number, number, number][] } | null = null;
+let ROAD_GRID: { ly: AscentLayout; cells: Map<number, number[]>; segs: [number, number, number, number][] } | null = null;
 /** (exact within ROAD_GRID_M; farther: some value ≥ it — every caller tests well inside: the verge's 2.4 m, the
  *  canes' height cap's 12 m) */
 const ROAD_GRID_M = 16;
 function roadDistXZ(x: number, z: number): number {
-  if (!ROAD_GRID) {
+  if (!ROAD_GRID || ROAD_GRID.ly !== LY) {
     const cells = new Map<number, number[]>();
     const segs: [number, number, number, number][] = [];
     for (const id of ['grove', 'toll-road']) {
@@ -673,7 +677,7 @@ function roadDistXZ(x: number, z: number): number {
           }
       }
     }
-    ROAD_GRID = { cells, segs };
+    ROAD_GRID = { ly: LY, cells, segs };
   }
   const l = ROAD_GRID.cells.get(Math.floor(x / 4) * 100003 + Math.floor(z / 4));
   if (!l) return ROAD_GRID_M;
@@ -1171,6 +1175,37 @@ function dropCurtainRocks(level: Level): number {
   return n0 - level.solids.length;
 }
 
+/** THE ROAD ARRIVES AT A GATE LOW (the lead's ruling on A3's entrance): a loose rock — a landform outcrop or boulder —
+ *  within 30 m of an entrance gate, outside its fort, whose top stands within the lip reach + the line margin + 1.5 m of a
+ *  protected top (the gate's gatehouse posts and lintel, the fort's wards) is dropped: a launch at the door. Every such rock
+ *  counts as reached (the validator's `gateApproach` measures the reached ones). */
+function dropGateRocks(level: Level): number {
+  const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
+  const n0 = level.solids.length;
+  for (const f of level.forts) {
+    if (!f.gate) continue;
+    const g = f.gate;
+    const gc = { x: (g.min.x + g.max.x) / 2, z: (g.min.z + g.max.z) / 2 };
+    const B = f.bounds;
+    const tops = [...level.solids.filter((s) => s.group === 100 + f.id && /gatehouse|lintel/.test(s.tag ?? '')).map((s) => s.box), ...((f as { wards?: Box3[] }).wards ?? [])];
+    if (!tops.length) continue;
+    level.solids = level.solids.filter((s) => {
+      if (s.material !== 'rock' || keep.has(s.tag ?? '')) return true;
+      const c = { x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2 };
+      if (Math.hypot(c.x - gc.x, c.z - gc.z) > 30 + 3) return true;
+      if (c.x >= B.min.x && c.x <= B.max.x && c.z >= B.min.z && c.z <= B.max.z) return true;
+      return tops.every((t) => {
+        const d = Math.hypot(Math.max(t.min.x - s.box.max.x, 0, s.box.min.x - t.max.x), Math.max(t.min.z - s.box.max.z, 0, s.box.min.z - t.max.z));
+        const need = lipReach(d);
+        return !Number.isFinite(need) || t.max.y - (s.box.max.y + need + LINE_TOP_MARGIN) >= GATE_ROCK_SLACK;
+      });
+    });
+  }
+  return n0 - level.solids.length;
+}
+/** (the validator's GATE_APPROACH_SLACK) */
+const GATE_ROCK_SLACK = 1.5;
+
 function dropWetRocks(level: Level): number {
   const phys = new PhysicsWorld(level);
   const n0 = level.solids.length;
@@ -1502,6 +1537,8 @@ function arenaApproach(b: LevelBuilder, f: ArenaFrame, when: 'before' | 'after')
   }
 }
 
+/** The journey's ground-cover density beyond 6 m of a path, against today's (the map's decor budget, ≤ 22 000 with its legs). */
+export const JOURNEY_COVER_KEEP = 0.75;
 export const BUILD_PROFILE: Record<string, number> = {};
 export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   POST_ARCHERS = opts.postArchers ?? FORT_POST_ARCHERS;
@@ -1614,9 +1651,15 @@ function buildOn(seed: number, opts: AscentOptions): Level {
     const [c0, c1] = wide ? [bx.min.z, bx.max.z] : [bx.min.x, bx.max.x];
     const box = (u0: number, u1: number, v0: number, v1: number, y0: number, y1: number) => (wide ? box3(r3(u0), r3(y0), r3(v0), r3(u1), r3(y1), r3(v1)) : box3(r3(v0), r3(y0), r3(u0), r3(v1), r3(y1), r3(u1)));
     const grp = SEAL_GROUP + sealList.indexOf(q);
-    for (const [u0, u1] of [[a0, a0 + P], [a1 - P, a1]]) b.solid(box(u0, u1, c0, c1, bx.min.y - 0.5, top - L), 'wood', { tag: 'seal-post', group: grp });
+    // THE SEAL REACHES THE GROUND under its whole footprint: where the ground under it falls more than 0.5 m below its
+    // bottom (journey A3: the stair under seal 3 at 53.05, its box at 55.0), a body pressed against its face slid under
+    // the edge and the physics lifted it onto the lintel — and over the line (the real motor, 3 of 113 tries)
+    let lo = Infinity;
+    for (let x = bx.min.x; x <= bx.max.x + 1e-6; x += 0.25) for (let z = bx.min.z; z <= bx.max.z + 1e-6; z += 0.25) lo = Math.min(lo, b.th(x, z));
+    const y0 = bx.min.y - lo > 0.5 ? r3(lo - 0.2) : bx.min.y;
+    for (const [u0, u1] of [[a0, a0 + P], [a1 - P, a1]]) b.solid(box(u0, u1, c0, c1, Math.min(bx.min.y, y0) - 0.5, top - L), 'wood', { tag: 'seal-post', group: grp });
     b.solid(box(a0, a1, c0, c1, top - L, top), 'wood', { tag: 'seal-lintel', group: grp });
-    seals[q.arena] = wide ? box3(r3(a0 + P), bx.min.y, bx.min.z, r3(a1 - P), r3(top - L), bx.max.z) : box3(bx.min.x, bx.min.y, r3(a0 + P), bx.max.x, r3(top - L), r3(a1 - P));
+    seals[q.arena] = wide ? box3(r3(a0 + P), y0, bx.min.z, r3(a1 - P), r3(top - L), bx.max.z) : box3(bx.min.x, y0, r3(a0 + P), bx.max.x, r3(top - L), r3(a1 - P));
   }
   const forts = buildArenas(b, seals, LY, ARENAS_ON, arenaApproach);
   for (const f of arenaFrames(LY, seals))
@@ -1787,7 +1830,10 @@ function buildOn(seed: number, opts: AscentOptions): Level {
       let keep = true;
       if (cover(d)) {
         const dist = info.pathD[vtx(d.pos.x, d.pos.z)];
-        const p = dist <= 12 ? 1 : Math.max(0.25, 1 - (0.75 * (dist - 12)) / 28);
+        const p0 = dist <= 12 ? 1 : Math.max(0.25, 1 - (0.75 * (dist - 12)) / 28);
+        // (on any layout but today's — the journey's legs are far longer: the map's decor budget — ground cover beyond 6 m of a
+        // path keeps JOURNEY_COVER_KEEP of its density; the road itself still reads full)
+        const p = LY !== ASCENT && dist > 6 ? p0 * JOURNEY_COVER_KEEP : p0;
         if (p < 1 && hash(d.pos.x, d.pos.z) >= p) keep = false;
         if (keep && d.kind !== 'rock' && d.kind !== 'bamboo' && thick.some((z) => d.pos.x > z.box.min.x + 4 && d.pos.x < z.box.max.x - 4 && d.pos.z > z.box.min.z + 4 && d.pos.z < z.box.max.z - 4)) keep = false;
       }
@@ -1822,6 +1868,7 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   opts.extend?.(level, { info, layout: LY, seed });
   dropWetRocks(level);
   dropCurtainRocks(level);
+  dropGateRocks(level);
   fitStonesToBanks(level, 1320);
   fitTrunks(level);
   GROVES.set(level, [grove]);
