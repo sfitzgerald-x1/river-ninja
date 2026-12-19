@@ -85,6 +85,23 @@ const bestLabel = (best: number) => {
 /** "N deaths", the same words on the running HUD and the end screens. */
 export const deathsLabel = (n: number) => `${n} ${n === 1 ? 'death' : 'deaths'}`;
 
+/** How long a refused press's "no" lasts on its dial, s. */
+export const DENIED = 0.32;
+/** The "no" over a dial, k = 0..1 through it: its ink washed pale at once, a red brush strike through it drawn in the
+ *  first quarter, both gone by the end. Not the padlock (that is "locked"). */
+function deniedMark(c: Ctx, k: number) {
+  const fade = 1 - clamp((k - 0.5) / 0.5, 0, 1);
+  c.save();
+  c.globalAlpha *= 0.5 * fade; c.fillStyle = P.paper;
+  c.beginPath(); c.arc(0, 0, 20, 0, Math.PI * 2); c.fill();
+  c.globalAlpha = fade; c.lineCap = 'round';
+  const reach = 13 * clamp(k / 0.25, 0, 1);
+  c.beginPath(); c.moveTo(-13, -13); c.lineTo(-13 + 2 * reach, -13 + 2 * reach);
+  c.strokeStyle = P.ink; c.lineWidth = 5.2; c.stroke();
+  c.strokeStyle = P.enemyRed; c.lineWidth = 2.6; c.stroke();
+  c.restore();
+}
+
 function slot(c: Ctx, index: number, skill: AbilityView, touch: boolean) {
   if (!skill.unlocked) {
     c.save(); c.globalAlpha *= 0.62; c.fillStyle = P.paper;
@@ -181,7 +198,7 @@ export class RunInk {
   private tick = -1;
   private label = '';
   private deaths?: number; private deathLabel?: string;
-  clear() { this.age = Infinity; this.introActor = undefined; this.spillAge = 9; this.lockAge = Infinity; }
+  clear() { this.age = Infinity; this.introActor = undefined; this.spillAge = 9; this.lockAge = Infinity; this.deniedAge.fill(Infinity); }
   /** A kill's ink spill: the recharge it granted each ability, ticked on that ability's dial. */
   private spillAge = 9;
   private spillGain = [0, 0, 0];
@@ -194,6 +211,16 @@ export class RunInk {
     }
     this.spillAge = 0;
   }
+  /** A refused press (`abilityDenied`: no room, wrong state, or on cooldown; no cost paid): a short "no" on that power's
+   *  dial — a shake, its ink washed pale, a red strike through it — for DENIED seconds. A repeat restarts it (one per
+   *  dial, nothing stacks); a locked power never shows it (its own note says how to earn it). */
+  private deniedAge = [Infinity, Infinity, Infinity];
+  denied(id: AbilityId) {
+    const i = ABILITY_ORDER.indexOf(id);
+    if (i >= 0) this.deniedAge[i] = 0;
+  }
+  /** Study/test: seconds since that power's last refused press. */
+  deniedFor(id: AbilityId) { return this.deniedAge[ABILITY_ORDER.indexOf(id)]; }
   /** Locked-power cue: shown under that power's dial; a repeat press of the same key within LOCKED_GAP is ignored. */
   private lockAge = Infinity; private lockIndex = 0; private now = 0;
   private lockAt = [-Infinity, -Infinity, -Infinity];
@@ -215,7 +242,10 @@ export class RunInk {
   }
   /** A cosmetic clock (the charge ring's pulse). */
   private clock = 0;
-  update(dt: number) { this.age += dt; this.spillAge += dt; this.clock += dt; this.lockAge += dt; this.now += dt; }
+  update(dt: number) {
+    this.age += dt; this.spillAge += dt; this.clock += dt; this.lockAge += dt; this.now += dt;
+    for (let i = 0; i < 3; i++) this.deniedAge[i] += dt;
+  }
   draw(c: Ctx, w: number, h: number, scale: number, elapsed?: number, kills = 0, abilities?: readonly AbilityView[], hidden = false, deaths?: number,
     fireCharge?: HudView['fireCharge']) {
     if (elapsed !== undefined) {
@@ -229,7 +259,9 @@ export class RunInk {
       c.scale(scale, scale);
       for (const skill of abilities) {
         const i = ABILITY_ORDER.indexOf(skill.id);
-        c.save(); c.translate(54 * i, 0); slot(c, i, skill, this.touch);
+        const no = skill.unlocked && this.deniedAge[i] < DENIED ? this.deniedAge[i] / DENIED : -1;
+        c.save(); c.translate(54 * i + (no >= 0 ? Math.sin(no * Math.PI * 5) * 3.4 * (1 - no) : 0), 0); slot(c, i, skill, this.touch);
+        if (no >= 0) deniedMark(c, no);
         if (skill.id === 'fire' && fireCharge && skill.unlocked) charging(c, fireCharge, this.clock);
         if (this.spillAge < 0.9 && this.spillGain[i] > 0 && skill.unlocked) spillTick(c, i, this.spillAge / 0.9, this.spillLabel[i]);
         c.restore();
