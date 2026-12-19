@@ -57,7 +57,6 @@ export function washes(map: T.Texture) {
     ...T.UniformsUtils.clone(T.UniformsLib.fog),
     brush: { value: map },
     lineWeight: new StrokeWeight(),
-    flash: { value: 0 },
     fade: { value: 1 },
     ghost: { value: 0 },
     impact: new Impact(),
@@ -73,7 +72,7 @@ export function washes(map: T.Texture) {
 }
 export type Washes = ReturnType<typeof washes>;
 
-// A numeric uniform shared by the enemy's skin, costume, pelt and silk.
+// A numeric uniform shared by the actor's skin, costume, pelt and silk.
 // Melee can tick health before the frame ends; projectiles hit afterwards.
 // Use the same end-of-step timestamp for both. Views-only galleries use
 // the 180 ms health countdown (18 ms peak, dry ink by 119 ms).
@@ -111,7 +110,7 @@ export const peel = `
 export const common = `
   #include <fog_pars_fragment>
   uniform sampler2D brush;
-  uniform float flash,impact,fade,charge,presence,phantom,spectral,ghost;
+  uniform float impact,fade,charge,presence,phantom,spectral,ghost;
   #ifndef SILK
     varying float grazing;
   #endif
@@ -155,7 +154,7 @@ export const common = `
         pigment+=min(.50*paper,vec3(.28,.34,.22))*impact*lit*(.85+.15*rim);
       }
     #endif
-    gl_FragColor=sRGBTransferEOTF(vec4(mix(clamp(pigment,0.,1.),vec3(1.,.95,.83),flash),1.));
+    gl_FragColor=sRGBTransferEOTF(vec4(clamp(pigment,0.,1.),1.));
     #include <colorspace_fragment>
     #include <fog_fragment>
     // A single ribbon is much thinner than the overlapping costume layers.
