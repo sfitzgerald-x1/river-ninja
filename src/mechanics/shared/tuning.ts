@@ -767,7 +767,18 @@ export const REWARD = {
   // staggered, knocked down or launched; a HEAVY after a guard break at or below heavyHpFrac; never a boss, never
   // anything that does not count as a kill). It kills outright. (An assassination heals by its own row: `stealth`.)
   finisher: {
-    range: 2.2, // m, the soft-target cone in front
+    range: 2.2, // m, the soft-target cone in front (the execution's own strike distance)
+    // A finisher is EARNED BY A DELIBERATE OPENER: the prompt and the press need a live record made when one of these
+    // hits landed on the target (ticks at 60 Hz = the finishable window that opener leaves on a blade; the record ends
+    // early when the target leaves its finishable state). A light hit never opens one, the light combo's third
+    // included: measured (A10, 40 seeds) with it counted, press-buffered, a masher cleared 19 of 40 and spam 25
+    // (limit 13); with openers only, 6 and 8.
+    openers: { launcher: 65, legSweep: 66, heavy: 35 },
+    // The press LUNGES to the target: valid within lungeRange (centre to centre, clear line), closing to `range` in at
+    // most lungeTime, protected from the lunge's first tick. Measured on the real blade: the launcher leaves its target
+    // 2.39 m away for the whole window, outside `range`, so without the lunge no launcher ever showed the prompt.
+    lungeRange: 3.6,
+    lungeTime: 0.12,
     duration: 0.6, // s: the execution (anim 'finisher')
     protect: 0.45, // s of protection from its start; the last 0.15 s are exposed
     protectGap: 1.5, // s that must separate two PROTECTED finishers: one inside the gap still kills, without protection
