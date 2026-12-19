@@ -2,7 +2,10 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FIXED_DT } from '../../core/contract';
-import { at, flatLevel, setupReal } from '../../mechanics/bandit/kingkit';
+import { angleDiff } from '../../core/math';
+import { ascentCampLevel } from '../../mechanics/bandit/ascent';
+import { KING_AI } from '../../mechanics/bandit/king';
+import { at, flatLevel, setup, setupReal } from '../../mechanics/bandit/kingkit';
 import { alertOn, setupReal as setupCamp, spawn } from '../../mechanics/bandit/testkit';
 import { Library } from '../../render/characters/library';
 import { joints, model } from '../../render/characters/model';
@@ -157,6 +160,115 @@ it.each([102, 111])('rises from road cover without the seated clip or camp props
   }
   expect(frames).toBeGreaterThan(30);
   expect(hood.matrixWorld.elements[13]).toBeGreaterThan(initial + 0.2);
+  rig.dispose();
+});
+
+it.skipIf(!('pivotDeg' in KING_AI)).each(['creep', 'brake'])(
+  'leads the real %s walk pivot with his shoulders',
+  (mode) => {
+    const yaw = mode === 'creep' ? 0 : Math.PI;
+    const w = setup(
+      [{ id: 900, kind: 'shogun', boss: 'banditKing', pos: at(0, 0, 10), yaw, groupId: 9 }],
+      at(0, 0, 0),
+      flatLevel(),
+      0,
+      { henchmen: false },
+    );
+    const king = w.king();
+    const rig = new Rig(library, 'shogun', 'banditKing');
+    const control = new Rig(library, 'shogun', 'banditKing');
+    const shoulders = (r: Rig) => {
+      const e = r.parts.chest.parent!.matrixWorld.elements;
+      return Math.atan2(e[8], e[10]);
+    };
+    let charged = false,
+      peak = 0;
+    for (let i = 0; i < 150; i++) {
+      if (i === 6 && mode === 'brake') {
+        king.notice(w.ctx(), w.player.pos, 'hit');
+        king.debugSetHpFrac(0.1);
+      }
+      if (i === 9 && mode === 'brake') expect(king.debugStartAttack('charge', w.ctx())).toBe(true);
+      if (charged) w.player.pos.x += 12 * FIXED_DT;
+      w.step();
+      const v = king.view();
+      charged ||= v.anim === 'rush';
+      rig.pose(v, FIXED_DT);
+      // Identical stride and motor, without the look-ahead cue.
+      control.pose({ ...v, turnDir: undefined, lookYaw: undefined, targetId: 1 }, FIXED_DT);
+      if (mode === 'brake' && !charged) continue;
+      if (v.anim === 'windup') break;
+      if (v.anim !== 'walk' || !v.turnDir || v.lookYaw == null) continue;
+      expect(rig.yaw).toBeCloseTo(v.yaw);
+      const lead = angleDiff(shoulders(control), shoulders(rig)) * Math.sign(angleDiff(v.yaw, v.lookYaw));
+      expect(lead).toBeGreaterThan(0);
+      peak = Math.max(peak, lead);
+    }
+    expect(peak).toBeGreaterThan(0.15);
+    rig.dispose();
+    control.dispose();
+  },
+);
+
+it.each([
+  [30, 5],
+  [60, 5],
+  [144, 5],
+  [30, 6],
+  [60, 6],
+  [144, 6],
+])('keeps a continuous bank teeter at %i Hz from x=%i', (hz, start) => {
+  const w = setup(
+    [{ id: 900, groupId: 9, kind: 'shogun', boss: 'banditKing', pos: at(start, 0, 6), yaw: Math.PI / 2 }],
+    at(13.6, 0, 6),
+    ascentCampLevel(),
+    -Math.PI / 2,
+    { henchmen: false },
+  );
+  const king = w.king();
+  const rig = new Rig(library, 'shogun', 'banditKing', mesh);
+  rig.groundSampler = (x, z, y) => {
+    const physics = w.sim.physics;
+    const hit = physics.groundHeight(x, z, y + 0.5);
+    return { y: hit.y, normal: hit.solid ? at(0, 1, 0) : physics.terrain.normal(x, z) };
+  };
+  w.run(0.1);
+  expect(king.debugStartAttack('charge', w.ctx())).toBe(true);
+  Object.assign(w.player.pos, at(13.6, 0, 9.5));
+  let tick = 0,
+    teeter = 0;
+  const toe = new Vector3(),
+    last = [new Vector3(), new Vector3()],
+    up = new Vector3(0, 1, 0);
+  for (let frame = 1; frame <= hz * 3; frame++) {
+    while (tick < Math.floor((frame * 60) / hz)) {
+      w.step();
+      tick++;
+    }
+    const v = king.view();
+    if (teeter && v.anim !== 'stagger') break;
+    rig.pose(v, 1 / hz);
+    if (v.anim === 'stagger') teeter++;
+    if (!teeter && v.anim !== 'rush') continue;
+    expect(rig.parts.hips.matrixWorld.elements[13]).toBeGreaterThan(0.5);
+    let planted = false;
+    for (const [index, foot] of [rig.parts.footL, rig.parts.footR].entries()) {
+      toe.setFromMatrixPosition(foot.matrixWorld).applyAxisAngle(up, rig.yaw).add(v.pos);
+      // The motor is stationary. A clipped plant must lift from its actual
+      // contact, not snap back across the bank to the unshortened stride.
+      // The airborne left boot still has a longer stride to finish.
+      if (teeter > 1) expect(toe.distanceTo(last[index])).toBeLessThan((index ? 9 : 15) / hz);
+      last[index].copy(toe);
+      expect(toe.y).toBeGreaterThan(0);
+      if (toe.y < 0.04) {
+        expect(rig.groundSampler(toe.x, toe.z, v.pos.y).y).toBeCloseTo(0);
+        planted = true;
+      }
+    }
+    if (teeter) expect(planted).toBe(true);
+  }
+  expect(king.teeterCount).toBe(1);
+  expect(teeter).toBeGreaterThan(hz / 2);
   rig.dispose();
 });
 

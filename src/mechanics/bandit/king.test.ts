@@ -1,7 +1,7 @@
 // THE BANDIT KING: identity / major rules, ambush, armour and poise, every attack (tell, damage, answer window with the
 // real player, line of sight), the wall stun (palisade, crate, ledge, closed gate, thin cover), henchmen (start, waves,
 // cap, entry points), enrage, engage / disengage / reset / defeat events, a phased player, determinism and cost.
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import type { Action, HitKind } from '../../core/contract';
 import { BOSS_NAMES, FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
@@ -12,7 +12,7 @@ import { findAssassinationTarget, isMajorEnemy, type StealthProfile } from '../s
 import { StubPlayer } from '../shared/testing/stubs';
 import { AMBUSH, BANDIT_KING } from '../shared/tuning';
 import { CAMP, campLevel, kingSpawn } from './arena';
-import { KING_AI, type BanditKing } from './king';
+import { KING_AI, type BanditKing, KING_TEST } from './king';
 import { at, flatLevel, setup, setupReal, solid, zone, type World } from './kingkit';
 
 // CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
@@ -386,6 +386,9 @@ describe('the Bandit King: henchmen, waves, enrage', () => {
 });
 
 describe('the Bandit King: engagement', () => {
+  // the camp before the open-arena ruling (the leash and its reset): KING_TEST.legacyCamp, the bench's "old" side
+  beforeEach(() => void (KING_TEST.legacyCamp = true));
+  afterEach(() => void (KING_TEST.legacyCamp = false));
   it('dormant until the player enters his arena: bossEngaged { boss } on every engagement; the gate closes', () => {
     const w = setup([kingSpawn()], at(0, 0, -24), campLevel(), 0);
     w.run(1);

@@ -1,11 +1,12 @@
 // Shared helpers of the bandit module (grunt + Bandit King): contract seams not on main yet (one typed place each),
 // footing / hazard rules for bodies of any size, squad slash reservations for multi-strike attacks, adding actors.
 import type { Actor, AnimState, HitInfo, ProjectileLike, SimContext, ZoneKind } from '../../core/contract';
-import type { Box3, Vec3 } from '../../core/math';
+import type { Box3, Rng, Vec3 } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import type { Squad } from '../enemies';
+import { squadFor } from '../enemies/squad';
 import { steepDescentBottom } from '../enemies/steer';
-import { MOVE } from '../shared/tuning';
+import { BANDIT_KING, MOVE } from '../shared/tuning';
 import { isThrownHit, poiseOf } from '../shared/damage';
 
 // ------------------------------------------------------------------ contract seams
@@ -19,6 +20,32 @@ export const ANIM_GET_UP: AnimState = 'getUp';
 
 // ------------------------------------------------------------------ footing
 const HAZARDS: readonly ZoneKind[] = ['deepWater', 'killVolume'];
+
+/**
+ * `phys.waterAt(x, z)`, skipping the call when no river segment can reach x / z — an allocation-free broad phase read
+ * LIVE from the level's rivers every time (the contract lets River points / widths be edited in place: nothing is
+ * cached). Conservative: waterAt is wet only within the nearest segment's interpolated half-width, which never exceeds
+ * the larger end width / 2, so a point beyond that from EVERY segment is dry and the answer is identical. (The engine's
+ * waterAt measures with Math.hypot, which allocates: the King's planner samples thousands of cells.)
+ */
+export function waterAtNear(phys: PhysicsWorld, x: number, z: number): ReturnType<PhysicsWorld['waterAt']> {
+  for (const r of phys.level.rivers) {
+    const pts = r.points;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const ex = b.x - a.x;
+      const ez = b.y - a.y;
+      const l2 = ex * ex + ez * ez || 1;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.y) * ez) / l2));
+      const dx = x - (a.x + ex * t);
+      const dz = z - (a.y + ez * t);
+      const half = Math.max(r.widths[i], r.widths[i + 1]) / 2 + 0.01;
+      if (dx * dx + dz * dz <= half * half) return phys.waterAt(x, z);
+    }
+  }
+  return null;
+}
 
 /** Is a body of `radius` / `height` with its feet at `feet` inside (or dipping into) a hazard zone? */
 export function hazardFor(phys: PhysicsWorld, feet: Vec3, radius: number, height: number, margin = 0): boolean {
@@ -142,7 +169,35 @@ export function addActor(ctx: SimContext, a: Actor): void {
  * registers his squad here; a henchman asks him LIVE, so the hold ends the moment his state leaves the opening: on the
  * same tick for henchmen that update after him, on the next tick for any that update before him.
  */
-export const KING_OF_SQUAD = new WeakMap<object, { readonly id: number; alive(): boolean; inOpening(): boolean }>();
+export const KING_OF_SQUAD = new WeakMap<object, SquadKing>();
+/** What a henchman asks its group's King (king.ts implements it). */
+export interface SquadKing {
+  readonly id: number;
+  alive(): boolean;
+  inOpening(): boolean;
+  /** Engaged in the open camp: the group tracks the player wherever he goes (no leash, no reset while he lives). */
+  pursuing(): boolean;
+  /** Ruling 4: no walkable route reaches the player — he and his henchmen hold their ground within the cleaver's range. */
+  cannotReach(): boolean;
+  /** The next point toward `to` from `from` through his camp's wall (an open ground-level entrance), else `to`. */
+  campWaypoint(ctx: SimContext, from: Vec3, to: Vec3): Vec3;
+}
+
+/**
+ * A spot to search round `lk` (a lost player's last known position): a standable point (body `r` / `h`, within a step
+ * of `y`… or of lk's floor) at most 6 m from it, drawn from `rng` — null when none of a few draws stands.
+ */
+export function searchSpot(ctx: SimContext, rng: Rng, lk: Vec3, y: number, r: number, h: number): Vec3 | null {
+  for (let k = 0; k < 6; k++) {
+    const a = rng.next() * Math.PI * 2;
+    const d = 1.5 + rng.next() * 4.5;
+    const x = lk.x + Math.sin(a) * d;
+    const z = lk.z + Math.cos(a) * d;
+    const spot = standable(ctx.physics, x, z, Math.max(y, lk.y), r, h);
+    if (spot && !hazardFor(ctx.physics, spot, r, h)) return spot;
+  }
+  return null;
+}
 
 /**
  * K9.3 — SAME IDS ACROSS A RE-SPAWN (the game's run resume removes an unbeaten boss's group and adds fresh actors WITH
@@ -253,6 +308,30 @@ export function contactAllowed(sq: Squad, by: number, time: number, ctx?: { read
 /** Stamp a strike's contact (`owner`: the striking actor object, so the stamp dies with it). */
 export function noteContact(sq: Squad, by: number, time: number, owner?: object): void {
   lastContact.set(sq, { t: time, by, owner });
+}
+/**
+ * ARENA 1 (ruling b) — for the ARCHERS of a Bandit King's group (the archer class calls it, no import of king.ts):
+ * true while the group's King is in an opening (a stun, a teeter, a poise break, a recovery, his cleaver's release) — no
+ * archer STARTS a draw then (a draw already begun finishes), the same hold his henchmen keep. False for a group with no
+ * King, a dead one, or BANDIT_KING.henchmen.holdInOpenings off.
+ */
+export function bossHoldsSquad(ctx: SimContext, groupId: number): boolean {
+  if (!BANDIT_KING.henchmen.holdInOpenings) return false;
+  const k = KING_OF_SQUAD.get(squadFor(ctx.physics, groupId));
+  return !!k && k.alive() && k.inOpening();
+}
+/**
+ * ARENA 1 — an ARROW of `owner` (an archer of a Bandit King's group) about to land on the player: the group's shared
+ * CONTACT STAMP (the 0.25 s slash spacing his blade and his henchmen keep). Returns false when another member's strike
+ * landed within the spacing (the arrow then does no damage: treat it as a miss); true otherwise, and records it. A
+ * group with no King: always true (nothing recorded).
+ */
+export function groupContactGate(ctx: SimContext, groupId: number, owner: Actor): boolean {
+  const sq = squadFor(ctx.physics, groupId);
+  if (!KING_OF_SQUAD.has(sq)) return true;
+  if (!contactAllowed(sq, owner.id, ctx.time, ctx)) return false;
+  noteContact(sq, owner.id, ctx.time, owner);
+  return true;
 }
 /** Clear the squad's stamp only if THAT object made it (a boss's retire / reset; a living mate's spacing is untouched). */
 export function clearContact(sq: Squad, owner: object): void {
