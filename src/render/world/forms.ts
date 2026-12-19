@@ -380,13 +380,16 @@ export class Forms extends TollKit {
       // feet and all four corners to the solid, not the animated fire's scale.
       this.origin.set(0,0,0);
       const start=this.points.length;
-      this.box('#464149',0,.068,0,.792,.136,.792);
+      // grounded() includes a buried foundation. Extend only the plinth
+      // through it; the fire and the ironwork sit in the top metre.
+      const height=Math.min(h,1), sink=h/height-1;
+      this.box('#464149',0,.068-sink/2,0,.792,.136+sink,.792);
       this.box(ink,0,.158,0,.747,.079,.747);
       this.box('#a86e3f',0,.187,0,.761,.026,.761);
       const hot=this.colors.length;
       this.box('#251e25',0,.618,0,.69,.138,.69);
       this.box('#c28145',0,.601,0,.72,.034,.72);
-      this.box('#a23919',0,.802,0,.638,.331,.638);
+      this.box('#a23919',0,.802,0,.65,.331,.65);
       for(let i=0;i<4;i++) {
         this.yaw=i*Math.PI/2;
         this.box('#363038',.301,.401,.301,.097,.482,.097,.131);
@@ -407,7 +410,7 @@ export class Forms extends TollKit {
       for(let i=hot+3;i<this.colors.length;i+=4) this.colors[i]=21;
       for(let i=start;i<this.points.length;i+=3) {
         this.points[i]=(a.x+b.x)/2+this.points[i]*w/.8;
-        this.points[i+1]=a.y+this.points[i+1]*h;
+        this.points[i+1]=b.y+(this.points[i+1]-1)*height;
         this.points[i+2]=(a.z+b.z)/2+this.points[i+2]*d/.8;
       }
       return;
