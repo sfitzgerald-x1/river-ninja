@@ -15,6 +15,7 @@ import { Rewards } from './rewards';
 import { dye } from './crest';
 import { PowerCard } from './powercard';
 import { Portrait } from './portrait';
+import { OffscreenTells } from './offscreen';
 
 type Ctx = CanvasRenderingContext2D;
 const ratio = (a: number, b: number) => b > 0 ? clamp(a / b, 0, 1) : 0;
@@ -232,6 +233,8 @@ export class InkHud implements Hud {
   private conceal = 0;
   private wash?: CanvasGradient;
   private danger = new Danger();
+  /** Marks at the screen's edge for enemy wind-ups whose source is off screen. */
+  readonly offscreen = new OffscreenTells();
   /** The card shown when a power is claimed (and on `?powercard=` for review). */
   readonly card = (() => {
     const card = new PowerCard();
@@ -259,12 +262,13 @@ export class InkHud implements Hud {
   }
 
   attach(bus: EventBus<GameEvents>) {
-    this.detach(); this.danger.clear(); this.run.clear(); this.rewards.clear();
+    this.detach(); this.danger.clear(); this.offscreen.clear(); this.run.clear(); this.rewards.clear();
     this.bossActor = -1; this.phaseTime = 0;
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.off = [
       ...this.cues.attach(bus),
       ...this.card.attach(bus),
+      ...this.offscreen.attach(bus),
       bus.on('bossEngaged', e => {
         this.bossActor = e.enemyId; this.phase = 1; this.phaseTime = 0;
         if (e.boss) this.run.introduce(BOSS_ORDER.indexOf(e.boss), e.name, e.enemyId);
@@ -328,6 +332,7 @@ export class InkHud implements Hud {
     else this.crack = Infinity;
     this.stage = stage;
     this.danger.update(dt, hud);
+    this.offscreen.update(dt, hud);
     this.rewards.update(dt, hud);
     this.cues.update(dt, hud);
     if (this.review !== undefined) { this.card.force(this.review); this.review = undefined; }
@@ -378,6 +383,7 @@ export class InkHud implements Hud {
     this.run.draw(c, width, height, scale, v.run?.time, v.run?.kills, v.abilities, v.hidden, v.run?.deaths, v.fireCharge);
     this.rewards.draw(c, width, Math.min(scale, (width - 34) / 362));
     this.card.draw(c, width, height);
+    this.offscreen.draw(c, width, height, time, project, v);
     if (v.lockOn && (this.lockTarget === null || !this.portals.multiple(this.lockTarget))) {
       const p = project(v.lockOn);
       if (p.visible) {
