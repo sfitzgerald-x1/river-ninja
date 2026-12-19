@@ -22,6 +22,8 @@ const serif = '"Iowan Old Style", Georgia, serif';
 
 /** Seconds a card stays without input, how calm the fight must have been before one shows, and its fades. */
 export const CARD_LIFE = 6.5, CARD_CALM = 3, CARD_IN = 0.28, CARD_OUT = 0.32;
+/** Longest a ready card waits on a portrait still warming before it shows without the demo, s. */
+export const PORTRAIT_WAIT = 1.5;
 /** A card that has just appeared is not dismissed by the very swing that was already under way. */
 const CARD_GRACE = 0.35;
 
@@ -50,20 +52,39 @@ export class PowerCard {
   private lines: [string, string] = ['', ''];
   private touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   private player = -1;
-  /** The live portrait of the player playing the power (built on claim, before the card can show; browser only). */
+  /** The live portrait of the player playing the power: ONE for the session, built and warmed while the page is idle
+   *  after startup (never in a bell frame), reused by every card, released only when the HUD goes. Browser only. */
   private portrait?: Portrait;
   private drawn = false;
+  /** Whether this card plays the demo (the portrait was warm when it showed; else text and seal only, no pop-in). */
+  private demo = false;
+  /** Seconds a ready card has waited on a portrait still warming; bounded by PORTRAIT_WAIT. */
+  private waited = 0;
+  private pending = false;
   /** Builds the portrait; absent in tests and wherever WebGL is not available. */
   makePortrait?: () => Portrait;
-  private warm() {
+  /** Runs a step when the page is idle (requestIdleCallback; a timer elsewhere). Tests run it at once. */
+  schedule: (step: () => void) => void = step => {
+    const idle = (globalThis as { requestIdleCallback?: (fn: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
+    if (idle) idle(step, { timeout: 4000 }); else setTimeout(step, 0);
+  };
+  private build() {
     if (this.portrait || !this.makePortrait) return;
     try { this.portrait = this.makePortrait(); } catch { this.makePortrait = undefined; }
+  }
+  /** One idle step at a time: build the portrait, then (once its model is in) compile, then a first render. */
+  private prewarm() {
+    if (this.pending || !this.makePortrait && !this.portrait) return;
+    const p = this.portrait;
+    if (p && (p.warmed || p.failed)) return;
+    this.pending = true;
+    this.schedule(() => { this.pending = false; if (!this.portrait) this.build(); else this.portrait.warmUp(); });
   }
 
   /** Review flag: show this card at once. */
   force(id: AbilityId) {
     const i = ABILITY_ORDER.indexOf(id);
-    if (i >= 0) { this.warm(); this.show(i, true); }
+    if (i >= 0) { this.build(); this.show(i, true); }
   }
 
   attach(bus: EventBus<GameEvents>) {
@@ -83,13 +104,13 @@ export class PowerCard {
   }
 
   reset() {
-    if (!this.pinned) { this.index = -1; this.out = -1; this.release(); } // the review card outlives the run's own start
+    if (!this.pinned) { this.index = -1; this.out = -1; } // the review card outlives the run's own start
     this.queue.length = 0; this.calm = 0; this.threatened = false;
     this.seenLocked.fill(false); this.wasUnlocked.fill(false);
   }
   /** The HUD is going: release the portrait and its WebGL context. */
   dispose() { this.index = -1; this.out = -1; this.queue.length = 0; this.release(); }
-  private release() { this.portrait?.dispose(); this.portrait = undefined; this.drawn = false; }
+  private release() { this.portrait?.dispose(); this.portrait = undefined; this.drawn = false; this.demo = false; this.makePortrait = undefined; }
   private threatened = false;
 
   dismiss() {
@@ -115,7 +136,7 @@ export class PowerCard {
       const i = ABILITY_ORDER.indexOf(a.id);
       if (i < 0) continue;
       if (!a.unlocked) this.seenLocked[i] = true;
-      else if (this.seenLocked[i] && !this.wasUnlocked[i] && !this.queue.includes(i)) { this.queue.push(i); this.warm(); }
+      else if (this.seenLocked[i] && !this.wasUnlocked[i] && !this.queue.includes(i)) this.queue.push(i);
       this.wasUnlocked[i] = a.unlocked;
     }
     const quiet = !busy && !v.boss && !v.dead && !v.paused && (!v.run || v.run.state === 'running');
@@ -127,24 +148,29 @@ export class PowerCard {
       this.out = 0;
     }
     this.threatened = false;
-    if (this.portrait && !this.portrait.warmed) this.portrait.warmUp();
-    if (this.index < 0 && this.queue.length && this.calm >= CARD_CALM && (!this.portrait || this.portrait.warmed)) this.show(this.queue.shift()!, false);
+    this.prewarm();
+    // A card ready to show waits for a warming portrait, but only so long: past PORTRAIT_WAIT (or if the model failed)
+    // it shows with its text and seal alone.
+    if (this.index < 0 && this.queue.length && this.calm >= CARD_CALM) {
+      const p = this.portrait, warm = !!p && p.warmed;
+      this.waited = warm || !p || p.failed ? 0 : this.waited + dt;
+      if (warm || !p || p.failed || this.waited >= PORTRAIT_WAIT) { this.waited = 0; this.show(this.queue.shift()!, false); }
+    }
     if (this.index < 0 || v.paused) return;
     this.age += dt;
     if (this.out >= 0) { this.out += dt; if (this.out >= CARD_OUT) this.close(); }
     else if (!this.pinned && this.age >= CARD_LIFE) this.out = 0;
-    if (this.index >= 0 && this.portrait) this.drawn = this.portrait.frame(dt) || this.drawn;
+    if (this.index >= 0 && this.demo && this.portrait) this.drawn = this.portrait.frame(dt) || this.drawn;
   }
 
-  /** The card is gone: its portrait is released (a later claim builds a new one, ahead of its card). */
-  private close() {
-    this.index = -1; this.drawn = false;
-    if (!this.queue.length) this.release();
-  }
+  /** The card is gone (the portrait stays, warm, for the next one). */
+  private close() { this.index = -1; this.drawn = false; this.demo = false; }
 
   private show(i: number, pinned: boolean) {
     this.index = i; this.age = 0; this.out = -1; this.pinned = pinned; this.drawn = false;
-    this.portrait?.play(ABILITY_ORDER[i]);
+    // The review flag's card plays the demo as soon as the model is in; a card in play only if it was warm.
+    this.demo = !!this.portrait && !this.portrait.failed && (pinned || this.portrait.warmed);
+    if (this.demo) this.portrait!.play(ABILITY_ORDER[i]);
     const id = ABILITY_ORDER[i];
     let view: AbilityView | undefined;
     for (const a of this.views ?? []) if (a.id === id) view = a;

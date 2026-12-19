@@ -13,6 +13,7 @@ import { InkVfx } from '../render/vfx';
 export const PORTRAIT_W = 246, PORTRAIT_H = 216;
 /** Loop lengths per power (seconds). */
 export const PORTRAIT_LOOP: Record<AbilityId, number> = { berserk: 3.4, fire: 3.0, phase: 3.6 };
+const REHEARSAL: readonly AbilityId[] = ['berserk', 'fire', 'phase'];
 
 const ME = 1;
 const hero = (): CharacterView => ({
@@ -53,28 +54,75 @@ export class Portrait {
     this.camera.position.set(4.3, 1.75, 5.4); this.camera.lookAt(0.7, 0.9, 0);
     this.cast.init(this.scene); this.vfx.init(this.scene, this.camera);
     this.cast.attach(this.bus, () => this.time); this.vfx.attach(this.bus, () => this.time);
-    void this.cast.ready?.then(() => {
+    const ready = this.cast.ready;
+    if (!ready) { this.failed = true; return; }
+    ready.then(() => {
+      if (this.failed) return;
       // First sync a player before any event (the renderer needs the actor to exist to take its events).
-      this.cast.sync(this.views, 0, this.time); this.ready = true;
-    });
+      try { this.cast.sync(this.views, 0, this.time); this.ready = true; } catch { this.failed = true; }
+    }, () => { this.failed = true; }); // the model could not load: the card goes on without its demo
   }
+  /** The model failed to load (or the portrait broke): it will never draw; the card shows its text and seal. */
+  failed = false;
 
-  /** Spreads the GPU's first-use cost over the frames after a claim, before any card shows: once the model is in, one
-   *  frame compiles the shaders, the next renders a first frame. True once warm. */
+  /** Spreads the GPU's first-use cost over idle steps after startup, long before any card: once the model is in, one
+   *  step starts a parallel compile of every material, then each step plays a tenth of a second of each demo in turn
+   *  (so every pipeline its effects use is built here, not in a card's frames), and a last step lets the ink settle.
+   *  True once warm. */
   warmed = false;
   private warmStage = 0;
+  private rehearsing = 0;
+  private rehearsed = 0;
   warmUp(): boolean {
-    if (this.warmed || !this.ready) return this.warmed;
-    if (this.warmStage === 0) { this.renderer.compile(this.scene, this.camera); this.warmStage = 1; return false; }
-    this.renderer.render(this.scene, this.camera); this.warmed = true;
-    return true;
+    if (this.warmed || !this.ready || this.failed) return this.warmed;
+    try {
+      if (this.warmStage === 0) {
+        this.warmStage = 1;
+        this.compileAll().then(() => { this.warmStage = 2; }, () => { this.warmStage = 2; });
+        return false;
+      }
+      if (this.warmStage === 1) return false; // the driver is still compiling, off the main thread where it can
+      if (this.rehearsing < REHEARSAL.length) {
+        const id = REHEARSAL[this.rehearsing];
+        if (this.id !== id) { this.play(id); this.rehearsed = 0; }
+        this.frame(0.1); this.rehearsed += 0.1;
+        if (this.rehearsed >= PORTRAIT_LOOP[id]) this.rehearsing++;
+        return false;
+      }
+      // Let the rehearsal's ink run out (no render), so a card's first frame starts clean.
+      this.id = null; reset(this.view);
+      for (let i = 0; i < 25; i++) { this.time += 0.1; this.cast.sync(this.views, 0.1, this.time); this.vfx.update(0.1, this.views, this.time, this.noBolts); }
+      this.warmed = true;
+    } catch { this.failed = true; }
+    return this.warmed;
+  }
+  /** Compiles every material in the portrait's scene, the ink batches hidden while empty included (three skips
+   *  invisible objects), and uploads their textures, so a card's first frames compile nothing. */
+  private compileAll(): Promise<unknown> {
+    const hidden: T.Object3D[] = [];
+    this.scene.traverse(o => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+    let done: Promise<unknown> = Promise.resolve();
+    try {
+      // compileAsync builds the programs now and resolves once the driver has finished them (in parallel where the
+      // driver can), so making the hidden batches visible only for this call is enough.
+      done = this.renderer.compileAsync(this.scene, this.camera);
+      this.scene.traverse(o => {
+        const m = (o as T.Mesh).material;
+        for (const mat of Array.isArray(m) ? m : m ? [m] : []) {
+          for (const v of Object.values(mat as unknown as Record<string, unknown>)) if (v instanceof T.Texture) this.renderer.initTexture(v);
+          const u = (mat as T.ShaderMaterial).uniforms;
+          if (u) for (const k in u) if (u[k].value instanceof T.Texture) this.renderer.initTexture(u[k].value);
+        }
+      });
+    } finally { for (const o of hidden) o.visible = false; }
+    return done;
   }
   /** Start (or restart) a power's loop. */
   play(id: AbilityId) { this.id = id; this.t = 0; this.fired = -1; this.edges = 0; this.bolts = this.noBolts; }
 
   /** Advance and render one frame; false while the model is still loading. */
   frame(dt: number): boolean {
-    if (!this.ready || !this.id) return false;
+    if (!this.ready || !this.id || this.failed) return false;
     dt = Math.min(Math.max(dt, 0), 0.1);
     this.time += dt; this.t += dt;
     const loop = PORTRAIT_LOOP[this.id];

@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import type { AbilityView, CharacterView, GameEvents, HudView } from '../core/contract';
 import { EventBus } from '../core/events';
 import { v3 } from '../core/math';
-import { CARD_CALM, CARD_LIFE, PowerCard, cardLines } from './powercard';
+import { CARD_CALM, PORTRAIT_WAIT, CARD_LIFE, PowerCard, cardLines } from './powercard';
 
 const skills = (...won: boolean[]): AbilityView[] =>
   (['berserk', 'fire', 'phase'] as const).map((id, i) => ({ id, unlocked: won[i], cooldown: 0, cooldownMax: 30, ...(id === 'fire' ? { charges: 4, chargesMax: 4 } : {}) }));
@@ -99,22 +99,44 @@ it('waits for the NEW ABILITY announcement, and steps aside when combat resumes,
   run(CARD_CALM + 0.2); expect(card.index).toBe(0); // back, it had little time on screen
 });
 
-it('warms its portrait before showing it, and releases it on close, reset and disposal', () => {
+type Fake = { warmed: boolean; failed: boolean; steps: number; disposed: number; played: number; canvas: object;
+  warmUp(): boolean; play(): void; frame(): boolean; dispose(): void };
+const fake = (fails = false): Fake => ({ warmed: false, failed: false, steps: 0, disposed: 0, played: 0, canvas: {},
+  warmUp() { if (fails) { this.failed = true; return false; } this.steps++; if (this.steps >= 2) this.warmed = true; return this.warmed; },
+  play() { this.played++; }, frame() { return !this.failed; }, dispose() { this.disposed++; } });
+
+it('builds one portrait for the session while idle (never in the bell frame), reuses it, and releases it only on disposal', () => {
   const { card, view, run, bus } = setup(false, false, false);
-  const made: { warmed: boolean; warmUp: () => boolean; play: () => void; frame: () => boolean; dispose: () => void; disposed: number; canvas: object }[] = [];
-  card.makePortrait = () => {
-    const p = { warmed: false, steps: 0, disposed: 0, canvas: {},
-      warmUp() { this.steps++; if (this.steps >= 3) this.warmed = true; return this.warmed; },
-      play() {}, frame() { return true; }, dispose() { this.disposed++; } };
-    made.push(p); return p as never;
-  };
-  run(0.2); view.abilities = skills(true, false, false);
-  run(0.05); expect(made.length).toBe(1); // built on the claim
-  run(CARD_CALM + 0.3); expect(card.index).toBe(0); expect(made[0].warmed).toBe(true);
-  run(CARD_LIFE + 1); expect(card.index).toBe(-1); expect(made[0].disposed).toBe(1); // closed: released
-  view.abilities = skills(true, false, false).map((a, i) => i === 1 ? { ...a, unlocked: false } : a); run(0.1);
-  view.abilities = skills(true, true, false); run(0.1); expect(made.length).toBe(2);
-  bus.emit('runEnd', {} as never); expect(made[1].disposed).toBe(1); // reset: released
-  card.force('phase'); expect(made.length).toBe(3);
-  card.dispose(); expect(made[2].disposed).toBe(1); // the HUD going: released
+  const made: Fake[] = [], steps: (() => void)[] = [];
+  card.makePortrait = () => { const p = fake(); made.push(p); return p as never; };
+  card.schedule = step => { steps.push(step); };
+  const idle = () => { while (steps.length) steps.shift()!(); };
+  run(0.05); expect(made.length).toBe(0); // scheduled, not built inside the frame
+  idle(); expect(made.length).toBe(1);
+  for (let i = 0; i < 4; i++) { run(0.05); idle(); }
+  expect(made[0].warmed).toBe(true);
+  // The bell: the claim frame builds nothing and runs no portrait step.
+  view.abilities = skills(true, false, false); run(0.05);
+  expect(steps.length).toBe(0); expect(made.length).toBe(1);
+  run(CARD_CALM + 0.3); expect(card.index).toBe(0); expect(made[0].played).toBe(1);
+  run(CARD_LIFE + 1); expect(card.index).toBe(-1); expect(made[0].disposed).toBe(0); // kept for the next card
+  view.abilities = skills(true, true, false); run(CARD_CALM + 0.3);
+  expect(card.index).toBe(1); expect(made.length).toBe(1); expect(made[0].played).toBe(2); // the same portrait
+  bus.emit('runEnd', {} as never); expect(made[0].disposed).toBe(0); // reset keeps it
+  card.dispose(); expect(made[0].disposed).toBe(1); // the HUD going: released
+});
+
+it('shows the text-and-seal card when the portrait fails to load, or is still warming after the bounded wait', () => {
+  for (const fails of [true, false]) {
+    const { card, view, run } = setup(false, false, false);
+    const p = fake(fails);
+    if (!fails) p.warmUp = () => false; // stuck warming (its model never arrives)
+    card.makePortrait = () => p as never;
+    card.schedule = step => step();
+    run(0.2); view.abilities = skills(true, false, false);
+    run(CARD_CALM + 0.1);
+    if (fails) expect(card.index).toBe(0); // failed: no wait at all
+    else { expect(card.index).toBe(-1); run(PORTRAIT_WAIT); expect(card.index).toBe(0); }
+    expect(p.played).toBe(0); // no demo, the seal stands in
+  }
 });
