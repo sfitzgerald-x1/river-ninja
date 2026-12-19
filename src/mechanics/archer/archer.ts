@@ -89,6 +89,11 @@ export const ARCHER_AI = {
    *  when he steps inside is dropped, as with the hold. The archers harass the approach, a player who breaks off or
    *  runs, and cover the posts; the duel itself is the King's. */
   fortDuelRadius: 8,
+  /** FORT DUEL RADIUS's height band (m): the player is "in the duel" only with his feet within this of the boss's feet —
+   *  the Bandit King's leap cap (KING_AI.leapMaxRise 3.5 in the bandit's king.ts; kept here, not imported across
+   *  classes, until it moves to shared). A player perched above (a post's climbing route, a wall-walk) is out of the
+   *  King's reach, and the archers shoot him. */
+  fortDuelHeight: 3.5,
   alertFlourish: 0.4, // s 'alerted' before acting (as the phantom)
   patrolPause: 1.5,
   suspiciousPause: 0.6,
@@ -2003,7 +2008,8 @@ export class ArcherActor implements EnemyActor {
   }
 
   /** FORT DUEL RADIUS: is the player within ARCHER_AI.fortDuelRadius (in plan) of the body of this archer's fort's
-   *  ENGAGED boss? (No fortId, no player, the boss not in his fight: false.) */
+   *  ENGAGED boss, his feet within ARCHER_AI.fortDuelHeight of the boss's feet (on the King's level)? (No fortId, no
+   *  player, the boss not in his fight: false.) */
   private inBossDuel(ctx: SimContext): boolean {
     const pl = ctx.player;
     if (this.fortId === undefined || !pl || !pl.alive() || ARCHER_AI.fortDuelRadius <= 0) return false;
@@ -2012,7 +2018,7 @@ export class ArcherActor implements EnemyActor {
       const b = a.bounds();
       const dx = Math.max(b.min.x - pl.pos.x, 0, pl.pos.x - b.max.x);
       const dz = Math.max(b.min.z - pl.pos.z, 0, pl.pos.z - b.max.z);
-      if (dx * dx + dz * dz < ARCHER_AI.fortDuelRadius * ARCHER_AI.fortDuelRadius) return true;
+      if (dx * dx + dz * dz < ARCHER_AI.fortDuelRadius * ARCHER_AI.fortDuelRadius && Math.abs(pl.pos.y - a.pos.y) <= ARCHER_AI.fortDuelHeight + 1e-9) return true;
     }
     return false;
   }
@@ -2077,6 +2083,11 @@ export class ArcherActor implements EnemyActor {
       let keep: ArcherActor | null = null;
       for (const m of v.members) if (m.alive() && m.shot === 'draw' && (!keep || m.drawAt < keep.drawAt)) keep = m;
       for (const m of v.members) if (m !== keep && m.alive() && m.shot === 'draw') m.abortShot('volley');
+      // HIS WHOLE FORT KNOWS (the lead's ruling): every living post archer of the fort is alerted to the player's
+      // position, as if it had heard the fight — it still needs its own line to draw, loses him normally, and calms down
+      // by its ordinary timers after he falls or disengages
+      const pl = ctx.player;
+      if (pl && pl.alive()) for (const m of v.members) if (m.alive() && m.aware !== 'alert') m.notice(ctx, { ...pl.pos }, 'boss');
     } else {
       v.lastAt = -Infinity;
       v.lastBy = null;
