@@ -27,10 +27,8 @@ for(const action of ['sprint','landing'] as const)it(`player ${action} behind ar
  }
  console.log('PLAYER NOISE',JSON.stringify({action,noticed,heard,first}));expect(noticed).toBeGreaterThanOrEqual(0);expect(heard).toBe(true);expect(first).toBe(null);
 });
-// SKIPPED on main ≥ #237: the BLADE's own canSleep (E-SLEEP, on main) stays true beside a FRESH body of its squad-mate, so a
-// dormant blade never discovers it (full rate: 'body' at 0.00 s, alert 1.05 s; activation: none in 600 ticks) — a blade-side
-// gap (enemies coder), not the archer's; un-skip when the blade keeps itself awake for an undiscovered body of its group
-it.skip('body discovered by a squad-mate wakes sleeping archer and matches full-rate',()=>{
+// (un-skipped: the blade keeps itself awake for an unseen fresh body of its group — the blade's E-SLEEP fix on main)
+it('body discovered by a squad-mate wakes sleeping archer and matches full-rate',()=>{
  const {act,full,both}=pairs([archerSpawn(1301,at(0,0,0),0),bladeSpawn(1400,at(3,0,0),0),bladeSpawn(1401,at(3,0,2),0)]);
  for(const w of both)deliverHit(w.ctx(),w.enemies[2],makeHit(w.player,w.enemies[2],{kind:'assassination',damage:999,knockback:0}));
  let first:any=null;for(let i=0;i<600;i++){act.step();full.step();if(!first&&physical(act.archers[0])!==physical(full.archers[0]))first={tick:i,act:snap(act.archers[0]),full:snap(full.archers[0])};}

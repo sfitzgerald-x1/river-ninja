@@ -87,6 +87,7 @@ class ActorInk {
       offBeat &&
       quiet &&
       this.lastAnim === v.anim &&
+      (!this.omen || !!v.armourCracked === this.rig.guard!.cracked) &&
       straight &&
       (!planted || this.root.position.equals(v.pos)) &&
       this.pending + this.clothDebt + dt <= 0.067 &&
@@ -170,6 +171,8 @@ class ActorInk {
     );
     if (variant === 'shogun' && armoured) {
       const omen = { value: (this.omen = new T.Vector3()) };
+      const fractureTime = { value: -1 };
+      this.coats[0].uniforms.fractureTime = this.coats[1].uniforms.fractureTime = fractureTime;
       for (const m of [this.coats[0], this.coats[1], this.scarf.mesh.material]) {
         m.defines.TEMPLE = 1;
         m.uniforms.omen = omen;
@@ -275,7 +278,8 @@ class ActorInk {
     this.pelt?.update(this.rig, v, dt, time, clothDt);
     this.root.position.copy(origin);
     this.root.rotation.y = this.rig.yaw;
-    const solid = fallen ? 1 : v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
+    // Finisher protection covers the entire cut, not a dodge or a hit flash.
+    const solid = fallen || v.anim === 'finisher' ? 1 : v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
     this.wash.fade.value = solid + (1 - solid) * this.wash.ghost.value;
     this.wash.charge.value =
       v.anim === 'chargeWindup'
@@ -290,6 +294,7 @@ class ActorInk {
       // effects on its first frame, including from mid-flight or mid-cut.
       const alive = v.anim !== 'dead';
       const rage = alive && (v.enragedT ?? 0) > 0;
+      this.coats[0].uniforms.fractureTime.value = this.rig.guard!.fractureTime;
       this.omen.set(time, alive ? 0.8 + 0.2 * this.rig.guard!.breath : 0, rage ? 1 : 0);
       if (v.castPhase) {
         const t = v.castT ?? 0;
@@ -510,6 +515,17 @@ export class InkCharacterRenderer implements CharacterRenderer {
       }
       actor.seen = this.stamp;
       if (actor.hearth) this.light(actor.hearth, v);
+      // Aim at the displayed opener, not the standing height restored on
+      // the kill tick. The receiver remembers it regardless of sync order.
+      if (v.anim === 'finisher') {
+        actor.rig.lowCut = false;
+        for (let j = 0; j < views.length; j++) {
+          const target = views[j];
+          if (target.anim !== 'finished') continue;
+          actor.rig.lowCut = this.actors.get(target.id)?.rig.downed ?? false;
+          break;
+        }
+      }
       actor.rig.groundSampler = this.sample;
       const every = actor.cadence(v, player);
       actor.sync(v, dt, time, (this.lodFrame + v.id) % every !== 0);

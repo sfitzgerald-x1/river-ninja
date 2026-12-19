@@ -68,6 +68,8 @@ const actions: Partial<Record<AnimState, string>> = {
   chargeSpin: 'Sword_Heavy_A',
   throw: 'OverhandThrow',
   assassinate: 'Sword_Regular_C',
+  finisher: 'Sword_Idle',
+  finished: 'Death01',
   sweep: 'Sword_Heavy_A',
   slam: 'Sword_GroundPound',
   thrust: 'Sword_Dash',
@@ -121,6 +123,7 @@ const armed = new Set<AnimState>([
   'chargeWindup',
   'chargeSpin',
   'assassinate',
+  'finisher',
   'dropAttack',
   'dropLand',
   'windup',
@@ -142,6 +145,22 @@ const gait: Record<string, number> = {
   WallRun_R_Loop: 9.24,
 };
 const up = new T.Vector3(0, 1, 0);
+const stepKeys = [
+  'anim',
+  'animTime',
+  'animProgress',
+  'yaw',
+  'telegraph',
+  'attackPhase',
+  'comboIndex',
+  'footwork',
+  'footworkT',
+  'armourCracked',
+  'stance',
+  'lookYaw',
+  'grounded',
+  'castT',
+] as const;
 
 /** One independent mixer per cloned UAL skeleton. Bones live in actor space;
  * the root scene transform is applied only once, by the renderer. */
@@ -162,6 +181,21 @@ export class Rig {
   private upper?: UpperBlend;
   private sliding = false;
   private trim = 1;
+  private executed = false;
+  private opener = -1;
+  private prone = false;
+  private openingPosition = new T.Vector3();
+  private openingBank = new T.Quaternion();
+  private openingYaw = 0;
+  lowCut = false;
+  // A sweep may still be in the standing part of its tumble. Judge by
+  // the displayed height, not the restored capsule or the opener's name.
+  get downed() {
+    return this.executed ? this.prone : !!this.active && this.parts.hood.matrixWorld.elements[13] < 0.82;
+  }
+  get linkedSwipe() {
+    return this.upper?.linkedSwipe;
+  }
   private trimFrom = 1;
   private trimFade = 1;
   // Blend from the last displayed local pose, including any unfinished fade.
@@ -377,6 +411,8 @@ export class Rig {
   }
   private choose(v: CharacterView, right: boolean) {
     const a = v.anim;
+    // Even the Heavy must bypass his usual idle base on the kill tick.
+    if (a === 'finished') return actions.finished!;
     if (this.fall?.active) return this.fall.clip;
     if (this.guard?.active || (this.guard?.planting && a === 'windup' && v.telegraph === 'slam')) return 'Idle_Loop';
     if (
@@ -514,8 +550,15 @@ export class Rig {
     } else this.flight = this.landing = 0;
     if (this.fall?.active) seconds = this.fall.seconds;
     else if (this.guard?.active) seconds = 0;
-    else if (stroke(a)) seconds = 0.15;
-    else if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
+    else if (stroke(a) || a === 'finisher') seconds = 0.15;
+    else if (this.executed) {
+      // Death01 spends its first 700 ms standing. Reach the floor on
+      // the cut, not after the hold; a swept target never visits that pose.
+      const t = v.animTime;
+      if (a === 'dead') seconds = 1.23 + t;
+      else if (this.prone) seconds = 1.1 + 0.13 * smoothstep(0.23, 0.6, t);
+      else seconds = 0.52 + 0.25 * smoothstep(0.18, 0.34, t) + 0.46 * smoothstep(0.27, 0.6, t);
+    } else if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
     // The silks supply the breathing motion. Stay on the held shoulder
     // frame across charge resets so the VFX palm does not drift with IK.
     else if (this.silks && name === 'Idle_Loop' && !v.grounded) seconds = 1.35 * 0.77;
@@ -569,7 +612,7 @@ export class Rig {
     const changed = this.active?.getClip() !== clip;
     if (changed || this.blended) {
       for (const { bone, from, pos, raw, rawPos } of this.blend) {
-        if (changed && !this.fall?.active) {
+        if (changed && !this.fall?.active && !this.executed) {
           from.copy(bone.quaternion);
           pos.copy(bone.position);
         }
@@ -602,12 +645,21 @@ export class Rig {
     const leavingSlide = this.sliding && a !== 'slide' && a !== 'slideAttack';
     if (!leavingSlide && (!this.motion?.continuing || this.motion.dodgeFraction(p) > 0)) {
       // Road standUp holds progress at zero: rise from the actual crouch over the tell.
-      const advance = dt / (this.ambushRise ? 0.46 : this.motion?.rolling ? 0.037 : timed.has(a) ? 0.058 : 0.115);
+      // Combat already accelerates animTime and progress. Only the mixer's
+      // real-time draw needs the rate; never multiply the sampled arc again.
+      const swingDt = v.attackPhase || a === 'swipe' || a === 'airSwipe' ? dt * (v.attackRate ?? 1) : dt;
+      const advance = swingDt / (this.ambushRise ? 0.46 : this.motion?.rolling ? 0.037 : timed.has(a) ? 0.058 : 0.115);
       this.fade = Math.min(1, this.fade + (this.upper?.clipStep(advance) ?? advance));
     }
     // A delayed render may sample the action for the first time at impact.
     if (a === 'swipe' || a === 'airSwipe' || a === 'dropAttack') this.fade = Math.max(this.fade, Math.min(1, p / 0.16));
     if (this.fall?.active) this.fade = this.fall.weight;
+    if (this.executed) {
+      this.fade =
+        a === 'dead' || this.opener < 0
+          ? 1
+          : smoothstep(Math.max(this.opener, this.prone ? 0.2 : 0.04), this.prone ? 0.53 : 0.34, v.animTime);
+    }
     const act = this.active!;
     act.time =
       name.endsWith('_Loop') || (name === 'Sword_Idle' && a !== 'alerted')
@@ -854,6 +906,88 @@ export class Rig {
         .addScaledVector(this.wallAxis.set(0, -0.06, 0.43), drive),
     );
   }
+  // Combat faces both roots. The lunge is already in the published position;
+  // load over the back foot, cut through centre and recoil over the front knee.
+  private execution(v: CharacterView) {
+    if (v.anim === 'finisher') {
+      const p = v.animProgress;
+      const load = smoothstep(0, 0.19, p);
+      const pass = smoothstep(0.2, 0.58, p);
+      const drive = load * (1 - smoothstep(0.59, 1, p));
+      const through = Math.sin(Math.PI * pass);
+      this.tilt(drive * 0.19 + through * (this.lowCut ? 0.71 : 0.33), -drive * 0.18);
+      this.nodes.spine_01.rotateY((pass - 0.5) * 1.45 * drive);
+      this.scene.position.y -= 0.16 * drive - 0.05 * pass * drive;
+      this.scene.position.z += 0.27 * through;
+    } else {
+      // The dead receiver's progress covers its *whole* corpse lifetime.
+      // Its own animTime starts at the same hit as the player's 600 ms cut.
+      const t = v.animTime;
+      if (this.fade < 1) {
+        this.scene.position.lerp(this.openingPosition, 1 - this.fade);
+        this.scene.quaternion.slerp(this.openingBank, 1 - this.fade);
+        this.yaw += angleDiff(this.yaw, this.openingYaw) * (1 - this.fade);
+      }
+      const impact = smoothstep(0.235, 0.31, t) * (1 - smoothstep(0.31, 0.44, t));
+      if (this.prone) {
+        this.scene.position.y += 0.07 * impact;
+        this.nodes.spine_01.rotateZ(0.21 * impact);
+        return;
+      }
+      const flinch = 0.45 * impact;
+      const ready = smoothstep(0.04, 0.17, t) * (1 - smoothstep(0.23, 0.38, t));
+      this.tilt(0.31 * ready - 0.95 * flinch, -0.28 * flinch);
+      this.nodes.spine_01.rotateZ((this.variant === 'bandit' ? -1 : 1) * 0.43 * flinch);
+      this.scene.position.y -= (this.variant === 'heavy' ? 0.12 : 0.065) * ready;
+      this.scene.position.z += 0.11 * ready;
+    }
+  }
+
+  private fold(v: CharacterView) {
+    const t = v.animTime;
+    const open = smoothstep(0.16, 0.3, t);
+    const drop = smoothstep(0.31, 0.45, t);
+    const heavy = this.variant === 'heavy';
+    const bandit = this.variant === 'bandit';
+    const bow = this.variant === 'archer';
+    if (this.prone) return;
+    const enter = smoothstep(0.04, 0.18, t) * (1 - smoothstep(0.33, 0.45, t));
+    for (let i = 0; enter && i < 2; i++) {
+      const side = i ? 1 : -1;
+      const ankle = i ? this.nodes.foot_l : this.nodes.foot_r;
+      this.point.setFromMatrixPosition(ankle.matrixWorld);
+      if (v.grounded) {
+        this.point.lerp(this.diff.set(side * (heavy ? 0.25 : 0.18), heavy ? 0.11 : 0.09, side * 0.15 - 0.1), enter);
+        this.contacts.solve(ankle, this.point, false, this.wallAxis.set(side * 0.48, 0, 1));
+      }
+      const hand = i ? this.parts.handL : this.parts.handR;
+      const flare = open * (1 - drop);
+      const lift = bow && i ? 0.23 : bandit && !i ? 0.34 : 0;
+      this.point
+        .setFromMatrixPosition(hand.matrixWorld)
+        .lerp(
+          this.diff.set(
+            side * (0.22 + (heavy ? 0.72 : 0.5) * flare + (bow && i ? 0.23 : 0)),
+            (heavy ? 1.11 : 0.99) + (0.27 + lift) * flare - 0.54 * drop,
+            0.32 - 0.59 * flare + 0.12 * drop,
+          ),
+          enter,
+        );
+      this.contacts.solve(hand, this.point, false, this.wallAxis.set(side, -0.43, -0.48));
+    }
+    if (heavy || bandit) {
+      const hand = this.point.setFromMatrixPosition(this.parts.handR.matrixWorld);
+      // The guard is spent: swing steel out of the gap between the actors
+      // instead of pointing it at the player's head during the approach.
+      const dir = this.diff.set(-0.62, -0.51 + 0.58 * open - 0.46 * drop, -0.75).normalize();
+      const k = (heavy ? 1.05 : 0.72) * (1 - smoothstep(0.45, 0.58, t));
+      this.parts.sword.matrixWorld.compose(
+        hand.addScaledVector(dir, 0.059 * k),
+        this.rotation.setFromUnitVectors(this.wallAxis.set(0, 0, 1), dir),
+        this.diff.setScalar(k),
+      );
+    }
+  }
   // Reverse grip: drive the tip first and unfold into a low three-quarter
   // guard on the way back up. The same final dive pose starts both recoveries.
   private plunge(v: CharacterView) {
@@ -938,20 +1072,43 @@ export class Rig {
   swipe(e: GameEvents['swipe']) {
     if (this.variant === 'shogun') this.swipeCue = e;
   }
+  // The game rebuilds views even while paused. Keep the last fitted pose
+  // intact: restoring the mixer alone would discard the landing, pivot and
+  // grip constraints. Compare values (POCs can also mutate a view in place).
+  private stepSample?: CharacterView[(typeof stepKeys)[number]][];
+  private heldStep(v: CharacterView, dt: number) {
+    const sample = (this.stepSample ??= []);
+    let held = dt === 0 && !this.swipeCue;
+    for (let i = 0; i < stepKeys.length; i++) {
+      const value = v[stepKeys[i]];
+      if (held && sample[i] !== value) held = false;
+      sample[i] = value;
+    }
+    return held;
+  }
   pose(view: CharacterView, dt: number, clothDt = dt, time?: number) {
     const v = this.abilities?.base(view) ?? view;
+    if ((this.variant === 'shogun' || this.king) && this.heldStep(v, dt)) return;
     // A repeated hit-stop sample must not spend another frame of catch-up.
     if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
     // Snapshot *before* undoing the previous frame's IK, parkour bank,
     // weapon overlay and contact offsets. Reuse the mixer's fade buffers.
-    if (this.fall && v.anim === 'dead' && !this.fall.active && this.active) {
-      this.fall.capture(this, v.animTime);
+    if (v.armourCracked) this.templeCuts?.catchTransfer(v, this, this.nodes.spine_01, this.nodes.Head);
+    const opening = v.anim === 'finished' && !this.executed;
+    if (opening) {
+      this.opener = this.active && v.animTime < 0.18 ? v.animTime : -1;
+      this.prone = this.opener >= 0 && this.downed;
+      this.openingPosition.copy(this.scene.position);
+      this.openingBank.copy(this.scene.quaternion);
+      this.openingYaw = this.yaw;
+    }
+    if (opening || (this.fall && v.anim === 'dead' && !this.fall.active && this.active)) {
+      this.fall?.capture(this, v.animTime);
       for (const { bone, from, pos } of this.blend) {
         from.copy(bone.quaternion);
         pos.copy(bone.position);
       }
     }
-    this.abilities?.restore(this);
     this.upper?.begin(v, this, dt);
     this.contacts.restore();
     this.heavy?.restore();
@@ -1007,8 +1164,9 @@ export class Rig {
     if (this.ground || this.guard) this.scene.quaternion.identity();
     // Scale armour, IK and hurt envelope, not the length of the sword.
     if (this.variant === 'shogun') this.scale = 0.975 * masterScale(v);
-    this.guard?.update(v, dt, this.scale);
+    this.guard?.update(v, dt, this.scale, time);
     this.scene.scale.setScalar(this.scale);
+    if (a !== 'dead') this.executed = a === 'finished';
     this.animate(v, dt, right);
     const swept = a === 'knockdown' || a === 'getUp' || a === 'launched';
     const technique = stroke(a);
@@ -1024,10 +1182,12 @@ export class Rig {
         a === 'rush' ||
         a === 'shadowStep') &&
       a !== 'dead' &&
+      a !== 'finished' &&
       a !== 'assassinated' &&
       !(a === 'windup' && v.telegraph === 'throw' && !this.king);
-    const momentumCut = technique || a === 'sprintAttack' || a === 'slideAttack';
-    if ((this.boss && a === 'alerted') || a === 'berserk') this.roar(v.animProgress);
+    const momentumCut = technique || a === 'sprintAttack' || a === 'slideAttack' || a === 'finisher';
+    // The cracked master's roar stays over its planted, two-handed guard.
+    if ((this.boss && a === 'alerted' && !v.armourCracked) || a === 'berserk') this.roar(v.animProgress);
     // The displayed swing carries through the first recoil sample via
     // UpperBlend. Catch the blade over the shoulder, then lower it again.
     const kick = a === 'recoil' ? 1 - smoothstep(0.4, 1, v.animProgress) : 0;
@@ -1040,6 +1200,12 @@ export class Rig {
     if (a === 'swim') this.tilt(-0.13 * this.fade, 0.06 * this.fade);
     this.scene.position.set(0, this.boss ? 0.035 : 0, 0).add(this.contacts.offset);
     if (v.grounded) this.scene.position.y -= this.contacts.sink;
+    if (a === 'finisher' || a === 'finished') this.execution(v);
+    else if (v.wounded && a === 'idle' && v.kind === 'ninja') {
+      const sag = 0.16 * this.fade;
+      this.tilt(sag, -0.4 * sag);
+      this.nodes.spine_01.rotateZ(0.4 * sag);
+    }
     if (technique) {
       const p = v.animProgress,
         s = swing(v);
@@ -1206,15 +1372,18 @@ export class Rig {
       pivot.setPosition(this.diff.copy(wrist).applyMatrix4(pivot).negate().add(wrist));
       sword.premultiply(pivot);
     }
+    // The loose weapon follows the falling wrist, never the guard solver.
+    if (a === 'finished') this.fold(v);
     const fitting = swept && (a !== 'launched' || this.closing >= 0);
     if (v.ninjaClass === 'archer') {
       this.parts.sash.matrixWorld.makeScale(0, 0, 0);
       this.bow ??= new Bow();
       if (!fitting || !this.ground) this.bow.pose(v, this.parts);
     }
-    if (
+    if (a === 'finisher') (this.disciplines ??= new Disciplines()).finishCut(v, this, this.contacts);
+    else if (
       (this.boss && (this.variant || this.guard)) ||
-      this.variant === 'bandit' ||
+      (this.variant === 'bandit' && a !== 'finished') ||
       momentumCut ||
       a === 'berserk' ||
       a === 'rush' ||

@@ -42,7 +42,7 @@ import { deliverHit, EVADED, Health, makeHit, NO_HIT, poiseOf, type HitResultEx 
 import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type ShurikenSpec } from '../../shared/enemy';
 import { fireField, type FireSpec } from '../../shared/fire';
 import { bodyInHazardAt, restoreStep, snapStep } from '../shared/stepguard';
-import { armourMul, isThrownHit } from '../../shared/damage';
+import { armourMul, castBreakOf, isThrownHit } from '../../shared/damage';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInSphere, targetsInWedge, type Wedge } from '../../shared/hitbox';
 import { applyGravity, placeOnGround } from '../../shared/kinematics';
 import { canSee, stealthOf } from '../../shared/perception';
@@ -185,6 +185,15 @@ export const MASTER_AI = {
   attackGap: 0.25, // (the floor of the seeded gap; see `gap`)
   rushCooldown: 2.5,
   rushRecoverChained: 0.3, // phase 3: a rush that lands near the player flows into the chain
+  /** THE BLIND MASTER (the Lead's ruling on 15 s of Phase invisibility): after his first strike at the last known point
+   *  he HUNTS — every `gap` s a target-free action: a FIRE RING (his own cast and tell; one bolt per floor point of
+   *  `rings` round the last known point — 3 at 2.0 m and 7 at 5.0 m: one cast burns ≈ 91 % of the 7 m disk round it, two
+   *  ≈ 99 % — rotated `ringRotDeg` per cast; `ringCooldown` s; under the cover cap and the safe-path rule like every
+   *  patch of his) or, when a ring cannot be cast, a BLIND CHAIN (he walks `chainStep` m toward the centre of
+   *  the nearest unburnt `sectorDeg` sector of the outer ring and cuts toward it). He never reads the player's pose while
+   *  lost: his targets are functions of the last known point, his own position and his seeded rng. Any evidence (a hit
+   *  on the player, a thrown hit leaving him) ends the invisibility anyway. */
+  hunt: { gap: 1.0, rings: [{ r: 2.0, n: 3 }, { r: 5.0, n: 7 }] as const, ringRotDeg: 30, ringCooldown: 2.5, boltSpacing: 0.06, sectorDeg: 40, chainStep: 3, chainReach: 2.0, chainWalkMax: 4.5 },
   sidestepDist: 2.2, // (unscaled)
   boltDodgeCooldown: 4,
   boltSpeed: 17,
@@ -207,6 +216,16 @@ export const MASTER_AI = {
   roarRadius: 4.5,
   leashTime: 6,
   giveGround: 7, // m he keeps from a berserk player
+  /** (M1, the Lead's ruling on Berserk at double rate) inside giveGround of a Berserk player he breaks off at this fraction
+   *  of his run speed (was 0.55: a sprinting player stayed on him and the doubled rate traded freely into his neutral) */
+  giveGroundSpeed: 1,
+  /** the directions he tries, off straight away from the player (radians): the first that INCREASES his distance on
+   *  valid footing (no solid, drop or fire — his own included) inside his court; none → cornered */
+  giveGroundFan: [0, 0.5, -0.5, 1.0, -1.0, 1.4, -1.4] as readonly number[],
+  /** (M1 review) CORNERED: he takes ONE clear tangent (the side with more room) and holds it ≥ cornerHold s, re-picking
+   *  only after cornerBlock s blocked — no jitter between circling sides */
+  cornerHold: 0.5,
+  cornerBlock: 0.2,
   minHitSpacing: 0.25, // s: no two damaging hits on the player closer than this (any source)
   shadowStrikeWindow: 0.35, // s after the player stops being phased during which a hit is "the shadow strike"
 } as const;
@@ -255,6 +274,8 @@ export interface MasterDebug {
   counterHits: number;
   counterArmed: boolean;
   berserkAnswer: boolean;
+  /** (M1) giving ground from a Berserk player and no direction increases his distance */
+  cornered: boolean;
   lostPlayer: boolean;
   fireCoverage: number;
   firePatches: number;
@@ -266,6 +287,33 @@ export interface MasterDebug {
   cooldowns: { fire: number; rush: number; step: number };
   rushLine: { a: Vec3; b: Vec3 } | null;
   chainCut: number;
+}
+
+/**
+ * THE BLEEDING SHOGUN — his ink beads: the user's "two ink beads per fight as built" — the Bandit King's contract: two
+ * beads, one at 2/3 and one at 1/3 of his health, taken only in a BREAK THE PLAYER CAUSED, never at full health (the
+ * user ruled the four earned beads out and slow regeneration in, for boss fights). The switches are kept: the four-bead
+ * earned rule (B4u) was measured — decent 30/40, skilled 40/40, spam taking 0.00 beads a fight.
+ *  - count: beads per fight.
+ *  - minGap: s between two beads taken.
+ *  - thresholds: false = all `count` beads available from the fight's start; true = one more each time his health drops
+ *    below k / (count + 1).
+ *  - earned: a bead is on offer in a BREAK THE PLAYER CAUSED (a broken cast's fall and stun, a poise stagger) AND in his
+ *    recovery / exposed window after an attack of his that cost the player NO health (any drop in the player's health
+ *    between that attack's start and the next marks it); false = the breaks only.
+ *  - bank: 0 = on offer only inside that opening; > 0 = the earned bead stays on offer for this many s (one at a time).
+ * Always: at most ONE bead per opening; never at full health (combat only asks while the player is hurt).
+ */
+export const MASTER_BEADS = { count: 2, minGap: 8, thresholds: true, earned: false, bank: 0 } as const;
+
+/** Berserk as it is AT A HIT'S IMPACT: combat's own ability state (`hud().abilities`, Berserk's `active` seconds), not
+ *  `view().berserk` — the player publishes the view only after combat's update, so for a sword hit resolved inside that
+ *  update the view is one tick stale (false on the tick Berserk starts, true on the tick it ends). Falls back to the
+ *  view for a player without a HUD. */
+function berserkLive(p: Actor): boolean {
+  const h = (p as unknown as { hud?(): { abilities?: { id: string; active?: number }[] } }).hud?.();
+  if (h?.abilities) return (h.abilities.find((a) => a.id === 'berserk')?.active ?? 0) > 0;
+  return (p.view() as { berserk?: boolean }).berserk === true;
 }
 
 export class ShogunMaster implements BossActor {
@@ -325,6 +373,26 @@ export class ShogunMaster implements BossActor {
   /** (B) the velocity his VIEW publishes during a glide move (footwork, counter sidestep, bolt dodge): the displacement
    *  actually applied this tick ÷ dt — never fed back into physics (his `vel` stays 0 there); null: publish `vel`. */
   private pubVel: Vec3 | null = null;
+  // (the blind master) the hunt while the player is lost
+  private huntNext = 0;
+  private huntRingNext = 0;
+  private huntRot = 0;
+  private huntRings = 0;
+  private huntAims: Vec3[] | null = null;
+  private huntBurnt = new Set<number>();
+  private huntWalk: { to: Vec3; heading: number } | null = null;
+  private huntFor: Vec3 | null = null; // the last known point the current hunt is about
+  private huntMissed: Vec3[] = []; // ring points his fire may not burn (a kick column): the blind chain's targets
+  // (the blind master, review blocker 1) THE PLAYER AS HE KNOWS HIM. Every read of the player's position, velocity, yaw,
+  // view or bounds that DECIDES anything goes through `seenPlayer(ctx)`: while he has LOST the player it returns a snapshot
+  // frozen on the last tick he still had him (nothing extrapolated beyond what was already aimed), so a committed cast,
+  // the shadow step, a chain's stride and `guardBolts` never read the hidden pose. Physical contact — hit delivery, body
+  // clipping, a spot's overlap with the body — reads `bodyOf(ctx)`. A direct `ctx.player` is left only for identity and
+  // liveness (and in `refreshLost` / `perceive`, the source); `hunt.test` pins that by source.
+  private snap: { pos: Vec3; vel: Vec3; yaw: number; view: CharacterView; bounds: Box3 } | null = null;
+  private ghost: { snap: object; of: Actor; a: Actor } | null = null;
+  /** (test hook) reads through `seenPlayer`: the live player vs the frozen snapshot */
+  readonly seenReads = { live: 0, frozen: 0 };
   /** (B-RESUME.2) the player's alive → dead transition, seen on his own update: only a DEATH ends in a blink home */
   private playerWasAlive = true;
   private deathHome = false;
@@ -337,6 +405,12 @@ export class ShogunMaster implements BossActor {
   private launched: ProjectileLike[] = [];
   private phasedUntil = -Infinity; // a hit before this is the shadow strike (no poise)
   private berserk = false;
+  private cornered = false;
+  private cornerDir: number | null = null;
+  private cornerHoldUntil = 0;
+  private cornerBlocked = 0;
+  /** (test hook) M1 switched off — main's give-ground (0.55 × run speed, straight away) and no wind-up abandon */
+  static m1Off = false;
   private lastPlayerDamage = -Infinity;
 
   // attacks
@@ -410,6 +484,15 @@ export class ShogunMaster implements BossActor {
   private approachSide = 1;
   private noise = [0, 0, 0];
   private clock = 0;
+  // (B4u) his ink beads: see MASTER_BEADS
+  private beadsHeld: number = MASTER_BEADS.thresholds ? 0 : MASTER_BEADS.count;
+  private beadsTaken = 0;
+  private openingId = 0;
+  private beadOpening = -1;
+  private lastBeadAt = -Infinity;
+  private bankedAt = -Infinity;
+  private attackKind = '';
+  private attackHitPlayer = false;
   private vaultFrom: Vec3 | null = null; // (vault) where his last steering vault took off
   private vaultBlockUntil = -Infinity; // (vault) no steering vault before this (one just failed to carry him over)
   private boltNotices: { pos: Vec3; vel: Vec3 }[] = [];
@@ -465,6 +548,9 @@ export class ShogunMaster implements BossActor {
     return this.health.max;
   }
   awareness() {
+    // (the blind master) a lost player is not a gone one: he SEARCHES the whole time (still engaged — regeneration stays
+    // paused, the shared anyEngaged rule)
+    if (this.engaged && this.lost) return 'searching' as const;
     return this.engaged || this.state === 'waiting' ? ('alert' as const) : ('unaware' as const);
   }
   canBeAssassinatedBy(_attacker: Actor): boolean {
@@ -483,6 +569,19 @@ export class ShogunMaster implements BossActor {
     return this.fort?.id ?? -1;
   }
   private setState(s: State): void {
+    if (s !== this.state) {
+      // (B4u) an OPENING begins: a recovery, a break; a break the player caused — or the recovery after an attack of his
+      // that cost the player no health — EARNS a bead (banked when MASTER_BEADS.bank > 0)
+      if (s === 'recover' || s === 'stun' || s === 'stagger') {
+        this.openingId++;
+        if (MASTER_BEADS.bank > 0 && (s === 'stun' || s === 'stagger' || (MASTER_BEADS.earned && this.attackKind !== '' && !this.attackHitPlayer)) && this.clock - this.bankedAt > MASTER_BEADS.bank) this.bankedAt = this.clock;
+      }
+      // an ATTACK starts: its "did it cost the player health" flag resets
+      if (s.endsWith('Windup') || s === 'levitate' || s === 'stepVanish' || s === 'counterStep') {
+        this.attackHitPlayer = false;
+        this.attackKind = s;
+      }
+    }
     if (s !== 'foot') this.foot = null;
     if (s !== 'idle') {
       // a real action (a counter, a chain, a stagger…) ENDS a feint: no frame shows feint and a real tell together
@@ -514,6 +613,7 @@ export class ShogunMaster implements BossActor {
       counterHits: this.counterHits.length,
       counterArmed: this.counterAllowed(),
       berserkAnswer: this.berserk && this.engaged,
+      cornered: this.cornered,
       lostPlayer: this.lost,
       fireCoverage: fire && this.lastCtx ? fire.coverage(this.arenaRect(), 'enemy') : 0,
       firePatches: this.firePatches.length,
@@ -568,7 +668,8 @@ export class ShogunMaster implements BossActor {
   /** The shared safe return (ronin/blink.ts): a free point near `from` (default: where he last stood physical). */
   private safePoint(ctx: SimContext, from?: Vec3): Vec3 | null {
     const a = from ?? this.lastValid ?? this.post;
-    return safePointNear(ctx, this.blinker(a), a, handoffGapFor(ctx, MR));
+    const known = this.destBody(ctx);
+    return safePointNear(ctx, this.blinker(a), a, handoffGapFor(ctx, MR, known), known);
   }
   /** A step gone bad: cancelled; bodyless (limbo) until a safe point — at most 1 s, then the reset. */
   private enterLimbo(ctx: SimContext): void {
@@ -618,6 +719,7 @@ export class ShogunMaster implements BossActor {
     this.engaged = false;
     this.latched = false; // (job 3.7b) only the UNREACHABLE reset latches him (trackReach sets it after this)
     this.health.hp = this.health.max;
+    this.resetBeads(); // (B4u) a reset fight bleeds afresh
     this.phase = 1;
     this.roarsDue = 0;
     this.poise = M.poise;
@@ -651,6 +753,8 @@ export class ShogunMaster implements BossActor {
   }
   /** Encounter state a reset clears: exposure, cooldowns, queued follow-ups, the counter's history, perception timers. */
   private resetEncounterState(): void {
+    this.huntReset();
+    this.huntAims = null; // (review blocker 3) a ring's aims never survive the encounter (death, leash, retire)
     this.exposedT = 0;
     this.cooldown = 0.6;
     this.rushCd = 0;
@@ -732,11 +836,11 @@ export class ShogunMaster implements BossActor {
       return { applied: true, damage: r.damage, killed: true };
     }
     this.updatePhase(ctx);
-    // a levitation breaks on M.fire.breakShurikens (4) thrown hits — a shuriken counts 1, a DIRECT Fire
-    // ABILITY.fire.castBreakWeight (2), a splash or a burn tick none (the Empress's rule) — or at once on a drop attack
+    // a levitation breaks on M.fire.breakShurikens (4) of the hits' OWN cast-break weights (the shared castBreakOf: a
+    // shuriken 1, a DIRECT Fire 2 / 3 / 4 by its charge level, a splash or a burn tick 0 — the Empress's rule) — or at once
+    // on a drop attack
     if (levitating) {
-      if (hit.kind === 'shuriken') this.breakShurikens++;
-      else if (hit.kind === 'fire' && isThrownHit(hit) && (hit as { splash?: boolean }).splash !== true) this.breakShurikens += ABILITY.fire.castBreakWeight;
+      this.breakShurikens += castBreakOf(hit); // (B-FIRE) the hit's own weight: a level-3 Fire alone breaks it
       if (this.breakShurikens >= M.fire.breakShurikens || hit.kind === 'drop') {
         this.breakCast(ctx);
         return { applied: true, damage: r.damage, killed: false, staggered: true };
@@ -763,8 +867,11 @@ export class ShogunMaster implements BossActor {
     if (light && !staggered) {
       this.counterHits = this.counterHits.filter((t) => ctx.time - t <= M.counter.within + 1e-9);
       this.counterHits.push(ctx.time);
-      const berserkNow = ctx.player?.view().berserk === true; // the LIVE flag (it may have started this very step)
-      if (this.counterHits.length >= M.counter.lightHits && this.counterAllowed() && !this.berserk && !berserkNow) {
+      const pb = this.seenPlayer(ctx);
+      const berserkNow = !!pb && berserkLive(pb); // the LIVE state at impact (it may have started this very tick)
+      // (no counter into a Berserk: decided by the live state at impact alone — his perceived flag is a tick behind on the
+      // tick it ends)
+      if (this.counterHits.length >= M.counter.lightHits && this.counterAllowed() && !berserkNow) {
         this.counterHits = [];
         this.startCounter(ctx);
       }
@@ -793,7 +900,7 @@ export class ShogunMaster implements BossActor {
   /** UNREACHABLE time counts on EVERY step of the fight (a committed attack does not pause it): unreachableAfter → he
    *  cuts projectiles and casts; unreachableReset → the encounter resets — deferred only while a committed action ends. */
   private trackReach(ctx: SimContext): void {
-    const tp = ctx.player!.pos;
+    const tp = this.seenPlayer(ctx)!.pos;
     if (ctx.time - this.reachAt >= 0.15) {
       this.reachAt = ctx.time;
       this.reachCache = this.reachable(ctx, tp);
@@ -824,7 +931,7 @@ export class ShogunMaster implements BossActor {
    */
   private checkLatch(ctx: SimContext): void {
     if (!this.latched || this.engaged) return;
-    const p = ctx.player;
+    const p = this.seenPlayer(ctx);
     if (!p || !p.alive() || distXZ(p.pos, this.post) > M.leash) {
       this.latched = false;
       this.latchDwell = 0;
@@ -939,7 +1046,13 @@ export class ShogunMaster implements BossActor {
     if (!this.listening && this.alive()) {
       this.listening = true;
       // (the listeners read the CURRENT clock, never the registering step's context)
-      this.unlisten.push(ctx.events.on('playerDamaged', (e) => e.amount > 0 && (this.lastPlayerDamage = this.clock)));
+      this.unlisten.push(
+        ctx.events.on('playerDamaged', (e) => {
+          if (e.amount <= 0) return;
+          this.lastPlayerDamage = this.clock;
+          this.attackHitPlayer = true; // (B4u) his current attack cost the player health: its recovery offers no bead
+        }),
+      );
       // (footwork) the player's swing as COMBAT publishes it on its first frame: real radius / arc / aim, its stroke
       // (style / kind) and the riposte flag — what the reactive step reads (handled on his own update)
       this.unlisten.push(ctx.events.on('swipe', (e) => e.ownerId === ctx.player?.id && (this.swingSeen = e as SwingSeen)));
@@ -956,6 +1069,7 @@ export class ShogunMaster implements BossActor {
     this.steer.tick(dt);
     this.wish = { x: 0, z: 0 };
     this.stateT += dt;
+    if (this.state !== 'dead') this.refreshLost(ctx); // (review blocker 2) visibility BEFORE his bolts land
     this.trackBolts(ctx);
     if (this.state === 'dead') {
       this.deadTime += dt;
@@ -970,7 +1084,7 @@ export class ShogunMaster implements BossActor {
     this.dashCd = Math.max(0, this.dashCd - dt);
     {
       // (B) the player's swing STARTING — combat's `swipe` event on its first frame: what he sees, not a prediction
-      const pl = ctx.player;
+      const pl = this.seenPlayer(ctx);
       const sw = this.swingSeen;
       this.swingSeen = null;
       if (sw && pl && pl.alive() && this.engaged && !this.lost) this.onPlayerSwing(ctx, pl, sw);
@@ -978,8 +1092,19 @@ export class ShogunMaster implements BossActor {
     this.fireCd = Math.max(0, this.fireCd - dt);
     this.stepCd = Math.max(0, this.stepCd - dt);
     this.frame++;
-    if (this.frame % 6 === 0 && this.presence >= 1 && this.grounded && (this.state === 'idle' || this.state === 'recover' || this.state === 'return' || this.state === 'waiting') && this.spotOk(ctx, this.pos, ctx.player ?? undefined)) this.lastValid = { ...this.pos };
+    if (this.frame % 6 === 0 && this.presence >= 1 && this.grounded && (this.state === 'idle' || this.state === 'recover' || this.state === 'return' || this.state === 'waiting') && this.spotOk(ctx, this.pos, this.bodyOf(ctx) ?? undefined)) this.lastValid = { ...this.pos };
     this.perceive(ctx);
+    if (!this.berserk) {
+      this.cornered = false;
+      this.cornerDir = null;
+    }
+    // (M1) a Berserk player within giveGround: a melee WIND-UP he had started is abandoned (it could not hurt him: hits
+    // on a Berserk player deflect) and he breaks off; an attack in its active frames runs out, and his fire cast — his
+    // answer from range — goes on
+    if (!ShogunMaster.m1Off && this.berserk && !this.lost && this.engaged && this.seenPlayer(ctx) && distXZ(this.pos, this.seenPlayer(ctx)!.pos) < MASTER_AI.giveGround && (this.state === 'chainWindup' || this.state === 'counterWindup' || this.state === 'rushWindup' || this.state === 'antiAirWindup')) {
+      this.cancelAttack(ctx);
+      this.setState('idle');
+    }
     // bolt notices of this step (or the player's update just before it), with the current context
     if (this.boltNotices.length) {
       const ns = this.boltNotices;
@@ -990,7 +1115,7 @@ export class ShogunMaster implements BossActor {
     // the encounter's end is decided BEFORE any state runs: the player dead or gone, or outside the hall too long
     // (paused while he is phased: lost, not gone)
     if (this.engaged) {
-      const p = ctx.player;
+      const p = this.seenPlayer(ctx);
       if (!p || !p.alive()) this.disengage(ctx);
       else if (!this.lost) {
         this.leashOut = this.inArena(p.pos) ? 0 : this.leashOut + dt;
@@ -1019,10 +1144,10 @@ export class ShogunMaster implements BossActor {
     if (!p || !p.alive()) return;
     this.berserk = p.view().berserk === true;
     const st = stealthOf(p);
-    const wasLost = this.lost;
-    this.lost = this.engaged && !!st.phased;
-    if (this.lost) this.phasedUntil = ctx.time + MASTER_AI.shadowStrikeWindow;
-    if (wasLost && !this.lost) this.lostRushDone = false;
+    // (`lost`, its snapshot and the found-again reset are refreshed first in the update: refreshLost)
+    // (M1 review) he cannot see the rage of a player he has LOST: while lost the Berserk rule does nothing at all — no
+    // retreat, no wind-up cancel (nothing of it reads the hidden player's position)
+    if (this.lost) this.berserk = false;
     if (st.untargetable || st.phased) return;
     if (this.state === 'limbo') return; // no body: nothing engages him
     const s = canSee(ctx, this, p, MASTER_AI.vision);
@@ -1041,9 +1166,61 @@ export class ShogunMaster implements BossActor {
     const p = ctx.player;
     return p && p.alive() && !this.lost ? p : null;
   }
+  /** THE accessor (see `snap`): the live player while he has him, the frozen snapshot while he has lost him. */
+  private seenPlayer(ctx: SimContext | null | undefined): Actor | null {
+    const p = ctx?.player ?? null;
+    if (!p || !this.lost || !this.snap) {
+      if (p) this.seenReads.live++;
+      return p;
+    }
+    this.seenReads.frozen++;
+    const sn = this.snap;
+    if (!this.ghost || this.ghost.snap !== sn || this.ghost.of !== p) {
+      const a = Object.create(p, {
+        pos: { value: sn.pos },
+        vel: { value: sn.vel },
+        yaw: { value: sn.yaw },
+        view: { value: () => sn.view },
+        bounds: { value: () => sn.bounds },
+      }) as Actor;
+      this.ghost = { snap: sn, of: p, a };
+    }
+    return this.ghost.a;
+  }
+  /** The player's BODY: physical contact only (hit delivery, clipping, a spot's overlap) — never a decision. */
+  private bodyOf(ctx: SimContext): Actor | null {
+    return ctx.player ?? null;
+  }
+  /** (review 2 of the blind master) The player's body as an OBSTACLE TO PLAN AROUND — a destination, footing or clearance
+   *  check (a portal hand-off, a safe point, a dodge's or glide's endpoint): null while he has LOST the player, so he plans
+   *  as if the spot were empty and nothing he chooses depends on where the hidden body is. A phased player passes through
+   *  bodies; if he arrives on the hidden player, nothing pushes either of them while the Phase lasts, and when it ends
+   *  the player's own un-wedge (≤ 3 steps of separation, then his last clear pose) takes the player out — never the boss
+   *  into the player (blind.test pins it). Hits and physical contact keep the true body (`bodyOf`). */
+  private destBody(ctx: SimContext): Actor | null {
+    return this.lost ? null : this.bodyOf(ctx);
+  }
+  /** (review blocker 2) the visibility refresh, FIRST in his update — before his bolts land, so a patch that lights on the
+   *  tick the player reappears floods from the real pose. Also keeps the rolling snapshot (`snap`) while he has the player. */
+  private refreshLost(ctx: SimContext): void {
+    const p = ctx.player;
+    if (!p || !p.alive()) return;
+    const wasLost = this.lost;
+    this.lost = this.engaged && !!stealthOf(p).phased;
+    if (!this.lost) {
+      const b = p.bounds();
+      const pv = (p as unknown as { vel?: Vec3 }).vel ?? { x: 0, y: 0, z: 0 };
+      this.snap = { pos: { ...p.pos }, vel: { x: pv.x, y: pv.y, z: pv.z }, yaw: (p as unknown as { yaw?: number }).yaw ?? 0, view: p.view(), bounds: { min: { ...b.min }, max: { ...b.max } } };
+    }
+    if (this.lost) this.phasedUntil = ctx.time + MASTER_AI.shadowStrikeWindow;
+    if (wasLost && !this.lost) {
+      this.lostRushDone = false;
+      this.huntReset(); // (the blind master) found: the hunt is over
+    }
+  }
 
   private run(ctx: SimContext): void {
-    const p = ctx.player;
+    const p = this.seenPlayer(ctx);
     const t = this.stateT;
     switch (this.state) {
       case 'dormant':
@@ -1228,6 +1405,7 @@ export class ShogunMaster implements BossActor {
       case 'rushWindup': {
         const tgt = this.target(ctx);
         if (t < 0.4 && tgt) this.trackYaw(tgt.pos);
+        else if (t < 0.4 && this.lost && this.lastKnown) this.trackYaw(this.lastKnown); // (lost: the rush goes AT the last known point)
         else if (this.rushYaw === null) this.rushYaw = this.yaw;
         if (t >= M.rush.telegraph - 1e-9) {
           this.rushYaw ??= this.yaw;
@@ -1254,7 +1432,7 @@ export class ShogunMaster implements BossActor {
         this.pos.y = this.floorY + this.lift * clamp(t / MASTER_AI.riseTime, 0, 1);
         if (t >= M.fire.charge - 1e-9) {
           this.setState('cast');
-          this.boltsLeft = M.fire.bolts;
+          this.boltsLeft = this.huntAims?.length ?? M.fire.bolts; // (the blind master's ring: one bolt per floor point)
           this.boltT = 0;
         }
         return;
@@ -1263,9 +1441,9 @@ export class ShogunMaster implements BossActor {
         this.pos.y = this.floorY + this.lift;
         this.boltT -= ctx.dt;
         if (this.boltsLeft > 0 && this.boltT <= 1e-9) {
-          this.castBolt(ctx, M.fire.bolts - this.boltsLeft);
+          this.castBolt(ctx, (this.huntAims?.length ?? M.fire.bolts) - this.boltsLeft);
           this.boltsLeft--;
-          this.boltT = MASTER_AI.boltSpacing;
+          this.boltT = this.huntAims ? MASTER_AI.hunt.boltSpacing : MASTER_AI.boltSpacing;
         }
         if (this.boltsLeft === 0 && this.boltT <= 1e-9) this.setState('descend');
         return;
@@ -1275,6 +1453,7 @@ export class ShogunMaster implements BossActor {
         if (t >= MASTER_AI.descendTime - 1e-9) {
           this.pos.y = this.floorY;
           this.lift = 0;
+          this.huntAims = null;
           this.fireCd = M.fire.cooldown;
           // phase 3: fire → step
           if (this.phase === 3) this.stepDue = true;
@@ -1300,7 +1479,8 @@ export class ShogunMaster implements BossActor {
         const next = clamp(t / M.step.tell, 0, 1);
         // the PHYSICAL hand-off (presence reaching 0.5): valid, and never inside the player's body
         if (this.presence < 0.5 && next >= 0.5) {
-          const at = handoffPoint(ctx, this.blinker(this.vanishFrom ?? this.pos), this.pos, handoffGapFor(ctx, MR));
+          const known = this.destBody(ctx);
+          const at = handoffPoint(ctx, this.blinker(this.vanishFrom ?? this.pos), this.pos, handoffGapFor(ctx, MR, known), known);
           if (!at) {
             this.enterLimbo(ctx);
             return;
@@ -1315,6 +1495,7 @@ export class ShogunMaster implements BossActor {
           const top = Math.max(this.pos.y + BLADE_H, this.stepTargetY + 1.2);
           this.strikeWedge(ctx, this.yaw, CHAIN_RANGE, 120, 2, 0, top);
           this.exposedT = M.step.exposed;
+          this.openingId++; // (B4u) the shadow step's exposed window is an opening
           this.startRecover(M.step.exposed);
         }
         return;
@@ -1467,7 +1648,7 @@ export class ShogunMaster implements BossActor {
    *  and names why: the body (he stops at contact), or a solid / hazard / drop (he stops just before it). The ONE answer
    *  for the preflight and for every glide step. */
   private dashTravel(ctx: SimContext, from: Vec3, to: Vec3): { moved: Vec3; stoppedBy: DashStop } {
-    const p = ctx.player; // (physical: his body against the player's)
+    const p = this.bodyOf(ctx); // (physical: his body against the player's)
     const dx = to.x - from.x;
     const dz = to.z - from.z;
     const len = Math.hypot(dx, dz);
@@ -1539,7 +1720,7 @@ export class ShogunMaster implements BossActor {
     // (the invariant, dev / test builds; review of 24cee69: checked from GEOMETRY, not from the label the guard above
     // trusted) a dash-in's chain starts within reach, or with his body actually at the player's
     if (!import.meta.env?.PROD) {
-      const p = ctx.player;
+      const p = this.bodyOf(ctx); // (physical: his body at the player's)
       const atBody = !!p && p.alive() && distXZ(this.pos, p.pos) <= MR + (p.bounds().max.x - p.bounds().min.x) / 2 + 0.05 + 0.02;
       if (!(d <= DASH_CHAIN_MAX + 1e-6 || atBody)) throw new Error(`dash-in hand-over (${stoppedBy}): chain from ${d.toFixed(2)} m`);
     }
@@ -1662,7 +1843,7 @@ export class ShogunMaster implements BossActor {
   // ---------------------------------------------------------------- deciding
   private idle(ctx: SimContext): void {
     const dt = ctx.dt;
-    const p = ctx.player;
+    const p = this.seenPlayer(ctx);
     if (!this.engaged) {
       this.setState('waiting');
       return;
@@ -1672,7 +1853,7 @@ export class ShogunMaster implements BossActor {
       this.startRoar(ctx);
       return;
     }
-    // LOST (phased): one rush at the last known position, then hold the centre, turning
+    // LOST (phased): one rush at the last known position, then THE HUNT (the blind master) round that point
     if (this.lost) {
       if (!this.lostRushDone && this.lastKnown && this.cooldown <= 0) {
         this.lostRushDone = true;
@@ -1680,6 +1861,10 @@ export class ShogunMaster implements BossActor {
           this.startRush(ctx, this.lastKnown);
           return;
         }
+      }
+      if (this.lostRushDone && this.lastKnown) {
+        this.hunt(ctx, this.lastKnown);
+        return;
       }
       const c = this.arenaCentre();
       if (distXZ(this.pos, c) > 0.8) this.moveTo(ctx, c, M.runSpeed * 0.5, 0.6);
@@ -1697,7 +1882,7 @@ export class ShogunMaster implements BossActor {
     }
     // BERSERK: he gives ground and circles; from phase 2 he casts — he feeds no hits into invincibility
     if (this.berserk) {
-      if (d < MASTER_AI.giveGround) this.moveAway(ctx, tp, M.runSpeed * 0.55);
+      if (d < MASTER_AI.giveGround) this.giveGround(ctx, tp);
       else this.circle(ctx, tp);
       if (this.phase >= 2 && this.fireCd <= 0 && this.cooldown <= 0 && this.grounded && this.seen) this.startFire(ctx);
       return;
@@ -1825,7 +2010,9 @@ export class ShogunMaster implements BossActor {
     // B (iii) DASH-IN: from his dash band a crouch tell and a dash that ends at his chain range — instead of walking in.
     // Like a walked-in commit, a dash-in commit OPENS with a feint at the same seeded roll (MASTER_AI.tempoFeint, 25 %):
     // a half-step in with no tell, the real chain queued after it (startFeint) — the dash then waits for the next commit
-    if (ready && this.dashCd <= 0 && d >= MASTER_AI.foot.dash.from[0] && d <= MASTER_AI.foot.dash.from[1]) {
+    // (M1 on the footwork) no NEW dash-in at a player he sees Berserk: he breaks off instead; a committed dash, step or
+    // recovery is not cut short (only wind-ups are abandoned)
+    if (ready && !this.berserk && this.dashCd <= 0 && d >= MASTER_AI.foot.dash.from[0] && d <= MASTER_AI.foot.dash.from[1]) {
       if (ctx.time >= this.feintUntil && this.feintFollowAt < 0 && this.feintAdmissible(ctx, p) && this.rng.chance(MASTER_AI.tempoFeint)) {
         this.startFeint(ctx);
         return;
@@ -1881,6 +2068,77 @@ export class ShogunMaster implements BossActor {
     if (this.phase >= 2 && this.fireCd <= 0 && this.rng.chance(0.02)) this.startFire(ctx);
   }
 
+  /** (M1) He breaks off from a Berserk player at full run speed: straight away, else the nearest direction of the fan
+   *  that increases his distance on valid footing inside his court (never through fire, his own included). With none he is
+   *  CORNERED: he takes one clear tangent (the side with more room) and holds it ≥ cornerHold s, re-picking only after
+   *  cornerBlock s blocked; with no clear tangent either he circles. */
+  private giveGround(ctx: SimContext, from: Vec3): void {
+    if (ShogunMaster.m1Off) {
+      this.moveAway(ctx, from, M.runSpeed * 0.55);
+      return;
+    }
+    const run = M.runSpeed * MASTER_AI.giveGroundSpeed;
+    const along = (a: number, len = 2) => ({ x: this.pos.x + Math.sin(a) * len, y: this.pos.y, z: this.pos.z + Math.cos(a) * len });
+    const clear = (g: Vec3) => this.inArena(g) && this.footOk(ctx, g);
+    const d0 = distXZ(this.pos, from);
+    const away = Math.atan2(this.pos.x - from.x, this.pos.z - from.z);
+    let escape: Vec3 | null = null;
+    for (const off of MASTER_AI.giveGroundFan) {
+      const g = along(away + off);
+      if (distXZ(g, from) > d0 + 0.05 && clear(g)) {
+        escape = g;
+        break;
+      }
+    }
+    if (this.cornerDir !== null) {
+      // holding a tangent: keep it until the hold is out AND an escape exists; re-pick only when blocked cornerBlock s
+      const g = along(this.cornerDir);
+      if (clear(g)) {
+        this.cornerBlocked = 0;
+        if (this.clock < this.cornerHoldUntil || !escape) {
+          this.cornered = true;
+          this.moveTo(ctx, g, run, 0.3);
+          return;
+        }
+        this.cornerDir = null;
+      } else {
+        this.cornerBlocked += ctx.dt;
+        if (this.cornerBlocked < MASTER_AI.cornerBlock) {
+          this.cornered = true;
+          this.wish = { x: 0, z: 0 };
+          return;
+        }
+        this.cornerDir = null;
+      }
+    }
+    if (escape) {
+      this.cornered = false;
+      this.moveTo(ctx, escape, run, 0.3);
+      return;
+    }
+    // cornered: on each side the most tangential clear heading (90°, 112°, 135°, 157° off straight away — in a true
+    // corner the way out runs ALONG a wall), and of the two the one with more room (probed at 2 and 4 m)
+    this.cornered = true;
+    const room = (a: number) => (clear(along(a)) ? 1 + (clear(along(a, 4)) ? 1 : 0) : 0);
+    const side = (sgn: number): number | null => {
+      for (const k of [0, 1, 2, 3]) {
+        const a = away + sgn * (Math.PI / 2 + (k * Math.PI) / 8);
+        if (room(a) > 0) return a;
+      }
+      return null;
+    };
+    const l = side(1);
+    const r = side(-1);
+    const pick = l === null ? r : r === null ? l : room(l) >= room(r) ? l : r;
+    if (pick === null) {
+      this.circle(ctx, from);
+      return;
+    }
+    this.cornerDir = pick;
+    this.cornerHoldUntil = this.clock + MASTER_AI.cornerHold;
+    this.cornerBlocked = 0;
+    this.moveTo(ctx, along(pick), run, 0.3);
+  }
   private moveAway(ctx: SimContext, from: Vec3, speed: number): void {
     const d = distXZ(this.pos, from) || 1;
     const goal = { x: this.pos.x + ((this.pos.x - from.x) / d) * 2, y: this.pos.y, z: this.pos.z + ((this.pos.z - from.z) / d) * 2 };
@@ -1960,9 +2218,9 @@ export class ShogunMaster implements BossActor {
   private reachable(ctx: SimContext, tp: Vec3): boolean {
     const b = this.blinker();
     const rr = [1.6 + REACH_DELTA, 2.0 + REACH_DELTA, 2.4 + REACH_DELTA]; // (+ the reach delta, as his landings)
-    const floor = findPortal(ctx, b, tp, false, { radii: rr, bands: [], passes: [{ radii: rr, below: -1.2, above: 0.4 }] });
+    const floor = findPortal(ctx, b, tp, false, { radii: rr, bands: [], passes: [{ radii: rr, below: -1.2, above: 0.4 }] }, undefined, this.destBody(ctx));
     if (floor && Math.abs(floor.y - this.pos.y) <= STEP + 0.6) return true;
-    if (this.phase === 3 && findPortal(ctx, b, tp, false, { radii: MASTER_AI.stepRadii, bands: MASTER_AI.stepBands }) !== null) return true;
+    if (this.phase === 3 && findPortal(ctx, b, tp, false, { radii: MASTER_AI.stepRadii, bands: MASTER_AI.stepBands }, undefined, this.destBody(ctx)) !== null) return true;
     return false;
   }
 
@@ -1990,7 +2248,7 @@ export class ShogunMaster implements BossActor {
     this.stepping = MASTER_AI.cutStepTime;
     // the cut STEPS into the player: as far as he is beyond 2 m (0.6–1.6 m) — after the planted pause a backing player is
     // still reached (a roll still beats it: the tell is unchanged)
-    const tg = this.lastCtx?.player;
+    const tg = this.seenPlayer(this.lastCtx);
     this.stepDist = tg ? clamp(distXZ(this.pos, tg.pos) - (2.0 + REACH_DELTA), MASTER_AI.cutStep, CUT_STEP_MAX) : MASTER_AI.cutStep; // (tip invariance: + the reach delta)
     const dmg = this.cutIndex === 2 ? M.chain.lastDamage : M.chain.damage;
     const ahead = this.cutIndex === 0 ? Math.min(this.stepDist, MASTER_AI.cutAhead) : 0;
@@ -2024,7 +2282,7 @@ export class ShogunMaster implements BossActor {
   }
   /** A live bolt about to reach the player while the gate is shut fizzles (cut: no damage, no fire). */
   private guardBolts(ctx: SimContext): void {
-    const p = ctx.player;
+    const p = this.seenPlayer(ctx);
     if (!p || !this.bolts.length || this.gateOpen(ctx)) return;
     const keep: typeof this.bolts = [];
     for (const b of this.bolts) {
@@ -2041,7 +2299,7 @@ export class ShogunMaster implements BossActor {
 
   // ---------------------------------------------------------------- the counter
   private startCounter(ctx: SimContext): void {
-    const p = ctx.player;
+    const p = this.seenPlayer(ctx);
     if (!p) return;
     this.cancelAttack(ctx);
     this.attack = 'counter';
@@ -2072,8 +2330,8 @@ export class ShogunMaster implements BossActor {
     const g = ctx.physics.groundHeight(c.x, c.z, this.pos.y + STEP + 0.05);
     if (!Number.isFinite(g.y) || Math.abs(g.y - this.pos.y) > STEP) return false;
     const at = { x: c.x, y: g.y + 0.001, z: c.z };
-    if (!this.spotOk(ctx, at, ctx.player ?? undefined)) return false;
-    const p = ctx.player;
+    if (!this.spotOk(ctx, at, this.bodyOf(ctx) ?? undefined)) return false;
+    const p = this.destBody(ctx); // (a destination: a glide never PLANS to end on his body — on the hidden one, as if empty)
     if (p && distXZ(at, p.pos) < MR + 0.5) return false;
     for (const h of [0.5, CHEST]) if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + h, z: this.pos.z }, { x: at.x, y: at.y + h, z: at.z })) return false;
     if (!this.routeOk(ctx, at)) return false; // the ROUTE, not only the destination (his full supported footprint)
@@ -2162,7 +2420,7 @@ export class ShogunMaster implements BossActor {
     const start = { ...this.pos };
     const n = Math.max(1, Math.ceil(want / 0.25 - 1e-9));
     const s = want / n;
-    const p = ctx.player;
+    const p = this.bodyOf(ctx); // (physical)
     for (let i = 0; i < n && s > 1e-9; i++) {
       const next = { x: this.pos.x + f.x * s, y: this.pos.y, z: this.pos.z + f.z * s };
       if (!this.stepOk(ctx, this.pos, next)) {
@@ -2197,6 +2455,133 @@ export class ShogunMaster implements BossActor {
   }
 
   // ---------------------------------------------------------------- fire
+  /** (the blind master) forget the hunt: a new loss, a reset, a found player. */
+  private huntReset(): void {
+    // (a ring cast already under way keeps its floor points to the end: it never re-aims at a player found mid-cast)
+    this.huntNext = 0;
+    this.huntRingNext = 0;
+    this.huntRings = 0;
+    this.huntMissed = [];
+    this.huntBurnt.clear();
+    this.huntWalk = null;
+    this.huntFor = null;
+  }
+  /** A ring point for the hunt at bearing `a`, radius `r` round `lk`: the first of it and its neighbours (±15° / ±30°,
+   *  ±1 m) whose bolt line from his levitated chest is clear, that stands on floor and is not a pillar's kick column;
+   *  null when none is. */
+  private huntPoint(ctx: SimContext, lk: Vec3, a: number, r: number): Vec3 | null {
+    const from = { x: this.pos.x, y: this.pos.y + M.fire.levitate + CHEST, z: this.pos.z };
+    const rect = this.arenaRect();
+    for (const [da, dr] of [[0, 0], [0.26, 0], [-0.26, 0], [0, -1], [0, 1], [0.52, 0], [-0.52, 0], [0.26, -1], [-0.26, -1]] as const) {
+      const ang = a + da;
+      const rr = Math.max(0.5, r + dr);
+      const x = lk.x + Math.sin(ang) * rr;
+      const z = lk.z + Math.cos(ang) * rr;
+      if (x < rect.x0 + 0.5 || x > rect.x1 - 0.5 || z < rect.z0 + 0.5 || z > rect.z1 - 0.5) continue;
+      const g = ctx.physics.groundHeight(x, z, lk.y + 1);
+      if (!Number.isFinite(g.y) || Math.abs(g.y - lk.y) > 0.6) continue;
+      const c = { x, y: g.y, z };
+      const hit = ctx.physics.raycast(from, { x, y: g.y + 0.05, z });
+      if (hit && hit.t < 0.97) continue;
+      // (his patch rules — a kick column, the safe path — apply at ignition as for every patch of his: the safe path
+      // floods from the player's position, which he must not read while he has lost him)
+      return c;
+    }
+    return null;
+  }
+  /** THE HUNT round `lk` (MASTER_AI.hunt): fire rings and blind chains on a cadence — never the player's pose. */
+  private hunt(ctx: SimContext, lk: Vec3): void {
+    const H = MASTER_AI.hunt;
+    const now = ctx.time;
+    if (!this.huntFor || distXZ(this.huntFor, lk) > 0.5) {
+      // a new hunt (a new loss, or a new last known point): fresh sectors, a seeded first bearing
+      this.huntReset();
+      this.huntFor = { ...lk };
+      this.huntRot = this.rng.range(0, Math.PI * 2);
+      this.huntNext = now;
+    }
+    if (this.huntWalk) {
+      // the blind chain's approach: walk to the stand point, turn to the sector, cut
+      const r = this.moveTo(ctx, this.huntWalk.to, M.runSpeed * 0.6, 0.3);
+      if (r !== 'moving') {
+        this.wantYaw = this.huntWalk.heading;
+        if (Math.abs(angleDiff(this.yaw, this.huntWalk.heading)) < 0.2 && this.cooldown <= 0 && this.grounded) {
+          this.huntWalk = null;
+          this.startChain(ctx);
+        }
+      }
+      return;
+    }
+    this.wantYaw = yawToward(this.pos, lk);
+    if (now < this.huntNext - 1e-9 || this.cooldown > 0 || !this.grounded) return;
+    this.huntNext = now + H.gap;
+    const sector = (a: number) => {
+      const n = Math.round(360 / H.sectorDeg);
+      const k = Math.floor((((a * 180) / Math.PI) % 360 + 360) % 360 / H.sectorDeg);
+      return Math.min(n - 1, k);
+    };
+    const outer = H.rings[H.rings.length - 1].r;
+    const onRing = (a: number, r: number = outer) => ({ x: lk.x + Math.sin(a) * r, y: lk.y, z: lk.z + Math.cos(a) * r });
+    // a FIRE RING when its cooldown allows: `ringBolts` floor points round the last known point, the radii in turn,
+    // rotated per cast
+    if (now >= this.huntRingNext - 1e-9) {
+      const base = this.huntRot;
+      const outerAngles: number[] = [];
+      this.huntAims = [];
+      for (const ring of H.rings)
+        for (let k = 0; k < ring.n; k++) {
+          const a = base + (k * 2 * Math.PI) / ring.n;
+          // a point its bolt cannot reach, or whose patch his own rules would refuse (a pillar's kick column, the safe
+          // path), is nudged to the nearest valid neighbour — else dropped
+          const p = this.huntPoint(ctx, lk, a, ring.r);
+          if (p) this.huntAims.push(p);
+          else this.huntMissed.push({ x: lk.x + Math.sin(a) * ring.r, y: lk.y, z: lk.z + Math.cos(a) * ring.r });
+          if (ring.r === outer) outerAngles.push(a);
+        }
+      this.huntRingNext = now + H.ringCooldown;
+      this.startFire(ctx);
+      if (this.state !== 'levitate') this.huntAims = null; // (no room to levitate: a blind chain this turn instead)
+      else {
+        this.huntRot += (H.ringRotDeg * Math.PI) / 180;
+        this.huntRings++;
+        for (const a of outerAngles) this.huntBurnt.add(sector(a));
+        return;
+      }
+    }
+    // a BLIND CHAIN at the nearest ground his fire could not burn (a pillar's kick column), walking into reach of it
+    if (this.huntMissed.length) {
+      let bi = 0;
+      for (let k = 1; k < this.huntMissed.length; k++) if (distXZ(this.pos, this.huntMissed[k]) < distXZ(this.pos, this.huntMissed[bi])) bi = k;
+      const c = this.huntMissed.splice(bi, 1)[0];
+      const dc = distXZ(this.pos, c);
+      const step = Math.min(H.chainWalkMax, Math.max(0, dc - H.chainReach));
+      const to = dc > 1e-6 ? { x: this.pos.x + ((c.x - this.pos.x) / dc) * step, y: this.pos.y, z: this.pos.z + ((c.z - this.pos.z) / dc) * step } : { ...this.pos };
+      this.huntWalk = { to, heading: yawToward(to, c) };
+      return;
+    }
+    // else a BLIND CHAIN toward the nearest unburnt sector (seen from where he stands)
+    const n = Math.round(360 / H.sectorDeg);
+    if (this.huntBurnt.size >= n) this.huntBurnt.clear();
+    const here = Math.atan2(this.pos.x - lk.x, this.pos.z - lk.z);
+    let best = -1;
+    let bestD = Infinity;
+    for (let k = 0; k < n; k++) {
+      if (this.huntBurnt.has(k)) continue;
+      const a = ((k + 0.5) * H.sectorDeg * Math.PI) / 180;
+      const dd = Math.abs(angleDiff(here, a));
+      if (dd < bestD) {
+        bestD = dd;
+        best = k;
+      }
+    }
+    const a = ((best + 0.5) * H.sectorDeg * Math.PI) / 180;
+    this.huntBurnt.add(best);
+    const c = onRing(a);
+    const dc = distXZ(this.pos, c);
+    const step = Math.min(H.chainStep, Math.max(0, dc - 1));
+    const to = dc > 1e-6 ? { x: this.pos.x + ((c.x - this.pos.x) / dc) * step, y: this.pos.y, z: this.pos.z + ((c.z - this.pos.z) / dc) * step } : { ...this.pos };
+    this.huntWalk = { to, heading: yawToward(to, c) };
+  }
   private startFire(ctx: SimContext): void {
     // the levitation height: up to fire.levitate, under the ceiling
     let lift = M.fire.levitate;
@@ -2213,6 +2598,7 @@ export class ShogunMaster implements BossActor {
   private breakCast(ctx: SimContext): void {
     void ctx;
     this.attack = null;
+    this.huntAims = null;
     this.boltsLeft = 0;
     this.fireCd = M.fire.cooldown;
     this.vel = { x: this.vel.x, y: 0, z: this.vel.z };
@@ -2220,10 +2606,17 @@ export class ShogunMaster implements BossActor {
     this.setState('fall');
   }
   private castBolt(ctx: SimContext, k: number): void {
-    const p = ctx.player;
+    const p = this.seenPlayer(ctx);
+    const from = { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z };
+    // (the blind master) a fire ring: the bolt goes to its floor point — no target, no lead, no spread
+    if (this.huntAims && this.huntAims[k]) {
+      const g = ctx.physics.groundHeight(this.huntAims[k].x, this.huntAims[k].z, this.floorY + 1);
+      const fy = Number.isFinite(g.y) ? g.y : this.floorY;
+      this.launchBolt(ctx, from, { x: this.huntAims[k].x, y: fy + 0.05, z: this.huntAims[k].z });
+      return;
+    }
     const aim0 = this.target(ctx)?.pos ?? this.lastKnown;
     if (!aim0) return;
-    const from = { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z };
     const pv = (p as unknown as { vel?: Vec3 })?.vel ?? { x: 0, y: 0, z: 0 };
     const lead = k === 0 ? 0 : MASTER_AI.boltLead;
     let aim = { x: aim0.x + pv.x * lead, y: aim0.y + 0.4, z: aim0.z + pv.z * lead };
@@ -2232,6 +2625,9 @@ export class ShogunMaster implements BossActor {
       const s = this.rng.chance(0.5) ? 1 : -1;
       aim = { x: aim.x + Math.sin(yaw) * MASTER_AI.boltSpread * s, y: aim.y, z: aim.z + Math.cos(yaw) * MASTER_AI.boltSpread * s };
     }
+    this.launchBolt(ctx, from, aim);
+  }
+  private launchBolt(ctx: SimContext, from: Vec3, aim: Vec3): void {
     const dx = aim.x - from.x;
     const dy = aim.y - from.y;
     const dz = aim.z - from.z;
@@ -2265,7 +2661,7 @@ export class ShogunMaster implements BossActor {
     const self = this;
     let wrapped: ProjectileLike;
     const update = (ctx: SimContext): void => {
-      const player = ctx.player;
+      const player = self.bodyOf(ctx); // (physical: the gate on a bolt's hit)
       if (!player) return p.update(ctx);
       const gated = new Proxy(player, {
         get(t, k) {
@@ -2348,9 +2744,13 @@ export class ShogunMaster implements BossActor {
    * The player's own cell neighbourhood (the patch he may already stand in) counts as passable.
    */
   pathSurvives(ctx: SimContext, c: Vec3 | null): boolean {
-    const p = ctx.player;
+    const p = this.seenPlayer(ctx);
     if (!p) return true;
-    return fireLeavesPath(ctx, p.pos, this.pos, { rect: this.arenaRect(), candidate: c ? { pos: c, radius: M.fire.patchRadius } : null });
+    // (the blind master, the Lead's ruling A) while he has LOST the player the flood starts from the LAST KNOWN point —
+    // his knowledge: he never reads the invisible player's pose, in either direction. Once the player is visible again
+    // every new patch (also a bolt still in flight, checked as it lands) floods from the real pose, as before.
+    const from = this.lost && this.lastKnown ? this.lastKnown : p.pos;
+    return fireLeavesPath(ctx, from, this.pos, { rect: this.arenaRect(), candidate: c ? { pos: c, radius: M.fire.patchRadius } : null });
   }
   /** The kick approaches stay unburnt: no patch reaching within 0.5 m of a tall, narrow column (a pillar to wall-kick). */
   private nearKickColumn(ctx: SimContext, c: Vec3): boolean {
@@ -2370,7 +2770,7 @@ export class ShogunMaster implements BossActor {
   private startStep(ctx: SimContext, target: Vec3): boolean {
     // (the PORTAL selection is not a damage query: it judges his own scaled body / chest — SIZE.1 leaves it so; the
     // strike from the portal is a BLADE_H / BLADE_CHEST wedge)
-    const portal = findPortal(ctx, this.blinker(), target, true, { radii: MASTER_AI.stepRadii, bands: MASTER_AI.stepBands }, this.stepRejects);
+    const portal = findPortal(ctx, this.blinker(), target, true, { radii: MASTER_AI.stepRadii, bands: MASTER_AI.stepBands }, this.stepRejects, this.destBody(ctx));
     if (!portal) return false;
     this.attack = 'step';
     this.stepDue = false;
@@ -2384,14 +2784,14 @@ export class ShogunMaster implements BossActor {
   }
   private openPortal(ctx: SimContext): void {
     const portal = this.portal!;
-    if (!blinkSpotOk(ctx, this.blinker(this.vanishFrom ?? this.pos), portal, ctx.player ?? undefined)) {
+    if (!blinkSpotOk(ctx, this.blinker(this.vanishFrom ?? this.pos), portal, this.bodyOf(ctx) ?? undefined)) {
       this.enterLimbo(ctx);
       return;
     }
     this.pos = { ...portal };
     this.vel = { x: 0, y: 0, z: 0 };
     this.presence = 0;
-    const p = ctx.player;
+    const p = this.seenPlayer(ctx);
     if (p) this.yaw = this.wantYaw = yawToward(this.pos, p.pos);
     ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...this.vanishFrom! }, to: { ...portal }, duration: M.step.tell });
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...portal }, kind: 'leap', duration: M.step.tell });
@@ -2409,7 +2809,7 @@ export class ShogunMaster implements BossActor {
     this.attack = null;
     this.setState('roar');
     ctx.events.emit('shake', { trauma: 0.6 });
-    const p = ctx.player;
+    const p = this.bodyOf(ctx); // (physical)
     if (p && p.alive() && distXZ(p.pos, this.pos) <= MASTER_AI.roarRadius) {
       const d = distXZ(p.pos, this.pos) || 1;
       const dir = { x: (p.pos.x - this.pos.x) / d, z: (p.pos.z - this.pos.z) / d };
@@ -2450,6 +2850,7 @@ export class ShogunMaster implements BossActor {
     this.presence = 1;
     this.rushLeft = 0;
     this.boltsLeft = 0;
+    this.huntAims = null; // (review blocker 3) a cancelled ring cast drops its aims: only a cast that finishes keeps them
   }
 
   // ---------------------------------------------------------------- body
@@ -2496,7 +2897,7 @@ export class ShogunMaster implements BossActor {
    */
   private clipAtBody(ctx: SimContext): void {
     if (ctx.time - this.contactAt > MASTER_AI.yieldReset) this.yieldUsed = 0; // a new contact: a fresh budget
-    const p = ctx.player;
+    const p = this.bodyOf(ctx); // (physical)
     if (!p || !p.alive() || passesThroughBodies(p)) return;
     const pb = p.bounds();
     if (pb.max.y < this.pos.y || pb.min.y > this.pos.y + MH) return;
@@ -2788,6 +3189,49 @@ export class ShogunMaster implements BossActor {
     } else this.animTime += dt;
   }
 
+  // ---------------------------------------------------------------- ink beads (B4u)
+  private resetBeads(): void {
+    this.beadsHeld = MASTER_BEADS.thresholds ? 0 : MASTER_BEADS.count;
+    this.beadsTaken = 0;
+    this.beadOpening = -1;
+    this.lastBeadAt = -Infinity;
+    this.bankedAt = -Infinity;
+    this.attackKind = '';
+    this.attackHitPlayer = false;
+  }
+  private syncBeads(): void {
+    if (!MASTER_BEADS.thresholds) return;
+    const n = MASTER_BEADS.count;
+    const frac = this.health.max > 0 ? this.health.hp / this.health.max : 1;
+    let held = 0;
+    for (let k = 1; k <= n; k++) if (frac < k / (n + 1) - 1e-9) held++;
+    this.beadsHeld = Math.max(this.beadsHeld, held);
+  }
+  /** Ink beads still to bleed this fight (the view publishes it). */
+  inkBeads(): number {
+    this.syncBeads();
+    return Math.max(0, this.beadsHeld - this.beadsTaken);
+  }
+  /** Is a bead on offer now — the access rule (a break the player caused; MASTER_BEADS.earned: his recovery / exposed
+   *  window after an attack that cost the player no health), one per opening, MASTER_BEADS.minGap s apart. */
+  private beadOffered(): boolean {
+    if (!this.alive() || this.inkBeads() <= 0 || this.clock - this.lastBeadAt < MASTER_BEADS.minGap - 1e-9) return false;
+    if (MASTER_BEADS.bank > 0) return this.clock - this.bankedAt <= MASTER_BEADS.bank;
+    if (this.openingId === this.beadOpening) return false;
+    if (this.state === 'stun' || this.state === 'stagger') return true;
+    return MASTER_BEADS.earned && (this.state === 'recover' || this.exposedT > 0) && this.attackKind !== '' && !this.attackHitPlayer;
+  }
+  /** The player's sword hit landed on him: take one bead? True when one is on offer (`beadOffered`); combat heals the
+   *  player when it returns true, and asks only while the player is hurt. */
+  takeInkBead(): boolean {
+    if (!this.beadOffered()) return false;
+    this.beadsTaken++;
+    this.beadOpening = this.openingId;
+    this.lastBeadAt = this.clock;
+    this.bankedAt = -Infinity;
+    return true;
+  }
+
   view(): CharacterView {
     const tele: CharacterView['telegraph'] | undefined =
       this.state === 'chainWindup' || this.state === 'counterWindup' || this.state === 'antiAirWindup' || (this.state === 'chain' && this.cutIndex < 2)
@@ -2818,6 +3262,7 @@ export class ShogunMaster implements BossActor {
       footworkT: this.state === 'foot' && this.foot ? clamp(this.stateT / Math.max(this.foot.dur, 1e-6), 0, 1) : undefined,
       height: MH,
       radius: MR, // (#240) his scaled body radius — differs from BODY_SIZE.shogun (the legacy Shogun's)
+      inkBeads: this.inkBeads(), // (B4u) beads still to bleed this fight
       hp: this.health.hp,
       maxHp: this.health.max,
       invulnerable: this.untouchable(),
@@ -2856,7 +3301,7 @@ export class ShogunMaster implements BossActor {
   // ---------------------------------------------------------------- test / POC hooks
   /** Start `kind` at the player now (returns whether it started). */
   debugStartAttack(kind: MasterAttack, ctx: SimContext): boolean {
-    const p = ctx.player;
+    const p = this.seenPlayer(ctx);
     if (!p || !this.alive()) return false;
     this.lastKnown = { ...p.pos };
     this.engage(ctx);
