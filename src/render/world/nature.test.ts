@@ -3,6 +3,9 @@ import * as T from 'three';
 import { bole, Stem } from './stems';
 import { cultivar, Forest } from './nature';
 import { reduceCrown } from './crown';
+import { sprig } from './sprig';
+import { Forms } from './forms';
+import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { box3 } from '../../core/math';
 
 it('fits a round woody stem to the narrowest and widest solids at ground, middle and perch', () => {
@@ -88,6 +91,71 @@ it('drops only already-collapsed cards and keeps the original UVs and wash at ha
   expect(Array.from(far.index!.array)).toEqual(visible);
   for(let i=0;i<target.count;i++) expect(g.boundingSphere!.distanceToPoint(new T.Vector3().fromBufferAttribute(target,i))).toBeLessThan(1e-6);
   far.dispose();g.dispose();
+});
+
+it.each([true,false])('keeps both light and shade on high and low sprays through the last LOD (cherry: %s)',cherry=>{
+  const {leaf,branch}=sprig(cherry?733:270,cherry);
+  for(const g of [leaf,branch]) {
+    const far=reduceCrown(g,g===leaf);
+    const {position,crownTarget,sprayLight}=g.attributes;
+    const a=new T.Vector3(), b=a.clone(), c=a.clone(), tri=new T.Triangle(a,b,c);
+    const visible:number[]=[];
+    for(let i=0;i<g.index!.count;i+=3) {
+      const x=g.index!.getX(i),y=g.index!.getX(i+1),z=g.index!.getX(i+2);
+      a.fromBufferAttribute(crownTarget,x);b.fromBufferAttribute(crownTarget,y);c.fromBufferAttribute(crownTarget,z);
+      if(tri.getArea()>0) visible.push(x,y,z);
+    }
+    expect(Array.from(far.index!.array)).toEqual(visible);
+    expect(visible.length).toBeLessThan(g.index!.count);
+    if(g===leaf) {
+      expect(far.attributes.sprayLight).toBe(sprayLight);
+      for(const upper of [true,false]) {
+        const wash=visible.filter(i=>upper ? position.getY(i)>.84 : position.getY(i)<.72).map(i=>sprayLight.getX(i));
+        expect(Math.min(...wash)).toBeLessThan(.22);
+        expect(Math.max(...wash)).toBeGreaterThan(.78);
+      }
+    } else {
+      // A taper can lose facets, never a complete ring or a branch tip.
+      for(let j=0;j<position.count;j+=6) {
+        const ring=new Set<number>();
+        for(let k=j;k<j+6;k++) ring.add(crownTarget.getX(k));
+        expect(ring.size).toBeGreaterThanOrEqual(3);
+      }
+    }
+    far.dispose();g.dispose();
+  }
+});
+
+it('keeps root paint outside the trunk within 1 cm of the ground, including across creases',()=>{
+  // Seed 1 maple next to the path, with its 2 m terrain cells.
+  const maple=new Heightfield({originX:-6,originZ:96,cellSize:2,cols:4,rows:4,heights:[
+    45.949,45.949,45.955,45.957, 45.985,45.982,45.984,45.985,
+    46.024,46.018,46.012,46.011, 46.078,46.071,46.064,46.062,
+  ]});
+  for(const [field,cx,cz,radius,seed] of [
+    [maple,-4.132,98.612,.358,27787771],
+    [new Heightfield(terrainFromFn(-4,-4,.5,17,17,(x,z)=>.43*x-.14*z)),0,0,.32,721],
+    [new Heightfield(terrainFromFn(-4,-4,.5,17,17,(x,z)=>.6*Math.abs(x-.5)+.12*z)),0,0,.32,721],
+  ] as const) {
+    const forms=new Forms();forms.roots(cx,cz,radius,seed,field);
+    const g=forms.geometry(), p=g.attributes.position, ix=g.index!;
+    let reach=0,high=-Infinity;
+    const check=({x,y,z}:T.Vector3)=>{
+      const dist=Math.hypot(x-cx,z-cz), lift=y-field.height(x,z);
+      if(dist>radius) high=Math.max(high,lift);
+      if(lift>0) reach=Math.max(reach,dist);
+    };
+    const a=new T.Vector3(), b=a.clone(), c=a.clone(), q=a.clone();
+    for(let i=0;i<p.count;i++) check(q.fromBufferAttribute(p,i));
+    for(let i=0;i<ix.count;i+=3) {
+      a.fromBufferAttribute(p,ix.getX(i)); b.fromBufferAttribute(p,ix.getX(i+1)); c.fromBufferAttribute(p,ix.getX(i+2));
+      for(let u=0;u<=8;u++) for(let v=0;v<=8-u;v++)
+        check(q.copy(a).multiplyScalar(1-(u+v)/8).addScaledVector(b,u/8).addScaledVector(c,v/8));
+    }
+    expect(reach).toBeGreaterThan(.65);
+    expect(high).toBeLessThanOrEqual(.01);
+    g.dispose();
+  }
 });
 
 it('never swaps the island cherry or ordinary cherries for unrelated fans at the old horizons',()=>{
