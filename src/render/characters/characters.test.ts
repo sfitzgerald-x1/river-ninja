@@ -319,6 +319,8 @@ describe('3D character renderer', () => {
     const v = hero();
     const wrist = new T.Vector3(),
       tip = new T.Vector3();
+    const wristStep = new T.Vector3(),
+      tipStep = new T.Vector3();
     rig.abilities!.use({ ownerId: v.id, id: 'berserk', pos: v.pos, dir: v.vel }, 0);
     v.berserk = true;
     v.attackRate = 2;
@@ -337,11 +339,24 @@ describe('3D character renderer', () => {
       rig.pose(v, FIXED_DT, FIXED_DT, tick * FIXED_DT);
       const hand = new T.Vector3().setFromMatrixPosition(rig.parts.handR.matrixWorld);
       const end = new T.Vector3(0, 0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
+      const handTravel = hand.clone().sub(wrist);
+      const tipTravel = end.clone().sub(tip);
       if (v.comboIndex) {
-        expect(hand.distanceTo(wrist), `wrist tick ${tick}`).toBeLessThan(0.33);
-        expect(end.distanceTo(tip), `tip tick ${tick}`).toBeLessThan(0.72);
-        if (v.attackPhase === 'active') expect(hand.distanceTo(end)).toBeGreaterThan(0.7);
+        // A >90° reversal must come through a slow sample (under a
+        // quarter of the wrist/blade's full-speed travel at 60 Hz).
+        if (handTravel.dot(wristStep) < 0)
+          expect(Math.min(handTravel.length(), wristStep.length()), `wrist turn ${tick}`).toBeLessThan(0.055);
+        if (tipTravel.dot(tipStep) < 0)
+          expect(Math.min(tipTravel.length(), tipStep.length()), `tip turn ${tick}`).toBeLessThan(0.14);
+        expect(handTravel.length(), `wrist tick ${tick}`).toBeLessThan(0.33);
+        expect(tipTravel.length(), `tip tick ${tick}`).toBeLessThan(0.72);
+        if (v.attackPhase === 'active') {
+          expect(hand.distanceTo(end)).toBeGreaterThan(0.7);
+          expect(tipTravel.length(), `cut tick ${tick}`).toBeGreaterThan(0.3);
+        }
       }
+      wristStep.copy(handTravel);
+      tipStep.copy(tipTravel);
       wrist.copy(hand);
       tip.copy(end);
     }

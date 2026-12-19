@@ -118,7 +118,10 @@ export class UpperBlend {
     const duration = v.anim === 'slideAttack' ? 0.047 : v.anim === 'sprintAttack' ? 0.063 : 0.09;
     const before = smoothstep(0, 1, this.progress);
     const clock = v.attackPhase ? dt * (v.attackRate ?? 1) : dt;
-    this.progress = Math.min(1, this.progress + Math.min(1 / 3, clock / duration));
+    // A linked cut already limits both sockets below. Use its actual clock
+    // so a missed render doesn't defer the whole wind-up until contact.
+    const advance = clock / duration;
+    this.progress = Math.min(1, this.progress + (this.linkedSwipe ? advance : Math.min(1 / 3, advance)));
     // Consume the remaining angle incrementally. A rotating elbow can cross
     // 180 degrees from its first sample halfway through a cancelled slash;
     // slerping from that fixed sample would suddenly reverse the entire arc.
@@ -176,13 +179,19 @@ export class UpperBlend {
     // single tick. Carry the displayed hilt directly into the next cut.
     if (this.reach) {
       const back = this.combo % 3 === 1;
-      const contact = back ? 0.42 : this.combo % 3 === 2 ? 0.36 : 0.23;
+      const rising = this.combo % 3 === 2;
+      const contact = back ? 0.42 : rising ? 0.36 : 0.23;
       const pass = smoothstep(contact - 0.2, contact + 0.21, this.sample);
-      const bearing = (back ? -1 : 1) * (pass - 0.5) * 2.7;
+      // Load at the hip, within reach even as the incoming clip rolls
+      // the shoulder back. Uncoil into the full arc by contact.
+      const load = back || rising ? 1 - smoothstep(0, 0.5, pass) : 0;
+      const bearing = (back ? -1 : 1) * (pass - 0.5) * (2.7 - (rising ? 1.9 : 1.6) * load);
       const x = Math.sin(bearing),
         z = Math.cos(bearing);
-      const lift = this.combo % 3 === 2 ? 0.55 * pass : 0;
-      this.goalR.lerp(this.turn.set(0.48 * x - 0.08, 0.98 + lift, 0.14 + 0.55 * z), this.reach);
+      const lift = rising ? 0.55 * pass : 0;
+      this.turn.set(0.48 * x - 0.08, 0.98 + lift, 0.14 + 0.55 * z);
+      if (load) this.turn.lerp(back ? this.hand.set(0.26, 1, 0.3) : this.hand.set(-0.19, 0.98, 0.3), load);
+      this.goalR.lerp(this.turn, this.reach);
       this.turn.set(x, lift - 0.14, z).normalize();
       this.parent.setFromUnitVectors(this.hand.set(0, 0, 1), this.turn);
       this.q.slerp(this.parent, this.reach);
