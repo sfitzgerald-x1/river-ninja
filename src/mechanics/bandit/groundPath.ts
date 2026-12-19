@@ -44,10 +44,12 @@ export class GroundPlanner {
     private readonly radius: number,
     private readonly height: number,
     private readonly maxDrop: number,
+    /** Water deeper than this over a cell's floor is no way (Infinity: any river the hazards allow). */
+    private readonly maxWade: number = Infinity,
   ) {
     let byShape = caches.get(phys);
     if (!byShape) caches.set(phys, (byShape = new Map()));
-    const k = `${radius}:${height}:${maxDrop}`;
+    const k = `${radius}:${height}:${maxDrop}:${maxWade}`;
     let c = byShape.get(k);
     if (!c) byShape.set(k, (c = new Map()));
     this.cells = c;
@@ -66,7 +68,9 @@ export class GroundPlanner {
     const feet = { x, y, z };
     const r = this.radius * GRID.bodyMul;
     const box: Box3 = bodyBox({ pos: { x, y: y + MOVE.stepHeight + 0.02, z }, radius: r, height: this.height - MOVE.stepHeight - 0.05 });
-    const ok = this.phys.isFree(box) && !hazardFor(this.phys, feet, r, this.height);
+    const w = this.phys.waterAt(x, z);
+    const wet = w ? Math.max(0, w.surfaceY - y) : 0;
+    const ok = this.phys.isFree(box) && !hazardFor(this.phys, feet, r, this.height) && wet <= this.maxWade;
     c = { y, ok };
     this.cells.set(k, c);
     return c;
