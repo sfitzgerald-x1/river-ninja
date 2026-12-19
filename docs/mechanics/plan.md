@@ -1329,3 +1329,104 @@ once. The master's break stun is 1.0 s.
 **Level order.** The validator floods the whole map from the spawn and from past each seal with every seal closed and
 must not reach past the next seal; run-up is direction-independent (the motor keeps sprint speed through a turn). The
 temple is not a hard line: the Shogun is the last boss, so its approach is an open stair and its court is soft-bounded.
+
+### 11.18 The user's rulings of the playtest day, and what they became
+
+**The game is the ascent.** User: "lets make sure we land ascent and remove the river valley concept". The game loads
+only the ascent. Tests that stood on the valley move to FROZEN fixtures (`shared/testing/frozenLevel.ts`: `cropLevel`
+keeps the source's terrain grid, so physics inside the box is bit-identical; `freezeLevel` / `thawLevel` store it
+exactly; fixtures under ≈ 100 KB) or, where their subject is "in the game's level", to the ascent with properties and
+no pinned numbers. A fingerprint is never pinned on the live level. The legacy Shogun goes with the valley.
+
+**Water never hurts; water is smooth to run on.** Shallow water is waded, deep water is swum, and a `deepWater` zone is
+BOUNDARY water: the current returns the player with no pip lost. Kill volumes are unchanged. No return zone sits on
+playable water; a boundary zone reaches from the bed to ≥ 0.5 m over the surface, bank to bank. A water run follows a
+join of up to `0.15 m` (one budget per run: a chain of reaches cannot be climbed), carries over a small fall, and
+starts from a steep bank. A sprint that meets water too deep to sprint in becomes a run, whatever the bank's shape
+(open: five of ten crossings below arena 2's falls wade on seeds 2, 3, 7 and 42).
+
+**Death resumes; it does not end the run.** The player resumes at the last RESUME SHRINE with deaths counted. A shrine
+is not a checkpoint: no heal, no `checkpoint` event, never a return anchor. `respawn(pos, ctx)` and
+`resetHazardReturnAnchors()` move every hazard-return anchor to the resume pose (called once, after placement, alive).
+On a resume every unbeaten boss's whole group is re-spawned: the shell calls `retire(ctx)` on each member, removes
+them and adds fresh actors with the same spawn ids. Kills are credited once per spawn id.
+ - *Lifecycle rules every class follows.* A removed or retired actor leaves no handler, wrapper, claim or projectile.
+   One idempotent admission at the start of every entry point (update, hit, notice, spring). An id's owner is the
+   first eligible actor in the CURRENT `ctx.actors` (never a kept array: the shell replaces it); a death frees the id;
+   a rejected duplicate stays rejected and is in no roster. A late `retire` on a replaced instance emits nothing. A
+   dead player's projectile deals its damage and alerts or springs nothing. A re-armed ambush needs the player to have
+   been OUTSIDE its trigger once.
+ - *Shrines.* Exactly one on each named approach (Sakura, A1, A2, A4; A3 pending leg 3), ≥ 3 m from every zone and
+   from water, each in its own clearing, no plain checkpoint within 8 m.
+
+**Arena gates swing.** The controller waits until the player is ≥ 2.5 m past the leaves and the camera line is clear
+(or 3 s), swings for `Fort.gateCloseTime` (0.9 s) without collision, then goes solid when the doorway is empty. Leaves
+are level data (`Fort.gateLeaves`), hinged on the arena-side face, opening into the arena. No courtyard is inset: a
+strip between shut doors and the court would leash and reset the boss.
+
+**Targeting.** User: "auto lock on the enemy in your line of sight with some margin of error, if no good candidate is
+found … the nearest valid enemy instead". One shared picker: the enemy nearest the aim ray inside a cone, angle first;
+else the nearest valid enemy the camera frames. Valid = alive, bodied, within 24 m, in sight, on screen by the real
+projection, and reachable (no other enemy's body in the line). Three rules on top: (1) a body in the way becomes the
+target only if the picker itself could have chosen it; (2) each weapon resolves its own target with its own radius,
+drop and timing — `throwTarget` for the shuriken, `fireTarget` for Fire when it differs; (3) at release the shot is
+re-swept from fresh state and never retargets. A target that changes course in the wind-up can still be missed: that
+is counted, not hidden. Explicit lock-on overrides everything.
+
+**Abilities, second version.** Phase: the directional step is FREE with a 0.5 s lockout, at most two per airborne
+period, refilled where the air dash is; the still Phase is the only charge — invisible and undetectable for up to 15 s,
+ended by any attack or by damage. A step adds distance, never height (35.0 m level long jump against 24.4 m; lips still
+launch + 6.7 m, holding farther out: `MOTOR_REACH.airPhase` / `lipPhase`), is REFUSED while the player is attached to
+or lifted by geometry (mantle, ledge, climb, wall run, cling, vault — an interrupted mantle crossed an 8.2 m gate in
+review), never changes which jumps he has, and never ends in boundary water or over fire. Phase exists only on leg 4
+(the Ronin's bell): only leg 4's containment uses the Phase tables. Fire: a tap is one bolt; holding 1 s charges up to
+three levels for a larger burst. Berserk: 5 s invincible, attack rate doubled (throws and Fire's charge included).
+
+**Kills pay; waiting does not.** User: "partial pips sound confusing … make this healing more worth the risk" · "I
+really like the kill streak idea" · "healing over time should be very slow, as to encourage killing stealthily for
+health". Whole pips only.
+ - *Finisher.* The attack button on a FINISHABLE enemy (fodder while staggered, knocked down or launched; a heavy after
+   a guard break at or below half health; never a boss) kills outright and heals 1 pip, 2 from a streak of 6.
+   Receivers decide: a 'finisher' hit is lethal only from the living player on a target finishable ON THAT TICK (or
+   with `finisherTier3` on a wounded one) and then returns `executed: true`; anything else lands as an ordinary
+   non-heavy swipe with its stated damage. Combat grants the execution, its protection and the heal on `executed`,
+   never on `killed`.
+ - *Stealth.* An assassination that kills an UNAWARE enemy heals 1 pip, 2 from a streak of 3. An aware victim (out of
+   the invisibility) heals the finisher's row. Once per spawn id; bosses and heavies immune.
+ - *Streak.* Consecutive kills without taking damage, tiers at 3 / 6 / 10; it ends only when he is hit; it scales
+   score (1.5 / 2 / 3 ×), ink spill and finisher heals.
+ - *Ink spill.* Each kill refills abilities (Fire and Phase 2 s, Berserk 1.5 s up to 12 s per cooldown; an ordinary
+   kill speeds Berserk only from streak tier 2).
+ - *Bleeding boss.* A boss holds one ink bead below 2/3 and one below 1/3 of his health; a sword hit inside a break
+   the player caused takes one (`takeInkBead(): boolean`) for 1 pip.
+ - *Regeneration.* One pip per 60 s after 15 s both unhurt and unengaged (255 s from one pip to full). Engaged = a boss
+   whose own fight is active (`bossInfo().engaged`; bosses report 'alert' while merely waiting at their post), or any
+   other hostile within 60 m that reports an awareness other than 'unaware'. Plain checkpoints never heal. Full
+   restores: a shrine bell after a boss, and a resume.
+
+**Enemies sleep only invisibly.** Core stops updating a distant actor whose `canSleep(ctx)` is true. A class may sleep
+only when (1) it is itself at rest — unaware, motionless at its post, nothing in flight, no timer whose expiry acts on
+the world (`atRest()`); (2) every living member of its group is at rest (`memberAtRest`, class-agnostic: unaware AND
+motionless); (3) no other living body is within 2.5 m (`bodyNearby`: separation would move it). Patrols and lookouts
+never sleep; a corpse ticks until it expires; the group read uses the step's context, never a kept array. Proof: a
+player who waits out of range and then approaches meets the full-rate world, tick for tick.
+
+**The Shogun's size (open).** User: "larger so hes more intimidating, and much more agile and fluid". 1.25× (2.50 m).
+Two invariances were built and measured and BOTH break the fight on the same bench (skilled 19 → 1 and 0 of 20): the
+blade's far edge held where it lands on main, and every blade distance held relative to his body surface. Scripted
+dodges are identical to main in both; the cause is his body or something that reads it, and is being bisected. No
+tuning until it is found. His footwork (a drifting stalk, an edge-of-reach sidestep with a 0.35 s opening, a
+telegraphed dash-in, a reposition hop) publishes `footwork` / `footworkT` and its resolved velocity, and waits on it.
+
+**The journey.** User: "the journey up the mountain is too short. I was expecting longer stretches of forrest and
+small villages between the boss battles. Theres also no region where I am able to naturally use the wall run." Leg 2
+is the pilot: ≈ 400 m of road from the pond clearing through forest and a ford, an abandoned enemy-held hamlet on
+paddy terraces (standing rice is a stealth zone), a washed-out cliff road crossed by a required 12 m wall run, and a
+spur up to the Empress's court. Runnable faces are straight, vertical box solids (terrain is never runnable); a wall
+run adds no height but bridges up to 30.5 m with the double jump and dash after it. The pond's waterfall stays and
+must dominate the first sight of the pond.
+
+**Process, learned the hard way.** A hypothesis of mine is measured before it is built (three about the Shogun were
+wrong). A review loop that only trades corners the game cannot reach ends: the last pass lands on the coder's own
+confirmation. A gate goes stale when main moves or a pick is re-made. One 60 s fight is not bit-identical between
+macOS arm64 and Linux x64: a pinned fingerprint is evidence about a test, not about the game.

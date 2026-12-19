@@ -19,6 +19,7 @@ import { ARENAS, BOSS_IDS, buildArenas, keepArenas, setClass } from './arenas';
 import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
+import { curtainFrame, withFalls } from '../water';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
 import { attachLines, buildLines, lineKeepOut } from './lines';
 import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, designatedOpen, FOLIAGE_REACH, layoutRiver, plantSlopeForest, plantUndergrowth, RELIEF, sealBoxes, templeEdge, type Biome, type ReliefInfo } from '../relief';
@@ -1054,6 +1055,23 @@ export function wetRock(level: Level, phys: PhysicsWorld, s: Level['solids'][num
   return false;
 }
 const WET_ROCK_KEEP = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
+
+/** NOTHING THROUGH A CURTAIN (the captain's blocker): a loose rock — a landform outcrop or boulder, not a stepping stone,
+ *  seal or parkour face — standing > 0.1 m over a plunge pool inside a fall's drawn curtain footprint is dropped. */
+function dropCurtainRocks(level: Level): number {
+  const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
+  const frames = (withFalls(level).falls ?? []).map((f) => ({ f, c: curtainFrame(f, level.rivers) }));
+  const n0 = level.solids.length;
+  level.solids = level.solids.filter((s) => {
+    if (s.material !== 'rock' || keep.has(s.tag ?? '')) return true;
+    const B = s.box;
+    const pts: [number, number][] = [];
+    for (const u of [0, 0.5, 1]) for (const v of [0, 0.5, 1]) pts.push([B.min.x + (B.max.x - B.min.x) * u, B.min.z + (B.max.z - B.min.z) * v]);
+    return !frames.some(({ f, c }) => B.max.y > f.foot.y + 0.1 && pts.some(([x, z]) => c.inFoot(x, z)));
+  });
+  return n0 - level.solids.length;
+}
+
 function dropWetRocks(level: Level): number {
   const phys = new PhysicsWorld(level);
   const n0 = level.solids.length;
@@ -1640,6 +1658,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // until it is on main)
   level.falls = water.falls;
   dropWetRocks(level);
+  dropCurtainRocks(level);
   fitStonesToBanks(level, 1320);
   GROVES.set(level, [grove]);
   RELIEF_OF.set(level, info);

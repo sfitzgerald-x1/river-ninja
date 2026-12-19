@@ -19,7 +19,7 @@ import { fbm, valueNoise } from './noise';
 import type { LandformCtx, LandformHook, Site } from './sites';
 import { siteTouching } from './sites';
 import { rectXZ, TerrainComposer, type CarveSample } from './terrain';
-import { deepWaterBoxes, RIVER_MAX_SLOPE, RiverIndex, WATER_MAX_DEPTH, withFalls, type Fall } from './water';
+import { curtainFrame, deepWaterBoxes, inCurtain, RIVER_MAX_SLOPE, RiverIndex, WATER_MAX_DEPTH, withFalls, type Fall } from './water';
 
 // ---------------------------------------------------------------------------------------------- tuning
 /** A cliff band per this much height between two levels (ceil); each band ≥ MIN_BAND. */
@@ -2978,6 +2978,10 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
       // (+ 2.5 m: the validator samples between vertices — a vertex just outside the cap with its neighbour inside
       // interpolates a deep column under the cap's edge: the falls' lips)
       if (!k || k.dist > k.halfWidth + 2.5) return;
+      // (never inside a fall's curtain past its lip's own column: the drop there is the fall's — the pond's ring,
+      // reaching 2.5 m past its edge, raised six vertices in front of the spill's face to the pond's level, and they
+      // stood as two spikes through the white water: World Art's seam-head frame)
+      if (inCurtain(falls, x, z, [...reaches, pondRec])) return;
       if (k.surfaceY - H[i] > WATER_MAX_DEPTH) H[i] = k.surfaceY + 0.25;
     });
   }
@@ -3046,6 +3050,26 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // (no face limiter any more: `carveSteps` fills every face outside the declared features — lowering cascaded off the
   // gorges' rims into the floor)
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('end', tc);
+  // THE PLUNGE UNDER EVERY CURTAIN (a fall owns its face and its pool): inside the curtain's footprint past the lip's own
+  // column — to where World Art's sheet lands (the plunge reach's start) + 1.5 m — the bed is the plunge's, 1.2 m under
+  // the pool, so nothing rises through the sheet (the base carve and the pool's bank left ground 2–3 m over the spill's
+  // pool there: the two cones)
+  // (under the plunge water the pool's depth; elsewhere in the footprint a bank at the pool's level — never water
+  // standing above its own bank)
+  const plungeIdx = [...reaches, pondRec].map((r) => new RiverIndex(r));
+  for (const f of falls) {
+    const c = curtainFrame(f, [...reaches, pondRec]);
+    const R = c.end + c.half + 2;
+    tc.forEachIn(rectXZ(f.lip.x - R, f.lip.z - R, f.lip.x + R, f.lip.z + R), (i, x, z) => {
+      if (!c.inFoot(x, z)) return;
+      const wet = plungeIdx.some((ix) => {
+        const k = ix.sample(x, z);
+        return !!k && k.dist <= k.halfWidth - 0.3 && Math.abs(k.surfaceY - f.foot.y) <= 0.5;
+      });
+      const t = wet ? f.foot.y - 1.2 : f.foot.y + 0.05;
+      if (H[i] > t) H[i] = t;
+    });
+  }
   return { river, reaches, falls, closedBelowZ: info.tight ? info.tight.gateZ - 1.5 : null, pond: pondRec, depths, plunges, rough };
 }
 
@@ -3607,7 +3631,9 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
     for (const side of [1, -1]) {
       if (pieces.length) break;
       // a column of boulders on this bank, from below the drop to its top
-      const bankOff = hw + 2.2;
+      // (its inner edge ≥ 1.5 m outside the curtain's footprint — the sheet's width + 0.5: the column stood through the
+      // sheet's edge band; the curtain is framed by the flow INTO the lip, which turns from the top → foot line)
+      const bankOff = hw + 3.6;
       const steps: Box3[] = [];
       const drop = top.y - foot.y;
       const n = Math.max(2, Math.ceil(drop / 1.6));
@@ -4114,8 +4140,11 @@ export function buildAscentPreview(
       const ux = (fv.foot.x - fv.lip.x) / L;
       const uz = (fv.foot.z - fv.lip.z) / L;
       for (const [w, s0, h] of [[-0.62, 1.6, 0.45], [0.08, 1.2, 0.3], [0.7, 1.9, 0.6]] as const) {
-        const cx = fv.lip.x + fv.across.x * fv.hw * w + ux * 0.5;
-        const cz = fv.lip.z + fv.across.z * fv.hw * w + uz * 0.5;
+        // (ON the crest, upstream of the lip — never in the curtain's footprint: rocks that break a fall's line sit on
+        // its lip or at its sides, never standing through the sheet)
+        const back = s0 / 2 + 0.2;
+        const cx = fv.lip.x + fv.across.x * fv.hw * w - ux * back;
+        const cz = fv.lip.z + fv.across.z * fv.hw * w - uz * back;
         const r = b.terrainRange(rectXZ(cx - s0 / 2, cz - s0 / 2, cx + s0 / 2, cz + s0 / 2));
         b.solid(box3(cx - s0 / 2, r.min - 0.6, cz - s0 / 2, cx + s0 / 2, fv.lip.y + h, cz + s0 / 2), 'rock', { tag: 'fall-rim', shape: 'cylinder' });
       }

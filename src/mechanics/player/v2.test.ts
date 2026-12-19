@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { Level, Solid } from '../../core/contract';
 import { terrainFromFn } from '../../core/terrain';
 import { clamp } from '../../core/math';
-import { buildRiverValley } from '../../world';
+import { thawLevel } from '../shared/testing/frozenLevel';
+import { VALLEY_FALLS } from './fixtures/valleyFalls';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3, forwardFromYaw, type Vec3 } from '../../core/math';
@@ -633,9 +634,10 @@ describe('v2 review S1: surface following is limited and collision-checked', () 
     expect(skimFrames).toBeGreaterThan(0);
     expect(airborneOverWater).toBeGreaterThan(5);
   });
-  it('buildRiverValley: sprinting down the river through the falls (z 220 → 216): no invalid pose, a fall, then swim or the pool hazard', () => {
-    const valley = buildRiverValley();
-    const r = rig(valley.spawns.player, { level: (l) => Object.assign(l, valley) }); // dry spawn: a fresh water-run budget
+  it('the valley falls (frozen crop): sprinting down the river through the falls (z 220 → 216): no invalid pose, a fall, then swim or the pool hazard', () => {
+    const valley = thawLevel(VALLEY_FALLS);
+    // a DRY start on the west bank (a fresh water-run budget; the crop's own spawn — its centre — is in the river)
+    const r = rig({ x: -20, y: 36.6, z: 228 }, { level: (l) => Object.assign(l, valley) });
     const w = r.sim.physics.waterAt(0, 228)!;
     expect(w).toBeTruthy();
     launch(r, { x: 0, y: w.surfaceY + 0.04, z: 228 }, { x: 0, y: 0, z: -12.5 });
