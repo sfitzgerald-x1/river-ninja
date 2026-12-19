@@ -42,15 +42,15 @@ export const LEG4 = {
   },
   /** THE FROZEN LAKE (the user, in the garden: "a frozen lake here near the pagoda with a snow covered sakura on an island in
    *  the middle"; the lead: walkable ice — GROUND, no water). The outline, in m from the garden's corner (x0, z0): irregular,
-   *  ≈ 30 × 33.5 m (its near shore brought to z ≈ 753, World Art: the ice must read from the forecourt), between the garden's lantern row and the pagoda; the terrain coder cuts the basin `iceDrop` under the
+   *  ≈ 34 × 49.5 m, about half the garden's open snow (the lead, from World Art's frames: ice must show all round the island from the forecourt), between the garden's lantern row and the pagoda; the terrain coder cuts the basin `iceDrop` under the
    *  garden with a shore the motor walks and paints its vertices `paint = 5` (World Art: lake ice); the ISLAND (r, rising
    *  `rise` over the ice) carries ONE snow-covered sakura — the leg's one declared species exception (tag 'snow-sakura') */
   lake: {
-    outline: [[3, 28], [7, 21], [14.5, 16], [17, 11], [23, 9], [29, 10.5], [32, 15], [31, 21], [26.5, 26], [26, 34], [30, 39], [28, 41], [20, 42.5], [11, 41.5], [5, 38], [2, 33]] as XZ[],
+    outline: [[2, 18], [6, 14.5], [14.5, 14], [16.5, 8], [22, 4.5], [29, 4], [34, 7], [36, 13], [34.5, 20], [31, 24.5], [26, 27.5], [26, 33], [31.5, 37], [34, 43], [31, 49], [23, 53], [14, 53.5], [7, 51], [2.5, 45], [2, 34]] as XZ[],
     iceDrop: 0.3,
-    island: { dx: 18, dz: 27, r: 3, rise: 0.75 },
+    island: { dx: 19, dz: 29, r: 3.5, rise: 1.3, top: 1.5, gentle: -Math.PI / 2 },
     /** dark rocks at the island's waterline (collider-less decor: World Art draws them; the captain's study) */
-    rocks: [[0.4, 0.42], [2.1, 0.5], [3.6, 0.36], [5.0, 0.45]] as XZ[],
+    rocks: [[0, 0.55], [0.8, 0.6], [1.6, 0.5], [2.4, 0.65], [3.2, 0.5], [3.9, 0.6], [5.8, 0.55]] as XZ[],
     sakura: { scale: 1.35, seed: 11, tag: 'snow-sakura' },
   },
   /** the pagoda (the valley's landmark): ≥ 50 m from the court, the annex and the far deck (the lead), with a collider */
@@ -385,7 +385,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
       }
     // the garden (68, 10 m under the court): stone lanterns along its walk, the PAGODA landmark with its collider
     const Gd = J.garden;
-    for (const [fx, fz] of [[0.25, 0.1], [0.767, 0.233], [0.55, 0.43], [0.7, 0.6], [0.82, 0.1], [0.3, 0.88]] as XZ[]) P.decor('stoneLantern', Gd.x0 + (Gd.x1 - Gd.x0) * fx, Gd.z0 + (Gd.z1 - Gd.z0) * fz, { tag: 'garden' });
+    for (const [fx, fz] of [[0.25, 0.1], [0.767, 0.233], [0.55, 0.43], [0.7, 0.6], [0.82, 0.1], [0.3, 0.958]] as XZ[]) P.decor('stoneLantern', Gd.x0 + (Gd.x1 - Gd.x0) * fx, Gd.z0 + (Gd.z1 - Gd.z0) * fz, { tag: 'garden' });
     const Pg = LEG4.pagoda;
     const g = P.range(Pg.x - Pg.w / 2, Pg.z - Pg.w / 2, Pg.x + Pg.w / 2, Pg.z + Pg.w / 2);
     P.decor('pagoda', Pg.x, Pg.z, { yaw: Math.PI / 4, scale: 1.6, tag: 'landmark' });
@@ -411,13 +411,13 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     const ty = th(isle.x, isle.z);
     P.decor('blossom', isle.x, isle.z, { y: ty, scale: sk.scale, seed: sk.seed, yaw: 0.6, tag: sk.tag });
     P.solid(box3(isle.x - rT, ty - 0.6, isle.z - rT, isle.x + rT, ty + TRUNK_COLUMN_HEIGHT, isle.z + rT), 'wood', { tag: 'trunk', shape: 'cylinder' });
-    for (const [a, sc] of L.rocks) P.decor('rock', isle.x + Math.cos(a) * (L.island.r - 0.2), isle.z + Math.sin(a) * (L.island.r - 0.2), { scale: sc, yaw: a, tag: 'island-rock' });
+    for (const [a, sc] of L.rocks) P.decor('rock', isle.x + Math.cos(a) * (L.island.r - 0.3), isle.z + Math.sin(a) * (L.island.r - 0.3), { scale: sc, yaw: a, tag: 'island-rock' });
     P.out.checks.lake = {
       outline,
-      island: { x: isle.x, z: isle.z, r: L.island.r },
+      island: { x: isle.x, z: isle.z, r: L.island.r, top: L.island.top, gentle: L.island.gentle },
       groundY: Gd.y,
       iceY,
-      rise: [0.5, 0.8],
+      rise: [1.2, 1.5],
       keepOut: [
         { name: 'the gorge stair', box: box3(GJ.stair.x0, 0, GJ.stair.z0, GJ.stair.x1, 200, GJ.stair.z1), d: 30 },
         { name: "the gorge's entry deck", box: box3(GJ.faces.west.x0, 0, GJ.entry.z0, GJ.faces.east.x1, 200, GJ.entry.z1), d: 30 },

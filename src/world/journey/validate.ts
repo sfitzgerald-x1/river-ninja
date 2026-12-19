@@ -616,6 +616,21 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
       let top = -Infinity;
       for (let a = 0; a < 16; a++) for (const r of [0, I.r * 0.4, I.r * 0.7]) top = Math.max(top, hf.height(I.x + Math.cos((a * Math.PI) / 8) * r, I.z + Math.sin((a * Math.PI) / 8) * r));
       if (top - Lk.iceY < Lk.rise[0] || top - Lk.iceY > Lk.rise[1]) out.push(`the lake: the island rises ${f2(top - Lk.iceY)} m over the ice (${Lk.rise[0]}–${Lk.rise[1]})`);
+      // its flat top (≥ 2 × top across, ± 0.15) for the tree, and ONE gentle side walked up from the ice (≤ 30° in every 0.5 m)
+      if (I.top) {
+        let tl = Infinity;
+        for (let a = 0; a < 16; a++) for (const r of [0, I.top * 0.5, I.top]) tl = Math.min(tl, hf.height(I.x + Math.cos((a * Math.PI) / 8) * r, I.z + Math.sin((a * Math.PI) / 8) * r));
+        if (top - tl > 0.15) out.push(`the lake: the island's top spans ${f2(top - tl)} m over ${2 * I.top} m (flat ± 0.15 for the tree)`);
+      }
+      if (I.gentle !== undefined) {
+        let worst = 0;
+        for (let r = I.r + 1.5; r > (I.top ?? 0); r -= 0.5) {
+          const h0 = hf.height(I.x + Math.cos(I.gentle) * r, I.z + Math.sin(I.gentle) * r);
+          const h1 = hf.height(I.x + Math.cos(I.gentle) * (r - 0.5), I.z + Math.sin(I.gentle) * (r - 0.5));
+          worst = Math.max(worst, (h1 - h0) / 0.5);
+        }
+        if (worst > Math.tan((30 * Math.PI) / 180)) out.push(`the lake: the island's gentle side climbs ${f2((Math.atan(worst) * 180) / Math.PI)}° (≤ 30: walked up from the ice)`);
+      }
       // the shore: walked without a step — no 0.5 m stretch across it steeper than 35°
       let steep = 0;
       for (let i = 0; i < poly.length; i++) {
