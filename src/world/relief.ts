@@ -19,7 +19,7 @@ import { fbm, valueNoise } from './noise';
 import type { LandformCtx, LandformHook, Site } from './sites';
 import { siteTouching } from './sites';
 import { rectXZ, TerrainComposer, type CarveSample } from './terrain';
-import { curtainFrame, deepWaterBoxes, inCurtain, RIVER_MAX_SLOPE, RiverIndex, WATER_MAX_DEPTH, withFalls, type Fall } from './water';
+import { curtainFrame, deepWaterBoxes, inCurtain, trimAtLips, RIVER_MAX_SLOPE, RiverIndex, WATER_MAX_DEPTH, withFalls, type Fall } from './water';
 
 // ---------------------------------------------------------------------------------------------- tuning
 /** A cliff band per this much height between two levels (ceil); each band ≥ MIN_BAND. */
@@ -2147,10 +2147,16 @@ function splitAtFalls(river: River, fallAfter: Set<number>, sheetClear: (lip: { 
       const t = clamp(need / nl, 0, 1);
       startAt = { k: j, pt: { x: P[j].x + nx * t, y: P[j].y + nz * t }, s: river.surfaceY[j] + (river.surfaceY[j + 1] - river.surfaceY[j]) * t, w: river.widths[j] };
     }
+    // (the sheet stands across the DROP — lip → foot — not across the flow into the lip: the spill leaves the pond 50°
+    // off its incoming course, and a sheet across that course lay half over the pond's water — its dry edge stood as
+    // cones through the curtain)
+    const fdx = P[k + 1].x - P[k].x;
+    const fdz = P[k + 1].y - P[k].y;
+    const fdl = Math.hypot(fdx, fdz);
     falls.push({
       lip: { x: P[k].x, y: river.surfaceY[k], z: P[k].y },
       foot: { x: P[k + 1].x, y: river.surfaceY[k + 1], z: P[k + 1].y },
-      dir: { x: dx, z: dz },
+      dir: fdl >= 1 ? { x: fdx / fdl, z: fdz / fdl } : { x: dx, z: dz },
       halfWidth: hw,
       drop: river.surfaceY[k] - river.surfaceY[k + 1],
     });
@@ -2786,7 +2792,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     pts.push({ x: pond.centre[0] + Math.cos(a) * rr, y: pond.centre[1] + Math.sin(a) * rr });
     widths.push(ls - isl.r + 1);
   }
-  const pondRec: River = { points: pts, widths, surfaceY: pts.map(() => pond.surfaceY), flow: 0 };
+  let pondRec: River = { points: pts, widths, surfaceY: pts.map(() => pond.surfaceY), flow: 0 };
   // THE FOREST WALKS (the thousand gates at grade, not in a trench) — before the carve and the rims judge the ground
   gradeWalk(tc, info);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('gradeWalk', tc);
@@ -2839,6 +2845,9 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   const jBand = journeyBand(layout);
   const split = splitAtFalls(river, fallAfter, (p) => !!jBand && p.y > jBand.z0 && p.y < jBand.z1);
   const falls = split.falls;
+  // (the pond's water ends at any lip on its edge: never over the top of a curtain)
+  pondRec = trimAtLips(pondRec, falls);
+
   {
     const gi = info.grid;
     const cD = (x: number, z: number) => info.containD[clamp(Math.round((z - gi.originZ) / gi.cellSize), 0, gi.rows - 1) * gi.cols + clamp(Math.round((x - gi.originX) / gi.cellSize), 0, gi.cols - 1)];
@@ -3060,8 +3069,10 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   for (const f of falls) {
     const c = curtainFrame(f, [...reaches, pondRec]);
     const R = c.end + c.half + 2;
-    tc.forEachIn(rectXZ(f.lip.x - R, f.lip.z - R, f.lip.x + R, f.lip.z + R), (i, x, z) => {
-      if (!c.inFoot(x, z)) return;
+    // (a full cell beyond the footprint's sides and end: every rendered triangle under the sheet stands on low vertices —
+    // the west gorge wall's vertex one cell out, at 21, made its triangles climb through the spill's west edge)
+    tc.forEachIn(rectXZ(f.lip.x - R - 2, f.lip.z - R - 2, f.lip.x + R + 2, f.lip.z + R + 2), (i, x, z) => {
+      if (!c.inFoot(x, z, tc.cellSize)) return;
       const wet = plungeIdx.some((ix) => {
         const k = ix.sample(x, z);
         return !!k && k.dist <= k.halfWidth - 0.3 && Math.abs(k.surfaceY - f.foot.y) <= 0.5;
@@ -7417,10 +7428,12 @@ export function dryEdges(tc: TerrainComposer, water: readonly River[], falls: re
         }
         return;
       }
-      if (H[i] >= h.surfaceY + 0.02) return;
+      // (+ 0.05: the bilinear ground 1 m out, between this vertex and a shallow-margin one at − 0.3, then clears the
+      // movement coder's 0.155 m with margin — + 0.02 sat on it, and a ring trimmed at a lip tipped it under)
+      if (H[i] >= h.surfaceY + 0.05) return;
       if (idx.some((o) => { const q = o.sample(x, z); return !!q && q.dist <= q.halfWidth; })) return;
       if (faceOf(x, z)) return;
-      H[i] = h.surfaceY + 0.02;
+      H[i] = h.surfaceY + 0.05;
       n++;
     });
   });
