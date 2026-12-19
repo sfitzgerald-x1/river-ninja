@@ -896,6 +896,18 @@ export class Rig {
     const sword = this.parts.sword;
     sword.rotation.set(0, 0, 0);
     sword.updateMatrixWorld(true);
+    // The phantom dash winds the blade behind the back. Lift an echo's
+    // point above that silhouette, then rejoin the unmodified strike at
+    // contact. Rotate about the existing grip, never scale the blade.
+    if (v.ninjaClass === 'phantom' && v.summonedBy !== undefined && v.anim === 'windup') {
+      const lift = 1 - smoothstep(0.77, 1, v.animProgress);
+      const current = this.diff.setFromMatrixColumn(sword.matrixWorld, 2).normalize();
+      const parent = sword.parent!.getWorldQuaternion(this.rot).invert();
+      const high = this.wallAxis.set(-0.55, 0.89, 0.15).normalize();
+      this.rotation.setFromUnitVectors(current.applyQuaternion(parent), high.applyQuaternion(parent));
+      sword.quaternion.slerp(this.rotation, lift);
+      sword.updateMatrixWorld(true);
+    }
     const base = sword.matrixWorld.elements[13];
     // The heavy impact brings the wrist right to the ground. Keep the guard
     // and pommel clear too, not just the sharpened end of the blade.

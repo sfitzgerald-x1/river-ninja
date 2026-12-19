@@ -76,6 +76,7 @@ class ActorInk {
       !v.attackPhase &&
       !v.feint &&
       !v.charge &&
+      !v.enragedT &&
       !v.phased;
     // A held pose can translate, but a turn needs the live neck socket
     // and scarf history. Even straight movement can drag planted feet.
@@ -249,6 +250,10 @@ class ActorInk {
       this.phasePass(this.ghost > 0);
     }
     this.wash.phantom.value = this.variant === 'phantom' ? 1 : 0;
+    // Keep the ordinary phantom's clip and sockets. The dye changes in
+    // place, including on a recycled ninja ID and throughout both ramps.
+    const echo = this.variant === 'phantom' && v.summonedBy !== undefined;
+    this.wash.echo.value = echo ? 1 : 0;
     this.wash.spectral.value = this.variant === 'hollowRonin' && !v.exposed ? 1 : 0;
     const floating = this.variant === 'dragonEmpress';
     this.wash.updraft.value.set(0, time);
@@ -280,13 +285,27 @@ class ActorInk {
             ? 1 - smoothstep(0.54, 1, v.animProgress)
             : smoothstep(0.08, 0.83, Math.max(v.charge, v.animProgress))
           : 0;
-    // Actor-local clock, mask heat and streaming red ink. Rush is the
-    // existing King tell; no inferred HP threshold or new gameplay state.
     if (this.omen) {
+      // A rush is not rage. Drain neither timer here: a break clears the
+      // effects on its first frame, including from mid-flight or mid-cut.
       const alive = v.anim !== 'dead';
-      const rage = v.telegraph === 'rush' || v.anim === 'rush';
-      this.omen.set(time, alive ? 0.8 + 0.2 * this.rig.guard!.breath : 0, alive && rage ? 1 : 0);
+      const rage = alive && (v.enragedT ?? 0) > 0;
+      this.omen.set(time, alive ? 0.8 + 0.2 * this.rig.guard!.breath : 0, rage ? 1 : 0);
+      if (v.castPhase) {
+        const t = v.castT ?? 0;
+        this.wash.charge.value =
+          v.castPhase === 'rise'
+            ? 0.4 * t
+            : v.castPhase === 'charge'
+              ? 0.4 + 0.6 * t
+              : v.castPhase === 'land'
+                ? 1 - t
+                : 1;
+      }
     }
+    // Pick out the raised edge for the entire tell. A cancelled echo
+    // loses its signal before the last brushstrokes have dissolved.
+    if (echo && v.anim === 'windup' && presence === 1) this.wash.charge.value = 0.55 + 0.45 * v.animProgress;
     this.wash.tension.value = this.variant === 'archer' && drawingBow(v) ? smoothstep(0.65, 0.83, v.animProgress) : 0;
     this.neck
       .set(0, 0, this.kind === 'shogun' && (!this.variant || this.variant === 'shogun') ? -0.52 : -0.24)
