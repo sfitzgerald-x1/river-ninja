@@ -485,6 +485,60 @@ it.each([30, 60, 144])('carries a reachable high guard past the second exit samp
   }
 });
 
+it.each([30, 60, 144])('carries the blade with the wrist when a drop interrupts the draw at %i Hz', (hz) => {
+  for (const stop of [15, 26, 36, 40, 44, 52, 64]) {
+    const w = setupReal(at(0, 0, -14), masterSpawn(at(0, 0, 5)));
+    const rig = new Rig(library, 'shogun', 'shogun');
+    const { sword, handR } = rig.parts;
+    const tip = () => new Vector3(0, 0, masterPointZ).applyMatrix4(sword.matrixWorld);
+    const wrist = () => new Vector3().setFromMatrixPosition(handR.matrixWorld);
+    w.run(1);
+    rig.pose(w.master.view(), FIXED_DT);
+    // Without the beat producer leave him at his mark until the hit,
+    // rather than superimposing the draw on an advancing attack.
+    const live = 'engageBeat' in MASTER_AI;
+    if (live) {
+      w.player.pos.z = -11.25;
+      engage(w);
+    }
+    let tick = 0;
+    for (let frame = 0; ; frame++) {
+      const target = Math.floor((frame * 60) / hz);
+      while (tick <= target) {
+        if (tick === stop) {
+          if (!live) engage(w);
+          deliverHit(
+            w.ctx(),
+            w.master,
+            makeHit(w.player, w.master, { kind: 'drop', damage: 1, heavy: true, poiseDamage: 999, knockback: 0 }),
+          );
+        }
+        w.step();
+        tick++;
+      }
+      const v = w.master.view();
+      if (target >= stop) {
+        expect(v.anim).toBe('stagger');
+        const point = tip(),
+          grip = wrist();
+        for (const dt of [1 / hz, 1e-7]) {
+          rig.pose(v, dt);
+          expect(wrist().distanceTo(grip)).toBeLessThan(1e-6);
+          expect(tip().distanceTo(point)).toBeLessThan(1e-6);
+        }
+        break;
+      }
+      if (!live) {
+        v.footwork = 'engage';
+        v.footworkT = tick / 72;
+      }
+      expect(v.footwork).toBe('engage');
+      rig.pose(v, 1 / hz);
+    }
+    rig.dispose();
+  }
+});
+
 it.each(['approach', 'chain', 'rush', 'step'] as const)(
   'holds the centred salute through spawn placement, then draws into %s without a wrist pop',
   (mode) => {
