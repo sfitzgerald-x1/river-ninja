@@ -3,6 +3,7 @@
 import type { Actor, AnimState, HitInfo, ProjectileLike, SimContext, ZoneKind } from '../../core/contract';
 import type { Box3, Rng, Vec3 } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
+import { isUnstandableTop } from '../shared/kinematics';
 import type { Squad } from '../enemies';
 import { squadFor } from '../enemies/squad';
 import { steepDescentBottom } from '../enemies/steer';
@@ -62,6 +63,8 @@ export function supportedAt(phys: PhysicsWorld, from: Vec3, x: number, z: number
   const g = phys.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05);
   const tol = 0.02; // the feet rest a hair above their support: a drop of exactly maxDrop stays allowed
   if (!Number.isFinite(g.y) || from.y - g.y > maxDrop + tol) return false;
+  // a tree trunk's (or a boss ward's) TOP is no footing for any body (shared isUnstandableTop)
+  if (isUnstandableTop(g.solid)) return false;
   // a steep (unwalkable) terrain descent is measured in full, not step by step (a slope is a drop too)
   const l = Math.hypot(x - from.x, z - from.z);
   if (l > 1e-4 && !g.solid && from.y - g.y > MOVE.stepHeight * 0.1) {
@@ -75,6 +78,7 @@ export function supportedAt(phys: PhysicsWorld, from: Vec3, x: number, z: number
 export function standable(phys: PhysicsWorld, x: number, z: number, nearY: number, radius: number, height: number): Vec3 | null {
   const g = phys.groundHeight(x, z, nearY + 1.5);
   if (!Number.isFinite(g.y) || Math.abs(g.y - nearY) > 1.6) return null;
+  if (isUnstandableTop(g.solid)) return null; // a trunk / ward top: never a place to stand, land or wait
   const feet = { x, y: g.y, z };
   if (hazardFor(phys, feet, radius, height, 0.1)) return null;
   if (!phys.isFree(bodyBox({ pos: { x, y: g.y + 0.02, z }, radius, height: height - 0.05 }))) return null;
