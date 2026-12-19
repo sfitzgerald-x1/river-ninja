@@ -145,6 +145,24 @@ describe('abilityDenied: one event per refused press, with its reason', () => {
     press(d, 'berserk', [], 3);
     expect(denied(d)).toEqual(['phase:state', 'fire:state', 'berserk:state']);
   });
+  // THE RULE (the movement reviewer's R23, ruled by the lead): every press is answered — by its own outcome, or by a newer
+  // press's cast. A press waiting in the buffer and a NEWER press on the very tick the power becomes available give ONE
+  // cast and NO denied event (a "denied" flick on the tick of a successful cast would tell the player the wrong thing).
+  it.each([
+    ['fire', 'ability2', false, 22, 4],
+    ['phase', 'ability3', true, 26, 4],
+    ['phase', 'ability3', false, 22, 4],
+  ] as const)('%s (stick %s): pressed mid-swing at tick %i and again %i ticks later, on the tick it becomes available → one cast, no denied', (id, key, stick, k, j) => {
+    const w = arena();
+    const down = stick ? [FWD] : [];
+    for (let t = 0; t < 120; t++) {
+      const pr: Action[] = t === 0 ? ['attack' as Action] : t === k || t === k + j ? [key as Action] : [];
+      w.step(w.input([...down, ...pr], pr));
+    }
+    w.step(emptyInput(), 30);
+    expect(used(w, id)).toBe(1);
+    expect(denied(w).filter((d) => d.startsWith(`${id}:`))).toEqual([]);
+  });
   it('a LOCKED power emits abilityLocked only, never abilityDenied', () => {
     const w = arena([]);
     for (const id of IDS) press(w, id, [], 10);

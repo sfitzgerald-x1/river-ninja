@@ -2837,7 +2837,7 @@ export class PlayerCombat implements PlayerCombatModule {
       // released already, it is a tap
       const buffered = !pr.ability2;
       this.fireBuf = 0;
-      this.fireBufWhy = null;
+      this.fireBufWhy = null; // RULE: an older buffered press is ANSWERED by a newer press's cast — no denied flick on a cast's tick
       const origin = motor.center();
       const target = this.fireTargetAt(ctx, self, origin, input);
       this.pressPredicted.fire = this.wAim.fire.mark;
@@ -2858,7 +2858,7 @@ export class PlayerCombat implements PlayerCombatModule {
     if ((pr.ability3 || this.phaseBuf > 0) && idle && this.ab.unlocked('phase') && this.ab.stillLeft <= 0) {
       const mv = pr.ability3 ? input.move : this.phaseBufMove;
       this.phaseBuf = 0;
-      this.phaseBufWhy = null;
+      this.phaseBufWhy = null; // RULE: an older buffered press is ANSWERED by this press's outcome — never denied on top of it
       if (Math.hypot(mv.x, mv.y) > ABILITY.phase.stickDeadzone) {
         // A9: the step is FREE; the motor enforces stepLockout (mirrored here so a press inside it sends nothing)
         if (!this.ab.stepReady() || !this.stepLockoutOver()) return this.deny(ctx, 'phase', 'cooldown');
