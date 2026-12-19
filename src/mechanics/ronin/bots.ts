@@ -12,7 +12,7 @@
 //   skilled — the same, frame-perfect, and it chases the exposed window (runs in, swipes) and punishes every recovery
 //   second  — skilled + the "second hit": when he is POISED and in range it throws a shuriken to force an evade, then a
 //             second shuriken at his arrival point (it lands inside the exposed window)
-import type { AbilityId, AbilityView, Action, Actor, HitInfo, InputState } from '../../core/contract';
+import type { AbilityId, AbilityView, Action, Actor, HitInfo, InputState, Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { distXZ, norm3, Rng, sub3 } from '../../core/math';
@@ -56,13 +56,30 @@ export interface RoninFight {
   punishStarts: { src: string; t: number; P: number }[];
 }
 
-export function roninFight(kind: RoninBot, seed: number, opts: { phantoms?: number; maxTime?: number; trace?: boolean; abilities?: boolean } = {}): RoninFight {
+export function roninFight(
+  kind: RoninBot,
+  seed: number,
+  opts: {
+    phantoms?: number;
+    maxTime?: number;
+    trace?: boolean;
+    abilities?: boolean;
+    /** (test hooks) the level to fight in (default the graveyard); a fort id for the phantoms' spawns; called once with the
+     *  world before the engage, and after every step */
+    level?: () => Level;
+    phantomFortId?: number;
+    onSetup?: (w: ReturnType<typeof setupReal>) => void;
+    onStep?: (w: ReturnType<typeof setupReal>) => void;
+  } = {},
+): RoninFight {
   const rng = new Rng(0x40417 + seed * 7919);
-  const level = graveyard();
+  const level = opts.level ? opts.level() : graveyard();
   // the perch camper: a 1.2 m pillar 3.1 m high (no footprint for him on it; too high for his rising cut)
   const percher = kind === 'percher' || kind === 'percherFire';
   if (percher) level.solids.push(solid(box3(-0.6, 0, -6.6, 0.6, 3.1, -5.4), 'stone', 'perch'));
-  const w = setupReal(roninSpawns(opts.phantoms ?? 0), percher ? at(0, 3.12, -6) : at(rng.range(-3, 3), 0, rng.range(-8, -5)), level, 0);
+  const spawns = roninSpawns(opts.phantoms ?? 0).map((s) => (s.class === 'phantom' && opts.phantomFortId !== undefined ? { ...s, fortId: opts.phantomFortId } : s));
+  const w = setupReal(spawns, percher ? at(0, 3.12, -6) : at(rng.range(-3, 3), 0, rng.range(-8, -5)), level, 0);
+  opts.onSetup?.(w);
   const p = w.player as unknown as Player;
   const r = w.ronin;
   // the abilities a real run has at his fight: Berserk and Fire (granted the way the shrine bells do)
@@ -342,6 +359,7 @@ export function roninFight(kind: RoninBot, seed: number, opts: { phantoms?: numb
     const pin = policy();
     if (pin.pressed.dodge) rollAt = w.sim.time;
     w.step(pin);
+    opts.onStep?.(w);
     t += DT;
     if (opts.trace && k % 120 === 0) {
       const d = r.debug();
