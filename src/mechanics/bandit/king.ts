@@ -59,6 +59,8 @@ export const KING_AI = {
   heightRulesWithin: 12, // m: OPEN CAMP — beyond this (horizontal) a target outside his courtyard is walked to whatever its height
   chargeReachExtra: 4, // m: OPEN CAMP — he charges a target at most charge.maxDistance + this away
   throwRangeMax: 30, // m: OPEN CAMP — the cleaver at a target at most this far (it flies 40 m)
+  waterStop: 0.15, // m: OPEN CAMP — water at least this deep ahead ends a charge / a step-in (no stun: his recovery)
+  wadeFrom: 0.2, // m: OPEN CAMP — he walks at pursuit.wadeMul in water at least this deep (deeper than wadeDepth: refused)
   // perception
   dormantRange: 22, // m he notices a player he can see while dormant
   dormantHalfAngleDeg: 70,
@@ -1150,7 +1152,11 @@ export class BanditKing implements BossActor {
   }
   /** His footing along `d` over the next 1.2 m (no drop deeper than walkMaxDrop, no hazard) and room for his body. */
   private openPathOk(ctx: SimContext, d: Vec3): boolean {
-    for (const s of [0.1, 0.4, 0.8, 1.2]) if (!supportedAt(ctx.physics, this.pos, this.pos.x + d.x * s, this.pos.z + d.z * s, KING_R, KING_H, K.walkMaxDrop)) return false;
+    for (const s of [0.1, 0.4, 0.8, 1.2]) {
+      const x = this.pos.x + d.x * s;
+      const z = this.pos.z + d.z * s;
+      if (!supportedAt(ctx.physics, this.pos, x, z, KING_R, KING_H, K.walkMaxDrop) || this.waterDepth(ctx, x, z, this.pos.y) > K.pursuit.wadeDepth) return false;
+    }
     const x = this.pos.x + d.x * 0.6;
     const z = this.pos.z + d.z * 0.6;
     return ctx.physics.isFree(bodyBox({ pos: { x, y: this.pos.y + MOVE.stepHeight + 0.02, z }, radius: KING_R * 0.9, height: KING_H - MOVE.stepHeight - 0.05 }));
@@ -1161,7 +1167,7 @@ export class BanditKing implements BossActor {
   /** The ground planner's next waypoint toward `goal` (replanned every second, or when the goal moved 3 m; a query with
    *  no route waits 2 s), about 4 m ahead along the route; null without a route. */
   private planWaypoint(ctx: SimContext, goal: Vec3): Vec3 | null {
-    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop);
+    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
     const p0 = this.plan;
     const wait = p0 && !p0.path ? 2 : 1;
     if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) this.plan = { goal: { ...goal }, path: this.planner.path(this.pos, goal), at: ctx.time };
@@ -1186,7 +1192,7 @@ export class BanditKing implements BossActor {
     for (let i = 1; i <= n; i++) {
       const x = this.pos.x + ((q.x - this.pos.x) * i) / n;
       const z = this.pos.z + ((q.z - this.pos.z) * i) / n;
-      if (!supportedAt(ctx.physics, from, x, z, KING_R, KING_H, K.walkMaxDrop)) return false;
+      if (!supportedAt(ctx.physics, from, x, z, KING_R, KING_H, K.walkMaxDrop) || this.waterDepth(ctx, x, z, from.y) > K.pursuit.wadeDepth) return false;
       const y = ctx.physics.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05).y;
       if (!ctx.physics.isFree(bodyBox({ pos: { x, y: y + MOVE.stepHeight + 0.02, z }, radius: KING_R * 0.95, height: KING_H - MOVE.stepHeight - 0.05 }))) return false;
       from = { x, y, z };
@@ -1592,14 +1598,23 @@ export class BanditKing implements BossActor {
       }
     this.wallPoint = best ?? { x: lead.x, y: Math.max(riseY, at.y + 0.2), z: lead.z };
   }
-  private travelLimit(ctx: SimContext, from: Vec3, f: Vec3, len: number, maxDrop: number): { dist: number; why: 'free' | 'wall' | 'edge' | 'line'; y: number } {
+  private travelLimit(ctx: SimContext, from: Vec3, f: Vec3, len: number, maxDrop: number): { dist: number; why: 'free' | 'wall' | 'edge' | 'line' | 'stop'; y: number } {
     this.wallPoint = null;
     let at = { ...from };
     let dist = 0;
+    const open = !this.campTarget;
     while (dist < len - 1e-9) {
       const s = Math.min(KING_AI.chargeSubstep, len - dist);
       const nx = at.x + f.x * s;
       const nz = at.z + f.z * s;
+      // OPEN CAMP (ruling 3): water ahead ends the move — a charge meeting water ends in its ordinary recovery
+      if (open && this.waterDepth(ctx, nx, nz, at.y) > KING_AI.waterStop) return { dist, why: 'stop', y: at.y };
+      // OPEN CAMP (ruling 3): a STEEP terrain face (≥ 45° just ahead of his leading edge) at least pursuit.wallFace tall is
+      // a wall — he never runs up it
+      if (open && this.steepAhead(ctx, at, f) && this.terrainFace(ctx, at, f) >= K.pursuit.wallFace) {
+        this.noteWallPoint(ctx, at, f, null, at.y + K.pursuit.wallFace);
+        return { dist, why: 'wall', y: at.y };
+      }
       // support over his FULL FOOTPRINT (K8b.4): the terrain where the physics' clearance test samples it and any solid
       // top under his body — never the centre's lower floor while the footprint stands on a kerb or an upslope
       const g = { y: this.footSupport(ctx, nx, nz, at.y + MOVE.stepHeight + 0.05) };
@@ -1607,6 +1622,9 @@ export class BanditKing implements BossActor {
       // a rise taller than a step is a wall; else the FULL-HEIGHT body must fit at the RESOLVED feet height (K8b.6:
       // never a shortened box — a kerb that lifts him under a beam stops him at the last clear pose)
       if (g.y - at.y > MOVE.stepHeight + 1e-3) {
+        // OPEN CAMP: a riser of SOLID is a wall anywhere; a TERRAIN rise is a wall only as a face at least
+        // pursuit.wallFace tall — a lower one (a bank's slope, a hummock) just ends the run (his ordinary recovery)
+        if (open && !this.solidRise(ctx, nx, nz, at.y) && this.terrainFace(ctx, at, f) < K.pursuit.wallFace) return { dist, why: 'stop', y: at.y };
         this.noteWallPoint(ctx, at, f, null, g.y);
         return { dist, why: 'wall', y: at.y };
       }
@@ -1616,10 +1634,10 @@ export class BanditKing implements BossActor {
         this.noteWallPoint(ctx, at, f, box, g.y);
         return { dist, why: 'wall', y: at.y };
       }
-      if (!supportedAt(ctx.physics, at, nx, nz, KING_R, KING_H, maxDrop)) return { dist, why: 'edge', y: at.y };
+      if (!supportedAt(ctx.physics, at, nx, nz, KING_R, KING_H, maxDrop)) return { dist, why: open ? this.dropKind(ctx, at, f) : 'edge', y: at.y };
       // and half his footprint ahead (a bank's lip: never his centre onto its slope)
       const ah = ctx.physics.groundHeight(nx + f.x * KING_R * 0.6, nz + f.z * KING_R * 0.6, at.y + MOVE.stepHeight + 0.05);
-      if (!Number.isFinite(ah.y) || at.y - ah.y > maxDrop + 0.02) return { dist, why: 'edge', y: at.y };
+      if (!Number.isFinite(ah.y) || at.y - ah.y > maxDrop + 0.02) return { dist, why: open ? this.dropKind(ctx, at, f) : 'edge', y: at.y };
       if (this.campTarget && !this.footprintInside(nx, nz)) {
         // the courtyard's edge: where it is a bank / ledge (the ground just past the CROSSED face drops away) it is an
         // EDGE (he teeters at the lip), else a plain line on open ground. Probed outward across each face his footprint
@@ -1640,6 +1658,58 @@ export class BanditKing implements BossActor {
       dist += s;
     }
     return { dist, why: 'free', y: at.y };
+  }
+
+  /** OPEN CAMP: the edge ahead of `at` along `f` — a drop at least pursuit.teeterDrop deep is his teeter ('edge'); a
+   *  shallower one, water or a hazard just ends the run ('stop'). */
+  private dropKind(ctx: SimContext, at: Vec3, f: Vec3): 'edge' | 'stop' {
+    let low = at.y;
+    for (const d of [0.6, 1.0, 1.5, 2.0]) {
+      const x = at.x + f.x * (KING_R + d);
+      const z = at.z + f.z * (KING_R + d);
+      if (this.waterDepth(ctx, x, z, at.y) > KING_AI.waterStop && at.y - (this.waterSurface(ctx, x, z) ?? at.y) < K.pursuit.teeterDrop) return 'stop';
+      const g = ctx.physics.groundHeight(x, z, at.y + MOVE.stepHeight + 0.05).y;
+      low = Math.min(low, Number.isFinite(g) ? g : -Infinity);
+    }
+    return at.y - low >= K.pursuit.teeterDrop - 1e-6 ? 'edge' : 'stop';
+  }
+  /** Does the terrain just ahead of his leading edge rise at 45° or more (0.5 m in 0.5 m, within 1.5 m)? */
+  private steepAhead(ctx: SimContext, at: Vec3, f: Vec3): boolean {
+    const t = ctx.physics;
+    let prev = t.terrainHeight(at.x + f.x * KING_R, at.z + f.z * KING_R);
+    for (const d of [0.5, 1.0, 1.5]) {
+      const h = t.terrainHeight(at.x + f.x * (KING_R + d), at.z + f.z * (KING_R + d));
+      if (h - prev >= 0.5 - 1e-6) return true;
+      prev = h;
+    }
+    return false;
+  }
+  /** Is the rise at x / z a solid's top (a riser of a static solid, not the terrain)? */
+  private solidRise(ctx: SimContext, x: number, z: number, y: number): boolean {
+    const r = KING_R * 0.9;
+    const t = ctx.physics;
+    const ter = Math.max(t.terrainHeight(x, z), t.terrainHeight(x - r, z - r), t.terrainHeight(x + r, z - r), t.terrainHeight(x - r, z + r), t.terrainHeight(x + r, z + r));
+    return ter - y <= MOVE.stepHeight + 1e-3;
+  }
+  /** How tall the terrain face ahead of `at` along `f` stands (its top within 1.5 m of his leading edge, over its foot:
+   *  the lowest ground under or just behind him — a face he has begun to climb still counts whole). */
+  private terrainFace(ctx: SimContext, at: Vec3, f: Vec3): number {
+    const t = ctx.physics;
+    let top = -Infinity;
+    for (const d of [0.2, 0.6, 1.0, 1.5]) top = Math.max(top, t.terrainHeight(at.x + f.x * (KING_R + d), at.z + f.z * (KING_R + d)));
+    let foot = at.y;
+    for (const d of [0, 0.5, 1.0, 1.5]) foot = Math.min(foot, t.terrainHeight(at.x - f.x * d, at.z - f.z * d));
+    return top - foot;
+  }
+  /** Water depth over feet at `feetY` at x / z (0: none — a bridge deck above the water is dry). */
+  private waterDepth(ctx: SimContext, x: number, z: number, feetY: number): number {
+    const w = ctx.physics.waterAt(x, z);
+    if (!w) return 0;
+    const floor = Math.max(ctx.physics.groundHeight(x, z, feetY + MOVE.stepHeight + 0.05).y, w.surfaceY - w.depth);
+    return Math.max(0, w.surfaceY - floor);
+  }
+  private waterSurface(ctx: SimContext, x: number, z: number): number | null {
+    return ctx.physics.waterAt(x, z)?.surfaceY ?? null;
   }
 
   private footprintInside(x: number, z: number): boolean {
@@ -1703,7 +1773,7 @@ export class BanditKing implements BossActor {
       this.teeterCount++;
       return;
     }
-    if (this.chargeLeft <= 1e-6 || lim.why === 'line' || lim.why === 'edge') {
+    if (this.chargeLeft <= 1e-6 || lim.why === 'line' || lim.why === 'edge' || lim.why === 'stop') {
       this.vel = { x: 0, y: 0, z: 0 };
       if (this.enraged && !this.chargeSecond && this.lostAt === null) {
         // enraged: a second charge right away (it re-admits through the squad)
@@ -2279,8 +2349,10 @@ export class BanditKing implements BossActor {
       return;
     }
     const rooted = this.state !== 'approach' && this.state !== 'hold' && this.state !== 'dormant' && this.state !== 'return';
-    const wx = rooted ? 0 : this.wish.x;
-    const wz = rooted ? 0 : this.wish.z;
+    // OPEN CAMP: wading (water at least wadeFrom deep under his feet) he walks at pursuit.wadeMul
+    const wade = !this.campTarget && this.waterDepth(ctx, this.pos.x, this.pos.z, this.pos.y) >= KING_AI.wadeFrom ? K.pursuit.wadeMul : 1;
+    const wx = rooted ? 0 : this.wish.x * wade;
+    const wz = rooted ? 0 : this.wish.z * wade;
     const rate = 30 * dt;
     const dx = wx - this.vel.x;
     const dz = wz - this.vel.z;
@@ -2297,7 +2369,9 @@ export class BanditKing implements BossActor {
       const nx = this.pos.x + this.vel.x * dt;
       const nz = this.pos.z + this.vel.z * dt;
       const inside = !this.campTarget || this.footprintInside(nx, nz) || !this.footprintInside(this.pos.x, this.pos.z);
-      if (!inside || !supportedAt(ctx.physics, this.pos, nx, nz, KING_R, KING_H, K.walkMaxDrop)) {
+      // OPEN CAMP: never into water deeper than pursuit.wadeDepth; in shallower water he wades (pursuit.wadeMul)
+      const deep = !this.campTarget && this.waterDepth(ctx, nx, nz, this.pos.y) > K.pursuit.wadeDepth;
+      if (!inside || deep || !supportedAt(ctx.physics, this.pos, nx, nz, KING_R, KING_H, K.walkMaxDrop)) {
         this.vel.x = 0;
         this.vel.z = 0;
       }
