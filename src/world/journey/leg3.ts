@@ -5,43 +5,34 @@
 // THE SLOT GORGE (the first required wall run: two faces 3.2 m apart over a 36 m dry pit), the resume shrine at the
 // gorge's far deck, the shrine stairs down to A3's gate. Frame: +Y up, −X is EAST.
 import type { Level } from '../../core/contract';
-import { box3, yawOf, type Vec3 } from '../../core/math';
+import { box3, yawOf, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { TORII, toriiScale } from '../ascent/kit';
+import { LEG3_SLOT, slotFaces } from '../relief';
 import { SHRINE, VISION } from '../shrines';
 import { Parts } from './kit';
 import { crossingDeck, feet, fightGround, fence, shrine, torii } from './leg2';
 import type { JourneyCtx, LegStructures } from './types';
 
 type XZ = [number, number];
-export const LEG3_ROAD_IDS = ['thousand-gates', 'stream-bridge', 'waystation-road', 'switchback-1', 'hairpin-1', 'switchback-2', 'hairpin-2', 'switchback-3', 'ravine', 'bowl-walk', 'shrine-stairs'];
+export const LEG3_ROAD_IDS = ['thousand-gates', 'stream-bridge', 'waystation-road', 'switchback-1', 'hairpin-1', 'switchback-2', 'hairpin-2', 'switchback-3', 'ravine', 'far-deck', 'terrace-stairs', 'shrine-stairs'];
 
-/** THE SLOT GORGE (the lead's ground plan, 2026-12-19; the terrain coder cuts the ground, these are my faces). */
+/** THE SLOT GORGE — the terrain coder's constants (`LEG3_SLOT`, `slotFaces()`, rn/terrain eef0f96): the ENTRY face
+ *  (x 15.6…16.8, runnable side 15.6) runs the whole slot from the run-in's start; the second face (x 11.2…12.4, runnable
+ *  side 12.4) from past the way back's opening; tops 63, down to the deep pit − 0.5; both end 1 m past the far lip. */
+const SLOT = LEG3_SLOT;
 export const LEG3_GORGE = {
-  /** the runnable sides: the EAST face at x 12.4 (its box to the east of it), the WEST face at x 15.6 */
-  east: { x: 12.4, z0: 428, z1: 471 },
-  west: { x: 15.6, z0: 440, z1: 471 },
-  thick: 1.4,
-  top: 59,
-  entryDeck: { z0: 428, z1: 434, y: 51 },
-  pit: { z0: 434, z1: 470, floor: 46 },
-  farDeck: { z0: 470, z1: 475, y: 51.5 },
-  /** the kick points' cues (alternating; the first run on the east face) */
-  cues: [{ face: 'east', z: 435 }, { face: 'east', z: 446 }, { face: 'west', z: 458 }, { face: 'east', z: 468 }] as { face: 'east' | 'west'; z: number }[],
+  faces: slotFaces(),
+  entryFace: 'east' as const,
+  entryDeck: { z0: SLOT.deck.z0, z1: SLOT.deck.lip, y: SLOT.deck.y },
+  pit: { z0: SLOT.pit.z0, z1: SLOT.pit.z1, floor: SLOT.pit.deepY },
+  farDeck: { z0: SLOT.far.lip, z1: SLOT.far.z1, y: SLOT.far.y },
+  /** the kick points' cues (the kit kicks 0.95 s into each run; alternating, the first run on the ENTRY face) */
+  cues: [{ face: 'east', z: 433 }, { face: 'east', z: 444 }, { face: 'west', z: 456 }, { face: 'east', z: 467 }] as { face: 'east' | 'west'; z: number }[],
 } as const;
-/** THE LESSON (optional, before the gorge): one kick across a 7 m dip 2 m deep on switchback 3's north edge. */
-export const LEG3_LESSON = { x0: 22, x1: 33, south: 430.4, north: 433.6, thick: 1.2, topAbove: 3.9, deck: 51, kickX: 27.5 } as const;
-
-/** The walked line from switchback 3's west end through the gorge to the shrine stairs (provisional: the terrain coder's
- *  gorge re-plan removes the old ravine ledge and bowl walk). */
-export const LEG3_AFTER_GORGE: Vec3[] = [
-  { x: 14, y: 51, z: 431 },
-  { x: 14, y: 51, z: LEG3_GORGE.entryDeck.z1 },
-  { x: 14, y: 51.5, z: LEG3_GORGE.farDeck.z0 },
-  { x: 14, y: 51.5, z: 473 },
-  { x: 22, y: 54.5, z: 476 },
-  { x: 36, y: 54.5, z: 478 },
-];
+/** THE LESSON (optional, before the gorge): one kick across a 7 m dip 2 m deep beside switchback 3 — built only once the
+ *  terrain coder's dip exists (asked: x 23…30, z 430.7…433.9, floor 49, the rim's cliff back to z 436.6 at x 21…31). */
+export const LEG3_LESSON = { x0: 21, x1: 32, south: 430.7, north: 433.9, thick: 1.2, topAbove: 3.9, deck: 51, kickX: 26.5, dip: { x0: 23, x1: 30, z0: 430.7, z1: 433.9, floor: 49 } } as const;
 
 export const LEG3 = {
   groupBase: 230,
@@ -51,7 +42,7 @@ export const LEG3 = {
   shrines: {
     village: { name: 'Waystation shrine', x: 43.5, z: 361, toward: [46, 364] as XZ },
     /** the leg's resume shrine at the gorge's far deck, beside it off the landing line (the lead's ruling) */
-    gorge: { name: 'Gorge shrine', x: 18.5, z: 472.2, toward: [30, 477] as XZ },
+    gorge: { name: 'Gorge shrine', x: 15, z: 478, toward: [30, 477] as XZ },
   },
   waystation: { y: 43.5 },
   K1: [27, 311] as XZ,
@@ -72,15 +63,11 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
   const th = (x: number, z: number) => P.hf.height(x, z);
   const path = (id: string) => ctx.layout.paths.find((p) => p.id === id);
   const pts = (id: string): Vec3[] => (path(id)?.points ?? []).map(([x, y, z]) => ({ x, y, z }));
-  // the walked line: the layout's road to switchback 3's end, then (the terrain coder's gorge re-plan, provisional until its
-  // constants land) the entry deck, the gorge, the far deck and on to the shrine stairs
+  // the walked line: the layout's road (the entry deck, across the slot to the far deck, the terrace stairs, the shrine stairs)
   const road: Vec3[] = [];
-  const push = (v: Vec3) => {
-    if (!road.length || Math.hypot(road[road.length - 1].x - v.x, road[road.length - 1].z - v.z) > 0.05) road.push(v);
-  };
-  for (const id of LEG3_ROAD_IDS.slice(0, LEG3_ROAD_IDS.indexOf('ravine'))) for (const v of pts(id)) push(v);
-  for (const v of LEG3_AFTER_GORGE) push(v);
-  for (const v of pts('shrine-stairs')) push(v);
+  // (the layout's 'ravine' line crosses the entry face's south end at z 428.2: the walk passes south of it, at z 427.2)
+  const AROUND: Record<string, Vec3[]> = { ravine: [{ x: 18, y: 51, z: 427.2 }, { x: 14, y: 51, z: 427.2 }, { x: 14, y: 51, z: 434 }] };
+  for (const id of LEG3_ROAD_IDS) for (const v of AROUND[id] ?? pts(id)) if (!road.length || Math.hypot(road[road.length - 1].x - v.x, road[road.length - 1].z - v.z) > 0.05) road.push(v);
   P.out.checks.road = road;
   P.out.checks.roadWidth = 3.6;
   const gi = ctx.info.grid;
@@ -240,48 +227,65 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
   // ------------------------------------------------------------------------------------ the lesson and the gorge
   {
     const Ls = LEG3_LESSON;
-    for (const [name, z0, z1] of [['lesson-south', Ls.south - Ls.thick, Ls.south], ['lesson-north', Ls.north, Ls.north + Ls.thick]] as [string, number, number][]) {
-      const g = P.range(Ls.x0, z0, Ls.x1, z1);
-      P.solid(box3(Ls.x0, g.min - 0.6, z0, Ls.x1, Ls.deck + Ls.topAbove, z1), 'rock', { tag: 'run-rock', key: name });
+    const dipCut = th((Ls.dip.x0 + Ls.dip.x1) / 2, (Ls.dip.z0 + Ls.dip.z1) / 2) <= Ls.deck - 1.5;
+    if (dipCut) {
+      for (const [name, z0, z1] of [['lesson-south', Ls.south - Ls.thick, Ls.south], ['lesson-north', Ls.north, Ls.north + Ls.thick]] as [string, number, number][]) {
+        const g = P.range(Ls.x0, z0, Ls.x1, z1);
+        P.solid(box3(Ls.x0, g.min - 0.6, z0, Ls.x1, Ls.deck + Ls.topAbove, z1), 'rock', { tag: 'run-rock', key: name });
+      }
+      P.decor('routeMarker', Ls.kickX, Ls.south + 0.05, { y: Ls.deck + 0.6, yaw: 0, tag: 'banner' });
+      P.decor('routeMarker', Ls.kickX + 2.5, Ls.north - 0.05, { y: Ls.deck + 0.6, yaw: Math.PI, tag: 'banner' });
+      P.decor('routeMarker', (Ls.dip.x0 + Ls.dip.x1) / 2, (Ls.south + Ls.north) / 2, { y: Ls.deck + 2.4, yaw: Math.PI / 2, tag: 'flags' });
+      P.out.routes.push({ kind: 'lesson', start: { x: Ls.x0 - 2, y: Ls.deck, z: (Ls.south + Ls.north) / 2 }, end: { x: Ls.x1 + 1, y: Ls.deck, z: (Ls.south + Ls.north) / 2 }, moves: [{ move: 'wallRun', at: { x: Ls.kickX, y: Ls.deck, z: Ls.south + 0.4 }, solidKey: 'lesson-south' }, { move: 'wallKick', at: { x: Ls.x1 + 1, y: Ls.deck, z: (Ls.south + Ls.north) / 2 }, solidKey: 'lesson-north' }], par: 2 });
     }
-    P.decor('routeMarker', Ls.kickX, Ls.south + 0.05, { y: Ls.deck + 0.6, yaw: 0, tag: 'banner' });
-    P.decor('routeMarker', Ls.kickX + 2.5, Ls.north - 0.05, { y: Ls.deck + 0.6, yaw: Math.PI, tag: 'banner' });
-    P.decor('routeMarker', (Ls.x0 + Ls.x1) / 2, (Ls.south + Ls.north) / 2, { y: Ls.deck + 2.4, yaw: Math.PI / 2, tag: 'flags' });
-    P.out.routes.push({ kind: 'lesson', start: { x: Ls.x0 - 2, y: Ls.deck, z: (Ls.south + Ls.north) / 2 }, end: { x: Ls.x1 + 1, y: Ls.deck, z: (Ls.south + Ls.north) / 2 }, moves: [{ move: 'wallRun', at: { x: Ls.kickX, y: Ls.deck, z: Ls.south + 0.4 } }, { move: 'wallKick', at: { x: Ls.x1 + 1, y: Ls.deck, z: (Ls.south + Ls.north) / 2 } }], par: 2 });
   }
   {
     const Gz = LEG3_GORGE;
-    const faces: Record<'east' | 'west', ReturnType<Parts['solid']>> = {} as never;
-    for (const side of ['east', 'west'] as const) {
-      const F = Gz[side];
-      const x0 = side === 'east' ? F.x - Gz.thick : F.x;
-      const x1 = side === 'east' ? F.x : F.x + Gz.thick;
-      const g = P.range(x0, F.z0, x1, F.z1);
-      faces[side] = P.solid(box3(x0, Math.min(g.min, Gz.pit.floor) - 1, F.z0, x1, Gz.top, F.z1), 'rock', { tag: 'run-rock', key: `gorge-${side}` });
-    }
-    for (const c of Gz.cues) {
-      const x = c.face === 'east' ? Gz.east.x + 0.05 : Gz.west.x - 0.05;
-      P.decor('routeMarker', x, c.z, { y: Gz.entryDeck.y + 0.6, yaw: c.face === 'east' ? Math.PI / 2 : -Math.PI / 2, tag: 'banner' });
-    }
-    P.out.checks.gorge = {
-      east: faces.east.box,
-      west: faces.west.box,
-      entry: { ...Gz.entryDeck },
-      far: { ...Gz.farDeck },
-      pit: { ...Gz.pit },
+    const boxes: Partial<Record<'east' | 'west', Box3>> = {};
+    for (const f of Gz.faces) boxes[f.side] = P.solid(f.box, 'rock', { tag: 'run-rock', key: `gorge-${f.side}` }).box;
+    // the runnable sides face each other: the lower-x face runs on its max x, the higher-x face on its min x
+    const run = (side: 'east' | 'west') => {
+      const b = boxes[side]!;
+      const o = boxes[side === 'east' ? 'west' : 'east']!;
+      return b.min.x > o.max.x ? { x: b.min.x, out: -1 } : { x: b.max.x, out: 1 };
     };
+    for (const c of Gz.cues) {
+      const r = run(c.face);
+      P.decor('routeMarker', r.x + r.out * 0.05, c.z, { y: Gz.entryDeck.y + 0.6, yaw: r.out > 0 ? Math.PI / 2 : -Math.PI / 2, tag: 'banner' });
+    }
+    P.out.checks.gorge = { east: boxes.east!, west: boxes.west!, entryFace: Gz.entryFace, entry: { ...Gz.entryDeck }, far: { ...Gz.farDeck }, pit: { ...Gz.pit } };
+    const e = run('east');
+    const w = run('west');
     P.out.routes.push({
       kind: 'entry',
       mandatory: true,
-      start: { x: 14, y: Gz.entryDeck.y, z: Gz.entryDeck.z0 + 1 },
-      end: { x: 14, y: Gz.farDeck.y, z: Gz.farDeck.z0 + 2 },
+      start: { x: SLOT.x, y: Gz.entryDeck.y, z: Gz.entryDeck.z0 + 1 },
+      end: { x: SLOT.x, y: Gz.farDeck.y, z: Gz.farDeck.z0 + 2 },
       moves: [
-        { move: 'wallRun', at: { x: Gz.east.x + 0.4, y: Gz.entryDeck.y + 0.8, z: 446 }, solidKey: 'gorge-east' },
-        { move: 'wallKick', at: { x: Gz.west.x - 0.4, y: Gz.entryDeck.y + 0.8, z: 458 }, solidKey: 'gorge-west' },
-        { move: 'wallKick', at: { x: 14, y: Gz.farDeck.y, z: Gz.farDeck.z0 + 2 }, solidKey: 'gorge-east' },
+        { move: 'wallRun', at: { x: e.x + e.out * 0.4, y: Gz.entryDeck.y + 0.8, z: 444 }, solidKey: 'gorge-east' },
+        { move: 'wallKick', at: { x: w.x + w.out * 0.4, y: Gz.entryDeck.y + 0.8, z: 456 }, solidKey: 'gorge-west' },
+        { move: 'wallKick', at: { x: SLOT.x, y: Gz.farDeck.y, z: Gz.farDeck.z0 + 2 }, solidKey: 'gorge-east' },
       ],
       par: 5,
     });
+  }
+  // the terrace stairs (the far deck → the terrace), treads along x
+  {
+    const S = pts('terrace-stairs');
+    if (S.length === 2) {
+      const [a, b] = S;
+      const steps = Math.ceil(Math.abs(b.y - a.y) / 0.18);
+      const zc = (a.z + b.z) / 2;
+      const hw = 3 / 2 + 0.5;
+      for (let i = 0; i < steps; i++) {
+        const x0 = a.x + ((b.x - a.x) * i) / steps;
+        const x1 = a.x + ((b.x - a.x) * (i + 1)) / steps;
+        const top = a.y + ((b.y - a.y) * (i + 1)) / steps;
+        const g = P.range(Math.min(x0, x1), zc - hw, Math.max(x0, x1), zc + hw);
+        P.solid(box3(Math.min(x0, x1), Math.min(g.min, top) - 0.6, zc - hw, Math.max(x0, x1), Math.round(top * 1000) / 1000, zc + hw), 'stone', { tag: 'temple-step', key: `terrace-step-${i}` });
+      }
+      P.out.paths.push({ id: 'terrace-stairs', points: S, width: 3, surface: 'stairs', main: true });
+    }
   }
   // the leg's resume shrine beside the far deck, off the landing line
   shrine(P, th, LEG3.shrines.gorge);

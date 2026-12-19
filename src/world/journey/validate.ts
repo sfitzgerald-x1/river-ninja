@@ -76,7 +76,7 @@ export interface JourneyOptions {
 }
 
 /** WALL_RUN_DESIGN.required.slotGorge (src/mechanics/shared/wallReach.ts on rn/mechanics-lead c423adb; inlined until main). */
-export const SLOT_GORGE = { width: { min: 2.6, max: 4.0 }, pit: { min: 32, max: 43 }, farDeckRise: { min: 0, max: 1 }, deckDepth: 4, topAbove: 8, leadIn: 2, besideClear: 4, pitDepth: 4 } as const;
+export const SLOT_GORGE = { width: { min: 2.6, max: 4.0 }, pit: { min: 32, max: 43 }, farDeckRise: { min: 0, max: 1 }, deckDepth: 4, topAbove: 8, leadIn: 2, besideClear: 4, pitDepth: 4, terraceY: 54.5, liftCap: 6.65 } as const;
 
 /** Every rule on the composed level `level` (relief + the leg's structures applied by `applyLeg`). */
 export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx, opts: JourneyOptions = {}): string[] {
@@ -396,8 +396,11 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
   const Gz = C.gorge;
   if (Gz) {
     const SG = SLOT_GORGE;
-    const eastX = Gz.east.max.x;
-    const westX = Gz.west.min.x;
+    // the runnable sides face each other: the lower-x face runs on its max x, the higher-x face on its min x
+    const lo = Gz.east.max.x <= Gz.west.min.x ? Gz.east : Gz.west;
+    const hi = lo === Gz.east ? Gz.west : Gz.east;
+    const eastX = lo.max.x;
+    const westX = hi.min.x;
     const w = westX - eastX;
     if (w < SG.width.min || w > SG.width.max) out.push(`the gorge: faces ${f2(w)} m apart (${SG.width.min}–${SG.width.max})`);
     const pit = Gz.far.z0 - Gz.entry.z1;
@@ -409,18 +412,24 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
       if (F.max.y - Gz.entry.y < SG.topAbove) out.push(`the gorge: the ${n} face's top ${f2(F.max.y - Gz.entry.y)} m over the entry deck (≥ ${SG.topAbove})`);
       if (Math.abs(F.max.z - Gz.far.z0) > 1.5) out.push(`the gorge: the ${n} face ends at z ${f1(F.max.z)}, not at the far deck (${Gz.far.z0})`);
       if (F.max.x - F.min.x < R.face.minWidth) out.push(`the gorge: the ${n} face ${f2(F.max.x - F.min.x)} m thick (≥ ${R.face.minWidth})`);
-      const runX = n === 'east' ? F.max.x : F.min.x;
-      const line: Box3 = { min: { x: n === 'east' ? runX : runX - 0.5, y: Gz.entry.y - 1, z: F.min.z }, max: { x: n === 'east' ? runX + 0.5 : runX, y: F.max.y, z: F.max.z } };
+      const isLo = F === lo;
+      const runX = isLo ? F.max.x : F.min.x;
+      const line: Box3 = { min: { x: isLo ? runX : runX - 0.5, y: Gz.entry.y - 1, z: F.min.z }, max: { x: isLo ? runX + 0.5 : runX, y: F.max.y, z: F.max.z } };
       const on = level.solids.filter((q) => !(q.box.min.x === F.min.x && q.box.max.x === F.max.x && q.box.min.z === F.min.z) && boxesOverlap(q.box, line) && q.box.max.y > Gz.entry.y - 1 && !(q.box.min.z >= Gz.far.z0 - 0.01 || q.box.max.z <= Gz.entry.z1 + 0.01));
       if (on.length) out.push(`the gorge: ${on.length} solid(s) on the ${n} face's run line (${on.map((q) => q.tag ?? q.material).join(', ')})`);
-      const outer: Box3 = n === 'east' ? { min: { x: F.min.x - SG.besideClear, y: Gz.entry.y - 1, z: F.min.z }, max: { x: F.min.x, y: 1e4, z: F.max.z } } : { min: { x: F.max.x, y: Gz.entry.y - 1, z: F.min.z }, max: { x: F.max.x + SG.besideClear, y: 1e4, z: F.max.z } };
+      const outer: Box3 = isLo ? { min: { x: F.min.x - SG.besideClear, y: Gz.entry.y - 1, z: F.min.z }, max: { x: F.min.x, y: 1e4, z: F.max.z } } : { min: { x: F.max.x, y: Gz.entry.y - 1, z: F.min.z }, max: { x: F.max.x + SG.besideClear, y: 1e4, z: F.max.z } };
       const beside = ours.filter((q) => boxesOverlap(q.box, outer) && q.box.max.y > Gz.entry.y - 1 && !(q.box.min.x === F.min.x && q.box.max.x === F.max.x));
       if (beside.length) out.push(`the gorge: ${beside.length} standable solid(s) of ours beside the ${n} face (${beside.map((q) => q.tag ?? q.material).join(', ')})`);
     }
-    if (Gz.east.min.z > Gz.entry.z1 - SG.leadIn) out.push(`the gorge: the entry face starts ${f2(Gz.entry.z1 - Gz.east.min.z)} m before the lip (≥ ${SG.leadIn})`);
+    const EF = Gz.entryFace === 'east' ? Gz.east : Gz.west;
+    if (EF.min.z > Gz.entry.z1 - SG.leadIn) out.push(`the gorge: the entry face starts ${f2(Gz.entry.z1 - EF.min.z)} m before the lip (≥ ${SG.leadIn})`);
+    // the far deck is not mantled from the pit: the floor before its face ≥ 7 m under it
+    const pitEnd = Math.max(...[eastX + 0.4, (eastX + westX) / 2, westX - 0.4].map((x) => hf.height(x, Gz.far.z0 - 0.6)));
+    if (Gz.far.y - pitEnd < 7) out.push(`the gorge: the far deck ${f2(Gz.far.y - pitEnd)} m over the pit's floor at its face (≥ 7: no mantle from the pit)`);
     let wetN = 0;
     let deepest = -Infinity;
-    for (let z = Gz.pit.z0 + 0.5; z < Gz.pit.z1; z += 1)
+    // (one terrain cell in from each lip: the heightfield's 2 m cells interpolate the lip's drop)
+    for (let z = Gz.pit.z0 + 2; z < Gz.pit.z1 - 1; z += 1)
       for (let x = eastX + 0.4; x < westX; x += 0.8) {
         if (wet(x, z)) wetN++;
         deepest = Math.max(deepest, hf.height(x, z));
@@ -429,7 +438,18 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
     // no mantle onto a face's top from the ground beside it (the top ≥ the ground within 4 m outside + 7)
     for (const [n, F] of [['east', Gz.east], ['west', Gz.west]] as const) {
       let hi = -Infinity;
-      for (let z = F.min.z; z <= F.max.z; z += 1) for (let d = 0.5; d <= SG.besideClear; d += 0.5) hi = Math.max(hi, hf.height(n === 'east' ? F.min.x - d : F.max.x + d, z));
+      // only ground a player can stand on AND reach counts: no steeper than 40°, and no higher than the highest deck round
+      // the gorge + the lift cap + 0.8 (the rim block is neither — "no one's ground" by the terrain's own rule)
+      const reachTop = Math.max(Gz.entry.y, Gz.far.y, SG.terraceY) + SG.liftCap + 0.8;
+      for (let z = F.min.z; z <= F.max.z; z += 1)
+        for (let d = 0.5; d <= SG.besideClear; d += 0.5) {
+          const x = F === lo ? F.min.x - d : F.max.x + d;
+          const h = hf.height(x, z);
+          const gx = (hf.height(x + 0.5, z) - hf.height(x - 0.5, z)) / 1;
+          const gz = (hf.height(x, z + 0.5) - hf.height(x, z - 0.5)) / 1;
+          if (Math.hypot(gx, gz) > Math.tan((40 * Math.PI) / 180) || h > reachTop) continue;
+          hi = Math.max(hi, h);
+        }
       if (F.max.y - hi < 7) out.push(`the gorge: the ${n} face's top ${f2(F.max.y - hi)} m over the ground beside it (≥ 7: no mantle onto it)${deepest > Gz.entry.y - SG.pitDepth ? ' — PENDING the terrain\'s cut' : ''}`);
     }
     if (deepest > Gz.entry.y - SG.pitDepth) out.push(`the gorge: no pit yet — its floor reaches ${f2(deepest)} (≤ the entry deck − ${SG.pitDepth} = ${f2(Gz.entry.y - SG.pitDepth)}): PENDING the terrain's cut`);

@@ -84,7 +84,7 @@ export interface JourneyChecks {
    *  grab cap + 0.8 m: unreachable from inside). */
   farSide?: { pad: { x0: number; z0: number; x1: number; z1: number }; floor: number; above: number }[];
   /** A slot gorge: its two runnable faces' boxes, the entry and far decks and the pit. */
-  gorge?: { east: Box3; west: Box3; entry: { z0: number; z1: number; y: number }; far: { z0: number; z1: number; y: number }; pit: { z0: number; z1: number; floor: number } };
+  gorge?: { east: Box3; west: Box3; entryFace: 'east' | 'west'; entry: { z0: number; z1: number; y: number }; far: { z0: number; z1: number; y: number }; pit: { z0: number; z1: number; floor: number } };
   /** The boss court this leg ends at: its fort box, its entrance (gate centre) and the boss's and guards' posts. */
   court?: { box: Box3; gate: { x: number; z: number }; posts: { x: number; y: number; z: number; reach: number }[] };
 }

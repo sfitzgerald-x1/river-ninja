@@ -38,13 +38,15 @@ const VIEWS: Record<string, { name: string; from: [number, number, number]; at: 
   cliff: { name: 'the washed-out cliff road (placeholder gap), the spur beyond', from: [-26.6, 26.3, 151.5], at: [-34.5, 24.0, 170] },
   pond: { name: 'the pond camp by the falls', from: [-50, 27, -64], at: [-80, 26, -40] },
   spur: { name: 'the spur stair, its shrine and the court bridge', from: [-40, 35, 170], at: [-24, 29.5, 196] },
+  'court-bridge': { name: "the court bridge over the river, A2's gate beyond", from: [-11, 35, 190], at: [-25, 29.5, 213] },
   // leg 3 (?leg=3)
   gates: { name: 'leg 3: the thousand gates, eye height in the tunnel', from: [21.4, 39.9, 284.5], at: [26.6, 41.0, 299] },
   'waystation-road': { name: 'leg 3: the waystation from the road (the shrine, the torii)', from: [43.2, 44.8, 356.5], at: [50, 45, 380] },
   'waystation-above': { name: 'leg 3: the waystation from above', from: [48, 76, 343], at: [48, 43.5, 380] },
   switchbacks: { name: 'leg 3: the switchbacks from below, the lower slab and the landing', from: [33, 45.9, 399.5], at: [35, 48.6, 412] },
-  gorge: { name: 'leg 3: the slot gorge from the entry deck', from: [14, 52.7, 429.5], at: [14, 50.5, 470] },
-  'far-deck': { name: 'leg 3: the far deck and the Gorge shrine', from: [27, 57, 481], at: [16, 52, 470] },
+  gorge: { name: 'leg 3: the slot gorge from the entry deck, down the slot (the pit below)', from: [14, 52.9, 429.2], at: [14, 47.5, 462] },
+  'gorge-above': { name: 'leg 3: the slot gorge from above', from: [2, 92, 420], at: [14, 46, 455] },
+  'far-deck': { name: 'leg 3: the far deck and the Gorge shrine, the bowl beyond', from: [13.6, 54.6, 467.5], at: [30, 52.5, 495] },
 };
 const viewKeys = Object.keys(VIEWS);
 let view = params.get('view') && VIEWS[params.get('view')!] ? params.get('view')! : leg === 3 ? 'gates' : 'hamlet-eye';
