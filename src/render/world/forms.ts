@@ -1,8 +1,9 @@
 import * as T from 'three';
 import { Occluder } from '../ink/sight';
-import type { Decor, Fall, Solid, Zone } from '../../core/contract';
+import type { Decor, Fall, LevelPath, Solid, Zone } from '../../core/contract';
+import { WalkingPaths } from './paths';
 import { boxesOverlap, Rng, type Box3 } from '../../core/math';
-import { boulder, cutRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
+import { boulder, cutRock, forestRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
 import { boards, TollKit } from './toll';
 import { portalPosts } from './portal';
@@ -38,10 +39,10 @@ const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#51627
 // Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
 const shale = '#718390', moss = '#7b8b46', strata = '#6c7f8b', basalt = '#596474', scarp = '#74776e';
 // World's CUT_WALL_GROUP: the slot and free cuts, not built run walls.
-const cut = '#978977', bankStone='#c5cbd0', weatheredBank='#c3c8c8';
+const cut = '#978977', bankStone='#c5cbd0', weatheredBank='#c3c8c8', forestBank='#c2c8c9';
 const cutWall = (s:Solid) => s.group===9101 && s.tag==='runnable' && s.material==='rock';
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
-const finishes = new Map([[weatheredBank, 33], [bankStone, 32], [cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
+const finishes = new Map([[forestBank, 34], [weatheredBank, 33], [bankStone, 32], [cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of [...planking,...boards]) finishes.set(color, 8);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
@@ -179,6 +180,21 @@ export class Forms extends TollKit {
   private plasterRun = false;
   gateOpenings:Box3[]=[];
   private colors: number[] = [];
+
+  // Relief stones predate the Journey structures and can have no leg.
+  // Use the forest road's verge, not the seed-specific rock IDs or a
+  // global change to the pond, arena and climb silhouettes.
+  private readonly forestBanks=new Set<number>();
+  dressForest(walls:readonly Solid[],paths?:readonly LevelPath[]) {
+    const roads=paths?.filter(p=>p.leg===2 && p.id.startsWith('forest-road'));
+    if(!roads?.length) return;
+    const forest=new WalkingPaths(roads);
+    for(const s of walls) if(naturalRock(s) && s.leg===undefined) {
+      const {min,max}=s.box;
+      if(forest.overlaps((min.x+max.x)/2,(min.z+max.z)/2,12)) this.forestBanks.add(s.id);
+    }
+  }
+
 
   // Per-prop bounds and vertex span survive welding into a static cell.
   props:Occluder[]=[];
@@ -443,8 +459,11 @@ export class Forms extends TollKit {
       if(naturalRock(s)) {
         const radius=Math.min(w,d)*.5;
         this.origin.y=this.footing(radius,a.y,ground);
-        const g=fracturedRock(radius,b.y-this.origin.y,s.id,Math.max(Math.abs(this.origin.x),Math.abs(this.origin.z))+radius,s.leg===2);
-        this.add(g,s.leg===2?weatheredBank:bankStone,0,0,0,1,1,1);g.dispose();
+        const forest=this.forestBanks.has(s.id),height=b.y-this.origin.y;
+        const g=forest?forestRock(radius,height,s.id):
+          fracturedRock(radius,height,s.id,Math.max(Math.abs(this.origin.x),Math.abs(this.origin.z))+radius,s.leg===2);
+        this.add(g,forest?forestBank:s.leg===2?weatheredBank:bankStone,0,0,0,1,1,1);g.dispose();
+        if(forest && radius>1.3 && b.y-a.y>2.4) this.forestShoulder(s,radius);
         return;
       }
       // Stepping stones and parkour landings retain their full contact plane.
@@ -708,6 +727,42 @@ export class Forms extends TollKit {
     this.yaw=0;
   }
 
+  /** A windswept shrub growing out of a fissure. Only foliage and roots
+   * can spill past the rim. Bake it with the rock, never the near scree. */
+  private forestShoulder(s:Solid, radius:number) {
+    const r=new Rng(377*s.id+91), f=new Strokes(false,r), phase=r.range(-.75,.75);
+    const v=(a:number,d:number,h:number)=>new T.Vector3(Math.sin(a)*d,h,Math.cos(a)*d);
+    const root=v(phase,.79*radius,-.12), elbow=v(phase-.23,radius-.13,.68);
+    f.stem(root,elbow,.115,.069,'#392d27',5);
+    for(const [a,d,h] of [[-.15,.83,1.1],[.24,.29,1.46],[-.51,.08,.58]]) {
+      const tip=v(phase+a,radius+d,h);
+      f.stem(elbow,tip,.063,.022,'#382723',5);
+      for(let i=0;i<6;i++) {
+        const tuft=tip.clone().add(v(i*2.4,.33,r.range(-.1,.15)));
+        f.pad(tuft,r.range(.31,.59),r.range(.13,.24),.42,r.pick(['#435334','#586338','#273e2c']),6);
+      }
+    }
+    // Broken, oblique curtains in the shade, with the long ends bending
+    // back into the stone instead of a bright level line around its top.
+    for(const a of [phase,phase+2.41,phase+1.09]) {
+      for(let j=-2;j<=2;j++) {
+        const theta=a+.25*j/radius, q=(1-.21*Math.abs(j))*r.range(.61,1.16);
+        let anchor=v(theta,radius-.28,-.06);
+        const length=q*Math.min(r.range(1.4,3.62),(s.box.max.y-s.box.min.y)*.72);
+        for(let i=0;i<=6;i++) {
+          const t=i/6, w=.29*q*(1-.7*t);
+          const end=v(theta+.46*t+.072*Math.sin(i),radius+.09-.15*t,.12*q-length*t);
+          f.ivy(anchor,end,theta,w,'#273626');
+          f.pad(end,w,.71*w,w,i>3?'#22302a':'#303f27',7);
+          for(const sign of [-1,1]) f.blade(end,end.clone().add(v(theta+sign,w*1.3,-w)),theta,w*.42,'#3c502d');
+          anchor=end;
+        }
+      }
+    }
+    const g=f.finish();g.setAttribute('patina',g.attributes.color);
+    this.add(g,moss,0,s.box.max.y-this.origin.y,0,1,1,1);g.dispose();
+  }
+
   /** Choose the wet lip and two exposed ends, not a collar per solid. */
   outcropDetail(patch:readonly Solid[],field:Heightfield,pass:'bank'|'chips'|'all'='all') {
     const selected=new Set<Solid>();
@@ -901,6 +956,41 @@ export class Forms extends TollKit {
     };
     if(s.shape==='cylinder') {
       const radius=Math.min(w,d)*.5;
+      if(this.forestBanks.has(s.id)) {
+        // The verge is walkable right up to the cylinder. Keep the broken
+        // stone in its shell and soften its foot with roots and bracken only.
+        if(pass==='chips') return;
+        const foot=new Rng(61*s.id),roots=new Strokes(false,foot);
+        for(let j=0;j<6;j++) {
+          const a=j*1.047+foot.range(-.2,.2);
+          const point=(theta:number,r:number,rise:number)=>{
+            const x=min.x+w*.5+Math.sin(theta)*r,z=min.z+d*.5+Math.cos(theta)*r;
+            return new T.Vector3(x,Math.min(max.y-.2,field.height(x,z)+rise),z);
+          };
+          const base=point(a,radius-.19,.84),bend=point(a+.13,radius+.08,.09);
+          roots.stem(base,bend,.088,.073);roots.stem(bend,point(a-.07,radius+.45,-.08),.074,.025);
+        }
+        const growth=roots.finish();this.add(growth,timber,0,0,0,1,1,1);growth.dispose();
+        if(radius<=1.3) return;
+        // Feather the foot into the verge with two fans of bracken.
+        // Root each spray independently on sloping banks.
+        const seed=new Rng(s.id*371),brake=new Strokes(false,seed);
+        for(const side of [1.02,3.02]) for(let j=-4;j<=4;j++) {
+          const a=side+j*.25,reach=radius+seed.range(.06,.42);
+          const x=min.x+w*.5+Math.sin(a)*reach,z=min.z+d*.5+Math.cos(a)*reach;
+          const y=field.height(x,z),origin=new T.Vector3(x,y-.07,z);
+          const height=Math.min(max.y-y-.18,seed.range(1,1.83)*(1-.17*Math.abs(j)));
+          if(height<.24) continue;
+          for(let k=0;k<7;k++) {
+            const theta=a+seed.range(-1.8,1.8), spread=height*seed.range(.2,.79);
+            const tip=origin.clone().add(new T.Vector3(Math.sin(theta)*spread,height*.94-.44*spread,Math.cos(theta)*spread));
+            brake.ivy(origin,tip,theta,.14*height,seed.pick(['#3f4825','#24352a','#42512b']));
+          }
+        }
+        const g=brake.finish();g.setAttribute('patina',g.attributes.color);
+        this.add(g,moss,0,0,0,1,1,1);g.dispose();
+        return;
+      }
       for(let j=0;j<3;j++) {
         const a=r.range(0,6.28);
         for(let k=0;k<3;k++) {
