@@ -82,6 +82,7 @@ export const RONIN_AI = {
   shoutRange: 30,
   counterWindow: 1.0, // s after an evade during which he answers at once (ignoring his attack gap and cooldowns)
   risingCutBelow: 2.6,
+  unseenReturn: 2.0, // (stall2) s an ENGAGED player may stay unseen (not phased) before he walks back to his spawn and holds
   unseenLimit: 1.0, // s at most out of sight in a failed teleport; then the encounter resets at his post
   unreachableAfter: 1.5, // s with no portal / rising cut / dash reaching the player → UNREACHABLE (he holds, cuts projectiles)
   unreachableReset: 20, // s unreachable continuously → the encounter resets
@@ -214,6 +215,11 @@ export class HollowRonin implements BossActor {
   private markedYaw: number | null = null;
   /** The opening the string's last LANDED cut earned (its recovery multiplier; null = the ordinary × exposedDamageMul). */
   private lastCutEarned: number | null = null;
+  /** (stall2) s an engaged, un-phased player has gone unseen, continuously; ≥ RONIN_AI.unseenReturn → he walks home. */
+  private unseenT = 0;
+  /** (stall2) the walk home: progress watch (where he stood ½ s ago) and the side he slides along a blocking face. */
+  private homeCheck: { at: number; pos: Vec3 } | null = null;
+  private homeSlide: Vec3 | null = null;
   /** s the current portal attack's vanish lasts: RONIN.evade.time for an attack's first, the string's gap after a cut. */
   private vanishLen: number = RONIN.evade.time;
   private secondHalf = false;
@@ -863,6 +869,8 @@ export class HollowRonin implements BossActor {
     this.stepCooldown = Math.max(0, this.stepCooldown - dt);
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     this.perceive(ctx);
+    // (stall2) how long an engaged, un-phased, alive player has gone unseen (and unfelt), continuously
+    this.unseenT = this.engaged && !this.lost && !this.seen && !!ctx.player?.alive() ? this.unseenT + ctx.dt : 0;
     if (this.state !== 'stagger' && !this.lost) {
       // (no regeneration while the player is phased: lost, not gone)
       this.poiseIdle += dt;
@@ -1137,6 +1145,16 @@ export class HollowRonin implements BossActor {
       this.wantYaw = yawToward(this.pos, tp);
       return;
     }
+    // (stall2) an engaged player he has not seen for unseenReturn: he does not walk straight at him (into whatever stands
+    // between them) but back to his spawn — the centre of the clear 9 m circle — and holds there facing where he last
+    // saw him; the moment he sees (or feels) him again he fights as before. Movement only: no strike, no teleport.
+    if (!this.seen && this.unseenT >= RONIN_AI.unseenReturn) {
+      this.walkHome(ctx);
+      this.withdrawPriority(sq);
+      return;
+    }
+    this.homeCheck = null;
+    this.homeSlide = null;
     // keep his distance while poised
     if (d > RONIN_AI.hold + 0.8) this.moveTo(ctx, tp, RONIN.walkSpeed, RONIN_AI.hold);
     else if (d < RONIN_AI.hold - 1.0) {
@@ -1183,6 +1201,53 @@ export class HollowRonin implements BossActor {
       this.withdrawPriority(sq);
       this.priorityBackoff = ctx.time + RONIN_AI.priorityBackoff;
     }
+  }
+
+  /** (stall2) Walk to his spawn and hold there facing the last place he saw the player. A blocked walk (under 0.1 m of
+   *  progress toward the goal in 0.5 s) slides along the blocking face to its NEARER end: of the two tangent directions,
+   *  the one with the shortest step (0.5–4 m, inside his arena) from which the straight line to the goal is clear. */
+  private walkHome(ctx: SimContext): void {
+    const goal = this.post;
+    const face = this.lastKnown ?? goal;
+    if (distXZ(this.pos, goal) <= 0.6) {
+      this.homeCheck = null;
+      this.homeSlide = null;
+      this.wantYaw = yawToward(this.pos, face);
+      return;
+    }
+    if (this.homeSlide && distXZ(this.pos, this.homeSlide) > 0.3) {
+      this.moveTo(ctx, this.homeSlide, RONIN.walkSpeed, 0.2);
+      return;
+    }
+    this.homeSlide = null;
+    if (!this.homeCheck) this.homeCheck = { at: ctx.time, pos: { ...this.pos } };
+    else if (ctx.time - this.homeCheck.at >= 0.5) {
+      const gained = distXZ(this.homeCheck.pos, goal) - distXZ(this.pos, goal);
+      this.homeCheck = { at: ctx.time, pos: { ...this.pos } };
+      if (gained < 0.1) {
+        const dx = goal.x - this.pos.x;
+        const dz = goal.z - this.pos.z;
+        const l = Math.hypot(dx, dz) || 1;
+        const eye = this.pos.y + RONIN_AI.vision.eyeHeight * 0.5;
+        let best: { q: Vec3; d: number } | null = null;
+        for (const side of [1, -1])
+          for (let k = 0.5; k <= 4 + 1e-9; k += 0.5) {
+            const q = { x: this.pos.x + (side * dz * k) / l, y: this.pos.y, z: this.pos.z - (side * dx * k) / l };
+            if (!this.inArena(q)) break;
+            if (!ctx.physics.lineOfSight({ x: this.pos.x, y: eye, z: this.pos.z }, { x: q.x, y: eye, z: q.z })) break;
+            if (ctx.physics.lineOfSight({ x: q.x, y: eye, z: q.z }, { x: goal.x, y: eye, z: goal.z })) {
+              if (!best || k < best.d) best = { q, d: k };
+              break;
+            }
+          }
+        if (best) {
+          this.homeSlide = best.q;
+          this.moveTo(ctx, best.q, RONIN.walkSpeed, 0.2);
+          return;
+        }
+      }
+    }
+    this.moveTo(ctx, goal, RONIN.walkSpeed, 0.5);
   }
 
   /** Withdraw a pending priority claim on the squad's teleport lock (failed retry, dash start, exit, reset). */
