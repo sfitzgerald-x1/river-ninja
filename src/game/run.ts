@@ -10,6 +10,7 @@
 //     shrines, timer keeps running"), counts a death and asks the game to resume after the death beat; the clock never
 //     stops. Kills count each spawn id at most once (a respawned escort re-killed adds nothing).
 import type { EventBus } from '../core/events';
+import { levelOf } from './runSave';
 import type { GameEvents, RunResult, RunView } from '../core/contract';
 import { BOSS_NAMES, BOSS_ORDER } from '../core/contract';
 
@@ -288,8 +289,8 @@ export function levelLink(base: string, q: URLSearchParams): string {
   }
   url.searchParams.delete('level');
   url.searchParams.delete('seed');
-  // (a journey run's link loads the journey: the reader plays the same level)
-  if (q.get('level') === 'journey') url.searchParams.set('level', 'journey');
+  // (the reader plays the same level: the journey is the default, so only an ascent run's link names its level)
+  if (levelOf(q) === 'ascent') url.searchParams.set('level', 'ascent');
   const seed = Math.floor(Number(q.get('seed') ?? 1));
   if (Number.isFinite(seed) && seed > 1) url.searchParams.set('seed', String(seed));
   return url.toString();
