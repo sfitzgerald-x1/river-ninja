@@ -222,3 +222,31 @@ from the water to the road.
 - No second village or farmsteads on the north road (fits the budget: 7 solids each; say if you want two).
 - No required wall run (no measured case makes one necessary; see the gap options).
 - No terrace walls as solids (terrain risers).
+
+## Rulings and what was built (the lead, 2026-12-19; `rn/journey` 8505f4a → 423beb5)
+- **Approved** with the rulings below; built and validated (`journeyProblems` 0 on seeds 1–3; the real-player drive 26/26
+  legs to the gap, the gap, 5/5 on to the court bridge, both shrines in order; the gap 5/5 jittered; the pool's way back).
+- **Roster**: F0 (two seated blades at the pond camp, on the terrain coder's 16 × 14 m pad from 67f8011: the hut 6 × 3.3
+  at the pad's west end, the fight square at (−66.6, −53.5)), J1, J2, J3 as planned.
+  - J1 made fair: the bait at (−5.5, 55.5) facing up the road (seen from the near bank; ≥ 30 m from the Hamlet shrine);
+    the trigger (−1.5, 57) r 3.5 on the far bank's fight ground (1, 63), ≥ 6 m from water; both hides ahead of it and ≥
+    6 m from every point of it (+ the AI's 0.8 s no-strike ⇒ ≥ 1.0 s visible before a strike).
+  - J2's archer on **H3's ridge** (the end of the east roof line H1 → H2 → H3, eaves 0.55 m apart, H1's eave a 4.1 m
+    jump-grab), the mill's roof declared a second way up (approved).
+  - J3 one heavy + one blade at (−8, 145).
+- **The north road**: two farmsteads off the road on the river-terrace side — A (8, 131) and B (−7.5, 134.5) with the
+  tall-grass patch (x −3…3, z 133…139) toward J3.
+- **Shrines**: Hamlet (11.5, 80.5) and Spur (−22, 189.5) = A2's approach shrine on the journey layout (the world coder
+  skips its own there).
+- **The gap**: the natural line 13–14 m (default 13.5: the stubs' overhang on the ≈ 16.6 m ground gap); the runnable FACE
+  built in the default (straight `run-rock`, 1.4 m, top road + 3.9, 2 m lead-in / run-out, World Art's banner cue). No
+  ceiling (movement: a ceiling never makes a wall run necessary).
+- **The forest flights**: plain ramps; **the spur**: one axis-aligned leg at x −30.5 (29 treads), its torii at the top.
+- **The ford's dry way**: stepping stones 3 m upstream (a footbridge along a 45° crossing cannot be one box).
+- **Rules approved**: the perch rule (no top of ours higher than an archer's feet − 1 m within 15 m bar its roof lines;
+  none within 30 m of the court; none within 1.5 m outside its ward line); house ground spread ≤ 0.6 m, bodies buried
+  0.13 m (tighten if World Art's renderer test shows a plinth gap).
+- **Interface**: the world coder's YES (applyLeg after planting, before its finished-level passes; ids 200–299 /
+  2000–2999; the Spur shrine; jumpkit spliced between `driveRoute` calls); its entry point `buildJourney(seed)`.
+- **Open**: the court bridge is 7.3 m wide while the approach crosses the river on the diagonal (asked the terrain coder
+  for a straight crossing); the wall-run crossing of the gap (5/5) once movement's `wallRun` is on main.
