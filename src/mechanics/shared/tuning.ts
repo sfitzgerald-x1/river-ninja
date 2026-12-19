@@ -682,7 +682,7 @@ export const REACH = {
 export const ABILITY = {
   berserk: {
     duration: 5, // s INVINCIBLE: no damage, no hitstun, no knockback, no stagger, no burn ticks; hits on him "deflect"
-    cooldown: 30, // s, counted from the PRESS (ruled: up 5 s in every 30; AbilityView.active shows the 5 s, cooldown the rest)
+    cooldown: 30, // s, counted from when the EFFECT ENDS (a 35 s cycle; also when death or a respawn cuts the effect short). Measured: counted from the press, a masher who survived to 30 s cast a second Berserk inside one gauntlet and every winning run had two. AbilityView.active shows the 5 s, cooldown the rest
     damageMul: 1, // no damage boost per hit
     attackRate: 2, // user: "Berserk should also up your rate of attack by double" · scope answered 17:27: "Also throws and Fire" — while Berserk is active every timed part of an ATTACK runs at this rate: melee swings (start-up, active, recovery, the heavy's charge time), the shuriken throw's wind-up and recovery, the Fire cast's start-up and cooldown between casts, and Fire's hold-to-charge times (level 2 at 0.5 s, level 3 at 0.875 s). Damage per hit unchanged; the input buffer stays in real seconds; shuriken and Fire charge REFILL rates, dodges and movement are not sped up
     hazardReturn: true, // deep water / kill plane still return him to safe ground — without costing a pip
