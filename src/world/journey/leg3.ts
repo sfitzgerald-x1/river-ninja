@@ -298,8 +298,8 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
       const hi = Math.max(run('east').x, run('west').x);
       P.out.checks.spans = [
         fallenSpan(P, { x0: lo, x1: hi, z0: Gz.entryDeck.z0, z1: Gz.entryDeck.z1, y: Gz.entryDeck.y, floor: SLOT.pit.y, key: 'entry', lift: 0.01, abut: { z0: Gz.entryDeck.z1 - 2, z1: Gz.entryDeck.z1 } }),
-        // (the far stub stays as it was; the span is two flush strips beside it, to the grid line where the far deck levels)
-        fallenSpan(P, { x0: lo, x1: hi, z0: Gz.farDeck.z0, z1: Gz.farDeck.z0 + 2, y: Gz.farDeck.y, floor: SLOT.pit.deepY, key: 'far', lift: 0.03, around: { x0: lo + 0.6, x1: hi - 1.3 } }),
+        // (NO FAR SPAN — the lead's ruling from the movement coder's trace: at the LANDING lip a box face standing at the lip
+        // caught arrivals a few cm low in a wall slide and threw them back into the pit; the terrain lip and the stub only)
       ];
     }
     const e = run('east');

@@ -466,6 +466,19 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
       if (F.max.y - hi < 7) out.push(`the gorge: the ${n} face's top ${f2(F.max.y - hi)} m over the ground beside it (≥ 7: no mantle onto it)${deepest > Gz.entry.y - SG.pitDepth ? ' — PENDING the terrain\'s cut' : ''}`);
     }
     if (deepest > Gz.entry.y - SG.pitDepth) out.push(`the gorge: no pit yet — its floor reaches ${f2(deepest)} (≤ the entry deck − ${SG.pitDepth} = ${f2(Gz.entry.y - SG.pitDepth)}): PENDING the terrain's cut`);
+    // THE LANDING LIP (the lead's ruling 2026-12-19, from the movement coder's trace): at the landing lip of a required
+    // crossing no solid's vertical face stands within 0.3 m of the lip line facing the crossing — a body arriving a few cm
+    // low must meet the TERRAIN lip, not a box face it wall-slides on (which refuses the finishing Phase step and turns the
+    // finishing jump into a wall jump back into the pit). The broken stub's front face stands 1.2 m out (measured by the
+    // gorge tests with low arrivals aimed at it).
+    {
+      const [a, b] = Gz.east.min.x < Gz.west.min.x ? [Gz.east, Gz.west] : [Gz.west, Gz.east];
+      const xLo = a.max.x;
+      const xHi = b.min.x;
+      const lipZ = Gz.far.z0;
+      const at = level.solids.filter((q) => Math.abs(q.box.min.z - lipZ) <= 0.3 && q.box.max.x > xLo + 0.01 && q.box.min.x < xHi - 0.01 && q.box.max.y > Gz.far.y - 1.5 && q.box.min.y < Gz.far.y + 1.5);
+      if (at.length) out.push(`the gorge: ${at.length} solid face(s) at the landing lip (within 0.3 m of z ${f1(lipZ)}, facing the crossing: ${at.map((q) => q.tag ?? q.material).join(', ')}) — an arrival a little low wall-slides on it`);
+    }
   }
 
   // 9b. THE PHASE PERCH RULE (leg 4): no top of ours gives a way onto a protected surface — within 40 m it stands below the
