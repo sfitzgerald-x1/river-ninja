@@ -214,6 +214,8 @@ export class HollowRonin implements BossActor {
   private markedYaw: number | null = null;
   /** The opening the string's last LANDED cut earned (its recovery multiplier; null = the ordinary × exposedDamageMul). */
   private lastCutEarned: number | null = null;
+  /** s the current portal attack's vanish lasts: RONIN.evade.time for an attack's first, the string's gap after a cut. */
+  private vanishLen: number = RONIN.evade.time;
   private secondHalf = false;
   private beatFrom: Vec3 | null = null;
   private presence = 1;
@@ -992,8 +994,8 @@ export class HollowRonin implements BossActor {
         }
         return;
       case 'stepVanish': {
-        this.presence = clamp(1 - this.stateT / RONIN.evade.time, 0, 1);
-        if (this.stateT >= RONIN.evade.time - 1e-9) this.openPortal(ctx);
+        this.presence = clamp(1 - this.stateT / this.vanishLen, 0, 1);
+        if (this.stateT >= this.vanishLen - 1e-9) this.openPortal(ctx);
         return;
       }
       case 'stepTell': {
@@ -1258,6 +1260,7 @@ export class HollowRonin implements BossActor {
     this.setState('stepVanish');
     // a feint's vanish names the PLAYER's position (nothing points at the real exit); a step-strike names its portal
     const to = plan.kind === 'feint' ? { ...plan.target } : { ...plan.portal };
+    this.vanishLen = RONIN.evade.time;
     emitPortal(ctx, 'teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to, duration: RONIN.evade.time }, plan.kind === 'feint' ? undefined : 0);
   }
   /** His second half's MARKED portal attacks (RONIN_AI.strings). */
@@ -1414,7 +1417,7 @@ export class HollowRonin implements BossActor {
     if (this.stringIdx > 0 && this.stringIdx < this.stringMax && ctx.player && ctx.player.alive()) {
       this.stringPrevSpot = { ...this.pos };
       const next = this.findStringSpot(ctx);
-      const landAt = ctx.time + RONIN.evade.time + RONIN_AI.strings.mark;
+      const landAt = ctx.time + RONIN_AI.strings.gap + RONIN_AI.strings.mark;
       const sq = this.squad!;
       if (next && sq.canSlash(this.id, landAt)) {
         sq.cancelSlash(this.id);
@@ -1428,7 +1431,8 @@ export class HollowRonin implements BossActor {
         this.hitOnce = new HitOnce();
         this.exposedT = 0;
         this.setState('stepVanish');
-        emitPortal(ctx, 'teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to: { ...next.pos }, duration: RONIN.evade.time }, 0);
+        this.vanishLen = RONIN_AI.strings.gap;
+        emitPortal(ctx, 'teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to: { ...next.pos }, duration: RONIN_AI.strings.gap }, 0);
         return;
       }
     }
@@ -1654,7 +1658,7 @@ export class HollowRonin implements BossActor {
       case 'evade':
         return clamp(t / RONIN.evade.time, 0, 1);
       case 'stepVanish':
-        return clamp(t / RONIN.evade.time, 0, 1);
+        return clamp(t / this.vanishLen, 0, 1);
       case 'stepTell':
         return clamp(t / this.tellLen, 0, 1);
       case 'dashWindup':

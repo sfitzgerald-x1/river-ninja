@@ -72,7 +72,7 @@ describe('STRINGS: his second half — a string of two (three in his last third)
       });
       // cut to cut: the gap (bodyless) + the mark, 54 ticks; each next spot ≥ 60° round the player from the last
       for (let k = 1; k < cuts.length; k++) {
-        expect(Math.round((cuts[k].t - cuts[k - 1].t) / DT)).toBe(Math.round((RONIN.evade.time + RONIN_AI.strings.mark) / DT));
+        expect(Math.round((cuts[k].t - cuts[k - 1].t) / DT)).toBe(Math.round((RONIN_AI.strings.gap + RONIN_AI.strings.mark) / DT));
         // seen from where the player stood when the next spot was chosen (its mark)
         const p = marks[k].player;
         const a0 = Math.atan2(cuts[k - 1].pos.x - p.x, cuts[k - 1].pos.z - p.z);
