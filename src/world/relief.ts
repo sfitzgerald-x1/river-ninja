@@ -2833,8 +2833,8 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // (and the rims once more: the posts' hillside raised ground on the arenas' side, under the lines' margins)
   containmentRims(tc, info);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('posts', tc);
-  // THE TEACHING HEAVY'S YARD (lead 88a18baa: a lone heavy at the gate stairs' foot, met one-on-one): level ground
-  heavyYard(tc, layout);
+  // THE LEVEL YARDS (leg 1: the gate stairs' open ground; the toll-road keeper's clearing)
+  legOneYards(tc, layout);
   // THE TEMPLE GROUND (last: the open stair's retaining terraces, the court's soft edges and the hilltop's lip)
   templeGround(tc, info);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('temple', tc);
@@ -3697,8 +3697,8 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
   }
   info.fallWork = fallWork;
   info.keepOut.push(...keep);
-  // (the teaching heavy's yard: no forest, no undergrowth, no thicket)
-  if (info.layout.stops.some((st) => st.boss === 'banditKing')) info.keepOut.push(HEAVY_YARD_RECT);
+  // (the level yards: no forest, no undergrowth, no thicket, no rock)
+  if (info.layout.stops.some((st) => st.boss === 'banditKing')) info.keepOut.push(GATE_STAIRS_YARD_RECT, KEEPER_YARD_RECT);
   // (no wedge gap between two cuts' wall pieces where their lanes meet: a gap < 0.8 m is closed — the one piece reaches
   // to the other)
   {
@@ -4134,7 +4134,9 @@ export function buildAscentPreview(
           b.query(box3(cx * 4 - 0.1, -1e4, cz * 4 - 0.1, cx * 4 + 4.1, 1e4, cz * 4 + 4.1)).length > 0 ||
           // (no zone over ground steeper than the walk limit: the slopes' canes are decor only)
           [[0.5, 0.5], [3.5, 0.5], [0.5, 3.5], [3.5, 3.5], [2, 2]].some(([ox, oz]) => b.hf.slopeDeg(cx * 4 + ox, cz * 4 + oz) > 48) ||
-          [[0, 0], [4, 0], [0, 4], [4, 4], [2, 2]].some(([ox, oz]) => wetRi.some((ri) => ri.surfaceAt(cx * 4 + ox, cz * 4 + oz) !== null)); // (or water)
+          [[0, 0], [4, 0], [0, 4], [4, 4], [2, 2]].some(([ox, oz]) => wetRi.some((ri) => ri.surfaceAt(cx * 4 + ox, cz * 4 + oz) !== null)) || // (or water)
+          // (nor over a keep-out: the level yards hold no thicket)
+          info.keepOut.some((ko) => cx * 4 + 4 > ko.x0 && cx * 4 < ko.x1 && cz * 4 + 4 > ko.z0 && cz * 4 < ko.z1);
         let r0 = b.terrainRange(rectXZ(xs[k] * 4, cz * 4, xs[k] * 4 + 4, cz * 4 + 4));
         if (r0.max - r0.min > 3 || hasSolid(xs[k])) {
           k++;
@@ -5559,6 +5561,8 @@ export function designatedOpen(info: ReliefInfo, river: River): (x: number, z: n
     else if (s.pad) clearings.push(grow(s.pad, s.kind === 'gate' ? 2 : 0));
   }
   for (const grp of L.groups) if (!grp.arena) circles.push([grp.at[0], grp.at[1], 6]); // the squads' standing ground
+  // the level yards (leg 1: the gate stairs' open ground, the toll-road keeper's clearing)
+  if (L.stops.some((q) => q.boss === 'banditKing')) clearings.push(GATE_STAIRS_YARD_RECT, KEEPER_YARD_RECT);
   // the reveal: the open riverside clearing between the bamboo's end and the first fort (from the river to the east)
   if (info.tight) {
     const a1 = L.stops.find((q) => q.boss && q.pad)?.pad;
@@ -7564,32 +7568,45 @@ export function wedgeCells(level: Level, walkDeg = MAX_WALK_SLOPE_DEG): { x: num
 }
 
 /**
- * THE TEACHING HEAVY'S YARD (lead 88a18baa — a user request: one lone heavy on leg 2's road before the Empress, met
- * one-on-one): 8 m of clear, flat (≤ 6°), dry ground round his post below the A1 gate stairs. The post sits 7 m south of
- * where it was asked (−21, −114): the cut wall (18–20 m, A1's line) stands 6 m north of that point at z −108, and on seed
- * 42 its face wanders a row further south (z −110 as far as x −22) — the yard's north edge keeps to the z −112 row.
+ * LEVEL YARDS (flat, dry, clear ground for a set-piece encounter): 8 m round a post, ≤ 6° on the interpolated surface, no
+ * planting, no thicket or tall grass, no rock.
+ * - the GATE-STAIRS YARD (−20, 6.0, −121): open ground below the A1 gate stairs, 7 m south of the first ask (−21, −114) —
+ *   A1's cut wall (18–20 m) stands at z −108, and on seed 42 its face wanders to z −110 as far as x −22. Kept as open
+ *   ground (no encounter is posted there now).
+ * - the TOLL-ROAD KEEPER's YARD (45.1, 4.7, −173.7) (lead / world coder: the lone heavy a player meets before the King,
+ *   in the reveal's river-bank clearing): the river moved ≈ 3–5.5 m west there (`VALLEY_RIVER`) so its edge keeps
+ *   ≈ 11.5 m off; the road's line and height through it unchanged (it already runs at ≈ 4.7).
  */
-export const HEAVY_YARD = { x: -20, z: -121, r: 8 } as const;
-/** The yard's square (for keep-outs: no thicket, no tall grass, no undergrowth). */
-export const HEAVY_YARD_RECT: Rect = { x0: HEAVY_YARD.x - HEAVY_YARD.r, z0: HEAVY_YARD.z - HEAVY_YARD.r, x1: HEAVY_YARD.x + HEAVY_YARD.r, z1: HEAVY_YARD.z + HEAVY_YARD.r };
-/** Levels the yard to the camp's floor: every vertex within its radius + 1.5 m, and to + 2 m those within 1.6 m of the
- *  floor (the terrace bank's foot north of it); the cut wall beyond is untouched. Only where the A1 camp is (leg 1). */
-export function heavyYard(tc: TerrainComposer, layout: AscentLayout): number {
-  const a1 = layout.stops.find((st) => st.boss === 'banditKing' && st.pad);
-  if (!a1) return 0;
+export interface LevelYard {
+  x: number;
+  z: number;
+  r: number;
+  /** Levelled to every vertex within `r + full` m (the knolls included); to `r + full + 0.5` m only those within 1.6 m. */
+  full: number;
+}
+export const GATE_STAIRS_YARD: LevelYard = { x: -20, z: -121, r: 8, full: 1.5 };
+export const KEEPER_YARD: LevelYard = { x: 45.1, z: -173.7, r: 8, full: 3 };
+export const yardRect = (y: LevelYard): Rect => ({ x0: y.x - y.r, z0: y.z - y.r, x1: y.x + y.r, z1: y.z + y.r });
+/** The keeper's yard's keep-out (the world coder's 17 m square). */
+export const KEEPER_YARD_RECT: Rect = { x0: 36.6, z0: -182.2, x1: 53.6, z1: -165.2 };
+export const GATE_STAIRS_YARD_RECT: Rect = yardRect(GATE_STAIRS_YARD);
+/** Levels a yard to `y`. Returns the vertices changed. */
+export function levelYard(tc: TerrainComposer, Y: LevelYard, y: number): number {
   const H = tc.heights;
-  const y = a1.y;
   let n = 0;
-  const R = HEAVY_YARD.r + 2;
-  tc.forEachIn(rectXZ(HEAVY_YARD.x - R, HEAVY_YARD.z - R, HEAVY_YARD.x + R, HEAVY_YARD.z + R), (i, x, z) => {
-    const d = Math.hypot(x - HEAVY_YARD.x, z - HEAVY_YARD.z);
+  const R = Y.r + Y.full + 0.5;
+  tc.forEachIn(rectXZ(Y.x - R, Y.z - R, Y.x + R, Y.z + R), (i, x, z) => {
+    const d = Math.hypot(x - Y.x, z - Y.z);
     if (d > R || H[i] === y) return;
-    // (within the radius + 1.5 m — one cell beyond the yard's edge, still 1 m short of the cut wall at z −108 — every
-    // vertex, the seeded knolls included: seed 42's stood 6 m over the floor at the yard's north edge; beyond it only
-    // the bank's low foot)
-    if (d > HEAVY_YARD.r + 1.5 && Math.abs(H[i] - y) > 1.6) return;
+    if (d > Y.r + Y.full && Math.abs(H[i] - y) > 1.6) return;
     H[i] = y;
     n++;
   });
   return n;
+}
+/** The leg-1 yards (only where the A1 camp is): the gate stairs' at the camp floor, the keeper's at the road (4.7). */
+export function legOneYards(tc: TerrainComposer, layout: AscentLayout): number {
+  const a1 = layout.stops.find((st) => st.boss === 'banditKing' && st.pad);
+  if (!a1) return 0;
+  return levelYard(tc, GATE_STAIRS_YARD, a1.y) + levelYard(tc, KEEPER_YARD, 4.7);
 }

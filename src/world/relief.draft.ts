@@ -39,7 +39,8 @@ export const VALLEY_RIVER: P3[] = [
   // floor (surface 3.4), 0.4 m deep, against the pad's edge (x ≈ 16.5) — a riffle from (19, 6, −105) down to it
   // (≤ 9°: no fall, no face) — and the valley's river below runs ≈ 1 m lower than before as far as z −275
   [21.5, 3.4, -122], [21.5, 3.4, -140], [19, 3.4, -152], [20, 3.39, -158],
-  [32, 3.35, -166], [37, 3.3, -180], [45, 3.25, -193], [54, 3.2, -203],
+  // (the toll-road keeper's clearing at (45.1, −173.7): the course 3–5.5 m west of where it ran, its edge ≈ 11.5 m off)
+  [29, 3.35, -166], [31.5, 3.3, -180], [45, 3.25, -193], [54, 3.2, -203],
   [62.4, 3.15, -210.0], // (iii) the ford
   [70, 3.1, -216], [73, 3.05, -228], [72, 3.0, -242], [70, 2.97, -256], [70, 2.94, -266], [69, 2.9, -275], [62, 2.8, -282],
   [53.35, 2.7, -277.8], // (ii) the stepping stones
