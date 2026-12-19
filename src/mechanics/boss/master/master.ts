@@ -764,6 +764,10 @@ export class ShogunMaster implements BossActor {
       sameSide: (p) => side === null || gateSideOf(this.fort, this.gateClosed, p) === side,
     };
   }
+  /** (review of e6daea2) his shown point is still a valid spot: the portal filter on geometry alone (no bodies) */
+  private tellPointValid(ctx: SimContext, p: Vec3): boolean {
+    return blinkSpotOk({ ...ctx, actors: [] } as SimContext, this.blinker(this.vanishFrom ?? this.pos), p);
+  }
   spotOk(ctx: SimContext, p: Vec3, ignore?: Actor): boolean {
     return blinkSpotOk(ctx, this.blinker(), p, ignore);
   }
@@ -1679,6 +1683,15 @@ export class ShogunMaster implements BossActor {
         // reaching 0.5): a body standing on that point → the step is CANCELLED (nothing struck); he never strikes from a
         // point that was not shown for the full tell. (The Phase-reveal push of the player is the player's own, private.)
         if (this.portal) {
+          // (review of e6daea2) he holds the shown point only while it is still a VALID SPOT — the same filter that
+          // chose it, re-checked every tick of the tell (free of solids, supported, a ward's metre, no fire, his arena,
+          // his side of a closed gate; geometry only — no body, the hidden player included): a solid rising through it,
+          // its support retracting, a gate or ward closing across it → the step is CANCELLED (limbo, echoes gone,
+          // nothing struck), never forced back onto the point
+          if (!this.tellPointValid(ctx, this.portal)) {
+            this.enterLimbo(ctx);
+            return;
+          }
           this.pos.x = this.portal.x;
           this.pos.z = this.portal.z;
         }
