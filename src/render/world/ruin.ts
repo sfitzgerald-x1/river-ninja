@@ -10,6 +10,7 @@ const lichen=['#7a804f','#657047','#86865b','#515e3b'];
 const lime=['#d5bb8e','#b9946f','#c8a681','#8a7a64','#c9b28c'];
 const weathered=['#dad2bd','#bcb7a4','#a79d88','#ddd8cb','#bfb99e'];
 const damp=['#626b68','#5e6662','#4a5154','#718170','#83785d'];
+const slate=['#60686b','#787d76','#697379','#545d63','#878477','#676f5a'];
 const grout='#3d423e';
 type Point=[number,number,number];
 type Face=(u:number,v:number,out:number)=>Point;
@@ -21,9 +22,10 @@ export function breachEnd(s:Solid,w:number,d:number) {
   return s.box.min.x<0?1:-1;
 }
 
-export function ruinStone(s:Solid,w:number,h:number,d:number) {
+export function ruinStone(s:Solid,w:number,h:number,d:number,tooth=0) {
   // Do not reshuffle the courses when an upstream solid is added.
-  const {min,max}=s.box, r=new Rng(Math.round(419*min.x+257*min.z+113*max.y));
+  const {min,max}=s.box, r=new Rng(Math.round(419*min.x+257*min.z+113*max.y)+tooth*127);
+  const cap=s.tag==='merlons';
   const rubble=s.tag==='rubble', fallen=s.tag==='fallen-section';
   const hall=s.tag?.startsWith('hall-'), flags=s.tag==='fort-tower';
   const fractured=rubble||fallen||hall||s.tag==='gatehouse'||s.tag==='arch-springer'||
@@ -40,26 +42,27 @@ export function ruinStone(s:Solid,w:number,h:number,d:number) {
   // All four walls turn the corner on the same course boundaries.
   const levels=Array.from({length:courses},(_,i)=>i+1===courses?crest:crest*(i+1+r.range(-.17,.17))/courses);
   function panel(face:Face,width:number,height:number,top=false) {
-    const rows=top?Math.max(1,Math.round(height/(coarse||flags?.64:1.02))):courses;
+    const rowDepth=coarse||flags ? .64 : 1.02;
+    const rows=!top ? courses : cap ? 2 : Math.max(1,Math.round(height/rowDepth));
     let y=0;
     for(let row=0;row<rows;row++) {
       const end=top?height*(row+1)/rows:levels[row];
-      const pitch=hall||(top&&flags)?.93:coarse?1.25:1.67;
+      const pitch=cap ? .49 : hall||(top&&flags) ? .93 : coarse ? 1.25 : 1.67;
       const n=Math.max(1,Math.round(width/pitch+r.range(-.41,.41)));
       let x=0;
       for(let j=0;j<n;j++) {
         const right=j+1===n?width:width*(j+1+r.range(-.31,.31))/n;
         const a=right-x,b=end-y;
         const edge=j===0||j===n-1||row===rows-1;
-        const broken=fractured && (edge || coarse || r.chance(.14));
+        const broken=cap || fractured && (edge || coarse || r.chance(.14));
         const nick=Math.min(a,b)*r.range(.04,broken?.25:.085);
         const inset=Math.min(.034,a*.07,b*.07);
         const moss=Math.sin(x*1.5+end*.6+min.z)+Math.cos(y*.83+min.x)+r.range(-.55,.55);
         const patina=moss>(top?1.04:1.34);
         const wet=!top && h>2 && min.y+y<r.range(6.36,7.93) && r.chance(.8);
         const bleached=!top && y>height-1.65 && r.chance(.84);
-        const color=r.pick(wet?damp:patina?lichen:hall?lime:bleached?weathered:granite);
-        const depth=top ? .031 : r.range(.018,broken?.083:.048);
+        const color=r.pick(cap?slate:wet?damp:patina?lichen:hall?lime:bleached?weathered:granite);
+        const depth=top ? .031 : cap ? .013 : r.range(.018,broken?.083:.048);
         const light=top ? (flags?r.range(.48,1.06):1.03) : .53+.64*end/height;
         // Clip a different arris on every block. Keep the ring's outer
         // edges straight so even staggered courses meet without pinholes.

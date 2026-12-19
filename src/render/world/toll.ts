@@ -208,7 +208,7 @@ export abstract class TollKit extends Architecture {
 
   // World owns one cap per stretch; cut the embrasures into its visible
   // profile instead of leaving an unbroken rail or drawing a second cap.
-  private battlements(w:number,h:number,d:number,r:Rng) {
+  private battlements(s:Solid,w:number,h:number,d:number,r:Rng) {
     if(d>w) this.yaw=Math.PI/2;
     const span=Math.max(w,d),depth=Math.min(w,d);
     const n=Math.round(span/2),pitch=span/n,bed=.17;
@@ -218,7 +218,10 @@ export abstract class TollKit extends Architecture {
       // their end half-gaps; the continuous collision still has support.
       const x=pitch*(i+.5)-span/2,width=pitch-r.range(.54,.66),rise=h-bed;
       this.box(r.pick(['#a8a594','#767973','#949481']),x,bed+rise*.42,0,width,rise*.84,depth+.046);
-      this.box('#d8c9a8',x,h-rise*.08,0,width+.075,rise*.16,depth+.104);
+      // At tower height the caps fill the foreground. Seat short courses
+      // of chipped slate in place of the single bright limestone slab.
+      const cap=ruinStone(s,width+.075,rise*.16,depth+.104,i);
+      this.add(cap,'#626962',x,h-rise*.16,0,1,1,1);cap.dispose();
       // A pointed, dark wash runs down from the teeth, over the parapet.
       for(const side of [-1,1]) for(let j=0;j<3;j++) {
         const drop=r.range(.54,1.89);
@@ -451,7 +454,7 @@ export abstract class TollKit extends Architecture {
         for(const f of [.78,.83,.88]) this.add(shaft,f===.83?ink:wood,0,h*f,0,dia+.038,.046*h,dia+.038);
       } else return false;
     } else if(s.group===101 && s.tag==='merlons') {
-      this.battlements(w,h,d,r);
+      this.battlements(s,w,h,d,r);
     } else if(s.group===101 && s.material==='stone') {
       const g=ruinStone(s,w,h,d);
       this.add(g,'#8c928c',0,0,0,1,1,1);g.dispose();
