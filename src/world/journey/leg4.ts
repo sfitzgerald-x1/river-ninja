@@ -302,9 +302,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     // entry deck's last 2 m and the far deck's first 2.4 m (to the snapped posts), between the runnable sides
     P.out.checks.spans = [
       fallenSpan(P, { x0: runX.west, x1: runX.east, z0: GJ.entry.z0, z1: GJ.entry.z1, y: GJ.entry.y, floor: GJ.pit.y, key: 'entry', lift: 0.01, abut: { z0: GJ.entry.z1 - 2, z1: GJ.entry.z1 } }),
-      // (the far stub stays as it was — z lip − 1.2 … lip + 2.4, its top + 0.03 — the span is two flush strips beside it, to the
-      // grid line where the far deck's ground levels: lip + 2)
-      fallenSpan(P, { x0: runX.west, x1: runX.east, z0: GJ.far.z0, z1: GJ.far.z0 + 2, y: GJ.far.y, floor: GJ.pit.y, key: 'far', lift: 0.03, around: { x0: sides[1].x0, x1: sides[1].x1 } }),
+      // (NO FAR SPAN — the lead's ruling from the movement coder's trace: the far strips' 0.47 m front face at the lip caught
+      // arrivals a few cm low in a wall slide — Phase-step chain from mid-deck 26 / 30 with them, 30 / 30 without)
     ];
     P.out.routes.push({
       kind: 'entry',

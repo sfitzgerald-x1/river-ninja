@@ -10,6 +10,8 @@ import { emptyInput } from '../../core/input';
 import { Sim } from '../../core/sim';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { slotChain } from '../../mechanics/player/jumpkit';
+import { inp } from '../../mechanics/player/testkit';
+import { journeyProblems } from './validate';
 import { Heightfield } from '../../core/terrain';
 import { LEG3_SLOT, LEG4_JOURNEY } from '../relief';
 import { composeLeg3, composeLeg4 } from './compose';
@@ -146,12 +148,11 @@ describe("the gorges: the entry deck flat to its lip (the fallen bridge's first 
   it('the spans: flush with the deck, no plane shared with a face, no further over the pit than the stub, the underside closed', T, () => {
     for (const L of legs()) {
       const sp = L.C.structures.checks.spans!;
-      expect(sp.length, L.name).toBe(2);
-      const [en, fa] = sp;
+      expect(sp.length, `${L.name}: the entry span only (no far strips: the landing-lip rule)`).toBe(1);
+      const [en] = sp;
       // flush with the deck (entry + 0.01 over the whole deck, far + 0.03), and never on the terrain's plane: the ground under
       // every piece lies ≥ 9 mm below its top
       expect(en.slab.max.y - L.entryY, L.name).toBeCloseTo(0.01, 5);
-      expect(fa.slab.max.y - L.farY, L.name).toBeCloseTo(0.03, 5);
       const hf = new Heightfield(L.C.level.terrain);
       let touch = 0;
       for (const q of sp)
@@ -174,14 +175,72 @@ describe("the gorges: the entry deck flat to its lip (the fallen bridge's first 
       }
       // the spans end AT the lips: nothing of them over the pit
       expect(en.slab.max.z, L.name).toBeLessThanOrEqual(L.S.lip + 1e-9);
-      expect(fa.slab.min.z, L.name).toBeGreaterThanOrEqual(L.farLip - 1e-9);
       // the overhang over the pit is the broken stubs' alone, ≤ 1.2 m at each lip
       const stubs = L.C.level.solids.filter((q) => q.tag === 'broken-bridge' && q.box.min.x >= L.lo - 0.01 && q.box.max.x <= L.hi + 0.01);
       const over = Math.max(0, ...stubs.filter((q) => q.box.min.z >= L.S.lip - 0.01 && q.box.min.z < L.S.lip + 5).map((q) => q.box.max.z - L.S.lip));
       const overFar = Math.max(0, ...stubs.map((q) => L.farLip - q.box.min.z).filter((d) => d < 20));
-      console.log(`GORGE ${L.name} spans: entry slab z ${en.slab.min.z}…${en.slab.max.z} top ${en.slab.max.y.toFixed(2)}, far slab z ${fa.slab.min.z}…${fa.slab.max.z} top ${fa.slab.max.y.toFixed(2)}; over the pit: entry stub ${over.toFixed(2)} m, far stub ${overFar.toFixed(2)} m; the entry lip ${(en.slab.max.y - L.pitFloorAtLip).toFixed(2)} m over the pit's floor`);
+      console.log(`GORGE ${L.name} spans: entry slab z ${en.slab.min.z}…${en.slab.max.z} top ${en.slab.max.y.toFixed(2)}, over the pit: entry stub ${over.toFixed(2)} m, far stub ${overFar.toFixed(2)} m; the entry lip ${(en.slab.max.y - L.pitFloorAtLip).toFixed(2)} m over the pit's floor`);
       expect(over).toBeLessThanOrEqual(1.2 + 1e-9);
       expect(overFar).toBeLessThanOrEqual(1.2 + 1e-9);
+    }
+  });
+});
+
+// THE LANDING LIP (the lead's ruling, from the movement coder's trace of the far strips): no solid face at the landing lip —
+// the rule (a strip put back is caught), and LOW ARRIVALS placed in the air at the far lip, 30 at the broken stub's front face
+// and 30 at the terrain lip beside it (the control): how many are thrown back into the pit.
+describe('the gorges: the landing lip', () => {
+  it('a strip put back at the far lip is caught by journeyProblems', T, () => {
+    for (const C of [composeLeg4(1), composeLeg3(1)]) {
+      const l = structuredClone(C.level);
+      const g = C.structures.checks.gorge!;
+      const a = g.east.min.x < g.west.min.x ? g.east : g.west;
+      const proto = l.solids.find((q) => q.tag === 'broken-bridge')!;
+      l.solids.push({ ...structuredClone(proto), id: 1e7, tag: 'bridge-span', box: { min: { x: a.max.x + 0.05, y: g.far.y - 0.44, z: g.far.z0 }, max: { x: a.max.x + 0.6, y: g.far.y + 0.03, z: g.far.z0 + 2 } } });
+      const p = journeyProblems(l, C.structures, C.ctx);
+      expect(p.some((q) => /at the landing lip/.test(q)), p.join('\n')).toBe(true);
+    }
+  });
+  it('low arrivals placed at the far stub\'s front face: none thrown back (30 per gorge)', T, () => {
+    for (const C of [composeLeg4(1), composeLeg3(1)]) {
+      const g = C.structures.checks.gorge!;
+      const stub = C.level.solids.find((q) => q.tag === 'broken-bridge' && q.box.min.z < g.far.z0 && q.box.max.z > g.far.z0)!.box;
+      const name = C === undefined ? '' : g.far.z0 > 600 ? 'leg 4' : 'leg 3';
+      const run = (xs: [number, number], frontZ: number, topY: number) => {
+        let back = 0;
+        const notes: string[] = [];
+        for (let k = 0; k < 30; k++) {
+          const x = xs[0] + ((k * 7) % 10) / 9 * (xs[1] - xs[0]);
+          const low = -0.05 + ((k * 3) % 10) * 0.04; // feet 0.05 above … 0.31 below the top at the face
+          const sim = new Sim(structuredClone(C.level));
+          // (spawned on the far deck, the spawn-in lockout let pass — 40 ticks, as the movement coder's place() — then set in
+          // the air: he arrives running (8 m/s), falling slowly (−1 m/s), his feet `low` under the top 0.6 m before the face)
+          const p = createPlayer({ spawn: { x, y: g.far.y, z: g.far.z0 + 4 }, yaw: 0 });
+          sim.add(p);
+          for (let t = 0; t < 40; t++) sim.step(inp({ yaw: 0 }), FIXED_DT);
+          const m = p.body as unknown as { pos: { x: number; y: number; z: number }; vel: { x: number; y: number; z: number }; grounded: boolean };
+          m.pos = { x, y: topY - low + 0.06, z: frontZ - 0.6 };
+          m.vel = { x: 0, y: -1, z: 8 };
+          m.grounded = false;
+          let landed: { y: number; z: number } | null = null;
+          for (let t = 0; t < 90 && !landed; t++) {
+            sim.step(inp({ yaw: 0, move: { x: 0, y: 1 } }), FIXED_DT);
+            if (p.body.grounded) landed = { y: p.body.pos.y, z: p.body.pos.z };
+          }
+          const ok = !!landed && Math.abs(landed.y - g.far.y) < 0.6 && landed.z >= frontZ - 1;
+          if (!ok) {
+            back++;
+            notes.push(`x ${x.toFixed(2)} low ${low.toFixed(2)}: ${landed ? `ground (${landed.y.toFixed(2)}, ${landed.z.toFixed(1)})` : `airborne ${p.body.mode} at (${p.body.pos.y.toFixed(2)}, ${p.body.pos.z.toFixed(1)})`}`);
+          }
+        }
+        return { back, notes };
+      };
+      // (placed arrivals straight at the stub's front face, no wall-run state — indicative only; the real arrivals off the last
+      // run are the movement coder's measurement. No control beside the stub: the slot there is < 1.4 m wide and a placed
+      // arrival touches the gorge face)
+      const atStub = run([stub.min.x + 0.25, stub.max.x - 0.25], stub.min.z, stub.max.y);
+      console.log(`GORGE ${name} landing lip: low arrivals thrown back at the stub's front face (x ${stub.min.x.toFixed(1)}…${stub.max.x.toFixed(1)}, ${(stub.max.x - stub.min.x).toFixed(1)} m wide, z ${stub.min.z.toFixed(1)}, 1.2 m out): ${atStub.back}/30${atStub.notes.length ? ' [' + atStub.notes.slice(0, 6).join('; ') + ']' : ''}`);
+      expect(atStub.back, `${name}: the stub throws low arrivals back`).toBe(0);
     }
   });
 });

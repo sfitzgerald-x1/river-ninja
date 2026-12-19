@@ -225,11 +225,13 @@ function chain(start: { x: number; z: number }, entry: 'sprint' | 'jump', mode: 
 }
 
 // ---------------------------------------------------------------------------------------------------- (3b) the far wall
-// THE FAR WALL FROM THE PIT (a95d9db): the bridge's far abutment rises 8 m out of the pit under the far strips and stub.
+// THE FAR WALL FROM THE PIT: the far deck's lip under the stub (a95d9db had a bridge abutment there; 278a3df removed it).
 // A run at it from the pit floor: jump at a distance, hold into it, kick off it, double jump, a Phase step, mantle any
 // grab — he must never stand on the far side.
-const FAR_ABUT = L.solids.find((s) => s.tag === 'bridge-abutment' && s.box.min.z > FAR_Z - 2)!.box;
-const FAR_TOP = Math.max(...L.solids.filter((s) => (s.tag === 'bridge-span' || s.tag === 'broken-bridge') && s.box.max.z > FAR_Z - 2).map((s) => s.box.max.y));
+// (the far bridge abutment where the level has one — a95d9db; else, since 278a3df, the far deck's lip under the stub,
+//  sampled across the slot's width: its middle runs under the stub)
+const FAR_ABUT = L.solids.find((s) => s.tag === 'bridge-abutment' && s.box.min.z > FAR_Z - 2)?.box ?? { min: { x: WEST_X, y: G.pit.y, z: FAR_Z }, max: { x: EAST_X, y: G.far.y } };
+const FAR_TOP = Math.max(G.far.y, ...L.solids.filter((s) => (s.tag === 'bridge-span' || s.tag === 'broken-bridge') && s.box.max.z > FAR_Z - 2).map((s) => s.box.max.y));
 interface WallTry {
   top: boolean;
   maxY: number;
@@ -279,7 +281,7 @@ describe('LEG 4 SLOT GORGE (with Phase): the pinned cases (default run)', () => 
     const f = fly({ from: { x: CX, z: LIP - 6 }, runYaw: 0, airYaw: 0, runUp: 6, dj: 40, dash: 79, steps: [32, 78] });
     expect(f.crossed).toBe(false);
   });
-  it('(3b) a run up the far abutment from the pit (straight on, a kick, a double jump, a step) does not stand on the far side', () => {
+  it('(3b) a run up the far wall from the pit (straight on, a kick, a double jump, a step) does not stand on the far side', () => {
     const w = farWall((FAR_ABUT.min.x + FAR_ABUT.max.x) / 2, 0, 1.2, 12, 24, 30);
     expect(w.top, JSON.stringify(w)).toBe(false);
     expect(w.maxY).toBeLessThan(FAR_TOP - 0.3);
@@ -379,7 +381,7 @@ describe.skipIf(!MEASURE)('LEG 4 SLOT GORGE (with Phase): the searches (MEASURE=
     expect(tally.crossed).toBe(0);
   });
 
-  it('(3b) the far wall from the pit: runs at the far abutment — every heading, jump distance, kick, double jump and step', { timeout: 7_200_000 }, () => {
+  it('(3b) the far wall from the pit: runs at the far deck\u2019s lip — every heading, jump distance, kick, double jump and step', { timeout: 7_200_000 }, () => {
     let n = 0;
     let tops = 0;
     let best: { maxY: number; desc: string } = { maxY: -Infinity, desc: '' };
@@ -400,7 +402,7 @@ describe.skipIf(!MEASURE)('LEG 4 SLOT GORGE (with Phase): the searches (MEASURE=
                 for (const m of w.modes) seen.add(m);
                 if (w.maxY > best.maxY) best = { maxY: w.maxY, desc: `x ${x.toFixed(2)} heading ${a} jump at ${jd} kick ${kick} dj ${dj} step ${step}, modes ${w.modes.join(',')}, ended on ${w.endOn}` };
               }
-    console.log(`SL4-3B ${n} runs at the far abutment (face z ${FAR_ABUT.min.z}, top ${FAR_ABUT.max.y.toFixed(2)} under the strips / stub at ${FAR_TOP.toFixed(2)}): ${tops} stood on the far side; highest feet ${best.maxY.toFixed(2)} (${(FAR_TOP - best.maxY).toFixed(2)} m under the far top) — ${best.desc}; modes seen ${[...seen].join(',')}`);
+    console.log(`SL4-3B ${n} runs at the far wall (the deck's lip z ${FAR_ABUT.min.z}, top ${FAR_ABUT.max.y.toFixed(2)} under the stub at ${FAR_TOP.toFixed(2)}): ${tops} stood on the far side; highest feet ${best.maxY.toFixed(2)} (${(FAR_TOP - best.maxY).toFixed(2)} m under the far top) — ${best.desc}; modes seen ${[...seen].join(',')}`);
     expect(tops).toBe(0);
   });
 

@@ -4,7 +4,7 @@
 //   B3 a wave's vault is swept in full (an awning over the north landing), the player is never landed in, the walk-in
 //   S1 every crossed threshold in order (one hit 420 → 110: phase 2 then 3, both waves, the second waveGap s later)
 //   S2 the squad's contact gate      S3 the enraged chain waits for its pause      S4 gone henchmen leave sim + squad
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import type { Action, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
@@ -15,7 +15,7 @@ import { BANDIT_KING } from '../shared/tuning';
 import { CAMP, campLevel, kingSpawn, PLATFORM } from './arena';
 import { aimedAt } from './botkit';
 import { CONTACT_SPACING, contactAllowed, noteContact } from './common';
-import { KING_AI } from './king';
+import { KING_AI, KING_TEST } from './king';
 import { at, flatLevel, setup, setupReal, type World } from './kingkit';
 
 // CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
@@ -95,6 +95,9 @@ describe('K2 B1: a PERCHED target — the height rule bars ground attacks only',
 });
 
 describe('K2 B2: nothing of an abandoned fight lands after the reset', () => {
+  // the camp before the open-arena ruling (the leash and its reset): KING_TEST.legacyCamp, the bench's "old" side
+  beforeEach(() => void (KING_TEST.legacyCamp = true));
+  afterEach(() => void (KING_TEST.legacyCamp = false));
   it('the reviewer repro: a throw forced from 12 m, a leash for one tick after the release, back into the old lane — bossDisengaged, HP reset, and the cleaver takes no pip', () => {
     const w = setupReal([KSPAWN(0, 12, Math.PI)], at(0, 0, 0), flatLevel(), 0, { henchmen: false });
     w.run(0.05);
@@ -230,6 +233,9 @@ describe('K2 B3: a wave vault is swept in full before an entry is admitted', () 
 });
 
 describe('K2 S1: every crossed threshold, in order', () => {
+  // the camp before the open-arena ruling (the leash and its reset): KING_TEST.legacyCamp, the bench's "old" side
+  beforeEach(() => void (KING_TEST.legacyCamp = true));
+  afterEach(() => void (KING_TEST.legacyCamp = false));
   it(`one hit 420 → 110 HP: bossPhase 2 then 3; wave 1 (${K.henchmen.waveSizes[0]}) now and wave 2 ${KING_AI.waveGap} s later; never more than ${K.henchmen.maxAlive} alive`, () => {
     const w = setup([kingSpawn()], at(0, 0, -10), campLevel(), 0);
     w.run(0.5);
@@ -312,6 +318,9 @@ describe('K2 S3: the enraged chain waits for its pause', () => {
 });
 
 describe('K2 S4: gone henchmen leave the simulation and the squad', () => {
+  // the camp before the open-arena ruling (the leash and its reset): KING_TEST.legacyCamp, the bench's "old" side
+  beforeEach(() => void (KING_TEST.legacyCamp = true));
+  afterEach(() => void (KING_TEST.legacyCamp = false));
   it('after the King falls and his henchmen flee and leave, none of them is in sim.actors or Squad.members', () => {
     const w = setup([kingSpawn()], at(0, 0, -10), campLevel(), 0);
     w.run(1);
