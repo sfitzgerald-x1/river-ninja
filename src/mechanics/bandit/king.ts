@@ -65,7 +65,7 @@ export const KING_AI = {
   stallTime: 4, // s
   deadSpotMemory: 10, // s a spot PROVEN out of his reach is remembered: thrown weapons from it are cut at once
   deadSpotRadius: 1.5, // m (horizontal) round a remembered spot; within perchDy of its height
-  deadSpotsMax: 6,
+  deadSpotsMax: 64, // a bound 10 s of movement cannot reach (a check completes at most every reachCheckEvery: ≤ 20 in deadSpotMemory)
   warmRadius: 80, // m round his post the ground planner's grids are sampled while he waits (no hitch at his first chase)
   warmBudget: 60, // cells a step (≈ 1.4 ms at the measured 23 µs a cell on the real ascent)
   waterStop: 0.15, // m: OPEN CAMP — water at least this deep ahead ends a charge / a step-in (no stun: his recovery)
@@ -81,6 +81,37 @@ export const KING_AI = {
   eyeHeight: 2.4,
   // movement
   stopDistance: 2.3, // m (centre to centre) he walks in to
+  // A BIG MAN CHASING YOU (user, from play): beyond runFrom he closes at his RUN (BANDIT_KING.pursuit.runSpeed, the
+  // pursuit's speed reused), inside it he walks the last steps in; while he MOVES outside his tells and openings his
+  // body turns onto his travel at moveTurnRate (a 90° change of direction in ≈ 0.13 s: no sideways slide), standing he
+  // turns onto the player at BANDIT_KING.turnRate as before; the view says 'run' above runAnimAbove. Tell, retell and
+  // opening turn rates are untouched. KING_TEST.legacyCamp keeps the old walk (the regression's 28 / 40).
+  runFrom: 7.5, // m to the target (nominal; with hysteresis: he breaks into his run beyond runAbove, drops to his walk
+  // inside walkBelow, and keeps a gait at least gaitMin s — a player hovering at the threshold makes no flicker).
+  // 8 / 7 m (the lead's ruling 743d3900, bench decent 40): a run from 4.5 m reached the player before he chose his
+  // charge (charges 7.9 → 3.5 a fight, wall stuns 4.8 → 2.4: decent 26 → 18 of 40); from 8 m he keeps his charge range
+  // and his wall stuns (28 of 40). The charge-priority + longer-run-in-tell variants missed (22 and 16 of 40).
+  runAbove: 8,
+  walkBelow: 7,
+  gaitMin: 0.3, // s
+  moveTurnRate: 12, // rad/s
+  runAnimAbove: 5, // m/s
+  pivotDeg: 45, // ° — from standing, a way off his facing by more than this: he turns first (moveTurnRate), then goes
+  // HE DOES NOT OPEN A TELL OFF TARGET (the lead, from the render review: a flurry tell opened 122° away): an attack he
+  // decides on while his facing is more than tellAimDeg off his target waits — he stands and PIVOTS onto it at
+  // moveTurnRate (neutral: no tell), and the tell opens, at its full length, once he faces within tellAimDeg; after
+  // tellAimWait s of pivoting he re-decides (never opening a tell off target). Turn rates DURING tells are unchanged.
+  tellAimDeg: 30,
+  // A PERCH LEAP RISES AT MOST leapMaxRise m above his feet (the lead's ruling: a big man does not jump a 9 m cliff; a
+  // player on the fort's 6 m wall-walk or a tower top has earned being out of his reach unless a walkable route goes
+  // up). Read by the leap-landing check, so by the reach check too. Decks and perches up to it stay leapable.
+  leapMaxRise: 3.5, // m
+  tellAimWait: 0.3, // s
+  // a flurry FOLLOW-UP may take longer to align (the review of cb588548: against a 2 m sprint circle every follow-up
+  // expired inside 0.3 s — the player ends a swing ~160° behind him; at moveTurnRate against a 12.5 m/s orbit he gains
+  // ≈ 5.5° a tick): up to followUpAimWait, the re-tell at its full length once aligned
+  followUpAimWait: 0.6, // s
+  chainPendingMax: 1.0, // s an enraged second charge stays pending while he pivots onto its target (then dropped)
   insetMargin: 0.1, // m his footprint keeps inside the courtyard
   outOfReach: 2.0, // m: a target this far outside his courtyard (an open side) is out of his reach — the cleaver, not the edge
   decideMin: 0.35, // s between the end of a recovery and his next choice (rash: short)
@@ -150,7 +181,7 @@ export const KING_TEST = { legacyCamp: false };
 const SEARCH_RADIUS = 6;
 
 export type KingAttack = 'charge' | 'flurry' | 'chop' | 'throw';
-export type KingState = 'dormant' | 'approach' | 'tell' | 'charge' | 'swing' | 'retell' | 'leap' | 'release' | 'recover' | 'stun' | 'stagger' | 'hold' | 'return' | 'dead';
+export type KingState = 'dormant' | 'approach' | 'tell' | 'charge' | 'swing' | 'retell' | 'pivot' | 'leap' | 'release' | 'recover' | 'stun' | 'stagger' | 'hold' | 'return' | 'dead';
 
 export interface KingDebug {
   state: KingState;
@@ -301,6 +332,7 @@ export class BanditKing implements BossActor {
   private chargeTo: Vec3 | null = null;
   private chargeSecond = false;
   private chainCharge = false;
+  private chainSince: number | null = null;
   private leapFrom: Vec3 | null = null;
   private leapTo: Vec3 | null = null;
   private stepLeft = 0;
@@ -773,6 +805,9 @@ export class BanditKing implements BossActor {
     this.wish = { x: 0, z: 0 };
     this.steer.clearOutputs();
     this.steer.tick(dt);
+    this.gaitT += dt;
+    this.aimPivotYaw = null; // set again by startAttack while he pivots onto an attack's target
+    this.creepPivot = false;
     if (this.state === 'dead') {
       this.deadTime += dt;
       this.pruneGone(ctx);
@@ -844,6 +879,9 @@ export class BanditKing implements BossActor {
       case 'retell':
         this.runRetell(ctx);
         kinematic = this.stepLeft > 0;
+        break;
+      case 'pivot':
+        this.runPivot(ctx);
         break;
       case 'swing':
         this.runSwing(ctx);
@@ -1082,14 +1120,29 @@ export class BanditKing implements BossActor {
     if (this.pursuitStalled(ctx, d) && this.throwFromHere(ctx, at, d)) return;
     this.holdSpot = null;
     if (this.chainCharge && this.decideIn <= 0) {
-      // enraged: the second charge of the pair, after its short pause (S3)
+      // enraged: the second charge of the pair, after its short pause (S3) — PENDING through a pivot onto its target
+      // (the facing gate), dropped by the rules that dropped it before or after chainPendingMax s
+      this.chainSince ??= ctx.time;
+      const ok = dy <= KING_AI.perchDy && d >= 3.5 && this.chargeLaneOk(ctx, at) && ctx.time - this.chainSince <= KING_AI.chainPendingMax + 1e-9;
+      if (ok && this.startAttack(ctx, 'charge', at, true)) {
+        this.chainCharge = false;
+        this.chainSince = null;
+        return;
+      }
+      if (ok && this.aimPivotYaw !== null) return; // pivoting onto it: nothing else this step
       this.chainCharge = false;
-      if (dy <= KING_AI.perchDy && d >= 3.5 && this.chargeLaneOk(ctx, at) && this.startAttack(ctx, 'charge', at, true)) return;
+      this.chainSince = null;
     }
     // PERCHED target (B1): the height rule bars GROUND attacks only — he throws from a clear lane, and every second
     // throw leaps onto the perch when he can land there
     if (dy > KING_AI.perchDy) {
       if (this.decideIn <= 0 && this.grounded && this.perchAttack(ctx, at, d)) return;
+      // OPEN CAMP: a perch a walkable route goes up to (he is not out of reach) — he comes up it on foot (the planner's
+      // route; a stalled pursuit stands and throws as everywhere); in his camp the throw rules stay as built
+      if (!this.campTarget && !KING_TEST.legacyCamp) {
+        this.walkTo(ctx, at, KING_AI.stopDistance, this.pursuitSpeed(d));
+        return;
+      }
       this.repositionForThrow(ctx, at, d);
       return;
     }
@@ -1122,7 +1175,7 @@ export class BanditKing implements BossActor {
       }
       if (this.flankGoal) {
         this.walkTo(ctx, this.flankGoal, 0.3);
-        this.wantYaw = yawToward(this.pos, at);
+        if (KING_TEST.legacyCamp) this.wantYaw = yawToward(this.pos, at); // (today's King faced the target sliding round)
         return;
       }
     } else this.flurryBlocked = false;
@@ -1291,6 +1344,9 @@ export class BanditKing implements BossActor {
       this.reachCheckAt = ctx.time; // the route query ran out of this step's budget: ask again next step
       return;
     }
+    // protection is remembered PER SPOT: a completed check says something only about where the player stands NOW — a
+    // dead spot elsewhere goes only when a search proves THAT spot reachable, or it expires (the review of cb588548: a
+    // ground check after a gate change had erased a still-unreachable roof's protection)
     if (ok && phased) return; // the last verdict stands
     if (ok) {
       this.clearReach();
@@ -1299,12 +1355,32 @@ export class BanditKing implements BossActor {
     }
     // a spot PROVEN out of his reach stays so for KING_AI.deadSpotMemory s: thrown weapons from it are cut at once (a
     // player stepping on and off it faster than the 1 s hysteresis gains nothing)
-    this.deadSpots = [...this.deadSpots.filter((q) => ctx.time - q.at < KING_AI.deadSpotMemory && !this.nearSpot(q, p.pos)), { ...p.pos, at: ctx.time }].slice(-KING_AI.deadSpotsMax);
+    // an UNEXPIRED proof is never evicted by count: entries leave by their expiry (pruned first) or by a completed search
+    // proving that spot reachable; should the bound ever fill with unexpired entries, the nearest two MERGE (the newer
+    // time) rather than one being dropped
+    const spots = [...this.deadSpots.filter((q) => ctx.time - q.at < KING_AI.deadSpotMemory && !this.nearSpot(q, p.pos)), { ...p.pos, at: ctx.time }];
+    while (spots.length > KING_AI.deadSpotsMax) {
+      let bi = 0;
+      let bj = 1;
+      let bd = Infinity;
+      for (let i = 0; i < spots.length; i++)
+        for (let j = i + 1; j < spots.length; j++) {
+          const d = Math.hypot(spots[i].x - spots[j].x, spots[i].y - spots[j].y, spots[i].z - spots[j].z);
+          if (d < bd) [bd, bi, bj] = [d, i, j];
+        }
+      const a = spots[bi];
+      const b = spots[bj];
+      spots[bi] = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2, at: Math.max(a.at, b.at) };
+      spots.splice(bj, 1);
+    }
+    this.deadSpots = spots;
     if (this.unreachableSince === null) this.unreachableSince = ctx.time;
     if (ctx.time - this.unreachableSince >= KING_AI.unreachableAfter - 1e-9) this.unreachable = true;
   }
-  /** A gate or seal opened or closed (the planner's generation moved): every route and reach verdict he holds was made
-   *  against the old geometry — drop them all and check reach again this step. */
+  /** A gate or seal opened or closed (the planner's generation moved): NAVIGATION made against the old geometry is
+   *  dropped at once (routes, the pursuit's progress), and reach is checked again this step — but the last PROVEN
+   *  ranged protection (out of reach, its dead spots) stays in force until that re-check completes, and "reachable"
+   *  stays until a completed search proves no route (a gate anywhere on the map must not open a window on a perch). */
   private planGen = -1;
   private syncGeometry(ctx: SimContext): void {
     if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
@@ -1312,8 +1388,6 @@ export class BanditKing implements BossActor {
     if (this.planGen === -1) this.planGen = g;
     if (g === this.planGen) return;
     this.planGen = g;
-    this.deadSpots = [];
-    this.clearReach();
     this.reachCheckAt = ctx.time;
     this.plan = null;
     this.planFull = false;
@@ -1388,10 +1462,19 @@ export class BanditKing implements BossActor {
       return;
     }
     if (!this.holdSpot || ctx.time >= this.holdSpotUntil) {
-      this.holdSpot = this.findSpot(ctx, at, [range - 0.5, range - 2.5, 5, 3.5], (q) => distXZ(q, at) <= range && lane(q));
+      // a spot whose cleaver lane holds 0.3 m either way along his line to the player (where he comes to stand is never
+      // exactly the spot tested: a grazing lane left him standing laneless, for good)
+      const robust = (q: Vec3) => {
+        const dq = distXZ(q, at) || 1;
+        const ux = (at.x - q.x) / dq;
+        const uz = (at.z - q.z) / dq;
+        return lane(q) && lane({ x: q.x + ux * 0.3, y: q.y, z: q.z + uz * 0.3 }) && lane({ x: q.x - ux * 0.3, y: q.y, z: q.z - uz * 0.3 });
+      };
+      this.holdSpot = this.findSpot(ctx, at, [range - 0.5, range - 2.5, 5, 3.5], (q) => distXZ(q, at) <= range && robust(q));
       this.holdSpotUntil = ctx.time + 1;
     }
-    if (this.holdSpot) this.walkTo(ctx, this.holdSpot, 0.5, this.pursuitSpeed(distXZ(this.pos, this.holdSpot)));
+    // (walked onto exactly: a spot's lane was tested at the spot — stopping 0.5 m short of it left him laneless, for good)
+    if (this.holdSpot) this.walkTo(ctx, this.holdSpot, 0.12, this.pursuitSpeed(distXZ(this.pos, this.holdSpot)));
     else if (d > range) this.walkTo(ctx, at, range, this.pursuitSpeed(d));
     // a cleaver lane from where he stands at a target a little beyond the range: throw anyway (the cadence holds)
     if (d <= KING_AI.throwRangeMax && lane(this.pos) && this.decideIn <= 0 && this.grounded && ctx.time >= this.throwReadyAt) this.startAttack(ctx, 'throw', at);
@@ -1403,8 +1486,24 @@ export class BanditKing implements BossActor {
 
   /** His walking speed toward a target `d` m away: beyond pursuit.runBeyond (open camp) he RUNS. */
   private pursuitSpeed(d: number): number {
-    return !KING_TEST.legacyCamp && d > K.pursuit.runBeyond ? K.pursuit.runSpeed : K.walkSpeed;
+    if (KING_TEST.legacyCamp) return K.walkSpeed;
+    if (this.gaitT >= KING_AI.gaitMin) {
+      const want = this.gaitRun ? d >= KING_AI.walkBelow : d > KING_AI.runAbove;
+      if (want !== this.gaitRun) {
+        this.gaitRun = want;
+        this.gaitT = 0;
+      }
+    }
+    return this.gaitRun ? K.pursuit.runSpeed : K.walkSpeed;
   }
+  /** His gait (run / walk, with hysteresis) and how long he has kept it. */
+  /** The yaw he pivots onto before an attack's tell (this step), else null; how long he has pivoted for it. */
+  private aimPivotYaw: number | null = null;
+  private aimPivotT = 0;
+  /** He pivots from standing before he goes (this step). */
+  private creepPivot = false;
+  private gaitRun = false;
+  private gaitT = Infinity; // (the first choice is free; the dwell applies after a change)
   /** CUT WHILE PURSUING: a thrown hit (not a burst's splash) from his front half while he pursues beyond runBeyond. */
   private cutsWhilePursuing(p: Actor, hit: HitInfo): boolean {
     if (!this.pursuingBeyond(p)) return false;
@@ -1622,6 +1721,20 @@ export class BanditKing implements BossActor {
 
   /** Squad admission (all of the attack's landing times clear of every squad-mate's), then the tell. */
   private startAttack(ctx: SimContext, a: KingAttack, at: Vec3, second = false): boolean {
+    if (!this.tellAligned(at)) {
+      {
+        // off target: pivot onto it first (this step: no tell, no steps); re-decide after tellAimWait (a pending second
+        // charge does not re-decide: it waits up to chainPendingMax, fight())
+        this.aimPivotYaw = yawToward(this.pos, at);
+        this.aimPivotT += ctx.dt;
+        if (this.aimPivotT >= KING_AI.tellAimWait && !second) {
+          this.aimPivotT = 0;
+          this.decideIn = KING_AI.decideMin;
+        }
+        return false;
+      }
+    }
+    this.aimPivotT = 0;
     const sq = this.squad!;
     const tell = this.tellFor(a, second);
     // the landing instants as his state machine will actually reach them: each state lasts whole frames (it ends on
@@ -1663,11 +1776,31 @@ export class BanditKing implements BossActor {
     this.vel.x = 0;
     this.vel.z = 0;
     this.wish = { x: 0, z: 0 };
-    this.setState('tell', tell);
     const kind = a === 'charge' ? 'rush' : a === 'flurry' ? 'slash' : a === 'chop' ? 'slam' : 'throw';
-    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind, duration: tell });
+    this.openTell(ctx, 'tell', kind, tell);
     if (a === 'charge') this.planLane(ctx);
     return true;
+  }
+  /**
+   * THE ONE GATE FOR EVERY TELL HE EMITS (first tells, the flurry's follow-ups, the second charge, the chop, the throw):
+   * is his facing within KING_AI.tellAimDeg of the target? (The legacy camp: always.) Every tell starts in openTell, and
+   * openTell refuses — throws in tests — a tell the gate has not passed (review33 checks the source has no other).
+   */
+  private tellAligned(at: Vec3): boolean {
+    this.gateErrDeg = (Math.abs(angleDiff(this.yaw, yawToward(this.pos, at))) * 180) / Math.PI;
+    if (KING_TEST.legacyCamp) return true;
+    return this.gateErrDeg <= KING_AI.tellAimDeg + 1e-7;
+  }
+  /** (Bench / tests) his facing error to the target the gate checked, at the last tell he opened (degrees). */
+  tellAimErrDeg(): number {
+    return this.openedErrDeg;
+  }
+  private gateErrDeg = 0;
+  private openedErrDeg = 0;
+  private openTell(ctx: SimContext, state: 'tell' | 'retell', kind: 'rush' | 'slash' | 'slam' | 'throw', len: number): void {
+    this.openedErrDeg = this.gateErrDeg;
+    this.setState(state, len);
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind, duration: len });
   }
 
   private tellFor(a: KingAttack, second = false): number {
@@ -1998,6 +2131,7 @@ export class BanditKing implements BossActor {
         this.attack = null;
         this.echoes.release(this.squad);
         this.chainCharge = true;
+        this.chainSince = null;
         this.setState('approach', 0);
         this.decideIn = KING_AI.chargeChainPause;
         return;
@@ -2039,11 +2173,42 @@ export class BanditKing implements BossActor {
       this.setState('recover', K.flurry.recover);
       return;
     }
-    // the short re-tell before the next swing (the swing lands flurry.gap after the previous one began)
+    // the short re-tell before the next swing (the swing lands flurry.gap after the previous one began) — through the
+    // facing gate: off target, he PIVOTS first (a neutral beat at moveTurnRate, no warning) and the re-tell opens, its
+    // length unchanged, once he faces within tellAimDeg
+    const at = this.aimPoint(ctx);
+    // his wanted facing is the CURRENT target's before either transition (this step's turn runs after it: a stale one
+    // turned the re-tell's first frame off target, and a pivot's first step the wrong way)
+    if (at) this.wantYaw = yawToward(this.pos, at);
+    if (!at || this.tellAligned(at)) {
+      this.openRetell(ctx);
+      return;
+    }
+    this.echoes.release(this.squad);
+    this.setState('pivot', KING_AI.followUpAimWait);
+  }
+  private openRetell(ctx: SimContext): void {
     const len = K.flurry.gap - KING_AI.flurryActive;
-    this.setState('retell', len);
     this.stepInLeft = KING_AI.flurryStepIn;
-    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'slash', duration: len });
+    this.openTell(ctx, 'retell', 'slash', len);
+  }
+  /** A pivot between flurry swings: onto the target, then the re-tell (its landings re-admitted through the squad);
+   *  not aligned within tellAimWait → he re-decides: the flurry ends into its recovery. */
+  private runPivot(ctx: SimContext): void {
+    const at = this.aimPoint(ctx);
+    if (at) this.wantYaw = yawToward(this.pos, at);
+    if (at && this.tellAligned(at)) {
+      const q = (len: number) => Math.ceil((len - 1e-9) / ctx.dt) * ctx.dt;
+      const per = q(KING_AI.flurryActive) + q(K.flurry.gap - KING_AI.flurryActive);
+      const t0 = ctx.time + q(K.flurry.gap - KING_AI.flurryActive);
+      const times = Array.from({ length: K.flurry.swings - this.swingIdx }, (_, i) => t0 + i * per);
+      if (this.squad && this.echoes.canAll(this.squad, times)) {
+        this.echoes.reserve(this.squad, times);
+        this.openRetell(ctx);
+        return;
+      }
+    }
+    if (this.stateTime >= this.stateLen - 1e-9) this.setState('recover', K.flurry.recover);
   }
   private runRetell(ctx: SimContext): void {
     const at = this.aimPoint(ctx);
@@ -2200,6 +2365,7 @@ export class BanditKing implements BossActor {
           const c = this.campTarget ? this.clampInside(q) : q;
           const spot = standable(ctx.physics, c.x, c.z, at.y, KING_R, KING_H);
           if (!spot || (this.campTarget && !this.footprintInside(spot.x, spot.z)) || Math.abs(spot.y - at.y) > MOVE.stepHeight) continue;
+          if (spot.y - from.y > KING_AI.leapMaxRise) continue;
           if (this.tooDeep(ctx, spot)) continue;
           if (distXZ(spot, at) > 1.25 || distXZ(from, spot) > KING_AI.leapRangeMax) continue;
           if (this.arcClear(ctx, from, spot)) return spot;
@@ -2575,8 +2741,19 @@ export class BanditKing implements BossActor {
     const rooted = this.state !== 'approach' && this.state !== 'hold' && this.state !== 'dormant' && this.state !== 'return';
     // OPEN CAMP: wading (water at least wadeFrom deep under his feet) he walks at pursuit.wadeMul
     const wade = !this.campTarget && this.waterDepth(ctx, this.pos.x, this.pos.z, this.pos.y) >= KING_AI.wadeFrom ? K.pursuit.wadeMul : 1;
-    const wx = rooted ? 0 : this.wish.x * wade;
-    const wz = rooted ? 0 : this.wish.z * wade;
+    // he PIVOTS before he goes: from (near) standing, his wish more than pivotDeg off his facing → he turns first
+    // (moveTurnRate) and only creeps until he faces within it — no sideways start
+    let pv = this.aimPivotYaw !== null && this.locomotion() ? 0 : 1; // pivoting onto an attack's target: he stands
+    const wl = Math.hypot(this.wish.x, this.wish.z);
+    if (pv > 0 && !rooted && this.locomotion() && wl > 1e-6 && Math.hypot(this.vel.x, this.vel.z) <= 0.5) {
+      const off = Math.abs(angleDiff(this.yaw, Math.atan2(this.wish.x, this.wish.z)));
+      if (off > (KING_AI.pivotDeg * Math.PI) / 180) {
+        pv = Math.min(1, 0.45 / wl);
+        this.creepPivot = true;
+      }
+    }
+    const wx = rooted ? 0 : this.wish.x * wade * pv;
+    const wz = rooted ? 0 : this.wish.z * wade * pv;
     const rate = 30 * dt;
     const dx = wx - this.vel.x;
     const dz = wz - this.vel.z;
@@ -2608,11 +2785,29 @@ export class BanditKing implements BossActor {
     this.steer.observeWalls(c.walls);
   }
 
+  /** The yaw he is pivoting onto this step (an attack's target, or his way from standing), else null. */
+  private pivotLook(): number | null {
+    if (this.state === 'pivot') return this.wantYaw;
+    if (!this.locomotion()) return null;
+    if (this.aimPivotYaw !== null) return this.aimPivotYaw;
+    return this.creepPivot ? Math.atan2(this.wish.x, this.wish.z) : null;
+  }
+  /** Walking or running between attacks (not the legacy camp): the states whose turning and pivot follow his travel. */
+  private locomotion(): boolean {
+    return !KING_TEST.legacyCamp && (this.state === 'approach' || this.state === 'hold' || this.state === 'return');
+  }
   private turn(dt: number): void {
     if (this.state === 'stun' || this.state === 'stagger' || this.state === 'swing' || this.state === 'leap' || this.state === 'charge' || this.state === 'dead') return;
+    const loco = this.locomotion();
+    const moving = loco && Math.hypot(this.vel.x, this.vel.z) > 0.5;
+    const aim = loco && this.aimPivotYaw !== null;
+    const pivot = aim || (loco && !moving && Math.hypot(this.wish.x, this.wish.z) > 0.5);
     const rate =
-      this.state === 'tell' ? (this.attack === 'charge' ? K.charge.turnRate : this.attack === 'flurry' ? KING_AI.flurryTurn : K.turnRate) : this.state === 'retell' ? KING_AI.flurryTurn : this.state === 'hold' ? (KING_TEST.legacyCamp ? 0 : K.turnRate) : K.turnRate;
-    const d = angleDiff(this.yaw, this.wantYaw);
+      this.state === 'tell' ? (this.attack === 'charge' ? K.charge.turnRate : this.attack === 'flurry' ? KING_AI.flurryTurn : K.turnRate) : this.state === 'retell' ? KING_AI.flurryTurn : moving || pivot || this.state === 'pivot' ? KING_AI.moveTurnRate : this.state === 'hold' ? (KING_TEST.legacyCamp ? 0 : K.turnRate) : K.turnRate;
+    // moving: his body follows his VELOCITY (a big man running at you faces where he goes; the turn onto the player
+    // comes when he stops or his tell starts)
+    const want = aim ? this.aimPivotYaw! : moving ? Math.atan2(this.vel.x, this.vel.z) : pivot ? Math.atan2(this.wish.x, this.wish.z) : this.wantYaw;
+    const d = angleDiff(this.yaw, want);
     this.yaw = wrapAngle(this.yaw + clamp(d, -rate * dt, rate * dt));
   }
 
@@ -2652,6 +2847,7 @@ export class BanditKing implements BossActor {
     }
     if (!this.grounded) return 'fall';
     const sp = Math.hypot(this.vel.x, this.vel.z);
+    if (sp > KING_AI.runAnimAbove && !KING_TEST.legacyCamp) return 'run';
     if (sp > 0.3) return 'walk';
     return 'idle';
   }
@@ -2706,6 +2902,9 @@ export class BanditKing implements BossActor {
       aim: null,
       targetId: this.engaged ? this.targetId : null,
       ...(tell && kind ? { telegraph: kind, telegraphCommitted: true } : {}),
+      // PIVOT (turn in place: onto an attack's target before its tell, or onto his way before he goes): the turn's
+      // direction and where his head and shoulders already look
+      ...(this.pivotLook() !== null ? { turnDir: angleDiff(this.yaw, this.pivotLook()!) >= 0 ? (-1 as const) : (1 as const) /* yaw grows to his left (rightFromYaw) */, lookYaw: this.pivotLook()! } : {}),
       ...(phase ? { attackPhase: phase } : {}),
     };
   }
