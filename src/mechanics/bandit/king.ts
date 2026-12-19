@@ -65,7 +65,7 @@ export const KING_AI = {
   stallTime: 4, // s
   deadSpotMemory: 10, // s a spot PROVEN out of his reach is remembered: thrown weapons from it are cut at once
   deadSpotRadius: 1.5, // m (horizontal) round a remembered spot; within perchDy of its height
-  deadSpotsMax: 6,
+  deadSpotsMax: 64, // a bound 10 s of movement cannot reach (a check completes at most every reachCheckEvery: ≤ 20 in deadSpotMemory)
   warmRadius: 80, // m round his post the ground planner's grids are sampled while he waits (no hitch at his first chase)
   warmBudget: 60, // cells a step (≈ 1.4 ms at the measured 23 µs a cell on the real ascent)
   waterStop: 0.15, // m: OPEN CAMP — water at least this deep ahead ends a charge / a step-in (no stun: his recovery)
@@ -1354,7 +1354,25 @@ export class BanditKing implements BossActor {
     }
     // a spot PROVEN out of his reach stays so for KING_AI.deadSpotMemory s: thrown weapons from it are cut at once (a
     // player stepping on and off it faster than the 1 s hysteresis gains nothing)
-    this.deadSpots = [...this.deadSpots.filter((q) => ctx.time - q.at < KING_AI.deadSpotMemory && !this.nearSpot(q, p.pos)), { ...p.pos, at: ctx.time }].slice(-KING_AI.deadSpotsMax);
+    // an UNEXPIRED proof is never evicted by count: entries leave by their expiry (pruned first) or by a completed search
+    // proving that spot reachable; should the bound ever fill with unexpired entries, the nearest two MERGE (the newer
+    // time) rather than one being dropped
+    const spots = [...this.deadSpots.filter((q) => ctx.time - q.at < KING_AI.deadSpotMemory && !this.nearSpot(q, p.pos)), { ...p.pos, at: ctx.time }];
+    while (spots.length > KING_AI.deadSpotsMax) {
+      let bi = 0;
+      let bj = 1;
+      let bd = Infinity;
+      for (let i = 0; i < spots.length; i++)
+        for (let j = i + 1; j < spots.length; j++) {
+          const d = Math.hypot(spots[i].x - spots[j].x, spots[i].y - spots[j].y, spots[i].z - spots[j].z);
+          if (d < bd) [bd, bi, bj] = [d, i, j];
+        }
+      const a = spots[bi];
+      const b = spots[bj];
+      spots[bi] = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2, at: Math.max(a.at, b.at) };
+      spots.splice(bj, 1);
+    }
+    this.deadSpots = spots;
     if (this.unreachableSince === null) this.unreachableSince = ctx.time;
     if (ctx.time - this.unreachableSince >= KING_AI.unreachableAfter - 1e-9) this.unreachable = true;
   }

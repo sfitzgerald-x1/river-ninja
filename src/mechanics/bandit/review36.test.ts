@@ -158,3 +158,75 @@ describe('a flurry follow-up may take up to followUpAimWait to align', () => {
     expect(o.follow).toBe(0);
   });
 });
+
+describe('an unexpired proof is never evicted by count (the re-read of be094edd)', () => {
+  const roof = () => solid(box3(-0.57, 0, 13, 0.57, 5, 60));
+  const knownAt = (w: W, q: { x: number; y: number; z: number }) => (w.king() as unknown as { fromDeadSpot: (c: ReturnType<W['ctx']>, p: typeof q) => boolean }).fromDeadSpot(w.ctx(), q);
+  const until = (w: W, pred: () => boolean, limit: number) => {
+    let n = 0;
+    while (!pred() && n < limit) {
+      step(w, 1);
+      n++;
+    }
+    return n;
+  };
+  const throwFrom = (w: W) => {
+    const k = w.king();
+    const p = w.player;
+    const hp0 = k.hp();
+    for (let i = 1; i <= 60; i++) {
+      p.health.hp = p.health.max;
+      const yaw = Math.atan2(k.pos.x - p.pos.x, k.pos.z - p.pos.z);
+      w.step(i === 1 ? alongYaw(p, yaw, k, [], ['throw']) : scriptedInput([], [], [], yaw));
+    }
+    return hp0 - k.hp();
+  };
+  it("the reviewer's case: seven spots 2 m apart on one roof, down to reachable ground, back to the FIRST (its proof under 10 s old) → a real shuriken is cut", () => {
+    const first = at(0.12, 5.001, 20);
+    const w = setupReal([spawn], first, { ...flatLevel([roof()]), forts: [court] }, 0, opts);
+    const k = w.king();
+    boot(w);
+    until(w, () => k.cannotReach() && knownAt(w, first), 380);
+    const t0 = w.sim.time;
+    for (let i = 1; i <= 6; i++) {
+      const spot = at(0.12, 5.001, 20 + 2 * i);
+      set(w, spot.x, spot.y, spot.z);
+      until(w, () => knownAt(w, spot), 200);
+      expect(knownAt(w, spot)).toBe(true);
+    }
+    set(w, k.pos.x > 0 ? k.pos.x + 3 : k.pos.x - 3, 0.001, k.pos.z);
+    until(w, () => !k.cannotReach(), 120);
+    expect(k.cannotReach()).toBe(false);
+    set(w, first.x, first.y, first.z);
+    const age = w.sim.time - t0;
+    const known = knownAt(w, first);
+    const dmg = throwFrom(w);
+    console.log(`[review36] seven spots: the first's proof ${age.toFixed(2)} s old, remembered ${known}, a real shuriken → ${dmg} damage`);
+    expect(age).toBeLessThan(10);
+    expect(known).toBe(true);
+    expect(dmg).toBe(0);
+  });
+  it('a 20-spot run along a long roof: every remembered spot holds; 0 damage from a shuriken thrown at each while the verdict holds', () => {
+    const first = at(0.12, 5.001, 16);
+    const w = setupReal([spawn], first, { ...flatLevel([roof()]), forts: [court] }, 0, opts);
+    const k = w.king();
+    boot(w);
+    until(w, () => k.cannotReach() && knownAt(w, first), 380);
+    const spots = [first];
+    let damage = 0;
+    let throws = 0;
+    for (let i = 1; i < 20; i++) {
+      const spot = at(0.12, 5.001, 16 + 2 * i);
+      set(w, spot.x, spot.y, spot.z);
+      until(w, () => knownAt(w, spot), 200);
+      spots.push(spot);
+      expect(k.cannotReach()).toBe(true);
+      damage += throwFrom(w);
+      throws++;
+    }
+    const stillKnown = spots.filter((q) => knownAt(w, q)).length;
+    const entries = (k as unknown as { deadSpots: unknown[] }).deadSpots.length;
+    console.log(`[review36] 20-spot run: ${throws} real shurikens, ${damage} damage; ${stillKnown} of 20 spots remembered at the end, ${entries} entries (the oldest proof ${w.sim.time.toFixed(1)} s into the fight)`);
+    expect(damage).toBe(0);
+  });
+});
