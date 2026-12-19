@@ -339,10 +339,10 @@ export const LEG4_ROAD: { id: string; name: string; width: number; stairs?: bool
   { id: 'climb-flight-1', name: 'the first flight', width: 3.6, stairs: true, points: [[26, 63, 680], [24, 65, 694]] },
   { id: 'climb-landing', name: 'the landing', width: 3.6, points: [[24, 65, 694], [24, 65, 706]] },
   { id: 'climb-flight-2', name: 'the second flight', width: 3.6, stairs: true, points: [[24, 65, 706], [28, 68, 718]] },
-  { id: 'temple-forecourt', name: 'the forecourt', width: 4, points: [[28, 68, 718], [36, 68, 728], [46, 68, 738], [50, 68, 744]] },
-  { id: 'gorge-stair', name: 'the gorge stair', width: 4, stairs: true, points: [[50, 68, 744], [50, 78, 764]] },
-  { id: 'gorge-entry', name: "the gorge's entry deck", width: 4, points: [[50, 78, 764], [50, 78, 770]] },
-  { id: 'gorge-far', name: "the gorge's far deck", width: 4, points: [[50, 78, 818], [38, 78, 820], [26, 78, 820]] },
+  { id: 'temple-forecourt', name: 'the forecourt', width: 4, points: [[28, 68, 718], [36, 68, 728], [47, 68, 737], [55, 68, 744]] },
+  { id: 'gorge-stair', name: 'the gorge stair', width: 4, stairs: true, points: [[55, 68, 744], [55, 78, 764]] },
+  { id: 'gorge-entry', name: "the gorge's entry deck", width: 4, points: [[55, 78, 764], [55, 78, 770]] },
+  { id: 'gorge-far', name: "the gorge's far deck", width: 4, points: [[55, 78, 818], [38, 78, 820], [26, 78, 820]] },
   { id: 'A4-floor', name: "the Shogun's court", width: 4, points: [[26, 78, 820], [10, 78, 822], [0, 78, 834], [0, 78, 856]] },
 ];
 /** Leg 4's stops (journey). */
@@ -354,10 +354,11 @@ export const LEG4_STOPS = [
   { id: 'village-east', name: "the village's lower terrace", kind: 'path', centre: [45, 659] as [number, number], y: 62, pad: { x0: 35, z0: 640, x1: 56, z1: 678 } },
   { id: 'village-shrine-4', name: "the mountain village's shrine", kind: 'path', centre: [-6, 644] as [number, number], y: 64, pad: { x0: -8, z0: 642, x1: -4, z1: 646 } },
   { id: 'climb-landing', name: 'the landing on the climb', kind: 'path', centre: [24, 700] as [number, number], y: 65, pad: { x0: 18, z0: 694, x1: 30, z1: 706 } },
-  { id: 'garden', name: "the temple's garden", kind: 'path', centre: [12, 775] as [number, number], y: 68, pad: { x0: -22, z0: 744, x1: 44, z1: 804 } },
-  { id: 'gorge-entry', name: "the gorge's entry deck", kind: 'path', centre: [50, 767] as [number, number], y: 78, pad: { x0: 48, z0: 764, x1: 52, z1: 770 } },
-  { id: 'gorge-far', name: "the gorge's far deck", kind: 'path', centre: [37.6, 820] as [number, number], y: 78, pad: { x0: 22, z0: 816, x1: 53.2, z1: 824 } },
-  { id: 'gorge-far-ext', name: "the far deck's walk (the resume shrine)", kind: 'path', centre: [51.5, 838] as [number, number], y: 78, pad: { x0: 47, z0: 824, x1: 56, z1: 852 } },
+  { id: 'garden', name: "the temple's garden", kind: 'path', centre: [12, 775] as [number, number], y: 68, pad: { x0: -22, z0: 744, x1: 49, z1: 804 } },
+  { id: 'gorge-entry', name: "the gorge's entry deck", kind: 'path', centre: [55, 767] as [number, number], y: 78, pad: { x0: 53, z0: 764, x1: 57, z1: 770 } },
+  { id: 'gorge-far', name: "the gorge's far deck", kind: 'path', centre: [40.1, 820] as [number, number], y: 78, pad: { x0: 22, z0: 816, x1: 58.2, z1: 824 } },
+  { id: 'temple-shrine', name: "the temple's resume shrine", kind: 'path', centre: [56, 847] as [number, number], y: 78, pad: { x0: 53, z0: 844, x1: 59, z1: 850 } },
+  { id: 'gorge-far-ext', name: "the far deck's walk (the resume shrine)", kind: 'path', centre: [56.5, 838] as [number, number], y: 78, pad: { x0: 52, z0: 824, x1: 61, z1: 852 } },
 ] as const;
 /** Leg 4's river (journey), north → south, exclusive of the held 11.5 m fall's lip (80, 61.5, 537): ≈ 68.5 past the
  *  temple hill's east foot, a 6.9 m fall beside the climb, ≈ 61.6 past the village (its lower terrace the bank). */

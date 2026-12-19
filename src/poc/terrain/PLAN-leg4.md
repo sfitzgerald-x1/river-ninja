@@ -78,3 +78,20 @@ North of z 537 the river can never run under the held 11.5 m fall's lip (61.5): 
 east terrace at 62 is its bank), falls ≈ 7 m beside the climb (≈ z 700), and runs ≈ 68.5 past the temple hill's east
 foot (x ≈ 80) — under 70.5 within 38.7 m of the far deck, as the `slot4` line needs; the east valley side stays under
 70.5 to x ≈ 95 there. The old 4.3 m fall at z 572 goes.
+
+## AS BUILT (2026-12-19, `rn/terrain`): c11b2870 (frame, road, forest, brook, the hill's low ground), cdb9b274 (village),
+7fea8d4c (the hill's first view; the watchtower), 7d9d3c1f (the gorge and `slot4`)
+- **The gorge moved again, x 50 → x 55**: at x 50 the east face's south end (52, 776), where the bay opens, stood 37.2 m
+  from the annex's corner — −1.54 m against Phase's 38.74 m; at x 55 40.36 m, **+1.62 m** (seeds 1–3). As built: west
+  face x 51.8…53, z 764…816; east face x 57…58.2, z 776…816; tops 86.5; stair x 53…57, z 744…764 (68 → 78); entry
+  deck z 764…770 at 78; pit x 53…57, z 770…816 at 70; far deck x 22…58.2, z 816…824 at 78; its walk x 52…61,
+  z 824…852; RESUME SHRINE x 53…59, z 844…850; bay x 58.2…65, z 770…776 at 70; ramp x 61…65, z 776 → 744, 70 → 68.
+  Forecourt x 14…60, z 718…744 at 68; garden x −22…49, z 744…804 at 68.
+- The hill's low ground: every vertex within 41 m of the hill's tops (court, annex, far deck, its walk) ≤ 69 (pads
+  kept, the gorge excepted); asserted < 70.5 within 38.7 m.
+- The watchtower: x 51…55.5, z 651…655.5 on the lower terrace, top 71 (slack 0.19 m against Phase's lip at each
+  distance + 0.8, within 38 m); its way up the lower terrace's roofs within 10 m (the journey coder's).
+- The hill's first view: a wedge from the middle terrace (23, 64.7, 662) to the court's south edge free of trees, canes
+  and standing rocks.
+- `slot4` (KIT_PHASE): no crossing, no air pair; lip slack 9.0 / 3.4 / 3.32 m (seeds 1–3).
+- Thickets: none (zone or canes) farther than 30 m from a path (`THICKET_REACH`, every layout).
