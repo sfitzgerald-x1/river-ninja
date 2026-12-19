@@ -149,6 +149,14 @@ export class Gestures {
     return true;
   }
 
+  /** Input latches both edges, even when the button is tapped between fixed steps. */
+  pause() {
+    this.down.pause = true;
+    this.publish();
+    this.down.pause = false;
+    this.publish();
+  }
+
   reset() {
     clearTimeout(this.hold);
     this.look.id = this.stick.id = null;

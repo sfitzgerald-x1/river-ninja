@@ -85,7 +85,7 @@ const bestLabel = (best: number) => {
 /** "N deaths", the same words on the running HUD and the end screens. */
 export const deathsLabel = (n: number) => `${n} ${n === 1 ? 'death' : 'deaths'}`;
 
-function slot(c: Ctx, index: number, skill: AbilityView) {
+function slot(c: Ctx, index: number, skill: AbilityView, touch: boolean) {
   if (!skill.unlocked) {
     c.save(); c.globalAlpha *= 0.62; c.fillStyle = P.paper;
     c.beginPath(); c.arc(0, 0, 18, 0, Math.PI * 2); c.fill();
@@ -126,7 +126,9 @@ function slot(c: Ctx, index: number, skill: AbilityView) {
     c.fillStyle = j < charges ? dye[index] : P.washDeep;
     c.beginPath(); c.arc(x, 26, j < charges ? 3.4 : 1.6, 0, 7); c.fill();
   }
-  c.strokeStyle = P.paper; c.strokeText(key, 0, 48); c.fillStyle = P.ink; c.fillText(key, 0, 48);
+  if (!touch) {
+    c.strokeStyle = P.paper; c.strokeText(key, 0, 48); c.fillStyle = P.ink; c.fillText(key, 0, 48);
+  }
 }
 
 /**
@@ -171,6 +173,7 @@ function spillTick(c: Ctx, index: number, k: number, label: string) {
 /** All temporal state is cosmetic. The game supplies elapsed run time and remaining
  * cooldowns, including during a pause, so no second game clock can drift here. */
 export class RunInk {
+  touch = false;
   private age = Infinity;
   private index = 0;
   private boss = '';
@@ -224,12 +227,12 @@ export class RunInk {
       c.scale(scale, scale);
       for (const skill of abilities) {
         const i = ABILITY_ORDER.indexOf(skill.id);
-        c.save(); c.translate(54 * i, 0); slot(c, i, skill);
+        c.save(); c.translate(54 * i, 0); slot(c, i, skill, this.touch);
         if (skill.id === 'fire' && fireCharge && skill.unlocked) charging(c, fireCharge, this.clock);
         if (this.spillAge < 0.9 && this.spillGain[i] > 0 && skill.unlocked) spillTick(c, i, this.spillAge / 0.9, this.spillLabel[i]);
         c.restore();
       }
-      if (this.lockAge < LOCKED_CUE) {
+      if (!this.touch && this.lockAge < LOCKED_CUE) { // touch shows the reason beside its padlocked button
         // Brushed in under the pressed power's dial, fading out over its last third.
         const k = this.lockAge, alpha = Math.min(1, k / 0.12) * (1 - clamp((k - LOCKED_CUE * 0.66) / (LOCKED_CUE * 0.34), 0, 1));
         c.save(); c.globalAlpha *= alpha; c.translate(54 * this.lockIndex - 20, 38);
@@ -240,7 +243,7 @@ export class RunInk {
       }
       c.restore();
     }
-    if (this.age < 3.7) inscription(c, w, h, this.age, this.index, this.boss, this.boss ? undefined : powers[ABILITY_ORDER[this.index]][0]);
+    if (this.age < 3.7) inscription(c, w, h, this.age, this.index, this.boss, this.boss ? undefined : this.touch ? 'Tap' : powers[ABILITY_ORDER[this.index]][0]);
   }
 }
 
@@ -292,13 +295,13 @@ function fallen(c: Ctx, w: number, h: number, room: number, score: Pick<RunResul
 /** Single run above the game's DOM share link. Its bottom is at 84% of the
  * viewport; leave room for the label to wrap on narrow portrait displays.
  * `age`: seconds since runEnd. Death fades in over FALLEN_IN; victory is immediate. */
-export function results(c: Ctx, w: number, h: number, run: RunView, age = Infinity, best = 0) {
+export function results(c: Ctx, w: number, h: number, run: RunView, age = Infinity, best = 0, touch = false) {
   const score: RunResult | RunView = run.result ?? run, won = run.state === 'won';
   // The run's deaths: the finished result's, else the live view's. A victory with no count is a deathless one: until
   // run resume, a death ends the run.
   const deaths = score.deaths ?? run.deaths ?? (won ? 0 : undefined);
   const room = Math.max(1, h * 0.84 - (w < 460 ? 104 : 64));
-  if (!won) return hint(c, w, h, fallen(c, w, h, room, { time: score.time, kills: score.kills, bosses: score.bosses, deaths }, age, best));
+  if (!won) return hint(c, w, h, fallen(c, w, h, room, { time: score.time, kills: score.kills, bosses: score.bosses, deaths }, age, best), touch);
   const scale = Math.min(1.55, w / 385, room / 446);
   c.save(); c.globalAlpha = 0.925; c.fillStyle = P.paper; c.fillRect(0, 0, w, h); c.globalAlpha = 1;
   c.textAlign = 'center'; c.save(); c.translate(w / 2, room / 2); c.scale(scale, scale);
@@ -320,17 +323,17 @@ export function results(c: Ctx, w: number, h: number, run: RunView, age = Infini
     c.fillText(deathsLabel(deaths), 0, 182, 350);
   }
   c.restore(); c.restore();
-  hint(c, w, h, 1);
+  hint(c, w, h, 1, touch);
 }
 
 /** Below the share link, independent of the height of the printed score. */
-function hint(c: Ctx, w: number, h: number, alpha: number) {
+function hint(c: Ctx, w: number, h: number, alpha: number, touch: boolean) {
   if (alpha <= 0) return;
   c.save(); c.globalAlpha = alpha; c.textAlign = 'center';
   c.translate(w / 2, h * 0.92);
   const s = Math.min(1.25, w / 325, h / 370); c.scale(s, s);
   c.shadowColor = P.paper; c.shadowBlur = 10 * s;
   c.fillStyle = P.ink; c.font = `bold 18px ${type}`;
-  c.fillText('R   /   Space   /   Click    ·    New run', 0, 3, 300);
+  c.fillText(touch ? 'Tap for a new run' : 'R   /   Space   /   Click    ·    New run', 0, 3, 300);
   c.shadowBlur = 0; pull(c, -95, 14, 211, 2.7, P.scarfRed); c.restore();
 }

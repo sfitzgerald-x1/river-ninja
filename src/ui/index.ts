@@ -7,6 +7,7 @@ import { crescent, streak } from '../render/vfx/brush';
 import { PortalWarnings } from '../render/vfx/portals';
 import { CueQueue } from './cues';
 import { drawCues, pauseSheet } from './controls';
+import { usesTouchControls } from './touch/hints';
 import { Danger } from './danger';
 import { ABILITY_ORDER, BOSS_ORDER } from '../core/contract';
 import { RunInk, results } from './run';
@@ -137,7 +138,7 @@ function bossBar(c: Ctx, width: number, height: number, boss: NonNullable<HudVie
   c.restore();
 }
 
-function defeated(c: Ctx, width: number, height: number) {
+function defeated(c: Ctx, width: number, height: number, touch: boolean) {
   c.save(); c.globalAlpha = 0.85; c.fillStyle = P.paper; c.fillRect(0, 0, width, height);
   c.globalAlpha = 1; c.translate(width / 2, height / 2);
   const scale = Math.min(1, width / 440, height / 330); c.scale(scale, scale);
@@ -148,7 +149,7 @@ function defeated(c: Ctx, width: number, height: number) {
   c.fillText('Defeated', 0, 9);
   c.save(); c.translate(-172, 25); streak(c, 349, 6, P.scarfRed, 56); c.restore();
   c.font = '18px Georgia, serif';
-  c.fillText('Press to respawn', 0, 64);
+  if (!touch) c.fillText('Press to respawn', 0, 64);
   c.restore();
 }
 
@@ -240,6 +241,8 @@ export class InkHud implements Hud {
   }
 
   update(dt: number, hud: HudView) {
+    // The game disposes touch controls before drawing results. Keep the last live input mode there.
+    if (!hud.run || hud.run.state === 'running' || !this.view) this.run.touch = usesTouchControls(hud);
     this.view = hud;
     this.ended = hud.run && hud.run.state !== 'running' ? this.ended + dt : 0;
     this.conceal += (Number(hud.hidden) - this.conceal) * (1 - Math.exp(-dt * 8));
@@ -257,11 +260,11 @@ export class InkHud implements Hud {
   draw(c: Ctx, width: number, height: number, time: number, project: ScreenProjector) {
     const v = this.view;
     if (!v) return;
-    if (v.run && v.run.state !== 'running') return results(c, width, height, v.run, this.ended, v.streak?.best);
+    if (v.run && v.run.state !== 'running') return results(c, width, height, v.run, this.ended, v.streak?.best, this.run.touch);
     // In a run, death plays out in the world (the game's death beat) before runEnd; the
     // respawn sheet is only for builds without a run.
-    if (v.dead && !v.run) return defeated(c, width, height);
-    if (v.paused) return pauseSheet(c, width, height, this.cues.resetShown, v.abilities);
+    if (v.dead && !v.run) return defeated(c, width, height, this.run.touch);
+    if (v.paused) return pauseSheet(c, width, height, this.cues.resetShown, v.abilities, this.run.touch);
     c.save();
     this.danger.draw(c, width, height);
     if (this.conceal > 0.01) {
@@ -333,7 +336,8 @@ export class InkHud implements Hud {
       }
     } else this.fireSince = -1;
     if (v.boss) bossBar(c, width, height, v.boss, this.phase, this.phaseTime);
-    drawCues(c, width, height, this.cues, v);
+    // Touch has its own contextual prompts. Desktop lessons can still be queued (or inferred from abilities).
+    if (!this.run.touch) drawCues(c, width, height, this.cues, v);
     c.restore();
   }
 }
