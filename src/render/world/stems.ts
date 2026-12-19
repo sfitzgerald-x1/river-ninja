@@ -144,8 +144,19 @@ export function bole(forked=false) {
       tint.push(Math.round(127.5*(1+Math.cos(normal))), Math.round(127.5*(1+Math.sin(normal))), 72, 6);
       const k = j*n+i, next = j*n+(i+1)%n;
       if (j) indices.push(k-n,k,next-n,next-n,k,next);
-      if (j===rings.length-1 && i>0 && i<n-1) indices.push(j*n,next,k,0,i,i+1);
     }
+  }
+  // Flutes make the rim concave. All profiles are radial about their own
+  // axis, so fan from that axis, never across the rim from its first vertex.
+  const bottom=xyz.length/3, top=bottom+1, rim=bottom-n;
+  xyz.push(0,0,0, forked?0:.18*.5,rings.at(-1)!,forked?0:.15*.5);
+  const tip=(shape:number)=>forked ? [reach(shape),0] : [.18*.29,.15*.29];
+  straight.push(0,0,0,...tip(1),-1);
+  forks.push(0,0,0,0,...tip(2),...tip(3));
+  tint.push(128,128,72,6,128,128,72,6);
+  for(let i=0;i<n;i++) {
+    const next=(i+1)%n;
+    indices.push(bottom,i,next, top,rim+next,rim+i);
   }
   const geometry = new T.BufferGeometry();
   geometry.setAttribute('position',new T.Float32BufferAttribute(xyz,3));

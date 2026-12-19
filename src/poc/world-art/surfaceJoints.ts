@@ -6,6 +6,9 @@ import { SwingGate } from '../../render/world/gate';
 import { Village } from '../../render/world/village';
 import { journeyStudy } from './journey';
 import { inspect, type Surface } from './planes.mjs';
+import { bole, Stem } from '../../render/world/stems';
+import { stemSurface } from './stemSurface';
+import { TRUNK_COLUMN_HEIGHT } from '../../world/trunks';
 
 // Pick overlapping caps BEFORE fitting so a broken or missing fit can't
 // silently remove its own test case. Solid ids vary with terrain seed.
@@ -71,5 +74,27 @@ export function jointConflicts(level:Level) {
   }
   if(pieces.filter(p=>p.name.startsWith('crate#')&&p.box.max.y-p.box.min.y>3).length<2)
     throw Error('Missing A1 kick decks');
-  return inspect(pieces);
+  // Exercise every shader profile even on older levels with tall columns.
+  // Keep the synthetic stems separate from the world geometry.
+  const conflicts = inspect(pieces);
+  for (const forked of [true,false]) {
+    const template = bole(forked), profiles = new Set<number>();
+    for (const d of level.decor) {
+      if (d.kind!=='blossom' && d.kind!=='maple' && d.kind!=='pine') continue;
+      const stem = new Stem({id:d.id,tag:'trunk',material:'wood',shape:'cylinder',box:{
+        min:{x:-.28,y:-.6,z:-.28},max:{x:.28,y:TRUNK_COLUMN_HEIGHT,z:.28},
+      }},true);
+      if (forked) stem.fork(d.yaw);
+      stem.grow(d.seed,0,d.yaw,d.scale);
+      if (profiles.has(stem.profile)) continue;
+      profiles.add(stem.profile);
+      const geo = stemSurface(template,stem);
+      geo.computeBoundingBox();
+      const name = `${forked?'hardwood':'pine'}#${stem.profile}`;
+      conflicts.push(...inspect([{name,geo,box:geo.boundingBox!}]));
+      if (profiles.size===3) break;
+    }
+    if (profiles.size!==3 || profiles.has(0)) throw Error('Missing seeded stem profile');
+  }
+  return conflicts;
 }
