@@ -10,6 +10,7 @@ import { SpeedLines, rush } from './rush';
 import { Encounters, empressPalm } from './encounters';
 import { PortalWarnings } from './portals';
 import { FireTell } from './fireTell';
+import { CutMarks } from './cutMarks';
 import { cutLife, MasterSwipe } from './masterSwipe';
 import { Pollen, Snow } from './snow';
 import { Wards } from './ward';
@@ -171,6 +172,10 @@ export class InkVfx implements VfxSystem {
   private ribbons?: Batch;
   private stamps?: Batch;
   private decals?: Batch;
+  /** The Hollow Ronin's marked cuts ('cutWedge' ground tells). */
+  readonly cutMarks = new CutMarks();
+  /** Bound once: a mark whose caster has fallen lifts off. */
+  private readonly casterDown = (id: number) => { const a = this.actor(id); return !!a && a.hp <= 0; };
   private drops?: Batch;
   private sample?: GroundSampler;
   private snow?: Snow;
@@ -302,6 +307,7 @@ export class InkVfx implements VfxSystem {
     this.launched.clear();
     this.enemySwipes?.clear();
     for (const warning of this.warnings) warning.remaining = 0;
+    this.cutMarks.clear();
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
     this.masterRaging = false; this.struckAt.clear();
     this.cracked = this.roarPending = false; this.shatterAt = undefined;
@@ -936,6 +942,7 @@ export class InkVfx implements VfxSystem {
       bus.on('bossDisengaged', e => this.endEncounter(e.enemyId)),
       bus.on('bossDefeated', e => this.endEncounter(e.enemyId)),
       bus.on('groundTell', e => {
+        if (e.kind === 'cutWedge') { this.cutMarks.start(e, this.previousTime ?? 0, this.sample); return; }
         let slot = this.warnings[0];
         for (const w of this.warnings) if (w.remaining < slot.remaining) slot = w;
         slot.start(e, this.sample, e.kind === 'fireLine' && this.master(e.ownerId));
@@ -1009,6 +1016,8 @@ export class InkVfx implements VfxSystem {
       bus.on('teleportCancelled', e => {
         this.portals.cancel(e);
         this.closePortal(e.actorId, e.portalId);
+        // A feint's fake portal takes its own mark with it; any other cancel, all of his.
+        this.cutMarks.clear(e.actorId, e.reason === 'feint' ? (e.portalId ?? 0) : undefined);
         if (e.reason === 'feint') return;
         this.cancel('tell', e.actorId);
         this.cancel('stepIn', e.actorId); this.cancel('stepOut', e.actorId);
@@ -1875,6 +1884,7 @@ export class InkVfx implements VfxSystem {
 
   private clearWarnings(id: number) {
     for (const w of this.warnings) if (w.owner === id) w.remaining = 0;
+    this.cutMarks.clear(id);
   }
   private clearMasterSwipe(id: number) {
     if (!this.master(id)) return;
@@ -2213,6 +2223,7 @@ export class InkVfx implements VfxSystem {
       if (caster && caster.hp <= 0) w.remaining = 0;
       else w.draw(time, simDt, this.camera, this.stamps);
     }
+    if (this.decals) this.cutMarks.draw(time, this.decals, this.casterDown);
     // Remember ids, not mutable snapshots: launch happens after hit dispatch.
     for (const id of this.launched) if (this.actor(id)?.anim !== 'launched') this.launched.delete(id);
     for (const a of views) if (a.anim === 'launched' && !this.launched.has(a.id)) {
@@ -2375,6 +2386,8 @@ export class InkVfx implements VfxSystem {
       this.redVignette.addColorStop(0, 'rgba(180,10,10,0)'); this.redVignette.addColorStop(1, P.enemyRed);
     }
     if (this.camera) this.lines.draw(c, w, h, this.camera);
+    // The Hollow Ronin's string marks: each cut's place, as a small numeral at its floor mark.
+    this.cutMarks.drawScreen(c, this.previousTime ?? 0, project);
     if (this.camera) {
       let player: CharacterView | undefined;
       for (let i = 0; i < this.views.length; i++) if (this.views[i].kind === 'player') { player = this.views[i]; break; }

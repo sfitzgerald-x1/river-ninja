@@ -2967,3 +2967,74 @@ describe('the two-stage Shogun’s tells', () => {
     expect(positions(stamps).filter(near).length).toBe(0);
   });
 });
+
+describe('the Hollow Ronin’s marked cuts', () => {
+  const R = 2.6, HALF = 60;
+  const cut = (ownerId: number, x: number, o: { index?: number; portalId?: number; startTime?: number; yaw?: number } = {}) => ({
+    ownerId, kind: 'cutWedge' as const, a: v3(x, 0, 0), radius: R, halfAngleDeg: HALF, yaw: o.yaw ?? 0, duration: 0.6,
+    startTime: o.startTime ?? 1, index: o.index, portalId: o.portalId });
+  /** The floor stamps drawn this frame, grouped by the mark they belong to (marks sit 20 m apart along +X). */
+  function marks(decals: T.InstancedMesh, base: number) {
+    const m4 = new T.Matrix4(), at = new T.Vector3(), sc = new T.Vector3(), q = new T.Quaternion();
+    const by = new Map<number, { x: number; z: number; y: number }[]>();
+    for (let i = base; i < decals.count; i++) {
+      decals.getMatrixAt(i, m4); m4.decompose(at, q, sc);
+      const k = Math.round(at.x / 20) * 20;
+      if (!by.has(k)) by.set(k, []);
+      by.get(k)!.push({ x: at.x - k, z: at.z, y: at.y });
+    }
+    return by;
+  }
+  it('draws each cut as a wedge on the floor along its yaw, with its place in the string past the rim', () => {
+    const { vfx, bus, scene } = harness();
+    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+    vfx.update(1 / 60, [], 0.9); const base = decals.count;
+    bus.emit('groundTell', cut(7, 0, { index: 1 })); bus.emit('groundTell', cut(7, 20, { index: 2 }));
+    bus.emit('groundTell', cut(7, 40, { index: 3 })); bus.emit('groundTell', cut(7, 60)); // a single cut: no numeral
+    vfx.update(1 / 60, [], 1.4);
+    const by = marks(decals, base - 0);
+    const counts: number[] = [];
+    for (const k of [0, 20, 40, 60]) {
+      const pts = by.get(k)!;
+      expect(pts.length).toBeGreaterThan(30);
+      for (const p of pts) {
+        const d = Math.hypot(p.x, p.z);
+        expect(Math.abs(p.y - 0.05)).toBeLessThan(1e-3); // laid on the floor
+        if (d > 0.3) expect(Math.abs(Math.atan2(p.x, p.z))).toBeLessThan((HALF * Math.PI) / 180 + 0.02); // inside the wedge round yaw 0 (+Z)
+        expect(d).toBeLessThan(R + 0.01); // no further than the blade reaches
+      }
+      counts.push(pts.length);
+    }
+    expect(new Set(counts).size).toBe(1); // the same wedge for each
+    // 一 二 三: each cut's place in its string, drawn on screen at its floor mark; a single cut has none.
+    const c = new Proxy({}, { get: () => () => {}, set: () => true }) as unknown as CanvasRenderingContext2D;
+    const seen: number[] = [];
+    const bars = vfx.cutMarks.drawScreen(c, 1.4, p => { seen.push(Math.round(p.x / 20) * 20); return { x: 0, y: 0, visible: true }; });
+    expect(bars).toBe(1 + 2 + 3);
+    expect(seen.sort((a, b) => a - b)).toEqual([0, 20, 40]); // one numeral per string mark, at its own mark
+    expect(vfx.cutMarks.drawScreen(c, 1.4, () => ({ x: 0, y: 0, visible: false }))).toBe(0); // off screen: nothing
+  });
+  it('lives from its cast tick until the cut lands, then lifts off', () => {
+    const { vfx, bus, scene } = harness();
+    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+    vfx.update(1 / 60, [], 0.9); const base = decals.count;
+    bus.emit('groundTell', cut(7, 0, { startTime: 1 }));
+    vfx.update(1 / 60, [], 0.95); expect(decals.count).toBe(base); // not yet cast
+    vfx.update(1 / 60, [], 1.3); expect(decals.count).toBeGreaterThan(base);
+    vfx.update(1 / 60, [], 1.65); expect(decals.count).toBeGreaterThan(base); // lifting off
+    vfx.update(1 / 60, [], 1.8); expect(decals.count).toBe(base); expect(vfx.cutMarks.count).toBe(0);
+  });
+  it('clears a feint’s fake portal mark at once and keeps the real one; any other cancel clears all of his', () => {
+    const { vfx, bus, scene } = harness();
+    const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+    vfx.update(1 / 60, [], 0.9); const base = decals.count;
+    for (const id of [0, 1, 2]) bus.emit('groundTell', cut(7, id * 20, { portalId: id }));
+    bus.emit('groundTell', cut(8, 60)); // someone else's
+    vfx.update(1 / 60, [], 1.2); expect([...marks(decals, base).keys()].sort((a, b) => a - b)).toEqual([0, 20, 40, 60]);
+    bus.emit('teleportCancelled', { actorId: 7, pos: v3(20, 0, 0), reason: 'feint', portalId: 1 });
+    bus.emit('teleportCancelled', { actorId: 7, pos: v3(40, 0, 0), reason: 'feint', portalId: 2 });
+    vfx.update(1 / 60, [], 1.22); expect([...marks(decals, base).keys()].sort((a, b) => a - b)).toEqual([0, 60]);
+    bus.emit('teleportCancelled', { actorId: 7, pos: v3(0, 0, 0), reason: 'stagger' });
+    vfx.update(1 / 60, [], 1.24); expect([...marks(decals, base).keys()]).toEqual([60]);
+  });
+});
