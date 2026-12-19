@@ -1828,7 +1828,7 @@ describe('enemy weapon trails', () => {
     vfx.update(0.01, [a], 1.07); expect(g.drawRange.count).toBe(18); expect(ribbons.count).toBe(0);
     vfx.update(0.13, [a], 1.20); expect(mesh.visible).toBe(false); // no stale resurrection
   });
-  it('keeps the last trail across 100 ms, holds one missed socket and resumes', () => {
+  it('keeps the last trail across 100 ms, holds one missed socket and resumes without allocating a new upload range', () => {
     const { bus, vfx, scene } = harness(), actor = enemy(2);
     const socket = { time: 1, weapon: 0, tip: new T.Vector3(-0.9, 1, -4), grip: centre.clone() };
     const sockets = new Map([[actor.id, socket]]); scene.userData.weaponTips = sockets;
@@ -1838,6 +1838,7 @@ describe('enemy weapon trails', () => {
     vfx.update(0.1, [actor], 1.1);
     const mesh = trails(scene), g = mesh.geometry;
     const data = (g.getAttribute('position') as T.InterleavedBufferAttribute).data;
+    const dirty = data.updateRanges[0];
     expect(g.drawRange.count).toBe(6); // real segment, no remaining spark
     expect(vertex(mesh, 2).x).toBeCloseTo(-0.9);
     data.clearUpdateRanges(); sockets.clear(); socket.grip.x = 0.1;
@@ -1846,6 +1847,7 @@ describe('enemy weapon trails', () => {
     socket.time = 1.132; socket.tip.x = 0.9; sockets.set(actor.id, socket);
     vfx.update(0.016, [actor], 1.132);
     expect(g.drawRange.count).toBe(12); expect(vertex(mesh, 0).x).toBeCloseTo(0.9);
+    expect(data.updateRanges[0]).toBe(dirty); expect(dirty.count).toBe(8 * data.stride);
   });
   it('keeps the real tail but omits a one-tick snap back to guard', () => {
     const { bus, vfx, scene } = harness(), a = enemy(4, 'heavy');

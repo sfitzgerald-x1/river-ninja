@@ -78,6 +78,7 @@ export class EnemySwipes {
   private cursor = 0;
   private time = 0;
   private data: T.InterleavedBuffer;
+  private dirty = { start: 0, count: 0 };
 
   constructor(private scene: T.Scene, private camera: T.PerspectiveCamera, capacity: number) {
     const geometry = new T.BufferGeometry();
@@ -244,7 +245,10 @@ export class EnemySwipes {
     if (this.cursor) {
       // Don't add a batch to scenes that never render a hostile swipe.
       if (!this.mesh.parent) this.scene.add(this.mesh);
-      this.data.clearUpdateRanges(); this.data.addUpdateRange(0, this.cursor); this.data.needsUpdate = true;
+      // Three clears updateRanges after upload; reinsert the same record, not a new object.
+      this.dirty.count = this.cursor;
+      this.data.updateRanges[0] = this.dirty;
+      this.data.needsUpdate = true;
     }
   }
   clear() { this.paths.clear(); this.sockets = undefined; this.cursor = 0; this.end(); }
