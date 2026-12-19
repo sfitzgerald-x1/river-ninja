@@ -2220,6 +2220,8 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
     return best ? best.y : null;
   };
   const lowerTo = new Float64Array(N).fill(Infinity);
+  // (a line cell under a sight line raised to pad + rule + 0.2 — the cell itself only, no tilt round it)
+  const padRaise = new Set<number>();
   // (under the sight lines to the hilltop the line is not lifted either: the low ground comes down instead)
   const sightsR = sightLines(layout);
   const inSight = (x: number, z: number) => sightsR.some(([ax, az, bx, bz]) => segNear(ax, az, bx, bz, x, z).d < 10);
@@ -2234,6 +2236,7 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
       const z = tc.vz(r);
       if (isPad(x, z)) continue;
       let need = -Infinity;
+      let needPad = -Infinity;
       const sY0 = surfaceAt(x, z);
       const sY = sY0 !== null && sY0 > H[i] + 0.3 ? sY0 : inSight(x, z) ? H[i] : null; // (under the upper reach's water, or under a sight line)
       for (let dr = -NR; dr <= NR; dr++)
@@ -2244,6 +2247,9 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
           const j = rr * cols + cc;
           if (!lowStand[j] || !arenaGroups.some((ga) => label[j] <= ga && gi > ga)) continue;
           if (sY !== null) {
+            // (under a sight line a PAD within reach is never lowered: the line itself comes up to pad + rule + 0.2 —
+            // the lead: the rule stays 8.2 everywhere; today's A3, seed 42, stood at 8.00 over its pad's edge)
+            if (sY0 === null && Math.hypot(dr, dc) * cs <= CONTAIN.near && isPad(tc.vx(cc), tc.vz(rr))) needPad = Math.max(needPad, H[j] + CONTAIN.rule + 0.2);
             const to = Math.min(sY, H[i]) - CONTAIN.rule - 0.25; // (the lip's own bed where the reach ends short of it)
             // (≤ 1.5 m down — a basin's bank, never a pit — and dry ground only)
             if (H[j] > to && H[j] - to <= 1.5 && !isPad(tc.vx(cc), tc.vz(rr)) && pathD[j] > PATH_SHOULDER + 0.2 && surfaceAt(tc.vx(cc), tc.vz(rr)) === null) lowerTo[j] = Math.min(lowerTo[j], to);
@@ -2266,6 +2272,12 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
             need = Math.max(need, H[j] + lp + LINE_TOP_MARGIN_MIRROR + 0.2);
           }
       if (sY === null && need > H[i]) raise.push([i, need]);
+      // (only the rims' own 0.2 m slack: a deficit of more than 0.3 m under a sight line stays a reported finding — lifting
+      // a lone cell by metres walled off a hollow beside the journey's A2)
+      else if (sY !== null && needPad > H[i] && needPad - H[i] <= 0.3) {
+        raise.push([i, needPad]);
+        padRaise.add(i);
+      }
     }
   // IN FRONT OF A SEAL: where a seal stands up its path past the step crossing, the cut floor between them is the
   // arena's ground (upper group by label): every other upper-group cell within a chain's reach stands ≥ 8.2 m over it
@@ -2328,7 +2340,7 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
         // (a TARGET height, not an increment: the tilt plane through the needed height at the lip — re-run rims passes
         // compounded increments into 8 m towers over the cut walls, the a2-line frame's peak)
         const l = v - def * (dist / 12);
-        if (l <= lift[j] || wetAt(tc.vx(cc), tc.vz(rr)) || inSight(tc.vx(cc), tc.vz(rr))) continue;
+        if (l <= lift[j] || wetAt(tc.vx(cc), tc.vz(rr)) || (inSight(tc.vx(cc), tc.vz(rr)) && !(j === i && padRaise.has(i)))) continue;
         lift[j] = l;
       }
   }
@@ -4139,7 +4151,17 @@ export function reliefProtect(info: ReliefInfo): (x: number, z: number) => boole
 
 /** The landform pass for the ascent: the library re-referenced to the shelves, the seal bands and walls protected. */
 export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): LandformHook {
-  return createLandforms({ floorRef: (x, z) => info.shelf(x, z), protect: reliefProtect(info), noTerraces: true, dense: true, noFlatBreakers: true, noRapids: true, ...opts });
+  const hook = createLandforms({ floorRef: (x, z) => info.shelf(x, z), protect: reliefProtect(info), noTerraces: true, dense: true, noFlatBreakers: true, noRapids: true, ...opts });
+  // (the landform rocks within lip reach beyond a line go as soon as they are placed — in the preview and in the
+  // structures coder's assembly alike: both place them through this hook)
+  const place = hook.placeRocks;
+  if (place)
+    hook.placeRocks = (b, ctx) => {
+      place(b, ctx);
+      const nr = dropReachRocks(b, info);
+      if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
+    };
+  return hook;
 }
 
 // ---------------------------------------------------------------------------------------------- biome
@@ -5355,7 +5377,7 @@ export function phaseGroups(info: ReliefInfo): number[] {
   return out;
 }
 
-export function containmentReport(level: Level, layout: AscentLayout, info: ReliefInfo, opts: { kitFor?: (arenaId: string) => ReachKit | undefined; walls?: WallsCheck[] } = {}): ContainmentResult[] {
+export function containmentReport(level: Level, layout: AscentLayout, info: ReliefInfo, opts: { kitFor?: (arenaId: string) => ReachKit | undefined; walls?: WallsCheck[]; /** test only: pairs without the flight test */ noFlightTest?: boolean } = {}): ContainmentResult[] {
   const t = level.terrain;
   const C = t.cols;
   const R = t.rows;
@@ -5389,8 +5411,9 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     // a thin stem (a torii post, a lantern pole: both sides < 0.6 m) is neither a landing nor a wall; a top narrower than
     // 0.6 m on one side (a 0.5 m wall's crest, a seal slab) is still a WALL — it stands in the grid, blocks steps and
     // flights — but no landing: a top 0.6 m wide is (a body stands on a 0.6 m parapet: the structures coder measured it)
-    if (!s.climbable && b.max.x - b.min.x < 0.6 && b.max.z - b.min.z < 0.6) continue;
-    const thin = !s.climbable && Math.min(b.max.x - b.min.x, b.max.z - b.min.z) < 0.6;
+    // (0.6 m within a millimetre: −118 − (−118.6) is 0.5999… in floating point — the fort's parapets are 0.6 m)
+    if (!s.climbable && b.max.x - b.min.x < 0.599 && b.max.z - b.min.z < 0.599) continue;
+    const thin = !s.climbable && Math.min(b.max.x - b.min.x, b.max.z - b.min.z) < 0.599;
     const cx = (b.min.x + b.max.x) / 2;
     const cz = (b.min.z + b.max.z) / 2;
     const hx = Math.max((b.max.x - b.min.x) / 2, cs / 2 + 0.01);
@@ -5460,6 +5483,24 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     }
     return d;
   };
+  // THE FLIGHT BETWEEN (the lead 0885d5c6: the motor disproved A1's parapet → stair-step pair 0 / 10 — the escarpment
+  // stands between): a pair counts only if nothing on the straight line between its two cells stands more than 3.5 m
+  // over the higher end (the air edges' own rule: the late double jump and dash buy airtime, not height)
+  const flightClear = (i: number, j: number, hi: number): boolean => {
+    if (opts.noFlightTest) return true;
+    const c0 = i % C;
+    const r0 = (i - c0) / C;
+    const c1 = j % C;
+    const r1 = (j - c1) / C;
+    const steps = Math.max(Math.abs(r1 - r0), Math.abs(c1 - c0));
+    const top = hi + 3.5;
+    for (let u = 1; u < steps; u++) {
+      const k = Math.round(r0 + ((r1 - r0) * u) / steps) * C + Math.round(c0 + ((c1 - c0) * u) / steps);
+      if (g[k] > top) return false;
+    }
+    return true;
+  };
+  const cellAt = (x: number, z: number) => clamp(Math.round((z - t.originZ) / cs), 0, R - 1) * C + clamp(Math.round((x - t.originX) / cs), 0, C - 1);
   const airPair = (reached: Uint8Array, beyond: (i: number) => boolean, arenaId = ''): AirPair | null => {
     const far = new Uint8Array(n);
     let any = false;
@@ -5491,6 +5532,7 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
         if (!bestS || hSlack > bestS.hSlack) {
           const tx = clamp(x, R0.x0, R0.x1);
           const tz = clamp(z, R0.z0, R0.z1);
+          if (!flightClear(i, cellAt(tx, tz), Math.max(g[i], so.top))) continue;
           bestS = { leak: hSlack > 0, S: [x, +g[i].toFixed(2), z], T: [tx, +so.top.toFixed(2), tz], runUp: 14, onto: 'solid', gap: +gap.toFixed(2), reach: +reach.toFixed(2), hSlack: +hSlack.toFixed(2), riseSlack: +(4 - rise).toFixed(2) };
         }
       }
@@ -5573,6 +5615,8 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
           const need = K.lip(gap);
           if (need === -Infinity) continue;
           const slack = g[j] - g[i] - (need + LINE_TOP_MARGIN_MIRROR);
+          if (best && slack >= best.slack) continue;
+          if (!flightClear(i, j, Math.max(g[i], g[j]))) continue;
           if (!best || slack < best.slack) best = { S: [vx(i), +g[i].toFixed(2), vz(i)], T: [vx(j), +g[j].toFixed(2), vz(j)], gap: +gap.toFixed(2), slack: +slack.toFixed(2), seal: kind[j] === 3 };
         }
     }
@@ -5810,7 +5854,11 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     const c0 = climb.slice();
     // (inside = the walls' bounding rect and the arena's pad and annex: an arena walled by its own hall — A4 — passes its
     // gate alone)
-    const pads0 = W.inside ? [W.inside] : [st.pad, ...(st.annex ?? [])];
+    // (default inside: the courtyard of the fort over this arena's pad — the structures coder: A2's annex strip north of
+    // her pavilion lies outside her walled court; else the pad and annex)
+    const P0 = st.pad;
+    const court = level.forts.find((f) => f.courtyard.min.x < P0.x1 && f.courtyard.max.x > P0.x0 && f.courtyard.min.z < P0.z1 && f.courtyard.max.z > P0.z0)?.courtyard;
+    const pads0 = W.inside ? [W.inside] : court ? [{ x0: court.min.x, x1: court.max.x, z0: court.min.z, z1: court.max.z }] : [st.pad, ...(st.annex ?? [])];
     const bx0 = Math.min(...W.boxes.map((b0) => b0.min.x), ...pads0.map((p0) => p0.x0));
     const bx1 = Math.max(...W.boxes.map((b0) => b0.max.x), ...pads0.map((p0) => p0.x1));
     const bz0 = Math.min(...W.boxes.map((b0) => b0.min.z), ...pads0.map((p0) => p0.z0));
@@ -5849,8 +5897,8 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
 export interface WallsCheck {
   arena: string;
   boxes: Box3[];
-  /** where the flood starts and what counts as inside (with the walls' bounding rect): the fort's courtyard when the
-   *  arena's own hall walls it (A4); default the arena's pad and annex */
+  /** where the flood starts and what counts as inside (with the walls' bounding rect); default the courtyard of the fort
+   *  over the arena's pad (`Fort.courtyard`), else the arena's pad and annex */
   inside?: Rect;
 }
 
@@ -5870,6 +5918,30 @@ export interface LineReport {
   air: { slack: number; leak: boolean; rise: number; gap: number; S: [number, number, number]; T: [number, number, number] } | null;
   /** the worst lip pair: `slack` > 0 = SAFE (the top over the best grab at that gap + the margin, m) */
   lip: { slack: number; gap: number; S: [number, number, number]; T: [number, number, number] } | null;
+  /** where the margin is measured from: the highest reached standable on the low side */
+  low: [number, number] | null;
+  /** the real-motor proofs that settle this line's findings (`opts.proofs` matched by line, kind and place): a finding
+   *  inside the 0.8 m margin with a proof of 0 crossings is "motor-proven", not re-raised */
+  proven: MotorProof[];
+}
+/** THE REAL-MOTOR PROOFS ON RECORD (read by `lineReport` by default, besides `opts.proofs`): each settles a finding at its
+ *  place on its line — with 0 crossings it is "inside the 0.8 margin, motor-proven", no longer raised. */
+export const MOTOR_PROOFS: MotorProof[] = [
+  // A2's wall post #643 (#638 on seed 2, #644 on 42), top 27.06, 7.30 m under the line top (4, 34.36, 26) on today's
+  // layout (review/fort fa5c8a5b), seeds 1, 2, 42: 30 jittered tries (sprint / walk, jump, double jump, dash, wall
+  // kick) + 30 standing high jumps with the grab-and-mantle, seal shut: 0 / 60; the feet top out 3.05 m under the line
+  // (the structures coder, 2026-12-19)
+  { line: 'A2', kind: 'margin', at: [-4, 18], id: 'A2-post643-motor@fa5c8a5b', tries: 60, crossed: 0 },
+];
+/** A real-motor proof of a containment finding (the structures coder's or the level reviewer's jittered tries). */
+export interface MotorProof {
+  line: string;
+  kind: 'margin' | 'lip' | 'air';
+  /** the finding's low point (margin) or launch S (lip / air), x z — matched within 3 m */
+  at: [number, number];
+  id: string;
+  tries: number;
+  crossed: number;
 }
 /**
  * THE PER-LEG CONTAINMENT REPORT (the lead's item 2, agreed with the structures coder 11:58 UTC): every hard line of the
@@ -5877,7 +5949,7 @@ export interface LineReport {
  * `walls`, each judged with its leg's kit; JSON-able, one entry per line, sorted by line. Call it on the ASSEMBLED level
  * with the relief info the build ran on (`RELIEF_OF.get(level)`) and the layout it was built from.
  */
-export function lineReport(level: Level, layout: AscentLayout, info: ReliefInfo, seed: number, opts: { walls?: WallsCheck[] } = {}): LineReport[] {
+export function lineReport(level: Level, layout: AscentLayout, info: ReliefInfo, seed: number, opts: { walls?: WallsCheck[]; proofs?: MotorProof[] } = {}): LineReport[] {
   const rs = containmentReport(level, layout, info, { walls: opts.walls });
   const legs = ascentLegs(layout);
   const legOfLine = (id: string): number => {
@@ -5900,6 +5972,12 @@ export function lineReport(level: Level, layout: AscentLayout, info: ReliefInfo,
       // (a ward check's verdict is its wall-aware flood: the air and lip pairs see no walls, so none is reported)
       air: c.air && !c.arena.endsWith('-ward') ? { slack: Math.max(-c.air.hSlack, -c.air.riseSlack), leak: c.air.leak, rise: c.air.T[1] - c.air.S[1], gap: c.air.gap, S: c.air.S, T: c.air.T } : null,
       lip: c.lip && !c.arena.endsWith('-ward') ? { slack: c.lip.slack, gap: c.lip.gap, S: c.lip.S, T: c.lip.T } : null,
+      low: Number.isFinite(c.margin) ? c.lowAt : null,
+      proven: [...MOTOR_PROOFS, ...(opts.proofs ?? [])].filter((pf) => {
+        if (pf.line !== c.arena) return false;
+        const at = pf.kind === 'margin' ? (Number.isFinite(c.margin) ? c.lowAt : null) : pf.kind === 'lip' ? (c.lip ? [c.lip.S[0], c.lip.S[2]] : null) : c.air ? [c.air.S[0], c.air.S[2]] : null;
+        return !!at && Math.hypot(at[0] - pf.at[0], at[1] - pf.at[1]) <= 3;
+      }),
     }))
     .sort((p, q) => (p.line < q.line ? -1 : p.line > q.line ? 1 : 0));
 }
@@ -5907,7 +5985,13 @@ export function lineReport(level: Level, layout: AscentLayout, info: ReliefInfo,
 export function lineReportText(r: LineReport): string {
   const air = r.air ? `air slack ${r.air.slack.toFixed(2)} (gap ${r.air.gap.toFixed(1)}, rise ${r.air.rise.toFixed(1)}${r.air.leak ? ', LEAK' : ''})` : 'air —';
   const lip = r.lip ? `lip slack ${r.lip.slack.toFixed(2)}` : 'lip —';
-  return `${r.line} leg ${r.leg} ${r.kit} seed ${r.seed}: margin ${r.margin === null ? '—' : r.margin.toFixed(2)} · ${air} · ${lip} · ${r.crossed ? `CROSSED at (${r.crossAt?.join(', ')}): ${r.trail}` : 'not crossed'}`;
+  const pr = (k: MotorProof['kind']) => r.proven.find((p) => p.kind === k);
+  const tag = (k: MotorProof['kind'], bad: boolean) => {
+    const p = pr(k);
+    return !bad ? '' : p && p.crossed === 0 ? ` (inside the 0.8 margin, motor-proven: ${p.id} 0/${p.tries})` : p ? ` (MOTOR CROSSED: ${p.id} ${p.crossed}/${p.tries})` : ' (a finding: no motor proof yet)';
+  };
+  const mg = r.margin === null ? '—' : `${r.margin.toFixed(2)}${tag('margin', r.margin < CONTAIN.rule + 0.2)}`;
+  return `${r.line} leg ${r.leg} ${r.kit} seed ${r.seed}: margin ${mg} · ${air}${r.air ? tag('air', r.air.leak || r.air.slack <= 0) : ''} · ${lip}${r.lip ? tag('lip', r.lip.slack < 0) : ''} · ${r.crossed ? `CROSSED at (${r.crossAt?.join(', ')}): ${r.trail}` : 'not crossed'}`;
 }
 
 // ---------------------------------------------------------------------------------------------- the A1 river side
@@ -8521,6 +8605,54 @@ export function dropLipRocks(b: LevelBuilder, info: ReliefInfo): number {
     if (so.box.max.y - low >= 12) continue;
     b.solids.splice(i, 1);
     n++;
+  }
+  return n;
+}
+
+/**
+ * NO LANDFORM ROCK WITHIN LIP REACH BEYOND A LINE (the lead 0885d5c6: outcrop #959 beyond A2's line, 5.88 m over standable
+ * ground 19.8 m off against the table's 5.81): a landform rock (not a parkour face, seal, stepping stone, grab or bridge)
+ * on a shelf above an arena's, within 40 m of a containment line, goes when its top stands within the leg's lip reach
+ * (`kitForLeg(...).lip(gap)` + 0.8 m) of any standable ground (≤ the walk limit) on that arena's side within 40 m. Raise
+ * nothing, remove only: containment can only improve. Returns the rocks removed.
+ */
+export function dropReachRocks(b: LevelBuilder, info: ReliefInfo): number {
+  const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab', 'bridge']);
+  const g = info.grid;
+  const legs = ascentLegs(info.layout);
+  const hf = b.hf;
+  let n = 0;
+  for (let i = b.solids.length - 1; i >= 0; i--) {
+    const so = b.solids[i];
+    if (so.material !== 'rock' || keep.has(so.tag ?? '')) continue;
+    const B = so.box;
+    const x = (B.min.x + B.max.x) / 2;
+    const z = (B.min.z + B.max.z) / 2;
+    const k = clamp(Math.round((z - g.originZ) / g.cellSize), 0, g.rows - 1) * g.cols + clamp(Math.round((x - g.originX) / g.cellSize), 0, g.cols - 1);
+    if (info.containD[k] >= 40) continue;
+    const si = info.shelfIndex(x, z);
+    const below = info.arenaGroups.filter((ga) => ga < si);
+    if (!below.length) continue;
+    const K = kitForLeg(legOfZ(legs, z));
+    let hit = false;
+    for (let gx = x - 40; gx <= x + 40 && !hit; gx += g.cellSize)
+      for (let gz = z - 40; gz <= z + 40 && !hit; gz += g.cellSize) {
+        const d = Math.hypot(Math.max(B.min.x - gx, 0, gx - B.max.x), Math.max(B.min.z - gz, 0, gz - B.max.z));
+        if (d > 40 || d < 0.5) continue;
+        // (the near side as the report judges it: a lower shelf's ground, or a cell labelled higher that stands more than
+        // 2 m under its shelf — a cut, a court's floor)
+        const gh = hf.height(gx, gz);
+        const sIdx = info.shelfIndex(gx, gz);
+        if (!below.some((ga) => sIdx <= ga) && !(sIdx >= si && gh < info.shelf(gx, gz) - 2)) continue;
+        if (hf.slopeDeg(gx, gz) > MAX_WALK_SLOPE_DEG) continue;
+        const lp = K.lip(d);
+        if (lp === -Infinity) continue;
+        if (B.max.y - gh <= lp + LINE_TOP_MARGIN_MIRROR) hit = true;
+      }
+    if (hit) {
+      b.solids.splice(i, 1);
+      n++;
+    }
   }
   return n;
 }

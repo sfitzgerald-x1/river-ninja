@@ -76,4 +76,27 @@ describe('the per-leg containment report', () => {
     const v2 = containmentReport(q2.level, LA, q2.info).find((c) => c.arena === 'valley')!;
     expect(v2.crossed, 'a walkable 30° toe behind the curtain is a way out of the valley').toBe(true);
   }, 600_000);
+  // THE FLIGHT BETWEEN (the lead 0885d5c6: A1's pair from the fort's north parapet to a gate-stairs step beyond seal 1,
+  // 24 m off — the motor 0 / 10: the escarpment, and the seal, stand between): a pair counts only if its flight is clear.
+  // With the fort's parapet (reached from the court by its steps) and the step as solids on the 1A preview, the pair is
+  // not reported; the same two points with the flight test off are — the flight test is what removes it.
+  it('the flight between: the parapet → stair-step pair is no pair over the escarpment; without the flight test it is', () => {
+    const LA = ascent1ADraft();
+    const q = buildAscentPreview(LA, 1);
+    let id = 2e6;
+    const add = (x0: number, z0: number, x1: number, z1: number, top: number, tag: string) =>
+      q.level.solids.push({ id: id++, box: box3(x0, top - 1, z0, x1, top, z1), material: 'stone', tag } as (typeof q.level.solids)[number]);
+    add(-18, -118.6, -6, -118, 13, 'fort-parapet'); // the north parapet (+7): a 0.6 m top a body stands on
+    add(-18, -120, -6, -118.6, 12, 'fort-wall'); // its walk (+6), reached from the court by 1.5 m steps
+    add(-10, -126, -6, -124, 7.5, 'rubble');
+    add(-10, -124, -6, -122, 9, 'rubble');
+    add(-10, -122, -6, -120, 10.5, 'rubble');
+    add(-40.5, -97.4, -35.5, -96.6, 13.5, 'temple-step'); // a gate-stairs step beyond seal 1, over the stair's ground
+    const isPair = (c: { lip: { S: number[]; T: number[]; slack: number } | null }) =>
+      !!c.lip && c.lip.slack < 0 && c.lip.S[2] > -122 && c.lip.S[2] < -115 && c.lip.T[0] < -34 && c.lip.T[2] > -100 && c.lip.T[2] < -95;
+    const on = containmentReport(q.level, LA, q.info).find((c) => c.arena === 'A1')!;
+    expect(isPair(on), `with the flight test: ${JSON.stringify(on.lip)}`).toBe(false);
+    const off = containmentReport(q.level, LA, q.info, { noFlightTest: true }).find((c) => c.arena === 'A1')!;
+    expect(isPair(off), `without it: ${JSON.stringify(off.lip)}`).toBe(true);
+  }, 600_000);
 });
