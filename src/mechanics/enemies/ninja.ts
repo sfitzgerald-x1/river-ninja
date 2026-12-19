@@ -8,6 +8,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle, yawOf } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
+import { bodyNearby } from '../shared/rest';
 import { hasCorpse, isEnemyActor, throwShuriken, type AlertReason, type CorpseActor, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround } from '../shared/kinematics';
@@ -1272,6 +1273,22 @@ export class NinjaActor implements EnemyActor {
     // a body keeps ticking until it has expired (its expiry clock runs in update: a dormant corpse would never expire
     // and could be "discovered" long after the full-rate run had removed it — E-SLEEP.1)
     if (this.dead) return this.grounded && this.corpseExpired();
+    if (!this.atRest()) return false;
+    if (ctx) this.squad.observe(ctx); // (core passes the step's context: ONE group read per step for the squad)
+    // E-SLEEP.5: never while ANOTHER living body (any group or faction) is close enough to touch it — separation would
+    // move it at full rate (shared bodyNearby; without the step's context, the squad's latest one)
+    const c = ctx ?? (this.squad.lastContext as SimContext | null);
+    if (c && bodyNearby(c, this)) return false;
+    return this.squad.atRest(ctx?.time);
+  }
+  /**
+   * E-SLEEP.5 (shared RestingActor): this blade is doing NOTHING — its own sleep conditions WITHOUT the group check, so
+   * squad-mates of any class (archers, bandits, heavies) can ask it. True for a body, an inert duplicate and a retired
+   * instance (they never act).
+   */
+  atRest(): boolean {
+    if (this.admission === 'inert' || this.retired || this.dead) return true;
+    if (!this.placed || this.neverSleeps || this.standDownPending || this.rearm) return false;
     // PATROLS NEVER SLEEP (E-SLEEP.1): a thinned or frozen patrol is somewhere else when the player arrives — only the
     // motionless sleep (idle guards, seated resters, blades standing at their post)
     if (this.patrolRoute !== null) return false;
@@ -1283,8 +1300,7 @@ export class NinjaActor implements EnemyActor {
     if (this.firesNear.size > 0) return false;
     if (this.earsRef !== null && this.earsRef.lastSeq > this.heardSeq) return false;
     if (this.lurking && this.found) return false;
-    if (ctx) this.squad.observe(ctx); // (core passes the step's context: ONE group read per step for the squad)
-    return this.squad.atRest(ctx?.time);
+    return true;
   }
   private neverSleeps = false;
   /** It keeps its squad's stirred set itself (Squad.atRest reads other classes' awareness() instead). */
