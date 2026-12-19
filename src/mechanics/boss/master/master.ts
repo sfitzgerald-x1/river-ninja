@@ -177,6 +177,10 @@ export const MASTER_AI = {
     echoes: 2,
     echoesLow: 3,
     hisCutAfter: MOVE.dodgeCooldown + 0.1,
+    // his own cut that ENDS A STRING (after ≥ 1 echo, in stage 2) deals this many pips — the read failed twice costs
+    // more; a plain step (no echoes) keeps the step's 2. Guards (stringcut.test): no hit of his above 3; a string takes
+    // at most 4 (mercy covers the echoes' span, so one echo lands, then this cut); a player at full health survives it.
+    stringCutDamage: 3,
   },
   // STAGE 2's RAGE (the Bandit King's, P1): every tell keeps its full length; the commit tempo shortens (tempoMax, his
   // gap to its floor); light hits build no counter; a rush is followed by a second (its own full tell) after
@@ -525,6 +529,8 @@ export class ShogunMaster implements BossActor {
   private echoesPending = false;
   /** (the string) his reappear point is chosen when his portal opens — after the echoes' cuts — not when he vanishes */
   private lateAim = false;
+  /** (the string) this vanish raised echoes: his own cut ends a string (MASTER_AI.stage2.stringCutDamage) */
+  private stringCut = false;
   /** (test hook) false: his stage-2 shadow step is a plain step (no echoes) — the tests that measure the step itself */
   echoesOn = true;
   /** what his last delivery to the player did, and when (stage 2's earned window reads it) */
@@ -1727,7 +1733,8 @@ export class ShogunMaster implements BossActor {
           this.echoes = [];
           this.echoesPending = false;
           this.vanishHold = 0;
-          this.strikeWedge(ctx, this.yaw, CHAIN_RANGE, 120, 2, 0, top);
+          this.strikeWedge(ctx, this.yaw, CHAIN_RANGE, 120, this.stringCut ? MASTER_AI.stage2.stringCutDamage : 2, 0, top);
+          this.stringCut = false;
           // (the Lead's rule B) the window opens on a DELIBERATE DODGE through his cut or on a MISS (it reached nobody);
           // not when it landed, and not when it was refused otherwise — mercy from an echo's hit just before it, grace,
           // Berserk, a finisher's or assassination's protection, spawn-in, or his own damage spacing
@@ -3231,6 +3238,7 @@ export class ShogunMaster implements BossActor {
     this.vanishFrom = { ...this.pos };
     this.vanishHold = 0;
     this.lateAim = false; // (a plain step keeps the point it vanished toward; only a string re-chooses it)
+    this.stringCut = false;
     // P3 (stage 2) every shadow step is the Ronin's VANISH WITH PHANTOMS — never while his fire is out, never at a
     // Berserk player (his own answer to the rage wins), never without two valid spots (then a plain step)
     if (this.stage === 2 && !this.lost && this.echoesOn) {
@@ -3301,6 +3309,7 @@ export class ShogunMaster implements BossActor {
       ctx.spawnActor(e);
     });
     this.echoesPending = true;
+    this.stringCut = true;
     // the last echo's cut goes active (k − 1) staggers + appear + tell after the vanish starts (+ a tick: a spawned echo
     // joins on the next step); his portal opens — and his reappear point is chosen — so that his own cut, after his full
     // M.step.tell, goes active `hisCutAfter` s after it
