@@ -739,7 +739,7 @@ export class HeavyActor implements EnemyActor {
       return;
     }
     const next = { x: this.pos.x + f.x * want, y: this.pos.y, z: this.pos.z + f.z * want };
-    if (!this.lungeOk(ctx, this.pos, next)) {
+    if (!this.footOk(ctx, this.pos, next)) {
       this.swingStepped = total;
       return;
     }
@@ -761,6 +761,17 @@ export class HeavyActor implements EnemyActor {
   }
   /** HEAVY v2: this step's moveTo is the engaged approach (the lighter v2 pace); reset by every moveTo. */
   private fightPace = false;
+  /**
+   * HEAVY v2 fix pass — THE ONE VETO FOR ALL HIS FOOTWORK (the closing step, the pivot's step, the steps into a swing),
+   * on selection and on every tick of advancement: the step's end stays inside his ORDINARY leash (only the thrust's
+   * lunge has the extra allowance), never into fire his body is not already in, a hazard / kill volume / deep water (the
+   * centre-support rule), nor through a body; a ward is a solid (his collision stops him at it).
+   */
+  private footOk(ctx: SimContext, from: Vec3, next: Vec3): boolean {
+    if (distXZ(next, this.post) > HEAVY.guardLeash + 1e-6 && distXZ(next, this.post) > distXZ(from, this.post)) return false;
+    if (this.burnsPlayerSide(ctx, { x: next.x, y: from.y, z: next.z }) && !this.burnsPlayerSide(ctx, from)) return false;
+    return this.lungeOk(ctx, from, next, true, 0);
+  }
   /** HEAVY v2: the sweep's last tested bearing (deg), for the progressive sector. */
   private sweepPrevDeg: number | null = null;
 
@@ -783,8 +794,32 @@ export class HeavyActor implements EnemyActor {
     this.wasRolling = rolling;
   }
   /** Start / advance footwork in neutral. True while a footwork owns this step (no attack starts during it). */
+  /**
+   * HEAVY v2 fix pass: cancel the footwork in progress (perception lost, a veto, an action): its movement stops, a
+   * closing step's melee token goes back (the cut it was for will not come), and on a lost target he turns toward the
+   * last-known point at his neutral rate.
+   */
+  private cancelFootwork(lostTarget: boolean): void {
+    const fw = this.fw;
+    if (!fw) return;
+    this.fw = null;
+    this.wish = { x: 0, z: 0 };
+    if (fw.kind === 'stepIn') this.releaseMelee();
+    if (lostTarget && this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
+  }
+  /** HEAVY v2 fix pass: PERCEPTION IS CHECKED EVERY TICK OF EVERY FOOTWORK (called each step before he acts). */
+  private footworkPerception(): void {
+    if (this.fw && !this.seen && !this.heard) this.cancelFootwork(true);
+  }
   private footwork(ctx: SimContext, p: Actor, dxz: number, off: number, pick: HeavyAttack | null): boolean {
     const dt = ctx.dt;
+    // HE PIVOTS / CLOSES ONLY ON WHAT HE PERCEIVES THIS STEP — every tick, a footwork in progress too: a player he
+    // neither sees nor hears (gone into Phase or a thicket, or within the lose-sight grace) cancels it, and he turns
+    // toward the last-known point at his neutral rate
+    if (!this.seen && !this.heard) {
+      this.cancelFootwork(true);
+      return false;
+    }
     if (this.fw) {
       const fw = this.fw;
       fw.t += dt;
@@ -797,8 +832,15 @@ export class HeavyActor implements EnemyActor {
         if (dxz - R - pr - 0.1 <= speed * dt) speed = 0;
       }
       if (fw.t >= fw.dur - 1e-9 || left <= 1e-6 || speed <= 0) {
+        // done (a closing step keeps its token for the cut that follows)
         this.fw = null;
         this.wish = { x: 0, z: 0 };
+        return false;
+      }
+      // the common veto on every tick of advancement
+      const next = { x: this.pos.x + fw.dir.x * speed * dt, y: this.pos.y, z: this.pos.z + fw.dir.z * speed * dt };
+      if (!this.footOk(ctx, this.pos, next)) {
+        this.cancelFootwork(false);
         return false;
       }
       this.wish = { x: fw.dir.x * speed, z: fw.dir.z * speed };
@@ -806,9 +848,6 @@ export class HeavyActor implements EnemyActor {
       return true;
     }
     if (this.readBroken(ctx)) return false;
-    // HE PIVOTS / CLOSES ONLY ON WHAT HE PERCEIVES THIS STEP: a player he neither sees nor hears (gone into Phase or a
-    // thicket, or within the lose-sight grace) gets no footwork — he turns toward the last-known point as before
-    if (!this.seen && !this.heard) return false;
     const P = HEAVY_V2.pivot;
     if (this.pivotCd <= 0 && off > P.offDeg && dxz <= P.within) {
       // a crossover step WITH the player's circling (along his tangent, the way he is going — so his bearing changes
@@ -825,20 +864,28 @@ export class HeavyActor implements EnemyActor {
         const r = { x: f.z * side, z: -f.x * side };
         dir = r.x * toP.x + r.z * toP.z >= 0 ? r : { x: -r.x, z: -r.z };
       }
+      // the common veto on selection: the step's first tick and its end
+      const sp = P.dist / P.time;
+      if (!this.footOk(ctx, this.pos, { x: this.pos.x + dir.x * sp * dt, y: this.pos.y, z: this.pos.z + dir.z * sp * dt })) return false;
+      if (!this.footOk(ctx, this.pos, { x: this.pos.x + dir.x * P.dist, y: this.pos.y, z: this.pos.z + dir.z * P.dist })) return false;
       this.fw = { kind: 'pivot', t: 0, dur: P.time, dir, speed: P.dist / P.time, moved: 0, dist: P.dist };
       this.pivotCd = P.cooldown;
       this.wish = { x: dir.x * (P.dist / P.time), z: dir.z * (P.dist / P.time) };
       return true;
     }
     const S = HEAVY_V2.stepIn;
-    // the closing step obeys what his approach obeys: a squad melee token he holds or can take, his leash; never for a
-    // boss's guard (its movement is the escort's / the post's), whose footwork is the pivot only
-    const tokens = !!this.squad?.melee.has(this.id) || (this.squad?.melee.size ?? 0) < NINJA.meleeTokens;
-    if (!pick && this.groupBossId === null && tokens && this.stepInCd <= 0 && off <= S.frontDeg && dxz >= S.min && dxz <= S.max) {
+    // the closing step obeys what his approach obeys: it TAKES a squad melee token (held through the step and the cut
+    // that follows; released on cancel), the common veto; never for a boss's guard (its movement is the escort's / the
+    // post's), whose footwork is the pivot only
+    if (!pick && this.groupBossId === null && this.squad && this.stepInCd <= 0 && off <= S.frontDeg && dxz >= S.min && dxz <= S.max) {
       const l = Math.max(1e-6, dxz);
       const dir = { x: (p.pos.x - this.pos.x) / l, z: (p.pos.z - this.pos.z) / l };
       const end = { x: this.pos.x + dir.x * S.dist, y: this.pos.y, z: this.pos.z + dir.z * S.dist };
-      if (this.outOfLeash(end)) return false;
+      const sp = S.dist / S.time;
+      if (!this.footOk(ctx, this.pos, { x: this.pos.x + dir.x * sp * dt, y: this.pos.y, z: this.pos.z + dir.z * sp * dt })) return false;
+      if (!this.footOk(ctx, this.pos, end)) return false;
+      const held = this.squad.melee.has(this.id);
+      if (!held && !this.squad.requestMelee(this.id)) return false;
       this.fw = { kind: 'stepIn', t: 0, dur: S.time, dir, speed: S.dist / S.time, moved: 0, dist: S.dist };
       this.stepInCd = S.cooldown;
       this.wish = { x: dir.x * (S.dist / S.time), z: dir.z * (S.dist / S.time) };
@@ -1026,7 +1073,7 @@ export class HeavyActor implements EnemyActor {
     this.pivotCd = Math.max(0, this.pivotCd - dt);
     this.stepInCd = Math.max(0, this.stepInCd - dt);
     this.watchRoll(ctx);
-    if (this.action !== 'none' && this.fw) this.fw = null;
+    if (this.action !== 'none' && this.fw) this.fw = null; // (an action took over: a closing step's token is the cut's)
     this.perceive(ctx);
     this.escortBoss = this.aware === 'alert' ? this.findEscortBoss(ctx) : null;
     if (ctx.player && !ctx.player.alive()) {
@@ -1081,6 +1128,7 @@ export class HeavyActor implements EnemyActor {
     this.playerId = p ? p.id : null;
     if (!p) {
       this.sinceSeen += dt;
+      this.footworkPerception();
       if (this.action === 'windup') this.abortAttack();
       if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
       if (this.aware === 'alert' && this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime) this.becomeSearching(ctx);
@@ -1102,6 +1150,7 @@ export class HeavyActor implements EnemyActor {
       eyeHeight: H - 0.15,
     });
     this.heard = canHear(this.pos, p);
+    if (!s.seen && !this.heard) this.footworkPerception(); // (every tick: a footwork on a target he lost is cancelled)
     if (s.seen) {
       this.seen = true;
       this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * dt);
@@ -1236,7 +1285,10 @@ export class HeavyActor implements EnemyActor {
     const tp = p.pos;
     const dxz = distXZ(this.pos, tp);
     const dy = tp.y - this.pos.y;
-    const want = yawToward(this.pos, tp);
+    // HEAVY v2 fix pass: his HEADING follows what he perceives — inside the lose-sight grace (neither seen nor heard)
+    // he turns toward the last-known point, never the live position of a player he cannot perceive
+    const perceived = this.seen || this.heard;
+    const want = yawToward(this.pos, perceived || !this.lastKnown ? tp : this.lastKnown);
     const off = Math.abs(angleDiff(this.yaw, want)) * (180 / Math.PI);
     this.wantYaw = want;
     // LEASH: a player beyond it → hold the edge facing him; after a while walk back and re-guard (alert)
@@ -2010,6 +2062,8 @@ export class HeavyActor implements EnemyActor {
           if (a.id === 'thrust') {
             // the lunge runs in integrate (kinematic, sub-stepped) and sweeps the blade every step
             this.lungeTime = HEAVY.thrust.active;
+            this.thrustFrame = 0;
+            this.thrustDepth = HEAVY_V2.thrust.depths[0];
             this.lunged = 0;
             this.lungeStopped = false;
           } else this.strikeFrame(ctx, true);
@@ -2094,9 +2148,12 @@ export class HeavyActor implements EnemyActor {
     this.admissionSince = -1; // a released token ends any admission wait (the next one starts its own clock)
   }
 
-  /** HEAVY v2: the thrust's progress through its active frames (0 at the first tick → 1). */
-  private thrustP(): number {
-    return clamp(1 - this.lungeTime / HEAVY.thrust.active, 0, 1);
+  /** HEAVY v2 fix pass: the thrust's displayed active frame (0 on its first tick) and that frame's blade depth. */
+  private thrustFrame = 0;
+  private thrustDepth: number = HEAVY_V2.thrust.depths[0];
+  /** The displayed active frame's progress through the depth table (thrustDepthAt(thrustP()) = this frame's depth). */
+  thrustP(): number {
+    return this.thrustFrame / (HEAVY_V2.thrust.depths.length - 1);
   }
   private chest(): Vec3 {
     return { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z };
@@ -2118,7 +2175,7 @@ export class HeavyActor implements EnemyActor {
     const c = this.chest();
     if (id === 'thrust') {
       // during the wind-up: the whole lane; while lunging: the blade ahead of the body
-      const reach = (this.action === 'active' ? thrustDepthAt(this.thrustP()) : HEAVY_V2.thrust.depths[HEAVY_V2.thrust.depths.length - 1]) - HEAVY.thrust.halfWidth;
+      const reach = (this.action === 'active' ? this.thrustDepth : HEAVY_V2.thrust.depths[HEAVY_V2.thrust.depths.length - 1]) - HEAVY.thrust.halfWidth;
       const len = this.action === 'active' ? reach : HEAVY_V2.thrust.lunge + reach;
       return { a: c, b: { x: c.x + f.x * len, y: c.y, z: c.z + f.z * len }, radius: HEAVY.thrust.halfWidth };
     }
@@ -2131,8 +2188,8 @@ export class HeavyActor implements EnemyActor {
 
   // ---------------------------------------------------------------- the thrust's lunge (B1 / B3 / S1 / S3)
   /** Can the lunge step from `from` to `next`? Leash, bodies (a dodging player passes), support under the CENTRE, hazards. */
-  private lungeOk(ctx: SimContext, from: Vec3, next: Vec3, bodies = true): boolean {
-    if (distXZ(next, this.post) > HEAVY.guardLeash + HEAVY.thrust.lunge + 1e-6) return false; // (the leash allowance as before)
+  private lungeOk(ctx: SimContext, from: Vec3, next: Vec3, bodies = true, leashAllow: number = HEAVY.thrust.lunge): boolean {
+    if (distXZ(next, this.post) > HEAVY.guardLeash + leashAllow + 1e-6) return false; // (the thrust's leash allowance as before; footwork passes 0)
     // an escort's thrust stops at the boss's fire (selection and every lunge substep; a committed tell may then whiff)
     // (also when it already stands in fire — a patch lit under an active lunge stops it at once)
     if (this.escortBoss && this.burnsPlayerSide(ctx, { x: next.x, y: from.y, z: next.z })) return false;
@@ -2202,6 +2259,11 @@ export class HeavyActor implements EnemyActor {
    */
   private lungeStep(ctx: SimContext): void {
     const dt = ctx.dt;
+    // HEAVY v2 fix pass: the blade's sample is THIS displayed active frame's (frame 0 → 2.254 m), taken before the
+    // frame advances; the body's travel is accounted separately (lunged)
+    const D = HEAVY_V2.thrust.depths;
+    this.thrustFrame = clamp(Math.round((HEAVY.thrust.active - this.lungeTime) / dt), 0, D.length - 1);
+    this.thrustDepth = D[this.thrustFrame];
     const h = Math.min(dt, this.lungeTime);
     this.lungeTime -= h;
     if (this.lungeTime <= 1e-9) this.lungeTime = 0;
@@ -2247,8 +2309,9 @@ export class HeavyActor implements EnemyActor {
     const f = forwardFromYaw(this.attackYaw);
     const from = { x: start.x, y: start.y + CHEST, z: start.z };
     const c = this.chest();
-    // HEAVY v2: the blade's reach grows with the extension (the renderer's per-tick depths, the capsule radius inside them)
-    const reach = thrustDepthAt(this.thrustP()) - HEAVY.thrust.halfWidth;
+    // HEAVY v2: the blade's reach grows with the extension (the renderer's per-tick depths, the capsule radius inside
+    // them), sampled at this displayed active frame
+    const reach = this.thrustDepth - HEAVY.thrust.halfWidth;
     const tip = { x: c.x + f.x * reach, y: c.y, z: c.z + f.z * reach };
     for (const t of targetsInCapsule(ctx, from, tip, HEAVY.thrust.halfWidth, hostileTo(this.faction), { origin: c })) {
       if (!this.hitOnce.first(t.id)) continue;
@@ -2349,6 +2412,15 @@ export class HeavyActor implements EnemyActor {
         (t) => a.id !== 'cleave' || this.withinLine(t, l),
       );
       if (a.id === 'cleave') {
+        // HEAVY v2 fix pass: NO HIT BEYOND THE MEASURED TIP along the blade — the capsule's end cap would round 0.55 m
+        // past it; the body's nearest edge along his facing must be within the tip's reach (lateral half-width kept)
+        const f = forwardFromYaw(this.attackYaw);
+        const tipReach = (l.b.x - this.pos.x) * f.x + (l.b.z - this.pos.z) * f.z;
+        targets = targets.filter((t) => {
+          const tb = t.bounds();
+          const tr = (tb.max.x - tb.min.x) / 2;
+          return (t.pos.x - this.pos.x) * f.x + (t.pos.z - this.pos.z) * f.z - tr <= tipReach + 1e-9;
+        });
         // HEAVY v2: the falling blade's height band this tick — from its height + `above` down to the ground
         const pNow = clamp(this.actionT / a.active, 0, 1);
         const top = this.pos.y + lerpTable(HEAVY_V2.cleave.p, HEAVY_V2.cleave.bladeY, pNow) + HEAVY_V2.cleave.above;
