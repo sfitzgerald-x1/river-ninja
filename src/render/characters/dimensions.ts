@@ -6,7 +6,7 @@ export function masterScale(v: CharacterView) {
   return v.boss === 'shogun' && v.height ? v.height / 2 : 1;
 }
 
-export function bodyRadius(v: CharacterView & { radius?: number }) {
+export function bodyRadius(v: CharacterView) {
   return v.radius ?? (v.boss === 'shogun' && v.height ? 0.45 * masterScale(v) : BODY_SIZE[v.kind].radius);
 }
 

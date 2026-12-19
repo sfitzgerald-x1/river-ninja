@@ -13,7 +13,12 @@ const brake = 0.08;
 const pullTime = inkDuration - brake / 2;
 // The master grows around the same katana. Its local +Z runs from the
 // grip to the point; leave the cross-section fitted to his gauntlets.
-export const masterBlade = masterPointZ * 0.552;
+const masterGripScale = 0.552;
+const gripOffset = 0.059;
+// Attack heights are absolute metres above his feet, not body proportions.
+const liftHeight = 2.6;
+const bladeChest = 1.24;
+export const masterBlade = masterPointZ * masterGripScale;
 
 // Shared vocabulary: the player's three learned techniques inherit the
 // bosses' pose language. Only move bones and props here: never the motor,
@@ -156,7 +161,7 @@ export class Disciplines {
     weight = 1,
   ) {
     const direction = this.dir.set(x, y, z).normalize();
-    this.point.setFromMatrixPosition(hand.matrixWorld).addScaledVector(direction, 0.059 * scale);
+    this.point.setFromMatrixPosition(hand.matrixWorld).addScaledVector(direction, gripOffset * scale);
     this.rotation.setFromUnitVectors(axis, direction).multiply(this.twist.setFromAxisAngle(axis, roll));
     if (weight < 1) {
       // Blend from this sample's live socket, not a cached frame that a slow
@@ -273,9 +278,9 @@ export class Disciplines {
     const king = v.boss === 'banditKing',
       empress = v.boss === 'dragonEmpress';
     const preparing = a === 'windup' && v.telegraph === 'rush';
-    // Lost blade span in IK units: lower the planted grip by this amount
-    // and lift the upward cut with the wrist instead of stretching steel.
-    const shorter = masterBlade * (1 - 1 / masterScale(v));
+    // Lost blade span in IK units: lower the planted grip by this amount.
+    const size = masterScale(v);
+    const shorter = masterBlade * (1 - 1 / size);
     if (a === 'sprintAttack' || a === 'slideAttack') return this.cut(v, rig, contacts, k);
     if (a === 'berserk') {
       const gather = smoothstep(0, 0.23, p),
@@ -555,6 +560,8 @@ export class Disciplines {
       let arc = 0,
         raise = 0,
         reach = 0;
+      // Only the palm-to-grip offset scales with his hand, not the steel.
+      const span = k * (masterBlade / size + gripOffset * masterGripScale);
       let lift = 0,
         wristHeight = 0;
       if (this.rising) {
@@ -565,9 +572,14 @@ export class Disciplines {
         const rise = a === 'windup' ? p : 1;
         lift = smoothstep(0.43, 1, rise);
         const follow = a === 'attack' ? smoothstep(0, 0.12, v.animTime) : 0;
-        wristHeight = 1.07 + 0.631 * rise + shorter * rise ** 4 * (1 - follow);
+        const pitch = -0.31 + 1.42 * lift + 0.22 * follow;
+        if (size > 1) {
+          // Bring the wrist to the unscaled strike, then lower it on exit.
+          const contact = (liftHeight - span * Math.sin(1.11 + 0.22 * follow)) / k;
+          wristHeight = 1.07 + (contact - 1.07) * rise - 0.035 * smoothstep(0.5, 1, follow);
+        } else wristHeight = 1.07 + 0.631 * rise;
         arc = -1.08 + 1.27 * lift + 0.38 * follow;
-        raise = Math.tan(-0.31 + 1.42 * lift + 0.22 * follow);
+        raise = Math.tan(pitch);
         reach = lift;
       } else if (preparing) {
         // Travel and damage start on the same tick. Present the point
@@ -646,15 +658,18 @@ export class Disciplines {
       );
       if (a !== 'recover') this.fireRecovery = false;
       const steel = this.fireRecovery ? smoothstep(0, 0.24, p) : 1;
-      this.hold(
-        handR,
-        sword,
-        k * 0.552 * steel,
-        Math.sin(arc),
-        raise + 0.13 * this.extension,
-        Math.cos(arc),
-        0.22 + 0.43 * arc,
-      );
+      raise += 0.13 * this.extension;
+      if (size > 1 && (this.rising ? a === 'attack' : reach > 0)) {
+        // Aim from the actual IK wrist. Meet the rush and cut plane before
+        // impact, but let the upward stroke fall away on its own recovery.
+        const dy = (this.rising ? liftHeight : bladeChest) - handR.matrixWorld.elements[13];
+        if (Math.abs(dy) < span) {
+          const slope = dy / Math.sqrt(span * span - dy * dy);
+          if (this.rising) raise = Math.min(raise, slope);
+          else raise += (slope - raise) * smoothstep(0, 0.75, reach);
+        }
+      }
+      this.hold(handR, sword, k * masterGripScale * steel, Math.sin(arc), raise, Math.cos(arc), 0.22 + 0.43 * arc);
     } else if (a === 'rush' || preparing || a === 'shadowStep' || a === 'portal') {
       const shadow = a === 'shadowStep' || a === 'portal';
       const plant = a === 'rush' ? (v.plantAt ?? 0) : 0;
