@@ -14,8 +14,9 @@ export interface TouchControls {
   dispose(): void;
 }
 
+const breath = "Dragon's Breath";
 const labels: Record<Button, string> = {
-  ability1: 'Berserk — invincible for 5 seconds', ability2: 'Dragon’s Breath — tap for a blast',
+  ability1: 'Berserk — invincible for 5 seconds', ability2: `${breath} — tap for a blast`,
   ability3: 'Phase — move to phase jump, stand still to vanish',
   jump: 'Jump', dodge: 'Dodge', throw: 'Throw shuriken', sneak: 'Sneak', lock: 'Lock on', heavy: 'Heavy strike',
 };
@@ -62,7 +63,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
     const id = ABILITY_ORDER[i];
     const why = document.createElement('span');
     why.className = 'why'; why.textContent = `Locked · ${earnedFrom[id]}`; key.append(why);
-    const lockedLabel = `${powers[id][1]}, locked: ${earnedFrom[id]}`;
+    const lockedLabel = `${id === 'fire' ? breath : powers[id][1]}, locked: ${earnedFrom[id]}`;
     return (views?: AbilityView[]) => {
       let ability: AbilityView | undefined;
       if (views) for (const v of views) if (v.id === id) ability = v;
