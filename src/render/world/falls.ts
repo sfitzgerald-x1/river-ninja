@@ -85,8 +85,12 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[],terr
         points.push(x+dir.x*d,y,z+dir.z*d);
         coords.push(u,Math.min(1,(lip.y-y)/(lip.y-poolY)));
       };
-      row(0,lip.y);row(.035,head);row(shelfDepth+.035,toe);
-      row(shelfDepth+.05,Math.min(poolY-.34,toe-.1));
+      // At the banks carry the outer strands to the submerged toe's
+      // full reach. Otherwise a turning pool can miss the sheet just
+      // above the last row even though the submerged edge is covered.
+      const landing=shelfDepth+.05;
+      row(0,lip.y);row(.035,head);row(landing-.015*bank,toe);
+      row(landing,Math.min(poolY-.34,toe-.1));
     } else if(flight) {
       // Roll off the round approach onto a straight crest, then launch
       // horizontally: constant XZ velocity, quadratic descent. Submerge
