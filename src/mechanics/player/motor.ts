@@ -714,6 +714,9 @@ export class Motor implements MotorView {
 
   /** Enter hitstun with a knockback impulse (`heavy` → PLAYER.hitstunHeavy). */
   hurt(knockback: Vec3, heavy: boolean): void {
+    // M-ABORT: a hit during an unfinished RAISED mantle first rolls back to the approach / hang pose — the half-climbed
+    // lift is never gifted to the knockback (main: 70 of 171 hit timings / angles topped a 7.5 m wall from the floor)
+    if (this.raisedMantle()) this.abortMantle(true);
     this.vel.x = knockback.x;
     this.vel.y = knockback.y;
     this.vel.z = knockback.z;
@@ -2211,8 +2214,11 @@ export class Motor implements MotorView {
     const s = (this.vaulting ? t : smoothstep(0, 1, t)) * this.mantleCum[this.mantleCum.length - 1];
     const p = this.pathAt(s);
     const prev = { ...this.pos };
-    if (!this.ctx.physics.isFree(this.bounds(this.mantleH, p))) return this.abortMantle(); // a (dynamic) solid moved in
-    if (this.inHazard(this.bounds(this.mantleH, p))) return this.abortMantle(); // (re-checked: never mantle into a hazard)
+    // M-ABORT: a blocked intermediate sample of a RAISED mantle rolls back to the approach side too (a gate / shutter
+    // closing over the route kept him at the half-climbed height: an 8.2 m gate topped from it)
+    const raisedNow = this.raisedMantle();
+    if (!this.ctx.physics.isFree(this.bounds(this.mantleH, p))) return this.abortMantle(raisedNow); // a (dynamic) solid moved in
+    if (this.inHazard(this.bounds(this.mantleH, p))) return this.abortMantle(raisedNow); // (re-checked: never mantle into a hazard)
     // (D1) the landing's support must still be there: a platform that vanished mid-move gives no rise
     if (this.supportUnder(to) === null) return this.abortMantle(true); // (back to the approach side: no rise from it)
     this.mantleS = s;
@@ -2225,6 +2231,12 @@ export class Motor implements MotorView {
     this.vel.y = (this.pos.y - prev.y) / dt;
     this.vel.z = (this.pos.z - prev.z) / dt;
     this.grounded = false;
+  }
+
+  /** M-ABORT: an unfinished mantle (not a vault) whose landing is more than 0.3 m above its start. */
+  private raisedMantle(): boolean {
+    const path = this.mantlePath;
+    return this.mode === 'mantle' && !this.vaulting && path.length > 1 && path[path.length - 1].y > path[0].y + 0.3;
   }
 
   /** The path got blocked mid-move: back to the last free pose, drop the route, resume air physics. */
