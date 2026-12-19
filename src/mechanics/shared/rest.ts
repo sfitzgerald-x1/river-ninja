@@ -36,6 +36,9 @@ export const SLEEP_BODY_CLEARANCE = 2.5;
 /** Centre-to-centre distance in plan (m) under which two bodies may be OVERLAPPING (two body radii with room to spare): separation is still pushing them apart, so even a neighbour at rest keeps a sleeper awake. */
 export const SLEEP_OVERLAP = 0.8;
 
+/** Added to the sum of two bodies' radii when testing whether neighbours at rest still overlap (m). */
+export const SLEEP_OVERLAP_MARGIN = 0.05;
+
 /**
  * True while any OTHER living body — of any group or faction — that is NOT ITSELF AT REST (memberAtRest) is within
  * SLEEP_BODY_CLEARANCE of `self` in plan and within 3 m in height: body separation would move a sleeper it touches
@@ -57,7 +60,16 @@ export function bodyNearby(ctx: SimContext, self: Actor): boolean {
     if (dx * dx + dz * dz > R2) continue;
     const dy = a.pos.y - self.pos.y;
     if (dy > 3 || dy < -3) continue;
-    if (dx * dx + dz * dz > SLEEP_OVERLAP * SLEEP_OVERLAP && memberAtRest(a)) continue;
+    const d2 = dx * dx + dz * dz;
+    if (d2 > SLEEP_OVERLAP * SLEEP_OVERLAP && memberAtRest(a)) {
+      // a neighbour at rest only counts while the two bodies still OVERLAP (separation's cylinders: half the body box
+      // width each): measured on the pair's real radii, since two heavies (0.5 + 0.5) overlap beyond SLEEP_OVERLAP
+      // (reviewed: spawned 0.9 m apart they slept at 0.994 m while the full-rate pair kept separating)
+      const sb = self.bounds();
+      const ob = a.bounds();
+      const reach = (sb.max.x - sb.min.x) / 2 + (ob.max.x - ob.min.x) / 2 + SLEEP_OVERLAP_MARGIN;
+      if (d2 > reach * reach) continue;
+    }
     return true;
   }
   return false;
