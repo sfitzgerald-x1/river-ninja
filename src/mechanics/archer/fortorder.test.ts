@@ -7,6 +7,7 @@
 import { describe,expect,it } from 'vitest';
 import { FIXED_DT, type Action, type SimContext } from '../../core/contract';
 import { ARCHER_AI } from './archer';
+import { ARCHER } from '../shared/tuning';
 import { box3,type Vec3 } from '../../core/math';
 import { makeBanditKing,type KingState } from '../bandit';
 import { deliverHit,makeHit } from '../shared/damage';
@@ -14,7 +15,7 @@ import { arena,archerSpawn,at,flatLevel,solid,factory } from './testkit';
 const F=15, watch=[at(0,1.2,0)], defaults=[at(13.5,10,-12.5),at(-19.5,6,0),at(11.5,7.5,12.5)];
 type King=ReturnType<typeof makeBanditKing>;
 type KingCtl={decideIn:number;setState(s:KingState,n:number):void;disengage(ctx:SimContext):void};
-type ArcherCtl={seen:boolean;lastKnown:Vec3|null;sinceSeen:number;flourish:number;shot:string;returning:boolean;wantYaw:number;lastCtx:SimContext};
+type ArcherCtl={shotT:number;seen:boolean;lastKnown:Vec3|null;sinceSeen:number;flourish:number;shot:string;returning:boolean;wantYaw:number;lastCtx:SimContext};
 function prep(o:{posts?:Vec3[];start?:Vec3;bossAt?:Vec3;startEngaged?:boolean;initialStep?:boolean;engaged?:boolean;forts?:(number|undefined)[];groups?:number[];face?:number[];extra?:ReturnType<typeof solid>[];narrowThird?:boolean;noWatch?:boolean;activation?:boolean}={}){
  const posts=o.posts??defaults,home={...(o.bossAt??at(0,0,27))};
  const solids=posts.flatMap((p,i)=>{const r=o.narrowThird&&i===2?.4:1.5;return p.y>0?[solid(box3(p.x-r,0,p.z-r,p.x+r,p.y,p.z+r))]:[];});
@@ -264,5 +265,62 @@ describe('the review\'s fourth read', () => {
     for (let i = 0; i < 50; i++) step();
     expect(king.engaged).toBe(true);
     expect(a.alive()).toBe(false);
+  });
+});
+
+describe('the review\'s fifth read', () => {
+  // the draws under way, each due on the tick after he engages (they started before the fight: no fort limit then)
+  for (const n of [2, 3])
+    for (const order of ['first', 'last'] as const)
+      it(`(1) ${n} draws due on the tick after he engages (the King updates ${order}): at most one is loosed, and no two inside a gap`, () => {
+        const { w, king, step, engage } = prep({ engaged: false, posts: defaults.slice(0, n) });
+        if (order === 'last') {
+          w.sim.actors.splice(w.sim.actors.indexOf(king), 1);
+          w.sim.add(king);
+        }
+        w.alertAll();
+        const due = () => w.archers.filter((a) => a.debug().shot === 'draw' && priv(a).shotT >= ARCHER.drawTelegraph - FIXED_DT - 1e-9).length;
+        runTo(() => due() >= 2, () => step(), 3);
+        expect(w.releases()).toHaveLength(0);
+        engage();
+        step();
+        const first = w.releases().length;
+        for (let i = 0; i < 600; i++) step(waver(i)); // 10 s
+        const ts = w.releases().map((e) => e.time);
+        const gaps = ts.slice(1).map((t, k) => t - ts[k]);
+        console.log(`[edge-release] ${n} due, King ${order}: ${first} loosed on the edge tick; then gaps ${gaps.map((g) => g.toFixed(2)).join(' ')}; volley aborts ${w.archers.map((a) => a.aborts.volley).join('/')}`);
+        expect(first).toBeLessThanOrEqual(1);
+        if (gaps.length) expect(Math.min(...gaps)).toBeGreaterThanOrEqual(ARCHER_AI.fortVolleyGap - 1e-6);
+      });
+  it('(2) a fort whose posts never registered before he engaged: a blind post added mid-fight is alerted WITHOUT the player\'s live position', () => {
+    const { w, king, step, engage } = prep({ engaged: false, posts: [], extra: ring() });
+    const a = factory(archerSpawn(700, at(-19.5, 0, 0), Math.PI / 2, { fortId: F, groupId: 700, watch: [...watch] }), w.sim.level, { shuriken: w.kit.shuriken });
+    engage();
+    for (let i = 0; i < 20; i++) step(at(1.3, 0, 0.6), ['sneak']);
+    expect(king.engaged).toBe(true);
+    w.sim.add(a);
+    step(undefined, ['sneak']);
+    const st = a as unknown as ArcherCtl;
+    expect(st.seen).toBe(false);
+    expect(a.awareness()).toBe('alert');
+    const k = st.lastKnown;
+    expect(k === null || Math.hypot(k.x - 1.3, k.z - 0.6) > 1).toBe(true); // never the hidden player's live position
+  });
+  it('(1, minor) a culled draw returning during a hold is aborted as \'volley\' (no longer the fort\'s), not \'hold\'', () => {
+    const { w, king, step, ctl } = prep();
+    w.alertAll();
+    runTo(() => drawers(w).length === 1, () => step());
+    const [id] = drawers(w);
+    const off = w.archers.find((x) => x.id === id)!;
+    const i = w.sim.actors.indexOf(off);
+    w.sim.actors.splice(i, 1);
+    step();
+    ctl.setState('stun', 6);
+    expect(king.holdsAllies()).toBe(true);
+    w.sim.actors.splice(i, 0, off);
+    step();
+    expect(off.aborts.volley).toBe(1);
+    expect(off.aborts.hold).toBe(0);
+    expect(w.releases()).toHaveLength(0);
   });
 });
