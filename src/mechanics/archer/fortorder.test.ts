@@ -8,6 +8,7 @@ import { describe,expect,it } from 'vitest';
 import { FIXED_DT, type Action, type SimContext } from '../../core/contract';
 import { ARCHER_AI } from './archer';
 import { ARCHER } from '../shared/tuning';
+import { KING_TEST } from '../bandit/king';
 import { box3,type Vec3 } from '../../core/math';
 import { makeBanditKing,type KingState } from '../bandit';
 import { deliverHit,makeHit } from '../shared/damage';
@@ -322,5 +323,57 @@ describe('the review\'s fifth read', () => {
     expect(off.aborts.volley).toBe(1);
     expect(off.aborts.hold).toBe(0);
     expect(w.releases()).toHaveLength(0);
+  });
+});
+
+describe('the review\'s sixth read: the gap is the fort\'s, not one engagement\'s', () => {
+  const keepAlive = (w: W) => {
+    (w.player as unknown as { health: { invuln: number } }).health.invuln = 90;
+  };
+  it.each(['reset', 'legacy leash'] as const)('rapid %s and re-engage, twice: no two arrows loosed while he is engaged closer than the gap', (mode) => {
+    const was = KING_TEST.legacyCamp;
+    try {
+      KING_TEST.legacyCamp = mode === 'legacy leash';
+      const { w, king, step, engage, ctl } = prep({ bossAt: at(0, 0, 21) });
+      keepAlive(w);
+      w.alertAll();
+      const engagedArrows: number[] = [];
+      w.sim.events.on('throw', (e) => {
+        if (e.kind === 'arrow' && king.engaged) engagedArrows.push(w.sim.time);
+      });
+      let i = 0;
+      const tick = () => step(waver(i++));
+      runTo(() => engagedArrows.length === 1, tick, 6);
+      for (let cycle = 0; cycle < 2; cycle++) {
+        if (mode === 'legacy leash') step(at(0, 0, -30), ['sneak']);
+        else ctl.disengage(w.ctx());
+        expect(king.engaged).toBe(false);
+        Object.assign(w.player.pos, waver(i));
+        engage();
+        for (let j = 0; j < 180; j++) tick(); // 3 s
+      }
+      for (let j = 0; j < 600; j++) tick(); // 10 s more, engaged
+      const gaps = engagedArrows.slice(1).map((t, k) => t - engagedArrows[k]);
+      console.log(`[rapid] ${mode}: engaged arrows at ${engagedArrows.map((t) => t.toFixed(2)).join(' ')}; gaps ${gaps.map((g) => g.toFixed(2)).join(' ')}`);
+      expect(engagedArrows.length).toBeGreaterThan(1);
+      expect(Math.min(...gaps)).toBeGreaterThanOrEqual(ARCHER_AI.fortVolleyGap - 1e-6);
+    } finally {
+      KING_TEST.legacyCamp = was;
+    }
+  });
+  it('the first arrow of a first engagement is not delayed by arrows loosed before he ever engaged (unengaged releases do not count)', () => {
+    const { w, king, step, engage } = prep({ engaged: false, bossAt: at(0, 0, 21) });
+    keepAlive(w);
+    w.alertAll();
+    let i = 0;
+    runTo(() => w.releases().length >= 1, () => step(waver(i++)), 6); // free, as on main
+    expect(king.engaged).toBe(false);
+    const lastFree = w.releases().at(-1)!.time;
+    engage();
+    const t0 = w.sim.time;
+    runTo(() => w.events('enemyTelegraph', (p) => p.kind === 'shoot').some((e) => e.time >= t0), () => step(waver(i++)), 6);
+    const first = w.events('enemyTelegraph', (p) => p.kind === 'shoot').find((e) => e.time >= t0)!;
+    console.log(`[first] last free release ${lastFree.toFixed(2)}, engaged ${t0.toFixed(2)}, first engaged draw ${first.time.toFixed(2)}`);
+    expect(first.time - lastFree).toBeLessThan(ARCHER_AI.fortVolleyGap);
   });
 });
