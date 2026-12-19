@@ -69,7 +69,7 @@ export abstract class Architecture {
     this.add(band,color,0,y,z,1,1,1); band.dispose();
   }
 
-  protected roof(y:number,w:number,d:number,h:number,trim:string) {
+  protected roof(y:number,w:number,d:number,h:number,trim:string,skirt=false) {
     const start=this.indices.length;
     const lip=Math.min(.21,h*.125);
     const skin=hip(w,d,h,0,1);
@@ -96,6 +96,7 @@ export abstract class Architecture {
       }
     }
     this.yaw=yaw;
+    if(skirt) return; // the upper gallery replaces the ridge
     const rw=Math.max(.24,(w-d)*.98);
     this.capBox(ink,0,y+h,0,rw+.57,lip*1.55,.39);
     this.box(trim,0,y+h+lip*.8,0,rw+.71,lip*.26,.24);
@@ -318,8 +319,127 @@ export abstract class Architecture {
     this.recordRoof(start);
   }
 
+  // A row of roll tiles follows the same fourth-power kick as the hip.
+  // Keep the narrow ribs in the welded cell, not separate roof instances.
+  private tiledHip(y:number,w:number,d:number,rise:number,trim:string,skirt=false) {
+    this.roof(y,w,d,rise,trim,skirt);
+    const yaw=this.yaw, ridge=(w-d)*.49;
+    const xyz:number[]=[],idx:number[]=[];
+    for(let face=0;face<4;face++) {
+      this.yaw=yaw+face*Math.PI/2;
+      const end=face%2,half=(end?d:w)/2,depth=(end?w:d)/2;
+      const n=Math.ceil(half/.32);
+      xyz.length=idx.length=0;
+      for(let j=-n;j<=n;j++) {
+        const x=j*half/n,run=Math.min(1,(half-Math.abs(x))/(half-(end?0:ridge)));
+        if(run<.05) continue;
+        const base=xyz.length/3;
+        for(let k=0;k<=7;k++) {
+          const v=run*k/7,span=half*(1-v)+(end?0:ridge*v),u=span>0?x/span:0;
+          const z=depth*(1-v)+(end?ridge*v:0),cy=y+rise*(v*(.34+.66*v)+.23*u**4*(1-v)**2);
+          xyz.push(x-.055,cy-.014,z,x,cy+.061,z,x+.055,cy-.014,z);
+          if(k) for(let t=0;t<2;t++) {
+            const a=base+k*3+t;
+            idx.push(a-3,a-2,a,a,a-2,a+1);
+          }
+        }
+        this.add(bead,'#708696',x,y+rise*.23*(x/half)**4-.014,depth+.035,.15,.15,.115);
+      }
+      const ribs=new T.BufferGeometry();
+      ribs.setAttribute('position',new T.Float32BufferAttribute(xyz,3));ribs.setIndex(idx);
+      this.add(ribs,'#516276',0,0,0,1,1,1);ribs.dispose();
+    }
+    this.yaw=yaw;
+    if(skirt) return;
+    // Onigawara: flared cheek tiles, raised brow and a glazed round boss.
+    for(const side of [-1,1]) {
+      const x=(ridge+.52)*side;
+      this.add(bead,slate,x,y+rise+.19,0,.49,.85,.78);
+      this.add(bead,trim,x+side*.21,y+rise+.18,0,.12,.32,.32);
+      for(const z of [-1,1]) this.add(point,ink,x+side*.09,y+rise+.59,z*.2,.28,.48,.28,-side*.37);
+    }
+  }
+
+  /** One lintel owns both continuous roofs. The post pair still owns the
+   * full-height cheeks up to the containment line, including the shorter
+   * closed court. No ornament below the tie beam spills into the swing. */
+  private entrance(s:Solid,w:number,h:number,d:number,r:Rng) {
+    const beam='#2e3746',pine='#495766',silver='#a1bbcb',plaster='#cad3cf',bronze='#557778';
+    const z=d/2;
+    if(s.tag==='gatehouse') {
+      const base=h*.24;
+      this.box(ink,0,base*.5,0,w,base,d-.03);
+      const n=Math.ceil(base/.58),rise=base/n;
+      for(let i=0;i<n;i++) {
+        const split=(i%2?.22:-.22)*w;
+        for(const side of [-1,1]) {
+          const width=w/2-side*split;
+          this.box(r.pick([stone,'#747879','#737876']),side*(w-width)/2,(i+.5)*rise,0,width-.012,rise-.016,d+.034);
+        }
+        for(const side of [-1,1]) if(r.next()<.7) {
+          for(let k=0;k<4;k++) this.add(bead,'#738051',split+r.range(-.24,.24),(i+1)*rise+r.range(-.06,.03),
+            side*(z+.024),r.range(.18,.44),r.range(.09,.21),.089,r.range(-.4,.4));
+        }
+      }
+      this.box(slate,0,base,0,w-.022,.19,d+.08);
+      this.box(plaster,0,(h+base)/2,0,w-.7,h-base-.06,d-.09);
+      for(const side of [-1,1]) {
+        const x=side*(w/2-.19);
+        this.box(beam,x,(h+base)/2,0,.38,h-base,d+.07);
+        // Paired iron hinge straps with domed rivets on both returns.
+        for(const y of [base+.25,base+1.04]) {
+          this.box(ink,x,y,0,.368,.18,d+.125);
+          for(const face of [-1,1]) {
+            this.add(bead,silver,x,y,face*(z+.069),.087,.087,.066);
+            this.add(round,bronze,x+side*.102,y,face*(z+.079),.109,.317,.109);
+          }
+        }
+      }
+      return;
+    }
+    const width=w+4, eave=h-Math.min(2.55,h*.32);
+    this.box(beam,0,h/2+.1,0,w,h-.2,d-.042);
+    this.box(ink,0,.22,0,width+.32,.44,d+.26);
+    // Stone sill along the outer reveal, clear of the moving leaves.
+    this.box('#626e75',0,-4.035,-z+.116,w-.024,.094,.22);
+    for(const face of [-1,1]) {
+      const f=face*z;
+      this.box(pine,0,.31,f+face*.17,width+.68,.24,.24);
+      this.box(silver,0,.19,f+face*.28,width+.71,.041,.056);
+      this.box(plaster,0,eave/2+.5,f+face*.063,width-.16,eave-1,.086);
+      for(let i=-2;i<=2;i++) this.box(beam,i*(width-.35)/4,eave/2+.46,f+face*.17,.23,eave-.63,.28);
+      for(let i=-1;i<=1;i+=2) {
+        // Deep latticed bays and unbroken outer fields of lime plaster.
+        const x=i*width*.12;
+        this.box(ink,x,eave*.62,f+face*.114,width*.2,eave*.39,.072);
+        for(let k=-3;k<=3;k++) this.box(pine,x+k*.207,eave*.62,f+face*.162,.067,eave*.4,.081);
+        this.pendant(i*(w/2+.83),.82,face*(z+.82),1.12,'#93cbed');
+        for(const a of [1.82,3.55]) {
+          this.box(beam,i*a,eave-.32,face*(z+.54),.33,.27,1.43);
+          this.box(pine,i*a,eave+.18,face*(z+1.01),.215,.79,.24);
+          this.box(pine,i*a,eave-.52,face*(z+.59),.72,.16,.57);
+          this.box(silver,i*a,eave-.36,face*(z+1.27),.19,.17,.078);
+        }
+      }
+      for(const y of [eave*.42,eave*.831,eave-.2]) this.box(beam,0,y,face*(z+.218),width+.16,.14,.19);
+      // A silver moon crest pinned through the lintel, visible from the stair.
+      this.box(ink,0,.45,face*(z+.35),.61,.61,.11,Math.PI/4);
+      this.add(knocker,silver,0,.45,face*(z+.408),.56,.56,.26);
+      this.add(bead,bronze,0,.45,face*(z+.425),.28,.28,.082);
+    }
+    this.tiledHip(.94,width+3.16,d+2.85,1.19,silver,true);
+    this.tiledHip(eave,width+5.77,d+4.54,h-eave+.99,silver);
+  }
+
   protected landmark(s:Solid,w:number,h:number,d:number) {
     const r=new Rng(s.id);
+    // Shared arena entrances are two stone jambs and a lintel, not the
+    // timber gallery below. No knocker or eave may enter a leaf's sweep.
+    if(s.material==='stone' && (s.tag==='gatehouse'||s.tag==='gatehouse-lintel')) {
+      if(d>w) this.yaw=Math.PI/2;
+      this.entrance(s,Math.max(w,d),h,Math.min(w,d),r);
+      return true;
+    }
     switch(s.tag) {
       case 'seal-post': this.sealPost(w,h,d); break;
       case 'seal-lintel': this.sealRoof(w,h,d); break;

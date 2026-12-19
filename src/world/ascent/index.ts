@@ -5,3 +5,4 @@ export { STEP_RISE, TEMPLE_GATE, TORII, toriiScale } from './kit';
 export { ascentRivers, CHANNEL, GRID as ASCENT_GRID, inCorridor, placeholderRelief, RIVER_DEPTH } from './relief';
 export { ASCENT_ROUTE, ascentRoute, checkAscentRoute } from './route';
 export { ASCENT_BUDGET, ascentSealProblems, floodWalk, KICK_REQUIRED, validateAscent, WATCH } from './validate';
+export { buildJourney, JOURNEY_CUT, JOURNEY_NAME, JOURNEY_PARTS } from './journey';

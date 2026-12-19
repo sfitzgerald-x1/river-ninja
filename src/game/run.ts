@@ -269,6 +269,8 @@ export function levelLink(base: string, q: URLSearchParams): string {
   }
   url.searchParams.delete('level');
   url.searchParams.delete('seed');
+  // (a journey run's link loads the journey: the reader plays the same level)
+  if (q.get('level') === 'journey') url.searchParams.set('level', 'journey');
   const seed = Math.floor(Number(q.get('seed') ?? 1));
   if (Number.isFinite(seed) && seed > 1) url.searchParams.set('seed', String(seed));
   return url.toString();
