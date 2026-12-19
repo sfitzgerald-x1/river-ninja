@@ -45,9 +45,11 @@ function boot(level: Level) {
 
 describe('resume shrines on the real ascent (seed 1)', () => {
   let level: Level;
+  // Building the whole ascent takes several seconds and far longer on a loaded CI runner (it timed out at the 10 s
+  // default hook limit on PR #271's run); give the build its own generous limit.
   beforeAll(() => {
     level = buildAscent(1);
-  });
+  }, 120_000);
 
   it('has the four shrines in route order, each a valid resume pose outside every arena', () => {
     const s = shrinesOf(level);
