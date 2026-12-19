@@ -339,3 +339,94 @@ describe('NOTREE re-review (2): the landing after a top reports his real fall, a
       expect(Math.abs(impacts[1] - impacts[0]) / impacts[0], `no trunk ${impacts[0].toFixed(2)}, trunk ${impacts[1].toFixed(2)}`).toBeLessThanOrEqual(0.05);
     });
 });
+
+// ------------------------------------------------------------------- the re-review of bdb8ca9 (Opus, R7b / R9)
+describe('NOTREE re-review 2 (1): no wall state starts off a top — a slot, holding toward its side wall', () => {
+  const col = (id: number, x: number, z: number): Solid => ({ id, box: box3(x - 0.25, 0, z - 0.25, x + 0.25, 1.8, z + 0.25), material: 'wood', shape: 'cylinder', tag: 'trunk' }) as Solid;
+  const W = (id: number, b: ReturnType<typeof box3>): Solid => ({ id, box: b, material: 'stone' }) as Solid;
+  const IN = {
+    left: ['left'],
+    leftFwd: ['left', 'forward'],
+    leftBack: ['left', 'back'],
+    right: ['right'],
+    rightFwd: ['right', 'forward'],
+    rightBack: ['right', 'back'],
+    idle: [],
+    fwd: ['forward'],
+    back: ['back'],
+  } as const;
+  const slots = {
+    'a 1 m slot': (half: number) => [col(1, 0, 0), W(10, box3(-3, 0, -8, -half, 6, 8)), W(11, box3(half, 0, -8, 3, 6, 8))],
+    'a 1 m slot closed at one end': (half: number) => [col(1, 0, 0), W(10, box3(-3, 0, -8, -half, 6, 8)), W(11, box3(half, 0, -8, 3, 6, 8)), W(12, box3(-3, 0, 0.6, 3, 6, 3))],
+  };
+  for (const width of [0.8, 1.0])
+    for (const [name, make] of Object.entries(slots))
+      it(`${name.replace('1 m', `${width} m`)}: off the top within 0.5 s under every input, never a wall state on it`, () => {
+        for (const [how, keys] of Object.entries(IN)) {
+          const r = rig({ x: 0, y: 2.3, z: 0 }, { yaw: 0, settle: 0, level: flatLevel(make(width / 2)) } as never);
+          let landed = -1;
+          let off = -1;
+          let attached = 0;
+          for (let t = 0; t < 240; t++) {
+            r.step({ yaw: 0, down: [...keys] });
+            if (landed < 0 && Math.abs(r.p.pos.y - 1.8) < 0.03) landed = t;
+            if (landed >= 0 && off < 0 && r.p.pos.y < 1.5) off = t;
+            // (while ON the top: after the landing tick, feet at the top — a slide down the slot wall before reaching the top or
+            //  after his footprint is clear of it is allowed: that is the predicate's own definition)
+            // (his square footprint over the round top: the square-to-circle distance)
+            const over = Math.hypot(Math.max(Math.abs(r.p.pos.x) - 0.35, 0), Math.max(Math.abs(r.p.pos.z) - 0.35, 0)) < 0.25;
+            if (landed >= 0 && t > landed && r.p.pos.y > 1.75 && over && ['wallSlide', 'wallRun', 'climb', 'ledgeHang', 'mantle'].includes(r.p.body.mode)) attached++;
+            expect(r.sim.physics.isFree(r.p.bounds()), how).toBe(true);
+          }
+          expect(landed, how).toBeGreaterThanOrEqual(0);
+          expect(off, how).toBeGreaterThanOrEqual(0);
+          expect(off - landed, how).toBeLessThanOrEqual(30);
+          expect(attached, how).toBe(0);
+        }
+      });
+  it('a wall run that legitimately starts from the ground beside a trunk still starts', () => {
+    const wall = W(20, box3(1, 0, -4, 1.4, 6, 30));
+    const r = rig({ x: 0.3, y: 0, z: -2 }, { yaw: 0, level: flatLevel([wall, col(21, -0.6, 2)]) });
+    let ran = false;
+    for (let i = 0; i < 90; i++) {
+      const press = i === 30;
+      r.step({ yaw: 0.6, down: ['forward', 'sprint', ...(press ? (['jump'] as const) : [])], pressed: press ? ['jump'] : [] });
+      ran ||= r.p.body.mode === 'wallRun';
+    }
+    expect(ran).toBe(true);
+  });
+});
+
+describe('NOTREE re-review 2 (2): a dead body between symmetric obstacles commits to an exit', () => {
+  const col = (id: number, x: number, z: number): Solid => ({ id, box: box3(x - 0.25, 0, z - 0.25, x + 0.25, 1.8, z + 0.25), material: 'wood', shape: 'cylinder', tag: 'trunk' }) as Solid;
+  const rings = {
+    ring4: [col(1, 0, 0), col(2, 0.85, 0), col(3, -0.85, 0), col(4, 0, 0.85), col(5, 0, -0.85)],
+    ring8: [col(1, 0, 0), ...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => col(2 + k, Math.sin((k * Math.PI) / 4) * 0.85, Math.cos((k * Math.PI) / 4) * 0.85))],
+  };
+  for (const [name, solids] of Object.entries(rings))
+    for (const how of ['dead', 'idle'] as const)
+      it(`${name}, ${how}: off the tops within 0.5 s with ≤ 4 speed reversals`, () => {
+        const r = rig({ x: 0, y: 2.3, z: 0 }, { yaw: 0, settle: 0, level: flatLevel(solids) } as never);
+        (r.p as unknown as { autoRespawn: boolean }).autoRespawn = false;
+        if (how === 'dead')
+          r.p.receiveHit({ attackerId: 66, kind: 'enemySlash', damage: 99, knockback: { x: 0, y: 0, z: 0 }, pos: { ...r.p.pos }, heavy: false }, r.sim.context(inp({}), 1 / 60));
+        let landed = -1;
+        let off = -1;
+        let flips = 0;
+        let prev: { x: number; z: number } | null = null;
+        for (let t = 0; t < 240; t++) {
+          r.step({ yaw: 0 });
+          if (landed < 0 && Math.abs(r.p.pos.y - 1.8) < 0.03) landed = t;
+          if (landed >= 0 && off < 0 && r.p.pos.y < 1.5) off = t;
+          if (landed >= 0 && off < 0) {
+            const v = { x: r.p.vel.x, z: r.p.vel.z };
+            if (prev && prev.x * v.x + prev.z * v.z < -0.01) flips++;
+            prev = v;
+          }
+        }
+        expect(landed).toBeGreaterThanOrEqual(0);
+        expect(off).toBeGreaterThanOrEqual(0);
+        expect(off - landed).toBeLessThanOrEqual(30);
+        expect(flips).toBeLessThanOrEqual(4);
+      });
+});

@@ -194,6 +194,9 @@ export const LOCAL = {
   treeDebtRate: 9,
   /** NOTREE: the sample spacing (m) of a top exit's swept path — thinner than any wall that could hide between samples. */
   topExitStep: 0.1,
+  /** NOTREE: seconds a chosen top-exit bearing is kept while its path stays clear (no flipping between symmetric
+   *  obstacles). */
+  topExitCommit: 0.25,
   stemDeadCentre: 0.08,
   stemKeep: 0.97,
   /** …a dead-centre hit slips past at this share of speed (a bump, not a stop). */
@@ -454,6 +457,12 @@ export class Motor implements MotorView {
    *  fall from that height, never what the top's hold and payback made of it). */
   private airTopY = 0;
   private touchedTop = false;
+  /** NOTREE: on an un-standable top until clear of every top or grounded on real ground (see onTopExit). */
+  private topExitActive = false;
+  /** NOTREE: the committed exit bearing (kept ≥ topExitCommit s while its swept path stays clear), its reach, its time. */
+  private topExitDir: { x: number; z: number } | null = null;
+  private topExitL = 1;
+  private topExitAt = -Infinity;
   /** Directive one-shots queued during a scripted move (mantle / vault / air dash), applied on its exit. */
   private queuedVelXZ: { x: number; z: number } | null = null;
   private queuedVelY: number | undefined = undefined;
@@ -743,6 +752,8 @@ export class Motor implements MotorView {
     this.topDebt = 0;
     this.airTopY = pos.y;
     this.touchedTop = false;
+    this.topExitActive = false;
+    this.topExitDir = null;
     this.clearQueued();
     this.skimming = false;
     this.skimSpent = false;
@@ -2865,6 +2876,7 @@ export class Motor implements MotorView {
    * Every airborne vertical run goes through 'up' (review B2.3).
    */
   private startWallRun(n: Vec3, solid: Solid, vin: Vec3, kind: 'ground' | 'along' | 'up' = 'ground'): void {
+    if (this.onTopExit()) return; // (NOTREE: no wall state starts off an un-standable top)
     const speed = lenXZ(vin);
     const into = Math.max(0, -dotXZ(vin, n));
     const tan = { x: vin.x + n.x * into, y: 0, z: vin.z + n.z * into };
@@ -2921,6 +2933,7 @@ export class Motor implements MotorView {
 
   /** CLING: stuck to the wall, sliding down ≤ clingSlide for clingTime, then an ordinary wall slide (mode wallSlide). */
   private startCling(n: Vec3, solid: Solid): void {
+    if (this.onTopExit()) return; // (NOTREE: no wall state starts off an un-standable top)
     this.enterWallSlide(n, solid);
     this.runUpEligible = false;
     this.lockT = 0;
@@ -3068,6 +3081,7 @@ export class Motor implements MotorView {
   }
 
   private enterWallSlide(n: Vec3, solid: Solid | null): void {
+    if (this.onTopExit()) return; // (NOTREE: no wall state starts off an un-standable top)
     this.attachN = { ...n };
     this.attachSolid = solid;
     this.stickT = MOVE.wallStick;
@@ -3079,6 +3093,7 @@ export class Motor implements MotorView {
   }
 
   private enterClimb(n: Vec3, solid: Solid | null): void {
+    if (this.onTopExit()) return; // (NOTREE: no wall state starts off an un-standable top)
     if (solid && solid.shape !== 'cylinder') this.centreOnNarrow(n, solid);
     this.attachN = { ...n };
     if (solid?.shape === 'cylinder') this.snugToCylinder(solid); // round trunk: face its axis, radial normal
@@ -3148,6 +3163,39 @@ export class Motor implements MotorView {
   }
 
   /**
+   * NOTREE / WARD — THE TOP-EXIT PREDICATE: true from the moment he is on an un-standable top (a trunk or ward) until he
+   * is clear of it (his footprint no longer over ANY such top) or grounded on real ground. While it holds, NO
+   * wall-attached state can START — wall run, cling, wall slide, climb, climb zone, ledge hang, mantle — whatever the
+   * input: every such entry checks it (startWallRun, startCling, enterWallSlide, enterClimb, enterClimbZone, tryHang,
+   * tryMantle; a new wall state must check it too). The top exit owns his horizontal motion for those ticks.
+   */
+  private onTopExit(): boolean {
+    return this.topExitActive;
+  }
+
+  /** NOTREE: is his (square) footprint over a trunk / ward top whose surface is within 0.5 m under his feet? Exact: a
+   *  round trunk by the square-to-circle distance, a box by overlap. */
+  private overAnyTop(): boolean {
+    const R = BODY_R;
+    const p = this.pos;
+    const fp: Box3 = { min: { x: p.x - R, y: p.y - 0.5, z: p.z - R }, max: { x: p.x + R, y: p.y + 0.05, z: p.z + R } };
+    for (const s of this.ctx.physics.querySolids(fp)) {
+      if (!noParkour(s)) continue;
+      const b = s.box;
+      if (b.max.y < p.y - 0.5 || b.max.y > p.y + 0.05) continue;
+      if (b.max.x <= p.x - R || b.min.x >= p.x + R || b.max.z <= p.z - R || b.min.z >= p.z + R) continue;
+      if (s.shape !== 'cylinder') return true;
+      const cx = (b.min.x + b.max.x) / 2;
+      const cz = (b.min.z + b.max.z) / 2;
+      const rad = Math.min(b.max.x - b.min.x, b.max.z - b.min.z) / 2;
+      const dx = Math.max(Math.abs(p.x - cx) - R, 0);
+      const dz = Math.max(Math.abs(p.z - cz) - R, 0);
+      if (Math.hypot(dx, dz) < rad) return true;
+    }
+    return false;
+  }
+
+  /**
    * NOTREE: the direction to shed a body off a trunk top. A direction is CLEAR when the WHOLE PATH is free — the box his
    * standing footprint sweeps from each sample to the next, samples ≤ 0.1 m apart (a wall thinner than the step cannot
    * hide between two of them; the same construction as shared kinematics' exitBadness) — out to 1 m (footing or free fall
@@ -3169,7 +3217,7 @@ export class Motor implements MotorView {
     const y0 = Math.max(y, top.box.max.y) + 0.01; // (the swept box clears the top he stands on)
     const rs = BODY_R - 0.01;
     const sweep: Box3 = { min: { x: 0, y: y0, z: 0 }, max: { x: 0, y: y0 + STAND_HEIGHT, z: 0 } };
-    const fits = (x: number, z: number) => {
+    const pathFree = (x: number, z: number) => {
       const L = Math.hypot(x - this.pos.x, z - this.pos.z);
       const n = Math.max(1, Math.ceil(L / LOCAL.topExitStep));
       let px = this.pos.x;
@@ -3185,11 +3233,23 @@ export class Motor implements MotorView {
         px = qx;
         pz = qz;
       }
-      return !onTop(x, z);
+      return true;
     };
+    const fits = (x: number, z: number) => pathFree(x, z) && !onTop(x, z);
     const clear = (dx: number, dz: number) => fits(this.pos.x + dx, this.pos.z + dz);
+    // (a bearing chosen within topExitCommit s is kept while its swept path stays clear — a body between symmetric
+    //  obstacles does not flip each tick)
+    const keep = this.topExitDir;
+    if (keep && this.time - this.topExitAt < LOCAL.topExitCommit && pathFree(this.pos.x + keep.x * this.topExitL, this.pos.z + keep.z * this.topExitL))
+      return keep;
+    const pick = (d: { x: number; z: number }, L = 1) => {
+      if (!keep || keep.x * d.x + keep.z * d.z < 0.999) this.topExitAt = this.time;
+      this.topExitDir = d;
+      this.topExitL = L;
+      return d;
+    };
     const sp = Math.hypot(this.vel.x, this.vel.z);
-    if (sp > 0.5 && clear(this.vel.x / sp, this.vel.z / sp)) return { x: this.vel.x / sp, z: this.vel.z / sp };
+    if (sp > 0.5 && clear(this.vel.x / sp, this.vel.z / sp)) return pick({ x: this.vel.x / sp, z: this.vel.z / sp });
     const b = top.box;
     let ox = this.pos.x - (b.min.x + b.max.x) / 2;
     let oz = this.pos.z - (b.min.z + b.max.z) / 2;
@@ -3216,14 +3276,14 @@ export class Motor implements MotorView {
     const base = Math.atan2(ox, oz);
     for (const k of [0, 1, -1, 2, -2, 3, -3, 4]) {
       const a = base + (k * Math.PI) / 4;
-      if (clear(Math.sin(a), Math.cos(a))) return { x: Math.sin(a), z: Math.cos(a) };
+      if (clear(Math.sin(a), Math.cos(a))) return pick({ x: Math.sin(a), z: Math.cos(a) });
     }
     for (let ring = 0.5; ring <= 2 + 1e-9; ring += 0.25)
       for (let k = 0; k < 16; k++) {
         const a = base + (k * Math.PI) / 8;
-        if (fits(this.pos.x + Math.sin(a) * ring, this.pos.z + Math.cos(a) * ring)) return { x: Math.sin(a), z: Math.cos(a) };
+        if (fits(this.pos.x + Math.sin(a) * ring, this.pos.z + Math.cos(a) * ring)) return pick({ x: Math.sin(a), z: Math.cos(a) }, ring);
       }
-    return { x: ox, z: oz };
+    return pick({ x: ox, z: oz });
   }
 
   /** A THIN round stem (bamboo canes, posts): a cylinder of radius ≤ thinStemRadius that is not climbable — and ANY
@@ -3334,6 +3394,7 @@ export class Motor implements MotorView {
   }
 
   private enterClimbZone(): void {
+    if (this.onTopExit()) return; // (NOTREE: no wall state starts off an un-standable top)
     this.climbZone = true;
     this.leapT = 0;
     this.vel.x = this.vel.y = this.vel.z = 0;
@@ -3349,6 +3410,7 @@ export class Motor implements MotorView {
 
   /** Grab a ledge (hang), unless there is no room to hang: then try the mantle straight away. */
   private tryHang(L: Ledge, k: Ctl): boolean {
+    if (this.onTopExit()) return false; // (NOTREE: no wall state starts off an un-standable top)
     const ph = this.ctx.physics;
     let hang: Vec3 | null = { x: this.pos.x, y: L.top - LOCAL.hangDrop - STAND_HEIGHT, z: this.pos.z };
     if (!ph.isFree(this.bounds(STAND_HEIGHT, hang))) hang = ph.isFree(this.bounds(STAND_HEIGHT)) ? { ...this.pos } : null; // under an overhang: hang where we are
@@ -3482,6 +3544,7 @@ export class Motor implements MotorView {
   }
 
   private tryMantle(L: Ledge, k: Ctl, vault = false, exitSpeed: number = MOVE.mantleExitSpeed): boolean {
+    if (this.onTopExit()) return false; // (NOTREE: no wall state starts off an un-standable top)
     const path = this.planPath(L.dest, L.top + LOCAL.mantleClearance, L.normal, L.destH);
     if (!path || path.length < 2) return false; // (planPath's samples are checked against hazard zones too: pathFree)
     // an occupied landing (where the move ENDS — beyond the wall for a vault): no vault / mantle, just collide / hang
@@ -4877,6 +4940,7 @@ export class Motor implements MotorView {
       //  fall speed, never the payback, so it does not compound)
       if (debtV) this.topDebt += debtV * dt;
       this.touchedTop = true;
+      this.topExitActive = true;
       const realVy = this.vPre.y + debtV;
       if (realVy < 0) {
         this.vel.y = realVy;
@@ -4903,6 +4967,10 @@ export class Motor implements MotorView {
       c.grounded = false;
       c.groundSolid = null;
       this.canCoyote = false;
+    }
+    if (this.topExitActive && (c.grounded || !this.overAnyTop())) {
+      this.topExitActive = false;
+      this.topExitDir = null;
     }
     this.grounded = c.grounded;
     this.groundSolid = c.grounded ? c.groundSolid : null;
