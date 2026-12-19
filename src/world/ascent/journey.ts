@@ -24,10 +24,18 @@ export const JOURNEY_CUT = -15;
 /** The journey's structures of the last build, per leg (for the journey validators). */
 export const JOURNEY_PARTS = new WeakMap<Level, { ctx: JourneyCtx; legs: LegStructures[] }>();
 
-export function buildJourney(seed = 1): Level {
+/** The arenas the thin journey builds (A1 only, for the preview); the others are closed or not reached. */
+export const JOURNEY_ARENAS: readonly string[] = ['A1'];
+
+/**
+ * THE JOURNEY: `arenas` lists the arenas built in their journey frames besides A1 (default none: the thin preview). An
+ * arena not built that the road reaches stands CLOSED (the Empress's court, while she is not built); nothing spawns past
+ * the first arena not built.
+ */
+export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): Level {
+  const arenas = [...new Set(['A1', ...(o.arenas ?? [])])];
   const layout = ascentJourneyDraft();
   const a2 = ASCENT.stops.find((s) => s.id === 'A2')!;
-  const a2j = layout.stops.find((s) => s.id === 'A2')!;
   // (the Empress's entrance gate on today's layout, as her module places it: x −32 … −28 on the pad's south edge)
   const gate2 = box3(-32, a2.y, a2.pad!.z0, -28, a2.y + DOOR_H, a2.pad!.z0 + 0.5);
   let parts: { ctx: JourneyCtx; legs: LegStructures[] } | null = null;
@@ -35,8 +43,8 @@ export function buildJourney(seed = 1): Level {
     layout,
     name: JOURNEY_NAME,
     cut: JOURNEY_CUT,
-    arenas: ['A1'],
-    closed: { A2: gate2 },
+    arenas,
+    closed: arenas.includes('A2') ? {} : { A2: gate2 },
     extend: (lv, { info }) => {
       // THE PADDIES (as the terrain coder's preview lays them: the hamlet's stealth way in): rice rows as 'grass' zones
       // tagged 'paddy', one 'reeds' decor tagged 'paddy' on each terrace's water
@@ -66,8 +74,11 @@ export function buildJourney(seed = 1): Level {
         ...LEG3_ROAD.filter((p) => !p.stairs).map((p) => ({ id: p.id, leg: 3 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) })),
       ];
       // NOTHING SPAWNS BEYOND the closed court (the lead's condition ii): leg 3's squads wait for the Empress's arena
-      const beyond = a2j.pad!.z0;
-      lv.spawns.enemies = lv.spawns.enemies.filter((e) => e.pos.z < beyond);
+      const firstOff = ['A2', 'A3', 'A4'].find((id) => !arenas.includes(id));
+      const beyond = firstOff ? layout.stops.find((s) => s.id === firstOff)!.pad!.z0 : Infinity;
+      // (a BUILT arena's own fight — its boss, guards and posts inside its fort's box — always spawns)
+      const inBuilt = (e: { pos: { x: number; z: number } }) => lv.forts.some((f) => arenas.includes(`A${f.id}`) && e.pos.x >= f.bounds.min.x - 1 && e.pos.x <= f.bounds.max.x + 1 && e.pos.z >= f.bounds.min.z - 1 && e.pos.z <= f.bounds.max.z + 1);
+      lv.spawns.enemies = lv.spawns.enemies.filter((e) => e.pos.z < beyond || inBuilt(e));
       parts = { ctx, legs: [leg2, leg3] };
     },
   });

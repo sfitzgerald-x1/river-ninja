@@ -38,12 +38,16 @@ const own = (z: number) => z < CUT;
 /** The layout trimmed to what I author: paths wholly south of the cut, groups posted there (an arena's escort only with
  *  its arena), the bells and close-quarters lanes there. */
 function trimmedLayout(L: AscentLayout, cut: number, on: readonly string[]): AscentLayout {
-  if (cut === Infinity && on.length === 4) return L;
+  if (L === ASCENT && cut === Infinity && on.length === 4) return L;
+  // (on another layout my generic pieces — stairs, torii, the alley — take only the paths that are MINE by id: the
+  // journey's own legs build their own roads and stairs; a built arena's guards and bells stand in its frame past the cut)
+  const mine = L === ASCENT ? null : new Set(ASCENT.paths.map((p) => p.id));
+  const arenaOwn = (stop: string, arena?: boolean) => !!arena && on.includes(stop);
   return {
     ...L,
-    paths: L.paths.filter((p) => p.points.every((q) => q[2] < cut)),
-    groups: L.groups.filter((g) => g.at[1] < cut && !(g.arena && !on.includes(g.stop)) && !(g.fort !== undefined && !on.includes(`A${g.fort}`))),
-    bells: L.bells.filter((q) => q.at[1] < cut && on.includes(q.stop)),
+    paths: L.paths.filter((p) => p.points.every((q) => q[2] < cut) && (!mine || mine.has(p.id))),
+    groups: L.groups.filter((g) => (g.at[1] < cut || arenaOwn(g.stop, g.arena)) && !(g.arena && !on.includes(g.stop)) && !(g.fort !== undefined && !on.includes(`A${g.fort}`))),
+    bells: L.bells.filter((q) => on.includes(q.stop) && (q.at[1] < cut || q.stop !== 'spawn')),
     closeQuarters: L.closeQuarters.filter((c) => c.lane.z1 < cut),
   };
 }
