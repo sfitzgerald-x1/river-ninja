@@ -28,6 +28,7 @@
 //              PHASE: a phased player is LOST, not gone — one rush at the last known position, then he holds the hall's
 //              centre, turning; the shadow strike that ends it lands × 1.5 but never staggers him.
 import { claimLiveId } from '../shared/liveIds';
+import { BODY_SIZE } from '../../../core/contract';
 import type { Actor, AnimState, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, ProjectileLike, SimContext } from '../../../core/contract';
 import { BOSS_NAMES } from '../../../core/contract';
 import type { Box3, Vec3 } from '../../../core/math';
@@ -50,18 +51,54 @@ import { yawToward } from '../../shared/targeting';
 import { ABILITY, AMBUSH, COMBAT, MOVE, NINJA, SHOGUN_MASTER as M } from '../../shared/tuning';
 import { BoundsMemo } from '../shared/boundsmemo';
 
-export const MR = M.radius;
-export const MH = M.height;
+/** SHOGUN-PRESENCE: ONE number scales everything that is HIM — body (collision, separation, bounds, every body-box check:
+ *  walk home, blink, shadow-step landing, safe points), hurtbox, eye / chest (perception, auto-target, bolt spawn), sword
+ *  reach and every attack volume, the stand-offs tied to his reach, his step height. NOT scaled: HP, damage, poise, every
+ *  timing, fire patches / cover cap, the rush's travel, levitation height, walk-home / leash / court. The view publishes
+ *  the scaled height and radius (the renderer scales the model from `height`). */
+export const MASTER_SCALE = 1.25;
+export const MR = M.radius * MASTER_SCALE;
+export const MH = M.height * MASTER_SCALE;
 const CHEST = MH * 0.62;
+/** THE BLADE'S HEIGHT — main's, in absolute metres, NOT his scaled body: every ATTACK volume's vertical extent (the
+ *  chain / counter / shadow-step wedges from his feet to this; the rush capsule and the strikes' line-of-sight origin at
+ *  BLADE_CHEST). His body, hurtbox, chest / eye for perception and targeting are MH / CHEST (1.25×). Never tie these
+ *  back to MH: a taller body does not make a taller cut (SIZE.1). */
+export const BLADE_H = M.height;
+const BLADE_CHEST = M.height * 0.62;
+/** His sword's reach (every cut: chain, counter, shadow-step strike) and the rush's blade half-width, scaled with him. */
+// (SHOGUN-PRESENCE, the Lead's ruling X2) only his BODY is 1.25×: height, radius, hurtbox, chest / eye, step height,
+// separation and contact, footprint. EVERY distance of the fight — every cut's reach and every stand-off — is main's,
+// centre to centre. (The bisection: this fight's dodge margin is ~0.1 m of blade reach from his centre; nothing may
+// change it without the full bench.) His own travel still stops at body CONTACT (clipAtBody: the combined radii +
+// 0.05 m, 0.9625 m now against main's 0.85 m) — he never shoves the player.
+export const CHAIN_RANGE = M.chain.range;
+export const RUSH_HALF = M.rush.halfWidth;
+/** The distance from which he rushes rather than closing into his chain: a stand-off tied to his reach (scaled); the
+ *  rush's TRAVEL (M.rush.distance) is not. */
+export const RUSH_MIN = M.rush.minRange;
+/** His step height (stairs, kerbs, his clearance checks), scaled with him. */
+const STEP = MOVE.stepHeight * MASTER_SCALE;
+/** TIP INVARIANCE (the Lead's ruling): his reach grows by REACH_DELTA, and every stand-off tied to his reach moves by the
+ *  same amount, ADDITIVELY — he fights from REACH_DELTA farther, so the blade's tip lands where it lands at 1.0× relative
+ *  to the player and the player's answers (a roll back, a sidestep, stepping in) keep their windows. His stride per cut
+ *  and every lunge / close-in speed stay unscaled. */
+/** The stand-off delta: 0 under X2 (every stand-off is main's). Kept as the one place a future reach change would be
+ *  added to every stand-off (and to the bots' bands, and the reach stop's contact term). */
+export const REACH_DELTA = CHAIN_RANGE - M.chain.range;
+/** (tip invariance) the nearest his blade's approach brings him to the player: the 1.0× body contact (his 1.0× radius +
+ *  the player's + 5 cm) + the reach delta. */
+const REACH_STOP = M.radius + BODY_SIZE.player.radius + 0.05 + REACH_DELTA;
 
 /** Master timings not in the shared table (propose to the lead after measuring). */
 export const MASTER_AI = {
+  scale: MASTER_SCALE, // (SHOGUN-PRESENCE) the one size constant — see MASTER_SCALE
   vision: { range: 30, halfAngleDeg: 85, upDeg: 60, downDeg: 60, eyeHeight: MH - 0.15 },
   feel: 3.0, // m: he feels a player this close even out of sight
-  chainRange: 3.0, // m: starts the chain at or inside this (the cut reaches 2.6 from his chest + a step)
-  circleRange: [2.4, 3.4] as readonly number[],
+  chainRange: 3.0 + REACH_DELTA, // m: starts the chain at or inside this (the cut reaches 2.6 from his chest + a step) (+ the reach delta)
+  circleRange: [2.4 + REACH_DELTA, 3.4 + REACH_DELTA] as readonly number[], // (+ the reach delta)
   circleSpeed: 3.2,
-  cutStep: 0.6, // m he steps with each cut
+  cutStep: 0.6, // m he steps with each cut (unscaled: tip invariance)
   cutStepTime: 0.12,
   cutKnockback: 5,
   reaimDeg: 60, // max re-aim between cuts
@@ -83,7 +120,7 @@ export const MASTER_AI = {
   // hesitations last ≤ hesitateMax, at most one per exchange when hesitateOnce
   tempoMax: 1.0 as number,
   tempoRange: 6,
-  commitRange: 3.0,
+  commitRange: 3.0 + REACH_DELTA, // (+ the reach delta)
   hesitateMax: 0.3,
   hesitateOnce: true as boolean,
   yieldPerChain: 0.3, // m he gives to a body pressing into him, per chain / contact (job 3.2 B2)
@@ -113,12 +150,12 @@ export const MASTER_AI = {
   unreachableReset: 20, // s unreachable → the encounter resets
   latchDwell: 0.5, // s the player must stand GROUNDED on reachable ground before the latch ends (job 3.8b)
   roarClear: 0.4, // m kept from the last safe point when the roar's push is shortened
-  windupCloseTo: 1.2, // m: during the chain's tell he closes in to this…
+  windupCloseTo: 1.2 + REACH_DELTA, // m: during the chain's tell he closes in to this… (+ the reach delta)
   windupCloseSpeed: M.runSpeed, // …at his full run (a backing player is caught; a roll still beats it)
   attackGap: 0.25, // (the floor of the seeded gap; see `gap`)
   rushCooldown: 2.5,
   rushRecoverChained: 0.3, // phase 3: a rush that lands near the player flows into the chain
-  sidestepDist: 2.2,
+  sidestepDist: 2.2, // (unscaled)
   boltDodgeCooldown: 4,
   boltSpeed: 17,
   boltRadius: 0.3,
@@ -130,8 +167,8 @@ export const MASTER_AI = {
   fireCoverageCap: 0.3,
   fireChanceClose: 0.35, // phase 2+: share of attack decisions that are a cast when fire is ready
   stunDamageMul: 1.5,
-  antiAir: { telegraph: 0.4, radius: 1.8, lift: 2.6, damage: 1, recover: 0.6, minAbove: 1.2, maxDist: 3.0 },
-  stepRadii: [1.7, 2.0, 2.3] as readonly number[],
+  antiAir: { telegraph: 0.4, radius: 1.8, lift: 2.6, damage: 1, recover: 0.6, minAbove: 1.2, maxDist: 3.0 + REACH_DELTA }, // (an attack volume: main's, absolute — SIZE.1)
+  stepRadii: [1.7 + REACH_DELTA, 2.0 + REACH_DELTA, 2.3 + REACH_DELTA] as readonly number[], // (+ the reach delta)
   stepBands: [-1.0, -2.6] as readonly number[],
   stepVanish: 0.3,
   lostSightTime: 1.5,
@@ -1045,7 +1082,7 @@ export class ShogunMaster implements BossActor {
         if (tgt) this.trackYaw(tgt.pos);
         if (t >= M.counter.telegraph - 1e-9) {
           this.setState('counterCut');
-          this.strikeWedge(ctx, this.yaw, M.chain.range, M.chain.arcDeg, M.counter.damage, 0);
+          this.strikeWedge(ctx, this.yaw, CHAIN_RANGE, M.chain.arcDeg, M.counter.damage, 0);
           this.startRecover(M.counter.recover);
         }
         return;
@@ -1137,8 +1174,8 @@ export class ShogunMaster implements BossActor {
         if (tgt) this.wantYaw = yawToward(this.pos, tgt.pos);
         if (t >= M.step.tell - 1e-9) {
           this.presence = 1;
-          const top = Math.max(this.pos.y + MH, this.stepTargetY + 1.2);
-          this.strikeWedge(ctx, this.yaw, M.chain.range, 120, 2, 0, top);
+          const top = Math.max(this.pos.y + BLADE_H, this.stepTargetY + 1.2);
+          this.strikeWedge(ctx, this.yaw, CHAIN_RANGE, 120, 2, 0, top);
           this.exposedT = M.step.exposed;
           this.startRecover(M.step.exposed);
         }
@@ -1152,7 +1189,7 @@ export class ShogunMaster implements BossActor {
           const c = { x: this.pos.x, y: this.pos.y + aa.lift, z: this.pos.z };
           ctx.events.emit('swipe', { ownerId: this.id, pos: c, dir: forwardFromYaw(this.yaw), planeNormal: swipePlaneNormal(forwardFromYaw(this.yaw), 90), radius: aa.radius, arc: Math.PI, comboIndex: 0, air: false });
           this.hitOnce = new HitOnce();
-          for (const a of targetsInSphere(ctx, c, aa.radius, hostileTo(this.faction), { origin: { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, feetMin: this.pos.y + 1.0 })) this.deal(ctx, a, aa.damage, 'enemySlash', 6);
+          for (const a of targetsInSphere(ctx, c, aa.radius, hostileTo(this.faction), { origin: { x: this.pos.x, y: this.pos.y + BLADE_CHEST, z: this.pos.z }, feetMin: this.pos.y + 1.0 })) this.deal(ctx, a, aa.damage, 'enemySlash', 6);
           this.startRecover(aa.recover);
         }
         return;
@@ -1200,10 +1237,10 @@ export class ShogunMaster implements BossActor {
   }
   /** His FULL footprint at `p`: free of solids (above a step), supported, no hazard, no fire of either side. */
   private footOk(ctx: SimContext, p: Vec3): boolean {
-    const g = ctx.physics.groundHeight(p.x, p.z, this.pos.y + MOVE.stepHeight + 0.05);
-    if (!Number.isFinite(g.y) || Math.abs(g.y - this.pos.y) > MOVE.stepHeight + 0.05) return false;
+    const g = ctx.physics.groundHeight(p.x, p.z, this.pos.y + STEP + 0.05);
+    if (!Number.isFinite(g.y) || Math.abs(g.y - this.pos.y) > STEP + 0.05) return false;
     const box = bodyBox({ pos: { x: p.x, y: g.y, z: p.z }, radius: MR, height: MH });
-    if (!ctx.physics.isFree({ min: { ...box.min, y: box.min.y + MOVE.stepHeight + 0.02 }, max: box.max })) return false;
+    if (!ctx.physics.isFree({ min: { ...box.min, y: box.min.y + STEP + 0.02 }, max: box.max })) return false;
     if (ctx.physics.inZone(box, 'killVolume') || ctx.physics.inZone(box, 'deepWater')) return false;
     const fire = fireField(ctx.physics);
     for (const [dx, dz] of [[0, 0], [MR, 0], [-MR, 0], [0, MR], [0, -MR]]) {
@@ -1365,7 +1402,7 @@ export class ShogunMaster implements BossActor {
         this.startChain(ctx);
         return;
       }
-      if (d >= M.rush.minRange && this.rushCd <= 0 && this.rushReaches(ctx, tp, false)) {
+      if (d >= RUSH_MIN && this.rushCd <= 0 && this.rushReaches(ctx, tp, false)) {
         this.startRush(ctx, tp);
         return;
       }
@@ -1387,13 +1424,13 @@ export class ShogunMaster implements BossActor {
       return;
     }
     const ready = this.cooldown <= 0 && this.grounded && this.seen;
-    if (ctx.time < this.hesitateUntil && !ready && d > M.chain.range + 0.4 && !this.opening(p)) {
+    if (ctx.time < this.hesitateUntil && !ready && d > CHAIN_RANGE + 0.4 && !this.opening(p)) {
       this.wantYaw = yawToward(this.pos, tp);
       return; // a moment still, watching him
     }
     // approaches CURVE: he steers along a heading turned off the line to the player (more when far, none at sword range)
     // toward a point a few metres ahead — the distance checks above / below decide when he stops, not the steering
-    if (ready && d > MASTER_AI.commitRange - 0.2 && d < M.rush.minRange) this.moveTo(ctx, this.arcGoal(tp, d), M.runSpeed, 0.05);
+    if (ready && d > MASTER_AI.commitRange - 0.2 && d < RUSH_MIN) this.moveTo(ctx, this.arcGoal(tp, d), M.runSpeed, 0.05);
     else if (d > MASTER_AI.circleRange[1] + 0.4) this.moveTo(ctx, this.arcGoal(tp, d), M.runSpeed, 0.05);
     else if (d < MASTER_AI.circleRange[0]) this.moveAway(ctx, tp, MASTER_AI.circleSpeed);
     else this.circle(ctx, tp);
@@ -1411,7 +1448,7 @@ export class ShogunMaster implements BossActor {
       this.startFire(ctx);
       if (this.state === 'levitate') return;
     }
-    if (d >= M.rush.minRange) {
+    if (d >= RUSH_MIN) {
       if (this.phase >= 2 && this.fireCd <= 0 && this.rng.chance(0.5)) {
         this.startFire(ctx);
         return;
@@ -1458,7 +1495,7 @@ export class ShogunMaster implements BossActor {
   /** Circling with a breathing radius (± circleBreath around sword range), a varying pace (60–100 %), direction
    *  changes every 1.5–4 s (seeded) and, on some of them, a hesitation. */
   private circle(ctx: SimContext, around: Vec3): void {
-    if (ctx.time >= this.circleFlipAt && distXZ(this.pos, around) > M.chain.range) {
+    if (ctx.time >= this.circleFlipAt && distXZ(this.pos, around) > CHAIN_RANGE) {
       this.circleFlipAt = ctx.time + this.rng.range(MASTER_AI.dirChange[0], MASTER_AI.dirChange[1]);
       if (this.rng.chance(0.7)) this.circleSide = -this.circleSide;
       if (this.rng.chance(MASTER_AI.hesitateChance) && !(MASTER_AI.hesitateOnce && this.hesitated)) {
@@ -1520,8 +1557,9 @@ export class ShogunMaster implements BossActor {
    */
   private reachable(ctx: SimContext, tp: Vec3): boolean {
     const b = this.blinker();
-    const floor = findPortal(ctx, b, tp, false, { radii: [1.6, 2.0, 2.4], bands: [], passes: [{ radii: [1.6, 2.0, 2.4], below: -1.2, above: 0.4 }] });
-    if (floor && Math.abs(floor.y - this.pos.y) <= MOVE.stepHeight + 0.6) return true;
+    const rr = [1.6 + REACH_DELTA, 2.0 + REACH_DELTA, 2.4 + REACH_DELTA]; // (+ the reach delta, as his landings)
+    const floor = findPortal(ctx, b, tp, false, { radii: rr, bands: [], passes: [{ radii: rr, below: -1.2, above: 0.4 }] });
+    if (floor && Math.abs(floor.y - this.pos.y) <= STEP + 0.6) return true;
     if (this.phase === 3 && findPortal(ctx, b, tp, false, { radii: MASTER_AI.stepRadii, bands: MASTER_AI.stepBands }) !== null) return true;
     return false;
   }
@@ -1550,17 +1588,17 @@ export class ShogunMaster implements BossActor {
     // the cut STEPS into the player: as far as he is beyond 2 m (0.6–1.6 m) — after the planted pause a backing player is
     // still reached (a roll still beats it: the tell is unchanged)
     const tg = this.lastCtx?.player;
-    this.stepDist = tg ? clamp(distXZ(this.pos, tg.pos) - 2.0, MASTER_AI.cutStep, 1.6) : MASTER_AI.cutStep;
+    this.stepDist = tg ? clamp(distXZ(this.pos, tg.pos) - (2.0 + REACH_DELTA), MASTER_AI.cutStep, 1.6) : MASTER_AI.cutStep; // (tip invariance: + the reach delta)
     const dmg = this.cutIndex === 2 ? M.chain.lastDamage : M.chain.damage;
     const ahead = this.cutIndex === 0 ? Math.min(this.stepDist, MASTER_AI.cutAhead) : 0;
-    this.strikeWedge(ctx, this.yaw, M.chain.range, M.chain.arcDeg, dmg, this.cutIndex, undefined, ahead);
+    this.strikeWedge(ctx, this.yaw, CHAIN_RANGE, M.chain.arcDeg, dmg, this.cutIndex, undefined, ahead);
     if (this.cutIndex < 2) ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'slash', duration: M.chain.gaps[this.cutIndex] });
   }
   private strikeWedge(ctx: SimContext, yaw: number, range: number, arcDeg: number, damage: number, comboIndex: number, top?: number, ahead = 0): void {
     // `ahead`: the cut is measured from where its step ends (the step itself plays over the next frames)
     const fw = forwardFromYaw(yaw);
-    const c = { x: this.pos.x + fw.x * ahead, y: this.pos.y + CHEST, z: this.pos.z + fw.z * ahead };
-    const w: Wedge = { ...facingWedge(c, yaw, range, arcDeg, 0), yMin: this.pos.y, yMax: top ?? this.pos.y + MH };
+    const c = { x: this.pos.x + fw.x * ahead, y: this.pos.y + BLADE_CHEST, z: this.pos.z + fw.z * ahead };
+    const w: Wedge = { ...facingWedge(c, yaw, range, arcDeg, 0), yMin: this.pos.y, yMax: top ?? this.pos.y + BLADE_H };
     ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, comboIndex === 1 ? -25 : 20), radius: w.radius, arc: w.arc, comboIndex, air: false });
     const once = new HitOnce();
     for (const a of targetsInWedge(ctx, w, hostileTo(this.faction))) if (once.first(a.id)) this.deal(ctx, a, damage, 'enemySlash', MASTER_AI.cutKnockback);
@@ -1610,7 +1648,8 @@ export class ShogunMaster implements BossActor {
     let to: Vec3 | null = null;
     for (const s of [1, -1]) {
       for (const r of [MASTER_AI.sidestepDist, MASTER_AI.sidestepDist * 0.6]) {
-        const c = { x: p.pos.x + (ax / l) * 1.6 + side.x * s * r, y: this.pos.y, z: p.pos.z + (az / l) * 1.6 + side.z * s * r };
+        // (tip invariance) 1.6 m from the player + the reach delta: his longer blade lands where it lands at 1.0×
+        const c = { x: p.pos.x + (ax / l) * (1.6 + REACH_DELTA) + side.x * s * r, y: this.pos.y, z: p.pos.z + (az / l) * (1.6 + REACH_DELTA) + side.z * s * r };
         if (this.glideOk(ctx, c)) {
           to = c;
           break;
@@ -1624,8 +1663,8 @@ export class ShogunMaster implements BossActor {
   }
   /** A short glide to `c`: standable for his body, clear line at knee and chest height, no hazard / fire, in the hall. */
   private glideOk(ctx: SimContext, c: Vec3): boolean {
-    const g = ctx.physics.groundHeight(c.x, c.z, this.pos.y + MOVE.stepHeight + 0.05);
-    if (!Number.isFinite(g.y) || Math.abs(g.y - this.pos.y) > MOVE.stepHeight) return false;
+    const g = ctx.physics.groundHeight(c.x, c.z, this.pos.y + STEP + 0.05);
+    if (!Number.isFinite(g.y) || Math.abs(g.y - this.pos.y) > STEP) return false;
     const at = { x: c.x, y: g.y + 0.001, z: c.z };
     if (!this.spotOk(ctx, at, ctx.player ?? undefined)) return false;
     const p = ctx.player;
@@ -1669,20 +1708,20 @@ export class ShogunMaster implements BossActor {
     const yaw = yawToward(this.pos, goal);
     const f = forwardFromYaw(yaw);
     const d = distXZ(this.pos, goal);
-    if (d > M.rush.distance + M.rush.halfWidth) return false;
+    if (d > M.rush.distance + RUSH_HALF) return false;
     if (!blind && !ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, { x: goal.x, y: goal.y + CHEST, z: goal.z })) return false;
     let at = { ...this.pos };
     for (let s = 0.25; s <= Math.min(d, M.rush.distance) - (blind ? 0 : 0.8) + 1e-9; s += 0.25) {
       const next = { x: this.pos.x + f.x * s, y: at.y, z: this.pos.z + f.z * s };
       if (!this.stepOk(ctx, at, next)) return false;
-      if (!ctx.physics.isFree(bodyBox({ pos: { x: next.x, y: at.y + MOVE.stepHeight + 0.02, z: next.z }, radius: MR, height: MH - MOVE.stepHeight - 0.05 }))) return false;
-      at = { x: next.x, y: ctx.physics.groundHeight(next.x, next.z, at.y + MOVE.stepHeight + 0.05).y, z: next.z };
+      if (!ctx.physics.isFree(bodyBox({ pos: { x: next.x, y: at.y + STEP + 0.02, z: next.z }, radius: MR, height: MH - STEP - 0.05 }))) return false;
+      at = { x: next.x, y: ctx.physics.groundHeight(next.x, next.z, at.y + STEP + 0.05).y, z: next.z };
     }
     return true;
   }
   private stepOk(ctx: SimContext, from: Vec3, next: Vec3): boolean {
-    const g = ctx.physics.groundHeight(next.x, next.z, from.y + MOVE.stepHeight + 0.05);
-    if (!Number.isFinite(g.y) || from.y - g.y > Math.max(MOVE.stepHeight, MOVE.snapDown) + 0.05) return false;
+    const g = ctx.physics.groundHeight(next.x, next.z, from.y + STEP + 0.05);
+    if (!Number.isFinite(g.y) || from.y - g.y > Math.max(STEP, MOVE.snapDown) + 0.05) return false;
     if (hazardAt(ctx.physics, { x: next.x, y: g.y, z: next.z })) return false;
     return this.inArena(next) || !this.inArena(from);
   }
@@ -1730,7 +1769,7 @@ export class ShogunMaster implements BossActor {
       }
       const before = { ...this.pos };
       const body: Body = { pos: this.pos, vel: { x: (f.x * s) / dt, y: 0, z: (f.z * s) / dt }, radius: MR, height: MH };
-      const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+      const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: STEP, snapDown: MOVE.snapDown });
       this.grounded = c.grounded;
       const moved = distXZ(before, this.pos);
       this.rushTravelled += moved;
@@ -1740,9 +1779,9 @@ export class ShogunMaster implements BossActor {
       }
     }
     if (this.rushTravelled >= M.rush.distance - 1e-6) this.rushLeft = 0;
-    const a = { x: start.x, y: start.y + CHEST, z: start.z };
-    const b = { x: this.pos.x + f.x * 0.7, y: this.pos.y + CHEST, z: this.pos.z + f.z * 0.7 };
-    for (const t of targetsInCapsule(ctx, a, b, M.rush.halfWidth, hostileTo(this.faction), { origin: { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z } })) {
+    const a = { x: start.x, y: start.y + BLADE_CHEST, z: start.z };
+    const b = { x: this.pos.x + f.x * 0.7, y: this.pos.y + BLADE_CHEST, z: this.pos.z + f.z * 0.7 };
+    for (const t of targetsInCapsule(ctx, a, b, RUSH_HALF, hostileTo(this.faction), { origin: { x: this.pos.x, y: this.pos.y + BLADE_CHEST, z: this.pos.z } })) {
       if (!this.hitOnce.first(t.id)) continue;
       this.deal(ctx, t, M.rush.damage, 'enemyRush', 9);
     }
@@ -1970,6 +2009,7 @@ export class ShogunMaster implements BossActor {
       let safe = 0;
       for (let s = 0.25; s <= nominal + 1e-9; s += 0.25) {
         const q = { x: p.pos.x + dir.x * s, y: p.pos.y, z: p.pos.z + dir.z * s };
+        // (the PLAYER's footing: main's step height, not his enlarged one)
         const g = ctx.physics.groundHeight(q.x, q.z, p.pos.y + MOVE.stepHeight + 0.05);
         if (!Number.isFinite(g.y) || p.pos.y - g.y > MOVE.stepHeight + 0.05 || hazardAt(ctx.physics, { x: q.x, y: g.y, z: q.z })) break;
         if (fireField(ctx.physics).burns(ctx, { x: q.x, y: g.y, z: q.z }, 'player')) break;
@@ -2138,6 +2178,25 @@ export class ShogunMaster implements BossActor {
         // a short weight shift into a stop from a run
         if (stopping && before > 3 && Math.hypot(wx, wz) < 0.1) this.weightShiftUntil = ctx.time + MASTER_AI.weightShift;
       }
+      // (tip invariance) during his blade's approach — the chain's wind-up close-in and its cut steps, the counter — he
+      // never closes nearer the player than the 1.0× body contact + the reach delta: at 1.0× those approaches end in body
+      // contact, so the bigger swordsman stops REACH_DELTA farther and his tip lands where the 1.0× tip lands
+      if (REACH_DELTA > 0 && (this.state === 'chainWindup' || this.state === 'chain' || this.state === 'counterWindup')) {
+        const tg = this.target(ctx);
+        if (tg) {
+          const dx = tg.pos.x - this.pos.x;
+          const dz = tg.pos.z - this.pos.z;
+          const d = Math.hypot(dx, dz) || 1;
+          const toward = (this.vel.x * dx + this.vel.z * dz) / d;
+          if (toward > 0 && d - toward * dt <= REACH_STOP) {
+            const keep = Math.max(0, (d - REACH_STOP) / dt);
+            const cut = toward - keep;
+            this.vel.x -= (dx / d) * cut;
+            this.vel.z -= (dz / d) * cut;
+            if (this.stepping > 0 && keep <= 1e-6) this.stepping = 0;
+          }
+        }
+      }
       if (free && this.steer.jump && this.grounded) {
         this.vel.y = NINJA.jumpSpeed; // vaults low solids
         this.grounded = false;
@@ -2203,7 +2262,7 @@ export class ShogunMaster implements BossActor {
     const before = { ...this.pos };
     const snap = snapStep(this.pos, this.vel, this.grounded);
     const wasOk = this.grounded && this.footOk(ctx, before) && !bodyInHazardAt(ctx, before, MR, MH);
-    const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: STEP, snapDown: MOVE.snapDown });
     this.grounded = c.grounded;
     // footwork (walks, step-ups, side-steps, curved approaches, feint half-steps): the collision-RESOLVED pose — judged at
     // its RESOLVED height — never enters a hazard or fire it was not already in; a rejected grounded step puts the whole
@@ -2332,6 +2391,7 @@ export class ShogunMaster implements BossActor {
       wallNormal: null,
       climbDir: null,
       height: MH,
+      radius: MR, // (#240) his scaled body radius — differs from BODY_SIZE.shogun (the legacy Shogun's)
       hp: this.health.hp,
       maxHp: this.health.max,
       invulnerable: this.untouchable(),
