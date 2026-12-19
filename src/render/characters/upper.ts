@@ -20,6 +20,10 @@ function procedural(a: AnimState) {
 export class UpperBlend {
   private joints: { bone: T.Bone; start: T.Quaternion; raw: T.Quaternion }[] = [];
   private last?: AnimState;
+  private combo = -1;
+  linkedSwipe = false;
+  private reach = 0;
+  private turn = new T.Vector3();
   private progress = 1;
   private step = 1;
   private parent = new T.Quaternion();
@@ -52,13 +56,24 @@ export class UpperBlend {
   // Snapshot before Contacts.restore, including interrupted blends. Return
   // the destination rotations first so the mixer's rest caches stay clean.
   begin(v: CharacterView, rig: Rig, dt: number) {
-    const entering = v.anim !== this.last;
+    // Only the accelerated Berserk stance needs a different return path.
+    // A clock multiplier alone must still sample the ordinary swipe.
+    const link =
+      !!v.berserk && v.attackRate === 2 && v.anim === 'swipe' && this.last === 'swipe' && v.comboIndex !== this.combo;
+    // Retain the actual displayed sockets for this cut, not the ones from
+    // before Berserk's shoulder correction. Restore local bones as usual.
+    rig.abilities?.restore(rig, link || (this.linkedSwipe && v.anim === 'swipe'));
+    this.combo = v.comboIndex;
+    const entering = v.anim !== this.last || link;
+    if (entering) this.linkedSwipe = link;
+    this.reach = this.linkedSwipe ? 1 - smoothstep(0.49, 0.75, v.animProgress) : 0;
     // Carry both wrists into the draw and back out of the held flourish.
     const finishing = v.anim === 'finisher' || this.last === 'finisher';
     if (entering)
       this.tracking =
         !!this.last &&
-        (finishing ||
+        (link ||
+          finishing ||
           procedural(v.anim) ||
           (v.anim === 'hurt' && procedural(this.last)) ||
           (v.anim === 'idle' && stroke(this.last)));
@@ -71,7 +86,7 @@ export class UpperBlend {
       this.weapon(rig, this.offset, this.previousBlade, this.bladeSize);
     }
     if (entering) {
-      const blend = this.last && (finishing || this.applied || procedural(this.last) || procedural(v.anim));
+      const blend = this.last && (link || finishing || this.applied || procedural(this.last) || procedural(v.anim));
       this.progress = blend ? 0 : 1;
       if (blend) {
         for (const j of this.joints) {
@@ -111,7 +126,7 @@ export class UpperBlend {
   }
 
   held(v: CharacterView) {
-    return this.tracking && this.last === v.anim && this.sample === v.animProgress;
+    return this.tracking && this.last === v.anim && this.sample === v.animProgress && this.combo === v.comboIndex;
   }
 
   // The base clip owns pelvis translation. Allow four samples for the deep
@@ -144,7 +159,7 @@ export class UpperBlend {
   }
 
   finish(rig: Rig, ik: Contacts) {
-    if (this.contact) return;
+    if (this.contact && !this.linkedSwipe) return;
     if (this.progress >= 1 && !this.tracking) {
       // A hidden blade still has a grip. Do not teleport its origin between
       // the hand and the centre of the capsule as the draw begins or ends.
@@ -155,13 +170,31 @@ export class UpperBlend {
     const t = smoothstep(0, 1, this.progress);
     this.weapon(rig, this.offset, this.q, this.scale);
     this.goalL.setFromMatrixPosition(rig.parts.handL.matrixWorld).lerp(this.left, 1 - t);
-    this.goalR.setFromMatrixPosition(rig.parts.handR.matrixWorld).lerp(this.right, 1 - t);
+    this.goalR.setFromMatrixPosition(rig.parts.handR.matrixWorld);
+    // The three source clips wind up behind opposite shoulders. At double
+    // rate that would send the blade through its entire return arc in a
+    // single tick. Carry the displayed hilt directly into the next cut.
+    if (this.reach) {
+      const back = this.combo % 3 === 1;
+      const contact = back ? 0.42 : this.combo % 3 === 2 ? 0.36 : 0.23;
+      const pass = smoothstep(contact - 0.2, contact + 0.21, this.sample);
+      const bearing = (back ? -1 : 1) * (pass - 0.5) * 2.7;
+      const x = Math.sin(bearing),
+        z = Math.cos(bearing);
+      const lift = this.combo % 3 === 2 ? 0.55 * pass : 0;
+      this.goalR.lerp(this.turn.set(0.48 * x - 0.08, 0.98 + lift, 0.14 + 0.55 * z), this.reach);
+      this.turn.set(x, lift - 0.14, z).normalize();
+      this.parent.setFromUnitVectors(this.hand.set(0, 0, 1), this.turn);
+      this.q.slerp(this.parent, this.reach);
+      this.offset.lerp(this.turn.multiplyScalar(0.072), this.reach);
+    }
+    this.goalR.lerp(this.right, 1 - t);
     // Keep every bone translation intact; carry the shoulders on the
     // animated pelvis. Only rotations blend across the spine boundary.
     const left = this.tracking && this.limit(this.goalL, this.previousL);
     const right = this.tracking && this.limit(this.goalR, this.previousR);
     if (t < 1) this.spine.parent!.getWorldQuaternion(this.parent);
-    if (t < 1 || left || right) {
+    if (t < 1 || left || right || this.reach) {
       for (const j of this.joints) {
         const q = j.bone.quaternion;
         j.raw.copy(q);
@@ -174,7 +207,7 @@ export class UpperBlend {
       this.applied = true;
       if (t < 1) this.spine.updateMatrixWorld(true);
       if (t < 1 || left) ik.reachJoint(rig.parts.handL, this.goalL);
-      if (t < 1 || right) ik.reachJoint(rig.parts.handR, this.goalR);
+      if (t < 1 || right || this.reach) ik.reachJoint(rig.parts.handR, this.goalR);
     }
     // Interpolate the grip offset, not the tip's world position: even an
     // interrupted draw or sheathe must follow the final blended hand.

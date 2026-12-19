@@ -335,9 +335,10 @@ export class Disciplines {
     const x = Math.sin(theta),
       z = Math.cos(theta);
     const { handR, handL, sword } = rig.parts;
-    this.point.set(-0.04 + 0.5 * x, 0.71 + 0.75 * s - relax * 0.61, 0.29 + 0.72 * z);
+    const low = rig.lowCut ? Math.sin(Math.PI * s) : 0;
+    this.point.set(-0.04 + 0.5 * x, 0.71 + 0.75 * s - relax * 0.61 - low * 0.49, 0.29 + 0.72 * z);
     contacts.solve(handR, this.point, false, this.pole.set(-1, -0.42, -0.5));
-    this.dir.set(x, 0.81 * s - 0.38 - 0.72 * relax, z);
+    this.dir.set(x, 0.81 * s - 0.38 - 0.72 * relax - low * 0.61, z);
     this.holdDirection(handR, sword, 1, -1.35, 1);
     this.point.set(0.25 + 0.46 * Math.sin(Math.PI * s), 1.18 - 0.34 * s, 0.28 - 0.59 * s + relax * 0.54);
     contacts.solve(handL, this.point, false, this.pole.set(1, -0.45, -0.4));

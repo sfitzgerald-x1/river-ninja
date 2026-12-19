@@ -134,6 +134,50 @@ describe.each([30, 60, 144])('ability poses at %i Hz', (hz) => {
     },
   );
 
+  it.each([
+    ['blade', 'knockdown'],
+    ['archer', 'knockdown'],
+    ['bandit', 'knockdown'],
+    ['blade', 'launched'],
+    ['archer', 'stagger'],
+    ['heavy', 'stagger'],
+  ] as const)('keeps the displayed %s %s through execution entry and falls before dead', (variant, opening) => {
+    const rig = new Rig(library, 'ninja', variant);
+    const v: CharacterView = {
+      ...hero(),
+      kind: 'ninja',
+      ninjaClass: variant,
+      anim: opening,
+      height: variant === 'heavy' ? 2.05 : 1.7,
+      grounded: opening !== 'launched',
+      guard: variant === 'heavy' ? 'open' : undefined,
+      guardBroken: variant === 'heavy',
+    };
+    for (let i = 0; i < 0.45 * hz; i++) {
+      v.animTime = i * dt;
+      v.animProgress = v.animTime / (opening === 'knockdown' ? 0.675 : 1.5);
+      rig.pose(v, dt);
+    }
+    const head = point(rig.parts.hood);
+    const hips = point(rig.parts.hips);
+    if (opening === 'knockdown') expect(head.y).toBeLessThan(0.5);
+    v.anim = 'finished';
+    v.hp = 0;
+    for (let i = 1; i < hz * 0.6; i++) {
+      v.animTime = i * dt;
+      v.animProgress = v.animTime / 3;
+      rig.pose(v, dt);
+      const current = point(rig.parts.hood);
+      if (i === 1) {
+        expect(current.distanceTo(head)).toBeLessThan(0.01);
+        expect(point(rig.parts.hips).distanceTo(hips)).toBeLessThan(0.01);
+      }
+      if (opening === 'knockdown') expect(current.y).toBeLessThan(head.y + 0.15);
+      if (v.animTime >= 0.52) expect(current.y).toBeLessThan(0.3);
+    }
+    rig.dispose();
+  });
+
   it('plays the published 2× combo clock once, with fixed toes after every plant deadline', () => {
     const fast = new Rig(library, 'player'),
       normal = new Rig(library, 'player');
@@ -228,6 +272,81 @@ function samples(r: Rig, g: T.BufferGeometry, measure: (p: T.Vector3, joint: Joi
 }
 
 describe('3D character renderer', () => {
+  it('keeps a protected finishing cut opaque without removing the usual invulnerability fade', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const v = hero();
+    v.invulnerable = true;
+    const victim: CharacterView = {
+      ...hero(),
+      id: 2,
+      kind: 'ninja',
+      ninjaClass: 'blade',
+      anim: 'knockdown',
+      animProgress: 0.67,
+      animTime: 0.45,
+    };
+    renderer.sync([v, victim], FIXED_DT, 0);
+    const layers: T.ShaderMaterial[] = [];
+    scene.getObjectByName('player')!.traverse((o) => {
+      if (o instanceof T.Mesh && o.material.uniforms?.fade && o.material.uniforms.ghost) layers.push(o.material);
+    });
+    expect(layers.length).toBeGreaterThan(0);
+    expect(layers[0].uniforms.fade.value).toBeCloseTo(0.66);
+    v.anim = 'finisher';
+    victim.anim = 'finished';
+    for (let i = 0; i < 36; i++) {
+      v.animTime = i * FIXED_DT;
+      v.animProgress = i / 36;
+      victim.animTime = v.animTime + FIXED_DT;
+      renderer.sync(i % 2 ? [v, victim] : [victim, v], FIXED_DT, victim.animTime);
+      for (const m of layers) expect(m.uniforms.fade.value).toBe(1);
+      if (i === 14) {
+        const rig = renderer['actors'].get(v.id)!.rig;
+        const tip = new T.Vector3(0, 0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
+        expect(tip.z).toBeGreaterThan(1.5);
+        expect(tip.y).toBeGreaterThan(0);
+        expect(tip.y).toBeLessThan(0.45);
+      }
+    }
+    renderer.dispose();
+  });
+
+  it('carries both Berserk links through consecutive startup, contact and recovery samples at 60 Hz', () => {
+    const rig = new Rig(library, 'player');
+    const v = hero();
+    const wrist = new T.Vector3(),
+      tip = new T.Vector3();
+    rig.abilities!.use({ ownerId: v.id, id: 'berserk', pos: v.pos, dir: v.vel }, 0);
+    v.berserk = true;
+    v.attackRate = 2;
+    // The real chain cancels I and II during contact, not after recovery.
+    for (let tick = 0; tick <= 48; tick++) {
+      if (tick >= 16) {
+        v.anim = 'swipe';
+        const index = (v.comboIndex = tick < 21 ? 0 : tick < 28 ? 1 : 2);
+        const frame = tick - [16, 21, 28][index];
+        v.animTime = 2 * frame * FIXED_DT;
+        v.animProgress = v.animTime / [0.3, 0.4, 0.58][index];
+        if (frame > 9) v.animProgress = 0.51724 + (frame - 9) * 0.04023;
+        v.plantAt = [0.187, 0.22, 0.207][index];
+        v.attackPhase = frame < [2, 5, 6][index] ? 'startup' : frame < 9 ? 'active' : 'recovery';
+      }
+      rig.pose(v, FIXED_DT, FIXED_DT, tick * FIXED_DT);
+      const hand = new T.Vector3().setFromMatrixPosition(rig.parts.handR.matrixWorld);
+      const end = new T.Vector3(0, 0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
+      if (v.comboIndex) {
+        expect(hand.distanceTo(wrist), `wrist tick ${tick}`).toBeLessThan(0.33);
+        expect(end.distanceTo(tip), `tip tick ${tick}`).toBeLessThan(0.72);
+        if (v.attackPhase === 'active') expect(hand.distanceTo(end)).toBeGreaterThan(0.7);
+      }
+      wrist.copy(hand);
+      tip.copy(end);
+    }
+    rig.dispose();
+  });
   it('staggers character LOD, carries only unposed time and draws attached scarves between poses', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();

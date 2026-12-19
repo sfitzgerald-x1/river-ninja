@@ -66,7 +66,7 @@ const actions: Partial<Record<AnimState, string>> = {
   throw: 'OverhandThrow',
   assassinate: 'Sword_Regular_C',
   finisher: 'Sword_Idle',
-  finished: 'Idle_Loop',
+  finished: 'Death01',
   sweep: 'Sword_Heavy_A',
   slam: 'Sword_GroundPound',
   thrust: 'Sword_Dash',
@@ -162,6 +162,20 @@ export class Rig {
   private sliding = false;
   private trim = 1;
   private executed = false;
+  private opener = -1;
+  private prone = false;
+  private openingPosition = new T.Vector3();
+  private openingBank = new T.Quaternion();
+  private openingYaw = 0;
+  lowCut = false;
+  // A sweep may still be in the standing part of its tumble. Judge by
+  // the displayed height, not the restored capsule or the opener's name.
+  get downed() {
+    return this.executed ? this.prone : !!this.active && this.parts.hood.matrixWorld.elements[13] < 0.82;
+  }
+  get linkedSwipe() {
+    return this.upper?.linkedSwipe;
+  }
   private trimFrom = 1;
   private trimFade = 1;
   // Blend from the last displayed local pose, including any unfinished fade.
@@ -374,9 +388,8 @@ export class Rig {
   }
   private choose(v: CharacterView, right: boolean) {
     const a = v.anim;
-    // Start the collapse during the hold. Don't pop a kneeling receiver
-    // back to the first upright frame when the producer switches to dead.
-    if (this.executed && (a === 'dead' || v.animTime >= 0.31)) return 'Death01';
+    // Even the Heavy must bypass his usual idle base on the kill tick.
+    if (a === 'finished') return actions.finished!;
     if (this.fall?.active) return this.fall.clip;
     if (this.guard?.active || (this.guard?.planting && a === 'windup' && v.telegraph === 'slam')) return 'Idle_Loop';
     if (
@@ -515,8 +528,14 @@ export class Rig {
     if (this.fall?.active) seconds = this.fall.seconds;
     else if (this.guard?.active) seconds = 0;
     else if (stroke(a) || a === 'finisher') seconds = 0.15;
-    else if (this.executed) seconds = a === 'dead' ? 0.58 + v.animTime : 2 * Math.max(0, v.animTime - 0.31);
-    else if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
+    else if (this.executed) {
+      // Death01 spends its first 700 ms standing. Reach the floor on
+      // the cut, not after the hold; a swept target never visits that pose.
+      const t = v.animTime;
+      if (a === 'dead') seconds = 1.23 + t;
+      else if (this.prone) seconds = 1.1 + 0.13 * smoothstep(0.23, 0.6, t);
+      else seconds = 0.52 + 0.25 * smoothstep(0.18, 0.34, t) + 0.46 * smoothstep(0.27, 0.6, t);
+    } else if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
     // The silks supply the breathing motion. Stay on the held shoulder
     // frame across charge resets so the VFX palm does not drift with IK.
     else if (this.silks && name === 'Idle_Loop' && !v.grounded) seconds = 1.35 * 0.77;
@@ -570,7 +589,7 @@ export class Rig {
     const changed = this.active?.getClip() !== clip;
     if (changed || this.blended) {
       for (const { bone, from, pos, raw, rawPos } of this.blend) {
-        if (changed && !this.fall?.active) {
+        if (changed && !this.fall?.active && !this.executed) {
           from.copy(bone.quaternion);
           pos.copy(bone.position);
         }
@@ -612,6 +631,12 @@ export class Rig {
     // A delayed render may sample the action for the first time at impact.
     if (a === 'swipe' || a === 'airSwipe' || a === 'dropAttack') this.fade = Math.max(this.fade, Math.min(1, p / 0.16));
     if (this.fall?.active) this.fade = this.fall.weight;
+    if (this.executed) {
+      this.fade =
+        a === 'dead' || this.opener < 0
+          ? 1
+          : smoothstep(Math.max(this.opener, this.prone ? 0.2 : 0.04), this.prone ? 0.53 : 0.34, v.animTime);
+    }
     const act = this.active!;
     act.time =
       name.endsWith('_Loop') || (name === 'Sword_Idle' && a !== 'alerted')
@@ -865,7 +890,7 @@ export class Rig {
       const pass = smoothstep(0.2, 0.58, p);
       const drive = load * (1 - smoothstep(0.59, 1, p));
       const through = Math.sin(Math.PI * pass);
-      this.tilt(drive * 0.19 + through * 0.33, -drive * 0.18);
+      this.tilt(drive * 0.19 + through * (this.lowCut ? 0.71 : 0.33), -drive * 0.18);
       this.nodes.spine_01.rotateY((pass - 0.5) * 1.45 * drive);
       this.scene.position.y -= 0.16 * drive - 0.05 * pass * drive;
       this.scene.position.z += 0.27 * through;
@@ -873,8 +898,19 @@ export class Rig {
       // The dead receiver's progress covers its *whole* corpse lifetime.
       // Its own animTime starts at the same hit as the player's 600 ms cut.
       const t = v.animTime;
-      const flinch = smoothstep(0.245, 0.336, t) * (1 - smoothstep(0.35, 0.57, t));
-      const ready = smoothstep(0, 0.14, t) * (1 - smoothstep(0.3, 0.57, t));
+      if (this.fade < 1) {
+        this.scene.position.lerp(this.openingPosition, 1 - this.fade);
+        this.scene.quaternion.slerp(this.openingBank, 1 - this.fade);
+        this.yaw += angleDiff(this.yaw, this.openingYaw) * (1 - this.fade);
+      }
+      const impact = smoothstep(0.235, 0.31, t) * (1 - smoothstep(0.31, 0.44, t));
+      if (this.prone) {
+        this.scene.position.y += 0.07 * impact;
+        this.nodes.spine_01.rotateZ(0.21 * impact);
+        return;
+      }
+      const flinch = 0.45 * impact;
+      const ready = smoothstep(0.04, 0.17, t) * (1 - smoothstep(0.23, 0.38, t));
       this.tilt(0.31 * ready - 0.95 * flinch, -0.28 * flinch);
       this.nodes.spine_01.rotateZ((this.variant === 'bandit' ? -1 : 1) * 0.43 * flinch);
       this.scene.position.y -= (this.variant === 'heavy' ? 0.12 : 0.065) * ready;
@@ -885,12 +921,13 @@ export class Rig {
   private fold(v: CharacterView) {
     const t = v.animTime;
     const open = smoothstep(0.16, 0.3, t);
-    const drop = smoothstep(0.31, 0.58, t);
+    const drop = smoothstep(0.31, 0.45, t);
     const heavy = this.variant === 'heavy';
     const bandit = this.variant === 'bandit';
     const bow = this.variant === 'archer';
-    const enter = smoothstep(0, 0.13, t) * (1 - smoothstep(0.39, 0.58, t));
-    for (let i = 0; i < 2; i++) {
+    if (this.prone) return;
+    const enter = smoothstep(0.04, 0.18, t) * (1 - smoothstep(0.33, 0.45, t));
+    for (let i = 0; enter && i < 2; i++) {
       const side = i ? 1 : -1;
       const ankle = i ? this.nodes.foot_l : this.nodes.foot_r;
       this.point.setFromMatrixPosition(ankle.matrixWorld);
@@ -985,14 +1022,21 @@ export class Rig {
     if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
     // Snapshot *before* undoing the previous frame's IK, parkour bank,
     // weapon overlay and contact offsets. Reuse the mixer's fade buffers.
-    if (this.fall && v.anim === 'dead' && !this.fall.active && this.active) {
-      this.fall.capture(this, v.animTime);
+    const opening = v.anim === 'finished' && !this.executed;
+    if (opening) {
+      this.opener = this.active && v.animTime < 0.18 ? v.animTime : -1;
+      this.prone = this.opener >= 0 && this.downed;
+      this.openingPosition.copy(this.scene.position);
+      this.openingBank.copy(this.scene.quaternion);
+      this.openingYaw = this.yaw;
+    }
+    if (opening || (this.fall && v.anim === 'dead' && !this.fall.active && this.active)) {
+      this.fall?.capture(this, v.animTime);
       for (const { bone, from, pos } of this.blend) {
         from.copy(bone.quaternion);
         pos.copy(bone.position);
       }
     }
-    this.abilities?.restore(this);
     this.upper?.begin(v, this, dt);
     this.contacts.restore();
     this.heavy?.restore();

@@ -123,13 +123,13 @@ export class PlayerAbilities {
     base.charge = base.comboIndex = 0;
     return base;
   }
-  restore(rig: Rig) {
+  restore(rig: Rig, keepGrip: boolean) {
     if (!this.applied) return;
-    // UpperBlend measures progress against these world sockets before the
-    // next skeleton update. Feed its own grip back, not the overlaid one.
-    rig.parts.handL.matrixWorld.copy(this.gripL);
-    rig.parts.handR.matrixWorld.copy(this.gripR);
-    rig.parts.sword.matrixWorld.copy(this.weapon);
+    if (!keepGrip) {
+      rig.parts.handL.matrixWorld.copy(this.gripL);
+      rig.parts.handR.matrixWorld.copy(this.gripR);
+      rig.parts.sword.matrixWorld.copy(this.weapon);
+    }
     if (this.extended) {
       this.bones.clavicle_r.position.copy(this.collar);
       this.bones.lowerarm_r.position.copy(this.sleeve);
@@ -550,7 +550,15 @@ export class PlayerAbilities {
     // On a return from an attack, let the outgoing arm blend carry the
     // first frame. The five-second flag still cuts the stance immediately.
     this.stanceTime = moving && rage && !blink && !fire ? this.stanceTime + dt : 0;
-    const follow = v.berserk && v.attackPhase === 'recovery' && cut && v.animProgress > 0.4 && v.animProgress < 0.94;
+    // A chained double-speed cut already returns through the displayed
+    // grip. A second torso follow-through would snap it at recovery.
+    const follow =
+      !rig.linkedSwipe &&
+      v.berserk &&
+      v.attackPhase === 'recovery' &&
+      cut &&
+      v.animProgress > 0.4 &&
+      v.animProgress < 0.94;
     if (!blink && !fire && !rage && !follow && !carrying) return;
     for (let i = 0; i < this.joints.length; i++) this.saved[i].copy(this.joints[i].quaternion);
     this.applied = true;
@@ -566,7 +574,7 @@ export class PlayerAbilities {
       const duration = a === 'sprintAttack' || a === 'heavyAttack' ? 0.09 : 0.058;
       const draw = v.attackPhase === 'recovery' ? 0 : 1 - smoothstep(-0.012, duration, elapsed);
       const sweep = a === 'swipe' && v.comboIndex % 3 === 0 && v.attackPhase !== 'recovery';
-      if (this.carryTorso(dt, entering, sweep) || draw) this.drawFromRoar(rig, ik, draw, contact);
+      if (this.carryTorso(dt, entering, sweep) || draw) this.drawFromRoar(rig, ik, draw, contact || !!rig.linkedSwipe);
       return;
     }
     if (follow) this.follow(v, rig);
