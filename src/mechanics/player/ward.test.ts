@@ -79,7 +79,7 @@ describe('WARD: a ward face is not a surface for parkour', () => {
 describe('WARD: never a height source', () => {
   it('dropped onto a ward slab\u2019s top (0.4 m thick, 4 m tall): not grounded there, shed across its short side within 0.5 s', () => {
     const slab = { id: 3106, box: box3(-10, 0, -0.2, 10, 4, 0.2), material: 'stone', tag: 'ward' } as Solid;
-    const r = rig({ x: 3, y: 4.3, z: 0.05 }, { yaw: 0, level: flatLevel([slab]) });
+    const r = rig({ x: 3, y: 4.3, z: 0.05 }, { yaw: 0, settle: 0, level: flatLevel([slab]) } as never);
     let onTop = 0;
     let off = -1;
     for (let i = 0; i < 60; i++) {
@@ -92,6 +92,23 @@ describe('WARD: never a height source', () => {
     expect(off).toBeLessThanOrEqual(45);
     expect(Math.abs(r.p.pos.x - 3)).toBeLessThan(0.2); // (across, not along the slab)
   });
+  // (the second review's should-fix: EXACT dead centre, facing along the slab, was carried 10.9 m along the top)
+  for (const yaw of [Math.PI / 2, -Math.PI / 2, 0, Math.PI])
+    it(`dropped onto a ward top at EXACT dead centre, facing yaw ${yaw.toFixed(2)}: shed across within 0.5 s, never along it`, () => {
+      const slab = { id: 3107, box: box3(-10, 0, -0.2, 10, 4, 0.2), material: 'stone', tag: 'ward' } as Solid;
+      const r = rig({ x: 0, y: 4.3, z: 0 }, { yaw, settle: 0, level: flatLevel([slab]) } as never);
+      let first = -1;
+      let last = -1;
+      for (let i = 0; i < 90; i++) {
+        r.step({ yaw });
+        if (first < 0 && r.p.pos.y < 4.05) first = i;
+        if (r.p.pos.y > 3.9) last = i;
+      }
+      expect(first).toBeGreaterThanOrEqual(0);
+      expect(last - first).toBeLessThanOrEqual(30);
+      expect(Math.abs(r.p.pos.x)).toBeLessThan(0.2); // (across the short side, not along the slab)
+      expect(r.p.body.grounded && r.p.pos.y < 0.1).toBe(true);
+    });
 });
 
 describe('WARD: the confirmations', () => {
