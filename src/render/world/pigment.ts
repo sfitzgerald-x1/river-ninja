@@ -986,25 +986,25 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               // grain and depth: no detached snow surface over the cliff.
               float rise=p.y-islandY.x;
               float across=abs(garden.x-12.);
-              if(winterCherry.z>0. && garden.y>80. && rise>12. && across<56.) {
-                float ridge=smoothstep(80.,83.,garden.y)*smoothstep(12.,19.,rise)
-                           *(1.-smoothstep(54.,56.,across));
+              if(winterCherry.z>0. && garden.y>80. && rise>4. && across<53.) {
+                // The 106 m crest tapers over the outer 16 m on each side.
+                // Lower the snow line with it; let the valley wash take
+                // over at the feet without bleaching the shoulders to sky.
+                float taper=max(0.,across-37.);
+                float fall=2.25*taper;
+                float ridge=smoothstep(80.,83.,garden.y)*smoothstep(12.,19.,rise+min(8.,fall))
+                           *(1.-smoothstep(49.,53.,across));
                 float run=p.x+.48*garden.y;
                 float fold=run+.36*rise+1.6*sin(.34*run-.23*rise)+.74*fleck;
                 float spine=abs(fract(.053*fold)-.5);
                 float flake=abs(fract(.14*fold+.061*rise+.28*fine.g)-.5);
                 float gully=.61*sin(.22*run+.27*rise)+.35*sin(.32*fold)+.28*grain;
-                float edge=rise-36.+15.*(.29-spine)+5.*gully+2.*fleck;
+                float edge=rise+fall-36.+15.*(.29-spine)+5.*gully+2.*fleck;
                 float cornice=smoothstep(-.6,1.2,edge);
                 float shelf=smoothstep(.29,.52,flake+.16*fleck)*smoothstep(-13.,1.,edge);
                 float slate=.035+.23*spine+.16*flake+.049*gully;
                 paperInk=mix(paperInk,vec3(.75,.91,1.03)*slate,ridge*.78*slope);
-                // Lose both exposed shoulders in paper mist; the lit face
-                // recedes diagonally rather than ending in a square corner.
-                float shoulder=across+.81*rise+2.*gully+1.6*fleck;
-                float mist=.88*ridge*smoothstep(63.,83.,shoulder);
-                paperInk=mix(paperInk,vec3(.88,.86,.82),mist);
-                depth=max(depth,ridge*snow*max(.97*cornice,.83*shelf))*(1.-mist);
+                depth=max(depth,ridge*snow*max(.97*cornice,.83*shelf));
               }
             #endif
           #endif
