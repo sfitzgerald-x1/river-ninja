@@ -25,7 +25,7 @@ describe('the journey, leg 2 (draft)', () => {
       const marker = C.structures.decor.some((d) => d.tag === 'village-front' && Math.abs(d.pos.x - (b.body.min.x + b.body.max.x) / 2) < 0.05 && Math.abs(d.pos.z - (b.body.min.z + b.body.max.z) / 2) < 0.05);
       expect(porch || marker, b.name).toBe(true);
     }
-    expect(C.structures.checks.buildings.length).toBe(8); // the pond hut + six hamlet houses + the mill
+    expect(C.structures.checks.buildings.length).toBe(10); // the pond hut, six hamlet houses, the mill, two farmsteads
   });
 
   it('the squads: blades and archers, one heavy (the road north), every member on the leg', () => {
@@ -38,6 +38,8 @@ describe('the journey, leg 2 (draft)', () => {
   });
 
   it('is deterministic', () => {
-    expect(journeyLeg2(C.ctx)).toEqual(C.structures);
+    const { applied: _applied, ...again } = { ...C.structures };
+    void _applied;
+    expect(journeyLeg2(C.ctx)).toEqual(again);
   });
 });

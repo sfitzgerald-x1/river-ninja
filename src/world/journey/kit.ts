@@ -23,7 +23,7 @@ export class Parts {
   constructor(terrain: ConstructorParameters<typeof Heightfield>[0], leg: number, groupBase: number) {
     this.hf = new Heightfield(terrain);
     this.group = groupBase;
-    this.out = { leg, solids: [], zones: [], decor: [], squads: [], checkpoints: [], paths: [], sections: [], clear: [], checks: { buildings: [], fights: [], shrines: [] } };
+    this.out = { leg, solids: [], zones: [], decor: [], squads: [], checkpoints: [], paths: [], sections: [], clear: [], checks: { buildings: [], fights: [], shrines: [], road: [], roadWidth: 3.6, roofLines: [], bridges: [], stones: [] } };
   }
   nextGroup(): number {
     return this.group++;
@@ -113,6 +113,8 @@ export class Parts {
     const alongX = Math.abs(x1 - x0) > Math.abs(z1 - z0);
     const b = alongX ? box3(Math.min(x0, x1), top - 0.32, (z0 + z1) / 2 - width / 2, Math.max(x0, x1), top, (z0 + z1) / 2 + width / 2) : box3((x0 + x1) / 2 - width / 2, top - 0.32, Math.min(z0, z1), (x0 + x1) / 2 + width / 2, top, Math.max(z0, z1));
     this.clear(b.min.x - 1, b.min.z - 1, b.max.x + 1, b.max.z + 1, { undergrowth: true, trees: true, zones: true });
-    return this.solid(b, 'wood', { tag, key: name });
+    const s = this.solid(b, 'wood', { tag, key: name });
+    if (tag === 'bridge') this.out.checks.bridges.push({ name, box: s.box, axis: alongX ? 'x' : 'z' });
+    return s;
   }
 }

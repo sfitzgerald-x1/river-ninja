@@ -2,7 +2,7 @@
 // the pond camp, the ford's stepping stones and its ambush, the hamlet (six houses, the barn, the mill, the well, the brook
 // bridge, the shrine at its gate), the road north, the washed-out cliff road (placeholder gap), the spur stair, its shrine
 // and the court bridge. Drawn by the real ink renderer (World Art's journey kit draws the hamlet's tags).
-// ?view=hamlet-eye | hamlet-above | ford | cliff | pond | spur  ·  ?seed=N  ·  ?grey=1  ·  ?face=1 (the gap's placeholder face)
+// ?view=hamlet-eye | hamlet-above | ford | cliff | pond | spur  ·  ?seed=N  ·  ?grey=1  ·  ?face=0 (no runnable face)  ·  ?hud=0
 // Keys: 1–6 the views · WASD + mouse fly (Shift fast, Space / C up / down) · G greybox · H hide this panel.
 import * as THREE from 'three';
 import { FlyCamera } from '../../core/camera';
@@ -25,17 +25,17 @@ const params = new URLSearchParams(location.search);
 const seed = Number(params.get('seed') ?? 1) || 1;
 const stage = createStage();
 const t0 = performance.now();
-const C = composeLeg2(seed, { gap: { length: 14, face: params.get('face') === '1' } });
+const C = composeLeg2(seed, params.get('face') === '0' ? { gap: { length: 13.5, face: false } } : {});
 const buildMs = performance.now() - t0;
 const level = C.level;
 
 /** The frames for the captain (camera position → look-at point). */
 const VIEWS: Record<string, { name: string; from: [number, number, number]; at: [number, number, number] }> = {
-  'hamlet-eye': { name: 'the hamlet from the road, eye height (the shrine at the gate)', from: [15.2, 25.1, 82.5], at: [30, 25.0, 106] },
+  'hamlet-eye': { name: 'the hamlet from the road, eye height (the shrine at the gate)', from: [16.8, 25.1, 85.0], at: [31.6, 25.0, 108.5] },
   'hamlet-above': { name: 'the hamlet from above (yard, paddies, mill brook)', from: [-14, 62, 62], at: [26, 23.5, 104] },
   ford: { name: 'the ford, its stepping stones and the ambush stretch', from: [-1, 31, 29], at: [-15, 20.5, 44] },
-  cliff: { name: 'the washed-out cliff road (placeholder gap), the spur beyond', from: [-27.6, 26.1, 153.5], at: [-32.2, 24.2, 172] },
-  pond: { name: 'the pond camp by the falls', from: [-48, 26, -36], at: [-68, 22, -52] },
+  cliff: { name: 'the washed-out cliff road (placeholder gap), the spur beyond', from: [-26.6, 26.3, 151.5], at: [-34.5, 24.0, 170] },
+  pond: { name: 'the pond camp by the falls', from: [-50, 27, -64], at: [-80, 26, -40] },
   spur: { name: 'the spur stair, its shrine and the court bridge', from: [-40, 35, 170], at: [-24, 29.5, 196] },
 };
 const viewKeys = Object.keys(VIEWS);
@@ -87,6 +87,7 @@ const panel = pocOverlay('River Ninja · The journey, leg 2 (draft)', [
   `<span id="jv">${VIEWS[view].name}</span>`,
 ]);
 const label = panel.querySelector('#jv') as HTMLElement;
+if (params.get('hud') === '0') panel.classList.add('hidden');
 
 const input = new Input(stage.canvas);
 window.addEventListener('keydown', (e) => {

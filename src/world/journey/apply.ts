@@ -62,6 +62,7 @@ export function applyLeg(level: Level, s: LegStructures, ids: LegIds): Applied {
     groupIds.set(sq.key, g);
     for (const m of sq.members) level.spawns.enemies.push({ ...m, id: nid++, groupId: g, leg: s.leg });
   }
+  s.applied = { solids: [ids.solid, sid], groups: Object.fromEntries(groupIds) };
   let cid = ids.checkpoint;
   for (const c of s.checkpoints) level.checkpoints.push({ ...c, id: cid++, leg: s.leg });
   level.paths = [...(level.paths ?? []), ...s.paths.map((p) => ({ ...p, leg: s.leg }))];

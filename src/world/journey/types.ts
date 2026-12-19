@@ -26,7 +26,9 @@ export interface GapSpec {
   /** A straight runnable face along the gap's east side. */
   face?: boolean;
 }
-export const GAP_DEFAULT: GapSpec = { length: 14, face: false };
+/** The lead's ruling (2026-12-19): the natural line's gap 13–14 m lip to lip (the stubs' overhang on the ≈ 16.6 m ground
+ *  gap), and the runnable face built in the default too — the wall run is the obvious, offered line. */
+export const GAP_DEFAULT: GapSpec = { length: 13.5, face: true };
 
 export type SolidSpec = Omit<Solid, 'id' | 'leg'> & { key?: string };
 export interface SquadSpec {
@@ -52,12 +54,31 @@ export interface LegStructures {
   sections: NonNullable<Level['sections']>;
   /** Ground items to remove before adding: tree trunks + tree decor, undergrowth decor, grass / thicket zones. */
   clear: { box: Box3; trees: boolean; undergrowth: boolean; zones: boolean }[];
-  checks: {
-    buildings: BuildingCheck[];
-    /** Fight grounds (12 × 12 m) by squad key. */
-    fights: { key: string; x: number; z: number }[];
-    shrines: { name: string; x: number; z: number }[];
-  };
+  checks: JourneyChecks;
+  /** Set by `applyLeg`: the solid ids it gave (from ≤ id < to) and each squad's group id. */
+  applied?: { solids: [number, number]; groups: Record<string, number> };
+}
+
+/** The validator's inputs: what each rule of `journeyProblems` checks, as the builder declared it. */
+export interface JourneyChecks {
+  buildings: BuildingCheck[];
+  /** Fight grounds (12 × 12 m) by squad key; `ambush`: the squad springs from cover; `stealth`: a deliberate stealth
+   *  set-up off the road (no sight-line rule for either). */
+  fights: { key: string; x: number; z: number; ambush?: boolean; stealth?: boolean }[];
+  shrines: { name: string; x: number; z: number }[];
+  /** The leg's walked line (south → north), for arcs, road distances and sight lines. */
+  road: { x: number; y: number; z: number }[];
+  roadWidth: number;
+  /** Houses whose roofs chain (by name, in order) and the archer post on the last one. */
+  roofLines: { name: string; houses: string[]; archerOn?: string }[];
+  /** Plank decks: the box and the travel axis. */
+  bridges: { name: string; box: Box3; axis: 'x' | 'z' }[];
+  /** Stepping-stone lines in order. */
+  stones: { name: string; boxes: Box3[] }[];
+  /** The washed-out gap: its stubs, its runnable face (if built), the road height. */
+  gap?: { south: Box3; north: Box3; face?: Box3; road: number; length: number };
+  /** The boss court this leg ends at: its fort box, its entrance (gate centre) and the boss's and guards' posts. */
+  court?: { box: Box3; gate: { x: number; z: number }; posts: { x: number; y: number; z: number; reach: number }[] };
 }
 
 /** Id bases for `applyLeg` (the world coder's assembly owns the numbering). */
