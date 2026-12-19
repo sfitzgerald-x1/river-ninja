@@ -221,6 +221,7 @@ export const MASTER_AI = {
   gapFloorAfterRecover: 0.3,
   unreachableAfter: 1.5, // s with no way to reach the player → he cuts projectiles out of the air (and casts from phase 2)
   unreachableReset: 20, // s unreachable → the encounter resets
+  strandedBelow: 3.0, // m: the player this far BELOW him (he on a top, the player knocked off it) → his step down (the perch rule; above his 2 m cast levitation)
   latchDwell: 0.5, // s the player must stand GROUNDED on reachable ground before the latch ends (job 3.8b)
   roarClear: 0.4, // m kept from the last safe point when the roar's push is shortened
   windupCloseTo: 1.2 + REACH_DELTA, // m: during the chain's tell he closes in to this… (+ the reach delta)
@@ -257,6 +258,10 @@ export const MASTER_AI = {
   antiAir: { telegraph: 0.4, radius: 1.8, lift: 2.6, damage: 1, recover: 0.6, minAbove: 1.2, maxDist: 3.0 + REACH_DELTA }, // (an attack volume: main's, absolute — SIZE.1)
   stepRadii: [1.7 + REACH_DELTA, 2.0 + REACH_DELTA, 2.3 + REACH_DELTA] as readonly number[], // (+ the reach delta)
   stepBands: [-1.0, -2.6] as readonly number[],
+  // (the perch rule) a PERCHED target (> 2 m above him) also takes these nearer rings, after the usual ones: a beam
+  // between the hall's pillars is a 3.8 m segment, and a player in its middle has no spot 1.7–2.3 m away (the bodies
+  // stay clear at 1.15: 0.91 m of combined radii)
+  perchStepRadii: [1.7 + REACH_DELTA, 2.0 + REACH_DELTA, 2.3 + REACH_DELTA, 1.4, 1.15] as readonly number[],
   stepVanish: 0.3,
   lostSightTime: 1.5,
   roarTime: 1.2,
@@ -596,6 +601,8 @@ export class ShogunMaster implements BossActor {
   private vaultBlockUntil = -Infinity; // (vault) no steering vault before this (one just failed to carry him over)
   private boltNotices: { pos: Vec3; vel: Vec3 }[] = [];
   private unreachableT = 0;
+  private playerGrounded = true; // (the perch rule) the player stood on something at the last reach check
+  private perchT = 0; // (the perch rule) s the player has stood > 2 m above him (or HE > 3 m above the player) without a break
   private unreachable = false;
   /** (job 3.7b, plan §11.13) after his UNREACHABLE reset the same player cannot re-engage him by sight or a thrown hit;
    *  it ends when he is home and the player stands on ground he can reach, the player is beyond his leash, or a real
@@ -908,6 +915,7 @@ export class ShogunMaster implements BossActor {
     this.lastPlayerDamage = -Infinity;
     this.unreachable = false;
     this.unreachableT = 0;
+    this.perchT = 0;
     this.feintUntil = -Infinity;
     this.preStepUntil = -Infinity;
     this.hesitateUntil = -Infinity;
@@ -962,7 +970,8 @@ export class ShogunMaster implements BossActor {
     if (this.bodyless()) return EVADED;
     if (this.untouchable()) return { applied: false, damage: 0, killed: false }; // the roar / the sidestep: deflect
     // an UNREACHABLE player cannot farm him: projectiles are cut out of the air (shared delivery emits the deflect)
-    if (this.unreachable && isThrownHit(hit)) return { applied: false, damage: 0, killed: false }; // shurikens AND the player's thrown Fire
+    // shurikens AND the player's thrown Fire — also from a player PERCHED that long (the perch rule: he is coming)
+    if ((this.unreachable || this.perchT >= MASTER_AI.unreachableAfter) && isThrownHit(hit)) return { applied: false, damage: 0, killed: false };
     if (this.latched) {
       // (job 3.7b) latched: thrown hits and burn ticks are cut (no damage, no re-engagement); a real MELEE hit lands and
       // ends the latch
@@ -1069,10 +1078,15 @@ export class ShogunMaster implements BossActor {
   /** UNREACHABLE time counts on EVERY step of the fight (a committed attack does not pause it): unreachableAfter → he
    *  cuts projectiles and casts; unreachableReset → the encounter resets — deferred only while a committed action ends. */
   private trackReach(ctx: SimContext): void {
-    const tp = this.seenPlayer(ctx)!.pos;
+    const tpl = this.seenPlayer(ctx)!;
+    const tp = tpl.pos;
+    const dy = tp.y - this.pos.y;
+    const grounded = !!tpl.view().grounded; // (a perch is STOOD on: a jump 2 m over his head is not one)
+    this.playerGrounded = grounded;
+    this.perchT = grounded && (dy > 2.0 || dy < -MASTER_AI.strandedBelow) ? this.perchT + ctx.dt : 0;
     if (ctx.time - this.reachAt >= 0.15) {
       this.reachAt = ctx.time;
-      this.reachCache = this.reachable(ctx, tp);
+      this.reachCache = this.reachable(ctx, tp, grounded);
     }
     if (this.reachCache) {
       this.unreachable = false;
@@ -2208,8 +2222,12 @@ export class ShogunMaster implements BossActor {
     }
     // unreachable on a perch / out of sight too long
     const perched = above > 2.0 && d < 7;
-    if (this.cooldown <= 0 && this.grounded && (this.notSeenT > MASTER_AI.lostSightTime || (perched && this.phase === 3))) {
-      if (this.phase === 3 && this.stepCd <= 0 && this.startStep(ctx, this.lastKnown ?? tp)) return;
+    // (the perch rule) before phase 3 the step answers a perch once it has lasted the unreachable time (1.5 s); and in
+    // every phase HE, stranded on a top with the player > 3 m below (knocked off it), steps down to him after that time
+    const stranded = above < -MASTER_AI.strandedBelow;
+    const perchStep = (perched && (this.phase === 3 || this.perchT >= MASTER_AI.unreachableAfter)) || (stranded && this.perchT >= MASTER_AI.unreachableAfter);
+    if (this.cooldown <= 0 && this.grounded && (this.notSeenT > MASTER_AI.lostSightTime || perchStep)) {
+      if ((this.phase === 3 || perchStep) && this.stepCd <= 0 && this.startStep(ctx, this.lastKnown ?? tp)) return;
       if (this.notSeenT > MASTER_AI.lostSightTime && this.lastKnown && this.rushCd <= 0 && this.rushReaches(ctx, this.lastKnown, true)) {
         this.startRush(ctx, this.lastKnown);
         return;
@@ -2529,12 +2547,15 @@ export class ShogunMaster implements BossActor {
    * GEOMETRIC reachability with what he has in this phase: a free stand spot on his own floor within cut range of the
    * player (the chain / rush), or — from phase 3 — a shadow-step portal (incl. a rising cut below a perch).
    */
-  private reachable(ctx: SimContext, tp: Vec3): boolean {
+  private reachable(ctx: SimContext, tp: Vec3, grounded = true): boolean {
     const b = this.blinker();
     const rr = [1.6 + REACH_DELTA, 2.0 + REACH_DELTA, 2.4 + REACH_DELTA]; // (+ the reach delta, as his landings)
     const floor = findPortal(ctx, b, tp, false, { radii: rr, bands: [], passes: [{ radii: rr, below: -1.2, above: 0.4 }] }, undefined, this.destBody(ctx));
     if (floor && Math.abs(floor.y - this.pos.y) <= STEP + 0.6) return true;
-    if (this.phase === 3 && findPortal(ctx, b, tp, false, { radii: MASTER_AI.stepRadii, bands: MASTER_AI.stepBands }, undefined, this.destBody(ctx)) !== null) return true;
+    // (the perch rule) a player on a top his shadow step reaches is answered, never "unreachable": in phase 3 as always,
+    // and in every phase for a player perched > 2 m above him — so no 20 s reset while such a top exists
+    const dy = tp.y - this.pos.y;
+    if ((this.phase === 3 || (grounded && (dy > 2.0 || dy < -MASTER_AI.strandedBelow))) && findPortal(ctx, b, tp, false, { radii: this.stepRadiiFor(tp), bands: MASTER_AI.stepBands }, undefined, this.destBody(ctx)) !== null) return true;
     return false;
   }
 
@@ -3232,11 +3253,15 @@ export class ShogunMaster implements BossActor {
   }
 
   // ---------------------------------------------------------------- the shadow step
+  /** (the perch rule) his step's rings round a target: the nearer perch rings only for a GROUNDED target > 2 m above him. */
+  private stepRadiiFor(target: Vec3): readonly number[] {
+    return this.playerGrounded && target.y - this.pos.y > 2.0 ? MASTER_AI.perchStepRadii : MASTER_AI.stepRadii;
+  }
   private startStep(ctx: SimContext, target: Vec3): boolean {
     if (this.startsLocked()) return false;
     // (the PORTAL selection is not a damage query: it judges his own scaled body / chest — SIZE.1 leaves it so; the
     // strike from the portal is a BLADE_H / BLADE_CHEST wedge)
-    const portal = findPortal(ctx, this.blinker(), target, true, { radii: MASTER_AI.stepRadii, bands: MASTER_AI.stepBands }, this.stepRejects, this.destBody(ctx));
+    const portal = findPortal(ctx, this.blinker(), target, true, { radii: this.stepRadiiFor(target), bands: MASTER_AI.stepBands }, this.stepRejects, this.destBody(ctx));
     if (!portal) return false;
     this.attack = 'step';
     this.stepDue = false;
@@ -3352,7 +3377,7 @@ export class ShogunMaster implements BossActor {
       this.lateAim = false;
       const pl = this.seenPlayer(ctx);
       if (pl) {
-        const np = findPortal(ctx, this.blinker(), pl.pos, true, { radii: MASTER_AI.stepRadii, bands: MASTER_AI.stepBands }, this.stepRejects, this.destBody(ctx));
+        const np = findPortal(ctx, this.blinker(), pl.pos, true, { radii: this.stepRadiiFor(pl.pos), bands: MASTER_AI.stepBands }, this.stepRejects, this.destBody(ctx));
         if (np) {
           this.portal = np;
           this.stepTargetY = pl.pos.y;
