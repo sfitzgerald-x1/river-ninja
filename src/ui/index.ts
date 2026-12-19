@@ -16,6 +16,7 @@ import { Rewards } from './rewards';
 import { dye } from './crest';
 import { PowerCard } from './powercard';
 import { Portrait } from './portrait';
+import { gatedSearch } from '../game/debugGate';
 
 type Ctx = CanvasRenderingContext2D;
 const ratio = (a: number, b: number) => b > 0 ? clamp(a / b, 0, 1) : 0;
@@ -204,7 +205,8 @@ function defeated(c: Ctx, width: number, height: number, touch: boolean) {
 
 function reviewFlag(): AbilityId | undefined {
   if (typeof location === 'undefined') return undefined;
-  const id = new URLSearchParams(location.search).get('powercard');
+  // A debug parameter: honoured only in the dev server and VITE_DEBUG=1 builds, never on the deployed site.
+  const id = new URLSearchParams(gatedSearch()).get('powercard');
   return id === 'berserk' || id === 'fire' || id === 'phase' ? id : undefined;
 }
 
