@@ -475,13 +475,15 @@ describe('climbs start from the AIR (user rule)', () => {
     expect(anims.has('climb')).toBe(false);
     expect(w.climbStarts()).toBe(0);
   });
-  it('tree trunks: a patrol through a dense grove of 0.6–1.1 m trunks keeps looping (never stuck)', () => {
+  for (const [hTrunk, tagged] of [[9, false], [1.8, true]] as const)
+  it(`tree trunks (${hTrunk} m${tagged ? ", tag 'trunk'" : ''}): a patrol through a dense grove of 0.6–1.1 m trunks keeps looping (never stuck)`, () => {
     const trunks: Solid[] = [];
     for (let x = -12; x <= 12; x += 3)
       for (let z = -12; z <= 12; z += 3) {
         const w = 0.6 + (((x * 7 + z * 13) % 6) + 6) % 6 * 0.1; // 0.6…1.1 m
         const ox = ((z / 3) % 2) * 1.2; // staggered rows
-        trunks.push(solid(box3(x + ox - w / 2, 0, z - w / 2, x + ox + w / 2, 9, z + w / 2), 'wood'));
+        const t = solid(box3(x + ox - w / 2, 0, z - w / 2, x + ox + w / 2, hTrunk, z + w / 2), 'wood');
+        trunks.push(tagged ? { ...t, tag: 'trunk' } : t);
       }
     const route = [at(-10, 0, -10.5), at(10, 0, 10.5), at(10, 0, -10.5), at(-10, 0, 10.5)];
     const w = setup([spawn(900, route[0], 0, { patrol: route })], at(-50, 0, -50), flatLevel(trunks));

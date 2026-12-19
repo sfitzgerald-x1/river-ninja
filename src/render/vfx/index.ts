@@ -285,6 +285,7 @@ export class InkVfx implements VfxSystem {
     this.launched.clear();
     for (const warning of this.warnings) warning.remaining = 0;
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
+    this.masterRaging = false; this.struckAt.clear();
     this.cracked = this.roarPending = false; this.shatterAt = undefined;
     this.leaps.clear(); this.scuff = 0; this.rage = 0;
     this.fireBolts.clear(); this.resetCast(); this.portals.clear(); this.rushing = this.feintOpen = false;
@@ -956,6 +957,12 @@ export class InkVfx implements VfxSystem {
         s.dir.copy(forwardFromYaw(e.yaw));
       }),
       bus.on('teleport', e => {
+        // An echo he summoned (`summonedBy`) that is struck and vanishes in the same tick dissolves in a burst of ink.
+        if (e.phase === 'vanish') {
+          const echo = this.actor(e.actorId), struck = this.struckAt.get(e.actorId);
+          const at = this.eventTime?.() ?? this.previousTime ?? 0;
+          if (echo?.summonedBy !== undefined && struck !== undefined && Math.abs(at - struck) < 0.04) this.dissolve(e.from, echo.height);
+        }
         if (!this.portals.teleport(e)) return;
         if (e.phase === 'vanish') this.cancel('appear', e.actorId);
         this.cancel('mark', e.actorId);
@@ -1005,7 +1012,7 @@ export class InkVfx implements VfxSystem {
         this.ground(s, 0.09); s.radius = e.radius; s.power = unit(e.charge);
         this.dust(s.pos, 1.52, false, false); this.shake(0.39 + s.power * 0.27);
       }),
-      bus.on('hit', e => this.hit(e)),
+      bus.on('hit', e => { this.struckAt.set(e.targetId, this.eventTime?.() ?? this.previousTime ?? 0); this.hit(e); }),
       bus.on('deflect', e => {
         if (e.guard) {
           // What met the guard is `kind` alone (#246; read optionally until the contract has it): a thrown shuriken or
@@ -1861,11 +1868,77 @@ export class InkVfx implements VfxSystem {
     this.cracked = this.roarPending = false; this.shatterAt = undefined;
     this.cancel('shatter', id); this.cancel('roar', id);
     if (this.enraged === id) this.enraged = -1;
+    this.masterRaging = false;
     // The fight's own marks go with it: his slam, charge scuffs, wall flash and tagged debris.
     this.cancel('slam', id); this.cancel('skid', id); this.cancel('flash', id); this.cancel('flourish', id); this.leaps.delete(id);
     for (const f of this.flecks) if (f.owner === id) f.life = 0;
   }
   private resetCast() { this.cast.peak = 0; this.cast.side = 0; }
+  /** When each actor was last struck (sim time), for an echo struck and gone on the same tick. Ids are reused, not grown. */
+  private struckAt = new Map<number, number>();
+  /** A struck echo of the Shogun dissolving: an ink splash where it stood, its ink and pale shreds lifting away. */
+  private dissolve(pos: Vec3, height: number) {
+    const at = this.w.set(pos.x, pos.y + height * 0.55, pos.z);
+    const s = this.stroke('crush', at, 0.42); s.arc = this.rand.next() * tau;
+    this.scatter(at, up, 30, 3.2, 0.42, ink, Stamp.Bead);
+    this.scatter(at, up, 14, 2.6, 0.3, paper, Stamp.Brush);
+    this.scatter(at, up, 6, 2.2, 0.22, masterGold, Stamp.Shard);
+    for (let i = this.head - 50; i < this.head; i++) {
+      const f = this.flecks[(i + this.flecks.length) % this.flecks.length];
+      if (f.life > f.age) f.gravity = -1.6; // they lift and drift, not fall: the echo unmade
+    }
+  }
+  /** The Shogun's borrowed rage (the Bandit King's power): red ink streaming up off him while `enragedT` lasts, then a
+   *  stagger burst when it ends. `masterRaging` is his last frame's state. */
+  private masterRaging = false;
+  private rageBurst(a: CharacterView) {
+    const at = this.w.set(a.pos.x, a.pos.y + a.height * 0.6, a.pos.z);
+    this.tagOwner = a.id;
+    const flash = this.stroke('flash', at, 0.24, a.id); flash.radius = 2.2; flash.color = red; flash.power = 1;
+    this.scatter(at, up, 28, 7, 0.5, red, Stamp.Bead);
+    this.scatter(at, up, 22, 6, 0.55, ink, Stamp.Brush);
+    this.tagOwner = -1;
+    this.shake(0.35);
+  }
+  private weaponSide = new T.Vector3();
+  /** Characters' published blade of the Shogun this frame (scene.userData.masterBlade), if it is his and current. */
+  private masterBlade(id: number) {
+    const b = (this.scene?.userData as { masterBlade?: { id: number; time: number; grip: Vec3; tip: Vec3 } } | undefined)?.masterBlade;
+    return b && b.id === id && Math.abs(b.time - (this.previousTime ?? b.time)) < 0.1 ? b : null;
+  }
+  private fanDir = new T.Vector3();
+  /** His five-bolt fan (the Empress's power) while he charges it: five brushed rays across the floor, 60° wide around
+   *  the line the volley will be fired along (`castAim`, else his facing), each out to where its bolt meets the floor
+   *  (`castReach`; without it a short 2 m direction tell only), laid piece by piece on the sampled floor so it follows
+   *  slopes. Growing with the charge; a tell on the floor only. */
+  private fanTell(a: CharacterView) {
+    const k = unit(a.castT ?? 0), aim = a.castAim ?? a.yaw, reaches = a.castReach;
+    for (let i = 0; i < 5; i++) {
+      // Bolt i from his left to his right (yaw grows toward his left), each to its own reach: a ray that a pillar blocks
+      // stops at the pillar (the player's cover).
+      const yaw = aim + (2 - i) * (Math.PI / 12), dx = Math.sin(yaw), dz = Math.cos(yaw);
+      const r = reaches?.[i];
+      const reach = r !== undefined && Number.isFinite(r) ? Math.max(0, r) : 2;
+      if (reach < 0.7) continue;
+      const pieces = Math.max(1, Math.min(12, Math.ceil((reach - 0.6) / 1.1)));
+      const step = (reach - 0.6) * (0.35 + 0.65 * k) / pieces;
+      for (let j = 0; j < pieces; j++) {
+        const d = 0.6 + step * (j + 0.5), x = a.pos.x + dx * d, z = a.pos.z + dz * d;
+        // Copy the sample at once (a sampler may reuse its result). From well above him: he floats, the floor climbs.
+        const g = this.sample?.(x, z, a.pos.y + 4);
+        const y = g?.y ?? a.pos.y;
+        this.v.set(g?.normal.x ?? 0, g?.normal.y ?? 1, g?.normal.z ?? 0);
+        this.fanDir.set(dx, 0, dz).projectOnPlane(this.v).normalize();
+        this.tangent.crossVectors(this.v, this.fanDir);
+        this.p.set(x, y, z).addScaledVector(this.v, 0.05);
+        const fade = 1 - 0.35 * (j / pieces);
+        this.m.makeBasis(this.fanDir, this.tangent, this.v).scale(this.scale.set(step * 1.12, 0.3, 1)).setPosition(this.p);
+        this.decals!.add(this.m, ink, (0.45 + 0.45 * k) * fade, Stamp.Brush);
+        this.m.makeBasis(this.fanDir, this.tangent, this.v).scale(this.scale.set(step * 1.05, 0.08, 1)).setPosition(this.p);
+        this.decals!.add(this.m, masterGold, (0.5 + 0.5 * k) * fade, Stamp.Brush);
+      }
+    }
+  }
   /** The Shogun's armour break (`armourCracked` flips true): lacquer and gold plate shards and an ink burst off him,
    *  a heavy flash and a ground shockwave; then, as he rises from the 2.5 s kneel, his roar. Nothing of his can land
    *  in that kneel, so none of it is a tell: it is all on him or along the floor, and gone in under a second. */
@@ -1943,7 +2016,21 @@ export class InkVfx implements VfxSystem {
       }
     }
     this.rushing = a.anim === 'rush'; this.bossFoot.copy(a.pos);
-    if (a.id === this.enraged) fx.rage(a.pos, a.height);
+    const master = (a.boss ?? this.boss) === 'shogun';
+    const raging = (a.enragedT ?? 0) > 0;
+    if (master && raging) {
+      // Nothing of the rage may cross his hands, hilt or blade: strokes near his published blade are dropped, and in a
+      // windup (without one) the whole weapon side (his right) is kept clear.
+      const blade = this.masterBlade(a.id), windup = a.attackPhase === 'startup' || a.attackPhase === 'active';
+      const clear = !blade && windup ? this.weaponSide.set(Math.cos(a.yaw), 0, -Math.sin(a.yaw)).multiplyScalar(-1) : null;
+      fx.rage(a.pos, a.height, blade, clear);
+      fx.rageStream(a.pos, a.height, blade, clear);
+    } else if (a.id === this.enraged || raging) fx.rage(a.pos, a.height);
+    if (master) {
+      if (!raging && this.masterRaging) this.rageBurst(a); // rage spent: the stagger burst
+      this.masterRaging = raging;
+      if (a.castPattern === 'fan' && a.castPhase === 'charge') this.fanTell(a);
+    }
     if (a.exposed) {
       const opening = this.exposedAt === undefined;
       this.exposedAt ??= time;

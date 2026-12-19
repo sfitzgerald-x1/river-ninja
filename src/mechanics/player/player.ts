@@ -444,6 +444,16 @@ export class Player implements PlayerActor {
       this.body.hurt(hit.knockback, hit.heavy);
       this.clearCombatState();
       this.combat.interrupt('hurt');
+      // REVEAL (a hit ends the Phase — usually inside ANOTHER actor's update, after his own step): resolve the overlap
+      // NOW, under the same rules (outward / the perpendiculars / his own side, never through the centre, a face, a drop
+      // or onto a top; at most the two radii + the skin), before the step publishes his view — not one tick later. Safe
+      // inside the attacker's update: this hit has just started PLAYER.hurtInvuln, so every later hit volume this tick
+      // (this attacker's or anyone's) is refused wherever he now stands; and the reveal is consumed here, so his next
+      // step does not push him again.
+      if (this.revealDue) {
+        this.revealDue = false;
+        this.revealOut(ctx);
+      }
     }
     return { applied: true, damage: r.damage, killed: r.killed };
   }
