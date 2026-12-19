@@ -71,7 +71,8 @@ describe('B-RESUME.2: the heavy\u2019s retire', () => {
     w.sim.actors.push(fresh as unknown as Actor);
     w.step();
     const hp0 = fresh.hp();
-    const r = deliverHit(w.ctx(), fresh as unknown as Actor, makeHit(w.player, fresh as unknown as Actor, { kind: 'swipe', damage: 12, poiseDamage: 0, knockback: 0 }));
+    // (HEAVY-GUARD: a heavy third hit — his closed front deflects only light hits)
+    const r = deliverHit(w.ctx(), fresh as unknown as Actor, makeHit(w.player, fresh as unknown as Actor, { kind: 'swipe', damage: 12, poiseDamage: 0, heavy: true, knockback: 0 }));
     expect(r.applied).toBe(true);
     expect(fresh.hp()).toBeLessThan(hp0);
   });

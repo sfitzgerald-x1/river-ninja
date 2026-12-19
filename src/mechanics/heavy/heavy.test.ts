@@ -10,7 +10,7 @@ import { bodyBox } from '../../core/physics';
 import { deliverHit, makeHit } from '../shared/damage';
 import { jumpArc } from '../shared/kinematics';
 import { COMBAT, HEAVY, MOVE, PLAYER , AMBUSH} from '../shared/tuning';
-import { HEAVY_AI, type HeavyActor, type HeavyAttack } from './heavy';
+import { HEAVY_AI, HEAVY_GUARD, type HeavyActor, type HeavyAttack } from './heavy';
 import { alertOn, at, flatLevel, gateLevel, setup, setupReal, solid, spawn, type World } from './testkit';
 
 const DT = FIXED_DT;
@@ -20,7 +20,7 @@ const TELL: Record<HeavyAttack, { kind: string; t: number; active: number; recov
   cleave: { kind: 'slam', t: HEAVY.cleave.telegraph, active: HEAVY.cleave.active, recover: HEAVY.cleave.recover },
   sweep: { kind: 'sweep', t: HEAVY.sweep.telegraph, active: HEAVY.sweep.active, recover: HEAVY.sweep.recover },
   thrust: { kind: 'thrust', t: HEAVY.thrust.telegraph, active: HEAVY.thrust.active, recover: HEAVY.thrust.recover },
-  shove: { kind: 'slash', t: HEAVY.shove.telegraph, active: HEAVY.shove.active, recover: HEAVY.shove.recover },
+  shove: { kind: 'slash', t: HEAVY_GUARD.riposte.telegraph, active: HEAVY_GUARD.riposte.active, recover: HEAVY_GUARD.riposte.recover }, // HEAVY-GUARD: the riposte
 };
 const heavyHits = (w: World, h: HeavyActor) => w.events('hit', (p) => p.attackerId === h.id && p.targetId === w.player.id);
 const applied = (w: World, h: HeavyActor) => w.events('playerDamaged').filter((e) => (e.p.amount as number) > 0 && heavyHits(w, h).some((x) => x.time === e.time));
@@ -31,6 +31,12 @@ function duel(d: number, real = false) {
   const w = (real ? setupReal : setup)([spawn(301, at(0, 0, d), Math.PI)], at(0, 0, 0), flatLevel(), 0);
   w.run(0.05);
   return { w, h: w.heavies[0] };
+}
+/** HEAVY-GUARD: armour and poise as they were are now his FLANKS and BACK — alert him (no ambush) and stand the
+ *  (stub) player 1.6 m behind him. */
+function toBack(w: World, h: HeavyActor, alert = true) {
+  if (alert) alertOn(w, h as never);
+  Object.assign(w.player.pos, { x: h.pos.x - Math.sin(h.yaw) * 1.6, y: 0, z: h.pos.z - Math.cos(h.yaw) * 1.6 });
 }
 function countWhile(w: World, h: HeavyActor, pred: () => boolean, input?: (i: number) => ReturnType<typeof scriptedInput> | undefined, max = 600): number {
   let n = 0;
@@ -141,8 +147,9 @@ describe('dodge-through sweeps over every press offset (real player + kit)', () 
 });
 
 describe('armour and poise (real kit numbers)', () => {
-  it(`light hits never flinch it; damage × ${HEAVY.damageTaken}, shuriken × ${HEAVY.shurikenTaken}`, () => {
+  it(`light hits from behind never flinch it; damage × ${HEAVY.damageTaken}, shuriken × ${HEAVY.shurikenTaken}`, () => {
     const { w, h } = duel(2.2);
+    toBack(w, h);
     const r = hitHeavy(w, h, { kind: 'swipe', damage: COMBAT.swipes[0].damage, poise: COMBAT.swipes[0].poise });
     expect(r.damage).toBeCloseTo(COMBAT.swipes[0].damage * HEAVY.damageTaken, 9);
     const s = hitHeavy(w, h, { kind: 'shuriken', damage: COMBAT.shurikenDamage, poise: COMBAT.shurikenPoise });
@@ -158,8 +165,9 @@ describe('armour and poise (real kit numbers)', () => {
     expect(heavyHits(w, h)).toHaveLength(1);
   });
 
-  it('a full combo (8 + 8 + 16) never breaks poise; combo + a full charge spin breaks it; staggered damage × staggeredTaken', () => {
+  it('from behind: a full combo (8 + 8 + 16) never breaks poise; combo + a full charge spin breaks it; staggered damage × staggeredTaken', () => {
     const { w, h } = duel(2.2);
+    toBack(w, h);
     for (const s of COMBAT.swipes) hitHeavy(w, h, { kind: 'swipe', damage: s.damage, poise: s.poise, heavy: s.heavy });
     expect(h.debug().action).not.toBe('stagger');
     expect(h.poise).toBe(HEAVY.poise - COMBAT.swipes.reduce((a, s) => a + s.poise, 0));
@@ -173,9 +181,10 @@ describe('armour and poise (real kit numbers)', () => {
     expect(h.poise).toBe(HEAVY.poise);
   });
 
-  it('hyper-armour: swipes during a wind-up / strike take no poise; a spin does', () => {
+  it('hyper-armour from behind: swipes during a wind-up / strike take no poise; a spin does (from the front: 0 poise at all — guard.test)', () => {
     const { w, h } = duel(2.2);
     h.debugStartAttack('cleave', w.ctx());
+    toBack(w, h, false);
     for (let k = 0; k < 9; k++) hitHeavy(w, h, { kind: 'swipe', damage: 1, poise: 16, heavy: k % 3 === 2 });
     expect(h.poise).toBe(HEAVY.poise);
     hitHeavy(w, h, { kind: 'spin', damage: 1, poise: 55, heavy: true });
@@ -184,6 +193,7 @@ describe('armour and poise (real kit numbers)', () => {
 
   it(`poise regenerates ${HEAVY.poiseRegen}/s after ${HEAVY.poiseRegenDelay} s without poise damage`, () => {
     const { w, h } = duel(12); // out of its reach: it walks, no attacks for a while
+    toBack(w, h);
     hitHeavy(w, h, { kind: 'shuriken', damage: 0, poise: 20 });
     const low = h.poise;
     w.run(HEAVY.poiseRegenDelay - 0.1);
@@ -207,14 +217,17 @@ describe('the player\'s DROP attack (hand-built hits; kind \'swipe\' until the c
     // during a committed wind-up too (hyper-armour absorbs swipes, never a big blow)
     const c = duel(2.2);
     c.h.debugStartAttack('cleave', c.w.ctx());
+    toBack(c.w, c.h, false); // (from the front a wind-up takes 0 poise: guard.test)
     expect(hitHeavy(c.w, c.h, drop(HEAVY.poise)).staggered).toBe(true);
   });
-  it('drop direct hits do not count toward the shove; the shockwave\'s light hit does', () => {
-    const { w, h } = duel(6);
-    for (let k = 0; k < 3; k++) hitHeavy(w, h, drop(0, 1));
-    expect(h.debug().spam).toBe(0);
-    hitHeavy(w, h, { kind: 'swipe', damage: 6, poise: 6, heavy: false }); // shockwave (light)
-    expect(h.debug().spam).toBe(1);
+  it("HEAVY-GUARD: a drop attack's direct hit on his closed front breaks his guard; its shockwave's light hit is deflected", () => {
+    const a = duel(6);
+    const r = deliverHit(a.w.ctx(), a.h, makeHit(a.w.player, a.h, { kind: 'drop', damage: 20, poiseDamage: 30, heavy: true, knockback: 0 }));
+    expect(r.applied).toBe(true);
+    expect(a.h.debug().action).toBe('stagger');
+    const b = duel(6);
+    const s = hitHeavy(b.w, b.h, { kind: 'swipe', damage: 6, poise: 6, heavy: false }); // shockwave (light)
+    expect((s as { deflected?: true }).deflected).toBe(true);
   });
   it('from directly overhead or behind on a guarding heavy: armour only (no frontal guard); after the stagger it turns to face the player', () => {
     const w = setup([spawn(301, at(0, 0, 4), 0)], at(0, 0, 2), flatLevel(), 0); // the player BEHIND it, it faces away
@@ -230,30 +243,24 @@ describe('the player\'s DROP attack (hand-built hits; kind \'swipe\' until the c
   });
 });
 
-describe('the anti-spam shove', () => {
-  it(`${HEAVY.spamHits} light hits within ${HEAVY.spamWindow} s → a 'slash' tell of ${HEAVY.shove.telegraph} s, 0 damage, knockback ${HEAVY.shove.knockback}; it interrupts its own recovery`, () => {
-    const { w, h } = duel(2.2);
-    h.debugStartAttack('cleave', w.ctx());
-    w.run(TELL.cleave.t + TELL.cleave.active + 0.1, () => scriptedInput(['right'])); // sidestepped; now it recovers
-    // he walks back in (small steps: a teleport would read as a respawn)
-    const from = { ...w.player.pos };
-    for (let k = 1; k <= 6; k++) {
-      Object.assign(w.player.pos, { x: from.x * (1 - k / 6), y: 0, z: from.z + (0.6 - from.z) * (k / 6) });
+describe('the RIPOSTE (HEAVY-GUARD: replaces the anti-spam shove)', () => {
+  it(`the second deflect inside ${HEAVY_GUARD.riposteWindow} s → a 'slash' tell of ${HEAVY_GUARD.riposte.telegraph} s, ${HEAVY_GUARD.riposte.damage} pip, knockback ${HEAVY_GUARD.riposte.knockback}`, () => {
+    const { w, h } = duel(1.8);
+    (h as unknown as { cooldown: number }).cooldown = 99;
+    for (let k = 0; k < 2; k++) {
+      const r = hitHeavy(w, h, { kind: 'swipe', damage: 10, poise: 8 });
+      expect((r as { deflected?: true }).deflected).toBe(true);
       w.step();
     }
-    expect(h.debug().action).toBe('recover');
-    for (let k = 0; k < HEAVY.spamHits; k++) {
-      hitHeavy(w, h, { kind: 'swipe', damage: 10, poise: 8 });
-      w.step();
-    }
-    w.step();
+    // (the first deflect alerted him: the riposte comes once his alert flourish is over, inside the window)
+    for (let i = 0; i < 90 && !w.events('enemyTelegraph', (p) => p.enemyId === h.id && p.kind === 'slash').length; i++) w.step();
     const tele = w.events('enemyTelegraph', (p) => p.enemyId === h.id && p.kind === 'slash');
     expect(tele).toHaveLength(1);
-    expect(tele[0].p.duration).toBe(HEAVY.shove.telegraph);
+    expect(tele[0].p.duration).toBe(HEAVY_GUARD.riposte.telegraph);
     const hp = w.player.hp();
-    w.run(HEAVY.shove.telegraph + HEAVY.shove.active + 0.05);
-    expect(w.player.hp()).toBe(hp); // 0 damage
-    expect(heavyHits(w, h).some((e) => e.p.damage === 0)).toBe(true);
+    w.run(HEAVY_GUARD.riposte.telegraph + HEAVY_GUARD.riposte.active + 0.05);
+    expect(hp - w.player.hp()).toBe(HEAVY_GUARD.riposte.damage);
+    expect(heavyHits(w, h).some((e) => e.p.damage === HEAVY_GUARD.riposte.damage && e.p.heavy === false)).toBe(true);
     expect(distXZ(w.player.pos, h.pos)).toBeGreaterThan(2.5); // thrown out
   });
 
