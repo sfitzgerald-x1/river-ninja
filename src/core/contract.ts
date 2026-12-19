@@ -347,8 +347,9 @@ export interface Fort {
    *  exactly while the gate is solid (the gate controller adds them with the gate on `gate { closed: true }` and removes
    *  them on every later `gate { closed: false }`: boss defeated, disengaged, player death / resume). They are the
    *  boss's visible WARD (the Empress's wall of fire, the Ronin's ink veil), never an invisible wall: renderers draw
-   *  them rising from the `gate` event with `closeIn` and gone on `closed: false`. Level validators must keep them
-   *  clear of every spawn and standing spot (a ward never turns solid on a body). Absent = none. */
+   *  them rising from the `gate` event with `closeIn` and gone on `closed: false`. The gate controller never
+   *  shuts the gate (so never raises the wards) while any body is inside a ward box. Level validators must keep them
+   *  clear of every spawn and standing spot, and butt-join them at corners rather than overlapping. Absent = none. */
   wards?: Box3[];
 }
 
