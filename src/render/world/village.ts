@@ -160,8 +160,11 @@ export class Village {
     for(const d of level.decor) if(d.tag==='laundry'||d.tag==='village-lamp') {
       const {x,y,z}=d.pos;
       const transform=new T.Matrix4().makeRotationY(d.yaw).scale(new T.Vector3().setScalar(d.scale)).setPosition(x,y,z);
-      facade(d.tag,transform,d.leg,false,d);
-      if(d.tag==='village-lamp') this.lamps.add(d.pos,d.pos.x,d.pos.z);
+      // Stone placements are anchored at the foot. Hanging lanterns use
+      // the same tag but their placement is already the bulb centre.
+      const standing=d.tag==='village-lamp'&&d.kind==='stoneLantern';
+      facade(standing?kit.standingLamp(d.seed):d.tag,transform,d.leg,false,d);
+      if(d.tag==='village-lamp') this.lamps.add(standing?{x,y:y+1.59*d.scale,z}:d.pos,x,z);
     }
     for(const m of rice) add('rice',m);
     const facades=new Map<string,T.BufferGeometry>();
