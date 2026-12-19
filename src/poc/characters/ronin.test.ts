@@ -3,7 +3,7 @@ import { Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
-import { box3 } from '../../core/math';
+import { angleDiff, box3 } from '../../core/math';
 import { at, engage, graveyard, roninSpawns, setup, setupReal, solid } from '../../mechanics/ronin/testkit';
 import { RONIN } from '../../mechanics/shared/tuning';
 import { Library } from '../../render/characters/library';
@@ -285,27 +285,35 @@ it.each([9.951, 10])('keeps the visible edge short of the real player on a miss 
   rig.dispose();
 });
 
-it('keeps the support toe in place while steering after a live evade', () => {
+it.each([30, 60, 144])('plants the support toe while steering after the teleport cut at %i Hz', (hz) => {
   const w = setupReal(roninSpawns(), at(0, 0, -6));
   w.run(0.05);
   engage(w);
-  const r = w.ronin;
-  r.receiveHit(
-    { attackerId: w.player.id, kind: 'shuriken', damage: 6, knockback: at(0, 0, 0), pos: { ...r.pos }, heavy: false },
-    w.ctx(),
-  );
+  expect(w.ronin.debugStartAttack('step', w.ctx())).toBe(true);
   const rig = new Rig(library, 'shogun', 'hollowRonin');
   const strafe = scriptedInput(['left']);
   let previous: Vector3[] | undefined,
+    tick = 0,
+    opening = false,
+    turn = 0,
+    yaw = 0,
     plants = 0;
-  for (let i = 0; i < 72; i++) {
-    w.step(strafe);
-    const v = r.view();
-    rig.pose(v, FIXED_DT);
-    if (v.anim !== 'walk' || !v.exposed) {
-      previous = undefined;
+  for (let frame = 1; frame <= hz * 4; frame++) {
+    while (tick < Math.floor((frame * 60) / hz)) {
+      // Cross his path as the opening ends, not during the teleport.
+      w.step(opening && !w.ronin.exposed() ? strafe : undefined);
+      tick++;
+    }
+    const v = w.ronin.view();
+    rig.pose(v, 1 / hz);
+    if (v.anim === 'recover' && v.exposed && brim(rig) < 0.98) opening = true;
+    if (!opening || v.anim !== 'walk') {
+      if (previous) break;
       continue;
     }
+    expect(v.exposed).toBe(false);
+    if (previous) turn += Math.abs(angleDiff(yaw, v.yaw));
+    yaw = v.yaw;
     const feet = [rig.parts.footL, rig.parts.footR].map((foot) =>
       new Vector3()
         .setFromMatrixPosition(foot.matrixWorld)
@@ -320,47 +328,44 @@ it('keeps the support toe in place while steering after a live evade', () => {
     }
     previous = feet;
   }
-  expect(plants).toBeGreaterThan(30);
+  expect(turn).toBeGreaterThan(0.3);
+  expect(plants).toBeGreaterThan(hz / 2);
   rig.dispose();
 });
 
-it.each([30, 60, 144])('leaves a trailing wake and opens the guard after a live evade at %i Hz', (hz) => {
+it.each([30, 60, 144])('leaves a trailing wake but stays guarded through a live evade at %i Hz', (hz) => {
   const w = setup(roninSpawns(), at(0, 0, -6));
   w.run(0.05);
   engage(w);
   const r = w.ronin;
-  expect(r.debugStartAttack('dash', w.ctx())).toBe(true);
+  // Hit him while poised. The draw-cut windup now deflects a shuriken.
   const rig = new Rig(library, 'shogun', 'hollowRonin');
-  const views = [];
-  for (let i = 0; i < 24; i++) {
-    w.step();
-    views.push(r.view());
-  }
+  const before = r.view();
   r.receiveHit(
     { attackerId: w.player.id, kind: 'shuriken', damage: 6, knockback: at(0, 0, 0), pos: { ...r.pos }, heavy: false },
     w.ctx(),
   );
-  for (let i = 0; i < 48; i++) {
-    w.step();
-    views.push(r.view());
-  }
-  let arrived = false,
-    open = false,
+  rig.pose(before, 1 / hz);
+  const last = new Vector3(0, 0.122, 1.059).applyMatrix4(rig.parts.sword.matrixWorld);
+  let tick = 0,
+    arrived = false,
     folded = false;
-  const last = new Vector3();
-  const feet = [new Vector3(), new Vector3()];
-  let plants = 0;
-  for (let f = 0; f * 60 < hz * views.length; f++) {
-    const i = Math.floor((60 * f) / hz);
-    const v = views[i];
-    rig.pose(v, 1 / hz);
-    const { bow, chest, offhand, handL, sword } = rig.parts;
-    const tip = new Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld);
-    if (i === 24) {
-      expect(v.anim).toBe('portal');
-      expect(tip.distanceTo(last)).toBeLessThan(0.08);
+  for (let frame = 1; frame <= hz; frame++) {
+    while (tick < Math.floor((frame * 60) / hz)) {
+      w.step();
+      tick++;
     }
+    if (!tick) continue;
+    const v = r.view();
+    rig.pose(v, 1 / hz);
+    const { bow, chest, offhand, handL, handR, sword } = rig.parts;
+    const tip = new Vector3(0, 0.122, 1.059).applyMatrix4(sword.matrixWorld);
+    expect(tip.distanceTo(last)).toBeLessThan(0.08);
     last.copy(tip);
+    expect(v.exposed).toBe(false);
+    expect(brim(rig)).toBeLessThan(1.3);
+    expect(handL.matrixWorld.elements[12] - handR.matrixWorld.elements[12]).toBeLessThan(0.8);
+    expect(tip.x).toBeGreaterThan(-1.3);
     if (v.anim === 'portal') {
       const pivot = new Vector3(0, 0.37, 0);
       expect(
@@ -368,33 +373,13 @@ it.each([30, 60, 144])('leaves a trailing wake and opens the guard after a live 
       ).toBeLessThan(0.001);
       const tail = new Vector3(0, 0, -0.5);
       folded ||= tail.clone().applyMatrix4(bow.matrixWorld).distanceTo(tail.applyMatrix4(chest.matrixWorld)) > 0.16;
-    }
-    if (!v.exposed) continue;
-    // This evade makes him walk towards the player before countering.
-    // Measure support in world space, not relative to his moving centre.
-    for (const [j, foot] of [rig.parts.footL, rig.parts.footR].entries()) {
-      const current = new Vector3().setFromMatrixPosition(foot.matrixWorld);
-      current.applyAxisAngle(new Vector3(0, 1, 0), v.yaw);
-      current.x += v.pos.x;
-      current.z += v.pos.z;
-      if (arrived && current.y < 0.0141 && feet[j].y < 0.0141) {
-        expect(current.distanceTo(feet[j])).toBeLessThan(0.002);
-        plants++;
-      }
-      feet[j].copy(current);
-    }
-    if (!arrived) {
+    } else {
       expect(offhand.matrixWorld.elements[14]).toBeLessThan(-0.2);
-      expect(brim(rig)).toBeGreaterThan(1.37);
-      expect(handL.matrixWorld.elements[12] - rig.parts.handR.matrixWorld.elements[12]).toBeGreaterThan(1.23);
-      expect(tip.x).toBeLessThan(-1.33);
       arrived = true;
+      break;
     }
-    open ||= brim(rig) > 1.3 && handL.matrixWorld.elements[12] > 0.37;
   }
-  expect(plants).toBeGreaterThan(5);
   expect(folded).toBe(true);
   expect(arrived).toBe(true);
-  expect(open).toBe(true);
   rig.dispose();
 });

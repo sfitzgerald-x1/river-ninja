@@ -51,17 +51,11 @@ export class Ronin {
       this.travel = a === 'thrust' ? p : 0;
     }
 
-    // An evade often goes directly into a counter, *not* recover. Show the
-    // open shoulder there too. Never anticipate the step-strike's tick-zero hit.
+    // Presence drives the wake, not vulnerability. An evade returns in
+    // guard, even on the first solid frame before the counter.
     const answering = a === 'windup' || a === 'idle' || a === 'walk';
-    // Fan the arms while still transparent so the opening is already clear
-    // on the first solid frame, even if he goes straight into a counter.
-    // A step vanish has the same animation but fades out for its full
-    // duration. Only the evade has a second, increasing presence ramp.
-    const returning = a === 'portal' && !tell ? smoothstep(0, 0.88, p - dissolve) : 0;
-    this.unguarded += ((v.exposed && answering ? 1 : 0) - this.unguarded) * (1 - Math.exp(-32 * dt));
-    this.unguarded = Math.max(this.unguarded, returning);
-    this.open = answering ? this.unguarded * (a === 'windup' ? 1 - smoothstep(0.16, 0.5, p) : 1) : returning;
+    this.unguarded = v.exposed && answering ? 1 - (1 - this.unguarded) * Math.exp(-32 * dt) : 0;
+    this.open = this.unguarded * (a === 'windup' ? 1 - smoothstep(0.16, 0.5, p) : 1);
     this.spent =
       v.exposed && (a === 'recover' || a === 'attack') ? smoothstep(0, 0.21, p) * (1 - smoothstep(0.44, 0.91, p)) : 0;
     const bow = this.spent + this.open;
