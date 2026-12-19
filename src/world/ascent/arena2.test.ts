@@ -15,7 +15,7 @@ import { inp } from '../../mechanics/player/testkit';
 import { LevelBuilder } from '../builder';
 import { buildAscentPreview } from '../relief';
 import { buildAscent } from './build';
-import { buildJourney } from './journey';
+import { buildJourney, PALACE_CROWNS } from './journey';
 import { buildArenas } from './arenas';
 import { ascentJourneyDraft } from '../relief.draft';
 import { TerrainComposer } from '../terrain';
@@ -368,14 +368,15 @@ describe('ARENA 2 — the back gate is the only way on', () => {
 // Every top out of reach, nothing on her fight floor or in a ward, the road arriving at the floor's level.
 describe('ARENA 2 — the palace', () => {
   const T3 = { timeout: 600_000 };
-  it('the journey: 8 palace solids, every top out of reach, none on her fight floor; the forecourt walks up to the floor at her gate', T3, () => {
+  it('the journey: the palace solids (6, + 2 crowns when they return), every top out of reach, none on her fight floor; the forecourt walks up to the floor at her gate', T3, () => {
     const level = buildJourney(1, { arenas: ['A2'] });
     const fort = level.forts.find((f) => f.id === 2)!;
     const y = fort.courtyard.min.y + 0.5;
     const crowns = level.solids.filter((s) => s.tag === 'palace-crown');
     const towers = level.solids.filter((s) => s.tag === 'palace-tower');
     const terrace = level.solids.filter((s) => s.tag === 'palace-terrace');
-    expect([crowns.length, towers.length, terrace.length]).toEqual([2, 2, 4]);
+    // (the crowns: none while the launch filter is on — `PALACE_CROWNS` — two once they return)
+    expect([crowns.length, towers.length, terrace.length]).toEqual([PALACE_CROWNS ? 2 : 0, 2, 4]);
     const C = fort.courtyard;
     const onFloor = (b: Box3) => b.min.x < C.max.x && b.max.x > C.min.x && b.min.z < C.max.z && b.max.z > C.min.z && b.min.y < y + 8;
     for (const s of [...crowns, ...towers, ...terrace]) expect(onFloor(s.box), `${s.tag} ${s.id} on her fight floor`).toBe(false);
