@@ -17,6 +17,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
+import { GroundPlanner, isPartial, PENDING } from './groundPath';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrownHit } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -1482,7 +1483,10 @@ export class BanditActor implements EnemyActor {
     if (dy > BANDIT_AI.overhead) {
       // out of reach above (a roof / crate stack): it waits below, shouting and facing him (no climbing, no throws)
       this.releaseMelee();
-      if (dxz > 2.5) this.moveTo(ctx, this.chaseGoal(ctx, tp), this.chaseSpeedTo(dxz), 2.5);
+      if (dxz > 2.5) {
+        const wp = this.chaseGoal(ctx, tp);
+        this.moveTo(ctx, wp, this.chaseSpeedTo(dxz), wp === tp ? 2.5 : 0.4);
+      }
       this.wantYaw = want;
       return;
     }
@@ -1497,6 +1501,12 @@ export class BanditActor implements EnemyActor {
     }
     if (!spread && this.cooldown <= 0 && this.grounded && dxz <= BANDIT_AI.swingStart && Math.abs(dy) <= BANDIT_AI.swingDy && off <= BANDIT_AI.swingConeDeg && this.startSwing(ctx, tp)) {
       this.resetStuck();
+      return;
+    }
+    // OPEN CAMP ruling 4: the King cannot get at the player — his henchmen hold their ground within the cleaver's range
+    if (this.pursuingKing()?.cannotReach() && dxz <= BANDIT_KING.unreachable.holdRange) {
+      this.releaseMelee();
+      this.wantYaw = want;
       return;
     }
     const sq = this.squad!;
@@ -1520,7 +1530,10 @@ export class BanditActor implements EnemyActor {
     this.detour = null;
     const goal = flank ?? tp;
     if (flank || dxz > stop + 0.15) {
-      const r = this.moveTo(ctx, this.chaseGoal(ctx, goal), dxz > 5 ? this.chaseSpeedTo(dxz) : Math.min(BANDIT.chaseSpeed, 4.5), flank ? 0.4 : stop);
+      // a waypoint on the way (his camp's opening, the planner's route) is walked TO, never stopped short of by the
+      // hold distance (the stuck-at-the-opening bug)
+      const wp = this.chaseGoal(ctx, goal);
+      const r = this.moveTo(ctx, wp, dxz > 5 ? this.chaseSpeedTo(dxz) : Math.min(BANDIT.chaseSpeed, 4.5), wp !== goal ? 0.4 : flank ? 0.4 : stop);
       if (r === 'blocked') this.noProgressT += ctx.dt; // a refused path counts double toward the detour
       this.trackProgress(ctx, flank ?? tp, flank ? distXZ(this.pos, flank) : dxz);
       this.trackStall(ctx);
@@ -1533,10 +1546,53 @@ export class BanditActor implements EnemyActor {
     const k = this.squad ? KING_OF_SQUAD.get(this.squad) : undefined;
     return k && k.alive() && k.pursuing() ? k : null;
   }
-  /** Through the King's camp wall when it stands between (an open ground-level entrance), else the goal itself. */
+  /**
+   * OPEN CAMP: the way to `goal` while its King pursues — through his camp's wall by an open entrance; and when its
+   * straight steering makes no progress for 1.0 s, or a solid stands on the straight line, by the ground planner's route
+   * (groundPath.ts, sized for its own body: the same cell cache as every bandit's), as the King follows his. Else the
+   * goal itself.
+   */
   private chaseGoal(ctx: SimContext, goal: Vec3): Vec3 {
     const k = this.pursuingKing();
-    return k ? k.campWaypoint(ctx, this.pos, goal) : goal;
+    if (!k) return goal;
+    const d = distXZ(this.pos, goal);
+    if (!this.prog || distXZ(this.prog.goal, goal) > 4 || d < this.prog.best - 0.5) this.prog = { goal: { ...goal }, best: d, t: ctx.time };
+    const stuck = ctx.time - this.prog.t >= 1.0;
+    if (d > 6 && (stuck || this.planUntil > ctx.time || !ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 0.5, z: this.pos.z }, { x: goal.x, y: goal.y + 0.5, z: goal.z }))) {
+      if (stuck) this.planUntil = ctx.time + 3; // follow the route a while once straight steering stalled
+      const wp = this.routeWaypoint(ctx, goal);
+      if (wp) return wp;
+    }
+    return k.campWaypoint(ctx, this.pos, goal);
+  }
+  private prog: { goal: Vec3; best: number; t: number } | null = null;
+  private planUntil = -Infinity;
+  private planner: GroundPlanner | null = null;
+  private plan: { goal: Vec3; path: Vec3[] | null; at: number } | null = null;
+  /** The ground planner's next waypoint toward `goal` (replanned every second or when the goal moved 3 m; no route:
+   *  retried after 2 s), about 4 m ahead; null without a route. */
+  private routeWaypoint(ctx: SimContext, goal: Vec3): Vec3 | null {
+    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, R, H, BANDIT_AI.maxDrop);
+    const p0 = this.plan;
+    const wait = p0 && !p0.path ? 2 : 1;
+    if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) {
+      const r = this.planner.path(this.pos, goal, Infinity, ctx.time);
+      // PENDING (the step's sampling budget ran out): keep the old route, ask again next step
+      if (r === PENDING) {
+        if (!p0) this.plan = { goal: { ...goal }, path: null, at: -Infinity };
+      } else this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time };
+    }
+    const path = this.plan?.path;
+    if (!path || !path.length) return null;
+    while (path.length > 1 && distXZ(this.pos, path[0]) < 1.0) path.shift();
+    let k = 0;
+    let acc = distXZ(this.pos, path[0]);
+    while (k < path.length - 1 && acc + distXZ(path[k], path[k + 1]) <= 4) {
+      acc += distXZ(path[k], path[k + 1]);
+      k++;
+    }
+    for (; k > 0; k--) if (ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 0.5, z: this.pos.z }, { x: path[k].x, y: path[k].y + 0.5, z: path[k].z })) break;
+    return path[k];
   }
   /** Chase speed toward a target `d` m away: beyond pursuit.runBeyond, while its King pursues, it RUNS. */
   private chaseSpeedTo(d: number): number {
