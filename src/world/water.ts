@@ -213,6 +213,132 @@ export function withFalls(level: Level): Level & { falls?: Fall[] } {
 }
 
 /**
+ * NO RIBBON OVER AIR (the user's "floating river": the lead's rule, so a ribbon wider than its bed over a shelf edge
+ * cannot hide from a centre-line test): along every water record, every 1 m, at its two EDGES (± its half-width) and at
+ * each end cap's tip, the ground stands no more than 1.0 m under the surface — unless the point lies in another record's
+ * water (a join), or in a fall's own ground (its curtain's footprint, grown 2 m, 3 m round its lip's line, or its plunge
+ * pool — within 25 m of its foot, deep by design): those falls are named in `waived`. (The centre line is the data rule's: ≤ WATER_MAX_DEPTH + 0.3 under the surface.)
+ */
+export function ribbonProblems(level: Level, falls: readonly Fall[]): { problems: string[]; waived: string[] } {
+  const hf = new Heightfield(level.terrain);
+  const idx = level.rivers.map((r) => new RiverIndex(r));
+  const frames = falls.map((f) => curtainFrame(f, level.rivers));
+  const waived = new Set<string>();
+  const fallAt = (x: number, z: number) => {
+    for (let k = 0; k < falls.length; k++) {
+      const f = falls[k];
+      const a = (x - f.lip.x) * f.dir.x + (z - f.lip.z) * f.dir.z;
+      const l = Math.abs((x - f.lip.x) * f.dir.z - (z - f.lip.z) * f.dir.x);
+      if ((Math.abs(a) <= 3 && l <= f.halfWidth + 3) || frames[k].inCut(x, z, 2) || Math.hypot(x - f.foot.x, z - f.foot.z) <= 25) {
+        waived.add(`fall (${f.lip.x.toFixed(1)}, ${f.lip.y.toFixed(1)}, ${f.lip.z.toFixed(1)})`);
+        return true;
+      }
+    }
+    return false;
+  };
+  const out: string[] = [];
+  level.rivers.forEach((r, ri) => {
+    const n = r.points.length;
+    const check = (x: number, z: number, sy: number, what: string) => {
+      const g = hf.height(x, z);
+      if (sy - g <= 1.0) return;
+      if (idx.some((ix, j) => {
+        if (j === ri) return false;
+        const k = ix.sample(x, z);
+        return !!k && k.dist <= k.halfWidth;
+      })) return;
+      if (fallAt(x, z)) return;
+      out.push(`water ${ri}: its ${what} at (${x.toFixed(1)}, ${z.toFixed(1)}) stands ${(sy - g).toFixed(2)} m over the ground`);
+    };
+    for (let k = 0; k + 1 < n; k++) {
+      const a = r.points[k];
+      const b = r.points[k + 1];
+      const L = Math.hypot(b.x - a.x, b.y - a.y);
+      if (L < 1e-6) continue;
+      const nx = -(b.y - a.y) / L;
+      const nz = (b.x - a.x) / L;
+      for (let t = 0; t <= L + 1e-6; t += 1) {
+        const u = Math.min(1, t / L);
+        const sy = r.surfaceY[k] + (r.surfaceY[k + 1] - r.surfaceY[k]) * u;
+        const hw = (r.widths[k] + (r.widths[k + 1] - r.widths[k]) * u) / 2;
+        const cx = a.x + (b.x - a.x) * u;
+        const cz = a.y + (b.y - a.y) * u;
+        for (const sd of [-1, 1]) check(cx + nx * hw * sd, cz + nz * hw * sd, sy, 'edge');
+      }
+    }
+    if (n >= 2) {
+      for (const [e, o, k] of [[r.points[n - 1], r.points[n - 2], n - 1], [r.points[0], r.points[1], 0]] as const) {
+        const L = Math.hypot(e.x - o.x, e.y - o.y) || 1;
+        const hw = r.widths[k] / 2;
+        check(e.x + ((e.x - o.x) / L) * hw, e.y + ((e.y - o.y) / L) * hw, r.surfaceY[k], 'end cap');
+      }
+    }
+  });
+  return { problems: out, waived: [...waived] };
+}
+
+/**
+ * THE CURTAIN ON THE ROCK (the user: "the waterfall sits a bit off of the cliff … the water stream isnt levitating"): per
+ * fall, across the curtain's width (its half-width − 0.2 m, every 0.5 m):
+ *  - THE FACE: walking out along the fall's direction from 1 m behind its lip line, the ground first falls 1 m under the
+ *    lip's surface within 0.3 m of the line — or, for a short drop, within the 2 m grid cell's own slope from the
+ *    shelf (lip − 0.35) to the pool's bank (foot + 0.05): 2 × 0.65 / (drop − 0.4) + 0.05 m (0.64 m at 2.6 m, 0.98 m at
+ *    1.8 m; 0.3 m from a drop of 5.2 m); in the curtain's outermost metre, where it meets its banks, 0.3 m more (the
+ *    bank's own rock); a bed under the stream's own water is no face — reported per fall, never hidden; a fall left on its
+ *    course (a brook's, under 4 m wide) is held to 1.5 m and its air is reported, not asserted;
+ *  - NO AIR UNDER THE STREAM'S LAST METRES: from 3 m behind the line to it, ground not under water stands ≤ 0.65 m
+ *    under the lip's surface (the curtain's top rolls over it: World Art's sheet), and under water the depth is the
+ *    data rule's (≤ WATER_MAX_DEPTH + 0.3).
+ */
+export function lipProblems(level: Level, falls: readonly Fall[]): { fall: string; face: { worst: number; tol: number }; air: number; problems: string[] }[] {
+  const hf = new Heightfield(level.terrain);
+  const idx = level.rivers.map((r) => new RiverIndex(r));
+  return falls.map((f) => {
+    const ux = f.dir.x;
+    const uz = f.dir.z;
+    const P = (a: number, l: number) => ({ x: f.lip.x + ux * a - uz * l, z: f.lip.z + uz * a + ux * l });
+    // (a fall left on its course — one whose plunge reach starts off its plumb foot: the grid cannot put a sheer face on
+    // a diagonal line; its face is held to the grid cell's own diagonal, 1.5 m, and named in the report)
+    const onGrid = Math.abs(ux) < 1e-9 || Math.abs(uz) < 1e-9;
+    const tol = onGrid ? Math.max(0.3, (2 * 0.65) / Math.max(0.5, f.drop - 0.4) + 0.05) : 1.5;
+    const problems: string[] = [];
+    let worstFace = 0;
+    let air = 0;
+    const name = `fall (${f.lip.x.toFixed(1)}, ${f.lip.y.toFixed(1)}, ${f.lip.z.toFixed(1)}) drop ${f.drop.toFixed(1)}${onGrid ? '' : ' (on its course, off the grid)'}`;
+    const wetAt = (x: number, z: number) =>
+      idx.some((ix) => {
+        const k = ix.sample(x, z);
+        return !!k && k.dist <= k.halfWidth && Math.abs(k.surfaceY - f.lip.y) < 0.5;
+      });
+    for (let l = -(f.halfWidth - 0.2); l <= f.halfWidth - 0.2 + 1e-6; l += 0.5) {
+      // (the curtain's outermost metre meets its banks: the bank's own rock may stand ≤ 0.3 m further out)
+      const tl = Math.abs(l) > f.halfWidth - 1 ? tol + 0.3 : tol;
+      let face = NaN;
+      for (let a = -1; a <= 3; a += 0.02) {
+        const p = P(a, l);
+        if (wetAt(p.x, p.z)) continue; // (a bed under the stream's own water is no face: the sheet starts at the water)
+        if (hf.height(p.x, p.z) < f.lip.y - 1) {
+          face = a;
+          break;
+        }
+      }
+      const dev = isNaN(face) ? Infinity : Math.abs(face);
+      if (dev > worstFace) worstFace = dev;
+      if (dev > tl) problems.push(`${name}: the face ${isNaN(face) ? 'nowhere within 3 m' : `${face.toFixed(2)} m`} off the curtain's line at ${l.toFixed(1)} m across`);
+      for (let a = -3; a <= 0; a += 0.25) {
+        const p = P(a, l);
+        const g = hf.height(p.x, p.z);
+        const wet = wetAt(p.x, p.z);
+        const gap = f.lip.y - g - (wet ? WATER_MAX_DEPTH : 0.35);
+        if (gap > air) air = gap;
+        if (gap > 0.3 && onGrid) problems.push(`${name}: ${gap.toFixed(2)} m of air under the stream ${(-a).toFixed(2)} m behind the line at ${l.toFixed(1)} m across`);
+      }
+    }
+    return { fall: name, face: { worst: +worstFace.toFixed(2), tol: +tol.toFixed(2) }, air: +air.toFixed(2), problems };
+  });
+}
+
+/**
  * THE WATER DATA RULE (the user: "make sure the river isnt folding like this"): the renderer draws one ribbon per
  * `Level.rivers` entry and core's water queries read the same entries, so a surface interpolated across a fall is a
  * tilted sheet in both. Checks, per level:
@@ -618,7 +744,9 @@ export function waterEdgeProblems(level: Level, falls: readonly Fall[] = []): { 
           if (falls.some((f) => {
             const a = (x - f.lip.x) * f.dir.x + (z - f.lip.z) * f.dir.z;
             const lat = Math.abs((x - f.lip.x) * f.dir.z - (z - f.lip.z) * f.dir.x);
-            return (a > -1.5 && a < Math.hypot(f.foot.x - f.lip.x, f.foot.z - f.lip.z) + 1 && lat < f.halfWidth + 2) || curtains.get(f)!.inFoot(x, z, 2);
+            // (and its lip's shelf — the stream's last metres over rock to the curtain's line, `lipShelf`, which World Art's
+            // sheet covers from the stream's end to the line: the user's levitating waterfall)
+            return (a > -1.5 && a < Math.hypot(f.foot.x - f.lip.x, f.foot.z - f.lip.z) + 1 && lat < f.halfWidth + 2) || (a >= -4.1 && a <= 0.1 && lat <= f.halfWidth + Math.min(2.2, 0.6 * f.halfWidth) + 0.1) || curtains.get(f)!.inFoot(x, z, 2);
           })) continue;
           if (walls.length < 12) walls.push(`water ${k}: ground (${x}, ${z}) ${g.toFixed(2)} is ${(h.surfaceY - g).toFixed(2)} m under the water beside it (${h.surfaceY.toFixed(2)})`);
           else walls.push('');
@@ -676,7 +804,7 @@ export function waterEdgeProblems(level: Level, falls: readonly Fall[] = []): { 
 /** A fall's CURTAIN as World Art draws it: from the lip down to the foot across its width; its footprint (the lead) is
  *  lip → foot + 1.5 m along the flow, the width + 0.5 m each side. `along` 0 at the lip; the lip's own column (under the
  *  sheet's top, which runs out level from the lip toward the foot) is `along` < `lipZone`. */
-export function curtainFrame(f: Fall, rivers: readonly River[] = []): { along: (x: number, z: number) => number; lat: (x: number, z: number) => number; footA: number; land: number; lipZone: number; end: number; half: number; inFoot: (x: number, z: number, margin?: number) => boolean } {
+export function curtainFrame(f: Fall, rivers: readonly River[] = []): { along: (x: number, z: number) => number; lat: (x: number, z: number) => number; footA: number; land: number; lipZone: number; end: number; half: number; inFoot: (x: number, z: number, margin?: number) => boolean; inCut: (x: number, z: number, margin?: number) => boolean } {
   const ux = f.dir.x;
   const uz = f.dir.z;
   const along = (x: number, z: number) => (x - f.lip.x) * ux + (z - f.lip.z) * uz;
@@ -699,14 +827,22 @@ export function curtainFrame(f: Fall, rivers: readonly River[] = []): { along: (
     landDir = { x: (s1.x - s0.x) / L, z: (s1.y - s0.y) / L };
     land = Math.max(footA, along(s0.x, s0.y));
   }
-  const quadOf = (m: number) => {
+  // (a fall on the grid — `dir` along an axis, the lip on a vertex row: the user's levitating waterfall — hangs PLUMB:
+  // World Art's sheet drops straight down the face across its full width to the pool and is no longer swung toward the
+  // receiving reach, so its footprint is the rectangle from the lip's line to as far as the sheet lands, + 1.5 m)
+  const plumb = Math.abs(ux) < 1e-9 || Math.abs(uz) < 1e-9;
+  const quadOf = (m: number, swung = false) => {
     const hh = half + m;
-    const ext = { x: landPt.x + landDir.x * (1.5 + m), z: landPt.z + landDir.z * (1.5 + m) };
+    const pl = plumb && !swung;
+    const ext = pl
+      ? { x: f.lip.x + ux * (land + 1.5 + m), z: f.lip.z + uz * (land + 1.5 + m) }
+      : { x: landPt.x + landDir.x * (1.5 + m), z: landPt.z + landDir.z * (1.5 + m) };
+    const ed = pl ? { x: ux, z: uz } : landDir;
     return [
       { x: f.lip.x - uz * hh, z: f.lip.z + ux * hh },
       { x: f.lip.x + uz * hh, z: f.lip.z - ux * hh },
-      { x: ext.x + landDir.z * hh, z: ext.z - landDir.x * hh },
-      { x: ext.x - landDir.z * hh, z: ext.z + landDir.x * hh },
+      { x: ext.x + ed.z * hh, z: ext.z - ed.x * hh },
+      { x: ext.x - ed.z * hh, z: ext.z + ed.x * hh },
     ];
   };
   const quads = new Map<number, { x: number; z: number }[]>();
@@ -723,11 +859,7 @@ export function curtainFrame(f: Fall, rivers: readonly River[] = []): { along: (
     });
   // (`margin`: the footprint grown by that much on its sides and past the landing — the plunge cut takes a full cell
   // beside the sheet, so no rendered triangle climbs from a low vertex to a wall vertex through the sheet's edge)
-  const inFoot = (x: number, z: number, margin = 0) => {
-    if (along(x, z) < lipZone) return false;
-    if (underUpper(x, z)) return false;
-    let quad = quads.get(margin);
-    if (!quad) quads.set(margin, (quad = quadOf(margin)));
+  const inQuad = (quad: { x: number; z: number }[], x: number, z: number) => {
     let pos = 0;
     let neg = 0;
     for (let k = 0; k < 4; k++) {
@@ -737,7 +869,27 @@ export function curtainFrame(f: Fall, rivers: readonly River[] = []): { along: (
     }
     return pos === 0 || neg === 0;
   };
-  return { along, lat, footA, land, lipZone, end: land + 1.5, half, inFoot };
+  const inFoot = (x: number, z: number, margin = 0) => {
+    if (along(x, z) < lipZone) return false;
+    if (underUpper(x, z)) return false;
+    let quad = quads.get(margin);
+    if (!quad) quads.set(margin, (quad = quadOf(margin)));
+    return inQuad(quad, x, z);
+  };
+  // (the plunge's CUT — not the sheet: the plumb footprint AND the quad swung to where the receiving reach starts, so
+  // the bank between a plumb sheet and a turning pool is cut as before: left standing, it hid the user's fall from the
+  // shrine's stairs — World Art's frame)
+  const swungQ = new Map<number, { x: number; z: number }[]>();
+  const inCut = (x: number, z: number, margin = 0) => {
+    if (inFoot(x, z, margin)) return true;
+    // (only where the pool turns away from the plumb line by > 2 m: a straight course's swung quad only widened the cut
+    // onto the rock work beside it)
+    if (!plumb || lat(landPt.x, landPt.z) <= 2 || along(x, z) < lipZone || underUpper(x, z)) return false;
+    let quad = swungQ.get(margin);
+    if (!quad) swungQ.set(margin, (quad = quadOf(margin, true)));
+    return inQuad(quad, x, z);
+  };
+  return { along, lat, footA, land, lipZone, end: land + 1.5, half, inFoot, inCut };
 }
 /** Inside a fall's curtain footprint, past the lip's own column (where nothing may rise through the sheet). */
 export function inCurtain(falls: readonly Fall[], x: number, z: number, rivers: readonly River[] = []): boolean {
@@ -823,11 +975,16 @@ export function curtainProblems(level: Level, falls: readonly Fall[], waterAt?: 
         const s0 = recv.points[0];
         const s1 = recv.points[1];
         const L = Math.hypot(s1.x - s0.x, s1.y - s0.y) || 1;
-        const dx = (s1.x - s0.x) / L;
-        const dz = (s1.y - s0.y) / L;
+        // (a plumb fall whose pool reach starts straight below its sheet — a course turning at its foot — lands across
+        // its OWN direction there; otherwise across the receiving record's own start)
+        const plumbF = (Math.abs(f.dir.x) < 1e-9 || Math.abs(f.dir.z) < 1e-9) && Math.abs((s0.x - f.lip.x) * f.dir.z - (s0.y - f.lip.z) * f.dir.x) < 0.5;
+        const aS = (s0.x - f.lip.x) * f.dir.x + (s0.y - f.lip.z) * f.dir.z;
+        const o = plumbF ? { x: f.lip.x + f.dir.x * (aS + 0.3), y: f.lip.z + f.dir.z * (aS + 0.3) } : null;
+        const dx = plumbF ? f.dir.x : (s1.x - s0.x) / L;
+        const dz = plumbF ? f.dir.z : (s1.y - s0.y) / L;
         for (const u of [-0.6, -0.3, 0, 0.3, 0.6]) {
-          const x = s0.x + dx * 0.3 - dz * u * f.halfWidth;
-          const z = s0.y + dz * 0.3 + dx * u * f.halfWidth;
+          const x = o ? o.x - dz * u * f.halfWidth : s0.x + dx * 0.3 - dz * u * f.halfWidth;
+          const z = o ? o.y + dx * u * f.halfWidth : s0.y + dz * 0.3 + dx * u * f.halfWidth;
           const w = waterAt(x, z);
           if (!w || Math.abs(w.surfaceY - f.foot.y) > 0.3) hanging.push(`${name}: the curtain lands at (${x.toFixed(1)}, ${z.toFixed(1)}) ${w ? `in water at ${w.surfaceY.toFixed(2)} (foot ${f.foot.y.toFixed(2)})` : 'on no water'}`);
         }

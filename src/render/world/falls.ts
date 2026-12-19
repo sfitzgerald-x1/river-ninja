@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { nibTargets, withNib } from '../ink/nib';
 import type { Fall, River } from '../../core/contract';
+import type { Heightfield } from '../../core/terrain';
 
 // The approach and pool are capped at their own radii, not the sheet's.
 export function feeds(r:River,{lip}:Fall) {
@@ -13,9 +14,23 @@ export function receives(r:River,{foot}:Fall) {
     Math.hypot(foot.x-r.points[0].x,foot.z-r.points[0].y)<=r.widths[0]*.5+2.5;
 }
 
+// Terrain squares each short plunge to one row of its grid. Other levels
+// can still have oblique outlets or a flying jet (the original valley).
+export const shelfDepth=2; // the Ascent/Journey cliff cell, in metres
+export function shelf(f:Fall) {
+  const dx=f.foot.x-f.lip.x,dz=f.foot.z-f.lip.z;
+  return (f.dir.x===0 || f.dir.z===0) && dx*f.dir.x+dz*f.dir.z>0 &&
+    Math.abs(dx*f.dir.z-dz*f.dir.x)<.001 && Math.hypot(dx,dz)<=2.5;
+}
+
 // Follow the actual end tangent, including at an offset or turning pool.
 // Stay inside the semicircle's chords (up to 2 mm sagitta), even at the tips.
 export function capContact(r:River,upper:boolean,span:number,u:number,fall?:Fall) {
+  if(!upper && fall && shelf(fall)) {
+    const {dir,foot}=fall;
+    return {x:foot.x-dir.z*span*u,z:foot.z+dir.x*span*u,y:r.surfaceY[0],width:span,
+      tangentX:-dir.x,tangentZ:-dir.z,radius:span,along:0};
+  }
   const i=upper?r.points.length-1:0, a=r.points[i], b=r.points[upper?i-1:1];
   const dx=a.x-b.x,dz=a.y-b.y,len=Math.hypot(dx,dz)||1;
   const radius=r.widths[i]*.5, safe=radius-Math.min(.003,.02*radius), width=Math.min(span,safe);
@@ -30,7 +45,7 @@ export function capContact(r:River,upper:boolean,span:number,u:number,fall?:Fall
     tangentX:dx/len,tangentZ:dz/len,radius:safe,along};
 }
 
-// Use the same world-space ink as the upper reach across its round cap.
+// Use the upper reach's world-space ink right through the turn.
 export const crestWash=`
   vec3 crestWash(vec2 p,vec4 lip,float clock,sampler2D field){
     vec2 d=p-lip.xy;
@@ -41,17 +56,16 @@ export const crestWash=`
   }
 `;
 
-/** Only an authored drop can make a curtain. The main run is plumb at
- * the plunge, not a continuation of the swim mesh over the cliff. A short
- * foaming roll turns over the lip; the outer filaments split into jets. */
-export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
+/** Only an authored drop makes a curtain. Follow squared shelves down
+ * the face; preserve the old valley's longer, freely flying jet. */
+export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[],terrain?:Heightfield) {
   const {dir,foot,lip,halfWidth:w,drop}=f;
   const travel=Math.hypot(foot.x-lip.x,foot.z-lip.z);
   if(!(drop>0 && w>0 && travel<=Math.max(2.5,drop) && Math.abs(lip.y-foot.y-drop)<.001)) return [];
   const flight=travel>2.5, stride=flight ? 14 : 4;
   const points:number[]=[], coords:number[]=[], indices:number[]=[];
   const upper=rivers.find(r=>feeds(r,f)), lower=rivers.find(r=>receives(r,f));
-  const spans=44;
+  const spans=44, squared=shelf(f), poolY=lower?.surfaceY[0]??foot.y;
   for(let i=0;i<=spans;i++) {
     const u=2*i/spans-1, cross=u*w;
     // A raised end of the roll exposes a straight wall above the still
@@ -59,9 +73,21 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
     const bank=1-T.MathUtils.smoothstep(Math.abs(u),.63,1);
     const lift=.001+bank*(.078+.032*Math.sin(u*19)+.018*Math.sin(u*32));
     const x=lip.x-dir.z*cross, z=lip.z+dir.x*cross;
-    const top=upper ? capContact(upper,true,w,u) : {x:lip.x-dir.z*cross,z:lip.z+dir.x*cross,y:lip.y};
+    const top=upper && !squared ? capContact(upper,true,w,u) : {x,y:lip.y,z};
     const base=lower ? capContact(lower,false,w,u,f) : {x:foot.x-dir.z*cross,z:foot.z+dir.x*cross,y:foot.y};
-    if(flight) {
+    if(squared) {
+      // Weld the top to the river's last cross-section. The cliff is one
+      // bilinear grid cell: sample BOTH rows, staying just outside the
+      // stone instead of stretching the upper strands to the pool's arc.
+      const head=Math.min(lip.y-.06,(terrain?.height(x,z)??lip.y-.4)+.1);
+      const toe=Math.min(head-.1,(terrain?.height(x+dir.x*shelfDepth,z+dir.z*shelfDepth)??poolY)+.1);
+      const row=(d:number,y:number)=>{
+        points.push(x+dir.x*d,y,z+dir.z*d);
+        coords.push(u,Math.min(1,(lip.y-y)/(lip.y-poolY)));
+      };
+      row(0,lip.y);row(.035,head);row(shelfDepth+.035,toe);
+      row(shelfDepth+.05,Math.min(poolY-.34,toe-.1));
+    } else if(flight) {
       // Roll off the round approach onto a straight crest, then launch
       // horizontally: constant XZ velocity, quadratic descent. Submerge
       // just the last edge so the pool hides the join.
@@ -91,7 +117,7 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
   g.setAttribute('uv',new T.Float32BufferAttribute(coords,2));
   g.setIndex(indices);
   const uniforms={...T.UniformsUtils.clone(T.UniformsLib.fog),field:{value:field},time:{value:0},
-    poolY:{value:lower?.surfaceY[0]??foot.y},lip:{value:new T.Vector4(lip.x,lip.z,dir.x,dir.z)}};
+    poolY:{value:poolY},lip:{value:new T.Vector4(lip.x,lip.z,dir.x,dir.z)}};
   const curtain=new T.Mesh(g,new T.ShaderMaterial({
     uniforms,side:T.DoubleSide,fog:true,
     vertexShader:`#include <fog_pars_vertex>
@@ -123,7 +149,7 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
         float veil=smoothstep(.03,.18,h);
         float strand=sin(24.*x+.55*sin(x*15.+flow.z*.42))+.52*sin(49.*x+1.7);
         float jet=comb+.37*bristle.r+.29*bristle.b+.113*strand;
-        if(jet<.33+.62*edge*veil && abs(x)>.69 && h>.055) discard;
+        ${squared ? 'jet-=.19*edge*veil;' : 'if(jet<.33+.62*edge*veil && abs(x)>.69 && h>.055) discard;'}
         float white=smoothstep(.4,1.19,jet-.21*edge);
         float froth=smoothstep(.69,1.,h+.15*(bristle.r-.5)+.06*strand)+1.-smoothstep(.01,.14,h);
         vec3 color=mix(vec3(.079,.17,.24),vec3(.77,.9,.9),white);

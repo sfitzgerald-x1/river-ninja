@@ -1,5 +1,6 @@
 import * as T from 'three';
-import type { River } from '../../core/contract';
+import type { Fall, River } from '../../core/contract';
+import { shelf, shelfDepth } from './falls';
 
 // In the segment's frame, s is downstream distance and u is signed metres
 // from the centreline. The inside banks meet at their angle bisector.
@@ -23,7 +24,7 @@ const grade = Math.tan(Math.PI / 18);
 /** Only swim surfaces. Heights always come from this reach, never a global
  * nearest-point lookup (a nearby plunge can be a dozen metres lower). No
  * vertical stitching, inferred falls or cap fans across invalid segments. */
-export function riverGeometry(r: River) {
+export function riverGeometry(r: River, plunge?:Fall, outlet?:Fall) {
   const positions: number[] = [], uv: number[] = [], indices: number[] = [], run:number[]=[];
   const tangents = r.points.slice(1).map((p, i) => new T.Vector2().subVectors(p, r.points[i]));
   const lengths = tangents.map(t=>t.length());
@@ -88,9 +89,51 @@ export function riverGeometry(r: River) {
         if(k) indices.push(base,base+k,base+k+1);
       }
     }
-    if(!i && !closed) fan(0,start,Math.PI/2,Math.PI);
+    // A squared waterfall replaces the fan, never covers it. Join the
+    // reach's own diameter (possibly turning) to the full straight lip.
+    // Keep the pool wide right back under the cliff, not up in the air at
+    // the elevation of the feeding reach. Both surfaces remain horizontal.
+    function cap(f:Fall|undefined,upper:boolean) {
+      const s=upper?length:0, radius=upper?end:start;
+      if(!f || !shelf(f)) return fan(s,radius,upper?-Math.PI/2:Math.PI/2,Math.PI);
+      const {lip,dir,halfWidth}=f;
+      // A pool that runs across the foot already covers the downstream
+      // half of the curtain. Bridge only the upstream side of its diameter;
+      // joining both banks back to the cliff would fold the cap over itself.
+      if(!upper && Math.abs(t.x*dir.x+t.y*dir.z)<.25) {
+        const side=(p:Section)=>(a.y-lip.z+p.s*t.y+p.u*t.x)*dir.x-(a.x-lip.x+p.s*t.x-p.u*t.y)*dir.z;
+        const extent=halfWidth+Math.abs(side({s:0,u:0}))+radius;
+        let cap=[{s:0,u:-radius},{s:0,u:radius},{s:-extent,u:radius},{s:-extent,u:-radius}];
+        for(const sign of [-1,1]) cap=clip(cap,p=>halfWidth-sign*side(p));
+        const base=positions.length/3;
+        for(const p of cap) vertex(p.s,p.u,0);
+        for(let k=2;k<cap.length;k++) indices.push(base,base+k-1,base+k);
+        return;
+      }
+      const base=positions.length/3;
+      const row=(distance:number)=>{
+        for(const side of [-1,0,1]) {
+          const u=side*halfWidth,x=lip.x+dir.x*distance-dir.z*u,z=lip.z+dir.z*distance+dir.x*u;
+          positions.push(x,r.surfaceY[i+(upper?1:0)],z);
+          uv.push(side,along+s);run.push(along+t.x*(x-a.x)+t.y*(z-a.y));
+        }
+      };
+      for(const side of [-1,0,1]) vertex(s,side*radius);
+      if(!upper) row(shelfDepth+.1); // pool extends slightly past the submerged toe
+      row(0);
+      // Use the interior diagonal even if the receiving reach turns away
+      // sharply enough to make the bank quad concave.
+      for(let k=base;k<positions.length/3-3;k+=3) for(const j of [k,k+1]) {
+        const area=(a:number,b:number,c:number)=>
+          (positions[3*b]-positions[3*a])*(positions[3*c+2]-positions[3*a+2])-
+          (positions[3*c]-positions[3*a])*(positions[3*b+2]-positions[3*a+2]);
+        if(area(j,j+1,j+3)*area(j+1,j+4,j+3)<0) indices.push(j,j+1,j+4,j,j+4,j+3);
+        else indices.push(j,j+1,j+3,j+1,j+4,j+3);
+      }
+    }
+    if(!i && !closed) cap(plunge,false);
     if(after) fan(length,end,-Math.sign(after)*Math.PI/2,after);
-    if(i===tangents.length-1 && !closed) fan(length,end,-Math.PI/2,Math.PI);
+    if(i===tangents.length-1 && !closed) cap(outlet,true);
     along+=length;
   }
   // Final check on the quantised GPU vertices. Even a nearly collinear
@@ -140,5 +183,8 @@ export function riverGeometry(r: River) {
   geo.setAttribute('run',new T.Float32BufferAttribute(run,1));
   geo.setIndex(indices);
   geo.computeBoundingBox(); geo.computeBoundingSphere();
+  // A vertical ray at an exact lip corner is tangent on a level reach.
+  // Rounding radius² down must not cull that vertex before intersection.
+  if(outlet && shelf(outlet)) geo.boundingSphere!.radius+=1e-6;
   return geo;
 }
