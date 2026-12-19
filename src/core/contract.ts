@@ -640,6 +640,8 @@ export interface CharacterView {
    *  floor 'line', her five-bolt 'fan') and where in it he is. Absent = not casting. */
   castPattern?: 'bolts' | 'line' | 'fan';
   castPhase?: 'rise' | 'charge' | 'release' | 'land';
+  /** 0..1 through the current `castPhase` (with `castPhase`; absent otherwise), like `footworkT`. */
+  castT?: number;
   /** An actor another one summoned (the Shogun master's phantom echoes, the Hollow Ronin's power): the summoner's id.
    *  Renderers draw the echo look. Never fodder: never a kill, never counted by streaks, spill or finishers. */
   summonedBy?: number;
