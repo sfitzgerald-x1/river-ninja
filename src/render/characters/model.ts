@@ -3,6 +3,7 @@ import { gripL, gripR } from './heavy';
 import type { CharacterKind, NinjaClass } from '../../core/contract';
 import { bandit, empress, ronin } from './regalia';
 import { warlord } from './brute';
+import { masterSwordScale } from './dimensions';
 
 export type Costume = NinjaClass | 'bandit' | 'banditKing' | 'dragonEmpress' | 'hollowRonin' | 'shogun';
 
@@ -364,7 +365,7 @@ function armor(b: Brush) {
 function sword(b: Brush, boss: boolean, spirit = false) {
   // Leave the Ronin's hilt and tsuba visible when the edge is in the saya.
   b.joint = spirit ? 'arrow' : 'sword';
-  const k = boss ? 1.85 : 1;
+  const k = boss ? masterSwordScale : 1;
   b.loft(
     ink,
     [

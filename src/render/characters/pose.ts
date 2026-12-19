@@ -6,7 +6,6 @@ import { GroundFit } from './ground';
 import { DeathFall } from './fall';
 import { UpperBlend } from './upper';
 import {
-  BODY_SIZE,
   FIXED_DT,
   type CharacterKind,
   type CharacterView,
@@ -17,6 +16,7 @@ import {
 import { angleDiff, clamp, smoothstep, yawOf } from '../../core/math';
 import { joints, type Costume, type Joint } from './model';
 import { Disciplines, masterBlade } from './disciplines';
+import { bodyRadius, masterPointZ, masterScale, masterSwordScale } from './dimensions';
 import { Silks } from './silks';
 import { Ronin } from './ronin';
 import { KingStep } from './kingStep';
@@ -178,7 +178,7 @@ export class Rig {
   readonly silks?: Silks;
   readonly motion?: Motion;
   readonly abilities?: PlayerAbilities;
-  private reach: { joint: T.Object3D; limit: number }[] = [];
+  private reach: { joint: T.Object3D; margin: number }[] = [];
   private scale: number;
   private strike = 'Sword_Heavy_A';
   private clingYaw?: number;
@@ -348,9 +348,8 @@ export class Rig {
       this.parts.hips.scale.set(legacy ? 0.275 : 0.342, 0.342, 0.342);
       // Reserve space for the plate or limb beyond each pivot. The horns
       // have the longest lever, so keep the kabuto close to the centre.
-      const radius = legacy ? BODY_SIZE.shogun.radius : 0.45;
       const reserve = (joint: T.Object3D, margin: number) =>
-        this.reach.push({ joint, limit: Math.max(0.059, radius - margin * (legacy ? 1.85 : 1)) });
+        this.reach.push({ joint, margin: margin * (legacy ? 1.85 : 1) });
       for (const bone of body.skeleton.bones) {
         if (bone.name.startsWith('upperarm_')) reserve(bone, 0.168);
         else if (bone.name.startsWith('lowerarm_')) reserve(bone, 0.134);
@@ -673,7 +672,7 @@ export class Rig {
   private wallAxis = new T.Vector3();
   private fitWall(v: CharacterView, right: boolean) {
     const run = v.anim === 'wallRun',
-      r = BODY_SIZE[v.kind].radius - 0.004;
+      r = bodyRadius(v) - 0.004;
     const axis = this.wallAxis.set(run ? (right ? -1 : 1) : 0, 0, run ? 0 : 1);
     const c = this.lib.contacts;
     if (run) {
@@ -716,12 +715,13 @@ export class Rig {
   }
   // Retarget reach in actor space, after the last world matrix update. Ease
   // extremities in towards the body without scaling the katana or the plates.
-  private fitReach() {
+  private fitReach(v: CharacterView) {
     const { handR, sword } = this.parts;
     const grip = this.point.setFromMatrixPosition(handR.matrixWorld);
-    const size = this.variant === 'shogun' ? this.scale / 0.975 : 1;
-    for (const { joint, limit: rest } of this.reach) {
-      const limit = rest * size;
+    const size = masterScale(v);
+    const body = bodyRadius(v);
+    for (const { joint, margin } of this.reach) {
+      const limit = Math.max(0.059 * size, body - margin * size);
       const e = joint.matrixWorld.elements;
       const radius = Math.hypot(e[12], e[14]);
       const edge = limit * 0.78;
@@ -865,7 +865,7 @@ export class Rig {
     this.rot.setFromAxisAngle(this.diff.set(1, 0, 0), pitch);
     sword.matrixWorld.compose(grip, this.rot, this.diff.setScalar(this.scale * sword.scale.x));
   }
-  private blade() {
+  private blade(v: CharacterView) {
     const sword = this.parts.sword;
     sword.rotation.set(0, 0, 0);
     sword.updateMatrixWorld(true);
@@ -874,10 +874,13 @@ export class Rig {
     // and pommel clear too, not just the sharpened end of the blade.
     if (base < 0.32) this.moveBone(this.nodes.lowerarm_r, up, 0.32 - base);
     const grip = this.point.setFromMatrixPosition(sword.matrixWorld);
-    const tip = this.diff
-      .set(0, 0.122, 1.059)
-      .multiplyScalar(this.master ? 1.85 : 1)
-      .applyMatrix4(sword.matrixWorld);
+    // This clearance check runs before the final blade-length correction.
+    const size = masterScale(v);
+    const tip =
+      size !== 1
+        ? this.diff.set(0, 0, masterPointZ / size)
+        : this.diff.set(0, 0.122, 1.059).multiplyScalar(this.master ? masterSwordScale : 1);
+    tip.applyMatrix4(sword.matrixWorld);
     if (tip.y < 0.135) {
       const dy = 0.135 - grip.y;
       tip.sub(grip);
@@ -962,7 +965,7 @@ export class Rig {
     this.contacts.update(v, this.yaw);
     if (this.ground || this.guard) this.scene.quaternion.identity();
     // Scale armour, IK and hurt envelope, not the length of the sword.
-    if (this.variant === 'shogun') this.scale = 0.975 * (v.height / 2);
+    if (this.variant === 'shogun') this.scale = 0.975 * masterScale(v);
     this.guard?.update(v, dt, this.scale);
     this.scene.scale.setScalar(this.scale);
     this.animate(v, dt, right);
@@ -1134,7 +1137,7 @@ export class Rig {
     if (seated) this.seated(v);
     if (dive) this.plunge(v);
     else if (this.drawn && seated) this.restingBlade(v);
-    else if (this.drawn && !momentumCut) this.blade();
+    else if (this.drawn && !momentumCut) this.blade(v);
     else this.parts.sword.matrixWorld.makeScale(0, 0, 0);
     if (this.drawn && (a === 'chargeWindup' || a === 'chargeSpin')) {
       // Cock the wrist so the blade clears the trailing leg in silhouette.
@@ -1185,7 +1188,7 @@ export class Rig {
         this.guard.active || this.variant === 'shogun' || (a === 'windup' && v.telegraph === 'slam'),
         v.height > 2 && !!this.disciplines?.rising,
       );
-      this.fitReach();
+      this.fitReach(v);
       // The intro is a planted sword, not a low cut. Keep the actual point
       // fixed while the shoulders breathe and the wrists settle on its cap.
       if (this.guard.guarding && this.guard.salute) {
@@ -1200,7 +1203,8 @@ export class Rig {
       // Keep the transfer cache in body units. Shorten along the blade
       // exactly once, after every carry/interrupt and before joining ink.
       const steel = this.parts.sword.matrixWorld;
-      if (v.height !== 2) steel.scale(this.diff.set(1, 1, 2 / v.height));
+      const size = masterScale(v);
+      if (size !== 1) steel.scale(this.diff.set(1, 1, 1 / size));
       this.disciplines!.inkEdge(steel, this.parts.offhand.matrixWorld, v, this.yaw);
     }
     if (!this.fall?.active) this.upper?.finish(this, this.contacts);
