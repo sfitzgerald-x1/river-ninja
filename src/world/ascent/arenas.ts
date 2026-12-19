@@ -75,7 +75,10 @@ export const FORT_SHRINE_ACTIVATION: readonly { name: string; x0: number; z0: nu
 ];
 /** The court's sight rule (the lead's): of the court's 1 m grid at chest height, ≤ 10 % seen by all three posts, ≤ 15 %
  *  by none. */
-export const FORT_COVER = { allMax: 10, noneMax: 15 } as const;
+export const FORT_COVER = { allMax: 10, noneMax: 15, hideMax: 10 } as const;
+/** The Bandit King's reach (the bandit coder's rules): his chop-leap lands on a flat top his 1.6 m footprint fits, at most
+ *  3.5 m above his feet (`KING_AI.leapMaxRise`), within about 12 m; he walks only ≤ 0.4 m steps. */
+export const KING_REACH = { foot: 1.6, rise: 3.5, leap: 12 } as const;
 
 /** What each arena declares for its validator (ascent/validate.ts). */
 export interface ArenaInfo {
@@ -284,17 +287,17 @@ export function tollCamp(b: LevelBuilder): Fort {
   st(10, -162, 16, -156, 9, 'fort-tower'); // SE (+9)
   st(-24, -124, -18, -118, 6, 'fort-tower'); // NW: wall height (seal 1's line is 26 m off)
   // (c) THE SW TOWER broken at half height; its upper half lies fallen along the west ward as one long section
-  st(-24, -162, -18, -156, 4.5, 'fort-tower');
-  st(-22, -156, -18, -152.5, 3.4, 'fallen-section'); // (its full width, lying north from the stump's foot, sinking)
+  st(-24, -162, -18, -156, 4.8, 'fort-tower'); // (broken at 4.8: 1.2 m over the fallen section's top step and under the walk)
+  st(-22, -156, -18, -152.5, 3.6, 'fallen-section'); // (its full width, lying north from the stump's foot, sinking; 3.6: above the King's 3.5 m leap from the floor)
   st(-22, -152.5, -18, -149, 2.3, 'fallen-section');
   st(-22, -149, -18, -145.5, 1.2, 'fallen-section');
   // (a) THE GATEHOUSE, arch collapsed: two flanking stubs of different heights astride the bridge's end, rubble between
   // south stub: the gatehouse post (+7.5), its vine INLAID on its inner (west) face (the archer's way up)
   vinedBlock(b, rectXZ(14, -152, 18, -147.5), y + 7.5, 'stone', { tag: 'gatehouse', group: g }, [{ side: '-x', a0: -150.4, a1: -150 }]);
-  st(14, -142.5, 18, -138, 4, 'gatehouse'); // north stub
+  st(14, -142.5, 18, -138, 3.9, 'gatehouse'); // north stub (3.9: the south stub's post rises 3.6 over it — above the King's 3.5 m leap)
   // the fallen arch's SPRINGERS: a corbelled stub on each stub's passage face reaching 1 m toward the other
   b.solid(box3(14, y + 4, -147.5, 18, y + 5, -146.5), 'stone', { tag: 'arch-springer', group: g });
-  b.solid(box3(14, y + 3, -143.5, 18, y + 4, -142.5), 'stone', { tag: 'arch-springer', group: g });
+  b.solid(box3(14, y + 2.9, -143.5, 18, y + 3.9, -142.5), 'stone', { tag: 'arch-springer', group: g });
   // the arch's rubble heap in the passage (≤ 0.4 m: a body walks over it)
   // the passage's paving (flush with the bridge's deck: the terrain falls toward the bank under it), the arch's rubble on it
   b.solid(box3(14, y - 0.4, -147.5, 16, y + 0.02, -142.5), 'stone', { tag: 'paving', group: g });

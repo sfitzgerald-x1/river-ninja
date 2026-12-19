@@ -8,7 +8,7 @@ import { MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { box3, boxContainsXZ, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { validateLevel, type ValidateOptions } from '../validate';
-import { arenasOf, classOfSpawn, FORT_BENCH, FORT_COVER, FORT_OPENINGS, FORT_ROUTES, OPEN_FORTS, type ArenaInfo, type FortWithLeaves } from './arenas';
+import { arenasOf, classOfSpawn, FORT_BENCH, FORT_COVER, FORT_OPENINGS, FORT_ROUTES, KING_REACH, OPEN_FORTS, type ArenaInfo, type FortWithLeaves } from './arenas';
 import { ascentShrineApproaches, GROVES, RELIEF_OF, wetRock } from './build';
 import { ASCENT, legAt, LEGS, PATH_BASE, PATH_FIXED, SPAWN_GATE, stop } from './layout';
 import { inCorridor } from './relief';
@@ -100,6 +100,34 @@ export function fortProblems(level: Level, phys: PhysicsWorld): string[] {
       const end = R.legs[R.legs.length - 1];
       if (Math.hypot(end[0] - R.post.x, end[1] - R.post.z) > 0.5 || Math.abs(phys.groundHeight(end[0], end[1], y + R.post.top + 2).y - (y + R.post.top)) > 0.1) out.push(`${at}: ${R.name} does not end standing on its post`);
     }
+    // (5) the King never reaches a post or a wall-walk: the flat tops his footprint fits (≥ 1.6 m square), linked where
+    // one rises ≤ 3.5 m over another within his leap (12 m, box to box), flooded from the court floor
+    {
+      const K = KING_REACH;
+      // (a top counts where a free 1.6 m square fits on it: a wall-walk beside its parapet is 1.4 m — he never lands there)
+      const fits = (s: Solid) => {
+        for (let x = s.box.min.x; x + K.foot <= s.box.max.x + 1e-6; x += 0.2)
+          for (let z = s.box.min.z; z + K.foot <= s.box.max.z + 1e-6; z += 0.2)
+            if (phys.isFree(box3(x + 0.01, s.box.max.y + 0.05, z + 0.01, x + K.foot - 0.01, s.box.max.y + 2.5, z + K.foot - 0.01))) return true;
+        return false;
+      };
+      const tops = level.solids.filter((s) => s.box.max.y > y + 0.3 && s.box.max.x - s.box.min.x >= K.foot - 1e-6 && s.box.max.z - s.box.min.z >= K.foot - 1e-6 && s.box.max.x > f.bounds.min.x - 12 && s.box.min.x < f.bounds.max.x + 12 && s.box.max.z > f.bounds.min.z - 12 && s.box.min.z < f.bounds.max.z + 12 && fits(s));
+      const gap = (a: Box3, b: Box3) => Math.hypot(Math.max(a.min.x - b.max.x, 0, b.min.x - a.max.x), Math.max(a.min.z - b.max.z, 0, b.min.z - a.max.z));
+      const reached = new Map<number, number | null>(); // top id → the top it came from (null: the floor)
+      const q: Solid[] = [];
+      for (const s of tops) if (s.box.max.y - y <= K.rise + 1e-6 && gap(s.box, f.courtyard) <= K.leap) (reached.set(s.id, null), q.push(s));
+      while (q.length) {
+        const a = q.shift()!;
+        for (const s of tops) if (!reached.has(s.id) && s.box.max.y - a.box.max.y <= K.rise + 1e-6 && gap(a.box, s.box) <= K.leap) (reached.set(s.id, a.id), q.push(s));
+      }
+      const archerTops = new Set(level.spawns.enemies.filter((e) => classOfSpawn(e) === 'archer' && e.fortId === f.id).map((e) => phys.groundHeight(e.pos.x, e.pos.z, e.pos.y + 0.3)).map((g) => g.solid?.id).filter((v): v is number => v !== undefined));
+      for (const s of tops)
+        if (reached.has(s.id) && (archerTops.has(s.id) || (s.tag === 'fort-wall' && s.box.max.y - y >= 6 - 1e-6))) {
+          const chain: string[] = [];
+          for (let k: number | null | undefined = s.id; k !== null && k !== undefined; k = reached.get(k)) { const t = level.solids.find((q) => q.id === k)!; chain.push(`${k} (${t.tag}, ${(t.box.max.y - y).toFixed(1)} m)`); }
+          out.push(`${at}: the King reaches ${archerTops.has(s.id) ? 'an archer post' : 'a wall-walk'} (solid ${s.id}, ${s.tag}) by leaps of ≤ ${K.rise} m: floor → ${chain.reverse().join(' → ')}`);
+        }
+    }
     // (4) the court's sight lines from the posts (the archers standing on them)
     const posts = level.spawns.enemies.filter((e) => classOfSpawn(e) === 'archer' && e.pos.x >= f.bounds.min.x && e.pos.x <= f.bounds.max.x && e.pos.z >= f.bounds.min.z && e.pos.z <= f.bounds.max.z);
     if (posts.length !== 3) out.push(`${at}: ${posts.length} archer posts (3)`);
@@ -116,6 +144,13 @@ export function fortProblems(level: Level, phys: PhysicsWorld): string[] {
       const pct = (k: number) => (100 * k) / Math.max(1, total);
       if (pct(n[3]) > FORT_COVER.allMax + 1e-9) out.push(`${at}: ${pct(n[3]).toFixed(1)} % of the court is seen by all three posts (≤ ${FORT_COVER.allMax})`);
       if (pct(n[0]) > FORT_COVER.noneMax + 1e-9) out.push(`${at}: ${pct(n[0]).toFixed(1)} % of the court is seen by no post (≤ ${FORT_COVER.noneMax})`);
+      // the hide rule (the lead's form a): from every point, a spot within 6 m hidden from at least two of the posts
+      const grid: { x: number; z: number; seen: number }[] = [];
+      for (let x = c.min.x + 0.5; x <= c.max.x - 0.5; x += 1)
+        for (let z = c.min.z + 0.5; z <= c.max.z - 0.5; z += 1)
+          if (phys.isFree(box3(x - 0.05, y + 0.3, z - 0.05, x + 0.05, y + 1.3, z + 0.05))) grid.push({ x, z, seen: posts.filter((e) => phys.lineOfSight({ x: e.pos.x, y: e.pos.y + 1.55, z: e.pos.z }, { x, y: y + 1.2, z })).length });
+      const bad = grid.filter((q) => !grid.some((r) => r.seen <= 1 && Math.hypot(r.x - q.x, r.z - q.z) <= 6)).length;
+      if (pct(bad) > FORT_COVER.hideMax + 1e-9) out.push(`${at}: ${pct(bad).toFixed(1)} % of the court has no spot within 6 m hidden from two posts (≤ ${FORT_COVER.hideMax})`);
     }
   }
   return out;

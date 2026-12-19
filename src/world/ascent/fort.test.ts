@@ -39,6 +39,14 @@ describe("the King's ruined fort", () => {
     const vine = structuredClone(base);
     for (const s of vine.solids) if (s.tag === 'vine' && s.group === 101) s.climbable = false;
     expect(check(vine)).toMatch(/the vine on the gatehouse's south stub, leg 2 climbs with no climbable face/);
+    // a 2 × 2 m crate 2.6 m tall beside the west walk's landing: floor → crate → the archer's landing within his leap
+    const kr = structuredClone(base);
+    kr.solids.push({ id: 99961, box: box3(-19.5, 5.4, -135, -17.5, 8.6, -133), material: 'wood', tag: 'barricade', group: 101 });
+    expect(check(kr)).toMatch(/the King reaches an archer post .* by leaps of ≤ 3\.5 m/);
+    // the hall's walls knocked down: the court's open half loses its cover (the hide rule)
+    const h = structuredClone(base);
+    h.solids = h.solids.filter((s) => s.tag !== 'hall-wall');
+    expect(check(h)).toMatch(/of the court has no spot within 6 m hidden from two posts/);
     const fid = structuredClone(base);
     const a = fid.spawns.enemies.find((e) => e.groupId === 2)!;
     delete a.fortId;
