@@ -12,6 +12,9 @@ import { ASCENT, type AscentLayout, type Rect } from './layout';
 export const GRID = { originX: -152, originZ: -462, cell: 2, cols: 153, rows: 386 } as const; // bounds ± 2 m (layout v0.8: z0 −460)
 /** Depth of the flowing river and the pond; the lantern court's reflecting channel. */
 export const RIVER_DEPTH = 2.6;
+/** The Empress's reflecting channel, RELATIVE to her court's pad (step S): 15.75 m in from its south edge, from 2.5 m to
+ *  31.5 m in from its west edge. `CHANNEL` is today's (A2's pad x −37 …, z 0 …). */
+export const channelOf = (s: { pad?: { x0: number; z0: number } }) => ({ z: s.pad!.z0 + 15.75, width: 3.5, depth: 0.3, x0: s.pad!.x0 + 2.5, x1: s.pad!.x0 + 31.5 }) as const;
 export const CHANNEL = { z: 15.75, width: 3.5, depth: 0.3, x0: -34.5, x1: -5.5 } as const;
 /** Height of the sheer bank that seals the placeholder corridor (m) and its horizontal run. */
 const BANK = 9;

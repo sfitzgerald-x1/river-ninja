@@ -16,8 +16,9 @@ import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../sites';
 import { loneTallRocks, roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
-import { ARENAS, BOSS_IDS, buildArenas, FORT_SHRINE_ACTIVATION, keepArenas, OPEN_FORT_SHRINE_SPOTS, OPEN_FORTS, setClass } from './arenas';
-import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
+import { vinedBlock } from '../structures';
+import { ARENAS, BOSS_IDS, buildArenas, TEMPLE_CLIFF_GROUP, type ArenaFrame, FORT_SHRINE_ACTIVATION, keepArenas, OPEN_FORT_SHRINE_SPOTS, OPEN_FORTS, setClass } from './arenas';
+import { platform, stairs, templeGate, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
 import { curtainFrame, trimAtLips, withFalls } from '../water';
@@ -1414,6 +1415,25 @@ export function groveThickets(b: LevelBuilder, g: BambooGrove): void {
 
 // ------------------------------------------------------------------------------------------------ build
 /** Milliseconds per phase of the last `buildAscent` (profiling). */
+/** THE ARENAS' APPROACHES (the lead's ruling for the split: an arena module owns its pad, court, hall and annex; what
+ *  stands OUTSIDE the pad on the way in is leg data, built here and moved with the leg by the frame's offset). */
+function arenaApproach(b: LevelBuilder, f: ArenaFrame, when: 'before' | 'after'): void {
+  const { dx, dz } = f;
+  const id = f.stop.id;
+  if (id === 'A2' && when === 'after') torii(b, -30 + dx, -16.5 + dz, 0, toriiScale(3)); // the court's south torii
+  if (id === 'A3' && when === 'after') torii(b, 41 + dx, 110 + dz, 0, toriiScale(3), 'ronin'); // the sunken stair's torii
+  if (id === 'A4' && when === 'before') {
+    // the temple gate (sanmon) on the plaza, the great stair's head
+    templeGate(b, 40 + dx, 212 + dz, 0, 1);
+    // the cliff between the plaza and the court's cliff-top annex: sheer rock with ONE vine strand on its plaza face
+    vinedBlock(b, rectXZ(30 + dx, 216 + dz, 34 + dx, 226 + dz), f.stop.y, 'stone', { tag: 'cliff', group: TEMPLE_CLIFF_GROUP }, [{ side: '+x', a0: 220.8 + dz, a1: 221.2 + dz }]);
+  }
+  if (id === 'A4' && when === 'after') {
+    // the pagoda behind the hall: the landmark seen from the valley floor (on the terrain: a rock there is rounded later)
+    b.decorAt('pagoda', 0 + dx, 288 + dz, { scale: 1.6, yaw: 0, y: Math.round(b.th(0 + dx, 288 + dz) * 1000) / 1000 });
+  }
+}
+
 export const BUILD_PROFILE: Record<string, number> = {};
 export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // (build phases timed into BUILD_PROFILE: ms per phase of the last build)
@@ -1515,7 +1535,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
     b.solid(box(a0, a1, c0, c1, top - L, top), 'wood', { tag: 'seal-lintel', group: grp });
     seals[q.arena] = wide ? box3(r3(a0 + P), bx.min.y, bx.min.z, r3(a1 - P), r3(top - L), bx.max.z) : box3(bx.min.x, bx.min.y, r3(a0 + P), bx.max.x, r3(top - L), r3(a1 - P));
   }
-  const forts = buildArenas(b, seals);
+  const forts = buildArenas(b, seals, ASCENT, undefined, arenaApproach);
   mark('stairs+arenas');
   spawnGate(b);
   riverCrossings(b);
