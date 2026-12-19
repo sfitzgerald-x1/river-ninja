@@ -1,4 +1,8 @@
-import type { RenderTarget, ShaderMaterial } from 'three';
+import type { RenderTarget, Scene, ShaderMaterial } from 'three';
+import type { Fall } from '../../core/contract';
+
+// Limit the skyline correction to the same spill as the terrain wash.
+export const gorgeBanks = new WeakMap<Scene, Fall>();
 
 // Only the pigment attachment of InkPost repurposes opaque alpha as brush
 // pressure. The canvas, reflections and other offscreen targets need opacity.
