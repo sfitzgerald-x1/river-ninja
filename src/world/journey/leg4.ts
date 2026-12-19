@@ -33,12 +33,12 @@ export const LEG4 = {
   tower: { h: 7.2 },
   shrines: {
     village: { name: 'Village shrine', x: -6, z: 644, toward: [0, 642] as XZ },
-    temple: { name: 'Temple walk shrine', x: 51, z: 847, toward: [26, 820] as XZ },
+    temple: { name: 'Temple walk shrine', x: (LEG4_JOURNEY.gorge.shrine.x0 + LEG4_JOURNEY.gorge.shrine.x1) / 2, z: (LEG4_JOURNEY.gorge.shrine.z0 + LEG4_JOURNEY.gorge.shrine.z1) / 2, toward: [26, 820] as XZ },
   },
   /** the pagoda (the valley's landmark): ≥ 50 m from the court, the annex and the far deck (the lead), with a collider */
-  pagoda: { x: -12, z: 752, w: 6, h: 16 },
+  pagoda: { x: LEG4_JOURNEY.garden.x0 + 10, z: LEG4_JOURNEY.garden.z0 + 8, w: 6, h: 16 },
   /** the gorge's kick cues, alternating from the ENTRY face (the west face: it runs from the entry deck's start) */
-  cues: [{ face: 'west', z: 778 }, { face: 'east', z: 790 }, { face: 'west', z: 803 }] as { face: 'east' | 'west'; z: number }[],
+  cues: [{ face: 'west', z: 775 }, { face: 'east', z: 789 }, { face: 'west', z: 801 }] as { face: 'east' | 'west'; z: number }[],
 } as const;
 
 export function journeyLeg4(ctx: JourneyCtx): LegStructures {
@@ -241,7 +241,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   {
     // the SANMON on the temple's south gate (z 718), where the climb arrives: World Art's pagoda tagged 'temple-gate' and
     // its four round posts (the world coder's `templeGate`, as leg parts)
-    const gx = 28;
+    const fc = pts('temple-forecourt');
+    const gx = fc.length ? fc[0].x : (J.forecourt.pad.x0 + J.forecourt.pad.x1) / 2;
     const gz = J.forecourt.pad.z0 + 1.2;
     P.decor('pagoda', gx, gz, { yaw: 0, scale: 1, tag: 'temple-gate' });
     for (const s of [-1, 1])
@@ -253,7 +254,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
         P.solid(box3(px - r, g.min - 0.6, pz - r, px + r, g.max + TEMPLE_GATE.postH, pz + r), 'wood', { tag: 'temple-gate-post', shape: 'cylinder' });
       }
     // the garden (68, 10 m under the court): stone lanterns along its walk, the PAGODA landmark with its collider
-    for (const [x, z] of [[-4, 750], [6, 760], [16, 770], [26, 780], [36, 750], [0, 790]] as XZ[]) P.decor('stoneLantern', x, z, { tag: 'garden' });
+    const Gd = J.garden;
+    for (const [fx, fz] of [[0.25, 0.1], [0.4, 0.27], [0.55, 0.43], [0.7, 0.6], [0.82, 0.1], [0.3, 0.77]] as XZ[]) P.decor('stoneLantern', Gd.x0 + (Gd.x1 - Gd.x0) * fx, Gd.z0 + (Gd.z1 - Gd.z0) * fz, { tag: 'garden' });
     const Pg = LEG4.pagoda;
     const g = P.range(Pg.x - Pg.w / 2, Pg.z - Pg.w / 2, Pg.x + Pg.w / 2, Pg.z + Pg.w / 2);
     P.decor('pagoda', Pg.x, Pg.z, { yaw: Math.PI / 4, scale: 1.6, tag: 'landmark' });
@@ -299,9 +301,9 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
       start: { x: GJ.x, y: GJ.entry.y, z: GJ.entry.z0 + 1 },
       end: { x: GJ.x, y: GJ.far.y, z: GJ.far.z0 + 2.5 },
       moves: [
-        { move: 'wallRun', at: { x: runX.west + 0.4, y: GJ.entry.y + 0.8, z: 778 }, solidKey: 'gorge-west' },
-        { move: 'wallKick', at: { x: runX.east - 0.4, y: GJ.entry.y + 0.8, z: 790 }, solidKey: 'gorge-east' },
-        { move: 'wallKick', at: { x: runX.west + 0.4, y: GJ.entry.y + 0.8, z: 803 }, solidKey: 'gorge-west' },
+        { move: 'wallRun', at: { x: runX.west + 0.4, y: GJ.entry.y + 0.8, z: 775 }, solidKey: 'gorge-west' },
+        { move: 'wallKick', at: { x: runX.east - 0.4, y: GJ.entry.y + 0.8, z: 789 }, solidKey: 'gorge-east' },
+        { move: 'wallKick', at: { x: runX.west + 0.4, y: GJ.entry.y + 0.8, z: 801 }, solidKey: 'gorge-west' },
       ],
       par: 6,
     });

@@ -7,6 +7,7 @@ import { emptyInput } from '../../core/input';
 import type { Box3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { createPlayer, type Player } from '../../mechanics/player';
+import { longJump, slotChain, wallRun } from '../../mechanics/player/jumpkit';
 import { driveRoute } from '../../poc/world/routeDriver';
 import { KIT_PHASE, LEG4_JOURNEY } from '../relief';
 import type { RoutePoint } from '../riverValley';
@@ -23,7 +24,7 @@ const boxBoxD = (a: Box3, b: Box3) => Math.hypot(Math.max(0, a.min.x - b.max.x, 
 
 describe('the journey, leg 4: journeyProblems', () => {
   for (const seed of [1, 2, 3])
-    it(`seed ${seed}: clean (the gorge's pit pending the terrain's step 4)`, T, () => {
+    it(`seed ${seed}: clean, nothing pending`, T, () => {
       const C = seed === 1 ? base : composeLeg4(seed);
       const all = journeyProblems(C.level, C.structures, C.ctx);
       const p = all.filter((q) => !PENDING.test(q));
@@ -68,7 +69,8 @@ describe('the journey, leg 4: reach (Phase)', () => {
 
   it('the pit → the far deck: 8 m up against the Phase lip 6.70 (margin ≥ 1.0), once the pit is cut', T, () => {
     const phys = new Sim(structuredClone(base.level)).physics;
-    const floor = Math.max(...[49, 50, 51].map((x) => phys.terrain.height(x, G.far.z0 - 1.5)));
+    // (one terrain cell back from the face: the 2 m grid's vertex at the lip is the deck's)
+    const floor = Math.max(...[G.x - 1.5, G.x, G.x + 1.5].map((x) => phys.terrain.height(x, G.far.z0 - 2.5)));
     const cut = floor <= G.entry.y - 4;
     console.log(`JOURNEY leg 4 pit: floor at the far face ${floor.toFixed(2)} (${cut ? 'cut' : 'PENDING the terrain step 4'}); margin ${(G.far.y - floor - KIT_PHASE.lip(1)).toFixed(2)}`);
     if (cut) expect(G.far.y - floor - KIT_PHASE.lip(1)).toBeGreaterThanOrEqual(1.0);
@@ -98,4 +100,84 @@ describe('the journey, leg 4: the real player', () => {
       expect(r.failure).toBeNull();
       expect(armed || r.shrines.includes(village.id)).toBe(true);
     });
+});
+
+// THE GORGE (x 55; the terrain's step 4): with the motor as it stands (no Phase in the player yet: the Phase proofs wait on
+// the movement coder's driver pick) — the two-kick chain 5 / 5; no chain 0 / 30 by long jump and by one wall + kit; from the
+// pit and the bay 0 reach the far deck; the way back walks out to the forecourt.
+describe('the journey, leg 4: the gorge (the real player, no Phase yet)', () => {
+  const rig = (l: Level, at: { x: number; z: number }, yaw = 0): { sim: Sim; p: Player } => {
+    const sim = new Sim(structuredClone(l));
+    const p = createPlayer({ spawn: { x: at.x, y: sim.physics.groundHeight(at.x, at.z).y, z: at.z }, yaw });
+    sim.add(p);
+    for (let k = 0; k < 30; k++) sim.step(emptyInput(), FIXED_DT);
+    return { sim, p };
+  };
+  const W = G.faces.west;
+  const runX = W.x1;
+  const lip = G.entry.z1;
+  const onFar = (q: { z: number; y: number } | null) => !!q && q.z >= G.far.z0 - 0.1 && q.y >= G.far.y - 0.3;
+  it('the pit is cut (nothing pending)', T, () => {
+    const all = journeyProblems(base.level, base.structures, base.ctx);
+    console.log(`JOURNEY leg 4 gorge: pending ${all.filter((q) => PENDING.test(q)).length}`);
+    expect(all.filter((q) => PENDING.test(q))).toEqual([]);
+  });
+  it('two kicks cross 5 / 5 (slotChain, the first run on the west face); without the chain 0 / 30 by long jump and 0 / 30 by one wall + double jump + dash', T, () => {
+    // (the run starts where the west face starts, at the entry deck's start; the run-in up the stair's top)
+    const start = { x: runX + 3.5, z: G.entry.z0 - 5.5 };
+    const wall = { from: { x: runX, z: G.entry.z0 + 0.5 }, to: { x: runX, z: W.z1 } };
+    let chain = 0;
+    for (let seed = 1; seed <= 5; seed++) {
+      const { sim, p } = rig(base.level, start, 0);
+      const res = slotChain(sim, p, { wall, exchanges: 2, jitter: { ticks: 3, yaw: 0.1, seed } });
+      console.log(`JOURNEY leg 4 gorge chain ${seed}: ${res.runs.length} runs (${res.runs.map((r) => r.length.toFixed(1)).join(' / ')} m), first ground ${res.firstGround ? `(${res.firstGround.x.toFixed(1)}, ${res.firstGround.y.toFixed(2)}, ${res.firstGround.z.toFixed(1)})` : 'none'}`);
+      if (onFar(res.firstGround)) chain++;
+    }
+    let jumps = 0;
+    let oneWall = 0;
+    for (let seed = 1; seed <= 30; seed++) {
+      const a = rig(base.level, { x: G.x, z: lip - 4 }, 0);
+      longJump(a.sim, a.p, { target: { x: G.x, z: G.far.z0 + 3 }, rise: 0, jitter: { ticks: 3, yaw: 0.1, seed } });
+      if (onFar(a.p.pos)) jumps++;
+      const b = rig(base.level, start, 0);
+      const w = wallRun(b.sim, b.p, { wall, entry: 'sprint', exit: 'jumpOff', target: { x: G.x, z: G.far.z0 + 3 }, double: true, dash: true, jitter: { ticks: 3, yaw: 0.1, seed } });
+      if (onFar(w.firstGround) || onFar(b.p.pos)) oneWall++;
+    }
+    console.log(`JOURNEY leg 4 gorge: the chain ${chain}/5, long jump ${jumps}/30, one wall + double jump + dash ${oneWall}/30`);
+    expect(chain).toBe(5);
+    expect(jumps).toBe(0);
+    expect(oneWall).toBe(0);
+  });
+  it('the far deck → the doorway: the road walks on, the resume shrine armed by its zone on the far deck', T, () => {
+    const shrine = base.level.checkpoints.find((c) => c.name === 'Temple walk shrine')!;
+    let armed = false;
+    const inZone = (q: { x: number; y: number; z: number }) => (shrine.activateZones ?? []).some((b) => q.x >= b.min.x && q.x <= b.max.x && q.y >= b.min.y && q.y <= b.max.y && q.z >= b.min.z && q.z <= b.max.z);
+    const far = base.structures.checks.road.filter((q) => q.z >= G.far.z0 - 0.5);
+    const { sim, p } = rig(base.level, { x: G.x, z: G.far.z0 + 2.5 }, -Math.PI / 2);
+    const r = driveRoute(sim, p, [{ x: G.x, z: G.far.z0 + 2.5 }, ...far.map((q) => ({ x: q.x, z: q.z }))], { legTimeout: 30, onStep: (_s, pl) => void (armed ||= inZone(pl.pos)) });
+    console.log(`JOURNEY leg 4 far deck → doorway: ${r.legs} legs, failure ${r.failure}, shrine armed ${armed}, at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(2)}, ${p.pos.z.toFixed(1)})`);
+    expect(r.failure).toBeNull();
+    expect(armed).toBe(true);
+    expect(Math.hypot(p.pos.x - J.doorway[0], p.pos.z - J.doorway[2])).toBeLessThan(2);
+  });
+
+  it('from the pit (near and far) and the bay no jump reaches the far deck (30 each); a faller walks back by the bay and the ramp to the forecourt', T, () => {
+    let reached = 0;
+    const tries: { x: number; z: number }[] = [{ x: G.x, z: G.pit.z0 + 6 }, { x: G.x, z: G.pit.z1 - 4 }, { x: (G.bay.x0 + G.bay.x1) / 2, z: (G.bay.z0 + G.bay.z1) / 2 }];
+    for (const from of tries)
+      for (let seed = 1; seed <= 30; seed++) {
+        const a = rig(base.level, { x: from.x + (seed % 3) * 0.5 - 0.5, z: from.z - (seed % 2 ? 0 : 2) }, 0);
+        longJump(a.sim, a.p, { target: { x: G.x, z: G.far.z0 + 3 }, rise: G.far.y - a.p.pos.y, standing: seed % 3 === 0, jitter: { ticks: 3, yaw: 0.1, seed } });
+        if (onFar(a.p.pos)) reached++;
+      }
+    console.log(`JOURNEY leg 4 gorge from the pit / bay: ${reached}/90 reach the far deck`);
+    expect(reached).toBe(0);
+    const back = rig(base.level, { x: G.x, z: 790 }, Math.PI);
+    const R = G.ramp;
+    const way: RoutePoint[] = [{ x: G.x, z: 790 }, { x: G.x, z: (G.bay.z0 + G.bay.z1) / 2 }, { x: (G.bay.x0 + G.bay.x1) / 2, z: (G.bay.z0 + G.bay.z1) / 2 }, { x: (R.x0 + R.x1) / 2, z: R.zTop - 1 }, { x: (R.x0 + R.x1) / 2, z: R.zFoot + 1 }, { x: (R.x0 + R.x1) / 2, z: R.zFoot - 3 }];
+    const r = driveRoute(back.sim, back.p, way, { legTimeout: 40 });
+    console.log(`JOURNEY leg 4 gorge way back: ${r.legs}/${way.length - 1} legs, failure ${r.failure}, at (${back.p.pos.x.toFixed(1)}, ${back.p.pos.y.toFixed(2)}, ${back.p.pos.z.toFixed(1)})`);
+    expect(r.failure).toBeNull();
+    expect(back.p.pos.y).toBeGreaterThan(J.forecourt.y - 0.5);
+  });
 });

@@ -435,7 +435,9 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
     const EF = Gz.entryFace === 'east' ? Gz.east : Gz.west;
     if (EF.min.z > Gz.entry.z1 - SG.leadIn) out.push(`the gorge: the entry face starts ${f2(Gz.entry.z1 - EF.min.z)} m before the lip (≥ ${SG.leadIn})`);
     // the far deck is not mantled from the pit: the floor before its face ≥ 7 m under it
-    const pitEnd = Math.max(...[eastX + 0.4, (eastX + westX) / 2, westX - 0.4].map((x) => hf.height(x, Gz.far.z0 - 0.6)));
+    // (one terrain cell back from the far deck's face: the 2 m grid's vertex at the lip is the deck's, the half cell before it a
+    // sheer interpolated slope no one stands on)
+    const pitEnd = Math.max(...[eastX + 0.4, (eastX + westX) / 2, westX - 0.4].map((x) => hf.height(x, Gz.far.z0 - 2.5)));
     if (Gz.far.y - pitEnd < 7) out.push(`the gorge: the far deck ${f2(Gz.far.y - pitEnd)} m over the pit's floor at its face (≥ 7: no mantle from the pit)${Gz.far.y - pitEnd < SG.pitDepth ? ' — PENDING the terrain\'s cut' : ''}`);
     let wetN = 0;
     let deepest = -Infinity;
