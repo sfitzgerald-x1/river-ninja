@@ -49,13 +49,13 @@ const VIEWS: Record<string, { name: string; from: [number, number, number]; at: 
   'gorge-above': { name: 'leg 3: the slot gorge from above the far deck, down the slot (the pit\'s depth)', from: [14, 72, 489], at: [14, 44, 452] },
   // leg 4 (?leg=4)
   'snow-road': { name: 'leg 4: the snow road from the great stair', from: [20, 70.2, 566], at: [4, 67.5, 600] },
-  'village-road': { name: 'leg 4: the village from the road (the torii, the watchtower beyond)', from: [0.3, 66.4, 632], at: [30, 66, 662] },
+  'village-road': { name: 'leg 4: the village from the road past the torii (the watchtower beyond)', from: [2, 65.8, 646], at: [40, 66, 664] },
   'village-above': { name: 'leg 4: the village from above, the watchtower on the lower terrace', from: [-14, 94, 622], at: [32, 63, 662] },
   landing: { name: "leg 4: the climb's landing looking up at the forecourt and the temple hill", from: [24, 66.8, 696], at: [36, 76, 760] },
   sanmon: { name: 'leg 4: the sanmon and the forecourt', from: [25, 68.2, 709], at: [36, 71, 735] },
   gorge4: { name: 'leg 4: the slot gorge from the entry deck (chase-camera height)', from: [55, 81.6, 759.9], at: [55, 71.7, 794] },
   'gorge4-above': { name: 'leg 4: the slot gorge from above the far deck', from: [55, 104, 838], at: [55, 70, 792] },
-  'far-walk': { name: "leg 4: the far deck's walk to the Shogun's doorway", from: [58, 80.6, 838], at: [26, 79, 820] },
+  'far-walk': { name: "leg 4: the far deck's road west to the Shogun's doorway (arena 4 is the world coder's: not in this preview)", from: [57, 79.8, 820.5], at: [26, 79, 820] },
   'far-deck': { name: 'leg 3: the far deck, its shrine and the slot\'s exit, from the terrace', from: [30, 57.5, 487], at: [14, 51.5, 473] },
 };
 const viewKeys = Object.keys(VIEWS);
