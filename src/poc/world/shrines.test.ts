@@ -83,9 +83,9 @@ describe('resume shrines', () => {
     expect(check(c)).toMatch(/plain checkpoint 99 5\.0 m away/);
     // a shrine inside a fort box; one in sight of a squad
     const f = structuredClone(level);
-    const f1 = f.forts[0];
+    const f1 = f.forts[1]; // (fort 2: fort 1 is the open fort, whose own shrine stands inside it)
     f.checkpoints.find((q2) => q2.name === 'Fort shrine')!.pos = { x: (f1.courtyard.min.x + f1.courtyard.max.x) / 2, y: f1.courtyard.min.y + 0.5, z: (f1.courtyard.min.z + f1.courtyard.max.z) / 2 };
-    expect(check(f)).toMatch(/from fort 1's box/);
+    expect(check(f)).toMatch(/from fort 2's box/);
   });
 
   it('the REAL player at each ascent shrine (squads and bosses present, the player ghosted): he stands, in no zone, at full health, and walks on to the next arena\'s entrance', { timeout: 600_000 }, () => {

@@ -64,13 +64,13 @@ export type FortLeg = [number, number, 'walk' | 'jumpUp' | 'climb'];
 export const FORT_ROUTES: readonly { name: string; post: { x: number; z: number; top: number }; legs: readonly FortLeg[] }[] = [
   { name: "the NE tower's broken stair", post: { x: 13.5, z: -120.5, top: 10 }, legs: [[5.5, -131.5, 'walk'], [9.1, -130.6, 'walk'], [9.1, -127.6, 'jumpUp'], [9.1, -124.8, 'jumpUp'], [9.1, -121.6, 'jumpUp'], [5.5, -119.3, 'jumpUp'], [8.4, -119.3, 'jumpUp'], [11.2, -119.6, 'jumpUp'], [13.5, -120.5, 'walk']] },
   { name: "the north breach's broken stair to the west walk", post: { x: -22, z: -134, top: 6 }, legs: [[-4, -129, 'walk'], [-6.7, -127, 'walk'], [-6.7, -124.7, 'jumpUp'], [-6.7, -122.9, 'jumpUp'], [-6.7, -121.1, 'jumpUp'], [-7.6, -119.3, 'jumpUp'], [-17, -119.3, 'walk'], [-20.5, -121.5, 'walk'], [-22.7, -126.5, 'walk'], [-22.7, -131, 'walk'], [-22, -134, 'walk']] },
-  { name: "the vine on the gatehouse's south stub", post: { x: 15, z: -148.4, top: 7.5 }, legs: [[10, -149, 'walk'], [12.9, -150, 'walk'], [14.9, -150, 'climb'], [15, -148.4, 'walk']] },
+  { name: "the vine on the gatehouse's south stub", post: { x: 15, z: -148.4, top: 7.5 }, legs: [[10, -149, 'walk'], [12.9, -150.2, 'walk'], [14.9, -150.2, 'climb'], [15, -148.4, 'walk']] },
   { name: 'the fallen SW tower section to the west walk', post: { x: -22, z: -134, top: 6 }, legs: [[-10, -127, 'walk'], [-16.6, -124.6, 'walk'], [-17.6, -132, 'walk'], [-17.6, -142.5, 'walk'], [-20, -144.6, 'walk'], [-20, -147.2, 'jumpUp'], [-20, -150.7, 'jumpUp'], [-20, -154.2, 'jumpUp'], [-20, -157.5, 'jumpUp'], [-22.7, -155, 'jumpUp'], [-22.7, -138, 'walk'], [-22, -134, 'walk']] },
 ];
 /** PREPARED, NOT WIRED (the lead, pending the captain's answer on a shrine's activation zone): walking in through
  *  either box would arm the Fort shrine — the gatehouse's passage and the north breach's mouth. */
 export const FORT_SHRINE_ACTIVATION: readonly { name: string; x0: number; z0: number; x1: number; z1: number }[] = [
-  { name: "the gatehouse's passage", x0: 14, z0: -147.5, x1: 18, z1: -142.5 },
+  { name: "the gatehouse's passage (its outer half: 2 m outside the court)", x0: 16, z0: -147.5, x1: 18, z1: -142.5 },
   { name: "the north breach's mouth", x0: -6, z0: -123.2, x1: 2, z1: -114.8 },
 ];
 /** The court's sight rule (the lead's): of the court's 1 m grid at chest height, ≤ 10 % seen by all three posts, ≤ 15 %
@@ -289,16 +289,17 @@ export function tollCamp(b: LevelBuilder): Fort {
   st(-22, -152.5, -18, -149, 2.3, 'fallen-section');
   st(-22, -149, -18, -145.5, 1.2, 'fallen-section');
   // (a) THE GATEHOUSE, arch collapsed: two flanking stubs of different heights astride the bridge's end, rubble between
-  st(14, -152, 18, -147.5, 7.5, 'gatehouse'); // south stub: the gatehouse post (+7.5)
+  // south stub: the gatehouse post (+7.5), its vine INLAID on its inner (west) face (the archer's way up)
+  vinedBlock(b, rectXZ(14, -152, 18, -147.5), y + 7.5, 'stone', { tag: 'gatehouse', group: g }, [{ side: '-x', a0: -150.4, a1: -150 }]);
   st(14, -142.5, 18, -138, 4, 'gatehouse'); // north stub
   // the fallen arch's SPRINGERS: a corbelled stub on each stub's passage face reaching 1 m toward the other
   b.solid(box3(14, y + 4, -147.5, 18, y + 5, -146.5), 'stone', { tag: 'arch-springer', group: g });
   b.solid(box3(14, y + 3, -143.5, 18, y + 4, -142.5), 'stone', { tag: 'arch-springer', group: g });
   // the arch's rubble heap in the passage (≤ 0.4 m: a body walks over it)
-  st(14.6, -147.5, 16, -146.5, 0.4, 'rubble');
-  st(14.6, -143.5, 16, -142.5, 0.35, 'rubble');
-  // the vine on the south stub's inner face: the gatehouse post's own way up (a climbable strip, greybox)
-  b.solid(box3(13.8, y, -150.6, 14, y + 7.5, -149.4), 'vine', { tag: 'vine', group: g, climbable: true });
+  // the passage's paving (flush with the bridge's deck: the terrain falls toward the bank under it), the arch's rubble on it
+  b.solid(box3(14, y - 0.4, -147.5, 16, y + 0.02, -142.5), 'stone', { tag: 'paving', group: g });
+  b.solid(box3(14.6, y + 0.02, -147.5, 15.9, y + 0.42, -146.5), 'stone', { tag: 'rubble', group: g });
+  b.solid(box3(14.6, y + 0.02, -143.5, 15.9, y + 0.37, -142.5), 'stone', { tag: 'rubble', group: g });
   // (d) THE EAST BANK: a low jagged stretch on the lip, undermined (stepped +3.5 / +2.5, +2); open to the teeter elsewhere
   st(15, -138, 16.2, -136, 3.5, 'fort-wall');
   st(15, -136, 16.2, -134, 2.5, 'fort-wall');

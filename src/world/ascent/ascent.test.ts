@@ -58,7 +58,7 @@ describe('the ascent (buildAscent)', () => {
     expect(level.checkpoints.filter((c) => !c.shrine).length).toBe(ASCENT_CHECKPOINTS.length); // (+ the resume shrines: src/poc/world/shrines.test.ts)
     expect(level.solids.length).toBeLessThanOrEqual(2500);
     expect(level.decor.length).toBeGreaterThanOrEqual(3000);
-    expect(level.spawns.enemies.filter((e) => e.rest === 'sit').length).toBe(4);
+    expect(level.spawns.enemies.filter((e) => e.rest === 'sit').length).toBe(7); // (the camp's four, the King's three at his fire)
     // the great trees: the sakura over the camp fire, the island's tree
     for (const t of Object.values(GREAT_TREES)) expect(level.decor.some((d) => d.kind === 'blossom' && d.tag === 'great-tree' && Math.hypot(d.pos.x - t.x, d.pos.z - t.z) < 0.01)).toBe(true);
     const total = ASCENT.paths.reduce((a, p) => a + pathLength(p).length, 0);

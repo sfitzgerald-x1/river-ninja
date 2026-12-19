@@ -694,7 +694,7 @@ const POSTS: Record<number, Post[]> = {
   // the fort's three archer posts (the user: "more archer positions … because that adds more challenge"): the NE tower's
   // top (+10), the west wall-walk (+6), the gatehouse's south stub (+7.5) — each looks into the court from its own side
   2: [
-    { x: 13.5, z: -120.5, yaw: yawTo(-13.5, -19.5), onTop: true, watch: [[-4, -119.3, 1.2], [-12, -119.3, 1.2], [-16, -119.3, 1.2]] }, // 3.5 m in from the tower top's edges (its own edge hides the near court): the north wall-walk, the way to the west walk
+    { x: 13.5, z: -120.5, yaw: yawTo(-13.5, -19.5), onTop: true, watch: [[-9, -119.3, 1.2], [-12, -119.3, 1.2], [-16, -119.3, 1.2]] }, // 3.5 m in from the tower top's edges (its own edge hides the near court): the north wall-walk, the way to the west walk
     { x: -22, z: -134, yaw: yawTo(22, -6), onTop: true, watch: [[-4, -134, 1.2], [-5, -128, 1.2], [-3, -138, 1.2]] }, // on the wall-walk's landing: the court's west half
     { x: 15, z: -148.4, yaw: yawTo(-15, 8.4), onTop: true, watch: [[8, -141, 1.2], [5, -137, 1.2], [10, -135, 1.2]] }, // the court's east half inside the gate
   ],
@@ -1617,6 +1617,27 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // a tree whose trunk the rocks now crowd (< 1.2 m: a body always passes between) goes, trunk and decor
   dropCrowdedTrees(b);
   mark('landformRocks+round');
+  // THE KEEPER'S YARD dressed (the lead: the terrain coder's levelled square reads as a bare lawn): outside his 8.5 m
+  // fighting circle, low cover on a jittered 1.3 m grid and verge stones along the road's edges; two blossoms at the
+  // square's off-road corners. Nothing within his circle; nothing on the road; nothing in the water.
+  {
+    const K = { x: 45.1, z: -173.7 };
+    const rng = new Rng(seed * 7919 + 18);
+    const road = path('toll-road');
+    const roadD = (x: number, z: number) => Math.min(...road.points.map((q) => Math.hypot(q[0] - x, q[2] - z)));
+    for (let x = 36.9; x <= 53.4; x += 1.3)
+      for (let z = -181.9; z <= -165.5; z += 1.3) {
+        const px = r3(x + rng.range(-0.45, 0.45)), pz = r3(z + rng.range(-0.45, 0.45));
+        if (Math.hypot(px - K.x, pz - K.z) < 8.5) continue;
+        const d = roadD(px, pz);
+        if (d < road.width / 2 + 0.4 || onAnyPath(px, pz, 0.4)) continue;
+        if (b.th(px, pz) < 4.2) continue; // (the river's bank: the margin below the yard)
+        if (d < road.width / 2 + 1.2 && rng.next() < 0.5) b.decorAt('rock', px, pz, { scale: r3(rng.range(0.25, 0.45)), yaw: r3(rng.range(0, Math.PI * 2)), tag: 'path-edge', y: r3(b.th(px, pz)) });
+        else { const r = rng.next(); b.decorAt('grass', px, pz, { scale: r3(rng.range(0.45, 0.85)), yaw: r3(rng.range(0, Math.PI * 2)), ...(r < 0.4 ? { tag: 'fern' } : r < 0.7 ? { tag: 'shrub' } : {}) }); }
+      }
+    for (const [x, z] of [[52.2, -166.6], [38.1, -180.9]] as const)
+      if (roadD(x, z) > road.width / 2 + 2 && !onAnyPath(x, z, 2) && !b.zones.some((q) => x > q.box.min.x - 1 && x < q.box.max.x + 1 && z > q.box.min.z - 1 && z < q.box.max.z + 1)) tree(b, 'blossom', x, z, 0.9, r3(rng.range(0, Math.PI * 2)));
+  }
   // the undergrowth (the terrain coder's coverage rule, T-ART 1), after every solid: in every walkable cell not
   // designated open, within FOLIAGE_REACH of a path; by season — SASA above the snow line on leg 4 (bamboo and snow
   // only), autumn maple scrub in leg 3's maple country
