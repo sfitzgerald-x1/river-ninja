@@ -20,13 +20,15 @@ const low = [0.47, 1.02, 0.72, 1.32, -0.75, 0.79, 0.12, 0];
 const reverse = [0.47, 1.02, 0.72, 1.32, -0.64, 0.78, 0.12, Math.PI];
 const upCut = [0.025, 1.37, 1.01, 0.28, -0.64, -0.14, 0.08, Math.PI];
 const lifted = [-0.49, 1.92, 0.68, -1.44, -0.64, -0.73, -0.11, Math.PI];
-// Coil with bent elbows. Sweep the hands across the ribs, then pull the
-// pommel down to the far hip instead of punching the grip straight out.
-const crossPlane = -0.3;
-const sweep = [-0.36, 1.61, 0.395, -1.35, crossPlane, -0.88, 0.02, 0];
-const flat = [0.17, 1.24, 0.9, 0.56, crossPlane, 0.54, 0.16, 0];
-const across = [0.63, 0.91, 0.46, 1.51, crossPlane, 1.08, 0.3, 0];
-const step = [0.15, 1.24, 0.78, 0.56, crossPlane, 0.5, 0.17, 0];
+// Kesa: a 48° shoulder-to-hip diagonal. Cant the entire cutting plane
+// off the forward axis: merely steepening its slope still sends the
+// point straight out of his chest every time the angle crosses zero.
+const diagonal = -0.84;
+const cant = -0.85;
+const chamber = [-0.345, 1.905, 0.125, -2.03, diagonal, -1.34, -0.04, 0];
+const cross = [0.04, 1.43, 0.88, 0.5, diagonal, 0.32, 0.14, 0];
+const across = [0.79, 0.86, 0.28, 1.75, diagonal, 1.41, 0.49, 0];
+const step = [0.02, 1.47, 0.75, 0.66, diagonal, 0.32, 0.14, 0];
 const jodan = [0, 2.115, 0.51, -1.51, -vertical, -0.24, -0.18, 0];
 const shomen = [0, 1.55, 0.92, 0.215, -vertical, 0.12, 0.24, 0];
 const finish = [0, 1.06, 0.7, 1.03, -vertical, 0.37, 0.32, 0];
@@ -43,6 +45,7 @@ const overhead = [-0.58, 2.03, 0.34, 1.53, airPlane, -0.36, 0.08, 0];
 const clasp = [-0.09, 1.19, 0.53, -0.47, -0.72, -0.1, 0, -0.85];
 const kneeling = [-0.18, 0.46, 0.69, -1.31, 0.27, 0, 0, -1.84];
 const roar = [-0.11, 1.47, 0.64, -1.47, -0.52, 0, 0, -1.05];
+const lateral = new T.Vector3(1, 0, 0);
 const up = new T.Vector3(0, 1, 0);
 const forward = new T.Vector3(0, 0, 1);
 
@@ -58,6 +61,8 @@ function travel(t: number) {
 export class TempleCuts {
   active = false;
   private key = down.slice();
+  private cant = 0;
+  private hold = 0;
   private portal = false;
   private tail = false;
   private dashing = false;
@@ -111,6 +116,9 @@ export class TempleCuts {
       left: new T.Vector3().setFromMatrixPosition(rig.parts.handL.parent!.matrixWorld),
       right: new T.Vector3().setFromMatrixPosition(rig.parts.handR.parent!.matrixWorld),
     };
+    // Shadow step lacks the chain's non-damaging tail. Hold through
+    // the first three recovery ticks before returning to guard.
+    this.hold = returning && this.portal ? 3 * FIXED_DT : 0;
     if (!reset) this.tail = this.portal = false;
   }
   private fromTurn = 0;
@@ -146,10 +154,23 @@ export class TempleCuts {
     this.key[2] = hit[2] + (end[2] - hit[2]) * smoothstep(0, 1, t);
   }
 
+  private kesa(hit: number[], phase: number) {
+    this.cut(hit, phase < 0 ? chamber : across, phase);
+    // Complete the wrist roll as the blade clears the shoulder. Flatten
+    // the last few degrees so the point sweeps out, not into the ground.
+    const exit = smoothstep(0.36, 0.96, phase);
+    this.cant = cant * smoothstep(-1, -0.42, phase) * (1 - 0.75 * exit);
+    this.key[4] += 0.14 * exit;
+    // Keep the hands high until the blade clears the kabuto.
+    this.key[1] += 0.33 * smoothstep(-0.9, -0.44, phase) * (1 - smoothstep(-0.35, 0, phase));
+    this.key[7] = -0.64 * Math.PI * (1 - smoothstep(-1, -0.45, phase));
+  }
+
   // The emitter resets progress on each hit and resets the index again
   // during the last follow-through. Don't fire a phantom fourth cut.
   private sample(v: CharacterView, rising: boolean, dt: number) {
     const a = v.anim;
+    this.cant = 0;
     // The counter and the first chain tell have the same tag. Their
     // clocks run for 350 and 500 ms respectively, even after a dash.
     if (a === 'windup' && v.telegraph === 'slash') {
@@ -192,7 +213,7 @@ export class TempleCuts {
     }
     if (v.footwork === 'dashTell' || v.footwork === 'dashIn')
       this.mix(brace, dash, v.footwork === 'dashIn' ? smoothstep(0, 1, v.footworkT ?? 0) : 0);
-    else if (this.portal && a !== 'attack') this.cut(step, sweep, v.telegraph === 'leap' ? (p - 1) / 0.46 : -1);
+    else if (this.portal && a !== 'attack') this.kesa(step, v.telegraph === 'leap' ? (p - 1) / 0.46 : -1);
     else if (a === 'rush' || (a === 'windup' && v.telegraph === 'rush'))
       this.mix(brace, drive, a === 'rush' ? 1 : smoothstep(0.55, 0.96, p));
     else if (a === 'windup' && v.telegraph === 'slash') {
@@ -205,21 +226,23 @@ export class TempleCuts {
       else if (this.counter) this.cut(shomen, finish, time / 0.12);
       else if (v.comboIndex === 2) {
         this.tail = true;
-        this.cut(flat, across, p);
+        this.kesa(cross, p / 0.84);
       } else if (v.comboIndex === 1) {
         if (p < 0.25) this.cut(upCut, lifted, p / 0.25);
         else if (p < 0.66) {
           // Roll *through* edge-down at the apex, then lower into the
           // load. The other half-turn drops the spine onto the target.
-          this.mix(lifted, sweep, smoothstep(0.35, 0.61, p));
-          this.key[7] = Math.PI * (1 + 0.5 * (smoothstep(0.25, 0.39, p) + smoothstep(0.53, 0.66, p)));
-        } else this.cut(flat, sweep, (p - 1) / 0.34);
+          const load = smoothstep(0.35, 0.61, p);
+          this.mix(lifted, chamber, load);
+          this.key[7] = Math.PI * (1 + 0.36 * smoothstep(0.25, 0.39, p));
+        } else this.kesa(cross, (p - 1) / 0.34);
       } else if (v.telegraph === 'slash') {
         if (p < 0.3) this.cut(down, low, p / 0.3);
         else if (p < 0.57) this.mix(low, reverse, travel((p - 0.3) / 0.27));
         else this.cut(upCut, reverse, (p - 1) / 0.43);
-      } else if (this.tail) this.mix(across, across, 1);
-      else this.cut(this.portal ? step : down, this.portal ? across : low, time / 0.14);
+      } else if (this.tail) this.kesa(cross, 1);
+      else if (this.portal) this.kesa(step, time / 0.1);
+      else this.cut(down, low, time / 0.14);
     } else return false;
     return true;
   }
@@ -287,7 +310,7 @@ export class TempleCuts {
       this.blend = finishing
         ? travel(this.transferTime / 0.12)
         : clasping
-        ? Math.max(this.blend, travel(kneel ? rig.guard!.fractureTime / close : this.transferTime / (this.returning ? 0.26 : 0.24)))
+        ? Math.max(this.blend, travel(kneel ? rig.guard!.fractureTime / close : (this.transferTime - this.hold) / (this.returning ? 0.26 : 0.24)))
         : this.landing
           ? travel(v.animTime / 0.21)
           : v.anim === 'attack' || v.anim === 'rush' || v.footwork === 'dashIn'
@@ -320,8 +343,9 @@ export class TempleCuts {
     if (!turn && !lean) return;
     // Wind the waist against the support and drive the shoulders through.
     // Counter-turn at the neck to keep his eyes on the player.
-    rig.scene.rotation.y += 0.32 * turn;
-    spine.rotateY(0.68 * turn);
+    const hip = 0.32 + 0.13 * smoothstep(0.9, 1.3, Math.abs(turn));
+    rig.scene.rotation.y += hip * turn;
+    spine.rotateY((1 - hip) * turn);
     spine.rotateX(lean);
     head.rotateX(-0.8 * lean);
     head.rotateY(-0.84 * turn);
@@ -330,8 +354,9 @@ export class TempleCuts {
 
   weapon(steel: T.Matrix4, scale: number) {
     const [x, y, z, angle, plane, , , roll] = this.key;
-    this.q.setFromAxisAngle(forward, plane)
-      .multiply(this.twist.setFromAxisAngle(up, angle))
+    this.q.setFromAxisAngle(forward, plane);
+    if (this.cant) this.q.multiply(this.twist.setFromAxisAngle(lateral, this.cant));
+    this.q.multiply(this.twist.setFromAxisAngle(up, angle))
       .multiply(this.twist.setFromAxisAngle(forward, roll - vertical));
     this.point.set(x, y, z);
     if (this.blend < 1) {
@@ -382,7 +407,11 @@ export class TempleCuts {
       const lower = hand.parent!,
         upper = lower.parent!;
       this.target(hand, side);
-      this.pole.set(side * 0.65, -1, -0.31).transformDirection(this.inverse).add(upper.position);
+      // The high diagonal brings the left forearm straight through the
+      // usual down/back pole. Bring its elbow around the breastplate
+      // first so the bend plane cannot flip as the hands pass the ear.
+      const lead = side > 0 ? smoothstep(0, 0.5, -this.cant) * smoothstep(1.45, 1.85, this.key[1]) : 0;
+      this.pole.set(side * 0.65 + 1.1 * lead, -1, -0.31).transformDirection(this.inverse).add(upper.position);
       if (this.caught && this.blend < 1) {
         this.savedPole.copy(side < 0 ? this.caught.right : this.caught.left);
         this.pole.lerp(this.savedPole.applyMatrix4(this.inverse), 1 - this.blend);

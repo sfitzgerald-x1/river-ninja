@@ -689,11 +689,14 @@ describe('3D character renderer', () => {
     expect(sample('attack', 1, 0.32).y).toBeGreaterThan(2.25);
     const start = sample('attack', 1, 0.65);
     const end = sample('attack', 2, 1, false);
-    expect(end.x - start.x).toBeGreaterThan(2.5);
-    // The cross still travels predominantly sideways but must finish
-    // below the belt, not on the same chest-high shelf as the load.
-    expect(start.y - end.y).toBeGreaterThan(0.8);
-    expect(end.y).toBeLessThan(1);
+    // A shoulder-to-hip cut spends its reach on the diagonal, not
+    // just lateral travel. The point starts behind his shoulder.
+    const angle = Math.atan2(start.y - end.y, end.x - start.x) * 180 / Math.PI;
+    expect(angle).toBeGreaterThan(40);
+    expect(angle).toBeLessThan(50);
+    expect(start.distanceTo(end)).toBeGreaterThan(3);
+    expect(start.z).toBeLessThan(-0.2);
+    expect(end.y).toBeLessThan(0.5);
     const rush = sample('rush', 0, 0.5, false);
     expect(rush.z).toBeCloseTo(1.7, 4);
     expect(rush.y).toBeCloseTo(1.24, 4);
@@ -744,6 +747,9 @@ describe('3D character renderer', () => {
         let last = new T.Vector3();
         let lastTick = -100, checked = 0;
         let minForward = 1, maxGap = 0;
+        let chamberYaw = 0;
+        const held = new T.Vector3();
+        const leftElbow = new T.Vector3();
         const boots = [new T.Vector3(), new T.Vector3()];
         const pre = move === 'dash' ? 28 : move === 'step' ? 17 : 0;
         for (let f = -Math.ceil((tell + pre + 54) * hz / 60); f < (end + 22) * hz / 60; f++) {
@@ -781,7 +787,13 @@ describe('3D character renderer', () => {
           const edge = new T.Vector3().setFromMatrixColumn(sword.matrixWorld, 1).normalize();
           const tip = new T.Vector3(0, 0, masterPointZ).applyMatrix4(sword.matrixWorld);
           if (wind >= -pre) {
-            minForward = Math.min(minForward, axis.z);
+            // Only the new diagonal winds behind the shoulder and wraps
+            // behind the hip. All other strikes still stay in front.
+            if (move !== 'step' && !(chain && tick >= 35)) minForward = Math.min(minForward, axis.z);
+            else if (axis.z < 0) {
+              expect(Math.abs(axis.x)).toBeGreaterThan(0.4);
+              expect(Math.abs(axis.y)).toBeGreaterThan(0.4);
+            }
             for (const hand of [handR, handL]) {
               const wrist = new T.Vector3().setFromMatrixPosition(hand.matrixWorld);
               const palm = new T.Vector3().setFromMatrixColumn(hand.matrixWorld, 1).setLength(0.09).add(wrist);
@@ -806,21 +818,43 @@ describe('3D character renderer', () => {
           }
           if (chain || move === 'step') {
             const relative = tick - (chain ? 57 : 0);
-            if (relative === -12 || relative === 6) {
+            if (relative >= -12 && relative <= 6) {
+              // This fails even for a steep cut if it passes straight
+              // through +Z as a chest-high poke on the way down.
+              expect(axis.z).toBeLessThan(Math.SQRT1_2);
+            }
+            if (relative >= -13 && relative <= -11) chamberYaw = rig.scene.rotation.y;
+            const elbow = new T.Vector3().setFromMatrixPosition(handL.parent!.matrixWorld);
+            if (relative >= -10 && relative <= -2) {
+              // Crossing the old elbow pole flipped the whole forearm in one frame.
+              expect(elbow.distanceTo(leftElbow) * hz).toBeLessThan(24);
+            }
+            leftElbow.copy(elbow);
+            // A 30 Hz replay visits odd relative ticks on the third cut.
+            const loadTick = hz === 30 && chain ? -13 : -12;
+            const finishTick = hz === 30 && chain ? 7 : 6;
+            if (relative === finishTick) held.copy(tip);
+            if (relative > finishTick && relative <= 9) expect(tip.distanceTo(held)).toBeLessThan(0.06);
+            if (relative === loadTick || relative === finishTick) {
               const grip = new T.Vector3().setFromMatrixPosition(sword.matrixWorld);
               if (relative < 0) {
                 expect(grip.x).toBeLessThan(-0.3);
-                expect(grip.y).toBeGreaterThan(1.55);
+                expect(grip.y).toBeGreaterThan(1.85);
+                expect(grip.z).toBeLessThan(0.2);
+                expect(tip.z).toBeLessThan(-0.2);
                 for (const hand of [handR, handL]) {
                   const elbow = new T.Vector3().setFromMatrixPosition(hand.parent!.matrixWorld);
                   const arm = new T.Vector3().setFromMatrixPosition(hand.parent!.parent!.matrixWorld).sub(elbow);
                   const forearm = new T.Vector3().setFromMatrixPosition(hand.matrixWorld).sub(elbow);
-                  expect(arm.angleTo(forearm)).toBeLessThan(2.65);
+                  expect(arm.angleTo(forearm), move).toBeLessThan(2.65);
                 }
               } else {
-                expect(grip.x).toBeGreaterThan(0.3);
+                expect(rig.scene.rotation.y - chamberYaw).toBeGreaterThan(Math.PI / 3);
+                expect(grip.x).toBeGreaterThan(0.48);
                 expect(grip.y).toBeLessThan(1.22);
-                expect(tip.x).toBeGreaterThan(1.25);
+                expect(tip.x).toBeGreaterThan(1.18);
+                expect(tip.y).toBeLessThan(0.55);
+                expect(axis.z).toBeLessThan(-0.15);
               }
             }
           }
