@@ -39,6 +39,26 @@ it('draws one shale shell per pass wall and packs deck-relative chalk with its v
   material.dispose();
 });
 
+it('keeps both winter gorge strokes at banner height even when the wall bases differ',()=>{
+  const level=journeyStudy(false),material=new T.ShaderMaterial({side:T.DoubleSide});
+  level.solids=[{id:1,leg:4,material:'rock',tag:'run-rock',box:box3(51.8,69.5,764,53,86.5,816)},
+    {id:2,leg:4,material:'rock',tag:'run-rock',box:box3(57,68,776,58.2,86.5,816)}];
+  level.decor=[{id:1,leg:3,kind:'routeMarker',tag:'banner',pos:{x:53.05,y:81,z:779},yaw:1.57,scale:1,seed:1},
+    {id:2,leg:4,kind:'routeMarker',tag:'banner',pos:{x:53.05,y:78.6,z:779},yaw:1.57,scale:1,seed:2},
+    {id:3,leg:4,kind:'routeMarker',tag:'banner',pos:{x:56.95,y:78.6,z:793},yaw:-1.57,scale:1,seed:3}];
+  const village=new Village(level,material,[]),eye=new T.PerspectiveCamera(80,1,.01,250);
+  eye.position.set(55,80,766);eye.lookAt(55,79,790);village.update(eye,0);
+  const face=village.meshes.find(m=>m.name==='village-run-rock')!;
+  expect(face.count).toBe(2);
+  const matrix=new T.Matrix4();
+  for(let i=0;i<face.count;i++) {
+    face.getMatrixAt(i,matrix);
+    expect(matrix.elements[13]+face.instanceColor!.getZ(i)).toBeCloseTo(78.6,4);
+  }
+  for(const m of village.meshes) { m.geometry.dispose();m.dispose(); }
+  material.dispose();
+});
+
 it('turns both snapped rope ends into the gap without changing post height or deck width',()=>{
   const level=journeyStudy(false),material=new T.ShaderMaterial({side:T.DoubleSide});
   level.decor=[];

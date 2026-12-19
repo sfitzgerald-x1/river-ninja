@@ -889,6 +889,36 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             if(finish>8.5) depth*=.78+.16*drift;
             depth*=1.-.46*plank; // foot-worn planks
           #endif
+          // Wind packs snow into the upturned edges of broken shale. Carry
+          // the same dipping ledges from the slope onto projecting rock,
+          // without whitening wood, plaster, flagstones or the route stroke.
+          #ifdef TERRAIN
+            float rockFace=slope;
+            #ifdef WALKING_PATHS
+              rockFace*=1.-mask;
+            #endif
+          #else
+            float rockFace=(finish<-.5 || (finish>10.5 && finish<14.5))?slope:0.;
+            if(finish>15.125 && tint.b>.25 && tint.b<.75)
+              rockFace=slope*smoothstep(.12,.37,abs(tint.g-.58));
+          #endif
+          if(snow>0. && rockFace>0. && N.y>-.08) {
+            // A broad stain interrupts the ledges before they turn into
+            // parallel courses on the far valley wall. Fade the fine edge
+            // there, keeping the blue-grey wash on the distant ridge.
+            vec2 wind=texture2D(field,vec2(p.x*.027+p.z*.019,p.y*.025-p.z*.006)).rg;
+            float nearRock=1.-smoothstep(38.,115.,distance(p,cameraPosition));
+            float driftLine=.39*p.y+.093*p.x-.079*p.z+.58*pool+.22*grain+1.84*wind.r;
+            float fault=.31*p.x+.22*p.z-.09*p.y+.42*f.g+.76*wind.g;
+            float seam=fract(driftLine+.34*abs(fract(fault)-.5)+.47*floor(fault));
+            float shelf=smoothstep(.53,.78,seam)*(1.-smoothstep(.84,.99,seam));
+            float catchment=smoothstep(.05,.38,fleck+.19*N.y+.12*shelf+.94*(wind.g-.5));
+            float exposure=snow*rockFace*smoothstep(-.08,.015,N.y);
+            vec3 slate=vec3(.64,.85,1.09)*dot(paperInk,vec3(.27,.63,.10));
+            paperInk=mix(paperInk,slate,.69*exposure);
+            paperInk*=1.-.57*exposure*nearRock*(1.-smoothstep(.01,.095,seam));
+            depth=max(depth,exposure*catchment*(.17+.56*shelf*nearRock+.24*max(0.,N.y)));
+          }
           float sunlit=clamp(.84*level+.22*N.y+.36*fleck,0.,1.);
           vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);
           paperInk=mix(paperInk,powder,depth);
