@@ -41,7 +41,28 @@ describe('nothing through a curtain', () => {
     }
     expect(k).toBeGreaterThanOrEqual(0);
     t.heights[k] = f.foot.y + 1;
-    expect(curtainProblems(lv, falls).through.length).toBe(1);
+    expect(curtainProblems(lv, falls).through.length).toBeGreaterThan(0);
+    // and a WALL vertex one cell OUTSIDE the footprint raised: its triangles climb through the sheet's edge (the west
+    // cone the 2 m vertex check missed — the rule samples the interpolated ground)
+    {
+      const lv3 = structuredClone(p.level);
+      const t3 = lv3.terrain;
+      const fs3 = withFalls(lv3).falls ?? [];
+      const f3 = fs3.find((q) => Math.hypot(q.lip.x + 12, q.lip.z + 56) < 4)!;
+      const c3 = curtainFrame(f3, lv3.rivers);
+      expect(curtainProblems(lv3, fs3).through).toEqual([]);
+      let w = -1;
+      for (let i = 0; i < t3.heights.length && w < 0; i++) {
+        const x = t3.originX + (i % t3.cols) * t3.cellSize;
+        const z = t3.originZ + Math.floor(i / t3.cols) * t3.cellSize;
+        const a = c3.along(x, z);
+        const l = c3.lat(x, z);
+        if (!c3.inFoot(x, z) && a > c3.lipZone + 2.5 && a < c3.land && l > c3.half + 0.3 && l < c3.half + 1.7) w = i;
+      }
+      expect(w).toBeGreaterThanOrEqual(0);
+      t3.heights[w] = f3.foot.y + 12;
+      expect(curtainProblems(lv3, fs3).through.some((m) => /ground/.test(m))).toBe(true);
+    }
     // and a solid standing in it
     const lv2 = structuredClone(p.level);
     const x = f.foot.x + f.dir.x * 1;
