@@ -26,6 +26,7 @@ class Plant {
   angle = 0;
   start = 0;
   duration = 0;
+  landed = false;
   coarse = false;
   takeoff = 0;
   landing = new T.Vector3();
@@ -63,14 +64,22 @@ export class Guard {
   private settle = 0;
   private saluting = true;
   private draw = 0;
-  // The temple faces the doorway even before a centred approach. Give the
-  // waiting master a three-quarter profile, then turn eyes before shoulders.
+  // With no target hint at rest, bow the helmet rather than guessing
+  // which shoulder the player will appear over.
   engage = -1;
   private lowering = false;
   get drawFreedom() {
     return this.lowering ? 1 - smoothstep(0, 1, this.transfer) : 0;
   }
   private eyes = 0;
+  private sight = 0;
+  private pivotYaw = 0;
+  private pivotSign = 0;
+  private elbow = new T.Vector3();
+  private elbowGoal = new T.Vector3();
+  get pullStart() {
+    return this.pivotSign ? 0.38 : 0.32;
+  }
   private shoulders = 0;
   private wind = 0;
   salute = 1;
@@ -383,6 +392,19 @@ export class Guard {
       return;
     }
     this.launch = damp(this.launch, 0, 23, dt);
+    if (this.engage >= 0) {
+      if (!wasDrawing) {
+        this.pivotYaw = reset ? yaw : yaw - delta;
+        this.pivotSign = 0;
+      }
+      // lookYaw already leads the motor. Remove the ordinary stride's
+      // delayed head turn so the helmet cannot overtake a stopped target.
+      const target = v.lookYaw ?? yaw;
+      this.sight = clamp(angleDiff(yaw, target), -1.2, 1.2) - 0.77 * this.turn;
+      this.pivot(v, scale, target, reset || !wasDrawing);
+      return;
+    }
+    if (this.sight) this.sight = damp(this.sight, 0, 18, dt);
     this.step += Math.hypot(dx, dz) / scale + Math.abs(delta) * (this.agile && v.turnDir ? 0.36 : 0.22);
     const stride = clamp((speed / scale) * 0.216, 0.265, 0.465 + 0.115 * this.glide);
     const moving = speed > 0.14 || Math.abs(this.rate) > 0.22;
@@ -408,18 +430,17 @@ export class Guard {
       // Slip the trailing boot through the *other* lane on a sidestep;
       // keep the two soles staggered in depth so the shins pass clear.
       const cross = Math.abs(this.side);
-      const spread = this.engage >= 0 ? 1 : this.salute;
       const lateral =
         side *
         (0.151 +
-          0.237 * spread -
+          0.237 * this.salute -
           0.035 * Math.abs(this.lateral) +
           this.ready * (0.076 - 0.06 * this.glide - 0.088 * cross));
       const depth =
         0.116 +
         side *
-          ((0.101 - 0.068 * Math.min(1, speed / 1.55)) * (1 - spread) +
-            (this.engage >= 0 ? 0 : this.ready * (0.086 * cross + 0.059 * (1 - this.glide))));
+          ((0.101 - 0.068 * Math.min(1, speed / 1.55)) * (1 - this.salute) +
+            this.ready * (0.086 * cross + 0.059 * (1 - this.glide)));
       b.goal.set(
         v.pos.x + scale * (cos * lateral + sin * depth),
         v.pos.y,
@@ -511,6 +532,56 @@ export class Guard {
       }
     }
     this.weight = damp(this.weight, this.swing, 17, dt);
+  }
+
+  // A turn in place is two low arcs, not a walking cycle. Open the
+  // outside foot, transfer weight, then collect the other. Never move
+  // both toes together or chase a changing aim after the steel comes out.
+  private pivot(v: CharacterView, scale: number, target: number, entering: boolean) {
+    const p = this.engage;
+    const arc = angleDiff(this.pivotYaw, target);
+    if (!this.pivotSign && p < 0.18 && Math.abs(arc) > 0.03) this.pivotSign = Math.sign(arc);
+    this.step = this.swing = this.weight = 0;
+    for (let i = 0; i < 2; i++) {
+      const b = this.boots[i],
+        side = i ? -1 : 1;
+      if (entering) {
+        if (!this.recorded) {
+          b.toe
+            .set(side * 0.388, 0, 0.116)
+            .multiplyScalar(scale)
+            .applyAxisAngle(up, v.yaw)
+            .add(v.pos);
+          b.angle = v.yaw + side * 0.5;
+        }
+        b.from.copy(b.toe);
+        b.start = b.angle;
+        b.landed = false;
+        b.phase = 1;
+        b.returning = false;
+      }
+      if (!this.pivotSign) continue;
+      const opens = side === this.pivotSign;
+      const h = opens ? smoothstep(0, 0.17, p) : smoothstep(0.2, 0.37, p);
+      if (!h || b.landed) continue;
+      const width = 0.388 - 0.19 * smoothstep(0, 1.9, Math.abs(arc));
+      b.goal
+        .set(side * width, 0, 0.116)
+        .multiplyScalar(scale)
+        .applyAxisAngle(up, target)
+        .add(v.pos);
+      const lift = Math.sin(Math.PI * h);
+      const sweep = 0.17 * scale * smoothstep(0.4, 2.8, Math.abs(arc)) * lift * (opens ? -1 : 1);
+      b.toe.lerpVectors(b.from, b.goal, h);
+      b.toe.x += sweep * Math.sin(this.pivotYaw);
+      b.toe.z += sweep * Math.cos(this.pivotYaw);
+      b.toe.y = v.pos.y + 0.027 * scale * lift;
+      // Unwrap around the motor so a 180° turn never flips the heel.
+      const sweepYaw = angleDiff(this.pivotYaw, v.yaw) + angleDiff(v.yaw, target);
+      b.angle = b.start + h * (sweepYaw - side * 0.31);
+      this.weight -= side * lift * 0.45;
+      b.landed = h === 1;
+    }
   }
 
   // Above stalking speed the swing phases overlap: one long passing stride
@@ -638,7 +709,12 @@ export class Guard {
       this.pole.lerp(this.size, 1 - t);
       wrist.lerp(this.grip, 1 - t);
       // Guard has already saved the arm on the contact restore stack.
-      if (solved) contacts.reachJoint(hand, wrist);
+      if (solved && this.lowering) {
+        const lower = hand.parent!;
+        this.unscale.copy(lower.parent!.parent!.matrixWorld).invert();
+        this.elbowGoal.setFromMatrixPosition(lower.matrixWorld).lerp(this.elbow, 1 - t);
+        contacts.reachLocal(hand, wrist.applyMatrix4(this.unscale), this.elbowGoal.applyMatrix4(this.unscale));
+      } else if (solved) contacts.reachJoint(hand, wrist);
       else contacts.solve(hand, wrist);
       this.temp.add(wrist.setFromMatrixPosition(hand.matrixWorld));
       blade.compose(this.temp, this.rotation, this.pole);
@@ -684,6 +760,7 @@ export class Guard {
     this.transfer = 1;
   }
   rememberSword(hand: T.Object3D, sword: T.Object3D) {
+    if (this.engage >= 0) this.elbow.setFromMatrixPosition(hand.parent!.matrixWorld);
     // A blade still fully stowed has no rotation to decompose.
     this.valid =
       sword.matrixWorld.elements[0] !== 0 || sword.matrixWorld.elements[1] !== 0 || sword.matrixWorld.elements[2] !== 0;
@@ -691,7 +768,7 @@ export class Guard {
     this.lastWrist.setFromMatrixPosition(hand.matrixWorld);
     // At the boundary keep the exact post-fit grip and blade, even when
     // the new clip's shoulder can't reach the outgoing wrist in one tick.
-    if (this.switching && this.size.x) {
+    if (this.switching && !this.lowering && this.size.x) {
       hand.matrixWorld.setPosition(this.grip);
       sword.matrixWorld.compose(this.temp.copy(this.grip).add(this.offset), this.edge, this.size);
       this.lastSword.copy(sword.matrixWorld);
@@ -703,7 +780,9 @@ export class Guard {
   body(scene: T.Object3D, nodes: Record<string, T.Object3D>, scale: number) {
     const sway = Math.sin(1.52 * this.time + 0.42);
     const ready = this.ready;
-    const pivot = this.gaze;
+    // Keep the chest behind the eyes on entry. Once fighting, let it
+    // share the ordinary damped look direction with the helmet again.
+    const pivot = this.engage >= 0 ? 0 : this.gaze;
     const brace = this.coil + this.intent + 2.6 * this.dip;
     // Loose pelvis, level eyes. Load the outside knee into the turn;
     // the rib cage counter-rotates so the blade still threatens centre.
@@ -752,12 +831,12 @@ export class Guard {
         0.038 * this.weight -
         0.014 * sway +
         0.62 * pivot -
-        0.09 * this.shoulders -
+        0.052 * this.shoulders -
         0.45 * this.wind +
-        0.8 * this.eyes -
+        this.sight -
         ready * (0.23 - 0.08 * this.side - 0.085 * this.weight),
     );
-    if (this.agile) nodes.Head.rotateX(-0.079 - 0.89 * pitch - 0.023 * this.breath + 0.11 * this.eyes);
+    if (this.agile) nodes.Head.rotateX(-0.079 - 0.89 * pitch - 0.023 * this.breath + 0.18 * this.eyes);
     nodes.Head.updateMatrixWorld(true);
   }
   private lead(joint: T.Object3D, angle: number) {
