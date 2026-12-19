@@ -839,15 +839,15 @@ export class Forms extends TollKit {
 
   /** The bole owns the raised flare inside the collider. Continue it as
    * tapered strokes of ground paint, not raised wood under a boot. */
-  roots(x:number,z:number,radius:number,seed:number,ground:Heightfield) {
+  roots(x:number,z:number,radius:number,seed:number,ground:Heightfield,spread=1) {
     const rng=new Rng(seed);
     for(let i=0;i<6;i++) {
-      const a=i*2.4+rng.range(-.24,.24), length=rng.range(1.31,2.53)*radius;
+      const a=i*2.4+rng.range(-.24,.24), length=rng.range(1.31,2.53)*radius*spread;
       for(let j=0;j<=5;j++) {
         const t=j/5, angle=a+.21*Math.sin(5*t+i), u=Math.cos(angle), v=Math.sin(angle);
         const k=this.points.length/3, dist=radius*.74+t*length;
         for(let side=-1;side<=1;side++) {
-          const w=side*radius*.42*(1-.91*t), px=x+u*dist-v*w,pz=z+v*dist+u*w;
+          const w=side*radius*.56*(1-.91*t), px=x+u*dist-v*w,pz=z+v*dist+u*w;
           const lift=side ? -.001 : .005*(1-t)-.0005*t;
           this.points.push(px,ground.height(px,pz)+lift,pz);
           this.colors.push(side?5:16,side?4:10,side?4:8,3);
@@ -861,38 +861,10 @@ export class Forms extends TollKit {
     }
   }
 
-  /** Twisting ribs wrap the physical bole rather than substituting a bent
-   * collider. Extend the flare past it only in the top 10 cm of soil. */
+  /** The old ribs wrapped a straight cylinder and would float beside a
+   * leaning trunk. The flared bole now owns all raised wood here too. */
   cherry(d: Decor, radius: number, ground: Heightfield, glade=false) {
-    const r=new Rng(d.seed), g=new Strokes(true,r);
-    const {x,y,z}=d.pos;
-    this.origin.copy(d.pos); this.scale=1; this.yaw=0;
-    for(let i=0;i<10;i++) {
-      const a=d.yaw+i*2.4, h=r.range(2.8,5.3)*d.scale*.53;
-      let previous=new T.Vector3();
-      for(let j=0;j<=17;j++) {
-        const t=j/17, angle=a+.71*t+.21*Math.sin(t*6+a);
-        const width=radius*(.136+.048*Math.sin(t*8+a))*(1-.55*t);
-        const reach=radius-width+.025*Math.sin(a+12*t);
-        const p=new T.Vector3(reach*Math.cos(angle),h*t,reach*Math.sin(angle));
-        if(j) g.stem(previous,p,width*1.09,width,'#362c2c',7);
-        previous=p;
-      }
-      const root=(glade?r.range(3.6,6.1):r.range(1.6,3.4))*radius;
-      for(let j=0;j<=12;j++) {
-        const t=j/12, angle=a+(glade ? .17*Math.sin(t*8+a) : .12*Math.sin(t*4.5));
-        const distance=radius*.66+root*t;
-        const dx=distance*Math.cos(angle), dz=distance*Math.sin(angle);
-        const dy=ground.height(x+dx,z+dz)-y;
-        const lift=glade ? -.06+.037*t-.05*t**5+.022*Math.sin(14*t+a) : -.05-.05*t;
-        const p=new T.Vector3(dx,dy+lift,dz);
-        if(j) g.stem(previous,p,.155*(1-t)+.023,.153*(1-t)+.01,'#392a26',7);
-        previous=p;
-      }
-    }
-    const gnarls=g.finish();
-    this.add(gnarls,'#392e2d',0,0,0,1,1,1);
-    gnarls.dispose();
+    this.roots(d.pos.x,d.pos.z,radius,d.seed,ground,glade ? 2.5 : 1.35);
   }
 
   decor(d: Decor, ground?: Heightfield, posts: readonly Solid[] = [], toll=false) {
