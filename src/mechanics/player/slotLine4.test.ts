@@ -110,8 +110,8 @@ function fly(s: Script): Flight {
   return { crossed: onFar(end) && p.motor.grounded, farAtTop, maxY, wallRuns, stepsMade, end, endOn: supportTag(end) };
 }
 const DJ = [null, 20, 30, 40, 50];
-const DASH = [null, 40, 60, 80];
-const STEPS: number[][] = [[], ...[10, 20, 30, 40].map((a) => [a]), ...[10, 20, 30, 40].flatMap((a) => [31, 40, 50].map((d) => [a, a + d]))];
+const DASH = [null, 8, 16, 24, 32, 40, 60, 80];
+const STEPS: number[][] = [[], ...[10, 20, 30, 40, 50].map((a) => [a]), ...[10, 20, 30, 40, 50].flatMap((a) => [31, 40, 50].map((d) => [a, a + d]))];
 function search(base: Omit<Script, 'dj' | 'dash' | 'steps'>, tally: { flights: number; crossed: number; wallTouch: number; maxY: number }) {
   const all: { f: Flight; s: Script }[] = [];
   const one = (dj: number | null, dash: number | null, steps: number[]) => {
@@ -153,7 +153,7 @@ const LAUNCHES: { name: string; base: Omit<Script, 'dj' | 'dash' | 'steps'> }[] 
  *  jittered) — as many times as the runs keep coming — or, `phase`, rides each run out and steps across. Counts the
  *  kicks / steps he made; where he first stood; the highest feet. */
 function chain(start: { x: number; z: number }, entry: 'sprint' | 'jump', mode: 'kick' | 'phase', rng: Rng | null) {
-  const aim = { x: WEST_X, z: Math.max(G.entry.z0 + 0.5, start.z + 3) };
+  const aim = { x: WEST_X, z: Math.max(G.entry.z0 + 2.5, start.z + 3) };
   place(start, toward(start, aim));
   const approachYaw = toward(p.pos, aim) + (rng ? rng.range(-0.1, 0.1) : 0);
   const across = (mode === 'phase' ? (35 * Math.PI) / 180 : Math.PI / 6) + (rng ? rng.range(-0.1, 0.1) : 0);
@@ -167,6 +167,7 @@ function chain(start: { x: number; z: number }, entry: 'sprint' | 'jump', mode: 
   let kicked = false;
   let crossings = 0;
   let stepDue = -1;
+  let finishAt = -1;
   let side = 0;
   let first: Vec3 | null = null;
   let maxY = p.pos.y;
@@ -185,6 +186,7 @@ function chain(start: { x: number; z: number }, entry: 'sprint' | 'jump', mode: 
       side = p.pos.x < CX ? 0 : 1; // 0: on the west face
       kicked = false;
       kickT = kickAt();
+      finishAt = -1;
     }
     if (mode === 'kick' && onRun && wall && !kicked && k - runStart >= kickT) {
       pressed.push('jump');
@@ -193,14 +195,19 @@ function chain(start: { x: number; z: number }, entry: 'sprint' | 'jump', mode: 
     }
     if (onRun && !wall) {
       onRun = false;
-      if (mode === 'phase' && p.pos.z < FAR_Z - 2) stepDue = k + stepAt();
+      // the far end in reach: he FINISHES like a player — steers at the far deck, double jumps, (Phase) steps forward
+      if (p.pos.z >= FAR_Z - 12) finishAt = k;
+      else if (mode === 'phase') stepDue = k + stepAt();
     }
     if (k === stepDue) {
       pressed.push('ability3');
       crossings++;
     }
+    if (finishAt >= 0 && k === finishAt + 6) pressed.push('jump');
+    if (finishAt >= 0 && mode === 'phase' && k === finishAt + 3) pressed.push('ability3');
     let yaw: number;
     if (runs === 0) yaw = approachYaw;
+    else if (finishAt >= 0 && !onRun) yaw = toward(p.pos, { x: CX, z: FAR_Z + 3 });
     else if (onRun && !kicked) yaw = 0;
     else yaw = side === 0 ? across : -across; // toward the other face (east: +x is yaw > 0)
     const rising = !m.grounded && p.vel.y > 0 && !wall && runs === 0;
