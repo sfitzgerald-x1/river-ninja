@@ -720,6 +720,7 @@ export class Rig {
     const grip = this.point.setFromMatrixPosition(handR.matrixWorld);
     const size = masterScale(v);
     const body = bodyRadius(v);
+    const extension = this.disciplines ? Math.max(this.disciplines.extension, this.disciplines.rushArm) : 0;
     for (const { joint, margin } of this.reach) {
       const limit = Math.max(0.059 * size, body - margin * size);
       const e = joint.matrixWorld.elements;
@@ -731,14 +732,14 @@ export class Rig {
       // just the hilt. Keep the feet, mantle and helmet fitted as usual.
       if (
         this.variant === 'shogun' &&
-        this.disciplines?.extension &&
+        extension &&
         (joint === handR ||
           joint === handR.parent ||
           joint === handR.parent!.parent ||
           joint === this.parts.armR ||
           joint === this.parts.upperR)
       )
-        k = 1 - (1 - k) * (1 - this.disciplines.extension) ** 2;
+        k = 1 - (1 - k) * (1 - extension) ** 2;
       // The guard solves in world space. Ease the radius constraint back
       // in with the support release rather than snapping both shoes inward.
       if (
@@ -1068,7 +1069,7 @@ export class Rig {
       const cut = (this.disciplines ??= new Disciplines());
       cut.readSlash(v, dt, this.guard!.agile, this.swipeCue);
       this.swipeCue = undefined;
-      const lunge = cut.extension;
+      const lunge = Math.max(cut.extension, 0.5 * cut.rushArm);
       if (lunge) {
         this.scene.position.z += 0.17 * this.scale * lunge;
         this.scene.position.y -= 0.042 * this.scale * lunge;

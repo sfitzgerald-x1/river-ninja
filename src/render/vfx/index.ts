@@ -59,6 +59,23 @@ const roninInk = new T.Color('#4a5a70');
 const masterGold = new T.Color('#e2b24c');
 /** Berserk's activation: its peak (the Characters' brace frame) and the whole beat, in sim seconds. */
 const ragePeak = 0.15, rageStartLife = 0.65;
+/** Taller than main's 2.0 m master: the scaled finale Shogun, whose swipe ink is bounded by its published reach. */
+const scaledMaster = 2.2;
+/** The ribbon shader's outward swell per unit width (ink.ts: load·width·wave·0.038, wave ≤ 1.44). */
+const ribbonSwell = 1.44 * 0.038;
+/**
+ * The outermost a swipe's ribbons reach, as a multiple of its stroke radius: the crescent grows to 1.03×, and its
+ * widest-reaching stroke (the base, the heavy accent at 1.04×, the edge at 1.02× or the paper hair at 1.01×) swells by
+ * its width. Mirrors drawStroke's 'swipe' case.
+ */
+function swipeOuter(s: Stroke) {
+  const heavy = s.cut === 'heavy', timed = s.color === gold, mastered = s.color === masterGold;
+  let outer = Math.max(1 + 0.4 * s.power * ribbonSwell, 1.02 * (1 + (timed ? 0.11 : mastered ? 0.03 : 0.058) * ribbonSwell),
+    1.01 * (1 + 0.058 * ribbonSwell));
+  if (heavy) outer = Math.max(outer, 1.04 * (1 + 0.095 * ribbonSwell));
+  if (timed) outer = Math.max(1.09 * (1 + 0.11 * ribbonSwell), outer);
+  return 1.03 * outer;
+}
 /** Slack at the peak: a sim clock summed tick by tick lands at 0.14999999999999947 on the brace tick, not 0.15. */
 const rageEps = 1e-6;
 /** Body checks per frame for all Ink Fire burst masks together: 10 radial steps of a 96-sector mask, shared
@@ -617,6 +634,10 @@ export class InkVfx implements VfxSystem {
       const vertical = this.tangent.crossVectors(s.normal, s.dir).y;
       if ((vertical * s.arc > 0) !== rising) s.arc *= -1;
     }
+    // The scaled master (the bigger finale Shogun) keeps main's attack volumes, so his ink must stay inside the
+    // reach his cut publishes: the brush's flourish (its growth, outer accents and the shader's wave swell) would
+    // otherwise paint up to ~5 % past it. Every other cut, the 2 m master's included, keeps its look unchanged.
+    if (s.color === masterGold && (this.actor(e.ownerId)?.height ?? 0) > scaledMaster) s.radius = e.radius / swipeOuter(s);
   }
   /**
    * Where the Ink Fire burst at `at` (the damage origin, as reported) can hurt, cell by cell (sector × radial step).
