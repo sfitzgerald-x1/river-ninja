@@ -140,9 +140,16 @@ export const HEAVY_V2 = {
    * gate keep all three. (Measured beside the Empress: her average row 17 → 22 of 40; skilled 20; spam 0.)
    */
   escortAttacks: ['sweep', 'thrust', 'shove'] as readonly HeavyAttack[],
+  /** …PLUS the cleave against a target he SEES in Berserk on the tick the attack is chosen: the escort's answer to
+   *  Berserk (measured beside the Empress: her Berserk rush 38 → 33 of 40; average 23, skilled 20, spam 0). */
+  escortVsBerserk: ['sweep', 'thrust', 'shove', 'cleave'] as readonly HeavyAttack[],
   pivot: { time: 0.47, dist: 0.74, turnRate: 6.0, cooldown: 3.0, offDeg: 65, within: 4 }, // turnRate 4.5 → 6.0 and offDeg 70 → 65 (measured: at 4.5 / 70 a player RUNNING round him at 1.6 m hit his flank in 36 of 40; at 6.0 / 65 in 0; the roll past unchanged at 21 of 40)
   stepIn: { dist: 1.2, time: 0.4, cooldown: 2.0, min: 3.1, max: 6, frontDeg: 35 },
 } as const;
+/** Is `a` in Berserk right now (its published view state)? */
+function isBerserk(a: Actor): boolean {
+  return !!(a.view() as { berserk?: boolean }).berserk;
+}
 /** Linear interpolation over a table (xs ascending). */
 function lerpTable(xs: readonly number[], ys: readonly number[], x: number): number {
   if (x <= xs[0]) return ys[0];
@@ -523,8 +530,12 @@ export class HeavyActor implements EnemyActor {
     const front = !!pl && hit.attackerId === pl.id && !ambush && this.action !== 'stagger' && this.inFront(pl.pos);
     let armoured: 'heavy' | 'light' | undefined;
     let frontMul = 1;
+    // HEAVY v2: FROM HIS CLOSED FRONT (neutral) A BERSERK HIT BUILDS NO POISE — the Ronin's / the Shogun's convention;
+    // read live on the tick the hit connects. His flanks, back and recovery take Berserk poise as before.
+    let berserkFront = false;
     if (front) {
       const level = this.guardLevel();
+      berserkFront = level === 'deflect' && isBerserk(pl!);
       const m = hit as MechanicsHitInfo;
       const directFire = hit.kind === 'fire' && isThrownHit(hit) && m.splash !== true;
       const fullSpin = hit.kind === 'spin' && poiseOf(hit) >= COMBAT.spin.poiseMax - 1e-6;
@@ -594,7 +605,7 @@ export class HeavyActor implements EnemyActor {
     // the contract has 'drop'; a full spin).
     const committed = this.action === 'windup' || this.action === 'active';
     const big = (hit.kind === 'drop' && hit.heavy) || poiseOf(hit) >= HEAVY_AI.armourBreakPoise;
-    if (this.action !== 'stagger' && (!committed || hit.kind !== 'swipe' || big)) {
+    if (this.action !== 'stagger' && !berserkFront && (!committed || hit.kind !== 'swipe' || big)) {
       this.poise -= poiseOf(hit);
       if (this.poise <= 0) {
         this.poise = 0;
@@ -1924,12 +1935,16 @@ export class HeavyActor implements EnemyActor {
   }
 
   /** Range + where the player stands; never the same attack three times running. */
-  /** HEAVY v2: the attacks his role allows (null = all): an escort of an engaged boss — HEAVY_V2.escortAttacks. */
-  attackSet(): readonly HeavyAttack[] | null {
-    return this.escortBoss ? HEAVY_V2.escortAttacks : null;
+  /**
+   * HEAVY v2: the attacks his role allows (null = all). An escort of an engaged boss: HEAVY_V2.escortAttacks — plus the
+   * cleave (escortVsBerserk) against a target he SEES this tick in Berserk (its published state).
+   */
+  attackSet(target: Actor | null = null): readonly HeavyAttack[] | null {
+    if (!this.escortBoss) return null;
+    return target && this.seen && isBerserk(target) ? HEAVY_V2.escortVsBerserk : HEAVY_V2.escortAttacks;
   }
   private choose(ctx: SimContext, p: Actor, dxz: number, off: number): HeavyAttack | null {
-    const set = this.attackSet();
+    const set = this.attackSet(p);
     const ok = (a: HeavyAttack) => (!set || set.includes(a)) && !(this.history.length >= 2 && this.history[0] === a && this.history[1] === a);
     const t = HEAVY.thrust;
     if (dxz >= HEAVY_V2.thrust.minRange && dxz <= t.maxRange && off <= HEAVY_AI.thrustConeDeg && ok('thrust') && ctx.physics.lineOfSight(this.chest(), { x: p.pos.x, y: p.pos.y + 1, z: p.pos.z }) && this.thrustReaches(ctx, p))
