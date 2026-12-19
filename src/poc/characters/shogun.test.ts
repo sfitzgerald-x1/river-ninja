@@ -331,11 +331,13 @@ it.skipIf(!('foot' in MASTER_AI)).each([30, 60, 144])('banks into the live react
   for (let frame = 1; frame < hz * 0.4; frame++) {
     while (tick < Math.floor((frame * 60) / hz)) {
       if (tick === 2) {
-        w.player.pos.z = 3;
+        // He only answers a whiff. At 5 m even the light's full lunge falls short.
+        w.player.pos.z = w.master.pos.z - 5;
         engage(w);
         // Engage is not a dodge window. Swing on the first combat tick.
         for (let n = 0; n < 80 && w.master.view().footwork === 'engage'; n++) w.step();
         w.step(scriptedInput(['attack'], ['attack']));
+        expect(w.events('swipe')).toHaveLength(1);
       } else w.step();
       tick++;
     }
