@@ -71,6 +71,32 @@ export function outcrops(walls:readonly Solid[]) {
   return groups;
 }
 
+/** A vertex-only drape can bridge a hollow. Bound each whole shard by one
+ * tilted plane. Terrain minus plane is bilinear within a grid cell, so its
+ * minimum over the shard's bounding rectangle occurs at a clipped corner. */
+function capShard(points:number[],first:number,field:Heightfield,x:number,z:number,relief:number) {
+  let left=Infinity,right=-Infinity,back=Infinity,front=-Infinity;
+  for(let i=first;i<points.length;i+=3) {
+    const u=Math.fround(points[i]),v=Math.fround(points[i+2]);
+    left=Math.min(left,u);right=Math.max(right,u);
+    back=Math.min(back,v);front=Math.max(front,v);
+  }
+  const {originX,originZ,cellSize}=field.data, n=field.normal(x,z);
+  const rise=(u:number,v:number)=>((x-u)*n.x+(z-v)*n.z)/n.y;
+  let floor=Infinity;
+  for(let j=Math.floor((back-originZ)/cellSize);j<=Math.ceil((front-originZ)/cellSize);j++) {
+    const v=T.MathUtils.clamp(originZ+j*cellSize,back,front);
+    for(let i=Math.floor((left-originX)/cellSize);i<=Math.ceil((right-originX)/cellSize);i++) {
+      const u=T.MathUtils.clamp(originX+i*cellSize,left,right);
+      floor=Math.min(floor,field.height(u,v)-rise(u,v));
+    }
+  }
+  for(let i=first;i<points.length;i+=3) {
+    const cap=floor+rise(Math.fround(points[i]),Math.fround(points[i+2]))+relief;
+    points[i+1]=Math.min(points[i+1],cap-.0001); // Float32 vertex packing
+  }
+}
+
 /** Bake small pieces straight into a spatial batch. Geometry is in metres, no per-frame
  * object transforms or thousands of separate draws for battens, rafters and roof tiles. */
 export class Forms extends TollKit {
@@ -476,7 +502,7 @@ export class Forms extends TollKit {
   }
 
   /** Choose the wet lip and two exposed ends, not a collar per solid. */
-  outcropDetail(patch:readonly Solid[],field:Heightfield) {
+  outcropDetail(patch:readonly Solid[],field:Heightfield,pass:'bank'|'chips'|'all'='all') {
     const selected=new Set<Solid>();
     let ceiling=Infinity;
     for(const s of patch) ceiling=Math.min(ceiling,s.box.max.y-.09);
@@ -490,8 +516,8 @@ export class Forms extends TollKit {
       }
       if(selected.has(rock)) continue;
       selected.add(rock);
-      this.moss(rock,field);
-      this.scree(rock,field,ceiling);
+      if(pass!=='bank') this.moss(rock,field);
+      this.scree(rock,field,ceiling,pass);
     }
   }
 
@@ -632,7 +658,7 @@ export class Forms extends TollKit {
 
   /** A low fan of broken slate in the ground wash. Every shard intersects
    * terrain, even on steep banks; no false steps above ankle height. */
-  scree(s: Solid, field: Heightfield, landing=Infinity) {
+  scree(s: Solid, field: Heightfield, landing=Infinity,pass:'bank'|'chips'|'all'='all') {
     const { min, max } = s.box, r = new Rng(s.id);
     const w = max.x-min.x, d = max.z-min.z;
     this.yaw = 0; this.scale = 1; this.origin.set(0, 0, 0);
@@ -653,12 +679,14 @@ export class Forms extends TollKit {
           const x=min.x+w*.5+Math.sin(angle)*range,z=min.z+d*.5+Math.cos(angle)*range;
           const y=field.height(x,z);
           if(y<min.y-.1 || y>max.y-.24) continue;
-          const size=r.range(.08,.45), first=this.points.length;
+          // Consume the same random sequence in both spatial batches.
+          const size=r.range(.08,.45), tilt=r.range(-.67,.67), first=this.points.length;
           const bank=naturalRock(s) && range-radius<.52;
-          const scale=bank ? .9-.78*(range-radius)+.84*size : size;
-          this.add(stone,shale,x,y,z,scale,scale*(bank ? .81 : .24),scale*.83,r.range(-.67,.67));
-          // Walk-through skirts bank against the foot, not a second step.
-          drape(first,y,bank ? .44 : .036,Math.min(max.y-.14,landing));
+          if(pass!=='all' && bank!==(pass==='bank')) continue;
+          const scale=bank ? .9-.78*(range-radius)+.84*size : size, relief=bank ? .44 : .036;
+          this.add(stone,shale,x,y,z,scale,scale*(bank ? .81 : .24),scale*.83,tilt);
+          drape(first,y,relief,Math.min(max.y-.14,landing));
+          capShard(this.points,first,field,x,z,relief);
         }
       }
       return;

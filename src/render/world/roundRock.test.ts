@@ -174,6 +174,37 @@ it('supports both ninjas on one static pond bank and every crown and rim on its 
   mesh.geometry.dispose();mat.dispose();texture.dispose();
 });
 
+it('keeps whole skirt facets below 44 cm over the seed-42 hollow and only culls flakes',()=>{
+  // Rock 943 sits on a crease at z=104. Before the supporting plane, the
+  // triangle spanning the crease exceeded 50 cm despite every vertex passing.
+  const field=new Heightfield({originX:64,originZ:100,cellSize:2,cols:4,rows:4,heights:[
+    35.262,35.191,34.594,33.6,
+    35.282,35.233,34.85,34.253,
+    46.128,35.255,35.106,34.509,
+    46.131,46.131,46.131,46.14,
+  ]});
+  const rock={id:943,material:'rock' as const,tag:'outcrop',shape:'cylinder' as const,
+    box:box3(66.978,34.892,103.342,67.786,35.961,104.149)};
+  const f=new Forms();
+  for(const pass of ['bank','chips'] as const) {
+    f.outcropDetail([rock],field,pass);
+    const g=f.geometry(),{position:p,color}=g.attributes,idx=g.index!;
+    const verts=[new T.Vector3(),new T.Vector3(),new T.Vector3()],v=new T.Vector3();
+    let peak=-Infinity;
+    for(let k=0;k<idx.count;k+=3) {
+      if(color.array[idx.getX(k)*4+3]!==9) continue; // shale, not hanging moss
+      for(let j=0;j<3;j++) verts[j].fromBufferAttribute(p,idx.getX(k+j));
+      for(let a=0;a<=16;a++) for(let b=0;b<=16-a;b++) {
+        v.copy(verts[0]).multiplyScalar(1-(a+b)/16).addScaledVector(verts[1],a/16).addScaledVector(verts[2],b/16);
+        peak=Math.max(peak,v.y-field.height(v.x,v.z));
+      }
+    }
+    expect(peak).toBeLessThanOrEqual(pass==='bank'?.44:.036);
+    if(pass==='bank') expect(peak).toBeGreaterThan(.1);
+    g.dispose();
+  }
+});
+
 it('shares detail transitively across tile seams but not with stepping stones or distant banks',()=>{
   const rock=(x:number)=>({id:x,material:'rock' as const,shape:'cylinder' as const,tag:'rock',
     box:box3(x-.6,0,0,x+.6,1,1.2)});
