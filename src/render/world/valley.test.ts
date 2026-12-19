@@ -65,8 +65,11 @@ describe('continuous court wash',()=>{
     const patches=undergrowth(level,field,paths,faces,canopyPrint(level));
     expect(patches.some(p=>p.z>117)).toBe(true);
     expect(patches.some(p=>p.z<117)).toBe(true);
+    expect(patches.some(p=>p.tall)).toBe(true);
+    expect(patches.some(p=>!p.tall)).toBe(true);
     let gap=Infinity;
-    for(const {leaves} of patches) {
+    for(const {leaves,tall,y} of patches) {
+      if(tall) expect(leaves.boundingBox!.max.y-y).toBeGreaterThan(1.05);
       const p=leaves.attributes.position;
       for(let i=0;i<p.count;i++) gap=Math.min(gap,Math.abs(p.getX(i)));
       leaves.dispose();

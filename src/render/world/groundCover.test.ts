@@ -12,7 +12,7 @@ function actor(x:number,kind:'ninja'|'player') {
 }
 
 it.each([30,60,120])('bends away from both actors and settles without bouncing at %i Hz',hz=>{
-  const field=new GroundCover(), eye=new T.Vector3(0,3,-5),actors=[actor(4,'ninja'),actor(0,'player')];
+  const field=new GroundCover({height:()=>2}), eye=new T.Vector3(0,3,-5),actors=[actor(4,'ninja'),actor(0,'player')];
   const store=field.pressure.image.data!;
   const value=(x:number)=>T.DataUtils.fromHalfFloat(store[4*((2*x)&63)]);
   for(let i=0;i<hz/4;i++) field.update(eye,1/hz,actors);
@@ -31,6 +31,25 @@ it.each([30,60,120])('bends away from both actors and settles without bouncing a
   }
   expect(store.every(n=>!n)).toBe(true);
   expect(field.pressure.image.data).toBe(store);
+  field.pressure.dispose();
+});
+
+it('preserves a moving ground stamp when a stronger stamp crosses two metres overhead',()=>{
+  const field=new GroundCover({height:()=>2}), eye=new T.Vector3(0,3,-5);
+  const a=actor(0,'ninja'),b=actor(.5,'player');
+  b.pos.y+=2;
+  const lean=()=>T.DataUtils.fromHalfFloat(field.pressure.image.data![4]);
+  for(let i=0;i<30;i++) field.update(eye,1/60,[a]);
+  const held=lean();
+  expect(held).toBeGreaterThan(.17);
+  for(const actors of [[a,b],[b,a]]) {
+    field.update(eye,1/60,actors);
+    expect(lean()).toBeCloseTo(held,3);
+  }
+  field.update(eye,1/60,[b]);
+  expect(lean()).toBeCloseTo(held*Math.exp(-6.7/60),3);
+  for(let i=0;i<60;i++) field.update(eye,1/60,[b]);
+  expect(lean()).toBe(0);
   field.pressure.dispose();
 });
 

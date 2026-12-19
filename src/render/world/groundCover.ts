@@ -1,8 +1,9 @@
 import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
+import type { Heightfield } from '../../core/terrain';
 
 // A world-locked pressure field. Only touched cells tick, even in a very dense
-// patch. RG = horizontal lean, B = pressure, A = pressure-weighted foot Y so
+// patch. RG = horizontal lean, B = pressure, A = pressure-weighted floor Y so
 // actors on a bridge don't flatten plants on the floor below it.
 const size=64, mask=size-1, spacing=.5, radius=15;
 export class GroundCover {
@@ -10,10 +11,10 @@ export class GroundCover {
   readonly chest=new T.Vector4();
   private readonly active=new Uint16Array(size*size);
   private count=0;
-  // Per active cell: current lean X/Z + pressure, foot Y, target lean X/Z
+  // Per active cell: current lean X/Z + pressure, floor Y, target lean X/Z
   // + pressure, and unwrapped grid X/Z for rejecting stale toroidal cells.
   private readonly cells=new Float32Array(size*size*9);
-  constructor() {
+  constructor(private readonly ground:Pick<Heightfield,'height'>) {
     const map=this.pressure;
     map.magFilter=map.minFilter=T.LinearFilter;
     map.wrapS=map.wrapT=T.RepeatWrapping;
@@ -32,19 +33,24 @@ export class GroundCover {
     for(let i=0;i<actors.length;i++) {
       const {hp,pos,vel}=actors[i];
       if(hp<=0||Math.abs(pos.x-eye.x)>radius||Math.abs(pos.z-eye.z)>radius) continue;
+      // Reject a bridge/roof or airborne stamp before competing for cells.
+      // Existing pressure on the floor must decay, not jump to another Y.
+      const floor=this.ground.height(pos.x,pos.z);
+      const load=1-T.MathUtils.smoothstep(Math.abs(pos.y-floor),.35,1.2);
+      if(load===0) continue;
       const ix=Math.round(pos.x/spacing),iz=Math.round(pos.z/spacing);
       const speed=Math.min(1,Math.sqrt(vel.x*vel.x+vel.z*vel.z)*.12);
       for(let z=iz-2;z<=iz+2;z++) for(let x=ix-2;x<=ix+2;x++) {
         const dx=x*spacing-pos.x,dz=z*spacing-pos.z,d2=dx*dx+dz*dz;
         if(d2>=1) continue;
         const id=(x&mask)+(z&mask)*size,k=id*9;
-        const w=(1-d2)**2;
+        const w=(1-d2)**2*load;
         if(a[k+2]===0 && a[k+6]===0) this.active[this.count++]=id;
         if(a[k+6]>=w) continue;
         // Reset a recycled cell on a teleport rather than dragging the old trail along.
-        if(a[k+7]!==x||a[k+8]!==z||Math.abs(a[k+3]-pos.y)>1.5) a[k]=a[k+1]=a[k+2]=0;
+        if(a[k+7]!==x||a[k+8]!==z) a[k]=a[k+1]=a[k+2]=0;
         const lean=w*(.35+.13*speed)/Math.sqrt(.07+d2);
-        a[k+3]=pos.y;a[k+4]=dx*lean;a[k+5]=dz*lean;a[k+6]=w;a[k+7]=x;a[k+8]=z;
+        a[k+3]=floor;a[k+4]=dx*lean;a[k+5]=dz*lean;a[k+6]=w;a[k+7]=x;a[k+8]=z;
       }
     }
     if(!this.count) return;
@@ -88,8 +94,18 @@ export class GroundCover {
           vec3 ray=coverChest.xyz-cameraPosition;
           float t=clamp(dot(rest.xz-cameraPosition.xz,ray.xz)/max(.01,dot(ray.xz,ray.xz)),0.,1.);
           vec3 gap=rest-(cameraPosition+t*ray);
-          float lane=(1.-smoothstep(.18,.53,length(gap.xz)))*coverChest.w;
-          shift.y-=lane*min(max(gap.y+.22,0.),min(.6*height,.57))*spring;
+          // Part the two sides along the ray. Bias toward the clump's own
+          // side so connected fronds lean together instead of stretching
+          // across the opening. Roots stay anchored even on a raised bank.
+          vec2 side=vec2(ray.z,-ray.x)*inversesqrt(max(.01,dot(ray.xz,ray.xz)));
+          float across=dot(gap.xz,side);
+          float origin=dot(instanceMatrix[3].xz-cameraPosition.xz,side);
+          float lean=smoothstep(-.24,.24,origin+.32*across)*2.-1.;
+          float lane=(1.-smoothstep(.68,1.31,length(gap.xz)))*coverChest.w;
+          float part=lane*smoothstep(.0,.19,height)*smoothstep(-.54,-.15,gap.y);
+          // Blend rather than add so both bends fit in the .82 m cull pad.
+          shift.xz=mix(shift.xz,side*clamp(.52*lean-across,-.78,.78),part);
+          shift.y-=lane*min(max(gap.y+.31,0.),.94*max(0.,height))*smoothstep(0.,.16,height);
           shift*=1.-smoothstep(13.,15.,max(offset.x,offset.y));
           transformed+=shift*mat3(instanceMatrix)/max(.001,instanceMatrix[1].y*instanceMatrix[1].y);
         }

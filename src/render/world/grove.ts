@@ -384,7 +384,7 @@ export class Grove {
         if(key==='bamboo') material.defines={...material.defines,INK_CANE_TIPS:1};
         if(key==='cover'||key==='frostedCover') {
           if(!this.cover) {
-            const cover=this.cover=new GroundCover();
+            const cover=this.cover=new GroundCover(terrain);
             material.addEventListener('dispose',()=>cover.pressure.dispose());
           }
           this.cover.bind(material);

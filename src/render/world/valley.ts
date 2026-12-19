@@ -65,7 +65,7 @@ export function courtWash(level:Level,geometry:T.BufferGeometry) {
 /** Root each clump on the dry side of the lip or just clear of the sill.
  * No vines across the climb faces, no roots in the gate or on the paving. */
 export function undergrowth(level:Level,ground:Heightfield,paths:WalkingPaths,scarps:Scarp[],at:ReturnType<typeof canopyPrint>) {
-  const patches:{x:number;y:number;z:number;leaves:T.BufferGeometry}[]=[];
+  const patches:{x:number;y:number;z:number;leaves:T.BufferGeometry;tall:boolean}[]=[];
   const openings=level.forts.flatMap(f=>[...(f.gate?[f.gate]:[]),...(f.seal??[])]);
   for(const zone of level.zones) if(zone.kind==='climb') openings.push(zone.box);
   for(const s of level.solids) if(s.tag==='stairs'||s.climbable||s.tag?.startsWith('gate')||s.tag==='seal'||s.tag==='runnable') openings.push(s.box);
@@ -112,7 +112,12 @@ export function undergrowth(level:Level,ground:Heightfield,paths:WalkingPaths,sc
         r.pick(season.red>.35?['#b75a20','#e09132','#863613']:['#89743a','#bb8f3c','#888349']));
     }
     const leaves=ink.finish();
-    if(leaves.index!.count) patches.push({x,y,z,leaves});
+    // Only tall lip fans interrupt the chase ray. A hanging strand below
+    // the root or the slope between two stems is not extra plant height.
+    if(leaves.index!.count) {
+      leaves.computeBoundingBox();
+      patches.push({x,y,z,leaves,tall:lip && leaves.boundingBox!.max.y-y>1.05});
+    }
   }
   for(const s of level.solids) {
     if(s.tag!=='temple-wall') continue;
