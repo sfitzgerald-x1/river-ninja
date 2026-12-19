@@ -152,6 +152,42 @@ export const HEAVY_V2 = {
 function isBerserk(a: Actor): boolean {
   return !!(a.view() as { berserk?: boolean }).berserk;
 }
+/** A fire patch the detour refers to (the fire field's id; its centre and radius when it was met). */
+export type FirePatchRef = { id: number; x: number; z: number; r: number };
+/** HEAVY v2 fix pass 6: all of a heavy's wait / detour state, in one object. */
+export interface FireDetourState {
+  wait: number;
+  held: FirePatchRef | null;
+  detour: FirePatchRef | null;
+  side: 0 | 1 | -1;
+  flipped: boolean;
+  detoured: FirePatchRef | null;
+  noWay: FirePatchRef | null;
+}
+function newFireDetourState(): FireDetourState {
+  return { wait: 0, held: null, detour: null, side: 0, flipped: false, detoured: null, noWay: null };
+}
+/**
+ * HEAVY v2 fix pass 6 — EVERY FLAG THAT CHANGES WHAT HE IS DOING, read for his mode key. The key is built from this list,
+ * and the mode test iterates this same list (a flag added here without a test case fails it).
+ */
+export const HEAVY_MODE_FLAGS: readonly { name: string; read: (h: Record<string, any>, ctx: SimContext) => unknown }[] = [ // eslint-disable-line @typescript-eslint/no-explicit-any
+  { name: 'stoodDown', read: (h) => h.stoodDown },
+  { name: 'restorePending', read: (h) => h.restorePending },
+  { name: 'resetDue', read: (h) => h.resetDue },
+  { name: 'homeAfterReset', read: (h) => h.homeAfterReset },
+  { name: 'awareness', read: (h) => h.aware },
+  { name: 'escort', read: (h) => (h.escortBoss ? h.escortBoss.id : 0) },
+  { name: 'walkHome', read: (h) => h.leashOut >= HEAVY_AI.leashHold },
+  { name: 'target', read: (_h, ctx) => (ctx.player ? ctx.player.id : -1) },
+  { name: 'targetAlive', read: (_h, ctx) => !!ctx.player && ctx.player.alive() },
+  { name: 'respawn', read: (h) => h.respawns },
+  { name: 'stagger', read: (h) => h.action === 'stagger' },
+  { name: 'dead', read: (h) => h.dead },
+];
+function heavyModeKey(h: unknown, ctx: SimContext): string {
+  return HEAVY_MODE_FLAGS.map((f) => String(f.read(h as Record<string, any>, ctx))).join('|'); // eslint-disable-line @typescript-eslint/no-explicit-any
+}
 /** Linear interpolation over a table (xs ascending). */
 function lerpTable(xs: readonly number[], ys: readonly number[], x: number): number {
   if (x <= xs[0]) return ys[0];
@@ -969,6 +1005,7 @@ export class HeavyActor implements EnemyActor {
   }
 
   private die(silent: boolean): void {
+    this.clearFireDetour(); // (fix pass 6: death empties it directly)
     this.abortAttack();
     this.releaseMelee();
     this.endAction(); // a lethal hit mid-strike (or mid-stagger): the body stops; nothing carries on
@@ -1042,7 +1079,10 @@ export class HeavyActor implements EnemyActor {
       this.placed = true;
       placeOnGround(ctx.physics, this.pos, R);
     }
-    if (!this.dead && !this.unlisten) this.unlisten = ctx.events.on('playerRespawn', () => (this.respawned = true));
+    if (!this.dead && !this.unlisten) this.unlisten = ctx.events.on('playerRespawn', () => {
+      this.respawned = true;
+      this.respawns++;
+    });
     if (!this.dead && !this.unlistenDrop)
       this.unlistenDrop = ctx.events.on('dropStart', (e) => {
         if (e.ownerId !== this.id) this.pendingDrop = { ownerId: e.ownerId, from: { ...e.from }, to: { ...e.to }, radius: e.radius, duration: e.duration };
@@ -1081,6 +1121,7 @@ export class HeavyActor implements EnemyActor {
     this.steer.clearOutputs();
     this.steer.tick(dt);
     this.wish = { x: 0, z: 0 };
+    this.modeCheck(ctx); // (fix pass 6: at the top of every update, before any early return)
     if (this.dead) {
       this.deadTime += dt;
       // H-FINISH: a finished heavy holds its pose where it was struck for REWARD.finisher.duration, then drops
@@ -1091,11 +1132,12 @@ export class HeavyActor implements EnemyActor {
     if (this.groupBossId === null) this.groupBossId = this.findGroupBossId(ctx);
     if (this.groupBossId !== null && this.groupBoss?.id !== this.groupBossId) this.groupBoss = ctx.actors.find((a) => a.id === this.groupBossId) ?? null;
     if (this.resetDue) this.resetPost(ctx);
+    this.modeCheck(ctx); // (a reset may have changed his mode)
     if (this.stoodDown) {
       // stood down: weapon lowered, it walks back to its post and waits there (no perception, no attack). Held at a
       // fire's edge for more than 3 s, it tries a fire-safe waypoint 1.5 m to either side before retrying (job 3.3)
       this.escortBoss = null;
-      this.modeSwitch(ctx);
+      this.modeCheck(ctx);
       this.walkHomeFireAware(ctx);
       this.integrate(ctx);
       this.updateAnim(dt);
@@ -1109,6 +1151,7 @@ export class HeavyActor implements EnemyActor {
       this.homeRoute = null;
       this.homePlanAt = -Infinity;
     }
+    this.modeCheck(ctx); // (home-after-reset may have just begun)
     if (this.homeAfterReset) {
       // (job 3.6) after a restore it walks home by the SAME fire-aware route as a stood-down guard, until it stands on
       // its post; it still perceives, and an alert or its boss re-engaging lifts this at once
@@ -1117,6 +1160,7 @@ export class HeavyActor implements EnemyActor {
         this.homeAfterReset = false;
         this.fireWaitSince = -1;
       } else {
+        this.modeCheck(ctx); // (perception may have changed his awareness)
         this.walkHomeFireAware(ctx);
         this.integrate(ctx);
         this.updateAnim(dt);
@@ -1143,7 +1187,7 @@ export class HeavyActor implements EnemyActor {
     this.fwHalt = false;
     this.perceive(ctx);
     this.escortBoss = this.aware === 'alert' ? this.findEscortBoss(ctx) : null;
-    this.modeSwitch(ctx);
+    this.modeCheck(ctx);
     if (ctx.player && !ctx.player.alive()) {
       this.shoutIn = null; // (B-RESUME.3) a shout queued before the death is dropped
       // (H-RETIRE) THE DEATH STAND-DOWN, once per death (as every class): nothing is finished on the body — a wind-up
@@ -1423,6 +1467,7 @@ export class HeavyActor implements EnemyActor {
    * `bossDefeated` / `bossDisengaged` for its group's boss — idempotent.)
    */
   standDown(ctx: SimContext, opts?: { restore?: boolean }): void {
+    this.clearFireDetour(); // (fix pass 6: a stand-down — restore or not — empties the wait / detour state directly)
     if (opts?.restore) {
       this.resetPost(ctx);
       this.restorePending = !this.dead;
@@ -1795,6 +1840,7 @@ export class HeavyActor implements EnemyActor {
   }
   private resetPost(ctx: SimContext): void {
     this.resetDue = false;
+    this.clearFireDetour(); // (fix pass 6: a reset empties it directly)
     if (this.dead) return;
     this.clearRiposte();
     this.abortAttack();
@@ -2602,44 +2648,98 @@ export class HeavyActor implements EnemyActor {
       this.detourSide = this.detourSide === 1 ? -1 : 1;
     }
   }
-  private detourFlipped = false;
-  /** HEAVY v2 fix pass 5: his mode last step (stood down | awareness | escorting | walking home | target alive). */
-  private lastMode = '';
   /**
-   * HEAVY v2 fix pass 5 — EVERY SWITCH OF MODE clears everything a wait / detour set: into escort, out of escort, stood
-   * down / back up, to his walk home, a change of awareness, his target's death. Called each step on every path (the
-   * stood-down walk home included), right after his escort is known: no stale detour outlives the mode it was taken in.
+   * HEAVY v2 fix pass 6 — ALL WAIT / DETOUR STATE IN ONE OBJECT (fs): the patch he is held at and the time held, the
+   * patch he is going round, its side and flip, the "gone round once" and "no way round" marks. One reset empties it.
+   * (The old field names stay as accessors onto it, for readability and for the pinned probes.)
    */
-  private modeSwitch(ctx: SimContext): void {
-    const mode = `${this.stoodDown ? 1 : 0}|${this.aware}|${this.escortBoss ? 1 : 0}|${this.leashOut >= HEAVY_AI.leashHold ? 1 : 0}|${ctx.player && ctx.player.alive() ? 1 : 0}`;
+  private fs: FireDetourState = newFireDetourState();
+  private get fireWait(): number {
+    return this.fs.wait;
+  }
+  private set fireWait(v: number) {
+    this.fs.wait = v;
+  }
+  private get heldAt(): FirePatchRef | null {
+    return this.fs.held;
+  }
+  private set heldAt(v: FirePatchRef | null) {
+    this.fs.held = v;
+  }
+  private get detourPatch(): FirePatchRef | null {
+    return this.fs.detour;
+  }
+  private set detourPatch(v: FirePatchRef | null) {
+    this.fs.detour = v;
+  }
+  private get detourSide(): 0 | 1 | -1 {
+    return this.fs.side;
+  }
+  private set detourSide(v: 0 | 1 | -1) {
+    this.fs.side = v;
+  }
+  private get detourFlipped(): boolean {
+    return this.fs.flipped;
+  }
+  private set detourFlipped(v: boolean) {
+    this.fs.flipped = v;
+  }
+  private get detoured(): FirePatchRef | null {
+    return this.fs.detoured;
+  }
+  private set detoured(v: FirePatchRef | null) {
+    this.fs.detoured = v;
+  }
+  private get noWayRound(): FirePatchRef | null {
+    return this.fs.noWay;
+  }
+  private set noWayRound(v: FirePatchRef | null) {
+    this.fs.noWay = v;
+  }
+  /** Is any wait / detour state set? */
+  fireDetourActive(): boolean {
+    const f = this.fs;
+    return f.wait > 0 || !!f.held || !!f.detour || f.side !== 0 || f.flipped || !!f.detoured || !!f.noWay;
+  }
+  /** Empty the wait / detour state (and let his steering re-plan from where he stands). */
+  private clearFireDetour(): void {
+    if (!this.fireDetourActive()) return;
+    this.fs = newFireDetourState();
+    this.steer.resetEpisode();
+  }
+  /** His mode key last validated (HEAVY_MODE_FLAGS). */
+  private lastMode = '';
+  /** Player respawns seen (a mode flag). */
+  private respawns = 0;
+  /**
+   * HEAVY v2 fix pass 6 — THE MODE CHECK: the key is built from HEAVY_MODE_FLAGS — EVERY flag that changes what he is
+   * doing — and validated at the top of every update before any early return, and again at each point an update
+   * changes one of them before he moves (after a reset, on the stood-down and home-after-reset paths, once his escort is
+   * known). A changed key empties the wait / detour state on that step.
+   */
+  private modeCheck(ctx: SimContext): void {
+    const mode = heavyModeKey(this, ctx);
     if (mode === this.lastMode) return;
-    if (this.lastMode !== '' && (this.detourPatch || this.heldAt || this.detoured || this.noWayRound || this.fireWait > 0)) this.endFireDetour(true);
+    if (this.lastMode !== '') this.clearFireDetour();
     this.lastMode = mode;
   }
   /**
-   * THE WAIT / DETOUR IS OVER (the patch burned out, or he is clear of it): EVERY piece of state it set is cleared on
-   * this step — the patch he went round, the side and its flip, the hold, the "gone round once" / "no way round" marks
-   * (when the patch is out), the wait timer — and his steering re-plans from where he stands (a wall-follow entered
-   * while he went round or waited is not carried on), so he is indistinguishable from a heavy that never met the fire.
+   * THE WAIT / DETOUR IS OVER by itself (the patch burned out, or he is clear of it): the patch, the hold, the side and
+   * its flip and the timer are cleared — and the "gone round once" / "no way round" marks too when the patch is out —
+   * and his steering re-plans from where he stands.
    */
   private endFireDetour(patchOut: boolean): void {
-    this.detourPatch = null;
-    this.heldAt = null;
-    this.detourSide = 0;
-    this.detourFlipped = false;
-    this.fireWait = 0;
-    if (patchOut) {
-      this.detoured = null;
-      this.noWayRound = null;
+    const keep = patchOut ? null : { detoured: this.fs.detoured, noWay: this.fs.noWay };
+    this.fs = newFireDetourState();
+    if (keep) {
+      this.fs.detoured = keep.detoured;
+      this.fs.noWay = keep.noWay;
     }
     this.steer.resetEpisode();
   }
   /** Where his own walking is headed this step (moveTo's goal): the detour judges "the way is through the patch" by it. */
   private moveGoal: { x: number; z: number; t: number } | null = null;
-  private detourSide: 0 | 1 | -1 = 0;
   /** The patch he has gone round once, and one he found no way round (he waits at it); cleared when it burns out. */
-  private detoured: { id: number; x: number; z: number; r: number } | null = null;
-  private noWayRound: { id: number; x: number; z: number; r: number } | null = null;
   /**
    * HEAVY v2 fix pass 5 — A STANDING STATE HE ENTERS BY CHOICE DOES NOT CARRY HIM: on entering the alert flourish, a
    * tell, a recovery or a stagger his walking velocity is zeroed (the fire veto in integrate also applies in every state
@@ -2650,9 +2750,6 @@ export class HeavyActor implements EnemyActor {
     this.vel.z = 0;
   }
   /** HEAVY v2 fix pass 3: seconds held at a fire's edge; the patch he is held at; the patch he is going round. */
-  private fireWait = 0;
-  private heldAt: { id: number; x: number; z: number; r: number } | null = null;
-  private detourPatch: { id: number; x: number; z: number; r: number } | null = null;
   /** NOTREE: sliding off an un-standable (trunk / ward) top since offTrunkTop last acted; cleared on real ground. */
   private topExit = false;
   private integrate(ctx: SimContext): void {
