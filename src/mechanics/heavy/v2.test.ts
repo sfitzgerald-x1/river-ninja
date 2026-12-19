@@ -443,3 +443,72 @@ describe('HEAVY v2 fix pass: the fire veto on every move of his own will (a lone
     expect(spread).toBeLessThan(0.05); // waiting: no oscillation, no creep
   });
 });
+
+describe('HEAVY v2 fix pass 4: the detour obeys his 14 m bound and owns its vetoed tick; a finished wait leaves nothing behind', () => {
+  it('starting on the 14 m edge with a patch on his way home, arriving at walk speed and at his engaged pace: peak ≤ 14.000 m, 0 ticks in fire', async () => {
+    const { fireField } = await import('../shared/fire');
+    for (const speed of [HEAVY.walkSpeed, HEAVY_V2.walkSpeed])
+      for (const start of [13.85, 13.95, 14])
+        for (const radius of [1.3, 2.2]) {
+          const w = setup([spawn(301, at(0, 0, 0), 0)], at(0, 0, 130), flatLevel());
+          w.step();
+          const h = w.heavies[0] as unknown as Any;
+          Object.assign(h.pos, at(0, 0.001, start));
+          Object.assign(h.vel, { x: 0, y: 0, z: -speed }); // (arriving at that pace)
+          const ff = fireField(w.sim.physics);
+          ff.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: at(0, 0, start - radius - 0.06), radius, duration: 30, hitKind: 'enemyFire', tick: { damage: 1, interval: 1 } } as never);
+          let peak = start;
+          let burned = 0;
+          for (let i = 0; i < 900; i++) {
+            w.step();
+            peak = Math.max(peak, Math.hypot(h.pos.x, h.pos.z));
+            if (ff.burns(w.ctx(), h.pos, 'player')) burned++;
+          }
+          expect(peak, `speed ${speed} start ${start} radius ${radius}`).toBeLessThanOrEqual(Math.max(start, 14) + 1e-9);
+          expect(burned, `speed ${speed} start ${start} radius ${radius}`).toBe(0);
+        }
+  });
+  it('the reviewer\'s doorway: after the patch burns out he walks home in the time a fresh heavy at his waiting pose takes (± 0.5 s), never beyond 14 m', async () => {
+    const { fireField } = await import('../shared/fire');
+    const level = () => {
+      const l = flatLevel();
+      l.solids.push(solid(box3(-30, 0, 3.8, -0.8, 4, 4.2)), solid(box3(0.8, 0, 3.8, 30, 4, 4.2)));
+      return l;
+    };
+    // with the fire: he waits, the patch burns out at 8 s, he walks home
+    const w = setup([spawn(301, at(0, 0, 0), 0)], at(55, 0, -55), level());
+    w.step();
+    const h = w.heavies[0] as unknown as Any;
+    Object.assign(h.pos, at(0, 0.001, 8));
+    const ff = fireField(w.sim.physics);
+    ff.ignite(w.ctx(), { ownerId: 999, faction: 'enemy', pos: at(0, 0, 4), radius: 1.3, duration: 8, hitKind: 'enemyFire', tick: { damage: 1, interval: 1 } } as never);
+    let outAt = -1;
+    let waitPose: { x: number; z: number } | null = null;
+    let homeAt = -1;
+    let peak = 0;
+    for (let i = 0; i < 1500 && homeAt < 0; i++) {
+      w.step();
+      ff.update(w.ctx());
+      peak = Math.max(peak, Math.hypot(h.pos.x, h.pos.z));
+      if (outAt < 0 && ff.views().length === 0) {
+        outAt = i;
+        waitPose = { x: h.pos.x, z: h.pos.z };
+      }
+      if (outAt >= 0 && Math.hypot(h.pos.x, h.pos.z) < 0.6) homeAt = i;
+    }
+    // a fresh heavy at that pose, no fire
+    const w2 = setup([spawn(301, at(0, 0, 0), 0)], at(55, 0, -55), level());
+    w2.step();
+    const f = w2.heavies[0] as unknown as Any;
+    Object.assign(f.pos, at(waitPose!.x, 0.001, waitPose!.z));
+    let freshHome = -1;
+    for (let i = 0; i < 1500 && freshHome < 0; i++) {
+      w2.step();
+      if (Math.hypot(f.pos.x, f.pos.z) < 0.6) freshHome = i;
+    }
+    console.log(`[heavy v2] doorway: patch out at ${(outAt / 60).toFixed(2)} s at (${waitPose!.x.toFixed(2)}, ${waitPose!.z.toFixed(2)}); home ${((homeAt - outAt) / 60).toFixed(2)} s later (a fresh heavy: ${(freshHome / 60).toFixed(2)} s); peak ${peak.toFixed(3)} m`);
+    expect(homeAt).toBeGreaterThan(0);
+    expect(Math.abs((homeAt - outAt) / 60 - freshHome / 60)).toBeLessThanOrEqual(0.5);
+    expect(peak).toBeLessThanOrEqual(14);
+  });
+});
