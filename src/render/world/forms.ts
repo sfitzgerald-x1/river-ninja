@@ -767,6 +767,30 @@ export class Forms extends TollKit {
     }
   }
 
+  /** The bole owns the raised flare inside the collider. Continue it as
+   * tapered strokes of ground paint, not raised wood under a boot. */
+  roots(x:number,z:number,radius:number,seed:number,ground:Heightfield) {
+    const rng=new Rng(seed);
+    for(let i=0;i<6;i++) {
+      const a=i*2.4+rng.range(-.24,.24), length=rng.range(1.31,2.53)*radius;
+      for(let j=0;j<=5;j++) {
+        const t=j/5, angle=a+.21*Math.sin(5*t+i), u=Math.cos(angle), v=Math.sin(angle);
+        const k=this.points.length/3, dist=radius*.74+t*length;
+        for(let side=-1;side<=1;side++) {
+          const w=side*radius*.42*(1-.91*t), px=x+u*dist-v*w,pz=z+v*dist+u*w;
+          const lift=side ? -.001 : .005*(1-t)-.0005*t;
+          this.points.push(px,ground.height(px,pz)+lift,pz);
+          this.colors.push(side?5:16,side?4:10,side?4:8,3);
+        }
+        if(j) {
+          // Bound both rows together so no triangle bridges a terrain dip.
+          capShard(this.points,(k-3)*3,ground,x+u*dist,z+v*dist,.006);
+          for(let n=k;n<k+2;n++) this.indices.push(n-3,n-2,n,n,n-2,n+1);
+        }
+      }
+    }
+  }
+
   /** Twisting ribs wrap the physical bole rather than substituting a bent
    * collider. Extend the flare past it only in the top 10 cm of soil. */
   cherry(d: Decor, radius: number, ground: Heightfield, glade=false) {
