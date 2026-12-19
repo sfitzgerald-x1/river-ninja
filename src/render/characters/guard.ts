@@ -90,6 +90,24 @@ export class Guard {
   private returning = false;
   private releaseRight = new T.Quaternion();
   private releaseLeft = new T.Quaternion();
+  private compression = new T.Vector3();
+  private waist = new T.Quaternion();
+  private shoulderFrom = new T.Quaternion();
+  private gazeFrom = new T.Quaternion();
+  releaseShoulders(scene: T.Object3D, nodes: Record<string, T.Object3D>) {
+    // A rush can be interrupted at full compression. Carry its shoulder
+    // height too: the bend plane alone cannot compensate for a 20 cm rise.
+    if (!this.cutRelease || this.transfer >= 1) return;
+    const hold = 1 - smoothstep(0, 1, this.transfer);
+    scene.position.lerp(this.compression, hold);
+    scene.quaternion.slerp(this.waist, hold);
+    nodes.spine_01.quaternion.slerp(this.shoulderFrom, hold);
+    nodes.Head.quaternion.slerp(this.gazeFrom, hold);
+    scene.updateMatrixWorld(true);
+  }
+  private elbowR = new T.Vector3();
+  private elbowL = new T.Vector3();
+  private pitchPoint = new T.Vector3();
   private lastSword = new T.Matrix4();
   private lastWrist = new T.Vector3();
   private lastLeft = new T.Vector3();
@@ -685,7 +703,14 @@ export class Guard {
   // fitReach compresses each joint independently. On the way back from a
   // two-handed cut, fit the actual arm to the blended target instead. Work
   // above the nonuniform scale of the armour, just as for the cut itself.
-  private releaseHand(hand: T.Object3D, goal: T.Vector3, from: T.Quaternion, t: number, contacts: Contacts) {
+  private releaseHand(
+    hand: T.Object3D,
+    goal: T.Vector3,
+    from: T.Quaternion,
+    elbow: T.Vector3,
+    t: number,
+    contacts: Contacts,
+  ) {
     const lower = hand.parent!,
       upper = lower.parent!;
     this.basis.copy(upper.parent!.matrixWorld).invert();
@@ -693,7 +718,12 @@ export class Guard {
       .setFromMatrixPosition(hand.matrixWorld)
       .lerp(goal, 1 - t)
       .applyMatrix4(this.basis);
-    this.pole.copy(lower.position).applyMatrix4(upper.matrix);
+    // The new wrist alone does not determine the bend plane. Blend the
+    // displayed elbow into the incoming pole in the same shoulder space.
+    this.pole
+      .copy(lower.position)
+      .applyMatrix4(upper.matrix)
+      .lerp(this.pitchPoint.copy(elbow).applyMatrix4(this.basis), 1 - t);
     contacts.reachLocal(hand, this.ankle, this.pole);
     // Interpolate in the avatar frame, not between unrelated forearm-local
     // rotations. The elbow is free to bend without rolling the gauntlet.
@@ -715,8 +745,8 @@ export class Guard {
       .setFromMatrixPosition(right.matrixWorld)
       .sub(this.releaseWrist)
       .multiplyScalar(1 - t);
-    this.releaseHand(right, this.releaseWrist, this.releaseRight, t, contacts);
-    this.releaseHand(left, this.lastLeft, this.releaseLeft, t, contacts);
+    this.releaseHand(right, this.releaseWrist, this.releaseRight, this.elbowR, t, contacts);
+    this.releaseHand(left, this.lastLeft, this.releaseLeft, this.elbowL, t, contacts);
     // Arm updates refresh the sword child. Preserve the carried blade.
     sword.matrixWorld.copy(this.lastSword).setPosition(this.ankle.setFromMatrixPosition(this.lastSword).sub(this.temp));
   }
@@ -819,6 +849,12 @@ export class Guard {
       // the elbow comes back into reach, then store the displayed wrist.
       const left = nodes.hand_l.matrixWorld;
       if (this.cutRelease && this.transfer === 1) {
+        this.compression.copy(scene.position);
+        this.waist.copy(scene.quaternion);
+        this.shoulderFrom.copy(nodes.spine_01.quaternion);
+        this.gazeFrom.copy(nodes.Head.quaternion);
+        this.elbowR.setFromMatrixPosition(nodes.lowerarm_r.matrixWorld);
+        this.elbowL.setFromMatrixPosition(nodes.lowerarm_l.matrixWorld);
         this.unscale
           .copy(scene.matrixWorld)
           .invert()

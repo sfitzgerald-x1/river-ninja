@@ -1126,6 +1126,7 @@ export class Rig {
         this.scene.updateMatrixWorld(true);
       }
     }
+    if (this.templeCuts && !this.templeCuts.active) this.guard!.releaseShoulders(this.scene, this.nodes);
     if (this.guard?.planting) this.guard.plant(v, this.scene, this.nodes, this.scale, this.contacts);
     if (cling || (a === 'wallJump' && this.clingYaw !== undefined)) this.kick(v);
     const roll = this.motion?.rolling || a === 'dodge';
