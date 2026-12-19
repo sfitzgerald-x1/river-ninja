@@ -1,5 +1,24 @@
 # Journey leg 4 — structures plan (no build)
 
+> **APPROVED by the lead (2026-12-19, on b538d67), with rulings** — build when leg 4's ground exists:
+> 1. **Roster: Option B** — L1 at the bamboo clearing (2 phantoms + 1 archer in the hunter's blind), the watchtower archer
+>    alone, L2 on the climb's landing (1 heavy + 1 phantom + 1 blade); nothing in the forecourt, nothing after the gorge.
+>    Conditions as leg 3: L1's phantoms visible ≥ 1.0 s before they can strike; the blind archer reached by a route ending
+>    within 15 m; the tower archer by the roof line only; L2's ground kerbed. Today's group 8 (below the Shogun) does not
+>    exist on the journey (told the world coder).
+> 2. **The 40 m rule is for ENEMIES, from the protected side:** A4's court walls and the far deck. **New: no group's fight
+>    ground or patrol within 30 m of the gorge's stair, entry deck or way-back ramp** (the gorge is attempted in peace).
+>    The retaining wall and the faces count for structures through the `KIT_PHASE` perch rules. **A4 has no ward** (the
+>    hall is sealed by its doors): §5's line is the court's wall line; the shrine's 25 m is from the doorway.
+> 3. **Village: 4 houses + the watchtower.**
+> 4. **Forecourt:** the sanmon to the south gate at z 718; the cliff + vine dropped; the gate archer's platform dropped. **The
+>    pagoda** stays as the garden's landmark WITH a collider; the `KIT_PHASE` perch rule places it (top ≈ court + 6 m → air
+>    reach ≈ 40 m): **≥ 50 m from the court, the annex and the far deck, its roofs non-standable or out of lip reach from
+>    the garden** — else it stands outside the garden as unreachable distant scenery.
+> 5. **Phase drivers:** the movement coder's test-only pick is scheduled before leg 4's ground is finished.
+> 6. **Assert per seed:** the pit → far deck margin (8 m vs lip 6.70: 1.3 m); the entry deck and the stair's top against
+>    the annex and the court with the air table (the terrain states 40.2 m against 38.7 m).
+
 The lead's brief (2026-12-19, request 7dc60ab9), on **the terrain coder's approved leg 4 frame** (its
 `src/poc/terrain/PLAN-leg4.md`, landing with its first leg 4 commit; the lead moved the gorge to x 50). Absolute journey
 coordinates. Everything reads from the terrain's constants when they exist; where a pad's exact numbers come with a later
