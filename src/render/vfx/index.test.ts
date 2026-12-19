@@ -9,6 +9,7 @@ import { Sim } from '../../core/sim';
 import { FIXED_DT, type Actor } from '../../core/contract';
 import { terrainFromFn } from '../../core/terrain';
 import { InkVfx } from './index';
+import { PALETTE as P } from '../../core/palette';
 import { Stamp } from './ink';
 
 const pos = v3(3, 2, 1);
@@ -2157,5 +2158,156 @@ describe('Berserk activation', () => {
       }
     }
     expect(rims).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('scaled master swipe reach', () => {
+  const swell = 1.44 * 0.038;
+  /** The farthest any ribbon of one swipe reaches over its whole life (instance radius × the shader's width swell). */
+  const reach = (height: number, boss: CharacterView['boss'], e: Partial<GameEvents['swipe']>) => {
+    const { bus, vfx, ribbons } = harness();
+    const master = { kind: 'shogun', id: 9, boss, pos: v3(0, 0, -8), anim: 'attack', vel: v3(0, 0, 0), height, hp: 40, grounded: true } as CharacterView;
+    vfx.update(0, [master], 0);
+    bus.emit('swipe', { ownerId: 9, pos: v3(0, 1.2, -8), dir: v3(0, 0, 1), planeNormal: v3(0, 1, 0), comboIndex: 0, air: false,
+      arc: 2.2, radius: 2.6, ...e } as GameEvents['swipe']);
+    const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), col = new T.Vector3();
+    let far = 0;
+    for (let t = 1; t <= 40; t++) {
+      vfx.update(1 / 60, [master], t / 60);
+      for (let i = 0; i < ribbons.count; i++) {
+        ribbons.getMatrixAt(i, m);
+        far = Math.max(far, col.setFromMatrixColumn(m, 0).length() * (1 + Math.abs(params.getW(i)) * swell));
+      }
+    }
+    return far;
+  };
+  const cuts: Partial<GameEvents['swipe']>[] = [
+    {}, { comboIndex: 1 }, { comboIndex: 2 }, { air: true }, { style: 'wide' }, { style: 'heavy' }, { style: 'launcher' },
+  ];
+  /** The farthest ribbon VERTEX of one swipe in 3D from its centre over its whole life: the ribbon shader's own
+   *  placement (ink.ts) of the 73 × 11 sweep vertices, through each instance's matrix. */
+  const reach3d = (height: number, boss: CharacterView['boss'], e: Partial<GameEvents['swipe']>) => {
+    const { bus, vfx, ribbons } = harness();
+    const master = { kind: 'shogun', id: 9, boss, pos: v3(0, 0, -8), anim: 'attack', vel: v3(0, 0, 0), height, hp: 40, grounded: true } as CharacterView;
+    vfx.update(0, [master], 0);
+    const centre = new T.Vector3(0, 1.2, -8);
+    bus.emit('swipe', { ownerId: 9, pos: centre.clone(), dir: v3(0, 0, 1), planeNormal: v3(0, 1, 0), comboIndex: 0, air: false,
+      arc: 2.2, radius: 2.6, ...e } as GameEvents['swipe']);
+    const params = ribbons.geometry.getAttribute('params'), m = new T.Matrix4(), p = new T.Vector3();
+    let far = 0;
+    for (let t = 1; t <= 40; t++) {
+      vfx.update(1 / 60, [master], t / 60);
+      for (let k = 0; k < ribbons.count; k++) {
+        ribbons.getMatrixAt(k, m);
+        const w = params.getW(k), width = Math.abs(w), wet = w < 0, start = params.getY(k), sweep = params.getZ(k);
+        for (let i = 0; i <= 72; i++) {
+          const u = i / 72, pressure = Math.pow(Math.sin(Math.PI * u), 0.61), load = Math.sin(u * Math.PI);
+          const wave = Math.sin(u * 22 + width) + 0.44 * Math.sin(u * 58), curl = wet ? load * (load * 0.33 - 0.13) : 0;
+          const angle = start + sweep * u;
+          for (let j = 0; j <= 10; j++) {
+            const theta = j / 10 * Math.PI * 2, yv = 0.5 * Math.cos(theta);
+            const py = pressure * yv, pz = pressure * (0.24 * Math.sin(theta) - 0.61 * yv);
+            const r = 1 - (0.5 - py) * width + load * width * wave * 0.038;
+            p.set(r * Math.cos(angle), r * Math.sin(angle), pz + curl + load * wave * 0.029).applyMatrix4(m);
+            far = Math.max(far, p.distanceTo(centre));
+          }
+        }
+      }
+    }
+    return far;
+  };
+  it('keeps every ribbon vertex of the 2.5 m master’s swipes within the emitted radius in 3D (the live anti-air at 1.8 m)', () => {
+    for (const radius of [1.8, 2.6]) for (const cut of cuts) {
+      const far = reach3d(2.5, 'shogun', { ...cut, radius });
+      expect(far, `${radius} ${JSON.stringify(cut)}`).toBeLessThanOrEqual(radius);
+      expect(far, `${radius} ${JSON.stringify(cut)}`).toBeGreaterThan(radius * 0.97);
+    }
+  });
+  it('keeps the 2.5 m master’s ink inside his published 2.6 m wedge and 1.8 m anti-air sphere, every cut', () => {
+    for (const radius of [2.6, 1.8]) for (const cut of cuts) {
+      const far = reach(2.5, 'shogun', { ...cut, radius });
+      expect(far, `${radius} ${JSON.stringify(cut)}`).toBeLessThanOrEqual(radius + 1e-6);
+      expect(far, `${radius} ${JSON.stringify(cut)}`).toBeGreaterThan(radius * 0.97); // and still reaches it
+    }
+  });
+});
+
+describe('the heavy’s armour', () => {
+  const heavyView = { kind: 'ninja', ninjaClass: 'heavy', id: 7, pos: v3(0, 0, -8), anim: 'idle', vel: v3(0, 0, 0), height: 1.9, hp: 30, grounded: true } as CharacterView;
+  const live = (vfx: InkVfx) => (vfx as unknown as { flecks: { life: number; size: number; color: T.Color; vel: T.Vector3; tile: Stamp }[] }).flecks.filter(f => f.life);
+  /** The ricocheting blade itself: one 0.16 m shard. */
+  const blade = (f: { tile: Stamp; size: number }) => f.tile === Stamp.Shard && f.size === 0.16;
+  const strokes = (vfx: InkVfx, type: string) => (vfx as unknown as { strokes: { life: number; type: string }[] }).strokes.filter(s => s.life && s.type === type).length;
+  const hitAt = (armoured?: 'heavy' | 'light') => {
+    const { bus, vfx } = harness(); vfx.update(0, [heavyView], 0);
+    bus.emit('hit', { attackerId: 1, targetId: 7, pos: v3(0, 1.2, -8), damage: 1, kind: 'swipe', dir: v3(0, 0, -1), killed: false, heavy: false, armoured });
+    return { vfx, n: live(vfx).length, spill: strokes(vfx, 'spill'), mark: strokes(vfx, 'inkHit') };
+  };
+  it('lands a small dull spark through armour, heavy smaller than light, and keeps a clean hit’s full ink burst', () => {
+    const clean = hitAt(), light = hitAt('light'), heavy = hitAt('heavy');
+    expect(clean.mark).toBe(1); expect(clean.spill).toBe(1);
+    expect(light.mark + light.spill + heavy.mark + heavy.spill).toBe(0);
+    expect(heavy.n).toBeLessThan(light.n); expect(light.n).toBeLessThan(clean.n / 2.5);
+    // Dull: steel and a little ink, no target-red bloom of a clean hit.
+    const reds = (vfx: InkVfx) => live(vfx).filter(f => f.color.getHexString() === new T.Color(P.enemyRed).getHexString()).length;
+    expect(reds(heavy.vfx)).toBeLessThanOrEqual(5); expect(reds(clean.vfx)).toBeGreaterThan(50);
+  });
+  it('clangs a guarded blow: a big burst, sparks and a streak thrown back toward the attacker, and a thrown weapon ricochets', () => {
+    const { bus, vfx, stamps } = harness(); vfx.update(0, [heavyView], 0);
+    bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(0, 1.2, -8), dir: v3(0, 0, -1), guard: true });
+    expect(strokes(vfx, 'guard')).toBe(1);
+    const fl = live(vfx);
+    expect(fl.length).toBeGreaterThanOrEqual(60);
+    // Flung back along the recoil (+z, toward the attacker), on average.
+    expect(fl.reduce((a, f) => a + f.vel.z, 0) / fl.length).toBeGreaterThan(1);
+    vfx.update(1 / 60, [heavyView], 1 / 60);
+    const m = new T.Matrix4(), params = stamps.geometry.getAttribute('params');
+    let spill = 0;
+    for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); if (params.getY(i) === Stamp.Spill) spill++; }
+    expect(spill).toBeGreaterThanOrEqual(1);
+    // The clang sits on his armour toward the attacker, not inside him (melee contact is body-centred).
+    const guardAt = (vfx as unknown as { strokes: { life: number; type: string; pos: T.Vector3 }[] }).strokes.find(s => s.life && s.type === 'guard')!.pos;
+    expect(guardAt.z - heavyView.pos.z).toBeGreaterThan(0.45); expect(Math.abs(guardAt.x)).toBeLessThan(1e-9);
+  });
+  it('touches no projectile trail on a guard deflect: a sword clang leaves a passing shuriken, its own impact retires it', () => {
+    for (const kind of [undefined, 'swipe', 'shuriken'] as const) {
+      const t = harness(); t.vfx.update(0, [heavyView], 0);
+      t.bus.emit('throw', { ownerId: 3, projectileId: 900, pos: v3(0, 1.2, -7), vel: v3(0, 0, -22), kind: 'shuriken' });
+      t.vfx.update(1 / 60, [heavyView], 1 / 60);
+      t.bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(0, 1.2, -8), dir: v3(0, 0, -1), guard: true, kind } as GameEvents['deflect']);
+      expect(strokes(t.vfx, 'trail'), `kind ${kind}`).toBe(1);
+      // A kind-less or sword clang has no ricochet blade.
+      expect(live(t.vfx).some(blade), `kind ${kind}`).toBe(kind === 'shuriken');
+      t.bus.emit('projectileImpact', { projectileId: 900, pos: v3(0, 1.2, -7.6), normal: v3(0, 0, 1), onEntity: true });
+      expect(strokes(t.vfx, 'trail')).toBe(0);
+    }
+  });
+  it('ricochets by what met the guard (#246’s kind): a Fire bolt splashes flame back, a sword only clangs', () => {
+    const guarded = (kind?: string) => {
+      const { bus, vfx } = harness(); vfx.update(0, [heavyView], 0);
+      bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(0, 1.2, -8), dir: v3(0, 0, -1), guard: true, kind } as GameEvents['deflect']);
+      return live(vfx);
+    };
+    const embers = (f: ReturnType<typeof guarded>) => f.filter(p => p.color.getHexString() === 'ff8121').length;
+    expect(embers(guarded('fire'))).toBe(14);
+    expect(embers(guarded('swipe'))).toBe(0);
+    const sword = guarded('swipe').length, bare = guarded().length;
+    expect(sword).toBe(bare); // no blade ricochet for a sword
+    expect(guarded('shuriken').some(blade)).toBe(true); expect(guarded('swipe').some(blade)).toBe(false);
+  });
+  it('fits six Fire guard deflects in one frame in the fleck pool, overwriting nothing fresh', () => {
+    const { bus, vfx } = harness(); vfx.update(0, [heavyView], 0);
+    for (let i = 0; i < 6; i++) {
+      bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(i * 0.3, 1.2, -8), dir: v3(0, 0, -1), guard: true, kind: 'fire' } as GameEvents['deflect']);
+    }
+    const flecks = (vfx as unknown as { flecks: unknown[] }).flecks;
+    expect(live(vfx).length).toBe(6 * 106);
+    expect(live(vfx).length).toBeLessThanOrEqual(flecks.length);
+  });
+  it('leaves i-frame and invulnerability deflects as they were (no guard clang)', () => {
+    const { bus, vfx } = harness(); vfx.update(0, [heavyView], 0);
+    bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(0, 1.2, -8) });
+    expect(strokes(vfx, 'guard')).toBe(0); expect(strokes(vfx, 'flash')).toBe(1);
+    expect(live(vfx).length).toBe(32); // the old gold and paper sparks
   });
 });

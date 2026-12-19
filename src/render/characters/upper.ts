@@ -11,7 +11,7 @@ const gripStep = 0.22;
 const bladeTurn = 0.51;
 
 function procedural(a: AnimState) {
-  return stroke(a) || a === 'sprintAttack' || a === 'slideAttack' || a === 'berserk';
+  return stroke(a) || a === 'sprintAttack' || a === 'slideAttack' || a === 'berserk' || a === 'recoil';
 }
 
 // The mixer crossfades raw clips, before arm IK. Keep a second, short

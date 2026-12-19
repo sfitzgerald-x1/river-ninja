@@ -197,6 +197,113 @@ describe('GateController', () => {
     expect(events).toEqual([{ closed: true, closeIn: undefined }]);
   });
 
+  it('wards: solid exactly while the gate is solid (not during the swing), down on disengage and on defeat', () => {
+    const base = levelWithGate();
+    const ward = box3(-10, 4, 169.5, 10, 20, 170.5); // along the far wall, above it
+    const level: Level = { ...base, forts: [{ ...base.forts[0], wards: [ward] }, ...base.forts.slice(1)] };
+    const sim = new Sim(level);
+    const gates = new GateController(sim, { swing: true });
+    const fortId = level.forts[0].id;
+    const probe = box3(-0.3, 10, 169.7, 0.3, 11.8, 170.3);
+    expect(sim.physics.isFree(probe)).toBe(true); // no fight: the courts look and play as today
+    sim.add(playerAt(154.0));
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Empress' });
+    gates.step();
+    expect(gates.isClosing(fortId)).toBe(true);
+    expect(gates.isWarded(fortId)).toBe(false);
+    expect(sim.physics.isFree(probe)).toBe(true); // swinging: neither the leaves nor the ward block yet
+    sim.time += GATE_SWING_S;
+    gates.step();
+    expect(gates.isClosed(fortId)).toBe(true);
+    expect(gates.isWarded(fortId)).toBe(true);
+    expect(sim.physics.isFree(probe)).toBe(false);
+    sim.events.emit('bossDisengaged', { enemyId: 950, fortId }); // e.g. the player died and the run resumes
+    expect(gates.isWarded(fortId)).toBe(false);
+    expect(sim.physics.isFree(probe)).toBe(true);
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Empress' });
+    gates.step();
+    sim.time += GATE_SWING_S;
+    gates.step();
+    expect(sim.physics.isFree(probe)).toBe(false);
+    const v = sim.physics.dynamicVersion();
+    expect(sim.physics.dynamicSolids().filter((d) => d.tag === 'ward')).toHaveLength(1);
+    sim.events.emit('bossDefeated', { enemyId: 950, fortId });
+    expect(gates.isWarded(fortId)).toBe(false);
+    expect(sim.physics.isFree(probe)).toBe(true);
+    expect(sim.physics.dynamicVersion()).toBeGreaterThan(v); // route planners see the change
+    expect(sim.physics.dynamicSolids()).toHaveLength(0);
+  });
+
+  it('wards never turn solid on a body: the swing waits while anyone is on the ward line (also mid-air), and the end of the swing re-checks', () => {
+    const base = levelWithGate();
+    const ward = box3(-10, 4, 169.5, 10, 20, 170.5);
+    const level: Level = { ...base, forts: [{ ...base.forts[0], wards: [ward] }, ...base.forts.slice(1)] };
+    const sim = new Sim(level);
+    const gates = new GateController(sim, { swing: true });
+    const fortId = level.forts[0].id;
+    const events: { closed: boolean; closeIn?: number }[] = [];
+    sim.events.on('gate', (e) => events.push({ closed: e.closed, closeIn: e.closeIn }));
+    sim.add(playerAt(154.0));
+    const onWall = blocker(box3(-0.3, 5, 169.7, 0.3, 6.8, 170.3)); // an escort (or the player mid-jump) over the wall line
+    sim.add(onWall);
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Empress' });
+    gates.step();
+    expect(events).toEqual([]); // no swing while someone is inside the ward box
+    sim.time += GATE_HOLD_S + 5;
+    gates.step();
+    expect(events).toEqual([]); // not relaxed by the hold time
+    expect(gates.isWarded(fortId)).toBe(false);
+    sim.actors = sim.actors.filter((a) => a !== onWall);
+    gates.step();
+    expect(events).toEqual([{ closed: false, closeIn: GATE_SWING_S }]); // off the line: the swing starts
+    sim.add(onWall); // back onto the line during the swing
+    sim.time += GATE_SWING_S;
+    gates.step();
+    expect(gates.isClosed(fortId)).toBe(false); // aborted at the end of the swing, never solid on him
+    expect(events.at(-1)).toEqual({ closed: false, closeIn: undefined });
+    sim.actors = sim.actors.filter((a) => a !== onWall);
+    gates.step();
+    sim.time += GATE_SWING_S;
+    gates.step();
+    expect(gates.isWarded(fortId)).toBe(true);
+  });
+
+  it('legacy close never raises wards with the player outside the courtyard', () => {
+    const base = levelWithGate();
+    const ward = box3(-10, 4, 169.5, 10, 20, 170.5);
+    const level: Level = { ...base, forts: [{ ...base.forts[0], wards: [ward] }, ...base.forts.slice(1)] };
+    const sim = new Sim(level);
+    const gates = new GateController(sim);
+    const fortId = level.forts[0].id;
+    const p = playerAt(171.5); // just past the far wall, outside the courtyard
+    sim.add(p);
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Empress' });
+    gates.step();
+    expect(gates.isWarded(fortId)).toBe(false);
+    p.box = box3(-0.3, 0, 160, 0.3, 1.8, 160.6); // back inside
+    gates.step();
+    expect(gates.isWarded(fortId)).toBe(true);
+  });
+
+  it('wards come up in the legacy close too, and a fort without wards reports none', () => {
+    const base = levelWithGate();
+    const ward = box3(-10, 4, 169.5, 10, 20, 170.5);
+    const level: Level = { ...base, forts: [{ ...base.forts[0], wards: [ward] }, ...base.forts.slice(1)] };
+    const sim = new Sim(level);
+    const gates = new GateController(sim);
+    const fortId = level.forts[0].id;
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Empress' });
+    gates.step();
+    expect(gates.isWarded(fortId)).toBe(true);
+    expect(sim.physics.isFree(box3(-0.3, 10, 169.7, 0.3, 11.8, 170.3))).toBe(false);
+    const plain = new Sim(levelWithGate());
+    const g2 = new GateController(plain);
+    plain.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Shogun' });
+    g2.step();
+    expect(g2.isClosed(fortId)).toBe(true);
+    expect(g2.isWarded(fortId)).toBe(false);
+  });
+
   it('ignores forts without a gate box', () => {
     const sim = new Sim(makeTestLevel());
     const gates = new GateController(sim);

@@ -6,6 +6,7 @@ import { createInkMaterial } from '../ink';
 import type { Stem } from './stems';
 import type { Backdrop } from '../../core/contract';
 import { frost } from './snow';
+import { sprig } from './sprig';
 import { Range, forestReach, surveyView } from './range';
 import { crownCut, crownEnd, crownWidth, reduceCrown } from './crown';
 import type { Heightfield } from '../../core/terrain';
@@ -81,8 +82,8 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop) {
       parts.push({ geometry: g, material });
     });
   }
-  // Reuse decoded hardwoods. Only the leaf material differs — the branch
-  // forks, pressure textures, alpha masks and packed geometry remain shared.
+  // Keep the kit's actual bark and cutout textures; replant the stamps on
+  // tapered limbs instead of superimposing three full trunks per fork.
   const seasonal = new Set<T.Material>();
   for (const summer of [false,true]) for (let i = 0; i < 6; i++) {
     const source = `${i < 3 ? 'CommonTree' : 'TwistedTree'}_${i % 3 + 1}`;
@@ -99,12 +100,18 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop) {
   }
   // Share the two hardwood seasons' reductions too. Keep the original
   // bark material on conifers and leaders, which have no morph attribute.
+  const grafts=new Map<string,ReturnType<typeof sprig>>();
   const reductions=new Map<T.BufferGeometry,T.BufferGeometry>();
   const bark=new Map<T.Material,T.MeshLambertMaterial>();
   for(const [key,parts] of variants) if(/^(CherryBlossom|Maple|Summer)_/.test(key)) {
+    const family=key.replace('Summer','Maple'), cherry=key.startsWith('Cherry');
+    const graft=grafts.get(family)??sprig((cherry?731:267)+Number(key.at(-1)),cherry);
+    grafts.set(family,graft);
     for(let i=0;i<parts.length;i++) {
-      const {geometry,material}=parts[i];
+      const {material}=parts[i];
       if(!(material instanceof T.MeshLambertMaterial)) continue;
+      if(cherry) parts[i].geometry.dispose();
+      const geometry=material.alphaTest ? graft.leaf : graft.branch;
       let ink=material;
       if(!material.alphaTest) {
         if(!bark.has(material)) {
@@ -127,7 +134,7 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop) {
   variants.set('Leader',[{geometry:leader,material:variants.get('CommonTree_1')![0].material}]);
   for (const m of surfaces.keys()) m.dispose();
   return { variants, dispose() {
-    for (const [name, parts] of variants) if (!name.startsWith('Maple_') && !name.startsWith('Summer_')) {
+    for (const [name, parts] of variants) if (!name.startsWith('Summer_')) {
       for (const part of parts) part.geometry.dispose();
     }
     for (const g of reductions.values()) g.dispose();
@@ -145,13 +152,16 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop) {
 function canopyProfile(parts:Part[]) {
   const bands=new Map<number,{floor:number;radius:number;lever:number}>();
   for(const {geometry} of parts) {
-    const p=geometry.attributes.position, index=geometry.index;
+    const {position:p,crownTarget:far}=geometry.attributes, index=geometry.index;
+    // Include the expanded outer cards. The linear morph stays inside
+    // the same bounds at every distance between the two poses.
+    const poses=far ? [p,far] : [p];
     for(let i=0;i<(index?.count??p.count);i+=3) {
       let floor=Infinity, radius2=0, lever=0;
-      for(let j=i;j<i+3;j++) {
-        const k=index?.getX(j)??j, y=p.getY(k);
+      for(const pose of poses) for(let j=i;j<i+3;j++) {
+        const k=index?.getX(j)??j, y=pose.getY(k);
         floor=Math.min(floor,y);
-        radius2=Math.max(radius2,p.getX(k)**2+p.getZ(k)**2);
+        radius2=Math.max(radius2,pose.getX(k)**2+pose.getZ(k)**2);
         lever=Math.max(lever,Math.abs(y-.405));
       }
       const id=Math.floor(floor*20);
@@ -192,10 +202,8 @@ export class Forest {
       const key = cultivar(kind, seed, height);
       if (!groups.has(key)) groups.set(key, []);
       if(stem.forked) {
-        // The decoded branch bases are at 40–41% of the model. Pivot
-        // there, preserving the anchor for culling, sway and reflections.
-        // Two opposing, unequal low grafts close the underside of the
-        // crown. Each uses the same bark & leaf draws as the main leader.
+        // Pivot at the graft ring, preserving the anchor for culling and
+        // reflections. Two unequal low grafts share the leader's draws.
         const cherry=kind==='blossom', scale=matrix.elements[5];
         const x=matrix.elements[12],root=matrix.elements[13],z=matrix.elements[14];
         const profile=profiles.get(key)??canopyProfile(kit.variants.get(key)!);
@@ -203,12 +211,13 @@ export class Forest {
         const top=stem.box.max.y;
         let join=top;
         for(const side of [0,-1,1]) {
-          const rise=side ? (cherry?4.15:4.98)+.53*side : cherry?8:9.1;
-          const spread=(cherry?10.7:12.8)*(side ? .72 : 1);
+          const rise=side ? (cherry?4.9:5.3)+.47*side : cherry?8:9.1;
+          const spread=(cherry?10.7:11.8)*(side ? .68 : 1);
           const lift=2.34+.16*Math.sin(seed*2.41)+side*.19;
-          const lean=side*(cherry?3.29:2.81);
-          // Keep 2.24 m of clearance even on a small tree. Beside a cliff
-          // shorten the uphill reach rather than lifting a fork up the wall.
+          const lean=side*(cherry?3.95:3.37);
+          // Keep 2.24 m of clearance. Once the spread is nearly halved,
+          // allow a longer leader rather than squeezing the cutouts into
+          // vertical streaks. Sheer cliffs can still force a smaller tree.
           let width=1, pivot=lift*scale;
           if(terrain) for(;;width*=.75) {
             pivot=lift*scale;
@@ -217,7 +226,7 @@ export class Forest {
               const high=Math.max(0,uphill(terrain,x,z,r)-root);
               pivot=Math.max(pivot,high+2.24+(.405-band.floor)*rise*scale);
             }
-            if(root+pivot<=top+.54 || width<.1) break;
+            if(root+pivot<=top+.54 || width<.1 || (width<=.57 && root+pivot<=top+1.65)) break;
           }
           const graft=new T.Matrix4().makeRotationY(side*2.17).scale(new T.Vector3(spread*width,rise,spread*width));
           graft.elements[4]+=lean*width;

@@ -41,6 +41,7 @@ const actions: Partial<Record<AnimState, string>> = {
   sneak: 'Crouch_Fwd_Loop',
   slide: 'Slide_Loop',
   sprintAttack: 'Sword_Dash',
+  recoil: 'Sword_Idle',
   slideAttack: 'Slide_Exit',
   knockdown: 'Hit_Knockback',
   launched: 'Hit_Knockback',
@@ -110,6 +111,7 @@ const timed = new Set<AnimState>([
   'recover',
 ]);
 const armed = new Set<AnimState>([
+  'recoil',
   'sprintAttack',
   'slideAttack',
   'swipe',
@@ -720,6 +722,7 @@ export class Rig {
     const grip = this.point.setFromMatrixPosition(handR.matrixWorld);
     const size = masterScale(v);
     const body = bodyRadius(v);
+    const extension = this.disciplines ? Math.max(this.disciplines.extension, this.disciplines.rushArm) : 0;
     for (const { joint, margin } of this.reach) {
       const limit = Math.max(0.059 * size, body - margin * size);
       const e = joint.matrixWorld.elements;
@@ -731,14 +734,14 @@ export class Rig {
       // just the hilt. Keep the feet, mantle and helmet fitted as usual.
       if (
         this.variant === 'shogun' &&
-        this.disciplines?.extension &&
+        extension &&
         (joint === handR ||
           joint === handR.parent ||
           joint === handR.parent!.parent ||
           joint === this.parts.armR ||
           joint === this.parts.upperR)
       )
-        k = 1 - (1 - k) * (1 - this.disciplines.extension) ** 2;
+        k = 1 - (1 - k) * (1 - extension) ** 2;
       // The guard solves in world space. Ease the radius constraint back
       // in with the support release rather than snapping both shoes inward.
       if (
@@ -865,6 +868,25 @@ export class Rig {
     this.rot.setFromAxisAngle(this.diff.set(1, 0, 0), pitch);
     sword.matrixWorld.compose(grip, this.rot, this.diff.setScalar(this.scale * sword.scale.x));
   }
+  // Only combat knows that *all* targets deflected the swing. Never start
+  // this from a deflect event (arrows and mixed cleaves also emit one).
+  private bounce(kick: number) {
+    const { handR, sword } = this.parts;
+    this.contacts.solve(
+      handR,
+      this.point.set(-0.32 - 0.18 * kick, 0.99 + 0.49 * kick, 0.42 - 0.35 * kick),
+      false,
+      this.diff.set(-1, -0.62, -0.43),
+    );
+    const edge = this.wallAxis.set(-0.43 - 0.29 * kick, 0.28 + 0.63 * kick, 0.87 - 1.33 * kick).normalize();
+    handR.quaternion
+      .copy(handR.parent!.getWorldQuaternion(this.rot).invert())
+      .multiply(this.rotation.setFromUnitVectors(up, edge));
+    handR.updateMatrixWorld(true);
+    const grip = this.point.setFromMatrixPosition(handR.matrixWorld).addScaledVector(edge, 0.073);
+    this.rot.setFromUnitVectors(this.diff.set(0, 0, 1), edge);
+    sword.matrixWorld.compose(grip, this.rot, this.diff.setScalar(this.scale * sword.scale.x));
+  }
   private blade(v: CharacterView) {
     const sword = this.parts.sword;
     sword.rotation.set(0, 0, 0);
@@ -987,6 +1009,10 @@ export class Rig {
       !(a === 'windup' && v.telegraph === 'throw' && !this.king);
     const momentumCut = technique || a === 'sprintAttack' || a === 'slideAttack';
     if ((this.boss && a === 'alerted') || a === 'berserk') this.roar(v.animProgress);
+    // The displayed swing carries through the first recoil sample via
+    // UpperBlend. Catch the blade over the shoulder, then lower it again.
+    const kick = a === 'recoil' ? 1 - smoothstep(0.4, 1, v.animProgress) : 0;
+    if (kick) this.tilt(-0.34 * kick, 0.15 * kick);
     if (dive) {
       const lean = a === 'dropAttack' ? 1 - smoothstep(0.5, 1, v.animProgress) : 0;
       this.tilt(0.48 * lean, 0.24 * lean);
@@ -1026,7 +1052,8 @@ export class Rig {
     this.parts.sash.rotation.x = a === 'swim' ? -1.52 : -0.26;
     this.scene.updateMatrixWorld(true);
     if (this.heavy && this.drawn) {
-      this.heavy.pose(v, this, this.contacts, this.fade);
+      // The same mixer crossfade drives both his weight and his foot roll.
+      this.heavy.pose(v, this, this.contacts, a === 'walk' || a === 'run' ? this.fade : retain);
       return;
     }
     if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded && !this.king);
@@ -1068,7 +1095,7 @@ export class Rig {
       const cut = (this.disciplines ??= new Disciplines());
       cut.readSlash(v, dt, this.guard!.agile, this.swipeCue);
       this.swipeCue = undefined;
-      const lunge = cut.extension;
+      const lunge = Math.max(cut.extension, 0.5 * cut.rushArm);
       if (lunge) {
         this.scene.position.z += 0.17 * this.scale * lunge;
         this.scene.position.y -= 0.042 * this.scale * lunge;
@@ -1136,9 +1163,11 @@ export class Rig {
     if (v.height < 1.35 || swept || a === 'slideAttack') this.parts.sash.matrixWorld.makeScale(0, 0, 0);
     if (seated) this.seated(v);
     if (dive) this.plunge(v);
+    else if (a === 'recoil') this.bounce(kick);
     else if (this.drawn && seated) this.restingBlade(v);
     else if (this.drawn && !momentumCut) this.blade(v);
     else this.parts.sword.matrixWorld.makeScale(0, 0, 0);
+    if (this.heavy && v.guard !== undefined && !this.drawn) this.parts.offhand.matrixWorld.makeScale(0, 0, 0);
     if (this.drawn && (a === 'chargeWindup' || a === 'chargeSpin')) {
       // Cock the wrist so the blade clears the trailing leg in silhouette.
       // Unwind into the authored arc before the first active cut.

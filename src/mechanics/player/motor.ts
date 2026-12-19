@@ -91,6 +91,14 @@ export const LOCAL = {
   returnMaxRise: 1.0,
   /** Feet at least this far under the surface count as wading (speed × waterSpeedMul, loud). */
   wadeMinDepth: 0.05,
+  /**
+   * W-ENTRY: a sprint that walks off DRY ground into water starts a water run with the feet up to this far under the
+   * surface (skimSurfaceTol elsewhere): a bank that meets half a metre of water at once is run onto, not waded into.
+   * Proposed shared name MOVE.waterRunEntryDepth.
+   */
+  waterRunEntryDepth: (MOVE as { waterRunEntryDepth?: number }).waterRunEntryDepth ?? 0.8,
+  /** W-ENTRY: an entry from the bed rises to the surface at most this much per tick (no pop of the body or the camera). */
+  skimRisePerTick: 0.12,
   waterRunStep: 0.15, // M-WATER: a water run follows a surface step where one water record meets another (river → pond, reach → reach): down up to this at each join, up out of this ONE budget per run
   /** A jump into a climbable face within this angle of its normal climbs even at sprint speed (lead ruling). */
   climbHeadOnDeg: 30,
@@ -420,6 +428,15 @@ export class Motor implements MotorView {
   private skimT = 0;
   /** Standing / walking with the feet in shallow water (speed × waterSpeedMul, splashes, loud). */
   wading = false;
+  /** W-ENTRY: the last grounded tick stood on dry ground (no water over the feet) — this tick's water is an entry. */
+  private dryPrev = false;
+  /** W-ENTRY: a run started from the bed is still rising to the surface (≤ LOCAL.skimRisePerTick per tick). */
+  private skimRising = false;
+  /**
+   * W-ENTRY.1: the water level a rising run is bound to — the entry surface, then only what the ordinary per-run join
+   * budget / grade rule allow (the rise chased the CURRENT surface: a staircase of 0.15 m bands lifted him 8.9 m).
+   */
+  private skimLevel = 0;
   /** A water run sank / was dashed out of: no new one until speed is really below skim speed, or dry ground. */
   private skimSpent = false;
   /** A water run is under way since the last dry support: skimT counts its ONE budget (skimming + airtime). */
@@ -693,6 +710,9 @@ export class Motor implements MotorView {
     this.swimCalmT = 0;
     this.swimRestored = false;
     this.skimT = 0;
+    this.dryPrev = false;
+    this.skimRising = false;
+    this.skimLevel = 0;
     this.wading = false;
     this.strokeT = 0;
     this.mode = 'air';
@@ -714,6 +734,9 @@ export class Motor implements MotorView {
 
   /** Enter hitstun with a knockback impulse (`heavy` → PLAYER.hitstunHeavy). */
   hurt(knockback: Vec3, heavy: boolean): void {
+    // M-ABORT: a hit during an unfinished RAISED mantle first rolls back to the approach / hang pose — the half-climbed
+    // lift is never gifted to the knockback (main: 70 of 171 hit timings / angles topped a 7.5 m wall from the floor)
+    if (this.raisedMantle()) this.abortMantle(true);
     this.vel.x = knockback.x;
     this.vel.y = knockback.y;
     this.vel.z = knockback.z;
@@ -985,6 +1008,14 @@ export class Motor implements MotorView {
       }
     }
 
+    // W-ENTRY.1 (B2): the deep entry needs ACTUAL, immediately preceding dry grounded support — any tick that ends off
+    // the ground clears it (an airborne landing on the bed keeps skimSurfaceTol: the stale flag let a jump into 0.7 m of
+    // water start a run from the bed)
+    if (!this.grounded) this.dryPrev = false;
+    // W-ENTRY.2: …and ANY tick that ends standing on dry ground authorises it (a run that ended on a one-tick dry lip
+    // came through skimStep → groundTick, which never set it: the next deep entry was refused)
+    else if (!this.skimming && (this.mode === 'ground' || this.mode === 'slide') && !this.ctx.physics.waterAt(this.pos.x, this.pos.z)) this.dryPrev = true;
+
     // stealth state from the FINAL mode of the step: really sneaking on the ground (never on the first airborne step),
     // and only once braked to sneak speed (a slide's tail with C held is a loud crouch-brake, not a silent sneak)
     this.sneaking = live && input.down.sneak && this.mode === 'ground' && this.grounded && this.crouched && this.speedXZ() <= MOVE.sneakSpeed + 0.5;
@@ -1158,9 +1189,15 @@ export class Motor implements MotorView {
   private groundWater(): boolean {
     const w = this.ctx.physics.waterAt(this.pos.x, this.pos.z);
     this.wading = false;
-    if (!w || this.pos.y > w.surfaceY + 0.02) return false;
-    if (this.canSkim(w.surfaceY)) {
-      this.startSkim(w.surfaceY);
+    if (!w || this.pos.y > w.surfaceY + 0.02) {
+      this.dryPrev = true;
+      return false;
+    }
+    // "dry" = not yet wading-capped: a film under the wading threshold (or a run already going) still counts as the bank
+    const entry = this.dryPrev;
+    this.dryPrev = this.pos.y >= w.surfaceY - LOCAL.wadeMinDepth;
+    if (this.canSkim(w.surfaceY, entry ? LOCAL.waterRunEntryDepth : MOVE.skimSurfaceTol)) {
+      this.startSkim(w.surfaceY, entry);
       return true;
     }
     if (this.speedXZ() < MOVE.skimMinSpeed) this.skimSpent = false; // the sunk run is really over: a new one may start later
@@ -1177,20 +1214,29 @@ export class Motor implements MotorView {
    * skimSurfaceTol of the surface (a real crossing or near-surface contact — never from the bed), and the standing body
    * at the surface plus the vertical path up to it free of solids.
    */
-  private canSkim(surfaceY: number): boolean {
+  private canSkim(surfaceY: number, tol: number = MOVE.skimSurfaceTol): boolean {
     // a water run starts only from the player's own speed — never from an attack's forced velocity (a running one is kept)
     if (this.driven) return false;
     if (this.speedXZ() < MOVE.skimMinSpeed || this.skimSpent) return false;
     if (this.skimRun && this.skimT >= MOVE.skimTime - EPS) return false;
-    if (this.pos.y < surfaceY - MOVE.skimSurfaceTol) return false;
+    if (this.pos.y < surfaceY - tol - 1e-9) return false; // (W-ENTRY.2: the exact limit counts — 0.800 m runs, 0.801 m does not)
     const lo = Math.min(this.pos.y, surfaceY);
     const hi = Math.max(this.pos.y, surfaceY) + STAND_HEIGHT;
+    // W-ENTRY.1: a deep entry (a rise from the bed) is refused when a living body stands in the rise column — here or
+    // anywhere along the ground he covers while rising (he wades)
+    if (surfaceY - this.pos.y > MOVE.skimSurfaceTol) {
+      const sp = this.speedXZ();
+      const ux = sp > 1e-6 ? this.vel.x / sp : 0;
+      const uz = sp > 1e-6 ? this.vel.z / sp : 0;
+      const reach = Math.ceil((surfaceY - this.pos.y) / LOCAL.skimRisePerTick) * sp * this.ctx.dt;
+      for (let d = 0; d <= reach + 1e-9; d += 0.2) if (this.occupied({ x: this.pos.x + ux * d, y: lo, z: this.pos.z + uz * d }, hi - lo)) return false;
+    }
     const b = this.bounds(STAND_HEIGHT, { x: this.pos.x, y: lo, z: this.pos.z });
     b.max.y = hi;
     return this.ctx.physics.isFree(b);
   }
 
-  private startSkim(surfaceY: number): void {
+  private startSkim(surfaceY: number, rise = false): void {
     this.skimming = true;
     if (!this.skimRun) {
       this.skimRun = true;
@@ -1198,7 +1244,10 @@ export class Motor implements MotorView {
       this.skimJoinUp = 0;
     }
     this.wading = false;
-    this.pos.y = surfaceY;
+    // W-ENTRY: from the bed the body RISES to the surface at a bounded rate (the run counts from this tick: no wading cap)
+    this.skimRising = rise && surfaceY - this.pos.y > LOCAL.skimRisePerTick;
+    this.skimLevel = surfaceY;
+    this.pos.y = this.skimRising ? this.pos.y + LOCAL.skimRisePerTick : surfaceY;
     this.vel.y = 0;
     this.grounded = true;
     this.crawling = false;
@@ -1265,6 +1314,63 @@ export class Motor implements MotorView {
       this.canCoyote = false;
       this.setMode('air');
       return;
+    }
+    if (this.skimRising) {
+      // W-ENTRY: still rising from the bed to the run's water level — ≤ LOCAL.skimRisePerTick per tick, into a free
+      // column only. W-ENTRY.1: the rise has ONE target, fixed at the entry: the entry surface. A change of the sampled
+      // surface while rising is validated against that level exactly as a run at the surface would validate it (the
+      // grade rule; at a join the ONE per-run upward budget, skimJoinUp): a rise the budget does not cover ENDS the run
+      // at the height reached — the unsatisfied part of the entry offset is not a budget. Downward changes are free.
+      const dyL = w.surfaceY - this.skimLevel;
+      if (Math.abs(dyL) > 1e-9) {
+        const runL = Math.hypot(this.pos.x - from.x, this.pos.z - from.z);
+        const joinL = ph.waterAt(from.x, from.z)?.river !== w.river;
+        const gradeL = MOVE.skimFollowSlope * runL;
+        const allowL = dyL > 0 ? LOCAL.waterRunStep - this.skimJoinUp : LOCAL.waterRunStep;
+        if (dyL > Math.max(gradeL, joinL ? allowL : 0) + 1e-4) {
+          this.skimming = false;
+          this.skimRising = false;
+          this.skimSpent = true;
+          this.grounded = c.grounded;
+          this.canCoyote = false;
+          if (!c.grounded) this.setMode('air');
+          return;
+        }
+        if (joinL && dyL > gradeL + 1e-4) this.skimJoinUp += dyL;
+        this.skimLevel = w.surfaceY;
+      }
+      const up = this.skimLevel - this.pos.y;
+      if (up > 0) {
+        const col = this.bounds(STAND_HEIGHT, { x: this.pos.x, y: this.pos.y, z: this.pos.z });
+        col.max.y = this.skimLevel + STAND_HEIGHT;
+        if (!ph.isFree(col) || this.occupied({ x: this.pos.x, y: this.pos.y, z: this.pos.z }, this.skimLevel + STAND_HEIGHT - this.pos.y)) {
+          // something over the water (a deck, a body that moved in): the run ends here. W-ENTRY.1 (B3): his state comes from ACTUAL support —
+          // grounded only on real ground under him; else swimming in deep water, or falling to the bed (never ground
+          // manufactured over the water)
+          this.skimming = false;
+          this.skimRising = false;
+          this.skimSpent = true;
+          this.canCoyote = false;
+          this.grounded = c.grounded;
+          if (!c.grounded) {
+            if (w.depth >= MOVE.shallowDepth && this.pos.y <= w.surfaceY - MOVE.swimEnterDepth) this.enterSwim();
+            else this.setMode('air');
+          }
+          return;
+        }
+        const step = Math.min(LOCAL.skimRisePerTick, up);
+        this.pos.y += step;
+        this.skimRising = up > LOCAL.skimRisePerTick;
+        this.grounded = true;
+        this.footT -= dt;
+        if (this.footT <= 0) {
+          this.footT += LOCAL.footSprint;
+          this.ctx.events.emit('footstep', { id: this.id, pos: { ...this.pos }, run: true, surface: 'water' });
+          this.splash(MOVE.splashSkim);
+        }
+        return;
+      }
+      this.skimRising = false;
     }
     // follow the surface only up to skimFollowSlope, and only into a free pose (review S1) — M-WATER: and across a
     // surface STEP of up to LOCAL.waterRunStep between two water records or along a riffle (a few cm where a river
@@ -2211,8 +2317,11 @@ export class Motor implements MotorView {
     const s = (this.vaulting ? t : smoothstep(0, 1, t)) * this.mantleCum[this.mantleCum.length - 1];
     const p = this.pathAt(s);
     const prev = { ...this.pos };
-    if (!this.ctx.physics.isFree(this.bounds(this.mantleH, p))) return this.abortMantle(); // a (dynamic) solid moved in
-    if (this.inHazard(this.bounds(this.mantleH, p))) return this.abortMantle(); // (re-checked: never mantle into a hazard)
+    // M-ABORT: a blocked intermediate sample of a RAISED mantle rolls back to the approach side too (a gate / shutter
+    // closing over the route kept him at the half-climbed height: an 8.2 m gate topped from it)
+    const raisedNow = this.raisedMantle();
+    if (!this.ctx.physics.isFree(this.bounds(this.mantleH, p))) return this.abortMantle(raisedNow); // a (dynamic) solid moved in
+    if (this.inHazard(this.bounds(this.mantleH, p))) return this.abortMantle(raisedNow); // (re-checked: never mantle into a hazard)
     // (D1) the landing's support must still be there: a platform that vanished mid-move gives no rise
     if (this.supportUnder(to) === null) return this.abortMantle(true); // (back to the approach side: no rise from it)
     this.mantleS = s;
@@ -2225,6 +2334,12 @@ export class Motor implements MotorView {
     this.vel.y = (this.pos.y - prev.y) / dt;
     this.vel.z = (this.pos.z - prev.z) / dt;
     this.grounded = false;
+  }
+
+  /** M-ABORT: an unfinished mantle (not a vault) whose landing is more than 0.3 m above its start. */
+  private raisedMantle(): boolean {
+    const path = this.mantlePath;
+    return this.mode === 'mantle' && !this.vaulting && path.length > 1 && path[path.length - 1].y > path[0].y + 0.3;
   }
 
   /** The path got blocked mid-move: back to the last free pose, drop the route, resume air physics. */

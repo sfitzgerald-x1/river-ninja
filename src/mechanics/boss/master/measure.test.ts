@@ -109,6 +109,16 @@ function row(label: string, kind: MasterBot, seeds: number, opts: FightOptions =
   console.log(
     `[master]   fire on him p1/p2/p3 ${r.fire.map((f) => `${f.applied}a/${f.refused}r/${f.evaded}e`).join(' ')} · deflects p1/p2/p3 ${r.deflects.join('/')} · phase steps ${r.phaseSteps} through fire ${r.stepsThroughFire} · lost ${r.lostTime.toFixed(1)} s · stalls n ${r.stalls.length} median ${median(r.stalls).toFixed(2)} max ${r.stalls.length ? Math.max(...r.stalls).toFixed(2) : '-'} · close hit pairs ${r.closeHits}`,
   );
+  {
+    // (SHOGUN-PRESENCE) his attack MIX and commit rate, and the player's damage taken by his attack
+    const mix = merge(fights.map((f) => f.attackMix));
+    const starts = sum(Object.values(mix));
+    const fightTime = sum(fights.map((f) => f.t));
+    const byAttack = merge(fights.map((f) => f.byAttack));
+    console.log(
+      `[master]   his attack starts ${starts} (${JSON.stringify(Object.fromEntries(Object.entries(mix).map(([k, v]) => [k, `${v} (${((100 * v) / (starts || 1)).toFixed(0)} %)`])))}) · mean time between attack starts ${(fightTime / (starts || 1)).toFixed(2)} s · player damage by his attack ${JSON.stringify(byAttack)}`,
+    );
+  }
   return r;
 }
 

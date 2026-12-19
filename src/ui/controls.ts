@@ -19,6 +19,8 @@ const labels: Record<ControlCue, Label> = {
   throw: ['E', 'Throw shuriken (auto-aims)'], lockOn: ['Q', 'Lock on'], switchTarget: ['Q', 'Aim at another foe to switch'],
   assassinate: ['Left click', 'Assassinate'], plunge: ['Left click', 'Plunge attack'], dropAttack: ['Left click', 'Dive strike'],
   cutArrow: ['Left click', 'Cut the arrow'], shrine: ['Click', 'Strike the bell'],
+  sprintAttack: ['Shift + Left click', 'Rush slash'], slideAttack: ['C + Left click', 'Leg sweep'],
+  finish: ['Left click', 'Finish'], fireCharge: ['Hold R', 'Charge Fire'],
   ...powers,
 };
 function lesson(id: ControlCue, v: HudView): Label {

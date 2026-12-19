@@ -57,6 +57,32 @@ describe('continuous court wash',()=>{
     expect(p.array).toEqual(before);
     geometry.dispose();material.dispose();
   });
+  it('does not count an uphill stem’s elevation as extra foliage on the seed 1 banks',()=>{
+    // Pin just the two terrain cells across each lip so a later world
+    // re-cut cannot move or silently remove these regression cases.
+    for(const [x,z,seed,height,left,mid,right] of [
+      [-56,-118,457126562,.874,[15.95,18.563,16.76],[7.28,16.439,16.661],[7.387,17.287,17.997]],
+      [54,-64,529289016,.984,[7.803,24.139,23.32],[7.678,26.187,25.682],[10.827,31.805,31.261]],
+    ] as const) {
+      const level=garden(); level.solids=[];
+      level.terrain=terrainFromFn(x-2,z,2,3,3,(u,v)=>[left,mid,right][1+(u-x)/2][(v-z)/2]);
+      const face={x,y:mid[0],z,nx:0,nz:-1,seed,rise:mid[1]-mid[0]};
+      const field=new Heightfield(level.terrain);
+      const [fan]=undergrowth(level,field,new WalkingPaths([]),[face],canopyPrint(level));
+      expect(fan.z).toBeCloseTo(z+2.14);
+      expect(fan.leaves.boundingBox!.max.y-fan.y).toBeGreaterThan(1.05);
+      const p=fan.leaves.attributes.position;
+      // Welded ivy has six vertices per frond, starting at the buried foot.
+      let rise=0;
+      for(let i=0;i<p.count;i+=6) {
+        const base=field.height(p.getX(i),p.getZ(i));
+        for(let j=i;j<i+6;j++) rise=Math.max(rise,p.getY(j)-base);
+      }
+      expect(rise).toBeCloseTo(height,3);
+      expect(fan.tall).toBe(false);
+      fan.leaves.dispose();
+    }
+  });
   it('leaves the earth, flag and stair walk clear at the planted foot and carries foliage across the rim',()=>{
     const level=garden(),field=new Heightfield(level.terrain);
     const paths=new WalkingPaths(['earth','stone','stairs'].map((surface,i)=>({id:`run${i}`,width:3,
@@ -65,8 +91,11 @@ describe('continuous court wash',()=>{
     const patches=undergrowth(level,field,paths,faces,canopyPrint(level));
     expect(patches.some(p=>p.z>117)).toBe(true);
     expect(patches.some(p=>p.z<117)).toBe(true);
+    expect(patches.some(p=>p.tall)).toBe(true);
+    expect(patches.some(p=>!p.tall)).toBe(true);
     let gap=Infinity;
-    for(const {leaves} of patches) {
+    for(const {leaves,tall,y} of patches) {
+      if(tall) expect(leaves.boundingBox!.max.y-y).toBeGreaterThan(1.05);
       const p=leaves.attributes.position;
       for(let i=0;i<p.count;i++) gap=Math.min(gap,Math.abs(p.getX(i)));
       leaves.dispose();

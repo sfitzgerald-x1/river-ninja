@@ -8,6 +8,7 @@ import type { Actor } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import { bodyBox } from '../../core/physics';
 import { isBossActor } from '../shared/enemy';
+import { memberAtRest } from '../shared/rest';
 import { NINJA } from '../shared/tuning';
 import { PURSUIT } from './nav';
 import { hazardAt, innerSupport, STEER } from './steer';
@@ -90,6 +91,10 @@ export class Squad {
     this.ctxRef = ctx;
   }
   private ctxRef: { readonly actors: readonly unknown[] } | null = null;
+  /** The latest step's context the squad was given (E-SLEEP.5: a canSleep() asked without one reads bodies from it). */
+  get lastContext(): { readonly actors: readonly unknown[] } | null {
+    return this.ctxRef;
+  }
   private get actorsRef(): readonly unknown[] | null {
     return this.ctxRef ? this.ctxRef.actors : null;
   }
@@ -174,7 +179,9 @@ export class Squad {
         continue;
       }
       if (!m.alive()) continue;
-      if (isBossActor(m as unknown as Actor) || m.kind === 'shogun' || (typeof m.awareness === 'function' && m.awareness() !== 'unaware')) rest = false;
+      // E-SLEEP.5: a non-blade mate lets the group sleep only when it is UNAWARE AND MOTIONLESS (shared memberAtRest:
+      // its own atRest() if it publishes one) — an unaware heavy walking home past a sleeper would push it
+      if (isBossActor(m as unknown as Actor) || m.kind === 'shogun' || !memberAtRest(m as unknown as Actor)) rest = false;
     }
     if (gone) for (const id of gone) this.leave(id);
     if (rest && this.actorsRef)
