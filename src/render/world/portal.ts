@@ -1,25 +1,6 @@
 import type { Decor, Solid } from '../../core/contract';
 import type { Heightfield } from '../../core/terrain';
 
-/** The pagoda's rotated ground floor is wider than its collision core.
- * Seat any garden light inside it just outside the nearest screen. Use
- * the same point for its ink footprint; never mutate the authored decor. */
-export function gardenLight(d: Decor, decor: readonly Decor[], ground: Heightfield): Decor {
-  if (d.kind !== 'stoneLantern' || d.tag !== 'garden') return d;
-  const hall = decor.find(p => p.kind === 'pagoda' && p.tag === 'landmark' && p.leg === d.leg);
-  if (!hall) return d;
-  const c = Math.cos(hall.yaw), s = Math.sin(hall.yaw);
-  const dx = d.pos.x - hall.pos.x, dz = d.pos.z - hall.pos.z;
-  const u = dx*c - dz*s, v = dx*s + dz*c;
-  // Forms.dwelling: 7.4 × (7.4 × .82); leave room for rails and lantern cap.
-  const gap = .16*hall.scale + .65*d.scale;
-  const du = 3.7*hall.scale + gap - Math.abs(u), dv = 3.7*.82*hall.scale + gap - Math.abs(v);
-  if (du <= 0 || dv <= 0) return d;
-  const offset = du < dv ? Math.sign(u || 1)*du : Math.sign(v || 1)*dv;
-  const x = d.pos.x + offset*(du < dv ? c : s), z = d.pos.z + offset*(du < dv ? -s : c);
-  return { ...d, pos: { x, y: ground.height(x,z), z } };
-}
-
 /** Pure placement data. Call alongside the decor emitter; the builder owns IDs.
  * No scene or renderer is needed to put the posts in the physics world. */
 export function portalPosts(d: Decor, field?: Heightfield): Omit<Solid, 'id'>[] {

@@ -62,7 +62,7 @@ export abstract class Architecture {
   protected abstract add(g:T.BufferGeometry,c:string,x:number,y:number,z:number,w:number,h:number,d:number,tilt?:number):void;
 
   // Bend a single fascia rather than overlapping coplanar box segments.
-  private sweep(color:string,y:number,z:number,w:number,h:number,d:number,lift:number,curve=4) {
+  protected sweep(color:string,y:number,z:number,w:number,h:number,d:number,lift:number,curve=4) {
     const band=new T.BoxGeometry(w,h,d,12), p=band.attributes.position;
     if(this.winter && (color===ink || color===lacquer)) markRim(band);
     for(let i=0;i<p.count;i++) p.setY(i,p.getY(i)+lift*(p.getX(i)*2/w)**curve);

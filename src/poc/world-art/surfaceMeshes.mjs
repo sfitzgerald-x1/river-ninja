@@ -13,7 +13,7 @@ import { tollCrossing } from '../../render/world/toll';
 import { Village, runFaces, villageDecor, villageSolid } from '../../render/world/village';
 import { bellMarker, FortRites } from '../../render/world/shrine';
 import { SwingGate } from '../../render/world/gate';
-import { gardenLight, isPortalPost } from '../../render/world/portal';
+import { isPortalPost } from '../../render/world/portal';
 import { WalkingPaths } from '../../render/world/paths';
 import { journeyStudy } from './journey';
 import { stemSurface } from './stemSurface';
@@ -69,8 +69,7 @@ export function surfaces(level,winter) {
     if(!add(`${s.tag}#${s.id}`,f.geometry())) throw Error(`missing solid ${s.id}`);
   }
   for(const s of hanging) add(`vine#${s.id}`,vines([s],walls));
-  for(const authored of level.decor) {
-    const d=gardenLight(authored,level.decor,ground);
+  for(const d of level.decor) {
     if(villageDecor(d)||bellMarker(d)||['grass','reeds','mist','maple','pine','bamboo'].includes(d.kind)) continue;
     if(d.kind==='blossom') {
       if(d.scale<1.65) continue;

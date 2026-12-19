@@ -902,6 +902,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             depth*=1.-.46*plank; // foot-worn planks
             if(rimHeight>.5 && abs(finish-5.)<.5) depth=0.; // hot brazier grate
           #endif
+          #ifdef DRIFT_LEDGE
           // Wind packs snow into the upturned edges of broken shale. Carry
           // the same dipping ledges from the slope onto projecting rock,
           // without whitening wood, plaster, flagstones or the route stroke.
@@ -932,6 +933,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             paperInk*=1.-.57*exposure*nearRock*(1.-smoothstep(.01,.095,seam));
             depth=max(depth,exposure*catchment*(.17+.56*shelf*nearRock+.24*max(0.,N.y)));
           }
+          #endif
           #ifdef LAKE_ICE
             // The garden is cut into the temple terrace. Paint dry stone on
             // the steep faces around the lake, never over the walking grade.

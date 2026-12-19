@@ -289,6 +289,55 @@ export class Forms extends TollKit {
     }
   }
 
+  // The garden pagoda is a single axis-aligned blocker. Tile its four
+  // faces with flush screens, rather than wrapping a second rotated house
+  // around it. Even the posts and door leaves end on the collision plane.
+  private gardenPagoda(w: number, h: number, d: number) {
+    const pitch = h / 5;
+    for (let face = 0; face < 4; face++) {
+      this.yaw = face * Math.PI / 2;
+      const span = face % 2 ? d : w, z = (face % 2 ? w : d) / 2;
+      const paint = (color: string, left: number, right: number, low: number, high: number) =>
+        this.add(panel, color, (left + right) / 2, (low + high) / 2, z, right - left, high - low, 1);
+      const bay = span / 4;
+      for (let floor = 0; floor < 5; floor++) {
+        const y = floor * pitch, top = y + pitch;
+        const sill = y + .39 * pitch, lintel = y + .74 * pitch;
+        paint(timber, -span / 2, span / 2, y, y + .18);
+        paint(ink, -span / 2, span / 2, top - .28, floor === 4 ? h - .12 : top);
+        // Only the swept fascia is exposed. Avoid five complete hip meshes
+        // hidden inside the tower and keep each lip within a player's radius.
+        const roof = this.indices.length, flare = .24 - floor * .02;
+        this.sweep(ink, top - .48, z + flare / 2 - .01, span + 2 * flare, .24, flare + .08, .35);
+        this.recordRoof(roof);
+        for (let i = -2; i < 2; i++) {
+          const a = bay * i, b = a + bay, left = a + .09, right = b - .09;
+          const central = i === -1 || i === 0;
+          const door = floor === 0 && central;
+          paint(timber, a, left, y + .18, top - .28);
+          paint(timber, right, b, y + .18, top - .28);
+          paint(door ? wood : floor ? '#59403a' : ivory, left, right, y + .18, sill);
+          paint(cedar, left, right, sill, sill + .1);
+          const cell = (right - left) / 5;
+          for (let j = 0; j < 5; j++) {
+            const x = left + cell * j;
+            paint(central ? paper : '#958578', x, x + cell - .035, sill + .1, lintel);
+            paint(ink, x + cell - .035, x + cell, sill + .1, lintel);
+          }
+          paint(timber, left, right, lintel, lintel + .11);
+          paint(door ? '#263442' : timber, left, right, lintel + .11, top - .28);
+        }
+      }
+    }
+    this.yaw = 0;
+    this.capBox(tile, 0, h - .06, 0, w, .12, d);
+    this.box(ink, 0, h + 1.28, 0, .13, 2.56, .13);
+    for (let i = 0; i < 6; i++) {
+      const r = .62 - i * .075;
+      this.add(stone, '#bb8345', 0, h + .26 + .29 * i, 0, r, .18, r);
+    }
+  }
+
   private dwelling(y: number, w: number, h: number, d: number, railDepth=.18) {
     this.box(ivory, 0, y + h / 2, 0, w, h, d);
     const yaw = this.yaw;
@@ -389,6 +438,7 @@ export class Forms extends TollKit {
     const foot=s.material==='stone' ? 0 : lift; // stone foot fitted in rockJoints
     const w=b.x-a.x+2*reveal, d=b.z-a.z+2*reveal, h=b.y-a.y+lift+foot;
     this.origin.set((a.x+b.x)/2,a.y-foot,(a.z+b.z)/2); this.scale = 1; this.yaw = 0;
+    if (s.tag === 'pagoda') return this.gardenPagoda(w, h, d);
     // Draw the complete lantern from the shaft. The rim and cap only
     // supply the two landing heights of the same carved stone.
     if((s.tag==='toro-eave'||s.tag==='toro-cap') && s.shape==='cylinder') return;
@@ -1250,6 +1300,8 @@ export class Forms extends TollKit {
           for(let i=0;i<17;i++) this.add(stone,'#e29f42',.48+.22*Math.sin(.48*i),3.21-i*.096,0,.22-.008*i,.24,.083);
         } else this.add(stone, ivory, .48, 2.62, 0, .38, .38, .07); break;
       case 'house': case 'pagoda': {
+        // Only the Journey landmark has a solid that owns the whole tower.
+        if (d.kind === 'pagoda' && d.tag === 'landmark' && d.leg === 4) return;
         const count = d.kind === 'house' ? 1 : 5;
         for (let i = 0; i < count; i++) {
           const width = 7.4 - i * .93;

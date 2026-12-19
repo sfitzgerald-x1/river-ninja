@@ -2,7 +2,6 @@ import type { DecorKind, Level } from '../../core/contract';
 import { Heightfield } from '../../core/terrain';
 import { Rng } from '../../core/math';
 import { brush, dab } from '../ink/brush';
-import { gardenLight } from './portal';
 import { type CoverageInput, packCoverage } from './coverage';
 
 // Only grounded props consume brush randomness. Adding a marker must not
@@ -25,7 +24,7 @@ export function paint(c: Context, level: PaintData, preview = false) {
   c.scale(c.canvas.width / w, c.canvas.height / h); c.translate(-data.originX, -data.originZ);
   const ink = '#000';
   for (const d of level.decor) {
-    const { x, y, z } = gardenLight(d, level.decor, terrain).pos;
+    const { x, y, z } = d.pos;
     if (!groundWash.has(d.kind) || Math.abs(y - terrain.height(x, z)) > 1.7) continue;
     if (d.kind === 'torii') {
       c.save(); c.translate(x, z); c.rotate(-d.yaw); c.scale(d.scale, d.scale);

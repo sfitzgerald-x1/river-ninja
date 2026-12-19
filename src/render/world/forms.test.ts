@@ -4,8 +4,6 @@ import type { Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { makeTestLevel } from '../../core/testLevel';
 import { Forms, rockJoints } from './forms';
-import { Heightfield, terrainFromFn } from '../../core/terrain';
-import { gardenLight } from './portal';
 import { Hamlet } from './hamlet';
 
 const { solids } = makeTestLevel();
@@ -63,19 +61,6 @@ describe('collidable ink architecture', () => {
     expect(build([post])).toBe(0);
     post.box.max.y=72;
     expect(build([post])).toBe(build([]));
-  });
-
-  it('places the garden lantern outside the rotated screen and samples its new footing',()=>{
-    const field=new Heightfield(terrainFromFn(-20,740,1,30,30,x=>68+x*.03));
-    const hall={id:9,kind:'pagoda' as const,leg:4,tag:'landmark',pos:{x:-12,y:68,z:752},yaw:Math.PI/4,scale:1.6,seed:7};
-    const lamp={...hall,id:10,kind:'stoneLantern' as const,tag:'garden',pos:{x:-7,y:68,z:750},yaw:0,scale:1};
-    const {pos}=gardenLight(lamp,[hall],field);
-    expect((pos.x+12-(pos.z-752))/Math.SQRT2).toBeGreaterThan(3.7*hall.scale+.6);
-    expect(pos.y).toBe(field.height(pos.x,pos.z));
-    expect(lamp.pos).toEqual({x:-7,y:68,z:750});
-    expect(gardenLight(lamp,[{...hall,leg:3}],field)).toBe(lamp);
-    const clear={...lamp,pos:{x:2,y:68,z:760.2}};
-    expect(gardenLight(clear,[hall],field)).toBe(clear);
   });
 
   it('keeps the porch deck flush and its joists off the shared foundation plane',()=>{
