@@ -10,7 +10,7 @@ import { fireField } from '../../shared/fire';
 import { SHOGUN_MASTER as M } from '../../shared/tuning';
 import { fireLeavesPath } from '../../shared/firepath';
 import { MASTER_AI } from './master';
-import { at, engage, MASTER_ID, masterSpawn, setup, setupReal, solid, templeHall } from './testkit';
+import { at, engage, pastEngageBeat, MASTER_ID, masterSpawn, setup, setupReal, solid, templeHall } from './testkit';
 
 const steps = (s: number) => Math.round(s / FIXED_DT);
 type Priv = { debugStartAttack(k: string, c: unknown): boolean; state: string; pathSurvives(c: unknown, at: unknown): boolean };
@@ -94,6 +94,7 @@ describe('M2.4: one feint rule', () => {
     const w = setupReal(at(0, 0, -3));
     w.run(0.05);
     engage(w);
+    pastEngageBeat(w); // (SHOGUN-PRESENCE B: after the engage beat)
     (w.player as unknown as { receiveHit: () => unknown }).receiveHit = () => ({ applied: false, damage: 0, killed: false });
     const stroll = (t: number) => ({ ...emptyInput(), move: { x: Math.sin(t * 0.7) * 0.6, y: Math.cos(t * 0.45) * 0.5 }, cameraYaw: 0 });
     const m = w.master as unknown as Priv;

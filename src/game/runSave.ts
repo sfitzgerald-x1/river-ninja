@@ -68,7 +68,7 @@ export function levelKey(q: URLSearchParams): { level: string; seed: number } {
 export const saveKey = (k: { level: string; seed: number }): string => `${SAVE_PREFIX}.${k.level}.${k.seed}`;
 
 /** A practice start never touches the save: any `?at=` (valid or not) or `?skip=` marks the page as practice. */
-export const isPractice = (q: URLSearchParams): boolean => q.has('at') || q.has('skip');
+export const isPractice = (q: URLSearchParams): boolean => q.has('at') || q.has('skip') || q.has('bosshp');
 
 export interface SaveStorage {
   getItem(key: string): string | null;

@@ -4490,6 +4490,26 @@ describe('3D character renderer', () => {
     ).toBeLessThan(0.061);
     rig.dispose();
   });
+  it('keeps the armoured Heavy and the temple scabbard separate when a spawn ID is reused', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const costume = (v: CharacterView) => {
+      renderer.sync([v], FIXED_DT, 0);
+      return (scene.getObjectByName(v.kind)!.children[0] as T.Mesh).geometry;
+    };
+    const heavy: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'heavy', height: 2.05, guard: 'heavy' };
+    const master: CharacterView = { ...hero(), kind: 'shogun', boss: 'shogun', height: 2.5 };
+    const iron = costume(heavy);
+    expect(costume({ ...heavy, guard: undefined })).not.toBe(iron);
+    const temple = costume(master);
+    expect(temple).not.toBe(iron);
+    expect(costume({ ...master, height: 2 })).not.toBe(temple);
+    expect(costume(master)).toBe(temple);
+    expect(costume(heavy)).toBe(iron);
+    renderer.dispose();
+  });
   it('changes boss on recycled IDs, turns the exposed Ronin solid and restores the portal', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();

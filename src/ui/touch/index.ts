@@ -4,6 +4,7 @@ import { ringOffset, throwPips, unavailable } from './abilities';
 import type { Input } from '../../core/input';
 import { abilityButtons, buttons, Gestures, RADIUS, type Button } from './gestures';
 import { ring, seal } from './ink';
+import { earnedFrom, powers } from '../run';
 import './touch.css';
 
 export interface TouchControls {
@@ -39,6 +40,15 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   const keys = {} as Record<Button, HTMLButtonElement>;
   for (const b of buttons) keys[b] = layer.querySelector(`[data-action="${b}"]`)!;
   const hints = new CombatHints(keys.throw);
+  const whyTimers = new Map<HTMLElement, number>();
+  const tellLocked = (button: HTMLElement) => {
+    // The note sits to the button's left: its whole panel (padding included) wraps within the room there, keeping a
+    // gutter from the screen's edge.
+    button.style.setProperty('--room', `${Math.max(96, Math.min(240, button.getBoundingClientRect().left - 8 - 10))}px`); // 8 px gap, 10 px gutter
+    button.classList.add('why-on');
+    clearTimeout(whyTimers.get(button));
+    whyTimers.set(button, window.setTimeout(() => button.classList.remove('why-on'), 1500));
+  };
   keys.sneak.setAttribute('aria-pressed', 'false');
   keys.lock.setAttribute('aria-pressed', 'false');
   const abilities = abilityButtons.map((action, i) => {
@@ -47,19 +57,29 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
     key.classList.add('ability');
     const arc = key.querySelector('.progress')!;
     const pips = key.querySelectorAll('.pip');
-    let shown = false, disabled = false, active = false, offset = -1, charges = -1;
+    let shown = false, disabled = false, active = false, offset = -1, charges = -1, sealed = false;
+    // A power not won yet still shows its button, greyed and padlocked; a tap says how to earn it.
+    const id = ABILITY_ORDER[i];
+    const why = document.createElement('span');
+    why.className = 'why'; why.textContent = `Locked · ${earnedFrom[id]}`; key.append(why);
+    const lockedLabel = `${powers[id][1]}, locked: ${earnedFrom[id]}`;
     return (views?: AbilityView[]) => {
       let ability: AbilityView | undefined;
-      if (views) for (const v of views) if (v.id === ABILITY_ORDER[i]) ability = v;
+      if (views) for (const v of views) if (v.id === id) ability = v;
       if (!ability?.unlocked) {
         if (shown) {
           gestures.cancelButton(action);
           key.classList.remove('held');
-          key.hidden = true;
           shown = false;
+        }
+        const lock = !!ability; // no ability view at all: no button
+        if (lock !== sealed || key.hidden === lock) {
+          sealed = lock; key.hidden = !lock; key.classList.toggle('locked', lock);
+          if (lock) { key.setAttribute('aria-disabled', 'true'); key.setAttribute('aria-label', lockedLabel); disabled = true; charges = -1; }
         }
         return;
       }
+      if (sealed) { sealed = false; key.classList.remove('locked', 'why-on'); key.setAttribute('aria-label', labels[action]); }
       if (!shown) { key.hidden = false; shown = true; }
       const busy = unavailable(ability);
       if (disabled !== busy) {
@@ -145,6 +165,8 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         const target = t.target as HTMLElement;
         const button = target.closest<HTMLButtonElement>('button[data-action]');
         if (target !== canvas && !layer.contains(button)) continue;
+        // A power not won yet: say how to earn it (for a moment), and eat the tap.
+        if (button?.classList.contains('locked')) { tellLocked(button); continue; }
         // Consume spent seals rather than letting the tap fall through as a sword swipe.
         if (button?.hidden || button?.getAttribute('aria-disabled') === 'true') continue;
         const role = button?.dataset.action as Button | undefined;
