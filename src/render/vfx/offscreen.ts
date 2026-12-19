@@ -34,16 +34,32 @@ export const EXPIRE_FADE = 0.3;
 const CHEST = 1.2;
 const RECTS = 24;
 
-interface Tell { live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number }
+interface Tell { live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean }
 
-/** The mark's chevron size (px) for a screen, and its painted half-extent (the halo's reach from its centre). */
+/** The mark's chevron size (px) for a screen. */
 export const markSize = (w: number, h: number) => clamp(Math.min(w, h) * 0.036, 13, 22);
-export const markReach = (s: number) => s * 1.32;
+// The painter's geometry, in units of the size: the chevron's back corners and tip, how much it grows with urgency,
+// the halo's width, the second chevron's step for a merged mark, and the ink drop behind.
+const BACK = 0.62, HALF = 0.72, TIP = 0.42, GROW = 0.25, HALO = 0.86, STEP = 0.62, DROP = 0.95, DROP_R = 0.16, DROP_GROW = 0.14;
+/** The farthest any painted pixel of a mark reaches from its centre (px): at full urgency, for one or a doubled
+ *  chevron. Computed from the painter's own geometry, so clearance tests the real halo. */
+export function markReach(s: number, count = 2) {
+  const g = 1 + GROW, n = Math.min(Math.max(count, 1), 2), halo = (HALO / 2) * s;
+  let r = 0;
+  for (let j = 0; j < n; j++) {
+    const o = -j * STEP;
+    r = Math.max(r, Math.hypot(o - BACK * g, HALF * g) * s + halo, Math.abs(o + TIP * g) * s + halo);
+  }
+  return Math.max(r, (DROP + STEP * (n - 1) + DROP_R + DROP_GROW) * s);
+}
+/** Which views publish their wind-up (`telegraph`): every ninja class and every run boss; the legacy shogun (no
+ *  `boss`) does not, so its tells run on the event's duration. */
+const publishes = (a: CharacterView) => a.kind === 'ninja' || (a.kind === 'shogun' && a.boss !== undefined);
 
 /** The ellipse the marks sit on: inside the screen's edge by the mark's own painted reach, clear of the HUD's top
  *  corners (health, dials, timer) and the boss bar at the foot. */
 export function markEllipse(w: number, h: number) {
-  const r = markReach(markSize(w, h));
+  const r = markReach(markSize(w, h), 2);
   const side = Math.max(14, w * 0.03) + r, top = Math.max(92, h * 0.15) + r * 0.5, bottom = Math.max(70, h * 0.13) + r;
   return { cx: w / 2, cy: (top + (h - bottom)) / 2, rx: Math.max(30, w / 2 - side), ry: Math.max(30, (h - bottom - top) / 2) };
 }
@@ -51,7 +67,7 @@ export function markEllipse(w: number, h: number) {
 const colour = (k: Kind) => (k === 'sweep' || k === 'slam' || k === 'thrust' ? P.gold : k === 'fire' ? '#e8481c' : P.enemyRed);
 
 export class OffscreenTells {
-  private tells: Tell[] = Array.from({ length: TELLS }, () => ({ live: false, id: -1, x: 0, y: 0, z: 0, kind: 'slash' as Kind, age: 0, duration: 0, seen: false, ended: -1 }));
+  private tells: Tell[] = Array.from({ length: TELLS }, () => ({ live: false, id: -1, x: 0, y: 0, z: 0, kind: 'slash' as Kind, age: 0, duration: 0, seen: false, ended: -1, checked: false }));
   /** This frame's marks; read by tests. */
   readonly marks = Array.from({ length: MAX_MARKS }, () => ({ x: 0, y: 0, angle: 0, alpha: 0, urgency: 0, count: 0, color: P.enemyRed as string }));
   shown = 0;
@@ -74,7 +90,7 @@ export class OffscreenTells {
         if (!slot) slot = this.tells.find(t => !t.live);
         if (!slot) { slot = this.tells[0]; for (const t of this.tells) if (t.age > slot.age) slot = t; }
         slot.live = true; slot.id = e.enemyId; slot.kind = e.kind; slot.age = 0; slot.duration = Math.max(0.05, e.duration);
-        slot.seen = false; slot.ended = -1;
+        slot.seen = false; slot.ended = -1; slot.checked = false;
         slot.x = e.pos.x; slot.y = e.pos.y; slot.z = e.pos.z;
       }),
       bus.on('hit', e => { if (e.killed) drop(e.targetId); }),
@@ -103,11 +119,17 @@ export class OffscreenTells {
         continue;
       }
       t.age += simDt;
-      if (a?.telegraph) t.seen = true;
-      // The view shows the tell's end (its blow, or a hit that cancelled it); a committed tell keeps `telegraph`.
-      else if (t.seen && a) t.ended = simDt; // it ended within this step
-      // Views that never publish the tell: the event's own duration (fading from when it ran out).
-      if (!t.seen && t.age >= t.duration) t.ended = t.age - t.duration;
+      if (a && publishes(a)) {
+        if (a.telegraph) t.seen = true;
+        // Cancelled before any frame showed it (a hit between updates): it never gets a mark.
+        else if (!t.seen) { t.live = false; continue; }
+        // The view shows the tell's end (its blow, or a hit that cancelled it); a committed tell keeps `telegraph`.
+        else t.ended = simDt;
+      } else if (t.age >= t.duration) {
+        // A view that never publishes its wind-up (or no view): the event's own duration, fading from when it ran out.
+        t.ended = t.age - t.duration;
+      }
+      t.checked = true;
     }
   }
 
@@ -123,7 +145,7 @@ export class OffscreenTells {
     const fx = this.fwd.x, fz = this.fwd.z, rx = -fz, rz = fx;
     const { cx, cy, rx: ex, ry: ey } = markEllipse(w, h);
     for (const t of this.tells) {
-      if (!t.live || this.hidden(t.id)) continue;
+      if (!t.live || !t.checked || this.hidden(t.id)) continue;
       v.set(t.x, t.y + CHEST, t.z).project(camera);
       if (v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1) continue; // on screen: its own tell shows it
       const dx = t.x - player.pos.x, dz = t.z - player.pos.z;
@@ -165,9 +187,9 @@ export class OffscreenTells {
       rects[n * 4] = Math.min(fx0, hx) - half; rects[n * 4 + 1] = Math.min(fy0, hy) - 6;
       rects[n * 4 + 2] = Math.max(fx0, hx) + half; rects[n * 4 + 3] = Math.max(fy0, hy) + 6; n++;
     }
-    const reach = markReach(markSize(w, h));
     for (let i = 0; i < this.shown; i++) {
       const k = this.marks[i];
+      const reach = markReach(markSize(w, h), k.count);
       // The nearest free spot along the ellipse (the mark's own bearing first, then either side of it).
       let best = k.angle;
       for (let step = 0; step <= 126; step++) {
@@ -188,16 +210,16 @@ export class OffscreenTells {
       const k = this.marks[i];
       const pulse = 0.78 + 0.22 * Math.sin(time * (7 + 11 * k.urgency));
       c.save(); c.translate(k.x, k.y); c.rotate(k.angle);
-      const n = Math.min(k.count, 2), g = 1 + k.urgency * 0.25;
+      const n = Math.min(k.count, 2), g = 1 + k.urgency * GROW;
       for (let j = 0; j < n; j++) {
-        // Doubled chevrons sit inward of the first, so the painted reach stays the single mark's.
-        const o = -j * s * 0.62;
-        c.beginPath(); c.moveTo(o - s * 0.62 * g, -s * 0.72 * g); c.lineTo(o + s * 0.42 * g, 0); c.lineTo(o - s * 0.62 * g, s * 0.72 * g);
-        c.globalAlpha = k.alpha * pulse * 0.75; c.strokeStyle = P.paper; c.lineWidth = s * 0.86; c.stroke();
+        // A merged mark's second chevron sits inward of the first.
+        const o = -j * s * STEP;
+        c.beginPath(); c.moveTo(o - s * BACK * g, -s * HALF * g); c.lineTo(o + s * TIP * g, 0); c.lineTo(o - s * BACK * g, s * HALF * g);
+        c.globalAlpha = k.alpha * pulse * 0.75; c.strokeStyle = P.paper; c.lineWidth = s * HALO; c.stroke();
         c.globalAlpha = k.alpha * pulse; c.strokeStyle = P.ink; c.lineWidth = s * 0.5; c.stroke();
         c.strokeStyle = k.color; c.lineWidth = s * 0.24; c.stroke();
       }
-      c.beginPath(); c.arc(-s * (0.95 + 0.62 * (n - 1)), 0, s * (0.16 + 0.14 * k.urgency), 0, Math.PI * 2);
+      c.beginPath(); c.arc(-s * (DROP + STEP * (n - 1)), 0, s * (DROP_R + DROP_GROW * k.urgency), 0, Math.PI * 2);
       c.fillStyle = P.ink; c.fill();
       c.restore();
     }

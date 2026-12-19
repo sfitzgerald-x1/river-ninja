@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import type { CharacterView, GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { v3, type Vec3 } from '../../core/math';
-import { END_FADE, EXPIRE_FADE, MAX_MARKS, OffscreenTells, markEllipse, markReach, markSize } from './offscreen';
+import { END_FADE, EXPIRE_FADE, MAX_MARKS, OffscreenTells, markReach, markSize } from './offscreen';
 
 const W = 960, H = 540;
 /** A chase camera 6 m behind the player at the origin (facing -Z), pitched by `pitch` degrees (+ = looking up). */
@@ -74,10 +74,21 @@ it('follows the attacker live, ends with its death, and falls back to the event 
   a.pos = v3(0, 0, 22); bus.emit('hit', { attackerId: 1, targetId: 5, killed: true } as never);
   tells.update(0.05, [player, a]); tells.layout(W, H, chase(), player); expect(tells.shown).toBe(0);
   const old = setup();
-  const b = enemy(7, v3(0, 0, 22)); // a class whose view never shows `telegraph`
+  const b = { id: 7, kind: 'shogun', pos: v3(0, 0, 22), hp: 30 } as CharacterView; // the legacy shogun never shows `telegraph`
   old.tell(7, b.pos, 'slam', 0.6);
   old.tells.update(0.5, [player, b]); old.tells.layout(W, H, chase(), player); expect(old.tells.marks[0].alpha).toBe(1);
   old.tells.update(0.1 + EXPIRE_FADE, [player, b]); old.tells.layout(W, H, chase(), player); expect(old.tells.shown).toBe(0);
+});
+
+it('never raises a mark for a wind-up a hit cancelled between updates (Sol: it rose after the hit)', () => {
+  const { tells, tell } = setup();
+  const a = enemy(5, v3(0, 0, 22), 'shoot');
+  tell(5, a.pos); // the draw starts…
+  a.telegraph = undefined; // …and a nonlethal shuriken cancels it before VFX next updates
+  for (let i = 0; i < 20; i++) { tells.update(1 / 60, [player, a]); tells.layout(W, H, chase(), player); expect(tells.shown).toBe(0); }
+  // A mark is never drawn between the event and its first update either.
+  const b = setup(); const e = enemy(6, v3(0, 0, 22), 'shoot');
+  b.tell(6, e.pos); b.tells.layout(W, H, chase(), player); expect(b.tells.shown).toBe(0);
 });
 
 it('merges marks from the same direction and caps how many show', () => {
@@ -91,31 +102,63 @@ it('merges marks from the same direction and caps how many show', () => {
   expect(many.tells.shown).toBeGreaterThan(1); expect(many.tells.shown).toBeLessThanOrEqual(MAX_MARKS);
 });
 
-it('keeps each mark’s painted extent clear of the touch buttons and the player at 960x540 and 390x844', () => {
+/** A canvas that records what the painter paints: every stroked segment as discs of half its line width (round caps
+ *  and joins), sampled along it, and every filled arc as a disc, in screen space. */
+function recorder() {
+  const discs: [number, number, number][] = [];
+  let m = [1, 0, 0, 1, 0, 0]; const stack: number[][] = []; let path: [number, number][][] = [];
+  const at = (x: number, y: number): [number, number] => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+  const ctx = {
+    lineWidth: 1, globalAlpha: 1, strokeStyle: '', fillStyle: '', lineCap: '', lineJoin: '',
+    save() { stack.push(m.slice()); }, restore() { m = stack.pop()!; },
+    translate(x: number, y: number) { m = [m[0], m[1], m[2], m[3], m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; },
+    rotate(a: number) { const c = Math.cos(a), s = Math.sin(a); m = [m[0] * c + m[2] * s, m[1] * c + m[3] * s, -m[0] * s + m[2] * c, -m[1] * s + m[3] * c, m[4], m[5]]; },
+    beginPath() { path = []; }, moveTo(x: number, y: number) { path.push([at(x, y)]); }, lineTo(x: number, y: number) { path[path.length - 1].push(at(x, y)); },
+    stroke() {
+      for (const pts of path) for (let i = 1; i < pts.length; i++) {
+        const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], n = Math.ceil(Math.hypot(x1 - x0, y1 - y0)) + 1;
+        for (let k = 0; k <= n; k++) discs.push([x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n, ctx.lineWidth / 2]);
+      }
+    },
+    arc(x: number, y: number, r: number) { path.push([at(x, y)]); path[path.length - 1].push([r, -1]); },
+    fill() { for (const pts of path) if (pts[1]?.[1] === -1) discs.push([pts[0][0], pts[0][1], pts[1][0]]); },
+  };
+  return { ctx, discs };
+}
+
+it('keeps every painted pixel of an urgent, doubled mark clear of the screen edge, the touch buttons and the player', () => {
   for (const [w, h] of [[960, 540], [390, 844]] as const) {
-    const reach = markReach(markSize(w, h));
     // The touch cluster as the game lays it out: 960x540 has the ability column from x 724, 390x844 the lower third.
     const buttons = w > h ? [[724, 150, 960, 540], [660, 300, 960, 540]] : [[150, 560, 390, 844], [0, 700, 150, 844]];
-    for (let a = 0; a < 2 * Math.PI; a += 0.13) {
+    let drawn = 0;
+    for (let a = 0; a < 2 * Math.PI; a += 0.11) {
       const { tells, tell } = setup();
       tells.readButtons = (out) => { buttons.forEach(([x0, y0, x1, y1], i) => out.set([x0 - 4, y0 - 4, x1 + 4, y1 + 4], i * 4)); return buttons.length; };
-      const e = enemy(5, v3(Math.sin(a) * 25, 0, 6 + Math.cos(a) * 25), 'slash');
-      tell(5, e.pos); tells.update(0.1, [player, e]);
-      const cam = chase(-14, w, h);
-      tells.draw({ save() {}, restore() {}, translate() {}, rotate() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, arc() {}, fill() {} } as never, w, h, 0, cam, player, 1);
+      // Two attackers from the same direction (a doubled mark), at the very end of their tells (full urgency).
+      const e = enemy(5, v3(Math.sin(a) * 25, 0, 6 + Math.cos(a) * 25), 'slash'), f = enemy(6, v3(Math.sin(a) * 26, 0, 6 + Math.cos(a) * 26), 'slash');
+      tell(5, e.pos, 'slash', 0.8); tell(6, f.pos, 'slash', 0.8);
+      tells.update(0.79, [player, e, f]);
+      const cam = chase(-14, w, h), rec = recorder();
+      tells.draw(rec.ctx as never, w, h, 0, cam, player, 1);
       if (!tells.shown) continue; // on screen
-      const m = tells.marks[0];
-      expect(m.x - reach).toBeGreaterThanOrEqual(0); expect(m.x + reach).toBeLessThanOrEqual(w);
-      expect(m.y - reach).toBeGreaterThan(markEllipse(w, h).cy - markEllipse(w, h).ry - reach - 1);
-      for (const [x0, y0, x1, y1] of buttons) {
-        const qx = Math.max(x0 - 4, Math.min(m.x, x1 + 4)), qy = Math.max(y0 - 4, Math.min(m.y, y1 + 4));
-        expect(Math.hypot(m.x - qx, m.y - qy)).toBeGreaterThanOrEqual(reach - 0.5);
+      drawn++;
+      expect(tells.marks[0].count).toBe(2); expect(tells.marks[0].urgency).toBeGreaterThan(0.95);
+      const pf = new T.Vector3(0, 0, 0).project(cam), ph = new T.Vector3(0, 1.75, 0).project(cam);
+      const fy = (1 - pf.y) / 2 * h, hy = (1 - ph.y) / 2 * h, fx = (pf.x + 1) / 2 * w, half = Math.max(18, Math.abs(fy - hy) * 0.32);
+      const solids = [...buttons, [fx - half, hy - 6, fx + half, fy + 6]];
+      for (const [x, y, r] of rec.discs) {
+        expect(x - r).toBeGreaterThanOrEqual(0); expect(x + r).toBeLessThanOrEqual(w);
+        expect(y - r).toBeGreaterThanOrEqual(0); expect(y + r).toBeLessThanOrEqual(h);
+        for (const [x0, y0, x1, y1] of solids) {
+          const qx = Math.max(x0, Math.min(x, x1)), qy = Math.max(y0, Math.min(y, y1));
+          expect(Math.hypot(x - qx, y - qy)).toBeGreaterThanOrEqual(r - 0.5);
+        }
       }
-      // The player's silhouette: feet and head projected, the mark's extent outside it.
-      const f = new T.Vector3(0, 0, 0).project(cam), hd = new T.Vector3(0, 1.75, 0).project(cam);
-      const fy = (1 - f.y) / 2 * h, hy = (1 - hd.y) / 2 * h, fx = (f.x + 1) / 2 * w, half = Math.max(18, Math.abs(fy - hy) * 0.32);
-      const qx = Math.max(fx - half, Math.min(m.x, fx + half)), qy = Math.max(hy - 6, Math.min(m.y, fy + 6));
-      expect(Math.hypot(m.x - qx, m.y - qy)).toBeGreaterThanOrEqual(reach - 0.5);
+      // markReach is exactly the painted reach: some disc touches it, none passes it.
+      const m = tells.marks[0], reach = markReach(markSize(w, h), 2);
+      const far = Math.max(...rec.discs.map(([x, y, r]) => Math.hypot(x - m.x, y - m.y) + r));
+      expect(far).toBeLessThanOrEqual(reach + 0.5); expect(far).toBeGreaterThan(reach - 1.5);
     }
+    expect(drawn).toBeGreaterThan(20);
   }
 });
