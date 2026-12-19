@@ -2,7 +2,7 @@ import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 
 // Published by Characters after posing. The vectors are borrowed for the current frame only.
-interface Socket { time: number; grip: T.Vector3; tip: T.Vector3 }
+interface Socket { time: number; weapon: number; grip: T.Vector3; tip: T.Vector3 }
 interface Cut {
   id: number; pos: T.Vector3; normal: T.Vector3; dir: T.Vector3; radius: number; arc: number;
   from: T.Vector3; count: number; age: number; life: number;
@@ -18,12 +18,14 @@ class Path {
   points = Array.from({ length: samples }, () => new T.Vector3());
   times = new Float64Array(samples);
   count = 0;
+  weapon = 0;
 
   sample(socket: Socket) {
     const { time, tip } = socket;
     const dt = time - this.times[0];
     // Never connect teleports, a recycled actor or a gap in the published poses.
-    if (dt < 0 || dt > 0.09 || tip.distanceToSquared(this.points[0]) > 4) this.count = 0;
+    if (socket.weapon !== this.weapon || dt < 0 || dt > 0.09 || tip.distanceToSquared(this.points[0]) > 4) this.count = 0;
+    this.weapon = socket.weapon;
     if (dt || !this.count) {
       this.count = Math.min(samples, this.count + 1);
       for (let i = this.count - 1; i > 0; i--) {
@@ -155,19 +157,21 @@ export class EnemySwipes {
     const path = this.paths.get(s.id) ?? this.fallback;
     const jab = actor.ninjaClass === 'archer';
     if (path === this.fallback || !socket) {
-      if (s.count === 2) { s.life = 0; return; } // lost a sampled weapon; don't suddenly substitute an arc
+      if (s.count >= 2) { s.life = 0; return; } // lost a sampled weapon; don't suddenly substitute an arc
       path.approximate(s, jab, this.time);
       this.grip.copy(s.pos); this.tip.copy(path.points[0]);
       // Without a socket the jab has no long blade to mask. Protect the fist at
       // the head of its path, not the entire straight wake back to the chest.
       if (jab) this.grip.copy(this.tip);
     } else {
+      // Pooled stroke tag: 0 new, 1 approximate, 2 + weapon once bound to steel.
+      if (s.count >= 2 && s.count !== 2 + path.weapon) { s.life = 0; return; }
       this.grip.copy(socket.grip); this.tip.copy(socket.tip);
     }
     const camera = this.camera;
     this.grip.applyMatrix4(camera.matrixWorldInverse); this.tip.applyMatrix4(camera.matrixWorldInverse);
     const first = !s.count;
-    s.count = path === this.fallback ? 1 : 2;
+    s.count = path === this.fallback ? 1 : 2 + path.weapon;
     if (this.grip.z >= -0.1 || this.tip.z >= -0.1) { s.life = 0; return; }
     const cleaver = actor.boss === 'banditKing' || actor.ninjaClass === 'bandit';
     const body = spirit ? coldInk : ink;

@@ -1809,7 +1809,7 @@ describe('enemy weapon trails', () => {
   it('copies borrowed points by enemy id, freezes through hit-stop, clamps outliers, and never switches to a phantom arc on socket loss', () => {
     const { bus, vfx, scene, ribbons } = harness();
     const a = enemy(3), b = enemy(4, 'heavy');
-    const socket = { time: 1, tip: new T.Vector3(-0.8, 1, -4), grip: centre.clone() };
+    const socket = { time: 1, weapon: 0, tip: new T.Vector3(-0.8, 1, -4), grip: centre.clone() };
     const sockets = new Map([[a.id, socket]]); scene.userData.weaponTips = sockets;
     vfx.update(0, [a, b], 1);
     socket.time = 1.03; socket.tip.set(0.4, 1, -4.2);
@@ -1826,6 +1826,21 @@ describe('enemy weapon trails', () => {
     expect(vertex(mesh, 4).distanceTo(centre)).toBeCloseTo(2, 3);
     vfx.update(0.01, [a, b], 1.06); expect(g.drawRange.count).toBe(54); // stale socket
     vfx.update(0.01, [a], 1.07); expect(mesh.visible).toBe(false); expect(ribbons.count).toBe(0);
+  });
+  it('never draws a bridge between alternating claws or transfers a live stroke to the new hand', () => {
+    const { bus, vfx, scene } = harness();
+    const actor = { ...enemy(2), kind: 'shogun' as const, boss: 'dragonEmpress' as const };
+    const socket = { time: 1, weapon: 0, tip: new T.Vector3(-0.75, 1, -4), grip: centre.clone() };
+    scene.userData.weaponTips = new Map([[actor.id, socket]]);
+    vfx.update(0, [actor], 1);
+    bus.emit('swipe', swipe(actor.id)); vfx.update(0, [actor], 1);
+    socket.weapon = 1; socket.time = 1.016; socket.tip.x += 1.517;
+    bus.emit('swipe', swipe(actor.id)); vfx.update(0.016, [actor], 1.016);
+    const mesh = trails(scene);
+    expect(mesh.geometry.drawRange.count).toBe(6); // new claw's spark alone
+    socket.time = 1.032; socket.tip.x = 1.1; vfx.update(0.016, [actor], 1.032);
+    expect(mesh.geometry.drawRange.count).toBe(12);
+    for (let i = 4; i < 8; i++) expect(vertex(mesh, i).x).toBeGreaterThan(0.7);
   });
   it('starts at the event clock on a catch-up frame; resets on defeat, run end and disposal', () => {
     const { bus, vfx, scene } = harness(), a = enemy(4);
