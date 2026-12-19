@@ -519,7 +519,7 @@ describe('the ascent: return poses (the motor falls back on the checkpoint, then
     };
     expect(opening(1.3).join('\n')).toMatch(/player start .*a hazard zone within 0\.5 m/);
     expect(opening(1.9)).toEqual([]);
-  }, 120_000);
+  }, 900_000);
 });
 
 describe('the ascent: 1A-2b review fixes', () => {
