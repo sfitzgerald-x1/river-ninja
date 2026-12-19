@@ -207,7 +207,9 @@ export function todayOnly(frame: ArenaFrame, what: string): void {
   if (frame.dx !== 0 || frame.dy !== 0 || frame.dz !== 0) throw new Error(`${what}: still in today's absolute coordinates — it cannot be built at offset (${frame.dx}, ${frame.dy}, ${frame.dz}) until it is made stop-relative`);
 }
 
-// ---- the WARD and the ENTRANCE GATEHOUSE (the journey coder's helpers, 66ceda9, lifted for arenas 2 and 3)
+// ---- the WARD and the ENTRANCE GATEHOUSE (the journey coder's helpers, 41f34cf, lifted for arenas 2 and 3)
+/** A gatehouse post's width either side of the door. */
+export const GATEHOUSE_POST = 2;
 /** THE WARD (`Fort.wards`; the user: you leave a boss fight only by winning or dying): four slabs 0.4 m thick just
  *  OUTSIDE the fort's `bounds` — west and east the full length plus the corners, north and south butt-jointed between
  *  them (no overlaps) — from the floor − 3 to the floor + 14, covering every fallen gap and the open exit. A slab is split
@@ -258,14 +260,22 @@ export function wardsOf(bounds: Box3, floorY: number, openings: Box3[] = [], flo
 }
 
 /** THE ENTRANCE GATEHOUSE: a post either side of the gate (2 m wide) and a capped LINTEL over it from the door's top to
- *  `top` (the lip rule's height), the posts and lintel 1.4 m deep through the wall and the ward's plane — the shut door
- *  has no top to stand on, and the ward's split round the gate meets the posts. Returns the three solids. */
-export function entranceGatehouse(b: LevelBuilder, gate: Box3, floorY: number, top: number, group: number): Solid[] {
+ *  `top` (the lip rule's height), through the wall and 0.4 m beyond the door's outer face (the ward's plane) — the shut
+ *  door has no top to stand on, and the ward's split round the gate meets the posts. `court` (optional: the arena's
+ *  courtyard) names the inside: there the posts stop FLUSH with the door's inner face, where the gate's leaves hang and
+ *  swing in (`gateLeavesOf`); without it they also run 0.4 m beyond the inner face. Returns [post, post, lintel]. */
+export function entranceGatehouse(b: LevelBuilder, gate: Box3, floorY: number, top: number, group: number, court?: Box3): Solid[] {
   const thinX = gate.max.x - gate.min.x < gate.max.z - gate.min.z;
-  const POST = 2;
+  const POST = GATEHOUSE_POST;
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
-  // through the wall: from 0.4 m outside the gate's outer face (the ward's plane) to 0.4 m inside its inner face
-  const [d0, d1] = thinX ? [gate.min.x - 0.4, gate.max.x + 0.4] : [gate.min.z - 0.4, gate.max.z + 0.4];
+  // through the wall: 0.4 m beyond the door's outer face (the ward's plane); on the inside flush with its inner face when
+  // the court is known (the leaves' hinge line), else 0.4 m beyond it too
+  const lo = thinX ? gate.min.x : gate.min.z;
+  const hi = thinX ? gate.max.x : gate.max.z;
+  const mid = (lo + hi) / 2;
+  const inward = court ? Math.sign((thinX ? (court.min.x + court.max.x) / 2 : (court.min.z + court.max.z) / 2) - mid) || 1 : 0;
+  const d0 = inward < 0 ? lo : lo - 0.4;
+  const d1 = inward > 0 ? hi : hi + 0.4;
   const [a0, a1] = thinX ? [gate.min.z, gate.max.z] : [gate.min.x, gate.max.x];
   const rect = (s0: number, s1: number) => (thinX ? rectXZ(d0, s0, d1, s1) : rectXZ(s0, d0, s1, d1));
   const postA = b.grounded(rect(a0 - POST, a0), r3(top), 'stone', { tag: 'gatehouse', group });

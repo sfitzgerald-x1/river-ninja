@@ -1464,6 +1464,8 @@ function arenaApproach(b: LevelBuilder, f: ArenaFrame, when: 'before' | 'after')
   const id = f.stop.id;
   if (id === 'A2' && when === 'after') torii(b, -30 + dx, -16.5 + dz, 0, toriiScale(3)); // the court's south torii
   if (id === 'A3' && when === 'after') torii(b, 41 + dx, 110 + dz, 0, toriiScale(3), 'ronin'); // the sunken stair's torii
+  // (A4's approach is today's layout's only: on the journey, leg 4's own approach is the journey coder's `journeyLeg4`)
+  if (id === 'A4' && LY !== ASCENT) return;
   if (id === 'A4' && when === 'before') {
     // the temple gate (sanmon) on the plaza, the great stair's head
     templeGate(b, 40 + dx, 212 + dz, 0, 1);
