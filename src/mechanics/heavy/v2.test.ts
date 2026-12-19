@@ -1,0 +1,270 @@
+// HEAVY v2 (the lead's approved plan): the volumes come to the steel in reach AND in time; the steps into the swing; the
+// thrust from 3.1 m; the closing step; the pivot; a roll breaks his read.
+import { describe, expect, it } from 'vitest';
+import { FIXED_DT } from '../../core/contract';
+import { distXZ, forwardFromYaw } from '../../core/math';
+import { HEAVY } from '../shared/tuning';
+import { HEAVY_V2, sweepBearingAt, sweepReachAt, THRUST_MAX, thrustDepthAt, type HeavyActor } from './heavy';
+import { at, flatLevel, setup, spawn } from './testkit';
+
+type Any = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+const DT = FIXED_DT;
+const deg = (d: number) => (d * Math.PI) / 180;
+/** A heavy at the origin facing +Z, alert, cooldown held; the stub player at bearing `b` (deg, + toward +X) and `r` m. */
+function rig(b: number, r: number) {
+  const P = at(Math.sin(deg(b)) * r, 0, Math.cos(deg(b)) * r);
+  const w = setup([spawn(301, at(0, 0, 0), 0)], P, flatLevel());
+  w.step();
+  const h = w.heavies[0] as HeavyActor;
+  h.notice(w.ctx(), { ...w.player.pos }, 'group');
+  (h as unknown as Any).flourish = 0;
+  (h as unknown as Any).cooldown = 99;
+  (h as unknown as Any).pivotCd = 99;
+  (h as unknown as Any).stepInCd = 99;
+  return { w, h, P };
+}
+/** Start `id` now and run until its recovery; the active tick (0-based) each damaging hit on the player landed on. */
+function swing(w: ReturnType<typeof rig>['w'], h: HeavyActor, id: 'sweep' | 'cleave' | 'thrust', fixYaw = false) {
+  expect(h.debugStartAttack(id, w.ctx())).toBe(true);
+  const ticks: number[] = [];
+  let k = -1;
+  for (let i = 0; i < 200 && h.debug().action !== 'recover'; i++) {
+    const was = w.events('hit', (p) => p.targetId === w.player.id).length;
+    // fixYaw: he keeps facing +Z through the tell (as if the player had stepped round after it began), so the player's
+    // bearing to his LOCKED facing is the one set up
+    if (fixYaw && h.debug().action === 'windup') (h as unknown as Any).yaw = 0;
+    w.step();
+    if (fixYaw && h.debug().action === 'windup') (h as unknown as Any).yaw = 0;
+    if (h.debug().action === 'active') k++;
+    if (w.events('hit', (p) => p.targetId === w.player.id).length > was) ticks.push(k);
+  }
+  return ticks;
+}
+
+describe('HEAVY v2: the sweep hits PROGRESSIVELY, one direction (−81° → +80°)', () => {
+  it('the profile: bearing and reach follow the renderer (2.52 m at the centre, ≈ 2.1 m at the ends)', () => {
+    expect(sweepBearingAt(0)).toBeCloseTo(-81.135, 3);
+    expect(sweepBearingAt(1)).toBeCloseTo(80, 6);
+    expect(sweepReachAt(0)).toBeGreaterThan(2.5);
+    expect(sweepReachAt(-80)).toBeLessThan(2.1);
+    expect(sweepReachAt(80)).toBeLessThan(2.2);
+  });
+  it('a player on the −X side (−60°) is hit on an earlier tick than one on the +X side (+60°); the centre in between', () => {
+    const tickAt = (b: number) => {
+      const { w, h } = rig(b, 2.0);
+      return swing(w, h, 'sweep', true)[0];
+    };
+    const l = tickAt(-60);
+    const c = tickAt(0);
+    const r = tickAt(60);
+    console.log(`[heavy v2] sweep hit ticks: −60° → ${l}, 0° → ${c}, +60° → ${r}`);
+    expect(l).toBeLessThan(c);
+    expect(c).toBeLessThan(r);
+  });
+  it('NO STEEL THAT HAS NOT ARRIVED: across −80° … +80° every hit lands on a tick whose crossed sector reaches the player\'s body', () => {
+    for (let b = -80; b <= 80; b += 10) {
+      const { w, h, P } = rig(b, 1.9);
+      const t = swing(w, h, 'sweep', true);
+      // (beyond ±70° his 0.65 m step carries the body out past the blade's end: a miss there is the steel's truth)
+      if (Math.abs(b) <= 60) expect(t.length, `bearing ${b}°`).toBe(1);
+      if (!t.length) continue;
+      const k = t[0];
+      // the sector tested on tick k: from tick k−1's bearing (or −85°) to tick k's, ± the blade's width; the body subtends
+      // ± atan(radius / distance) about its bearing (measured from where HE stands then)
+      const pNow = k * DT + DT >= HEAVY.sweep.active - 1e-9 ? 1 : (k * DT) / HEAVY.sweep.active;
+      const pPrev = ((k - 1) * DT) / HEAVY.sweep.active;
+      const hi = sweepBearingAt(pNow) + HEAVY_V2.sweep.widthDeg;
+      const lo = (k === 0 ? HEAVY_V2.sweep.startDeg : sweepBearingAt(pPrev)) - HEAVY_V2.sweep.widthDeg;
+      const rel = (Math.atan2(P.x - h.pos.x, P.z - h.pos.z) * 180) / Math.PI;
+      const half = (Math.atan2(0.5, distXZ(h.pos, P)) * 180) / Math.PI;
+      expect(rel + half, `bearing ${b}°, tick ${k}`).toBeGreaterThanOrEqual(lo - 1e-6);
+      expect(rel - half, `bearing ${b}°, tick ${k}`).toBeLessThanOrEqual(hi + 1e-6);
+    }
+  });
+  it('beyond the steel (+ the 0.65 m step): no hit at 0° from 3.6 m, nor at +80° from 3.1 m', () => {
+    for (const [b, r] of [[0, 3.6], [80, 3.1]] as const) {
+      const { w, h } = rig(b, r);
+      expect(swing(w, h, 'sweep', true), `${b}° at ${r} m`).toHaveLength(0);
+    }
+  });
+});
+
+describe('HEAVY v2: the steps into the swing', () => {
+  for (const [id, step] of [['sweep', HEAVY_V2.sweep.step], ['cleave', HEAVY_V2.cleave.step]] as const)
+    it(`${id}: ${step} m along his facing over the tell's last ${HEAVY_V2.stepWindow} s, planted by the first active tick; none before`, () => {
+      const { w, h } = rig(0, 6); // the player out of reach: a whiff
+      const a = id === 'sweep' ? HEAVY.sweep : HEAVY.cleave;
+      expect(h.debugStartAttack(id, w.ctx())).toBe(true);
+      const z0 = h.pos.z;
+      for (let t = 0; t < a.telegraph - HEAVY_V2.stepWindow - 2 * DT; t += DT) w.step();
+      expect(h.pos.z - z0).toBeLessThan(0.02);
+      while (h.debug().action === 'windup') w.step();
+      expect(h.pos.z - z0).toBeCloseTo(step, 1);
+      const z1 = h.pos.z;
+      while (h.debug().action === 'active') w.step();
+      expect(Math.abs(h.pos.z - z1)).toBeLessThan(0.02);
+    });
+  it('the step stops at his target\'s body + 0.1 m: it never shoves (the player 1.2 m ahead)', () => {
+    const { w, h } = rig(0, 1.2);
+    const z0 = h.pos.z;
+    expect(h.debugStartAttack('sweep', w.ctx())).toBe(true);
+    let closest = Infinity;
+    while (h.debug().action === 'windup') {
+      w.step();
+      closest = Math.min(closest, distXZ(h.pos, w.player.pos));
+    }
+    expect(closest).toBeGreaterThanOrEqual(0.5 + 0.35 + 0.1 - 0.02); // his body + the player's + 0.1 m
+    expect(h.pos.z - z0).toBeLessThan(HEAVY_V2.sweep.step);
+  });
+});
+
+describe('HEAVY v2: the thrust\'s steel grows with the extension; the lunge is cut to 4.1 m', () => {
+  it(`the capsule's far end ${HEAVY_V2.thrust.depths[0]} → ${HEAVY_V2.thrust.depths[11]} m; a standing player is hit from at most ${THRUST_MAX.toFixed(2)} m (as before: 5 + 1.75)`, () => {
+    expect(thrustDepthAt(0)).toBeCloseTo(2.254, 6);
+    expect(thrustDepthAt(1)).toBeCloseTo(2.649, 6);
+    expect(THRUST_MAX).toBeCloseTo(HEAVY.thrust.lunge + HEAVY.thrust.reach + HEAVY.thrust.halfWidth, 1);
+    for (const [r, hit] of [[6.2, true], [7.3, false]] as const) {
+      const { w, h } = rig(0, r);
+      const t = swing(w, h, 'thrust');
+      expect(t.length > 0, `standing at ${r} m`).toBe(hit);
+    }
+  });
+  it(`he chooses it from ${HEAVY_V2.thrust.minRange} m (no dead band past the cuts)`, () => {
+    const { w, h } = rig(0, 3.3);
+    (h as unknown as Any).cooldown = 0;
+    let tell = '';
+    w.sim.events.on('enemyTelegraph', (e) => (tell ||= e.kind));
+    for (let i = 0; i < 30 && !tell; i++) w.step();
+    expect(tell).toBe('thrust');
+  });
+});
+
+describe('HEAVY v2: the closing step — when nothing fits, he closes and cuts (no free waiting)', () => {
+  it(`a player standing 4.5 m in his front after two thrusts: footwork 'stepIn' (≤ ${HEAVY_V2.stepIn.dist} m), then a cut with its full tell`, () => {
+    const { w, h } = rig(0, 4.5);
+    (h as unknown as Any).history = ['thrust', 'thrust'];
+    (h as unknown as Any).cooldown = 0;
+    (h as unknown as Any).stepInCd = 0;
+    const z0 = h.pos.z;
+    let stepped = false;
+    let cut = '';
+    w.sim.events.on('enemyTelegraph', (e) => {
+      if (!cut && e.enemyId === h.id) cut = e.kind;
+    });
+    for (let i = 0; i < 240 && !cut; i++) {
+      w.step();
+      if ((h.view() as { footwork?: string }).footwork === 'stepIn') stepped = true;
+    }
+    expect(stepped).toBe(true);
+    expect(h.pos.z - z0).toBeGreaterThan(0.5);
+    expect(['sweep', 'slam']).toContain(cut);
+  });
+});
+
+describe('HEAVY v2: the cleave is the blade\'s narrow line, falling', () => {
+  it(`half-width ${HEAVY_V2.cleave.halfWidth} m: a body whose edge is 0.6 m off his line is spared (it was hit at 0.7)`, () => {
+    const { w, h } = rig(0, 2.0);
+    // the stub's half-width is its radius: put its EDGE 0.6 m off the line → centre 0.6 + radius
+    const pr = (w.player.bounds().max.x - w.player.bounds().min.x) / 2;
+    w.player.pos.x = HEAVY_V2.cleave.halfWidth + 0.05 + pr;
+    expect(swing(w, h, 'cleave', true)).toHaveLength(0);
+  });
+  it('a body that is ABOVE the falling blade on the swing\'s last tick is not hit; on the ground it is', () => {
+    for (const lift of [0, 1.0]) {
+      const { w, h } = rig(0, 2.2);
+      (h as unknown as Any).cooldown = 99;
+      // keep him out of reach until the last active tick, then put him in the line (on the ground or lifted)
+      w.player.pos.z = 7.4; // out of his line's reach (a jump under 6 m: not read as a respawn)
+      expect(h.debugStartAttack('cleave', w.ctx())).toBe(true);
+      while (h.debug().action === 'windup') w.step();
+      let hit = false;
+      while (h.debug().action === 'active') {
+        const last = h.debug().actionT >= HEAVY.cleave.active - 2.5 * DT;
+        if (last) {
+          const f = forwardFromYaw(h.yaw);
+          w.player.pos.x = h.pos.x + f.x * 2.0;
+          w.player.pos.z = h.pos.z + f.z * 2.0;
+          w.player.pos.y = lift;
+        }
+        const was = w.events('hit', (p) => p.targetId === w.player.id).length;
+        w.step();
+        if (w.events('hit', (p) => p.targetId === w.player.id).length > was) hit = true;
+      }
+      expect(hit, `lift ${lift}`).toBe(lift === 0);
+    }
+  });
+});
+
+describe('HEAVY v2: the pivot and the closing step act only on what he PERCEIVES', () => {
+  const hide = (w: ReturnType<typeof rig>['w'], phased: boolean) => {
+    (w.player as unknown as Any).stealth = () => ({ sneaking: true, hidden: true, phased, noiseRadius: 0 });
+  };
+  it('(a) a player who goes STILL-PHASED behind an alert heavy is not pivoted to: no footwork, he turns at his neutral rate toward the last-known point', () => {
+    const { w, h } = rig(180, 3.0); // behind him, 3 m
+    (h as unknown as Any).pivotCd = 0;
+    hide(w, true);
+    w.player.pos.x = 1.5; // he moved after vanishing: the live position is no longer the last-known one
+    let pivots = 0;
+    for (let i = 0; i < 60; i++) {
+      w.step();
+      if ((h.view() as { footwork?: string }).footwork === 'pivot') pivots++;
+    }
+    expect(pivots).toBe(0);
+  });
+  it('(b) an UNAWARE heavy never pivots or steps in; an assassination from behind works', () => {
+    const w = setup([spawn(301, at(0, 0, 0), 0)], at(0, 0, -1.2), flatLevel());
+    const h = w.heavies[0] as HeavyActor;
+    hide(w, false);
+    let fw = 0;
+    for (let i = 0; i < 120; i++) {
+      w.step();
+      if ((h.view() as { footwork?: string }).footwork) fw++;
+    }
+    expect(h.view().awareness).toBe('unaware');
+    expect(fw).toBe(0);
+    // the assassination the combat kit delivers from behind an unaware heavy (isAmbushHit: an ambush kill)
+    const r = h.receiveHit({ attackerId: w.player.id, kind: 'assassinate', damage: 999, knockback: 0, from: { ...w.player.pos } } as never, w.ctx());
+    expect(r.killed).toBe(true);
+  });
+  it('(c) a player HIDDEN in a thicket behind an alert heavy who moves off silently is not re-faced: no pivot, he turns to the last-known point, not to the player', () => {
+    const { w, h } = rig(180, 3.5);
+    (h as unknown as Any).pivotCd = 0;
+    hide(w, false);
+    const lastKnown = { ...w.player.pos };
+    // he slips 3.6 m to the side, still hidden and beyond the 2.5 m reveal range
+    w.player.pos.x = 3.6;
+    let pivots = 0;
+    for (let i = 0; i < 90; i++) {
+      w.step();
+      if ((h.view() as { footwork?: string }).footwork === 'pivot') pivots++;
+    }
+    expect(pivots).toBe(0);
+    const bearingTo = (q: { x: number; z: number }) => Math.abs(Math.atan2(Math.sin(Math.atan2(q.x - h.pos.x, q.z - h.pos.z) - h.yaw), Math.cos(Math.atan2(q.x - h.pos.x, q.z - h.pos.z) - h.yaw))) * (180 / Math.PI);
+    expect(bearingTo(lastKnown)).toBeLessThan(15);
+    expect(bearingTo(w.player.pos)).toBeGreaterThan(30);
+  });
+});
+
+describe('HEAVY v2: the ESCORT\'s attack set — beside an engaged boss: sweep and thrust, never the cleave', () => {
+  it('the rule: escortAttacks excludes the cleave; a lone heavy (no boss) keeps all three', () => {
+    expect(HEAVY_V2.escortAttacks).not.toContain('cleave');
+    expect(HEAVY_V2.escortAttacks).toContain('sweep');
+    expect(HEAVY_V2.escortAttacks).toContain('thrust');
+    const { h } = rig(0, 2);
+    expect(h.attackSet()).toBeNull();
+    (h as unknown as Any).escortBoss = { id: 999 };
+    expect(h.attackSet()).toBe(HEAVY_V2.escortAttacks);
+  });
+  it('an escort squared up at 2 m in front, 60 choices: never a cleave', () => {
+    const { w, h } = rig(0, 2.0);
+    (h as unknown as Any).escortBoss = { id: 999 };
+    const picks = new Set<string>();
+    for (let i = 0; i < 60; i++) {
+      (h as unknown as Any).history = [];
+      const c = (h as unknown as Any).choose(w.ctx(), w.player, 2.0, 0);
+      if (c) picks.add(c);
+    }
+    expect(picks.has('cleave')).toBe(false);
+    expect(picks.has('sweep')).toBe(true);
+  });
+});
