@@ -636,6 +636,19 @@ export interface CharacterView {
   /** Seconds left in the current `exposed` window (recoveries included), when the producer knows it. Renderers drain
    *  their countdown from it. Absent = unknown: renderers show the window without a countdown. */
   exposedLeft?: number;
+  /** A boss's rage (the Shogun master's phase-3 rage — the Bandit King's power taken by the final boss; the Bandit
+   *  King's own): seconds of rage left. Renderers draw the rage look and aura (red ink streaming off him) while
+   *  present. Absent = not enraged. */
+  enragedT?: number;
+  /** The Shogun master's levitated fire cast in progress (the Dragon Empress's power): which pattern ('bolts', her
+   *  floor 'line', her five-bolt 'fan') and where in it he is. Absent = not casting. */
+  castPattern?: 'bolts' | 'line' | 'fan';
+  castPhase?: 'rise' | 'charge' | 'release' | 'land';
+  /** 0..1 through the current `castPhase` (with `castPhase`; absent otherwise), like `footworkT`. */
+  castT?: number;
+  /** An actor another one summoned (the Shogun master's phantom echoes, the Hollow Ronin's power): the summoner's id.
+   *  Renderers draw the echo look. Never fodder: never a kill, never counted by streaks, spill or finishers. */
+  summonedBy?: number;
   /** When `anim` is an upper-body override over locomotion (e.g. the player's Fire `cast`), the motor's own animation
    *  underneath it, its clock and its progress, so the renderer can keep the legs on the real locomotion (a double jump
    *  or a landing during the cast) instead of latching the state it saw before the override. Absent = no override. */
