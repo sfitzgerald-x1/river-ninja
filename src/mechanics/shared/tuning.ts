@@ -486,7 +486,11 @@ export const ARCHER = {
   drawTelegraph: 0.9, // notch + aim, visible the whole time; enemyTelegraph carries this duration
   aimLock: 0.25, // the aim is frozen this long before release: a sidestep, sprint-carve or dodge inside it avoids the arrow
   lead: 0.5, // fraction of the target's PERCEIVED velocity that is led: standing still is hit, steady strafing at run speed grazes, sprinting or changing direction is missed [REFERENCE ONLY since archer v1: the literal rule hit 0 % of moving targets; the archer uses leadSpeedCap / leadJitter]
-  leadSpeedCap: 9, // m/s: the perceived velocity is led up to this speed over aimLock + flight (a walk is hit, a run is grazed, a sprint outruns the aim); a climber's vertical speed is led too
+  // 9 → 13 m/s (above the player's 12.5 m/s sprint): at 9 a sprinter was never hit (0 % at 15 / 25 / 30 m, the aim 2–3.5 m
+  // behind him). Measured on flat ground, 40 arrows a cell: a straight sprint is now hit 55 / 33 / 30 %, a gentle 25 m curve
+  // 50 / 25 / 23 %; a plain run (8.5 m/s) is unchanged at 68 / 48 / 43 %; a roll on the tell 0–5 %. Still close to immune, and
+  // accepted: a zig-zag every 0.5 s (3 %), an 8 m curve, Phase steps. Jitter and aimLock stay: lowering either gives 78–100 %.
+  leadSpeedCap: 13, // m/s: the perceived velocity is led up to this speed over aimLock + flight (a walk and a run are hit, a straight sprint is hit about one arrow in three); a climber's vertical speed is led too
   leadJitter: 0.15, // ± fraction of the lead distance per shot (seeded)
   // --- lookout: an unaware archer scans the routes its post watches (EnemySpawn.watch) ---
   watchRange: 32, // m: it sees a player on a watched route this far while unaware
