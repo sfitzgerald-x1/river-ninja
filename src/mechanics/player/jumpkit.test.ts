@@ -8,6 +8,7 @@ import { AIR_DECK, airLevel } from './airReach';
 import { createPlayer } from './index';
 import { flatLevel } from './kickkit';
 import { highJump, longJump } from './jumpkit';
+import { BODY_R } from './motor';
 import { MOTOR_REACH_MEASURED as T } from './reachTable';
 import { inp } from './testkit';
 
@@ -32,7 +33,9 @@ describe('jumpkit: the best-known long jump', () => {
         sim.add(p);
         settle(sim);
         const r = longJump(sim, p, { target: { x: 0, z: G + 5 }, rise, onto, standing: runUp === 0, jitter: tries > 1 ? { ticks: 2, yaw: 0.05, seed: n + 1 } : undefined });
-        if (r.standing && r.landed.z > G && Math.abs(r.landed.y - (AIR_DECK + rise)) < 0.1) ok++;
+        // (on the far side by the footprint, as the motor stands a body: since AIR-STEP a low arrival steps up with its
+        //  leading edge on the deck — standable, ≥ 0.1 m of footprint over it)
+        if (r.standing && r.landed.z + BODY_R >= G + 0.1 && Math.abs(r.landed.y - (AIR_DECK + rise)) < 0.1) ok++;
       }
       expect(ok).toBe(tries);
     }, 60_000);

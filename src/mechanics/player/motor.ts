@@ -467,6 +467,8 @@ export class Motor implements MotorView {
   /** NOTREE: the highest feet of this airtime, and whether it touched a trunk / ward top (the landing reports the clear
    *  fall from that height, never what the top's hold and payback made of it). */
   private airTopY = 0;
+  /** AIR-STEP: the feet at the start of this step's move (the step-up's window is judged from them, not after the fall). */
+  private preMoveY = 0;
   private touchedTop = false;
   /** NOTREE: on an un-standable top until clear of every top or grounded on real ground (see onTopExit). */
   private topExitActive = false;
@@ -1873,6 +1875,9 @@ export class Motor implements MotorView {
       return;
     }
     if (this.grounded) {
+      // AIR-STEP: a fall that reached the ground this step at the foot of a face it was moving into, the top within
+      // MOVE.stepHeight of the feet BEFORE the step — stands on that top (the window does not shrink with fall speed)
+      if (d.allowParkour && this.vPre.y < 0 && this.landingStepUp(k)) return;
       const fromSlide = this.steepSliding;
       const surfaceSpeed = this.steepS; // the slide's speed along the slope, captured before it is cleared
       this.clearSteep();
@@ -3138,8 +3143,9 @@ export class Motor implements MotorView {
   private tryAirStepUp(n: Vec3, solid: Solid): boolean {
     if (this.onTopExit() || noParkour(solid)) return false;
     const top = this.faceTop(n);
-    const rise = top - this.pos.y;
-    if (rise <= EPS || rise > MOVE.stepHeight + EPS) return false;
+    // the window is a true MOVE.stepHeight at every fall speed: judged from the feet BEFORE this step's fall (review);
+    // the top must still be above the feet now (else the move itself landed him)
+    if (top - this.pos.y <= EPS || top - this.preMoveY > MOVE.stepHeight + EPS) return false;
     // the aggregate HEIGHT BUDGET binds a step-up exactly as it binds a ledge grab (ledgeAhead's edgeCap): never onto a
     // top above this airtime's edge cap — the step adds no height the budget would refuse a hand
     if (top > this.kickBaseY + LOCAL.liftCap + STAND_HEIGHT + MOVE.ledgeReachUp + 0.05) return false;
@@ -3167,6 +3173,19 @@ export class Motor implements MotorView {
       this.land();
       this.setMode('ground');
       return true;
+    }
+    return false;
+  }
+
+  /** AIR-STEP: the landing tick's step-up — the faces touched this step that the body was moving into (airParkour's
+   *  filter), each tried as an air step-up (judged from the feet before the step). */
+  private landingStepUp(k: Ctl): boolean {
+    const vin = this.vPre;
+    for (const w of this.solidWalls()) {
+      if (this.thinStem(w.solid)) continue;
+      const n = w.normal;
+      if (-dotXZ(k.wish, n) < LOCAL.towardDot && -dotXZ(vin, n) < 0.5) continue;
+      if (this.tryAirStepUp(n, w.solid)) return true;
     }
     return false;
   }
@@ -5012,6 +5031,7 @@ export class Motor implements MotorView {
   }
 
   private move(wasGrounded: boolean): Contacts {
+    this.preMoveY = this.pos.y;
     const d = this.d;
     const free = this.mode === 'ground' || this.mode === 'air' || this.mode === 'slide' || this.mode === 'dodge' || this.mode === 'swim';
     // directive velocities win over the mode's own motion in the free modes (ROOTED stops a roll, a pogo lifts fully)

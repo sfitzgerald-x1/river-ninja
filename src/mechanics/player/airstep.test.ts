@@ -6,7 +6,9 @@
 //  (D) a jump in a wall slide with forward held and the top ≤ 0.6 m above the feet → mantle (a press buffered just
 //      before the contact too); without forward, or higher, the wall jump is unchanged.
 // The arrivals: a sprint (or run) jump at the face on a fixed trajectory, the obstacle's TOP moved in 2 cm steps so the
-// feet arrive at every depth under it (the contact tick's height only changes tick by tick otherwise).
+// feet arrive at every depth under it (the contact tick's height only changes tick by tick otherwise). "Under" is
+// measured from the feet at the START of the contact step — the rule's window is a true 0.4 m at every fall speed
+// (review: judged after the fall it was 0.4 m minus one tick of fall), also when the fall reaches the floor that step.
 import { describe, expect, it } from 'vitest';
 import type { Action, Level, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -51,10 +53,10 @@ function arrive(r: Rig, top: number, takeoff: number, sprint: boolean, resp: Res
     }
     if (resp === 'jumpNoForward' && contact >= 0) down = sprint ? ['sprint'] : [];
     const held = jt >= 0 && i < jt + 14;
-    const y0 = r.p.pos.y, vy0 = r.p.vel.y;
+    const y0 = r.p.pos.y;
     r.step({ yaw: 0, down: [...down, ...(held || pressed.includes('jump') ? (['jump'] as Action[]) : [])], pressed });
     if (jt >= 0 && contact < 0 && r.p.pos.z + BODY_R >= -0.03) {
-      under = top - (y0 + vy0 * DT); // (where the feet would be this tick without the step-up)
+      under = top - y0; // (the feet BEFORE this step's fall: the window the rule judges)
       contact = i;
     }
     if (contact >= 0) {
@@ -98,7 +100,7 @@ describe('AIR-STEP (A): the landing band — falling 0–40 cm under the top →
         const takeoff = takeoffFor(f.nominal, sprint);
         let n = 0;
         const fails: string[] = [];
-        for (let d = 0.01; d <= 0.40 + 1e-9; d += 0.02) {
+        for (let d = 0.01; d <= 0.62 + 1e-9; d += 0.02) {
           const top = f.nominal + d; // (the trajectory fixed, the top moved up: the feet arrive about d under it)
           for (const resp of ['forward', 'jump', 'phase'] as const) {
             const r = phaseRig(flat(f.build(top)));
@@ -115,14 +117,14 @@ describe('AIR-STEP (A): the landing band — falling 0–40 cm under the top →
 
 describe('AIR-STEP (D): a jump in a wall slide mantles a top ≤ 0.6 m above the feet when forward is held', () => {
   const deck = (t: number) => flat([{ id: 9002, box: box3(-6, 0, 0, 6, t, 8), material: 'wood' }]);
-  it('falling 42–52 cm under a ≈ 2 m deck edge: jump with forward → on top; jump without forward → the wall jump (never on top)', () => {
+  it('falling 41–52 cm under a ≈ 2 m deck edge: jump with forward → on top; jump without forward → the wall jump (never on top)', () => {
     const takeoff = takeoffFor(1.9, true);
     let n = 0;
-    for (let d = 0.42; d <= 0.52 + 1e-9; d += 0.02) {
+    for (let d = 0.42; d <= 0.80 + 1e-9; d += 0.02) {
       const top = 1.9 + d;
       const a = arrive(phaseRig(deck(top)), top, takeoff, true, 'jump');
       const b = arrive(phaseRig(deck(top)), top, takeoff, true, 'jumpNoForward');
-      if (!a || !b || a.under <= 0.4 || a.under > 0.54) continue;
+      if (!a || !b || a.under <= 0.41 || a.under > 0.52) continue;
       n++;
       expect(a.modes, `${d}`).toContain('wallSlide');
       expect(a.modes, `${d}`).toContain('mantle');
@@ -132,15 +134,15 @@ describe('AIR-STEP (D): a jump in a wall slide mantles a top ≤ 0.6 m above the
     }
     expect(n).toBeGreaterThanOrEqual(3);
   });
-  it('a jump BUFFERED just before the contact (double jump spent), the top 42–52 cm up: mantles, not a wall jump away', () => {
+  it('a jump BUFFERED just before the contact (double jump spent), the top 41–52 cm up: mantles, not a wall jump away', () => {
     // (the press lands ≈ 1–2 ticks before the face: no double jump left, so it waits and fires on the wall slide's
     //  first step — it follows the same rule as a press in the slide)
     const takeoff = takeoffFor(1.9, true, 8);
     let n = 0;
-    for (let d = 0.42; d <= 0.52 + 1e-9; d += 0.02) {
+    for (let d = 0.42; d <= 0.80 + 1e-9; d += 0.02) {
       const top = 1.9 + d;
       const a = arrive(phaseRig(deck(top)), top, takeoff, true, 'forward', 8, [], 0.3);
-      if (!a || a.under <= 0.4 || a.under > 0.54 || !a.modes.includes('wallSlide')) continue;
+      if (!a || a.under <= 0.41 || a.under > 0.52 || !a.modes.includes('wallSlide')) continue;
       n++;
       expect(a.modes, `${d}: ${a.modes.join('→')} → ${a.end}`).toContain('mantle');
       expect(a.onTop, `${d}: ${a.modes.join('→')} → ${a.end}`).toBe(true);
