@@ -2828,6 +2828,8 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // THE RIMS BESIDE THE GATE POSTS: the cut walls round each seal come up to its lintel's top beside the posts
   gatePostRims(tc, info);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('posts', tc);
+  // THE TEACHING HEAVY'S YARD (lead 88a18baa: a lone heavy at the gate stairs' foot, met one-on-one): level ground
+  heavyYard(tc, layout);
   // THE TEMPLE GROUND (last: the open stair's retaining terraces, the court's soft edges and the hilltop's lip)
   templeGround(tc, info);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('temple', tc);
@@ -3688,6 +3690,8 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
   }
   info.fallWork = fallWork;
   info.keepOut.push(...keep);
+  // (the teaching heavy's yard: no forest, no undergrowth, no thicket)
+  if (info.layout.stops.some((st) => st.boss === 'banditKing')) info.keepOut.push(HEAVY_YARD_RECT);
   // (no wedge gap between two cuts' wall pieces where their lanes meet: a gap < 0.8 m is closed — the one piece reaches
   // to the other)
   {
@@ -7494,3 +7498,33 @@ export function wedgeCells(level: Level, walkDeg = MAX_WALK_SLOPE_DEG): { x: num
   return out;
 }
 
+/**
+ * THE TEACHING HEAVY'S YARD (lead 88a18baa — a user request: one lone heavy on leg 2's road before the Empress, met
+ * one-on-one): 8 m of clear, flat (≤ 6°), dry ground round his post below the A1 gate stairs. The post sits 7 m south of
+ * where it was asked (−21, −114): the cut wall (18–20 m, A1's line) stands 6 m north of that point at z −108, and on seed
+ * 42 its face wanders a row further south (z −110 as far as x −22) — the yard's north edge keeps to the z −112 row.
+ */
+export const HEAVY_YARD = { x: -20, z: -121, r: 8 } as const;
+/** The yard's square (for keep-outs: no thicket, no tall grass, no undergrowth). */
+export const HEAVY_YARD_RECT: Rect = { x0: HEAVY_YARD.x - HEAVY_YARD.r, z0: HEAVY_YARD.z - HEAVY_YARD.r, x1: HEAVY_YARD.x + HEAVY_YARD.r, z1: HEAVY_YARD.z + HEAVY_YARD.r };
+/** Levels the yard to the camp's floor: every vertex within its radius + 1.5 m, and to + 2 m those within 1.6 m of the
+ *  floor (the terrace bank's foot north of it); the cut wall beyond is untouched. Only where the A1 camp is (leg 1). */
+export function heavyYard(tc: TerrainComposer, layout: AscentLayout): number {
+  const a1 = layout.stops.find((st) => st.boss === 'banditKing' && st.pad);
+  if (!a1) return 0;
+  const H = tc.heights;
+  const y = a1.y;
+  let n = 0;
+  const R = HEAVY_YARD.r + 2;
+  tc.forEachIn(rectXZ(HEAVY_YARD.x - R, HEAVY_YARD.z - R, HEAVY_YARD.x + R, HEAVY_YARD.z + R), (i, x, z) => {
+    const d = Math.hypot(x - HEAVY_YARD.x, z - HEAVY_YARD.z);
+    if (d > R || H[i] === y) return;
+    // (within the radius + 1.5 m — one cell beyond the yard's edge, still 1 m short of the cut wall at z −108 — every
+    // vertex, the seeded knolls included: seed 42's stood 6 m over the floor at the yard's north edge; beyond it only
+    // the bank's low foot)
+    if (d > HEAVY_YARD.r + 1.5 && Math.abs(H[i] - y) > 1.6) return;
+    H[i] = y;
+    n++;
+  });
+  return n;
+}

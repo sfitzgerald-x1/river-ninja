@@ -8,7 +8,7 @@ import { ascent1ADraft } from './relief.draft';
 const ASCENT = ascent1ADraft();
 import { BENCH } from './bench';
 import { escapeAnalysis, LANDFORM_INFO, SLOPE_BANDS, terrainMetrics } from './landforms';
-import { wedgeCells } from './relief';
+import { HEAVY_YARD, wedgeCells } from './relief';
 import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, designatedOpen, foliageCoverage, OPEN_REASONS, viewAxis, VIEW_LANE, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings, reliefFeatures,
   sheerFaces,
   terrainRibs, AIR_MARGIN, ascentBiome, plantUndergrowth, templeEdge, GRADE, GRADE_WALKS } from './relief';
@@ -52,6 +52,24 @@ describe('the ascent relief', () => {
           const d = hf.height(16, z) - hf.height(18, z);
           expect(d, `the camp's east bank at z ${z}`).toBeGreaterThanOrEqual(2.5);
           expect(d, `the camp's east bank at z ${z}`).toBeLessThanOrEqual(3.05);
+        }
+        // THE TEACHING HEAVY'S YARD: 8 m round his post flat (≤ 6° on the interpolated ground), dry, no thicket or tall
+        // grass zone, no planting
+        {
+          const Y = HEAVY_YARD;
+          let worst = 0;
+          for (let a = 0; a < 360; a += 10)
+            for (let r = 0; r <= Y.r; r += 0.5) {
+              const x = Y.x + Math.cos((a * Math.PI) / 180) * r;
+              const z = Y.z + Math.sin((a * Math.PI) / 180) * r;
+              const g = Math.hypot(hf.height(x + 0.5, z) - hf.height(x - 0.5, z), hf.height(x, z + 0.5) - hf.height(x, z - 0.5));
+              worst = Math.max(worst, (Math.atan(g) * 180) / Math.PI);
+              expect(lv.rivers.some((rv) => { const k = new RiverIndex(rv).sample(x, z); return !!k && k.dist <= k.halfWidth; }), `yard (${x.toFixed(1)}, ${z.toFixed(1)}) dry`).toBe(false);
+            }
+          expect(worst, 'the yard is flat').toBeLessThanOrEqual(6);
+          const near = (b: { min: { x: number; z: number }; max: { x: number; z: number } }) => Math.hypot(Math.max(b.min.x - Y.x, 0, Y.x - b.max.x), Math.max(b.min.z - Y.z, 0, Y.z - b.max.z)) < Y.r;
+          expect(lv.zones.filter((zn) => (zn.kind === 'thicket' || zn.kind === 'grass') && near(zn.box)).length, 'no thicket / tall grass in the yard').toBe(0);
+          expect(lv.decor.filter((d) => Math.hypot(d.pos.x - Y.x, d.pos.z - Y.z) < Y.r).length, 'no planting in the yard').toBe(0);
         }
         // the wedge report (a body that slid there can neither slide on nor walk away; the real motor judges each)
         const w = wedgeCells(lv);
