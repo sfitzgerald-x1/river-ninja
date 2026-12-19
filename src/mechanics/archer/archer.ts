@@ -95,7 +95,7 @@ function settleVolley(v: FortVolley): void {
   for (const a of ctx.actors) if (isBossActor(a) && a.alive() && [...v.members].some((m) => m.fortIdIs(a.bossInfo().fortId)) && a.bossInfo().engaged) engaged = true;
   // (the boss's events record the edges as they happen; the scan — his state final for the step — catches an engagement
   // that came before the record listened, and a fight that ended without an event, e.g. his death)
-  if (engaged && !v.engaged) volleyEngaged(v, ctx.player);
+  if (engaged && !v.engaged) volleyEngaged(v, null); // (not heard: no snapshot — never his live, possibly hidden, position)
   else if (!engaged && v.engaged) volleyCleared(v);
   if (engaged && v.reconciled !== v.engageId) {
     v.reconciled = v.engageId;
@@ -105,7 +105,7 @@ function settleVolley(v: FortVolley): void {
     v.drawing = keep;
   }
   // every present post behind the serial takes the alert with the engagement's snapshot (an absent one on its next update)
-  if (engaged && v.snapshot) for (const m of v.members) if (m.alive() && !m.isRetired()) m.fortAlert(ctx, v.engageId, v.snapshot);
+  if (engaged) for (const m of v.members) if (m.alive() && !m.isRetired()) m.fortAlert(ctx, v.engageId, v.snapshot);
   const bids = v.bids;
   v.bids = [];
   if (!engaged) return;
@@ -125,11 +125,13 @@ function settleVolley(v: FortVolley): void {
       break;
     }
 }
-/** THE ENGAGEMENT recorded on the fort: a new serial and the player's position now. */
+/** THE ENGAGEMENT recorded on the fort: a new serial and the player's position at it when it was HEARD (the boss's
+ *  bossEngaged event: he engaged that player there); null when the fort only found him engaged afterwards (no post was
+ *  listening then) — its posts are then alerted WITHOUT a position and search from their posts. */
 function volleyEngaged(v: FortVolley, player: { pos: Vec3; alive(): boolean } | null): void {
   v.engaged = true;
   v.engageId++;
-  v.snapshot = player && player.alive() ? { ...player.pos } : v.snapshot;
+  v.snapshot = player && player.alive() ? { ...player.pos } : null;
 }
 /** The fight is over (he died, disengaged or reset): the record is cleared; the next engagement starts clean. */
 function volleyCleared(v: FortVolley): void {
@@ -1153,7 +1155,7 @@ export class ArcherActor implements EnemyActor {
       }
       // a post behind the fort's engagement serial (culled, asleep or spawned when he engaged) takes the alert with the
       // engagement's SNAPSHOT on its first update
-      if (v.engaged && v.snapshot) this.fortAlert(ctx, v.engageId, v.snapshot);
+      if (v.engaged) this.fortAlert(ctx, v.engageId, v.snapshot);
     }
     if (!this.squad) {
       this.squad = squadFor(ctx.physics, this.groupId);
@@ -1217,8 +1219,8 @@ export class ArcherActor implements EnemyActor {
           this.react = 'none';
         }
       }
-    } else if (this.shot === 'draw' && this.bossHolds(ctx)) this.abortShot('hold');
-    else if (this.shot === 'draw' && this.fortDrawDisowned(ctx)) this.abortShot('volley');
+    } else if (this.shot === 'draw' && this.fortDrawDisowned(ctx)) this.abortShot('volley'); // (no longer the fort's: before the hold)
+    else if (this.shot === 'draw' && this.bossHolds(ctx)) this.abortShot('hold');
     else if (this.shot === 'draw' && this.inBossDuel(ctx)) this.abortShot('duel');
     else if (this.shot !== 'none') this.runShot(ctx);
     else if (this.standT > 0) {
@@ -2067,6 +2069,15 @@ export class ArcherActor implements EnemyActor {
     // the firing decision is re-checked AT RELEASE (not only at the lock, 15 steps earlier) — the aim is NOT recomputed
     // (a sidestep after the lock must still work): sight now, no squad-mate stepped into the lane, nothing closed it
     if (!this.seen) return this.abortShot('sight');
+    // THE FORT's INVARIANT AT THE POINT OF RELEASE (while its boss is engaged): it looses only if the fort's draw under way
+    // is its own (or the fort has none yet: the first to loose in a fresh engagement takes it) and the fort's gap has
+    // passed since the fort's last release — written synchronously below, so a second post reaching its release later in
+    // this same step sees it and aborts. (The settle awards turns; this guarantees never two releases inside one gap.)
+    if (this.fortId !== undefined && this.fortBossEngaged(ctx)) {
+      const v = volleyOf(ctx.physics, this.fortId);
+      if ((v.drawing !== null && v.drawing !== this) || ctx.time - v.lastAt < ARCHER_AI.fortVolleyGap - 1e-9) return this.abortShot('volley');
+      v.drawing = this;
+    }
     if (this.friendOnPath(ctx, bow, shot)) return this.abortShot('friendly');
     if (!flightClear(ctx.physics, bow, shot.vel, shot.flight, 0)) return this.abortShot('blocked'); // to the aim point itself
     // B2: the reachable-contact window's EARLY bound from the player's distance NOW (he may have sprinted in since the
@@ -2175,10 +2186,11 @@ export class ArcherActor implements EnemyActor {
     return this.shot === 'none' && this.tryDraw(ctx, P, bow);
   }
   /** HIS WHOLE FORT KNOWS: alerted (or its position refreshed) for this engagement. */
-  fortAlert(ctx: SimContext, engageId: number, at: Vec3): void {
+  fortAlert(ctx: SimContext, engageId: number, at: Vec3 | null): void {
     if (this.engageSeen === engageId) return;
     this.engageSeen = engageId;
-    this.notice(ctx, { ...at }, 'boss');
+    if (at) this.notice(ctx, { ...at }, 'boss');
+    else if (!this.dead && !this.retired && this.admit(ctx)) this.becomeAlert(ctx, 'boss', null); // no position: it searches
   }
 
   private abortShot(reason: keyof ArcherActor['aborts']): void {
