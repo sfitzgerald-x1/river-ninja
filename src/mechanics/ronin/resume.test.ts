@@ -9,7 +9,7 @@ import { GateController } from '../../core/gates';
 import { box3, distXZ } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { deliverHit, makeHit } from '../shared/damage';
-import { RONIN } from '../shared/tuning';
+import { RONIN_HP } from './ronin';
 import { at, graveyard, RONIN_ID, roninSpawns, setupReal } from './testkit';
 
 const FAR = at(0, 0, -170);
@@ -56,7 +56,7 @@ describe('B-RESUME: the Hollow Ronin and his phantoms when the player dies and r
     expect(r.count('bossEngaged')).toBe(1);
     expect(r.gates.isClosed(FORT)).toBe(true);
     // the fight has cost him and them: his health, a hurt phantom, a dead phantom
-    (w.ronin as unknown as { health: { hp: number } }).health.hp = RONIN.hp * 0.5;
+    (w.ronin as unknown as { health: { hp: number } }).health.hp = RONIN_HP * 0.5;
     const hurtPh = w.phantoms[0];
     deliverHit(w.ctx(), hurtPh, makeHit(w.player, hurtPh, { kind: 'drop', damage: 10, poiseDamage: 0, knockback: 0 }));
     const deadPh = w.phantoms[2];
@@ -71,7 +71,7 @@ describe('B-RESUME: the Hollow Ronin and his phantoms when the player dies and r
     const phState = w.phantoms.map((p, k) => `${p.id} alive ${p.alive()} hp ${p.hp().toFixed(0)} aware ${p.debug().awareness} seq ${p.debug().seq} from post ${distXZ(p.pos, r.posts[k]).toFixed(1)}`);
     console.log(`[resume] ronin: hp ${w.ronin.hp()} engaged ${w.ronin.bossInfo().engaged} state ${w.ronin.debug().state} gate closed ${r.gates.isClosed(FORT)} disengaged ${r.count('bossDisengaged', died)} hits after resume ${w.log.filter((e) => e.type === 'playerDamaged' && e.time > resumed).length} · ${phState.join(' · ')}`);
     expect(r.count('bossDisengaged', died)).toBe(1);
-    expect(w.ronin.hp()).toBe(RONIN.hp);
+    expect(w.ronin.hp()).toBe(RONIN_HP);
     expect(w.ronin.bossInfo().engaged).toBe(false);
     expect(r.gates.isClosed(FORT)).toBe(false);
     expect(w.log.filter((e) => e.type === 'playerDamaged' && e.time > resumed).length).toBe(0);
@@ -97,7 +97,7 @@ describe('B-RESUME: the Hollow Ronin and his phantoms when the player dies and r
     r.run(2);
     // he is beaten (his own death path: health to 0, then die — what the killing hit does)
     const ro = w.ronin as unknown as { health: { damage(n: number, inv?: number): unknown }; die(c: unknown): void };
-    ro.health.damage(RONIN.hp * 10);
+    ro.health.damage(RONIN_HP * 10);
     ro.die(w.ctx());
     r.run(0.2);
     expect(w.ronin.alive()).toBe(false);
