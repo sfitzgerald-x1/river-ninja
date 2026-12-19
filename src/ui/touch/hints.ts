@@ -81,7 +81,7 @@ export class CombatHints {
     this.lesson = next;
     this.until = performance.now() + 5000;
     this.hint.classList.toggle('heavy', next === 'heavy');
-    this.hint.textContent = next === 'heavy' ? 'Heavy' : 'Tap to throw (auto-aims)';
+    this.hint.textContent = next === 'heavy' ? 'Heavy' : 'Tap to throw (auto\u2011aims)';
     this.hint.hidden = false;
   }
 }
