@@ -26,9 +26,8 @@ export const ECHO = {
   arcDeg: PHANTOM.strikeArcDeg, // 120°
   damage: 1, // half his cut's 2
   stagger: 0.3 + 1 / 60, // s between the three cuts (echo, echo, him): ≥ 18 ticks (a spawned actor joins a step late)
-  // where they rise: first in front of the camera (° from its forward, as seen from the player), else round his portal
+  // where they rise: ° off the line from the player to his reappear point (all within ±100°: where the player looks)
   frontDegs: [40, -40, 70, -70, 15, -15, 100, -100] as readonly number[],
-  fallbackDegs: [120, -120, 90, -90, 150, -150] as readonly number[],
 } as const;
 
 /** What the echo needs of its summoner. */

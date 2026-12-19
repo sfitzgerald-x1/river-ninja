@@ -5,8 +5,8 @@
 //     and it lights exactly EMPRESS.line.telegraph s (30 ticks) after its ground tell;
 //  3. the echoes: removed at once when the vanish is cancelled at a blocked portal; a stale (expired) fire id does not
 //     suppress them; a dissolving echo is no target (alive() false from its first dissolve tick);
-//  4. echo spots IN FRONT OF THE CAMERA (within ±100° of its forward, as seen from the player), and the three cuts are
-//     ≥ 18 ticks apart.
+//  4. echo spots where the player looks: within ±100° of the line from the player to his reappear point (the Lead's R4;
+//     the camera yaw only breaks ties), and the three cuts are ≥ 18 ticks apart.
 import { describe, expect, it } from 'vitest';
 import type { InputState, Solid } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
@@ -180,7 +180,7 @@ describe('the review of the echoes', () => {
     expect(e.alive()).toBe(false);
   });
 
-  it('4. the echoes rise IN FRONT OF THE CAMERA (within ±100° of its forward, as seen from the player), and the three cuts are ≥ 18 ticks apart', () => {
+  it('4. (R4) the echoes rise within ±100° of the line from the player to his REAPPEAR POINT, whatever the camera (it only breaks ties), and the three cuts are ≥ 18 ticks apart', () => {
     for (const cam of [0, Math.PI / 2, -Math.PI / 2, Math.PI]) {
       const w = cracked(at(0, 0, 1));
       const input: InputState = { ...emptyInput(), cameraYaw: cam };
@@ -188,18 +188,23 @@ describe('the review of the echoes', () => {
       expect(priv(w).debugStartAttack('step', w.sim.context(input, FIXED_DT))).toBe(true); // (the camera the player has)
       const t0 = w.sim.time;
       let seen: { x: number; z: number }[] = [];
+      let fw = { x: 0, z: 1 };
       for (let i = 0; i < steps(2.5); i++) {
         w.step(input);
-        if (echoes(w).length === 2 && !seen.length) seen = echoes(w).map((a) => ({ x: a.pos.x, z: a.pos.z }));
+        if (echoes(w).length === 2 && !seen.length) {
+          seen = echoes(w).map((a) => ({ x: a.pos.x, z: a.pos.z }));
+          const P = priv(w).portal!;
+          const d = Math.hypot(P.x - w.player.pos.x, P.z - w.player.pos.z) || 1;
+          fw = { x: (P.x - w.player.pos.x) / d, z: (P.z - w.player.pos.z) / d };
+        }
       }
-      const fw = { x: Math.sin(cam), z: Math.cos(cam) };
       const offs = seen.map((q) => {
         const dx = q.x - w.player.pos.x;
         const dz = q.z - w.player.pos.z;
         return (Math.acos(Math.max(-1, Math.min(1, (dx * fw.x + dz * fw.z) / (Math.hypot(dx, dz) || 1)))) * 180) / Math.PI;
       });
       const sw = w.events('swipe').filter((e) => e.time >= t0).slice(0, 3).map((e) => Math.round((e.time - t0) / FIXED_DT));
-      console.log(`[finalfix] camera ${((cam * 180) / Math.PI).toFixed(0)}°: echoes at ${offs.map((o) => o.toFixed(0) + '°').join(', ')} from its forward; swipe ticks ${sw.join(', ')}`);
+      console.log(`[finalfix] camera ${((cam * 180) / Math.PI).toFixed(0)}°: echoes at ${offs.map((o) => o.toFixed(0) + '°').join(', ')} off the player→reappear line; swipe ticks ${sw.join(', ')}`);
       expect(seen.length).toBe(2);
       for (const o of offs) expect(o).toBeLessThanOrEqual(100 + 1e-6);
       expect(sw.length).toBe(3);

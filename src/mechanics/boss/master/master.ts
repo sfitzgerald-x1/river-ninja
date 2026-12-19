@@ -3155,9 +3155,10 @@ export class ShogunMaster implements BossActor {
   }
   /** P3: two echoes at two valid phantom spots round the player (support, clearance, no hazard or fire, his arena, his
    *  side of a closed gate, ≥ 1 m from a boss ward — the phantoms' own `wardClearOf` rule), ≥ 45° apart and ≥ 0.9 m from
-   *  his portal. (Review of bc60809) IN FRONT OF THE CAMERA first: spots within ±100° of the camera's forward as seen
-   *  from the player (ctx.input.cameraYaw), so the echoes' tells start on screen; only if two are not found there, the
-   *  old spots round his portal (±120°, ±90°, ±150°). The second rises ECHO.stagger s after the first; he holds his
+   *  his portal. (Review of bc60809, the Lead's R4) WHERE THE PLAYER IS LOOKING: only spots within ±100° of the line from
+   *  the player to his REAPPEAR POINT (a player's camera is on him — the lock-on keeps it there), so the echoes' tells
+   *  start on screen; the input's camera yaw only orders the valid candidates (a tie-break). No two valid spots there →
+   *  no echoes: a plain step (never an echo from behind the player). The second rises ECHO.stagger s after the first; he holds his
    *  vanish so the three cuts are ≥ ECHO.stagger apart, his last. */
   private spawnEchoes(ctx: SimContext, target: Vec3, portal: Vec3, pl: Actor): void {
     const th0 = Math.atan2(portal.x - target.x, portal.z - target.z);
@@ -3185,7 +3186,8 @@ export class ShogunMaster implements BossActor {
       return null;
     };
     const cam = ctx.input.cameraYaw;
-    const spots = pick(cam, ECHO.frontDegs) ?? pick(th0, ECHO.fallbackDegs);
+    const nearCam = (d: number) => Math.abs(wrapAngle(th0 + (d * Math.PI) / 180 - cam));
+    const spots = pick(th0, [...ECHO.frontDegs].sort((a, b) => nearCam(a) - nearCam(b)));
     if (!spots) return;
     spots.forEach((at, k) => {
       const e = new MasterEcho(9_000_000 + this.id * 1000 + (this.echoSeq++ % 1000), this, at, target, k * ECHO.stagger, pl.id);
