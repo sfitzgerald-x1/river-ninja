@@ -30,7 +30,7 @@ import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, ta
 import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
-import { AMBUSH, BANDIT_KING, COMBAT, MOVE } from '../shared/tuning';
+import { AMBUSH, BANDIT_KING, COMBAT, MOVE, REWARD } from '../shared/tuning';
 import { BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
 import { addActor, admitId, clearContact, duplicateFound, eligibleOwner, GONE_BOX, KING_OF_SQUAD, purgeClaims, purgeEchoesOf, purgeStale, releaseId, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
 
@@ -267,6 +267,14 @@ export class BanditKing implements BossActor {
     opts: KingOptions = {},
   ) {
     this.spawn = spawn;
+    // TEST BUILDS ONLY (`?bosshp=N`, a practice run): EnemySpawn.debugHp is his starting AND max health; everything
+    // expressed as a share of his health (phases, enrage) follows the max. Absent: nothing changes. (Typed through a
+    // cast until the contract field is on main.)
+    const debugHp = (spawn as EnemySpawn & { debugHp?: number }).debugHp;
+    if (typeof debugHp === 'number' && debugHp > 0) {
+      this.health.max = debugHp;
+      this.health.hp = debugHp;
+    }
     this.id = spawn.id;
     this.groupId = spawn.groupId;
     this.pos = { ...spawn.pos };
@@ -299,6 +307,37 @@ export class BanditKing implements BossActor {
    * successor's. He installs no bus handler and wraps nothing on another object, so there is nothing else to remove.
    * His henchmen are retired by the game one by one (each releases its own claims).
    */
+  /** K-FINISH: a boss is never finishable (combat's finisher prompt reads this). */
+  finishable(): boolean {
+    return false;
+  }
+  /**
+   * K-FINISH — THE BLEEDING BOSS (REWARD.boss): each time he drops below a threshold (2/3, 1/3 of his health) he holds
+   * one more ink bead, kept until taken; a reset fight starts with none.
+   */
+  private beadsEarned = 0;
+  private beadsTaken = 0;
+  private syncBeads(): void {
+    const frac = this.health.max > 0 ? this.health.hp / this.health.max : 1;
+    let n = 0;
+    for (const t of REWARD.boss.thresholds) if (frac < t - 1e-9) n++;
+    this.beadsEarned = Math.max(this.beadsEarned, n);
+  }
+  /** Ink beads he holds now (CharacterView.inkBeads). */
+  inkBeads(): number {
+    return Math.max(0, this.beadsEarned - this.beadsTaken);
+  }
+  /**
+   * The player's sword hit landed: take one bead? True ONLY inside a BREAK THE PLAYER CAUSED — his wall stun or teeter
+   * (a baited charge) or a poise break — while he is alive and holds a bead. Never in his ordinary recoveries (flurry,
+   * charge, chop, throw) or anywhere else. Combat heals REWARD.boss.heal pips when it returns true.
+   */
+  takeInkBead(): boolean {
+    if (!this.alive() || this.inkBeads() <= 0) return false;
+    if (this.state !== 'stun' && this.state !== 'stagger') return false;
+    this.beadsTaken++;
+    return true;
+  }
   /** K-SLEEP.1 — RestingActor.atRest (shared rest.ts): the King never sleeps, so he never lets a group sleep. */
   atRest(): boolean {
     return false;
@@ -423,6 +462,9 @@ export class BanditKing implements BossActor {
     // K-RESUME.1: the player lies dead — he is resetting his camp (full health): a late hit (a shuriken already in
     // flight) is cut like a chip throw (shared delivery emits `deflect`): no damage, no engagement, no alert
     if (!ctx.player || !ctx.player.alive()) return { applied: false, damage: 0, killed: false };
+    // K-FINISH: a boss is NEVER finishable — a 'finisher' lands as an ordinary light hit (a non-heavy 'swipe') with its
+    // own stated damage, through his normal path; never `executed`
+    if ((hit.kind as string) === 'finisher') hit = { ...hit, kind: 'swipe', heavy: false };
     const p = ctx.player;
     const fromPlayer = !!p && p.id === hit.attackerId;
     // CHIP FROM COVER (K8a.4): once armed — and while a chip-timeout reset is latched (K8a.5) — thrown projectiles are cut
@@ -455,6 +497,7 @@ export class BanditKing implements BossActor {
     const big = poiseOf(hit) >= K.armourBreakPoise || hit.kind === 'drop';
     const openMul = this.state === 'stun' ? this.stunMul : this.isOpen() || big || dmgMul > 1 ? 1 : armourMul(hit, K.guardedTakenMul);
     const r = this.health.damage(raw * armourMul(hit, K.damageTakenMul) * openMul * dmgMul);
+    this.syncBeads();
     // a thrown hit's push (a shuriken, the Fire bolt and its burst) never moves him: poise only
     if (!isThrownHit(hit)) {
       this.vel.x += hit.knockback.x * KING_AI.knockbackTakenMul;
@@ -545,6 +588,8 @@ export class BanditKing implements BossActor {
     ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId });
     this.abortAttack();
     this.health.reset();
+    this.beadsEarned = 0; // a reset fight bleeds afresh
+    this.beadsTaken = 0;
     this.poise = K.poise;
     this.poiseIdle = Infinity;
     this.phase = 1;
@@ -2043,7 +2088,9 @@ export class BanditKing implements BossActor {
 
   view(): CharacterView {
     const v = this.viewOf();
-    return this.inert ? { ...v, presence: 0, telegraph: undefined, telegraphCommitted: undefined } : v;
+    if (this.inert) return { ...v, presence: 0, telegraph: undefined, telegraphCommitted: undefined };
+    // K-FINISH (CharacterView.inkBeads / finishable: contract additions pending, typed through a cast until they land)
+    return Object.assign(v, { inkBeads: this.inkBeads(), finishable: false });
   }
   private viewOf(): CharacterView {
     // the velocity he actually EXECUTED this step (displacement / dt): a step-in shows its travel, a planted frame 0;

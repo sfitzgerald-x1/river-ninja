@@ -122,9 +122,11 @@ describe('the cast-break rule with the real player and the production kit', () =
     a.w.sim.events.on('throw', (ev) => {
       if (ev.ownerId === a.w.player.id && ev.kind === 'fireBolt') fired = true;
     });
+    // ONE press (a TAP): with the abilities-v2 kit Fire is hold-to-charge, so pressing on every step until the bolt
+    // leaves reads as a HOLD (a level-2 bolt whose release re-picks its target — her — and bursts on the post)
     for (let i = 0; i < 90 && a.seen.length === n0; i++) {
       if (act(a.w) === 'charge') g.actT = Math.min(g.actT as number, 0.2);
-      step(a.w, fired ? [] : ['ability2'], floor);
+      step(a.w, i === 0 ? ['ability2'] : [], floor);
     }
     const splash = a.seen.slice(n0);
     const countAfter = (g.shurikenHits as number) - s0;

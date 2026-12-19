@@ -1,7 +1,23 @@
 import type { CharacterView, HudView } from '../../core/contract';
 
 export type TouchHud = Pick<HudView, 'prompt' | 'lockOn' | 'paused' | 'dead' | 'abilities' | 'run' |
-  'shuriken' | 'boss' | 'player' | 'affordances' | 'throwTarget' | 'fireTarget'>;
+  'shuriken' | 'boss' | 'player' | 'affordances' | 'throwTarget' | 'fireTarget'> & { touchControls?: boolean };
+
+/** The touch layer updates the same view before InkHud. Neither viewport size nor pointer lock
+ *  identifies a touchscreen on a hybrid device; test the actual controls active this frame. */
+export function usesTouchControls(hud: TouchHud) { return hud.touchControls === true; }
+
+const bell = /shrine|bell/i, plunge = /plunge/i, assassinate = /assassinate/i;
+
+/** Translate the opportunity, never an embedded desktop binding. Finish needs combat's live cue. */
+export function tapPrompt({ prompt, affordances }: Pick<TouchHud, 'prompt' | 'affordances'>): string | null {
+  // Bells ring on approach. Only older or scripted views supply a prompt for them.
+  if (prompt && bell.test(prompt)) return 'Walk to the bell';
+  if (affordances?.includes('plunge') || (prompt && plunge.test(prompt))) return 'Tap — Plunge';
+  if (affordances?.includes('assassinate') || (prompt && assassinate.test(prompt))) return 'Tap — Assassinate';
+  if (affordances?.includes('finish')) return 'Tap — Finish';
+  return null;
+}
 
 type Contact = Pick<CharacterView, 'pos' | 'kind' | 'hp' | 'presence' | 'ninjaClass'>;
 type Lesson = 'heavy' | 'throw';
@@ -64,13 +80,12 @@ export class CombatHints {
       this.button.setAttribute('aria-label', `Throw shuriken, ${this.ammo} remaining`);
       this.button.setAttribute('aria-disabled', String(this.ammo === 0));
     }
-    if (this.prompt !== hud.prompt) {
-      this.prompt = hud.prompt;
-      const strike = !!this.prompt && /assassinate|plunge/i.test(this.prompt);
+    const prompt = tapPrompt(hud);
+    if (this.prompt !== prompt) {
+      this.prompt = prompt;
       this.hideLesson();
-      this.hint.classList.toggle('strike', strike);
-      this.hint.hidden = !strike;
-      if (strike) this.hint.textContent = 'Tap — Assassinate';
+      this.hint.classList.toggle('strike', !!prompt);
+      if (prompt) { this.hint.textContent = prompt; this.hint.hidden = false; }
     }
     if (this.prompt) return;
     if (this.lesson && (performance.now() >= this.until || (this.lesson === 'throw' && !this.ammo))) this.hideLesson();
@@ -81,7 +96,7 @@ export class CombatHints {
     this.lesson = next;
     this.until = performance.now() + 5000;
     this.hint.classList.toggle('heavy', next === 'heavy');
-    this.hint.textContent = next === 'heavy' ? 'Heavy' : 'Tap to throw (auto-aims)';
+    this.hint.textContent = next === 'heavy' ? 'Heavy' : 'Tap to throw (auto\u2011aims)';
     this.hint.hidden = false;
   }
 }

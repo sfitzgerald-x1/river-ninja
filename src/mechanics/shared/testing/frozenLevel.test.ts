@@ -95,4 +95,13 @@ describe('frozen test levels (cropLevel / freezeLevel / thawLevel)', () => {
     expect(w).toEqual([0, 0, 1, 1]);
     expect(thawLevel(freezeLevel(lvl)).terrain.paint).toEqual(t.paint);
   });
+  it('keeps a river whose points all lie outside the box but whose water reaches in (the ribbon, not the centre line, decides)', () => {
+    const src = { ...full, rivers: [{ points: [{ x: 0, y: box.max.z + 3 }, { x: 40, y: box.max.z + 3 }], widths: [10, 10], surfaceY: [1, 1], flow: 1 }] } as typeof full;
+    const mid = (box.min.x + box.max.x) / 2;
+    const lvl = cropLevel(src, { min: { x: mid - 5, z: box.min.z }, max: { x: mid + 5, z: box.max.z } }, { name: 'ribbon' });
+    // every point is 3 m north of the box, the ribbon is 5 m wide each side: its water covers the box's last 2 m
+    if (mid - 5 <= 40 && mid + 5 >= 0) expect(lvl.rivers.length).toBe(1);
+    const far = cropLevel({ ...src, rivers: [{ ...src.rivers[0], points: [{ x: 0, y: box.max.z + 30 }, { x: 40, y: box.max.z + 30 }] }] } as typeof full, box, { name: 'far' });
+    expect(far.rivers.length).toBe(0);
+  });
 });

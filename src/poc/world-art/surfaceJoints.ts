@@ -1,26 +1,17 @@
 import * as T from 'three';
 import type { Level, Solid } from '../../core/contract';
+import { box3, boxesOverlap } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
-import { Forms, rockJoints } from '../../render/world/forms';
+import { Forms, naturalRock, rockJoints } from '../../render/world/forms';
 import { SwingGate } from '../../render/world/gate';
 import { Village } from '../../render/world/village';
 import { journeyStudy } from './journey';
 import { inspect, type Surface } from './planes.mjs';
 
-// Pick overlapping caps BEFORE fitting so a broken or missing fit can't
-// silently remove its own test case. Solid ids vary with terrain seed.
-function cliffPair(solids:Solid[]) {
-  const cliffs=solids.filter(s=>s.tag==='cliff'&&s.shape==='cylinder');
-  for(const [i,s] of cliffs.entries()) {
-    const {min:a,max:b}=s.box;
-    for(let j=0;j<i;j++) {
-      const {min:c,max:d}=cliffs[j].box;
-      const span=Math.min(b.x-a.x,b.z-a.z)+Math.min(d.x-c.x,d.z-c.z);
-      if(b.y===d.y&&Math.hypot(a.x+b.x-c.x-d.x,a.z+b.z-c.z-d.z)<span) return [cliffs[j],s];
-    }
-  }
-  throw Error('Missing overlapping cliff caps');
-}
+// Re-cut levels have rectangular cliff blocks, not the old overlapping
+// discs. Keep the circular-cap regression independent of level generation.
+const cliffPair:Solid[]=[0,1.3].map((x,i)=>({id:922+i,tag:'cliff',material:'rock',shape:'cylinder',
+  box:box3(x-1,0,-1,x+1,2,1)}));
 
 /** CPU subset of surfaceSweep. Borrow the levels already built by the toll
  * and gate suites; no extra world builds, canvas, renderer or browser. */
@@ -34,7 +25,7 @@ export function jointConflicts(level:Level) {
   const ground=new Heightfield(level.terrain),forms=new Forms(!!level.backdrop.snow);
   const material=new T.ShaderMaterial();
   const fort=level.forts.find(f=>f.id===1)!;
-  forms.gateOpenings.push(fort.gate!);
+  for(const f of level.forts) if(f.gate) forms.gateOpenings.push(f.gate);
   forms.tollJambs(fort.gate!);
   add('jambs',forms.geometry());
   const gate=new SwingGate(fort.gate!,fort,material);
@@ -44,11 +35,28 @@ export function jointConflicts(level:Level) {
     add(`gate#${i}`,leaf.geometry.applyMatrix4(leaf.matrix));
   }
 
-  // Include the whole A1 camp (101) and toll bridge (2001), not just the
-  // planks: inspect must see contacts across independently emitted meshes.
-  const pair=cliffPair(level.solids),fitted=rockJoints(level.solids);
+  const caps=new Forms(),seated=rockJoints(cliffPair);
+  for(const s of cliffPair) {
+    caps.solid(seated.get(s)??s);
+    add(`disc#${s.id}`,caps.geometry());
+  }
+  // Check the actual cliffs and bank stones too. Include every bridge:
+  // plank lengths depend on seeded solid IDs. Keep the entire A1 camp
+  // (101) and toll crossing (2001) for contacts across separate meshes.
+  const fitted=rockJoints(level.solids);
+  // A post can clear the solid and still coincide with a drawn rail or
+  // the underside of a plaster base. Include both owners, not just the
+  // camp's timber posts. Check that each kind still has a real joint.
+  const posts=level.solids.filter(s=>s.tag==='wall-post');
+  for(const tag of ['shrine-wall','temple-wall']) {
+    if(!level.solids.some(w=>w.tag===tag && posts.some(p=>p.group===w.group && boxesOverlap(w.box,p.box))))
+      throw Error(`Missing ${tag} post joint`);
+  }
+  if(!level.solids.some(naturalRock)) throw Error('Missing bank rocks');
   for(const s of level.solids) {
-    if(!pair.includes(s)&&s.group!==101&&s.group!==2001&&s.tag!=='gatehouse-roof'&&s.tag!=='gatehouse') continue;
+    if(!naturalRock(s)&&s.tag!=='cliff'&&s.tag!=='bridge'&&s.group!==101&&s.group!==2001&&
+      s.tag!=='gatehouse-roof'&&s.tag!=='gatehouse'&&s.tag!=='wall-post'&&
+      s.tag!=='shrine-wall'&&s.tag!=='temple-wall') continue;
     forms.solid(fitted.get(s)??s,ground);
     add(`${s.tag}#${s.id}`,forms.geometry());
   }
@@ -66,7 +74,7 @@ export function jointConflicts(level:Level) {
       add(`${mesh.name}#${i}`,mesh.geometry.clone().applyMatrix4(matrix));
     }
   }
-  for(const prefix of ['gate#','bridge#','beam#','palisade#','wall-post#','gatehouse-roof#','village-facades-','village-tiles#']) {
+  for(const prefix of ['cliff#','gate#','bridge#','beam#','palisade#','wall-post#','gatehouse-roof#','village-facades-','village-tiles#']) {
     if(!pieces.some(p=>p.name.startsWith(prefix))) throw Error(`Missing joint fixture: ${prefix}`);
   }
   if(pieces.filter(p=>p.name.startsWith('crate#')&&p.box.max.y-p.box.min.y>3).length<2)

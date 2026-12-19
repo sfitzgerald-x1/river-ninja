@@ -276,7 +276,9 @@ export function lanternCourt(b: LevelBuilder): Fort {
   w(rectXZ(P.x0, P.z0 + 0.5, P.x0 + 0.5, P.z1));
   w(rectXZ(P.x1 - 0.5, P.z0 + 0.5, P.x1, 18));
   // the vermilion pavilion closes the north-west: its body runs 12.6 m up (the drawn roof sits on it; nothing reaches it)
-  b.grounded(rectXZ(-37, 30, -15, 41.5), y + 12.6, 'wood', { tag: 'crimson-pavilion', group: g });
+  // the pavilion: 15.1 m — a CAP nothing stands on or grabs (the last containment review's tightest line: 0.26 m on seed 3
+  // by the air arc, 1.79 m by the lip rule from the plinth decks 19.5 m off; now ≥ 4.29 m by the lip rule)
+  b.grounded(rectXZ(-37, 30, -15, 41.5), y + 15.1, 'wood', { tag: 'crimson-pavilion', group: g });
   // two kick pairs of lantern plinths (stone decks 4.2 m, 2.5 × 3.5 m tops, 3 m apart)
   deck(b, rectXZ(-35.5, 8, -33, 11.5), y, 'stone', 'plinth', g, decks);
   deck(b, rectXZ(-30, 8, -27.5, 11.5), y, 'stone', 'plinth', g, decks);
@@ -344,8 +346,10 @@ export function sunkenShrine(b: LevelBuilder): Fort {
   w(rectXZ(P.x0, 131, P.x0 + 0.6, 135), 2.4);
   w(rectXZ(P.x1 - 0.6, P.z0 + 0.6, P.x1, 126));
   w(rectXZ(P.x1 - 0.6, 129, P.x1, 136));
-  // the ruined shrine: its stone base (0.6 m; the broken hall above it is drawn, not walked)
-  b.grounded(rectXZ(31.5, 121, 38.5, 133), y + 0.6, 'stone', { tag: 'ronin-shrine', group: g });
+  // the ruined shrine's stone base: a 0.6 m PLINTH (cover in the Ronin's fight). It was tagged 'ronin-shrine', which the
+  // renderer draws as a hall with its roof at the solid's top — a roof lying on the ground (the user: "a weird house that
+  // is just a roof on the ground"); a plinth it is (the same box: the tuned fight floor does not change)
+  b.grounded(rectXZ(31.5, 121, 38.5, 133), y + 0.6, 'stone', { tag: 'plinth', group: g });
   // the collapsed hall's standing wall stubs: two decks 4.2 m (2 m thick), faces 3 m apart — a kick pair
   deck(b, rectXZ(49, 128.6, 56, 130.6), y, 'stone', 'temple-wall', g, decks);
   deck(b, rectXZ(49, 133.6, 56, 135.6), y, 'stone', 'temple-wall', g, decks);
@@ -396,6 +400,9 @@ export function sunkenShrine(b: LevelBuilder): Fort {
   return fortRecord(b, 3, "The Hollow Ronin's sunken shrine", court, y, [gate, box3(31, y, 148.4, 61, y + 3, 149)], boss.id, gate, [box3(30, y - 1, 117, 62, y + DECK_H + 1, 149)], seal ? [seal] : [], { x: 46.5, z: 144.5 });
 }
 
+/** The temple cliff's group: a sheer DRESSED-STONE face with its one vine strand — a built face, not a boulder (material
+ *  'stone': the round-rock pass would split it into cylinders and nudge its skin off the vine). */
+export const TEMPLE_CLIFF_GROUP = 1206;
 export function hilltopTemple(b: LevelBuilder): Fort {
   const S = stop('A4');
   const y = S.y;
@@ -403,7 +410,7 @@ export function hilltopTemple(b: LevelBuilder): Fort {
   // --- the temple gate (sanmon) on the plaza, the great stair's head
   templeGate(b, 40, 212, 0, 1);
   // --- the cliff between the plaza and the court's cliff-top annex: sheer rock with ONE vine strand on its plaza face
-  vinedBlock(b, rectXZ(30, 216, 34, 226), y, 'rock', { tag: 'cliff' }, [{ side: '+x', a0: 220.8, a1: 221.2 }]);
+  vinedBlock(b, rectXZ(30, 216, 34, 226), y, 'stone', { tag: 'cliff', group: TEMPLE_CLIFF_GROUP }, [{ side: '+x', a0: 220.8, a1: 221.2 }]);
   // --- the court: tile-capped walls (3 m), the stair arrives through the east side at z 227.5 … 232.5
   const C = { x0: -22, z0: 216, x1: 22, z1: 244 };
   wall(b, rectXZ(C.x0, C.z0, C.x1, C.z0 + 0.6), 3, 'stone', { tag: 'temple-wall', group: g });
@@ -432,7 +439,7 @@ export function hilltopTemple(b: LevelBuilder): Fort {
   // each row and across (wide enough for the Shogun to stand on: no player-only perch)
   for (const xc of [-10.5, 10.5]) {
     for (const zc of [250, 255, 260, 265]) b.grounded(rectXZ(xc - 0.6, zc - 0.6, xc + 0.6, zc + 0.6), y + H, 'wood', { tag: 'temple-pillar', group: g });
-    b.solid(box3(xc - 1, y + 4.5, 249.4, xc + 1, y + 5, 265.6), 'wood', { tag: 'temple-beam', group: g });
+    b.solid(box3(xc - 1, y + 4.5, 249.45, xc + 1, y + 5, 265.55), 'wood', { tag: 'temple-beam', group: g }); // (ends 5 cm inside the end pillars' outer faces: not coplanar)
   }
   b.solid(box3(-9.5, y + 4.5, 256.5, 9.5, y + 5, 258.5), 'wood', { tag: 'temple-beam', group: g });
   for (const [fx, fz] of [

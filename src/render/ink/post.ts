@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { PostProcessor } from '../../core/contract';
 import { paperGrain } from './brush';
+import { gorgeBanks, nibTargets } from './nib';
 import { GHOST_LAYER, sceneSight } from './sight';
 
 const FRONT_LAYER=28;
@@ -12,6 +13,8 @@ const composite = `
   uniform sampler2D pigment, depthMap, paper, ghost, ghostDepth, foreground;
   uniform bool hasGhost, hasFront;
   uniform vec2 pixel, planes, span;
+  uniform vec4 gorge;
+  uniform mat4 eyeToWorld;
   varying vec2 st;
   float distanceAt(vec2 uv) {
     float z = texture2D(depthMap,uv).x;
@@ -63,6 +66,22 @@ const composite = `
     // foremost tap on both sides of a silhouette: a character in front of
     // a chipped rock still gets its full outline. Reuse the bleed samples.
     float nib=z<=front ? mid.a : front==l ? left.a : front==r ? right.a : front==b ? down.a : up.a;
+    // Either side of a skyline can own the centre tap. Only release the
+    // broken bank stroke against sky or a much more distant backdrop, never
+    // between neighbouring folds (e.g. 15.61 m against 18.67 m).
+    float back=max(z,max(max(l,r),max(t,b)));
+    float nearTap=min(z,front);
+    if(gorge.z>0. && nib<1. && back>nearTap+8.) {
+      vec2 uv=st+(z<=front ? vec2(0.) : front==l ? -x : front==r ? x : front==b ? -y : y);
+      vec3 ray=vec3((uv-.5)*span,-1.);
+      vec3 bank=(eyeToWorld*vec4(ray*nearTap,1.)).xyz;
+      float margin=length(bank.xz-gorge.xy)-gorge.z;
+      // Leave the fanned-out sheet and the crest's wet brush marks alone.
+      float land=smoothstep(1.55,1.85,margin)*(1.-smoothstep(11.,12.,margin));
+      land*=smoothstep(.04,.075,abs(bank.y-gorge.w));
+      float sky=max(smoothstep(.95,.99,back/planes.y),smoothstep(8.,20.,back-nearTap));
+      nib=mix(nib,1.,land*sky);
+    }
     line*=nib;
     color=mix(color,vec3(.001,.002,.003),line);
     float haze=smoothstep(29.,165.,z)*(1.-smoothstep(.84,1.,z/planes.y));
@@ -127,6 +146,7 @@ export class InkPost implements PostProcessor {
       pigment: { value: this.target.texture }, depthMap: { value: this.target.depthTexture },
       ghost:{ value:this.ghost.texture }, ghostDepth:{ value:this.ghost.depthTexture }, hasGhost:{ value:false },
       foreground:{value:this.foreground.texture},hasFront:{value:false},
+      gorge:{value:new T.Vector4()}, eyeToWorld:{value:new T.Matrix4()},
       paper: { value: this.paper }, pixel: { value: new T.Vector2() },
       planes: { value: new T.Vector2() }, span: { value: new T.Vector2() },
     },
@@ -135,6 +155,7 @@ export class InkPost implements PostProcessor {
   }));
 
   constructor() {
+    nibTargets.add(this.target);
     this.paper.wrapS = this.paper.wrapT = T.RepeatWrapping;
     this.screen.add(this.quad);
   }
@@ -171,6 +192,11 @@ export class InkPost implements PostProcessor {
       if(sight?.active) sight.pass.value=1;
       renderer.setRenderTarget(this.target);
       renderer.render(scene, camera);
+      const bank=gorgeBanks.get(scene);
+      if(bank) {
+        u.gorge.value.set(bank.foot.x,bank.foot.z,bank.halfWidth,bank.lip.y);
+        u.eyeToWorld.value.copy(camera.matrixWorld);
+      } else u.gorge.value.z=0;
       if(sight?.active) {
         // The over operation needs normal alpha and the ghost depth test.
         // Layers replay whole objects: matching the single material excludes
@@ -220,6 +246,7 @@ export class InkPost implements PostProcessor {
   }
 
   dispose() {
+    nibTargets.delete(this.target);
     this.resolved?.dispose(); this.blit.material.dispose();
     this.foreground.dispose();this.mask.material.dispose();
     this.ghost.dispose(); this.target.dispose(); this.paper.dispose(); this.quad.geometry.dispose(); this.quad.material.dispose();

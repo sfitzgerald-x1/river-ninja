@@ -26,10 +26,12 @@ it('untouched duplicate takes over if the original dies before its first update 
  expect(second.alive()).toBe(true);expect(owner).toBe(true);expect(hc(w)).toBe(before+4);
 });
 it('two physics worlds using the same spawn id remain isolated during retirement and fallback',()=>{
+ // the handler baseline of an EMPTY arena (the player's kit; the abilities-v2 kit adds one) + the archer's own 4
+ const e0=arena([],FAR);e0.step();const base=hc(e0);
  const x=arena([spawn()],FAR),y=arena([spawn()],FAR);x.step();y.step();const old=x.archers[0],other=y.archers[0];const sq=a(other).squad;
  x.sim.actors=x.sim.actors.filter(e=>e!==old);const fresh=factory(spawn(),x.sim.level,{shuriken:x.kit.shuriken}) as ArcherActor;x.sim.add(fresh);fresh.notice(x.ctx(),at(3,0,3),'group');fresh.update(x.ctx());
- expect(old.isRetired()).toBe(true);expect(other.isRetired()).toBe(false);expect(sq.members.get(other.id)).toBe(other);expect(other.awareness()).toBe('unaware');expect(hc(y)).toBe(9);
- fresh.retire(x.ctx());for(let i=0;i<600;i++)y.step();expect(other.alive()).toBe(true);expect(hc(y)).toBe(9);expect(sq.members.get(other.id)).toBe(other);
+ expect(old.isRetired()).toBe(true);expect(other.isRetired()).toBe(false);expect(sq.members.get(other.id)).toBe(other);expect(other.awareness()).toBe('unaware');expect(hc(y)).toBe(base+4);
+ fresh.retire(x.ctx());for(let i=0;i<600;i++)y.step();expect(other.alive()).toBe(true);expect(hc(y)).toBe(base+4);expect(sq.members.get(other.id)).toBe(other);
  console.log('WORLD ISOLATION',JSON.stringify({xHandlers:hc(x),yHandlers:hc(y),otherAlive:other.alive(),otherAwareness:other.awareness()}));
 });
 for(const event of ['playerDied','playerRespawn'] as const)it(`never touched archer is unaware and harmless when ${event} happens before its first update`,()=>{

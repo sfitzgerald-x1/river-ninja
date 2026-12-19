@@ -12,7 +12,7 @@ import { deliverHit, makeHit } from '../../shared/damage';
 import { fireField } from '../../shared/fire';
 import { ABILITY, AMBUSH, SHOGUN_MASTER as M } from '../../shared/tuning';
 import { MASTER_AI, MH, MR, type ShogunMaster } from './master';
-import { at, engage, HALL, MASTER_ID, masterSpawn, PILLARS, setup, setupReal, solid, templeHall, type World } from './testkit';
+import { at, engage, pastEngageBeat, HALL, MASTER_ID, masterSpawn, PILLARS, setup, setupReal, solid, templeHall, type World } from './testkit';
 
 const MEASURE = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE === '1';
 const DT = FIXED_DT;
@@ -102,6 +102,7 @@ describe('the chain: tells, cuts, the delayed third', () => {
 describe('the counter', () => {
   it(`two light hits within ${M.counter.within} s → a ${M.counter.sidestep} s sidestep with i-frames to the flank, a ${M.counter.telegraph} s tell, a ${M.counter.damage}-pip cut`, () => {
     const w = engaged(at(0, 0, 4.6));
+    pastEngageBeat(w); // (SHOGUN-PRESENCE B: the engage beat starts nothing; the counter after it)
     const m = w.master;
     w.run(0.2);
     hit(w, { damage: 8 });
@@ -472,16 +473,19 @@ describe('the player\'s abilities (stand-ins)', () => {
     w.step();
     expect(m.debug().state).not.toBe('dodge');
   });
-  it('PHASE: lost, not gone — one rush at the last known position, then he holds the centre; the shadow strike lands but never staggers', () => {
-    const w = engaged(at(6, 0, -6));
+  it('PHASE: lost, not gone — one rush at the last known position, then he HUNTS round it (fire rings / blind chains); the shadow strike lands but never staggers', () => {
+    // (SHOGUN-PRESENCE B: he holds his ground through the engage beat, where on main he closed in during the 0.6 s
+    // cooldown — so the player starts within a rush of him, 8.9 m, and phases as the beat ends)
+    const w = engaged(at(4, 0, -2));
+    pastEngageBeat(w);
     const m = w.master;
-    w.run(0.5);
     (w.player as unknown as { stealth: () => object }).stealth = () => ({ sneaking: false, hidden: true, untargetable: true, phased: true, noiseRadius: 0 });
     const t0 = w.sim.time;
     w.run(5);
     expect(w.events('bossDisengaged').length).toBe(0);
-    expect(w.events('enemyTelegraph', (p) => p.enemyId === MASTER_ID && p.kind === 'rush').filter((e) => e.time > t0).length).toBe(1);
-    expect(distXZ(m.pos, at(0, 0, 0))).toBeLessThan(1.5);
+    expect(w.events('enemyTelegraph', (p) => p.enemyId === MASTER_ID && p.kind === 'rush').filter((e) => e.time >= t0 - 1e-9).length).toBe(1); // (inclusive: the rush may start on the first tick)
+    // (the blind master) the hunt: a fire ring or a blind chain after the rush, never a disengage
+    expect(w.events('enemyTelegraph', (p) => p.enemyId === MASTER_ID && (p.kind === 'fire' || p.kind === 'slash')).filter((e) => e.time > t0).length).toBeGreaterThan(0);
     (w.player as unknown as { stealth: () => object }).stealth = () => ({ sneaking: false, hidden: false, noiseRadius: 6 });
     m.poise = 5;
     w.step();

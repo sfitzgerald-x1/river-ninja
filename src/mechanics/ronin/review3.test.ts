@@ -10,7 +10,7 @@ import { squadFor } from '../enemies';
 import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { RONIN } from '../shared/tuning';
-import { H, R, RONIN_AI, type HollowRonin } from './ronin';
+import { H, R, RONIN_AI, RONIN_HP, type HollowRonin } from './ronin';
 import { at, engage, graveyard, GROUP, RONIN_ID, roninSpawns, setup, setupReal, solid, type World } from './testkit';
 
 const steps = (s: number) => Math.round(s / FIXED_DT);
@@ -166,7 +166,7 @@ describe('S1 / S2', () => {
       w.run(0.5);
     }
     expect(dealt).toBe(0);
-    expect(w.ronin.hp()).toBe(RONIN.hp - first.damage);
+    expect(w.ronin.hp()).toBe(RONIN_HP - first.damage);
     void RONIN_ID;
   });
 });
