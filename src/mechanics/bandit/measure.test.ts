@@ -170,4 +170,11 @@ describe('ARENA 1 (open camp) bench rows', () => {
     console.log(`[arena1] ` + line('percher', Array.from({ length: 20 }, (_, s) => fight('percher', s + 1, { camp: 'ascent', maxTime: 90 }))));
     console.log(`[arena1] ` + line('gateroad', Array.from({ length: 40 }, (_, s) => fight('gateroad', s + 1, { camp: 'ascent', maxTime: 180 }))));
   }, 14_400_000);
+  // the KITER with no clock (the lead's ruling: a 180 s row that times out does not settle him): capped at 600 s
+  it.runIf(MEASURE && ROW === 'arena1' && part === 'kiter')('the kiter with no clock (600 s cap)', () => {
+    const rs = Array.from({ length: 20 }, (_, s) => fight('kiter', s + 1, { camp: 'ascent', maxTime: 600 }));
+    const kb: Record<string, number> = {};
+    for (const r of rs) if (r.deathBy) kb[r.deathBy.src] = (kb[r.deathBy.src] ?? 0) + 1;
+    console.log(`[arena1] ` + line('kiter-600', rs) + `; median pips lost (all) ${med(rs.map((r) => r.pipsLost))}; killing blows ${JSON.stringify(kb)}`);
+  }, 14_400_000);
 });
