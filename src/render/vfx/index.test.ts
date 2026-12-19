@@ -1853,12 +1853,95 @@ describe('Dragon Empress release', () => {
 describe('the Shogun (final master)', () => {
   const engage = (bus: EventBus<GameEvents>) => bus.emit('bossEngaged', { enemyId: 2, boss: 'shogun', name: 'The Shogun', fortId: 4 });
   const master = (extra: Partial<CharacterView> = {}) => ({ ...windup('shogun'), boss: 'shogun', anim: 'idle', pos: v3(0, 0, -5), height: 1.9, ...extra } as CharacterView);
-  it('cuts a black stroke with a thin gold-leaf edge on the arc of his real cut', () => {
+  const swipe = { ownerId: 2, pos: v3(0, 1, -5), dir: v3(0, 0, 1), planeNormal: up, radius: 2.6, arc: 2.44, comboIndex: 0, air: false };
+  function rigged() {
+    const h = harness(), { scene, vfx, bus } = h;
+    const blade = scene.userData.masterBlade = {
+      id: 2, time: 0, grip: new T.Vector3(0, 1, -4.5), tip: new T.Vector3(0, 1, -3.4), inkTip: new T.Vector3(0, 1, -3),
+    };
+    const view = master({ anim: 'attack', height: 2.5 });
+    vfx.attach(bus, () => blade.time);
+    const frame = (t: number) => { blade.time = t; vfx.update(1 / 60, [view], t); };
+    frame(0);
+    const mesh = scene.getObjectByName('Shogun tip trail') as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+    return { ...h, blade, frame, mesh, view };
+  }
+  it('draws the displayed tip path, not a filled arc, and freezes its contact spark through hit-stop', () => {
+    const { frame, blade, mesh, bus, ribbons, camera } = rigged();
+    expect(mesh.visible).toBe(false);
+    const start = blade.inkTip.clone();
+    blade.inkTip.x = 0.5; frame(1 / 30);
+    blade.inkTip.x = 1; blade.time = 2 / 30;
+    bus.emit('swipe', swipe); frame(blade.time);
+    expect(ribbons.count).toBe(0); expect(mesh.visible).toBe(true);
+    expect(mesh.material.transparent).toBe(true); expect(mesh.material.depthWrite).toBe(false);
+    const { geometry, material: { uniforms } } = mesh;
+    const point = (i: number) => new T.Vector3().fromBufferAttribute(geometry.attributes.position, i);
+    const midpoint = (i: number) => point(i).lerp(point(i + 1), 0.5);
+    expect(geometry.drawRange.count).toBe(18); // a spark + two segments
+    expect(midpoint(4).distanceTo(blade.inkTip)).toBeLessThan(1e-5);
+    expect(midpoint(8).distanceTo(start)).toBeLessThan(1e-5); // borrowed vector has since moved
+    expect(point(4).distanceTo(point(5))).toBeLessThan(point(6).distanceTo(point(7)));
+    expect(uniforms.strength.value).toBeLessThan(0.75);
+    const contact = point(0).lerp(point(3), 0.5);
+    expect(contact.distanceTo(blade.inkTip)).toBeLessThan(1e-5);
+    camera.position.x = 1; frame(blade.time); // even the blade exclusion must track the live camera
+    expect(uniforms.grip.value.x).toBe(-1); expect(uniforms.tip.value.x).toBe(-1);
+    expect(uniforms.spark.value).toBe(1); expect(geometry.drawRange.count).toBe(18);
+    blade.inkTip.x = 1.2; frame(0.1);
+    expect(point(0).lerp(point(3), 0.5).distanceTo(contact)).toBeLessThan(1e-5);
+    expect(uniforms.spark.value).toBeLessThan(1); frame(0.15);
+    expect(uniforms.spark.value).toBe(0); expect(uniforms.strength.value).toBeGreaterThan(0);
+    frame(0.24); expect(mesh.visible).toBe(false);
+  });
+  it.each([1.8, 2.6])('bounds the entire trail and spark to the emitted %s m even when the rig moves', radius => {
+    const { frame, blade, mesh, bus } = rigged();
+    const centre = new T.Vector3().copy(swipe.pos);
+    bus.emit('swipe', { ...swipe, radius });
+    for (let i = 0; i < 10; i++) {
+      blade.inkTip.set(i * 0.25, 1 + i * 0.06, -5 + radius + 0.06); frame(i / 60);
+      const g = mesh.geometry, p = new T.Vector3();
+      expect(mesh.visible).toBe(true);
+      for (let k = 0; k < g.drawRange.count; k++) {
+        const d = p.fromBufferAttribute(g.attributes.position, g.index!.getX(k)).distanceTo(centre);
+        expect(d).toBeLessThanOrEqual(radius);
+        if (k < 6) expect(d).toBeCloseTo(radius, 3);
+      }
+    }
+  });
+  it('breaks history on a teleport and drops a stale socket without substituting an arc', () => {
+    const { frame, blade, mesh, bus, ribbons, vfx, view } = rigged();
+    blade.inkTip.x = -3; bus.emit('swipe', swipe); frame(0.02);
+    expect(mesh.geometry.drawRange.count).toBe(6); // spark only; no streak from the last position
+    vfx.update(0.02, [view], 0.04); // Characters did not publish this frame
+    expect(mesh.visible).toBe(false); expect(ribbons.count).toBe(0);
+    frame(0.06); expect(mesh.visible).toBe(false);
+  });
+  it('identifies a cut on the first snapshot and clears it on a kill before the next pose', () => {
+    const { mesh, bus, vfx, frame, ribbons } = rigged();
+    vfx.attach(bus); // clear cached views like a level change
+    bus.emit('swipe', swipe); frame(0.02);
+    expect(mesh.visible).toBe(true); expect(ribbons.count).toBe(0);
+    bus.emit('hit', { attackerId: 1, targetId: 2, pos, damage: 1, kind: 'swipe', dir: up, killed: true, heavy: false });
+    expect(mesh.visible).toBe(false); frame(0.04); expect(mesh.visible).toBe(false);
+  });
+  it('leaves another owner’s swipe alone and releases the master mesh on disposal', () => {
+    const { frame, mesh, bus, ribbons, vfx, scene } = rigged();
+    bus.emit('swipe', swipe); bus.emit('swipe', { ...swipe, ownerId: 1 }); frame(0.02);
+    expect(mesh.visible).toBe(true); expect(ribbons.count).toBe(4);
+    bus.emit('bossDefeated', { enemyId: 2, fortId: 4 }); frame(0.04);
+    expect(mesh.visible).toBe(false); expect(ribbons.count).toBe(4);
+    vfx.dispose(); expect(scene.children).toHaveLength(0);
+  });
+  it('keeps a thin, translucent black and gold edge for hosts without a blade socket', () => {
     const { bus, vfx, ribbons } = harness(); engage(bus);
     vfx.update(0, [master()], 0);
     bus.emit('swipe', { ownerId: 2, pos: v3(0, 1, -5), dir: v3(0, 0, 1), planeNormal: v3(0, 1, 0), radius: 2.6, arc: 2.44, comboIndex: 0 } as GameEvents['swipe']);
     vfx.update(0.05, [master()], 0.05);
     const params = ribbons.geometry.getAttribute('params'), c = new T.Color(), m = new T.Matrix4();
+    expect(ribbons.count).toBe(2);
+    expect(params.getX(0)).toBeLessThan(0.5); expect(params.getX(1)).toBeLessThan(0.5);
+    expect(params.getW(0)).toBeGreaterThan(0); expect(params.getW(0)).toBeLessThan(0.05);
     ribbons.getColorAt(0, c); expect(c.getHexString()).toBe('0d0e12'); // the body: black ink
     const gold: { width: number; radius: number }[] = [];
     for (let i = 0; i < ribbons.count; i++) {
