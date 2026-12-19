@@ -330,6 +330,8 @@ export function riverWidthAt(layout: AscentLayout, z: number, x?: number): numbe
     if (FORT_GATE_BANDS.some((g) => z >= g.z0 && z <= g.z1) && x > FORT_GATE_EDGE) v = Math.min(v, 2 * (x - FORT_GATE_EDGE));
     return Math.max(2, v);
   }
+  // (leg 4's river on the journey: uneven banks — the width wanders 0.85…1.15 of its own over ≈ 25 m; the lead cd7d6861)
+  if (z >= 570 && z <= 890 && layout.paths.some((p) => p.id === 'gorge-far')) return w * (0.85 + 0.3 * (valueNoise(z / 25, 3.7, 7717) * 0.5 + 0.5));
   return w;
 }
 /** The fort's gate towers stand to x 18: the river's west edge beside them (m), and the z band it holds over. */
@@ -3350,6 +3352,8 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     return segNear(fx, fz, gx, gz, x, z).d < 6.5;
   });
   if (J) journeyFord(tc, info, J, [...reaches, pondRec]);
+  // (a bank that is NEARLY a drop becomes a clear one: no ambiguous lip left to a few centimetres of grading)
+  clearNearDrops(tc, info, reaches, falls);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('dry', tc);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('pondShore', tc);
   // THE JOURNEY'S FALLS' FACES (the lead's first-sight frame: a pale wedge of ground standing in front of the sheet):
@@ -5187,15 +5191,24 @@ export function sealGaps(level: Level, layout: AscentLayout, info: ReliefInfo): 
   const out: { arena: string; from: [number, number]; to: [number, number]; under?: number }[] = [];
   const R = 0.35;
   const st = 0.25;
-  // THE UNDERSIDE (the structures coder's journey A3): every BUILT seal (`Fort.seal`) reaches its ground — no point of the
+  // THE UNDERSIDE (the structures coder's journey A3): every BUILT seal (`Fort.seal`) and ward (`Fort.wards`) reaches its ground — no point of the
   // ground under it lies more than 0.5 m below its base, or a body slides under its edge
+  // (and every WARD slab: the lead a8a714e5 / af554602 — the underside rule for every seal and ward on every layout)
+  // (what stands under a slab fills its underside: the ground, any solid, a fort's shut gate — a ward over a doorway
+  // sits on its gatehouse and gate)
+  const fills: Box3[] = [...level.solids.map((so) => so.box), ...level.forts.flatMap((f) => (f.gate ? [f.gate] : []))];
   for (const f of level.forts)
-    for (const sb of f.seal ?? []) {
+    for (const sb of [...(f.seal ?? []), ...(f.wards ?? [])]) {
+      const under = fills.filter((b) => b !== sb && b.max.x > sb.min.x && b.min.x < sb.max.x && b.max.z > sb.min.z && b.min.z < sb.max.z && b.max.y <= sb.min.y + 0.05);
       let worst = 0;
       let at: [number, number] = [sb.min.x, sb.min.z];
       for (let x = sb.min.x; x <= sb.max.x + 1e-9; x += 0.25)
         for (let z = sb.min.z; z <= sb.max.z + 1e-9; z += 0.25) {
-          const gap = sb.min.y - hf.height(x, z);
+          let base = hf.height(x, z);
+          for (const b of under) if (x >= b.min.x && x <= b.max.x && z >= b.min.z && z <= b.max.z) base = Math.max(base, b.max.y);
+          const gap = sb.min.y - base;
+          // (only over walkable ground — a slab over a cliff face is no doorway: nobody walks under it)
+          if (base === hf.height(x, z) && hf.slopeDeg(x, z) > MAX_WALK_SLOPE_DEG) continue;
           if (gap > worst) {
             worst = gap;
             at = [+x.toFixed(2), +z.toFixed(2)];
@@ -8211,9 +8224,19 @@ export function clearGorgeDecor(b: LevelBuilder, layout: AscentLayout): number {
   const rs = gorgePlaySpace(layout);
   if (!rs.length) return 0;
   let n = 0;
+  // (leg 4's faces: beyond their bare 1.5 m the planting thins in, not a wall of canes — an item 1.5…6 m off a face
+  // stays with a chance rising 0 → 1, by a hash of its place; the lead cd7d6861)
+  const faces4 = layout.paths.some((p) => p.id === 'gorge-far') ? templeGorgeFaces().map((f) => f.box) : [];
+  const keep = (x: number, z: number) => {
+    let d = Infinity;
+    for (const B of faces4) d = Math.min(d, Math.hypot(Math.max(B.min.x - x, 0, x - B.max.x), Math.max(B.min.z - z, 0, z - B.max.z)));
+    if (d >= 6) return true;
+    const h = Math.abs(Math.sin(x * 127.1 + z * 311.7) * 43758.5453) % 1;
+    return h < (d - 1.5) / 4.5;
+  };
   for (let i = b.decor.length - 1; i >= 0; i--) {
     const d = b.decor[i];
-    if (rs.some((r) => d.pos.x >= r.x0 && d.pos.x <= r.x1 && d.pos.z >= r.z0 && d.pos.z <= r.z1)) {
+    if (rs.some((r) => d.pos.x >= r.x0 && d.pos.x <= r.x1 && d.pos.z >= r.z0 && d.pos.z <= r.z1) || (faces4.length && !keep(d.pos.x, d.pos.z))) {
       b.decor.splice(i, 1);
       n++;
     }
@@ -8916,6 +8939,43 @@ export function cutWallRoll(tc: TerrainComposer, info: ReliefInfo): number {
  * standing below that water's surface, comes up to it + 0.02 m (raise only). A fall's lip and face (within 3 m of the
  * lip, downstream of it) keep their drop. Returns the vertices raised.
  */
+/**
+ * A BANK THAT IS NEARLY A DROP BECOMES A CLEAR ONE (the water-run rule: within 2 m beyond the water the ground is a step,
+ * a ramp ≤ 25° or a clear drop ≥ 1 m — never in between). On the journey, a dry vertex within 2.2 m of a flowing reach's
+ * edge standing 0.55 … 1.15 m over its surface comes up to the surface + 1.15 (raise only; never on a path's floor, never
+ * by a fall).
+ * Upstream grading shifts banks by centimetres: a lip that was a drop by 0.02 m became ambiguous (journey seed 2,
+ * (77, 326.7), the lead cd7d6861's river bends). Returns the vertices raised.
+ */
+export function clearNearDrops(tc: TerrainComposer, info: ReliefInfo, reaches: readonly River[], falls: readonly { lip: { x: number; z: number }; foot: { x: number; z: number } }[]): number {
+  if (!journeyOf(info.layout)) return 0; // (the journey only: today's level and its pins stay as they are)
+  const ix = reaches.filter((r) => r.flow > 0).map((r) => new RiverIndex(r));
+  const H = tc.heights;
+  // (never on a declared flat: a stop's pad or annex (+ 1 m) — the pond camp's pad sits on its bank — or what the relief
+  // protects)
+  const flats = info.layout.stops.flatMap((q) => [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])]);
+  const prot = reliefProtect(info);
+  let n = 0;
+  tc.forEachIn(rectXZ(tc.originX, tc.originZ, tc.maxX, tc.maxZ), (i, x, z) => {
+    if (info.pathD[i] <= PATH_SHOULDER + 0.2) return;
+    if (flats.some((r) => x >= r.x0 - 1 && x <= r.x1 + 1 && z >= r.z0 - 1 && z <= r.z1 + 1) || prot(x, z)) return;
+    if (falls.some((f) => Math.hypot(f.lip.x - x, f.lip.z - z) < 6 || Math.hypot(f.foot.x - x, f.foot.z - z) < 6)) return;
+    for (const r of ix) {
+      const k = r.sample(x, z);
+      // (the vertex within 2.2 m beyond the edge carries the drop itself: at 1.15 m it puts ≥ 1.045 m under the rule's 2 m
+      // sample whatever lies between — the bilinear surface, not the vertex, is what the rule samples)
+      if (!k || k.dist <= k.halfWidth || k.dist > k.halfWidth + 2.2) continue;
+      const rise = H[i] - k.surfaceY;
+      if (rise >= 0.55 && rise < 1.15) {
+        H[i] = k.surfaceY + 1.15;
+        n++;
+      }
+      break;
+    }
+  });
+  return n;
+}
+
 export function dryEdges(tc: TerrainComposer, water: readonly River[], falls: readonly { lip: { x: number; y: number; z: number }; foot: { x: number; z: number }; dir: { x: number; z: number }; halfWidth: number }[], deepKeep: (x: number, z: number) => boolean = () => false): number {
   const H = tc.heights;
   const idx = water.map((w) => new RiverIndex(w));

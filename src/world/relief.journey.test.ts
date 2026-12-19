@@ -169,6 +169,18 @@ describe('the journey: leg 2', () => {
             expect(hidden / rays, 'the hill hidden from the village').toBeLessThanOrEqual(0.2);
             // and the 6.9 m river fall at z 704 beside the village (the approved plan), from the same eye: ≤ 25 % of the
             // sheet hidden (the lead 515cb539: 20 % is a knife edge — 5 / 25 on seeds 1–2, 6 / 25 on seed 3)
+            // leg 3's 9 m fall at z 402 is the waystation's setting (the lead af554602; it faces downstream — the hairpins
+            // see only its back): in view from the road's first sight of it on arrival, just south of the shelf, and from
+            // the waystation's east edge — ≤ 20 % of the sheet hidden from each
+            {
+              const f402 = (lv.falls ?? []).find((q) => Math.abs(q.lip.z - 402) < 3)!;
+              const hfW = new Heightfield(lv.terrain);
+              for (const [name, x, z] of [['the road south of the waystation (first sight)', 52, 368], ["the waystation's east edge", 62, 386]] as [string, number, number][]) {
+                const sh = sheetHidden(lv, [x, hfW.height(x, z) + 1.7, z], f402);
+                console.log(`JOURNEY seed ${seed} the fall at z 402 from ${name}: ${sh.hidden} / ${sh.total} hidden`);
+                expect(sh.hidden / sh.total, `the z 402 fall hidden from ${name}`).toBeLessThanOrEqual(0.2);
+              }
+            }
             {
               const f704 = (lv.falls ?? []).find((q) => Math.abs(q.lip.z - 704) < 3)!;
               const sh = sheetHidden(lv, [hv.eye.x, hv.eye.y, hv.eye.z], f704);

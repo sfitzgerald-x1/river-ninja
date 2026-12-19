@@ -333,7 +333,9 @@ export const LEG3_STREAM = { width: 3.5, points: [[6, 41.6, 342.5], [18, 41.3, 3
 const L4 = LEG4_JOURNEY;
 /** Leg 4's road (journey): south → north. */
 export const LEG4_ROAD: { id: string; name: string; width: number; stairs?: boolean; points: P3[] }[] = [
-  { id: 'snow-road', name: 'the snow road', width: 4, points: [[22, 68, 562], [12, 67.5, 578], [5, 67, 592], [4, 67, 600], [3, 66.6, 610], [1, 66.2, 617]] },
+  // (an avenue that wanders: ±3 m in plan, ±0.25 m in height between its fixed ends and the clearing — the lead
+  // cd7d6861: "a road and not a bench")
+  { id: 'snow-road', name: 'the snow road', width: 4, points: [[22, 68, 562], [14, 68.0, 570], [14.5, 67.2, 579], [6, 67.45, 587], [4.5, 67, 594], [5, 67, 604], [5.5, 66.75, 611], [1, 66.2, 617]] },
   { id: 'brook-bridge', name: 'the brook bridge', width: 3, points: [[1, 66.2, 617], [0.5, 66, 624], [0, 65.8, 631]] },
   { id: 'village-road', name: 'the village road', width: 4, points: [[0, 65.8, 631], [0, 64, 641], [8, 64, 650], [20, 63, 660], [26, 63, 670], [26, 63, 680]] },
   { id: 'climb-flight-1', name: 'the first flight', width: 3.6, stairs: true, points: [[26, 63, 680], [24, 65, 694]] },
@@ -362,7 +364,10 @@ export const LEG4_STOPS = [
 ] as const;
 /** Leg 4's river (journey), north → south, exclusive of the held 11.5 m fall's lip (80, 61.5, 537): ≈ 68.5 past the
  *  temple hill's east foot, a 6.9 m fall beside the climb, ≈ 61.6 past the village (its lower terrace the bank). */
-export const LEG4_RIVER: P3[] = [[84, 68.6, 889], [82, 68.55, 850], [80, 68.5, 800], [78, 68.5, 740], [76, 68.5, 704], [76, 61.6, 702.5], [75, 61.6, 680], [74, 61.58, 640], [75, 61.565, 621], [76, 61.55, 600], [78, 61.52, 570]];
+// (bends ±3–5 m on the same eleven points — the lead cd7d6861: "a canal" — x ≥ 78 beside the gorge and the court, the
+// fall at (76, 704) and the brook's junction (75, 61.565, 621) where they were; the count kept so no point downstream
+// changes its index)
+export const LEG4_RIVER: P3[] = [[84, 68.6, 889], [79, 68.55, 850], [85, 68.5, 800], [78, 68.5, 740], [76, 68.5, 704], [76, 61.6, 702.5], [72.5, 61.6, 680], [78, 61.58, 640], [75, 61.565, 621], [79.5, 61.55, 600], [78, 61.52, 570]];
 /** The shallow brook across the snow road (ice is World Art's look only): off the west valley side, under the brook
  *  bridge (a spring at x −14: off the valley side it stood over its own banks), a 1.9 m fall near its mouth, into the
  *  river at (75, 61.565, 621). */
@@ -479,7 +484,7 @@ export function ascentJourneyDraft(): AscentLayout & { journey: typeof LEG2_FEAT
     const pts = [...LEG4_RIVER.map((v) => [...v] as P3), ...rp.slice(lip)];
     const shift = LEG4_RIVER.length - lip;
     const keep = L.river.falls.filter((f) => f.at >= lip).map((f) => ({ ...f, at: f.at + shift }));
-    L.river = { ...L.river, points: pts, falls: [{ at: 4, drop: 6.9 }, ...keep] };
+    L.river = { ...L.river, points: pts, falls: [{ at: LEG4_RIVER.findIndex((v) => v[2] === 704), drop: 6.9 }, ...keep] };
   }
   return Object.assign(L, { journey: { ...LEG2_FEATURES, brooks: [LEG3_STREAM, LEG4_BROOK] } });
 }
