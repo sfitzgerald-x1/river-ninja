@@ -1,4 +1,4 @@
-import { ABILITY_ORDER, type AbilityId, type AbilityView, type GameEvents, type HudView, type RunResult, type RunView } from '../core/contract';
+import { ABILITY_ORDER, BOSS_NAMES, BOSS_ORDER, type AbilityId, type AbilityView, type GameEvents, type HudView, type RunResult, type RunView } from '../core/contract';
 import { PALETTE as P } from '../core/palette';
 import { clamp } from '../core/math';
 import { streak } from '../render/vfx/brush';
@@ -336,17 +336,32 @@ export function results(c: Ctx, w: number, h: number, run: RunView, age = Infini
   const deaths = score.deaths ?? run.deaths ?? (won ? 0 : undefined);
   const room = Math.max(1, h * 0.84 - (w < 460 ? 104 : 64));
   if (!won) return hint(c, w, h, fallen(c, w, h, room, { time: score.time, kills: score.kills, bosses: score.bosses, deaths }, age, best), touch);
-  const scale = Math.min(1.55, w / 385, room / 446);
+  // A chapter: a journey run that finished at the first closed arena, every boss before it beaten (fewer than all).
+  const chapter = !!run.result?.completed && score.bosses < BOSS_ORDER.length;
+  const scale = Math.min(1.55, w / 385, room / (chapter ? (w < 460 ? 512 : 486) : 446));
   c.save(); c.globalAlpha = 0.925; c.fillStyle = P.paper; c.fillRect(0, 0, w, h); c.globalAlpha = 1;
   c.textAlign = 'center'; c.save(); c.translate(w / 2, room / 2); c.scale(scale, scale);
   summit(c, 0, won ? -115 : -100, 1.05, won);
   if (!won) c.translate(0, 15);
-  c.fillStyle = P.ink; c.font = `italic bold 65px ${script}`;
-  c.fillText(won ? 'Victory' : 'Defeated', 0, 34);
+  c.fillStyle = P.ink; c.font = chapter ? `italic bold 52px ${script}` : `italic bold 65px ${script}`;
+  c.fillText(chapter ? 'To be continued' : won ? 'Victory' : 'Defeated', 0, 34, 360);
   pull(c, -146, 45, 306, 4, P.scarfRed);
   c.font = `bold 45px ${type}`; c.fillText(clock(score.time, true), 0, 102, 335);
   c.font = `bold 22px ${type}`;
   c.fillText(`${score.kills} ${score.kills === 1 ? 'kill' : 'kills'}   ·   ${score.bosses}/4 bosses defeated` + bestLabel(best), 0, 142, 350);
+  if (chapter) {
+    // Who waits behind the shut door, and that the climb goes on.
+    c.font = `italic bold 21px ${script}`; c.fillStyle = P.ink;
+    if (w < 460) {
+      // A phone: two lines rather than one squeezed one.
+      c.fillText(awaitsName(score.bosses), 0, 178, 360);
+      c.fillText(COMING, 0, 204, 360);
+      c.translate(0, 60);
+    } else {
+      c.fillText(awaits(score.bosses), 0, 178, 360);
+      c.translate(0, 34);
+    }
+  }
   if (won && deaths === 0) {
     // The flourish is earned: only a run that really never fell.
     c.font = `italic bold 24px ${script}`; c.fillStyle = P.enemyRedDark;
@@ -358,6 +373,18 @@ export function results(c: Ctx, w: number, h: number, run: RunView, age = Infini
   }
   c.restore(); c.restore();
   hint(c, w, h, 1, touch);
+}
+
+const COMING = 'the rest of the mountain is coming';
+const awaitsLabel: string[] = [], awaitsNameLabel: string[] = [];
+/** "The <next boss> awaits" (made once per boss). */
+function awaitsName(bosses: number) {
+  const next = BOSS_ORDER[Math.max(0, Math.min(BOSS_ORDER.length - 1, bosses))];
+  return (awaitsNameLabel[bosses] ??= `${BOSS_NAMES[next]} awaits —`);
+}
+/** "The <next boss> awaits — the rest of the mountain is coming" (made once per boss). */
+function awaits(bosses: number) {
+  return (awaitsLabel[bosses] ??= `${awaitsName(bosses)} ${COMING}`);
 }
 
 /** Below the share link, independent of the height of the printed score. */
