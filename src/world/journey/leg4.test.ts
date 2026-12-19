@@ -304,3 +304,50 @@ describe('the journey, leg 4: held spawns (the skeleton head: nothing spawned be
     expect(journeyProblems(lv2, base.structures, base.ctx, { held: true }).some((q) => q.includes(`no archer on ${tower.archerOn}`))).toBe(true);
   });
 });
+
+describe('the journey, leg 4: the frozen lake on the carved ground (the terrain coder 12f30654)', () => {
+  it("the sakura's trunk column stands inside the island's flat top", T, () => {
+    const L = base.structures.checks.lake!;
+    const t = base.level.decor.find((d) => d.tag === 'snow-sakura')!;
+    const col = base.level.solids.find((so) => so.tag === 'trunk' && Math.hypot((so.box.min.x + so.box.max.x) / 2 - t.pos.x, (so.box.min.z + so.box.max.z) / 2 - t.pos.z) < 0.01)!;
+    const rT = (col.box.max.x - col.box.min.x) / 2;
+    const off = Math.hypot(t.pos.x - L.island.x, t.pos.z - L.island.z);
+    console.log(`JOURNEY leg 4 lake: the trunk r ${rT.toFixed(2)} at ${off.toFixed(2)} m from the island's centre, the flat top r ${L.island.top}, the tree's foot at ${t.pos.y.toFixed(2)}`);
+    expect(off + rT).toBeLessThanOrEqual((L.island.top ?? 0) - 0.3);
+  });
+  for (const seed of [1, 2, 3])
+    it(`seed ${seed}: the real player walks from the garden onto the ice, up the south ramp onto the island's top and back — no step stops him, no slope slides him`, T, () => {
+      const C = seed === 1 ? base : composeLeg4(seed);
+      const L = C.structures.checks.lake!;
+      const I = L.island;
+      const sim = new Sim(structuredClone(C.level));
+      const startZ = Math.min(...L.outline.filter((q) => Math.abs(q[0] - I.x) < 6).map((q) => q[1])) - 3.5;
+      const p = createPlayer({ spawn: { x: I.x, y: sim.physics.groundHeight(I.x, startZ).y, z: startZ }, yaw: 0 });
+      sim.add(p);
+      for (let k = 0; k < 40; k++) sim.step(emptyInput(), FIXED_DT);
+      // (drift while standing, after the run's stopping run-out of ≈ 0.45 m has settled: a slope would keep sliding him)
+      const hold = (s: number) => {
+        for (let k = 0; k < Math.round(0.6 / FIXED_DT); k++) sim.step(emptyInput(), FIXED_DT);
+        const a = { ...p.pos };
+        for (let k = 0; k < Math.round(s / FIXED_DT); k++) sim.step(emptyInput(), FIXED_DT);
+        return Math.hypot(p.pos.x - a.x, p.pos.z - a.z);
+      };
+      const onIce = { x: I.x, z: I.z - I.r - 6 };
+      const r1 = driveRoute(sim, p, [{ x: p.pos.x, z: p.pos.z }, onIce], { legTimeout: 20 });
+      const iceY = p.pos.y;
+      const slideIce = hold(1.5);
+      const r2 = driveRoute(sim, p, [{ x: p.pos.x, z: p.pos.z }, { x: I.x, z: I.z - I.r - 1 }, { x: I.x, z: I.z - 0.3 }], { legTimeout: 20 });
+      const topY = p.pos.y;
+      const slideTop = hold(1.5);
+      const r3 = driveRoute(sim, p, [{ x: p.pos.x, z: p.pos.z }, { x: I.x, z: I.z - I.r - 1 }, onIce, { x: I.x, z: startZ }], { legTimeout: 20 });
+      console.log(`JOURNEY leg 4 lake walk seed ${seed}: onto the ice ${r1.failure ?? 'ok'} (y ${iceY.toFixed(2)}, slid ${slideIce.toFixed(3)} m standing 1.5 s); up the ramp ${r2.failure ?? 'ok'} (top y ${topY.toFixed(2)}, slid ${slideTop.toFixed(3)} m); back ${r3.failure ?? 'ok'} (at y ${p.pos.y.toFixed(2)}, z ${p.pos.z.toFixed(1)})`);
+      expect(r1.failure).toBeNull();
+      expect(Math.abs(iceY - L.iceY)).toBeLessThan(0.1);
+      expect(slideIce).toBeLessThan(0.05);
+      expect(r2.failure).toBeNull();
+      expect(topY).toBeGreaterThan(L.iceY + L.rise[0] - 0.05);
+      expect(slideTop).toBeLessThan(0.05);
+      expect(r3.failure).toBeNull();
+      expect(p.alive()).toBe(true);
+    });
+});
