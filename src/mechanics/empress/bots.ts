@@ -86,6 +86,9 @@ export interface FightResult {
   beadsTaken: number;
   beadWindow: number;
   breakWindow: number;
+  /** Fight times (s) of each bead taken; the source of the hit that killed him ('' when he lived). */
+  beadTimes: number[];
+  killedBy: string;
 }
 
 export interface FightOptions {
@@ -109,6 +112,8 @@ export interface FightOptions {
   /** ABILITIES BENCH: the BERSERK RUSH — Berserk pressed at once on engage (and whenever ready), and while it lasts he
    *  runs at her and swings, ignoring every threat. Needs `berserk`. */
   rush?: boolean;
+  /** The spammer gets only the abilities named here (no Fire / Phase granted on its behalf). */
+  kitOnly?: boolean;
   /** MEASUREMENT ONLY (R5): ESCORT guard stats — hp 120 (a fresh Health), poise 45 at the start (the heavy refills to its
    *  own HEAVY.poise after a stagger: the module has no per-spawn override yet). */
   escort?: boolean;
@@ -172,8 +177,8 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   let phases = 0;
   const abView = (id: string) => ((p.hud() as { abilities?: { id: string; unlocked: boolean; cooldown: number; charges?: number; active?: number }[] }).abilities ?? []).find((a) => a.id === id);
   if (o.fire) w.kit.combat.grantAbility!('fire' as never);
-  if (o.phase || kind === 'spam') w.kit.combat.grantAbility!('phase' as never);
-  if (kind === 'spam' && !o.fire) w.kit.combat.grantAbility!('fire' as never);
+  if (o.phase || (kind === 'spam' && !o.kitOnly)) w.kit.combat.grantAbility!('phase' as never);
+  if (kind === 'spam' && !o.fire && !o.kitOnly) w.kit.combat.grantAbility!('fire' as never);
   w.sim.events.on('abilityUsed', (e) => {
     if (e.ownerId !== p.id) return;
     if (e.id === 'fire') fires++;
@@ -181,6 +186,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   });
   const Eb = E as unknown as { takeInkBead?: () => boolean; inkBeads?: () => number; inPlayerBreak?: () => boolean; beadAccess?: () => boolean };
   let beadsTaken = 0;
+  const beadTimes: number[] = [];
   let beadsEarned = 0;
   let beadWindow = 0;
   let breakWindow = 0;
@@ -190,7 +196,10 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     const orig = Eb.takeInkBead!.bind(E);
     Eb.takeInkBead = () => {
       const r = orig();
-      if (r) beadsTaken++;
+      if (r) {
+        beadsTaken++;
+        beadTimes.push(w.sim.time);
+      }
       return r;
     };
   }
@@ -373,6 +382,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
   };
   let pips = 0;
   const pipsBy: Record<string, number> = {};
+  let killedBy = '';
   w.sim.events.on('hit', (e) => {
     if (e.targetId !== p.id) return;
     let by = e.attackerId === E.id ? `empress/${e.kind}` : `heavy/${e.kind}`;
@@ -382,6 +392,7 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
       by = `empress/${src}`;
     }
     pipsBy[by] = (pipsBy[by] ?? 0) + e.damage;
+    if (e.killed) killedBy = by;
     o.trace?.(`  HIT ${w.sim.time.toFixed(2)} ${by} dmg ${e.damage} P(${p.pos.x.toFixed(1)},${p.pos.z.toFixed(1)}) E ${E.debug().act} mode ${p.motor.mode} last ${lastWhy} safe ${JSON.stringify(safeSpot())} heavyD ${Math.min(...w.heavies.filter((h) => h.alive()).map((h) => distXZ(h.pos, p.pos))).toFixed(1)}`);
   });
   const lastSource = (pos: Vec3): string => {
@@ -695,8 +706,20 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     const liveH = heavies.filter((h) => h.alive());
     const hOpen = liveH.filter((h) => (h.view().anim === 'recover' || h.view().anim === 'stagger') && commits(guardOpening.get(h), h.pos) && !burningAt(h.pos)).sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
     if (hOpen && ((o.guardPlay ?? 'escort') === 'hunt' || distXZ(hOpen.pos, p.pos) < 4.5)) {
-      if (distXZ(hOpen.pos, p.pos) > 1.9) return at(hOpen.pos, ['forward']);
       const hop = guardOpening.get(hOpen)!;
+      // HEAVY-GUARD (the flanker rule): a guard's RECOVERY is punished from BEHIND it — it does not turn while it
+      // recovers, and its front takes × 0.6 — a stagger from wherever he stands
+      {
+        const hy = hOpen.yaw;
+        const rel = Math.atan2(p.pos.x - hOpen.pos.x, p.pos.z - hOpen.pos.z) - hy;
+        const offFront = Math.abs(Math.atan2(Math.sin(rel), Math.cos(rel))) > (60 * Math.PI) / 180;
+        if (hop.kind !== 'stagger' && !offFront) {
+          const side = Math.sin(rel) >= 0 ? 1 : -1;
+          const back = { x: hOpen.pos.x + Math.sin(hy + side * 2.4) * 1.4, y: p.pos.y, z: hOpen.pos.z + Math.cos(hy + side * 2.4) * 1.4 };
+          if (!burningAt(back)) return at(back, ['forward', 'sprint']);
+        }
+      }
+      if (distXZ(hOpen.pos, p.pos) > 1.9) return at(hOpen.pos, ['forward']);
       const left = hop.end - now;
       if (holdCharge > 0) {
         holdCharge += DT;
@@ -842,6 +865,8 @@ export function fight(kind: BotKind, seed: number, o: FightOptions = {}): FightR
     beadsTaken: hasBeads ? beadsTaken : NaN,
     beadWindow: hasBeads ? beadWindow : NaN,
     breakWindow: hasBeads ? breakWindow : NaN,
+    beadTimes,
+    killedBy,
     closestGap: (() => {
       let g = Infinity;
       for (let i = 0; i < dmgHits.length; i++) for (let j = i + 1; j < dmgHits.length; j++) if (dmgHits[i].by !== dmgHits[j].by) g = Math.min(g, Math.abs(dmgHits[i].t - dmgHits[j].t));
