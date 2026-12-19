@@ -125,7 +125,7 @@ describe('H-SLEEP: never while skipping could be noticed', () => {
     const w = world([spawn(1401, at(0, 0, 0), 0)], at(0, 0, 150), true);
     w.step();
     const h = w.heavies[0];
-    deliverHit(w.ctx(), h, makeHit(w.player, h, { kind: 'swipe', damage: 9999, knockback: 0 }));
+    deliverHit(w.ctx(), h, makeHit(w.player, h, { kind: 'swipe', damage: 9999, heavy: true, knockback: 0 }));
     expect(h.alive()).toBe(false);
     let first = -1;
     for (let i = 0; i < Math.round((NINJA.corpseTime + 1) / dt); i++) {

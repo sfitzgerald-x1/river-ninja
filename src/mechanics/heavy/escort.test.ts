@@ -392,8 +392,7 @@ describe('H-ESCORT: heavies beside a boss', () => {
     expect(d).toBeGreaterThanOrEqual(E.crowdMin - 0.05);
   });
 
-  it('S3: shove → thrust is ONE sequence — the token rest starts after the thrust\'s recovery, not between the two', () => {
-    // the player 4 m in front (thrust range) and untouchable: the forced shove whiffs, the follow-up thrust is in range
+  it('S3 (HEAVY-GUARD): the riposte is a strike like any other — no thrust follows it, and the token rest starts after its recovery', () => {
     const w = setup([spawn(301, at(0, 0, 4), Math.PI)], at(0, 0, 0), flatLevel(), 0);
     const boss = new StubBoss(900, at(6, 0, 6));
     w.sim.add(boss);
@@ -403,26 +402,16 @@ describe('H-ESCORT: heavies beside a boss', () => {
     const h = w.heavies[0] as unknown as { debugStartAttack(k: string, c: SimContext): boolean; escortRestUntil: number };
     w.run(0.2);
     expect(h.debugStartAttack('shove', w.ctx())).toBe(true);
-    let thrustAt = -1;
-    let restAtThrust = Infinity;
-    let thrustRecoverEnd = -1;
+    let recoverEnd = -1;
     let prev = '';
-    w.run(5, undefined, () => {
-      const tele = w.events('enemyTelegraph', (p) => p.kind === 'thrust').find((e) => e.time >= w.sim.time - 0.02);
-      if (thrustAt < 0 && tele) {
-        thrustAt = tele.time;
-        restAtThrust = h.escortRestUntil;
-      }
+    w.run(1.6, undefined, () => {
       const a = w.heavies[0].view().anim;
-      if (thrustAt >= 0 && w.sim.time > thrustAt + HEAVY.thrust.telegraph + 0.05 && thrustRecoverEnd < 0 && prev === 'recover' && a !== 'recover') thrustRecoverEnd = w.sim.time;
+      if (recoverEnd < 0 && prev === 'recover' && a !== 'recover') recoverEnd = w.sim.time;
       prev = a;
     });
-    console.log(`[escort] shove → thrust: thrust at ${thrustAt.toFixed(2)} s, rest at the thrust ${restAtThrust === -Infinity ? 'unset' : restAtThrust.toFixed(2)}, thrust recovery ended ${thrustRecoverEnd.toFixed(2)}, rest until ${h.escortRestUntil.toFixed(2)}`);
-    expect(thrustAt).toBeGreaterThan(0); // the follow-up thrust happened
-    expect(thrustAt).toBeLessThan(1.6); // straight out of the shove's recovery (not after a rest)
-    expect(restAtThrust).toBe(-Infinity); // no rest set between the shove and the thrust
-    expect(thrustRecoverEnd).toBeGreaterThan(0);
-    expect(h.escortRestUntil).toBeGreaterThanOrEqual(thrustRecoverEnd + HEAVY.escort.tokenRest - 0.05); // the rest starts after the thrust
+    expect(w.events('enemyTelegraph', (p) => p.kind === 'thrust')).toHaveLength(0);
+    expect(recoverEnd).toBeGreaterThan(0);
+    expect(h.escortRestUntil).toBeGreaterThanOrEqual(recoverEnd + HEAVY.escort.tokenRest - 0.05);
   });
 
   it('S4: pushed toward a kill volume 0.5 m behind it, a heavy\'s footprint never enters it (it does not die)', () => {
@@ -441,8 +430,10 @@ describe('H-ESCORT: heavies beside a boss', () => {
   it('without a boss in the squad a heavy behaves EXACTLY as before (gate-fight hashes, traced up to the player\u2019s first death)', () => {
     // re-pinned once (was 9d6beede / a05db663 over the full 20 s): the traces now end before the player's first death
     // (≈ 5.5 s), so the classes' post-death stand-downs (B-RESUME / E-RESUME) are not part of this fingerprint
-    expect(gateFightHash(false)).toBe('bf451e');
-    expect(gateFightHash(true)).toBe('27d7ec5b');
+    // re-pinned DELIBERATELY for HEAVY-GUARD (was bf451e / 27d7ec5b): the road heavy's front guard, riposte and turn
+    // rates changed his gate fight by design; escort-specific changes must still never move these
+    expect(gateFightHash(false)).toBe('99979f3f');
+    expect(gateFightHash(true)).toBe('ce0b0153');
   }, 120_000);
 
   it('a disengaged boss does not make an escort', () => {
@@ -653,6 +644,7 @@ describe('job 3.6: escorts under a latched reset', () => {
     h.setHitFilter(() => true);
     expect(shot(w, h, 'swipe').applied).toBe(false);
     h.standDown(w.ctx(), { restore: true });
+    Object.assign(w.player.pos, { x: 0, y: 0, z: 7 }); // from behind (HEAVY-GUARD: his closed front deflects a light hit)
     expect(shot(w, h, 'swipe').applied).toBe(true);
   });
   it('(b) restored at (−4, 0, 2), its post (−4, 0, 6), a surviving foreign patch at (−4, 0, 4): on its post within 8 s, 0 frames in fire', () => {

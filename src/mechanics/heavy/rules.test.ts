@@ -54,7 +54,10 @@ describe('heavy: a MAJOR — no assassination, an AMBUSH instead', () => {
   it('from the front, a shuriken, or once alert: no ambush; a drop attack from any side is one', () => {
     const front = setup([spawn(301, at(0, 0, 8), Math.PI)], at(0, 0, 6.5), flatLevel(), 0);
     front.run(0.05);
-    expect(hitAt(front, front.heavies[0], { kind: 'swipe', damage: 10 }).damage).toBeCloseTo(10 * HEAVY.damageTaken, 9);
+    const fr = hitAt(front, front.heavies[0], { kind: 'swipe', damage: 10 }) as { damage: number; deflected?: true };
+    expect(fr.damage).toBe(0); // HEAVY-GUARD: his closed front deflects it — and no ambush
+    expect(fr.deflected).toBe(true);
+    expect(front.heavies[0].debug().action).not.toBe('stagger');
     const star = setup([spawn(301, at(0, 0, 8), 0)], at(0, 0, 4), flatLevel(), 0);
     star.run(0.05);
     expect(hitAt(star, star.heavies[0], { kind: 'shuriken', damage: 6 }).damage).toBeCloseTo(6 * HEAVY.shurikenTaken, 9);
@@ -76,6 +79,8 @@ describe('heavy: the LEG SWEEP (slide attack)', () => {
     const h = w.heavies[0];
     alertOn(w, h as never);
     w.run(0.5);
+    // HEAVY-GUARD: from his flank / back (on his closed front a leg cut is a GUARD BREAK: guard.test)
+    Object.assign(w.player.pos, { x: h.pos.x - Math.sin(h.yaw) * 1.6, y: 0, z: h.pos.z - Math.cos(h.yaw) * 1.6 });
     const r = hitAt(w, h, { kind: 'legSweep', damage: 8, poise: 10 });
     expect(r.damage).toBeCloseTo(8 * HEAVY.damageTaken, 9);
     expect(h.view().anim === 'stagger' || h.debug().action === 'stagger').toBe(true);
@@ -95,6 +100,7 @@ describe('heavy: the LEG SWEEP (slide attack)', () => {
     w.run(0.05);
     const h = w.heavies[0];
     h.debugStartAttack('sweep', w.ctx());
+    Object.assign(w.player.pos, { x: h.pos.x - Math.sin(h.yaw) * 1.6, y: 0, z: h.pos.z - Math.cos(h.yaw) * 1.6 }); // from behind (front: 0 poise)
     hitAt(w, h, { kind: 'legSweep', damage: 1, poise: 10 });
     expect(h.debug().action).toBe('windup');
     expect(h.poise).toBe(HEAVY.poise - 10);

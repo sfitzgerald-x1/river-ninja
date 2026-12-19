@@ -52,9 +52,13 @@ function world(spawns: EnemySpawn[], playerAt: Vec3, activation: boolean) {
 
 describe('H-FINISH: a heavy is finishable only after a guard break at or below heavyHpFrac', () => {
   const setup = () => {
-    const w = world([spawn(1501, at(0, 0, 2), Math.PI), spawn(1502, at(5, 0, 2), Math.PI, 'blade')], at(0, 0, 0), false);
+    // HEAVY-GUARD: the player stands at his BACK (his closed front would deflect a light hit) and he is alert (no ambush)
+    const w = world([spawn(1501, at(0, 0, 2), 0), spawn(1502, at(5, 0, 2), Math.PI, 'blade')], at(0, 0, 0), false);
     w.step();
-    return { w, h: w.heavies[0] };
+    const h = w.heavies[0];
+    h.notice(w.ctx(), { ...w.player.pos }, 'group');
+    e(h).flourish = 0;
+    return { w, h };
   };
   const breakGuard = (w: ReturnType<typeof world>, h: HeavyActor) => {
     e(h).poise = 1;
