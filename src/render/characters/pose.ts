@@ -1247,7 +1247,7 @@ export class Rig {
         const blade = this.parts.sword.matrixWorld;
         this.point.setFromMatrixPosition(blade);
         this.diff.set(0, masterBlade, 0.346).multiplyScalar(this.variant === 'shogun' ? 0.975 : this.scale);
-        blade.setPosition(this.point.lerp(this.diff, this.guard.salute));
+        blade.setPosition(this.point.lerp(this.diff, this.guard.bladeSalute));
       }
       if (this.templeCuts?.active) this.templeCuts.weapon(this.parts.sword.matrixWorld, this.scale);
       else this.guard.rememberSword(this.parts.handR, this.parts.sword);
@@ -1258,9 +1258,10 @@ export class Rig {
       const steel = this.parts.sword.matrixWorld;
       const size = masterScale(v);
       if (size !== 1) steel.scale(this.diff.set(1, 1, 1 / size));
+      this.disciplines!.fitCut(steel, v, this.yaw);
+      if (this.templeCuts?.active) this.templeCuts.bind(this, this.contacts);
       this.disciplines!.inkEdge(steel, this.parts.offhand.matrixWorld, v, this.yaw);
       if (this.templeCuts?.active) {
-        this.templeCuts.bind(this, this.contacts);
         this.guard!.endCutFrame(this.parts.handR, this.toLocal.copy(steel).scale(this.diff.set(1, 1, size)));
       }
     }

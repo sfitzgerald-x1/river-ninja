@@ -145,7 +145,8 @@ export class Disciplines {
   // Pivot about the grip: intersect the point's horizontal swing circle
   // with the swipe disk, leaving a narrow ink nib for first presentation.
   // Keep the steel's length, height and roll; unwind after the ink dries.
-  private fitCut(steel: T.Matrix4, v: CharacterView, yaw: number) {
+  fitCut(steel: T.Matrix4, v: CharacterView, yaw: number) {
+    if (v.height <= 2 || v.anim !== 'attack' || (this.inkAge >= inkDuration && !this.turnBack)) return;
     const grip = this.point.setFromMatrixPosition(steel);
     const blade = this.dir.setFromMatrixColumn(steel, 2).multiplyScalar(masterPointZ);
     const h = this.pole.subVectors(v.pos, this.inkCentre).applyAxisAngle(T.Object3D.DEFAULT_UP, -yaw).add(grip);
@@ -167,7 +168,6 @@ export class Disciplines {
   // steel nor the arm length changes to fake the final span of the arc.
   inkEdge(steel: T.Matrix4, edge: T.Matrix4, v: CharacterView, yaw: number) {
     const remaining = inkDuration - this.inkAge;
-    if (v.height > 2 && v.anim === 'attack' && (remaining > 0 || this.turnBack)) this.fitCut(steel, v, yaw);
     if (remaining <= 0) return edge.makeScale(0, 0, 0);
     const tip = this.point.set(0, 0, masterPointZ).applyMatrix4(steel);
     // Express the steel tip relative to the fixed swipe centre in the

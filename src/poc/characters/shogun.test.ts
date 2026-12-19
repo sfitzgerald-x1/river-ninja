@@ -11,7 +11,7 @@ import { Library } from '../../render/characters/library';
 import { Rig } from '../../render/characters/pose';
 import { Scarf } from '../../render/characters/scarf';
 import { Traces } from '../../render/characters/traces';
-import { bodyRadius } from '../../render/characters/dimensions';
+import { bodyRadius, masterPointZ } from '../../render/characters/dimensions';
 import { brushTexture, washes } from '../../render/characters/paint';
 
 // Compare local ranges of motion in units of the original two-metre rig.
@@ -314,6 +314,67 @@ it.each([30, 60, 144])('keeps the displayed arc when a bound ends between ticks 
         expect(points[1].y - points[0].y).toBeGreaterThan(0.1);
       }
       prior = points;
+    }
+    rig.dispose();
+  }
+});
+
+it('drives the three chain planes through contact at peak angular speed', () => {
+  const w = setupReal(at(0, 0, -20));
+  const rig = new Rig(library, 'shogun', 'shogun');
+  const hits: number[] = [],
+    tips: Vector3[] = [],
+    speeds: number[] = [];
+  const axis = new Vector3();
+  w.sim.events.on('swipe', (e) => {
+    hits.push(tips.length);
+    rig.swipe(e);
+  });
+  for (let tick = -60; tick < 93; ++tick) {
+    if (!tick) {
+      w.player.pos.z = 2.5;
+      expect(w.master.debugStartAttack('chain', w.ctx())).toBe(true);
+    }
+    w.step();
+    rig.pose(w.master.view(), FIXED_DT);
+    const sword = rig.parts.sword.matrixWorld;
+    const dir = new Vector3().setFromMatrixColumn(sword, 2);
+    speeds.push(axis.angleTo(dir));
+    axis.copy(dir);
+    tips.push(new Vector3(0, 0, masterPointZ).applyMatrix4(sword));
+  }
+  expect(hits).toHaveLength(3);
+  hits.forEach((i, cut) => {
+    expect(speeds[i]).toBeGreaterThan(0.22);
+    expect(speeds[i]).toBe(Math.max(...speeds.slice(i - 4, i + 5)));
+    expect(speeds[i + 1]).toBeGreaterThan(speeds[i] * 0.85);
+    expect(tips[i].z).toBeGreaterThan(1.95);
+    const through = tips[i + 1].clone().sub(tips[i - 1]);
+    expect(through.x * (cut === 1 ? -1 : 1)).toBeGreaterThan(0.45);
+    if (cut === 2) expect(Math.abs(through.y)).toBeLessThan(0.08);
+    else expect(through.y * (cut === 1 ? 1 : -1)).toBeGreaterThan(0.25);
+  });
+  rig.dispose();
+});
+
+it.each([30, 60, 144])('returns a blocked dash to guard without a swipe at %i Hz', (hz) => {
+  for (const anim of ['walk', 'idle'] as const) {
+    const w = setupReal(at(0, 0, -20));
+    const rig = new Rig(library, 'shogun', 'shogun');
+    const v: CharacterView = { ...w.master.view(), grounded: true, anim, vel: at(0, 0, 0) };
+    const point = () => new Vector3(0, 0, masterPointZ).applyMatrix4(rig.parts.sword.matrixWorld);
+    for (let i = 0; i < hz; i++) rig.pose(v, 1 / hz);
+    for (const footwork of ['dashTell', 'dashIn'] as const) {
+      const frames = Math.ceil(hz * (footwork === 'dashTell' ? 0.35 : 0.12));
+      for (let i = 0; i < frames; i++) rig.pose({ ...v, footwork, footworkT: i / frames }, 1 / hz);
+    }
+    const before = point();
+    rig.pose(v, 1 / hz);
+    expect(point().distanceTo(before)).toBeLessThan(0.001);
+    for (let i = 0; i < hz * 0.2; i++) {
+      const prev = point();
+      rig.pose(v, 1 / hz);
+      expect(point().distanceTo(prev) * hz).toBeLessThan(15);
     }
     rig.dispose();
   }

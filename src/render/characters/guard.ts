@@ -97,6 +97,7 @@ export class Guard {
   private fireTime = 1;
   private fireEntry = false;
   private switching = false;
+  private dashGrip = false;
   private valid = false;
   private grip = new T.Vector3();
   private advance = 0;
@@ -160,7 +161,8 @@ export class Guard {
     // A dormant spawn reports idle → fall → idle before first contact.
     // Don't spend the one-shot salute on that placement tick.
     const placing = !v.grounded && v.awareness === 'unaware' && v.anim === 'fall';
-    if ((v.anim !== 'idle' && !placing) || v.stance) this.saluting = false;
+    const dashGrip = master && v.height > 2 && (move === 'dashTell' || move === 'dashIn');
+    if ((v.anim !== 'idle' && !placing) || v.stance || dashGrip) this.saluting = false;
     // The two-metre master hands fast strides to the clip but keeps the guard.
     const guarding = stance || (master && v.grounded && v.anim === 'run');
     if (!this.saluting) this.draw = this.prior ? Math.min(1, this.draw + dt / 0.39) : 1;
@@ -183,6 +185,8 @@ export class Guard {
       !this.saluting &&
       ((guarding && !this.guarding) ||
         (this.agile && this.guarding && !guarding && v.anim === 'attack') ||
+        // A blocked dash can stay in guard without a slash or recovery.
+        (this.dashGrip && guarding && !move) ||
         (entering &&
           (v.anim === 'windup' ||
             v.anim === 'recover' ||
@@ -248,6 +252,7 @@ export class Guard {
     // hips while the motor is still stationary, not after it starts walking.
     const gathered = this.recovery >= 0.92;
     this.recovery = !active && v.anim === 'recover' && v.grounded && v.animProgress > 0.24 ? v.animProgress : 0;
+    this.dashGrip = dashGrip;
     this.prior = v.anim;
     this.active = active;
     this.guarding = guarding;
@@ -648,6 +653,10 @@ export class Guard {
     // While drawn, rememberSword owns the previous displayed grip. Don't
     // overwrite it with the incoming clip before carry has consumed it.
     if (!this.valid || t < 1) this.lastWrist.setFromMatrixPosition(right.matrixWorld);
+  }
+  // Don't stamp the ceremonial planted point over a returning dash.
+  get bladeSalute() {
+    return this.cutRelease ? this.salute * smoothstep(0, 1, this.transfer) : this.salute;
   }
   // The temple cut transfers the whole hilt, not two independent arms.
   startCut(point: T.Vector3, rotation: T.Quaternion, right: T.Vector3, left: T.Vector3) {
