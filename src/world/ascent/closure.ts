@@ -10,6 +10,7 @@ import type { Level, Solid } from '../../core/contract';
 import { box3, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { AIR_REACH_MAX, airReach } from '../airReach';
+import { WALL_RUN_MEASURED as WR } from '../wallReach';
 import { ASCENT } from './layout';
 
 /** The motor's reach (cut 1A-2b, the movement coder's measured air table — src/world/airReach.ts mirrors shared
@@ -51,6 +52,10 @@ export interface Closure {
   reached: Uint8Array;
   /** For each reached node, the node it was reached from (−1 for a start). */
   parent: Int32Array;
+  /** For each node reached by a WALL-RUN bridge from its parent: 1 + the run line's index (0 = not). */
+  wall: Int32Array;
+  /** The runnable face lines (merged coplanar box faces ≥ the table's face width; plan coordinates). */
+  runLines: { axis: 'x' | 'z'; n: 1 | -1; p: number; a0: number; a1: number; top: number; ids: number[] }[];
   /** The relay chain that reached node i (start first): "(x, y, z) tag" strings. */
   chain(i: number): string[];
   /** Reached nodes within a rect (x/z). */
@@ -72,13 +77,26 @@ export interface Closure {
 export function edgeSlack(cl: Closure, si: number, ti: number): { h: number; rise: number } {
   const S = cl.nodes[si];
   const T = cl.nodes[ti];
-  const d = Math.hypot(T.x - S.x, T.z - S.z);
+  const d = gapEdge(S, T);
   const rise = T.y - S.y;
   const onto = T.solid ? 'solid' : 'terrain';
   const budget = T.solid ? REACH.up : REACH.airRise;
   const run = cl.runUpAt(si, (T.x - S.x) / (d || 1), (T.z - S.z) / (d || 1));
   const across = rise > REACH.airRise && T.solid ? Math.max(airAcross(run, REACH.airRise, 'solid'), REACH.wallAcross) : airAcross(run, rise, onto);
   return { h: d - across, rise: rise - budget };
+}
+
+/** The air gap from S to T measured EDGE TO EDGE (the Opus containment review, S2): from the launch cell's far edge (S − 0.5 m
+ *  toward T) to a solid T's nearest box point, or to a terrain T's cell's near edge (T − 0.5 m) — never centre to centre,
+ *  which understated reach by up to ≈ 1.4 m on a diagonal. */
+export function gapEdge(S: { x: number; z: number }, T: { x: number; z: number; solid: Solid | null }): number {
+  if (T.solid) {
+    const b = T.solid.box;
+    const tx = Math.max(b.min.x, Math.min(b.max.x, S.x));
+    const tz = Math.max(b.min.z, Math.min(b.max.z, S.z));
+    return Math.max(0, Math.hypot(tx - S.x, tz - S.z) - 0.5);
+  }
+  return Math.max(0, Math.hypot(T.x - S.x, T.z - S.z) - 1);
 }
 
 /**
@@ -230,6 +248,167 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     anyCache.set(ui, best);
     return best;
   };
+  // WALL-RUN BRIDGES (the mechanics lead 0eec3cc9; movement's measured table, src/world/wallReach.ts). A runnable face —
+  // any BOX solid's vertical face (not a cylinder, trunk or vine; never terrain), ≥ the face width, coplanar touching
+  // faces merged into one run line (pilasters and inside corners ignored: a longer run over-admits, safe for containment)
+  // — is a BRIDGE: from a launch stood within 2 m of it on its open side (its top ≥ 2.5 m over the feet, its foot ≤ 1.5 m)
+  // he runs along it ≤ 13.75 m (cut where the body column is blocked), then jumps off its end (+ double jump + dash:
+  // 15.29 m 1 m up / 16.53 m level / 18.01 m 2 m down, linear beyond) or kicks straight out from any point of the run
+  // (14.4 / 16.23 / 17.89 m level / 2 / 4 m down), all × 1.05, edge to edge, the arc clear; feet at the run's end
+  // = launch + 1.41 m (a jump entry); terrain ≤ 1 m above those feet, solids ≤ REACH.up above the launch.
+  interface Piece {
+    a0: number;
+    a1: number;
+    y0: number;
+    y1: number;
+    s: Solid;
+  }
+  interface RunLine {
+    axis: 'x' | 'z'; // the run's direction
+    n: 1 | -1; // the open side (the face's outward normal, along the other axis)
+    p: number; // the face plane's coordinate on that axis
+    pieces: Piece[];
+  }
+  const lines: RunLine[] = [];
+  {
+    const map = new Map<string, RunLine>();
+    for (const s of phys.querySolids(box3(dom.x0 - 2, -1e4, dom.z0 - 2, dom.x1 + 2, 1e4, dom.z1 + 2))) {
+      if (s.shape === 'cylinder' || s.tag === 'trunk' || s.tag === 'vine') continue;
+      const b = s.box;
+      if (b.max.y - b.min.y < WR.face.minTopGround) continue;
+      for (const axis of ['x', 'z'] as const) {
+        const a0 = axis === 'x' ? b.min.x : b.min.z;
+        const a1 = axis === 'x' ? b.max.x : b.max.z;
+        if (a1 - a0 < WR.face.minWidth) continue;
+        for (const n of [-1, 1] as const) {
+          const p = axis === 'x' ? (n < 0 ? b.min.z : b.max.z) : n < 0 ? b.min.x : b.max.x;
+          const key = `${axis}${n}${Math.round(p * 20)}`;
+          let L = map.get(key);
+          if (!L) map.set(key, (L = { axis, n, p, pieces: [] }));
+          L.pieces.push({ a0, a1, y0: b.min.y, y1: b.max.y, s });
+        }
+      }
+    }
+    lines.push(...map.values());
+  }
+  // the launch band of each line: cells within 2 m of its face on the open side, 2 m past either end
+  const cellLines: (number[] | undefined)[] = new Array(nx * nz);
+  lines.forEach((L, li) => {
+    const seen = new Set<number>();
+    for (const q of L.pieces)
+      for (let a = q.a0 - 2; a <= q.a1 + 2 + 1e-6; a += 0.5)
+        for (let o = 0.25; o <= 2.3; o += 0.5) {
+          const x = L.axis === 'x' ? a : L.p + L.n * o;
+          const z = L.axis === 'x' ? L.p + L.n * o : a;
+          const k = idx(x, z);
+          if (k < 0 || seen.has(k)) continue;
+          seen.add(k);
+          (cellLines[k] ??= []).push(li);
+        }
+  });
+  const wall = new Int32Array(nodes.length);
+  const wallSeen = new Set<string>();
+  const JO = WR.jumpOff.full;
+  const KA = WR.kickAway.full;
+  const jumpOffReach = (drop: number, solid: boolean) =>
+    (drop >= 0 ? JO.same.max + ((JO.down2.max - JO.same.max) / 2) * drop : drop >= -1 ? JO.same.max + (JO.same.max - JO.up1.max) * drop : solid ? JO.up1.max : 0) * REACH.slack;
+  const kickReach = (drop: number, solid: boolean) =>
+    (drop >= 2
+      ? KA.down2.max + ((KA.down4.max - KA.down2.max) / 2) * (drop - 2)
+      : drop >= 0
+        ? KA.same.max + ((KA.down2.max - KA.same.max) / 2) * drop
+        : solid || drop >= -1
+          ? KA.same.max
+          : 0) * REACH.slack;
+  const WRAD = 30; // the scan radius past a run (the reach at a ≈ 9 m drop)
+  const wallFrom = (ui: number, li: number) => {
+    const L = lines[li];
+    const u = nodes[ui];
+    const ua = L.axis === 'x' ? u.x : u.z;
+    const o = ((L.axis === 'x' ? u.z : u.x) - L.p) * L.n;
+    if (o <= 0 || o > 2.3) return;
+    // the face's usable stretch at this launch height: pieces tall enough over the feet, merged where they touch
+    const iv = L.pieces
+      .filter((q) => q.y1 >= u.y + WR.face.minTopGround && q.y0 <= u.y + 1.5)
+      .map((q) => [q.a0, q.a1] as [number, number])
+      .sort((a, b) => a[0] - b[0]);
+    let seg: [number, number] | null = null;
+    for (const [a0, a1] of iv) {
+      if (seg && a0 <= seg[1] + 0.15) seg[1] = Math.max(seg[1], a1);
+      else {
+        if (seg && ua >= seg[0] - 2 && ua <= seg[1] + 2) break;
+        seg = [a0, a1];
+      }
+    }
+    if (!seg || ua < seg[0] - 2 || ua > seg[1] + 2 || seg[1] - seg[0] < WR.face.minLength) return;
+    const start = Math.max(seg[0], Math.min(seg[1], ua));
+    const key = `${li}|${Math.round(u.y * 2)}|${Math.round(start)}`;
+    if (wallSeen.has(key)) return;
+    wallSeen.add(key);
+    const feet = u.y + WR.run.jump.endFeet;
+    const at = (a: number, off: number) => (L.axis === 'x' ? { x: a, z: L.p + L.n * off } : { x: L.p + L.n * off, z: a });
+    // (the arc from the run is tested against EVERY solid, the face's own included: a jump off a door's end must not pass
+    // through the door)
+    for (const dir of [-1, 1] as const) {
+      const lim = Math.min(dir > 0 ? seg[1] - start : start - seg[0], WR.run.sprint.length.max);
+      let end = start;
+      for (let t = 0.5; t <= lim + 1e-6; t += 0.5) {
+        const a = start + dir * t;
+        const p = at(a, 0.5);
+        if (phys.terrain.height(p.x, p.z) > u.y + 2) break;
+        if (!phys.isFree(box3(p.x - 0.25, feet + 0.1, p.z - 0.25, p.x + 0.25, feet + 1.6, p.z + 0.25))) break;
+        end = a;
+      }
+      const lo = Math.min(start, end);
+      const hi = Math.max(start, end);
+      const P1 = at(end, 0.5);
+      // scan the cells round the run and out from its open side
+      const box = (() => {
+        const A = at(lo - WRAD, 0);
+        const B = at(hi + WRAD, WRAD * L.n);
+        const C2 = at(lo - WRAD, -WRAD * L.n);
+        return { x0: Math.min(A.x, B.x, C2.x), x1: Math.max(A.x, B.x, C2.x), z0: Math.min(A.z, B.z, C2.z), z1: Math.max(A.z, B.z, C2.z) };
+      })();
+      const c0 = Math.max(0, Math.floor((box.x0 - dom.x0) / C));
+      const c1 = Math.min(nx - 1, Math.floor((box.x1 - dom.x0) / C));
+      const r0 = Math.max(0, Math.floor((box.z0 - dom.z0) / C));
+      const r1 = Math.min(nz - 1, Math.floor((box.z1 - dom.z0) / C));
+      for (let rr = r0; rr <= r1; rr++)
+        for (let cc = c0; cc <= c1; cc++)
+          for (const vi of cell[rr * nx + cc]) {
+            if (reached[vi]) continue;
+            const v = nodes[vi];
+            if (v.y - u.y > REACH.up) continue;
+            if (!v.solid && v.y > feet + 1) continue;
+            const drop = feet - v.y;
+            let ok = false;
+            // (1) jump off the run's end (+ double jump + dash), edge to edge from the run's end
+            const dj = gapEdge({ x: P1.x, z: P1.z }, v) + 0.5; // (from the run's end itself, not a cell edge)
+            if (dj <= jumpOffReach(drop, !!v.solid) && clear({ x: P1.x, z: P1.z, y: feet, solid: null }, v, Math.max(3.5, v.y - feet) + 1)) ok = true;
+            // (2) kick straight out from a point of the run (+ double jump + dash)
+            if (!ok) {
+              const va = L.axis === 'x' ? v.x : v.z;
+              const vb = v.solid ? (L.axis === 'x' ? [v.solid.box.min.x, v.solid.box.max.x] : [v.solid.box.min.z, v.solid.box.max.z]) : [va - 0.5, va + 0.5];
+              if (vb[1] >= lo - 0.5 && vb[0] <= hi + 0.5) {
+                const nb = v.solid ? (L.axis === 'x' ? [v.solid.box.min.z, v.solid.box.max.z] : [v.solid.box.min.x, v.solid.box.max.x]) : [(L.axis === 'x' ? v.z : v.x) - 0.5, (L.axis === 'x' ? v.z : v.x) + 0.5];
+                const near = L.n > 0 ? nb[0] : nb[1];
+                const out = (near - L.p) * L.n;
+                const far = (L.n > 0 ? nb[1] : nb[0]) - L.p;
+                if (far * L.n > 0 && Math.max(0, out) <= kickReach(drop, !!v.solid)) {
+                  const ka = Math.max(lo, Math.min(hi, va));
+                  const K = at(ka, 0.5);
+                  if (clear({ x: K.x, z: K.z, y: feet, solid: null }, v, Math.max(3.5, v.y - feet) + 1)) ok = true;
+                }
+              }
+            }
+            if (!ok) continue;
+            reached[vi] = 1;
+            parent[vi] = ui;
+            wall[vi] = li + 1;
+            queue.push(vi);
+          }
+    }
+  };
   while (queue.length) {
     const ui = queue.pop()!;
     const u = nodes[ui];
@@ -247,6 +426,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
           const v = nodes[vi];
           const h = Math.hypot(v.x - u.x, v.z - u.z);
           const dy = v.y - u.y;
+          const he = gapEdge(u, v); // (edge to edge: S2)
           // a climbable face is climbed from its foot, whatever its height (vines, climbable trunks)
           const climb = !!v.solid?.climbable && h <= 3 && u.y >= v.solid.box.min.y - 1 && u.y <= v.solid.box.max.y;
           if (!climb) {
@@ -256,14 +436,14 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
             if (dy <= REACH.airRise) {
               // an air edge: the measured reach for this run-up, rise and landing
               const onto = v.solid ? 'solid' : 'terrain';
-              if (h > airAcross(14, dy, onto)) continue; // (the best case first: cheap)
-              if (h > airAcross(0, dy, onto) && h > airAcross(anyRun(ui), dy, onto)) continue;
+              if (he > airAcross(14, dy, onto)) continue; // (the best case first: cheap)
+              if (he > airAcross(0, dy, onto) && he > airAcross(anyRun(ui), dy, onto)) continue;
             } else {
               // higher: only a solid's edge (not terrain, not a thin stem) — a ledge grab within the rise-4 air reach, or a
               // run-up / kick ladder beside it
               if (!v.solid || stem) continue;
-              const grab = dy <= REACH.grab && h <= airAcross(anyRun(ui), REACH.airRise, 'solid');
-              if (!grab && !(h <= REACH.wallAcross)) continue;
+              const grab = dy <= REACH.grab && he <= airAcross(anyRun(ui), REACH.airRise, 'solid');
+              if (!grab && !(he <= REACH.wallAcross)) continue;
             }
             if (!clear(u, v, Math.max(3.5, dy) + 1)) continue;
           }
@@ -273,16 +453,20 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
         }
       }
     }
+    const k = idx(u.x, u.z);
+    if (k >= 0 && cellLines[k]) for (const li of cellLines[k]) wallFrom(ui, li);
   }
   return {
     nodes,
     reached,
     parent,
+    wall,
+    runLines: lines.map((L) => ({ axis: L.axis, n: L.n, p: L.p, a0: Math.min(...L.pieces.map((q) => q.a0)), a1: Math.max(...L.pieces.map((q) => q.a1)), top: Math.max(...L.pieces.map((q) => q.s.box.max.y)), ids: L.pieces.map((q) => q.s.id) })),
     chain(i: number) {
       const out: string[] = [];
       for (let k = i; k >= 0 && out.length < 60; k = parent[k]) {
         const n = nodes[k];
-        out.unshift(`(${n.x.toFixed(1)}, ${n.y.toFixed(1)}, ${n.z.toFixed(1)})${n.solid ? ` ${n.solid.tag ?? 'solid'} ${n.solid.id}` : ''}`);
+        out.unshift(`(${n.x.toFixed(1)}, ${n.y.toFixed(1)}, ${n.z.toFixed(1)})${n.solid ? ` ${n.solid.tag ?? 'solid'} ${n.solid.id}` : ''}${wall[k] ? ` [wall run along line ${wall[k] - 1}]` : ''}`);
       }
       return out;
     },

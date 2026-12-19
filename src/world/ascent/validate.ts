@@ -1173,6 +1173,84 @@ export function coplanarProblems(level: Level): string[] {
   return coplanarFaces(level).map((q) => `solids ${q.a} and ${q.b} (${q.site}): coplanar ${q.axis}${q.side} faces at ${q.at.toFixed(3)} overlapping ${q.area.toFixed(2)} m² (z-fight; ≥ 5 cm proud)`);
 }
 
+/** THE TEACHING HEAVY (the user's request; the lead's rule): leg 2 has exactly ONE group before arena 2 that is a lone
+ *  heavy (no boss, no other member), and he stands ON leg 2's road (≤ its half width + 0.2 m from its line); on flat
+ *  ground (every sample 1–8 m out within 5° of his feet) clear of solids (top > feet + 0.3) and water for 8 m; ≥ 24 m
+ *  (leash 14 + 10) from arena 2's gate and from every other group's spawn and patrol points; VISIBLE from the road 20 m
+ *  back (eye 1.55 → his chest 1.2, unobstructed) and facing it (± 45°). (The shrine rule covers the Pond shrine.) */
+export function teachingHeavyProblems(level: Level, phys: PhysicsWorld): string[] {
+  const leg2 = LEGS[1];
+  const a2 = level.forts[1];
+  const inFort = (p: { x: number; z: number }) => level.forts.some((f) => p.x >= f.bounds.min.x && p.x <= f.bounds.max.x && p.z >= f.bounds.min.z && p.z <= f.bounds.max.z);
+  const groups = new Map<number, EnemySpawn[]>();
+  for (const e of level.spawns.enemies) groups.set(e.groupId, [...(groups.get(e.groupId) ?? []), e]);
+  const lone = [...groups.values()].filter((g) => g.length === 1 && (g[0] as { class?: string }).class === 'heavy' && g[0].kind !== 'shogun' && legAt(g[0].pos.x, g[0].pos.z) === leg2 && !inFort(g[0].pos));
+  const heaviesOnLeg2 = [...groups.values()].filter((g) => g.some((e) => (e as { class?: string }).class === 'heavy') && g.every((e) => legAt(e.pos.x, e.pos.z) === leg2 && !inFort(e.pos)));
+  if (lone.length !== 1) return [`the teaching heavy: ${lone.length} lone heavies on leg 2 before arena 2 (want exactly 1)${heaviesOnLeg2.length ? `; heavy groups there: ${heaviesOnLeg2.map((g) => `${g[0].groupId} (${g.length} members)`).join(', ')}` : ''}`];
+  const h = lone[0][0];
+  const out: string[] = [];
+  const say = (m: string) => out.push(`the teaching heavy (enemy ${h.id}): ${m}`);
+  // on the road: the nearest leg-2 path line
+  const chain: { x: number; z: number; s: number }[] = [];
+  let best = { d: Infinity, s: 0, w: 3 };
+  for (const id of leg2.paths) {
+    const P = (level.paths ?? []).find((q) => q.id === id);
+    if (!P) continue;
+    for (let k = 1; k < P.points.length; k++) {
+      const a = P.points[k - 1], b = P.points[k];
+      const s0 = chain.length ? chain[chain.length - 1].s : 0;
+      if (!chain.length) chain.push({ x: a.x, z: a.z, s: 0 });
+      const L = Math.hypot(b.x - a.x, b.z - a.z) || 1e-9;
+      const t = Math.max(0, Math.min(1, ((h.pos.x - a.x) * (b.x - a.x) + (h.pos.z - a.z) * (b.z - a.z)) / (L * L)));
+      const d = Math.hypot(a.x + (b.x - a.x) * t - h.pos.x, a.z + (b.z - a.z) * t - h.pos.z);
+      if (d < best.d) best = { d, s: s0 + L * t, w: P.width };
+      chain.push({ x: b.x, z: b.z, s: s0 + L });
+    }
+  }
+  if (best.d > best.w / 2 + 0.2) say(`${best.d.toFixed(2)} m off leg 2's road (≤ ${(best.w / 2 + 0.2).toFixed(2)})`);
+  // flat and clear for 8 m
+  const y0 = phys.terrainHeight(h.pos.x, h.pos.z);
+  let worst = 0, solid: number | null = null, wet = false;
+  for (let r = 1; r <= 8; r += 0.5)
+    for (let a = 0; a < 32; a++) {
+      const x = h.pos.x + r * Math.sin((a * Math.PI) / 16), z = h.pos.z + r * Math.cos((a * Math.PI) / 16);
+      worst = Math.max(worst, (Math.atan(Math.abs(phys.terrainHeight(x, z) - y0) / r) * 180) / Math.PI);
+      if (phys.waterAt(x, z)) wet = true;
+      const sd = level.solids.find((q) => x >= q.box.min.x && x <= q.box.max.x && z >= q.box.min.z && z <= q.box.max.z && q.box.max.y > y0 + 0.3 && q.box.min.y < y0 + 2);
+      if (sd && solid === null) solid = sd.id;
+    }
+  if (worst > 5) say(`the ground within 8 m rises ${worst.toFixed(1)}° from his feet (≤ 5°)`);
+  if (solid !== null) say(`solid ${solid} inside his 8 m circle`);
+  if (wet) say('water inside his 8 m circle');
+  // distances
+  if (a2?.gate) {
+    const g = a2.gate;
+    const dg = Math.hypot(Math.max(g.min.x - h.pos.x, 0, h.pos.x - g.max.x), Math.max(g.min.z - h.pos.z, 0, h.pos.z - g.max.z));
+    if (dg < 24) say(`${dg.toFixed(1)} m from arena 2's gate (≥ 24)`);
+  }
+  for (const e of level.spawns.enemies) {
+    if (e.groupId === h.groupId) continue;
+    for (const p of [e.pos, ...(e.patrol ?? [])]) {
+      const d = Math.hypot(p.x - h.pos.x, p.z - h.pos.z);
+      if (d < 24) { say(`${d.toFixed(1)} m from enemy ${e.id} (group ${e.groupId}) (≥ 24)`); break; }
+    }
+  }
+  // seen from 20 m back down the road, and facing it
+  const back = best.s - 20;
+  const at = (s: number) => {
+    for (let k = 1; k < chain.length; k++) if (chain[k].s >= s) { const t = (s - chain[k - 1].s) / (chain[k].s - chain[k - 1].s || 1); return { x: chain[k - 1].x + (chain[k].x - chain[k - 1].x) * t, z: chain[k - 1].z + (chain[k].z - chain[k - 1].z) * t }; }
+    return chain[0];
+  };
+  const v = back >= 0 ? at(back) : chain[0];
+  if (back < 0) say(`only ${best.s.toFixed(1)} m of leg 2's road before him (≥ 20 to be seen coming)`);
+  const vy = phys.terrainHeight(v.x, v.z);
+  if (!phys.lineOfSight({ x: v.x, y: vy + 1.55, z: v.z }, { x: h.pos.x, y: h.pos.y + 1.2, z: h.pos.z })) say(`not visible from the road 20 m back at (${v.x.toFixed(1)}, ${v.z.toFixed(1)})`);
+  const face = Math.atan2(v.x - h.pos.x, v.z - h.pos.z);
+  const dyaw = Math.abs(((h.yaw - face + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+  if (dyaw > Math.PI / 4) say(`faces ${((dyaw * 180) / Math.PI).toFixed(0)}° away from the road behind him (≤ 45)`);
+  return out;
+}
+
 /** Solid tags the renderer draws as a BUILDING WITH A ROOF, its eave at the solid's top (src/render/world/architecture.ts
  *  `hall()`): mirrored here (src/world never imports render) and pinned equal to the renderer's mapping by a test. */
 export const ROOFED_TAGS = ['temple-hall', 'shrine', 'crimson-pavilion', 'ronin-shrine'] as const;
@@ -1207,7 +1285,7 @@ export function validateAscent(level: Level, options: ValidateOptions & { order?
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain()), ascentShrineApproaches(level), SHRINE_PENDING_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level), ...sectionQuietProblems(level, phys), ...coplanarProblems(level), ...wetRockProblems(level, phys));
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain()), ascentShrineApproaches(level), SHRINE_PENDING_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level), ...sectionQuietProblems(level, phys), ...coplanarProblems(level), ...wetRockProblems(level, phys), ...teachingHeavyProblems(level, phys));
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;
