@@ -70,6 +70,11 @@ export const PHANTOM_AI = {
   // another is awake takes the hit but holds its spring until no other group is awake. So at most one ambush group is
   // awake at any tick, whatever the road's shape. 18 m: beyond the farthest hide (17.3 m from its point), so a fight at a
   // hide is never cut; the 1 s hold keeps the edge from flickering.
+  // TODO (after the launch; the Mechanics Lead's rulings): (1) an ambusher never repositions to a spot beyond the leash
+  // from its group's point, so a player cannot chase them out of their own thicket (today a player who follows them past
+  // 18 m makes the group let go and re-spring on re-entry — the forest walk's seed 18); no re-spring cooldown: a cooldown
+  // would be safe passage through a let-go group. (2) Sniping an ambush group from beyond its members' reach costs the
+  // player nothing (on main too): a group hit from beyond its reach should close in or go to ground out of sight.
   ambushLeash: 18,
   ambushLetGo: 1.0,
   patrolPause: 1.5,
@@ -635,7 +640,11 @@ export class PhantomActor implements EnemyActor {
     const group = this.livingMembers(ctx);
     if (!p || !group.length) return void AMBUSH_FAR.delete(sq);
     const home = Math.min(...group.map((a) => distXZ(p.pos, a.ambush!.at)));
-    if (home > PHANTOM_AI.ambushLeash && !AMBUSH_BY_HIT.has(sq)) {
+    // a group his HIT sprang is exempt from the 18 m leash ONLY while he is within the reach its members will actually
+    // come and strike (PHANTOM_AI.leash from a member's post — the gate of their portals and leaps): "awake" always means
+    // "able to strike him", so a held spring is never parked behind a group that is no threat
+    const outOfReach = group.every((a) => distXZ(p.pos, a.post) > PHANTOM_AI.leash);
+    if (AMBUSH_BY_HIT.has(sq) ? outOfReach : home > PHANTOM_AI.ambushLeash) {
       if (!AMBUSH_FAR.has(sq)) AMBUSH_FAR.set(sq, ctx.time);
     } else AMBUSH_FAR.delete(sq);
     const far = AMBUSH_FAR.get(sq);
@@ -653,7 +662,9 @@ export class PhantomActor implements EnemyActor {
     return [...seen.values()];
   }
   /** (one group awake) EVERY spring goes through here. A spring by the player's HIT while another group is awake is HELD
-   *  (the hit itself lands); any other spring first makes every other awake group let go, on this same tick. */
+   *  (the hit itself lands); any other spring first makes every other awake group let go, on this same tick. The release
+   *  is judged in the SPRINGING group's update, so by update order it lands on the same tick or the next: an already
+   *  fully-told cut of the released group may land on that tick (fair: its tell was complete), nothing of it after. */
   private springOrHold(ctx: SimContext, byHit: boolean): void {
     const sq = this.squad!;
     if (sq.ambushAt !== null) return;

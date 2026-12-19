@@ -259,3 +259,80 @@ describe('one ambush group awake at any tick', () => {
     expect(v.events('ambush').map((e) => e.p.groupId)).toEqual([5]);
   });
 });
+
+// ---------------------------------------------------------------- the hold is owed only to a group that can fight him
+describe('a held spring waits only behind a group that can strike him', () => {
+  const A = at(0, 0, 0), Bp = at(0, 0, -50);
+  const two = () => setup([...trio(5, A), ...trio(6, Bp)], at(0, 0, -8), flatLevel(), 0);
+  const shoot = (w: ReturnType<typeof setup>, ph: B, damage = 6) => ph.receiveHit(makeHit(w.player, ph, { kind: 'shuriken', damage, knockback: 0 }), w.ctx());
+  const member = (w: ReturnType<typeof setup>, g: number) => (w.phantoms as B[]).find((ph) => ph.groupId === g && !ph.dead)!;
+
+  it('the reviewer\'s case: A hit-sprung, he goes BEYOND ITS REACH (PHANTOM_AI.leash from every post) without crossing B, shoots B — A lets go after the hold and B springs at once with its cue and fights; B is not killed silently', () => {
+    const w = two();
+    w.run(0.3);
+    shoot(w, member(w, 5)); // A by the hit (its trigger never crossed)
+    w.run(0.5, undefined, () => ((w.player as B).health.hp = 5));
+    expect(w.events('ambush').map((e) => e.p.groupId)).toEqual([5]);
+    put(w, 0, -43); // 43+ m from A's posts (> PHANTOM_AI.leash), 7 m from B's point (outside its 5 m trigger)
+    for (const ph of w.phantoms as B[]) if (ph.groupId === 5) expect(Math.hypot((w.player as B).pos.x - ph.post.x, (w.player as B).pos.z - ph.post.z)).toBeGreaterThan(PHANTOM_AI.leash);
+    const tOut = w.sim.time;
+    shoot(w, member(w, 6)); // B: held while A is awake
+    let cueB = -1, struck = false;
+    for (let i = 0; i < 60 * 8; i++) {
+      w.step();
+      if ((w.player as B).hp() < 5) struck = true;
+      (w.player as B).health.hp = 5;
+      const c = w.events('ambush').find((e) => e.p.groupId === 6);
+      if (cueB < 0 && c) cueB = c.time - tOut;
+    }
+    console.log('[leash] out of reach: B cue', cueB.toFixed(3), 's after he left A\'s reach; struck', struck);
+    expect(cueB).toBeGreaterThanOrEqual(PHANTOM_AI.ambushLetGo - 0.02);
+    expect(cueB).toBeLessThanOrEqual(PHANTOM_AI.ambushLetGo + 1 / 60 + 1e-6); // the hold + 1 tick
+    expect(struck).toBe(true); // B fights
+  });
+
+  it('A hit-sprung and he INSIDE its reach (beyond the 18 m leash): A strikes him while he shoots B — the hold stands, and it costs him', () => {
+    const w = two();
+    w.run(0.3);
+    shoot(w, member(w, 5));
+    w.run(0.5, undefined, () => ((w.player as B).health.hp = 5));
+    put(w, 0, -22); // 22 m from A's point (beyond 18 m), within 30 m of its posts; 28 m from B's point
+    let lost = 0;
+    for (let k = 0; k < 8; k++) {
+      const b = member(w, 6);
+      if (b) shoot(w, b, 1);
+      w.run(1.0, undefined, () => {
+        if ((w.player as B).hp() < 5) lost += 5 - (w.player as B).hp();
+        (w.player as B).health.hp = 5;
+      });
+    }
+    console.log('[leash] inside reach: pips lost', lost, 'cues', w.events('ambush').map((e) => e.p.groupId).join(','));
+    expect(w.events('ambush').map((e) => e.p.groupId)).toEqual([5]); // B held throughout
+    expect(lost).toBeGreaterThan(0);
+  });
+
+  it('the handoff tick (pinned, the Lead\'s ruling): a released group\'s cut lands then only if its full tell had elapsed; nothing of it on any later tick; never two openers within 0.25 s', () => {
+    const near = at(0, 0, -25);
+    let landedOnHandoff = 0;
+    for (let off = 0; off < 90; off += 3) {
+      const w = setup([...trio(5, A), ...trio(6, near)], at(0, 0, 16), flatLevel(), 0);
+      w.run(0.3);
+      put(w, 0, 2); // A's trigger
+      w.run(1.2 + off / 60, undefined, () => ((w.player as B).health.hp = 5));
+      put(w, 0, -21); // into B's trigger: B springs, A is released (same tick or next, by update order)
+      const tc = w.sim.time;
+      w.run(3, undefined, () => ((w.player as B).health.hp = 5));
+      const aIds = new Set(w.phantoms.filter((ph) => (ph as B).groupId === 5).map((ph) => ph.id));
+      const aHits = w.events('hit', (p) => aIds.has(p.attackerId as number) && (p.damage as number) > 0).filter((e) => e.time >= tc - 1e-9);
+      for (const h of aHits) {
+        expect(h.time).toBeLessThanOrEqual(tc + 1 / 60 + 1e-9); // only on the handoff tick(s)
+        const told = w.events('teleport', (p) => p.actorId === h.p.attackerId && p.phase === 'appear').filter((e) => e.time + (e.p.duration as number) <= h.time + 1e-9);
+        expect(told.length).toBeGreaterThan(0); // its full tell had elapsed
+        landedOnHandoff++;
+      }
+      const all = w.events('hit', (p) => w.phantoms.some((ph) => ph.id === p.attackerId) && (p.damage as number) > 0).map((e) => e.time);
+      for (let i = 1; i < all.length; i++) expect(all[i] - all[i - 1]).toBeGreaterThanOrEqual(0.25);
+    }
+    console.log('[leash] handoff sweep: A cuts landing on the handoff tick', landedOnHandoff);
+  });
+});
