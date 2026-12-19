@@ -203,6 +203,11 @@ export class InkWorldRenderer implements WorldRenderer {
     // Share the exact placement pass between the rice mesh and fallback grass.
     const crop=plantRice(level,plots);
     this.grove = new Grove(level, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight);
+    for(const {stem,seed} of this.grove.trees) if(stem.forked && stem.collidable) {
+      const {min,max}=stem.box, radius=Math.min(max.x-min.x,max.z-min.z)/2;
+      const center=stem.box.getCenter(new T.Vector3());
+      batch(center,f=>f.roots(center.x,center.z,radius,seed,terrain),true);
+    }
     if (events && this.grove.canes.length) {
       this.rustle=ambushRustle(events,this.grove.canes);
       this.root.add(this.rustle.mesh);

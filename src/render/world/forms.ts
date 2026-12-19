@@ -726,6 +726,27 @@ export class Forms extends TollKit {
     }
   }
 
+  /** Short fluted roots in the same ground-detail cell as the leaf litter.
+   * Sink both sides of each stroke into the sampled grade; the ridge stays
+   * below ankle height, even where the cylinder intersects a sloping bank. */
+  roots(x:number,z:number,radius:number,seed:number,ground:Heightfield) {
+    const rng=new Rng(seed);
+    for(let i=0;i<6;i++) {
+      const a=i*2.4+rng.range(-.24,.24), length=rng.range(1.31,2.53)*radius;
+      for(let j=0;j<=5;j++) {
+        const t=j/5, angle=a+.21*Math.sin(5*t+i), u=Math.cos(angle), v=Math.sin(angle);
+        const k=this.points.length/3, dist=radius*.74+t*length;
+        for(let side=-1;side<=1;side++) {
+          const w=side*radius*.42*(1-.91*t), px=x+u*dist-v*w,pz=z+v*dist+u*w;
+          const lift=side ? -.025 : .097*(1-t)-.012*t;
+          this.points.push(px,ground.height(px,pz)+lift,pz);
+          this.colors.push(side?5:16,side?4:10,side?4:8,3);
+        }
+        if(j) for(let n=k;n<k+2;n++) this.indices.push(n-3,n-2,n,n,n-2,n+1);
+      }
+    }
+  }
+
   /** Twisting ribs wrap the physical bole rather than substituting a bent
    * collider. Extend the flare past it only in the top 10 cm of soil. */
   cherry(d: Decor, radius: number, ground: Heightfield, glade=false) {

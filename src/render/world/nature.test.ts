@@ -3,6 +3,9 @@ import * as T from 'three';
 import { bole, Stem } from './stems';
 import { cultivar, Forest } from './nature';
 import { reduceCrown } from './crown';
+import { sprig } from './sprig';
+import { Forms } from './forms';
+import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { box3 } from '../../core/math';
 
 it('fits a round woody stem to the narrowest and widest solids at ground, middle and perch', () => {
@@ -88,6 +91,54 @@ it('drops only already-collapsed cards and keeps the original UVs and wash at ha
   expect(Array.from(far.index!.array)).toEqual(visible);
   for(let i=0;i<target.count;i++) expect(g.boundingSphere!.distanceToPoint(new T.Vector3().fromBufferAttribute(target,i))).toBeLessThan(1e-6);
   far.dispose();g.dispose();
+});
+
+it.each([true,false])('keeps both light and shade on high and low sprays through the last LOD (cherry: %s)',cherry=>{
+  const {leaf,branch}=sprig(cherry?733:270,cherry);
+  for(const g of [leaf,branch]) {
+    const far=reduceCrown(g,g===leaf);
+    const {position,crownTarget,sprayLight}=g.attributes;
+    const a=new T.Vector3(), b=a.clone(), c=a.clone(), tri=new T.Triangle(a,b,c);
+    const visible:number[]=[];
+    for(let i=0;i<g.index!.count;i+=3) {
+      const x=g.index!.getX(i),y=g.index!.getX(i+1),z=g.index!.getX(i+2);
+      a.fromBufferAttribute(crownTarget,x);b.fromBufferAttribute(crownTarget,y);c.fromBufferAttribute(crownTarget,z);
+      if(tri.getArea()>0) visible.push(x,y,z);
+    }
+    expect(Array.from(far.index!.array)).toEqual(visible);
+    expect(visible.length).toBeLessThan(g.index!.count);
+    if(g===leaf) {
+      expect(far.attributes.sprayLight).toBe(sprayLight);
+      for(const upper of [true,false]) {
+        const wash=visible.filter(i=>upper ? position.getY(i)>.84 : position.getY(i)<.72).map(i=>sprayLight.getX(i));
+        expect(Math.min(...wash)).toBeLessThan(.22);
+        expect(Math.max(...wash)).toBeGreaterThan(.78);
+      }
+    } else {
+      // A taper can lose facets, never a complete ring or a branch tip.
+      for(let j=0;j<position.count;j+=6) {
+        const ring=new Set<number>();
+        for(let k=j;k<j+6;k++) ring.add(crownTarget.getX(k));
+        expect(ring.size).toBeGreaterThanOrEqual(3);
+      }
+    }
+    far.dispose();g.dispose();
+  }
+});
+
+it('flares the hardwood into the slope without adding an ankle-high obstacle',()=>{
+  const field=new Heightfield(terrainFromFn(-4,-4,.5,17,17,(x,z)=>.43*x-.14*z));
+  const forms=new Forms();forms.roots(0,0,.32,721,field);
+  const g=forms.geometry(), p=g.attributes.position;
+  let reach=0,high=0;
+  for(let i=0;i<p.count;i++) {
+    const x=p.getX(i),z=p.getZ(i),lift=p.getY(i)-field.height(x,z);
+    if(lift>0) reach=Math.max(reach,Math.hypot(x,z));
+    high=Math.max(high,lift);
+  }
+  expect(reach).toBeGreaterThan(.65);
+  expect(high).toBeLessThan(.1);
+  g.dispose();
 });
 
 it('never swaps the island cherry or ordinary cherries for unrelated fans at the old horizons',()=>{

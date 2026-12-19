@@ -134,6 +134,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             if (color.a*255.>6.5 && color.a*255.<7.5) local.xyz = caneCurve();
             if (color.a*255.>5.5 && color.a*255.<7.5) tint.b=fract(tint.b+dot(instanceMatrix[3].xz,vec2(.212,.351)));
             #ifdef USE_INSTANCING_COLOR
+              if(instanceColor.r>=1. && instanceColor.r<3.) tint.b=.99*position.y;
               tint.b+=instanceColor.r;
             #endif
           #endif
@@ -651,10 +652,16 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
                 float fluting=texture2D(inkMap,vec2(.038*p.y,split*2.3)).g;
                 paperInk+=vec3(.14,.057,.023)*fluting*fluting;
                 paperInk=mix(paperInk,vec3(.09,.146,.052)*fluting,smoothstep(.53,.82,scar.g+.21*grain));
-              } else if(tint.b>=2.) {
-                float lenticel=texture2D(inkMap,vec2(2.3*p.y,split*.17)).g;
-                paperInk+=vec3(.16,.076,.062)*smoothstep(.44,.78,lenticel);
-              } else if(tint.b>=1.) paperInk=paperInk*vec3(1.3,.95,.73)+vec3(.03,.024,.014);
+              } else if(tint.b>=1.) {
+                // Follow the twist of the hardwood with long, split strokes.
+                float flute=split+.19*sin(2.63*p.y+phase)+.064*scar.g;
+                vec2 fibre=texture2D(inkMap,vec2(.092*p.y,flute*1.79)).rg;
+                vec3 bark=tint.b>=2. ? vec3(.135,.071,.057) : vec3(.114,.078,.042);
+                paperInk=mix(paperInk,bark,.44)*(.24+1.25*smoothstep(.31,.7,fibre.g));
+                paperInk+=vec3(.16,.124,.098)*smoothstep(.65,.84,fibre.g+.13*scar.r);
+                paperInk*=.43+.57*smoothstep(.11,.42,abs(flute+.19));
+                paperInk*=1.-.7*smoothstep(.66,.99,fract(tint.b));
+              }
             }
             paperInk*=(.34+wrap*1.16)*(.31+.87*rim);
           } else if(finish>4.5) paperInk=tint*(.93+grain);
