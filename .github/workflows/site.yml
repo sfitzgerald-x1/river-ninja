@@ -1,21 +1,23 @@
 name: Site
-# Makes the public page of the game, https://play.scottfitzgerald.ai/river-ninja/, follow this repository.
+# River Ninja's page at https://play.scottfitzgerald.ai/river-ninja/ follows main. The site is another
+# repository's; it runs NO code of this one. This workflow builds the page's files here, after CI has passed,
+# and publishes them on the branch `built`; the site fetches that branch, checks the files and serves them.
 #
-# The page serves the head of the branch `green`: the newest commit of main whose CI passed. This file moves
-# `green` (forward only) and asks the site to rebuild, at most once in MINUTES_BETWEEN_BUILDS and never when
-# the page already serves green's head. Three ways in:
-#   - after CI passes for a push to main: green moves up to that commit; the site is asked at once if the page
-#     was up to date until this commit and was built MINUTES_BETWEEN_BUILDS ago or more (a merge after a quiet
-#     spell goes live at once);
-#   - every hour: the site is asked if the page is behind green and was built that long ago, or gives no
-#     version that can be read (in a busy hour this picks up the newest tested commit);
-#   - by hand (Actions > Site > Run workflow), where "now" skips the wait.
-# The site's own build then takes green's head, builds it and checks it; if that build fails the page stays at
-# the last commit that built, and the hourly run asks again.
+#   build   after CI passes for a push to main: checks out exactly that commit and runs the game's own build.
+#           It has no permission in this repository and no secret: whatever a commit or a package does there,
+#           it can only change the files it hands on.
+#   site    runs no code of the game. It publishes those files as the branch `built` (ONE commit, replaced
+#           each time, never by files of an older commit of main), then asks the site to rebuild, but only
+#           when the page is behind `built` AND was built MINUTES_BETWEEN_BUILDS minutes ago or more.
 #
-# To switch it off: Actions > Site > "Disable workflow" (green stops moving, nothing is asked), or remove the
-# secret SITE_DEPLOY_HOOK (green still moves; the site is not asked). It touches no file of the game and runs
-# none of its code. No run waits or holds a runner: each takes a few seconds.
+# `built` is this workflow's own branch: nobody works on it, it holds no history, and every publish
+# OVERWRITES it (a forced push, by design: the repository does not grow by a build a merge). Do not merge it,
+# branch from it or push to it.
+#
+# Three ways in: after CI on main; every hour (a busy hour's last commit is picked up here, and a site build
+# that failed is tried again); by hand (Actions > Site > Run workflow), where "now" skips the hour's rule.
+# The address it asks is the secret SITE_DEPLOY_HOOK. Without the secret it still publishes, and asks nothing.
+# To switch it off: Actions > Site > Disable workflow (the page then stays at the last commit it served).
 on:
   workflow_run:
     workflows: [CI]
@@ -32,45 +34,131 @@ on:
 env:
   MINUTES_BETWEEN_BUILDS: 60
   PAGE: https://play.scottfitzgerald.ai/river-ninja/
-  BRANCH: green
+  BUILT: built   # the branch of built files
+  FROM: main     # the branch they are built from
 permissions: {}
 jobs:
-  site:
-    # A CI run that did not pass, or was not for a push to main, has nothing to do here.
+  build:
+    name: build the page's files
+    # A CI run that did not pass, or was not for a push to main, has nothing to build.
     if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main')
+      github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write   # to move the branch green, and for nothing else
+    timeout-minutes: 10
+    permissions: {}   # nothing: this job runs the game's build and its packages
+    env:
+      COMMIT: ${{ github.event.workflow_run.head_sha }}
     steps:
-      - name: Move green forward to the commit that passed
-        id: mark
+      - name: The commit that passed, and no other
+        run: |
+          git init -q game
+          git -C game fetch -q --no-tags --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$COMMIT"
+          test "$(git -C game rev-parse FETCH_HEAD)" = "$COMMIT"
+          git -C game -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
+      - name: The game's own build
+        working-directory: game
+        env:
+          VITE_GAME_URL: ${{ env.PAGE }}   # the address the "Share on X" link names
+        run: |
+          node --version
+          npm ci --ignore-scripts
+          npm run build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: game/dist
+          if-no-files-found: error
+          retention-days: 1
+  site:
+    name: publish the files, and ask the site
+    needs: build
+    # after a build that worked, or on the hourly and by-hand runs (which have no build)
+    if: ${{ !cancelled() && (needs.build.result == 'success' || github.event_name != 'workflow_run') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write   # to replace the branch `built`, and for nothing else. No code of the game runs in this job.
+    env:
+      REMOTE: https://github.com/${{ github.repository }}.git
+      # git in this job reads no configuration of the machine or the user (a filter or a hook set up there is
+      # not run) and never stops to ask: the one push authenticates by the header given on its own command line
+      GIT_CONFIG_NOSYSTEM: 1
+      GIT_CONFIG_GLOBAL: /dev/null
+      GIT_TERMINAL_PROMPT: 0
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: github.event_name == 'workflow_run'
+        with:
+          name: site
+          path: incoming/dist
+      - name: Publish the files as the branch of built files
+        id: publish
         if: github.event_name == 'workflow_run'
         env:
-          GH_TOKEN: ${{ github.token }}
-          PASSED: ${{ github.event.workflow_run.head_sha }}
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+          TOKEN: ${{ github.token }}
         run: |
-          was=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq .object.sha 2>/dev/null || true)
-          if [ -n "$was" ]; then
-            # not forced: GitHub refuses a commit that is not ahead of green, so green never goes back, and two
-            # runs at once cannot leave it at the older commit
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" -f sha="$PASSED" -F force=false >/dev/null \
-              || echo "::notice::green is already past $PASSED: left where it is"
-          else
-            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$PASSED" >/dev/null
-          fi
-          echo "was=$was" >> "$GITHUB_OUTPUT"
-      - name: Ask the site to rebuild, if the page is behind green and old enough
+          set -euo pipefail
+          stop() { echo "::error::$1"; exit 1; }
+          # The files are data here: plain files and folders, nothing else, and nothing git would read as its own.
+          test -f incoming/dist/game.html || stop "the build handed on no game.html"
+          odd=$(find incoming ! -type f ! -type d -print -quit); test -z "$odd" || stop "the build handed on something that is not a plain file: $odd"
+          odd=$(find incoming -iname '.git*' -print -quit); test -z "$odd" || stop "the build handed on a file of git's: $odd"
+          # main's history, commits only: the commit must be one of main's, and which of two is the older is read here.
+          git init -q --bare history
+          git -C history remote add origin "$REMOTE"
+          git -C history fetch -q --no-tags --filter=tree:0 origin "refs/heads/$FROM"
+          git -C history merge-base --is-ancestor "$COMMIT" FETCH_HEAD || stop "$COMMIT is not a commit of $FROM"
+          committed=$(git -C history log -1 --no-walk --format=%cI "$COMMIT")
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          echo "::add-mask::$auth"   # GitHub hides the token itself in the log, not this form of it
+          # what was published before this run, told to the asking step once, however this step ends
+          was=''; trap 'echo "was=$was" >> "$GITHUB_OUTPUT"' EXIT
+          for try in 1 2 3; do
+            # What is published now, and of which commit. Two runs can finish in either order: the older never
+            # replaces the newer, and a run that loses the race looks again.
+            old=$(git ls-remote "$REMOTE" "refs/heads/$BUILT" | cut -f1)
+            was=''
+            if [ -n "$old" ]; then
+              rm -rf look; git init -q look
+              git -C look fetch -q --no-tags --depth 1 "$REMOTE" "$old"
+              was=$(git -C look show "FETCH_HEAD:source.json" 2>/dev/null | jq -r '.commit // empty' 2>/dev/null || true)
+              [[ "$was" =~ ^[0-9a-f]{40}$ ]] || { was=''; stop "$BUILT does not say which commit its files are of: it is not this workflow's branch any more (delete it to begin again)"; }
+              if [ "$was" = "$COMMIT" ]; then echo "$BUILT already holds the files of $COMMIT: left as it is"; exit 0; fi
+              if ! git -C history merge-base --is-ancestor "$was" "$COMMIT" 2>/dev/null; then
+                echo "::notice::$BUILT holds the files of $was, which $COMMIT is not ahead of: left as it is"; exit 0
+              fi
+            fi
+            # One commit with no parent: source.json (which commit) and dist/ (the files).
+            rm -rf pub; git init -q pub
+            cp -R incoming/dist pub/dist
+            jq -n --arg r "https://github.com/$GITHUB_REPOSITORY" --arg c "$COMMIT" --arg d "$committed" '{ repository: $r, commit: $c, committed: $d }' > pub/source.json
+            git -C pub add -A -f
+            git -C pub -c core.hooksPath=/dev/null -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -q -m "The page's files, built from $COMMIT"
+            # Forced, and only over the commit just read: if another run published meanwhile, this push is refused.
+            if git -C pub -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+                push -q --force-with-lease="refs/heads/$BUILT:$old" "$REMOTE" "HEAD:refs/heads/$BUILT"; then
+              echo "published the files of $COMMIT as $BUILT ($(find pub/dist -type f | wc -l | tr -d ' ') files)"; exit 0
+            fi
+            echo "$BUILT moved while this run was publishing: looking again ($try)"
+          done
+          stop "$BUILT could not be replaced in three tries"
+      - name: Ask the site to rebuild, if the page is behind the built files and old enough
         env:
           HOOK: ${{ secrets.SITE_DEPLOY_HOOK }}
           WAY: ${{ github.event_name }}
           NOW: ${{ inputs.now }}
-          WAS: ${{ steps.mark.outputs.was }}
+          WAS: ${{ steps.publish.outputs.was }}
         run: |
-          head=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$BRANCH" | cut -f1)
-          if [ -z "$head" ]; then echo "there is no branch $BRANCH yet (no CI pass since this file arrived): nothing asked"; exit 0; fi
+          # Which commit the built files are of, now.
+          tip=$(git ls-remote "$REMOTE" "refs/heads/$BUILT" | cut -f1)
+          if [ -z "$tip" ]; then echo "there is no branch $BUILT yet (no CI pass since this file arrived): nothing asked"; exit 0; fi
+          rm -rf look; git init -q look
+          git -C look fetch -q --no-tags --depth 1 "$REMOTE" "$tip"
+          head=$(git -C look show "FETCH_HEAD:source.json" 2>/dev/null | jq -r '.commit // empty' 2>/dev/null || true)
+          if [ -z "$head" ]; then echo "::error::$BUILT does not say which commit its files are of"; exit 1; fi
           # The page says which commit it serves and when it was built, in a public file.
           page=$(curl -fsS --max-time 20 "${PAGE}version.json" 2>/dev/null || true)
           live=$(printf '%s' "$page" | jq -r '.commit // empty' 2>/dev/null || true)
@@ -80,20 +168,20 @@ jobs:
             # No page yet, no answer, or an answer that cannot be read: the hourly run and a run by hand ask
             # (the site's build decides). A run after CI does not: a page that stays unreadable would
             # otherwise be asked for at every merge.
-            if [ "$WAY" = "workflow_run" ]; then echo "the page gives no version that can be read: left for the hourly run ($BRANCH is at $head)"; exit 0; fi
+            if [ "$WAY" = "workflow_run" ]; then echo "the page gives no version that can be read: left for the hourly run ($BUILT is of $head)"; exit 0; fi
             why="the page gives no version that can be read"
           else
             age=$(( ( $(date -u +%s) - built ) / 60 ))
             if [ "$NOW" = "true" ]; then why="asked by hand, now"
             elif [ "$age" -lt "$MINUTES_BETWEEN_BUILDS" ]; then
-              echo "the page serves $live, built $age minutes ago; $BRANCH is at $head: left for a later run (one build in $MINUTES_BETWEEN_BUILDS minutes)"; exit 0
+              echo "the page serves $live, built $age minutes ago; $BUILT is of $head: left for a later run (one build in $MINUTES_BETWEEN_BUILDS minutes)"; exit 0
             elif [ "$WAY" = "workflow_run" ] && [ "$WAS" != "$live" ]; then
               # the page was already behind before this commit: a build may be failing. The hourly run asks,
               # so a build that keeps failing is tried once an hour, not once a merge.
-              echo "the page serves $live and was already behind $BRANCH before this commit: left for the hourly run"; exit 0
+              echo "the page serves $live and was already behind $BUILT before this commit: left for the hourly run"; exit 0
             else why="the page serves $live, built $age minutes ago"
             fi
           fi
-          if [ -z "$HOOK" ]; then echo "::notice::no SITE_DEPLOY_HOOK secret is set: nothing asked ($why; $BRANCH is at $head)"; exit 0; fi
+          if [ -z "$HOOK" ]; then echo "::notice::no SITE_DEPLOY_HOOK secret is set: nothing asked ($why; $BUILT is of $head)"; exit 0; fi
           curl --fail --silent --show-error --max-time 30 --retry 2 -X POST "$HOOK" --output /dev/null
-          echo "asked: $why; $BRANCH is at $head"
+          echo "asked: $why; $BUILT is of $head"
