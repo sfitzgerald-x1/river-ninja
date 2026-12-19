@@ -66,6 +66,10 @@ export const PHANTOM_AI = {
   // forest's F2 and F3 points are only 25.0 m apart in a straight line: a sprinter at 12.5 m/s would reach F3's 4 m
   // trigger before 18 m + 1 s let F2 go). 18 m: beyond the farthest hide (17.3 m from its point), so a fight at a hide is
   // never cut. A group sprung by the player's HIT has no distance leash (only the next-thicket rule).
+  // TODO (after the launch; the Mechanics Lead's ruling): an ambusher never repositions to a spot beyond the leash from
+  // its group's point, so a player cannot chase them out of their own thicket (today a player who follows them past 18 m
+  // makes the group let go and re-spring on re-entry — the forest walk's seed 18). No re-spring cooldown: a cooldown
+  // would be safe passage through a let-go group.
   ambushLeash: 18,
   ambushLetGo: 1.0,
   ambushNextPad: 2.0,
