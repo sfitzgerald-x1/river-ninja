@@ -11,6 +11,7 @@ describe('§11.10: light, light, launcher on a fresh heavy', () => {
     const w = setup([spawn(301, at(0, 0, 2.2), Math.PI)], at(0, 0, 0), flatLevel(), 0);
     w.run(0.05);
     alertOn(w, w.heavies[0] as never);
+    Object.assign(w.player.pos, { x: 0, y: 0, z: 3.8 }); // HEAVY-GUARD: from behind (his front deflects the two lights)
     const h = w.heavies[0] as unknown as { poise: number; pos: { y: number }; debug(): { action: string }; view(): { anim: string } };
     expect(h.poise).toBe(HEAVY.poise); // fresh
     const y0 = h.pos.y;

@@ -61,8 +61,9 @@ export function bole(forked=false) {
       const groove = Math.sin(6*a+5*t) * .5 + Math.cos(9*a-11*t) * .5;
       const ridge = .019*groove + .018*Math.sin(a + 9*t);
       // Flute the flare *inside* the cylinder, including on sloping ground.
-      const roots=(1-T.MathUtils.smoothstep(t,.1,.45))*.041*Math.max(0,Math.sin(6*a+2*t))**4;
-      const profile=forked ? T.MathUtils.clamp(.99-.042*t+ridge+roots,.945,1) : Math.min(1,.99-.038*t+ridge);
+      const roots=(1-T.MathUtils.smoothstep(t,.19,.52))*(.034+.048*Math.max(0,Math.sin(6*a+2*t))**4);
+      const bow=.036*Math.sin(a+.49)*Math.sin(7.5*t-.7);
+      const profile=forked ? T.MathUtils.clamp(.963-.02*t+.009*groove+bow+roots,.917,1) : Math.min(1,.99-.038*t+ridge);
       const radius=profile*(1-.98*tip);
       const x=radius*Math.cos(a)+tip*.18;
       const z=radius*Math.sin(a)+tip*tip*.15;

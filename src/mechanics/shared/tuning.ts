@@ -826,6 +826,10 @@ export const REWARD = {
   // which the motor stops reading when the reward lands). From 1 pip to full: 15 + 4 × 60 = 255 s — health comes from
   // killing well, not from waiting.
   regenOnlyUnengaged: true,
+  // …EXCEPT IN A BOSS FIGHT (user, on boss healing: "Let slow regeneration run during boss fights" — chosen over more
+  // ink beads): while any boss is in its fight with him the same slow regeneration runs, escorts included
+  // (shared `regenSuppressed`). Ordinary squad fights still stop it. The two ink beads per boss stay as built.
+  regenInBossFights: true,
   regen: { delay: 15, interval: 60, engageRadius: 60 }, // engageRadius (m, in plan): an ordinary hostile that has noticed something counts as engaged only within this distance of the player — a squad alerted by a body 300 m away is not his fight (measured: it delayed his next pip by 75 s). Bosses count by their own fight state at any distance.
   // PLAIN CHECKPOINTS NEVER HEAL (they healed to full within PLAYER.checkpointRadius on every tick): they stay the
   // hazard-return fallback and debug anchors. Full restores: a shrine bell after a boss, and a resume after a death.

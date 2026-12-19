@@ -4,6 +4,7 @@ import { box3 } from '../../core/math';
 import { SwingGate } from './gate';
 import { Forms } from './forms';
 import { buildAscent } from '../../world';
+import { jointConflicts } from '../../poc/world-art/surfaceJoints';
 
 const material=new T.MeshBasicMaterial();
 const gate=box3(-5,72,245,5,78,246), courtyard=box3(-18,71.5,246,18,80,270);
@@ -66,8 +67,14 @@ it('eases, settles, and waits for the solid event before striking, all on absolu
   expect(door.impact.visible).toBe(false);expect(leaf.visible).toBe(false);
 });
 
+// Gate layout is fixed. Exercise the second sweep seed without a third level build.
+const level=buildAscent(42);
+
+it('has no competing coplanar pigment on A1 decks and representative world joints (seed 42)',()=>{
+  expect(jointConflicts(level).slice(0,5)).toEqual([]);
+});
+
 it('keeps the actual rendered volumes inside disjoint half-spans, including all four arena jambs',()=>{
-  const level=buildAscent(1);
   let count=0;
   for(const fort of level.forts) {
     if(!fort.gate) continue;

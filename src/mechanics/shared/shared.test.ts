@@ -1023,8 +1023,40 @@ describe('castBreakOf: one cast-break rule for casting bosses', () => {
   });
 });
 
-import { anyEngaged } from './engagement';
+import { anyEngaged, regenSuppressed } from './engagement';
 import { REWARD } from './tuning';
+describe('regenSuppressed (regeneration stops in a squad fight and RUNS in a boss fight)', () => {
+  it('an ordinary hostile that has noticed him suppresses it; an engaged boss lifts that, escorts included; a boss at its post does not', () => {
+    const { sim, ctx } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const guard = new TrainingDummy({ id: 73, pos: AT(-15, 9), awareness: 'unaware' });
+    const boss = new TrainingDummy({ id: 81, pos: AT(-15, 12), awareness: 'alert' });
+    let engaged = false;
+    (boss as unknown as { bossInfo: () => unknown }).bossInfo = () => ({ name: 'Boss', fortId: 1, engaged, phase: 1 });
+    for (const a of [p, guard, boss]) sim.add(a);
+    expect(REWARD.regenInBossFights).toBe(true);
+    expect(regenSuppressed(ctx(), p)).toBe(false); // nobody engaged; the boss waits at its post
+    (guard as unknown as { aware: string }).aware = 'alert';
+    expect(regenSuppressed(ctx(), p)).toBe(true); // a squad fight beside a waiting boss: ordinary rules
+    engaged = true;
+    expect(anyEngaged(ctx(), p)).toBe(true);
+    expect(regenSuppressed(ctx(), p)).toBe(false); // the boss fight is on: the trickle runs although his escort is alert
+    (guard as unknown as { aware: string }).aware = 'unaware';
+    expect(regenSuppressed(ctx(), p)).toBe(false); // the boss alone
+    engaged = false;
+    expect(regenSuppressed(ctx(), p)).toBe(false);
+  });
+  it('agrees with anyEngaged whenever no boss is engaged (distance, the dead, allies, props)', () => {
+    const { sim, ctx } = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const far = new TrainingDummy({ id: 74, pos: AT(-15, REWARD.regen.engageRadius + 1), awareness: 'alert' });
+    for (const a of [p, far]) sim.add(a);
+    expect(regenSuppressed(ctx(), p)).toBe(anyEngaged(ctx(), p));
+    far.pos.z = p.pos.z + REWARD.regen.engageRadius - 1;
+    expect(regenSuppressed(ctx(), p)).toBe(true);
+    expect(anyEngaged(ctx(), p)).toBe(true);
+  });
+});
 describe('anyEngaged (regeneration only out of combat)', () => {
   it('true while a living hostile reports any awareness but unaware; actors without awareness(), the dead and allies never count', () => {
     const { sim, ctx } = world();

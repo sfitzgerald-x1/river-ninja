@@ -1,5 +1,6 @@
-// "Is anyone engaged with the player?" — owned by the mechanics lead. The Player gates health regeneration on it
-// (REWARD.regenOnlyUnengaged; user: "no regen during fights"): regeneration runs only while NO hostile has noticed him.
+// "Is anyone engaged with the player?" — owned by the mechanics lead. The Player gates health regeneration on
+// `regenSuppressed` below (REWARD.regenOnlyUnengaged; user: "no regen during fights", then on boss fights: "Let slow
+// regeneration run during boss fights"): regeneration stops while an ORDINARY fight is on, and runs in a boss fight.
 import type { Actor, SimContext } from '../../core/contract';
 import { isBossActor } from './enemy';
 import { REWARD } from './tuning';
@@ -33,4 +34,35 @@ export function anyEngaged(ctx: SimContext, player: Actor): boolean {
     if (typeof aw === 'function' && aw.call(a) !== 'unaware') return true;
   }
   return false;
+}
+
+/**
+ * True while the player's (very slow) health regeneration must NOT run — the one question the Player asks.
+ * User rulings: "Yes, no regen during fights" (squads) and, later, "Let slow regeneration run during boss fights".
+ *  - REWARD.regenInBossFights and ANY boss is in its fight with him (`bossInfo().engaged`): regeneration RUNS — false —
+ *    whatever else is engaged: a boss's escorts, henchmen or guards are part of that fight and do not stop it. (It is
+ *    still REWARD.regen.delay s after his last hit, then a pip per REWARD.regen.interval s: a trickle, by design.)
+ *  - otherwise exactly `anyEngaged`: an ordinary hostile that has noticed him within REWARD.regen.engageRadius stops it.
+ * A boss waiting at its post (alert, not engaged) is not a boss fight: ordinary rules apply around it.
+ * One pass over ctx.actors, no allocation; call it only below full health.
+ */
+export function regenSuppressed(ctx: SimContext, player: Actor): boolean {
+  let ordinary = false;
+  for (const a of ctx.actors) {
+    if (a === player || a.faction === player.faction || !a.alive()) continue;
+    if (isBossActor(a)) {
+      if (a.bossInfo().engaged) {
+        if (REWARD.regenInBossFights) return false; // a boss fight: the trickle runs, escorts included
+        ordinary = true;
+      }
+      continue;
+    }
+    if (ordinary) continue;
+    const dx = a.pos.x - player.pos.x;
+    const dz = a.pos.z - player.pos.z;
+    if (dx * dx + dz * dz > R2) continue;
+    const aw = (a as { awareness?: () => string }).awareness;
+    if (typeof aw === 'function' && aw.call(a) !== 'unaware') ordinary = true;
+  }
+  return ordinary;
 }
