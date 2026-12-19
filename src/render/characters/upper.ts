@@ -53,10 +53,13 @@ export class UpperBlend {
   // the destination rotations first so the mixer's rest caches stay clean.
   begin(v: CharacterView, rig: Rig, dt: number) {
     const entering = v.anim !== this.last;
+    // Carry both wrists into the draw and back out of the held flourish.
+    const finishing = v.anim === 'finisher' || this.last === 'finisher';
     if (entering)
       this.tracking =
         !!this.last &&
-        (procedural(v.anim) ||
+        (finishing ||
+          procedural(v.anim) ||
           (v.anim === 'hurt' && procedural(this.last)) ||
           (v.anim === 'idle' && stroke(this.last)));
     // Stop limiting the rest loop after a heavy sheathe completes.
@@ -68,7 +71,7 @@ export class UpperBlend {
       this.weapon(rig, this.offset, this.previousBlade, this.bladeSize);
     }
     if (entering) {
-      const blend = this.last && (this.applied || procedural(this.last) || procedural(v.anim));
+      const blend = this.last && (finishing || this.applied || procedural(this.last) || procedural(v.anim));
       this.progress = blend ? 0 : 1;
       if (blend) {
         for (const j of this.joints) {
@@ -87,7 +90,8 @@ export class UpperBlend {
     }
     // A skipped or accelerated draw can run out of startup before the
     // crossfade is over. Never blend a hidden grip over a damaging stroke.
-    this.contact = v.attackPhase === 'active' && (this.progress < 1 || this.contact);
+    const crossing = v.anim === 'finisher' && v.animProgress >= 0.2;
+    this.contact = (v.attackPhase === 'active' || crossing) && (this.progress < 1 || this.contact);
     if (this.contact) this.progress = 1;
     if (this.progress >= 1) return;
     // dt on entry belongs to the previous pose. At 15 Hz it can consume
@@ -98,7 +102,8 @@ export class UpperBlend {
     }
     const duration = v.anim === 'slideAttack' ? 0.047 : v.anim === 'sprintAttack' ? 0.063 : 0.09;
     const before = smoothstep(0, 1, this.progress);
-    this.progress = Math.min(1, this.progress + Math.min(1 / 3, dt / duration));
+    const clock = v.attackPhase ? dt * (v.attackRate ?? 1) : dt;
+    this.progress = Math.min(1, this.progress + Math.min(1 / 3, clock / duration));
     // Consume the remaining angle incrementally. A rotating elbow can cross
     // 180 degrees from its first sample halfway through a cancelled slash;
     // slerping from that fixed sample would suddenly reverse the entire arc.

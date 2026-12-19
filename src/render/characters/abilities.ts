@@ -517,7 +517,11 @@ export class PlayerAbilities {
     const fire =
       this.casting || this.release < 0.205 || (Number.isFinite(this.release) && Number.isFinite(this.chestTime));
     if (!fire) this.chestTime = -Infinity;
-    const blink = this.launching || (this.landing < 0.21 && free);
+    // A midair Step carries the jump through both portals. Don't switch to
+    // the ground crouch for one visible sample or defer it until touchdown.
+    const airStep = !v.grounded && v.airPhaseLeft !== undefined;
+    if (airStep) this.landing = Infinity;
+    const blink = !airStep && (this.launching || (this.landing < 0.21 && free));
     if (!free) this.landing = Infinity;
     const ready = !fire && !blink && !rig.motion?.rolling && v.height > 1.35;
     const cut = stroke(a) || a === 'swipe' || a === 'airSwipe' || a === 'sprintAttack' || a === 'slideAttack';
@@ -527,6 +531,7 @@ export class PlayerAbilities {
       v.attackPhase === 'active' ||
       a === 'chargeSpin' ||
       a === 'assassinate' ||
+      a === 'finisher' ||
       a === 'dropAttack' ||
       a === 'dropLand' ||
       a === 'throw';

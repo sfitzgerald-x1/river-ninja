@@ -56,6 +56,162 @@ function hero(): CharacterView {
   };
 }
 
+describe.each([30, 60, 144])('ability poses at %i Hz', (hz) => {
+  const dt = 1 / hz;
+  const point = (part: T.Object3D) => new T.Vector3().setFromMatrixPosition(part.matrixWorld);
+  const tip = (r: Rig) => new T.Vector3(0, 0.122, 1.059).applyMatrix4(r.parts.sword.matrixWorld);
+
+  it('crosses centre once after the approach and holds both world plants', () => {
+    const rig = new Rig(library, 'player');
+    const v = hero();
+    rig.pose(v, dt);
+    v.anim = 'finisher';
+    let previous = -1,
+      crossings = 0;
+    const plants = new Map<string, T.Vector3>();
+    for (let frame = 0; frame < hz * 0.6; frame++) {
+      const time = frame * dt;
+      v.animTime = time;
+      v.animProgress = time / 0.6;
+      // Worst alignment: the first rendered attack still shows the old
+      // position. Combat arrives one fixed tick before the displayed root.
+      v.pos.z = (14 / 9) * Math.min(1, time / (8 * FIXED_DT));
+      rig.pose(v, dt);
+      if (time < 0.14) continue;
+      const p = tip(rig);
+      if (previous < 0 && p.x >= 0) {
+        crossings++;
+        expect(time).toBeGreaterThan(0.2);
+        expect(time).toBeLessThan(0.28);
+        expect(p.z).toBeGreaterThan(1.6);
+        expect(p.y).toBeGreaterThan(0.8);
+      }
+      previous = p.x;
+      if (time < 0.24) continue;
+      for (const foot of ['footL', 'footR'] as const) {
+        const world = point(rig.parts[foot]).add(v.pos);
+        expect(world.distanceTo(plants.get(foot) ?? world)).toBeLessThan(0.001);
+        plants.set(foot, world);
+      }
+    }
+    expect(crossings).toBe(1);
+    rig.dispose();
+  });
+
+  it.each(['blade', 'archer', 'bandit', 'heavy'] as const)(
+    'releases the %s guard and continues falling across finished → dead',
+    (variant) => {
+      const rig = new Rig(library, 'ninja', variant);
+      const v: CharacterView = {
+        ...hero(),
+        kind: 'ninja',
+        ninjaClass: variant,
+        height: variant === 'heavy' ? 2.05 : 1.7,
+        hp: 0,
+        anim: 'finished',
+      };
+      let span = 0;
+      for (let frame = 0; frame < hz * 0.6; frame++) {
+        v.animTime = frame * dt;
+        v.animProgress = v.animTime / 3; // corpse clock, not cut progress
+        rig.pose(v, dt);
+        if (v.animTime > 0.25 && v.animTime < 0.36) {
+          span = Math.max(span, point(rig.parts.handL).distanceTo(point(rig.parts.handR)));
+          if (variant === 'heavy' || variant === 'bandit') {
+            const grip = point(rig.parts.handR);
+            expect(tip(rig).distanceTo(grip)).toBeGreaterThan(0.7);
+            expect(tip(rig).z).toBeLessThan(grip.z);
+          }
+        }
+      }
+      expect(span).toBeGreaterThan(1);
+      const head = point(rig.parts.hood);
+      rig.pose({ ...v, anim: 'dead', animTime: 0 }, dt);
+      expect(point(rig.parts.hood).distanceTo(head)).toBeLessThan(0.19);
+      rig.pose({ ...v, anim: 'dead', animTime: 1.6 }, dt);
+      expect(point(rig.parts.hood).y).toBeLessThan(0.5);
+      rig.dispose();
+    },
+  );
+
+  it('plays the published 2× combo clock once, with fixed toes after every plant deadline', () => {
+    const fast = new Rig(library, 'player'),
+      normal = new Rig(library, 'player');
+    fast.pose(hero(), dt);
+    normal.pose(hero(), dt);
+    let z = 0;
+    for (const [comboIndex, duration, plantAt, distance] of [
+      [0, 0.3, 0.187, 0.5],
+      [1, 0.4, 0.22, 0.4],
+      [2, 0.58, 0.207, 0.8],
+    ]) {
+      const plants = new Map<string, T.Vector3>();
+      let samples = 0;
+      for (let frame = 0; frame * 2 * dt < duration; frame++) {
+        const t = frame * 2 * dt,
+          p = t / duration;
+        const v: CharacterView = {
+          ...hero(),
+          anim: 'swipe',
+          comboIndex,
+          animTime: t,
+          animProgress: p,
+          plantAt,
+          attackPhase: p < plantAt ? 'startup' : p < 0.65 ? 'active' : 'recovery',
+          pos: { x: 0, y: 0, z: z + distance * Math.min(1, p / plantAt) },
+        };
+        fast.pose({ ...v, attackRate: 2 }, dt);
+        normal.pose(v, 2 * dt);
+        if (p < plantAt) continue;
+        expect(tip(fast).distanceTo(tip(normal))).toBeLessThan(0.001);
+        samples++;
+        for (const foot of ['footL', 'footR'] as const) {
+          const world = point(fast.parts[foot]).add(v.pos);
+          expect(world.y).toBeLessThan(0.03);
+          expect(world.distanceTo(plants.get(foot) ?? world)).toBeLessThan(0.001);
+          plants.set(foot, world);
+        }
+      }
+      expect(samples).toBeGreaterThan(2);
+      z += distance;
+    }
+    fast.dispose();
+    normal.dispose();
+  });
+
+  it('keeps the jump and double jump through two air steps, including lockout', () => {
+    const rig = new Rig(library, 'player'),
+      control = new Rig(library, 'player');
+    const v: CharacterView = { ...hero(), grounded: false, anim: 'jump', airPhaseLeft: 2, vel: { x: 0, y: 6, z: 8 } };
+    for (let frame = 0; frame < hz * 1.1; frame++) {
+      const time = frame * dt;
+      if (frame === Math.round(0.1 * hz) || frame === Math.round(0.65 * hz)) {
+        const from = v.pos,
+          to = { ...from, z: from.z + 6 };
+        rig.abilities!.use({ ownerId: 1, id: 'phase', pos: from, dir: { x: 0, y: 0, z: 1 }, to }, time);
+        rig.abilities!.vanish({ actorId: 1, phase: 'vanish', from, to, duration: 0.1 });
+        v.pos = to;
+        v.airPhaseLeft = v.airPhaseLeft! - 1;
+        v.phaseLock = 0.5;
+      }
+      v.anim = time < 0.52 ? 'jump' : 'doubleJump';
+      v.animTime = time < 0.52 ? time : time - 0.52;
+      v.presence = (v.phaseLock ?? 0) > 0.4 ? 0 : 1;
+      rig.abilities!.blink(v, time);
+      if (v.phaseLock) v.phaseLock = Math.max(0, v.phaseLock - dt);
+      if (!v.presence && !rig.abilities!.launching) continue;
+      rig.pose(v, dt, dt, time);
+      control.pose({ ...v, presence: 1, phaseLock: 0 }, dt, dt, time);
+      for (const key of ['hood', 'handR', 'handL', 'footL', 'footR'] as const) {
+        expect(point(rig.parts[key]).distanceTo(point(control.parts[key]))).toBeLessThan(0.001);
+      }
+    }
+    expect(v.airPhaseLeft).toBe(0);
+    rig.dispose();
+    control.dispose();
+  });
+});
+
 // Read the same rigid joint palette used by the vertex shader.
 function samples(r: Rig, g: T.BufferGeometry, measure: (p: T.Vector3, joint: Joint, dye: number) => void) {
   const { position, swatch } = g.attributes;
