@@ -210,9 +210,16 @@ it.skipIf(!('pivotDeg' in KING_AI)).each(['creep', 'brake'])(
   },
 );
 
-it.each([30, 60, 144])('keeps the King on the upper bank through a charge and teeter at %i Hz', (hz) => {
+it.each([
+  [30, 5],
+  [60, 5],
+  [144, 5],
+  [30, 6],
+  [60, 6],
+  [144, 6],
+])('keeps a continuous bank teeter at %i Hz from x=%i', (hz, start) => {
   const w = setup(
-    [{ id: 900, groupId: 9, kind: 'shogun', boss: 'banditKing', pos: at(5, 0, 6), yaw: Math.PI / 2 }],
+    [{ id: 900, groupId: 9, kind: 'shogun', boss: 'banditKing', pos: at(start, 0, 6), yaw: Math.PI / 2 }],
     at(13.6, 0, 6),
     ascentCampLevel(),
     -Math.PI / 2,
@@ -231,6 +238,7 @@ it.each([30, 60, 144])('keeps the King on the upper bank through a charge and te
   let tick = 0,
     teeter = 0;
   const toe = new Vector3(),
+    last = [new Vector3(), new Vector3()],
     up = new Vector3(0, 1, 0);
   for (let frame = 1; frame <= hz * 3; frame++) {
     while (tick < Math.floor((frame * 60) / hz)) {
@@ -244,8 +252,13 @@ it.each([30, 60, 144])('keeps the King on the upper bank through a charge and te
     if (!teeter && v.anim !== 'rush') continue;
     expect(rig.parts.hips.matrixWorld.elements[13]).toBeGreaterThan(0.5);
     let planted = false;
-    for (const foot of [rig.parts.footL, rig.parts.footR]) {
+    for (const [index, foot] of [rig.parts.footL, rig.parts.footR].entries()) {
       toe.setFromMatrixPosition(foot.matrixWorld).applyAxisAngle(up, rig.yaw).add(v.pos);
+      // The motor is stationary. A clipped plant must lift from its actual
+      // contact, not snap back across the bank to the unshortened stride.
+      // The airborne left boot still has a longer stride to finish.
+      if (teeter > 1) expect(toe.distanceTo(last[index])).toBeLessThan((index ? 9 : 15) / hz);
+      last[index].copy(toe);
       expect(toe.y).toBeGreaterThan(0);
       if (toe.y < 0.04) {
         expect(rig.groundSampler(toe.x, toe.z, v.pos.y).y).toBeCloseTo(0);

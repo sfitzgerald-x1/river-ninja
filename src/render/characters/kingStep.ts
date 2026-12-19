@@ -190,9 +190,10 @@ export class KingStep {
     }
     if (!stride && this.running) {
       // Finish the airborne step first, then widen the support for the tell.
+      // Both steps start at the displayed contact, not the overhanging goal.
       this.index = this.boots[0].lift > this.boots[1].lift ? 0 : 1;
       const b = this.boots[this.index];
-      b.from.copy(b.world);
+      b.from.copy(b.contact);
       b.release = b.lift;
       b.phase = 0;
     }
@@ -201,7 +202,7 @@ export class KingStep {
       this.index = step;
       b.phase = 0;
       b.release = 0;
-      b.from.copy(b.world);
+      b.from.copy(b.contact);
     }
     let downhill = 0;
     for (let i = 0; i < 2; i++) {
@@ -271,14 +272,17 @@ export class KingStep {
             const t = probe === 0 ? 1 : (inside + outside) / 2;
             this.target.lerpVectors(pos, b.world, t);
             const floor = r.groundSampler(this.target.x, this.target.z, pos.y);
-            if (floor.y < pos.y - 0.45 || floor.normal.y < 0.6) {
+            // At a flat lip the terrain normal looks a half-cell into the
+            // drop. Don't cut a hole between the bank and its level cap.
+            const steep = floor.normal.y < 0.6;
+            if (floor.y < pos.y - 0.45 || (steep && Math.abs(floor.y - pos.y) >= 0.01)) {
               outside = t;
               continue;
             }
             inside = t;
             b.contact.copy(this.target);
             b.height = floor.y;
-            b.normal.copy(floor.normal).normalize();
+            b.normal.copy(steep ? up : floor.normal).normalize();
             if (probe === 0) break;
           }
         }
