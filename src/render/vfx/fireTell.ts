@@ -55,7 +55,10 @@ export class FireTell {
   private scale = new T.Vector3(); private m = new T.Matrix4();
   private right = new T.Vector3(); private q = new T.Quaternion(); private roll = new T.Quaternion();
 
-  start(e: GroundTell, sample?: GroundSampler) {
+  /** `flat`: a line whose damage is the strip between its ends and no further (the Shogun master's, clipped at the
+   *  first wall or pillar): drawn with flat ends, so nothing paints past the clipped point. Without it a line keeps its
+   *  rounded caps (the Empress's lane burns everything within its half-width of the segment, ends included). */
+  start(e: GroundTell, sample?: GroundSampler, flat = false) {
     const { a, b, radius = 0, halfWidth = 0 } = e;
     if (!(e.duration > 0)) return;
     if (e.kind === 'fireRing') {
@@ -93,7 +96,7 @@ export class FireTell {
       // and turns another 90°. The return path is its reflection.
       for (let i = 0; i < quarterCap; i++) {
         const angle = i * Math.PI / (2 * quarterCap);
-        const x = halfWidth * Math.cos(angle), z = halfWidth * Math.sin(angle);
+        const x = flat ? 0 : halfWidth * Math.cos(angle), z = halfWidth * Math.sin(angle);
         this.points[i].copy(a).addScaledVector(dir, -x).addScaledVector(side, z);
         this.points[(this.edges - i) % this.edges].copy(a).addScaledVector(dir, -x).addScaledVector(side, -z);
         this.points[half - i].copy(b).addScaledVector(dir, x).addScaledVector(side, z);
