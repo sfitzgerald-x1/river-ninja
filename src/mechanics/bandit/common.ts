@@ -4,8 +4,9 @@ import type { Actor, AnimState, HitInfo, ProjectileLike, SimContext, ZoneKind } 
 import type { Box3, Rng, Vec3 } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import type { Squad } from '../enemies';
+import { squadFor } from '../enemies/squad';
 import { steepDescentBottom } from '../enemies/steer';
-import { MOVE } from '../shared/tuning';
+import { BANDIT_KING, MOVE } from '../shared/tuning';
 import { isThrownHit, poiseOf } from '../shared/damage';
 
 // ------------------------------------------------------------------ contract seams
@@ -150,6 +151,8 @@ export interface SquadKing {
   inOpening(): boolean;
   /** Engaged in the open camp: the group tracks the player wherever he goes (no leash, no reset while he lives). */
   pursuing(): boolean;
+  /** Ruling 4: no walkable route reaches the player — he and his henchmen hold their ground within the cleaver's range. */
+  cannotReach(): boolean;
   /** The next point toward `to` from `from` through his camp's wall (an open ground-level entrance), else `to`. */
   campWaypoint(ctx: SimContext, from: Vec3, to: Vec3): Vec3;
 }
@@ -279,6 +282,30 @@ export function contactAllowed(sq: Squad, by: number, time: number, ctx?: { read
 /** Stamp a strike's contact (`owner`: the striking actor object, so the stamp dies with it). */
 export function noteContact(sq: Squad, by: number, time: number, owner?: object): void {
   lastContact.set(sq, { t: time, by, owner });
+}
+/**
+ * ARENA 1 (ruling b) — for the ARCHERS of a Bandit King's group (the archer class calls it, no import of king.ts):
+ * true while the group's King is in an opening (a stun, a teeter, a poise break, a recovery, his cleaver's release) — no
+ * archer STARTS a draw then (a draw already begun finishes), the same hold his henchmen keep. False for a group with no
+ * King, a dead one, or BANDIT_KING.henchmen.holdInOpenings off.
+ */
+export function bossHoldsSquad(ctx: SimContext, groupId: number): boolean {
+  if (!BANDIT_KING.henchmen.holdInOpenings) return false;
+  const k = KING_OF_SQUAD.get(squadFor(ctx.physics, groupId));
+  return !!k && k.alive() && k.inOpening();
+}
+/**
+ * ARENA 1 — an ARROW of `owner` (an archer of a Bandit King's group) about to land on the player: the group's shared
+ * CONTACT STAMP (the 0.25 s slash spacing his blade and his henchmen keep). Returns false when another member's strike
+ * landed within the spacing (the arrow then does no damage: treat it as a miss); true otherwise, and records it. A
+ * group with no King: always true (nothing recorded).
+ */
+export function groupContactGate(ctx: SimContext, groupId: number, owner: Actor): boolean {
+  const sq = squadFor(ctx.physics, groupId);
+  if (!KING_OF_SQUAD.has(sq)) return true;
+  if (!contactAllowed(sq, owner.id, ctx.time, ctx)) return false;
+  noteContact(sq, owner.id, ctx.time, owner);
+  return true;
 }
 /** Clear the squad's stamp only if THAT object made it (a boss's retire / reset; a living mate's spacing is untouched). */
 export function clearContact(sq: Squad, owner: object): void {
