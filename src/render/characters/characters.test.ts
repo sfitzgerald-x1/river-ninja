@@ -365,6 +365,69 @@ describe('3D character renderer', () => {
     }
     rig.dispose();
   });
+
+  it('publishes the rendered master blade in world space only while visible', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene(),
+      events = new EventBus<GameEvents>();
+    renderer.init(scene);
+    await renderer.ready;
+    renderer.attach(events);
+    const v: CharacterView = {
+      ...hero(),
+      kind: 'shogun',
+      boss: 'shogun',
+      height: 2.5,
+      pos: { x: 9, y: 4, z: -5 },
+      yaw: 1.2,
+    };
+    try {
+      renderer.sync([v], FIXED_DT, 1);
+      const blade = scene.userData.masterBlade;
+      const { grip, tip, inkTip } = blade;
+      expect(inkTip).toEqual(tip);
+      events.emit('swipe', {
+        ownerId: v.id,
+        pos: v.pos,
+        dir: { x: Math.sin(v.yaw), y: 0, z: Math.cos(v.yaw) },
+        planeNormal: { x: 0, y: 1, z: 0 },
+        radius: 2.6,
+        arc: 2.44,
+        comboIndex: 0,
+        air: false,
+      });
+      renderer.sync(
+        [{ ...v, anim: 'attack', telegraph: 'slash', attackPhase: 'active', animProgress: 0.5 }],
+        FIXED_DT,
+        2,
+      );
+      expect(scene.userData.masterBlade).toBe(blade);
+      expect(blade).toMatchObject({ id: v.id, time: 2 });
+      expect(blade.grip).toBe(grip);
+      expect(blade.tip).toBe(tip);
+      expect(blade.inkTip).toBe(inkTip);
+      const root = scene.getObjectByName('shogun')!;
+      const sockets = (root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms.sockets.value;
+      const world = (joint: Joint, z: number) =>
+        root.localToWorld(new T.Vector3(0, 0, z).applyMatrix4(sockets[joints.indexOf(joint)]));
+      expect(grip.distanceTo(world('sword', 0))).toBeLessThan(1e-6);
+      expect(tip.distanceTo(world('sword', masterPointZ))).toBeLessThan(1e-6);
+      expect(inkTip.distanceTo(world('offhand', 1))).toBeLessThan(1e-6);
+      expect(Math.hypot(inkTip.x - v.pos.x, inkTip.z - v.pos.z)).toBeCloseTo(2.6, 5);
+      renderer.sync([{ ...v, presence: 0 }], FIXED_DT, 3);
+      expect(scene.userData.masterBlade).toBeUndefined();
+      renderer.sync([v], FIXED_DT, 4);
+      expect(inkTip).toEqual(tip);
+      renderer.sync([], FIXED_DT, 5);
+      expect(scene.userData.masterBlade).toBeUndefined();
+      renderer.sync([v], FIXED_DT, 6);
+      expect(scene.userData.masterBlade).toBe(blade);
+    } finally {
+      renderer.dispose();
+    }
+    expect(scene.userData.masterBlade).toBeUndefined();
+  });
+
   it('staggers character LOD, carries only unposed time and draws attached scarves between poses', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();
