@@ -1001,10 +1001,11 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
             *(1.-smoothstep(width,width+.53,bank));
           col=mix(col,crestWash(p.xz,lip,time,field),head);
         #endif
+        float nib=1.;
         #ifdef MOUTH
-          col=confluence(col,p.xz,false);
+          col=confluence(col,p.xz,false,nib);
         #endif
-        gl_FragColor=vec4(max(col,vec3(.02)),1.);
+        gl_FragColor=vec4(max(col,vec3(.02)),nib);
         #include <fog_fragment>
         #include <colorspace_fragment>
       }`,

@@ -148,12 +148,25 @@ it('shares one wash at the pond mouth and lands every ascent ribbon inside both 
     expect(m.material.uniforms.wetMap.value).toBe(ponds.find(p=>p.mouth)!.mesh.material.uniforms.wetMap.value);
     m.geometry.dispose();m.material.dispose();
   }
+  const {outlet:{value:lip},roll:{value:extent}}=mouth.uniforms;
+  expect(extent.x).toBeGreaterThan(0);
   expect(falls?.length).toBeGreaterThan(0);
   for(const f of falls!) {
     const [head]=riverMeshes(rivers.find(r=>feeds(r,f))!,ink,backdrop,falls);
     const [pool]=riverMeshes(rivers.find(r=>receives(r,f))!,ink,backdrop,falls);
     const [sheet,mist]=waterfall(f,ink,rivers);
     wet(sheet,head,pool);
+    if(f.lip.x===lip.x && f.lip.z===lip.y) {
+      // Both rows of the curved crest, including the upstream ends,
+      // must be in the full-strength region of the common wash.
+      const p=sheet.geometry.attributes.position;
+      for(let i=0;i<p.count;i+=p.count/45) for(const j of [i,i+1]) {
+        const x=p.getX(j)-lip.x, z=p.getZ(j)-lip.y;
+        expect(x*lip.z+z*lip.w).toBeGreaterThan(-extent.x);
+        expect(Math.abs(z*lip.z-x*lip.w)).toBeLessThan(extent.y);
+      }
+      expect(p.getY(1)-p.getY(0)).toBeLessThan(.003);
+    }
     for(const m of [head,pool,sheet,mist]) {m.geometry.dispose();m.material.dispose();}
   }
   for(const pond of ponds) {pond.mesh.geometry.dispose();pond.mesh.material.dispose();pond.dispose();}
