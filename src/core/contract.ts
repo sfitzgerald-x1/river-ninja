@@ -629,8 +629,10 @@ export interface CharacterView {
   motorAnimProgress?: number;
   /** A boss's footwork between attacks (the Shogun master): the move in progress, or absent. None of these is an
    *  attack: 'dashTell' is the crouch before 'dashIn'; a hit lands during any of them. `footworkT` runs 0..1
-   *  through that move. Direction comes from `vel`; the hop's height is in the published position. */
-  footwork?: 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop';
+   *  through that move. Direction comes from `vel`; the hop's height is in the published position.
+   *  'engage' is the beat as he engages from dormant: he turns to face the player and draws; no attack. `footworkT`
+   *  runs 0 → 1 over it. */
+  footwork?: 'engage' | 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop';
   footworkT?: number;
   /** Player abilities (live state, incl. early cancellation): Berserk active (invincible, ink-spray aura) / Phase
    *  invisibility active (renderers ghost the mesh + scarf; VFX draws the wisp outline). Absent = false. */
@@ -1086,11 +1088,18 @@ export interface WorldRenderer {
   setGateClosed?(fortId: number, closed: boolean): void;
   /** Optional: the gate's leaves START swinging shut now and are solid in `seconds` (GameEvents.gate with `closeIn`).
    *  Animate Fort.gateLeaves from openYaw to shutYaw on the sim clock; setGateClosed(fortId, true) follows when solid,
-   *  or setGateClosed(fortId, false) if the swing is aborted (swing them back open). */
-  setGateClosing?(fortId: number, seconds: number): void;
+   *  or setGateClosed(fortId, false) if the swing is aborted (swing them back open). `at` = the sim time of the tick
+   *  that started the swing (the game passes it), so a renderer that runs behind several catch-up ticks starts the
+   *  swing at the event, not at its previous frame's timestamp. */
+  setGateClosing?(fortId: number, seconds: number, at?: number): void;
   /** Optional: a run arena's exit seal (Fort.seal) opened for good. Seals are drawn CLOSED from level load (read them
    *  from the level); the game calls this on GameEvents.gate with `seal: true` when that fort's boss is defeated. */
   setSealOpen?(fortId: number): void;
+  /** Optional: the run has ended (victory or death) and the sim clock is now frozen for good behind the end screen;
+   *  the game calls it once on GameEvents.runEnd. A renderer may finish an animation still in flight (e.g. the final
+   *  gate swinging open on victory) on wall time from here on. Before this call, a zero frame `dt` means an ordinary
+   *  pause: keep sim-driven animations on the sim clock. */
+  endRun?(victory: boolean): void;
   /** Optional: restore a fort's shrine bell from a saved run, with no events and no effects. The game calls it once
    *  after `init` when resuming a run: `rung: false` = the boss is beaten and the bell waits (visible, glowing);
    *  `rung: true` = its ability was already claimed (visible, no glow). Live play keeps using the events. */

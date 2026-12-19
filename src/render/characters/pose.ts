@@ -6,16 +6,17 @@ import { GroundFit } from './ground';
 import { DeathFall } from './fall';
 import { UpperBlend } from './upper';
 import {
-  BODY_SIZE,
   FIXED_DT,
   type CharacterKind,
   type CharacterView,
+  type GameEvents,
   type AnimState,
   type GroundSampler,
 } from '../../core/contract';
 import { angleDiff, clamp, smoothstep, yawOf } from '../../core/math';
 import { joints, type Costume, type Joint } from './model';
-import { Disciplines } from './disciplines';
+import { Disciplines, masterBlade } from './disciplines';
+import { bodyRadius, masterPointZ, masterScale, masterSwordScale } from './dimensions';
 import { Silks } from './silks';
 import { Ronin } from './ronin';
 import { KingStep } from './kingStep';
@@ -172,11 +173,12 @@ export class Rig {
   readonly guard?: Guard;
   readonly fall?: DeathFall;
   private disciplines?: Disciplines;
+  private swipeCue?: GameEvents['swipe'];
   readonly ronin?: Ronin;
   readonly silks?: Silks;
   readonly motion?: Motion;
   readonly abilities?: PlayerAbilities;
-  private reach: { joint: T.Object3D; limit: number }[] = [];
+  private reach: { joint: T.Object3D; margin: number }[] = [];
   private scale: number;
   private strike = 'Sword_Heavy_A';
   private clingYaw?: number;
@@ -346,9 +348,8 @@ export class Rig {
       this.parts.hips.scale.set(legacy ? 0.275 : 0.342, 0.342, 0.342);
       // Reserve space for the plate or limb beyond each pivot. The horns
       // have the longest lever, so keep the kabuto close to the centre.
-      const radius = legacy ? BODY_SIZE.shogun.radius : 0.45;
       const reserve = (joint: T.Object3D, margin: number) =>
-        this.reach.push({ joint, limit: Math.max(0.059, radius - margin * (legacy ? 1.85 : 1)) });
+        this.reach.push({ joint, margin: margin * (legacy ? 1.85 : 1) });
       for (const bone of body.skeleton.bones) {
         if (bone.name.startsWith('upperarm_')) reserve(bone, 0.168);
         else if (bone.name.startsWith('lowerarm_')) reserve(bone, 0.134);
@@ -671,7 +672,7 @@ export class Rig {
   private wallAxis = new T.Vector3();
   private fitWall(v: CharacterView, right: boolean) {
     const run = v.anim === 'wallRun',
-      r = BODY_SIZE[v.kind].radius - 0.004;
+      r = bodyRadius(v) - 0.004;
     const axis = this.wallAxis.set(run ? (right ? -1 : 1) : 0, 0, run ? 0 : 1);
     const c = this.lib.contacts;
     if (run) {
@@ -714,15 +715,30 @@ export class Rig {
   }
   // Retarget reach in actor space, after the last world matrix update. Ease
   // extremities in towards the body without scaling the katana or the plates.
-  private fitReach() {
+  private fitReach(v: CharacterView) {
     const { handR, sword } = this.parts;
     const grip = this.point.setFromMatrixPosition(handR.matrixWorld);
-    for (const { joint, limit } of this.reach) {
+    const size = masterScale(v);
+    const body = bodyRadius(v);
+    for (const { joint, margin } of this.reach) {
+      const limit = Math.max(0.059 * size, body - margin * size);
       const e = joint.matrixWorld.elements;
       const radius = Math.hypot(e[12], e[14]);
       const edge = limit * 0.78;
       if (radius <= edge) continue;
       let k = (edge + (limit - edge) * Math.tanh((radius - edge) / (limit - edge))) / radius;
+      // Allow the attacking arm to extend beyond the hurt cylinder, not
+      // just the hilt. Keep the feet, mantle and helmet fitted as usual.
+      if (
+        this.variant === 'shogun' &&
+        this.disciplines?.extension &&
+        (joint === handR ||
+          joint === handR.parent ||
+          joint === handR.parent!.parent ||
+          joint === this.parts.armR ||
+          joint === this.parts.upperR)
+      )
+        k = 1 - (1 - k) * (1 - this.disciplines.extension) ** 2;
       // The guard solves in world space. Ease the radius constraint back
       // in with the support release rather than snapping both shoes inward.
       if (
@@ -849,7 +865,7 @@ export class Rig {
     this.rot.setFromAxisAngle(this.diff.set(1, 0, 0), pitch);
     sword.matrixWorld.compose(grip, this.rot, this.diff.setScalar(this.scale * sword.scale.x));
   }
-  private blade() {
+  private blade(v: CharacterView) {
     const sword = this.parts.sword;
     sword.rotation.set(0, 0, 0);
     sword.updateMatrixWorld(true);
@@ -858,10 +874,13 @@ export class Rig {
     // and pommel clear too, not just the sharpened end of the blade.
     if (base < 0.32) this.moveBone(this.nodes.lowerarm_r, up, 0.32 - base);
     const grip = this.point.setFromMatrixPosition(sword.matrixWorld);
-    const tip = this.diff
-      .set(0, 0.122, 1.059)
-      .multiplyScalar(this.master ? 1.85 : 1)
-      .applyMatrix4(sword.matrixWorld);
+    // This clearance check runs before the final blade-length correction.
+    const size = masterScale(v);
+    const tip =
+      size !== 1
+        ? this.diff.set(0, 0, masterPointZ / size)
+        : this.diff.set(0, 0.122, 1.059).multiplyScalar(this.master ? masterSwordScale : 1);
+    tip.applyMatrix4(sword.matrixWorld);
     if (tip.y < 0.135) {
       const dy = 0.135 - grip.y;
       tip.sub(grip);
@@ -874,6 +893,9 @@ export class Rig {
       sword.quaternion.setFromUnitVectors(current.applyQuaternion(parent), tip.normalize().applyQuaternion(parent));
       sword.updateMatrixWorld(true);
     }
+  }
+  swipe(e: GameEvents['swipe']) {
+    if (this.variant === 'shogun') this.swipeCue = e;
   }
   pose(view: CharacterView, dt: number, clothDt = dt, time?: number) {
     const v = this.abilities?.base(view) ?? view;
@@ -942,6 +964,8 @@ export class Rig {
     const seated = a === 'sit' || (a === 'standUp' && !this.ambushRise);
     this.contacts.update(v, this.yaw);
     if (this.ground || this.guard) this.scene.quaternion.identity();
+    // Scale armour, IK and hurt envelope, not the length of the sword.
+    if (this.variant === 'shogun') this.scale = 0.975 * masterScale(v);
     this.guard?.update(v, dt, this.scale);
     this.scene.scale.setScalar(this.scale);
     this.animate(v, dt, right);
@@ -1040,6 +1064,19 @@ export class Rig {
       this.scene.updateMatrixWorld(true);
     }
     if (this.guard?.active) this.guard.body(this.scene, this.nodes, this.scale);
+    if (this.variant === 'shogun') {
+      const cut = (this.disciplines ??= new Disciplines());
+      cut.readSlash(v, dt, this.guard!.agile, this.swipeCue);
+      this.swipeCue = undefined;
+      const lunge = cut.extension;
+      if (lunge) {
+        this.scene.position.z += 0.17 * this.scale * lunge;
+        this.scene.position.y -= 0.042 * this.scale * lunge;
+        this.nodes.spine_01.rotateX(0.32 * lunge);
+        this.nodes.Head.rotateX(-0.27 * lunge);
+        this.scene.updateMatrixWorld(true);
+      }
+    }
     if (this.guard?.planting) this.guard.plant(v, this.scene, this.nodes, this.scale, this.contacts);
     if (cling || (a === 'wallJump' && this.clingYaw !== undefined)) this.kick(v);
     const roll = this.motion?.rolling || a === 'dodge';
@@ -1100,7 +1137,7 @@ export class Rig {
     if (seated) this.seated(v);
     if (dive) this.plunge(v);
     else if (this.drawn && seated) this.restingBlade(v);
-    else if (this.drawn && !momentumCut) this.blade();
+    else if (this.drawn && !momentumCut) this.blade(v);
     else this.parts.sword.matrixWorld.makeScale(0, 0, 0);
     if (this.drawn && (a === 'chargeWindup' || a === 'chargeSpin')) {
       // Cock the wrist so the blade clears the trailing leg in silhouette.
@@ -1133,7 +1170,12 @@ export class Rig {
     if (this.king) this.parts.sash.matrixWorld.identity();
     if (this.guard?.active) {
       const salute = this.guard.salute;
-      this.parts.hips.matrixWorld.multiply(this.toLocal.makeRotationY(this.guard.cloth + 0.228 * salute));
+      const skirt = this.parts.hips.matrixWorld;
+      skirt.multiply(this.toLocal.makeRotationY(this.guard.cloth + 0.228 * salute));
+      // Fan the hanging lames up over bent knees; don't hide the passing
+      // boot inside a rigid tube of armour during the low glide.
+      const fold = this.guard.ready;
+      if (fold) skirt.scale(this.diff.set(1 + 0.034 * fold, 1 - 0.195 * fold, 1 + 0.075 * fold));
       if (salute) this.parts.chest.matrixWorld.multiply(this.toLocal.makeRotationY(0.21 * salute));
     }
     if (this.variant === 'shogun')
@@ -1144,18 +1186,27 @@ export class Rig {
         this.parts.sword,
         this.contacts,
         this.guard.active || this.variant === 'shogun' || (a === 'windup' && v.telegraph === 'slam'),
+        v.height > 2 && !!this.disciplines?.rising,
       );
-      this.fitReach();
+      this.fitReach(v);
       // The intro is a planted sword, not a low cut. Keep the actual point
       // fixed while the shoulders breathe and the wrists settle on its cap.
       if (this.guard.guarding && this.guard.salute) {
         const blade = this.parts.sword.matrixWorld;
         this.point.setFromMatrixPosition(blade);
-        this.diff.set(0, 1.059 * 1.85 * 0.552, 0.346).multiplyScalar(this.scale);
+        this.diff.set(0, masterBlade, 0.346).multiplyScalar(this.variant === 'shogun' ? 0.975 : this.scale);
         blade.setPosition(this.point.lerp(this.diff, this.guard.salute));
       }
       this.guard.rememberSword(this.parts.handR, this.parts.sword);
     } else this.guard?.sheathe();
+    if (this.variant === 'shogun') {
+      // Keep the transfer cache in body units. Shorten along the blade
+      // exactly once, after every carry/interrupt and before joining ink.
+      const steel = this.parts.sword.matrixWorld;
+      const size = masterScale(v);
+      if (size !== 1) steel.scale(this.diff.set(1, 1, 1 / size));
+      this.disciplines!.inkEdge(steel, this.parts.offhand.matrixWorld, v, this.yaw);
+    }
     if (!this.fall?.active) this.upper?.finish(this, this.contacts);
     this.abilities?.apply(view, this, this.contacts, dt);
     if (this.fall?.active) {

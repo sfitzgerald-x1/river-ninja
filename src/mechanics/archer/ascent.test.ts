@@ -1,12 +1,12 @@
-// The archer in the REAL valley (buildRiverValley on main): each squad's archer at its post must draw on and hit a
-// player standing on its squad's ground, stay on its post's surface (no falls, no hazards, never inside geometry).
-// Squads whose spawns carry no class get one archer by the world's rule (rn/world: the squad's highest member, posts
-// before patrols, then lowest id; two in squads of 5+) so the test runs before the world's class pass lands on main.
+// The archer in the GAME'S level — THE ASCENT (buildAscent; it replaced the river valley, user ruling "lets make sure we
+// land ascent and remove the river valley concept"): each archer at its post must draw on and hit a player standing on
+// its squad's ground, and stay on its post's surface (no falls, no hazards, never inside geometry). Properties only: no
+// pins on the level's layout (it changes with every level head).
 import { describe, expect, it, vi } from 'vitest';
 import { BODY_SIZE, type EnemySpawn, type Level } from '../../core/contract';
 import { dist3 } from '../../core/math';
 import { bodyBox } from '../../core/physics';
-import { buildRiverValley } from '../../world';
+import { buildAscent } from '../../world';
 import { hazardAt } from '../enemies';
 import { ARCHER_AI } from './archer';
 import { arena } from './testkit';
@@ -19,22 +19,17 @@ function archerPosts(level: Level): { archer: EnemySpawn; squad: EnemySpawn[] }[
   for (const s of level.spawns.enemies) if (s.kind === 'ninja') (groups.get(s.groupId) ?? groups.set(s.groupId, []).get(s.groupId)!).push(s);
   const out: { archer: EnemySpawn; squad: EnemySpawn[] }[] = [];
   for (const g of groups.values()) {
-    let archers = g.filter((s) => s.class === 'archer');
-    if (!archers.length && g.length >= 3) {
-      const ranked = [...g].sort((a, b) => b.pos.y - a.pos.y || Number(!!a.patrol) - Number(!!b.patrol) || a.id - b.id);
-      archers = ranked.slice(0, g.length >= 5 ? 2 : 1);
-    }
-    for (const a of archers) out.push({ archer: { ...a, class: 'archer' }, squad: g.filter((s) => s !== a) });
+    for (const a of g.filter((s) => s.class === 'archer')) out.push({ archer: a, squad: g.filter((s) => s !== a) });
   }
   return out;
 }
 
-describe('archers at the real valley posts', () => {
-  const level = buildRiverValley();
+describe("archers at the ascent's posts", () => {
+  const level = buildAscent();
   const posts = archerPosts(level);
 
   it('every archer post can draw and hit a player standing on its squad’s ground, and stays on its surface', () => {
-    expect(posts.length).toBeGreaterThanOrEqual(8);
+    expect(posts.length).toBeGreaterThanOrEqual(1);
     const lines: string[] = [];
     let ok = 0;
     for (const { archer, squad } of posts) {
@@ -74,7 +69,7 @@ describe('archers at the real valley posts', () => {
         `archer ${archer.id} (squad ${archer.groupId}) at (${start.x.toFixed(0)}, ${start.y.toFixed(1)}, ${start.z.toFixed(0)}): ${hitFrom ? `hits a player at ${hitFrom}` : `NO HIT from ${tried} squad spots in range (draws: ${drew})`}`,
       );
     }
-    console.log(`VALLEY POSTS (${ok}/${posts.length} hit)\n${lines.join('\n')}`);
+    console.log(`ASCENT POSTS (${ok}/${posts.length} hit)\n${lines.join('\n')}`);
     expect(ok).toBeGreaterThanOrEqual(Math.ceil(posts.length * 0.75));
   });
 });
