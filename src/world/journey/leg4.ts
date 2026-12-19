@@ -385,7 +385,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
       }
     // the garden (68, 10 m under the court): stone lanterns along its walk, the PAGODA landmark with its collider
     const Gd = J.garden;
-    for (const [fx, fz] of [[0.25, 0.1], [0.6, 0.2], [0.55, 0.43], [0.7, 0.6], [0.82, 0.1], [0.3, 0.88]] as XZ[]) P.decor('stoneLantern', Gd.x0 + (Gd.x1 - Gd.x0) * fx, Gd.z0 + (Gd.z1 - Gd.z0) * fz, { tag: 'garden' });
+    for (const [fx, fz] of [[0.25, 0.1], [0.767, 0.233], [0.55, 0.43], [0.7, 0.6], [0.82, 0.1], [0.3, 0.88]] as XZ[]) P.decor('stoneLantern', Gd.x0 + (Gd.x1 - Gd.x0) * fx, Gd.z0 + (Gd.z1 - Gd.z0) * fz, { tag: 'garden' });
     const Pg = LEG4.pagoda;
     const g = P.range(Pg.x - Pg.w / 2, Pg.z - Pg.w / 2, Pg.x + Pg.w / 2, Pg.z + Pg.w / 2);
     P.decor('pagoda', Pg.x, Pg.z, { yaw: Math.PI / 4, scale: 1.6, tag: 'landmark' });
