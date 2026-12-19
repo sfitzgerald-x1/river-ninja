@@ -8,6 +8,8 @@
 //     `gate` { closed: true } is emitted. If they fail (the player backed out, someone stepped into the doorway, the
 //     camera swung outside before HOLD_S) the swing is aborted: `gate` { closed: false } (swing back open) and the wait
 //     resumes. On bossDefeated / bossDisengaged it opens (`gate` { closed: false }) from any phase.
+// Wards: a fort's `wards` boxes are solid exactly while its gate is solid (added in the same step, removed with it).
+// The gate never starts (or completes) its swing while a body is inside a ward box, so a ward never turns solid on anyone.
 // Run arenas: each fort's `seal` boxes are solid from construction (level load) until that fort's boss is defeated,
 // then removed for good (`gate` event with seal: true).
 import type { Fort, Solid } from './contract';
@@ -35,7 +37,7 @@ type Phase = { kind: 'wait'; since: number } | { kind: 'swing'; since: number; u
 
 export class GateController {
   private phases = new Map<number, Phase>();
-  private closed = new Map<number, Solid>();
+  private closed = new Map<number, Solid[]>();
   private sealed = new Map<number, Solid[]>();
   private nextSolidId = 900_000;
   private readonly seg = { x: 0, y: 0, z: 0 };
@@ -83,7 +85,8 @@ export class GateController {
       }
       if (!this.opts.swing) {
         // legacy close: solid the moment the doorway is empty
-        if (this.bodyIn(f.gate, 0)) continue;
+        if (this.bodyIn(f.gate, 0) || this.wardOccupied(f)) continue;
+        if (f.wards?.length && !this.playerInside(f)) continue; // never ward a player out (preview pages included)
         this.makeSolid(f, f.gate);
         continue;
       }
@@ -92,6 +95,7 @@ export class GateController {
       const clear =
         this.playerInside(f) &&
         !this.bodyIn(f.gate, 0) &&
+        !this.wardOccupied(f) &&
         (held || (!this.bodyIn(f.gate, GATE_CLEAR_M) && !this.cameraCrosses(f.gate)));
       if (phase.kind === 'wait') {
         if (!clear) continue;
@@ -112,7 +116,9 @@ export class GateController {
 
   private makeSolid(f: Fort, box: Box3): void {
     this.phases.delete(f.id);
-    this.closed.set(f.id, { id: this.nextSolidId++, box, material: 'wood', tag: 'gate', group: f.id });
+    const solids: Solid[] = [{ id: this.nextSolidId++, box, material: 'wood', tag: 'gate', group: f.id }];
+    for (const w of f.wards ?? []) solids.push({ id: this.nextSolidId++, box: w, material: 'stone', tag: 'ward', group: f.id });
+    this.closed.set(f.id, solids);
     this.apply();
     this.sim.events.emit('gate', { fortId: f.id, closed: true });
   }
@@ -127,9 +133,23 @@ export class GateController {
     return this.phases.has(fortId);
   }
 
+  /** Are this fort's wards up (solid)? True exactly while the gate is solid and the fort has wards. */
+  isWarded(fortId: number): boolean {
+    return (this.closed.get(fortId)?.length ?? 0) > 1;
+  }
+
   /** Is this run arena's way onward still sealed (its boss not yet defeated)? */
   isSealed(fortId: number): boolean {
     return this.sealed.has(fortId);
+  }
+
+  /** Is any living body inside one of the fort's ward boxes? Like the doorway, the gate (and with it the wards) never
+   *  turns solid on a body: core's push-out picks the shortest axis and knows nothing about which side is the arena, so
+   *  a body caught in a ward at activation could be ejected outside it or left embedded. The swing waits (and the end of
+   *  the swing re-checks) until every body is off the ward line, airborne ones included. Not relaxed by GATE_HOLD_S. */
+  private wardOccupied(f: Fort): boolean {
+    for (const w of f.wards ?? []) if (this.bodyIn(w, 0)) return true;
+    return false;
   }
 
   /** Any living body within `margin` (horizontally) of the box? */
@@ -180,7 +200,7 @@ export class GateController {
   private apply(): void {
     const list: Solid[] = [];
     for (const s of this.sealed.values()) list.push(...s);
-    list.push(...this.closed.values());
+    for (const c of this.closed.values()) list.push(...c);
     this.sim.physics.setDynamicSolids(list);
   }
 

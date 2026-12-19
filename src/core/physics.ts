@@ -273,6 +273,20 @@ export class PhysicsWorld {
   /** Replace the per-step list of moving solids (lifts, swinging logs). Checked linearly. */
   setDynamicSolids(list: Solid[]): void {
     this.dynamic = list;
+    this.dynamicRev++;
+  }
+
+  private dynamicRev = 0;
+
+  /** The dynamic solids currently in the world (gate leaves, seals, wards), in list order. Read-only. */
+  dynamicSolids(): readonly Solid[] {
+    return this.dynamic;
+  }
+
+  /** Bumped on every setDynamicSolids call: callers that cache anything derived from solids (route planners) compare
+   *  it to know when to invalidate (a gate, seal or ward opened or closed). Cheaper than comparing the list. */
+  dynamicVersion(): number {
+    return this.dynamicRev;
   }
 
   /** All solids whose box overlaps `b`: statics in insertion order, then dynamic solids in list order. A new array the

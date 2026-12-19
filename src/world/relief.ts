@@ -317,12 +317,29 @@ function spawnRise(layout: AscentLayout): { y: number; a1y: number } | null {
 
 /** The river's width (m) at a course point: the valley's river south of the first arena (1A-2, 5 m), else the layout's. */
 const hasValley = new WeakMap<AscentLayout, boolean>();
-export function riverWidthAt(layout: AscentLayout, z: number): number {
+export function riverWidthAt(layout: AscentLayout, z: number, x?: number): number {
   const a1 = layout.stops.find((q) => q.boss && q.pad);
   let v = hasValley.get(layout);
   if (v === undefined) hasValley.set(layout, (v = !!tightValley(layout)));
-  return a1?.pad && v && z < a1.pad.z0 + 5 ? VALLEY_RIVER_W : layout.river.width;
+  const w = a1?.pad && v && z < a1.pad.z0 + 5 ? VALLEY_RIVER_W : layout.river.width;
+  // (BESIDE THE GATE TOWERS — the fort's footings over the bank, FORT_BLUFF: the water's west edge held at
+  // FORT_GATE_EDGE, clear of the towers' faces; the east edge where it was, the toll bridge's bearing dry)
+  if (x !== undefined && layout.stops.some((q) => q.boss === 'banditKing') && z >= FORT_GATE_BANDS[0].z0 && z <= FORT_GATE_BANDS[1].z1) {
+    // (the east edge held at FORT_GATE_EAST all along the gatehouse: the toll bridge's deck and bearing as before)
+    let v = Math.min(w, 2 * (FORT_GATE_EAST - x));
+    if (FORT_GATE_BANDS.some((g) => z >= g.z0 && z <= g.z1) && x > FORT_GATE_EDGE) v = Math.min(v, 2 * (x - FORT_GATE_EDGE));
+    return Math.max(2, v);
+  }
+  return w;
 }
+/** The fort's gate towers stand to x 18: the river's west edge beside them (m), and the z band it holds over. */
+const FORT_GATE_EDGE = 18.3;
+const FORT_GATE_EAST = 25.5;
+// (beside each gate tower — the passage between them keeps its water at the teeter bank's foot)
+const FORT_GATE_BANDS = [
+  { z0: -152.2, z1: -147.2 },
+  { z0: -142.8, z1: -138.0 },
+];
 /** The valley river's width (1A-2) and its wading depth. */
 export const VALLEY_RIVER_W = 5;
 const VALLEY_RIVER_DEPTH = 0.55;
@@ -413,7 +430,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
     for (let k = 0; k <= n; k++) {
       const x = a.x + ((b.x - a.x) * k) / n;
       const z = a.z + ((b.z - a.z) * k) / n;
-      const rw = riverWidthAt(layout, z) / 2;
+      const rw = riverWidthAt(layout, z, x) / 2;
       mark(x - rw - fm(z), x + rw + fm(z), z - 2, z + 2);
     }
   }
@@ -1938,7 +1955,7 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
       const b2 = rptsW[k + 1];
       if (Math.abs(a.y - b2.y) > 1.5) continue; // (not across a fall)
       const sn = segNear(a.x, a.z, b2.x, b2.z, x, z);
-      if (sn.d < riverWidthAt(layout, a.z) / 2 && (!best || sn.d < best.d)) best = { d: sn.d, y: a.y + (b2.y - a.y) * sn.t };
+      if (sn.d < riverWidthAt(layout, a.z, a.x) / 2 && (!best || sn.d < best.d)) best = { d: sn.d, y: a.y + (b2.y - a.y) * sn.t };
     }
     return best ? best.y : null;
   };
@@ -2017,7 +2034,7 @@ export function containmentRims(tc: TerrainComposer, info: ReliefInfo): void {
   const pond = layout.pond;
   const wetAt = (x: number, z: number) => {
     if (((x - pond.centre[0]) / (pond.rx + 3)) ** 2 + ((z - pond.centre[1]) / (pond.rz + 3)) ** 2 < 1) return true;
-    for (let k = 0; k + 1 < rpts.length; k++) if (segNear(rpts[k].x, rpts[k].z, rpts[k + 1].x, rpts[k + 1].z, x, z).d < riverWidthAt(layout, rpts[k].z) / 2 + 1) return true;
+    for (let k = 0; k + 1 < rpts.length; k++) if (segNear(rpts[k].x, rpts[k].z, rpts[k + 1].x, rpts[k + 1].z, x, z).d < riverWidthAt(layout, rpts[k].z, rpts[k].x) / 2 + 1) return true;
     return false;
   };
   for (const [i, v] of raise) {
@@ -2664,7 +2681,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
       if (d) depths[k] = d.depth;
     });
   const jWidth = (p: { x: number; z: number }) => J?.widths.find((q) => Math.hypot(q.x - p.x, q.z - p.z) < 0.5)?.width;
-  const river: River = { points: rp.map((p) => ({ x: p.x, y: p.z })), widths: rp.map((p) => jWidth(p) ?? riverWidthAt(layout, p.z)), surfaceY: rp.map((p) => p.y), flow: 1.4 };
+  const river: River = { points: rp.map((p) => ({ x: p.x, y: p.z })), widths: rp.map((p) => jWidth(p) ?? riverWidthAt(layout, p.z, p.x)), surfaceY: rp.map((p) => p.y), flow: 1.4 };
   // THE JOURNEY'S GROUND before the carve: the hanging valley's notch, the paddies' terraces
   if (J) journeyGround(tc, info, J);
   const inPond = (x: number, z: number, grow = 0) => ((x - pond.centre[0]) / (pond.rx + grow)) ** 2 + ((z - pond.centre[1]) / (pond.rz + grow)) ** 2 < 1;
@@ -3817,7 +3834,7 @@ export interface Biome {
 export function ascentBiome(terrain: TerrainData, info: ReliefInfo): (x: number, z: number) => Biome {
   const hf = new Heightfield(terrain);
   const layout = info.layout;
-  const river = new RiverIndex({ points: layoutRiver(layout).points.map((p) => ({ x: p.x, y: p.z })), widths: layoutRiver(layout).points.map((p) => riverWidthAt(layout, p.z)), surfaceY: layoutRiver(layout).points.map((p) => p.y), flow: 1 }, 40);
+  const river = new RiverIndex({ points: layoutRiver(layout).points.map((p) => ({ x: p.x, y: p.z })), widths: layoutRiver(layout).points.map((p) => riverWidthAt(layout, p.z, p.x)), surfaceY: layoutRiver(layout).points.map((p) => p.y), flow: 1 }, 40);
   const Jb = journeyOf(layout);
   const fvB = fallView(layout);
   const arenaYs = layout.stops.filter((q) => q.boss && q.pad).map((q) => q.y);
@@ -4024,7 +4041,7 @@ export function buildAscentPreview(
   const sites = layoutSites(layout);
   const bounds = box3(B.x0, -40, B.z0, B.x1, 220, B.z1);
   const { points } = layoutRiver(layout);
-  const riverRec: River = { points: points.map((p) => ({ x: p.x, y: p.z })), widths: points.map((p) => riverWidthAt(layout, p.z)), surfaceY: points.map((p) => p.y), flow: 1.4 };
+  const riverRec: River = { points: points.map((p) => ({ x: p.x, y: p.z })), widths: points.map((p) => riverWidthAt(layout, p.z, p.x)), surfaceY: points.map((p) => p.y), flow: 1.4 };
   const hook = opts.landforms === false ? null : ascentLandforms(info);
   const ctx: LandformCtx = { rng: new Rng(seed * 104729 + 9), sites, river: riverRec, bounds };
   if (hook?.shapeTerrain) hook.shapeTerrain(tc, ctx);
@@ -7057,7 +7074,7 @@ export function templeGround(tc: TerrainComposer, info: ReliefInfo): void {
  * (within 14 m of its foot: a run ends at a fall) — whose footprint reaches over water with its top above the surface
  * is removed. The rule `waterRunProblems` asserts.
  */
-export function dropWetRocks(b: LevelBuilder, water: readonly River[], falls: readonly { lip: { x: number; z: number }; foot: { x: number; z: number } }[]): number {
+export function dropWetRocks(b: LevelBuilder, water: readonly River[], falls: readonly Fall[]): number {
   const idx = water.map((w) => new RiverIndex(w, 6));
   const surf = (x: number, z: number): number | null => {
     let s: number | null = null;
@@ -7075,6 +7092,14 @@ export function dropWetRocks(b: LevelBuilder, water: readonly River[], falls: re
     const B = so.box;
     const cx = (B.min.x + B.max.x) / 2;
     const cz = (B.min.z + B.max.z) / 2;
+    // (a fall's own rock work stands within 14 m of it — but never in its curtain's footprint: a landform rock that
+    // landed there stands through the sheet — the curtain rule)
+    const pts = [[cx, cz], [B.min.x, B.min.z], [B.max.x, B.min.z], [B.min.x, B.max.z], [B.max.x, B.max.z]];
+    if (pts.some(([x, z]) => inCurtain(falls, x, z, water))) {
+      b.solids.splice(i, 1);
+      dropped++;
+      continue;
+    }
     if (falls.some((f) => Math.hypot(f.foot.x - cx, f.foot.z - cz) < 14 || Math.hypot(f.lip.x - cx, f.lip.z - cz) < 14)) continue;
     let wet = false;
     for (const [x, z] of [[cx, cz], [B.min.x, B.min.z], [B.max.x, B.min.z], [B.min.x, B.max.z], [B.max.x, B.max.z]]) {
@@ -7725,10 +7750,23 @@ export const FORT_BLUFF = {
     // into the toe's 68° foot left a cliff the face fill raised back)
     { id: 'south', axis: 'z' as const, at: -162, out: -1, from: -32, to: 10, depth: 2.0, floor: 0, maxOff: 3.5 },
   ],
+  // (the approved plan: the north BREACH x −6 … 2 is the only opening in the curtain besides the gatehouse — no west
+  // postern, no south breach (the lead: no fifth opening); a walker in the west or south ditch walks out along it)
   crossings: [
-    { ditch: 'north', at: -8, half: 4 }, // the breach, x −12 … −4
-    { ditch: 'west', at: -140, half: 2 }, // the outer ward's postern
-    { ditch: 'south', at: 0, half: 2 },
+    { ditch: 'north', at: -2, half: 4 }, // the breach, x −6 … 2
+  ] as readonly { ditch: 'west' | 'north' | 'south'; at: number; half: number }[],
+  // THE GATEHOUSE'S FOOTINGS (the lead f60540e2): the two gate towers stand to x 18, over the teeter bank — level ground
+  // at the terrace's height under each; the teeter keeps z −156 … −152, −134 … −126 and the passage z −147.5 … −142.5;
+  // the river's west edge held ≥ 18.3 along them (relief.draft's VALLEY_RIVER)
+  footings: [
+    { id: 'gate south', x0: 14, z0: -152, x1: 18, z1: -147.5 },
+    { id: 'gate north', x0: 14, z0: -142.5, x1: 18, z1: -138 },
+  ],
+  /** The teeter bank's stretches (the King teeters there): a 2.5–3.05 m drop from x 16 to x 18. */
+  teeter: [
+    { z0: -156, z1: -152 },
+    { z0: -147.5, z1: -142.5 },
+    { z0: -134, z1: -126 },
   ],
 } as const;
 
@@ -7759,8 +7797,9 @@ export function fortBluff(tc: TerrainComposer, layout: AscentLayout, info?: Reli
       n++;
     }
   };
-  // the terrace
+  // the terrace, and the gate towers' footings over the bank
   tc.forEachIn(rectXZ(F.terrace.x0, F.terrace.z0, F.terrace.x1, F.terrace.z1), (i) => set(i, y));
+  for (const f of F.footings) tc.forEachIn(rectXZ(f.x0, f.z0, f.x1, f.z1), (i) => set(i, y));
   // the ditches (lower only), then the crossings (raise back to a causeway, ramps ≤ 24° into the floor)
   const tI = Math.tan((F.innerDeg * Math.PI) / 180);
   const tO = Math.tan((F.outerDeg * Math.PI) / 180);

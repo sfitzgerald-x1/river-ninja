@@ -134,14 +134,24 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
             if (color.a*255.>6.5 && color.a*255.<7.5) local.xyz = caneCurve();
             if (color.a*255.>5.5 && color.a*255.<7.5) tint.b=fract(tint.b+dot(instanceMatrix[3].xz,vec2(.212,.351)));
             #ifdef USE_INSTANCING_COLOR
+              if(instanceColor.r>=1. && instanceColor.r<3.) tint.b=.99*position.y;
               tint.b+=instanceColor.r;
             #endif
           #endif
           local=instanceMatrix*local;
         #endif
-        p=(modelMatrix*local).xyz; n=normal;
+        p=(modelMatrix*local).xyz;
+        #ifdef TERRAIN
+          n=normal;
+        #else
+          // Interpolate the offset before differentiating. At z=-330 m,
+          // adjacent samples on a small stone can differ by only a handful
+          // of float ULPs. Keep p in world space for the ink and snow.
+          n=p-cameraPosition;
+        #endif
         #ifdef USE_COLOR_ALPHA
           finish=color.a*255.;
+          if(finish>31.5) finish=-1.; // bank stone: mineral wash, dry nib, no roof rim
         #elif defined(WALKING_PATHS)
           finish=damp;
         #else
@@ -215,8 +225,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           vec3 plane=normalize(cross(dFdx(p),dFdy(p)));
           vec3 N=normalize(mix(plane,normalize(n),smoothstep(.38,.9,plane.y)));
         #else
-          // Face normals from world derivatives let neighbouring facets share vertices.
-          vec3 N=normalize(cross(dFdx(p),dFdy(p)));
+          // The camera translation is constant across a primitive.
+          vec3 N=normalize(cross(dFdx(n),dFdy(n)));
         #endif
         float slope=1.-smoothstep(.54,.91,N.y);
         vec2 f=texture2D(field,p.xz*.104).rg;
@@ -386,7 +396,36 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           float streak=texture2D(field,p.xy*vec2(.64,.069)+p.zy*vec2(.6,.012)).g;
           paperInk*=1.-.89*smoothstep(.06,.25,.5-streak+.34*pool)*slope;
           float across=p.x+p.z;
-          if(finish>.5 && finish<1.5) {
+          if(finish<-.5) {
+            // Tilted mineral bands across the bank, not vertical streaks
+            // around each cylinder. Lift the dry nib at the pale crown.
+            float wash=tint.g+.22*pool+.27*grain;
+            float crown=smoothstep(.27,.64,wash+.12*facing);
+            float cheek=smoothstep(.18,.77,max(facing,N.y)+.32*pool+.21*grain);
+            float bed=.84*p.y+.37*p.x-.41*p.z+.29*abs(fract(.8*across)-.5)+.32*pool+.07*grain;
+            float seam=fract(bed),aa=min(.15,fwidth(bed));
+            float lip=smoothstep(.43,.49+aa,seam)*(1.-smoothstep(.51,.67+aa,seam));
+            float split=1.-smoothstep(.006,.032+aa,abs(seam-.44));
+            float tone=(.13+.64*cheek+.23*crown)*(.48+.42*level+.3*grain+.23*seam);
+            vec3 stone=mix(vec3(.043,.058,.067),vec3(.57,.595,.58),crown)*tone;
+            vec2 strata=vec2(.52*p.x+.38*p.z-.19*p.y,bed*.64);
+            vec3 patina=texture2D(field,strata*.36).rgb;
+            float moss=smoothstep(.53,.79,patina.g+.41*grain+.12*cheek);
+            paperInk=mix(stone,vec3(.14,.18,.081),.69*moss)*(.55+.69*patina.r+.58*grain);
+            paperInk+=vec3(.19,.177,.132)*lip*smoothstep(.1,.73,wash);
+            // Interlocking, dipping slabs. The same fracture crosses the
+            // sloping cheek and the standing surface without a UV seam.
+            float ledge=.74*p.y-.31*p.x+.42*p.z+.36*abs(fract(strata.x*.8)-.5)+.38*patina.g+.08*grain;
+            float joint=fract(ledge), blur=min(.1,fwidth(ledge));
+            float fissure=1.-smoothstep(.003,.023+blur,abs(joint-.46));
+            float plate=smoothstep(.46,.52+blur,joint)*(1.-smoothstep(.51,.91,joint));
+            float broken=smoothstep(.34,.67,patina.r+.54*grain+.13);
+            paperInk*=.66+.48*joint+.38*plate;
+            paperInk+=vec3(.13,.123,.097)*plate*broken;
+            paperInk*=1.-.9*fissure*broken;
+            paperInk*=1.-.83*split*smoothstep(-.22,.18,pool+grain);
+            nib=mix(.89,.06+.38*split,smoothstep(.12,.4,wash+.36*(patina.g-.5)));
+          } else if(finish>.5 && finish<1.5) {
             // Lime plaster: tea stains and thin runnels, not the mineral wash.
             float stain=smoothstep(.49,.76,streak+.5*pool+.21*grain);
             if(tint.r<.12) {
@@ -651,10 +690,16 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
                 float fluting=texture2D(inkMap,vec2(.038*p.y,split*2.3)).g;
                 paperInk+=vec3(.14,.057,.023)*fluting*fluting;
                 paperInk=mix(paperInk,vec3(.09,.146,.052)*fluting,smoothstep(.53,.82,scar.g+.21*grain));
-              } else if(tint.b>=2.) {
-                float lenticel=texture2D(inkMap,vec2(2.3*p.y,split*.17)).g;
-                paperInk+=vec3(.16,.076,.062)*smoothstep(.44,.78,lenticel);
-              } else if(tint.b>=1.) paperInk=paperInk*vec3(1.3,.95,.73)+vec3(.03,.024,.014);
+              } else if(tint.b>=1.) {
+                // Follow the twist of the hardwood with long, split strokes.
+                float flute=split+.19*sin(2.63*p.y+phase)+.064*scar.g;
+                vec2 fibre=texture2D(inkMap,vec2(.092*p.y,flute*1.79)).rg;
+                vec3 bark=tint.b>=2. ? vec3(.135,.071,.057) : vec3(.114,.078,.042);
+                paperInk=mix(paperInk,bark,.44)*(.24+1.25*smoothstep(.31,.7,fibre.g));
+                paperInk+=vec3(.16,.124,.098)*smoothstep(.65,.84,fibre.g+.13*scar.r);
+                paperInk*=.43+.57*smoothstep(.11,.42,abs(flute+.19));
+                paperInk*=1.-.7*smoothstep(.66,.99,fract(tint.b));
+              }
             }
             paperInk*=(.34+wrap*1.16)*(.31+.87*rim);
           } else if(finish>4.5) paperInk=tint*(.93+grain);

@@ -16,7 +16,7 @@ import type { Player } from '../../player';
 import { aimedAt } from '../../ronin/bots';
 import { fireField } from '../../shared/fire';
 import { ABILITY, COMBAT, MOVE, SHOGUN_MASTER as M } from '../../shared/tuning';
-import { MASTER_AI } from './master';
+import { MASTER_AI, REACH_DELTA } from './master';
 import { at, engage, MASTER_ID, setupReal } from './testkit';
 
 const DT = FIXED_DT;
@@ -27,6 +27,9 @@ export interface Abilities {
   phase: boolean;
 }
 export interface MasterFight {
+  /** (SHOGUN-PRESENCE) his ATTACK STARTS this fight by kind (chain / counter / rush / cast / step / antiAir) and their times */
+  attackMix: Record<string, number>;
+  attackTimes: number[];
   won: boolean;
   died: boolean;
   t: number;
@@ -289,6 +292,9 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   let berserkDamage = 0;
   let berserkWindows = 0;
   let prevState = '';
+  const attackMix: Record<string, number> = {};
+  const attackTimes: number[] = [];
+  const ATTACK_STARTS: Record<string, string> = { chainWindup: 'chain', counterStep: 'counter', rushWindup: 'rush', levitate: 'cast', stepVanish: 'step', antiAirWindup: 'antiAir' };
   const boltLast = new Map<number, string>();
 
   const LEAD = Math.ceil(MOVE.dodgeIFrameStart / DT) + 1;
@@ -510,8 +516,9 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
       return aimedAt(p, m, []);
     }
     // otherwise: wait just outside his chain range, facing him — and drift away from the walls
-    if (d < 3.4) return aimedAt(p, m, [escape(2.0)]);
-    if (d > 4.6) return aimedAt(p, m, ['forward']);
+    // (SHOGUN-PRESENCE) the band follows the swordsman the bot SEES: a longer blade, kept that much farther away
+    if (d < 3.4 + REACH_DELTA) return aimedAt(p, m, [escape(2.0)]);
+    if (d > 4.6 + REACH_DELTA) return aimedAt(p, m, ['forward']);
     {
       const r = m.arenaRect();
       const clear = Math.min(p.pos.x - r.x0, r.x1 - p.pos.x, p.pos.z - r.z0, r.z1 - p.pos.z);
@@ -550,6 +557,10 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
       otherEnds[why] = (otherEnds[why] ?? 0) + 1;
     }
     if (st === 'levitate' && prevState !== 'levitate') castPhase = m.debug().phase;
+    if (st !== prevState && ATTACK_STARTS[st]) {
+      attackMix[ATTACK_STARTS[st]] = (attackMix[ATTACK_STARTS[st]] ?? 0) + 1;
+      attackTimes.push(w.sim.time);
+    }
     prevState = st;
     if (opts.trace) {
       const live = new Set<number>();
@@ -574,6 +585,8 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   let close = 0;
   for (let i = 1; i < hitTimes.length; i++) if (hitTimes[i] - hitTimes[i - 1] < 0.25 - 1e-6) close++;
   return {
+    attackMix,
+    attackTimes,
     won: !m.alive(),
     died: !p.alive(),
     t,

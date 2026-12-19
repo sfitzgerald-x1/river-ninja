@@ -31,6 +31,8 @@ export interface WorldOptions {
   shogun?: EnemyFactory;
   /** The real player respawns by itself after death (default true); false = the game owns the death beat (K-RESUME). */
   autoRespawn?: boolean;
+  /** The Sim's activation option (Actor.canSleep: thin / pause far, unaware actors; K-SLEEP). Default off. */
+  activation?: boolean;
 }
 
 export const at = (x: number, y: number, z: number): Vec3 => ({ x, y, z });
@@ -58,7 +60,7 @@ export function checkBodies(sim: Sim): void {
 }
 
 function world<P extends PlayerActor>(spawns: EnemySpawn[], level: Level, player: P, shuriken: ShurikenFactory, opts: WorldOptions = {}) {
-  const sim = new Sim(level);
+  const sim = new Sim(level, { activation: opts.activation ?? false });
   const log: Logged[] = [];
   sim.events.onAny((type, p) => log.push({ type, p: p as Record<string, unknown>, time: sim.time }));
   sim.add(player); // player FIRST
