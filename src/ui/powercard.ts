@@ -15,6 +15,7 @@ import { keycap, keyWidth } from './controls';
 import { seal } from './crest';
 import { powers } from './run';
 import type { Portrait } from './portrait';
+import { usesTouchControls } from './touch/hints';
 
 type Ctx = CanvasRenderingContext2D;
 const serif = '"Iowan Old Style", Georgia, serif';
@@ -96,6 +97,14 @@ export class PowerCard {
     dt = Math.max(0, dt); // the game's first HUD frame can hand in a negative step
     this.player = v.player?.id ?? -1;
     this.views = v.abilities;
+    // A hybrid device switches to touch wording on its first touch, even mid-card (the card is not restarted).
+    if (!this.touch && usesTouchControls(v)) {
+      this.touch = true;
+      if (this.index >= 0) {
+        const id = ABILITY_ORDER[this.index];
+        this.lines = cardLines(id, this.views?.find(a => a.id === id), true);
+      }
+    }
     // A power seen locked and now unlocked was just claimed in play.
     for (const a of v.abilities ?? []) {
       const i = ABILITY_ORDER.indexOf(a.id);

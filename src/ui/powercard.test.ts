@@ -70,3 +70,19 @@ it('reads the live numbers for its lines, and paints the name and key', () => {
   expect(text).toContain('Berserk'); expect(text).toContain('X'); expect(text).toContain('Power claimed');
   expect(text.some(s => s.includes('double speed'))).toBe(true);
 });
+
+it('switches a showing card to touch wording on the first touch, without restarting it', () => {
+  const { card, view, run } = setup(true, true, true);
+  card.force('phase'); run(1);
+  const text: string[] = [];
+  const c = new Proxy({ globalAlpha: 1, fillText: (s: string) => text.push(s), measureText: () => ({ width: 40 }) }, {
+    get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  card.draw(c, 1280, 720);
+  expect(text).toContain('Move + F: phase jump.');
+  const age = card.age;
+  (view as HudView & { touchControls?: boolean }).touchControls = true; run(0.05);
+  text.length = 0; card.draw(c, 1280, 720);
+  expect(text).toContain('Move + tap: phase jump.'); expect(text).toContain('tap');
+  expect(card.index).toBe(2); expect(card.age).toBeGreaterThan(age);
+});
