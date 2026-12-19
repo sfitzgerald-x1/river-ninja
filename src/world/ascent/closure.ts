@@ -103,6 +103,9 @@ export function gapEdge(S: { x: number; z: number }, T: { x: number; z: number; 
  * The closure over `dom` from the surfaces nearest each start (x, z, y), with `extra` boxes (closed seals / gates) as
  * solids.
  */
+/** Model switches. `trunkTopsStandable`: count tree trunk tops (1.8 m stumps) as standing places — the worst case,
+ *  kept as a regression until the motor's no-stand 'trunk' pick is on main. */
+export const CLOSURE_OPTS = { trunkTopsStandable: false };
 export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: number; y: number }[], extra: Box3[] = []): Closure {
   const solids: Solid[] = [...level.solids, ...extra.map((b, i) => ({ id: 96000 + i, box: b, material: 'wood' as const, tag: 'door' }))];
   const phys = new PhysicsWorld({ ...level, solids });
@@ -151,6 +154,7 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
     }
   // every standable solid top: nodes over the cells it covers and at its centre
   for (const s of phys.querySolids(box3(dom.x0, -1e4, dom.z0, dom.x1, 1e4, dom.z1))) {
+    if (s.tag === 'trunk' && !CLOSURE_OPTS.trunkTopsStandable) continue; // a tree's top is no standing place (the motor's 'trunk' stem)
     const w = Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z);
     if (w < 0.12) continue;
     const y = s.box.max.y;

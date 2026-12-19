@@ -3,7 +3,7 @@ import type { Fort, Level, River, Solid } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import { box3, boxContainsXZ, boxesOverlap } from '../core/math';
 import { bodyBox, PhysicsWorld } from '../core/physics';
-import { BAMBOO, BODY, DECOR_ROCK_MAX_H, DECOR_SIZE, ENVELOPE, FEET_LIFT, greatTrunk, plainTrunk, RETURN_POSE_MIRROR, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
+import { BAMBOO, BODY, DECOR_ROCK_MAX_H, DECOR_SIZE, ENVELOPE, FEET_LIFT, greatTrunk, stumpTrunk, RETURN_POSE_MIRROR, GROUNDED_TAGS, MIN_SINK, MIN_SOLID_GAP, TREE, TREE_KINDS, treeHeight, trunkClimbable, trunkHalfWidth, trunkRise } from './metrics';
 import { bambooGroves, buildRiverValley, MAIN_ROUTE, ROOF_ROWS, routeLine, VALLEY_NAME, HOOK_SOLIDS, isThicketGrove, polyDist, valleySites } from './riverValley';
 import { SITE_HEIGHT_TOLERANCE, siteAt, siteDistance, siteTouching, type LandformHook } from './sites';
 import { roofProblems, type RoofRow } from './roofs';
@@ -679,7 +679,7 @@ function treeProblems(level: Level, phys: PhysicsWorld, opts: ValidateOptions = 
     const s = near[0];
     owners.set(s.id, (owners.get(s.id) ?? 0) + 1);
     // a GREAT tree (decor tag 'great-tree'): its own thick trunk to its fork
-    const plain = opts.trunks === 'plain' ? plainTrunk(scale, d.tag === 'great-tree') : null;
+    const plain = opts.trunks === 'plain' ? stumpTrunk(scale, d.seed, d.tag === 'great-tree') : null;
     const great = plain ?? (d.tag === 'great-tree' ? greatTrunk(scale) : null);
     const hw = great ? great.half : trunkHalfWidth(d.kind, scale);
     if (Math.abs((s.box.max.x - s.box.min.x) / 2 - hw) > 0.002 || Math.abs((s.box.max.z - s.box.min.z) / 2 - hw) > 0.002)

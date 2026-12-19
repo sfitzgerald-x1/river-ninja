@@ -27,6 +27,9 @@ export const STEER = {
   stallSpeed: 0.3, // m/s: slower than this counts as stalled
   goalMoved: 1, // m: a goal that moves this much starts a fresh steering episode
   deflectDeg: [25, 50, 75, 100, 125, 150, 170] as readonly number[],
+  gapStepDeg: 5, // NOTREE: the gap search round a tree trunk, in steps of this many degrees…
+  gapMaxDeg: 60, // …to this far either side of the goal (beyond it: the ordinary wall-follow)
+  gapReach: 0.75, // m: how far each gap probe looks (row by row through a grove)
 } as const;
 
 /** Highest obstacle a ninja jumps: the fixed-step apex of NINJA.jumpSpeed (≈ 1.97 m) minus a margin (≈ 1.82 m). */
@@ -56,18 +59,31 @@ export function hazardAt(phys: PhysicsWorld, feet: Vec3, margin = 0): boolean {
 const FOOT: readonly number[] = [0, 0, -R, -R, R, -R, -R, R, R, R];
 
 /** Highest surface under a ninja footprint centred at x/z (centre + 4 corners) at or below `fromY`, and whether a solid made it. */
-export function groundTop(phys: PhysicsWorld, x: number, z: number, fromY: number): { y: number; solid: boolean } {
+export function groundTop(phys: PhysicsWorld, x: number, z: number, fromY: number): { y: number; solid: boolean; trunk: boolean; yOther: number; otherSolid: boolean } {
   let y = -Infinity;
   let solid = false;
+  let trunk = false;
+  // NOTREE: the highest support among the samples that are NOT a tree trunk's top (what a body would stand on or jump
+  // onto: a trunk top is never support) — the ground beside / under a trunk sample is read below the trunk
+  let yOther = -Infinity;
+  let otherSolid = false;
   // indexed over a module constant: no per-call tuple arrays, no array-destructuring iterators (a hot allocator)
   for (let i = 0; i < FOOT.length; i += 2) {
-    const g = phys.groundHeight(x + FOOT[i], z + FOOT[i + 1], fromY);
+    const sx = x + FOOT[i];
+    const sz = z + FOOT[i + 1];
+    let g = phys.groundHeight(sx, sz, fromY);
     if (g.y > y + 1e-6) {
       y = g.y;
       solid = g.solid !== null;
+      trunk = g.solid !== null && g.solid.tag === 'trunk';
+    }
+    if (g.solid !== null && g.solid.tag === 'trunk') g = phys.groundHeight(sx, sz, g.solid.box.min.y + 0.01);
+    if (g.y > yOther + 1e-6) {
+      yOther = g.y;
+      otherSolid = g.solid !== null;
     }
   }
-  return { y, solid };
+  return { y, solid, trunk, yOther, otherSolid };
 }
 
 /**
@@ -119,6 +135,8 @@ interface Probe {
   ok: boolean;
   /** A solid obstacle within JUMP_CLEARANCE sits at the near probe: jump now. */
   jump: boolean;
+  /** Refused by a tree trunk low enough that it would once have been jumped (NOTREE: find the gap round it). */
+  trunk?: boolean;
 }
 
 export class Steering {
@@ -175,7 +193,10 @@ export class Steering {
       const d = Math.min(d0, cap);
       const x = pos.x + dir.x * d;
       const z = pos.z + dir.z * d;
-      const g = groundTop(phys, x, z, pos.y + JUMP_CLEARANCE);
+      const t = groundTop(phys, x, z, pos.y + JUMP_CLEARANCE);
+      // NOTREE: a tree TRUNK's top is never what a blade stands on or jumps onto — the support is the ground / ledge /
+      // rock beside it; the trunk itself is a collision obstacle (the body check below), walked round through the gap
+      const g = t.trunk ? { y: t.yOther, solid: t.otherSolid } : t;
       const rise = g.y - pos.y;
       if (rise < -STEER.maxDrop) return { ok: false, jump };
       // a steep downhill terrain slope: measure the WHOLE drop from where the body stands (S16)
@@ -185,13 +206,42 @@ export class Steering {
       if (step && !g.solid && phys.terrain.normal(x, z).y < WALK_NORMAL_Y) return { ok: false, jump }; // steep terrain = wall
       const obstacle = step && g.solid; // a discontinuous rise: must be jumped
       const feetY = Math.max(step ? g.y + 0.02 : Math.max(g.y, pos.y) + MOVE.stepHeight + 0.02, carry);
-      if (!phys.isFree(bodyBox({ pos: { x, y: feetY, z }, radius: R * 0.85, height: H - 0.05 }))) return { ok: false, jump };
+      if (!phys.isFree(bodyBox({ pos: { x, y: feetY, z }, radius: R * 0.85, height: H - 0.05 }))) return { ok: false, jump, trunk: t.trunk };
       if (obstacle) {
         carry = g.y + 0.02;
         if (d <= STEER.probeNear) jump = true;
       }
     }
     return { ok: true, jump };
+  }
+
+  /** Pressed against a tree TRUNK facing `dir`? */
+  private pressedTrunk(dir: Vec3): boolean {
+    for (const w of this.walls) if (w.solid?.tag === 'trunk' && w.normal.x * dir.x + w.normal.z * dir.z < -0.3) return true;
+    return false;
+  }
+
+  /**
+   * NOTREE — the GAP round a tree trunk: the passable direction closest to the goal's, in fine steps either side
+   * (STEER.gapStepDeg up to 90°), probed over a short reach (a 1.2 m gap between 0.6 m stems is threaded row by row).
+   */
+  private trunkGap(phys: PhysicsWorld, body: SteerBody, goalYaw: number): { dir: Vec3; jump: boolean } | null {
+    // the current side first (no flip-flopping along a sealed row), and only directions that lead THROUGH the row
+    // (≤ STEER.gapMaxDeg off the goal): sideways along a row with no passable gap is the wall-follow's job — exactly
+    // what a tall trunk row gets (a low trunk is never worse for pursuit than a tall one)
+    // while a wall-follow is under way (the gap search found nothing passable earlier) only ITS side is searched: a
+    // sealed row is followed to its end, never flip-flopped along
+    const sides: readonly (1 | -1)[] = this.following ? [this.side] : [this.side, -this.side as 1 | -1];
+    for (const s of sides)
+      for (let deg = STEER.gapStepDeg; deg <= STEER.gapMaxDeg; deg += STEER.gapStepDeg) {
+        const d = forwardFromYaw(goalYaw + s * ((deg * Math.PI) / 180));
+        const pr = this.probe(phys, body.pos, d, STEER.gapReach);
+        if (pr.ok && !(body.grounded && this.pressed(d))) {
+          this.side = s;
+          return { dir: d, jump: pr.jump };
+        }
+      }
+    return null;
   }
 
   /** Is the body pressed against a wall that faces the direction `dir`? */
@@ -230,10 +280,16 @@ export class Steering {
     let dir: Vec3 | null = null;
     let jump = false;
     const direct = this.probe(phys, body.pos, goalDir, capDirect ? dist : Infinity);
+    const trunkGap = (!direct.ok && direct.trunk) || (direct.ok && body.grounded && this.pressedTrunk(goalDir)) ? this.trunkGap(phys, body, goalYaw) : null;
     if (direct.ok && !(body.grounded && this.pressed(goalDir))) {
       this.following = false;
       dir = goalDir;
       jump = direct.jump;
+    } else if (trunkGap) {
+      // NOTREE: a tree trunk in the way (one that would once have been jumped) — through the nearest gap beside it
+      // (a wall-follow under way stays engaged: its side is kept, see trunkGap)
+      dir = trunkGap.dir;
+      jump = trunkGap.jump;
     } else {
       // entering a wall-follow: pick the side whose free direction is closest to the goal; then commit to it
       const sides: (1 | -1)[] = this.following ? [this.side] : [this.side, -this.side as 1 | -1];

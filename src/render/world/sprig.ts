@@ -89,6 +89,16 @@ export function sprig(seed:number, cherry:boolean) {
     g.computeVertexNormals();g.computeBoundingSphere();
     return g;
   }
+  // Bring each scaffold out of the fork in two strokes instead of three
+  // straight, overlapping poles. Keep the collar buried in the bole and
+  // return to the original branch before reaching any blossom sprays.
+  for(let k=0;k<wood.length;k+=3) {
+    const t=T.MathUtils.clamp((wood[k+1]-.405)/.151,0,1);
+    const bend=.009*Math.sin(t*Math.PI)**2;
+    const taper=.55+.45*T.MathUtils.smoothstep(t,0,.41);
+    wood[k]=wood[k]*taper+Math.cos(turn)*bend;
+    wood[k+2]=wood[k+2]*taper+Math.sin(turn)*bend;
+  }
   const leaf=geometry(leaves,stamp,petals);
   leaf.setAttribute('sprayLight',new T.Float32BufferAttribute(lift,1));
   return {leaf,branch:geometry(wood,grain,bark)};
