@@ -1804,7 +1804,8 @@ describe('enemy weapon trails', () => {
     const mid = vertex(mesh, 20).lerp(vertex(mesh, 21), 0.5).sub(centre);
     expect(mid.dot(swipe(2).planeNormal)).toBeCloseTo(0); expect(Math.abs(mid.y)).toBeGreaterThan(0.1);
     vfx.update(0.09, actors, 1.09); expect(g.drawRange.count).toBe(8 * 8 * 6); // spark gone
-    vfx.update(0.1, actors, 1.19); expect(mesh.visible).toBe(false);
+    vfx.update(0.1, actors, 1.19); expect(mesh.visible).toBe(true); // tapering tail
+    vfx.update(0.08, actors, 1.27); expect(mesh.visible).toBe(false);
   });
   it('copies borrowed points by enemy id, freezes through hit-stop, clamps outliers, and never switches to a phantom arc on socket loss', () => {
     const { bus, vfx, scene, ribbons } = harness();
@@ -1872,6 +1873,7 @@ describe('enemy weapon trails', () => {
     bus.emit('swipe', swipe(actor.id)); vfx.update(0.016, [actor], 1.016);
     const mesh = trails(scene);
     expect(mesh.geometry.drawRange.count).toBe(6); // new claw's spark alone
+    expect(mesh.geometry.getAttribute('brush').getX(0)).toBe(5); // ink-edged claw flash
     socket.time = 1.032; socket.tip.x = 1.1; vfx.update(0.016, [actor], 1.032);
     expect(mesh.geometry.drawRange.count).toBe(12);
     for (let i = 4; i < 8; i++) expect(vertex(mesh, i).x).toBeGreaterThan(0.7);

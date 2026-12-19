@@ -10,7 +10,7 @@ interface Cut {
 
 const samples = 16, arcSamples = 9, history = 0.23;
 const maxGap = 0.135; // Includes a 100 ms catch-up frame, plus rounding and a missed pose.
-export const enemyCutLife = 0.17;
+export const enemyCutLife = 0.265;
 const ink = new T.Color('#0d0e12'), coldInk = new T.Color('#2b3a50'), frost = new T.Color('#b8e6f2');
 const vermilion = new T.Color('#ff5034'), amber = new T.Color('#efa34a'), steel = new T.Color('#89caff');
 const violet = new T.Color('#b694ef'), flame = new T.Color('#ff8121');
@@ -114,21 +114,24 @@ export class EnemySwipes {
           return length(p - t*d) - radius;
         }
         void main() {
-          float handle = distance(hand.xyz,point) < .35 ? .16 : .31;
+          float handle = distance(hand.xyz,point) < .35 ? .20 : .31;
           float gap = min(clearance(hand.xyz, point, hand.w, .38), clearance(hand.xyz,hand.xyz,handle,0.));
           if (feet.z < -.1) gap = min(gap, clearance(feet,head,.47,0.));
           if (gap <= 0.) discard;
           float alpha; vec3 color;
           if (paint.x > 1.5) {
-            vec2 q = abs(paint.xy - vec2(3.,0.));
-            float ray = min(q.x + 5.*q.y, 5.*q.x + q.y);
-            alpha = 1. - smoothstep(.15,1.,ray);
+            bool claw = paint.x > 4.5;
+            vec2 q = abs(paint.xy - vec2(claw ? 6. : 3.,0.));
+            float taper = claw ? 3. : 5.;
+            float ray = min(q.x + taper*q.y, taper*q.x + q.y);
+            alpha = 1. - smoothstep(claw ? .6 : .15,1.,ray);
             color = mix(rim, vec3(1.,.96,.8), 1.-smoothstep(0.,.36,ray));
+            if (claw) color = mix(color, wash, smoothstep(.46,.74,ray));
           } else {
             float u = paint.x, y = paint.y + .07*sin(19.*u) + .035*sin(49.*u);
-            float grain = .83 + .11*sin(36.*y + u*6.) + .06*sin(76.*y);
-            alpha = smoothstep(0.,.21,u) * (1.-smoothstep(.38,1.,u)) * grain * (1.-smoothstep(.52,.97,abs(y)));
-            color = mix(wash, rim, .9*smoothstep(.29,.53,y));
+            float grain = .93 + .05*sin(36.*y + u*6.) + .02*sin(76.*y);
+            alpha = (1.-smoothstep(.53,1.,u)) * grain * (1.-smoothstep(.64,.99,abs(y)));
+            color = mix(wash, rim, smoothstep(.10,.34,y));
           }
           gl_FragColor = vec4(color, alpha * paint.z * smoothstep(0.,.08,gap) * smoothstep(.4,1.2,-eye.z));
           #include <colorspace_fragment>
@@ -195,8 +198,11 @@ export class EnemySwipes {
     const edge = spirit ? frost : cleaver ? amber : actor.ninjaClass === 'heavy' ? steel :
       actor.boss === 'dragonEmpress' ? flame : actor.ninjaClass === 'phantom' ? violet : vermilion;
     const guard = cleaver ? 0.21 : 0.105;
-    const strength = 0.65 * (1 - T.MathUtils.smoothstep(s.age, 0.045, enemyCutLife));
-    const spark = 1 - T.MathUtils.smoothstep(s.age, 0, 0.078);
+    const strength = 0.93 * (1 - T.MathUtils.smoothstep(s.age, 0.10, enemyCutLife));
+    // The Empress changes hands on the hit tick, already in recovery. Give that claw
+    // a brief ink-edged flare rather than inventing travel to the previous hand.
+    const claw = actor.boss === 'dragonEmpress' && path !== this.fallback;
+    const spark = 1 - (claw ? T.MathUtils.smoothstep(s.age, 0.045, 0.18) : T.MathUtils.smoothstep(s.age, 0, 0.078));
     if (spark) {
       // Anchor once beside the striking edge, outside the protected steel or knuckles.
       if (first) {
@@ -210,18 +216,20 @@ export class EnemySwipes {
       }
       for (let i = 0; i < 4; i++) {
         const x = i < 2 ? -1 : 1, y = i % 2 ? -1 : 1;
-        this.p.set(x * 0.19, y * 0.15, 0).applyQuaternion(camera.quaternion).add(s.from);
-        this.vertex(s, 3 + x, y, spark, body, edge, guard);
+        if (claw) this.p.set(x * 0.41 - y * 0.15, x * 0.25 + y * 0.246, 0);
+        else this.p.set(x * 0.19, y * 0.15, 0);
+        this.p.applyQuaternion(camera.quaternion).add(s.from);
+        this.vertex(s, (claw ? 6 : 3) + x, y, spark, body, edge, guard);
       }
     }
-    const width = jab ? 0.043 : 0.07;
+    const width = jab ? 0.085 : cleaver ? 0.17 : spirit ? 0.225 : 0.145;
     for (let i = 0; i < path.count - 1; i++) {
       if (!path.linked(i)) continue;
       for (let j = i; j <= i + 1; j++) {
         const point = path.points[j], u = (path.times[0] - path.times[j]) / history;
         this.eye.subVectors(camera.position, point);
         const prev = path.linked(j - 1) ? j - 1 : j, next = path.linked(j) ? j + 1 : j;
-        const taper = (1 - u * u) * Math.min(1, 0.22 + u * 3);
+        const taper = spirit ? 1 - u ** 4 : 1 - u * u;
         this.across.subVectors(path.points[prev], path.points[next]).cross(this.eye).setLength(width * taper);
         this.p.copy(point).sub(this.across); this.vertex(s, u, -1, strength, body, edge, guard);
         this.p.copy(point).add(this.across); this.vertex(s, u, 1, strength, body, edge, guard);
