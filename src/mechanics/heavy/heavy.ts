@@ -189,6 +189,8 @@ export class HeavyActor implements EnemyActor {
   private unlistenBoss: (() => void)[] = [];
   /** (B-RESUME.2 C) removed from the sim by the game (`retire`): nothing of this instance acts any more */
   retired = false;
+  /** (H-RETIRE) the player's current death has been answered (the stand-down runs once per death). */
+  private deathSeen = false;
   /** (B-RESUME.3) a second LIVE actor with an id already live in this sim: rejected before it registers anything — inert */
   inert = false;
   private idClaimed = false;
@@ -292,7 +294,8 @@ export class HeavyActor implements EnemyActor {
   }
   private readonly boundsMemo = new BoundsMemo();
   alive(): boolean {
-    if (this.inert) return false;
+    // (H-RETIRE) a retired heavy is gone from the encounter: not alive, inert to hits and notices (as every class)
+    if (this.inert || this.retired) return false;
     return !this.dead;
   }
   hp(): number {
@@ -385,6 +388,7 @@ export class HeavyActor implements EnemyActor {
   }
 
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
+    if (this.retired) return; // (H-RETIRE) a stale reference's notice reaches nothing
     if (!this.claimId(ctx)) return;
     if (ctx.player && !ctx.player.alive()) return; // (B-RESUME.3) no alarm is taken while the player is dead (the death beat)
     if (this.dead) return;
@@ -404,6 +408,7 @@ export class HeavyActor implements EnemyActor {
 
   // ---------------------------------------------------------------- hits: armour + poise, never a flinch
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    if (this.retired) return NO_HIT; // (H-RETIRE) a stale reference's hit lands on nothing
     if (!this.claimId(ctx)) return NO_HIT;
     if (this.dead) return NO_HIT;
     // (job 3.6) a filter its boss installed is asked FIRST: true = refuse — not applied (the shared delivery emits one
@@ -774,7 +779,19 @@ export class HeavyActor implements EnemyActor {
     if (this.action === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
     this.perceive(ctx);
     this.escortBoss = this.aware === 'alert' ? this.findEscortBoss(ctx) : null;
-    if (ctx.player && !ctx.player.alive()) this.shoutIn = null; // (B-RESUME.3) a shout queued before the death is dropped
+    if (ctx.player && !ctx.player.alive()) {
+      this.shoutIn = null; // (B-RESUME.3) a shout queued before the death is dropped
+      // (H-RETIRE) THE DEATH STAND-DOWN, once per death (as every class): nothing is finished on the body — a wind-up
+      // and a queued riposte are dropped, the melee token goes back — and it stops pursuing (searching, then home, as its
+      // resume rule does); an escort's boss resets the encounter itself
+      if (!this.deathSeen) {
+        this.deathSeen = true;
+        this.clearRiposte();
+        if (this.action === 'windup') this.abortAttack();
+        this.releaseMelee();
+        if (this.aware === 'alert') this.becomeSearching(ctx);
+      }
+    } else this.deathSeen = false;
     if (this.shoutIn !== null) {
       this.shoutIn -= dt;
       if (this.shoutIn <= 0) this.shout(ctx);
