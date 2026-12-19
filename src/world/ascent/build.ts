@@ -704,8 +704,10 @@ const POSTS: Record<number, Post[]> = {
     { x: -18, z: -140.5, yaw: Math.PI / 2 },
     { x: -0.5, z: -158.5, yaw: 0 },
   ],
-  // the teaching heavy: on the road's flat at the gate-stairs foot, facing back down it toward arena 1's exit
-  13: [{ x: -31, z: -119.5, yaw: yawTo(31, -4.5) }],
+  13: [
+    { x: -22, z: -116.5, yaw: yawTo(22, -7.5) },
+    { x: -26.5, z: -120, yaw: yawTo(26.5, -4), patrol: [[-26.5, -120], [-14, -121]] },
+  ],
   3: [
     { x: -38, z: -88.5, yaw: Math.PI },
     { x: -37.6, z: -84, yaw: 0 },

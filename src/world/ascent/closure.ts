@@ -182,9 +182,27 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
    * ceiling by the climb still to do).
    */
   const clear = (u: CNode, v: CNode, maxUp: number) => {
-    const ceil = u.y + maxUp;
+    // a top is not landed on from BELOW it: a launch inside a solid's footprint, under its underside, cannot reach its
+    // top (the survey's other false way out: a jump from the hall's beams onto its own roof slab, through the ceiling)
+    if (v.solid && u.y + 0.1 < v.solid.box.min.y && u.x > v.solid.box.min.x - 0.3 && u.x < v.solid.box.max.x + 0.3 && u.z > v.solid.box.min.z - 0.3 && u.z < v.solid.box.max.z + 0.3) return false;
+    let ceil = u.y + maxUp;
     const d = Math.hypot(v.x - u.x, v.z - u.z);
     const n = Math.max(1, Math.ceil(d / 0.25));
+    // CEILINGS: under an overhead solid (its underside above both ends, within the arc's reach + the body's height) the
+    // body cannot rise past that underside − 1.7 m — a hall's ceiling slab caps a jump from its beams (the ARENA-LOCK
+    // survey's false way out of the Shogun's hall)
+    const lo = Math.max(u.y, v.y) + 0.3;
+    for (let i = 0; i <= n; i++) {
+      const x = u.x + ((v.x - u.x) * i) / n;
+      const z = u.z + ((v.z - u.z) * i) / n;
+      const k = idx(x, z);
+      if (k < 0) continue;
+      for (const s of cellSolids[k]) {
+        if (s === u.solid || s === v.solid) continue;
+        if (x < s.box.min.x || x > s.box.max.x || z < s.box.min.z || z > s.box.max.z) continue;
+        if (s.box.min.y > lo + 1.7 && s.box.min.y < ceil + 1.7) ceil = Math.min(ceil, s.box.min.y - 1.7);
+      }
+    }
     for (let i = 1; i < n; i++) {
       const x = u.x + ((v.x - u.x) * i) / n;
       const z = u.z + ((v.z - u.z) * i) / n;
