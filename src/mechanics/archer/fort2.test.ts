@@ -188,11 +188,15 @@ describe('THE VOLLEY — the turn goes only to a post that can start a draw now 
     const { w } = posted([...NEAR, FAR], at(0, 0, 0), true);
     w.run(20);
     const far = w.archers[2];
-    const n0 = w.releases().length;
-    // the player walks 5 m toward the far post: it is now in range, and it has waited longest (never loosed)
-    w.player.pos.z = 5;
-    w.run(15, undefined, () => w.releases().length > n0);
-    expect(w.releases().at(-1)!.p.ownerId).toBe(far.id);
+    // the player walks 5 m toward the far post (2.5 m/s): it is now in range, and it has waited longest (never loosed)
+    w.run(2, undefined, () => {
+      w.player.pos.z = Math.min(5, w.player.pos.z + 2.5 * FIXED_DT);
+    });
+    // the next draw STARTED after the walk is the far post's (a draw begun during the walk, by a post in range, may finish)
+    const shoots = () => w.events('enemyTelegraph', (p) => p.kind === 'shoot');
+    const d0 = shoots().length;
+    w.run(15, undefined, () => shoots().length > d0);
+    expect(shoots()[d0].p.enemyId).toBe(far.id);
   });
 });
 
