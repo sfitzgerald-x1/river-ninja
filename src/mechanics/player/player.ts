@@ -791,6 +791,9 @@ export class Player implements PlayerActor {
   view(): CharacterView {
     const m = this.body;
     const o = this.directive.anim;
+    // the attack-rate multiplier in effect (2 while Berserk is active), from the combat module's attackRate() — 1 when
+    // the module has none (a stub kit)
+    const rate = (this.combat as { attackRate?: () => number }).attackRate?.() ?? 1;
     return {
       id: this.id,
       kind: 'player',
@@ -827,6 +830,8 @@ export class Player implements PlayerActor {
       // v5.1: the Phase step's rate limit for VFX / HUD (contract fields pending — typed cast): seconds until the next
       // step is allowed (0 = ready), and the air steps left while airborne (absent on the ground)
       ...({ phaseLock: m.phaseLockT, ...(!m.grounded ? { airPhaseLeft: m.airPhaseLeft } : {}) } as object),
+      // CharacterView.attackRate (contract #250 pending — typed cast): Characters speed the swing poses by it; absent at 1
+      ...(rate !== 1 ? ({ attackRate: rate } as object) : {}),
       ...(this.phased ? { phased: true } : {}),
     };
   }
