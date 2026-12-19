@@ -64,6 +64,7 @@ function indexed(g: T.BufferGeometry) {
 const log = indexed(new T.CylinderGeometry(.78,1,1,8));
 const unit = indexed(new T.BoxGeometry()), coping = markRim(unit.clone());
 const stone = indexed(new T.IcosahedronGeometry(.5, 0));
+const panel = indexed(new T.PlaneGeometry());
 
 export const naturalRock=(s:Solid)=>s.material==='rock' && s.shape==='cylinder' &&
   s.group!==2003 && (s.tag==='rock' || s.tag==='outcrop');
@@ -389,6 +390,56 @@ export class Forms extends TollKit {
       // The swept rim blocks from 2 m up, above the uphill approach.
       this.origin.y=b.y-2*this.scale;
       this.lanternFoot(s.id,ground);
+      return;
+    }
+    if(s.tag==='brazier') {
+      // Iron fire basket. The grate is just below the walkable lip. Fit the
+      // feet and all four corners to the solid, not the animated fire's scale.
+      this.origin.set(0,0,0);
+      const start=this.points.length;
+      // grounded() includes a buried foundation. Extend only the plinth
+      // through it; the fire and the ironwork sit in the top metre.
+      const height=Math.min(h,1), sink=h/height-1;
+      this.box('#464149',0,.068-sink/2,0,.8,.136+sink,.8);
+      // Tile each collision face edge to edge. The glow between iron bars
+      // is a solid backing, not a hole through the player's cover.
+      const strip=(color:string,lo:number,hi:number,left=-.4,right=.4)=>
+        this.add(panel,color,(left+right)/2,(lo+hi)/2,.4,right-left,hi-lo,1);
+      for(let i=0;i<4;i++) {
+        this.yaw=i*Math.PI/2;
+        strip(ink,.136,.176);
+        strip('#a86e3f',.176,.2);
+        strip('#514e55',.2,.55,-.31,.31);
+        strip('#302c34',.2,.55,-.4,-.31);
+        strip('#302c34',.2,.55,.31,.4);
+      }
+      const hot=this.colors.length;
+      this.box('#a23919',0,.802,0,.65,.331,.65);
+      for(let i=0;i<4;i++) {
+        this.yaw=i*Math.PI/2;
+        strip('#251e25',.55,.584);
+        strip('#c28145',.584,.618);
+        strip(ink,.618,.855,-.4,-.296);
+        strip(ink,.618,.855,.296,.4);
+        for(let j=0;j<6;j++) {
+          const x=j*.108-.296;
+          strip('#a23919',.618,.855,x,x+.052);
+          if(j<5) strip('#34282a',.618,.855,x+.052,x+.108);
+        }
+        strip('#654031',.855,.906);
+        strip('#b37d4b',.906,.93);
+        this.box(ink,0,.965,.362,i%2 ? .648 : .8,.07,.076);
+      }
+      this.yaw=0;
+      for(let i=0;i<25;i++) this.add(stone,r.pick(['#4b2722','#ed722f','#ffbb48','#511a17']),
+        (i%5-2)*.127,.968,(Math.floor(i/5)-2)*.127,.157,r.range(.045,.058),.15,r.range(-.1,.1));
+      // Bit 4 on the lamp finish means hot iron, not a snow-collecting rim.
+      for(let i=hot+3;i<this.colors.length;i+=4) this.colors[i]=21;
+      for(let i=start;i<this.points.length;i+=3) {
+        this.points[i]=(a.x+b.x)/2+this.points[i]*w/.8;
+        this.points[i+1]=b.y+(this.points[i+1]-1)*height;
+        this.points[i+2]=(a.z+b.z)/2+this.points[i+2]*d/.8;
+      }
       return;
     }
     this.plasterRun=s.tag==='temple-wall';
@@ -1103,6 +1154,11 @@ export class Forms extends TollKit {
       if(this.scale>0) this.lanternFoot(d.seed,ground);
       return;
     }
+    // The solid already supplied the basket. Keep the site for animated
+    // flames and light; legacy decor without a solid still needs a stand.
+    if(d.kind==='campfire' && d.tag==='brazier' && posts.some(({tag,box:{min,max}})=>tag==='brazier' &&
+      Math.abs((min.x+max.x)/2-d.pos.x)<.005 && Math.abs((min.z+max.z)/2-d.pos.z)<.005 &&
+      d.pos.y>=min.y && d.pos.y<=max.y)) return;
     if ((toll && this.tollDecor(d)) || this.ornament(d)) return;
     switch (d.kind) {
       case 'rock': {

@@ -78,7 +78,7 @@ export function surfaces(level,winter) {
     } else if(d.kind==='routeMarker') {
       if(d.scale>0&&['banner','flags','chalk'].includes(d.tag)) f.marker(d,walls);
     } else if(d.kind==='rock'&&d.tag==='path-edge') continue;
-    else f.decor(d,ground,d.tag==='toro'?lanterns:posts,toll && (d.kind==='torii'?Math.hypot(d.pos.x-toll.bridge.box.max.x,d.pos.z-toll.z)<2:toll.camp(d)));
+    else f.decor(d,ground,d.tag==='brazier'?walls:d.tag==='toro'?lanterns:posts,toll && (d.kind==='torii'?Math.hypot(d.pos.x-toll.bridge.box.max.x,d.pos.z-toll.z)<2:toll.camp(d)));
     add(`${d.tag??d.kind}#${d.id}`,f.geometry());
   }
   for(const d of paths.stones(level,ground)) {
