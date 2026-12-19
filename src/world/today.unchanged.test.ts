@@ -1,7 +1,8 @@
 // TODAY's LAYOUT UNCHANGED BY THE FALLS FIX (the lead's ruling (a): the lips on the grid are the journey's only): today's
 // level as the assembly builds it — every terrain height, every solid's id, material, tag and box, every river record —
-// hashed per seed and pinned to this branch's base build (421b3f2d's terrain + World Art's 77b7fa63), where the same
-// level matched main d013047a cell for cell and id for id on seeds 1, 2, 3, 7, 42 (0 of 59,058 cells, 0 solids changed).
+// hashed per seed and PINNED ON MAIN 23ac4930 (HEAD 1 and the palace, #349): with this branch the level matched main's
+// own build cell for cell and id for id (id, material, tag, box) on seeds 1, 2, 3, 7, 42 — 0 of 59,058 cells, 0 solids.
+// (After the launch: compare against main's own build instead of a hash — a pin breaks at every landing on today's.)
 import { describe, expect, it } from 'vitest';
 import { buildAscent } from './ascent/build';
 
@@ -11,11 +12,11 @@ const fnv = (s: string) => {
   return h.toString(16);
 };
 const PIN: Record<number, { terrain: string; solids: string; rivers: string }> = {
-  1: { terrain: 'a689485c', solids: 'a3a46e30', rivers: 'd4376313' },
-  2: { terrain: 'e1d7d5', solids: '973dcc40', rivers: 'd4376313' },
-  3: { terrain: '144dc4df', solids: '9b9613a5', rivers: 'd4376313' },
-  7: { terrain: 'df35f31d', solids: '329aee8e', rivers: 'd4376313' },
-  42: { terrain: '19931e18', solids: 'd9afe10c', rivers: 'd4376313' },
+  1: { terrain: 'a689485c', solids: 'd757b963', rivers: 'd4376313' },
+  2: { terrain: 'e1d7d5', solids: '2d6b92bf', rivers: 'd4376313' },
+  3: { terrain: '144dc4df', solids: '8d486da2', rivers: 'd4376313' },
+  7: { terrain: 'df35f31d', solids: '9e2a2a7d', rivers: 'd4376313' },
+  42: { terrain: '19931e18', solids: 'a8edf3b6', rivers: 'd4376313' },
 };
 
 describe("today's layout, as on main", () => {
