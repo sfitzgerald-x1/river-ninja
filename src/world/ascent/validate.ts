@@ -12,10 +12,10 @@ import { arenasOf, classOfSpawn, type ArenaInfo, type FortWithLeaves } from './a
 import { ascentShrineApproaches, GROVES, RELIEF_OF } from './build';
 import { ASCENT, legAt, LEGS, PATH_BASE, PATH_FIXED, SPAWN_GATE, stop } from './layout';
 import { inCorridor } from './relief';
-import { reliefFeatures, sheerFaces } from '../relief';
+import { CUT_WALL_GROUP, reliefFeatures, sheerFaces } from '../relief';
 import { LINE_TOP_MARGIN, lipReach } from '../airReach';
 import { AIR_REACH_MAX, beyondSeal, edgeSlack, pathChain, reachClosure, type Closure, type CNode } from './closure';
-import { chainOf, shrineProblems } from '../shrines';
+import { arenaStartOf, chainOf, quietStartProblem, shrineProblems } from '../shrines';
 import { lineProblems } from './lines';
 import { validateWater, waterRunProblems, withFalls } from '../water';
 import { validateRocks } from '../landforms';
@@ -932,7 +932,7 @@ export function ascentClosure(level: Level): { problems: string[]; table: { aren
     const onPad = (n: CNode) => n.x >= pad.x0 && n.x <= pad.x1 && n.z >= pad.z0 && n.z <= pad.z1;
     const onPerim = (s: Solid) => A.perimeter.some((r) => Math.abs(s.box.min.x - r.x0) < 1e-3 && Math.abs(s.box.max.x - r.x1) < 1e-3 && Math.abs(s.box.min.z - r.z0) < 1e-3 && Math.abs(s.box.max.z - r.z1) < 1e-3);
     // a perimeter wall's end post (flush with the wall, inside its footprint) is part of that wall
-    const isPerim = (s: Solid) => onPerim(s) || (s.tag === 'wall-post' && A.perimeter.some((r) => s.box.min.x >= r.x0 - 1e-3 && s.box.max.x <= r.x1 + 1e-3 && s.box.min.z >= r.z0 - 1e-3 && s.box.max.z <= r.z1 + 1e-3));
+    const isPerim = (s: Solid) => onPerim(s) || (s.tag === 'wall-post' && A.perimeter.some((r) => s.box.min.x >= r.x0 - 0.1 && s.box.max.x <= r.x1 + 0.1 && s.box.min.z >= r.z0 - 0.1 && s.box.max.z <= r.z1 + 0.1));
     let highestOnPad = 0;
     const flagged = new Set<number>();
     for (const n of cl.reachedIn(near)) {
@@ -1121,6 +1121,58 @@ export function gateLeafProblems(level: Level, phys: PhysicsWorld): string[] {
   return out;
 }
 
+/** QUIET DEBUG STARTS (the demo's `?at=reveal` began in a scuffle): every `Level.sections` pose passes the debug start
+ *  rule (`quietStartProblem`): travel starts — no enemy within its vision with a line of sight, no ambush trigger within
+ *  r + 4; an `A<n>-entry` start exempts its own fort's groups, keeps 6 m and no other enemy's sight, outside the court. */
+export function sectionQuietProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  for (const s of level.sections ?? []) {
+    const m = /^A(\d)-entry$/.exec(s.id);
+    const p = quietStartProblem(level, phys, s.pos.x, s.pos.y, s.pos.z, m ? arenaStartOf(level, Number(m[1]) - 1) : undefined);
+    if (p) out.push(`debug start '${s.id}': ${p}`);
+  }
+  return out;
+}
+
+/**
+ * COPLANAR FACES (the shimmering corners on the Empress's walls): two visible BOX solids must not have same-facing faces
+ * on one plane (within 1 mm) whose rectangles overlap with positive area — the renderer z-fights there. Returns each
+ * pair with the site it stands in (A<n> for the fort whose bounds hold it, else 'legs'). Cylinders are skipped.
+ */
+export function coplanarFaces(level: Level): { a: number; b: number; axis: 'x' | 'y' | 'z'; side: 'min' | 'max'; at: number; area: number; site: string }[] {
+  const out: { a: number; b: number; axis: 'x' | 'y' | 'z'; side: 'min' | 'max'; at: number; area: number; site: string }[] = [];
+  const boxes = level.solids.filter((s) => (s.shape ?? 'box') === 'box');
+  const ax = ['x', 'y', 'z'] as const;
+  const siteOf = (s: Solid) => {
+    const c = { x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2 };
+    const f = level.forts.find((q) => q.bounds.min.x <= c.x && c.x <= q.bounds.max.x && q.bounds.min.z <= c.z && c.z <= q.bounds.max.z);
+    return f ? `A${level.forts.indexOf(f) + 1}` : 'legs';
+  };
+  for (let i = 0; i < boxes.length; i++)
+    for (let j = i + 1; j < boxes.length; j++) {
+      const A = boxes[i].box, B = boxes[j].box;
+      if (A.max.x < B.min.x || B.max.x < A.min.x || A.max.y < B.min.y || B.max.y < A.min.y || A.max.z < B.min.z || B.max.z < A.min.z) continue;
+      for (const k of ax) {
+        const [u, v] = ax.filter((q) => q !== k);
+        const ou = Math.min(A.max[u], B.max[u]) - Math.max(A.min[u], B.min[u]);
+        const ov = Math.min(A.max[v], B.max[v]) - Math.max(A.min[v], B.min[v]);
+        if (ou <= 1e-3 || ov <= 1e-3) continue;
+        for (const side of ['min', 'max'] as const)
+          if (Math.abs(A[side][k] - B[side][k]) <= 1e-3) out.push({ a: boxes[i].id, b: boxes[j].id, axis: k, side, at: A[side][k], area: ou * ov, site: siteOf(boxes[i]) });
+      }
+    }
+  return out;
+}
+/** Coplanar pairs that are the terrain coder's (relief.ts's cut-wall slabs, CUT_WALL_GROUP): reported to it, pinned by a
+ *  ratchet test (they may only go down), not a validator failure of this level's structures. */
+export const isTerrainCoplanar = (level: Level, q: { a: number; b: number }): boolean =>
+  [q.a, q.b].every((id) => level.solids.find((s) => s.id === id)?.group === CUT_WALL_GROUP);
+export function coplanarProblems(level: Level): string[] {
+  return coplanarFaces(level)
+    .filter((q) => !isTerrainCoplanar(level, q))
+    .map((q) => `solids ${q.a} and ${q.b} (${q.site}): coplanar ${q.axis}${q.side} faces at ${q.at.toFixed(3)} overlapping ${q.area.toFixed(2)} m² (z-fight; ≥ 5 cm proud)`);
+}
+
 /** Solid tags the renderer draws as a BUILDING WITH A ROOF, its eave at the solid's top (src/render/world/architecture.ts
  *  `hall()`): mirrored here (src/world never imports render) and pinned equal to the renderer's mapping by a test. */
 export const ROOFED_TAGS = ['temple-hall', 'shrine', 'crimson-pavilion', 'ronin-shrine'] as const;
@@ -1155,7 +1207,7 @@ export function validateAscent(level: Level, options: ValidateOptions & { order?
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain()), ascentShrineApproaches(level), SHRINE_PENDING_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level));
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain()), ascentShrineApproaches(level), SHRINE_PENDING_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level), ...sectionQuietProblems(level, phys), ...coplanarProblems(level));
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;

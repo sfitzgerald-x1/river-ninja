@@ -437,7 +437,7 @@ export function hilltopTemple(b: LevelBuilder): Fort {
   // each row and across (wide enough for the Shogun to stand on: no player-only perch)
   for (const xc of [-10.5, 10.5]) {
     for (const zc of [250, 255, 260, 265]) b.grounded(rectXZ(xc - 0.6, zc - 0.6, xc + 0.6, zc + 0.6), y + H, 'wood', { tag: 'temple-pillar', group: g });
-    b.solid(box3(xc - 1, y + 4.5, 249.4, xc + 1, y + 5, 265.6), 'wood', { tag: 'temple-beam', group: g });
+    b.solid(box3(xc - 1, y + 4.5, 249.45, xc + 1, y + 5, 265.55), 'wood', { tag: 'temple-beam', group: g }); // (ends 5 cm inside the end pillars' outer faces: not coplanar)
   }
   b.solid(box3(-9.5, y + 4.5, 256.5, 9.5, y + 5, 258.5), 'wood', { tag: 'temple-beam', group: g });
   for (const [fx, fz] of [

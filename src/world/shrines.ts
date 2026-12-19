@@ -123,8 +123,18 @@ export function shrineSpotProblem(level: Level, phys: PhysicsWorld, ch: ChainPt[
   }
   const c = chainArc(ch, x, z);
   if (c.d > SHRINE.pathMax) return `${c.d.toFixed(1)} m off the main line (≤ ${SHRINE.pathMax})`;
+  return enemyReachProblem(level, phys, x, y, z, true);
+}
+
+/**
+ * THE QUIET RULE shared by resume shrines and debug starts: no enemy (at its spawn or any patrol point) within its
+ * detection reach of the pose, and no ambush trigger within its radius + 4 m; with `sight`, also no enemy with a line of
+ * sight (eye → chest) within 30 m. (Bosses are exempt: a boss engages by its arena, not by detection — `kind: 'shogun'`.)
+ */
+export function enemyReachProblem(level: Level, phys: PhysicsWorld | null, x: number, y: number, z: number, sight: boolean, exemptGroup?: number): string | null {
   const chest = { x, y: y + SHRINE.chest, z };
   for (const e of level.spawns.enemies) {
+    if (e.kind === 'shogun' || e.groupId === exemptGroup) continue;
     if (e.ambush) {
       const d = Math.hypot(e.ambush.at.x - x, e.ambush.at.z - z);
       if (d < e.ambush.radius + SHRINE.ambushPlus) return `${d.toFixed(1)} m from ambusher ${e.id}'s trigger (≥ ${e.ambush.radius + SHRINE.ambushPlus})`;
@@ -133,10 +143,50 @@ export function shrineSpotProblem(level: Level, phys: PhysicsWorld, ch: ChainPt[
     for (const p of [e.pos, ...(e.patrol ?? [])]) {
       const d = Math.hypot(p.x - x, p.z - z);
       if (d < detectionReach(e)) return `enemy ${e.id} ${d.toFixed(1)} m away (within its detection reach ${detectionReach(e).toFixed(1)})`;
-      if (d < SHRINE.sight && phys.lineOfSight({ x: p.x, y: p.y + SHRINE.eye, z: p.z }, chest)) return `enemy ${e.id} sees it from ${d.toFixed(1)} m`;
+      if (sight && phys && d < SHRINE.sight && phys.lineOfSight({ x: p.x, y: p.y + SHRINE.eye, z: p.z }, chest)) return `enemy ${e.id} sees it from ${d.toFixed(1)} m`;
     }
   }
   return null;
+}
+
+/** An enemy's unaware vision range (m) — seated bandits × 0.6 (no margin: the debug starts' rule). */
+export function visionOf(e: EnemySpawn): number {
+  const cls = (e as { class?: string }).class ?? (e.kind === 'shogun' ? 'boss' : 'ninja');
+  return ((VISION as Record<string, number>)[cls] ?? VISION.ninja) * (e.rest === 'sit' ? VISION.seatedMul : 1);
+}
+/** Debug starts: an ARENA ENTRY's own fight (its fort, the groups spawned inside its bounds). */
+export interface ArenaStart { fortId: number; courtyard: Box3; exempt: Set<number> }
+/**
+ * THE DEBUG START RULE (the lead's ruling): a TRAVEL start is quiet when no enemy (spawn or patrol point) is within its
+ * vision range WITH a line of sight (eye → the start's chest), and no ambush trigger is within its radius + 4 m. An ARENA
+ * ENTRY exempts its own fight's groups; any other enemy must not be within 6 m, nor within its vision with a line of
+ * sight (a start may begin a fight, not one already lost); and the boss is dormant there (the pose is outside the
+ * courtyard he engages in). Bosses never count (they engage by their arena).
+ */
+export function quietStartProblem(level: Level, phys: PhysicsWorld, x: number, y: number, z: number, arena?: ArenaStart): string | null {
+  if (arena && x >= arena.courtyard.min.x && x <= arena.courtyard.max.x && z >= arena.courtyard.min.z && z <= arena.courtyard.max.z) return `inside fort ${arena.fortId}'s courtyard (the boss would engage at once)`;
+  const chest = { x, y: y + SHRINE.chest, z };
+  for (const e of level.spawns.enemies) {
+    if (e.kind === 'shogun' || arena?.exempt.has(e.groupId)) continue;
+    if (e.ambush) {
+      const d = Math.hypot(e.ambush.at.x - x, e.ambush.at.z - z);
+      if (d < e.ambush.radius + SHRINE.ambushPlus) return `${d.toFixed(1)} m from ambusher ${e.id}'s trigger (≥ ${e.ambush.radius + SHRINE.ambushPlus})`;
+      continue;
+    }
+    for (const p of [e.pos, ...(e.patrol ?? [])]) {
+      const d = Math.hypot(p.x - x, p.z - z);
+      if (arena && d < 6) return `enemy ${e.id} ${d.toFixed(1)} m away (≥ 6)`;
+      if (d < visionOf(e) && phys.lineOfSight({ x: p.x, y: p.y + SHRINE.eye, z: p.z }, chest)) return `enemy ${e.id} sees it from ${d.toFixed(1)} m (vision ${visionOf(e).toFixed(1)})`;
+    }
+  }
+  return null;
+}
+/** The arena-entry context of fort `i` (its courtyard; the groups of every enemy spawned inside its bounds). */
+export function arenaStartOf(level: Level, i: number): ArenaStart | undefined {
+  const f = level.forts[i];
+  if (!f) return undefined;
+  const inB = (p: { x: number; z: number }) => p.x >= f.bounds.min.x && p.x <= f.bounds.max.x && p.z >= f.bounds.min.z && p.z <= f.bounds.max.z;
+  return { fortId: f.id, courtyard: f.courtyard, exempt: new Set(level.spawns.enemies.filter((e) => inB(e.pos)).map((e) => e.groupId)) };
 }
 
 /** Stealth zones a shrine's clearing may cut back (the bamboo and tall grass line the roads); hazard and fort zones never. */
