@@ -292,3 +292,50 @@ describe('NOTREE review (6): rows of trunks on flat ground add no level reach', 
     expect(rows).toBeLessThanOrEqual(none + 0.3);
   }, 300_000);
 });
+
+// ------------------------------------------------------------------- the re-review of 0f560fc (Opus, R5)
+describe('NOTREE re-review (1): beside a THIN wall the exit is judged along its whole path', () => {
+  const col = (x: number, z: number): Solid => ({ id: 1, box: box3(x - 0.25, 0, z - 0.25, x + 0.25, 1.8, z + 0.25), material: 'wood', shape: 'cylinder', tag: 'trunk' }) as Solid;
+  const inputs = ['idle', 'dead', 'hurt', 'forward', 'dodge'] as const;
+  for (const t of [0.02, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 1.0])
+    for (const tag of [undefined, 'ward'] as const)
+      it(`a trunk 0.2 m from a ${t} m ${tag ?? 'plain'} wall, dropped on the line to it: off within 0.5 s, never through it (${inputs.join(' / ')})`, () => {
+        for (const how of inputs) {
+          const wall = { id: 10, box: box3(-6, 0, 0, 6, 6, t), material: 'stone', ...(tag ? { tag } : {}) } as Solid;
+          const r = rig({ x: 0, y: 2.3, z: -0.36 }, { yaw: 0, settle: 0, level: flatLevel([col(0, -0.45), wall]) } as never);
+          (r.p as unknown as { autoRespawn: boolean }).autoRespawn = false;
+          let landed = -1;
+          let off = -1;
+          let maxZ = -9;
+          for (let i = 0; i < 240; i++) {
+            if (i === 1 && (how === 'dead' || how === 'hurt'))
+              r.p.receiveHit({ attackerId: 66, kind: 'enemySlash', damage: how === 'dead' ? 99 : 1, knockback: { x: 0, y: 0, z: 0 }, pos: { ...r.p.pos }, heavy: true }, r.sim.context(inp({}), 1 / 60));
+            const dodge = how === 'dodge' && i === landed + 1 && landed >= 0;
+            r.step({ yaw: 0, down: how === 'forward' ? ['forward'] : dodge ? ['dodge'] : [], pressed: dodge ? ['dodge'] : [] });
+            if (landed < 0 && Math.abs(r.p.pos.y - 1.8) < 0.03) landed = i;
+            if (landed >= 0 && off < 0 && r.p.pos.y < 1.5) off = i;
+            maxZ = Math.max(maxZ, r.p.pos.z);
+          }
+          expect(landed, how).toBeGreaterThanOrEqual(0);
+          expect(off, how).toBeGreaterThanOrEqual(0);
+          expect(off - landed, how).toBeLessThanOrEqual(30);
+          expect(maxZ - 0.35 > t, `${how}: beyond the wall's far face`).toBe(false);
+        }
+      });
+});
+
+describe('NOTREE re-review (2): the landing after a top reports his real fall, as with no trunk', () => {
+  for (const h of [6, 2])
+    it(`a ${h} m drop onto a trunk top: the landing impact within 5 % of the same drop with no trunk`, () => {
+      const impacts: number[] = [];
+      for (const withTrunk of [false, true]) {
+        const t = { id: 1, box: box3(-0.25, 0, -0.25, 0.25, 1.8, 0.25), material: 'wood', shape: 'cylinder', tag: 'trunk' } as Solid;
+        const r = rig({ x: 0.1, y: h, z: 0 }, { yaw: 0, settle: 0, level: flatLevel(withTrunk ? [t] : []) } as never);
+        for (let i = 0; i < 180; i++) r.step({ yaw: 0 });
+        const land = r.events('land') as { impact: number }[];
+        expect(land.length, `trunk ${withTrunk}`).toBeGreaterThan(0);
+        impacts.push(Math.max(...land.map((e) => e.impact)));
+      }
+      expect(Math.abs(impacts[1] - impacts[0]) / impacts[0], `no trunk ${impacts[0].toFixed(2)}, trunk ${impacts[1].toFixed(2)}`).toBeLessThanOrEqual(0.05);
+    });
+});

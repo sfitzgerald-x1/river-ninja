@@ -192,6 +192,8 @@ export const LOCAL = {
   treeTopShove: 3,
   /** NOTREE: the minimum extra fall speed (m/s) at which a trunk top's held height is paid back in the air. */
   treeDebtRate: 9,
+  /** NOTREE: the sample spacing (m) of a top exit's swept path — thinner than any wall that could hide between samples. */
+  topExitStep: 0.1,
   stemDeadCentre: 0.08,
   stemKeep: 0.97,
   /** …a dead-centre hit slips past at this share of speed (a bump, not a stop). */
@@ -448,6 +450,10 @@ export class Motor implements MotorView {
   private vPre: Vec3 = { x: 0, y: 0, z: 0 };
   /** NOTREE: metres a trunk top held him above his free fall (paid back in the air; 0 once on real ground). */
   private topDebt = 0;
+  /** NOTREE: the highest feet of this airtime, and whether it touched a trunk / ward top (the landing reports the clear
+   *  fall from that height, never what the top's hold and payback made of it). */
+  private airTopY = 0;
+  private touchedTop = false;
   /** Directive one-shots queued during a scripted move (mantle / vault / air dash), applied on its exit. */
   private queuedVelXZ: { x: number; z: number } | null = null;
   private queuedVelY: number | undefined = undefined;
@@ -735,6 +741,8 @@ export class Motor implements MotorView {
     this.fallT = 0;
     this.vPre = { x: 0, y: 0, z: 0 };
     this.topDebt = 0;
+    this.airTopY = pos.y;
+    this.touchedTop = false;
     this.clearQueued();
     this.skimming = false;
     this.skimSpent = false;
@@ -3140,8 +3148,10 @@ export class Motor implements MotorView {
   }
 
   /**
-   * NOTREE: the direction to shed a body off a trunk top. A direction is CLEAR when the standing body fits 1 m that way
-   * (footing or free fall beyond both do) and that pose is not over another top. Tried in order: his own horizontal
+   * NOTREE: the direction to shed a body off a trunk top. A direction is CLEAR when the WHOLE PATH is free — the box his
+   * standing footprint sweeps from each sample to the next, samples ≤ 0.1 m apart (a wall thinner than the step cannot
+   * hide between two of them; the same construction as shared kinematics' exitBadness) — out to 1 m (footing or free fall
+   * beyond both do), and that end pose is not over another top. Tried in order: his own horizontal
    * motion, outward from the top's centre, the 8 bearings from outward; failing all, toward the nearest free pose not on
    * a top (rings 0.5–2 m). Re-probed every step, judged from his own position (a pair of tops never flips it).
    */
@@ -3156,7 +3166,27 @@ export class Motor implements MotorView {
       }
       return false;
     };
-    const fits = (x: number, z: number) => ph.isFree(this.bounds(STAND_HEIGHT, { x, y, z })) && !onTop(x, z);
+    const y0 = Math.max(y, top.box.max.y) + 0.01; // (the swept box clears the top he stands on)
+    const rs = BODY_R - 0.01;
+    const sweep: Box3 = { min: { x: 0, y: y0, z: 0 }, max: { x: 0, y: y0 + STAND_HEIGHT, z: 0 } };
+    const fits = (x: number, z: number) => {
+      const L = Math.hypot(x - this.pos.x, z - this.pos.z);
+      const n = Math.max(1, Math.ceil(L / LOCAL.topExitStep));
+      let px = this.pos.x;
+      let pz = this.pos.z;
+      for (let i = 1; i <= n; i++) {
+        const qx = this.pos.x + ((x - this.pos.x) * i) / n;
+        const qz = this.pos.z + ((z - this.pos.z) * i) / n;
+        sweep.min.x = Math.min(px, qx) - rs;
+        sweep.max.x = Math.max(px, qx) + rs;
+        sweep.min.z = Math.min(pz, qz) - rs;
+        sweep.max.z = Math.max(pz, qz) + rs;
+        if (!ph.isFree(sweep)) return false;
+        px = qx;
+        pz = qz;
+      }
+      return !onTop(x, z);
+    };
     const clear = (dx: number, dz: number) => fits(this.pos.x + dx, this.pos.z + dz);
     const sp = Math.hypot(this.vel.x, this.vel.z);
     if (sp > 0.5 && clear(this.vel.x / sp, this.vel.z / sp)) return { x: this.vel.x / sp, z: this.vel.z / sp };
@@ -4805,7 +4835,16 @@ export class Motor implements MotorView {
     // what a wall cancelled is added back to the pre-collision velocity (impact holds the cancelled components)
     this.vPre.x = this.vel.x + c.impact.x;
     this.vPre.z = this.vel.z + c.impact.z;
-    this.lastImpactY = c.impact.y < 0 ? -c.impact.y : 0;
+    // (NOTREE: the payback is not fall speed — the reported impact is capped at his real fall, as with no trunk)
+    this.lastImpactY = c.impact.y < 0 ? Math.max(0, -c.impact.y - debtV) : 0;
+    if (this.touchedTop && c.grounded && !noParkour(c.groundSolid) && this.lastImpactY > 0) {
+      const drop = Math.max(0, this.airTopY - this.pos.y);
+      this.lastImpactY = Math.min(MOVE.maxFallSpeed, Math.sqrt(2 * MOVE.gravity * MOVE.fallGravityMul * drop));
+    }
+    if (c.grounded && !noParkour(c.groundSolid)) {
+      this.airTopY = this.pos.y;
+      this.touchedTop = false;
+    } else this.airTopY = Math.max(this.airTopY, this.pos.y);
     if (free || this.mode === 'airDash') this.deflectStems(c);
     // core's snap-down grounds a body that was grounded whatever the terrain normal: terrain support steeper than the
     // walk limit is NOT ground for the motor (no ground actions, no refresh) — the steep slide takes over (S1)
@@ -4834,9 +4873,14 @@ export class Motor implements MotorView {
       // exit that is actually clear (his own motion, else outward, else the nearest clear of 8 bearings), never faster
       // than he arrived (treeTopShove is the minimum that gets a resting body off)
       const dt = this.ctx.dt;
-      if (this.vPre.y < 0) {
-        this.vel.y = this.vPre.y;
-        this.topDebt += -this.vPre.y * dt;
+      // (a payback attempted this step did not happen — the top stopped it: refund it; what carries through is his REAL
+      //  fall speed, never the payback, so it does not compound)
+      if (debtV) this.topDebt += debtV * dt;
+      this.touchedTop = true;
+      const realVy = this.vPre.y + debtV;
+      if (realVy < 0) {
+        this.vel.y = realVy;
+        this.topDebt += -realVy * dt;
       }
       // (no wall cling / run held up by a top: holding toward a wall beside it is not a perch)
       if (this.mode === 'wallSlide' || this.mode === 'wallRun') {
