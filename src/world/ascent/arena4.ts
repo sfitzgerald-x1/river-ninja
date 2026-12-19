@@ -15,7 +15,7 @@ import type { LevelBuilder } from '../builder';
 import { rectXZ } from '../terrain';
 import { wall } from './kit';
 
-import { bossSpawn, fortRecord, registerArena, type ArenaFrame, type FortWithLeaves } from './arenaKit';
+import { bossSpawn, fortRecord, LATE_SOLIDS, registerArena, type ArenaFrame, type FortWithLeaves } from './arenaKit';
 
 /** The hall: outer walls 1 m, 8.6 m tall (to the ceiling slab's underside). */
 export const A4_HALL_H = 8.6;
@@ -63,13 +63,21 @@ export function buildArena4(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
     b.solid(B(xc - 1, y + 4.5, 33.45, xc + 1, y + 5, 49.55), 'wood', { tag: 'temple-beam', group: g }); // (ends 5 cm inside the end pillars' outer faces: not coplanar)
   }
   b.solid(B(12.5, y + 4.5, 40.5, 31.5, y + 5, 42.5), 'wood', { tag: 'temple-beam', group: g });
+  // FOUR SOLID BRAZIERS (the user's ruling, 2026-12-19): 0.8 × 0.8 m stone, 1.0 m above the floor, in the hall's corners —
+  // 3 m from the side walls' inner faces (x 4 / 40), 2 m from the door wall's (z 30), 4 m from the back wall's (z 54): where
+  // the Shogun's bench measured them (from his spawn at pad 22 / 47: ±15 m across, −15 m and +3 m along). Clear of the
+  // pillar rows (x 11.5 / 32.5) and the doors (x 17–27); the decor (World Art dresses it as lit iron braziers) on top.
   for (const [fx, fz] of [
-    [7, 35],
-    [37, 35],
-    [7, 49],
-    [37, 49],
-  ])
+    [7, 32],
+    [37, 32],
+    [7, 50],
+    [37, 50],
+  ]) {
+    // (appended AFTER every other solid of the level, so no existing solid's id moves: `LATE_SOLIDS`; the box as `grounded`)
+    const rc = R(fx - 0.4, fz - 0.4, fx + 0.4, fz + 0.4);
+    LATE_SOLIDS.push({ box: box3(rc.x0, Math.min(b.terrainRange(rc).min, y + 1.0) - 0.6, rc.z0, rc.x1, y + 1.0, rc.z1), material: 'stone', tag: 'brazier', group: g });
     b.decorAt('campfire', ox + fx, oz + fz, { scale: 1, tag: 'brazier', y: y + 0.885 });
+  }
   const door = B(17, y, hall.z0, 27, y + 6, hall.z0 + 1);
   const court = R(4, 30, 40, 54);
   const boss = bossSpawn(b, 'shogun', 4, ox + 22, oz + 47, Math.PI, y);

@@ -289,6 +289,11 @@ export function entranceGatehouse(b: LevelBuilder, gate: Box3, floorY: number, t
 /** A CLOSED COURT (the thin journey's end, the lead's condition ii): an arena that is not built yet stands as its pad's
  *  perimeter walled 8 m high with its entrance gate SHUT under a gatehouse — the road ends visibly at a closed door, with
  *  no boss, no seal, nothing inside. `gate` is the entrance's box (as the arena module places it). */
+/** Solids an arena adds AFTER every other solid of the level (appended at the end of the build, ids past every existing
+ *  one), so that adding them renumbers nothing: the renderer seeds meshes from solid ids (the reviewer, on the Shogun's
+ *  braziers). Reset per build. */
+export const LATE_SOLIDS: { box: Box3; material: SolidMaterial; tag: string; group: number }[] = [];
+
 export function closedCourt(b: LevelBuilder, frame: ArenaFrame, gate: Box3, group: number): void {
   const P = frame.stop.pad!;
   const y = frame.stop.y;

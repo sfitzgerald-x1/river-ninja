@@ -72,7 +72,8 @@ describe('arena 4: the pin (his fight, relative to his pad)', () => {
     const slab = r.solids.find((s) => s.tag === 'temple-hall')!;
     expect(slab.box).toEqual([3, A4_HALL_H, 29, 41, A4_HALL_H + 0.6, 55]);
     expect(r.solids.filter((s) => s.tag === 'temple-beam').map((s) => s.box[1])).toEqual([4.5, 4.5, 4.5]);
-    expect(r.decor.filter((d) => d.tag === 'brazier').map((d) => [d.x, d.z]).sort()).toEqual([[37, 35], [37, 49], [7, 35], [7, 49]].sort());
+    // the four SOLID braziers (the user's ruling, 2026-12-19): 0.8 × 0.8 m, 1.0 m above the floor, the decor on top
+    expect(r.decor.filter((d) => d.tag === 'brazier').map((d) => [d.x, d.z]).sort()).toEqual([[37, 32], [37, 50], [7, 32], [7, 50]].sort());
     expect(r.arena.kickPairs).toEqual([{ axis: 'x', lane: [10.9, 34.6, 12.1, 38.4] }]);
     expect(r.arena.entry).toEqual([22, 29]);
     expect(r.arena.roofed).toBe(true);
@@ -238,4 +239,27 @@ describe('arena 4: the drive', () => {
     expect(Math.abs(q.y - hall.min.y - 0.5)).toBeLessThan(0.1);
     expect(res.damage).toBe(0);
   });
+});
+
+// THE BRAZIERS RENUMBER NOTHING (the reviewer, on cfd766cf: the renderer seeds meshes from solid ids): today's level has
+// exactly MAIN's solids — same ids, same boxes, tags, materials, groups, shapes — plus the four braziers, appended with
+// ids past every other. Pins: main c3a37406's own build (its solids, ids included), seeds 1–3.
+describe('the braziers renumber nothing', () => {
+  const r6 = (v: number) => Math.round(v * 1e6) / 1e6 + 0;
+  const withIds = (ss: readonly Solid[]) => {
+    const s = ss.map((q) => JSON.stringify([q.id, r6(q.box.min.x), r6(q.box.min.y), r6(q.box.min.z), r6(q.box.max.x), r6(q.box.max.y), r6(q.box.max.z), q.tag ?? '', q.material, q.group ?? null, q.shape ?? '', !!q.climbable])).join('\n');
+    let a = 0x811c9dc5, b = 0x01000193 ^ 0x5bd1e995;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193) >>> 0; b = Math.imul(b ^ c, 0x01000193) >>> 0; }
+    return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0') + ':' + ss.length;
+  };
+  const MAIN: Record<number, string> = { 1: '7f40d88de986842c:964', 2: '536753dcba167b73:962', 3: '5fb312ee9a313351:961' };
+  for (const seed of [1, 2, 3])
+    it(`seed ${seed}: main's solids with their ids, + 4 braziers after them`, () => {
+      const l = buildAscent(seed);
+      const br = l.solids.filter((q) => q.tag === 'brazier');
+      const rest = l.solids.filter((q) => q.tag !== 'brazier');
+      expect(br.length).toBe(4);
+      expect(withIds(rest)).toBe(MAIN[seed]);
+      expect(Math.min(...br.map((q) => q.id))).toBeGreaterThan(Math.max(...rest.map((q) => q.id)));
+    }, 600_000);
 });
