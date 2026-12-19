@@ -7,7 +7,7 @@ import { emptyInput } from '../../core/input';
 import type { Box3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { createPlayer, type Player } from '../../mechanics/player';
-import { longJump, slotChain, wallRun } from '../../mechanics/player/jumpkit';
+import { longJump, phaseKit, slotChain, wallRun } from '../../mechanics/player/jumpkit';
 import { driveRoute } from '../../poc/world/routeDriver';
 import { KIT_PHASE, LEG4_JOURNEY } from '../relief';
 import type { RoutePoint } from '../riverValley';
@@ -179,5 +179,65 @@ describe('the journey, leg 4: the gorge (the real player, no Phase yet)', () => 
     console.log(`JOURNEY leg 4 gorge way back: ${r.legs}/${way.length - 1} legs, failure ${r.failure}, at (${back.p.pos.x.toFixed(1)}, ${back.p.pos.y.toFixed(2)}, ${back.p.pos.z.toFixed(1)})`);
     expect(r.failure).toBeNull();
     expect(back.p.pos.y).toBeGreaterThan(J.forecourt.y - 0.5);
+  });
+});
+
+// THE GORGE WITH PHASE (the movement coder's drivers, bb62aba; Phase in the kit for the whole leg): the Phase-step chain
+// crosses 5 / 5; no chain 0 / 30 by long jump + two air steps and 0 / 30 by one wall + the kit + Phase; from the pit and the
+// bay with Phase 0 / 90. (A fall into the pit ends in the hazard return: a crossing is judged by `firstGround` / the landing.)
+describe('the journey, leg 4: the gorge WITH PHASE (the real combat kit, Phase granted)', () => {
+  const rigP = (l: Level, at: { x: number; z: number }, yaw = 0): { sim: Sim; p: Player } => {
+    const sim = new Sim(structuredClone(l));
+    const p = createPlayer({ spawn: { x: at.x, y: sim.physics.groundHeight(at.x, at.z).y, z: at.z }, yaw, combat: phaseKit() });
+    sim.add(p);
+    for (let k = 0; k < 30; k++) sim.step(emptyInput(), FIXED_DT);
+    return { sim, p };
+  };
+  const W = G.faces.west;
+  const runX = W.x1;
+  const lip = G.entry.z1;
+  // (the far side: the far deck, its walk, and the fallen bridge's far stub over the lip — 1.2 m out, its top the deck's + 0.03)
+  const onFar = (q: { z: number; y: number } | null | undefined) => !!q && q.z >= G.far.z0 - 1.3 && q.z <= G.farExt.z1 + 0.1 && Math.abs(q.y - G.far.y) <= 0.5;
+  const start = { x: runX + 3.5, z: G.entry.z0 - 5.5 };
+  const wall = { from: { x: runX, z: G.entry.z0 + 0.5 }, to: { x: runX, z: W.z1 } };
+  it('the Phase-step chain as a player makes it (each run ridden out, a step across, as long as the runs keep coming: three exchanges) 5 / 5; two exchanges reported', T, () => {
+    let ok = 0;
+    let two = 0;
+    for (let seed = 1; seed <= 5; seed++) {
+      const b = rigP(base.level, start, 0);
+      if (onFar(slotChain(b.sim, b.p, { wall, exchanges: 2, exchange: 'phase', jitter: { ticks: 3, yaw: 0.1, seed } }).firstGround)) two++;
+      const { sim, p } = rigP(base.level, start, 0);
+      const r = slotChain(sim, p, { wall, exchanges: 3, exchange: 'phase', jitter: { ticks: 3, yaw: 0.1, seed } });
+      console.log(`JOURNEY leg 4 phase chain ${seed} (three exchanges): ${r.runs.length} runs (${r.runs.map((q) => q.length.toFixed(1)).join(' / ')} m), first ground ${r.firstGround ? `(${r.firstGround.x.toFixed(1)}, ${r.firstGround.y.toFixed(2)}, ${r.firstGround.z.toFixed(1)})` : 'none'}`);
+      if (onFar(r.firstGround)) ok++;
+    }
+    console.log(`JOURNEY leg 4 phase chain: three exchanges ${ok}/5; two exchanges ${two}/5`);
+    expect(ok).toBe(5);
+  });
+  it('WITHOUT a chain, with Phase: long jump + two air steps 0 / 30; one wall + double jump + dash + Phase 0 / 30', T, () => {
+    let jumps = 0;
+    let oneWall = 0;
+    for (let seed = 1; seed <= 30; seed++) {
+      const a = rigP(base.level, { x: G.x, z: lip - 4 }, 0);
+      const j = longJump(a.sim, a.p, { target: { x: G.x, z: G.far.z0 + 3 }, rise: 0, phase: true, jitter: { ticks: 3, yaw: 0.1, seed } });
+      if (j.standing && onFar(j.landed)) jumps++;
+      const b = rigP(base.level, start, 0);
+      const w = wallRun(b.sim, b.p, { wall, entry: 'sprint', exit: 'jumpOff', target: { x: G.x, z: G.far.z0 + 3 }, double: true, dash: true, phase: true, jitter: { ticks: 3, yaw: 0.1, seed } });
+      if (onFar(w.firstGround)) oneWall++;
+    }
+    console.log(`JOURNEY leg 4 gorge with Phase: long jump + two air steps ${jumps}/30, one wall + kit + Phase ${oneWall}/30`);
+    expect(jumps).toBe(0);
+    expect(oneWall).toBe(0);
+  });
+  it('from the pit (near, far) and the bay, WITH Phase, no jump reaches the far deck (30 each)', T, () => {
+    let reached = 0;
+    for (const from of [{ x: G.x, z: G.pit.z0 + 6 }, { x: G.x, z: G.pit.z1 - 4 }, { x: (G.bay.x0 + G.bay.x1) / 2, z: (G.bay.z0 + G.bay.z1) / 2 }])
+      for (let seed = 1; seed <= 30; seed++) {
+        const a = rigP(base.level, { x: from.x + (seed % 3) * 0.5 - 0.5, z: from.z - (seed % 2 ? 0 : 2) }, 0);
+        const j = longJump(a.sim, a.p, { target: { x: G.x, z: G.far.z0 + 3 }, rise: G.far.y - a.p.pos.y, standing: seed % 3 === 0, phase: true, jitter: { ticks: 3, yaw: 0.1, seed } });
+        if (j.standing && onFar(j.landed)) reached++;
+      }
+    console.log(`JOURNEY leg 4 gorge from the pit / bay with Phase: ${reached}/90 reach the far deck`);
+    expect(reached).toBe(0);
   });
 });

@@ -38,7 +38,9 @@ export const LEG4 = {
   /** the pagoda (the valley's landmark): ≥ 50 m from the court, the annex and the far deck (the lead), with a collider */
   pagoda: { x: LEG4_JOURNEY.garden.x0 + 10, z: LEG4_JOURNEY.garden.z0 + 8, w: 6, h: 16 },
   /** the gorge's kick cues, alternating from the ENTRY face (the west face: it runs from the entry deck's start) */
-  cues: [{ face: 'west', z: 775 }, { face: 'east', z: 789 }, { face: 'west', z: 801 }] as { face: 'east' | 'west'; z: number }[],
+  // (the lead's ruling: at every kick of the THREE-kick line from the short start — 2 m before the lip — so the cue says "keep
+  // kicking": west 779, east 793, west 807; measured by gorgeStarts.test)
+  cues: [{ face: 'west', z: 779 }, { face: 'east', z: 793 }, { face: 'west', z: 807 }] as { face: 'east' | 'west'; z: number }[],
 } as const;
 
 export function journeyLeg4(ctx: JourneyCtx): LegStructures {
@@ -301,9 +303,9 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
       start: { x: GJ.x, y: GJ.entry.y, z: GJ.entry.z0 + 1 },
       end: { x: GJ.x, y: GJ.far.y, z: GJ.far.z0 + 2.5 },
       moves: [
-        { move: 'wallRun', at: { x: runX.west + 0.4, y: GJ.entry.y + 0.8, z: 775 }, solidKey: 'gorge-west' },
-        { move: 'wallKick', at: { x: runX.east - 0.4, y: GJ.entry.y + 0.8, z: 789 }, solidKey: 'gorge-east' },
-        { move: 'wallKick', at: { x: runX.west + 0.4, y: GJ.entry.y + 0.8, z: 801 }, solidKey: 'gorge-west' },
+        { move: 'wallRun', at: { x: runX.west + 0.4, y: GJ.entry.y + 0.8, z: 779 }, solidKey: 'gorge-west' },
+        { move: 'wallKick', at: { x: runX.east - 0.4, y: GJ.entry.y + 0.8, z: 793 }, solidKey: 'gorge-east' },
+        { move: 'wallKick', at: { x: runX.west + 0.4, y: GJ.entry.y + 0.8, z: 807 }, solidKey: 'gorge-west' },
       ],
       par: 6,
     });
