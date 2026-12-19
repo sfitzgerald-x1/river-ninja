@@ -8,6 +8,7 @@ import { emptyInput } from '../../../core/input';
 import { box3, type Vec3 } from '../../../core/math';
 import { bodyBox } from '../../../core/physics';
 import { makeHit } from '../../shared/damage';
+import { fireField } from '../../shared/fire';
 import { at, engage, masterSpawn, pastEngageBeat, pastPostRoar, setupReal, solid, templeHall } from './testkit';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -99,5 +100,49 @@ describe('the review of e6daea2: the shown point is re-validated through the tel
       expect(r.cut).toBe(false);
       expect(r.inside).toBe(0);
     }
+  });
+
+  it('(review of c1a24fa) a SHALLOW platform under the point retracting on tell tick 5: 8 cm and 14 cm cancel; 3 cm — he still cuts', () => {
+    const rows: string[] = [];
+    for (const h of [0.08, 0.14, 0.03]) {
+      const control = make();
+      const tc = control.w.sim.time;
+      expect(control.b.debugStartAttack('step', control.w.ctx())).toBe(true);
+      const { portal: q } = show(control, tc);
+      const s = make();
+      const t = s.w.sim.time;
+      expect(s.b.debugStartAttack('step', s.w.ctx())).toBe(true);
+      for (let i = 0; i < 160 && after(s.w, 'swipe', t, (e) => e.p.ownerId !== s.b.id).length < 2; i++) s.w.step(emptyInput());
+      s.w.sim.physics.setDynamicSolids([solid(box3(q.x - 0.78, -0.01, q.z - 0.78, q.x + 0.78, h, q.z + 0.78), 'stone', 'shallow lift')]);
+      const { portal, tq } = show(s, t);
+      s.w.run(5 * DT);
+      s.w.sim.physics.setDynamicSolids([]);
+      const r = outcome(s, tq);
+      rows.push(`${Math.round(h * 100)} cm (point y ${portal.y.toFixed(3)}): ${r.cancel ? 'cancelled' : r.cut ? `cut at y ${r.cutY?.toFixed(2)}` : 'neither'}`);
+      if (h > 0.05) {
+        expect(r.cancel, `${h}`).toBe(true);
+        expect(r.cut, `${h}`).toBe(false);
+      } else expect(r.cut, `${h}`).toBe(true);
+    }
+    console.log(`[reviewE6] shallow platforms retracted on tell tick 5 — ${rows.join(' · ')}`);
+  });
+
+  it("(review of c1a24fa) a PLAYER-owned ground patch lit on the shown point mid-tell neither cancels nor moves him: he cuts from the point and burns", () => {
+    const s = make();
+    const t = s.w.sim.time;
+    expect(s.b.debugStartAttack('step', s.w.ctx())).toBe(true);
+    const { portal, tq } = show(s, t);
+    s.w.run(6 * DT);
+    const hp0 = s.b.hp();
+    fireField(s.w.sim.physics).ignite(s.w.ctx(), { ownerId: s.p.id, faction: 'player', pos: { ...portal }, radius: 0.95, duration: 5, hitKind: 'fire' });
+    const r = outcome(s, tq);
+    s.w.run(1.5);
+    const cut = after(s.w, 'swipe', tq, (e) => e.p.ownerId === s.b.id)[0];
+    const from = cut ? Math.hypot((cut.p.pos as Vec3).x - portal.x, (cut.p.pos as Vec3).z - portal.z) : -1;
+    console.log(`[reviewE6] player fire on the point at tell tick 6: cancelled ${r.cancel}, cut ${r.cut} from ${from.toFixed(3)} m of the point; his hp ${hp0.toFixed(1)} → ${s.b.hp().toFixed(1)}`);
+    expect(r.cancel).toBe(false);
+    expect(r.cut).toBe(true);
+    expect(from).toBeLessThanOrEqual(0.1);
+    expect(s.b.hp()).toBeLessThan(hp0);
   });
 });
