@@ -294,6 +294,10 @@ export interface EnemySpawn {
   patrol?: Vec3[];
   /** For shoguns: the fort they guard. */
   fortId?: number;
+  /** TEST BUILDS ONLY, never authored in level data: a boss starts with this many hit points (and uses it as its max),
+   *  so a tester can finish the fight in one blow and check what follows (the power card, the shrine, the next leg).
+   *  The game sets it from `?bosshp=N` (see src/game/registry.ts); boss modules honour it when present. */
+  debugHp?: number;
   /** For ninjas: their class (default 'blade'). */
   class?: NinjaClass;
   /** Unalerted idle: 'sit' = resting (e.g. around a camp fire, facing `yaw`); stands up when it becomes suspicious /
@@ -343,8 +347,9 @@ export interface Fort {
    *  exactly while the gate is solid (the gate controller adds them with the gate on `gate { closed: true }` and removes
    *  them on every later `gate { closed: false }`: boss defeated, disengaged, player death / resume). They are the
    *  boss's visible WARD (the Empress's wall of fire, the Ronin's ink veil), never an invisible wall: renderers draw
-   *  them rising from the `gate` event with `closeIn` and gone on `closed: false`. Level validators must keep them
-   *  clear of every spawn and standing spot (a ward never turns solid on a body). Absent = none. */
+   *  them rising from the `gate` event with `closeIn` and gone on `closed: false`. The gate controller never
+   *  shuts the gate (so never raises the wards) while any body is inside a ward box. Level validators must keep them
+   *  clear of every spawn and standing spot, and butt-join them at corners rather than overlapping. Absent = none. */
   wards?: Box3[];
 }
 
@@ -632,6 +637,19 @@ export interface CharacterView {
   /** Seconds left in the current `exposed` window (recoveries included), when the producer knows it. Renderers drain
    *  their countdown from it. Absent = unknown: renderers show the window without a countdown. */
   exposedLeft?: number;
+  /** A boss's rage (the Shogun master's phase-3 rage — the Bandit King's power taken by the final boss; the Bandit
+   *  King's own): seconds of rage left. Renderers draw the rage look and aura (red ink streaming off him) while
+   *  present. Absent = not enraged. */
+  enragedT?: number;
+  /** The Shogun master's levitated fire cast in progress (the Dragon Empress's power): which pattern ('bolts', her
+   *  floor 'line', her five-bolt 'fan') and where in it he is. Absent = not casting. */
+  castPattern?: 'bolts' | 'line' | 'fan';
+  castPhase?: 'rise' | 'charge' | 'release' | 'land';
+  /** 0..1 through the current `castPhase` (with `castPhase`; absent otherwise), like `footworkT`. */
+  castT?: number;
+  /** An actor another one summoned (the Shogun master's phantom echoes, the Hollow Ronin's power): the summoner's id.
+   *  Renderers draw the echo look. Never fodder: never a kill, never counted by streaks, spill or finishers. */
+  summonedBy?: number;
   /** When `anim` is an upper-body override over locomotion (e.g. the player's Fire `cast`), the motor's own animation
    *  underneath it, its clock and its progress, so the renderer can keep the legs on the real locomotion (a double jump
    *  or a landing during the cast) instead of latching the state it saw before the override. Absent = no override. */
