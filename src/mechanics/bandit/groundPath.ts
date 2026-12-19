@@ -19,6 +19,7 @@
 import type { Solid } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
+import { isUnstandableTop } from '../shared/kinematics';
 import { MOVE } from '../shared/tuning';
 import { hazardFor } from './common';
 
@@ -252,7 +253,9 @@ export class GroundPlanner {
         const box: Box3 = bodyBox({ pos: { x, y: y + MOVE.stepHeight + 0.02, z }, radius: r, height: this.height - MOVE.stepHeight - 0.05 });
         const w = this.phys.waterAt(x, z);
         const wet = w ? Math.max(0, w.surfaceY - y) : 0;
-        const ok = this.phys.isFree(box) && !hazardFor(this.phys, { x, y, z }, r, this.height) && wet <= this.maxWade;
+        // a tree trunk's (or a ward's) TOP is no floor (shared isUnstandableTop): no cell stands on one
+        const top = Number.isFinite(g.y) && g.y >= t && isUnstandableTop(g.solid);
+        const ok = !top && this.phys.isFree(box) && !hazardFor(this.phys, { x, y, z }, r, this.height) && wet <= this.maxWade;
         if (!c) c = { x, z, y, ok };
         if (ok) {
           c = { x, z, y, ok };
