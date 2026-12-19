@@ -70,7 +70,7 @@ describe('the gauntlet gates', () => {
     console.log(['── A9 GAUNTLET (three 4-squads, 40 distinct seeds, 0–3 frame reaction delay)', ...rows.map(([k, g]) => gauntletRow(k, g))].join('\n'));
     expect(rows).toHaveLength(9);
   }, 3_600_000);
-  it.runIf(MEASURE && env.A10 === '1')('A10 session (40 seeds, three 4-squads): the gates on the PLAIN bots + OPEN THE ISOLATED ONE (bench rule 5) — reported, not tuned', () => {
+  it.runIf(MEASURE && env.A10 === '1')('A10 session (40 seeds, three 4-squads): the gates on the PLAIN bots + the GATES (masher / spam ≤ 13, plain decent ≥ 31, plain skilled ≥ 38); OPEN-ISOLATED as a diagnostic (A10_OPEN=1) — reported, not tuned', () => {
     const n = 40;
     // (a blade without the enemies' E-FINISH takes a 'finisher' as an ordinary swipe: withFinisherReceivers emulates the
     // receiver rule on such a blade, and uses a real E-FINISH blade as it is)
@@ -82,9 +82,12 @@ describe('the gauntlet gates', () => {
     run('SPAM + all three (taps)', withAbilityMash(spamBot));
     run('PLAIN DECENT + all three', withAbilities(decentBot(hintFor())));
     run('PLAIN SKILLED + all three', withAbilities(skilledBot(hintFor())));
-    run('OPEN-ISOLATED DECENT + all three', openIsolated(withAbilities(decentBot(hintFor())), { decent: true }));
-    run('OPEN-ISOLATED SKILLED + all three', openIsolated(withAbilities(skilledBot(hintFor())), { decent: false }));
-    run('OPEN-ISOLATED SKILLED, no abilities', openIsolated(skilledBot(hintFor()), { decent: false }), []);
+    // DIAGNOSTIC (bench rule 5 — not a gate): a bot that opens on every isolated enemy to earn a finisher
+    if (env.A10_OPEN === '1') {
+      run('DIAGNOSTIC: OPEN-ISOLATED DECENT + all three', openIsolated(withAbilities(decentBot(hintFor())), { decent: true }));
+      run('DIAGNOSTIC: OPEN-ISOLATED SKILLED + all three', openIsolated(withAbilities(skilledBot(hintFor())), { decent: false }));
+      run('DIAGNOSTIC: OPEN-ISOLATED SKILLED, no abilities', openIsolated(skilledBot(hintFor()), { decent: false }), []);
+    }
     // DIAGNOSTIC (not a gate — bench rule 5): a bot that changes its fight plan to FISH for finishers
     if (env.A10_FISH === '1') {
       run('DIAGNOSTIC: DECENT fishing for finishers', withFinishPlay(withAbilities(decentBot(hintFor())), DECENT_FINISH));
@@ -102,6 +105,11 @@ describe('the gauntlet gates', () => {
         ...rows.map(([k, g]) => openRow(k, g)),
       ].join('\n'),
     );
-    expect(rows.length).toBeGreaterThanOrEqual(7);
+    // THE GATES (the lead's ruling): judged on the players the reward must neither help nor hurt
+    const wins = (k: string) => rows.find(([n]) => n === k)![1].wins;
+    expect(wins('MASHER (button every 4 frames) + all three')).toBeLessThanOrEqual(13);
+    expect(wins('SPAM + all three (taps)')).toBeLessThanOrEqual(13);
+    expect(wins('PLAIN DECENT + all three')).toBeGreaterThanOrEqual(31);
+    expect(wins('PLAIN SKILLED + all three')).toBeGreaterThanOrEqual(38);
   }, 3_600_000);
 });
