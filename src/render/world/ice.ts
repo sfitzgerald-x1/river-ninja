@@ -29,30 +29,23 @@ export const iceWash=`
       float deep=smoothstep(.07,.94,freeze.y+.37*pressure);
       vec2 q=pos+vec2(.47*pressure,.24*grain+.18*pool+.12*(brush.g-.5));
       vec2 cut=floe(q*mat2(.19,.047,-.071,.255));
-      // Let the fine nib peter out before the cracks become subpixel.
-      float width=.007+.004*dry.r;
-      float split=(1.-smoothstep(.0,width+aa*.22,cut.x))*width/(width+.11*aa);
-      float vein=(1.-smoothstep(.008,.053+.17*aa,cut.x))*smoothstep(-.16,.22,pressure);
+      // Keep the main fissures legible across the forecourt. Cap the
+      // footprint at grazing angles so distant floes don't turn white.
+      float spread=min(.039,.14*aa);
+      float width=.009+.006*dry.r+spread;
+      float split=1.-smoothstep(width*.21,width*1.42,cut.x);
+      float vein=(1.-smoothstep(width,width+.058,cut.x))*smoothstep(-.16,.22,pressure);
       float skim=1.-smoothstep(.09,.69,abs(eye.y));
       float haze=smoothstep(-.22,.22,pressure+.61*(brush.r-.5)+.18*cut.y);
-      vec3 slate=mix(vec3(.19,.255,.28),vec3(.047,.079,.11),deep);
-      vec3 celadon=mix(vec3(.56,.69,.64),vec3(.22,.35,.345),deep);
+      vec3 slate=mix(vec3(.36,.56,.63),vec3(.19,.39,.51),deep);
+      vec3 celadon=mix(vec3(.61,.81,.78),vec3(.37,.68,.69),deep);
       vec3 glass=mix(slate,celadon,haze);
-      glass=mix(glass,vec3(.67,.71,.73),skim*(.21-.12*deep));
-      // A blurred upside-down pink brush mass, distorted by the frozen
-      // surface. No extra camera or sharp mirror on opaque, abraded ice.
-      if(winterCherry.z>0.) {
-        vec2 delta=(winterCherry.xy-pos)/winterCherry.z;
-        vec2 ray=normalize(eye.xz+vec2(.0001));
-        float along=dot(delta,ray);
-        vec2 view=vec2(dot(delta,vec2(ray.y,-ray.x)),along*abs(eye.y)-5.2*length(eye.xz));
-        float tint=(1.-smoothstep(1.4,5.5,length(view)+1.7*pressure))*smoothstep(0.,2.,along);
-        glass=mix(glass,vec3(.64,.39,.44),tint*.22);
-        glass*=.83+.17*smoothstep(2.,7.,length(delta));
-      }
-      glass*=1.-.46*vein;
+      // A streak of pale sky rather than a dark reflection under the tree.
+      float sheen=skim*(.12+.21*smoothstep(.39,.61,brush.b+.4*pressure));
+      glass=mix(glass,vec3(.83,.93,1.),sheen);
+      glass*=1.-.19*vein;
       float broken=smoothstep(.18,.59,brush.g+.84*pressure);
-      glass+=vec3(.88,.94,.96)*split*(.17+.94*broken);
+      glass=mix(glass,vec3(1.12,1.21,1.21),split*(.49+.51*broken));
       float blown=.69*brush.b+.76*(brush.r-.5)+.37*(brush.g-.5);
       float frost=smoothstep(.13,.49,blown+.71*pressure+.22*vein+.23*(1.-deep));
       vec3 wash=mix(paper,glass,edge*(1.-(.88-.29*deep)*frost));
@@ -69,7 +62,7 @@ export const iceWash=`
         float cornice=h+.34*pressure+.19*(1.-facet)+.28*(shelf.y-.3);
         float snow=smoothstep(.56,.78,cornice);
         float flank=smoothstep(.012,.085,h+.04*pressure);
-        float lead=bank*(1.-smoothstep(.05,.47,freeze.y+.26*pressure));
+        float lead=bank*(1.-smoothstep(.012,.14,freeze.y+.11*pressure));
         vec3 thin=glass*.24+vec3(.012,.026,.032)+split*.51;
         wash=mix(wash,thin,lead);
         wash=mix(wash,mix(slateBed,paper,snow),bank*flank);
