@@ -97,9 +97,10 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
     Object.assign(shader.uniforms, uniforms, {
       inkShade: { value: shade }, inkCustom: { value: shadowColor !== undefined }, inkScale: { value: scale },
     });
-    const bloom=nature==='bloom' ? 'varying float bloomTier;' : '';
+    const spray=nature==='bloom'||nature==='summer'||nature==='maple' ? 'varying float vSpray;' : '';
     const fan=foliage?'varying float vFanWash;':'';
-    shader.vertexShader = `${bloom}
+    shader.vertexShader = `${spray}
+      ${spray?'attribute float sprayLight;':''}
       ${fan}
       #ifdef INK_GROVE
         attribute float fanWash;
@@ -112,12 +113,7 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
       #ifdef INK_GROVE
         vFanWash=fanWash;
       #endif
-      #ifdef INK_BLOOM
-        bloomTier=0.;
-        #ifdef USE_INSTANCING
-          bloomTier=smoothstep(10.,17.,length(instanceMatrix[0].xyz));
-        #endif
-      #endif
+      ${spray?'vSpray=sprayLight;':''}
       #include <begin_vertex>
       #if defined(INK_CROWN_END) && defined(USE_INSTANCING)
         // Continuous, camera-relative detail reduction, not alpha dithering.
@@ -139,7 +135,7 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
         varying float vGhost;
       #endif
       ${fan}
-      ${bloom}
+      ${spray}
       varying vec3 inkPos;
       uniform vec3 inkShade;
       uniform float inkScale;
@@ -159,25 +155,23 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
         // every change in the orientation of a leaf card.
         vec2 pos = inkPos.xz * 2.8 + vec2(inkPos.y*1.42,inkPos.y*.46);
         vec4 wet = texture2D(inkMap,pos);
-        float i = clamp(.26 + .42*inkPos.y + (wet.r-.5)*1.36 + (wet.g-.5)*.52,0.,1.);
+        #ifdef INK_NEEDLE
+          float i=clamp(.26 + .42*inkPos.y + (wet.r-.5)*1.36 + (wet.g-.5)*.52,0.,1.);
+        #else
+          float i=smoothstep(-.12,1.08,vSpray+.59*(wet.r-.5)+.43*(wet.g-.5)+.23*(inkPos.y-.74));
+        #endif
         #ifdef INK_SUMMER
-          vec3 green=mix(vec3(.009,.049,.024),vec3(.19,.39,.068),i*i);
-          outgoingLight=mix(green,outgoingLight,.28)+vec3(.12,.084,.014)*smoothstep(.52,.88,wet.b)*i;
+          vec3 green=mix(vec3(.013,.048,.039),vec3(.24,.394,.098),i*i);
+          outgoingLight=mix(green,outgoingLight,.22)+vec3(.12,.084,.014)*smoothstep(.52,.88,wet.b)*i;
         #elif defined(INK_MAPLE)
           vec3 red = mix(vec3(.16,.009,.008),vec3(1.,.087,.024),i);
           vec3 gold = mix(vec3(.27,.033,.003),vec3(1.,.447,.054),i);
           float tip = smoothstep(.22,.79,wet.b+diffuse.g-.18);
           outgoingLight = mix(mix(red,gold,tip),outgoingLight,.2);
         #elif defined(INK_BLOOM)
-          vec3 rose = mix(vec3(.42,.066,.065),vec3(1.,.77,.679),i);
-          // Plum ink beneath the old cherry's low sprays, clean paper at
-          // the tips. Use model-space height so a raking bough stays lit.
-          float tipped=smoothstep(.42,.92,inkPos.y+.21*(wet.b-.5));
-          float blush=clamp(.50*i+.63*tipped,0.,1.);
-          vec3 petals=mix(vec3(.29,.043,.085),vec3(1.,.55,.54),blush);
-          petals=mix(petals,vec3(1.,.88,.82),smoothstep(.63,.99,blush));
-          petals=mix(rose,petals,.8);
-          outgoingLight = mix(mix(rose,petals,bloomTier),outgoingLight,.19);
+          vec3 rose=mix(vec3(.31,.052,.096),vec3(1.,.48,.47),smoothstep(.02,.68,i));
+          vec3 petals=mix(rose,vec3(1.,.917,.826),smoothstep(.54,.97,i));
+          outgoingLight=mix(petals,outgoingLight,.15);
         #else
           outgoingLight = mix(vec3(.009,.014,.019),vec3(.098,.147,.14),i*i)*.71 + .42*outgoingLight;
         #endif
@@ -186,6 +180,9 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
         vec2 grainUV = vec2(inkPos.y*1.7, (inkPos.x-inkPos.z)*11.);
         float bristle = texture2D(inkMap,grainUV).g;
         outgoingLight = .004 + (.65 + bristle*1.22)*outgoingLight;
+        #ifdef INK_CROWN_END
+          outgoingLight+=vec3(.036,.018,.009)*bristle;
+        #endif
       #endif
       #if defined(INK_GROVE) && defined(USE_MAP)
         #ifdef INK_CANE_TIPS
@@ -218,6 +215,12 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
         #endif
       #endif
       #include <opaque_fragment>
+      // Nib pressure only: the depth-writing cutouts stay fully opaque.
+      #if defined(INK_BLOOM) || defined(INK_MAPLE) || defined(INK_SUMMER)
+        gl_FragColor.a=.17+.18*(1.-i);
+      #elif defined(INK_BARK) && defined(INK_CROWN_END)
+        gl_FragColor.a=.62;
+      #endif
       ${sightAlpha}`);
   };
   return material;

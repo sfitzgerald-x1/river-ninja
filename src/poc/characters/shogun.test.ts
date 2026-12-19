@@ -99,7 +99,7 @@ it('scales the master from the published body and shifts his weight without movi
 });
 
 it('distinguishes the master from the valley boss and prefers an explicit radius', () => {
-  const v = setup(at(0, 0, 0)).master.view();
+  const v = { ...setup(at(0, 0, 0)).master.view(), radius: undefined };
   expect(bodyRadius({ ...v, height: 2 })).toBe(0.45);
   expect(bodyRadius({ ...v, height: 2.5 })).toBe(0.5625);
   expect(bodyRadius({ ...v, height: 2.5, radius: 0.58 })).toBe(0.58);
@@ -147,7 +147,10 @@ it.each([30, 60, 144])('fits the master’s contact radius, mantle and rush trai
     const steel = new Vector3(0, 0, 1.059 * 1.85)
       .applyMatrix4(rig.parts.sword.matrixWorld)
       .applyQuaternion(root.quaternion);
-    expect(Math.hypot(steel.x, steel.z)).toBeLessThanOrEqual(2.6);
+    // The rush capsule ends 0.70 m ahead with a 1.00 m cap. Check the
+    // actual foremost point, not just a radial distance from the actor.
+    const front = new Vector3(0, 1.24, 1.7).applyQuaternion(root.quaternion);
+    expect(steel.distanceTo(front)).toBeLessThan(1e-6);
     maxError = Math.max(maxError, trail.distanceTo(steel));
     samples++;
   }
@@ -526,6 +529,43 @@ it.each([30, 60, 144])('keeps the 2.5 m master’s steel and ink inside the 2.6 
     expect(shown).toBe(kind === 'chain' ? 3 : 1);
     rig.dispose();
   }
+});
+
+it.each([3, 5])('contains the advancing steel when cut two first renders %i ticks late', (delay) => {
+  const w = setup(at(0, 0, -3)); // 9 m approach: he advances under the second cut
+  const rig = new Rig(library, 'shogun', 'shogun');
+  let cue: GameEvents['swipe'] | undefined;
+  w.sim.events.on('swipe', (e) => {
+    if (e.comboIndex === 1) cue = e;
+    rig.swipe(e);
+  });
+  expect(w.master.debugStartAttack('chain', w.ctx())).toBe(true);
+  let age = 0;
+  for (let tick = 0; tick < 80 && age < delay + 14; tick++) {
+    w.step();
+    if (cue && age++ < delay) continue;
+    const v = { ...w.master.view(), height: 2.5 };
+    const first = age === delay + 1;
+    rig.pose(v, FIXED_DT * (first ? delay + 1 : 1));
+    if (!cue) continue;
+    const steel = rig.parts.sword.matrixWorld;
+    const tip = new Vector3(0, 0, 1.059 * 1.85).applyMatrix4(steel);
+    const range = (point: Vector3) => {
+      point.applyAxisAngle(Object3D.DEFAULT_UP, rig.yaw).add(v.pos).sub(cue!.pos);
+      return Math.hypot(point.x, point.z);
+    };
+    expect(tip.distanceTo(new Vector3().setFromMatrixPosition(steel))).toBeCloseTo(1.054415, 5);
+    expect(range(tip.clone())).toBeLessThanOrEqual(cue.radius + 1e-6);
+    const edge = rig.parts.offhand.matrixWorld;
+    if (first) expect(edge.determinant()).not.toBe(0);
+    if (!edge.determinant()) continue;
+    expect(new Vector3().setFromMatrixPosition(edge).distanceTo(tip)).toBeLessThan(1e-6);
+    const end = range(new Vector3(0, 0, 1).applyMatrix4(edge));
+    if (first) expect(end).toBeCloseTo(cue.radius, 6);
+    expect(end).toBeLessThanOrEqual(cue.radius + 1e-6);
+  }
+  expect(age).toBe(delay + 14);
+  rig.dispose();
 });
 
 it('uses the emitted radius, or an unscaled 2.6 m in view-only studies', () => {

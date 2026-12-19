@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { makeTestLevel } from '../../core/testLevel';
-import { Forms } from './forms';
+import { Forms, rockJoints } from './forms';
 
 const { solids } = makeTestLevel();
 const tagged = (tag: string) => solids.find(s => s.tag === tag)!;
@@ -15,6 +15,24 @@ function meshFor(s: Solid) {
 }
 
 describe('collidable ink architecture', () => {
+  it('butts both ends of a low slot segment to its higher neighbors without moving collision',()=>{
+    const cuts:Solid[]=[9,8,10].map((h,i)=>({id:i,tag:'runnable',material:'rock',group:9101,
+      box:box3(i*4,0,0,i*4+4.05,h,3)}));
+    const fit=rockJoints(cuts);
+    expect(fit.size).toBe(1);
+    expect(fit.get(cuts[1])!.box).toEqual(box3(4.05,0,0,8,8,3));
+    expect(cuts[1].box).toEqual(box3(4,0,0,8.05,8,3));
+  });
+
+  it('seats intersecting cliff crowns separately, including a third overlapping disc',()=>{
+    const stones:Solid[]=[0,.3,.6,5].map((x,i)=>({id:i,tag:'cliff',material:'rock',shape:'cylinder',
+      box:box3(x-1,0,-1,x+1,2,1)}));
+    const fit=rockJoints(stones);
+    const tops=stones.map(s=>(fit.get(s)??s).box.max.y);
+    expect(tops).toEqual([2,1.994,1.988,2]);
+    expect(stones.map(s=>s.box.max.y)).toEqual([2,2,2,2]);
+  });
+
   it('keeps the opening gatepost cap inside its palisade joints',()=>{
     const mesh=meshFor({id:501,tag:'gatepost',group:1300,material:'wood',box:box3(56,7.616,-435.3,57.2,22.1,-432.7)});
     const p=mesh.geometry.attributes.position;

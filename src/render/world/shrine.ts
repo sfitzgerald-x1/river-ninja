@@ -44,7 +44,7 @@ class ShrineForms extends Forms {
     for(let i=0;i<bays;i++) {
       this.box(i%3===1?'#87969f':'#516276',(i+.5)*tile-w*.5,h+cap*.57,0,tile*.966,cap*.84,d*.987);
     }
-    for (const side of [-1,1]) this.box(gold,0,h+cap*.852,side*d*.386,w,cap*.29,d*.054);
+    for (const side of [-1,1]) this.box(gold,0,h+cap*.852,side*d*.386,w-.03,cap*.29,d*.054);
     this.box(lacquer,0,h+cap*.68,0,w*.155,cap*.64,d);
     const n = Math.max(5, Math.round(w / .35)), pitch = w / n;
     const y = Math.min(h * .5, 2.55), k = Math.min(1, w / 3.6, h / 4);
@@ -54,11 +54,12 @@ class ShrineForms extends Forms {
     for (let i = 0; i < n; i++) {
       const edge = !i || i === n - 1, x = (i + .5) * pitch - w / 2;
       this.box(edge ? ink : i % 2 ? '#4e3832' : '#71432f', x, h * .5, 0,
-        pitch * (edge ? 1 : .78), h * .995, d * (edge ? .96 : .81));
-      if (edge) for (const f of [.12, .88]) this.box(gold, x, f * h, 0, pitch, .062 * k, d);
+        pitch * (edge ? 1 : .78), h * .99, d * (edge ? .96 : .81));
+      if (edge) for (const f of [.12, .88]) this.box(gold, x, f * h, 0, pitch*.91, .062 * k, d);
     }
     for (const f of [.041, .79, .959]) {
-      this.box(f>.9 ? lacquer : ink, 0, f * h, 0, w, h * .082, d * .969);
+      // The upper sash stops just inside the jambs and under the cap.
+      this.box(f>.9 ? lacquer : ink, 0, f * h, 0, w-.04, h * .077, d * .969);
       for (let i = 1; i < n - 1; i += 2) this.box(gold, (i + .5) * pitch - w / 2, f * h, 0, .087*k, .087*k, d, Math.PI/4);
     }
     // A closed pair of braced leaves seen from either bank. Keep the

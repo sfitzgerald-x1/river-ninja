@@ -572,6 +572,9 @@ export type AnimState =
   | 'knockdown' // a light enemy swept off its feet (leg cut): on the ground, cannot act
   | 'getUp' // rising from a knockdown
   | 'berserk' // the player's Berserk activation flourish (the live state is CharacterView.berserk)
+  | 'recoil' // the player's sword swing bounced off a guard (every target of the swing met a guard): a short recovery, no combo advance
+  | 'finisher' // the player's execution of a finishable enemy (0.6 s, opened by a launcher / leg sweep / heavy stroke; may begin with a short lunge)
+  | 'finished' // an enemy being executed by a finisher (the receivers' pose: the body holds it in place, facing the attacker)
   // combat variety (user 2026-12-18): the heavy verb, its launcher, directional light strokes
   | 'heavyAttack' // right-click heavy stroke
   | 'launcher' // light-light-heavy: a rising stroke that throws a light enemy into the air
@@ -689,6 +692,23 @@ export interface CharacterView {
   guardArcDeg?: number;
   /** True while a guard break has him staggered (`anim: 'stagger'`; finishable at or below half health). */
   guardBroken?: boolean;
+  /** ENEMIES. True while a finisher from the living player would EXECUTE this enemy on this tick (a blade or archer
+   *  launched, swept or staggered; a bandit staggered or down; a heavy whose guard is broken at or below half health).
+   *  It says an execution would succeed, not that the player has earned one: the 'Finish' prompt is combat's
+   *  (ControlCue 'finish'), shown only after the player's own opener. Bosses publish false. */
+  finishable?: boolean;
+  /** ENEMIES. At or below the health fraction at which a finisher becomes possible for this class (a heavy: half
+   *  health, one guard break away from an execution). For a "wounded" read on the model. */
+  wounded?: boolean;
+  /** BOSSES. Ink beads still to bleed this fight (each heals the player one pip when his sword lands in an opening
+   *  while he is below full health). Draw whatever count is published; absent on bosses that have none yet. */
+  inkBeads?: number;
+  /** THE PLAYER. Seconds until the next Phase step is allowed (0.5 s after each step); 0 or absent = ready. */
+  phaseLock?: number;
+  /** THE PLAYER. Air Phase steps left in this airborne period (2 after leaving the ground); present only while airborne. */
+  airPhaseLeft?: number;
+  /** THE PLAYER. Attack-rate multiplier in effect (2 while Berserk is active); absent = 1. */
+  attackRate?: number;
 }
 
 export interface ProjectileView {
@@ -702,6 +722,8 @@ export interface ProjectileView {
   spin: number;
   /** Stuck in a surface (no longer dangerous); renderer draws it embedded. */
   stuck: boolean;
+  /** A charged Ink Fire bolt's level (1 tap, 2 / 3 held); absent on every other projectile. */
+  level?: 1 | 2 | 3;
 }
 
 /** Everything the HUD needs. */
@@ -743,6 +765,12 @@ export interface HudView {
   abilities?: AbilityView[];
   /** The current run (the game fills it). Absent = free play (POC pages). */
   run?: RunView;
+  /** The kill streak: kills in hand without taking damage, its tier (0 below 3 kills, 1 at 3, 2 at 6, 3 at 10) and the
+   *  best this run. Absent = no reward system. */
+  streak?: { count: number; tier: 0 | 1 | 2 | 3; best: number };
+  /** Ink Fire held to charge (only while R is held): the level the release would cast, progress 0..1 toward the next
+   *  level (1 at the top level the charges allow), and whether R is still held. */
+  fireCharge?: { level: 1 | 2 | 3; progress: number; holding: boolean };
 }
 
 // ---------------------------------------------------------------------------
@@ -861,7 +889,14 @@ export type ControlCue =
   | 'plunge'
   | 'dropAttack'
   | 'cutArrow'
-  | 'releaseMouse';
+  | 'releaseMouse'
+  | 'sprintAttack' // attack while sprinting: the rush slash
+  | 'slideAttack' // attack while sliding: the leg sweep
+  | 'finish' // a finishable enemy in reach: attack executes it (the 'Finish' prompt)
+  | 'berserk' // X: Berserk is ready
+  | 'fire' // R: an Ink Fire charge is ready
+  | 'phase' // F: a Phase step (with the stick) or the invisibility (standing still) is available
+  | 'fireCharge'; // hold R: a charged cast is possible (two or more charges), or one is being held
 
 // ---------------------------------------------------------------------------
 // EVENTS (mechanics -> VFX / UI / audio / camera). See src/core/events.ts for the bus.
@@ -886,7 +921,9 @@ export interface GameEvents {
     /** The blow's direction, as in `hit`. */
     dir?: Vec3;
     /** True when it met a GUARD (a sword swing bounces), not i-frames or invulnerability. */
-    guard?: boolean };
+    guard?: boolean;
+    /** What was deflected: a sword kind bounces, a thrown kind ('shuriken', 'fire') ricochets. */
+    kind?: HitKind };
   dodge: { id: number; pos: Vec3; dir: Vec3; air: boolean };
   /** A dodge that avoided an attack inside its i-frames — VFX flourish + slow-mo hook. */
   perfectDodge: { id: number; pos: Vec3 };
@@ -897,7 +934,9 @@ export interface GameEvents {
   splash: { pos: Vec3; size: number };
   /** kind (optional): what was thrown / shot; absent = 'shuriken'. */
   throw: { ownerId: number; projectileId: number; pos: Vec3; vel: Vec3; kind?: ProjectileView['kind'] };
-  projectileImpact: { projectileId: number; pos: Vec3; normal: Vec3; onEntity: boolean };
+  /** level / radius / reach: an Ink Fire BURST only — the bolt's level, the burst radius (m) and its reach per sector (m,
+   *  clipped by cover from the burst point; VFX draws the flame to it). */
+  projectileImpact: { projectileId: number; pos: Vec3; normal: Vec3; onEntity: boolean; level?: 1 | 2 | 3; radius?: number; reach?: number[] };
   assassinate: { attackerId: number; targetId: number; pos: Vec3; yaw: number };
   /** reason (optional): what changed the awareness — VFX/HUD may mark 'body' (found a corpse) differently from 'sight'. */
   awareness: { enemyId: number; pos: Vec3; level: Awareness; reason?: 'sight' | 'noise' | 'hit' | 'group' | 'body' | 'boss' };
@@ -965,6 +1004,19 @@ export interface GameEvents {
    *  (also emits `teleport` vanish/appear from `pos` to `to`); STATIONARY invisibility when `to` is absent (live state in
    *  CharacterView.phased). Bosses' own moves use their telegraphs / teleport / fireZone events. */
   abilityUsed: { ownerId: number; id: AbilityId; pos: Vec3; dir: Vec3; to?: Vec3 };
+  /** The player executed a finishable enemy (emitted only when the receiver accepted the execution). */
+  finisher: { attackerId: number; targetId: number; pos: Vec3 };
+  /** The player's health rose by `amount` whole pips (never emitted when nothing was healed). */
+  heal: { amount: number; source: 'finisher' | 'boss' | 'assassination' };
+  /** A kill's ink spill: the seconds of recharge actually granted to each ability, at the streak tier before the kill. */
+  inkSpill: { pos: Vec3; tier: 0 | 1 | 2 | 3; fire: number; phase: number; berserk: number };
+  /** The kill streak changed (count 0 / tier 0 after it ended). */
+  streak: { count: number; tier: 0 | 1 | 2 | 3 };
+  /** The kill streak ended: hit (damage taken) or death. */
+  streakEnd: { count: number; reason: 'hit' | 'death' };
+  /** The player killed an enemy (each actor id once per run): its score weight (1 / 1.5 / 2 / 3 by the tier BEFORE the
+   *  kill), the tier and streak count after it, and how. */
+  playerKill: { targetId: number; weight: number; tier: 0 | 1 | 2 | 3; streak: number; how: 'hit' | 'finisher' | 'assassination' | 'thrown' | 'fire' };
   /** A fire zone is created: stable id, exact lifetime. */
   fireZone: { id: number; ownerId: number; faction: Faction; pos: Vec3; radius: number; duration: number };
   /** A fire zone is removed (expired, quenched by water, arena reset). */
@@ -997,6 +1049,9 @@ export interface HitInfo {
   /** Heavy hit (charge spin, finisher, assassination, shogun strikes). Always staggers ninjas / the player.
    *  Shoguns ignore hit-stagger and only stagger when their poise breaks (mechanics-internal poise damage). */
   heavy: boolean;
+  /** A 'finisher' hit offered by the kill streak's tier-3 perk (a wounded enemy that is not otherwise finishable): the
+   *  receiver executes it only while that enemy is at or below the perk's health fraction. */
+  finisherTier3?: boolean;
 }
 export interface HitResult {
   applied: boolean;
