@@ -29,7 +29,7 @@
 //              centre, turning; the shadow strike that ends it lands × 1.5 but never staggers him.
 import { claimLiveId } from '../shared/liveIds';
 import { BODY_SIZE } from '../../../core/contract';
-import type { Actor, AnimState, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, ProjectileLike, SimContext } from '../../../core/contract';
+import type { Actor, AnimState, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, ProjectileLike, SimContext, Solid } from '../../../core/contract';
 import { BOSS_NAMES } from '../../../core/contract';
 import type { Box3, Vec3 } from '../../../core/math';
 import { angleDiff, clamp, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../../core/math';
@@ -79,6 +79,10 @@ export const CHAIN_RANGE = M.chain.range;
 /** (review of 72c708c) what stopped a dash-in's travel (`dashTravel`): nothing, a solid / riser, the player's body, a
  *  hazard (kill volume, deep water, fire), or a drop / no ground. */
 export type DashStop = 'none' | 'solid' | 'body' | 'hazard' | 'drop';
+/** his footprint's fire samples (as `footOk`): the centre and four points at his radius, as (dx, dz) pairs */
+const FOOT_RING = [0, 0, MR, 0, -MR, 0, 0, MR, 0, -MR];
+/** m: the longest step a chain cut takes into the player (the shortest is MASTER_AI.cutStep) */
+const CUT_STEP_MAX = 1.6;
 export const RUSH_HALF = M.rush.halfWidth;
 /** The distance from which he rushes rather than closing into his chain: a stand-off tied to his reach (scaled); the
  *  rush's TRAVEL (M.rush.distance) is not. */
@@ -206,9 +210,10 @@ export const MASTER_AI = {
   minHitSpacing: 0.25, // s: no two damaging hits on the player closer than this (any source)
   shadowStrikeWindow: 0.35, // s after the player stops being phased during which a hit is "the shadow strike"
 } as const;
-/** (review of 72c708c) a dash-in hands over to the chain only from within this of the player (his commit distance — the
- *  first cut's reach and a stride — and 0.3 m), unless it stopped at the player's body. */
-const DASH_CHAIN_MAX = MASTER_AI.commitRange + 0.3;
+/** (reviews of 72c708c and 24cee69) a dash-in hands over to the chain only from within this of the player — his first cut's
+ *  reach (CHAIN_RANGE, 2.6 m) plus its longest stride (CUT_STEP_MAX, 1.6 m): 4.2 m, where cut 1 still lands — unless it
+ *  stopped at the player's body. */
+const DASH_CHAIN_MAX = CHAIN_RANGE + CUT_STEP_MAX;
 
 type State =
   | 'dormant'
@@ -1420,60 +1425,99 @@ export class ShogunMaster implements BossActor {
     void ctx;
     return true;
   }
-  /** (vault fix) WHY his footprint at `p` is refused — `footOk`'s own checks, classified: a solid above a step or ground
-   *  rising more than a step (a riser he cannot step) → 'solid'; no ground, or ground dropping more than a step → 'drop';
-   *  a kill volume, deep water or fire → 'hazard'; valid → 'none'. Bodies are not solids. */
-  private footClass(ctx: SimContext, p: Vec3): DashStop {
-    const g = ctx.physics.groundHeight(p.x, p.z, this.pos.y + STEP + 0.05);
+  // (review of 24cee69) the dash resolver's scratch outputs: no allocation per sample
+  private readonly dashG: { y: number; solid: Solid | null } = { y: 0, solid: null };
+  private readonly dashBox = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+  private readonly dashQ = { x: 0, y: 0, z: 0 };
+  /** the ground under the last footprint `dashFoot` accepted */
+  private dashFootY = 0;
+  /** (vault fix; review of 24cee69) WHY his footprint at (x, z), stepping from floor `floorY`, is refused — `footOk`'s checks,
+   *  classified, against the CARRIED floor (so a flight of steps he can take one at a time is accepted one at a time): a solid
+   *  above a step or ground rising more than a step → 'solid'; no ground, or ground dropping more than a step → 'drop'; a
+   *  kill volume, deep water or fire → 'hazard'; valid → 'none' (the ground there in `dashFootY`). Bodies are not solids. */
+  private dashFoot(ctx: SimContext, x: number, z: number, floorY: number): DashStop {
+    const g = ctx.physics.groundHeight(x, z, floorY + STEP + 0.05, this.dashG);
     if (!Number.isFinite(g.y)) return 'drop';
-    if (Math.abs(g.y - this.pos.y) > STEP + 0.05) return g.y > this.pos.y ? 'solid' : 'drop';
-    const box = bodyBox({ pos: { x: p.x, y: g.y, z: p.z }, radius: MR, height: MH });
-    if (!ctx.physics.isFree({ min: { ...box.min, y: box.min.y + STEP + 0.02 }, max: box.max })) return 'solid';
-    return this.footOk(ctx, p) ? 'none' : 'hazard';
+    if (Math.abs(g.y - floorY) > STEP + 0.05) return g.y > floorY ? 'solid' : 'drop';
+    const b = this.dashBox; // (as `bodyBox` at the ground there)
+    b.min.x = x - MR;
+    b.max.x = x + MR;
+    b.min.z = z - MR;
+    b.max.z = z + MR;
+    b.min.y = g.y + STEP + 0.02;
+    b.max.y = g.y + MH;
+    if (!ctx.physics.isFree(b)) return 'solid';
+    b.min.y = g.y;
+    if (ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(b, 'deepWater')) return 'hazard';
+    const fire = fireField(ctx.physics);
+    const q = this.dashQ;
+    q.y = g.y;
+    for (let k = 0; k < FOOT_RING.length; k += 2) {
+      q.x = x + FOOT_RING[k];
+      q.z = z + FOOT_RING[k + 1];
+      if (fire.burns(ctx, q, 'enemy') || fire.burns(ctx, q, 'player')) return 'hazard';
+    }
+    this.dashFootY = g.y;
+    return 'none';
   }
-  /** (review of 72c708c) THE dash's travel from `from` toward `to`: walked in ≤ 0.1 m substeps, the FIRST thing met along
-   *  it stops it — the player's BODY (body contact: his radius + the player's + 0.05 m, the distance `clipAtBody` keeps;
-   *  he stops at the farthest point that keeps it), a 'solid', a 'hazard' or a 'drop' (he stops at the last valid
-   *  substep). The ONE answer for the preflight and for every glide step: the chain / hand-back decision reads only it. */
+  /** (reviews of 72c708c and 24cee69) THE dash's travel from `from` toward `to`, by FIRST contact along it. The player's
+   *  body is met at a planar distance solved exactly (his radius + the player's + 0.05 m, the distance `clipAtBody` keeps;
+   *  no ground queries); the footprint is walked in ≤ 0.1 m substeps up to that point, the floor CARRIED from each accepted
+   *  substep to the next; a refused substep is refined to where the refusal begins. Whichever comes FIRST stops the dash
+   *  and names why: the body (he stops at contact), or a solid / hazard / drop (he stops just before it). The ONE answer
+   *  for the preflight and for every glide step. */
   private dashTravel(ctx: SimContext, from: Vec3, to: Vec3): { moved: Vec3; stoppedBy: DashStop } {
     const p = ctx.player; // (physical: his body against the player's)
-    let gap = -1;
+    const dx = to.x - from.x;
+    const dz = to.z - from.z;
+    const len = Math.hypot(dx, dz);
+    let uBody = Infinity;
     if (p && p.alive() && !passesThroughBodies(p)) {
       const pb = p.bounds();
-      if (!(pb.max.y < from.y || pb.min.y > from.y + MH)) gap = MR + (pb.max.x - pb.min.x) / 2 + 0.05;
+      if (!(pb.max.y < from.y || pb.min.y > from.y + MH)) {
+        const gap = MR + (pb.max.x - pb.min.x) / 2 + 0.05;
+        const fx = from.x - p.pos.x;
+        const fz = from.z - p.pos.z;
+        const c = fx * fx + fz * fz - gap * gap;
+        if (c <= 0) return { moved: { ...from }, stoppedBy: 'body' }; // (already in contact)
+        const a = dx * dx + dz * dz;
+        const bq = 2 * (fx * dx + fz * dz);
+        const disc = bq * bq - 4 * a * c;
+        if (a > 1e-12 && disc >= 0) {
+          const u0 = (-bq - Math.sqrt(disc)) / (2 * a); // (the first crossing of the gap circle)
+          if (u0 >= 0 && u0 <= 1) uBody = Math.max(0, u0 - 1e-4 / Math.max(len, 1e-6));
+        }
+      }
     }
-    const inBody = (q: { x: number; z: number }) => gap > 0 && Math.hypot(q.x - p!.pos.x, q.z - p!.pos.z) < gap;
-    const d = distXZ(from, to);
-    const n = Math.max(1, Math.ceil(d / 0.1));
-    // (each accepted point stands on the ground there: the glide steps up and down what he can step, never INTO it)
-    const at = (u: number) => {
-      const x = from.x + (to.x - from.x) * u;
-      const z = from.z + (to.z - from.z) * u;
-      const g = ctx.physics.groundHeight(x, z, from.y + STEP + 0.05);
-      return { x, y: Number.isFinite(g.y) && Math.abs(g.y - from.y) <= STEP + 0.05 ? g.y : from.y, z };
-    };
+    const n = Math.max(1, Math.ceil(len / 0.1));
     let last = 0;
-    if (inBody(from)) return { moved: { ...from }, stoppedBy: 'body' }; // (already in contact)
+    let floorY = from.y;
     for (let i = 1; i <= n; i++) {
-      const u = i / n;
-      const q = at(u);
-      if (inBody(q)) {
-        // the body comes first on this substep (the step up to it was valid): the farthest point that keeps the gap
+      const u = Math.min(i / n, uBody);
+      let why = this.dashFoot(ctx, from.x + dx * u, from.z + dz * u, floorY);
+      if (why !== 'none') {
+        // the refusal begins somewhere in (last, u]: refine it (the last valid point stays `lo`)
         let lo = last;
         let hi = u;
-        for (let it = 0; it < 20; it++) {
+        let loY = floorY;
+        for (let it = 0; it < 12; it++) {
           const mid = (lo + hi) / 2;
-          if (inBody(at(mid))) hi = mid;
-          else lo = mid;
+          const w = this.dashFoot(ctx, from.x + dx * mid, from.z + dz * mid, floorY);
+          if (w === 'none') {
+            lo = mid;
+            loY = this.dashFootY;
+          } else {
+            hi = mid;
+            why = w;
+          }
         }
-        const c = at(lo);
-        return { moved: this.footClass(ctx, c) === 'none' ? c : at(last), stoppedBy: 'body' };
+        return { moved: { x: from.x + dx * lo, y: loY, z: from.z + dz * lo }, stoppedBy: why };
       }
-      const why = this.footClass(ctx, q);
-      if (why !== 'none') return { moved: at(last), stoppedBy: why };
+      floorY = this.dashFootY;
       last = u;
+      if (u === uBody) return { moved: { x: from.x + dx * u, y: floorY, z: from.z + dz * u }, stoppedBy: 'body' };
     }
-    return { moved: at(1), stoppedBy: 'none' };
+    return { moved: { x: to.x, y: floorY, z: to.z }, stoppedBy: 'none' };
   }
   /** (review of 72c708c) The dash-in's HAND-OVER, from the dash's own answer only. Stopped at the player's body → the chain
    *  (its own, unchanged tell). Cut short by a SOLID → back to his approach, which walks round it, and no vault for 2 s.
@@ -1482,6 +1526,7 @@ export class ShogunMaster implements BossActor {
   private dashHandOver(ctx: SimContext, stoppedBy: DashStop): void {
     const tg = this.target(ctx);
     const d = tg ? distXZ(this.pos, tg.pos) : Infinity;
+    this.lastDashHandOver = { stoppedBy, d, at: { ...this.pos } };
     if (stoppedBy === 'solid') {
       this.vaultBlockUntil = this.clock + 2;
       this.endAction(0.1);
@@ -1491,13 +1536,20 @@ export class ShogunMaster implements BossActor {
       this.endAction(0.1);
       return;
     }
-    // (the invariant, dev / test builds) a dash-in's chain starts within reach, or at the player's body
-    if (!import.meta.env?.PROD && stoppedBy !== 'body' && d > DASH_CHAIN_MAX + 1e-6) throw new Error(`dash-in hand-over: chain from ${d.toFixed(2)} m`);
+    // (the invariant, dev / test builds; review of 24cee69: checked from GEOMETRY, not from the label the guard above
+    // trusted) a dash-in's chain starts within reach, or with his body actually at the player's
+    if (!import.meta.env?.PROD) {
+      const p = ctx.player;
+      const atBody = !!p && p.alive() && distXZ(this.pos, p.pos) <= MR + (p.bounds().max.x - p.bounds().min.x) / 2 + 0.05 + 0.02;
+      if (!(d <= DASH_CHAIN_MAX + 1e-6 || atBody)) throw new Error(`dash-in hand-over (${stoppedBy}): chain from ${d.toFixed(2)} m`);
+    }
     this.dashChains++;
     this.startChain(ctx);
   }
   /** (test hook) chains a dash-in handed over to */
   dashChains = 0;
+  /** (test hook) the last dash-in hand-over: why it stopped, his distance to the player, where */
+  lastDashHandOver: { stoppedBy: DashStop; d: number; at: Vec3 } | null = null;
   /** The dash itself: straight at the player, ending at his chain range (never through the player, never a push). */
   private startDashIn(ctx: SimContext): void {
     const tg = this.target(ctx);
@@ -1939,7 +1991,7 @@ export class ShogunMaster implements BossActor {
     // the cut STEPS into the player: as far as he is beyond 2 m (0.6–1.6 m) — after the planted pause a backing player is
     // still reached (a roll still beats it: the tell is unchanged)
     const tg = this.lastCtx?.player;
-    this.stepDist = tg ? clamp(distXZ(this.pos, tg.pos) - (2.0 + REACH_DELTA), MASTER_AI.cutStep, 1.6) : MASTER_AI.cutStep; // (tip invariance: + the reach delta)
+    this.stepDist = tg ? clamp(distXZ(this.pos, tg.pos) - (2.0 + REACH_DELTA), MASTER_AI.cutStep, CUT_STEP_MAX) : MASTER_AI.cutStep; // (tip invariance: + the reach delta)
     const dmg = this.cutIndex === 2 ? M.chain.lastDamage : M.chain.damage;
     const ahead = this.cutIndex === 0 ? Math.min(this.stepDist, MASTER_AI.cutAhead) : 0;
     this.strikeWedge(ctx, this.yaw, CHAIN_RANGE, M.chain.arcDeg, dmg, this.cutIndex, undefined, ahead);

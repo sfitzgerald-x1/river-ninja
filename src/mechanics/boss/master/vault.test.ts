@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { SimContext } from '../../../core/contract';
 import { emptyInput, scriptedInput } from '../../../core/input';
 import { box3, Rng, type Vec3 } from '../../../core/math';
-import { MASTER_AI } from './master';
+import { CHAIN_RANGE, MASTER_AI, type DashStop } from './master';
 import { at, engage, masterSpawn, setup, setupReal, solid, templeHall } from './testkit';
 
 describe('the master vaults only on the move', () => {
@@ -129,7 +129,7 @@ describe("a dash-in cut short by a SOLID hands back to his approach; any other d
       const d = Math.hypot(w.master.pos.x - w.player.pos.x, w.master.pos.z - w.player.pos.z);
       console.log(`[vault] completed glide beside a pillar, player ${flee ? 'fleeing' : 'standing'}: ${out}, glide ${travel.toFixed(2)} m, ${d.toFixed(2)} m from the player`);
       expect(travel).toBeGreaterThan(2.1); // (completed: the pillar never cut it)
-      expect(out).toBe(d <= MASTER_AI.commitRange + 0.3 ? 'chainWindup' : 'idle');
+      expect(out).toBe(d <= CHAIN_RANGE + 1.6 ? 'chainWindup' : 'idle');
       expect(priv(w).vaultBlockUntil > w.sim.time).toBe(false); // (no solid stopped it: no vault block)
     }
   });
@@ -171,18 +171,18 @@ describe("a dash-in cut short by a SOLID hands back to his approach; any other d
 // starts its chain from beyond his first cut's reach and a stride unless it stopped at the player's BODY.
 describe('a dash-in hands over by what actually stopped it — one answer, first contact along the step', () => {
   type W = ReturnType<typeof setupReal>;
-  type Priv = { startDashTell(c: SimContext, p: Vec3): boolean; cooldown: number; grounded: boolean; vaultBlockUntil: number; foot: { kind: string; stoppedBy?: string } | null };
+  type Priv = { startDashTell(c: SimContext, p: Vec3): boolean; cooldown: number; grounded: boolean; vaultBlockUntil: number; lastDashHandOver: { stoppedBy: DashStop; d: number } | null; dashTravel(c: SimContext, from: Vec3, to: Vec3): { moved: Vec3; stoppedBy: DashStop } };
   const priv = (w: W) => w.master as unknown as Priv;
   const fw = (w: W) => (w.master.view() as { footwork?: string }).footwork;
-  const LIMIT = MASTER_AI.commitRange + 0.3;
+  const LIMIT = CHAIN_RANGE + 1.6; // (his first cut's reach and its longest stride: 4.2 m)
   const blank = () => {
     const l = templeHall();
     l.solids = l.solids.filter((s) => s.tag === 'hall' || s.tag === 'ceiling');
     return l;
   };
   /** A forced dash at the player (optionally sprinting in once the dash starts): its outcome. */
-  const dash = (l: ReturnType<typeof blank>, playerAt: Vec3, sprintIn: boolean) => {
-    const w = setupReal(playerAt, masterSpawn(at(0, 0, 0), Math.atan2(playerAt.x, playerAt.z)), l);
+  const dash = (l: ReturnType<typeof blank>, playerAt: Vec3, sprintIn: boolean, from = at(0, 0, 0)) => {
+    const w = setupReal(playerAt, masterSpawn(from, Math.atan2(playerAt.x - from.x, playerAt.z - from.z)), l);
     w.run(0.05);
     engage(w);
     for (let i = 0; i < 200 && fw(w) === 'engage'; i++) w.step();
@@ -191,14 +191,12 @@ describe('a dash-in hands over by what actually stopped it — one answer, first
     p.cooldown = 0;
     if (!p.startDashTell(w.ctx(), w.player.pos)) return null;
     let start: Vec3 | null = null;
-    let stoppedBy = 'none';
+    p.lastDashHandOver = null;
     let out = '';
     for (let i = 0; i < 60; i++) {
       const sprint = sprintIn && fw(w) === 'dashIn';
       w.step(sprint ? scriptedInput(['forward', 'sprint'], [], [], Math.atan2(w.master.pos.x - w.player.pos.x, w.master.pos.z - w.player.pos.z)) : undefined);
       if (!start && fw(w) === 'dashIn') start = { ...w.master.pos };
-      const f = p.foot;
-      if (f?.kind === 'dashIn' && f.stoppedBy) stoppedBy = f.stoppedBy;
       if (w.master.debug().state !== 'foot') {
         out = w.master.debug().state;
         break;
@@ -206,6 +204,8 @@ describe('a dash-in hands over by what actually stopped it — one answer, first
     }
     const moved = start ? Math.hypot(w.master.pos.x - start.x, w.master.pos.z - start.z) : 0;
     const d = Math.hypot(w.master.pos.x - w.player.pos.x, w.master.pos.z - w.player.pos.z);
+    // (review of 24cee69) the ACTUAL hand-over reason, recorded where the decision is made
+    const stoppedBy = (p.lastDashHandOver as { stoppedBy: DashStop } | null)?.stoppedBy ?? 'refused';
     return { out, moved, d, stoppedBy, dashed: !!start, blocked: p.vaultBlockUntil > w.sim.time };
   };
 
@@ -232,7 +232,7 @@ describe('a dash-in hands over by what actually stopped it — one answer, first
       const r = dash(l, at(4.5 * q, 0, 4.5 * q), true);
       if (!r) continue;
       // a post met first — on the preflight (no glide) or mid-glide — hands back with the vault blocked
-      if (r.stoppedBy === 'solid' || (r.out === 'idle' && r.blocked)) {
+      if (r.stoppedBy === 'solid' || r.stoppedBy === 'refused') {
         solidFirst++;
         expect(r.out).toBe('idle');
         expect(r.blocked).toBe(true);
@@ -241,6 +241,51 @@ describe('a dash-in hands over by what actually stopped it — one answer, first
     }
     console.log(`[vault] posts near the contact point: ${solidFirst} dashes a post stopped first (all handed back)`);
     expect(solidFirst).toBeGreaterThan(0);
+  });
+
+  /** A world with the master at the origin facing the player at `pl`, and his private dash resolver. */
+  const rig = (l: ReturnType<typeof blank>, pl: Vec3, from = at(0, 0, 0)) => {
+    const w = setupReal(pl, masterSpawn(from, Math.atan2(pl.x - from.x, pl.z - from.z)), l);
+    w.run(0.05);
+    return { w, p: priv(w) };
+  };
+  it('Sol\'s post (review of 24cee69): a post the footprint meets at 4.0 cm stops a 45° dash before the player\'s body boundary at 7.5 cm → "solid", not "body"; met at 8.1 cm → "body"', () => {
+    const q = Math.SQRT1_2;
+    const gap = 0.5625 + 0.35 + 0.05; // (his radius + the player's + 0.05 m)
+    const pl = at((gap + 0.075) * q, 0, (gap + 0.075) * q); // body contact 7.5 cm along the glide
+    const to = at(2.2 * q, 0, 2.2 * q);
+    for (const [entry, want] of [[0.04, 'solid'], [0.081, 'body']] as [number, DashStop][]) {
+      const l = blank();
+      const x0 = 0.5625 + entry * q; // (the footprint's +x face reaches the post's -x face `entry` m along)
+      l.solids.push(solid(box3(x0, 0, -0.05, x0 + 0.1, 2, 0.05), 'stone', 'post'));
+      const { w, p } = rig(l, pl);
+      const r = p.dashTravel(w.ctx(), { ...w.master.pos }, to);
+      const along = Math.hypot(r.moved.x, r.moved.z);
+      console.log(`[vault] post met at ${(entry * 100).toFixed(1)} cm, body at 7.5 cm: stopped by ${r.stoppedBy} after ${(along * 100).toFixed(1)} cm`);
+      expect(r.stoppedBy).toBe(want);
+      expect(along).toBeLessThanOrEqual(Math.min(entry, 0.075) + 1e-3);
+      expect(along).toBeGreaterThan(Math.min(entry, 0.075) - 0.01);
+    }
+  });
+  it('Sol\'s stairs (review of 24cee69): two 0.33 m steps down — the preflight and the glide agree: the full 2.20 m, he ends on the floor, and chains', () => {
+    const l = blank();
+    l.solids.push(solid(box3(-3, 0, -3, 3, 0.66, 0.8), 'stone', 'landing'));
+    l.solids.push(solid(box3(-3, 0, 0.8, 3, 0.33, 1.6), 'stone', 'step'));
+    const pl = at(0, 0, 5);
+    const { w, p } = rig(l, pl, at(0, 0.66, 0));
+    for (let i = 0; i < 30; i++) w.step();
+    const from = { ...w.master.pos };
+    const r = p.dashTravel(w.ctx(), from, at(0, 0, from.z + 2.2));
+    console.log(`[vault] two steps down: preflight from y ${from.y.toFixed(2)}: ${r.stoppedBy}, to z ${r.moved.z.toFixed(2)} y ${r.moved.y.toFixed(2)}`);
+    expect(r.stoppedBy).toBe('none');
+    expect(r.moved.z - from.z).toBeCloseTo(2.2, 2);
+    expect(r.moved.y).toBeCloseTo(0, 2);
+    // the live dash (forced): the same answer, then the chain
+    const res = dash(l, pl, false, at(0, 0.66, 0));
+    console.log(`[vault] two steps down, live: ${res?.out}, moved ${res?.moved.toFixed(2)} m, reason ${res?.stoppedBy}, ${res?.d.toFixed(2)} m from the player`);
+    expect(res?.stoppedBy).toBe('none');
+    expect(res?.moved).toBeGreaterThan(2.1);
+    expect(res?.out).toBe('chainWindup');
   });
 
   it('SWEEP, 500 placements: one post / riser / pillar (w 0.1–1.5 m, h 0.3–3 m) within 6 m, the player at 3.5–6 m on any bearing — every chain after a dash starts within reach or at the body; none from a dash that moved < 0.3 m', () => {
