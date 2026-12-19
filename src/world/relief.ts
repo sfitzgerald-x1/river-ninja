@@ -1713,6 +1713,9 @@ export function slotPitFloor(z: number): number {
   return P.y + ((P.deepY - P.y) * (z - P.deepZ0)) / (P.deepZ1 - P.deepZ0);
 }
 
+/** The crown on leg 3's rims (raise only, m at full fade): the block's top, the river wall's, the spur's. */
+export const CROWN = { block: 5, river: 2, spur: 6, fade: 10 } as const;
+
 /**
  * LEG 3's SLOT GORGE (the journey; `LEG3_SLOT`): the pit between the faces (x ± 2 of the slot's line — the faces stand
  * in it, down to its floor) and its bay to the west; the way back (a ramp from the bay south up to the entry deck's
@@ -1781,6 +1784,28 @@ export function slotGorge(tc: TerrainComposer, info: ReliefInfo): number {
     if (westRim) return H[i] > R.crest ? undefined : set(i, Math.max(H[i], R.y, colMax[i % C] + R.spur));
     const to = river && !block ? R.riverY : R.y;
     if ((block || river) && H[i] < to) set(i, to);
+  });
+  // THE CROWN (World Art's "mesa" / "one plane" frames): the rims' tops roll — raise only (their edges keep their
+  // heights, every line only rises), faded in from each rim's edge over CROWN.fade m, by a low ridge noise
+  const Ls2 = S.lesson;
+  tc.forEachIn(rectXZ(tc.originX, S.deck.z0 - 4, R.block.x1 + 2, R.river.z1), (i, x, z) => {
+    const bz0 = x >= Ls2.bench.x0 && x <= Ls2.bench.x1 ? Ls2.rimZ0 : R.block.z0;
+    const block = x >= R.block.x0 && x <= R.block.x1 && z >= bz0 && z <= R.block.z1;
+    const river = !block && x >= R.river.x0 && x <= R.river.x1 && z >= R.river.z0 && z <= R.river.z1;
+    const westRim = x <= R.west.x1 && z >= spurZ0(x) && z <= spurZ1 && H[i] <= R.crest + CROWN.spur;
+    if (!block && !river && !westRim) return;
+    const inward = block
+      ? Math.min(x - R.block.x0, R.block.x1 - x, z - bz0, R.block.z1 - z)
+      : river
+        ? Math.min(x - R.river.x0, R.river.x1 - x, z - R.river.z0, R.river.z1 - z)
+        : Math.min(R.west.x1 - x, z - spurZ0(x), spurZ1 - z);
+    const fade = smoothstep(1.5, CROWN.fade, inward);
+    if (fade <= 0) return;
+    const amp = block ? CROWN.block : river ? CROWN.river : CROWN.spur;
+    const ridge = 1 - Math.abs(fbm(x, z, 3301, 22, 3)); // (a broken ridge line, 0…1)
+    const roll = 0.5 + 0.5 * fbm(x + 41, z - 17, 3302, 9, 2);
+    const up = amp * fade * clamp(0.6 * ridge + 0.4 * roll, 0, 1);
+    if (up > 0.05) set(i, H[i] + up);
   });
   return n;
 }
@@ -3110,6 +3135,8 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('spill', tc);
   // a cut wall's skyline wanders and rolls (raise only, above every reach)
   cutWallRoll(tc, info);
+  // an arena's annex flat at its floor, edges included (the Empress's annex, pad-relative everywhere)
+  flatAnnexes(tc, info);
   // no knife on a cut wall's top (the gate posts' rims, the stair cuts): its outer side fills to 57°
   deblade(tc, info, reliefFeatures(info).ribExempt, [river]);
   lastFaceFill(tc, info, reliefFeatures(info).inFeature);
@@ -7906,6 +7933,27 @@ export function clearFallCone(b: LevelBuilder, layout: AscentLayout): number {
  * becomes a shoulder falling away into the hillside. The cut's own side (the path, a pad, water) is never touched.
  * Iterates outward (≤ 40 rounds). Returns the vertices raised.
  */
+/**
+ * AN ARENA'S ANNEX FLAT AT ITS FLOOR, edges included, like its pad (the combat coder's pad-relative Empress court, a
+ * ruling: her annex is x −37…−15 by her pad on every layout and her pavilion stands on it to its corners — a later rim
+ * lifted its north-east edge vertex to the escarpment's 42). Lower only. Returns the vertices lowered.
+ */
+export function flatAnnexes(tc: TerrainComposer, info: ReliefInfo): number {
+  const H = tc.heights;
+  let n = 0;
+  for (const st of info.layout.stops) {
+    if (!st.boss || !st.annex?.length) continue;
+    for (const R of st.annex)
+      tc.forEachIn(rectXZ(R.x0, R.z0, R.x1, R.z1), (i) => {
+        if (H[i] > st.y + 0.05) {
+          H[i] = st.y;
+          n++;
+        }
+      });
+  }
+  return n;
+}
+
 export function deblade(tc: TerrainComposer, info: ReliefInfo, exempt: (x: number, z: number) => boolean, rivers: readonly River[] = []): number {
   const H = tc.heights;
   // (the benches never walk into a river's bed or its bank: a bench raised a bank's foot into a lip the water rules read
