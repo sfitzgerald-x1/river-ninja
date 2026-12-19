@@ -4,7 +4,12 @@ import { describe, expect, it } from 'vitest';
 import { box3, type Box3 } from '../../core/math';
 import { LevelBuilder } from '../builder';
 import { TerrainComposer } from '../terrain';
-import { entranceGatehouse, wardsOf } from './arena3';
+import { buildAscentPreview } from '../relief';
+import { ascentJourneyDraft } from '../relief.draft';
+import { A3_PAD0, entranceGatehouse, wardsOf } from './arena3';
+import { ARENAS, type ArenaInfo } from './arenaKit';
+import { buildArenas } from './arenas';
+import { ASCENT, type AscentLayout } from './layout';
 
 const overlap = (a: Box3, b: Box3) => a.min.x < b.max.x - 1e-6 && b.min.x < a.max.x - 1e-6 && a.min.y < b.max.y - 1e-6 && b.min.y < a.max.y - 1e-6 && a.min.z < b.max.z - 1e-6 && b.min.z < a.max.z - 1e-6;
 const inside = (bs: Box3[], x: number, y: number, z: number) => bs.some((b) => x >= b.min.x - 1e-6 && x <= b.max.x + 1e-6 && y >= b.min.y - 1e-6 && y <= b.max.y + 1e-6 && z >= b.min.z - 1e-6 && z <= b.max.z + 1e-6);
@@ -90,5 +95,55 @@ describe('entranceGatehouse', () => {
       [0, 9],
       [13, 32],
     ]);
+  });
+});
+
+// THE PIN (the lead): the Hollow Ronin's fight is the same relative to his pad on today's layout and on the journey's —
+// every solid's footprint and top, every deck and kick pair, his spawn, the court, the gate, the bell, the mist and
+// lanterns — so he needs no re-bench. (A foundation's BOTTOM follows the ground under it and is not compared.)
+describe('arena 3: the pin — the same fight relative to the pad on today\'s layout and the journey\'s', () => {
+  const T = { timeout: 300_000 };
+  const r = (v: number) => Math.round(v * 1000) / 1000;
+  const arena3On = (layout: AscentLayout) => {
+    const pv = buildAscentPreview(layout, 1, { trees: false });
+    const b = new LevelBuilder('pin', pv.level.terrain);
+    const [fort] = buildArenas(b, {}, layout, ['A3']);
+    const info = ARENAS.find((a) => a.stop === 'A3') as ArenaInfo;
+    const stop = layout.stops.find((q) => q.id === 'A3')!;
+    const o = { x: stop.pad!.x0, y: stop.y, z: stop.pad!.z0 };
+    const rel = (bx: Box3, bottom = false) => [r(bx.min.x - o.x), bottom ? r(bx.min.y - o.y) : 0, r(bx.min.z - o.z), r(bx.max.x - o.x), r(bx.max.y - o.y), r(bx.max.z - o.z)];
+    const pt = (p: { x: number; y?: number; z: number }) => [r(p.x - o.x), p.y === undefined ? 0 : r(p.y - o.y), r(p.z - o.z)];
+    return {
+      origin: o,
+      solids: b.solids.map((q) => `${q.material}/${q.tag}/${q.group}/${q.shape ?? 'box'} ${rel(q.box).join(',')}`).sort(),
+      decor: b.decor.map((d) => `${d.kind}/${d.tag} ${pt(d.pos).join(',')} ${r(d.yaw)} ${r(d.scale)}`).sort(),
+      zones: b.zones.map((z) => `${z.kind}/${z.tag} ${rel(z.box, true).join(',')}`).sort(),
+      enemies: b.enemies.map((e) => `${e.class}/${e.boss}/${e.groupId} ${pt(e.pos).join(',')} ${r(e.yaw)}`).sort(),
+      fort: { court: rel(fort.courtyard, true), bounds: rel(fort.bounds, true), gate: fort.gate && rel(fort.gate, true), entrances: fort.entrances.map((q) => rel(q, true)), shrine: fort.shrine && pt(fort.shrine) },
+      info: {
+        floor: r(info.floorY - o.y),
+        kick: info.kickPairs.map((k) => [r(k.lane.x0 - o.x), r(k.lane.z0 - o.z), r(k.lane.x1 - o.x), r(k.lane.z1 - o.z), k.axis]),
+        perimeter: info.perimeter.map((q) => [r(q.x0 - o.x), r(q.z0 - o.z), r(q.x1 - o.x), r(q.z1 - o.z)]),
+        decks: info.decks.length,
+        entry: [r(info.entry[0] - o.x), r(info.entry[1] - o.z)],
+        exit: info.exit && [r(info.exit[0] - o.x), r(info.exit[1] - o.z)],
+        lanes: info.chargeLanes.length,
+        clear: info.clearRadius,
+      },
+    };
+  };
+
+  it('today and the journey: identical relative to the pad (the journey\'s pad moved, the fight did not)', T, () => {
+    const today = arena3On(ASCENT);
+    const journey = arena3On(ascentJourneyDraft());
+    expect(today.origin).toEqual({ x: A3_PAD0.x, y: 46, z: A3_PAD0.z });
+    expect(journey.origin.z).not.toBe(today.origin.z);
+    console.log(`ARENA3 pin: today pad (${today.origin.x}, ${today.origin.y}, ${today.origin.z}) → journey pad (${journey.origin.x}, ${journey.origin.y}, ${journey.origin.z}); ${today.solids.length} solids, ${today.decor.length} decor, ${today.enemies.length} spawns`);
+    expect(journey.solids).toEqual(today.solids);
+    expect(journey.decor).toEqual(today.decor);
+    expect(journey.zones).toEqual(today.zones);
+    expect(journey.enemies).toEqual(today.enemies);
+    expect(journey.fort).toEqual(today.fort);
+    expect(journey.info).toEqual(today.info);
   });
 });
