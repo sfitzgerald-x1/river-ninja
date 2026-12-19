@@ -4,6 +4,26 @@ import type { Decor, Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { Forms } from './forms';
 
+it('closes every collision face from the stone foot through the iron basket', () => {
+  for (const [floor,z,sink] of [[72,248,.6],[78,625,.6],[78,625,0]]) {
+    const forms=new Forms(true);
+    forms.solid({id:7,material:'stone',tag:'brazier',box:box3(14.6,floor-sink,z-.4,15.4,floor+1,z+.4)});
+    const mesh=new T.Mesh(forms.geometry(),new T.MeshBasicMaterial());
+    const ray=new T.Raycaster();
+    for(const [dx,dz] of [[0,1],[0,-1],[1,0],[-1,0]]) {
+      ray.ray.direction.set(-dx,0,-dz);
+      for(const height of [.4,.1,.8,.15,.54,.62,.91,.98]) {
+        for(const u of [0,-.399,-.32,-.18,.06,.18,.32,.399]) {
+          ray.ray.origin.set(15+dx+dz*u,floor+height,z+dz-dx*u);
+          const hit=ray.intersectObject(mesh)[0];
+          expect(hit?.distance,`face ${dx},${dz} at ${height} m, offset ${u}`).toBeCloseTo(.6,4);
+        }
+      }
+    }
+    mesh.geometry.dispose();mesh.material.dispose();
+  }
+});
+
 it('fits each hot grate inside its solid and draws only one basket per flame', () => {
   for(const [y,z,sink] of [[72,248,.6],[78,625,0]]) {
     const s:Solid={id:7,material:'stone',tag:'brazier',box:box3(14.6,y-sink,z-.4,15.4,y+1,z+.4)};

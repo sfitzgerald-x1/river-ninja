@@ -63,6 +63,7 @@ function indexed(g: T.BufferGeometry) {
 const log = indexed(new T.CylinderGeometry(.78,1,1,8));
 const unit = indexed(new T.BoxGeometry()), coping = markRim(unit.clone());
 const stone = indexed(new T.IcosahedronGeometry(.5, 0));
+const panel = indexed(new T.PlaneGeometry());
 
 export const naturalRock=(s:Solid)=>s.material==='rock' && s.shape==='cylinder' &&
   s.group!==2003 && (s.tag==='rock' || s.tag==='outcrop');
@@ -383,25 +384,35 @@ export class Forms extends TollKit {
       // grounded() includes a buried foundation. Extend only the plinth
       // through it; the fire and the ironwork sit in the top metre.
       const height=Math.min(h,1), sink=h/height-1;
-      this.box('#464149',0,.068-sink/2,0,.792,.136+sink,.792);
-      this.box(ink,0,.158,0,.747,.079,.747);
-      this.box('#a86e3f',0,.187,0,.761,.026,.761);
+      this.box('#464149',0,.068-sink/2,0,.8,.136+sink,.8);
+      // Tile each collision face edge to edge. The glow between iron bars
+      // is a solid backing, not a hole through the player's cover.
+      const strip=(color:string,lo:number,hi:number,left=-.4,right=.4)=>
+        this.add(panel,color,(left+right)/2,(lo+hi)/2,.4,right-left,hi-lo,1);
+      for(let i=0;i<4;i++) {
+        this.yaw=i*Math.PI/2;
+        strip(ink,.136,.176);
+        strip('#a86e3f',.176,.2);
+        strip('#514e55',.2,.55,-.31,.31);
+        strip('#302c34',.2,.55,-.4,-.31);
+        strip('#302c34',.2,.55,.31,.4);
+      }
       const hot=this.colors.length;
-      this.box('#251e25',0,.618,0,.69,.138,.69);
-      this.box('#c28145',0,.601,0,.72,.034,.72);
       this.box('#a23919',0,.802,0,.65,.331,.65);
       for(let i=0;i<4;i++) {
         this.yaw=i*Math.PI/2;
-        this.box('#363038',.301,.401,.301,.097,.482,.097,.131);
-        this.box('#ad7546',.322,.235,.316,.105,.057,.108);
-        // Forged corner standard and slotted grate. Trim just short of the
-        // next face so even the hidden returns share no coplanar triangles.
-        this.box(ink,.337,.791,.337,.102,.342,.102);
-        for(let j=-2;j<=2;j++) this.box('#34282a',j*.114,.767,.346,.061,.31,.064);
-        this.box('#654031',0,.889,.353,.687,.067,.082);
-        this.box('#b37d4b',0,.925,.357,.703,.024,.077);
+        strip('#251e25',.55,.584);
+        strip('#c28145',.584,.618);
+        strip(ink,.618,.855,-.4,-.296);
+        strip(ink,.618,.855,.296,.4);
+        for(let j=0;j<6;j++) {
+          const x=j*.108-.296;
+          strip('#a23919',.618,.855,x,x+.052);
+          if(j<5) strip('#34282a',.618,.855,x+.052,x+.108);
+        }
+        strip('#654031',.855,.906);
+        strip('#b37d4b',.906,.93);
         this.box(ink,0,.965,.362,i%2 ? .648 : .8,.07,.076);
-        for(const x of [-.276,0,.276]) this.add(stone,'#ecb967',x,.887,.393,.047,.049,.016);
       }
       this.yaw=0;
       for(let i=0;i<25;i++) this.add(stone,r.pick(['#4b2722','#ed722f','#ffbb48','#511a17']),
