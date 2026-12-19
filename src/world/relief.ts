@@ -3243,6 +3243,8 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   deblade(tc, info, reliefFeatures(info).ribExempt, [river]);
   lastFaceFill(tc, info, reliefFeatures(info).inFeature);
   fillPits(tc, [river]);
+  // THE EMPRESS's COURT HAS NO WAY ROUND (the lead, from the user: "right now I can just run around it"; the journey only)
+  empressRims(tc, layout);
   // the Ronin's entrance gate swings clear of the ground (the journey only; the structures coder's 7fd5883)
   gateSweepFlat(tc, layout);
   roninExitRim(tc, layout);
