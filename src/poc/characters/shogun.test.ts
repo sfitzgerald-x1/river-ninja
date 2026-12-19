@@ -1192,6 +1192,15 @@ it.each([30, 60, 144])('lands both boots from the last displayed rush stride at 
           planted = true;
         }
       });
+      if (!frames || frames === Math.round(hz * 0.1)) {
+        // Pausing on touchdown or in mid-gather must not release the
+        // landing. Resume on the original trajectory and test it above.
+        const held = boots.map((b) => b.matrixWorld.clone());
+        for (let i = 0; i < 2; i++) {
+          rig.pose(w.master.view(), 0);
+          boots.forEach((b, j) => expect(b.matrixWorld.elements).toEqual(held[j].elements));
+        }
+      }
       frames++;
     }
     expect(planted).toBe(true);

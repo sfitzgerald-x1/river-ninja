@@ -490,6 +490,35 @@ describe('3D character renderer', () => {
       renderer.dispose();
     }
   });
+  it.each(['shogun', 'banditKing', 'heavy'] as const)('holds %s footwork and guard on a paused redraw', (variant) => {
+    const v: CharacterView = {
+      ...hero(),
+      ...(variant === 'heavy'
+        ? { kind: 'ninja' as const, ninjaClass: variant, height: 2.05, guard: 'heavy' as const }
+        : { kind: 'shogun' as const, boss: variant, height: 2.5, stance: 'guard' as const }),
+      awareness: 'alert',
+      lookYaw: 1.5,
+    };
+    const rig = new Rig(library, v.kind, variant);
+    for (let i = 0; i < 30; i++) {
+      v.yaw += 0.04;
+      v.animTime += FIXED_DT;
+      rig.pose(v, FIXED_DT);
+    }
+    const held = rig.matrices.map((m) => m.clone());
+    for (let i = 0; i < 3; i++) {
+      rig.pose({ ...v }, 0);
+      expect(rig.matrices.every((m, j) => m.equals(held[j]))).toBe(true);
+    }
+    // A changed view still needs posing. The heavy turns at a capped
+    // rate even on a new heading, so give him a frame to turn.
+    const before = rig.yaw;
+    v.yaw += 0.3;
+    rig.pose(v, variant === 'heavy' ? FIXED_DT : 0);
+    expect(rig.yaw).not.toBe(before);
+    rig.dispose();
+  });
+
   it.each(['banditKing', 'dragonEmpress', 'hollowRonin'] as const)(
     'keeps %s LOD integration bounded across distance bands',
     async (boss) => {

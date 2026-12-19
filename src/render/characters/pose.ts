@@ -142,6 +142,22 @@ const gait: Record<string, number> = {
   WallRun_R_Loop: 9.24,
 };
 const up = new T.Vector3(0, 1, 0);
+const stepKeys = [
+  'anim',
+  'animTime',
+  'animProgress',
+  'yaw',
+  'telegraph',
+  'attackPhase',
+  'comboIndex',
+  'footwork',
+  'footworkT',
+  'armourCracked',
+  'stance',
+  'lookYaw',
+  'grounded',
+  'castT',
+] as const;
 
 /** One independent mixer per cloned UAL skeleton. Bones live in actor space;
  * the root scene transform is applied only once, by the renderer. */
@@ -938,8 +954,23 @@ export class Rig {
   swipe(e: GameEvents['swipe']) {
     if (this.variant === 'shogun') this.swipeCue = e;
   }
+  // The game rebuilds views even while paused. Keep the last fitted pose
+  // intact: restoring the mixer alone would discard the landing, pivot and
+  // grip constraints. Compare values (POCs can also mutate a view in place).
+  private stepSample?: CharacterView[(typeof stepKeys)[number]][];
+  private heldStep(v: CharacterView, dt: number) {
+    const sample = (this.stepSample ??= []);
+    let held = dt === 0 && !this.swipeCue;
+    for (let i = 0; i < stepKeys.length; i++) {
+      const value = v[stepKeys[i]];
+      if (held && sample[i] !== value) held = false;
+      sample[i] = value;
+    }
+    return held;
+  }
   pose(view: CharacterView, dt: number, clothDt = dt, time?: number) {
     const v = this.abilities?.base(view) ?? view;
+    if ((this.variant === 'shogun' || this.king) && this.heldStep(v, dt)) return;
     // A repeated hit-stop sample must not spend another frame of catch-up.
     if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
     // Snapshot *before* undoing the previous frame's IK, parkour bank,
