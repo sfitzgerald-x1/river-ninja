@@ -8,7 +8,7 @@ import { MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { box3, boxContainsXZ, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { validateLevel, type ValidateOptions } from '../validate';
-import { arenasOf, classOfSpawn, type ArenaInfo, type FortWithLeaves } from './arenas';
+import { arenasOf, classOfSpawn, OPEN_FORTS, type ArenaInfo, type FortWithLeaves } from './arenas';
 import { ascentShrineApproaches, GROVES, RELIEF_OF, wetRock } from './build';
 import { ASCENT, legAt, LEGS, PATH_BASE, PATH_FIXED, SPAWN_GATE, stop } from './layout';
 import { inCorridor } from './relief';
@@ -25,7 +25,8 @@ export const WATCH = { maxRange: 30, maxPoints: 8, chest: 1.02 } as const;
 /** Level budgets for the ascent. */
 export const ASCENT_BUDGET = { solids: 2500, decorMin: 3000 } as const;
 /** Every arena's floor rules: the clear radius (ArenaInfo), perches 2.5–8 m up, kick pairs where the boss needs them. */
-export const KICK_REQUIRED = new Set(['A1', 'A2', 'A4']);
+/** (A1, the King's ruined fort, keeps his BENCH kick gap — 3.5 m blocks 3 m apart — pinned by `fortProblems`' fixture table.) */
+export const KICK_REQUIRED = new Set(['A2', 'A4']);
 
 /** The arenas of THIS level (carried on it by the builder). */
 const arenas = (level: Level): ArenaInfo[] => arenasOf(level);
@@ -82,7 +83,7 @@ function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
     }
     // --- the entrance door (Fort.gate): ≥ 3 m wide, 3.2–4 m tall
     const g = f.gate;
-    if (!g) out.push(`${at}: no entrance door (Fort.gate)`);
+    if (!g) { if (!A.open) out.push(`${at}: no entrance door (Fort.gate)`); } // (the open fort: no gate, by the user's ruling)
     else if (Math.max(g.max.x - g.min.x, g.max.z - g.min.z) < 3 - 1e-6 || g.max.y - g.min.y < 3.2 - 1e-6 || (!A.roofed && g.max.y - g.min.y > 4 + 1e-6))
       out.push(`${at}: the entrance door is ${Math.max(g.max.x - g.min.x, g.max.z - g.min.z).toFixed(1)} × ${(g.max.y - g.min.y).toFixed(1)} m (≥ 3 wide, 3.2–4 tall)`);
     // --- the way on: sealed (Fort.seal: the stair-foot seal) and a shrine bell spot (arenas 1–3)
@@ -96,7 +97,8 @@ function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
         if (Math.abs(phys.groundHeight(sh.x, sh.z, y + 1).y - y) > 0.2) out.push(`${at}: the shrine bell is not on the arena floor`);
         if (phys.waterAt(sh.x, sh.z)) out.push(`${at}: the shrine bell stands in water`);
         if (!boxContainsXZ(c, sh.x, sh.z)) out.push(`${at}: the shrine bell is off the fight floor`);
-        const centre = { x: (c.min.x + c.max.x) / 2, y: y + 1.5, z: (c.min.z + c.max.z) / 2 };
+        const cx = (c.min.x + c.max.x) / 2, cz = (c.min.z + c.max.z) / 2;
+        const centre = { x: cx, y: phys.groundHeight(cx, cz, y + 12).y + 1.5, z: cz }; // (on whatever stands at the centre: a deck)
         if (!phys.lineOfSight(centre, { x: sh.x, y: y + 1.5, z: sh.z })) out.push(`${at}: the shrine bell cannot be seen from the arena's centre`);
       }
     }
@@ -424,11 +426,12 @@ export function pathShapeProblems(paths = ASCENT.paths.filter((p) => ROUNDED_PAT
         maxAll = Math.max(maxAll, best);
         if (!held(bs)) dev.push(best);
       }
+      const free = dev.length > 0; // (a path held over its whole length — an arena floor among its tuned fixtures — has nothing to wander)
       if (dev.length === 0) dev.push(0);
       const mean = dev.reduce((a, v) => a + v, 0) / dev.length;
       const sd = Math.sqrt(dev.reduce((a, v) => a + (v - mean) ** 2, 0) / dev.length + mean * mean);
       const max = maxAll;
-      if (sd < 0.25) out.push(`path '${p.id}': wanders ${sd.toFixed(2)} m (rms) from its spline — it should meander (≥ 0.25)`);
+      if (free && sd < 0.25) out.push(`path '${p.id}': wanders ${sd.toFixed(2)} m (rms) from its spline — it should meander (≥ 0.25)`);
       if (max > 1.6) out.push(`path '${p.id}': wanders up to ${max.toFixed(2)} m from its spline (≤ 1.6)`);
     }
   }
@@ -952,6 +955,7 @@ export function ascentClosure(level: Level): { problems: string[]; table: { aren
     for (const n of cl.reachedIn(near)) {
       if (!n.solid) continue;
       const h = n.y - y;
+      if (A.open) { if (onPad(n)) highestOnPad = Math.max(highestOnPad, h); continue; } // the open fort: its perches are ruled (fortProblems), the HARD line is proven above
       if (onPad(n)) {
         highestOnPad = Math.max(highestOnPad, h);
         const ok = h <= 0.6 + 1e-6 || (A.decks.includes(n.solid.id) && h <= 4.5 + 1e-6) || (isPerim(n.solid) && h <= 4 + 1e-6) || (n.solid.tag === 'door' && h <= 4 + 1e-6);
@@ -1181,43 +1185,64 @@ export function coplanarProblems(level: Level): string[] {
   return coplanarFaces(level).map((q) => `solids ${q.a} and ${q.b} (${q.site}): coplanar ${q.axis}${q.side} faces at ${q.at.toFixed(3)} overlapping ${q.area.toFixed(2)} m² (z-fight; ≥ 5 cm proud)`);
 }
 
-/** THE TEACHING HEAVY (the user's request; the lead's rule) — NOT WIRED: he moves to leg 1 as the toll-road keeper
- *  with the terrain coder's yard (the lead's ruling iv); this rule moves with him. Leg 2 has exactly ONE group before arena 2 that is a lone
- *  heavy (no boss, no other member), and he stands ON leg 2's road (≤ its half width + 0.2 m from its line); on flat
- *  ground (every sample 1–8 m out within 5° of his feet) clear of solids (top > feet + 0.3) and water for 8 m; ≥ 24 m
- *  (leash 14 + 10) from arena 2's gate and from every other group's spawn and patrol points; VISIBLE from the road 20 m
- *  back (eye 1.55 → his chest 1.2, unobstructed) and facing it (± 45°). (The shrine rule covers the Pond shrine.) */
+/** An archer's alert vision + 5 m: no archer post comes this near the keeper (`ARCHER.visionRangeAlert`, 34 m, mirrored
+ *  from src/mechanics/shared/tuning.ts — src/world never imports mechanics). */
+const KEEPER_ARCHER_CLEAR = 34 + 5;
+/**
+ * THE TEACHING HEAVY — THE TOLL-ROAD KEEPER (the user: "there should be one along the path before fighting her to
+ * familiarize the player"; the lead's ruling iv): leg 1 has exactly ONE group outside every fort that is a lone heavy (no
+ * boss, no other member), and he stands ON leg 1's road (≤ its half width + 0.2 m from its line); on flat ground (every
+ * sample 1–8 m out within 6° of his feet), clear of solids (top > feet + 0.3) and water for 8 m; ≥ 24 m (leash 14 + 10)
+ * from every other group's spawn and patrol points and from arena 1's gate, with ≥ 30 m of road between him and that
+ * gate (the King's chase does not start on top of him); ≥ an archer's alert vision + 5 m from every archer post (today's
+ * and the ruin plan's); VISIBLE from the road 20 m back (eye 1.55 → his chest 1.2, unobstructed) and facing it (± 45°).
+ */
 export function teachingHeavyProblems(level: Level, phys: PhysicsWorld): string[] {
-  const leg2 = LEGS[1];
-  const a2 = level.forts[1];
+  const leg1 = LEGS[0];
+  const a1 = level.forts[0];
   const inFort = (p: { x: number; z: number }) => level.forts.some((f) => p.x >= f.bounds.min.x && p.x <= f.bounds.max.x && p.z >= f.bounds.min.z && p.z <= f.bounds.max.z);
   const groups = new Map<number, EnemySpawn[]>();
   for (const e of level.spawns.enemies) groups.set(e.groupId, [...(groups.get(e.groupId) ?? []), e]);
-  const lone = [...groups.values()].filter((g) => g.length === 1 && (g[0] as { class?: string }).class === 'heavy' && g[0].kind !== 'shogun' && legAt(g[0].pos.x, g[0].pos.z) === leg2 && !inFort(g[0].pos));
-  const heaviesOnLeg2 = [...groups.values()].filter((g) => g.some((e) => (e as { class?: string }).class === 'heavy') && g.every((e) => legAt(e.pos.x, e.pos.z) === leg2 && !inFort(e.pos)));
-  if (lone.length !== 1) return [`the teaching heavy: ${lone.length} lone heavies on leg 2 before arena 2 (want exactly 1)${heaviesOnLeg2.length ? `; heavy groups there: ${heaviesOnLeg2.map((g) => `${g[0].groupId} (${g.length} members)`).join(', ')}` : ''}`];
+  const onLeg1 = (e: EnemySpawn) => legAt(e.pos.x, e.pos.z) === leg1 && !inFort(e.pos);
+  const lone = [...groups.values()].filter((g) => g.length === 1 && (g[0] as { class?: string }).class === 'heavy' && g[0].kind !== 'shogun' && onLeg1(g[0]));
+  const heaviesOnLeg1 = [...groups.values()].filter((g) => g.some((e) => (e as { class?: string }).class === 'heavy') && g.every(onLeg1));
+  if (lone.length !== 1) return [`the teaching heavy: ${lone.length} lone heavies on leg 1 before arena 1 (want exactly 1)${heaviesOnLeg1.length ? `; heavy groups there: ${heaviesOnLeg1.map((g) => `${g[0].groupId} (${g.length} members)`).join(', ')}` : ''}`];
   const h = lone[0][0];
   const out: string[] = [];
   const say = (m: string) => out.push(`the teaching heavy (enemy ${h.id}): ${m}`);
-  // on the road: the nearest leg-2 path line
+  // the road: leg 1's road paths as one chain of arc length (the floor inside the fort is not road)
   const chain: { x: number; z: number; s: number }[] = [];
-  let best = { d: Infinity, s: 0, w: 3 };
-  for (const id of leg2.paths) {
+  const proj = (q: { x: number; z: number }) => {
+    let best = { d: Infinity, s: 0 };
+    for (let k = 1; k < chain.length; k++) {
+      const a = chain[k - 1], b = chain[k];
+      const L = b.s - a.s || 1e-9;
+      const t = Math.max(0, Math.min(1, ((q.x - a.x) * (b.x - a.x) + (q.z - a.z) * (b.z - a.z)) / (L * L)));
+      const d = Math.hypot(a.x + (b.x - a.x) * t - q.x, a.z + (b.z - a.z) * t - q.z);
+      if (d < best.d) best = { d, s: a.s + L * t };
+    }
+    return best;
+  };
+  let width = 3;
+  let nearW = Infinity;
+  for (const id of leg1.paths.filter((q) => !q.endsWith('-floor'))) {
     const P = (level.paths ?? []).find((q) => q.id === id);
     if (!P) continue;
-    for (let k = 1; k < P.points.length; k++) {
-      const a = P.points[k - 1], b = P.points[k];
-      const s0 = chain.length ? chain[chain.length - 1].s : 0;
-      if (!chain.length) chain.push({ x: a.x, z: a.z, s: 0 });
-      const L = Math.hypot(b.x - a.x, b.z - a.z) || 1e-9;
-      const t = Math.max(0, Math.min(1, ((h.pos.x - a.x) * (b.x - a.x) + (h.pos.z - a.z) * (b.z - a.z)) / (L * L)));
-      const d = Math.hypot(a.x + (b.x - a.x) * t - h.pos.x, a.z + (b.z - a.z) * t - h.pos.z);
-      if (d < best.d) best = { d, s: s0 + L * t, w: P.width };
-      chain.push({ x: b.x, z: b.z, s: s0 + L });
+    for (const pt of P.points) {
+      const last = chain[chain.length - 1];
+      if (last && Math.hypot(pt.x - last.x, pt.z - last.z) < 1e-6) continue;
+      chain.push({ x: pt.x, z: pt.z, s: last ? last.s + Math.hypot(pt.x - last.x, pt.z - last.z) : 0 });
+      const d = Math.hypot(pt.x - h.pos.x, pt.z - h.pos.z);
+      if (d < nearW) { nearW = d; width = P.width; }
     }
   }
-  if (best.d > best.w / 2 + 0.2) say(`${best.d.toFixed(2)} m off leg 2's road (≤ ${(best.w / 2 + 0.2).toFixed(2)})`);
-  // flat and clear for 8 m
+  const at = (s: number) => {
+    for (let k = 1; k < chain.length; k++) if (chain[k].s >= s) { const t = (s - chain[k - 1].s) / (chain[k].s - chain[k - 1].s || 1); return { x: chain[k - 1].x + (chain[k].x - chain[k - 1].x) * t, z: chain[k - 1].z + (chain[k].z - chain[k - 1].z) * t }; }
+    return chain[chain.length - 1];
+  };
+  const me = proj(h.pos);
+  if (me.d > width / 2 + 0.2) say(`${me.d.toFixed(2)} m off leg 1's road (≤ ${(width / 2 + 0.2).toFixed(2)})`);
+  // flat, dry and clear for 8 m
   const y0 = phys.terrainHeight(h.pos.x, h.pos.z);
   let worst = 0, solid: number | null = null, wet = false;
   for (let r = 1; r <= 8; r += 0.5)
@@ -1228,30 +1253,34 @@ export function teachingHeavyProblems(level: Level, phys: PhysicsWorld): string[
       const sd = level.solids.find((q) => x >= q.box.min.x && x <= q.box.max.x && z >= q.box.min.z && z <= q.box.max.z && q.box.max.y > y0 + 0.3 && q.box.min.y < y0 + 2);
       if (sd && solid === null) solid = sd.id;
     }
-  if (worst > 5) say(`the ground within 8 m rises ${worst.toFixed(1)}° from his feet (≤ 5°)`);
+  if (worst > 6) say(`the ground within 8 m rises ${worst.toFixed(1)}° from his feet (≤ 6°)`);
   if (solid !== null) say(`solid ${solid} inside his 8 m circle`);
   if (wet) say('water inside his 8 m circle');
-  // distances
-  if (a2?.gate) {
-    const g = a2.gate;
+  // arena 1's gate (or, a gateless fort, its entrances): ≥ 24 m in plan and ≥ 30 m of road
+  const doors = a1 ? (a1.gate ? [a1.gate] : a1.entrances) : [];
+  for (const g of doors) {
     const dg = Math.hypot(Math.max(g.min.x - h.pos.x, 0, h.pos.x - g.max.x), Math.max(g.min.z - h.pos.z, 0, h.pos.z - g.max.z));
-    if (dg < 24) say(`${dg.toFixed(1)} m from arena 2's gate (≥ 24)`);
+    if (dg < 24) say(`${dg.toFixed(1)} m from arena 1's gate (≥ 24)`);
+    const gs = proj({ x: (g.min.x + g.max.x) / 2, z: (g.min.z + g.max.z) / 2 });
+    if (gs.d < 12 && Math.abs(gs.s - me.s) < 30) say(`${Math.abs(gs.s - me.s).toFixed(1)} m of road from arena 1's gate (≥ 30: the King's chase starts there)`);
   }
   for (const e of level.spawns.enemies) {
     if (e.groupId === h.groupId) continue;
-    for (const p of [e.pos, ...(e.patrol ?? [])]) {
-      const d = Math.hypot(p.x - h.pos.x, p.z - h.pos.z);
+    for (const q of [e.pos, ...(e.patrol ?? [])]) {
+      const d = Math.hypot(q.x - h.pos.x, q.z - h.pos.z);
       if (d < 24) { say(`${d.toFixed(1)} m from enemy ${e.id} (group ${e.groupId}) (≥ 24)`); break; }
     }
   }
+  // the archer posts: today's archers and the ruin plan's
+  const posts = [...level.spawns.enemies.filter((e) => (e as { class?: string }).class === 'archer').map((e) => ({ x: e.pos.x, z: e.pos.z, n: `archer ${e.id}` }))]; // (the fort's three posts carry their archers)
+  for (const q of posts) {
+    const d = Math.hypot(q.x - h.pos.x, q.z - h.pos.z);
+    if (d < KEEPER_ARCHER_CLEAR) say(`${d.toFixed(1)} m from ${q.n} (≥ ${KEEPER_ARCHER_CLEAR}: an archer's alert vision + 5)`);
+  }
   // seen from 20 m back down the road, and facing it
-  const back = best.s - 20;
-  const at = (s: number) => {
-    for (let k = 1; k < chain.length; k++) if (chain[k].s >= s) { const t = (s - chain[k - 1].s) / (chain[k].s - chain[k - 1].s || 1); return { x: chain[k - 1].x + (chain[k].x - chain[k - 1].x) * t, z: chain[k - 1].z + (chain[k].z - chain[k - 1].z) * t }; }
-    return chain[0];
-  };
+  const back = me.s - 20;
   const v = back >= 0 ? at(back) : chain[0];
-  if (back < 0) say(`only ${best.s.toFixed(1)} m of leg 2's road before him (≥ 20 to be seen coming)`);
+  if (back < 0) say(`only ${me.s.toFixed(1)} m of leg 1's road before him (≥ 20 to be seen coming)`);
   const vy = phys.terrainHeight(v.x, v.z);
   if (!phys.lineOfSight({ x: v.x, y: vy + 1.55, z: v.z }, { x: h.pos.x, y: h.pos.y + 1.2, z: h.pos.z })) say(`not visible from the road 20 m back at (${v.x.toFixed(1)}, ${v.z.toFixed(1)})`);
   const face = Math.atan2(v.x - h.pos.x, v.z - h.pos.z);
@@ -1296,7 +1325,7 @@ export function validateAscent(level: Level, options: ValidateOptions & { order?
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain()), ascentShrineApproaches(level), SHRINE_PENDING_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level), ...sectionQuietProblems(level, phys), ...coplanarProblems(level), ...wetRockProblems(level, phys), ...curtainThrough(level, phys));
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain()), ascentShrineApproaches(level), SHRINE_PENDING_FORTS, OPEN_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level), ...sectionQuietProblems(level, phys), ...coplanarProblems(level), ...teachingHeavyProblems(level, phys), ...wetRockProblems(level, phys), ...curtainThrough(level, phys));
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;

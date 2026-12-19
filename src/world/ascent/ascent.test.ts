@@ -44,15 +44,15 @@ describe('the ascent (buildAscent)', () => {
     expect(bad).toEqual([]);
   });
 
-  it('counts: four bosses in order, 44 enemies by class (cut 1A: the scout, two road ambushes and the road patrol), checkpoints, budgets', T, () => {
+  it('counts: four bosses in order, 43 enemies by class (cut 1A: the scout, two road ambushes and the road patrol; the toll-road keeper replaces the toll bandits), checkpoints, budgets', T, () => {
     const bosses = level.spawns.enemies.filter((e) => e.kind === 'shogun');
     expect(bosses.map((e) => bossOf(e))).toEqual(['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun']);
     expect(bosses.map((e) => e.id)).toEqual(Object.values(BOSS_IDS));
     const n = level.spawns.enemies.filter((e) => e.kind === 'ninja');
-    expect(n.length).toBe(44);
+    expect(n.length).toBe(43);
     const by = Object.fromEntries(['bandit', 'blade', 'archer', 'phantom', 'heavy'].map((c) => [c, ofClass(level, c).length]));
     console.log(`enemies by class: ${JSON.stringify(by)}; solids ${level.solids.length}, decor ${level.decor.length}, zones ${level.zones.length}`);
-    expect(by).toEqual({ bandit: 23, blade: 8, archer: 5, phantom: 4, heavy: 4 });
+    expect(by).toEqual({ bandit: 21, blade: 8, archer: 5, phantom: 4, heavy: 5 });
     // never more than two heavies in one fight: per group, and no two heavy groups within 40 m
     for (const g of new Set(n.map((e) => e.groupId))) expect(n.filter((e) => e.groupId === g && classOfSpawn(e) === 'heavy').length).toBeLessThanOrEqual(2);
     expect(level.checkpoints.filter((c) => !c.shrine).length).toBe(ASCENT_CHECKPOINTS.length); // (+ the resume shrines: src/poc/world/shrines.test.ts)

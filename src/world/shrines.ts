@@ -22,6 +22,9 @@ import { FEET_LIFT } from './metrics';
 export const SHRINE = { fortClear: 15, waterClear: 3, zoneClear: 3, pathMax: 4, sight: 30, reachPlus: 4, ambushPlus: 4, eye: 1.55, chest: 1.2, markerTag: 'resume-shrine' } as const;
 /** Unaware vision range (m) by class (mirrored: NINJA 16, HEAVY 14, BANDIT 18, ARCHER = NINJA's; a seated bandit × 0.6). */
 export const VISION = { ninja: 16, heavy: 14, bandit: 18, archer: 16, phantom: 16, seatedMul: 0.6, boss: 18 } as const;
+/** An open fort's shrine: ≥ 2 m outside its courtyard; no archer within its ALERT vision + 5 m sees it (ARCHER
+ *  .visionRangeAlert 34, mirrored from src/mechanics/shared/tuning.ts). */
+export const OPEN_FORT_SHRINE = { courtClear: 2, archerSight: 34 + 5 } as const;
 
 export interface ChainPt {
   x: number;
@@ -107,8 +110,23 @@ export function detectionReach(e: EnemySpawn): number {
 }
 
 /** Why a shrine at (x, y, z) breaks the rules (null: it does not). `y` = the feet. */
-export function shrineSpotProblem(level: Level, phys: PhysicsWorld, ch: ChainPt[], x: number, y: number, z: number, ignoreZone: (z: Level['zones'][number]) => boolean = () => false): string | null {
+export function shrineSpotProblem(level: Level, phys: PhysicsWorld, ch: ChainPt[], x: number, y: number, z: number, ignoreZone: (z: Level['zones'][number]) => boolean = () => false, openForts: readonly number[] = []): string | null {
+  // INSIDE AN OPEN FORT (A1, the King's ruined fort — the lead's ruling ii: its shrine stands inside the gate, in a
+  // quiet corner): its box and the main-line distance do not apply; instead the stand is ≥ 2 m outside the courtyard
+  // the boss engages in, and NO archer within its alert vision + 5 m has a line of sight to it (a post never sees it)
+  const host = level.forts.find((f) => openForts.includes(f.id) && planD(f.bounds, x, z) <= 0);
+  if (host) {
+    const c = host.courtyard;
+    const out = Math.max(c.min.x - x, x - c.max.x, c.min.z - z, z - c.max.z);
+    if (out < OPEN_FORT_SHRINE.courtClear) return `${out.toFixed(1)} m outside fort ${host.id}'s courtyard (≥ ${OPEN_FORT_SHRINE.courtClear}: the boss engages there)`;
+    for (const e of level.spawns.enemies) {
+      if ((e as { class?: string }).class !== 'archer') continue;
+      const d = Math.hypot(e.pos.x - x, e.pos.z - z);
+      if (d < OPEN_FORT_SHRINE.archerSight && phys.lineOfSight({ x: e.pos.x, y: e.pos.y + SHRINE.eye, z: e.pos.z }, { x, y: y + SHRINE.chest, z })) return `archer ${e.id} sees it from ${d.toFixed(1)} m (its post: none within ${OPEN_FORT_SHRINE.archerSight})`;
+    }
+  }
   for (const f of level.forts) {
+    if (f === host) continue;
     const d = planD(f.bounds, x, z);
     if (d < SHRINE.fortClear) return `${d.toFixed(1)} m from fort ${f.id}'s box (≥ ${SHRINE.fortClear})`;
   }
@@ -122,7 +140,7 @@ export function shrineSpotProblem(level: Level, phys: PhysicsWorld, ch: ChainPt[
     if (d < r) return `${d.toFixed(2)} m from a ${zn.kind} zone (${zn.id}${zn.tag ? ` '${zn.tag}'` : ''}) (≥ ${r})`;
   }
   const c = chainArc(ch, x, z);
-  if (c.d > SHRINE.pathMax) return `${c.d.toFixed(1)} m off the main line (≤ ${SHRINE.pathMax})`;
+  if (!host && c.d > SHRINE.pathMax) return `${c.d.toFixed(1)} m off the main line (≤ ${SHRINE.pathMax})`;
   return enemyReachProblem(level, phys, x, y, z, true);
 }
 
@@ -280,7 +298,32 @@ export function findShrine(level: Level, phys: PhysicsWorld, ch: ChainPt[], name
   return { why: `${name} (arc ${order[0]?.toFixed(0)}…): ${[...whys].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([w, n]) => `${w} ×${n}`).join('; ') || 'no candidate'}` };
 }
 
-/** Candidate arc lengths: the preferred window [a, b] from its middle outward, then the fallback [c, a) backward. */
+/** A shrine at one of `spots` (an open fort's designated quiet corners), in order: the first that keeps every rule
+ *  (`openForts` applied), its marker beside it on free ground, facing the way on at its arc. */
+export function findShrineAt(level: Level, phys: PhysicsWorld, ch: ChainPt[], name: string, spots: readonly { x: number; z: number }[], openForts: readonly number[]): { cp: Omit<Checkpoint, 'id'>; marker: { x: number; y: number; z: number; yaw: number }; s: number } | { why: string } {
+  const whys: string[] = [];
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  for (const q of spots) {
+    const g = stand(phys, q.x, q.z);
+    if (g === null) { whys.push(`(${q.x}, ${q.z}): not a level stand`); continue; }
+    const bad = shrineSpotProblem(level, phys, ch, q.x, g + FEET_LIFT, q.z, CARVABLE, openForts);
+    if (bad) { whys.push(`(${q.x}, ${q.z}): ${bad}`); continue; }
+    const s = chainArc(ch, q.x, q.z).s;
+    const yaw = chainAt(ch, s + 1).yaw;
+    let marker: { x: number; y: number; z: number; yaw: number } | null = null;
+    for (const [dx, dz] of [[1.6, 0], [-1.6, 0], [0, 1.6], [0, -1.6], [2.4, 0], [-2.4, 0]]) {
+      const mx = q.x + dx, mz = q.z + dz, my = phys.terrainHeight(mx, mz);
+      if (phys.waterAt(mx, mz) || Math.abs(my - g) > 1 || !phys.isFree(box3(mx - 0.4, my + 0.05, mz - 0.4, mx + 0.4, my + 2.2, mz + 0.4))) continue;
+      marker = { x: mx, y: my, z: mz, yaw };
+      break;
+    }
+    if (!marker) { whys.push(`(${q.x}, ${q.z}): no free ground beside it for its marker`); continue; }
+    return { cp: { shrine: true, name, yaw: r3(yaw), pos: { x: r3(q.x), y: r3(g + FEET_LIFT), z: r3(q.z) } }, marker, s };
+  }
+  return { why: `${name}: ${whys.join('; ') || 'no spot'}` };
+}
+
+/** Candidate arc lengths (0.25 m apart): the preferred window [a, b] from its middle outward, then the fallback [c, a) backward. */
 export function shrineOrder(a: number, b: number, c: number): number[] {
   const out: number[] = [];
   const mid = (a + b) / 2;
@@ -288,7 +331,7 @@ export function shrineOrder(a: number, b: number, c: number): number[] {
     const s = mid + sg * k * 0.25;
     if (s >= a && s <= b) out.push(s);
   }
-  for (let s = a - 0.5; s >= c; s -= 0.5) out.push(s);
+  for (let s = a - 0.25; s >= c; s -= 0.25) out.push(s); // (0.25 m: a narrow stand — the pond island's — is not stepped over)
   return out;
 }
 
@@ -306,7 +349,7 @@ export const PLAIN_CLEAR = 8; // m: no plain checkpoint this near a shrine
 /** The rules over the level's shrines (the poses' return-pose rule is validateLevel's). `ch` = the main walked line;
  *  `approaches` in route order; `pendingForts`: arenas whose approach shrine is not placed yet — that approach may be
  *  empty, and that arena's own seal may lie between the shrines either side of it; nothing else is exempt. */
-export function shrineProblems(level: Level, phys: PhysicsWorld, ch: ChainPt[], approaches: ShrineApproach[], pendingForts: number[] = []): string[] {
+export function shrineProblems(level: Level, phys: PhysicsWorld, ch: ChainPt[], approaches: ShrineApproach[], pendingForts: number[] = [], openForts: readonly number[] = []): string[] {
   const out: string[] = [];
   const shrines = level.checkpoints.filter((c) => c.shrine);
   const arcs = shrines.map((c) => chainArc(ch, c.pos.x, c.pos.z).s);
@@ -332,7 +375,7 @@ export function shrineProblems(level: Level, phys: PhysicsWorld, ch: ChainPt[], 
       const dy = Math.abs(((c.yaw - p.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
       if (dy > Math.PI / 3) out.push(`${at}: faces ${((dy * 180) / Math.PI).toFixed(0)}° off the way on`);
     }
-    const bad = shrineSpotProblem(level, phys, ch, c.pos.x, c.pos.y, c.pos.z);
+    const bad = shrineSpotProblem(level, phys, ch, c.pos.x, c.pos.y, c.pos.z, undefined, openForts);
     if (bad) out.push(`${at}: ${bad}`);
     if (!level.decor.some((d) => d.kind === 'stoneLantern' && d.tag === SHRINE.markerTag && Math.hypot(d.pos.x - c.pos.x, d.pos.z - c.pos.z) < 4)) out.push(`${at}: no marker ('stoneLantern' '${SHRINE.markerTag}') within 4 m`);
     if (i > 0 && !(arcs[i] > arcs[i - 1])) out.push(`${at}: out of route order (arc ${arcs[i].toFixed(1)} ≤ the previous shrine's ${arcs[i - 1].toFixed(1)})`);
@@ -352,6 +395,8 @@ export function shrineProblems(level: Level, phys: PhysicsWorld, ch: ChainPt[], 
     const allowed = new Set<number>();
     const next = entries.find((e) => e.s > s0);
     if (next) allowed.add(next.fort);
+    // a shrine INSIDE an open fort stands before that fort's own seal (the way on out of it)
+    for (const f of level.forts) if (openForts.includes(f.id) && planD(f.bounds, shrines[i].pos.x, shrines[i].pos.z) <= 0) allowed.add(f.id);
     for (const e of entries) if (pendingForts.includes(e.fort) && e.s > s0 && e.s < s1) allowed.add(e.fort);
     for (const q of seals.filter((q) => q.s > s0 && q.s < s1))
       if (!allowed.has(q.fort)) out.push(`${nm(i)}: fort ${q.fort}'s hard line (arc ${q.s.toFixed(0)}) lies between it and the next shrine (only fort ${[...allowed].join(' / ') || 'none'}'s may)`);
@@ -361,13 +406,13 @@ export function shrineProblems(level: Level, phys: PhysicsWorld, ch: ChainPt[], 
 
 /** Place the shrines `plan` on the level (checkpoints with `shrine: true` + their stone-lantern markers), in order;
  *  returns why any could not be placed. */
-export function addShrines(level: Level, phys: PhysicsWorld, ch: ChainPt[], plan: { name: string; order: number[] }[]): string[] {
+export function addShrines(level: Level, phys: PhysicsWorld, ch: ChainPt[], plan: { name: string; order: number[]; spots?: readonly { x: number; z: number }[] }[], openForts: readonly number[] = []): string[] {
   const misses: string[] = [];
   let id = Math.max(0, ...level.checkpoints.map((c) => c.id)) + 1;
   let did = Math.max(0, ...level.decor.map((d) => d.id)) + 1;
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   for (const p of plan) {
-    const r = findShrine(level, phys, ch, p.name, p.order);
+    const r = p.spots ? findShrineAt(level, phys, ch, p.name, p.spots, openForts) : findShrine(level, phys, ch, p.name, p.order);
     if ('why' in r) {
       misses.push(r.why);
       continue;

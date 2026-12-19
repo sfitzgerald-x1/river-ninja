@@ -343,7 +343,11 @@ export const ASCENT: AscentLayout = {
       // (the wander fades out on the bridge deck: x 16 … 34)
       points: meander('toll-road', TOLL_BASE, 8, [[arcAtX(TOLL_BASE, 37), Infinity]]),
     },
-    { id: 'A1-floor', name: 'through the toll camp', width: 3, points: meander('A1-floor', spline([[16, 6, -145], [8, 6, -144], [2.5, 6, -140], [0.3, 6, -134], [0, 6, -124]]), 5) },
+    { id: 'A1-floor', name: "through the King's ruined fort", width: 3, points: meander('A1-floor', spline([
+      // in at the gatehouse, north along the court's east side and west along its north edge (clear of the bench's
+      // kick block and barricade) to the north breach: held (no wander) — every bend is the court's own
+      [16, 6, -145], [14.32, 6, -144.78], [12.75, 6, -144.13], [11.4, 6, -143.1], [10.37, 6, -141.75], [9.72, 6, -140.18], [9.5, 6, -138.5], [9.5, 6, -136], [9.5, 6, -133.5], [9.28, 6, -131.82], [8.63, 6, -130.25], [7.6, 6, -128.9], [6.25, 6, -127.87], [4.68, 6, -127.22], [3.0, 6, -127.0], [0.5, 6, -127], [-2, 6, -127],
+    ]), 5, [[0, 1000]]) },
     {
       id: 'gate-stairs',
       name: 'the torii-gated stairs',
@@ -351,9 +355,12 @@ export const ASCENT: AscentLayout = {
       stairs: true,
       torii: 6,
       points: [
-        [0, 6, -124],
-        [-20, 6, -118],
-        [-38, 6, -118], // v0.6: ≥ 5 m straight along the stair cut's axis before its foot (the seal stands there)
+        // out through the fort's north breach, along the north ditch's outer berm, round the west ditch onto the stair
+        // cut's axis (the terrain coder's FORT_BLUFF line): ≥ 5.5 m straight on that axis before its foot (the seal)
+        [-2, 6, -127],
+        [-2, 6, -113],
+        [-33, 6, -113],
+        [-38, 6, -119.5],
         [-38, 6, -114],
         [-38, 14, -92],
       ],
@@ -439,8 +446,8 @@ export const ASCENT: AscentLayout = {
       [19.22, 3.4, -106.48], // the A1 cascade (2.6 m, declared: the terrain coder's — the riffle's curved course made kerbs)
       // (the terrain coder's wading reach, 590bc8b: after the A1 riffle the river runs 0.35 m deep along the camp pad's
       // east edge — surface 3.4 under the floor at 6: a 2.6 m bank, no deep water — then down the bamboo valley)
-      [21.5, 3.4, -122], [21.5, 3.4, -140], [19, 3.4, -152], [20, 3.39, -158], // (the A1 wading reach; the bridge at z −145)
-      [32, 3.35, -166], [37, 3.3, -180], [45, 3.25, -193], [54, 3.2, -203],
+      [21.5, 3.4, -122], [21.5, 3.4, -134], [23.3, 3.4, -137.5], [23.3, 3.4, -149], [20.8, 3.4, -152.5], [20, 3.39, -158], // (the A1 wading reach; the bridge at z −145)
+      [29, 3.35, -166], [31.5, 3.3, -180], [45, 3.25, -193], [54, 3.2, -203],
       [62.4, 3.15, -210], // (iii) the ford: the road dips over the paving
       [70, 3.1, -216], [73, 3.05, -228], [72, 3.0, -242], [70, 2.97, -256], [70, 2.94, -266], // +X of the road, outside the glade
       [69, 2.9, -275], [62, 2.8, -282],
@@ -468,9 +475,13 @@ export const ASCENT: AscentLayout = {
     { id: 16, stop: 'spawn', name: 'the road patrol', at: [50, -310], members: ['bandit', 'bandit'] },
     { id: 1, stop: 'camp', name: 'round the fire', at: [52, -262], members: ['bandit', 'bandit', 'bandit', 'bandit'], sit: true },
     { id: 17, stop: 'camp', name: 'the ford ambush', at: [54, -218], members: ['bandit', 'bandit', 'bandit'] },
-    { id: 2, stop: 'A1', name: 'the bridge toll', at: [38, -152], members: ['bandit', 'bandit', 'archer'] },
+    // THE TOLL-ROAD KEEPER (the teaching heavy: the user — "one along the path before fighting her to familiarize the
+    // player"; the lead's ruling iv): one blue heavy ALONE on the reveal's bank clearing, the terrain coder's levelled yard
+    // (KEEPER_YARD_RECT), 51 m of road before the camp's gate — the bridge and the fort over his shoulder
+    { id: 18, stop: 'A1', name: 'the toll-road keeper', at: [45.1, -173.7], members: ['heavy'] },
+    { id: 2, stop: 'A1', name: 'the fort archers', at: [0, -140], members: ['archer', 'archer', 'archer'] },
     { id: 10, stop: 'A1', name: "the Bandit King's henchmen", at: [0, -140], members: ['bandit', 'bandit', 'bandit', 'bandit'], arena: true },
-    { id: 13, stop: 'stairs', name: 'the stair-foot watch', at: [-24, -118], members: ['bandit', 'bandit'] },
+    { id: 13, stop: 'stairs', name: 'the stair-foot watch', at: [-22, -113], members: ['bandit', 'bandit'] },
     { id: 3, stop: 'stairs', name: 'the shrine alley', at: [-38, -85], members: ['bandit', 'bandit', 'bandit'] },
     { id: 4, stop: 'stairs', name: 'the terrace archers', at: [-28, -100], members: ['archer', 'archer'] },
     { id: 11, stop: 'A2', name: "the Empress's guard", at: [-20, 22], members: ['heavy', 'heavy'], arena: true },

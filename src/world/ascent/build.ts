@@ -16,7 +16,7 @@ import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../sites';
 import { loneTallRocks, roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
-import { ARENAS, BOSS_IDS, buildArenas, keepArenas, setClass } from './arenas';
+import { ARENAS, BOSS_IDS, buildArenas, keepArenas, OPEN_FORT_SHRINE_SPOTS, OPEN_FORTS, setClass } from './arenas';
 import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
@@ -689,20 +689,25 @@ const POSTS: Record<number, Post[]> = {
   // round the fire in a ring (r 2.1 m), each on a sitting log, facing it; the ring is open toward the road (east) and
   // toward the spawn's line of sight (south-south-east)
   1: CAMP_SEATS.map(([x, z]) => ({ x, z, yaw: yawTo(CAMP_FIRE.x - x, CAMP_FIRE.z - z), sit: true })),
+  // the keeper faces back down the road, toward the player coming from the ford (the road 20 m back: (54.6, −190.8))
+  18: [{ x: 45.1, z: -173.7, yaw: yawTo(9.5, -17.1) }],
+  // the fort's three archer posts (the user: "more archer positions … because that adds more challenge"): the NE tower's
+  // top (+10), the west wall-walk (+6), the gatehouse's south stub (+7.5) — each looks into the court from its own side
   2: [
-    { x: 37.9, z: -152.3, yaw: Math.PI },
-    { x: 38.6, z: -158.5, yaw: Math.PI, patrol: [[38.6, -158.5], [43.5, -159.5]] },
-    { x: -2.3, z: -142.3, yaw: yawTo(24, -3), onTop: true, watch: [[16.5, -145, 1.2], [20, -145, 1.2], [24, -145, 1.2]] },
+    { x: 10.8, z: -122.9, yaw: yawTo(-10.8, -17.1), onTop: true, watch: [[-2, -122, 1.2], [0, -128, 1.2], [2, -134, 1.2]] }, // at the tower top's south-west corner: the breach and the court's north
+    { x: -22, z: -134, yaw: yawTo(22, -6), onTop: true, watch: [[-4, -134, 1.2], [-5, -128, 1.2], [-3, -138, 1.2]] }, // on the wall-walk's landing: the court's west half
+    { x: 15, z: -148.4, yaw: yawTo(-15, 8.4), onTop: true, watch: [[8, -141, 1.2], [5, -137, 1.2], [10, -135, 1.2]] }, // the court's east half inside the gate
   ],
+  // the King's henchmen: three SITTING round the cook fire at the bench fixture's seats (src/mechanics/bandit/ascent.ts:
+  // 1.9 m out, at k·120° + 0.5 rad), the fourth standing watch over the gatehouse road
   10: [
-    { x: -7, z: -147.5, yaw: Math.PI / 2 },
-    { x: 7.5, z: -147, yaw: -Math.PI / 2 },
-    { x: -18, z: -140.5, yaw: Math.PI / 2 },
-    { x: -0.5, z: -158.5, yaw: 0 },
+    ...[0, 1, 2].map((k) => { const a = (k / 3) * Math.PI * 2 + 0.5; return { x: r3(-2 + Math.sin(a) * 1.9), z: r3(-146 + Math.cos(a) * 1.9), yaw: a + Math.PI, sit: true }; }),
+    { x: 12, z: -131, yaw: yawTo(4, -14) },
   ],
+  // the stair-foot watch, on the north ditch's berm by the gate-stairs path (the fort's north curtain stands where it was)
   13: [
-    { x: -22, z: -116.5, yaw: yawTo(22, -7.5) },
-    { x: -26.5, z: -120, yaw: yawTo(26.5, -4), patrol: [[-26.5, -120], [-14, -121]] },
+    { x: -22, z: -113.3, yaw: yawTo(-16, 0) },
+    { x: -28, z: -113, yaw: Math.PI / 2, patrol: [[-28, -113], [-12, -113]] },
   ],
   3: [
     { x: -38, z: -88.5, yaw: Math.PI },
@@ -1715,7 +1720,8 @@ export function ascentShrineApproaches(level: Level): ShrineApproach[] {
   const glade = chainArc(ch, GLADE.x, GLADE.z).s + GLADE.r;
   const ford = chainArc(ch, CROSSINGS.ford.x, CROSSINGS.ford.z).s - 12; // (the ford ambush's trigger: radius 8 + 4)
   const out: ShrineApproach[] = [{ name: SHRINE_NAMES[0], s0: glade, s1: ford }];
-  forts.forEach((e, i) => out.push({ name: SHRINE_NAMES[i + 1] ?? `Shrine ${i + 2}`, fort: e.f.id, s0: i === 0 ? ford : sealArc(forts[i - 1].f), s1: e.s }));
+  // (an OPEN fort's approach runs on through it to its seal: its shrine stands inside the gate — the lead's ruling ii)
+  forts.forEach((e, i) => out.push({ name: SHRINE_NAMES[i + 1] ?? `Shrine ${i + 2}`, fort: e.f.id, s0: i === 0 ? ford : sealArc(forts[i - 1].f), s1: OPEN_FORTS.includes(e.f.id) && e.f.seal?.length ? sealArc(e.f) : e.s }));
   return out;
 }
 /** RESUME SHRINES (the lead, 18:15 / 18:43; the captain's review): one on each approach — the Sakura shrine at the first
@@ -1729,8 +1735,9 @@ function ascentShrines(level: Level): void {
   const plan = ascentShrineApproaches(level).map((a) => ({
     name: a.name,
     order: (a.fort === undefined ? shrineOrder(a.s0 + 2, a.s0 + 40, a.s0) : shrineOrder(a.s1 - 30, a.s1 - 20, a.s0)).filter((s) => s >= a.s0 && s <= a.s1),
+    spots: a.fort !== undefined && OPEN_FORTS.includes(a.fort) ? OPEN_FORT_SHRINE_SPOTS[a.fort] : undefined,
   }));
-  SHRINE_MISSES.push(...addShrines(level, phys, ch, plan));
+  SHRINE_MISSES.push(...addShrines(level, phys, ch, plan, OPEN_FORTS));
 }
 /** The shrines the last build could not place (and why) — for the tests' messages. */
 export const SHRINE_MISSES: string[] = [];
