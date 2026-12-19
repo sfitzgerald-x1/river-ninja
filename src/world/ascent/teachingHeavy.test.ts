@@ -37,9 +37,8 @@ describe('the teaching heavy', () => {
     expect(teachingHeavyProblems(pair, new PhysicsWorld(pair)).join(' ')).toMatch(/0 lone heavies on leg 1/);
     // 6 m from the camp's gate (on the bridge's far end, east of the gate)
     const near = structuredClone(base);
-    const g = near.forts[0].gate!;
     const hn = heavyOf(near);
-    hn.pos = { x: g.max.x + 6, y: 6, z: (g.min.z + g.max.z) / 2 };
+    hn.pos = { x: 16 + 2 + 6, y: 6, z: -145 }; // (the open fort's way in: the gatehouse passage at x 14 … 18, z −147.5 … −142.5)
     expect(teachingHeavyProblems(near, new PhysicsWorld(near)).join(' ')).toMatch(/m from arena 1's gate \(≥ 24\)/);
   });
 });

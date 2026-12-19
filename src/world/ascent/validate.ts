@@ -382,7 +382,7 @@ export function riverProblems(level: Level): string[] {
 
 /** The paths rounded and meandered: every walked path but the stairs (axis-aligned treads), the shrine alley and the
  *  slot ravine (straight between their walls), the pond's hops and — until the next cut — the thousand gates. */
-export const ROUNDED_PATHS = ['grove', 'toll-road', 'A1-floor', 'A2-floor', 'A3-floor', 'temple-gate', 'A4-floor'];
+export const ROUNDED_PATHS = ['grove', 'toll-road', 'A1-floor', 'A1-court', 'A2-floor', 'A3-floor', 'temple-gate', 'A4-floor'];
 /** ROUNDED, MEANDERING PATHS: at every interior point the heading changes ≤ 15° and the turn radius is ≥ 8 m on roads
  *  (≥ 3.6 m wide) / 5 m on narrower paths; points ≤ 2 m apart on curves (≤ 6 m on straights); and the path actually
  *  meanders about its control spline (lateral deviation: standard deviation ≥ 0.25 m, maximum ≤ 1.6 m). */
@@ -1257,7 +1257,9 @@ export function teachingHeavyProblems(level: Level, phys: PhysicsWorld): string[
   if (solid !== null) say(`solid ${solid} inside his 8 m circle`);
   if (wet) say('water inside his 8 m circle');
   // arena 1's gate (or, a gateless fort, its entrances): ≥ 24 m in plan and ≥ 30 m of road
-  const doors = a1 ? (a1.gate ? [a1.gate] : a1.entrances) : [];
+  // (the OPEN fort has no gate: its way in is the gatehouse passage at the arena's entry, ± 2.5 m)
+  const e1 = arenasOf(level).find((a) => a.fortId === 1)?.entry;
+  const doors = a1 ? (a1.gate ? [a1.gate] : e1 ? [box3(e1[0] - 2, a1.courtyard.min.y, e1[1] - 2.5, e1[0] + 2, a1.courtyard.min.y + 4, e1[1] + 2.5)] : a1.entrances) : [];
   for (const g of doors) {
     const dg = Math.hypot(Math.max(g.min.x - h.pos.x, 0, h.pos.x - g.max.x), Math.max(g.min.z - h.pos.z, 0, h.pos.z - g.max.z));
     if (dg < 24) say(`${dg.toFixed(1)} m from arena 1's gate (≥ 24)`);

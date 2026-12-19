@@ -33,7 +33,7 @@ export interface ChargeLane {
  *  the barracks' west room, inside the east gate: out of every archer post's sight (its walls cut each line), ≥ 2 m
  *  outside the King's court, beyond his seated henchmen's reach (the lead's ruling ii). */
 export const OPEN_FORTS: readonly number[] = [1];
-export const OPEN_FORT_SHRINE_SPOTS: Record<number, readonly { x: number; z: number }[]> = { 1: [{ x: -10.9, z: -159.4 }, { x: -10.7, z: -159.1 }, { x: -10.4, z: -159.4 }] };
+export const OPEN_FORT_SHRINE_SPOTS: Record<number, readonly { x: number; z: number }[]> = { 1: [{ x: -10.4, z: -158.9 }, { x: -10.9, z: -159.2 }, { x: -10, z: -158.6 }] };
 
 /** What each arena declares for its validator (ascent/validate.ts). */
 export interface ArenaInfo {
@@ -256,7 +256,7 @@ export function tollCamp(b: LevelBuilder): Fort {
   st(14.6, -147.5, 16, -146.5, 0.4, 'rubble');
   st(14.6, -143.5, 16, -142.5, 0.35, 'rubble');
   // the vine on the south stub's inner face: the gatehouse post's own way up (a climbable strip, greybox)
-  b.solid(box3(13.7, y, -150.6, 14, y + 7.5, -149.4), 'wood', { tag: 'vine', group: g });
+  b.solid(box3(13.7, y, -150.6, 14, y + 7.5, -149.4), 'wood', { tag: 'vine', group: g, climbable: true });
   // (d) THE EAST BANK: a low jagged stretch on the lip, undermined (stepped +3.5 / +2.5, +2); open to the teeter elsewhere
   st(15, -138, 16.2, -136, 3.5, 'fort-wall');
   st(15, -136, 16.2, -134, 2.5, 'fort-wall');
@@ -264,8 +264,8 @@ export function tollCamp(b: LevelBuilder): Fort {
   // --- the gutted barracks against the south curtain (walls +4.5, no roof; two door gaps ≥ 2.5 m in its north wall)
   st(-12, -160, -11.4, -157.2, 4.5, 'barracks');
   st(8, -160, 8.6, -157.2, 4.5, 'barracks');
-  st(-12, -157.2, 2, -156.6, 4.5, 'barracks');
-  st(5, -157.2, 8.6, -156.6, 4.5, 'barracks'); // its door x 2 … 5 (the west room is the Fort shrine's: no post sees into it)
+  st(-12, -157.2, -2.5, -156.6, 4.5, 'barracks');
+  st(2.5, -157.2, 8.6, -156.6, 4.5, 'barracks'); // its door x −2.5 … 2.5, in line with the stockade's south gap (the spur to the Fort shrine in its west room: no post sees in)
   // --- the wall-run route (the user's "places where wall-running is the obvious move"): the north curtain's inner face
   // between two buttresses (x −17.4 and −8), a straight 9.4 m run line over a 3 m sprint lane, to the BROKEN STAIR at
   // the breach's west lip: its lower flight is gone; the upper landing (+2.5) climbs by +1.2 steps to the wall-walk
@@ -313,9 +313,8 @@ export function tollCamp(b: LevelBuilder): Fort {
   b.decorAt('house', -6.5, -128.5, { yaw: 0.2, scale: 0.8, tag: 'bandit-tent' });
   b.decorAt('banner', 14, -148.5, { yaw: -Math.PI / 2 });
   // the toll bridge (unchanged)
-  // (to x 31: the river runs 1.8 m further east under it now — water x 18.3 … 28.2 — and the far bank stands level with
-  // the deck from x 30; its two pier pairs at x 21 and 26 stand in the stream)
-  bridge(b, { axis: 'x', from: P.x1, to: 31, at: -145, width: 3.2, deckY: y + 0.02, group: 2001, pillarEvery: 5 });
+  // (the river beside the gatehouse: water x 18.3 … ≈ 26 under it; the far bank level with the deck from x 28)
+  bridge(b, { axis: 'x', from: P.x1, to: 29, at: -145, width: 3.2, deckY: y + 0.02, group: 2001, pillarEvery: 4.3 });
   const court = rectXZ(-14, -154, 14, -126);
   const boss = bossSpawn(b, 'banditKing', 1, 4, -134, 0, y);
   const seal = SEALS.A1 ?? null;
@@ -331,7 +330,7 @@ export function tollCamp(b: LevelBuilder): Fort {
     ],
     kickPairs: [],
     entry: [P.x1, -145],
-    exit: [-2, -118],
+    exit: [-2, -127], // (where the road leaves the court for the north breach)
     seal,
     perimeter: line,
     decks,

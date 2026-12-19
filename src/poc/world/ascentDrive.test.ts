@@ -16,7 +16,7 @@ import { ASCENT_ROUTE, buildAscent } from '../../world/ascent';
 import { driveRoute } from './routeDriver';
 import { beyondSeal } from '../../world/ascent/closure';
 /** Each arena's exit on the run (x, z). */
-const A_EXIT: Record<number, [number, number]> = { 1: [0, -124], 2: [-11, 30], 3: [46, 149] };
+const A_EXIT: Record<number, [number, number]> = { 1: [-2, -127], 2: [-11, 30], 3: [46, 149] };
 
 const level = buildAscent(1);
 

@@ -406,7 +406,7 @@ export function pathSurface(p: AscentPath): PathSurface {
   if (p.stairs) return 'stairs';
   return EARTH_PATHS.has(p.id) ? 'earth' : 'stone';
 }
-const EARTH_PATHS = new Set(['grove', 'toll-road', 'A1-floor']);
+const EARTH_PATHS = new Set(['grove', 'toll-road', 'A1-floor', 'fort-shrine', 'A1-court']);
 /** `Level.paths`: the layout's paths in walking order (all of them are the critical path). */
 function levelPaths(): LevelPath[] {
   return ASCENT.paths.map((p) => ({ id: p.id, points: p.points.map(([x, y, z]) => ({ x, y, z })), width: p.width, surface: pathSurface(p), main: true }));
@@ -449,7 +449,7 @@ function pathEdgeRocks(b: LevelBuilder, rng: Rng): number {
     }
     return false;
   };
-  for (const p of ASCENT.paths.filter((q) => pathSurface(q) === 'earth' && q.id !== 'A1-floor')) {
+  for (const p of ASCENT.paths.filter((q) => pathSurface(q) === 'earth' && q.id !== 'A1-floor' && q.id !== 'fort-shrine' && q.id !== 'A1-court')) {
     const pts = p.points;
     for (const side of [-1, 1]) {
       let carry = rng.range(0, 1.5);
@@ -694,7 +694,7 @@ const POSTS: Record<number, Post[]> = {
   // the fort's three archer posts (the user: "more archer positions … because that adds more challenge"): the NE tower's
   // top (+10), the west wall-walk (+6), the gatehouse's south stub (+7.5) — each looks into the court from its own side
   2: [
-    { x: 10.8, z: -122.9, yaw: yawTo(-10.8, -17.1), onTop: true, watch: [[-2, -122, 1.2], [0, -128, 1.2], [2, -134, 1.2]] }, // at the tower top's south-west corner: the breach and the court's north
+    { x: 12.5, z: -121.2, yaw: yawTo(-12.5, -18.8), onTop: true, watch: [[-11, -128, 1.2], [-12, -133, 1.2], [-13, -124.5, 1.2]] }, // 2.5 m in from the tower top's west edge (its own edge hides the near court): the court's far side and the breach's west
     { x: -22, z: -134, yaw: yawTo(22, -6), onTop: true, watch: [[-4, -134, 1.2], [-5, -128, 1.2], [-3, -138, 1.2]] }, // on the wall-walk's landing: the court's west half
     { x: 15, z: -148.4, yaw: yawTo(-15, 8.4), onTop: true, watch: [[8, -141, 1.2], [5, -137, 1.2], [10, -135, 1.2]] }, // the court's east half inside the gate
   ],
@@ -706,8 +706,8 @@ const POSTS: Record<number, Post[]> = {
   ],
   // the stair-foot watch, on the north ditch's berm by the gate-stairs path (the fort's north curtain stands where it was)
   13: [
-    { x: -22, z: -113.3, yaw: yawTo(-16, 0) },
-    { x: -28, z: -113, yaw: Math.PI / 2, patrol: [[-28, -113], [-12, -113]] },
+    { x: -22, z: -110.3, yaw: yawTo(-16, 0) },
+    { x: -28, z: -110, yaw: Math.PI / 2, patrol: [[-28, -110], [-12, -110]] },
   ],
   3: [
     { x: -38, z: -88.5, yaw: Math.PI },
@@ -811,7 +811,7 @@ function ambushScreens(b: LevelBuilder): number {
 export const ASCENT_CHECKPOINTS: [number, number][] = [
   // CP1 on the toll road where the bamboo ends (the reveal), ≈ 4 m past its start
   ((p) => [p[0], p[2]] as [number, number])(ASCENT.paths.find((q) => q.id === 'toll-road')!.points[2]),
-  [-22, -117.6],
+  [-20, -110], // (the gate stairs' foot, on the north ditch's berm beside the fort)
   [-34, -62],
   [-4.9, 46.3],
   [35, 80.95],

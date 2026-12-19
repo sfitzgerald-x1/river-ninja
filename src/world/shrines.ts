@@ -280,9 +280,10 @@ export function findShrine(level: Level, phys: PhysicsWorld, ch: ChainPt[], name
     }
     // the marker: a stone lantern beside the road (≈ 2.6 m off the line), on the ground, on the side with free footing
     let marker: { x: number; y: number; z: number; yaw: number } | null = null;
-    for (const side of [1, -1]) {
-      const mx = p.x + Math.cos(p.yaw) * 2.6 * side;
-      const mz = p.z - Math.sin(p.yaw) * 2.6 * side;
+    // (2.6 m off the line on either side first; then nearer or farther — a narrow island's edge)
+    for (const [side, off] of [[1, 2.6], [-1, 2.6], [1, 2], [-1, 2], [1, 1.6], [-1, 1.6], [1, 3.2], [-1, 3.2]]) {
+      const mx = p.x + Math.cos(p.yaw) * off * side;
+      const mz = p.z - Math.sin(p.yaw) * off * side;
       const my = phys.terrainHeight(mx, mz);
       if (phys.waterAt(mx, mz) || Math.abs(my - g) > 1 || !phys.isFree(box3(mx - 0.4, my + 0.05, mz - 0.4, mx + 0.4, my + 2.2, mz + 0.4))) continue;
       marker = { x: mx, y: my, z: mz, yaw: p.yaw + (side > 0 ? -Math.PI / 2 : Math.PI / 2) };
