@@ -18,6 +18,7 @@ import { fireField } from '../mechanics/shared/fire';
 import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup';
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
+import { atDoor, chapterEnd } from './chapter';
 import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
 import { ShrineBells, restoreBells, type BellPlayer } from './shrines';
@@ -28,6 +29,8 @@ import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
 const stage = createStage();
 const level = components.buildLevel();
+// the end of this build's route, if a later arena stands closed (chapter.ts); read BEFORE a debug start removes bosses
+const chapter = chapterEnd(level);
 const sim = new Sim(level);
 const cam = new ThirdPersonCamera();
 const input = new Input(stage.canvas);
@@ -517,6 +520,8 @@ const loop = new Loop({
     pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
     bells.step(player as BellPlayer, () => sim.context(si, FIXED_DT * scale)); // shrine bells: ability + full restore
     run.step(FIXED_DT * scale);
+    // the chapter's end: every boss before the first closed arena beaten, and the player at its shut door
+    if (chapter && run.running && !run.falling && run.view().bosses >= chapter.fortIndex && atDoor(player.pos, chapter.door)) run.completeChapter();
     stepShrines(); // village shrines: the resume point
     if (run.takeResume()) resumeAfterDeath(si);
     gates.step();

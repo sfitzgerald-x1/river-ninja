@@ -27,13 +27,13 @@ import { chestOf } from '../../mechanics/shared/targeting';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { TrainingDummy } from '../../mechanics/shared/testing/stubs';
 import { KnockdownDummy } from './knockdown';
-import { ARCHER, NINJA } from '../../mechanics/shared/tuning';
+import { ABILITY, ARCHER, NINJA } from '../../mechanics/shared/tuning';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkVfx } from '../../render/vfx';
 import { InkHud } from '../../ui';
 
 /** The controls as the game teaches them (main's key map, captain PR #37). */
-const KEYS_LINE = 'left click: sword (hold: charge; assassinate when prompted) · right click: heavy stroke (after two swipes: the launcher) · E: shuriken · Shift: dodge (hold: sprint) · C / Ctrl: sneak · Q: lock-on · X Berserk (5 s invincible; a press while staggered is dropped and does not lift a knockdown) · R Ink Fire (a bursting fireball, 3 charges) · F Phase (with a direction: a 6 m step; standing still: invisible until you attack) — all unlocked here (?unlock=berserk,fire,phase / none)';
+const KEYS_LINE = `left click: sword (hold: charge; assassinate when prompted) · right click: heavy stroke (after two swipes: the launcher) · E: shuriken · Shift: dodge (hold: sprint) · C / Ctrl: sneak · Q: lock-on · X Berserk (5 s invincible; a press while staggered is dropped and does not lift a knockdown) · R Ink Fire (a bursting fireball, 3 charges) · F Phase (with a direction: a 6 m step; standing still: invisible up to ${ABILITY.phase.invisible} s, until you attack) — all unlocked here (?unlock=berserk,fire,phase / none)`;
 const stage = createStage();
 const level: Level = makeTestLevel();
 /** Drop-attack platforms over the arena (4 m and 8 m), each with a dummy below its edge: T teleports onto them. */

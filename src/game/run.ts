@@ -56,6 +56,17 @@ export function shareText(r: RunResult): string {
   const time = formatRunTime(r.time);
   const deaths = Math.max(0, r.deaths ?? 0);
   const fell = deaths ? ` · ${deathsText(deaths)}` : '';
+  if (r.completed && r.bosses < BOSS_ORDER.length) {
+    // a chapter: the end of the route this build offers (the next arena stands closed)
+    const down = BOSS_ORDER.slice(0, r.bosses).map((b) => mid(BOSS_NAMES[b]));
+    const next = mid(BOSS_NAMES[BOSS_ORDER[r.bosses]]);
+    return [
+      down.length ? `I cut down ${list(down)} and reached the gates of ${next}. 🗡️` : `I reached the gates of ${next}. 🗡️`,
+      '',
+      `${bossBar(r.bosses)} ${r.bosses}/${BOSS_ORDER.length} bosses · ${kills} · ${time}${fell}`,
+      'The rest of the mountain is coming. Can you beat my time?',
+    ].join('\n');
+  }
   if (r.completed)
     return [
       `I climbed the whole valley and cut down all four bosses. The Shogun fell at ${time}. 🗡️`,
@@ -207,6 +218,14 @@ export class RunTracker {
     }
     this.time += dt;
     if (this.winPending) this.end(true);
+  }
+
+  /** The player reached the end of this build's route (the shut door of the first closed arena) having beaten every
+   *  boss before it: the run ends as completed with the bosses it has (a CHAPTER, `bosses` < 4). Ignored during the
+   *  death beat and once the run is over. */
+  completeChapter(): void {
+    if (this.state !== 'running' || this.dying > 0 || this.winPending) return;
+    this.end(true);
   }
 
   get running(): boolean {

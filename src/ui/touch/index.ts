@@ -1,5 +1,6 @@
 import { ABILITY_ORDER, type AbilityView, type CharacterView } from '../../core/contract';
 import { CombatHints, type TouchHud } from './hints';
+import { touchDisplay } from './fullscreen';
 import { ringOffset, throwPips, unavailable } from './abilities';
 import type { Input } from '../../core/input';
 import { abilityButtons, buttons, Gestures, RADIUS, type Button } from './gestures';
@@ -143,6 +144,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   }, { signal, passive: false });
   pause.addEventListener('click', () => gestures.pause(), { signal });
   document.body.append(layer, pause);
+  const updateDisplay = coarse.matches ? touchDisplay(canvas, layer, signal) : undefined;
   let paused = false;
 
   function activate() {
@@ -256,6 +258,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         layer.hidden = !active || hide;
         if (layer.hidden) clearDenied();
       }
+      updateDisplay?.(hud, views);
       if (!active || hide) return;
       for (const update of abilities) update(hud.abilities);
       hints.update(hud, views);
