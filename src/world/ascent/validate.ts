@@ -8,7 +8,7 @@ import { MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { box3, boxContainsXZ, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { validateLevel, type ValidateOptions } from '../validate';
-import { arenasOf, classOfSpawn, FORT_BENCH, FORT_COVER, FORT_OPENINGS, FORT_ROUTES, OPEN_FORTS, type ArenaInfo, type FortWithLeaves } from './arenas';
+import { arenasOf, classOfSpawn, FORT_BENCH, FORT_COVER, FORT_OPENINGS, FORT_ROUTES, KING_HENCHMEN_START, OPEN_FORTS, type ArenaInfo, type FortWithLeaves } from './arenas';
 import { ascentShrineApproaches, GROVES, RELIEF_OF, wetRock } from './build';
 import { ASCENT, legAt, LEGS, PATH_BASE, PATH_FIXED, SPAWN_GATE, stop } from './layout';
 import { inCorridor } from './relief';
@@ -60,6 +60,26 @@ export function fortProblems(level: Level, phys: PhysicsWorld): string[] {
       const hit = level.solids.some((s) => Math.abs(s.box.min.x - b.x0) < 0.02 && Math.abs(s.box.max.x - b.x1) < 0.02 && Math.abs(s.box.min.z - b.z0) < 0.02 && Math.abs(s.box.max.z - b.z1) < 0.02 && Math.abs(s.box.max.y - (y + b.h)) < 0.02);
       if (!hit) out.push(`${at}: the bench's ${b.what} (x ${b.x0}…${b.x1}, z ${b.z0}…${b.z1}, ${b.h} m) is not where his fight was tuned`);
     }
+    // (1b) his courtyard reaches every stockade face of his floor (within 0.05 m): his charge ends IN the wall it is meant
+    // to hit — the stun — not short of it in a plain recovery (the bandit coder's bench: ±14 against the fixture's ±14.4)
+    {
+      const c = f.courtyard;
+      for (const s of level.solids.filter((q) => q.tag === 'palisade')) {
+        const b = s.box;
+        const faces: [string, number, number][] = [];
+        if (b.max.x <= c.min.x + 0.05 && b.max.x >= c.min.x - 1.5 && b.max.z > c.min.z && b.min.z < c.max.z) faces.push(['west', b.max.x, c.min.x]);
+        if (b.min.x >= c.max.x - 0.05 && b.min.x <= c.max.x + 1.5 && b.max.z > c.min.z && b.min.z < c.max.z) faces.push(['east', b.min.x, c.max.x]);
+        if (b.max.z <= c.min.z + 0.05 && b.max.z >= c.min.z - 1.5 && b.max.x > c.min.x && b.min.x < c.max.x) faces.push(['south', b.max.z, c.min.z]);
+        if (b.min.z >= c.max.z - 0.05 && b.min.z <= c.max.z + 1.5 && b.max.x > c.min.x && b.min.x < c.max.x) faces.push(['north', b.min.z, c.max.z]);
+        for (const [side, face, edge] of faces) if (Math.abs(face - edge) > 0.05) out.push(`${at}: the courtyard's ${side} edge stops ${Math.abs(face - edge).toFixed(2)} m short of stockade ${s.id}'s face (≤ 0.05: his charge must reach the wall)`);
+      }
+    }
+    // (1c) his starting henchmen: his tuned number (KING_HENCHMEN_START)
+    {
+      const boss = level.spawns.enemies.find((e) => e.id === f.bossSpawnId);
+      const hench = level.spawns.enemies.filter((e) => e.id !== boss?.id && e.groupId === boss?.groupId);
+      if (hench.length !== KING_HENCHMEN_START) out.push(`${at}: ${hench.length} starting henchmen (his fight is tuned on ${KING_HENCHMEN_START})`);
+    }
     // (2) the ways in: the widest run of lanes a body walks through
     for (const o of FORT_OPENINGS) {
       const across = o.axis === 'x' ? [o.z0, o.z1] : [o.x0, o.x1];
@@ -100,8 +120,12 @@ export function fortProblems(level: Level, phys: PhysicsWorld): string[] {
       const end = R.legs[R.legs.length - 1];
       if (Math.hypot(end[0] - R.post.x, end[1] - R.post.z) > 0.5 || Math.abs(phys.groundHeight(end[0], end[1], y + R.post.top + 2).y - (y + R.post.top)) > 0.1) out.push(`${at}: ${R.name} does not end standing on its post`);
     }
-    // (4) the court's sight lines from the posts (the archers standing on them)
-    const posts = level.spawns.enemies.filter((e) => classOfSpawn(e) === 'archer' && e.pos.x >= f.bounds.min.x && e.pos.x <= f.bounds.max.x && e.pos.z >= f.bounds.min.z && e.pos.z <= f.bounds.max.z);
+    // (4) the court's sight lines from the posts (an archer standing on each: the posts are judged whether or not their
+    // archers spawn — FORT_POST_ARCHERS — and the archers, if any, are three, one on each post)
+    const archers = level.spawns.enemies.filter((e) => classOfSpawn(e) === 'archer' && e.pos.x >= f.bounds.min.x && e.pos.x <= f.bounds.max.x && e.pos.z >= f.bounds.min.z && e.pos.z <= f.bounds.max.z);
+    const stands = FORT_ROUTES.map((R) => R.post).filter((p, i, all) => all.findIndex((q) => Math.hypot(q.x - p.x, q.z - p.z) < 0.5) === i);
+    if (archers.length !== 0 && (archers.length !== stands.length || !stands.every((p) => archers.some((e) => Math.hypot(e.pos.x - p.x, e.pos.z - p.z) < 0.5)))) out.push(`${at}: ${archers.length} archers inside — none, or one on each of the ${stands.length} posts`);
+    const posts = stands.map((p) => ({ pos: { x: p.x, y: y + p.top, z: p.z } }));
     if (posts.length !== 3) out.push(`${at}: ${posts.length} archer posts (3)`);
     else {
       const c = f.courtyard;
