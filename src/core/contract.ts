@@ -650,6 +650,10 @@ export interface CharacterView {
   /** An actor another one summoned (the Shogun master's phantom echoes, the Hollow Ronin's power): the summoner's id.
    *  Renderers draw the echo look. Never fodder: never a kill, never counted by streaks, spill or finishers. */
   summonedBy?: number;
+  /** The Shogun master's two-stage fight (user: "if you clear the first half of the health … you crack his armor and he
+   *  plays more fast and aggressive", and "give him an updated model when the armor break happens"): true from the
+   *  armour-break beat on (stage 2). Renderers draw the cracked-armour model and the shatter. Absent = intact. */
+  armourCracked?: boolean;
   /** When `anim` is an upper-body override over locomotion (e.g. the player's Fire `cast`), the motor's own animation
    *  underneath it, its clock and its progress, so the renderer can keep the legs on the real locomotion (a double jump
    *  or a landing during the cast) instead of latching the state it saw before the override. Absent = no override. */
@@ -761,7 +765,17 @@ export interface HudView {
   /** Charge 0..1 while charging the spin attack. */
   charge: number;
   /** Boss bar when engaged with a shogun, else null. */
-  boss: { name: string; hp: number; maxHp: number; /** which boss (title card, bar styling); absent on legacy shoguns */ id?: BossId } | null;
+  boss: {
+    name: string;
+    /** With `stage`: the CURRENT stage's pool (the Shogun's armour, then his cracked stage). */
+    hp: number;
+    maxHp: number;
+    /** which boss (title card, bar styling); absent on legacy shoguns */
+    id?: BossId;
+    /** Two-stage bosses (the Shogun master): 1 = armoured, 2 = armour cracked. The HUD draws one bar per stage. Absent =
+     *  a single-stage boss. */
+    stage?: 1 | 2;
+  } | null;
   hidden: boolean;
   /** Context prompt e.g. 'Assassinate' when available. */
   prompt: string | null;
