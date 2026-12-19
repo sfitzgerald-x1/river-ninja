@@ -67,6 +67,44 @@ const stone = indexed(new T.IcosahedronGeometry(.5, 0));
 export const naturalRock=(s:Solid)=>s.material==='rock' && s.shape==='cylinder' &&
   s.group!==2003 && (s.tag==='rock' || s.tag==='outcrop');
 
+/** World deliberately laps collision shapes in the kick slots and cliff
+ * runs. Resolve their visible joints once, BEFORE partitioning the batches.
+ * Never move the physical boxes, the wall plane or a slot's highest lip. */
+export function rockJoints(walls:readonly Solid[]) {
+  const fit=new Map<Solid,Solid>();
+  const cuts=walls.filter(cutWall);
+  for(const s of cuts) {
+    const {min,max}=s.box;
+    const axis=max.x-min.x>max.z-min.z?'x':'z';
+    const across=axis==='x'?'z':'x';
+    for(const t of cuts) {
+      const b=t.box, lap=max[axis]-b.min[axis];
+      if(lap<=0 || lap>.051 || min[across]!==b.min[across] || max[across]!==b.max[across]) continue;
+      // Butt against the taller section instead of exposing two different
+      // sets of strata on the same 50 mm strip. Keep both outside corners.
+      const shorter=max.y>b.max.y?t:s;
+      const box=fit.get(shorter)?.box??shorter.box;
+      const end=shorter===t?'min':'max';
+      fit.set(shorter,{...shorter,box:{...box,[end]:{...box[end],[axis]:shorter===t?max[axis]:b.min[axis]}}});
+    }
+  }
+  // A row of touching cylinders can have overlapping horizontal caps.
+  // Seat alternate stones 6 mm lower, preserving each complete footprint.
+  const settled:Solid[]=[];
+  for(const s of walls) if(s.tag==='cliff'&&s.shape==='cylinder') {
+    const {min:a,max:b}=s.box;
+    const diameter=Math.min(b.x-a.x,b.z-a.z);
+    const neighbors=settled.filter(({box:{min:c,max:d}})=>
+      Math.hypot(a.x+b.x-c.x-d.x,a.z+b.z-c.z-d.z)<diameter+Math.min(d.x-c.x,d.z-c.z)+.012);
+    let drop=0;
+    while(neighbors.some(({box:{min,max}})=>Math.abs(b.y-drop-max.y)<.001 || Math.abs(a.y-drop-min.y)<.001)) drop+=.006;
+    const stone=drop ? {...s,box:{min:{...a,y:a.y-drop},max:{...b,y:b.y-drop}}} : s;
+    if(drop) fit.set(s,stone);
+    settled.push(stone);
+  }
+  return fit;
+}
+
 /** Connected discs share one detail allowance, even across batch seams. */
 export function outcrops(walls:readonly Solid[]) {
   const pending=new Set(walls.filter(naturalRock)), groups:Solid[][]=[];
@@ -189,7 +227,8 @@ export class Forms extends TollKit {
     this.recordRoof(start);
     for (let j = 0; j < 5; j++) {
       const k = 1 - .124 * Math.sqrt(j * 3);
-      this.box(j === 0 ? '#263445' : tile, 0, y + (j + .5) * h / 5, 0, w * k, h / 5, d * k);
+      const inset=j===0?.032:0;
+      this.box(j === 0 ? '#263445' : tile, 0, y + (j + .5) * h / 5, 0, w * k-inset, h / 5, d * k-inset);
     }
     this.capBox(ink, 0, y + h, 0, w * .64, .14, d * .32);
     for (const side of [-1, 1]) {
@@ -212,10 +251,10 @@ export class Forms extends TollKit {
       const span = face % 2 ? d : w, z = (face % 2 ? w : d) / 2;
       const bays = span < 7 ? 4 : 6, pitch = span / bays, top = y + h;
       const storey = Math.min(h, 3.55);
-      for (const f of [.07, .24, .64]) this.box(timber, 0, top - f * storey, z, span, .123, .134);
+      for (const f of [.07, .24, .64]) this.box(timber, 0, top - f * storey, z, span-.08, .123, .134);
       for (let i = 0; i <= bays; i++) {
         const x = pitch * (i - bays / 2);
-        this.box(timber, x, y + h / 2, z, .143, h, .148);
+        this.box(timber, x, y + h / 2, z, .143, h-.026, .148);
         if (i === bays) break;
         const door = face % 2 && h < 5 && Math.abs(i + .5 - bays / 2) < 1;
         if (!door && i % 3 === 0) continue;
@@ -223,12 +262,12 @@ export class Forms extends TollKit {
         this.box(ink, cx, top - .437 * storey, z, pitch * .92, .393 * storey, .056);
         this.box(paper, cx, top - .437 * storey, z + .03, pitch * .82, .336 * storey, .024);
         if (door) {
-          this.box(wood, cx, top - .82 * storey, z, pitch * .92, .36 * storey, .07);
+          this.box(wood, cx, top - .82 * storey, z, pitch * .92, .36 * storey-.024, .07);
           this.box('#263442', cx, top - .305 * storey, z + .068, pitch * .95, .21 * storey, .025);
           this.add(stone, ivory, cx, top - .306 * storey, z + .083, .28, .28, .026);
         }
       }
-      if (h > 5) for (const f of [.18, .45, .49]) this.box(ink, 0, y + h * f, z, span, .19, .18);
+      if (h > 5) for (const f of [.18, .45, .49]) this.box(ink, 0, y + h * f, z, span-.08, .19, .18);
     }
     this.yaw = yaw;
   }
@@ -296,8 +335,9 @@ export class Forms extends TollKit {
     // The 3 cm reveal clears the 23 mm pilasters. Don't bias the whole draw,
     // alter the collision box or expand the toll gate's vault clearance.
     const pier = s.tag==='wall-post' && s.group!==101;
-    const reveal = pier ? .03 : 0;
-    const lift = pier ? .018 : 0;
+    // The camp has thinner plank ends with 16 mm recessed backing.
+    const reveal = pier ? .03 : s.tag==='wall-post' ? .022 : 0;
+    const lift = s.tag==='wall-post' ? .018 : 0;
     const w=b.x-a.x+2*reveal, d=b.z-a.z+2*reveal, h=b.y-a.y+2*lift;
     this.origin.set((a.x+b.x)/2,a.y-lift,(a.z+b.z)/2); this.scale = 1; this.yaw = 0;
     // Draw the complete lantern from the shaft. The rim and cap only
@@ -387,7 +427,7 @@ export class Forms extends TollKit {
       for (let j = .5; j < h - cap; j += .65) {
         this.box('#505a65', 0, j, 0, width + .03, .036, depth + .04);
         for (let i = -width / 2 + r.range(.35, 1.4); i < width / 2; i += r.range(1.2, 2.3)) {
-          const seam = Math.min(.62, j - .01);
+          const seam = Math.min(.62, j - .022);
           this.box('#535962', i, j - .01 - seam / 2, 0, .034, seam, depth + .045);
         }
       }
@@ -396,6 +436,13 @@ export class Forms extends TollKit {
       this.box(ink, 0, h - cap, 0, width + (pier ? .14 : 2*end.trim), 2*halfTrim, depth + (pier ? .14 : 2*broad.trim));
       if (cap > .1) for (let x = -width / 2; x < width / 2; x += .32) this.box('#647080', x, h, 0, .1, .085, depth + .15);
     } else {
+      // Short arched-bridge sections meet at the end plane. No wrapping
+      // corner posts through the next course or through the rail above it.
+      if(s.group===2002 && s.tag==='beam') {
+        this.box(wood,0,h*.41,0,w,h*.82,d);
+        this.box(timber,0,h*.91,0,w+.038,h*.18,d);
+        return;
+      }
       const rail = s.tag === 'beam' && Math.min(w, d) <= .2 && Math.max(w, d) > 5;
       const cap = s.tag === 'gate' ? Math.min(.41, h * .25) : rail ? .18 * h : 0;
       const body = h - cap;
@@ -419,15 +466,19 @@ export class Forms extends TollKit {
           this.box(ink, x, h * .95, 0, .20, h * .16, thick + .158);
         }
       } else if (s.tag === 'bridge') {
-        if (w > d) this.yaw = Math.PI / 2;
-        const len = Math.max(w, d), wide = Math.min(w, d);
+        // Each short section of the arched bridge spans the whole path.
+        // Run the boards across it, not lengthwise into the next section.
+        const alongX=s.group!==2002 && w>d;
+        if (alongX) this.yaw = Math.PI / 2;
+        const len = alongX?w:d, wide = alongX?d:w;
         const planks = Math.ceil(len / .32), spacing = len / planks;
         for (let i = 0; i < planks; i++) this.box(r.pick(planking), 0, h, (i + .5) * spacing - len / 2, wide + r.range(.03, .15), .06, spacing * .93);
-        for (const side of [-1, 1]) this.box(ink, side * wide / 2, h - .08, 0, .14, .15, len);
+        for (const side of [-1, 1]) this.box(ink, side * wide / 2, h - .08, 0, .14, .15, len-.024);
       } else {
+        const inset=Math.min(.024,h*.2);
         for (const side of [-1, 1]) for (const end of [-1, 1]) {
-          this.box(timber, side * (w / 2 - .07), h / 2, end * (d / 2 - .07), .18, h, .18);
-          this.box(timber, 0, (side + 1) * (h - .16) * .5 + .08, end * d / 2, w, .15, .09);
+          this.box(timber, side * (w / 2 - .07), h / 2, end * (d / 2 - .07), .18, h-inset, .18);
+          this.box(timber, 0, (side + 1) * (h - .16) * .5 + .08, end * d / 2, w-.04, .15, .09);
         }
         if (s.tag === 'crate') for (const side of [-1, 1]) this.box(timber, 0, h / 2, side * d / 2, Math.hypot(w, h) * .9, .18, .1, Math.atan2(h, w));
       }
@@ -808,7 +859,9 @@ export class Forms extends TollKit {
       for (const post of portalPosts(d, ground)) {
         const { min, max } = post.box;
         if (!posts.some(({ box }) => Math.abs(box.min.x + box.max.x - min.x - max.x) < .01 &&
-          Math.abs(box.min.z + box.max.z - min.z - max.z) < .01 && Math.abs(box.max.y - max.y) < .01)) {
+          Math.abs(box.min.z + box.max.z - min.z - max.z) < .01 &&
+          // Raised portal shafts can extend well above the legacy lintel.
+          box.max.y >= max.y - .01 && box.min.y < max.y)) {
           this.solid({ id: d.id, ...post });
         }
       }
@@ -937,10 +990,10 @@ export class Forms extends TollKit {
       this.origin.set(alongX?edge.x+sign*.17:(min.x+max.x)/2,min.y,
         alongX?(min.z+max.z)/2:edge.z+sign*.17);
       this.box(timber,0,h/2-.12,0,.34,h+.48,depth);
-      this.box(ink,0,h+.14,0,.34,.095,depth+.07);
+      this.box(ink,0,h+.14,0,.32,.095,depth+.07);
       for(const f of [.14,.5,.86]) {
-        this.box(ink,0,h*f,0,.34,.19,depth+.04);
-        this.box('#ca9a65',0,h*f,0,.34,.045,depth+.055);
+        this.box(ink,0,h*f,0,.32,.19,depth+.04);
+        this.box('#ca9a65',0,h*f,0,.30,.045,depth+.055);
       }
     }
   }
@@ -949,7 +1002,9 @@ export class Forms extends TollKit {
   door(width: number, height: number, depth: number) {
     this.origin.set(0, 0, 0); this.yaw = 0; this.scale = 1;
     const n = Math.max(3, Math.round(width / .35)), pitch = width / n;
-    this.box(ink, 0, 0, 0, width, height, depth * .88);
+    // Core and iron straps terminate inside the two stiles. Otherwise
+    // tapering the leaf also tapers three coincident layers at its ends.
+    this.box(ink, 0, 0, 0, width*.856, height, depth * .88);
     for (let i = 0; i < n; i++) {
       const x = (i + .5) * pitch - width / 2;
       this.box(i % 2 ? wood : cedar, x, 0, 0, pitch * .948, height * .997, depth * .92);
@@ -958,7 +1013,7 @@ export class Forms extends TollKit {
           pitch * .26, height * .03, depth * .028);
       }
     }
-    for (const j of [-1, 0, 1]) this.box(ink, 0, j * height * .36, 0, width, height * .069, depth * .974);
+    for (const j of [-1, 0, 1]) this.box(ink, 0, j * height * .36, 0, width*.9, height * .069, depth * .974);
     for (const side of [-1, 1]) this.box(timber, side * width * .464, 0, 0, width * .072, height, depth);
   }
 

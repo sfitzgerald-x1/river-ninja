@@ -7,7 +7,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
 import { WalkingPaths } from './paths';
-import { naturalRock, outcrops } from './forms';
+import { naturalRock, outcrops, rockJoints } from './forms';
 import { escarpments } from './escarpment';
 import { courtWash, undergrowth } from './valley';
 import { Pond, stillWater } from './pond';
@@ -155,8 +155,9 @@ export class InkWorldRenderer implements WorldRenderer {
       batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain,'chips'),true);
     }
     const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
+    const fitted=rockJoints(walls);
     for (const s of walls) if (!upright(s)&&!villageSolid(s)) {
-      batch(s.box.min, f => f.solid(s,terrain));
+      batch(s.box.min, f => f.solid(fitted.get(s)??s,terrain));
       if(s.tag==='ford-paving') {
         const chips=fordShingle(s,level.rivers,paths);
         if(chips.length) batch(s.box.min,f=>f.shingle(chips,terrain),true);
