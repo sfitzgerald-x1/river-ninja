@@ -1568,7 +1568,6 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
   templeHill(tc, info);
   templeGorge(tc, info);
   gorgeRidge(tc, info);
-  templeSummit(tc, info);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('relief-pre-rims', tc);
   containmentRims(tc, info);
   return info;
@@ -4408,6 +4407,8 @@ export function ascentLandforms(info: ReliefInfo, opts: LandformOptions = {}): L
     hook.placeRocks = (b, ctx) => {
       place(b, ctx);
       const nr = dropReachRocks(b, info);
+      // (leg 4's summit behind the hall, raised last: see `applyTempleSummit`)
+      applyTempleSummit(b, info);
       if ((globalThis as any).__ROCKS) (globalThis as any).__ROCKS(nr);
     };
   return hook;
@@ -7617,10 +7618,6 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   if (journeyOf(L)) for (const r of EMPRESS_RIMS.rects) list.push({ kind: 'cliff', name: "the Empress's rim (sheer)", rect: { x0: r.x0 - 2, z0: r.z0 - 2, x1: r.x1 + 2, z1: r.z1 + 2 } });
   // (the Ronin's exit rim on the journey: the cheek west of seal 3's west post, raised to A3's floor + 15 — `roninExitRim`)
   if (info.layout.paths.some((p) => p.id === 'far-deck')) list.push({ kind: 'cliff', name: "the Ronin's exit rim (the cheek west of seal 3)", rect: { x0: A3_EXIT_SEAL.x0 - 4.7, z0: A3_EXIT_SEAL.z0 - 1, x1: A3_EXIT_SEAL.x0, z1: A3_EXIT_SEAL.z1 + 1 } });
-  if (TEMPLE_SUMMIT_ON.on && info.layout.paths.some((p0) => p0.id === 'gorge-far')) {
-    const T = TEMPLE_SUMMIT.summit;
-    list.push({ kind: 'cliff', name: "the temple's summit (sheer flanks)", rect: { x0: T.x0 - 4, z0: T.z0, x1: T.x1 + 4, z1: T.z1 + 2 } });
-  }
   const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Empress's rim|^the Ronin's exit rim/.test(f.name));
   const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
   return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z), ribExempt: (x, z) => inFall(x, z) || onLine(x, z) || inSlotG(x, z) };
@@ -7810,10 +7807,6 @@ export function carveSteps(tc: TerrainComposer, info: ReliefInfo, water: readonl
   const lim = Math.tan((CARVE_FILL_DEG * Math.PI) / 180) * cs;
   const idx = water.map((w) => new RiverIndex(w, 8));
   const pads = info.layout.stops.flatMap((q) => [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])]);
-  // (the temple's summit on the journey stands sheer to the level's north edge: its foot is no pocket — the edge's foot
-  // fill leaves its ring alone)
-  const summitJ = TEMPLE_SUMMIT_ON.on && info.layout.paths.some((p0) => p0.id === 'gorge-far');
-  const inSummitRing = (x: number, z: number) => { const T = TEMPLE_SUMMIT.summit; return x >= T.x0 - 4 && x <= T.x1 + 4 && z >= T.z0 - 4 && z <= T.z1 + 4; };
   const fixed = new Uint8Array(C * R);
   for (let r = 0; r < R; r++)
     for (let c = 0; c < C; c++) {
@@ -7823,7 +7816,7 @@ export function carveSteps(tc: TerrainComposer, info: ReliefInfo, water: readonl
       // (the level edge is a feature for the face rule only: its foot fills like any other — a pocket would stay there)
       const B = info.layout.bounds;
       const nearEdge = Math.min(x - B.x0, B.x1 - x, z - B.z0, B.z1 - z) < 22 && z > (info.tight ? info.tight.gateZ + 8 : -Infinity);
-      if (!tc.inClip(i) || info.pathD[i] < 3 || (!nearEdge && feats.inFeature(x, z)) || (summitJ && inSummitRing(x, z)) || pads.some((p) => x >= p.x0 - 1 && x <= p.x1 + 1 && z >= p.z0 - 1 && z <= p.z1 + 1)) fixed[i] = 1;
+      if (!tc.inClip(i) || info.pathD[i] < 3 || (!nearEdge && feats.inFeature(x, z)) || pads.some((p) => x >= p.x0 - 1 && x <= p.x1 + 1 && z >= p.z0 - 1 && z <= p.z1 + 1)) fixed[i] = 1;
       else if (idx.some((w) => {
         const h = w.sample(x, z);
         return !!h && h.dist <= h.halfWidth + 3;
@@ -8404,7 +8397,6 @@ export function templeGround(tc: TerrainComposer, info: ReliefInfo): void {
   tc.forEachIn(rectXZ(p.x0 - 80, sg > 0 ? back : te.drop.z0 - 2 * cs, p.x1 + 80, sg > 0 ? te.drop.z1 + 2 * cs : back), (i, x, z) => {
     const d = (z - back) * sg;
     if (d < 1) return;
-    if (inTempleSummit(x, z) || inSummitStrip(x, z)) return; // (the journey: the mountain behind the court)
     let cap: number;
     if (d <= lipD) cap = a4.y - 1.2 * Math.min(4, Math.floor((d - 1) / 5) + 1);
     else cap = a4.y - 1.2 * 4 - (d - lipD) * Math.tan((72 * Math.PI) / 180);
@@ -8639,24 +8631,56 @@ export function inTempleSummit(x: number, z: number): boolean {
 export function inSummitStrip(x: number, z: number): boolean {
   return TEMPLE_SUMMIT.strips.some((s0) => x >= s0.x0 - 1e-6 && x <= s0.x1 + 1e-6 && Math.abs(z - s0.z) < 1.01);
 }
-export function templeSummit(tc: TerrainComposer, info: ReliefInfo): number {
+/**
+ * The summit is raised LAST — after every solid main's level places has taken its id (the lead's rule: no solid id may
+ * change): from the landform hook's rock placement (after the trees, before the rounding), the summit's vertices come
+ * UP to its crest and the strips to the court's 78, in the level's own terrain; a rock standing on that ground goes at the
+ * rounding with its pieces (`deferRockDrop`), any other solid there (a tree's trunk) and the decor and zones on it go now,
+ * and the undergrowth planted after keeps off it (`keepOut`). So everything before it is main's, id for id.
+ */
+export function applyTempleSummit(b: LevelBuilder, info: ReliefInfo): number {
   if (!TEMPLE_SUMMIT_ON.on || !info.layout.paths.some((p) => p.id === 'gorge-far')) return 0;
   const T = TEMPLE_SUMMIT.summit;
-  const H = tc.heights;
+  const t = b.terrain;
+  const H = t.heights;
   let n = 0;
-  tc.forEachIn(rectXZ(T.x0, 852, T.x1, T.z1 + 2), (i, x, z) => {
-    if (inSummitStrip(x, z) && Math.abs(z - Math.round(z)) < 1e-6) {
-      H[i] = LEG4_JOURNEY.Y;
-      n++;
-      return;
+  const on = (x: number, z: number) => inTempleSummit(x, z) || inSummitStrip(x, z);
+  for (let r = 0; r < t.rows; r++) {
+    const z = t.originZ + r * t.cellSize;
+    if (z < 852 || z > T.z1 + 2) continue;
+    for (let c = 0; c < t.cols; c++) {
+      const x = t.originX + c * t.cellSize;
+      if (x < T.x0 || x > T.x1) continue;
+      const i = r * t.cols + c;
+      if (inSummitStrip(x, z)) {
+        H[i] = LEG4_JOURNEY.Y;
+        n++;
+      } else if (inTempleSummit(x, z)) {
+        const v = T.crest + T.rise * (valueNoise(x / 9, z / 8, 9401) * 0.5 + 0.5);
+        if (H[i] < v) {
+          H[i] = v;
+          n++;
+        }
+      }
     }
-    if (!inTempleSummit(x, z)) return;
-    const c = T.crest + T.rise * (valueNoise(x / 9, z / 8, 9401) * 0.5 + 0.5);
-    if (H[i] < c) {
-      H[i] = c;
-      n++;
-    }
-  });
+  }
+  const touches = (B: Box3) => [[B.min.x, B.min.z], [B.max.x, B.min.z], [B.min.x, B.max.z], [B.max.x, B.max.z], [(B.min.x + B.max.x) / 2, (B.min.z + B.max.z) / 2]].some(([x, z]) => on(x, z));
+  for (let i = b.solids.length - 1; i >= 0; i--) {
+    const so = b.solids[i];
+    if (!touches(so.box)) continue;
+    if (so.material === 'rock') deferRockDrop(b, so);
+    else b.solids.splice(i, 1);
+  }
+  for (let i = b.decor.length - 1; i >= 0; i--) if (on(b.decor[i].pos.x, b.decor[i].pos.z)) b.decor.splice(i, 1);
+  // (a thicket zone reaching onto it is cut back to its foot — not dropped: its canes south of it stay covered)
+  for (let i = b.zones.length - 1; i >= 0; i--) {
+    const zb = (b.zones[i] as { box?: Box3 }).box;
+    if (!zb || !touches(zb)) continue;
+    const foot = zb.min.x <= 22 ? 865 : 855;
+    if (zb.min.z >= foot - 1) b.zones.splice(i, 1);
+    else zb.max.z = Math.min(zb.max.z, foot - 1);
+  }
+  info.keepOut.push({ x0: T.x0 - 1, z0: 865, x1: 23, z1: T.z1 + 3 }, { x0: 22, z0: 855, x1: T.x1 + 1, z1: T.z1 + 3 });
   return n;
 }
 
@@ -8794,13 +8818,7 @@ export function clearGorgeDecor(b: LevelBuilder, layout: AscentLayout): number {
   const rs = gorgePlaySpace(layout);
   if (!rs.length) return 0;
   let n = 0;
-  // (and nothing on the temple's summit: the map's decor is at its cap — the summit adds none; the lead b505901c)
-  if (TEMPLE_SUMMIT_ON.on)
-    for (let i = b.decor.length - 1; i >= 0; i--)
-      if (inTempleSummit(b.decor[i].pos.x, b.decor[i].pos.z)) {
-        b.decor.splice(i, 1);
-        n++;
-      }
+
   // (leg 4's faces: beyond their bare 1.5 m the planting thins in, not a wall of canes — an item 1.5…6 m off a face
   // stays with a chance rising 0 → 1, by a hash of its place; the lead cd7d6861)
   const faces4 = layout.paths.some((p) => p.id === 'gorge-far') ? templeGorgeFaces().map((f) => f.box) : [];

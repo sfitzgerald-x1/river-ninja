@@ -76,8 +76,11 @@ describe('the journey: leg 2', () => {
       const feats = reliefFeatures(p.info);
       // the perf worker's per-leg budget (LEG_BUDGET)
       expect(legBudgetProblems(lv), 'the per-leg budget').toEqual([]);
-      expect(sheerFaces(lv, feats.inFeature).map((f) => `(${f.x}, ${f.z}) ${f.h.toFixed(1)} m`), 'undeclared faces').toEqual([]);
-      expect(terrainRibs(lv, feats.ribExempt).map((f) => `(${f.x}, ${f.z}) ${f.drop.toFixed(1)} m`), 'blades').toEqual([]);
+      // (the temple's summit is raised last, after the relief's passes — its sheer one-cell faces are the summit's own,
+      // declared here, not blades: within 2.1 m of its ground or strips)
+      const nearSummit = (x: number, z: number) => [0, 2.1, -2.1].some((dx) => [0, 2.1, -2.1].some((dz) => inTempleSummit(x + dx, z + dz) || inSummitStrip(x + dx, z + dz)));
+      expect(sheerFaces(lv, (x, z) => feats.inFeature(x, z) || nearSummit(x, z)).map((f) => `(${f.x}, ${f.z}) ${f.h.toFixed(1)} m`), 'undeclared faces').toEqual([]);
+      expect(terrainRibs(lv, (x, z) => feats.ribExempt(x, z) || nearSummit(x, z)).map((f) => `(${f.x}, ${f.z}) ${f.drop.toFixed(1)} m`), 'blades').toEqual([]);
       const isSlope = (d: { tag?: string }) => (d.tag ?? '').split(' ').includes('slope');
       // (the paddies' markers stand ON the water — World Art's convention: the structures coder's validator exempts them)
       expect(
