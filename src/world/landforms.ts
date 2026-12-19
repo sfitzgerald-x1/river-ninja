@@ -2088,6 +2088,18 @@ export const ROCK_FACE_BURIED = 0.5;
  * a row of overlapping round pieces (diameter its short side, tops equal: walkable as one) along its long axis. Boxes
  * ≤ 0.5 m across, parkour faces (`runnable` / `grab`), seals and non-rock solids are left alone. Returns the counts.
  */
+/**
+ * ROCKS A RULE DROPS AFTER THEY ARE PLACED (the lead's rule: on today's layout no solid that exists on main changes its
+ * id): a rule that removes a landform rock as soon as it is placed records it here instead; `roundRocks` removes it — and
+ * every piece it was split into — after its split, so every id main's level used is used the same way.
+ */
+const PENDING_DROPS = new WeakMap<LevelBuilder, Set<Solid>>();
+export function deferRockDrop(b: LevelBuilder, so: Solid): void {
+  let set = PENDING_DROPS.get(b);
+  if (!set) PENDING_DROPS.set(b, (set = new Set()));
+  set.add(so);
+}
+
 export function roundRocks(b: LevelBuilder): { cylinders: number; split: number; pieces: number; clustered: number; lowered: number; joined: number } {
   let cylinders = 0;
   let split = 0;
@@ -2115,7 +2127,11 @@ export function roundRocks(b: LevelBuilder): { cylinders: number; split: number;
         ? box3(a0, s.box.min.y, s.box.min.z, a0 + short, s.box.max.y, s.box.max.z)
         : box3(s.box.min.x, s.box.min.y, a0, s.box.max.x, s.box.max.y, a0 + short);
     };
-    for (let k = 1; k < n; k++) b.solid(sq(k), 'rock', { tag: s.tag, climbable: s.climbable, shape: 'cylinder' });
+    const drop = PENDING_DROPS.get(b)?.has(s);
+    for (let k = 1; k < n; k++) {
+      const pc = b.solid(sq(k), 'rock', { tag: s.tag, climbable: s.climbable, shape: 'cylinder' });
+      if (drop) deferRockDrop(b, pc);
+    }
     const first = sq(0);
     s.box = first;
     s.shape = 'cylinder';
@@ -2129,6 +2145,20 @@ export function roundRocks(b: LevelBuilder): { cylinders: number; split: number;
     const n = closeRockGaps(b);
     joined += n;
     if (!n) break;
+  }
+  // (the rocks a rule dropped go now, pieces and all, after every id main's level used is used — the cluster and the gap
+  // passes saw them as main did)
+  const pend = PENDING_DROPS.get(b);
+  if (pend?.size) {
+    // (with the rock a cluster made round it after it — a later id touching it: its mates stood for it alone)
+    const firstPend = [...pend];
+    for (const so of b.solids) {
+      if (pend.has(so) || so.material !== 'rock' || PARKOUR_FACE_TAGS.has(so.tag ?? '') || so.tag === 'seal' || so.tag === 'stepping-stone') continue;
+      const B = so.box;
+      if (firstPend.some((q) => so.id > q.id && B.min.x <= q.box.max.x + 0.1 && B.max.x >= q.box.min.x - 0.1 && B.min.z <= q.box.max.z + 0.1 && B.max.z >= q.box.min.z - 0.1)) pend.add(so);
+    }
+    for (let i = b.solids.length - 1; i >= 0; i--) if (pend.has(b.solids[i])) b.solids.splice(i, 1);
+    PENDING_DROPS.delete(b);
   }
   return { cylinders, split, pieces, ...lone, joined };
 }
