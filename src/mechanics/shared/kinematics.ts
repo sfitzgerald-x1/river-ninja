@@ -84,16 +84,16 @@ const EXIT_WALLED = 500; // a wall within the body's width: no way off this way
 const EXIT_WATER = 1000; // into deep water (a class that avoids it)
 const EXIT_KILL = 2000; // into a kill volume
 
-/** A hazard in the column the body's footprint occupies at (x, z), from 0.5 m under the ground there (`gy`) up to its
- *  head: EXIT_KILL in a kill volume, EXIT_WATER in deep water (a zone, or a river deeper than the limit) for a class that
- *  avoids it, else EXIT_SAFE. */
-function exitHazardAt(phys: PhysicsWorld, x: number, z: number, r: number, gy: number, headY: number, avoidWater: boolean): number {
-  EXIT_BOX.min.x = x - r;
-  EXIT_BOX.min.y = gy - 0.5;
-  EXIT_BOX.min.z = z - r;
-  EXIT_BOX.max.x = x + r;
+/** m between the samples of an exit's sweep. Each sample's hazard column is the box swept by the body's FULL footprint
+ *  from the previous sample to this one, so a diagonal move leaves no notch between two axis-aligned samples. */
+const EXIT_SWEEP_STEP = 0.1;
+
+/** A hazard in the column EXIT_BOX (x, z set by the caller) from `yMin` up to `headY`: EXIT_KILL in a kill volume,
+ *  EXIT_WATER in deep water (a zone, or — when `riverFloor` is given — a river at (cx, cz) deeper than the limit whose
+ *  surface is above that floor) for a class that avoids it, else EXIT_SAFE. */
+function exitHazardIn(phys: PhysicsWorld, cx: number, cz: number, yMin: number, headY: number, avoidWater: boolean, riverFloor: number | null): number {
+  EXIT_BOX.min.y = yMin;
   EXIT_BOX.max.y = headY;
-  EXIT_BOX.max.z = z + r;
   let water = false;
   for (const zn of phys.zonesAt(EXIT_BOX, undefined, EXIT_ZONES)) {
     if (zn.kind === 'killVolume') return EXIT_KILL;
@@ -101,8 +101,10 @@ function exitHazardAt(phys: PhysicsWorld, x: number, z: number, r: number, gy: n
   }
   if (avoidWater) {
     if (water) return EXIT_WATER;
-    const w = phys.waterAt(x, z);
-    if (w && w.depth > UNSTANDABLE_EXIT_WATER_DEPTH && w.surfaceY > gy) return EXIT_WATER;
+    if (riverFloor !== null) {
+      const w = phys.waterAt(cx, cz);
+      if (w && w.depth > UNSTANDABLE_EXIT_WATER_DEPTH && w.surfaceY > riverFloor) return EXIT_WATER;
+    }
   }
   return EXIT_SAFE;
 }
@@ -113,33 +115,57 @@ function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: n
   const reach = Math.max(top.max.x - top.min.x, top.max.z - top.min.z) + body.radius + 0.1;
   const ex = body.pos.x + dx * reach;
   const ez = body.pos.z + dz * reach;
-  // CLEAR: the body swept from where it is to the exit point in three samples, standing on whatever walkable ground is
-  // there (a slope rising up to 45° from the top — an uphill path — is walkable; a wall or a steeper rise is not)
   const r = body.radius * 0.96;
-  for (let k = 1; k <= 3; k++) {
-    const t = k / 3;
+  const R = body.radius;
+  const head = body.pos.y + body.height;
+  // THE WHOLE WAY, from the pose it is in to the exit point, in samples EXIT_SWEEP_STEP apart (reviews: a 0.12 m hazard
+  // strip before the end point was crossed; then a small zone beside the start pose was grazed diagonally BEFORE the
+  // first of three coarse samples). At each sample, in order — so that what comes first on the way decides:
+  //  - CLEAR (not at the start pose): the body fits there, standing on whatever walkable ground is there (a slope
+  //    rising up to 45° from the top — an uphill path — is walkable; a wall or a steeper rise is not);
+  //  - SAFE: no kill volume and (for a class that avoids it) no deep water in the column its FULL footprint sweeps
+  //    from the previous sample to this one (at the start pose: the footprint itself). While the footprint still
+  //    overlaps the top it has not started to fall: the column is from the top upward, and a zone under the trunk
+  //    itself is not on the way; once clear of the top, from 0.5 m under the ground up, never reaching back under it.
+  const n = Math.max(3, Math.ceil(reach / EXIT_SWEEP_STEP));
+  let px = body.pos.x;
+  let pz = body.pos.z;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
     const x = body.pos.x + (ex - body.pos.x) * t;
     const z = body.pos.z + (ez - body.pos.z) * t;
     const gy = phys.groundHeight(x, z, body.pos.y + MOVE.stepHeight, EXIT_GROUND).y;
-    if (gy > body.pos.y + MOVE.stepHeight + t * reach) return EXIT_WALLED;
-    const y0 = Math.max(body.pos.y, gy) + MOVE.stepHeight; // (it steps up whatever is lower than that)
-    EXIT_BOX.min.x = x - r;
-    EXIT_BOX.min.y = y0;
-    EXIT_BOX.min.z = z - r;
-    EXIT_BOX.max.x = x + r;
-    EXIT_BOX.max.y = y0 + body.height - 0.04;
-    EXIT_BOX.max.z = z + r;
-    if (!phys.isFree(EXIT_BOX)) return EXIT_WALLED;
-    // SAFE ALONG THE WAY, not only where it ends (review: a 0.12 m kill strip before the end point was crossed): the
-    // samples are a third of the reach apart and the footprint is wider than that, so the swept corridor has no hole.
-    // A wall met earlier on this bearing has already returned — a hazard behind it is not on the way.
-    const hz = exitHazardAt(phys, x, z, r, Math.min(gy, body.pos.y), body.pos.y + body.height, avoidWater);
+    if (i > 0) {
+      if (gy > body.pos.y + MOVE.stepHeight + t * reach) return EXIT_WALLED;
+      const y0 = Math.max(body.pos.y, gy) + MOVE.stepHeight; // (it steps up whatever is lower than that)
+      EXIT_BOX.min.x = x - r;
+      EXIT_BOX.min.y = y0;
+      EXIT_BOX.min.z = z - r;
+      EXIT_BOX.max.x = x + r;
+      EXIT_BOX.max.y = y0 + body.height - 0.04;
+      EXIT_BOX.max.z = z + r;
+      if (!phys.isFree(EXIT_BOX)) return EXIT_WALLED;
+    }
+    EXIT_BOX.min.x = Math.min(px, x) - R;
+    EXIT_BOX.max.x = Math.max(px, x) + R;
+    EXIT_BOX.min.z = Math.min(pz, z) - R;
+    EXIT_BOX.max.z = Math.max(pz, z) + R;
+    const overTop = x + R > top.min.x && x - R < top.max.x && z + R > top.min.z && z - R < top.max.z;
+    if (!overTop) {
+      // clear of the top on at least one side: the swept column must not reach back under that solid
+      if (x - R >= top.max.x) EXIT_BOX.min.x = Math.max(EXIT_BOX.min.x, top.max.x);
+      else if (x + R <= top.min.x) EXIT_BOX.max.x = Math.min(EXIT_BOX.max.x, top.min.x);
+      if (z - R >= top.max.z) EXIT_BOX.min.z = Math.max(EXIT_BOX.min.z, top.max.z);
+      else if (z + R <= top.min.z) EXIT_BOX.max.z = Math.min(EXIT_BOX.max.z, top.min.z);
+    }
+    const floor = Math.min(gy, body.pos.y);
+    const hz = exitHazardIn(phys, x, z, overTop ? body.pos.y - 0.05 : floor - 0.5, head, avoidWater, overTop ? null : floor);
     if (hz !== EXIT_SAFE) return hz;
+    px = x;
+    pz = z;
   }
-  // SAFE FOOTING below the exit point
+  // SAFE FOOTING below the exit point (its hazards were the sweep's last sample)
   const g = phys.groundHeight(ex, ez, body.pos.y, EXIT_GROUND);
-  const hz = exitHazardAt(phys, ex, ez, r, g.y, body.pos.y + body.height, avoidWater);
-  if (hz !== EXIT_SAFE) return hz;
   const drop = body.pos.y - g.y;
   if (drop > maxDrop) return EXIT_TOO_DEEP + drop;
   if (isUnstandableTop(g.solid)) return EXIT_ON_UNSTANDABLE;

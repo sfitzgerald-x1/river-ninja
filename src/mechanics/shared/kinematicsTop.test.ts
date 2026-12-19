@@ -136,6 +136,26 @@ describe('offTrunkTop: a trunk or ward top is never a standing place', () => {
         expect(r.body.pos.z).toBeLessThan(z0);
       }
     });
+  for (const kind of ['killVolume', 'deepWater'] as ZoneKind[]) {
+    it(`a small ${kind} grazing a DIAGONAL exit right beside the start pose, before any coarse sample (review): never entered`, () => {
+      // the reviewer's probe: dead centre, at rest, facing north-east; a 2.5 cm × 2 cm zone just outside the standing
+      // footprint's south-east corner, which the footprint sweeps over in the first 1–5 cm of the way
+      const r = drop(level([stem('trunk')], [zone(kind, box3(0.361, 1.35, -0.315, 0.386, 2.2, -0.295))]), true, { at: { x: 0, y: 0, z: 0 }, opts: { yaw: Math.PI / 4 } });
+      expect(r.inZone).toBe(0);
+      expect(r.groundedOnTop).toBe(0);
+      expect(r.restingOnTop).toBeLessThanOrEqual(30);
+      expect(r.grounded).toBe(true);
+      expect(r.body.pos.y).toBeLessThan(0.05);
+    });
+    it(`a ${kind} directly UNDER the trunk's own footprint is not on the way: it leaves normally and never overlaps it`, () => {
+      const r = drop(level([stem('trunk')], [zone(kind, box3(-0.2, -1, -0.2, 0.2, 1.0, 0.2))]), true, { vel: { x: 0, y: 0, z: 1 } });
+      expect(r.inZone).toBe(0);
+      expect(r.groundedOnTop).toBe(0);
+      expect(r.restingOnTop).toBeLessThanOrEqual(30);
+      expect(r.grounded).toBe(true);
+      expect(r.body.pos.z).toBeGreaterThan(0.5); // on along its own way (north), not turned aside
+    });
+  }
   it('a DROP AHEAD beyond what the class may take (a trunk 0.75 m from a 10 m cliff edge, facing it): it slides off on the plateau', () => {
     const cliff = (_x: number, z: number): number => (z <= 0.75 ? 10 : 0);
     for (const opts of [{ maxDrop: 6, yaw: 0 }, { yaw: 0 }]) {
