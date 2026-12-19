@@ -153,7 +153,7 @@ describe('the journey, leg 3: the real player', () => {
   it("the pit: a faller walks back by the bay and the ramp to the entry deck; from the pit's 46 floor and its deep end no jump reaches the far deck (30 tries each)", T, () => {
     const back = rig(base.level, { x: SLOT_X, z: 444 }, Math.PI);
     const S = LEG3_SLOT;
-    const way: RoutePoint[] = [{ x: SLOT_X, z: 444 }, { x: SLOT_X, z: (S.bay.z0 + S.bay.z1) / 2 }, { x: (S.bay.x0 + S.bay.x1) / 2, z: (S.bay.z0 + S.bay.z1) / 2 }, { x: S.ramp.x1 - 1.5, z: S.ramp.zFoot }, { x: S.ramp.x1 - 1.5, z: S.ramp.zTop - 0.5 }, { x: SLOT_X, z: G.entryDeck.z0 + 1 }];
+    const way: RoutePoint[] = [{ x: SLOT_X, z: 444 }, { x: SLOT_X, z: (S.bay.z0 + S.bay.z1) / 2 }, { x: (S.bay.x0 + S.bay.x1) / 2, z: (S.bay.z0 + S.bay.z1) / 2 }, { x: (S.ramp.x0 + S.ramp.x1) / 2, z: S.ramp.zFoot }, { x: (S.ramp.x0 + S.ramp.x1) / 2, z: S.ramp.zTop - 0.5 }, { x: SLOT_X, z: G.entryDeck.z0 + 1 }];
     const r = driveRoute(back.sim, back.p, way, { legTimeout: 30 });
     console.log(`JOURNEY gorge way back: ${r.legs}/${way.length - 1} legs, failure ${r.failure}, at (${back.p.pos.x.toFixed(1)}, ${back.p.pos.y.toFixed(2)}, ${back.p.pos.z.toFixed(1)})`);
     expect(r.failure).toBeNull();
