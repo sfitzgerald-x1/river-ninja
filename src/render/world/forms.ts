@@ -81,6 +81,13 @@ export function rockJoints(walls:readonly Solid[]) {
   // The Empress perimeter still ends at the opening when the new gate
   // stands over it. Recess the plaster end inside the stone cheek only.
   for(const post of walls) if(post.tag==='gatehouse' && post.material==='stone') {
+    // Plaster continues 12 mm past a return to hide the joint. Where the
+    // adjoining jamb shares its footing, bury just that jamb a little deeper.
+    const {min:a,max:b}=post.box;
+    if(courts.some(({group,tag,box:{min,max}})=>group===post.group && tag==='temple-wall' &&
+      min.y===a.y && (min.x===b.x || max.x===a.x) && min.z<b.z && max.z>a.z)) {
+      fit.set(post,{...post,box:{min:{...a,y:a.y-.018},max:b}});
+    }
     for(const wall of courts) if(wall.group===post.group && boxesOverlap(wall.box,post.box)) {
       const {min,max}=fit.get(wall)?.box??wall.box;
       if(min.x===post.box.min.x && max.x>post.box.max.x)
@@ -1138,8 +1145,9 @@ export class Forms extends TollKit {
         const { min, max } = post.box;
         if (!posts.some(({ box }) => Math.abs(box.min.x + box.max.x - min.x - max.x) < .01 &&
           Math.abs(box.min.z + box.max.z - min.z - max.z) < .01 &&
-          // Raised portal shafts can extend well above the legacy lintel.
-          box.max.y >= max.y - .01 && box.min.y < max.y)) {
+          // On sloped steps a sanmon post can finish below the roof base
+          // (4.90) but still meet the underside of its gold bracket (4.295).
+          box.max.y >= max.y - (post.tag==='temple-gate-post'?.605*d.scale:0) - .01 && box.min.y < max.y)) {
           this.solid({ id: d.id, ...post });
         }
       }

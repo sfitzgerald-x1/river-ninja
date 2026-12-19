@@ -4,6 +4,9 @@ import type { Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { makeTestLevel } from '../../core/testLevel';
 import { Forms, rockJoints } from './forms';
+import { Heightfield, terrainFromFn } from '../../core/terrain';
+import { gardenLight } from './portal';
+import { Hamlet } from './hamlet';
 
 const { solids } = makeTestLevel();
 const tagged = (tag: string) => solids.find(s => s.tag === tag)!;
@@ -24,6 +27,18 @@ describe('collidable ink architecture', () => {
     expect(cuts[1].box).toEqual(box3(4,0,0,8.05,8,3));
   });
 
+  it('separates flush jamb and plaster footings without moving the door or its top',()=>{
+    const jamb:Solid={id:0,material:'stone',tag:'gatehouse',box:box3(37,51.4,488.6,39,64,489.6)};
+    for(const side of [-1,1]) {
+      const wall:Solid={id:1,material:'stone',tag:'temple-wall',box:side<0?
+        box3(30,51.4,489,37,55,489.6):box3(39,51.4,489,46,55,489.6)};
+      const fit=rockJoints([wall,jamb]);
+      expect(fit.get(jamb)?.box).toEqual(box3(37,51.4-.018,488.6,39,64,489.6));
+      expect(fit.has(wall)).toBe(false);
+      expect(jamb.box.min.y).toBe(51.4);
+    }
+  });
+
   it('seats intersecting cliff crowns separately, including a third overlapping disc',()=>{
     const stones:Solid[]=[0,.3,.6,5].map((x,i)=>({id:i,tag:'cliff',material:'rock',shape:'cylinder',
       box:box3(x-1,0,-1,x+1,2,1)}));
@@ -31,6 +46,44 @@ describe('collidable ink architecture', () => {
     const tops=stones.map(s=>(fit.get(s)??s).box.max.y);
     expect(tops).toEqual([2,1.994,1.988,2]);
     expect(stones.map(s=>s.box.max.y)).toEqual([2,2,2,2]);
+  });
+
+  it('uses the downhill sanmon shaft once it reaches the bracket, even below the roof base',()=>{
+    const gate={id:7,kind:'pagoda' as const,tag:'temple-gate',pos:{x:28,y:68,z:719.2},scale:1,yaw:0,seed:7};
+    const post:Solid={id:8,material:'wood',leg:4,shape:'cylinder',tag:'temple-gate-post',
+      box:box3(24.125,67.067,717.775,24.975,72.794,718.625)};
+    const build=(posts:Solid[])=>{
+      const forms=new Forms();forms.decor(gate,undefined,posts);
+      const g=forms.geometry(),p=g.attributes.position;
+      let shaft=0;
+      for(let i=0;i<p.count;i++) if(p.getY(i)<69&&Math.hypot(p.getX(i)-24.55,p.getZ(i)-718.2)<.5) shaft++;
+      g.dispose();return shaft;
+    };
+    expect(build([])).toBeGreaterThan(0);
+    expect(build([post])).toBe(0);
+    post.box.max.y=72;
+    expect(build([post])).toBe(build([]));
+  });
+
+  it('places the garden lantern outside the rotated screen and samples its new footing',()=>{
+    const field=new Heightfield(terrainFromFn(-20,740,1,30,30,x=>68+x*.03));
+    const hall={id:9,kind:'pagoda' as const,leg:4,tag:'landmark',pos:{x:-12,y:68,z:752},yaw:Math.PI/4,scale:1.6,seed:7};
+    const lamp={...hall,id:10,kind:'stoneLantern' as const,tag:'garden',pos:{x:-7,y:68,z:750},yaw:0,scale:1};
+    const {pos}=gardenLight(lamp,[hall],field);
+    expect((pos.x+12-(pos.z-752))/Math.SQRT2).toBeGreaterThan(3.7*hall.scale+.6);
+    expect(pos.y).toBe(field.height(pos.x,pos.z));
+    expect(lamp.pos).toEqual({x:-7,y:68,z:750});
+    expect(gardenLight(lamp,[{...hall,leg:3}],field)).toBe(lamp);
+    const clear={...lamp,pos:{x:2,y:68,z:760.2}};
+    expect(gardenLight(clear,[hall],field)).toBe(clear);
+  });
+
+  it('keeps the porch deck flush and its joists off the shared foundation plane',()=>{
+    const porch=new Hamlet().pattern('porch');
+    porch.computeBoundingBox();
+    expect(porch.boundingBox!.min.y).toBeGreaterThan(0);
+    expect(porch.boundingBox!.max.y).toBeCloseTo(1,6);
+    porch.dispose();
   });
 
   it('keeps the stone pier foot clear of a lower return as well as its own wall',()=>{

@@ -14,7 +14,7 @@ import { courtWash, undergrowth } from './valley';
 import { Pond, stillWater } from './pond';
 import { waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
-import { isPortalPost } from './portal';
+import { gardenLight, isPortalPost } from './portal';
 import { SwingGate } from './gate';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
@@ -178,7 +178,8 @@ export class InkWorldRenderer implements WorldRenderer {
       }, true);
     }
     if(pathMap) for(const stone of paths.stones(level,terrain)) batch(stone.pos,f=>f.decor(stone,terrain),true);
-    for (const d of level.decor) {
+    for (const authored of level.decor) {
+      const d = gardenLight(authored, level.decor, terrain);
       if (bellMarker(d) || villageDecor(d) || (pathMap && d.kind==='rock' && d.tag==='path-edge')) continue;
       if (d.kind==='blossom' && d.scale>=1.65) {
         const stem=walls.find(s=>upright(s) && Math.abs((s.box.min.x+s.box.max.x)/2-d.pos.x)<.002 &&
