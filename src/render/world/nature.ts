@@ -129,7 +129,9 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop) {
   }
   // A few small trees end below head height. Join those boles to their
   // lifted forks with a slim, tapered leader in the existing bark wash.
-  const leader=new T.CylinderGeometry(.32,.48,1,8).translate(0,.5,0);
+  // Bury both ends, especially on the very short grafts. A full-width
+  // cylinder here makes a black collar where the three leaders diverge.
+  const leader=new T.CylinderGeometry(.145,.214,1,8).translate(0,.5,0);
   leader.computeBoundingSphere();
   variants.set('Leader',[{geometry:leader,material:variants.get('CommonTree_1')![0].material}]);
   for (const m of surfaces.keys()) m.dispose();
@@ -205,22 +207,23 @@ export class Forest {
         // Pivot at the graft ring, preserving the anchor for culling and
         // reflections. Two unequal low grafts share the leader's draws.
         const cherry=kind==='blossom', scale=matrix.elements[5];
-        const x=matrix.elements[12],root=matrix.elements[13],z=matrix.elements[14];
+        const x=matrix.elements[12]+stem.elbow.x,root=matrix.elements[13],z=matrix.elements[14]+stem.elbow.z;
         const profile=profiles.get(key)??canopyProfile(kit.variants.get(key)!);
         profiles.set(key,profile);
-        const top=stem.box.max.y;
+        const top=stem.top;
         let join=top;
         for(const side of [0,-1,1]) {
           const rise=side ? (cherry?4.9:5.3)+.47*side : cherry?8:9.1;
           const spread=(cherry?10.7:11.8)*(side ? .68 : 1);
-          const lift=2.34+.16*Math.sin(seed*2.41)+side*.19;
+          const lift=(stem.profile===3 ? 2.15 : 2.34)+.16*Math.sin(seed*2.41)+side*.19;
           const lean=side*(cherry?3.95:3.37);
           // Keep 2.24 m of clearance. Once the spread is nearly halved,
           // allow a longer leader rather than squeezing the cutouts into
           // vertical streaks. Sheer cliffs can still force a smaller tree.
-          let width=1, pivot=lift*scale;
+          const collar=stem.profile ? Math.max(top-root-.10,lift*scale) : lift*scale;
+          let width=1, pivot=collar;
           if(terrain) for(;;width*=.75) {
-            pivot=lift*scale;
+            pivot=collar;
             for(const band of profile) {
               const r=width*scale*(spread*band.radius+Math.abs(lean)*band.lever);
               const high=Math.max(0,uphill(terrain,x,z,r)-root);
@@ -232,7 +235,8 @@ export class Forest {
           graft.elements[4]+=lean*width;
           graft.setPosition(-.405*lean*width,pivot/scale-.405*rise,0);
           const world=matrix.clone().multiply(graft);
-          join=Math.max(join,root+pivot+.13);
+          world.elements[12]+=stem.elbow.x;world.elements[14]+=stem.elbow.z;
+          if(root+pivot>top) join=Math.max(join,root+pivot+.13);
           groups.get(key)!.push({matrix:world,anchor:matrix,stem,scenery,kind});
         }
         if(join>top && kit.variants.has('Leader')) {
@@ -242,9 +246,9 @@ export class Forest {
         }
         continue;
       }
-      if (glade && !scenery) {
-        // The glade bole ends well below the model's natural fork. Register
-        // every brush at the actual cut in the decoded bark, not at y=0.
+      // Pin the great cherries' scaffolds to the visible fork, not to the
+      // short base solid or the much taller model's natural cut.
+      if (kind==='blossom' && height>=8.6*1.65) {
         const parts=kit.variants.get(key)!;
         let cut=Infinity;
         for (const {geometry} of parts) {
@@ -254,40 +258,33 @@ export class Forest {
         const scale=matrix.elements[5], x=matrix.elements[12], z=matrix.elements[14];
         // A high fan, trailing limbs and a fourth spray folded down toward
         // the camp. Shear begins at the joint; all four still share draws.
-        for(const [turn,width,rise,depth,dx,dz] of [
+        const limbs=glade ? [
           [0,13.6,12.4,12.8,-1,1],
           [-1.97,10.8,8.6,9.6,-3.2,-2.9],
           [2.32,11,7.2,10.2,4.5,2.6],
           [.87,8.3,5.4,8.6,2.5,-3.7],
-        ]) {
+        ] : [
+          [0,13.4,(height+matrix.elements[13]-stem.top+.39)/(scale*(1-cut)),13.4,0,0],
+          [1.93,9.2,5.8,8.4,4.18,0],
+          [-1.93,9.2,6.5,8.4,-4.68,0],
+        ];
+        for(const [turn,width,rise,depth,dx,dz] of limbs) {
           const m=matrix.clone().multiply(new T.Matrix4().makeRotationY(turn));
           m.scale(new T.Vector3(width,rise,depth));
           m.elements[4]=dx*scale; m.elements[6]=dz*scale;
-          m.setPosition(x-cut*dx*scale,stem.box.max.y-.39-cut*rise*scale,z-cut*dz*scale);
-          groups.get(key)!.push({matrix:m,anchor:matrix,stem,kind});
+          m.setPosition(x-cut*dx*scale,stem.top-.39-cut*rise*scale,z-cut*dz*scale);
+          groups.get(key)!.push({matrix:m,anchor:matrix,stem,scenery,kind});
         }
         continue;
       }
-      // Short, non-climbable stems end at 45%, not 65%. Stretch the upper
-      // graft down to meet that shoulder while leaving the treetop in place.
-      const reach = (stem.box.max.y - matrix.elements[13]) / height < .55 ? 1.28 : 1;
-      const ancient=kind==='blossom' && height>=8.6*1.65;
-      const spread = ancient ? 13.4 : 8.6;
-      const transform = matrix.clone().scale(new T.Vector3(spread, 8.6 * reach, spread));
+      // The pine kit is cut at ~30%: pulling it down to the new collision
+      // height would put bare branches at chest height. Only the higher-cut
+      // common and twisted hardwoods need the extended graft here.
+      const pine=stem.profile!==0 && (key.startsWith('Pine_') || key.startsWith('GiantPine_'));
+      const reach = !pine && (stem.top - matrix.elements[13]) / height < .55 ? 1.28 : 1;
+      const transform = matrix.clone().scale(new T.Vector3(8.6, 8.6 * reach, 8.6));
       transform.elements[13] -= height * (reach - 1);
       groups.get(key)!.push({ matrix: transform, anchor: matrix, stem, scenery, kind });
-      if(ancient) {
-        // Old cherries fork low. Rotate two smaller scions so the weight
-        // falls on opposite sides, retaining the one physical trunk.
-        for(const side of [-1,1]) {
-          const scion=matrix.clone().multiply(new T.Matrix4().makeRotationY(side*1.93));
-          scion.scale(new T.Vector3(9.2,side>0?5.8:6.5,8.4));
-          const lean = side*.72;
-          scion.elements[4]+=scion.elements[5]*lean;
-          scion.elements[12]-=scion.elements[5]*lean*.42;
-          groups.get(key)!.push({matrix:scion,anchor:matrix,stem,scenery,kind});
-        }
-      }
     }
     if(leaders.length) groups.set('Leader',leaders);
     for (const [key, rows] of groups) {

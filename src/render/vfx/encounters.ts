@@ -791,7 +791,19 @@ export class Encounters {
   /** The enraged King: broad vermilion bristles flaring up and out from beyond his shoulders, behind
    * him, each over a darker ink underlay so it reads against bright ground and sky. A few big strokes,
    * not mist, and none over his head or face, so his red eyes and his tells stay clear. */
-  rage(pos: Vec3, height: number) {
+  /** Whether a rage stroke at `at` (centre) and `reach` (half its length) would cross a weapon: within reach + 0.35 m
+   *  of the blade segment when one is given, or on the weapon side (`clear`, a world direction) during a windup. */
+  private onWeapon(at: T.Vector3, reach: number, center: T.Vector3, blade?: { grip: Vec3; tip: Vec3 } | null, clear?: T.Vector3 | null) {
+    if (clear && (at.x - center.x) * clear.x + (at.z - center.z) * clear.z > 0) return true;
+    if (!blade) return false;
+    const ax = blade.tip.x - blade.grip.x, ay = blade.tip.y - blade.grip.y, az = blade.tip.z - blade.grip.z;
+    const len2 = ax * ax + ay * ay + az * az || 1;
+    const k = unit(((at.x - blade.grip.x) * ax + (at.y - blade.grip.y) * ay + (at.z - blade.grip.z) * az) / len2);
+    const dx = at.x - blade.grip.x - ax * k, dy = at.y - blade.grip.y - ay * k, dz = at.z - blade.grip.z - az * k;
+    return dx * dx + dy * dy + dz * dz < (reach + 0.35) ** 2;
+  }
+  /** `blade` / `clear`: keep every stroke off his sword (the Shogun's borrowed rage); the Bandit King passes neither. */
+  rage(pos: Vec3, height: number, blade?: { grip: Vec3; tip: Vec3 } | null, clear?: T.Vector3 | null) {
     const p = this.center.copy(pos).addScaledVector(this.eye, -0.45);
     p.y += height * 0.6;
     if (this.depth(p) < 0.85) return;
@@ -807,8 +819,26 @@ export class Encounters {
       const out = height * (0.36 + 0.05 * rank) + length * 0.5 * Math.abs(Math.cos(lean));
       this.p.copy(p).addScaledVector(this.right, side * out);
       this.p.y += height * (-0.14 + 0.24 * rank) + length * 0.5 * Math.sin(lean) + 0.03 * height * Math.sin(t * 9 + i);
+      if ((blade || clear) && this.onWeapon(this.p, length * 0.5, p, blade, clear)) continue;
       this.brush(this.p, Stamp.Brush, length * 1.08, width * 1.35, lean, ink, 0.55 * flare);
       this.brush(this.p, Stamp.Brush, length, width, lean, vermilion, 0.95 * flare);
+    }
+  }
+  /** The Shogun's borrowed rage streaming off him: red ink strokes rising from his body and thinning out above his head,
+   *  each on its own cycle, all set behind his silhouette (the body in front hides them) and kept off his sword. */
+  rageStream(pos: Vec3, height: number, blade?: { grip: Vec3; tip: Vec3 } | null, clear?: T.Vector3 | null) {
+    const c = this.center.copy(pos).addScaledVector(this.eye, -0.5);
+    if (this.depth(c) < 0.85) return;
+    const t = this.t;
+    for (let i = 0; i < 10; i++) {
+      const u = (t * (0.7 + 0.13 * ((i * 5) % 4)) + i * 0.317) % 1; // its own climb, 0 at the waist … 1 gone above him
+      const side = ((i * 7) % 10) / 10 * 2 - 1; // spread across his width
+      const length = height * (0.16 + 0.12 * (1 - u)), width = height * 0.05 * (1 - 0.6 * u);
+      this.p.copy(c).addScaledVector(this.right, side * height * 0.24);
+      this.p.y += height * (0.35 + 0.95 * u) + 0.04 * height * Math.sin(t * 5 + i);
+      if (this.onWeapon(this.p, length * 0.5, c, blade, clear)) continue;
+      const fade = unit(5 * u) * (1 - u);
+      this.brush(this.p, Stamp.Brush, length, width, Math.PI / 2 + 0.12 * side, vermilion, 0.9 * fade);
     }
   }
   /** The Empress's release: a short flame-ink flick from her palm to where her bolts actually start, drawn out

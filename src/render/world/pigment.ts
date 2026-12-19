@@ -5,6 +5,7 @@ import { mouthWash, type confluence } from './confluence';
 import type { Crossing } from './toll';
 import { capContact, crestWash, feeds, receives } from './falls';
 import { caneCurve } from './bamboo';
+import { TRUNK_COLUMN_HEIGHT } from '../../world/trunks';
 import { snowBand, snowGLSL } from './snow';
 import { inkUniforms, inkWash } from '../ink/material';
 import { withNib } from '../ink/nib';
@@ -121,6 +122,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       #endif
       #ifdef USE_INSTANCING
         ${caneCurve}
+        #if defined(USE_INSTANCING_COLOR) && defined(USE_COLOR_ALPHA)
+          attribute vec3 straight;
+          attribute vec4 forks;
+        #endif
       #endif
       void main(){
         vec4 local=vec4(position,1.);
@@ -135,6 +140,15 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             if (color.a*255.>6.5 && color.a*255.<7.5) local.xyz = caneCurve();
             if (color.a*255.>5.5 && color.a*255.<7.5) tint.b=fract(tint.b+dot(instanceMatrix[3].xz,vec2(.212,.351)));
             #ifdef USE_INSTANCING_COLOR
+              if(color.a*255.>5.5 && color.a*255.<6.5 && instanceColor.g!=0.) {
+                float shape=instanceColor.g;
+                vec2 stroke=shape<1.5 ? straight.xy : shape<2.5 ? forks.xy : forks.zw;
+                local.xz=stroke;
+                if(position.y>0. && position.y<=1.) {
+                  float soil=instanceColor.b, height=instanceMatrix[1].y;
+                  local.y=straight.z>=0. ? soil+straight.z/height : mix(soil+${TRUNK_COLUMN_HEIGHT.toFixed(3)}/height,1.,-straight.z);
+                }
+              }
               if(instanceColor.r>=1. && instanceColor.r<3.) tint.b=.99*position.y;
               tint.b+=instanceColor.r;
             #endif
@@ -697,7 +711,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
                 paperInk=mix(paperInk,vec3(.09,.146,.052)*fluting,smoothstep(.53,.82,scar.g+.21*grain));
               } else if(tint.b>=1.) {
                 // Follow the twist of the hardwood with long, split strokes.
-                float flute=split+.19*sin(2.63*p.y+phase)+.064*scar.g;
+                float flute=split+.095*sin(2.13*p.y+.28*phase)+.092*scar.g;
                 vec2 fibre=texture2D(inkMap,vec2(.092*p.y,flute*1.79)).rg;
                 vec3 bark=tint.b>=2. ? vec3(.135,.071,.057) : vec3(.114,.078,.042);
                 paperInk=mix(paperInk,bark,.44)*(.24+1.25*smoothstep(.31,.7,fibre.g));

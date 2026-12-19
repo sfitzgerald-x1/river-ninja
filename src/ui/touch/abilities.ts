@@ -1,11 +1,12 @@
 import type { AbilityView } from '../../core/contract';
 
-// A refill timer can be running while there are still casts left. At half a
-// Phase, let mechanics decide whether the current move permits a teleport.
 export function unavailable(a: AbilityView): boolean {
+  // Only stationary vanish costs a charge. Forward every unlocked Phase press,
+  // even during vanish, so combat can read the stick on the press tick.
+  if (a.id === 'phase') return !a.unlocked;
   if ((a.active ?? 0) > 0) return true;
   if (a.charges === undefined) return a.cooldown > 0;
-  return a.charges < (a.id === 'phase' ? 0.5 : 1);
+  return a.charges < 1;
 }
 
 /** Gold: available Phase energy, or cooldown progress. White: effect time left. */

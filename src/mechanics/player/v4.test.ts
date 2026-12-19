@@ -12,12 +12,15 @@ import { MOVE } from '../shared/tuning';
 import { jumpOnto, rig, type InputSpec, type Rig, onTop, reach } from './testkit';
 
 const DT = FIXED_DT;
+// NOTREE (user: "trees are scenery you collide with at the base"): a 'trunk' is collision only now — the climbable
+// columns here (B1 / B2: narrow climbable faces, corner contacts) are PILLARS; the non-climbable bamboo clump (S1) stays
+// a 'trunk'.
 const trunkAt = (id: number, x: number, z: number, w: number, h: number, climbable = true): Solid => ({
   id,
   box: box3(x - w / 2, 0, z - w / 2, x + w / 2, h, z + w / 2),
   material: 'wood',
   climbable,
-  tag: 'trunk',
+  tag: climbable ? 'pillar' : 'trunk',
 });
 /** Flat ground and nothing else but `solids`. */
 const flat = (solids: Solid[]) => (l: Level) => {

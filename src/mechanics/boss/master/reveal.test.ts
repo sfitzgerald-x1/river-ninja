@@ -82,10 +82,8 @@ function portalReveal(path:'hit'|'attack'|'expiry'){
 test('the boss reviewer\'s portal reveal, voluntary (an attack press) and natural expiry: on the REVEAL tick the bodies are already apart (gap ≥ the combined radii)',()=>{
  for(const path of ['attack','expiry'] as const){const r=portalReveal(path);expect(r.gap,path).toBeGreaterThanOrEqual(r.need-1e-3);}
 });
-// KNOWN GAP (the player's side): a reveal caused by HIS hit happens inside his update, after the player's step — the motor's
-// same-step resolution (d6528a3) does not see it; the bodies overlap for one tick (0.4825 m against 0.9125 m). This test
-// fails today by design: when the motor resolves a hit-reveal in the same step it starts passing — make it a plain test then.
-test.fails('the boss reviewer\'s portal reveal by HIS HIT: on the reveal tick the bodies are already apart (known gap — player side)',()=>{
+// (a reveal caused by HIS hit is resolved by the motor in the same step too: e58f072)
+test('the boss reviewer\'s portal reveal by HIS HIT: on the reveal tick the bodies are already apart',()=>{
  const r=portalReveal('hit');expect(r.gap).toBeGreaterThanOrEqual(r.need-1e-3);
 });
 test('the boss reviewer\'s live repro: walking into his committed portal while hidden and pressing attack — the gap ON the reveal tick is ≥ 0.9125 m in every trial',()=>{
