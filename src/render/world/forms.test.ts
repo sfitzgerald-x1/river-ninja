@@ -15,6 +15,27 @@ function meshFor(s: Solid) {
 }
 
 describe('collidable ink architecture', () => {
+  it('keeps every Ronin stepping surface and roll face flush, including chipped joints and iron bindings',()=>{
+    const boxes:[string,number,number,number][]=[['ronin-terrace',4,1.8,7],['ronin-terrace',7,1.4,1.6],
+      ['ronin-stair',2.8,1.8,.6],['ronin-stair',.6,1,1.6],['ronin-rock',1.4,3,1.4],['ronin-rock',1.6,3,1.4],
+      ['plinth',7,1.2,12],['torii-beam',4,2.6,.8]];
+    for(const [tag,w,h,d] of boxes) {
+      const box=box3(36,45.4,427,36+w,45.4+h,427+d);
+      const mesh=meshFor({id:17,tag,group:103,material:'stone',box});
+      const ray=new T.Raycaster();
+      for(const [axis,u,v] of [['y','x','z'],['x','y','z'],['z','x','y']] as const) {
+        for(const sign of axis==='y'?[1]:[-1,1]) for(const a of [.01,.33,.71,.99]) for(const b of [.015,.65,.985]) {
+          ray.ray.origin[axis]=(sign>0?box.max:box.min)[axis]+sign*.2;
+          ray.ray.origin[u]=T.MathUtils.lerp(box.min[u],box.max[u],a);
+          ray.ray.origin[v]=T.MathUtils.lerp(box.min[v],box.max[v],b);
+          ray.ray.direction.setScalar(0);ray.ray.direction[axis]=-sign;
+          expect(ray.intersectObject(mesh,false)[0]?.distance,tag).toBeCloseTo(.2,4);
+        }
+      }
+      mesh.geometry.dispose();
+    }
+  });
+
   it('butts both ends of a low slot segment to its higher neighbors without moving collision',()=>{
     const cuts:Solid[]=[9,8,10].map((h,i)=>({id:i,tag:'runnable',material:'rock',group:9101,
       box:box3(i*4,0,0,i*4+4.05,h,3)}));

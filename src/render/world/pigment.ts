@@ -429,7 +429,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           if(finish<-.5) {
             // Tilted mineral bands across the bank, not vertical streaks
             // around each cylinder. Lift the dry nib at the pale crown.
-            float wash=tint.g+.22*pool+.27*grain;
+            float wash=(finish< -4.5?.08+.6*tint.b:tint.g)+.22*pool+.27*grain;
             float crown=smoothstep(.27,.64,wash+.12*facing);
             float cheek=smoothstep(.18,.77,max(facing,N.y)+.32*pool+.21*grain);
             float bed=.84*p.y+.37*p.x-.41*p.z+.29*abs(fract(.8*across)-.5)+.32*pool+.07*grain;
@@ -478,6 +478,15 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               float rim=1.-smoothstep(.003,.012+width,abs(fault-.018));
               paperInk+=vec3(.27,.24,.19)*rim;
               paperInk*=1.-.985*core;
+            }
+            // The shrine's paired chalk strokes sit in the rock face, flush
+            // even around the edge of the walkable crown. G runs across it.
+            if(finish< -4.5 && abs(N.y)<.5) {
+              float u=tint.g-.49, v=tint.b+.019*u+.012*grain+.011*(patina.r-.5);
+              float grip=min(abs(v-.865)+.16*max(0.,abs(u-.06)-.24),
+                             abs(v-.722)+.19*max(0.,abs(u+.11)-.14));
+              float trace=1.-smoothstep(.005,.021,grip+.011*(patina.b-.5));
+              paperInk=mix(paperInk,vec3(.98,.89,.63),trace*clamp(.89+grain+.39*pool,.25,1.));
             }
             nib=mix(.89,.06+.38*split,smoothstep(.12,.4,wash+.36*(patina.g-.5)));
           } else if(finish>.5 && finish<1.5) {

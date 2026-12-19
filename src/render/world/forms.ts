@@ -5,6 +5,7 @@ import { WalkingPaths } from './paths';
 import { boxesOverlap, Rng, type Box3 } from '../../core/math';
 import { boulder, cutRock, forestRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
+import { ruinStone } from './ruin';
 import { boards, TollKit } from './toll';
 import { portalPosts } from './portal';
 import { scarpRock, type Scarp } from './escarpment';
@@ -44,6 +45,8 @@ const cutWall = (s:Solid) => s.group===9101 && s.tag==='runnable' && s.material=
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
 const finishes = new Map([[forestBank, 34], [weatheredBank, 33], [bankStone, 32], [cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of [...planking,...boards]) finishes.set(color, 8);
+const shrineRock='#89939b';
+finishes.set(shrineRock,36);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
  * duplicating box corners for hard normals. These immutable templates never reach the GPU. */
@@ -406,6 +409,43 @@ export class Forms extends TollKit {
     }
     this.plasterRun=false;
     if (built) return;
+    if(s.group===103 && s.material==='stone') {
+      if(s.tag==='ronin-terrace'||s.tag==='ronin-stair'||s.tag==='plinth') {
+        const g=ruinStone(s,w,h,d);
+        this.add(g,'#626962',0,0,0,1,1,1);g.dispose();
+        return;
+      }
+      if(s.tag==='ronin-rock') {
+        // A split standing stone with two pale, worn handholds. Carry the
+        // fracture over the square landing; no floating chalk or extra ledge.
+        const g=new T.BoxGeometry(w,h,d),p=g.attributes.position,paint=[];
+        // Both feet are buried. The western stone shares a foundation with
+        // the plinth; do not draw a second underside in that plane.
+        const index=g.getIndex()!;
+        g.setIndex(Array.from(index.array).filter(i=>g.attributes.normal.getY(i)>-.5));
+        for(let i=0;i<p.count;i++) {
+          const x=p.getX(i)/w,z=p.getZ(i)/d,y=p.getY(i)/h+.5;
+          const side=g.attributes.normal.getX(i)!==0;
+          paint.push(.5+.62*x+.33*z,.5+(side?z:x),y);
+        }
+        g.setAttribute('patina',new T.Float32BufferAttribute(paint,3));
+        this.add(g,shrineRock,0,h/2,0,1,1,1);g.dispose();
+        return;
+      }
+      if(s.tag==='torii-beam') {
+        // Fallen crossbar: split lacquer, iron clamps, a worn gilt edge.
+        // Each band owns a slice, including the walkable top.
+        const rise=Math.min(.72,h*.48),base=h-rise;
+        this.box('#465050',0,base*.5,0,w,base,d);
+        this.box(ink,0,base+.04,0,w,.08,d);
+        const bands:[number,string][]=[[0,ink],[.04,cedar],[.17,ink],[.18,'#c59454'],[.19,ink],[.215,cedar],[.785,ink],[.81,'#c59454'],[.82,ink],[.83,cedar],[.96,ink]];
+        for(const [i,[a,c]] of bands.entries()) {
+          const b=bands[i+1]?.[0]??1;
+          this.box(c,(a+b-1)*w/2,h-(rise-.08)/2,0,(b-a)*w,rise-.08,d);
+        }
+        return;
+      }
+    }
     // Only shallow river treads have room for a flared, submerged apron.
     // Deep landings and narrow slots keep the vertical contact profile.
     const ford=s.leg===2 && w<=1.25 && d<=1.25 && h>.38 && h<1.7;
