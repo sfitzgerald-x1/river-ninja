@@ -16,9 +16,10 @@ const PIN: Record<number, { terrain: string; rivers: string }> = {
   2: { terrain: 'e1d7d5', rivers: 'd4376313' },
   3: { terrain: '144dc4df', rivers: 'd4376313' },
   7: { terrain: 'df35f31d', rivers: 'd4376313' },
-  42: { terrain: '19931e18', rivers: 'd4376313' },
+  42: { terrain: '4f4954cc', rivers: 'd4376313' },
 };
 
+// (seed 42's terrain on the skeleton head: the lead's two ruled A3 line cells, (46444) 54.00 → 54.20 and (47061) 45.75 → 45.95)
 describe("today's layout, as on main", () => {
   for (const seed of [1, 2, 3, 7, 42])
     it(`seed ${seed}: terrain and rivers unchanged`, () => {
