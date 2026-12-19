@@ -12,6 +12,7 @@ import { TEMPLE_GATE, toriiScale } from '../ascent/kit';
 import { LEG4_JOURNEY, KIT_PHASE } from '../relief';
 import { LEG4_ROAD } from '../relief.draft';
 import { Parts, fallenSpan } from './kit';
+import { chainArc, chainAt, chainOf } from '../shrines';
 import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
 import type { JourneyCtx, LegStructures } from './types';
 
@@ -22,8 +23,11 @@ const GJ = J.gorge;
 
 export const LEG4 = {
   groupBase: 260,
-  /** L1 — the bamboo clearing: two phantoms in its north half, the archer on a 2.6 m hunter's blind north of it */
-  L1: { ground: [4, 600] as XZ, phantoms: [[0.5, 603.5], [8, 603.5]] as XZ[], blind: { x0: 7.6, z0: 607.4, x1: 9.8, z1: 609.6, h: 2.6 } },
+  /** THE ASSASSIN FOREST (the user; the lead's plan): ambushes of phantoms on the snow road — sizes in road order; the first
+   *  trigger ≥ `firstAt` m of road; member spans ≥ `spacing` m apart; hides `along` m past the trigger, `lateral` m off the
+   *  road's line (tried in order), ≥ radius + 6 m from the trigger; every hide and trigger ≥ `shrineClear` from the Village
+   *  shrine; `narrow`: the two stretches (road arcs) where the canes come to the road's edge */
+  forest: { sizes: [3, 3, 2], firstAt: 2, spacing: 25.5, along: [1.2, 1.8, 2.4], lateral: [10.5, 13.5, 11.5, 15], radius: 4, shrineClear: 30.5, fightGrade: 0.167, narrow: [[14, 22], [40, 48]] as [number, number][] },
   /** L2 — the climb's landing (the last fight before the gorge) */
   L2: { ground: [24, 700] as XZ, heavy: [24, 703] as XZ, phantom: [20.5, 697.5] as XZ, blade: [27.5, 697.5] as XZ },
   /** THE WATCHTOWER (the lead's ruling: a normal tower moved out of every ground's Phase reach — the terrain coder's spot
@@ -125,29 +129,124 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
       acc = (acc + L) % 25;
     }
   }
+  // THE ASSASSIN FOREST (the user, 2026-12-19: "a snowy bamboo forrest before you reach the Shogun, full of enemy assassins
+  // that are hiding and ready to attack"; the lead's plan, commit 1 on today's road): the snow road from the great stair's
+  // top to the brook made a forest — canes wall to wall on both verges (narrowing to the road's edge in two stretches),
+  // thicket zones over every grove (they hide the player too), the clearing kept — and THREE AMBUSHES of phantoms (3 + 3 +
+  // 2), each its own group hidden deep in the bamboo beside the road (`EnemySpawn.ambush`: the boss coder's phantom ambush),
+  // sprung from a road trigger, their member spans ≥ 25 m of road apart, every hide and trigger ≥ 32 m from the Village
+  // shrine. They replace L1 (the blind and its archer).
   {
-    // L1: the hunter's blind (a 2.6 m platform north of the clearing, off the road), its archer facing the road in; two
-    // phantoms in the clearing's north half (standing: seen from the road ≥ 1.0 s before they can strike)
-    const B = LEG4.L1.blind;
-    const g = P.range(B.x0, B.z0, B.x1, B.z1);
-    const top = Math.round((g.max + B.h) * 1000) / 1000;
-    P.solid(box3(B.x0, g.min - 0.6, B.z0, B.x1, top, B.z1), 'wood', { tag: 'hunter-blind', key: 'blind' });
-    const bx = (B.x0 + B.x1) / 2;
-    const bz = (B.z0 + B.z1) / 2;
-    fightGround(P, 'L1', LEG4.L1.ground);
-    P.out.squads.push({
-      key: 'L1',
-      members: [
-        { kind: 'ninja', class: 'archer', pos: { x: bx, y: top, z: bz }, yaw: Math.PI, watch: [feet(th, 5, 592), feet(th, 12, 578)] },
-        ...LEG4.L1.phantoms.map(([x, z]) => ({ kind: 'ninja' as const, class: 'phantom' as const, pos: feet(th, x, z), yaw: Math.PI })),
-      ],
-    });
-    // the way up to the blind archer: from its east side, a jump up onto the 2.6 m deck
-    P.out.routes.push({ kind: 'flank', start: { x: B.x1 + 1.2, y: th(B.x1 + 1.2, bz), z: bz }, end: { x: bx, y: top, z: bz }, moves: [{ move: 'mantle', at: { x: B.x1, y: top, z: bz }, solidKey: 'blind' }], par: 2 });
-    // fallen-cane cover on the clearing's west edge (the stealth line to the blind's back)
-    const gz = { x0: -2.5, z0: 595, x1: -0.5, z1: 610 };
-    const gg = P.range(gz.x0, gz.z0, gz.x1, gz.z1);
-    P.out.zones.push({ kind: 'grass', box: box3(gz.x0, gg.min - 0.05, gz.z0, gz.x1, gg.max + 1.2, gz.z1), tag: 'bamboo-cover' });
+    const sr = pts('snow-road');
+    const ch = chainOf(road);
+    const snowEnd = chainArc(ch, sr[sr.length - 1].x, sr[sr.length - 1].z).s;
+    const SH = LEG4.shrines.village;
+    const CL = J.clearing;
+    const F = LEG4.forest;
+    const lat = (yaw: number) => ({ x: Math.cos(yaw), z: -Math.sin(yaw) });
+    const flat = (x: number, z: number, tol: number) => Math.max(...[[0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]].map(([dx, dz]) => Math.abs(th(x + dx, z + dz) - th(x, z)))) <= tol;
+    const dry = (x: number, z: number) => !phys.waterAt(x, z);
+    const fights: { x: number; z: number }[] = [];
+    let s: number = F.firstAt;
+    let hidesEnd = -Infinity;
+    for (const [k, size] of F.sizes.entries()) {
+      // the trigger: the first arc ≥ s whose hides all fit (walkable, dry, ≥ shrineClear from the shrine, ≥ r + 6 from the trigger,
+      // ahead of it on the road) and whose span starts ≥ spacing past the last
+      let placed: { at: Vec3; hides: { x: number; z: number; yaw: number }[]; fight: { x: number; z: number } } | null = null;
+      for (let t = Math.max(s, hidesEnd + F.spacing - F.along[0]); t <= snowEnd - 2 && !placed; t += 0.5) {
+        const a = chainAt(ch, t);
+        if (Math.hypot(a.x - SH.x, a.z - SH.z) < F.shrineClear || !dry(a.x, a.z)) continue;
+        const hides: { x: number; z: number; yaw: number }[] = [];
+        for (let m = 0; m < size; m++) {
+          const q = chainAt(ch, t + F.along[m]);
+          const L = lat(q.yaw);
+          let got: { x: number; z: number; yaw: number } | null = null;
+          for (const side of m % 2 ? [-1, 1] : [1, -1])
+            for (const off of F.lateral) {
+              if (got) break;
+              const x = q.x + L.x * side * off;
+              const z = q.z + L.z * side * off;
+              const d = Math.hypot(x - a.x, z - a.z) - F.radius;
+              const ahead = chainArc(ch, x, z).s > t + 0.5;
+              if (d >= 6.2 && ahead && flat(x, z, 0.35) && dry(x, z) && Math.hypot(x - SH.x, z - SH.z) >= F.shrineClear && hides.every((h) => Math.hypot(h.x - x, h.z - z) >= 2.5))
+                got = { x, z, yaw: yawOf({ x: a.x - x, y: 0, z: a.z - z }) };
+            }
+          if (!got) break;
+          hides.push(got);
+        }
+        if (hides.length !== size) continue;
+        // and a fight: the levellest 12 × 12 m square on the road between the trigger and the hides, ≤ 9.5° (sampled every
+        // 0.5 m, 1 m inside its edges, as the validator does) — or the next arc
+        let fight: { x: number; z: number; grade: number } | null = null;
+        for (let u = -2; u <= 8; u += 1) {
+          const c = chainAt(ch, t + u);
+          let g = 0;
+          for (let x = c.x - 5; x <= c.x + 5 && g <= F.fightGrade; x += 0.5) for (let z = c.z - 5; z <= c.z + 5; z += 0.5) g = Math.max(g, Math.abs(th(x + 0.5, z) - th(x, z)) / 0.5, Math.abs(th(x, z + 0.5) - th(x, z)) / 0.5);
+          if (g <= F.fightGrade && (!fight || g < fight.grade)) fight = { x: c.x, z: c.z, grade: g };
+        }
+        if (!fight) continue;
+        placed = { at: { x: a.x, y: th(a.x, a.z), z: a.z }, hides, fight };
+        hidesEnd = Math.max(...hides.map((h) => chainArc(ch, h.x, h.z).s));
+        s = t;
+      }
+      if (!placed) break;
+      const key = `F${k + 1}`;
+      fightGround(P, key, [placed.fight.x, placed.fight.z], true);
+      fights.push(placed.fight);
+      P.out.squads.push({ key, members: placed.hides.map((h) => ({ kind: 'ninja' as const, class: 'phantom' as const, pos: feet(th, h.x, h.z), yaw: h.yaw, ambush: { at: placed!.at, radius: F.radius } })) });
+      // each hide in its own grove: a thicket 5 × 5 m over it and canes round it (what hides it is drawn)
+      for (const h of placed.hides) {
+        const g = P.range(h.x - 2.5, h.z - 2.5, h.x + 2.5, h.z + 2.5);
+        P.out.zones.push({ kind: 'thicket', box: box3(h.x - 2.5, g.min - 0.05, h.z - 2.5, h.x + 2.5, g.max + 3, h.z + 2.5), tag: 'assassin-thicket' });
+        for (const [dx, dz] of [[-1.6, -1.2], [1.5, -1.5], [-1.3, 1.6], [1.4, 1.2], [0, -2.1], [-2.1, 0.2], [2.1, -0.1], [0.2, 2.1]]) P.decor('bamboo', h.x + dx, h.z + dz, { tag: 'cane forest' });
+      }
+    }
+    // THE FOREST: canes on both verges from the road's edge + 0.8 m (+ 0.25 m in the two narrow stretches) out to 12 m,
+    // ≈ 1.3 m apart, off the clearing, the fight grounds and the water; a thicket zone over every 4 × 4 m cell they fill,
+    // merged along the road's verges
+    const cells = new Map<string, { i: number; j: number; n: number }>();
+    const inFight = (x: number, z: number) => fights.some((f) => Math.abs(x - f.x) < 6.5 && Math.abs(z - f.z) < 6.5);
+    const inClearing = (x: number, z: number) => x > CL.x0 - 0.5 && x < CL.x1 + 0.5 && z > CL.z0 - 0.5 && z < CL.z1 + 0.5;
+    const half = 2;
+    let n = 0;
+    for (let t = 1; t <= snowEnd; t += 1.3) {
+      const q = chainAt(ch, t);
+      const L = lat(q.yaw);
+      const narrow = F.narrow.some(([a, b]) => t >= a && t <= b);
+      for (const side of [1, -1])
+        for (let off = half + (narrow ? 0.25 : 0.8); off <= half + 12; off += 1.3) {
+          const jx = ((Math.sin(t * 12.9898 + off * 78.233) * 43758.5453) % 1) * 0.5;
+          const jz = ((Math.sin(t * 39.3468 + off * 11.135) * 24634.6345) % 1) * 0.5;
+          const x = q.x + L.x * side * off + jx;
+          const z = q.z + L.z * side * off + jz;
+          if (chainArc(ch, x, z).d < half + 0.2 || inClearing(x, z) || inFight(x, z) || !dry(x, z) || !flat(x, z, 0.9)) continue;
+          if (Math.hypot(x - SH.x, z - SH.z) < 8) continue;
+          P.decor('bamboo', x, z, { tag: 'cane forest' });
+          n++;
+          const ci = Math.floor(x / 4);
+          const cj = Math.floor(z / 4);
+          const c = cells.get(`${ci},${cj}`) ?? { i: ci, j: cj, n: 0 };
+          c.n++;
+          cells.set(`${ci},${cj}`, c);
+        }
+    }
+    // thicket cells: ≥ 3 canes, clear of the road (centre ≥ the road's edge + 2.5) and the fight grounds; merged along x
+    const ok = [...cells.values()].filter((c) => c.n >= 3 && chainArc(ch, c.i * 4 + 2, c.j * 4 + 2).d >= half + 2.5 && !inFight(c.i * 4 + 2, c.j * 4 + 2) && !inClearing(c.i * 4 + 2, c.j * 4 + 2));
+    const rows = new Map<number, number[]>();
+    for (const c of ok) rows.set(c.j, [...(rows.get(c.j) ?? []), c.i]);
+    for (const [j, is] of rows) {
+      is.sort((a, b) => a - b);
+      for (let k = 0; k < is.length; ) {
+        let e = k;
+        while (e + 1 < is.length && is[e + 1] === is[e] + 1) e++;
+        const x0 = is[k] * 4;
+        const x1 = (is[e] + 1) * 4;
+        const g = P.range(x0, j * 4, x1, j * 4 + 4);
+        P.out.zones.push({ kind: 'thicket', box: box3(x0, g.min - 0.05, j * 4, x1, g.max + 3, j * 4 + 4), tag: 'cane forest' });
+        k = e + 1;
+      }
+    }
+    P.out.checks.forest = { canes: n, ambushes: fights.length };
   }
 
   // --------------------------------------------------------------------------------------------------- the brook
@@ -344,7 +443,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
 
   // no tree against anything we built
   for (const q of P.out.solids) P.clear(q.box.min.x - 2, q.box.min.z - 2, q.box.max.x + 2, q.box.max.z + 2, { trees: true, undergrowth: false, zones: false });
-  for (const [x, z, name] of [[5, 590, 'the clearing'], [0.5, 633, 'the brook'], [26, 684, 'the climb'], [50, 742, 'the gorge stair']] as [number, number, string][]) P.out.checkpoints.push({ pos: feet(th, x, z), name });
+  for (const [x, z, name] of [[5, 590, 'the forest clearing'], [0.5, 633, 'the brook'], [26, 684, 'the climb'], [50, 742, 'the gorge stair']] as [number, number, string][]) P.out.checkpoints.push({ pos: feet(th, x, z), name });
   for (const [id, name, x, z, yaw] of [
     ['leg4-forest', 'Leg 4: the assassin forest', 18, 568, -0.56],
     ['leg4-village', 'Leg 4: the village', 0, 636, 0],
