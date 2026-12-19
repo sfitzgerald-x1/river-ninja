@@ -442,7 +442,7 @@ export class Disciplines {
       const rush = a === 'rush' ? 1 : preparing ? wind : 0;
       const landing = a === 'recover' && this.landed ? 1 - smoothstep(0.14, 0.62, p) : 0;
       const crush = a === 'slam' ? smoothstep(0.58, 0.96, p) : landing;
-      const overhead = a === 'slam' || a === 'jump' || a === 'fall' ? 1 : v.telegraph === 'slam' ? wind : landing;
+      const overhead = a === 'slam' || a === 'jump' ? 1 : v.telegraph === 'slam' ? wind : landing;
       const dizzy = a === 'stagger' ? 1 - smoothstep(0.64, 1, p) : 0;
       for (const side of sides) {
         const right = side < 0,
@@ -458,30 +458,71 @@ export class Disciplines {
         // The simulation spawns the projectile at release entry, not
         // halfway through the follow-through. Finish the sidearm arc early.
         const hurl = right ? (a === 'throw' ? 1 : v.telegraph === 'throw' ? smoothstep(0.65, 0.945, p) : 0) : 0;
-        const high = Math.max(overhead, slash ? (a === 'attack' ? 1 : wind) : 0);
+        // The warning wedge is live on the very first sample. Turn the
+        // attacking edge up now, then keep loading the shoulder through it.
+        const high = Math.max(overhead, slash ? (a === 'attack' ? 1 : 0.43 + 0.57 * wind) : 0);
         const load = high * (1 - Math.max(crush, smoothstep(0, 0.56, cut)));
-        const ready = right ? (1 - high) * (1 - rush) * (1 - cast) * (1 - dizzy) : 0;
+        // A raised edge is a tell, never the travelling guard. Pump the
+        // opposite arm to the lead knee; let the heavy blade trail the fist.
+        const carry = 1 - Math.max(high, cast, dizzy, roar, rush);
+        const swing = -side * rig.king!.swing * (carry + 0.48 * rush);
+        const drive = rig.king!.drive * carry;
         this.point.set(
-          side * (1.075 - 0.51 * high - 0.26 * overhead - 0.35 * arc + 0.09 * cast - 0.83 * hurl + 0.28 * roar),
-          0.81 + 0.665 * ready + 1.34 * load - 0.45 * crush + 0.51 * cast + 0.73 * roar - 0.19 * dizzy + 0.364 * hurl,
-          0.46 - 0.21 * load + 0.69 * arc + 0.38 * crush - 1.04 * rush - 0.82 * cast + 0.886 * hurl - 0.44 * dizzy,
+          side *
+            (1.075 -
+              0.51 * high -
+              0.26 * overhead -
+              0.35 * arc +
+              0.09 * cast -
+              0.83 * hurl +
+              0.28 * roar -
+              0.135 * carry),
+          0.81 +
+            0.22 * swing ** 2 +
+            0.1 * drive +
+            1.34 * load -
+            0.45 * crush +
+            0.51 * cast +
+            0.73 * roar -
+            0.19 * dizzy +
+            0.364 * hurl,
+          0.46 -
+            0.26 * carry +
+            0.73 * swing -
+            0.21 * load +
+            0.69 * arc +
+            0.38 * crush -
+            1.04 * rush -
+            0.82 * cast +
+            0.886 * hurl -
+            0.44 * dizzy,
         );
         contacts.solve(hand, this.point, false, this.pole.set(side, -0.41, -0.46));
         this.hold(
           hand,
           tool,
           k * 0.806,
-          side * (0.9 - 0.76 * high - 0.87 * cut - 0.35 * rush - 0.83 * hurl + 0.31 * arc),
-          -0.26 +
-            0.99 * ready +
-            1.59 * load -
+          side * (0.9 - 0.76 * high - 0.87 * cut - 0.35 * rush - 0.83 * hurl + 0.31 * arc - 0.51 * carry),
+          -0.26 -
+            0.4 * carry +
+            1.59 * load +
+            (slash && a === 'windup' ? 0.32 * (1 - wind) : 0) -
             0.45 * crush +
             0.56 * rush +
             0.47 * roar -
             0.67 * dizzy +
             0.38 * cast +
             0.25 * arc,
-          0.27 - 0.27 * load + 0.87 * arc + 0.73 * crush + 0.37 * cut - 1.47 * rush - 0.93 * cast + 1.6 * hurl,
+          0.27 -
+            0.27 * load +
+            0.87 * arc +
+            0.73 * crush +
+            0.37 * cut -
+            1.47 * rush -
+            0.93 * cast +
+            1.6 * hurl -
+            0.71 * carry +
+            0.68 * swing,
           side * (0.12 + 0.25 * load + 0.46 * arc) + Math.PI,
         );
         // Aim the centre of the cutting face, not the grip, at the
