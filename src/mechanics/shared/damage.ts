@@ -225,9 +225,9 @@ export function deliverHit(ctx: SimContext, target: Actor, hit: MechanicsHitInfo
       attackerId: hit.attackerId,
       targetId: target.id,
       pos: hit.pos,
-      // the blow's direction (as in `hit`), and whether it met a GUARD rather than invulnerability: optional contract
-      // fields, absent on main until the captain lands them (extra properties are harmless to today's listeners)
-      ...({ dir: d.x === 0 && d.y === 0 && d.z === 0 ? { x: 0, y: 1, z: 0 } : d, ...(res.deflected ? { guard: true } : null) } as object),
+      // the blow's direction (as in `hit`), and whether it met a GUARD rather than invulnerability
+      dir: d.x === 0 && d.y === 0 && d.z === 0 ? { x: 0, y: 1, z: 0 } : d,
+      ...(res.deflected ? { guard: true } : null),
     });
   }
   return res;
