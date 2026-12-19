@@ -212,6 +212,37 @@ export class Hamlet extends Forms {
     this.box(beam,0,.963,0,1,.074,1);
   }
 
+  /** The parted lashings follow the old span, then drop under its splintered
+   * edge. Model in metres and normalize to the post, not the trailing rope. */
+  brokenPost(height:number,edge:number,hand:number) {
+    this.box(wood,0,height/2,0,.3,height,.3);
+    this.box(ink,0,height-.08,0,.316,.054,.316);
+    const cord='#d7b379',knot=height-.25;
+    for(let i=0;i<4;i++) {
+      // Pull the binding around all four corners of the square timber.
+      const ring=new T.TorusGeometry(.17,.024,5,16).rotateX(Math.PI/2);
+      const p=ring.attributes.position;
+      for(let j=0;j<p.count;j++) {
+        const x=p.getX(j),z=p.getZ(j),fit=Math.hypot(x,z)/Math.max(Math.abs(x),Math.abs(z));
+        p.setXYZ(j,x*fit,p.getY(j)+x*.05,z*fit);
+      }
+      ring.computeVertexNormals();
+      this.add(ring,i%2?cord:'#ab8751',0,knot-.09+.044*i,0,1,1,1);
+      ring.dispose();
+    }
+    const rope=(path:number[][],radius:number)=>{
+      const spline=new T.CatmullRomCurve3(path.map(([x,y,z])=>new T.Vector3(x,y,z)));
+      const g=new T.TubeGeometry(spline,4*path.length,radius,6,false);
+      this.add(g,cord,0,0,0,1,1,1); g.dispose();
+    };
+    const tail=-.91+.29*hand;
+    rope([[0,knot,.15],[.08*hand,knot-.07,.34],[.11*hand,.53,edge*.68],[-.04,.49,edge],
+      [-.06,.42,edge+.13],[.003,-.12,edge+.24],[.06,tail+.19,edge+.17],[.03,tail,edge+.09]],.035);
+    for(const i of [-1,0,1]) rope([[.03,tail+.02,edge+.09],[.03+.034*i,tail-.08,edge+.07],
+      [.02+.078*i,tail-.18+.063*i,edge+.07+.04*i]],.013);
+    return this.geometry().scale(1/.3,1/height,1/.3);
+  }
+
   private brokenSpan() {
     for(const x of [-.39,0,.39]) this.box(beam,x,.27,0,.13,.54,1);
     // Planks and pitch seams tile one contact plane. The joists splinter

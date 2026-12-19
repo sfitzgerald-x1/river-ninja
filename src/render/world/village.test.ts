@@ -8,7 +8,65 @@ import { homes } from './hamlet';
 import { Forms } from './forms';
 import { Grove } from './grove';
 import { paddies, plantRice, terraceWash } from './paddies';
-import { Village } from './village';
+import { runFaces, Village, villageSolid } from './village';
+
+it('draws one shale shell per pass wall and packs deck-relative chalk with its visible instance',()=>{
+  const level=journeyStudy(false),material=new T.ShaderMaterial({side:T.DoubleSide});
+  const wall=box3(15.6,43,428,16.8,63,471);
+  level.solids=[{id:1,leg:3,material:'rock',tag:'runnable',box:box3(24,43.633,406.3,44,47.867,408.4)},
+    {id:2,leg:3,material:'stone',tag:'runnable',box:wall},
+    {id:3,leg:3,material:'rock',tag:'run-rock',box:box3(15.6,43,428,16.8,63,471)}];
+  level.decor=[{id:1,leg:3,kind:'routeMarker',tag:'banner',pos:{x:15.55,y:51.6,z:433},yaw:-1.57,scale:1,seed:1},
+    {id:2,leg:3,kind:'routeMarker',tag:'banner',pos:{x:27,y:44.882,z:406.25},yaw:3.14,scale:1,seed:2}];
+  expect(level.solids.every(villageSolid)).toBe(true);
+  expect(runFaces(level.solids)).toHaveLength(2);
+  const village=new Village(level,material,[]),eye=new T.PerspectiveCamera(90,1,.01,250);
+  const face=village.meshes.find(m=>m.name==='village-run-rock')!;
+  const transform=new T.Matrix4();
+  for(const z of [390,428,390]) {
+    eye.position.set(14,52,z);eye.lookAt(14,52,z+10);village.update(eye,0);
+    expect(face.count).toBe(z===390?2:1);
+    for(let i=0;i<face.count;i++) {
+      face.getMatrixAt(i,transform);
+      const kick=transform.elements[14]>420;
+      expect(transform.elements[13]+face.instanceColor!.getZ(i)).toBeCloseTo(kick?51.6:44.882,4);
+      expect(face.instanceColor!.getY(i)).toBe(0); // not a ghost prop
+    }
+    const ray=new T.Raycaster(new T.Vector3(14,51.6,434),new T.Vector3(1,0,0));
+    expect(ray.intersectObject(face,false)[0].point.x).toBeCloseTo(15.6,4);
+  }
+  for(const mesh of village.meshes) { mesh.geometry.dispose();mesh.dispose(); }
+  material.dispose();
+});
+
+it('turns both snapped rope ends into the gap without changing post height or deck width',()=>{
+  const level=journeyStudy(false),material=new T.ShaderMaterial({side:T.DoubleSide});
+  level.decor=[];
+  level.solids=[{id:1,leg:3,material:'wood',tag:'broken-bridge',box:box3(0,-.44,0,1.3,.03,1.2)},
+    {id:2,leg:3,material:'wood',tag:'broken-bridge-post',box:box3(0,-.4,-.55,.3,1.15,-.25)},
+    {id:3,leg:3,material:'wood',tag:'broken-bridge',box:box3(0,-.44,8,1.3,.03,11.6)},
+    {id:4,leg:3,material:'wood',tag:'broken-bridge-post',box:box3(1,-.4,11.6,1.3,.55,11.9)}];
+  const village=new Village(level,material,[]),eye=new T.PerspectiveCamera(90,1,.01,250);
+  eye.position.set(0,15,5);eye.lookAt(0,0,5);village.update(eye,0);
+  const posts=village.meshes.find(m=>m.name==='village-facades-3')!;
+  const matrix=new T.Matrix4(),p=new T.Vector3(),position=posts.geometry.attributes.position;
+  posts.getMatrixAt(0,matrix);
+  const ends=[new T.Box3(),new T.Box3()];
+  for(let i=0;i<position.count;i++) {
+    p.fromBufferAttribute(position,i).applyMatrix4(matrix);
+    if(p.y<-.5) ends[Number(p.x>.65)].expandByPoint(p);
+  }
+  expect(ends[0].min.z).toBeGreaterThan(1.2);expect(ends[0].max.z).toBeLessThan(1.5);
+  expect(ends[1].max.z).toBeLessThan(8);expect(ends[1].min.z).toBeGreaterThan(7.7);
+  for(const end of ends) expect(end.min.y).toBeLessThan(-1);
+  const deck=village.meshes.find(m=>m.name==='village-broken-bridge')!;
+  for(const [x,z,y] of [[.15,-.4,1.15],[1.15,11.75,.55],[1.29,.01,.03],[.01,11.59,.03]]) {
+    const ray=new T.Raycaster(new T.Vector3(x,2,z),new T.Vector3(0,-1,0));
+    expect(ray.intersectObject(y>.1?posts:deck,false)[0].point.y).toBeCloseTo(y,4);
+  }
+  for(const mesh of village.meshes) { mesh.geometry.dispose();mesh.dispose(); }
+  material.dispose();
+});
 
 function study(snow=false) {
   const level=journeyStudy(snow);

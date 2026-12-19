@@ -91,7 +91,7 @@ export function rockJoints(walls:readonly Solid[]) {
   // A row of touching cylinders can have overlapping horizontal caps.
   // Seat alternate stones 6 mm lower, preserving each complete footprint.
   const settled:Solid[]=[];
-  for(const s of walls) if(s.tag==='cliff'&&s.shape==='cylinder') {
+  for(const s of walls) if((s.tag==='cliff'&&s.shape==='cylinder') || (s.leg===3&&naturalRock(s))) {
     const {min:a,max:b}=s.box;
     const diameter=Math.min(b.x-a.x,b.z-a.z);
     const neighbors=settled.filter(({box:{min:c,max:d}})=>
@@ -643,7 +643,40 @@ export class Forms extends TollKit {
         }
       }
     }
-    const g=growth.finish();this.add(g,moss,0,0,0,1,1,1);g.dispose();
+    if(s.leg===3&&h>12) {
+      // The exposed end of the slot needs the same broken skyline as its
+      // cheeks. Rootlets follow the short end, never the long kick plane.
+      for(const end of [-1,1]) for(let i=0;i<5;i++) {
+        const x=span*.5*end,z=(i-2)*.39*half,drop=h*r.range(.23,.92);
+        let root=new T.Vector3(x-end*.04,-.03,z);
+        for(let j=1;j<=14;j++) {
+          const tip=new T.Vector3(x+end*r.range(.044,.09),-drop*j/14,z+.085*Math.sin(j*.9+i));
+          // Contiguous ribbons, not faceted stems with overlapping collars.
+          growth.ivy(root,tip,r.range(-.58,.58),.068-.003*j,'#524438');
+          if(r.chance(.68)) growth.ivy(root,tip,r.range(.86,1.94),.26-.011*j,moss);
+          root=tip;
+        }
+      }
+      // Isolated autumn sprays catch the light near the rim. They are
+      // welded with the crest, rather than streamed in with near detail.
+      for(const side of [-1,1]) for(let t=.4;t<span;t+=r.range(5,10)) {
+        const x=span*.5-t,y=-r.range(1.4,6.4);
+        const hue=r.pick(['#a84e1d','#9c3621','#bd752c']);
+        const branch=new T.Vector3(x,y,side*(half-.09));
+        for(let i=0;i<3;i++) {
+          const tip=branch.clone().add(new T.Vector3(r.range(-1.9,1.6),r.range(-.48,.98),side*r.range(.33,.94)));
+          growth.stem(branch,tip,.064,.015,'#382a22',5);
+          growth.pad(tip,.46,.23,.36,hue,7);
+          for(let j=0;j<5;j++) {
+            const tuft=tip.clone().add(new T.Vector3(.44*Math.sin(j*2.4),r.range(-.14,.18),.32*Math.cos(j*2.4)));
+            growth.pad(tuft,r.range(.17,.34),.12,.21,hue,5);
+          }
+        }
+      }
+    }
+    const g=growth.finish();
+    if(s.leg===3) g.setAttribute('patina',g.attributes.color);
+    this.add(g,moss,0,0,0,1,1,1);g.dispose();
     this.yaw=0;
   }
 

@@ -10,7 +10,7 @@ import { vines, vineRoutes } from '../../render/world/vines';
 import { Grove } from '../../render/world/grove';
 import { StemBatches } from '../../render/world/stems';
 import { tollCrossing } from '../../render/world/toll';
-import { Village, villageDecor, villageSolid } from '../../render/world/village';
+import { Village, runFaces, villageDecor, villageSolid } from '../../render/world/village';
 import { bellMarker, FortRites } from '../../render/world/shrine';
 import { SwingGate } from '../../render/world/gate';
 import { isPortalPost } from '../../render/world/portal';
@@ -58,7 +58,7 @@ export function surfaces(level,winter) {
   for(const [i,z] of level.zones.entries()) if(z.kind==='climb'&&z.tag!=='vine') {
     f.ladder(z);add(`ladder#${i}`,f.geometry());
   }
-  for(const s of walls) if(s.tag==='run-rock') {
+  for(const s of runFaces(walls)) {
     f.runCrest(s);add(`run-crest#${s.id}`,f.geometry());
   }
   const fitted=rockJoints(walls);
