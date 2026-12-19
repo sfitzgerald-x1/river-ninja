@@ -46,8 +46,8 @@ const VIEWS: Record<string, { name: string; from: [number, number, number]; at: 
   switchbacks: { name: 'leg 3: the switchbacks from below, the lower slab and the landing', from: [33, 45.9, 399.5], at: [35, 48.6, 412] },
   // (the game's chase camera: 6.5 m behind the player's head (feet + 1.4), pitched −0.35 to look down the slot)
   gorge: { name: 'leg 3: the slot gorge from the entry deck at chase-camera height, the pit below', from: [14, 54.6, 425.9], at: [14, 42.1, 460.2] },
-  'gorge-above': { name: "leg 3: the slot gorge from above, in by the bay's open side (the pit's depth)", from: [0, 70, 436], at: [14.5, 45, 447] },
-  'far-deck': { name: 'leg 3: the far deck and the Gorge shrine, the bowl beyond', from: [14, 55, 466], at: [28, 52.5, 494] },
+  'gorge-above': { name: 'leg 3: the slot gorge from above the far deck, down the slot (the pit\'s depth)', from: [14, 72, 489], at: [14, 44, 452] },
+  'far-deck': { name: 'leg 3: the far deck, its shrine and the slot\'s exit, from the terrace', from: [30, 57.5, 487], at: [14, 51.5, 473] },
 };
 const viewKeys = Object.keys(VIEWS);
 let view = params.get('view') && VIEWS[params.get('view')!] ? params.get('view')! : leg === 3 ? 'gates' : 'hamlet-eye';
