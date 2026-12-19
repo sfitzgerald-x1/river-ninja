@@ -1562,6 +1562,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
   RELIEF.set(tc, info);
   switchbackBands(tc, info);
   slotGorge(tc, info);
+  templeHill(tc, info);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('relief-pre-rims', tc);
   containmentRims(tc, info);
   return info;
@@ -4464,6 +4465,14 @@ export function buildAscentPreview(
     }
     // thicket zones over the canes (bamboo hides you): 4 × 4 m cells holding a cane, merged along x while the ground
     // under the merged box spans ≤ 3 m (a patch follows the ground: top ≤ 5 m over its lowest point)
+    // (NO THICKET FAR FROM A PATH — the lead's ruling: what looks like a thicket hides you, so a thicket more than
+    // THICKET_REACH m from any path is neither zone nor cover: its canes go too — forest with no stealth meaning; the
+    // slope forest's canes stay, they were never cover)
+    const pathAt = (x: number, z: number) => info.pathD[clamp(Math.round((z - gi.originZ) / gi.cellSize), 0, gi.rows - 1) * gi.cols + clamp(Math.round((x - gi.originX) / gi.cellSize), 0, gi.cols - 1)];
+    for (let i = b.decor.length - 1; i >= 0; i--) {
+      const d = b.decor[i];
+      if (d.kind === 'bamboo' && !(d.tag ?? '').split(' ').includes('slope') && pathAt(d.pos.x, d.pos.z) > THICKET_REACH) b.decor.splice(i, 1);
+    }
     const cells = new Map<number, { x: number; z: number }>();
     const caneN = new Map<number, number>(); // canes per cell (a zone keeps ≥ one cane per 4 × 4 m: validate's support)
     for (const d of b.decor) {
@@ -6706,6 +6715,16 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
     list.push({ kind: 'cliff', name: "the slot's west rim (its spur against the crest)", rect: { x0: B.x0, z0: S.deck.z0 - 16, x1: -60, z1: S.far.z1 + 4 } });
     list.push({ kind: 'cliff', name: "the bowl's river wall", rect: { x0: R.river.x0 - 2, z0: R.river.z0 - 4, x1: R.river.x1 + 3, z1: R.river.z1 + 3 } });
   }
+  // LEG 4's TEMPLE HILL (the journey): the court, annex, far deck and its walk stand 10 m over the garden and the low
+  // ground round them (the required gorge is the only way up); the gorge itself, its decks, bay and ramp
+  if (info.layout.paths.some((p) => p.id === 'gorge-far')) {
+    const J = LEG4_JOURNEY;
+    const G = J.gorge;
+    list.push({ kind: 'gorge', name: 'the temple gorge (its stair, decks, pit, bay and ramp)', rect: { x0: G.faces.west.x0 - 3, z0: G.stair.z0 - 2, x1: G.bay.x1 + 3, z1: G.far.z1 + 2 } });
+    list.push({ kind: 'cliff', name: 'the temple hill (the court over the garden and the hilltop lip)', rect: { x0: J.a4.pad.x0 - 8, z0: J.a4.pad.z0 - 3, x1: J.a4.pad.x1 + 4, z1: J.a4.pad.z1 + 8 } });
+    list.push({ kind: 'cliff', name: "the temple hill (the annex's and the far deck's edges)", rect: { x0: J.a4.pad.x1 - 2, z0: J.a4.pad.z0 - 3, x1: G.far.x1 + 3, z1: G.far.z1 + 3 } });
+    list.push({ kind: 'cliff', name: "the temple hill (the far deck's walk)", rect: { x0: G.farExt.x0 - 3, z0: G.farExt.z0 - 3, x1: G.farExt.x1 + 3, z1: G.farExt.z1 + 4 } });
+  }
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z0, x1: B.x0 + 20, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x1 - 20, z0: B.z0, x1: B.x1, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z1 - 20, x1: B.x1, z1: B.z1 } });
@@ -6765,7 +6784,7 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   // (and the rock BEHIND the spawn's closed gate and the level's edge: beyond the playable edge, out of every view)
   const inFall = (x: number, z: number) => list.some((f) => f.name.startsWith('fall at') || f.name.startsWith("the pond's waterfall") || f.name.startsWith('the rock behind the spawn gate') || f.name === 'the level edge' ? x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1 : false);
   // (the slot gorge's rim corners stand over two low sides at once — the bench and the pit — as a line's corners do)
-  const slotG = list.filter((f) => /^the slot|^the bowl's river wall/.test(f.name));
+  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)/.test(f.name));
   const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
   return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z), ribExempt: (x, z) => inFall(x, z) || onLine(x, z) || inSlotG(x, z) };
 }
@@ -7564,6 +7583,90 @@ export function templeGround(tc: TerrainComposer, info: ReliefInfo): void {
  * bridges) stands on the slot's entry deck, in its pit, its bay, on its way-back ramp or its far deck (1 m margin).
  * Returns the rocks dropped.
  */
+/**
+ * LEG 4 ON THE JOURNEY (the lead's approval 11:08 UTC; `src/poc/terrain/PLAN-leg4.md`): the snow road from the great
+ * stair's top through a bamboo forest and over a shallow brook, a mountain village of three terraces, the climb to the
+ * temple's forecourt, and the required SLOT GORGE at x 50 onto the far deck and the doorway. Journey coordinates; A4's
+ * pad Z0 = 806, Y = 78 (the world coder's pad and annex, translated). The great stair (A3's exit → (22, 68, 562)) and
+ * A3's seal on it are held.
+ */
+export const LEG4_JOURNEY = {
+  Z0: 806,
+  Y: 78,
+  boundsZ1: 890,
+  a4: { pad: { x0: -22, z0: 806, x1: 22, z1: 862 }, annex: [{ x0: 22, z0: 806, x1: 30, z1: 816 }], centre: [0, 834] as [number, number] },
+  doorway: [26, 78, 820] as [number, number, number],
+  forecourt: { centre: [34, 731] as [number, number], y: 68, pad: { x0: 12, z0: 718, x1: 56, z1: 744 } },
+  /** the gorge (x 50, 4.0 m between faces): faces' boxes x, z; decks; the pit; the bay and the ramp; the shrine */
+  gorge: {
+    x: 50, width: 4, top: 86.5, thick: 1.2,
+    faces: { west: { x0: 46.8, x1: 48, z0: 764, z1: 816 }, east: { x0: 52, x1: 53.2, z0: 776, z1: 816 } },
+    stair: { x0: 48, x1: 52, z0: 744, z1: 764, y0: 68, y1: 78 },
+    entry: { x0: 48, x1: 52, z0: 764, z1: 770, y: 78 },
+    pit: { x0: 48, x1: 52, z0: 770, z1: 816, y: 70 },
+    far: { x0: 22, x1: 53.2, z0: 816, z1: 824, y: 78 },
+    farExt: { x0: 47, x1: 56, z0: 824, z1: 852, y: 78 },
+    shrine: { x0: 48, x1: 54, z0: 844, z1: 850, y: 78 },
+    bay: { x0: 53.2, x1: 60, z0: 770, z1: 776, y: 70 },
+    ramp: { x0: 56, x1: 60, zTop: 776, zFoot: 744, yTop: 70, yFoot: 68 },
+    /** the before-gorge ground beside the gorge and the court (garden, the east strip) — 10 m under Y */
+    low: 68,
+  },
+  garden: { x0: -22, z0: 744, x1: 44, z1: 804, y: 68, east: { x0: 30, z0: 806, x1: 46.8, z1: 816 } },
+  clearing: { x0: -2, z0: 594, x1: 10, z1: 606, y: 67 },
+  village: {
+    west: { x0: -10, z0: 640, x1: 11, z1: 678, y: 64 },
+    middle: { x0: 13, z0: 640, x1: 33, z1: 678, y: 63 },
+    east: { x0: 35, z0: 640, x1: 56, z1: 678, y: 62 },
+    shrine: { x0: -8, z0: 642, x1: -4, z1: 646, y: 64 },
+  },
+  landing: { x0: 18, z0: 694, x1: 30, z1: 706, y: 65 },
+};
+/**
+ * LEG 4's TEMPLE HILL (the journey; PLAN-leg4.md): the court, its annex, the far deck and its walk stand flat at Y; all
+ * other ground within `HILL_LOW_R` m of them comes DOWN to `HILL_LOW` (≥ 7.5 m under Y: out of every mantle, and more
+ * than 4 m under it: out of every air move with Phase) — except the gorge's own ground (its stair, decks, pit, bay and
+ * ramp) and the leg's pads (the forecourt, the garden: 68). Beyond that radius the valley sides may rise again at the
+ * walk limit's tangent. Lower only (the hill's tops excepted). Returns the vertices changed.
+ */
+export const HILL_LOW = 69;
+export const HILL_LOW_R = 41;
+export function templeHill(tc: TerrainComposer, info: ReliefInfo): number {
+  if (!info.layout.paths.some((p) => p.id === 'gorge-far')) return 0;
+  const J = LEG4_JOURNEY;
+  const G = J.gorge;
+  const H = tc.heights;
+  // (the ground between the court, the far deck and its walk is the hill's top too: beyond the gorge, one block)
+  const tops = [J.a4.pad, ...J.a4.annex, G.far, G.farExt, { x0: J.a4.pad.x1, x1: G.farExt.x1, z0: G.far.z0, z1: G.farExt.z1 }];
+  const gorge = [G.stair, G.entry, G.pit, G.bay, { x0: G.ramp.x0, x1: G.ramp.x1, z0: G.ramp.zFoot, z1: G.ramp.zTop }, G.faces.west, G.faces.east];
+  const pads = info.layout.stops.filter((q) => q.pad && !q.boss && !q.id.startsWith('gorge-')).map((q) => q.pad!);
+  const inR = (r: { x0: number; x1: number; z0: number; z1: number }, x: number, z: number, m = 0) => x >= r.x0 - m && x <= r.x1 + m && z >= r.z0 - m && z <= r.z1 + m;
+  const dist = (r: { x0: number; x1: number; z0: number; z1: number }, x: number, z: number) => Math.hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1));
+  const slope = Math.tan((50 * Math.PI) / 180);
+  let n = 0;
+  tc.forEachIn(rectXZ(-80, G.stair.z0 - HILL_LOW_R - 20, 120, J.boundsZ1 + 2), (i, x, z) => {
+    if (tops.some((t) => inR(t, x, z))) {
+      if (Math.abs(H[i] - J.Y) > 1e-6) {
+        H[i] = J.Y;
+        n++;
+      }
+      return;
+    }
+    if (gorge.some((g) => inR(g, x, z, 0.5))) return;
+    const onPad = pads.some((p) => inR(p, x, z, 0.5));
+    const d = Math.min(...tops.map((t) => dist(t, x, z)));
+    const cap = onPad ? H[i] : d <= HILL_LOW_R ? HILL_LOW : HILL_LOW + (d - HILL_LOW_R) * slope;
+    if (H[i] > cap + 1e-6) {
+      H[i] = cap;
+      n++;
+    }
+  });
+  return n;
+}
+
+/** No thicket (zone or its canes) farther than this from any path, m (the lead's ruling, 11:08 UTC 2026-12-19). */
+export const THICKET_REACH = 30;
+
 export function dropRocksOffWays(b: LevelBuilder, info: ReliefInfo): number {
   if (!info.layout.paths.some((p) => p.id === 'far-deck')) return 0;
   const S = LEG3_SLOT;
