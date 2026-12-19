@@ -1,5 +1,6 @@
-// Pursuit cost (opt-in: RN_BENCH=1 npx vitest run src/mechanics/enemies/bench.test.ts). The river valley's 27 ninjas
-// alerted on a player in the village; per-step cost WITH pursuit vs WITHOUT (PURSUIT.enabled = false: the v2.1
+// Pursuit cost (opt-in: RN_BENCH=1 npx vitest run src/mechanics/enemies/bench.test.ts). The frozen Heron Gate piece of
+// the former river valley (fixtures/heronGate) with its squad G4 plus 24 bench blades (six squads of four around and
+// inside the fort: 28 ninjas), all alerted on a player on the wall-walk; per-step cost WITH pursuit vs WITHOUT (PURSUIT.enabled = false: the v2.1
 // behaviour) measured alternately in the same process, so both see the same machine state. The only wall-time
 // assertion (paired: the median of the per-round p99 ratios ≤ PURSUIT_COST_RATIO + BENCH_TOLERANCE) runs under
 // RN_BENCH only — never in the always-on suite.
@@ -7,8 +8,10 @@ import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { Sim } from '../../core/sim';
-import { buildRiverValley } from '../../world';
+import type { EnemySpawn, Level } from '../../core/contract';
 import { spawnEnemies } from '../shared/enemy';
+import { thawLevel } from '../shared/testing/frozenLevel';
+import { HERON_GATE } from './fixtures/heronGate';
 import { StubPlayer, stubShuriken } from '../shared/testing/stubs';
 import { createNinja } from './index';
 import { navFor, PURSUIT } from './nav';
@@ -18,11 +21,23 @@ const env = (globalThis as { process?: { env?: Record<string, string | undefined
 const PURSUIT_COST_RATIO = 1.3;
 const BENCH_TOLERANCE = 0.1; // shared-machine noise between paired rounds
 
+/** The bench level: the Heron Gate piece + six squads of four (outside S, SW, SE, the gate road, inside, the east side). */
+function benchLevel(): Level {
+  const level = thawLevel(HERON_GATE);
+  const centres: [number, number][] = [[108, 78], [100, 79], [116, 79], [122, 72], [108, 100], [140, 100]];
+  let id = 3000;
+  centres.forEach(([x, z], g) => {
+    for (const [dx, dz] of [[-1.2, -1.2], [1.2, -1.2], [-1.2, 1.2], [1.2, 1.2]])
+      level.spawns.enemies.push({ id: id++, kind: 'ninja', pos: { x: x + dx, y: 20, z: z + dz }, yaw: 0, groupId: 300 + g } as EnemySpawn);
+  });
+  return level;
+}
+
 function run(pursuit: boolean, seconds = 30): { mean: number; p50: number; p95: number; p99: number; max: number } {
   PURSUIT.enabled = pursuit;
-  const level = buildRiverValley(1);
+  const level = benchLevel();
   const sim = new Sim(level);
-  const player = new StubPlayer({ spawn: { x: -70, y: 4.5, z: -243 }, yaw: 0 }); // on a village roof: pursuit matters
+  const player = new StubPlayer({ spawn: { x: 108, y: 28, z: 88.75 }, yaw: 0 }); // on the wall-walk: pursuit matters
   sim.add(player);
   const ninjas = spawnEnemies(level, { ninja: createNinja }, { shuriken: stubShuriken }, (a) => sim.add(a));
   sim.step(emptyInput(), FIXED_DT);
@@ -42,9 +57,9 @@ function run(pursuit: boolean, seconds = 30): { mean: number; p50: number; p95: 
 }
 
 describe.skipIf(env.RN_BENCH !== '1')('pursuit cost (RN_BENCH=1)', () => {
-  it('27 alerted valley ninjas: per-step p50 / p99 with vs without pursuit, alternated ×3; nav build', () => {
+  it('28 alerted ninjas at the frozen Heron Gate: per-step p50 / p99 with vs without pursuit, alternated ×3; nav build', () => {
     const t0 = performance.now();
-    const g = navFor(new (Sim)(buildRiverValley(1)).physics);
+    const g = navFor(new (Sim)(benchLevel()).physics);
     const build = performance.now() - t0;
     const proto = Object.getPrototypeOf(g) as { route: (...a: unknown[]) => unknown };
     const orig = proto.route;

@@ -4,8 +4,10 @@
 import type { Vec3 } from '../../core/math';
 import { angleDiff, forwardFromYaw, yawOf } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
+import type { Actor } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import { bodyBox } from '../../core/physics';
+import { isBossActor } from '../shared/enemy';
 import { NINJA } from '../shared/tuning';
 import { PURSUIT } from './nav';
 import { hazardAt, innerSupport, STEER } from './steer';
@@ -25,12 +27,14 @@ const H = BODY_SIZE.ninja.height;
 export class Squad {
   readonly members = new Map<number, SquadMember>();
   /** First step any member saw each fallen member dead (a body's "time of death" for body discovery; any class). */
-  private readonly deaths = new Map<number, number>();
-  deathTime(id: number, now: number): number {
-    let t = this.deaths.get(id);
-    if (t === undefined) this.deaths.set(id, (t = now));
+  private readonly deaths = new WeakMap<object, number>();
+  deathTime(member: object, now: number): number {
+    let t = this.deaths.get(member);
+    if (t === undefined) this.deaths.set(member, (t = now));
     return t;
   }
+  /** Bodies of members whose id a fresh member took (E-SLEEP.3: a death frees the id; the corpse stays discoverable). */
+  readonly corpses: SquadMember[] = [];
   /** Ids holding a melee token (≤ NINJA.meleeTokens). */
   readonly melee = new Set<number>();
   /** EnemySpawn.ambush: sim time the squad's ambush sprang (once; null = not yet) and where the player stood then. */
@@ -47,7 +51,142 @@ export class Squad {
   constructor(readonly groupId: number) {}
 
   join(m: SquadMember): void {
+    const prev = this.members.get(m.id);
+    if (prev === m) return;
+    if (prev) {
+      // a CORPSE keeps being a body to discover; any other previous holder's claims are dropped
+      const body = prev as SquadMember & { corpseExpired?: () => boolean };
+      if (!prev.alive() && typeof body.corpseExpired === 'function' && !body.corpseExpired()) this.corpses.push(prev);
+      this.dropClaims(m.id);
+      this.members.delete(m.id);
+    }
     this.members.set(m.id, m);
+    // boss membership is explicit (every boss class, the legacy shogun included), kept on join and on leave / retire
+    const a = m as unknown as Actor;
+    const extra = m as unknown as { kind?: string; reportsStirred?: boolean };
+    if (isBossActor(a) || extra.kind === 'shogun') this.bosses.add(m.id);
+    // members that do not keep the stirred set themselves (every class but the blade): read lazily by atRest()
+    if (!extra.reportsStirred) this.others.add(m.id);
+  }
+  /** A member leaves (removed from the sim: retire, or a predecessor's stale claims): every claim it held is dropped. */
+  leave(id: number): void {
+    this.dropClaims(id);
+    this.members.delete(id);
+    // the whole group left (a boss group replaced on resume): the registry forgets this squad, so the fresh members
+    // build a new one — exactly as at level load
+    if (this.members.size === 0) this.onEmpty?.();
+  }
+  /**
+   * A blade member's step (E-SLEEP.2): the sim's actor list (to drop members removed raw) and the step's time (the
+   * mixed-squad read is cached per step); the squad also hears `awareness` events, so a non-blade member's change is
+   * seen even while every blade sleeps.
+   */
+  /**
+   * The CONTEXT of the latest step seen (E-SLEEP.4): its `actors` is read afresh at every evaluation — never a kept
+   * array, so a sim whose actor array is REPLACED (the game's resume) is read as it is now whenever a member passes the
+   * step's context (canSleep(ctx) / update).
+   */
+  observe(ctx: { readonly actors: readonly unknown[] }): void {
+    this.ctxRef = ctx;
+  }
+  private ctxRef: { readonly actors: readonly unknown[] } | null = null;
+  private get actorsRef(): readonly unknown[] | null {
+    return this.ctxRef ? this.ctxRef.actors : null;
+  }
+  /** The step the mixed-squad read is cached for (NaN: none). */
+  private readAt = NaN;
+  private othersRest = true;
+  /** Reads of non-blade members' awareness (tests: once per step per squad). */
+  othersReads = 0;
+  /** Every claim held under `id` (tokens, ring, slash and interval reservations, stirred, boss / other bookkeeping). */
+  private dropClaims(id: number): void {
+    this.release(id);
+    this.cancelSlash(id);
+    this.releaseIntervalsOf(id);
+    this.stirred.delete(id);
+    this.bosses.delete(id);
+    this.others.delete(id);
+  }
+  /** Set by the registry (squadFor): drop this squad from it once its last member has left. */
+  onEmpty: (() => void) | null = null;
+
+  // ---------------------------------------------------------------- activation (E-SLEEP)
+  /** Ids of boss members (an escort group): while one is alive, its members never sleep. */
+  private readonly bosses = new Set<number>();
+  /** Ids of members that do not report to `stirred` themselves (archers, heavies, …): atRest() reads their awareness. */
+  private readonly others = new Set<number>();
+  /** Does a living boss belong to this squad? */
+  hasBoss(): boolean {
+    for (const id of this.bosses) if (this.members.get(id)?.alive()) return true;
+    return false;
+  }
+  /** Members whose awareness is not 'unaware' right now (kept by each member as its awareness changes; a death clears
+   *  its entry). Read by canSleep(): while any member is stirred, no member of the squad sleeps. */
+  private readonly stirred = new Set<number>();
+  setStirred(id: number, on: boolean): void {
+    if (on) this.stirred.add(id);
+    else this.stirred.delete(id);
+  }
+  /** Is any BLADE member not 'unaware' right now (suspicious, alert, searching)? O(1) — the engagement signal blades keep
+   *  (shared anyEngaged); atRest() additionally reads the awareness of other classes. */
+  anyStirred(): boolean {
+    return this.stirred.size > 0;
+  }
+  /**
+   * E-RESUME: the player died / was resumed — the squad forgets the encounter: its shared knowledge of him (ring
+   * centre, slots, surface arrivals, link use, the anti-turtle anchor) and an UNRESOLVED ambush's latch (so its
+   * survivors can lie in wait again). Tokens are released by each member as it stands down.
+   */
+  standDown(): void {
+    this.center = null;
+    this.centerTime = -Infinity;
+    this.centerRank = -1;
+    this.slots.clear();
+    this.surfaceArrival.clear();
+    this.linkUse.clear();
+    this.ambushAt = null;
+    this.anchor = null;
+    this.anchorSince = 0;
+    this.trackedAt = -Infinity;
+  }
+  /**
+   * May a member of this squad sleep (Actor.canSleep)? Only while the squad is wholly at rest: nobody stirred, no
+   * melee / throw / climb token held, the ambush not sprung, not a boss's escort. O(1), allocation-free.
+   */
+  atRest(now?: number): boolean {
+    if (this.stirred.size !== 0 || this.melee.size !== 0 || this.throwers.size !== 0 || this.climbers.size !== 0 || this.ambushAt !== null) return false;
+    if (this.bosses.size !== 0 && this.hasBoss()) return false;
+    // MIXED squads and RUNTIME BOSSES (E-SLEEP.3): read directly — nothing has to remember to register. With the step's
+    // time (`now`) the read is cached for THAT step only (the first call of a step re-reads); without it every call
+    // reads. A non-blade member no longer in the sim is dropped (removed raw); a living boss of any class (bossInfo,
+    // or the legacy shogun) in this group — a member or merely in the sim — or a stirred non-blade member keeps the
+    // squad awake. Cost: O(non-blade members + actors in the sim).
+    if (now !== undefined && now === this.readAt) return this.othersRest;
+    this.readAt = now ?? NaN;
+    this.othersReads++;
+    let rest = true;
+    let gone: number[] | null = null;
+    for (const id of this.others) {
+      const m = this.members.get(id) as (SquadMember & { awareness?: () => string; kind?: string }) | undefined;
+      if (!m) continue;
+      if (this.actorsRef && !this.actorsRef.includes(m)) {
+        (gone ??= []).push(id);
+        continue;
+      }
+      if (!m.alive()) continue;
+      if (isBossActor(m as unknown as Actor) || m.kind === 'shogun' || (typeof m.awareness === 'function' && m.awareness() !== 'unaware')) rest = false;
+    }
+    if (gone) for (const id of gone) this.leave(id);
+    if (rest && this.actorsRef)
+      for (const x of this.actorsRef) {
+        const a = x as Actor & { groupId?: number; kind?: string };
+        if (a.groupId === this.groupId && a.alive() && (isBossActor(a) || a.kind === 'shogun')) {
+          rest = false;
+          break;
+        }
+      }
+    this.othersRest = rest;
+    return rest;
   }
 
   private prune(set: Set<number>): void {
@@ -588,7 +727,14 @@ export function squadFor(world: PhysicsWorld, groupId: number): Squad {
   let groups = registry.get(world);
   if (!groups) registry.set(world, (groups = new Map()));
   let s = groups.get(groupId);
-  if (!s) groups.set(groupId, (s = new Squad(groupId)));
+  if (!s) {
+    const sq = (s = new Squad(groupId));
+    const g = groups;
+    groups.set(groupId, sq);
+    sq.onEmpty = () => {
+      if (g.get(groupId) === sq) g.delete(groupId);
+    };
+  }
   return s;
 }
 
