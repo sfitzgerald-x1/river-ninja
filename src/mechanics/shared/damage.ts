@@ -58,7 +58,10 @@ export function castBreakOf(hit: HitInfo): number {
   if (hit.kind === 'shuriken') return 1;
   const h = hit as MechanicsHitInfo;
   if (hit.kind !== 'fire' || h.thrown !== true || h.splash === true) return 0;
-  return ABILITY.fire.levels[Math.min(3, Math.max(1, h.level ?? 1)) - 1].castBreakWeight;
+  // read so that this file also compiles against a tuning.ts WITHOUT the charge levels (main's, until the abilities v2
+  // landing): the level table when it exists, else the single weight
+  const fire = ABILITY.fire as { castBreakWeight: number; levels?: readonly { castBreakWeight: number }[] };
+  return fire.levels ? fire.levels[Math.min(3, Math.max(1, h.level ?? 1)) - 1].castBreakWeight : fire.castBreakWeight;
 }
 /** Launch speed carried by a hit (0 = none). */
 export const launchOf = (hit: HitInfo): number => (hit as MechanicsHitInfo).launch ?? 0;
