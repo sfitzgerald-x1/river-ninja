@@ -2156,6 +2156,9 @@ export class BanditKing implements BossActor {
     // facing gate: off target, he PIVOTS first (a neutral beat at moveTurnRate, no warning) and the re-tell opens, its
     // length unchanged, once he faces within tellAimDeg
     const at = this.aimPoint(ctx);
+    // his wanted facing is the CURRENT target's before either transition (this step's turn runs after it: a stale one
+    // turned the re-tell's first frame off target, and a pivot's first step the wrong way)
+    if (at) this.wantYaw = yawToward(this.pos, at);
     if (!at || this.tellAligned(at)) {
       this.openRetell(ctx);
       return;
