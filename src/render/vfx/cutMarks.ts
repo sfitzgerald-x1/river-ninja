@@ -17,15 +17,18 @@ const wash = new T.Color('#27304a'), ink = new T.Color(P.ink), pale = new T.Colo
 const CHIP = 'rgba(255,249,227,0.88)', NUMERAL = P.ink;
 /** Rays across the wedge × pieces along each; rim stamps; the line of the cut; numeral bars. */
 const RAYS = 9, PIECES = 3, RIM = 11, LINE = 2, BARS = 5;
-const POINTS = RAYS * PIECES + RIM * 2 + LINE + BARS;
-const RIM0 = RAYS * PIECES, INNER0 = RIM0 + RIM, LINE0 = INNER0 + RIM, BAR0 = LINE0 + LINE;
+/** The paper lines just inside the fan's two straight edges, per piece. */
+const POINTS = RAYS * PIECES + RIM * 2 + 2 * PIECES + LINE + BARS;
+const RIM0 = RAYS * PIECES, INNER0 = RIM0 + RIM, EDGE0 = INNER0 + RIM, LINE0 = EDGE0 + 2 * PIECES, BAR0 = LINE0 + LINE;
+/** Rays that carry a pale hatch stroke (not the edges, not the centre, where the cut's own line runs). */
+const HATCH = [1, 3, 5, 7];
 /** How long a mark takes to brush in, and to lift off once its cut has landed. */
 export const CUT_IN = 0.1, CUT_OUT = 0.15;
 /** The numeral bars, from his feet outward, and where the cut's pale line starts past them. */
 const BAR_FROM = 0.95, BAR_STEP = 0.2, LINE_FROM = BAR_FROM + BAR_STEP * BARS;
 const MAX = 8;
 /** Floor stamps one mark can draw at most (edges once, the wash twice, both rims, the line): the batch holds all 8. */
-export const CUT_MARK_STAMPS = MAX * (2 * RAYS * PIECES + 2 * RIM + LINE);
+export const CUT_MARK_STAMPS = MAX * (2 * RAYS * PIECES + 2 * RIM + 2 * PIECES + 4 * PIECES + LINE);
 
 type CutTell = GameEvents['groundTell'];
 
@@ -67,6 +70,9 @@ export class CutMarks {
     }
     for (let m = 0; m < RIM; m++) put(RIM0 + m, k.yaw + k.half * (m / ((RIM - 1) / 2) - 1), r);
     for (let m = 0; m < RIM; m++) put(INNER0 + m, k.yaw + k.half * (m / ((RIM - 1) / 2) - 1), r - 0.2);
+    for (let e = 0; e < 2; e++) for (let j = 0; j < PIECES; j++) {
+      put(EDGE0 + e * PIECES + j, k.yaw + (e ? 1 : -1) * (k.half - 0.075), 0.35 + (r - 0.35) * (j + 0.5) / PIECES);
+    }
     for (let j = 0; j < LINE; j++) put(LINE0 + j, k.yaw, LINE_FROM + (r + 0.1 - LINE_FROM) * (j + 0.5) / LINE);
     for (let b = 0; b < BARS; b++) put(BAR0 + b, k.yaw, BAR_FROM + BAR_STEP * b);
   }
@@ -100,12 +106,21 @@ export class CutMarks {
         const edge = i === 0 || i === RAYS - 1;
         // Long, wide and overlapping, so the strokes merge into one wash rather than a dotted fan.
         const len = (k.radius - 0.35) / PIECES * 1.7, wide = span * (1.1 + 0.9 * (j + 1) / PIECES);
-        if (edge) this.stamp(k, i * PIECES + j, 0, len, 0.17, ink, 0.85 * fade * weight);
+        if (edge) this.stamp(k, i * PIECES + j, 0, len, 0.21, ink, 0.92 * fade * weight);
         else {
           // Two layers (a soft brush stamp alone stays too thin on grass and dark planks), the second narrower.
           this.stamp(k, i * PIECES + j, 0, len, wide, wash, (0.5 + 0.3 * ripe) * fade * weight);
           this.stamp(k, i * PIECES + j, 0, len * 0.85, wide * 0.6, wash, (0.4 + 0.3 * ripe) * fade * weight);
         }
+      }
+      // The fan's straight edges as bold as its rim: a paper line inside each dark edge (dark ground loses the wash),
+      // and a sparse pale hatch across the slice so it reads as an AREA on dark planks and grass, not just an outline.
+      for (let e = 0; e < 2; e++) for (let j = 0; j < PIECES; j++) {
+        this.stamp(k, EDGE0 + e * PIECES + j, 0, (k.radius - 0.35) / PIECES * 1.15, 0.07, paperLine, 0.75 * fade);
+      }
+      for (const i of HATCH) for (let j = 0; j < PIECES; j++) {
+        if ((j + 0.5) / PIECES > reach + 0.2) continue;
+        this.stamp(k, i * PIECES + j, 0, (k.radius - 0.35) / PIECES * 0.9, 0.05, paperLine, (0.3 + 0.25 * ripe) * fade);
       }
       // The rim: where the blade reaches.
       const rimLen = (2 * k.half * k.radius) / (RIM - 1) * 1.2;
