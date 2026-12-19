@@ -124,12 +124,14 @@ interface Tell {
 
 /** One fight of the real player against the Bandit King and his henchmen in the toll camp. */
 export function fight(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent'; ambush?: number; onStep?: (w: ReturnType<typeof setupReal>) => void; cueLog?: boolean; legacy?: boolean } = {}): FightResult {
-  // ARENA 1: the camp before the open-arena ruling (the leash and its reset) for the same-run old / new rows
-  KING_TEST.legacyCamp = !!opts.legacy;
+  // ARENA 1: the camp before the open-arena ruling (the leash and its reset) for the same-run old / new rows — only when
+  // asked (a caller that set KING_TEST.legacyCamp itself keeps it: review21's pinned fights)
+  const prev = KING_TEST.legacyCamp;
+  if (opts.legacy !== undefined) KING_TEST.legacyCamp = opts.legacy;
   try {
     return fightOnce(kind, seed, opts);
   } finally {
-    KING_TEST.legacyCamp = false;
+    KING_TEST.legacyCamp = prev;
   }
 }
 function fightOnce(kind: BotKind, seed: number, opts: { maxTime?: number; henchmen?: boolean; trace?: (line: string) => void; traceEvery?: number; camp?: 'toll' | 'ascent'; ambush?: number; onStep?: (w: ReturnType<typeof setupReal>) => void; cueLog?: boolean } = {}): FightResult {
