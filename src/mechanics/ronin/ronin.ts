@@ -55,6 +55,7 @@ const CHEST = H * 0.62;
 export const RONIN_AI = {
   vision: { range: 22, halfAngleDeg: 80, upDeg: 50, downDeg: 60, eyeHeight: H - 0.15 },
   hold: 3.6, // m he keeps from the player while poised and waiting for his next attack
+  feel: 4.6, // m (x/z): an ENGAGED player this close counts as seen whatever blocks the line (hold + 1 m; never a phased one)
   attackGap: 1.0, // s after a recovery (or an evade) before the next attack may start (1.2 before the rework)
   /** THE CUT'S OPENING (rework, the Lead's ruling: an evade opens nothing; the opening is EARNED at the cut). His recovery
    *  after a step-strike / feint cut is always RONIN.stepStrike.recover; what the player deals in it depends on how he
@@ -771,7 +772,11 @@ export class HollowRonin implements BossActor {
     if (st.untargetable || st.phased) return;
     if (this.state === 'limbo') return; // no body: he perceives nothing that could engage him
     const s = canSee(ctx, this, p, { range: RONIN_AI.vision.range, halfAngleDeg: RONIN_AI.vision.halfAngleDeg, upDeg: RONIN_AI.vision.upDeg, downDeg: RONIN_AI.vision.downDeg, eyeHeight: RONIN_AI.vision.eyeHeight });
-    const close = distXZ(p.pos, this.pos) < 3.5; // he feels a player right next to him
+    // he FEELS an engaged player within RONIN_AI.feel in plan (3.5 m before): perched on a deck top over a player in the
+    // lane below it (its edge between them), he never saw him again and both held their distance to the cap (the
+    // bench's timeouts in his real shrine). It only lets him CHOOSE an attack: every attack still needs its own clear
+    // line — a portal spot is valid only with a line to the player, the dash only with a line and a walkable path.
+    const close = distXZ(p.pos, this.pos) < RONIN_AI.feel;
     if (s.seen || (this.engaged && close)) {
       this.seen = true;
       this.lastKnown = { ...p.pos };
