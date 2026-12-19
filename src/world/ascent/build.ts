@@ -19,6 +19,7 @@ import { ARENAS, BOSS_IDS, buildArenas, keepArenas, setClass } from './arenas';
 import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
+import { curtainFrame, trimAtLips, withFalls } from '../water';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
 import { attachLines, buildLines, lineKeepOut } from './lines';
 import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, designatedOpen, FOLIAGE_REACH, layoutRiver, plantSlopeForest, plantUndergrowth, RELIEF, sealBoxes, templeEdge, type Biome, type ReliefInfo } from '../relief';
@@ -361,14 +362,15 @@ function riverCrossings(b: LevelBuilder): void {
     // next, a little off the line; the same on every seed (the run)
     const sr = new Rng(7331);
     let zc = za;
+    const stones: { x: number; z: number; rr: number; y: number }[] = [];
     while (zc < zb - 0.3) {
       const rr = r3(sr.range(0.45, 0.8));
       const z = Math.min(zc + rr, zb - rr * 0.5);
       const x = r3(xAtZ(z) + sr.range(-0.15, 0.15));
-      const y = r3(top + sr.range(-0.1, 0.1));
-      b.grounded(rectXZ(r3(x - rr), r3(z - rr), r3(x + rr), r3(z + rr)), y, 'rock', { tag: 'stepping-stone', shape: 'cylinder', group: G });
+      stones.push({ x, z, rr, y: r3(top + sr.range(-0.1, 0.1)) });
       zc = z + rr - sr.range(0.03, 0.08); // (neighbours overlap a few cm: no gap a foot — or the river bed — shows in)
     }
+    for (const t of stones) b.grounded(rectXZ(r3(t.x - t.rr), r3(t.z - t.rr), r3(t.x + t.rr), r3(t.z + t.rr)), t.y, 'rock', { tag: 'stepping-stone', shape: 'cylinder', group: G });
   }
   // (iii) the ford: pavers across the road's width where it crosses the water
   {
@@ -965,6 +967,98 @@ function farBankBeforeReveal(b: LevelBuilder, x: number, z: number): boolean {
 }
 
 /** Trees placed before the rocks: any trunk now within 1.2 m of a rock (box to box, x/z) is removed with its decor. */
+/** THE OPENING'S STEPPING STONES MEET THEIR BANKS (on the finished ground: later relief passes raise the banks): a stone
+ *  a body would stand on the bank from (the highest ground under its footprint at or over the stone's top) is dropped — the row ends before it; then where
+ *  a bank stands more than 0.25 m over the end stone beside it, that stone rises to 0.2 m under the bank and the one
+ *  before it to half way (every step a walk, ≤ 0.34 m), and a raised stone just TOUCHES its neighbour (no overlap: a
+ *  body on the lower one never catches the higher rim; no gap: no wedge). */
+function fitStonesToBanks(level: Level, group: number): void {
+  const H = level.terrain;
+  const hf = new PhysicsWorld({ ...level, solids: [] }).terrain;
+  void H;
+  const row = level.solids.filter((s) => s.tag === 'stepping-stone' && s.group === group);
+  if (row.length < 3) return;
+  const along = (s: Level['solids'][number]) => (s.box.min.z + s.box.max.z) / 2;
+  row.sort((a, b) => along(a) - along(b));
+  const c = (s: Level['solids'][number]) => ({ x: (s.box.min.x + s.box.max.x) / 2, z: along(s), r: (s.box.max.z - s.box.min.z) / 2 });
+  // (the ground a body standing at its centre would meet: the highest terrain under the body's footprint)
+  const buried = (s: Level['solids'][number]) => Math.max(...[[0, 0], [-0.35, -0.35], [0.35, -0.35], [-0.35, 0.35], [0.35, 0.35]].map(([dx, dz]) => hf.height(c(s).x + dx, c(s).z + dz))) >= s.box.max.y - 0.02;
+  const drop = new Set<Level['solids'][number]>();
+  while (row.length > 2 && buried(row[row.length - 1])) drop.add(row.pop()!);
+  while (row.length > 2 && buried(row[0])) drop.add(row.shift()!);
+  // the row reaches DRY ground at both ends on the finished relief (a later water-edge pass may move the line): while the
+  // ground just past an end stone is still wet, another stone in line (r 0.55, 5 cm overlap, level with its neighbour)
+  const water = new PhysicsWorld({ ...level, solids: [] });
+  let nextId = Math.max(...level.solids.map((s) => s.id)) + 1;
+  for (const dir of [1, -1] as const)
+    for (let k = 0; k < 3; k++) {
+      const e = dir > 0 ? row[row.length - 1] : row[0];
+      const n = dir > 0 ? row[row.length - 2] : row[1];
+      const ce = c(e), cn = c(n);
+      const w = water.waterAt(ce.x + (ce.x - cn.x) / Math.max(1e-6, Math.abs(ce.z - cn.z)) * (ce.r + 0.45), ce.z + dir * (ce.r + 0.45));
+      if (!w || w.depth < 0.05) break;
+      const r = 0.55;
+      const nz = ce.z + dir * (ce.r + r - 0.05);
+      const nx = ce.x + ((ce.x - cn.x) / Math.max(1e-6, Math.abs(ce.z - cn.z))) * (ce.r + r - 0.05);
+      const t = hf.height(nx, nz);
+      const add: Level['solids'][number] = { id: nextId++, box: box3(Math.round((nx - r) * 1000) / 1000, Math.round((t - 0.5) * 1000) / 1000, Math.round((nz - r) * 1000) / 1000, Math.round((nx + r) * 1000) / 1000, e.box.max.y, Math.round((nz + r) * 1000) / 1000), material: e.material, tag: 'stepping-stone', shape: e.shape, group };
+      level.solids.push(add);
+      if (dir > 0) row.push(add);
+      else row.unshift(add);
+    }
+  for (const [e, n, dir] of [[row[row.length - 1], row[row.length - 2], 1], [row[0], row[1], -1]] as const) {
+    const ce = c(e);
+    const bank = hf.height(ce.x, ce.z + dir * (ce.r + 0.3));
+    if (bank - e.box.max.y <= 0.25) continue;
+    const ey = Math.round((bank - 0.2) * 1000) / 1000;
+    const cn = c(n);
+    const nz = Math.round((cn.z + dir * (cn.r + ce.r)) * 1000) / 1000;
+    e.box = box3(e.box.min.x, e.box.min.y, nz - ce.r, e.box.max.x, ey, nz + ce.r);
+    if (ey - n.box.max.y > 0.2) n.box = box3(n.box.min.x, n.box.min.y, n.box.min.z, n.box.max.x, Math.round(((n.box.max.y + ey) / 2) * 1000) / 1000, n.box.max.z);
+  }
+  if (drop.size) level.solids = level.solids.filter((s) => !drop.has(s));
+}
+
+/** NO LOOSE ROCK IN RUNNABLE WATER (the water-run rule: a run ends on it): every rock solid — not a stepping stone, a
+ *  seal, a parkour face, nor a fall's own rock work within 14 m of its foot — whose footprint, or the metre round it,
+ *  meets water it stands up out of is dropped from the finished level. */
+/** NOTHING THROUGH A CURTAIN (the captain's blocker): a loose rock — a landform outcrop or boulder, not a stepping stone,
+ *  seal or parkour face — standing > 0.1 m over a plunge pool inside a fall's drawn curtain footprint is dropped. */
+function dropCurtainRocks(level: Level): number {
+  const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
+  const frames = (withFalls(level).falls ?? []).map((f) => ({ f, c: curtainFrame(f, level.rivers) }));
+  const n0 = level.solids.length;
+  level.solids = level.solids.filter((s) => {
+    if (s.material !== 'rock' || keep.has(s.tag ?? '')) return true;
+    const B = s.box;
+    const pts: [number, number][] = [];
+    for (const u of [0, 0.5, 1]) for (const v of [0, 0.5, 1]) pts.push([B.min.x + (B.max.x - B.min.x) * u, B.min.z + (B.max.z - B.min.z) * v]);
+    return !frames.some(({ f, c }) => B.max.y > f.foot.y + 0.1 && pts.some(([x, z]) => c.inFoot(x, z)));
+  });
+  return n0 - level.solids.length;
+}
+
+function dropWetRocks(level: Level): number {
+  const phys = new PhysicsWorld(level);
+  const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
+  const falls = level.falls ?? [];
+  const wet = (s: Level['solids'][number]) => {
+    if (s.material !== 'rock' || keep.has(s.tag ?? '')) return false;
+    const cx = (s.box.min.x + s.box.max.x) / 2;
+    const cz = (s.box.min.z + s.box.max.z) / 2;
+    if (falls.some((f) => Math.hypot(f.foot.x - cx, f.foot.z - cz) < 14)) return false;
+    for (let x = s.box.min.x - 1; x <= s.box.max.x + 1 + 1e-6; x += 0.5)
+      for (let z = s.box.min.z - 1; z <= s.box.max.z + 1 + 1e-6; z += 0.5) {
+        const w = phys.waterAt(x, z);
+        if (w && s.box.max.y > w.surfaceY + 0.02) return true;
+      }
+    return false;
+  };
+  const n0 = level.solids.length;
+  level.solids = level.solids.filter((s) => !wet(s));
+  return n0 - level.solids.length;
+}
+
 function dropCrowdedTrees(b: LevelBuilder): void {
   const rocks = b.solids.filter((s) => s.tag === 'rock' || s.material === 'rock');
   if (!rocks.length) return;
@@ -1077,25 +1171,22 @@ function roadThickets(b: LevelBuilder, g: BambooGrove): ReturnType<typeof rectXZ
       for (let pc = 0; pc < nPieces && xb - xa >= 1; pc++) {
         const pa = xa + ((xb - xa) * pc) / nPieces;
         const pb = xa + ((xb - xa) * (pc + 1)) / nPieces;
-        let r = rectXZ(r3(pa), za, r3(pb), zb);
-        let tr = b.terrainRange(r);
-        // where the floor rises to a wall's foot, give up the outer metres (the side away from the road) until the
-        // patch follows the ground (≤ 3 m of relief under it)
-        // (… or from the inner side where the low ground is there: a bank dropping to the river)
-        while (tr.max - tr.min > 3 && r.x1 - r.x0 > 2) {
-          const a = rectXZ(r.x0 + 1, r.z0, r.x1, r.z1);
-          const c = rectXZ(r.x0, r.z0, r.x1 - 1, r.z1);
-          const ta = b.terrainRange(a);
-          const tc = b.terrainRange(c);
-          const ra = ta.max - ta.min;
-          const rc = tc.max - tc.min;
-          // the outer side by preference (ties), the other when it lowers the relief more
-          const takeA = outer < 0 ? ra <= rc : ra < rc;
-          r = takeA ? a : c;
-          tr = takeA ? ta : tc;
-        }
-        const n = canes.filter((c) => c.x >= r.x0 && c.x <= r.x1 && c.z >= r.z0 && c.z <= r.z1).length;
-        if (n >= 2 && tr.max - tr.min <= 3) pieces.push({ r, outer });
+        // a patch follows its ground (≤ 3 m of relief under it): where the floor rises to a wall's foot or drops to the
+        // river's bank, the piece splits in halves until each half does — both halves keep their canes' cover (trimming
+        // one side away left the floor beside the road bare where the bank fell to the water)
+        const fit = (r: ReturnType<typeof rectXZ>): void => {
+          const tr = b.terrainRange(r);
+          if (tr.max - tr.min > 3) {
+            if (r.x1 - r.x0 < 2) return;
+            const m = r3((r.x0 + r.x1) / 2);
+            fit(rectXZ(r.x0, r.z0, m, r.z1));
+            fit(rectXZ(m, r.z0, r.x1, r.z1));
+            return;
+          }
+          const n = canes.filter((c) => c.x >= r.x0 && c.x <= r.x1 && c.z >= r.z0 && c.z <= r.z1).length;
+          if (n >= 2) pieces.push({ r, outer });
+        };
+        fit(rectXZ(r3(pa), za, r3(pb), zb));
       }
       x = Math.max(x, bb);
     }
@@ -1308,7 +1399,8 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   const b = new LevelBuilder(ASCENT_NAME, tc.toData());
   mark('composer');
   // the river split at every fall (no surface crosses a fall: a fall is a wall), the pond, the court's channel
-  for (const r of [...water.reaches, water.pond, channel]) b.river(r);
+  // (the pond's ring ends at the spill's lip: World Art's pond surface must not run past the lip over the sheet's top)
+  for (const r of [...water.reaches, trimAtLips(water.pond, water.falls), channel]) b.river(r);
   // the relief's own solids: the rock walls lining the cuts (kick faces), rocks at the falls' lips and on the shore
   ascentReliefSolids(b, info, water, new Rng(seed * 31 + 7), ascentSites());
   // the hilltop's edge behind the temple court: a kill volume under the drop (the terrain coder's templeEdge; tag
@@ -1518,9 +1610,18 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   mark('undergrowth');
   // --- hazards: the flowing river (not the pond, not the court's channel), a kill volume under everything
   // (merged: a few large boxes, each ceiling between the wading line and the deep bodies' feet — ascent/hazards.ts)
-  for (const box of mergedDeepWater(water.reaches, [water.pond, channel], b.hf, bounds).boxes) b.zone('deepWater', box, 'river');
-  // the falls' hazards (the terrain coder's single source: lips, the pools under each face, the plunge pools)
-  for (const hz of ascentWaterHazards(water, b.hf, bounds)) b.zone('deepWater', hz.box, hz.tag);
+  // WATER NEVER HURTS THE PLAYER (the user's ruling): deep water is swum, shallow water waded — no 'deepWater' zone on the
+  // river, the pond, a mouth, a crossing, a wading reach or a fall's lip and pool (every fall drops downstream: no swimmer
+  // climbs one, and going down one never skips the run's order, which climbs). The only deep-water zones left are
+  // BOUNDARIES: the culvert behind the spawn gate where the river leaves the level ('boundary:edge'). The whole-map order
+  // check proves the rest swimmable without a way round a seal (the closure walks calm water).
+  {
+    // (the culvert's stacked boxes as ONE boundary: from the gate line south to the level's edge)
+    const gorge = ascentWaterHazards(water, b.hf, bounds).filter((hz) => hz.tag === 'closed-gorge').map((hz) => hz.box);
+    if (gorge.length) b.zone('deepWater', box3(Math.min(...gorge.map((g) => g.min.x)), Math.min(...gorge.map((g) => g.min.y)), Math.min(...gorge.map((g) => g.min.z)), Math.max(...gorge.map((g) => g.max.x)), Math.max(...gorge.map((g) => g.max.y)), Math.max(...gorge.map((g) => g.max.z))), 'boundary:edge');
+  }
+  void mergedDeepWater;
+  void channel;
   b.zone('killVolume', box3(B.x0 - 10, -90, B.z0 - 10, B.x1 + 10, -30, B.z1 + 10), 'below-world');
   const backdrop: Backdrop = { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: -0.2, y: 0.38, z: 0.9 }, fog: 0.0035, seed, snow: { ...SNOW } };
   mark('zones');
@@ -1530,6 +1631,9 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // the falls for the renderer's split water (proposed contract field `Level.falls`; attached as an extra property
   // until it is on main)
   level.falls = water.falls;
+  dropWetRocks(level);
+  dropCurtainRocks(level);
+  fitStonesToBanks(level, 1320);
   GROVES.set(level, [grove]);
   RELIEF_OF.set(level, info);
   attachLines(level);
