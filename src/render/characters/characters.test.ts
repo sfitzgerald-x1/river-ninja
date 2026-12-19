@@ -1218,6 +1218,30 @@ describe('3D character renderer', () => {
       r.dispose();
     }
   });
+  it.each([30, 60, 144])('keeps the trailing arms taut through the stride at %i Hz', (hz) => {
+    const rig = new Rig(library, 'player');
+    const v = hero();
+    const dt = 1 / hz;
+    for (const anim of ['run', 'sprint', 'waterSkim'] as const) {
+      v.anim = anim;
+      v.vel.z = anim === 'run' ? 8.5 : 12.5;
+      let min = Infinity,
+        max = -Infinity;
+      for (let i = 0; i < hz * 2; i++) {
+        v.pos.z += dt * v.vel.z;
+        v.animTime = i * dt;
+        rig.pose(v, dt);
+        const hand = rig.parts.handR;
+        if (i < hz / 2) continue;
+        const y = hand.matrixWorld.elements[13] - hand.parent!.parent!.matrixWorld.elements[13];
+        min = Math.min(min, y);
+        max = Math.max(max, y);
+      }
+      expect(max - min).toBeLessThan(anim === 'run' ? 0.15 : 0.29);
+      expect(max - min).toBeGreaterThan(anim === 'run' ? 0.1 : 0.22);
+    }
+    rig.dispose();
+  });
   it('drives the torso forward, sweeps back the arms and keeps the stance foot in place at full speed', () => {
     const v = hero(),
       rig = new Rig(library, 'player');
