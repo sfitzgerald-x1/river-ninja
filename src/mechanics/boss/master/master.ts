@@ -37,7 +37,8 @@ import { bodyBox, type Body } from '../../../core/physics';
 import { hazardAt, Steering } from '../../enemies';
 import { isAmbushHit } from '../../heavy/ambush';
 import { fireLeavesPath } from '../../shared/firepath';
-import { blinkSpotOk, findPortal, gateSideOf, handoffGapFor, handoffPoint, safePointNear, type Blinker } from '../../ronin/blink';
+import { blinkSpotOk, findPortal, gateSideOf, handoffGapFor, safePointNear, type Blinker } from '../../ronin/blink';
+import { wardClearOf } from '../../phantom';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, poiseOf, type HitResultEx, DELIBERATE_EVADES } from '../../shared/damage';
 import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type ShurikenSpec } from '../../shared/enemy';
 import { fireField, type FireSpec } from '../../shared/fire';
@@ -355,6 +356,8 @@ function berserkLive(p: Actor): boolean {
 
 /** Every state that STARTS something of his (an attack, a reaction, a movement): none is entered in the post-roar second.
  *  (Being hit — stagger, stun, fall, death — and the leash / limbo states are not starts.) */
+/** (review of d89f8f5) how deep a body must stand in his footprint on his shown point to cancel the step (m) */
+const STAND_ON_POINT = 0.15;
 export const LOCKED_STARTS: ReadonlySet<string> = new Set(['chainWindup', 'rushWindup', 'antiAirWindup', 'levitate', 'stepVanish', 'counterStep', 'counterWindup', 'dodge', 'foot']);
 export class ShogunMaster implements BossActor {
   readonly id: number;
@@ -622,7 +625,9 @@ export class ShogunMaster implements BossActor {
   }
   /** shared/separation BodyContact: no body from the vanish until the validated hand-off (and while in limbo). */
   get noBodyContact(): boolean {
-    return this.alive() && this.bodyless();
+    // (review of d89f8f5) from the tick his point is SHOWN (stepTell) bodies meet him there — a player walking at the
+    // point slides off him (the heavier); he stays unhittable through the tell's first half (`bodyless`)
+    return this.alive() && this.bodyless() && this.state !== 'stepTell';
   }
   private bodyless(): boolean {
     return this.state === 'stepVanish' || this.state === 'limbo' || (this.state === 'stepTell' && this.presence < 0.5);
@@ -753,7 +758,9 @@ export class ShogunMaster implements BossActor {
       radius: MR,
       height: MH,
       chest: CHEST,
-      inArena: (p) => this.inArena(p),
+      // (review of d89f8f5) THE one spot filter of his blink, portal, late search, hand-off and echoes: in his arena and
+      // ≥ a ward's metre from every boss ward (the phantoms' `wardClearOf`; no second copy)
+      inArena: (p) => this.inArena(p) && wardClearOf(this.fort, p),
       sameSide: (p) => side === null || gateSideOf(this.fort, this.gateClosed, p) === side,
     };
   }
@@ -1667,15 +1674,25 @@ export class ShogunMaster implements BossActor {
         return;
       case 'stepTell': {
         const next = clamp(t / M.step.tell, 0, 1);
-        // the PHYSICAL hand-off (presence reaching 0.5): valid, and never inside the player's body
+        // (review of d89f8f5) HE STANDS ON THE POINT THE TELL SHOWED, from the tick it is shown until his cut resolves: no
+        // hand-off snap, no yield to a body (bodies slide off him — he is the heavier). The PHYSICAL hand-off (presence
+        // reaching 0.5): a body standing on that point → the step is CANCELLED (nothing struck); he never strikes from a
+        // point that was not shown for the full tell. (The Phase-reveal push of the player is the player's own, private.)
+        if (this.portal) {
+          this.pos.x = this.portal.x;
+          this.pos.z = this.portal.z;
+        }
         if (this.presence < 0.5 && next >= 0.5) {
-          const known = this.destBody(ctx);
-          const at = handoffPoint(ctx, this.blinker(this.vanishFrom ?? this.pos), this.pos, handoffGapFor(ctx, MR, known), known);
-          if (!at) {
+          // (a decision: the player he KNOWS — a hidden player is planned round as empty; on the reveal the player's own
+          // reveal push takes the player out of him)
+          const body = this.destBody(ctx);
+          const pr = body ? ((body.view() as { radius?: number }).radius ?? BODY_SIZE.player.radius) : 0;
+          // (a body pressing into him keeps a sliver of overlap until separation resolves it: standing ON the point is
+          // an overlap of more than STAND_ON_POINT)
+          if (body && distXZ(body.pos, this.pos) < MR + pr - STAND_ON_POINT && Math.abs(body.pos.y - this.pos.y) < MH) {
             this.enterLimbo(ctx);
             return;
           }
-          this.pos = at;
         }
         this.presence = next;
         const tgt = this.target(ctx);
@@ -3224,9 +3241,7 @@ export class ShogunMaster implements BossActor {
       if (!Number.isFinite(g.y) || Math.abs(g.y - target.y) > 1.2) return null;
       const at = { x: q.x, y: g.y, z: q.z };
       if (distXZ(at, portal) < 0.9) return null;
-      if (!blinkSpotOk(ctx, b, at, pl)) return null;
-      const wards = this.fort?.wards ?? [];
-      if (wards.some((w) => Math.hypot(Math.max(w.min.x - at.x, 0, at.x - w.max.x), Math.max(w.min.z - at.z, 0, at.z - w.max.z)) < 1)) return null;
+      if (!blinkSpotOk(ctx, b, at, pl)) return null; // (the ward metre: the blinker's inArena — wardClearOf)
       return at;
     };
     // (review of 54ddfd62) the camera only ORDERS, never decides: every valid spot within ±100° of the line, then every
@@ -3242,9 +3257,10 @@ export class ShogunMaster implements BossActor {
     const offCam = (d: number) => Math.abs(wrapAngle(th0 + (d * Math.PI) / 180 - cam));
     // (the string) `echoes` of them — `echoesLow` once his stage-2 pool is low — every pair ≥ 45° apart; all such sets
     // ranked as one: the sum of their angles off the line, then off the camera, then the candidate order
-    const n = this.stage2Low() ? MASTER_AI.stage2.echoesLow : MASTER_AI.stage2.echoes;
+    // (review of d89f8f5) the LARGEST valid set wins: `echoesLow` (low pool) else fewer, down to a pair; else a plain step
     type Spot = (typeof valid)[number];
     let best: { set: Spot[]; line: number; cam: number; idx: number } | null = null;
+    let n = this.stage2Low() ? MASTER_AI.stage2.echoesLow : MASTER_AI.stage2.echoes;
     const choose = (from: number, set: Spot[]): void => {
       if (set.length === n) {
         const c = { set, line: set.reduce((a, v) => a + Math.abs(v.d), 0), cam: set.reduce((a, v) => a + offCam(v.d), 0), idx: set.reduce((a, v) => a * 100 + v.k, 0) };
@@ -3253,7 +3269,7 @@ export class ShogunMaster implements BossActor {
       }
       for (let x = from; x < valid.length; x++) if (set.every((v) => Math.abs(v.d - valid[x].d) >= 45)) choose(x + 1, [...set, valid[x]]);
     };
-    choose(0, []);
+    for (; n >= 2 && !best; n--) choose(0, []);
     const spots = best ? (best as { set: Spot[] }).set.map((v) => v.at) : null;
     if (!spots) return;
     spots.forEach((at, k) => {
@@ -3543,8 +3559,8 @@ export class ShogunMaster implements BossActor {
         this.grounded = false;
         this.vaultFrom = { ...this.pos };
       }
-      if (this.state !== 'counterStep' && this.state !== 'dodge' && this.state !== 'foot') {
-        // B2 (job 3.2): a body pressing into him may move him only within his YIELD budget and only onto safe footing
+      if (this.state !== 'counterStep' && this.state !== 'dodge' && this.state !== 'foot' && this.state !== 'stepTell') {
+        // (stepTell: he stands on the shown point — no yield) B2 (job 3.2): a body pressing into him may move him only within his YIELD budget and only onto safe footing
         // inside his arena, judged from the LAST SAFE pose (this one); otherwise the push is undone — he is the heavier
         // body and the player's own separation resolves the contact (the player slides off him)
         const sepFrom = { ...this.pos };
@@ -3610,7 +3626,16 @@ export class ShogunMaster implements BossActor {
     const before = { ...this.pos };
     const snap = snapStep(this.pos, this.vel, this.grounded);
     const wasOk = this.grounded && this.footOk(ctx, before) && !bodyInHazardAt(ctx, before, MR, MH);
+    if (this.state === 'stepTell' && this.portal) {
+      // (review of d89f8f5) he stands ON the shown point through the tell: no horizontal motion of his own
+      this.vel.x = 0;
+      this.vel.z = 0;
+    }
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: STEP, snapDown: MOVE.snapDown });
+    if (this.state === 'stepTell' && this.portal) {
+      this.pos.x = this.portal.x;
+      this.pos.z = this.portal.z;
+    }
     // a tree trunk's or a boss ward's top is never a standing place: off it at once (shared rule)
     if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) {
       this.offTop = { x: this.vel.x, z: this.vel.z };

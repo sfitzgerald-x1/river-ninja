@@ -15,7 +15,7 @@ import { box3, distXZ } from '../../../core/math';
 import { emptyInput, scriptedInput } from '../../../core/input';
 import { aimedAt } from '../../ronin/bots';
 import { deliverHit, makeHit } from '../../shared/damage';
-import { SHOGUN_MASTER as M } from '../../shared/tuning';
+import { PLAYER, SHOGUN_MASTER as M } from '../../shared/tuning';
 import { masterFight } from './bots';
 import { ECHO } from './echo';
 import { MASTER_AI } from './master';
@@ -294,14 +294,18 @@ describe('stage 2: the step\'s window is earned by a DELIBERATE DODGE or a MISS 
     throw new Error('no strike');
   }
 
-  it('an ECHO\'s hit before his cut, no roll: NO window — his cut is refused by mercy or (the spaced string, 0.7 s after the last echo) lands', () => {
+  it('an ECHO\'s hit before his cut, no roll: the string runs PAST the mercy (≥ PLAYER.hurtInvuln) and his cut LANDS — and no window', () => {
     const w = real(4);
     const hp0 = w.player.hp();
+    const t0 = w.sim.time;
     step(w, () => emptyInput());
     const o = out(w);
-    console.log(`[shogun2] echo hit then his cut: player ${hp0} → ${w.player.hp()} pips, his cut ${o.playerOutcome?.t === w.sim.time - FIXED_DT || o.playerOutcome ? o.playerOutcome!.kind : 'none'}, exposed ${o.exposed()}`);
-    expect(w.player.hp()).toBeLessThan(hp0); // (an echo landed)
-    expect(['refused', 'landed']).toContain(o.playerOutcome?.kind);
+    const hits = w.events('playerDamaged').filter((e) => e.time >= t0).map((e) => e.time);
+    const cutAt = w.sim.time - FIXED_DT;
+    console.log(`[shogun2] echo hit then his cut: player ${hp0} → ${w.player.hp()} pips, hits at +${hits.map((h) => (h - t0).toFixed(2)).join(', +')} s, his cut ${o.playerOutcome?.kind}, ${(cutAt - hits[0]).toFixed(2)} s after the first hit (mercy ${PLAYER.hurtInvuln} s), exposed ${o.exposed()}`);
+    expect(hits.length).toBeGreaterThanOrEqual(2); // (an echo landed, then his cut)
+    expect(cutAt - hits[0]).toBeGreaterThan(PLAYER.hurtInvuln); // (the fixture runs past the mercy)
+    expect(o.playerOutcome?.kind).toBe('landed');
     expect(o.exposed()).toBe(false);
   });
 
