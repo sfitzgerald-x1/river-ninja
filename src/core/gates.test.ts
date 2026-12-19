@@ -234,6 +234,40 @@ describe('GateController', () => {
     expect(sim.physics.dynamicSolids()).toHaveLength(0);
   });
 
+  it('wards never turn solid on a body: the swing waits while anyone is on the ward line (also mid-air), and the end of the swing re-checks', () => {
+    const base = levelWithGate();
+    const ward = box3(-10, 4, 169.5, 10, 20, 170.5);
+    const level: Level = { ...base, forts: [{ ...base.forts[0], wards: [ward] }, ...base.forts.slice(1)] };
+    const sim = new Sim(level);
+    const gates = new GateController(sim, { swing: true });
+    const fortId = level.forts[0].id;
+    const events: { closed: boolean; closeIn?: number }[] = [];
+    sim.events.on('gate', (e) => events.push({ closed: e.closed, closeIn: e.closeIn }));
+    sim.add(playerAt(154.0));
+    const onWall = blocker(box3(-0.3, 5, 169.7, 0.3, 6.8, 170.3)); // an escort (or the player mid-jump) over the wall line
+    sim.add(onWall);
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Empress' });
+    gates.step();
+    expect(events).toEqual([]); // no swing while someone is inside the ward box
+    sim.time += GATE_HOLD_S + 5;
+    gates.step();
+    expect(events).toEqual([]); // not relaxed by the hold time
+    expect(gates.isWarded(fortId)).toBe(false);
+    sim.actors = sim.actors.filter((a) => a !== onWall);
+    gates.step();
+    expect(events).toEqual([{ closed: false, closeIn: GATE_SWING_S }]); // off the line: the swing starts
+    sim.add(onWall); // back onto the line during the swing
+    sim.time += GATE_SWING_S;
+    gates.step();
+    expect(gates.isClosed(fortId)).toBe(false); // aborted at the end of the swing, never solid on him
+    expect(events.at(-1)).toEqual({ closed: false, closeIn: undefined });
+    sim.actors = sim.actors.filter((a) => a !== onWall);
+    gates.step();
+    sim.time += GATE_SWING_S;
+    gates.step();
+    expect(gates.isWarded(fortId)).toBe(true);
+  });
+
   it('wards come up in the legacy close too, and a fort without wards reports none', () => {
     const base = levelWithGate();
     const ward = box3(-10, 4, 169.5, 10, 20, 170.5);
