@@ -154,6 +154,17 @@ const windupsOf = (sq: Squad): Set<number> => {
   return s;
 };
 
+/** Scratch points for the chasing henchman's line-of-sight probe (read synchronously by the physics query: reused, no
+ *  allocation per step). */
+const LOS_A: Vec3 = { x: 0, y: 0, z: 0 };
+const LOS_B: Vec3 = { x: 0, y: 0, z: 0 };
+const setV = (v: Vec3, x: number, y: number, z: number): Vec3 => {
+  v.x = x;
+  v.y = y;
+  v.z = z;
+  return v;
+};
+
 export class BanditActor implements EnemyActor {
   readonly id: number;
   readonly kind = 'ninja' as const;
@@ -1558,7 +1569,7 @@ export class BanditActor implements EnemyActor {
     const d = distXZ(this.pos, goal);
     if (!this.prog || distXZ(this.prog.goal, goal) > 4 || d < this.prog.best - 0.5) this.prog = { goal: { ...goal }, best: d, t: ctx.time };
     const stuck = ctx.time - this.prog.t >= 1.0;
-    if (d > 6 && (stuck || this.planUntil > ctx.time || !ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 0.5, z: this.pos.z }, { x: goal.x, y: goal.y + 0.5, z: goal.z }))) {
+    if (d > 6 && (stuck || this.planUntil > ctx.time || !ctx.physics.lineOfSight(setV(LOS_A, this.pos.x, this.pos.y + 0.5, this.pos.z), setV(LOS_B, goal.x, goal.y + 0.5, goal.z)))) {
       if (stuck) this.planUntil = ctx.time + 3; // follow the route a while once straight steering stalled
       const wp = this.routeWaypoint(ctx, goal);
       if (wp) return wp;
