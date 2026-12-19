@@ -26,6 +26,8 @@ import { groundTop, hazardAt, innerSupport, JUMP_CLEARANCE, safeFooting, safeTra
 
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
+/** NOTREE: m/s outward that slides a body off a tree trunk's top (the player motor's LOCAL.treeTopShove). */
+const TRUNK_SHOVE = 3;
 
 /** Behaviour timings not in the tuning table (plan §4 states them). */
 export const NINJA_AI = {
@@ -3379,6 +3381,30 @@ export class NinjaActor implements EnemyActor {
   }
 
   // ---------------------------------------------------------------- body
+  /** NOTREE: slide off a tree trunk's top — not grounded there; outward from its axis (or on along the way it was moving). */
+  private offTrunkTop(trunk: { box: Box3 }): void {
+    const b = trunk.box;
+    let dx = this.pos.x - (b.min.x + b.max.x) / 2;
+    let dz = this.pos.z - (b.min.z + b.max.z) / 2;
+    if (Math.hypot(this.vel.x, this.vel.z) > 0.5) {
+      dx = this.vel.x;
+      dz = this.vel.z;
+    }
+    let d = Math.hypot(dx, dz);
+    if (d < 1e-3) {
+      const f = forwardFromYaw(this.yaw);
+      dx = f.x;
+      dz = f.z;
+      d = 1;
+    }
+    const out = (this.vel.x * dx + this.vel.z * dz) / d;
+    if (out < TRUNK_SHOVE) {
+      this.vel.x += (dx / d) * (TRUNK_SHOVE - out);
+      this.vel.z += (dz / d) * (TRUNK_SHOVE - out);
+    }
+    this.grounded = false;
+  }
+
   private integrate(ctx: SimContext): void {
     const dt = ctx.dt;
     if (!this.dead && this.onFace()) {
@@ -3578,6 +3604,9 @@ export class NinjaActor implements EnemyActor {
         }
       }
     }
+    // NOTREE: a tree trunk's TOP is not support for any body (the player's motor has the same rule): a blade that comes
+    // to rest on one — a launch, a knock, a fall — is not grounded there and slides off it, outward, at TRUNK_SHOVE
+    if (this.grounded && c.groundSolid?.tag === 'trunk') this.offTrunkTop(c.groundSolid);
     // a refused forced step is a blocking contact for steering (nothing freezes at an edge waiting for it)
     if (this.refusedDir) {
       this.steer.observeWalls([...c.walls, { normal: { x: -this.refusedDir.x, y: 0, z: -this.refusedDir.z }, solid: null }]);
