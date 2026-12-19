@@ -3,6 +3,7 @@ import { smoothstep } from '../../core/math';
 import { inkUniforms, inkWash } from '../ink';
 import { joints as sockets } from './model';
 import { templeWash, plume, steel } from './shogun';
+import { shatter } from './fracture';
 
 // A seeded dry brush: broken parallel bristles over a mottled wash. Generated once for
 // the entire cast, including the scarves. Coordinates follow each piece's sweep.
@@ -188,6 +189,8 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       varying vec3 rest;
       uniform float charge, tension, fury, lineWeight;
       #ifdef TEMPLE
+        attribute float shard;
+        uniform float fractureTime;
         uniform vec3 omen;
       #endif
       #ifdef HEARTH
@@ -217,6 +220,11 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           // just the serving near the nock at full tension, not the limb tips.
           vec3 point=position;
           #ifdef TEMPLE
+            // Buckle the bowl and its ribs together under the broken horn.
+            if(swatch.x==${sockets.indexOf('hood')}. && point.y>.55 && point.z<.55) {
+              float dent=1.-smoothstep(.06,.4,distance(point,vec3(.31,.87,.16)));
+              point-=vec3(.087,.17,.054)*dent*smoothstep(.16,.34,fractureTime);
+            }
             if(swatch.y==${plume}.) {
               float t=uv.y, beat=omen.x*(3.2+omen.z*2.)-t*7.+position.y*9.;
               point.x+=t*(.136*sin(beat)+sign(position.x)*omen.z*.5);
@@ -287,6 +295,9 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
             }
           #endif
           vec3 norm=normalize(mat3(joint)*normal);
+          #ifdef TEMPLE
+            ${shatter}
+          #endif
         #endif
         n=mat3(modelMatrix)*norm;
         #ifdef HULL
@@ -315,6 +326,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       `
       uniform float tension, fury;
       #ifdef TEMPLE
+        uniform float fractureTime;
         uniform vec3 omen;
       #endif
       varying vec3 rest;

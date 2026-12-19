@@ -597,6 +597,18 @@ describe('3D character renderer', () => {
     expect(temple.extension).toBe(1);
     expect(regalia.index!.count / 3).toBeLessThan(18500);
     expect(regalia.groups).toHaveLength(0);
+    expect(base.attributes.shard).toBeUndefined();
+    const { shard } = regalia.attributes;
+    const pieces = new Set<number>();
+    const idx = regalia.index!;
+    for (let i = 0; i < idx.count; i += 3) {
+      const piece = shard.getX(idx.getX(i));
+      // No triangle may span two moving shards, even at a shared seam.
+      if (piece !== shard.getX(idx.getX(i + 1)) || piece !== shard.getX(idx.getX(i + 2)))
+        throw Error(`split triangle ${i / 3}`);
+      pieces.add(piece);
+    }
+    expect(pieces).toEqual(new Set([0, 1, 2, 3, 4, 5, 6, 7]));
     expect(regalia.attributes.normal.array.every(Number.isFinite)).toBe(true);
     base.dispose();
     regalia.dispose();
@@ -643,6 +655,95 @@ describe('3D character renderer', () => {
     expect(rush.y).toBeCloseTo(1.24, 4);
     rig.dispose();
   });
+  it('shatters once per life, including late joins and two actors sharing one wardrobe', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'shogun', height: 2.5, stance: 'guard' };
+    const late = { ...v, id: 2, armourCracked: true };
+    let frame = 0;
+    const sample = (anim: CharacterView['anim'], animProgress: number, armourCracked = true) => {
+      renderer.sync([{ ...v, anim, animProgress, armourCracked }, late], FIXED_DT, frame++ * FIXED_DT);
+    };
+    sample('stagger', 0.7, false);
+    const [a, b] = scene.children.filter((o) => o.name === 'shogun');
+    const coat = (o: T.Object3D, i = 0) => o.children[i] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+    const time = coat(a).material.uniforms.fractureTime;
+    expect(time.value).toBe(-1);
+    expect(coat(a, 1).material.uniforms.fractureTime).toBe(time);
+    expect(coat(a).geometry).toBe(coat(b).geometry);
+    expect(coat(b).material.uniforms.fractureTime.value).toBe(2.5);
+    sample('stagger', 0);
+    expect(time.value).toBe(0);
+    sample('stagger', 0.08);
+    expect(time.value).toBeCloseTo(0.2);
+    sample('alerted', 0);
+    sample('stagger', 0.04);
+    expect(time.value).toBe(2.5);
+    sample('idle', 0, false);
+    expect(time.value).toBe(-1);
+    sample('stagger', 0.02);
+    expect(time.value).toBeCloseTo(0.05);
+    renderer.dispose();
+  });
+  it.each(['idle', 'attack', 'rush'] as const)(
+    'carries the hilt from %s through the break, roar and cracked guard',
+    (entry) => {
+      const rig = new Rig(library, 'shogun', 'shogun');
+      const v: CharacterView = {
+        ...hero(),
+        kind: 'shogun',
+        boss: 'shogun',
+        height: 2.5,
+        stance: 'guard',
+        awareness: 'alert',
+      };
+      const { handL, handR, sword, bootL } = rig.parts;
+      const position = (o: T.Object3D) => new T.Vector3().setFromMatrixPosition(o.matrixWorld);
+      const pose = (anim: CharacterView['anim'], frames: number, armourCracked = false) => {
+        for (let i = 0; i < frames; i++) {
+          const tracked = [handL, handR, handL.parent!, handR.parent!, sword];
+          const before = tracked.map(position);
+          rig.pose(
+            {
+              ...v,
+              anim,
+              animProgress: i / frames,
+              animTime: i / 60,
+              armourCracked,
+              telegraph: anim === 'windup' || anim === 'attack' ? (entry === 'rush' ? 'rush' : 'slash') : undefined,
+            },
+            FIXED_DT,
+          );
+          if (!armourCracked) continue;
+          if (i === 0)
+            for (const [j, o] of tracked.entries()) expect(position(o).distanceTo(before[j])).toBeLessThan(0.012);
+          if (anim === 'stagger' && i === 65) expect(position(bootL.parent!.parent!).y).toBeLessThan(0.11);
+          const axis = new T.Vector3().setFromMatrixColumn(sword.matrixWorld, 2).normalize();
+          for (const hand of [handL, handR]) {
+            const wrist = position(hand);
+            expect(wrist.distanceTo(hand.position.clone().applyMatrix4(hand.parent!.matrixWorld))).toBeLessThan(0.001);
+            // A free hand needs time to close; a cut already holds the hilt.
+            if (entry === 'idle' && anim === 'stagger' && i < 12) continue;
+            const palm = wrist.add(new T.Vector3().setFromMatrixColumn(hand.matrixWorld, 1).setLength(0.09));
+            expect(palm.distanceTo(position(sword).addScaledVector(axis, hand === handR ? 0.05 : -0.104))).toBeLessThan(
+              0.001,
+            );
+          }
+        }
+      };
+      pose('idle', 60);
+      if (entry !== 'idle') {
+        pose('windup', 30);
+        pose(entry, 6);
+      }
+      pose('stagger', 150, true);
+      pose('alerted', 72, true);
+      pose('idle', 60, true);
+      rig.dispose();
+    },
+  );
   it('drives line and fan gestures from castT even on a first-frame release, without extending the katana', () => {
     const v: CharacterView = {
       ...hero(),

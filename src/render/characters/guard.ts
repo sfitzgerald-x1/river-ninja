@@ -153,6 +153,11 @@ export class Guard {
   private flight?: Footwork;
   private flightT = 0;
   broken = 0;
+  fractureTime = -1;
+  get cracked() {
+    return this.fractureTime >= 0;
+  }
+  private kneel = 0;
   private rage = 0;
   private heading = 0;
   private pursuit = 0;
@@ -182,6 +187,12 @@ export class Guard {
 
   update(v: CharacterView, dt: number, scale: number) {
     const master = v.boss === 'shogun';
+    // The initial stagger drives the shatter, not every subsequent poise
+    // break. Fast-forward an actor seen after the kneel; false rearms it.
+    if (!master || !v.armourCracked) this.fractureTime = -1;
+    else if (v.anim !== 'stagger') this.fractureTime = 2.5;
+    else this.fractureTime = Math.max(this.fractureTime, 2.5 * v.animProgress);
+    this.kneel = smoothstep(0.16, 0.74, this.fractureTime) * (1 - smoothstep(1.83, 2.48, this.fractureTime));
     // Footwork is only published during a move. Remember the producer
     // across its landing, the subsequent tell and the return to guard.
     this.agile ||= master && (v.height !== 2 || v.footwork !== undefined);
@@ -199,7 +210,7 @@ export class Guard {
     } else this.engage = -1;
     const stance =
       !!move ||
-      (this.agile && v.grounded && v.anim === 'stagger') ||
+      (this.agile && v.grounded && (v.anim === 'stagger' || (v.armourCracked && v.anim === 'alerted'))) ||
       (v.grounded && (v.anim === 'idle' || v.anim === 'walk' || (v.anim === 'run' && (this.agile || speedXZ < 5))));
     // The master can close over a metre during the chain tell. A static
     // brace here would pull the pelvis underground over a locked rear leg.
@@ -338,7 +349,8 @@ export class Guard {
       this.ready = reset && !this.recorded ? 1 - this.salute : damp(this.ready, active ? 1 - this.salute : 0, 14, dt);
       // Poise breaks interrupt a world-space plant. Fold over that same
       // support rather than standing the master up into Hit_Knockback.
-      const recoil = v.anim === 'stagger' ? 1 - smoothstep(0.71, 1, v.animProgress) : 0;
+      let recoil = v.anim === 'stagger' ? 1 - smoothstep(0.71, 1, v.animProgress) : 0;
+      if (this.fractureTime >= 0 && this.fractureTime < 2.5) recoil *= smoothstep(0, 0.11, this.fractureTime);
       this.broken = damp(this.broken, recoil, 12, dt);
       // Lean over the fixed guard, not the strike. Never steer the hands,
       // feet or a combat tell with the rage timer.
@@ -909,7 +921,8 @@ export class Guard {
     if (this.agile) {
       scene.position.x += scale * ready * (0.034 * this.weight + 0.064 * this.side + 0.108 * this.bank);
       scene.position.z += scale * ready * (0.042 * this.drive + 0.067 * this.intent);
-      scene.position.y -= scale * ready * (0.088 + 0.038 * this.glide + 0.031 * brace + 0.14 * this.broken);
+      scene.position.y -=
+        scale * ready * (0.088 + 0.038 * this.glide + 0.031 * brace + 0.14 * this.broken + 0.304 * this.kneel);
     }
     scene.position.x += scale * (0.036 * this.weight + 0.011 * sway - 0.024 * this.lateral);
     scene.position.z += scale * (0.033 * this.forward + 0.025 * this.breath);
@@ -1058,6 +1071,10 @@ export class Guard {
       } else {
         target.set(b.toe.x - v.pos.x, b.toe.y - v.pos.y + scale * 0.0176, b.toe.z - v.pos.z).applyAxisAngle(up, -v.yaw);
       }
+      if (this.kneel && !i) {
+        target.lerp(this.temp.set(0.201, 0.0176, -0.487).multiplyScalar(scale), this.kneel);
+        target.y += 0.093 * scale * Math.sin(Math.PI * this.kneel);
+      }
       target.sub(scene.position).applyAxisAngle(up, -twist);
       target.x /= sx;
       target.z /= sz;
@@ -1065,7 +1082,7 @@ export class Guard {
       const bend = clamp(angleDiff(v.yaw, b.angle), -1.28, 1.28);
       // Keep the heel roll shallow: a steep pitch drives the skinned
       // forefoot through the floor even with a stationary ball joint.
-      const roll = 0.075 * smoothstep(0.15, 0.48, -target.z / scale);
+      const roll = 0.075 * smoothstep(0.15, 0.48, -target.z / scale) + (i ? 0 : 0.79 * this.kneel);
       if (this.braced) {
         const step = i === this.support ? smoothstep(0.46, 1, this.stepIn) : smoothstep(0, 0.46, this.stepIn);
         b.rotation.setFromAxisAngle(up, bend).multiply(this.pitch.setFromAxisAngle(right, 2.106));
@@ -1108,7 +1125,7 @@ export class Guard {
     for (let i = 0; i < 2; i++) {
       const b = this.boots[i];
       const bend = clamp(angleDiff(v.yaw, b.angle), -1.28, 1.28);
-      this.pole.set((i ? -0.34 : 0.34) + 0.5 * bend, 0, 1);
+      this.pole.set((i ? -0.34 : 0.34) + 0.5 * bend, i ? 0 : -0.9 * this.kneel, 1);
       const foot = i ? nodes.foot_r : nodes.foot_l;
       if (!this.braced && (this.exiting || this.recovery)) {
         const calf = foot.parent!;

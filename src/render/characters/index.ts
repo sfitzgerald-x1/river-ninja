@@ -87,6 +87,7 @@ class ActorInk {
       offBeat &&
       quiet &&
       this.lastAnim === v.anim &&
+      (!this.omen || !!v.armourCracked === this.rig.guard!.cracked) &&
       straight &&
       (!planted || this.root.position.equals(v.pos)) &&
       this.pending + this.clothDebt + dt <= 0.067 &&
@@ -170,6 +171,8 @@ class ActorInk {
     );
     if (variant === 'shogun' && armoured) {
       const omen = { value: (this.omen = new T.Vector3()) };
+      const fractureTime = { value: -1 };
+      this.coats[0].uniforms.fractureTime = this.coats[1].uniforms.fractureTime = fractureTime;
       for (const m of [this.coats[0], this.coats[1], this.scarf.mesh.material]) {
         m.defines.TEMPLE = 1;
         m.uniforms.omen = omen;
@@ -290,6 +293,7 @@ class ActorInk {
       // effects on its first frame, including from mid-flight or mid-cut.
       const alive = v.anim !== 'dead';
       const rage = alive && (v.enragedT ?? 0) > 0;
+      this.coats[0].uniforms.fractureTime.value = this.rig.guard!.fractureTime;
       this.omen.set(time, alive ? 0.8 + 0.2 * this.rig.guard!.breath : 0, rage ? 1 : 0);
       if (v.castPhase) {
         const t = v.castT ?? 0;

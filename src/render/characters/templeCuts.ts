@@ -4,6 +4,7 @@ import { smoothstep } from '../../core/math';
 import type { Contacts } from './contacts';
 import type { Rig } from './pose';
 import { masterPointZ } from './dimensions';
+import { detach } from './fracture';
 
 // Metres in the actor frame. The two arms share ONE rigid handle; swing
 // bearing and pitch, not a linear path through the middle of the kabuto.
@@ -27,6 +28,9 @@ const drive = [0, 1.24, 1.7 - length, 0, 0, 0.32, 0.38];
 const gather = [-0.211, 1.3, 0.43, -1.09, -0.63, -0.48, 0.14];
 const lift = [0, 2.6 - length * Math.sin(1.09), 0.55, 0, 1.09, 0.2, -0.11];
 const overhead = [0.12, 1.84, 0.56, 0.94, 1.47, 0.43, -0.18];
+const clasp = [-0.14, 1.16, 0.56, -0.75, -0.15, 0, 0];
+const kneeling = [-0.18, 0.46, 0.69, -1.31, -0.27, 0, 0];
+const roar = [-0.11, 1.47, 0.64, -1.47, 0.52, 0, 0];
 const up = new T.Vector3(0, 1, 0);
 const forward = new T.Vector3(0, 0, 1);
 
@@ -46,6 +50,39 @@ export class TempleCuts {
   private tail = false;
   private dashing = false;
   private landing = false;
+  private clasping = false;
+  private heldGrip = false;
+  private caught?: {
+    root: T.Vector3;
+    waist: T.Quaternion;
+    spine: T.Quaternion;
+    head: T.Quaternion;
+    left: T.Vector3;
+    right: T.Vector3;
+    wristL: T.Quaternion;
+    wristR: T.Quaternion;
+  };
+
+  // Sample the compressing torso and both bend planes before the old cut
+  // is restored. A wrist alone cannot reconstruct the outgoing elbow.
+  catchBreak(rig: Rig, spine: T.Object3D, head: T.Object3D) {
+    this.inverse.copy(rig.scene.matrixWorld).invert();
+    this.caught = {
+      wristL: new T.Quaternion()
+        .setFromRotationMatrix(this.blade.multiplyMatrices(this.inverse, rig.parts.handL.matrixWorld))
+        .normalize(),
+      wristR: new T.Quaternion()
+        .setFromRotationMatrix(this.blade.multiplyMatrices(this.inverse, rig.parts.handR.matrixWorld))
+        .normalize(),
+      root: rig.scene.position.clone(),
+      waist: rig.scene.quaternion.clone(),
+      spine: spine.quaternion.clone(),
+      head: head.quaternion.clone(),
+      left: new T.Vector3().setFromMatrixPosition(rig.parts.handL.parent!.matrixWorld),
+      right: new T.Vector3().setFromMatrixPosition(rig.parts.handR.parent!.matrixWorld),
+    };
+    this.tail = this.portal = false;
+  }
   private fromTurn = 0;
   private fromLean = 0;
   private blend = 1;
@@ -61,6 +98,7 @@ export class TempleCuts {
   private blade = new T.Matrix4();
   private wrist = new T.Vector3();
   private palm = new T.Vector3();
+  private savedPole = new T.Vector3();
 
   private mix(a: number[], b: number[], t: number) {
     for (let i = 0; i < a.length; i++) this.key[i] = a[i] + t * (b[i] - a[i]);
@@ -115,8 +153,16 @@ export class TempleCuts {
     // the usual intervening slash tell. Preserve its last airborne sample.
     if (v.anim !== 'attack' || contact) this.landing = false;
     else if (this.dashing) this.landing = true;
-    const was = this.active && !(this.dashing && (v.anim === 'windup' || this.landing));
+    const kneel = v.anim === 'stagger' && rig.guard!.fractureTime >= 0 && rig.guard!.fractureTime < 2.5;
+    const roaring = v.anim === 'alerted' && !!v.armourCracked;
+    const clasping = kneel || roaring || (!!v.armourCracked && rig.guard!.guarding && !v.footwork);
+    const was = this.active && clasping === this.clasping && !(this.dashing && (v.anim === 'windup' || this.landing));
+    this.clasping = clasping;
+    if (!kneel) this.caught = undefined;
     if (!was) {
+      // Already in a two-handed cut? Rotate its rigid grip with the hilt;
+      // interpolating wrist offsets separately would slip off the handle.
+      this.heldGrip = !!v.armourCracked && this.active && this.blend === 1;
       this.fromTurn = this.active ? this.key[5] : 0;
       this.fromLean = this.active ? this.key[6] : 0;
     }
@@ -125,7 +171,16 @@ export class TempleCuts {
       this.active = false;
       return;
     }
-    this.active = this.sample(v, rising);
+    this.active = clasping || this.sample(v, rising);
+    if (kneel)
+      this.mix(clasp, kneeling, smoothstep(0.018, 0.28, v.animProgress) * (1 - smoothstep(0.72, 1, v.animProgress)));
+    else if (roaring) {
+      const lift = smoothstep(0.09, 0.47, v.animProgress) * (1 - smoothstep(0.64, 1, v.animProgress));
+      this.mix(clasp, roar, lift);
+      spine.rotateX(-0.32 * lift);
+      head.rotateX(-0.27 * lift);
+      rig.scene.updateMatrixWorld(true);
+    } else if (clasping) this.mix(clasp, kneeling, rig.guard!.broken);
     if (!this.active) {
       if (v.anim !== 'recover') this.key[5] = this.key[6] = 0;
       else this.turn(rig, spine, head, this.key[5], this.key[6], 1 - smoothstep(0, 0.22, v.animTime));
@@ -134,18 +189,31 @@ export class TempleCuts {
     if (!was) this.blend = rig.guard!.startCut(this.from, this.fromQ, this.fromR, this.fromL) ? 0 : 1;
     if (this.blend < 1) {
       const t = v.footwork === 'dashTell' ? (v.footworkT ?? 0) : v.animProgress;
-      this.blend = this.landing
-        ? travel(v.animTime / 0.21)
-        : v.anim === 'attack' || v.anim === 'rush' || v.footwork === 'dashIn'
-          ? 1
-          : Math.max(
-              this.blend,
-              travel(t / (this.dashing || this.portal ? 0.89 : rising || v.telegraph === 'rush' ? 0.43 : 0.51)),
-            );
+      // Close the free hand by the shatter cue. A cut is already held
+      // and can take slightly longer to carry its momentum into the bow.
+      const close = this.heldGrip ? 0.24 : detach;
+      this.blend = clasping
+        ? Math.max(this.blend, travel(kneel ? rig.guard!.fractureTime / close : v.animTime / 0.26))
+        : this.landing
+          ? travel(v.animTime / 0.21)
+          : v.anim === 'attack' || v.anim === 'rush' || v.footwork === 'dashIn'
+            ? 1
+            : Math.max(
+                this.blend,
+                travel(t / (this.dashing || this.portal ? 0.89 : rising || v.telegraph === 'rush' ? 0.43 : 0.51)),
+              );
     }
     const turn = this.key[5] * this.blend + this.fromTurn * (1 - this.blend),
       lean = this.key[6] * this.blend + this.fromLean * (1 - this.blend);
     this.turn(rig, spine, head, turn, lean, 1);
+    if (this.caught && this.blend < 1) {
+      const hold = 1 - this.blend;
+      rig.scene.position.lerp(this.caught.root, hold);
+      rig.scene.quaternion.slerp(this.caught.waist, hold);
+      spine.quaternion.slerp(this.caught.spine, hold);
+      head.quaternion.slerp(this.caught.head, hold);
+      rig.scene.updateMatrixWorld(true);
+    }
   }
   private turn(rig: Rig, spine: T.Object3D, head: T.Object3D, turn: number, lean: number, amount: number) {
     turn *= amount;
@@ -208,12 +276,45 @@ export class TempleCuts {
         upper = lower.parent!;
       this.target(hand, side);
       this.pole.set(side, -0.43, -0.34).transformDirection(this.inverse).add(upper.position);
+      if (this.caught && this.blend < 1) {
+        this.savedPole.copy(side < 0 ? this.caught.right : this.caught.left);
+        this.pole.lerp(this.savedPole.applyMatrix4(this.inverse), 1 - this.blend);
+      }
       ik.solveLocal(hand, this.wrist, this.pole);
       // Aim the palm in the actual forearm frame. Never translate a hand
       // independently of the wrist socket, even at full extension.
       this.palm.transformDirection(this.inverse.copy(lower.matrixWorld).invert());
       hand.quaternion.setFromUnitVectors(up, this.palm);
+      if (this.caught && !this.heldGrip && this.blend < 1) {
+        // Bring the open hand round in avatar space. Keep the wrist on
+        // its socket while the elbow changes its bend plane.
+        this.inverse.copy(rig.scene.matrixWorld).invert().multiply(lower.matrixWorld);
+        this.q
+          .setFromRotationMatrix(this.inverse)
+          .normalize()
+          .invert()
+          .multiply(side < 0 ? this.caught.wristR : this.caught.wristL);
+        hand.quaternion.slerp(this.q, 1 - this.blend);
+      }
       hand.updateMatrixWorld(true);
+      // The old guard compressed the elbow and fist independently to
+      // the body cylinder. Ease that compression out, keeping the wrist
+      // fixed: the elbow offset falls linearly to zero along the forearm.
+      if (this.caught && this.blend < 0.5) {
+        const offset = this.savedPole
+          .setFromMatrixPosition(lower.matrixWorld)
+          .sub(side < 0 ? this.caught.right : this.caught.left)
+          .multiplyScalar(1 - smoothstep(0, 0.5, this.blend));
+        const axis = this.pole.copy(hand.position).divideScalar(hand.position.lengthSq());
+        const m = lower.matrixWorld.elements;
+        for (let i = 0; i < 3; i++) {
+          const d = offset.getComponent(i);
+          m[12 + i] -= d;
+          m[i] += d * axis.x;
+          m[4 + i] += d * axis.y;
+          m[8 + i] += d * axis.z;
+        }
+      }
     }
     sword.matrixWorld.copy(this.blade).setPosition(this.point);
   }
@@ -225,7 +326,7 @@ export class TempleCuts {
       .copy(this.point)
       .addScaledVector(this.direction, side < 0 ? 0.05 : -0.104)
       .addScaledVector(this.palm, -0.09);
-    if (this.blend < 1) {
+    if (!this.heldGrip && this.blend < 1) {
       // The hilt itself is already travelling from `from`. Blend only
       // the offset so the wrist does not lag then slingshot into place.
       this.wrist.sub(this.point).multiplyScalar(this.blend).add(this.point);
