@@ -14,9 +14,16 @@ import type { RoutePoint } from '../riverValley';
 import { composeLeg2 } from './compose';
 import { LEG2_ROAD_IDS } from './leg2';
 
-const C = composeLeg2(1);
-const L = C.level;
-const G = C.structures.checks.gap!;
+let C = composeLeg2(1);
+let L = C.level;
+let G = C.structures.checks.gap!;
+/** Point the module's leg at another seed (the full drive runs seeds 1–3; the gap tests seed 1). */
+const useSeed = (seed: number) => {
+  C = seed === 1 ? BASE : composeLeg2(seed);
+  L = C.level;
+  G = C.structures.checks.gap!;
+};
+const BASE = C;
 const T = { timeout: 600_000 };
 
 /** The leg's walked line from the forest gate to the gap's near deck, and from the far deck to the court bridge's end. */
@@ -56,12 +63,14 @@ function jumpGap(sim: Sim, p: Player, seed?: number) {
 const onFarDeck = (p: Player) => p.pos.z >= G.north.min.z - 0.1 && p.pos.y > G.road - 0.3;
 
 describe('the journey, leg 2: the real player', () => {
-  it('from the forest gate to the court bridge: both shrines in order, the gap jumped', T, () => {
+  for (const seed of [3, 2, 1])
+  it(`seed ${seed}, from the forest gate to the court bridge: both shrines in order, the gap jumped`, T, () => {
     void LEG2_ROAD_IDS;
+    useSeed(seed);
     const { before, after } = routes();
     const { sim, p } = rig(before[0], 0.07);
     const r1 = driveRoute(sim, p, before, { legTimeout: 30 });
-    console.log(`JOURNEY drive to the gap: ${r1.legs}/${before.length - 1} legs, ${(r1.steps * FIXED_DT).toFixed(0)} s, shrines ${r1.shrines.join(',')}, failure ${r1.failure}`);
+    console.log(`JOURNEY drive seed ${seed} to the gap: ${r1.legs}/${before.length - 1} legs, ${(r1.steps * FIXED_DT).toFixed(0)} s, shrines ${r1.shrines.join(',')}, failure ${r1.failure}`);
     expect(r1.failure).toBeNull();
     const j = jumpGap(sim, p);
     console.log(`JOURNEY the gap (${G.length.toFixed(1)} m deck to deck): landed (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(2)}, ${p.pos.z.toFixed(1)}) standing ${j.standing}`);
