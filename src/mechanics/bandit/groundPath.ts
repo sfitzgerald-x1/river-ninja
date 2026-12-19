@@ -83,10 +83,10 @@ export class GroundPlanner {
   }
 
   /**
-   * A walking route from `from` to within one cell of `to` (feet points along cell centres, the first after `from`), or
-   * null (no route inside the budget / window).
+   * A walking route from `from` to within one cell of `to` (feet points along cell centres, the first after `from`) —
+   * ending on a floor within `goalDy` of `to`'s height — or null (no route inside the budget / window).
    */
-  path(from: Vec3, to: Vec3): Vec3[] | null {
+  path(from: Vec3, to: Vec3, goalDy = Infinity): Vec3[] | null {
     const c = GRID.cell;
     const si = Math.round(from.x / c);
     const sj = Math.round(from.z / c);
@@ -140,7 +140,7 @@ export class GroundPlanner {
       closed.add(k);
       expanded++;
       const [i, j] = pos.get(k)!;
-      if (Math.abs(i - gi) <= 1 && Math.abs(j - gj) <= 1) {
+      if (Math.abs(i - gi) <= 1 && Math.abs(j - gj) <= 1 && (k === start || Math.abs(this.cell(i, j).y - to.y) <= goalDy)) {
         found = k;
         break;
       }

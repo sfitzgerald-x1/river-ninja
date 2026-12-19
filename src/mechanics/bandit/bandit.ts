@@ -1499,6 +1499,12 @@ export class BanditActor implements EnemyActor {
       this.resetStuck();
       return;
     }
+    // OPEN CAMP ruling 4: the King cannot get at the player — his henchmen hold their ground within the cleaver's range
+    if (this.pursuingKing()?.cannotReach() && dxz <= BANDIT_KING.unreachable.holdRange) {
+      this.releaseMelee();
+      this.wantYaw = want;
+      return;
+    }
     const sq = this.squad!;
     const mayToken = sq.melee.has(this.id) || (sq.melee.size < NINJA.meleeTokens && ctx.time >= this.rearmAt);
     const stop = mayToken ? BANDIT_AI.engageDistance : BANDIT.holdDistance;
