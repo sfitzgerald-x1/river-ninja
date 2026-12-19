@@ -351,6 +351,13 @@ export class HollowRonin implements BossActor {
     }
     return distXZ(p, this.post) <= RONIN.leash;
   }
+  /** THE LEASH's area (the Lead): the fort's whole enclosure (its bounds), not the court rectangle inset from the walls —
+   *  a player fighting along the inside of his walls, on a plinth or on a wall top inside the ring is not "gone". */
+  private inRing(p: Vec3): boolean {
+    if (!this.fort) return this.inArena(p);
+    const b = this.fort.bounds;
+    return p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
+  }
   private arenaCentre(): Vec3 {
     if (this.fort) {
       const c = this.fort.courtyard;
@@ -737,7 +744,7 @@ export class HollowRonin implements BossActor {
       if (!p || !p.alive()) {
         this.disengage(ctx);
       } else if (!this.lost) {
-        this.leashOut = this.inArena(p.pos) ? 0 : this.leashOut + dt;
+        this.leashOut = this.inRing(p.pos) ? 0 : this.leashOut + dt;
         if (this.leashOut >= RONIN_AI.leashTime) this.disengage(ctx);
       }
     }
