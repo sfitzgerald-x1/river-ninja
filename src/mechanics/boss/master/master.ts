@@ -42,7 +42,7 @@ import { deliverHit, EVADED, Health, makeHit, NO_HIT, poiseOf, type HitResultEx 
 import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type ShurikenSpec } from '../../shared/enemy';
 import { fireField, type FireSpec } from '../../shared/fire';
 import { bodyInHazardAt, restoreStep, snapStep } from '../shared/stepguard';
-import { armourMul, isThrownHit } from '../../shared/damage';
+import { armourMul, castBreakOf, isThrownHit } from '../../shared/damage';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInSphere, targetsInWedge, type Wedge } from '../../shared/hitbox';
 import { applyGravity, placeOnGround } from '../../shared/kinematics';
 import { canSee, stealthOf } from '../../shared/perception';
@@ -785,11 +785,11 @@ export class ShogunMaster implements BossActor {
       return { applied: true, damage: r.damage, killed: true };
     }
     this.updatePhase(ctx);
-    // a levitation breaks on M.fire.breakShurikens (4) thrown hits — a shuriken counts 1, a DIRECT Fire
-    // ABILITY.fire.castBreakWeight (2), a splash or a burn tick none (the Empress's rule) — or at once on a drop attack
+    // a levitation breaks on M.fire.breakShurikens (4) of the hits' OWN cast-break weights (the shared castBreakOf: a
+    // shuriken 1, a DIRECT Fire 2 / 3 / 4 by its charge level, a splash or a burn tick 0 — the Empress's rule) — or at once
+    // on a drop attack
     if (levitating) {
-      if (hit.kind === 'shuriken') this.breakShurikens++;
-      else if (hit.kind === 'fire' && isThrownHit(hit) && (hit as { splash?: boolean }).splash !== true) this.breakShurikens += ABILITY.fire.castBreakWeight;
+      this.breakShurikens += castBreakOf(hit); // (B-FIRE) the hit's own weight: a level-3 Fire alone breaks it
       if (this.breakShurikens >= M.fire.breakShurikens || hit.kind === 'drop') {
         this.breakCast(ctx);
         return { applied: true, damage: r.damage, killed: false, staggered: true };
