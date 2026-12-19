@@ -11,7 +11,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { passesThroughBodies } from '../shared/separation';
 import { HEAVY, MOVE } from '../shared/tuning';
 import { aimed } from './bots';
-import { HEAVY_AI, type HeavyActor } from './heavy';
+import { HEAVY_AI, type HeavyActor, HEAVY_GUARD } from './heavy';
 import { alertOn, at, flatLevel, gateLevel, setup, setupReal, solid, spawn, type World } from './testkit';
 
 const DT = FIXED_DT;
@@ -68,6 +68,7 @@ describe('B1 — no velocity survives the thrust', () => {
       h.debugStartAttack('thrust', w.ctx());
       Object.assign(w.player.pos, { x: 0, y: 0, z: 0 });
       while (h.debug().lunged < 1.5) w.step();
+      Object.assign(w.player.pos, { x: h.pos.x - Math.sin(h.yaw) * 1.6, y: 0, z: h.pos.z - Math.cos(h.yaw) * 1.6 }); // from behind (HEAVY-GUARD: his front takes 0 poise mid-strike)
       hitHeavy(w, h, lethal ? { kind: 'spin', damage: 9999, poise: 0, heavy: true } : { kind: 'spin', damage: 1, poise: HEAVY.poise, heavy: true });
       const at0 = { ...h.pos };
       w.run(0.5);
@@ -220,37 +221,25 @@ describe('S4 — the cleave can be sidestepped (it tracks at HEAVY.cleaveTurnRat
   }
 });
 
-describe('S5 — the shove queue expires', () => {
-  it(`a shove earned ${HEAVY.spamWindow} s ago no longer opens the next encounter; one earned during a committed strike fires from its recovery`, () => {
-    const w = setup([spawn(301, at(0, 0, 4.5), Math.PI)], at(0, 0, 0), flatLevel(), 0);
-    w.run(0.05);
-    const h = w.heavies[0];
-    h.debugStartAttack('cleave', w.ctx());
-    // three light hits during the committed wind-up queue a shove; it fires from the recovery once in range
-    for (let k = 0; k < HEAVY.spamHits; k++) hitHeavy(w, h, { kind: 'swipe', damage: 1, poise: 8 });
-    expect(h.debug().shoveQueued).toBe(true);
-    w.run(HEAVY.cleave.telegraph + HEAVY.cleave.active + 0.05);
-    expect(h.debug().shoveQueued).toBe(true); // held through the strike
-    // expiry: a fresh heavy, the player out of shove range
+describe('S5 — the riposte queue (HEAVY-GUARD: replaces the anti-spam shove queue)', () => {
+  it(`a riposte earned and not delivered expires after ${HEAVY_GUARD.riposteWindow} s; two deflects further apart than that earn none`, () => {
     const w2 = setup([spawn(301, at(0, 0, 9), Math.PI)], at(0, 0, 0), flatLevel(), 0);
     w2.run(0.05);
     const h2 = w2.heavies[0];
-    for (let k = 0; k < HEAVY.spamHits; k++) hitHeavy(w2, h2, { kind: 'swipe', damage: 1, poise: 1 });
+    (h2 as unknown as { cooldown: number }).cooldown = 99;
+    for (let k = 0; k < 2; k++) hitHeavy(w2, h2, { kind: 'swipe', damage: 1, poise: 1 });
     expect(h2.debug().shoveQueued).toBe(true);
-    w2.run(HEAVY.spamWindow + 0.1, () => scriptedInput(['back']));
+    w2.run(HEAVY_GUARD.riposteWindow + 0.1, () => scriptedInput(['back']));
     expect(h2.debug().shoveQueued).toBe(false);
-  });
-  it('the spam predicate: light swipes and a drop shockwave count; spins, direct drops and shuriken do not', () => {
-    const w = setup([spawn(301, at(0, 0, 9), Math.PI)], at(0, 0, 0), flatLevel(), 0);
-    w.run(0.05);
-    const h = w.heavies[0];
-    hitHeavy(w, h, { kind: 'spin', damage: 1, poise: 5 });
-    hitHeavy(w, h, { kind: 'drop', damage: 1, poise: 5, heavy: true });
-    hitHeavy(w, h, { kind: 'shuriken', damage: 1, poise: 1 });
-    expect(h.debug().spam).toBe(0);
-    hitHeavy(w, h, { kind: 'swipe', damage: 1, poise: 1 });
-    hitHeavy(w, h, { kind: 'drop', damage: 1, poise: 1 });
-    expect(h.debug().spam).toBe(2);
+    const w3 = setup([spawn(301, at(0, 0, 9), Math.PI)], at(0, 0, 0), flatLevel(), 0);
+    w3.run(0.05);
+    const h3 = w3.heavies[0];
+    (h3 as unknown as { cooldown: number }).cooldown = 99;
+    hitHeavy(w3, h3, { kind: 'swipe', damage: 1, poise: 1 });
+    w3.run(HEAVY_GUARD.riposteWindow + 0.1);
+    (h3 as unknown as { cooldown: number }).cooldown = 99;
+    hitHeavy(w3, h3, { kind: 'swipe', damage: 1, poise: 1 });
+    expect(h3.debug().shoveQueued).toBe(false);
   });
 });
 
