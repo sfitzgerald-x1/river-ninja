@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import type { AbilityView, CharacterView, GameEvents, HudView } from '../core/contract';
 import { EventBus } from '../core/events';
 import { v3 } from '../core/math';
-import { CARD_CALM, CARD_LIFE, PowerCard, cardLines, demo } from './powercard';
+import { CARD_CALM, CARD_LIFE, PowerCard, cardLines } from './powercard';
 
 const skills = (...won: boolean[]): AbilityView[] =>
   (['berserk', 'fire', 'phase'] as const).map((id, i) => ({ id, unlocked: won[i], cooldown: 0, cooldownMax: 30, ...(id === 'fire' ? { charges: 4, chargesMax: 4 } : {}) }));
@@ -56,7 +56,7 @@ it('the review flag shows a card at once and keeps it until the player acts', ()
   swipe(7); run(0.5); expect(card.index).toBe(-1);
 });
 
-it('reads the live numbers for its lines, and paints the name, key and demo', () => {
+it('reads the live numbers for its lines, and paints the name and key', () => {
   expect(cardLines('fire', skills(true, true, true)[1])[1]).toBe('4 charges, slow refill.');
   expect(cardLines('berserk', { id: 'berserk', unlocked: true, cooldown: 0, cooldownMax: 25 })[1]).toContain('25 s cooldown');
   expect(cardLines('phase')[0]).toBe('Move + F to hop (half a charge).');
@@ -69,5 +69,4 @@ it('reads the live numbers for its lines, and paints the name, key and demo', ()
   card.force('berserk'); run(0.5); card.draw(c, 1280, 720);
   expect(text).toContain('Berserk'); expect(text).toContain('X'); expect(text).toContain('Power claimed');
   expect(text.some(s => s.includes('double speed'))).toBe(true);
-  for (let i = 0; i < 3; i++) for (let t = 0; t < 3; t += 0.1) demo(c, i, t); // every frame of every loop draws
 });

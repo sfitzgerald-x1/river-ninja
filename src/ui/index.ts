@@ -12,6 +12,7 @@ import { ABILITY_ORDER, BOSS_ORDER } from '../core/contract';
 import { RunInk, results } from './run';
 import { dye } from './crest';
 import { PowerCard } from './powercard';
+import { Portrait } from './portrait';
 
 type Ctx = CanvasRenderingContext2D;
 const ratio = (a: number, b: number) => b > 0 ? clamp(a / b, 0, 1) : 0;
@@ -184,7 +185,12 @@ export class InkHud implements Hud {
   private wash?: CanvasGradient;
   private danger = new Danger();
   /** The card shown when a power is claimed (and on `?powercard=` for review). */
-  readonly card = new PowerCard();
+  readonly card = (() => {
+    const card = new PowerCard();
+    // The card's live portrait needs a WebGL canvas (a browser); tests and headless tools run without it.
+    if (typeof document !== 'undefined' && typeof WebGLRenderingContext !== 'undefined') card.makePortrait = () => new Portrait();
+    return card;
+  })();
   /** `?powercard=berserk|fire|phase` on the game page: show that card at once (for review). */
   private review = reviewFlag();
   private run = new RunInk();
