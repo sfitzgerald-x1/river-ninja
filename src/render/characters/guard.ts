@@ -298,7 +298,8 @@ export class Guard {
       this.transfer = Math.min(1, this.transfer + dt / seconds);
     }
     const reset = !this.active || this.last.distanceToSquared(v.pos) > 2.25;
-    const carry = dt > 0 && this.recorded && this.origin.distanceToSquared(v.pos) <= 2.25;
+    const nearby = this.recorded && this.origin.distanceToSquared(v.pos) <= 2.25;
+    const carry = dt > 0 && nearby;
     const returning = active && !this.active && carry;
     // The cut's step can continue after poise breaks. Leave the outgoing
     // wrist in place as the body catches up, until it reaches close guard.
@@ -309,13 +310,14 @@ export class Guard {
     // A single idle tick between attacks may never reach the renderer.
     // Begin from the last displayed boots on *any* grounded wind-up entry.
     const leaving = !active && this.prior !== 'windup' && v.anim === 'windup' && v.grounded && carry;
-    // A hit can stop the rush at any point in the passing stride. Start
-    // the landing on the first rendered recovery frame, not the sim tick.
-    const braking = master && v.height > 2 && v.anim === 'recover' && !active && v.grounded && carry;
+    // A catch-up tick can end a rush just before pause. Capture the last
+    // displayed stride even at dt=0; only the landing clock needs elapsed time.
+    const braking = master && v.height > 2 && v.anim === 'recover' && !active && v.grounded && nearby;
+    const touchdown = braking && this.prior === 'rush';
     if (!braking) this.rushLanding = -1;
-    else if (this.prior === 'rush') this.rushLanding = 0;
+    else if (touchdown) this.rushLanding = 0;
     else if (this.rushLanding >= 0) this.rushLanding += dt;
-    if (leaving || returning || this.rushLanding === 0) {
+    if (leaving || returning || touchdown) {
       // With both boots gathered, plant the slam's left heel first. The
       // right knee rises in the clip and cannot support the second step.
       const slam =

@@ -1149,7 +1149,8 @@ it.skipIf(!('stages' in MASTER_AI)).each([30, 60, 144])(
   },
 );
 
-it.each([30, 60, 144])('lands both boots from the last displayed rush stride at %i Hz', (hz) => {
+const landings = [30, 60, 144].flatMap((hz) => [false, true].map((paused) => ({ hz, paused })));
+it.each(landings)('lands both boots at $hz Hz (paused on entry: $paused)', ({ hz, paused }) => {
   // Catch a short hit, full compression with a fast follow-up, and a long run-out.
   for (const distance of [3, 6, 10]) {
     const w = setupReal(at(0, 0, -20));
@@ -1172,7 +1173,9 @@ it.each([30, 60, 144])('lands both boots from the last displayed rush stride at 
       const v = w.master.view();
       if (rushed && v.anim !== 'rush' && v.anim !== 'recover') break;
       const previous = boots.map((b) => b.matrixWorld.clone());
-      rig.pose(v, 1 / hz);
+      // A catch-up tick can end the rush before pause freezes the first recovery render.
+      const freeze = paused && rushed && v.anim === 'recover' && frames === 0;
+      rig.pose(v, freeze ? 0 : 1 / hz);
       if (v.anim === 'rush') rushed = true;
       if (!rushed || v.anim !== 'recover') continue;
       boots.forEach((b, i) => {
@@ -1185,6 +1188,7 @@ it.each([30, 60, 144])('lands both boots from the last displayed rush stride at 
         previous[i].decompose(prior, rotation, scale);
         b.matrixWorld.decompose(p, q, scale);
         expect(p.distanceTo(prior)).toBeLessThan(frames ? (v.armourCracked ? 4.4 : 3.5) / hz : 0.005);
+        if (freeze && i >= 2) expect(p.distanceTo(prior)).toBeLessThan(1e-5);
         if (!frames) expect(q.normalize().angleTo(rotation.normalize())).toBeLessThan(0.005);
         expect(p.y).toBeGreaterThan(0.015);
         if (i >= 2 && frames / hz >= (v.armourCracked ? 0.2 : 0.26)) {
