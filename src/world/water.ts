@@ -650,6 +650,9 @@ export function waterEdgeProblems(level: Level, falls: readonly Fall[] = []): { 
           const x = cx + nx * (hw + 1) * sd;
           const z = cz + nz * (hw + 1) * sd;
           if (idx.some((o) => { const q = o.sample(x, z); return !!q && q.dist <= q.halfWidth; })) continue;
+          // (a CONFLUENCE's corner: within a grid cell of another record's water line the bilinear ground blends the two
+          // shallow margins — both banks of the corner are water's edge, not a bank a runner steps out onto)
+          if (idx.some((o, j) => { if (j === k) return false; const q = o.sample(x, z); return !!q && q.dist <= q.halfWidth + 2; })) continue;
           if (falls.some((f) => {
             const aa = (x - f.lip.x) * f.dir.x + (z - f.lip.z) * f.dir.z;
             const lat = Math.abs((x - f.lip.x) * f.dir.z - (z - f.lip.z) * f.dir.x);
@@ -911,3 +914,44 @@ export function trimAtLips(rec: River, falls: readonly Fall[]): River {
   }
   return { ...rec, points: Q, widths: W, surfaceY: Y };
 }
+
+/**
+ * SHALLOW EDGES (the lead: the level must not lean on the motor's deep-entry allowance): wherever a bank meets a reach
+ * as a LOW bank — dry ground within 2 m standing < 1 m over the water — the water within 1 m inside the water line is
+ * ≤ 0.3 m deep (+ 1 cm). Exempt: the plunge pools (within 12 m of a fall's foot), a face (the bank ≥ 1 m over the water:
+ * nobody steps off there), and `exempt` (a declared pool — the washed-out gap's, kept deep to its edge for a miss).
+ */
+export function shallowEdgeProblems(level: Level, falls: readonly Fall[] = [], exempt: (x: number, z: number) => boolean = () => false): string[] {
+  const t = level.terrain;
+  const idx = level.rivers.map((r) => new RiverIndex(r));
+  const out: string[] = [];
+  for (let r = 0; r < t.rows; r++)
+    for (let c = 0; c < t.cols; c++) {
+      const x = t.originX + c * t.cellSize;
+      const z = t.originZ + r * t.cellSize;
+      let best: { dist: number; hw: number; sY: number; k: number } | null = null;
+      idx.forEach((ix, k) => {
+        const s = ix.sample(x, z);
+        if (s && s.dist <= s.halfWidth && (!best || s.halfWidth - s.dist < best.hw - best.dist)) best = { dist: s.dist, hw: s.halfWidth, sY: s.surfaceY, k };
+      });
+      if (!best) continue;
+      const b = best as { dist: number; hw: number; sY: number; k: number };
+      if (b.dist <= b.hw - 1) continue;
+      const d = b.sY - t.heights[r * t.cols + c];
+      if (d <= 0.31) continue;
+      if (falls.some((f) => Math.hypot(x - f.foot.x, z - f.foot.z) < 12) || exempt(x, z)) continue;
+      let low = false;
+      for (let a = 0; a < 360 && !low; a += 30) {
+        const ox = x + Math.cos((a * Math.PI) / 180) * 2;
+        const oz = z + Math.sin((a * Math.PI) / 180) * 2;
+        if (idx.some((ix) => { const s2 = ix.sample(ox, oz); return !!s2 && s2.dist <= s2.halfWidth; })) continue;
+        const ci = Math.round((ox - t.originX) / t.cellSize);
+        const ri = Math.round((oz - t.originZ) / t.cellSize);
+        if (ci < 0 || ri < 0 || ci >= t.cols || ri >= t.rows) continue;
+        if (t.heights[ri * t.cols + ci] - b.sY < 1) low = true;
+      }
+      if (low && out.length < 12) out.push(`water ${b.k}: (${x}, ${z}) ${d.toFixed(2)} m deep ${(b.hw - b.dist).toFixed(2)} m inside a low bank's water line`);
+    }
+  return out;
+}
+

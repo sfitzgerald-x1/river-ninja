@@ -4,7 +4,7 @@ import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { BENCH } from '../bench';
 import { checkRoute } from '../route';
-import { ARENAS, arenasOf, bossOf, BOSS_IDS, classOfSpawn } from './arenas';
+import { ARENAS, arenasOf, bossOf, BOSS_IDS, classOfSpawn, OPEN_FORTS } from './arenas';
 import { ASCENT_CHECKPOINTS, ascentSites, buildAscent, GREAT_TREES, RELIEF_OF } from './build';
 import { ascentOf } from './memo';
 import { ASCENT, legAt, PATH_BASE, pathLength, SNOW, stop } from './layout';
@@ -44,21 +44,21 @@ describe('the ascent (buildAscent)', () => {
     expect(bad).toEqual([]);
   });
 
-  it('counts: four bosses in order, 44 enemies by class (cut 1A: the scout, two road ambushes and the road patrol), checkpoints, budgets', T, () => {
+  it('counts: four bosses in order, 45 enemies by class (cut 1A: the scout, two road ambushes and the road patrol; the toll-road keeper replaces the toll bandits; the fort keeps three archers), checkpoints, budgets', T, () => {
     const bosses = level.spawns.enemies.filter((e) => e.kind === 'shogun');
     expect(bosses.map((e) => bossOf(e))).toEqual(['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun']);
     expect(bosses.map((e) => e.id)).toEqual(Object.values(BOSS_IDS));
     const n = level.spawns.enemies.filter((e) => e.kind === 'ninja');
-    expect(n.length).toBe(44);
+    expect(n.length).toBe(45);
     const by = Object.fromEntries(['bandit', 'blade', 'archer', 'phantom', 'heavy'].map((c) => [c, ofClass(level, c).length]));
     console.log(`enemies by class: ${JSON.stringify(by)}; solids ${level.solids.length}, decor ${level.decor.length}, zones ${level.zones.length}`);
-    expect(by).toEqual({ bandit: 23, blade: 8, archer: 5, phantom: 4, heavy: 4 });
+    expect(by).toEqual({ bandit: 21, blade: 8, archer: 7, phantom: 4, heavy: 5 });
     // never more than two heavies in one fight: per group, and no two heavy groups within 40 m
     for (const g of new Set(n.map((e) => e.groupId))) expect(n.filter((e) => e.groupId === g && classOfSpawn(e) === 'heavy').length).toBeLessThanOrEqual(2);
     expect(level.checkpoints.filter((c) => !c.shrine).length).toBe(ASCENT_CHECKPOINTS.length); // (+ the resume shrines: src/poc/world/shrines.test.ts)
     expect(level.solids.length).toBeLessThanOrEqual(2500);
     expect(level.decor.length).toBeGreaterThanOrEqual(3000);
-    expect(level.spawns.enemies.filter((e) => e.rest === 'sit').length).toBe(4);
+    expect(level.spawns.enemies.filter((e) => e.rest === 'sit').length).toBe(7); // (the camp's four, the King's three at his fire)
     // the great trees: the sakura over the camp fire, the island's tree
     for (const t of Object.values(GREAT_TREES)) expect(level.decor.some((d) => d.kind === 'blossom' && d.tag === 'great-tree' && Math.hypot(d.pos.x - t.x, d.pos.z - t.z) < 0.01)).toBe(true);
     const total = ASCENT.paths.reduce((a, p) => a + pathLength(p).length, 0);
@@ -68,7 +68,9 @@ describe('the ascent (buildAscent)', () => {
   it('every arena: a Fort with its boss, a closed gate seals the way on (walkable flood from inside)', T, () => {
     expect(level.forts.map((f) => f.id)).toEqual([1, 2, 3, 4]);
     for (const f of level.forts) {
-      expect(f.gate, `arena ${f.id} gate`).toBeTruthy();
+      // (the OPEN fort — the King's ruined fort — has no gate, by the user's ruling)
+      if (OPEN_FORTS.includes(f.id)) expect(f.gate, `arena ${f.id} gate`).toBeUndefined();
+      else expect(f.gate, `arena ${f.id} gate`).toBeTruthy();
       const boss = level.spawns.enemies.find((e) => e.id === f.bossSpawnId)!;
       expect(boss.fortId).toBe(f.id);
     }
@@ -85,10 +87,11 @@ describe('the ascent (buildAscent)', () => {
     const lane = A1.chargeLanes[0].rect;
     expect(mut((l) => l.solids.push({ id: 99001, box: box3(lane.x0 + 6, 6, lane.z0, lane.x0 + 7.2, 7.2, lane.z1), material: 'wood', tag: 'crate' })).some((p) => /charge lane 0 is blocked/.test(p))).toBe(true);
     expect(mut((l) => (l.rivers = l.rivers.filter((r) => !(r.flow === 0 && r.points.length === 3)))).some((p) => /ankle-deep water channel/.test(p))).toBe(true);
+    const A2 = ARENAS.find((a) => a.stop === 'A2')!;
     expect(
       mut((l) => {
-        for (const s of l.solids) if (s.tag === 'crate' && s.group === 101 && s.box.max.y - 6 > 4) s.climbable = true;
-      }).some((p) => /arena A1 .*kick pair .*climbable/.test(p)),
+        for (const s of l.solids) if (A2.decks.includes(s.id)) s.climbable = true;
+      }).some((p) => /arena A2 .*kick pair .*climbable/.test(p)),
     ).toBe(true);
     expect(mut((l) => l.solids.push({ id: 99002, box: box3(31.5, 45, 125, 32.2, 48, 131), material: 'stone', tag: 'temple-wall' }, { id: 99003, box: box3(31.5, 45, 124.3, 33.5, 48, 125), material: 'stone', tag: 'temple-wall' })).some((p) => /dead-end cell/.test(p))).toBe(true);
     const heavy = ofClass(level, 'heavy')[0];
@@ -109,8 +112,7 @@ describe('the ascent (buildAscent)', () => {
       return validateAscent(l, { order: false });
     };
     const has = (p: string[], re: RegExp) => expect(p.some((q) => re.test(q)), `${re} in:\n${p.join('\n')}`).toBe(true);
-    // an 8 m timber screen 4 m from A1's central platform: a reachable top far above every deck
-    has(mut((l) => l.solids.push({ id: 99101, box: box3(-9.8, 5.4, -146, -8.3, 14, -139), material: 'wood', tag: 'palisade' })), /arena A1: solid 99101 \(palisade\) — a reachable top 8\.0 m/);
+    // (A1 is the OPEN fort: its wall-walks and towers are ruled perches — its own rules and mutations: fort.test.ts)
     // a climbable pine 6 m from A1's seal on the arena's side
     const s1 = level.forts[0].seal![0];
     has(mut((l) => l.solids.push({ id: 99102, box: box3((s1.min.x + s1.max.x) / 2 - 0.3, s1.min.y - 1, s1.min.z - 6.3, (s1.min.x + s1.max.x) / 2 + 0.3, s1.min.y + 6, s1.min.z - 5.7), material: 'wood', tag: 'trunk', climbable: true, shape: 'cylinder' })), /arena A1: climbable solid 99102 \(trunk\) 5\.7 m from the hard line/);
@@ -118,14 +120,14 @@ describe('the ascent (buildAscent)', () => {
     has(mut((l) => l.solids.push({ id: 99103, box: box3(-39.2, 5.4, s1.min.z - 12.4, -36.8, s1.min.y + 4.2, s1.min.z - 10), material: 'wood', tag: 'crate', group: 101 })), /arena A1: solid 99103 \(crate\) stands 4\.2 m 10\.0 m from the hard line/);
     // a 6 m roof beside A2's 3 m dais (2 m off it)
     has(mut((l) => l.solids.push({ id: 99104, box: box3(-17.6, 23.4, 12, -14.6, 30, 15), material: 'roof', tag: 'roof' })), /arena A2: solid 99104 \(roof\) — a reachable top 6\.0 m over the floor on the pad/);
-    // A1's entrance narrowed to 2 m
+    // A2's entrance narrowed by 1.2 m (A1 has none: the open fort)
     has(
       mut((l) => {
-        const g = l.forts[0].gate!;
-        g.min.z += 0.6;
-        g.max.z -= 0.6;
+        const g = l.forts[1].gate!;
+        if (g.max.x - g.min.x > g.max.z - g.min.z) (g.min.x += 0.6), (g.max.x -= 0.6);
+        else (g.min.z += 0.6), (g.max.z -= 0.6);
       }),
-      /arena A1 .*the entrance door is 2\.0 × 4\.0 m/,
+      /arena A2 .*the entrance door is/,
     );
     has(mut((l) => (l.forts[1].shrine = { x: -4.5, y: 24.02, z: 15 })), /arena A2 .*the shrine bell is within 3 m of solid/);
     const arch = ofClass(level, 'archer').find((e) => e.pos.x < -35 && e.pos.z < -85)!;
@@ -262,8 +264,9 @@ describe('the ascent (buildAscent)', () => {
     // water draws and holds no water: the ribbon and the physics both stop where the ground stands above the surface)
     {
       const m = structuredClone(L);
-      const r = m.rivers.find((rv) => rv.points.some((p) => Math.hypot(p.x - 21.5, p.y + 140) < 1))!;
-      r.widths = r.widths.map((w) => w + 2);
+      // (the reach beside the fort's gatehouse; the deck has ≈ 3 m of dry bearing at its east end, so 5 m of widening)
+      const r = m.rivers.find((rv) => rv.points.some((p) => Math.hypot(p.x - 21.5, p.y + 143.2) < 1))!;
+      r.widths = r.widths.map((w) => w + 5);
       const t = m.terrain;
       for (let j = 0; j < t.rows; j++)
         for (let i = 0; i < t.cols; i++) {
