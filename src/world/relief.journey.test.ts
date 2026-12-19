@@ -96,6 +96,15 @@ describe('the journey: leg 2', () => {
           expect(f.box.min.y).toBeLessThanOrEqual(S.pit.deepY);
           expect(f.box.max.z).toBeLessThanOrEqual(S.far.lip + 1.01);
         }
+        // the way back clear: no landform rock on the decks, in the pit, the bay or on the ramp (a faller stalled on one)
+        const ways = [
+          { x0: S.x - S.width / 2 - 2, x1: S.x + S.width / 2 + 2, z0: S.deck.z0 - 4, z1: S.far.z1 },
+          { x0: S.bay.x0, x1: S.bay.x1, z0: S.bay.z0, z1: S.bay.z1 },
+          { x0: S.ramp.x0, x1: S.ramp.x1, z0: S.ramp.zTop, z1: S.ramp.zFoot },
+        ];
+        const landRocks = lv.solids.filter((so) => so.material === 'rock' && !['stepping-stone', 'seal', 'runnable', 'grab', 'bridge'].includes(so.tag ?? ''));
+        for (const so of landRocks)
+          for (const r of ways) expect(so.box.max.x <= r.x0 - 1 || so.box.min.x >= r.x1 + 1 || so.box.max.z <= r.z0 - 1 || so.box.min.z >= r.z1 + 1, `rock ${so.id} on the slot's ways`).toBe(true);
         const grab = S.deck.y + 6.65 + 0.8;
         for (let z = S.deck.lip + 2; z <= S.far.lip; z += 2) {
           const pz = slotPitFloor(z);
