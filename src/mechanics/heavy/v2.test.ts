@@ -289,7 +289,7 @@ describe('HEAVY v2: the ESCORT\'s attack set — beside an engaged boss: sweep a
   });
 });
 
-describe('HEAVY v2: from his CLOSED FRONT a Berserk hit builds no poise (read live on the tick it connects)', () => {
+describe('HEAVY v2: from his FRONT a Berserk hit never builds poise; from his flank or back it always does (read live on the tick it connects)', () => {
   const heavyHit = (w: ReturnType<typeof rig>['w'], h: HeavyActor) =>
     deliverHit(w.ctx(), h, makeHit(w.player, h, { kind: 'swipe', damage: 16, knockback: 1, heavy: true, poiseDamage: 16 }));
   const setBerserk = (w: ReturnType<typeof rig>['w'], on: boolean) => {
@@ -323,7 +323,7 @@ describe('HEAVY v2: from his CLOSED FRONT a Berserk hit builds no poise (read li
       expect(run(true), `bearing ${b}°`).toBeGreaterThan(0);
     }
   });
-  it('in his RECOVERY (front), Berserk hits build poise as before', () => {
+  it('in his RECOVERY, from the FRONT: a Berserk hit builds 0 poise and lands the same light-armour damage; without Berserk it builds poise', () => {
     const run = (on: boolean) => {
       const { w, h } = rig(0, 6);
       expect(h.debugStartAttack('sweep', w.ctx())).toBe(true);
@@ -332,10 +332,27 @@ describe('HEAVY v2: from his CLOSED FRONT a Berserk hit builds no poise (read li
       w.player.pos.z = h.pos.z + 1.6;
       setBerserk(w, on);
       const p0 = (h as unknown as Any).poise as number;
-      heavyHit(w, h);
-      return p0 - ((h as unknown as Any).poise as number);
+      const hp0 = h.hp();
+      const r = heavyHit(w, h) as { armoured?: string };
+      return { poise: p0 - ((h as unknown as Any).poise as number), dmg: hp0 - h.hp(), armoured: r.armoured };
     };
-    expect(run(true)).toBe(run(false));
-    expect(run(true)).toBeGreaterThan(0);
+    const on = run(true);
+    const off = run(false);
+    expect(on.poise).toBe(0);
+    expect(off.poise).toBeGreaterThan(0);
+    expect(on.dmg).toBeCloseTo(off.dmg, 9);
+    expect(on.armoured).toBe('light');
+  });
+  it('in his STAGGER, from the front: Berserk changes nothing (he is open)', () => {
+    const run = (on: boolean) => {
+      const { w, h } = rig(0, 1.6);
+      (h as unknown as Any).action = 'stagger';
+      (h as unknown as Any).actionT = 0;
+      setBerserk(w, on);
+      const hp0 = h.hp();
+      heavyHit(w, h);
+      return hp0 - h.hp();
+    };
+    expect(run(true)).toBeCloseTo(run(false), 9);
   });
 });
