@@ -1006,27 +1006,27 @@ function fitStonesToBanks(level: Level, group: number): void {
   if (drop.size) level.solids = level.solids.filter((s) => !drop.has(s));
 }
 
-/** NO LOOSE ROCK IN RUNNABLE WATER (the water-run rule: a run ends on it): every rock solid — not a stepping stone, a
- *  seal, a parkour face, nor a fall's own rock work within 14 m of its foot — whose footprint, or the metre round it,
- *  meets water it stands up out of is dropped from the finished level. */
+/** NO LOOSE ROCK IN RUNNABLE WATER (the water-run rule: a run ends on it; "a fall is a wall": no staircase of rocks up a
+ *  fall): a rock solid — not a stepping stone, a seal, a parkour face — whose footprint, or the metre round it, meets
+ *  water it stands up out of. Beside a fall (within 14 m of its foot) only LOW plunge-pool rock work is spared: its top
+ *  ≤ the fall's foot + 1 m. */
+export function wetRock(level: Level, phys: PhysicsWorld, s: Level['solids'][number]): boolean {
+  if (s.material !== 'rock' || WET_ROCK_KEEP.has(s.tag ?? '')) return false;
+  const cx = (s.box.min.x + s.box.max.x) / 2;
+  const cz = (s.box.min.z + s.box.max.z) / 2;
+  if ((level.falls ?? []).some((f) => Math.hypot(f.foot.x - cx, f.foot.z - cz) < 14 && s.box.max.y <= f.foot.y + 1)) return false;
+  for (let x = s.box.min.x - 1; x <= s.box.max.x + 1 + 1e-6; x += 0.5)
+    for (let z = s.box.min.z - 1; z <= s.box.max.z + 1 + 1e-6; z += 0.5) {
+      const w = phys.waterAt(x, z);
+      if (w && s.box.max.y > w.surfaceY + 0.02) return true;
+    }
+  return false;
+}
+const WET_ROCK_KEEP = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
 function dropWetRocks(level: Level): number {
   const phys = new PhysicsWorld(level);
-  const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
-  const falls = level.falls ?? [];
-  const wet = (s: Level['solids'][number]) => {
-    if (s.material !== 'rock' || keep.has(s.tag ?? '')) return false;
-    const cx = (s.box.min.x + s.box.max.x) / 2;
-    const cz = (s.box.min.z + s.box.max.z) / 2;
-    if (falls.some((f) => Math.hypot(f.foot.x - cx, f.foot.z - cz) < 14)) return false;
-    for (let x = s.box.min.x - 1; x <= s.box.max.x + 1 + 1e-6; x += 0.5)
-      for (let z = s.box.min.z - 1; z <= s.box.max.z + 1 + 1e-6; z += 0.5) {
-        const w = phys.waterAt(x, z);
-        if (w && s.box.max.y > w.surfaceY + 0.02) return true;
-      }
-    return false;
-  };
   const n0 = level.solids.length;
-  level.solids = level.solids.filter((s) => !wet(s));
+  level.solids = level.solids.filter((s) => !wetRock(level, phys, s));
   return n0 - level.solids.length;
 }
 

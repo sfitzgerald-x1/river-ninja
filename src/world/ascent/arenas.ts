@@ -276,7 +276,9 @@ export function lanternCourt(b: LevelBuilder): Fort {
   w(rectXZ(P.x0, P.z0 + 0.5, P.x0 + 0.5, P.z1));
   w(rectXZ(P.x1 - 0.5, P.z0 + 0.5, P.x1, 18));
   // the vermilion pavilion closes the north-west: its body runs 12.6 m up (the drawn roof sits on it; nothing reaches it)
-  b.grounded(rectXZ(-37, 30, -15, 41.5), y + 12.6, 'wood', { tag: 'crimson-pavilion', group: g });
+  // the pavilion: 15.1 m — a CAP nothing stands on or grabs (the last containment review's tightest line: 0.26 m on seed 3
+  // by the air arc, 1.79 m by the lip rule from the plinth decks 19.5 m off; now ≥ 4.29 m by the lip rule)
+  b.grounded(rectXZ(-37, 30, -15, 41.5), y + 15.1, 'wood', { tag: 'crimson-pavilion', group: g });
   // two kick pairs of lantern plinths (stone decks 4.2 m, 2.5 × 3.5 m tops, 3 m apart)
   deck(b, rectXZ(-35.5, 8, -33, 11.5), y, 'stone', 'plinth', g, decks);
   deck(b, rectXZ(-30, 8, -27.5, 11.5), y, 'stone', 'plinth', g, decks);
