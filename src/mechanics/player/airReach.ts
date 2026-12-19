@@ -12,6 +12,7 @@ import type { Action, Level, Solid } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import { box3, Rng } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
+import { FREE, type MotorDirective, type PlayerCombatModule } from '../shared/player';
 import { MOVE } from '../shared/tuning';
 import { flatLevel } from './kickkit';
 import { rig, type Rig } from './testkit';
@@ -36,6 +37,23 @@ export interface AirScript {
   dash: number | null;
   /** Heading offset (rad). */
   yaw: number;
+  /** v5.1: Phase steps along the heading this many ticks after the jump (the motor's air-step rules apply). */
+  steps?: number[];
+}
+
+/** v5.1: a stand-in combat module that sends a phaseStep along `dir` on the ticks it is asked to. */
+function stepper() {
+  let req: { x: number; z: number } | null = null;
+  const combat: PlayerCombatModule = {
+    update: () => {
+      const d = req ? ({ ...FREE, phaseStep: req } as MotorDirective) : FREE;
+      req = null;
+      return d;
+    },
+    interrupt: () => {},
+    hud: () => ({ shuriken: 0, shurikenMax: 0, charge: 0, prompt: null, lockOn: null }),
+  } as PlayerCombatModule;
+  return { combat, step: (yaw: number) => (req = { x: Math.sin(yaw), z: Math.cos(yaw) }) };
 }
 
 let ids = 46_000;
@@ -63,7 +81,8 @@ interface Flight {
 }
 /** Fly one script; with a landing, success = standing on it beyond its edge. */
 export function fly(runUp: number, s: AirScript, onto: Onto | 'none', rise: number, G: number, record = false): Flight {
-  const r: Rig = rig({ x: 0, y: B, z: runUp > 0 ? -runUp : -R - 0.01 }, { yaw: s.yaw, level: airLevel(runUp, onto, rise, G) });
+  const st = s.steps?.length ? stepper() : null;
+  const r: Rig = rig({ x: 0, y: B, z: runUp > 0 ? -runUp : -R - 0.01 }, { yaw: s.yaw, level: airLevel(runUp, onto, rise, G), combat: st?.combat });
   const run: Action[] = runUp > 0 ? ['forward', 'sprint'] : ['forward'];
   const top = B + rise;
   const traj: { z: number; y: number }[] = [];
@@ -77,6 +96,7 @@ export function fly(runUp: number, s: AirScript, onto: Onto | 'none', rise: numb
     if (jt >= 0) {
       if (s.dj !== null && i === jt + s.dj) pressed.push('jump');
       if (s.dash !== null && i === jt + s.dash) pressed.push('dodge');
+      if (st && s.steps!.includes(i - jt)) st.step(s.yaw);
     }
     const rising = !r.p.motor.grounded && r.p.vel.y > 0;
     const down: Action[] = [...run, ...(pressed.includes('jump') || rising ? (['jump'] as Action[]) : []), ...(pressed.includes('dodge') ? (['dodge'] as Action[]) : [])];
@@ -138,6 +158,7 @@ export function jittered(s: AirScript, speed: number, seed = 7): AirScript[] {
     dj: s.dj === null ? null : Math.max(1, s.dj + t()),
     dash: s.dash === null ? null : Math.max(1, s.dash + t()),
     yaw: s.yaw + rng.range(-0.1, 0.1),
+    ...(s.steps ? { steps: s.steps.map((k) => Math.max(1, k + t())) } : {}),
   }));
 }
 
@@ -171,8 +192,8 @@ export interface AirCell {
   best: AirScript;
 }
 /** A recorded screening of every script of a run-up (shared by every rise and surface). */
-export function screen(runUp: number): { s: AirScript; traj: { z: number; y: number }[] }[] {
-  return scripts(runUp).map((s) => ({ s, traj: fly(runUp, s, 'none', 0, 0, true).traj }));
+export function screen(runUp: number, list: AirScript[] = scripts(runUp)): { s: AirScript; traj: { z: number; y: number }[] }[] {
+  return list.map((s) => ({ s, traj: fly(runUp, s, 'none', 0, 0, true).traj }));
 }
 export function measureCell(runUp: number, rise: number, onto: Onto, screened: { s: AirScript; traj: { z: number; y: number }[] }[], comfort = true): AirCell {
   const ranked = screened.map(({ s, traj }) => ({ s, p: predict(traj, rise, onto) })).sort((a, b) => b.p - a.p);
@@ -180,7 +201,7 @@ export function measureCell(runUp: number, rise: number, onto: Onto, screened: {
   const seen = new Set<string>();
   let tried = 0;
   for (const { s, p } of ranked) {
-    const key = `${s.dj}/${s.dash}/${s.d.toFixed(2)}`;
+    const key = `${s.dj}/${s.dash}/${s.d.toFixed(2)}/${s.steps?.join(',') ?? ''}`;
     if (seen.has(key)) continue;
     seen.add(key);
     const g = verifiedMax(runUp, s, rise, onto, p);
@@ -269,7 +290,8 @@ export function lipScripts(): LipScript[] {
 }
 /** Fly a lip script: { ok: standing on the top, maxFeet near the face }. */
 export function flyLip(L: number, D: number, H: number, s: LipScript): { ok: boolean; maxFeet: number } {
-  const r: Rig = rig({ x: 0, y: L, z: -LIP_RUN }, { yaw: s.yaw, level: lipLevel(L, D, H) });
+  const st = s.steps?.length ? stepper() : null;
+  const r: Rig = rig({ x: 0, y: L, z: -LIP_RUN }, { yaw: s.yaw, level: lipLevel(L, D, H), combat: st?.combat });
   let jt = -1;
   let contactAt = -1;
   let maxFeet = -Infinity;
@@ -287,6 +309,7 @@ export function flyLip(L: number, D: number, H: number, s: LipScript): { ok: boo
       if (s.dj !== null && i === jt + s.dj) pressed.push('jump');
       if (s.dash !== null && i === jt + s.dash) pressed.push('dodge');
       if (s.kick !== null && onWall && i - contactAt === s.kick) pressed.push('jump');
+      if (st && s.steps!.includes(i - jt)) st.step(s.yaw);
     }
     const rising = !m.grounded && r.p.vel.y > 0;
     const down: Action[] = ['forward', 'sprint', ...(pressed.includes('jump') || rising ? (['jump'] as Action[]) : []), ...(pressed.includes('dodge') ? (['dodge'] as Action[]) : [])];
@@ -300,8 +323,8 @@ export function flyLip(L: number, D: number, H: number, s: LipScript): { ok: boo
   return { ok: false, maxFeet };
 }
 /** The highest lip top landed on from (L, D): every script screened against a 40 m face, the best six bisected. */
-export function lipReach(L: number, D: number): { H: number; best: LipScript } {
-  const ranked = lipScripts()
+export function lipReach(L: number, D: number, list: LipScript[] = lipScripts()): { H: number; best: LipScript } {
+  const ranked = list
     .map((s) => ({ s, p: flyLip(L, D, 40, s).maxFeet + 1.7 + MOVE.ledgeReachUp }))
     .sort((a, b) => b.p - a.p);
   let best = { s: ranked[0].s, H: -Infinity };
@@ -326,4 +349,48 @@ export function lipReach(L: number, D: number): { H: number; best: LipScript } {
 }
 export function measureLips() {
   return LIP_LAUNCH.map((L) => LIP_DIST.map((D) => lipReach(L, D)));
+}
+
+// ================================================================================================= v5.1: with air steps
+// The same two questions with the Ronin's reward: TWO free Phase steps per airborne period (ABILITY.phase.airSteps), each
+// `distance` (6 m) along the heading, at least `stepLockout` (0.5 s) apart; a step keeps the vertical speed and never
+// adds height. airPhase: the longest gap from a 2 m run-up, by rise; lipPhase: the highest lip by distance.
+/** Step timings searched: none, one, or two at the lockout's pace or later (ticks after the jump). */
+export const STEP_PLANS: number[][] = [
+  [],
+  ...[5, 25, 45, 65, 85, 105].map((a) => [a]),
+  ...[5, 20, 35, 50, 65, 80, 95, 110].flatMap((a) => [[a, a + 30], [a, a + 50]]),
+];
+export function phaseScripts(): AirScript[] {
+  const out: AirScript[] = [];
+  for (const d of [0, -0.4, -0.8])
+    for (const dj of [null, 20, 36, 52])
+      for (const dash of [null, 40, 70, 100]) for (const steps of STEP_PLANS) out.push({ d, dj, dash, yaw: 0, steps });
+  return out;
+}
+export const PHASE_RUN_UP = 2;
+/** airPhase: every rise × surface from a 2 m run-up, max and comfortable. */
+export function measureAirPhase(comfort = true) {
+  const scr = screen(PHASE_RUN_UP, phaseScripts());
+  const out: Record<Onto, { max: number[]; comfortable: number[]; best: AirScript[] }> = { solid: { max: [], comfortable: [], best: [] }, terrain: { max: [], comfortable: [], best: [] } };
+  for (const onto of ['solid', 'terrain'] as Onto[])
+    for (const rise of AIR_RISES) {
+      const c = measureCell(PHASE_RUN_UP, rise, onto, scr, comfort);
+      out[onto].max.push(c.max);
+      out[onto].comfortable.push(c.comfortable);
+      out[onto].best.push(c.best);
+    }
+  return { runUp: PHASE_RUN_UP, rise: AIR_RISES, ...out };
+}
+export const LIP_PHASE_DIST = [0, 5, 10, 15, 20, 25, 30, 35, 40];
+export function lipPhaseScripts(): LipScript[] {
+  const out: LipScript[] = [];
+  for (const d of [0, -0.8])
+    for (const dj of [null, 36])
+      for (const dash of [null, 70]) for (const kick of [null, 0]) for (const steps of STEP_PLANS) out.push({ d, dj, dash, kick, yaw: 0, steps });
+  return out;
+}
+export function measureLipsPhase() {
+  const list = lipPhaseScripts();
+  return LIP_LAUNCH.map((L) => LIP_PHASE_DIST.map((D) => lipReach(L, D, list)));
 }

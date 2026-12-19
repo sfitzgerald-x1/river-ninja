@@ -6,9 +6,9 @@ export type ControlCue = CoreCue | AbilityId | 'shrine' | 'heavy' | 'launcher';
 
 const basics: ControlCue[] = ['move', 'jump', 'sprint', 'dodge', 'sneak'];
 const timing: ControlCue[] = ['cutArrow', 'plunge', 'assassinate', 'dropAttack', 'shrine'];
-const melee: ControlCue[] = ['heavy', 'launcher', 'dodge', 'attack'];
+const melee: ControlCue[] = ['sprintAttack', 'slideAttack', 'heavy', 'launcher', 'dodge', 'attack'];
 const parkour: ControlCue[] = ['mantle', 'wallJump', 'climb', 'wallRun', 'waterRun', 'swim', 'doubleJump'];
-const combat: ControlCue[] = ['heavy', 'launcher', 'attack', 'charge', 'berserk', 'fire', 'phase', 'lockOn', 'throw', 'switchTarget'];
+const combat: ControlCue[] = ['heavy', 'launcher', 'attack', 'charge', 'berserk', 'fireCharge', 'fire', 'phase', 'lockOn', 'throw', 'switchTarget'];
 const lessons: ControlCue[] = [...basics, ...timing, ...parkour, ...combat, 'slide'];
 const motion: Partial<Record<AnimState, ControlCue>> = {
   walk: 'move', run: 'move', sprint: 'sprint', sneak: 'sneak', crouch: 'sneak', slide: 'slide',
@@ -43,6 +43,8 @@ export class CueQueue {
   private plunge = 0;
   private arrows = new Set<number>();
   private paused = false;
+  /** The Fire level last held (a release from level 2 or 3 is a charged cast). */
+  private fireHeld = 0;
 
   constructor(private readonly key = 'river-ninja.lessons.v1') {
     try {
@@ -96,7 +98,9 @@ export class CueQueue {
       bus.on('wallContact', e => { if (e.id === this.player) this.wall = 0.65; }),
       bus.on('swipe', e => {
         if (e.ownerId !== this.player) return;
-        this.used(e.style === 'heavy' || e.style === 'launcher' ? e.style : 'attack');
+        const kind = (e as { kind?: string }).kind;
+        this.used(kind === 'sprint' ? 'sprintAttack' : kind === 'slide' ? 'slideAttack'
+          : e.style === 'heavy' || e.style === 'launcher' ? e.style : 'attack');
       }),
       bus.on('dropStart', e => { if (e.ownerId === this.player) this.used('dropAttack'); }),
       bus.on('chargeRelease', e => { if (e.ownerId === this.player) this.used('charge'); }),
@@ -189,6 +193,10 @@ export class CueQueue {
     this.wall = Math.max(0, this.wall - dt); this.dodge = Math.max(0, this.dodge - dt);
     this.plunge = Math.max(0, this.plunge - dt); this.encounter = Math.max(0, this.encounter - dt);
     const treading = player?.anim === 'swim' && Math.hypot(player.vel.x, player.vel.z) < 0.5;
+    // A charged Fire: held to level 2 or 3, then released.
+    const held = v.fireCharge?.holding ? v.fireCharge.level : 0;
+    if (!held && this.fireHeld >= 2) this.used('fireCharge');
+    this.fireHeld = held;
     const action = player && !treading ? motion[player.anim] : undefined;
     if (action && action !== this.lastMotion) this.used(action);
     this.lastMotion = action;

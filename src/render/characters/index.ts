@@ -278,7 +278,8 @@ class ActorInk {
     this.pelt?.update(this.rig, v, dt, time, clothDt);
     this.root.position.copy(origin);
     this.root.rotation.y = this.rig.yaw;
-    const solid = fallen ? 1 : v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
+    // Finisher protection covers the entire cut, not a dodge or a hit flash.
+    const solid = fallen || v.anim === 'finisher' ? 1 : v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
     this.wash.fade.value = solid + (1 - solid) * this.wash.ghost.value;
     this.wash.charge.value =
       v.anim === 'chargeWindup'
@@ -514,6 +515,17 @@ export class InkCharacterRenderer implements CharacterRenderer {
       }
       actor.seen = this.stamp;
       if (actor.hearth) this.light(actor.hearth, v);
+      // Aim at the displayed opener, not the standing height restored on
+      // the kill tick. The receiver remembers it regardless of sync order.
+      if (v.anim === 'finisher') {
+        actor.rig.lowCut = false;
+        for (let j = 0; j < views.length; j++) {
+          const target = views[j];
+          if (target.anim !== 'finished') continue;
+          actor.rig.lowCut = this.actors.get(target.id)?.rig.downed ?? false;
+          break;
+        }
+      }
       actor.rig.groundSampler = this.sample;
       const every = actor.cadence(v, player);
       actor.sync(v, dt, time, (this.lodFrame + v.id) % every !== 0);

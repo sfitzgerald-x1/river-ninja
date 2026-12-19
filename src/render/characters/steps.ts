@@ -125,6 +125,7 @@ export class CombatSteps {
       a === 'chargeWindup' ||
       a === 'chargeSpin' ||
       a === 'assassinate' ||
+      a === 'finisher' ||
       a === 'dropLand' ||
       (a === 'throw' && speedXZ <= 9.5);
     const locked = strafing(v);
@@ -229,7 +230,9 @@ export class CombatSteps {
     // A support leg can run out of reach before the opposite foot lands.
     // Test the actual ankle (including heel roll), not the toe-to-goal gap.
     // At low frame rates both feet may already need to leave the ground.
-    const deadline = this.stagger || this.settling ? undefined : v.plantAt;
+    // The finishing bound is over by 120 ms. Gather the rear boot before
+    // the blade crosses, even if root interpolation delayed take-off.
+    const deadline = this.stagger || this.settling ? undefined : a === 'finisher' ? 0.28 : v.plantAt;
     const planted = deadline !== undefined && v.animProgress >= deadline;
     const progress = deadline === undefined ? 0 : planted ? 1 : v.animProgress / deadline;
     const liftFront = this.endangered(v, nodes, yaw, this.next);
@@ -263,7 +266,7 @@ export class CombatSteps {
         s.from.copy(s.point);
         s.startYaw = s.yaw;
         const normal = 0.151 - 0.029 * moving - 0.055 * pace;
-        s.duration = cadence ? (starting ? duration * 0.52 : duration) : swipe ? 0.151 : normal;
+        s.duration = cadence ? (starting ? duration * 0.52 : duration) : swipe ? 0.151 / (v.attackRate ?? 1) : normal;
         s.lift = cadence ? 0.08 + 0.058 * pace : 0.072 + 0.04 * moving + 0.048 * fast;
         this.gathering = false;
         if (swipe) this.stepped |= 1 << i;
@@ -275,14 +278,15 @@ export class CombatSteps {
       }
       if (s.phase < 1) {
         const first = s.phase === 0;
-        // Never skip the airborne sample, even if a hitch lasts longer
-        // than this swing. The elapsed clock retains the overshoot.
+        // At 2× a 30 Hz sample can cross the entire approach. Land an
+        // overdue shoe with the hit rather than adding a mid-cut step.
         s.elapsed += dt;
         const clock = s.elapsed / s.duration;
         // A supplied attack deadline owns touchdown. Do not finish early
         // and launch a second stride just before the body brakes.
         const phase = deadline === undefined ? clock : Math.max(s.phase, progress, Math.min(0.6, clock));
-        s.phase = Math.min(first ? 0.75 : 1, phase);
+        const overdue = planted && (a === 'finisher' || (swipe && v.attackRate === 2));
+        s.phase = Math.min(first && !overdue ? 0.75 : 1, phase);
         // Aim ahead during swing, then commit to a landing point before
         // the shoe comes down. A sudden hit-stop mustn't drag it back.
         if (deadline !== undefined && (s.point.y > 0.03 || first) && (planted || progress > 0.65)) {

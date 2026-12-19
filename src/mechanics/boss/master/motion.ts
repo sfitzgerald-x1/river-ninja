@@ -4,6 +4,10 @@ import { masterFight } from './bots';
 
 export interface MotionStats {
   seconds: number;
+  /** s the fight actually lasted (≤ `seconds`: a fight that ends sooner is shorter) */
+  fightSeconds: number;
+  /** direction changes per 60 s of FIGHT time (`dirChanges` normalised by `fightSeconds`) */
+  dirChangesPerMin: number;
   yawRateStd: number; // rad/s
   speedStd: number; // m/s
   fracZero: number; // share of moving-state frames at exactly zero speed
@@ -36,9 +40,11 @@ export function motionStats(seed = 0, seconds = 60): MotionStats {
   let lastHeading: number | null = null;
   let lastSampleT = -1;
   let dirChanges = 0;
+  let lastT = 0;
   masterFight('decent', seed, {
     maxTime: seconds,
     onStep: (m, _p, t) => {
+      lastT = t;
       const st = m.debug().state;
       const free = st === 'idle';
       const dt = 1 / 60;
@@ -81,5 +87,6 @@ export function motionStats(seed = 0, seconds = 60): MotionStats {
     if (Math.abs(b.t - a.t - 0.5) > 0.02) continue; // not contiguous free movement
     errs.push(Math.hypot(a.x + a.vx * 0.5 - b.x, a.z + a.vz * 0.5 - b.z));
   }
-  return { seconds, yawRateStd: std(yawRates), speedStd: std(speeds), fracZero: n ? zero / n : NaN, fracMax: n ? max / n : NaN, dirChanges, predErrMedian: q(errs, 0.5), predErrP90: q(errs, 0.9) };
+  const fightSeconds = Math.max(lastT, 1e-6);
+  return { seconds, fightSeconds, dirChangesPerMin: (dirChanges / fightSeconds) * 60, yawRateStd: std(yawRates), speedStd: std(speeds), fracZero: n ? zero / n : NaN, fracMax: n ? max / n : NaN, dirChanges, predErrMedian: q(errs, 0.5), predErrP90: q(errs, 0.9) };
 }
