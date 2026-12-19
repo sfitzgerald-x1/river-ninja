@@ -514,11 +514,13 @@ describe('ambush, lifecycle, determinism, cost', () => {
     Object.assign(w.player.pos, { x: 0, y: 0, z: -26 });
     w.run(MASTER_AI.leashTime + 0.5);
     expect(w.events('bossDisengaged').length).toBe(1);
-    expect(w.master.hp()).toBe(M.hp);
+    expect(w.master.hp()).toBe(MASTER_AI.stages.pools[0]); // (the stages: a reset fight is stage 1, its pool full)
     expect(w.master.bossInfo().phase).toBe(1);
     Object.assign(w.player.pos, { x: 0, y: 0, z: -4 });
     w.run(4); // he walks home, turns to where he last saw you — and sees you
     expect(w.events('bossEngaged').length).toBe(2);
+    w.master.debugSetPhase(w.ctx(), 3); // (the stages: only stage 2 can end the fight — through the armour break)
+    until(w, () => w.master.debug().state !== 'stagger' && w.master.debug().state !== 'roar', 5);
     w.master.health.hp = 1;
     until(w, () => !w.master.debug().state.endsWith('Step') && w.master.debug().state !== 'roar' && (w.master.view().presence ?? 1) === 1, 3);
     hit(w, { kind: 'shuriken', damage: 5 });

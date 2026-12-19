@@ -91,7 +91,7 @@ describe('B-RESUME: the Shogun master when the player dies and resumes 150 m awa
     const d = m.debug();
     console.log(`[resume] master before death hp ${before.hp} bolts ${before.bolts} fire ${before.fire} · after: hp ${m.hp()} state ${d.state} phase ${d.phase} lost ${d.lostPlayer} fire ${hisFire(w)} bolts ${hisBolts(w)} gate closed ${w.gates.isClosed(7)} · disengaged ${w.count('bossDisengaged', diedAt)} hits on player after resume ${w.log.filter((e) => e.type === 'playerDamaged' && e.t > resumedAt).length}`);
     expect(w.count('bossDisengaged', diedAt)).toBe(1);
-    expect(m.hp()).toBe(M.hp);
+    expect(m.hp()).toBe(m.maxHp()); // (the stages: full = stage 1's pool)
     expect(d.phase).toBe(1);
     expect(d.lostPlayer).toBe(false);
     expect((m as unknown as { latched: boolean }).latched).toBe(false);

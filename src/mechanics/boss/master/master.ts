@@ -149,6 +149,17 @@ export const MASTER_AI = {
   // (Infinity = off); he commits to the chain from commitRange (the close-in during its tell covers the rest);
   // hesitations last ≤ hesitateMax, at most one per exchange when hesitateOnce
   tempoMax: 1.0 as number,
+  // THE TWO STAGES (the user: "a two stage boss, where if you clear the first half of the health (which is beefier than the
+  // other bosses) you crack his armor and he plays more fast and aggressive"). STAGE 1 (armoured): pools[0] HP, his kit
+  // as built; from fireAt of that pool his fire (phase 2). THE BREAK when it reaches 0 (no damage carries over): every
+  // attack, bolt and patch of his ends; a kneel (`stagger`, exposed) of breakKneel s in which hits land on stage 2's pool,
+  // capped at kneelCapFrac of it; then his roar (untouchable); his first attack ≥ firstAttack s after it. STAGE 2
+  // (cracked): pools[1] HP, poise poise2, the Bandit King's RAGE as his baseline (`rage`).
+  stages: { pools: [340, 340] as readonly number[], fireAt: 0.6, breakKneel: 2.5, kneelCapFrac: 0.15, firstAttack: 1.0, poise2: 90 },
+  // STAGE 2's RAGE (the Bandit King's, P1): every tell keeps its full length; the commit tempo shortens (tempoMax, his
+  // gap to its floor); light hits build no counter; a rush is followed by a second (its own full tell) after
+  // `secondRushPause`; a poise break staggers him `breakStagger` s, then the rage goes on.
+  rage: { tempoMax: 0.3, secondRushPause: 0.25, breakStagger: 2.5 },
   tempoRange: 6,
   commitRange: 3.0 + REACH_DELTA, // (+ the reach delta)
   hesitateMax: 0.3,
@@ -323,7 +334,7 @@ export class ShogunMaster implements BossActor {
   readonly groupId: number;
   readonly major = true;
   readonly bodyWeight = M.bodyWeight;
-  readonly health = new Health(M.hp);
+  readonly health = new Health(MASTER_AI.stages.pools[0]); // (the stages) the CURRENT stage's pool
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
@@ -347,6 +358,16 @@ export class ShogunMaster implements BossActor {
   private engaged = false;
   private phase: 1 | 2 | 3 = 1;
   private roarsDue = 0;
+  /** THE TWO STAGES: 1 armoured, 2 cracked (the rage is stage 2's baseline) */
+  private stage: 1 | 2 = 1;
+  /** (the stages) the spawn's `debugHp` ÷ the two pools' total (1 = as tuned) */
+  private poolScale = 1;
+  /** the armour break's kneel is running (hits capped on stage 2's pool), then its roar */
+  private breaking = false;
+  private kneelDealt = 0;
+  private staggerFor: number = M.staggerTime;
+  /** P1: 1 = the first rush of a rage pair is running; 2 = the second is due / running */
+  private rushPair: 0 | 1 | 2 = 0;
   private presence = 1;
   private exposedT = 0;
   private ambushUsed = false;
@@ -522,6 +543,12 @@ export class ShogunMaster implements BossActor {
     this.noise = [this.rng.range(0, 100), this.rng.range(0, 100), this.rng.range(0, 100)];
     this.lookYaw = spawn.yaw;
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
+    // (the stages; test builds' `?bosshp=N`) the spawn's debugHp is the TOTAL of his two pools, split in their proportion
+    const dbg = spawn.debugHp;
+    if (dbg !== undefined && dbg > 0) {
+      this.poolScale = dbg / (MASTER_AI.stages.pools[0] + MASTER_AI.stages.pools[1]);
+      this.health.max = this.health.hp = this.stagePool(1);
+    }
   }
 
   // ---------------------------------------------------------------- basics
@@ -718,11 +745,13 @@ export class ShogunMaster implements BossActor {
     this.cancelAttack(ctx);
     this.engaged = false;
     this.latched = false; // (job 3.7b) only the UNREACHABLE reset latches him (trackReach sets it after this)
+    this.stage = 1; // (the stages) a reset fight is a fresh fight: stage 1's pool, his armour whole
+    this.health.max = this.stagePool(1);
     this.health.hp = this.health.max;
     this.resetBeads(); // (B4u) a reset fight bleeds afresh
     this.phase = 1;
     this.roarsDue = 0;
-    this.poise = M.poise;
+    this.poise = this.maxPoise();
     this.combos = 0;
     this.stepDue = false;
     this.lost = false;
@@ -761,6 +790,10 @@ export class ShogunMaster implements BossActor {
     this.fireCd = 0;
     this.stepCd = 0;
     this.rushChains = false;
+    this.breaking = false; // (the stages) a reset fight is a fresh fight: stage 1, his armour whole
+    this.kneelDealt = 0;
+    this.staggerFor = M.staggerTime;
+    this.rushPair = 0;
     this.stepping = 0;
     this.counterHits = [];
     this.notSeenT = 0;
@@ -825,12 +858,20 @@ export class ShogunMaster implements BossActor {
     const heavyish = asFinisher || hit.heavy || hit.kind === 'drop' || hit.kind === 'spin' || (hit.kind === 'fire' && poiseOf(hit) > 0);
     const open = this.state === 'stagger' || this.state === 'stun' ? (this.state === 'stun' ? MASTER_AI.stunDamageMul : M.staggerTime > 0 ? 1.5 : 1) : 1;
     const mul = (this.exposed() ? 1.25 : 1) * (ambush ? AMBUSH.damageMul : 1) * armourMul(hit, M.damageTakenMul) * open; // the heavy stroke / launcher pierce his armour
-    const r = this.health.damage(raw * mul);
+    // (the stages) the armour break's kneel: hits land on stage 2's pool, at most kneelCapFrac of it in all
+    const amount = this.breaking && this.state === 'stagger' ? Math.min(raw * mul, Math.max(0, MASTER_AI.stages.kneelCapFrac * this.health.max - this.kneelDealt)) : raw * mul;
+    const r = this.health.damage(amount);
+    if (this.breaking) this.kneelDealt += r.damage;
     if (!this.engaged) {
       this.lastKnown = ctx.actors.find((a) => a.id === hit.attackerId)?.pos ?? hit.pos;
       this.engage(ctx);
     }
     // (job 3.7b) thrown Fire never displaces a boss: poise only, zero impulse
+    if (r.killed && this.stage === 1) {
+      // (the stages) stage 1's pool is empty: THE ARMOUR BREAK (nothing carries over; the fight goes on)
+      this.armourBreak(ctx);
+      return { applied: true, damage: r.damage, killed: false, staggered: true };
+    }
     if (r.killed) {
       this.die(ctx);
       return { applied: true, damage: r.damage, killed: true };
@@ -854,6 +895,8 @@ export class ShogunMaster implements BossActor {
       if (this.poise <= 0) {
         this.poise = 0;
         this.cancelAttack(ctx);
+        // (stage 2) a poise break staggers him longer (the player's reward); the rage goes on after it
+        this.staggerFor = this.stage === 2 ? MASTER_AI.rage.breakStagger : M.staggerTime;
         this.setState('stagger');
         staggered = true;
       }
@@ -864,7 +907,8 @@ export class ShogunMaster implements BossActor {
     }
     // COUNTER: two light sword hits within the window → sidestep + cut
     const light = hit.kind === 'swipe' && !hit.heavy;
-    if (light && !staggered) {
+    if (light && !staggered && this.stage === 1) {
+      // ((P1) in his rage light hits build no counter: they land, and he does not answer them)
       this.counterHits = this.counterHits.filter((t) => ctx.time - t <= M.counter.within + 1e-9);
       this.counterHits.push(ctx.time);
       const pb = this.seenPlayer(ctx);
@@ -967,9 +1011,10 @@ export class ShogunMaster implements BossActor {
     }
   }
   private updatePhase(ctx: SimContext): void {
+    // (the stages) phase 1 → 2 at fireAt of stage 1's pool (his fire); phase 3 = stage 2, from the armour break
     const f = this.health.hp / this.health.max;
-    while ((this.phase === 1 && f <= M.phases[0]) || (this.phase === 2 && f <= M.phases[1])) {
-      this.phase = (this.phase + 1) as 2 | 3;
+    while (this.stage === 1 && this.phase === 1 && f <= MASTER_AI.stages.fireAt) {
+      this.phase = 2;
       this.roarsDue++;
       // a SAFE transition: live bolts and queued releases are cancelled and his patches quenched (nothing of the old
       // phase hits the player during the roar)
@@ -1249,11 +1294,23 @@ export class ShogunMaster implements BossActor {
         }
         return;
       case 'roar':
-        if (t >= MASTER_AI.roarTime - 1e-9) this.endAction(this.nextGap(false));
+        if (t >= MASTER_AI.roarTime - 1e-9) {
+          // (the stages) after the armour break's roar his first attack waits at least `firstAttack`; its tell is full
+          const gap = this.breaking ? Math.max(this.nextGap(false), MASTER_AI.stages.firstAttack) : this.nextGap(false);
+          this.breaking = false;
+          this.endAction(gap);
+        }
         return;
       case 'stagger':
-        if (t >= M.staggerTime - 1e-9) {
-          this.poise = M.poise;
+        if (t >= this.staggerFor - 1e-9) {
+          this.poise = this.maxPoise();
+          this.staggerFor = M.staggerTime;
+          if (this.breaking) {
+            // (the stages) the kneel ends in his roar (untouchable; the push skips drops, hazards and fire)
+            this.exposedT = 0;
+            this.startRoar(ctx);
+            return;
+          }
           this.endAction(this.nextGap(false));
         }
         return;
@@ -1318,6 +1375,14 @@ export class ShogunMaster implements BossActor {
         return;
       case 'recover':
         if (t >= this.recoverFor - 1e-9) {
+          if (this.rushPair === 2) {
+            const tg = this.target(ctx);
+            if (tg && this.stage === 2 && !this.berserk && this.rushReaches(ctx, tg.pos, false)) {
+              this.startRush(ctx, tg.pos, true);
+              return;
+            }
+            this.rushPair = 0;
+          }
           if (this.rushChains && !this.berserk && this.target(ctx) && distXZ(this.pos, this.target(ctx)!.pos) <= MASTER_AI.chainRange + 0.4) {
             this.rushChains = false;
             this.startChain(ctx);
@@ -1421,6 +1486,14 @@ export class ShogunMaster implements BossActor {
       }
       case 'rush':
         if (this.rushLeft <= 1e-9 || this.rushStopped) {
+          if (this.rushPair === 1 && this.stage === 2 && !this.berserk) {
+            // (P1) the King's pair: a second rush after a short pause — its own full tell
+            this.rushPair = 2;
+            this.rushChains = false;
+            this.startRecover(MASTER_AI.rage.secondRushPause);
+            return;
+          }
+          this.rushPair = 0;
           this.rushChains = this.phase === 3;
           this.startRecover(this.rushChains ? MASTER_AI.rushRecoverChained : M.rush.recover);
         }
@@ -1523,8 +1596,46 @@ export class ShogunMaster implements BossActor {
     void p;
   }
 
+  /** (the stages) a stage's pool (the spawn's `debugHp` scales both in proportion) */
+  private stagePool(stage: 1 | 2): number {
+    return MASTER_AI.stages.pools[stage - 1] * this.poolScale;
+  }
+  /** (the stages) 1 armoured, 2 cracked (test hook) */
+  stageNow(): 1 | 2 {
+    return this.stage;
+  }
+  /** (the stages) his full poise: M.poise armoured, MASTER_AI.stages.poise2 cracked */
+  private maxPoise(): number {
+    return this.stage === 2 ? MASTER_AI.stages.poise2 : M.poise;
+  }
+  /** (the stages) THE ARMOUR BREAK, on the tick stage 1's pool reaches 0: everything of his ends (an attack in progress,
+   *  his bolts, his burning patches); `armourCracked` from this tick; `bossPhase` 3 on this tick; stage 2's pool full;
+   *  a kneel (`stagger`, exposed) of breakKneel s — hits capped at kneelCapFrac of the new pool — then his roar. */
+  private armourBreak(ctx: SimContext): void {
+    this.cancelAttack(ctx);
+    this.cancelBolts();
+    this.quenchFire(ctx);
+    this.stage = 2;
+    this.phase = 3;
+    this.roarsDue = 0;
+    this.health.max = this.stagePool(2);
+    this.health.hp = this.health.max;
+    this.poise = this.maxPoise();
+    this.breaking = true;
+    this.kneelDealt = 0;
+    this.lastPlayerDamage = ctx.time; // (nothing of his lands within the spacing of the break)
+    this.staggerFor = MASTER_AI.stages.breakKneel;
+    this.exposedT = MASTER_AI.stages.breakKneel;
+    this.setState('stagger');
+    // (the break happens inside receiveHit) the view is consistent ON this tick: `armourCracked`, the kneel's anim and
+    // its progress 0 — not the previous anim until his next update
+    this.anim = this.currentAnim();
+    this.animTime = 0;
+    emitBossPhase(ctx, { enemyId: this.id, fortId: this.fortId(), phase: 3, boss: 'shogun' });
+  }
   /** The seeded gap between exchanges (a floor after his own recoveries): his rhythm varies; tells never shorten. */
   private nextGap(afterRecover: boolean): number {
+    if (this.stage === 2) return afterRecover ? MASTER_AI.gapFloorAfterRecover : MASTER_AI.gap[0]; // (stage 2) the floor
     return this.rng.range(afterRecover ? MASTER_AI.gapFloorAfterRecover : MASTER_AI.gap[0], MASTER_AI.gap[1]);
   }
   private endAction(gap: number): void {
@@ -1963,7 +2074,7 @@ export class ShogunMaster implements BossActor {
       this.cooldown <= 0 &&
       this.grounded &&
       this.seen &&
-      this.clock - this.exchangeEndedAt >= MASTER_AI.tempoMax &&
+      this.clock - this.exchangeEndedAt >= (this.stage === 2 ? MASTER_AI.rage.tempoMax : MASTER_AI.tempoMax) &&
       !(this.phase === 3 && this.stepDue && this.stepCd <= 0) &&
       ctx.time >= this.feintUntil &&
       this.feintFollowAt < 0
@@ -2390,7 +2501,8 @@ export class ShogunMaster implements BossActor {
     if (hazardAt(ctx.physics, { x: next.x, y: g.y, z: next.z })) return false;
     return this.inArena(next) || !this.inArena(from);
   }
-  private startRush(ctx: SimContext, goal: Vec3): void {
+  private startRush(ctx: SimContext, goal: Vec3, second = false): void {
+    this.rushPair = second ? 2 : this.stage === 2 ? 1 : 0; // (stage 2) a rush opens a pair
     this.approachSide = this.rng.chance(0.5) ? 1 : -1;
     this.attack = 'rush';
     this.rushYaw = null;
@@ -3130,7 +3242,7 @@ export class ShogunMaster implements BossActor {
       case 'recover':
         return clamp(t / Math.max(this.recoverFor, 1e-6), 0, 1);
       case 'stagger':
-        return clamp(t / M.staggerTime, 0, 1);
+        return clamp(t / Math.max(this.staggerFor, 1e-6), 0, 1); // (the stages) the stagger actually running: 1.8 s, or 2.5 s (the kneel / a stage-2 break)
       case 'roar':
         return clamp(t / MASTER_AI.roarTime, 0, 1);
       case 'dead':
@@ -3201,10 +3313,9 @@ export class ShogunMaster implements BossActor {
   }
   private syncBeads(): void {
     if (!MASTER_BEADS.thresholds) return;
-    const n = MASTER_BEADS.count;
+    // (the stages) one bead per stage, at half of that stage's pool (stage 1's is held through the break)
     const frac = this.health.max > 0 ? this.health.hp / this.health.max : 1;
-    let held = 0;
-    for (let k = 1; k <= n; k++) if (frac < k / (n + 1) - 1e-9) held++;
+    const held = (this.stage === 2 ? 1 : 0) + (frac < 0.5 - 1e-9 ? 1 : 0);
     this.beadsHeld = Math.max(this.beadsHeld, held);
   }
   /** Ink beads still to bleed this fight (the view publishes it). */
@@ -3274,6 +3385,7 @@ export class ShogunMaster implements BossActor {
       ...(this.presence < 1 ? { presence: this.presence } : {}),
       ...(tele ? { telegraph: tele, telegraphCommitted: true } : {}),
       exposed: this.exposed(),
+      ...(this.stage === 2 ? { armourCracked: true } : {}), // (the stages; contract `armourCracked`, #264)
       ...(this.exposed() && this.exposedT > 0 ? { exposedLeft: this.exposedT } : {}), // the shadow step's exposed window (M.step.exposed)
       ...this.motionHints(),
     };
@@ -3330,9 +3442,12 @@ export class ShogunMaster implements BossActor {
   }
   /** Force a phase (HP set to its threshold; the roar plays). */
   debugSetPhase(ctx: SimContext, phase: 2 | 3): void {
-    const f = phase === 2 ? M.phases[0] : M.phases[1];
     this.engage(ctx);
-    this.health.hp = Math.min(this.health.hp, f * this.health.max);
+    if (phase === 3) {
+      if (this.stage === 1) this.armourBreak(ctx); // (the stages) phase 3 is stage 2: through the break beat
+      return;
+    }
+    this.health.hp = Math.min(this.health.hp, MASTER_AI.stages.fireAt * this.health.max);
     this.updatePhase(ctx);
   }
 }

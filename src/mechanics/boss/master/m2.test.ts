@@ -201,8 +201,8 @@ describe('Sol review of 1592658', () => {
       w.run(0.05);
       engage(w);
       const m = w.master;
-      m.debugSetPhase(w.ctx(), 2);
-      until(w, () => m.debug().state === 'idle', 3);
+      m.debugSetPhase(w.ctx(), ending === 'defeat' ? 3 : 2); // (the stages: a defeat is in stage 2, after the armour break)
+      until(w, () => m.debug().state === 'idle', 6);
       expect(m.debugStartAttack('fire', w.ctx())).toBe(true);
       until(w, () => bolts(w).length > 0, 2);
       expect(bolts(w).length).toBeGreaterThan(0);
