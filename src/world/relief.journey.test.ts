@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
+import { MAX_WALK_SLOPE_DEG } from '../core/contract';
 import {
   AIR_MARGIN,
   buildAscentPreview,
@@ -31,6 +32,8 @@ import {
   sightClearance,
   LEG3_SLOT,
   LEG4_JOURNEY,
+  LEG4_LAKE,
+  lakeDistance,
   templeGorgeFaces,
   lipReachPhaseMirror,
   slotPitFloor,
@@ -116,6 +119,21 @@ describe('the journey: leg 2', () => {
         for (let z = S.z0; z <= S.z1 + 1e-6; z += 0.25) low = Math.min(low, hfR.height(S.x0 - 0.7, z));
         console.log(`JOURNEY seed ${seed} the Ronin's exit rim: ${low.toFixed(2)} (slack ${(low - S.pocketY - 6.5).toFixed(2)} m)`);
         expect(low - S.pocketY - 6.5, "the Ronin's exit rim's slack over the pocket").toBeGreaterThanOrEqual(1.5);
+        // and the pocket's own west face in front of the seal (x 34 … 36, z 536 … 538: the movement coder's (35, 537.5) at
+        // 60.05): every point there under the pocket + 8 is FACE, not floor — steeper than the walk limit, the cheek above it
+        // at 66 – 67 — so no body rests on it and nothing tops out there (waived by name, with its slope)
+        {
+          let faceLow = Infinity;
+          for (let x = 34; x <= 36 + 1e-6; x += 0.25)
+            for (let z = 536; z <= 538 + 1e-6; z += 0.25) {
+              const h = hfR.height(x, z);
+              if (h <= S.pocketY + 0.5 || h >= S.pocketY + 8) continue;
+              const sl = hfR.slopeDeg(x, z);
+              faceLow = Math.min(faceLow, sl);
+              expect(sl, `the pocket's west face at (${x}, ${z}) ${h.toFixed(2)}: a face, not a ledge`).toBeGreaterThan(MAX_WALK_SLOPE_DEG);
+            }
+          console.log(`JOURNEY seed ${seed} the pocket's west face (x 34 … 36, z 536 … 538) under the pocket + 8: WAIVED as face, its least slope ${faceLow.toFixed(1)}°`);
+        }
       }
       for (const c of containmentReport(lv, L, p.info)) {
         console.log(`JOURNEY seed ${seed} ${c.arena}: margin ${c.margin.toFixed(2)} · air ${c.air ? c.air.hSlack : '—'} · lip ${c.lip ? c.lip.slack : '—'}`);
@@ -136,6 +154,60 @@ describe('the journey: leg 2', () => {
           expect(f.box.max.y).toBeGreaterThanOrEqual(S.deck.y + 8);
           expect(f.box.min.y).toBeLessThanOrEqual(S.pit.deepY);
           expect(f.box.max.z).toBeLessThanOrEqual(S.far.lip + 1.01);
+        }
+        // LEG 4's FROZEN LAKE (the journey structures coder's `LEG4.lake`, the lead's ruling): the ice flat at the garden −
+        // 0.3 (± 0.05) from 1 m inside its outline (outside the island + 1.5 m), dry ground (no water); the shore walked
+        // without a step (no 0.5 m stretch across the outline ± 3 m steeper than 35°); the island's top flat over 1.5 m at
+        // the ice + 1.3 (± 0.15), its south side walked up at ≤ 30° in every 0.5 m from 5 m out; paint 5 on the ice only
+        {
+          const K = LEG4_LAKE;
+          const iceY = LEG4_JOURNEY.garden.y - K.under;
+          const I = K.island;
+          const xs = K.outline.map((q) => q[0]);
+          const zs = K.outline.map((q) => q[1]);
+          let iceWorst = 0;
+          let shoreWorst = 0;
+          for (let x = Math.min(...xs) - 3; x <= Math.max(...xs) + 3; x += 0.5)
+            for (let z = Math.min(...zs) - 3; z <= Math.max(...zs) + 3; z += 0.5) {
+              const sd = lakeDistance(x, z);
+              const r = Math.hypot(x - I.x, z - I.z);
+              // (the island's gentle south side runs out to ≈ 7 m: its walk up from the ice)
+              const southSide = z < I.z && r < 7.5 && Math.abs(x - I.x) < 4.5;
+              // (and its steep bank's cells: its 3.2 m ring of top vertices reaches into the cells to ≈ 6 m)
+              if (sd >= 1 && r >= I.r + 2.5 && !southSide) {
+                iceWorst = Math.max(iceWorst, Math.abs(hf.height(x, z) - iceY));
+                expect(W.waterAt(x, z), `the ice is ground at (${x}, ${z})`).toBeNull();
+              }
+              if (Math.abs(sd) <= 3 && r > I.r + 2)
+                for (const [dx, dz] of [[0.5, 0], [0, 0.5]]) shoreWorst = Math.max(shoreWorst, (Math.atan(Math.abs(hf.height(x + dx, z + dz) - hf.height(x, z)) / 0.5) * 180) / Math.PI);
+            }
+          let topWorst = 0;
+          for (let a = 0; a < Math.PI * 2; a += Math.PI / 12)
+            for (let rr = 0; rr <= I.flat + 1e-9; rr += 0.25) topWorst = Math.max(topWorst, Math.abs(hf.height(I.x + rr * Math.cos(a), I.z + rr * Math.sin(a)) - (iceY + I.top)));
+          let southWorst = 0;
+          for (let xo = -1; xo <= 1; xo += 0.5)
+            for (let zz = I.z - 5; zz < I.z - I.flat; zz += 0.5) southWorst = Math.max(southWorst, (Math.atan(Math.abs(hf.height(I.x + xo, zz + 0.5) - hf.height(I.x + xo, zz)) / 0.5) * 180) / Math.PI);
+          const t = lv.terrain;
+          let paintBad = 0;
+          let paintIce = 0;
+          for (let r = 0; r < t.rows; r++)
+            for (let c = 0; c < t.cols; c++) {
+              const x = t.originX + c * t.cellSize;
+              const z = t.originZ + r * t.cellSize;
+              const i = r * t.cols + c;
+              const ice = lakeDistance(x, z) >= 1 && Math.hypot(x - I.x, z - I.z) >= I.r + 1 && Math.abs(t.heights[i] - iceY) < 0.01;
+              if (t.paint![i] === K.paint) {
+                paintIce++;
+                if (!ice) paintBad++;
+              }
+            }
+          console.log(`JOURNEY seed ${seed} the frozen lake: ice ± ${iceWorst.toFixed(3)} m, shore ≤ ${shoreWorst.toFixed(1)}°, island top ± ${topWorst.toFixed(3)} m, south side ≤ ${southWorst.toFixed(1)}°, ${paintIce} ice vertices painted`);
+          expect(iceWorst, 'the ice flat').toBeLessThanOrEqual(0.05);
+          expect(shoreWorst, 'the shore walked').toBeLessThanOrEqual(35);
+          expect(topWorst, "the island's top flat").toBeLessThanOrEqual(0.15);
+          expect(southWorst, "the island's south side walked").toBeLessThanOrEqual(30);
+          expect(paintBad, 'paint 5 off the ice').toBe(0);
+          expect(paintIce).toBeGreaterThan(150);
         }
         // LEG 4 (PLAN-leg4.md): the fight grounds level (≤ 10°) and dry; the temple hill's tops flat at Y; every other
         // vertex within 38.7 m of them (Phase's level air reach onto a solid × 1.05 + 2 m) under 70.5 — the gorge's own
