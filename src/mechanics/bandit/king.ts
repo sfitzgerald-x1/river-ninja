@@ -37,7 +37,7 @@ import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, BANDIT_KING, COMBAT, MOVE, REWARD } from '../shared/tuning';
 import { BANDIT_AI, BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
 import { GroundPlanner, isPartial, PENDING } from './groundPath';
-import { addActor, searchSpot, admitId, clearContact, duplicateFound, eligibleOwner, GONE_BOX, KING_OF_SQUAD, purgeClaims, purgeEchoesOf, purgeStale, releaseId, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
+import { addActor, searchSpot, admitId, clearContact, duplicateFound, eligibleOwner, GONE_BOX, KING_OF_SQUAD, purgeClaims, purgeEchoesOf, purgeStale, releaseId, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear, waterAtNear } from './common';
 
 const K = BANDIT_KING;
 export const KING_R = K.radius;
@@ -2054,13 +2054,13 @@ export class BanditKing implements BossActor {
   }
   /** Water depth over feet at `feetY` at x / z (0: none — a bridge deck above the water is dry). */
   private waterDepth(ctx: SimContext, x: number, z: number, feetY: number): number {
-    const w = ctx.physics.waterAt(x, z);
+    const w = waterAtNear(ctx.physics, x, z);
     if (!w) return 0;
     const floor = Math.max(ctx.physics.groundHeight(x, z, feetY + MOVE.stepHeight + 0.05).y, w.surfaceY - w.depth);
     return Math.max(0, w.surfaceY - floor);
   }
   private waterSurface(ctx: SimContext, x: number, z: number): number | null {
-    return ctx.physics.waterAt(x, z)?.surfaceY ?? null;
+    return waterAtNear(ctx.physics, x, z)?.surfaceY ?? null;
   }
 
   private footprintInside(x: number, z: number): boolean {
