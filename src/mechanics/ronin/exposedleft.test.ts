@@ -112,7 +112,9 @@ describe('the Shogun master: exposedLeft (the phase-3 shadow step\'s exposed win
     const m = w.master as unknown as { view(): V; debugStartAttack(k: string, c: unknown): boolean; phase: number };
     m.phase = 3;
     expect(m.debugStartAttack('step', w.ctx())).toBe(true);
-    const t = check((dt) => w.step(emptyInput(), dt), () => m.view(), 300, () => FIXED_DT);
+    // 150 ticks: the forced step's window (≈ ticks 44–86) and no later one — this fixture's player stands defenceless, and
+    // with his footwork he kills it by ≈ 5 s; a death makes him stand down, which ends a window early by design (B-RESUME)
+    const t = check((dt) => w.step(emptyInput(), dt), () => m.view(), 150, () => FIXED_DT);
     expect(t.windows).toBeGreaterThanOrEqual(1);
   });
 });

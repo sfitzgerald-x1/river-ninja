@@ -39,6 +39,14 @@ export const SLIDE_ANIM: AnimState = 'slideAttack';
 export const SPRINT_HIT: HitKind = 'sprintSlash';
 export const SLIDE_HIT: HitKind = 'legSweep';
 export const CUE_SPRINT = 'sprintAttack' as ControlCue;
+/** LOCKED POWERS: the press fields of X / R / F and the power each one belongs to (GameEvents.abilityLocked). */
+const LOCKED_KEYS: ReadonlyArray<readonly [string, AbilityId]> = [
+  ['ability1', 'berserk'],
+  ['ability2', 'fire'],
+  ['ability3', 'phase'],
+];
+/** THE SWING BOUNCE: the recoil's length (s; ×2 faster under the abilities' Berserk once its attack rate lands). */
+export const SWING_RECOIL = 0.25;
 export const CUE_SLIDE = 'slideAttack' as ControlCue;
 /** A base special move riding the swipe machinery (wedge, whiff cost, progress, footwork). */
 export type SpecialMove = 'sprint' | 'slide' | 'heavy' | 'launcher' | Directional;
@@ -122,6 +130,8 @@ type SwipeSpec = {
 
 interface SwipeAction {
   kind: 'swipe';
+  /** BOUNCE: at least one target of this swing DEFLECTED it (HitResultEx.deflected). */
+  deflected?: boolean;
   spec: SwipeSpec;
   index: number;
   air: boolean;
@@ -276,7 +286,15 @@ interface DropAction {
   /** Combat clock at the impact. */
   impactAt: number;
 }
-type CombatAction = (SwipeAction | WindupAction | SpinAction | PlungeAction | AssassinAction | DropAction) & { inRoll?: boolean };
+/** THE SWING BOUNCE (the heavy samurai's guard): a short RECOIL recovery after a swing every target of which deflected. */
+interface RecoilAction {
+  kind: 'recoil';
+  t: number;
+  first: boolean;
+  /** s (the abilities' Berserk attack rate, when it lands, runs this clock × 2). */
+  dur: number;
+}
+type CombatAction = (SwipeAction | WindupAction | SpinAction | PlungeAction | AssassinAction | DropAction | RecoilAction) & { inRoll?: boolean };
 
 export interface PlayerCombatDeps {
   shuriken: ShurikenFactory;
@@ -686,6 +704,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // V3 abilities: clocks — in SIM time since their last tick (the Player skips combat.update while hurt: no clock
     // pauses in hitstun)
     this.advanceClocks(ctx);
+    this.lockedPresses(ctx);
     this.motorNow = motor;
     this.phasePending = null; // (an unanswered step — no afterMotor call — never commits)
     if (motor.dodgeInvulnerable || this.clock < this.stepIframesUntil - EPS) this.lastProtectedAt = this.clock;
@@ -1141,6 +1160,19 @@ export class PlayerCombat implements PlayerCombatModule {
       case 'swipe':
         if (!a.activeDone && a.t >= a.spec.startup + a.spec.active - EPS) {
           a.activeDone = true;
+          // THE SWING BOUNCE: decided when the active frames end — some target deflected the swing and NONE was hit (a
+          // cleave through the heavy's guard into another enemy continues): a RECOIL recovery replaces the swing's own
+          // (no combo advance — the string restarts —, the attack buffers cleared, a dodge allowed from its first tick,
+          // neither a finisher opening nor a recovery to cancel)
+          if (a.deflected && !a.hitEnemy) {
+            this.action = { kind: 'recoil', t: 0, first: true, dur: SWING_RECOIL };
+            this.lastIndex = null;
+            this.buffer = 0;
+            this.heavyBuffer = 0;
+            this.pressSnap = null;
+            this.heavySnap = null;
+            return false;
+          }
           const over = a.t - (a.spec.startup + a.spec.active); // sim seconds past the end of the active frames
           if (!a.connected && DEPTH.whiffCost) {
             // A. it hit nothing: a longer recovery, and no dodge / jump for whiffDodgeLock — an ABSOLUTE lock on combat,
@@ -1215,6 +1247,9 @@ export class PlayerCombat implements PlayerCombatModule {
       }
       case 'assassinate':
         if (a.t >= COMBAT.assassinTime - EPS) this.action = null;
+        return false;
+      case 'recoil':
+        if (a.t >= a.dur - EPS) this.action = null;
         return false;
       case 'drop':
         this.advanceDrop(ctx, self, motor, a);
@@ -2478,6 +2513,7 @@ export class PlayerCombat implements PlayerCombatModule {
           a.connected = true;
           a.hitEnemy = true;
         }
+        if ((res as { deflected?: boolean }).deflected) a.deflected = true;
         if (t === a.target) a.struck = true;
       }
       if (this.cutShurikens(ctx, self, w.center, (p, r) => boxInWedge({ min: addScaled3(p, { x: 1, y: 1, z: 1 }, -r), max: addScaled3(p, { x: 1, y: 1, z: 1 }, r) }, w))) a.connected = true;
@@ -2733,9 +2769,26 @@ export class PlayerCombat implements PlayerCombatModule {
    */
   tickClocks(ctx: SimContext): void {
     this.advanceClocks(ctx);
+    this.lockedPresses(ctx);
     this.cues = [];
     this.throwTargetNow = null;
   }
+  /**
+   * LOCKED POWERS (user: show powers not yet obtained "so someone doesnt try them and get confused"): a press of a power
+   * the player has NOT unlocked emits `abilityLocked { id }` — once per press EDGE, in any state (also while dead,
+   * swimming, hurt, mid-swing: this runs from `update` and from `tickClocks`, at most once per step). A refusal of an
+   * UNLOCKED power (cooldown, charges, the gap between casts, its state) emits nothing.
+   */
+  private lockedPresses(ctx: SimContext): void {
+    if (this.lockedTime === ctx.time) return;
+    this.lockedTime = ctx.time;
+    const pr = ctx.input.pressed as Record<string, boolean>;
+    for (let i = 0; i < LOCKED_KEYS.length; i++) {
+      const [key, id] = LOCKED_KEYS[i];
+      if (pr[key] && !this.ab.unlocked(id)) ctx.events.emit('abilityLocked', { id });
+    }
+  }
+  private lockedTime = NaN;
   /** Advance the ability clocks to the sim time of `ctx` (at most once per step). */
   private advanceClocks(ctx: SimContext): void {
     const dt = Number.isNaN(this.abilityTime) ? ctx.dt : Math.max(0, ctx.time - this.abilityTime);
@@ -3036,6 +3089,18 @@ export class PlayerCombat implements PlayerCombatModule {
       }
       case 'drop':
         return this.dropDirective(motor, a, lock);
+      case 'recoil':
+        // the bounce: planted, a dodge out of it from its first tick (a recovery, not a stun)
+        return {
+          ...FREE,
+          targetId: lock.targetId,
+          moveScale: 0,
+          allowTurn: false,
+          allowJump: false,
+          allowDodge: true,
+          allowParkour: false,
+          anim: { anim: 'recoil' as AnimState, time: a.t, progress: clamp(a.t / a.dur, 0, 1) },
+        };
       case 'assassinate': {
         const d: MotorDirective = {
           ...ROOTED,

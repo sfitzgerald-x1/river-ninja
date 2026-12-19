@@ -140,7 +140,15 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           #endif
           local=instanceMatrix*local;
         #endif
-        p=(modelMatrix*local).xyz; n=normal;
+        p=(modelMatrix*local).xyz;
+        #ifdef TERRAIN
+          n=normal;
+        #else
+          // Interpolate the offset before differentiating. At z=-330 m,
+          // adjacent samples on a small stone can differ by only a handful
+          // of float ULPs. Keep p in world space for the ink and snow.
+          n=p-cameraPosition;
+        #endif
         #ifdef USE_COLOR_ALPHA
           finish=color.a*255.;
           if(finish>31.5) finish=-1.; // bank stone: mineral wash, dry nib, no roof rim
@@ -217,8 +225,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false) {
           vec3 plane=normalize(cross(dFdx(p),dFdy(p)));
           vec3 N=normalize(mix(plane,normalize(n),smoothstep(.38,.9,plane.y)));
         #else
-          // Face normals from world derivatives let neighbouring facets share vertices.
-          vec3 N=normalize(cross(dFdx(p),dFdy(p)));
+          // The camera translation is constant across a primitive.
+          vec3 N=normalize(cross(dFdx(n),dFdy(n)));
         #endif
         float slope=1.-smoothstep(.54,.91,N.y);
         vec2 f=texture2D(field,p.xz*.104).rg;

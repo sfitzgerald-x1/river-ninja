@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { Guard } from './guard';
+import { TempleDraw } from './draw';
 import { PlayerAbilities } from './abilities';
 import { CampSeat } from './camp';
 import { GroundFit } from './ground';
@@ -41,6 +42,7 @@ const actions: Partial<Record<AnimState, string>> = {
   sneak: 'Crouch_Fwd_Loop',
   slide: 'Slide_Loop',
   sprintAttack: 'Sword_Dash',
+  recoil: 'Sword_Idle',
   slideAttack: 'Slide_Exit',
   knockdown: 'Hit_Knockback',
   launched: 'Hit_Knockback',
@@ -110,6 +112,7 @@ const timed = new Set<AnimState>([
   'recover',
 ]);
 const armed = new Set<AnimState>([
+  'recoil',
   'sprintAttack',
   'slideAttack',
   'swipe',
@@ -171,6 +174,7 @@ export class Rig {
   private boss: boolean;
   private master: boolean;
   readonly guard?: Guard;
+  private readonly templeDraw?: TempleDraw;
   readonly fall?: DeathFall;
   private disciplines?: Disciplines;
   private swipeCue?: GameEvents['swipe'];
@@ -266,6 +270,7 @@ export class Rig {
     this.boss = kind === 'shogun';
     this.master = this.boss && (!variant || variant === 'shogun');
     if (this.master) this.guard = new Guard();
+    if (variant === 'shogun') this.templeDraw = new TempleDraw();
     const legacy = this.master && !variant;
     this.scale = legacy
       ? 1.325
@@ -720,7 +725,9 @@ export class Rig {
     const grip = this.point.setFromMatrixPosition(handR.matrixWorld);
     const size = masterScale(v);
     const body = bodyRadius(v);
-    const extension = this.disciplines ? Math.max(this.disciplines.extension, this.disciplines.rushArm) : 0;
+    const extension = this.disciplines
+      ? Math.max(this.disciplines.extension, this.disciplines.rushArm, this.guard?.drawFreedom ?? 0)
+      : 0;
     for (const { joint, margin } of this.reach) {
       const limit = Math.max(0.059 * size, body - margin * size);
       const e = joint.matrixWorld.elements;
@@ -866,6 +873,25 @@ export class Rig {
     this.rot.setFromAxisAngle(this.diff.set(1, 0, 0), pitch);
     sword.matrixWorld.compose(grip, this.rot, this.diff.setScalar(this.scale * sword.scale.x));
   }
+  // Only combat knows that *all* targets deflected the swing. Never start
+  // this from a deflect event (arrows and mixed cleaves also emit one).
+  private bounce(kick: number) {
+    const { handR, sword } = this.parts;
+    this.contacts.solve(
+      handR,
+      this.point.set(-0.32 - 0.18 * kick, 0.99 + 0.49 * kick, 0.42 - 0.35 * kick),
+      false,
+      this.diff.set(-1, -0.62, -0.43),
+    );
+    const edge = this.wallAxis.set(-0.43 - 0.29 * kick, 0.28 + 0.63 * kick, 0.87 - 1.33 * kick).normalize();
+    handR.quaternion
+      .copy(handR.parent!.getWorldQuaternion(this.rot).invert())
+      .multiply(this.rotation.setFromUnitVectors(up, edge));
+    handR.updateMatrixWorld(true);
+    const grip = this.point.setFromMatrixPosition(handR.matrixWorld).addScaledVector(edge, 0.073);
+    this.rot.setFromUnitVectors(this.diff.set(0, 0, 1), edge);
+    sword.matrixWorld.compose(grip, this.rot, this.diff.setScalar(this.scale * sword.scale.x));
+  }
   private blade(v: CharacterView) {
     const sword = this.parts.sword;
     sword.rotation.set(0, 0, 0);
@@ -988,6 +1014,10 @@ export class Rig {
       !(a === 'windup' && v.telegraph === 'throw' && !this.king);
     const momentumCut = technique || a === 'sprintAttack' || a === 'slideAttack';
     if ((this.boss && a === 'alerted') || a === 'berserk') this.roar(v.animProgress);
+    // The displayed swing carries through the first recoil sample via
+    // UpperBlend. Catch the blade over the shoulder, then lower it again.
+    const kick = a === 'recoil' ? 1 - smoothstep(0.4, 1, v.animProgress) : 0;
+    if (kick) this.tilt(-0.34 * kick, 0.15 * kick);
     if (dive) {
       const lean = a === 'dropAttack' ? 1 - smoothstep(0.5, 1, v.animProgress) : 0;
       this.tilt(0.48 * lean, 0.24 * lean);
@@ -1027,7 +1057,8 @@ export class Rig {
     this.parts.sash.rotation.x = a === 'swim' ? -1.52 : -0.26;
     this.scene.updateMatrixWorld(true);
     if (this.heavy && this.drawn) {
-      this.heavy.pose(v, this, this.contacts, this.fade);
+      // The same mixer crossfade drives both his weight and his foot roll.
+      this.heavy.pose(v, this, this.contacts, a === 'walk' || a === 'run' ? this.fade : retain);
       return;
     }
     if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded && !this.king);
@@ -1137,9 +1168,11 @@ export class Rig {
     if (v.height < 1.35 || swept || a === 'slideAttack') this.parts.sash.matrixWorld.makeScale(0, 0, 0);
     if (seated) this.seated(v);
     if (dive) this.plunge(v);
+    else if (a === 'recoil') this.bounce(kick);
     else if (this.drawn && seated) this.restingBlade(v);
     else if (this.drawn && !momentumCut) this.blade(v);
     else this.parts.sword.matrixWorld.makeScale(0, 0, 0);
+    if (this.heavy && v.guard !== undefined && !this.drawn) this.parts.offhand.matrixWorld.makeScale(0, 0, 0);
     if (this.drawn && (a === 'chargeWindup' || a === 'chargeSpin')) {
       // Cock the wrist so the blade clears the trailing leg in silhouette.
       // Unwind into the authored arc before the first active cut.
@@ -1181,7 +1214,12 @@ export class Rig {
     }
     if (this.variant === 'shogun')
       this.guard?.fireHands(this.parts.handR, this.parts.handL, this.parts.sword, this.contacts);
-    if (this.guard && this.drawn && a !== 'levitate' && a !== 'cast' && a !== 'berserk') {
+    const drawing = this.guard && this.guard.engage >= 0 && this.templeDraw;
+    if (drawing) {
+      this.fitReach(v);
+      drawing.pose(this, this.contacts);
+      this.guard!.rememberSword(this.parts.handR, this.parts.sword);
+    } else if (this.guard && this.drawn && a !== 'levitate' && a !== 'cast' && a !== 'berserk') {
       this.guard.carry(
         this.parts.handR,
         this.parts.sword,
@@ -1192,7 +1230,7 @@ export class Rig {
       this.fitReach(v);
       // The intro is a planted sword, not a low cut. Keep the actual point
       // fixed while the shoulders breathe and the wrists settle on its cap.
-      if (this.guard.guarding && this.guard.salute) {
+      if (this.guard.plantedSword) {
         const blade = this.parts.sword.matrixWorld;
         this.point.setFromMatrixPosition(blade);
         this.diff.set(0, masterBlade, 0.346).multiplyScalar(this.variant === 'shogun' ? 0.975 : this.scale);
@@ -1205,6 +1243,7 @@ export class Rig {
       // exactly once, after every carry/interrupt and before joining ink.
       const steel = this.parts.sword.matrixWorld;
       const size = masterScale(v);
+      if (size > 1 && !drawing) this.templeDraw!.dress(this, dt);
       if (size !== 1) steel.scale(this.diff.set(1, 1, 1 / size));
       this.disciplines!.inkEdge(steel, this.parts.offhand.matrixWorld, v, this.yaw);
     }

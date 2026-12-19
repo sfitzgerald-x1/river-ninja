@@ -62,8 +62,7 @@ class ActorInk {
   // Only quiet, grounded poses are eligible. Forget eligibility while a
   // cue is active so its last frame can't linger when the cue clears.
   sync(v: CharacterView, dt: number, time: number, offBeat: boolean) {
-    if (this.kind === 'player') this.wash.flash.value = clamp(v.hitFlash, 0, 1);
-    else this.wash.impact.sample(time - this.hitAt, v.hitFlash);
+    this.wash.impact.sample(time - this.hitAt, v.hitFlash);
     this.pending += dt;
     const quiet =
       (v.anim === 'idle' || v.anim === 'walk' || v.anim === 'sit') &&
@@ -119,6 +118,7 @@ class ActorInk {
     g: T.BufferGeometry,
     brush: T.Texture,
     scene: T.Scene,
+    readonly armoured: boolean,
   ) {
     this.rig = new Rig(lib, kind, variant, g);
     this.wash = washes(brush);
@@ -429,7 +429,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     // Event-only viewers assume the first fixed tick since their last pose.
     this.offHit = events.on('hit', (e) => {
       const actor = this.actors.get(e.targetId);
-      if (actor && actor.kind !== 'player') actor.hitAt = eventTime?.() ?? this.lastSync + FIXED_DT;
+      if (actor) actor.hitAt = eventTime?.() ?? this.lastSync + FIXED_DT;
     });
     this.offSwipe = events.on('swipe', (e) => this.actors.get(e.ownerId)?.rig.swipe(e));
     this.offFire = events.on('abilityUsed', (e) =>
@@ -456,12 +456,14 @@ export class InkCharacterRenderer implements CharacterRenderer {
       const v = views[i];
       let actor = this.actors.get(v.id);
       const variant = v.kind === 'shogun' ? v.boss : v.kind === 'ninja' ? (v.ninjaClass ?? 'blade') : undefined;
-      if (!actor || actor.kind !== v.kind || actor.variant !== variant) {
+      const temple = variant === 'shogun' && v.height > 2;
+      const armoured = temple || (variant === 'heavy' && v.guard !== undefined);
+      if (!actor || actor.kind !== v.kind || actor.variant !== variant || actor.armoured !== armoured) {
         actor?.dispose();
-        const key = variant ?? v.kind;
-        const shape = this.shapes.get(key) ?? model(v.kind, variant);
+        const key = temple ? 'templeMaster' : armoured ? 'armouredHeavy' : (variant ?? v.kind);
+        const shape = this.shapes.get(key) ?? model(v.kind, variant, armoured);
         this.shapes.set(key, shape);
-        actor = new ActorInk(v.kind, variant, this.library, shape, this.brush, this.scene);
+        actor = new ActorInk(v.kind, variant, this.library, shape, this.brush, this.scene, armoured);
         if (v.kind === 'player') {
           // The load-time exposure pass draws hidden children. Use the real
           // cleaver geometry and iron program, never a projectile-pool entry.
