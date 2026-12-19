@@ -1,18 +1,28 @@
-// Scripted player bots for the Hollow Ronin fairness bench (test-only). Real player + real kit, BASE KIT ONLY (no
-// abilities: the Ronin is boss 3, the player will have Rush and Ink Fire there, which only make it easier).
+// Scripted player bots for the Hollow Ronin fairness bench (test-only). Real player + real kit; optionally the two
+// PRODUCTION abilities a real run has at his fight (Berserk and Fire — the King's and the Empress's bells; Phase is his
+// own reward). THE BENCH STANDARD (every boss bench): (1) a TELL / an unpredictable cue (an attack's start, his arrival
+// after an evade) is REACTED to — one roll per occurrence from its first frame: decent 0.25 ± 0.04 s + a seeded 0–3
+// frames, 20 % missed; skilled 0–3 frames; (2) what FOLLOWS a recognised attack (the step-strike's / iai's recovery) is
+// ANTICIPATED — the bot acts at the predictable moment with a timing error (decent ± 0.08 s, skilled 0–3 frames late),
+// only if it did not miss the tell; (3) it commits to a punish only within REACH (timing + sprint close + a swipe's
+// start-up + 0.1 s ≤ the window), once per opening; (4) nothing fires on a first frame; no bot reads hidden state.
 //   spam    — attacks the nearest enemy every 7 frames, walks in, never dodges
 //   decent  — reads tells with a 0.25 s ± 0.04 reaction, misses 20 % of them; rolls the cut / the dash; attacks the
 //             Ronin only while he shows EXPOSED (a swipe combo), else keeps its distance; kills phantoms in their recovery
 //   skilled — the same, frame-perfect, and it chases the exposed window (runs in, swipes) and punishes every recovery
 //   second  — skilled + the "second hit": when he is POISED and in range it throws a shuriken to force an evade, then a
 //             second shuriken at his arrival point (it lands inside the exposed window)
-import type { Action, Actor, InputState } from '../../core/contract';
+import type { AbilityId, AbilityView, Action, Actor, EnemySpawn, HitInfo, InputState, Level } from '../../core/contract';
+import { GateController } from '../../core/gates';
+import { PhysicsWorld } from '../../core/physics';
+import type { Vec3 } from '../../core/math';
+import { buildAscent } from '../../world/ascent';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { distXZ, norm3, Rng, sub3 } from '../../core/math';
 import type { Player } from '../player';
 import { chestOf, yawToward } from '../shared/targeting';
-import { MOVE, RONIN } from '../shared/tuning';
+import { ABILITY, COMBAT, MOVE, RONIN } from '../shared/tuning';
 import { RONIN_ID } from './testkit';
 import { graveyard, roninSpawns, setupReal, at, engage, solid } from './testkit';
 import { box3 } from '../../core/math';
@@ -30,7 +40,7 @@ export function aimedAt(from: Actor, target: Actor, down: Action[] = [], pressed
   return i;
 }
 
-export type RoninBot = 'spam' | 'aimed' | 'decent' | 'skilled' | 'second' | 'kiter' | 'kiterNoDodge' | 'percher';
+export type RoninBot = 'spam' | 'aimed' | 'decent' | 'skilled' | 'second' | 'kiter' | 'kiterNoDodge' | 'percher' | 'percherFire' | 'berserkRush' | 'invisStander';
 export interface RoninFight {
   won: boolean;
   died: boolean;
@@ -40,21 +50,147 @@ export interface RoninFight {
   closeHits: number; // pairs of hits on the player < 0.25 s apart
   hitLog: string[];
   hpLeft: number;
+  /** The player's thrown Fire on him: direct / splash × evaded / applied / refused (cut). */
+  fire: Record<string, number>;
+  /** Ability uses (abilityUsed events). */
+  uses: Record<string, number>;
+  /** His unreachable resets (bossDisengaged while the player lives). */
+  disengages: number;
+  /** Anticipated / reacted punishes started: source, moment, and the opening's predicted start. */
+  punishStarts: { src: string; t: number; P: number }[];
+  /** Pips the player lost by source: his 'drawCut' (the iai dash), 'counter' (an iai dash inside the counter window after
+   *  an evade), 'teleportCut' (the step-strike / feint), 'phantom0'..'phantom2' (by the level's order), 'other'. */
+  pipsBy: Record<string, number>;
+  /** The source of the hit that killed the player (undefined if it lived). */
+  deathBy?: string;
 }
 
-export function roninFight(kind: RoninBot, seed: number, opts: { phantoms?: number; maxTime?: number; trace?: boolean } = {}): RoninFight {
+export function roninFight(
+  kind: RoninBot,
+  seed: number,
+  opts: {
+    phantoms?: number;
+    maxTime?: number;
+    trace?: boolean;
+    abilities?: boolean;
+    /** (test hooks) the level to fight in (default the graveyard); a fort id for the phantoms' spawns; called once with the
+     *  world before the engage, and after every step */
+    level?: () => Level;
+    phantomFortId?: number;
+    onSetup?: (w: ReturnType<typeof setupReal>) => void;
+    onStep?: (w: ReturnType<typeof setupReal>) => void;
+    /** (a real arena) his and his phantoms' spawns as the level places them; the player's start (drawing the same two
+     *  seeded numbers as the bench's start); the level's gate controller run every step */
+    spawns?: (level: Level) => EnemySpawn[];
+    start?: (level: Level, rng: Rng) => Vec3;
+    gates?: boolean;
+  } = {},
+): RoninFight {
   const rng = new Rng(0x40417 + seed * 7919);
-  const level = graveyard();
+  const level = opts.level ? opts.level() : graveyard();
   // the perch camper: a 1.2 m pillar 3.1 m high (no footprint for him on it; too high for his rising cut)
-  if (kind === 'percher') level.solids.push(solid(box3(-0.6, 0, -6.6, 0.6, 3.1, -5.4), 'stone', 'perch'));
-  const w = setupReal(roninSpawns(opts.phantoms ?? 0), kind === 'percher' ? at(0, 3.12, -6) : at(rng.range(-3, 3), 0, rng.range(-8, -5)), level, 0);
+  const percher = kind === 'percher' || kind === 'percherFire';
+  if (percher) level.solids.push(solid(box3(-0.6, 0, -6.6, 0.6, 3.1, -5.4), 'stone', 'perch'));
+  const spawns = opts.spawns ? opts.spawns(level) : roninSpawns(opts.phantoms ?? 0).map((s) => (s.class === 'phantom' && opts.phantomFortId !== undefined ? { ...s, fortId: opts.phantomFortId } : s));
+  const w = setupReal(spawns, percher ? at(0, 3.12, -6) : opts.start ? opts.start(level, rng) : at(rng.range(-3, 3), 0, rng.range(-8, -5)), level, 0);
+  const gates = opts.gates ? new GateController(w.sim) : null;
+  opts.onSetup?.(w);
   const p = w.player as unknown as Player;
   const r = w.ronin;
+  // the abilities a real run has at his fight: Berserk and Fire (granted the way the shrine bells do)
+  const withAbilities = !!opts.abilities || kind === 'percherFire' || kind === 'berserkRush' || kind === 'invisStander';
+  if (withAbilities) {
+    const combat = (p as unknown as { combat: { grantAbility?(id: AbilityId): void } }).combat;
+    if (kind !== 'percherFire') combat.grantAbility?.('berserk');
+    combat.grantAbility?.('fire');
+    if (kind === 'invisStander') combat.grantAbility?.('phase'); // (abilities v2: the still Phase it stands in)
+  }
   w.step();
   engage(w);
   for (const ph of w.phantoms) ph.notice(w.ctx(), { ...p.pos }, 'group');
+  const delay = (seed % 4) * DT; // the seeded 0–3 frames
+  const decentBot = kind === 'decent' || kind === 'invisStander';
   const tells: { t: number; kind: string; dur: number; enemy: number; miss: boolean; react: number }[] = [];
-  w.sim.events.on('enemyTelegraph', (e) => tells.push({ t: w.sim.time, kind: e.kind, dur: e.duration, enemy: e.enemyId, miss: kind === 'decent' && rng.next() < 0.2, react: kind === 'decent' ? 0.25 + rng.range(-0.04, 0.04) : 0 }));
+  type Plan = { src: string; P: number; W: number; err: number; missed: boolean; commit?: boolean; started?: number };
+  const plans: Plan[] = [];
+  const punishStarts: { src: string; t: number; P: number }[] = [];
+  // RULE 2b: the step-strike's / feint's portal is a drawn, still-telegraphed hit area: the bot never goes in early there
+  // (its error applies only as lateness); the iai dash draws no lane in the game, so early stays possible against it
+  const addPlan = (src: string, P: number, W: number, missed: boolean, err?: number) => {
+    const e0 = err ?? (decentBot ? rng.range(-0.08, 0.08) : delay);
+    plans.push({ src, P, W, err: src === 'stepStrike' ? Math.abs(e0) : e0, missed });
+    if (plans.length > 8) plans.shift();
+  };
+  w.sim.events.on('enemyTelegraph', (e) => {
+    const rec = { t: w.sim.time, kind: e.kind, dur: e.duration, enemy: e.enemyId, miss: decentBot && rng.next() < 0.2, react: (decentBot ? 0.25 + rng.range(-0.04, 0.04) : 0) + delay };
+    tells.push(rec);
+    // RULE 2: his recognised attacks end predictably — the step-strike / feint cuts at its tell's end and recovers
+    // (exposed) for RONIN.stepStrike.recover; the iai dash recovers RONIN.iaiDash.recover after its tell + dash
+    if (e.enemyId === r.id && e.kind === 'leap') addPlan('stepStrike', rec.t + e.duration, RONIN.stepStrike.recover, rec.miss);
+    if (e.enemyId === r.id && e.kind === 'rush') addPlan('iai', rec.t + e.duration + RONIN.iaiDash.time, RONIN.iaiDash.recover, rec.miss);
+  });
+  // RULE 1: his arrival after an EVADE (where he reappears cannot be predicted) is a cue: reaction + miss from that frame,
+  // then the exposed window (RONIN.exposed) is the opening
+  let wasEvading = false;
+  w.sim.events.on('teleport', (e) => {
+    const ev = e as { actorId?: number; phase?: string };
+    if (ev.actorId !== r.id || ev.phase !== 'appear' || !wasEvading) return;
+    wasEvading = false;
+    const miss = decentBot && rng.next() < 0.2;
+    const react = (decentBot ? 0.25 + rng.range(-0.04, 0.04) : 0) + delay;
+    addPlan('evade', w.sim.time, RONIN.exposed, miss, react);
+  });
+  // Fire on him: what each thrown Fire hit did (direct / splash × evaded / applied / refused)
+  const fire: Record<string, number> = {};
+  {
+    const real = r.receiveHit.bind(r);
+    (r as unknown as { receiveHit: typeof r.receiveHit }).receiveHit = (h: HitInfo, c) => {
+      const res = real(h, c);
+      // the bot's own hit was evaded (it saw him vanish): his next appearance is the evade's arrival
+      if (h.attackerId === p.id && (res as { evaded?: boolean }).evaded) wasEvading = true;
+      if (h.kind === 'fire' && (h as { thrown?: boolean }).thrown) {
+        const key = `${(h as { splash?: boolean }).splash ? 'splash' : 'direct'} ${(res as { evaded?: boolean }).evaded ? 'evaded' : res.applied ? 'applied' : 'refused'}`;
+        fire[key] = (fire[key] ?? 0) + 1;
+      }
+      return res;
+    };
+  }
+  const uses: Record<string, number> = {};
+  w.sim.events.on('abilityUsed', (e) => {
+    if (e.ownerId === p.id) uses[e.id] = (uses[e.id] ?? 0) + 1;
+  });
+  let disengages = 0;
+  w.sim.events.on('bossDisengaged', () => {
+    if (p.alive()) disengages++;
+  });
+  const ab = (id: AbilityId): AbilityView | null => {
+    const v = p.hud().abilities?.find((a) => a.id === id);
+    if (!v || !v.unlocked) return null;
+    if (id === 'berserk') return v.cooldown <= 1e-6 && !(v.active && v.active > 0) ? v : null;
+    return (v.charges ?? 0) >= 1 ? v : null;
+  };
+  const berserkOn = () => (p.hud().abilities?.find((a) => a.id === 'berserk')?.active ?? 0) > 0;
+  let lastFire = -Infinity;
+  // rule-1 perception for cues that are not telegraph events (a phantom's recovery): one roll per occurrence
+  const perceived = new Map<string, { t: number; react: number; miss: boolean }>();
+  const seen = (key: string): boolean => {
+    let q = perceived.get(key);
+    if (!q) {
+      q = { t: w.sim.time, react: (decentBot ? 0.25 + rng.range(-0.04, 0.04) : 0) + delay, miss: decentBot && rng.next() < 0.2 };
+      perceived.set(key, q);
+    }
+    return !q.miss && w.sim.time - q.t >= q.react - 1e-9;
+  };
+  // the bot's own roll (it knows when it pressed it): what is left of it, and how far it still carries (≤ the linear
+  // 12 → 5 m/s profile over MOVE.dodgeTime)
+  let rollAt = -Infinity;
+  const rollLeft = (t: number) => Math.max(0, MOVE.dodgeTime - (t - rollAt));
+  const rollCarry = (left: number) => {
+    const T = MOVE.dodgeTime;
+    const v = (u: number) => MOVE.dodgeSpeedStart + (MOVE.dodgeSpeedEnd - MOVE.dodgeSpeedStart) * (u / T);
+    return ((v(T - left) + MOVE.dodgeSpeedEnd) / 2) * left;
+  };
+  const phEpisode = new Map<number, number>();
   let pips = 0;
   const hitTimes: number[] = [];
   const hitLog: string[] = [];
@@ -64,7 +200,45 @@ export function roninFight(kind: RoninBot, seed: number, opts: { phantoms?: numb
   w.sim.events.on('playerDamaged', (e) => {
     pips += e.amount;
     if (e.amount > 0) hitTimes.push(w.sim.time);
+    // (its source: the 'hit' that caused it, emitted in the same delivery — before or after this event)
+    if (hitSrc !== null) book(hitSrc, e.amount, e.hp <= 0);
+    else {
+      pendAmt += e.amount;
+      pendDeath ||= e.hp <= 0;
+    }
   });
+  // pips by the source of the damaging hit on the player; damage with no hit (a hazard) books as 'other' at step end
+  const pipsBy: Record<string, number> = {};
+  let deathBy: string | undefined;
+  let hitSrc: string | null = null;
+  let pendAmt = 0;
+  let pendDeath = false;
+  let dashIsCounter = false;
+  const book = (src: string, amt: number, died: boolean) => {
+    pipsBy[src] = (pipsBy[src] ?? 0) + amt;
+    if (died && deathBy === undefined) deathBy = src;
+    hitSrc = null;
+  };
+  w.sim.events.on('hit', (e) => {
+    if (e.targetId !== p.id || !(e.damage > 0)) return;
+    let src: string;
+    if (e.attackerId === r.id) src = r.debug().attack === 'dash' ? (dashIsCounter ? 'counter' : 'drawCut') : 'teleportCut';
+    else {
+      const k = w.phantoms.findIndex((ph) => ph.id === e.attackerId);
+      src = k >= 0 ? `phantom${k}` : 'other';
+    }
+    if (pendAmt > 0) {
+      book(src, pendAmt, pendDeath);
+      pendAmt = 0;
+      pendDeath = false;
+    } else hitSrc = src;
+  });
+  const flushSrc = () => {
+    if (pendAmt > 0) book('other', pendAmt, pendDeath);
+    pendAmt = 0;
+    pendDeath = false;
+    hitSrc = null;
+  };
   const LEAD = Math.ceil(MOVE.dodgeIFrameStart / DT) + 1;
   let n = 0;
   let lastAtk = -99;
@@ -75,6 +249,32 @@ export function roninFight(kind: RoninBot, seed: number, opts: { phantoms?: numb
     n++;
     const now = w.sim.time;
     if (kind === 'percher') return r.alive() && n % 30 === 0 ? aimedAt(p, r, [], ['throw']) : aimedAt(p, r, []);
+    if (kind === 'berserkRush' && r.alive()) {
+      // (abilities v2) opens every Berserk window — doubled attack rate — with mashing at him, backs off otherwise
+      const d = distXZ(p.pos, r.pos);
+      const go: Action[] = d > 1.8 ? ['forward', 'sprint'] : [];
+      if ((p.hud().abilities?.find((a) => a.id === 'berserk')?.active ?? 0) > 0) return n % 7 === 0 ? aimedAt(p, r, go, ['attack']) : aimedAt(p, r, go);
+      if (ab('berserk') && d < 5) return aimedAt(p, r, [], ['ability1']);
+      if (ab('berserk')) return aimedAt(p, r, ['forward', 'sprint']);
+      return aimedAt(p, r, d < 8 ? ['back'] : []);
+    }
+    if (kind === 'invisStander' && r.alive()) {
+      // (abilities v2) the decent reader, but whenever the still Phase is ready and he is not attacking it goes invisible where
+      // it stands, holds still, and attacks OUT of it the moment he is within its sword's reach outside a tell or a strike
+      const d = distXZ(p.pos, r.pos);
+      const still = (p.hud().abilities?.find((a) => a.id === 'phase')?.active ?? 0) > 0;
+      const s0 = r.debug().state;
+      if (still) return d <= COMBAT.swipes[0].radius + RONIN.radius && (s0 === 'idle' || s0 === 'recover' || s0 === 'stagger' || s0 === 'return') ? aimedAt(p, r, [], ['attack']) : aimedAt(p, r, []);
+      if ((ab('phase')?.charges ?? 0) >= 1 && (s0 === 'idle' || s0 === 'recover') && d > 3 && d < 10) return aimedAt(p, r, [], ['ability3']);
+    }
+    if (kind === 'percherFire') {
+      // the perch camper with FIRE: every charge (and a shuriken every 0.5 s) from the pillar he cannot reach
+      if (r.alive() && ab('fire') && now - lastFire > ABILITY.fire.cooldown + 0.05) {
+        lastFire = now;
+        return aimedAt(p, r, [], ['ability2']);
+      }
+      return r.alive() && n % 30 === 0 ? aimedAt(p, r, [], ['throw']) : aimedAt(p, r, []);
+    }
     if (kind === 'aimed' && r.alive()) {
       // mashes at the Ronin himself, walking in, never dodging
       const go: Action[] = distXZ(p.pos, r.pos) > 2.0 ? ['forward'] : [];
@@ -90,7 +290,18 @@ export function roninFight(kind: RoninBot, seed: number, opts: { phantoms?: numb
       const t = nearest();
       if (!t) return scriptedInput([]);
       const go: Action[] = distXZ(p.pos, t.pos) > 2.0 ? ['forward'] : [];
-      return n % 7 === 0 ? aimedAt(p, t, go, ['attack']) : aimedAt(p, t, go);
+      const i = n % 7 === 0 ? aimedAt(p, t, go, ['attack']) : aimedAt(p, t, go);
+      // with abilities: every ability pressed the moment it is ready (the gauntlet's ABILITY-MASH)
+      if (withAbilities) {
+        const pr = i.pressed as Record<string, boolean>;
+        const dn = i.down as Record<string, boolean>;
+        if (ab('berserk')) pr.ability1 = dn.ability1 = true;
+        if (ab('fire') && now - lastFire > 0.55) {
+          pr.ability2 = dn.ability2 = true;
+          lastFire = now;
+        }
+      }
+      return i;
     }
     // answer the soonest noticed tell of a living enemy
     const urgent = tells
@@ -99,10 +310,13 @@ export function roninFight(kind: RoninBot, seed: number, opts: { phantoms?: numb
         return !!e && e.alive() && !t.miss && now - t.t >= t.react && now - t.t < t.dur + 0.3;
       })
       .sort((a, b) => a.t + a.dur - (b.t + b.dur))[0];
-    if (urgent) {
+    // BERSERK (with abilities): a seen attack tell of HIS is answered with Berserk when it is ready — he deals nothing for 5 s
+    if (withAbilities && urgent && urgent.enemy === r.id && ab('berserk')) return aimedAt(p, r, [], ['ability1']);
+    if (urgent && !berserkOn()) {
       const owner = w.enemies.find((x) => x.id === urgent.enemy)!;
       const left = urgent.dur - (now - urgent.t);
-      if (left <= LEAD * DT && left > 0 && p.motor.mode !== 'dodge') return aimedAt(p, owner, [urgent.kind === 'rush' ? 'left' : 'back'], ['dodge']);
+      // (his cuts: roll SIDEWAYS — out of the 120° wedge without running 3.4 m away from the opening that follows)
+      if (left <= LEAD * DT && left > 0 && p.motor.mode !== 'dodge') return aimedAt(p, owner, [urgent.kind === 'rush' || urgent.enemy === r.id ? 'left' : 'back'], ['dodge']);
       if (left > 0) return aimedAt(p, owner, []);
     }
     if (kind === 'kiter' && r.alive()) {
@@ -110,17 +324,56 @@ export function roninFight(kind: RoninBot, seed: number, opts: { phantoms?: numb
       const mv: Action[] = d < 8 ? ['back'] : d > 11 ? ['forward'] : [];
       return n % 12 === 0 ? aimedAt(p, r, mv, ['throw']) : aimedAt(p, r, mv);
     }
-    // punish: the Ronin while EXPOSED; a phantom in its recovery
-    if (r.alive() && r.view().exposed) {
+    // punish the Ronin: a plan (rule 2 anticipated, or the rule-1 evade arrival), committed once within reach; or Berserk
+    let plan: Plan | undefined;
+    const exposedNow = r.alive() && !!r.view().exposed;
+    for (let k = plans.length - 1; k >= 0 && !plan; k--) {
+      const pl = plans[k];
+      if (kind === 'second' && pl.src === 'evade') continue; // (the second-hit bot answers an arrival with its shuriken)
+      if (now >= pl.P + Math.min(pl.err, 0) - 1e-9 && now <= pl.P + pl.W) plan = pl;
+    }
+    if (plan && !exposedNow && now > plan.P + 0.15) plan = undefined; // the moment did not happen (interrupted)
+    let punish = r.alive() && berserkOn();
+    if (!punish && plan && !plan.missed && r.alive()) {
+      const d0 = distXZ(p.pos, r.pos);
+      // RULE 3, decided once AT its anticipated moment: its lateness + what is left of its own roll + closing at sprint from
+      // where that roll ends (≤ its remaining carry farther) + a swipe's start-up + 0.1 s must fit the window
+      if (plan.commit === undefined && now >= plan.P + plan.err - 1e-9) {
+        const left = rollLeft(now);
+        plan.commit = Math.max(0, plan.err) + left + Math.max(0, d0 + rollCarry(left) - 1.8) / MOVE.sprintSpeed + COMBAT.swipes[0].startup + 0.1 <= plan.W + 1e-9;
+      }
+      if (plan.commit && now >= plan.P + plan.err - 1e-9) {
+        punish = true;
+        if (plan.started === undefined) {
+          plan.started = now;
+          punishStarts.push({ src: plan.src, t: now, P: plan.P });
+        }
+      }
+    }
+    if (punish) {
       const d = distXZ(p.pos, r.pos);
-      if (d > 1.8) return aimedAt(p, r, kind === 'decent' ? ['forward'] : ['forward', 'sprint']);
+      if (d > 1.8) return aimedAt(p, r, ['forward', 'sprint']);
       if (n - lastAtk >= 9) {
         lastAtk = n;
         return aimedAt(p, r, [], ['attack']);
       }
       return aimedAt(p, r, []);
     }
-    const openPh = w.phantoms.filter((ph) => ph.alive() && ph.view().anim === 'recover').sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
+    // FIRE (with abilities): at a poised Ronin 4–14 m away — its burst forces his evade (a charge for an opening)
+    if (withAbilities && r.alive() && !exposedNow && ab('fire') && now - lastFire > ABILITY.fire.cooldown + 0.05) {
+      const d = distXZ(p.pos, r.pos);
+      if (d >= 4 && d <= 14) {
+        lastFire = now;
+        return aimedAt(p, r, [], ['ability2']);
+      }
+    }
+    // a phantom in its recovery: rule 1 (the bot reacts to it)
+    for (const ph of w.phantoms) {
+      const rec = ph.alive() && ph.view().anim === 'recover';
+      if (rec && !phEpisode.has(ph.id)) phEpisode.set(ph.id, n);
+      if (!rec) phEpisode.delete(ph.id);
+    }
+    const openPh = w.phantoms.filter((ph) => ph.alive() && ph.view().anim === 'recover' && seen(`ph${ph.id}@${phEpisode.get(ph.id)}`)).sort((a, b) => distXZ(a.pos, p.pos) - distXZ(b.pos, p.pos))[0];
     if (openPh) {
       if (distXZ(p.pos, openPh.pos) > 1.8) return aimedAt(p, openPh, ['forward']);
       if (n - lastAtk >= 9) {
@@ -129,14 +382,18 @@ export function roninFight(kind: RoninBot, seed: number, opts: { phantoms?: numb
       }
       return aimedAt(p, openPh, []);
     }
-    // the "second hit": force an evade with a shuriken, then throw again at the arrival (inside the exposed window)
+    // the "second hit" — only what a player SEES: a Ronin standing or walking without the exposed glow gets a shuriken
+    // (it forces his evade); when the bot SEES him reappear (the evade's arrival: a rule-1 cue, its own reaction and
+    // miss), a second shuriken at the arrival, which lands inside the exposed window
     if (kind === 'second' && r.alive() && n - lastThrow >= 20) {
-      const st = r.debug().state;
-      if (r.debug().poised && st === 'idle' && distXZ(p.pos, r.pos) < 12) {
+      const v = r.view();
+      const ev = plans.filter((q) => q.src === 'evade' && !q.missed && now >= q.P + q.err - 1e-9 && now <= q.P + q.W).pop();
+      if (ev && ev.started === undefined) {
+        ev.started = now;
         lastThrow = n;
         return aimedAt(p, r, [], ['throw']);
       }
-      if (st === 'evade' && r.debug().stateT >= RONIN.evade.time * 0.5) {
+      if (!v.exposed && (v.anim === 'idle' || v.anim === 'walk') && distXZ(p.pos, r.pos) < 12) {
         lastThrow = n;
         return aimedAt(p, r, [], ['throw']);
       }
@@ -152,7 +409,16 @@ export function roninFight(kind: RoninBot, seed: number, opts: { phantoms?: numb
   const maxT = opts.maxTime ?? 180;
   const trace: string[] = [];
   for (let k = 0; k < Math.round(maxT / DT) && r.alive() && p.alive(); k++) {
-    w.step(policy());
+    const pin = policy();
+    if (pin.pressed.dodge) rollAt = w.sim.time;
+    // (measurement only) is a dash that starts this step his counter (inside the window after an evade)?
+    const counterOpen = (r as unknown as { counterUntil: number }).counterUntil > w.sim.time;
+    const stateBefore = r.debug().state;
+    w.step(pin);
+    if (r.debug().state === 'dashWindup' && stateBefore !== 'dashWindup') dashIsCounter = counterOpen;
+    flushSrc();
+    gates?.step();
+    opts.onStep?.(w);
     t += DT;
     if (opts.trace && k % 120 === 0) {
       const d = r.debug();
@@ -163,5 +429,36 @@ export function roninFight(kind: RoninBot, seed: number, opts: { phantoms?: numb
   let close = 0;
   for (let i = 1; i < hitTimes.length; i++) if (hitTimes[i] - hitTimes[i - 1] < 0.25 - 1e-6) close++;
   void RONIN_ID;
-  return { won: !r.alive(), died: !p.alive(), t, pipsLost: pips, evades: r.debug().evades, closeHits: close, hitLog, hpLeft: r.hp() };
+  return { won: !r.alive(), died: !p.alive(), t, pipsLost: pips, evades: r.debug().evades, closeHits: close, hitLog, hpLeft: r.hp(), fire, uses, disengages, punishStarts, pipsBy, deathBy };
+}
+
+/**
+ * THE REAL ARENA: the Hollow Ronin's sunken shrine in `buildAscent(levelSeed)` — his spawn and his phantoms as the level
+ * places them (his group), the real gate controller, and the player's start just inside the shrine's gate (its fort
+ * record), on the shrine floor: `{ ...shrineArena(seed), abilities, maxTime }` → roninFight.
+ */
+export function shrineArena(levelSeed: number): { level: () => Level; spawns: (l: Level) => EnemySpawn[]; start: (l: Level, rng: Rng) => Vec3; gates: true } {
+  const fortOf = (l: Level) => {
+    const boss = l.spawns.enemies.find((e) => e.boss === 'hollowRonin');
+    const fort = boss ? (l.forts ?? []).find((f) => f.id === boss.fortId) : undefined;
+    if (!boss || !fort || !fort.gate) throw new Error('shrineArena: no Hollow Ronin fort with a gate');
+    return { boss, fort, gate: fort.gate };
+  };
+  return {
+    level: () => buildAscent(levelSeed),
+    spawns: (l) => {
+      const { boss } = fortOf(l);
+      return l.spawns.enemies.filter((e) => e === boss || (e.class === 'phantom' && e.groupId === boss.groupId));
+    },
+    start: (l, rng) => {
+      const { gate } = fortOf(l);
+      // the bench's two draws: ±3 m across → ±1.5 m across the gate's 4 m mouth; −8…−5 → 2–5 m inside it
+      const dx = rng.range(-3, 3) * 0.5;
+      const dz = rng.range(-8, -5) + 10;
+      const x = (gate.min.x + gate.max.x) / 2 + dx;
+      const z = gate.max.z + dz;
+      return { x, y: new PhysicsWorld(l).groundHeight(x, z, gate.min.y + 1).y + 0.02, z };
+    },
+    gates: true,
+  };
 }

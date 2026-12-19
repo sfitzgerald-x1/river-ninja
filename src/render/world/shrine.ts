@@ -1,8 +1,10 @@
 import * as T from 'three';
+import { RoofTemplate } from './roofCover';
 import type { Decor, Fort, GameEvents, Level } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { Rng, type Box3, type Vec3 } from '../../core/math';
 import { Forms } from './forms';
+import { palacePanel } from './palace';
 
 const ink = '#23232b', red = '#c43522', gold = '#e29f42', straw = '#f5ce80', paper = '#f4eadd';
 const shaft = new T.CylinderGeometry(.5, .5, 1, 16);
@@ -34,6 +36,10 @@ class ShrineForms extends Forms {
     }
   }
 
+  shrineWall(w:number,h:number,d:number) {
+    this.panel(palacePanel(w,h,d,'shrine'),0,'#4e3832');
+  }
+
   barrier(w: number, height: number, d: number, lacquer:string) {
     // From above the cut the first thing visible is the crown, not the
     // charm. Tile a continuous lintel and carry the binding over its top.
@@ -43,7 +49,7 @@ class ShrineForms extends Forms {
     for(let i=0;i<bays;i++) {
       this.box(i%3===1?'#87969f':'#516276',(i+.5)*tile-w*.5,h+cap*.57,0,tile*.966,cap*.84,d*.987);
     }
-    for (const side of [-1,1]) this.box(gold,0,h+cap*.852,side*d*.386,w,cap*.29,d*.054);
+    for (const side of [-1,1]) this.box(gold,0,h+cap*.852,side*d*.386,w-.03,cap*.29,d*.054);
     this.box(lacquer,0,h+cap*.68,0,w*.155,cap*.64,d);
     const n = Math.max(5, Math.round(w / .35)), pitch = w / n;
     const y = Math.min(h * .5, 2.55), k = Math.min(1, w / 3.6, h / 4);
@@ -53,11 +59,12 @@ class ShrineForms extends Forms {
     for (let i = 0; i < n; i++) {
       const edge = !i || i === n - 1, x = (i + .5) * pitch - w / 2;
       this.box(edge ? ink : i % 2 ? '#4e3832' : '#71432f', x, h * .5, 0,
-        pitch * (edge ? 1 : .78), h * .995, d * (edge ? .96 : .81));
-      if (edge) for (const f of [.12, .88]) this.box(gold, x, f * h, 0, pitch, .062 * k, d);
+        pitch * (edge ? 1 : .78), h * .99, d * (edge ? .96 : .81));
+      if (edge) for (const f of [.12, .88]) this.box(gold, x, f * h, 0, pitch*.91, .062 * k, d);
     }
     for (const f of [.041, .79, .959]) {
-      this.box(f>.9 ? lacquer : ink, 0, f * h, 0, w, h * .082, d * .969);
+      // The upper sash stops just inside the jambs and under the cap.
+      this.box(f>.9 ? lacquer : ink, 0, f * h, 0, w-.04, h * .077, d * .969);
       for (let i = 1; i < n - 1; i += 2) this.box(gold, (i + .5) * pitch - w / 2, f * h, 0, .087*k, .087*k, d, Math.PI/4);
     }
     // A closed pair of braced leaves seen from either bank. Keep the
@@ -143,11 +150,12 @@ export class ExitSeal {
   private age = 0;
   private readonly pose = new T.Object3D();
 
-  constructor({ min, max }: Box3, material: T.Material, lacquer=red) {
+  constructor({ min, max }: Box3, material: T.Material, lacquer=red, wall=false) {
     const w = max.x - min.x, h = max.y - min.y, d = max.z - min.z;
     const span = Math.max(w, d), depth = Math.min(w, d);
     const forms = new ShrineForms();
-    forms.barrier(span, h, depth, lacquer);
+    if(wall) forms.shrineWall(span,h,depth);
+    else forms.barrier(span, h, depth, lacquer);
     this.barrier = forms.mesh(material);
     this.barrier.name = 'bound-exit';
     this.barrier.position.set((min.x+max.x)/2, min.y, (min.z+max.z)/2);
@@ -194,12 +202,14 @@ export class ExitSeal {
 
 export class ShrineBell {
   readonly frame: T.Mesh;
+  readonly roofs: T.Box3[]=[];
   readonly bell: T.Mesh;
   readonly light: T.Mesh<T.PlaneGeometry,T.ShaderMaterial>;
   private rung = false;
 
   constructor(pos: Vec3, marker: Decor | undefined, material: T.Material) {
-    const forms = new ShrineForms();
+    const roofs=new RoofTemplate();
+    const forms = new ShrineForms(false,roofs);
     forms.frame(); this.frame = forms.mesh(material);
     forms.bell(); this.bell = forms.mesh(material);
     this.frame.name = 'shrine-marker'; this.bell.name = 'shrine-bell';
@@ -207,6 +217,8 @@ export class ShrineBell {
       m.position.copy(pos); m.rotation.y = marker?.yaw ?? 0; m.scale.setScalar(marker?.scale ?? 1);
       m.castShadow = m.receiveShadow = true;
     }
+    this.frame.updateMatrix();
+    roofs.place(this.roofs,this.frame.matrix);
     // A breathing pool at the foot, NOT the expanding ink ring or unlock burst.
     this.light = new T.Mesh(new T.PlaneGeometry(4,4).rotateX(-Math.PI/2), new T.ShaderMaterial({
       transparent: true, depthWrite: false, blending: T.AdditiveBlending,
@@ -244,10 +256,12 @@ export class FortRites {
 
   constructor(root: T.Group, level: Pick<Level,'forts'|'decor'>, material: T.Material, events?: EventBus<GameEvents>, charmMaterial = () => material) {
     const markers = level.decor.filter(bellMarker);
-    for (const { id, seal, shrine } of level.forts) {
-      if (seal?.length) this.seals.set(id, seal.map(box => {
-        // Echo the camp palisade, vermilion court and indigo shrine.
-        const exit = new ExitSeal(box, material, id===1?'#823e28':id===3?'#455568':red);
+    for (const { id, seal, shrine, bossSpawnId } of level.forts) {
+      if (seal?.length) this.seals.set(id, seal.map((box,i) => {
+        // The sealed preview shrine has one real entry and a perimeter.
+        // Never replace a live boss's exit or the combat VFX wards.
+        const wall=id===3 && bossSpawnId===-1 && i!==0;
+        const exit = new ExitSeal(box, material, id===1?'#823e28':id===3?'#455568':red,wall);
         exit.charms.material = charmMaterial();
         this.panels.push(exit);
         root.add(exit.barrier, exit.charms); return exit;
@@ -265,6 +279,12 @@ export class FortRites {
         for (const bell of this.bells.values()) if (bell.frame.position.distanceToSquared(e.pos) < .01) bell.claim();
       }),
     );
+  }
+
+  restore(fortId: Fort['id'], rung: boolean) {
+    const bell = this.bells.get(fortId);
+    if (rung) bell?.claim();
+    else bell?.reveal();
   }
 
   open(fortId: Fort['id']) {

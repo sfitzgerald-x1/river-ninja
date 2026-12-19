@@ -75,8 +75,8 @@ const help = pocOverlay('Touch controls', [
   'Tap the sword to preview the Heavy input.',
   'Arrows: jump ↑ and dodge →. Tap the numbered star to throw a shuriken.',
   'Closed eye: toggle sneak. Target: lock on. Tap the right side to assassinate when prompted.',
-  'Gold seals: Berserk protects for 5 s. Tap Fire for a blast (3 charges).',
-  'Phase: push the stick to teleport (½), or stay still for invisibility (1). Preview shows timers only.',
+  "Gold seals: Berserk protects for 5 s. Tap Dragon's Breath for a blast (3 charges).",
+  'Tap Phase while moving to jump for free. Stand still to vanish (1 charge). Preview shows timers only.',
 ]);
 help.querySelector('.hint')!.innerHTML = '<a href="?heavy&abilities">Samurai</a> · <a href="?target">Sentry</a> · <a href="?abilities">Abilities</a> · <a href="?">Reset</a> · <a href="../index.html">All builds</a>';
 help.id = 'help';
@@ -111,13 +111,10 @@ const loop = new Loop({
         fire.charges--;
         fire.cooldown ||= fire.cooldownMax;
       }
-      if (state.pressed.ability3 && phase.charges) {
-        if (state.move.x || state.move.y) phase.charges -= 0.5;
-        else if (phase.charges === 1) {
-          phase.charges = 0;
-          phase.active = 5;
-        }
-        phase.cooldown ||= phase.cooldownMax;
+      if (state.pressed.ability3 && !state.move.x && !state.move.y && phase.charges === 1) {
+        phase.charges = 0;
+        phase.active = 5;
+        phase.cooldown = phase.cooldownMax;
       }
       if (state.pressed.attack || state.pressed.throw || state.pressed.ability2) phase.active = 0;
     }

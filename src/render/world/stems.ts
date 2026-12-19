@@ -1,5 +1,8 @@
 import * as T from 'three';
+import { pack, type Sight } from '../ink/sight';
+import { Range, forestReach, surveyView } from './range';
 import type { Solid } from '../../core/contract';
+import { TRUNK_COLUMN_HEIGHT, trunkVariantIndex } from '../../world/trunks';
 import { Forms } from './forms';
 import { caneDepth, caneProfile } from './bamboo';
 
@@ -16,7 +19,44 @@ export class Stem {
   bark = 0; // pine, maple, cherry, cedar; one instanced wash for all four
 
   get batch() { return this.bamboo ? (this.legacyBox ? 2 : 1) : this.forked ? 3 : 0; }
+  frost=false;
   forked=false;
+  profile=0; // 0: original sleeve; 1: upright, 2: S-curve, 3: old
+  soil=0;    // height of the ground in normalized instance space
+  seed=0;
+  readonly climbable:boolean;
+  // A short collision column no longer dictates the height of the crown.
+  get top() { return this.transform.elements[13]+this.transform.elements[5]; }
+  readonly elbow=new T.Vector3();
+  silhouette:T.Matrix4; // shadow and pond proxies share a low-poly axis
+
+  // One deterministic profile per planted tree. Paint and shadow compaction
+  // may change its instance index every frame, never its posture.
+  grow(seed:number, ground:number, yaw:number, scale:number) {
+    const {min,max}=this.box;
+    this.seed=seed;
+    // On legacy maps keep the contact sleeve on climbables and tall solids.
+    if(this.climbable || (this.collidable && max.y-ground>TRUNK_COLUMN_HEIGHT+.002)) return;
+    this.profile=1+trunkVariantIndex(seed);
+    if(!this.forked) this.transform.multiply(new T.Matrix4().makeRotationY(yaw));
+    const m=this.transform.elements;
+    // Cover the thin cut on the pine kit until it widens at 3.4×. Sugi
+    // starts at 2.9×. Broadleaf grafts use our top, not a model socket.
+    const rise=this.forked ? Math.max(2.49,2.61*scale)+(this.profile===3 ? 0 : .16) :
+      this.bark===2 ? 3.5 : Math.max(2.21,(this.bark===3 ? 3.16 : 3.48)*scale);
+    m[5]=ground-min.y+rise;
+    this.soil=(ground-min.y)/m[5];
+    if(this.forked) {
+      const lean=reach(this.profile);
+      this.elbow.set(m[0]*lean,0,m[2]*lean);
+      // Shear the proxy from the soil to the same fork as the full mesh.
+      this.silhouette=this.transform.clone();
+      const p=this.silhouette.elements;
+      p[4]=this.elbow.x/(1-this.soil); p[6]=this.elbow.z/(1-this.soil);
+      p[12]-=p[4]*this.soil; p[14]-=p[6]*this.soil;
+    }
+    this.bounds.expandByPoint(new T.Vector3((min.x+max.x)/2,this.top,(min.z+max.z)/2).add(this.elbow));
+  }
 
   // Low scions pivot independently in Forest. Rotate the flutes, not the
   // collision envelope: old valley boles continue up through the low fork.
@@ -25,15 +65,17 @@ export class Stem {
     this.transform.multiply(new T.Matrix4().makeRotationY(yaw));
   }
 
-  constructor(s: Solid) {
+  constructor(s: Solid,readonly collidable=false) {
     this.box = new T.Box3(new T.Vector3().copy(s.box.min), new T.Vector3().copy(s.box.max));
     this.bounds = this.box.getBoundingSphere(new T.Sphere());
     this.bamboo = s.material === 'bamboo';
+    this.climbable=!!s.climbable;
     const size = this.box.getSize(new T.Vector3()), p = this.bounds.center;
     // Physics inscribes the cylinder in the shorter footprint dimension.
     // Keep box bounds conservative for culling, but never stretch the bark.
     if (s.shape === 'cylinder') size.x = size.z = Math.min(size.x, size.z);
     this.transform = new T.Matrix4().makeScale(size.x, size.y, size.z).setPosition(p.x, s.box.min.y, p.z);
+    this.silhouette=this.transform;
     // Always draw the actual diameter, never an undersized decorative
     // cluster. Only pre-cylinder maps need a bevelled square footprint.
     this.legacyBox=this.bamboo && s.shape!=='cylinder' && Math.max(size.x,size.z)>.251;
@@ -44,13 +86,40 @@ export class Stem {
 // main camera sees only the detailed stems; the proxy never writes scene depth.
 export const SHADOW_LAYER = 30;
 
-// A bark sleeve grafts the artist's crooked forks to the climbable envelope.
-// Flutes rotate up the bole. Through the perch its radius stays in [.91, 1]
-// times the supplied half width; only the leader above the perch bends freely.
+// Horizontal displacement in local diameters. Grafts start at this exact
+// offset and keep the old leader's rotation, not the tree's collider axis.
+function reach(shape:number) { return shape===2 ? 1.48 : shape===3 ? -.70 : .34; }
+
+// Positive h measures metres above ground through the contact sleeve;
+// negative h measures the remaining stroke as a fraction up to the fork.
+function section(shape:number,h:number,a:number,pine:boolean) {
+  const bent=shape===2, old=shape===3, t=Math.max(0,-h);
+  const flute=Math.sin(5*a+3*t)*.6+Math.sin(8*a-6*t)*.4;
+  const rib=Math.max(0,Math.cos(5*a+1.5*t))**4;
+  if(h>=0) {
+    const flare=1-T.MathUtils.smoothstep(h,0,.45);
+    const shoulder=T.MathUtils.smoothstep(h,1.5,TRUNK_COLUMN_HEIGHT);
+    const r=.995+.005*flute+flare*(.54*rib-.16)-shoulder*.22;
+    const drift=.004*Math.sin(h*4.2)+(pine ? 0 : shoulder*(bent ? -.11 : old ? -.08 : .07));
+    const x=drift+r*Math.cos(a), z=r*Math.sin(a), k=.5/Math.max(1,Math.hypot(x,z));
+    return [k*x,k*z];
+  }
+  const bow=Math.sin(t*Math.PI);
+  const taper=pine ? .18 : old ? .29 : .36;
+  const radius=.76-taper*t+.042*flute+(old ? .09 : .045)*bow;
+  const bend=bent ? -.19*Math.sin(6.4*t) : old ? -.09*Math.sin(5*t) : .02;
+  const x=pine ? bow*bend*.62 : reach(shape)*T.MathUtils.smoothstep(t,0,1)+bow*bend;
+  return [x+.5*radius*Math.cos(a),.5*radius*Math.sin(a)+bow*(pine ? .05 : .12)*Math.cos(6*t)];
+}
+
+// The original near-full-width sleeve doubles as a contact envelope for
+// climbable perches. Bake the three alternatives once per batch, not per tree.
 export function bole(forked=false) {
   const xyz: number[] = [], tint: number[] = [], indices: number[] = [];
   const n = 24;
+  const straight:number[]=[], forks:number[]=[];
   const rings = [0,.085,.14,.2,.27,.35,.46,.57,.68,.79,.88,.95,1];
+  const heights=[0,0,.19,.48,.94,1.5,TRUNK_COLUMN_HEIGHT,-.16,-.34,-.52,-.72,-.88,-1];
   if (!forked) rings.push(1.035,1.065,1.1,1.14);
   for (const [j,y] of rings.entries()) {
     const t = Math.min(1,y), tip = (y-t)/.14;
@@ -59,21 +128,41 @@ export function bole(forked=false) {
       const groove = Math.sin(6*a+5*t) * .5 + Math.cos(9*a-11*t) * .5;
       const ridge = .019*groove + .018*Math.sin(a + 9*t);
       // Flute the flare *inside* the cylinder, including on sloping ground.
-      const roots=(1-T.MathUtils.smoothstep(t,.1,.45))*.041*Math.max(0,Math.sin(6*a+2*t))**4;
-      const profile=forked ? T.MathUtils.clamp(.99-.042*t+ridge+roots,.945,1) : Math.min(1,.99-.038*t+ridge);
+      const roots=(1-T.MathUtils.smoothstep(t,.19,.52))*(.034+.048*Math.max(0,Math.sin(6*a+2*t))**4);
+      const bow=.036*Math.sin(a+.49)*Math.sin(7.5*t-.7);
+      const profile=forked ? T.MathUtils.clamp(.963-.02*t+.009*groove+bow+roots,.917,1) : Math.min(1,.99-.038*t+ridge);
       const radius=profile*(1-.98*tip);
       const x=radius*Math.cos(a)+tip*.18;
       const z=radius*Math.sin(a)+tip*tip*.15;
       xyz.push(x*.5, y, z*.5);
+      // Rings below soil and on the tapered conifer tip retain position.y.
+      const h=heights[j]??-1;
+      const angle=j<7 ? 2*Math.PI*i/n+.09*Math.sin(t*5) : a;
+      const stroke=(shape:number)=>tip ? [x*.29,z*.29] : section(shape,h,angle,!forked);
+      straight.push(...stroke(1),h);
+      forks.push(...stroke(2),...stroke(3));
       const normal = a + .12*Math.sin(6*a+5*t);
       tint.push(Math.round(127.5*(1+Math.cos(normal))), Math.round(127.5*(1+Math.sin(normal))), 72, 6);
       const k = j*n+i, next = j*n+(i+1)%n;
       if (j) indices.push(k-n,k,next-n,next-n,k,next);
-      if (j===rings.length-1 && i>0 && i<n-1) indices.push(j*n,next,k,0,i,i+1);
     }
+  }
+  // Flutes make the rim concave. All profiles are radial about their own
+  // axis, so fan from that axis, never across the rim from its first vertex.
+  const bottom=xyz.length/3, top=bottom+1, rim=bottom-n;
+  xyz.push(0,0,0, forked?0:.18*.5,rings.at(-1)!,forked?0:.15*.5);
+  const tip=(shape:number)=>forked ? [reach(shape),0] : [.18*.29,.15*.29];
+  straight.push(0,0,0,...tip(1),-1);
+  forks.push(0,0,0,0,...tip(2),...tip(3));
+  tint.push(128,128,72,6,128,128,72,6);
+  for(let i=0;i<n;i++) {
+    const next=(i+1)%n;
+    indices.push(bottom,i,next, top,rim+next,rim+i);
   }
   const geometry = new T.BufferGeometry();
   geometry.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
+  geometry.setAttribute('straight',new T.Float32BufferAttribute(straight,3));
+  geometry.setAttribute('forks',new T.Float32BufferAttribute(forks,4));
   geometry.setAttribute('color',new T.Uint8BufferAttribute(tint,4,true));
   return geometry.setIndex(indices);
 }
@@ -96,22 +185,26 @@ function caneTemplate(legacyBox: boolean) {
 }
 
 export class StemBatches {
+  private readonly range=new Range<Stem>(forestReach);
   readonly meshes: T.InstancedMesh[] = [];
   private readonly bark: T.InstancedMesh[] = [];
   private readonly proxies: T.InstancedMesh[] = [];
   private readonly direction: T.Vector3;
 
-  constructor(private stems: Stem[], material: T.Material, sun: T.Vector3) {
+  constructor(stems: Stem[], material: T.Material, sun: T.Vector3,sight?:Sight) {
+    for(const stem of stems) this.range.add(stem,stem.transform.elements[12],stem.transform.elements[14]);
     this.direction = sun.clone().normalize();
     for (const slot of [0,1,2,3]) {
       const bamboo=slot===1||slot===2;
       const capacity=stems.filter(s => s.batch===slot).length;
       if (!capacity) continue;
       const geometry = bamboo ? caneTemplate(slot===2) : bole(slot===3);
+      const frosted = bamboo && stems.some(s => s.batch === slot && s.frost);
       for (const near of [true, false]) {
         const mesh = new T.InstancedMesh(geometry, material, capacity);
         mesh.name = `${bamboo ? 'canes' : slot===3 ? 'hardwood' : 'bark'}-${near ? 'near' : 'far'}`;
-        if(!bamboo) mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(T.DynamicDrawUsage);
+        if(!bamboo || frosted) mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(T.DynamicDrawUsage);
+        if(near&&bamboo) sight?.instances(mesh,stems.filter(s=>s.batch===slot&&!s.collidable).map(s=>s.transform));
         mesh.castShadow = false;
         mesh.receiveShadow = true;
         mesh.renderOrder = -1;
@@ -136,13 +229,17 @@ export class StemBatches {
     }
   }
 
-  update(eye: T.Vector3) {
-    const meshes = this.meshes, stems = this.stems, sun = this.direction;
+  update(eye: T.Vector3, overview?: boolean) {
+    const survey=surveyView(eye,overview);
+    this.range.pick(eye,survey);
+    const meshes = this.meshes, stems = this.range.nearby, sun = this.direction;
     const ex = eye.x, ey = eye.y, ez = eye.z;
     for (let i=0; i<meshes.length; i++) meshes[i].count = 0;
-    for (let i=0; i<stems.length; i++) {
+    for (let i=0; i<this.range.count; i++) {
       const stem = stems[i];
       if (!stem.active) continue;
+      const m=stem.transform.elements;
+      if(!survey && (m[12]-ex)**2+(m[14]-ez)**2>forestReach**2) continue;
       const slot = stem.batch;
       if (stem.visible) {
         // Squared distance to the box, not its centre. Stay scalar here:
@@ -153,8 +250,9 @@ export class StemBatches {
         const dz = Math.max(0, min.z-ez, ez-max.z);
         const near = dx*dx + dy*dy + dz*dz <= 28*28;
         const target = this.bark[slot * 2 + (near ? 0 : 1)];
-        target.instanceColor?.setX(target.count,stem.bark);
-        target.setMatrixAt(target.count++, stem.transform);
+        // Reuse the bark wash's instance attribute (species, pose, soil).
+        target.instanceColor?.setXYZ(target.count,stem.bark,stem.profile,stem.frost ? 1 : stem.soil);
+        pack(target,stem.transform);
       }
       // Enclose the 68 m sun square, including texel snapping, in a cylinder.
       // Do not use the view frustum for shadows; light can enter from behind.
@@ -163,7 +261,7 @@ export class StemBatches {
       const along = x*sun.x + y*sun.y + z*sun.z;
       if (Math.abs(along) <= 105+r && x*x + y*y + z*z - along*along <= (49+r)*(49+r)) {
         const proxy = this.proxies[slot];
-        proxy.setMatrixAt(proxy.count++, stem.transform);
+        proxy.setMatrixAt(proxy.count++, stem.silhouette);
       }
     }
     for (let i=0; i<meshes.length; i++) {

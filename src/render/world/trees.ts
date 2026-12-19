@@ -1,7 +1,8 @@
 import * as T from 'three';
 import { Rng } from '../../core/math';
+import { ambushScreen } from './thicket';
 
-export type Plant = 'pine' | 'cedar' | 'summer' | 'maple' | 'blossom' | 'bamboo' | 'grass' | 'cover' | 'reeds' | 'bush' | 'fern';
+export type Plant = 'pine' | 'cedar' | 'summer' | 'maple' | 'blossom' | 'bamboo' | 'grass' | 'cover' | 'reeds' | 'bush' | 'fern' | 'thicket' | 'sasa' | 'scrub';
 const V = T.Vector3;
 const radial = (angle: number, span: number, rise: number) => new V(span * Math.cos(angle), rise, span * Math.sin(angle));
 const bark = '#202328';
@@ -133,6 +134,10 @@ export class Strokes {
   }
 }
 
+// The first paired scaffold is also the foot of the crown-only leader.
+const firstScaffold=3, jointRise=.83;
+export const scaffoldHeight=firstScaffold*jointRise;
+
 function pine(g: Strokes, rng: Rng, blossom: boolean, rigid: boolean, kind: Plant) {
   const fine = g.detail, direction = rng.range(0, 6.28), lean = rng.range(.6, 2.1);
   const greens = ['#32393c', '#566365', '#616c72', '#414747'];
@@ -164,20 +169,23 @@ function pine(g: Strokes, rng: Rng, blossom: boolean, rigid: boolean, kind: Plan
     if (!rigid && g.near) g.stem(new V(0, .42, 0), foot, .19, .019);
   }
   for (let i = 1; i <= 8; i++) {
-    const joint = radial(direction + rng.range(-.16, .16), rigid ? 0 : lean * i / 8 + .28 * Math.sin(i * 1.76), i * .83);
+    const joint = radial(direction + rng.range(-.16, .16), rigid ? 0 : lean * i / 8 + .28 * Math.sin(i * 1.76), i * jointRise);
     const width = rigid ? .315 - i * .013 : .288 - i * .029;
     if (!rigid && blossom) joint.add(radial(direction + i * 1.19, .29, 0));
     // The solid already supplies paired trunks. Only a slender leader joins
     // the crown forks above short stumps; it stays inside the bark below.
     if (!rigid) g.stem(last, joint, width + .055, width, bark, g.near ? 9 : 5);
-    else if (i >= 4) g.stem(last, joint, .072, .055);
+    else if (i > firstScaffold) g.stem(last, joint, .072, .055);
     last = joint;
-    if (i < 3) continue;
+    if (i < firstScaffold) continue;
     const count = i === 8 ? 1 : 2;
     for (let j = 0; j < count; j++) {
       const a = direction + i * 2.38 + j * 2.79 + rng.range(-.31, .31);
       const span = (4.6 - .45 * i) * rng.range(.71, 1.21);
       const elbow = joint.clone().add(radial(a, span * .54, rng.range(-.14, .55)));
+      // Lift the paired scaffold like the streamed side grafts rather than
+      // making a horizontal crossbar across the new tip.
+      if (rigid && blossom && i===firstScaffold) elbow.y+=.66;
       const tip = elbow.clone().add(radial(a + rng.range(-.47, .47), span * .46, rng.range(.34, .79)));
       const radius = width * (blossom ? .65 : 1);
       if (g.near) {
@@ -197,7 +205,7 @@ function pine(g: Strokes, rng: Rng, blossom: boolean, rigid: boolean, kind: Plan
 // to the pine's wide, twisting pads. Crown-only when paired with a bole.
 function cedar(g:Strokes,r:Rng) {
   const inks=['#284842','#315646','#51774a','#193938'];
-  g.stem(new V(0,2.9,0),new V(0,10.24,0),.14,.015,'#422722');
+  g.stem(new V(0,2.9,0),new V(0,10.24,0),.082,.015,'#422722');
   for(let i=0;i<37;i++) {
     const t=i/37, a=2.4*i+r.range(-.2,.2), y=3.8+6.25*t;
     const size=(1-t)**.68, span=(.17+1.88*size)*r.range(.81,1.22);
@@ -217,7 +225,7 @@ function cedar(g:Strokes,r:Rng) {
   }
 }
 
-function cane(g: Strokes, r: Rng, rigid: boolean) {
+function cane(g: Strokes, r: Rng, rigid: boolean, snow: boolean) {
   // One tapering leader. The walkable lower storey has no secondary
   // stalks; sprays alternate around the cane, bending under their weight.
   g.stem(new V(0,rigid ? 4.1 : -.45,0), new V(0,8,0), .064, .014, '#485a43');
@@ -229,12 +237,22 @@ function cane(g: Strokes, r: Rng, rigid: boolean) {
     const span=r.range(.68,1.22)*taper;
     const node=new V(0,y,0),tip=radial(a,span,y+r.range(.16,.48));
     const color=r.pick(['#859958','#5b8063','#98a45e','#517568']);
+    const loaded = snow && j % 3 !== 1;
+    if (loaded) tip.y -= (j % 4 === 0 ? .55 : .20) * taper;
     g.stem(node,tip,.016,.004,'#405745',3);
     for(let k=0;k<(g.near?7:3);k++) {
       const from=node.clone().lerp(tip,1-k*.105);
       const b=a+(k%2?1:-1)*g.detail.range(.21,1.41);
       const reach=g.detail.range(.31,.72)*Math.sqrt(taper);
-      g.blade(from,from.clone().add(radial(b,reach,-reach*g.detail.range(.16,.91))),b,g.near?.041:.064,color);
+      const end=from.clone().add(radial(b,reach,-reach*g.detail.range(.16,.91)));
+      // Fold two existing blades over the spray, retaining the same vertex
+      // order and random stream so mixed stands can use a single draw.
+      if (loaded && k < 2) {
+        const size = Math.sqrt(taper);
+        const start = node.clone().lerp(tip, .07 + k * .43);
+        const drop = tip.clone().add(radial(a + .41 * k, (.12 + k * .28) * size, -.13 * k * size));
+        g.blade(start, drop, a + k * .37, (.35 - k * .09) * size, k ? '#cfdeee' : '#f3f9ff');
+      } else g.blade(from,end,b,g.near?.041:.064,color);
     }
   }
 }
@@ -257,12 +275,47 @@ export function horizonCrown(kind: Plant) {
   return g.finish();
 }
 
-export function plantGeometry(kind: Plant, variant: number, near: boolean) {
+export function plantGeometry(kind: Plant, variant: number, near: boolean, snow = false) {
   const g = new Strokes(near, new Rng(432 + variant)), r = new Rng(782 + variant * 761);
   if (kind === 'pine' || kind === 'blossom' || kind === 'maple' || kind==='summer') pine(g, r, kind !== 'pine', variant === 3, kind);
   else if(kind==='cedar') cedar(g,r);
   else if (kind === 'bamboo') {
-    cane(g, r, variant === 3);
+    cane(g, r, variant === 3, snow);
+  }
+  else if (kind === 'sasa') {
+    // Short jointed culms; opposite sprays of broad, drooping spear tips.
+    for(let i=0;i<5;i++) {
+      const a=i*2.4, root=radial(a,.077,-.09);
+      const tip=radial(a,r.range(.14,.32),r.range(.39,.74));
+      const node=root.clone().lerp(tip,.59);
+      const green=r.pick(['#568069','#82934a','#6f8a65','#355849']);
+      if(near) g.stem(root,tip,.014,.007,'#435540',3);
+      else g.blade(root,tip,a,.024,'#435540');
+      for(let j=0;j<(near?6:3);j++) {
+        const p=j%2?node:tip, theta=a+(j%3-1)*1.23;
+        const b=p.clone().add(radial(theta,r.range(.26,.41),r.range(-.16,.09)));
+        g.blade(p,b,theta,near ? .056 : .087,green);
+      }
+    }
+  }
+  else if (kind === 'scrub') {
+    // Authored at .28–.45 scale. Split from ground level: no tree cylinder
+    // or high canopy, just bent twigs under fans of persimmon and cinnabar.
+    for(let i=0;i<7;i++) {
+      const a=i*2.4, root=new V(0,-.2,0);
+      const fork=radial(a+.27,.48,r.range(.48,.86));
+      const tip=radial(a,r.range(.66,1.16),r.range(.92,1.77));
+      const leaf=r.pick(['#f36017','#cc3413','#ff9219','#ac2414']);
+      if(near) {
+        g.stem(root,fork,.054,.035,bark,3);
+        g.stem(fork,tip,.036,.012,bark,3);
+        const twig=fork.clone().lerp(tip,.56).add(radial(a+1.46,.51,.27));
+        g.stem(fork,twig,.028,.012,bark,3);
+        g.fan(twig,.53,'#dd4914',a+.7,.84);
+      } else g.blade(root,tip,a,.064,bark);
+      g.fan(tip,near ? .67 : .84,leaf,a,1.14);
+      if(near) g.fan(tip,.59,leaf,a+1.53,.37);
+    }
   }
   else if (kind === 'fern') {
     // Alternating pinnae on arching stems. Distant plants reduce each
@@ -282,6 +335,7 @@ export function plantGeometry(kind: Plant, variant: number, near: boolean) {
       }
     }
   }
+  else if (kind === 'thicket') ambushScreen(g);
   else if (kind === 'bush') {
     for (let i = 0; i < (near ? 12 : 5); i++) {
       const size = r.range(.25,.49), a = i * 2.4;
@@ -298,7 +352,10 @@ export function plantGeometry(kind: Plant, variant: number, near: boolean) {
       tip.y += .61;
       g.stem(foot, tip, .018, .009, '#544d39', 3);
       g.stem(tip, tip.clone().add(radial(a, .044, .23)), .04, .021, '#5e4938', 4);
-    } else g.blade(foot, tip, a, r.range(.016, .048), r.pick(['#323638', '#282a2f', '#68645b']));
+    } else {
+      const tint=kind==='cover' && variant===1 ? ['#c9b254','#98aa58','#f4d679'] : ['#323638','#282a2f','#68645b'];
+      g.blade(foot, tip, a, r.range(.016, .048), r.pick(tint));
+    }
   }
   const geometry = g.finish();
   if (kind === 'cover') {

@@ -73,6 +73,9 @@ function row(label: string, kind: MasterBot, seeds: number, opts: FightOptions =
     phase2: median(fights.filter((f) => f.phase2Time > 0).map((f) => f.phase2Time)),
     regenSuppressed: sum(fights.map((f) => f.regenSuppressed)),
     stunDamage: sum(fights.map((f) => f.stunDamage)),
+    minutes: sum(fights.map((f) => f.t)) / 60,
+    dmgBySource: merge(fights.map((f) => f.dmgBySource)),
+    deaths: fights.filter((f) => f.died).length,
     otherEnds: merge(fights.map((f) => f.otherEnds)),
     castFire: { thrown: sum(fights.map((f) => f.castFire.thrown)), direct: sum(fights.map((f) => f.castFire.direct)), splash: sum(fights.map((f) => f.castFire.splash)) },
     broken: merge(fights.map((f) => f.broken)),
@@ -95,11 +98,31 @@ function row(label: string, kind: MasterBot, seeds: number, opts: FightOptions =
     `[master] ${label.padEnd(30)} wins ${r.wins}/${seeds} · median win ${r.winT.toFixed(1)} s · pips TAKEN (wins, median / max) ${r.winTaken} / ${r.winTakenMax} · net pips lost after regen ${r.winPips} · timeouts ${r.timeouts} · loss phases ${JSON.stringify(r.lossPhases)} · killers ${JSON.stringify(r.killers)}`,
   );
   console.log(
+    `[master]   deaths ${r.deaths} · timeouts ${r.timeouts} · damage to him per minute by source ${Object.entries(r.dmgBySource)
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => `${k} ${(v / r.minutes).toFixed(1)}`)
+      .join(' · ')}`,
+  );
+  console.log(
     `[master]   uses/fight ${JSON.stringify(r.uses)} · casts started ${r.casts} completed ${r.castsCompleted} broken ${JSON.stringify(r.broken)} · pips lost to his fire ${r.firePips} (${(r.firePips / seeds).toFixed(2)}/fight) · median time in phase 2 ${r.phase2.toFixed(1)} s · regen suppressed ${r.regenSuppressed} · damage in break stuns ${(r.stunDamage / seeds).toFixed(1)}/fight · casts ended otherwise ${JSON.stringify(r.otherEnds)} · Fire at a casting master: thrown ${r.castFire.thrown} direct ${r.castFire.direct} splash-only ${r.castFire.splash} · berserk windows ${r.berserkWindows} dmg ${r.berserkDamage} (${r.berserkWindows ? (r.berserkDamage / r.berserkWindows).toFixed(1) : '-'}/window) his hits turned ${r.berserkTurned}`,
   );
   console.log(
     `[master]   fire on him p1/p2/p3 ${r.fire.map((f) => `${f.applied}a/${f.refused}r/${f.evaded}e`).join(' ')} · deflects p1/p2/p3 ${r.deflects.join('/')} · phase steps ${r.phaseSteps} through fire ${r.stepsThroughFire} · lost ${r.lostTime.toFixed(1)} s · stalls n ${r.stalls.length} median ${median(r.stalls).toFixed(2)} max ${r.stalls.length ? Math.max(...r.stalls).toFixed(2) : '-'} · close hit pairs ${r.closeHits}`,
   );
+  {
+    // (SHOGUN-PRESENCE) his attack MIX and commit rate, and the player's damage taken by his attack
+    const mix = merge(fights.map((f) => f.attackMix));
+    const starts = sum(Object.values(mix));
+    const fightTime = sum(fights.map((f) => f.t));
+    const byAttack = merge(fights.map((f) => f.byAttack));
+    const id = fights.reduce((a, f) => ({ frames: a.frames + f.idle.frames, distSum: a.distSum + f.idle.distSum, inSwordReach: a.inSwordReach + f.idle.inSwordReach, inWhiff: a.inWhiff + f.idle.inWhiff, feints: a.feints + f.idle.feints }), { frames: 0, distSum: 0, inSwordReach: 0, inWhiff: 0, feints: 0 });
+    console.log(
+      `[master]   idle: mean distance to the player ${(id.distSum / (id.frames || 1)).toFixed(2)} m · inside the player's sword reach ${((100 * id.inSwordReach) / (id.frames || 1)).toFixed(0)} % · inside his counter's trigger distance ${((100 * id.inWhiff) / (id.frames || 1)).toFixed(0)} % · feints ${((60 * id.feints) / (fightTime || 1)).toFixed(2)} per minute`,
+    );
+    console.log(
+      `[master]   his attack starts ${starts} (${JSON.stringify(Object.fromEntries(Object.entries(mix).map(([k, v]) => [k, `${v} (${((100 * v) / (starts || 1)).toFixed(0)} %)`])))}) · mean time between attack starts ${(fightTime / (starts || 1)).toFixed(2)} s · player damage by his attack ${JSON.stringify(byAttack)}`,
+    );
+  }
   return r;
 }
 
@@ -113,30 +136,31 @@ describe('the Shogun master bench (real player + kit + production abilities)', (
     expect(spam.closeHits + skilled.closeHits).toBe(0);
   }, 900_000);
 
-  // THE GATES (the Mechanics Lead's re-based ruling; the player always reaches him with all three abilities): decent + all
-  // three 14–17 of 20; skilled + all three ≥ 18 in 75–130 s losing ≤ 2 pips (median); spam / aimed mash ≤ 1; FIRE CAMPER /
-  // BERSERK RUSH ≤ 4; skilled faster with the abilities than without; never two hits within 0.25 s.
-  it.runIf(MEASURE)('MEASURE: the gated rows (20 seeds)', () =>
+  // THE GATES (the Mechanics Lead's rulings, SHOGUN-PRESENCE; the player always reaches him with all three abilities).
+  // EVERY ROW THAT GATES A DECISION RUNS ON 40 SEEDS (20 were too few: 17 against 19 of 20 was noise at 40):
+  // decent + all three 30–36 of 40 with a median win ≤ 125 s; skilled + all three ≥ 36 of 40 losing ≤ 2 pips (median) —
+  // its win TIME is reported, not gated (main's own skilled median is ≈ 150 s); spam / aimed mash / BERSERK RUSH ≤ 1 of 40;
+  // the FIRE CAMPER 0 of 40; skilled faster with the abilities than without; never two hits within 0.25 s.
+  it.runIf(MEASURE)('MEASURE: the gated rows (40 seeds)', () =>
     withOverride(() => {
       if (OVERRIDE) console.log(`[master] shared override in memory: ${JSON.stringify(OVERRIDE)}`);
-      const spam = row('spam + all three', 'spam', 20, { abilities: ALL });
-      const aimed = row('aimed mash + all three', 'aimed', 20, { abilities: ALL });
-      const decent = row('decent + all three', 'decent', 20, { abilities: ALL });
-      const skilled = row('skilled + all three', 'skilled', 20, { abilities: ALL });
-      const skilledNone = row('skilled, no abilities', 'skilled', 20, { abilities: NONE });
-      const camper = row('FIRE CAMPER', 'fireCamper', 20);
-      const rush = row('BERSERK RUSH', 'berserkRush', 20, { abilities: ALL });
+      const spam = row('spam + all three', 'spam', 40, { abilities: ALL });
+      const aimed = row('aimed mash + all three', 'aimed', 40, { abilities: ALL });
+      const decent = row('decent + all three', 'decent', 40, { abilities: ALL });
+      const skilled = row('skilled + all three', 'skilled', 40, { abilities: ALL });
+      const skilledNone = row('skilled, no abilities', 'skilled', 40, { abilities: NONE });
+      const camper = row('FIRE CAMPER', 'fireCamper', 40);
+      const rush = row('BERSERK RUSH', 'berserkRush', 40, { abilities: ALL });
       for (const r of [spam, aimed, decent, skilled, skilledNone, camper, rush]) expect(r.closeHits, r.label).toBe(0);
       expect(spam.wins).toBeLessThanOrEqual(1);
       expect(aimed.wins).toBeLessThanOrEqual(1);
-      expect(decent.wins).toBeGreaterThanOrEqual(14);
-      expect(decent.wins).toBeLessThanOrEqual(17);
-      expect(skilled.wins).toBeGreaterThanOrEqual(18);
-      expect(skilled.winT).toBeGreaterThanOrEqual(75);
-      expect(skilled.winT).toBeLessThanOrEqual(130);
+      expect(decent.wins).toBeGreaterThanOrEqual(30);
+      expect(decent.wins).toBeLessThanOrEqual(36);
+      expect(decent.winT).toBeLessThanOrEqual(125);
+      expect(skilled.wins).toBeGreaterThanOrEqual(36);
       expect(skilled.winTaken).toBeLessThanOrEqual(2);
-      expect(camper.wins).toBeLessThanOrEqual(4);
-      expect(rush.wins).toBeLessThanOrEqual(4);
+      expect(camper.wins).toBe(0); // (pinned as a row: his phase-3 shadow steps against a camper come up by chance)
+      expect(rush.wins).toBeLessThanOrEqual(1);
       expect(skilled.winT).toBeLessThan(skilledNone.winT);
     }),
     7_200_000,

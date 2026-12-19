@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AbilityId, GameEvents, Level, SimContext } from '../core/contract';
 import { EventBus } from '../core/events';
-import { BELL_RADIUS, ShrineBells, type BellPlayer } from './shrines';
+import { BELL_RADIUS, ShrineBells, restoreBells, type BellPlayer } from './shrines';
 
 const box = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
 function fort(id: number, shrine?: { x: number; y: number; z: number }) {
@@ -80,5 +80,23 @@ describe('ShrineBells (an ability per mini-boss)', () => {
     expect(unlocked.length).toBe(0);
     bells.skip(99, pl.p); // clamped; already-granted bells are not granted twice
     expect(pl.granted).toEqual(['berserk', 'fire', 'phase']);
+  });
+});
+
+describe('restoreBells (a restored run shows its earned bells)', () => {
+  it('calls restoreBell for each beaten fort with a bell: revealed or rung; never the Shogun, never unbeaten forts', () => {
+    const lv = level([fort(1, { x: 0, y: 0, z: 0 }), fort(2, { x: 9, y: 0, z: 0 }), fort(3, { x: 20, y: 0, z: 0 }), fort(4, { x: 30, y: 0, z: 0 }), fort(5)]);
+    const calls: [number, boolean][] = [];
+    const world = { restoreBell: (id: number, rung: boolean) => void calls.push([id, rung]) };
+    const beaten = [
+      { fortId: 1, boss: 'banditKing' as const }, // beaten, bell rung
+      { fortId: 2, boss: 'dragonEmpress' as const }, // beaten, bell not rung yet
+      { fortId: 4, boss: 'shogun' as const }, // no bell for the Shogun
+      { fortId: 5 }, // no Fort.shrine
+    ];
+    const out = restoreBells(world, lv, beaten, [1]);
+    expect(calls).toEqual([[1, true], [2, false]]);
+    expect(out).toEqual([{ fortId: 1, rung: true }, { fortId: 2, rung: false }]);
+    expect(restoreBells({}, lv, beaten, [1])).toHaveLength(2); // a renderer without the hook: harmless
   });
 });

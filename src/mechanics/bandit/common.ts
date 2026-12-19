@@ -1,11 +1,13 @@
 // Shared helpers of the bandit module (grunt + Bandit King): contract seams not on main yet (one typed place each),
 // footing / hazard rules for bodies of any size, squad slash reservations for multi-strike attacks, adding actors.
 import type { Actor, AnimState, HitInfo, ProjectileLike, SimContext, ZoneKind } from '../../core/contract';
-import type { Box3, Vec3 } from '../../core/math';
+import type { Box3, Rng, Vec3 } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
+import { isUnstandableTop } from '../shared/kinematics';
 import type { Squad } from '../enemies';
+import { squadFor } from '../enemies/squad';
 import { steepDescentBottom } from '../enemies/steer';
-import { MOVE } from '../shared/tuning';
+import { BANDIT_KING, MOVE } from '../shared/tuning';
 import { isThrownHit, poiseOf } from '../shared/damage';
 
 // ------------------------------------------------------------------ contract seams
@@ -19,6 +21,32 @@ export const ANIM_GET_UP: AnimState = 'getUp';
 
 // ------------------------------------------------------------------ footing
 const HAZARDS: readonly ZoneKind[] = ['deepWater', 'killVolume'];
+
+/**
+ * `phys.waterAt(x, z)`, skipping the call when no river segment can reach x / z — an allocation-free broad phase read
+ * LIVE from the level's rivers every time (the contract lets River points / widths be edited in place: nothing is
+ * cached). Conservative: waterAt is wet only within the nearest segment's interpolated half-width, which never exceeds
+ * the larger end width / 2, so a point beyond that from EVERY segment is dry and the answer is identical. (The engine's
+ * waterAt measures with Math.hypot, which allocates: the King's planner samples thousands of cells.)
+ */
+export function waterAtNear(phys: PhysicsWorld, x: number, z: number): ReturnType<PhysicsWorld['waterAt']> {
+  for (const r of phys.level.rivers) {
+    const pts = r.points;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const ex = b.x - a.x;
+      const ez = b.y - a.y;
+      const l2 = ex * ex + ez * ez || 1;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.y) * ez) / l2));
+      const dx = x - (a.x + ex * t);
+      const dz = z - (a.y + ez * t);
+      const half = Math.max(r.widths[i], r.widths[i + 1]) / 2 + 0.01;
+      if (dx * dx + dz * dz <= half * half) return phys.waterAt(x, z);
+    }
+  }
+  return null;
+}
 
 /** Is a body of `radius` / `height` with its feet at `feet` inside (or dipping into) a hazard zone? */
 export function hazardFor(phys: PhysicsWorld, feet: Vec3, radius: number, height: number, margin = 0): boolean {
@@ -35,6 +63,8 @@ export function supportedAt(phys: PhysicsWorld, from: Vec3, x: number, z: number
   const g = phys.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05);
   const tol = 0.02; // the feet rest a hair above their support: a drop of exactly maxDrop stays allowed
   if (!Number.isFinite(g.y) || from.y - g.y > maxDrop + tol) return false;
+  // a tree trunk's (or a boss ward's) TOP is no footing for any body (shared isUnstandableTop)
+  if (isUnstandableTop(g.solid)) return false;
   // a steep (unwalkable) terrain descent is measured in full, not step by step (a slope is a drop too)
   const l = Math.hypot(x - from.x, z - from.z);
   if (l > 1e-4 && !g.solid && from.y - g.y > MOVE.stepHeight * 0.1) {
@@ -48,6 +78,7 @@ export function supportedAt(phys: PhysicsWorld, from: Vec3, x: number, z: number
 export function standable(phys: PhysicsWorld, x: number, z: number, nearY: number, radius: number, height: number): Vec3 | null {
   const g = phys.groundHeight(x, z, nearY + 1.5);
   if (!Number.isFinite(g.y) || Math.abs(g.y - nearY) > 1.6) return null;
+  if (isUnstandableTop(g.solid)) return null; // a trunk / ward top: never a place to stand, land or wait
   const feet = { x, y: g.y, z };
   if (hazardFor(phys, feet, radius, height, 0.1)) return null;
   if (!phys.isFree(bodyBox({ pos: { x, y: g.y + 0.02, z }, radius, height: height - 0.05 }))) return null;
@@ -76,11 +107,15 @@ const FRAME = 1 / 60;
 export class SlashEchoes {
   private readonly ids: number[];
   private held = false;
+  /** The echo members (their identity: a release strips only its own — never a same-id successor's, K9.4). */
+  private readonly echoes: { id: number; pos: Vec3; alive: () => boolean; owner: object }[];
   constructor(
     private readonly ownerId: number,
     count: number,
+    private readonly owner: object = {},
   ) {
     this.ids = Array.from({ length: count }, (_, k) => -(ownerId * 16 + k + 1));
+    this.echoes = this.ids.map((id) => ({ id, pos: { x: 0, y: -1e6, z: 0 }, alive: () => this.held, owner }));
   }
   /** May the owner's strikes land at all of `times` (each clear of every OTHER member's reservation)? Call it with no
    *  attack held (its own echoes released: they are no squad members then, so canSlash ignores them). */
@@ -96,18 +131,22 @@ export class SlashEchoes {
     this.held = true;
     sq.reserveSlash(this.ownerId, times[0]);
     for (let k = 1; k < times.length && k - 1 < this.ids.length; k++) {
-      const id = this.ids[k - 1];
-      sq.join({ id, pos: { x: 0, y: -1e6, z: 0 }, alive: () => this.held });
-      sq.reserveSlash(id, times[k]);
+      const m = this.echoes[k - 1];
+      sq.join(m);
+      sq.reserveSlash(m.id, times[k]);
     }
   }
+  /** Release (OBJECT-IDENTITY-safe: only what this owner and its own echo members hold). */
   release(sq: Squad | null): void {
     this.held = false;
     if (!sq) return;
-    sq.cancelSlash(this.ownerId);
-    for (const id of this.ids) {
-      sq.cancelSlash(id);
-      sq.members.delete(id);
+    const own = sq.members.get(this.ownerId);
+    if (!own || own === this.owner) sq.cancelSlash(this.ownerId);
+    for (const m of this.echoes) {
+      const cur = sq.members.get(m.id);
+      if (cur && cur !== m) continue;
+      sq.cancelSlash(m.id);
+      sq.members.delete(m.id);
     }
   }
 }
@@ -128,21 +167,179 @@ export function addActor(ctx: SimContext, a: Actor): void {
  * squad members closer than the spacing. At CONTACT (before the victim's mercy frames), a strike on the player is
  * WITHHELD when another member's strike reached him within CONTACT_SPACING. One record per squad.
  */
+/**
+ * K9 (BANDIT_KING.henchmen.holdInOpenings): the King's openings are his own — while he is in a stun, a teeter, a poise
+ * break or a recovery no henchman STARTS a wind-up (one already winding up finishes; they keep moving). The King
+ * registers his squad here; a henchman asks him LIVE, so the hold ends the moment his state leaves the opening: on the
+ * same tick for henchmen that update after him, on the next tick for any that update before him.
+ */
+export const KING_OF_SQUAD = new WeakMap<object, SquadKing>();
+/** What a henchman asks its group's King (king.ts implements it). */
+export interface SquadKing {
+  readonly id: number;
+  alive(): boolean;
+  inOpening(): boolean;
+  /** Engaged in the open camp: the group tracks the player wherever he goes (no leash, no reset while he lives). */
+  pursuing(): boolean;
+  /** Ruling 4: no walkable route reaches the player — he and his henchmen hold their ground within the cleaver's range. */
+  cannotReach(): boolean;
+  /** The next point toward `to` from `from` through his camp's wall (an open ground-level entrance), else `to`. */
+  campWaypoint(ctx: SimContext, from: Vec3, to: Vec3): Vec3;
+}
+
+/**
+ * A spot to search round `lk` (a lost player's last known position): a standable point (body `r` / `h`, within a step
+ * of `y`… or of lk's floor) at most 6 m from it, drawn from `rng` — null when none of a few draws stands.
+ */
+export function searchSpot(ctx: SimContext, rng: Rng, lk: Vec3, y: number, r: number, h: number): Vec3 | null {
+  for (let k = 0; k < 6; k++) {
+    const a = rng.next() * Math.PI * 2;
+    const d = 1.5 + rng.next() * 4.5;
+    const x = lk.x + Math.sin(a) * d;
+    const z = lk.z + Math.cos(a) * d;
+    const spot = standable(ctx.physics, x, z, Math.max(y, lk.y), r, h);
+    if (spot && !hazardFor(ctx.physics, spot, r, h)) return spot;
+  }
+  return null;
+}
+
+/**
+ * K9.3 — SAME IDS ACROSS A RE-SPAWN (the game's run resume removes an unbeaten boss's group and adds fresh actors WITH
+ * THE SAME SPAWN IDS; an actor removed without `retire` leaves its claims in the squad). A newcomer purges every claim
+ * of a squad member that is no longer in the sim — its slash reservation, its tokens, its roster entry — and the slash
+ * echoes of a King that is gone; only a member that is LIVE and IN THE SIM under the same id makes the newcomer a
+ * DUPLICATE (made inert; `duplicateFound` reports it).
+ */
+export function purgeClaims(sq: Squad, id: number): void {
+  sq.cancelSlash(id);
+  sq.release(id);
+  sq.members.delete(id);
+}
+/** Echo ids a King's SlashEchoes reserve under (see SlashEchoes): -(owner·16 + k + 1). */
+export const echoOwner = (id: number): number => Math.floor((-id - 1) / 16);
+export function purgeStale(sq: Squad, actors: readonly Actor[]): void {
+  const inSim = new Set<unknown>(actors);
+  const ids = new Set(actors.map((a) => a.id));
+  for (const [id, m] of [...sq.members]) {
+    // an echo is its OWNER's (object identity when it carries one; else by its id)
+    const owner = (m as { owner?: object }).owner;
+    const stale = id < 0 ? (owner ? !inSim.has(owner) : !ids.has(echoOwner(id))) : !inSim.has(m);
+    if (stale) purgeClaims(sq, id);
+  }
+}
+/**
+ * K9.4 ADMISSION — one rule for every entry point that can engage, hurt, alert or spring an actor (update, receiveHit,
+ * notice, springGroup): an id's OWNER is the first actor with it admitted that is not dead, not retired and not inert;
+ * a later one while that owner is LIVE AND IN THE SIM is a duplicate (inert in every build). Death frees the id (a
+ * corpse does not block its replacement); an owner no longer in the sim is replaced (the newcomer purges its claims).
+ */
+export type Admittable = {
+  readonly id: number;
+  alive(): boolean;
+  gone?(): boolean;
+  rejectDuplicate?(ctx: SimContext, ownerId?: number): void;
+  /** Keeps its id reserved while it is in the sim even when not alive (a fallen King: K-RESUME.1). Default: alive(). */
+  holdsId?(): boolean;
+};
+const ID_OWNERS = new WeakMap<object, Map<number, Admittable>>();
+/** Eligible to own an id / a group: living, not retired, not rejected, not leaving (inert and retired actors report
+ *  `alive()` false; a corpse is not eligible: death frees the id). */
+export const eligibleOwner = (a: Admittable): boolean => a.alive() && !(a.gone?.() ?? false);
+/**
+ * K-RESUME tie-break: when no live registered owner remains, the owner is the EARLIEST eligible actor with that id in
+ * the CURRENT `ctx.actors` — whichever is touched first (an earlier one not yet admitted still wins). The admitted owner
+ * rejects every LATER live actor with its id at once, so an untouched duplicate can never take over later.
+ */
+export function admitId(ctx: SimContext, self: Admittable): boolean {
+  let reg = ID_OWNERS.get(ctx.physics);
+  if (!reg) ID_OWNERS.set(ctx.physics, (reg = new Map()));
+  const prev = reg.get(self.id);
+  if (prev === self) return true;
+  if (prev && (prev.holdsId ? prev.holdsId() : prev.alive()) && ctx.actors.includes(prev as unknown as Actor)) return false;
+  const first = ctx.actors.find((a) => a.id === self.id && eligibleOwner(a as unknown as Admittable));
+  if (first && (first as unknown) !== self) return false;
+  reg.set(self.id, self);
+  for (const a of ctx.actors) if ((a as unknown) !== self && a.id === self.id && eligibleOwner(a as unknown as Admittable)) (a as unknown as Admittable).rejectDuplicate?.(ctx, self.id);
+  return true;
+}
+/** Retire: the id is free again (only if `self` holds it). */
+export function releaseId(ctx: SimContext, self: Admittable): void {
+  const reg = ID_OWNERS.get(ctx.physics);
+  if (reg?.get(self.id) === self) reg.delete(self.id);
+}
+/** A King's predecessor under the same id left echoes: they go (the newcomer has reserved none yet). */
+export function purgeEchoesOf(sq: Squad, ownerId: number): void {
+  for (const id of [...sq.members.keys()]) if (id < 0 && echoOwner(id) === ownerId) purgeClaims(sq, id);
+}
+/** Production builds log a duplicate once; dev and tests throw (the duplicate is already inert either way). */
+export const isProduction = (): boolean =>
+  (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.NODE_ENV === 'production' ||
+  (import.meta as unknown as { env?: { PROD?: boolean } }).env?.PROD === true;
+const reportedDuplicates = new Set<string>();
+export function duplicateFound(what: string, id: number, groupId: number): void {
+  const msg = `[bandit] a second live ${what} ${id} in group ${groupId}: the newcomer is inert (the original keeps its squad, tokens and henchmen)`;
+  if (!isProduction()) throw new Error(msg);
+  const key = `${what}:${id}:${groupId}`;
+  if (reportedDuplicates.has(key)) return;
+  reportedDuplicates.add(key);
+  console.warn(msg);
+}
+
 export const CONTACT_SPACING = 0.25;
-const lastContact = new WeakMap<Squad, { t: number; by: number }>();
+const lastContact = new WeakMap<Squad, { t: number; by: number; owner?: object }>();
 /** Bench counters (tests read and reset them). */
 export const CONTACT_STATS = { strikes: 0, withheld: 0 };
-export function contactAllowed(sq: Squad, by: number, time: number): boolean {
+/**
+ * May `by`'s strike reach the player now? (K-RESUME: the stamp carries its OWNER OBJECT — with `ctx`, a stamp whose
+ * owner is no longer in the sim, or is retired / leaving (`gone()`), has expired: an orphaned stamp never withholds
+ * anything, whoever asks. A member that merely DIED keeps its stamp for the spacing window: its body is still in the
+ * sim, and a live fight stays byte-identical. Callers without an owner or ctx keep the id-only rule.)
+ */
+export function contactAllowed(sq: Squad, by: number, time: number, ctx?: { readonly actors: readonly Actor[] }): boolean {
   CONTACT_STATS.strikes++;
   const c = lastContact.get(sq);
+  const o = c?.owner as Partial<Actor> | undefined;
+  if (c && ctx && o && (!ctx.actors.includes(o as Actor) || (typeof o.gone === 'function' && o.gone()))) {
+    lastContact.delete(sq);
+    return true;
+  }
   if (c && c.by !== by && time - c.t < CONTACT_SPACING - 1e-9) {
     CONTACT_STATS.withheld++;
     return false;
   }
   return true;
 }
-export function noteContact(sq: Squad, by: number, time: number): void {
-  lastContact.set(sq, { t: time, by });
+/** Stamp a strike's contact (`owner`: the striking actor object, so the stamp dies with it). */
+export function noteContact(sq: Squad, by: number, time: number, owner?: object): void {
+  lastContact.set(sq, { t: time, by, owner });
+}
+/**
+ * ARENA 1 (ruling b) — for the ARCHERS of a Bandit King's group (the archer class calls it, no import of king.ts):
+ * true while the group's King is in an opening (a stun, a teeter, a poise break, a recovery, his cleaver's release) — no
+ * archer STARTS a draw then (a draw already begun finishes), the same hold his henchmen keep. False for a group with no
+ * King, a dead one, or BANDIT_KING.henchmen.holdInOpenings off.
+ */
+export function bossHoldsSquad(ctx: SimContext, groupId: number): boolean {
+  if (!BANDIT_KING.henchmen.holdInOpenings) return false;
+  const k = KING_OF_SQUAD.get(squadFor(ctx.physics, groupId));
+  return !!k && k.alive() && k.inOpening();
+}
+/**
+ * ARENA 1 — an ARROW of `owner` (an archer of a Bandit King's group) about to land on the player: the group's shared
+ * CONTACT STAMP (the 0.25 s slash spacing his blade and his henchmen keep). Returns false when another member's strike
+ * landed within the spacing (the arrow then does no damage: treat it as a miss); true otherwise, and records it. A
+ * group with no King: always true (nothing recorded).
+ */
+export function groupContactGate(ctx: SimContext, groupId: number, owner: Actor): boolean {
+  const sq = squadFor(ctx.physics, groupId);
+  if (!KING_OF_SQUAD.has(sq)) return true;
+  if (!contactAllowed(sq, owner.id, ctx.time, ctx)) return false;
+  noteContact(sq, owner.id, ctx.time, owner);
+  return true;
+}
+/** Clear the squad's stamp only if THAT object made it (a boss's retire / reset; a living mate's spacing is untouched). */
+export function clearContact(sq: Squad, owner: object): void {
+  if (lastContact.get(sq)?.owner === owner) lastContact.delete(sq);
 }
 
 // ------------------------------------------------------------------ the henchman's vault (one arc for the hop and its check)
@@ -173,16 +370,22 @@ export function vaultArcClear(physics: PhysicsWorld, from: Vec3, to: Vec3, durat
  * player harmlessly (delivered as evaded — the kit flies it on, exactly as through a dodge). Everything else of the
  * projectile (view, cut(), flight preview, radius) is the kit's own.
  */
-export function gateProjectile(p: ProjectileLike, sq: Squad, ownerId: number): ProjectileLike {
+export function gateProjectile(p: ProjectileLike, sq: Squad, ownerId: number, owner?: Actor): ProjectileLike {
   const update = (ctx: SimContext): void => {
+    // K9.4: a projectile whose OWNER OBJECT has left the sim (removed, retired) or is dead cuts itself — nothing of a
+    // replaced or fallen King lands on the player (removed the way a cut shuriken is: no impact)
+    if (owner && (!owner.alive() || !ctx.actors.includes(owner))) {
+      (p as ProjectileLike & { cut?: () => void }).cut?.();
+      return;
+    }
     const player = ctx.player;
     if (!player) return p.update(ctx);
     const gated = new Proxy(player, {
       get(t, k) {
         if (k === 'receiveHit')
           return (hit: HitInfo, c: SimContext) => {
-            if (!contactAllowed(sq, ownerId, c.time)) return { applied: false, evaded: true, killed: false, damage: 0 };
-            noteContact(sq, ownerId, c.time);
+            if (!contactAllowed(sq, ownerId, c.time, c)) return { applied: false, evaded: true, killed: false, damage: 0 };
+            noteContact(sq, ownerId, c.time, owner);
             return t.receiveHit(hit, c);
           };
         const v = Reflect.get(t, k, t);

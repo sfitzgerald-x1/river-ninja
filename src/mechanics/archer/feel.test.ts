@@ -56,7 +56,7 @@ function crossing(d: number, mode: Mode, seed: number, lead: 'proposed' | 'spec'
 }
 
 describe('hit rates by player behaviour and range (first arrow, crossing the line of fire)', () => {
-  it('stand ≡ every shot; walk ≥ 80 %; run-strafe 30–70 % overall (MEASURE=1); sprint missed ≥ 90 % (20 seeds per cell with MEASURE=1, else 4)', () => {
+  it('stand ≡ every shot; walk ≥ 80 %; run-strafe 30–70 % overall (MEASURE=1); sprint hit 10–70 % (20 seeds per cell with MEASURE=1, else 4)', () => {
     const rows: string[] = [];
     const total: Record<Mode, [number, number]> = { stand: [0, 0], walk: [0, 0], run: [0, 0], sprint: [0, 0] };
     for (const mode of ['stand', 'walk', 'run', 'sprint'] as Mode[]) {
@@ -84,7 +84,10 @@ describe('hit rates by player behaviour and range (first arrow, crossing the lin
       expect(rate('run')).toBeGreaterThanOrEqual(0.3);
       expect(rate('run')).toBeLessThanOrEqual(0.7);
     }
-    expect(1 - rate('sprint')).toBeGreaterThanOrEqual(0.9);
+    // a sprint is led in full since the lead's aim ruling (ARCHER.leadSpeedCap 13 m/s: a sprinter crossing an alert
+    // archer's line is hit about one arrow in three — it was never hit under the 9 m/s cap); never most of the time
+    expect(rate('sprint')).toBeGreaterThanOrEqual(0.1);
+    expect(rate('sprint')).toBeLessThanOrEqual(0.7);
   });
 
   it.skipIf(!MEASURE)('reference (MEASURE=1): the brief’s literal lead (velocity × flight × 0.5) — printed for the tuning proposal', () => {

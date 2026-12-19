@@ -8,6 +8,7 @@ import { distXZ, forwardFromYaw } from '../../core/math';
 import { bodyBox } from '../../core/physics';
 import { hazardAt } from '../enemies';
 import { playerView } from '../phantom/appear';
+import { isUnstandableTop } from '../shared/kinematics';
 import { fireField } from '../shared/fire';
 import { inPlayerView } from '../shared/perception';
 
@@ -47,13 +48,15 @@ export function groundAt(ctx: SimContext, x: number, z: number, fromY: number): 
 }
 
 /** Can `b` stand at `p` (feet)? `ignore`: a body that may overlap (the target of a portal is checked separately). */
-export function blinkSpotOk(ctx: SimContext, b: Blinker, p: Vec3, ignore?: Actor): boolean {
+export function blinkSpotOk(ctx: SimContext, b: Blinker, p: Vec3, ignore?: Actor, opts?: { ignoreFire?: boolean }): boolean {
   const R = b.radius;
   const lb = ctx.level.bounds;
   if (p.x - R < lb.min.x || p.x + R > lb.max.x || p.z - R < lb.min.z || p.z + R > lb.max.z) return false;
   if (!b.inArena(p)) return false;
   const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.2);
   if (!Number.isFinite(g.y) || p.y - g.y > 0.15 || p.y < g.y - 0.05) return false;
+  // a tree trunk's or a boss ward's TOP is no standing place (shared kinematics): never a portal / evade / appear spot
+  if (isUnstandableTop(g.solid)) return false;
   for (const [sx, sz] of [
     [-R, -R],
     [R, -R],
@@ -66,7 +69,7 @@ export function blinkSpotOk(ctx: SimContext, b: Blinker, p: Vec3, ignore?: Actor
   const box = bodyBox({ pos: { x: p.x, y: p.y + 0.03, z: p.z }, radius: R, height: b.height - 0.05 });
   if (!ctx.physics.isFree(box)) return false;
   if (hazardAt(ctx.physics, p) || ctx.physics.inZone(box, 'killVolume') || ctx.physics.inZone(box, 'deepWater')) return false;
-  if (fireField(ctx.physics).burns(ctx, p, 'enemy')) return false;
+  if (!opts?.ignoreFire && fireField(ctx.physics).burns(ctx, p, 'enemy')) return false;
   if (!b.sameSide(p)) return false;
   for (const a of ctx.actors) {
     if (a === b.self || a === ignore || !a.alive()) continue;
@@ -135,26 +138,30 @@ export interface PortalRejects {
  * A portal around `target`: radii × 16 bearings starting straight behind the player's view; out of the camera's view
  * first (`preferHidden`), else the first valid in view. Valid spot + a clear line chest to chest.
  */
-export function findPortal(ctx: SimContext, b: Blinker, target: Vec3, preferHidden: boolean, s: PortalSearch, rejects?: PortalRejects): Vec3 | null {
+/** `known` (optional, every helper below): the player as the PLANNER knows him — omitted: `ctx.player`; null: plan as if
+ *  no player were there (a boss that has LOST an invisible player: no gap from, and no view of, the hidden body). The
+ *  overlap check always ignores the real player's body, as before. */
+export function findPortal(ctx: SimContext, b: Blinker, target: Vec3, preferHidden: boolean, s: PortalSearch, rejects?: PortalRejects, known?: Actor | null): Vec3 | null {
   const passes: readonly PortalPass[] = s.passes ?? s.bands.map((below) => ({ radii: s.radii, below, above: 1.0 }));
   for (const pass of passes) {
-    const hit = findPortalBand(ctx, b, target, preferHidden, s, pass, rejects);
+    const hit = findPortalBand(ctx, b, target, preferHidden, s, pass, rejects, known);
     if (hit) return hit;
   }
   return null;
 }
 
 /** Every valid portal point of one pass (for a feint's comparable triple): position, bearing from the target, distance. */
-export function portalCandidates(ctx: SimContext, b: Blinker, target: Vec3, pass: PortalPass, minGap: number): { pos: Vec3; angle: number; dist: number }[] {
+export function portalCandidates(ctx: SimContext, b: Blinker, target: Vec3, pass: PortalPass, minGap: number, known?: Actor | null): { pos: Vec3; angle: number; dist: number }[] {
   const out: { pos: Vec3; angle: number; dist: number }[] = [];
-  const p = ctx.player;
+  const p = known === undefined ? ctx.player : known;
+  const body = ctx.player;
   for (let i = 0; i < 24; i++) {
     const a = (i / 24) * Math.PI * 2;
     for (const r of pass.radii) {
       const g = groundAt(ctx, target.x + Math.sin(a) * r, target.z + Math.cos(a) * r, target.y + 1.5);
       if (!g || g.y - target.y > pass.above || g.y - target.y < pass.below) continue;
       if (p && distXZ(g, p.pos) < minGap) continue;
-      if (!blinkSpotOk(ctx, b, g, p ?? undefined)) continue;
+      if (!blinkSpotOk(ctx, b, g, body ?? undefined)) continue;
       if (!ctx.physics.lineOfSight({ x: g.x, y: g.y + b.chest, z: g.z }, { x: target.x, y: target.y + b.chest, z: target.z })) continue;
       out.push({ pos: g, angle: a, dist: r });
     }
@@ -162,8 +169,9 @@ export function portalCandidates(ctx: SimContext, b: Blinker, target: Vec3, pass
   return out;
 }
 
-function findPortalBand(ctx: SimContext, b: Blinker, target: Vec3, preferHidden: boolean, s: PortalSearch, pass: PortalPass, rejects?: PortalRejects): Vec3 | null {
-  const p = ctx.player;
+function findPortalBand(ctx: SimContext, b: Blinker, target: Vec3, preferHidden: boolean, s: PortalSearch, pass: PortalPass, rejects?: PortalRejects, known?: Actor | null): Vec3 | null {
+  const p = known === undefined ? ctx.player : known;
+  const body = ctx.player;
   const view = p ? playerView(p) : { yaw: 0 };
   let fallback: Vec3 | null = null;
   if (rejects) {
@@ -180,7 +188,7 @@ function findPortalBand(ctx: SimContext, b: Blinker, target: Vec3, preferHidden:
         continue;
       }
       if (s.exclude?.some((q) => distXZ(q, g) < (s.spacing ?? 0))) continue;
-      if (!blinkSpotOk(ctx, b, g, p ?? undefined)) {
+      if (!blinkSpotOk(ctx, b, g, body ?? undefined)) {
         if (rejects) rejects.spot++;
         continue;
       }
@@ -202,11 +210,12 @@ function findPortalBand(ctx: SimContext, b: Blinker, target: Vec3, preferHidden:
  * itself is covered (a gate closed over it) no line is drawn from inside the solid and the rings reach 5 m (the gate-
  * side rule keeps the point on the anchor's side). Never within `gap` of the player.
  */
-export function safePointNear(ctx: SimContext, b: Blinker, anchor: Vec3, gap: number): Vec3 | null {
-  const p = ctx.player;
-  const ok = (q: Vec3) => blinkSpotOk(ctx, b, q, p ?? undefined) && (!p || distXZ(q, p.pos) >= gap);
+export function safePointNear(ctx: SimContext, b: Blinker, anchor: Vec3, gap: number, known?: Actor | null): Vec3 | null {
+  const p = known === undefined ? ctx.player : known;
+  const body = ctx.player;
+  const ok = (q: Vec3) => blinkSpotOk(ctx, b, q, body ?? undefined) && (!p || distXZ(q, p.pos) >= gap);
   if (ok(anchor)) return { ...anchor };
-  const anchorFree = blinkSpotOk(ctx, b, anchor, p ?? undefined);
+  const anchorFree = blinkSpotOk(ctx, b, anchor, body ?? undefined);
   for (const r of anchorFree ? [1, 2, 3] : [1, 2, 3, 4, 5]) {
     for (let k = 0; k < 12; k++) {
       const ang = (k / 12) * Math.PI * 2;
@@ -221,9 +230,10 @@ export function safePointNear(ctx: SimContext, b: Blinker, anchor: Vec3, gap: nu
 
 /** The physical hand-off at `here`: valid and at least `gap` from the player — else shifted back along the line from the
  *  player, else null (the caller aborts to a safe point). */
-export function handoffPoint(ctx: SimContext, b: Blinker, here: Vec3, gap: number): Vec3 | null {
-  const p = ctx.player;
-  const ok = (q: Vec3) => blinkSpotOk(ctx, b, q, p ?? undefined) && (!p || distXZ(q, p.pos) >= gap);
+export function handoffPoint(ctx: SimContext, b: Blinker, here: Vec3, gap: number, known?: Actor | null): Vec3 | null {
+  const p = known === undefined ? ctx.player : known;
+  const body = ctx.player;
+  const ok = (q: Vec3) => blinkSpotOk(ctx, b, q, body ?? undefined) && (!p || distXZ(q, p.pos) >= gap);
   if (ok(here)) return here;
   if (!p) return null;
   const dx = here.x - p.pos.x;
@@ -239,8 +249,8 @@ export function handoffPoint(ctx: SimContext, b: Blinker, here: Vec3, gap: numbe
 }
 
 /** Bodies apart: `radius` + the player's half-width + 0.1 m. */
-export function handoffGapFor(ctx: SimContext, radius: number): number {
-  const p = ctx.player;
+export function handoffGapFor(ctx: SimContext, radius: number, known?: Actor | null): number {
+  const p = known === undefined ? ctx.player : known;
   if (!p) return 0;
   const bb = p.bounds();
   return radius + (bb.max.x - bb.min.x) / 2 + 0.1;

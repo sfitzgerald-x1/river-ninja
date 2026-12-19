@@ -1,0 +1,236 @@
+import { describe, expect, it } from 'vitest';
+import type { Checkpoint, Level } from '../core/contract';
+import { box3 } from '../core/math';
+import { PhysicsWorld } from '../core/physics';
+import { terrainFromFn } from '../core/terrain';
+import { BossFights, SHRINE_RADIUS, ShrineTracker, groupActorIds, replaceGroups, retireGroups, type RetiringActor, resolveResumePose, resumePoint, resumeYaw, shrinesOf, validReturnPose } from './resume';
+
+/** Flat ground at y 0 (x, z in −40..40), a kill volume pit at x 10..20, a 3 m crate at x −10. */
+function flatLevel(checkpoints: Checkpoint[] = []): Level {
+  return {
+    terrain: terrainFromFn(-40, -40, 1, 81, 81, () => 0),
+    solids: [{ id: 1, box: box3(-12, 0, -2, -8, 3, 2), material: 'wood' }],
+    zones: [{ id: 2, kind: 'killVolume', box: box3(10, -5, -5, 20, 0.5, 5) }],
+    rivers: [],
+    bounds: box3(-40, -10, -40, 40, 60, 40),
+    spawns: { player: { x: 0, y: 0, z: 0 }, playerYaw: 0.5, enemies: [] },
+    checkpoints,
+    forts: [],
+    decor: [],
+  } as unknown as Level;
+}
+
+describe('resume pose', () => {
+  it('a plain spot on flat ground validates; a spot in / beside a hazard, inside a solid or off the level does not', () => {
+    const ph = new PhysicsWorld(flatLevel());
+    const ok = validReturnPose(ph, { x: 0, y: 0, z: 0 });
+    expect(ok).not.toBeNull();
+    expect(ok!.y).toBeCloseTo(0, 1);
+    expect(validReturnPose(ph, { x: 15, y: 0, z: 0 })).toBeNull(); // in the kill volume
+    expect(validReturnPose(ph, { x: 9.6, y: 0, z: 0 })).toBeNull(); // within the hazard margin
+    expect(validReturnPose(ph, { x: -7.9, y: 0, z: 0 })).toBeNull(); // footprint straddles the crate's wall
+    expect(validReturnPose(ph, { x: -10, y: 3, z: 0 })).not.toBeNull(); // on top of the crate
+    expect(validReturnPose(ph, { x: 39.9, y: 0, z: 0 })).toBeNull(); // the body leaves the bounds
+  });
+
+  it('a stored pose that fails falls back to the shrine position; a bad shrine is searched around; else as authored', () => {
+    const shrine: Checkpoint = { id: 3, pos: { x: 0, y: 0, z: 5 }, shrine: true, name: 'Hamlet shrine', yaw: 2 };
+    const level = flatLevel([shrine]);
+    const ph = new PhysicsWorld(level);
+    const pt = resumePoint(level, 3, { pos: level.spawns.player, yaw: level.spawns.playerYaw });
+    expect(pt).toMatchObject({ shrineId: 3, yaw: 2, name: 'Hamlet shrine' });
+    // stored pose valid → used
+    const good = resolveResumePose(ph, pt, { x: 1, y: 0, z: 5 });
+    expect(good.source).toBe('stored');
+    expect(good.pos.x).toBeCloseTo(1);
+    // stored pose in the pit → the shrine's own position
+    const bad = resolveResumePose(ph, pt, { x: 15, y: 0, z: 0 });
+    expect(bad.source).toBe('point');
+    expect(bad.pos.x).toBeCloseTo(0);
+    expect(bad.pos.z).toBeCloseTo(5);
+    // a shrine authored at the pit's edge: the nearest valid pose around it
+    const edge = resolveResumePose(ph, { ...pt, pos: { x: 9.8, y: 0, z: 0 } }, null);
+    expect(edge.source).toBe('point');
+    expect(validReturnPose(ph, edge.pos)).not.toBeNull();
+    expect(Math.hypot(edge.pos.x - 9.8, edge.pos.z)).toBeLessThanOrEqual(3 + 1e-6);
+    // nothing valid within reach (deep inside the pit): as authored
+    const pit = resolveResumePose(ph, { ...pt, pos: { x: 15, y: 0, z: 0 } }, null);
+    expect(pit.source).toBe('authored');
+    expect(pit.pos).toEqual({ x: 15, y: 0, z: 0 });
+  });
+
+  it('with no shrine reached (or no shrines at all) the resume point is the run spawn', () => {
+    const level = flatLevel();
+    const spawn = { pos: { x: 2, y: 0, z: 3 }, yaw: 0.7 };
+    expect(resumePoint(level, null, spawn)).toEqual({ pos: { x: 2, y: 0, z: 3 }, yaw: 0.7, shrineId: null });
+    expect(resumePoint(level, 99, spawn).shrineId).toBeNull(); // unknown id (another level's save)
+    // a plain checkpoint is not a resume point
+    const plain = flatLevel([{ id: 4, pos: { x: 0, y: 0, z: 0 } }]);
+    expect(shrinesOf(plain)).toHaveLength(0);
+    expect(resumePoint(plain, 4, spawn).shrineId).toBeNull();
+  });
+
+  it('without a yaw the shrine faces the next main-path point', () => {
+    const level = flatLevel();
+    (level as { paths?: unknown }).paths = [
+      { id: 'side', main: false, width: 3, surface: 'earth', points: [{ x: 0, y: 0, z: 0 }, { x: -10, y: 0, z: 0 }] },
+      { id: 'road', main: true, width: 3, surface: 'earth', points: [{ x: 0, y: 0, z: -10 }, { x: 0, y: 0, z: 0 }, { x: 10, y: 0, z: 0 }] },
+    ];
+    const yaw = resumeYaw(level, { pos: { x: 0.2, y: 0, z: 0.1 } });
+    expect(Math.sin(yaw)).toBeCloseTo(1, 1); // facing +X (yaw 0 faces +Z)
+    expect(resumeYaw(level, { pos: { x: 0, y: 0, z: 0 }, yaw: -1 })).toBe(-1);
+    expect(resumeYaw(flatLevel(), { pos: { x: 0, y: 0, z: 0 } })).toBe(0.5); // no main path: the spawn yaw
+  });
+});
+
+describe('shrine reach', () => {
+  const shrines: Checkpoint[] = [
+    { id: 1, pos: { x: 0, y: 0, z: 0 }, shrine: true, name: 'Ford shrine' },
+    { id: 2, pos: { x: 50, y: 0, z: 0 }, shrine: true, name: 'Hamlet shrine' },
+  ];
+  it('within 4 m, alive, grounded and out of a boss fight; each once; the latest is the resume point', () => {
+    const t = new ShrineTracker(shrines);
+    const at = (x: number, extra: Partial<{ alive: boolean; grounded: boolean }> = {}) => ({ pos: { x, y: 0, z: 0 }, alive: true, grounded: true, ...extra });
+    expect(t.step(at(SHRINE_RADIUS + 0.1), false)).toBeNull();
+    expect(t.step(at(3, { grounded: false }), false)).toBeNull();
+    expect(t.step(at(3, { alive: false }), false)).toBeNull();
+    expect(t.step(at(3), true)).toBeNull(); // in a boss fight
+    expect(t.step(at(3), false)?.id).toBe(1);
+    expect(t.step(at(3), false)).toBeNull(); // once
+    expect(t.step(at(49), false)?.id).toBe(2);
+    expect(t.last).toBe(2);
+    expect(t.step(at(0), false)).toBeNull(); // walking back past the first does not move the resume point
+    expect(t.last).toBe(2);
+    const r = new ShrineTracker(shrines);
+    r.restore(2, [1, 2]);
+    expect(r.last).toBe(2);
+    expect(r.step(at(0), false)).toBeNull(); // no repeat toast after a reload
+  });
+
+  it('activateZones: feet inside a zone reach a far shrine (same alive/grounded/fight rules); others unchanged', () => {
+    const fort: Checkpoint = { id: 3, pos: { x: 100, y: 0, z: 0 }, shrine: true, name: 'Fort shrine', activateZones: [box3(20, -1, -2, 24, 3, 2)] };
+    const t = new ShrineTracker([...shrines, fort]);
+    const at = (x: number, y = 0, extra: Partial<{ alive: boolean; grounded: boolean }> = {}) => ({ pos: { x, y, z: 0 }, alive: true, grounded: true, ...extra });
+    expect(t.step(at(19.9), false)).toBeNull(); // just outside the zone, far from every shrine
+    expect(t.step(at(22, 5), false)).toBeNull(); // above the zone
+    expect(t.step(at(22, 0, { grounded: false }), false)).toBeNull();
+    expect(t.step(at(22), true)).toBeNull(); // in a boss fight
+    expect(t.step(at(22), false)?.id).toBe(3);
+    expect(t.last).toBe(3);
+    expect(t.step(at(22), false)).toBeNull(); // once
+    expect(t.step(at(98), false)).toBeNull(); // the 4 m rule at the shrine itself: already seen
+  });
+
+  it('boss fight: an engaged boss, or standing in the courtyard of a living boss', () => {
+    const f = new BossFights();
+    const forts = [{ id: 1, courtyard: box3(0, 0, 0, 10, 5, 10) }];
+    expect(f.inFight({ x: 5, y: 0, z: 5 }, forts, () => true)).toBe(true);
+    expect(f.inFight({ x: 5, y: 0, z: 5 }, forts, () => false)).toBe(false); // practice skipped that boss
+    expect(f.inFight({ x: 20, y: 0, z: 5 }, forts, () => true)).toBe(false);
+    f.engage(1, 500);
+    expect(f.inFight({ x: 20, y: 0, z: 5 }, forts, () => true)).toBe(true);
+    f.defeat(1);
+    expect(f.inFight({ x: 5, y: 0, z: 5 }, forts, () => true)).toBe(false);
+    f.engage(1, 500); // a beaten fort never re-engages
+    expect(f.engaged.size).toBe(0);
+  });
+});
+
+describe('fort group respawn', () => {
+  it('removes the group members and its runtime reinforcements, never the player or others; the group comes back fresh', () => {
+    const actors = [
+      { id: 1, faction: 'player' },
+      { id: 101, faction: 'enemy', groupId: 1 },
+      { id: 500, faction: 'enemy', groupId: 50 },
+      { id: 501, faction: 'enemy', groupId: 50 },
+      { id: 10_007, faction: 'enemy', groupId: 50 }, // a reinforcement the King called in
+      { id: 10_008, faction: 'enemy', groupId: 1 },
+    ];
+    const ids = groupActorIds(actors, new Set([500, 501, 502]), new Set([50]));
+    expect(ids).toEqual([500, 501, 10_007]);
+  });
+
+  it('retire is called on EVERY selected member before removal (alive or not); an engaged boss that retires is not disengaged twice', () => {
+    const log: string[] = [];
+    const mk = (id: number, groupId: number, alive = true, retires = true, faction = 'enemy'): RetiringActor<string> => ({
+      id,
+      faction,
+      groupId,
+      alive: () => alive,
+      ...(retires ? { retire: (ctx: string) => void log.push(`retire ${id} ${ctx}`) } : {}),
+    });
+    const actors = [
+      mk(1, 0, true, true, 'player'),
+      mk(500, 50), // the engaged boss: retires (and emits bossDisengaged itself)
+      mk(501, 50),
+      mk(502, 50, false), // a dead henchman: retire is a no-op for it, but it is called (idempotent)
+      mk(10_007, 50), // a reinforcement
+      mk(600, 60, true, false), // an engaged legacy boss WITHOUT retire: the game disengages it
+      mk(101, 1), // an ordinary squad: untouched
+    ];
+    const gone = retireGroups(actors, new Set([500, 501, 502, 600]), new Set([50, 60]), [{ fortId: 1, enemyId: 500 }, { fortId: 2, enemyId: 600 }], 'CTX', {
+      release: (id) => void log.push(`release ${id}`),
+      emitDisengage: (e) => void log.push(`disengage ${e.fortId}`),
+    });
+    expect([...gone].sort((a, b) => a - b)).toEqual([500, 501, 502, 600, 10_007]);
+    // every retire happens before any removal step (release), with the sim context
+    expect(log.filter((l) => l.startsWith('retire'))).toEqual(['retire 500 CTX', 'retire 501 CTX', 'retire 502 CTX', 'retire 10007 CTX']);
+    const lastRetire = Math.max(...log.map((l, i) => (l.startsWith('retire') ? i : -1)));
+    const firstRelease = log.findIndex((l) => l.startsWith('release'));
+    expect(lastRetire).toBeLessThan(firstRelease);
+    // the retiring boss disengages itself: the game only disengages the one without retire
+    expect(log.filter((l) => l.startsWith('disengage'))).toEqual(['disengage 2']);
+    expect(log.some((l) => l.includes(' 1 ') || l.endsWith(' 101') || l === 'retire 1 CTX')).toBe(false);
+  });
+
+  it('a vanished phantom (alive() false, HP left) gets retire exactly once before removal; a vanished engaged Ronin is not double-disengaged', () => {
+    const log: string[] = [];
+    const body = (id: number, groupId: number, hp: number, vanished: boolean) => ({
+      id,
+      faction: 'enemy',
+      groupId,
+      hp: () => hp,
+      alive: () => !vanished && hp > 0, // bodyless while vanished
+      retire: () => void log.push(`retire ${id}`),
+    });
+    const actors = [body(700, 70, 360, true) /* the Hollow Ronin mid-vanish, engaged */, body(701, 70, 40, true) /* a vanished phantom */, body(702, 70, 40, false)];
+    const gone = retireGroups(actors, new Set([700, 701, 702]), new Set([70]), [{ fortId: 3, enemyId: 700 }], null, {
+      release: (id) => void log.push(`release ${id}`),
+      emitDisengage: (e) => void log.push(`disengage ${e.fortId}`),
+    });
+    expect([...gone].sort()).toEqual([700, 701, 702]);
+    expect(log.filter((l) => l === 'retire 701')).toHaveLength(1);
+    expect(log.indexOf('retire 701')).toBeLessThan(log.indexOf('release 701'));
+    expect(log.filter((l) => l === 'retire 700')).toHaveLength(1);
+    expect(log.some((l) => l.startsWith('disengage'))).toBe(false); // the Ronin has retire: it disengages itself
+    // an engaged boss that is no longer in the sim at all: the game's fallback disengage
+    const log2: string[] = [];
+    retireGroups([], new Set([800]), new Set(), [{ fortId: 4, enemyId: 800 }], null, { release: () => {}, emitDisengage: (e) => void log2.push(`disengage ${e.fortId}`) });
+    expect(log2).toEqual(['disengage 4']);
+  });
+
+  it('replaceGroups: retire all, remove all, spawn fresh, with no sim step in between', () => {
+    const log: string[] = [];
+    type A = { id: number; faction: string; groupId?: number; alive(): boolean; retire?(c: null): void; update(): void };
+    const mk = (id: number, groupId: number): A => ({
+      id,
+      faction: id === 1 ? 'player' : 'enemy',
+      groupId,
+      alive: () => true,
+      retire: () => void log.push(`retire ${id}`),
+      update: () => void log.push(`step ${id}`), // a sim step would call this
+    });
+    const host: { actors: A[] } = { actors: [mk(1, 0), mk(500, 50), mk(501, 50), mk(101, 1)] };
+    replaceGroups(host, new Set([500, 501]), new Set([50]), [], null, {
+      release: (id) => void log.push(`release ${id}`),
+      emitDisengage: () => void log.push('disengage'),
+      spawnFresh: () => {
+        log.push(`spawn (roster ${host.actors.map((a) => a.id).join(',')})`);
+        host.actors.push(mk(500, 50), mk(501, 50));
+      },
+    });
+    expect(log).toEqual(['retire 500', 'retire 501', 'release 500', 'release 501', 'spawn (roster 1,101)']);
+    expect(log.some((l) => l.startsWith('step'))).toBe(false);
+    expect(host.actors.map((a) => a.id)).toEqual([1, 101, 500, 501]);
+  });
+});

@@ -1,0 +1,424 @@
+// The run save (user: "Reloading the site should start you back at the last checkpoint with the latest timer"). Owned by
+// the captain. Pure: no DOM, no three; the game passes `localStorage` (or nothing) as the storage.
+//
+// One save per level and seed (`river-ninja.run.<level>.<seed>`), written by ONE tab at a time (RunStore: the Web Locks
+// API picks the writer; other tabs play but never save). It holds everything a resume needs: the last village
+// shrine reached (and its validated resume pose), the run clock, kills (+ the spawn ids already counted), deaths, the
+// bosses beaten, the bells rung and abilities granted, the spawn ids that stay dead and the spent pickups.
+//   - practice starts (?at=…) never read or write it (RunStore with practice = true is inert);
+//   - a victory clears it, and so does "New run" (?newrun or the pause-screen button);
+//   - escorts of a boss that is NOT beaten are never persisted as dead (Mechanics Lead amendment): the whole group comes
+//     back fresh on every resume until the boss falls, then the whole group stays dead for good.
+import type { AbilityId, BossId, Level } from '../core/contract';
+import { ABILITY_ORDER, BOSS_ORDER } from '../core/contract';
+
+export const SAVE_VERSION = 1;
+export const SAVE_PREFIX = 'river-ninja.run';
+
+export interface BeatenFort {
+  fortId: number;
+  boss?: BossId;
+}
+
+export interface SavedPose {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export interface RunSave {
+  v: typeof SAVE_VERSION;
+  level: string;
+  seed: number;
+  /** Checkpoint.id of the last shrine reached (the resume point), or null: resume at the run's spawn. */
+  shrine: number | null;
+  /** Every shrine reached so far (each is reached and announced once). */
+  shrines: number[];
+  /** The validated resume pose at the time of the save (re-validated on load; the shrine's own position is the fallback). */
+  pose: SavedPose | null;
+  /** Run clock (simulation seconds). */
+  time: number;
+  kills: number;
+  deaths: number;
+  /** Bosses beaten in BOSS_ORDER (RunTracker's count). */
+  bosses: number;
+  beaten: BeatenFort[];
+  /** Fort ids whose shrine bell has been rung. */
+  rung: number[];
+  abilities: AbilityId[];
+  /** Spawn ids that stay dead (ordinary enemies; never the escort of an unbeaten boss). */
+  killed: number[];
+  /** Spawn ids already counted as kills (each counts at most once, so a respawned escort adds nothing). */
+  counted: number[];
+  /** Spent pickup ids. */
+  spent: number[];
+  savedAt: number;
+  /** Monotonic revision of the stored record (stamped by RunStore: each write is the stored rev + 1). */
+  rev?: number;
+}
+
+/** Which designed level a page loads. THE JOURNEY is the default (launch day, the user: "Launch the journey as far as
+ *  it is ready"); `?level=ascent` keeps the previous single-valley ascent reachable. Any other `?level=…` (a stale link,
+ *  `?level=journey` from the preview days) loads the journey. */
+export function levelOf(q: URLSearchParams): 'journey' | 'ascent' {
+  return q.get('level') === 'ascent' ? 'ascent' : 'journey';
+}
+
+/** Which level (and seed) a page loads, mirroring chooseLevel (the journey; ?level=ascent the ascent; ?test the
+ *  greybox): the save key — a journey run never resumes into an ascent save, nor the reverse. */
+export function levelKey(q: URLSearchParams): { level: string; seed: number } {
+  if (q.has('test')) return { level: 'test', seed: 0 };
+  const seed = Math.floor(Number(q.get('seed') ?? 1));
+  return { level: levelOf(q), seed: Number.isFinite(seed) && seed > 0 ? seed : 1 };
+}
+
+export const saveKey = (k: { level: string; seed: number }): string => `${SAVE_PREFIX}.${k.level}.${k.seed}`;
+
+/** A practice start never touches the save: any `?at=` (valid or not) or `?skip=` marks the page as practice. */
+export const isPractice = (q: URLSearchParams): boolean => q.has('at') || q.has('skip') || q.has('bosshp');
+
+export interface SaveStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+const nums = (v: unknown): number[] | null => (Array.isArray(v) && v.every((n) => typeof n === 'number' && Number.isFinite(n)) ? (v as number[]) : null);
+const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/** Parse and validate a stored save; null when absent, corrupt, from another version, or for another level / seed. */
+export function parseSave(raw: string | null, key: { level: string; seed: number }): RunSave | null {
+  if (!raw) return null;
+  let o: Record<string, unknown>;
+  try {
+    o = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (!o || typeof o !== 'object' || o.v !== SAVE_VERSION || o.level !== key.level || o.seed !== key.seed) return null;
+  if (!fin(o.time) || !fin(o.kills) || !fin(o.deaths) || !fin(o.bosses)) return null;
+  const shrines = nums(o.shrines);
+  const rung = nums(o.rung);
+  const killed = nums(o.killed);
+  const counted = nums(o.counted);
+  const spent = nums(o.spent);
+  if (!shrines || !rung || !killed || !counted || !spent) return null;
+  if (o.shrine !== null && !fin(o.shrine)) return null;
+  if (!Array.isArray(o.beaten) || !o.beaten.every((b) => b && typeof b === 'object' && fin((b as BeatenFort).fortId))) return null;
+  if (!Array.isArray(o.abilities)) return null;
+  const abilities = (o.abilities as unknown[]).filter((a): a is AbilityId => (ABILITY_ORDER as readonly unknown[]).includes(a));
+  // consistency: the boss count is what the beaten forts prove (RunTracker's rule: the leading bosses of BOSS_ORDER, in
+  // order), whatever the stored number says; only beaten forts can have a rung bell
+  const beaten = (o.beaten as BeatenFort[]).map((b) => (b.boss ? { fortId: b.fortId, boss: b.boss } : { fortId: b.fortId }));
+  const beatenBosses = new Set(beaten.map((b) => b.boss).filter(Boolean));
+  let bosses = 0;
+  while (bosses < BOSS_ORDER.length && beatenBosses.has(BOSS_ORDER[bosses])) bosses++;
+  const beatenForts = new Set(beaten.map((b) => b.fortId));
+  const p = o.pose as SavedPose | null;
+  const pose = p && typeof p === 'object' && fin(p.x) && fin(p.y) && fin(p.z) && fin(p.yaw) ? { x: p.x, y: p.y, z: p.z, yaw: p.yaw } : null;
+  return {
+    v: SAVE_VERSION,
+    level: key.level,
+    seed: key.seed,
+    shrine: o.shrine as number | null,
+    shrines,
+    pose,
+    time: Math.max(0, o.time),
+    kills: Math.max(0, o.kills), // a score total (streak weights may make it fractional)
+    deaths: Math.max(0, Math.floor(o.deaths)),
+    bosses,
+    beaten,
+    rung: rung.filter((id) => beatenForts.has(id)),
+    abilities,
+    killed,
+    counted,
+    spent,
+    savedAt: fin(o.savedAt) ? o.savedAt : 0,
+    rev: fin(o.rev) ? o.rev : 0,
+  };
+}
+
+export const serializeSave = (s: RunSave): string => JSON.stringify(s);
+
+/** The part of the Web Locks API the store uses (`navigator.locks`). */
+export interface LockManagerLike {
+  request(name: string, options: { ifAvailable: true }, callback: (lock: unknown) => Promise<void> | void): Promise<unknown>;
+}
+
+export type StoreRole = 'practice' | 'pending' | 'writer' | 'reader' | 'gone';
+/** Why a page is read-only: another tab holds the lock, or this browser cannot give the guarantee (no Web Locks, or the
+ *  lock manager failed). */
+export type ReaderReason = 'other-tab' | 'unsupported';
+
+/**
+ * The run save for one level + seed, with ONE writer at a time (no cross-tab merging: localStorage has no
+ * compare-and-set).
+ *
+ * - Every page READS the single key at boot (load; synchronous, so the level can be built from it).
+ * - acquire() (once per document): `navigator.locks.request(<saveKey>, { ifAvailable: true })`, held until release()
+ *   on pagehide. The holder is THE writer: it saves and clears (victory, New run, ?newrun). A tab that does not get the
+ *   lock plays but never writes (`reader`). Closing the writer frees the lock; the next page opened becomes the writer
+ *   and loads the latest save.
+ * - If the save changed between this page's boot read and getting the lock (the previous writer's last flush), the
+ *   lock is handed straight back and `onConflict` fires (the game reloads before the run starts): never written over.
+ * - release() (pagehide) ends this document's store for good (`gone`): no more writes, and a lock grant that arrives
+ *   after it is handed straight back and ignored. A document restored from the bfcache is never resumed: the game
+ *   reloads it, and the fresh page reads the key and asks for the lock like any new page.
+ * - FAIL CLOSED: no navigator.locks, or any lock failure (a synchronous throw, a rejection — also AFTER a grant, e.g. a
+ *   revoked lock): the page still loads the save (resume works) but is read-only (`reader`, reason 'unsupported'); a
+ *   writer is demoted at once; every route to read-only calls `onReader` once.
+ * - Practice: inert. Writes are deduped (an identical snapshot is not rewritten), never throttled by time; ordering is
+ *   the record's monotonic `rev`, never the wall clock; storage / lock failures never throw. Keys other than this
+ *   level + seed's are never touched.
+ */
+export class RunStore {
+  role: StoreRole;
+  private lastBody: string | null = null;
+  private closed = false;
+  private requested = false;
+  /** What load() read at boot (serialized), to detect a write between the boot read and the lock. */
+  private bootPick: string | null = null;
+  /** ?newrun / New run asked for before the lock was granted: done when it is. */
+  private newRunPending = false;
+  private releaseLock: (() => void) | null = null;
+  /** This page became read-only (once): another tab is the writer, or this browser cannot guarantee one writer. */
+  onReader: ((reason: ReaderReason) => void) | null = null;
+  readerReason: ReaderReason | null = null;
+  /** The save changed between this page's boot read and getting the lock. */
+  onConflict: (() => void) | null = null;
+
+  constructor(
+    private readonly storage: SaveStorage | null,
+    readonly key: { level: string; seed: number },
+    readonly practice: boolean,
+    private readonly locks: LockManagerLike | null = null,
+  ) {
+    this.role = practice || !storage ? 'practice' : 'pending'; // pending: read-only until the lock says otherwise
+  }
+
+  get name(): string {
+    return saveKey(this.key);
+  }
+
+  /** May this tab write right now? */
+  get active(): boolean {
+    return this.role === 'writer' && !this.closed;
+  }
+
+  private get(): string | null {
+    try {
+      return this.storage!.getItem(this.name);
+    } catch {
+      return null; // storage blocked
+    }
+  }
+
+  private set(v: string): boolean {
+    try {
+      this.storage!.setItem(this.name, v);
+      return true;
+    } catch {
+      return false; // quota / blocked: the run goes on unsaved
+    }
+  }
+
+  private wipe(): void {
+    try {
+      this.storage!.removeItem(this.name);
+    } catch {
+      /* blocked */
+    }
+    this.lastBody = null;
+    this.bootPick = null;
+  }
+
+  /** Read the save (any role but practice). Call once at boot, before building the level. */
+  load(): RunSave | null {
+    if (this.role === 'practice') return null;
+    const s = parseSave(this.get(), this.key);
+    this.bootPick = s ? serializeSave(s) : null;
+    return s;
+  }
+
+  /** The one route to read-only (from `pending`, or a `writer` whose lock was revoked): records why, stops writing at
+   *  once and calls onReader once. */
+  private toReader(reason: ReaderReason): void {
+    if (this.role !== 'pending' && this.role !== 'writer') return;
+    this.releaseLock = null; // (a revoked lock is already gone)
+    this.role = 'reader';
+    this.readerReason = reason;
+    try {
+      this.onReader?.(reason);
+    } catch {
+      /* a notice failing must not leave the store half-switched */
+    }
+  }
+
+  /** Ask for the writer lock, once per document. Resolves with the role; never rejects. */
+  acquire(): Promise<StoreRole> {
+    if (this.role !== 'pending' || this.requested) return Promise.resolve(this.role);
+    this.requested = true;
+    if (!this.locks) {
+      this.toReader('unsupported'); // no Web Locks: resume, but never write (fail closed)
+      return Promise.resolve(this.role);
+    }
+    return new Promise<StoreRole>((resolve) => {
+      const failed = () => {
+        // any lock failure — before a grant, or a granted lock revoked / aborted later (the request rejects): read-only now,
+        // with the notice; a writer is demoted the same way and never writes again
+        this.toReader('unsupported');
+        resolve(this.role);
+      };
+      let req: Promise<unknown>;
+      try {
+        req = this.locks!.request(this.name, { ifAvailable: true }, (lock) => {
+          // a grant after release() (pagehide) belongs to a document that is going away: hand it back, take nothing
+          if (this.role !== 'pending') {
+            resolve(this.role);
+            return;
+          }
+          if (!lock) {
+            this.toReader('other-tab');
+            resolve(this.role);
+            return;
+          }
+          if (this.newRunPending) {
+            this.newRunPending = false;
+            this.wipe();
+          } else {
+            const now = parseSave(this.get(), this.key);
+            if ((now ? serializeSave(now) : null) !== this.bootPick) {
+              // the previous writer flushed after this page read the save: never overwrite it
+              this.role = 'reader';
+              this.readerReason = 'other-tab';
+              resolve(this.role);
+              this.onConflict?.();
+              return; // the lock goes straight back (for the reloaded page)
+            }
+          }
+          this.role = 'writer';
+          resolve(this.role);
+          // hold the lock until release() (pagehide) or the page goes away
+          return new Promise<void>((done) => (this.releaseLock = done));
+        });
+      } catch {
+        failed(); // a synchronous throw from request()
+        return;
+      }
+      Promise.resolve(req).catch(failed); // an asynchronous rejection
+    });
+  }
+
+  /** pagehide, after the final flush: let go of the lock and end this document's store (no writes, no late grants). */
+  release(): void {
+    this.releaseLock?.();
+    this.releaseLock = null;
+    if (this.role !== 'practice') this.role = 'gone';
+  }
+
+  /** Write `s` as the writer. Returns whether it was written (false: not the writer, closed, unchanged, or refused). */
+  write(s: RunSave): boolean {
+    if (!this.active) return false;
+    const body = serializeSave({ ...s, savedAt: 0, rev: 0 });
+    if (body === this.lastBody) return false;
+    const stored = parseSave(this.get(), this.key);
+    const raw = serializeSave({ ...s, savedAt: Date.now(), rev: (stored?.rev ?? 0) + 1 });
+    if (!this.set(raw)) return false;
+    this.lastBody = body;
+    return true;
+  }
+
+  /** New run / ?newrun: an unconditional fresh start in the writer (asked before the lock: done once it is granted; a
+   *  reader cannot clear). `close` (default) also stops writing (New run right before the reload, whose pagehide must not
+   *  write the old run back); ?newrun keeps saving the new run. Returns whether the save was (or will be) cleared. */
+  clear(close = true): boolean {
+    let cleared = false;
+    if (this.active) {
+      this.wipe();
+      cleared = true;
+    } else if (this.role === 'pending') {
+      this.newRunPending = true;
+      cleared = true;
+    }
+    if (close) this.closed = true;
+    return cleared;
+  }
+
+  /** Victory: the writer clears the save; any other tab writes nothing. Always stops writing. */
+  finish(): boolean {
+    const cleared = this.active;
+    if (cleared) this.wipe();
+    this.closed = true;
+    return cleared;
+  }
+}
+
+/** Minimal window surface for the page lifecycle (tests pass a fake). */
+export interface PageLifecycle {
+  addEventListener(type: 'pagehide' | 'pageshow', fn: (e: { persisted?: boolean }) => void): void;
+}
+
+/**
+ * The page-lifecycle rule for the save: on `pagehide` the final flush, then release() (the document's store is done); a
+ * document restored from the bfcache (`pageshow` with persisted) is never resumed: reload() at once, so the fresh page
+ * reads the save and asks for the lock like any new page (its old callbacks die with it).
+ */
+export function bindPageLifecycle(win: PageLifecycle, store: RunStore, flush: () => void, reload: () => void): void {
+  win.addEventListener('pageshow', (e) => {
+    if (e.persisted) reload();
+  });
+  win.addEventListener('pagehide', () => {
+    flush();
+    store.release();
+  });
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Fort groups: the boss and everyone tied to it (guards, phantoms, seated henchmen) by EnemySpawn.fortId or the boss's
+// groupId. Runtime reinforcements carry the boss's groupId too (the game matches them by that).
+
+export interface FortGroup {
+  fortId: number;
+  bossSpawnId: number;
+  /** The boss spawn's groupId (null when the level has no spawn for the boss, e.g. a practice start skipped it). */
+  groupId: number | null;
+  ids: Set<number>;
+}
+
+export function fortGroups(level: Pick<Level, 'forts' | 'spawns'>, spawns = level.spawns.enemies): FortGroup[] {
+  return level.forts.map((f) => {
+    const boss = spawns.find((s) => s.id === f.bossSpawnId);
+    const gid = boss ? boss.groupId : null;
+    const ids = new Set(spawns.filter((s) => s.id === f.bossSpawnId || s.fortId === f.id || (gid !== null && s.groupId === gid)).map((s) => s.id));
+    return { fortId: f.id, bossSpawnId: f.bossSpawnId, groupId: gid, ids };
+  });
+}
+
+/** The killed spawn ids worth persisting: never a member of an unbeaten fort's group (they come back fresh). */
+export function persistableKilled(killed: Iterable<number>, groups: readonly FortGroup[], beatenFortIds: ReadonlySet<number>): number[] {
+  const pending = new Set<number>();
+  for (const g of groups) if (!beatenFortIds.has(g.fortId)) for (const id of g.ids) pending.add(id);
+  const out: number[] = [];
+  for (const id of killed) if (!pending.has(id)) out.push(id);
+  return out.sort((a, b) => a - b);
+}
+
+/**
+ * Apply a save to the level BEFORE the player, enemies, GateController and renderers exist (like applyDebugStart): drop
+ * the spawns that stay dead (killed ids, and the WHOLE group of every beaten fort), open beaten forts' exit seals, and
+ * remove spent pickups. Returns the ids removed.
+ */
+export function applySaveToLevel(level: Level, save: Pick<RunSave, 'beaten' | 'killed' | 'spent'>): number[] {
+  const beaten = new Set(save.beaten.map((b) => b.fortId));
+  const dead = new Set(save.killed);
+  for (const g of fortGroups(level)) if (beaten.has(g.fortId)) for (const id of g.ids) dead.add(id);
+  for (const f of level.forts) if (beaten.has(f.id)) f.seal = undefined;
+  const removed = level.spawns.enemies.filter((e) => dead.has(e.id)).map((e) => e.id);
+  level.spawns.enemies = level.spawns.enemies.filter((e) => !dead.has(e.id));
+  if (level.pickups && save.spent.length) {
+    const spent = new Set(save.spent);
+    level.pickups = level.pickups.filter((p) => !spent.has(p.id));
+  }
+  return removed;
+}

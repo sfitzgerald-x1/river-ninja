@@ -57,4 +57,3 @@ export function decorBlocking(level: Level, a: Vec3, b: Vec3, margin: number, sk
   }
   return null;
 }
-

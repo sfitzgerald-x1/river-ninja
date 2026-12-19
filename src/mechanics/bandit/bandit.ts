@@ -11,21 +11,23 @@
 // hit no longer stops the swing (it trades; view().telegraphCommitted); a heavy hit or a push always staggers it; knockback (the sprint attack's push) carries it, never into a hazard or off a drop;
 // the slide attack's leg cut (HitKind 'legSweep') KNOCKS IT DOWN (shared KNOCKDOWN). No shurikens, no ring, no climbing.
 // It senses only through shared/perception and acts only on PERCEIVED positions; it hits only through deliverHit.
-import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
+import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { angleDiff, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
+import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
+import { GroundPlanner, isPartial, PENDING } from './groundPath';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrownHit } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
-import { BANDIT, KNOCKDOWN, MOVE, NINJA } from '../shared/tuning';
-import { ANIM_GET_UP, ANIM_KNOCKDOWN, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
+import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
+import { bodyNearby, memberAtRest } from '../shared/rest';
+import { ANIM_GET_UP, ANIM_KNOCKDOWN, admitId, clearContact, duplicateFound, KING_OF_SQUAD, searchSpot, type SquadKing, purgeStale, releaseId, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint } from './common';
 
 export const R = BODY_SIZE.ninja.radius;
 /** A mid-vault retarget's alternate touchdown lies within this (m, horizontal) / VAULT_ALT_DY (m) of the original. */
@@ -40,12 +42,27 @@ const CHEST = 1.15;
 
 /** Bandit behaviour timings / distances not in the shared table. */
 /** Ambush groups (by squad) that have sprung: once per group. */
-const sprungGroups = new WeakSet<object>();
+/** The finisher HitKind and the victim's 'finished' anim (contract additions pending: typed through casts until then). */
+const FINISHER_KIND = 'finisher';
+const FINISHED_ANIM = 'finished' as AnimState;
+/** A sprung ambush, per squad: the GENERATION that sprang (the member objects), so a late clean-up of an old instance
+ *  never clears a fresh group's mark (K-RESUME.1). */
+const sprungGroups = new WeakMap<object, Set<object>>();
+/** A re-armed ambush (the player died): its trigger springs only after the player has been OUTSIDE it once — a resume
+ *  pose inside the trigger is not an entry (K-RESUME.1). */
+const needExitGroups = new WeakSet<object>();
+/** Clear the group's ambush mark — only if `who` belongs to the generation that sprang it. */
+function clearSprung(sq: object, who: object): boolean {
+  if (!sprungGroups.get(sq)?.has(who)) return false;
+  sprungGroups.delete(sq);
+  return true;
+}
 
 export const BANDIT_AI = {
   // --- the AMBUSH (K8) ---
   ambushFound: 2, // m (XZ): the player this close to a hidden ambusher has FOUND it (it stays passive: the opening)
   ambushFoundKeep: 3, // m (XZ): …while he stays this close
+  sleepTriggerReach: 55, // m (K-SLEEP): an ambusher whose trigger reaches farther than this from its hide never sleeps
   ambushBand: 3, // m: the vertical band of the trigger and of discovery (a route above or below springs nothing)
   ambushRise: 0.6, // s: the tell — it rises out of the bamboo (rustle, 'standUp') before it moves
   ambushNoStrike: 0.8, // s after the spring before its first strike may land
@@ -137,6 +154,17 @@ const windupsOf = (sq: Squad): Set<number> => {
   return s;
 };
 
+/** Scratch points for the chasing henchman's line-of-sight probe (read synchronously by the physics query: reused, no
+ *  allocation per step). */
+const LOS_A: Vec3 = { x: 0, y: 0, z: 0 };
+const LOS_B: Vec3 = { x: 0, y: 0, z: 0 };
+const setV = (v: Vec3, x: number, y: number, z: number): Vec3 => {
+  v.x = x;
+  v.y = y;
+  v.z = z;
+  return v;
+};
+
 export class BanditActor implements EnemyActor {
   readonly id: number;
   readonly kind = 'ninja' as const;
@@ -163,6 +191,8 @@ export class BanditActor implements EnemyActor {
   private wish = { x: 0, z: 0 };
   private jumpWish = false;
   private pushing = false;
+  /** Sliding off an un-standable top (a trunk / ward): the shared helper chose a safe exit; its own guards stand aside. */
+  private topExit = false;
 
   // perception
   private aware: Awareness = 'unaware';
@@ -179,6 +209,9 @@ export class BanditActor implements EnemyActor {
   private seatedSusp = 0;
   private arrived = false;
   private searchT = 0;
+  /** OPEN CAMP: the search round a lost player's last known position (its King still engaged). */
+  private searchGoal: Vec3 | null = null;
+  private searchUntil = -Infinity;
   private lookT = 0;
   private lookBase = 0;
   private lookSide: 1 | -1 = 1;
@@ -300,7 +333,7 @@ export class BanditActor implements EnemyActor {
     return (this.action === 'standUp' && this.actionT < BANDIT.sitStandUp / 2) || (this.action === 'getUp' && this.actionT < KNOCKDOWN.getUp / 2);
   }
   alive(): boolean {
-    return !this.dead;
+    return !this.dead && !this.retired;
   }
   hp(): number {
     return this.health.hp;
@@ -405,7 +438,8 @@ export class BanditActor implements EnemyActor {
   }
 
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
-    if (this.dead) return;
+    if (!this.admit(ctx) || this.dead) return;
+    if (!ctx.player || !ctx.player.alive()) return; // K-RESUME: a dead player is nobody's quarry
     if (this.lurking && reason !== 'hit') return; // lying in wait: deaf to shouts and stirs
     if (reason === 'group') {
       // a squad-mate's shout: the shouter shared its observation (with its ORIGINAL time) on the squad first — take that,
@@ -448,14 +482,39 @@ export class BanditActor implements EnemyActor {
 
   // ---------------------------------------------------------------- hits: flinch, with immunity and commitment
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
-    if (this.dead) return NO_HIT;
+    if (!this.admit(ctx) || this.dead) return NO_HIT;
     // in the air over the palisade: not there yet — attacks pass through silently (no deflect, no impact)
     if (this.action === 'vault') return EVADED;
     // standing down after its King's latched reset (K8a.6): a thrown hit from that player outside the arena is cut like
     // one at the King — no damage, no alert (shared delivery emits `deflect`); attacks from inside are never refused
     if (isThrownHit(hit) && ctx.player && hit.attackerId === ctx.player.id && this.ignorePlayer?.(ctx.player.pos)) return { applied: false, damage: 0, killed: false };
+    // K-FINISH — THE RECEIVER RULE (every class): a 'finisher' is LETHAL only from the LIVING PLAYER while this bandit
+    // is finishable ON THIS TICK by its own published flag, or with the streak's tier-3 marker on a wounded bandit not
+    // lying in wait, rising or dead. Any other finisher lands as an ORDINARY light hit (a non-heavy 'swipe') with its own
+    // stated damage, through the normal path below — never `executed`.
+    if ((hit.kind as string) === FINISHER_KIND && !this.finisherLethal(hit, ctx)) hit = { ...hit, kind: 'swipe', heavy: false };
+    if ((hit.kind as string) === FINISHER_KIND) {
+      const r = this.health.damage(Math.max(hit.damage, this.health.hp));
+      this.mine()?.noteHurt(ctx.time);
+      this.die(false, { ...hit, knockback: { x: 0, y: 0, z: 0 } });
+      const own = this.mine();
+      if (own) {
+        own.release(this.id); // its tokens, on this very tick
+        windupsOf(own).delete(this.id);
+      }
+      this.vel = { x: 0, y: 0, z: 0 };
+      this.pushing = false;
+      this.finishedHold = REWARD.finisher.duration;
+      const by = ctx.actors.find((a) => a.id === hit.attackerId);
+      if (by) this.yaw = this.wantYaw = yawToward(this.pos, by.pos);
+      this.updateAnim(0); // the 'finished' pose from this very tick
+      return { applied: true, damage: r.damage, killed: true, executed: true };
+    }
+    // K-RESUME.1: the player lies dead — a late hit (a shuriken already in flight) deals its damage and nothing else:
+    // no spring, no alert, no reaction
+    const playerDead = !ctx.player || !ctx.player.alive();
     // struck in its hiding place (a silent assassination is not a strike): the whole group springs
-    if (this.lurking && hit.kind !== 'assassination') {
+    if (this.lurking && hit.kind !== 'assassination' && !playerDead) {
       this.found = false;
       this.springGroup(ctx, this);
       // its group already sprang (it was found and stayed passive): it springs on its own — no second `ambush` event,
@@ -466,11 +525,12 @@ export class BanditActor implements EnemyActor {
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     const p = ctx.player;
     const fromPlayer = !!p && p.id === hit.attackerId;
-    if (fromPlayer && r.damage > 0) this.squad?.noteHurt(ctx.time);
+    if (fromPlayer && r.damage > 0 && !playerDead) this.squad?.noteHurt(ctx.time);
     if (r.killed) {
       this.die(silent, silent ? null : hit);
       return { applied: true, damage: r.damage, killed: true };
     }
+    if (playerDead) return { applied: true, damage: r.damage, killed: false };
     const seenAttacker = fromPlayer && p!.alive() && distXZ(p!.pos, this.pos) <= BANDIT_AI.hitRevealRange;
     this.becomeAlert(ctx, 'hit', seenAttacker ? p!.pos : { x: hit.pos.x, y: this.pos.y, z: hit.pos.z });
     this.seated = false;
@@ -503,7 +563,7 @@ export class BanditActor implements EnemyActor {
 
   private die(silent: boolean, hit: HitInfo | null): void {
     this.abortSwing(true);
-    this.squad?.cancelSlash(this.id);
+    this.mine()?.cancelSlash(this.id);
     this.endAction();
     this.dead = true;
     this.assassinated = silent;
@@ -652,6 +712,10 @@ export class BanditActor implements EnemyActor {
     }
     const p = ctx.player;
     if (!p || !p.alive() || !this.ambush) return;
+    // the trigger's occupancy is sampled FIRST, whatever else this lurker does this tick (K-RESUME.2): after a re-arm,
+    // every tick the player spends outside the trigger counts as the exit an entry needs
+    const inside = distXZ(p.pos, this.ambush.at) <= this.ambush.radius && Math.abs(p.pos.y - this.ambush.at.y) <= BANDIT_AI.ambushBand;
+    if (!inside && this.squad) needExitGroups.delete(this.squad);
     this.updateFound(p.pos);
     if (this.found) return;
     // its group already sprang (it was found meanwhile, or it lay elsewhere): it joins now
@@ -659,7 +723,9 @@ export class BanditActor implements EnemyActor {
       this.spring(ctx, ctx.time);
       return;
     }
-    if (distXZ(p.pos, this.ambush.at) <= this.ambush.radius && Math.abs(p.pos.y - this.ambush.at.y) <= BANDIT_AI.ambushBand) this.springGroup(ctx);
+    // re-armed after the player's death: an entry counts only once he has been outside the trigger
+    if (this.squad && needExitGroups.has(this.squad)) return;
+    if (inside) this.springGroup(ctx);
   }
   /** Discovery with its hysteresis (found within ambushFound; kept while the player stays within ambushFoundKeep). */
   updateFound(pp: Vec3): void {
@@ -685,10 +751,11 @@ export class BanditActor implements EnemyActor {
    * before ambushNoStrike after it.
    */
   springGroup(ctx: SimContext, struck: BanditActor | null = null): void {
-    if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
+    if (!this.admit(ctx) || !this.squad) return;
     if (sprungGroups.has(this.squad)) return;
-    sprungGroups.add(this.squad);
-    const members = ctx.actors.filter((a): a is BanditActor => a instanceof BanditActor && a.groupId === this.groupId && !!a.ambush && !a.dead);
+    // only ADMITTED members spring (a same-id duplicate added this step is inert: it never rises, never emits)
+    const members = ctx.actors.filter((a): a is BanditActor => a instanceof BanditActor && a.groupId === this.groupId && !!a.ambush && !a.dead && a.admit(ctx));
+    sprungGroups.set(this.squad, new Set<object>([this, ...members]));
     const c = { x: 0, y: 0, z: 0 };
     for (const m of members) {
       c.x += m.ambushHome.x / members.length;
@@ -752,9 +819,9 @@ export class BanditActor implements EnemyActor {
     if (this.dead) return;
     this.fleeTo = null;
     this.abortSwing(true);
-    this.squad?.cancelSlash(this.id);
-    this.squad?.release(this.id);
-    this.squad?.members.delete(this.id); // S4: a body that left is no squad member
+    this.mine()?.cancelSlash(this.id);
+    this.mine()?.release(this.id);
+    this.mine()?.members.delete(this.id); // S4: a body that left is no squad member
     this.endAction();
     this.dead = true;
     this.left = true;
@@ -785,11 +852,212 @@ export class BanditActor implements EnemyActor {
   regroup(groupId: number): void {
     if (groupId === this.groupId) return;
     this.abortSwing(true);
-    this.squad?.cancelSlash(this.id);
-    this.squad?.release(this.id);
-    this.squad?.members.delete(this.id);
+    this.mine()?.cancelSlash(this.id);
+    this.mine()?.release(this.id);
+    this.mine()?.members.delete(this.id);
     this.squad = null;
     this.groupId = groupId;
+  }
+  /**
+   * K9.3 / K9.4 ADMISSION (idempotent), at the start of every entry point that can engage, hurt, alert or spring it
+   * (update, receiveHit, notice, springGroup): one owner per id — a later one while the owner is LIVE IN THE SIM is a
+   * duplicate, inert in every build (no damage, no event, no squad, no tell); a predecessor no longer in the sim is
+   * purged (its roster entry, reservation, tokens, wind-up) and replaced silently. Nothing assigns its squad but this.
+   */
+  private admitted = false;
+  /** K-RESUME: retired (the game removes it right after): nothing of this instance runs again. */
+  private retired = false;
+  /** K-RESUME: an ambusher whose sprung group was abandoned by the player's death walks back to its hide and lies in
+   *  wait again on arrival. */
+  private rearm = false;
+  /** K-RESUME: the player was alive on its last update (a death is seen as the transition). */
+  private playerWasAlive = false;
+  /**
+   * K-RESUME — contract `Actor.retire`: the game is about to REMOVE it (its boss's unbeaten group re-spawned on a run
+   * resume). It leaves nothing behind: its swing is dropped, its squad claims (roster entry, token, wind-up, reservation,
+   * the contact stamp it made) and its id are released — only what THIS object holds — and its group's ambush mark is
+   * cleared so a fresh group under the same ids lies in wait again. No bus handler, nothing wrapped on another object.
+   */
+  retire(ctx: SimContext): void {
+    if (this.retired) return;
+    this.abortSwing(true);
+    const own = this.mine();
+    if (own) {
+      own.cancelSlash(this.id);
+      own.release(this.id);
+      own.members.delete(this.id);
+      windupsOf(own).delete(this.id);
+      clearContact(own, this);
+    }
+    if (this.squad) clearSprung(this.squad, this);
+    releaseId(ctx, this);
+    this.retired = true;
+    this.left = true;
+    this.squad = null;
+  }
+  /**
+   * K-RESUME — STAND-DOWN without replacement (the player died; also for bandits outside forts, which the resume does
+   * not re-spawn): aggro dropped, every claim released, back to its post unaware; it KEEPS its damage. An ambusher of a
+   * sprung group walks back to its hide and lies in wait again (the group's mark cleared: the next approach is a normal
+   * ambush). A King's henchman is also stood down by its King (who resets the camp).
+   */
+  private playerDown(ctx: SimContext): void {
+    this.abortSwing(true);
+    this.shoutIn = null;
+    this.lastKnown = null;
+    this.lastKnownTime = -Infinity;
+    this.lastKnownRank = -1;
+    this.stim = null;
+    const own = this.mine();
+    if (own) {
+      own.cancelSlash(this.id);
+      own.release(this.id);
+      windupsOf(own).delete(this.id);
+      own.center = null;
+    }
+    if (this.fleeTo) return; // a fleeing bandit (its King fell) keeps running for the exit
+    // an ambusher of a sprung group — one that rose, or a SURVIVOR still lying in wait (found, never risen) — clears its
+    // own generation's spring mark and re-arms it with the exit requirement (K-RESUME.2)
+    if (this.ambush && own && clearSprung(own, this)) needExitGroups.add(own);
+    if (this.ambush) this.found = false;
+    if (this.ambush && !this.lurking) {
+      this.riseFrames = 0;
+      this.rearm = true;
+      this.seated = false;
+      this.post = { ...this.ambushHome };
+    }
+    this.becomeUnaware(ctx);
+    this.ignoreBodies(ctx);
+  }
+  private neverSleeps = false;
+  /** K-FINISH: seconds left of the 'finished' pose (an executed corpse held in place). */
+  private finishedHold = 0;
+  /**
+   * K-FINISH: may the player's FINISHER execute it now? Fodder while it is OPEN: STAGGERED (NINJA.staggerTime, a heavy
+   * hit), KNOCKED DOWN (KNOCKDOWN.down) or GETTING UP (KNOCKDOWN.getUp). Henchmen too. Never dead, never lying in wait
+   * or rising from an ambush, never in the air over a palisade.
+   */
+  finishable(): boolean {
+    if (this.dead || this.left || this.retired || this.lurking || this.riseFrames > 0) return false;
+    return this.action === 'stagger' || this.action === 'down' || this.action === 'getUp';
+  }
+  /** K-FINISH: at or below REWARD.streak.tier3FinishHpFrac of its health (finishable at streak tier 3, open or not). */
+  wounded(): boolean {
+    if (this.dead || this.left || this.retired || this.lurking || this.riseFrames > 0 || this.action === 'vault') return false;
+    return this.health.hp <= this.health.max * REWARD.streak.tier3FinishHpFrac + 1e-9;
+  }
+  /** K-FINISH: is a 'finisher' hit lethal here (the rule every class shares)? */
+  private finisherLethal(hit: HitInfo, ctx: SimContext): boolean {
+    const pl = ctx.player;
+    if (!pl || !pl.alive() || hit.attackerId !== pl.id) return false;
+    if (this.finishable()) return true;
+    return (hit as { finisherTier3?: boolean }).finisherTier3 === true && this.wounded();
+  }
+  /**
+   * K-SLEEP (Actor.canSleep, the Sim's `activation`, off by default): may the Sim thin or skip this bandit's updates?
+   * True ONLY while that cannot be noticed — a bandit OUTSIDE forts that has been admitted (placed, in its squad), is
+   * 'unaware' and MOTIONLESS (seated, at its post, or lying in wait): no action, no patrol route, no move or turn
+   * requested, no residual speed or push, no flourish / pending shout / stimulus / detection meter, not rising or
+   * re-arming, not returning to its post, on the ground; its squad at rest (no token held, no ambush sprung, every living
+   * mate unaware, no unseen body of its group lying fresh); never a King's henchman, never a post inside a fort, never an
+   * ambusher whose trigger reaches beyond sleepTriggerReach of its hide (the player inside its trigger is then always
+   * within the Sim's full-rate radius). A body sleeps only once it has expired. Field reads and a walk over its own small
+   * squad; allocates nothing. Every event that wakes it (a hit, a shout, a notice) changes these fields directly, so the
+   * next evaluation sees it without an update.
+   */
+  canSleep(ctx?: SimContext): boolean {
+    if (this.left || this.retired) return true; // inert / gone: nothing of it runs
+    // the shared rule (src/mechanics/shared/rest.ts) needs the step's context: without it, never
+    if (!ctx || this.neverSleeps || !this.squad || KING_OF_SQUAD.has(this.squad)) return false; // where it stands: never
+    if (!this.atRestOwn(ctx) || bodyNearby(ctx, this)) return false;
+    const sq = this.squad;
+    if (sprungGroups.has(sq)) return false;
+    // THE GROUP, class-agnostic and from the CURRENT sim (the same membership body discovery uses): every living member
+    // of its group at rest (memberAtRest: the member's own atRest(), else unaware and motionless); no fresh body of its
+    // group lying unseen. Squad claims of members no longer in the sim are ignored (they are not in ctx.actors).
+    for (const a of ctx.actors) {
+      if (a === this || (a as { groupId?: number }).groupId !== this.groupId) continue;
+      if (a.alive()) {
+        if (!memberAtRest(a)) return false;
+      } else if (hasCorpse(a) && !a.corpseExpired() && !this.bodiesSeen.has(a.id) && !(a as { isGone?: () => boolean }).isGone?.()) return false;
+    }
+    return true;
+  }
+  /**
+   * K-SLEEP.1 — RestingActor.atRest (shared rest.ts): this bandit is doing NOTHING — its own canSleep conditions without
+   * the group check, the body-clearance check and the where-it-stands policy (a post in a fort, a long-reach trigger, a
+   * King's group: those keep IT awake, not a mate), so a squad-mate of any class can ask without recursion.
+   */
+  atRest(): boolean {
+    return this.atRestOwn(null);
+  }
+  private atRestOwn(ctx: SimContext | null): boolean {
+    if (!this.admitted || !this.squad || !this.placed) return false;
+    // a timer whose expiry is visible keeps it awake: the hit flash
+    if (this.health.flash01 > 0) return false;
+    if (this.dead) return this.grounded && this.corpseExpired() && (!ctx || this.staticSupport(ctx));
+    if (this.route !== null || this.aware !== 'unaware' || this.action !== 'none' || !this.grounded) return false;
+    if (this.vel.x !== 0 || this.vel.z !== 0 || this.wish.x !== 0 || this.wish.z !== 0 || this.pushing || Math.abs(angleDiff(this.yaw, this.wantYaw)) > 1e-9) return false;
+    if (this.flourish > 0 || this.shoutIn !== null || this.stim !== null || this.bodyAt !== null || this.meter > 0) return false;
+    if (this.riseFrames > 0 || this.rearm || this.fleeTo || (this.lurking && this.found)) return false;
+    if (!this.lurking && !this.seated && distXZ(this.pos, this.post) > 0.4) return false;
+    return !ctx || this.staticSupport(ctx);
+  }
+  /**
+   * K-SLEEP.1: it stands on STATIC support — terrain, or a solid of the level's own list (never a dynamic solid: a gate
+   * seal, a lift). One ground query when it has settled, cached while it has not moved (the cache key is its feet
+   * position): a guard at its post pays it once.
+   */
+  private supportAt: Vec3 | null = null;
+  private supportStatic = false;
+  private staticSupport(ctx: SimContext): boolean {
+    const p = this.pos;
+    const c = this.supportAt;
+    if (c && c.x === p.x && c.y === p.y && c.z === p.z) return this.supportStatic;
+    const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.05, this.groundOut);
+    this.supportStatic = g.solid === null || ctx.level.solids.includes(g.solid);
+    this.supportAt = { x: p.x, y: p.y, z: p.z };
+    return this.supportStatic;
+  }
+  private readonly groundOut: { y: number; solid: Solid | null } = { y: 0, solid: null };
+  /** Rejected by the admitted owner of its id: inert in every build (dev throws, production logs once). */
+  rejectDuplicate(_ctx: SimContext, _ownerId?: number): void {
+    if (this.left || this.retired || this.admitted) return;
+    this.dead = true;
+    this.left = true;
+    duplicateFound('bandit', this.id, this.groupId);
+  }
+  private admit(ctx: SimContext): boolean {
+    if (this.left || this.retired) return false;
+    if (this.admitted && this.squad) return true;
+    if (!this.admitted && !admitId(ctx, this)) {
+      this.dead = true;
+      this.left = true;
+      duplicateFound('bandit', this.id, this.groupId);
+      return false;
+    }
+    const sq = squadFor(ctx.physics, this.groupId);
+    // K-SLEEP: a post inside a fort's courtyard, or a road ambush whose trigger reaches beyond SLEEP_REACH of its hide,
+    // never sleeps (decided once: posts inside forts and triggers do not move)
+    this.neverSleeps =
+      (ctx.level.forts ?? []).some((f) => boxContains(f.courtyard, this.post)) ||
+      (!!this.ambush && distXZ(this.ambushHome, this.ambush.at) + this.ambush.radius > BANDIT_AI.sleepTriggerReach);
+    purgeStale(sq, ctx.actors);
+    const w = windupsOf(sq);
+    for (const id of [...w]) if (!sq.members.has(id) && id !== this.id) w.delete(id);
+    w.delete(this.id);
+    this.squad = sq;
+    sq.join(this);
+    this.admitted = true;
+    return true;
+  }
+  /** Its squad, for a RELEASE — only while the roster entry under its id is this object (OBJECT-IDENTITY-safe: a late
+   *  clean-up of an old instance strips nothing a fresh same-id one holds). */
+  private mine(): Squad | null {
+    const s = this.squad;
+    if (!s) return null;
+    const m = s.members.get(this.id);
+    return !m || m === this ? s : null;
   }
 
   // ---------------------------------------------------------------- update
@@ -802,9 +1070,8 @@ export class BanditActor implements EnemyActor {
     this.now = ctx.time;
     this.updateCount++;
     // GONE (despawned / fled / vault called off): fully inert — the Sim removes it after this step's actor loop.
-    if (this.left) return;
-    if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
-    this.squad.join(this);
+    if (!this.admit(ctx)) return;
+    this.squad!.join(this);
     this.health.tick(dt);
     this.steer.clearOutputs();
     this.steer.tick(dt);
@@ -812,10 +1079,16 @@ export class BanditActor implements EnemyActor {
     this.jumpWish = false;
     if (this.dead) {
       this.deadTime += dt;
-      if (!this.left) this.integrate(ctx);
+      // K-FINISH: an executed bandit holds the 'finished' pose IN PLACE (an airborne one too: no fall, no drift) for
+      // REWARD.finisher.duration, then drops like any corpse
+      if (this.finishedHold > 0) this.finishedHold = Math.max(0, this.finishedHold - dt);
+      else if (!this.left) this.integrate(ctx);
       this.updateAnim(dt);
       return;
     }
+    const playerAlive = !!ctx.player && ctx.player.alive();
+    if (this.playerWasAlive && !playerAlive) this.playerDown(ctx);
+    this.playerWasAlive = playerAlive;
     this.flourish = Math.max(0, this.flourish - dt);
     this.kdImmune = Math.max(0, this.kdImmune - dt);
     this.flinchImmune = Math.max(0, this.flinchImmune - dt);
@@ -907,12 +1180,20 @@ export class BanditActor implements EnemyActor {
       eyeHeight: this.seated ? 1.0 : BANDIT_AI.eyeHeight,
     });
     this.heard = this.hears(p);
+    // OPEN CAMP (arena 1): while its King is engaged a henchman always knows where a DETECTABLE player is — sight lost
+    // never sends it searching or home (a Phased / invisible player: it searches round his last known position)
+    const tracked = !!this.pursuingKing() && !isPhased(p) && !stealthOf(p).untargetable;
+    if (tracked && this.aware !== 'alert' && !this.lurking && this.action !== 'vault') this.becomeAlert(ctx, 'boss', p.pos);
     if (s.seen) {
       this.seen = true;
       this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * dt);
       this.sinceSeen = 0;
       this.know(p.pos, ctx.time);
       if (this.aware === 'alert') this.squad?.share(p.pos, ctx.time, 3);
+    } else if (tracked) {
+      this.seen = true;
+      this.sinceSeen = 0;
+      this.know(p.pos, ctx.time);
     } else {
       this.sinceSeen += dt;
       if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
@@ -927,7 +1208,7 @@ export class BanditActor implements EnemyActor {
         break;
       case 'alert':
         if (!s.seen && this.heard) this.know(p.pos, ctx.time, BANDIT_KNOW.heard);
-        if (this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime && (this.action === 'none' || this.action === 'recover')) this.becomeSearching(ctx);
+        if (this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime && (this.action === 'none' || this.action === 'recover') && !this.pursuingKing()) this.becomeSearching(ctx);
         break;
       case 'searching':
         if (s.seen) this.becomeAlert(ctx, 'sight', p.pos);
@@ -1111,6 +1392,13 @@ export class BanditActor implements EnemyActor {
       if (this.moveTo(ctx, this.post, BANDIT.walkSpeed, 0.3) === 'moving') return;
     }
     this.wantYaw = this.postYaw;
+    // back in its hide after an abandoned ambush: it lies in wait again
+    if (this.rearm) {
+      this.rearm = false;
+      this.lurking = true;
+      this.found = false;
+      return;
+    }
     // back at a camp post: sit down again
     if (this.rests && Math.abs(angleDiff(this.yaw, this.postYaw)) < 0.2 && Math.hypot(this.vel.x, this.vel.z) < 0.3) this.seated = true;
   }
@@ -1185,6 +1473,17 @@ export class BanditActor implements EnemyActor {
     const t = this.target(ctx);
     if (!t) {
       this.releaseMelee();
+      const king = this.pursuingKing();
+      if (king && this.lastKnown) {
+        // its King's fight goes on: a slow spread round the player's last known position
+        const lk = this.lastKnown;
+        if (!this.searchGoal || ctx.time >= this.searchUntil || distXZ(this.pos, this.searchGoal) <= 0.8 || distXZ(this.searchGoal, lk) > 6.5) {
+          this.searchGoal = searchSpot(ctx, this.rng, lk, this.pos.y, R, H) ?? { ...lk };
+          this.searchUntil = ctx.time + 4;
+        }
+        this.moveTo(ctx, king.campWaypoint(ctx, this.pos, this.searchGoal), NINJA.investigateSpeed, 0.6);
+        return;
+      }
       if (this.lastKnown) this.moveTo(ctx, this.lastKnown, BANDIT.chaseSpeed, 0.8);
       return;
     }
@@ -1197,7 +1496,10 @@ export class BanditActor implements EnemyActor {
     if (dy > BANDIT_AI.overhead) {
       // out of reach above (a roof / crate stack): it waits below, shouting and facing him (no climbing, no throws)
       this.releaseMelee();
-      if (dxz > 2.5) this.moveTo(ctx, tp, BANDIT.chaseSpeed, 2.5);
+      if (dxz > 2.5) {
+        const wp = this.chaseGoal(ctx, tp);
+        this.moveTo(ctx, wp, this.chaseSpeedTo(dxz), wp === tp ? 2.5 : 0.4);
+      }
       this.wantYaw = want;
       return;
     }
@@ -1212,6 +1514,12 @@ export class BanditActor implements EnemyActor {
     }
     if (!spread && this.cooldown <= 0 && this.grounded && dxz <= BANDIT_AI.swingStart && Math.abs(dy) <= BANDIT_AI.swingDy && off <= BANDIT_AI.swingConeDeg && this.startSwing(ctx, tp)) {
       this.resetStuck();
+      return;
+    }
+    // OPEN CAMP ruling 4: the King cannot get at the player — his henchmen hold their ground within the cleaver's range
+    if (this.pursuingKing()?.cannotReach() && dxz <= BANDIT_KING.unreachable.holdRange) {
+      this.releaseMelee();
+      this.wantYaw = want;
       return;
     }
     const sq = this.squad!;
@@ -1235,12 +1543,82 @@ export class BanditActor implements EnemyActor {
     this.detour = null;
     const goal = flank ?? tp;
     if (flank || dxz > stop + 0.15) {
-      const r = this.moveTo(ctx, goal, dxz > 5 ? BANDIT.chaseSpeed : Math.min(BANDIT.chaseSpeed, 4.5), flank ? 0.4 : stop);
+      // a waypoint on the way (his camp's opening, the planner's route) is walked TO, never stopped short of by the
+      // hold distance (the stuck-at-the-opening bug)
+      const wp = this.chaseGoal(ctx, goal);
+      const r = this.moveTo(ctx, wp, dxz > 5 ? this.chaseSpeedTo(dxz) : Math.min(BANDIT.chaseSpeed, 4.5), wp !== goal ? 0.4 : flank ? 0.4 : stop);
       if (r === 'blocked') this.noProgressT += ctx.dt; // a refused path counts double toward the detour
       this.trackProgress(ctx, flank ?? tp, flank ? distXZ(this.pos, flank) : dxz);
       this.trackStall(ctx);
     } else this.resetStuck();
     this.wantYaw = flank && distXZ(this.pos, flank) > 0.6 ? this.wantYaw : want;
+  }
+
+  /** Its group's King, while he is engaged in the open camp (null otherwise, and for a bandit of no King). */
+  private pursuingKing(): SquadKing | null {
+    const k = this.squad ? KING_OF_SQUAD.get(this.squad) : undefined;
+    return k && k.alive() && k.pursuing() ? k : null;
+  }
+  /**
+   * OPEN CAMP: the way to `goal` while its King pursues — through his camp's wall by an open entrance; and when its
+   * straight steering makes no progress for 1.0 s, or a solid stands on the straight line, by the ground planner's route
+   * (groundPath.ts, sized for its own body: the same cell cache as every bandit's), as the King follows his. Else the
+   * goal itself.
+   */
+  private chaseGoal(ctx: SimContext, goal: Vec3): Vec3 {
+    const k = this.pursuingKing();
+    if (!k) return goal;
+    const d = distXZ(this.pos, goal);
+    if (!this.prog || distXZ(this.prog.goal, goal) > 4 || d < this.prog.best - 0.5) this.prog = { goal: { ...goal }, best: d, t: ctx.time };
+    const stuck = ctx.time - this.prog.t >= 1.0;
+    if (d > 6 && (stuck || this.planUntil > ctx.time || !ctx.physics.lineOfSight(setV(LOS_A, this.pos.x, this.pos.y + 0.5, this.pos.z), setV(LOS_B, goal.x, goal.y + 0.5, goal.z)))) {
+      if (stuck) this.planUntil = ctx.time + 3; // follow the route a while once straight steering stalled
+      const wp = this.routeWaypoint(ctx, goal);
+      if (wp) return wp;
+    }
+    return k.campWaypoint(ctx, this.pos, goal);
+  }
+  private prog: { goal: Vec3; best: number; t: number } | null = null;
+  private planUntil = -Infinity;
+  private planner: GroundPlanner | null = null;
+  private plan: { goal: Vec3; path: Vec3[] | null; at: number } | null = null;
+  /** The ground planner's next waypoint toward `goal` (replanned every second or when the goal moved 3 m; no route:
+   *  retried after 2 s), about 4 m ahead; null without a route. */
+  private planGen = 0;
+  private routeWaypoint(ctx: SimContext, goal: Vec3): Vec3 | null {
+    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, R, H, BANDIT_AI.maxDrop);
+    // a gate or seal opened or closed since this route was made: it is void
+    const g = this.planner.sync();
+    if (g !== this.planGen) {
+      this.planGen = g;
+      this.plan = null;
+    }
+    const p0 = this.plan;
+    const wait = p0 && !p0.path ? 2 : 1;
+    if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) {
+      const r = this.planner.path(this.pos, goal, Infinity, ctx.time);
+      // PENDING (the step's sampling budget ran out): keep the old route, ask again next step
+      if (r === PENDING) {
+        if (!p0) this.plan = { goal: { ...goal }, path: null, at: -Infinity };
+      } else this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time };
+    }
+    const path = this.plan?.path;
+    if (!path || !path.length) return null;
+    while (path.length > 1 && distXZ(this.pos, path[0]) < 1.0) path.shift();
+    let k = 0;
+    let acc = distXZ(this.pos, path[0]);
+    while (k < path.length - 1 && acc + distXZ(path[k], path[k + 1]) <= 4) {
+      acc += distXZ(path[k], path[k + 1]);
+      k++;
+    }
+    // a shortcut never aims at a waypoint lower than he may drop (it would steer him straight off a ledge the route
+    // walks down by its steps, where his drop guard holds him at the edge for good)
+    for (; k > 0; k--) if (path[k].y >= this.pos.y - BANDIT_AI.maxDrop && ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 0.5, z: this.pos.z }, { x: path[k].x, y: path[k].y + 0.5, z: path[k].z })) break;
+    return path[k];
+  }
+  /** Chase speed toward a target `d` m away: beyond pursuit.runBeyond, while its King pursues, it RUNS. */
+  private chaseSpeedTo(d: number): number {
+    return this.pursuingKing() && d > BANDIT_KING.pursuit.runBeyond ? BANDIT.pursuitRunSpeed : BANDIT.chaseSpeed;
   }
 
   /** Bandits of its squad currently winding up or striking (not itself). */
@@ -1342,12 +1720,16 @@ export class BanditActor implements EnemyActor {
   /** Squad admission (slot clear of every squad-mate's landing, the wind-up cap, a melee token), then the wind-up. */
   private startSwing(ctx: SimContext, at: Vec3): boolean {
     const sq = this.squad!;
+    // K9.4: nothing of a mate REMOVED from the sim (without retire, and with no same-id successor to purge it) holds a
+    // token, a wind-up, a reservation or a slash echo any more
+    purgeStale(sq, ctx.actors);
     const landAt = ctx.time + SWING.telegraph;
     if (ctx.time < this.rearmAt && !sq.melee.has(this.id)) return false;
     if (ctx.time < this.standUpUntil - 1e-9) return false; // S2: a flinch during the stand-up never shortens it
     if (ctx.time < this.noStrikeUntil - 1e-9) return false; // an ambusher's first strike STARTS ≥ ambushNoStrike after the spring
     const w = windupsOf(sq);
     for (const id of w) if (!sq.members.get(id)?.alive()) w.delete(id);
+    if (BANDIT_KING.henchmen.holdInOpenings && KING_OF_SQUAD.get(sq)?.inOpening()) return false; // K9: his openings are his own
     if (w.size >= BANDIT.maxWindups) return false;
     if (!sq.canSlash(this.id, landAt)) return false;
     if (!sq.requestMelee(this.id)) return false;
@@ -1389,7 +1771,7 @@ export class BanditActor implements EnemyActor {
           // the swing is over: its slot (S1), token and place in the squad's swinging set go back
           // TODO(S5): reserve the swing's whole active interval once Squad.reserveInterval is on main
           this.windupDone();
-          this.squad?.cancelSlash(this.id);
+          this.mine()?.cancelSlash(this.id);
           this.releaseMelee();
           this.rearmAt = ctx.time + BANDIT_AI.rearm;
           this.setAction('recover', SWING.recover);
@@ -1470,8 +1852,8 @@ export class BanditActor implements EnemyActor {
       if (!this.hitOnce.first(t.id)) continue;
       // the squad's contact gate (K2 S2): withheld when a squad-mate's strike reached the player within 0.25 s
       if (t === ctx.player && this.squad) {
-        if (!contactAllowed(this.squad, this.id, ctx.time)) continue;
-        noteContact(this.squad, this.id, ctx.time);
+        if (!contactAllowed(this.squad, this.id, ctx.time, ctx)) continue;
+        noteContact(this.squad, this.id, ctx.time, this);
       }
       deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', damage: SWING.damage, knockback: NINJA.slashKnockback }));
     }
@@ -1497,12 +1879,13 @@ export class BanditActor implements EnemyActor {
     this.actionLen = 0;
   }
   private windupDone(): void {
-    if (this.squad) windupsOf(this.squad).delete(this.id);
+    const own = this.mine();
+    if (own) windupsOf(own).delete(this.id);
   }
   /** Its swing is cut short (hit, death, lost target): the slot, the token and the wind-up count go back. */
   private abortSwing(endIt = false): void {
     if (this.action === 'windup' || this.action === 'active') {
-      this.squad?.cancelSlash(this.id);
+      this.mine()?.cancelSlash(this.id);
       this.windupDone();
       this.rearmAt = this.now + BANDIT_AI.rearm;
       if (endIt) this.endAction();
@@ -1510,7 +1893,7 @@ export class BanditActor implements EnemyActor {
     this.releaseMelee();
   }
   private releaseMelee(): void {
-    this.squad?.releaseMelee(this.id);
+    this.mine()?.releaseMelee(this.id);
   }
   private standUp(time: number): void {
     if (!this.seated) return;
@@ -1540,7 +1923,7 @@ export class BanditActor implements EnemyActor {
         this.vel.z *= ns / sp;
       }
       if (ns <= 0.5) this.pushing = false;
-    } else {
+    } else if (!this.topExit) {
       const wx = rooted ? 0 : this.wish.x;
       const wz = rooted ? 0 : this.wish.z;
       const rate = (this.grounded ? NINJA.accel : NINJA.accel * 0.4) * dt;
@@ -1556,14 +1939,14 @@ export class BanditActor implements EnemyActor {
       }
       if (!rooted && this.jumpWish && this.grounded && this.vel.y <= 0) this.vel.y = NINJA.jumpSpeed;
     }
-    if (!this.dead) {
+    if (!this.dead && !this.topExit) {
       // crowding: the separation push moves the body through physics — its RESOLVED pose must be safe too (B1)
       const before = { ...this.pos };
       applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
       if ((this.pos.x !== before.x || this.pos.z !== before.z) && !this.safeMove(ctx, before)) this.setPos(before);
     }
     // never a step (voluntary or pushed) into a hazard or off a drop deeper than BANDIT_AI.maxDrop
-    if (this.vel.x !== 0 || this.vel.z !== 0) {
+    if (!this.topExit && (this.vel.x !== 0 || this.vel.z !== 0)) {
       const nx = this.pos.x + this.vel.x * dt;
       const nz = this.pos.z + this.vel.z * dt;
       if (!this.supported(ctx, this.pos, nx, nz) && this.supported(ctx, this.pos, this.pos.x, this.pos.z)) {
@@ -1588,7 +1971,7 @@ export class BanditActor implements EnemyActor {
     // B1: validate where collision LEFT the body — and what it would land on there (a wall can clip one axis and slide it
     // over a hazard): unsafe → back, keep only the vertical component (gravity is never cancelled: an airborne body
     // falls). A body already in such a place is never trapped (safeMove).
-    if (!this.dead && !this.safeMove(ctx, before)) {
+    if (!this.dead && !this.topExit && !this.safeMove(ctx, before)) {
       const hx = this.pos.x - before.x;
       const hz = this.pos.z - before.z;
       const hl = Math.hypot(hx, hz);
@@ -1600,6 +1983,11 @@ export class BanditActor implements EnemyActor {
       this.pushing = false;
       c = ctx.physics.moveAndCollide(body, dt, opts);
     }
+    // NOTREE (shared rule, the blade's and the player's too): a tree trunk's (or a ward's) TOP is no support — a grunt
+    // that comes to rest on one (knocked, shoved, fallen) is not grounded there and slides off by the shared helper's
+    // clear, safe exit; its own footing guards stand aside until it is on real ground again (topExit)
+    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) this.topExit = true;
+    else if (c.grounded) this.topExit = false;
     this.grounded = c.grounded;
     this.walls = c.walls;
     this.steer.observeWalls(this.contacts());
@@ -1653,6 +2041,7 @@ export class BanditActor implements EnemyActor {
   }
 
   private currentAnim(): AnimState {
+    if (this.dead && this.finishedHold > 0) return FINISHED_ANIM;
     if (this.dead) return this.assassinated ? 'assassinated' : 'dead';
     switch (this.action) {
       case 'windup':
@@ -1725,6 +2114,8 @@ export class BanditActor implements EnemyActor {
       ...(this.left ? { presence: 0 } : {}),
       ...(this.action === 'windup' ? { telegraph: 'slash' as const, ...(this.committedSwing() ? { telegraphCommitted: true } : {}) } : {}),
       ...(phase ? { attackPhase: phase } : {}),
+      // K-FINISH (CharacterView.finishable / wounded: contract addition pending, typed through a cast until it lands)
+      ...({ finishable: this.finishable(), wounded: this.wounded() } as object),
     };
   }
 

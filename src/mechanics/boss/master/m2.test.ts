@@ -12,7 +12,7 @@ import { SHOGUN_MASTER as M } from '../../shared/tuning';
 import { fireLeavesPath } from '../../shared/firepath';
 import { MASTER_AI, type ShogunMaster } from './master';
 import { motionStats } from './motion';
-import { at, engage, MASTER_ID, masterSpawn, setup, setupReal, solid, templeHall, zone, type World } from './testkit';
+import { at, engage, pastEngageBeat, MASTER_ID, masterSpawn, setup, setupReal, solid, templeHall, zone, type World, pastPostRoar } from './testkit';
 
 const steps = (s: number) => Math.round(s / FIXED_DT);
 const until = (w: World, pred: () => boolean, max = 6) => {
@@ -98,7 +98,9 @@ describe('M2 motion', () => {
     let leaked = 0;
     // the player strolls a slow figure (as in the motion strip): he circles, so feints happen
     const stroll = (t: number) => ({ ...emptyInput(), move: { x: Math.sin(t * 0.7) * 0.6, y: Math.cos(t * 0.45) * 0.5 }, cameraYaw: 0 });
-    w.run(40, stroll, () => {
+    // (SHOGUN-PRESENCE: at 1.25× the bodies meet 0.11 m sooner, he circles less on this stroll — 123 idle frames in the feint
+    // band per 40 s against 335 at 1.0× — so the fixture runs 80 s to still exercise feints; the rule is unchanged)
+    w.run(80, stroll, () => {
       const v = m.view() as { feint?: boolean; telegraph?: string; telegraphCommitted?: boolean };
       if (v.feint) {
         if (!inFeint) feints.push(w.sim.time);
@@ -107,14 +109,16 @@ describe('M2 motion', () => {
       }
       inFeint = !!v.feint;
     });
-    console.log(`[m2] feints in 40 s: ${feints.length} at ${feints.map((t) => t.toFixed(1)).join(', ')}; leaked cues ${leaked}`);
+    console.log(`[m2] feints in 80 s: ${feints.length} at ${feints.map((t) => t.toFixed(1)).join(', ')}; leaked cues ${leaked}`);
     expect(feints.length).toBeGreaterThan(0); // the fixture must actually exercise feints
     expect(leaked).toBe(0);
     for (let i = 1; i < feints.length; i++) expect(feints[i] - feints[i - 1]).toBeGreaterThanOrEqual(MASTER_AI.feintEvery - 1e-6);
   });
   it('S-b: two light hits at the start of a feint → the counter ENDS the feint (no frame with feint and a tell together)', () => {
     const w = engaged(at(0, 0, 3.2));
-    const m = w.master as unknown as { feintStart: number; feintUntil: number; feintNext: number };
+    pastEngageBeat(w); // (SHOGUN-PRESENCE B: after the engage beat)
+    const m = w.master as unknown as { feintStart: number; feintUntil: number; feintNext: number; cooldown: number };
+    m.cooldown = 1; // (between attacks: the old fixture ran inside the engage cooldown, which the beat replaces)
     w.step();
     m.feintStart = w.sim.time;
     m.feintUntil = w.sim.time + MASTER_AI.feintTime;
@@ -143,6 +147,7 @@ describe('M2 motion', () => {
       const m = w.master;
       m.debugSetPhase(w.ctx(), 3);
       until(w, () => m.debug().state === 'idle', 4);
+      pastPostRoar(w);
       if (!m.debugStartAttack('step', w.ctx())) continue;
       let cutAt = -1;
       let i = 0;
@@ -164,16 +169,30 @@ describe('M2 motion', () => {
     expect(best).toBeGreaterThanOrEqual(8);
   });
 
-  it('NOT ROBOTIC (60 s vs the decent bot, seed 0): floors on yaw-rate / speed variety, few frames at exactly 0 / max speed, direction changes, and a less predictable path than before', () => {
-    const r = motionStats(0, 60);
-    console.log(`[m2] motion: ${JSON.stringify(r)}`);
-    // before M2 (same seed): yawRateStd 2.02, speedStd 3.16, fracZero 0.31, fracMax 0.35, dirChanges 18, pred median 1.27 / p90 3.31
-    // after M2 (seeds 0 / 1 / 2): fracZero ≈ 0.01, fracMax ≈ 0, dirChanges 83–106, pred median ≈ 2.0 m
-    expect(r.fracZero + r.fracMax).toBeLessThan(0.1);
-    expect(r.dirChanges).toBeGreaterThanOrEqual(30);
+  it('NOT ROBOTIC (vs the decent bot, seeds 0–5, 60 s each): the MEDIAN over six seeds of direction changes per 60 s of fight time, frames at exactly 0 / max speed, speed variety and path predictability', () => {
+    // (the Lead's ruling, after the vault fix) the dash-in now carries much of his movement: a dash that ends in his chain
+    // replaces the circling and walking-in that made most of the direction changes before (at the vault fix's defective
+    // 3.3 m hand-over, completed dashes handed back and walked in again: 51–68 / 60 s; with the 4.2 m rule: 24–49). The
+    // count is normalised by the fight's REAL length (a fight that ends early is not a low count) and taken as the median
+    // of seeds 0–5, not one seed. Before M2 (seed 0): yawRateStd 2.02, speedStd 3.16, fracZero 0.31, fracMax 0.35,
+    // dirChanges 18, pred median 1.27.
+    const rows = [0, 1, 2, 3, 4, 5].map((s) => motionStats(s, 60));
+    const med = (xs: number[]) => {
+      const a = [...xs].sort((x, y) => x - y);
+      return (a[2] + a[3]) / 2;
+    };
+    const r = {
+      dirChangesPerMin: med(rows.map((x) => x.dirChangesPerMin)),
+      zeroOrMax: med(rows.map((x) => x.fracZero + x.fracMax)),
+      speedStd: med(rows.map((x) => x.speedStd)),
+      predErrMedian: med(rows.map((x) => x.predErrMedian)),
+    };
+    console.log(`[m2] motion, seeds 0–5: dir changes / 60 s ${rows.map((x) => x.dirChangesPerMin.toFixed(1)).join(' / ')} (fights ${rows.map((x) => x.fightSeconds.toFixed(0)).join(' / ')} s) · 0/max ${rows.map((x) => (x.fracZero + x.fracMax).toFixed(3)).join(' / ')} · speedStd ${rows.map((x) => x.speedStd.toFixed(2)).join(' / ')} · pred ${rows.map((x) => x.predErrMedian.toFixed(2)).join(' / ')} → medians ${JSON.stringify(r)}`);
+    expect(r.dirChangesPerMin).toBeGreaterThanOrEqual(20);
+    expect(r.zeroOrMax).toBeLessThan(0.1);
     expect(r.speedStd).toBeGreaterThan(1.0);
     expect(r.predErrMedian).toBeGreaterThan(1.6);
-  }, 300_000);
+  }, 600_000);
 });
 
 describe('Sol review of 1592658', () => {
@@ -183,8 +202,10 @@ describe('Sol review of 1592658', () => {
       w.run(0.05);
       engage(w);
       const m = w.master;
-      m.debugSetPhase(w.ctx(), 2);
-      until(w, () => m.debug().state === 'idle', 3);
+      m.debugSetPhase(w.ctx(), ending === 'defeat' ? 3 : 2); // (the stages: a defeat is in stage 2, after the armour break)
+      until(w, () => m.debug().state === 'idle', 6);
+      pastPostRoar(w);
+      (m as unknown as { casts: number }).casts = 0; // (a cast that throws bolts: stage 1's bolts, stage 2's fan)
       expect(m.debugStartAttack('fire', w.ctx())).toBe(true);
       until(w, () => bolts(w).length > 0, 2);
       expect(bolts(w).length).toBeGreaterThan(0);
@@ -250,6 +271,7 @@ describe('Sol review of 1592658', () => {
     const m = w.master;
     m.debugSetPhase(w.ctx(), 3);
     until(w, () => m.debug().state === 'idle', 4);
+    pastPostRoar(w);
     m.debugStartAttack('step', w.ctx());
     until(w, () => m.debug().state === 'recover' && m.exposed(), 2);
     (w.player as unknown as { health: { hp: number } }).health.hp = 0;
@@ -264,6 +286,7 @@ describe('Sol review of 1592658', () => {
     const m = w.master;
     m.debugSetPhase(w.ctx(), 3);
     until(w, () => m.debug().state === 'idle', 4);
+    pastPostRoar(w);
     m.debugStartAttack('step', w.ctx());
     const n0 = w.log.length;
     const r = hit(w, { kind: 'shuriken', damage: 6 }) as { applied: boolean; evaded?: boolean };
@@ -327,7 +350,9 @@ describe('Sol review of 1592658', () => {
 describe('M2.1 view hints', () => {
   // contract: turnDir is ACTOR-RELATIVE (-1 = toward his own left, +1 = toward his own right). He spawns at (0, 0, 6) facing
   // −Z (yaw π): his right is +X (rightFromYaw), his left −X.
-  for (const [side, x, want] of [['left', -2.6, -1], ['right', 2.6, 1]] as const) {
+  // (SHOGUN-PRESENCE B: the player stands in the middle of his stalk band, 4.2 m to his side, so he PIVOTS there; at
+  // 2.6 m he backs away while turning — the complement below pins that no pivot hint is published on the move)
+  for (const [side, x, want] of [['left', -4.2, -1], ['right', 4.2, 1]] as const) {
     it(`turning toward his own ${side} reports turnDir ${want}`, () => {
       const w = engaged(at(x, 0, 6));
       let first = 0;
@@ -338,6 +363,28 @@ describe('M2.1 view hints', () => {
       expect(first).toBe(want);
     });
   }
+  it('turning while he BACKS AWAY (the player 2.6 m to his side, inside his stalk band) publishes NO pivot hint while he moves', () => {
+    for (const side of [-1, 1]) {
+      // after the engage beat (he pivots in place to face the player there), the player steps 2.6 m to his side
+      const w = engaged(at(0, 0, 6 - 3.5));
+      for (let i = 0; i < steps(MASTER_AI.engageBeat + 0.05); i++) w.step();
+      const v0 = w.master.view();
+      const r = { x: Math.cos(v0.yaw), z: -Math.sin(v0.yaw) }; // his right (rightFromYaw)
+      w.player.pos.x = v0.pos.x + r.x * 2.6 * side;
+      w.player.pos.z = v0.pos.z + r.z * 2.6 * side;
+      let pivots = 0;
+      let moved = 0;
+      for (let i = 0; i < steps(0.6); i++) {
+        w.step();
+        const v = w.master.view();
+        const moving = Math.hypot(v.vel.x, v.vel.z) >= 0.4;
+        if (moving) moved++;
+        if (moving && v.turnDir) pivots++; // (a tick or two of pivot before he picks up speed is a real pivot)
+      }
+      expect(moved).toBeGreaterThan(0); // he is on the move…
+      expect(pivots).toBe(0); // …and while he moves the pivot-in-place hint stays silent (Characters turns him from his displacement)
+    }
+  });
 });
 
 describe('M2.1 pressure', () => {

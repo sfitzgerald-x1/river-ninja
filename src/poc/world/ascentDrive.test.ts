@@ -16,7 +16,7 @@ import { ASCENT_ROUTE, buildAscent } from '../../world/ascent';
 import { driveRoute } from './routeDriver';
 import { beyondSeal } from '../../world/ascent/closure';
 /** Each arena's exit on the run (x, z). */
-const A_EXIT: Record<number, [number, number]> = { 1: [0, -124], 2: [-11, 30], 3: [46, 149] };
+const A_EXIT: Record<number, [number, number]> = { 1: [-2, -127], 2: [-11, 30], 3: [46, 149] };
 
 const level = buildAscent(1);
 
@@ -37,18 +37,22 @@ function run(enemies: boolean) {
 describe('the ascent with the real player', () => {
   it('bottom to top, no enemies: every leg, every checkpoint, full health', { timeout: 300_000 }, () => {
     const { r, player } = run(false);
-    console.log(`ascent, no enemies: ${r.legs}/${ASCENT_ROUTE.length - 1} legs in ${(r.steps * FIXED_DT).toFixed(0)} s sim, checkpoints ${r.checkpoints.join(',')}, hp ${r.hp}`);
+    console.log(`ascent, no enemies: ${r.legs}/${ASCENT_ROUTE.length - 1} legs in ${(r.steps * FIXED_DT).toFixed(0)} s sim, checkpoints ${r.checkpoints.join(',')}, shrines ${r.shrines.join(',')}, hp ${r.hp}`);
     expect(r.failure).toBeNull();
-    expect(new Set(r.checkpoints).size).toBe(level.checkpoints.length);
+    // every plain checkpoint (shrines emit no checkpoint event: movement's P-SHRINE) …
+    expect(new Set(r.checkpoints).size).toBe(level.checkpoints.filter((c) => !c.shrine).length);
+    // … and the resume shrines reached in route order (the game marks one reached within 4 m)
+    expect(r.shrines).toEqual(level.checkpoints.filter((c) => c.shrine).map((c) => c.id));
     expect(r.damage).toBe(0);
     expect(player.hp()).toBe(player.maxHp());
   });
 
   it('bottom to top with every squad and boss present, the player ghosted', { timeout: 300_000 }, () => {
     const { r } = run(true);
-    console.log(`ascent, enemies present (ghost): ${r.legs}/${ASCENT_ROUTE.length - 1} legs, checkpoints ${r.checkpoints.join(',')}, hp ${r.hp}`);
+    console.log(`ascent, enemies present (ghost): ${r.legs}/${ASCENT_ROUTE.length - 1} legs, checkpoints ${r.checkpoints.join(',')}, shrines ${r.shrines.join(',')}, hp ${r.hp}`);
     expect(r.failure).toBeNull();
-    expect(new Set(r.checkpoints).size).toBe(level.checkpoints.length);
+    expect(new Set(r.checkpoints).size).toBe(level.checkpoints.filter((c) => !c.shrine).length);
+    expect(r.shrines).toEqual(level.checkpoints.filter((c) => c.shrine).map((c) => c.id));
   });
 
   it('the seals with the real player (main\'s motor): along the run the closed seal stops him at the stair\'s foot, and with the seals open (bossDefeated) he WALKS 14 m past it (the entrance gate is a soft line: leaving the arena is allowed)', { timeout: 300_000 }, () => {

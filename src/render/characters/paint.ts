@@ -1,6 +1,9 @@
 import * as T from 'three';
+import { smoothstep } from '../../core/math';
 import { inkUniforms, inkWash } from '../ink';
 import { joints as sockets } from './model';
+import { templeWash, plume, steel } from './shogun';
+import { shatter } from './fracture';
 
 // A seeded dry brush: broken parallel bristles over a mottled wash. Generated once for
 // the entire cast, including the scarves. Coordinates follow each piece's sweep.
@@ -44,17 +47,26 @@ export function brushTexture() {
   return map;
 }
 
+// Keep animated scalars on their own numeric shape. Generic { value }
+// uniforms also store textures and vectors and can box each intermediate
+// double as a crowd crosses the taper.
+export class StrokeWeight {
+  value = 1;
+}
+
 export function washes(map: T.Texture) {
   return {
     ...T.UniformsUtils.clone(T.UniformsLib.fog),
     brush: { value: map },
-    flash: { value: 0 },
+    lineWeight: new StrokeWeight(),
     fade: { value: 1 },
     ghost: { value: 0 },
+    impact: new Impact(),
     charge: { value: 0 },
     tension: { value: 0 },
     fury: { value: 0 },
     phantom: { value: 0 },
+    echo: { value: 0 },
     spectral: { value: 0 },
     updraft: { value: new T.Vector2() },
     presence: { value: 1 },
@@ -62,6 +74,18 @@ export function washes(map: T.Texture) {
   };
 }
 export type Washes = ReturnType<typeof washes>;
+
+// A numeric uniform shared by the actor's skin, costume, pelt and silk.
+// Melee can tick health before the frame ends; projectiles hit afterwards.
+// Use the same end-of-step timestamp for both. Views-only galleries use
+// the 180 ms health countdown (18 ms peak, dry ink by 119 ms).
+class Impact {
+  value = 0;
+  sample(age: number, remaining: number) {
+    if (!Number.isFinite(age) || age < 0) age = (1 - remaining) * 0.18;
+    this.value = age < 0.1188 ? 1 - smoothstep(0.018, 0.1188, age) : 0;
+  }
+}
 
 // Collapse narrow, offset strips around the vertical cut. Use the same
 // actor-relative coordinates on the skin, costume, outline and world-space silk.
@@ -89,7 +113,10 @@ export const peel = `
 export const common = `
   #include <fog_pars_fragment>
   uniform sampler2D brush;
-  uniform float flash,fade,charge,presence,phantom,spectral,ghost;
+  uniform float impact,fade,charge,presence,phantom,spectral,ghost,echo;
+  #ifndef SILK
+    varying float grazing;
+  #endif
   varying vec3 strip;
   varying vec2 st;
   #ifdef HEARTH
@@ -112,7 +139,25 @@ export const common = `
     #ifndef SILK
       if (ghost>0.) pigment=mix(pigment,vec3(.12,.31,.39)+.50*pigment,ghost*.84);
     #endif
-    gl_FragColor=sRGBTransferEOTF(vec4(mix(clamp(pigment,0.,1.),vec3(1.,.95,.83),flash),1.));
+    // Keep the outer brushstroke black. Rub vermilion just inside it,
+    // picking up warm paper only on the thinnest edge of the wash.
+    #ifndef HULL
+      if (impact>0.) {
+        #ifdef SILK
+          float rim=smoothstep(.48,.98,abs(st.y));
+        #else
+          float rim=1.-smoothstep(.08,.73,grazing);
+        #endif
+        vec3 stain=mix(vec3(.97,.063,.025),vec3(1.,.71,.35),rim*rim*rim);
+        // Red cloth and red ink share a hue. Lift lit threads toward
+        // warm paper, without bleaching black seams or bright metal.
+        float lit=smoothstep(.13,.60,max(max(pigment.r,pigment.g),pigment.b));
+        pigment=mix(pigment,stain,impact*(.18+.62*rim));
+        vec3 paper=max(vec3(1.,.78,.48)-pigment,vec3(0.));
+        pigment+=min(.50*paper,vec3(.28,.34,.22))*impact*lit*(.85+.15*rim);
+      }
+    #endif
+    gl_FragColor=sRGBTransferEOTF(vec4(clamp(pigment,0.,1.),1.));
     #include <colorspace_fragment>
     #include <fog_fragment>
     // A single ribbon is much thinner than the overlapping costume layers.
@@ -142,7 +187,12 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       ${peel}
       uniform mat4 sockets[${joints.length}];
       varying vec3 rest;
-      uniform float charge, tension, fury;
+      uniform float charge, tension, fury, lineWeight;
+      #ifdef TEMPLE
+        attribute float shard;
+        uniform float fractureTime;
+        uniform vec3 omen;
+      #endif
       #ifdef HEARTH
         uniform vec4 hearth;
         varying float warmth;
@@ -169,6 +219,19 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           // A fine stroke is swallowed by the compositor's edge pass. Widen
           // just the serving near the nock at full tension, not the limb tips.
           vec3 point=position;
+          #ifdef TEMPLE
+            // Buckle the bowl and its ribs together under the broken horn.
+            if(swatch.x==${sockets.indexOf('hood')}. && point.y>.55 && point.z<.55) {
+              float dent=1.-smoothstep(.06,.4,distance(point,vec3(.31,.87,.16)));
+              point-=vec3(.087,.17,.054)*dent*smoothstep(.16,.34,fractureTime);
+            }
+            if(swatch.y==${plume}.) {
+              float t=uv.y, beat=omen.x*(3.2+omen.z*2.)-t*7.+position.y*9.;
+              point.x+=t*(.136*sin(beat)+sign(position.x)*omen.z*.5);
+              point.y+=t*(.2*cos(beat)+.41*omen.z);
+              point.z-=t*omen.z*.52;
+            }
+          #endif
           if(swatch.y==25. || swatch.y==37. || swatch.y==38.) {
             float loose=smoothstep(.29,1.,uv.y);
             point.z+=loose*.049*sin(7.*position.x+2.7*updraft.y+position.z*5.);
@@ -223,7 +286,18 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           }
           if(swatch.y==9. && swatch.z>0.) point.xy*=1.+tension*(1.-smoothstep(.19,.31,position.z))*3.4;
           vec3 p=(joint*vec4(point,1.)).xyz;
+          #ifdef TEMPLE
+            // The ink socket starts at the physical tip and has zero
+            // scale when idle. Share just its root ring, never its span.
+            if(swatch.y==${steel}. && uv.y==1.) {
+              mat4 edge=sockets[${sockets.indexOf('offhand')}];
+              p=joint[3].xyz+joint[2].xyz*position.z+mat3(edge)*vec3(position.xy,0.);
+            }
+          #endif
           vec3 norm=normalize(mat3(joint)*normal);
+          #ifdef TEMPLE
+            ${shatter}
+          #endif
         #endif
         n=mat3(modelMatrix)*norm;
         #ifdef HULL
@@ -233,7 +307,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           float jitter=.92+.28*sin(position.y*137.+position.x*91.)+.2*sin(position.z*201.);
           // Vary pressure by orientation; split bristles only on trailing edges.
           float drag=smoothstep(-.1,.83,-n.y-.64*n.z);
-          p+=norm*(max(0.,swatch.z)*(pressure*(.22+.78*tip)+.82*drag)+glow*.033)*jitter;
+          p+=norm*(max(0.,swatch.z)*(pressure*(.22+.78*tip)+.82*drag)+glow*.033)*jitter*lineWeight;
         #endif
         vec4 mvPosition=dissolve(modelViewMatrix*vec4(p,1.));
         grazing=abs(dot(normalize(normalMatrix*norm),normalize(mvPosition.xyz)));
@@ -251,9 +325,12 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       inkWash +
       `
       uniform float tension, fury;
+      #ifdef TEMPLE
+        uniform float fractureTime;
+        uniform vec3 omen;
+      #endif
       varying vec3 rest;
       varying vec3 dye,n;
-      varying float grazing;
       #ifdef PELT
         uniform vec4 bases[8],axes[8];
       #endif
@@ -290,6 +367,9 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
         #else
           float k=floor(dye.y+.5);
           vec3 N=normalize(n);
+          #ifdef TEMPLE
+            ${templeWash}
+          #endif
           // Bronze gets a broad dark reflection band with a small copper
           // glint, not the linework used for woven fabrics.
           if(k==11. || k==24.) {
@@ -372,9 +452,12 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
             col=mix(carbon,col,.28+.63*bloom);
             col+=vec3(.084,.082,.079)*bloom*(.24+.76*v)*(1.-pool);
           }
-          if(k==1.) col*=mix(vec3(1.),vec3(.55,.32,.6),phantom);
+          if(k==1.) {
+            col*=mix(vec3(1.),vec3(.55,.32,.6),phantom);
+            if(echo>0.) col=mix(vec3(.09,.072,.076),vec3(.79,.68,.45),v*.8+.18*fibre)*(1.-.71*pool);
+          }
           if(k==3.) col=vec3(.024,.017,.024)+grain*.014;
-          if(k==4.) col=paper;
+          if(k==4.) col=mix(paper,vec3(1.,.83,.44),echo);
           if(k==9.) col=mix(carbon,vec3(.98,.68,.23)+.09*grain,tension*(1.-smoothstep(.21,.46,rest.z)));
           if(k==5. || k==6.) col=mix(col,vec3(1.,.94,.61),charge);
           if(k==7.) col=vec3(.13,.0,.0)+vec3(.64,.034,.015)*exp(-abs(st.y-.48)*10.);

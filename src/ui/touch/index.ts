@@ -1,9 +1,11 @@
 import { ABILITY_ORDER, type AbilityView, type CharacterView } from '../../core/contract';
 import { CombatHints, type TouchHud } from './hints';
-import { ringOffset, unavailable } from './abilities';
+import { touchDisplay } from './fullscreen';
+import { ringOffset, throwPips, unavailable } from './abilities';
 import type { Input } from '../../core/input';
 import { abilityButtons, buttons, Gestures, RADIUS, type Button } from './gestures';
 import { ring, seal } from './ink';
+import { earnedFrom, powers } from '../run';
 import './touch.css';
 
 export interface TouchControls {
@@ -13,9 +15,10 @@ export interface TouchControls {
   dispose(): void;
 }
 
+const breath = "Dragon's Breath";
 const labels: Record<Button, string> = {
-  ability1: 'Berserk — invincible for 5 seconds', ability2: 'Fire — tap for a blast',
-  ability3: 'Phase — move to teleport, stand still to turn invisible',
+  ability1: 'Berserk — invincible for 5 seconds', ability2: `${breath} — tap for a blast`,
+  ability3: 'Phase — move to phase jump, stand still to vanish',
   jump: 'Jump', dodge: 'Dodge', throw: 'Throw shuriken', sneak: 'Sneak', lock: 'Lock on', heavy: 'Heavy strike',
 };
 
@@ -23,6 +26,20 @@ const labels: Record<Button, string> = {
 const offsets = Array.from({ length: 101 }, (_, i) => String(i));
 
 /** Attach to the full-screen game canvas, leaving menus, mouse and keyboard alone. */
+/** The live layer and its ability buttons (for flashDenied); none while no touch layer exists. */
+let deniedKeys: HTMLButtonElement[] | null = null;
+let deniedLayer: HTMLElement | null = null;
+/** A refused ability press (`abilityDenied`): a short "no" on that power's button (a shake, its ink washed grey, a red
+ *  strike), 0.3 s. A repeat restarts it; a hidden or locked button, or a hidden layer, never shows it (the padlock
+ *  says why). The class goes when its animation ends, or at once if the button locks or hides. */
+export function flashDenied(index: number) {
+  const key = deniedKeys?.[index];
+  if (!key || key.hidden || deniedLayer?.hidden || key.classList.contains('locked')) return;
+  key.classList.remove('denied');
+  void key.offsetWidth; // restart the animation, not stack it
+  key.classList.add('denied');
+}
+
 export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opts: { sensitivity?: number } = {}): TouchControls {
   const events = new AbortController();
   const { signal } = events;
@@ -39,6 +56,19 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   const keys = {} as Record<Button, HTMLButtonElement>;
   for (const b of buttons) keys[b] = layer.querySelector(`[data-action="${b}"]`)!;
   const hints = new CombatHints(keys.throw);
+  const myKeys = abilityButtons.map((b) => keys[b]);
+  deniedKeys = myKeys; deniedLayer = layer;
+  const clearDenied = () => { for (const k of myKeys) k.classList.remove('denied'); };
+  for (const k of myKeys) k.addEventListener('animationend', (e) => { if (e.animationName === 'rn-denied') k.classList.remove('denied'); }, { signal });
+  const whyTimers = new Map<HTMLElement, number>();
+  const tellLocked = (button: HTMLElement) => {
+    // The note sits to the button's left: its whole panel (padding included) wraps within the room there, keeping a
+    // gutter from the screen's edge.
+    button.style.setProperty('--room', `${Math.max(96, Math.min(240, button.getBoundingClientRect().left - 8 - 10))}px`); // 8 px gap, 10 px gutter
+    button.classList.add('why-on');
+    clearTimeout(whyTimers.get(button));
+    whyTimers.set(button, window.setTimeout(() => button.classList.remove('why-on'), 1500));
+  };
   keys.sneak.setAttribute('aria-pressed', 'false');
   keys.lock.setAttribute('aria-pressed', 'false');
   const abilities = abilityButtons.map((action, i) => {
@@ -47,19 +77,29 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
     key.classList.add('ability');
     const arc = key.querySelector('.progress')!;
     const pips = key.querySelectorAll('.pip');
-    let shown = false, disabled = false, active = false, offset = -1, charges = -1;
+    let shown = false, disabled = false, active = false, offset = -1, charges = -1, sealed = false;
+    // A power not won yet still shows its button, greyed and padlocked; a tap says how to earn it.
+    const id = ABILITY_ORDER[i];
+    const why = document.createElement('span');
+    why.className = 'why'; why.textContent = `Locked · ${earnedFrom[id]}`; key.append(why);
+    const lockedLabel = `${id === 'fire' ? breath : powers[id][1]}, locked: ${earnedFrom[id]}`;
     return (views?: AbilityView[]) => {
       let ability: AbilityView | undefined;
-      if (views) for (const v of views) if (v.id === ABILITY_ORDER[i]) ability = v;
+      if (views) for (const v of views) if (v.id === id) ability = v;
       if (!ability?.unlocked) {
         if (shown) {
           gestures.cancelButton(action);
           key.classList.remove('held');
-          key.hidden = true;
           shown = false;
+        }
+        const lock = !!ability; // no ability view at all: no button
+        if (lock !== sealed || key.hidden === lock) {
+          sealed = lock; key.hidden = !lock; key.classList.toggle('locked', lock); key.classList.remove('denied');
+          if (lock) { key.setAttribute('aria-disabled', 'true'); key.setAttribute('aria-label', lockedLabel); disabled = true; charges = -1; }
         }
         return;
       }
+      if (sealed) { sealed = false; key.classList.remove('locked', 'why-on'); key.setAttribute('aria-label', labels[action]); }
       if (!shown) { key.hidden = false; shown = true; }
       const busy = unavailable(ability);
       if (disabled !== busy) {
@@ -85,9 +125,27 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
     };
   });
   const coarse = matchMedia('(pointer: coarse)');
-  let active = coarse.matches, disabled = false, ended = false, locked = false;
+  let active = coarse.matches, disabled = false, ended = false, locked = false, pipThrow = false, pipFire = false;
   layer.hidden = !active;
-  document.body.appendChild(layer);
+  // A sibling of the combat controls: those disappear when paused, but Resume must stay live.
+  const pause = document.createElement('button');
+  pause.type = 'button'; pause.className = 'rn-touch-pause'; pause.dataset.action = 'pause';
+  pause.tabIndex = -1; pause.hidden = true;
+  pause.setAttribute('aria-label', 'Pause');
+  pause.innerHTML = `<svg aria-hidden="true" viewBox="0 0 64 64">
+    <circle cx="32" cy="32" r="28" fill="currentColor" fill-opacity=".8" stroke="#fff9e8" stroke-width="3"/>
+    ${ring}
+    <path class="bars" fill="#fff9e8" d="M20 18h8v28h-8zM36 18h8v28h-8z"/>
+    <path class="play" fill="#fff9e8" d="M23 16l25 16-25 16z"/>
+  </svg>`;
+  // A secondary finger must work while a thumb holds the stick. Suppress the compatibility click.
+  pause.addEventListener('touchstart', e => {
+    e.preventDefault(); gestures.pause();
+  }, { signal, passive: false });
+  pause.addEventListener('click', () => gestures.pause(), { signal });
+  document.body.append(layer, pause);
+  const updateDisplay = coarse.matches ? touchDisplay(canvas, layer, signal) : undefined;
+  let paused = false;
 
   function activate() {
     if (active) return;
@@ -145,8 +203,13 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         const target = t.target as HTMLElement;
         const button = target.closest<HTMLButtonElement>('button[data-action]');
         if (target !== canvas && !layer.contains(button)) continue;
-        // Consume spent seals rather than letting the tap fall through as a sword swipe.
-        if (button?.hidden || button?.getAttribute('aria-disabled') === 'true') continue;
+        // A power not won yet: say how to earn it (for a moment), and eat the tap.
+        if (button?.classList.contains('locked')) { tellLocked(button); continue; }
+        // Consume spent seals rather than letting the tap fall through as a sword swipe. A won power that is spent (no
+        // charge, or cooling down) still takes the press as ITSELF, never melee: combat refuses it (abilityDenied), so
+        // the dial and the button say "no" as the desktop key does.
+        if (button?.hidden) continue;
+        if (button?.getAttribute('aria-disabled') === 'true' && !button.classList.contains('ability')) continue;
         const role = button?.dataset.action as Button | undefined;
         if (role === 'throw' || role === 'heavy') hints.used(role);
         gestures.start(id, x, y, role ?? (x < window.innerWidth / 2 ? 'stick' : 'look'));
@@ -177,26 +240,43 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   return {
     get active() { return active; },
     update(hud, views) {
+      hud.touchControls = active;
       const finished = !!hud.run && hud.run.state !== 'running';
       const hide = hud.paused || hud.dead || finished;
+      // The game handles pause while a run is live; input studies without a run do not.
+      const hidePause = !active || !hud.run || hud.dead || finished;
+      if (pause.hidden !== hidePause) pause.hidden = hidePause;
+      if (paused !== hud.paused) {
+        paused = hud.paused;
+        pause.classList.toggle('resume', paused);
+        pause.setAttribute('aria-label', paused ? 'Resume' : 'Pause');
+      }
       if (disabled !== hide || ended !== finished) {
         disabled = hide;
         ended = finished;
         reset();
         layer.hidden = !active || hide;
+        if (layer.hidden) clearDenied();
       }
+      updateDisplay?.(hud, views);
       if (!active || hide) return;
       for (const update of abilities) update(hud.abilities);
       hints.update(hud, views);
+      // A throw would land: the shuriken and Fire buttons carry a red pip, like the mark on the foe, each only while
+      // that action is ready.
+      const pips = throwPips(hud);
+      if (pipThrow !== pips.shuriken) { pipThrow = pips.shuriken; keys.throw.classList.toggle('targeted', pipThrow); }
+      if (pipFire !== pips.fire) { pipFire = pips.fire; keys.ability2.classList.toggle('targeted', pipFire); }
       if (locked !== !!hud.lockOn) {
         locked = !!hud.lockOn;
         keys.lock.setAttribute('aria-pressed', String(locked));
       }
     },
     dispose() {
+      if (deniedKeys === myKeys) { deniedKeys = null; deniedLayer = null; }
       events.abort();
       gestures.reset();
-      layer.remove();
+      layer.remove(); pause.remove();
       active = false;
     },
   };

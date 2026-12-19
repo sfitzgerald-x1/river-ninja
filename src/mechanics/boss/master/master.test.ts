@@ -12,7 +12,7 @@ import { deliverHit, makeHit } from '../../shared/damage';
 import { fireField } from '../../shared/fire';
 import { ABILITY, AMBUSH, SHOGUN_MASTER as M } from '../../shared/tuning';
 import { MASTER_AI, MH, MR, type ShogunMaster } from './master';
-import { at, engage, HALL, MASTER_ID, masterSpawn, PILLARS, setup, setupReal, solid, templeHall, type World } from './testkit';
+import { at, engage, pastEngageBeat, HALL, MASTER_ID, masterSpawn, PILLARS, setup, setupReal, solid, templeHall, type World, pastPostRoar } from './testkit';
 
 const MEASURE = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE === '1';
 const DT = FIXED_DT;
@@ -102,6 +102,7 @@ describe('the chain: tells, cuts, the delayed third', () => {
 describe('the counter', () => {
   it(`two light hits within ${M.counter.within} s → a ${M.counter.sidestep} s sidestep with i-frames to the flank, a ${M.counter.telegraph} s tell, a ${M.counter.damage}-pip cut`, () => {
     const w = engaged(at(0, 0, 4.6));
+    pastEngageBeat(w); // (SHOGUN-PRESENCE B: the engage beat starts nothing; the counter after it)
     const m = w.master;
     w.run(0.2);
     hit(w, { damage: 8 });
@@ -242,7 +243,7 @@ describe('fire (phase 2+)', () => {
     expect(w2.master.debug().levitation).toBeLessThan(3.5 - MH);
     expect(inGeometry(w2, w2.master)).toBe(false);
   });
-  it(`breaks: ${M.fire.breakShurikens} thrown hits (a shuriken 1, a DIRECT Fire ${ABILITY.fire.castBreakWeight}; a splash or a burn tick 0) or a drop attack → he falls, stunned ${M.fire.breakStun} s; one short does not`, () => {
+  it(`breaks: ${M.fire.breakShurikens} thrown hits (a shuriken 1, a DIRECT Fire ${ABILITY.fire.castBreakWeight}; a splash or a burn tick 0) or a drop attack → he falls, stunned ${M.fire.breakStun} s (his own stun: the Lead's ruling on V10); one short does not`, () => {
     // the adopted rule (the Empress's): 4 shurikens · Fire + 2 shurikens · 2 Fires · a drop attack at once; never a splash /
     // a burn tick. (The Fire hits here deal little damage so no phase threshold ends the cast.)
     type H = 'sh' | 'fire' | 'splash' | 'burn' | 'drop';
@@ -324,16 +325,42 @@ describe('fire (phase 2+)', () => {
 });
 
 describe('the shadow step (phase 3)', () => {
-  it(`vanish ${MASTER_AI.stepVanish} s → a portal → tell ${M.step.tell} s ('leap') → a 2-pip cut → EXPOSED ${M.step.exposed} s (× 1.25, no counter)`, () => {
+  it(`vanish ${MASTER_AI.stepVanish} s → a portal → tell ${M.step.tell} s ('leap') → a 2-pip cut → EXPOSED ${M.step.exposed} s (× 1.25, no counter) — in stage 2 only after a cut that did not land`, () => {
     const w = engaged(at(0, 0, -2));
     const m = w.master;
     m.debugSetPhase(w.ctx(), 3);
-    until(w, () => m.debug().state === 'idle', 4);
+    until(w, () => m.debug().state === 'idle', 6);
+    pastPostRoar(w);
+    (m as unknown as { echoesOn: boolean }).echoesOn = false; // (the plain step; P3's echoes: shogun2.test)
+    // a cut the player DODGED (a roll's i-frames: evadedBy 'roll') opens his window; one that lands, or one refused by
+    // mercy, does not (the Lead's rule B)
+    const real = (w.player as unknown as { receiveHit: unknown }).receiveHit;
+    const refuse = (by: string) => ((w.player as unknown as { receiveHit: () => unknown }).receiveHit = () => ({ applied: false, damage: 0, killed: false, evaded: true, evadedBy: by }));
+    refuse('roll');
     expect(m.debugStartAttack('step', w.ctx())).toBe(true);
     w.run(MASTER_AI.stepVanish + M.step.tell + 0.05);
     expect(w.events('enemyTelegraph', (p) => p.enemyId === MASTER_ID && p.kind === 'leap').at(-1)!.p.duration).toBe(M.step.tell);
+    expect(m.exposed()).toBe(true); // (dodged: his window opens)
+    (w.player as unknown as { receiveHit: unknown }).receiveHit = real;
+    // a cut that LANDS (2 pips): no window in stage 2 (a short recovery)
+    until(w, () => m.debug().state === 'idle', 4);
+    Object.assign(w.player.pos, { x: 0, y: 0, z: -2 });
+    expect(m.debugStartAttack('step', w.ctx())).toBe(true);
+    w.run(MASTER_AI.stepVanish + M.step.tell + 0.05);
     expect(masterHits(w).at(-1)?.p.damage).toBe(2);
+    expect(m.exposed()).toBe(false);
+    // a cut refused by MERCY (not a dodge): no window; a dodge again: the window
+    until(w, () => m.debug().state === 'idle', 4);
+    refuse('mercy');
+    expect(m.debugStartAttack('step', w.ctx())).toBe(true);
+    w.run(MASTER_AI.stepVanish + M.step.tell + 0.05);
+    expect(m.exposed()).toBe(false);
+    until(w, () => m.debug().state === 'idle', 4);
+    refuse('roll');
+    expect(m.debugStartAttack('step', w.ctx())).toBe(true);
+    w.run(MASTER_AI.stepVanish + M.step.tell + 0.05);
     expect(m.exposed()).toBe(true);
+    (w.player as unknown as { receiveHit: unknown }).receiveHit = real;
     const r = hit(w, { damage: 10, poise: 1 });
     expect(r.damage).toBeCloseTo(12.5, 6);
     hit(w, { damage: 1 });
@@ -354,6 +381,7 @@ describe('the shadow step (phase 3)', () => {
       engage(w);
       w.master.debugSetPhase(w.ctx(), 3);
       until(w, () => w.master.debug().state === 'idle', 4);
+      pastPostRoar(w);
       if (!w.master.debugStartAttack('step', w.ctx())) continue;
       steps_++;
       const portal = w.master.debug().portal!;
@@ -376,6 +404,7 @@ describe('the shared blink rules (inherited from the Ronin): no body while stepp
     const m = w.master;
     m.debugSetPhase(w.ctx(), 3);
     until(w, () => m.debug().state === 'idle', 4);
+    pastPostRoar(w);
     const from = { ...m.pos };
     expect(m.debugStartAttack('step', w.ctx())).toBe(true);
     expect(m.noBodyContact).toBe(true);
@@ -390,6 +419,7 @@ describe('the shared blink rules (inherited from the Ronin): no body while stepp
     const m = w.master;
     m.debugSetPhase(w.ctx(), 3);
     until(w, () => m.debug().state === 'idle', 4);
+    pastPostRoar(w);
     expect(m.debugStartAttack('step', w.ctx())).toBe(true);
     const hp = m.hp();
     for (let f = 0; f < steps(MASTER_AI.stepVanish) - 1; f++) {
@@ -403,6 +433,8 @@ describe('the shared blink rules (inherited from the Ronin): no body while stepp
     const m = w.master;
     m.debugSetPhase(w.ctx(), 3);
     until(w, () => m.debug().state === 'idle', 4);
+    pastPostRoar(w);
+    (m as unknown as { echoesOn: boolean }).echoesOn = false; // (his PLAIN step's blink rules; a string re-chooses its point late: string.test)
     const from = { ...m.pos };
     expect(m.debugStartAttack('step', w.ctx())).toBe(true);
     const portal = m.debug().portal!;
@@ -472,16 +504,19 @@ describe('the player\'s abilities (stand-ins)', () => {
     w.step();
     expect(m.debug().state).not.toBe('dodge');
   });
-  it('PHASE: lost, not gone — one rush at the last known position, then he holds the centre; the shadow strike lands but never staggers', () => {
-    const w = engaged(at(6, 0, -6));
+  it('PHASE: lost, not gone — one rush at the last known position, then he HUNTS round it (fire rings / blind chains); the shadow strike lands but never staggers', () => {
+    // (SHOGUN-PRESENCE B: he holds his ground through the engage beat, where on main he closed in during the 0.6 s
+    // cooldown — so the player starts within a rush of him, 8.9 m, and phases as the beat ends)
+    const w = engaged(at(4, 0, -2));
+    pastEngageBeat(w);
     const m = w.master;
-    w.run(0.5);
     (w.player as unknown as { stealth: () => object }).stealth = () => ({ sneaking: false, hidden: true, untargetable: true, phased: true, noiseRadius: 0 });
     const t0 = w.sim.time;
     w.run(5);
     expect(w.events('bossDisengaged').length).toBe(0);
-    expect(w.events('enemyTelegraph', (p) => p.enemyId === MASTER_ID && p.kind === 'rush').filter((e) => e.time > t0).length).toBe(1);
-    expect(distXZ(m.pos, at(0, 0, 0))).toBeLessThan(1.5);
+    expect(w.events('enemyTelegraph', (p) => p.enemyId === MASTER_ID && p.kind === 'rush').filter((e) => e.time >= t0 - 1e-9).length).toBe(1); // (inclusive: the rush may start on the first tick)
+    // (the blind master) the hunt: a fire ring or a blind chain after the rush, never a disengage
+    expect(w.events('enemyTelegraph', (p) => p.enemyId === MASTER_ID && (p.kind === 'fire' || p.kind === 'slash')).filter((e) => e.time > t0).length).toBeGreaterThan(0);
     (w.player as unknown as { stealth: () => object }).stealth = () => ({ sneaking: false, hidden: false, noiseRadius: 6 });
     m.poise = 5;
     w.step();
@@ -510,11 +545,13 @@ describe('ambush, lifecycle, determinism, cost', () => {
     Object.assign(w.player.pos, { x: 0, y: 0, z: -26 });
     w.run(MASTER_AI.leashTime + 0.5);
     expect(w.events('bossDisengaged').length).toBe(1);
-    expect(w.master.hp()).toBe(M.hp);
+    expect(w.master.hp()).toBe(MASTER_AI.stages.pools[0]); // (the stages: a reset fight is stage 1, its pool full)
     expect(w.master.bossInfo().phase).toBe(1);
     Object.assign(w.player.pos, { x: 0, y: 0, z: -4 });
     w.run(4); // he walks home, turns to where he last saw you — and sees you
     expect(w.events('bossEngaged').length).toBe(2);
+    w.master.debugSetPhase(w.ctx(), 3); // (the stages: only stage 2 can end the fight — through the armour break)
+    until(w, () => w.master.debug().state !== 'stagger' && w.master.debug().state !== 'roar', 5);
     w.master.health.hp = 1;
     until(w, () => !w.master.debug().state.endsWith('Step') && w.master.debug().state !== 'roar' && (w.master.view().presence ?? 1) === 1, 3);
     hit(w, { kind: 'shuriken', damage: 5 });

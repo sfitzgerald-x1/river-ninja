@@ -5,22 +5,28 @@
 //     ticks) makes him EVADE: no damage (the shared EVADED result), a 0.3 s teleport (vanish 0.15 s → appear 0.15 s) to
 //     a valid point 4.5–8 m away (support, clearance, no hazard, never in fire, inside his arena, never across a closed
 //     gate; out of a fireball's burst). Evades have no cooldown and never wait for the squad.
-//   EXPOSED: for RONIN.exposed s after ANY teleport of his own (an evade, a step-strike arrival) and during every attack
-//     recovery: he cannot evade and takes × RONIN.exposedDamageMul; view().exposed === true. Also no evade while
-//     staggered, mid-strike (the cut, the dash), or when no valid point exists.
+//   EXPOSED: during every attack recovery: he cannot evade and takes × RONIN.exposedDamageMul; view().exposed === true.
+//     AN EVADE OPENS NOTHING (rework): he reappears poised — by the evade's own arrival or by limbo's fallback — and may
+//     answer at once. Also no evade while staggered, mid-strike (the cut, the dash), or when no valid point exists.
+//   THE CUT'S OPENING (rework): the step-strike / feint recovery is always RONIN.stepStrike.recover; a player who dodged
+//     THROUGH the cut on purpose (a roll's / an air dash's / a Phase step's i-frames: the hit result's `evadedBy`) deals
+//     × RONIN_AI.cutOpening.throughMul in it, one out of its reach × waitedMul; any other answer (hit; post-hit mercy;
+//     a hazard return's grace; Berserk; a finisher's or assassination's protection) the ordinary × exposedDamageMul.
 //
 //   STEP-STRIKE  vanish 0.3 s → a portal behind / beside the player out of camera view when possible → tell 0.5 s
 //                (telegraph 'leap', anim 'portal', presence 0 → 1; a hit from presence 0.5 → he evades, the strike is
 //                cancelled) → the CUT (120° / 2.6 m, 2 pips) → recovery 1.0 s (exposed). Cooldown 3 s.
-//   IAI DASH     from ≥ 5 m: a sheathed tell 0.6 s (telegraph 'rush', anim 'windup', facing locked from 0.35 s; a hit →
-//                evade, cancelled) → a 10 m line in 0.18 s (half-width 0.9 m, 2 pips 'enemyRush'; stops at solids and
-//                ledges) → recovery 1.1 s (exposed).
+//   IAI DASH     from ≥ 5 m: a sheathed tell 0.6 s (telegraph 'rush', anim 'windup', facing locked from 0.35 s; a hit is
+//                DEFLECTED by the sheathed draw: no damage, no evade, the dash follows — rework) → a 10 m line in 0.18 s
+//                (half-width 0.9 m, RONIN.iaiDash.damage pips 'enemyRush'; stops at solids and ledges) → recovery 1.1 s
+//                (exposed).
 //   FEINT        phase 2 (≤ 60 % HP): three portals open at once; only the real one fills (presence > 0 from 0.3 s of
 //                its 0.6 s tell) → the cut from it.
 //
 // His step-strikes and feints take the squad's teleport lock (shared with his phantoms, with priority); every strike
 // reserves its landing through the squad's slash spacing. A PHASED player is lost, not gone: he stays engaged, finishes
 // a committed strike, makes ONE step-strike at the last known position, then holds the arena centre, turning.
+import { claimLiveId } from '../boss/shared/liveIds';
 import type { Actor, AnimState, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, SimContext } from '../../core/contract';
 import { BOSS_NAMES } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
@@ -28,13 +34,13 @@ import { angleDiff, clamp, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../
 import { type Body } from '../../core/physics';
 import { hazardAt, Squad, squadFor, Steering } from '../enemies';
 import { isAmbushHit } from '../heavy/ambush';
-import { cancelInterval, claimTeleportLock, releaseTeleportLock, reserveInterval, teleportLockFree, wantTeleportLock } from '../phantom';
+import { cancelInterval, claimTeleportLock, purgePredecessor, releaseClaimsOf, releaseTeleportLock, reserveInterval, teleportLockFree, wantTeleportLock } from '../phantom';
 import { blinkSpotOk, findEvadePoint, findPortal, gateSideOf, handoffGapFor, handoffPoint, portalCandidates, safePointNear, type Blinker, type PortalPass } from './blink';
-import { deliverHit, EVADED, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx } from '../shared/damage';
+import { DELIBERATE_EVADES, deliverHit, EVADED, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx } from '../shared/damage';
 import { fortOf, isEnemyActor, type AlertReason, type BossActor, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge } from '../shared/hitbox';
-import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { canSee, stealthOf } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
@@ -49,7 +55,19 @@ const CHEST = H * 0.62;
 export const RONIN_AI = {
   vision: { range: 22, halfAngleDeg: 80, upDeg: 50, downDeg: 60, eyeHeight: H - 0.15 },
   hold: 3.6, // m he keeps from the player while poised and waiting for his next attack
-  attackGap: 1.2, // s after a recovery (or an evade) before the next attack may start
+  feel: 4.6, // m (x/z): an ENGAGED player this close counts as seen whatever blocks the line (hold + 1 m; never a phased one)
+  attackGap: 1.0, // s after a recovery (or an evade) before the next attack may start (1.2 before the rework)
+  /** THE CUT'S OPENING (rework, the Lead's ruling: an evade opens nothing; the opening is EARNED at the cut). His recovery
+   *  after a step-strike / feint cut is always RONIN.stepStrike.recover; what the player deals in it depends on how he
+   *  answered the cut: dodged THROUGH it on purpose (inside its wedge; the result's `evadedBy` is a roll, an air dash or a
+   *  Phase step) → × throughMul; out of its reach (rolled away / waited it out) → × waitedMul; anything else (hit by it,
+   *  refused by mercy / grace / Berserk / a finisher's protection, withheld by the squad's spacing) → the ordinary
+   *  recovery's RONIN.exposedDamageMul. A damage reward, not a time
+   *  window: a tenth of a second of window swung the average player's wins by 9 of 40; ±0.2 of multiplier moves nothing.
+   *  Measured with attackGap 1.0, abilities kit (Berserk + Fire), his three phantoms: decent 71 / 120 (seeds 0–119,
+   *  median wins 80–92 s), skilled 38 / 40 (62–63 s), Berserk rush / spam / kiter 0 / 20, invisible stander 2 / 40;
+   *  before the rework decent 36 / 40 at 50 s alone. attackGap 0.8 / 0.9 / 1.0 → 71 / 74 / 71 of 120 (a plateau). */
+  cutOpening: { throughMul: 1.6, waitedMul: 1.0 },
   dashCooldown: 3.0,
   stepRadii: [1.7, 2.0, 2.3] as readonly number[], // m from the player: a portal the cut (2.6 m) reaches
   feintSpacing: 1.6, // m between the three feint portals
@@ -112,14 +130,32 @@ export interface RoninDebug {
 
 const deg = (d: number) => (d * Math.PI) / 180;
 
+/** (rework) A hit on his iai's sheathed tell: turned by the blade (a GUARD deflect; shared HitResultEx.deflected). */
+const IAI_DEFLECT: Readonly<HitResultEx> = Object.freeze({ applied: false, damage: 0, killed: false, deflected: true });
+
+/** (R2) Berserk as it is AT THE HIT'S IMPACT: combat's own ability state (`hud().abilities`, Berserk's `active` seconds),
+ *  not the view — the player publishes `view().berserk` only after combat's update, so for a sword hit resolved inside
+ *  that update the view is one tick stale (a swipe landing on the tick Berserk starts read false; on the tick it ends,
+ *  true). Falls back to the view for a player without a HUD. */
+export function berserkLive(p: Actor): boolean {
+  const h = (p as unknown as { hud?(): { abilities?: { id: string; active?: number }[] } }).hud?.();
+  if (h?.abilities) return (h.abilities.find((a) => a.id === 'berserk')?.active ?? 0) > 0;
+  return (p.view() as { berserk?: boolean }).berserk === true;
+}
+
+/** HIS HEALTH: shared RONIN.hp as is (620, the rework's final number, measured in shared tuning; his own × 1.4 is gone). */
+export const RONIN_HP = RONIN.hp;
+
 export class HollowRonin implements BossActor {
+  /** (test hook) R2 switched off */
+  static r2Off = false;
   readonly id: number;
   readonly kind = 'shogun' as const;
   readonly faction = 'enemy' as const;
   readonly groupId: number;
   readonly major = true;
   readonly bodyWeight = 3;
-  readonly health = new Health(RONIN.hp);
+  readonly health = new Health(RONIN_HP);
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
@@ -133,6 +169,11 @@ export class HollowRonin implements BossActor {
   private readonly name = BOSS_NAMES.hollowRonin;
   private gateClosed = false;
   private unlisten: (() => void)[] = [];
+  /** (B-RESUME.2 C) removed from the sim by the game (`retire`): nothing of this instance acts any more */
+  retired = false;
+  /** (B-RESUME.3) a second LIVE actor with an id already live in this sim: rejected before it registers anything — inert */
+  inert = false;
+  private idClaimed = false;
 
   private placed = false;
   private grounded = false;
@@ -177,6 +218,10 @@ export class HollowRonin implements BossActor {
   private dashTravelled = 0;
   private dashStopped = false;
   private recoverFor = 0;
+  /** Sliding off a trunk / ward top (shared offTrunkTop acted) and not yet on real ground. */
+  private topExit = false;
+  /** (rework) the damage multiplier of the current cut's recovery (RONIN_AI.cutOpening); null outside one */
+  private cutMul: number | null = null;
   private cutTargetY = -Infinity;
 
   // evade
@@ -209,6 +254,12 @@ export class HollowRonin implements BossActor {
     this.fort = fortOf(level, spawn);
     this.rng = new Rng((Math.imul(spawn.id, 2654435761) ^ 0x6a09) >>> 0);
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
+    // TEST BUILDS ONLY (`?bosshp=N`, a practice run): EnemySpawn.debugHp is his starting AND max health; his phase-2
+    // threshold (a share of his health) follows the max and his resets restore it. Absent / not positive: nothing changes.
+    if (typeof spawn.debugHp === 'number' && spawn.debugHp > 0) {
+      this.health.max = spawn.debugHp;
+      this.health.hp = spawn.debugHp;
+    }
     void this.deps;
   }
 
@@ -219,6 +270,7 @@ export class HollowRonin implements BossActor {
   }
   private readonly boundsMemo = new BoundsMemo();
   alive(): boolean {
+    if (this.inert) return false;
     return this.state !== 'dead';
   }
   hp(): number {
@@ -283,7 +335,9 @@ export class HollowRonin implements BossActor {
   }
 
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
+    if (!this.claimId(ctx)) return;
     if (!this.alive() || this.state === 'limbo') return; // no body yet: nothing engages him
+    if (!ctx.player || !ctx.player.alive()) return; // (B-RESUME.2) a queued alarm during the death beat engages nothing
     if (reason === 'hit' || reason === 'boss' || reason === 'group' || reason === 'sight') {
       this.lastKnown = { ...at };
       this.engage(ctx);
@@ -297,6 +351,13 @@ export class HollowRonin implements BossActor {
       return p.x >= c.min.x && p.x <= c.max.x && p.z >= c.min.z && p.z <= c.max.z;
     }
     return distXZ(p, this.post) <= RONIN.leash;
+  }
+  /** THE LEASH's area (the Lead): the fort's whole enclosure (its bounds), not the court rectangle inset from the walls —
+   *  a player fighting along the inside of his walls, on a plinth or on a wall top inside the ring is not "gone". */
+  private inRing(p: Vec3): boolean {
+    if (!this.fort) return this.inArena(p);
+    const b = this.fort.bounds;
+    return p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
   }
   private arenaCentre(): Vec3 {
     if (this.fort) {
@@ -410,7 +471,7 @@ export class HollowRonin implements BossActor {
       this.vel = { x: 0, y: 0, z: 0 };
       this.presence = 1;
       if (this.engaged) {
-        this.exposedT = RONIN.exposed; // he reappeared: a teleport of his own
+        // (rework) NO evade arrival opens him, whatever its route — this fallback included
         this.setState('idle');
       } else this.setState('return');
       return;
@@ -493,12 +554,14 @@ export class HollowRonin implements BossActor {
   }
 
   private setState(s: State): void {
+    this.cutMul = null; // (a cut's recovery sets its own after entering 'recover')
     this.state = s;
     this.stateT = 0;
   }
 
   // ---------------------------------------------------------------- hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    if (!this.claimId(ctx)) return NO_HIT;
     if (!this.alive()) return NO_HIT;
     // NO BODY, NO HIT: from the first fade frame of any vanish (evade, step-strike, feint, limbo) until the validated
     // hand-off, nothing lands — projectiles already in flight and burning-ground ticks included. (An accepted evade is
@@ -513,6 +576,10 @@ export class HollowRonin implements BossActor {
     // not physically there (vanishing / gone / early portal): the hit finds nothing
     if (this.presence < 0.5) return EVADED;
     const fireTick = hit.kind === 'fire' && poiseOf(hit) === 0;
+    // (rework, the Lead's ruling) THE IAI'S SHEATHED DRAW DEFLECTS: during the dash's tell a hit does no damage, builds no
+    // poise and causes no evade — the dash follows its tell. Published as a GUARD deflect (`deflected`: deliverHit emits
+    // `deflect` with guard: true, the player's swing bounces, a thrown weapon ricochets). Not a burning-ground tick.
+    if (this.state === 'dashWindup' && !fireTick && this.poised()) return IAI_DEFLECT;
     // AMBUSH: the first player hit (not a shuriken) on him while dormant, from behind or from above
     const ambush = this.state === 'dormant' && !this.ambushUsed && isAmbushHit(ctx, this, hit);
     if (ambush) this.ambushUsed = true;
@@ -535,7 +602,7 @@ export class HollowRonin implements BossActor {
     const asFinisher = hit.kind === 'assassination';
     const raw = asFinisher ? COMBAT.swipes[2].damage : hit.damage;
     const poiseHit = asFinisher ? COMBAT.swipes[2].poise : poiseOf(hit);
-    const mul = (this.exposed() ? RONIN.exposedDamageMul : 1) * (ambush ? AMBUSH.damageMul : 1);
+    const mul = (this.state === 'recover' && this.cutMul !== null ? this.cutMul : this.exposed() ? RONIN.exposedDamageMul : 1) * (ambush ? AMBUSH.damageMul : 1);
     const r = this.health.damage(raw * mul);
     if (!this.engaged) {
       this.lastKnown = ctx.actors.find((a) => a.id === hit.attackerId)?.pos ?? hit.pos;
@@ -550,7 +617,10 @@ export class HollowRonin implements BossActor {
     // leg sweeps and sprint slashes: poise only (no knockdown, no push); every other hit: poise too
     let staggered = false;
     if (this.state !== 'stagger') {
-      this.poise -= poiseHit * (ambush ? AMBUSH.bossPoiseMul : 1);
+      // (R2, the Lead's ruling on Berserk at double rate) a hit the player lands during his BERSERK builds no poise: the
+      // doubled rate bought a stagger a fight and a third to a half of the Berserk damage landed inside it
+      const berserkHit = !HollowRonin.r2Off && !!ctx.player && hit.attackerId === ctx.player.id && berserkLive(ctx.player);
+      this.poise -= (berserkHit ? 0 : poiseHit) * (ambush ? AMBUSH.bossPoiseMul : 1);
       if (this.poise <= 0) {
         this.poise = 0;
         this.cancelAttack(ctx, 'hit');
@@ -592,8 +662,48 @@ export class HollowRonin implements BossActor {
     ctx.events.emit('teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to: { ...to }, duration: RONIN_AI.evadeHalf });
   }
 
+  /**
+   * (B-RESUME.2 C) The game is about to REMOVE this living Ronin (his unbeaten group re-spawned on a resume): his attack
+   * or sequence is aborted, every claim of his id released, his listeners dropped, and if he is engaged `bossDisengaged`
+   * is emitted so the gate controller OPENS. After this nothing of the instance affects the sim. On a dead (beaten)
+   * Ronin: a no-op.
+   */
+  /** (B-RESUME.4) its ACTUAL death (a corpse) — not a bodyless moment: a corpse no longer owns its id */
+  idDead(): boolean {
+    return this.state === 'dead';
+  }
+  /** (B-RESUME.3) the id claim, made before ANY handler, squad join, engagement or hit of this instance */
+  private claimId(ctx: SimContext): boolean {
+    if (this.inert) return false;
+    if (!this.idClaimed) {
+      this.idClaimed = true;
+      if (!claimLiveId(ctx, this, 'Hollow Ronin')) return false;
+    }
+    return true;
+  }
+
+  retire(ctx: SimContext): void {
+    if (this.retired) return;
+    this.retired = true;
+    if (this.inert) return; // an inert duplicate holds nothing — and must never release the original's claims
+    if (this.alive()) {
+      const wasEngaged = this.engaged;
+      this.cancelAttack(ctx, 'hit');
+      if (this.squad) releaseClaimsOf(this.squad, this.id);
+      if (wasEngaged) {
+        this.engaged = false;
+        ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId() });
+      }
+    }
+    if (this.squad && this.squad.members.get(this.id) === (this as unknown)) this.squad.members.delete(this.id);
+    for (const u of this.unlisten) u();
+    this.unlisten = [];
+  }
+
   // ---------------------------------------------------------------- per step
   update(ctx: SimContext): void {
+    if (this.retired) return;
+    if (!this.claimId(ctx)) return;
     const dt = ctx.dt;
     if (!this.placed) {
       this.placed = true;
@@ -603,8 +713,11 @@ export class HollowRonin implements BossActor {
         this.unlisten.push(ctx.events.on('gate', (e) => e.fortId === fortId && (this.gateClosed = e.closed)));
       }
     }
-    if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
-    this.squad.join(this);
+    if (!this.squad) {
+      this.squad = squadFor(ctx.physics, this.groupId);
+      purgePredecessor(this.squad, this, ctx); // (B-RESUME) a re-spawned group inherits nothing of the removed one
+    }
+    if (this.state !== 'dead') this.squad.join(this); // (B-RESUME.4) a corpse never rejoins
     this.health.tick(dt);
     this.steer.clearOutputs();
     this.steer.tick(dt);
@@ -632,7 +745,7 @@ export class HollowRonin implements BossActor {
       if (!p || !p.alive()) {
         this.disengage(ctx);
       } else if (!this.lost) {
-        this.leashOut = this.inArena(p.pos) ? 0 : this.leashOut + dt;
+        this.leashOut = this.inRing(p.pos) ? 0 : this.leashOut + dt;
         if (this.leashOut >= RONIN_AI.leashTime) this.disengage(ctx);
       }
     }
@@ -659,7 +772,11 @@ export class HollowRonin implements BossActor {
     if (st.untargetable || st.phased) return;
     if (this.state === 'limbo') return; // no body: he perceives nothing that could engage him
     const s = canSee(ctx, this, p, { range: RONIN_AI.vision.range, halfAngleDeg: RONIN_AI.vision.halfAngleDeg, upDeg: RONIN_AI.vision.upDeg, downDeg: RONIN_AI.vision.downDeg, eyeHeight: RONIN_AI.vision.eyeHeight });
-    const close = distXZ(p.pos, this.pos) < 3.5; // he feels a player right next to him
+    // he FEELS an engaged player within RONIN_AI.feel in plan (3.5 m before): perched on a deck top over a player in the
+    // lane below it (its edge between them), he never saw him again and both held their distance to the cap (the
+    // bench's timeouts in his real shrine). It only lets him CHOOSE an attack: every attack still needs its own clear
+    // line — a portal spot is valid only with a line to the player, the dash only with a line and a walkable path.
+    const close = distXZ(p.pos, this.pos) < RONIN_AI.feel;
     if (s.seen || (this.engaged && close)) {
       this.seen = true;
       this.lastKnown = { ...p.pos };
@@ -715,7 +832,7 @@ export class HollowRonin implements BossActor {
             this.pos = at;
             this.presence = 1;
             this.evadeTo = null;
-            this.exposedT = RONIN.exposed; // any teleport of his own opens the window
+            // (rework) AN EVADE OPENS NOTHING: he reappears poised — the opening is earned at his own attacks
             // an evade is a COUNTER: he answers at once (a chasing masher runs into the iai dash)
             this.cooldown = 0;
             this.counterUntil = ctx.time + RONIN_AI.counterWindow;
@@ -829,6 +946,7 @@ export class HollowRonin implements BossActor {
     const p = ctx.player;
     const sq = this.squad!;
     if (!p || !p.alive() || !this.engaged) return; // (the reset ran before dispatch)
+    if (this.topExit) return; // (sliding off a trunk / ward top: nothing of his starts until real ground)
     // LOST (phased): a committed attack has finished (he is idle); ONE step-strike at the last known position, whose
     // wind-up (the vanish) must START within lostStrikeWithin of the later of the loss and this idle — never inside his
     // own exposed window, only holding the lock — then he holds the centre, turning
@@ -1060,17 +1178,22 @@ export class HollowRonin implements BossActor {
     const top = Math.max(this.pos.y + H, this.cutTargetY + 1.2);
     const w = { ...facingWedge(c, this.yaw, RONIN.stepStrike.range, RONIN.stepStrike.arcDeg, 0), yMin: this.pos.y, yMax: top };
     ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, 20), radius: w.radius, arc: w.arc, comboIndex: 0, air: false });
+    // how the player answered the cut decides what its opening is worth (RONIN_AI.cutOpening)
+    let answer: 'waited' | 'connected' | 'through' = 'waited';
     for (const t of targetsInWedge(ctx, w, hostileTo(this.faction))) {
       if (!this.hitOnce.first(t.id)) continue;
-      this.deliverSpaced(ctx, t, makeHit(this, t, { kind: 'enemySlash', heavy: true, damage: RONIN.stepStrike.damage, knockback: 7 }));
+      const res = this.deliverSpaced(ctx, t, makeHit(this, t, { kind: 'enemySlash', heavy: true, damage: RONIN.stepStrike.damage, knockback: 7 }));
+      // THROUGH only for a DELIBERATE dodge: the refusal's reason, as the player reports it on the result
+      if (ctx.player && t.id === ctx.player.id) answer = res?.evadedBy !== undefined && DELIBERATE_EVADES.includes(res.evadedBy) ? 'through' : 'connected';
     }
     if (this.feint) this.feint.portals.forEach((f, k) => k !== this.feint!.realId && emitPortal(ctx, 'teleportCancelled', { actorId: this.id, pos: { ...f }, reason: 'feint' }, k));
     this.feint = null;
     this.fakePortals = [];
     this.reserved = false;
-    this.exposedT = RONIN.exposed; // the arrival is a teleport of his own
+    this.exposedT = 0; // (rework) the opening is the recovery alone, worth what the answer earned
     this.recoverFor = RONIN.stepStrike.recover;
     this.setState('recover');
+    this.cutMul = answer === 'through' ? RONIN_AI.cutOpening.throughMul : answer === 'waited' ? RONIN_AI.cutOpening.waitedMul : null; // (connected: the recovery's own × exposedDamageMul)
   }
 
   // ---------------------------------------------------------------- iai dash
@@ -1160,6 +1283,10 @@ export class HollowRonin implements BossActor {
       const body: Body = { pos: this.pos, vel: { x: (f.x * s) / dt, y: 0, z: (f.z * s) / dt }, radius: R, height: H };
       const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
       this.grounded = c.grounded;
+      if (c.grounded && isUnstandableTop(c.groundSolid)) {
+        this.dashStopped = true; // (a trunk / ward top under the line: the dash ends; the slide-off follows)
+        break;
+      }
       const moved = distXZ(before, this.pos);
       this.dashTravelled += moved;
       if (c.walls.length || moved < s * 0.5) {
@@ -1200,10 +1327,10 @@ export class HollowRonin implements BossActor {
     if (this.state !== 'evade') this.presence = 1;
   }
   /** Every Ronin strike: withheld if another squad member's landing is within slashSpacing of now (pre-mercy spacing). */
-  private deliverSpaced(ctx: SimContext, t: Actor, hit: HitInfo): void {
+  private deliverSpaced(ctx: SimContext, t: Actor, hit: HitInfo): HitResultEx | null {
     const sq = this.squad;
-    if (sq && !sq.canSlash(this.id, ctx.time)) return;
-    deliverHit(ctx, t, hit);
+    if (sq && !sq.canSlash(this.id, ctx.time)) return null;
+    return deliverHit(ctx, t, hit);
   }
   private releaseLock(): void {
     const sq = this.squad;
@@ -1225,7 +1352,8 @@ export class HollowRonin implements BossActor {
     const dt = ctx.dt;
     const nonPhysical = this.bodyless(); // no collision integration, no separation of his own while he has no body
     if (this.state === 'dash' && this.dashLeft > 0 && !this.dashStopped) this.dashStep(ctx);
-    if (!nonPhysical && this.state !== 'dash' && this.state !== 'dead') {
+    // (sliding off a trunk / ward top: the shared helper's judged exit moves him; his own steering and guards stand aside)
+    if (!nonPhysical && this.state !== 'dash' && this.state !== 'dead' && !this.topExit) {
       const rooted = this.state !== 'idle' && this.state !== 'return';
       const wx = rooted ? 0 : this.wish.x;
       const wz = rooted ? 0 : this.wish.z;
@@ -1264,6 +1392,12 @@ export class HollowRonin implements BossActor {
     const body: Body = { pos: this.pos, vel: this.state === 'dash' ? { x: 0, y: this.vel.y, z: 0 } : this.vel, radius: R, height: H };
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     this.grounded = c.grounded;
+    // A TRUNK / WARD TOP IS NO SUPPORT (shared rule): never grounded there, he slides off by the helper's judged exit (clear,
+    // safe footing; re-probed each step) and nothing of his starts until he stands on real ground again
+    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) {
+      this.grounded = false;
+      this.topExit = true;
+    } else if (this.grounded) this.topExit = false;
     this.steer.observeWalls(c.walls);
   }
 

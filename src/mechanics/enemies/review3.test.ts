@@ -167,12 +167,13 @@ describe('S28 — ring slots keep away from the actual attackers and are standab
     const phys = new PhysicsWorld(level);
     for (const p of fakeSquad(phys, at(0, 5, 0), 4)) expect(standable(phys, p, 5)).toBe(true);
   });
-  it('a slot blocked by a trunk is moved to a clear, supported spot', () => {
+  for (const hTrunk of [9, 1.8])
+  it(`a slot blocked by a trunk (${hTrunk} m) is moved to a clear, supported spot`, () => {
     const r = ringRadius();
     const trunks: Solid[] = [];
     for (let k = 0; k < 6; k++) {
       const f = forwardFromYaw((k * PI) / 3);
-      trunks.push({ ...solid(box3(f.x * r - 0.35, 0, f.z * r - 0.35, f.x * r + 0.35, 9, f.z * r + 0.35), 'wood'), tag: 'trunk' });
+      trunks.push({ ...solid(box3(f.x * r - 0.35, 0, f.z * r - 0.35, f.x * r + 0.35, hTrunk, f.z * r + 0.35), 'wood'), tag: 'trunk' });
     }
     const phys = new PhysicsWorld(flatLevel(trunks));
     for (const p of fakeSquad(phys, at(0, 0, 0), 6)) expect(standable(phys, p, 0)).toBe(true);

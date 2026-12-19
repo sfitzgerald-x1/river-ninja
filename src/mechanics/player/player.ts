@@ -1,17 +1,32 @@
 // The Player actor (3D): composes the parkour Motor + Health + an injected PlayerCombatModule and implements
 // PlayerActor. Follows the per-step order, the receiveHit flow, the no-stale-state rules and the hazard rule of
 // docs/mechanics/plan.md §1.1 (reference: shared/testing/stubs.ts StubPlayer).
-import type { AbilityId, Awareness, CharacterView, ControlCue, GameEvents, HitInfo, SimContext } from '../../core/contract';
+import type { AbilityId, Awareness, CharacterView, Checkpoint, ControlCue, GameEvents, HitInfo, SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
-import { EVADED, Health, NO_HIT, type HitResultEx } from '../shared/damage';
+import { EVADED, Health, NO_HIT, type EvadeReason, type HitResultEx } from '../shared/damage';
 import { concealment, movementNoise, type PlayerCamera, type StealthProfile } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
-import { MOVE, PLAYER, PLAYER_ID, STEALTH, STEEP } from '../shared/tuning';
+import { regenSuppressed } from '../shared/engagement';
+import { MOVE, PLAYER, PLAYER_ID, REWARD, STEALTH, STEEP } from '../shared/tuning';
 import { Motor } from './motor';
+
+/**
+ * HEALTH (user: "Yes, no regen during fights" · "healing over time should be very slow, as to encourage killing
+ * stealthily for health"): shared REWARD.regenOnlyUnengaged / regen.delay / regen.interval / checkpointHeals, and the
+ * engagement rule is shared `regenSuppressed` (user: "Let slow regeneration run during boss fights": while a boss is in
+ * its fight with him the trickle runs, escorts included; otherwise `anyEngaged` — a boss by its fight state at any
+ * distance, any other hostile aware within REWARD.regen.engageRadius). Tests may override these (the regression against main's numbers).
+ */
+export const HEALTH_RULES = {
+  regenOnlyUnengaged: REWARD.regenOnlyUnengaged,
+  regenDelay: REWARD.regen.delay,
+  regenInterval: REWARD.regen.interval,
+  checkpointHeals: REWARD.checkpointHeals,
+};
 
 /** On release from a spawn-in, an overlapping body moves the player up to this far (m) to the nearest free spot. */
 /** createPlayer's options: the shared PlayerOptions plus `autoRespawn` (default true). */
@@ -21,6 +36,11 @@ const SPAWN_CLEAR_RADIUS = 1.5;
 /** Combat overrides that replace only the UPPER body's pose (the motor still drives the legs): the view also
  *  publishes the motor's own animation for them (motorAnim). */
 const UPPER_BODY: ReadonlySet<string> = new Set(['cast', 'throw', 'chargeWindup']);
+/** v5.0: a failed boundary-water ('deepWater' zone) return search is retried every this many ticks while he is in it. */
+const WATER_RETRY_TICKS = 10;
+
+/** A refused hit: `EVADED` (no deflect spark) with its reason (shared HitResultEx.evadedBy). */
+const refused = (by: EvadeReason): HitResultEx => ({ ...EVADED, evadedBy: by });
 
 export class Player implements PlayerActor {
   readonly id: number;
@@ -62,10 +82,22 @@ export class Player implements PlayerActor {
   /** (v4.1) the last pose during a still Phase that overlapped no living body; steps left for separation to clear. */
   private lastClear: Vec3 | null = null;
   private unwedgeT = 0;
+  /** REVEAL: how many times a reveal pushed him out of a body (tests). */
+  revealPushes = 0;
+  /** REVEAL: the length (m) of the last reveal push (tests). */
+  revealLast = 0;
+  /** REVEAL: a Phase was cleared outside his update (clearCombatState) — his next step counts as a Phase reveal. */
+  private revealDue = false;
   private warnedUnsafeSpawn = false;
+  /** v5.0: ticks until a failed boundary-water return search is retried (he swims meanwhile). */
+  private waterRetryT = 0;
+  /** Hazard returns made so far (boundary water and kill volumes alike; a probe for tests — a water return emits nothing). */
+  hazardReturns = 0;
   /** M-RETURN 7: bodies the player passes through (a separation push from them was refused by a hazard) until clear. */
   private passThrough = new Set<number>();
   private regenT = 0;
+  /** HEALTH: seconds since an enemy was last engaged with him (Infinity: never, or not counted). */
+  private unengagedT = Infinity;
   /** Respawn point: the last checkpoint touched (initially the spawn). */
   respawnPoint: Vec3;
   checkpointId: number | null = null;
@@ -266,6 +298,9 @@ export class Player implements PlayerActor {
 
   /** Drop everything combat asked for and every stealth output (hurt / death / respawn / dodge start). */
   private clearCombatState(): void {
+    // (REVEAL: a Phase cleared here — a hit during another actor's update, a hazard, a respawn — is still a Phase reveal:
+    //  resolved at the start of his next step)
+    if (this.phased || this.vanish) this.revealDue = true;
     this.directive = FREE;
     this.berserk = false;
     this.vanish = false;
@@ -276,10 +311,16 @@ export class Player implements PlayerActor {
 
   respawn(pos: Vec3, ctx: SimContext): void {
     this.passThrough.clear();
+    this.waterRetryT = 0;
     this.body.reset(pos, ctx.physics);
     this.health.reset();
+    // P-ANCHORS: a respawn at an explicit pose moves every hazard-return anchor there (a hazard soon after must return
+    // him near where he respawned, never back to an older shoreline / checkpoint) — once he is alive again
+    this.lastPhysics = ctx.physics;
+    this.resetHazardReturnAnchors();
     this.deadTime = 0;
     this.regenT = 0;
+    this.unengagedT = Infinity;
     this.perfectSerial = -1;
     this.clearCombatState();
     this.combat.interrupt('respawn');
@@ -291,6 +332,48 @@ export class Player implements PlayerActor {
       this.onSpawn({ ...e, pos: { ...this.body.pos } });
     }
   }
+
+  /**
+   * P-ANCHORS: put EVERY hazard-return anchor at the nearest VALID return pose to where the player is now (the current
+   * pose when it validates; else the nearest within MOVE.safeReturnRadius — the RETURN_POSE rules, as the return search
+   * applies them). The anchors the return search consults, all of them (add any new one here):
+   *   - motor `shore`      — the last dry, hazard-free grounded pose (the search's first base)
+   *   - motor `lastSafe`   — the last safe ground (its second base)
+   *   - `respawnPoint`     — the checkpoint anchor (copied to the motor's `checkpoint` before every search; also where an
+   *                          auto-respawn puts him) — and `checkpointId` is cleared (no plain checkpoint is current)
+   *   (the level spawn is the search's last base: level data, not an anchor — unchanged)
+   * Idempotent; no event, no heal, no change to velocity, abilities or health. When nothing near validates (in the air
+   * over a pit, in deep water…) nothing changes: the previous anchors stay, so this call never makes a hazard lethal.
+   * Uses the physics of the last simulated step; before any step it takes effect at the start of the next one.
+   * - DEAD: ignored (the corpse is never an anchor; `respawn` calls it once he is alive again).
+   * - Standing inside the CURRENT plain checkpoint's radius, `checkpointId` is kept (the anchors still move), so calling
+   *   it every tick there is harmless — no re-emitted id.
+   * - Called AIRBORNE, wall-running, climbing or mid-mantle: the anchors go to the valid ground BELOW the body (lower than
+   *   the ledge he is on, if any) — the search starts from the feet's column, not from the ledge.
+   * - ORDER: call it after the player is PLACED and alive. A zero-duration `playerSpawn` queued and then this hook
+   *   called before the next step does not work — the pending reset runs at the start of that step, BEFORE the pending
+   *   spawn places him — so call it after the step that placed him (or use `respawn`, which does it itself).
+   */
+  resetHazardReturnAnchors(): void {
+    if (!this.alive()) return;
+    const ph = this.lastPhysics;
+    if (!ph) {
+      this.pendingAnchorReset = true;
+      return;
+    }
+    this.pendingAnchorReset = false;
+    const pose = this.body.resetReturnAnchors(ph);
+    if (!pose) return;
+    this.respawnPoint = { ...pose };
+    // (review S2: a spawn-style baseline — no plain checkpoint is "current" any more, so the next one he reaches, the
+    //  same id he held before included, takes over and emits its id once; this call itself emits nothing — but while he
+    //  stands inside the current one's radius it stays current, so a caller calling this every tick there is harmless)
+    const cur = this.checkpointId === null ? null : ph.level.checkpoints.find((c) => c.id === this.checkpointId && !c.shrine);
+    const inside = !!cur && distXZ(cur.pos, this.body.pos) <= PLAYER.checkpointRadius && Math.abs(cur.pos.y - this.body.pos.y) <= PLAYER.checkpointRadius;
+    if (!inside) this.checkpointId = null;
+  }
+  private lastPhysics: SimContext['physics'] | null = null;
+  private pendingAnchorReset = false;
 
   /** Teleport without healing or events (POC T key). Ignored while dead (use respawn). */
   teleport(pos: Vec3, ctx: SimContext, yaw?: number): void {
@@ -341,20 +424,29 @@ export class Player implements PlayerActor {
     return this.spawnT > 0 || (this.pendingSpawn !== null && this.pendingSpawn.duration > 0);
   }
 
+  /** What the running `health.invuln` window came from: a hit's mercy, or a kill-volume return's grace. */
+  private invulnBy: 'mercy' | 'grace' = 'mercy';
+
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.alive()) return NO_HIT;
-    if (this.spawning) return EVADED; // stepping out of the ink swipe: not there yet
+    if (this.spawning) return refused('spawn'); // stepping out of the ink swipe: not there yet
     if (this.body.dodgeInvulnerable) {
       if (this.perfectSerial !== this.body.dodgeSerial) {
         this.perfectSerial = this.body.dodgeSerial;
         ctx.events.emit('perfectDodge', { id: this.id, pos: { ...this.body.pos } });
       }
-      return EVADED;
+      return refused(this.body.mode === 'airDash' ? 'airDash' : 'roll');
     }
     // BERSERK: every hit is refused — enemy hits, burning-ground 'hazard' ticks, everything: no damage, no hitstun, no
-    // knockback, no stagger; not applied (the attacker's hit deflects)
-    if (this.berserk) return NO_HIT;
-    if (this.health.invuln > 0 || this.directive.invulnerable) return EVADED;
+    // knockback, no stagger; not applied (the attacker's hit deflects: no `evaded`)
+    if (this.berserk) return { ...NO_HIT, evadedBy: 'berserk' };
+    if (this.health.invuln > 0) return refused(this.invulnBy);
+    if (this.directive.invulnerable) {
+      // combat's protection: an assassination's, a finisher's (both carry their anim), else a Phase step's i-frames
+      const a = this.directive.anim?.anim as string | undefined;
+      return refused(a === 'finisher' ? 'finisher' : a === 'assassinate' ? 'assassinate' : 'phase');
+    }
+    this.invulnBy = 'mercy';
     const r = this.health.damage(hit.damage, PLAYER.hurtInvuln);
     this.regenT = 0;
     this.revealT = STEALTH.thicketRevealTime; // a hit gives a thicket position away
@@ -364,6 +456,16 @@ export class Player implements PlayerActor {
       this.body.hurt(hit.knockback, hit.heavy);
       this.clearCombatState();
       this.combat.interrupt('hurt');
+      // REVEAL (a hit ends the Phase — usually inside ANOTHER actor's update, after his own step): resolve the overlap
+      // NOW, under the same rules (outward / the perpendiculars / his own side, never through the centre, a face, a drop
+      // or onto a top; at most the two radii + the skin), before the step publishes his view — not one tick later. Safe
+      // inside the attacker's update: this hit has just started PLAYER.hurtInvuln, so every later hit volume this tick
+      // (this attacker's or anyone's) is refused wherever he now stands; and the reveal is consumed here, so his next
+      // step does not push him again.
+      if (this.revealDue) {
+        this.revealDue = false;
+        this.revealOut(ctx);
+      }
     }
     return { applied: true, damage: r.damage, killed: r.killed };
   }
@@ -373,6 +475,8 @@ export class Player implements PlayerActor {
     const m = this.body;
     this.cam = { pos: { ...ctx.input.cameraPos }, yaw: ctx.input.cameraYaw };
     this.bindEvents(ctx.events); // (fallback: idempotent — the game binds right after sim.add)
+    this.lastPhysics = ctx.physics;
+    if (this.pendingAnchorReset) this.resetHazardReturnAnchors();
     if (this.pendingSpawn && this.pendingSpawn.duration <= 0 && this.alive()) {
       // an instant spawn: place and carry on this very step, nothing locked
       const e = this.pendingSpawn;
@@ -383,6 +487,12 @@ export class Player implements PlayerActor {
       this.settleSpawn(ctx);
     }
     if (this.spawning && this.alive()) return this.spawnStep(ctx);
+    // REVEAL: was he hidden by PHASE coming into this step (the still Phase, or the Phase step's blink)? — compared below,
+    // once this step's flags are final. (Dodge / air-dash i-frames are NOT a reveal: a roll through a body keeps the
+    // ordinary separation exactly.) A hit that ended the Phase during ANOTHER actor's update is caught here, on his next
+    // step: this.phased still reads the last step's directive until then.
+    const phaseBefore = this.alive() && (this.phased || this.vanish || this.revealDue);
+    this.revealDue = false;
     // 1. timers: health, respawn, regen, checkpoints
     this.health.tick(dt);
     this.revealT = Math.max(0, this.revealT - dt);
@@ -399,7 +509,7 @@ export class Player implements PlayerActor {
     }
     // one-time placement + ground support BEFORE combat reads the motor (first update; respawn resolves its own)
     m.prepare(ctx.physics, ctx.dt); // also hands the motor this step's dt (MotorView.jumpBuffered projects through it)
-    this.regen(dt);
+    this.regen(ctx);
     this.checkpoints(ctx);
     // 2. combat decides (not consulted while hurt: the directive is FREE, and only combat's clocks run — v4.3)
     const consulted = m.mode !== 'hurt';
@@ -429,8 +539,12 @@ export class Player implements PlayerActor {
     this.berserk = !!d.berserk;
     this.phased = !!d.phased;
     this.vanish = !!(d as { vanish?: boolean }).vanish;
+    // REVEAL (abilities review): on the step he turns SOLID to bodies again — whatever ended it — his overlap with every
+    // living body is resolved NOW, before his view is published and before any later actor tests a hit on him
+    if (phaseBefore && this.alive() && !this.phased && !this.vanish && !passesThroughBodies(this)) this.revealOut(ctx);
     // (v4.1) a still Phase that ends wedged inside another body: separation gets 3 steps to clear it, else the player
-    // returns to the last pose he stood in while phased that overlapped no living body
+    // returns to the last pose he stood in while phased that overlapped no living body (now only when the reveal found
+    // no valid pose)
     if (wasPhased && !this.phased && this.lastClear && this.wedged(ctx)) this.unwedgeT = 3;
     if (res.dodgeStarted) {
       // the dodge cancels the combat action: its anim / invulnerability / noise must not linger (abilities do)
@@ -451,7 +565,31 @@ export class Player implements PlayerActor {
     }
     // hazards: −1 pip (not during the mercy window), back to safe ground (dead only at 0 HP)
     const b = m.bounds();
-    if ((ctx.physics.inZone(b, 'killVolume') || ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater') || m.pos.y < ctx.level.bounds.min.y + 2)) {
+    const killing = ctx.physics.inZone(b, 'killVolume') || m.pos.y < ctx.level.bounds.min.y + 2;
+    const water = !killing && ctx.physics.inZone(m.hazardBox(ctx.physics), 'deepWater');
+    if (!water) this.waterRetryT = 0;
+    // v5.0 (user ruling: WATER NEVER HURTS THE PLAYER): a 'deepWater' zone is boundary water — "the current" returns
+    // him to the last safe ground (the same search and pose rules) with no pip, no playerDamaged, no hurt, no mercy
+    // window; combat is interrupted as 'hazard' only (buffered attacks dropped, a still Phase ends), never as 'hurt'.
+    // A failed search costs nothing: he stays and swims, and it is retried every WATER_RETRY_TICKS while he is in it.
+    // (A kill volume / the kill plane wins over water: unchanged below.)
+    if (water) {
+      if (this.waterRetryT > 0) this.waterRetryT--;
+      else {
+        const safe = this.findReturn(ctx);
+        if (!safe) this.waterRetryT = WATER_RETRY_TICKS - 1;
+        else {
+          m.reset(safe, ctx.physics, m.yaw, true); // (the validated pose as is — no second placement)
+          this.hazardReturns++;
+          this.combat.interrupt('hazard' as Parameters<PlayerCombatModule['interrupt']>[0]);
+          this.phased = false;
+          if (this.berserk) return; // (the ability and the action carry on, as for every hazard return)
+          this.clearCombatState();
+          return;
+        }
+      }
+    }
+    if (killing) {
       // M-RETURN 6: decide lethal-or-normal BEFORE emitting anything — the last pip dies without a search; otherwise the
       // return pose is found first, and no pose anywhere is ONE damage event (all remaining HP) + ONE death (Berserk or
       // not: it is not a hit). Berserk: the hazard still returns him to safe ground, without a pip (ABILITY.berserk.hazardReturn)
@@ -460,11 +598,13 @@ export class Player implements PlayerActor {
       const safe = this.findReturn(ctx);
       if (!safe) return this.hazardDeath(ctx, true);
       if (pip) {
+        this.invulnBy = 'grace';
         const r = this.health.damage(PLAYER.hazardDamage, PLAYER.hurtInvuln);
         this.regenT = 0;
         ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
       }
       m.reset(safe, ctx.physics, m.yaw, true); // (M-RETURN 4: the validated pose as is — no second placement)
+      this.hazardReturns++;
       // (a hazard return ends a still Phase — combat decides what else 'hazard' ends)
       this.combat.interrupt('hazard' as Parameters<PlayerCombatModule['interrupt']>[0]);
       this.phased = false;
@@ -560,6 +700,38 @@ export class Player implements PlayerActor {
       }
   }
 
+  /**
+   * REVEAL (a PHASE reveal only): push the PLAYER (never the other body) out of every living, solid body he overlaps —
+   * Motor.revealPose: outward along the line from its centre by exactly the overlap + a skin, else the two
+   * perpendiculars, else the nearest valid pose on HIS OWN SIDE of the body within his radius + the body's + the skin —
+   * never through its centre; never into a solid, a hazard, across a wall / ward / seal face, off a deeper drop or onto a
+   * trunk / ward top. His velocity and motor mode are untouched (no hurt, no fall state). No overlap: nothing changes. No
+   * valid pose: the ordinary separation and the v4.1 unwedge timer, as before.
+   */
+  private revealOut(ctx: SimContext): void {
+    const m = this.body;
+    const me = m.bounds();
+    const near: { x: number; z: number; r: number }[] = [];
+    let over = false;
+    for (const a of ctx.actors) {
+      if (a === this || !a.alive() || passesThroughBodies(a)) continue;
+      const b = a.bounds();
+      if (b.max.y <= me.min.y || b.min.y >= me.max.y) continue;
+      const r = this.radiusOf(a);
+      const d = Math.hypot(a.pos.x - m.pos.x, a.pos.z - m.pos.z);
+      if (d < BODY_SIZE.player.radius + r + 2) near.push({ x: a.pos.x, z: a.pos.z, r });
+      if (d < BODY_SIZE.player.radius + r) over = true;
+    }
+    if (!over) return;
+    const t = m.revealPose(near);
+    if (!t) return; // (no valid pose: the v4.1 unwedge timer and separation take it from here)
+    this.revealLast = Math.hypot(t.x - m.pos.x, t.z - m.pos.z);
+    m.pos.x = t.x;
+    m.pos.y = t.y;
+    m.pos.z = t.z;
+    this.revealPushes++;
+  }
+
   /** The body overlaps another living body (horizontal circles, vertical extents). */
   private wedged(ctx: SimContext): boolean {
     const R = BODY_SIZE.player.radius;
@@ -628,35 +800,75 @@ export class Player implements PlayerActor {
     return n;
   }
 
-  private regen(dt: number): void {
+  /**
+   * HEALTH: regeneration — only while NO enemy is engaged with him (HEALTH_RULES.regenOnlyUnengaged), and very slow: a
+   * pip every `regenInterval` s once he has been BOTH unhurt and unengaged for `regenDelay` s. Any damage or any
+   * engagement restarts the delay; an engagement also restarts the interval (nothing is banked through a fight).
+   * restore() fills HP and restarts the interval; respawn() restarts both.
+   */
+  private regen(ctx: SimContext): void {
     const h = this.health;
-    if (h.hp >= h.max || h.sinceHit < PLAYER.regenDelay) {
+    const R = HEALTH_RULES;
+    if (h.hp >= h.max) {
       this.regenT = 0;
       return;
     }
-    this.regenT += dt;
-    if (this.regenT >= PLAYER.regenInterval - 1e-9) {
-      this.regenT -= PLAYER.regenInterval;
+    // (the engagement scan runs only while a pip could come — not at full HP)
+    if (R.regenOnlyUnengaged) {
+      if (regenSuppressed(ctx, this)) {
+        this.unengagedT = 0;
+        this.regenT = 0;
+        return;
+      }
+      this.unengagedT += ctx.dt;
+    }
+    const quiet = R.regenOnlyUnengaged ? Math.min(h.sinceHit, this.unengagedT) : h.sinceHit;
+    if (quiet < R.regenDelay) {
+      this.regenT = 0;
+      return;
+    }
+    this.regenT += ctx.dt;
+    if (this.regenT >= R.regenInterval - 1e-9) {
+      this.regenT -= R.regenInterval;
       h.heal(1);
     }
   }
 
+  /**
+   * Legacy (PLAIN) checkpoints: in range (PLAYER.checkpointRadius in plan and height) the NEAREST one in range becomes the respawn point and the hazard-return anchor, with one `checkpoint` event when it
+   * CHANGES (P-SHRINE: two plain checkpoints in range used to alternate and emit both every tick). Shrines
+   * (`Checkpoint.shrine`) are resume points for the game shell, not checkpoints: never healed at, never an event, never
+   * a respawn / hazard-return pose.
+   */
   private checkpoints(ctx: SimContext): void {
+    let near: Checkpoint | null = null;
+    let best = Infinity;
     for (const cp of ctx.level.checkpoints) {
-      if (distXZ(cp.pos, this.body.pos) > PLAYER.checkpointRadius || Math.abs(cp.pos.y - this.body.pos.y) > PLAYER.checkpointRadius) continue;
-      if (this.health.hp < this.health.max) this.health.heal(this.health.max);
-      if (this.checkpointId !== cp.id) {
-        this.checkpointId = cp.id;
-        this.respawnPoint = { ...cp.pos };
-        this.body.checkpoint = { ...cp.pos };
-        ctx.events.emit('checkpoint', { id: cp.id, pos: { ...cp.pos } });
+      if (cp.shrine) continue;
+      const d = distXZ(cp.pos, this.body.pos);
+      if (d > PLAYER.checkpointRadius || Math.abs(cp.pos.y - this.body.pos.y) > PLAYER.checkpointRadius) continue;
+      if (d < best) {
+        best = d;
+        near = cp;
       }
+    }
+    if (!near) return;
+    // (HEALTH: plain checkpoints never heal — REWARD.checkpointHeals; full restores are a shrine bell and a resume)
+    if (HEALTH_RULES.checkpointHeals && this.health.hp < this.health.max) this.health.heal(this.health.max);
+    if (this.checkpointId !== near.id) {
+      this.checkpointId = near.id;
+      this.respawnPoint = { ...near.pos };
+      this.body.checkpoint = { ...near.pos };
+      ctx.events.emit('checkpoint', { id: near.id, pos: { ...near.pos } });
     }
   }
 
   view(): CharacterView {
     const m = this.body;
     const o = this.directive.anim;
+    // the attack-rate multiplier in effect (2 while Berserk is active), from the combat module's attackRate() — 1 when
+    // the module has none (a stub kit)
+    const rate = (this.combat as { attackRate?: () => number }).attackRate?.() ?? 1;
     return {
       id: this.id,
       kind: 'player',
@@ -690,6 +902,11 @@ export class Player implements PlayerActor {
       // the legs keep running / jumping / landing beneath them): CharacterView.motorAnim / Time / Progress (contract
       // #179); absent when no such override replaces `anim`
       ...(o && UPPER_BODY.has(o.anim) ? { motorAnim: m.anim, motorAnimTime: m.animTime, motorAnimProgress: m.animProgress() } : {}),
+      // v5.1: the Phase step's rate limit for VFX / HUD (contract fields pending — typed cast): seconds until the next
+      // step is allowed (0 = ready), and the air steps left while airborne (absent on the ground)
+      ...({ phaseLock: m.phaseLockT, ...(!m.grounded ? { airPhaseLeft: m.airPhaseLeft } : {}) } as object),
+      // CharacterView.attackRate (contract #250 pending — typed cast): Characters speed the swing poses by it; absent at 1
+      ...(rate !== 1 ? ({ attackRate: rate } as object) : {}),
       ...(this.phased ? { phased: true } : {}),
     };
   }

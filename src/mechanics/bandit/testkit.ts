@@ -29,6 +29,10 @@ export interface WorldOptions {
   check?: boolean;
   /** Factory for `kind: 'shogun'` spawns (the King's specs pass theirs). */
   shogun?: EnemyFactory;
+  /** The real player respawns by itself after death (default true); false = the game owns the death beat (K-RESUME). */
+  autoRespawn?: boolean;
+  /** The Sim's activation option (Actor.canSleep: thin / pause far, unaware actors; K-SLEEP). Default off. */
+  activation?: boolean;
 }
 
 export const at = (x: number, y: number, z: number): Vec3 => ({ x, y, z });
@@ -56,7 +60,7 @@ export function checkBodies(sim: Sim): void {
 }
 
 function world<P extends PlayerActor>(spawns: EnemySpawn[], level: Level, player: P, shuriken: ShurikenFactory, opts: WorldOptions = {}) {
-  const sim = new Sim(level);
+  const sim = new Sim(level, { activation: opts.activation ?? false });
   const log: Logged[] = [];
   sim.events.onAny((type, p) => log.push({ type, p: p as Record<string, unknown>, time: sim.time }));
   sim.add(player); // player FIRST
@@ -93,7 +97,7 @@ export function setup(spawns: EnemySpawn[], playerAt: Vec3, level: Level = flatL
 /** The REAL player (createPlayer) wired to the REAL combat kit; projectiles from the kit's factory. */
 export function setupReal(spawns: EnemySpawn[], playerAt: Vec3, level: Level = flatLevel(), playerYaw = 0, opts: WorldOptions = {}) {
   const kit = createCombatKit();
-  return world(spawns, level, createPlayer({ spawn: playerAt, yaw: playerYaw, combat: kit.combat }), kit.shuriken, opts);
+  return world(spawns, level, createPlayer({ spawn: playerAt, yaw: playerYaw, combat: kit.combat, autoRespawn: opts.autoRespawn ?? true }), kit.shuriken, opts);
 }
 export type World = ReturnType<typeof setup> | ReturnType<typeof setupReal>;
 

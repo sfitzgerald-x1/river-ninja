@@ -118,6 +118,8 @@ export const BAMBOO = {
   zoneArea: 16,
 } as const;
 
+import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from './trunks';
+
 /** Decor rocks have no collider: they stay pebbles at most this tall (bigger rocks are solids — the terrain coder's). */
 export const DECOR_ROCK_MAX_H = 0.5;
 
@@ -130,6 +132,12 @@ export const plainTrunk = (scale: number, great = false) =>
   great
     ? { half: Math.round(0.3 * scale * 1000) / 1000, rise: Math.round(Math.min(2.4 * scale, 3.5) * 1000) / 1000 }
     : { half: Math.round(0.28 * scale * 1000) / 1000, rise: Math.round(2.65 * scale * 1000) / 1000 };
+/** A tree's collision column (trunks.ts, World Art's spec): base radius by drawn variant (0.30 × scale for a great
+ *  tree), TRUNK_COLUMN_HEIGHT tall — the rule's half-width and rise. */
+export const stumpTrunk = (scale: number, seed: number, great = false) => ({
+  half: trunkBaseRadius('blossom', scale, seed, great ? 'great-tree' : undefined) as number,
+  rise: TRUNK_COLUMN_HEIGHT,
+});
 export const greatTrunk = (scale: number) => ({ half: Math.round(0.3 * scale * 1000) / 1000, rise: Math.round(2.4 * scale * 1000) / 1000 });
 
 export const GROUNDED_TAGS = new Set(['cliff', 'terrace', 'fort-wall', 'tower', 'house', 'trunk', 'pillar', 'wall', 'temple-step', 'temple-wall', 'temple-pillar', 'crimson-pillar', 'palisade', 'grave', 'shrine-wall', 'torii-post', 'ronin-post', 'temple-gate-post', 'shrine', 'ronin-shrine', 'crimson-pavilion', 'temple-hall-body']);

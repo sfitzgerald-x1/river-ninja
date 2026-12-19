@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { makeTestLevel } from '../../core/testLevel';
-import { Forms } from './forms';
+import { Forms, rockJoints } from './forms';
+import { Hamlet } from './hamlet';
 
 const { solids } = makeTestLevel();
 const tagged = (tag: string) => solids.find(s => s.tag === tag)!;
@@ -15,6 +16,114 @@ function meshFor(s: Solid) {
 }
 
 describe('collidable ink architecture', () => {
+  it('butts both ends of a low slot segment to its higher neighbors without moving collision',()=>{
+    const cuts:Solid[]=[9,8,10].map((h,i)=>({id:i,tag:'runnable',material:'rock',group:9101,
+      box:box3(i*4,0,0,i*4+4.05,h,3)}));
+    const fit=rockJoints(cuts);
+    expect(fit.size).toBe(1);
+    expect(fit.get(cuts[1])!.box).toEqual(box3(4.05,0,0,8,8,3));
+    expect(cuts[1].box).toEqual(box3(4,0,0,8.05,8,3));
+  });
+
+  it('separates flush jamb and plaster footings without moving the door or its top',()=>{
+    const jamb:Solid={id:0,material:'stone',tag:'gatehouse',box:box3(37,51.4,488.6,39,64,489.6)};
+    for(const side of [-1,1]) {
+      const wall:Solid={id:1,material:'stone',tag:'temple-wall',box:side<0?
+        box3(30,51.4,489,37,55,489.6):box3(39,51.4,489,46,55,489.6)};
+      const fit=rockJoints([wall,jamb]);
+      expect(fit.get(jamb)?.box).toEqual(box3(37,51.4-.018,488.6,39,64,489.6));
+      expect(fit.has(wall)).toBe(false);
+      expect(jamb.box.min.y).toBe(51.4);
+    }
+  });
+
+  it('seats intersecting cliff crowns separately, including a third overlapping disc',()=>{
+    const stones:Solid[]=[0,.3,.6,5].map((x,i)=>({id:i,tag:'cliff',material:'rock',shape:'cylinder',
+      box:box3(x-1,0,-1,x+1,2,1)}));
+    const fit=rockJoints(stones);
+    const tops=stones.map(s=>(fit.get(s)??s).box.max.y);
+    expect(tops).toEqual([2,1.994,1.988,2]);
+    expect(stones.map(s=>s.box.max.y)).toEqual([2,2,2,2]);
+  });
+
+  it('uses the downhill sanmon shaft once it reaches the bracket, even below the roof base',()=>{
+    const gate={id:7,kind:'pagoda' as const,tag:'temple-gate',pos:{x:28,y:68,z:719.2},scale:1,yaw:0,seed:7};
+    const post:Solid={id:8,material:'wood',leg:4,shape:'cylinder',tag:'temple-gate-post',
+      box:box3(24.125,67.067,717.775,24.975,72.794,718.625)};
+    const build=(posts:Solid[])=>{
+      const forms=new Forms();forms.decor(gate,undefined,posts);
+      const g=forms.geometry(),p=g.attributes.position;
+      let shaft=0;
+      for(let i=0;i<p.count;i++) if(p.getY(i)<69&&Math.hypot(p.getX(i)-24.55,p.getZ(i)-718.2)<.5) shaft++;
+      g.dispose();return shaft;
+    };
+    expect(build([])).toBeGreaterThan(0);
+    expect(build([post])).toBe(0);
+    post.box.max.y=72;
+    expect(build([post])).toBe(build([]));
+  });
+
+  it('keeps the porch deck flush and its joists off the shared foundation plane',()=>{
+    const porch=new Hamlet().pattern('porch');
+    porch.computeBoundingBox();
+    expect(porch.boundingBox!.min.y).toBeGreaterThan(0);
+    expect(porch.boundingBox!.max.y).toBeCloseTo(1,6);
+    porch.dispose();
+  });
+
+  it('keeps the stone pier foot clear of a lower return as well as its own wall',()=>{
+    // An unconditional 18 mm skirt hits the return. A flush legacy post
+    // also needs to clear the wall it shares its original bottom with.
+    const pier:Solid={id:1,material:'stone',tag:'wall-post',box:box3(0,1,0,.76,5,.62)};
+    const walls:Solid[]=[.982,1].map((y,i)=>({id:i+2,material:'stone',tag:'temple-wall',
+      box:i ? box3(0,y,0,5,5,.5) : box3(0,y,.5,.5,5,5)}));
+    for(const run of [walls.slice(0,1),walls,walls.slice().reverse()]) {
+      const fit=rockJoints([pier,...run]), mesh=meshFor(fit.get(pier)??pier);
+      mesh.geometry.computeBoundingBox();
+      const foot=mesh.geometry.boundingBox!.min.y;
+      if(run.length===1) expect(foot).toBeCloseTo(1,5);
+      for(const w of run) expect(Math.abs(foot-w.box.min.y)).toBeGreaterThan(.006);
+      expect(pier.box.min.y).toBe(1);
+      mesh.geometry.dispose();
+    }
+  });
+
+  it.each([3,undefined] as const)('clears shared bank feet and crowns without lowering colliders (leg %s)',leg=>{
+    const bank:Solid[]=[448.81,452.1,455.39].map((z,id)=>({id,leg,tag:'rock',material:'rock',shape:'cylinder',
+      box:box3(59.219,62.387,z,63.019,65.97,z+3.8)}));
+    const fit=rockJoints(bank);
+    expect(fit.size).toBe(1);
+    expect(fit.get(bank[1])!.box.min.y).toBeCloseTo(62.381,4);
+    expect(fit.get(bank[1])!.box.max.y).toBeCloseTo(65.964,4);
+    expect(bank[1].box.max.y).toBe(65.97);
+  });
+
+  it('keeps the opening gatepost cap inside its palisade joints',()=>{
+    const mesh=meshFor({id:501,tag:'gatepost',group:1300,material:'wood',box:box3(56,7.616,-435.3,57.2,22.1,-432.7)});
+    const p=mesh.geometry.attributes.position;
+    const cap=Array.from({length:p.count},(_,i)=>i).filter(i=>p.getY(i)>22.099).map(i=>p.getX(i));
+    expect(Math.min(...cap)).toBeCloseTo(56,4);
+    expect(Math.max(...cap)).toBeCloseTo(57.2,4);
+    mesh.geometry.dispose();
+  });
+
+  it.each([false,true])('keeps flush court piers in front of the plaster and coping on both axes (turned %s)',turned=>{
+    const box=(width:number)=>turned ? box3(0,24,0,.5,27,width) : box3(0,24,0,width,27,.5);
+    const solid={id:1,material:'stone' as const,tag:'wall-post',box:box(.7)};
+    const wall=meshFor({...solid,tag:'temple-wall',box:box(25)}),pier=meshFor(solid);
+    expect(solid.box).toEqual(box(.7));
+    const ray=new T.Raycaster();
+    for(const side of [-1,1]) for(const y of [24.25,25.7,26.3,26.65,26.96]) {
+      const x=.25+side*2;
+      ray.ray.origin.set(turned?x:.21,y,turned?.21:x);
+      ray.ray.direction.set(turned?-side:0,0,turned?0:-side);
+      expect(ray.intersectObject(wall)[0].distance-ray.intersectObject(pier)[0].distance).toBeGreaterThan(.004);
+    }
+    ray.ray.origin.set(.25,29,.25);ray.ray.direction.set(0,-1,0);
+    expect(ray.intersectObject(pier)[0].point.y).toBeGreaterThan(ray.intersectObject(wall)[0].point.y);
+    wall.geometry.dispose();pier.geometry.dispose();
+  });
+
   it.each(['roof', 'gate'])('supports every %s edge and corner without false landings', tag => {
     const s = tagged(tag), mesh = meshFor(s), { min, max } = s.box;
     const ray = new T.Raycaster(new T.Vector3(), new T.Vector3(0, -1, 0));

@@ -8,15 +8,18 @@ import { describe, expect, it } from 'vitest';
 import type { Action, Level, Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
-import { buildRiverValley } from '../../world';
+import { buildAscent } from '../../world/ascent';
+import { thawLevel } from '../shared/testing/frozenLevel';
+import { VALLEY_BANK_SOUTH } from './fixtures/valleyBankSouth';
+import { VALLEY_BANK_WEST } from './fixtures/valleyBankWest';
 import { flatLevel } from './kickkit';
 import { rig, type Rig } from './testkit';
 
 const P = (id: number, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, extra: Partial<Solid> = {}): Solid => ({ id, box: box3(x0, y0, z0, x1, y1, z1), material: 'plaster' as Solid['material'], ...extra });
 const topped = (r: Rig, h: number) => (r.p.motor.grounded && r.p.pos.y >= h - 0.2) || (r.p.motor.mode === 'ledgeHang' && r.p.pos.y + 1.7 >= h - 0.6);
 const walls = (h: number) => [P(11_001, -3, -1, -10, -1.5, h, 90), P(11_002, 1.5, -1, -10, 3, h, 90)];
-let VALLEY: Level | null = null;
-const valley = (l: Level) => Object.assign(l, (VALLEY ??= buildRiverValley(1)));
+let GAME: Level | null = null;
+const game = (l: Level) => Object.assign(l, (GAME ??= buildAscent(1)));
 
 /** The reviewer's alley script ((b) + face +Z on 127–128, Space toward +X on 129): never tops; refreshes nothing up there. */
 function play(level: (l: Level) => void, h = 11.5) {
@@ -45,12 +48,12 @@ describe('R7: slivers are never a floor', () => {
 });
 
 describe('R7: authored valley banks are standing ground (as on main)', () => {
-  for (const [name, x, z, yaw] of [
-    ['the reviewer’s bank (−97.4327, 216.6114), yaw −0.38782 (feet 0.595 m above the centre’s terrain)', -97.4327, 216.6114, -0.38782],
-    ['a second bank (260, 108), yaw 0 (feet 0.543 m above the centre’s terrain)', 260, 108, 0],
+  for (const [name, x, z, yaw, fixture] of [
+    ['the reviewer’s bank (−97.4327, 216.6114), yaw −0.38782 (feet 0.595 m above the centre’s terrain)', -97.4327, 216.6114, -0.38782, VALLEY_BANK_WEST],
+    ['a second bank (260, 108), yaw 0 (feet 0.543 m above the centre’s terrain)', 260, 108, 0, VALLEY_BANK_SOUTH],
   ] as const)
-    it(`${name}: with both air resources spent, sprinting on: both back within 2 ticks, every grounded tick standing`, () => {
-      const r = rig({ x, y: 0, z }, { yaw, level: valley });
+    it(`${name} (frozen crop): with both air resources spent, sprinting on: both back within 2 ticks, every grounded tick standing`, () => {
+      const r = rig({ x, y: 0, z }, { yaw, level: (l) => Object.assign(l, thawLevel(fixture)) });
       r.p.body.airJumpAvailable = false;
       r.p.body.airDashAvailable = false;
       let back = -1;
@@ -117,8 +120,8 @@ describe('R7: decks, perches, roofs', () => {
     expect(r.p.pos.y).toBeGreaterThan(1.9);
     expect(r.p.body.wallHistory.standTicks).toBeGreaterThanOrEqual(2);
   });
-  it('a round trunk perch (0.7 m, 5 m tall): standing on its top', () => {
-    const r = rig({ x: 0, y: 5, z: 0 }, { yaw: 0, level: flatLevel([P(12_201, -0.35, -1, -0.35, 0.35, 5, 0.35, { shape: 'cylinder', climbable: true, tag: 'trunk', material: 'wood' as Solid['material'] })]) });
+  it('a round pillar perch (0.7 m, 5 m tall; NOTREE: a tree top is not a standing place): standing on its top', () => {
+    const r = rig({ x: 0, y: 5, z: 0 }, { yaw: 0, level: flatLevel([P(12_201, -0.35, -1, -0.35, 0.35, 5, 0.35, { shape: 'cylinder', climbable: true, tag: 'pillar', material: 'wood' as Solid['material'] })]) });
     r.run(10, {});
     expect(r.p.pos.y).toBeGreaterThan(4.9);
     expect(r.p.body.wallHistory.standTicks).toBeGreaterThanOrEqual(2);
@@ -133,8 +136,9 @@ describe('R7: decks, perches, roofs', () => {
     r.run(3, {});
     expect(r.p.body.wallHistory.standTicks).toBeGreaterThanOrEqual(2);
   });
-  it('the valley bridges: walking across each deck, every grounded tick on it is standing', () => {
-    const L = (VALLEY ??= buildRiverValley(1));
+  // VALLEY-FIX: a property of the GAME's level — its bridges (the river valley is gone)
+  it("the game level's bridges (the ascent): walking across each deck, every grounded tick on it is standing", () => {
+    const L = (GAME ??= buildAscent(1));
     const decks = L.solids.filter((s) => s.tag === 'bridge' && s.box.max.x - s.box.min.x >= 1 && s.box.max.z - s.box.min.z >= 1).slice(0, 8);
     expect(decks.length, 'bridge decks found').toBeGreaterThanOrEqual(2);
     let tested = 0;
@@ -144,7 +148,7 @@ describe('R7: decks, perches, roofs', () => {
       const cx = (b.min.x + b.max.x) / 2, cz = (b.min.z + b.max.z) / 2;
       const yaw = alongX ? Math.PI / 2 : 0;
       const start = alongX ? { x: b.min.x + 0.6, y: b.max.y, z: cz } : { x: cx, y: b.max.y, z: b.min.z + 0.6 };
-      const r = rig(start, { yaw, level: valley });
+      const r = rig(start, { yaw, level: game });
       if (!r.p.motor.grounded || Math.abs(r.p.pos.y - b.max.y) > 0.05) continue;
       tested++;
       let g = 0, ok = 0;

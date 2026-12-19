@@ -3,6 +3,9 @@ import { gripL, gripR } from './heavy';
 import type { CharacterKind, NinjaClass } from '../../core/contract';
 import { bandit, empress, ronin } from './regalia';
 import { warlord } from './brute';
+import { masterSwordScale } from './dimensions';
+import { lining, scored } from './fracture';
+import { templeArmour, templeBlade, templeGreaves, templeStroke } from './shogun';
 
 export type Costume = NinjaClass | 'bandit' | 'banditKing' | 'dragonEmpress' | 'hollowRonin' | 'shogun';
 
@@ -101,6 +104,21 @@ export class Brush {
         this.swatch.push(joints.indexOf(this.joint), color, color === shellGold ? 0 : 0.006);
         const k = first + j;
         if (i && j) this.idx.push(k - count - 2, k - count - 1, k, k, k - 1, k - count - 2);
+      }
+    }
+  }
+  // An open arc with a rolled lower lip. Keep the face on a rectangular
+  // UV grid so the binding and stitches bend with each individual lame.
+  lame(color: number, steps: number, point: (u: number, v: number, lip: number) => Point) {
+    const stride = steps + 1;
+    for (const [row, v] of [0, 0, 0.48, 1].entries()) {
+      for (let j = 0; j <= steps; j++) {
+        const u = j / steps,
+          k = this.pos.length / 3;
+        this.pos.push(...point(u, v, row === 0 ? 0.07 : 0));
+        this.uv.push(u, v);
+        this.swatch.push(joints.indexOf(this.joint), color, 0.007);
+        if (row && j) this.idx.push(k - stride - 1, k - stride, k, k, k - 1, k - stride - 1);
       }
     }
   }
@@ -361,10 +379,10 @@ function armor(b: Brush) {
   kabuto(b);
 }
 
-function sword(b: Brush, boss: boolean, spirit = false) {
+function sword(b: Brush, boss: boolean, spirit = false, temple = false) {
   // Leave the Ronin's hilt and tsuba visible when the edge is in the saya.
   b.joint = spirit ? 'arrow' : 'sword';
-  const k = boss ? 1.85 : 1;
+  const k = boss ? masterSwordScale : 1;
   b.loft(
     ink,
     [
@@ -375,13 +393,15 @@ function sword(b: Brush, boss: boolean, spirit = false) {
   );
   if (boss) {
     for (let i = 0; i < 6; i++) b.oval(41, 0, 0, k * (-0.135 + i * 0.047), 0.047 * k, 0.047 * k, 0.015 * k, 0, 10);
-    b.oval(41, 0, 0, 0.132 * k, 0.144 * k, 0.141 * k, 0.031 * k, 0.004, 20);
+    if (temple) b.oval(41, 0, 0, 0.14 * k, 0.06 * k, 0.059 * k, 0.019 * k, 0.004, 20);
+    else b.oval(41, 0, 0, 0.132 * k, 0.144 * k, 0.141 * k, 0.031 * k, 0.004, 20);
   } else {
     for (let i = 0; i < 5; i++)
       b.oval(spirit ? 12 : gold, 0, 0, k * (-0.224 + i * 0.066), 0.039 * k, 0.039 * k, 0.009 * k, 0, 7);
     b.oval(spirit ? 12 : gold, 0, 0, 0.132 * k, 0.104 * k, 0.109 * k, 0.028 * k);
   }
   b.joint = 'sword';
+  if (temple) return templeBlade(b);
   const edge: Ring[] = [],
     flat: Ring[] = [];
   for (let i = 0; i <= 9; i++) {
@@ -480,8 +500,8 @@ function archer(b: Brush) {
 }
 
 // Gate guard. Keep the lacquer broad and leave a dark stroke between courses;
-// the three snow-capped peaks repeat on the forehead and back of the cuirass.
-function sentry(b: Brush) {
+// the three snow-capped peaks repeat on the forehead and chest.
+function sentry(b: Brush, armoured: boolean) {
   const blue = 10;
   function course(x: number, y: number, z: number, w: number, h: number, d: number) {
     b.plate(black, x, y - 0.009, z, w + 0.003, 0.018, d + 0.003, 1, 0.003);
@@ -551,11 +571,43 @@ function sentry(b: Brush) {
   }
   b.joint = 'chest';
   b.oval(ink, 0, 0.186, 0, 0.247, 0.261, 0.175);
-  for (let i = 0; i < 3; i++) course(0, -0.076 + i * 0.066, 0, 0.225 + i * 0.008, 0.074, 0.171 + i * 0.004);
-  b.plate(blue, 0, 0.126, 0, 0.239, 0.229, 0.175, 1.15);
+  if (armoured) {
+    // A bib, not a barrel. Bright rolled edges stop at the armpits. The
+    // same three peaks are bound to the front, never printed on the back.
+    for (let i = 0; i < 4; i++) {
+      const y = -0.096 + 0.108 * i,
+        width = 0.218 + i * 0.022;
+      b.plate(black, 0, y, 0.122, width, 0.123, 0.084, 0.94, 0.005);
+      b.plate(blue, 0, y + 0.009, 0.131, width, 0.112, 0.09, 0.98, 0.004);
+      b.plate(i === 3 ? gold : silver, 0, y + 0.013, 0.134, width, 0.019, 0.094, 0.99, 0);
+      for (const s of [-1, 1]) b.oval(gold, s * width * 0.66, y + 0.065, 0.201, 0.015, 0.015, 0.013, 0, 6);
+    }
+    b.oval(ink, 0, 0.253, 0.224, 0.096, 0.095, 0.019, 0.002);
+    peaks(0.218, 0.245, 0.62);
+    // Indigo folds gathered into a dark sash across the unplated back.
+    b.oval(ink, 0, 0.141, -0.058, 0.258, 0.285, 0.147);
+    for (let i = -2; i <= 2; i++) {
+      b.loft(
+        i % 2 ? shadow : black,
+        [
+          [i * 0.113, 0.377 - Math.abs(i) * 0.04, -0.119, 0.002],
+          [i * 0.094, 0.235, -0.179 + i * i * 0.013, 0.056, 0.027],
+          [i * 0.074, 0.07, -0.202 + i * i * 0.009, 0.034, 0.018],
+          [i * 0.065, -0.074, -0.166, 0.004],
+        ],
+        7,
+        0.002,
+      );
+    }
+  } else {
+    for (let i = 0; i < 3; i++) course(0, -0.076 + i * 0.066, 0, 0.225 + i * 0.008, 0.074, 0.171 + i * 0.004);
+    b.plate(blue, 0, 0.126, 0, 0.239, 0.229, 0.175, 1.15);
+  }
   for (const s of [-1, 1]) {
-    b.oval(ink, 0, 0.249, s * 0.192, 0.091, 0.091, 0.014, 0.002);
-    peaks(0.22, s * 0.208, 0.54);
+    if (!armoured) {
+      b.oval(ink, 0, 0.249, s * 0.192, 0.091, 0.091, 0.014, 0.002);
+      peaks(0.22, s * 0.208, 0.54);
+    }
     // Sode hang from the shoulder yoke rather than spinning with the elbows.
     for (let i = 0; i < 4; i++) {
       const x = s * (0.32 - 0.021 * i),
@@ -584,19 +636,26 @@ function sentry(b: Brush) {
   }
   sword(b, false);
   // Clenched kote on the tsuka, separated by one open hand-width.
-  for (const z of [gripR, gripL]) {
+  if (armoured) {
+    b.oval(gold, 0, 0, -0.237, 0.055, 0.055, 0.028, 0.005);
+    b.oval(ivory, 0, 0, -0.261, 0.034, 0.034, 0.009, 0);
+  }
+  for (const pin of [gripR, gripL]) {
+    const free = armoured && pin === gripL;
+    if (free) b.joint = 'offhand';
+    const z = free ? 0 : pin;
     b.oval(black, 0, 0, z, 0.069, 0.064, 0.047, 0.006);
     for (let i = -1; i <= 1; i++) b.oval(ink, 0, -0.027, z + i * 0.024, 0.062, 0.041, 0.013, 0.002, 7);
   }
 }
 
-export function model(kind: CharacterKind, variant: Costume = 'blade') {
+export function model(kind: CharacterKind, variant: Costume = 'blade', armoured = false) {
   const b = new Brush(),
     boss = kind === 'shogun',
     c = kind === 'ninja' ? red : ink,
     scarf = kind === 'player' ? red : ink;
   if (variant === 'heavy') {
-    sentry(b);
+    sentry(b, armoured);
     return b.geometry();
   }
   if (variant === 'banditKing' || variant === 'bandit') {
@@ -616,7 +675,9 @@ export function model(kind: CharacterKind, variant: Costume = 'blade') {
     b.oval(25, 0, 0, -0.033, 0.287, 0.151, 0.313);
     return b.geometry();
   }
-  if (boss) armor(b);
+  const temple = variant === 'shogun' && armoured;
+  if (temple) templeArmour(b);
+  else if (boss) armor(b);
   else {
     hood(b, variant === 'phantom' ? ink : c);
     if (variant === 'phantom') {
@@ -778,9 +839,70 @@ export function model(kind: CharacterKind, variant: Costume = 'blade') {
       b.plate(black, 0, 0.014, 0, 0.121, 0.395, 0.125, 0.688);
       b.oval(40, 0, 0.189, -0.061, 0.093, 0.186, 0.054, 0.005);
       b.plate(41, 0, 0.033, 0, 0.125, 0.026, 0.128, 0.966, 0);
+      if (temple) templeGreaves(b, side);
     }
   }
   if (variant === 'archer') archer(b);
-  else sword(b, boss);
+  else sword(b, boss, false, temple);
+  if (variant === 'shogun') {
+    if (armoured) {
+      // Lacquered saya. The existing sash socket is unused by the master;
+      // keep the throat at the origin so the sheath can slide along the steel.
+      b.joint = 'sash';
+      b.loft(
+        black,
+        [
+          [0, 0, 0, 0.068],
+          [0, 0, 0.16, 0.065],
+          [0, 0, 0.82, 0.045],
+          [0, 0, 0.91, 0.037],
+        ],
+        12,
+        0.005,
+      );
+      for (const z of [0, 0.08, 0.865]) {
+        const r = z > 0.5 ? 0.046 : 0.073;
+        b.loft(
+          41,
+          [
+            [0, 0, z, r],
+            [0, 0, z + 0.028, r],
+          ],
+          12,
+          0.002,
+        );
+      }
+    }
+    b.joint = 'offhand';
+    const axis: Point = [0, 1, 0];
+    if (temple) {
+      templeStroke(b);
+      lining(b);
+      return scored(b.geometry(), joints);
+    }
+    b.loft(
+      ink,
+      [
+        [0, -0.005, -0.24, 0.043, 0.01],
+        [0, 0, 0, 0.033, 0.015],
+        [0, -0.002, 0.64, 0.009, 0.008],
+        [0, 0, 1, 0.001],
+      ],
+      6,
+      0.002,
+      axis,
+    );
+    b.loft(
+      41,
+      [
+        [0, 0.033, -0.25, 0.011],
+        [0, 0.028, 0.01, 0.01],
+        [0, 0.006, 0.88, 0.001],
+      ],
+      5,
+      0,
+      axis,
+    );
+  }
   return b.geometry();
 }

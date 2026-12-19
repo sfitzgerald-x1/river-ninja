@@ -5,13 +5,13 @@ import { boxContainsXZ } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { polyDist, routeLine, type RoutePoint } from '../riverValley';
 import { checkRoute } from '../route';
-import { ASCENT } from './layout';
+import { ASCENT, type AscentLayout } from './layout';
 
 /** The run bottom to top as route points: walk legs, the pond's bridge and its stone hops. */
-export function ascentRoute(): RoutePoint[] {
+export function ascentRoute(layout: AscentLayout = ASCENT): RoutePoint[] {
   const out: RoutePoint[] = [];
-  const water = ASCENT.pond.surfaceY;
-  for (const p of ASCENT.paths)
+  const water = layout.pond.surfaceY;
+  for (const p of layout.paths)
     p.points.forEach(([x, y, z], i) => {
       if (out.length && i === 0) return; // the join is the previous path's last point
       const prev = out[out.length - 1];

@@ -3,6 +3,7 @@ import {it,expect} from 'vitest';
 import {box3} from '../../core/math';
 import {PhysicsWorld} from '../../core/physics';
 import {BODY_SIZE} from '../../core/contract';
+import {washMaterial} from './pigment';
 import {ground} from './ground';
 import {Heightfield,terrainFromFn} from '../../core/terrain';
 import {makeTestLevel} from '../../core/testLevel';
@@ -130,6 +131,80 @@ it('supports the full player footprint even when only its outside corner catches
   material.dispose();
 });
 
+it('supports both ninjas on one static pond bank and every crown and rim on its own',()=>{
+  // Seed 1, assembly 3ce30a9c. The two ninjas must share one rendered
+  // surface, even when the player is on the opposite shore.
+  const rocks=[
+    [901,box3(12.167,20.968,-42.123,14.163,22.716,-40.127)],
+    [902,box3(16.488,20.895,-40.922,18.943,24.652,-38.466)],
+    [917,box3(13.8,21.276,-41.916,15.088,22.067,-40.628)],
+    [919,box3(16.994,21.296,-38.977,18.811,23.746,-37.16)],
+    [920,box3(15.768,21.31,-39.384,17.406,23.377,-37.747)],
+  ] as const;
+  const texture=new T.Texture(),mat=washMaterial(texture,makeTestLevel().backdrop);
+  expect(mat.uniforms).not.toHaveProperty('rockFocus');
+  expect(mat.vertexShader).not.toMatch(/rockFocus|distance\(cameraPosition,p\)/);
+  const bank=new Forms(),foot=BODY_SIZE.ninja.radius;
+  for(const [id,box] of rocks) {
+    const s={id,box,tag:'rock',material:'rock' as const,shape:'cylinder' as const};
+    bank.solid(s);
+    const single=new Forms();single.solid(s);
+    const mesh=single.mesh(mat),support=footprint(mesh,foot,new T.Box3().setFromObject(mesh));
+    const {min,max}=box,cx=(min.x+max.x)/2,cz=(min.z+max.z)/2;
+    const r=Math.min(max.x-min.x,max.z-min.z)/2;
+    let worst=0;
+    // Crown, shoulder, rim and a corner overlapping by just 1 mm.
+    const samples=[[0,0],[.5*r,0],[r-.25,0],[r,0],[r-.001,foot],[r-.000036,foot]];
+    for(let i=0;i<64;i++) {
+      const a=i*Math.PI/32,dx=Math.cos(a),dz=Math.sin(a);
+      for(const [d,offset] of samples) {
+        const x=cx+d*dx+(Math.abs(dx)<1e-8?0:Math.sign(dx)*offset);
+        const z=cz+d*dz+(Math.abs(dz)<1e-8?0:Math.sign(dz)*offset);
+        worst=Math.max(worst,Math.abs(support(x,z)-(max.y+.001)));
+      }
+    }
+    expect(worst,`rock ${id}`).toBeLessThan(.03);
+    mesh.geometry.dispose();
+  }
+  const mesh=bank.mesh(mat),bounds=new T.Box3().setFromObject(mesh);
+  const ninja=footprint(mesh,foot,bounds),player=footprint(mesh,BODY_SIZE.player.radius,bounds);
+  expect(Math.abs(ninja(13.165,-40.027)-22.717)).toBeLessThan(.03);
+  expect(Math.abs(ninja(17.7155,-38.366)-24.653)).toBeLessThan(.03);
+  expect(Math.abs(player(19.043,-39.694)-24.653)).toBeLessThan(.03);
+  mesh.geometry.dispose();mat.dispose();texture.dispose();
+});
+
+it('keeps whole skirt facets below 44 cm over the seed-42 hollow and only culls flakes',()=>{
+  // Rock 943 sits on a crease at z=104. Before the supporting plane, the
+  // triangle spanning the crease exceeded 50 cm despite every vertex passing.
+  const field=new Heightfield({originX:64,originZ:100,cellSize:2,cols:4,rows:4,heights:[
+    35.262,35.191,34.594,33.6,
+    35.282,35.233,34.85,34.253,
+    46.128,35.255,35.106,34.509,
+    46.131,46.131,46.131,46.14,
+  ]});
+  const rock={id:943,material:'rock' as const,tag:'outcrop',shape:'cylinder' as const,
+    box:box3(66.978,34.892,103.342,67.786,35.961,104.149)};
+  const f=new Forms();
+  for(const pass of ['bank','chips'] as const) {
+    f.outcropDetail([rock],field,pass);
+    const g=f.geometry(),{position:p,color}=g.attributes,idx=g.index!;
+    const verts=[new T.Vector3(),new T.Vector3(),new T.Vector3()],v=new T.Vector3();
+    let peak=-Infinity;
+    for(let k=0;k<idx.count;k+=3) {
+      if(color.array[idx.getX(k)*4+3]!==9) continue; // shale, not hanging moss
+      for(let j=0;j<3;j++) verts[j].fromBufferAttribute(p,idx.getX(k+j));
+      for(let a=0;a<=16;a++) for(let b=0;b<=16-a;b++) {
+        v.copy(verts[0]).multiplyScalar(1-(a+b)/16).addScaledVector(verts[1],a/16).addScaledVector(verts[2],b/16);
+        peak=Math.max(peak,v.y-field.height(v.x,v.z));
+      }
+    }
+    expect(peak).toBeLessThanOrEqual(pass==='bank'?.44:.036);
+    if(pass==='bank') expect(peak).toBeGreaterThan(.1);
+    g.dispose();
+  }
+});
+
 it('shares detail transitively across tile seams but not with stepping stones or distant banks',()=>{
   const rock=(x:number)=>({id:x,material:'rock' as const,shape:'cylinder' as const,tag:'rock',
     box:box3(x-.6,0,0,x+.6,1,1.2)});
@@ -141,10 +216,30 @@ it('starts the low shoulder at least a third of a metre below the high cheek on 
   for(const seed of [84,85,86]) {
     const g=fracturedRock(1,2,seed),p=g.attributes.position;
     const roll=[];
-    for(let i=4;i<p.count && p.getY(i-4)===0;i+=8) roll.push(p.getY(i));
+    for(let i=2;i<p.count && p.getY(i-2)===0;i+=5) roll.push(p.getY(i));
     expect(Math.max(...roll)-Math.min(...roll)).toBeGreaterThan(.33);
     g.dispose();
   }
+});
+
+it('cuts a deep asymmetric flank into the actual silhouette, not just the mineral wash',()=>{
+  const mat=new T.MeshBasicMaterial({side:T.DoubleSide}), ray=new T.Raycaster();
+  for(const seed of [901,902,917,919,920]) {
+    const mesh=new T.Mesh(fracturedRock(1,2,seed),mat);
+    for(const y of [.35,1.2]) {
+      const radii=[];
+      for(let i=0;i<64;i++) {
+        const a=i*Math.PI/32;
+        ray.ray.direction.set(-Math.cos(a),0,-Math.sin(a));
+        ray.ray.origin.copy(ray.ray.direction).multiplyScalar(-2).setY(y);
+        radii.push(2-ray.intersectObject(mesh)[0].distance);
+      }
+      expect(Math.max(...radii)-Math.min(...radii),`${seed} at ${y}`).toBeGreaterThan(.065);
+      expect(Math.max(...radii)).toBeLessThanOrEqual(1.00001);
+    }
+    mesh.geometry.dispose();
+  }
+  mat.dispose();
 });
 
 it('keeps every exposed study flank and all trailing moss inside the cylinder',()=>{
@@ -166,9 +261,37 @@ it('keeps every exposed study flank and all trailing moss inside the cylinder',(
         }
       }
       expect(excess,`${s.id} ${stone?'stone':'moss'}`).toBeLessThan(.00001);
-      if(stone) expect(highest-lowest).toBeGreaterThan(.072);
+      if(stone) {
+        expect(highest-lowest).toBeGreaterThan(.04);
+        expect(Math.max(max.y-lowest,highest-max.y)).toBeLessThan(.03);
+      }
       g.dispose();
     }
+  }
+});
+
+it('bakes pale asymmetric crowns and dark feet inside the blocking footprint for both tags',()=>{
+  const field=new Heightfield(terrainFromFn(-5,-5,.5,21,21,(x,z)=>.07*x-.03*z));
+  for(const tag of ['rock','outcrop']) for(const [id,r,h] of [[901,1,1.7],[902,1.25,3.8],[917,.65,.8]]) {
+    const f=new Forms(),s={id,tag,shape:'cylinder' as const,material:'rock' as const,box:box3(-r,-.2,-r,r,h,r)};
+    f.solid(s,field);
+    const g=f.geometry(),{position:p,color:c}=g.attributes;
+    let widest=0,low=Infinity,high=-Infinity,foot=Infinity,light=0,dark=1;
+    for(let i=0;i<p.count;i++) {
+      expect(Math.round(c.getW(i)*255)).toBe(32); // dry mineral nib
+      const d=Math.hypot(p.getX(i),p.getZ(i)),y=p.getY(i);
+      widest=Math.max(widest,d);
+      if(y<h-.06) {
+        if(y<0) {foot=Math.min(foot,y);dark=Math.min(dark,c.getX(i));}
+        continue;
+      }
+      light=Math.max(light,c.getX(i));
+      if(d>r-.001) {low=Math.min(low,y);high=Math.max(high,y);}
+    }
+    expect(foot).toBeLessThan(-.1);expect(light-dark).toBeGreaterThan(.6);
+    expect(widest).toBeCloseTo(r,4);
+    expect(high-low).toBeGreaterThan(.04);
+    g.dispose();
   }
 });
 
@@ -208,6 +331,42 @@ it('leaves a bare dressed rim, with broken moss patches inset from the collision
   mat.dispose();
 });
 
+it('cuts the tilt below the landing plane only on unassigned forest-road outcrops',()=>{
+  const stone={id:23,material:'rock' as const,tag:'rock',shape:'cylinder' as const,box:box3(-2,-.3,-2,2,4,2)};
+  const sample=(id:string,x:number)=>{
+    const f=new Forms();
+    f.dressForest([stone],[{leg:2,id,width:3,surface:'earth',points:[{x,y:0,z:-10},{x,y:0,z:10}]}]);
+    f.solid(stone);
+    const g=f.geometry(),p=g.attributes.position,c=g.attributes.color.array;
+    const rim:number[]=[],flank:number[]=[],finishes=new Set<number>();
+    for(let i=0;i<p.count;i++) {
+      const finish=c[4*i+3];finishes.add(finish);
+      if(finish<32) continue;
+      if(finish===34 && p.getY(i)>stone.box.max.y) throw Error('raised forest stone');
+      const radius=Math.hypot(p.getX(i),p.getZ(i));
+      if(Math.abs(radius-2)<.0001 && p.getY(i)>3.75) rim.push(p.getY(i));
+      if(p.getY(i)>.1 && p.getY(i)<3.75) flank.push(radius);
+    }
+    if(finishes.has(34)) {
+      const field=new Heightfield(terrainFromFn(-6,-6,.5,25,25,(x,z)=>.07*x-.03*z));
+      for(const pass of ['bank','chips'] as const) f.outcropDetail([stone],field,pass);
+      const skirt=f.geometry(), colors=skirt.attributes.color.array;
+      expect(colors.some((v,i)=>i%4===3 && (v===9 || v===12))).toBe(false); // no loose shale or basalt
+      skirt.dispose();
+    }
+    g.dispose();return {rim,flank,finishes};
+  };
+  const bank=sample('forest-road',9),bare=sample('toll-road',9);
+  expect(bare.finishes).toEqual(new Set([32]));
+  expect(sample('forest-road',26).finishes).toEqual(bare.finishes);
+  expect(bank.finishes).toEqual(new Set([34,10]));
+  expect(bank.rim.length).toBeGreaterThan(100);
+  expect(Math.max(...bank.rim)-Math.min(...bank.rim)).toBeGreaterThan(.055);
+  expect(bank.rim.every(y=>y<=4 && y>=3.93999)).toBe(true);
+  expect(Math.max(...bank.flank)-Math.min(...bank.flank)).toBeGreaterThan(.2);
+  expect(bank.flank.every(r=>Math.abs(r-2)<.12)).toBe(true);
+});
+
 it('keeps natural crowns chipped within 10 cm, irregular flanks within 12 cm and the foot below grade',()=>{
   const field=new Heightfield(terrainFromFn(-6,-6,.5,25,25,(x,z)=>.61*x+.29*z));
   const mat=new T.MeshBasicMaterial(),ray=new T.Raycaster();
@@ -215,17 +374,19 @@ it('keeps natural crowns chipped within 10 cm, irregular flanks within 12 cm and
     const f=new Forms(),h=3.1;
     f.solid({id,tag:'outcrop',material:'rock',shape:'cylinder',box:box3(-radius,-.62,-radius,radius,h,radius)},field);
     const mesh=f.mesh(mat),p=mesh.geometry.attributes.position;
-    let narrow=radius,wide=radius;
+    mesh.geometry.computeBoundingBox();
+    const foot=mesh.geometry.boundingBox!.min.y;
+    let narrow=radius,wide=0;
     for(let i=0;i<p.count;i++) {
       const x=p.getX(i),z=p.getZ(i),y=p.getY(i),r=Math.hypot(x,z);
       if(y>h-.3) expect(r).toBeLessThanOrEqual(radius+.00001);
       if(y>h-.05 && r>radius*.5) narrow=Math.min(r,narrow);
       expect(y).toBeLessThan(h+.05);
-      if(r>radius+.00001) expect(y).toBeLessThan(field.height(x,z));
+      if(y===foot) expect(y).toBeLessThan(field.height(x,z)-.07);
       wide=Math.max(wide,r);
     }
     expect(narrow).toBeLessThan(radius-.015);
-    expect(wide).toBeGreaterThan(radius+.09);
+    expect(wide).toBeLessThanOrEqual(radius+.00001);
     for(let j=0;j<96;j++) {
       const a=j*Math.PI/48,x=Math.cos(a),z=Math.sin(a);
       ray.ray.direction.set(-x,0,-z);

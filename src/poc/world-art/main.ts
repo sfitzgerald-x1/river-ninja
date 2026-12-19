@@ -10,6 +10,7 @@ import { Sim } from '../../core/sim';
 import { GateController } from '../../core/gates';
 import { InkVfx } from '../../render/vfx';
 import { buildRiverValley } from '../../world';
+import { buildAscent } from '../../world/ascent';
 import { makeTestLevel } from '../../core/testLevel';
 import { createStage } from '../../core/three';
 import { InkPost } from '../../render/ink';
@@ -18,15 +19,17 @@ import { swatch } from './swatch';
 import { ascent, ascentViews } from './ascent';
 import { walkStudy } from './walk';
 import { snowStudy } from './snow';
+import { journeyStudy, villageViews } from './journey';
 
 const emptyViews: readonly never[] = [];
 const controller = new AbortController(), { signal } = controller;
 const query = new URLSearchParams(location.search), kit = query.get('kit');
 const valley = kit || query.get('valley');
+const journey=valley==='journey', hall=kit==='gate';
 const walk = valley==='walk';
 const snow = walk && query.get('stand')==='snow';
 const elevation = query.get('height')==='low' ? 27 : query.get('height')==='mid' ? 54 : 63;
-const stage = createStage(document.body, signal), level = snow ? snowStudy(elevation) : walk ? walkStudy(query.has('bare'),query.has('round'),query.get('stand')) : kit ? ascent() : valley ? buildRiverValley() : makeTestLevel();
+const stage = createStage(document.body, signal), level = hall ? buildAscent(1) : journey ? journeyStudy(query.has('winter')) : snow ? snowStudy(elevation) : walk ? walkStudy(query.has('bare'),query.has('round'),query.get('stand')) : kit ? ascent() : valley ? buildRiverValley() : makeTestLevel();
 const terrain = new Heightfield(level.terrain);
 const world = new InkWorldRenderer(), post = new InkPost(), cam = new FlyCamera();
 function dressStudy() {
@@ -188,7 +191,7 @@ if ((valley === 'ivy' || valley==='vine-route') && !vine && ivyZone) {
 }
 // Optional fixture for pre-gate valley revisions, where entrance 0 is the throat.
 if (valley && query.has('door')) for (const fort of level.forts) fort.gate ??= fort.entrances[0];
-const sim = kit ? new Sim(level) : undefined;
+const sim = kit && !hall ? new Sim(level) : undefined;
 const doors = sim && new GateController(sim);
 const vfx = sim && new InkVfx();
 const events=walk ? new EventBus<GameEvents>() : sim?.events;
@@ -201,7 +204,8 @@ let claimed = false, collected = false;
 stage.onResize((w, h, dpr) => post.setSize(w, h, dpr));
 const overlay = pocOverlay('River Ninja · Ink valley', [
   'WASD fly · mouse look · Shift fast · Space / C rise / fall',
-  ...(snow ? [`Snow line 47–61 m · pass ${elevation} m · 1 / 2 / 3 low, mid, high`, 'R trail · 4 eaves · 5 crowns'] :
+  ...(journey?['1 lane · 2 aerial · 3 tea · 4 wheel · 5 ravine · 6 tower · 7 paddies · &winter for snow'] : snow ? [`Snow line 47–61 m · pass ${elevation} m · 1 / 2 / 3 low, mid, high`, 'R trail · 4 eaves · 5 crowns'] :
+    hall ? ['A4 · inside the great hall · Tab swing shut / abort / reopen · R reset camera'] :
     walk ? ['R approach · 1 court · 2 / 3 smoke at 60 / 90 m · 4 deck and stairs · 5 gate · 6 rocks · 7 cliffs · 8 cluster · B ambush · &bare for unpainted', 'Add &stand=cedar, pine, bamboo, blossom, summer, maple or winter · T shows trunks'] : sprint ? ['Bench grove sprint · B toggle rigid / bending · R replay'] : kit ? ['G / V previous / next landmark · Q summit · R reset · K spend cache', 'Tab entrance · F defeat boss · B ring bell · reload to reseal'] : valley ? ['Q aerial · G/V previous/next region · F fort · R reset · hold B to animate · Tab doors'] : [
     'Q vista · G / V walk grove from either end · R reset · F fort',
     'Z close-up · 1/2 chase in grove / on path · hold B to animate',
@@ -223,7 +227,8 @@ for (const { min, max } of boxes) {
 }
 edges.visible = false; stage.scene.add(edges);
 const keys = new Set<string>();
-let closed = false;
+let closed = false, latchAt=Infinity;
+const hallGate=hall ? level.forts.find(f=>f.id===4) : undefined;
 let ink = true, walking = false, preview = false;
 let sample: Awaited<ReturnType<typeof swatch>> | undefined;
 let loading = false;
@@ -337,7 +342,13 @@ function visit(name: string) {
 function walkView(z:number,pitch:number) {
   frame(0,terrain.height(0,z)+1.62,z,0,pitch,63);
 }
+function hamletView(i:number) {
+  const [x,h,z,yaw,pitch,fov]=villageViews[i];
+  frame(x,terrain.height(0,0)+h,z,yaw,pitch,fov);
+}
 function reset() {
+  if(hall) return frame(.7,74.15,255.65,-3.073,.064,58);
+  if(journey) return hamletView(T.MathUtils.clamp(Math.trunc(Number(query.get('view'))||1)-1,0,villageViews.length-1));
   if (snow) return frame(.3,elevation+2.55,0,-.026,.04,62);
   if (walk) return walkView(0,-.135);
   if (sprint) {
@@ -352,6 +363,19 @@ reset();
 window.addEventListener('keydown', e => {
   keys.add(e.code);
   if (e.repeat) return;
+  if(hallGate&&e.code==='Tab') {
+    e.preventDefault();
+    if(closed||latchAt!==Infinity) {
+      world.setGateClosed(hallGate.id,false);
+      closed=false;latchAt=Infinity;
+    } else {
+      const swing=hallGate.gateCloseTime??.9;
+      world.setGateClosing(hallGate.id,swing,last/1000);
+      latchAt=last/1000+swing;
+    }
+    return;
+  }
+  if(journey&&/^Digit[1-7]$/.test(e.code)) return hamletView(Number(e.code.slice(-1))-1);
   if (snow) {
     if (['Digit1','Digit2','Digit3'].includes(e.code)) {
       query.set('height',['low','mid','high'][Number(e.code.slice(-1))-1]);
@@ -378,7 +402,7 @@ window.addEventListener('keydown', e => {
   }
   if (sprint && e.code === 'KeyB') { bend = !bend; return; }
   if (sprint && !['KeyT','KeyE','KeyO','KeyR','KeyX'].includes(e.code)) return;
-  if (valley && !sprint) {
+  if (valley && !sprint && !journey && !hall) {
     const names = Object.keys(kit ? ascentViews : stops);
     if (sim && doors) {
       const { id: fortId, bossSpawnId: enemyId, name, shrine } = level.forts[0];
@@ -445,6 +469,10 @@ if (stats) stage.renderer.info.autoReset = false;
 let last = performance.now();
 stage.renderer.setAnimationLoop(t => {
   const elapsed = t - last, dt = T.MathUtils.clamp(elapsed / 1000, 0, .08); last = t;
+  if(hallGate&&t/1000>=latchAt) {
+    world.setGateClosed(hallGate.id,true);
+    closed=true;latchAt=Infinity;
+  }
   if (stats) stage.renderer.info.reset();
   const vertical = axis('Space', 'KeyC');
   if (vertical) walking = false;

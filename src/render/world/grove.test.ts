@@ -4,6 +4,7 @@ import { makeTestLevel } from '../../core/testLevel';
 import { box3 } from '../../core/math';
 import { Heightfield, terrainFromFn } from '../../core/terrain';
 import { Grove } from './grove';
+import { mapleLeaves } from './leaves';
 import { ground } from './ground';
 import { walkStudy } from '../../poc/world-art/walk';
 import { fanBrush } from './foliage';
@@ -54,6 +55,43 @@ it('keeps cedar skirts distinct after kit installation, with one bole per tree a
     active[0].geometry.computeBoundingBox();
     expect(active[0].geometry.boundingBox!.max.y).toBeGreaterThan(9);
   }
+  release(grove);
+});
+
+it('keeps dwarf bamboo and maple scrub low at both distances, even after forest streaming',()=>{
+  const level=makeTestLevel();level.solids=[];level.zones=[];level.paths=[];
+  level.backdrop.snow={line:47,full:61};
+  level.decor=[0,1,2,3].map(id=>({id,seed:id,yaw:id,pos:{x:id,y:0,z:0},
+    kind:id?'maple':'grass',tag:id?'shrub':'sasa',scale:id ? .45 : 1.1}));
+  const grove=new Grove(level), leaves=mapleLeaves(level);
+  expect(grove.stems).toHaveLength(0);
+  expect(grove.trees).toHaveLength(0);
+  const eye=new T.Vector3();
+  leaves.update(eye,0);
+  expect(leaves.mesh.count).toBe(0); // scrub isn't a canopy shower
+  leaves.mesh.geometry.dispose();leaves.mesh.material.dispose();leaves.mesh.dispose();
+  for(const installed of [false,true]) {
+    if(installed) grove.install({variants:new Map(),dispose(){}});
+    for(const [z,lod] of [[0,'near'],[32,'far']] as const) {
+      grove.update(eye.set(0,1,z));
+      for(const kind of ['sasa','scrub']) {
+        const m=grove.meshes.find(m=>m.name===`${kind}-0-${lod}`)!;
+        expect(m.count).toBe(kind==='sasa'?1:3);
+        const defs=(m.material as T.MeshLambertMaterial).defines;
+        expect(defs?.INK_PETALS).toBeUndefined();
+        expect(!!defs?.FROST).toBe(kind==='sasa');
+        m.computeBoundingBox();
+        expect(m.boundingBox!.min.y).toBeLessThan(0);
+        expect(m.boundingBox!.max.y).toBeLessThan(1.3);
+        const p=m.geometry.attributes.position;
+        let width=0;
+        for(let i=0;i<p.count;i++) width=Math.max(width,Math.hypot(p.getX(i),p.getZ(i)));
+        expect(width).toBeLessThan(kind==='sasa' ? .75 : 2.7);
+      }
+    }
+  }
+  grove.update(eye.set(0,1,68));
+  expect(grove.meshes.some(m=>m.visible)).toBe(false);
   release(grove);
 });
 
@@ -230,6 +268,31 @@ it('leaves sky between bamboo blades and tapers the last metre of both LODs',()=
     expect(top).toBeLessThan(middle*.79);
     g.dispose();
   }
+});
+
+it('separates autumn, summer and cherry washes even before the forest kit loads',()=>{
+  const level=makeTestLevel();level.zones=[];level.solids=[];
+  level.decor=(['maple','summer','blossom'] as const).map((season,id)=>({
+    id,kind:season==='blossom'?'blossom':'maple',tag:season==='summer'?season:undefined,
+    pos:{x:id*6,y:0,z:0},scale:1,yaw:0,seed:42,
+  }));
+  const grove=new Grove(level);
+  expect(new Set(grove.meshes.map(m=>m.material)).size).toBe(1);
+  for(const tier of ['near','far']) {
+    const hue=(kind:string)=>{
+      const m=grove.meshes.find(m=>m.name.startsWith(kind+'-')&&m.name.endsWith(tier))!;
+      const wash=m.geometry.attributes.fanWash;
+      expect(new Set(wash.array)).toEqual(new Set([kind==='blossom'?1:kind==='maple'?2:0]));
+      const {color,uv}=m.geometry.attributes, sum=new T.Color(0);
+      for(let i=0;i<color.count;i++) if(uv.getX(i)>.15) sum.add(new T.Color().fromBufferAttribute(color,i));
+      return sum.multiplyScalar(1/Math.max(sum.r,sum.g,sum.b)).getHSL({h:0,s:0,l:0},T.SRGBColorSpace).h;
+    };
+    const autumn=hue('maple');
+    expect(autumn).toBeGreaterThan(hue('blossom')+.015);
+    expect(autumn).toBeLessThan(.13);
+    expect(hue('summer')).toBeGreaterThan(.15);
+  }
+  release(grove);
 });
 
 it('uses volumetric vegetation at both distances; far trees reduce mesh cost', () => {

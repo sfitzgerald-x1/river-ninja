@@ -3,6 +3,7 @@ import {expect, it} from 'vitest';
 import type {CharacterView} from '../../core/contract';
 import {box3} from '../../core/math';
 import {makeTestLevel} from '../../core/testLevel';
+import {buildJourney} from '../../world';
 import {Grove} from './grove';
 import {CaneSpring} from './bamboo';
 import {Stem, StemBatches} from './stems';
@@ -200,6 +201,87 @@ it.each(['dead','absent','vanished','distant'])('forgets the side immediately wh
   runner.pos.x = .02;
   for (let i=0; i<8; i++) spring.update([runner],1/60);
   expect(stem.transform.elements[4]).toBeLessThan(-.15);
+});
+
+it.each([1,42])('keeps every loaded tip inside its compacted Journey batch on seed %i', seed=>{
+  const grove=new Grove(buildJourney(seed));
+  const crowns=grove.meshes.filter(m=>m.geometry.hasAttribute('loadedTip'));
+  const camera=new T.PerspectiveCamera(60,16/9,.1,4000);
+  // At this edge angle only a snow-loaded tip of the last nearby cane is in view.
+  camera.position.set(-26,66.7955,647);
+  camera.lookAt(-20.1745116728,64.0237461477,646.2056031645);
+  grove.update(camera);
+  const frustum=new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  const point=new T.Vector3(),matrix=new T.Matrix4(),eye=camera.position.clone();
+  const checked=new Set<string>();
+  let excess=-Infinity,visibleTips=0;
+  function inspect(edge=false) {
+    for(const mesh of crowns) {
+      const tips=mesh.geometry.attributes.loadedTip;
+      const atEdge=edge && mesh.count===1 && mesh.name.endsWith('-near');
+      for(let i=0;i<mesh.count;i++) {
+        if(!mesh.instanceColor!.getZ(i)) continue;
+        mesh.getMatrixAt(i,matrix);
+        const e=matrix.elements;
+        checked.add(`${mesh.name}:${e[12]}:${e[13]}:${e[14]}`);
+        for(let j=0;j<tips.count;j++) {
+          point.fromBufferAttribute(tips,j).applyMatrix4(matrix);
+          if(atEdge && frustum.containsPoint(point)) {
+            visibleTips++;
+            expect(frustum.intersectsObject(mesh)).toBe(true);
+          }
+          excess=Math.max(excess,mesh.boundingSphere!.distanceToPoint(point));
+        }
+      }
+    }
+  }
+  inspect(true);
+  expect(visibleTips).toBeGreaterThan(0);
+  for(let z=520;z<=880;z+=40) for(let x=-60;x<=60;x+=40) {
+    grove.update(eye.set(x,68,z));
+    inspect();
+  }
+  // Every snowy placement must have been packed and tested in both LODs.
+  expect(checked.size).toBeGreaterThan(0);
+  expect(checked.size).toBe(2*grove.stems.filter(s=>s.frost).length);
+  expect(excess).toBeLessThanOrEqual(0);
+  for(const m of grove.meshes) {m.dispose();m.geometry.dispose();(m.material as T.Material).dispose();}
+});
+
+it('loads only leg-four bamboo without splitting the distance batches', () => {
+  const level = makeTestLevel();
+  level.solids=[]; level.zones=[]; level.paths=[];
+  level.backdrop.snow={line:47,full:61};
+  level.decor=([3,4] as const).map((leg,i)=>({id:i,kind:'bamboo',pos:{x:i+1,y:67,z:1},yaw:0,scale:1,seed:i,tag:'cane',leg}));
+  const grove=new Grove(level);
+  const batches=new StemBatches(grove.stems,new T.MeshBasicMaterial(),new T.Vector3(1,1,0));
+  expect(grove.stems.map(s=>s.frost)).toEqual([false,true]);
+  expect(grove.meshes.map(m=>m.name)).toEqual(['bamboo-3-near','bamboo-3-far','bamboo-horizon']);
+  for(const [i,z] of [2,52].entries()) {
+    const eye=new T.Vector3(0,68,z);
+    grove.update(eye); batches.update(eye);
+    const crown=grove.meshes[i], shaft=batches.meshes[i];
+    for(const mesh of [crown,shaft]) {
+      expect(mesh.count).toBe(2);
+      for(let j=0;j<2;j++) {
+        const x=mesh.instanceMatrix.getComponent(j,12);
+        expect(mesh.instanceColor!.getZ(j)).toBe(x>1.5?1:0);
+      }
+    }
+    const {loadedTip,loadedWash,position,color}=crown.geometry.attributes;
+    expect(loadedTip.count).toBe(position.count);
+    expect(loadedWash.count).toBe(color.count);
+    let bowed=0,white=0;
+    for(let j=0;j<position.count;j++) {
+      if(position.getY(j)>loadedTip.getY(j)+.3) bowed++;
+      if(loadedWash.getZ(j)>.7 && color.getZ(j)<.4) white++;
+    }
+    expect(bowed).toBeGreaterThan(0);
+    expect(white).toBeGreaterThan(0);
+  }
+  for(const mesh of [...batches.meshes,...grove.meshes]) {
+    mesh.dispose(); mesh.geometry.dispose(); (mesh.material as T.Material).dispose(); mesh.customDepthMaterial?.dispose();
+  }
 });
 
 it('updates decor-only shaft, crown and caster on a fixed camera without introducing solids', () => {

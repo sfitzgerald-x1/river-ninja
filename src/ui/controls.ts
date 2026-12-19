@@ -1,9 +1,9 @@
-import type { HudView } from '../core/contract';
+import { ABILITY_ORDER, type AbilityView, type HudView } from '../core/contract';
 import { clamp, smoothstep } from '../core/math';
 import { PALETTE as P } from '../core/palette';
 import { crescent, streak } from '../render/vfx/brush';
 import type { ControlCue, CueQueue } from './cues';
-import { powers } from './run';
+import { earnedFrom, powers } from './run';
 
 type Ctx = CanvasRenderingContext2D;
 type Label = readonly [key: string, verb: string];
@@ -19,6 +19,8 @@ const labels: Record<ControlCue, Label> = {
   throw: ['E', 'Throw shuriken (auto-aims)'], lockOn: ['Q', 'Lock on'], switchTarget: ['Q', 'Aim at another foe to switch'],
   assassinate: ['Left click', 'Assassinate'], plunge: ['Left click', 'Plunge attack'], dropAttack: ['Left click', 'Dive strike'],
   cutArrow: ['Left click', 'Cut the arrow'], shrine: ['Click', 'Strike the bell'],
+  sprintAttack: ['Shift + Left click', 'Rush slash'], slideAttack: ['C + Left click', 'Leg sweep'],
+  finish: ['Left click', 'Finish'], fireCharge: ['Hold R', 'Charge Dragon’s Breath'],
   ...powers,
 };
 function lesson(id: ControlCue, v: HudView): Label {
@@ -29,10 +31,10 @@ function lesson(id: ControlCue, v: HudView): Label {
 }
 const serif = '"Iowan Old Style", Georgia, serif';
 const face = `bold 17px ${serif}`;
-const keyWidth = (text: string) => Math.max(32, text.length * 9.6 + 17);
+export const keyWidth = (text: string) => Math.max(32, text.length * 9.6 + 17);
 
 /** A slightly skewed, open-corner ink key with one dry lower edge. */
-function keycap(c: Ctx, key: string) {
+export function keycap(c: Ctx, key: string) {
   const w = keyWidth(key);
   c.save(); c.lineJoin = 'round'; c.lineWidth = 3.5; c.strokeStyle = P.paper; c.fillStyle = P.ink;
   c.beginPath(); c.moveTo(2, -13); c.lineTo(w - 2, -14); c.lineTo(w, -10); c.lineTo(w - 1, 12);
@@ -83,10 +85,15 @@ export function drawCues(c: Ctx, w: number, h: number, q: CueQueue, v: HudView) 
   const narrowBoss = v.boss && w / scale < 1040;
   const y = h - lift * scale - (narrowBoss ? 46 : 0);
   // The opportunity stays actionable even after the matching lesson retires.
-  if (v.prompt) {
-    const verb = v.prompt.replace(/^\[?(?:(?:Left\s+)?Click|E|F(?:\s*\/\s*Click)?)\b\]?\s*[—:\-]?\s*/i, '');
+  // Finish is combat's own cue alone: a prompt string that says Finish, or an enemy's finishable flag, never shows it.
+  const finish = !!v.affordances?.includes('finish');
+  const verb = v.prompt?.replace(/^\[?(?:(?:Left\s+)?Click|E|F(?:\s*\/\s*Click)?)\b\]?\s*[—:\-]?\s*/i, '');
+  if (v.prompt && verb !== undefined && !/^finish\b/i.test(verb)) {
     const action: Label = /shrine|bell/i.test(verb) ? labels.shrine : [labels.assassinate[0], verb];
     caption(c, action, w / 2, y, scale * 0.91, 1);
+  } else if (finish) {
+    // Combat's own prompt (its 'finish' cue, never the enemy's view flag): shown every time, like Assassinate.
+    caption(c, labels.finish, w / 2, y, scale * 0.91, 1);
   } else if (q.current) caption(c, lesson(q.current, v), w / 2, y, scale, q.alpha);
   mouseHint(c, w, narrowBoss ? h - 89 : h, scale, q);
 }
@@ -100,9 +107,26 @@ const movement: Label[] = [
   ['Shift', 'Hold beside a wall to wall-run'], ['Space', 'Jump diagonally at a wall in a sprint'],
   ['Space', 'Kick off · repeat on the facing wall'], ['S + Space', 'Jump away from climb or ledge'],
   ['W / Space', 'Pull up from a ledge'],
-  [powers.berserk[0], 'Berserk · invincible for 5 s'], [powers.fire[0], 'Fire · blast foes back · 3 charges'],
-  [powers.phase[0], 'Phase · move to hop (½) · still to hide (1)'],
+  [powers.berserk[0], 'Berserk · invincible for 5 s'], [powers.fire[0], 'Dragon’s Breath · blast foes back'],
+  [powers.phase[0], 'Phase · move: phase jump · still: vanish'],
 ];
+/** Both movement lists end with the powers in ABILITY_ORDER so locked hints align on either input. */
+const touchMovement: Label[] = [
+  ['Drag left side', 'Move relative to the camera'], ['Push to rim', 'Sprint on land or across water'],
+  ['Jump', 'Tap again in the air to double jump'], ['Jump', 'Leap at a wall or tree to climb'],
+  ['Stick', 'Climb or swim · jump to leap away'], ['Jump', 'Kick off a wall or pull up from a ledge'],
+  ['Dodge', 'Roll or dash'], ['Sneak', 'Toggle sneak · slide while running'],
+  ['Tap seal', 'Berserk · invincible for 5 s'], ['Tap seal', 'Dragon’s Breath · blast foes back'],
+  ['Tap seal', 'Phase · move: phase jump · still: vanish'],
+];
+const touchCombat: Label[] = [
+  ['Drag right side', 'Look around and aim'], ['Tap right side', 'Strike · time it to cut an arrow'],
+  ['Tap', 'Strike on a gold glint to chain attacks'], ['Hold', 'Release to spin'],
+  ['Heavy', 'Pierce armour and guard'], ['Tap, tap, heavy', 'Launch a light foe'],
+  ['Shuriken', 'Throw · auto-aims'], ['Lock on', 'Track a foe · tap again to release'],
+  ['Tap', 'Assassinate from behind or plunge from above'], ['Walk to the bell', 'Heal and claim a power after the boss'],
+];
+const lockedRows = ABILITY_ORDER.map(id => `${powers[id][1]} · ${earnedFrom[id]}`);
 const combat: Label[] = [
   [labels.attack[0], 'Strike · time it to cut an arrow'], [labels.attack[0], 'Strike on gold glint for a strong chain'],
   [labels.heavy[0], 'Heavy · pierce armour and guard'], [labels.launcher[0], 'Launcher · send a light foe airborne'],
@@ -114,18 +138,39 @@ const combat: Label[] = [
   ['Esc', 'Free the mouse'], ['Tab / P', 'Pause or resume'],
 ];
 
-function column(c: Ctx, title: string, rows: Label[], x: number, y: number) {
+/** A small padlock in ink beside a power not yet won. */
+function lock(c: Ctx) {
+  c.save(); c.strokeStyle = P.enemyRedDark; c.fillStyle = P.enemyRedDark; c.lineWidth = 2.2; c.lineCap = 'round';
+  c.beginPath(); c.arc(0, -4, 4.6, Math.PI, 0); c.stroke();
+  c.fillRect(-6.5, -4, 13, 10);
+  c.fillStyle = P.paper; c.fillRect(-1, -1, 2, 4);
+  c.restore();
+}
+/** Negative indices are movement rows; nonnegative indices address the powers. */
+function lockedPower(abilities: readonly AbilityView[] | undefined, index: number): boolean {
+  if (index < 0 || !abilities) return false;
+  for (const a of abilities) if (a.id === ABILITY_ORDER[index]) return !a.unlocked;
+  return false;
+}
+/** With `abilities`, rows of powers not yet won are greyed, padlocked, and say how to earn them. */
+function column(c: Ctx, title: string, rows: Label[], x: number, y: number, abilities?: readonly AbilityView[]) {
   c.save(); c.translate(x, y); c.textAlign = 'left';
   c.font = `italic bold 27px ${serif}`; c.fillStyle = P.enemyRedDark; c.fillText(title, 0, 0);
   c.translate(-10, 10); streak(c, 392, 3.4, P.ink, 188); c.translate(10, 24);
   const spacing = 462 / rows.length;
-  for (const [key, verb] of rows) {
+  for (let i = 0; i < rows.length; i++) {
+    const power = i - (rows.length - ABILITY_ORDER.length);
+    const shut = lockedPower(abilities, power), [key, verb] = rows[i];
+    c.save(); if (shut) c.globalAlpha *= 0.38;
     c.save(); c.scale(Math.min(0.83, 121 / keyWidth(key)), 0.83); keycap(c, key); c.restore();
-    c.font = `18px ${serif}`; c.fillStyle = P.ink; c.fillText(verb, 137, 6, 293); c.translate(0, spacing);
+    c.restore();
+    c.font = shut ? `italic 16px ${serif}` : `18px ${serif}`; c.fillStyle = shut ? P.washDeep : P.ink;
+    if (shut) { c.save(); c.translate(146, 0); lock(c); c.restore(); }
+    c.fillText(shut ? lockedRows[power] : verb, shut ? 160 : 137, 6, shut ? 270 : 293); c.translate(0, spacing);
   }
   c.restore();
 }
-export function pauseSheet(c: Ctx, w: number, h: number, reset: boolean) {
+export function pauseSheet(c: Ctx, w: number, h: number, reset: boolean, abilities?: readonly AbilityView[], touch = false) {
   c.save(); c.globalAlpha = 0.94; c.fillStyle = P.paper; c.fillRect(0, 0, w, h);
   const tall = w / h < 0.97;
   const scale = Math.min(w / (tall ? 480 : 960), h / (tall ? 1270 : 750), 1.55);
@@ -134,10 +179,14 @@ export function pauseSheet(c: Ctx, w: number, h: number, reset: boolean) {
   c.save(); c.translate(0, top); c.globalAlpha = 0.18; crescent(c, 59, -1, 6.2, 20, P.scarfRed, 18); c.restore();
   c.globalAlpha = 1; c.fillStyle = P.ink; c.textAlign = 'center'; c.font = `italic bold 56px ${serif}`;
   c.fillText('Paused', 0, top + 16);
-  column(c, 'Movement & powers', movement, tall ? -211 : -445, top + 65);
-  column(c, 'Sword & camera', combat, tall ? -211 : 18, top + (tall ? 649 : 65));
+  column(c, 'Movement & powers', touch ? touchMovement : movement, tall ? -211 : -445, top + 65, abilities);
+  column(c, 'Sword & camera', touch ? touchCombat : combat, tall ? -211 : 18, top + (tall ? 649 : 65));
   c.translate(0, -top + 20); c.font = `italic bold 19px ${serif}`;
-  c.fillStyle = P.enemyRedDark; c.fillText(reset ? 'Lessons reset' : 'Z  ·  Reset lessons', -109, 0);
-  c.fillStyle = P.ink; c.fillText('Tab  ·  Resume', 104, 0);
+  if (touch) {
+    c.fillStyle = P.ink; c.fillText('Tap the play button at top right to resume', 0, 0, 424);
+  } else {
+    c.fillStyle = P.enemyRedDark; c.fillText(reset ? 'Lessons reset' : 'Z  ·  Reset lessons', -109, 0);
+    c.fillStyle = P.ink; c.fillText('Tab  ·  Resume', 104, 0);
+  }
   c.restore();
 }

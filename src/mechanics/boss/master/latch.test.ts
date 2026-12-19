@@ -36,7 +36,7 @@ describe('job 3.7b: the latch after his unreachable reset', () => {
     }
     expect(w.events('bossDisengaged').length).toBe(1);
     expect(w.events('bossEngaged').length).toBe(engaged0);
-    expect(w.master.hp()).toBe(M.hp);
+    expect(w.master.hp()).toBe(MASTER_AI.stages.pools[0]); // (the stages: full = stage 1's pool)
     // down onto the hall floor, in his reach
     Object.assign(w.player.pos, { x: 4, y: 0, z: -4 });
     w.run(3);
@@ -117,7 +117,7 @@ describe('job 3.8b: the latch ends on reachability only after a GROUNDED 0.5 s d
     for (let k = 0; k < 4; k++) deliverHit(w.ctx(), w.master, makeHit(w.player, w.master, { kind: 'shuriken', damage: 6, poiseDamage: 4, heavy: false, knockback: 0 }));
     expect((w.master as unknown as { latched: boolean }).latched).toBe(true);
     expect(w.events('bossEngaged').length).toBe(engaged0);
-    expect(w.master.hp()).toBe(M.hp);
+    expect(w.master.hp()).toBe(MASTER_AI.stages.pools[0]); // (the stages: full = stage 1's pool)
   });
   it('standing 0.5 s on reachable ground ends it: exactly one bossEngaged', () => {
     const w = perched();
@@ -144,7 +144,7 @@ describe('job 3.8b: the latch ends on reachability only after a GROUNDED 0.5 s d
     expect((w.master as unknown as { latched: boolean }).latched).toBe(true);
     const r = deliverHit(w.ctx(), w.master, fireHit(w, w.master));
     expect(r.applied).toBe(false);
-    expect(w.master.hp()).toBe(M.hp);
+    expect(w.master.hp()).toBe(MASTER_AI.stages.pools[0]); // (the stages: full = stage 1's pool)
     expect(w.events('bossEngaged').length).toBe(engaged0);
   });
   it('3.9b: in reverse — shut in, then the shutters open: the latch ends within 1.5 s on reachable ground (exactly one bossEngaged)', () => {

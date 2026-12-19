@@ -2,14 +2,20 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CharacterView, Level, Solid, Zone } from '../../core/contract';
 import { Stem } from './stems';
+import { trunkBaseRadius } from '../../world/trunks';
+import { pack, type Sight } from '../ink/sight';
+import { plantRice, RiceCover } from './paddies';
+import { forestReach, Range, surveyView, ViewPlanes } from './range';
 import { CaneSpring, leanCane } from './bamboo';
 import { WalkingPaths } from './paths';
 import { Forest, type Sapling, type readForest } from './nature';
 import { Rng, type Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
-import { horizonCrown, plantGeometry, type Plant } from './trees';
+import { horizonCrown, plantGeometry, scaffoldHeight, type Plant } from './trees';
+import { GroundCover } from './groundCover';
 import { fanBrush } from './foliage';
+import { screenPlant } from './thicket';
 import { frost, snowBand } from './snow';
 
 export const treeKey = (x: number, z: number) => `${Math.round(x * 1000)}:${Math.round(z * 1000)}`;
@@ -25,7 +31,7 @@ function trunkCenters(level: Level, stems: Stem[]) {
   for (const solid of level.solids) {
     if (!upright(solid)) continue;
     const { min, max } = solid.box;
-    const stem = new Stem(solid);
+    const stem = new Stem(solid,true);
     stems.push(stem);
     // In integer millimetres, accept either neighbour of a half-mm centre.
     const x = (Math.round(min.x * 1000) + Math.round(max.x * 1000)) / 2;
@@ -38,7 +44,7 @@ function trunkCenters(level: Level, stems: Stem[]) {
 }
 
 const maple = (kind: Plant): kind is 'maple' | 'summer' => kind==='maple' || kind==='summer';
-const small = (kind: Plant) => kind === 'fern' || kind === 'grass' || kind === 'cover' || kind === 'reeds' || kind === 'bush';
+const small = (kind: Plant) => kind === 'sasa' || kind === 'scrub' || kind === 'fern' || kind === 'grass' || kind === 'cover' || kind === 'reeds' || kind === 'bush';
 
 // Flat clumps (including elevated solids) can still share their template. Cover
 // spreads at most (.19 + .49) * 1.3 * 1.2 m. Check every touched bilinear cell.
@@ -67,6 +73,7 @@ function drape(template: T.BufferGeometry, transforms: T.Matrix4[], center: T.Ve
       p.y = support + (p.y - m.elements[13]);
       p.sub(center);
       pos.setXYZ(i * local.count + j, p.x, p.y, p.z);
+      g.attributes.bladeHeight.setX(i*local.count+j,local.getY(j)*m.elements[5]);
     }
   }
   g.computeVertexNormals();
@@ -79,6 +86,8 @@ class Stand {
   private transforms: T.Matrix4[] = [];
   private near!: T.InstancedMesh;
   private far!: T.InstancedMesh;
+  readonly backed=new Set<T.Matrix4>();
+  snow?: Set<T.Matrix4>;
   constructor(readonly kind: Plant, readonly variant: number, readonly slope?: Zone) {}
 
   place(p: Vec3, scale: number, yaw: number) {
@@ -88,7 +97,7 @@ class Stand {
     return matrix;
   }
 
-  build(material: T.Material, templates: Map<string, T.BufferGeometry>, terrain: Heightfield) {
+  build(material: T.Material, templates: Map<string, T.BufferGeometry>, terrain: Heightfield,sight?:Sight) {
     const clumps = this.transforms, center = new T.Vector3();
     if (this.slope) {
       const p = new T.Vector3();
@@ -98,11 +107,43 @@ class Stand {
     }
     const make = (near: boolean) => {
       const name = `${this.kind}-${this.variant}-${near ? 'near' : 'far'}`;
-      if (!templates.has(name)) templates.set(name, plantGeometry(this.kind, this.variant, near));
+      if (!templates.has(name)) {
+        const g=plantGeometry(this.kind,this.variant,near);
+        if (material.defines?.INK_CANE_DRIFT) {
+          const bent = plantGeometry(this.kind, this.variant, near, true);
+          g.setAttribute('loadedTip', bent.attributes.position);
+          g.setAttribute('loadedWash', bent.attributes.color);
+          // Three only measures `position`, not our shader's loadedTip.
+          // Keep the original centre and dry radius for warm instances.
+          g.computeBoundingSphere();
+          const sphere=g.boundingSphere!, tip=new T.Vector3();
+          g.userData.dryRadius=sphere.radius;
+          for(let i=0;i<bent.attributes.position.count;i++) {
+            tip.fromBufferAttribute(bent.attributes.position,i);
+            sphere.radius=Math.max(sphere.radius,tip.distanceTo(sphere.center));
+          }
+          bent.dispose();
+        }
+        // A byte per template vertex, not per tree. Branches and leaves
+        // share the material; the UV gutter still selects the bark brush.
+        const wash=this.kind==='blossom'?1:this.kind==='maple'?2:0;
+        g.setAttribute('fanWash',new T.BufferAttribute(new Uint8Array(g.attributes.position.count).fill(wash),1));
+        if(small(this.kind)) {
+          const p=g.attributes.position, height=new Float32Array(p.count);
+          for(let j=0;j<p.count;j++) height[j]=p.getY(j);
+          g.setAttribute('bladeHeight',new T.BufferAttribute(height,1));
+        }
+        templates.set(name,g);
+      }
       const template = templates.get(name)!;
       const geometry = this.slope ? drape(template, clumps, center, this.slope, terrain) : template;
       const mesh = new T.InstancedMesh(geometry, material, this.transforms.length);
       mesh.name = name;
+      if (material.defines?.INK_CANE_DRIFT) {
+        mesh.instanceColor = new T.InstancedBufferAttribute(new Float32Array(this.transforms.length * 3), 3).setUsage(T.DynamicDrawUsage);
+      }
+      mesh.boundingSphere = new T.Sphere();
+      if(!geometry.boundingSphere) geometry.computeBoundingSphere();
       mesh.castShadow = near;
       mesh.receiveShadow = true;
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
@@ -110,33 +151,90 @@ class Stand {
       return mesh;
     };
     this.near = make(true); this.far = make(false);
+    if(this.kind==='bamboo'||this.kind==='thicket') sight?.instances(this.near,this.transforms.filter(m=>!this.backed.has(m)));
     return [this.near, this.far];
   }
 
-  update(eye: T.Vector3) {
-    const near = small(this.kind) ? 21 : 42, far = small(this.kind) ? 64 : this.variant === 3 ? horizonDistance : 190;
-    this.near.count = this.far.count = 0;
-    for (let i=0; i<this.transforms.length; i++) {
-      const m = this.transforms[i], e = m.elements;
-      const d2 = (e[12] - eye.x) ** 2 + (e[13] - eye.y) ** 2 + (e[14] - eye.z) ** 2;
-      if (d2 > far * far) continue;
-      const mesh = d2 <= near * near ? this.near : this.far;
-      mesh.setMatrixAt(mesh.count++, m);
-    }
-    this.refresh(this.near); this.refresh(this.far);
+  index(range: Range<Clump>) {
+    for(const m of this.transforms) range.add({stand:this,m},m.elements[12],m.elements[14]);
   }
+
+  reset() { this.near.count=this.far.count=0; }
+  stamp(eye:T.Vector3,m:T.Matrix4,horizon:number) {
+    const near = small(this.kind) ? 21 : 42, far = small(this.kind) ? 64 : this.variant === 3 ? horizon : 190;
+    const e=m.elements;
+    const d2 = (e[12] - eye.x) ** 2 + (e[13] - eye.y) ** 2 + (e[14] - eye.z) ** 2;
+    if(d2 > far * far) return;
+    const mesh = d2 <= near * near ? this.near : this.far;
+    // Sight owns green. Blue follows the compacted crown, including when
+    // cold and warm bamboo are visible in the same distance band.
+    if (this.snow) mesh.instanceColor!.setZ(mesh.count, this.snow.has(m) ? 1 : 0);
+    pack(mesh,m);
+  }
+  finish() { this.refresh(this.near); this.refresh(this.far); }
 
   hide() { this.near.visible = this.far.visible = false; }
 
   private refresh(mesh: T.InstancedMesh) {
     mesh.visible = mesh.count > 0;
     if (!mesh.visible) return;
-    mesh.computeBoundingSphere();
+    // Bound only the compacted prefix. Three's sphere unions boxed numbers
+    // in expandByPoint for each moving crown; use a scalar extent instead.
+    const src=mesh.geometry.boundingSphere!, {x,y,z}=src.center;
+    const dryRadius=mesh.geometry.userData.dryRadius??src.radius;
+    const e=mesh.instanceMatrix.array;
+    let x0=0,y0=0,z0=0,radius=-1;
+    for(let i=0;i<mesh.count*16;i+=16) {
+      const cx=e[i]*x+e[i+4]*y+e[i+8]*z+e[i+12];
+      const cy=e[i+1]*x+e[i+5]*y+e[i+9]*z+e[i+13];
+      const cz=e[i+2]*x+e[i+6]*y+e[i+10]*z+e[i+14];
+      let pad:number;
+      if(this.snow && mesh.instanceColor!.getZ(i/16)) {
+        // The Y column leans with the cane. Max column length alone can
+        // underbound shear. In the lean plane the two squared stretches
+        // are the eigenvalues of [w², w*lean; w*lean, height²+lean²].
+        const w2=e[i]**2+e[i+2]**2,lean2=e[i+4]**2+e[i+6]**2,h2=e[i+5]**2+lean2;
+        pad=src.radius*Math.sqrt(.5*(w2+h2+Math.sqrt((w2-h2)**2+4*w2*lean2)));
+      } else {
+        pad=dryRadius*Math.sqrt(Math.max(e[i]**2+e[i+1]**2+e[i+2]**2,
+          e[i+4]**2+e[i+5]**2+e[i+6]**2,e[i+8]**2+e[i+9]**2+e[i+10]**2));
+      }
+      const dx=cx-x0,dy=cy-y0,dz=cz-z0,dist=Math.sqrt(dx*dx+dy*dy+dz*dz);
+      if(radius<0||dist+radius<=pad) {x0=cx;y0=cy;z0=cz;radius=pad;}
+      else if(dist+pad>radius) {
+        const grow=(dist+pad-radius)*.5, move=grow/dist;
+        x0+=dx*move;y0+=dy*move;z0+=dz*move;radius+=grow;
+      }
+    }
+    const sphere=mesh.boundingSphere!;
+    sphere.center.set(x0,y0,z0);
+    sphere.radius=radius+(small(this.kind) ? .82 : 0);
     mesh.instanceMatrix.needsUpdate = true;
+    if (this.snow) mesh.instanceColor!.needsUpdate = true;
   }
 }
 
-const horizonDistance = 130;
+type Clump = {stand:Stand;m:T.Matrix4};
+type Crown = {kind:Plant;stem:Stem;matrix:T.Matrix4};
+
+/** No GPU batches per tile. On the Journey even stands that straddle a
+ * switchback can use one draw per template (except terrain-draped patches). */
+class StandRange extends Range<Clump> {
+  readonly groups:Stand[]=[];
+  register(stand:Stand) {
+    this.groups.push(stand);
+    stand.index(this);
+  }
+  refresh(eye:T.Vector3,horizon:number) {
+    this.pick(eye);
+    for(let i=0;i<this.groups.length;i++) this.groups[i].reset();
+    for(let i=0;i<this.count;i++) {
+      const {stand,m}=this.nearby[i];
+      stand.stamp(eye,m,horizon);
+    }
+    for(let i=0;i<this.groups.length;i++) this.groups[i].finish();
+  }
+}
 const noActors: readonly CharacterView[] = [];
 
 export class Grove {
@@ -145,31 +243,60 @@ export class Grove {
   private forest?: Forest;
   private readonly terrain: Heightfield;
   readonly canes: CaneSpring[] = [];
-  private readonly bambooStands: Stand[] = [];
-  private crowns: { kind: Plant; stem: Stem; matrix: T.Matrix4 }[] = [];
+  private readonly bambooStands=new StandRange(190);
+  private readonly undergrowth=new StandRange(64);
+  private cover?:GroundCover;
+  private readonly springs=new Range<CaneSpring>(130);
+  private readonly visibleStems=new Range<Stem>(forestReach);
+  private readonly crowns=new Range<Crown>(forestReach);
+  private readonly horizonDistance:number;
+  private survey=false;
   private projection = new T.Matrix4();
   private previous = new T.Matrix4();
-  private frustum = new T.Frustum();
+  private frustum = new ViewPlanes();
   private stands = new Map<string, Stand>();
   private horizon = new Map<Plant, T.InstancedMesh>();
   private readonly horizonMeshes: T.InstancedMesh[] = [];
-  private activeStands: Stand[] = [];
+  private activeStands=new StandRange(190);
   private eye = new T.Vector3(Infinity, Infinity, Infinity);
   readonly meshes: T.InstancedMesh[] = [];
 
-  constructor(level: Level, paths = new WalkingPaths(level.paths), gladeTree?: Vec3) {
+  constructor(level: Level, paths = new WalkingPaths(level.paths), gladeTree?: Vec3, fire?: Vec3, rice=plantRice(level).cover, private readonly occlusion?:Sight) {
     const trunks = trunkCenters(level, this.stems), paired = new Map<Plant, number>();
-    const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, slope?: Zone, hillside = false) => {
+    const spawn=level.spawns.player;
+    const sight=fire && new T.Vector2(fire.x-spawn.x,fire.z-spawn.z);
+    const reach=sight?.length()??0;
+    sight?.normalize();
+    this.horizonDistance=level.chunks?.length ? 190 : 130;
+    const terrain = this.terrain = new Heightfield(level.terrain);
+    const winter=!!snowBand(level.backdrop);
+    const plant = (kind: Plant, p: Vec3, scale: number, yaw: number, seed: number, zone?: Zone, hillside = false, snow = false) => {
       // Include the outer blades, not just the root. Cull after drawing
       // placement randomness so nearby cover keeps its original seed.
-      if (small(kind)) {
-        const radius = kind==='bush' ? 1.8 : kind==='fern' ? 1.03 : kind==='cover' ? .96 : .75;
+      // A dry path through a paddy still grants concealment. Its fallback
+      // must survive the decorative path clearance, just like the rice.
+      const bund=zone?.tag==='paddy';
+      if (small(kind) && !bund) {
+        const radius = kind==='scrub' ? 2.7 : kind==='bush' ? 1.8 : kind==='fern' ? 1.03 : kind==='cover' ? .96 : .75;
         if (paths.overlaps(p.x, p.z, scale*radius)) return;
       }
       let rigid = (kind === 'pine' || kind === 'cedar' || maple(kind) || kind === 'blossom' || kind === 'bamboo') && trunks.get(treeKey(p.x, p.z));
       // An upright cedar is obstacle-sized. Never invent one from decor.
       if(kind==='cedar' && (!rigid || rigid.bamboo)) return;
       if (kind === 'bamboo' && !rigid) {
+        // Part only decorative canes by a few stalk widths in the sight
+        // line from the overlook to the hearth. Keep every collidable bole,
+        // and never move a clump onto the walked strip.
+        if(sight && reach>100 && !hillside) {
+          const x=p.x-spawn.x,z=p.z-spawn.z;
+          const along=x*sight.x+z*sight.y,side=x*sight.y-z*sight.x;
+          const gap=.38+.69*along/reach-Math.abs(side);
+          if(along>0 && along<reach && gap>0) {
+            const shift=(side<0?-1:1)*(gap+.13*Math.abs(Math.sin(seed)));
+            const px=p.x+shift*sight.y,pz=p.z-shift*sight.x;
+            if(!paths.overlaps(px,pz,.2)) p={x:px,y:terrain.height(px,pz),z:pz};
+          }
+        }
         // Decor-only on the ascent. Give each authored cane one render stem
         // using World's dimensions. Never add anything to the physics level.
         const radius = .05 + .035*scale;
@@ -180,12 +307,18 @@ export class Grove {
         this.stems.push(rigid);
       }
       if (rigid) paired.set(kind, (paired.get(kind) ?? 0) + 1);
-      const variant = rigid ? 3 : kind === 'pine' ? Math.abs(seed) % 3 : 0;
+      const variant = rigid ? 3 : bund ? 1 : kind === 'pine' ? Math.abs(seed) % 3 : 0;
+      const slope = zone && sloped(p, zone.box.min.y, terrain) ? zone : undefined;
       const span = slope ? 8 : small(kind) ? 24 : 60;
-      const key = `${kind}-${variant}:${slope?.id}:${Math.floor(p.x / span)}:${Math.floor(p.z / span)}`;
+      const key = level.chunks?.length && !slope ? `${kind}-${variant}` :
+        `${kind}-${variant}:${slope?.id}:${Math.floor(p.x / span)}:${Math.floor(p.z / span)}`;
       if (!this.stands.has(key)) this.stands.set(key, new Stand(kind, variant, slope));
-      const matrix = this.stands.get(key)!.place(p, scale, yaw);
+      const stand=this.stands.get(key)!;
+      const matrix = stand.place(p, scale, yaw);
+      if(rigid&&rigid.collidable) stand.backed.add(matrix);
       if (kind === 'bamboo' && rigid) {
+        rigid.frost = snow;
+        if (snow) (stand.snow ??= new Set()).add(matrix);
         // Scale the crown independently of trunk radius.
         const top = rigid.box.max.y-p.y;
         const height = T.MathUtils.clamp(top/.85,6,12);
@@ -200,14 +333,17 @@ export class Grove {
         if (hillside && !trunks.has(treeKey(p.x,p.z))) {
           const normal=terrain.normal(p.x,p.z), lean=.056*height;
           leanCane(rigid,matrix,normal.x*lean,normal.z*lean);
-        } else if (rigid.bamboo) this.canes.push(new CaneSpring(rigid, matrix));
+        } else if (rigid.bamboo) {
+          const spring=new CaneSpring(rigid,matrix);
+          this.canes.push(spring);this.springs.add(spring,p.x,p.z);
+        }
       }
       if (rigid) {
-        if(kind==='cedar') rigid.bark=3;
-        this.crowns.push({ kind, stem: rigid, matrix });
+        if(kind==='cedar') { rigid.bark=3; rigid.grow(seed,p.y,yaw,scale); }
+        this.crowns.add({ kind, stem: rigid, matrix },p.x,p.z);
       }
       if (kind === 'pine' || maple(kind) || kind === 'blossom') {
-        const radius = .344 * scale;
+        const radius = trunkBaseRadius(kind==='summer' ? 'maple' : kind,scale,seed)!;
         // The test range also has non-colliding trees. Their render-only stems
         // are activated with the kit, not during the procedural fallback.
         const stem = rigid || new Stem({ id: seed, tag: 'trunk', material: 'wood', box: {
@@ -215,56 +351,95 @@ export class Grove {
         } });
         stem.bark=maple(kind)?1:kind==='blossom'?2:0;
         if(maple(kind)||(kind==='blossom' && scale<1.65)) stem.fork(yaw);
-        if (!rigid) { stem.active = false; this.stems.push(stem); }
-        this.trees.push({ kind, seed, stem, matrix, scenery: !rigid, glade: p===gladeTree });
+        stem.grow(seed,p.y,yaw,scale);
+        if (!rigid) {
+          stem.active = false; this.stems.push(stem);
+          // Journey also has scenery-only stands across the switchback.
+          // Their fallback runs to 190 m; don't drop the whole grove there.
+          if(level.chunks?.length) {
+            paired.set(kind,(paired.get(kind)??0)+1);
+            this.crowns.add({kind,stem,matrix},p.x,p.z);
+          }
+        }
+        // Stand and the horizon fans share the fallback matrix. Seat their
+        // lowest joint inside the bent tip. Forest applies the same elbow to
+        // a ground anchor itself; don't translate the streamed graft twice.
+        let anchor=matrix;
+        if (rigid && stem.profile && (stem.forked || kind==='blossom')) {
+          anchor=matrix.clone();
+          matrix.setPosition(p.x+stem.elbow.x,stem.top-.08-scaffoldHeight*scale,p.z+stem.elbow.z);
+        }
+        this.trees.push({ kind, seed, stem, matrix:anchor, scenery: !rigid, glade: p===gladeTree });
       }
     };
-    const terrain = this.terrain = new Heightfield(level.terrain);
     const coverZones = level.zones.filter(z => z.kind === 'grass');
     for (const d of level.decor) {
       const { kind, pos, scale, yaw, seed } = d;
+      if (screenPlant(level,d)) {
+        plant('thicket',pos,scale,yaw,seed);
+        continue;
+      }
+      if (d.tag==='paddy') continue;
       if (kind === 'reeds' && terrain.normal(pos.x, pos.z).y < .66) continue;
       // The draped cover below supersedes decorative tufts in the same volume.
       if (kind === 'grass' && d.tag !== 'bush' && d.tag !== 'shrub' && coverZones.some(({ box: { min, max } }) =>
         pos.x >= min.x && pos.x <= max.x && pos.z >= min.z && pos.z <= max.z &&
         pos.y >= min.y - .01 && pos.y < max.y)) continue;
       if (kind === 'pine' || kind === 'maple' || kind === 'blossom' || kind === 'bamboo' || kind === 'grass' || kind === 'reeds') {
-        const plantKind = kind==='maple' && d.tag?.split(' ').includes('summer') ? 'summer' : kind==='pine' && (d.tag==='cedar'||d.tag==='cryptomeria') ? 'cedar' : kind !== 'grass' ? kind : d.tag === 'bush' || d.tag === 'shrub' ? 'bush' :
-          d.tag === 'fern' ? 'fern' : 'grass';
-        plant(plantKind, pos, scale, yaw, seed, undefined, kind==='bamboo' && !!d.tag?.split(' ').includes('slope'));
+        let plantKind:Plant=kind;
+        if(kind==='maple' && d.tag==='shrub') plantKind='scrub';
+        else if(kind==='maple' && d.tag?.split(' ').includes('summer')) plantKind='summer';
+        else if(kind==='pine' && (d.tag==='cedar'||d.tag==='cryptomeria')) plantKind='cedar';
+        else if(kind==='grass') {
+          if(d.tag==='bush'||d.tag==='shrub') plantKind='bush';
+          else if(d.tag==='fern'||d.tag==='sasa') plantKind=d.tag;
+        }
+        plant(plantKind, pos, scale, yaw, seed, undefined, kind==='bamboo' && !!d.tag?.split(' ').includes('slope'),
+          winter && kind==='bamboo' && d.leg===4);
       }
     }
     // Thickets describe stealth, not extra stems. Leave walkways exactly
     // where World placed them; the authored trees supply all overhead cover.
     for (const zone of coverZones) {
       const { min, max } = zone.box, r = new Rng(zone.id);
-      for (let x = min.x; x < max.x; x += .81) for (let z = min.z; z < max.z; z += .82) {
-        const px = x + r.range(0, Math.min(.55, max.x - x));
-        const pz = z + r.range(0, Math.min(.55, max.z - z));
-        const y = Math.max(min.y, terrain.height(px, pz));
+      const grass=(x:number,z:number)=>{
+        const y = Math.max(min.y, terrain.height(x,z));
         const cover = Math.min(1.2, max.y - y);
-        if (cover <= 0) continue;
-        const p = { x: px, y, z: pz };
-        const slope = sloped(p, min.y, terrain) ? zone : undefined;
-        plant('cover', p, cover * r.range(.91, 1), r.range(0, 6.28), 0, slope);
+        if (cover <= 0) return;
+        plant('cover', {x,y,z}, cover * r.range(.91, 1), r.range(0, 6.28), 0, zone);
+      };
+      if(zone.tag==='paddy') (rice.get(zone) ?? new RiceCover(zone)).gaps(grass);
+      else for (let x = min.x; x < max.x; x += .81) for (let z = min.z; z < max.z; z += .82) {
+        grass(x + r.range(0, Math.min(.55, max.x - x)), z + r.range(0, Math.min(.55, max.z - z)));
       }
     }
+    for(const stem of this.stems) this.visibleStems.add(stem,stem.transform.elements[12],stem.transform.elements[14]);
     if (!this.stands.size) return;
     // Fallback pines and cedars share a brush with grass, but not its shader
     // in a snow level. One owner per stamp; the whole grove retires together.
-    const winter=!!snowBand(level.backdrop);
     const surface=(kind:Plant)=>kind==='bamboo' ? 'bamboo' :
-      winter && (kind==='pine'||kind==='cedar') ? 'needles' : kind==='blossom'||maple(kind) ? 'blossom' : 'green';
+      small(kind) ? winter&&kind==='sasa' ? 'frostedCover' : 'cover' :
+      winter && (kind==='pine'||kind==='cedar') ? 'needles' :
+      kind==='blossom'||maple(kind) ? 'blossom' : 'green';
     const materials = new Map<ReturnType<typeof surface>, T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
+    const loadedCanes = this.stems.some(stem => stem.frost);
     let green:T.Texture|undefined;
-    this.activeStands = Array.from(this.stands.values());
-    for (const stand of this.activeStands) {
-      if (stand.kind === 'bamboo') this.bambooStands.push(stand);
+    for (const stand of this.stands.values()) {
       const key = surface(stand.kind);
       if (!materials.has(key)) {
         const material = createInkMaterial({ color: '#ffffff', vertexColors: true, foliage: true, side: T.DoubleSide, scale: .68, strength: 1.22 });
-        if(key==='bamboo') material.defines={...material.defines,INK_CANE_TIPS:1};
-        if(key==='bamboo'||key==='needles') frost(material,level.backdrop);
+        if(key==='bamboo') {
+          material.defines={...material.defines,INK_CANE_TIPS:1};
+          if (loadedCanes) material.defines.INK_CANE_DRIFT = 1;
+        }
+        if(key==='cover'||key==='frostedCover') {
+          if(!this.cover) {
+            const cover=this.cover=new GroundCover(terrain);
+            material.addEventListener('dispose',()=>cover.pressure.dispose());
+          }
+          this.cover.bind(material);
+        }
+        if(key==='bamboo'||key==='needles'||key==='frostedCover') frost(material,level.backdrop);
         if(key!=='blossom' && green) material.map=green;
         else {
           const stamp=fanBrush(key==='blossom');
@@ -276,7 +451,8 @@ export class Grove {
         material.shadowSide = T.DoubleSide;
         materials.set(key, material);
       }
-      this.meshes.push(...stand.build(materials.get(key)!, templates, terrain));
+      this.meshes.push(...stand.build(materials.get(key)!, templates, terrain,occlusion));
+      (stand.kind==='bamboo'?this.bambooStands:small(stand.kind)?this.undergrowth:this.activeStands).register(stand);
     }
     // One draw per species across all distant stands, not one per spatial bucket.
     for (const [kind, size] of paired) {
@@ -295,21 +471,22 @@ export class Grove {
       this.meshes.push(mesh);
     }
     const sphere = new T.Sphere();
-    for (const { stem, kind, matrix } of this.crowns) {
+    for (const { stem, kind, matrix } of this.crowns.nearby) {
       const g = this.horizon.get(kind)!.geometry;
       stem.bounds.union(sphere.copy(g.boundingSphere!).applyMatrix4(matrix));
     }
   }
 
   install(kit: Awaited<ReturnType<typeof readForest>>) {
-    this.forest = new Forest(this.trees, kit, this.terrain);
+    this.forest = new Forest(this.trees, kit, this.terrain,this.occlusion);
     for (const { stem } of this.trees) stem.active = true;
     for (const [key, stand] of this.stands) {
       if (stand.kind === 'pine' || maple(stand.kind) || stand.kind === 'blossom') {
         stand.hide(); this.stands.delete(key);
       }
     }
-    this.activeStands = Array.from(this.stands.values());
+    this.activeStands=new StandRange(190);
+    for (const stand of this.stands.values()) if(!small(stand.kind)&&stand.kind!=='bamboo') this.activeStands.register(stand);
     this.eye.set(Infinity, Infinity, Infinity);
     return this.forest.meshes;
   }
@@ -317,16 +494,21 @@ export class Grove {
   reflect(visitor:Parameters<Forest['reflect']>[0]) { this.forest?.reflect(visitor); }
 
   update(view: T.Vector3 | T.PerspectiveCamera, dt = 0, actors = noActors, simDt = dt) {
-    let bending = false;
-    if (dt > 0) for (let i=0; i<this.canes.length; i++) {
-      if (this.canes[i].update(actors,dt,simDt)) bending = true;
-    }
     const camera = view instanceof T.PerspectiveCamera ? view : undefined;
     const eye = view instanceof T.PerspectiveCamera ? view.position : view;
-    const moved = this.eye.distanceToSquared(eye) >= 1;
+    const horizonDistance=this.horizonDistance;
+    let bending = false;
+    this.cover?.update(eye,dt,actors);
+    this.springs.pick(eye);
+    if (dt > 0) for (let i=0; i<this.springs.count; i++) {
+      if (this.springs.nearby[i].update(actors,dt,simDt)) bending = true;
+    }
+    const survey=surveyView(eye,camera?.userData.overview);
+    const moved = survey!==this.survey || this.eye.distanceToSquared(eye) >= 1;
+    this.survey=survey;
     // A motionless camera can still see a runner or a recovering stalk.
     if (bending && !moved) {
-      for (let i=0; i<this.bambooStands.length; i++) this.bambooStands[i].update(this.eye);
+      this.bambooStands.refresh(this.eye,horizonDistance);
     }
     if (camera) {
       camera.updateWorldMatrix(true, false);
@@ -337,19 +519,27 @@ export class Grove {
     } else if (!moved && !bending) return false;
     if (moved) {
       this.eye.copy(eye);
-      for (let i=0; i<this.activeStands.length; i++) this.activeStands[i].update(eye);
+      this.undergrowth.refresh(eye,horizonDistance);
+      this.bambooStands.refresh(eye,horizonDistance);
+      this.activeStands.refresh(eye,horizonDistance);
     }
-    for (const stem of this.stems) stem.visible = !camera || this.frustum.intersectsSphere(stem.bounds);
-    this.forest?.update(this.eye, horizonDistance);
+    this.visibleStems.pick(this.eye,survey);
+    for(let i=0;i<this.visibleStems.count;i++) {
+      const stem=this.visibleStems.nearby[i];
+      stem.visible=!camera||this.frustum.intersectsSphere(stem.bounds);
+    }
+    this.forest?.update(this.eye, horizonDistance, survey);
     for (let i=0; i<this.horizonMeshes.length; i++) this.horizonMeshes[i].count = 0;
-    for (const { kind, matrix, stem } of this.crowns) {
+    this.crowns.pick(this.eye,survey);
+    for(let i=0;i<this.crowns.count;i++) {
+      const {kind,matrix,stem}=this.crowns.nearby[i];
       if (!stem.visible) continue;
       // Once installed, deciduous grafts thin in place all the way to fog.
       if (this.forest && (kind==='blossom' || maple(kind))) continue;
       // Match the distance snapshot used to partition stands, even on turns.
       const e = matrix.elements;
       const d2 = (e[12] - this.eye.x) ** 2 + (e[13] - this.eye.y) ** 2 + (e[14] - this.eye.z) ** 2;
-      if (d2 <= horizonDistance ** 2) continue;
+      if (d2 <= horizonDistance ** 2 || (!survey && (e[12]-this.eye.x)**2+(e[14]-this.eye.z)**2>forestReach**2)) continue;
       const mesh = this.horizon.get(kind)!;
       mesh.setMatrixAt(mesh.count++, matrix);
     }

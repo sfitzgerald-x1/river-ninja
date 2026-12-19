@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { InkHud } from './index';
-import type { GameEvents, HudView } from '../core/contract';
+import type { AbilityView, GameEvents, HudView } from '../core/contract';
 import { EventBus } from '../core/events';
 import { v3 } from '../core/math';
 
@@ -50,7 +50,7 @@ it('owns the run-end screen even when the legacy death flag is set, then resets 
   // Brushed in first, then the score and the restart hint, all within FALLEN_IN of runEnd.
   expect(draw(0.3)).toEqual(['Fallen']);
   expect(draw(0.7)).toEqual(['Fallen', '01:13.750', '17 kills   ·   2/4 bosses defeated', expect.stringContaining('New run')]);
-  const result = { time: 99, kills: 28, bosses: 4, completed: true, at: 123 };
+  const result = { time: 99, kills: 28, bosses: 4, completed: true, at: 123, deaths: 0 };
   view.run = { ...result, result, rank: null, state: 'won' };
   expect(draw()).toEqual(['Victory', '01:39.000', '28 kills   ·   4/4 bosses defeated', 'No deaths', expect.stringContaining('New run')]);
   bus.emit('runStart', { at: 0 });
@@ -129,6 +129,43 @@ it('masks only the feinting target until one exit remains, even when locks chang
   bus.emit('runStart', { at: 0 }); bus.emit('lockOn', { targetId: 2 }); expect(visible()).toBe(true);
 });
 
+it.each(['dead', 'won'] as const)('switches desktop hints to touch even on a hybrid and retains tap on %s results', state => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const view: HudView & { touchControls?: boolean } = {
+    hp: 4, maxHp: 5, shuriken: 4, shurikenMax: 5, charge: 0, boss: null, hidden: false, lockOn: null,
+    prompt: 'Click — Assassinate', paused: false, dead: false, mouseLocked: undefined, affordances: [],
+    abilities: [ { id: 'fire', unlocked: true, cooldown: 0, cooldownMax: 15 },
+      { id: 'phase', unlocked: false, cooldown: 0, cooldownMax: 30 } ],
+  };
+  const text: string[] = [], record = (s: string) => text.push(s);
+  const c = new Proxy({ globalAlpha: 1, fillText: record, strokeText: record, createLinearGradient: () => ({ addColorStop() {} }) }, {
+    get: (t, k) => Reflect.get(t, k) ?? (() => {}),
+  }) as unknown as CanvasRenderingContext2D;
+  const draw = (v: HudView, dt = 0.35) => {
+    text.length = 0; hud.update(dt, v); hud.draw(c, 390, 844, 0, vi.fn()); return text.join('|');
+  };
+  bus.emit('abilityLocked', { id: 'phase' });
+  expect(draw(view)).toContain('Left click|Assassinate');
+  expect(text).toContain('R'); expect(text).toContain('Locked · defeat the Hollow Ronin');
+  view.touchControls = true;
+  expect(draw(view)).not.toMatch(/click|assassinate|locked|\bR\b/i);
+  view.prompt = null; view.affordances = ['attack', 'charge', 'throw', 'fire'];
+  bus.emit('abilityUnlocked', { id: 'fire', pos: v3() });
+  expect(draw(view)).toContain('Dragon’s Breath    ·    Tap');
+  expect(draw(view)).not.toMatch(/click|hold to charge|\b[ER]\b/i);
+  view.paused = true;
+  expect(draw(view)).toContain('Phase · defeat the Hollow Ronin');
+  expect(text).toContain('Drag right side');
+  expect(text).toContain('Walk to the bell');
+  expect(text).toContain('Tap the play button at top right to resume');
+  expect(text.join('|')).not.toMatch(/click|mouse|space|shift|tab|\b[XRFEQZ]\b/i);
+  // Results receive a fresh view without the now-disposed touch controls.
+  delete view.touchControls;
+  expect(draw({ ...view, paused: false, run: { state, kills: 8, bosses: 2, time: 47 } }, 2)).toContain('Tap for a new run');
+  expect(text.join('|')).not.toMatch(/click|space/i);
+  hud.dispose();
+});
+
 it('projects a visible target only and adds the assassination binding once', () => {
   const hud = new InkHud();
   const view: HudView = { hp: 4, maxHp: 5, shuriken: 4, shurikenMax: 5, charge: 0, boss: null,
@@ -152,4 +189,164 @@ it('projects a visible target only and adds the assassination binding once', () 
   hud.update(1, view); hud.draw(c, 640, 480, 0, project);
   expect(translate).not.toHaveBeenCalledWith(320, 240);
   expect(fillText.mock.calls.slice(-2).map(([text]) => text)).toEqual(['Left click', 'Assassinate']);
+});
+
+it('marks the throw auto-target at its projected position, hides it with no target, and lets lock-on win', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const target = v3(3, 1.3, -12);
+  const view = { hp: 5, maxHp: 5, shuriken: 3, shurikenMax: 5, charge: 0, boss: null,
+    hidden: false, prompt: null, paused: false, dead: false, lockOn: null, throwTarget: target } as HudView & { throwTarget: typeof target | null };
+  const translate = vi.fn(), arc = vi.fn();
+  const c = new Proxy({ translate, arc, globalAlpha: 1 }, {
+    get(t, key) { return Reflect.get(t, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  const project = vi.fn((p: { x: number; y: number; z: number }) => ({ visible: true, x: 400 + p.x * 10, y: 300 - p.y * 10 }));
+  const draw = (time: number) => { translate.mockClear(); arc.mockClear(); project.mockClear(); hud.update(1 / 60, view); hud.draw(c, 1280, 720, time, project); };
+  const pip = () => arc.mock.calls.filter(([x, y, r]) => x === 0 && y === 0 && r === 6.5).length;
+  draw(0);
+  expect(project).toHaveBeenCalledWith(target);
+  expect(translate).toHaveBeenCalledWith(430, 287);
+  expect(pip()).toBe(1);
+  // No target: no mark.
+  view.throwTarget = null; draw(0.1);
+  expect(translate).not.toHaveBeenCalledWith(430, 287); expect(pip()).toBe(0);
+  // A lock-on target wins the throw, and shows only as lock-on.
+  view.throwTarget = target; view.lockOn = target; draw(0.2);
+  expect(pip()).toBe(0);
+  // Off screen: nothing drawn.
+  view.lockOn = null; project.mockImplementation(() => ({ visible: false, x: 0, y: 0 })); draw(0.3);
+  expect(pip()).toBe(0);
+});
+
+it('marks Fire’s own target as a second, flame-tinted mark: at its projected position, apart from the throw mark, hidden without one, lock-on wins', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const target = v3(3, 1.3, -12), flame = v3(-2, 1.3, -9);
+  const view = { hp: 5, maxHp: 5, shuriken: 3, shurikenMax: 5, charge: 0, boss: null, hidden: false, prompt: null,
+    paused: false, dead: false, lockOn: null, throwTarget: target, fireTarget: flame } as HudView & { throwTarget: typeof target | null; fireTarget: typeof flame | null };
+  const translate = vi.fn(), arc = vi.fn(), quadraticCurveTo = vi.fn(), fills: string[] = [];
+  const c = new Proxy({ translate, arc, quadraticCurveTo, globalAlpha: 1, fillStyle: '', fill() { fills.push((c as unknown as { fillStyle: string }).fillStyle); } }, {
+    get(t, key) { return Reflect.get(t, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  const project = vi.fn((p: { x: number; y: number; z: number }) => ({ visible: true, x: 400 + p.x * 10, y: 300 - p.y * 10 }));
+  const draw = (time: number) => { translate.mockClear(); arc.mockClear(); quadraticCurveTo.mockClear(); fills.length = 0; project.mockClear(); hud.update(1 / 60, view); hud.draw(c, 1280, 720, time, project); };
+  const throwPip = () => arc.mock.calls.filter(([x, y, r]) => x === 0 && y === 0 && r === 6.5).length;
+  const tongues = () => fills.filter(f => f === '#ffb23d').length; // the ember flame tongue at Fire's foe
+  draw(0);
+  // Both marks, each at its own foe: the throw's round pip at the throw target, Fire's flame tongue at its own.
+  expect(project).toHaveBeenCalledWith(flame);
+  expect(translate).toHaveBeenCalledWith(430, 287); expect(translate).toHaveBeenCalledWith(380, 287);
+  expect(throwPip()).toBe(1); expect(tongues()).toBe(1);
+  // No separate Fire pick: only the throw mark.
+  view.fireTarget = null; draw(0.1);
+  expect(tongues()).toBe(0); expect(throwPip()).toBe(1); expect(translate).not.toHaveBeenCalledWith(380, 287);
+  // Lock-on wins over both.
+  view.fireTarget = flame; view.lockOn = target; draw(0.2);
+  expect(tongues()).toBe(0); expect(throwPip()).toBe(0);
+  // Off screen: nothing.
+  view.lockOn = null; project.mockImplementation(() => ({ visible: false, x: 0, y: 0 })); draw(0.3);
+  expect(tongues()).toBe(0);
+});
+
+it('hides Fire’s mark on the throw mark’s own foe, without a ready charge, and just outside the viewport', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const target = v3(3, 1.3, -12), flame = v3(-2, 1.3, -9);
+  const fire = (o: Partial<AbilityView> = {}): AbilityView => ({ id: 'fire', unlocked: true, cooldown: 0, cooldownMax: 6, charges: 2, chargesMax: 3, ...o });
+  const view: HudView = { hp: 5, maxHp: 5, shuriken: 3, shurikenMax: 5, charge: 0, boss: null, hidden: false, prompt: null,
+    paused: false, dead: false, lockOn: null, throwTarget: target, fireTarget: flame, abilities: [fire()] };
+  const fills: string[] = [];
+  const c = new Proxy({ globalAlpha: 1, fillStyle: '', fill() { fills.push((c as unknown as { fillStyle: string }).fillStyle); } }, {
+    get(t, key) { return Reflect.get(t, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  let at = (p: { x: number; y: number }) => ({ visible: true, x: 400 + p.x * 10, y: 300 - p.y * 10 });
+  const project = vi.fn((p: { x: number; y: number; z: number }) => at(p));
+  const flames = () => { fills.length = 0; project.mockClear(); hud.update(1 / 60, view); hud.draw(c, 1280, 720, 0, project); return fills.filter(f => f === '#ffb23d').length; };
+  expect(flames()).toBe(1);
+  // The same foe as the throw mark (combat's coordinates for both): one mark only, and Fire's is never projected.
+  view.fireTarget = v3(3, 1.3, -12); expect(flames()).toBe(0);
+  expect(project.mock.calls.length).toBe(1);
+  view.fireTarget = flame;
+  // Spent: no charge left while it refills: hidden, and not projected.
+  view.abilities = [fire({ charges: 0, cooldown: 2 })]; expect(flames()).toBe(0); expect(project.mock.calls.length).toBe(1);
+  // A refill timer alone does not hide it while a charge remains.
+  view.abilities = [fire({ charges: 1, cooldown: 2 })]; expect(flames()).toBe(1);
+  // Just outside the viewport (inside the projector's overscan): hidden; just inside: drawn.
+  at = p => ({ visible: true, x: p.x === flame.x ? -4 : 430, y: 287 }); expect(flames()).toBe(0);
+  at = p => ({ visible: true, x: p.x === flame.x ? 1284 : 430, y: 287 }); expect(flames()).toBe(0);
+  at = p => ({ visible: true, x: p.x === flame.x ? 4 : 430, y: p.x === flame.x ? 724 : 287 }); expect(flames()).toBe(0);
+  at = p => ({ visible: true, x: p.x === flame.x ? 4 : 430, y: 287 }); expect(flames()).toBe(1);
+});
+
+it('hides the shuriken mark just outside the viewport too (inside the projector’s overscan)', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const view: HudView = { hp: 5, maxHp: 5, shuriken: 3, shurikenMax: 5, charge: 0, boss: null, hidden: false, prompt: null,
+    paused: false, dead: false, lockOn: null, throwTarget: v3(3, 1.3, -12) };
+  const arc = vi.fn();
+  const c = new Proxy({ arc, globalAlpha: 1 }, { get(t, key) { return Reflect.get(t, key) ?? (() => {}); } }) as unknown as CanvasRenderingContext2D;
+  const pips = (x: number, y: number) => {
+    arc.mockClear(); hud.update(1 / 60, view); hud.draw(c, 1120, 630, 0, () => ({ visible: true, x, y }));
+    return arc.mock.calls.filter(([px, py, r]) => px === 0 && py === 0 && r === 6.5).length;
+  };
+  expect(pips(-4.03, 300)).toBe(0); expect(pips(1124, 300)).toBe(0); expect(pips(500, -2)).toBe(0); expect(pips(500, 633)).toBe(0);
+  expect(pips(4, 300)).toBe(1); expect(pips(1116, 626)).toBe(1);
+});
+
+it('keeps both Shogun stages left of the portrait touch buttons and announces the break, not Phase III', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const view: HudView = { hp: 5, maxHp: 5, shuriken: 0, shurikenMax: 0, charge: 0,
+    boss: { name: 'The Shogun', hp: 120, maxHp: 340, id: 'shogun', stage: 1 },
+    hidden: false, prompt: null, paused: false, dead: false, lockOn: null };
+  const translate = vi.fn(), fillText = vi.fn(), fillRect = vi.fn();
+  const c = new Proxy({ translate, fillText, fillRect, globalAlpha: 1 }, {
+    get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  function portrait() {
+    fillText.mockClear(); translate.mockClear(); fillRect.mockClear();
+    hud.update(0.016, view); hud.draw(c, 390, 844, 0, vi.fn());
+    const [center] = translate.mock.calls.find(([, y]) => y === 844 - 39)!;
+    const bars = fillRect.mock.calls.filter(([, y, , h]) => y === -6 && h === 13);
+    expect(bars).toHaveLength(2);
+    const half = (bars[1][0] + bars[1][2]) / 2;
+    expect(center - half - 10).toBeGreaterThan(0);
+    expect(center + half + 10).toBeLessThan(250); // left edge of Lock On at 390×844
+    return fillText.mock.calls.map(([text]) => text);
+  }
+  bus.emit('bossEngaged', { enemyId: 4, name: 'The Shogun', fortId: 4, boss: 'shogun' });
+  portrait();
+  bus.emit('bossPhase', { enemyId: 4, boss: 'shogun', phase: 3, fortId: 4 });
+  view.boss = { ...view.boss!, stage: 2, hp: 340 };
+  const labels = portrait();
+  expect(labels).toContain('Armour Broken'); expect(labels).not.toContain('Phase III');
+});
+
+it('draws two bars for a two-stage boss: the armour drains, then cracks as the second brushes in; others keep one', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const view: HudView = { hp: 5, maxHp: 5, shuriken: 0, shurikenMax: 0, charge: 0,
+    boss: { name: 'The Shogun', hp: 120, maxHp: 340, id: 'shogun', stage: 1 },
+    hidden: false, prompt: null, paused: false, dead: false, lockOn: null };
+  const fillRect = vi.fn(), stroke = vi.fn();
+  const c = new Proxy({ fillRect, stroke, globalAlpha: 1 }, {
+    get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  const span = 560, seg = (span - 14) / 2;
+  const draw = (dt: number) => { fillRect.mockClear(); stroke.mockClear(); hud.update(dt, view); hud.draw(c, 1280, 720, 0, vi.fn()); };
+  draw(0.1);
+  // Two ink troughs, the armour filled to its pool, the stage to come shown full but held back.
+  expect(fillRect).toHaveBeenCalledWith(0, -6, seg, 13); expect(fillRect).toHaveBeenCalledWith(seg + 14, -6, seg, 13);
+  expect(fillRect).toHaveBeenCalledWith(0, -4, seg * 120 / 340, 9);
+  expect(fillRect).toHaveBeenCalledWith(seg + 14, -4, seg, 9);
+  // The break: stage 2 at full; the armour bar cracks (fracture strokes) and the new bar brushes in, then drains.
+  view.boss = { ...view.boss!, hp: 340, stage: 2 };
+  draw(0.016);
+  expect(fillRect).not.toHaveBeenCalledWith(0, -4, expect.any(Number), 9);
+  const growing = fillRect.mock.calls.filter(([x, y, , h]) => x === seg + 14 && y === -4 && h === 9).map(a => a[2] as number);
+  expect(growing[0]).toBeLessThan(seg * 0.2);
+  draw(1.5);
+  expect(stroke.mock.calls.length).toBeGreaterThanOrEqual(11);
+  expect(fillRect).toHaveBeenCalledWith(seg + 14, -4, seg, 9);
+  view.boss = { ...view.boss!, hp: 170 }; draw(0.016);
+  expect(fillRect).toHaveBeenCalledWith(seg + 14, -4, seg / 2, 9);
+  // A single-stage boss keeps its one bar.
+  view.boss = { name: 'The Bandit King', hp: 50, maxHp: 100, id: 'banditKing' }; draw(0.016);
+  expect(fillRect).toHaveBeenCalledWith(0, -6, span, 13);
+  expect(fillRect).not.toHaveBeenCalledWith(seg + 14, -6, seg, 13);
 });

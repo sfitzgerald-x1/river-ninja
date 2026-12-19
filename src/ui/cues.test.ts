@@ -113,7 +113,7 @@ it('teaches E for auto-aimed shuriken and Click for assassinations in cues and t
   expect(text[text.indexOf('Assassinate from behind') - 1]).toBe('Left click');
   expect(text[text.indexOf('Plunge from above an unaware foe') - 1]).toBe('Left click');
   expect(text.filter(s => s === 'E')).toHaveLength(1);
-  for (const [key, name] of [['X', 'Berserk'], ['R', 'Fire'], ['F', 'Phase']]) {
+  for (const [key, name] of [['X', 'Berserk'], ['R', 'Dragon’s Breath'], ['F', 'Phase']]) {
     expect(text.filter(s => s === key)).toHaveLength(1);
     expect(text[text.indexOf(key) + 1].startsWith(name)).toBe(true);
   }
@@ -137,7 +137,7 @@ it.each(['attack', 'charge', 'cutArrow', 'dropAttack', 'plunge', 'assassinate', 
   }
 });
 
-it.each([['berserk', 'X', 'Berserk'], ['fire', 'R', 'Fire'], ['phase', 'F', 'Phase']] as const)('teaches %s only when spendable, even during partial recharge', (id, key, title) => {
+it.each([['berserk', 'X', 'Berserk'], ['fire', 'R', 'Dragon’s Breath'], ['phase', 'F', 'Phase']] as const)('teaches %s only when spendable, even during partial recharge', (id, key, title) => {
   const { q, view, tick } = setup(); view.affordances = []; view.lockOn = pos;
   const skill = { id, unlocked: false, cooldown: 7, cooldownMax: 10, charges: 0 };
   view.abilities = [skill]; expect(tick(20)).toBeUndefined();
@@ -246,4 +246,37 @@ it('suppresses the danger wash through impact, pulses, softens in cover and fade
   view.paused = true; const frozen = d.alpha; d.update(2, view); expect(d.alpha).toBe(frozen);
   view.hp = 5; view.paused = false; d.update(0.08, view); expect(d.alpha).toBeGreaterThan(0);
   d.update(0.5, view); expect(d.alpha).toBe(0);
+});
+
+it('the pause sheet greys and padlocks the powers not won yet, saying how to earn each, from the live ability view', () => {
+  const text: string[] = [], alphaAt: Record<string, number> = {};
+  const state = { globalAlpha: 1 };
+  const stack: number[] = [];
+  const c = new Proxy(state as Record<string, unknown>, {
+    get(target, key) {
+      if (key === 'fillText') return (s: string) => { text.push(s); alphaAt[s] = target.globalAlpha as number; };
+      if (key === 'save') return () => stack.push(target.globalAlpha as number);
+      if (key === 'restore') return () => { target.globalAlpha = stack.pop() ?? 1; };
+      return Reflect.get(target, key) ?? (() => {});
+    },
+  }) as unknown as CanvasRenderingContext2D;
+  const skills = (...won: boolean[]) => (['berserk', 'fire', 'phase'] as const).map((id, i) => ({ id, unlocked: won[i], cooldown: 0, cooldownMax: 30 }));
+  // Fresh start: all three locked.
+  pauseSheet(c, 1280, 720, false, skills(false, false, false));
+  const sheet = text.join(' | ');
+  expect(sheet).toContain('Berserk · defeat the Bandit King');
+  expect(sheet).toContain('Dragon’s Breath · defeat the Dragon Empress');
+  expect(sheet).toContain('Phase · defeat the Hollow Ronin');
+  expect(sheet).not.toContain('invincible for 5 s');
+  for (const key of ['X', 'R', 'F']) expect(alphaAt[key]).toBeLessThan(0.5);
+  // After the Bandit King: Berserk reads as today, the other two stay locked.
+  text.length = 0; pauseSheet(c, 1280, 720, false, skills(true, false, false));
+  expect(text.join(' | ')).toContain('Berserk · invincible for 5 s');
+  expect(text.join(' | ')).not.toContain('defeat the Bandit King');
+  expect(alphaAt.X).toBe(1); expect(alphaAt.R).toBeLessThan(0.5);
+  // A practice start with every power granted, and a view without abilities: today's sheet.
+  for (const view of [skills(true, true, true), undefined]) {
+    text.length = 0; pauseSheet(c, 1280, 720, false, view);
+    expect(text.join(' | ')).not.toMatch(/defeat the/);
+  }
 });

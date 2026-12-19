@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { BODY_SIZE, type CharacterView } from '../../core/contract';
+import type { CharacterView } from '../../core/contract';
+import { bodyRadius } from './dimensions';
 import { clamp, smoothstep } from '../../core/math';
 import { align } from './align';
 import { CombatSteps } from './steps';
@@ -348,6 +349,12 @@ export class Contacts {
     bend.multiplyScalar(k).addScaledVector(axis, along);
     axis.multiplyScalar(d).add(a);
   }
+  solveLocal(wrist: T.Object3D, goal: T.Vector3, elbow: T.Vector3) {
+    this.save(wrist.parent!.parent!);
+    this.save(wrist.parent!);
+    this.save(wrist);
+    this.reachLocal(wrist, goal, elbow);
+  }
   solve(wrist: T.Object3D, goal: T.Vector3, braking = false, pole?: T.Vector3, orientation?: T.Quaternion) {
     const lower = wrist.parent!,
       upper = lower.parent!;
@@ -355,6 +362,27 @@ export class Contacts {
     this.save(lower);
     this.save(wrist);
     this.reachJoint(wrist, goal, braking, pole, orientation);
+  }
+  // A wrist returning from the high guard has an exact shoulder-space
+  // solution. Solve there: the Shogun is compressed differently on X and Z,
+  // so repeating a world-space triangle can miss his own hand by 27 mm.
+  reachLocal(wrist: T.Object3D, goal: T.Vector3, elbow: T.Vector3) {
+    const lower = wrist.parent!,
+      upper = lower.parent!;
+    const a = this.start.copy(upper.position);
+    const b = this.mid.copy(lower.position).applyMatrix4(upper.matrix);
+    this.end.copy(wrist.position).applyMatrix4(lower.matrix).applyMatrix4(upper.matrix);
+    this.tip.multiplyQuaternions(upper.quaternion, lower.quaternion).multiply(wrist.quaternion);
+    this.triangle(goal, false, elbow.sub(a));
+    upper.quaternion.premultiply(align(this.q, b.sub(a), this.pole));
+    const direction = this.axis.sub(a).sub(this.pole).applyQuaternion(this.parent.copy(upper.quaternion).invert());
+    lower.quaternion.premultiply(
+      align(this.q, this.delta.copy(wrist.position).applyQuaternion(lower.quaternion), direction),
+    );
+    wrist.quaternion
+      .copy(this.parent.multiplyQuaternions(upper.quaternion, lower.quaternion).invert())
+      .multiply(this.tip);
+    upper.updateMatrixWorld(true);
   }
   // UpperBlend already saved the entire subtree. Do not push a second
   // copy onto the four-limb restore stack when fitting its blended wrists.
@@ -387,7 +415,7 @@ export class Contacts {
         const grip = this.grip.setFromMatrixPosition(contact.matrixWorld);
         const target = this.target;
         if (ledge) {
-          target.set(sign * 0.28, this.lip - v.pos.y - 0.065, BODY_SIZE[v.kind].radius - 0.055);
+          target.set(sign * 0.28, this.lip - v.pos.y - 0.065, bodyRadius(v) - 0.055);
           target.lerp(grip, mantle ? smoothstep(0.38, 0.55, v.animProgress) : 0);
         } else {
           const leftStance = this.side ? this.dir.x > 0 : this.dir.y < 0;

@@ -6,14 +6,15 @@ import type { Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { makeTestLevel } from '../../core/testLevel';
 import { fireField } from './fire';
-import { leadPoint, pickThrowTarget, throwAim } from './targeting';
+import { leadPoint, isThrowEligible, pickThrowTarget, throwAim } from './targeting';
+import type { Actor } from '../../core/contract';
 import { StubPlayer, TrainingDummy } from './testing/stubs';
 import { COMBAT, FIRE, PLAYER } from './tuning';
 
 const AT = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
 
-function world() {
-  const sim = new Sim(makeTestLevel());
+function world(level = makeTestLevel()) {
+  const sim = new Sim(level);
   const log: [keyof GameEvents, unknown][] = [];
   sim.events.onAny((t, p) => log.push([t, p]));
   const ctx = (): SimContext => sim.context(emptyInput(), FIXED_DT);
@@ -30,6 +31,30 @@ function world() {
 }
 
 describe('fire field (shared/fire.ts)', () => {
+  it('wallBlocks (optional, default off): a patch never burns THROUGH a wall; off, it burns as before; a body on its own side burns either way', () => {
+    const lvl = makeTestLevel();
+    lvl.solids.push({ box: { min: AT(-16.3, 3, 0), max: AT(-16.1, 7, 3) }, material: 'stone', tag: 'test wall' } as (typeof lvl.solids)[number]);
+    const rows: string[] = [];
+    for (const [wallBlocks, side] of [[false, 'far'], [true, 'far'], [true, 'near']] as const) {
+      const w = world(lvl);
+      const p = new StubPlayer({ spawn: side === 'far' ? AT(-16.9, 5) : AT(-15.6, 5) });
+      w.sim.add(p);
+      w.run(0.3);
+      w.fire.ignite(w.ctx(), { ownerId: 900, faction: 'enemy', pos: AT(-15, 5), radius: 2.2, duration: 6, hitKind: 'enemyFire', ...(wallBlocks ? { wallBlocks } : {}) });
+      const burnsNow = w.fire.burns(w.ctx(), { ...p.pos }, 'player');
+      w.run(3);
+      rows.push(`${wallBlocks ? 'wallBlocks' : 'default'} / ${side} side: burns() ${burnsNow}, hp ${p.hp()}`);
+      if (wallBlocks && side === 'far') {
+        expect(burnsNow).toBe(false);
+        expect(p.hp()).toBe(PLAYER.maxHp);
+      } else {
+        expect(burnsNow).toBe(true);
+        expect(p.hp()).toBeLessThan(PLAYER.maxHp);
+      }
+    }
+    console.log(`[fire] ${rows.join(' · ')}`);
+  });
+
   it('one registry per Sim; a patch lives exactly its duration and brackets it with fireZone / fireZoneEnd', () => {
     const w = world();
     expect(fireField(w.sim.physics)).toBe(w.fire);
@@ -163,30 +188,151 @@ describe('auto-target for throws (targeting.ts)', () => {
     aw = 'searching';
     expect(pickThrowTarget(w.ctx(), p, origin, at(0))?.id).toBe(60);
   });
-  it('picks the nearest hostile in the forward cone, prefers the screen centre, never one behind, and is sticky', () => {
+  it('AIM first: the enemy on the aim ray beats a nearer one outside the cone; an empty cone falls back to the NEAREST on screen; never one behind; sticky inside a tier', () => {
     const w = world();
     const p = new StubPlayer({ spawn: AT(-15, 0) });
-    const near = new TrainingDummy({ id: 50, pos: AT(-15, 8) }); // dead ahead, 8 m
-    const side = new TrainingDummy({ id: 51, pos: AT(-9.5, 5) }); // ≈ 48° off, 7.4 m: nearer but off-centre
+    const far = new TrainingDummy({ id: 50, pos: AT(-15, 14) }); // dead ahead, 14 m
+    const side = new TrainingDummy({ id: 51, pos: AT(-10, 5) }); // 45° right, 7.1 m: nearer, but off the aim
     const behind = new TrainingDummy({ id: 52, pos: AT(-15, -3) });
-    const far = new TrainingDummy({ id: 53, pos: AT(-15, COMBAT.throwAutoRange + 4) });
-    for (const a of [p, near, side, behind, far]) w.sim.add(a);
+    const out = new TrainingDummy({ id: 53, pos: AT(-15, COMBAT.throwAutoRange + 4) });
+    for (const a of [p, far, side, behind, out]) w.sim.add(a);
     w.run(0.3);
     const origin = p.motor.center();
-    expect(pickThrowTarget(w.ctx(), p, origin, view(0))?.id).toBe(50); // centre beats slightly-nearer-but-off-axis
-    expect(pickThrowTarget(w.ctx(), p, origin, view(Math.PI))?.id).toBe(52); // facing back: only the one behind
-    expect(pickThrowTarget(w.ctx(), p, origin, view(Math.PI / 2))?.id).toBe(51);
-    // sticky: looking 30° toward `side`, `side` now scores a little better — the previous pick holds…
-    const yaw = (30 * Math.PI) / 180;
-    expect(pickThrowTarget(w.ctx(), p, origin, view(yaw), near)?.id).toBe(50);
-    // …until the rival is clearly better (looking straight at it)
-    expect(pickThrowTarget(w.ctx(), p, origin, view((48 * Math.PI) / 180), near)?.id).toBe(51);
-    // nobody eligible → null → throwAim falls back to the aim ray
-    near.pos = AT(-15, 60);
+    const at = (deg: number) => ({ cameraPos: origin, aimDir: { x: Math.sin((deg * Math.PI) / 180), y: 0, z: Math.cos((deg * Math.PI) / 180) } });
+    const pick = (deg: number, prev: Actor | null = null, range?: number) => pickThrowTarget(w.ctx(), p, origin, at(deg), prev, range)?.id ?? null;
+    // tier 1: aimed at the far one — it beats the nearer enemy that is outside the aim cone, with or without a previous pick
+    expect(pick(0)).toBe(50);
+    expect(pick(0, side)).toBe(50); // a new AIM candidate replaces a NEAREST pick at once
+    expect(pick(45)).toBe(51);
+    // a margin of error: a few degrees off still locks (9° + 1.2 m at 14 m ≈ 13.9°), well off does not
+    expect(pick(10)).toBe(50);
+    // tier 2: looking between them (22°) nobody is in the aim cone → the NEAREST valid enemy on screen
+    expect(pick(22)).toBe(51);
+    // never one behind the camera; facing back it is the only one
+    expect(pick(180)).toBe(52);
+    expect(pick(22, behind)).toBe(51);
+    // range: the one past throwAutoRange only counts for a weapon that reaches it (Fire passes its own range)
+    far.pos = AT(-15, 60);
+    expect(pick(0)).toBe(51);
+    expect(pick(0, null, COMBAT.throwAutoRange + 6)).toBe(53);
+    // sticky inside tier 2: a rival only slightly nearer does not take the pick; a clearly nearer one does
+    far.pos = AT(-15, 8.5);
+    expect(pick(22)).toBe(51);
+    expect(pick(22, far)).toBe(50);
+    side.pos = AT(-12, 4); // 5 m: below 0.75 × 8.5
+    expect(pick(22, far)).toBe(51);
+    // nobody valid → null → throwAim falls back to the aim ray
+    far.pos = AT(-15, 60);
     side.pos = AT(40, 5);
-    expect(pickThrowTarget(w.ctx(), p, origin, view(0))).toBeNull();
-    const d = throwAim(w.ctx(), origin, view(0), null, null);
+    expect(pick(0)).toBeNull();
+    const d = throwAim(w.ctx(), origin, at(0), null, null);
     expect(d.z).toBeGreaterThan(0.9);
+  });
+
+  it('AIM is strictly angle-first, the range has no float edge, and NEAREST only counts enemies the camera frames', () => {
+    const w = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const a = new TrainingDummy({ id: 50, pos: AT(-15, 19) });
+    const b = new TrainingDummy({ id: 51, pos: AT(-15, 5) });
+    for (const x of [p, a, b]) w.sim.add(x);
+    w.run(0.3);
+    const origin = p.motor.center();
+    a.pos.y = b.pos.y = p.pos.y;
+    // b is 10° off the ray at 5 m, a 2° off it at 19 m (neither stands in the other's line): the angle decides, not the distance
+    b.pos.x = -15 - 5 * Math.tan((10 * Math.PI) / 180);
+    a.pos.x = -15 + 19 * Math.tan((2 * Math.PI) / 180);
+    const ahead = { cameraPos: origin, aimDir: { x: 0, y: 0, z: 1 } };
+    expect(pickThrowTarget(w.ctx(), p, origin, ahead)?.id).toBe(50);
+    a.pos.x = -15;
+    // a target at exactly the range, a few degrees off: in (no floating-point edge)
+    b.pos = AT(40, 5, p.pos.y);
+    const deg3 = (3 * Math.PI) / 180;
+    const chestUp = a.bounds().min.y + (a.bounds().max.y - a.bounds().min.y) * 0.6 - origin.y;
+    const flat = Math.sqrt(COMBAT.throwAutoRange ** 2 - chestUp ** 2);
+    a.pos = { x: origin.x + flat * Math.sin(deg3), y: p.pos.y, z: origin.z + flat * Math.cos(deg3) };
+    expect(pickThrowTarget(w.ctx(), p, origin, ahead)?.id).toBe(50);
+    // an over-the-shoulder camera: the nearer enemy is 54° off the camera's centre (the HUD could not mark it), the
+    // farther one is framed — NEAREST takes the framed one
+    p.pos.x = -20;
+    p.pos.z = 0;
+    const o2 = p.motor.center();
+    a.pos = AT(-12.81, 3.51, p.pos.y);
+    b.pos = AT(-24.09, 8.02, p.pos.y);
+    const shoulder = { cameraPos: { x: -20.45, y: o2.y + 0.4, z: -2 }, aimDir: { x: 0, y: 0, z: 1 } };
+    expect(pickThrowTarget(w.ctx(), p, o2, shoulder)?.id).toBe(51);
+    // steep pitch: an enemy ahead of the player but far above the frame is not NEAREST-eligible
+    const down = { cameraPos: { x: -20, y: o2.y + 6, z: -1 }, aimDir: { x: 0, y: -0.94, z: 0.342 } }; // looking 70° down
+    b.pos = AT(40, 5, p.pos.y);
+    a.pos = AT(-20, 14, p.pos.y);
+    expect(pickThrowTarget(w.ctx(), p, o2, down)).toBeNull();
+  });
+
+  it('the pick is the AIM, not the first contact (combat previews the trajectories); ON SCREEN follows the real projection when the view gives it, in both tiers', () => {
+    const w = world();
+    const p = new StubPlayer({ spawn: AT(-20, 0) });
+    const back = new TrainingDummy({ id: 50, pos: AT(-20, 12) }); // dead ahead, 12 m
+    const front = new TrainingDummy({ id: 51, pos: AT(-19.4, 6) }); // 0.6 m off the line at 6 m
+    for (const a of [p, back, front]) w.sim.add(a);
+    w.run(0.3);
+    p.pos.x = -20;
+    p.pos.z = 0;
+    back.pos.y = front.pos.y = p.pos.y;
+    const origin = p.motor.center();
+    const ahead = { cameraPos: origin, aimDir: { x: 0, y: 0, z: 1 } };
+    // the one on the crosshair is the pick; whether a fat bolt would clip the nearer body is the caller's preview to say
+    expect(pickThrowTarget(w.ctx(), p, origin, ahead)?.id).toBe(50);
+    // isThrowEligible: a candidate in either tier, sight line not required; never an oblivious enemy off the crosshair,
+    // never anyone off screen or out of range
+    expect(isThrowEligible(w.ctx(), p, origin, ahead, back)).toBe(true);
+    expect(isThrowEligible(w.ctx(), p, origin, ahead, front)).toBe(true);
+    expect(isThrowEligible(w.ctx(), p, origin, ahead, p)).toBe(false);
+    front.pos = AT(-19.6, 1.1, p.pos.y); // beside the player, ≈ 20° off the aim ray
+    const unaware = new TrainingDummy({ id: 52, pos: AT(-19.6, 1.1), awareness: 'unaware' });
+    w.sim.add(unaware);
+    unaware.pos.y = p.pos.y;
+    expect(isThrowEligible(w.ctx(), p, origin, ahead, front)).toBe(true); // alert: in the cone at that distance, or tier 2
+    expect(isThrowEligible(w.ctx(), p, origin, ahead, unaware)).toBe(false); // has not noticed him and is off the crosshair
+    expect(isThrowEligible(w.ctx(), p, origin, { cameraPos: origin, aimDir: { x: 0, y: 0, z: -1 } }, back)).toBe(false); // behind the camera
+    expect(isThrowEligible(w.ctx(), p, origin, ahead, back, 10)).toBe(false); // out of range
+    unaware.pos = AT(60, 60, p.pos.y);
+    front.pos = AT(-19.4, 6, p.pos.y);
+    // ON SCREEN by the real projection: the same layout at three window shapes (camera 3 m behind, looking +Z, 60° FOV)
+    const cam = { x: -20, y: origin.y + 0.4, z: -3 };
+    const view = (aspect: number) => ({ cameraPos: cam, aimDir: { x: 0, y: 0, z: 1 }, fovY: Math.PI / 3, aspect });
+    back.pos = AT(40, 5, p.pos.y);
+    front.pos = AT(-13.48, 3.3, p.pos.y); // 46° off the camera's centre: outside a 4:3 window (42.7°), inside 16:9 (50.9°)
+    expect(pickThrowTarget(w.ctx(), p, origin, view(4 / 3))).toBeNull();
+    expect(pickThrowTarget(w.ctx(), p, origin, view(16 / 9))?.id).toBe(51);
+    front.pos = AT(-9.27, 6, p.pos.y); // 50° off: inside 16:9 and 21:9 (58.3°), outside 4:3
+    expect(pickThrowTarget(w.ctx(), p, origin, view(21 / 9))?.id).toBe(51);
+    expect(pickThrowTarget(w.ctx(), p, origin, view(4 / 3))).toBeNull();
+    // with no projection on the view: the 16:9 constants
+    expect(pickThrowTarget(w.ctx(), p, origin, { cameraPos: cam, aimDir: { x: 0, y: 0, z: 1 } })?.id).toBe(51);
+    // the AIM tier is gated too: a PORTRAIT window (9:16) cuts off a target 22° off-centre that the aim cone would take
+    front.pos = AT(-20 + 3 * Math.tan((22 * Math.PI) / 180), 0, p.pos.y); // 3 m in front of the camera, 22° to the side: inside the aim cone at that distance (25°)
+    const fwd = { x: 0, y: 0, z: 1 };
+    const wide = { cameraPos: cam, aimDir: fwd, fovY: Math.PI / 3, aspect: 16 / 9 };
+    const portrait = { cameraPos: cam, aimDir: fwd, fovY: Math.PI / 3, aspect: 9 / 16 }; // horizontal bound 21.3°
+    expect(pickThrowTarget(w.ctx(), p, origin, wide)?.id).toBe(51);
+    expect(pickThrowTarget(w.ctx(), p, origin, portrait)).toBeNull();
+  });
+
+  it('an enemy behind a wall is skipped, in both tiers', () => {
+    const w = world();
+    const p = new StubPlayer({ spawn: AT(-15, 0) });
+    const hidden = new TrainingDummy({ id: 50, pos: AT(-47, 74) }); // beyond the shaft wall (x −45…−44)
+    const open = new TrainingDummy({ id: 51, pos: AT(-42.5, 84) });
+    for (const a of [p, hidden, open]) w.sim.add(a);
+    w.run(0.3);
+    p.pos.x = -42.5;
+    p.pos.z = 74;
+    hidden.pos.y = open.pos.y = p.pos.y;
+    const origin = p.motor.center();
+    const west = { cameraPos: origin, aimDir: { x: -1, y: 0, z: 0 } };
+    expect(w.sim.physics.lineOfSight(origin, { x: -47, y: origin.y, z: 74 })).toBe(false);
+    expect(pickThrowTarget(w.ctx(), p, origin, west)).toBeNull(); // aimed straight at him through the wall; `open` is 90° off: outside the screen cone
+    const north = { cameraPos: origin, aimDir: { x: -0.7, y: 0, z: 0.714 } }; // 44° west of north: both on screen (the hidden one 46° off, nearer; the open one 44° off)
+    expect(pickThrowTarget(w.ctx(), p, origin, north)?.id).toBe(51);
   });
 
   it('leads a moving target (capped) and a lock-on target overrides the auto-target', () => {
