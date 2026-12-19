@@ -1,5 +1,6 @@
 import * as T from 'three';
-import { BODY_SIZE, type CharacterView } from '../../core/contract';
+import type { CharacterView } from '../../core/contract';
+import { bodyRadius } from './dimensions';
 import { clamp, smoothstep } from '../../core/math';
 import { align } from './align';
 import { CombatSteps } from './steps';
@@ -387,7 +388,7 @@ export class Contacts {
         const grip = this.grip.setFromMatrixPosition(contact.matrixWorld);
         const target = this.target;
         if (ledge) {
-          target.set(sign * 0.28, this.lip - v.pos.y - 0.065, BODY_SIZE[v.kind].radius - 0.055);
+          target.set(sign * 0.28, this.lip - v.pos.y - 0.065, bodyRadius(v) - 0.055);
           target.lerp(grip, mantle ? smoothstep(0.38, 0.55, v.animProgress) : 0);
         } else {
           const leftStance = this.side ? this.dir.x > 0 : this.dir.y < 0;

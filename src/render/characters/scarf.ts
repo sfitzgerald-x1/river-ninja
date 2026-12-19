@@ -2,6 +2,7 @@ import * as T from 'three';
 import { BODY_SIZE, type CharacterView } from '../../core/contract';
 import { angleDiff, clamp, damp, smoothstep } from '../../core/math';
 import { common, peel, type Washes } from './paint';
+import { bodyRadius, masterScale } from './dimensions';
 
 const count = 27;
 const ribbonCount = 2 * count - 1;
@@ -87,7 +88,7 @@ export class Scarf {
             float spread=smoothstep(0.,.24,uv.x)*(1.-.78*smoothstep(.58,1.,uv.x));
             // Vertical sections keep the two hems ordered even in tight
             // bends; a rotating ribbon normal folds the gold seam over itself.
-            mvPosition.xyz+=viewMatrix[1].xyz*(uv.y*(.22+.345*spread)-.207-.16*spread)*presence;
+            mvPosition.xyz+=viewMatrix[1].xyz*(uv.y*(.22+.345*spread)-.207-.16*spread)*presence*(width/.148);
           #else
             mvPosition.xyz+=normal*uv.y*width*taper;
           #endif
@@ -146,11 +147,10 @@ export class Scarf {
   }
   // The boss can bow below head height on impact. Ramp the cloth up from
   // the collar, leaving room for the camera-facing strip before body contact.
-  private liftTail(p: T.Vector3, v: CharacterView, halfWidth: number) {
+  private liftTail(p: T.Vector3, v: CharacterView, halfWidth: number, reach: number) {
     const dx = p.x - v.pos.x,
       dz = p.z - v.pos.z;
     const radius = Math.sqrt(dx * dx + dz * dz);
-    const reach = BODY_SIZE.shogun.radius - halfWidth;
     const head = v.pos.y + BODY_SIZE.player.height + halfWidth;
     const collar = Math.min(head - 0.12, this.points[0].y);
     const rise = smoothstep(0, reach, radius);
@@ -175,10 +175,13 @@ export class Scarf {
   ) {
     // Cloth lags turns, but the back of the armour follows the actor.
     this.capeBack = undefined;
+    const size = masterScale(v);
     if (this.cape && v.boss === 'shogun') {
+      this.mesh.material.uniforms.width.value = 0.148 * size;
       this.capeFront.set(Math.sin(yaw), 0, Math.cos(yaw));
       // The airborne wrist trails the shoulder before the spawn salute.
-      this.capeBack = this.delta.subVectors(v.pos, neck).dot(this.capeFront) - (v.anim === 'fall' ? 0.35 : 0.204);
+      this.capeBack =
+        this.delta.subVectors(v.pos, neck).dot(this.capeFront) - (v.anim === 'fall' ? 0.35 : 0.204) * size;
       this.slipstream = damp(this.slipstream, v.anim === 'rush' ? 1 : 0, v.anim === 'rush' ? 28 : 6, dt);
     }
     yaw += this.turnLag;
@@ -187,15 +190,15 @@ export class Scarf {
     const len =
       v.boss === 'dragonEmpress'
         ? 3.34
-        : v.kind === 'shogun'
-          ? v.boss
-            ? 2.53
-            : 2.96
-          : v.kind === 'player'
-            ? 3.04
-            : v.ninjaClass === 'phantom'
-              ? 3.37
-              : 2.53;
+        : v.boss
+          ? 2.53 * size
+          : v.kind === 'shogun'
+            ? 2.96
+            : v.kind === 'player'
+              ? 3.04
+              : v.ninjaClass === 'phantom'
+                ? 3.37
+                : 2.53;
     this.spacing = len / (count - 1);
     const speed = Math.sqrt(v.vel.x * v.vel.x + v.vel.z * v.vel.z);
     const settle = floor
@@ -213,6 +216,7 @@ export class Scarf {
     // playable side of the contact plane. The spline uses convex weights.
     const clearPlayer = v.kind === 'shogun' && v.grounded && !this.cape;
     const halfWidth = this.mesh.material.uniforms.width.value;
+    const tailReach = clearPlayer ? bodyRadius(v) - halfWidth : 0;
     const reset = this.fresh || pts[0].distanceToSquared(neck) > 3.24;
     const step = clamp(dt, 0, 0.067);
     // Park the actual settled ribbon, not a canned pose. Keep its local
@@ -228,7 +232,7 @@ export class Scarf {
     // the trailing cloth clears it; never drag the plane along with the jump.
     if (n) {
       this.wall.copy(n);
-      this.wallPlane = n.x * v.pos.x + n.z * v.pos.z - BODY_SIZE[v.kind].radius + halfWidth;
+      this.wallPlane = n.x * v.pos.x + n.z * v.pos.z - bodyRadius(v) + halfWidth;
       this.wallHold = player ? 1 : 0;
       this.wallY = neck.y;
       this.wallAlong = neck.z * n.x - neck.x * n.z;
@@ -281,7 +285,7 @@ export class Scarf {
             : neck.y - 0.31 * f + breeze * 0.14 * Math.sin(f * 8),
           neck.z - fw.z * trail + right.z * side,
         );
-        if (clearPlayer && i > 0) pts[i].y += this.liftTail(pts[i], v, halfWidth);
+        if (clearPlayer && i > 0) pts[i].y += this.liftTail(pts[i], v, halfWidth, tailReach);
         prev[i].copy(pts[i]);
       }
       this.fresh = false;
@@ -339,7 +343,7 @@ export class Scarf {
         );
         if (this.cape) {
           const snap = v.anim === 'rush' ? 1 : wind * 0.67;
-          const side = f * (-2.11 + snap * 1.55 + 0.09 * Math.sin(wave));
+          const side = size * f * (-2.11 + snap * 1.55 + 0.09 * Math.sin(wave));
           const length = len * f * (0.58 + snap * 0.41);
           this.goal.set(
             pts[0].x + (dx * length) / d + right.x * side,
@@ -372,10 +376,10 @@ export class Scarf {
         p.add(this.delta).lerp(this.goal, (56 + 92 * wind + 380 * stream) * h * h);
         if (surface === null) p.y -= h * h * (8 + f * 30 * (1 - wind));
       }
-      this.relax(v, surface, floor, clearPlayer);
+      this.relax(v, surface, floor, tailReach);
     }
     this.mesh.position.copy(neck);
-    this.writeSpline();
+    this.writeSpline(size !== 1);
   }
   private park(neck: T.Vector3) {
     this.delta.subVectors(neck, this.points[0]);
@@ -384,7 +388,7 @@ export class Scarf {
   }
   // Keep the hot constraint loop separate from wind and spline work so V8
   // can inline the vector operations without boxing their numeric results.
-  private relax(v: CharacterView, surface: number | null, floor: T.Plane | undefined, clearPlayer: boolean) {
+  private relax(v: CharacterView, surface: number | null, floor: T.Plane | undefined, tailReach: number) {
     const pts = this.points,
       prev = this.old,
       n = this.wallHold > 0 ? this.wall : v.wallNormal;
@@ -419,13 +423,13 @@ export class Scarf {
             prev[i].addScaledVector(n, Math.max(0, limit - prev[i].dot(n)));
           }
         }
-        if (clearPlayer) {
-          b.y += this.liftTail(b, v, halfWidth);
-          if (pass === 4) prev[i].y += this.liftTail(prev[i], v, halfWidth);
+        if (tailReach > 0) {
+          b.y += this.liftTail(b, v, halfWidth, tailReach);
+          if (pass === 4) prev[i].y += this.liftTail(prev[i], v, halfWidth, tailReach);
         }
       }
   }
-  private writeSpline() {
+  private writeSpline(scaledMaster: boolean) {
     const pts = this.points;
     const { position, along } = this.mesh.geometry.attributes;
     const columns = position.count / ribbonCount;
@@ -449,7 +453,10 @@ export class Scarf {
         // Span the back of both shoulders before joining the wind chain.
         const u = i / (ribbonCount - 1);
         const pinned = 1 - smoothstep(0, 0.34, u);
-        p.addScaledVector(this.right, pinned * (0.392 - 0.96 * u)).addScaledVector(this.fw, -0.108 * pinned);
+        // Let the wind turn the free end, not the clasp. A hard bank can
+        // otherwise open a paper gap between the mantle and shoulder.
+        const span = scaledMaster ? 0.247 : 0.392;
+        p.addScaledVector(this.right, pinned * (span - 0.96 * u)).addScaledVector(this.fw, -0.108 * pinned);
         p.y -= 0.037 * pinned;
         // Braking a rush can send the free end past the hilt. Keep each
         // vertical section behind the cuirass, with room for the folds to
