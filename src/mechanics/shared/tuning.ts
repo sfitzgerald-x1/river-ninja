@@ -730,7 +730,7 @@ export const ABILITY = {
     // charge now" · (17:28) "lets limit to two phases in the air for each jump". So: the directional step is FREE — unlimited
     // on the ground, `airSteps` per airborne period; ONE charge, spent only by the invisibility (which ends on an
     // attack or on taking damage: "Attacking or taking damage ends it").
-    recharge: 10, // s after the END of an invisibility the charge is full again (one cycle: up to 15 + 10 s)
+    recharge: 10, // s after the END of an invisibility the charge is full again (one cycle: up to 10 + 10 s)
     stickDeadzone: 0.3, // stick beyond this → directional phase; inside it → still phase
     // --- directional: an instant ink-swipe teleport, FREE ---
     stepCost: 0,
@@ -746,7 +746,9 @@ export const ABILITY = {
     // never through solids or closed gates (clear chest line), never into a body, deep water or a kill volume
     // --- still: invisible and undetectable, the whole charge ---
     stillCost: 1,
-    invisible: 15, // s at most; ends on ANY attack (swipe, charge release, throw, fire, drop, sprint / slide attack,
+    // USER (launch day, 17:08): "phase invisibility should only last 10 seconds, its a bit overpowered at 15s". Was 15
+    // (his first number, quoted above). The recharge stays 10.
+    invisible: 10, // s at most; ends on ANY attack (swipe, charge release, throw, fire, drop, sprint / slide attack,
     // assassination), on taking damage (area attacks and fire can still hit him) or on a hazard. Moving, jumping,
     // parkour, dodging and Berserk do NOT end it. While invisible: never seen, noise 0, untargetable, passes
     // through bodies; `presence` 0.25 (a ghost to the player's own eyes).
