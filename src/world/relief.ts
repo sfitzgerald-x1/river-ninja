@@ -5187,15 +5187,24 @@ export function sealGaps(level: Level, layout: AscentLayout, info: ReliefInfo): 
   const out: { arena: string; from: [number, number]; to: [number, number]; under?: number }[] = [];
   const R = 0.35;
   const st = 0.25;
-  // THE UNDERSIDE (the structures coder's journey A3): every BUILT seal (`Fort.seal`) reaches its ground — no point of the
+  // THE UNDERSIDE (the structures coder's journey A3): every BUILT seal (`Fort.seal`) and ward (`Fort.wards`) reaches its ground — no point of the
   // ground under it lies more than 0.5 m below its base, or a body slides under its edge
+  // (and every WARD slab: the lead a8a714e5 / af554602 — the underside rule for every seal and ward on every layout)
+  // (what stands under a slab fills its underside: the ground, any solid, a fort's shut gate — a ward over a doorway
+  // sits on its gatehouse and gate)
+  const fills: Box3[] = [...level.solids.map((so) => so.box), ...level.forts.flatMap((f) => (f.gate ? [f.gate] : []))];
   for (const f of level.forts)
-    for (const sb of f.seal ?? []) {
+    for (const sb of [...(f.seal ?? []), ...(f.wards ?? [])]) {
+      const under = fills.filter((b) => b !== sb && b.max.x > sb.min.x && b.min.x < sb.max.x && b.max.z > sb.min.z && b.min.z < sb.max.z && b.max.y <= sb.min.y + 0.05);
       let worst = 0;
       let at: [number, number] = [sb.min.x, sb.min.z];
       for (let x = sb.min.x; x <= sb.max.x + 1e-9; x += 0.25)
         for (let z = sb.min.z; z <= sb.max.z + 1e-9; z += 0.25) {
-          const gap = sb.min.y - hf.height(x, z);
+          let base = hf.height(x, z);
+          for (const b of under) if (x >= b.min.x && x <= b.max.x && z >= b.min.z && z <= b.max.z) base = Math.max(base, b.max.y);
+          const gap = sb.min.y - base;
+          // (only over walkable ground — a slab over a cliff face is no doorway: nobody walks under it)
+          if (base === hf.height(x, z) && hf.slopeDeg(x, z) > MAX_WALK_SLOPE_DEG) continue;
           if (gap > worst) {
             worst = gap;
             at = [+x.toFixed(2), +z.toFixed(2)];
