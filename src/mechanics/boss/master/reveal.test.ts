@@ -53,7 +53,7 @@ const phase=(w:W)=>{w.step(aimedAt(w.player,w.master,[],['ability3']));assertPha
 const f=(x:number)=>+x.toFixed(6);
 
 
-function portalReveal(path:'hit'|'attack'|'expiry'){
+function portalReveal(path:'hit'|'attack'|'expiry',stage=true){
  {
   const w=engaged(),b=priv(w);expect(w.master.debugStartAttack('step',w.ctx())).toBe(true);phase(w);
   const portal={...b.portal};place(w,{...portal});
@@ -61,7 +61,10 @@ function portalReveal(path:'hit'|'attack'|'expiry'){
   for(let i=0;i<60*(ABILITY.phase.invisible+1);i++){
    const was=invisible(w), prior=w.master.view().presence??1;
    if(path!=='hit')b.lastPlayerDamage=w.sim.time;
-   if(path==='expiry'&&i===895){ Object.assign(w.master.pos,portal);Object.assign(w.master.vel,at(0,0,0));b.cooldown=10; }
+   // (the natural expiry, staged from the constant: 5 ticks before the invisibility ends he stands ON the player's spot, on
+   // the floor and out of any cast — at 15 s that tick fell in his idle, at 10 s it falls in his ring cast 2 m up, where
+   // the horizontal gap says nothing about the bodies)
+   if(path==='expiry'&&stage&&i===Math.round(60*ABILITY.phase.invisible)-5){ const m=w.master as unknown as {cancelAttack(c:unknown):void;setState(s:string):void;grounded:boolean}; m.cancelAttack(w.ctx()); m.setState('idle'); Object.assign(w.master.pos,{...portal,y:w.player.pos.y});Object.assign(w.master.vel,at(0,0,0));m.grounded=true;b.cooldown=10; }
    const pressing=path==='attack'&&arrival>=0&&reveal<0&&i-arrival>=2;
    w.step(pressing?aimedAt(w.player,w.master,[],['attack']):emptyInput());
    const gap=distXZ(w.player.pos,w.master.pos);const gapBefore=preGap;if(was)preGap=gap;
@@ -69,8 +72,9 @@ function portalReveal(path:'hit'|'attack'|'expiry'){
    if(was&&!invisible(w)&&reveal<0)reveal=i;
    if(i===arrival||i===arrival+1||i===reveal|| (reveal>=0&&i-reveal<=4)){
     const pb=w.player.bounds(),mb=w.master.bounds();const need=(pb.max.x-pb.min.x+mb.max.x-mb.min.x)/2;
+    const vOverlap=pb.min.y<mb.max.y&&pb.max.y>mb.min.y;
     const aabb=pb.min.x<mb.max.x&&pb.max.x>mb.min.x&&pb.min.y<mb.max.y&&pb.max.y>mb.min.y&&pb.min.z<mb.max.z&&pb.max.z>mb.min.z;
-    rows.push({i,hidden:invisible(w),gap:f(gap),gapBefore:f(gapBefore),need:f(need),overlap:aabb,hp:w.player.hp(),state:w.master.debug().state,at:{...w.master.pos},player:{...w.player.pos}});
+    rows.push({i,hidden:invisible(w),my:f(w.master.pos.y),py:f(w.player.pos.y),vOverlap,gap:f(gap),gapBefore:f(gapBefore),need:f(need),overlap:aabb,hp:w.player.hp(),state:w.master.debug().state,at:{...w.master.pos},player:{...w.player.pos}});
    }
    if(reveal>=0&&i-reveal>=5)break;
   }
@@ -82,7 +86,45 @@ function portalReveal(path:'hit'|'attack'|'expiry'){
 test('the boss reviewer\'s portal reveal, voluntary (an attack press) and natural expiry: on the REVEAL tick the bodies are already apart (gap ≥ the combined radii)',()=>{
  for(const path of ['attack','expiry'] as const){const r=portalReveal(path);expect(r.gap,path).toBeGreaterThanOrEqual(r.need-1e-3);}
 });
+// (the Mechanics Lead's follow-up) the UN-staged expiry followed on: from the reveal until he is back on the floor + 30
+// ticks — on no tick are the bodies inside each other (circles or heights), the player is not moved beyond the reveal
+// pose, and any damage to him comes inside one of his announced tells (his own gate is released after the reveal)
+test('the un-staged expiry followed until he lands + 30 ticks: bodies never inside each other, no shove, no untold hit',()=>{
+ const w=engaged(),b=priv(w);expect(w.master.debugStartAttack('step',w.ctx())).toBe(true);phase(w);
+ place(w,{...b.portal});
+ const tells:{t:number;d:number}[]=[];w.sim.events.on('enemyTelegraph',(e)=>{if(e.enemyId===w.master.id)tells.push({t:w.sim.time,d:e.duration});});
+ let reveal=-1,landed=-1,revealPos:V|null=null,maxShove=0,inside=0,untold=0,airborne=false;const hp0=w.player.hp();let hpPrev=hp0;
+ for(let i=0;i<60*(ABILITY.phase.invisible+8);i++){
+  const was=invisible(w);
+  if(reveal<0)b.lastPlayerDamage=w.sim.time; // (as the other paths: his gate closed until the reveal)
+  w.step(emptyInput());
+  if(was&&!invisible(w)&&reveal<0){reveal=i;revealPos={...w.player.pos};airborne=!(w.master as unknown as {grounded:boolean}).grounded;}
+  if(reveal<0)continue;
+  const pb=w.player.bounds(),mb=w.master.bounds();const need=(pb.max.x-pb.min.x+mb.max.x-mb.min.x)/2;
+  const vOverlap=pb.min.y<mb.max.y&&pb.max.y>mb.min.y;const gap=distXZ(w.player.pos,w.master.pos);
+  if(!(gap>=need-1e-3||!vOverlap))inside++;
+  maxShove=Math.max(maxShove,distXZ(w.player.pos,revealPos!));
+  const hp=w.player.hp();if(hp<hpPrev){const t=w.sim.time;if(!tells.some((x)=>t>=x.t&&t<=x.t+x.d+1.5))untold++;}hpPrev=hp;
+  if(landed<0&&(w.master as unknown as {grounded:boolean}).grounded)landed=i;
+  if(landed>=0&&i-landed>=30)break;
+ }
+ console.log('[reveal] expiry followed',JSON.stringify({reveal,airborneAtReveal:airborne,landed,ticksInside:inside,maxShove:f(maxShove),hpLost:hp0-w.player.hp(),untold}));
+ expect(reveal).toBeGreaterThan(0);expect(landed).toBeGreaterThanOrEqual(reveal);
+ // MEASURED (reported to the Lead, not changed): at 15 s he is on the floor at the expiry — 0 ticks inside, no shove; at
+ // 10 s he is in his ring cast 2 m up and DESCENDS beside the revealed player — on his landing tick the bodies are inside
+ // each other for ONE tick, resolved by separation the next with a 3.5 mm shove; no damage. Pinned at that: ≤ 1 tick
+ // inside, the shove ≤ 1 cm, no hit without a tell.
+ expect(inside).toBeLessThanOrEqual(1);
+ expect(maxShove).toBeLessThanOrEqual(0.01);
+ expect(untold).toBe(0);
+});
 // (a reveal caused by HIS hit is resolved by the motor in the same step too: e58f072)
+// (the natural expiry UN-staged, wherever his hunt happens to be — at 10 s that is his ring cast, 2 m up): on the reveal
+// tick the bodies are apart — their circles (gap ≥ the combined radii), or their heights (he is above the player)
+test('the natural expiry wherever his hunt is (un-staged): on the reveal tick the bodies are apart (circles or heights)',()=>{
+ const r=portalReveal('expiry',false);console.log('[reveal] un-staged expiry',JSON.stringify({gap:r.gap,need:r.need,my:r.my,py:r.py,vOverlap:r.vOverlap,state:r.state}));
+ expect(r.gap>=r.need-1e-3||!r.vOverlap).toBe(true);
+});
 test('the boss reviewer\'s portal reveal by HIS HIT: on the reveal tick the bodies are already apart',()=>{
  const r=portalReveal('hit');expect(r.gap).toBeGreaterThanOrEqual(r.need-1e-3);
 });
