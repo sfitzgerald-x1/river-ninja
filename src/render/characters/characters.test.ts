@@ -5552,6 +5552,124 @@ describe('3D character renderer', () => {
     fur.geometry.dispose();
     r.dispose();
   });
+  it('samples the visible striking hand in world space from the costume shader and jab skeleton', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene(),
+      events = new EventBus<GameEvents>();
+    renderer.init(scene);
+    await renderer.ready;
+    renderer.attach(events);
+    const tips = scene.userData.weaponTips;
+    const v: CharacterView = {
+      ...hero(),
+      id: 27,
+      kind: 'ninja',
+      anim: 'attack',
+      animTime: 0.08,
+      animProgress: 0.48,
+      yaw: -1.38,
+      pos: { x: -11, y: 3, z: 7 },
+    };
+    const check = (costume: Partial<CharacterView>, joint: Joint, y: number, z: number) => {
+      const view = { ...v, ...costume };
+      renderer.sync([view], FIXED_DT, 8);
+      const root = scene.getObjectByName(view.kind)!;
+      const sockets = (root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms.sockets.value;
+      const expected = (key: Joint, y = 0, z = 0) =>
+        root.localToWorld(new T.Vector3(0, y, z).applyMatrix4(sockets[joints.indexOf(key)]));
+      const { grip, tip, time, weapon } = tips.get(v.id);
+      expect(time).toBe(8);
+      expect(weapon).toBe(joint === 'offhand' ? 1 : 0);
+      expect(grip.distanceTo(expected(view.boss === 'hollowRonin' ? 'arrow' : joint))).toBeLessThan(1e-6);
+      expect(tip.distanceTo(expected(joint, y, z))).toBeLessThan(1e-6);
+    };
+    check({}, 'sword', 0.122, 1.059);
+    check({ ninjaClass: 'phantom' }, 'sword', 0.122, 1.059);
+    check({ ninjaClass: 'bandit' }, 'sword', 0.292, 1.106);
+    check({ ninjaClass: 'heavy', guard: 'heavy', height: 2.05 }, 'sword', 0.122, 1.059);
+    const boss = { kind: 'shogun', height: 2.5 } as const;
+    check({ ...boss, boss: 'shogun' }, 'sword', 0, masterPointZ);
+    check({ ...boss, boss: 'hollowRonin', anim: 'thrust' }, 'sword', 0.122, 1.059);
+    check({ ...boss, boss: 'banditKing' }, 'sword', 0.259, 1.035);
+    check({ ...boss, boss: 'banditKing', comboIndex: 1 }, 'offhand', 0.259, 1.035);
+    check({ ...boss, boss: 'banditKing', comboIndex: 2 }, 'sword', 0.259, 1.035);
+    const empress = { ...boss, boss: 'dragonEmpress' } as const;
+    check({ ...empress, anim: 'windup' }, 'sword', 0.049, 0.208);
+    // The first impact already advertises the next telegraph. The second
+    // enters recovery, where the view has reset comboIndex to zero.
+    for (const comboIndex of [0, 1]) {
+      events.emit('swipe', {
+        ownerId: v.id,
+        pos: v.pos,
+        dir: { x: 0, y: 0, z: 1 },
+        planeNormal: { x: 0, y: 1, z: 0 },
+        radius: 2,
+        arc: 2,
+        comboIndex,
+        air: false,
+      });
+      if (!comboIndex) check({ ...empress, anim: 'windup', comboIndex: 1 }, 'sword', 0.049, 0.208);
+      check(
+        { ...empress, anim: comboIndex ? 'recover' : 'attack', comboIndex: 1 - comboIndex },
+        comboIndex ? 'offhand' : 'sword',
+        0.049,
+        0.208,
+      );
+    }
+    check({ ...empress, anim: 'windup' }, 'sword', 0.049, 0.208);
+    renderer.sync([{ ...v, ninjaClass: 'archer' }], FIXED_DT, 9);
+    expect(tips.get(v.id).weapon).toBe(0);
+    const archer = scene.getObjectByName('ninja')!;
+    const skin = archer.getObjectByProperty('isSkinnedMesh', true) as T.SkinnedMesh;
+    const bone = (name: string) =>
+      archer.localToWorld(new T.Vector3().setFromMatrixPosition(skin.skeleton.getBoneByName(name)!.matrixWorld));
+    expect(tips.get(v.id).grip.distanceTo(bone('hand_r'))).toBeLessThan(1e-6);
+    expect(tips.get(v.id).tip.distanceTo(bone('middle_02_r'))).toBeLessThan(1e-6);
+    renderer.sync([{ ...v, ninjaClass: 'archer', anim: 'bowDraw' }], FIXED_DT, 10);
+    expect(tips.size).toBe(0);
+    renderer.dispose();
+  });
+
+  it('recycles independent enemy tips and clears them on hide, replacement, retirement and disposal', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const v: CharacterView = { ...hero(), kind: 'ninja', id: 2, anim: 'attack' };
+    const other = { ...v, id: 3 };
+    renderer.sync([hero(), v, other], FIXED_DT, 1);
+    const tips = scene.userData.weaponTips;
+    expect(tips.size).toBe(2);
+    const socket = tips.get(v.id),
+      { grip, tip } = socket;
+    expect(tip).not.toBe(tips.get(other.id).tip);
+    const initial = tip.clone();
+    renderer.sync(
+      [
+        { ...v, pos: { x: 4, y: 0, z: 2 } },
+        { ...other, presence: 0 },
+      ],
+      FIXED_DT,
+      2,
+    );
+    expect(tips.size).toBe(1);
+    expect(tips.get(v.id)).toBe(socket);
+    expect(socket.time).toBe(2);
+    expect(socket.grip).toBe(grip);
+    expect(socket.tip).toBe(tip);
+    expect(initial.distanceTo(tip)).toBeGreaterThan(3);
+    renderer.sync([{ ...hero(), id: v.id }, other], FIXED_DT, 3);
+    expect(tips.has(v.id)).toBe(false);
+    renderer.sync([], 0, 3);
+    expect(tips.size).toBe(0);
+    renderer.sync([v], FIXED_DT, 4);
+    expect(scene.userData.weaponTips).toBe(tips);
+    expect(tips.has(v.id)).toBe(true);
+    renderer.dispose();
+    expect(tips.size).toBe(0);
+    expect(scene.userData.weaponTips).toBeUndefined();
+  });
+
   it('passes the King’s held blade centre and orientation into the projectile', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();

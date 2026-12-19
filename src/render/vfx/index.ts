@@ -15,6 +15,7 @@ import { Wards } from './ward';
 import { snowAt } from '../../core/snow';
 import { PhysicsWorld, riverSampleInto } from '../../core/physics';
 import { BurstMask, CoverReach } from './cover';
+import { EnemySwipes, enemyCutLife } from './enemySwipes';
 
 const scuffStride = 1.1;
 
@@ -79,7 +80,7 @@ const rageEps = 1e-6;
 /** Body checks per frame for all Ink Fire burst masks together: 10 radial steps of a 96-sector mask, shared
  * round-robin (three bursts at once each keep up with their expanding fronts within ~100 ms). */
 const burstChecksPerFrame = 10 * 2 * 96;
-type Type = 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+type Type = 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
   portalId = 0;
@@ -87,6 +88,7 @@ class Stroke {
   slot = 0;
   /** The sim time of the event that started it, when the host stamps events (NaN = age by frame time instead). */
   born = NaN;
+  swipeTime = NaN;
   cut?: 'sprint' | 'slide' | 'ordinary' | GameEvents['swipe']['style'];
   slash?: 'pending' | 'hit' | 'observed';
   life = 0; age = 0; id = 0; radius = 1; arc = 0; power = 0; count = 0;
@@ -197,6 +199,7 @@ export class InkVfx implements VfxSystem {
   private projectiles?: readonly ProjectileView[];
   private off: (() => void)[] = [];
   private strokes = Array.from({length: 80}, () => new Stroke());
+  private enemySwipes?: EnemySwipes;
   private flecks = Array.from({length: 640}, () => new Fleck());
   private head = 0; private next = 0;
   private rand = new Rng(8421);
@@ -250,6 +253,7 @@ export class InkVfx implements VfxSystem {
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
     this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
     this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.snow.roof?.setCover(this.weatherCover);
+    this.enemySwipes?.dispose(); this.enemySwipes = new EnemySwipes(scene, camera, this.strokes.length);
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
     this.wards?.dispose(); this.wards = new Wards(scene);
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
@@ -274,6 +278,7 @@ export class InkVfx implements VfxSystem {
   dispose() {
     for (const unsub of this.off) unsub();
     this.off.length = 0; this.clear(); this.lines.dispose();
+    this.enemySwipes?.dispose(); this.enemySwipes = undefined;
     this.drops?.dispose(); this.decals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
     this.encounters = this.drops = this.decals = this.stamps = this.ribbons = this.camera = this.sample = undefined;
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
@@ -283,6 +288,7 @@ export class InkVfx implements VfxSystem {
     this.encounters?.clear();
     this.wards?.clear(); this.masterSwipe?.clear();
     this.launched.clear();
+    this.enemySwipes?.clear();
     for (const warning of this.warnings) warning.remaining = 0;
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
     this.masterRaging = false; this.struckAt.clear();
@@ -693,6 +699,9 @@ export class InkVfx implements VfxSystem {
     this.cancel('window', e.ownerId);
     const life = e.style === 'heavy' ? 0.46 : e.air || e.comboIndex === 2 ? 0.39 : 0.33;
     const s = this.stroke('swipe', e.pos, life, e.ownerId);
+    s.swipeTime = this.eventTime?.() ?? NaN;
+    const owner = this.actor(e.ownerId);
+    if (owner && owner.kind !== 'player' && !this.master(e.ownerId)) s.type = 'enemySwipe';
     s.from.copy(e.pos);
     s.cut = e.style ?? (e.kind === 'slide' || e.kind === 'sprint' ? e.kind : undefined);
     s.normal.copy(e.planeNormal).normalize();
@@ -1859,6 +1868,7 @@ export class InkVfx implements VfxSystem {
     this.cancel('swipe', id); this.masterSwipe?.clear();
   }
   private endEncounter(id: number) {
+    this.cancel('enemySwipe', id);
     this.clearWarnings(id);
     this.portals.end(id);
     this.clearMasterSwipe(id);
@@ -2157,10 +2167,23 @@ export class InkVfx implements VfxSystem {
         else this.encounters!.fireball(shot.pos, shot.vel);
       } else if (shot.kind === 'cleaver') this.encounters!.flyingCleaver(shot.pos, shot.vel);
     }
+    this.enemySwipes!.begin(time, player);
     this.burstFillAll(simDt);
     for (let i = 0; i < this.strokes.length; i++) {
       const s = this.strokes[i];
       if (!s.life) continue;
+      // The event can precede the first posed frame. Resolve its owner against the current roster.
+      if (s.type === 'swipe' || s.type === 'enemySwipe') {
+        const owner = this.actor(s.id);
+        if (owner && owner.kind !== 'player' && !this.master(s.id)) {
+          s.type = 'enemySwipe'; s.life = enemyCutLife;
+          s.age = Number.isNaN(s.swipeTime) ? s.age + simDt : Math.max(0, time - s.swipeTime);
+          if (owner.hp <= 0 || owner.hidden || owner.presence === 0 || s.age >= s.life) s.life = 0;
+          else this.enemySwipes!.draw(s, owner, this.spirit(s.id));
+          continue;
+        }
+        if (s.type === 'enemySwipe') { s.life = 0; continue; }
+      }
       const portal = s.type === 'appear' || s.type === 'vanish';
       // A first swipe may arrive before the first character snapshot identifies its owner.
       if (s.type === 'swipe' && !s.count && s.color !== masterGold && this.master(s.id)) {
@@ -2217,6 +2240,7 @@ export class InkVfx implements VfxSystem {
       }
       this.drawStroke(s, time, dt, actor);
     }
+    this.enemySwipes!.end();
     if (this.rageKick > this.trauma) {
       // Berserk's kick, from its activation's own age: it holds through hit-stop with the rest of the eruption.
       this.offset.set(Math.sin(time * 105), Math.cos(time * 76) * 0.78, Math.sin(time * 61) * 0.45).multiplyScalar(0.23 * this.rageKick ** 2);
