@@ -126,19 +126,36 @@ it.each([true,false])('keeps both light and shade on high and low sprays through
   }
 });
 
-it('flares the hardwood into the slope without adding an ankle-high obstacle',()=>{
-  const field=new Heightfield(terrainFromFn(-4,-4,.5,17,17,(x,z)=>.43*x-.14*z));
-  const forms=new Forms();forms.roots(0,0,.32,721,field);
-  const g=forms.geometry(), p=g.attributes.position;
-  let reach=0,high=0;
-  for(let i=0;i<p.count;i++) {
-    const x=p.getX(i),z=p.getZ(i),lift=p.getY(i)-field.height(x,z);
-    if(lift>0) reach=Math.max(reach,Math.hypot(x,z));
-    high=Math.max(high,lift);
+it('keeps root paint outside the trunk within 1 cm of the ground, including across creases',()=>{
+  // Seed 1 maple next to the path, with its 2 m terrain cells.
+  const maple=new Heightfield({originX:-6,originZ:96,cellSize:2,cols:4,rows:4,heights:[
+    45.949,45.949,45.955,45.957, 45.985,45.982,45.984,45.985,
+    46.024,46.018,46.012,46.011, 46.078,46.071,46.064,46.062,
+  ]});
+  for(const [field,cx,cz,radius,seed] of [
+    [maple,-4.132,98.612,.358,27787771],
+    [new Heightfield(terrainFromFn(-4,-4,.5,17,17,(x,z)=>.43*x-.14*z)),0,0,.32,721],
+    [new Heightfield(terrainFromFn(-4,-4,.5,17,17,(x,z)=>.6*Math.abs(x-.5)+.12*z)),0,0,.32,721],
+  ] as const) {
+    const forms=new Forms();forms.roots(cx,cz,radius,seed,field);
+    const g=forms.geometry(), p=g.attributes.position, ix=g.index!;
+    let reach=0,high=-Infinity;
+    const check=({x,y,z}:T.Vector3)=>{
+      const dist=Math.hypot(x-cx,z-cz), lift=y-field.height(x,z);
+      if(dist>radius) high=Math.max(high,lift);
+      if(lift>0) reach=Math.max(reach,dist);
+    };
+    const a=new T.Vector3(), b=a.clone(), c=a.clone(), q=a.clone();
+    for(let i=0;i<p.count;i++) check(q.fromBufferAttribute(p,i));
+    for(let i=0;i<ix.count;i+=3) {
+      a.fromBufferAttribute(p,ix.getX(i)); b.fromBufferAttribute(p,ix.getX(i+1)); c.fromBufferAttribute(p,ix.getX(i+2));
+      for(let u=0;u<=8;u++) for(let v=0;v<=8-u;v++)
+        check(q.copy(a).multiplyScalar(1-(u+v)/8).addScaledVector(b,u/8).addScaledVector(c,v/8));
+    }
+    expect(reach).toBeGreaterThan(.65);
+    expect(high).toBeLessThanOrEqual(.01);
+    g.dispose();
   }
-  expect(reach).toBeGreaterThan(.65);
-  expect(high).toBeLessThan(.1);
-  g.dispose();
 });
 
 it('never swaps the island cherry or ordinary cherries for unrelated fans at the old horizons',()=>{

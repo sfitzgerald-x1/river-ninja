@@ -767,9 +767,8 @@ export class Forms extends TollKit {
     }
   }
 
-  /** Short fluted roots in the same ground-detail cell as the leaf litter.
-   * Sink both sides of each stroke into the sampled grade; the ridge stays
-   * below ankle height, even where the cylinder intersects a sloping bank. */
+  /** The bole owns the raised flare inside the collider. Continue it as
+   * tapered strokes of ground paint, not raised wood under a boot. */
   roots(x:number,z:number,radius:number,seed:number,ground:Heightfield) {
     const rng=new Rng(seed);
     for(let i=0;i<6;i++) {
@@ -779,11 +778,15 @@ export class Forms extends TollKit {
         const k=this.points.length/3, dist=radius*.74+t*length;
         for(let side=-1;side<=1;side++) {
           const w=side*radius*.42*(1-.91*t), px=x+u*dist-v*w,pz=z+v*dist+u*w;
-          const lift=side ? -.025 : .097*(1-t)-.012*t;
+          const lift=side ? -.001 : .005*(1-t)-.0005*t;
           this.points.push(px,ground.height(px,pz)+lift,pz);
           this.colors.push(side?5:16,side?4:10,side?4:8,3);
         }
-        if(j) for(let n=k;n<k+2;n++) this.indices.push(n-3,n-2,n,n,n-2,n+1);
+        if(j) {
+          // Bound both rows together so no triangle bridges a terrain dip.
+          capShard(this.points,(k-3)*3,ground,x+u*dist,z+v*dist,.006);
+          for(let n=k;n<k+2;n++) this.indices.push(n-3,n-2,n,n,n-2,n+1);
+        }
       }
     }
   }
