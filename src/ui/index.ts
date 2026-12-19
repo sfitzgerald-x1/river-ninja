@@ -10,6 +10,7 @@ import { drawCues, pauseSheet } from './controls';
 import { Danger } from './danger';
 import { ABILITY_ORDER, BOSS_ORDER } from '../core/contract';
 import { RunInk, results } from './run';
+import { Rewards } from './rewards';
 import { dye } from './crest';
 
 type Ctx = CanvasRenderingContext2D;
@@ -177,6 +178,7 @@ export class InkHud implements Hud {
   private wash?: CanvasGradient;
   private danger = new Danger();
   private run = new RunInk();
+  private rewards = new Rewards();
   private cues: CueQueue;
   constructor(storageKey?: string) { this.cues = new CueQueue(storageKey); }
   private off: (() => void)[] = [];
@@ -188,7 +190,7 @@ export class InkHud implements Hud {
   }
 
   attach(bus: EventBus<GameEvents>) {
-    this.dispose(); this.danger.clear(); this.run.clear();
+    this.dispose(); this.danger.clear(); this.run.clear(); this.rewards.clear();
     this.bossActor = -1; this.phaseTime = 0;
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.off = [
@@ -214,7 +216,7 @@ export class InkHud implements Hud {
       bus.on('runStart', () => {
         this.portals.clear(); this.lockTarget = null;
         this.bossActor = -1; this.phaseTime = 0;
-        this.run.clear(); this.danger.clear(); this.flash = this.pair = this.focus = this.conceal = 0;
+        this.run.clear(); this.rewards.clear(); this.danger.clear(); this.flash = this.pair = this.focus = this.conceal = 0;
       }),
       bus.on('runEnd', () => { this.portals.clear(); this.lockTarget = null; }),
       bus.on('playerDamaged', e => {
@@ -223,6 +225,11 @@ export class InkHud implements Hud {
         this.flash = this.pair ? 0 : 1;
       }),
       bus.on('lockOn', e => { this.lockTarget = e.targetId; this.focus = e.targetId === null ? 0 : 1; }),
+      bus.on('streak', e => this.rewards.streak(e)),
+      bus.on('streakEnd', () => this.rewards.end()),
+      bus.on('playerKill', e => this.rewards.kill(e)),
+      bus.on('heal', e => this.rewards.heal(e, this.view)),
+      bus.on('inkSpill', e => this.run.spill(e)),
       bus.on('playerRespawn', () => {
         this.portals.clear(); this.lockTarget = null;
         this.flash = this.pair = this.focus = this.conceal = 0;
@@ -241,13 +248,14 @@ export class InkHud implements Hud {
       this.run.update(dt); this.phaseTime = Math.max(0, this.phaseTime - dt);
     }
     this.danger.update(dt, hud);
+    this.rewards.update(dt, hud);
     this.cues.update(dt, hud);
   }
 
   draw(c: Ctx, width: number, height: number, time: number, project: ScreenProjector) {
     const v = this.view;
     if (!v) return;
-    if (v.run && v.run.state !== 'running') return results(c, width, height, v.run, this.ended);
+    if (v.run && v.run.state !== 'running') return results(c, width, height, v.run, this.ended, v.streak?.best);
     // In a run, death plays out in the world (the game's death beat) before runEnd; the
     // respawn sheet is only for builds without a run.
     if (v.dead && !v.run) return defeated(c, width, height);
@@ -274,6 +282,8 @@ export class InkHud implements Hud {
     streak(c, 299, 54, P.paper, 64); c.restore();
     emblem(c, v.charge);
     vitality(c, ratio(v.hp, v.maxHp), this.flash, this.pair);
+    // A heal: its whole pips brushed in, in the bar's own transform.
+    c.save(); c.translate(53, 15); c.transform(1, -0.017, -0.31, 1, 0, 0); this.rewards.drawHeal(c); c.restore();
     c.fillStyle = P.ink;
     const step = Math.min(21, 118 / Math.max(1, v.shurikenMax));
     for (let i = 0; i < v.shurikenMax; i++) {
@@ -283,7 +293,8 @@ export class InkHud implements Hud {
     c.globalAlpha = 1;
     if (v.hidden) stealth(c);
     c.restore();
-    this.run.draw(c, width, height, scale, v.run?.time, v.run?.kills, v.abilities, v.hidden, v.run?.deaths);
+    this.run.draw(c, width, height, scale, v.run?.time, v.run?.kills, v.abilities, v.hidden, v.run?.deaths, v.fireCharge);
+    this.rewards.draw(c, width, Math.min(scale, (width - 34) / 362));
     if (v.lockOn && (this.lockTarget === null || !this.portals.multiple(this.lockTarget))) {
       const p = project(v.lockOn);
       if (p.visible) {

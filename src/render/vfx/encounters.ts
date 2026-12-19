@@ -845,27 +845,31 @@ export class Encounters {
     }
   }
   /** An airborne pressure front and radially thrown flames, not a fire patch. */
-  burst(pos: Vec3, r: number, t: number, mask: BurstMask) {
+  /** `level` 1–3: a charged bolt's burst is heavier — bolder, darker rings and more, taller flames (level 3 adds an
+   *  outer ink ring); every mark still only over hittable cells. */
+  burst(pos: Vec3, r: number, t: number, mask: BurstMask, level = 1) {
     // The player's Ink Fire burst, in his own colours (ink, his scarf's red, an ember hairline), and honest: every
     // ring arc, flame and the central flash is drawn only over cells of `mask` (sector × radius) where the burst
     // can hit a body, filled once at the burst from combat's own rule; gaps stay gaps.
     const spread = 1 - (1 - t) ** 4, alpha = unit(1.65 * (1 - t));
     const p = this.center.copy(pos); p.y += 0.09;
     const front = Math.max(0.15, (r - 0.06) * spread) / swell(0.18);
-    this.maskRing(p, front, t * 2, -0.18, ink, alpha, 0.19, mask);
-    this.maskRing(p, front * 0.98, t, 0.11, scarlet, alpha, 0.24, mask);
-    this.maskRing(p, front, t, 0.04, ember, alpha, 0.26, mask);
+    const heavy = 1 + 0.35 * (level - 1), size = r / 3.5;
+    this.maskRing(p, front, t * 2, -0.18 * heavy, ink, alpha, 0.19 * heavy, mask);
+    this.maskRing(p, front * 0.98, t, 0.11 * heavy, scarlet, alpha, 0.24 * heavy, mask);
+    this.maskRing(p, front, t, 0.04 * heavy, ember, alpha, 0.26 * heavy, mask);
+    if (level >= 3) this.maskRing(p, front * 0.86, t * 3, -0.24, ink, alpha * 0.9, 0.42, mask);
     // The flash at its heart: only if the cells all round the centre are hittable out to its quad's corners
     // (half-diagonal 1.38 × `heart`).
-    let heart = 1.6;
+    let heart = 1.6 * size * (0.85 + 0.15 * level);
     while (heart > 0.15 && !mask.clearSpan(0, Math.PI, 0, heart * 1.38)) heart -= mask.dr / 1.38;
     if (heart > 0.15) {
       this.brush(p, Stamp.Mist, heart * 2, heart * 1.9, t, smoke, alpha * 0.8);
       this.brush(p, Stamp.Star, heart * 1.6, heart * 1.2, t, ember, unit(1.35 - 3 * t));
     }
-    for (let i = 0; i < 21; i++) {
+    for (let i = 0, flames = 21 + 9 * (level - 1); i < flames; i++) {
       const angle = i * 2.39996, d = front * (0.62 + Math.cos(i * 11) * 0.23);
-      let h = (1 - t) * (1.28 + Math.cos(6 + i * 7) * 0.51) + 0.32;
+      let h = ((1 - t) * (1.28 + Math.cos(6 + i * 7) * 0.51) + 0.32) * Math.sqrt(size) * (0.85 + 0.15 * level);
       this.p.copy(p); this.p.x += d * Math.cos(angle); this.p.z -= d * Math.sin(angle);
       this.p.y += 0.24 * h + t * Math.cos(i * 3);
       // A flame is a camera-facing puff about h across: it shrinks to fit inside hittable cells, or is left out.

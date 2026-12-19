@@ -2191,3 +2191,57 @@ describe('scaled master swipe reach', () => {
     }
   });
 });
+
+describe('abilities v2', () => {
+  const fireAt = (o: Partial<GameEvents['projectileImpact']>) => {
+    const { bus, vfx, ribbons, stamps } = harness(), player = runner('idle', 0);
+    vfx.update(0, [player], 0);
+    bus.emit('throw', { ownerId: 1, projectileId: 77, pos: v3(0, 1, -6), vel: v3(0, 0, -20), kind: 'fireBolt' });
+    bus.emit('projectileImpact', { projectileId: 77, pos: v3(0, 0.5, -10), normal: v3(0, 1, 0), onEntity: false, ...o });
+    return { vfx, ribbons, stamps, player };
+  };
+  it('draws a charged burst to its published radius and only to the per-sector reach (cover stops the flame)', () => {
+    // 96 rays from +X toward +Z; a wall 2 m east (rays within ±8° of +X), open to 5 m elsewhere.
+    const reach = Array.from({ length: 96 }, (_, i) => { const a = i * 360 / 96; return a <= 8 || a >= 352 ? 2 : 5; });
+    const { vfx, ribbons } = fireAt({ level: 3, radius: 5, reach });
+    const m = new T.Matrix4(), col = new T.Vector3(), params = ribbons.geometry.getAttribute('params');
+    let wide = 0;
+    for (let f = 1; f <= 30; f++) {
+      vfx.update(1 / 60, [runner('idle', 0)], f / 60);
+      for (let i = 0; i < ribbons.count; i++) {
+        ribbons.getMatrixAt(i, m); const r = col.setFromMatrixColumn(m, 0).length();
+        if (r <= 2.05) continue;
+        wide = Math.max(wide, r);
+        // A ring past the wall never spans due east (plane angle 0).
+        const start = params.getY(i), sweep = params.getZ(i), rel = ((0 - start) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+        expect(sweep < 2 * Math.PI - 1e-6 && rel < sweep, `ring r ${r.toFixed(2)} spans east`).toBe(false);
+      }
+    }
+    expect(wide).toBeGreaterThan(4); // it does reach well past the 3.5 m of a plain burst elsewhere
+  });
+  it('is heavier at level 3 than a plain burst: more flame and a darker outer ring', () => {
+    const count = (level?: 1 | 2 | 3) => {
+      const { vfx, ribbons, stamps } = fireAt(level ? { level, radius: 3.5, reach: Array(96).fill(3.5) } : {});
+      vfx.update(1 / 60, [runner('idle', 0)], 1 / 60); vfx.update(4 / 60, [runner('idle', 0)], 5 / 60);
+      return { stamps: stamps.count, ribbons: ribbons.count };
+    };
+    const one = count(1), three = count(3);
+    expect(three.stamps).toBeGreaterThan(one.stamps); expect(three.ribbons).toBeGreaterThan(one.ribbons);
+  });
+  it('draws ink from a kill into the player on an ink spill, and nothing when it granted nothing', () => {
+    const { bus, vfx, stamps } = harness(), player = runner('idle', 0);
+    vfx.update(0, [player], 0);
+    const strokes = () => (vfx as unknown as { strokes: { life: number; type: string }[] }).strokes.filter(s => s.life && s.type === 'siphon').length;
+    bus.emit('inkSpill', { pos: v3(0, 0, -6.5), tier: 0, fire: 0, phase: 0, berserk: 0 }); expect(strokes()).toBe(0);
+    bus.emit('inkSpill', { pos: v3(4, 0, -6.5), tier: 1, fire: 1.5, phase: 0, berserk: 0.5 }); expect(strokes()).toBe(1);
+    vfx.update(0.2, [player], 0.2);
+    const m = new T.Matrix4(); let between = 0;
+    for (let i = 0; i < stamps.count; i++) { stamps.getMatrixAt(i, m); const x = m.elements[12]; if (x > 0.3 && x < 3.7) between++; }
+    expect(between).toBeGreaterThanOrEqual(3);
+  });
+  it('lands the screen’s finish accent on a finisher', () => {
+    const { bus, vfx } = harness(); vfx.update(0, [runner('idle', 0)], 0);
+    bus.emit('finisher', { attackerId: 1, targetId: 5, pos: v3(0, 1, -8) });
+    expect((vfx as unknown as { finish: number }).finish).toBe(1);
+  });
+});

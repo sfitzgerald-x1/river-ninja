@@ -81,7 +81,7 @@ const rageEps = 1e-6;
 /** Body checks per frame for all Ink Fire burst masks together: 10 radial steps of a 96-sector mask, shared
  * round-robin (three bursts at once each keep up with their expanding fronts within ~100 ms). */
 const burstChecksPerFrame = 10 * 2 * 96;
-type Type = 'cutHit' | 'inkHit' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+type Type = 'cutHit' | 'inkHit' | 'siphon' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
   portalId = 0;
@@ -648,7 +648,7 @@ export class InkVfx implements VfxSystem {
    * early stop, so a gap (nothing near, a terrace further out) stays a gap. Once per burst, no allocation.
    */
   private burstReach(mask: BurstMask, at: Vec3) {
-    if (!(this.physics ?? this.levelPhysics())) { mask.open(at); return; }
+    if (!(this.physics ?? this.levelPhysics())) { mask.open(at, 3.5); return; }
     mask.start(at); // filled outward as the front needs it (burstFill), a few radial samples per frame
   }
   /**
@@ -988,9 +988,15 @@ export class InkVfx implements VfxSystem {
           this.fireBolts.delete(e.projectileId);
           // Player Fire has a 3.5 m push radius, never a persistent floor hazard.
           if (fire === 'player') {
-            const burst = this.stroke('burst', e.pos, 0.42); burst.radius = 3.5;
+            // A charged bolt (level 2, 3) bursts wider and heavier; combat publishes its radius and its cover-clipped
+            // reach per sector, and the flame is drawn only to it. Without them: the 3.5 m burst, judged here.
+            const level = e.level ?? 1, radius = e.radius ?? 3.5;
+            const burst = this.stroke('burst', e.pos, 0.42 + 0.08 * (level - 1)); burst.radius = radius; burst.power = level;
             burst.slot = this.burstSlot; this.burstSlot = (this.burstSlot + 1) % this.burstCovers.length;
-            this.burstReach(this.burstCovers[burst.slot], e.pos);
+            const mask = this.burstCovers[burst.slot];
+            if (e.reach && e.reach.length >= 4) mask.fromReach(e.pos, radius, e.reach);
+            else this.burstReach(mask, e.pos);
+            if (level >= 3) { this.shake(0.5); this.scatter(e.pos, e.normal, 18, 5.2, 0.16, ink, Stamp.Brush, true, true); }
           }
           this.scatter(e.pos, e.normal, 23, 3.7, 0.12, fire === 'player' ? red : ember, Stamp.Brush, true, true);
           this.scatter(e.pos, e.normal, 6, 1.1, 0.8, ink, Stamp.Mist, true, true);
@@ -1005,6 +1011,17 @@ export class InkVfx implements VfxSystem {
         }
         this.scatter(e.pos, e.normal, 13, 2.9, 0.087, ink, Stamp.Shard);
         if (!e.onEntity) this.sparks(e.pos, e.normal);
+      }),
+      // A kill's ink spill: ink drawn up out of the body and into the player (the HUD ticks the charges it gave).
+      bus.on('inkSpill', e => {
+        if (e.fire + e.phase + e.berserk <= 0) return;
+        const s = this.stroke('siphon', e.pos, 0.62); s.power = e.tier; s.arc = this.rand.next() * tau;
+        this.scatter(e.pos, up, 10, 1.6, 0.09, ink, Stamp.Bead, true);
+      }),
+      // A finisher (combat accepted the execution): the screen's finish accent and a red-ink spray.
+      bus.on('finisher', e => {
+        this.finish = 1; this.shake(0.55);
+        this.scatter(e.pos, up, 30, 4.6, 0.15, red, Stamp.Brush, true); this.scatter(e.pos, up, 18, 3.4, 0.1, ink);
       }),
       bus.on('assassinate', e => {
         this.finish = 1; this.shake(0.68);
@@ -1386,7 +1403,7 @@ export class InkVfx implements VfxSystem {
     const t = s.age / s.life, fade = 1 - t, p = this.p;
     switch (s.type) {
       case 'rush': this.rushTrail(s, fade); break;
-      case 'burst': this.encounters!.burst(s.pos, s.radius, t, this.burstCovers[s.slot]); break;
+      case 'burst': this.encounters!.burst(s.pos, s.radius, t, this.burstCovers[s.slot], s.power || 1); break;
       case 'rageEnd': {
         const who = this.actor(s.id);
         if (who) this.encounters!.berserkEnd(who.pos, who.height, t);
@@ -1615,6 +1632,22 @@ export class InkVfx implements VfxSystem {
         const cap = kind === 'phantom' ? Math.max(0, 0.37 * this.depth(s.pos) / this.portalZoom) : Infinity;
         this.glint(s.pos, Math.min(cap, size * (0.59 + t * t + Math.sin(15 * t) * 0.08)), s.color);
         if (draw) this.billboard(s.pos, Stamp.Brush, size * (0.5 + t), 0.054, -0.19, paper, 0.92);
+        break;
+      }
+      case 'siphon': {
+        // Beads of ink lifting off the body and streaming into the player's chest along a rising arc.
+        const to = this.player, from = s.pos;
+        if (!to) break;
+        const tx = to.pos.x, ty = to.pos.y + to.height * 0.55, tz = to.pos.z;
+        for (let i = 0; i < 9; i++) {
+          const u = unit(t * 1.7 - i * 0.07);
+          if (u <= 0 || u >= 1) continue;
+          const arc = Math.sin(Math.PI * u) * (0.9 + 0.15 * Math.sin(s.arc + i));
+          this.p.set(from.x + (tx - from.x) * u, from.y + 0.6 + (ty - from.y - 0.6) * u + arc, from.z + (tz - from.z) * u);
+          const size = 0.34 * (1 - 0.45 * u) * (1 + 0.15 * s.power);
+          this.billboard(this.p, Stamp.Spill, size, size, s.arc + i, ink, 0.9 * (1 - u * u));
+          if (i % 3 === 0) this.billboard(this.p, Stamp.Spill, size * 0.5, size * 0.5, s.arc - i, red, 0.8 * (1 - u));
+        }
         break;
       }
       case 'flash':
