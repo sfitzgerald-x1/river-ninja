@@ -21,6 +21,32 @@ export const ANIM_GET_UP: AnimState = 'getUp';
 // ------------------------------------------------------------------ footing
 const HAZARDS: readonly ZoneKind[] = ['deepWater', 'killVolume'];
 
+/**
+ * `phys.waterAt(x, z)`, skipping the call when no river segment can reach x / z — an allocation-free broad phase read
+ * LIVE from the level's rivers every time (the contract lets River points / widths be edited in place: nothing is
+ * cached). Conservative: waterAt is wet only within the nearest segment's interpolated half-width, which never exceeds
+ * the larger end width / 2, so a point beyond that from EVERY segment is dry and the answer is identical. (The engine's
+ * waterAt measures with Math.hypot, which allocates: the King's planner samples thousands of cells.)
+ */
+export function waterAtNear(phys: PhysicsWorld, x: number, z: number): ReturnType<PhysicsWorld['waterAt']> {
+  for (const r of phys.level.rivers) {
+    const pts = r.points;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const ex = b.x - a.x;
+      const ez = b.y - a.y;
+      const l2 = ex * ex + ez * ez || 1;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.y) * ez) / l2));
+      const dx = x - (a.x + ex * t);
+      const dz = z - (a.y + ez * t);
+      const half = Math.max(r.widths[i], r.widths[i + 1]) / 2 + 0.01;
+      if (dx * dx + dz * dz <= half * half) return phys.waterAt(x, z);
+    }
+  }
+  return null;
+}
+
 /** Is a body of `radius` / `height` with its feet at `feet` inside (or dipping into) a hazard zone? */
 export function hazardFor(phys: PhysicsWorld, feet: Vec3, radius: number, height: number, margin = 0): boolean {
   const b = bodyBox({ pos: { x: feet.x, y: feet.y - 0.5, z: feet.z }, radius: radius + margin, height: height + 0.5 });
