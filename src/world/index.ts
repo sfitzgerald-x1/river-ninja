@@ -18,3 +18,4 @@ export { BAMBOO, DECOR_ROCK_MAX_H } from './metrics';
 // THE ASCENT (the game's run, plan §11): `buildAscent(seed)` → a complete Level (spawn, forts with gate / seal / shrine,
 // classed spawns with boss / rest / watch, checkpoints, routes, pickups); `validateAscent(level)` → problems.
 export { arenasOf, ASCENT, ASCENT_CHECKPOINTS, ASCENT_ROUTE, buildAscent, checkAscentRoute, validateAscent, type AscentOptions } from './ascent';
+export { GREAT_TREE_RADIUS, TRUNK_BASE_RADII, TRUNK_COLUMN_HEIGHT, trunkBaseRadius, trunkVariantIndex } from './trunks';

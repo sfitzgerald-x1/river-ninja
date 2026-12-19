@@ -3,7 +3,7 @@
 // great tree, the Dragon Empress's lantern court, the thousand gates and the slot ravine, the Hollow Ronin's sunken
 // shrine, the great stair to the temple gate, and the Shogun's hilltop temple. Seeds vary the relief noise and the
 // dressing (forest, understory, bamboo); the path, the arenas and every post are the same on every seed.
-import type { Backdrop, EnemySpawn, Fort, Level, LevelPath, PathSurface } from '../../core/contract';
+import type { Backdrop, EnemySpawn, Fort, Level, LevelPath, PathSurface, Solid } from '../../core/contract';
 import { addShrines, arenaStartOf, chainArc, quietStartProblem, type ArenaStart, chainOf, entryArc, shrineOrder, type ChainPt, type ShrineApproach } from '../shrines';
 import { pathChain } from './closure';
 import { box3, clamp, Rng } from '../../core/math';
@@ -12,6 +12,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { LevelBuilder } from '../builder';
 import { bambooGrove, densestWindow, GROVE_DATA, jitterGrid, nearSolid, tree, type BambooGrove, type TreeKind } from '../forest';
 import { BAMBOO, DECOR_ROCK_MAX_H, DECOR_SIZE, FEET_LIFT, plainTrunk } from '../metrics';
+import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../sites';
 import { loneTallRocks, roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
@@ -1055,6 +1056,34 @@ const WET_ROCK_KEEP = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
 
 /** NOTHING THROUGH A CURTAIN (the captain's blocker): a loose rock — a landform outcrop or boulder, not a stepping stone,
  *  seal or parkour face — standing > 0.1 m over a plunge pool inside a fall's drawn curtain footprint is dropped. */
+/** TREES ARE SCENERY YOU COLLIDE WITH AT THE BASE (the user: "Drop tree climbing"): on the finished level, every tree's
+ *  trunk solid — mine, the great trees, the terrain coder's slope forest — becomes World Art's short collision column:
+ *  a cylinder centred on its decor, radius `trunkBaseRadius` (by drawn variant; 0.30 × scale for a great tree),
+ *  `TRUNK_COLUMN_HEIGHT` (1.8 m) above the ground, never climbable. Bamboo is untouched. */
+function fitTrunks(level: Level): number {
+  const hf = new PhysicsWorld({ ...level, solids: [] }).terrain;
+  const byCell = new Map<string, Solid[]>();
+  const key = (x: number, z: number) => `${Math.floor(x / 4)},${Math.floor(z / 4)}`;
+  for (const s of level.solids) if (s.tag === 'trunk' && s.material === 'wood') {
+    const k = key((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2);
+    byCell.set(k, [...(byCell.get(k) ?? []), s]);
+  }
+  let n = 0;
+  for (const d of level.decor) {
+    if (d.kind === 'bamboo') continue;
+    const scale = d.scale ?? 1;
+    const r = trunkBaseRadius(d.kind, scale, d.seed, d.tag);
+    if (r === null) continue;
+    const s = (byCell.get(key(d.pos.x, d.pos.z)) ?? []).find((q) => Math.hypot((q.box.min.x + q.box.max.x) / 2 - d.pos.x, (q.box.min.z + q.box.max.z) / 2 - d.pos.z) <= 0.01);
+    if (!s) continue;
+    const top = Math.round((hf.height(d.pos.x, d.pos.z) + TRUNK_COLUMN_HEIGHT) * 1000) / 1000;
+    s.box = box3(d.pos.x - r, s.box.min.y, d.pos.z - r, d.pos.x + r, top, d.pos.z + r);
+    s.shape = 'cylinder';
+    s.climbable = false;
+    n++;
+  }
+  return n;
+}
 function dropCurtainRocks(level: Level): number {
   const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
   const frames = (withFalls(level).falls ?? []).map((f) => ({ f, c: curtainFrame(f, level.rivers) }));
@@ -1658,6 +1687,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   dropWetRocks(level);
   dropCurtainRocks(level);
   fitStonesToBanks(level, 1320);
+  fitTrunks(level);
   GROVES.set(level, [grove]);
   RELIEF_OF.set(level, info);
   attachLines(level);
