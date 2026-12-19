@@ -35,7 +35,9 @@ const view = (id: number, kind: CharacterView['kind'], z: number, yaw: number, e
 const heavy = view(7, 'ninja', 0, 0, { ninjaClass: 'heavy', guard: behind ? 'open' : 'deflect', guardArcDeg: 55 });
 const player = view(1, 'player', behind ? -1.6 : 1.6, behind ? 0 : Math.PI, { anim: 'attack', animProgress: 0.45 });
 const views = [heavy, player];
-camera.position.set(2.7, 1.65, 0.35); camera.lookAt(0, 1.2, 0); camera.updateMatrixWorld();
+// The game's chase camera: 6.5 m behind the player, a little up and to the side, looking past him at the heavy.
+const side = behind ? -1 : 1;
+camera.position.set(1.1, 2.5, side * (1.6 + 6.4)); camera.lookAt(0, 1.2, 0); camera.updateMatrixWorld();
 
 let time = 0;
 const step = (dt: number) => {
@@ -47,15 +49,15 @@ const step = (dt: number) => {
 (async () => {
   await chars.ready;
   for (let i = 0; i < 30; i++) step(1 / 60);
-  // The blow lands on his chest, travelling from the player toward him.
-  const pos = v3(0, 1.25, behind ? -0.3 : 0.3), dir = v3(0, 0, behind ? 1 : -1);
+  // Melee contact as combat reports it: body-centred (the VFX puts it out on his armour), travelling from the player.
+  const pos = v3(0, 1.05, 0), dir = v3(0, 0, behind ? 1 : -1);
   if (mode === 'guard' || mode === 'thrown') {
     if (mode === 'thrown') {
       // A shuriken in flight toward him: its trail ends on the guard and the weapon glances off.
       bus.emit('throw', { ownerId: 1, projectileId: 900, pos: v3(0, 1.25, 1.2), vel: v3(0, 0, -22), kind: 'shuriken' });
       step(1 / 60);
     }
-    bus.emit('deflect', { attackerId: 1, targetId: 7, pos, dir, guard: true });
+    bus.emit('deflect', { attackerId: 1, targetId: 7, pos, dir, guard: true, kind: mode === 'thrown' ? 'shuriken' : 'swipe' } as GameEvents['deflect']);
   } else {
     bus.emit('hit', { attackerId: 1, targetId: 7, pos, damage: 1, kind: 'swipe', dir, killed: false, heavy: false,
       ...(mode === 'front' ? { armoured: q.has('light') ? 'light' : 'heavy' } : {}) });
