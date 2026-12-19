@@ -80,7 +80,7 @@ describe("the journey, HEAD 1: the Empress's court live", () => {
     });
 
   for (const seed of [1, 2, 3])
-    it(`seed ${seed}: NO WAY ROUND HER COURT — from her approach, her gate and seals shut, the closure reaches nothing north of her court's line`, T, () => {
+    it(`seed ${seed}: NO WAY ROUND HER COURT — before her fight (her court off limits: stepping in engages her; seals shut), the closure from her approach reaches nothing north of her court's line`, T, () => {
       const level = buildJourney(seed);
       const f = level.forts.find((q) => q.id === 2)!;
       const g = f.gate!;
@@ -88,11 +88,46 @@ describe("the journey, HEAD 1: the Empress's court live", () => {
       // the road before her gate, 10–40 m out
       const road = (level.paths ?? []).flatMap((p) => p.points).filter((q) => q.z < g.min.z - 1 && Math.hypot(q.x - gc.x, q.z - gc.z) > 10 && Math.hypot(q.x - gc.x, q.z - gc.z) < 40);
       expect(road.length).toBeGreaterThan(0);
-      const cl = reachClosure(level, { x0: gc.x - 70, z0: g.min.z - 60, x1: gc.x + 70, z1: g.min.z + 90 }, road.map((q) => ({ x: q.x, z: q.z, y: q.y })), [g, ...(f.seal ?? [])]);
+      // BEFORE her fight (her gate open, no wards), the way ROUND her court: her court itself is off limits — stepping into it
+      // engages her and shuts her in — so its box stands as a block, the seals shut as the game holds them
+      const B = f.bounds;
+      const courtBlock = { min: { x: B.min.x, y: B.min.y - 5, z: B.min.z }, max: { x: B.max.x, y: B.max.y + 60, z: B.max.z } };
+      const cl = reachClosure(level, { x0: gc.x - 70, z0: g.min.z - 60, x1: gc.x + 70, z1: g.min.z + 90 }, road.map((q) => ({ x: q.x, z: q.z, y: q.y })), [courtBlock, ...(f.seal ?? [])]);
       const north = f.bounds.max.z + 0.5;
-      const out = cl.nodes.filter((n, i) => cl.reached[i] && n.z > north && n.x > -45 && n.x < 5);
+      const out = cl.nodes.filter((n, i) => cl.reached[i] && n.z > north && Math.abs(n.x - gc.x) < 70);
       console.log(`journey A2 way round, seed ${seed}: ${out.length} reached nodes north of z ${north}${out.length ? ' e.g. ' + out.slice(0, 4).map((n) => `(${n.x.toFixed(1)}, ${n.y.toFixed(1)}, ${n.z.toFixed(1)})`).join(' ') + ' via ' + cl.chain(cl.nodes.indexOf(out[0])).slice(0, 400) : ''}`);
       expect(out.length).toBe(0);
+    });
+
+  for (const skip of [2, 3])
+    it(`seed 1: the Ronin's court is a SEAL-ONLY FORT (no boss, entrance = seal[0]) — skip=${skip} ${skip === 2 ? 'stops the walk at his sealed entrance' : 'opens his shell: the walk goes in'}`, T, () => {
+      const level = buildJourney(1);
+      const f3 = level.forts.find((q) => q.id === 3)!;
+      expect(f3).toBeTruthy();
+      expect(f3.bossSpawnId).toBe(-1);
+      expect(f3.gate).toBeUndefined();
+      expect(f3.entrances).toEqual([]);
+      expect(f3.seal!.length).toBeGreaterThanOrEqual(2);
+      const door = f3.seal![0];
+      expect(level.spawns.enemies.filter((e) => e.boss === 'hollowRonin' || e.fortId === 3)).toEqual([]);
+      const probe = new Sim(level).physics;
+      applyDebugStart(level, resolveDebugStart(new URLSearchParams(`at=start&skip=${skip}`), level, probe as never)!);
+      // start on the road 20 m before his entrance
+      const dc = { x: (door.min.x + door.max.x) / 2, z: (door.min.z + door.max.z) / 2 };
+      const cc = { x: (f3.courtyard.min.x + f3.courtyard.max.x) / 2, z: (f3.courtyard.min.z + f3.courtyard.max.z) / 2 };
+      const L = Math.hypot(dc.x - cc.x, dc.z - cc.z);
+      const u = { x: (dc.x - cc.x) / L, z: (dc.z - cc.z) / L };
+      const road = (level.paths ?? []).flatMap((p) => p.points).filter((q) => Math.hypot(q.x - dc.x, q.z - dc.z) > 12 && Math.hypot(q.x - dc.x, q.z - dc.z) < 30 && (q.x - dc.x) * u.x + (q.z - dc.z) * u.z > 0).sort((a, b) => Math.hypot(a.x - dc.x, a.z - dc.z) - Math.hypot(b.x - dc.x, b.z - dc.z))[0];
+      level.spawns.player = { x: road.x, y: road.y + 0.05, z: road.z };
+      const { sim, player, gates } = live(level);
+      const orig = sim.step.bind(sim);
+      (sim as unknown as { step: (i: unknown, d: number) => unknown }).step = (i, d) => { const r = orig(i as never, d); gates.step(); return r; };
+      const inside = { x: dc.x - u.x * 6, z: dc.z - u.z * 6 };
+      const r = driveRoute(sim, player, [{ x: player.pos.x, z: player.pos.z }, { x: dc.x + u.x * 2, z: dc.z + u.z * 2 }, inside], { legTimeout: 30 });
+      const C = f3.courtyard;
+      const inCourt = player.pos.x >= C.min.x && player.pos.x <= C.max.x && player.pos.z >= C.min.z && player.pos.z <= C.max.z;
+      console.log(`journey Ronin shell, skip=${skip}: ${r.legs}/2 legs, failure ${r.failure}; at (${player.pos.x.toFixed(1)}, ${player.pos.y.toFixed(2)}, ${player.pos.z.toFixed(1)}); in his court ${inCourt}; seals ${f3.seal?.length ?? 0}`);
+      expect(inCourt).toBe(skip === 3);
     });
 
   it('seed 1: NOT skipped, she still seals her court — a player who steps in engages her and her front gate goes solid', T, () => {
