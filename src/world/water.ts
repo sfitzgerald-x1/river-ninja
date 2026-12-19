@@ -650,6 +650,9 @@ export function waterEdgeProblems(level: Level, falls: readonly Fall[] = []): { 
           const x = cx + nx * (hw + 1) * sd;
           const z = cz + nz * (hw + 1) * sd;
           if (idx.some((o) => { const q = o.sample(x, z); return !!q && q.dist <= q.halfWidth; })) continue;
+          // (a CONFLUENCE's corner: within a grid cell of another record's water line the bilinear ground blends the two
+          // shallow margins — both banks of the corner are water's edge, not a bank a runner steps out onto)
+          if (idx.some((o, j) => { if (j === k) return false; const q = o.sample(x, z); return !!q && q.dist <= q.halfWidth + 2; })) continue;
           if (falls.some((f) => {
             const aa = (x - f.lip.x) * f.dir.x + (z - f.lip.z) * f.dir.z;
             const lat = Math.abs((x - f.lip.x) * f.dir.z - (z - f.lip.z) * f.dir.x);
