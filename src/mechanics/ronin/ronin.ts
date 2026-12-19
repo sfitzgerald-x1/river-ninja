@@ -5,9 +5,11 @@
 //     ticks) makes him EVADE: no damage (the shared EVADED result), a 0.3 s teleport (vanish 0.15 s → appear 0.15 s) to
 //     a valid point 4.5–8 m away (support, clearance, no hazard, never in fire, inside his arena, never across a closed
 //     gate; out of a fireball's burst). Evades have no cooldown and never wait for the squad.
-//   EXPOSED: for RONIN.exposed s after ANY teleport of his own (an evade, a step-strike arrival) and during every attack
-//     recovery: he cannot evade and takes × RONIN.exposedDamageMul; view().exposed === true. Also no evade while
-//     staggered, mid-strike (the cut, the dash), or when no valid point exists.
+//   EXPOSED: during every attack recovery (and RONIN.exposed s after a limbo reappearance): he cannot evade and takes
+//     × RONIN.exposedDamageMul; view().exposed === true. AN EVADE OPENS NOTHING (rework): he reappears poised and may
+//     answer at once. Also no evade while staggered, mid-strike (the cut, the dash), or when no valid point exists.
+//   THE CUT'S OPENING (rework): the step-strike / feint recovery is always RONIN.stepStrike.recover; a player who dodged
+//     THROUGH the cut deals × RONIN_AI.cutOpening.throughMul in it, one who rolled out of its reach × waitedMul.
 //
 //   STEP-STRIKE  vanish 0.3 s → a portal behind / beside the player out of camera view when possible → tell 0.5 s
 //                (telegraph 'leap', anim 'portal', presence 0 → 1; a hit from presence 0.5 → he evades, the strike is
@@ -50,7 +52,16 @@ const CHEST = H * 0.62;
 export const RONIN_AI = {
   vision: { range: 22, halfAngleDeg: 80, upDeg: 50, downDeg: 60, eyeHeight: H - 0.15 },
   hold: 3.6, // m he keeps from the player while poised and waiting for his next attack
-  attackGap: 1.2, // s after a recovery (or an evade) before the next attack may start
+  attackGap: 1.0, // s after a recovery (or an evade) before the next attack may start (1.2 before the rework)
+  /** THE CUT'S OPENING (rework, the Lead's ruling: an evade opens nothing; the opening is EARNED at the cut). His recovery
+   *  after a step-strike / feint cut is always RONIN.stepStrike.recover; what the player deals in it depends on how he
+   *  answered the cut: dodged THROUGH it (inside its wedge, in the roll's i-frames) → × throughMul; out of its reach (rolled
+   *  away / waited it out) → × waitedMul; hit by it → the ordinary RONIN.exposedDamageMul. A damage reward, not a time
+   *  window: a tenth of a second of window swung the average player's wins by 9 of 40; ±0.2 of multiplier moves nothing.
+   *  Measured with attackGap 1.0, abilities kit (Berserk + Fire), his three phantoms: decent 71 / 120 (seeds 0–119,
+   *  median wins 80–92 s), skilled 38 / 40 (62–63 s), Berserk rush / spam / kiter 0 / 20, invisible stander 2 / 40;
+   *  before the rework decent 36 / 40 at 50 s alone. attackGap 0.8 / 0.9 / 1.0 → 71 / 74 / 71 of 120 (a plateau). */
+  cutOpening: { throughMul: 1.6, waitedMul: 1.0 },
   dashCooldown: 3.0,
   stepRadii: [1.7, 2.0, 2.3] as readonly number[], // m from the player: a portal the cut (2.6 m) reaches
   feintSpacing: 1.6, // m between the three feint portals
@@ -205,6 +216,8 @@ export class HollowRonin implements BossActor {
   private dashTravelled = 0;
   private dashStopped = false;
   private recoverFor = 0;
+  /** (rework) the damage multiplier of the current cut's recovery (RONIN_AI.cutOpening); null outside one */
+  private cutMul: number | null = null;
   private cutTargetY = -Infinity;
 
   // evade
@@ -524,6 +537,7 @@ export class HollowRonin implements BossActor {
   }
 
   private setState(s: State): void {
+    this.cutMul = null; // (a cut's recovery sets its own after entering 'recover')
     this.state = s;
     this.stateT = 0;
   }
@@ -567,7 +581,7 @@ export class HollowRonin implements BossActor {
     const asFinisher = hit.kind === 'assassination';
     const raw = asFinisher ? COMBAT.swipes[2].damage : hit.damage;
     const poiseHit = asFinisher ? COMBAT.swipes[2].poise : poiseOf(hit);
-    const mul = (this.exposed() ? RONIN.exposedDamageMul : 1) * (ambush ? AMBUSH.damageMul : 1);
+    const mul = (this.state === 'recover' && this.cutMul !== null ? this.cutMul : this.exposed() ? RONIN.exposedDamageMul : 1) * (ambush ? AMBUSH.damageMul : 1);
     const r = this.health.damage(raw * mul);
     if (!this.engaged) {
       this.lastKnown = ctx.actors.find((a) => a.id === hit.attackerId)?.pos ?? hit.pos;
@@ -793,7 +807,7 @@ export class HollowRonin implements BossActor {
             this.pos = at;
             this.presence = 1;
             this.evadeTo = null;
-            this.exposedT = RONIN.exposed; // any teleport of his own opens the window
+            // (rework) AN EVADE OPENS NOTHING: he reappears poised — the opening is earned at his own attacks
             // an evade is a COUNTER: he answers at once (a chasing masher runs into the iai dash)
             this.cooldown = 0;
             this.counterUntil = ctx.time + RONIN_AI.counterWindow;
@@ -1138,17 +1152,22 @@ export class HollowRonin implements BossActor {
     const top = Math.max(this.pos.y + H, this.cutTargetY + 1.2);
     const w = { ...facingWedge(c, this.yaw, RONIN.stepStrike.range, RONIN.stepStrike.arcDeg, 0), yMin: this.pos.y, yMax: top };
     ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, 20), radius: w.radius, arc: w.arc, comboIndex: 0, air: false });
+    // how the player answered the cut decides what its opening is worth (RONIN_AI.cutOpening)
+    let answer: 'waited' | 'hit' | 'through' = 'waited';
     for (const t of targetsInWedge(ctx, w, hostileTo(this.faction))) {
       if (!this.hitOnce.first(t.id)) continue;
-      this.deliverSpaced(ctx, t, makeHit(this, t, { kind: 'enemySlash', heavy: true, damage: RONIN.stepStrike.damage, knockback: 7 }));
+      const res = this.deliverSpaced(ctx, t, makeHit(this, t, { kind: 'enemySlash', heavy: true, damage: RONIN.stepStrike.damage, knockback: 7 }));
+      // THROUGH: the cut reached him and his roll's i-frames took it (Berserk's invulnerability is not a dodge)
+      if (ctx.player && t.id === ctx.player.id) answer = res && res.evaded && !berserkLive(ctx.player) ? 'through' : 'hit';
     }
     if (this.feint) this.feint.portals.forEach((f, k) => k !== this.feint!.realId && emitPortal(ctx, 'teleportCancelled', { actorId: this.id, pos: { ...f }, reason: 'feint' }, k));
     this.feint = null;
     this.fakePortals = [];
     this.reserved = false;
-    this.exposedT = RONIN.exposed; // the arrival is a teleport of his own
+    this.exposedT = 0; // (rework) the opening is the recovery alone, worth what the answer earned
     this.recoverFor = RONIN.stepStrike.recover;
     this.setState('recover');
+    this.cutMul = answer === 'through' ? RONIN_AI.cutOpening.throughMul : answer === 'waited' ? RONIN_AI.cutOpening.waitedMul : RONIN.exposedDamageMul;
   }
 
   // ---------------------------------------------------------------- iai dash
@@ -1278,10 +1297,10 @@ export class HollowRonin implements BossActor {
     if (this.state !== 'evade') this.presence = 1;
   }
   /** Every Ronin strike: withheld if another squad member's landing is within slashSpacing of now (pre-mercy spacing). */
-  private deliverSpaced(ctx: SimContext, t: Actor, hit: HitInfo): void {
+  private deliverSpaced(ctx: SimContext, t: Actor, hit: HitInfo): HitResultEx | null {
     const sq = this.squad;
-    if (sq && !sq.canSlash(this.id, ctx.time)) return;
-    deliverHit(ctx, t, hit);
+    if (sq && !sq.canSlash(this.id, ctx.time)) return null;
+    return deliverHit(ctx, t, hit);
   }
   private releaseLock(): void {
     const sq = this.squad;

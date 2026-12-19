@@ -15,7 +15,7 @@ import { fireField } from '../shared/fire';
 import { AMBUSH, MOVE, RONIN } from '../shared/tuning';
 import { aimedAt } from './bots';
 import { H, R, RONIN_AI, RONIN_HP, type HollowRonin } from './ronin';
-import { at, engage, graveyard, GROUP, RONIN_ID, roninSpawns, setup, setupReal, solid, type World } from './testkit';
+import { at, engage, exposeByStrike, graveyard, GROUP, RONIN_ID, roninSpawns, setup, setupReal, solid, type World } from './testkit';
 
 const MEASURE = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE === '1';
 const DT = FIXED_DT;
@@ -42,7 +42,7 @@ function until(w: World, pred: () => boolean, max = 6): boolean {
 }
 
 describe('POISED: any hit that would land → an evade (EVADED), to a valid point', () => {
-  it('a swipe on a poised Ronin: EVADED, no damage, a 0.3 s teleport (vanish + appear) 4.5–8 m away, then EXPOSED', () => {
+  it('a swipe on a poised Ronin: EVADED, no damage, a 0.3 s teleport (vanish + appear) 4.5–8 m away, then POISED again (the rework: an evade opens nothing)', () => {
     const w = engaged();
     const r = w.ronin;
     w.run(0.3);
@@ -64,8 +64,9 @@ describe('POISED: any hit that would land → an evade (EVADED), to a valid poin
     const d = distXZ(from, r.pos);
     expect(d).toBeGreaterThanOrEqual(RONIN.evade.distanceMin - 1e-6);
     expect(d).toBeLessThanOrEqual(RONIN.evade.distanceMax + 1e-6);
-    expect(r.debug().exposed).toBe(true);
-    expect(r.view().exposed).toBe(true);
+    expect(r.debug().exposed).toBe(false);
+    expect(r.view().exposed).toBe(false);
+    expect(r.debug().exposedT).toBe(0);
   });
 
   it('shurikens, spins, drop attacks, a rush, a fireball burst: all evaded; burning-ground ticks land', () => {
@@ -124,30 +125,45 @@ describe('POISED: any hit that would land → an evade (EVADED), to a valid poin
   });
 });
 
-describe('EXPOSED: exactly RONIN.exposed after any teleport of his own, and during recoveries', () => {
-  it(`the window after an evade is ${steps(RONIN.exposed)} frames; a second hit inside it lands × ${RONIN.exposedDamageMul}; after it he evades again`, () => {
+describe("EXPOSED: during his recoveries — an evade opens nothing; the cut's opening is worth what the answer earned (the rework)", () => {
+  it('an evade opens NOTHING: a second hit right after his arrival is evaded again (no window, no damage)', () => {
     const w = engaged();
     const r = w.ronin;
     w.run(0.3);
     hitRonin(w, r, { damage: 10 });
     until(w, () => r.debug().state !== 'evade');
-    let frames = 0; // the post-teleport window itself (a counter dash's recovery may extend his exposure beyond it)
-    while (r.debug().exposedT > 0 && frames < 200) {
-      w.step();
-      frames++;
-    }
-    expect(Math.abs(frames - steps(RONIN.exposed))).toBeLessThanOrEqual(1);
-    // the second-hit rule, inside the window
-    const w2 = engaged();
-    const r2 = w2.ronin;
-    w2.run(0.3);
-    hitRonin(w2, r2, { damage: 10 });
-    until(w2, () => r2.debug().state !== 'evade');
-    w2.run(0.4);
-    const second = hitRonin(w2, r2, { damage: 10 });
-    expect(second.applied).toBe(true);
-    expect(second.damage).toBeCloseTo(10 * RONIN.exposedDamageMul, 9);
+    expect(r.debug().exposedT).toBe(0);
+    expect(r.exposed()).toBe(false);
+    w.step();
+    const second = hitRonin(w, r, { damage: 10 });
+    expect(second.applied).toBe(false);
+    expect((second as { evaded?: boolean }).evaded).toBe(true);
+    expect(r.hp()).toBe(RONIN_HP);
   });
+  for (const answer of ['hit', 'through', 'waited'] as const) {
+    const mul = answer === 'through' ? RONIN_AI.cutOpening.throughMul : answer === 'waited' ? RONIN_AI.cutOpening.waitedMul : RONIN.exposedDamageMul;
+    it(`the cut's opening: a player ${answer === 'hit' ? 'HIT by the cut' : answer === 'through' ? 'who dodged THROUGH it (i-frames inside its wedge)' : 'out of its reach (rolled away / waited)'} deals × ${mul} in its ${RONIN.stepStrike.recover} s recovery`, () => {
+      const w = engaged();
+      const r = w.ronin;
+      if (answer === 'through') (w.player as unknown as { receiveHit: (h: HitInfo) => unknown }).receiveHit = () => ({ applied: false, damage: 0, killed: false, evaded: true });
+      expect(r.debugStartAttack('step', w.ctx())).toBe(true);
+      until(w, () => r.debug().state === 'stepTell');
+      if (answer === 'waited') Object.assign(w.player.pos, { x: r.pos.x + 7, z: r.pos.z + 7 }); // far beyond the cut's reach
+      until(w, () => r.debug().state === 'recover');
+      expect(r.exposed()).toBe(true);
+      expect(r.debug().exposedT).toBe(0); // the recovery alone is the window
+      const res = hitRonin(w, r, { damage: 10, poise: 0 });
+      expect(res.applied).toBe(true);
+      expect(res.damage).toBeCloseTo(10 * mul, 9);
+      // the next recovery (an iai dash's) is the ordinary × exposedDamageMul again
+      let frames = 0;
+      while (r.debug().state === 'recover' && frames < 200) {
+        w.step();
+        frames++;
+      }
+      expect(Math.abs(frames - steps(RONIN.stepStrike.recover))).toBeLessThanOrEqual(2);
+    });
+  }
 
   it('during a recovery (step-strike and dash) he is exposed and cannot evade', () => {
     for (const kind of ['step', 'dash'] as const) {
@@ -337,8 +353,7 @@ describe('AMBUSH, leg sweep, sprint slash, a burst, BERSERK', () => {
       const w = engaged();
       const r = w.ronin;
       w.run(0.3);
-      hitRonin(w, r, { damage: 1 });
-      until(w, () => r.debug().state !== 'evade');
+      exposeByStrike(w);
       const at0 = { ...r.pos };
       const res = hitRonin(w, r, { kind, damage: 8, poise: 10 });
       expect(res.applied).toBe(true);
@@ -357,6 +372,7 @@ describe('AMBUSH, leg sweep, sprint slash, a burst, BERSERK', () => {
     expect(deliverHit(w.ctx(), r, h).applied).toBe(false);
     expect(distXZ(r.debug().evadeTo!, burst)).toBeGreaterThanOrEqual(3.5 + R);
     until(w, () => r.debug().state !== 'evade');
+    exposeByStrike(w); // (the rework: the evade opened nothing; his own cut's recovery is the window)
     const h2 = makeHit(w.player, r, { kind: 'fire', damage: 18, poiseDamage: 25, knockback: 0 });
     expect(deliverHit(w.ctx(), r, h2).applied).toBe(true);
   });
