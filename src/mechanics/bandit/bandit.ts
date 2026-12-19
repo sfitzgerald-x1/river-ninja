@@ -21,7 +21,7 @@ import { GroundPlanner, isPartial, PENDING } from './groundPath';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrownHit } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
@@ -191,6 +191,8 @@ export class BanditActor implements EnemyActor {
   private wish = { x: 0, z: 0 };
   private jumpWish = false;
   private pushing = false;
+  /** Sliding off an un-standable top (a trunk / ward): the shared helper chose a safe exit; its own guards stand aside. */
+  private topExit = false;
 
   // perception
   private aware: Awareness = 'unaware';
@@ -1919,7 +1921,7 @@ export class BanditActor implements EnemyActor {
         this.vel.z *= ns / sp;
       }
       if (ns <= 0.5) this.pushing = false;
-    } else {
+    } else if (!this.topExit) {
       const wx = rooted ? 0 : this.wish.x;
       const wz = rooted ? 0 : this.wish.z;
       const rate = (this.grounded ? NINJA.accel : NINJA.accel * 0.4) * dt;
@@ -1935,14 +1937,14 @@ export class BanditActor implements EnemyActor {
       }
       if (!rooted && this.jumpWish && this.grounded && this.vel.y <= 0) this.vel.y = NINJA.jumpSpeed;
     }
-    if (!this.dead) {
+    if (!this.dead && !this.topExit) {
       // crowding: the separation push moves the body through physics — its RESOLVED pose must be safe too (B1)
       const before = { ...this.pos };
       applySeparation(ctx, this, { pos: this.pos, vel: this.vel, radius: R, height: H }, this.grounded);
       if ((this.pos.x !== before.x || this.pos.z !== before.z) && !this.safeMove(ctx, before)) this.setPos(before);
     }
     // never a step (voluntary or pushed) into a hazard or off a drop deeper than BANDIT_AI.maxDrop
-    if (this.vel.x !== 0 || this.vel.z !== 0) {
+    if (!this.topExit && (this.vel.x !== 0 || this.vel.z !== 0)) {
       const nx = this.pos.x + this.vel.x * dt;
       const nz = this.pos.z + this.vel.z * dt;
       if (!this.supported(ctx, this.pos, nx, nz) && this.supported(ctx, this.pos, this.pos.x, this.pos.z)) {
@@ -1967,7 +1969,7 @@ export class BanditActor implements EnemyActor {
     // B1: validate where collision LEFT the body — and what it would land on there (a wall can clip one axis and slide it
     // over a hazard): unsafe → back, keep only the vertical component (gravity is never cancelled: an airborne body
     // falls). A body already in such a place is never trapped (safeMove).
-    if (!this.dead && !this.safeMove(ctx, before)) {
+    if (!this.dead && !this.topExit && !this.safeMove(ctx, before)) {
       const hx = this.pos.x - before.x;
       const hz = this.pos.z - before.z;
       const hl = Math.hypot(hx, hz);
@@ -1979,6 +1981,11 @@ export class BanditActor implements EnemyActor {
       this.pushing = false;
       c = ctx.physics.moveAndCollide(body, dt, opts);
     }
+    // NOTREE (shared rule, the blade's and the player's too): a tree trunk's (or a ward's) TOP is no support — a grunt
+    // that comes to rest on one (knocked, shoved, fallen) is not grounded there and slides off by the shared helper's
+    // clear, safe exit; its own footing guards stand aside until it is on real ground again (topExit)
+    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) this.topExit = true;
+    else if (c.grounded) this.topExit = false;
     this.grounded = c.grounded;
     this.walls = c.walls;
     this.steer.observeWalls(this.contacts());
