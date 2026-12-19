@@ -11,7 +11,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { TEMPLE_GATE, toriiScale } from '../ascent/kit';
 import { LEG4_JOURNEY } from '../relief';
 import { LEG4_ROAD } from '../relief.draft';
-import { Parts } from './kit';
+import { Parts, fallenSpan } from './kit';
 import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
 import type { JourneyCtx, LegStructures } from './types';
 
@@ -292,11 +292,20 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     ];
     for (const b of sides) {
       const top = b.y + 0.03;
+      // (the stub: the bridge's broken end, 1.2 m over each lip; the far one lies back onto the level deck as before)
       const [z0, z1] = b.dir > 0 ? [b.lip, b.lip + 1.2] : [b.lip - 1.2, b.lip + 2.4];
       P.solid(box3(b.x0, top - 0.47, z0, b.x1, top, z1), 'wood', { tag: 'broken-bridge', key: `gorge-stub-${b.key}` });
       const zp = b.dir > 0 ? b.lip - 0.55 : b.lip + 2.4;
       for (const x of [b.x0, b.x1 - 0.3]) P.solid(box3(x, b.y - 0.4, zp, x + 0.3, b.y + b.post, zp + 0.3), 'wood', { tag: 'broken-bridge-post', key: `gorge-post-${b.key}` });
     }
+    // THE FIRST SPAN (the lead's ruling: the entry deck flat to its lip; the far lip has a stub, so it gets the same): the
+    // entry deck's last 2 m and the far deck's first 2.4 m (to the snapped posts), between the runnable sides
+    P.out.checks.spans = [
+      fallenSpan(P, { x0: runX.west, x1: runX.east, z0: GJ.entry.z0, z1: GJ.entry.z1, y: GJ.entry.y, floor: GJ.pit.y, key: 'entry', lift: 0.01, abut: { z0: GJ.entry.z1 - 2, z1: GJ.entry.z1 } }),
+      // (the far stub stays as it was — z lip − 1.2 … lip + 2.4, its top + 0.03 — the span is two flush strips beside it, to the
+      // grid line where the far deck's ground levels: lip + 2)
+      fallenSpan(P, { x0: runX.west, x1: runX.east, z0: GJ.far.z0, z1: GJ.far.z0 + 2, y: GJ.far.y, floor: GJ.pit.y, key: 'far', lift: 0.03, around: { x0: sides[1].x0, x1: sides[1].x1 } }),
+    ];
     P.out.routes.push({
       kind: 'entry',
       mandatory: true,

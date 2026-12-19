@@ -10,7 +10,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { TORII, toriiScale } from '../ascent/kit';
 import { LEG3_SLOT, slotFaces } from '../relief';
 import { SHRINE, VISION } from '../shrines';
-import { Parts } from './kit';
+import { Parts, fallenSpan } from './kit';
 import { crossingDeck, feet, fightGround, fence, shrine, torii } from './leg2';
 import type { JourneyCtx, LegStructures } from './types';
 
@@ -284,11 +284,23 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
         const top = b.y + 0.03;
         // (the far deck's ground levels 2 m past its lip — the 2 m grid's vertex at the lip is the pit's: the far stub lies
         // back over that slope onto the level deck, its posts on the deck)
+        // (the stub: the bridge's broken end, 1.2 m over each lip; the far one lies back onto the level deck as before)
         const [z0, z1] = b.dir > 0 ? [b.lip, b.lip + 1.2] : [b.lip - 1.2, b.lip + 2.4];
         P.solid(box3(b.x0, top - 0.47, z0, b.x1, top, z1), 'wood', { tag: 'broken-bridge', key: `gorge-stub-${b.key}` });
         const zp = b.dir > 0 ? b.lip - 0.55 : b.lip + 2.4;
         for (const x of [b.x0, b.x1 - 0.3]) P.solid(box3(x, b.y - 0.4, zp, x + 0.3, b.y + b.post, zp + 0.3), 'wood', { tag: 'broken-bridge-post', key: `gorge-post-${b.key}` });
       }
+    }
+    // THE FIRST SPAN (the lead's ruling: the entry deck flat to its lip; the far lip has a stub, so the same): the entry
+    // deck's last 2 m and the far deck's first 2.4 m (to the snapped posts), between the slot's runnable sides
+    {
+      const lo = Math.min(run('east').x, run('west').x);
+      const hi = Math.max(run('east').x, run('west').x);
+      P.out.checks.spans = [
+        fallenSpan(P, { x0: lo, x1: hi, z0: Gz.entryDeck.z0, z1: Gz.entryDeck.z1, y: Gz.entryDeck.y, floor: SLOT.pit.y, key: 'entry', lift: 0.01, abut: { z0: Gz.entryDeck.z1 - 2, z1: Gz.entryDeck.z1 } }),
+        // (the far stub stays as it was; the span is two flush strips beside it, to the grid line where the far deck levels)
+        fallenSpan(P, { x0: lo, x1: hi, z0: Gz.farDeck.z0, z1: Gz.farDeck.z0 + 2, y: Gz.farDeck.y, floor: SLOT.pit.deepY, key: 'far', lift: 0.03, around: { x0: lo + 0.6, x1: hi - 1.3 } }),
+      ];
     }
     const e = run('east');
     const w = run('west');

@@ -10,6 +10,7 @@ import { emptyInput } from '../../core/input';
 import { Sim } from '../../core/sim';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { slotChain } from '../../mechanics/player/jumpkit';
+import { Heightfield } from '../../core/terrain';
 import { LEG3_SLOT, LEG4_JOURNEY } from '../relief';
 import { composeLeg3, composeLeg4 } from './compose';
 import { LEG3_GORGE } from './leg3';
@@ -34,9 +35,10 @@ interface Slot {
   lip: number;
   far: { z0: number; z1: number; y: number };
 }
-type Start = 'face start' | 'mid-deck' | '2 m before the lip';
+type Start = 'face start' | 'mid-deck' | '2 m before the lip' | "the lip's last 1.5 m";
 function trial(S: Slot, start: Start, entry: 'sprint' | 'jump', exchanges: number, seed: number) {
-  const fromZ = start === 'face start' ? S.faceZ0 + 0.5 : start === 'mid-deck' ? (S.faceZ0 + S.lip) / 2 : S.lip - 2;
+  const lipCell = start === "the lip's last 1.5 m";
+  const fromZ = start === 'face start' ? S.faceZ0 + 0.5 : start === 'mid-deck' ? (S.faceZ0 + S.lip) / 2 : lipCell ? S.lip - 1.5 : S.lip - 2;
   // (the same run-up from every start: ≈ 7 m back at ≈ 30° — the movement coder's approach; short of it he never reaches a
   // sprint and slides off the face, a rig artefact, not the gorge)
   const at = { x: S.runX + S.side * 3.5, z: fromZ - 6 };
@@ -44,7 +46,7 @@ function trial(S: Slot, start: Start, entry: 'sprint' | 'jump', exchanges: numbe
   // (aimAlong 1: he meets the face 1 m after where he means to start the run — the driver's default 2.5 m put the contact at or
   // past the lip for the later starts, over the pit)
   //  — from the face's start he aims 2.5 m along it, as the driver does: 1 m put the contact on the face's south end)
-  const r = slotChain(sim, p, { wall: { from: { x: S.runX, z: fromZ }, to: { x: S.runX, z: S.faceZ1 } }, exchanges, entry, aimAlong: start === 'face start' ? 2.5 : 1, jitter: { ticks: 3, yaw: 0.1, seed } });
+  const r = slotChain(sim, p, { wall: { from: { x: S.runX, z: fromZ }, to: { x: S.runX, z: S.faceZ1 } }, exchanges, entry, aimAlong: start === 'face start' ? 2.5 : lipCell ? 0.15 + ((seed * 7) % 12) * 0.1 : 1, jitter: { ticks: 3, yaw: 0.1, seed } });
   const g = r.firstGround;
   // (the far side includes the fallen bridge's far stub, 1.2 m over the lip at the deck's height)
   const onFar = !!g && g.z >= S.far.z0 - 1.3 && g.z <= S.far.z1 + 0.1 && Math.abs(g.y - S.far.y) <= 0.5;
@@ -108,5 +110,78 @@ describe('the gorges: the chain a player would make crosses from any sensible st
     const rows = matrix('leg 3', S, [2, 3]);
     expect(rows.find((r) => r.start === '2 m before the lip' && r.entry === 'sprint' && r.ex === 2)!.ok).toBe(10);
     for (const r of rows.filter((q) => q.ex === 3)) expect(r.ok, `${r.start}, ${r.entry}: three kicks must land on the far deck`).toBe(10);
+  });
+});
+
+// THE LEAD's RULING (the movement coder's real arrivals: a sprint into the entry lip's last 1.5 m started a run 22 / 30 —
+// the terrain lip curved down ≈ 1 m early): THE ENTRY DECK IS FLAT TO ITS LIP — the fallen bridge's first span. Proofs: a
+// sprint aimed into the lip's last 1.5 m (contact 0.15…1.25 m along, jittered), 30 tries, ≥ 27 start a run AND cross; the
+// spans' own geometry (flush, no shared plane with a face, no further over the pit than the stub, underside closed).
+describe("the gorges: the entry deck flat to its lip (the fallen bridge's first span)", () => {
+  const legs = () => {
+    const C4 = composeLeg4(1);
+    const G = LEG4_JOURNEY.gorge;
+    const C3 = composeLeg3(1);
+    const E = LEG3_GORGE.faces.find((f) => f.side === LEG3_GORGE.entryFace)!.box;
+    return [
+      { name: 'leg 4', C: C4, S: { level: C4.level, runX: G.faces.west.x1, side: 1, faceZ0: G.faces.west.z0, faceZ1: G.faces.west.z1, lip: G.entry.z1, far: { z0: G.far.z0, z1: G.farExt.z1, y: G.far.y } } as Slot, lo: G.faces.west.x1, hi: G.faces.east.x0, entryY: G.entry.y, farLip: G.far.z0, farY: G.far.y, pitFloorAtLip: G.pit.y },
+      { name: 'leg 3', C: C3, S: { level: C3.level, runX: E.min.x, side: -1, faceZ0: E.min.z, faceZ1: E.max.z, lip: LEG3_SLOT.deck.lip, far: { z0: LEG3_SLOT.far.lip, z1: LEG3_SLOT.far.z1, y: LEG3_SLOT.far.y } } as Slot, lo: 12.4, hi: 15.6, entryY: LEG3_SLOT.deck.y, farLip: LEG3_SLOT.far.lip, farY: LEG3_SLOT.far.y, pitFloorAtLip: LEG3_SLOT.pit.y },
+    ];
+  };
+  it("a sprint into the lip's last 1.5 m: ≥ 27 / 30 start a run and cross (three kicks), on both gorges", T, () => {
+    for (const L of legs()) {
+      let ok = 0;
+      let ran = 0;
+      const miss: string[] = [];
+      for (let seed = 1; seed <= 30; seed++) {
+        const t = trial(L.S, "the lip's last 1.5 m", 'sprint', 3, seed);
+        if (!t.approach) ran++;
+        if (t.ok) ok++;
+        else miss.push(`#${seed}${t.approach ? ' [approach]' : ' [CHAIN]'} ${t.r.runs.length} runs, ground ${t.r.firstGround ? t.r.firstGround.z.toFixed(1) : 'none'}, ${t.r.mode}`);
+      }
+      console.log(`GORGE ${L.name}: a sprint into the lip's last 1.5 m — ${ran}/30 start a run, ${ok}/30 cross${miss.length ? ' — ' + miss.join('; ') : ''}`);
+      expect(ok, L.name).toBeGreaterThanOrEqual(27);
+    }
+  });
+  it('the spans: flush with the deck, no plane shared with a face, no further over the pit than the stub, the underside closed', T, () => {
+    for (const L of legs()) {
+      const sp = L.C.structures.checks.spans!;
+      expect(sp.length, L.name).toBe(2);
+      const [en, fa] = sp;
+      // flush with the deck (entry + 0.01 over the whole deck, far + 0.03), and never on the terrain's plane: the ground under
+      // every piece lies ≥ 9 mm below its top
+      expect(en.slab.max.y - L.entryY, L.name).toBeCloseTo(0.01, 5);
+      expect(fa.slab.max.y - L.farY, L.name).toBeCloseTo(0.03, 5);
+      const hf = new Heightfield(L.C.level.terrain);
+      let touch = 0;
+      for (const q of sp)
+        for (const b of q.pieces)
+          for (let x = b.min.x + 0.1; x < b.max.x - 0.05; x += 0.4)
+            for (let z = b.min.z + 0.1; z < b.max.z - 0.05; z += 0.2) if (hf.height(x, z) > b.max.y - 0.009) touch++;
+      console.log(`GORGE ${L.name} spans: terrain at the slab's top inside a piece at ${touch} samples`);
+      expect(touch, `${L.name}: terrain coplanar with a span`).toBe(0);
+      for (const q of sp) {
+        expect(q.slab.min.x - L.lo, L.name).toBeGreaterThanOrEqual(0.05 - 1e-9);
+        expect(L.hi - q.slab.max.x, L.name).toBeGreaterThanOrEqual(0.05 - 1e-9);
+        // the abutment inside the slab's plan (no shared plane), its top into the slab, its foot below the pit's floor
+        expect(q.abutment.min.x).toBeGreaterThan(q.slab.min.x);
+        expect(q.abutment.max.x).toBeLessThan(q.slab.max.x);
+        expect(q.abutment.min.z).toBeGreaterThan(q.slab.min.z);
+        expect(q.abutment.max.z).toBeLessThan(q.slab.max.z);
+        expect(q.abutment.max.y).toBeGreaterThan(q.slab.min.y);
+        expect(q.abutment.max.y).toBeLessThan(q.slab.max.y);
+        expect(q.abutment.min.y).toBeLessThanOrEqual(L.pitFloorAtLip);
+      }
+      // the spans end AT the lips: nothing of them over the pit
+      expect(en.slab.max.z, L.name).toBeLessThanOrEqual(L.S.lip + 1e-9);
+      expect(fa.slab.min.z, L.name).toBeGreaterThanOrEqual(L.farLip - 1e-9);
+      // the overhang over the pit is the broken stubs' alone, ≤ 1.2 m at each lip
+      const stubs = L.C.level.solids.filter((q) => q.tag === 'broken-bridge' && q.box.min.x >= L.lo - 0.01 && q.box.max.x <= L.hi + 0.01);
+      const over = Math.max(0, ...stubs.filter((q) => q.box.min.z >= L.S.lip - 0.01 && q.box.min.z < L.S.lip + 5).map((q) => q.box.max.z - L.S.lip));
+      const overFar = Math.max(0, ...stubs.map((q) => L.farLip - q.box.min.z).filter((d) => d < 20));
+      console.log(`GORGE ${L.name} spans: entry slab z ${en.slab.min.z}…${en.slab.max.z} top ${en.slab.max.y.toFixed(2)}, far slab z ${fa.slab.min.z}…${fa.slab.max.z} top ${fa.slab.max.y.toFixed(2)}; over the pit: entry stub ${over.toFixed(2)} m, far stub ${overFar.toFixed(2)} m; the entry lip ${(en.slab.max.y - L.pitFloorAtLip).toFixed(2)} m over the pit's floor`);
+      expect(over).toBeLessThanOrEqual(1.2 + 1e-9);
+      expect(overFar).toBeLessThanOrEqual(1.2 + 1e-9);
+    }
   });
 });
