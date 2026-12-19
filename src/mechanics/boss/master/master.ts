@@ -2197,7 +2197,10 @@ export class ShogunMaster implements BossActor {
           }
         }
       }
-      if (free && this.steer.jump && this.grounded) {
+      // he VAULTS a low solid only on the move: wishing to travel and already moving (> 1 m/s) — a steering jump while he
+      // holds his ground (wish ≈ 0, e.g. pinned at a brazier's corner with the player beyond it) hopped him in place, over
+      // and over, and an airborne master never commits (the abilities v2 tree, decent seed 0, 54–60 s)
+      if (free && this.steer.jump && this.grounded && Math.hypot(wx, wz) > 1 && Math.hypot(this.vel.x, this.vel.z) > 1) {
         this.vel.y = NINJA.jumpSpeed; // vaults low solids
         this.grounded = false;
       }

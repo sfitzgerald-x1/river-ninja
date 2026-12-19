@@ -20,7 +20,7 @@ import { MASTER_AI, REACH_DELTA } from './master';
 import { at, engage, MASTER_ID, setupReal } from './testkit';
 
 const DT = FIXED_DT;
-export type MasterBot = 'spam' | 'aimed' | 'baseSkilled' | 'skilled' | 'decent' | 'kiter' | 'berserkRusher' | 'fireCamper' | 'berserkRush' | 'phaseStill';
+export type MasterBot = 'spam' | 'aimed' | 'baseSkilled' | 'skilled' | 'decent' | 'kiter' | 'berserkRusher' | 'fireCamper' | 'berserkRush' | 'phaseStill' | 'invisStander';
 export interface Abilities {
   berserk: boolean;
   fire: boolean;
@@ -164,7 +164,7 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
       casts++;
       castBolts.push(0);
     }
-    const decent = kind === 'decent';
+    const decent = kind === 'decent' || kind === 'invisStander';
     const rec = { t: w.sim.time, kind: e.kind, dur: e.duration, miss: decent && rng.next() < 0.2, react: (decent ? 0.25 + rng.range(-0.04, 0.04) : 0) + delay, third: e.kind === 'slash' && Math.abs(e.duration - M.chain.gaps[1]) < 1e-9 };
     tells.push(rec);
     // RULE 2 (anticipation): an attack recognised from its tell has a PREDICTABLE end — its recovery / exposed window
@@ -193,7 +193,7 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   // step draws one (its portal marks where the cut lands), so its error applies only as LATENESS; his chain / counter /
   // rush / anti-air draw no area in the game (the rush lane is the POC's debug layer only): early stays possible there
   function addPlan(src: string, P: number, W: number, missed: boolean): void {
-    const e0 = kind === 'decent' ? rng.range(-0.08, 0.08) : delay;
+    const e0 = kind === 'decent' || kind === 'invisStander' ? rng.range(-0.08, 0.08) : delay;
     const err = src === 'step' ? Math.abs(e0) : e0;
     plans.push({ src, P, W, err, missed });
     if (plans.length > 8) plans.shift();
@@ -332,7 +332,7 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   const seen = (key: string): boolean => {
     let r = perceived.get(key);
     if (!r) {
-      const decent = kind === 'decent';
+      const decent = kind === 'decent' || kind === 'invisStander';
       r = { t: w.sim.time, react: (decent ? 0.25 + rng.range(-0.04, 0.04) : 0) + delay, miss: decent && rng.next() < 0.2 };
       perceived.set(key, r);
     }
@@ -393,6 +393,15 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
       if (ab('berserk') && d < 5) return aimedAt(p, m, [], ['ability1']);
       if (ab('berserk')) return aimedAt(p, m, ['forward', 'sprint']);
       return aimedAt(p, m, d < 8 ? ['back'] : []);
+    }
+    // the INVISIBLE STANDER (abilities v2): the decent reader, but whenever the still Phase is ready and he is not attacking it
+    // goes invisible where it stands, holds still, and attacks OUT of the invisibility (the × 1.5 opener) the moment he is
+    // within its sword's reach outside a tell or a cut; it leaves the invisibility only by that attack or at its end
+    if (kind === 'invisStander') {
+      const still = (p.hud().abilities?.find((a) => a.id === 'phase')?.active ?? 0) > 0;
+      const s0 = m.debug().state;
+      if (still) return d <= COMBAT.swipes[0].radius + M.radius && (s0 === 'idle' || s0 === 'recover' || s0 === 'stun' || s0 === 'stagger' || s0 === 'return') ? aimedAt(p, m, [], ['attack']) : aimedAt(p, m, []);
+      if ((ab('phase')?.charges ?? 0) >= 1 && (s0 === 'idle' || s0 === 'recover') && d > 3 && d < 10) return aimedAt(p, m, [], ['ability3']); // (stick centred: the still form)
     }
     // the still-Phase probe: the skilled reader, but whenever the charge is full and he is not attacking, it goes invisible
     // where it stands and stays still for the whole invisibility
