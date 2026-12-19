@@ -258,6 +258,93 @@ describe('the King closes like a big man chasing you', () => {
     expect(differ).toBe(0);
   });
 
+  it('the transition into a follow-up re-tell or its pivot turns TOWARD the current target (never off it on the first frame, never the wrong way)', () => {
+    const errTo = (k: BanditKing, p: { x: number; z: number }, yaw: number) => {
+      let e = Math.abs(Math.atan2(p.x - k.pos.x, p.z - k.pos.z) - yaw) % (2 * Math.PI);
+      if (e > Math.PI) e = 2 * Math.PI - e;
+      return (e * 180) / Math.PI;
+    };
+    let retells = 0;
+    let pivots = 0;
+    let wrongWay = 0;
+    let worstFirstFrame = 0;
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      let last = '';
+      let prevYaw = 0;
+      fight('decent', seed, {
+        camp: 'ascent',
+        maxTime: 90,
+        onStep: (w) => {
+          const k = w.sim.actors.find(isKing) as BanditKing | undefined;
+          if (!k || !k.alive()) return;
+          const st = k.currentState();
+          const yaw = k.view().yaw;
+          if ((st === 'retell' || st === 'pivot') && last === 'swing') {
+            const before = errTo(k, w.player.pos, prevYaw);
+            const after = errTo(k, w.player.pos, yaw);
+            if (after > before + 1e-6 && after > 0.5) wrongWay++;
+            if (st === 'retell') {
+              retells++;
+              worstFirstFrame = Math.max(worstFirstFrame, k.tellAimErrDeg() - (before - after));
+            } else pivots++;
+          }
+          last = st;
+          prevYaw = yaw;
+        },
+      });
+    }
+    console.log(`[review33] swing → follow-up transitions: ${retells} re-tells, ${pivots} pivots; ${wrongWay} turned away from the target on the first frame`);
+    expect(retells).toBeGreaterThan(10);
+    expect(wrongWay).toBe(0);
+  });
+
+  it('a WIDE crossing during a flurry: the player drifts left through the tell, then jumps far right — the pivot\'s first step turns right (toward him), the re-tell opens aligned', () => {
+    const w = setup([{ id: 900, kind: 'shogun', boss: 'banditKing', pos: at(0, 0, 0), yaw: 0, groupId: 9 }], at(0, 0, 2), flatLevel(), 0, { henchmen: false });
+    const k = w.king();
+    w.run(0.05);
+    k.notice(w.ctx(), w.player.pos, 'hit');
+    w.run(0.02);
+    w.player.pos.x = 0;
+    w.player.pos.z = 2;
+    expect(k.debugStartAttack('flurry', w.ctx())).toBe(true);
+    const ang = (a: number) => {
+      w.player.pos.x = Math.sin(a) * 2;
+      w.player.pos.z = Math.cos(a) * 2;
+    };
+    const errTo = (yaw: number) => {
+      let e = Math.abs(Math.atan2(w.player.pos.x - k.pos.x, w.player.pos.z - k.pos.z) - yaw) % (2 * Math.PI);
+      if (e > Math.PI) e = 2 * Math.PI - e;
+      return (e * 180) / Math.PI;
+    };
+    let a = 0;
+    let last = '';
+    let prevYaw = k.yaw;
+    let jumped = false;
+    let firstPivot: { before: number; after: number } | null = null;
+    let retellErr = -1;
+    w.run(1.5, undefined, () => {
+      w.player.health.hp = w.player.health.max;
+      const st = k.currentState();
+      if (st === 'tell') {
+        a += (70 * Math.PI) / 180 / 30; // drifting to his left (+yaw) through the tell
+        ang(a);
+      } else if (st === 'swing' && !jumped) {
+        jumped = true;
+        ang((-80 * Math.PI) / 180); // far to his right
+      }
+      if (st === 'pivot' && last === 'swing' && !firstPivot) firstPivot = { before: errTo(prevYaw), after: errTo(k.yaw) };
+      if (st === 'retell' && retellErr < 0) retellErr = k.tellAimErrDeg();
+      last = st;
+      prevYaw = k.yaw;
+    });
+    console.log(`[review33] wide crossing: first pivot step ${firstPivot ? `${(firstPivot as { before: number }).before.toFixed(1)}° → ${(firstPivot as { after: number }).after.toFixed(1)}°` : 'none'}; the re-tell opened at ${retellErr.toFixed(1)}°`);
+    expect(firstPivot).not.toBeNull();
+    const fp = firstPivot as unknown as { before: number; after: number };
+    expect(fp.after).toBeLessThan(fp.before);
+    expect(retellErr).toBeGreaterThanOrEqual(0);
+    expect(retellErr).toBeLessThanOrEqual(KING_AI.tellAimDeg + 1e-6);
+  });
+
   it('ONE GATE: in king.ts no tell state starts and no enemyTelegraph is emitted anywhere but openTell', async () => {
     const fs = (await import('node:' + 'fs/promises')) as { readFile(p: URL, e: string): Promise<string> };
     const src = await fs.readFile(new URL('./king.ts', import.meta.url), 'utf8');
