@@ -242,6 +242,33 @@ describe('the journey: leg 2', () => {
           expect(worst, 'the ground round the temple hill').toBeLessThan(70.5);
           // the gorge's ridges and the hill's tops are court-side ground nobody reaches (the lead 5099ba4c): ≥ Phase's
           // lip(d) + 0.8 over every standing place before the gorge within 38.7 m, every solid top counted
+          // THE GORGE's PLAY SPACE UNTOUCHED BY THE RIDGE (the lead, after the journey coder's blocker on f5a464a1): every
+          // vertex in the slot (face to face), on the decks, in the pit, the bay and the ramp is d56e786d's, to the
+          // millimetre — 237 cells, FNV-1a 0x2756c361 on every seed; and across both run lines, finely sampled, the
+          // entry deck stands at its 78 and the pit at its 70
+          {
+            const t = lv.terrain;
+            const rects = [{ x0: G.faces.west.x0, x1: G.faces.east.x1, z0: G.entry.z0, z1: G.pit.z1 }, G.entry, G.pit, G.bay, { x0: G.ramp.x0, x1: G.ramp.x1, z0: G.ramp.zFoot, z1: G.ramp.zTop }, G.far];
+            let h = 0x811c9dc5 >>> 0;
+            let n = 0;
+            for (let j = 0; j < t.rows; j++)
+              for (let i = 0; i < t.cols; i++) {
+                const x = t.originX + i * t.cellSize;
+                const z = t.originZ + j * t.cellSize;
+                if (!rects.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1)) continue;
+                const v = Math.round(t.heights[j * t.cols + i] * 1000);
+                for (let b = 0; b < 4; b++) {
+                  h ^= (v >>> (8 * b)) & 0xff;
+                  h = Math.imul(h, 0x01000193) >>> 0;
+                }
+                n++;
+              }
+            expect(`${n} 0x${h.toString(16)}`, "the gorge's play space against d56e786d").toBe('237 0x2756c361');
+            for (let x = G.faces.west.x1 + 0.05; x <= G.faces.east.x0 - 0.05; x += 0.1) {
+              for (let z = G.entry.z0 + 0.25; z <= G.entry.z1 - 1; z += 0.5) expect(hf.height(x, z), `the entry deck at (${x.toFixed(2)}, ${z})`).toBeLessThanOrEqual(G.entry.y + 0.05);
+              for (let z = G.pit.z0 + 2; z <= G.pit.z1 - 2; z += 0.5) expect(hf.height(x, z), `the pit at (${x.toFixed(2)}, ${z})`).toBeLessThanOrEqual(G.pit.y + 0.3);
+            }
+          }
           const csr = courtSideReach(lv, L);
           console.log(`JOURNEY seed ${seed} court-side reach: ${csr.length ? csr.slice(0, 3).map((q) => `(${q.court}) ← ${q.from} ${q.d} m slack ${q.slack}`).join(' ; ') : 'clean'}`);
           expect(csr, 'court-side ground within reach').toEqual([]);

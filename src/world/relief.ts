@@ -8175,6 +8175,10 @@ export function templeHill(tc: TerrainComposer, info: ReliefInfo): number {
 // (the crest from 87.0, not the faces' 86.5: the journey coder's entry-stub posts (top 79.15) stand 7.35 m under 86.5 —
 // inside Phase's grab at ≤ 10 m (6.70 + 0.8); at 87.0 the crest clears them by 0.35)
 export const GORGE_RIDGE = { crest: 87.0, crestRise: 3.5, wMin: 6, wMax: 12 } as const;
+/** The ridge's vertices stand at least this far OUTSIDE each face's outer side — one 2 m grid cell, so no interpolated
+ * slope between a ridge vertex and a slot vertex reaches a face's run side (the journey coder's blocker on f5a464a1:
+ * crest vertices at x 52 and 58 sloped the entry deck to 83.2 and the pit to 79–80 at the run lines). */
+const RIDGE_OFF = 1.5;
 const ridgeW = (z: number, side: number) => {
   const R = GORGE_RIDGE;
   return R.wMin + (R.wMax - R.wMin) * (valueNoise(z / 13, side * 1.7, 9301) * 0.5 + 0.5) * 0.85 + 0.9 * (valueNoise(z / 4.5, side * 2.3, 9307) * 0.5 + 0.5);
@@ -8184,16 +8188,16 @@ export function gorgeRidgeRects(): { side: 'west' | 'east'; x0: number; x1: numb
   const G = LEG4_JOURNEY.gorge;
   const W = GORGE_RIDGE.wMax + 1;
   return [
-    { side: 'west', x0: G.faces.west.x0 - W, x1: G.entry.x0 - 0.01, z0: G.faces.west.z0, z1: G.far.z0 - 0.01 },
-    { side: 'east', x0: G.pit.x1 + 0.01, x1: G.faces.east.x1 + W, z0: G.faces.east.z0 + 2, z1: G.far.z0 - 0.01 },
+    { side: 'west', x0: G.faces.west.x0 - W, x1: G.faces.west.x0 - RIDGE_OFF, z0: G.faces.west.z0, z1: G.far.z0 - 0.01 },
+    { side: 'east', x0: G.faces.east.x1 + RIDGE_OFF, x1: G.faces.east.x1 + W, z0: G.faces.east.z0 + 2, z1: G.far.z0 - 0.01 },
   ];
 }
 /** Is (x, z) ridge ground? */
 export function inGorgeRidge(x: number, z: number): boolean {
   const G = LEG4_JOURNEY.gorge;
   const [w, e] = gorgeRidgeRects();
-  if (z >= w.z0 && z <= w.z1 && x < G.entry.x0 && x >= G.faces.west.x0 - ridgeW(z, 1)) return true;
-  if (z >= e.z0 && z <= e.z1 && x > G.pit.x1 && x <= G.faces.east.x1 + ridgeW(z, 2)) return true;
+  if (z >= w.z0 && z <= w.z1 && x <= w.x1 && x >= G.faces.west.x0 - ridgeW(z, 1)) return true;
+  if (z >= e.z0 && z <= e.z1 && x >= e.x0 && x <= G.faces.east.x1 + ridgeW(z, 2)) return true;
   return false;
 }
 export function gorgeRidge(tc: TerrainComposer, info: ReliefInfo): number {
@@ -8254,6 +8258,12 @@ export function courtSideReach(level: Level, layout: AscentLayout, opts: { extra
     const cx = (B.min.x + B.max.x) / 2;
     const cz = (B.min.z + B.max.z) / 2;
     if (court(cx, cz)) continue;
+    // (the gorge's own faces: their tops are out of every reach — 8.5 m over the entry deck, the ridge's crest beyond
+    // them; their being so is the faces' own assert and slot4's flood — not a standing place before the gorge)
+    {
+      const GF = LEG4_JOURNEY.gorge.faces;
+      if ([GF.west, GF.east].some((f) => B.min.x >= f.x0 - 0.3 && B.max.x <= f.x1 + 0.3 && B.min.z >= f.z0 - 0.3 && B.max.z <= f.z1 + 0.3)) continue;
+    }
     // (a ridge's own solid: a face topped at the crest, touching it)
     if (B.max.y >= GORGE_RIDGE.crest - 0.5 && C.some(([x, y, z]) => y >= GORGE_RIDGE.crest - 0.5 && Math.hypot(Math.max(B.min.x - x, 0, x - B.max.x), Math.max(B.min.z - z, 0, z - B.max.z)) <= 1.5)) continue;
     if (cx < x0 || cx > x1 || cz < z0 || cz > z1) continue;
