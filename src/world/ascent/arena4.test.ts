@@ -72,7 +72,8 @@ describe('arena 4: the pin (his fight, relative to his pad)', () => {
     const slab = r.solids.find((s) => s.tag === 'temple-hall')!;
     expect(slab.box).toEqual([3, A4_HALL_H, 29, 41, A4_HALL_H + 0.6, 55]);
     expect(r.solids.filter((s) => s.tag === 'temple-beam').map((s) => s.box[1])).toEqual([4.5, 4.5, 4.5]);
-    expect(r.decor.filter((d) => d.tag === 'brazier').map((d) => [d.x, d.z]).sort()).toEqual([[37, 35], [37, 49], [7, 35], [7, 49]].sort());
+    // the four SOLID braziers (the user's ruling, 2026-12-19): 0.8 × 0.8 m, 1.0 m above the floor, the decor on top
+    expect(r.decor.filter((d) => d.tag === 'brazier').map((d) => [d.x, d.z]).sort()).toEqual([[37, 32], [37, 50], [7, 32], [7, 50]].sort());
     expect(r.arena.kickPairs).toEqual([{ axis: 'x', lane: [10.9, 34.6, 12.1, 38.4] }]);
     expect(r.arena.entry).toEqual([22, 29]);
     expect(r.arena.roofed).toBe(true);
