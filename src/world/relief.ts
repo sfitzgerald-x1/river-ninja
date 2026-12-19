@@ -8686,6 +8686,11 @@ export function clearFallCone(b: LevelBuilder, layout: AscentLayout): number {
  * lifted its north-east edge vertex to the escarpment's 42). Lower only. Returns the vertices lowered.
  */
 export function flatAnnexes(tc: TerrainComposer, info: ReliefInfo): number {
+  // (THE JOURNEY ONLY — the structures coder's cell-by-cell check: on today's layout this pulled her annex's north-east
+  // edge vertex (−16, 42), which the rims lift to the escarpment's 36, down to 24: a 2 m notch 12 m deep beside seal 2.
+  // Today's layout keeps main's ground; on the journey her pavilion needs the annex flat to its corners — the corner there
+  // is court-side floor under the escarpment, 7.4 m west of seal 2's post, and lowers no line)
+  if (!journeyOf(info.layout)) return 0;
   const H = tc.heights;
   let n = 0;
   for (const st of info.layout.stops) {
