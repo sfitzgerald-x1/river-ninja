@@ -941,7 +941,7 @@ export type ControlCue =
 // ---------------------------------------------------------------------------
 // EVENTS (mechanics -> VFX / UI / audio / camera). See src/core/events.ts for the bus.
 // ---------------------------------------------------------------------------
-export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'enemyArrow' | 'drop' | 'shogunHeavy' | 'hazard' | 'rush' | 'fire' | 'enemyRush' | 'enemyFire' | 'sprintSlash' | 'legSweep' | 'heavy' | 'launcher';
+export type HitKind = 'swipe' | 'spin' | 'shuriken' | 'assassination' | 'enemySlash' | 'enemyShuriken' | 'enemyArrow' | 'drop' | 'shogunHeavy' | 'hazard' | 'rush' | 'fire' | 'enemyRush' | 'enemyFire' | 'sprintSlash' | 'legSweep' | 'heavy' | 'launcher' | 'finisher';
 export type SurfaceKind = SolidMaterial | 'terrain' | 'grass' | 'water';
 
 export interface GameEvents {
