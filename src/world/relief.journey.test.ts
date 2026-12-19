@@ -24,7 +24,7 @@ import {
 } from './relief';
 import { ascentJourneyDraft, LEG2_ROAD } from './relief.draft';
 import { validateLevel } from './validate';
-import { boundaryZoneProblems, validateWater, waterEdgeProblems, waterRunProblems, withFalls } from './water';
+import { boundaryZoneProblems, shallowEdgeProblems, validateWater, waterEdgeProblems, waterRunProblems, withFalls } from './water';
 
 vi.setConfig({ testTimeout: 600_000 });
 const L = ascentJourneyDraft();
@@ -93,6 +93,17 @@ describe('the journey: leg 2', () => {
       const edge = waterEdgeProblems(lv, falls);
       console.log(`JOURNEY seed ${seed} water edges: ${edge.walls.length} wall vertices, ${edge.deepEdges} edge vertices deeper than 0.3 m`);
       expect(edge.walls.filter(Boolean)).toEqual([]);
+      // the low banks' edge water ≤ 0.3 m (the washed-out gap's pool is declared deep to its edge: a miss lands in it)
+      {
+        const [gfx, gfz] = J.gap.from;
+        const [gtx, gtz] = J.gap.to;
+        const gapPool = (x: number, z: number) => {
+          const dx = gtx - gfx, dz = gtz - gfz;
+          const t = Math.max(0, Math.min(1, ((x - gfx) * dx + (z - gfz) * dz) / (dx * dx + dz * dz)));
+          return Math.hypot(x - (gfx + dx * t), z - (gfz + dz * t)) < 8;
+        };
+        expect(shallowEdgeProblems(lv, falls, gapPool)).toEqual([]);
+      }
       // THE POND'S WATERFALL: a side stream from its hanging valley — ≥ 9 m, as wide as the old sheet (10 m), its foot in
       // a channel at the pond's level; in view from the road's first sight of the pond (the pond stairs' top)
       const lip = J.sideStream.points[J.sideStream.fallAt];

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { PhysicsWorld } from '../core/physics';
 import { buildAscentPreview } from './relief';
 import { ascent1ADraft } from './relief.draft';
-import { boundaryZoneProblems, validateWater, waterEdgeProblems, waterRunProblems, withFalls } from './water';
+import { boundaryZoneProblems, shallowEdgeProblems, validateWater, waterEdgeProblems, waterRunProblems, withFalls } from './water';
 
 const SEEDS = [1, 2, 3, 7, 42];
 const count = (ps: string[], re: RegExp) => {
@@ -40,5 +40,8 @@ describe('water a runner meets', () => {
       const edge = waterEdgeProblems(p.level, falls);
       console.log(`WATEREDGE seed ${seed}: ${edge.walls.length} wall vertices, ${edge.deepEdges} edge vertices deeper than 0.3 m`);
       expect(edge.walls.filter(Boolean)).toEqual([]);
+      // and the water a runner steps into off a low bank ≤ 0.3 m deep within 1 m of its line (outside the plunge pools):
+      // the level does not lean on the motor's deep-entry allowance
+      expect(shallowEdgeProblems(p.level, falls)).toEqual([]);
     }, 600_000);
 });

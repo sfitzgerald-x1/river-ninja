@@ -39,7 +39,8 @@ export const VALLEY_RIVER: P3[] = [
   // floor (surface 3.4), 0.4 m deep, against the pad's edge (x ≈ 16.5) — a riffle from (19, 6, −105) down to it
   // (≤ 9°: no fall, no face) — and the valley's river below runs ≈ 1 m lower than before as far as z −275
   [21.5, 3.4, -122], [21.5, 3.4, -140], [19, 3.4, -152], [20, 3.39, -158],
-  [32, 3.35, -166], [37, 3.3, -180], [45, 3.25, -193], [54, 3.2, -203],
+  // (the toll-road keeper's clearing at (45.1, −173.7): the course 3–5.5 m west of where it ran, its edge ≈ 11.5 m off)
+  [29, 3.35, -166], [31.5, 3.3, -180], [45, 3.25, -193], [54, 3.2, -203],
   [62.4, 3.15, -210.0], // (iii) the ford
   [70, 3.1, -216], [73, 3.05, -228], [72, 3.0, -242], [70, 2.97, -256], [70, 2.94, -266], [69, 2.9, -275], [62, 2.8, -282],
   [53.35, 2.7, -277.8], // (ii) the stepping stones
@@ -116,6 +117,11 @@ export const A1_CASCADE_FOOT: P3 = [19.22, 3.4, -106.48];
 export function ascent1ADraft(): AscentLayout {
   const L: AscentLayout = structuredClone(ASCENT);
   L.bounds = { ...L.bounds, z0: -460 };
+  // THE FORT (FORT_BLUFF, a proposal to the structures coder): the gate stairs leave the court by the north breach
+  // (x −12 … −4), follow the north ditch's outer side and come round outside the west ditch onto the stair axis — the
+  // old line ran along the north wall and through the NW tower and both ditches' corner
+  const gs = L.paths.find((p) => p.id === 'gate-stairs');
+  if (gs) gs.points = [[0, 6, -124], [-8, 6, -124], [-8, 6, -113], [-33, 6, -113], [-38, 6, -119.5], [-38, 6, -114], [-38, 14, -92]];
   const spawn = L.stops.find((s) => s.kind === 'spawn')!;
   spawn.centre = [62, -425];
   spawn.y = 10;
@@ -246,7 +252,7 @@ export const LEG2_FEATURES = {
     { rect: { x0: -24, z0: 90, x1: -16, z1: 116 }, surfaceY: 21.2 },
   ],
   /** The washed-out cliff road: the gap along the road (from → to), the slab's side (−x), the sprint lane before it. */
-  gap: { from: [-32, 160] as [number, number], to: [-33, 172] as [number, number], road: 24.4, lane: [[-27.5, 152.5], [-31, 159.5]] as [number, number][] },
+  gap: { from: [-32, 160] as [number, number], to: [-33, 172] as [number, number], road: 24.4, lane: [[-27.5, 152.5], [-31, 159.5]] as [number, number][], way: [[-38, 151.5], [-29.5, 152.5]] as [number, number][] },
   /** Deeper water: the gap's pool (≥ 1.4 m). */
   depths: [{ x: -33, z: 165, depth: 1.8 }, { x: -38, z: 170, depth: 1.6 }, { x: -37, z: 160, depth: 1.6 }],
   /** Wider water at the pool (so a miss anywhere along the gap lands in it). */
@@ -265,7 +271,9 @@ export function ascentJourneyDraft(): AscentLayout & { journey: typeof LEG2_FEAT
   a2.centre = [a2.centre[0], a2.centre[1] + D.dz];
   a2.y += D.dy;
   a2.pad = { ...a2.pad!, z0: a2.pad!.z0 + D.dz, z1: a2.pad!.z1 + D.dz };
-  a2.annex = (a2.annex ?? []).map((r) => ({ ...r, z0: r.z0 + D.dz, z1: r.z1 + D.dz }));
+  // (the annex stops 6 m short of the thousand gates' cut: the cut's west wall comes down to it as hillside in two
+  // benches — at x1 −15 the wall stood one vertex thick between the cut and the annex, the slab in the lead's a2 frame)
+  a2.annex = (a2.annex ?? []).map((r) => ({ ...r, z0: r.z0 + D.dz, z1: r.z1 + D.dz, x1: Math.min(r.x1, -21) }));
   for (const g of L.groups) if (g.stop === 'A2') g.at = [g.at[0], g.at[1] + D.dz];
   for (const b of L.bells) if (b.stop === 'A2') b.at = [b.at[0], b.at[1] + D.dz];
   for (const c of L.closeQuarters) if (c.stop === 'A2') c.lane = { ...c.lane, z0: c.lane.z0 + D.dz, z1: c.lane.z1 + D.dz };

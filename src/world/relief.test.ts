@@ -8,6 +8,7 @@ import { ascent1ADraft } from './relief.draft';
 const ASCENT = ascent1ADraft();
 import { BENCH } from './bench';
 import { escapeAnalysis, LANDFORM_INFO, SLOPE_BANDS, terrainMetrics } from './landforms';
+import { FORT_BLUFF, KEEPER_YARD, wedgeCells } from './relief';
 import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, designatedOpen, foliageCoverage, OPEN_REASONS, viewAxis, VIEW_LANE, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings, reliefFeatures,
   sheerFaces,
   terrainRibs, AIR_MARGIN, ascentBiome, plantUndergrowth, templeEdge, GRADE, GRADE_WALKS } from './relief';
@@ -39,6 +40,88 @@ describe('the ascent relief', () => {
       const p = buildAscentPreview(ASCENT, seed);
       const lv = p.level;
       const hf = new Heightfield(lv.terrain);
+      // THE PLANTING BUDGET PER LEG (the lead: ≤ 5,000 decor and ≤ 80 zones per leg in view; thickets merged): every leg
+      // of the base layout under both
+      {
+        const dec = new Map<number, number>(), zn = new Map<number, number>();
+        for (const d of lv.decor) if (d.leg !== undefined) dec.set(d.leg, (dec.get(d.leg) ?? 0) + 1);
+        for (const z of lv.zones) if (z.leg !== undefined) zn.set(z.leg, (zn.get(z.leg) ?? 0) + 1);
+        for (const [leg, n] of dec) expect(n, `leg ${leg}'s decor`).toBeLessThanOrEqual(5000);
+        // (leg 4's snow-bamboo forest: ~65 % of its thicket zones lie > 30 m from any path, on ground too broken to merge —
+        // a ratchet at 130 until the lead rules on far thickets)
+        for (const [leg, n] of zn) expect(n, `leg ${leg}'s zones`).toBeLessThanOrEqual(leg === 4 ? 130 : 80);
+      }
+      // THE BANDIT KING'S CAMP (lead 88a18baa): his pad dead flat, and the east bank he teeters on a 2.5–3 m drop to the
+      // wading reach all along it (z −156 … −126)
+      {
+        const a1 = ASCENT.stops.find((s) => s.boss === 'banditKing')!;
+        const P = a1.pad!;
+        let dev = 0;
+        for (let z = P.z0; z <= P.z1; z += 1) for (let x = P.x0; x <= P.x1; x += 1) dev = Math.max(dev, Math.abs(hf.height(x, z) - a1.y));
+        expect(dev, 'the camp pad is flat').toBeLessThan(0.05);
+        for (let z = -156; z <= -126; z += 2) {
+          const d = hf.height(16, z) - hf.height(18, z);
+          expect(d, `the camp's east bank at z ${z}`).toBeGreaterThanOrEqual(2.5);
+          expect(d, `the camp's east bank at z ${z}`).toBeLessThanOrEqual(3.05);
+        }
+        // THE LEVEL YARD (the toll-road keeper's clearing): 8 m round the post flat (≤ 6° on the interpolated ground), dry,
+        // no thicket or tall-grass zone, no planting, no solid
+        for (const [name, Y] of [["toll-road keeper's yard", KEEPER_YARD]] as const) {
+          let worst = 0;
+          for (let a = 0; a < 360; a += 10)
+            for (let r = 0; r <= Y.r; r += 0.5) {
+              const x = Y.x + Math.cos((a * Math.PI) / 180) * r;
+              const z = Y.z + Math.sin((a * Math.PI) / 180) * r;
+              const g = Math.hypot(hf.height(x + 0.5, z) - hf.height(x - 0.5, z), hf.height(x, z + 0.5) - hf.height(x, z - 0.5));
+              worst = Math.max(worst, (Math.atan(g) * 180) / Math.PI);
+              expect(lv.rivers.some((rv) => { const k = new RiverIndex(rv).sample(x, z); return !!k && k.dist <= k.halfWidth; }), `${name} (${x.toFixed(1)}, ${z.toFixed(1)}) dry`).toBe(false);
+            }
+          expect(worst, `the ${name} is flat`).toBeLessThanOrEqual(6);
+          const near = (b: { min: { x: number; z: number }; max: { x: number; z: number } }) => Math.hypot(Math.max(b.min.x - Y.x, 0, Y.x - b.max.x), Math.max(b.min.z - Y.z, 0, Y.z - b.max.z)) < Y.r;
+          expect(lv.zones.filter((zn) => (zn.kind === 'thicket' || zn.kind === 'grass') && near(zn.box)).length, `no thicket / tall grass in the ${name}`).toBe(0);
+          expect(lv.decor.filter((d) => Math.hypot(d.pos.x - Y.x, d.pos.z - Y.z) < Y.r).length, `no planting in the ${name}`).toBe(0);
+          expect(lv.solids.filter((so) => near(so.box)).map((so) => `${so.id} ${so.tag}`), `no solid in the ${name}`).toEqual([]);
+        }
+        // THE BANDIT KING'S FORT (FORT_BLUFF): the terrace flat within 10 cm under every wall; each ditch 2–3 m deep and
+        // dry; each crossing a walkable grade (≤ 24°) across its ditch; no wedge within 150 m of the court
+        {
+          const F = FORT_BLUFF;
+          let tdev = 0;
+          for (let z = F.terrace.z0; z <= F.terrace.z1; z += 1) for (let x = F.terrace.x0; x <= F.terrace.x1; x += 1) tdev = Math.max(tdev, Math.abs(hf.height(x, z) - F.y));
+          expect(tdev, 'the fort terrace is flat').toBeLessThan(0.1);
+          for (const d of F.ditches) {
+            let lo = Infinity;
+            const mid = (d.from + d.to) / 2;
+            for (let along = mid - 6; along <= mid + 6; along += 1)
+              for (let off = 0; off <= 8; off += 0.5) {
+                const x = d.axis === 'x' ? d.at + d.out * off : along;
+                const z = d.axis === 'x' ? along : d.at + d.out * off;
+                if (F.crossings.some((c) => c.ditch === d.id && Math.abs(along - c.at) < c.half + 8)) continue;
+                lo = Math.min(lo, hf.height(x, z));
+                expect(lv.rivers.some((rv) => { const k = new RiverIndex(rv).sample(x, z); return !!k && k.dist <= k.halfWidth; }), `the ${d.id} ditch is dry at (${x}, ${z})`).toBe(false);
+              }
+            if (lo < Infinity) expect(Math.abs(F.y - lo - d.depth), `the ${d.id} ditch's depth`).toBeLessThan(0.4);
+          }
+          for (const c of F.crossings) {
+            const d = F.ditches.find((q) => q.id === c.ditch)!;
+            let worst = 0;
+            const span = Math.min(d.maxOff, d.depth / Math.tan((F.innerDeg * Math.PI) / 180) + d.floor + d.depth / Math.tan((F.outerDeg * Math.PI) / 180));
+            for (let off = -2; off <= span; off += 0.5) {
+              const x = d.axis === 'x' ? d.at + d.out * off : c.at;
+              const z = d.axis === 'x' ? c.at : d.at + d.out * off;
+              const x2 = d.axis === 'x' ? x + d.out * 0.5 : x;
+              const z2 = d.axis === 'x' ? z : z + d.out * 0.5;
+              worst = Math.max(worst, (Math.atan(Math.abs(hf.height(x2, z2) - hf.height(x, z)) / 0.5) * 180) / Math.PI);
+            }
+            expect(worst, `the ${c.ditch} crossing at ${c.at} is walkable`).toBeLessThanOrEqual(24.5);
+          }
+          const nearCourt = wedgeCells(lv).filter((q) => Math.hypot(q.x - 0, q.z + 140) < 150);
+          expect(nearCourt.map((q) => `(${q.x}, ${q.z})`), 'no wedge within 150 m of the court').toEqual([]);
+        }
+        // the wedge report (a body that slid there can neither slide on nor walk away; the real motor judges each)
+        const w = wedgeCells(lv);
+        console.log(`WEDGES seed ${seed}: ${w.length}${w.length ? ' — ' + w.map((q) => `(${q.x}, ${q.z}) ${q.y.toFixed(1)} m ${q.slope.toFixed(0)}°`).join(' | ') : ''}`);
+      }
       // the level is valid
       // (SET ASIDE until the shared TREE metrics follow the user's direction C — "climbing them is not important": the
       // world's trunk rules still want climbable trunks up to the crown; the preview's trunks are plain 2.5–3.5 m
