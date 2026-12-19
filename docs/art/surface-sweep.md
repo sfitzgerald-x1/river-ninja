@@ -1,6 +1,8 @@
 # Static surface sweep
 
-From the repo root run `node src/poc/world-art/surfaceSweep.mjs shots/surface-sweep`. The tool uses one Playwright headless shell, Vite on 127.0.0.1:5179 and WebGL2. It writes `seed-1.json` and `seed-42.json`. No game instrumentation is needed. Exit 1 means a pixel or geometry check failed. A browser or shader error also fails the run.
+`npm run check` runs a CPU-only subset in the toll (seed 1) and gate (seed 42) suites, reusing their level builds. It checks the A1 kick decks, closed gate, bridge, palisade and posts, opening gatehouse roof, a fitted cliff joint and a seasonal village house. Any conflicting triangle pair fails the test. Run just these guards with `npx vitest run --maxWorkers=2 src/render/world/{toll,gate}.test.ts -t 'competing coplanar pigment'`.
+
+The full GPU sweep is opt-in. From the repo root run `node src/poc/world-art/surfaceSweep.mjs shots/surface-sweep`. The tool uses one Playwright headless shell, Vite on 127.0.0.1:5179 and WebGL2. It writes `seed-1.json` and `seed-42.json`. No game instrumentation is needed. Exit 1 means a pixel or geometry check failed. A browser or shader error also fails the run.
 
 ## Coverage
 
