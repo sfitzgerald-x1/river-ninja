@@ -704,7 +704,7 @@ describe('four-boss signals', () => {
       vfx.update(1 / 60, [m], 1.02);
       expect(stamps.count - calm).toBeGreaterThan(14); // the flares and the rising stream
       // His blade raised across his body in a windup: no rage stroke within reach of it.
-      const blade = { id: 4, time: 1.04, grip: v3(0.3, 1.5, -5.6), tip: v3(-0.9, 2.6, -5.2), inkTip: v3(-0.9, 2.6, -5.2) };
+      const blade = { id: 4, time: 1.04, grip: new T.Vector3(0.3, 1.5, -5.6), tip: new T.Vector3(-0.9, 2.6, -5.2), inkTip: new T.Vector3(-0.9, 2.6, -5.2) };
       scene.userData.masterBlade = blade;
       const m4 = new T.Matrix4(), at = new T.Vector3(), sc = new T.Vector3(), q = new T.Quaternion();
       const gx = blade.tip.x - blade.grip.x, gy = blade.tip.y - blade.grip.y, gz = blade.tip.z - blade.grip.z, len2 = gx * gx + gy * gy + gz * gz;
