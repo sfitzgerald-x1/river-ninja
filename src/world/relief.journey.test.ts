@@ -81,6 +81,19 @@ describe('the journey: leg 2', () => {
         if (c.air) expect(c.air.hSlack, `${c.arena} air pair ${c.air.S} → ${c.air.T}`).toBeLessThanOrEqual(-AIR_MARGIN);
         if (c.lip) expect(c.lip.slack, `${c.arena} lip pair ${c.lip.S} → ${c.lip.T}`).toBeGreaterThan(0);
       }
+      // THE FORD: wherever its road line is wet, the paved bed lies ≤ 0.3 m under the surface (declared 0.25)
+      {
+        const fp = L.paths.find((q) => q.id === 'ford')!.points;
+        let worst = 0;
+        for (let k = 0; k + 1 < fp.length; k++)
+          for (let u = 0; u <= 1; u += 0.05) {
+            const x = fp[k][0] + (fp[k + 1][0] - fp[k][0]) * u;
+            const z = fp[k][2] + (fp[k + 1][2] - fp[k][2]) * u;
+            const w = W.waterAt(x, z);
+            if (w !== null) worst = Math.max(worst, w.surfaceY - hf.height(x, z));
+          }
+        expect(worst, 'the ford\'s depth on its road line').toBeLessThanOrEqual(0.3);
+      }
       // LEG 3's SWITCHBACKS: no walker gets from one stretch to the next shorter than by its hairpin (a vertex flood on the
       // final ground, steps ≤ tan 50° × 2 m, from the middle stretch with both hairpins closed: the lower and the upper
       // stretch are ≥ 60 m of walking away — the road by either hairpin is ≈ 61–65 m — or out of reach)
