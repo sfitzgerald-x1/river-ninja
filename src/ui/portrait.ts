@@ -71,6 +71,8 @@ export class Portrait {
    *  True once warm. */
   warmed = false;
   private warmStage = 0;
+  /** Waiting on the model or on the driver's parallel compile: nothing to do this frame. */
+  get waiting() { return !this.failed && (!this.ready || this.warmStage === 1); }
   private rehearsing = 0;
   private rehearsed = 0;
   warmUp(): boolean {
@@ -81,7 +83,7 @@ export class Portrait {
         this.compileAll().then(() => { this.warmStage = 2; }, () => { this.warmStage = 2; });
         return false;
       }
-      if (this.warmStage === 1) return false; // the driver is still compiling, off the main thread where it can
+      if (this.warmStage === 1) return false; // the driver is still compiling, off the main thread where it can (see waiting)
       if (this.rehearsing < REHEARSAL.length) {
         const id = REHEARSAL[this.rehearsing];
         if (this.id !== id) { this.play(id); this.rehearsed = 0; }

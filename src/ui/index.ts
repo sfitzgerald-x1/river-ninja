@@ -201,15 +201,17 @@ export class InkHud implements Hud {
   constructor(storageKey?: string) { this.cues = new CueQueue(storageKey); }
   private off: (() => void)[] = [];
 
-  dispose() {
+  /** The HUD is going: unsubscribe and release the power card's portrait (and its WebGL context). */
+  dispose() { this.detach(); this.card.dispose(); }
+  /** Unsubscribe from the bus; the card keeps its portrait (and the factory that builds it). */
+  private detach() {
     for (const unsubscribe of this.off) unsubscribe();
     this.off = [];
     this.portals.clear(); this.lockTarget = null;
-    this.card.dispose();
   }
 
   attach(bus: EventBus<GameEvents>) {
-    this.dispose(); this.danger.clear(); this.run.clear(); this.rewards.clear();
+    this.detach(); this.danger.clear(); this.run.clear(); this.rewards.clear();
     this.bossActor = -1; this.phaseTime = 0;
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.off = [

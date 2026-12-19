@@ -60,25 +60,27 @@ export class PowerCard {
   private demo = false;
   /** Seconds a ready card has waited on a portrait still warming; bounded by PORTRAIT_WAIT. */
   private waited = 0;
-  private pending = false;
-  /** Builds the portrait; absent in tests and wherever WebGL is not available. */
+  /** The run is live (the player stepped out of the opening ink swipe): from then on the portrait's warm-up only
+   *  runs while the game is paused, never in play. Before it, the loading veil hides the work. */
+  private live = false;
+  /** Builds the portrait; absent in tests and wherever WebGL is not available. Kept across HUD re-attach. */
   makePortrait?: () => Portrait;
-  /** Runs a step when the page is idle (requestIdleCallback; a timer elsewhere). Tests run it at once. */
-  schedule: (step: () => void) => void = step => {
-    const idle = (globalThis as { requestIdleCallback?: (fn: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
-    if (idle) idle(step, { timeout: 4000 }); else setTimeout(step, 0);
-  };
+  /** Milliseconds of warm-up work allowed per frame: behind the loading veil, and while paused. */
+  static readonly LOADING_BUDGET = 24;
+  static readonly PAUSED_BUDGET = 8;
   private build() {
     if (this.portrait || !this.makePortrait) return;
     try { this.portrait = this.makePortrait(); } catch { this.makePortrait = undefined; }
   }
-  /** One idle step at a time: build the portrait, then (once its model is in) compile, then a first render. */
-  private prewarm() {
-    if (this.pending || !this.makePortrait && !this.portrait) return;
+  /** The portrait's build and warm-up (a parallel compile, a rehearsal of each demo, the ink settling), in steps
+   *  time-boxed to `budget` ms; only ever called behind the loading veil or while paused. */
+  private warm(budget: number) {
+    const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    const start = now();
+    if (!this.portrait) { this.build(); if (now() - start >= budget) return; }
     const p = this.portrait;
-    if (p && (p.warmed || p.failed)) return;
-    this.pending = true;
-    this.schedule(() => { this.pending = false; if (!this.portrait) this.build(); else this.portrait.warmUp(); });
+    if (!p) return;
+    while (!p.warmed && !p.failed && !p.waiting && now() - start < budget) p.warmUp();
   }
 
   /** Review flag: show this card at once. */
@@ -100,6 +102,7 @@ export class PowerCard {
       bus.on('bossEngaged', threat),
       bus.on('runStart', () => this.reset()),
       bus.on('runEnd', () => this.reset()),
+      bus.on('playerSpawn', e => { if (e.reason === 'start') this.live = true; }),
     ];
   }
 
@@ -110,7 +113,7 @@ export class PowerCard {
   }
   /** The HUD is going: release the portrait and its WebGL context. */
   dispose() { this.index = -1; this.out = -1; this.queue.length = 0; this.release(); }
-  private release() { this.portrait?.dispose(); this.portrait = undefined; this.drawn = false; this.demo = false; this.makePortrait = undefined; }
+  private release() { this.portrait?.dispose(); this.portrait = undefined; this.drawn = false; this.demo = false; }
   private threatened = false;
 
   dismiss() {
@@ -148,7 +151,8 @@ export class PowerCard {
       this.out = 0;
     }
     this.threatened = false;
-    this.prewarm();
+    if (!this.live) this.warm(PowerCard.LOADING_BUDGET);
+    else if (v.paused) this.warm(PowerCard.PAUSED_BUDGET);
     // A card ready to show waits for a warming portrait, but only so long: past PORTRAIT_WAIT (or if the model failed)
     // it shows with its text and seal alone.
     if (this.index < 0 && this.queue.length && this.calm >= CARD_CALM) {

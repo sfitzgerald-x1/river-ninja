@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import type { AbilityView, CharacterView, GameEvents, HudView } from '../core/contract';
 import { EventBus } from '../core/events';
 import { v3 } from '../core/math';
+import { InkHud } from './index';
 import { CARD_CALM, PORTRAIT_WAIT, CARD_LIFE, PowerCard, cardLines } from './powercard';
 
 const skills = (...won: boolean[]): AbilityView[] =>
@@ -99,25 +100,42 @@ it('waits for the NEW ABILITY announcement, and steps aside when combat resumes,
   run(CARD_CALM + 0.2); expect(card.index).toBe(0); // back, it had little time on screen
 });
 
-type Fake = { warmed: boolean; failed: boolean; steps: number; disposed: number; played: number; canvas: object;
-  warmUp(): boolean; play(): void; frame(): boolean; dispose(): void };
-const fake = (fails = false): Fake => ({ warmed: false, failed: false, steps: 0, disposed: 0, played: 0, canvas: {},
+type Fake = { warmed: boolean; failed: boolean; stuck: boolean; steps: number; disposed: number; played: number; canvas: object;
+  readonly waiting: boolean; warmUp(): boolean; play(): void; frame(): boolean; dispose(): void };
+const fake = (fails = false): Fake => ({ warmed: false, failed: false, stuck: false, steps: 0, disposed: 0, played: 0, canvas: {},
+  get waiting() { return !this.failed && !this.warmed && this.stuck; },
   warmUp() { if (fails) { this.failed = true; return false; } this.steps++; if (this.steps >= 2) this.warmed = true; return this.warmed; },
   play() { this.played++; }, frame() { return !this.failed; }, dispose() { this.disposed++; } });
+const spawn = (bus: EventBus<GameEvents>) => bus.emit('playerSpawn', { pos: v3(), yaw: 0, reason: 'start', duration: 0.85 } as never);
 
-it('builds one portrait for the session while idle (never in the bell frame), reuses it, and releases it only on disposal', () => {
+it('keeps the portrait factory through the real HUD attach, and builds and warms the portrait behind the loading veil', () => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(), made: Fake[] = [];
+  hud.card.makePortrait = () => { const p = fake(); made.push(p); return p as never; };
+  hud.attach(bus); // the game attaches right after creating the HUD
+  hud.attach(bus); // and a re-attach must not lose it either
+  const { view } = setup(false, false, false);
+  hud.update(1 / 60, view);
+  expect(made.length).toBe(1); expect(made[0].warmed).toBe(true); // built and warm while still loading
+  hud.dispose(); expect(made[0].disposed).toBe(1);
+});
+
+it('never warms in play: once the run is live, only while paused (a model arriving late is warmed on the next pause)', () => {
   const { card, view, run, bus } = setup(false, false, false);
-  const made: Fake[] = [], steps: (() => void)[] = [];
+  const made: Fake[] = [];
+  card.makePortrait = () => { const p = fake(); p.stuck = true; made.push(p); return p as never; };
+  run(0.1); expect(made.length).toBe(1); expect(made[0].steps).toBe(0); // built while loading; its model not in yet
+  spawn(bus); made[0].stuck = false; // the player steps out; the model arrives in play
+  run(2); expect(made[0].steps).toBe(0); expect(made[0].warmed).toBe(false); // no warm-up while playing
+  view.paused = true; run(0.1); expect(made[0].warmed).toBe(true); // paused: warmed
+});
+
+it('reuses one portrait for every card (the claim frame does no portrait work) and releases it only on disposal', () => {
+  const { card, view, run, bus } = setup(false, false, false);
+  const made: Fake[] = [];
   card.makePortrait = () => { const p = fake(); made.push(p); return p as never; };
-  card.schedule = step => { steps.push(step); };
-  const idle = () => { while (steps.length) steps.shift()!(); };
-  run(0.05); expect(made.length).toBe(0); // scheduled, not built inside the frame
-  idle(); expect(made.length).toBe(1);
-  for (let i = 0; i < 4; i++) { run(0.05); idle(); }
-  expect(made[0].warmed).toBe(true);
-  // The bell: the claim frame builds nothing and runs no portrait step.
-  view.abilities = skills(true, false, false); run(0.05);
-  expect(steps.length).toBe(0); expect(made.length).toBe(1);
+  run(0.1); spawn(bus); expect(made[0].warmed).toBe(true);
+  const steps = made[0].steps;
+  view.abilities = skills(true, false, false); run(0.05); expect(made[0].steps).toBe(steps);
   run(CARD_CALM + 0.3); expect(card.index).toBe(0); expect(made[0].played).toBe(1);
   run(CARD_LIFE + 1); expect(card.index).toBe(-1); expect(made[0].disposed).toBe(0); // kept for the next card
   view.abilities = skills(true, true, false); run(CARD_CALM + 0.3);
@@ -130,9 +148,8 @@ it('shows the text-and-seal card when the portrait fails to load, or is still wa
   for (const fails of [true, false]) {
     const { card, view, run } = setup(false, false, false);
     const p = fake(fails);
-    if (!fails) p.warmUp = () => false; // stuck warming (its model never arrives)
+    if (!fails) p.stuck = true; // stuck warming (its model never arrives)
     card.makePortrait = () => p as never;
-    card.schedule = step => step();
     run(0.2); view.abilities = skills(true, false, false);
     run(CARD_CALM + 0.1);
     if (fails) expect(card.index).toBe(0); // failed: no wait at all
