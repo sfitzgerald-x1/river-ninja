@@ -36,7 +36,7 @@ import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, BANDIT_KING, COMBAT, MOVE, REWARD } from '../shared/tuning';
 import { BANDIT_AI, BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
-import { GroundPlanner } from './groundPath';
+import { GroundPlanner, PENDING } from './groundPath';
 import { addActor, searchSpot, admitId, clearContact, duplicateFound, eligibleOwner, GONE_BOX, KING_OF_SQUAD, purgeClaims, purgeEchoesOf, purgeStale, releaseId, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
 
 const K = BANDIT_KING;
@@ -62,7 +62,7 @@ export const KING_AI = {
   reachQueryWithin: 40, // m: OPEN CAMP ruling 4 — the reach check's route query is only made this close (beyond: keep closing)
   unreachableAfter: 1.0, // s of failed reach checks before he counts the player unreachable (hysteresis)
   warmRadius: 80, // m round his post the ground planner's grids are sampled while he waits (no hitch at his first chase)
-  warmBudget: 200, // cells a step (≈ 0.5 ms)
+  warmBudget: 60, // cells a step (≈ 1.4 ms at the measured 23 µs a cell on the real ascent)
   waterStop: 0.15, // m: OPEN CAMP — water at least this deep ahead ends a charge / a step-in (no stun: his recovery)
   wadeFrom: 0.2, // m: OPEN CAMP — he walks at pursuit.wadeMul in water at least this deep (deeper than wadeDepth: refused)
   // perception
@@ -521,6 +521,12 @@ export class BanditKing implements BossActor {
     // OPEN CAMP ruling 4: from where he cannot go, the player's thrown weapons and Fire (shuriken, bolt, burst, burn) do
     // nothing to him — from the first hit (shared delivery shows the `deflect`)
     if (fromPlayer && this.unreachable && K.unreachable.rangedImmune && (isThrownHit(hit) || isBurnTick(hit) || hit.kind === 'fire')) return { applied: false, damage: 0, killed: false };
+    // OPEN CAMP — CUT WHILE PURSUING (the lead's ruling: a kiter who opens a gap and throws must not chip the first boss
+    // to death without ever fighting him): while he pursues — the player outside his camp target and beyond
+    // pursuit.runBeyond — a thrown weapon from his FRONT half (a shuriken, the Fire bolt's direct hit) is cut (`deflect`);
+    // never in his openings, never from behind, never inside runBeyond or in his camp. A Fire burst's splash still lands
+    // at his guarded multiplier (its burst is at his feet, not in his hands)
+    if (fromPlayer && p && this.cutsWhilePursuing(p, hit)) return { applied: false, damage: 0, killed: false };
     // anything else that reaches him (a blade: the player came to him) ends the latch: the fight starts
     // (K8b.3: a REAL melee blow — not a thrown hit, not a burn tick of the player's fire, whose damage still applies)
     if (fromPlayer && this.resetLatched && !isThrownHit(hit) && !isBurnTick(hit)) this.resetLatched = false;
@@ -545,7 +551,10 @@ export class BanditKing implements BossActor {
     const raw = asFinisher ? COMBAT.swipes[2].damage : hit.damage;
     // GUARDED: outside his openings (recoveries, the wall stun, a stagger, a throw's release) a blow only half lands —
     // reading his tells and punishing the openings is the fast way; mashing into him is the slow one
-    const big = poiseOf(hit) >= K.armourBreakPoise || hit.kind === 'drop';
+    // (a Fire burst's SPLASH while he pursues beyond runBeyond lands at the guarded multiplier: its poise would make it
+    // a guard-breaking blow, and a level-3 burst at his feet — 36 — would out-chip the volley the cut refuses him)
+    const pursuedSplash = fromPlayer && !!p && (hit as MechanicsHitInfo).splash === true && this.pursuingBeyond(p);
+    const big = (poiseOf(hit) >= K.armourBreakPoise || hit.kind === 'drop') && !pursuedSplash;
     const openMul = this.state === 'stun' ? this.stunMul : this.isOpen() || big || dmgMul > 1 ? 1 : armourMul(hit, K.guardedTakenMul);
     const r = this.health.damage(raw * armourMul(hit, K.damageTakenMul) * openMul * dmgMul);
     this.syncBeads();
@@ -1192,8 +1201,14 @@ export class BanditKing implements BossActor {
     if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
     const p0 = this.plan;
     const wait = p0 && !p0.path ? 2 : 1;
-    if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) this.plan = { goal: { ...goal }, path: this.planner.path(this.pos, goal), at: ctx.time };
-    const path = this.plan!.path;
+    if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) {
+      const r = this.planner.path(this.pos, goal, Infinity, ctx.time);
+      // PENDING (the step's sampling budget ran out): keep the old route, ask again next step
+      if (r === PENDING) {
+        if (!p0) this.plan = { goal: { ...goal }, path: null, at: -Infinity };
+      } else this.plan = { goal: { ...goal }, path: r, at: ctx.time };
+    }
+    const path = this.plan?.path;
     if (!path || !path.length) return null;
     while (path.length > 1 && distXZ(this.pos, path[0]) < 1.2) path.shift();
     // the farthest route point within ~5 m that his body reaches in a STRAIGHT line (never a cut corner through a post)
@@ -1232,6 +1247,10 @@ export class BanditKing implements BossActor {
     if (ctx.time < this.reachCheckAt) return;
     this.reachCheckAt = ctx.time + K.pursuit.reachCheckEvery;
     const ok = this.isPhased(p) || this.canReach(ctx, p.pos);
+    if (ok === null) {
+      this.reachCheckAt = ctx.time; // the route query ran out of this step's budget: ask again next step
+      return;
+    }
     if (ok) {
       this.clearReach();
       return;
@@ -1243,7 +1262,8 @@ export class BanditKing implements BossActor {
     this.unreachable = false;
     this.unreachableSince = null;
   }
-  private canReach(ctx: SimContext, at: Vec3): boolean {
+  /** Can he get at `at`? null = not known yet (the route query ran out of this step's sampling budget). */
+  private canReach(ctx: SimContext, at: Vec3): boolean | null {
     const d = distXZ(this.pos, at);
     if (d > KING_AI.reachQueryWithin) return true;
     const dy = at.y - this.pos.y;
@@ -1252,7 +1272,8 @@ export class BanditKing implements BossActor {
     const land = d <= KING_AI.leapRangeMax + 1.2 ? this.leapLanding(ctx, at, Math.abs(dy) > KING_AI.perchDy) : null;
     if (land && distXZ(land, at) <= K.chop.radius) return true;
     if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
-    return !!this.planner.path(this.pos, at, KING_AI.perchDy);
+    const r = this.planner.path(this.pos, at, KING_AI.perchDy, ctx.time);
+    return r === PENDING ? null : !!r;
   }
   /** Ruling 4 (b): he holds the nearest walkable ground within unreachable.holdRange of the player with a cleaver lane
    *  and throws on his normal cadence. */
@@ -1283,6 +1304,17 @@ export class BanditKing implements BossActor {
   /** His walking speed toward a target `d` m away: beyond pursuit.runBeyond (open camp) he RUNS. */
   private pursuitSpeed(d: number): number {
     return !KING_TEST.legacyCamp && d > K.pursuit.runBeyond ? K.pursuit.runSpeed : K.walkSpeed;
+  }
+  /** CUT WHILE PURSUING: a thrown hit (not a burst's splash) from his front half while he pursues beyond runBeyond. */
+  private cutsWhilePursuing(p: Actor, hit: HitInfo): boolean {
+    if (!this.pursuingBeyond(p)) return false;
+    if (!isThrownHit(hit) || (hit as MechanicsHitInfo).splash === true) return false;
+    const f = forwardFromYaw(this.yaw);
+    return (p.pos.x - this.pos.x) * f.x + (p.pos.z - this.pos.z) * f.z > 0;
+  }
+  /** Pursuing beyond runBeyond, outside his openings, the player outside his camp target (the cut's zone). */
+  private pursuingBeyond(p: Actor): boolean {
+    return !KING_TEST.legacyCamp && this.engaged && !this.campTarget && !this.isOpen() && distXZ(this.pos, p.pos) > K.pursuit.runBeyond;
   }
   /** Engaged and pursuing (the open camp): his henchmen track the player with him (bandit.ts reads it). */
   pursuing(): boolean {

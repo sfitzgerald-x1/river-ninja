@@ -4,7 +4,9 @@
 // kit's rhythm; the spammer mashes. Run it with --maxWorkers=1.
 import { describe, expect, it, vi } from 'vitest';
 import { BANDIT_KING } from '../shared/tuning';
+import { distXZ } from '../../core/math';
 import { fight, type BotKind, type FightResult } from './bots';
+import { isKing, type BanditKing } from './king';
 import { CONTACT_STATS } from './common';
 
 // CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
@@ -172,9 +174,28 @@ describe('ARENA 1 (open camp) bench rows', () => {
   }, 14_400_000);
   // the KITER with no clock (the lead's ruling: a 180 s row that times out does not settle him): capped at 600 s
   it.runIf(MEASURE && ROW === 'arena1' && part === 'kiter')('the kiter with no clock (600 s cap)', () => {
-    const rs = Array.from({ length: 20 }, (_, s) => fight('kiter', s + 1, { camp: 'ascent', maxTime: 600 }));
+    // and the damage he takes WHILE PURSUING (the player outside his camp target and beyond pursuit.runBeyond)
+    const pursuedDmg: number[] = [];
+    const rs = Array.from({ length: 20 }, (_, s) => {
+      let dmg = 0;
+      let last = -1;
+      const r = fight('kiter', s + 1, {
+        camp: 'ascent',
+        maxTime: 600,
+        onStep: (w) => {
+          const k = w.sim.actors.find(isKing) as BanditKing | undefined;
+          if (!k) return;
+          const hp = k.hp();
+          const zone = k.pursuing() && !(k as unknown as { campTarget: boolean }).campTarget && distXZ(k.pos, w.player.pos) > BANDIT_KING.pursuit.runBeyond;
+          if (last >= 0 && hp < last && zone) dmg += last - hp;
+          last = hp;
+        },
+      });
+      pursuedDmg.push(dmg);
+      return r;
+    });
     const kb: Record<string, number> = {};
     for (const r of rs) if (r.deathBy) kb[r.deathBy.src] = (kb[r.deathBy.src] ?? 0) + 1;
-    console.log(`[arena1] ` + line('kiter-600', rs) + `; median pips lost (all) ${med(rs.map((r) => r.pipsLost))}; killing blows ${JSON.stringify(kb)}`);
+    console.log(`[arena1] ` + line('kiter-600', rs) + `; median pips lost (all) ${med(rs.map((r) => r.pipsLost))}; damage to him while pursuing: total ${pursuedDmg.reduce((a, b) => a + b, 0).toFixed(0)}, worst fight ${Math.max(...pursuedDmg).toFixed(0)}; killing blows ${JSON.stringify(kb)}`);
   }, 14_400_000);
 });

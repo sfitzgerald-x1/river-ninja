@@ -17,7 +17,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { NinjaActor, Squad, squadFor, Steering, type SteerResult } from '../enemies';
-import { GroundPlanner } from './groundPath';
+import { GroundPlanner, PENDING } from './groundPath';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, isThrownHit } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -1575,8 +1575,14 @@ export class BanditActor implements EnemyActor {
     if (!this.planner) this.planner = new GroundPlanner(ctx.physics, R, H, BANDIT_AI.maxDrop);
     const p0 = this.plan;
     const wait = p0 && !p0.path ? 2 : 1;
-    if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) this.plan = { goal: { ...goal }, path: this.planner.path(this.pos, goal), at: ctx.time };
-    const path = this.plan!.path;
+    if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) {
+      const r = this.planner.path(this.pos, goal, Infinity, ctx.time);
+      // PENDING (the step's sampling budget ran out): keep the old route, ask again next step
+      if (r === PENDING) {
+        if (!p0) this.plan = { goal: { ...goal }, path: null, at: -Infinity };
+      } else this.plan = { goal: { ...goal }, path: r, at: ctx.time };
+    }
+    const path = this.plan?.path;
     if (!path || !path.length) return null;
     while (path.length > 1 && distXZ(this.pos, path[0]) < 1.0) path.shift();
     let k = 0;

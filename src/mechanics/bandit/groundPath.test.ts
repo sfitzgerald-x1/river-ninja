@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { BANDIT_KING } from '../shared/tuning';
-import { GRID, GroundPlanner } from './groundPath';
+import { GRID, GroundPlanner, PENDING, type PathResult } from './groundPath';
 import { flatLevel } from './testkit';
 
 const K = BANDIT_KING;
@@ -15,7 +15,7 @@ const gapLevel = (w: number, off: number) =>
     { id: 1, box: box3(-30, 0, -0.5, off - w / 2, 3, 0.5), material: 'stone' },
     { id: 2, box: box3(off + w / 2, 0, -0.5, 30, 3, 0.5), material: 'stone' },
   ]);
-const throughGap = (path: Vec3[] | null) => !!path && path.every((q) => Math.abs(q.x) < 25);
+const throughGap = (path: PathResult) => Array.isArray(path) && path.every((q) => Math.abs(q.x) < 25);
 
 describe('groundPath: the King-sized ground planner', () => {
   it('a 2 m gap (his body is 1.6 m) routes at every offset from the 1.5 m cell lines; a 1.5 m gap never does', () => {
@@ -30,7 +30,7 @@ describe('groundPath: the King-sized ground planner', () => {
       for (const p of [king(lv), new GroundPlanner(new PhysicsWorld(lv), 0.35, 1.8, 2)]) {
         const path = p.path({ x: 0, y: 0, z: -6 }, { x: 0, y: 0, z: 6 });
         expect(path, `offset ${off}`).not.toBeNull();
-        const pts = [{ x: 0, y: 0, z: -6 }, ...path!];
+        const pts = [{ x: 0, y: 0, z: -6 }, ...(path as Vec3[])];
         for (let i = 1; i < pts.length; i++) {
           const a = pts[i - 1];
           const b = pts[i];
@@ -51,14 +51,31 @@ describe('groundPath: the King-sized ground planner', () => {
     const ramp = flatLevel([], [], (_x, z) => Math.max(0, Math.min(3, z * 0.3)));
     expect(king(ramp).path({ x: 0, y: 0, z: -10 }, { x: 0, y: 3, z: 15 }, 1.2)).not.toBeNull();
   });
+  it('a query with a step time shares that step\'s sampling budget: out of it, PENDING; the same query next step goes further, and the route it finally returns equals the unbudgeted one', () => {
+    const lv = gapLevel(2.0, 0.4);
+    const free = king(lv).path({ x: 0.4, y: 0, z: -60 }, { x: 0.4, y: 0, z: 60 });
+    const p = new GroundPlanner(new PhysicsWorld(lv), K.radius, K.height, K.walkMaxDrop, K.pursuit.wadeDepth);
+    let r = p.path({ x: 0.4, y: 0, z: -60 }, { x: 0.4, y: 0, z: 60 }, Infinity, 0);
+    expect(r).toBe(PENDING);
+    let steps = 1;
+    let last = p.stats().sampled;
+    while (r === PENDING && steps < 200) {
+      r = p.path({ x: 0.4, y: 0, z: -60 }, { x: 0.4, y: 0, z: 60 }, Infinity, steps * (1 / 60));
+      const now = p.stats().sampled;
+      expect(now - last).toBeLessThanOrEqual(GRID.stepWork + 1); // never more than a step's budget of new cells
+      last = now;
+      steps++;
+    }
+    expect(Array.isArray(r)).toBe(true);
+    expect(r).toEqual(free);
+  });
   it('warm(): samples the disc a budget at a time, then a query there samples nothing new', () => {
     const p = king(gapLevel(2.0, 0.4));
     let calls = 0;
     while (!p.warm({ x: 0, y: 0, z: 0 }, 20, 100)) calls++;
     expect(calls).toBeGreaterThan(5); // ≈ 560 cells at 100 a call
-    const cells = (p as unknown as { cells: Map<number, unknown> }).cells;
-    const n = cells.size;
+    const n = p.stats().sampled;
     p.path({ x: 0.4, y: 0, z: -8 }, { x: 0.4, y: 0, z: 8 });
-    expect(cells.size - n).toBeLessThanOrEqual(Math.ceil((2 * GRID.margin) / GRID.cell) * 4); // only the window's rim beyond the disc
+    expect(p.stats().sampled - n).toBeLessThanOrEqual(Math.ceil((2 * GRID.margin) / GRID.cell) * 4); // only the window's rim beyond the disc
   });
 });

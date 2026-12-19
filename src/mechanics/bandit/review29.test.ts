@@ -144,6 +144,71 @@ describe('ARENA 1 (open camp) step 3: unreachable', () => {
   });
 });
 
+describe('ARENA 1: CUT WHILE PURSUING — a thrown weapon from his front, beyond pursuit.runBeyond, while he pursues', () => {
+  /** Engaged, the player out on the open ground beyond the north opening, the King running at him: `d` m apart. */
+  function pursuing(d: number) {
+    const w = setup([kingSpawn()], at(0, 0, 6), ascentCampLevel(), Math.PI, { henchmen: false });
+    const k = w.king();
+    w.run(0.3);
+    k.notice(w.ctx(), w.player.pos, 'hit');
+    w.run(0.3);
+    pin(w, at(0, 0, 55));
+    let ok = false;
+    for (let i = 0; i < 60 * 12 && !ok; i++) {
+      w.step();
+      pin(w, at(0, 0, 55));
+      ok = k.pursuing() && !(k as unknown as { campTarget: boolean }).campTarget && k.currentState() === 'approach' && distXZ(k.pos, w.player.pos) > d + 3;
+    }
+    expect(ok).toBe(true);
+    // the player `d` m straight ahead of him
+    const f = { x: Math.sin(k.yaw), z: Math.cos(k.yaw) };
+    pin(w, { x: k.pos.x + f.x * d, y: k.pos.y, z: k.pos.z + f.z * d });
+    return { w, k };
+  }
+  const fire = (w: W, splash = false) =>
+    deliverHit(w.ctx(), w.king(), { ...makeHit(w.player, w.king(), { kind: 'fire', damage: splash ? 36 : 48, poiseDamage: splash ? 50 : 70, knockback: 0 }), thrown: true, ...(splash ? { splash: true } : null) } as never);
+  it('beyond runBeyond, from his front: a shuriken and a direct Fire bolt are cut (`deflect`, no damage)', () => {
+    const { w, k } = pursuing(K.pursuit.runBeyond + 8);
+    const hp = k.hp();
+    const before = w.events('deflect').length;
+    shuriken(w);
+    fire(w);
+    expect(k.hp()).toBe(hp);
+    expect(w.events('deflect').length - before).toBe(2);
+  });
+  it('NOT cut: inside runBeyond (a player who stops and fights at 10 m), from behind, in his openings, or with the player in his camp', () => {
+    const near = pursuing(10);
+    const h0 = near.k.hp();
+    shuriken(near.w);
+    expect(near.k.hp()).toBeLessThan(h0);
+    const back = pursuing(K.pursuit.runBeyond + 8);
+    (back.k as unknown as { yaw: number }).yaw += Math.PI; // he faces away
+    const h1 = back.k.hp();
+    shuriken(back.w);
+    expect(back.k.hp()).toBeLessThan(h1);
+    const open = pursuing(K.pursuit.runBeyond + 8);
+    (open.k as unknown as { state: string }).state = 'recover';
+    const h2 = open.k.hp();
+    shuriken(open.w);
+    expect(open.k.hp()).toBeLessThan(h2);
+    const camp = pursuing(K.pursuit.runBeyond + 8);
+    (camp.k as unknown as { campTarget: boolean }).campTarget = true;
+    const h3 = camp.k.hp();
+    shuriken(camp.w);
+    expect(camp.k.hp()).toBeLessThan(h3);
+  });
+  it("a level-3 Fire burst's SPLASH at his feet still lands while he pursues — at his guarded multiplier (in full once he is within runBeyond)", () => {
+    const { w, k } = pursuing(K.pursuit.runBeyond + 8);
+    const hp = k.hp();
+    fire(w, true);
+    expect(hp - k.hp()).toBeCloseTo(36 * K.damageTakenMul * K.guardedTakenMul, 5);
+    const near = pursuing(10);
+    const h1 = near.k.hp();
+    fire(near.w, true);
+    expect(h1 - near.k.hp()).toBeCloseTo(36 * K.damageTakenMul, 5);
+  });
+});
+
 describe('ARENA 1 step 4: the two calls for the archers of his group', () => {
   it('bossHoldsSquad(groupId): true exactly while the King is in an opening; groupContactGate: an arrow within 0.25 s of his landed strike is refused, later it lands', () => {
     const w = setup([kingSpawn()], at(0, 0, 6), ascentCampLevel(), Math.PI, { henchmen: false });
