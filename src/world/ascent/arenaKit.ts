@@ -13,7 +13,7 @@
 // broken shrine walls): leaving over it is allowed, the boss's leash resets the fight. Inside the pad every reachable top
 // is cover (≤ 0.6 m), a boss-usable deck (≤ 4.5 m) or a perimeter wall top (≤ 4 m); kick pairs are the gaps between two
 // deck blocks.
-import type { EnemySpawn, Fort, Level, SolidMaterial } from '../../core/contract';
+import type { EnemySpawn, Fort, Level, Solid, SolidMaterial } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
 import type { LevelBuilder } from '../builder';
 import { rectXZ } from '../terrain';
@@ -205,4 +205,96 @@ export function registerArena(info: ArenaInfo): void {
  *  stop-relative points is the parallel step); anything else is refused loudly rather than built in the wrong place. */
 export function todayOnly(frame: ArenaFrame, what: string): void {
   if (frame.dx !== 0 || frame.dy !== 0 || frame.dz !== 0) throw new Error(`${what}: still in today's absolute coordinates — it cannot be built at offset (${frame.dx}, ${frame.dy}, ${frame.dz}) until it is made stop-relative`);
+}
+
+// ---- the WARD and the ENTRANCE GATEHOUSE (the journey coder's helpers, 66ceda9, lifted for arenas 2 and 3)
+/** THE WARD (`Fort.wards`; the user: you leave a boss fight only by winning or dying): four slabs 0.4 m thick just
+ *  OUTSIDE the fort's `bounds` — west and east the full length plus the corners, north and south butt-jointed between
+ *  them (no overlaps) — from the floor − 3 to the floor + 14, covering every fallen gap and the open exit. A slab is split
+ *  round each `opening` (the gate, closed by its gatehouse) along the side it crosses. `floorAt(x, z)` (optional: the
+ *  ground or a water bed under the slab's line, e.g. a channel running out under it) takes a slab's bottom down to 0.5 m
+ *  under the lowest ground along it when that is below the floor − 3 (nothing swims under a ward). */
+export function wardsOf(bounds: Box3, floorY: number, openings: Box3[] = [], floorAt?: (x: number, z: number) => number): Box3[] {
+  const T = 0.4;
+  const y0 = Math.round((floorY - 3) * 1000) / 1000;
+  const y1 = Math.round((floorY + 14) * 1000) / 1000;
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  const { min: lo, max: hi } = bounds;
+  const sides: { box: Box3; axis: 'x' | 'z' }[] = [
+    { box: box3(lo.x - T, y0, lo.z - T, lo.x, y1, hi.z + T), axis: 'z' }, // west (+ corners)
+    { box: box3(hi.x, y0, lo.z - T, hi.x + T, y1, hi.z + T), axis: 'z' }, // east (+ corners)
+    { box: box3(lo.x, y0, lo.z - T, hi.x, y1, lo.z), axis: 'x' }, // south (between)
+    { box: box3(lo.x, y0, hi.z, hi.x, y1, hi.z + T), axis: 'x' }, // north (between)
+  ];
+  const out: Box3[] = [];
+  for (const side of sides) {
+    const { axis } = side;
+    let box = side.box;
+    if (floorAt) {
+      // the lowest ground along the slab's centre line, every 0.5 m
+      const [a0, a1] = axis === 'x' ? [box.min.x, box.max.x] : [box.min.z, box.max.z];
+      const mid = axis === 'x' ? (box.min.z + box.max.z) / 2 : (box.min.x + box.max.x) / 2;
+      let low = Infinity;
+      for (let t = a0; t <= a1 + 1e-6; t += 0.5) low = Math.min(low, axis === 'x' ? floorAt(t, mid) : floorAt(mid, t));
+      if (low - 0.5 < box.min.y) box = box3(box.min.x, r3(low - 0.5), box.min.z, box.max.x, box.max.y, box.max.z);
+    }
+    // the openings crossing this slab (within 1.5 m of its plane), as spans along its long axis
+    const near = (o: Box3) =>
+      axis === 'x' ? o.max.z >= box.min.z - 1.5 && o.min.z <= box.max.z + 1.5 && o.max.x > box.min.x && o.min.x < box.max.x : o.max.x >= box.min.x - 1.5 && o.min.x <= box.max.x + 1.5 && o.max.z > box.min.z && o.min.z < box.max.z;
+    const spans = openings.filter(near).map((o) => (axis === 'x' ? [o.min.x, o.max.x] : [o.min.z, o.max.z]) as [number, number]).sort((a, b) => a[0] - b[0]);
+    let at = axis === 'x' ? box.min.x : box.min.z;
+    const end = axis === 'x' ? box.max.x : box.max.z;
+    const piece = (a: number, b: number) => {
+      if (b - a < 1e-6) return;
+      out.push(axis === 'x' ? box3(r3(a), box.min.y, box.min.z, r3(b), box.max.y, box.max.z) : box3(box.min.x, box.min.y, r3(a), box.max.x, box.max.y, r3(b)));
+    };
+    for (const [a, b] of spans) {
+      piece(at, Math.max(at, a));
+      at = Math.max(at, b);
+    }
+    piece(at, end);
+  }
+  return out;
+}
+
+/** THE ENTRANCE GATEHOUSE: a post either side of the gate (2 m wide) and a capped LINTEL over it from the door's top to
+ *  `top` (the lip rule's height), the posts and lintel 1.4 m deep through the wall and the ward's plane — the shut door
+ *  has no top to stand on, and the ward's split round the gate meets the posts. Returns the three solids. */
+export function entranceGatehouse(b: LevelBuilder, gate: Box3, floorY: number, top: number, group: number): Solid[] {
+  const thinX = gate.max.x - gate.min.x < gate.max.z - gate.min.z;
+  const POST = 2;
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  // through the wall: from 0.4 m outside the gate's outer face (the ward's plane) to 0.4 m inside its inner face
+  const [d0, d1] = thinX ? [gate.min.x - 0.4, gate.max.x + 0.4] : [gate.min.z - 0.4, gate.max.z + 0.4];
+  const [a0, a1] = thinX ? [gate.min.z, gate.max.z] : [gate.min.x, gate.max.x];
+  const rect = (s0: number, s1: number) => (thinX ? rectXZ(d0, s0, d1, s1) : rectXZ(s0, d0, s1, d1));
+  const postA = b.grounded(rect(a0 - POST, a0), r3(top), 'stone', { tag: 'gatehouse', group });
+  const postB = b.grounded(rect(a1, a1 + POST), r3(top), 'stone', { tag: 'gatehouse', group });
+  const lb = thinX ? box3(d0, gate.max.y, a0, d1, r3(top), a1) : box3(a0, gate.max.y, d0, a1, r3(top), d1);
+  const lintel = b.solid(lb, 'stone', { tag: 'gatehouse-lintel', group });
+  void floorY;
+  return [postA, postB, lintel];
+}
+
+/** A CLOSED COURT (the thin journey's end, the lead's condition ii): an arena that is not built yet stands as its pad's
+ *  perimeter walled 8 m high with its entrance gate SHUT under a gatehouse — the road ends visibly at a closed door, with
+ *  no boss, no seal, nothing inside. `gate` is the entrance's box (as the arena module places it). */
+export function closedCourt(b: LevelBuilder, frame: ArenaFrame, gate: Box3, group: number): void {
+  const P = frame.stop.pad!;
+  const y = frame.stop.y;
+  const H = 8;
+  const T = 0.6;
+  const w = (x0: number, z0: number, x1: number, z1: number) => {
+    if (x1 - x0 > 1e-6 && z1 - z0 > 1e-6) b.grounded(rectXZ(x0, z0, x1, z1), Math.round((y + H) * 1000) / 1000, 'stone', { tag: 'closed-court', group });
+  };
+  // the south wall split round the gate (and its gatehouse posts: 2 m either side), the other three whole
+  const thinX = gate.max.x - gate.min.x < gate.max.z - gate.min.z;
+  if (thinX) throw new Error('closedCourt: gates across x only');
+  w(P.x0, P.z0, gate.min.x - 2, P.z0 + T);
+  w(gate.max.x + 2, P.z0, P.x1, P.z0 + T);
+  w(P.x0, P.z1 - T, P.x1, P.z1);
+  w(P.x0, P.z0 + T, P.x0 + T, P.z1 - T);
+  w(P.x1 - T, P.z0 + T, P.x1, P.z1 - T);
+  b.solid(gate, 'wood', { tag: 'gate-shut', group });
+  entranceGatehouse(b, gate, y, y + H + 1, group);
 }

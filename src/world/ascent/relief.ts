@@ -22,7 +22,16 @@ const BANK_RUN = 3;
 /** Flat apron round every pad / annex and either side of a path, inside the bank (m). */
 const APRON = 3;
 
-export const newComposer = (): TerrainComposer => new TerrainComposer(GRID.originX, GRID.originZ, GRID.cell, GRID.cols, GRID.rows);
+/** The terrain grid of a build: today's fixed `GRID` for today's layout; for any other layout (the journey) the terrain
+ *  coder's preview grid over its bounds (2 m cells from the bounds' corner rounded down) — the grid its legs are built on. */
+export const newComposer = (L: AscentLayout = ASCENT): TerrainComposer => {
+  if (L === ASCENT) return new TerrainComposer(GRID.originX, GRID.originZ, GRID.cell, GRID.cols, GRID.rows);
+  const B = L.bounds;
+  const cs = 2;
+  const ox = Math.floor(B.x0 / cs) * cs;
+  const oz = Math.floor(B.z0 / cs) * cs;
+  return new TerrainComposer(ox, oz, cs, Math.ceil((B.x1 - ox) / cs) + 1, Math.ceil((B.z1 - oz) / cs) + 1);
+};
 
 // ----------------------------------------------------------------------------------------------- rivers
 /** The flowing river in two parts: from the spring into the pond, and from the pond's spill to the south edge. */
