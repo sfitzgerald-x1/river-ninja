@@ -9,7 +9,7 @@ import { ascent1ADraft } from './relief.draft';
 const ASCENT = ascent1ADraft();
 import { BENCH } from './bench';
 import { escapeAnalysis, LANDFORM_INFO, SLOPE_BANDS, terrainMetrics } from './landforms';
-import { FORT_BLUFF, KEEPER_YARD, wedgeCells } from './relief';
+import { FORT_BLUFF, KEEPER_YARD, legBudgetProblems, wedgeCells } from './relief';
 import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, designatedOpen, foliageCoverage, OPEN_REASONS, viewAxis, VIEW_LANE, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings, reliefFeatures,
   sheerFaces,
   terrainRibs, AIR_MARGIN, ascentBiome, plantUndergrowth, templeEdge, GRADE, GRADE_WALKS } from './relief';
@@ -43,17 +43,9 @@ describe('the ascent relief', () => {
       const p = buildAscentPreview(ASCENT, seed);
       const lv = p.level;
       const hf = new Heightfield(lv.terrain);
-      // THE PLANTING BUDGET PER LEG (the lead: ≤ 5,000 decor and ≤ 80 zones per leg in view; thickets merged): every leg
-      // of the base layout under both
-      {
-        const dec = new Map<number, number>(), zn = new Map<number, number>();
-        for (const d of lv.decor) if (d.leg !== undefined) dec.set(d.leg, (dec.get(d.leg) ?? 0) + 1);
-        for (const z of lv.zones) if (z.leg !== undefined) zn.set(z.leg, (zn.get(z.leg) ?? 0) + 1);
-        for (const [leg, n] of dec) expect(n, `leg ${leg}'s decor`).toBeLessThanOrEqual(5000);
-        // (leg 4's snow-bamboo forest: ~65 % of its thicket zones lie > 30 m from any path, on ground too broken to merge —
-        // a ratchet at 130 until the lead rules on far thickets)
-        for (const [leg, n] of zn) expect(n, `leg ${leg}'s zones`).toBeLessThanOrEqual(leg === 4 ? 130 : 80);
-      }
+      // THE PER-LEG BUDGET (the perf worker's caps, LEG_BUDGET): decor ≤ 7,500 per leg with canes ≤ 3,000 and trees ≤ 1,500,
+      // solids ≤ 1,300, zones ≤ 160; the map ≤ 22,000 decor, 6,000 canes, 3,500 solids, 500 zones
+      expect(legBudgetProblems(lv)).toEqual([]);
       // THE BANDIT KING'S CAMP (lead 88a18baa): his pad dead flat, and the east bank he teeters on a 2.5–3 m drop to the
       // wading reach all along it (z −156 … −126)
       {

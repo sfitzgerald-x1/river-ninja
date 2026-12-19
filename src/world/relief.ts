@@ -7783,6 +7783,42 @@ export function undergrowthFalloff(info: ReliefInfo): (x: number, z: number) => 
   };
 }
 
+/**
+ * THE PER-LEG BUDGET (the perf worker's measurement on the journey layout, brief c25a3fcf, via the lead): per-frame cost
+ * follows bamboo canes and, less, tree trunks; grass, ferns, shrubs, rocks and reeds are close to free. Per leg and for
+ * the whole map.
+ */
+export const LEG_BUDGET = {
+  leg: { decor: 7500, canes: 3000, trees: 1500, solids: 1300, zones: 160 },
+  map: { decor: 22000, canes: 6000, solids: 3500, zones: 500 },
+} as const;
+
+/** The budget's breaches (empty when every leg and the map fit). Trees: maple, pine, blossom (not shrub-tagged scrub). */
+export function legBudgetProblems(level: Level): string[] {
+  const out: string[] = [];
+  const per = new Map<number, { decor: number; canes: number; trees: number; solids: number; zones: number }>();
+  const g = (leg: number | undefined) => {
+    if (leg === undefined) return null;
+    if (!per.has(leg)) per.set(leg, { decor: 0, canes: 0, trees: 0, solids: 0, zones: 0 });
+    return per.get(leg)!;
+  };
+  for (const d of level.decor) {
+    const e = g(d.leg);
+    if (!e) continue;
+    e.decor++;
+    if (d.kind === 'bamboo') e.canes++;
+    else if ((d.kind === 'maple' || d.kind === 'pine' || d.kind === 'blossom') && d.tag !== 'shrub') e.trees++;
+  }
+  for (const s of level.solids) { const e = g(s.leg); if (e) e.solids++; }
+  for (const z of level.zones) { const e = g(z.leg); if (e) e.zones++; }
+  for (const [leg, e] of [...per].sort((a, c) => a[0] - c[0]))
+    for (const k of ['decor', 'canes', 'trees', 'solids', 'zones'] as const)
+      if (e[k] > LEG_BUDGET.leg[k]) out.push(`leg ${leg}: ${e[k]} ${k} (≤ ${LEG_BUDGET.leg[k]})`);
+  const mapN = { decor: level.decor.length, canes: level.decor.filter((d) => d.kind === 'bamboo').length, solids: level.solids.length, zones: level.zones.length };
+  for (const k of ['decor', 'canes', 'solids', 'zones'] as const) if (mapN[k] > LEG_BUDGET.map[k]) out.push(`the map: ${mapN[k]} ${k} (≤ ${LEG_BUDGET.map[k]})`);
+  return out;
+}
+
 /** Shapes the fort's ground (only where the A1 camp is). Returns the vertices changed. */
 export function fortBluff(tc: TerrainComposer, layout: AscentLayout, info?: ReliefInfo): number {
   const a1 = layout.stops.find((st) => st.boss === 'banditKing' && st.pad);
