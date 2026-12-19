@@ -2,10 +2,11 @@
 // journey's own tests and POC until the world coder's assembly calls `journeyLeg2` itself.
 import type { Level } from '../../core/contract';
 import { buildAscentPreview, sealBoxes, type AscentPreview } from '../relief';
-import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD } from '../relief.draft';
+import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD, LEG4_ROAD } from '../relief.draft';
 import { applyLeg, idsAbove, type Applied } from './apply';
 import { journeyLeg2 } from './leg2';
 import { journeyLeg3 } from './leg3';
+import { journeyLeg4 } from './leg4';
 import type { GapSpec, JourneyCtx, LegStructures } from './types';
 
 export interface ComposedLeg {
@@ -59,4 +60,16 @@ export function composeLeg3(seed = 1, opts: { preview?: AscentPreview } = {}): C
   const applied = applyLeg(level, structures, { ...idsAbove(level, 230, 2100) });
   level.paths = [...(level.paths ?? []), ...LEG3_ROAD.filter((p) => !p.stairs).map((p) => ({ id: p.id, leg: 3, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) }))];
   return { level, preview: two.preview, ctx, structures, applied, counts: { before, after: legCounts(level, 3) }, leg2: two.structures };
+}
+
+/** Legs 2, 3 and 4 composed on one preview (as `buildJourney` applies them): leg 4's structures, ctx and counts. */
+export function composeLeg4(seed = 1, opts: { preview?: AscentPreview } = {}): ComposedLeg & { leg2: LegStructures; leg3: LegStructures } {
+  const three = composeLeg3(seed, opts);
+  const level = three.level;
+  const before = legCounts(level, 4);
+  const ctx: JourneyCtx = { ...three.ctx, ground: { solids: level.solids, rivers: level.rivers, falls: (level as Level & { falls?: [] }).falls ?? [], decor: level.decor, zones: level.zones } };
+  const structures = journeyLeg4(ctx);
+  const applied = applyLeg(level, structures, { ...idsAbove(level, 260, 2200) });
+  level.paths = [...(level.paths ?? []), ...LEG4_ROAD.filter((p) => !p.stairs).map((p) => ({ id: p.id, leg: 4, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) }))];
+  return { level, preview: three.preview, ctx, structures, applied, counts: { before, after: legCounts(level, 4) }, leg2: three.leg2, leg3: three.structures };
 }

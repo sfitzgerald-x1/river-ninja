@@ -6,7 +6,7 @@
 // Frame as everywhere: +Y up, −X is EAST. Geometry that follows the ground is DERIVED from the layout and the terrain
 // (the gap's lips, the court bridge, the brook bridge, the spur), so the terrain coder's next cut moves it with the road.
 import type { Level } from '../../core/contract';
-import { box3, yawOf, type Vec3 } from '../../core/math';
+import { box3, yawOf, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { TORII, toriiScale } from '../ascent/kit';
 import { VISION, SHRINE } from '../shrines';
@@ -138,7 +138,7 @@ export function journeyLeg2(ctx: JourneyCtx): LegStructures {
   fence(P, 47.8, 90, 47.97, 100, 1.12); // the yard's west edge
   // the lane's plank bridge over the mill brook (derived: where the lane is wet, + 1.75 m of dry bearing each end)
   crossingDeck(P, phys, 'brook-bridge', pts('village-road'), 3.6);
-  for (const [x, z] of [[18.6, 91], [33.9, 96], [33.6, 117]] as XZ[]) P.decor('lantern', x, z, { y: th(x, z) + 2.68, scale: 1.1, tag: 'village-lamp' });
+  for (const [x, z] of [[18.6, 91], [33.9, 96], [33.6, 117]] as XZ[]) P.decor('stoneLantern', x, z, { tag: 'village-lamp' }); // (standing at grade: the hanging lantern model has no post or bracket — the captain's review)
   P.decor('fence', 13, 98.7, { yaw: 0.2, tag: 'laundry' });
   P.decor('fence', 17.6, 110.4, { yaw: Math.PI / 2, tag: 'laundry' });
   P.decor('campfire', 36.5, 102.5, { scale: 0.9 });
@@ -326,9 +326,10 @@ export function torii(P: Parts, x: number, z: number, yaw: number, scale: number
 }
 
 /** A resume shrine: the checkpoint by the road and its stone lantern a metre off. */
-export function shrine(P: Parts, th: (x: number, z: number) => number, s: { name: string; x: number; z: number; toward: XZ }): void {
+export function shrine(P: Parts, th: (x: number, z: number) => number, s: { name: string; x: number; z: number; toward: XZ; zones?: Box3[] }): void {
   const yaw = yawOf({ x: s.toward[0] - s.x, y: 0, z: s.toward[1] - s.z });
-  P.out.checkpoints.push({ pos: feet(th, s.x, s.z), shrine: true, name: s.name, yaw: Math.round(yaw * 1000) / 1000 });
+  // (`zones`: the shrine stands off the road — `Checkpoint.activateZones`, each over a stretch of the road, arm it)
+  P.out.checkpoints.push({ pos: feet(th, s.x, s.z), shrine: true, name: s.name, yaw: Math.round(yaw * 1000) / 1000, ...(s.zones?.length ? { activateZones: s.zones } : {}) });
   // the lantern 1.2 m from the shrine on the side AWAY from the road (it stood on the road before the waystation's torii)
   let lx = s.x + Math.cos(yaw) * 1.2;
   let lz = s.z - Math.sin(yaw) * 1.2;
@@ -349,8 +350,9 @@ export function shrine(P: Parts, th: (x: number, z: number) => number, s: { name
     lz = s.z + ((s.z - best.z) / best.d) * 1.2;
   }
   P.decor('stoneLantern', lx, lz, { yaw, tag: 'resume-shrine' });
-  P.out.checks.shrines.push({ name: s.name, x: s.x, z: s.z });
-  P.clear(s.x - 3, s.z - 3, s.x + 3, s.z + 3, { trees: true, undergrowth: true, zones: true });
+  P.out.checks.shrines.push({ name: s.name, x: s.x, z: s.z, ...(s.zones?.length ? { zones: s.zones } : {}) });
+  // (4 m: a thicket zone's corner just outside a 3 m square still came within the shrine rule's 3 m)
+  P.clear(s.x - 4, s.z - 4, s.x + 4, s.z + 4, { trees: true, undergrowth: true, zones: true });
 }
 
 /** A fight ground: 12 × 12 m cleared of trunks and scenery boulders, and recorded for the validator. */

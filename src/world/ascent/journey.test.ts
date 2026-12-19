@@ -34,7 +34,9 @@ describe('the thin journey (preview)', () => {
       const phys = new PhysicsWorld(l);
       expect(l.name).toBe(JOURNEY_NAME);
       expect((l as Level & { preview?: boolean }).preview).toBe(true);
-      expect(l.forts.map((f) => f.id)).toEqual([1, 2, 3]);
+      expect(l.forts.map((f) => f.id)).toEqual([1, 2, 3, 4]);
+      // the Shogun's hall: a SEAL-ONLY FORT too (the skeleton: leg 4 and his temple stand to look at, nothing of him spawned)
+      expect(l.forts.find((f) => f.id === 4)!.bossSpawnId).toBe(-1);
       // the Ronin's court: a SEAL-ONLY FORT (no boss, no gate, its door = seal[0]: the captain's chapter end)
       const f3 = l.forts.find((f) => f.id === 3)!;
       expect(f3.bossSpawnId).toBe(-1);
@@ -50,6 +52,10 @@ describe('the thin journey (preview)', () => {
       // leg 3 stands built, its squads held back past the closed court (by design): only those findings
       const leg3 = journeyProblems(l, P.legs[1], P.ctx).filter((p) => !/^squad \w+: 0 of its \d+ members on the level$/.test(p) && !/no archer on/.test(p));
       expect(leg3).toEqual([]);
+      // leg 4 stands built beyond the Ronin's sealed court, its squads held back: only those findings, and the frozen lake's
+      // basin (PENDING the terrain coder's basin; the journey coder's own validator names it so)
+      const leg4 = journeyProblems(l, P.legs[2], P.ctx).filter((p) => !/^squad \w+: 0 of its \d+ members on the level$/.test(p) && !/no archer on/.test(p) && !/PENDING the terrain's basin/.test(p));
+      expect(leg4).toEqual([]);
       // the Ronin's closed court: its gate shut under a gatehouse, nothing alive beyond it; the King and the Empress the only bosses
       const gate = { box: f3.seal![0] };
       expect(l.solids.some((s) => s.tag === 'gatehouse-lintel' && s.box.min.z <= gate.box.max.z + 0.5 && s.box.max.z >= gate.box.min.z - 0.5)).toBe(true);
@@ -59,7 +65,7 @@ describe('the thin journey (preview)', () => {
       expect(l.checkpoints.map((c) => c.id)).toEqual(l.checkpoints.map((_, i) => i + 1));
       const k = l.checkpoints.findIndex((c) => c.pos.z >= JOURNEY_CUT);
       expect(l.checkpoints.slice(0, k).every((c) => c.pos.z < JOURNEY_CUT)).toBe(true);
-      expect(l.checkpoints.filter((c) => c.shrine).map((c) => c.name)).toEqual(['Sakura shrine', 'Fort shrine', 'Hamlet shrine', 'Spur shrine', 'Waystation shrine', 'Gorge shrine']);
+      expect(l.checkpoints.filter((c) => c.shrine).map((c) => c.name)).toEqual(['Sakura shrine', 'Fort shrine', 'Hamlet shrine', 'Spur shrine', 'Waystation shrine', 'Gorge shrine', 'Village shrine', 'Temple walk shrine']);
       console.log(`journey seed ${seed}: ${l.solids.length} solids, ${l.decor.length} decor, ${l.spawns.enemies.length} enemies; checkpoints ${l.checkpoints.map((c) => `${c.id}${c.shrine ? `:${c.name}` : ''}`).join(' ')}`);
     });
 

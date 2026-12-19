@@ -4,6 +4,7 @@ import type { Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { makeTestLevel } from '../../core/testLevel';
 import { Forms, rockJoints } from './forms';
+import { Hamlet } from './hamlet';
 
 const { solids } = makeTestLevel();
 const tagged = (tag: string) => solids.find(s => s.tag === tag)!;
@@ -24,6 +25,18 @@ describe('collidable ink architecture', () => {
     expect(cuts[1].box).toEqual(box3(4,0,0,8.05,8,3));
   });
 
+  it('separates flush jamb and plaster footings without moving the door or its top',()=>{
+    const jamb:Solid={id:0,material:'stone',tag:'gatehouse',box:box3(37,51.4,488.6,39,64,489.6)};
+    for(const side of [-1,1]) {
+      const wall:Solid={id:1,material:'stone',tag:'temple-wall',box:side<0?
+        box3(30,51.4,489,37,55,489.6):box3(39,51.4,489,46,55,489.6)};
+      const fit=rockJoints([wall,jamb]);
+      expect(fit.get(jamb)?.box).toEqual(box3(37,51.4-.018,488.6,39,64,489.6));
+      expect(fit.has(wall)).toBe(false);
+      expect(jamb.box.min.y).toBe(51.4);
+    }
+  });
+
   it('seats intersecting cliff crowns separately, including a third overlapping disc',()=>{
     const stones:Solid[]=[0,.3,.6,5].map((x,i)=>({id:i,tag:'cliff',material:'rock',shape:'cylinder',
       box:box3(x-1,0,-1,x+1,2,1)}));
@@ -31,6 +44,31 @@ describe('collidable ink architecture', () => {
     const tops=stones.map(s=>(fit.get(s)??s).box.max.y);
     expect(tops).toEqual([2,1.994,1.988,2]);
     expect(stones.map(s=>s.box.max.y)).toEqual([2,2,2,2]);
+  });
+
+  it('uses the downhill sanmon shaft once it reaches the bracket, even below the roof base',()=>{
+    const gate={id:7,kind:'pagoda' as const,tag:'temple-gate',pos:{x:28,y:68,z:719.2},scale:1,yaw:0,seed:7};
+    const post:Solid={id:8,material:'wood',leg:4,shape:'cylinder',tag:'temple-gate-post',
+      box:box3(24.125,67.067,717.775,24.975,72.794,718.625)};
+    const build=(posts:Solid[])=>{
+      const forms=new Forms();forms.decor(gate,undefined,posts);
+      const g=forms.geometry(),p=g.attributes.position;
+      let shaft=0;
+      for(let i=0;i<p.count;i++) if(p.getY(i)<69&&Math.hypot(p.getX(i)-24.55,p.getZ(i)-718.2)<.5) shaft++;
+      g.dispose();return shaft;
+    };
+    expect(build([])).toBeGreaterThan(0);
+    expect(build([post])).toBe(0);
+    post.box.max.y=72;
+    expect(build([post])).toBe(build([]));
+  });
+
+  it('keeps the porch deck flush and its joists off the shared foundation plane',()=>{
+    const porch=new Hamlet().pattern('porch');
+    porch.computeBoundingBox();
+    expect(porch.boundingBox!.min.y).toBeGreaterThan(0);
+    expect(porch.boundingBox!.max.y).toBeCloseTo(1,6);
+    porch.dispose();
   });
 
   it('keeps the stone pier foot clear of a lower return as well as its own wall',()=>{

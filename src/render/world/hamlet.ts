@@ -20,6 +20,11 @@ export const homes=['farm-thatch','farm-tile','storehouse','teahouse','lodging',
  * the authored box. A roof is NOT a decorative pyramid on top of a landing:
  * every walkable course has its own full-width flat tread, at max.y. */
 export class Hamlet extends Forms {
+  standingLamp(seed:number) {
+    this.toro(seed,0);
+    return this.geometry();
+  }
+
   private lanternAt(x:number,y:number,z:number,s:number) {
     this.add(bead,'#ffac52',x,y,z,.39*s,.58*s,.39*s);
     for(const sign of [-1,1]) {
@@ -297,7 +302,9 @@ export class Hamlet extends Forms {
         if(i%3) this.box('#596474',(i-2.55)/6,.761,.502,.12,.19,.018,.12*i);
       }
     } else {
-      for(const x of [-.39,.39]) this.box(beam,x,.29,0,.15,.58,1);
+      // A neighbouring foundation can share the buried porch footing.
+      // Stop the joists just shy of its underside; leave the tread at 1.
+      for(const x of [-.39,.39]) this.box(beam,x,.30,0,.15,.56,1);
       for(let i=0;i<12;i++) this.box(i%3?wood:beam,0,.79,(i-5.5)/12,1,.42,1/12);
     }
     const g=this.geometry().scale(1/w,1/h,1/d);

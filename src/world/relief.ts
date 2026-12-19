@@ -7613,15 +7613,15 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   // (and the rock BEHIND the spawn's closed gate and the level's edge: beyond the playable edge, out of every view)
   const inFall = (x: number, z: number) => list.some((f) => f.name.startsWith('fall at') || f.name.startsWith("the pond's waterfall") || f.name.startsWith('the rock behind the spawn gate') || f.name === 'the level edge' ? x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1 : false);
   // (the slot gorge's rim corners stand over two low sides at once — the bench and the pit — as a line's corners do)
-  // (the Ronin's exit rim on the journey: the cheek west of seal 3's west post, raised to A3's floor + 15 — `roninExitRim`)
-  if (info.layout.paths.some((p) => p.id === 'far-deck')) list.push({ kind: 'cliff', name: "the Ronin's exit rim (the cheek west of seal 3)", rect: { x0: A3_EXIT_SEAL.x0 - 4.7, z0: A3_EXIT_SEAL.z0 - 1, x1: A3_EXIT_SEAL.x0, z1: A3_EXIT_SEAL.z1 + 1 } });
   // (the Empress's rims: sheer behind her court — the journey only)
   if (journeyOf(L)) for (const r of EMPRESS_RIMS.rects) list.push({ kind: 'cliff', name: "the Empress's rim (sheer)", rect: { x0: r.x0 - 2, z0: r.z0 - 2, x1: r.x1 + 2, z1: r.z1 + 2 } });
+  // (the Ronin's exit rim on the journey: the cheek west of seal 3's west post, raised to A3's floor + 15 — `roninExitRim`)
+  if (info.layout.paths.some((p) => p.id === 'far-deck')) list.push({ kind: 'cliff', name: "the Ronin's exit rim (the cheek west of seal 3)", rect: { x0: A3_EXIT_SEAL.x0 - 4.7, z0: A3_EXIT_SEAL.z0 - 1, x1: A3_EXIT_SEAL.x0, z1: A3_EXIT_SEAL.z1 + 1 } });
   if (TEMPLE_SUMMIT_ON.on && info.layout.paths.some((p0) => p0.id === 'gorge-far')) {
     const T = TEMPLE_SUMMIT.summit;
     list.push({ kind: 'cliff', name: "the temple's summit (sheer flanks)", rect: { x0: T.x0 - 4, z0: T.z0, x1: T.x1 + 4, z1: T.z1 + 2 } });
   }
-  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Ronin's exit rim|^the Empress's rim/.test(f.name));
+  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the temple's summit|^the Empress's rim|^the Ronin's exit rim/.test(f.name));
   const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
   return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z), ribExempt: (x, z) => inFall(x, z) || onLine(x, z) || inSlotG(x, z) };
 }

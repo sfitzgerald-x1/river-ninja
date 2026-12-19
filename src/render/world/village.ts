@@ -33,9 +33,9 @@ export function runFaces(solids:Solid[]) {
 
 // The chalk is a trail marker, not a fraction of the cliff's total height.
 // Use the first authored banner on the broad side (not one across the gap).
-function strokeHeight({box:{min:a,max:b}}:Solid,markers:Decor[]) {
+function strokeHeight({leg,box:{min:a,max:b}}:Solid,markers:Decor[]) {
   const alongX=b.x-a.x>=b.z-a.z;
-  const banner=markers.find(({pos:{x,y,z}})=>y>a.y&&y<b.y&&(alongX?
+  const banner=markers.find(({leg:section,pos:{x,y,z}})=>section===leg&&y>a.y&&y<b.y&&(alongX?
     x>=a.x&&x<=b.x&&Math.min(Math.abs(z-a.z),Math.abs(z-b.z))<.12:
     z>=a.z&&z<=b.z&&Math.min(Math.abs(x-a.x),Math.abs(x-b.x))<.12));
   return banner?banner.pos.y-a.y:0;
@@ -75,7 +75,7 @@ export class Village {
 
   constructor(level:Level,material:T.ShaderMaterial,rice=plantRice(level).stamps,sight?:Sight) {
     const solids=level.solids.filter(s=>villageSolid(s)&&!passRock(s)), markers=level.decor.filter(d=>d.tag==='village-front');
-    const banners=level.decor.filter(d=>d.kind==='routeMarker'&&d.tag==='banner'&&d.leg===3);
+    const banners=level.decor.filter(d=>d.kind==='routeMarker'&&d.tag==='banner'&&(d.leg===3||d.leg===4));
     for(const face of runFaces(level.solids)) if(passRock(face)) solids.push(face);
     const houses=new Map<string,{yaw:number;straw:boolean}>();
     const houseKey=(s:Solid)=>`${s.leg??0}:${s.group}`;
@@ -148,7 +148,7 @@ export class Village {
       const size=new T.Vector3().subVectors(b,a);
       if(Math.abs(Math.sin(yaw))>.5) [size.x,size.z]=[size.z,size.x];
       const m=new T.Matrix4().makeRotationY(yaw).scale(size).setPosition(center(s));
-      if(passRock(s)) add('run-rock',m,true,strokeHeight(s,banners));
+      if(key==='run-rock'||passRock(s)) add('run-rock',m,true,strokeHeight(s,banners));
       else if(key==='porch'&&!home&&size.y>.7) facade('abutment',m,s.leg,true);
       else if(homes.includes(key)) facade(key,m,s.leg,true);
       else if(key==='waterwheel') {
@@ -160,8 +160,11 @@ export class Village {
     for(const d of level.decor) if(d.tag==='laundry'||d.tag==='village-lamp') {
       const {x,y,z}=d.pos;
       const transform=new T.Matrix4().makeRotationY(d.yaw).scale(new T.Vector3().setScalar(d.scale)).setPosition(x,y,z);
-      facade(d.tag,transform,d.leg,false,d);
-      if(d.tag==='village-lamp') this.lamps.add(d.pos,d.pos.x,d.pos.z);
+      // Stone placements are anchored at the foot. Hanging lanterns use
+      // the same tag but their placement is already the bulb centre.
+      const standing=d.tag==='village-lamp'&&d.kind==='stoneLantern';
+      facade(standing?kit.standingLamp(d.seed):d.tag,transform,d.leg,false,d);
+      if(d.tag==='village-lamp') this.lamps.add(standing?{x,y:y+1.59*d.scale,z}:d.pos,x,z);
     }
     for(const m of rice) add('rice',m);
     const facades=new Map<string,T.BufferGeometry>();

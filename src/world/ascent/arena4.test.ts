@@ -246,6 +246,8 @@ describe('arena 4: the drive', () => {
 // back at her gatehouse and their two end posts, which move with the walls' ends (head 1) — and the solids added since
 // main's level was built are appended after every other: the four braziers (on main), then her gatehouse's posts and
 // lintel. Pins: the hash of every solid but the appended ones, ids included, seeds 1–3; the appended ones' ids follow.
+// (THE SKELETON: the full terrain merge drops landform rocks — 4b276393 and `dropReachRocks` — which renumbers the
+// rocks the landform hook made after them and moves the appended ones down: re-pinned with the count in the commit.)
 describe('nothing on main is renumbered', () => {
   const r6 = (v: number) => Math.round(v * 1e6) / 1e6 + 0;
   const withIds = (ss: readonly Solid[]) => {
@@ -256,12 +258,16 @@ describe('nothing on main is renumbered', () => {
   };
   const LATE = new Set(['brazier', 'gatehouse', 'gatehouse-lintel']);
   const late = (q: Solid) => LATE.has(q.tag ?? '') && (q.tag === 'brazier' || q.group === 102);
-  const PIN: Record<number, string> = { 1: 'c55098c2653c7507:964', 2: '0575e361374f0522:962', 3: 'f1c40bd528b9850a:961' };
+  const PIN: Record<number, string> = { 1: '565d301c76779a8b:953', 2: '5314127cb3f34ed7:954', 3: 'e40ac16ca4fa3bef:949' };
+  // THE SKELETON (the full terrain merge): the landform rocks it drops, by MAIN's ids — dropped after placement, their ids
+  // stay unused (the terrain coder's 83e1c171), so every other id still names main's solid
+  const DROPPED: Record<number, number[]> = { 1: [17, 18, 27, 28, 29, 30, 956, 958, 959, 962, 963], 2: [23, 24, 27, 28, 29, 946, 947, 948], 3: [27, 28, 29, 30, 31, 32, 943, 944, 951, 952, 953, 954] };
   for (const seed of [1, 2, 3])
     it(`seed ${seed}: main's solids with their ids, then the four braziers, then her gatehouse`, () => {
       const l = buildAscent(seed);
       const rest = l.solids.filter((q) => !late(q));
       const tail = l.solids.filter(late);
+      for (const id of DROPPED[seed]) expect(l.solids.some((q) => q.id === id)).toBe(false);
       expect(withIds(rest)).toBe(PIN[seed]);
       expect(tail.map((q) => q.tag)).toEqual(['brazier', 'brazier', 'brazier', 'brazier', 'gatehouse', 'gatehouse', 'gatehouse-lintel']);
       const top = Math.max(...rest.map((q) => q.id));

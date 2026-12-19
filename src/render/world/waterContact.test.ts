@@ -4,14 +4,46 @@ import { riverSample } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
 import { buildAscent, buildJourney } from '../../world';
 import { WATER_MAX_DEPTH } from '../../world/water';
-import { feeds, receives, shelf } from './falls';
+import { feeds, receives, shelf, waterfall } from './falls';
 import { paddies, terraceWash } from './paddies';
 import { riverMeshes } from './pigment';
 import { Pond, stillWater } from './pond';
 
-// Walk the actual draw buffers, not just the world records' centrelines.
-// This includes semicircles, mitres, the squared infill and the merged rice
-// terraces. Only waterfall()'s explicit vertical sheet and spray are omitted.
+// The submerged toe can land inside the reach even when the curtain
+// crosses pool height over a dry bank. Slice every rendered triangle and
+// check the entire waterline, including both outer tips, at ≤ 1 cm spacing.
+function checkCrossing(sheet: T.Mesh, pool: T.Mesh, y: number) {
+  const { index, attributes: { position } } = sheet.geometry;
+  if (!index) throw new Error('Expected an indexed waterfall');
+  const ray = new T.Raycaster(new T.Vector3(), new T.Vector3(0, -1, 0), 0, 2);
+  const a = new T.Vector3(), b = new T.Vector3(), start = new T.Vector3();
+  let probes = 0;
+  for (let i = 0; i < index.count; i += 3) {
+    let first = true;
+    for (let k = 0; k < 3; k++) {
+      a.fromBufferAttribute(position, index.getX(i + k));
+      b.fromBufferAttribute(position, index.getX(i + (k + 1) % 3));
+      if ((a.y > y) === (b.y > y)) continue;
+      a.lerp(b, (y - a.y) / (b.y - a.y));
+      if (first) { start.copy(a); first = false; continue; }
+      const steps = Math.max(1, Math.ceil(start.distanceTo(a) / .01));
+      for (let j = 0; j <= steps; j++) {
+        const p = ray.ray.origin.lerpVectors(start, a, j / steps);
+        p.y = y + 1;
+        const hit = ray.intersectObject(pool, false)[0];
+        if (!hit || Math.abs(hit.point.y - y) > .01) {
+          throw new Error(`Dry curtain crossing at ${p.x}, ${y}, ${p.z}`);
+        }
+        probes++;
+      }
+      break;
+    }
+  }
+  expect(probes).toBeGreaterThan(0);
+}
+
+// Walk the actual draw buffers, including semicircles, mitres, squared
+// infill and merged rice terraces. Check the vertical sheets separately.
 for (const [name, build] of Object.entries({ Ascent: buildAscent, Journey: buildJourney })) {
   it.each([1, 42])(`${name} seed %i seats every rendered water surface in its own terrain`, seed => {
     const level = build(seed), { rivers, falls = [], backdrop } = level;
@@ -62,6 +94,16 @@ for (const [name, build] of Object.entries({ Ascent: buildAscent, Journey: build
         }
       }
       expect(vertices).toBeGreaterThan(0);
+      for (const fall of falls) {
+        const receiver = rivers.find(r => receives(r, fall));
+        if (!receiver) throw new Error(`Missing plunge pool at ${fall.foot.x}, ${fall.foot.z}`);
+        const sheets = waterfall(fall, field, rivers, ground);
+        const pool = riverMeshes(receiver, field, backdrop, falls);
+        try { checkCrossing(sheets[0], pool[0], receiver.surfaceY[0]); }
+        finally {
+          for (const mesh of [...sheets, ...pool]) { mesh.geometry.dispose(); mesh.material.dispose(); }
+        }
+      }
     } finally { field.dispose(); }
   }, 120_000);
 }
