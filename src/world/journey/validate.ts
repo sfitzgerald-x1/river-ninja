@@ -73,6 +73,9 @@ export interface JourneyOptions {
   heavies?: string[];
   /** the classes the leg may field (default: leg 2 blade / archer / heavy; leg 3 blade / archer / phantom) */
   classes?: string[];
+  /** SPAWNS HELD BACK (the skeleton head: nothing spawned beyond a closed court — the lead): a squad with NONE of its
+   *  members on the level is held, its checks skipped; one with some but not all is still a problem */
+  held?: boolean;
 }
 
 /** WALL_RUN_DESIGN.required.slotGorge (src/mechanics/shared/wallReach.ts on rn/mechanics-lead c423adb; inlined until main). */
@@ -259,6 +262,7 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
   const spans: { key: string; s0: number; s1: number; off: number }[] = [];
   for (const sq of s.squads) {
     const es = groupOf(sq.key);
+    if (opts.held && es.length === 0) continue;
     if (es.length !== sq.members.length) out.push(`squad ${sq.key}: ${es.length} of its ${sq.members.length} members on the level`);
     if (new Set(es.map((e) => e.groupId)).size > 1) out.push(`squad ${sq.key}: split over groups`);
     for (const e of es) {
