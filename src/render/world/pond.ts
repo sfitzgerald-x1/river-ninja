@@ -72,10 +72,11 @@ export class Pond {
           vec3 tint=mix(water,image,.41+glancing*.31);
           tint+=vec3(.13,.16,.19)*brush.g;
           tint+=vec3(.83,.85,.79)*(.32*circle+.26*smoothstep(.27,.43,brush.g+ripple*.12));
+          float nib=1.;
           #ifdef MOUTH
-            tint=confluence(tint,p.xz,true);
+            tint=confluence(tint,p.xz,true,nib);
           #endif
-          gl_FragColor=vec4(tint,1.);
+          gl_FragColor=vec4(tint,nib);
           #include <fog_fragment>
           #include <colorspace_fragment>
         }`,
