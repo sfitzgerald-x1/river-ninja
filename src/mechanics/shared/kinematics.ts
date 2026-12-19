@@ -1,8 +1,9 @@
 // Discrete jump kinematics matching the mechanics integration convention (tuning.ts MOVE):
 // semi-implicit Euler at FIXED_DT — vel.y changes by gravity·dt first, then the body moves by vel·dt. +Y is UP.
 // Owned by the mechanics lead.
+import type { Solid, Zone } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
-import type { Vec3 } from '../../core/math';
+import type { Box3, Vec3 } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
 import { MOVE } from './tuning';
 
@@ -46,4 +47,155 @@ export function placeOnGround(physics: PhysicsWorld, pos: Vec3, radius = 0.9, re
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) top = Math.max(top, physics.terrainHeight(pos.x + sx * radius, pos.z + sz * radius));
   if (top > pos.y - 0.01) pos.y = top + 0.01;
   return pos;
+}
+
+/** m/s with which a body slides off an UN-STANDABLE top (a tree trunk, a boss ward): the player motor's treeTopShove. */
+export const UNSTANDABLE_SHOVE = 3;
+/** m: the deepest drop an exit off an un-standable top may take unless the class says otherwise (the ninja steering's). */
+export const UNSTANDABLE_EXIT_MAX_DROP = 6;
+/** m: river water deeper than this below an exit counts as water for a class that avoids it. */
+export const UNSTANDABLE_EXIT_WATER_DEPTH = 1;
+
+/** Solids whose TOP is never a standing place for any body: tree trunks ('trunk') and boss wards ('ward'). */
+export function isUnstandableTop(s: { tag?: string } | null | undefined): boolean {
+  return s?.tag === 'trunk' || s?.tag === 'ward';
+}
+
+/** How a class leaves an un-standable top. */
+export interface TopExitOptions {
+  /** m: the deepest drop the class may take (default UNSTANDABLE_EXIT_MAX_DROP). */
+  maxDrop?: number;
+  /** Whether deep water (a 'deepWater' zone, or river water deeper than UNSTANDABLE_EXIT_WATER_DEPTH) is a hazard for it
+   *  (default true). A 'killVolume' always is. */
+  avoidWater?: boolean;
+  /** Facing (yaw 0 = +Z): the first bearing tried by a body that is neither moving nor off the solid's axis (default 0). */
+  yaw?: number;
+}
+
+// scratch (the probes run only on a top; nothing is allocated per call)
+const EXIT_BOX: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
+const EXIT_ZONES: Zone[] = [];
+const EXIT_GROUND = { y: 0, solid: null as Solid | null };
+/** Badness of an exit: 0 clear and safe; larger is worse; hazards are worst of all. */
+const EXIT_SAFE = 0;
+const EXIT_ON_UNSTANDABLE = 5; // lands on another trunk / ward top (it will slide off that one too)
+const EXIT_TOO_DEEP = 10; // + the drop: deeper than the class may take
+const EXIT_WALLED = 500; // a wall within the body's width: no way off this way
+const EXIT_WATER = 1000; // into deep water (a class that avoids it)
+const EXIT_KILL = 2000; // into a kill volume
+
+function exitBadness(phys: PhysicsWorld, top: Box3, body: { pos: Vec3; radius: number; height: number }, dx: number, dz: number, maxDrop: number, avoidWater: boolean): number {
+  // where the body stands once off the top: from where it is, along (dx, dz), past the solid's whole footprint by its
+  // own radius (it is somewhere on the top, so this always clears it)
+  const reach = Math.max(top.max.x - top.min.x, top.max.z - top.min.z) + body.radius + 0.1;
+  const ex = body.pos.x + dx * reach;
+  const ez = body.pos.z + dz * reach;
+  // CLEAR: the body swept from where it is to the exit point in three samples, standing on whatever walkable ground is
+  // there (a slope rising up to 45° from the top — an uphill path — is walkable; a wall or a steeper rise is not)
+  const r = body.radius * 0.96;
+  for (let k = 1; k <= 3; k++) {
+    const t = k / 3;
+    const x = body.pos.x + (ex - body.pos.x) * t;
+    const z = body.pos.z + (ez - body.pos.z) * t;
+    const gy = phys.groundHeight(x, z, body.pos.y + MOVE.stepHeight, EXIT_GROUND).y;
+    if (gy > body.pos.y + MOVE.stepHeight + t * reach) return EXIT_WALLED;
+    const y0 = Math.max(body.pos.y, gy) + MOVE.stepHeight; // (it steps up whatever is lower than that)
+    EXIT_BOX.min.x = x - r;
+    EXIT_BOX.min.y = y0;
+    EXIT_BOX.min.z = z - r;
+    EXIT_BOX.max.x = x + r;
+    EXIT_BOX.max.y = y0 + body.height - 0.04;
+    EXIT_BOX.max.z = z + r;
+    if (!phys.isFree(EXIT_BOX)) return EXIT_WALLED;
+  }
+  // SAFE FOOTING below the exit point
+  const g = phys.groundHeight(ex, ez, body.pos.y, EXIT_GROUND);
+  EXIT_BOX.min.x = ex - r;
+  EXIT_BOX.min.y = g.y - 0.5;
+  EXIT_BOX.min.z = ez - r;
+  EXIT_BOX.max.x = ex + r;
+  EXIT_BOX.max.y = body.pos.y + body.height;
+  EXIT_BOX.max.z = ez + r;
+  let water = false;
+  for (const zn of phys.zonesAt(EXIT_BOX, undefined, EXIT_ZONES)) {
+    if (zn.kind === 'killVolume') return EXIT_KILL;
+    if (zn.kind === 'deepWater') water = true;
+  }
+  if (avoidWater) {
+    const w = phys.waterAt(ex, ez);
+    if (water || (w && w.depth > UNSTANDABLE_EXIT_WATER_DEPTH && w.surfaceY > g.y)) return EXIT_WATER;
+  }
+  const drop = body.pos.y - g.y;
+  if (drop > maxDrop) return EXIT_TOO_DEEP + drop;
+  if (isUnstandableTop(g.solid)) return EXIT_ON_UNSTANDABLE;
+  return EXIT_SAFE;
+}
+
+/**
+ * UN-STANDABLE TOPS (user: "trees are scenery you collide with at the base"; the boss wards likewise): call ONCE right
+ * after your own `moveAndCollide`, before you read `result.grounded`. If the step resolved onto the top of a solid tagged
+ * 'trunk' or 'ward', the body is NOT grounded there (`result.grounded = false`, `result.groundSolid = null`) and slides off
+ * at UNSTANDABLE_SHOVE by an EXIT that is clear (no wall within its width) with safe footing below (no kill volume, no
+ * deep water if `avoidWater`, no drop beyond `maxDrop`), trying in order: the way it is moving (above 0.5 m/s), outward
+ * from the solid's axis, then the nearest of eight bearings round those. If none is clear and safe it takes the least bad
+ * (a drop too deep before a wall, a wall before water, water before a kill volume) — and, since it is called every step,
+ * re-probes on the next one: it never rests there. On the common path (not on such a top) it returns false at once,
+ * allocation-free. Returns true when it acted. A class that does not call it behaves exactly as before.
+ */
+export function offTrunkTop(
+  result: { grounded: boolean; groundSolid: Solid | null },
+  body: { pos: Vec3; vel: Vec3; radius: number; height: number },
+  ctx: { physics: PhysicsWorld },
+  opts?: TopExitOptions,
+): boolean {
+  const s = result.groundSolid;
+  if (!result.grounded || s === null || !isUnstandableTop(s)) return false;
+  const phys = ctx.physics;
+  const maxDrop = opts?.maxDrop ?? UNSTANDABLE_EXIT_MAX_DROP;
+  const avoidWater = opts?.avoidWater ?? true;
+  const b = s.box;
+  const speed = Math.hypot(body.vel.x, body.vel.z);
+  const ox = body.pos.x - (b.min.x + b.max.x) / 2;
+  const oz = body.pos.z - (b.min.z + b.max.z) / 2;
+  const off = Math.hypot(ox, oz);
+  // the bearing everything is ordered round: its motion, else outward, else its facing
+  const moving = speed > 0.5;
+  const base = moving ? Math.atan2(body.vel.x, body.vel.z) : off > 1e-3 ? Math.atan2(ox, oz) : (opts?.yaw ?? 0);
+  let bestYaw = base;
+  let best = Infinity;
+  // candidates: base, then outward (when moving and off-axis), then base ± 45°, ± 90°, ± 135°, 180°
+  const tries = moving && off > 1e-3 ? 9 : 8;
+  for (let i = 0; i < tries && best > EXIT_SAFE; i++) {
+    let yaw: number;
+    if (i === 0) yaw = base;
+    else if (tries === 9 && i === 1) yaw = Math.atan2(ox, oz);
+    else {
+      const k = i - (tries === 9 ? 1 : 0); // 1..7
+      const step = Math.ceil(k / 2) * (Math.PI / 4);
+      yaw = base + (k % 2 === 1 ? step : -step);
+    }
+    const bad = exitBadness(phys, b, body, Math.sin(yaw), Math.cos(yaw), maxDrop, avoidWater);
+    if (bad < best) {
+      best = bad;
+      bestYaw = yaw;
+    }
+  }
+  const dx = Math.sin(bestYaw);
+  const dz = Math.cos(bestYaw);
+  const along = body.vel.x * dx + body.vel.z * dz;
+  if (moving && bestYaw === base) {
+    // on along its own way: topped up to the shove (a faster body keeps its speed)
+    if (along < UNSTANDABLE_SHOVE) {
+      body.vel.x += dx * (UNSTANDABLE_SHOVE - along);
+      body.vel.z += dz * (UNSTANDABLE_SHOVE - along);
+    }
+  } else {
+    // off another way: the whole horizontal velocity along the exit (none left pressing into a wall)
+    const v = Math.max(along, UNSTANDABLE_SHOVE);
+    body.vel.x = dx * v;
+    body.vel.z = dz * v;
+  }
+  result.grounded = false;
+  result.groundSolid = null;
+  return true;
 }

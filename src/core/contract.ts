@@ -338,6 +338,14 @@ export interface Fort {
    *  The gate controller adds them as dynamic solids at load and removes them on `bossDefeated` (emitting `gate` with
    *  `seal: true`). `gate` keeps its meaning (closes on engage, opens on defeat / disengage); point it at the entrance. */
   seal?: Box3[];
+  /** Boss arenas that the player could otherwise leave mid-fight over low walls (user: shut doors lock you in; "you
+   *  leave only by winning or dying"): boxes along the arena's perimeter, above and between its walls, that are SOLID
+   *  exactly while the gate is solid (the gate controller adds them with the gate on `gate { closed: true }` and removes
+   *  them on every later `gate { closed: false }`: boss defeated, disengaged, player death / resume). They are the
+   *  boss's visible WARD (the Empress's wall of fire, the Ronin's ink veil), never an invisible wall: renderers draw
+   *  them rising from the `gate` event with `closeIn` and gone on `closed: false`. Level validators must keep them
+   *  clear of every spawn and standing spot (a ward never turns solid on a body). Absent = none. */
+  wards?: Box3[];
 }
 
 export interface Checkpoint {

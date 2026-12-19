@@ -966,6 +966,7 @@ export const RETURN_POSE = {
   settleTolXZ: 0.002, // … and this horizontally
   insideBounds: true, // the whole standing box inside level.bounds
   bodiesIgnored: true, // a living body standing on an authored anchor does not invalidate it
+  unstandableTags: ['trunk', 'ward'], // NEVER support: a tree trunk's top (user: "trees are scenery you collide with at the base") and a boss ward's top. No placement path (teleport, respawn, resume, hazard or boundary-water return) may ground a body on one, the motor's `placedSafe` refuses them, and the validator refuses an authored anchor whose support is one (shared kinematics `isUnstandableTop`)
 } as const;
 
 /** THE HOLLOW RONIN (boss 3; src/mechanics/ronin). Hard to hit except right after a teleport; three phantoms. */
