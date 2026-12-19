@@ -26,9 +26,20 @@ export const GRID = {
 };
 
 interface Cell {
+  /** Where in the cell the body stands (its centre, or the first offset that fits — a narrow way off the cell line). */
+  x: number;
+  z: number;
   y: number;
   ok: boolean;
 }
+/** Offsets (m) tried inside a cell whose centre does not hold the body, nearest first: a 2 m corridor for a 1.6 m body
+ *  leaves a 0.4 m band of centres, so the 0.375 m spacing always finds one (measured: every offset routes). */
+const OFFSETS: [number, number][] = (() => {
+  const v = [0, -0.375, 0.375, -0.7, 0.7];
+  const out: [number, number][] = [];
+  for (const a of v) for (const b of v) out.push([a, b]);
+  return out.sort((p, q) => Math.hypot(...p) - Math.hypot(...q));
+})();
 
 const caches = new WeakMap<PhysicsWorld, Map<string, Map<number, Cell>>>();
 const key = (i: number, j: number) => i * 1_000_003 + j;
@@ -60,21 +71,60 @@ export class GroundPlanner {
     const k = key(i, j);
     let c = this.cells.get(k);
     if (c) return c;
-    const x = i * GRID.cell;
-    const z = j * GRID.cell;
-    const t = this.phys.terrainHeight(x, z);
-    const g = this.phys.groundHeight(x, z, t + GRID.deckAbove);
-    const y = Number.isFinite(g.y) ? Math.max(g.y, t) : t;
-    const feet = { x, y, z };
+    const cx = i * GRID.cell;
+    const cz = j * GRID.cell;
     const r = this.radius * GRID.bodyMul;
-    const box: Box3 = bodyBox({ pos: { x, y: y + MOVE.stepHeight + 0.02, z }, radius: r, height: this.height - MOVE.stepHeight - 0.05 });
-    const w = this.phys.waterAt(x, z);
-    const wet = w ? Math.max(0, w.surfaceY - y) : 0;
-    const ok = this.phys.isFree(box) && !hazardFor(this.phys, feet, r, this.height) && wet <= this.maxWade;
-    c = { y, ok };
+    c = null as unknown as Cell;
+    // the floor near the terrain first (the ground, a low step), then a solid top up to deckAbove over it (a bridge deck,
+    // a platform) — never a wall's top while the ground beside it holds the body
+    pass: for (const high of [false, true])
+      for (const [ox, oz] of OFFSETS) {
+        const x = cx + ox;
+        const z = cz + oz;
+        const t = this.phys.terrainHeight(x, z);
+        const g = this.phys.groundHeight(x, z, t + (high ? GRID.deckAbove : MOVE.stepHeight + 0.05));
+        const y = Number.isFinite(g.y) ? Math.max(g.y, t) : t;
+        if (high && y <= t + MOVE.stepHeight + 0.05) break; // no deck over this cell
+        const box: Box3 = bodyBox({ pos: { x, y: y + MOVE.stepHeight + 0.02, z }, radius: r, height: this.height - MOVE.stepHeight - 0.05 });
+        const w = this.phys.waterAt(x, z);
+        const wet = w ? Math.max(0, w.surfaceY - y) : 0;
+        const ok = this.phys.isFree(box) && !hazardFor(this.phys, { x, y, z }, r, this.height) && wet <= this.maxWade;
+        if (!c) c = { x, z, y, ok };
+        if (ok) {
+          c = { x, z, y, ok };
+          break pass;
+        }
+        if (ox === 0 && oz === 0 && this.phys.isFree(box)) break; // a hazard / deep water there, not a solid: no offset helps
+      }
     this.cells.set(k, c);
     return c;
   }
+
+  /**
+   * Sample the cells within `radius` of `center` ahead of time, at most `budget` a call (a ring cursor: call it every
+   * step while nothing needs the grid — the King does while he waits at his post, so his first chase never pays for
+   * the grid in one frame). True once the disc is done.
+   */
+  warm(center: Vec3, radius: number, budget: number): boolean {
+    const c = GRID.cell;
+    const n = Math.ceil(radius / c);
+    const ci = Math.round(center.x / c);
+    const cj = Math.round(center.z / c);
+    const side = 2 * n + 1;
+    let done = 0;
+    while (this.warmAt < side * side && done < budget) {
+      const di = (this.warmAt % side) - n;
+      const dj = Math.floor(this.warmAt / side) - n;
+      this.warmAt++;
+      if (di * di + dj * dj > n * n) continue;
+      if (!this.cells.has(key(ci + di, cj + dj))) {
+        this.cell(ci + di, cj + dj);
+        done++;
+      }
+    }
+    return this.warmAt >= side * side;
+  }
+  private warmAt = 0;
 
   private step(a: Cell, b: Cell): boolean {
     if (!b.ok) return false;
@@ -144,7 +194,7 @@ export class GroundPlanner {
         found = k;
         break;
       }
-      const here = k === start ? { y: from.y, ok: true } : this.cell(i, j);
+      const here = k === start ? { x: from.x, z: from.z, y: from.y, ok: true } : this.cell(i, j);
       for (let di = -1; di <= 1; di++)
         for (let dj = -1; dj <= 1; dj++) {
           if (!di && !dj) continue;
@@ -171,7 +221,8 @@ export class GroundPlanner {
     const out: Vec3[] = [];
     for (let k: number | undefined = found; k !== undefined && k !== start; k = came.get(k)) {
       const [i, j] = pos.get(k)!;
-      out.push({ x: i * c, y: this.cell(i, j).y, z: j * c });
+      const cl = this.cell(i, j);
+      out.push({ x: cl.x, y: cl.y, z: cl.z });
     }
     out.reverse();
     out.push({ ...to });

@@ -35,7 +35,7 @@ import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, BANDIT_KING, COMBAT, MOVE, REWARD } from '../shared/tuning';
-import { BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
+import { BANDIT_AI, BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
 import { GroundPlanner } from './groundPath';
 import { addActor, searchSpot, admitId, clearContact, duplicateFound, eligibleOwner, GONE_BOX, KING_OF_SQUAD, purgeClaims, purgeEchoesOf, purgeStale, releaseId, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
 
@@ -61,6 +61,8 @@ export const KING_AI = {
   throwRangeMax: 30, // m: OPEN CAMP — the cleaver at a target at most this far (it flies 40 m)
   reachQueryWithin: 40, // m: OPEN CAMP ruling 4 — the reach check's route query is only made this close (beyond: keep closing)
   unreachableAfter: 1.0, // s of failed reach checks before he counts the player unreachable (hysteresis)
+  warmRadius: 80, // m round his post the ground planner's grids are sampled while he waits (no hitch at his first chase)
+  warmBudget: 200, // cells a step (≈ 0.5 ms)
   waterStop: 0.15, // m: OPEN CAMP — water at least this deep ahead ends a charge / a step-in (no stun: his recovery)
   wadeFrom: 0.2, // m: OPEN CAMP — he walks at pursuit.wadeMul in water at least this deep (deeper than wadeDepth: refused)
   // perception
@@ -784,6 +786,9 @@ export class BanditKing implements BossActor {
       this.poiseIdle += dt;
       if (this.poiseIdle >= KING_AI.poiseRegenDelay) this.poise = Math.min(K.poise, this.poise + KING_AI.poiseRegen * dt);
     }
+    // OPEN CAMP: while he waits at his post the ground planner's grids (his body's and his henchmen's) round his camp are
+    // sampled a little each step, so his first chase never pays for them in one frame
+    if (this.state === 'dormant' && !KING_TEST.legacyCamp) this.warmGrids(ctx);
     let kinematic = false;
     switch (this.state) {
       case 'dormant':
@@ -971,7 +976,9 @@ export class BanditKing implements BossActor {
       // a far goal: by the ground planner's route (round the river, a ridge, his camp's wall); near, or no route in the
       // budget: the straight line (his camp's wall rounded by its open entrances)
       const wp = distXZ(this.pos, goal) > 6 ? this.planWaypoint(ctx, goal) : null;
-      return wp ? this.walkOpen(ctx, wp, 0.5, speed) : this.walkOpen(ctx, this.campWaypoint(ctx, this.pos, goal), arrive, speed);
+      if (wp) return this.walkOpen(ctx, wp, 0.5, speed);
+      const cw = this.campWaypoint(ctx, this.pos, goal);
+      return this.walkOpen(ctx, cw, cw === goal ? arrive : 0.5, speed); // a waypoint is walked to, not stopped short of
     }
     const g = this.clampInside(goal);
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, g, speed, arrive, ctx.dt);
@@ -1168,6 +1175,16 @@ export class BanditKing implements BossActor {
   }
   private edge: { goal: Vec3; side: 1 | -1; stuck: number; flips: number } | null = null;
   private planner: GroundPlanner | null = null;
+  private henchPlanner: GroundPlanner | null = null;
+  private warmed = false;
+  private warmGrids(ctx: SimContext): void {
+    if (this.warmed) return;
+    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
+    if (!this.henchPlanner) this.henchPlanner = new GroundPlanner(ctx.physics, BANDIT_R, BANDIT_H, BANDIT_AI.maxDrop);
+    const a = this.planner.warm(this.post, KING_AI.warmRadius, KING_AI.warmBudget);
+    const b = a && this.henchPlanner.warm(this.post, KING_AI.warmRadius, KING_AI.warmBudget);
+    this.warmed = a && b;
+  }
   private plan: { goal: Vec3; path: Vec3[] | null; at: number } | null = null;
   /** The ground planner's next waypoint toward `goal` (replanned every second, or when the goal moved 3 m; a query with
    *  no route waits 2 s), about 4 m ahead along the route; null without a route. */
