@@ -1,7 +1,7 @@
 // K8a.4 — CHIP FROM COVER: a damaging hit is fresh evidence (he leaves 'hold' and seeks its source); hits he cannot
 // answer (from a player he cannot perceive or reach) arm a deflect from the second within 6 s — thrown projectiles are
 // cut out of the air until he perceives a reachable player; 20 s of that pressure and he resets the encounter.
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import type { Actor, EnemySpawn, HitKind, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { box3, type Vec3 } from '../../core/math';
@@ -11,7 +11,7 @@ import type { StealthProfile } from '../shared/perception';
 import { BANDIT_KING } from '../shared/tuning';
 import { kingSpawn } from './arena';
 import { ASCENT, ascentCampLevel, ascentSpawns as ascentSpawnsK } from './ascent';
-import { KING_AI } from './king';
+import { KING_AI, KING_TEST } from './king';
 import { at, setup, type World } from './kingkit';
 
 // CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
@@ -53,6 +53,9 @@ function behindTheBeam(): { w: World; spot: Vec3 } {
 }
 
 describe('K8a.4: chip damage from cover', () => {
+  // the camp before the open-arena ruling (the leash and its reset): KING_TEST.legacyCamp, the bench's "old" side
+  beforeEach(() => void (KING_TEST.legacyCamp = true));
+  afterEach(() => void (KING_TEST.legacyCamp = false));
   it('the reviewer beam repro: the first damaging hit takes him out of \'hold\' at once; he comes round the beam and attacks within ≈ 4 s', () => {
     const { w, spot } = behindTheBeam();
     const k = w.king();
@@ -278,6 +281,9 @@ describe('K8a.6: the latch protects the returning camp, and every exit ends it',
 const fire = (w: World, target: Actor, knockback = 6) => deliverHit(w.ctx(), target, { ...makeHit(w.player, target, { kind: 'fire' as HitKind, damage: 18, knockback }), thrown: true } as MechanicsHitInfo);
 
 describe('K8b.2 addendum: the player\'s FIRE is a projectile (isThrownHit)', () => {
+  // the camp before the open-arena ruling (the leash and its reset): KING_TEST.legacyCamp, the bench's "old" side
+  beforeEach(() => void (KING_TEST.legacyCamp = true));
+  afterEach(() => void (KING_TEST.legacyCamp = false));
   it('cut when the deflect is armed (no damage); lands in an ordinary fight', () => {
     const { w } = behindTheBeam();
     const k = w.king();
