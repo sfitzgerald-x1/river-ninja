@@ -93,7 +93,7 @@ describe.runIf(ABILITY.phase.invisible >= 12)('the blind master: Phase invisibil
     expect(within).toBeGreaterThanOrEqual(17);
   });
 
-  it('CORNERED and standing still (what the old safe-path rule protected): found within 8 s; pips lost before he is out of the fire (≤ 2)', () => {
+  const cornered = (dodge: boolean) => {
     // seeded spots against the hall's walls (clear of the door, the braziers and the pillars)
     const spots: V[] = [];
     const r = new Rng(0xc0e7);
@@ -114,13 +114,33 @@ describe.runIf(ABILITY.phase.invisible >= 12)('the blind master: Phase invisibil
       let t = Infinity;
       let lost = 0;
       let firstTick = -1;
+      let rollAt = -1;
+      let rolled = false;
+      let tapPressed = false;
       for (let k = 0; k < Math.round(11 / FIXED_DT); k++) {
         const fire = fireField(w.sim.physics).views();
         const p = w.player.pos;
         const patch = fire.find((v) => distXZ((v as unknown as { pos: V }).pos, p) < (v as unknown as { radius: number }).radius + 0.3);
         // a person: stands still until hurt (found); then walks straight out of the fire he stands in (2 m and more)
         let input = still(w);
-        if (firstTick >= 0 && patch) {
+        // (the dodging walker) a roll ON THE RUSH'S LAUNCH: he sees the tell (0.25 s reaction), waits, and rolls 0.6 s into
+        // the tell, on the launch — its i-frames cover the rush's ≈ 0.2 s of travel — sideways to the open side
+        // (pressed until the roll is accepted), then on walking out. (His rush tracks the player through the whole tell, as
+        // on main: a roll that ENDS before the launch is aimed at.)
+        if (dodge && rollAt < 0) {
+          const tell = w.log.find((e) => e.type === 'enemyTelegraph' && e.p.enemyId === w.master.id && e.p.kind === 'rush' && e.t >= t0);
+          if (tell) rollAt = tell.t + 0.6;
+        }
+        if (dodge && rollAt >= 0 && !rolled && w.sim.time >= rollAt - 1e-9) {
+          const ax = p.x - w.master.pos.x;
+          const az = p.z - w.master.pos.z;
+          // the perpendicular to his line that opens toward the hall's centre (not into the wall at the player's back)
+          const open = -az * (0 - p.x) + ax * (0 - p.z) >= 0;
+          const side = open ? Math.atan2(-az, ax) : Math.atan2(az, -ax);
+          if ((w.player as unknown as { body: { mode: string } }).body.mode === 'dodge') rolled = true;
+          else input = tapPressed ? scriptedInput(['forward'], [], ['dodge'], side) : scriptedInput(['forward', 'dodge'], ['dodge'], [], side);
+          tapPressed = !tapPressed;
+        } else if (firstTick >= 0 && patch) {
           const c = (patch as unknown as { pos: V }).pos;
           const out = { x: p.x + (p.x - c.x) * 4, y: 0, z: p.z + (p.z - c.z) * 4 };
           input = walkTo(w, { x: Math.max(-17, Math.min(17, out.x)), y: 0, z: Math.max(-11, Math.min(11, out.z)) });
@@ -139,9 +159,18 @@ describe.runIf(ABILITY.phase.invisible >= 12)('the blind master: Phase invisibil
       found.push(t);
       pips.push(lost);
     }
+    return { found, pips };
+  };
+  it('CORNERED and standing still (what the old safe-path rule protected): found within 8 s; a walker who never dodges loses ≤ 3 pips in the 3 s from the reveal (the third: his fully telegraphed rush, ignored)', () => {
+    const { found, pips } = cornered(false);
     const within = found.filter((t) => t <= 8).length;
-    console.log(`[hunt] master, CORNERED standing still: found within 8 s in ${within} / 20 — ${found.map((t) => (t === Infinity ? '∞' : t.toFixed(1))).join(' ')} · pips lost in the 3 s from the first hit (then walking out): ${pips.join(' ')} (max ${Math.max(...pips)})`);
-    expect(Math.max(...pips)).toBeLessThanOrEqual(2);
+    console.log(`[hunt] master, CORNERED standing still: found within 8 s in ${within} / 20 — ${found.map((t) => (t === Infinity ? '∞' : t.toFixed(1))).join(' ')} · pips lost in the 3 s from the first hit (then walking out, never dodging): ${pips.join(' ')} (max ${Math.max(...pips)})`);
+    expect(Math.max(...pips)).toBeLessThanOrEqual(3);
+  });
+  it('CORNERED, found, then walking out with a roll ON the rush\'s LAUNCH (0.6 s into its tell, to the open side): ≤ 1 pip in the 3 s from the reveal on every spot — no reveal leads to an undodgeable rush', () => {
+    const { pips } = cornered(true);
+    console.log(`[hunt] master, CORNERED walker who rolls on his rush's launch: pips lost in the 3 s from the first hit: ${pips.join(' ')} (max ${Math.max(...pips)})`);
+    expect(Math.max(...pips)).toBeLessThanOrEqual(1);
   });
 
   it('MOVING (walks away from fresh tells and off burning ground): keeps the invisibility ≥ 12 s in ≥ 16 of 20 seeds', () => {
