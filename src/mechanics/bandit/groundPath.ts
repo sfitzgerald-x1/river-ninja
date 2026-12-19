@@ -16,6 +16,7 @@
 // shares GRID.stepWork units of work per sim step (a new cell 1 — ≈ 25 µs on a hard one — a new passage probe
 // GRID.edgeWork, an expansion GRID.expandWork); a query that runs out returns PENDING and keeps its search, and the same
 // query next step (the same goal cell, a start within 3 m) resumes it — no route costs a frame more than the budget.
+import type { Solid } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { bodyBox, type PhysicsWorld } from '../../core/physics';
 import { MOVE } from '../shared/tuning';
@@ -29,6 +30,8 @@ export const GRID = {
   maxNodes: 30000, // A* expansions per query (a LIMIT beyond: no proof)
   margin: 25, // m the search window first extends beyond the two ends
   maxMargin: 100, // m it grows to (doubling) while ways lead out of it: exhausted there = PROVEN none
+  openSlots: 3, // searches kept open at once per planner (a further request waits its turn)
+  staleAfter: 1, // s: an open search or a waiting request nobody asked for this long is dropped
   stepWork: 100, // work units per sim step, shared by every planner of a PhysicsWorld (≈ 2.5 ms at worst)
   edgeWork: 0.05, // units a new passage probe costs (a cell: 1 ≈ 25 µs at worst; a probe ≈ 1.2 µs)
   expandWork: 0.08, // units an A* expansion costs (≈ 2 µs)
@@ -76,6 +79,11 @@ class Store {
   readonly eKnown: Uint8Array;
   readonly eOk: Uint8Array;
   sampled = 0;
+  /** Bumped whenever a dynamic solid's state changed (a gate or seal opening or closing): its cells were re-opened. */
+  gen = 0;
+  /** The dynamic solids this grid was last checked against: the physics' list object, and each solid's id and box. */
+  dynRef: readonly Solid[] | null = null;
+  dynSig = new Map<string, Box3>();
   constructor(phys: PhysicsWorld) {
     const T = phys.terrain.data;
     const c = GRID.cell;
@@ -125,6 +133,8 @@ export class GroundPlanner {
   lastExpanded = 0;
   /** The step the current query runs in (its shared sampling budget); null: unbudgeted (tests, the bench). */
   private now: number | null = null;
+  /** The store generation this planner's open searches were made in. */
+  private seenGen = 0;
 
   constructor(
     private readonly phys: PhysicsWorld,
@@ -140,6 +150,55 @@ export class GroundPlanner {
     let st = byShape.get(k);
     if (!st) byShape.set(k, (st = new Store(phys)));
     this.store = st;
+  }
+  /**
+   * Keep the grid valid for the solids it stands on: when the physics' DYNAMIC solids change (core's gate controller
+   * replaces the list as a gate or seal opens or closes — keyed on each solid's id and box), the cells and passages
+   * within the changed boxes (plus the body's radius and a cell) are sampled afresh, every open search is dropped, and
+   * the generation is bumped (callers drop their reach verdicts and routes). Cheap per step: the list object is compared
+   * first.
+   */
+  sync(): number {
+    const S = this.store;
+    const list = (this.phys as unknown as { dynamic?: readonly Solid[] }).dynamic ?? [];
+    if (list !== S.dynRef) {
+      S.dynRef = list;
+      const now = new Map<string, Box3>();
+      for (const sd of list) now.set(`${sd.id}:${sd.box.min.x},${sd.box.min.y},${sd.box.min.z},${sd.box.max.x},${sd.box.max.y},${sd.box.max.z}`, sd.box);
+      const changed: Box3[] = [];
+      for (const [k, b] of now) if (!S.dynSig.has(k)) changed.push(b);
+      for (const [k, b] of S.dynSig) if (!now.has(k)) changed.push(b);
+      S.dynSig = now;
+      if (changed.length) {
+        for (const b of changed) this.invalidate(b);
+        S.gen++;
+      }
+    }
+    if (this.seenGen !== S.gen) {
+      this.seenGen = S.gen;
+      this.opens = [];
+      this.waiting.clear();
+    }
+    return S.gen;
+  }
+  /** Re-open the cells (and their passages) a box touches, with the body's radius and a cell of margin. */
+  private invalidate(b: Box3): void {
+    const S = this.store;
+    const c = GRID.cell;
+    const m = this.radius + c;
+    const i0 = Math.floor((b.min.x - m) / c) - 1;
+    const i1 = Math.ceil((b.max.x + m) / c) + 1;
+    const j0 = Math.floor((b.min.z - m) / c) - 1;
+    const j1 = Math.ceil((b.max.z + m) / c) + 1;
+    for (let i = i0; i <= i1; i++)
+      for (let j = j0; j <= j1; j++) {
+        const n = S.index(i, j);
+        if (n < 0) continue;
+        if (S.state[n] !== 0) S.sampled--;
+        S.state[n] = 0;
+        S.eKnown[n] = 0;
+        S.eOk[n] = 0;
+      }
   }
   /** Cells sampled so far and the bytes this shape's grid holds (memory report). */
   stats(): { sampled: number; bytes: number } {
@@ -289,6 +348,7 @@ export class GroundPlanner {
    * sim time of the calling step) the query shares that step's sampling budget and returns PENDING when it runs out.
    */
   path(from: Vec3, to: Vec3, goalDy = Infinity, now: number | null = null): PathResult {
+    this.sync();
     this.now = now;
     try {
       return this.search(from, to, goalDy);
@@ -311,18 +371,38 @@ export class GroundPlanner {
       }
     return true;
   }
-  /** Searches that ran out of their step's budget, kept to resume (same goal cell and goalDy, a start within 3 m) — a
-   *  few at once: one caller's route and its reach check (two goals) must not restart each other every step. */
+  /** Searches that ran out of their step's budget, kept to resume (same goal cell and goalDy, a start within 3 m) — at
+   *  most GRID.openSlots at once; a further request WAITS its turn in a FIFO (answered PENDING, no work done) — never
+   *  evicting a search that is making progress. A search or a waiting request nobody asked for in GRID.staleAfter s is
+   *  dropped. */
   private opens: Search[] = [];
+  private waiting = new Map<string, number>();
   private search(from0: Vec3, to: Vec3, goalDy: number): PathResult {
     const c = GRID.cell;
     const gi = Math.round(to.x / c);
     const gj = Math.round(to.z / c);
-    const oi = this.opens.findIndex((o) => o.gi === gi && o.gj === gj && o.goalDy === goalDy && Math.hypot(o.from.x - from0.x, o.from.z - from0.z) <= 3);
+    const now = this.now;
+    const qkey = `${gi},${gj},${goalDy}`;
+    if (now !== null) {
+      this.opens = this.opens.filter((o) => now - o.touched <= GRID.staleAfter);
+      for (const [k, t] of this.waiting) if (now - t > GRID.staleAfter) this.waiting.delete(k);
+    }
+    const same = (o: Search) => o.gi === gi && o.gj === gj && o.goalDy === goalDy;
+    let oi = this.opens.findIndex((o) => same(o) && Math.hypot(o.from.x - from0.x, o.from.z - from0.z) <= 3);
+    if (oi < 0 && now !== null) {
+      // a new search (an old one for this goal from a start since left behind is replaced): a free slot and its turn
+      this.opens = this.opens.filter((o) => !same(o));
+      this.waiting.set(qkey, now); // joins the queue's tail (a key already queued keeps its place)
+      const first = this.waiting.keys().next().value;
+      if (this.opens.length >= GRID.openSlots || first !== qkey) return PENDING;
+      this.waiting.delete(qkey);
+    }
     const S: Search = oi >= 0 ? this.opens[oi] : newSearch(from0, gi, gj, goalDy);
     if (oi >= 0) this.opens.splice(oi, 1);
+    oi = -1;
+    S.touched = now ?? 0;
     const keep = () => {
-      this.opens = [...this.opens.filter((o) => !(o.gi === gi && o.gj === gj && o.goalDy === goalDy)), S].slice(-3);
+      if (now !== null) this.opens = [...this.opens.filter((o) => !same(o)), S];
     };
     const from = S.from;
     const { si, sj, start, gScore, came, pos, closed, heap } = S;
@@ -497,6 +577,8 @@ interface Search {
   /** the window's margin now (m) and the searched cells with a way out of it (re-opened when it grows) */
   margin: number;
   frontier: Set<number>;
+  /** when its caller last asked (sim time) */
+  touched: number;
 }
 function newSearch(from: Vec3, gi: number, gj: number, goalDy: number): Search {
   const c = GRID.cell;
@@ -522,5 +604,6 @@ function newSearch(from: Vec3, gi: number, gj: number, goalDy: number): Search {
     clipped: false,
     margin: GRID.margin,
     frontier: new Set(),
+    touched: 0,
   };
 }

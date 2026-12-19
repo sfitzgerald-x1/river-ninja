@@ -61,6 +61,8 @@ export const KING_AI = {
   throwRangeMax: 30, // m: OPEN CAMP — the cleaver at a target at most this far (it flies 40 m)
   reachQueryWithin: 40, // m: OPEN CAMP ruling 4 — the reach check's route query is only made this close (beyond: keep closing)
   unreachableAfter: 1.0, // s of failed reach checks before he counts the player unreachable (hysteresis)
+  stallGain: 2, // m he must gain on the player over stallTime s of pursuit, or he stands and throws a while
+  stallTime: 4, // s
   deadSpotMemory: 10, // s a spot PROVEN out of his reach is remembered: thrown weapons from it are cut at once
   deadSpotRadius: 1.5, // m (horizontal) round a remembered spot; within perchDy of its height
   deadSpotsMax: 6,
@@ -790,7 +792,10 @@ export class BanditKing implements BossActor {
       }
     }
     if (this.resetLatched) this.updateLatch(ctx);
-    if (this.engaged && !KING_TEST.legacyCamp && p && p.alive()) this.updateReach(ctx, p);
+    if (this.engaged && !KING_TEST.legacyCamp && p && p.alive()) {
+      this.syncGeometry(ctx);
+      this.updateReach(ctx, p);
+    }
     else this.clearReach();
     for (const ph of this.phaseEvents) ctx.events.emit('bossPhase', { enemyId: this.id, fortId: this.fortId, phase: ph, boss: this.boss });
     this.phaseEvents = [];
@@ -1055,6 +1060,9 @@ export class BanditKing implements BossActor {
       this.holdAndThrow(ctx, at, d);
       return;
     }
+    // a pursuit that has stopped gaining (a partial route's end, a body in the way): not reachable FOR NOW — he stands
+    // and throws on his cadence while the search goes on (no ranged immunity: that stays tied to a PROVEN none)
+    if (this.pursuitStalled(ctx, d) && this.throwFromHere(ctx, at, d)) return;
     this.holdSpot = null;
     if (this.chainCharge && this.decideIn <= 0) {
       // enraged: the second charge of the pair, after its short pause (S3)
@@ -1201,6 +1209,8 @@ export class BanditKing implements BossActor {
     this.warmed = a && b;
   }
   private plan: { goal: Vec3; path: Vec3[] | null; at: number } | null = null;
+  /** His current route reaches the player (not a partial one, not none): a detour may lead away from him a while. */
+  private planFull = false;
   /** The ground planner's next waypoint toward `goal` (replanned every second, or when the goal moved 3 m; a query with
    *  no route waits 2 s), about 4 m ahead along the route; null without a route. */
   private planWaypoint(ctx: SimContext, goal: Vec3): Vec3 | null {
@@ -1212,7 +1222,10 @@ export class BanditKing implements BossActor {
       // PENDING (the step's sampling budget ran out): keep the old route, ask again next step
       if (r === PENDING) {
         if (!p0) this.plan = { goal: { ...goal }, path: null, at: -Infinity };
-      } else this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time };
+      } else {
+        this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time };
+        this.planFull = Array.isArray(r);
+      }
     }
     const path = this.plan?.path;
     if (!path || !path.length) return null;
@@ -1273,6 +1286,22 @@ export class BanditKing implements BossActor {
     if (this.unreachableSince === null) this.unreachableSince = ctx.time;
     if (ctx.time - this.unreachableSince >= KING_AI.unreachableAfter - 1e-9) this.unreachable = true;
   }
+  /** A gate or seal opened or closed (the planner's generation moved): every route and reach verdict he holds was made
+   *  against the old geometry — drop them all and check reach again this step. */
+  private planGen = -1;
+  private syncGeometry(ctx: SimContext): void {
+    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
+    const g = this.planner.sync();
+    if (this.planGen === -1) this.planGen = g;
+    if (g === this.planGen) return;
+    this.planGen = g;
+    this.deadSpots = [];
+    this.clearReach();
+    this.reachCheckAt = ctx.time;
+    this.plan = null;
+    this.planFull = false;
+    this.pursuitProg = null;
+  }
   private deadSpots: (Vec3 & { at: number })[] = [];
   private nearSpot(q: Vec3, p: Vec3): boolean {
     return distXZ(q, p) <= KING_AI.deadSpotRadius && Math.abs(q.y - p.y) <= KING_AI.perchDy;
@@ -1298,6 +1327,36 @@ export class BanditKing implements BossActor {
     const r = this.planner.path(this.pos, at, KING_AI.perchDy, ctx.time);
     // only a PROVEN none is a failure: a limit (the cap, a clipped window) keeps him pursuing
     return r === PENDING ? null : r !== null;
+  }
+  /** The pursuit's progress: his best distance to the player and when he last gained KING_AI.stallGain on it. */
+  private pursuitProg: { d: number; t: number } | null = null;
+  /** Open camp: no KING_AI.stallGain m gained over KING_AI.stallTime s of pursuit — stalled for the next stallTime s
+   *  (then he pursues again: a route the search found in the meantime is taken). */
+  private pursuitStalled(ctx: SimContext, d: number): boolean {
+    // (a full route is progress whatever the straight distance does: a detour first leads away from the player)
+    if (this.campTarget || KING_TEST.legacyCamp || (this.planFull && this.plan?.path)) {
+      this.pursuitProg = null;
+      return false;
+    }
+    if (!this.pursuitProg || d < this.pursuitProg.d - KING_AI.stallGain) {
+      this.pursuitProg = { d, t: ctx.time };
+      return false;
+    }
+    const since = ctx.time - this.pursuitProg.t;
+    if (since >= 2 * KING_AI.stallTime) {
+      this.pursuitProg = { d, t: ctx.time }; // a stall's turn is over: pursue again
+      return false;
+    }
+    return since >= KING_AI.stallTime;
+  }
+  /** A cleaver lane from where he stands at a target within throwing range: face it and throw on his cadence. */
+  private throwFromHere(ctx: SimContext, at: Vec3, d: number): boolean {
+    if (d > KING_AI.throwRangeMax || d < K.cleaverThrow.minRange) return false;
+    if (!ctx.physics.lineOfSight(this.releaseOrigin(this.pos, at), this.targetChest(ctx, at))) return false;
+    this.wantYaw = yawToward(this.pos, at);
+    if (this.state !== 'approach') this.setState('approach', 0);
+    if (this.decideIn <= 0 && this.grounded && ctx.time >= this.throwReadyAt) this.startAttack(ctx, 'throw', at);
+    return true;
   }
   /** Ruling 4 (b): he holds the nearest walkable ground within unreachable.holdRange of the player with a cleaver lane
    *  and throws on his normal cadence. */

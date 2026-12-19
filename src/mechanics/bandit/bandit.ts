@@ -1571,8 +1571,15 @@ export class BanditActor implements EnemyActor {
   private plan: { goal: Vec3; path: Vec3[] | null; at: number } | null = null;
   /** The ground planner's next waypoint toward `goal` (replanned every second or when the goal moved 3 m; no route:
    *  retried after 2 s), about 4 m ahead; null without a route. */
+  private planGen = 0;
   private routeWaypoint(ctx: SimContext, goal: Vec3): Vec3 | null {
     if (!this.planner) this.planner = new GroundPlanner(ctx.physics, R, H, BANDIT_AI.maxDrop);
+    // a gate or seal opened or closed since this route was made: it is void
+    const g = this.planner.sync();
+    if (g !== this.planGen) {
+      this.planGen = g;
+      this.plan = null;
+    }
     const p0 = this.plan;
     const wait = p0 && !p0.path ? 2 : 1;
     if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) {
