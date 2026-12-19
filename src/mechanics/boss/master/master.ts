@@ -529,7 +529,7 @@ export class ShogunMaster implements BossActor {
   private echoesPending = false;
   /** (the string) his reappear point is chosen when his portal opens — after the echoes' cuts — not when he vanishes */
   private lateAim = false;
-  /** (the string) this vanish raised echoes: his own cut ends a string (MASTER_AI.stage2.stringCutDamage) */
+  /** (the string) an echo of this vanish SWUNG: his own cut ends a string (MASTER_AI.stage2.stringCutDamage) */
   private stringCut = false;
   /** (test hook) false: his stage-2 shadow step is a plain step (no echoes) — the tests that measure the step itself */
   echoesOn = true;
@@ -3309,7 +3309,6 @@ export class ShogunMaster implements BossActor {
       ctx.spawnActor(e);
     });
     this.echoesPending = true;
-    this.stringCut = true;
     // the last echo's cut goes active (k − 1) staggers + appear + tell after the vanish starts (+ a tick: a spawned echo
     // joins on the next step); his portal opens — and his reappear point is chosen — so that his own cut, after his full
     // M.step.tell, goes active `hisCutAfter` s after it
@@ -3319,6 +3318,9 @@ export class ShogunMaster implements BossActor {
   }
   /** P3: an echo's cut lands — HIS damage gate (the squad spacing), half his cut, the echo the attacker. */
   echoCut(ctx: SimContext, e: MasterEcho): void {
+    // (review of 6517199) this vanish IS a string the player had to read: an echo's cut went active (hit or miss) — his
+    // own cut then deals MASTER_AI.stage2.stringCutDamage; every echo dissolved before swinging → an ordinary 2
+    this.stringCut = true;
     const c = { x: e.pos.x, y: e.pos.y + ECHO.height * 0.62, z: e.pos.z };
     const w: Wedge = { ...facingWedge(c, e.yaw, ECHO.reach, ECHO.arcDeg, 0), yMin: e.pos.y, yMax: e.pos.y + BLADE_H };
     ctx.events.emit('swipe', { ownerId: e.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, 20), radius: w.radius, arc: w.arc, comboIndex: 0, air: false });
