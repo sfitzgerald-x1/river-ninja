@@ -158,9 +158,12 @@ function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
     const at = `arena ${A.stop} (${f.name})`;
     // --- the largest clear circle on the floor (1 m grid of centres; nothing body-high within the radius, inside the floor)
     const blockers = solidsIn(phys, c.min.x, c.min.z, c.max.x, c.max.z, y + 0.1, y + 1.9);
+    // (centres on a 0.25 m WORLD lattice: a 1 m grid stepped from the box's corner measured a different floor whenever the
+    // box moved — 6.6 m on the fort's ±14.4 court whose true largest clear circle is 7.1 m)
     let best = 0;
-    for (let x = c.min.x; x <= c.max.x; x += 1)
-      for (let z = c.min.z; z <= c.max.z; z += 1) {
+    const q = 0.25;
+    for (let x = Math.ceil(c.min.x / q) * q; x <= c.max.x + 1e-9; x += q)
+      for (let z = Math.ceil(c.min.z / q) * q; z <= c.max.z + 1e-9; z += q) {
         let r = Math.min(x - c.min.x, c.max.x - x, z - c.min.z, c.max.z - z);
         for (const s of blockers) r = Math.min(r, Math.hypot(Math.max(s.box.min.x - x, 0, x - s.box.max.x), Math.max(s.box.min.z - z, 0, z - s.box.max.z)));
         best = Math.max(best, r);
