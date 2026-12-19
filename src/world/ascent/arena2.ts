@@ -118,7 +118,11 @@ export function buildArena2(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   const house = box3(gate.min.x - GATEHOUSE_POST, y - 1, gate.min.z - 0.4, gate.max.x + GATEHOUSE_POST, y + A2.gatehouseTop, gate.max.z);
   const pav = R(A2.pavilion);
   const pavilion = box3(pav.x0, y, pav.z0, pav.x1, y + A2.pavilion.h, pav.z1);
-  fort.wards = wardsOf(fort.bounds, y, [house], (x, z) => b.th(x, z)).flatMap((s) => {
+  const slabs = wardsOf(fort.bounds, y, [house], (x, z) => b.th(x, z));
+  // OVER THE GATEHOUSE: the slab the split left open between the gatehouse's top (floor + 12) and the ward's (+ 14)
+  const south = slabs.find((q) => q.max.z <= fort.bounds.min.z + 1e-6 && q.max.x <= house.min.x + 1e-6);
+  if (south) slabs.push(box3(house.min.x, house.max.y, south.min.z, house.max.x, south.max.y, south.max.z));
+  fort.wards = slabs.flatMap((s) => {
     // the pavilion closes the slab's span through it (a slab inside a solid would be a box in a box)
     const through = s.min.z < pavilion.max.z - 1e-6 && s.max.z > pavilion.min.z + 1e-6 && s.min.x < pavilion.max.x - 1e-6 && s.max.x > pavilion.min.x + 1e-6;
     if (!through) return [s];
