@@ -60,11 +60,12 @@ fifth fits on the west terrace if the lead wants it, but it crowds the shrine).
 
 ## 3. The forecourt, its gate and the garden (the world coder's approach pieces today)
 
-| piece (today, `arenaApproach`) | proposal |
+| piece (today, `arenaApproach`) | proposal — **all mine in `journeyLeg4`** (the world coder, W2: its `arenaApproach` builds none of A4's approach pieces on the journey layout) |
 |---|---|
 | **The sanmon** (the great gate) | **KEEP, MOVE** onto the temple's south gate line at z 718 (the forecourt's south edge, where the climb arrives): the player walks through it into the forecourt. Its roof is > 38 m from every protected surface (the court at z 806: 88 m; the entry deck is a walk-up, not protected). |
 | **The gate archer's platform** (3.2 m deck) | **MOVE** into the forecourt (its west side, x ≈ 16, z ≈ 728) as L3's archer post if the lead takes L3 (§6); its top 71.2 is 78 m from the court — no reach. |
 | **The temple cliff and its vine** | **REPLACED by the gorge.** The vine was the climb onto the temple; the slot gorge is the beat now and the vine would bypass it. Its keep-out goes. |
+| **The pagoda** (the valley's landmark) | **KEEP** as scenery in the garden's west half (x ≈ −10, z ≈ 760), decor only (no collider above 68 + 3.3 within 10 m of the platform: a decor landmark has none), seen from the forecourt and the gorge stair. |
 
 **The garden** (x −22…46.8, z 744…806, 68; the court's platform 10 m above its north edge): raked gravel, stone
 lanterns (1.8 m), low hedges, two dwarf pines (scenery, never climbed), a koi pond ≤ 0.3 m within 1 m of its edge.
@@ -77,7 +78,7 @@ lanterns (1.8 m), low hedges, two dwarf pines (scenery, never climbed), a koi po
 
 | part | where | what |
 |---|---|---|
-| **West face — the ENTRY face** | x 46.8…48.0, z 764…816, top 86.5, down to the pit | Runs from the entry deck's start: the first run is on it (runnable side x 48.0, facing +x). Whose box (Q W1)? If mine: `rock` / `run-rock`. |
+| **West face — the ENTRY face** | x 46.8…48.0, z 764…816, top 86.5, down to the pit | **Mine** (the world coder, W1: the platform's outer retaining wall belongs to the leg; arena 4 leaves it out): `rock` / `run-rock`. Runs from the entry deck's start: the first run is on it (runnable side x 48.0, facing +x). |
 | **East face** | x 52.0…53.2, z 776…816, top 86.5, down to the pit | Mine, `rock` / `run-rock` (runnable side x 52.0, facing −x). Starts 6 m past the entry lip so the way back opens east. |
 | **Entry deck** | x 48…52, z 764…770 at 78 | 6 m of run-in along the west face to the lip at z 770. |
 | **Pit** | z 770…816, dry and flat at 70 (46 m) | From the pit the far deck is 8 m up: Phase lip 6.70 → 1.3 m margin. |
@@ -175,9 +176,17 @@ village.
   gone (Option B), the temple cliff + vine removed. Who builds the moved pieces: your approach code or my leg 4 module?
 - **W3:** A4's doorway on the annex side (26, 78, 820): its gatehouse and ward are arena 4's; the far deck's road ends at
   its door.
-- **W4:** the hook `journeyLeg4(ctx)` as legs 2–3.
+- **W4:** the hook `journeyLeg4(ctx)` as legs 2–3. **Answered:** yes, applied after leg 3 with
+  `applyLeg(level, s, idsAbove(level, 260, 2200))` (groups from 260, ninjas from 2200).
+- **W1–W3 answered:** the west face, the sanmon, the cliff / vine and the pagoda are mine in `journeyLeg4`; arena 4 owns
+  only its pad, court, hall and annex, and the doorway's gatehouse and ward.
 
-**From the movement coder:** **M1** — a Phase-exchange driver (a `slotChain` whose exchanges are Phase steps), and its
-measured no-chain best inside a 4.0 m slot with Phase.
+**From the movement coder (answered, `slotPhase.ts` on `rn/movement` 990e799):** no-chain best with Phase ≈ **38 m** (jump
+kit + two air steps 36.86 m; one wall + kit + Phase 37.65 m at 3.2 m, 37.13 m at 4.0 m) — the 46 m pit leaves ≈ 8 m; the
+chain at 4.0 m wide: two kicks 52.0 m, Phase-step exchanges 49.5 m (sprint) / 50.75 m (jump) — both cross, the step chain
+with ≈ 3.5 m to spare. **Drivers: not exported yet** — it offers a test-only pick (`slotChain({ exchange: 'kick' | 'phase' })`,
+a `phase: [ticks]` option on `longJump` / `wallRun`) **when the lead schedules it** (M1, for the lead).
 
-**For the lead to rule:** Option B or A (§6); the temple's walls for the 40 m rule (§6); 4 houses or 5 (§2); W1 and W2.
+**For the lead to rule:** Option B or A (§6); the temple's walls for the 40 m rule (§6); 4 houses or 5 (§2); the sanmon
+moved to z 718 and the cliff + vine dropped (§3; the world coder: a leg 4 design call); **schedule the movement coder's
+Phase-driver pick (M1)** so the gorge's Phase proofs can run.
