@@ -264,7 +264,7 @@ export function wardsOf(bounds: Box3, floorY: number, openings: Box3[] = [], flo
  *  door has no top to stand on, and the ward's split round the gate meets the posts. `court` (optional: the arena's
  *  courtyard) names the inside: there the posts stop FLUSH with the door's inner face, where the gate's leaves hang and
  *  swing in (`gateLeavesOf`); without it they also run 0.4 m beyond the inner face. Returns [post, post, lintel]. */
-export function entranceGatehouse(b: LevelBuilder, gate: Box3, floorY: number, top: number, group: number, court?: Box3): Solid[] {
+export function entranceGatehouse(b: LevelBuilder, gate: Box3, floorY: number, top: number, group: number, court?: Box3, late = false): Solid[] {
   const thinX = gate.max.x - gate.min.x < gate.max.z - gate.min.z;
   const POST = GATEHOUSE_POST;
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -278,11 +278,23 @@ export function entranceGatehouse(b: LevelBuilder, gate: Box3, floorY: number, t
   const d1 = inward > 0 ? hi : hi + 0.4;
   const [a0, a1] = thinX ? [gate.min.z, gate.max.z] : [gate.min.x, gate.max.x];
   const rect = (s0: number, s1: number) => (thinX ? rectXZ(d0, s0, d1, s1) : rectXZ(s0, d0, s1, d1));
+  const lb = thinX ? box3(d0, gate.max.y, a0, d1, r3(top), a1) : box3(a0, gate.max.y, d0, a1, r3(top), d1);
+  void floorY;
+  if (late) {
+    // (`late`: appended after every other solid of the level — `LATE_SOLIDS` — so adding a gatehouse to an arena that had
+    // none renumbers nothing: the renderer seeds meshes from solid ids; the boxes exactly as `grounded` / `solid` make them)
+    const g = (rc: ReturnType<typeof rect>) => box3(rc.x0, Math.min(b.terrainRange(rc).min, r3(top)) - 0.6, rc.z0, rc.x1, r3(top), rc.z1);
+    const out = [
+      { box: g(rect(a0 - POST, a0)), material: 'stone' as const, tag: 'gatehouse', group, rank: 1 },
+      { box: g(rect(a1, a1 + POST)), material: 'stone' as const, tag: 'gatehouse', group, rank: 1 },
+      { box: lb, material: 'stone' as const, tag: 'gatehouse-lintel', group, rank: 1 },
+    ];
+    LATE_SOLIDS.push(...out);
+    return out.map((q) => ({ id: -1, box: q.box, material: q.material, tag: q.tag, group: q.group }));
+  }
   const postA = b.grounded(rect(a0 - POST, a0), r3(top), 'stone', { tag: 'gatehouse', group });
   const postB = b.grounded(rect(a1, a1 + POST), r3(top), 'stone', { tag: 'gatehouse', group });
-  const lb = thinX ? box3(d0, gate.max.y, a0, d1, r3(top), a1) : box3(a0, gate.max.y, d0, a1, r3(top), d1);
   const lintel = b.solid(lb, 'stone', { tag: 'gatehouse-lintel', group });
-  void floorY;
   return [postA, postB, lintel];
 }
 
@@ -292,7 +304,15 @@ export function entranceGatehouse(b: LevelBuilder, gate: Box3, floorY: number, t
 /** Solids an arena adds AFTER every other solid of the level (appended at the end of the build, ids past every existing
  *  one), so that adding them renumbers nothing: the renderer seeds meshes from solid ids (the reviewer, on the Shogun's
  *  braziers). Reset per build. */
-export const LATE_SOLIDS: { box: Box3; material: SolidMaterial; tag: string; group: number }[] = [];
+export const LATE_SOLIDS: { box: Box3; material: SolidMaterial; tag: string; group: number; rank?: number }[] = [];
+/** (appended by rank, then in the order added: rank 0 = the Shogun's braziers, already on main; rank 1 = the Empress's
+ *  gatehouse, after them — each later addition takes a higher rank, so what is on main keeps its ids) */
+
+/** A builder used on its own (an arena's test, a POC page): add the pending LATE solids to it and clear the list. */
+export function flushLate(b: LevelBuilder): void {
+  for (const q of [...LATE_SOLIDS].sort((u, v) => (u.rank ?? 0) - (v.rank ?? 0))) b.solid(q.box, q.material, { tag: q.tag, group: q.group });
+  LATE_SOLIDS.length = 0;
+}
 
 export function closedCourt(b: LevelBuilder, frame: ArenaFrame, gate: Box3, group: number): void {
   const P = frame.stop.pad!;

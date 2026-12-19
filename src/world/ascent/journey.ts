@@ -13,7 +13,6 @@ import { journeyLeg3 } from '../journey/leg3';
 import type { JourneyCtx, LegStructures } from '../journey/types';
 import { journeyOf, sealBoxes } from '../relief';
 import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD } from '../relief.draft';
-import { DOOR_H } from './arenaKit';
 import { ascentMainLine, buildAscent } from './build';
 import { chainArc } from '../shrines';
 import { ASCENT } from './layout';
@@ -24,19 +23,33 @@ export const JOURNEY_CUT = -15;
 /** The journey's structures of the last build, per leg (for the journey validators). */
 export const JOURNEY_PARTS = new WeakMap<Level, { ctx: JourneyCtx; legs: LegStructures[] }>();
 
-export function buildJourney(seed = 1): Level {
+/** The arenas the journey builds by default (HEAD 1: the Bandit King and the Empress live); the first arena not built
+ *  stands CLOSED (walled, its gate shut), and nothing spawns beyond it. */
+/** Her palace's two crowns on the journey: OFF for launch (the lead's ruling; they return with a collider that fits their
+ *  roof). Off, `buildJourney` filters the `palace-crown` solids. */
+export const PALACE_CROWNS = false;
+export const JOURNEY_ARENAS: readonly string[] = ['A1', 'A2'];
+
+/**
+ * THE JOURNEY: `arenas` lists the arenas built in their journey frames besides A1 (default none: the thin preview). An
+ * arena not built that the road reaches stands CLOSED (the Empress's court, while she is not built); nothing spawns past
+ * the first arena not built.
+ */
+export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): Level {
+  const arenas = [...new Set(['A1', ...(o.arenas ?? JOURNEY_ARENAS)])];
   const layout = ascentJourneyDraft();
-  const a2 = ASCENT.stops.find((s) => s.id === 'A2')!;
-  const a2j = layout.stops.find((s) => s.id === 'A2')!;
   // (the Empress's entrance gate on today's layout, as her module places it: x −32 … −28 on the pad's south edge)
-  const gate2 = box3(-32, a2.y, a2.pad!.z0, -28, a2.y + DOOR_H, a2.pad!.z0 + 0.5);
+
   let parts: { ctx: JourneyCtx; legs: LegStructures[] } | null = null;
   const level = buildAscent(seed, {
     layout,
     name: JOURNEY_NAME,
     cut: JOURNEY_CUT,
-    arenas: ['A1'],
-    closed: { A2: gate2 },
+    arenas,
+    // (the first arena not built stands closed: its entrance gate on TODAY's layout, moved by its frame)
+    // (the FIRST arena not built live stands as a SEAL-ONLY FORT — its own walls and hall in its frame, entrance and exit
+    // sealed, nothing spawned: the captain's chapter end keys on it; nothing beyond it is reached)
+    sealed: ['A2', 'A3', 'A4'].filter((id) => !arenas.includes(id)).slice(0, 1),
     extend: (lv, { info }) => {
       // THE PADDIES (as the terrain coder's preview lays them: the hamlet's stealth way in): rice rows as 'grass' zones
       // tagged 'paddy', one 'reeds' decor tagged 'paddy' on each terrace's water
@@ -66,8 +79,11 @@ export function buildJourney(seed = 1): Level {
         ...LEG3_ROAD.filter((p) => !p.stairs).map((p) => ({ id: p.id, leg: 3 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) })),
       ];
       // NOTHING SPAWNS BEYOND the closed court (the lead's condition ii): leg 3's squads wait for the Empress's arena
-      const beyond = a2j.pad!.z0;
-      lv.spawns.enemies = lv.spawns.enemies.filter((e) => e.pos.z < beyond);
+      const firstOff = ['A2', 'A3', 'A4'].find((id) => !arenas.includes(id));
+      const beyond = firstOff ? layout.stops.find((s) => s.id === firstOff)!.pad!.z0 : Infinity;
+      // (a BUILT arena's own fight — its boss, guards and posts inside its fort's box — always spawns)
+      const inBuilt = (e: { pos: { x: number; z: number } }) => lv.forts.some((f) => arenas.includes(`A${f.id}`) && e.pos.x >= f.bounds.min.x - 1 && e.pos.x <= f.bounds.max.x + 1 && e.pos.z >= f.bounds.min.z - 1 && e.pos.z <= f.bounds.max.z + 1);
+      lv.spawns.enemies = lv.spawns.enemies.filter((e) => e.pos.z < beyond || inBuilt(e));
       parts = { ctx, legs: [leg2, leg3] };
     },
   });
@@ -97,6 +113,10 @@ export function buildJourney(seed = 1): Level {
     .map((c, i) => ({ c, k: key(c, i) }))
     .sort((a, b) => a.k - b.k)
     .map(({ c }, i) => ({ ...c, id: i + 1 }));
+  // HER PALACE's TWO CROWNS DROPPED FOR LAUNCH (the lead's ruling: a box cannot carry the pitched roof drawn under its top —
+  // a body stood 1.7 m over the roof — and the rear one was reached from behind; they come back with a collider that fits
+  // their roof): the `palace-crown` solids are filtered out; the towers, terrace, strip wall and rear wing stay
+  if (!PALACE_CROWNS) level.solids = level.solids.filter((q) => q.tag !== 'palace-crown');
   (level as Level & { preview?: boolean }).preview = true;
   if (parts) JOURNEY_PARTS.set(level, parts);
   return level;

@@ -241,10 +241,12 @@ describe('arena 4: the drive', () => {
   });
 });
 
-// THE BRAZIERS RENUMBER NOTHING (the reviewer, on cfd766cf: the renderer seeds meshes from solid ids): today's level has
-// exactly MAIN's solids — same ids, same boxes, tags, materials, groups, shapes — plus the four braziers, appended with
-// ids past every other. Pins: main c3a37406's own build (its solids, ids included), seeds 1–3.
-describe('the braziers renumber nothing', () => {
+// NOTHING ON MAIN IS RENUMBERED (the reviewer, on the braziers: the renderer seeds meshes from solid ids): today's level
+// has MAIN's solids with their ids — the only existing ids whose boxes change are the Empress's two south-wall pieces cut
+// back at her gatehouse and their two end posts, which move with the walls' ends (head 1) — and the solids added since
+// main's level was built are appended after every other: the four braziers (on main), then her gatehouse's posts and
+// lintel. Pins: the hash of every solid but the appended ones, ids included, seeds 1–3; the appended ones' ids follow.
+describe('nothing on main is renumbered', () => {
   const r6 = (v: number) => Math.round(v * 1e6) / 1e6 + 0;
   const withIds = (ss: readonly Solid[]) => {
     const s = ss.map((q) => JSON.stringify([q.id, r6(q.box.min.x), r6(q.box.min.y), r6(q.box.min.z), r6(q.box.max.x), r6(q.box.max.y), r6(q.box.max.z), q.tag ?? '', q.material, q.group ?? null, q.shape ?? '', !!q.climbable])).join('\n');
@@ -252,14 +254,17 @@ describe('the braziers renumber nothing', () => {
     for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193) >>> 0; b = Math.imul(b ^ c, 0x01000193) >>> 0; }
     return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0') + ':' + ss.length;
   };
-  const MAIN: Record<number, string> = { 1: '7f40d88de986842c:964', 2: '536753dcba167b73:962', 3: '5fb312ee9a313351:961' };
+  const LATE = new Set(['brazier', 'gatehouse', 'gatehouse-lintel']);
+  const late = (q: Solid) => LATE.has(q.tag ?? '') && (q.tag === 'brazier' || q.group === 102);
+  const PIN: Record<number, string> = { 1: '6598ededf1517cf8:964', 2: '536cf8d8ec40b487:962', 3: '6e17bc023d4c0891:961' };
   for (const seed of [1, 2, 3])
-    it(`seed ${seed}: main's solids with their ids, + 4 braziers after them`, () => {
+    it(`seed ${seed}: main's solids with their ids, then the four braziers, then her gatehouse`, () => {
       const l = buildAscent(seed);
-      const br = l.solids.filter((q) => q.tag === 'brazier');
-      const rest = l.solids.filter((q) => q.tag !== 'brazier');
-      expect(br.length).toBe(4);
-      expect(withIds(rest)).toBe(MAIN[seed]);
-      expect(Math.min(...br.map((q) => q.id))).toBeGreaterThan(Math.max(...rest.map((q) => q.id)));
+      const rest = l.solids.filter((q) => !late(q));
+      const tail = l.solids.filter(late);
+      expect(withIds(rest)).toBe(PIN[seed]);
+      expect(tail.map((q) => q.tag)).toEqual(['brazier', 'brazier', 'brazier', 'brazier', 'gatehouse', 'gatehouse', 'gatehouse-lintel']);
+      const top = Math.max(...rest.map((q) => q.id));
+      expect(tail.map((q) => q.id)).toEqual(tail.map((_, i) => top + 1 + i));
     }, 600_000);
 });
