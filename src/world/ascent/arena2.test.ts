@@ -116,10 +116,7 @@ describe("ARENA 2 — her guards' posts in the pin (the assembled level)", () =>
     console.log(`[A2 guards] today ${today.join(' | ')}`);
     expect(today.map((g) => g.split(' ').slice(1, 3).join(','))).toEqual(['13,25.5', '21,25.5']);
   });
-  // SKIPPED until the world coder's fix: on rn/world-arenas b7894a7 `buildJourney(1, { arenas: ['A2'] })` places her two
-  // guards at TODAY's absolute posts (−24, 25.5) and (−16, 25.5) — not moved by her frame (dz 216): 190 m south of her
-  // journey court (z 218 … 246), on the terrain there. Un-skip when POSTS[11] is offset on the journey build.
-  it.skip('the journey (buildJourney with A2): her guards stand at the same points relative to her pad as today', T, () => {
+  it('the journey (buildJourney with A2): her guards stand at the same points relative to her pad as today', T, () => {
     const journey = guardsOn(ascentJourneyDraft(), true);
     console.log(`[A2 guards] journey ${journey.join(' | ')}`);
     expect(journey).toEqual(guardsOn(ASCENT));
