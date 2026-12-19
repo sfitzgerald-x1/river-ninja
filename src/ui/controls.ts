@@ -119,7 +119,7 @@ const touchCombat: Label[] = [
   ['Tap', 'Strike on a gold glint to chain attacks'], ['Hold', 'Release to spin'],
   ['Heavy', 'Pierce armour and guard'], ['Tap, tap, heavy', 'Launch a light foe'],
   ['Shuriken', 'Throw · auto-aims'], ['Lock on', 'Track a foe · tap again to release'],
-  ['Tap', 'Assassinate from behind or plunge from above'], ['Tap', 'Strike the bell to heal and claim a power'],
+  ['Tap', 'Assassinate from behind or plunge from above'], ['Walk to the bell', 'Heal and claim a power after the boss'],
 ];
 const lockedRows = ABILITY_ORDER.map(id => `${powers[id][1]} · ${earnedFrom[id]}`);
 const combat: Label[] = [
@@ -178,7 +178,7 @@ export function pauseSheet(c: Ctx, w: number, h: number, reset: boolean, abiliti
   column(c, 'Sword & camera', touch ? touchCombat : combat, tall ? -211 : 18, top + (tall ? 649 : 65));
   c.translate(0, -top + 20); c.font = `italic bold 19px ${serif}`;
   if (touch) {
-    c.fillStyle = P.ink; c.fillText('Use pause again to resume', 0, 0);
+    c.fillStyle = P.ink; c.fillText('Tap the play button at top right to resume', 0, 0, 424);
   } else {
     c.fillStyle = P.enemyRedDark; c.fillText(reset ? 'Lessons reset' : 'Z  ·  Reset lessons', -109, 0);
     c.fillStyle = P.ink; c.fillText('Tab  ·  Resume', 104, 0);
