@@ -177,6 +177,12 @@ export const MASTER_AI = {
   roarRadius: 4.5,
   leashTime: 6,
   giveGround: 7, // m he keeps from a berserk player
+  /** (M1, the Lead's ruling on Berserk at double rate) inside giveGround of a Berserk player he breaks off at this fraction
+   *  of his run speed (was 0.55: a sprinting player stayed on him and the doubled rate traded freely into his neutral) */
+  giveGroundSpeed: 1,
+  /** the directions he tries, off straight away from the player (radians): the first that INCREASES his distance on
+   *  valid footing (no solid, drop or fire — his own included) inside his court; none → cornered */
+  giveGroundFan: [0, 0.5, -0.5, 1.0, -1.0, 1.4, -1.4] as readonly number[],
   minHitSpacing: 0.25, // s: no two damaging hits on the player closer than this (any source)
   shadowStrikeWindow: 0.35, // s after the player stops being phased during which a hit is "the shadow strike"
 } as const;
@@ -219,6 +225,8 @@ export interface MasterDebug {
   counterHits: number;
   counterArmed: boolean;
   berserkAnswer: boolean;
+  /** (M1) giving ground from a Berserk player and no direction increases his distance */
+  cornered: boolean;
   lostPlayer: boolean;
   fireCoverage: number;
   firePatches: number;
@@ -290,6 +298,7 @@ export class ShogunMaster implements BossActor {
   private launched: ProjectileLike[] = [];
   private phasedUntil = -Infinity; // a hit before this is the shadow strike (no poise)
   private berserk = false;
+  private cornered = false;
   private lastPlayerDamage = -Infinity;
 
   // attacks
@@ -464,6 +473,7 @@ export class ShogunMaster implements BossActor {
       counterHits: this.counterHits.length,
       counterArmed: this.counterAllowed(),
       berserkAnswer: this.berserk && this.engaged,
+      cornered: this.cornered,
       lostPlayer: this.lost,
       fireCoverage: fire && this.lastCtx ? fire.coverage(this.arenaRect(), 'enemy') : 0,
       firePatches: this.firePatches.length,
@@ -909,6 +919,14 @@ export class ShogunMaster implements BossActor {
     this.frame++;
     if (this.frame % 6 === 0 && this.presence >= 1 && this.grounded && (this.state === 'idle' || this.state === 'recover' || this.state === 'return' || this.state === 'waiting') && this.spotOk(ctx, this.pos, ctx.player ?? undefined)) this.lastValid = { ...this.pos };
     this.perceive(ctx);
+    if (!this.berserk) this.cornered = false;
+    // (M1) a Berserk player within giveGround: a melee WIND-UP he had started is abandoned (it could not hurt him: hits
+    // on a Berserk player deflect) and he breaks off; an attack in its active frames runs out, and his fire cast — his
+    // answer from range — goes on
+    if (this.berserk && this.engaged && ctx.player && distXZ(this.pos, ctx.player.pos) < MASTER_AI.giveGround && (this.state === 'chainWindup' || this.state === 'counterWindup' || this.state === 'rushWindup' || this.state === 'antiAirWindup')) {
+      this.cancelAttack(ctx);
+      this.setState('idle');
+    }
     // bolt notices of this step (or the player's update just before it), with the current context
     if (this.boltNotices.length) {
       const ns = this.boltNotices;
@@ -1305,7 +1323,7 @@ export class ShogunMaster implements BossActor {
     }
     // BERSERK: he gives ground and circles; from phase 2 he casts — he feeds no hits into invincibility
     if (this.berserk) {
-      if (d < MASTER_AI.giveGround) this.moveAway(ctx, tp, M.runSpeed * 0.55);
+      if (d < MASTER_AI.giveGround) this.giveGround(ctx, tp);
       else this.circle(ctx, tp);
       if (this.phase >= 2 && this.fireCd <= 0 && this.cooldown <= 0 && this.grounded && this.seen) this.startFire(ctx);
       return;
@@ -1479,6 +1497,23 @@ export class ShogunMaster implements BossActor {
     if (this.phase >= 2 && this.fireCd <= 0 && this.rng.chance(0.02)) this.startFire(ctx);
   }
 
+  /** (M1) He breaks off from a Berserk player at full run speed: straight away, else the nearest direction of the fan
+   *  that increases his distance on valid footing inside his court (never through fire, his own included); with none he is
+   *  CORNERED and circles. */
+  private giveGround(ctx: SimContext, from: Vec3): void {
+    this.cornered = false;
+    const d0 = distXZ(this.pos, from);
+    const away = Math.atan2(this.pos.x - from.x, this.pos.z - from.z);
+    for (const off of MASTER_AI.giveGroundFan) {
+      const a = away + off;
+      const goal = { x: this.pos.x + Math.sin(a) * 2, y: this.pos.y, z: this.pos.z + Math.cos(a) * 2 };
+      if (distXZ(goal, from) <= d0 + 0.05 || !this.inArena(goal) || !this.footOk(ctx, goal)) continue;
+      this.moveTo(ctx, goal, M.runSpeed * MASTER_AI.giveGroundSpeed, 0.3);
+      return;
+    }
+    this.cornered = true;
+    this.circle(ctx, from);
+  }
   private moveAway(ctx: SimContext, from: Vec3, speed: number): void {
     const d = distXZ(this.pos, from) || 1;
     const goal = { x: this.pos.x + ((this.pos.x - from.x) / d) * 2, y: this.pos.y, z: this.pos.z + ((this.pos.z - from.z) / d) * 2 };
