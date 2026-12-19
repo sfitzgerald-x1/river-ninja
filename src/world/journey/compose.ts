@@ -2,9 +2,10 @@
 // journey's own tests and POC until the world coder's assembly calls `journeyLeg2` itself.
 import type { Level } from '../../core/contract';
 import { buildAscentPreview, sealBoxes, type AscentPreview } from '../relief';
-import { ascentJourneyDraft, LEG2_ROAD } from '../relief.draft';
+import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD } from '../relief.draft';
 import { applyLeg, idsAbove, type Applied } from './apply';
 import { journeyLeg2 } from './leg2';
+import { journeyLeg3 } from './leg3';
 import type { GapSpec, JourneyCtx, LegStructures } from './types';
 
 export interface ComposedLeg {
@@ -45,4 +46,17 @@ export function composeLeg2(seed = 1, opts: { gap?: GapSpec; preview?: AscentPre
     ...LEG2_ROAD.filter((p) => !p.stairs || p.id !== 'spur').map((p) => ({ id: p.id, leg: 2, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) })),
   ];
   return { level, preview, ctx, structures, applied, counts: { before, after: legCounts(level, 2) } };
+}
+
+/** Legs 2 and 3 composed on one preview (as the world coder's `buildJourney` will apply them): leg 3's structures, ctx and
+ *  counts, with leg 2's applied first. */
+export function composeLeg3(seed = 1, opts: { preview?: AscentPreview } = {}): ComposedLeg & { leg2: LegStructures } {
+  const two = composeLeg2(seed, opts);
+  const level = two.level;
+  const before = legCounts(level, 3);
+  const ctx: JourneyCtx = { ...two.ctx, ground: { solids: level.solids, rivers: level.rivers, falls: (level as Level & { falls?: [] }).falls ?? [], decor: level.decor, zones: level.zones } };
+  const structures = journeyLeg3(ctx);
+  const applied = applyLeg(level, structures, { ...idsAbove(level, 230, 2100) });
+  level.paths = [...(level.paths ?? []), ...LEG3_ROAD.filter((p) => !p.stairs).map((p) => ({ id: p.id, leg: 3, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) }))];
+  return { level, preview: two.preview, ctx, structures, applied, counts: { before, after: legCounts(level, 3) }, leg2: two.structures };
 }

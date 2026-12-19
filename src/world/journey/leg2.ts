@@ -255,7 +255,7 @@ export function journeyLeg2(ctx: JourneyCtx): LegStructures {
   return P.out;
 }
 
-const feet = (th: (x: number, z: number) => number, x: number, z: number): Vec3 => ({ x, y: Math.round(th(x, z) * 1000) / 1000, z });
+export const feet = (th: (x: number, z: number) => number, x: number, z: number): Vec3 => ({ x, y: Math.round(th(x, z) * 1000) / 1000, z });
 
 /** The ground lips of a washed-out stretch along a path: the last point at road height before the drop, the first after. */
 export function gapLips(th: (x: number, z: number) => number, path: Vec3[]): { south: { x: number; z: number }; north: { x: number; z: number }; road: number } | null {
@@ -277,7 +277,7 @@ export function gapLips(th: (x: number, z: number) => number, path: Vec3[]): { s
 
 /** A plank deck where a path crosses water: from 1.75 m before its first wet point to 1.75 m past its last (≥ 0.75 m of
  *  bearing + 0.5 m clear + margin), along z, centred on the path; its top a step above the higher bank; `zMax` caps it. */
-function crossingDeck(P: Parts, phys: PhysicsWorld, name: string, path: Vec3[], width: number, zMax = Infinity): void {
+export function crossingDeck(P: Parts, phys: PhysicsWorld, name: string, path: Vec3[], width: number, zMax = Infinity): void {
   const s: { x: number; z: number; wet: boolean }[] = [];
   for (let k = 0; k + 1 < path.length; k++) {
     const a = path[k];
@@ -305,13 +305,13 @@ function crossingDeck(P: Parts, phys: PhysicsWorld, name: string, path: Vec3[], 
   P.out.paths.push({ id: name, points: [{ x: cx, y: top, z: z0 }, { x: cx, y: top, z: z1 }], width: Math.min(width, 3.6), surface: 'boards', main: true });
 }
 
-function fence(P: Parts, x0: number, z0: number, x1: number, z1: number, h: number): void {
+export function fence(P: Parts, x0: number, z0: number, x1: number, z1: number, h: number): void {
   const g = P.range(x0, z0, x1, z1);
   P.solid(box3(x0, g.min - 0.13, z0, x1, g.max + h, z1), 'wood', { tag: 'village-fence' });
 }
 
 /** A torii over the road (decor + two round post colliders), as the world coder's `torii()` without its global list. */
-function torii(P: Parts, x: number, z: number, yaw: number, scale: number): void {
+export function torii(P: Parts, x: number, z: number, yaw: number, scale: number): void {
   P.decor('torii', x, z, { yaw, scale });
   const cx = Math.cos(yaw);
   const cz = -Math.sin(yaw);
@@ -326,18 +326,35 @@ function torii(P: Parts, x: number, z: number, yaw: number, scale: number): void
 }
 
 /** A resume shrine: the checkpoint by the road and its stone lantern a metre off. */
-function shrine(P: Parts, th: (x: number, z: number) => number, s: { name: string; x: number; z: number; toward: XZ }): void {
+export function shrine(P: Parts, th: (x: number, z: number) => number, s: { name: string; x: number; z: number; toward: XZ }): void {
   const yaw = yawOf({ x: s.toward[0] - s.x, y: 0, z: s.toward[1] - s.z });
   P.out.checkpoints.push({ pos: feet(th, s.x, s.z), shrine: true, name: s.name, yaw: Math.round(yaw * 1000) / 1000 });
-  const lx = s.x + Math.cos(yaw) * 1.2;
-  const lz = s.z - Math.sin(yaw) * 1.2;
+  // the lantern 1.2 m from the shrine on the side AWAY from the road (it stood on the road before the waystation's torii)
+  let lx = s.x + Math.cos(yaw) * 1.2;
+  let lz = s.z - Math.sin(yaw) * 1.2;
+  const rd = P.out.checks.road;
+  let best = { d: Infinity, x: 0, z: 0 };
+  for (let k = 1; k < rd.length; k++) {
+    const a = rd[k - 1];
+    const b = rd[k];
+    const L2 = (b.x - a.x) ** 2 + (b.z - a.z) ** 2 || 1;
+    const t = Math.max(0, Math.min(1, ((s.x - a.x) * (b.x - a.x) + (s.z - a.z) * (b.z - a.z)) / L2));
+    const px = a.x + (b.x - a.x) * t;
+    const pz = a.z + (b.z - a.z) * t;
+    const d = Math.hypot(s.x - px, s.z - pz);
+    if (d < best.d) best = { d, x: px, z: pz };
+  }
+  if (best.d > 0.05 && best.d < Infinity) {
+    lx = s.x + ((s.x - best.x) / best.d) * 1.2;
+    lz = s.z + ((s.z - best.z) / best.d) * 1.2;
+  }
   P.decor('stoneLantern', lx, lz, { yaw, tag: 'resume-shrine' });
   P.out.checks.shrines.push({ name: s.name, x: s.x, z: s.z });
   P.clear(s.x - 3, s.z - 3, s.x + 3, s.z + 3, { trees: true, undergrowth: true, zones: true });
 }
 
 /** A fight ground: 12 × 12 m cleared of trunks and recorded for the validator. */
-function fightGround(P: Parts, key: string, [x, z]: XZ, ambush = false, stealth = false): void {
+export function fightGround(P: Parts, key: string, [x, z]: XZ, ambush = false, stealth = false): void {
   // (1 m beyond the square: a trunk centred just outside it still stood into it)
   P.clear(x - 7, z - 7, x + 7, z + 7, { trees: true, undergrowth: false, zones: false });
   P.out.checks.fights.push({ key, x, z, ...(ambush ? { ambush } : {}), ...(stealth ? { stealth } : {}) });

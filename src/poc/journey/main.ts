@@ -19,13 +19,14 @@ import { spawnEnemies } from '../../mechanics/shared/enemy';
 import { InkCharacterRenderer } from '../../render/characters';
 import { InkPost } from '../../render/ink';
 import { InkWorldRenderer } from '../../render/world';
-import { composeLeg2 } from '../../world/journey';
+import { composeLeg2, composeLeg3 } from '../../world/journey';
 
 const params = new URLSearchParams(location.search);
 const seed = Number(params.get('seed') ?? 1) || 1;
 const stage = createStage();
 const t0 = performance.now();
-const C = composeLeg2(seed, params.get('face') === '0' ? { gap: { length: 13.5, face: false } } : {});
+const leg = params.get('leg') === '3' ? 3 : 2;
+const C = leg === 3 ? composeLeg3(seed) : composeLeg2(seed, params.get('face') === '0' ? { gap: { length: 13.5, face: false } } : {});
 const buildMs = performance.now() - t0;
 const level = C.level;
 
@@ -37,13 +38,20 @@ const VIEWS: Record<string, { name: string; from: [number, number, number]; at: 
   cliff: { name: 'the washed-out cliff road (placeholder gap), the spur beyond', from: [-26.6, 26.3, 151.5], at: [-34.5, 24.0, 170] },
   pond: { name: 'the pond camp by the falls', from: [-50, 27, -64], at: [-80, 26, -40] },
   spur: { name: 'the spur stair, its shrine and the court bridge', from: [-40, 35, 170], at: [-24, 29.5, 196] },
+  // leg 3 (?leg=3)
+  gates: { name: 'leg 3: the thousand gates, eye height in the tunnel', from: [21.4, 39.9, 284.5], at: [26.6, 41.0, 299] },
+  'waystation-road': { name: 'leg 3: the waystation from the road (the shrine, the torii)', from: [43.2, 44.8, 356.5], at: [50, 45, 380] },
+  'waystation-above': { name: 'leg 3: the waystation from above', from: [48, 76, 343], at: [48, 43.5, 380] },
+  switchbacks: { name: 'leg 3: the switchbacks from below, the lower slab and the landing', from: [33, 45.9, 399.5], at: [35, 48.6, 412] },
+  gorge: { name: 'leg 3: the slot gorge from the entry deck', from: [14, 52.7, 429.5], at: [14, 50.5, 470] },
+  'far-deck': { name: 'leg 3: the far deck and the Gorge shrine', from: [27, 57, 481], at: [16, 52, 470] },
 };
 const viewKeys = Object.keys(VIEWS);
-let view = params.get('view') && VIEWS[params.get('view')!] ? params.get('view')! : 'hamlet-eye';
+let view = params.get('view') && VIEWS[params.get('view')!] ? params.get('view')! : leg === 3 ? 'gates' : 'hamlet-eye';
 
 const sim = new Sim(level);
 const kit = createCombatKit();
-spawnEnemies({ ...level, spawns: { ...level.spawns, enemies: level.spawns.enemies.filter((e) => e.leg === 2 && e.id >= 2000) } }, { ninja: createNinja }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+spawnEnemies({ ...level, spawns: { ...level.spawns, enemies: level.spawns.enemies.filter((e) => e.leg === leg && e.id >= 2000) } }, { ninja: createNinja }, { shuriken: kit.shuriken }, (a) => sim.add(a));
 sim.player = null;
 for (let k = 0; k < 10; k++) sim.step(emptyInput(), FIXED_DT);
 
@@ -77,9 +85,9 @@ function setView(k: string): void {
 setView(view);
 
 const { before, after } = C.counts;
-const panel = pocOverlay('River Ninja · The journey, leg 2 (draft)', [
+const panel = pocOverlay(`River Ninja · The journey, leg ${leg}`, [
   `seed ${seed} · built in ${buildMs.toFixed(0)} ms (relief + water + planting + structures)`,
-  `leg 2: solids ${before.solids} → ${after.solids} (+${C.structures.solids.length} structures, −${C.applied.removed.trunks} trunks) · zones ${before.zones} → ${after.zones} · decor ${before.decor} → ${after.decor}`,
+  `leg ${leg}: solids ${before.solids} → ${after.solids} (+${C.structures.solids.length} structures, −${C.applied.removed.trunks} trunks) · zones ${before.zones} → ${after.zones} · decor ${before.decor} → ${after.decor}`,
   `squads: ${C.structures.squads.map((s) => `${s.key} ${s.members.map((m) => m.class ?? 'blade').join('+')}`).join(' · ')}`,
   `shrines: ${C.structures.checks.shrines.map((s) => s.name).join(', ')}`,
   `<b>1–6</b> views: ${viewKeys.map((k, i) => `${i + 1} ${k}`).join(' · ')}`,

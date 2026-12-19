@@ -67,6 +67,11 @@ export function applyLeg(level: Level, s: LegStructures, ids: LegIds): Applied {
   for (const c of s.checkpoints) level.checkpoints.push({ ...c, id: cid++, leg: s.leg });
   level.paths = [...(level.paths ?? []), ...s.paths.map((p) => ({ ...p, leg: s.leg }))];
   level.sections = [...(level.sections ?? []), ...s.sections];
+  let rid = (level.routes ?? []).reduce((m, r) => Math.max(m, r.id), 0) + 1;
+  level.routes = [
+    ...(level.routes ?? []),
+    ...s.routes.map((r) => ({ ...r, id: rid++, leg: s.leg, moves: r.moves.map(({ solidKey, ...m }) => (solidKey && solidIds.has(solidKey) && m.move !== 'gap' ? { ...m, solidId: solidIds.get(solidKey) } : m)) as typeof r.moves })),
+  ];
   return { solidIds, groupIds, removed };
 }
 

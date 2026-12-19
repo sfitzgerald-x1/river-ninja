@@ -1,0 +1,314 @@
+// THE JOURNEY, LEG 3 — the Ronin's country (the lead's approved plan PLAN-leg3.md + rulings, 2026-12-19): the thousand
+// gates (a torii tunnel), the gate clearing (the first phantom), the side stream's plank bridge and stones, the waystation
+// (tea house, storehouse, two cottages, a well, the entry torii, a kitchen garden; the village shrine before the torii),
+// the switchbacks (cues on the two runnable slabs, the landing's ambush, a rail on its downhill edge), the LESSON slot and
+// THE SLOT GORGE (the first required wall run: two faces 3.2 m apart over a 36 m dry pit), the resume shrine at the
+// gorge's far deck, the shrine stairs down to A3's gate. Frame: +Y up, −X is EAST.
+import type { Level } from '../../core/contract';
+import { box3, yawOf, type Vec3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { TORII, toriiScale } from '../ascent/kit';
+import { SHRINE, VISION } from '../shrines';
+import { Parts } from './kit';
+import { crossingDeck, feet, fightGround, fence, shrine, torii } from './leg2';
+import type { JourneyCtx, LegStructures } from './types';
+
+type XZ = [number, number];
+export const LEG3_ROAD_IDS = ['thousand-gates', 'stream-bridge', 'waystation-road', 'switchback-1', 'hairpin-1', 'switchback-2', 'hairpin-2', 'switchback-3', 'ravine', 'bowl-walk', 'shrine-stairs'];
+
+/** THE SLOT GORGE (the lead's ground plan, 2026-12-19; the terrain coder cuts the ground, these are my faces). */
+export const LEG3_GORGE = {
+  /** the runnable sides: the EAST face at x 12.4 (its box to the east of it), the WEST face at x 15.6 */
+  east: { x: 12.4, z0: 428, z1: 471 },
+  west: { x: 15.6, z0: 440, z1: 471 },
+  thick: 1.4,
+  top: 59,
+  entryDeck: { z0: 428, z1: 434, y: 51 },
+  pit: { z0: 434, z1: 470, floor: 46 },
+  farDeck: { z0: 470, z1: 475, y: 51.5 },
+  /** the kick points' cues (alternating; the first run on the east face) */
+  cues: [{ face: 'east', z: 435 }, { face: 'east', z: 446 }, { face: 'west', z: 458 }, { face: 'east', z: 468 }] as { face: 'east' | 'west'; z: number }[],
+} as const;
+/** THE LESSON (optional, before the gorge): one kick across a 7 m dip 2 m deep on switchback 3's north edge. */
+export const LEG3_LESSON = { x0: 22, x1: 33, south: 430.4, north: 433.6, thick: 1.2, topAbove: 3.9, deck: 51, kickX: 27.5 } as const;
+
+/** The walked line from switchback 3's west end through the gorge to the shrine stairs (provisional: the terrain coder's
+ *  gorge re-plan removes the old ravine ledge and bowl walk). */
+export const LEG3_AFTER_GORGE: Vec3[] = [
+  { x: 14, y: 51, z: 431 },
+  { x: 14, y: 51, z: LEG3_GORGE.entryDeck.z1 },
+  { x: 14, y: 51.5, z: LEG3_GORGE.farDeck.z0 },
+  { x: 14, y: 51.5, z: 473 },
+  { x: 22, y: 54.5, z: 476 },
+  { x: 36, y: 54.5, z: 478 },
+];
+
+export const LEG3 = {
+  groupBase: 230,
+  clearing: { x0: 20, z0: 304, x1: 34, z1: 318 },
+  /** gates every 1.6 m along the path, World Art's torii at scale 1 (posts ±2.09, Ø 0.46, 4.76 m) */
+  gate: { every: 1.6, scale: 1, lanternEvery: 8 },
+  shrines: {
+    village: { name: 'Waystation shrine', x: 43.5, z: 361, toward: [46, 364] as XZ },
+    /** the leg's resume shrine at the gorge's far deck, beside it off the landing line (the lead's ruling) */
+    gorge: { name: 'Gorge shrine', x: 18.5, z: 472.2, toward: [30, 477] as XZ },
+  },
+  waystation: { y: 43.5 },
+  K1: [27, 311] as XZ,
+  K2: [50, 386] as XZ,
+  K3: { ground: [36, 414.1] as XZ, at: [36, 414] as XZ, radius: 3, hides: [[40, 430.5], [48, 430.5]] as XZ[], bait: [48, 424.6] as XZ, phantom: [44, 417] as XZ },
+  /** the landing's downhill rail (the band's top edge, where the lower slab does not carry the shortcut) */
+  rail: { x0: 30, x1: 40, z: 408.05, h: 1.0 },
+  slabs: [
+    { name: 'the lower slab', x0: 24, x1: 44, z: 406.3, from: 'switchback-1', to: 'switchback-2' },
+    { name: 'the upper slab', x0: 26, x1: 46, z: 420.3, from: 'switchback-2', to: 'switchback-3' },
+  ],
+} as const;
+
+export function journeyLeg3(ctx: JourneyCtx): LegStructures {
+  const P = new Parts(ctx.terrain, 3, LEG3.groupBase);
+  const phys = new PhysicsWorld({ terrain: ctx.terrain, solids: [], zones: [], rivers: [...ctx.ground.rivers] } as unknown as Level);
+  const th = (x: number, z: number) => P.hf.height(x, z);
+  const path = (id: string) => ctx.layout.paths.find((p) => p.id === id);
+  const pts = (id: string): Vec3[] => (path(id)?.points ?? []).map(([x, y, z]) => ({ x, y, z }));
+  // the walked line: the layout's road to switchback 3's end, then (the terrain coder's gorge re-plan, provisional until its
+  // constants land) the entry deck, the gorge, the far deck and on to the shrine stairs
+  const road: Vec3[] = [];
+  const push = (v: Vec3) => {
+    if (!road.length || Math.hypot(road[road.length - 1].x - v.x, road[road.length - 1].z - v.z) > 0.05) road.push(v);
+  };
+  for (const id of LEG3_ROAD_IDS.slice(0, LEG3_ROAD_IDS.indexOf('ravine'))) for (const v of pts(id)) push(v);
+  for (const v of LEG3_AFTER_GORGE) push(v);
+  for (const v of pts('shrine-stairs')) push(v);
+  P.out.checks.road = road;
+  P.out.checks.roadWidth = 3.6;
+  const gi = ctx.info.grid;
+  const containAt = (x: number, z: number) => ctx.info.containD[Math.max(0, Math.min(gi.rows - 1, Math.round((z - gi.originZ) / gi.cellSize))) * gi.cols + Math.max(0, Math.min(gi.cols - 1, Math.round((x - gi.originX) / gi.cellSize)))];
+  const sealTop = (x: number, z: number) => ctx.seals.reduce((m, b) => (Math.hypot(Math.max(0, b.min.x - x, x - b.max.x), Math.max(0, b.min.z - z, z - b.max.z)) < 60 ? Math.max(m, b.max.y) : m), -Infinity);
+
+  // the far-side allowance (the terrain coder's rule, 2026-12-19): a post top beyond A2's line is safe when it stands ≥ 40.0
+  // = the near side's highest launch within reach (32.5: A2's margin 9.04 under the line's 41.5) + the lip reach 6.7 +
+  // 0.8 — the gates then start where the walk's floor reaches 35.3 (≈ z 277); my closure (the validator) is the judge
+  const a2 = ctx.layout.stops.find((q) => q.id === 'A2' && q.pad);
+  if (a2?.pad) P.out.checks.farSide = [{ pad: { ...a2.pad }, floor: 32.5, above: 6.7 + 0.8 }];
+  // ------------------------------------------------------------------------------------- the thousand gates
+  // a torii every 1.6 m along the path (World Art: one 'torii' decor tagged 'tunnel' per gate, one 'torii-post' cylinder
+  // per post); none in the clearing; none where a post top would be a standable surface within 30 m of a line whose top
+  // is < 8.2 m over it (a post top counts as standable); lanterns on the verges every 8 m
+  {
+    const G = pts('thousand-gates');
+    const C = LEG3.clearing;
+    let s = 0;
+    let gates = 0;
+    let lastLantern = -Infinity;
+    for (let k = 0; k + 1 < G.length; k++) {
+      const a = G[k];
+      const b = G[k + 1];
+      const L = Math.hypot(b.x - a.x, b.z - a.z);
+      const yaw = yawOf({ x: b.x - a.x, y: 0, z: b.z - a.z });
+      for (; s <= L; s += LEG3.gate.every) {
+        const x = a.x + ((b.x - a.x) * s) / L;
+        const z = a.z + ((b.z - a.z) * s) / L;
+        if (x > C.x0 - 1 && x < C.x1 + 1 && z > C.z0 - 1 && z < C.z1 + 1) continue;
+        const sc = LEG3.gate.scale;
+        const postTop = th(x, z) + TORII.postH * sc;
+        const farOk = (P.out.checks.farSide ?? []).some((f) => !(x > f.pad.x0 - 2 - 2.5 && x < f.pad.x1 + 2 + 2.5 && z > f.pad.z0 - 2 - 2.5 && z < f.pad.z1 + 2 + 2.5) && postTop - 0.2 >= f.floor + f.above);
+        if (containAt(x, z) <= 30 + 3 && sealTop(x, z) - postTop < 8.2 + 0.3 && !farOk) continue;
+        P.decor('torii', x, z, { yaw, scale: sc, tag: 'tunnel' });
+        const cx = Math.cos(yaw);
+        const cz = -Math.sin(yaw);
+        for (const side of [-1, 1]) {
+          const px = x + cx * side * TORII.postX * sc;
+          const pz = z + cz * side * TORII.postX * sc;
+          const r = (TORII.postD * sc) / 2;
+          const g = P.range(px - r, pz - r, px + r, pz + r);
+          P.solid(box3(px - r, g.min - 0.6, pz - r, px + r, g.max + TORII.postH * sc, pz + r), 'wood', { tag: 'torii-post', shape: 'cylinder' });
+        }
+        gates++;
+        const here = k * 1000 + s;
+        if (here - lastLantern >= LEG3.gate.lanternEvery || lastLantern === -Infinity) {
+          const side = gates % 2 ? 1 : -1;
+          P.decor('stoneLantern', x + cx * side * 3.0, z + cz * side * 3.0, { yaw });
+          lastLantern = here;
+        }
+      }
+      s -= L;
+      P.clear(Math.min(a.x, b.x) - 3, Math.min(a.z, b.z) - 3, Math.max(a.x, b.x) + 3, Math.max(a.z, b.z) + 3, { trees: true, undergrowth: false, zones: false });
+    }
+    P.out.paths.push({ id: 'thousand-gates-paving', points: G, width: 2.6, surface: 'stone', main: true });
+  }
+  // K1: THE FIRST PHANTOM, alone in the clearing, facing the gates (seen through them from 20–30 m)
+  fightGround(P, 'K1', LEG3.K1);
+  P.out.squads.push({ key: 'K1', members: [{ kind: 'ninja', class: 'phantom', pos: feet(th, LEG3.K1[0], LEG3.K1[1]), yaw: Math.PI }] });
+
+  // ------------------------------------------------------------------------------------------- the crossing
+  crossingDeck(P, phys, 'stream-bridge', pts('stream-bridge'), 3);
+  {
+    // stepping stones 4 m downstream (the stream runs west, +x): a line along z at the bridge's x + 4
+    const deck = P.out.checks.bridges.find((b) => b.name === 'stream-bridge');
+    const x = deck ? (deck.box.min.x + deck.box.max.x) / 2 + 4 + (deck.box.max.x - deck.box.min.x) / 2 : 40;
+    const z0 = deck ? deck.box.min.z : 336;
+    const z1 = deck ? deck.box.max.z : 346;
+    const spots: { z: number; wet: boolean }[] = [];
+    for (let z = z0 - 3; z <= z1 + 3; z += 1.5) spots.push({ z, wet: !!phys.waterAt(x, z) });
+    const first = spots.findIndex((q) => q.wet);
+    const last = spots.map((q) => q.wet).lastIndexOf(true);
+    const boxes = [];
+    if (first >= 0) {
+      const surf = Math.max(...spots.filter((q) => q.wet).map((q) => phys.waterAt(x, q.z)!.surfaceY));
+      for (let k = Math.max(0, first - 1); k <= Math.min(spots.length - 1, last + 1); k++) {
+        const z = spots[k].z;
+        const g = P.range(x - 0.6, z - 0.6, x + 0.6, z + 0.6);
+        boxes.push(P.solid(box3(x - 0.6, g.min - 0.4, z - 0.6, x + 0.6, Math.max(surf + 0.25, g.max + 0.15), z + 0.6), 'rock', { tag: 'stepping-stone', shape: 'cylinder', key: `stream-stone-${k}` }).box);
+      }
+    }
+    P.out.checks.stones.push({ name: 'the stream stones', boxes });
+  }
+
+  // ----------------------------------------------------------------------------------------- the waystation
+  P.house('tea house', 'teahouse', 38, 377, 12, 8, 3.7, '+x');
+  P.house('storehouse', 'storehouse', 38, 390.5, 7, 6, 4.2, '+x');
+  P.house('cottage A', 'farm-thatch', 56, 369.5, 7, 6, 3.65, '-x');
+  P.house('cottage B', 'farm-tile', 59.8, 378, 6, 6, 3.65, '-x');
+  P.out.checks.roofLines.push({ name: "the tea house's roof line", houses: ['tea house', 'storehouse'], archerOn: 'storehouse' });
+  P.solid(box3(43.15, LEG3.waystation.y - 0.3, 371.15, 44.85, LEG3.waystation.y + 2.55, 372.85), 'stone', { tag: 'well', key: 'well' });
+  torii(P, 46.5, 366, yawOf({ x: 3, y: 0, z: 8 }), toriiScale(3.6));
+  // the kitchen garden behind the tea house: tall-grass rows, a low fence on its south edge
+  {
+    const r = { x0: 35, z0: 366, x1: 41, z1: 370.2 };
+    const g = P.range(r.x0, r.z0, r.x1, r.z1);
+    P.out.zones.push({ kind: 'grass', box: box3(r.x0, g.min - 0.05, r.z0, r.x1, g.max + 1.2, r.z1), tag: 'garden' });
+    for (let x = r.x0 + 0.7; x < r.x1; x += 1.4) for (let z = r.z0 + 0.7; z < r.z1; z += 1.4) P.decor('grass', x, z, { scale: 1.4, tag: 'tall' });
+    fence(P, 35, 365.6, 41, 365.77, 0.9);
+  }
+  for (const [x, z] of [[42.9, 373.5], [42.9, 380.5], [52.4, 368]] as XZ[]) P.decor('lantern', x, z, { y: th(x, z) + 2.68, scale: 1.1, tag: 'village-lamp' });
+  P.decor('campfire', 42.8, 395.2, { scale: 0.9 });
+  shrine(P, th, LEG3.shrines.village);
+  // K2: the archer on the storehouse ridge (the roof line's payoff), a patrol at the shelf's north end, one resting by a
+  // fire — all ≥ 30 m from the Waystation shrine
+  {
+    const ridge = P.ridge(P.out.checks.buildings.find((b) => b.name === 'storehouse')!);
+    fightGround(P, 'K2', LEG3.K2);
+    P.out.squads.push({
+      key: 'K2',
+      members: [
+        { kind: 'ninja', class: 'archer', pos: { x: ridge.x, y: ridge.y, z: ridge.z }, yaw: yawOf({ x: 52 - ridge.x, y: 0, z: 392 - ridge.z }), watch: [feet(th, 49, 372), feet(th, 58, 392)] },
+        { kind: 'ninja', class: 'blade', pos: feet(th, 50, 392), yaw: Math.PI / 2, patrol: [feet(th, 50, 392), feet(th, 58, 393)] },
+        { kind: 'ninja', class: 'blade', pos: feet(th, 44, 394.5), yaw: yawOf({ x: -1.2, y: 0, z: 0.7 }), rest: 'sit' },
+      ],
+    });
+  }
+
+  // ------------------------------------------------------------------------------------------ the switchbacks
+  // the cues on both runnable slabs (an optional climber's shortcut each), the landing's rail, K3
+  for (const sl of LEG3.slabs) {
+    const zf = sl.z - 0.05;
+    for (const x of [sl.x0 + 3, (sl.x0 + sl.x1) / 2, sl.x1 - 3]) P.decor('routeMarker', x, zf, { y: th(x, sl.z - 1.5) + 0.6, yaw: Math.PI, tag: 'banner' });
+    const fromY = th(sl.x0 + 1, sl.z - 2);
+    const toY = th(sl.x1 - 1, sl.z + 4);
+    P.out.routes.push({ kind: 'shortcut', start: { x: sl.x0 - 1, y: fromY, z: sl.z - 1.5 }, end: { x: sl.x1 - 1, y: toY, z: sl.z + 4 }, moves: [{ move: 'wallRun', at: { x: sl.x1 - 1, y: toY, z: sl.z + 4 } }], par: 3 });
+  }
+  fence(P, LEG3.rail.x0, LEG3.rail.z, LEG3.rail.x1, LEG3.rail.z + 0.17, LEG3.rail.h);
+  {
+    const K = LEG3.K3;
+    fightGround(P, 'K3', K.ground, true);
+    const at = feet(th, K.at[0], K.at[1]);
+    for (const [x, z] of K.hides) {
+      const g = P.range(x - 1.5, z - 1.5, x + 1.5, z + 1.5);
+      P.out.zones.push({ kind: 'grass', box: box3(x - 1.5, g.min - 0.05, z - 1.5, x + 1.5, g.max + 1.2, z + 1.5), tag: 'ambush-grass' });
+      for (const [dx, dz] of [[-0.8, -0.6], [0.7, -0.5], [0, 0.8]]) P.decor('grass', x + dx, z + dz, { scale: 1.5, tag: 'tall' });
+    }
+    P.out.squads.push({
+      key: 'K3',
+      members: [
+        { kind: 'ninja', class: 'archer', pos: feet(th, K.bait[0], K.bait[1]), yaw: Math.PI, watch: [at, feet(th, 20, 413)] },
+        ...K.hides.map(([x, z]) => ({ kind: 'ninja' as const, class: 'blade' as const, pos: feet(th, x, z), yaw: Math.PI, ambush: { at, radius: K.radius } })),
+        { kind: 'ninja', class: 'phantom', pos: feet(th, K.phantom[0], K.phantom[1]), yaw: -Math.PI / 2 },
+      ],
+    });
+  }
+
+  // ------------------------------------------------------------------------------------ the lesson and the gorge
+  {
+    const Ls = LEG3_LESSON;
+    for (const [name, z0, z1] of [['lesson-south', Ls.south - Ls.thick, Ls.south], ['lesson-north', Ls.north, Ls.north + Ls.thick]] as [string, number, number][]) {
+      const g = P.range(Ls.x0, z0, Ls.x1, z1);
+      P.solid(box3(Ls.x0, g.min - 0.6, z0, Ls.x1, Ls.deck + Ls.topAbove, z1), 'rock', { tag: 'run-rock', key: name });
+    }
+    P.decor('routeMarker', Ls.kickX, Ls.south + 0.05, { y: Ls.deck + 0.6, yaw: 0, tag: 'banner' });
+    P.decor('routeMarker', Ls.kickX + 2.5, Ls.north - 0.05, { y: Ls.deck + 0.6, yaw: Math.PI, tag: 'banner' });
+    P.decor('routeMarker', (Ls.x0 + Ls.x1) / 2, (Ls.south + Ls.north) / 2, { y: Ls.deck + 2.4, yaw: Math.PI / 2, tag: 'flags' });
+    P.out.routes.push({ kind: 'lesson', start: { x: Ls.x0 - 2, y: Ls.deck, z: (Ls.south + Ls.north) / 2 }, end: { x: Ls.x1 + 1, y: Ls.deck, z: (Ls.south + Ls.north) / 2 }, moves: [{ move: 'wallRun', at: { x: Ls.kickX, y: Ls.deck, z: Ls.south + 0.4 } }, { move: 'wallKick', at: { x: Ls.x1 + 1, y: Ls.deck, z: (Ls.south + Ls.north) / 2 } }], par: 2 });
+  }
+  {
+    const Gz = LEG3_GORGE;
+    const faces: Record<'east' | 'west', ReturnType<Parts['solid']>> = {} as never;
+    for (const side of ['east', 'west'] as const) {
+      const F = Gz[side];
+      const x0 = side === 'east' ? F.x - Gz.thick : F.x;
+      const x1 = side === 'east' ? F.x : F.x + Gz.thick;
+      const g = P.range(x0, F.z0, x1, F.z1);
+      faces[side] = P.solid(box3(x0, Math.min(g.min, Gz.pit.floor) - 1, F.z0, x1, Gz.top, F.z1), 'rock', { tag: 'run-rock', key: `gorge-${side}` });
+    }
+    for (const c of Gz.cues) {
+      const x = c.face === 'east' ? Gz.east.x + 0.05 : Gz.west.x - 0.05;
+      P.decor('routeMarker', x, c.z, { y: Gz.entryDeck.y + 0.6, yaw: c.face === 'east' ? Math.PI / 2 : -Math.PI / 2, tag: 'banner' });
+    }
+    P.out.checks.gorge = {
+      east: faces.east.box,
+      west: faces.west.box,
+      entry: { ...Gz.entryDeck },
+      far: { ...Gz.farDeck },
+      pit: { ...Gz.pit },
+    };
+    P.out.routes.push({
+      kind: 'entry',
+      mandatory: true,
+      start: { x: 14, y: Gz.entryDeck.y, z: Gz.entryDeck.z0 + 1 },
+      end: { x: 14, y: Gz.farDeck.y, z: Gz.farDeck.z0 + 2 },
+      moves: [
+        { move: 'wallRun', at: { x: Gz.east.x + 0.4, y: Gz.entryDeck.y + 0.8, z: 446 }, solidKey: 'gorge-east' },
+        { move: 'wallKick', at: { x: Gz.west.x - 0.4, y: Gz.entryDeck.y + 0.8, z: 458 }, solidKey: 'gorge-west' },
+        { move: 'wallKick', at: { x: 14, y: Gz.farDeck.y, z: Gz.farDeck.z0 + 2 }, solidKey: 'gorge-east' },
+      ],
+      par: 5,
+    });
+  }
+  // the leg's resume shrine beside the far deck, off the landing line
+  shrine(P, th, LEG3.shrines.gorge);
+  // the shrine stairs down to A3's gate: 4 m wide, within the gate's x (39…43)
+  {
+    const S = pts('shrine-stairs');
+    if (S.length === 2) {
+      const [a, b] = S;
+      const steps = Math.ceil(Math.abs(b.y - a.y) / 0.18);
+      for (let i = 0; i < steps; i++) {
+        const z0 = a.z + ((b.z - a.z) * i) / steps;
+        const z1 = a.z + ((b.z - a.z) * (i + 1)) / steps;
+        const top = a.y + ((b.y - a.y) * (i + 0)) / steps - (b.y < a.y ? 0 : 0);
+        const g = P.range(39, z0, 43, z1);
+        P.solid(box3(39, Math.min(g.min, top) - 0.6, z0, 43, Math.round(top * 1000) / 1000, z1), 'stone', { tag: 'temple-step', key: `shrine-step-${i}` });
+      }
+      P.out.paths.push({ id: 'shrine-stairs', points: S, width: 3, surface: 'stairs', main: true });
+    }
+  }
+  // the court: A3's fort box, gate and posts (the world coder's rects; the layout's posts)
+  const a3 = ctx.layout.stops.find((s) => s.id === 'A3' && s.pad);
+  if (a3?.pad) {
+    const pad = a3.pad;
+    const posts: { x: number; y: number; z: number; reach: number }[] = [{ x: a3.centre[0], y: a3.y, z: a3.centre[1], reach: VISION.boss + SHRINE.reachPlus }];
+    for (const g of ctx.layout.groups) if (g.stop === 'A3') g.members.forEach(() => posts.push({ x: g.at[0], y: a3.y, z: g.at[1], reach: VISION.phantom + SHRINE.reachPlus }));
+    P.out.checks.court = { box: box3(pad.x0, a3.y - 1, pad.z0, pad.x1, a3.y + 12, pad.z0 + 32.4), gate: { x: pad.x0 + 11, z: pad.z0 }, posts };
+  }
+  // no tree against anything we built
+  for (const q of P.out.solids) if (q.tag !== 'torii-post') P.clear(q.box.min.x - 2, q.box.min.z - 2, q.box.max.x + 2, q.box.max.z + 2, { trees: true, undergrowth: false, zones: false });
+  for (const [x, z, name] of [[27, 300, 'the gates'], [40, 352, 'the crossing'], [18, 428, 'the gorge deck']] as [number, number, string][]) P.out.checkpoints.push({ pos: feet(th, x, z), name });
+  for (const [id, name, x, z, yaw] of [
+    ['leg3-gates', 'Leg 3: the thousand gates', -8, 256, 0.3],
+    ['leg3-waystation', 'Leg 3: the waystation', 43.5, 359, 0.36],
+    ['leg3-switchbacks', 'Leg 3: the switchbacks', 58, 395, -1.5],
+    ['leg3-gorge', 'Leg 3: the gorge deck', 16, 430, 0],
+  ] as [string, string, number, number, number][])
+    P.out.sections.push({ id, name, pos: feet(th, x, z), yaw, skip: 2 });
+  return P.out;
+}

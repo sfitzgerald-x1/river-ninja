@@ -23,7 +23,7 @@ export class Parts {
   constructor(terrain: ConstructorParameters<typeof Heightfield>[0], leg: number, groupBase: number) {
     this.hf = new Heightfield(terrain);
     this.group = groupBase;
-    this.out = { leg, solids: [], zones: [], decor: [], squads: [], checkpoints: [], paths: [], sections: [], clear: [], checks: { buildings: [], fights: [], shrines: [], road: [], roadWidth: 3.6, roofLines: [], bridges: [], stones: [] } };
+    this.out = { leg, solids: [], zones: [], decor: [], squads: [], checkpoints: [], paths: [], sections: [], routes: [], clear: [], checks: { buildings: [], fights: [], shrines: [], road: [], roadWidth: 3.6, roofLines: [], bridges: [], stones: [] } };
   }
   nextGroup(): number {
     return this.group++;

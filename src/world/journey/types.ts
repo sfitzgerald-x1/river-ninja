@@ -1,7 +1,7 @@
 // THE JOURNEY — per-leg structures (forest → village → platforming → boss), built on the terrain coder's ground.
 // The interface the world coder's assembly calls (proposed in PLAN-leg2.md): a pure function per leg returns what the
 // leg adds and what ground items it clears; `applyLeg` stamps ids and `leg` onto a Level.
-import type { Checkpoint, Decor, EnemySpawn, Fall, Level, LegId, LevelPath, River, Solid, TerrainData, Zone } from '../../core/contract';
+import type { Checkpoint, Decor, EnemySpawn, Fall, Level, LegId, LevelPath, ParkourRoute, ParkourStep, River, Solid, TerrainData, Zone } from '../../core/contract';
 import type { Box3 } from '../../core/math';
 import type { AscentLayout } from '../ascent/layout';
 
@@ -52,6 +52,8 @@ export interface LegStructures {
   checkpoints: Omit<Checkpoint, 'id' | 'leg'>[];
   paths: Omit<LevelPath, 'leg'>[];
   sections: NonNullable<Level['sections']>;
+  /** Authored platforming lines (ParkourRoute without ids; a move's `solidKey` names one of our solids). */
+  routes: (Omit<ParkourRoute, 'id' | 'leg' | 'moves'> & { moves: (ParkourStep & { solidKey?: string })[] })[];
   /** Ground items to remove before adding: tree trunks + tree decor, undergrowth decor, grass / thicket zones. */
   clear: { box: Box3; trees: boolean; undergrowth: boolean; zones: boolean }[];
   checks: JourneyChecks;
@@ -77,6 +79,12 @@ export interface JourneyChecks {
   stones: { name: string; boxes: Box3[] }[];
   /** The washed-out gap: its stubs, its runnable face (if built), the road height. */
   gap?: { south: Box3; north: Box3; face?: Box3; road: number; length: number };
+  /** Containment's far-side allowance (pending the terrain coder's and the lead's yes): a 'torii-post' within 30 m of a
+   *  line may stand outside these arenas' pads (+ 2 m) when its top is ≥ the arena's floor + `above` (the motor's 6.65 m
+   *  grab cap + 0.8 m: unreachable from inside). */
+  farSide?: { pad: { x0: number; z0: number; x1: number; z1: number }; floor: number; above: number }[];
+  /** A slot gorge: its two runnable faces' boxes, the entry and far decks and the pit. */
+  gorge?: { east: Box3; west: Box3; entry: { z0: number; z1: number; y: number }; far: { z0: number; z1: number; y: number }; pit: { z0: number; z1: number; floor: number } };
   /** The boss court this leg ends at: its fort box, its entrance (gate centre) and the boss's and guards' posts. */
   court?: { box: Box3; gate: { x: number; z: number }; posts: { x: number; y: number; z: number; reach: number }[] };
 }
