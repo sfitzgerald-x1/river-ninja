@@ -6,7 +6,13 @@ import type { Level, Solid } from '../../core/contract';
 import { FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { box3, type Vec3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
-import { buildRiverValley } from '../../world';
+import { buildAscent } from '../../world/ascent';
+import { thawLevel } from '../shared/testing/frozenLevel';
+import { VALLEY_BANK_EAST } from './fixtures/valleyBankEast';
+import { VALLEY_BANK_FAR } from './fixtures/valleyBankFar';
+import { VALLEY_BANK_NORTH } from './fixtures/valleyBankNorth';
+import { VALLEY_CLIFF_BAND } from './fixtures/valleyCliffBand';
+import { VALLEY_KEEP_REAR } from './fixtures/valleyKeepRear';
 import { deliverHit, makeHit } from '../shared/damage';
 import { MOVE } from '../shared/tuning';
 import { expectCleanSlide, watch } from './slidekit';
@@ -61,7 +67,7 @@ describe('B1: the slide follows the footprint support on curved terrain (no slid
   for (const x of [62, 76])
     for (const dbl of [false, true])
       it(`keep rear wall (${x}, 42.01, 286): W + X + Space 48 ticks (${dbl ? 'double jump' : 'single jump'}), then release — ≤ 3 transitions, downhill only, lands by tick ${dbl ? 130 : 110}`, () => {
-        const valley = buildRiverValley();
+        const valley = thawLevel(VALLEY_KEEP_REAR);
         const r = rig({ x, ...KEEP }, { yaw: 0, level: (l) => Object.assign(l, valley) });
         const t = watch(r, (i) => (i >= 48 ? {} : { down: ['forward', 'sprint', 'jump'], ...(i === 4 || (dbl && i === 28) ? { pressed: ['jump'] } : {}) }), 400);
         expectCleanSlide(t, `keep x ${x} ${dbl ? 'double' : 'single'}`);
@@ -82,8 +88,9 @@ describe('B1: the slide follows the footprint support on curved terrain (no slid
       expect(t.endedOnGround).toBeGreaterThan(0);
     }
   });
-  it('valley sample: ≥ 200 steep spots (ridges, gorge walls, keep, banks) — < 5 % flicker (> 8 transitions), none inescapable, 0 invalid poses', () => {
-    const valley = buildRiverValley();
+  // VALLEY-FIX: a property of the GAME's level (the river valley is gone): sampled on the ascent
+  it('ascent sample: ≥ 200 steep spots (ridges, gorge walls, banks) — < 5 % flicker (> 8 transitions), none inescapable, 0 invalid poses', () => {
+    const valley = ascent();
     const base = rig({ x: 0, y: 0, z: 0 }, { level: (l) => Object.assign(l, valley) });
     const ph = base.sim.physics;
     const t = ph.terrain;
@@ -121,7 +128,7 @@ describe('B1: the slide follows the footprint support on curved terrain (no slid
     }
     const share = flicker / pick.length;
     // (report numbers: the console line is the measurement evidence)
-    console.info(`valley sample: ${pick.length} spots, flicker > 8: ${flicker} (${(share * 100).toFixed(1)} %), grounded / swimming by 10 s: ${grounded}, inescapable: ${inescapable}, invalid: ${invalid}`);
+    console.info(`ascent sample: ${pick.length} spots, flicker > 8: ${flicker} (${(share * 100).toFixed(1)} %), grounded / swimming by 10 s: ${grounded}, inescapable: ${inescapable}, invalid: ${invalid}`);
     expect(share).toBeLessThan(0.05);
     expect(inescapable, bad.join('; ')).toBe(0);
     expect(invalid).toBe(0);
@@ -159,7 +166,7 @@ describe('S1: terrain snap-grounding on an unwalkable normal is not ground', () 
         expect(kinds, kinds.join(',')).toEqual(['double']); // the first Space: a double jump, never a ground jump; the second: nothing
       });
   it('the cliff-band top (route leg 20): walking off the climbable box onto the plateau behind its rounded lip stays grounded (box top level with the terrain is box support; a steep centre normal with the flat top uphill is a lip, not a slope)', () => {
-    const valley = buildRiverValley();
+    const valley = thawLevel(VALLEY_CLIFF_BAND);
     const r = rig({ x: 70.8, y: 20.01, z: -8 }, { yaw: Math.PI / 2, level: (l) => Object.assign(l, valley) });
     const yaw = Math.PI / 2; // camera yaw π/2: forward = +X
     let air = 0;
@@ -236,7 +243,7 @@ describe('v2.3 interaction: the slide with the sprint key held / released', () =
   });
   it('releasing sprint mid-air before touching the steep slope changes nothing (air momentum is kept either way)', () => {
     const run = (releaseAt: number) => {
-      const valley = buildRiverValley();
+      const valley = thawLevel(VALLEY_KEEP_REAR);
       const r = rig({ x: 62, y: 42.01, z: 286 }, { yaw: 0, level: (l) => Object.assign(l, valley) });
       const t = watch(r, (i) => (i >= 48 ? {} : { down: i < releaseAt ? ['forward', 'sprint', 'jump'] : ['forward', 'jump'], ...(i === 4 ? { pressed: ['jump'] } : {}) }), 300);
       return { pos: { ...r.p.pos }, land: t.endedOnGround, first: t.firstSlide };
@@ -292,8 +299,8 @@ describe('re-review B1: a sprint into a steep slide never multiplies speed (slid
     throw new Error(`never launched: phase ${phase} at ${JSON.stringify(r.p.pos)} in ${r.p.motor.mode}`);
   }
   for (const x of [79.2, 74.6])
-    it(`real valley (${x}, 20, 8.7): sprint into the steep slide, C through the bottom, Space — exit ≤ 16 m/s, ≤ 8.5 m in 0.5 s`, () => {
-      const valley = buildRiverValley();
+    it(`the valley slope (${x}, 20, 8.7), frozen crop: sprint into the steep slide, C through the bottom, Space — exit ≤ 16 m/s, ≤ 8.5 m in 0.5 s`, () => {
+      const valley = thawLevel(VALLEY_CLIFF_BAND);
       const r = rig({ x, y: 20.002, z: 8.7 }, { yaw: 0, level: (l) => Object.assign(l, valley) });
       const t = launch(r, 0);
       console.info(`slide entry repro x ${x}: exit ${t.exit.toFixed(2)} m/s, ${t.dist.toFixed(2)} m in 0.5 s, max ${t.maxSpeed.toFixed(2)} m/s`);
@@ -331,6 +338,18 @@ describe('re-review B1: a sprint into a steep slide never multiplies speed (slid
 
 // ---------------------------------------------------------------------------------------------- re-review S1 / S1b
 /** Real bank approaches: 1.5 m downhill of 50–63° spots, ≥ 20 m inside the bounds, on dry walkable terrain, facing uphill. */
+/** The remembered terrain block's start: bankStarts on the whole river valley (seed 1) found it at (264.5, −150.013);
+ *  frozen here with the valley crop it stands on (VALLEY-FIX). */
+const REMEMBERED = { x: 264.5000558012098, y: 46.0687563566177, z: -150.01293833511494, yaw: 1.5621706630907874 };
+let ascentCache: Level | null = null;
+/** The game's level (seed 1), built once: the property samples run on it. */
+const ascent = (): Level => {
+  if (!ascentCache) {
+    ascentCache = buildAscent(1);
+    ascentCache.spawns.enemies = [];
+  }
+  return ascentCache;
+};
 function bankStarts(valley: Level): { x: number; y: number; z: number; yaw: number }[] {
   const base = rig({ x: 0, y: 0, z: 0 }, { level: (l) => Object.assign(l, valley) });
   const ph = base.sim.physics;
@@ -373,8 +392,8 @@ describe('re-review S1: never walk into ground the grounding test refuses (no fe
     }
     return { anims, flips, invalid };
   }
-  it('real valley (113, 0, 233.75), W held facing east for 5 s: ≤ 6 rendered-anim transitions, no slide flicker, every pose free', () => {
-    const valley = buildRiverValley();
+  it('the valley bank (113, 0, 233.75), frozen crop, W held facing east for 5 s: ≤ 6 rendered-anim transitions, no slide flicker, every pose free', () => {
+    const valley = thawLevel(VALLEY_BANK_EAST);
     const r = rig({ x: 113, y: 0, z: 233.75 }, { yaw: Math.PI / 2, level: (l) => Object.assign(l, valley) });
     const t = hold(r, { down: ['forward'], yaw: Math.PI / 2 }, 300);
     console.info(`S1 x113 hold: ${t.anims} anim transitions, ${t.flips} slide flips, end ${JSON.stringify(r.p.pos)}`);
@@ -382,8 +401,9 @@ describe('re-review S1: never walk into ground the grounding test refuses (no fe
     expect(t.flips).toBeLessThanOrEqual(2);
     expect(t.invalid).toBe(0);
   });
-  it('≥ 40 real bank approaches from walkable ground, W held toward the grade for 5 s: < 5 % with > 8 transitions (anim or slide), none above 12, 0 invalid poses', () => {
-    const valley = buildRiverValley();
+  // VALLEY-FIX: a property of the GAME's level: the ascent's banks
+  it('≥ 40 real bank approaches on the ascent from walkable ground, W held toward the grade for 5 s: < 5 % with > 8 transitions (anim or slide), none above 12, 0 invalid poses', () => {
+    const valley = ascent();
     const pick = bankStarts(valley);
     expect(pick.length).toBeGreaterThanOrEqual(40);
     let bad = 0;
@@ -406,9 +426,8 @@ describe('re-review S1: never walk into ground the grounding test refuses (no fe
     expect(invalid).toBe(0);
   }, 300_000);
   it('S2: pressed against a remembered terrain block at (264.5, −150.0): ≤ 6 anim transitions in 5 s, net displacement ≤ 0.1 m', () => {
-    const valley = buildRiverValley();
-    const s = bankStarts(valley).find((q) => Math.abs(q.x - 264.5) < 0.05 && Math.abs(q.z + 150.013) < 0.05)!;
-    expect(s).toBeTruthy();
+    const valley = thawLevel(VALLEY_BANK_FAR);
+    const s = REMEMBERED;
     const r = rig({ x: s.x, y: s.y, z: s.z }, { yaw: s.yaw, level: (l) => Object.assign(l, valley) });
     r.run(60, { down: ['forward'], yaw: s.yaw }); // reach the bank
     const p0 = { ...r.p.pos };
@@ -418,8 +437,8 @@ describe('re-review S1: never walk into ground the grounding test refuses (no fe
     expect(res.anims).toBeLessThanOrEqual(6);
     expect(net).toBeLessThanOrEqual(0.1);
   });
-  it('S2: the real start (−21.303, 211.632), yaw −1.61487, W held 5 s: ≤ 6 anim transitions', () => {
-    const valley = buildRiverValley();
+  it('S2: the valley start (−21.303, 211.632), frozen crop, yaw −1.61487, W held 5 s: ≤ 6 anim transitions', () => {
+    const valley = thawLevel(VALLEY_BANK_NORTH);
     const t0 = rig({ x: 0, y: 0, z: 0 }, { level: (l) => Object.assign(l, valley) }).sim.physics.terrain;
     const yaw = -1.61487;
     const r = rig({ x: -21.303, y: t0.height(-21.303, 211.632), z: 211.632 }, { yaw, level: (l) => Object.assign(l, valley) });
@@ -433,8 +452,8 @@ describe('re-review S1: never walk into ground the grounding test refuses (no fe
     [0.2, 45],
   ] as const)
     it(`idle glide: a ${stick} stick ${deg}° off straight into the remembered bank walks once it really moves (no gliding idle)`, () => {
-      const valley = buildRiverValley();
-      const s = bankStarts(valley).find((q) => Math.abs(q.x - 264.5) < 0.05 && Math.abs(q.z + 150.013) < 0.05)!;
+      const valley = thawLevel(VALLEY_BANK_FAR);
+      const s = REMEMBERED;
       const r = rig({ x: s.x, y: s.y, z: s.z }, { yaw: s.yaw, level: (l) => Object.assign(l, valley) });
       r.run(60, { down: ['forward'], yaw: s.yaw }); // pressed against the bank
       const a = (deg * Math.PI) / 180;
@@ -474,7 +493,7 @@ describe('slope guard review B1: no invisible walls at elevated edges', () => {
   for (const [edge, at, yaw, past] of EDGES)
     for (const [how, input] of ENTRIES)
       it(`${edge}: ${how} leaves the edge`, () => {
-        const valley = buildRiverValley();
+        const valley = thawLevel(at.z < 0 ? VALLEY_CLIFF_BAND : VALLEY_BANK_NORTH);
         const r = rig(at, { yaw, level: (l) => Object.assign(l, valley) });
         let air = false;
         const n = r.until(() => {
