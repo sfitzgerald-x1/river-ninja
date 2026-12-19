@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { GHOST_LAYER, Sight } from '../ink/sight';
 import { gorgeBanks } from '../ink/nib';
+import { attachLowFog, lowFogScenes } from '../ink/lowFog';
 import { reedBeds } from './confluence';
 import type { CharacterView, GameEvents, Level, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
@@ -69,6 +70,8 @@ export class InkWorldRenderer implements WorldRenderer {
     const shadows = renderer.shadowMap, enabled = shadows.enabled, type = shadows.type;
     this.restore = () => {
       gorgeBanks.delete(scene);
+      lowFogScenes.get(scene)?.bed.dispose();
+      lowFogScenes.delete(scene);
       scene.fog = prevFog; scene.background = prevBackground;
       shadows.enabled = enabled; shadows.type = type;
     };
@@ -120,6 +123,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     const toll=tollCrossing(level);
     if(toll) {
+      if(mountainLeg) attachLowFog(scene,b,terrain,field,toll.river);
       wash.defines.TOLL=1;
       wash.uniforms.toll={value:new T.Vector2(toll.x,toll.z)};
     }

@@ -3,6 +3,7 @@ import type { PostProcessor } from '../../core/contract';
 import { paperGrain } from './brush';
 import { gorgeBanks, nibTargets } from './nib';
 import { GHOST_LAYER, sceneSight } from './sight';
+import { heavyFog, lowFogGLSL, lowFogScenes, lowFogTrial } from './lowFog';
 
 const FRONT_LAYER=28;
 const fullscreen='varying vec2 st; void main(){ st=uv; gl_Position=vec4(position.xy,0.,1.); }';
@@ -16,6 +17,7 @@ const composite = `
   uniform vec4 gorge;
   uniform mat4 eyeToWorld;
   varying vec2 st;
+  ${lowFogGLSL}
   float distanceAt(vec2 uv) {
     float z = texture2D(depthMap,uv).x;
     return planes.x*planes.y / (planes.y*(1.-z) + planes.x*z);
@@ -92,6 +94,9 @@ const composite = `
     // paths. Scale grain with luminance so black silhouettes retain their ink.
     float pressureFade=1.-.56*line;
     color*=pressureFade*pressureFade;
+    #ifdef LOW_FOG
+      if(fogTime>=0.) color=lowMist(color,base,z);
+    #endif
     color+=grain*1.9*sqrt(max(color,vec3(.0001)));
     // Blend one nearest surface, never a stack of alpha cards. The original
     // scene depth (including the scarf and enemy) remains untouched.
@@ -155,6 +160,12 @@ export class InkPost implements PostProcessor {
   }));
 
   constructor() {
+    if(lowFogTrial) {
+      this.quad.material.defines.LOW_FOG=1;
+      Object.assign(this.quad.material.uniforms,{
+        fogTime:{value:-1},fogWeight:{value:heavyFog ? 1 : 0},fogBed:{value:null},fogInk:{value:null},fogSun:{value:new T.Vector3()},
+      });
+    }
     nibTargets.add(this.target);
     this.paper.wrapS = this.paper.wrapT = T.RepeatWrapping;
     this.screen.add(this.quad);
@@ -177,7 +188,7 @@ export class InkPost implements PostProcessor {
     this.quad.material.uniforms.pixel.value.set(1 / w, 1 / h);
   }
 
-  render(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera, _time: number) {
+  render(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera, time: number) {
     const u = this.quad.material.uniforms, matrix = camera.projectionMatrix.elements;
     u.planes.value.set(camera.near, camera.far);
     u.span.value.set(2 / matrix[0], 2 / matrix[5]);
@@ -197,6 +208,17 @@ export class InkPost implements PostProcessor {
         u.gorge.value.set(bank.foot.x,bank.foot.z,bank.halfWidth,bank.lip.y);
         u.eyeToWorld.value.copy(camera.matrixWorld);
       } else u.gorge.value.z=0;
+      if(lowFogTrial) {
+        const fog=lowFogScenes.get(scene);
+        // No ray can reach the northern end of the mist (-105 m) beyond this point.
+        u.fogTime.value=fog && camera.position.z<40 ? time : -1;
+        u.fogBed.value=fog?.bed ?? null;
+        u.fogInk.value=fog?.ink ?? null;
+        if(fog) {
+          u.fogSun.value.copy(fog.sun);
+          if(!bank) u.eyeToWorld.value.copy(camera.matrixWorld);
+        }
+      }
       if(sight?.active) {
         // The over operation needs normal alpha and the ghost depth test.
         // Layers replay whole objects: matching the single material excludes
