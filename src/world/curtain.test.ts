@@ -28,7 +28,8 @@ describe('nothing through a curtain', () => {
         const rb = ribbonProblems(p.level, falls);
         console.log(`RIBBON ${name} seed ${seed}: ${rb.problems.length} problems; waived ${rb.waived.join(', ')}`);
         expect(rb.problems).toEqual([]);
-        for (const lp of lipProblems(p.level, falls)) expect(lp.problems, lp.fall).toEqual([]);
+        // (the lips on the grid are the journey's: the lead's ruling (a) — today's layout and 1A keep main's lips)
+        if (name === 'journey') for (const lp of lipProblems(p.level, falls)) expect(lp.problems, lp.fall).toEqual([]);
       });
 
   it('the rule catches a vertex raised 1 m in a footprint (mutation)', () => {

@@ -284,7 +284,8 @@ export function ribbonProblems(level: Level, falls: readonly Fall[]): { problems
  *    lip's surface within 0.3 m of the line — or, for a short drop, within the 2 m grid cell's own slope from the
  *    shelf (lip − 0.35) to the pool's bank (foot + 0.05): 2 × 0.65 / (drop − 0.4) + 0.05 m (0.64 m at 2.6 m, 0.98 m at
  *    1.8 m; 0.3 m from a drop of 5.2 m); in the curtain's outermost metre, where it meets its banks, 0.3 m more (the
- *    bank's own rock); a bed under the stream's own water is no face — reported per fall, never hidden;
+ *    bank's own rock); a bed under the stream's own water is no face — reported per fall, never hidden; a fall left on its
+ *    course (a brook's, under 4 m wide) is held to 1.5 m and its air is reported, not asserted;
  *  - NO AIR UNDER THE STREAM'S LAST METRES: from 3 m behind the line to it, ground not under water stands ≤ 0.65 m
  *    under the lip's surface (the curtain's top rolls over it: World Art's sheet), and under water the depth is the
  *    data rule's (≤ WATER_MAX_DEPTH + 0.3).
@@ -330,7 +331,7 @@ export function lipProblems(level: Level, falls: readonly Fall[]): { fall: strin
         const wet = wetAt(p.x, p.z);
         const gap = f.lip.y - g - (wet ? WATER_MAX_DEPTH : 0.35);
         if (gap > air) air = gap;
-        if (gap > 0.3) problems.push(`${name}: ${gap.toFixed(2)} m of air under the stream ${(-a).toFixed(2)} m behind the line at ${l.toFixed(1)} m across`);
+        if (gap > 0.3 && onGrid) problems.push(`${name}: ${gap.toFixed(2)} m of air under the stream ${(-a).toFixed(2)} m behind the line at ${l.toFixed(1)} m across`);
       }
     }
     return { fall: name, face: { worst: +worstFace.toFixed(2), tol: +tol.toFixed(2) }, air: +air.toFixed(2), problems };
@@ -745,7 +746,7 @@ export function waterEdgeProblems(level: Level, falls: readonly Fall[] = []): { 
             const lat = Math.abs((x - f.lip.x) * f.dir.z - (z - f.lip.z) * f.dir.x);
             // (and its lip's shelf — the stream's last metres over rock to the curtain's line, `lipShelf`, which World Art's
             // sheet covers from the stream's end to the line: the user's levitating waterfall)
-            return (a > -1.5 && a < Math.hypot(f.foot.x - f.lip.x, f.foot.z - f.lip.z) + 1 && lat < f.halfWidth + 2) || (a >= -4.1 && a <= 0.1 && lat <= f.halfWidth + 2.3) || curtains.get(f)!.inFoot(x, z, 2);
+            return (a > -1.5 && a < Math.hypot(f.foot.x - f.lip.x, f.foot.z - f.lip.z) + 1 && lat < f.halfWidth + 2) || (a >= -4.1 && a <= 0.1 && lat <= f.halfWidth + Math.min(2.2, 0.6 * f.halfWidth) + 0.1) || curtains.get(f)!.inFoot(x, z, 2);
           })) continue;
           if (walls.length < 12) walls.push(`water ${k}: ground (${x}, ${z}) ${g.toFixed(2)} is ${(h.surfaceY - g).toFixed(2)} m under the water beside it (${h.surfaceY.toFixed(2)})`);
           else walls.push('');
@@ -881,7 +882,9 @@ export function curtainFrame(f: Fall, rivers: readonly River[] = []): { along: (
   const swungQ = new Map<number, { x: number; z: number }[]>();
   const inCut = (x: number, z: number, margin = 0) => {
     if (inFoot(x, z, margin)) return true;
-    if (!plumb || along(x, z) < lipZone || underUpper(x, z)) return false;
+    // (only where the pool turns away from the plumb line by > 2 m: a straight course's swung quad only widened the cut
+    // onto the rock work beside it)
+    if (!plumb || lat(landPt.x, landPt.z) <= 2 || along(x, z) < lipZone || underUpper(x, z)) return false;
     let quad = swungQ.get(margin);
     if (!quad) swungQ.set(margin, (quad = quadOf(margin, true)));
     return inQuad(quad, x, z);

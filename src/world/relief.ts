@@ -2435,7 +2435,9 @@ function splitAtFalls(river: River, fallAfter: Set<number>, sheetClear: (lip: { 
     // face at it
     let end = { x: P[k].x - dx * back, y: P[k].y - dz * back };
     let snapped: { lip: { x: number; z: number }; dir: { x: number; z: number } } | null = null;
-    if (grid) {
+    // (a brook's fall — under 4 m wide — stays on its course: its lip within a cell of a mill's footing, the grid's row
+    // moved the footing's ground)
+    if (grid && hw >= 2) {
       const fx0 = P[k + 1].x - P[k].x;
       const fz0 = P[k + 1].y - P[k].y;
       const fl0 = Math.hypot(fx0, fz0);
@@ -3226,7 +3228,10 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // (the journey's leg 2: every fall's plunge reach starts clear of the sheet — the base layout's falls keep the pools
   // the real-motor falls test proved)
   const jBand = journeyBand(layout);
-  const split = splitAtFalls(river, fallAfter, (p) => !!jBand && p.y > jBand.z0 && p.y < jBand.z1, info.grid);
+  // (the lips on the grid — the user's levitating waterfall — on the JOURNEY only: the lead's ruling (a); today's layout
+  // stays cell for cell and id for id as on main until its falls get a placement that does not renumber)
+  const onJourney = !!journeyOf(layout);
+  const split = splitAtFalls(river, fallAfter, (p) => !!jBand && p.y > jBand.z0 && p.y < jBand.z1, onJourney ? info.grid : undefined);
   const falls = split.falls;
   // (the pond's water ends at any lip on its edge: never over the top of a curtain)
   pondRec = trimAtLips(pondRec, falls);
@@ -3261,7 +3266,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
     for (const f of falls) {
       const ql = qOf(f.lip.x, f.lip.z);
       const rl = Math.hypot(f.lip.x - pd.centre[0], f.lip.z - pd.centre[1]);
-      if (Math.abs(rl * (1 - ql) / Math.max(ql, 1e-6)) > 2.5) continue; // (2.5: a lip put on the grid's row moves ≤ 1 m)
+      if (Math.abs(rl * (1 - ql) / Math.max(ql, 1e-6)) > (onJourney ? 2.5 : 1.5)) continue; // (2.5: a lip put on the grid's row moves ≤ 1 m)
       if (reaches.some((rv) => Math.hypot(rv.points[rv.points.length - 1].x - f.lip.x, rv.points[rv.points.length - 1].y - f.lip.z) <= rv.widths[rv.widths.length - 1] / 2 + 1)) continue;
       // (2 m long, ending half its width + 0.3 m short of the lip as every reach does — its round end stops at the lip,
       // never over the drop nor over the pool's reach — at the pond's own level: no step on the pond)
@@ -3477,7 +3482,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // ground not under the upper water comes UP to just under the lip's surface (0.35 m) — the stream's last metres run
   // over rock to the line, not over air; the row past the line comes DOWN to the pool's level — so the face drops at
   // the curtain's line itself, its edge columns too
-  lipShelf(tc, falls, [...reaches, pondRec]);
+  if (onJourney) lipShelf(tc, falls, [...reaches, pondRec]);
   return { river, reaches, falls, closedBelowZ: info.tight ? info.tight.gateZ - 1.5 : null, pond: pondRec, depths, plunges, rough };
 }
 
@@ -3486,9 +3491,14 @@ export function lipShelf(tc: TerrainComposer, falls: readonly Fall[], water: rea
   const H = tc.heights;
   const idx = water.map((r) => new RiverIndex(r));
   let n = 0;
+  // (the band beside the curtain: 2.2 m on the river; a brook's 3 m fall keeps it to 0.6 of its half-width — the mill's
+  // footing stands 2 m off the brook's lip)
+  const side = (f: Fall) => Math.min(2.2, 0.6 * f.halfWidth);
   // (the plunge pool where a turning course's pool reach now starts straight below the sheet: the carve followed the
   // old course, so within 12 m of the foot every vertex inside the pool's water (1 m in from its edge) is under it —
   // ≤ the surface − 0.5 — or the water there reads as dry ground and the sheet lands on none)
+  // (only falls on the grid: a fall left on its course — a brook's — keeps the carve's own lip)
+  falls = falls.filter((f) => Math.abs(f.dir.x) < 1e-9 || Math.abs(f.dir.z) < 1e-9);
   for (const f of falls) {
     // (round the pool reach's own first point only — where the sheet lands)
     const recv = water.find((r) => r.flow > 0 && r.points.length >= 2 && Math.hypot(r.points[0].x - f.foot.x, r.points[0].y - f.foot.z) <= r.widths[0] / 2 + 6 && Math.abs(r.surfaceY[0] - f.foot.y) <= 0.5);
@@ -3516,7 +3526,7 @@ export function lipShelf(tc: TerrainComposer, falls: readonly Fall[], water: rea
     tc.forEachIn(rectXZ(f.lip.x - R, f.lip.z - R, f.lip.x + R, f.lip.z + R), (i, x, z) => {
       const a = (x - f.lip.x) * ux + (z - f.lip.z) * uz;
       const l = Math.abs((x - f.lip.x) * uz - (z - f.lip.z) * ux);
-      if (a > 0.05 && a <= 2.1 && l <= f.halfWidth + 2.2) {
+      if (a > 0.05 && a <= 2.1 && l <= f.halfWidth + side(f)) {
         // the row past the line: the face's foot (≤ the pool's level; the plunge pass set it deeper under the sheet) —
         // one cell beyond the curtain's sides too, so its edge columns fall sheer as well
         const t = f.foot.y + 0.05;
@@ -3526,7 +3536,7 @@ export function lipShelf(tc: TerrainComposer, falls: readonly Fall[], water: rea
         }
         return;
       }
-      if (a > 0.05 || a < -4 || l > f.halfWidth + 2.2) return;
+      if (a > 0.05 || a < -4 || l > f.halfWidth + side(f)) return;
       // (under the upper water the bed is the carve's — a swimmer's depth to the lip)
       // (on the line's own row the bed shoals to 0.6 m: the lip is the stream's last rock, not a step down inside it)
       const wet = idx.some((ix) => {
@@ -3560,7 +3570,7 @@ export function lipShelf(tc: TerrainComposer, falls: readonly Fall[], water: rea
     tc.forEachIn(rectXZ(f.lip.x - R, f.lip.z - R, f.lip.x + R, f.lip.z + R), (i, x, z) => {
       const a = (x - f.lip.x) * f.dir.x + (z - f.lip.z) * f.dir.z;
       const l = Math.abs((x - f.lip.x) * f.dir.z - (z - f.lip.z) * f.dir.x);
-      if (a <= 0.05 || a > 4.1 || l > f.halfWidth + 4.3) return;
+      if (a <= 0.05 || a > 4.1 || l > f.halfWidth + 2 * side(f)) return;
       const nb = [H[i - 1], H[i + 1], H[i - C], H[i + C]].filter((v) => v !== undefined).sort((p0, q0) => p0 - q0);
       if (nb.length < 4) return;
       if (H[i] - nb[2] > 4) {
@@ -4155,6 +4165,22 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
   // beside the drop (1.4 → 1.6 m risers, tops ≤ 1.7 m apart: jumps), the last a climbable rock up to the upper bank —
   // a climb beside the cascade (a flank: the step is no seal); plunge-pool rim boulders at the foot
   const fallWork: ReliefInfo['fallWork'] = [];
+  // (the assembly's wet-rock rule: no water within 1 m of the footprint, sampled every 0.5 m — the water as built, its
+  // reaches split at the falls, each pool reach from below its sheet)
+  const builtWet = [...water.reaches, water.pond].map((w) => new RiverIndex(w, 6));
+  const wetFoot = (bb: Box3) => {
+    for (let qx = bb.min.x - 1; qx <= bb.max.x + 1 + 1e-6; qx += 0.5)
+      for (let qz = bb.min.z - 1; qz <= bb.max.z + 1 + 1e-6; qz += 0.5)
+        if (nearWater(qx, qz, 0) || builtWet.some((ix) => {
+          const k = ix.sample(qx, qz);
+          return !!k && k.dist <= k.halfWidth;
+        })) return true;
+    return false;
+  };
+  const dropLater = new Set<Solid>();
+  // (journey only, as the lips: today's staircases stand as on main)
+  const onJourney = !!journeyOf(info.layout);
+  const sheets = onJourney ? water.falls.map((f) => curtainFrame(f as Fall, [...water.reaches, water.pond])) : [];
   for (const k of lr.fallAfter) {
     const top = lr.points[k];
     const foot = lr.points[k + 1];
@@ -4172,7 +4198,21 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
       // a column of boulders on this bank, from below the drop to its top
       // (its inner edge ≥ 1.5 m outside the curtain's footprint — the sheet's width + 0.5: the column stood through the
       // sheet's edge band; the curtain is framed by the flow INTO the lip, which turns from the top → foot line)
-      const bankOff = hw + 3.6;
+      // (clear of the sheet as built: a snapped lip moves the curtain up to 2.8 m — its footprint, grown 1.2 m, is kept
+      // clear by stepping the column out up to 3 m; the assembly drops a rock in a curtain's footprint)
+      let bankOff = hw + 3.6;
+      for (let extra = 0; extra <= (onJourney ? 3 : 0); extra++) {
+        const off = hw + 3.6 + extra;
+        let hitsSheet = false;
+        for (let s2 = 0; s2 < Math.max(2, Math.ceil((top.y - foot.y) / 1.6)) && !hitsSheet; s2++) {
+          const back = 2.0 * (Math.max(2, Math.ceil((top.y - foot.y) / 1.6)) - s2);
+          const sx = top.x + ux * back - uz * off * side;
+          const sz = top.z + uz * back + ux * off * side;
+          for (const [qx, qz] of [[sx - 1.05, sz - 1.05], [sx + 1.05, sz - 1.05], [sx - 1.05, sz + 1.05], [sx + 1.05, sz + 1.05], [sx, sz]]) if (sheets.some((c) => c.inFoot(qx, qz, 1.2))) hitsSheet = true;
+        }
+        bankOff = off;
+        if (!hitsSheet) break;
+      }
       const steps: Box3[] = [];
       const drop = top.y - foot.y;
       const n = Math.max(2, Math.ceil(drop / 1.6));
@@ -4191,8 +4231,16 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
         else steps.push(bx4);
       }
       if (!ok) continue;
+      // (a staircase with a step within 1 m of water — the assembly's wet-rock rule — is placed as before, so every id
+      // after it holds, and taken out at the end of the pass, whole: its middle step alone dropped left the rest standing
+      // as lone tall rocks)
+      const wetSteps = onJourney && steps.some(wetFoot);
       for (const st of steps) {
-        b.solid(st, 'rock', { tag: 'rock', climbable: st === steps[steps.length - 1] });
+        const so = b.solid(st, 'rock', { tag: 'rock', climbable: st === steps[steps.length - 1] });
+        if (wetSteps) {
+          dropLater.add(so);
+          continue;
+        }
         keep.push({ x0: st.min.x, z0: st.min.z, x1: st.max.x, z1: st.max.z });
         pieces.push(st);
       }
@@ -4214,6 +4262,7 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
     fallWork.push({ x: top.x, z: top.z, drop: top.y - foot.y, pieces: pieces.length, climb: pieces.some((q) => q.max.y >= top.y) });
   }
   info.fallWork = fallWork;
+  if (dropLater.size) for (let i = b.solids.length - 1; i >= 0; i--) if (dropLater.has(b.solids[i])) b.solids.splice(i, 1);
   info.keepOut.push(...keep);
   // (the level yards: no forest, no undergrowth, no thicket, no rock)
   if (info.layout.stops.some((st) => st.boss === 'banditKing')) info.keepOut.push(KEEPER_YARD_RECT, FORT_FOOTPRINT);
@@ -7818,6 +7867,7 @@ export function dropWetRocks(b: LevelBuilder, water: readonly River[], falls: re
   };
   const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab', 'bridge']);
   let dropped = 0;
+  const gone: Box3[] = [];
   for (let i = b.solids.length - 1; i >= 0; i--) {
     const so = b.solids[i];
     if (so.material !== 'rock' || keep.has(so.tag ?? '')) continue;
@@ -7831,7 +7881,7 @@ export function dropWetRocks(b: LevelBuilder, water: readonly River[], falls: re
     for (let x = B.min.x; x <= B.max.x + 1e-6; x += Math.max(0.5, Math.min(1, B.max.x - B.min.x))) for (let z = B.min.z; z <= B.max.z + 1e-6; z += Math.max(0.5, Math.min(1, B.max.z - B.min.z))) pts.push([x, z]);
     pts.push([cx, cz], [B.max.x, B.max.z]);
     if (pts.some(([x, z]) => inCurtain(falls, x, z, water))) {
-      b.solids.splice(i, 1);
+      { gone.push(b.solids[i].box); b.solids.splice(i, 1); }
       dropped++;
       continue;
     }
@@ -7842,9 +7892,22 @@ export function dropWetRocks(b: LevelBuilder, water: readonly River[], falls: re
       if (sY !== null && B.max.y > sY + 0.05) wet = true;
     }
     if (wet) {
+      { gone.push(b.solids[i].box); b.solids.splice(i, 1); }
+      dropped++;
+    }
+  }
+  // (a dropped piece's cluster goes with it: a cluster's mates left alone stood as lone tall rocks — the rock rule)
+  {
+    const first = gone.length;
+    for (let i = b.solids.length - 1; i >= 0; i--) {
+      const so = b.solids[i];
+      if (so.material !== 'rock' || keep.has(so.tag ?? '')) continue;
+      const B = so.box;
+      if (!gone.some((g) => B.min.x <= g.max.x + 0.1 && B.max.x >= g.min.x - 0.1 && B.min.z <= g.max.z + 0.1 && B.max.z >= g.min.z - 0.1)) continue;
       b.solids.splice(i, 1);
       dropped++;
     }
+    void first;
   }
   return dropped;
 }
