@@ -148,6 +148,9 @@ export const LOCAL = {
   speedMantleTime: 0.25,
   /** A speed mantle takes an edge as low as this above the feet (m): waist height. */
   speedMantleWaist: 0.6,
+  /** AIR-STEP (D): a jump pressed in a wall slide with forward held MANTLES a top at most this far above the feet,
+   *  instead of the wall jump away from it. */
+  slideMantleReach: 0.6,
 
   /** Wall run up after a jump (plain walls, head-on): height gained (m), duration (s), and the post-apex window (s). */
   jumpRunUpHeight: 2.5,
@@ -2129,6 +2132,9 @@ export class Motor implements MotorView {
     const { input, d } = k;
     const n = this.attachN;
     if (this.jumpPending && d.allowJump) {
+      // AIR-STEP (D): a jump with forward held and the top within slideMantleReach above the feet climbs onto it — the
+      // player meant up, not a wall jump away (a press buffered just before the contact follows the same rule)
+      if (d.allowParkour && -dotXZ(k.wish, n) >= LOCAL.towardDot && this.slideMantle(n, k)) return;
       if (this.wallSpace(n, k)) return this.airMove(k);
     }
     if (input.pressed.dodge && d.allowDodge && this.airDashAvailable && this.dodgeCd <= 0) {
@@ -2841,6 +2847,8 @@ export class Motor implements MotorView {
       const into = -dotXZ(vin, n);
       const toward = -dotXZ(k.wish, n);
       if (toward < LOCAL.towardDot && into < 0.5) continue;
+      // AIR STEP-UP (A): falling into a face whose top is within MOVE.stepHeight above the feet — stand on it
+      if (this.vel.y < 0 && this.tryAirStepUp(n, w.solid)) return;
       // a VINE STRAND flush in a plain wall (the only way up that face): a head-on contact anywhere the body overlaps
       // the strand at all takes the strand, whichever of the coplanar solids core reported (lead ruling, item f)
       if (!w.solid.climbable && k.wishMag > 0.1 && toward / k.wishMag >= HEAD_ON_COS) {
@@ -3116,6 +3124,61 @@ export class Motor implements MotorView {
     const exit = Math.min(entry, SPEED_CAP); // the measured entry speed (no floor), under the global cap (review)
     this.mantleExit = { x: dir.x * exit, y: 0, z: dir.z * exit };
     this.yaw = yawOf(dir);
+    return true;
+  }
+
+  /**
+   * AIR STEP-UP (lead ruling, the landing band): an airborne, FALLING body moving into a face whose top is within
+   * MOVE.stepHeight above its feet STANDS on that top, keeping its horizontal speed — where it would otherwise start a
+   * wall slide (and, on a face shorter than the hang depth, slide to the ground with no way up). Only onto a standable
+   * top it fits on, out of any hazard, under the height budget's edge cap (as a ledge grab); never onto a trunk / ward top
+   * (noParkour), never from a ward face (solidWalls drops wards) or a thin stem (airParkour skips them), never off an
+   * un-standable top. Rising arrivals keep their rules.
+   */
+  private tryAirStepUp(n: Vec3, solid: Solid): boolean {
+    if (this.onTopExit() || noParkour(solid)) return false;
+    const top = this.faceTop(n);
+    const rise = top - this.pos.y;
+    if (rise <= EPS || rise > MOVE.stepHeight + EPS) return false;
+    // the aggregate HEIGHT BUDGET binds a step-up exactly as it binds a ledge grab (ledgeAhead's edgeCap): never onto a
+    // top above this airtime's edge cap — the step adds no height the budget would refuse a hand
+    if (top > this.kickBaseY + LOCAL.liftCap + STAND_HEIGHT + MOVE.ledgeReachUp + 0.05) return false;
+    const ph = this.ctx.physics;
+    const h = this.height;
+    // lifted in place, then carried in over the top by the least depth that stands (the footprint's standable share)
+    if (!ph.isFree(this.bounds(h, { x: this.pos.x, y: top + 1e-4, z: this.pos.z }))) return false;
+    for (const din of [0.05, 0.1, 0.15, 0.2, 0.3, 0.4]) {
+      const P = { x: this.pos.x - n.x * din, y: top, z: this.pos.z - n.z * din };
+      // (support on the footprint, as the motor stands a body: its leading edge over the top, not necessarily its centre)
+      const sup = this.supportUnder(P);
+      const g = ph.groundHeight(P.x - n.x * (BODY_R - 0.01), P.z - n.z * (BODY_R - 0.01), top + 0.01);
+      if (sup === null || Math.abs(sup - top) > 0.02 || Math.abs(g.y - top) > 0.02 || noParkour(g.solid)) continue;
+      if (!this.standable(P) || !ph.isFree(this.bounds(h, { ...P, y: top + 1e-4 })) || this.inHazard(this.bounds(h, P))) continue;
+      this.lastImpactY = Math.max(0, -this.vel.y);
+      this.pos = P;
+      this.vel.y = 0;
+      this.grounded = true;
+      this.groundSolid = g.solid;
+      this.steepN = null;
+      this.airTopY = this.pos.y;
+      this.touchedTop = false;
+      this.topDebt = 0;
+      this.clearSteep();
+      this.land();
+      this.setMode('ground');
+      return true;
+    }
+    return false;
+  }
+
+  /** AIR-STEP (D): from a wall slide, mantle a top at most LOCAL.slideMantleReach above the feet. */
+  private slideMantle(n: Vec3, k: Ctl): boolean {
+    const L = this.ledgeAhead(n, LOCAL.slideMantleReach - this.height, this.height);
+    if (!L || noParkour(L.solid)) return false;
+    const rise = L.top - this.pos.y;
+    if (rise <= EPS || rise > LOCAL.slideMantleReach + EPS) return false;
+    if (!this.tryMantle(L, k)) return false;
+    this.jumpPending = false;
     return true;
   }
 

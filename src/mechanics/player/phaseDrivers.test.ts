@@ -5,6 +5,7 @@
 // kit + two air steps) cross 0 of 30.
 import { describe, expect, it } from 'vitest';
 import { longJump, phaseKit, slotChain, wallRun } from './jumpkit';
+import { BODY_R } from './motor';
 import { slotSolids } from './slotReach';
 import { rig } from './testkit';
 import { level } from './wallReach';
@@ -15,7 +16,9 @@ const J = (s: number) => ({ ticks: 3, yaw: 0.1, seed: s });
 const FACE = { from: { x: 1, z: -2 }, to: { x: 1, z: G + 2 } };
 const START = { x: 1 - 3.5, y: 0, z: -0.5 - 6.06 };
 const CX = 1 - W / 2;
-const onFar = (q: { y: number; z: number } | null) => !!q && q.z >= G && Math.abs(q.y) < 0.1;
+// (on the far deck by the footprint, as the motor stands a body: since AIR-STEP a low arrival steps up with its leading
+//  edge on the deck — standable, ≥ 0.1 m of footprint over it)
+const onFar = (q: { y: number; z: number } | null) => !!q && q.z + BODY_R >= G + 0.1 && Math.abs(q.y) < 0.1;
 const gorge = () => level(slotSolids(W, G, 0), -30);
 
 describe('jumpkit Phase drivers: a 4.0 m slot over a 46 m pit, level decks', () => {
