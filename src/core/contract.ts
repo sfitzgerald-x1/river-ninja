@@ -361,6 +361,10 @@ export interface Checkpoint {
    *  4 m, alive, on the ground, not in a boss fight), a death or a page reload resumes the run here, with the timer still
    *  running and deaths counted. Plain checkpoints (absent / false) are hazard-return and debug anchors only. */
   shrine?: boolean;
+  /** Shrines only: extra boxes that also count as reaching it (the player's feet inside any box, alive, grounded, not in
+   *  a boss fight), besides the 4 m radius. For a shrine that cannot stand on the main route, e.g. the Fort shrine in the
+   *  barracks: its zones cover the gate passage and the breach mouth, so walking into the fort arms it. */
+  activateZones?: Box3[];
   /** Facing on resume (radians). Absent = toward the next point of the main path. */
   yaw?: number;
   /** Shown when it is reached and on resume, e.g. 'Hamlet shrine'. */
