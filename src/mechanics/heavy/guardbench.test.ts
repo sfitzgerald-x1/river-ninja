@@ -26,7 +26,7 @@ import { at, flatLevel, setupReal, spawn } from './testkit';
 
 const DT = FIXED_DT;
 const MEASURE = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE === '1';
-type Bot = 'masher' | 'trader' | 'decent' | 'skilled' | 'masher+berserk' | 'decent+berserk+fire' | 'punisher' | 'flanker' | 'flanker-skilled' | 'waiter' | 'walker';
+type Bot = 'masher' | 'trader' | 'decent' | 'skilled' | 'masher+berserk' | 'decent+berserk+fire' | 'punisher' | 'flanker' | 'flanker-skilled' | 'waiter' | 'walker' | 'flanker+berserk';
 const ALL: Bot[] = ['masher', 'trader', 'masher+berserk', 'punisher', 'flanker', 'flanker-skilled'];
 type Any = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -46,6 +46,8 @@ interface Result {
   heavyHp: number;
   breaks: Record<string, number>;
   hpAfterBerserk: number | null;
+  /** HP he lost in each Berserk window (5 s from the activation). */
+  berserkLoss: number[];
   berserks: number;
   fires: number;
 }
@@ -66,7 +68,7 @@ export function guardFight(kind: Bot, seed: number, maxT = 90): Result {
   const w = setupReal([spawn(301, c, bearing + Math.PI)], at(0, 0, 0), flatLevel(), bearing);
   const p = w.player as unknown as Player;
   const h = w.heavies[0] as HeavyActor;
-  const withB = kind === 'masher+berserk' || kind === 'decent+berserk+fire';
+  const withB = kind === 'masher+berserk' || kind === 'decent+berserk+fire' || kind === 'flanker+berserk';
   const withF = kind === 'decent+berserk+fire';
   const combat = (w.player as unknown as { combat?: { grantAbility?(id: string): void } }).combat;
   const kit = (w as unknown as Any).kit ?? null;
@@ -78,11 +80,14 @@ export function guardFight(kind: Bot, seed: number, maxT = 90): Result {
   let fires = 0;
   let berserkAt = -1;
   let hpAfterBerserk: number | null = null;
+  const berserkLoss: number[] = [];
+  const windows: { end: number; hp0: number }[] = [];
   w.sim.events.on('abilityUsed', (e) => {
     if (e.ownerId !== p.id) return;
     if (e.id === 'berserk') {
       berserks++;
       if (berserkAt < 0) berserkAt = w.sim.time;
+      windows.push({ end: w.sim.time + 5, hp0: h.hp() });
     }
     if (e.id === 'fire') fires++;
   });
@@ -90,8 +95,8 @@ export function guardFight(kind: Bot, seed: number, maxT = 90): Result {
   (h as unknown as { notice(c: unknown, a: unknown, r: string): void }).notice(w.ctx(), { ...p.pos }, 'group');
   const LEAD = Math.ceil(MOVE.dodgeIFrameStart / DT) + 1;
   const skDelay = kind === 'skilled' || kind === 'flanker-skilled' ? Math.floor(rng.next() * 4) * DT : 0;
-  const honest = kind === 'decent' || kind === 'trader' || kind === 'decent+berserk+fire' || kind === 'punisher' || kind === 'flanker';
-  const flanker = kind === 'flanker' || kind === 'flanker-skilled';
+  const honest = kind === 'decent' || kind === 'trader' || kind === 'decent+berserk+fire' || kind === 'punisher' || kind === 'flanker' || kind === 'flanker+berserk';
+  const flanker = kind === 'flanker' || kind === 'flanker-skilled' || kind === 'flanker+berserk';
   const tells: { t: number; kind: string; dur: number; miss: boolean; react: number; done: boolean }[] = [];
   w.sim.events.on('enemyTelegraph', (e) => {
     if (e.enemyId !== h.id) return;
@@ -131,6 +136,16 @@ export function guardFight(kind: Bot, seed: number, maxT = 90): Result {
   };
   const policy = (): InputState => {
     const i = basePolicy();
+    if (kind === 'flanker+berserk' && !i.pressed.dodge) {
+      // BERSERK FROM HIS FLANK OR BACK: pressed when it stands off his front (> 55°) within 2.5 m while he recovers or
+      // staggers — the reward for getting behind him
+      const b = abil('berserk');
+      const d = h.debug();
+      const dx = p.pos.x - h.pos.x;
+      const dz = p.pos.z - h.pos.z;
+      const off = Math.abs(Math.atan2(Math.sin(Math.atan2(dx, dz) - h.yaw), Math.cos(Math.atan2(dx, dz) - h.yaw))) * (180 / Math.PI);
+      if (b && b.unlocked && b.cooldown <= 0 && !b.active && off > 55 && Math.hypot(dx, dz) < 2.5 && (d.action === 'recover' || d.action === 'stagger')) i.pressed.ability1 = true;
+    }
     if (kind === 'decent+berserk+fire' && !i.pressed.dodge) {
       // abilities when ready (the Empress bench's policy): Berserk once his opening is noticed and he is close; Fire at
       // him whenever a charge is ready and no tell is being answered
@@ -360,11 +375,13 @@ export function guardFight(kind: Bot, seed: number, maxT = 90): Result {
     }
     prev = a;
     if (hpAfterBerserk === null && berserkAt >= 0 && w.sim.time >= berserkAt + 5 - 1e-9) hpAfterBerserk = h.hp();
+    while (windows.length && w.sim.time >= windows[0].end - 1e-9) berserkLoss.push(windows[0].hp0 - h.hp()), windows.shift();
   }
+  for (const wd of windows) berserkLoss.push(wd.hp0 - h.hp());
   if (hpAfterBerserk === null && berserkAt >= 0) hpAfterBerserk = h.hp();
   const shoves = w.events('enemyTelegraph', (e) => e.kind === 'slash' && e.enemyId === h.id).length;
   const starts = w.events('enemyTelegraph', (e) => e.enemyId === h.id).length;
-  return { won: !h.alive(), died: !p.alive(), t, pips, hisHits, dealt, poiseBreaks, buckles, shoves, heavyHp: h.hp(), hpAfterBerserk, berserks, fires, breaks, starts, still };
+  return { won: !h.alive(), died: !p.alive(), t, pips, hisHits, dealt, poiseBreaks, buckles, shoves, heavyHp: h.hp(), hpAfterBerserk, berserkLoss, berserks, fires, breaks, starts, still };
 }
 
 const med = (a: number[]) => {
@@ -402,7 +419,7 @@ describe.runIf(MEASURE)('HEAVY-GUARD bench (one heavy alone, real player + kit, 
           ` · his hits a fight ${JSON.stringify(per(sum(rs.map((r) => r.hisHits)), n))} · shove tells ${(rs.reduce((s, r) => s + r.shoves, 0) / n).toFixed(1)}` +
           ` · damage dealt a fight by side/state ${JSON.stringify(per(sum(rs.map((r) => r.dealt)), n))} · poise breaks ${(rs.reduce((s, r) => s + r.poiseBreaks, 0) / n).toFixed(2)}, buckles ${(rs.reduce((s, r) => s + r.buckles, 0) / n).toFixed(2)}` +
           ` · ripostes taken ${(rs.reduce((s, r) => s + (r.hisHits.shove ?? 0), 0) / n).toFixed(2)} · guard breaks by cause (a fight) ${JSON.stringify(per(sum(rs.map((r) => r.breaks)), n))}` +
-          ` · his HP after the first Berserk window (median) ${rs.some((r) => r.hpAfterBerserk !== null) ? med(rs.filter((r) => r.hpAfterBerserk !== null).map((r) => r.hpAfterBerserk as number)).toFixed(0) : '–'} · berserks ${(rs.reduce((s, r) => s + r.berserks, 0) / n).toFixed(1)}, fires ${(rs.reduce((s, r) => s + r.fires, 0) / n).toFixed(1)} a fight` +
+          ` · his HP after the first Berserk window (median) ${rs.some((r) => r.hpAfterBerserk !== null) ? med(rs.filter((r) => r.hpAfterBerserk !== null).map((r) => r.hpAfterBerserk as number)).toFixed(0) : '–'} · HP he lost per Berserk window (median of ${rs.flatMap((r) => r.berserkLoss).length}) ${rs.some((r) => r.berserkLoss.length) ? med(rs.flatMap((r) => r.berserkLoss)).toFixed(0) : '–'} · berserks ${(rs.reduce((s, r) => s + r.berserks, 0) / n).toFixed(1)}, fires ${(rs.reduce((s, r) => s + r.fires, 0) / n).toFixed(1)} a fight` +
           ` · his attack starts a minute ${((rs.reduce((s, r) => s + r.starts, 0) / rs.reduce((s, r) => s + r.t, 0)) * 60).toFixed(1)} · he stood idle ${((rs.reduce((s, r) => s + r.still, 0) / rs.reduce((s, r) => s + r.t, 0)) * 100).toFixed(0)} % of the fight`,
       );
       console.log(`GUARD${Number.isFinite(ALT) ? ` [recoverMul ${ALT}]` : ''} ${rows[rows.length - 1]}`);
