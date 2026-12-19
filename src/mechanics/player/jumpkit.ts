@@ -5,6 +5,10 @@
 //             double-jump LATE and air-dash LATE (≈ 0.6 s / 1.2 s after take-off: more airtime, not height), mantle a
 //             grabbed ledge; or a standing jump from the edge (run-up 0)
 //   highJump  a standing jump at a face for HEIGHT: held jump, double jump at the apex, ledge grab + mantle optional
+//   wallRun   one wall-run section: a ground (sprint / run) or jump entry along a face, then a kick / jump-off / a run
+//             onto the opposite face, optional double jump + air dash after (M-WALL: WALL_RUN_DESIGN)
+//   slotChain a SLOT CANYON: run face A, kick across, run face B, … exactly N exchanges, ride the last run out onto the
+//             far deck, optional double jump + dash after (WALL_RUN_DESIGN.required.slotGorge)
 // Both take an optional jitter (± ticks on every press, ± heading) and return where he ended and whether he stands.
 // Test helper (not game code): import from 'src/mechanics/player/jumpkit'.
 import type { Action } from '../../core/contract';
@@ -148,4 +152,285 @@ export function highJump(sim: Sim, p: Player, o: HighJumpOpts): JumpResult & { p
     if (p.pos.y < y0 - 40) break;
   }
   return { standing: p.motor.grounded && p.motor.mode === 'ground', landed: { ...p.pos }, mode: p.motor.mode, ticks: i, jumped: true, peak };
+}
+
+// ================================================================================================= wall run (M-WALL)
+/** Best-known exit timings (ticks after leaving the wall) measured by wallReach.ts: for the farthest reach the double
+ *  jump goes at the apex of the exit (or at once when the exit has no rise) and the air dash late. */
+export const WALL_EXIT_TIMING = { kick: { dj: 34, dash: 58 }, jumpOff: { dj: 6, dash: 42 } } as const;
+
+export interface WallRunOpts {
+  /** The runnable face on the ground plane: he runs from `from` toward `to` (the side he approaches from is the side he runs on). */
+  wall: { from: { x: number; z: number }; to: { x: number; z: number } };
+  /** 'sprint' / 'run': a ground entry (he runs into the face); 'jump': a sprint jump ≈ 1.2 m before it; 'onWall': he is
+   *  already running on it (a chained section). Default 'jump'. */
+  entry?: 'sprint' | 'run' | 'jump' | 'onWall';
+  /** 'kick': Space mid-run (a kick away), then steer at `target`; 'jumpOff': run off the face's end, then steer at
+   *  `target`; 'toWall': kick, steer at `target` (default: 45° across, forward) and run on the opposite face; 'none':
+   *  only the run. */
+  exit: 'kick' | 'jumpOff' | 'toWall' | 'none';
+  /** Where the exit heads (world x / z). Required except for 'none'. */
+  target?: { x: number; z: number };
+  /** Seconds into the run for a 'kick' / 'toWall' exit (default 0.45). */
+  kickAfter?: number;
+  /** Spend the double jump / the air dash after the exit (default true / true), at these ticks after leaving the wall
+   *  (default WALL_EXIT_TIMING). */
+  double?: boolean;
+  dash?: boolean;
+  djTick?: number;
+  dashTick?: number;
+  /** The aim point on the face for the approach, metres from `from` along it (default 2.5). */
+  aimAlong?: number;
+  jitter?: Jitter;
+  maxTicks?: number;
+}
+export interface WallRunResult {
+  /** A wall run started on the face. */
+  ran: boolean;
+  /** Metres run along the face (projected on from → to) and the feet's height change over the run. */
+  ranAlong: number;
+  runDy: number;
+  runTime: number;
+  /** 'toWall': a run started on the opposite face. */
+  onWall: boolean;
+  /** Grounded in ground mode at the end (a grab mantled counts). */
+  standing: boolean;
+  /** Where the feet ended. */
+  ended: Vec3;
+  /** The pose he left the (first) wall at (null: he never ran / never left). */
+  exitAt: Vec3 | null;
+  /** The first pose he stood on after leaving the wall (null: none — 'toWall' / 'none', or he never landed). */
+  firstGround: Vec3 | null;
+  /** He touched water (feet at or below a surface) after the run began. */
+  wet: boolean;
+  mode: string;
+  ticks: number;
+}
+
+/** Drive the real player through one wall-run section (see WallRunOpts). */
+export function wallRun(sim: Sim, p: Player, o: WallRunOpts): WallRunResult {
+  const J = jit(o.jitter);
+  const f = o.wall.from;
+  const t = o.wall.to;
+  const L = Math.hypot(t.x - f.x, t.z - f.z);
+  const u = { x: (t.x - f.x) / L, z: (t.z - f.z) / L };
+  let n = { x: -u.z, z: u.x };
+  if ((p.pos.x - f.x) * n.x + (p.pos.z - f.z) * n.z < 0) n = { x: -n.x, z: -n.z };
+  const along = (q: { x: number; z: number }) => (q.x - f.x) * u.x + (q.z - f.z) * u.z;
+  const off = (q: { x: number; z: number }) => (q.x - f.x) * n.x + (q.z - f.z) * n.z;
+  const entry = o.entry ?? 'jump';
+  const aim = { x: f.x + u.x * (o.aimAlong ?? 2.5), z: f.z + u.z * (o.aimAlong ?? 2.5) };
+  const runYaw = Math.atan2(u.x, u.z);
+  const approachYaw = (entry === 'onWall' ? runYaw : yawTo(p, aim)) + J.yaw;
+  const a = Math.abs(Math.asin(Math.max(-1, Math.min(1, Math.sin(approachYaw) * n.x + Math.cos(approachYaw) * n.z))));
+  const sprint = entry !== 'run';
+  const kickTick = Math.max(1, Math.round((o.kickAfter ?? 0.45) / DT) + J.tick());
+  const timing = o.exit === 'kick' || o.exit === 'toWall' ? WALL_EXIT_TIMING.kick : WALL_EXIT_TIMING.jumpOff;
+  const dj = o.double === false ? null : Math.max(1, (o.djTick ?? timing.dj) + J.tick());
+  const dash = o.dash === false ? null : Math.max(1, (o.dashTick ?? timing.dash) + J.tick());
+  const jumpAt = J.tick() * 0.05;
+  let jumped = entry === 'onWall';
+  let runStart = -1;
+  let runA0 = 0;
+  let runY0 = 0;
+  let ranAlong = 0;
+  let runDy = 0;
+  let runTime = 0;
+  let left = -1; // tick he left the (first) wall
+  let kicked = false;
+  let onWall = false;
+  let wet = false;
+  let firstGround: Vec3 | null = null;
+  let exitAt: Vec3 | null = null;
+  const y0 = p.pos.y;
+  let i = 0;
+  for (; i < (o.maxTicks ?? 600); i++) {
+    const m = p.motor;
+    const pressed: Action[] = [];
+    if (!jumped && entry === 'jump' && m.grounded && off(p.pos) <= 0.35 + 1.2 * Math.sin(a) + 0.2 + jumpAt) {
+      pressed.push('jump');
+      jumped = true;
+    }
+    if (runStart < 0 && m.mode === 'wallRun') {
+      runStart = i;
+      runA0 = along(p.pos);
+      runY0 = p.pos.y;
+    }
+    const running = runStart >= 0 && left < 0;
+    if (running && m.mode === 'wallRun' && (o.exit === 'kick' || o.exit === 'toWall') && !kicked && i - runStart >= kickTick) {
+      pressed.push('jump');
+      kicked = true;
+    }
+    if (running && m.mode !== 'wallRun') {
+      left = i;
+      exitAt = { ...p.pos };
+      ranAlong = along(p.pos) - runA0;
+      runDy = p.pos.y - runY0;
+      runTime = (i - runStart) * DT;
+    }
+    if (left >= 0 && o.exit !== 'toWall' && o.exit !== 'none') {
+      if (dj !== null && i === left + dj) pressed.push('jump');
+      if (dash !== null && i === left + dash) pressed.push('dodge');
+    }
+    // ('toWall' without a target: 45° across the slot, forward along the wall)
+    const across = Math.atan2(u.x - n.x, u.z - n.z);
+    const exitYaw = o.target ? yawTo(p, o.target) : across;
+    let yaw = running ? runYaw : left >= 0 && (o.target || o.exit === 'toWall') ? exitYaw : approachYaw;
+    if (running && kicked) yaw = exitYaw;
+    const rising = !m.grounded && p.vel.y > 0 && m.mode !== 'wallRun';
+    const down: Action[] = ['forward', ...(sprint ? (['sprint'] as Action[]) : []), ...(pressed.includes('jump') || (rising && runStart < 0) ? (['jump'] as Action[]) : []), ...(pressed.includes('dodge') ? (['dodge'] as Action[]) : [])];
+    sim.step(inp({ yaw, down, pressed }), DT);
+    if (runStart >= 0) {
+      const w = sim.physics.waterAt(p.pos.x, p.pos.z);
+      if (w && p.pos.y <= w.surfaceY) wet = true;
+    }
+    if (p.motor.mode === 'ledgeHang') sim.step(inp({ yaw, down: ['forward'], pressed: ['jump'] }), DT);
+    if (o.exit === 'none' && left >= 0) break;
+    if (o.exit === 'toWall' && kicked && left >= 0 && p.motor.mode === 'wallRun' && i > left + 2) {
+      onWall = true;
+      break;
+    }
+    if (left >= 0 && p.motor.grounded && p.motor.mode === 'ground') {
+      firstGround = { ...p.pos };
+      break;
+    }
+    if (runStart < 0 && jumped && p.motor.grounded && i > 20) break; // (never stuck: no run)
+    if (p.pos.y < y0 - 40) break;
+  }
+  if (runStart >= 0 && left < 0) {
+    ranAlong = along(p.pos) - runA0;
+    runDy = p.pos.y - runY0;
+    runTime = (i - runStart) * DT;
+  }
+  return { ran: runStart >= 0, ranAlong, runDy, runTime, onWall, standing: p.motor.grounded && p.motor.mode === 'ground', ended: { ...p.pos }, exitAt, firstGround, wet, mode: p.motor.mode, ticks: i };
+}
+
+// ============================================================================================ slotChain
+export interface SlotChainOpts {
+  /** The FIRST face on the ground plane: he runs from `from` toward `to` on the side he approaches from. */
+  wall: { from: { x: number; z: number }; to: { x: number; z: number } };
+  /** Exchanges (kicks across): runs = exchanges + 1. A further run (he touched a face again) is reported as extraRun. */
+  exchanges: number;
+  /** 'sprint': a ground entry (he sprints into the face at ≈ 30°); 'jump': a sprint jump ≈ 1.2 m before it. Default 'sprint'. */
+  entry?: 'sprint' | 'jump';
+  /** Seconds into each run before the kick across (default 0.95 — late in the 1.1 s run: the measured best; a ± 3–7 /
+   *  + 8 tick window still chains). */
+  kickAfter?: number;
+  /** Heading after a kick, radians off the run line toward the other face (default 30°). */
+  across?: number;
+  /** After the last run: the double jump / air dash this many ticks after leaving it (default none). */
+  djTick?: number;
+  dashTick?: number;
+  /** The aim point on the first face for the approach, metres from `from` along it (default 2.5). */
+  aimAlong?: number;
+  jitter?: Jitter;
+  maxTicks?: number;
+}
+export interface SlotChainResult {
+  /** Runs made (each: seconds on the wall, metres along it, feet at its start / highest). */
+  runs: { time: number; length: number; y0: number; yMax: number }[];
+  /** More runs than exchanges + 1 started (he touched a face after the last run). */
+  extraRun: boolean;
+  /** The first pose he stood on after the last run (null: none — he fell). */
+  firstGround: Vec3 | null;
+  standing: boolean;
+  ended: Vec3;
+  /** Highest feet above where he started. */
+  maxRise: number;
+  mode: string;
+  ticks: number;
+}
+/** Drive the real player through a slot canyon (see SlotChainOpts). He starts on the approach, facing roughly along it. */
+export function slotChain(sim: Sim, p: Player, o: SlotChainOpts): SlotChainResult {
+  const J = jit(o.jitter);
+  const f = o.wall.from;
+  const t = o.wall.to;
+  const L = Math.hypot(t.x - f.x, t.z - f.z);
+  const u = { x: (t.x - f.x) / L, z: (t.z - f.z) / L };
+  let n = { x: -u.z, z: u.x };
+  if ((p.pos.x - f.x) * n.x + (p.pos.z - f.z) * n.z < 0) n = { x: -n.x, z: -n.z }; // (n: from face A toward his side)
+  const off = (q: { x: number; z: number }) => (q.x - f.x) * n.x + (q.z - f.z) * n.z;
+  const along = (q: { x: number; z: number }) => (q.x - f.x) * u.x + (q.z - f.z) * u.z;
+  const aim = { x: f.x + u.x * (o.aimAlong ?? 2.5), z: f.z + u.z * (o.aimAlong ?? 2.5) };
+  const runYaw = Math.atan2(u.x, u.z);
+  const approachYaw = yawTo(p, aim) + J.yaw;
+  const a = Math.abs(Math.asin(Math.max(-1, Math.min(1, Math.sin(approachYaw) * n.x + Math.cos(approachYaw) * n.z))));
+  const entry = o.entry ?? 'sprint';
+  const across = (o.across ?? Math.PI / 6) + (o.jitter?.yaw ? J.yaw : 0);
+  const kickT = Array.from({ length: o.exchanges }, () => Math.max(1, Math.round((o.kickAfter ?? 0.95) / DT) + J.tick()));
+  const dj = o.djTick === undefined ? null : Math.max(1, o.djTick + J.tick());
+  const dash = o.dashTick === undefined ? null : Math.max(1, o.dashTick + J.tick());
+  const jumpAt = J.tick() * 0.05;
+  const y0 = p.pos.y;
+  const runs: SlotChainResult['runs'] = [];
+  let jumped = false;
+  let idx = -1;
+  let onRun = false;
+  let start = 0;
+  let a0 = 0;
+  let cur: SlotChainResult['runs'][number] | null = null;
+  let kicked = false;
+  let sideA = true; // the run in progress is on face A
+  let left = -1;
+  let extraRun = false;
+  let firstGround: Vec3 | null = null;
+  let maxY = p.pos.y;
+  let i = 0;
+  for (; i < (o.maxTicks ?? 900); i++) {
+    const m = p.motor;
+    const wall = m.mode === 'wallRun';
+    const pressed: Action[] = [];
+    if (!jumped && entry === 'jump' && m.grounded && off(p.pos) <= 0.35 + 1.2 * Math.sin(a) + 0.2 + jumpAt) {
+      pressed.push('jump');
+      jumped = true;
+    }
+    if (wall && !onRun) {
+      onRun = true;
+      idx++;
+      if (idx > o.exchanges) extraRun = true;
+      start = i;
+      a0 = along(p.pos);
+      sideA = off(p.pos) < 1.0; // (face A is at off 0; the opposite face is further out along n)
+      cur = { time: 0, length: 0, y0: p.pos.y, yMax: p.pos.y };
+      kicked = false;
+    }
+    if (onRun && cur) cur.yMax = Math.max(cur.yMax, p.pos.y);
+    if (onRun && wall && !kicked && idx < o.exchanges && i - start >= kickT[idx]) {
+      pressed.push('jump');
+      kicked = true;
+    }
+    if (onRun && !wall) {
+      onRun = false;
+      if (cur) {
+        cur.time = (i - start) * DT;
+        cur.length = along(p.pos) - a0;
+        runs.push(cur);
+        cur = null;
+      }
+      if (idx >= o.exchanges) left = i;
+    }
+    if (left >= 0) {
+      if (dj !== null && i === left + dj) pressed.push('jump');
+      if (dash !== null && i === left + dash) pressed.push('dodge');
+    }
+    let yaw: number;
+    if (idx < 0) yaw = approachYaw;
+    else if (onRun && !kicked) yaw = runYaw;
+    else if (idx < o.exchanges) {
+      // toward the other face: away from face A (+n) when he was on A, back toward it (−n) when on the opposite face
+      const s = sideA ? 1 : -1;
+      yaw = Math.atan2(u.x * Math.cos(across) + n.x * s * Math.sin(across), u.z * Math.cos(across) + n.z * s * Math.sin(across));
+    } else yaw = runYaw;
+    const rising = !m.grounded && p.vel.y > 0 && !wall && idx < 0;
+    const down: Action[] = ['forward', 'sprint', ...(pressed.includes('jump') || rising ? (['jump'] as Action[]) : []), ...(pressed.includes('dodge') ? (['dodge'] as Action[]) : [])];
+    sim.step(inp({ yaw, down, pressed }), DT);
+    if (p.motor.mode === 'ledgeHang') sim.step(inp({ yaw, down: ['forward'], pressed: ['jump'] }), DT);
+    maxY = Math.max(maxY, p.pos.y);
+    if (idx >= 0 && !onRun && p.motor.grounded && p.motor.mode === 'ground') {
+      firstGround = { ...p.pos };
+      break;
+    }
+    if (p.pos.y < y0 - 40) break;
+  }
+  return { runs, extraRun, firstGround, standing: p.motor.grounded && p.motor.mode === 'ground', ended: { ...p.pos }, maxRise: maxY - y0, mode: p.motor.mode, ticks: i };
 }

@@ -7,9 +7,11 @@ import { crescent, streak } from '../render/vfx/brush';
 import { PortalWarnings } from '../render/vfx/portals';
 import { CueQueue } from './cues';
 import { drawCues, pauseSheet } from './controls';
+import { usesTouchControls } from './touch/hints';
 import { Danger } from './danger';
 import { ABILITY_ORDER, BOSS_ORDER } from '../core/contract';
 import { RunInk, results } from './run';
+import { Rewards } from './rewards';
 import { dye } from './crest';
 
 type Ctx = CanvasRenderingContext2D;
@@ -99,9 +101,15 @@ function stealth(c: Ctx) {
   c.font = smallFace; c.textAlign = 'left'; c.fillText('Hidden', 20, 5); c.restore();
 }
 
-function bossBar(c: Ctx, width: number, height: number, boss: NonNullable<HudView['boss']>, phase: number, remaining: number) {
-  const span = Math.min(560, width * 0.65);
-  c.save(); c.translate(width / 2, height - 39);
+function bossBar(c: Ctx, width: number, height: number, boss: NonNullable<HudView['boss']>, phase: number, remaining: number, crack: number, touch: boolean) {
+  // On touch, fit both stages and their brush tails to the left of the lock/sneak cluster (touch.css).
+  const vmin = Math.min(width, height);
+  const right = touch && boss.stage ? width - 0.035 * vmin - 2.4 * clamp(0.135 * vmin, 48, 62) : width;
+  const span = Math.min(560, width * 0.65, right / 1.3);
+  const center = Math.min(width / 2, right - 0.65 * span);
+  // Fight phases can advance independently. Only the bar change announces the break.
+  if (boss.stage) remaining = boss.stage === 2 ? Math.max(0, 1.4 - crack) : 0;
+  c.save(); c.translate(center, height - 39);
   c.textAlign = 'center'; c.font = bossFace;
   c.strokeStyle = P.paper; c.lineWidth = 4; c.lineJoin = 'round';
   const pulse = Math.min(1, remaining * 4);
@@ -109,11 +117,14 @@ function bossBar(c: Ctx, width: number, height: number, boss: NonNullable<HudVie
   c.strokeText(boss.name, 0, -20, span); c.fillStyle = P.ink; c.fillText(boss.name, 0, -20, span);
   c.globalAlpha = 1;
   c.translate(-span / 2, 0);
-  c.fillStyle = P.ink; c.fillRect(0, -6, span, 13);
-  const filled = span * ratio(boss.hp, boss.maxHp);
-  c.fillStyle = P.goldDark; c.fillRect(0, -4, filled, 9);
   const pigment = boss.id ? dye[BOSS_ORDER.indexOf(boss.id)] : P.gold;
-  c.fillStyle = pigment; c.fillRect(0, -4, filled, 5);
+  if (boss.stage) stagedBars(c, span, boss.stage, ratio(boss.hp, boss.maxHp), pigment, crack);
+  else {
+    c.fillStyle = P.ink; c.fillRect(0, -6, span, 13);
+    const filled = span * ratio(boss.hp, boss.maxHp);
+    c.fillStyle = P.goldDark; c.fillRect(0, -4, filled, 9);
+    c.fillStyle = pigment; c.fillRect(0, -4, filled, 5);
+  }
   c.save(); c.translate(-span * 0.1, -6); streak(c, span * 1.25, 3, P.ink, 75);
   c.translate(0, 14); streak(c, span * 1.23, 2.4, P.ink, 47); c.restore();
   if (remaining > 0) {
@@ -125,7 +136,7 @@ function bossBar(c: Ctx, width: number, height: number, boss: NonNullable<HudVie
     const size = Math.min(1, span / 226); c.scale(size, size);
     c.save(); c.translate(-124, 1); streak(c, 235, 25, P.ink, 23); c.restore();
     c.fillStyle = pigment; c.strokeStyle = P.ink; c.lineWidth = 3;
-    const label = phase === 2 ? 'Phase II' : 'Phase III';
+    const label = boss.stage ? 'Armour Broken' : phase === 2 ? 'Phase II' : 'Phase III';
     c.strokeText(label, 0, 6); c.fillText(label, 0, 6); c.restore();
   }
   for (let i = 0; i <= 2; i++) {
@@ -136,7 +147,44 @@ function bossBar(c: Ctx, width: number, height: number, boss: NonNullable<HudVie
   c.restore();
 }
 
-function defeated(c: Ctx, width: number, height: number) {
+/** Gap between a two-stage boss's bars. */
+const STAGE_GAP = 14;
+/** Seconds the stage-1 bar takes to crack and the stage-2 bar to brush in, once the armour breaks. */
+export const CRACK_IN = 0.6, STAGE_IN = 0.75;
+/** Fixed fracture lines across the broken armour bar: [x0, y0, x1, y1] in 0..1 of its length / -1..1 of its height. */
+const FRACTURE: readonly (readonly [number, number, number, number])[] = [
+  [0.06, -1, 0.11, 0.2], [0.11, 0.2, 0.08, 1], [0.27, 1, 0.31, -0.3], [0.31, -0.3, 0.36, -1], [0.47, -1, 0.44, 0.4],
+  [0.44, 0.4, 0.5, 1], [0.63, 1, 0.66, -0.1], [0.66, -0.1, 0.62, -1], [0.79, -1, 0.83, 0.3], [0.83, 0.3, 0.8, 1], [0.93, 1, 0.96, -1],
+];
+/** The Shogun's two health bars: his armour (stage 1, lacquer and gold), then his cracked stage (vermilion). The first
+ *  drains; when it empties it cracks with an ink fracture and the second brushes in and takes over. */
+function stagedBars(c: Ctx, span: number, stage: 1 | 2, left: number, pigment: string, crack: number) {
+  const seg = (span - STAGE_GAP) / 2, x2 = seg + STAGE_GAP;
+  c.fillStyle = P.ink; c.fillRect(0, -6, seg, 13); c.fillRect(x2, -6, seg, 13);
+  if (stage === 1) {
+    c.fillStyle = P.goldDark; c.fillRect(0, -4, seg * left, 9);
+    c.fillStyle = pigment; c.fillRect(0, -4, seg * left, 5);
+    // The stage to come, full but held back.
+    c.save(); c.globalAlpha *= 0.32; c.fillStyle = P.enemyRedDark; c.fillRect(x2, -4, seg, 9); c.restore();
+    return;
+  }
+  // The broken armour: an empty bar split by pale fracture lines spreading from where it gave way (its left end).
+  const k = clamp(crack / CRACK_IN, 0, 1);
+  c.save(); c.strokeStyle = P.paper; c.lineWidth = 1.6; c.lineCap = 'round';
+  for (const [a, b, d, e] of FRACTURE) {
+    if (a > k * 1.05) continue;
+    c.beginPath(); c.moveTo(seg * a, b * 5.5); c.lineTo(seg * d, e * 5.5); c.stroke();
+  }
+  c.fillStyle = pigment; c.globalAlpha *= 0.7 * (1 - k * 0.5);
+  for (const [a, b] of FRACTURE) if (a <= k) c.fillRect(seg * a - 1, b * 4 - 1, 2, 2);
+  c.restore();
+  // The cracked stage brushes in, then drains.
+  const fill = seg * left * clamp((crack - CRACK_IN * 0.5) / STAGE_IN, 0, 1);
+  c.fillStyle = P.enemyRedDark; c.fillRect(x2, -4, fill, 9);
+  c.fillStyle = P.scarfRed; c.fillRect(x2, -4, fill, 5);
+}
+
+function defeated(c: Ctx, width: number, height: number, touch: boolean) {
   c.save(); c.globalAlpha = 0.85; c.fillStyle = P.paper; c.fillRect(0, 0, width, height);
   c.globalAlpha = 1; c.translate(width / 2, height / 2);
   const scale = Math.min(1, width / 440, height / 330); c.scale(scale, scale);
@@ -147,7 +195,7 @@ function defeated(c: Ctx, width: number, height: number) {
   c.fillText('Defeated', 0, 9);
   c.save(); c.translate(-172, 25); streak(c, 349, 6, P.scarfRed, 56); c.restore();
   c.font = '18px Georgia, serif';
-  c.fillText('Press to respawn', 0, 64);
+  if (!touch) c.fillText('Press to respawn', 0, 64);
   c.restore();
 }
 
@@ -176,7 +224,10 @@ export class InkHud implements Hud {
   private conceal = 0;
   private wash?: CanvasGradient;
   private danger = new Danger();
+  private stage: 1 | 2 | undefined;
+  private crack = Infinity;
   private run = new RunInk();
+  private rewards = new Rewards();
   private cues: CueQueue;
   constructor(storageKey?: string) { this.cues = new CueQueue(storageKey); }
   private off: (() => void)[] = [];
@@ -188,7 +239,7 @@ export class InkHud implements Hud {
   }
 
   attach(bus: EventBus<GameEvents>) {
-    this.dispose(); this.danger.clear(); this.run.clear();
+    this.dispose(); this.danger.clear(); this.run.clear(); this.rewards.clear();
     this.bossActor = -1; this.phaseTime = 0;
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.off = [
@@ -216,7 +267,7 @@ export class InkHud implements Hud {
       bus.on('runStart', () => {
         this.portals.clear(); this.lockTarget = null;
         this.bossActor = -1; this.phaseTime = 0;
-        this.run.clear(); this.danger.clear(); this.flash = this.pair = this.focus = this.conceal = 0;
+        this.run.clear(); this.rewards.clear(); this.danger.clear(); this.flash = this.pair = this.focus = this.conceal = 0;
       }),
       bus.on('runEnd', () => { this.portals.clear(); this.lockTarget = null; }),
       bus.on('playerDamaged', e => {
@@ -225,6 +276,11 @@ export class InkHud implements Hud {
         this.flash = this.pair ? 0 : 1;
       }),
       bus.on('lockOn', e => { this.lockTarget = e.targetId; this.focus = e.targetId === null ? 0 : 1; }),
+      bus.on('streak', e => this.rewards.streak(e)),
+      bus.on('streakEnd', () => this.rewards.end()),
+      bus.on('playerKill', e => this.rewards.kill(e)),
+      bus.on('heal', e => this.rewards.heal(e, this.view)),
+      bus.on('inkSpill', e => this.run.spill(e)),
       bus.on('playerRespawn', () => {
         this.portals.clear(); this.lockTarget = null;
         this.flash = this.pair = this.focus = this.conceal = 0;
@@ -233,6 +289,8 @@ export class InkHud implements Hud {
   }
 
   update(dt: number, hud: HudView) {
+    // The game disposes touch controls before drawing results. Keep the last live input mode there.
+    if (!hud.run || hud.run.state === 'running' || !this.view) this.run.touch = usesTouchControls(hud);
     this.view = hud;
     this.ended = hud.run && hud.run.state !== 'running' ? this.ended + dt : 0;
     this.conceal += (Number(hud.hidden) - this.conceal) * (1 - Math.exp(-dt * 8));
@@ -242,18 +300,25 @@ export class InkHud implements Hud {
     if (!hud.paused) {
       this.run.update(dt); this.phaseTime = Math.max(0, this.phaseTime - dt);
     }
+    // A two-stage boss's armour breaking: the bars crack and change over from that moment.
+    const stage = hud.boss?.stage;
+    if (stage === 2 && this.stage !== 2) this.crack = 0;
+    else if (stage === 2) this.crack += Math.max(0, dt);
+    else this.crack = Infinity;
+    this.stage = stage;
     this.danger.update(dt, hud);
+    this.rewards.update(dt, hud);
     this.cues.update(dt, hud);
   }
 
   draw(c: Ctx, width: number, height: number, time: number, project: ScreenProjector) {
     const v = this.view;
     if (!v) return;
-    if (v.run && v.run.state !== 'running') return results(c, width, height, v.run, this.ended);
+    if (v.run && v.run.state !== 'running') return results(c, width, height, v.run, this.ended, v.streak?.best, this.run.touch);
     // In a run, death plays out in the world (the game's death beat) before runEnd; the
     // respawn sheet is only for builds without a run.
-    if (v.dead && !v.run) return defeated(c, width, height);
-    if (v.paused) return pauseSheet(c, width, height, this.cues.resetShown, v.abilities);
+    if (v.dead && !v.run) return defeated(c, width, height, this.run.touch);
+    if (v.paused) return pauseSheet(c, width, height, this.cues.resetShown, v.abilities, this.run.touch);
     c.save();
     this.danger.draw(c, width, height);
     if (this.conceal > 0.01) {
@@ -276,6 +341,8 @@ export class InkHud implements Hud {
     streak(c, 299, 54, P.paper, 64); c.restore();
     emblem(c, v.charge);
     vitality(c, ratio(v.hp, v.maxHp), this.flash, this.pair);
+    // A heal: its whole pips brushed in, in the bar's own transform.
+    c.save(); c.translate(53, 15); c.transform(1, -0.017, -0.31, 1, 0, 0); this.rewards.drawHeal(c, ratio(v.hp, v.maxHp) * 5); c.restore();
     c.fillStyle = P.ink;
     const step = Math.min(21, 118 / Math.max(1, v.shurikenMax));
     for (let i = 0; i < v.shurikenMax; i++) {
@@ -285,7 +352,8 @@ export class InkHud implements Hud {
     c.globalAlpha = 1;
     if (v.hidden) stealth(c);
     c.restore();
-    this.run.draw(c, width, height, scale, v.run?.time, v.run?.kills, v.abilities, v.hidden, v.run?.deaths);
+    this.run.draw(c, width, height, scale, v.run?.time, v.run?.kills, v.abilities, v.hidden, v.run?.deaths, v.fireCharge);
+    this.rewards.draw(c, width, Math.min(scale, (width - 34) / 362));
     if (v.lockOn && (this.lockTarget === null || !this.portals.multiple(this.lockTarget))) {
       const p = project(v.lockOn);
       if (p.visible) {
@@ -321,8 +389,9 @@ export class InkHud implements Hud {
         fireMark(c, p.x, p.y, clamp((time - this.fireSince) / 0.18, 0, 1), height);
       }
     } else this.fireSince = -1;
-    if (v.boss) bossBar(c, width, height, v.boss, this.phase, this.phaseTime);
-    drawCues(c, width, height, this.cues, v);
+    if (v.boss) bossBar(c, width, height, v.boss, this.phase, this.phaseTime, this.crack, v.mouseLocked === undefined);
+    // Touch has its own contextual prompts. Desktop lessons can still be queued (or inferred from abilities).
+    if (!this.run.touch) drawCues(c, width, height, this.cues, v);
     c.restore();
   }
 }

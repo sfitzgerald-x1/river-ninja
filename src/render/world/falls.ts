@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { nibTargets, withNib } from '../ink/nib';
 import type { Fall, River } from '../../core/contract';
 
 // The approach and pool are capped at their own radii, not the sheet's.
@@ -25,7 +26,8 @@ export function capContact(r:River,upper:boolean,span:number,u:number,fall?:Fall
   // Land farther inside a round receiving cap: the back arc runs through
   // the cliff toe, leaving a triangular dry hole in the middle of the fall.
   const along=atFoot ? 0 : Math.sqrt(Math.max(0,safe**2-cross**2))*(upper?.95:.56);
-  return {x:a.x+(dx*along-dz*cross)/len,z:a.y+(dz*along+dx*cross)/len,y:r.surfaceY[i],width};
+  return {x:a.x+(dx*along-dz*cross)/len,z:a.y+(dz*along+dx*cross)/len,y:r.surfaceY[i],width,
+    tangentX:dx/len,tangentZ:dz/len,radius:safe,along};
 }
 
 // Use the same world-space ink as the upper reach across its round cap.
@@ -52,7 +54,10 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
   const spans=44;
   for(let i=0;i<=spans;i++) {
     const u=2*i/spans-1, cross=u*w;
-    const reach=.23+.17*Math.sin(u*19)+.084*Math.sin(u*32);
+    // A raised end of the roll exposes a straight wall above the still
+    // surface. Let its outer filaments meet the pond almost flush.
+    const bank=1-T.MathUtils.smoothstep(Math.abs(u),.63,1);
+    const lift=.001+bank*(.078+.032*Math.sin(u*19)+.018*Math.sin(u*32));
     const x=lip.x-dir.z*cross, z=lip.z+dir.x*cross;
     const top=upper ? capContact(upper,true,w,u) : {x:lip.x-dir.z*cross,z:lip.z+dir.x*cross,y:lip.y};
     const base=lower ? capContact(lower,false,w,u,f) : {x:foot.x-dir.z*cross,z:foot.z+dir.x*cross,y:foot.y};
@@ -62,7 +67,7 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
       // just the last edge so the pool hides the join.
       points.push(top.x,top.y,top.z);coords.push(u,0);
       for(let j=0;j<stride-1;j++) {
-        const t=j/(stride-2), crest=top.y+.06;
+        const t=j/(stride-2), crest=top.y+lift;
         points.push(T.MathUtils.lerp(lip.x-dir.z*cross,base.x,t),
           T.MathUtils.lerp(crest,base.y,t*t)-(t===1?.34:0),T.MathUtils.lerp(lip.z+dir.x*cross,base.z,t));
         coords.push(u,.035+.965*t*t);
@@ -72,7 +77,7 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
       // Short drops keep their plumb final strands inside the pool.
       // Never project the foot's tangent back onto the rim: on turning
       // reaches that folds a triangular flap of water over the dry bank.
-      points.push(top.x,top.y,top.z, T.MathUtils.lerp(top.x,x,.87),top.y+.035+reach*.22,T.MathUtils.lerp(top.z,z,.87),
+      points.push(top.x,top.y,top.z, T.MathUtils.lerp(top.x,x,.87),top.y+lift,T.MathUtils.lerp(top.z,z,.87),
         base.x,top.y-cut,base.z, base.x,base.y-.34,base.z);
       coords.push(u,0,u,.035,u,.09,u,1);
     }
@@ -86,7 +91,7 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
   g.setAttribute('uv',new T.Float32BufferAttribute(coords,2));
   g.setIndex(indices);
   const uniforms={...T.UniformsUtils.clone(T.UniformsLib.fog),field:{value:field},time:{value:0},
-    lip:{value:new T.Vector4(lip.x,lip.z,dir.x,dir.z)}};
+    poolY:{value:lower?.surfaceY[0]??foot.y},lip:{value:new T.Vector4(lip.x,lip.z,dir.x,dir.z)}};
   const curtain=new T.Mesh(g,new T.ShaderMaterial({
     uniforms,side:T.DoubleSide,fog:true,
     vertexShader:`#include <fog_pars_vertex>
@@ -104,29 +109,38 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
       uniform float time;
       uniform sampler2D field;
       uniform vec4 lip;
+      uniform bool inkPass;
+      uniform float poolY;
       ${crestWash}
       void main(){
         float x=flow.x,h=flow.y;
         float run=flow.z+time*8.;
         vec3 bristle=texture2D(field,vec2(run*.043,x*1.87)).rgb;
         float comb=texture2D(field,vec2(x*.67,.036*h+.015*bristle.r)).r;
-        float edge=smoothstep(.54,1.,abs(x));
-        float jet=comb+.37*bristle.r+.29*bristle.b-.36*edge;
-        if(jet<.35 && h>.065) discard;
-        float white=smoothstep(.37,1.13,jet+.085*sin(x*37.+bristle.r*2.));
-        float froth=smoothstep(.76,1.,h+.17*bristle.r)+1.-smoothstep(.01,.14,h);
-        vec3 color=mix(vec3(.079,.17,.24),vec3(.75,.89,.91),white);
-        color=mix(color,vec3(.99,.99,.94),clamp(.24*bristle.b+froth*(.4+bristle.g),0.,1.));
+        // Broad hanging washes, with finer, faster white threads inside
+        // them. Break the side margins into jets without perforating the lip.
+        float edge=smoothstep(.55,1.,abs(x));
+        float veil=smoothstep(.03,.18,h);
+        float strand=sin(24.*x+.55*sin(x*15.+flow.z*.42))+.52*sin(49.*x+1.7);
+        float jet=comb+.37*bristle.r+.29*bristle.b+.113*strand;
+        if(jet<.33+.62*edge*veil && abs(x)>.69 && h>.055) discard;
+        float white=smoothstep(.4,1.19,jet-.21*edge);
+        float froth=smoothstep(.69,1.,h+.15*(bristle.r-.5)+.06*strand)+1.-smoothstep(.01,.14,h);
+        vec3 color=mix(vec3(.079,.17,.24),vec3(.77,.9,.9),white);
+        color=mix(color,vec3(.99,.99,.94),clamp(.17*bristle.b+froth*(.32+.67*bristle.g),0.,1.));
         // Use a cool, broken wash along the upstream turn instead of a
         // white horizontal shelf. The final stroke lifts at the crest.
         vec3 crest=texture2D(field,vec2(h*3.6-time*.31,x*.78)).rgb;
         vec3 blue=crestWash(world,lip,time,field);
-        color=mix(blue,color,smoothstep(.018,.097,h+.042*(crest.g-.51)));
-        gl_FragColor=vec4(color,1.);
+        color=mix(blue,color,smoothstep(.035,.11,h+.04*(crest.g-.51)*smoothstep(.035,.065,h)));
+        // Match the receiving waterline even on short or offset drops.
+        float nib=.21*veil*(1.-smoothstep(.76,.98,h))*smoothstep(.28,.72,flow.z-poolY);
+        gl_FragColor=vec4(color,inkPass?nib:1.);
         #include <fog_fragment>
         #include <colorspace_fragment>
       }`,
   }));
+  withNib(curtain.material);
   curtain.name='waterfall-ribbon';
   // A handful of soft ink blooms lift and dissolve into paper. No CPU
   // particles or per-frame geometry edits. Expand the cull bound for drift.
@@ -152,7 +166,7 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
         float t=fract(time*.64+puff.z);
         cloud=vec3(puff.xy,t);
         vec4 mvPosition=modelViewMatrix*vec4(position,1.);
-        mvPosition.xy+=vec2(.63*t*sin(91.*puff.z),.12+t*1.9)+puff.xy*vec2(1.36,1.)*(.62+t);
+        mvPosition.xy+=vec2(.84*t*sin(91.*puff.z),.06+t*1.53)+puff.xy*vec2(1.59,1.18)*(.73+t);
         gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
       }`,
@@ -163,11 +177,20 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[]) {
         float t=cloud.z;
         float dab=texture2D(field,.35*cloud.xy+t*.52).g;
         float a=(1.-smoothstep(.09,.96,length(cloud.xy)+.49*(dab-.5)))*sin(3.14159*t);
-        gl_FragColor=vec4(.87,.93,.94,a*.45);
+        gl_FragColor=vec4(.87,.93,.94,a*.61);
         #include <fog_fragment>
         #include <colorspace_fragment>
       }`,
   }));
+  // Spray must blend its colour without painting opacity back into the
+  // lifted nib. Keep normal alpha for canvas and chase foreground replay.
+  mist.material.blendSrcAlpha=T.ZeroFactor;
+  mist.material.blendDstAlpha=T.OneFactor;
+  mist.onBeforeRender=renderer=>{
+    const target=renderer.getRenderTarget();
+    mist.material.blending=target && nibTargets.has(target) ? T.CustomBlending : T.NormalBlending;
+  };
+  mist.onAfterRender=()=>{mist.material.blending=T.NormalBlending;};
   mist.name='waterfall-spray';
   return [curtain,mist];
 }

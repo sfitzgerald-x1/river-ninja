@@ -624,12 +624,14 @@ function frame(now: number) {
   if (study === 'kick') target.y = 1.06 + views[0].pos.y * 0.92;
   if (study === 'strokes') target.y = 1.23 + views[0].pos.y * 0.65;
   const exhibit = study === 'ascent';
-  if (exhibit) target.y = 0.49 * studyHeight[role] + views[0].pos.y;
+  // Frame the overhead cut without zooming in and out between patterns.
+  const fireStudy = exhibit && role === 3 && !turn;
+  if (exhibit) target.y = (fireStudy ? 0.63 : 0.49) * studyHeight[role] + views[0].pos.y;
   camera.fov = 33;
   camera.updateProjectionMatrix();
   const distance =
     (exhibit
-      ? studyHeight[role] * 2.92
+      ? studyHeight[role] * (fireStudy ? 3.67 : 2.92)
       : running
         ? 5.97
         : selected
@@ -715,13 +717,15 @@ function frame(now: number) {
               ? 'Phase · blink'
               : v.exposed
                 ? 'Exposed'
-                : v.anim === 'levitate'
-                  ? 'Ink Fire · charge'
-                  : v.anim === 'cast'
-                    ? 'Ink Fire · release'
-                    : v.telegraph
-                      ? `Windup · ${display(v.telegraph)}`
-                      : display(v.anim)
+                : v.castPattern
+                  ? `Ink Fire · ${v.castPattern} · ${v.castPhase}`
+                  : v.anim === 'levitate'
+                    ? 'Ink Fire · charge'
+                    : v.anim === 'cast'
+                      ? 'Ink Fire · release'
+                      : v.telegraph
+                        ? `Windup · ${display(v.telegraph)}`
+                        : display(v.anim)
       : study === 'spawn'
         ? 'Ink entry'
         : study === 'heavy' && v.telegraph

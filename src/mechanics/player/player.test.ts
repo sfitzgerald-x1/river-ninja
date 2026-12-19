@@ -13,6 +13,7 @@ import { FREE, isPlayerActor, ROOTED, type MotorDirective, type PlayerCombatModu
 import { TrainingDummy } from '../shared/testing/stubs';
 import { MOVE, PLAYER, REACH, STEALTH } from '../shared/tuning';
 import { createPlayer } from './index';
+import { HEALTH_RULES } from './player';
 import { rig as moveRig, onTop } from './testkit';
 
 const AT = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
@@ -231,12 +232,13 @@ describe('receiveHit flow + health', () => {
     expect(r.p.motor.mode).toBe('ground');
   });
 
-  it('regenerates one pip per regenInterval after regenDelay without damage', () => {
+  it('regenerates one pip per regenInterval after regenDelay without damage (HEALTH: the REWARD numbers)', () => {
     const r = setup();
     r.slash();
-    r.run(Math.ceil(PLAYER.regenDelay / FIXED_DT) - 5);
+    (r.d as unknown as { aware: string }).aware = 'unaware'; // (HEALTH: an alert dummy is an engaged hostile — no regen)
+    r.run(Math.ceil((HEALTH_RULES.regenDelay + HEALTH_RULES.regenInterval) / FIXED_DT) - 5);
     expect(r.p.hp()).toBe(PLAYER.maxHp - 1);
-    r.run(Math.ceil(PLAYER.regenInterval / FIXED_DT) + 10);
+    r.run(10);
     expect(r.p.hp()).toBe(PLAYER.maxHp);
   });
 

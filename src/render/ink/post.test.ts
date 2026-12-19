@@ -1,11 +1,26 @@
 import * as T from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { InkPost } from './post';
+import { withNib } from './nib';
 import { Sight } from './sight';
 
 vi.mock('./brush', () => ({ paperGrain: () => ({ width: 1, height: 1 }) }));
 
 describe('InkPost targets', () => {
+  it('only encodes outline pressure while drawing into the pigment target',()=>{
+    const post=new InkPost(), scene=new T.Scene(), camera=new T.PerspectiveCamera();
+    const material=withNib(new T.ShaderMaterial()), mesh=new T.Mesh(new T.PlaneGeometry(),material);
+    const other=new T.WebGLRenderTarget(8,8);
+    let target:T.WebGLRenderTarget|null=null;
+    const renderer={getRenderTarget:()=>target} as T.WebGLRenderer;
+    for(const t of [null,post['target'],null,post['target'],other,post['ghost'],post['foreground']]) {
+      target=t;
+      material.onBeforeRender(renderer,scene,camera,mesh.geometry,mesh,null!);
+      expect(material.uniforms.inkPass.value).toBe(t===post['target']);
+    }
+    mesh.geometry.dispose();material.dispose();other.dispose();post.dispose();
+  });
+
   it('restores the caller after failures and only upscales the final image at high DPR', () => {
     const post = new InkPost(), scene = new T.Scene(), camera = new T.PerspectiveCamera();
     const previous = new T.WebGLRenderTarget(3840, 2160);

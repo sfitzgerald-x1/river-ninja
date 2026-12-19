@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { Occluder } from '../ink/sight';
 import type { Decor, Fall, Solid, Zone } from '../../core/contract';
-import { Rng, type Box3 } from '../../core/math';
+import { boxesOverlap, Rng, type Box3 } from '../../core/math';
 import { boulder, cutRock, fracturedRock, roadRock, roundBoulder, steppingStone } from './boulder';
 import { markRim } from './architecture';
 import { boards, TollKit } from './toll';
@@ -72,6 +72,17 @@ export const naturalRock=(s:Solid)=>s.material==='rock' && s.shape==='cylinder' 
  * Never move the physical boxes, the wall plane or a slot's highest lip. */
 export function rockJoints(walls:readonly Solid[]) {
   const fit=new Map<Solid,Solid>();
+  // A court pier can also meet a perpendicular return on a different
+  // grade. Keep its authored foot unless it would share a bottom face;
+  // sink only those flush joints (including legacy walls) below the sill.
+  const courts=walls.filter(s=>s.tag==='temple-wall'||s.tag==='shrine-wall');
+  for(const post of walls) if(post.tag==='wall-post' && post.material==='stone') {
+    const {min,max}=post.box;
+    const sills=courts.filter(w=>boxesOverlap(post.box,w.box));
+    let y=min.y;
+    while(sills.some(w=>Math.abs(w.box.min.y-y)<.006)) y-=.018;
+    if(y<min.y) fit.set(post,{...post,box:{min:{...min,y},max}});
+  }
   const cuts=walls.filter(cutWall);
   for(const s of cuts) {
     const {min,max}=s.box;
@@ -241,7 +252,7 @@ export class Forms extends TollKit {
     }
   }
 
-  private dwelling(y: number, w: number, h: number, d: number) {
+  private dwelling(y: number, w: number, h: number, d: number, railDepth=.18) {
     this.box(ivory, 0, y + h / 2, 0, w, h, d);
     const yaw = this.yaw;
     // Recessed paper screens with ink rails; the shorter ends have a split
@@ -267,7 +278,7 @@ export class Forms extends TollKit {
           this.add(stone, ivory, cx, top - .306 * storey, z + .083, .28, .28, .026);
         }
       }
-      if (h > 5) for (const f of [.18, .45, .49]) this.box(ink, 0, y + h * f, z, span-.08, .19, .18);
+      if (h > 5) for (const f of [.18, .45, .49]) this.box(ink, 0, y + h * f, z, span-.08, .19, railDepth);
     }
     this.yaw = yaw;
   }
@@ -338,8 +349,9 @@ export class Forms extends TollKit {
     // The camp has thinner plank ends with 16 mm recessed backing.
     const reveal = pier ? .03 : s.tag==='wall-post' ? .022 : 0;
     const lift = s.tag==='wall-post' ? .018 : 0;
-    const w=b.x-a.x+2*reveal, d=b.z-a.z+2*reveal, h=b.y-a.y+2*lift;
-    this.origin.set((a.x+b.x)/2,a.y-lift,(a.z+b.z)/2); this.scale = 1; this.yaw = 0;
+    const foot=s.material==='stone' ? 0 : lift; // stone foot fitted in rockJoints
+    const w=b.x-a.x+2*reveal, d=b.z-a.z+2*reveal, h=b.y-a.y+lift+foot;
+    this.origin.set((a.x+b.x)/2,a.y-foot,(a.z+b.z)/2); this.scale = 1; this.yaw = 0;
     // Draw the complete lantern from the shaft. The rim and cap only
     // supply the two landing heights of the same carved stone.
     if((s.tag==='toro-eave'||s.tag==='toro-cap') && s.shape==='cylinder') return;
@@ -385,6 +397,9 @@ export class Forms extends TollKit {
       } else this.stem(0, 0, w / 2, d / 2, h, false, r.int(0, 255));
       return; // No projecting cliff grips on narrow trunks.
     } else if (s.material === 'roof') this.landing(0, w, h, d, s.tag!=='village-roof');
+    // The shrine's end piers stand 6 cm proud plus 3 cm of stone relief.
+    // Recess the black rails behind that face instead of drawing 9 cm of trim.
+    else if (s.tag === 'shrine-wall') this.dwelling(0, w, h, d, .12);
     else if (s.material === 'plaster' || s.tag === 'house') this.dwelling(0, w, h, d);
     else if (s.material==='rock' && s.shape!=='cylinder' && (s.tag==='runnable' || s.tag==='grab')) {
       if(cutWall(s)) {
@@ -432,7 +447,10 @@ export class Forms extends TollKit {
         }
       }
       // A continuous head stone stands proud of the wall's 8 cm drip edge.
-      this.capBox(tile, 0, h - cap / 2, 0, width + (pier ? .13 : 2*end.cap), cap, depth + (pier ? .13 : 2*broad.cap));
+      // The narrow stone strips flanking the vine abut the cliff block.
+      // End their coping flush so its rim doesn't overlap the block's rim.
+      const flushEnd=s.tag==='cliff' && depth<.2;
+      this.capBox(tile, 0, h - cap / 2, 0, width + (flushEnd ? 0 : pier ? .13 : 2*end.cap), cap, depth + (pier ? .13 : 2*broad.cap));
       this.box(ink, 0, h - cap, 0, width + (pier ? .14 : 2*end.trim), 2*halfTrim, depth + (pier ? .14 : 2*broad.trim));
       if (cap > .1) for (let x = -width / 2; x < width / 2; x += .32) this.box('#647080', x, h, 0, .1, .085, depth + .15);
     } else {
@@ -472,7 +490,8 @@ export class Forms extends TollKit {
         if (alongX) this.yaw = Math.PI / 2;
         const len = alongX?w:d, wide = alongX?d:w;
         const planks = Math.ceil(len / .32), spacing = len / planks;
-        for (let i = 0; i < planks; i++) this.box(r.pick(planking), 0, h, (i + .5) * spacing - len / 2, wide + r.range(.03, .15), .06, spacing * .93);
+        // Keep the random ends at least 1 cm inside the 7 cm edge strip.
+        for (let i = 0; i < planks; i++) this.box(r.pick(planking), 0, h, (i + .5) * spacing - len / 2, wide + r.range(.03, .12), .06, spacing * .93);
         for (const side of [-1, 1]) this.box(ink, side * wide / 2, h - .08, 0, .14, .15, len-.024);
       } else {
         const inset=Math.min(.024,h*.2);
@@ -820,15 +839,15 @@ export class Forms extends TollKit {
 
   /** The bole owns the raised flare inside the collider. Continue it as
    * tapered strokes of ground paint, not raised wood under a boot. */
-  roots(x:number,z:number,radius:number,seed:number,ground:Heightfield) {
+  roots(x:number,z:number,radius:number,seed:number,ground:Heightfield,spread=1) {
     const rng=new Rng(seed);
     for(let i=0;i<6;i++) {
-      const a=i*2.4+rng.range(-.24,.24), length=rng.range(1.31,2.53)*radius;
+      const a=i*2.4+rng.range(-.24,.24), length=rng.range(1.31,2.53)*radius*spread;
       for(let j=0;j<=5;j++) {
         const t=j/5, angle=a+.21*Math.sin(5*t+i), u=Math.cos(angle), v=Math.sin(angle);
         const k=this.points.length/3, dist=radius*.74+t*length;
         for(let side=-1;side<=1;side++) {
-          const w=side*radius*.42*(1-.91*t), px=x+u*dist-v*w,pz=z+v*dist+u*w;
+          const w=side*radius*.56*(1-.91*t), px=x+u*dist-v*w,pz=z+v*dist+u*w;
           const lift=side ? -.001 : .005*(1-t)-.0005*t;
           this.points.push(px,ground.height(px,pz)+lift,pz);
           this.colors.push(side?5:16,side?4:10,side?4:8,3);
@@ -842,38 +861,10 @@ export class Forms extends TollKit {
     }
   }
 
-  /** Twisting ribs wrap the physical bole rather than substituting a bent
-   * collider. Extend the flare past it only in the top 10 cm of soil. */
+  /** The old ribs wrapped a straight cylinder and would float beside a
+   * leaning trunk. The flared bole now owns all raised wood here too. */
   cherry(d: Decor, radius: number, ground: Heightfield, glade=false) {
-    const r=new Rng(d.seed), g=new Strokes(true,r);
-    const {x,y,z}=d.pos;
-    this.origin.copy(d.pos); this.scale=1; this.yaw=0;
-    for(let i=0;i<10;i++) {
-      const a=d.yaw+i*2.4, h=r.range(2.8,5.3)*d.scale*.53;
-      let previous=new T.Vector3();
-      for(let j=0;j<=17;j++) {
-        const t=j/17, angle=a+.71*t+.21*Math.sin(t*6+a);
-        const width=radius*(.136+.048*Math.sin(t*8+a))*(1-.55*t);
-        const reach=radius-width+.025*Math.sin(a+12*t);
-        const p=new T.Vector3(reach*Math.cos(angle),h*t,reach*Math.sin(angle));
-        if(j) g.stem(previous,p,width*1.09,width,'#362c2c',7);
-        previous=p;
-      }
-      const root=(glade?r.range(3.6,6.1):r.range(1.6,3.4))*radius;
-      for(let j=0;j<=12;j++) {
-        const t=j/12, angle=a+(glade ? .17*Math.sin(t*8+a) : .12*Math.sin(t*4.5));
-        const distance=radius*.66+root*t;
-        const dx=distance*Math.cos(angle), dz=distance*Math.sin(angle);
-        const dy=ground.height(x+dx,z+dz)-y;
-        const lift=glade ? -.06+.037*t-.05*t**5+.022*Math.sin(14*t+a) : -.05-.05*t;
-        const p=new T.Vector3(dx,dy+lift,dz);
-        if(j) g.stem(previous,p,.155*(1-t)+.023,.153*(1-t)+.01,'#392a26',7);
-        previous=p;
-      }
-    }
-    const gnarls=g.finish();
-    this.add(gnarls,'#392e2d',0,0,0,1,1,1);
-    gnarls.dispose();
+    this.roots(d.pos.x,d.pos.z,radius,d.seed,ground,glade ? 2.5 : 1.35);
   }
 
   decor(d: Decor, ground?: Heightfield, posts: readonly Solid[] = [], toll=false) {

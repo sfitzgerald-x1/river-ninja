@@ -16,6 +16,7 @@ import { SwingGate } from '../../render/world/gate';
 import { isPortalPost } from '../../render/world/portal';
 import { WalkingPaths } from '../../render/world/paths';
 import { journeyStudy } from './journey';
+import { stemSurface } from './stemSurface';
 
 export function surfaces(level,winter) {
   const pieces=[], ground=new Heightfield(level.terrain),mat=new T.ShaderMaterial();
@@ -86,7 +87,7 @@ export function surfaces(level,winter) {
   const near=batches.meshes.filter(m=>m.name.endsWith('-near'));
   for(const [i,s] of stems.entries()) {
     const g=near[slots.indexOf(s.batch)].geometry;
-    add(`${s.collidable?'trunk':'stem'}#${i}`,g.clone().applyMatrix4(s.transform));
+    add(`${s.collidable?'trunk':'stem'}#${i}`,stemSurface(g,s));
   }
   // The fixed ascent doesn't stamp houses. Include both seasonal village
   // fixtures, using actual packed facades, mill, porches and roof instances.

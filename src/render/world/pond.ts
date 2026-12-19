@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { crestWash } from './falls';
+import { withNib } from '../ink/nib';
 import type { Fall, River } from '../../core/contract';
 import type { Grove } from './grove';
 import { riverGeometry } from './river';
@@ -49,6 +50,7 @@ export class Pond {
         }`,
       fragmentShader:`#include <fog_pars_fragment>
         uniform sampler2D pool,field;
+        uniform bool inkPass;
         uniform float time;
         ${crestWash}
         ${mouthWash}
@@ -72,14 +74,16 @@ export class Pond {
           vec3 tint=mix(water,image,.41+glancing*.31);
           tint+=vec3(.13,.16,.19)*brush.g;
           tint+=vec3(.83,.85,.79)*(.32*circle+.26*smoothstep(.27,.43,brush.g+ripple*.12));
+          float nib=1.;
           #ifdef MOUTH
-            tint=confluence(tint,p.xz,true);
+            tint=confluence(tint,p.xz,true,nib);
           #endif
-          gl_FragColor=vec4(tint,1.);
+          gl_FragColor=vec4(tint,inkPass?nib:1.);
           #include <fog_fragment>
           #include <colorspace_fragment>
         }`,
     }));
+    withNib(this.mesh.material);
   }
 
   private wash(tint:T.Color, map:T.Texture|null=null) {
@@ -121,7 +125,7 @@ export class Pond {
   forest(grove:Grove) {
     const p=new T.Vector3();
     const local=(m:T.Matrix4)=>this.bounds.distanceToPoint(p.setFromMatrixPosition(m))<24;
-    const visible=grove.stems.map(stem=>stem.transform).filter(local);
+    const visible=grove.stems.map(stem=>stem.silhouette).filter(local);
     const batch=(g:T.BufferGeometry,m:T.ShaderMaterial,transforms:T.Matrix4[])=>{
       const mesh=new T.InstancedMesh(g,m,transforms.length);
       transforms.forEach((t,i)=>mesh.setMatrixAt(i,t));

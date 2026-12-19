@@ -3,7 +3,7 @@
 // bottom keeps sliding (S2), the slide flag clears on dash / hit / attach (S3). Runs on main's physics as is.
 import { describe, expect, it } from 'vitest';
 import type { Level, Solid } from '../../core/contract';
-import { FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { box3, type Vec3 } from '../../core/math';
 import { terrainFromFn } from '../../core/terrain';
 import { buildAscent } from '../../world/ascent';
@@ -367,6 +367,13 @@ function bankStarts(valley: Level): { x: number; y: number; z: number; yaw: numb
       const w = ph.waterAt(sx, sz);
       if (w && w.surfaceY > t.height(sx, sz)) continue;
       if (ph.groundHeight(sx, sz).solid) continue;
+      // a start must itself be a valid standing pose: the body free of solids (the seam head's start (22.00, 0.213,
+      // −89.50) stood 0.25 m inside two rock slabs — a pose no walk reaches: walking at that face stops at contact,
+      // z −89.751). The box is tested from stepHeight above the ground point up: on a slope its uphill corners sit
+      // below the terrain until the motor's footprint placement lifts it, so only the solids are judged here.
+      const R = BODY_SIZE.player.radius;
+      const y0 = t.height(sx, sz) + 0.001;
+      if (!ph.isFree(box3(sx - R, y0 + MOVE.stepHeight, sz - R, sx + R, y0 + BODY_SIZE.player.height, sz + R))) continue;
       starts.push({ x: sx, y: t.height(sx, sz), z: sz, yaw: Math.atan2(-n.x, -n.z) });
     }
   const stride = Math.max(1, Math.floor(starts.length / 80));
@@ -502,7 +509,7 @@ describe('slope guard review B1: no invisible walls at elevated edges', () => {
         }, input(yaw), 120);
         expect(n, `stopped at ${JSON.stringify(r.p.pos)} in ${r.p.motor.mode}`).toBeGreaterThan(0);
       });
-  /** A 60° slope falling toward −X under a tree perch / a deck with a 4 cm gap. */
+  /** A 60° slope falling toward −X under a pillar perch / a deck with a 4 cm gap. */
   const sideSlope = (solids: Solid[]) => (l: Level) => {
     const g = Math.tan((60 * Math.PI) / 180);
     l.terrain = terrainFromFn(-30, -10, 0.25, 241, 201, (x) => Math.max(0, Math.min(14, (x + 10) * g)));
@@ -510,9 +517,9 @@ describe('slope guard review B1: no invisible walls at elevated edges', () => {
     l.solids = solids;
   };
   for (const [how, input] of ENTRIES)
-    it(`a tree perch over a 60° slope: ${how} leaves it`, () => {
+    it(`a pillar perch over a 60° slope: ${how} leaves it`, () => {
       // (x −5: mid-slope, terrain ≈ 8.7 m under the 12 m perch top)
-      const perch: Solid = { id: 1501, box: box3(-5.35, 0, 9.65, -4.65, 12, 10.35), material: 'wood', climbable: true, tag: 'trunk' };
+      const perch: Solid = { id: 1501, box: box3(-5.35, 0, 9.65, -4.65, 12, 10.35), material: 'wood', climbable: true, tag: 'pillar' }; // (NOTREE: a pillar — a tree top is not a perch)
       const r = rig({ x: -5, y: 12, z: 10 }, { yaw: 0, level: sideSlope([perch]) });
       let air = false;
       const n = r.until(() => {

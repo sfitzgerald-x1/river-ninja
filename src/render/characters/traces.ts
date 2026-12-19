@@ -117,13 +117,15 @@ export class Traces {
       slash =
         wide ||
         a === 'swipe' ||
+        (a === 'finisher' && v.animProgress >= 0.18 && v.animProgress < 0.73) ||
         (stroke(a) && swing(v) > 0 && v.animProgress < 0.66) ||
         ((a === 'sprintAttack' || a === 'slideAttack') && v.animProgress < 0.43) ||
         a === 'airSwipe' ||
         a === 'chargeSpin' ||
         (a === 'rush' && v.boss !== 'banditKing') ||
         a === 'sweep' ||
-        a === 'slam';
+        // The heavy's vertical tip trail reads as a bent blade in profile.
+        (a === 'slam' && !rig.heavy);
     const fast = rig.motion?.intensity ?? 0;
     // Running echoes are secondary; never suppress an attack trail.
     this.mesh.visible = !v.hidden && (slash || (detail > 0 && (fast > 0.18 || a === 'dodge')));

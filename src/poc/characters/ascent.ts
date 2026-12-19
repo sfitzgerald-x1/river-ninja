@@ -3,7 +3,15 @@ import { smoothstep } from '../../core/math';
 
 // Single-actor studies, no game state or auto-aim. These are the same views
 // the motor sends in game, with a little extra time for the eye to follow.
-type Beat = [AnimState, number, CharacterView['telegraph']?, number?];
+type Beat = [AnimState, number, CharacterView['telegraph']?, number?, CharacterView['castPattern']?];
+function fire(pattern: NonNullable<CharacterView['castPattern']>, release: number): Beat[] {
+  return [
+    ['levitate', 1, 'fire', 0, pattern],
+    ['cast', release, undefined, 0, pattern],
+    ['levitate', 0.3, undefined, 0, pattern],
+    ['recover', 1],
+  ];
+}
 const rush: Beat[] = [
   ['windup', 0.72, 'rush'],
   ['rush', 0.53],
@@ -57,10 +65,9 @@ const sequences: Beat[][] = [
   [
     ['walk', 0.66],
     ...rush,
-    ['levitate', 1, 'fire'],
-    ['cast', 0.42],
-    ['levitate', 0.3],
-    ['recover', 1],
+    ...fire('bolts', 0.36),
+    ...fire('line', 0.5),
+    ...fire('fan', 0.2),
     ['shadowStep', 0.3],
     ['shadowStep', 0.45, 'leap'],
     ['attack', 0.12],
@@ -108,7 +115,7 @@ export const titles = [
   'Bandit',
   'River Ninja',
 ];
-export const studyHeight = [2.6, 1.8, 1.85, 2, 1.75, 1.7];
+export const studyHeight = [2.6, 1.8, 1.85, 2.5, 1.75, 1.7];
 export function ascent(v: CharacterView, n: number, t: number, turn: boolean, flip: number) {
   const role = roles[n];
   if (role === 'bandit') v.ninjaClass = role;
@@ -130,7 +137,8 @@ export function ascent(v: CharacterView, n: number, t: number, turn: boolean, fl
     v.pos.x = distance * v.aim.x;
     v.pos.z = distance * v.aim.z;
   }
-  for (const [a, d, hint, index] of seq) {
+  if (role === 'shogun' && t < 8) v.enragedT = 8 - t;
+  for (const [a, d, hint, index, pattern] of seq) {
     if (t >= d) {
       t -= d;
       continue;
@@ -178,9 +186,11 @@ export function ascent(v: CharacterView, n: number, t: number, turn: boolean, fl
     }
     if (a === 'shadowStep') v.presence = 1 - smoothstep(0.08, 0.88, p);
     if (a === 'portal' || (a === 'shadowStep' && hint === 'leap')) v.presence = smoothstep(0.02, 0.68, p);
-    if (role === 'shogun' && a === 'levitate' && !hint) {
-      v.charge = 0;
-      v.pos.y = height * (1 - p * p);
+    if (pattern) {
+      v.castPattern = pattern;
+      v.castPhase = a === 'cast' ? 'release' : !hint ? 'land' : t < 0.3 ? 'rise' : 'charge';
+      v.castT = hint ? (t < 0.3 ? t / 0.3 : (t - 0.3) / 0.7) : p;
+      v.pos.y = height * (v.castPhase === 'land' ? 1 - p * p : v.castPhase === 'rise' ? 1 - (1 - v.castT) ** 2 : 1);
     }
     v.exposed = role === 'hollowRonin' && (a === 'attack' || a === 'recover');
     break;

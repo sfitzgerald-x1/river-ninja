@@ -349,6 +349,12 @@ export class Contacts {
     bend.multiplyScalar(k).addScaledVector(axis, along);
     axis.multiplyScalar(d).add(a);
   }
+  solveLocal(wrist: T.Object3D, goal: T.Vector3, elbow: T.Vector3) {
+    this.save(wrist.parent!.parent!);
+    this.save(wrist.parent!);
+    this.save(wrist);
+    this.reachLocal(wrist, goal, elbow);
+  }
   solve(wrist: T.Object3D, goal: T.Vector3, braking = false, pole?: T.Vector3, orientation?: T.Quaternion) {
     const lower = wrist.parent!,
       upper = lower.parent!;
