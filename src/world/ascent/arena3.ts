@@ -6,8 +6,9 @@ import type { LevelBuilder } from '../builder';
 
 import { rectXZ } from '../terrain';
 import { platform } from './kit';
+import { ASCENT } from './layout';
 
-import { type ArenaFrame, type ArenaInfo, bossSpawn, deck, DECK_H, DOOR_H, entranceGatehouse, fortRecord, type FortWithLeaves, GATEHOUSE_POST, registerArena, softWall, wardsOf } from './arenaKit';
+import { type ArenaFrame, type ArenaInfo, bossSpawn, deck, DECK_H, DOOR_H, entranceGatehouse, fortRecord, type FortWithLeaves, GATEHOUSE_POST, LATE_SOLIDS, registerArena, softWall, wardsOf } from './arenaKit';
 
 // ------------------------------------------------------------------------------------------------ A3
 /** The Hollow Ronin's sunken shrine: a graveyard behind broken 3 m walls (S, W, E, with gaps), open north to the great
@@ -53,6 +54,33 @@ export function buildArena3(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
     }
   // the central plinth (deck 3 m)
   decks.push(platform(b, X(43.8), Z(131), 1.2, 3, g).id);
+  // ELEVATION (layout 2: the user, "more elevation pieces to make it fun to combat around"; the enemies coder's design,
+  // measured in his real shrine — its exact diff): three TERRACES with stairs the player runs up (every rise ≤ 0.4 m) and
+  // three 2–2.4 m pieces (two rocks, the fallen torii beam), every top a boss-usable deck; nothing new above 0.4 m within
+  // 9 m of his spawn; no 0.5–1.4 m slot to anything. ON THE JOURNEY ONLY (they are not on today's layout), and LATE: each
+  // is appended after every other solid of the level (rank 2: after the braziers and the Empress's gatehouse), so no
+  // solid on main changes its id on either layout; its deck id is recorded when it is appended.
+  if (frame.layout !== ASCENT) {
+    const lift = (r: ReturnType<typeof R>, h: number, tag: string) =>
+      LATE_SOLIDS.push({ box: box3(r.x0, Math.min(b.terrainRange(r).min, y + h) - 0.6, r.z0, r.x1, y + h, r.z1), material: 'stone', tag, group: g, rank: 2, onId: (id) => decks.push(id) });
+    // the NW terrace (1.2 m; 9.06 m from his spawn), its two-step stair on the north face
+    lift(R(33, 138.5, 37, 145.5), 1.2, 'ronin-terrace');
+    lift(R(33.5, 145.5, 36.5, 146.1), 0.8, 'ronin-stair');
+    lift(R(33.5, 146.1, 36.5, 146.7), 0.4, 'ronin-stair');
+    // the NE terrace (1.6 m; 9.21 m from his spawn, 2.2 m from the phantom post at 53, 144.5), its three-step stair north
+    lift(R(55.2, 138.5, 59, 144.5), 1.6, 'ronin-terrace');
+    lift(R(55.7, 144.5, 58.5, 145.1), 1.2, 'ronin-stair');
+    lift(R(55.7, 145.1, 58.5, 145.7), 0.8, 'ronin-stair');
+    lift(R(55.7, 145.7, 58.5, 146.3), 0.4, 'ronin-stair');
+    // the south terrace (0.8 m), its step on the east end (1.51 m clear of the first grave row, 2 m of the south wall)
+    lift(R(47, 119.6, 54, 121.2), 0.8, 'ronin-terrace');
+    lift(R(54, 119.6, 54.6, 121.2), 0.4, 'ronin-stair');
+    // the rock on the shrine's plinth (2.4 m over the floor), the fallen torii beam (2.0 m; 9.0 m from his spawn) on the
+    // open north, the SE rock (2.4 m; 2.8 m from the east wall, 2.2 m from the south wall, 1.51 m from the graves)
+    lift(R(34.3, 125.8, 35.7, 127.2), 2.4, 'ronin-rock');
+    lift(R(44, 147, 48, 147.8), 2.0, 'torii-beam');
+    lift(R(57, 119.8, 58.6, 121.2), 2.4, 'ronin-rock');
+  }
   for (const [mx, mz] of [
     [38, 124],
     [54, 128],
@@ -96,6 +124,14 @@ export function buildArena3(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   // span to the floor + 12. Its slabs reach under the lowest ground along them (`floorAt`).
   const house = box3(X(39) - GATEHOUSE_POST, y - 1, P.z0 - 0.4, X(43) + GATEHOUSE_POST, y + A3_GATEHOUSE_TOP, P.z0 + 0.6);
   fort.wards = wardsOf(fort.bounds, y, [house], (x, z) => b.th(x, z));
+  // ON THE JOURNEY his EAST barrier rises to 70 (floor + 18): the east shelf beyond it stands level with a 66 top, and
+  // the real player clears 66 from it (the movement coder: 18 / 30 per seed land in his court, feet up to 69.1 over the
+  // slab). Reached only from leg 4 (backtracking, wards down) by the lead's ruling, but a 70 top removes the question.
+  // A ward is a fight-time slab, not a solid of the level: no id moves.
+  if (frame.layout !== ASCENT) {
+    const xe = fort.bounds.max.x;
+    fort.wards = fort.wards.map((w) => (w.min.x >= xe - 1e-6 ? box3(w.min.x, w.min.y, w.min.z, w.max.x, Math.max(w.max.y, y + 18), w.max.z) : w));
+  }
   return fort;
 }
 
