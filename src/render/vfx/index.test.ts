@@ -2218,11 +2218,20 @@ describe('the heavy’s armour', () => {
       return live(vfx);
     };
     const embers = (f: ReturnType<typeof guarded>) => f.filter(p => p.color.getHexString() === 'ff8121').length;
-    expect(embers(guarded('fire'))).toBe(20);
+    expect(embers(guarded('fire'))).toBe(14);
     expect(embers(guarded('swipe'))).toBe(0);
     const sword = guarded('swipe').length, bare = guarded().length;
     expect(sword).toBe(bare); // no blade ricochet for a sword
     expect(guarded('shuriken').some(blade)).toBe(true); expect(guarded('swipe').some(blade)).toBe(false);
+  });
+  it('fits six Fire guard deflects in one frame in the fleck pool, overwriting nothing fresh', () => {
+    const { bus, vfx } = harness(); vfx.update(0, [heavyView], 0);
+    for (let i = 0; i < 6; i++) {
+      bus.emit('deflect', { attackerId: 1, targetId: 7, pos: v3(i * 0.3, 1.2, -8), dir: v3(0, 0, -1), guard: true, kind: 'fire' } as GameEvents['deflect']);
+    }
+    const flecks = (vfx as unknown as { flecks: unknown[] }).flecks;
+    expect(live(vfx).length).toBe(6 * 106);
+    expect(live(vfx).length).toBeLessThanOrEqual(flecks.length);
   });
   it('leaves i-frame and invulnerability deflects as they were (no guard clang)', () => {
     const { bus, vfx } = harness(); vfx.update(0, [heavyView], 0);
