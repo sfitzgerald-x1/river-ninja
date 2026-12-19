@@ -39,6 +39,16 @@ const UPPER_BODY: ReadonlySet<string> = new Set(['cast', 'throw', 'chargeWindup'
 /** v5.0: a failed boundary-water ('deepWater' zone) return search is retried every this many ticks while he is in it. */
 const WATER_RETRY_TICKS = 10;
 
+/** WHY a hit was refused (`evadedBy` on the result; shared `HitResultEx` will type it — read it as
+ *  `(r as { evadedBy?: EvadeReason }).evadedBy` until then). Only 'roll', 'airDash' and 'phase' are DELIBERATE dodges;
+ *  'mercy' is the post-hit window, 'grace' a kill-volume return's, 'berserk' / 'finisher' / 'assassinate' combat's
+ *  protection, 'spawn' the ink swipe-in. */
+export type EvadeReason = 'roll' | 'airDash' | 'phase' | 'mercy' | 'grace' | 'berserk' | 'finisher' | 'assassinate' | 'spawn';
+/** A refused hit: `EVADED` (no deflect spark) with its reason. */
+const refused = (by: EvadeReason): HitResultEx => ({ ...EVADED, evadedBy: by }) as HitResultEx;
+/** Deliberate dodges: the refusals the player chose (a roll's, an air dash's or a Phase step's i-frames). */
+export const DELIBERATE_EVADES: readonly EvadeReason[] = ['roll', 'airDash', 'phase'];
+
 export class Player implements PlayerActor {
   readonly id: number;
   readonly kind = 'player' as const;
@@ -421,20 +431,29 @@ export class Player implements PlayerActor {
     return this.spawnT > 0 || (this.pendingSpawn !== null && this.pendingSpawn.duration > 0);
   }
 
+  /** What the running `health.invuln` window came from: a hit's mercy, or a kill-volume return's grace. */
+  private invulnBy: 'mercy' | 'grace' = 'mercy';
+
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.alive()) return NO_HIT;
-    if (this.spawning) return EVADED; // stepping out of the ink swipe: not there yet
+    if (this.spawning) return refused('spawn'); // stepping out of the ink swipe: not there yet
     if (this.body.dodgeInvulnerable) {
       if (this.perfectSerial !== this.body.dodgeSerial) {
         this.perfectSerial = this.body.dodgeSerial;
         ctx.events.emit('perfectDodge', { id: this.id, pos: { ...this.body.pos } });
       }
-      return EVADED;
+      return refused(this.body.mode === 'airDash' ? 'airDash' : 'roll');
     }
     // BERSERK: every hit is refused — enemy hits, burning-ground 'hazard' ticks, everything: no damage, no hitstun, no
-    // knockback, no stagger; not applied (the attacker's hit deflects)
-    if (this.berserk) return NO_HIT;
-    if (this.health.invuln > 0 || this.directive.invulnerable) return EVADED;
+    // knockback, no stagger; not applied (the attacker's hit deflects: no `evaded`)
+    if (this.berserk) return { ...NO_HIT, evadedBy: 'berserk' } as HitResultEx;
+    if (this.health.invuln > 0) return refused(this.invulnBy);
+    if (this.directive.invulnerable) {
+      // combat's protection: an assassination's, a finisher's (both carry their anim), else a Phase step's i-frames
+      const a = this.directive.anim?.anim as string | undefined;
+      return refused(a === 'finisher' ? 'finisher' : a === 'assassinate' ? 'assassinate' : 'phase');
+    }
+    this.invulnBy = 'mercy';
     const r = this.health.damage(hit.damage, PLAYER.hurtInvuln);
     this.regenT = 0;
     this.revealT = STEALTH.thicketRevealTime; // a hit gives a thicket position away
@@ -576,6 +595,7 @@ export class Player implements PlayerActor {
       const safe = this.findReturn(ctx);
       if (!safe) return this.hazardDeath(ctx, true);
       if (pip) {
+        this.invulnBy = 'grace';
         const r = this.health.damage(PLAYER.hazardDamage, PLAYER.hurtInvuln);
         this.regenT = 0;
         ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });
