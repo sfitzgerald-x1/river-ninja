@@ -305,14 +305,20 @@ describe('E-SLEEP (d): an event flips canSleep() false on the very next evaluati
 
 // --------------------------------------------------------------------------------------------- (f) cost
 describe('E-SLEEP (f): canSleep() cost — no squad-membership walk; the per-step group read is the only O(actors) part', () => {
-  it('reads no squad membership map (trapped); with the step\'s time, ONE group read per step, however often it is asked', () => {
+  it('never writes the squad membership map and walks it at most once per call (O(squad): E-SLEEP.5d body rule); never the Sim\'s live actor list; with the step\'s time, ONE group read per step', () => {
     const w = setup([spawn(970, at(0, 0, 0), 0), spawn(971, at(5, 0, 0), 0)], at(100, 0, 100), wideFlat());
     w.run(0.1);
     const n = w.ninjas[0];
     const sq = n['squad']!;
-    const trap = new Proxy(sq.members, {
-      get() {
-        throw new Error('canSleep() touched the squad members');
+    // E-SLEEP.5d: the unseen-body check walks discovery's own candidate list (the squad's members) — read-only, once
+    let walked = 0;
+    const real = sq.members;
+    const trap = new Proxy(real, {
+      get(target, p) {
+        if (p === 'set' || p === 'delete' || p === 'clear') throw new Error('canSleep() wrote the squad members');
+        if (p === 'values') return () => { const it = target.values(); return { [Symbol.iterator]() { return this; }, next() { const r = it.next(); if (!r.done) walked++; return r; } }; };
+        const v = Reflect.get(target, p, target);
+        return typeof v === 'function' ? v.bind(target) : v;
       },
     });
     const saved = sq.members;
@@ -329,6 +335,7 @@ describe('E-SLEEP (f): canSleep() cost — no squad-membership walk; the per-ste
       let t = 0;
       for (let i = 0; i < 10000; i++) if (n.canSleep()) t++;
       expect(t).toBe(10000);
+      expect(walked / 10000).toBeLessThanOrEqual(real.size);
       // (E-SLEEP.3: the group read — non-blade members, a living boss of the group in the sim — is cached per step when
       // the step's context is passed; core's contract call has none, so it then reads once per call)
       const r0 = sq.othersReads;

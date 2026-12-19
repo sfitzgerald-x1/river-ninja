@@ -1532,28 +1532,33 @@ export class NinjaActor implements EnemyActor {
   }
   /**
    * A body of its group it has not yet seen (the ONE rule of body discovery, also read by canSleep / atRest): a dead
-   * actor of its group, of any class that leaves a corpse (`hasCorpse`), not expired, still a real actor of the sim.
+   * actor of its group, of any class that leaves a corpse (`hasCorpse`), not expired, still a real actor of the sim,
+   * and a REAL death — never a retired instance or a rejected (inert) duplicate (E-SLEEP.5d).
    */
   private unseenBody(ctx: { readonly actors: readonly unknown[] }, a: SquadMember): boolean {
-    return a !== this && !a.alive() && (a as { groupId?: number }).groupId === this.groupId && isActorLike(a) && hasCorpse(a) && !a.corpseExpired() && !this.bodiesSeen.has(a) && ctx.actors.includes(a);
+    const m = a as SquadMember & { groupId?: number; retired?: boolean; inert?: boolean };
+    return a !== this && !m.retired && !m.inert && !a.alive() && m.groupId === this.groupId && isActorLike(a) && hasCorpse(a) && !a.corpseExpired() && !this.bodiesSeen.has(a) && ctx.actors.includes(a);
   }
   /**
    * E-SLEEP.5: an UNSEEN body of its group lies within its body-discovery range (NINJA_AI.bodySightRange + 1 m, by
-   * distance alone — conservative: whether the cone would see it is left to the full-rate update). Class-agnostic over
-   * the current actors (a dead archer or bandit of the group counts), with discovery's own rule (`unseenBody`).
+   * distance alone — conservative: whether the cone would see it is left to the full-rate update). E-SLEEP.5d: over
+   * DISCOVERY'S OWN candidate lists (the squad's members of any class, then the retained bodies of members whose id a
+   * fresh member took), with discovery's own rule (`unseenBody`) — so waking and discovering cannot disagree; O(squad).
    */
   private unseenBodyNear(ctx: { readonly actors: readonly unknown[] } | null): boolean {
-    if (!ctx || this.aware === 'alert' || this.bodyAt) return false;
+    const sq = this.squad;
+    if (!ctx || !sq || this.aware === 'alert' || this.bodyAt) return false;
     const R2 = (NINJA_AI.bodySightRange + 1) ** 2;
-    for (const x of ctx.actors) {
-      const a = x as SquadMember;
-      if (a.alive() || (a as { groupId?: number }).groupId !== this.groupId) continue;
-      const dx = a.pos.x - this.pos.x;
-      const dy = a.pos.y - this.pos.y;
-      const dz = a.pos.z - this.pos.z;
-      if (dx * dx + dy * dy + dz * dz <= R2 && this.unseenBody(ctx, a)) return true;
-    }
+    for (const a of sq.members.values()) if (this.unseenBodyWithin(ctx, a, R2)) return true;
+    for (const a of sq.corpses) if (this.unseenBodyWithin(ctx, a, R2)) return true;
     return false;
+  }
+  private unseenBodyWithin(ctx: { readonly actors: readonly unknown[] }, a: SquadMember, R2: number): boolean {
+    if (a.alive()) return false;
+    const dx = a.pos.x - this.pos.x;
+    const dy = a.pos.y - this.pos.y;
+    const dz = a.pos.z - this.pos.z;
+    return dx * dx + dy * dy + dz * dz <= R2 && this.unseenBody(ctx, a);
   }
   /** One candidate body: discovered now (true) or not. */
   private considerBody(ctx: SimContext, sq: Squad, a: SquadMember, eye: Vec3, f: Vec3): boolean {
