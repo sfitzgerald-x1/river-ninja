@@ -4,7 +4,7 @@ import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { BENCH } from '../bench';
 import { checkRoute } from '../route';
-import { bossOf, BOSS_IDS, classOfSpawn } from './arenas';
+import { bossOf, BOSS_IDS, classOfSpawn, OPEN_FORTS, FORT_POST_ARCHERS } from './arenas';
 import { ASCENT_CHECKPOINTS, buildAscent, GREAT_TREES, RELIEF_OF } from './build';
 import { ascentOf } from './memo';
 import { ASCENT, legAt, PATH_BASE, pathLength, SNOW, stop } from './layout';
@@ -36,21 +36,21 @@ describe('the ascent (buildAscent)', () => {
     expect(bad).toEqual([]);
   });
 
-  it('counts: four bosses in order, 44 enemies by class (cut 1A: the scout, two road ambushes and the road patrol), checkpoints, budgets', T, () => {
+  it('counts: four bosses in order, 45 enemies by class (cut 1A: the scout, two road ambushes and the road patrol; the toll-road keeper replaces the toll bandits; the fort keeps three archers), checkpoints, budgets', T, () => {
     const bosses = level.spawns.enemies.filter((e) => e.kind === 'shogun');
     expect(bosses.map((e) => bossOf(e))).toEqual(['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun']);
     expect(bosses.map((e) => e.id)).toEqual(Object.values(BOSS_IDS));
     const n = level.spawns.enemies.filter((e) => e.kind === 'ninja');
-    expect(n.length).toBe(44);
+    expect(n.length).toBe(FORT_POST_ARCHERS ? 44 : 41);
     const by = Object.fromEntries(['bandit', 'blade', 'archer', 'phantom', 'heavy'].map((c) => [c, ofClass(level, c).length]));
     console.log(`enemies by class: ${JSON.stringify(by)}; solids ${level.solids.length}, decor ${level.decor.length}, zones ${level.zones.length}`);
-    expect(by).toEqual({ bandit: 23, blade: 8, archer: 5, phantom: 4, heavy: 4 });
+    expect(by).toEqual({ bandit: 20, blade: 8, archer: FORT_POST_ARCHERS ? 7 : 4, phantom: 4, heavy: 5 }); // (three bandits at the King's fire; the fort's post archers per FORT_POST_ARCHERS)
     // never more than two heavies in one fight: per group, and no two heavy groups within 40 m
     for (const g of new Set(n.map((e) => e.groupId))) expect(n.filter((e) => e.groupId === g && classOfSpawn(e) === 'heavy').length).toBeLessThanOrEqual(2);
     expect(level.checkpoints.filter((c) => !c.shrine).length).toBe(ASCENT_CHECKPOINTS.length); // (+ the resume shrines: src/poc/world/shrines.test.ts)
     expect(level.solids.length).toBeLessThanOrEqual(2500);
     expect(level.decor.length).toBeGreaterThanOrEqual(3000);
-    expect(level.spawns.enemies.filter((e) => e.rest === 'sit').length).toBe(4);
+    expect(level.spawns.enemies.filter((e) => e.rest === 'sit').length).toBe(7); // (the camp's four, the King's three at his fire)
     // the great trees: the sakura over the camp fire, the island's tree
     for (const t of Object.values(GREAT_TREES)) expect(level.decor.some((d) => d.kind === 'blossom' && d.tag === 'great-tree' && Math.hypot(d.pos.x - t.x, d.pos.z - t.z) < 0.01)).toBe(true);
     const total = ASCENT.paths.reduce((a, p) => a + pathLength(p).length, 0);
@@ -60,7 +60,9 @@ describe('the ascent (buildAscent)', () => {
   it('every arena: a Fort with its boss, a closed gate seals the way on (walkable flood from inside)', T, () => {
     expect(level.forts.map((f) => f.id)).toEqual([1, 2, 3, 4]);
     for (const f of level.forts) {
-      expect(f.gate, `arena ${f.id} gate`).toBeTruthy();
+      // (the OPEN fort — the King's ruined fort — has no gate, by the user's ruling)
+      if (OPEN_FORTS.includes(f.id)) expect(f.gate, `arena ${f.id} gate`).toBeUndefined();
+      else expect(f.gate, `arena ${f.id} gate`).toBeTruthy();
       const boss = level.spawns.enemies.find((e) => e.id === f.bossSpawnId)!;
       expect(boss.fortId).toBe(f.id);
     }
@@ -127,8 +129,9 @@ describe('the ascent (buildAscent)', () => {
     // water draws and holds no water: the ribbon and the physics both stop where the ground stands above the surface)
     {
       const m = structuredClone(L);
-      const r = m.rivers.find((rv) => rv.points.some((p) => Math.hypot(p.x - 21.5, p.y + 140) < 1))!;
-      r.widths = r.widths.map((w) => w + 2);
+      // (the reach beside the fort's gatehouse; the deck has ≈ 3 m of dry bearing at its east end, so 5 m of widening)
+      const r = m.rivers.find((rv) => rv.points.some((p) => Math.hypot(p.x - 21.5, p.y + 143.2) < 1))!;
+      r.widths = r.widths.map((w) => w + 5);
       const t = m.terrain;
       for (let j = 0; j < t.rows; j++)
         for (let i = 0; i < t.cols; i++) {

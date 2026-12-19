@@ -17,6 +17,7 @@ import { spawnEnemies } from '../../mechanics/shared/enemy';
 import { ASCENT_ROUTE, buildAscent } from '../../world/ascent';
 import { ascentMainLine, ascentShrineApproaches, SHRINE_MISSES, SHRINE_NAMES } from '../../world/ascent/build';
 import { SHRINE_PENDING_FORTS } from '../../world/ascent/validate';
+import { OPEN_FORTS } from '../../world/ascent/arenas';
 import { chainArc, chainAt, entryArc, SHRINE, shrineProblems } from '../../world/shrines';
 import { driveRoute } from './routeDriver';
 
@@ -32,7 +33,7 @@ describe('resume shrines', () => {
       expect(sh.map((c) => c.name)).toEqual(EXPECT);
       expect(SHRINE_MISSES.length).toBe(1);
       expect(SHRINE_MISSES[0]).toMatch(/^Sunken shrine/);
-      expect(shrineProblems(level, new PhysicsWorld(level), ascentMainLine(), ascentShrineApproaches(level), SHRINE_PENDING_FORTS)).toEqual([]);
+      expect(shrineProblems(level, new PhysicsWorld(level), ascentMainLine(), ascentShrineApproaches(level), SHRINE_PENDING_FORTS, OPEN_FORTS)).toEqual([]);
       // no plain checkpoint within 8 m of a shrine
       for (const c of sh) for (const p of level.checkpoints.filter((q) => !q.shrine)) expect(Math.hypot(p.pos.x - c.pos.x, p.pos.z - c.pos.z)).toBeGreaterThanOrEqual(8);
       for (const c of sh) expect(level.decor.filter((d) => d.kind === 'stoneLantern' && d.tag === SHRINE.markerTag && Math.hypot(d.pos.x - c.pos.x, d.pos.z - c.pos.z) < 4)).toHaveLength(1);
@@ -43,7 +44,7 @@ describe('resume shrines', () => {
     const ch = ascentMainLine();
     const ap = ascentShrineApproaches(level);
     const sh = shrinesOf(level);
-    const check = (l: Level) => shrineProblems(l, new PhysicsWorld(l), ch, ap, SHRINE_PENDING_FORTS).join(' || ');
+    const check = (l: Level) => shrineProblems(l, new PhysicsWorld(l), ch, ap, SHRINE_PENDING_FORTS, OPEN_FORTS).join(' || ');
     const fort = sh.find((c) => c.name === 'Fort shrine')!;
     // a thicket 2.4 m from the Fort shrine's body
     const t = structuredClone(level);
@@ -82,9 +83,9 @@ describe('resume shrines', () => {
     expect(check(c)).toMatch(/plain checkpoint 99 5\.0 m away/);
     // a shrine inside a fort box; one in sight of a squad
     const f = structuredClone(level);
-    const f1 = f.forts[0];
+    const f1 = f.forts[1]; // (fort 2: fort 1 is the open fort, whose own shrine stands inside it)
     f.checkpoints.find((q2) => q2.name === 'Fort shrine')!.pos = { x: (f1.courtyard.min.x + f1.courtyard.max.x) / 2, y: f1.courtyard.min.y + 0.5, z: (f1.courtyard.min.z + f1.courtyard.max.z) / 2 };
-    expect(check(f)).toMatch(/from fort 1's box/);
+    expect(check(f)).toMatch(/from fort 2's box/);
   });
 
   it('the REAL player at each ascent shrine (squads and bosses present, the player ghosted): he stands, in no zone, at full health, and walks on to the next arena\'s entrance', { timeout: 600_000 }, () => {

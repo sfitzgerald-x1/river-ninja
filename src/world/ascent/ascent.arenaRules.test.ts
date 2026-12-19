@@ -21,10 +21,11 @@ describe('the ascent (buildAscent)', () => {
     const lane = A1.chargeLanes[0].rect;
     expect(mut((l) => l.solids.push({ id: 99001, box: box3(lane.x0 + 6, 6, lane.z0, lane.x0 + 7.2, 7.2, lane.z1), material: 'wood', tag: 'crate' })).some((p) => /charge lane 0 is blocked/.test(p))).toBe(true);
     expect(mut((l) => (l.rivers = l.rivers.filter((r) => !(r.flow === 0 && r.points.length === 3)))).some((p) => /ankle-deep water channel/.test(p))).toBe(true);
+    const A2 = ARENAS.find((a) => a.stop === 'A2')!;
     expect(
       mut((l) => {
-        for (const s of l.solids) if (s.tag === 'crate' && s.group === 101 && s.box.max.y - 6 > 4) s.climbable = true;
-      }).some((p) => /arena A1 .*kick pair .*climbable/.test(p)),
+        for (const s of l.solids) if (A2.decks.includes(s.id)) s.climbable = true;
+      }).some((p) => /arena A2 .*kick pair .*climbable/.test(p)),
     ).toBe(true);
     expect(mut((l) => l.solids.push({ id: 99002, box: box3(31.5, 45, 125, 32.2, 48, 131), material: 'stone', tag: 'temple-wall' }, { id: 99003, box: box3(31.5, 45, 124.3, 33.5, 48, 125), material: 'stone', tag: 'temple-wall' })).some((p) => /dead-end cell/.test(p))).toBe(true);
     const heavy = ofClass(level, 'heavy')[0];
