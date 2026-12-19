@@ -63,11 +63,11 @@ describe('STALL 2: a climber on a rock in his second half is answered (the risin
   });
 });
 
-// STALL 2, part 2 (the journey row's kiter seed 13): an ENGAGED player he has not seen for RONIN_AI.unseenReturn — he
-// no longer walks straight at him into whatever stands between them; he walks back to his spawn (the clear circle's
-// centre) and holds facing where he last saw him; a blocked walk slides along the face to its nearer end.
+// STALL 2, part 2 (the journey row's kiter seed 13): he walked straight at a player he could not see and stopped against
+// the fallen beam to the cap. The rule: he closes on the player as before, and when that walk stalls (under 0.1 m moved in
+// 0.5 s) he takes a BODY-checked detour round what blocks him, toward the same goal; a walk that cannot get there at all is
+// SPENT and he answers with what reaches (his portals / the rising cut), else the unreachable clock runs (reset at 20 s).
 import { RONIN as RONIN_T } from '../shared/tuning';
-import { RONIN_AI } from './ronin';
 import { setup } from './testkit';
 
 const sturdy = (w: { player: unknown }) => {
@@ -76,57 +76,88 @@ const sturdy = (w: { player: unknown }) => {
 };
 const attacking = (s: string) => s === 'stepVanish' || s === 'stepTell' || s === 'dashWindup' || s === 'dash';
 const POST = at(0, 0, 2);
+/** Run up to `secs`; the time of his first attack start (−1 = none) and how far he ever got from his post. */
+function untilAttack(w: ReturnType<typeof setup>, secs: number) {
+  let struck = -1;
+  let maxLeash = 0;
+  for (let i = 0; i < Math.round(secs / DT) && struck < 0; i++) {
+    w.step();
+    maxLeash = Math.max(maxLeash, distXZ(w.ronin.pos, POST));
+    if (attacking(w.ronin.debug().state)) struck = w.sim.time;
+  }
+  return { struck, maxLeash };
+}
 
-describe('STALL 2: an engaged player unseen for 2 s — he walks home and holds, then fights the moment he sees him', () => {
-  it('THE POCKET (seed 13): behind a 2 m beam with a wall 1 m behind him, the player 8 m off unseen — he leaves the strip and strikes', () => {
+describe('STALL 2: a blocked walk takes the body-checked detour toward the same goal', () => {
+  it('THE POCKET (seed 13): behind a 2 m beam, a wall 1 m behind him, the player 8.85 m off and hidden — round the end, sight, a strike', () => {
     const lvl: Level = graveyard();
     lvl.solids.push(solid(box3(-2, 0, 8, 2, 2.0, 8.8), 'stone', 'torii-beam'));
     lvl.solids.push(solid(box3(-6, 0, 9.85, 6, 3, 10.5), 'stone', 'wall'));
-    const w = setup(roninSpawns(0, POST), at(0.6, 0, 0.5), lvl, 0); // (straight south of him: the beam hides every sight point)
+    const w = setup(roninSpawns(0, POST), at(0.6, 0, 0.5), lvl, 0);
     sturdy(w);
     w.run(0.05);
     engage(w);
     Object.assign(w.ronin.pos, { x: 0.6, y: 0, z: 9.35 });
-    let left = false;
-    let struck = -1;
-    let maxLeash = 0;
-    for (let i = 0; i < Math.round(12 / DT) && struck < 0; i++) {
-      w.step();
-      if (w.ronin.pos.z < 8 || Math.abs(w.ronin.pos.x) > 2) left = true; // (out of the beam's shadow: past an end or south of it)
-      maxLeash = Math.max(maxLeash, distXZ(w.ronin.pos, POST));
-      if (attacking(w.ronin.debug().state)) struck = w.sim.time;
-    }
-    expect((w.ronin as unknown as { seen: boolean }).seen || struck > 0).toBe(true);
+    const { struck, maxLeash } = untilAttack(w, 12);
     expect(struck).toBeGreaterThan(0);
-    expect(left).toBe(true); // (he slid out of the pocket to the beam's nearer end, regained sight, then struck)
+    expect(Math.abs(w.ronin.pos.x) > 2 || w.ronin.pos.z < 8).toBe(true); // (out of the beam's shadow when he struck)
     expect(maxLeash).toBeLessThanOrEqual(RONIN_T.leash);
+    expect(w.events('bossDisengaged')).toHaveLength(0);
   });
-  it('A HIDER behind a rock 8 m away: he goes to his spawn and holds (no strike); the player steps out → a strike within 3 s', () => {
+  it('A HIDER behind a rock 8 m away: he comes round it and answers well inside 20 s; no reset', () => {
     const lvl: Level = graveyard();
     lvl.solids.push(solid(box3(-1.5, 0, -6.2, 1.5, 2.4, -5.4), 'stone', 'ronin-rock'));
     const w = setup(roninSpawns(0, POST), at(0, 0, -7.5), lvl, 0);
     sturdy(w);
     w.run(0.05);
     engage(w);
-    Object.assign(w.ronin.pos, { x: 4, y: 0, z: 6 });
-    let struck = false;
-    for (let i = 0; i < Math.round(8 / DT); i++) {
-      w.step();
-      if (attacking(w.ronin.debug().state)) struck = true;
-    }
-    expect(struck).toBe(false);
-    expect(distXZ(w.ronin.pos, POST)).toBeLessThan(0.8);
-    expect(w.ronin.debug().state).toBe('idle');
-    Object.assign(w.player.pos, { x: -4, y: 0, z: -4 }); // (steps out from behind the rock)
-    let at3 = -1;
-    const t0 = w.sim.time;
-    for (let i = 0; i < Math.round(3 / DT) && at3 < 0; i++) {
-      w.step();
-      if (attacking(w.ronin.debug().state)) at3 = w.sim.time - t0;
-    }
-    expect(at3).toBeGreaterThanOrEqual(0);
+    Object.assign(w.ronin.pos, { x: 0, y: 0, z: 4 });
+    const { struck } = untilAttack(w, 20);
+    expect(struck).toBeGreaterThan(0);
+    expect(struck).toBeLessThan(12);
+    expect(w.events('bossDisengaged')).toHaveLength(0);
   });
-  it('a PHASED player is NOT found by it: lost, he holds the centre and never sees him (seen stays false)', () => {
+  for (const throws of [false, true])
+    it(`THE K3 ${throws ? 'THROWER' : 'SITTER'}: on a 2.4 m rock hidden from him behind a 4.2 m deck — answered well inside 20 s; no reset`, () => {
+      const lvl: Level = graveyard();
+      lvl.solids.push(solid(box3(-0.7, 0, -9.7, 0.7, 2.4, -8.3), 'stone', 'ronin-rock'));
+      lvl.solids.push(solid(box3(-3.5, 0, -4, 3.5, 4.2, -2), 'stone', 'deck'));
+      const w = setup(roninSpawns(0, POST), at(0.4, 2.4, -9.0), lvl, 0);
+      sturdy(w);
+      w.run(0.05);
+      engage(w);
+      Object.assign(w.ronin.pos, { x: 0, y: 0, z: 3 });
+      let struck = -1;
+      for (let i = 0; i < Math.round(20 / DT) && struck < 0; i++) {
+        w.step();
+        if (throws && i % 30 === 0) w.ronin.notice(w.ctx(), { ...w.player.pos }, 'hit'); // (a shuriken's alarm)
+        if (attacking(w.ronin.debug().state)) struck = w.sim.time;
+      }
+      expect(struck).toBeGreaterThan(0);
+      expect(struck).toBeLessThan(15);
+      expect(w.events('bossDisengaged')).toHaveLength(0);
+    });
+  it('A GOAL HE CANNOT WALK TO (a rock inside a closed 5 m ring): the walk is spent — he stops grinding and answers by a portal', () => {
+    const lvl: Level = graveyard();
+    lvl.solids.push(solid(box3(-0.7, 0, -9.7, 0.7, 2.4, -8.3), 'stone', 'ronin-rock'));
+    for (const b of [box3(-3, 0, -12, 3, 5, -11.5), box3(-3, 0, -6.5, 3, 5, -6), box3(-3, 0, -12, -2.5, 5, -6), box3(2.5, 0, -12, 3, 5, -6)]) lvl.solids.push(solid(b, 'stone', 'ring'));
+    const w = setup(roninSpawns(0, POST), at(0.4, 2.4, -9.0), lvl, 0);
+    sturdy(w);
+    w.run(0.05);
+    engage(w);
+    Object.assign(w.ronin.pos, { x: 0, y: 0, z: -3 });
+    let spent = false;
+    let struck = -1;
+    for (let i = 0; i < Math.round(20 / DT) && struck < 0; i++) {
+      w.step();
+      if ((w.ronin as unknown as { walkSpent: unknown }).walkSpent) spent = true;
+      if (attacking(w.ronin.debug().state)) struck = w.sim.time;
+    }
+    expect(spent).toBe(true);
+    expect(struck).toBeGreaterThan(0);
+    expect(w.events('bossDisengaged')).toHaveLength(0);
+  });
+  it('a PHASED player is not a goal: lost, he never sees him (seen stays false)', () => {
     const w = setup(roninSpawns(0, POST), at(0, 0, -7.5), graveyard(), 0);
     sturdy(w);
     w.run(0.05);
@@ -140,12 +171,9 @@ describe('STALL 2: an engaged player unseen for 2 s — he walks home and holds,
     expect(w.ronin.debug().lostPlayer).toBe(true);
     expect(seen).toBe(false);
   });
-  it('the rule is movement only and waits RONIN_AI.unseenReturn (2 s) of not seeing him', () => {
-    expect(RONIN_AI.unseenReturn).toBe(2);
-  });
 });
 
-describe('STALL 2 review: the slide never pins him; a player inside his ring never resets him', () => {
+describe('STALL 2 review: the slide never pins him', () => {
   // the reviewer's staged pockets: a 2 m beam, a wall behind at `rear`; with a notch, a tangent target whose line is clear
   // for a POINT but not for his body (a corner post by the beam's east end, a close block on the west)
   for (const rear of [9.85, 10.05, 10.25, 10.5, 11]) {
@@ -159,7 +187,7 @@ describe('STALL 2 review: the slide never pins him; a player inside his ring nev
       w.run(0.05);
       engage(w);
       Object.assign(w.ronin.pos, { x: 0.6, y: 0, z: 9.35 });
-      const ri = w.ronin as unknown as { homeSlide: unknown; vel: { x: number; z: number } };
+      const ri = w.ronin as unknown as { detourSlide: unknown; vel: { x: number; z: number } };
       let out = -1;
       let stillSliding = 0;
       let worst = 0;
@@ -168,7 +196,7 @@ describe('STALL 2 review: the slide never pins him; a player inside his ring nev
         w.step();
         const r = w.ronin;
         if (r.pos.z < 8 || Math.abs(r.pos.x) > 2.45) out = w.sim.time;
-        stillSliding = ri.homeSlide && Math.hypot(ri.vel.x, ri.vel.z) < 0.1 ? stillSliding + DT : 0;
+        stillSliding = ri.detourSlide && Math.hypot(ri.vel.x, ri.vel.z) < 0.1 ? stillSliding + DT : 0;
         worst = Math.max(worst, stillSliding);
         maxLeash = Math.max(maxLeash, distXZ(r.pos, POST));
       }
@@ -177,33 +205,4 @@ describe('STALL 2 review: the slide never pins him; a player inside his ring nev
       expect(maxLeash).toBeLessThanOrEqual(RONIN_T.leash);
     });
   }
-  it('a player UNREACHABLE and unseen INSIDE his ring (a high blind perch behind a wall): no reset, no heal, over 21 s', () => {
-    const lvl: Level = graveyard();
-    lvl.solids.push(solid(box3(-0.53, 0, -8.53, 0.53, 8, -7.47), 'stone', 'high-perch'), solid(box3(-5, 0, -6, 5, 11, -5.6), 'stone', 'blind-wall'));
-    const w = setup(roninSpawns(0, POST), at(0, 8, -8), lvl, 0);
-    sturdy(w);
-    w.run(0.05);
-    engage(w);
-    const rh = (w.ronin as unknown as { health: { hp: number } }).health;
-    rh.hp = 206.67;
-    let unreach = false;
-    for (let i = 0; i < Math.round(21 / DT); i++) {
-      w.step();
-      if (w.ronin.debug().unreachable) unreach = true;
-    }
-    expect(unreach).toBe(true); // (the perch is really out of his reach: the old reset would have fired)
-    expect(w.events('bossDisengaged')).toHaveLength(0);
-    expect(w.ronin.hp()).toBeCloseTo(206.67, 2);
-  });
-  it('a player OUTSIDE his ring who is unreachable still resets him as before (the leash rule is unchanged)', () => {
-    const lvl: Level = graveyard();
-    lvl.solids.push(solid(box3(-0.53, 0, -8.53, 0.53, 8, -7.47), 'stone', 'high-perch'));
-    const w = setup(roninSpawns(0, POST), at(0, 8, -8), lvl, 0);
-    sturdy(w);
-    w.run(0.05);
-    engage(w);
-    (w.ronin as unknown as { inRing: (p: unknown) => boolean }).inRing = () => false; // (staged: the perch beyond his ring)
-    for (let i = 0; i < Math.round(21 / DT) && w.events('bossDisengaged').length === 0; i++) w.step();
-    expect(w.events('bossDisengaged').length).toBeGreaterThan(0);
-  });
 });

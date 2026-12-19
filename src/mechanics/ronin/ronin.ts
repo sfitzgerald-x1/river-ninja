@@ -82,7 +82,6 @@ export const RONIN_AI = {
   shoutRange: 30,
   counterWindow: 1.0, // s after an evade during which he answers at once (ignoring his attack gap and cooldowns)
   risingCutBelow: 2.6,
-  unseenReturn: 2.0, // (stall2) s an ENGAGED player may stay unseen (not phased) before he walks back to his spawn and holds
   unseenLimit: 1.0, // s at most out of sight in a failed teleport; then the encounter resets at his post
   unreachableAfter: 1.5, // s with no portal / rising cut / dash reaching the player → UNREACHABLE (he holds, cuts projectiles)
   unreachableReset: 20, // s unreachable continuously → the encounter resets
@@ -215,15 +214,16 @@ export class HollowRonin implements BossActor {
   private markedYaw: number | null = null;
   /** The opening the string's last LANDED cut earned (its recovery multiplier; null = the ordinary × exposedDamageMul). */
   private lastCutEarned: number | null = null;
-  /** (stall2) s an engaged, un-phased player has gone unseen, continuously; ≥ RONIN_AI.unseenReturn → he walks home. */
-  private unseenT = 0;
-  /** (stall2) the walk home: progress watch (where he stood ½ s ago) and the side he slides along a blocking face. */
-  private homeCheck: { at: number; pos: Vec3 } | null = null;
-  private homeSlide: Vec3 | null = null;
-  private homeSlideSide = 0;
-  /** tangent sides already tried and abandoned since his last real progress home; both → a short step back off the face */
-  private homeTried = 0;
-  private homeBack: Vec3 | null = null;
+  /** (stall2) closing on the player: the progress watch (where he stood ½ s ago), the detour round what blocks him (a slide
+   *  along the face, or a short step back off it), the tangent sides tried and abandoned, and the step backs taken, since
+   *  his last real progress; `walkSpent` = the walk is exhausted (both sides and the step back failed twice). */
+  private walkCheck: { at: number; pos: Vec3 } | null = null;
+  private detourSlide: Vec3 | null = null;
+  private detourSide = 0;
+  private detourTried = 0;
+  private detourBack: Vec3 | null = null;
+  private detourBacks = 0;
+  private walkSpent: { at: number; player: Vec3 } | null = null;
   /** s the current portal attack's vanish lasts: RONIN.evade.time for an attack's first, the string's gap after a cut. */
   private vanishLen: number = RONIN.evade.time;
   private secondHalf = false;
@@ -873,8 +873,6 @@ export class HollowRonin implements BossActor {
     this.stepCooldown = Math.max(0, this.stepCooldown - dt);
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     this.perceive(ctx);
-    // (stall2) how long an engaged, un-phased, alive player has gone unseen (and unfelt), continuously
-    this.unseenT = this.engaged && !this.lost && !this.seen && !!ctx.player?.alive() ? this.unseenT + ctx.dt : 0;
     if (this.state !== 'stagger' && !this.lost) {
       // (no regeneration while the player is phased: lost, not gone)
       this.poiseIdle += dt;
@@ -1130,10 +1128,7 @@ export class HollowRonin implements BossActor {
     if (!this.reachCache) {
       this.unreachableT += dt;
       if (!this.unreachable && this.unreachableT >= RONIN_AI.unreachableAfter) this.unreachable = true;
-      // (stall2 review) INSIDE HIS ARENA HE NEVER RESETS BECAUSE OF WHERE THE PLAYER STANDS: the give-up-and-heal reset
-      // is for a player OUTSIDE his ring (the fort's bounds the gate shuts on engagement); inside it he holds and answers
-      // the moment he can
-      if (this.unreachableT >= RONIN_AI.unreachableReset && !this.inRing(tp)) {
+      if (this.unreachableT >= RONIN_AI.unreachableReset) {
         this.disengage(ctx);
         return;
       }
@@ -1152,26 +1147,21 @@ export class HollowRonin implements BossActor {
       this.wantYaw = yawToward(this.pos, tp);
       return;
     }
-    // (stall2) an engaged player he has not seen for unseenReturn: he does not walk straight at him (into whatever stands
-    // between them) but back to his spawn — the centre of the clear 9 m circle — and holds there facing where he last
-    // saw him; the moment he sees (or feels) him again he fights as before. Movement only: no strike, no teleport.
-    if (!this.seen && this.unseenT >= RONIN_AI.unseenReturn) {
-      this.walkHome(ctx);
-      this.withdrawPriority(sq);
-      return;
-    }
-    this.homeCheck = null;
-    this.homeSlide = null;
-    this.homeBack = null;
-    this.homeTried = 0;
-    // keep his distance while poised
-    if (d > RONIN_AI.hold + 0.8) this.moveTo(ctx, tp, RONIN.walkSpeed, RONIN_AI.hold);
-    else if (d < RONIN_AI.hold - 1.0) {
+    // keep his distance while poised: closing (stall2: a walk that is blocked takes the body-checked detour round what
+    // blocks it, toward the same goal)
+    if (d > RONIN_AI.hold + 0.8) this.closeOn(ctx, tp);
+    else {
+      this.clearDetour();
+      if (d < RONIN_AI.hold - 1.0) {
       const away = { x: this.pos.x + ((this.pos.x - tp.x) / (d || 1)) * 2, y: this.pos.y, z: this.pos.z + ((this.pos.z - tp.z) / (d || 1)) * 2 };
-      if (this.inArena(away)) this.moveTo(ctx, away, RONIN.walkSpeed * 0.7, 0.3);
+        if (this.inArena(away)) this.moveTo(ctx, away, RONIN.walkSpeed * 0.7, 0.3);
+      }
     }
     this.wantYaw = yawToward(this.pos, tp);
-    if (this.cooldown > 0 || !this.grounded || !this.seen) {
+    // (stall2) an exhausted walk (he cannot get there on foot) hands the answer to what he had before it: his portals / the
+    // rising cut where one reaches (each still needs its own clear line), else the unreachable clock — as if he saw him
+    if (this.walkSpent && (this.seen || distXZ(this.walkSpent.player, tp) > 2 || ctx.time - this.walkSpent.at > 6)) this.walkSpent = null;
+    if (this.cooldown > 0 || !this.grounded || !(this.seen || this.walkSpent)) {
       this.withdrawPriority(sq);
       return;
     }
@@ -1212,82 +1202,75 @@ export class HollowRonin implements BossActor {
     }
   }
 
-  /** (stall2) Walk to his spawn and hold there facing the last place he saw the player. A blocked walk (under 0.1 m of
-   *  progress in 0.5 s) slides along the blocking face to its NEARER end: of the tangent directions not yet tried, the
-   *  shortest step (0.5–4 m, inside his arena) that his BODY can walk (the lines to it and from it on toward his spawn clear
-   *  at his radius on both sides). A slide that itself makes under 0.1 m of progress in 0.5 s is abandoned and the other
-   *  side tried; both tried → a short step straight back off the face, then a fresh plan. He is never "sliding" and still
-   *  for more than 0.5 s. */
-  private walkHome(ctx: SimContext): void {
-    const goal = this.post;
-    const face = this.lastKnown ?? goal;
-    if (distXZ(this.pos, goal) <= 0.6) {
-      this.homeCheck = null;
-      this.homeSlide = null;
-      this.homeBack = null;
-      this.homeTried = 0;
-      this.wantYaw = yawToward(this.pos, face);
-      return;
-    }
-    const target = this.homeBack ?? this.homeSlide;
-    const near = this.homeBack ? 0.04 : 0.3; // (a step back is short: it is reached only when he is ON it)
+  /** (stall2) Close on `goal` as before (the same seek), watching his own progress: under 0.1 m moved in 0.5 s while he
+   *  walks → a DETOUR round what blocks him: of the tangent sides not yet tried, the shortest step (0.5–4 m, inside his
+   *  arena) his BODY can walk from which the way on toward the goal is open for its next stretch; a slide or step that
+   *  itself stalls is abandoned and the other side tried; both tried → the longest step straight back off the face his
+   *  body fits, then a fresh plan. Two step backs with no real progress → the walk is SPENT: he stands and answers with
+   *  what reaches (see idle). He is never "sliding" and still for more than 0.5 s. */
+  private closeOn(ctx: SimContext, goal: Vec3): void {
+    const target = this.detourBack ?? this.detourSlide;
     if (target) {
+      const near = this.detourBack ? 0.04 : 0.3; // (a step back is short: reached only when he is ON it)
       if (distXZ(this.pos, target) <= near) {
-        // reached: a slide end → progress (both sides free again); a step back → re-plan from here AT ONCE (walking on
-        // toward his spawn would only press him back against the face he stepped off)
-        const wasBack = !!this.homeBack;
-        if (this.homeSlide) this.homeTried = 0;
-        this.homeSlide = this.homeBack = null;
-        this.homeCheck = null;
+        const wasBack = !!this.detourBack;
+        this.detourSlide = this.detourBack = null;
+        this.walkCheck = null;
         if (wasBack) {
-          this.planHomeDetour(ctx, goal);
-          const t2 = this.homeSlide;
-          this.homeBack = null; // (no second step back in a row: a fresh slide, or the walk home)
-          if (t2) {
-            this.homeStep(ctx, t2);
+          // re-plan at once: walking on toward the goal would only press him back against the face he stepped off
+          this.planDetour(ctx, goal);
+          this.detourBack = null; // (no second step back in a row)
+          if (this.detourSlide) {
+            this.detourStep(ctx, this.detourSlide);
             return;
           }
-        }
+        } else this.detourTried = 0;
       } else {
-        if (!this.homeCheck) this.homeCheck = { at: ctx.time, pos: { ...this.pos } };
-        else if (ctx.time - this.homeCheck.at >= 0.5) {
-          const before = distXZ(this.homeCheck.pos, target);
+        if (!this.walkCheck) this.walkCheck = { at: ctx.time, pos: { ...this.pos } };
+        else if (ctx.time - this.walkCheck.at >= 0.5) {
+          const before = distXZ(this.walkCheck.pos, target);
           const gained = before - distXZ(this.pos, target);
-          this.homeCheck = { at: ctx.time, pos: { ...this.pos } };
+          this.walkCheck = { at: ctx.time, pos: { ...this.pos } };
           if (gained < Math.min(0.1, before * 0.5)) {
-            // stuck on the way: abandon it (a slide marks its side tried) and plan again at once
-            if (this.homeSlide) this.homeTried |= this.homeSlideSide > 0 ? 1 : 2;
-            this.homeSlide = this.homeBack = null;
-            this.homeCheck = null;
-            this.planHomeDetour(ctx, goal);
-            const t2 = this.homeBack ?? this.homeSlide;
-            if (t2) this.homeStep(ctx, t2);
+            if (this.detourSlide) this.detourTried |= this.detourSide > 0 ? 1 : 2;
+            this.detourSlide = this.detourBack = null;
+            this.walkCheck = null;
+            this.planDetour(ctx, goal);
+            const t2 = this.detourBack ?? this.detourSlide;
+            if (t2) this.detourStep(ctx, t2);
             return;
           }
         }
-        this.homeStep(ctx, target);
+        this.detourStep(ctx, target);
         return;
       }
     }
-    if (!this.homeCheck) this.homeCheck = { at: ctx.time, pos: { ...this.pos } };
-    else if (ctx.time - this.homeCheck.at >= 0.5) {
-      const gained = distXZ(this.homeCheck.pos, goal) - distXZ(this.pos, goal);
-      this.homeCheck = { at: ctx.time, pos: { ...this.pos } };
-      if (gained < 0.1) {
-        this.planHomeDetour(ctx, goal);
-        const t2 = this.homeBack ?? this.homeSlide;
-        if (t2) {
-          this.homeStep(ctx, t2);
-          return;
-        }
-      } else this.homeTried = 0;
+    if (this.walkSpent) return; // (standing: the answer is his portals, or the unreachable clock)
+    this.moveTo(ctx, goal, RONIN.walkSpeed, RONIN_AI.hold);
+    if (!this.walkCheck) this.walkCheck = { at: ctx.time, pos: { ...this.pos } };
+    else if (ctx.time - this.walkCheck.at >= 0.5) {
+      const moved = distXZ(this.walkCheck.pos, this.pos);
+      this.walkCheck = { at: ctx.time, pos: { ...this.pos } };
+      if (moved < 0.1) {
+        this.planDetour(ctx, goal);
+        const t2 = this.detourBack ?? this.detourSlide;
+        if (t2) this.detourStep(ctx, t2);
+      } else if (moved > 0.4) {
+        this.detourTried = 0;
+        this.detourBacks = 0;
+      }
     }
-    this.moveTo(ctx, goal, RONIN.walkSpeed, 0.5);
+  }
+  private clearDetour(): void {
+    this.walkCheck = null;
+    this.detourSlide = this.detourBack = null;
+    this.detourTried = 0;
+    this.detourBacks = 0;
   }
   /** One step of a detour: a slide by his steering; a step BACK straight (steering's look-ahead refuses a step toward the
    *  face behind him that his body fits — the plan already proved it does), slowly, facing where he was going. */
-  private homeStep(ctx: SimContext, t: Vec3): void {
-    if (!this.homeBack) {
+  private detourStep(ctx: SimContext, t: Vec3): void {
+    if (!this.detourBack) {
       this.moveTo(ctx, t, RONIN.walkSpeed, 0.2);
       return;
     }
@@ -1318,38 +1301,51 @@ export class HollowRonin implements BossActor {
       }
     return true;
   }
-  /** A detour round what blocks his walk home: the nearer free tangent side his body can walk, else (both sides tried or
-   *  none clear) the longest step of 0.05–1.2 m straight back that his body fits, away from his spawn, off the face. */
-  private planHomeDetour(ctx: SimContext, goal: Vec3): void {
+  /** A detour round what blocks his walk toward `goal`: the nearer free tangent side his body can walk, from which the way
+   *  on toward the goal is open for its next stretch (up to 4 m, short of the goal itself — a goal ON a top is reached by
+   *  the walk to its base); else (both sides tried, or none clear) the longest step straight back off the face his body
+   *  fits; two step backs with no real progress between them → the walk is SPENT. */
+  private planDetour(ctx: SimContext, goal: Vec3): void {
     const dx = goal.x - this.pos.x;
     const dz = goal.z - this.pos.z;
     const l = Math.hypot(dx, dz) || 1;
     let best: { q: Vec3; d: number; side: number } | null = null;
     for (const side of [1, -1]) {
-      if (this.homeTried & (side > 0 ? 1 : 2)) continue;
+      if (this.detourTried & (side > 0 ? 1 : 2)) continue;
       for (let k = 0.5; k <= 4 + 1e-9; k += 0.5) {
         const q = { x: this.pos.x + (side * dz * k) / l, y: this.pos.y, z: this.pos.z - (side * dx * k) / l };
         if (!this.inArena(q) || !this.bodyLine(ctx, this.pos, q)) break;
-        if (this.bodyLine(ctx, q, goal)) {
+        const gx = goal.x - q.x;
+        const gz = goal.z - q.z;
+        const gl = Math.hypot(gx, gz) || 1;
+        const run = Math.max(0.5, Math.min(4, gl - 1.5));
+        if (this.bodyLine(ctx, q, { x: q.x + (gx / gl) * run, y: q.y, z: q.z + (gz / gl) * run })) {
           if (!best || k < best.d) best = { q, d: k, side };
           break;
         }
       }
     }
     if (best) {
-      this.homeSlide = best.q;
-      this.homeSlideSide = best.side;
+      this.detourSlide = best.q;
+      this.detourSide = best.side;
       return;
     }
-    // nothing on either side (or both tried): back off the face, then a fresh plan with both sides free
-    this.homeTried = 0;
+    this.detourTried = 0;
+    if (this.detourBacks >= 2) {
+      // twice off the face and back to it: he cannot get there on foot
+      this.detourBacks = 0;
+      this.walkSpent = { at: ctx.time, player: { ...goal } };
+      return;
+    }
     for (let k = 1.2; k >= 0.05 - 1e-9; k -= 0.05) {
       const q = { x: this.pos.x - (dx * k) / l, y: this.pos.y, z: this.pos.z - (dz * k) / l };
       if (this.inArena(q) && this.bodyLine(ctx, this.pos, q)) {
-        this.homeBack = q;
+        this.detourBack = q;
+        this.detourBacks++;
         return;
       }
     }
+    this.walkSpent = { at: ctx.time, player: { ...goal } }; // (no room even to step back)
   }
 
   /** Withdraw a pending priority claim on the squad's teleport lock (failed retry, dash start, exit, reset). */
