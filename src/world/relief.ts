@@ -2744,7 +2744,7 @@ export function flatBends(rv: River): void {
  * a bar, a lip under the water — the bar's vertices come down to the depth beyond it (at most 0.4 m under the surface).
  * Never within 3 m of a fall's lip or foot. Returns the vertices lowered.
  */
-export function noBars(tc: TerrainComposer, recs: readonly River[], falls: readonly Fall[]): number {
+export function noBars(tc: TerrainComposer, recs: readonly River[], falls: readonly Fall[], reach = 0.3): number {
   const H = tc.heights;
   const cs = tc.cellSize;
   const vi = (x: number, z: number) => clamp(Math.round((z - tc.originZ) / cs), 0, tc.rows - 1) * tc.cols + clamp(Math.round((x - tc.originX) / cs), 0, tc.cols - 1);
@@ -2775,7 +2775,7 @@ export function noBars(tc: TerrainComposer, recs: readonly River[], falls: reado
             samples.push({ i, d: h.surfaceY - H[i], sy: h.surfaceY });
           }
           for (let a = 0; a < samples.length; a++) {
-            if (samples[a].d <= 0 || samples[a].d >= 0.3) continue;
+            if (samples[a].d <= 0 || samples[a].d >= reach) continue;
             const deeper = samples.slice(a + 1).find((q) => q.d > samples[a].d + 0.05);
             if (!deeper) continue;
             const want = samples[a].sy - Math.min(0.4, deeper.d);
@@ -3430,7 +3430,9 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // the spawn frame's gorge lip (the user's opening shot): no ruler-straight edge, no slab face
   spawnGorgeLip(tc, info, [...reaches, pondRec]);
   // (and nothing hidden under it, and banks a runner can leave and enter: no bar, the pond's shore a ramp)
-  noBars(tc, [...reaches, pondRec], falls);
+  // (on the journey a vertex a hair deep of 0.3 still counts: the check samples the surface between vertices, and a bar
+  // at 0.30 m — leg 4's river above the z 572 fall, once its lip sits on the grid — read as one; today's keeps 0.3)
+  noBars(tc, [...reaches, pondRec], falls, journeyOf(layout) ? 0.35 : 0.3);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('noBars', tc);
   pondShoreRamp(tc, info, pondRec, layout.pond);
   // NO WATER STANDS ABOVE ITS OWN BANK (the lead, from the movement coder's A2 trace): every vertex within 1.5 m outside
@@ -3446,6 +3448,10 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   if (J) journeyFord(tc, info, J, [...reaches, pondRec]);
   // (a bank that is NEARLY a drop becomes a clear one: no ambiguous lip left to a few centimetres of grading)
   clearNearDrops(tc, info, reaches, falls);
+  // (on the journey's leg 4 once more, after the shallow edges: at the brook's mouth the edge pass leaves the river's own
+  // middle a hair under 0.3 m — a bar the run rule reads, at (76, 621); leg 4's river only: the ford's paved bed and the
+  // brooks' low banks (≤ 0.3 m at their edges) stay)
+  if (journeyOf(layout)) noBars(tc, reaches.filter((r) => r.widths[0] >= 6 && r.points.some((q) => q.y >= LEG4_JOURNEY.clearing.z0 - 40)), falls, 0.35);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('dry', tc);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('pondShore', tc);
   // THE JOURNEY'S FALLS' FACES (the lead's first-sight frame: a pale wedge of ground standing in front of the sheet):
