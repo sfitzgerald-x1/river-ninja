@@ -509,7 +509,7 @@ describe('slope guard review B1: no invisible walls at elevated edges', () => {
         }, input(yaw), 120);
         expect(n, `stopped at ${JSON.stringify(r.p.pos)} in ${r.p.motor.mode}`).toBeGreaterThan(0);
       });
-  /** A 60° slope falling toward −X under a tree perch / a deck with a 4 cm gap. */
+  /** A 60° slope falling toward −X under a pillar perch / a deck with a 4 cm gap. */
   const sideSlope = (solids: Solid[]) => (l: Level) => {
     const g = Math.tan((60 * Math.PI) / 180);
     l.terrain = terrainFromFn(-30, -10, 0.25, 241, 201, (x) => Math.max(0, Math.min(14, (x + 10) * g)));
@@ -517,9 +517,9 @@ describe('slope guard review B1: no invisible walls at elevated edges', () => {
     l.solids = solids;
   };
   for (const [how, input] of ENTRIES)
-    it(`a tree perch over a 60° slope: ${how} leaves it`, () => {
+    it(`a pillar perch over a 60° slope: ${how} leaves it`, () => {
       // (x −5: mid-slope, terrain ≈ 8.7 m under the 12 m perch top)
-      const perch: Solid = { id: 1501, box: box3(-5.35, 0, 9.65, -4.65, 12, 10.35), material: 'wood', climbable: true, tag: 'trunk' };
+      const perch: Solid = { id: 1501, box: box3(-5.35, 0, 9.65, -4.65, 12, 10.35), material: 'wood', climbable: true, tag: 'pillar' }; // (NOTREE: a pillar — a tree top is not a perch)
       const r = rig({ x: -5, y: 12, z: 10 }, { yaw: 0, level: sideSlope([perch]) });
       let air = false;
       const n = r.until(() => {
