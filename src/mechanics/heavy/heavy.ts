@@ -143,6 +143,8 @@ export const HEAVY_V2 = {
   /** …PLUS the cleave against a target he SEES in Berserk on the tick the attack is chosen: the escort's answer to
    *  Berserk (measured beside the Empress: her Berserk rush 38 → 33 of 40; average 23, skilled 20, spam 0). */
   escortVsBerserk: ['sweep', 'thrust', 'shove', 'cleave'] as readonly HeavyAttack[],
+  /** s held at a fire's edge before he GOES ROUND it by his wall-follow (the escort's existing re-plan point). */
+  fireDetourAfter: 0.6,
   pivot: { time: 0.47, dist: 0.74, turnRate: 6.0, cooldown: 3.0, offDeg: 65, within: 4 }, // turnRate 4.5 → 6.0 and offDeg 70 → 65 (measured: at 4.5 / 70 a player RUNNING round him at 1.6 m hit his flank in 36 of 40; at 6.0 / 65 in 0; the roll past unchanged at 21 of 40)
   stepIn: { dist: 1.2, time: 0.4, cooldown: 2.0, min: 3.1, max: 6, frontDeg: 35 },
 } as const;
@@ -1222,6 +1224,7 @@ export class HeavyActor implements EnemyActor {
 
   // ---------------------------------------------------------------- on foot (guard / investigate / search / return)
   private moveTo(ctx: SimContext, goal: Vec3, arrive: number): SteerResult {
+    this.moveGoal = { x: goal.x, z: goal.z, t: ctx.time };
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, (this.fightPace ? HEAVY_V2.walkSpeed : HEAVY.walkSpeed) * this.variance.speed, arrive, ctx.dt);
     this.fightPace = false;
     this.wish = { ...this.steer.wish };
@@ -2477,6 +2480,81 @@ export class HeavyActor implements EnemyActor {
   }
 
   // ---------------------------------------------------------------- body
+  /**
+   * HEAVY v2 fix pass 3 — GOING ROUND A PATCH: while the way he wants to go (`wish`) still runs into the patch (its
+   * radius + his body), he walks along its edge instead — the tangent on the side nearer his way (kept once chosen), with
+   * a slight outward lean, at his wanted speed. (A circular patch cannot be followed by the steering's plane-wall
+   * deflection: any deflection short of the tangent still enters it.) The step is vetoed like every move: the fire
+   * check, his ordinary leash — and a wall stops it, so with no way round (a doorway on fire) he waits at the edge.
+   */
+  private detour(ctx: SimContext, wx: number, wz: number): { x: number; z: number } {
+    const dp = this.detourPatch!;
+    const same = (a: { x: number; z: number } | null, b: { x: number; z: number } | null) => !!a && !!b && Math.hypot(a.x - b.x, a.z - b.z) < 1e-6;
+    const sp = Math.hypot(wx, wz);
+    // his WAY: toward the goal his walking is headed for this step (not the steering's momentary deflection), else his wish
+    const g = this.moveGoal && this.moveGoal.t >= ctx.time - 1e-9 ? this.moveGoal : null;
+    const gx = g ? g.x - this.pos.x : wx;
+    const gz = g ? g.z - this.pos.z : wz;
+    const gl = Math.hypot(gx, gz) || 1;
+    const ux = gx / gl;
+    const uz = gz / gl;
+    const ox = this.pos.x - dp.x;
+    const oz = this.pos.z - dp.z;
+    const l = Math.hypot(ox, oz) || 1;
+    const nx = ox / l;
+    const nz = oz / l;
+    // does the ray along his way meet the patch grown by his body? (else: no detour — straight on)
+    const rr = dp.r + R + 0.05;
+    const along = -(ox * ux + oz * uz);
+    const perp2 = ox * ox + oz * oz - along * along;
+    if (along <= 0 || perp2 >= rr * rr || (g && gl < along - Math.sqrt(Math.max(0, rr * rr - perp2)))) {
+      // his way no longer runs into the patch (or his goal is short of it): straight on, his steering as usual
+      this.detourSide = 0;
+      return { x: wx, z: wz };
+    }
+    if (same(dp, this.noWayRound)) return { x: 0, z: 0 }; // (no way round this patch: he waits at its edge)
+    if (this.detourSide === 0) {
+      this.detourSide = -nz * ux + nx * uz >= 0 ? 1 : -1;
+      this.detourFlipped = false;
+    }
+    for (;;) {
+      const tx = -nz * this.detourSide;
+      const tz = nx * this.detourSide;
+      let dx = tx + 0.25 * nx;
+      let dz = tz + 0.25 * nz;
+      const dl = Math.hypot(dx, dz);
+      dx /= dl;
+      dz /= dl;
+      const next = { x: this.pos.x + dx * sp * ctx.dt, y: this.pos.y, z: this.pos.z + dz * sp * ctx.dt };
+      // the way round must be open: the step's veto, his leash, footing — and room for his body a short way ahead (a
+      // wall there means this side is closed)
+      const ahead = { x: this.pos.x + dx * 0.3, y: this.pos.y + MOVE.stepHeight + 0.01, z: this.pos.z + dz * 0.3 };
+      const open =
+        !this.outOfLeash(next) &&
+        !this.fireInto(ctx, this.pos, next) &&
+        this.supported(ctx, this.pos, next.x, next.z) &&
+        ctx.physics.isFree(bodyBox({ pos: ahead, radius: R, height: H - MOVE.stepHeight - 0.05 }));
+      if (open) return { x: dx * sp, z: dz * sp };
+      if (this.detourFlipped) {
+        // both sides closed: no way round inside his leash — he waits at the edge (no oscillation, no creep)
+        this.noWayRound = dp;
+        return { x: 0, z: 0 };
+      }
+      this.detourFlipped = true;
+      this.detourSide = this.detourSide === 1 ? -1 : 1;
+    }
+  }
+  private detourFlipped = false;
+  /** Where his own walking is headed this step (moveTo's goal): the detour judges "the way is through the patch" by it. */
+  private moveGoal: { x: number; z: number; t: number } | null = null;
+  private detourSide: 0 | 1 | -1 = 0;
+  /** The patch he has gone round once, and one he found no way round (he waits at it); cleared when it burns out. */
+  private detoured: { x: number; z: number; r: number } | null = null;
+  private noWayRound: { x: number; z: number; r: number } | null = null;
+  /** HEAVY v2 fix pass 3: seconds held at a fire's edge; the patch he is held at; the patch he is going round. */
+  private fireWait = 0;
+  private heldAt: { x: number; z: number; r: number } | null = null;
+  private detourPatch: { x: number; z: number; r: number } | null = null;
   /** NOTREE: sliding off an un-standable (trunk / ward) top since offTrunkTop last acted; cleared on real ground. */
   private topExit = false;
   private integrate(ctx: SimContext): void {
@@ -2489,8 +2567,13 @@ export class HeavyActor implements EnemyActor {
       this.vel.z = 0;
     }
     const rooted = this.dead || this.flourish > 0 || this.action !== 'none';
-    const wx = rooted ? 0 : this.wish.x;
-    const wz = rooted ? 0 : this.wish.z;
+    let wx = rooted ? 0 : this.wish.x;
+    let wz = rooted ? 0 : this.wish.z;
+    if (!rooted && this.detourPatch && (wx !== 0 || wz !== 0)) {
+      const d = this.detour(ctx, wx, wz);
+      wx = d.x;
+      wz = d.z;
+    }
     // NOTREE: sliding off a trunk / ward top (offTrunkTop set the exit's velocity): its own will, friction and edge
     // guards wait until it has real ground under it again
     if (!thrusting && !this.topExit) {
@@ -2532,8 +2615,53 @@ export class HeavyActor implements EnemyActor {
         this.vel.x = 0;
         this.vel.z = 0;
         this.fireBlocked = true;
+        // the patch he is held at (the deepest one at the refused step): after fireDetourAfter he goes round it
+        if (!this.detourPatch) {
+          let best: { x: number; z: number; r: number } | null = null;
+          let deep = -Infinity;
+          for (const z of fireField(ctx.physics).views())
+            if (z.faction !== 'player') {
+              const d = z.radius - Math.hypot(nx - z.pos.x, nz - z.pos.z);
+              if (d > deep) {
+                deep = d;
+                best = { x: z.pos.x, z: z.pos.z, r: z.radius };
+              }
+            }
+          if (best && deep > 0) this.heldAt = best;
+        }
       }
     }
+    // HEAVY v2 fix pass 3 — GO ROUND, NEVER ACROSS: held at a fire's edge for fireDetourAfter s, he goes round the patch
+    // by his existing wall-follow (the patch is fed to his steering as a wall); the detour obeys the fire veto above and
+    // his leash / band; with no way round (a doorway on fire) the wall-follow gives up and he waits, as before
+    this.fireWait = this.fireBlocked ? this.fireWait + dt : 0;
+    const same = (a: { x: number; z: number } | null, b: { x: number; z: number } | null) => !!a && !!b && Math.hypot(a.x - b.x, a.z - b.z) < 1e-6;
+    if (this.fireBlocked && this.fireWait >= HEAVY_V2.fireDetourAfter - 1e-9 && this.heldAt && !this.detourPatch) {
+      // one way round per patch: held at a patch he has already gone round once means there is no way round it (his
+      // detour came back to it, e.g. a doorway on fire) — he waits at its edge until it burns out
+      if (same(this.heldAt, this.detoured)) {
+        this.noWayRound = this.heldAt;
+        this.detourPatch = this.heldAt; // (held by it: detour() keeps him standing while his way runs through it)
+      }
+      else if (!same(this.heldAt, this.noWayRound)) {
+        this.detourPatch = this.heldAt;
+        this.detoured = this.heldAt;
+      }
+    }
+    if (this.detourPatch) {
+      const dp = this.detourPatch;
+      const live = fireField(ctx.physics).burns(ctx, { x: dp.x, y: this.pos.y, z: dp.z }, 'player');
+      if (!live || Math.hypot(this.pos.x - dp.x, this.pos.z - dp.z) > dp.r + R + 1.0) {
+        this.detourPatch = null;
+        this.heldAt = null;
+        this.detourSide = 0;
+      }
+    }
+    for (const k of ['detoured', 'noWayRound'] as const) {
+      const q = this[k];
+      if (q && !fireField(ctx.physics).burns(ctx, { x: q.x, y: this.pos.y, z: q.z }, 'player')) this[k] = null;
+    }
+    if (!this.fireBlocked && !this.detourPatch) this.heldAt = null;
     // HEAVY-GUARD: no turning in his recovery either (a step past him ends behind him for the whole recovery), and a
     // slower neutral turn (HEAVY_GUARD.turnRate): outrunning his turn is a way to his back
     if (!this.dead && this.action !== 'stagger' && this.action !== 'active' && this.action !== 'recover') {
