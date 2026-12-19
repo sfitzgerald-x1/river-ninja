@@ -41,11 +41,12 @@ function flurry(berserk: boolean, n = 12): { staggered: boolean; poiseDrops: num
   return { staggered, poiseDrops };
 }
 
-describe('the Hollow Ronin against Berserk (R2 + health × 1.4)', () => {
-  it(`his health is RONIN.hp × 1.4 = ${RONIN_HP}`, () => {
+describe('the Hollow Ronin against Berserk (R2)', () => {
+  it(`his health is shared RONIN.hp as is = ${RONIN_HP} (the rework: no own multiplier)`, () => {
     const w = setupReal(roninSpawns(0), at(0, 0, -6), graveyard(), 0);
-    expect(w.ronin.hp()).toBe(504);
-    expect(RONIN_HP).toBe(Math.round(RONIN.hp * 1.4));
+    expect(w.ronin.hp()).toBe(RONIN.hp);
+    expect(w.ronin.maxHp()).toBe(RONIN.hp);
+    expect(RONIN_HP).toBe(RONIN.hp);
   });
 
   it('a Berserk flurry never staggers him: hits during the player\'s Berserk build no poise', () => {
@@ -62,9 +63,8 @@ describe('the Hollow Ronin against Berserk (R2 + health × 1.4)', () => {
     expect(r.poiseDrops.slice(0, -1).every((d) => d === 8)).toBe(true);
   });
 
-  it('with no Berserk the pick differs from main only by his health: at × 1 health, R2 on equals R2 off (three seeded base-kit fights: outcome, time, his remaining health, pips, evades; same process)', () => {
+  it('with no Berserk, R2 on equals R2 off (three seeded base-kit fights: outcome, time, his remaining health, pips, evades; same process)', () => {
     const run = (r2Off: boolean) => {
-      HollowRonin.hpMul = 1;
       HollowRonin.r2Off = r2Off;
       try {
         const got: string[] = [];
@@ -74,7 +74,6 @@ describe('the Hollow Ronin against Berserk (R2 + health × 1.4)', () => {
         }
         return got;
       } finally {
-        HollowRonin.hpMul = 1.4;
         HollowRonin.r2Off = false;
       }
     };
