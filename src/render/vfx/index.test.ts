@@ -695,26 +695,55 @@ describe('four-boss signals', () => {
     const live = (vfx: InkVfx) => (vfx as unknown as { strokes: { type: string; life: number }[] }).strokes.filter(s => s.life).map(s => s.type);
     const flecks = (vfx: InkVfx) => (vfx as unknown as { flecks: { life: number; age: number; color: T.Color; vel: T.Vector3; gravity: number }[] }).flecks.filter(f => f.life > f.age);
     const master = () => ({ ...windup('shogun'), id: 4, boss: 'shogun', anim: 'idle', pos: v3(0, 0, -6), height: 2.5, yaw: 0 } as CharacterView);
-    it('streams red ink up off him while enraged, and bursts when the rage is spent', () => {
-      const { vfx, bus } = harness(), m = master();
+    it('streams red ink up off him while enraged, never across his sword, and bursts when the rage is spent', () => {
+      const { vfx, bus, scene, stamps } = harness(), m = master();
       bus.emit('bossEngaged', { enemyId: 4, boss: 'shogun', name: 'The Shogun', fortId: 4 });
-      vfx.update(1 / 60, [m], 1);
+      vfx.update(1 / 60, [m], 1); const calm = stamps.count;
       m.enragedT = 6;
-      for (let t = 1.02; t < 2; t += 1 / 60) vfx.update(1 / 60, [m], t);
-      const rising = flecks(vfx).filter(f => f.color.getHexString() === new T.Color(P.enemyRed).getHexString() && f.vel.y > 1);
-      expect(rising.length).toBeGreaterThan(12);
+      vfx.update(1 / 60, [m], 1.02);
+      expect(stamps.count - calm).toBeGreaterThan(14); // the flares and the rising stream
+      // His blade raised across his body in a windup: no rage stroke within reach of it.
+      const blade = { id: 4, time: 1.04, grip: v3(0.3, 1.5, -5.6), tip: v3(-0.9, 2.6, -5.2), inkTip: v3(-0.9, 2.6, -5.2) };
+      scene.userData.masterBlade = blade;
+      const m4 = new T.Matrix4(), at = new T.Vector3(), sc = new T.Vector3(), q = new T.Quaternion();
+      const gx = blade.tip.x - blade.grip.x, gy = blade.tip.y - blade.grip.y, gz = blade.tip.z - blade.grip.z, len2 = gx * gx + gy * gy + gz * gz;
+      for (let t = 1.04; t < 3; t += 0.05) {
+        blade.time = t; m.attackPhase = 'startup';
+        vfx.update(0.05, [m], t);
+        for (let i = 0; i < stamps.count; i++) {
+          stamps.getMatrixAt(i, m4); m4.decompose(at, q, sc);
+          const k = Math.max(0, Math.min(1, ((at.x - blade.grip.x) * gx + (at.y - blade.grip.y) * gy + (at.z - blade.grip.z) * gz) / len2));
+          const d = Math.hypot(at.x - blade.grip.x - gx * k, at.y - blade.grip.y - gy * k, at.z - blade.grip.z - gz * k);
+          expect(d + 1e-6).toBeGreaterThan(0.35 + Math.max(sc.x, sc.y) * 0.5 - 0.02);
+        }
+      }
       expect(live(vfx)).not.toContain('flash');
-      m.enragedT = undefined; vfx.update(1 / 60, [m], 2.02);
+      m.enragedT = undefined; vfx.update(1 / 60, [m], 3.02);
       expect(live(vfx)).toContain('flash');
     });
-    it('paints the fan’s five rays on the floor while he charges it, and nothing otherwise', () => {
+    it('lays the fan’s five rays on the floor along the published aim, out to the published reach, up a slope', () => {
       const { vfx, bus, scene } = harness(), m = master();
       const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+      // A 13 % slope rising along +X, and he floats 2.5 m up.
+      vfx.setGroundSampler((x, _z) => ({ y: 0.13 * x, normal: { x: -0.13 / Math.hypot(1, 0.13), y: 1 / Math.hypot(1, 0.13), z: 0 } }));
+      m.pos = v3(0, 2.5, 0);
       bus.emit('bossEngaged', { enemyId: 4, boss: 'shogun', name: 'The Shogun', fortId: 4 });
       vfx.update(1 / 60, [m], 1); const base = decals.count;
-      m.castPattern = 'fan'; m.castPhase = 'charge'; m.castT = 0.5;
-      vfx.update(1 / 60, [m], 1.02); expect(decals.count - base).toBe(10);
-      m.castPattern = 'line'; vfx.update(1 / 60, [m], 1.04); expect(decals.count).toBe(base);
+      m.castPattern = 'fan'; m.castPhase = 'charge'; m.castT = 1; m.castAim = Math.PI / 2; m.castReach = 11.3; // aimed along +X (uphill)
+      vfx.update(1 / 60, [m], 1.02);
+      const m4 = new T.Matrix4(), at = new T.Vector3(), sc = new T.Vector3(), q = new T.Quaternion();
+      let far = 0;
+      for (let i = base; i < decals.count; i++) {
+        decals.getMatrixAt(i, m4); m4.decompose(at, q, sc);
+        expect(at.y).toBeGreaterThan(0.13 * at.x); expect(at.y).toBeLessThan(0.13 * at.x + 0.12); // on the floor, not under it
+        expect(Math.abs(Math.atan2(at.z, at.x))).toBeLessThan(Math.PI / 6 + 0.05); // within the 60° fan around the aim
+        far = Math.max(far, Math.hypot(at.x, at.z) + sc.x / 2);
+      }
+      expect(far).toBeGreaterThan(11); expect(far).toBeLessThan(12.6);
+      // Without a published reach: only a short direction tell.
+      m.castReach = undefined; vfx.update(1 / 60, [m], 1.04);
+      for (let i = base; i < decals.count; i++) { decals.getMatrixAt(i, m4); m4.decompose(at, q, sc); expect(Math.hypot(at.x, at.z)).toBeLessThan(3); }
+      m.castPattern = 'line'; vfx.update(1 / 60, [m], 1.06); expect(decals.count).toBe(base);
     });
     it('dissolves a struck echo that vanishes on the same tick, and only then', () => {
       const { vfx, bus } = harness(), m = master();
