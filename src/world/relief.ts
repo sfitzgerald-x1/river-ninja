@@ -1561,6 +1561,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
   };
   RELIEF.set(tc, info);
   switchbackBands(tc, info);
+  slotGorge(tc, info);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('relief-pre-rims', tc);
   containmentRims(tc, info);
   return info;
@@ -1649,6 +1650,126 @@ export function switchbackBands(tc: TerrainComposer, info: ReliefInfo): number {
     if (to === null || Math.abs(H[i] - to) < 1e-6) return;
     H[i] = to;
     n++;
+  });
+  return n;
+}
+
+/**
+ * LEG 3's SLOT GORGE (the lead's ruling 09:28; the movement coder's `slotReach`: a slot canyon over a long pit is
+ * wall-run-only — WALL_RUN_DESIGN.required.slotGorge): two parallel faces 3.2 m apart along x = 14, the floor gone for
+ * 36 m. The faces are the structures coders' box solids (the preview stands in for them); the relief gives the decks, the
+ * pit, the way back and the rim. Journey coordinates.
+ */
+export const LEG3_SLOT = {
+  x: 14,
+  width: 3.2,
+  deck: { y: 51, z0: 428, lip: 434 },
+  /** the pit's floor: 46 (5 m under the entry deck) to `deepZ0`, then down to `deepY` by `deepZ1` and on to the far
+   *  deck's face — from the 46 floor the far deck's lip (5.5 m up) is ≥ 22 m off, beyond the lip reach (3.93 m at 20–25 m,
+   *  5.81 at 15); from the deep floor it is 8 m up, beyond every mantle (the lead: the pit floor must not top the far deck) */
+  pit: { y: 46, z0: 434, z1: 470, deepZ0: 448, deepZ1: 454, deepY: 43.5 },
+  /** the far deck (5.5 m over the deep pit's end, 8 m over its 43.5 floor) and, on its north part, the resume shrine's
+   *  6 × 6 m (x 12…18, z 476…482: 26 m from A3's gate, clear of the stairs to the terrace) */
+  far: { y: 51.5, lip: 470, z1: 482 },
+  /** the entry face (east) runs the whole slot; the west face starts past the way back's opening */
+  faces: { east: { z0: 428, z1: 471 }, west: { z0: 442, z1: 471 }, top: 63, thick: 1.2 },
+  /** the way back: the pit's floor opens west into a bay, a ramp climbs south to the entry deck's side */
+  bay: { x0: 4, x1: 12, z0: 436, z1: 442 },
+  ramp: { x0: 4, x1: 10, zTop: 426, zFoot: 438 },
+  /** the rim: west of the slot, the block between the slot and the river (`y`: ≥ the entry deck + 8.2 from the low side
+   *  AND ≥ the terrace + 8.2 from the bowl — its top is no one's ground, or it would be a walk from the court round
+   *  A3's line), the bowl's river side (`riverY`: ≥ the court's 56.7 m fixtures + 8.2, the ward down) */
+  rim: { y: 63, riverY: 65.5, spur: 8.5, spurAir: 4.5, crest: 80, west: { x0: -24, x1: 10 }, block: { x0: 18, x1: 76, z0: 433, z1: 470 }, river: { x0: 65.5, x1: 77, z0: 470, z1: 538 } },
+} as const;
+
+/** The slot gorge's BOWL (the far side of its line): the far deck, the terrace and the court — for the floods and the
+ *  structures coder's closure. */
+export function slotBowl(): Rect {
+  const S = LEG3_SLOT;
+  return { x0: S.bay.x0 + 6, z0: S.far.lip + 1.5, x1: S.rim.river.x0 - 1.5, z1: S.rim.river.z1 - 0.7 };
+}
+
+/** The slot gorge's two faces as boxes (east: the entry face, the whole slot; west: from past the way back's opening),
+ *  down to the pit's deepest floor − 0.5 m, up to `faces.top`. */
+export function slotFaces(): { side: 'east' | 'west'; box: Box3 }[] {
+  const S = LEG3_SLOT;
+  const yLo = S.pit.deepY - 0.5;
+  const w = S.width / 2;
+  return [
+    { side: 'east', box: box3(S.x + w, yLo, S.faces.east.z0, S.x + w + S.faces.thick, S.faces.top, S.faces.east.z1) },
+    { side: 'west', box: box3(S.x - w - S.faces.thick, yLo, S.faces.west.z0, S.x - w, S.faces.top, S.faces.west.z1) },
+  ];
+}
+
+/** The pit's floor height at z (LEG3_SLOT's profile). */
+export function slotPitFloor(z: number): number {
+  const P = LEG3_SLOT.pit;
+  if (z <= P.deepZ0) return P.y;
+  if (z >= P.deepZ1) return P.deepY;
+  return P.y + ((P.deepY - P.y) * (z - P.deepZ0)) / (P.deepZ1 - P.deepZ0);
+}
+
+/**
+ * LEG 3's SLOT GORGE (the journey; `LEG3_SLOT`): the pit between the faces (x ± 2 of the slot's line — the faces stand
+ * in it, down to its floor) and its bay to the west; the way back (a ramp from the bay south up to the entry deck's
+ * side); the rim at `rim.y` (≥ the entry deck + 8.2) west of the slot, on the block between the slot and the river, and
+ * along the bowl's river side. Raise only for the rim, set for the pit, bay and ramp. Returns the vertices set.
+ */
+export function slotGorge(tc: TerrainComposer, info: ReliefInfo): number {
+  if (!info.layout.paths.some((p) => p.id === 'far-deck')) return 0;
+  const S = LEG3_SLOT;
+  const H = tc.heights;
+  let n = 0;
+  const set = (i: number, v: number) => {
+    if (Math.abs(H[i] - v) > 1e-6) {
+      H[i] = v;
+      n++;
+    }
+  };
+  const R = S.rim;
+  // THE SPUR's height per column: 8.5 m over the highest ground on either flank (within 14 m of its edges in z, ± 14 m
+  // in x), never under the rim — measured before anything is set
+  const C = tc.cols;
+  const cs = tc.cellSize;
+  const ri = (z: number) => clamp(Math.round((z - tc.originZ) / cs), 0, tc.rows - 1);
+  const spurZ0 = (x: number) => (x < S.ramp.x0 - 1.9 ? S.deck.z0 - 4 : S.bay.z1 + 1.9);
+  const spurZ1 = S.far.z1 + 2;
+  // (two reaches: a jump-mantle tops 7.5 m within 14 m; the air kit lands ≤ 4 m higher within ≈ 28 m — the spur stands
+  // 8.5 m over the first and 4.5 m over the second)
+  const flankMax = (c: number, reach: number): number => {
+    const x = tc.vx(c);
+    let m = -Infinity;
+    for (let cc = Math.max(0, c - Math.round(reach / cs)); cc <= Math.min(C - 1, c + Math.round(reach / cs)); cc++) {
+      const x2 = tc.vx(cc);
+      if (x2 > R.west.x1 + reach) continue;
+      const z0 = spurZ0(x);
+      for (let r = ri(z0 - reach); r < ri(z0); r++) m = Math.max(m, H[r * C + cc]);
+      for (let r = ri(spurZ1) + 1; r <= ri(spurZ1 + reach); r++) m = Math.max(m, H[r * C + cc]);
+    }
+    return m;
+  };
+  const colMax = new Float64Array(C).fill(-Infinity);
+  for (let c = 0; c < C; c++) if (tc.vx(c) <= R.west.x1) colMax[c] = Math.max(flankMax(c, 14), flankMax(c, 30) + R.spurAir - R.spur);
+  tc.forEachIn(rectXZ(tc.originX, S.deck.z0 - 4, R.block.x1 + 2, R.river.z1), (i, x, z) => {
+    const inSlot = Math.abs(x - S.x) <= 2.01;
+    // the pit (the faces stand in it), the bay and the way back
+    if (inSlot && z > S.pit.z0 + 0.01 && z < S.pit.z1 + 0.01) return set(i, slotPitFloor(z));
+    if (x >= S.bay.x0 - 0.01 && x <= S.bay.x1 + 0.01 && z >= S.bay.z0 - 0.01 && z <= S.bay.z1 + 0.01) return set(i, S.pit.y);
+    if (x >= S.ramp.x0 - 0.01 && x <= S.ramp.x1 + 0.01 && z >= S.ramp.zTop - 0.01 && z < S.bay.z0) {
+      const t = clamp((z - S.ramp.zTop) / (S.ramp.zFoot - S.ramp.zTop), 0, 1);
+      return set(i, S.deck.y + (S.pit.y - S.deck.y) * t);
+    }
+    // the rim (raise only)
+    // (the west rim runs on up the valley's west side to the level's edge as a SPUR: the side's own ground + `spur` — no
+    // walker on the side south of it (the low side) or north of it (the bowl's) reaches its top, as a line's shelf step
+    // runs up the side; the rims beyond are no one's ground then)
+    const westRim = x <= R.west.x1 && z >= spurZ0(x) && z <= spurZ1;
+    const block = x >= R.block.x0 && x <= R.block.x1 && z >= R.block.z0 && z <= R.block.z1;
+    const river = x >= R.river.x0 && x <= R.river.x1 && z >= R.river.z0 && z <= R.river.z1;
+    // (ground already crest country — over `crest` — is above the side's slide band, out of every walk: it stays)
+    if (westRim) return H[i] > R.crest ? undefined : set(i, Math.max(H[i], R.y, colMax[i % C] + R.spur));
+    const to = river && !block ? R.riverY : R.y;
+    if ((block || river) && H[i] < to) set(i, to);
   });
   return n;
 }
@@ -3787,6 +3908,14 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
       }
     }
   }
+  // LEG 3's SLOT GORGE: the two faces (the structures coders' boxes — these stand in for them in the preview): straight,
+  // vertical, down to the pit's floor for their whole length (nothing passes under), their tops at the rim's height
+  if (info.layout.paths.some((p) => p.id === 'far-deck')) {
+    for (const f of slotFaces()) {
+      b.solid(f.box, 'stone', { tag: 'runnable' });
+      keep.push({ x0: f.box.min.x, z0: f.box.min.z, x1: f.box.max.x, z1: f.box.max.z });
+    }
+  }
   // FALL ROCK WORK at the falls that close no arena (≥ 16 m from every containment line): boulder steps on the bank
   // beside the drop (1.4 → 1.6 m risers, tops ≤ 1.7 m apart: jumps), the last a climbable rock up to the upper bank —
   // a climb beside the cascade (a flank: the step is no seal); plunge-pool rim boulders at the foot
@@ -3916,9 +4045,13 @@ export function reliefProtect(info: ReliefInfo): (x: number, z: number) => boole
     const L = c.lane;
     return c.axis === 'z' ? { x0: w0 - 3, z0: L.z0 - 13, x1: w3 + 3, z1: L.z1 + 13 } : { x0: L.x0 - 13, z0: w0 - 3, x1: L.x1 + 13, z1: w3 + 3 };
   });
+  // and the slot gorge (its pit is a trench too: the filler raised it to 50.7)
+  const S = LEG3_SLOT;
+  const gorge = info.layout.paths.some((p) => p.id === 'far-deck') ? { x0: S.bay.x0 - 3, z0: S.ramp.zTop - 4, x1: S.x + 6, z1: S.far.z1 + 6 } : null;
   return (x, z) => {
     if (falls.some((f) => Math.hypot(f.x - x, f.z - z) < 16)) return true;
     if (cutRects.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1)) return true;
+    if (gorge && x >= gorge.x0 && x <= gorge.x1 && z >= gorge.z0 && z <= gorge.z1) return true;
     if (info.boundaryDistance(x, z) < SEAL_KEEP) return true;
     if (viewNear(x, z).d < VIEW_LANE + 4) return true; // the spawn's view axis: nothing taller than 0.5 m within 4 m
     if (info.tight?.inStretch(x, z)) return true; // the tight valley: no landform on its floor or walls
@@ -5423,6 +5556,17 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
     out.push(floodFrom(A.id, start, (i) => info.shelfIndex(vx(i), vz(i)) > ga && (g[i] >= info.shelf(vx(i), vz(i)) - 2 || !!info.graded?.[i]), ga));
   }
   // THE TIGHT VALLEY (1A): from the spawn, nothing behind the gate and nothing up on the walls is reached
+  // LEG 3's SLOT GORGE (the required route — the lead: the ravine the only way on): from the low side (the top switchback's
+  // bench and the slot's entry deck) nothing reaches the bowl (the far deck, the terrace, the court); the far deck is the
+  // seal's far side (the slot's wall-run chain is its only crossing)
+  if (layout.paths.some((p0) => p0.id === 'far-deck')) {
+    const B0 = slotBowl();
+    out.push(floodFrom('slot', (x, z, i) => x >= 12 && x <= 60 && z >= 424 && z <= 431 && g[i] <= LEG3_SLOT.deck.y + 0.5, (i) => {
+      const x = vx(i);
+      const z = vz(i);
+      return x >= B0.x0 && x <= B0.x1 && z >= B0.z0 && z <= B0.z1;
+    }, null));
+  }
   const tv = info.tight;
   if (tv) {
     const sp = layout.stops.find((s0) => s0.kind === 'spawn')!.pad!;
@@ -6385,6 +6529,17 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
     const [gx, gz] = J.gap.to;
     list.push({ kind: 'gorge', name: 'the washed-out gap (the bench ends over the pool)', rect: { x0: Math.min(fx, gx) - 6, z0: Math.min(fz, gz) - 6, x1: Math.max(fx, gx) + 6, z1: Math.max(fz, gz) + 6 } });
   }
+  // LEG 3's SLOT GORGE (the journey): the slot, its decks, bay and ramp; the rim's cliffs over the switchbacks and round
+  // the bowl
+  if (L.paths.some((p) => p.id === 'far-deck')) {
+    const S = LEG3_SLOT;
+    const R = S.rim;
+    list.push({ kind: 'gorge', name: 'the slot gorge (its pit, decks and way back)', rect: { x0: S.bay.x0 - 2, z0: S.ramp.zTop - 4, x1: S.x + 4, z1: S.far.z1 + 3 } });
+    list.push({ kind: 'cliff', name: "the slot's rim block (over the switchbacks and the bowl)", rect: { x0: R.block.x0 - 2, z0: R.block.z0 - 4, x1: R.block.x1 + 2, z1: R.block.z1 + 4 } });
+    list.push({ kind: 'cliff', name: "the slot's west rim (its spur up the valley side)", rect: { x0: -60, z0: S.deck.z0 - 8, x1: R.west.x1 + 2, z1: S.far.z1 + 4 } });
+    list.push({ kind: 'cliff', name: "the slot's west rim (its spur against the crest)", rect: { x0: B.x0, z0: S.deck.z0 - 16, x1: -60, z1: S.far.z1 + 4 } });
+    list.push({ kind: 'cliff', name: "the bowl's river wall", rect: { x0: R.river.x0 - 2, z0: R.river.z0 - 4, x1: R.river.x1 + 3, z1: R.river.z1 + 3 } });
+  }
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z0, x1: B.x0 + 20, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x1 - 20, z0: B.z0, x1: B.x1, z1: B.z1 } });
   list.push({ kind: 'cliff', name: 'the level edge', rect: { x0: B.x0, z0: B.z1 - 20, x1: B.x1, z1: B.z1 } });
@@ -6443,7 +6598,10 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   // is still a knife in the player's eye: the lead, the gap's bench end)
   // (and the rock BEHIND the spawn's closed gate and the level's edge: beyond the playable edge, out of every view)
   const inFall = (x: number, z: number) => list.some((f) => f.name.startsWith('fall at') || f.name.startsWith("the pond's waterfall") || f.name.startsWith('the rock behind the spawn gate') || f.name === 'the level edge' ? x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1 : false);
-  return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z), ribExempt: (x, z) => inFall(x, z) || onLine(x, z) };
+  // (the slot gorge's rim corners stand over two low sides at once — the bench and the pit — as a line's corners do)
+  const slotG = list.filter((f) => /^the slot|^the bowl's river wall/.test(f.name));
+  const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
+  return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z), ribExempt: (x, z) => inFall(x, z) || onLine(x, z) || inSlotG(x, z) };
 }
 
 /** The road bench's numbers: the bench reaches 0.6 m beyond the path's edge each side; the uphill cut bank rises at 60°,
