@@ -3,7 +3,7 @@
 // overlap with every living body is resolved in THAT step, before his view is published and before any later actor tests
 // a hit on him: outward from the body's centre, else sideways, else the nearest pose on his own side — never through the
 // body. Dodge / air-dash i-frame endings keep the ordinary separation exactly (a roll through a body is untouched). A hit
-// that ends his Phase during ANOTHER actor's update is resolved on his next step, one tick later (the known limit).
+// that ends his Phase — usually during ANOTHER actor's update — is resolved inside receiveHit, on the hit's own tick.
 import { describe, expect, it } from 'vitest';
 import { BODY_SIZE, type Actor, type Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
@@ -168,18 +168,30 @@ describe('REVEAL: turning solid inside a body resolves the overlap on that same 
     expect(r.p.pos.z).toBeLessThan(1.6); // (inside, never across the face)
   });
 
-  it('a hit that ends his Phase during another actor\u2019s update: the overlap is there on that tick, resolved on his next step (one tick later)', () => {
+  it('a hit that ends his Phase during another actor\u2019s update: resolved on the HIT\u2019S OWN TICK, once, and no later hit that tick can land', () => {
     const r = setup();
     const d = dummy(r, 60, 0, 1.0);
     goStill(r);
     stand(r, 0.1, 0.8);
+    const ctx = r.sim.context(inp({}), 1 / 60);
+    const hit = { attackerId: 60, kind: 'enemySlash', damage: 1, knockback: { x: 0, y: 0, z: 0 }, pos: { ...d.pos }, heavy: false } as Parameters<typeof r.p.receiveHit>[0];
     // (another actor's hit lands after his update this tick)
-    r.p.receiveHit({ attackerId: 60, kind: 'enemySlash', damage: 1, knockback: { x: 0, y: 0, z: 0 }, pos: { ...d.pos }, heavy: false }, r.sim.context(inp({}), 1 / 60));
-    expect(gap(r, d)).toBeLessThan(need(d)); // (still overlapping on the hit's tick: the known limit)
-    r.step({ yaw: 0 });
+    const res = r.p.receiveHit(hit, ctx);
+    expect(res.applied).toBe(true);
     expect(passesThroughBodies(r.p)).toBe(false);
-    expect(gap(r, d)).toBeGreaterThanOrEqual(need(d) - 1e-6);
+    expect(gap(r, d)).toBeGreaterThanOrEqual(need(d) - 1e-6); // (apart already on the hit's tick)
     expect(lastPush(r)).toBeLessThanOrEqual(need(d) + 0.02 + 1e-6);
+    expect(reveals(r)).toBe(1);
+    // the rest of that attacker's hit volumes (or anyone's) this tick, wherever he now stands: refused (hurtInvuln)
+    const again = r.p.receiveHit({ ...hit, pos: { ...r.p.pos } }, ctx);
+    expect(again.applied).toBe(false);
+    expect(reveals(r)).toBe(1);
+    // his next step: no second push (the reveal was consumed by the hit)
+    const before = { ...r.p.pos };
+    r.step({ yaw: 0 });
+    expect(reveals(r)).toBe(1);
+    expect(Math.hypot(r.p.pos.x - before.x, r.p.pos.z - before.z)).toBeLessThan(0.05); // (only his own hurt-step motion)
+    expect(gap(r, d)).toBeGreaterThanOrEqual(need(d) - 1e-6);
   });
 
   it('every Phase-reveal push is at most his radius + the body\u2019s + the skin (dead centre included)', () => {

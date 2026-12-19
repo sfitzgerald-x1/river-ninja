@@ -6,7 +6,7 @@ import { BODY_SIZE } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Box3, Vec3 } from '../../core/math';
 import { distXZ } from '../../core/math';
-import { EVADED, Health, NO_HIT, type HitResultEx } from '../shared/damage';
+import { EVADED, Health, NO_HIT, type EvadeReason, type HitResultEx } from '../shared/damage';
 import { concealment, movementNoise, type PlayerCamera, type StealthProfile } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { canAttackIn, FREE, noCombat, type MotorDirective, type MotorView, type PlayerActor, type PlayerCombatModule, type PlayerHud, type PlayerOptions } from '../shared/player';
@@ -38,6 +38,9 @@ const SPAWN_CLEAR_RADIUS = 1.5;
 const UPPER_BODY: ReadonlySet<string> = new Set(['cast', 'throw', 'chargeWindup']);
 /** v5.0: a failed boundary-water ('deepWater' zone) return search is retried every this many ticks while he is in it. */
 const WATER_RETRY_TICKS = 10;
+
+/** A refused hit: `EVADED` (no deflect spark) with its reason (shared HitResultEx.evadedBy). */
+const refused = (by: EvadeReason): HitResultEx => ({ ...EVADED, evadedBy: by });
 
 export class Player implements PlayerActor {
   readonly id: number;
@@ -421,20 +424,29 @@ export class Player implements PlayerActor {
     return this.spawnT > 0 || (this.pendingSpawn !== null && this.pendingSpawn.duration > 0);
   }
 
+  /** What the running `health.invuln` window came from: a hit's mercy, or a kill-volume return's grace. */
+  private invulnBy: 'mercy' | 'grace' = 'mercy';
+
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.alive()) return NO_HIT;
-    if (this.spawning) return EVADED; // stepping out of the ink swipe: not there yet
+    if (this.spawning) return refused('spawn'); // stepping out of the ink swipe: not there yet
     if (this.body.dodgeInvulnerable) {
       if (this.perfectSerial !== this.body.dodgeSerial) {
         this.perfectSerial = this.body.dodgeSerial;
         ctx.events.emit('perfectDodge', { id: this.id, pos: { ...this.body.pos } });
       }
-      return EVADED;
+      return refused(this.body.mode === 'airDash' ? 'airDash' : 'roll');
     }
     // BERSERK: every hit is refused — enemy hits, burning-ground 'hazard' ticks, everything: no damage, no hitstun, no
-    // knockback, no stagger; not applied (the attacker's hit deflects)
-    if (this.berserk) return NO_HIT;
-    if (this.health.invuln > 0 || this.directive.invulnerable) return EVADED;
+    // knockback, no stagger; not applied (the attacker's hit deflects: no `evaded`)
+    if (this.berserk) return { ...NO_HIT, evadedBy: 'berserk' };
+    if (this.health.invuln > 0) return refused(this.invulnBy);
+    if (this.directive.invulnerable) {
+      // combat's protection: an assassination's, a finisher's (both carry their anim), else a Phase step's i-frames
+      const a = this.directive.anim?.anim as string | undefined;
+      return refused(a === 'finisher' ? 'finisher' : a === 'assassinate' ? 'assassinate' : 'phase');
+    }
+    this.invulnBy = 'mercy';
     const r = this.health.damage(hit.damage, PLAYER.hurtInvuln);
     this.regenT = 0;
     this.revealT = STEALTH.thicketRevealTime; // a hit gives a thicket position away
@@ -444,6 +456,16 @@ export class Player implements PlayerActor {
       this.body.hurt(hit.knockback, hit.heavy);
       this.clearCombatState();
       this.combat.interrupt('hurt');
+      // REVEAL (a hit ends the Phase — usually inside ANOTHER actor's update, after his own step): resolve the overlap
+      // NOW, under the same rules (outward / the perpendiculars / his own side, never through the centre, a face, a drop
+      // or onto a top; at most the two radii + the skin), before the step publishes his view — not one tick later. Safe
+      // inside the attacker's update: this hit has just started PLAYER.hurtInvuln, so every later hit volume this tick
+      // (this attacker's or anyone's) is refused wherever he now stands; and the reveal is consumed here, so his next
+      // step does not push him again.
+      if (this.revealDue) {
+        this.revealDue = false;
+        this.revealOut(ctx);
+      }
     }
     return { applied: true, damage: r.damage, killed: r.killed };
   }
@@ -576,6 +598,7 @@ export class Player implements PlayerActor {
       const safe = this.findReturn(ctx);
       if (!safe) return this.hazardDeath(ctx, true);
       if (pip) {
+        this.invulnBy = 'grace';
         const r = this.health.damage(PLAYER.hazardDamage, PLAYER.hurtInvuln);
         this.regenT = 0;
         ctx.events.emit('playerDamaged', { hp: this.health.hp, maxHp: this.health.max, amount: r.damage });

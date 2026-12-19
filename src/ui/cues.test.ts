@@ -113,7 +113,7 @@ it('teaches E for auto-aimed shuriken and Click for assassinations in cues and t
   expect(text[text.indexOf('Assassinate from behind') - 1]).toBe('Left click');
   expect(text[text.indexOf('Plunge from above an unaware foe') - 1]).toBe('Left click');
   expect(text.filter(s => s === 'E')).toHaveLength(1);
-  for (const [key, name] of [['X', 'Berserk'], ['R', 'Fire'], ['F', 'Phase']]) {
+  for (const [key, name] of [['X', 'Berserk'], ['R', 'Dragon’s Breath'], ['F', 'Phase']]) {
     expect(text.filter(s => s === key)).toHaveLength(1);
     expect(text[text.indexOf(key) + 1].startsWith(name)).toBe(true);
   }
@@ -137,7 +137,7 @@ it.each(['attack', 'charge', 'cutArrow', 'dropAttack', 'plunge', 'assassinate', 
   }
 });
 
-it.each([['berserk', 'X', 'Berserk'], ['fire', 'R', 'Fire'], ['phase', 'F', 'Phase']] as const)('teaches %s only when spendable, even during partial recharge', (id, key, title) => {
+it.each([['berserk', 'X', 'Berserk'], ['fire', 'R', 'Dragon’s Breath'], ['phase', 'F', 'Phase']] as const)('teaches %s only when spendable, even during partial recharge', (id, key, title) => {
   const { q, view, tick } = setup(); view.affordances = []; view.lockOn = pos;
   const skill = { id, unlocked: false, cooldown: 7, cooldownMax: 10, charges: 0 };
   view.abilities = [skill]; expect(tick(20)).toBeUndefined();
@@ -265,7 +265,7 @@ it('the pause sheet greys and padlocks the powers not won yet, saying how to ear
   pauseSheet(c, 1280, 720, false, skills(false, false, false));
   const sheet = text.join(' | ');
   expect(sheet).toContain('Berserk · defeat the Bandit King');
-  expect(sheet).toContain('Fire · defeat the Dragon Empress');
+  expect(sheet).toContain('Dragon’s Breath · defeat the Dragon Empress');
   expect(sheet).toContain('Phase · defeat the Hollow Ronin');
   expect(sheet).not.toContain('invincible for 5 s');
   for (const key of ['X', 'R', 'F']) expect(alphaAt[key]).toBeLessThan(0.5);
