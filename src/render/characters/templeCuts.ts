@@ -8,14 +8,18 @@ import { masterPointZ } from './dimensions';
 // Metres in the actor frame. The two arms share ONE rigid handle; swing
 // bearing and pitch, not a linear path through the middle of the kabuto.
 //                         x, y, z, bearing, pitch, waist turn, lean
-const high = [-0.32, 1.96, 0.625, -1.81, 0.99, -0.52, -0.13];
-const low = [0.34, 1.13, 0.52, 1.32, -0.58, 0.64, 0.13];
+const high = [-0.29, 1.89, 0.57, -1.76, 0.99, -0.52, -0.1];
+const low = [0.305, 1.13, 0.52, 1.24, -0.58, 0.64, 0.13];
 const lifted = [-0.32, 1.78, 0.58, -1.24, 0.71, -0.54, -0.06];
 const sweep = [-0.39, 1.4, 0.47, -1.66, 0.04, -0.73, 0];
-const across = [0.4, 1.34, 0.56, 1.42, -0.1, 0.74, 0.12];
+const across = [0.36, 1.34, 0.56, 1.29, -0.1, 0.74, 0.12];
 const length = 0.975 * 0.552 * masterPointZ;
-const meeting = [0, 1.4, 0.968, 0, -Math.asin(0.16 / length), 0.1, 0];
-const step = [0, 1.41, 0.78, 0, -Math.asin(0.17 / length), 0.14, 0.19];
+// These are crossings, not holds. The blade enters the wedge on a
+// different bearing and plane on each beat of the chain.
+const down = [-0.032, 1.335, 0.985, -0.12, -0.21, 0.01, 0.375];
+const upCut = [0.04, 1.415, 0.97, 0.14, 0.053, 0.09, 0.02];
+const flat = [0.02, 1.36, 0.964, 0.115, -0.04, 0.08, 0.06];
+const step = [-0.03, 1.41, 0.63, -0.11, -0.135, 0.14, 0.19];
 const dash = [-0.29, 1.39, 0.49, -1.24, 0.36, -0.34, 0];
 const brace = [-0.23, 1.22, 0.415, -0.45, 0.22, -0.38, 0.07];
 // The moving capsule only has 70 cm lead plus its 1 m end cap.
@@ -37,7 +41,7 @@ function travel(t: number) {
 
 export class TempleCuts {
   active = false;
-  private key = meeting.slice();
+  private key = down.slice();
   private portal = false;
   private tail = false;
   private dashing = false;
@@ -53,12 +57,21 @@ export class TempleCuts {
   private pole = new T.Vector3();
   private direction = new T.Vector3();
   private q = new T.Quaternion();
-  private orient = new T.Quaternion();
+  private inverse = new T.Matrix4();
   private blade = new T.Matrix4();
-  private ink = new T.Matrix4();
+  private wrist = new T.Vector3();
+  private palm = new T.Vector3();
 
   private mix(a: number[], b: number[], t: number) {
     for (let i = 0; i < a.length; i++) this.key[i] = a[i] + t * (b[i] - a[i]);
+  }
+
+  // Signed time from the hit: accelerate into the contact, brake only
+  // after it. Only depth eases to rest at maximum arm extension.
+  private cut(hit: number[], end: number[], time: number) {
+    const t = Math.min(1, Math.abs(time));
+    this.mix(hit, end, t * (2 - t));
+    this.key[2] = hit[2] + (end[2] - hit[2]) * smoothstep(0, 1, t);
   }
 
   // The emitter resets progress on each hit and resets the index again
@@ -72,26 +85,27 @@ export class TempleCuts {
     }
     if (v.footwork === 'dashTell' || v.footwork === 'dashIn')
       this.mix(brace, dash, v.footwork === 'dashIn' ? smoothstep(0, 1, v.footworkT ?? 0) : 0);
-    else if (this.portal && a !== 'attack') this.mix(sweep, step, v.telegraph === 'leap' ? smoothstep(0.54, 1, p) : 0);
+    else if (this.portal && a !== 'attack') this.cut(step, sweep, v.telegraph === 'leap' ? (p - 1) / 0.4 : -1);
     else if (a === 'rush' || (a === 'windup' && v.telegraph === 'rush'))
       this.mix(brace, drive, a === 'rush' ? 1 : smoothstep(0.55, 0.96, p));
     else if (a === 'windup' && v.telegraph === 'slash') {
       if (rising) this.mix(gather, lift, travel((p - 0.4) / 0.6));
-      else this.mix(high, meeting, travel((p - 0.57) / 0.43));
+      else this.cut(down, high, (p - 1) / 0.51);
     } else if (a === 'attack') {
-      if (this.landing) this.mix(meeting, low, 1);
+      if (this.landing) this.mix(down, low, 1);
       else if (rising) this.mix(lift, overhead, smoothstep(0, 0.12, v.animTime));
       else if (v.comboIndex === 2) {
         this.tail = true;
-        this.mix(meeting, across, smoothstep(0, 1, p));
+        this.cut(flat, across, p);
       } else if (v.comboIndex === 1) {
-        if (p < 0.34) this.mix(meeting, lifted, travel(p / 0.286));
-        else if (p < 0.71) this.mix(lifted, sweep, smoothstep(0.34, 0.56, p));
-        else this.mix(sweep, meeting, smoothstep(0.71, 1, p));
+        if (p < 0.34) this.cut(upCut, lifted, p / 0.334);
+        else if (p < 0.71) this.mix(lifted, sweep, smoothstep(0.34, 0.61, p));
+        else this.cut(flat, sweep, (p - 1) / 0.28);
       } else if (v.telegraph === 'slash') {
-        this.mix(meeting, low, p < 0.5 ? smoothstep(0, 0.43, p) : 1 - smoothstep(0.56, 1, p));
+        if (p < 0.5) this.cut(down, low, p / 0.5);
+        else this.cut(upCut, low, (p - 1) / 0.45);
       } else if (this.tail) this.mix(across, across, 1);
-      else this.mix(this.portal ? step : meeting, this.portal ? across : low, travel(v.animTime / 0.15));
+      else this.cut(this.portal ? step : down, this.portal ? across : low, v.animTime / 0.18);
     } else return false;
     return true;
   }
@@ -159,34 +173,64 @@ export class TempleCuts {
     steel.compose(this.point, this.q, this.pole.setScalar(scale * 0.552));
   }
 
-  // fitCut may rotate a late swipe around the grip. Solve BOTH palms on
-  // that final axis, then restore their child props after IK refreshes them.
+  // Contact fitting may have turned the blade. Project the shared hilt
+  // into both arms' reach BEFORE solving either arm or emitting the ink.
+  // Use clavicle space: under the armour scale a reach sphere in actor
+  // space would still leave the wrist short on diagonals.
   bind(rig: Rig, ik: Contacts) {
-    const { sword, offhand, handL, handR } = rig.parts;
+    const { sword, handL, handR } = rig.parts;
     this.blade.copy(sword.matrixWorld);
-    this.ink.copy(offhand.matrixWorld);
-    const d = this.direction.setFromMatrixColumn(this.blade, 2).normalize();
+    this.direction.setFromMatrixColumn(this.blade, 2).normalize();
+    this.point.setFromMatrixPosition(this.blade);
+    for (let pass = 0; pass < 3; pass++) {
+      let changed = false;
+      for (let side = -1; side <= 1; side += 2) {
+        const hand = side < 0 ? handR : handL;
+        const lower = hand.parent!,
+          upper = lower.parent!;
+        this.target(hand, side);
+        const reach = lower.position.length() + hand.position.length() - 0.002;
+        const delta = this.wrist.sub(upper.position);
+        if (delta.lengthSq() <= reach * reach) continue;
+        const excess = delta.multiplyScalar(reach / delta.length() - 1);
+        this.pole
+          .copy(excess)
+          .applyMatrix4(upper.parent!.matrixWorld)
+          .sub(this.palm.setFromMatrixPosition(upper.parent!.matrixWorld));
+        this.point.add(this.pole);
+        changed = true;
+      }
+      if (!changed) break;
+    }
     for (let side = -1; side <= 1; side += 2) {
       const hand = side < 0 ? handR : handL;
-      const wrist = this.point.setFromMatrixPosition(this.blade);
-      if (this.blend < 1) {
-        const [x, y, z, yaw, pitch] = this.key;
-        wrist.set(x, y, z);
-        d.set(Math.cos(pitch) * Math.sin(yaw), Math.sin(pitch), Math.cos(pitch) * Math.cos(yaw));
-      }
-      wrist.addScaledVector(d, side < 0 ? 0.05 : -0.104);
-      const palm = this.pole.set(-side, 0, 0.31).normalize();
-      this.orient.setFromUnitVectors(up, palm);
-      wrist.addScaledVector(palm, -0.09);
-      if (this.blend < 1) wrist.lerp(side < 0 ? this.fromR : this.fromL, 1 - this.blend);
-      ik.solve(hand, wrist, false, this.pole.set(side, -0.43, -0.34), this.orient);
-      // The broad armour's non-uniform scale shears the wrist after IK.
-      // Correct the palm offset along its displayed (not ideal) axis.
-      wrist.addScaledVector(this.pole.set(-side, 0, 0.31).normalize(), 0.09 * this.blend);
-      wrist.addScaledVector(this.pole.setFromMatrixColumn(hand.matrixWorld, 1).normalize(), -0.09 * this.blend);
-      hand.matrixWorld.setPosition(wrist);
+      const lower = hand.parent!,
+        upper = lower.parent!;
+      this.target(hand, side);
+      this.pole.set(side, -0.43, -0.34).transformDirection(this.inverse).add(upper.position);
+      ik.solveLocal(hand, this.wrist, this.pole);
+      // Aim the palm in the actual forearm frame. Never translate a hand
+      // independently of the wrist socket, even at full extension.
+      this.palm.transformDirection(this.inverse.copy(lower.matrixWorld).invert());
+      hand.quaternion.setFromUnitVectors(up, this.palm);
+      hand.updateMatrixWorld(true);
     }
-    sword.matrixWorld.copy(this.blade);
-    offhand.matrixWorld.copy(this.ink);
+    sword.matrixWorld.copy(this.blade).setPosition(this.point);
+  }
+
+  private target(hand: T.Object3D, side: number) {
+    this.inverse.copy(hand.parent!.parent!.parent!.matrixWorld).invert();
+    this.palm.set(-side, 0, 1.45).normalize();
+    this.wrist
+      .copy(this.point)
+      .addScaledVector(this.direction, side < 0 ? 0.05 : -0.104)
+      .addScaledVector(this.palm, -0.09);
+    if (this.blend < 1) {
+      // The hilt itself is already travelling from `from`. Blend only
+      // the offset so the wrist does not lag then slingshot into place.
+      this.wrist.sub(this.point).multiplyScalar(this.blend).add(this.point);
+      this.wrist.addScaledVector(this.pole.copy(side < 0 ? this.fromR : this.fromL).sub(this.from), 1 - this.blend);
+    }
+    this.wrist.applyMatrix4(this.inverse);
   }
 }

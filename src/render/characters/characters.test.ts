@@ -606,21 +606,32 @@ describe('3D character renderer', () => {
     const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'shogun', height: 2.5, grounded: true };
     const { handR, handL, sword } = rig.parts;
     function sample(anim: CharacterView['anim'], comboIndex: number, animProgress: number, slash = true) {
-      rig.pose({ ...v, anim, comboIndex, animProgress, telegraph: slash ? 'slash' : undefined }, FIXED_DT);
+      const animTime = anim === 'windup' ? animProgress * 0.5 : 0;
+      rig.pose({ ...v, anim, comboIndex, animTime, animProgress, telegraph: slash ? 'slash' : undefined }, FIXED_DT);
       const axis = new T.Vector3().setFromMatrixColumn(sword.matrixWorld, 2).normalize();
       for (const hand of [handR, handL]) {
+        const socket = hand.position.clone().applyMatrix4(hand.parent!.matrixWorld);
+        const wrist = new T.Vector3().setFromMatrixPosition(hand.matrixWorld);
+        expect(wrist.distanceTo(socket)).toBeLessThan(0.001);
         const palm = new T.Vector3().setFromMatrixColumn(hand.matrixWorld, 1).setLength(0.09);
-        palm.add(new T.Vector3().setFromMatrixPosition(hand.matrixWorld));
+        palm.add(wrist);
         const grip = new T.Vector3().setFromMatrixPosition(sword.matrixWorld);
         grip.addScaledVector(axis, hand === handR ? 0.05 : -0.104);
         expect(palm.distanceTo(grip)).toBeLessThan(0.001);
       }
       return new T.Vector3(0, 0, masterPointZ).applyMatrix4(sword.matrixWorld);
     }
+    // Let the guard close and the lead shoulder advance over the real tell.
+    for (let i = 0; i < 60; i++) rig.pose({ ...v, animTime: i / 60 }, FIXED_DT);
+    for (let i = 0; i < 16; i++)
+      rig.pose({ ...v, anim: 'windup', telegraph: 'slash', animProgress: i / 30, animTime: i / 60 }, FIXED_DT);
     const high = sample('windup', 0, 0.55);
     expect(high.y).toBeGreaterThan(2.6);
     expect(high.x).toBeLessThan(-0.7);
-    expect(sample('attack', 0, 0).z).toBeGreaterThan(1.95);
+    for (let i = 17; i < 30; i++) sample('windup', 0, i / 30);
+    // The diagonal engages off centre. The unadvanced stance must still
+    // carry the full-length steel out in front without stretching a wrist.
+    expect(sample('attack', 0, 0).z).toBeGreaterThan(1.9);
     expect(sample('attack', 0, 0.5).y).toBeLessThan(0.8);
     expect(sample('attack', 1, 0.32).y).toBeGreaterThan(2.25);
     const start = sample('attack', 1, 0.65);
