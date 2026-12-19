@@ -20,6 +20,8 @@ const J = LEG4_JOURNEY;
 const G = J.gorge;
 /** what waits on the terrain's later steps (the gorge's pit: step 4) — named, printed, not passed silently */
 const PENDING = /PENDING the terrain's cut/;
+/** the frozen lake's basin and ice paint (the terrain coder's, after the user's ask): printed until cut, never passed silently */
+const LAKE_PENDING = /PENDING the terrain's basin/;
 const boxBoxD = (a: Box3, b: Box3) => Math.hypot(Math.max(0, a.min.x - b.max.x, b.min.x - a.max.x), Math.max(0, a.min.z - b.max.z, b.min.z - a.max.z));
 
 describe('the journey, leg 4: journeyProblems', () => {
@@ -27,11 +29,42 @@ describe('the journey, leg 4: journeyProblems', () => {
     it(`seed ${seed}: clean, nothing pending`, T, () => {
       const C = seed === 1 ? base : composeLeg4(seed);
       const all = journeyProblems(C.level, C.structures, C.ctx);
-      const p = all.filter((q) => !PENDING.test(q));
-      console.log(`JOURNEY leg 4 seed ${seed}: ${p.length} problems${p.length ? '\n  ' + p.join('\n  ') : ''}${all.some((q) => PENDING.test(q)) ? '\n  PENDING: ' + all.filter((q) => PENDING.test(q)).join('; ') : ''}`);
+      const p = all.filter((q) => !PENDING.test(q) && !LAKE_PENDING.test(q));
+      const pend = all.filter((q) => PENDING.test(q) || LAKE_PENDING.test(q));
+      console.log(`JOURNEY leg 4 seed ${seed}: ${p.length} problems${p.length ? '\n  ' + p.join('\n  ') : ''}${pend.length ? '\n  PENDING: ' + pend.join('; ') : ''}`);
       if (seed === 1) console.log(`JOURNEY leg 4: solids ${C.counts.before.solids} → ${C.counts.after.solids} (+${C.structures.solids.length} − ${C.applied.removed.trunks} trunks), zones ${C.counts.before.zones} → ${C.counts.after.zones}, decor ${C.counts.before.decor} → ${C.counts.after.decor}`);
       expect(p).toEqual([]);
     });
+});
+
+describe('the journey, leg 4: the frozen lake (the user\'s garden set-piece)', () => {
+  const L = base.structures.checks.lake!;
+  it('one snow-covered sakura on the island, with its trunk column; the lake is ice (ground, no water)', T, () => {
+    const trees = base.level.decor.filter((d) => d.tag === 'snow-sakura');
+    expect(trees.length).toBe(1);
+    const t = trees[0];
+    expect(t.kind).toBe('blossom');
+    expect(Math.hypot(t.pos.x - L.island.x, t.pos.z - L.island.z)).toBeLessThan(0.01);
+    const col = base.level.solids.find((so) => so.tag === 'trunk' && Math.hypot((so.box.min.x + so.box.max.x) / 2 - t.pos.x, (so.box.min.z + so.box.max.z) / 2 - t.pos.z) < 0.01);
+    expect(col?.shape).toBe('cylinder');
+    const xs = L.outline.map((q) => q[0]);
+    const zs = L.outline.map((q) => q[1]);
+    console.log(`JOURNEY leg 4 lake: ${(Math.max(...xs) - Math.min(...xs)).toFixed(1)} × ${(Math.max(...zs) - Math.min(...zs)).toFixed(1)} m, island (${L.island.x}, ${L.island.z}) r ${L.island.r}, ice ${L.iceY}, sakura scale ${t.scale}`);
+    expect(base.level.decor.filter((d) => d.leg === 4 && ['grass', 'bamboo'].includes(d.kind) && Math.hypot(d.pos.x - L.island.x, d.pos.z - L.island.z) < 8).length).toBe(0);
+  });
+  it('mutations: a lantern on the ice, a second sakura, a pine in the bamboo leg, the island at the shore — each caught', T, () => {
+    const run = (f: (lv: typeof base.level, s: typeof base.structures) => void) => {
+      const lv = structuredClone(base.level);
+      const s = structuredClone(base.structures);
+      f(lv, s);
+      return journeyProblems(lv, s, base.ctx).filter((q) => !LAKE_PENDING.test(q));
+    };
+    const onIce = { x: L.island.x + 6, y: L.iceY, z: L.island.z };
+    expect(run((lv) => lv.decor.push({ kind: 'stoneLantern', pos: onIce, leg: 4 } as never)).some((q) => /stone lantern/.test(q))).toBe(true);
+    expect(run((lv) => lv.decor.push({ kind: 'blossom', pos: { ...onIce, x: onIce.x - 12 }, tag: 'snow-sakura', leg: 4 } as never)).some((q) => /exactly one/.test(q))).toBe(true);
+    expect(run((lv) => lv.decor.push({ kind: 'pine', pos: { x: 0, y: 68, z: 700 }, leg: 4 } as never)).some((q) => /bamboo only/.test(q))).toBe(true);
+    expect(run((_lv, s) => { s.checks.lake!.island = { ...s.checks.lake!.island, x: L.outline[0][0] + 1, z: L.outline[0][1] }; }).some((q) => /island .* from the shore/.test(q))).toBe(true);
+  });
 });
 
 describe('the journey, leg 4: reach (Phase)', () => {

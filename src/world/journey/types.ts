@@ -89,6 +89,11 @@ export interface JourneyChecks {
   /** the fallen bridge's first spans at a slot gorge's lips (slab + its abutment; the lead's ruling: decks flat to the lip) */
   /** leg 4's assassin forest: canes placed and ambushes built (for the tests and the report) */
   forest?: { canes: number; ambushes: number };
+  /** a frozen lake: walkable ice (ground), its outline (x, z), the island, the garden's and the ice's heights, the island's
+   *  rise over the ice (min, max), and boxes it keeps `d` m from */
+  lake?: { outline: [number, number][]; island: { x: number; z: number; r: number }; groundY: number; iceY: number; rise: [number, number]; keepOut: { name: string; box: Box3; d: number }[] };
+  /** the leg's tree species: every tree decor of ours is `kind` but the named exceptions (by tag, one tree each) */
+  species?: { kind: string; exceptions: string[] };
   spans?: { slab: Box3; pieces: Box3[]; abutment: Box3 }[];
   gorge?: {
     east: Box3;

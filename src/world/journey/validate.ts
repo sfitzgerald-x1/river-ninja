@@ -4,7 +4,7 @@
 // sight lines, the fair ambush, the archer reachable by the roof line, no spawn on a trunk); faces; no perch over an
 // archer post or a boss court. Each rule returns readable lines; an empty list is a clean leg.
 import type { Level, Solid } from '../../core/contract';
-import { boxesOverlap, type Box3 } from '../../core/math';
+import { box3, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
 import { KIT_PHASE, legBudgetProblems, LEG_BUDGET } from '../relief';
@@ -64,6 +64,7 @@ const cx = (b: Box3) => (b.min.x + b.max.x) / 2;
 const cz = (b: Box3) => (b.min.z + b.max.z) / 2;
 const f1 = (v: number) => v.toFixed(1);
 const f2 = (v: number) => v.toFixed(2);
+const box3c = (x0: number, z0: number, x1: number, z1: number) => box3(x0, 0, z0, x1, 0, z1);
 /** XZ distance from a point to a box's footprint (0 inside). */
 const boxD = (b: Box3, x: number, z: number) => Math.hypot(Math.max(0, b.min.x - x, x - b.max.x), Math.max(0, b.min.z - z, z - b.max.z));
 const boxBoxD = (a: Box3, b: Box3) => Math.hypot(Math.max(0, a.min.x - b.max.x, b.min.x - a.max.x), Math.max(0, a.min.z - b.max.z, b.min.z - a.max.z));
@@ -162,7 +163,8 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
   const trunks = level.solids.filter((q) => q.tag === 'trunk');
   for (const q of ours) {
     if (q.tag === 'torii-post') continue;
-    for (const t of trunks) if (boxBoxD(q.box, t.box) < 1 && q.box.max.y > t.box.min.y) {
+    // (a tree of OUR OWN — the lake's declared sakura — is a trunk, not a structure against one: its column is itself)
+    for (const t of trunks) if (t !== q && q.tag !== 'trunk' && boxBoxD(q.box, t.box) < 1 && q.box.max.y > t.box.min.y) {
       out.push(`${q.tag ?? q.material} ${q.id}: ${f2(boxBoxD(q.box, t.box))} m from a tree trunk (≥ 1: nothing is built on or against a tree)`);
       break;
     }
@@ -533,6 +535,120 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
       const d = boxD(q.box, e.pos.x, e.pos.z);
       if (d < R.archerPerch && q.box.max.y > e.pos.y - 1) out.push(`${q.tag ?? q.material} ${q.id}: a perch ${f1(d)} m from archer ${e.id}, ${f2(q.box.max.y - e.pos.y)} m relative to its feet (none within ${R.archerPerch} m higher than its feet − 1)`);
     }
+  // THE FROZEN LAKE (leg 4, the user's garden set-piece): walkable ice — GROUND, no water; clear of every road ± 3 m,
+  // checkpoint, fight ground, lantern and keep-out; nothing of ours on the ice but the island's tree; the island ≥ 3 m of
+  // ice from the shore; the basin flat at the ice's height, the island rising 0.5–0.8 m, the ice painted 5 (the terrain
+  // coder's: PENDING until cut)
+  if (C.lake) {
+    const Lk = C.lake;
+    const poly = Lk.outline;
+    const inPoly = (x: number, z: number) => {
+      let c = false;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const [xi, zi] = poly[i];
+        const [xj, zj] = poly[j];
+        if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) c = !c;
+      }
+      return c;
+    };
+    const seg = (px: number, pz: number, ax: number, az: number, bx: number, bz: number) => {
+      const dx = bx - ax;
+      const dz = bz - az;
+      const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz || 1)));
+      return Math.hypot(px - ax - t * dx, pz - az - t * dz);
+    };
+    /** signed distance to the shore: negative on the ice */
+    const sd = (x: number, z: number) => {
+      let d = Infinity;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) d = Math.min(d, seg(x, z, poly[j][0], poly[j][1], poly[i][0], poly[i][1]));
+      return inPoly(x, z) ? -d : d;
+    };
+    const boxSd = (b: Box3) => {
+      let d = Infinity;
+      for (let x = b.min.x; x <= b.max.x + 1e-9; x += Math.max(0.25, (b.max.x - b.min.x) / 40)) for (let z = b.min.z; z <= b.max.z + 1e-9; z += Math.max(0.25, (b.max.z - b.min.z) / 40)) d = Math.min(d, sd(x, z));
+      return d;
+    };
+    const xs = poly.map((q) => q[0]);
+    const zs = poly.map((q) => q[1]);
+    const I = Lk.island;
+    if (-sd(I.x, I.z) < I.r + 3) out.push(`the lake: the island ${f2(-sd(I.x, I.z) - I.r)} m of ice from the shore (≥ 3)`);
+    for (const p of level.paths ?? []) {
+      const w = ((p as { width?: number }).width ?? 0) / 2;
+      let worst = Infinity;
+      for (let i = 1; i < p.points.length; i++) {
+        const a = p.points[i - 1];
+        const b = p.points[i];
+        const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.5));
+        for (let k = 0; k <= n; k++) worst = Math.min(worst, sd(a.x + ((b.x - a.x) * k) / n, a.z + ((b.z - a.z) * k) / n) - w);
+      }
+      if (worst < 3) out.push(`the lake: path ${p.id} passes ${f2(worst)} m from it (a road ± 3 m)`);
+    }
+    for (const c of level.checkpoints) if (sd(c.pos.x, c.pos.z) < 3) out.push(`the lake: checkpoint ${c.id}${c.name ? ` (${c.name})` : ''} ${f2(sd(c.pos.x, c.pos.z))} m from it (≥ 3)`);
+    for (const f of C.fights) { const d = boxSd(box3c(f.x - 6, f.z - 6, f.x + 6, f.z + 6)); if (d < 3) out.push(`the lake: fight ground ${f.key} ${f2(d)} m from it (≥ 3)`); }
+    for (const k of Lk.keepOut) { const d = boxSd(k.box); if (d < k.d) out.push(`the lake: ${k.name} ${f2(d)} m from it (≥ ${k.d})`); }
+    for (const so of level.solids) if (so.tag === 'pagoda') { const d = boxSd(so.box); if (d < 2) out.push(`the lake: the pagoda's collider ${f2(d)} m from it (≥ 2)`); }
+    for (const d of level.decor) if (d.kind === 'stoneLantern' && sd(d.pos.x, d.pos.z) < 1.5) out.push(`the lake: a stone lantern at (${f2(d.pos.x)}, ${f2(d.pos.z)}) ${f2(sd(d.pos.x, d.pos.z))} m from it (≥ 1.5)`);
+    const onIsle = (x: number, z: number) => Math.hypot(x - I.x, z - I.z) <= I.r + 0.01;
+    for (const so of ours) if (boxSd(so.box) < 0 && !(so.tag === 'trunk' && onIsle((so.box.min.x + so.box.max.x) / 2, (so.box.min.z + so.box.max.z) / 2))) out.push(`the lake: solid ${so.id} (${so.tag ?? so.material}) stands on the ice`);
+    for (const d of level.decor) if (d.leg === s.leg && sd(d.pos.x, d.pos.z) < 0 && !(onIsle(d.pos.x, d.pos.z) && (d.kind === 'blossom' || d.tag === 'island-rock'))) out.push(`the lake: decor ${d.kind}${d.tag ? ':' + d.tag : ''} of ours on the ice at (${f2(d.pos.x)}, ${f2(d.pos.z)})`);
+    // ice, not water; the basin and the island (the terrain coder's: PENDING until cut)
+    let wetAt: string | null = null;
+    let hi = -Infinity;
+    let lo = Infinity;
+    let iceCells = 0;
+    let painted = 0;
+    const T = level.terrain;
+    for (let x = Math.floor(Math.min(...xs)); x <= Math.max(...xs); x += 1) for (let z = Math.floor(Math.min(...zs)); z <= Math.max(...zs); z += 1) {
+      if (sd(x, z) > -2 || Math.hypot(x - I.x, z - I.z) < I.r + 2) continue;
+      if (!wetAt && wet(x, z)) wetAt = `(${x}, ${z})`;
+      const h = hf.height(x, z);
+      hi = Math.max(hi, h);
+      lo = Math.min(lo, h);
+    }
+    for (let j = 0; j < T.rows; j++) for (let i = 0; i < T.cols; i++) {
+      const x = T.originX + i * T.cellSize;
+      const z = T.originZ + j * T.cellSize;
+      if (sd(x, z) > -1 || Math.hypot(x - I.x, z - I.z) < I.r + 1) continue;
+      iceCells++;
+      if (T.paint?.[j * T.cols + i] === 5) painted++;
+    }
+    if (wetAt) out.push(`the lake: water at ${wetAt} (the lake is ice: ground, no water)`);
+    const cut = hi <= Lk.groundY - 0.15;
+    if (!cut) out.push(`the lake: no basin yet — the ice reaches ${f2(hi)} (≤ the garden − 0.15 = ${f2(Lk.groundY - 0.15)}): PENDING the terrain's basin`);
+    else {
+      if (hi - lo > 0.1 || Math.abs(lo - Lk.iceY) > 0.1) out.push(`the lake: the ice spans ${f2(lo)}…${f2(hi)} (flat at ${f2(Lk.iceY)} ± 0.05)`);
+      let top = -Infinity;
+      for (let a = 0; a < 16; a++) for (const r of [0, I.r * 0.4, I.r * 0.7]) top = Math.max(top, hf.height(I.x + Math.cos((a * Math.PI) / 8) * r, I.z + Math.sin((a * Math.PI) / 8) * r));
+      if (top - Lk.iceY < Lk.rise[0] || top - Lk.iceY > Lk.rise[1]) out.push(`the lake: the island rises ${f2(top - Lk.iceY)} m over the ice (${Lk.rise[0]}–${Lk.rise[1]})`);
+      // the shore: walked without a step — no 0.5 m stretch across it steeper than 35°
+      let steep = 0;
+      for (let i = 0; i < poly.length; i++) {
+        const [ax, az] = poly[i];
+        const [bx, bz] = poly[(i + 1) % poly.length];
+        const L = Math.hypot(bx - ax, bz - az);
+        const nx = (bz - az) / L;
+        const nz = -(bx - ax) / L;
+        for (let t = 0; t <= 1; t += 0.5 / L) for (let o = -3; o < 3; o += 0.5) {
+          const px = ax + (bx - ax) * t + nx * o;
+          const pz = az + (bz - az) * t + nz * o;
+          steep = Math.max(steep, Math.abs(hf.height(px + nx * 0.5, pz + nz * 0.5) - hf.height(px, pz)) / 0.5);
+        }
+      }
+      if (steep > Math.tan((35 * Math.PI) / 180)) out.push(`the lake: the shore has a ${f2((Math.atan(steep) * 180) / Math.PI)}° stretch (≤ 35: walked without a step)`);
+      if (painted < iceCells) out.push(`the lake: ${painted} of ${iceCells} ice vertices painted 5 (lake ice): PENDING the terrain's basin`);
+    }
+  }
+  // THE LEG's SPECIES: every tree of ours is the leg's kind, but the declared exceptions (one tree each, by tag)
+  if (C.species) {
+    const SP = C.species;
+    const per = new Map<string, number>();
+    for (const d of level.decor) {
+      if (d.leg !== s.leg || !['pine', 'blossom', 'maple', 'bamboo'].includes(d.kind) || d.tag === 'shrub') continue;
+      if (d.tag && SP.exceptions.includes(d.tag)) per.set(d.tag, (per.get(d.tag) ?? 0) + 1);
+      else if (d.kind !== SP.kind) out.push(`species: a ${d.kind}${d.tag ? ':' + d.tag : ''} of ours at (${f2(d.pos.x)}, ${f2(d.pos.z)}) (the leg is ${SP.kind} only)`);
+    }
+    for (const t of SP.exceptions) if ((per.get(t) ?? 0) !== 1) out.push(`species: the declared exception '${t}' is ${per.get(t) ?? 0} trees (exactly one)`);
+  }
   return out;
 }
 

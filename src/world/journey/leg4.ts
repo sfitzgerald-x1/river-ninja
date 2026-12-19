@@ -10,6 +10,7 @@ import { box3, yawOf, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { TEMPLE_GATE, toriiScale } from '../ascent/kit';
 import { LEG4_JOURNEY, KIT_PHASE } from '../relief';
+import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { LEG4_ROAD } from '../relief.draft';
 import { Parts, fallenSpan } from './kit';
 import { chainArc, chainAt, chainOf } from '../shrines';
@@ -38,6 +39,19 @@ export const LEG4 = {
   shrines: {
     village: { name: 'Village shrine', x: -6, z: 644, toward: [0, 642] as XZ },
     temple: { name: 'Temple walk shrine', x: (LEG4_JOURNEY.gorge.shrine.x0 + LEG4_JOURNEY.gorge.shrine.x1) / 2, z: (LEG4_JOURNEY.gorge.shrine.z0 + LEG4_JOURNEY.gorge.shrine.z1) / 2, toward: [26, 820] as XZ },
+  },
+  /** THE FROZEN LAKE (the user, in the garden: "a frozen lake here near the pagoda with a snow covered sakura on an island in
+   *  the middle"; the lead: walkable ice — GROUND, no water). The outline, in m from the garden's corner (x0, z0): irregular,
+   *  ≈ 30 × 33.5 m (its near shore brought to z ≈ 753, World Art: the ice must read from the forecourt), between the garden's lantern row and the pagoda; the terrain coder cuts the basin `iceDrop` under the
+   *  garden with a shore the motor walks and paints its vertices `paint = 5` (World Art: lake ice); the ISLAND (r, rising
+   *  `rise` over the ice) carries ONE snow-covered sakura — the leg's one declared species exception (tag 'snow-sakura') */
+  lake: {
+    outline: [[3, 28], [7, 21], [14.5, 16], [17, 11], [23, 9], [29, 10.5], [32, 15], [31, 21], [26.5, 26], [26, 34], [30, 39], [28, 41], [20, 42.5], [11, 41.5], [5, 38], [2, 33]] as XZ[],
+    iceDrop: 0.3,
+    island: { dx: 18, dz: 27, r: 2.5, rise: 0.6 },
+    /** dark rocks at the island's waterline (collider-less decor: World Art draws them; the captain's study) */
+    rocks: [[0.4, 0.42], [2.1, 0.5], [3.6, 0.36], [5.0, 0.45]] as XZ[],
+    sakura: { scale: 1.35, seed: 11, tag: 'snow-sakura' },
   },
   /** the pagoda (the valley's landmark): ≥ 50 m from the court, the annex and the far deck (the lead), with a collider */
   pagoda: { x: LEG4_JOURNEY.garden.x0 + 10, z: LEG4_JOURNEY.garden.z0 + 8, w: 6, h: 16 },
@@ -371,11 +385,45 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
       }
     // the garden (68, 10 m under the court): stone lanterns along its walk, the PAGODA landmark with its collider
     const Gd = J.garden;
-    for (const [fx, fz] of [[0.25, 0.1], [0.4, 0.27], [0.55, 0.43], [0.7, 0.6], [0.82, 0.1], [0.3, 0.77]] as XZ[]) P.decor('stoneLantern', Gd.x0 + (Gd.x1 - Gd.x0) * fx, Gd.z0 + (Gd.z1 - Gd.z0) * fz, { tag: 'garden' });
+    for (const [fx, fz] of [[0.25, 0.1], [0.767, 0.233], [0.55, 0.43], [0.7, 0.6], [0.82, 0.1], [0.3, 0.88]] as XZ[]) P.decor('stoneLantern', Gd.x0 + (Gd.x1 - Gd.x0) * fx, Gd.z0 + (Gd.z1 - Gd.z0) * fz, { tag: 'garden' });
     const Pg = LEG4.pagoda;
     const g = P.range(Pg.x - Pg.w / 2, Pg.z - Pg.w / 2, Pg.x + Pg.w / 2, Pg.z + Pg.w / 2);
     P.decor('pagoda', Pg.x, Pg.z, { yaw: Math.PI / 4, scale: 1.6, tag: 'landmark' });
     P.solid(box3(Pg.x - Pg.w / 2, g.min - 0.6, Pg.z - Pg.w / 2, Pg.x + Pg.w / 2, g.max + Pg.h, Pg.z + Pg.w / 2), 'wood', { tag: 'pagoda', key: 'pagoda' });
+    // THE FROZEN LAKE: its outline and island for the terrain coder's basin and ice paint; the ground's undergrowth and trees
+    // cleared off the ice (scanlines, 1 m); the island's sakura — decor + its trunk column, as the finished level's every tree
+    const L = LEG4.lake;
+    const outline = L.outline.map(([dx, dz]) => [Gd.x0 + dx, Gd.z0 + dz] as XZ);
+    const zs = outline.map((q) => q[1]);
+    for (let z = Math.floor(Math.min(...zs)); z < Math.max(...zs); z += 1) {
+      const xs: number[] = [];
+      for (let i = 0; i < outline.length; i++) {
+        const [ax, az] = outline[i];
+        const [bx, bz] = outline[(i + 1) % outline.length];
+        for (const zz of [z, z + 1]) if ((az <= zz) !== (bz <= zz)) xs.push(ax + ((zz - az) / (bz - az)) * (bx - ax));
+      }
+      if (xs.length >= 2) P.clear(Math.min(...xs) - 0.5, z, Math.max(...xs) + 0.5, z + 1, { trees: true, undergrowth: true, zones: false });
+    }
+    const isle = { x: Gd.x0 + L.island.dx, z: Gd.z0 + L.island.dz };
+    const iceY = Gd.y - L.iceDrop;
+    const sk = L.sakura;
+    const rT = trunkBaseRadius('blossom', sk.scale, sk.seed) as number;
+    const ty = th(isle.x, isle.z);
+    P.decor('blossom', isle.x, isle.z, { y: ty, scale: sk.scale, seed: sk.seed, yaw: 0.6, tag: sk.tag });
+    P.solid(box3(isle.x - rT, ty - 0.6, isle.z - rT, isle.x + rT, ty + TRUNK_COLUMN_HEIGHT, isle.z + rT), 'wood', { tag: 'trunk', shape: 'cylinder' });
+    for (const [a, sc] of L.rocks) P.decor('rock', isle.x + Math.cos(a) * (L.island.r - 0.2), isle.z + Math.sin(a) * (L.island.r - 0.2), { scale: sc, yaw: a, tag: 'island-rock' });
+    P.out.checks.lake = {
+      outline,
+      island: { x: isle.x, z: isle.z, r: L.island.r },
+      groundY: Gd.y,
+      iceY,
+      rise: [0.5, 0.8],
+      keepOut: [
+        { name: 'the gorge stair', box: box3(GJ.stair.x0, 0, GJ.stair.z0, GJ.stair.x1, 200, GJ.stair.z1), d: 30 },
+        { name: "the gorge's entry deck", box: box3(GJ.faces.west.x0, 0, GJ.entry.z0, GJ.faces.east.x1, 200, GJ.entry.z1), d: 30 },
+      ],
+    };
+    P.out.checks.species = { kind: 'bamboo', exceptions: [sk.tag] };
   }
 
   // ------------------------------------------------------------------------------------------ the gorge stair and THE GORGE
