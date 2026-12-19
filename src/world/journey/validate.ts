@@ -216,7 +216,7 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
     if (q.tag === 'torii-post' && (C.farSide ?? []).some((f) => boxBoxD(q.box, { min: { x: f.pad.x0, y: 0, z: f.pad.z0 }, max: { x: f.pad.x1, y: 0, z: f.pad.z1 } }) >= 2 && q.box.max.y >= f.floor + f.above)) continue;
     const seal = ctx.seals.reduce<Box3 | null>((m, b) => (!m || boxD(b, cx(q.box), cz(q.box)) < boxD(m, cx(q.box), cz(q.box)) ? b : m), null);
     const lineTop = seal ? seal.max.y : -Infinity;
-    if (lineTop - q.box.max.y < R.lineDrop) out.push(`containment: ${q.tag ?? q.material} ${q.id} (top ${f2(q.box.max.y)}) ${f1(d)} m from a line whose top is ${f2(lineTop)} (≥ ${R.lineDrop} under it, or > ${R.lineFar} m away)`);
+    if (lineTop - q.box.max.y < R.lineDrop) out.push(`containment: ${q.tag ?? q.material} ${q.id} (top ${f2(q.box.max.y)}) ${f1(d)} m from a line whose top is ${f2(lineTop)} (≥ ${R.lineDrop} under it, or > ${C.phase ? KIT_PHASE.lipMax : R.lineFar} m away)`);
   }
 
   // 6. SHRINES

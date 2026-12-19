@@ -9,7 +9,7 @@ import type { Level } from '../../core/contract';
 import { box3, yawOf, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { TEMPLE_GATE, toriiScale } from '../ascent/kit';
-import { LEG4_JOURNEY } from '../relief';
+import { LEG4_JOURNEY, KIT_PHASE } from '../relief';
 import { LEG4_ROAD } from '../relief.draft';
 import { Parts, fallenSpan } from './kit';
 import { crossingDeck, feet, fightGround, shrine, torii } from './leg2';
@@ -90,10 +90,25 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
     const sr = pts('snow-road');
     // a snow torii on the road past the great stair (> 40 m from A3's seal: its posts' tops are within Phase reach of the
     // line inside that), lanterns every ≈ 25 m on alternating verges
-    const a = sr[1];
-    const b = sr[2];
-    const yaw = yawOf({ x: b.x - a.x, y: 0, z: b.z - a.z });
-    torii(P, a.x + (b.x - a.x) * 0.5, a.z + (b.z - a.z) * 0.5, yaw, toriiScale(4.4));
+    // (placed by measurement, not by a road point: the first spot along the road where both posts stand ≥ KIT_PHASE.lipMax
+    // + 3 m from the line — a road that wanders cannot bring it back inside; rn/terrain d56e786 bent the snow road)
+    const gi = ctx.info.grid;
+    const containAt = (x: number, z: number) => ctx.info.containD[Math.max(0, Math.min(gi.rows - 1, Math.round((z - gi.originZ) / gi.cellSize))) * gi.cols + Math.max(0, Math.min(gi.cols - 1, Math.round((x - gi.originX) / gi.cellSize)))];
+    let spot: { x: number; z: number; yaw: number } | null = null;
+    for (let i = 1; i < sr.length && !spot; i++) {
+      const a = sr[i - 1];
+      const b = sr[i];
+      const L = Math.hypot(b.x - a.x, b.z - a.z);
+      const yaw = yawOf({ x: b.x - a.x, y: 0, z: b.z - a.z });
+      for (let t = 0; t <= L && !spot; t += 1) {
+        const x = a.x + ((b.x - a.x) * t) / L;
+        const z = a.z + ((b.z - a.z) * t) / L;
+        const ox = Math.cos(yaw) * 3;
+        const oz = -Math.sin(yaw) * 3;
+        if (Math.min(containAt(x + ox, z + oz), containAt(x - ox, z - oz), containAt(x, z)) >= KIT_PHASE.lipMax + 3) spot = { x, z, yaw };
+      }
+    }
+    if (spot) torii(P, spot.x, spot.z, spot.yaw, toriiScale(4.4));
     let acc = 0;
     let side = 1;
     for (let k = 1; k < sr.length; k++) {
