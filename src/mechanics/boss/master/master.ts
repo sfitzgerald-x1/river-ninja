@@ -76,6 +76,9 @@ const BLADE_CHEST = M.height * 0.62;
 // change it without the full bench.) His own travel still stops at body CONTACT (clipAtBody: the combined radii +
 // 0.05 m, 0.9625 m now against main's 0.85 m) — he never shoves the player.
 export const CHAIN_RANGE = M.chain.range;
+/** (review of 72c708c) what stopped a dash-in's travel (`dashTravel`): nothing, a solid / riser, the player's body, a
+ *  hazard (kill volume, deep water, fire), or a drop / no ground. */
+export type DashStop = 'none' | 'solid' | 'body' | 'hazard' | 'drop';
 export const RUSH_HALF = M.rush.halfWidth;
 /** The distance from which he rushes rather than closing into his chain: a stand-off tied to his reach (scaled); the
  *  rush's TRAVEL (M.rush.distance) is not. */
@@ -203,6 +206,9 @@ export const MASTER_AI = {
   minHitSpacing: 0.25, // s: no two damaging hits on the player closer than this (any source)
   shadowStrikeWindow: 0.35, // s after the player stops being phased during which a hit is "the shadow strike"
 } as const;
+/** (review of 72c708c) a dash-in hands over to the chain only from within this of the player (his commit distance — the
+ *  first cut's reach and a stride — and 0.3 m), unless it stopped at the player's body. */
+const DASH_CHAIN_MAX = MASTER_AI.commitRange + 0.3;
 
 type State =
   | 'dormant'
@@ -304,7 +310,7 @@ export class ShogunMaster implements BossActor {
   private lost = false;
   private lostRushDone = false;
   // B — footwork
-  private foot: { kind: 'engage' | 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop'; from: Vec3; to: Vec3; dur: number; floorY: number; arc?: number } | null = null;
+  private foot: { kind: 'engage' | 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop'; from: Vec3; to: Vec3; dur: number; floorY: number; arc?: number; stoppedBy?: DashStop } | null = null;
   private reactCd = 0;
   private swingSeen: SwingSeen | null = null;
   private dashCd = 0;
@@ -399,6 +405,8 @@ export class ShogunMaster implements BossActor {
   private approachSide = 1;
   private noise = [0, 0, 0];
   private clock = 0;
+  private vaultFrom: Vec3 | null = null; // (vault) where his last steering vault took off
+  private vaultBlockUntil = -Infinity; // (vault) no steering vault before this (one just failed to carry him over)
   private boltNotices: { pos: Vec3; vel: Vec3 }[] = [];
   private unreachableT = 0;
   private unreachable = false;
@@ -1080,11 +1088,24 @@ export class ShogunMaster implements BossActor {
           return;
         }
         const k = clamp(t / f.dur, 0, 1);
-        if (f.kind === 'dashIn' && this.dashContact(ctx, f, k)) {
-          this.startChain(ctx); // (fix 2) stopped at body contact: the chain's own, unchanged tell from here
-          return;
-        }
-        if (f.kind !== 'dashTell' && f.kind !== 'engage' && !this.glideChecked(ctx, f.from, f.to, k)) f.from = f.to = { ...this.pos };
+        if (f.kind === 'dashIn') {
+          // (review of 72c708c) the dash's travel this tick, resolved by ONE function in order along the step: the FIRST
+          // thing met stops it — the player's body, a solid, a hazard, a drop
+          const e = k * (2 - k);
+          const r = this.dashTravel(ctx, this.pos, { x: f.from.x + (f.to.x - f.from.x) * e, y: this.pos.y, z: f.from.z + (f.to.z - f.from.z) * e });
+          this.pubVel = { x: (r.moved.x - this.pos.x) / ctx.dt, y: 0, z: (r.moved.z - this.pos.z) / ctx.dt };
+          this.pos.x = r.moved.x;
+          this.pos.y = r.moved.y;
+          this.pos.z = r.moved.z;
+          this.vel.x = 0;
+          this.vel.z = 0;
+          if (r.stoppedBy !== 'none') {
+            f.stoppedBy = r.stoppedBy;
+            f.from = f.to = { ...this.pos };
+            this.dashHandOver(ctx, f.stoppedBy);
+            return;
+          }
+        } else if (f.kind !== 'dashTell' && f.kind !== 'engage' && !this.glideChecked(ctx, f.from, f.to, k)) f.from = f.to = { ...this.pos };
         if (f.kind === 'hop') this.pos.y = f.floorY + 4 * (f.arc ?? MASTER_AI.foot.hop.height) * k * (1 - k);
         const tg = this.target(ctx);
         if (tg) this.trackYaw(tg.pos);
@@ -1098,7 +1119,7 @@ export class ShogunMaster implements BossActor {
             return;
           }
           if (f.kind === 'dashIn') {
-            this.startChain(ctx); // the chain's own, unchanged tell
+            this.dashHandOver(ctx, f.stoppedBy ?? 'none'); // (it completed its travel)
             return;
           }
           if (f.kind === 'hop') {
@@ -1399,6 +1420,84 @@ export class ShogunMaster implements BossActor {
     void ctx;
     return true;
   }
+  /** (vault fix) WHY his footprint at `p` is refused — `footOk`'s own checks, classified: a solid above a step or ground
+   *  rising more than a step (a riser he cannot step) → 'solid'; no ground, or ground dropping more than a step → 'drop';
+   *  a kill volume, deep water or fire → 'hazard'; valid → 'none'. Bodies are not solids. */
+  private footClass(ctx: SimContext, p: Vec3): DashStop {
+    const g = ctx.physics.groundHeight(p.x, p.z, this.pos.y + STEP + 0.05);
+    if (!Number.isFinite(g.y)) return 'drop';
+    if (Math.abs(g.y - this.pos.y) > STEP + 0.05) return g.y > this.pos.y ? 'solid' : 'drop';
+    const box = bodyBox({ pos: { x: p.x, y: g.y, z: p.z }, radius: MR, height: MH });
+    if (!ctx.physics.isFree({ min: { ...box.min, y: box.min.y + STEP + 0.02 }, max: box.max })) return 'solid';
+    return this.footOk(ctx, p) ? 'none' : 'hazard';
+  }
+  /** (review of 72c708c) THE dash's travel from `from` toward `to`: walked in ≤ 0.1 m substeps, the FIRST thing met along
+   *  it stops it — the player's BODY (body contact: his radius + the player's + 0.05 m, the distance `clipAtBody` keeps;
+   *  he stops at the farthest point that keeps it), a 'solid', a 'hazard' or a 'drop' (he stops at the last valid
+   *  substep). The ONE answer for the preflight and for every glide step: the chain / hand-back decision reads only it. */
+  private dashTravel(ctx: SimContext, from: Vec3, to: Vec3): { moved: Vec3; stoppedBy: DashStop } {
+    const p = ctx.player; // (physical: his body against the player's)
+    let gap = -1;
+    if (p && p.alive() && !passesThroughBodies(p)) {
+      const pb = p.bounds();
+      if (!(pb.max.y < from.y || pb.min.y > from.y + MH)) gap = MR + (pb.max.x - pb.min.x) / 2 + 0.05;
+    }
+    const inBody = (q: { x: number; z: number }) => gap > 0 && Math.hypot(q.x - p!.pos.x, q.z - p!.pos.z) < gap;
+    const d = distXZ(from, to);
+    const n = Math.max(1, Math.ceil(d / 0.1));
+    // (each accepted point stands on the ground there: the glide steps up and down what he can step, never INTO it)
+    const at = (u: number) => {
+      const x = from.x + (to.x - from.x) * u;
+      const z = from.z + (to.z - from.z) * u;
+      const g = ctx.physics.groundHeight(x, z, from.y + STEP + 0.05);
+      return { x, y: Number.isFinite(g.y) && Math.abs(g.y - from.y) <= STEP + 0.05 ? g.y : from.y, z };
+    };
+    let last = 0;
+    if (inBody(from)) return { moved: { ...from }, stoppedBy: 'body' }; // (already in contact)
+    for (let i = 1; i <= n; i++) {
+      const u = i / n;
+      const q = at(u);
+      if (inBody(q)) {
+        // the body comes first on this substep (the step up to it was valid): the farthest point that keeps the gap
+        let lo = last;
+        let hi = u;
+        for (let it = 0; it < 20; it++) {
+          const mid = (lo + hi) / 2;
+          if (inBody(at(mid))) hi = mid;
+          else lo = mid;
+        }
+        const c = at(lo);
+        return { moved: this.footClass(ctx, c) === 'none' ? c : at(last), stoppedBy: 'body' };
+      }
+      const why = this.footClass(ctx, q);
+      if (why !== 'none') return { moved: at(last), stoppedBy: why };
+      last = u;
+    }
+    return { moved: at(1), stoppedBy: 'none' };
+  }
+  /** (review of 72c708c) The dash-in's HAND-OVER, from the dash's own answer only. Stopped at the player's body → the chain
+   *  (its own, unchanged tell). Cut short by a SOLID → back to his approach, which walks round it, and no vault for 2 s.
+   *  Otherwise (completed, or a hazard / drop) → the chain only from within DASH_CHAIN_MAX of the player (his first cut's
+   *  reach and a stride), else back to his approach. A chain never starts from beyond that unless he stopped at the body. */
+  private dashHandOver(ctx: SimContext, stoppedBy: DashStop): void {
+    const tg = this.target(ctx);
+    const d = tg ? distXZ(this.pos, tg.pos) : Infinity;
+    if (stoppedBy === 'solid') {
+      this.vaultBlockUntil = this.clock + 2;
+      this.endAction(0.1);
+      return;
+    }
+    if (stoppedBy !== 'body' && d > DASH_CHAIN_MAX) {
+      this.endAction(0.1);
+      return;
+    }
+    // (the invariant, dev / test builds) a dash-in's chain starts within reach, or at the player's body
+    if (!import.meta.env?.PROD && stoppedBy !== 'body' && d > DASH_CHAIN_MAX + 1e-6) throw new Error(`dash-in hand-over: chain from ${d.toFixed(2)} m`);
+    this.dashChains++;
+    this.startChain(ctx);
+  }
+  /** (test hook) chains a dash-in handed over to */
+  dashChains = 0;
   /** The dash itself: straight at the player, ending at his chain range (never through the player, never a push). */
   private startDashIn(ctx: SimContext): void {
     const tg = this.target(ctx);
@@ -1411,45 +1510,16 @@ export class ShogunMaster implements BossActor {
     const ux = (tg.pos.x - this.pos.x) / (d || 1);
     const uz = (tg.pos.z - this.pos.z) / (d || 1);
     let to = { x: this.pos.x + ux * travel, y: this.pos.y, z: this.pos.z + uz * travel };
-    if (!this.glideOk(ctx, to)) to = { ...this.pos }; // (no clear line: he starts the chain from here)
+    // (review of 72c708c) the preflight is the dash's own travel, by the same function as every glide step
+    const pre = this.dashTravel(ctx, this.pos, to);
+    if (pre.stoppedBy === 'solid') {
+      this.vaultBlockUntil = this.clock + 2; // (a solid in the way: no dash, no chain from out of range, no hop at it —
+      this.endAction(0.1); //                  his approach walks round it)
+      return;
+    }
+    if (pre.stoppedBy === 'hazard' || pre.stoppedBy === 'drop') to = pre.moved; // (the dash ends at the last valid point)
     this.foot = { kind: 'dashIn', from: { ...this.pos }, to, dur: MASTER_AI.foot.dash.time, floorY: this.pos.y };
     this.setState('foot');
-  }
-  /** (footwork fix 2, review of 7bee75e) The dash-in's glide is swept EACH TICK against the player's CURRENT body: when
-   *  this tick's step would bring him nearer than body contact (his radius + the player's + the chain's 0.05 m — the
-   *  distance `clipAtBody` keeps), he stops at the farthest point of the step that keeps it (where he is, if already in
-   *  contact) and the chain's own tell starts from there. True: stopped. */
-  private dashContact(ctx: SimContext, f: { from: Vec3; to: Vec3 }, k: number): boolean {
-    const p = ctx.player;
-    if (!p || !p.alive() || passesThroughBodies(p)) return false;
-    const pb = p.bounds();
-    if (pb.max.y < this.pos.y || pb.min.y > this.pos.y + MH) return false;
-    const gap = MR + (pb.max.x - pb.min.x) / 2 + 0.05;
-    const e = k * (2 - k);
-    const next = { x: f.from.x + (f.to.x - f.from.x) * e, z: f.from.z + (f.to.z - f.from.z) * e };
-    if (Math.hypot(next.x - p.pos.x, next.z - p.pos.z) >= gap) return false;
-    const at = (u: number) => ({ x: this.pos.x + (next.x - this.pos.x) * u, z: this.pos.z + (next.z - this.pos.z) * u });
-    let lo = 0;
-    if (Math.hypot(this.pos.x - p.pos.x, this.pos.z - p.pos.z) >= gap) {
-      // the distance along the step is a convex function: from outside the gap to inside it there is ONE crossing
-      let hi = 1;
-      for (let i = 0; i < 24; i++) {
-        const mid = (lo + hi) / 2;
-        const q = at(mid);
-        if (Math.hypot(q.x - p.pos.x, q.z - p.pos.z) >= gap) lo = mid;
-        else hi = mid;
-      }
-    }
-    const q = at(lo);
-    if (lo > 0 && this.footOk(ctx, { x: q.x, y: this.pos.y, z: q.z })) {
-      this.pos.x = q.x;
-      this.pos.z = q.z;
-    }
-    this.vel.x = 0;
-    this.vel.z = 0;
-    f.from = { ...this.pos };
-    f.to = { ...this.pos };
-    return true;
   }
   /** B (iv): a reposition hop to a new angle round the player (after a FULL opening). False: no valid landing. */
   private startHop(ctx: SimContext): boolean {
@@ -2484,9 +2554,20 @@ export class ShogunMaster implements BossActor {
           }
         }
       }
-      if (free && this.steer.jump && this.grounded) {
+      // he VAULTS a low solid only on the move: wishing to travel and already moving (> 1 m/s) — a steering jump while he
+      // holds his ground (wish ≈ 0, e.g. pinned at a brazier's corner with the player beyond it) hopped him in place, over
+      // and over, and an airborne master never commits (the abilities v2 tree, decent seed 0, 54–60 s)
+      // (on the footwork) a vault that did NOT carry him over — he landed within 0.6 m of his take-off (a 1 m brazier
+      // under the hall's beams: his 2.5 m body stalls in the air) — is not tried again for 2 s: the blocked-progress
+      // detour walks him round instead of hopping at it over and over
+      if (this.vaultFrom && this.grounded) {
+        if (distXZ(this.pos, this.vaultFrom) < 0.6) this.vaultBlockUntil = this.clock + 2;
+        this.vaultFrom = null;
+      }
+      if (free && this.steer.jump && this.grounded && this.clock >= this.vaultBlockUntil && Math.hypot(wx, wz) > 1 && Math.hypot(this.vel.x, this.vel.z) > 1) {
         this.vel.y = NINJA.jumpSpeed; // vaults low solids
         this.grounded = false;
+        this.vaultFrom = { ...this.pos };
       }
       if (this.state !== 'counterStep' && this.state !== 'dodge' && this.state !== 'foot') {
         // B2 (job 3.2): a body pressing into him may move him only within his YIELD budget and only onto safe footing
