@@ -15,12 +15,19 @@ import { OPEN_FORTS, FORT_POST_ARCHERS } from './arenas';
 
 const check = (l: Level) => fortProblems(l, new PhysicsWorld(l)).join(' || ');
 
+const BENCHED_HALL = [["hall-wall",-9.3,-142.4,-6.5,-140,11.5],["hall-wall",-6.5,-142.4,-4,-140,10.5],["hall-sill",-4,-142.2,0,-140.2,6.25],["hall-wall",0,-142.4,2.4,-140,9.5],["hall-pier",5.4,-142.4,6.6,-140,9.5],["hall-foundation",-9.3,-149,-8.7,-142.4,6.25],["hall-foundation",-8.7,-149,-2.5,-148.4,6.25],["rubble",-4.5,-149.9,-3.3,-149,6.2],["rubble",-3.3,-149.7,-2.3,-149,6.15],["well",0.4,-145.2,2,-144.95,6.25],["well",0.4,-143.55,2,-143.3,6.25],["well",0.4,-144.95,0.65,-143.55,6.25],["well",1.75,-144.95,2,-143.55,6.25]];
+
 describe("the King's ruined fort", () => {
   for (const seed of [1, 2, 3, 7, 42])
     it(`seed ${seed}: the bench fixtures, the ways in, the posts' ways up, the court's sight lines`, { timeout: 300_000 }, () => {
       expect(check(buildAscent(seed))).toBe('');
     });
 
+  it('THE HALL AS BENCHED (fda76519: the bandit coder\'s 76 of 120): its north face standing, its west wall and south run at their foundation course, the well a kerb — every box exactly', { timeout: 300_000 }, () => {
+    const l = buildAscent(1);
+    const hall = l.solids.filter((s) => ['hall-wall', 'hall-foundation', 'hall-sill', 'hall-pier', 'well'].includes(s.tag ?? '') || (s.tag === 'rubble' && s.box.max.x < 0 && s.box.min.z < -148));
+    expect(hall.map((s) => [s.tag, +s.box.min.x.toFixed(3), +s.box.min.z.toFixed(3), +s.box.max.x.toFixed(3), +s.box.max.z.toFixed(3), +s.box.max.y.toFixed(3)])).toEqual(BENCHED_HALL);
+  });
   it('with the post archers ON (FORT_POST_ARCHERS off for now): three archers, one on each post, each with the fort\'s id, and the sight rules as built', { timeout: 300_000 }, () => {
     const on = buildAscent(1, { postArchers: true });
     // (the court's sight limits apply while the archers spawn; with his floor cleared to the bench court's fixtures — the
