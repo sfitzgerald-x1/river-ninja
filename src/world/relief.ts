@@ -1563,6 +1563,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
   switchbackBands(tc, info);
   slotGorge(tc, info);
   templeHill(tc, info);
+  templeGorge(tc, info);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('relief-pre-rims', tc);
   containmentRims(tc, info);
   return info;
@@ -3974,6 +3975,13 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
       keep.push({ x0: f.box.min.x, z0: f.box.min.z, x1: f.box.max.x, z1: f.box.max.z });
     }
   }
+  // LEG 4's GORGE (the journey): its two faces, stand-ins for the journey coder's boxes
+  if (info.layout.paths.some((p) => p.id === 'gorge-far')) {
+    for (const f of templeGorgeFaces()) {
+      b.solid(f.box, 'stone', { tag: 'runnable' });
+      keep.push({ x0: f.box.min.x, z0: f.box.min.z, x1: f.box.max.x, z1: f.box.max.z });
+    }
+  }
   // FALL ROCK WORK at the falls that close no arena (≥ 16 m from every containment line): boulder steps on the bank
   // beside the drop (1.4 → 1.6 m risers, tops ≤ 1.7 m apart: jumps), the last a climbable rock up to the upper bank —
   // a climb beside the cascade (a flank: the step is no seal); plunge-pool rim boulders at the foot
@@ -4106,8 +4114,12 @@ export function reliefProtect(info: ReliefInfo): (x: number, z: number) => boole
   // and the slot gorge (its pit is a trench too: the filler raised it to 50.7)
   const S = LEG3_SLOT;
   const gorge = info.layout.paths.some((p) => p.id === 'far-deck') ? { x0: S.bay.x0 - 3, z0: S.ramp.zTop - 4, x1: S.x + 6, z1: S.far.z1 + 6 } : null;
+  // (and leg 4's gorge: its pit, decks, bay and ramp are level floors)
+  const G4 = LEG4_JOURNEY.gorge;
+  const gorge4 = info.layout.paths.some((p) => p.id === 'gorge-far') ? { x0: G4.faces.west.x0 - 3, z0: G4.stair.z0 - 2, x1: G4.bay.x1 + 3, z1: G4.far.z1 + 2 } : null;
   return (x, z) => {
     if (falls.some((f) => Math.hypot(f.x - x, f.z - z) < 16)) return true;
+    if (gorge4 && x >= gorge4.x0 && x <= gorge4.x1 && z >= gorge4.z0 && z <= gorge4.z1) return true;
     if (cutRects.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1)) return true;
     if (gorge && x >= gorge.x0 && x <= gorge.x1 && z >= gorge.z0 && z <= gorge.z1) return true;
     if (gorge && x >= S.lesson.bench.x0 - 2 && x <= S.lesson.bench.x1 + 2 && z >= S.lesson.bench.z0 - 2 && z <= S.lesson.rimZ0) return true;
@@ -5743,6 +5755,22 @@ export function containmentReport(level: Level, layout: AscentLayout, info: Reli
       const z = vz(i);
       return x >= B0.x0 && x <= B0.x1 && z >= B0.z0 && z <= B0.z1;
     }, null));
+  }
+  // LEG 4's SLOT GORGE (the required route, judged WITH Phase — the player has it on leg 4): from the forecourt (and so
+  // the garden, the gorge stair, the entry deck, the pit, the bay and the way back) nothing reaches the temple hill's
+  // tops (the court, its annex, the far deck and its walk); the gorge's wall-run chain is the only crossing
+  if (layout.paths.some((p0) => p0.id === 'gorge-far')) {
+    const J = LEG4_JOURNEY;
+    const G = J.gorge;
+    const fc = J.forecourt.pad;
+    const tops = [J.a4.pad, ...J.a4.annex, G.far, G.farExt, { x0: J.a4.pad.x1, x1: G.farExt.x1, z0: G.far.z0, z1: G.farExt.z1 }];
+    setKit(KIT_PHASE);
+    out.push(floodFrom('slot4', (x, z, i) => x >= fc.x0 && x <= fc.x1 && z >= fc.z0 && z <= fc.z1 && g[i] <= J.forecourt.y + 0.5, (i) => {
+      const x = vx(i);
+      const z = vz(i);
+      return tops.some((t) => x >= t.x0 && x <= t.x1 && z >= t.z0 && z <= t.z1) && g[i] >= J.Y - 0.5;
+    }, null));
+    setKit(KIT_BASE);
   }
   const tv = info.tight;
   if (tv) {
@@ -7598,23 +7626,23 @@ export const LEG4_JOURNEY = {
   boundsZ1: 890,
   a4: { pad: { x0: -22, z0: 806, x1: 22, z1: 862 }, annex: [{ x0: 22, z0: 806, x1: 30, z1: 816 }], centre: [0, 834] as [number, number] },
   doorway: [26, 78, 820] as [number, number, number],
-  forecourt: { centre: [34, 731] as [number, number], y: 68, pad: { x0: 12, z0: 718, x1: 56, z1: 744 } },
+  forecourt: { centre: [37, 731] as [number, number], y: 68, pad: { x0: 14, z0: 718, x1: 60, z1: 744 } },
   /** the gorge (x 50, 4.0 m between faces): faces' boxes x, z; decks; the pit; the bay and the ramp; the shrine */
   gorge: {
-    x: 50, width: 4, top: 86.5, thick: 1.2,
-    faces: { west: { x0: 46.8, x1: 48, z0: 764, z1: 816 }, east: { x0: 52, x1: 53.2, z0: 776, z1: 816 } },
-    stair: { x0: 48, x1: 52, z0: 744, z1: 764, y0: 68, y1: 78 },
-    entry: { x0: 48, x1: 52, z0: 764, z1: 770, y: 78 },
-    pit: { x0: 48, x1: 52, z0: 770, z1: 816, y: 70 },
-    far: { x0: 22, x1: 53.2, z0: 816, z1: 824, y: 78 },
-    farExt: { x0: 47, x1: 56, z0: 824, z1: 852, y: 78 },
-    shrine: { x0: 48, x1: 54, z0: 844, z1: 850, y: 78 },
-    bay: { x0: 53.2, x1: 60, z0: 770, z1: 776, y: 70 },
-    ramp: { x0: 56, x1: 60, zTop: 776, zFoot: 744, yTop: 70, yFoot: 68 },
+    x: 55, width: 4, top: 86.5, thick: 1.2,
+    faces: { west: { x0: 51.8, x1: 53, z0: 764, z1: 816 }, east: { x0: 57, x1: 58.2, z0: 776, z1: 816 } },
+    stair: { x0: 53, x1: 57, z0: 744, z1: 764, y0: 68, y1: 78 },
+    entry: { x0: 53, x1: 57, z0: 764, z1: 770, y: 78 },
+    pit: { x0: 53, x1: 57, z0: 770, z1: 816, y: 70 },
+    far: { x0: 22, x1: 58.2, z0: 816, z1: 824, y: 78 },
+    farExt: { x0: 52, x1: 61, z0: 824, z1: 852, y: 78 },
+    shrine: { x0: 53, x1: 59, z0: 844, z1: 850, y: 78 },
+    bay: { x0: 58.2, x1: 65, z0: 770, z1: 776, y: 70 },
+    ramp: { x0: 61, x1: 65, zTop: 776, zFoot: 744, yTop: 70, yFoot: 68 },
     /** the before-gorge ground beside the gorge and the court (garden, the east strip) — 10 m under Y */
     low: 68,
   },
-  garden: { x0: -22, z0: 744, x1: 44, z1: 804, y: 68, east: { x0: 30, z0: 806, x1: 46.8, z1: 816 } },
+  garden: { x0: -22, z0: 744, x1: 49, z1: 804, y: 68, east: { x0: 30, z0: 806, x1: 51.8, z1: 816 } },
   clearing: { x0: -2, z0: 594, x1: 10, z1: 606, y: 67 },
   village: {
     west: { x0: -10, z0: 640, x1: 11, z1: 678, y: 64 },
@@ -7672,6 +7700,40 @@ export function templeHill(tc: TerrainComposer, info: ReliefInfo): number {
     }
   });
   return n;
+}
+
+/**
+ * LEG 4's SLOT GORGE's GROUND (the journey; PLAN-leg4.md; the lead 10:40 and 11:08 UTC): the entry deck at Y; the pit
+ * (and the ground under both faces) dry and flat at Y − 8; the bay east of the pit at the pit's level; the way-back ramp
+ * from the bay down south to the forecourt (Y − 8 → the forecourt's 68). The gorge stair is the path's own grade.
+ * Returns the vertices set.
+ */
+export function templeGorge(tc: TerrainComposer, info: ReliefInfo): number {
+  if (!info.layout.paths.some((p) => p.id === 'gorge-far')) return 0;
+  const G = LEG4_JOURNEY.gorge;
+  const H = tc.heights;
+  let n = 0;
+  const set = (i: number, v: number) => {
+    if (Math.abs(H[i] - v) > 1e-6) {
+      H[i] = v;
+      n++;
+    }
+  };
+  tc.forEachIn(rectXZ(G.entry.x0, G.entry.z0, G.entry.x1, G.entry.z1 - 0.01), (i) => set(i, G.entry.y));
+  tc.forEachIn(rectXZ(G.faces.west.x0, G.pit.z0, G.faces.east.x1, G.pit.z1 - 0.01), (i) => set(i, G.pit.y));
+  tc.forEachIn(rectXZ(G.bay.x0, G.bay.z0, G.bay.x1, G.bay.z1), (i) => set(i, G.bay.y));
+  const R = G.ramp;
+  tc.forEachIn(rectXZ(R.x0, R.zFoot, R.x1, R.zTop), (i, _x, z) => set(i, R.yFoot + ((R.yTop - R.yFoot) * (z - R.zFoot)) / (R.zTop - R.zFoot)));
+  return n;
+}
+/** LEG 4's gorge faces as boxes (the journey coder's; these stand in for them in the preview): down to the pit's floor
+ *  − 0.5 for their whole length (nothing passes under), their tops at `top`, both ENDING at the far deck's lip. */
+export function templeGorgeFaces(): { side: 'east' | 'west'; box: Box3 }[] {
+  const G = LEG4_JOURNEY.gorge;
+  return (['west', 'east'] as const).map((side) => {
+    const f = G.faces[side];
+    return { side, box: box3(f.x0, G.pit.y - 0.5, f.z0, f.x1, G.top, f.z1) };
+  });
 }
 
 /** No thicket (zone or its canes) farther than this from any path, m (the lead's ruling, 11:08 UTC 2026-12-19). */

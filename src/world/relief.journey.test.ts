@@ -24,6 +24,7 @@ import {
   sightClearance,
   LEG3_SLOT,
   LEG4_JOURNEY,
+  templeGorgeFaces,
   lipReachPhaseMirror,
   slotPitFloor,
   SWITCHBACKS,
@@ -147,6 +148,37 @@ describe('the journey: leg 2', () => {
             expect(hidden / rays, 'the hill hidden from the village').toBeLessThanOrEqual(0.2);
             const tall = lv.decor.filter((d) => hv.inCone(d.pos.x, d.pos.z) && !['grass', 'reeds'].includes(d.kind) && !(d.kind === 'rock' && d.scale < 0.6) && !/shrub|fern/.test(d.tag ?? ''));
             expect(tall.length, 'tall decor in the hill view').toBe(0);
+          }
+          // THE GORGE (step 4): the Phase margin of its before side against the court and annex at the same height; the
+          // faces end at the far deck; the pit dry and level; the far deck out of every mantle from the pit and the bay
+          {
+            const dRect = (r: { x0: number; x1: number; z0: number; z1: number }, x: number, z: number) => Math.hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1));
+            const need = 34.99 * 1.05 + 2; // Phase's level air reach onto a solid × AIR_SAFETY + AIR_MARGIN
+            const before: [number, number][] = [];
+            for (let x = G.entry.x0; x <= G.entry.x1; x += 0.5) for (let z = G.stair.z1 - 4; z <= G.entry.z1; z += 0.5) before.push([x, z]);
+            for (const f of templeGorgeFaces()) before.push([f.box.min.x, f.box.min.z], [f.box.max.x, f.box.min.z]);
+            let m = Infinity;
+            for (const [x, z] of before) for (const t of [J.a4.pad, ...J.a4.annex]) m = Math.min(m, dRect(t, x, z));
+            console.log(`JOURNEY seed ${seed} slot4 Phase margin: ${(m - need).toFixed(2)} m (${m.toFixed(2)} m against ${need.toFixed(2)})`);
+            expect(m - need, "the gorge's before side within Phase reach of the court").toBeGreaterThanOrEqual(1);
+            const faces = lv.solids.filter((so) => so.tag === 'runnable' && so.box.min.x >= G.faces.west.x0 - 0.01 && so.box.max.x <= G.faces.east.x1 + 0.01 && so.box.min.z >= G.stair.z0);
+            expect(faces.length, 'the two gorge faces').toBe(2);
+            for (const f of faces) {
+              expect(f.box.max.z, 'a face ends at the far deck').toBeLessThanOrEqual(G.far.z0 + 0.01);
+              expect(f.box.min.y).toBeLessThanOrEqual(G.pit.y);
+              expect(f.box.max.y).toBeGreaterThanOrEqual(G.entry.y + 8);
+            }
+            for (let z = G.pit.z0 + 2; z <= G.pit.z1 - 2; z += 2) {
+              expect(hf.height(G.x, z), `the pit at z ${z}`).toBeCloseTo(G.pit.y, 1);
+              expect(W.waterAt(G.x, z), `the pit dry at z ${z}`).toBeNull();
+            }
+            expect(G.far.y - G.pit.y).toBeGreaterThan(6.69 + 0.8);
+            expect(hf.height(G.x, G.far.z0 + 1), 'the far deck').toBeCloseTo(G.far.y, 1);
+            // nothing standable beside the faces' tops: all ground within 14 m of them 7.5 m or more under the tops
+            let hi = -Infinity;
+            for (let x = G.faces.west.x0 - 14; x <= G.faces.east.x1 + 14; x += 1)
+              for (let z = G.faces.west.z0 - 14; z <= G.far.z0; z += 1) hi = Math.max(hi, hf.height(x, z));
+            expect(G.top - hi, 'ground beside the gorge faces').toBeGreaterThan(7.49);
           }
           const tops = [J.a4.pad, ...J.a4.annex, G.far, G.farExt];
           for (const t of tops) for (let x = t.x0 + 1; x <= t.x1 - 1; x += 2) for (let z = t.z0 + 1; z <= t.z1 - 1; z += 2) expect(hf.height(x, z), `the hill's top at (${x}, ${z})`).toBeCloseTo(J.Y, 1);
