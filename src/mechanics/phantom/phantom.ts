@@ -38,11 +38,23 @@ import { BoundsMemo } from '../boss/shared/boundsmemo';
 /** A pushed light enemy may be knocked off a low step but never off a perch (the blades' / archers' limit). */
 const FORCED_DROP_MAX = 1.5;
 
+/** (ambush) the sim time each ambush group was last resolved (once per step for the whole group). */
+const AMBUSH_RESOLVED = new WeakMap<Squad, number>();
+/** (ambush) a group re-armed by a shrine resume: 'check' until its first step, then 'exit' while a player who resumed
+ *  inside its radius has not yet been beyond radius + 1 m — the road trigger cannot spring it until he has. */
+const AMBUSH_REARM = new WeakMap<Squad, 'check' | 'exit'>();
+
 export const PHANTOM_AI = {
   wardClear: 1.0, // m: an appear spot keeps this far from its fort's boss-ward boxes (the Lead's rule for the ward check)
   tryGap: 0.4, // s between appear-point searches (PHANTOM.maxTries of them)
   fallbackRetry: 1.0, // s between searches once the tries ran out (fighting from the ring meanwhile)
   alertFlourish: 0.4,
+  // EnemySpawn.ambush (contract; the blades' semantics, a phantoms-only group): hidden and passive until its group springs
+  ambushTell: 0.6, // s: the 'ambush' event's tell; a sprung phantom's first vanish waits at least this long
+  ambushNoStrike: 0.8, // s after the spring before any strike may START (its vanish + 0.5 s portal tell make it later still)
+  ambushFound: 2, // m (XZ; within ambushDy vertically): a player this close to a still-hidden ambusher has FOUND it
+  ambushKeep: 3, // m: a found ambusher stays passive while the player remains this close
+  ambushDy: 3, // m: the vertical window of the road trigger and of discovery
   patrolPause: 1.5,
   suspiciousPause: 0.6,
   lookSweep: 1.1,
@@ -292,6 +304,15 @@ export class PhantomActor implements EnemyActor {
   private prevPlayerPos: Vec3 | null = null;
   private respawned = false;
   private unlisten: (() => void) | null = null;
+  /** EnemySpawn.ambush: lies in wait (contract). Null = an ordinary phantom (no change). */
+  readonly ambush: { at: Vec3; radius: number } | null;
+  /** (ambush) the player FOUND it while hidden (within ambushFound; kept within ambushKeep): passive and assassinable */
+  private found = false;
+  /** (ambush) the player hit something else after finding it: it joins the sprung ambush */
+  private hitOther = false;
+  private unlistenAmbush: (() => void) | null = null;
+  /** (ambush) the player respawned at a shrine (`playerRespawn` — never a hazard return): re-hide on the next update */
+  private rehideDue = false;
   private playerId: number | null = null;
   private role: PhantomRole = 'guard';
 
@@ -355,6 +376,7 @@ export class PhantomActor implements EnemyActor {
     this.fort = level ? fortOf(level, spawn) : null;
     this.id = spawn.id;
     this.groupId = spawn.groupId;
+    this.ambush = spawn.ambush ? { at: { ...spawn.ambush.at }, radius: spawn.ambush.radius } : null;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
@@ -485,9 +507,118 @@ export class PhantomActor implements EnemyActor {
     this.setAwareness(ctx, 'unaware', this.alertReason);
   }
 
+  // ---------------------------------------------------------------- ambush (EnemySpawn.ambush)
+  /** True while it lies in wait (passive). The group's latch is its squad's `ambushAt` (a phantoms-only group). */
+  private ambushTick(ctx: SimContext): boolean {
+    if (this.aware !== 'unaware' || !this.ambush) return false;
+    const sq = this.squad!;
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    if (!this.unlistenAmbush)
+      this.unlistenAmbush = ctx.events.on('hit', (e) => {
+        if (this.found && ctx.player && e.attackerId === ctx.player.id && e.targetId !== this.id) this.hitOther = true;
+      });
+    if (!p) return sq.ambushAt === null;
+    this.resolveGroup(ctx); // ONCE per step for the whole group, whatever the update order
+    if (sq.ambushAt === null) {
+      this.hitOther = false;
+      return true; // lying in wait
+    }
+    // sprung: a FOUND one stays passive while the player stays close — unless he has hit something else
+    if (this.found && !this.hitOther) return true;
+    this.springNow(ctx);
+    return false;
+  }
+  /** The flagged, living members of this phantom's ambush group. */
+  private ambushGroup(ctx: SimContext): PhantomActor[] {
+    return ctx.actors.filter((a): a is PhantomActor => a instanceof PhantomActor && a.groupId === this.groupId && !!a.ambush && a.alive() && !a.retired);
+  }
+  /** Discovery for EVERY hidden member at the player's pose now (found within ambushFound, kept within ambushKeep). */
+  private discoverAll(ctx: SimContext, group: PhantomActor[]): void {
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    if (!p) return;
+    const near = (q: Vec3, r: number) => distXZ(p.pos, q) <= r && Math.abs(p.pos.y - q.y) <= PHANTOM_AI.ambushDy;
+    for (const a of group) {
+      if (a.aware !== 'unaware') continue;
+      if (near(a.pos, PHANTOM_AI.ambushFound)) a.found = true;
+      else if (a.found && !near(a.pos, PHANTOM_AI.ambushKeep)) a.found = false;
+    }
+  }
+  /** The group's state for this step, decided ONCE from all members: first who is FOUND, then whether the road trigger
+   *  (any member's `at`) springs the rest — never member by member in update order. */
+  private resolveGroup(ctx: SimContext): void {
+    const sq = this.squad!;
+    if (AMBUSH_RESOLVED.get(sq) === ctx.time) return;
+    AMBUSH_RESOLVED.set(sq, ctx.time);
+    const group = this.ambushGroup(ctx);
+    this.discoverAll(ctx, group);
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    if (!p || sq.ambushAt !== null) return;
+    const within = (pad: number) => group.some((a) => a.ambush && distXZ(p.pos, a.ambush.at) <= a.ambush.radius + pad && Math.abs(p.pos.y - a.ambush.at.y) <= PHANTOM_AI.ambushDy);
+    const rearm = AMBUSH_REARM.get(sq);
+    if (rearm === 'check' && within(0)) AMBUSH_REARM.set(sq, 'exit'); // resumed inside: he walks out unharmed first
+    if (AMBUSH_REARM.get(sq) === 'exit' && within(1)) return; // (a hit on a member still springs it)
+    if (rearm) AMBUSH_REARM.delete(sq);
+    const inTrigger = within(0);
+    if (inTrigger) this.springGroup(ctx);
+  }
+  /** A shrine resume: back to hidden at its post, its group's latch cleared — the ambush springs again with its tell.
+   *  Dead members stay dead (a group of three with one dead re-springs with two). */
+  private rehide(ctx: SimContext): void {
+    this.rehideDue = false;
+    this.respawned = false;
+    this.abortSequence(ctx);
+    this.releaseSquad();
+    this.react = 'none';
+    this.shoutIn = null;
+    this.flourish = 0;
+    this.meter = 0;
+    this.stim = null;
+    this.found = false;
+    this.hitOther = false;
+    this.returning = false;
+    this.pos = { ...this.post };
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.yaw = this.wantYaw = this.postYaw;
+    this.presence = 1;
+    this.setAwareness(ctx, 'unaware', this.alertReason);
+  }
+  /** The group springs (once): discovery is evaluated for the WHOLE group at this pose first; ONE 'ambush' event for the
+   *  cover patch; every hidden member not FOUND rises. Every wake of a flagged member goes through here (the cue). */
+  private springGroup(ctx: SimContext): void {
+    const sq = this.squad!;
+    if (sq.ambushAt !== null) return;
+    const group = this.ambushGroup(ctx);
+    this.discoverAll(ctx, group);
+    sq.ambushAt = ctx.time;
+    const c = { x: 0, y: 0, z: 0 };
+    for (const a of group) {
+      c.x += a.pos.x / group.length;
+      c.y += a.pos.y / group.length;
+      c.z += a.pos.z / group.length;
+    }
+    if (group.length) ctx.events.emit('ambush', { groupId: this.groupId, pos: c, duration: PHANTOM_AI.ambushTell });
+    for (const a of group) if (!a.found) a.springNow(ctx);
+  }
+  /** Rise: alert at the player, its first vanish no sooner than the ambush tell (no strike before ambushNoStrike). */
+  private springNow(ctx: SimContext): void {
+    if (this.aware === 'alert') return;
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    this.becomeAlert(ctx, 'group', p ? { ...p.pos } : this.ambush ? { ...this.ambush.at } : null);
+    this.untilVanish = Math.max(this.untilVanish, PHANTOM_AI.ambushTell);
+  }
+
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
     if (!this.claimId(ctx)) return;
     if (this.dead) return;
+    if (this.ambush && this.aware === 'unaware') {
+      // (ambush) a hidden flagged member is woken ONLY through its group's spring (with the cue): a squadmate's shout, a
+      // hit or its boss springs the group; ordinary noise and anything else it is blind to while it lies in wait
+      if (reason === 'group' || reason === 'hit' || reason === 'boss') {
+        if (!this.squad) this.squad = squadFor(ctx.physics, this.groupId);
+        this.springGroup(ctx);
+      }
+      return;
+    }
     if (reason === 'group' || reason === 'hit' || reason === 'boss') {
       this.becomeAlert(ctx, reason, at);
       return;
@@ -535,6 +666,7 @@ export class PhantomActor implements EnemyActor {
     if (!this.claimId(ctx)) return NO_HIT;
     if (this.dead || !this.bodyPresent()) return NO_HIT;
     const silent = hit.kind === 'assassination';
+    if (this.ambush && !silent && this.squad && this.squad.ambushAt === null && ctx.player && hit.attackerId === ctx.player.id) this.springGroup(ctx);
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     // a hit cancels a teleport in progress (vanish / tell; the leap only for a heavy hit): the body is back, fully present,
     // where it safely can be
@@ -638,6 +770,8 @@ export class PhantomActor implements EnemyActor {
     this.unlisten = null;
     this.unlistenGate?.();
     this.unlistenGate = null;
+    this.unlistenAmbush?.();
+    this.unlistenAmbush = null;
   }
 
   /**
@@ -696,6 +830,8 @@ export class PhantomActor implements EnemyActor {
     this.unlisten = null;
     this.unlistenGate?.();
     this.unlistenGate = null;
+    this.unlistenAmbush?.();
+    this.unlistenAmbush = null;
   }
 
   // ---------------------------------------------------------------- update
@@ -708,7 +844,20 @@ export class PhantomActor implements EnemyActor {
       this.placed = true;
       placeOnGround(ctx.physics, this.pos, R);
     }
-    if (!this.dead && !this.unlisten) this.unlisten = ctx.events.on('playerRespawn', () => (this.respawned = true));
+    if (!this.dead && !this.unlisten)
+      this.unlisten = ctx.events.on('playerRespawn', () => {
+        this.respawned = true;
+        if (this.ambush) {
+          this.rehideDue = true; // (ambush) a shrine resume: back to hidden — each member on its next update, before it acts
+          // THE GROUP re-arms at once (before any trigger is evaluated): its latch cleared; a player who resumed INSIDE
+          // its radius must first get beyond radius + 1 m before the road trigger can spring it
+          if (this.squad) {
+            this.squad.ambushAt = null;
+            AMBUSH_REARM.set(this.squad, 'check');
+          }
+        }
+      });
+    if (this.rehideDue && !this.dead) this.rehide(ctx);
     {
       // (B-RESUME.2) the player's death: re-seat (its group's boss is resetting too); while he is dead no alarm is raised
       const pAlive = !!ctx.player && ctx.player.alive();
@@ -734,6 +883,12 @@ export class PhantomActor implements EnemyActor {
 
     if (this.dead) {
       this.deadTime += dt;
+      this.integrate(ctx);
+      this.updateAnim(dt);
+      return;
+    }
+    // EnemySpawn.ambush: hidden and passive until its group springs (no perception, no behaviour)
+    if (this.ambush && this.ambushTick(ctx)) {
       this.integrate(ctx);
       this.updateAnim(dt);
       return;

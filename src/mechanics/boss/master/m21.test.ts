@@ -122,7 +122,7 @@ describe('M2.1 review: gates and transitions', () => {
     for (let i = 1; i < deliveries.length; i++) if (deliveries[i] - deliveries[i - 1] < MASTER_AI.minHitSpacing - 1e-6) both++;
     expect(both).toBe(0);
   });
-  it('S-a: crossing a phase threshold mid-cast cancels his live bolts and quenches his patches (nothing hits during the roar)', () => {
+  it('S-a: crossing into stage 2 mid-cast (the armour break) cancels his live bolts and quenches his patches (nothing hits during the kneel or the roar)', () => {
     const w = setupReal(at(0, 0, -4), masterSpawn(at(0, 0, 6)), templeHall());
     w.run(0.05);
     engage(w);
@@ -131,14 +131,14 @@ describe('M2.1 review: gates and transitions', () => {
     expect(priv(w).debugStartAttack('fire', w.ctx())).toBe(true);
     for (let i = 0; i < steps(3) && priv(w).bolts.length === 0; i++) w.step();
     expect(priv(w).bolts.length).toBeGreaterThan(0);
-    // the threshold: drop him below 33 %
-    (w.master as unknown as { health: { hp: number; max: number } }).health.hp = Math.floor(M.hp * M.phases[1]) + 1;
+    // (the stages) the threshold into phase 3 is the armour break: empty stage 1's pool
+    (w.master as unknown as { health: { hp: number; max: number } }).health.hp = 5;
     hit(w, { damage: 60, heavy: true });
     const tCross = w.sim.time;
-    w.step(); // the threshold is applied on his step
+    w.step();
     expect((w.master as unknown as { phase: number }).phase).toBe(3);
     expect(priv(w).bolts.length).toBe(0);
-    w.run(MASTER_AI.roarTime + 0.3);
+    w.run(MASTER_AI.stages.breakKneel + MASTER_AI.roarTime + 0.3);
     const hits = w.events('hit', (p) => p.attackerId === MASTER_ID && p.targetId === w.player.id).filter((e) => e.time > tCross);
     expect(hits.length).toBe(0);
     expect(fireField(w.sim.physics).views().filter((v) => (v as { faction?: string }).faction === 'enemy').length).toBe(0);

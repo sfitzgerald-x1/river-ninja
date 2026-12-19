@@ -8,6 +8,7 @@ import { PortalWarnings } from '../render/vfx/portals';
 import { CueQueue } from './cues';
 import { drawCues, pauseSheet } from './controls';
 import { usesTouchControls } from './touch/hints';
+import { flashDenied } from './touch';
 import { Danger } from './danger';
 import { ABILITY_ORDER, BOSS_ORDER } from '../core/contract';
 import { RunInk, results } from './run';
@@ -15,6 +16,7 @@ import { Rewards } from './rewards';
 import { dye } from './crest';
 import { PowerCard } from './powercard';
 import { Portrait } from './portrait';
+import { gatedSearch } from '../game/debugGate';
 
 type Ctx = CanvasRenderingContext2D;
 const ratio = (a: number, b: number) => b > 0 ? clamp(a / b, 0, 1) : 0;
@@ -203,7 +205,8 @@ function defeated(c: Ctx, width: number, height: number, touch: boolean) {
 
 function reviewFlag(): AbilityId | undefined {
   if (typeof location === 'undefined') return undefined;
-  const id = new URLSearchParams(location.search).get('powercard');
+  // A debug parameter: honoured only in the dev server and VITE_DEBUG=1 builds, never on the deployed site.
+  const id = new URLSearchParams(gatedSearch()).get('powercard');
   return id === 'berserk' || id === 'fire' || id === 'phase' ? id : undefined;
 }
 
@@ -285,6 +288,7 @@ export class InkHud implements Hud {
       bus.on('abilityUnlocked', e => this.run.unlock(ABILITY_ORDER.indexOf(e.id))),
       // A press of a power not won yet: say how to earn it, under its dial.
       bus.on('abilityLocked', e => this.run.locked(e.id)),
+      bus.on('abilityDenied', e => { this.run.denied(e.ability); flashDenied(ABILITY_ORDER.indexOf(e.ability)); }),
       bus.on('runStart', () => {
         this.portals.clear(); this.lockTarget = null;
         this.bossActor = -1; this.phaseTime = 0;

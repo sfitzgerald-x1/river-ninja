@@ -1,10 +1,54 @@
 import * as T from 'three';
 import { Rng } from '../../core/math';
 
+/** Forest-road relief. Keep the full collision disc at the outer rim,
+ * but cant it across an open fault. The foot, waist and two broken
+ * shelves use both sides of the 12 cm radial allowance. */
+export function forestRock(radius:number,h:number,seed:number) {
+  const points:number[]=[],patina:number[]=[],index:number[]=[];
+  const phase=new Rng(seed*377+91).range(-.75,.75);
+  // Even the chord between two recessed vertices must fit the cylinder.
+  const n=Math.max(24,Math.ceil(Math.PI/Math.acos(1-.00045/radius)));
+  const span=Math.min(.11,radius*.15,h*.064), recess=Math.min(.06,h*.04);
+  const rows=8;
+  for(let i=0;i<n;i++) {
+    const a=2*Math.PI*i/n, x=Math.cos(a),z=Math.sin(a);
+    const slope=Math.sin(a+.52+phase),split=Math.cos(a-phase-1.12);
+    const block=Math.sin(3*a+phase)+.41*Math.cos(7*a);
+    const chip=block>0?.94:-.84, cheek=Math.sin(a*2+phase);
+    const knuckle=T.MathUtils.clamp(.695+.13*block,.59,.85);
+    // Carve down from the collision plane. Carry the tilt mostly at the
+    // broken edge, keeping the central landing within 2 cm of the feet.
+    const fault=Math.max(0,1-Math.abs(split)*4);
+    const rim=h-recess*T.MathUtils.clamp(.5-.8*slope-.18*chip+.42*fault,0,1);
+    const inner=h-recess*(.16-.1*slope-.05*chip);
+    const bands=[0,h*(.26+.08*cheek),h*(.44+.06*cheek),h*(.52+.05*cheek),
+      h*knuckle,h*(.89+.02*slope),rim,inner];
+    const offsets=[1,chip,.22*chip-.75,1,.83*chip,-.96,0];
+    const tones=[.08,.14,.13,.39,.19+.13*chip,.29+.16*slope,.47+.26*slope,.63];
+    for(let row=0;row<rows;row++) {
+      const d=row===7?radius*.63:radius+span*offsets[row];
+      points.push(d*x,bands[row],d*z);
+      // R locates one continuous crack through the crown and both cheeks;
+      // B locates its fork above the waist. G is the local mineral value.
+      patina.push(.5+.36*split*d/radius,tones[row],bands[row]/h);
+      const k=rows*i+row,l=rows*((i+1)%n)+row;
+      if(row) index.push(k-1,k,l-1,l-1,k,l);
+      if(row===rows-1) index.push(k,rows*n,l);
+      if(!row) index.push(k,l,rows*n+1);
+    }
+  }
+  points.push(0,h-.25*recess,0,0,0,0);patina.push(.5,.31,.97,.5,.05,0);
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(points,3));
+  g.setAttribute('patina',new T.Float32BufferAttribute(patina,3));
+  return g.setIndex(index);
+}
+
 /** Natural basalt only. Broad fault planes alternate with short chip faces.
  * Limit chord loss per edge, leaving the remaining radial allowance for
  * chipping. One continuous shell, no coplanar topping discs or lips. */
-export function fracturedRock(radius:number,h:number,seed:number,extent=radius) {
+export function fracturedRock(radius:number,h:number,seed:number,extent=radius,weathered=false) {
   const rng=new Rng(seed),phase=rng.range(0,Math.PI*2);
   const n=Math.max(10,2*Math.ceil(Math.PI*.63/Math.acos(1-Math.min(.028/radius,.4))));
   const chord=radius*(1-Math.cos(1.26*Math.PI/n));
@@ -39,6 +83,18 @@ export function fracturedRock(radius:number,h:number,seed:number,extent=radius) 
     const notch=depth*T.MathUtils.smoothstep(lean+.25*shear+.2*fault,.21,.87);
     const cuts=[-foot,-depth*(.5+.5*cheek),-notch,-chip];
     const values=[.04,.23+.14*shear,.47+.29*cheek,.87+.10*cheek,.99];
+    if(weathered) {
+      // Carry a dark diagonal cleavage up one cheek and *across* the
+      // walkable rim. Alternating proud and recessed plates stay within the
+      // existing chord budget. No lip outside the standing disc.
+      const split=Math.sin(5*a+phase)+.53*shear;
+      cuts[1]=-depth*(split>0?.09:.98);
+      cuts[2]=-depth*(split>.28?.99:.05);
+      values[1]=.16+.21*fault;
+      values[2]=.24+.34*lean+.21*split;
+      values[3]=.39+.19*edge+.23*lean;
+      values[4]=.71+.22*tilt-.14*shear;
+    }
     for(let row=0;row<levels.length;row++) {
       const top=row===rows-1;
       const d=top ? .55*(radius-chip) : radius+Math.min(0,cuts[row]);
@@ -72,7 +128,7 @@ export function fracturedRock(radius:number,h:number,seed:number,extent=radius) 
       const cut=Math.max(0,Math.cos(4*(a+arc*t)-phase))**2;
       const y=T.MathUtils.lerp(points[3*j+1],points[3*k+1],t)*(1-cut)+cut*(h-relief);
       points.push(radius*x,y,radius*z);
-      paint(.59+.26*Math.cos(arc*t+a+phase)-.14*cut);
+      paint((weathered?.35:.59)+.26*Math.cos(arc*t+a+phase)-.14*cut);
       // Fan each half of the arc to its nearest pair of ridge vertices.
       const anchor=s<steps/2?j:k;
       index.push(anchor-1,at,next,at,anchor,next);

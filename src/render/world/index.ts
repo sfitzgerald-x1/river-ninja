@@ -19,7 +19,7 @@ import { SwingGate } from './gate';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
-import { Village, villageDecor, villageSolid } from './village';
+import { Village, runFaces, villageDecor, villageSolid } from './village';
 import { paddies, plantRice, terraceWash } from './paddies';
 import { Grove, upright } from './grove';
 import { trunkBaseRadius } from '../../world/trunks';
@@ -159,6 +159,7 @@ export class InkWorldRenderer implements WorldRenderer {
       batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain,'bank'));
       batch(patch[0].box.min,f=>f.outcropDetail(patch,terrain,'chips'),true);
     }
+    for(const s of runFaces(walls)) batch(s.box.min,f=>f.runCrest(s));
     const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
     const fitted=rockJoints(walls);
     for (const s of walls) if (!upright(s)&&!villageSolid(s)) {
@@ -191,7 +192,7 @@ export class InkWorldRenderer implements WorldRenderer {
       }
       if (!['pine', 'bamboo', 'blossom', 'maple', 'grass', 'reeds', 'mist'].includes(d.kind)) {
         const byToll=toll && (d.kind==='torii' ? Math.hypot(d.pos.x-toll.bridge.box.max.x,d.pos.z-toll.z)<2 : toll.camp(d));
-        batch(d.pos, f => f.markProp(()=>f.decor(d,terrain,d.tag==='toro'?lanterns:portalSolids,byToll),
+        batch(d.pos, f => f.markProp(()=>f.decor(d,terrain,d.tag==='brazier'?walls:d.tag==='toro'?lanterns:portalSolids,byToll),
           d,level.solids), d.kind==='rock');
       }
     }
@@ -261,6 +262,8 @@ export class InkWorldRenderer implements WorldRenderer {
     if (this.rites) for (const bell of this.rites.bells.values()) this.cover.push(...bell.roofs);
     if (level.pickups?.length) this.unbindCaches = inkCaches(this.root,level,formMaterial!,events,this.cover);
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
+    forms.dressForest(walls,level.paths);
+    forms.palaceCourt=walls.some(s=>s.tag==='palace-tower');
     // The instanced village bypasses Forms. Its roof courses already reach
     // over the porches; include the tile lip but not the exposed deck.
     for (const s of walls) if (s.tag==='village-roof' || (s.tag==='well' && villageSolid(s))) {

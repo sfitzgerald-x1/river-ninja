@@ -284,7 +284,13 @@ export class Guard {
       this.fireLeft.copy(this.lastLeft);
       if (fire) this.fireBlade.copy(this.lastSword);
     } else if (entering) this.fireTime = 1;
-    else this.fireTime = Math.min(1, this.fireTime + dt / 0.22);
+    else {
+      // The phase-driven cast gathers both palms in just 0.30 s. Share
+      // that whole rise with the grip transfer, starting at the displayed
+      // wrists. Landing and the slower legacy lift keep their old timing.
+      const duration = this.fireEntry && v.castPhase === 'rise' ? 0.3 : 0.22;
+      this.fireTime = Math.min(1, this.fireTime + dt / duration);
+    }
     this.switching =
       this.valid &&
       !this.saluting &&

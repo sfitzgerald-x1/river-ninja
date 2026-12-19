@@ -215,7 +215,7 @@ describe('the journey: leg 2', () => {
         {
           const J = LEG4_JOURNEY;
           const G = J.gorge;
-          for (const [nm, r] of [['the bamboo clearing', J.clearing], ["the village's middle terrace", { x0: 17, x1: 29, z0: 653, z1: 665 }], ['the landing', J.landing]] as const) {
+          for (const [nm, r] of [['the bamboo clearing', J.clearing], ['the far bend clearing', J.clearing2], ["the village's middle terrace", { x0: 17, x1: 29, z0: 653, z1: 665 }], ['the landing', J.landing]] as const) {
             for (let x = r.x0 + 0.5; x <= r.x1 - 0.5; x += 1)
               for (let z = r.z0 + 0.5; z <= r.z1 - 0.5; z += 1) {
                 expect(hf.slopeDeg(x, z), `${nm} level at (${x}, ${z})`).toBeLessThanOrEqual(10);

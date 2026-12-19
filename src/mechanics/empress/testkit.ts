@@ -2,6 +2,7 @@
 import type { GameEvents, InputState, Level, Action } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
+import { GateController } from '../../core/gates';
 import type { Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { createCombatKit } from '../combat';
@@ -23,9 +24,11 @@ export interface Logged {
 export const ninjaFactory = byClass({ blade: createNinja, heavy: createHeavy });
 
 /** The court with the real player (or a stub) at `playerAt`; the Empress (+ heavies) from the level's spawns. */
-export function court(o: CourtOptions & { playerAt?: Vec3; playerYaw?: number; stub?: boolean; level?: Level } = {}) {
+export function court(o: CourtOptions & { playerAt?: Vec3; playerYaw?: number; stub?: boolean; level?: Level; gates?: boolean } = {}) {
   const level = o.level ?? empressCourt(o);
   const sim = new Sim(level);
+  // (a real level's arena: the game's gate controller — its gate and wards shut on engage, as in the game)
+  const gates = o.gates ? new GateController(sim) : null;
   const log: Logged[] = [];
   sim.events.onAny((type, p) => log.push({ type, p: p as Record<string, unknown>, time: sim.time }));
   const kit = createCombatKit();
@@ -38,7 +41,10 @@ export function court(o: CourtOptions & { playerAt?: Vec3; playerYaw?: number; s
   const heavies = enemies.filter((e) => !(e instanceof EmpressActor));
   let cameraYaw = o.playerYaw ?? 0;
   /** Inputs carry their own camera yaw (`input()` uses the court's camera, set with setCamera; bots aim their own). */
-  const step = (input: InputState = scriptedInput([], [], [], cameraYaw)) => sim.step(input, FIXED_DT);
+  const step = (input: InputState = scriptedInput([], [], [], cameraYaw)) => {
+    sim.step(input, FIXED_DT);
+    gates?.step();
+  };
   const DEFAULT = emptyInput();
   const run = (seconds: number, input: InputState | ((t: number) => InputState) = DEFAULT, each?: () => boolean | void) => {
     const n = Math.round(seconds / FIXED_DT);

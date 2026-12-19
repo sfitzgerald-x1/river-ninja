@@ -11,7 +11,7 @@ import { box3, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { AIR_REACH_MAX, airReach } from '../airReach';
 import { WALL_RUN_MEASURED as WR } from '../wallReach';
-import { ASCENT } from './layout';
+import { ASCENT, type AscentLayout } from './layout';
 
 /** The motor's reach (cut 1A-2b, the movement coder's measured air table — src/world/airReach.ts mirrors shared
  *  MOTOR_REACH.air):
@@ -547,9 +547,9 @@ export function reachClosure(level: Level, dom: Rect, starts: { x: number; z: nu
 }
 
 /** Points along the layout's walked chain (x, y, z) with their arc length. */
-export function pathChain(): { x: number; y: number; z: number; s: number }[] {
+export function pathChain(layout: AscentLayout = ASCENT): { x: number; y: number; z: number; s: number }[] {
   const out: { x: number; y: number; z: number; s: number }[] = [];
-  for (const p of ASCENT.paths)
+  for (const p of layout.paths)
     for (const q of p.points) {
       const last = out[out.length - 1];
       if (last && last.x === q[0] && last.z === q[2]) continue;

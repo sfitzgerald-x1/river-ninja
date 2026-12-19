@@ -1,4 +1,4 @@
-import { ABILITY_ORDER, type AbilityId, type AbilityView, type GameEvents, type HudView, type RunResult, type RunView } from '../core/contract';
+import { ABILITY_ORDER, BOSS_NAMES, BOSS_ORDER, type AbilityId, type AbilityView, type GameEvents, type HudView, type RunResult, type RunView } from '../core/contract';
 import { PALETTE as P } from '../core/palette';
 import { clamp } from '../core/math';
 import { streak } from '../render/vfx/brush';
@@ -84,6 +84,23 @@ const bestLabel = (best: number) => {
 };
 /** "N deaths", the same words on the running HUD and the end screens. */
 export const deathsLabel = (n: number) => `${n} ${n === 1 ? 'death' : 'deaths'}`;
+
+/** How long a refused press's "no" lasts on its dial, s. */
+export const DENIED = 0.32;
+/** The "no" over a dial, k = 0..1 through it: its ink washed pale at once, a red brush strike through it drawn in the
+ *  first quarter, both gone by the end. Not the padlock (that is "locked"). */
+function deniedMark(c: Ctx, k: number) {
+  const fade = 1 - clamp((k - 0.5) / 0.5, 0, 1);
+  c.save();
+  c.globalAlpha *= 0.5 * fade; c.fillStyle = P.paper;
+  c.beginPath(); c.arc(0, 0, 20, 0, Math.PI * 2); c.fill();
+  c.globalAlpha = fade; c.lineCap = 'round';
+  const reach = 13 * clamp(k / 0.25, 0, 1);
+  c.beginPath(); c.moveTo(-13, -13); c.lineTo(-13 + 2 * reach, -13 + 2 * reach);
+  c.strokeStyle = P.ink; c.lineWidth = 5.2; c.stroke();
+  c.strokeStyle = P.enemyRed; c.lineWidth = 2.6; c.stroke();
+  c.restore();
+}
 
 function slot(c: Ctx, index: number, skill: AbilityView, touch: boolean) {
   if (!skill.unlocked) {
@@ -181,7 +198,7 @@ export class RunInk {
   private tick = -1;
   private label = '';
   private deaths?: number; private deathLabel?: string;
-  clear() { this.age = Infinity; this.introActor = undefined; this.spillAge = 9; this.lockAge = Infinity; }
+  clear() { this.age = Infinity; this.introActor = undefined; this.spillAge = 9; this.lockAge = Infinity; this.deniedAge.fill(Infinity); }
   /** A kill's ink spill: the recharge it granted each ability, ticked on that ability's dial. */
   private spillAge = 9;
   private spillGain = [0, 0, 0];
@@ -194,6 +211,16 @@ export class RunInk {
     }
     this.spillAge = 0;
   }
+  /** A refused press (`abilityDenied`: no room, wrong state, or on cooldown; no cost paid): a short "no" on that power's
+   *  dial — a shake, its ink washed pale, a red strike through it — for DENIED seconds. A repeat restarts it (one per
+   *  dial, nothing stacks); a locked power never shows it (its own note says how to earn it). */
+  private deniedAge = [Infinity, Infinity, Infinity];
+  denied(id: AbilityId) {
+    const i = ABILITY_ORDER.indexOf(id);
+    if (i >= 0) this.deniedAge[i] = 0;
+  }
+  /** Study/test: seconds since that power's last refused press. */
+  deniedFor(id: AbilityId) { return this.deniedAge[ABILITY_ORDER.indexOf(id)]; }
   /** Locked-power cue: shown under that power's dial; a repeat press of the same key within LOCKED_GAP is ignored. */
   private lockAge = Infinity; private lockIndex = 0; private now = 0;
   private lockAt = [-Infinity, -Infinity, -Infinity];
@@ -215,7 +242,10 @@ export class RunInk {
   }
   /** A cosmetic clock (the charge ring's pulse). */
   private clock = 0;
-  update(dt: number) { this.age += dt; this.spillAge += dt; this.clock += dt; this.lockAge += dt; this.now += dt; }
+  update(dt: number) {
+    this.age += dt; this.spillAge += dt; this.clock += dt; this.lockAge += dt; this.now += dt;
+    for (let i = 0; i < 3; i++) this.deniedAge[i] += dt;
+  }
   draw(c: Ctx, w: number, h: number, scale: number, elapsed?: number, kills = 0, abilities?: readonly AbilityView[], hidden = false, deaths?: number,
     fireCharge?: HudView['fireCharge']) {
     if (elapsed !== undefined) {
@@ -229,7 +259,9 @@ export class RunInk {
       c.scale(scale, scale);
       for (const skill of abilities) {
         const i = ABILITY_ORDER.indexOf(skill.id);
-        c.save(); c.translate(54 * i, 0); slot(c, i, skill, this.touch);
+        const no = skill.unlocked && this.deniedAge[i] < DENIED ? this.deniedAge[i] / DENIED : -1;
+        c.save(); c.translate(54 * i + (no >= 0 ? Math.sin(no * Math.PI * 5) * 3.4 * (1 - no) : 0), 0); slot(c, i, skill, this.touch);
+        if (no >= 0) deniedMark(c, no);
         if (skill.id === 'fire' && fireCharge && skill.unlocked) charging(c, fireCharge, this.clock);
         if (this.spillAge < 0.9 && this.spillGain[i] > 0 && skill.unlocked) spillTick(c, i, this.spillAge / 0.9, this.spillLabel[i]);
         c.restore();
@@ -304,17 +336,34 @@ export function results(c: Ctx, w: number, h: number, run: RunView, age = Infini
   const deaths = score.deaths ?? run.deaths ?? (won ? 0 : undefined);
   const room = Math.max(1, h * 0.84 - (w < 460 ? 104 : 64));
   if (!won) return hint(c, w, h, fallen(c, w, h, room, { time: score.time, kills: score.kills, bosses: score.bosses, deaths }, age, best), touch);
-  const scale = Math.min(1.55, w / 385, room / 446);
+  // A chapter: a journey run that finished at the first closed arena, every boss before it beaten (fewer than all).
+  const chapter = !!run.result?.completed && score.bosses < BOSS_ORDER.length;
+  let scale = Math.min(1.55, w / 385, room / (chapter ? 486 : 446));
+  // The next-boss line: one line at its natural width when the screen has room for it, else two (a phone).
+  const twoLines = chapter && awaitsWidth(c, score.bosses) > (w * 0.9) / scale;
+  if (twoLines) scale = Math.min(1.55, w / 385, room / 512);
   c.save(); c.globalAlpha = 0.925; c.fillStyle = P.paper; c.fillRect(0, 0, w, h); c.globalAlpha = 1;
   c.textAlign = 'center'; c.save(); c.translate(w / 2, room / 2); c.scale(scale, scale);
   summit(c, 0, won ? -115 : -100, 1.05, won);
   if (!won) c.translate(0, 15);
-  c.fillStyle = P.ink; c.font = `italic bold 65px ${script}`;
-  c.fillText(won ? 'Victory' : 'Defeated', 0, 34);
+  c.fillStyle = P.ink; c.font = chapter ? CHAPTER_FONT : TITLE_FONT;
+  c.fillText(chapter ? 'To be continued' : won ? 'Victory' : 'Defeated', 0, 34, 360);
   pull(c, -146, 45, 306, 4, P.scarfRed);
   c.font = `bold 45px ${type}`; c.fillText(clock(score.time, true), 0, 102, 335);
   c.font = `bold 22px ${type}`;
   c.fillText(`${score.kills} ${score.kills === 1 ? 'kill' : 'kills'}   ·   ${score.bosses}/4 bosses defeated` + bestLabel(best), 0, 142, 350);
+  if (chapter) {
+    // Who waits behind the shut door, and that the climb goes on.
+    c.font = AWAITS_FONT; c.fillStyle = P.ink;
+    if (twoLines) {
+      c.fillText(awaitsName(score.bosses), 0, 178, 360);
+      c.fillText(COMING, 0, 204, 360);
+      c.translate(0, 60);
+    } else {
+      c.fillText(awaits(score.bosses), 0, 178); // natural width: it fits
+      c.translate(0, 34);
+    }
+  }
   if (won && deaths === 0) {
     // The flourish is earned: only a run that really never fell.
     c.font = `italic bold 24px ${script}`; c.fillStyle = P.enemyRedDark;
@@ -326,6 +375,27 @@ export function results(c: Ctx, w: number, h: number, run: RunView, age = Infini
   }
   c.restore(); c.restore();
   hint(c, w, h, 1, touch);
+}
+
+const COMING = 'the rest of the mountain is coming';
+const TITLE_FONT = `italic bold 65px ${script}`, CHAPTER_FONT = `italic bold 52px ${script}`;
+const AWAITS_FONT = `italic bold 21px ${script}`;
+const awaitsLabel: string[] = [], awaitsNameLabel: string[] = [], awaitsWide: number[] = [];
+/** The one-line next-boss label's natural width in AWAITS_FONT, measured once per boss. */
+function awaitsWidth(c: Ctx, bosses: number) {
+  if (awaitsWide[bosses] === undefined) {
+    c.save(); c.font = AWAITS_FONT; awaitsWide[bosses] = c.measureText(awaits(bosses)).width; c.restore();
+  }
+  return awaitsWide[bosses];
+}
+/** "The <next boss> awaits" (made once per boss). */
+function awaitsName(bosses: number) {
+  const next = BOSS_ORDER[Math.max(0, Math.min(BOSS_ORDER.length - 1, bosses))];
+  return (awaitsNameLabel[bosses] ??= `${BOSS_NAMES[next]} awaits —`);
+}
+/** "The <next boss> awaits — the rest of the mountain is coming" (made once per boss). */
+function awaits(bosses: number) {
+  return (awaitsLabel[bosses] ??= `${awaitsName(bosses)} ${COMING}`);
 }
 
 /** Below the share link, independent of the height of the printed score. */

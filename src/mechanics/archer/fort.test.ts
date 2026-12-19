@@ -70,10 +70,11 @@ class FakeBoss {
 
 /** Each post watches the court (as the world's posts do: watch points at 1.2 m over the ground). */
 const WATCH = [at(0, 1.2, 0), at(-5, 1.2, -4), at(5, 1.2, 4)];
-const fort = (posts: Post[], playerAt: Vec3, o: { fortId?: boolean } = {}) => {
+const fort = (posts: Post[], playerAt: Vec3, o: { fortId?: boolean; engaged?: boolean } = {}) => {
   const spawns = posts.map((p, i) => archerSpawn(110 + i, { ...p.pos }, yawTo(p.pos, at(0, 0, 0)), { groupId: GROUP, watch: WATCH.map((v) => ({ ...v })), ...(o.fortId === false ? {} : { fortId: FORT }) }));
   const w = arena(spawns, playerAt, { level: level(), player: 'stub' });
   const boss = new FakeBoss();
+  if (o.engaged === false) boss.engaged = false;
   w.sim.add(boss as unknown as Actor);
   w.step();
   return { w, boss };
@@ -129,7 +130,8 @@ describe("THE FORT'S POST ARCHERS", () => {
     expect(c.w.releases(c.w.archers[0].id).length).toBe(1);
   });
   it('(2) a 60 s chase round the fort: every archer stays on its post, shoots, and never more than two arrows are in the air', () => {
-    const { w } = fort(POSTS, at(0, 0, -9));
+    const { w, boss } = fort(POSTS, at(0, 0, -9));
+    boss.engaged = false; // (before the boss's fight: the fort's volley limit is fort2.test.ts's)
     w.alertAll();
     let maxAir = 0;
     let off = 0;
@@ -176,8 +178,8 @@ describe("THE FORT'S POST ARCHERS", () => {
     console.log(`[fort] player on the wall-walk 1.4 m away: ticks off the post ${off}, jab telegraphs ${jabs}, role ${(a as unknown as { role: string }).role}`);
     expect(off).toBe(0);
   });
-  it('(4) an unaware post archer can be assassinated from behind on its own top', () => {
-    const { w } = fort([WALK], at(70, 0, -70));
+  it('(4) an unaware post archer can be assassinated from behind on its own top (BEFORE the boss engages: once he does, his whole fort is alert)', () => {
+    const { w } = fort([WALK], at(70, 0, -70), { engaged: false });
     const a = w.archers[0];
     w.run(0.5);
     // behind it (it faces the court, +x): on the wall-walk 0.9 m to its west
@@ -192,7 +194,10 @@ describe("THE FORT'S POST ARCHERS", () => {
       // the tower archer faces the court; the wall-walk archer is turned away to the west and cannot see the tower
       const spawns = [archerSpawn(110, { ...TOWER.pos }, yawTo(TOWER.pos, at(0, 0, 0)), { groupId: GROUP, fortId: FORT }), archerSpawn(111, { ...WALK.pos }, -Math.PI / 2, { groupId: GROUP, fortId: FORT })];
       const w = arena(spawns, at(70, 0, -70), { level: level(), player: 'stub' });
-      w.sim.add(new FakeBoss() as unknown as Actor);
+      // (before the boss engages: once he does, his whole fort is alert)
+      const boss = new FakeBoss();
+      boss.engaged = false;
+      w.sim.add(boss as unknown as Actor);
       w.run(0.5);
       const [a, b] = w.archers;
       const hit = makeHit(w.player, a, { kind: how, damage: 999, knockback: 0, heavy: how === 'assassination' });

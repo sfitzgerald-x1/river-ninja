@@ -1,0 +1,6 @@
+// Pinned from the heavy reviewer's re-read of v2 at a13111b (ca7a4fce): its probe sources, kept as regressions (only
+// unused imports dropped).
+/* eslint-disable */
+import {it,expect} from 'vitest';import {setup,spawn,at,flatLevel} from './testkit';import {fireField} from '../shared/fire';
+function rig(){const w=setup([spawn(301,at(0,0,0),0)],at(0,0,4.5),flatLevel());w.step();const h:any=w.heavies[0];h.notice(w.ctx(),w.player.pos,'group');h.flourish=h.cooldown=0;h.grounded=true;h.history=['thrust','thrust'];return {w,h,p:w.player as any};}
+it('a new patch on a moving closing step route is not entered when the veto cancels it',()=>{const r=rig();for(let i=0;i<8;i++)r.w.step();expect(r.h.fw?.kind).toBe('stepIn');const pos={...r.h.pos},vel={...r.h.vel};const ff=fireField(r.w.sim.physics);ff.ignite(r.w.ctx(),{ownerId:999,faction:'enemy',pos:at(0,0,pos.z+.48),radius:.45,duration:10,hitKind:'enemyFire',tick:{damage:1,interval:1}});expect(ff.burns(r.w.ctx(),r.h.pos,'player')).toBe(false);r.w.step();const burning=ff.burns(r.w.ctx(),r.h.pos,'player');console.log('MIDSTEP FIRE',JSON.stringify({before:{pos,vel},after:{pos:r.h.pos,vel:r.h.vel,fw:r.h.fw,burning,token:r.h.squad.melee.has(r.h.id)}}));expect(burning).toBe(false);});
