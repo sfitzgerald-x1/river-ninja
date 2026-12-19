@@ -58,6 +58,7 @@ export class Guard {
   private exit = 1;
   private support = 0;
   private recovery = 0;
+  private rushLanding = -1;
   private braced = false;
   private closing = false;
   private stepIn = 0;
@@ -89,7 +90,7 @@ export class Guard {
   private wind = 0;
   salute = 1;
   get planting() {
-    return this.active || this.braced || this.exiting || this.recovery > 0;
+    return this.active || this.braced || this.exiting || this.recovery > 0 || this.rushLanding >= 0;
   }
   private get exiting() {
     return this.exit < 1;
@@ -298,7 +299,13 @@ export class Guard {
     // A single idle tick between attacks may never reach the renderer.
     // Begin from the last displayed boots on *any* grounded wind-up entry.
     const leaving = !active && this.prior !== 'windup' && v.anim === 'windup' && v.grounded && carry;
-    if (leaving || returning) {
+    // A hit can stop the rush at any point in the passing stride. Start
+    // the landing on the first rendered recovery frame, not the sim tick.
+    const braking = master && v.height > 2 && v.anim === 'recover' && !active && v.grounded && carry;
+    if (!braking) this.rushLanding = -1;
+    else if (this.prior === 'rush') this.rushLanding = 0;
+    else if (this.rushLanding >= 0) this.rushLanding += dt;
+    if (leaving || returning || this.rushLanding === 0) {
       // With both boots gathered, plant the slam's left heel first. The
       // right knee rises in the clip and cannot support the second step.
       const slam =
@@ -1026,6 +1033,17 @@ export class Guard {
       const b = this.boots[i],
         ball = i ? nodes.ball_r : nodes.ball_l;
       b.displayed.setFromMatrixPosition(ball.matrixWorld).applyAxisAngle(up, yaw).add(v.pos);
+      if (v.anim === 'rush' && v.height > 2) {
+        // Reconstruct the airborne toe before fitReach: both the ankle and
+        // toe get their own radius constraint again after the landing solve.
+        const foot = ball.parent!,
+          calf = foot.parent!;
+        b.from
+          .copy(ball.position)
+          .applyMatrix4(foot.matrix)
+          .applyMatrix4(calf.matrix)
+          .applyMatrix4(calf.parent!.matrixWorld);
+      }
       this.basis.multiplyMatrices(this.unscale, ball.parent!.matrixWorld).decompose(this.temp, b.ankle, this.pole);
       b.ankle.premultiply(this.pitch).normalize();
       b.curl.copy(ball.quaternion);
@@ -1041,11 +1059,15 @@ export class Guard {
     scene.scale.setScalar(scale);
     scene.updateMatrixWorld(true);
     let lower = 0;
+    // The lead boot catches his weight first; finish gathering the rear
+    // foot before even the short (0.30 s) chained recovery can end.
+    const landing = this.rushLanding >= 0;
     for (let i = 0; i < 2; i++) {
       const b = this.boots[i],
         foot = i ? nodes.foot_r : nodes.foot_l,
         ball = i ? nodes.ball_r : nodes.ball_l;
       const target = b.target;
+      const hold = landing ? 1 - smoothstep(0, i ? 0.15 : 0.26, this.rushLanding) : 0;
       if (this.braced) {
         // Gather in the reverse order. Use the same final stance as a
         // recovery sampled without its preceding telegraph.
@@ -1063,11 +1085,12 @@ export class Guard {
         );
         target.lerp(this.temp.set(i ? -0.151 : 0.151, 0.0176, i ? 0.28 : 0.085).multiplyScalar(scale), gather);
         target.y += 0.084 * scale * (Math.sin(Math.PI * step) + Math.sin(Math.PI * gather));
-      } else if (this.recovery) {
+      } else if (this.recovery || landing) {
         // Set down the leading right boot before gathering the trailing
         // left. Keep the split stance until the next actual step.
         target.set(i ? -0.151 : 0.151, 0.0176, i ? 0.28 : 0.085).multiplyScalar(scale);
         b.angle = v.yaw + (i ? -0.12 : 0.12);
+        if (hold) target.lerp(b.from, hold);
       } else {
         target.set(b.toe.x - v.pos.x, b.toe.y - v.pos.y + scale * 0.0176, b.toe.z - v.pos.z).applyAxisAngle(up, -v.yaw);
       }
@@ -1096,7 +1119,8 @@ export class Guard {
         this.blendFoot(b, ball, contacts, v.yaw, 1 - phase);
       } else {
         b.rotation.setFromAxisAngle(up, bend).multiply(this.pitch.setFromAxisAngle(right, 2.106 + roll));
-        if (this.recovery) {
+        if (landing) this.blendFoot(b, ball, contacts, v.yaw, hold);
+        else if (this.recovery) {
           const phase = i ? smoothstep(0.24, 0.54, this.recovery) : smoothstep(0.54, 0.92, this.recovery);
           target.lerp(this.temp.setFromMatrixPosition(ball.matrixWorld), 1 - phase);
           // Seat the armoured sole out of the clip's 20 mm brace margin
@@ -1127,7 +1151,9 @@ export class Guard {
       const bend = clamp(angleDiff(v.yaw, b.angle), -1.28, 1.28);
       this.pole.set((i ? -0.34 : 0.34) + 0.5 * bend, i ? 0 : -0.9 * this.kneel, 1);
       const foot = i ? nodes.foot_r : nodes.foot_l;
-      if (!this.braced && (this.exiting || this.recovery)) {
+      if (landing) {
+        this.pole.lerp(this.temp.set(i ? -0.2 : 0.2, 0, 1), 1 - smoothstep(0, 0.26, this.rushLanding));
+      } else if (!this.braced && (this.exiting || this.recovery)) {
         const calf = foot.parent!;
         const authored = this.temp
           .setFromMatrixPosition(calf.matrixWorld)
