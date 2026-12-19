@@ -63,6 +63,9 @@ const VIEWS: Record<string, { name: string; from: [number, number, number]; at: 
   sanmon: { name: 'leg 4: the sanmon and the forecourt', from: [25, 68.2, 709], at: [36, 71, 735] },
   gorge4: { name: 'leg 4: the slot gorge from the entry deck (chase-camera height)', from: [55, 81.6, 759.9], at: [55, 71.7, 794] },
   'gorge4-above': { name: 'leg 4: the slot gorge from above the far deck', from: [55, 104, 838], at: [55, 70, 792] },
+  // the user's own viewpoint (his screenshot: in the garden's open snow, the Shogun's hall on its stone-faced hill to the
+  // left, the pagoda on the right) — now over the frozen lake to the island's snow-covered sakura
+  lake: { name: 'leg 4: the frozen lake in the temple garden — the island sakura, the hall left, the pagoda right', from: [20, 71, 741], at: [-6, 70, 783] },
   'far-walk': { name: "leg 4: the far deck's road west to the Shogun's doorway (arena 4 is the world coder's: not in this preview)", from: [57, 79.8, 820.5], at: [26, 79, 820] },
   'far-deck': { name: 'leg 3: the far deck, its shrine and the slot\'s exit, from the terrace', from: [30, 57.5, 487], at: [14, 51.5, 473] },
 };
