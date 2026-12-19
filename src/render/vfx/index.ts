@@ -1936,14 +1936,7 @@ export class InkVfx implements VfxSystem {
     const snow = this.snowIntensity;
     this.snow?.update(snow, time, this.camera, this.scene?.fog, snow > 0 ? this.physics ?? this.levelPhysics() : undefined);
     this.pollen?.update(this.pollenIntensity, time, this.camera, this.scene?.fog);
-    if (this.wards?.wards.length) {
-      let player: CharacterView | undefined, boss: CharacterView | undefined;
-      for (const v of views) {
-        if (v.kind === 'player') player = v;
-        else if ((v.boss === 'dragonEmpress' || v.boss === 'hollowRonin') && v.hp > 0) boss = v;
-      }
-      this.wards.update(time, player?.pos ?? null, boss?.pos ?? null);
-    }
+    this.wards?.update(time, this.player?.pos ?? null, views);
     this.encounters!.begin(time);
     for (const w of this.warnings) {
       if (!w.remaining) continue;

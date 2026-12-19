@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as T from 'three';
-import type { EnemySpawn, Fort, GameEvents } from '../../core/contract';
+import type { CharacterView, EnemySpawn, Fort, GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { v3, type Box3 } from '../../core/math';
 import { InkVfx } from './index';
@@ -55,12 +55,84 @@ describe('boss wards', () => {
     expect(s.length).toBeCloseTo(14); expect(s.a.x).toBeCloseTo(0.3); expect(s.y1).toBe(9);
   });
 
+  it('joins butt corners at both ends without overlapping straight runs or bridging openings', () => {
+    const boxes = [box(-4, 0, 0, 0, 6, 0.6), box(0, 0, 0, 0.6, 6, 5),
+      box(-4, 0, 4.4, 0, 6, 5), box(-8, 0, 0, -4, 6, 0.6)];
+    const wards = new Wards(new T.Scene());
+    wards.setLevel([fort(3, 30, boxes)], enemies);
+    const g = wards.ward(3)!.mesh.geometry, p = g.getAttribute('position');
+    const vertex = (i: number) => new T.Vector3().fromBufferAttribute(p, i);
+    // Two triangles per box. Both floor and crown share the exact same corner, including reversed ends.
+    expect(g.index!.count).toBe(6 * boxes.length);
+    for (const [i, j] of [[1, 4], [2, 7], [5, 9], [6, 10], [0, 13], [3, 14]]) {
+      expect(vertex(i)).toEqual(vertex(j));
+    }
+    expect(vertex(1).x).toBeCloseTo(0.3);
+    expect(vertex(1).z).toBeCloseTo(0.3);
+    const gap = box(0.1, 0, 0, 0.7, 6, 5), above = box(0, 6, 0, 0.6, 9, 5);
+    expect(wardSheet(boxes[0], [gap, above])).toEqual(wardSheet(boxes[0]));
+  });
+
+  it('keeps each active ward focused on its own spawn regardless of roster order or other living bosses', () => {
+    const wards = new Wards(new T.Scene());
+    wards.setLevel(forts, enemies);
+    wards.gate(2, true, undefined, undefined, 0);
+    wards.gate(3, true, undefined, undefined, 0);
+    const fire = wards.ward(2)!.mesh.material.uniforms, veil = wards.ward(3)!.mesh.material.uniforms;
+    const a = { id: 20, hp: 1, pos: v3(2, 1, 6) }, b = { id: 30, hp: 1, pos: v3(50, 0, 7) };
+    for (const views of [[a, b], [b, a]]) {
+      wards.update(1, null, views);
+      expect(fire.uFocus.value[1].toArray()).toEqual([2, 2.2, 6]);
+      expect(veil.uFocus.value[1].toArray()).toEqual([50, 1.2, 7]);
+    }
+    wards.update(2, null, [{ ...a, hp: 0 }, b]);
+    expect(fire.uFocusOn.value[1]).toBe(0);
+    expect(veil.uFocusOn.value[1]).toBe(1);
+    wards.update(3, null, [a]);
+    expect(veil.uFocusOn.value[1]).toBe(0);
+  });
+
+  it('releases at the exact interrupted height, even between frames, for both styles', () => {
+    const wards = new Wards(new T.Scene());
+    wards.setLevel(forts, enemies);
+    for (const w of wards.wards) {
+      wards.gate(w.fortId, false, 0.9, undefined, 0);
+      wards.update(0.1, null, null);
+      wards.gate(w.fortId, false, undefined, undefined, 0.2);
+      wards.update(0.2, null, null);
+      const u = w.mesh.material.uniforms;
+      expect(u.uRise.value).toBeCloseTo(1 - (1 - 0.2 / 0.9) ** 3, 6);
+      expect(u.uFall.value).toBe(0);
+      wards.update(0.2 + WARD_FALL / 2, null, null);
+      expect(u.uRise.value).toBeCloseTo(0.529492, 5);
+      expect(u.uFall.value).toBeCloseTo(0.5);
+    }
+  });
+
+  it('honors short and instantaneous swings and treats a closed gate as solid immediately', () => {
+    const wards = new Wards(new T.Scene());
+    wards.setLevel(forts, enemies);
+    const u = wards.ward(2)!.mesh.material.uniforms;
+    wards.gate(2, false, 0.1, undefined, 0);
+    wards.update(0.05, null, null);
+    expect(u.uRise.value).toBeCloseTo(0.875);
+    wards.update(0.1, null, null);
+    expect(u.uRise.value).toBe(1);
+    wards.gate(2, false, 0.9, undefined, 1);
+    wards.gate(2, true, undefined, undefined, 1.1);
+    wards.update(1.1, null, null);
+    expect(u.uRise.value).toBe(1);
+    wards.gate(2, false, 0, undefined, 2);
+    wards.update(2, null, null);
+    expect(u.uRise.value).toBe(1);
+  });
+
   it('rises over the swing, holds while shut, and is released (collapsing) when the gate opens again', () => {
     const scene = new T.Scene(), wards = new Wards(scene);
     wards.setLevel(forts, enemies);
     const w = wards.ward(2)!, u = w.mesh.material.uniforms;
     wards.gate(2, false, 0.8, undefined, 1);
-    wards.update(1.2, v3(0, 0, 0), v3(0, 0, 5));
+    wards.update(1.2, v3(0, 0, 0), [{ id: 20, hp: 1, pos: v3(0, 0, 5) }]);
     expect(w.mesh.visible).toBe(true);
     const early = u.uRise.value as number;
     expect(early).toBeGreaterThan(0); expect(early).toBeLessThan(1);
@@ -105,7 +177,7 @@ describe('boss wards', () => {
     wards.setLevel(forts, enemies);
     const w = wards.ward(2)!, u = w.mesh.material.uniforms, focus = u.uFocus.value, a = focus[0];
     wards.gate(2, false, 0.8, undefined, 0);
-    for (let i = 0; i < 20; i++) wards.update(i * 0.1, v3(i, 0, 0), v3(0, 0, i));
+    for (let i = 0; i < 20; i++) wards.update(i * 0.1, v3(i, 0, 0), [{ id: 20, hp: 1, pos: v3(0, 0, i) }]);
     expect(u.uFocus.value).toBe(focus); expect(focus[0]).toBe(a);
     expect(focus[0].x).toBe(19); expect(focus[1].z).toBe(19);
   });
@@ -124,8 +196,12 @@ describe('boss wards', () => {
     vfx.update(1 / 60, [], 1);
     expect(mesh().visible).toBe(false);
     bus.emit('gate', { fortId: 2, closed: false, closeIn: 0.8 });
-    vfx.update(1 / 60, [], 1.3);
+    const roster = enemies.slice(0, 2).map(e => ({
+      id: e.id, kind: 'shogun', boss: e.boss, anim: 'idle', hp: 5, pos: v3(e.id, 0, 0), vel: v3(0, 0, 0),
+    } as CharacterView));
+    vfx.update(1 / 60, roster, 1.3);
     expect(mesh().visible).toBe(true);
+    expect(vfx.wards!.ward(2)!.mesh.material.uniforms.uFocus.value[1].x).toBe(20);
     expect(scene.getObjectByName('ward-veil-3')!.visible).toBe(false);
     bus.emit('runEnd', { won: false } as never);
     vfx.update(1 / 60, [], 1.4);

@@ -4,9 +4,10 @@
 // (collapses) when the gate opens again: boss defeated, disengage, death.
 //
 // One mesh per warded fort, built once at level load (a vertical sheet through the middle of every ward box);
-// every frame only sets a few uniforms. Nothing is drawn outside a fight.
+// every frame only sets a few uniforms. Budget per visible mesh: one draw normally, two with ghost sight
+// (InkPost replays transparent foreground against ghost depth). Nothing is drawn outside a fight.
 import * as T from 'three';
-import type { BossId, EnemySpawn, Fort } from '../../core/contract';
+import type { BossId, CharacterView, EnemySpawn, Fort } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 
 export type WardStyle = 'fire' | 'veil';
@@ -23,15 +24,25 @@ export function fortWards(fort: Fort): readonly Box3[] {
   return fort.wards ?? [];
 }
 
-/** The sheet a ward box is drawn as: its long horizontal axis through its middle, bottom to top. */
-export function wardSheet(b: Box3) {
-  const cx = (b.min.x + b.max.x) / 2, cz = (b.min.z + b.max.z) / 2;
-  const alongX = b.max.x - b.min.x >= b.max.z - b.min.z;
-  const half = (alongX ? b.max.x - b.min.x : b.max.z - b.min.z) / 2;
+function alongX(b: Box3) { return b.max.x - b.min.x >= b.max.z - b.min.z; }
+
+/** Join touching perpendicular boxes at the intersection of their centre lines. The shorter wall extends
+ *  half a thickness and the overhanging one trims back, with no extra quad or overlap along a straight run. */
+export function wardSheet(b: Box3, boxes: readonly Box3[] = []) {
+  const horizontal = alongX(b), axis = horizontal ? 'x' : 'z', cross = horizontal ? 'z' : 'x';
+  const centre = (b.min[cross] + b.max[cross]) / 2;
+  let lo = b.min[axis], hi = b.max[axis];
+  for (const other of boxes) {
+    if (alongX(other) === horizontal || other.min.y >= b.max.y || other.max.y <= b.min.y) continue;
+    if (other.max[cross] < b.min[cross] || other.min[cross] > b.max[cross]) continue;
+    const start = other.min[axis], end = other.max[axis], joint = (start + end) / 2;
+    if (b.min[axis] >= start && b.min[axis] <= end) lo = joint;
+    if (b.max[axis] >= start && b.max[axis] <= end) hi = joint;
+  }
   return {
-    a: { x: alongX ? cx - half : cx, z: alongX ? cz : cz - half },
-    b: { x: alongX ? cx + half : cx, z: alongX ? cz : cz + half },
-    y0: b.min.y, y1: b.max.y, length: 2 * half,
+    a: axis === 'x' ? { x: lo, z: centre } : { x: centre, z: lo },
+    b: axis === 'x' ? { x: hi, z: centre } : { x: centre, z: hi },
+    y0: b.min.y, y1: b.max.y, length: hi - lo,
   };
 }
 
@@ -84,7 +95,7 @@ const fireFragment = /* glsl */ `
     float inside = tall > .05 ? width - abs(fx + sway) : -1.;
     float view = clearView();
     // Released: the flames drop and what is left goes up as ink smoke, thinning away.
-    float smoke = uFall * (1. - uFall) * 4.;
+    float smoke = uRise * uFall * (1. - uFall) * 4.;
     if (inside < 0.) {
       float top = vH * rise;
       float haze = (1. - smoothstep(0., 2.6, y)) * .42 * uRise * (1. - uFall)
@@ -167,19 +178,28 @@ const veilFragment = /* glsl */ `
 
 interface Ward {
   fortId: number;
+  bossSpawnId: number;
   style: WardStyle;
   mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
   /** 'idle' (not drawn), rising/holding, or released (collapsing). Times are sim-time stamps. */
   state: 'idle' | 'up' | 'fall';
   since: number;
   riseTime: number;
+  releaseHeight: number;
+}
+
+/** Sample the swing on the simulation clock, including gate events between render frames. */
+function riseAt(w: Ward, time: number) {
+  if (w.riseTime <= 0) return 1;
+  const k = Math.min(1, Math.max(0, time - w.since) / w.riseTime);
+  return 1 - (1 - k) ** 3;
 }
 
 function buildSheet(boxes: readonly Box3[]): T.BufferGeometry {
   const pos: number[] = [], u: number[] = [], v: number[] = [], hgt: number[] = [], index: number[] = [];
   let along = 0;
   for (const b of boxes) {
-    const s = wardSheet(b), h = s.y1 - s.y0, base = pos.length / 3;
+    const s = wardSheet(b, boxes), h = s.y1 - s.y0, base = pos.length / 3;
     // Two triangles per box (the fragment shader paints everything): along-the-ward metres in aU, 0..1 up in aV.
     pos.push(s.a.x, s.y0, s.a.z, s.b.x, s.y0, s.b.z, s.b.x, s.y1, s.b.z, s.a.x, s.y1, s.a.z);
     u.push(along, along + s.length, along + s.length, along);
@@ -213,7 +233,7 @@ export class Wards {
       const material = new T.ShaderMaterial({
         vertexShader: vertex,
         fragmentShader: style === 'fire' ? fireFragment : veilFragment,
-        transparent: true, depthWrite: false, side: T.DoubleSide,
+        transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true,
         uniforms: {
           uTime: { value: 0 }, uRise: { value: 0 }, uFall: { value: 0 },
           uBase: { value: Math.min(...boxes.map(b => b.min.y)) }, uTop: { value: Math.max(...boxes.map(b => b.max.y)) },
@@ -223,7 +243,8 @@ export class Wards {
       const mesh = new T.Mesh(buildSheet(boxes), material);
       mesh.name = `ward-${style}-${fort.id}`; mesh.renderOrder = 2; mesh.visible = false; mesh.frustumCulled = true;
       this.scene.add(mesh);
-      this.wards.push({ fortId: fort.id, style, mesh, state: 'idle', since: 0, riseTime: WARD_RISE });
+      this.wards.push({ fortId: fort.id, bossSpawnId: fort.bossSpawnId, style, mesh,
+        state: 'idle', since: 0, riseTime: WARD_RISE, releaseHeight: 1 });
     }
   }
 
@@ -232,23 +253,33 @@ export class Wards {
     if (seal) return; // the way-onward seals are not the arena's gate
     const w = this.wards.find(x => x.fortId === fortId);
     if (!w) return;
-    if (closed) { if (w.state !== 'up') { w.state = 'up'; w.since = at - w.riseTime; } return; }
-    if (closeIn !== undefined) { w.state = 'up'; w.since = at; w.riseTime = Math.max(0.2, closeIn); return; }
-    if (w.state === 'up') { w.state = 'fall'; w.since = at; }
+    if (closed || closeIn !== undefined) {
+      w.state = 'up'; w.since = at;
+      w.riseTime = closed ? 0 : closeIn ?? WARD_RISE;
+    } else if (w.state === 'up') {
+      w.releaseHeight = riseAt(w, at);
+      w.state = 'fall'; w.since = at;
+    }
   }
 
   /** Drops every ward at once (run start/end). */
   clear() { for (const w of this.wards) { w.state = 'idle'; w.mesh.visible = false; } }
 
-  /** Per frame: rise/fall progress and the fight's focus points (player, boss), or null when there is none. */
-  update(time: number, player: Vec3 | null, boss: Vec3 | null) {
+  /** Only a living boss in this fort can clear a sight line through its ward. */
+  update(time: number, player: Vec3 | null, views: readonly Pick<CharacterView, 'id' | 'pos' | 'hp'>[] | null) {
     for (const w of this.wards) {
       if (w.state === 'idle') { w.mesh.visible = false; continue; }
-      const age = Math.max(0, time - w.since), u = w.mesh.material.uniforms;
-      let rise = 1, fall = 0;
-      if (w.state === 'up') { const k = Math.min(1, age / w.riseTime); rise = 1 - (1 - k) ** 3; }
-      else { fall = Math.min(1, age / WARD_FALL); if (fall >= 1) { w.state = 'idle'; w.mesh.visible = false; continue; } }
-      u.uTime.value = time; u.uRise.value = rise; u.uFall.value = fall;
+      const fall = w.state === 'fall' ? Math.max(0, time - w.since) / WARD_FALL : 0;
+      if (fall >= 1) { w.state = 'idle'; w.mesh.visible = false; continue; }
+      const u = w.mesh.material.uniforms;
+      u.uTime.value = time; u.uFall.value = fall;
+      u.uRise.value = w.state === 'up' ? riseAt(w, time) : w.releaseHeight;
+      let boss: Vec3 | undefined;
+      if (views) {
+        for (const view of views) {
+          if (view.id === w.bossSpawnId && view.hp > 0) { boss = view.pos; break; }
+        }
+      }
       const focus = u.uFocus.value as T.Vector3[], on = u.uFocusOn.value as number[];
       on[0] = player ? 1 : 0; on[1] = boss ? 1 : 0;
       if (player) focus[0].set(player.x, player.y + 1, player.z);
