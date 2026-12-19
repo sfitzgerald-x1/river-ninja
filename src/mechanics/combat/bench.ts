@@ -1273,8 +1273,9 @@ export function fight(o: FightOpts): FightResult {
   const maxSteps = Math.round(((o.maxTime ?? 60) * waves + (o.vary ? 10 : (o.waveGap ?? 0)) * (waves - 1)) / FIXED_DT);
   let clear = -1;
   let died = false;
-  const windows: WindowStats = { opened: { heavy: 0, legSweep: 0, launcher: 0, other: 0 }, inRange: 0, executed: 0 };
-  const openWin = new Map<number, { inRange: boolean }>();
+  const windows: WindowStats = { opened: { heavy: 0, legSweep: 0, launcher: 0, other: 0 }, inRange: 0, pressed: 0, executed: 0 };
+  const openWin = new Map<number, { inRange: boolean; pressed: boolean; near: boolean }>();
+  let lastApplied: InputState | null = null;
   const lastKind = new Map<number, string>();
   let winSeen = 0;
   const hpAtFight: number[] = [];
@@ -1291,13 +1292,18 @@ export function fight(o: FightOpts): FightResult {
         const k = lastKind.get(e.id) ?? 'other';
         const key = k === 'heavy' ? 'heavy' : k === 'legSweep' ? 'legSweep' : k === 'launcher' ? 'launcher' : 'other';
         windows.opened[key]++;
-        openWin.set(e.id, { inRange: false });
+        openWin.set(e.id, { inRange: false, pressed: false, near: false });
       } else if (!fin && w) {
         if (w.inRange) windows.inRange++;
+        if (w.pressed) windows.pressed++;
         openWin.delete(e.id);
       }
       const ow = openWin.get(e.id);
-      if (ow && !ow.inRange && Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z) <= REWARD.finisher.range + 1e-9 && e.pos.y - player.pos.y <= 2.5) ow.inRange = true;
+      if (ow) {
+        ow.near = Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z) <= REWARD.finisher.range + 1e-9 && e.pos.y - player.pos.y <= 2.5;
+        if (ow.near) ow.inRange = true;
+        if (ow.near && lastApplied?.pressed.attack) ow.pressed = true;
+      }
     }
     const living = wave.filter((e) => e.alive());
     if (!living.length) {
@@ -1349,7 +1355,8 @@ export function fight(o: FightOpts): FightResult {
     };
     // (vary: the bot's input reaches the player reactFrames frames late — a reaction delay for the whole fight)
     queued.push(bot(sense));
-    sim.step(queued.length > reactFrames ? queued.shift()! : emptyInput(), FIXED_DT);
+    lastApplied = queued.length > reactFrames ? queued.shift()! : emptyInput();
+    sim.step(lastApplied, FIXED_DT);
   }
   if (!died && clear < 0 && !enemies.some((e) => e.alive())) clear = sim.time - alertAt;
   // (A10: a few more steps so combat books the LAST kill — the streak, the spill, a heal — the clear time is taken)
@@ -1389,7 +1396,10 @@ export function fight(o: FightOpts): FightResult {
     reward: rewardStats(log, pid, sim.time),
     hpEnd: player.alive() ? player.hp() : 0,
     windows: (() => {
-      for (const w of openWin.values()) if (w.inRange) windows.inRange++;
+      for (const w of openWin.values()) {
+        if (w.inRange) windows.inRange++;
+        if (w.pressed) windows.pressed++;
+      }
       windows.executed = log.filter((e) => (e.type as string) === 'finisher' && e.p.attackerId === pid).length;
       return windows;
     })(),
@@ -1781,6 +1791,8 @@ export const withFinishPlay =
 export interface WindowStats {
   opened: { heavy: number; legSweep: number; launcher: number; other: number };
   inRange: number;
+  /** Windows in which the player pressed attack while the target was finishable and in reach. */
+  pressed: number;
   executed: number;
 }
 
@@ -1792,11 +1804,49 @@ export const finishRow = (name: string, g: GauntletSummary): string => {
     return v.length ? v[Math.floor(v.length / 2)] : NaN;
   };
   const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
-  const W = (r: FightResult) => r.windows ?? { opened: { heavy: 0, legSweep: 0, launcher: 0, other: 0 }, inRange: 0, executed: 0 };
+  const W = (r: FightResult) => r.windows ?? { opened: { heavy: 0, legSweep: 0, launcher: 0, other: 0 }, inRange: 0, pressed: 0, executed: 0 };
+  const hurtRuns = rs.filter((r) => r.pipsLost > 0);
   const hs = (r: FightResult) => r.healStats ?? { finisher: { asked: 0, got: 0 }, boss: { asked: 0, got: 0 }, assassination: { asked: 0, got: 0 } };
   const healed = (r: FightResult) => hs(r).finisher.got + hs(r).assassination.got + hs(r).boss.got;
   const over = (r: FightResult) => hs(r).finisher.asked - hs(r).finisher.got + hs(r).assassination.asked - hs(r).assassination.got + hs(r).boss.asked - hs(r).boss.got;
   const at = (k: number) => rs.filter((r) => (r.hpAtFight ?? []).length > k).map((r) => r.hpAtFight![k]);
   const kills = (r: FightResult) => r.kills;
-  return `${name.padEnd(36)} windows opened heavy/sweep/launcher/other ${sum(rs.map((r) => W(r).opened.heavy))}/${sum(rs.map((r) => W(r).opened.legSweep))}/${sum(rs.map((r) => W(r).opened.launcher))}/${sum(rs.map((r) => W(r).opened.other))} (totals) · in reach ${sum(rs.map((r) => W(r).inRange))} · executed ${sum(rs.map((r) => W(r).executed))} (median ${med(rs.map((r) => W(r).executed))}, max ${Math.max(0, ...rs.map((r) => W(r).executed))} / run; max share of a run's kills ${Math.max(0, ...rs.map((r) => (kills(r) ? W(r).executed / kills(r) : 0))).toFixed(2)}) · healed ${med(rs.map(healed))} / run (max ${Math.max(0, ...rs.map(healed))}) · would have overhealed ${sum(rs.map(over))} (total) · pips lost ${med(rs.map((r) => r.pipsLost))} · HP at the start of fight 2 / 3: median ${med(at(0))} / ${med(at(1))} (n ${at(0).length} / ${at(1).length})`;
+  return `${name.padEnd(36)} windows opened heavy/sweep/launcher/other ${sum(rs.map((r) => W(r).opened.heavy))}/${sum(rs.map((r) => W(r).opened.legSweep))}/${sum(rs.map((r) => W(r).opened.launcher))}/${sum(rs.map((r) => W(r).opened.other))} (totals) · in reach ${sum(rs.map((r) => W(r).inRange))} · pressed ${sum(rs.map((r) => W(r).pressed))} · executed ${sum(rs.map((r) => W(r).executed))} (median ${med(rs.map((r) => W(r).executed))}, max ${Math.max(0, ...rs.map((r) => W(r).executed))} / run; max share of a run's kills ${Math.max(0, ...rs.map((r) => (kills(r) ? W(r).executed / kills(r) : 0))).toFixed(2)}) · healed ${med(rs.map(healed))} / run (max ${Math.max(0, ...rs.map(healed))}; median ${med(hurtRuns.map(healed))} among the ${hurtRuns.length} runs that took damage) · would have overhealed ${sum(rs.map(over))} (total) · pips lost ${med(rs.map((r) => r.pipsLost))} · HP at the start of fight 2 / 3: median ${med(at(0))} / ${med(at(1))} (n ${at(0).length} / ${at(1).length})`;
 };
+
+/**
+ * A10 THE OPPORTUNIST (bench standard rule 5 — the only reward-taking policy): the PLAIN bot, unchanged in every other
+ * respect, presses attack on the 'Finish' prompt as a TELL (`react` s ± 0.04, `miss` of them missed), only when no other
+ * enemy within 3 m is winding up; `decent`: only below full health or when the kill would raise its streak tier.
+ */
+export const opportunist =
+  (inner: BotMaker, cfg: { react: number; miss: number; decent: boolean }): BotMaker =>
+  (rng) => {
+    const bot = inner(rng);
+    let since = -1;
+    let pressAt = Infinity;
+    let streak = 0;
+    return (s) => {
+      for (const e of s.events) if ((e.type as string) === 'streak') streak = e.p.count as number;
+      const i = bot(s);
+      const near = nearest(s);
+      if (s.prompt !== 'Finish' || !near) {
+        since = -1;
+        return i;
+      }
+      if (since < 0) {
+        since = s.t;
+        pressAt = rng.next() < cfg.miss ? Infinity : s.t + cfg.react + (rng.next() * 2 - 1) * 0.04;
+      }
+      const T = REWARD.streak.tiers as readonly number[];
+      const raises = T.includes(streak + 1);
+      const want = !cfg.decent || s.hp < PLAYER.maxHp || raises;
+      const danger = s.enemies.some((n) => n !== near && s.dist(n) < 3 && THREAT.has(n.anim));
+      if (want && !danger && s.t >= pressAt - 1e-9) {
+        since = -1;
+        pressAt = Infinity;
+        return s.aim(s.chest(near), [], ['attack']);
+      }
+      return i;
+    };
+  };

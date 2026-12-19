@@ -546,6 +546,8 @@ export class PlayerCombat implements PlayerCombatModule {
   /** Actors already counted as kills, for the whole run (a body that reports `killed` twice, or a group the game
    *  re-spawns under the same ids, scores — and heals — once). */
   private readonly killed = new Set<number>();
+  /** A10: an attack press held for the finisher (s left) — made in an un-cancellable frame with a finishable target in reach. */
+  private finishBuffer = 0;
   /** When the last PROTECTED finisher began (REWARD.finisher.protectGap). */
   private lastFinisherAt = -Infinity;
   /** A2 Phase: this step's phaseStep direction (one-shot), and the step whose motor result must still be read. */
@@ -713,6 +715,7 @@ export class PlayerCombat implements PlayerCombatModule {
     this.chargeArmed = false;
     this.holding = false;
     this.buffer = 0;
+    this.finishBuffer = 0;
     this.heavyBuffer = 0; // V2.3 B1: no queued heavy survives an interruption either
     this.carryAttack = false;
     this.lastIndex = null;
@@ -808,6 +811,7 @@ export class PlayerCombat implements PlayerCombatModule {
     this.throwCd = Math.max(0, this.throwCd - dt * this.attackRate());
     if (this.carryAttack) this.carryAttack = false;
     else this.buffer = Math.max(0, this.buffer - dt);
+    this.finishBuffer = Math.max(0, this.finishBuffer - dt);
     this.heavyBuffer = input.pressed.heavy ? COMBAT.attackBuffer : Math.max(0, this.heavyBuffer - dt);
     // V2.3 B2: a snapshot never outlives its buffer
     if (this.buffer <= 0 && !input.pressed.attack) this.pressSnap = null;
@@ -913,6 +917,11 @@ export class PlayerCombat implements PlayerCombatModule {
     // (REWARD.finisher.cancelsRecovery: also from the RECOVERY of a ground move of his that hit — never its start-up or
     // active frames — the sweep / launcher / heavy that opened the window flows into the execution)
     this.finishTarget = FINISHER.on && !jumpCancelled && (this.action === null || this.recoveryCancelsToFinisher()) && !this.assassin && !this.casting && motor.grounded && canStartAttack(motor) ? this.findFinishable(ctx, self, motor) : null;
+    // A10 THE FINISHER BUFFER: an attack press made in an UN-CANCELLABLE frame of a ground swing (its start-up or active
+    // frames) while a finishable target is in reach is held for COMBAT.attackBuffer (real time) and fires as the
+    // finisher on the first frame it legally can — the recovery of that move, IF it hit — with the target still
+    // finishable and in reach then; otherwise the press stays the ordinary buffered attack it also is
+    if (FINISHER.on && input.pressed.attack && !jumpCancelled && this.action?.kind === 'swipe' && !this.action.air && !this.finishTarget && motor.grounded && this.findFinishable(ctx, self, motor)) this.finishBuffer = COMBAT.attackBuffer;
     const attackedBefore = this.lastAttackAt;
     if (!jumpCancelled) this.useAbilities(ctx, self, motor);
     const before = this.action;
@@ -1506,8 +1515,10 @@ export class PlayerCombat implements PlayerCombatModule {
       return;
     }
     // A10: the FINISHER replaces the swing when its prompt shows (also out of a hitting move's recovery)
-    if ((!a || this.recoveryCancelsToFinisher()) && this.finishTarget && input.pressed.attack) {
+    if ((!a || this.recoveryCancelsToFinisher()) && this.finishTarget && (input.pressed.attack || this.finishBuffer > 0)) {
       this.action = null;
+      this.buffer = 0;
+      this.finishBuffer = 0;
       this.startFinisher(ctx, self, motor, this.finishTarget);
       return;
     }

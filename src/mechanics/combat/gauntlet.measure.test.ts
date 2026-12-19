@@ -18,11 +18,8 @@
 import { describe, expect, it } from 'vitest';
 import { createNinja } from '../enemies';
 import { createPlayer } from '../player';
-import * as PLAYER_MOD from '../player/player';
 import type { PlayerOptions } from '../shared/player';
-import { DECENT_FINISH, finishRow, SKILLED_FINISH, withFinishPlay, withFinisherReceivers, berserkFireSpamBot, berserkMashBot, berserkThrowSpamBot, decentBot, fireHoldMashBot, gauntletRow, hintFor, mash4Bot, rewardRow, runGauntlet, skilledBot, spamBot, stepSpamBot, withAbilities, withAbilityMash } from './bench';
-import { FINISHER, STEALTH_HEAL } from './playerCombat';
-import { REWARD } from '../shared/tuning';
+import { opportunist, DECENT_FINISH, finishRow, SKILLED_FINISH, withFinishPlay, withFinisherReceivers, berserkFireSpamBot, berserkMashBot, berserkThrowSpamBot, decentBot, fireHoldMashBot, gauntletRow, hintFor, mash4Bot, rewardRow, runGauntlet, skilledBot, spamBot, stepSpamBot, withAbilities, withAbilityMash } from './bench';
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const MEASURE = env.MEASURE === '1';
@@ -73,7 +70,7 @@ describe('the gauntlet gates', () => {
     console.log(['── A9 GAUNTLET (three 4-squads, 40 distinct seeds, 0–3 frame reaction delay)', ...rows.map(([k, g]) => gauntletRow(k, g))].join('\n'));
     expect(rows).toHaveLength(9);
   }, 3_600_000);
-  it.runIf(MEASURE && env.A10 === '1')('A10 session (40 seeds, three 4-squads): the reward with bots that PLAY for the finisher; the attribution row; finish-everything — reported, not tuned', () => {
+  it.runIf(MEASURE && env.A10 === '1')('A10 session (40 seeds, three 4-squads): the gates on the PLAIN bots + the OPPORTUNIST (bench rule 5: takes only what its normal play opens) — reported, not tuned', () => {
     const n = 40;
     // (a blade without the enemies' E-FINISH takes a 'finisher' as an ordinary swipe: withFinisherReceivers emulates the
     // receiver rule on such a blade, and uses a real E-FINISH blade as it is)
@@ -81,32 +78,19 @@ describe('the gauntlet gates', () => {
     const rows: [string, ReturnType<typeof runGauntlet>][] = [];
     const run = (name: string, bot: Parameters<typeof runGauntlet>[0]['bot'], abilities: readonly ('berserk' | 'fire' | 'phase')[] = ALL) =>
       rows.push([name, runGauntlet({ player, enemy: blade, bot, abilities, runs: n })]);
-    const decent = () => withFinishPlay(withAbilities(decentBot(hintFor())), DECENT_FINISH);
-    const skilled = () => withFinishPlay(withAbilities(skilledBot(hintFor())), SKILLED_FINISH);
+    const OPP_DECENT = { react: 0.25, miss: 0.2, decent: true };
+    const OPP_SKILLED = { react: 0.15, miss: 0.05, decent: false };
     run('MASHER (button every 4 frames) + all three', withAbilityMash(mash4Bot));
     run('SPAM + all three (taps)', withAbilityMash(spamBot));
-    run('DECENT + all three (plays for it)', decent());
-    run('SKILLED + all three (plays for it)', skilled());
-    run('SKILLED, no abilities (plays for it)', withFinishPlay(skilledBot(hintFor()), SKILLED_FINISH), []);
-    run('FINISH EVERYTHING (skilled + all three)', withFinishPlay(withAbilities(skilledBot(hintFor())), { ...SKILLED_FINISH, every: true, openBelowFull: false }));
-    // ATTRIBUTION: DECENT with the reward OFF — with the HEALTH pick's regeneration, and with main's (8 s delay, 4 s a pip,
-    // also while engaged; the HEALTH pick's own test override)
-    const sp = REWARD.spill as unknown as Record<string, number>;
-    const keep = { ...sp };
-    const H = (PLAYER_MOD as unknown as { HEALTH_RULES?: { regenOnlyUnengaged: boolean; regenDelay: number; regenInterval: number } }).HEALTH_RULES;
-    const keepH = H ? { ...H } : null;
-    FINISHER.on = false;
-    STEALTH_HEAL.on = false;
-    sp.fire = sp.phase = sp.berserk = 0;
-    try {
-      run('DECENT + all three · reward OFF', decent());
-      if (H) Object.assign(H, { regenOnlyUnengaged: false, regenDelay: 8, regenInterval: 4 });
-      run(`DECENT + all three · reward OFF · main's regen${H ? '' : ' (no HEALTH pick on this tree: same as above)'}`, decent());
-    } finally {
-      FINISHER.on = true;
-      STEALTH_HEAL.on = true;
-      Object.assign(sp, keep);
-      if (H && keepH) Object.assign(H, keepH);
+    run('PLAIN DECENT + all three', withAbilities(decentBot(hintFor())));
+    run('PLAIN SKILLED + all three', withAbilities(skilledBot(hintFor())));
+    run('OPPORTUNIST DECENT + all three', opportunist(withAbilities(decentBot(hintFor())), OPP_DECENT));
+    run('OPPORTUNIST SKILLED + all three', opportunist(withAbilities(skilledBot(hintFor())), OPP_SKILLED));
+    run('OPPORTUNIST SKILLED, no abilities', opportunist(skilledBot(hintFor()), OPP_SKILLED), []);
+    // DIAGNOSTIC (not a gate — bench rule 5): a bot that changes its fight plan to FISH for finishers
+    if (env.A10_FISH === '1') {
+      run('DIAGNOSTIC: DECENT fishing for finishers', withFinishPlay(withAbilities(decentBot(hintFor())), DECENT_FINISH));
+      run('DIAGNOSTIC: SKILLED fishing for finishers', withFinishPlay(withAbilities(skilledBot(hintFor())), SKILLED_FINISH));
     }
     console.log(
       [
@@ -118,6 +102,6 @@ describe('the gauntlet gates', () => {
         ...rows.map(([k, g]) => finishRow(k, g)),
       ].join('\n'),
     );
-    expect(rows).toHaveLength(8);
+    expect(rows.length).toBeGreaterThanOrEqual(7);
   }, 3_600_000);
 });

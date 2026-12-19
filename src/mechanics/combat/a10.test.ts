@@ -259,6 +259,38 @@ describe('A10 rulings: recovery-cancel finishers, Berserk spill from tier 2, lau
     w.step(view(w), stepAt(REWARD.finisher.duration) + 1);
     expect(w.ds[0].alive()).toBe(false);
   });
+  it('THE FINISHER BUFFER: a press in the START-UP / ACTIVE frames of a swing with a finishable target in reach is held and fires as the finisher on the swing\'s first recovery frame (it hit); without a finishable target in reach the press stays the ordinary next swing', () => {
+    const w = arena([dummy(50, AT(-20, 1.6), { hp: 999, ...ALERT })]);
+    w.step(view(w, ['attack']));
+    markFinishable(w.ds[0]);
+    w.step(view(w, ['attack'])); // (start-up: un-cancellable)
+    expect(ev(w, 'finisher')).toHaveLength(0);
+    // the held press fires on the swing's FIRST RECOVERY frame (no new press): never while it is in start-up / active
+    let lastT = act(w)!.t;
+    let end = act(w)!.spec.startup + act(w)!.spec.active;
+    let k = 0;
+    while (!ev(w, 'finisher').length && k++ < 30) {
+      const a = act(w);
+      if (a?.kind === 'swipe') {
+        lastT = a.t;
+        end = a.spec.startup + a.spec.active;
+      }
+      w.step(view(w));
+    }
+    expect(ev(w, 'finisher')).toHaveLength(1);
+    expect(lastT + FIXED_DT).toBeGreaterThanOrEqual(end - 1e-9); // (it fired out of the step that reached the recovery)
+    expect(lastT).toBeLessThan(end + 2 * FIXED_DT); // (… and at once)
+    w.step(view(w), stepAt(REWARD.finisher.duration) + 1);
+    expect(w.ds[0].alive()).toBe(false);
+    expect(ev(w, 'swipe')).toHaveLength(1); // (the held press never became light two)
+    // no finishable target in reach: the press is an ordinary buffered swing (light two)
+    const v = arena([dummy(51, AT(-20, 1.6), { hp: 999, ...ALERT })]);
+    v.step(view(v, ['attack']));
+    v.step(view(v, ['attack']));
+    v.step(view(v), 40);
+    expect(ev(v, 'finisher')).toHaveLength(0);
+    expect(ev(v, 'swipe').length).toBeGreaterThanOrEqual(2);
+  });
   it(`Berserk spill: an ORDINARY kill below tier ${REWARD.spill.berserkFromTier} gives none; a FINISHER always does`, () => {
     const w = arena();
     w.step(view(w, ['ability1' as Action]));
