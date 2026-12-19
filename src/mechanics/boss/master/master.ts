@@ -304,7 +304,7 @@ export class ShogunMaster implements BossActor {
   private lost = false;
   private lostRushDone = false;
   // B — footwork
-  private foot: { kind: 'engage' | 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop'; from: Vec3; to: Vec3; dur: number; floorY: number; arc?: number } | null = null;
+  private foot: { kind: 'engage' | 'sidestep' | 'backstep' | 'dashTell' | 'dashIn' | 'hop'; from: Vec3; to: Vec3; dur: number; floorY: number; arc?: number; cut?: boolean } | null = null;
   private reactCd = 0;
   private swingSeen: SwingSeen | null = null;
   private dashCd = 0;
@@ -399,6 +399,8 @@ export class ShogunMaster implements BossActor {
   private approachSide = 1;
   private noise = [0, 0, 0];
   private clock = 0;
+  private vaultFrom: Vec3 | null = null; // (vault) where his last steering vault took off
+  private vaultBlockUntil = -Infinity; // (vault) no steering vault before this (one just failed to carry him over)
   private boltNotices: { pos: Vec3; vel: Vec3 }[] = [];
   private unreachableT = 0;
   private unreachable = false;
@@ -1084,7 +1086,15 @@ export class ShogunMaster implements BossActor {
           this.startChain(ctx); // (fix 2) stopped at body contact: the chain's own, unchanged tell from here
           return;
         }
-        if (f.kind !== 'dashTell' && f.kind !== 'engage' && !this.glideChecked(ctx, f.from, f.to, k)) f.from = f.to = { ...this.pos };
+        if (f.kind !== 'dashTell' && f.kind !== 'engage' && !this.glideChecked(ctx, f.from, f.to, k)) {
+          // (vault fix, review of b36ea0c) the dash's OWN collision decides: this tick's step refused because his footprint
+          // met a SOLID (a pillar, a brazier, a riser he cannot step) — not a body, a hazard or a zone edge
+          if (f.kind === 'dashIn') {
+            const e = k * (2 - k);
+            f.cut = this.footBlock(ctx, { x: f.from.x + (f.to.x - f.from.x) * e, y: this.pos.y, z: f.from.z + (f.to.z - f.from.z) * e }) === 'solid';
+          }
+          f.from = f.to = { ...this.pos };
+        }
         if (f.kind === 'hop') this.pos.y = f.floorY + 4 * (f.arc ?? MASTER_AI.foot.hop.height) * k * (1 - k);
         const tg = this.target(ctx);
         if (tg) this.trackYaw(tg.pos);
@@ -1098,7 +1108,14 @@ export class ShogunMaster implements BossActor {
             return;
           }
           if (f.kind === 'dashIn') {
-            this.startChain(ctx); // the chain's own, unchanged tell
+            // the chain's own, unchanged tell — unless a SOLID cut the glide short (the dash's own collision, never a ray to
+            // the player): then he hands back to his approach, which walks round it, and does not hop at it for 2 s
+            if (f.cut) {
+              this.vaultBlockUntil = this.clock + 2;
+              this.endAction(0.1);
+              return;
+            }
+            this.startChain(ctx);
             return;
           }
           if (f.kind === 'hop') {
@@ -1399,6 +1416,28 @@ export class ShogunMaster implements BossActor {
     void ctx;
     return true;
   }
+  /** (vault fix, review of b36ea0c) WHY his footprint at `p` is refused (`footOk`'s own checks): 'solid' — a solid above a
+   *  step, or ground rising more than a step (a riser he cannot step) — or 'other' (no ground or a drop, a kill volume,
+   *  deep water, fire); 'ok' when it is valid. Bodies never count (they are not solids). */
+  private footBlock(ctx: SimContext, p: Vec3): 'ok' | 'solid' | 'other' {
+    const g = ctx.physics.groundHeight(p.x, p.z, this.pos.y + STEP + 0.05);
+    if (!Number.isFinite(g.y)) return 'other';
+    if (Math.abs(g.y - this.pos.y) > STEP + 0.05) return g.y > this.pos.y ? 'solid' : 'other';
+    const box = bodyBox({ pos: { x: p.x, y: g.y, z: p.z }, radius: MR, height: MH });
+    if (!ctx.physics.isFree({ min: { ...box.min, y: box.min.y + STEP + 0.02 }, max: box.max })) return 'solid';
+    return this.footOk(ctx, p) ? 'ok' : 'other';
+  }
+  /** The first refused sample of the straight route to `to` (as `routeOk`), classified; 'ok' if none. */
+  private routeBlock(ctx: SimContext, to: Vec3): 'ok' | 'solid' | 'other' {
+    const d = distXZ(this.pos, to);
+    const n = Math.max(1, Math.ceil(d / 0.2));
+    for (let i = 1; i <= n; i++) {
+      const k = i / n;
+      const b = this.footBlock(ctx, { x: this.pos.x + (to.x - this.pos.x) * k, y: this.pos.y, z: this.pos.z + (to.z - this.pos.z) * k });
+      if (b !== 'ok') return b;
+    }
+    return 'ok';
+  }
   /** The dash itself: straight at the player, ending at his chain range (never through the player, never a push). */
   private startDashIn(ctx: SimContext): void {
     const tg = this.target(ctx);
@@ -1411,7 +1450,14 @@ export class ShogunMaster implements BossActor {
     const ux = (tg.pos.x - this.pos.x) / (d || 1);
     const uz = (tg.pos.z - this.pos.z) / (d || 1);
     let to = { x: this.pos.x + ux * travel, y: this.pos.y, z: this.pos.z + uz * travel };
-    if (!this.glideOk(ctx, to)) to = { ...this.pos }; // (no clear line: he starts the chain from here)
+    if (travel > 1e-6 && !this.glideOk(ctx, to)) {
+      if (this.routeBlock(ctx, to) === 'solid') {
+        this.vaultBlockUntil = this.clock + 2; // (a solid between them: no dash, no chain from out of range — and no hop at
+        this.endAction(0.1); //                  the solid either: his approach walks round it)
+        return;
+      }
+      to = { ...this.pos }; // (no clear glide but nothing solid between: he starts the chain from here, as before)
+    }
     this.foot = { kind: 'dashIn', from: { ...this.pos }, to, dur: MASTER_AI.foot.dash.time, floorY: this.pos.y };
     this.setState('foot');
   }
@@ -2484,9 +2530,20 @@ export class ShogunMaster implements BossActor {
           }
         }
       }
-      if (free && this.steer.jump && this.grounded) {
+      // he VAULTS a low solid only on the move: wishing to travel and already moving (> 1 m/s) — a steering jump while he
+      // holds his ground (wish ≈ 0, e.g. pinned at a brazier's corner with the player beyond it) hopped him in place, over
+      // and over, and an airborne master never commits (the abilities v2 tree, decent seed 0, 54–60 s)
+      // (on the footwork) a vault that did NOT carry him over — he landed within 0.6 m of his take-off (a 1 m brazier
+      // under the hall's beams: his 2.5 m body stalls in the air) — is not tried again for 2 s: the blocked-progress
+      // detour walks him round instead of hopping at it over and over
+      if (this.vaultFrom && this.grounded) {
+        if (distXZ(this.pos, this.vaultFrom) < 0.6) this.vaultBlockUntil = this.clock + 2;
+        this.vaultFrom = null;
+      }
+      if (free && this.steer.jump && this.grounded && this.clock >= this.vaultBlockUntil && Math.hypot(wx, wz) > 1 && Math.hypot(this.vel.x, this.vel.z) > 1) {
         this.vel.y = NINJA.jumpSpeed; // vaults low solids
         this.grounded = false;
+        this.vaultFrom = { ...this.pos };
       }
       if (this.state !== 'counterStep' && this.state !== 'dodge' && this.state !== 'foot') {
         // B2 (job 3.2): a body pressing into him may move him only within his YIELD budget and only onto safe footing
