@@ -45,8 +45,16 @@ interface FortVolley {
   lastBy: number | null;
   /** Whether the fort's boss was engaged at the last settle (the engagement's edges). */
   engaged: boolean;
-  /** Counts the engagements: a member alerted for this one carries the same number (engageSeen). */
+  /** THE ENGAGEMENT, A FACT ON THE FORT: its serial (counts the engagements; a member alerted for this one carries the
+   *  same number, engageSeen) and the player's position SNAPSHOT at it — every post behind the serial takes the alert
+   *  with THAT position, whenever it next updates. Recorded from the boss's `bossEngaged` event (heard even while every
+   *  post is culled), or at the settle when the fort first sees him already engaged. */
   engageId: number;
+  snapshot: Vec3 | null;
+  /** The serial whose draws the settle has reconciled (only the earliest draw under way survives an engagement). */
+  reconciled: number;
+  /** The events bus the record listens on (bossEngaged / bossDisengaged). */
+  bus: object | null;
   /** Each member's last release while the boss was engaged (the turn's tie-break). */
   turn: Map<number, number>;
   /** This step's BIDS: posts whose own, real draw check admits a draw now (the fort's gap aside). */
@@ -85,24 +93,19 @@ function settleVolley(v: FortVolley): void {
   v.settledAt = v.now;
   let engaged = false;
   for (const a of ctx.actors) if (isBossActor(a) && a.alive() && [...v.members].some((m) => m.fortIdIs(a.bossInfo().fortId)) && a.bossInfo().engaged) engaged = true;
-  if (engaged !== v.engaged) {
-    v.engaged = engaged;
-    if (engaged) {
-      v.engageId++;
-      let keep: ArcherActor | null = null;
-      for (const m of v.members) if (m.alive() && m.drawStartedAt() !== null && (!keep || m.drawStartedAt()! < keep.drawStartedAt()!)) keep = m;
-      for (const m of v.members) if (m !== keep && m.alive() && m.drawStartedAt() !== null) m.dropDraw('volley');
-      v.drawing = keep;
-      const pl = ctx.player;
-      if (pl && pl.alive()) for (const m of v.members) if (m.alive()) m.fortAlert(ctx, v.engageId, pl.pos);
-    } else {
-      v.lastAt = -Infinity;
-      v.lastBy = null;
-      v.turn.clear();
-      v.queue.clear();
-      v.drawing = null;
-    }
+  // (the boss's events record the edges as they happen; the scan — his state final for the step — catches an engagement
+  // that came before the record listened, and a fight that ended without an event, e.g. his death)
+  if (engaged && !v.engaged) volleyEngaged(v, ctx.player);
+  else if (!engaged && v.engaged) volleyCleared(v);
+  if (engaged && v.reconciled !== v.engageId) {
+    v.reconciled = v.engageId;
+    let keep: ArcherActor | null = null;
+    for (const m of v.members) if (m.alive() && m.drawStartedAt() !== null && (!keep || m.drawStartedAt()! < keep.drawStartedAt()!)) keep = m;
+    for (const m of v.members) if (m !== keep && m.alive() && m.drawStartedAt() !== null) m.dropDraw('volley');
+    v.drawing = keep;
   }
+  // every present post behind the serial takes the alert with the engagement's snapshot (an absent one on its next update)
+  if (engaged && v.snapshot) for (const m of v.members) if (m.alive() && !m.isRetired()) m.fortAlert(ctx, v.engageId, v.snapshot);
   const bids = v.bids;
   v.bids = [];
   if (!engaged) return;
@@ -122,11 +125,26 @@ function settleVolley(v: FortVolley): void {
       break;
     }
 }
+/** THE ENGAGEMENT recorded on the fort: a new serial and the player's position now. */
+function volleyEngaged(v: FortVolley, player: { pos: Vec3; alive(): boolean } | null): void {
+  v.engaged = true;
+  v.engageId++;
+  v.snapshot = player && player.alive() ? { ...player.pos } : v.snapshot;
+}
+/** The fight is over (he died, disengaged or reset): the record is cleared; the next engagement starts clean. */
+function volleyCleared(v: FortVolley): void {
+  v.engaged = false;
+  v.lastAt = -Infinity;
+  v.lastBy = null;
+  v.turn.clear();
+  v.queue.clear();
+  v.drawing = null;
+}
 function volleyOf(phys: object, fortId: number): FortVolley {
   let m = VOLLEYS.get(phys);
   if (!m) VOLLEYS.set(phys, (m = new Map()));
   let v = m.get(fortId);
-  if (!v) m.set(fortId, (v = { members: new Set(), lastAt: -Infinity, lastBy: null, engaged: false, engageId: 0, turn: new Map(), bids: [], queue: new Map(), drawing: null, stamp: new Map(), now: -Infinity, settledAt: -Infinity, ctx: null, supportY: null }));
+  if (!v) m.set(fortId, (v = { members: new Set(), lastAt: -Infinity, lastBy: null, engaged: false, engageId: 0, snapshot: null, reconciled: 0, bus: null, turn: new Map(), bids: [], queue: new Map(), drawing: null, stamp: new Map(), now: -Infinity, settledAt: -Infinity, ctx: null, supportY: null }));
   return v;
 }
 
@@ -1121,11 +1139,21 @@ export class ArcherActor implements EnemyActor {
         }
       }
       v.stamp.set(this.id, ctx.time);
-      // a post that was not alerted with the fort (culled, asleep or spawned when he engaged) gets it on its first update
-      if (v.engaged && this.engageSeen !== v.engageId && ctx.player && ctx.player.alive()) {
-        this.engageSeen = v.engageId;
-        this.notice(ctx, { ...ctx.player.pos }, 'boss');
+      if (v.bus !== ctx.events) {
+        // the fort listens to its boss's engagement edges on the bus (heard even when no post of it updates)
+        v.bus = ctx.events;
+        const fid = this.fortId;
+        const pl = ctx.player;
+        ctx.events.on('bossEngaged', (e) => {
+          if (e.fortId === fid && !v.engaged) volleyEngaged(v, pl);
+        });
+        ctx.events.on('bossDisengaged', (e) => {
+          if (e.fortId === fid && v.engaged) volleyCleared(v);
+        });
       }
+      // a post behind the fort's engagement serial (culled, asleep or spawned when he engaged) takes the alert with the
+      // engagement's SNAPSHOT on its first update
+      if (v.engaged && v.snapshot) this.fortAlert(ctx, v.engageId, v.snapshot);
     }
     if (!this.squad) {
       this.squad = squadFor(ctx.physics, this.groupId);
@@ -1190,6 +1218,7 @@ export class ArcherActor implements EnemyActor {
         }
       }
     } else if (this.shot === 'draw' && this.bossHolds(ctx)) this.abortShot('hold');
+    else if (this.shot === 'draw' && this.fortDrawDisowned(ctx)) this.abortShot('volley');
     else if (this.shot === 'draw' && this.inBossDuel(ctx)) this.abortShot('duel');
     else if (this.shot !== 'none') this.runShot(ctx);
     else if (this.standT > 0) {
@@ -2120,6 +2149,13 @@ export class ArcherActor implements EnemyActor {
   private fortVolleyLive(ctx: SimContext): boolean {
     return this.fortId !== undefined && this.fortBossEngaged(ctx);
   }
+  /** FORT VOLLEY: a draw belongs to the fort's turn — while the fort's engagement is reconciled, a draw the fort does not
+   *  own (its owner was culled and the fort released it, or it started outside the turn) is aborted ('volley'). */
+  private fortDrawDisowned(ctx: SimContext): boolean {
+    if (this.fortId === undefined) return false;
+    const v = volleyOf(ctx.physics, this.fortId);
+    return v.engaged && v.reconciled === v.engageId && v.drawing !== this;
+  }
   /** FORT VOLLEY (settleVolley): is `id` this archer's fort? */
   fortIdIs(id: number): boolean {
     return this.fortId === id;
@@ -2134,10 +2170,13 @@ export class ArcherActor implements EnemyActor {
   }
   /** FORT VOLLEY: the award — start the draw it bid for this step (the same tryDraw the draw goes through). */
   awardDraw(ctx: SimContext, P: Vec3, bow: Vec3): boolean {
+    // (read at the settle, from the step's final state: a hold or a duel that began later in the step than its bid)
+    if (this.bossHolds(ctx) || this.inBossDuel(ctx)) return false;
     return this.shot === 'none' && this.tryDraw(ctx, P, bow);
   }
   /** HIS WHOLE FORT KNOWS: alerted (or its position refreshed) for this engagement. */
   fortAlert(ctx: SimContext, engageId: number, at: Vec3): void {
+    if (this.engageSeen === engageId) return;
     this.engageSeen = engageId;
     this.notice(ctx, { ...at }, 'boss');
   }
