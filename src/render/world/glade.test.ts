@@ -6,15 +6,15 @@ import { campfires, sakuraCamp } from './campfire';
 import { Forms } from './forms';
 import { mapleLeaves } from './leaves';
 import { cultivar, Forest } from './nature';
-import { Stem } from './stems';
+import { Grove } from './grove';
 
 describe('ascent sakura clearing',()=>{
   const level=buildAscent(1);
   const {tree,fire}=sakuraCamp(level.decor)!;
   const field=new Heightfield(level.terrain);
-  const stem=new Stem(level.solids.find(s=>s.tag==='trunk' &&
-    s.box.min.x<tree.pos.x && s.box.max.x>tree.pos.x &&
-    s.box.min.z<tree.pos.z && s.box.max.z>tree.pos.z)!);
+  const grove=new Grove(level,undefined,tree.pos,fire.pos);
+  const planted=grove.trees.find(t=>t.glade)!;
+  const {stem}=planted;
   const radius=(stem.box.max.x-stem.box.min.x)*.5;
 
   it('shares one named light with the seated bandits and leaves the island unlit',()=>{
@@ -34,16 +34,15 @@ describe('ascent sakura clearing',()=>{
     mesh.dispose();mesh.geometry.dispose();mesh.material.dispose();texture.dispose();
   });
 
-  it('seats the four unequal sprays at the decoded cut inside the visible bole',()=>{
-    stem.bark=2;
-    stem.grow(tree.seed,tree.pos.y,tree.yaw,tree.scale);
-    const matrix=new T.Matrix4().makeRotationY(tree.yaw).scale(new T.Vector3().setScalar(tree.scale)).setPosition(tree.pos.x,tree.pos.y,tree.pos.z);
-    const seed=tree.seed, key=cultivar('blossom',seed,tree.scale*8.6);
+  it('seats all four sprays in the visible bole with headroom above the terrain',()=>{
+    // Exercise the real planting path: never reconstruct the graft height
+    // from the 1.8 m collision sleeve or grow a separate test-only stem.
+    const key=cultivar('blossom',tree.seed,tree.scale*8.6);
     // The decoded bark begins partway up the asset; the cut varies by cultivar.
     const geometry=new T.CylinderGeometry(.002,.009,.58,12).translate(0,.71,0);
     geometry.computeBoundingSphere();
     const material=new T.MeshBasicMaterial();
-    const forest=new Forest([{kind:'blossom',seed,stem,matrix,glade:true}],{
+    const forest=new Forest([planted],{
       variants:new Map([[key,[{geometry,material}]]]),dispose(){}},field);
     forest.update(new T.Vector3().copy(fire.pos),130);
     const batch=forest.meshes[0], pose=new T.Matrix4(), tips=[];
@@ -54,7 +53,7 @@ describe('ascent sakura clearing',()=>{
       const local=base.clone().applyMatrix4(stem.transform.clone().invert());
       expect(Math.hypot(local.x,local.z)).toBeLessThan(.001);
       expect(base.y).toBeCloseTo(stem.top-.39,4);
-      expect(base.y-tree.pos.y).toBeGreaterThan(2.24);
+      expect(base.y-field.height(base.x,base.z)).toBeGreaterThan(2.24);
       tips.push(new T.Vector3(0,1,0).applyMatrix4(pose));
     }
     expect(tips[0].y-tips[1].y).toBeGreaterThan(3);
