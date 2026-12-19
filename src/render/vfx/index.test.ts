@@ -2878,8 +2878,8 @@ describe('the two-stage Shogun’s tells', () => {
     engage(bus); const him = master({ pos: v3(0, 2, -5) }); vfx.update(0, [him], 0);
     const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
     // A bolt down to the floor 6 m ahead, and one into the pillar's face.
-    const down = { id: 41, kind: 'fireBolt', owner: 'enemy', pos: v3(0, 3, -5), vel: v3(0, -8.5, 14.7), spin: 0, stuck: false } as const;
-    const wall = { id: 42, kind: 'fireBolt', owner: 'enemy', pos: v3(0, 2, -5), vel: v3(0, 0, 17), spin: 0, stuck: false } as const;
+    const down = { id: 41, kind: 'fireBolt', owner: 'enemy', pos: v3(0, 3, -5), vel: v3(0, -8.5, 14.7), spin: 0, stuck: false, lifeLeft: 1 } as const;
+    const wall = { id: 42, kind: 'fireBolt', owner: 'enemy', pos: v3(0, 2, -5), vel: v3(0, 0, 17), spin: 0, stuck: false, lifeLeft: 1 } as const;
     for (const s of [down, wall]) bus.emit('throw', { ownerId: 2, projectileId: s.id, pos: s.pos, vel: s.vel, kind: 'fireBolt' });
     vfx.update(1 / 60, [him], 1 / 60, [down, wall]);
     const at = positions(decals);
@@ -2899,24 +2899,41 @@ describe('the two-stage Shogun’s tells', () => {
     vfx.update(1 / 60, [him], 3 / 60, []); // both landed
     expect(positions(decals).filter(p => p.distanceTo(mark) < 1.3 || Math.abs(p.z - 4) < 0.2).length).toBe(0);
   });
-  it('marks nothing for a bolt that expires before it reaches anything (Sol: a miss marked a wall 0.92 s away; it expired at 0.61 s)', () => {
-    for (const wallAt of [15.6, 8]) { // 0.92 s away at 17 m/s; then 0.47 s away, well within its life
-      const { bus, vfx, scene } = harness();
-      const terrain = terrainFromFn(-20, -30, 0.5, 81, 81, () => 0);
-      const wall = { id: 1, box: { min: { x: -3, y: 0, z: -5 + wallAt }, max: { x: 3, y: 5, z: -4 + wallAt } }, material: 'stone' } as Solid;
-      const level = { backdrop: {}, terrain, solids: [wall], zones: [], rivers: [], decor: [], forts: [], spawns: { enemies: [] } } as unknown as Level;
-      vfx.setLevel(level); vfx.setPhysics(new PhysicsWorld(level));
-      engage(bus);
-      const him = master({ pos: v3(0, 0, -5) }), you = { ...runner('idle', 0), pos: v3(0.6, 0, -2) };
-      vfx.update(0, [him, you], 0);
-      // He fires at you 3 m away (his life rule: 3.2 m / 17 + 0.6 s ≈ 0.79 s); you sidestep and it flies on, level.
-      const miss = { id: 61, kind: 'fireBolt', owner: 'enemy', pos: v3(0, 1.6, -5), vel: v3(0, 0, 17), spin: 0, stuck: false } as const;
-      bus.emit('throw', { ownerId: 2, projectileId: 61, pos: miss.pos, vel: miss.vel, kind: 'fireBolt' });
-      vfx.update(1 / 60, [him, you], 1 / 60, [miss]);
-      const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
-      const onWall = positions(decals).filter(p => Math.abs(p.z - (-5 + wallAt)) < 0.2 && Math.hypot(p.x, p.y - 1.6) < 1.3);
-      if (wallAt > 13) expect(onWall.length).toBe(0); else expect(onWall.length).toBeGreaterThan(10);
+  const boltWorld = (wallAt: number) => {
+    const h = harness();
+    const terrain = terrainFromFn(-20, -30, 0.5, 81, 81, () => 0);
+    const wall = { id: 1, box: { min: { x: -3, y: 0, z: -5 + wallAt }, max: { x: 3, y: 5, z: -4 + wallAt } }, material: 'stone' } as Solid;
+    const level = { backdrop: {}, terrain, solids: [wall], zones: [], rivers: [], decor: [], forts: [], spawns: { enemies: [] } } as unknown as Level;
+    h.vfx.setLevel(level); h.vfx.setPhysics(new PhysicsWorld(level));
+    engage(h.bus);
+    const him = master({ pos: v3(0, 0, -5) }); h.vfx.update(0, [him], 0);
+    return { ...h, him, decals: () => h.scene.getObjectByName('Ink decals') as T.InstancedMesh };
+  };
+  it('marks only what a bolt reaches within its published life (Sol: a led shot marked a wall 0.689 s away with 0.666 s left)', () => {
+    for (const [wallAt, lifeLeft, marked] of [[17 * 0.689, 0.666, false], [15.6, 0.61, false], [8, 0.61, true], [8, undefined, false]] as const) {
+      const { bus, vfx, him, decals } = boltWorld(wallAt);
+      const shot = { id: 61, kind: 'fireBolt', owner: 'enemy', pos: v3(0, 1.6, -5), vel: v3(0, 0, 17), spin: 0, stuck: false, ...(lifeLeft === undefined ? {} : { lifeLeft }) } as const;
+      bus.emit('throw', { ownerId: 2, projectileId: 61, pos: shot.pos, vel: shot.vel, kind: 'fireBolt' });
+      vfx.update(1 / 60, [him], 1 / 60, [shot]);
+      const onWall = positions(decals()).filter(p => Math.abs(p.z - (-5 + wallAt)) < 0.2 && Math.hypot(p.x, p.y - 1.6) < 1.3);
+      expect(onWall.length > 10).toBe(marked);
     }
+  });
+  it('moves its mark when a live bolt is re-aimed under the same id', () => {
+    const { bus, vfx, him, decals } = boltWorld(30);
+    const shot = { id: 71, kind: 'fireBolt' as const, owner: 'enemy' as const, pos: v3(0, 3, -5), vel: v3(0, -8.5, 14.7), spin: 0, stuck: false, lifeLeft: 1.5 };
+    bus.emit('throw', { ownerId: 2, projectileId: 71, pos: shot.pos, vel: shot.vel, kind: 'fireBolt' });
+    vfx.update(1 / 60, [him], 1 / 60, [shot]);
+    const first = new T.Vector3(0, 0, -5 + 14.7 * 3 / 8.5);
+    const near = (pts: T.Vector3[], c: T.Vector3) => pts.filter(p => Math.abs(p.y) < 0.2 && p.distanceTo(c) < 1.3).length;
+    expect(near(positions(decals()), first)).toBeGreaterThan(10);
+    // Redirected (a deflection): now down and to his right, from where it is.
+    const redirected = { ...shot, pos: v3(0, 2.8, -4.7), vel: v3(8, -8.5, 12), lifeLeft: 1.48 };
+    vfx.update(1 / 60, [him], 2 / 60, [redirected]);
+    const t = 2.8 / 8.5, second = new T.Vector3(8 * t, 0, -4.7 + 12 * t);
+    expect(first.distanceTo(second)).toBeGreaterThan(2);
+    expect(near(positions(decals()), first)).toBe(0);
+    expect(near(positions(decals()), second)).toBeGreaterThan(10);
   });
   it('holds a glint along his katana through the heavy cut’s tell, and none without it', () => {
     const { bus, vfx, scene, stamps } = harness(); engage(bus);
