@@ -129,7 +129,8 @@ describe("THE FORT'S POST ARCHERS", () => {
     expect(c.w.releases(c.w.archers[0].id).length).toBe(1);
   });
   it('(2) a 60 s chase round the fort: every archer stays on its post, shoots, and never more than two arrows are in the air', () => {
-    const { w } = fort(POSTS, at(0, 0, -9));
+    const { w, boss } = fort(POSTS, at(0, 0, -9));
+    boss.engaged = false; // (before the boss's fight: the fort's volley limit is fort2.test.ts's)
     w.alertAll();
     let maxAir = 0;
     let off = 0;

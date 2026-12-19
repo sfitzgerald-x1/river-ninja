@@ -26,7 +26,7 @@ import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
 import { groundTop, hazardAt, JUMP_CLEARANCE, NinjaActor, Squad, squadFor, Steering, type SquadMember, type SteerResult } from '../enemies';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { bodyNearby, memberAtRest } from '../shared/rest';
-import { bossHoldsAlliesAt, classVariance, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
+import { bossHoldsAlliesAt, classVariance, isBossActor, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, type Sighting } from '../shared/perception';
@@ -35,6 +35,24 @@ import { chestOf, yawToward } from '../shared/targeting';
 import { ARCHER, KNOCKDOWN, LAUNCH, MOVE, NINJA, STEALTH } from '../shared/tuning';
 import { flightClear, flightPath, pathNearBoxes, solveShot, type ArrowShot } from './ballistics';
 import { shotBookFor, type ShotBook } from './shots';
+
+/** FORT VOLLEY: a fort's post archers (one record per physics world and fort id): its members, the time and archer of
+ *  its last release while the boss was engaged. */
+interface FortVolley {
+  members: Set<ArcherActor>;
+  lastAt: number;
+  lastBy: number | null;
+  /** Each member's last release while the boss was engaged (the rotation: the longest-waiting post goes first). */
+  turn: Map<number, number>;
+}
+const VOLLEYS = new WeakMap<object, Map<number, FortVolley>>();
+function volleyOf(phys: object, fortId: number): FortVolley {
+  let m = VOLLEYS.get(phys);
+  if (!m) VOLLEYS.set(phys, (m = new Map()));
+  let v = m.get(fortId);
+  if (!v) m.set(fortId, (v = { members: new Set(), lastAt: -Infinity, lastBy: null, turn: new Map() }));
+  return v;
+}
 
 /** A 'trunk' solid's top under the body's footprint at x / z (the solid-tag rule of the blades' NO-TREE steering). */
 function trunkUnder(phys: PhysicsWorld, x: number, z: number, fromY: number): boolean {
@@ -47,6 +65,11 @@ function trunkUnder(phys: PhysicsWorld, x: number, z: number, fromY: number): bo
 
 /** Archer timings / geometry not in the shared tuning table (proposals for ARCHER are marked). */
 export const ARCHER_AI = {
+  /** FORT VOLLEY (the lead, from the fort bench: the posts are to be TAKEN and to matter around the King's fight, not
+   *  decide it): while its fort's boss is ENGAGED, ONE draw at a time per fort, at least this long (s) after the fort's
+   *  last release, and the post that loosed last yields to another post that sees the player. Before he engages and
+   *  after he falls or disengages: no limit (the squad's own rules only). */
+  fortVolleyGap: 4.0,
   alertFlourish: 0.4, // s 'alerted' before acting (as the phantom)
   patrolPause: 1.5,
   suspiciousPause: 0.6,
@@ -946,6 +969,7 @@ export class ArcherActor implements EnemyActor {
       this.supportY = this.pos.y;
       this.phys = ctx.physics;
     }
+    if (this.fortId !== undefined) volleyOf(ctx.physics, this.fortId).members.add(this);
     if (!this.squad) {
       this.squad = squadFor(ctx.physics, this.groupId);
       this.book = shotBookFor(this.squad);
@@ -1547,7 +1571,7 @@ export class ArcherActor implements EnemyActor {
     const range = dist3(bow, Pc);
     // (a target reeling from a hit is not drawn on: where he ends up is anyone's guess)
     const reeling = ctx.player ? ['hurt', 'stagger'].includes(ctx.player.view().anim) : false;
-    if (this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && ctx.physics.lineOfSight(bow, Pc)) {
+    if (this.seen && !reeling && this.cooldown <= 0 && this.grounded && range <= ARCHER.maxRange && !this.bossHolds(ctx) && !this.fortVolleyBlocks(ctx) && ctx.physics.lineOfSight(bow, Pc)) {
       if (!pathNearBoxes([bow, Pc], this.friends(ctx, range + 2), ARCHER_AI.friendlyClear)) {
         if (this.tryDraw(ctx, P, bow)) return;
       } // a squad-mate in the lane: the next scheduled search (every ARCHER_AI.replan s) avoids lanes with squad-mates
@@ -1860,6 +1884,12 @@ export class ArcherActor implements EnemyActor {
     });
     this.shotsFired++;
     this.sightAborts = 0;
+    if (this.fortId !== undefined && this.fortBossEngaged(ctx)) {
+      const v = volleyOf(ctx.physics, this.fortId);
+      v.lastAt = ctx.time;
+      v.lastBy = this.id;
+      v.turn.set(this.id, ctx.time);
+    }
     this.arrowId = proj.id;
     this.arrowProj = proj;
     this.arrowTo = this.landing ? this.landing.to : ctx.time;
@@ -1877,6 +1907,33 @@ export class ArcherActor implements EnemyActor {
    */
   private bossHolds(ctx: SimContext): boolean {
     return this.fortId !== undefined && bossHoldsAlliesAt(ctx, this.fortId);
+  }
+
+  /** FORT VOLLEY: is a living boss guarding this archer's fort IN ITS FIGHT (bossInfo().engaged)? */
+  private fortBossEngaged(ctx: SimContext): boolean {
+    for (const a of ctx.actors) if (isBossActor(a) && a.alive() && a.bossInfo().fortId === this.fortId && a.bossInfo().engaged) return true;
+    return false;
+  }
+  /**
+   * FORT VOLLEY — while the fort's boss is engaged: (a) one draw at a time per fort — none while another archer of the
+   * fort is drawing, nor within ARCHER_AI.fortVolleyGap of the fort's last release; (b) the turn rotates — an archer
+   * waits while another living archer of the fort that sees the player and is free to draw has waited longer since its
+   * own last release (for at most two gaps of fort silence). Not engaged (the approach, after
+   * his fall): no limit. No fortId: never.
+   */
+  private fortVolleyBlocks(ctx: SimContext): boolean {
+    if (this.fortId === undefined || !this.fortBossEngaged(ctx)) return false;
+    const v = volleyOf(ctx.physics, this.fortId);
+    if (ctx.time - v.lastAt < ARCHER_AI.fortVolleyGap - 1e-9) return true;
+    for (const m of v.members) if (m !== this && m.alive() && m.shot === 'draw') return true;
+    // (b) THE TURN ROTATES: another post that sees him, is free to draw and has waited longer goes first — unless the fort
+    // has been silent for two gaps (a post that sees him but cannot shoot never stalls the others)
+    if (ctx.time - v.lastAt < 2 * ARCHER_AI.fortVolleyGap) {
+      const mine = v.turn.get(this.id) ?? -Infinity;
+      for (const m of v.members)
+        if (m !== this && m.alive() && m.seen && m.react === 'none' && m.shot === 'none' && m.cooldown <= 0 && (v.turn.get(m.id) ?? -Infinity) < mine) return true;
+    }
+    return false;
   }
 
   private abortShot(reason: keyof ArcherActor['aborts']): void {
