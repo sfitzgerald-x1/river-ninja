@@ -357,6 +357,27 @@ export class Contacts {
     this.save(wrist);
     this.reachJoint(wrist, goal, braking, pole, orientation);
   }
+  // A wrist returning from the high guard has an exact shoulder-space
+  // solution. Solve there: the Shogun is compressed differently on X and Z,
+  // so repeating a world-space triangle can miss his own hand by 27 mm.
+  reachLocal(wrist: T.Object3D, goal: T.Vector3, elbow: T.Vector3) {
+    const lower = wrist.parent!,
+      upper = lower.parent!;
+    const a = this.start.copy(upper.position);
+    const b = this.mid.copy(lower.position).applyMatrix4(upper.matrix);
+    this.end.copy(wrist.position).applyMatrix4(lower.matrix).applyMatrix4(upper.matrix);
+    this.tip.multiplyQuaternions(upper.quaternion, lower.quaternion).multiply(wrist.quaternion);
+    this.triangle(goal, false, elbow.sub(a));
+    upper.quaternion.premultiply(align(this.q, b.sub(a), this.pole));
+    const direction = this.axis.sub(a).sub(this.pole).applyQuaternion(this.parent.copy(upper.quaternion).invert());
+    lower.quaternion.premultiply(
+      align(this.q, this.delta.copy(wrist.position).applyQuaternion(lower.quaternion), direction),
+    );
+    wrist.quaternion
+      .copy(this.parent.multiplyQuaternions(upper.quaternion, lower.quaternion).invert())
+      .multiply(this.tip);
+    upper.updateMatrixWorld(true);
+  }
   // UpperBlend already saved the entire subtree. Do not push a second
   // copy onto the four-limb restore stack when fitting its blended wrists.
   reachJoint(wrist: T.Object3D, goal: T.Vector3, braking = false, pole?: T.Vector3, orientation?: T.Quaternion) {

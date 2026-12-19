@@ -20,7 +20,7 @@ import { MASTER_AI, REACH_DELTA } from './master';
 import { at, engage, MASTER_ID, setupReal } from './testkit';
 
 const DT = FIXED_DT;
-export type MasterBot = 'spam' | 'aimed' | 'baseSkilled' | 'skilled' | 'decent' | 'kiter' | 'berserkRusher' | 'fireCamper' | 'berserkRush' | 'phaseStill';
+export type MasterBot = 'spam' | 'aimed' | 'baseSkilled' | 'skilled' | 'decent' | 'kiter' | 'berserkRusher' | 'fireCamper' | 'berserkRush' | 'phaseStill' | 'invisStander';
 export interface Abilities {
   berserk: boolean;
   fire: boolean;
@@ -29,6 +29,10 @@ export interface Abilities {
 export interface MasterFight {
   /** (SHOGUN-PRESENCE) his ATTACK STARTS this fight by kind (chain / counter / rush / cast / step / antiAir) and their times */
   attackMix: Record<string, number>;
+  /** (SHOGUN-PRESENCE B) while he is IDLE (between attacks): frames, the summed centre distance to the player, frames
+   *  with the player inside the PLAYER's light-swing reach of his body (swing radius + his radius), frames inside his
+   *  counter's trigger distance (whiffRange); and his feints. */
+  idle: { frames: number; distSum: number; inSwordReach: number; inWhiff: number; feints: number };
   attackTimes: number[];
   won: boolean;
   died: boolean;
@@ -164,7 +168,7 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
       casts++;
       castBolts.push(0);
     }
-    const decent = kind === 'decent';
+    const decent = kind === 'decent' || kind === 'invisStander';
     const rec = { t: w.sim.time, kind: e.kind, dur: e.duration, miss: decent && rng.next() < 0.2, react: (decent ? 0.25 + rng.range(-0.04, 0.04) : 0) + delay, third: e.kind === 'slash' && Math.abs(e.duration - M.chain.gaps[1]) < 1e-9 };
     tells.push(rec);
     // RULE 2 (anticipation): an attack recognised from its tell has a PREDICTABLE end — its recovery / exposed window
@@ -193,7 +197,7 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   // step draws one (its portal marks where the cut lands), so its error applies only as LATENESS; his chain / counter /
   // rush / anti-air draw no area in the game (the rush lane is the POC's debug layer only): early stays possible there
   function addPlan(src: string, P: number, W: number, missed: boolean): void {
-    const e0 = kind === 'decent' ? rng.range(-0.08, 0.08) : delay;
+    const e0 = kind === 'decent' || kind === 'invisStander' ? rng.range(-0.08, 0.08) : delay;
     const err = src === 'step' ? Math.abs(e0) : e0;
     plans.push({ src, P, W, err, missed });
     if (plans.length > 8) plans.shift();
@@ -294,6 +298,8 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   let prevState = '';
   const attackMix: Record<string, number> = {};
   const attackTimes: number[] = [];
+  const idle = { frames: 0, distSum: 0, inSwordReach: 0, inWhiff: 0, feints: 0 };
+  let wasFeint = false;
   const ATTACK_STARTS: Record<string, string> = { chainWindup: 'chain', counterStep: 'counter', rushWindup: 'rush', levitate: 'cast', stepVanish: 'step', antiAirWindup: 'antiAir' };
   const boltLast = new Map<number, string>();
 
@@ -332,7 +338,7 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   const seen = (key: string): boolean => {
     let r = perceived.get(key);
     if (!r) {
-      const decent = kind === 'decent';
+      const decent = kind === 'decent' || kind === 'invisStander';
       r = { t: w.sim.time, react: (decent ? 0.25 + rng.range(-0.04, 0.04) : 0) + delay, miss: decent && rng.next() < 0.2 };
       perceived.set(key, r);
     }
@@ -353,7 +359,7 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   let lastAtk = -99;
   const open = () => {
     const st = m.debug().state;
-    return st === 'recover' || st === 'stun' || st === 'stagger' || m.exposed();
+    return st === 'recover' || st === 'footRecover' || st === 'stun' || st === 'stagger' || m.exposed(); // (footRecover: what follows his sidestep — seen, not predicted)
   };
   const fireNear = () => fireField(w.sim.physics).burns(w.ctx(), p.pos, 'player');
   /** Mash + every ability pressed the moment it is ready (the gauntlet's ABILITY-MASH). */
@@ -393,6 +399,15 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
       if (ab('berserk') && d < 5) return aimedAt(p, m, [], ['ability1']);
       if (ab('berserk')) return aimedAt(p, m, ['forward', 'sprint']);
       return aimedAt(p, m, d < 8 ? ['back'] : []);
+    }
+    // the INVISIBLE STANDER (abilities v2): the decent reader, but whenever the still Phase is ready and he is not attacking it
+    // goes invisible where it stands, holds still, and attacks OUT of the invisibility (the × 1.5 opener) the moment he is
+    // within its sword's reach outside a tell or a cut; it leaves the invisibility only by that attack or at its end
+    if (kind === 'invisStander') {
+      const still = (p.hud().abilities?.find((a) => a.id === 'phase')?.active ?? 0) > 0;
+      const s0 = m.debug().state;
+      if (still) return d <= COMBAT.swipes[0].radius + M.radius && (s0 === 'idle' || s0 === 'recover' || s0 === 'stun' || s0 === 'stagger' || s0 === 'return') ? aimedAt(p, m, [], ['attack']) : aimedAt(p, m, []);
+      if ((ab('phase')?.charges ?? 0) >= 1 && (s0 === 'idle' || s0 === 'recover') && d > 3 && d < 10) return aimedAt(p, m, [], ['ability3']); // (stick centred: the still form)
     }
     // the still-Phase probe: the skilled reader, but whenever the charge is full and he is not attacking, it goes invisible
     // where it stands and stays still for the whole invisibility
@@ -557,6 +572,18 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
       otherEnds[why] = (otherEnds[why] ?? 0) + 1;
     }
     if (st === 'levitate' && prevState !== 'levitate') castPhase = m.debug().phase;
+    if (st === 'idle') {
+      const dd = Math.hypot(p.pos.x - m.pos.x, p.pos.z - m.pos.z);
+      idle.frames++;
+      idle.distSum += dd;
+      if (dd <= COMBAT.swipes[0].radius + (m.bounds().max.x - m.bounds().min.x) / 2) idle.inSwordReach++;
+      if (dd <= MASTER_AI.whiffRange) idle.inWhiff++;
+    }
+    {
+      const fe = !!(m.view() as { feint?: boolean }).feint;
+      if (fe && !wasFeint) idle.feints++;
+      wasFeint = fe;
+    }
     if (st !== prevState && ATTACK_STARTS[st]) {
       attackMix[ATTACK_STARTS[st]] = (attackMix[ATTACK_STARTS[st]] ?? 0) + 1;
       attackTimes.push(w.sim.time);
@@ -586,6 +613,7 @@ export function masterFight(kind: MasterBot, seed: number, opts: FightOptions = 
   for (let i = 1; i < hitTimes.length; i++) if (hitTimes[i] - hitTimes[i - 1] < 0.25 - 1e-6) close++;
   return {
     attackMix,
+    idle,
     attackTimes,
     won: !m.alive(),
     died: !p.alive(),
