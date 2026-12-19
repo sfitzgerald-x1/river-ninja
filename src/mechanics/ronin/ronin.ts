@@ -448,7 +448,11 @@ export class HollowRonin implements BossActor {
   ];
   private findPortal(ctx: SimContext, target: Vec3, preferHidden: boolean, exclude: Vec3[] = []): Vec3 | null {
     const gap = this.handoffGap(ctx);
-    const hit = findPortal(ctx, this.blinker(), target, preferHidden, { radii: RONIN_AI.stepRadii, exclude, spacing: RONIN_AI.feintSpacing, bands: [], passes: HollowRonin.PASSES }, this.portalRejects);
+    // (stall2) in his second half a cut is MARKED and never opens on a 'ronin-rock' top: the search itself skips those
+    // spots — so the next pass (a rising cut from below the rock) is found, and reachability agrees with what he can
+    // actually start (before, a rock-top portal counted as "reachable" while the marked cut refused it: he stood idle)
+    const accept = this.marked() ? (q: Vec3) => !this.onRock(ctx, q) : undefined;
+    const hit = findPortal(ctx, this.blinker(), target, preferHidden, { radii: RONIN_AI.stepRadii, exclude, spacing: RONIN_AI.feintSpacing, bands: [], passes: HollowRonin.PASSES, accept }, this.portalRejects);
     return hit && (!ctx.player || distXZ(hit, ctx.player.pos) >= gap) ? hit : null;
   }
   /** shared/separation BodyContact: true from the moment he vanishes (evade, step-strike / feint, limbo) until the
