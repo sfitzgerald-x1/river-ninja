@@ -28,7 +28,7 @@ import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResu
 import { fortOf, isEnemyActor, throwShuriken, type AlertReason, type BossActor, type EnemyDeps } from '../shared/enemy';
 import { fireField, type FireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
+import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround, type TopExitMemo } from '../shared/kinematics';
 import { dropNumbers, DROP_HIT_KIND } from '../combat/drop';
 import { canSee, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
@@ -2963,6 +2963,8 @@ export class EmpressActor implements BossActor {
   }
 
   // ---------------------------------------------------------------- body
+  /** NOTREE: her committed exit off an un-standable top (the shared exit memo, #305): a chosen bearing is kept 0.25 s. */
+  private readonly topMemo: TopExitMemo = { yaw: 0, until: -Infinity };
   /** NOTREE: sliding off an un-standable (trunk / ward) top since offTrunkTop last acted; cleared on real ground. */
   private topExit = false;
   private integrate(ctx: SimContext, kinematic: boolean): void {
@@ -3005,7 +3007,7 @@ export class EmpressActor implements BossActor {
     // NOTREE: a tree trunk's (or a ward's) TOP is not support for any body (the shared rule): if she comes to rest on
     // one — a knock, a fall from her hover — she is not grounded there and slides off by a clear exit with safe footing
     // (no wall, hazard or deep drop); her own pillars are ordinary ground. (Options built only on such a top.)
-    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) {
+    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw, memo: this.topMemo })) {
       this.grounded = false;
       this.topExit = true;
     } else if (this.grounded) this.topExit = false;

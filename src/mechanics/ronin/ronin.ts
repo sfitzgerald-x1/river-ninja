@@ -40,7 +40,7 @@ import { DELIBERATE_EVADES, deliverHit, EVADED, Health, isThrownHit, makeHit, NO
 import { fortOf, isEnemyActor, type AlertReason, type BossActor, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge } from '../shared/hitbox';
-import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { canSee, stealthOf } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
@@ -217,6 +217,8 @@ export class HollowRonin implements BossActor {
   private dashTravelled = 0;
   private dashStopped = false;
   private recoverFor = 0;
+  /** Sliding off a trunk / ward top (shared offTrunkTop acted) and not yet on real ground. */
+  private topExit = false;
   /** (rework) the damage multiplier of the current cut's recovery (RONIN_AI.cutOpening); null outside one */
   private cutMul: number | null = null;
   private cutTargetY = -Infinity;
@@ -932,6 +934,7 @@ export class HollowRonin implements BossActor {
     const p = ctx.player;
     const sq = this.squad!;
     if (!p || !p.alive() || !this.engaged) return; // (the reset ran before dispatch)
+    if (this.topExit) return; // (sliding off a trunk / ward top: nothing of his starts until real ground)
     // LOST (phased): a committed attack has finished (he is idle); ONE step-strike at the last known position, whose
     // wind-up (the vanish) must START within lostStrikeWithin of the later of the loss and this idle — never inside his
     // own exposed window, only holding the lock — then he holds the centre, turning
@@ -1268,6 +1271,10 @@ export class HollowRonin implements BossActor {
       const body: Body = { pos: this.pos, vel: { x: (f.x * s) / dt, y: 0, z: (f.z * s) / dt }, radius: R, height: H };
       const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
       this.grounded = c.grounded;
+      if (c.grounded && isUnstandableTop(c.groundSolid)) {
+        this.dashStopped = true; // (a trunk / ward top under the line: the dash ends; the slide-off follows)
+        break;
+      }
       const moved = distXZ(before, this.pos);
       this.dashTravelled += moved;
       if (c.walls.length || moved < s * 0.5) {
@@ -1333,7 +1340,8 @@ export class HollowRonin implements BossActor {
     const dt = ctx.dt;
     const nonPhysical = this.bodyless(); // no collision integration, no separation of his own while he has no body
     if (this.state === 'dash' && this.dashLeft > 0 && !this.dashStopped) this.dashStep(ctx);
-    if (!nonPhysical && this.state !== 'dash' && this.state !== 'dead') {
+    // (sliding off a trunk / ward top: the shared helper's judged exit moves him; his own steering and guards stand aside)
+    if (!nonPhysical && this.state !== 'dash' && this.state !== 'dead' && !this.topExit) {
       const rooted = this.state !== 'idle' && this.state !== 'return';
       const wx = rooted ? 0 : this.wish.x;
       const wz = rooted ? 0 : this.wish.z;
@@ -1372,6 +1380,12 @@ export class HollowRonin implements BossActor {
     const body: Body = { pos: this.pos, vel: this.state === 'dash' ? { x: 0, y: this.vel.y, z: 0 } : this.vel, radius: R, height: H };
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     this.grounded = c.grounded;
+    // A TRUNK / WARD TOP IS NO SUPPORT (shared rule): never grounded there, he slides off by the helper's judged exit (clear,
+    // safe footing; re-probed each step) and nothing of his starts until he stands on real ground again
+    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) {
+      this.grounded = false;
+      this.topExit = true;
+    } else if (this.grounded) this.topExit = false;
     this.steer.observeWalls(c.walls);
   }
 

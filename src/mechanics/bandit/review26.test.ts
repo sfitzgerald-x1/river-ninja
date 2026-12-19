@@ -4,6 +4,7 @@
 // otherwise it lands as an ordinary non-heavy swipe with its stated damage, never `executed`. The King is never
 // finishable; he bleeds ink beads (2/3, 1/3) that a sword hit takes only inside a break the player caused.
 import { describe, expect, it, vi } from 'vitest';
+import { KING_TEST } from './king';
 import type { Actor, HitKind } from '../../core/contract';
 import { deliverHit, makeHit, type HitResultEx } from '../shared/damage';
 import { KNOCKDOWN, NINJA, REWARD } from '../shared/tuning';
@@ -207,8 +208,14 @@ describe("K-FINISH: the King's henchmen are fodder; the King is never finishable
     expect(k.takeInkBead()).toBe(false);
     // the reset (the player backs out beyond the leash): a fresh fight bleeds afresh
     st.state = 'approach';
-    Object.assign(w.player.pos, at(0, 0, -60));
-    w.run(1);
+    // (the camp before the open-arena ruling: today only the player's death resets him)
+    KING_TEST.legacyCamp = true;
+    try {
+      Object.assign(w.player.pos, at(0, 0, -60));
+      w.run(1);
+    } finally {
+      KING_TEST.legacyCamp = false;
+    }
     expect(k.bossInfo().engaged).toBe(false);
     expect(k.hp()).toBe(k.maxHp());
     expect(beads()).toBe(0);

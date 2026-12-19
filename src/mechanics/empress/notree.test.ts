@@ -29,13 +29,22 @@ function onTop(tag: string | undefined, zones: Zone[] = []) {
   let ground = -1;
   let killed = false;
   const R = (e.bounds().max.x - e.bounds().min.x) / 2;
+  // changes of the exit's bearing while she slides off (the shared exit memo commits one for 0.25 s)
+  let turns = 0;
+  let lastYaw: number | null = null;
   for (let i = 1; i <= 60; i++) {
     w.step();
+    const v = (e as unknown as Any).vel;
+    if ((e as unknown as Any).topExit && Math.hypot(v.x, v.z) > 0.5) {
+      const y = Math.atan2(v.x, v.z);
+      if (lastYaw !== null && Math.abs(Math.atan2(Math.sin(y - lastYaw), Math.cos(y - lastYaw))) > (20 * Math.PI) / 180) turns++;
+      lastYaw = y;
+    }
     if (!e.alive()) killed = true;
     if (off < 0 && Math.hypot(e.pos.x - X, e.pos.z - Z) > 0.3 + R) off = i / 60;
     if (ground < 0 && e.pos.y < 0.3 && (e as unknown as Any).grounded) ground = i / 60;
   }
-  return { e, off, ground, killed };
+  return { e, off, ground, killed, turns };
 }
 
 describe('NOTREE: the Empress on a trunk or ward top slides off', () => {
@@ -49,14 +58,15 @@ describe('NOTREE: the Empress on a trunk or ward top slides off', () => {
       expect(r.killed).toBe(false);
     });
   for (const gap of [2.5, 1.5])
-  it(`kill volumes ${gap} m from the trunk on three sides: she slides off and never into one${gap < 2 ? ' (tight: the shared exit re-chooses as she moves, so it takes longer — reported, never into one)' : ''}`, () => {
+  it(`kill volumes ${gap} m from the trunk on three sides: she slides off and never into one${gap < 2 ? ' (tight: with the shared exit memo she commits to the clear side — ≤ 0.4 s, ≤ 1 change of bearing; it took 0.73 s without it)' : ''}`, () => {
     const kv = (x0: number, z0: number, x1: number, z1: number): Zone => ({ id: nextId++, kind: 'killVolume', box: box3(x0, -1, z0, x1, 0.6, z1) }) as Zone;
     const zones = [kv(X - 6, Z - 6, X + 6, Z - gap), kv(X + gap, Z - gap, X + 6, Z + 6), kv(X - 6, Z - gap, X - gap, Z + 6)];
     const r = onTop('trunk', zones);
-    console.log(`[notree] Empress boxed in on three sides at ${gap} m: off after ${r.off.toFixed(2)} s at (${r.e.pos.x.toFixed(2)}, ${r.e.pos.z.toFixed(2)}), killed ${r.killed}`);
+    console.log(`[notree] Empress boxed in on three sides at ${gap} m: off after ${r.off.toFixed(2)} s at (${r.e.pos.x.toFixed(2)}, ${r.e.pos.z.toFixed(2)}), ${r.turns} change(s) of bearing, killed ${r.killed}`);
     expect(r.killed).toBe(false);
     expect(r.off).toBeGreaterThan(0);
-    expect(r.off).toBeLessThanOrEqual(gap < 2 ? 1.0 : 0.5);
+    expect(r.off).toBeLessThanOrEqual(gap < 2 ? 0.4 : 0.5);
+    expect(r.turns).toBeLessThanOrEqual(1);
     if (gap < 2) expect(r.e.pos.z).toBeGreaterThan(Z); // only the north is clear of them this close
   });
   it('an untagged column of the same size is ground she may stand on (control: her pillars are untouched by the rule)', () => {

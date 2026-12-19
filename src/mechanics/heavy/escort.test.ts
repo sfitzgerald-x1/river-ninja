@@ -435,7 +435,7 @@ describe('H-ESCORT: heavies beside a boss', () => {
     // PER PLATFORM (the bandit's cross-platform finding: one Math.acos result differs by a bit between macOS arm64 and
     // Linux x64 in a long sim): darwin-arm64 pinned locally; any other platform checks only that the fight replays
     // identically in-process and logs its values (a one-line pin once CI reports them)
-    const PINS: Record<string, readonly [string, string]> = { 'darwin-arm64': ['99979f3f', 'ce0b0153'] };
+    const PINS: Record<string, readonly [string, string]> = { 'darwin-arm64': ['9121332a', 'ee0e8e'] }; // HEAVY v2 re-pin (was 99979f3f / ce0b0153)
     const proc = (globalThis as { process?: { platform?: string; arch?: string } }).process;
     const platform = `${proc?.platform ?? '?'}-${proc?.arch ?? '?'}`;
     const got = [gateFightHash(false), gateFightHash(true)] as const;

@@ -13,6 +13,7 @@ import {
   containmentReport,
   fallView,
   journeyOf,
+  legBudgetProblems,
   padErrors,
   pathGrades,
   reliefFeatures,
@@ -20,11 +21,12 @@ import {
   sheerFaces,
   shelfEscapes,
   sightClearance,
+  SWITCHBACKS,
   terrainRibs,
 } from './relief';
 import { ascentJourneyDraft, LEG2_ROAD } from './relief.draft';
 import { validateLevel } from './validate';
-import { boundaryZoneProblems, validateWater, waterEdgeProblems, waterRunProblems, withFalls } from './water';
+import { boundaryZoneProblems, shallowEdgeProblems, validateWater, waterEdgeProblems, waterRunProblems, withFalls } from './water';
 
 vi.setConfig({ testTimeout: 600_000 });
 const L = ascentJourneyDraft();
@@ -52,6 +54,8 @@ describe('the journey: leg 2', () => {
       const hf = new Heightfield(lv.terrain);
       const W = new PhysicsWorld(lv);
       const feats = reliefFeatures(p.info);
+      // the perf worker's per-leg budget (LEG_BUDGET)
+      expect(legBudgetProblems(lv), 'the per-leg budget').toEqual([]);
       expect(sheerFaces(lv, feats.inFeature).map((f) => `(${f.x}, ${f.z}) ${f.h.toFixed(1)} m`), 'undeclared faces').toEqual([]);
       expect(terrainRibs(lv, feats.ribExempt).map((f) => `(${f.x}, ${f.z}) ${f.drop.toFixed(1)} m`), 'blades').toEqual([]);
       const isSlope = (d: { tag?: string }) => (d.tag ?? '').split(' ').includes('slope');
@@ -77,6 +81,65 @@ describe('the journey: leg 2', () => {
         if (c.air) expect(c.air.hSlack, `${c.arena} air pair ${c.air.S} → ${c.air.T}`).toBeLessThanOrEqual(-AIR_MARGIN);
         if (c.lip) expect(c.lip.slack, `${c.arena} lip pair ${c.lip.S} → ${c.lip.T}`).toBeGreaterThan(0);
       }
+      // THE FORD: wherever its road line is wet, the paved bed lies ≤ 0.3 m under the surface (declared 0.25)
+      {
+        const fp = L.paths.find((q) => q.id === 'ford')!.points;
+        let worst = 0;
+        for (let k = 0; k + 1 < fp.length; k++)
+          for (let u = 0; u <= 1; u += 0.05) {
+            const x = fp[k][0] + (fp[k + 1][0] - fp[k][0]) * u;
+            const z = fp[k][2] + (fp[k + 1][2] - fp[k][2]) * u;
+            const w = W.waterAt(x, z);
+            if (w !== null) worst = Math.max(worst, w.surfaceY - hf.height(x, z));
+          }
+        expect(worst, 'the ford\'s depth on its road line').toBeLessThanOrEqual(0.3);
+      }
+      // LEG 3's SWITCHBACKS: no walker gets from one stretch to the next shorter than by its hairpin (a vertex flood on the
+      // final ground, steps ≤ tan 50° × 2 m, from the middle stretch with both hairpins closed: the lower and the upper
+      // stretch are ≥ 60 m of walking away — the road by either hairpin is ≈ 61–65 m — or out of reach)
+      {
+        const t = lv.terrain;
+        const C = t.cols;
+        const cs = t.cellSize;
+        const lim = Math.tan((50 * Math.PI) / 180) * cs;
+        const vi = (x: number, z: number) => Math.round((z - t.originZ) / cs) * C + Math.round((x - t.originX) / cs);
+        const S = SWITCHBACKS.stretches.map((id) => L.paths.find((q) => q.id === id)!);
+        const zAt = (k: number, x: number) => {
+          const pts = S[k].points;
+          let best = pts[0][2];
+          let bd = Infinity;
+          for (const q of pts) if (Math.abs(q[0] - x) < bd) (bd = Math.abs(q[0] - x)), (best = q[2]);
+          return best;
+        };
+        const closed = (x: number, z: number) =>
+          (x < SWITCHBACKS.westHairpinX && z > zAt(0, x) + 1 && z < zAt(1, x) - 1) || (x > SWITCHBACKS.eastHairpinX && z > zAt(1, x) + 1 && z < zAt(2, x) - 1);
+        const seen = new Uint8Array(t.heights.length);
+        const dist = new Float32Array(t.heights.length).fill(Infinity);
+        const start = vi(36, 414);
+        const q = [start];
+        seen[start] = 1;
+        dist[start] = 0;
+        while (q.length) {
+          const i = q.shift()!;
+          const c = i % C;
+          for (const j of [i - 1, i + 1, i - C, i + C]) {
+            if (j < 0 || j >= seen.length || seen[j] || Math.abs((j % C) - c) > 1) continue;
+            const x = t.originX + (j % C) * cs;
+            const z = t.originZ + Math.floor(j / C) * cs;
+            if (z < 380 || z > 460 || closed(x, z)) continue;
+            if (Math.abs(t.heights[j] - t.heights[i]) > lim) continue;
+            seen[j] = 1;
+            dist[j] = dist[i] + cs;
+            q.push(j);
+          }
+        }
+        expect(dist[vi(36, 401)], 'the middle switchback walks down to the first shorter than by its hairpin').toBeGreaterThanOrEqual(60);
+        expect(dist[vi(36, 427)], 'the middle switchback walks up to the third shorter than by its hairpin').toBeGreaterThanOrEqual(60);
+        // the bands' climb offered: a runnable slab on each band, its face ≥ 2.5 m over its foot (a ground entry's face)
+        const slabs = lv.solids.filter((q) => q.tag === 'runnable' && q.box.min.x >= 20 && q.box.max.x <= 50 && q.box.min.z >= 400 && q.box.max.z <= 425);
+        expect(slabs.length, 'the switchbacks\' runnable slabs').toBe(2);
+        for (const q of slabs) expect(q.box.max.y - hf.height((q.box.min.x + q.box.max.x) / 2, q.box.min.z - 0.1)).toBeGreaterThanOrEqual(2.5);
+      }
       const a2 = L.stops.find((s) => s.id === 'A2')!;
       const a2c = containmentReport(lv, L, p.info).find((c) => c.arena === 'A2')!;
       expect(a2c.lineAt[1], "A2's line behind its court").toBeGreaterThan(a2.pad!.z1);
@@ -93,6 +156,17 @@ describe('the journey: leg 2', () => {
       const edge = waterEdgeProblems(lv, falls);
       console.log(`JOURNEY seed ${seed} water edges: ${edge.walls.length} wall vertices, ${edge.deepEdges} edge vertices deeper than 0.3 m`);
       expect(edge.walls.filter(Boolean)).toEqual([]);
+      // the low banks' edge water ≤ 0.3 m (the washed-out gap's pool is declared deep to its edge: a miss lands in it)
+      {
+        const [gfx, gfz] = J.gap.from;
+        const [gtx, gtz] = J.gap.to;
+        const gapPool = (x: number, z: number) => {
+          const dx = gtx - gfx, dz = gtz - gfz;
+          const t = Math.max(0, Math.min(1, ((x - gfx) * dx + (z - gfz) * dz) / (dx * dx + dz * dz)));
+          return Math.hypot(x - (gfx + dx * t), z - (gfz + dz * t)) < 8;
+        };
+        expect(shallowEdgeProblems(lv, falls, gapPool)).toEqual([]);
+      }
       // THE POND'S WATERFALL: a side stream from its hanging valley — ≥ 9 m, as wide as the old sheet (10 m), its foot in
       // a channel at the pond's level; in view from the road's first sight of the pond (the pond stairs' top)
       const lip = J.sideStream.points[J.sideStream.fallAt];

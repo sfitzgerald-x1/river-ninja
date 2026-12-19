@@ -44,7 +44,7 @@ import { fireField, type FireSpec } from '../../shared/fire';
 import { bodyInHazardAt, restoreStep, snapStep } from '../shared/stepguard';
 import { armourMul, castBreakOf, isThrownHit } from '../../shared/damage';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInSphere, targetsInWedge, type Wedge } from '../../shared/hitbox';
-import { applyGravity, placeOnGround } from '../../shared/kinematics';
+import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop } from '../../shared/kinematics';
 import { canSee, stealthOf } from '../../shared/perception';
 import { applySeparation, passesThroughBodies } from '../../shared/separation';
 import { yawToward } from '../../shared/targeting';
@@ -342,6 +342,9 @@ export class ShogunMaster implements BossActor {
   private grounded = false;
   private wantYaw: number;
   private wish = { x: 0, z: 0 };
+  /** off a trunk / ward top: the exit velocity he keeps (over his steering) until he lands on a footing (≤ 0.5 s) */
+  private offTop = { x: 0, z: 0 };
+  private offTopT = 0;
   private state: State = 'dormant';
   private stateT = 0;
   private engaged = false;
@@ -1618,6 +1621,7 @@ export class ShogunMaster implements BossActor {
    *  kill volume, deep water or fire → 'hazard'; valid → 'none' (the ground there in `dashFootY`). Bodies are not solids. */
   private dashFoot(ctx: SimContext, x: number, z: number, floorY: number): DashStop {
     const g = ctx.physics.groundHeight(x, z, floorY + STEP + 0.05, this.dashG);
+    if (isUnstandableTop(g.solid)) return 'solid'; // (a tree trunk's or a boss ward's top: never a footing)
     if (!Number.isFinite(g.y)) return 'drop';
     if (Math.abs(g.y - floorY) > STEP + 0.05) return g.y > floorY ? 'solid' : 'drop';
     const b = this.dashBox; // (as `bodyBox` at the ground there)
@@ -1812,6 +1816,7 @@ export class ShogunMaster implements BossActor {
   private footOk(ctx: SimContext, p: Vec3): boolean {
     const g = ctx.physics.groundHeight(p.x, p.z, this.pos.y + STEP + 0.05);
     if (!Number.isFinite(g.y) || Math.abs(g.y - this.pos.y) > STEP + 0.05) return false;
+    if (isUnstandableTop(g.solid)) return false; // (a tree trunk's or a boss ward's top: never a footing)
     const box = bodyBox({ pos: { x: p.x, y: g.y, z: p.z }, radius: MR, height: MH });
     if (!ctx.physics.isFree({ min: { ...box.min, y: box.min.y + STEP + 0.02 }, max: box.max })) return false;
     if (ctx.physics.inZone(box, 'killVolume') || ctx.physics.inZone(box, 'deepWater')) return false;
@@ -3079,11 +3084,22 @@ export class ShogunMaster implements BossActor {
     }
     this.vel.y = applyGravity(this.vel.y, dt);
     if (this.state !== 'rush' && !nonPhysical) this.clipAtBody(ctx);
+    if (this.offTopT > 0) {
+      // sliding off a trunk / ward top: the shared exit velocity wins over his own steering until he lands on a footing
+      this.offTopT -= dt;
+      this.vel.x = this.offTop.x;
+      this.vel.z = this.offTop.z;
+    }
     const body: Body = { pos: this.pos, vel: this.state === 'rush' ? { x: 0, y: this.vel.y, z: 0 } : this.vel, radius: MR, height: MH };
     const before = { ...this.pos };
     const snap = snapStep(this.pos, this.vel, this.grounded);
     const wasOk = this.grounded && this.footOk(ctx, before) && !bodyInHazardAt(ctx, before, MR, MH);
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: STEP, snapDown: MOVE.snapDown });
+    // a tree trunk's or a boss ward's top is never a standing place: off it at once (shared rule)
+    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) {
+      this.offTop = { x: this.vel.x, z: this.vel.z };
+      this.offTopT = 0.5;
+    } else if (c.grounded) this.offTopT = 0;
     this.grounded = c.grounded;
     // footwork (walks, step-ups, side-steps, curved approaches, feint half-steps): the collision-RESOLVED pose — judged at
     // its RESOLVED height — never enters a hazard or fire it was not already in; a rejected grounded step puts the whole

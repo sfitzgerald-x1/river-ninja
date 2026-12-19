@@ -16,8 +16,8 @@ describe("the arena gates' leaves", () => {
     it(`seed ${seed}: two leaves per gate, shut = Fort.gate, the sweep on the arena side and clear`, { timeout: 120_000 }, () => {
       const l = buildAscent(seed);
       const forts = l.forts as FortWithLeaves[];
-      expect(forts.filter((f) => f.gate).map((f) => f.id)).toEqual([1, 2, 3, 4]);
-      for (const f of forts) {
+      expect(forts.filter((f) => f.gate).map((f) => f.id)).toEqual([2, 3, 4]); // (fort 1, the King's ruined fort, is open: no gate)
+      for (const f of forts.filter((q) => q.gate)) {
         expect(f.gateLeaves).toHaveLength(2);
         expect(f.gateCloseTime).toBe(GATE_CLOSE_TIME);
       }
@@ -39,7 +39,7 @@ describe("the arena gates' leaves", () => {
     f2.gate = box3(f2.gate!.min.x - 1, f2.gate!.min.y, f2.gate!.min.z, f2.gate!.max.x, f2.gate!.max.y, f2.gate!.max.z);
     expect(check(wide)).toMatch(/fort 2's gate: the shut leaves span/);
     const nt = structuredClone(l);
-    delete (nt.forts as FortWithLeaves[])[0].gateCloseTime;
-    expect(check(nt)).toMatch(/fort 1's gate: no closing time/);
+    delete (nt.forts as FortWithLeaves[])[1].gateCloseTime;
+    expect(check(nt)).toMatch(/fort 2's gate: no closing time/);
   });
 });
