@@ -1798,7 +1798,10 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   // the falls for the renderer's split water (proposed contract field `Level.falls`; attached as an extra property
   // until it is on main)
   level.falls = water.falls;
+  const sectionsBefore = new Set((level.sections ?? []).map((q) => q.id));
   opts.extend?.(level, { info, layout: LY, seed });
+  // (the sections an extension added — the journey's legs' own debug starts — survive the rebuild below)
+  const extSections = (level.sections ?? []).filter((q) => !sectionsBefore.has(q.id));
   dropWetRocks(level);
   dropCurtainRocks(level);
   fitStonesToBanks(level, 1320);
@@ -1806,7 +1809,8 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   GROVES.set(level, [grove]);
   RELIEF_OF.set(level, info);
   attachLines(level);
-  level.sections = ascentSections(level).filter((q) => own(q.pos.z));
+  const mineSections = ascentSections(level).filter((q) => own(q.pos.z));
+  level.sections = [...mineSections, ...extSections.filter((q) => !mineSections.some((m) => m.id === q.id))];
   ascentShrines(level);
   keepArenas(level, ARENAS.map((a) => ({ ...a })));
   if (hook) HOOK_SOLIDS.set(level, hookSolids);

@@ -20,6 +20,15 @@ const T = { timeout: 1_200_000 };
 
 describe('the thin journey (preview)', () => {
   for (const seed of [1, 2, 3])
+    it(`seed ${seed}: every leg's own debug start survives the assembly (\`?at=\` on the journey)`, T, () => {
+      const l = buildJourney(seed);
+      const P = JOURNEY_PARTS.get(l)!;
+      const declared = P.legs.flatMap((s) => s.sections.map((q) => q.id));
+      expect(declared.length).toBeGreaterThan(0);
+      const have = new Set((l.sections ?? []).map((q) => q.id));
+      expect(declared.filter((id) => !have.has(id))).toEqual([]);
+    });
+  for (const seed of [1, 2, 3])
     it(`seed ${seed}: leg 1 valid, leg 2 clean, leg 3 quiet past the closed court, a preview`, T, () => {
       const l = buildJourney(seed);
       const phys = new PhysicsWorld(l);
