@@ -38,6 +38,9 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
   // Three independent weights: interpolating paint IDs would invent grass
   // halfway between rock and earth. The fourth byte marks waterfall cliffs
   // independently of the soil on the path above and the shore below.
+  // Paint 5 is frozen, walkable terrain. Interpolate coverage (not the
+  // paint ID) through the same contact refinements as the soil beneath it.
+  const ice=paint?.includes(5) ? new Array<number>(2*paint.length).fill(0) : undefined;
   const paintMix: number[] = [];
   const steps = new Uint16Array(heights.length);
   let finest = 1;
@@ -48,6 +51,19 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
       (heights[i - 1] + heights[i + 1] + heights[i - cols] + heights[i + cols] - 4 * heights[i]) / cellSize : 0;
     const k = 1 - Math.min(.41, Math.max(0, crease * .3));
     const surface = paint?.[i] ?? 0;
+    // The second byte measures water under the ice by distance from dry
+    // paint, including the island. Search only frozen vertices, out to 5 m.
+    if(ice && surface===5) {
+      const n=Math.ceil(5/cellSize);
+      let nearestSq=n*n;
+      for(let z=Math.max(-row,-n);z<=Math.min(rows-1-row,n);z++) {
+        if(z*z>=nearestSq) continue;
+        for(let x=Math.max(-col,-n);x<=Math.min(cols-1-col,n);x++)
+          if(paint![i+z*cols+x]!==5) nearestSq=Math.min(nearestSq,x*x+z*z);
+      }
+      ice[2*i]=255;
+      ice[2*i+1]=Math.round(255*Math.min(1,Math.sqrt(nearestSq)*cellSize/5));
+    }
     const tone = tones[surface] ?? tones[0];
     paintMix.push(surface===0?255:0, surface===1?255:0, surface===2?255:0, scarp?.[i]??0);
     colors.push(tone.r * k, tone.g * k, tone.b * k);
@@ -95,6 +111,8 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
     positions.push(positions[i * 3] + u * cellSize,
       a * heights[i] + b * heights[i + 1] + c * heights[i + cols] + d * heights[i + cols + 1],
       positions[i * 3 + 2] + v * cellSize);
+    if(ice) for(let k=2*i;k<2*i+2;k++)
+      ice.push(Math.round(a*ice[k]+b*ice[k+2]+c*ice[k+2*cols]+d*ice[k+2*cols+2]));
     if(damp) damp.push(a*damp[i]+b*damp[i+1]+c*damp[i+cols]+d*damp[i+cols+1]);
     for (let k = 3 * i; k < 3 * i + 3; k++) {
       colors.push(a * colors[k] + b * colors[k + 3] + c * colors[k + 3 * cols] + d * colors[k + 3 * cols + 3]);
@@ -150,6 +168,7 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
   g.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
   g.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
   g.setAttribute('paintMix', new T.Uint8BufferAttribute(paintMix,4,true));
+  if(ice) g.setAttribute('ice',new T.Uint8BufferAttribute(ice,2,true));
   if(damp) g.setAttribute('damp',new T.Uint8BufferAttribute(damp,1,true));
   g.setIndex(index);
   g.computeVertexNormals();

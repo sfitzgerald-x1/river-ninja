@@ -33,6 +33,15 @@ export function frost(material:T.MeshLambertMaterial | T.MeshBasicMaterial,backd
         float up=normalize(cross(dFdx(snowPos),dFdy(snowPos))).y;
         #include <alphatest_fragment>`)
       .replace('#include <opaque_fragment>',`
+        #ifdef INK_BLOOM
+          // Catch snow across entire sprays, not every individual cutout.
+          // Their drooping lower edges retain the rose underpainting.
+          float cap=smoothstep(.35,.74,vSpray+.39*(wet.r-.5)+.23*(wet.g-.5)+.09*up);
+          float load=snowAt(snowPos.y);
+          vec3 pink=outgoingLight*vec3(1.,.75,.84);
+          vec3 snow=mix(vec3(.49,.61,.76),vec3(1.,.99,.965),cap);
+          outgoingLight=mix(outgoingLight,mix(pink,snow,cap),load);
+        #else
         #ifdef INK_NEEDLE
           // Reuse the loaded pine's existing pooled ink, not another sampler.
           float tuft=clamp(.41+1.72*(wet.r-.5)+.88*(wet.g-.5)+.23*inkPos.y,0.,1.);
@@ -44,6 +53,7 @@ export function frost(material:T.MeshLambertMaterial | T.MeshBasicMaterial,backd
         float paper=smoothstep(.29,1.,.84*tuft+.26*up);
         vec3 ice=mix(vec3(.24,.345,.48),vec3(.98,.975,.93),paper);
         outgoingLight=mix(outgoingLight,ice,.92*snowAt(snowPos.y)*drift);
+        #endif
         #include <opaque_fragment>`);
   };
 }

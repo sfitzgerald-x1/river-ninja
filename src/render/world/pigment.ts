@@ -7,6 +7,7 @@ import { capContact, crestWash, feeds, receives } from './falls';
 import { caneCurve } from './bamboo';
 import { TRUNK_COLUMN_HEIGHT } from '../../world/trunks';
 import { snowBand, snowGLSL } from './snow';
+import { iceWash } from './ice';
 import { inkUniforms, inkWash } from '../ink/material';
 import { withNib } from '../ink/nib';
 import type { Backdrop, Fall, River, Solid } from '../../core/contract';
@@ -113,6 +114,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         varying float rimHeight,plank;
       #endif
       #ifdef TERRAIN
+        #ifdef LAKE_ICE
+          attribute vec2 ice;
+          varying vec2 freeze;
+        #endif
         attribute vec4 paintMix,canopy;
         varying vec4 grove;
         varying vec4 surfaceMix;
@@ -132,6 +137,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         tint=color.rgb;
         #ifdef TERRAIN
           surfaceMix=paintMix; grove=canopy;
+          #ifdef LAKE_ICE
+            freeze=ice;
+          #endif
         #endif
         #ifdef USE_INSTANCING
           // Only trunks and canes store a random seed in blue. Moving
@@ -217,6 +225,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         varying vec4 surfaceMix;
         varying vec4 grove;
         uniform sampler2D contactMap;
+        ${iceWash}
         #ifdef GORGE
           uniform bool inkPass;
           uniform vec3 gorge;
@@ -913,6 +922,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             float dry=smoothstep(.42,.66,fine.g+grain*.64);
             nib*=1.-bank*slope*(1.-.31*dry);
           }
+        #endif
+        #ifdef LAKE_ICE
+          float iceFootprint=length(fwidth(p.xz));
+          if(freeze.x>0. || (winterCherry.z>0. && distance(p.xz,winterCherry.xy)<6.5))
+            paperInk=lake(paperInk,p.xz,p.y,normalize(p-cameraPosition),pool,dry,grain,iceFootprint);
         #endif
         col=paperInk*(1.+grain*.5+pool*.36);
         col*=1.+(f.g-.5)*(.14+.92*slope);

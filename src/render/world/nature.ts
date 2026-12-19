@@ -37,7 +37,7 @@ type Batch = { rows: Row[]; near: T.InstancedMesh[]; mid: T.InstancedMesh[]; far
 /** One file shares the bark and cutout textures across all variants.
  * Quantization inserts an offset and a scale at the parent node. Bake that once,
  * in float space, so all daughter meshes can use one decor transform. */
-export async function readForest(signal?: AbortSignal, backdrop?: Backdrop) {
+export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, winterBloom=false) {
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   // Relative production builds share this chunk under dist/assets/ between
   // game.html and pages/*.html. Their document-relative roots differ.
@@ -64,7 +64,7 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop) {
         const leaf = source.name.startsWith('Leaves'), pink = source.name.includes('Cherry');
         const ink = createInkMaterial({ color: !leaf ? '#484242' : pink ? '#f9b5aa' : '#425255',
           side: T.DoubleSide, scale: 9, strength: 1.24, nature: leaf ? pink ? 'bloom' : 'needle' : 'bark' });
-        if(leaf && !pink && backdrop) frost(ink,backdrop);
+        if(leaf && (!pink || winterBloom) && backdrop) frost(ink,backdrop);
         ink.map = map;
         ink.alphaTest = leaf ? .33 : 0;
         ink.shadowSide = T.DoubleSide;
