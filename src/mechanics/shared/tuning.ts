@@ -780,7 +780,11 @@ export const REWARD = {
   // berserkFromTier: an ORDINARY kill speeds Berserk only at this streak tier or above (a finisher always does) —
   // measured (A10, 40 seeds): with every kill feeding it, a masher bought a second Berserk inside one gauntlet (1.55 per
   // run) and cleared 22–24 of 40; a masher spends no time at tier 2.
-  spill: { fire: 2, phase: 2, berserk: 1.5, berserkCap: 12, berserkFromTier: 2, finisherMul: 2 },
+  // phaseOrdinary: what an ORDINARY kill adds to the Phase invisibility's recharge — nothing. `phase` is paid only by a
+  // kill that took an opening: a finisher (× finisherMul) or an assassination. Measured (A10 on the real receivers, 40
+  // seeds): with every kill feeding the invisibility a masher cleared 16 of 40 three-fight gauntlets against 5 with the
+  // reward off; the ablation without Phase spill gave 11.
+  spill: { fire: 2, phase: 2, phaseOrdinary: 0, berserk: 1.5, berserkCap: 12, berserkFromTier: 2, finisherMul: 2 },
   // STREAK: consecutive kills without TAKING DAMAGE (a hit turned away by Berserk is not damage). It ends only when he
   // is hit or dies — no timeout: it carries across a leg and into a boss fight. Index = tier 0…3.
   streak: {
@@ -811,7 +815,7 @@ export const REWARD = {
   // which the motor stops reading when the reward lands). From 1 pip to full: 15 + 4 × 60 = 255 s — health comes from
   // killing well, not from waiting.
   regenOnlyUnengaged: true,
-  regen: { delay: 15, interval: 60 },
+  regen: { delay: 15, interval: 60, engageRadius: 60 }, // engageRadius (m, in plan): an ordinary hostile that has noticed something counts as engaged only within this distance of the player — a squad alerted by a body 300 m away is not his fight (measured: it delayed his next pip by 75 s). Bosses count by their own fight state at any distance.
   // PLAIN CHECKPOINTS NEVER HEAL (they healed to full within PLAYER.checkpointRadius on every tick): they stay the
   // hazard-return fallback and debug anchors. Full restores: a shrine bell after a boss, and a resume after a death.
   checkpointHeals: false,
@@ -844,6 +848,7 @@ export const BANDIT = {
   maxWindups: 2, // per squad at once = the squad's melee tokens (NINJA.meleeTokens); their sloppiness is the long tell, wide swing and flinching, not a third attacker. Spaced by the squad's slash spacing (0.25 s)
   noShuriken: true,
   sitStandUp: 0.8,
+  pursuitRunSpeed: 10.5, // the King's henchmen while HE is engaged and the player is beyond BANDIT_KING.pursuit.runBeyond: under the player's sprint (12.5), so a runner opens a gap at 2 m/s but cannot rest
 } as const;
 
 /** THE BANDIT KING (boss 1; src/mechanics/bandit). Rash: short tells for his size, punishable recklessness. */
@@ -870,7 +875,26 @@ export const BANDIT_KING = {
   henchmen: { start: 3, waves: [0.66, 0.33], waveSizes: [1, 2], maxAlive: 4, holdInOpenings: true }, // holdInOpenings: while the King is in a stun, teeter, poise break or recovery no henchman STARTS a wind-up (one already winding up finishes): a punish window is a duel. Measured on the bench standard (plan §11.17), decent on 40 seeds: without 28 wins / 12 deaths, with 34 / 5 at 95 s; henchman pips in his openings 39 → 7; spam with henchmen still 0 of 20. Earlier note: // waveSizes per threshold (measured: one grunt at 66 % lifts a decent player from 12 to 16 wins in 20; spam still 0); `waveSize` is the old uniform value, removed once the King reads waveSizes
   enrageBelow: 0.33, // tells × enrageTellMul, two charges in a row
   enrageTellMul: 1.0, // enrage = two charges in a row at FULL-length tells. Measured on 40 fights per cohort (flurry gap 0.42 + this): spam 0, panic 0, decent 31, skilled 38 (≈ 75 s, 1–2 pips); at 0.85 / gap 0.35 decent won 10 of 20
-  leash: 26,
+  leash: 26, // REMOVED from his fight by the open-arena ruling (the pick that reads `pursuit` stops reading it; the key goes once that is on main)
+  /**
+   * USER RULING (arena 1): "the camp stays open, but if you leave, the King and his henchmen chase you (no reset); you
+   * can't shake the fight". Once engaged he stays engaged until he is defeated or the player dies. Pursuit is on foot,
+   * never by teleport; while engaged the group always knows where the player is (an invisible player: his last position).
+   */
+  pursuit: {
+    runBeyond: 15, // m: within this his fight speeds; beyond it he and his henchmen run
+    runSpeed: 9, // m/s (player sprint 12.5): a 40 m gap closes in ≈ 4.4 s once the player stops
+    wadeDepth: 0.9, // m of water he walks through (deeper = he cannot follow: `unreachable`)
+    wadeMul: 0.6, // speed in water; a charge that meets water ends in its ordinary recovery, not a stun
+    wallFace: 1.5, // m: a charge ending in a static solid or a terrain face at least this tall is his wall stun, anywhere
+    teeterDrop: 2, // m: a charge ending at a drop at least this deep is his teeter, anywhere
+    reachCheckEvery: 0.5, // s between route queries for "can he walk to the player"
+  },
+  /** While no walkable route reaches the player and he is beyond the leap: no cheese from where the King cannot go. */
+  unreachable: {
+    rangedImmune: true, // he takes no damage from the player's thrown weapons or Fire (cut / shrugged, with the deflect event)
+    holdRange: 9, // m: he and his henchmen hold the nearest walkable ground within the cleaver's range and he throws on his normal cadence
+  },
 } as const;
 
 /** THE DRAGON EMPRESS (boss 2; src/mechanics/empress). Mobility and area denial; two HEAVY guards. */
