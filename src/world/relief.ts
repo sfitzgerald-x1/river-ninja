@@ -8233,6 +8233,8 @@ export const LEG4_JOURNEY = {
   },
   garden: { x0: -22, z0: 744, x1: 38, z1: 804, y: 68, east: { x0: 30, z0: 806, x1: 38, z1: 816 } },
   clearing: { x0: -2, z0: 594, x1: 10, z1: 606, y: 67 },
+  /** the assassin forest's second fight clearing, at the road's far bend (≥ 30.5 m from the village shrine's hides) */
+  clearing2: { x0: -20, z0: 603, x1: -8, z1: 615, y: 66.6 },
   village: {
     west: { x0: -10, z0: 640, x1: 11, z1: 678, y: 64 },
     middle: { x0: 13, z0: 640, x1: 33, z1: 678, y: 63 },
