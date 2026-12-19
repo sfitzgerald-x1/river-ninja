@@ -90,6 +90,87 @@ export const HEAVY_GUARD = {
   riposte: { telegraph: 0.4, active: 0.1, recover: 0.6, radius: 1.37, arcDeg: 60, damage: 1, knockback: 10, stepIn: 1.0 },
   turnRate: 2.8, // rad/s in neutral (HEAVY.turnRate 3.5 today): a run around him at 2 m radius clearly beats it
 } as const;
+/**
+ * HEAVY v2 (the user: "more realistic and deadly … a bit more agile"; the lead's approved plan). His identity stays —
+ * a closed front, open flanks / back / recovery, slow telegraphed 2-pip cuts, no turning in recovery, every tell,
+ * active and recovery time unchanged. What changes:
+ *  - THE VOLUMES COME TO THE STEEL, in reach and in time (the renderer's measured nodachi, rn/characters-heavy 478591ee):
+ *    the sweep hits PROGRESSIVELY — each active tick only the sector its tip crossed since the last tick, at the tip's
+ *    reach for that bearing, one direction (−81° → +80°); the thrust's capsule grows with the extension and its lunge is
+ *    cut so a standing player is hit from the same 6.75 m; the cleave is a narrow strip to the blade's per-tick reach,
+ *    falling from chest height to the ground; the sweep and the cleave STEP into the swing over the tell's last 0.35 s.
+ *  - DEADLIER: the thrust from 3.1 m (no dead band), and no free waiting — when nothing fits he closes in and cuts.
+ *  - AGILE: a faster neutral turn and walk, a PIVOT to re-face a flanker, a CLOSING STEP into range — but a ROLL breaks
+ *    his read (while the player rolls, and `rollLag` s after, he turns at his wind-up rate and starts no pivot).
+ */
+export const HEAVY_V2 = {
+  turnRate: 4.0, // rad/s in neutral (HEAVY_GUARD.turnRate 2.8 before)
+  walkSpeed: 3.6, // m/s (HEAVY.walkSpeed 3.2 before)
+  rollTurnRate: HEAVY.turnRateWindup, // rad/s while the player rolls (and rollLag s after): a roll breaks his read
+  rollLag: 0.25,
+  stepWindow: 0.35, // s: the swing's step is taken over the tell's LAST stepWindow s, planted by the first active tick
+  sweep: {
+    step: 0.65,
+    // the tip's bearing (deg, his yaw-relative, + toward +x when he faces +z) and horizontal reach (m) on each active
+    // tick at 60 Hz (p = k / 8.4), then its end (p = 1)
+    bearings: [-81.135, -62.536, -42.917, -23.098, -3.295, 16.693, 36.891, 56.603, 74.185, 80] as readonly number[],
+    reaches: [2.034, 2.144, 2.289, 2.431, 2.519, 2.518, 2.432, 2.301, 2.166, 2.128] as readonly number[],
+    startDeg: -85, // the first tick's sector opens here
+    widthDeg: 4, // ± the blade's width
+    halfHeight: HEAVY.sweep.halfHeight,
+  },
+  cleave: {
+    step: 0.8,
+    halfWidth: 0.55, // was 0.7: the blade's line
+    // per active progress p: the tip's reach ahead of his centre and the blade's height (first contact high, then down)
+    p: [0, 0.5, 1] as readonly number[],
+    reach: [2.504, 2.562, 2.34] as readonly number[],
+    bladeY: [1.614, 1.14, 0] as readonly number[],
+    above: 0.3, // the band reaches the blade's height + this, down to the ground
+  },
+  thrust: {
+    minRange: 3.1, // was 3.5: no dead band between the cuts and the thrust
+    lunge: 4.1, // was 5.0: with the honest reach a standing player is hit from the same 6.75 m
+    // the capsule's far end (its radius included) from his chest, on each of the 12 active ticks
+    depths: [2.254, 2.342, 2.424, 2.496, 2.557, 2.604, 2.635, 2.649, 2.649, 2.649, 2.649, 2.649] as readonly number[],
+  },
+  /**
+   * THE ESCORT'S ATTACK SET (the lead's ruling): a heavy escorting an ENGAGED boss fights with the sweep and the thrust
+   * only — no cleave, the narrow overhead a player cannot watch for beside the boss's own casts. The lone heavy and the
+   * gate keep all three. (Measured beside the Empress: her average row 17 → 22 of 40; skilled 20; spam 0.)
+   */
+  escortAttacks: ['sweep', 'thrust', 'shove'] as readonly HeavyAttack[],
+  pivot: { time: 0.47, dist: 0.74, turnRate: 6.0, cooldown: 3.0, offDeg: 65, within: 4 }, // turnRate 4.5 → 6.0 and offDeg 70 → 65 (measured: at 4.5 / 70 a player RUNNING round him at 1.6 m hit his flank in 36 of 40; at 6.0 / 65 in 0; the roll past unchanged at 21 of 40)
+  stepIn: { dist: 1.2, time: 0.4, cooldown: 2.0, min: 3.1, max: 6, frontDeg: 35 },
+} as const;
+/** Linear interpolation over a table (xs ascending). */
+function lerpTable(xs: readonly number[], ys: readonly number[], x: number): number {
+  if (x <= xs[0]) return ys[0];
+  for (let i = 1; i < xs.length; i++)
+    if (x <= xs[i]) {
+      const t = (x - xs[i - 1]) / (xs[i] - xs[i - 1] || 1);
+      return ys[i - 1] + (ys[i] - ys[i - 1]) * t;
+    }
+  return ys[ys.length - 1];
+}
+/** The sweep tip's progress points (p of each listed bearing). */
+const SWEEP_P: readonly number[] = HEAVY_V2.sweep.bearings.map((_, k, a) => (k === a.length - 1 ? 1 : k / (HEAVY.sweep.active * 60)));
+/** The sweep tip's bearing (deg) at active progress p ∈ [0, 1]. */
+export function sweepBearingAt(p: number): number {
+  return lerpTable(SWEEP_P, HEAVY_V2.sweep.bearings, p);
+}
+/** The sweep tip's reach (m) at bearing b (deg). */
+export function sweepReachAt(b: number): number {
+  return lerpTable(HEAVY_V2.sweep.bearings, HEAVY_V2.sweep.reaches, b);
+}
+/** The thrust's capsule far end (from his chest, radius included) at active progress p. */
+export function thrustDepthAt(p: number): number {
+  const d = HEAVY_V2.thrust.depths;
+  return lerpTable(d.map((_, k) => k / (d.length - 1)), d, p);
+}
+/** The farthest a thrust reaches a standing player from (his centre to the player's near edge). */
+export const THRUST_MAX = HEAVY_V2.thrust.lunge + HEAVY_V2.thrust.depths[HEAVY_V2.thrust.depths.length - 1];
+
 /** What his FRONT does to a hit right now (CharacterView.guard): 'deflect' — closed (neutral); 'heavy' — × windupMul (a
  *  wind-up or an active swing); 'light' — × recoverMul (his recovery); 'open' — staggered, dead or retired. */
 export type HeavyGuardLevel = 'deflect' | 'heavy' | 'light' | 'open';
@@ -617,6 +698,143 @@ export class HeavyActor implements EnemyActor {
     if (c.walls.length || moved < want * 0.5) this.riposteStepped = R2.stepIn;
     this.lungeVel = { x: (this.pos.x - before.x) / dt, z: (this.pos.z - before.z) / dt };
   }
+  /** HEAVY v2: metres stepped into the current sweep / cleave (its tell's last stepWindow s). */
+  private swingStepped = 0;
+  /**
+   * HEAVY v2: the STEP INTO THE SWING — the sweep 0.65 m, the cleave 0.80 m, evenly over the tell's LAST stepWindow s,
+   * along his facing as it is on each tick (it tracks the target only at his wind-up turn rate), planted by the first
+   * active tick. Stopped by solids, drops, hazards and fire (the lunge's own checks) and at his target's body + 0.1 m:
+   * it never shoves. Kinematic; its velocity is published (lungeVel).
+   */
+  private swingStep(ctx: SimContext, p: Actor | null, a: AttackDef): void {
+    const dt = ctx.dt;
+    this.lungeVel = { x: 0, z: 0 };
+    const total = a.id === 'sweep' ? HEAVY_V2.sweep.step : HEAVY_V2.cleave.step;
+    const left = total - this.swingStepped;
+    if (left <= 1e-6 || this.actionT < a.telegraph - HEAVY_V2.stepWindow - 1e-9) return;
+    const f = forwardFromYaw(this.yaw);
+    let want = Math.min((total / HEAVY_V2.stepWindow) * dt, left);
+    if (p && p.alive()) {
+      // never into his target: stop at its body + 0.1 m along the step's line
+      const pb = p.bounds();
+      const pr = (pb.max.x - pb.min.x) / 2;
+      const ahead = (p.pos.x - this.pos.x) * f.x + (p.pos.z - this.pos.z) * f.z;
+      const lateral = Math.abs((p.pos.x - this.pos.x) * f.z - (p.pos.z - this.pos.z) * f.x);
+      if (ahead > 0 && lateral < R + pr + 0.1) want = Math.min(want, Math.max(0, ahead - Math.sqrt(Math.max(0, (R + pr + 0.1) ** 2 - lateral ** 2))));
+    }
+    if (want <= 1e-6) {
+      if (p) this.swingStepped = total; // at his body: planted
+      return;
+    }
+    const next = { x: this.pos.x + f.x * want, y: this.pos.y, z: this.pos.z + f.z * want };
+    if (!this.lungeOk(ctx, this.pos, next)) {
+      this.swingStepped = total;
+      return;
+    }
+    const before = { ...this.pos };
+    const body: Body = { pos: this.pos, vel: { x: (f.x * want) / dt, y: 0, z: (f.z * want) / dt }, radius: R, height: H };
+    const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+    this.grounded = c.grounded;
+    if (this.enteredHazard(ctx, before)) {
+      this.pos.x = before.x;
+      this.pos.y = before.y;
+      this.pos.z = before.z;
+      this.swingStepped = total;
+      return;
+    }
+    const moved = distXZ(before, this.pos);
+    this.swingStepped += moved;
+    if (c.walls.length || moved < want * 0.5) this.swingStepped = total;
+    this.lungeVel = { x: (this.pos.x - before.x) / dt, z: (this.pos.z - before.z) / dt };
+  }
+  /** HEAVY v2: this step's moveTo is the engaged approach (the lighter v2 pace); reset by every moveTo. */
+  private fightPace = false;
+  /** HEAVY v2: the sweep's last tested bearing (deg), for the progressive sector. */
+  private sweepPrevDeg: number | null = null;
+
+  // ---------------------------------------------------------------- HEAVY v2 footwork (pivot, closing step)
+  /** The footwork in progress (CharacterView.footwork 'pivot' | 'stepIn'). */
+  private fw: { kind: 'pivot' | 'stepIn'; t: number; dur: number; dir: { x: number; z: number }; speed: number; moved: number; dist: number } | null = null;
+  private pivotCd = 0;
+  private stepInCd = 0;
+  private rollEndAt = -Infinity;
+  private wasRolling = false;
+  /** Is the player mid-roll, or within rollLag s of one? (the roll breaks his read) */
+  private readBroken(ctx: SimContext): boolean {
+    return ctx.time - this.rollEndAt <= HEAVY_V2.rollLag + 1e-9 || this.wasRolling;
+  }
+  /** Track the player's roll (a dodge) once a step. */
+  private watchRoll(ctx: SimContext): void {
+    const p = ctx.player;
+    const rolling = !!p && p.alive() && (p.view() as { anim?: string }).anim === 'dodge';
+    if (this.wasRolling && !rolling) this.rollEndAt = ctx.time;
+    this.wasRolling = rolling;
+  }
+  /** Start / advance footwork in neutral. True while a footwork owns this step (no attack starts during it). */
+  private footwork(ctx: SimContext, p: Actor, dxz: number, off: number, pick: HeavyAttack | null): boolean {
+    const dt = ctx.dt;
+    if (this.fw) {
+      const fw = this.fw;
+      fw.t += dt;
+      const left = fw.dist - fw.moved;
+      // the closing step stops at his target's body + 0.1 m
+      let speed = fw.speed;
+      if (fw.kind === 'stepIn') {
+        const pb = p.bounds();
+        const pr = (pb.max.x - pb.min.x) / 2;
+        if (dxz - R - pr - 0.1 <= speed * dt) speed = 0;
+      }
+      if (fw.t >= fw.dur - 1e-9 || left <= 1e-6 || speed <= 0) {
+        this.fw = null;
+        this.wish = { x: 0, z: 0 };
+        return false;
+      }
+      this.wish = { x: fw.dir.x * speed, z: fw.dir.z * speed };
+      fw.moved += Math.hypot(this.vel.x, this.vel.z) * dt;
+      return true;
+    }
+    if (this.readBroken(ctx)) return false;
+    // HE PIVOTS / CLOSES ONLY ON WHAT HE PERCEIVES THIS STEP: a player he neither sees nor hears (gone into Phase or a
+    // thicket, or within the lose-sight grace) gets no footwork — he turns toward the last-known point as before
+    if (!this.seen && !this.heard) return false;
+    const P = HEAVY_V2.pivot;
+    if (this.pivotCd <= 0 && off > P.offDeg && dxz <= P.within) {
+      // a crossover step WITH the player's circling (along his tangent, the way he is going — so his bearing changes
+      // more slowly), turning hard to bring him back in front; a player standing still: the step goes toward his side
+      const toP = { x: p.pos.x - this.pos.x, z: p.pos.z - this.pos.z };
+      const tl = Math.hypot(toP.x, toP.z) || 1;
+      const tan = { x: -toP.z / tl, z: toP.x / tl }; // one perpendicular of the line to him
+      const pv = p.view().vel;
+      const along = pv.x * tan.x + pv.z * tan.z;
+      let dir = along >= 0 ? tan : { x: -tan.x, z: -tan.z };
+      if (Math.abs(along) < 0.5) {
+        const side = angleDiff(this.yaw, yawToward(this.pos, p.pos)) >= 0 ? 1 : -1;
+        const f = forwardFromYaw(this.yaw);
+        const r = { x: f.z * side, z: -f.x * side };
+        dir = r.x * toP.x + r.z * toP.z >= 0 ? r : { x: -r.x, z: -r.z };
+      }
+      this.fw = { kind: 'pivot', t: 0, dur: P.time, dir, speed: P.dist / P.time, moved: 0, dist: P.dist };
+      this.pivotCd = P.cooldown;
+      this.wish = { x: dir.x * (P.dist / P.time), z: dir.z * (P.dist / P.time) };
+      return true;
+    }
+    const S = HEAVY_V2.stepIn;
+    // the closing step obeys what his approach obeys: a squad melee token he holds or can take, his leash; never for a
+    // boss's guard (its movement is the escort's / the post's), whose footwork is the pivot only
+    const tokens = !!this.squad?.melee.has(this.id) || (this.squad?.melee.size ?? 0) < NINJA.meleeTokens;
+    if (!pick && this.groupBossId === null && tokens && this.stepInCd <= 0 && off <= S.frontDeg && dxz >= S.min && dxz <= S.max) {
+      const l = Math.max(1e-6, dxz);
+      const dir = { x: (p.pos.x - this.pos.x) / l, z: (p.pos.z - this.pos.z) / l };
+      const end = { x: this.pos.x + dir.x * S.dist, y: this.pos.y, z: this.pos.z + dir.z * S.dist };
+      if (this.outOfLeash(end)) return false;
+      this.fw = { kind: 'stepIn', t: 0, dur: S.time, dir, speed: S.dist / S.time, moved: 0, dist: S.dist };
+      this.stepInCd = S.cooldown;
+      this.wish = { x: dir.x * (S.dist / S.time), z: dir.z * (S.dist / S.time) };
+      return true;
+    }
+    return false;
+  }
+
   /** HEAVY-GUARD: times of his recent deflects (the riposte's count). */
   private deflects: number[] = [];
   /** HEAVY-GUARD fix pass: the riposte's count AND its queue go together — every reset, stand-down, resume, leash,
@@ -793,6 +1011,10 @@ export class HeavyActor implements EnemyActor {
       if (this.poiseIdle >= HEAVY.poiseRegenDelay - 1e-9) this.poise = Math.min(HEAVY.poise, this.poise + HEAVY.poiseRegen * dt);
     }
     if (this.action === 'none') this.cooldown = Math.max(0, this.cooldown - dt);
+    this.pivotCd = Math.max(0, this.pivotCd - dt);
+    this.stepInCd = Math.max(0, this.stepInCd - dt);
+    this.watchRoll(ctx);
+    if (this.action !== 'none' && this.fw) this.fw = null;
     this.perceive(ctx);
     this.escortBoss = this.aware === 'alert' ? this.findEscortBoss(ctx) : null;
     if (ctx.player && !ctx.player.alive()) {
@@ -915,7 +1137,8 @@ export class HeavyActor implements EnemyActor {
 
   // ---------------------------------------------------------------- on foot (guard / investigate / search / return)
   private moveTo(ctx: SimContext, goal: Vec3, arrive: number): SteerResult {
-    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, HEAVY.walkSpeed * this.variance.speed, arrive, ctx.dt);
+    const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, goal, (this.fightPace ? HEAVY_V2.walkSpeed : HEAVY.walkSpeed) * this.variance.speed, arrive, ctx.dt);
+    this.fightPace = false;
     this.wish = { ...this.steer.wish };
     if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
     return r;
@@ -1034,12 +1257,18 @@ export class HeavyActor implements EnemyActor {
     if (this.escortBoss && this.escort(ctx, p, this.escortBoss, want)) return;
     // the anti-spam shove fires as soon as it is free to act (and the squad admits it)
     if (this.shoveUntil >= ctx.time && dxz <= RIPOSTE_START && this.startAttack(ctx, 'shove', p)) return;
-    const pick = this.cooldown <= 0 && this.grounded ? this.choose(ctx, p, dxz, off) : null;
+    const pick = this.cooldown <= 0 && this.grounded && !this.fw ? this.choose(ctx, p, dxz, off) : null;
+    // HEAVY v2 footwork (neutral only): the pivot re-faces a flanker; the closing step takes him into range when
+    // nothing fits (every cut after it plays its full tell)
+    if (!this.escortBoss && this.grounded && this.footwork(ctx, p, dxz, off, pick)) return;
     if (pick && this.startAttack(ctx, pick, p)) return;
     // approach (walk) to engage distance; while the squad's melee slots are taken hold a little further out
     const tokens = !!this.squad?.melee.has(this.id) || (this.squad?.melee.size ?? 0) < NINJA.meleeTokens;
     const stop = tokens ? HEAVY_AI.engageDistance : HEAVY_AI.holdDistance;
-    if (dxz > stop + 0.2 && off < 60) this.moveTo(ctx, this.leashed(tp), stop);
+    if (dxz > stop + 0.2 && off < 60) {
+      this.fightPace = true; // HEAVY v2: the engaged approach at the lighter pace
+      this.moveTo(ctx, this.leashed(tp), stop);
+    }
   }
 
   // ---------------------------------------------------------------- escort
@@ -1695,10 +1924,15 @@ export class HeavyActor implements EnemyActor {
   }
 
   /** Range + where the player stands; never the same attack three times running. */
+  /** HEAVY v2: the attacks his role allows (null = all): an escort of an engaged boss — HEAVY_V2.escortAttacks. */
+  attackSet(): readonly HeavyAttack[] | null {
+    return this.escortBoss ? HEAVY_V2.escortAttacks : null;
+  }
   private choose(ctx: SimContext, p: Actor, dxz: number, off: number): HeavyAttack | null {
-    const ok = (a: HeavyAttack) => !(this.history.length >= 2 && this.history[0] === a && this.history[1] === a);
+    const set = this.attackSet();
+    const ok = (a: HeavyAttack) => (!set || set.includes(a)) && !(this.history.length >= 2 && this.history[0] === a && this.history[1] === a);
     const t = HEAVY.thrust;
-    if (dxz >= t.minRange && dxz <= t.maxRange && off <= HEAVY_AI.thrustConeDeg && ok('thrust') && ctx.physics.lineOfSight(this.chest(), { x: p.pos.x, y: p.pos.y + 1, z: p.pos.z }) && this.thrustReaches(ctx, p))
+    if (dxz >= HEAVY_V2.thrust.minRange && dxz <= t.maxRange && off <= HEAVY_AI.thrustConeDeg && ok('thrust') && ctx.physics.lineOfSight(this.chest(), { x: p.pos.x, y: p.pos.y + 1, z: p.pos.z }) && this.thrustReaches(ctx, p))
       return 'thrust';
     if (dxz > HEAVY_AI.closeRange + 0.4) return null;
     if (off <= HEAVY_AI.frontDeg) {
@@ -1729,6 +1963,10 @@ export class HeavyActor implements EnemyActor {
       this.lightHits = [];
       this.riposteStepped = 0;
     }
+    if (id === 'sweep' || id === 'cleave') {
+      this.swingStepped = 0;
+      this.sweepPrevDeg = null;
+    }
     this.attack = def;
     this.action = 'windup';
     this.actionT = 0;
@@ -1748,6 +1986,7 @@ export class HeavyActor implements EnemyActor {
         if (!a) return this.endAction();
         if (p) this.wantYaw = yawToward(this.pos, p.pos); // tracks at the wind-up turn rate (integrate)
         if (a.id === 'shove') this.riposteStep(ctx, p);
+        else if (a.id === 'sweep' || a.id === 'cleave') this.swingStep(ctx, p, a);
         if (this.actionT >= a.telegraph - 1e-9) {
           this.action = 'active';
           this.actionT = 0;
@@ -1839,6 +2078,10 @@ export class HeavyActor implements EnemyActor {
     this.admissionSince = -1; // a released token ends any admission wait (the next one starts its own clock)
   }
 
+  /** HEAVY v2: the thrust's progress through its active frames (0 at the first tick → 1). */
+  private thrustP(): number {
+    return clamp(1 - this.lungeTime / HEAVY.thrust.active, 0, 1);
+  }
   private chest(): Vec3 {
     return { x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z };
   }
@@ -1859,18 +2102,21 @@ export class HeavyActor implements EnemyActor {
     const c = this.chest();
     if (id === 'thrust') {
       // during the wind-up: the whole lane; while lunging: the blade ahead of the body
-      const len = this.action === 'active' ? HEAVY.thrust.reach : HEAVY.thrust.lunge + HEAVY.thrust.reach;
+      const reach = (this.action === 'active' ? thrustDepthAt(this.thrustP()) : HEAVY_V2.thrust.depths[HEAVY_V2.thrust.depths.length - 1]) - HEAVY.thrust.halfWidth;
+      const len = this.action === 'active' ? reach : HEAVY_V2.thrust.lunge + reach;
       return { a: c, b: { x: c.x + f.x * len, y: c.y, z: c.z + f.z * len }, radius: HEAVY.thrust.halfWidth };
     }
     // cleave: a narrow line from the body to `length` ahead, chest height down to the ground (radius covers it)
     const y = this.pos.y + 0.9;
-    return { a: { x: this.pos.x + f.x * 0.3, y, z: this.pos.z + f.z * 0.3 }, b: { x: this.pos.x + f.x * HEAVY.cleave.range, y, z: this.pos.z + f.z * HEAVY.cleave.range }, radius: HEAVY.cleave.halfWidth };
+    // HEAVY v2: to the blade's reach this tick (the renderer's profile), half-width 0.55
+    const reach = this.action === 'active' && this.attack?.id === 'cleave' ? lerpTable(HEAVY_V2.cleave.p, HEAVY_V2.cleave.reach, clamp(this.actionT / HEAVY.cleave.active, 0, 1)) : Math.max(...HEAVY_V2.cleave.reach);
+    return { a: { x: this.pos.x + f.x * 0.3, y, z: this.pos.z + f.z * 0.3 }, b: { x: this.pos.x + f.x * reach, y, z: this.pos.z + f.z * reach }, radius: HEAVY_V2.cleave.halfWidth };
   }
 
   // ---------------------------------------------------------------- the thrust's lunge (B1 / B3 / S1 / S3)
   /** Can the lunge step from `from` to `next`? Leash, bodies (a dodging player passes), support under the CENTRE, hazards. */
   private lungeOk(ctx: SimContext, from: Vec3, next: Vec3, bodies = true): boolean {
-    if (distXZ(next, this.post) > HEAVY.guardLeash + HEAVY.thrust.lunge + 1e-6) return false;
+    if (distXZ(next, this.post) > HEAVY.guardLeash + HEAVY.thrust.lunge + 1e-6) return false; // (the leash allowance as before)
     // an escort's thrust stops at the boss's fire (selection and every lunge substep; a committed tell may then whiff)
     // (also when it already stands in fire — a patch lit under an active lunge stops it at once)
     if (this.escortBoss && this.burnsPlayerSide(ctx, { x: next.x, y: from.y, z: next.z })) return false;
@@ -1914,7 +2160,7 @@ export class HeavyActor implements EnemyActor {
     const pb = p.bounds();
     const pr = (pb.max.x - pb.min.x) / 2;
     const d = distXZ(this.pos, p.pos);
-    const limit = Math.min(HEAVY.thrust.lunge, Math.max(0, d - R - pr));
+    const limit = Math.min(HEAVY_V2.thrust.lunge, Math.max(0, d - R - pr));
     let travel = 0;
     let at = { ...this.pos };
     while (travel < limit - 1e-9) {
@@ -1930,7 +2176,7 @@ export class HeavyActor implements EnemyActor {
       at = { x: next.x, y: g.y, z: next.z };
       travel += s;
     }
-    return d <= travel + HEAVY.thrust.reach + HEAVY.thrust.halfWidth + pr;
+    return d <= travel + HEAVY_V2.thrust.depths[HEAVY_V2.thrust.depths.length - 1] + pr; // the full extension's far end (radius included)
   }
 
   /**
@@ -1944,8 +2190,8 @@ export class HeavyActor implements EnemyActor {
     this.lungeTime -= h;
     if (this.lungeTime <= 1e-9) this.lungeTime = 0;
     const f = forwardFromYaw(this.attackYaw);
-    const speed = HEAVY.thrust.lunge / HEAVY.thrust.active;
-    const want = Math.max(0, Math.min(speed * h, HEAVY.thrust.lunge - this.lunged));
+    const speed = HEAVY_V2.thrust.lunge / HEAVY.thrust.active;
+    const want = Math.max(0, Math.min(speed * h, HEAVY_V2.thrust.lunge - this.lunged));
     const start = { ...this.pos };
     const n = Math.max(1, Math.ceil(want / HEAVY_AI.lungeSubstep - 1e-9));
     const s = want / n;
@@ -1974,7 +2220,7 @@ export class HeavyActor implements EnemyActor {
         break;
       }
     }
-    if (this.lunged >= HEAVY.thrust.lunge - 1e-6) this.lungeTime = 0;
+    if (this.lunged >= HEAVY_V2.thrust.lunge - 1e-6) this.lungeTime = 0;
     this.lungeVel = { x: (this.pos.x - start.x) / dt, z: (this.pos.z - start.z) / dt };
     this.thrustStrike(ctx, start);
   }
@@ -1985,7 +2231,9 @@ export class HeavyActor implements EnemyActor {
     const f = forwardFromYaw(this.attackYaw);
     const from = { x: start.x, y: start.y + CHEST, z: start.z };
     const c = this.chest();
-    const tip = { x: c.x + f.x * HEAVY.thrust.reach, y: c.y, z: c.z + f.z * HEAVY.thrust.reach };
+    // HEAVY v2: the blade's reach grows with the extension (the renderer's per-tick depths, the capsule radius inside them)
+    const reach = thrustDepthAt(this.thrustP()) - HEAVY.thrust.halfWidth;
+    const tip = { x: c.x + f.x * reach, y: c.y, z: c.z + f.z * reach };
     for (const t of targetsInCapsule(ctx, from, tip, HEAVY.thrust.halfWidth, hostileTo(this.faction), { origin: c })) {
       if (!this.hitOnce.first(t.id)) continue;
       deliverHit(ctx, t, makeHit(this, t, { kind: 'enemySlash', heavy: true, damage: a.damage, knockback: a.knockback }));
@@ -2048,7 +2296,30 @@ export class HeavyActor implements EnemyActor {
     const a = this.attack!;
     const hostile = hostileTo(this.faction);
     let targets: Actor[] = [];
-    if (a.id === 'sweep' || a.id === 'shove') {
+    if (a.id === 'sweep') {
+      // HEAVY v2: PROGRESSIVE — only the sector the tip crossed since the last tick (± the blade's width), each slice at
+      // the tip's reach for its bearing; one direction, −81° → +80° (the swipe event's sweep sense, comboIndex 0)
+      const w = this.wedgeFor('sweep');
+      if (first) ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, 0), radius: HEAVY_V2.sweep.reaches[4], arc: (160 * Math.PI) / 180, comboIndex: 0, air: false });
+      // tick k at p = k / 8.4 (the renderer's poses); the last active tick carries the blade to its end (+80°, p = 1)
+      const pNow = this.actionT + ctx.dt >= a.active - 1e-9 ? 1 : clamp(this.actionT / a.active, 0, 1);
+      const from = this.sweepPrevDeg ?? HEAVY_V2.sweep.startDeg;
+      const to = sweepBearingAt(pNow);
+      this.sweepPrevDeg = to;
+      const lo = Math.min(from, to) - HEAVY_V2.sweep.widthDeg;
+      const hi = Math.max(from, to) + HEAVY_V2.sweep.widthDeg;
+      const c = { x: this.pos.x, y: this.pos.y + WAIST, z: this.pos.z };
+      const n = Math.max(1, Math.ceil((hi - lo) / 4));
+      const seen = new Set<Actor>();
+      for (let i = 0; i < n; i++) {
+        const a0 = lo + ((hi - lo) * i) / n;
+        const a1 = lo + ((hi - lo) * (i + 1)) / n;
+        const mid = (a0 + a1) / 2;
+        const wedge: Wedge = { ...facingWedge(c, this.attackYaw + (mid * Math.PI) / 180, sweepReachAt(clamp(mid, HEAVY_V2.sweep.bearings[0], 80)), a1 - a0, 0), yMin: c.y - HEAVY_V2.sweep.halfHeight, yMax: c.y + HEAVY_V2.sweep.halfHeight };
+        for (const t of targetsInWedge(ctx, wedge, hostile)) seen.add(t);
+      }
+      targets = [...seen];
+    } else if (a.id === 'shove') {
       const w = this.wedgeFor(a.id);
       // (the pommel is no blade: no sword-swipe arc event for it)
       if (first && a.id !== 'shove') ctx.events.emit('swipe', { ownerId: this.id, pos: { ...w.center }, dir: { ...w.dir }, planeNormal: swipePlaneNormal(w.dir, a.id === 'sweep' ? 0 : 30), radius: w.radius, arc: w.arc, comboIndex: 0, air: false });
@@ -2061,6 +2332,12 @@ export class HeavyActor implements EnemyActor {
       targets = targetsInCapsule(ctx, l.a, l.b, a.id === 'cleave' ? Math.max(l.radius, 0.9) : l.radius, hostile, { origin: this.chest() }).filter(
         (t) => a.id !== 'cleave' || this.withinLine(t, l),
       );
+      if (a.id === 'cleave') {
+        // HEAVY v2: the falling blade's height band this tick — from its height + `above` down to the ground
+        const pNow = clamp(this.actionT / a.active, 0, 1);
+        const top = this.pos.y + lerpTable(HEAVY_V2.cleave.p, HEAVY_V2.cleave.bladeY, pNow) + HEAVY_V2.cleave.above;
+        targets = targets.filter((t) => t.bounds().min.y <= top);
+      }
     }
     for (const t of targets) {
       if (!this.hitOnce.first(t.id)) continue;
@@ -2081,7 +2358,7 @@ export class HeavyActor implements EnemyActor {
     const s = clamp(((cx - l.a.x) * dx + (cz - l.a.z) * dz) / len2, 0, 1);
     const px = l.a.x + dx * s;
     const pz = l.a.z + dz * s;
-    return Math.hypot(cx - px, cz - pz) <= HEAVY.cleave.halfWidth + half;
+    return Math.hypot(cx - px, cz - pz) <= HEAVY_V2.cleave.halfWidth + half;
   }
 
   // ---------------------------------------------------------------- body
@@ -2142,7 +2419,11 @@ export class HeavyActor implements EnemyActor {
     // HEAVY-GUARD: no turning in his recovery either (a step past him ends behind him for the whole recovery), and a
     // slower neutral turn (HEAVY_GUARD.turnRate): outrunning his turn is a way to his back
     if (!this.dead && this.action !== 'stagger' && this.action !== 'active' && this.action !== 'recover') {
-      const rate = this.action === 'windup' ? (this.attack?.id === 'cleave' ? HEAVY.cleaveTurnRate : HEAVY.turnRateWindup) : HEAVY_GUARD.turnRate;
+      let rate: number = this.action === 'windup' ? (this.attack?.id === 'cleave' ? HEAVY.cleaveTurnRate : HEAVY.turnRateWindup) : HEAVY_V2.turnRate;
+      if (this.action === 'none' && this.fw?.kind === 'pivot') rate = HEAVY_V2.pivot.turnRate;
+      // HEAVY v2 THE GUARD: a ROLL breaks his read — while the player rolls (and rollLag s after) he turns no faster
+      // than in a wind-up
+      if (this.action === 'none' && this.readBroken(ctx)) rate = Math.min(rate, HEAVY_V2.rollTurnRate);
       const d = angleDiff(this.yaw, this.wantYaw);
       this.yaw = wrapAngle(this.yaw + clamp(d, -rate * dt, rate * dt));
     }
@@ -2243,7 +2524,7 @@ export class HeavyActor implements EnemyActor {
       ninjaClass: 'heavy',
       pos: { ...this.pos },
       vel:
-        (this.action === 'active' && this.attack?.id === 'thrust') || (this.action === 'windup' && this.attack?.id === 'shove')
+        (this.action === 'active' && this.attack?.id === 'thrust') || (this.action === 'windup' && (this.attack?.id === 'shove' || this.attack?.id === 'sweep' || this.attack?.id === 'cleave'))
           ? { x: this.lungeVel.x, y: this.vel.y, z: this.lungeVel.z }
           : { ...this.vel },
       yaw: this.yaw,
@@ -2269,6 +2550,8 @@ export class HeavyActor implements EnemyActor {
       telegraphCommitted: !this.dead && this.action === 'windup',
       // HEAVY-GUARD (contract #241): his front's level, its half-angle, a broken guard
       guard: this.guardLevel(),
+      // HEAVY v2 footwork (CharacterView.footwork 'pivot' | 'stepIn', footworkT 0 → 1)
+      ...(this.fw ? { footwork: this.fw.kind, footworkT: clamp(this.fw.t / this.fw.dur, 0, 1) } : null),
       guardArcDeg: HEAVY_GUARD.arcDeg,
       guardBroken: this.guardBroken(),
       // H-FINISH (CharacterView.finishable / wounded: contract additions pending, typed through a cast until they land)
