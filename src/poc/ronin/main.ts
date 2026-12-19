@@ -18,6 +18,7 @@ import { createNinja, squadFor } from '../../mechanics/enemies';
 import { createPhantom, teleportLockHolder } from '../../mechanics/phantom';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { createHollowRonin, isHollowRonin, type HollowRonin } from '../../mechanics/ronin';
+import { RONIN_HP } from '../../mechanics/ronin/ronin';
 import { graveyard, GROUP, roninSpawns } from '../../mechanics/ronin/testkit';
 import { buildHudView, byClass, spawnEnemies } from '../../mechanics/shared/enemy';
 import { RONIN } from '../../mechanics/shared/tuning';
@@ -246,7 +247,7 @@ function drawDebugText(ctx: CanvasRenderingContext2D): void {
   const d = ronin.debug();
   const holder = teleportLockHolder(squadFor(sim.physics, GROUP));
   const lines = [
-    `RONIN ${ronin.alive() ? d.state : 'DEAD'} ${d.stateT.toFixed(2)} s · ${d.exposed ? `EXPOSED ${d.exposedT > 0 ? d.exposedT.toFixed(2) + ' s' : '(recovery)'}` : d.poised ? 'POISED' : '—'} · hp ${ronin.hp().toFixed(0)}/${RONIN.hp} · poise ${d.poise.toFixed(0)}/${RONIN.poise} · phase ${d.phase} · evades ${d.evades}${d.lostPlayer ? ' · LOST YOU (phased)' : ''}`,
+    `RONIN ${ronin.alive() ? d.state : 'DEAD'} ${d.stateT.toFixed(2)} s · ${d.exposed ? `EXPOSED ${d.exposedT > 0 ? d.exposedT.toFixed(2) + ' s' : '(recovery)'}` : d.poised ? 'POISED' : '—'} · hp ${ronin.hp().toFixed(0)}/${RONIN_HP} · poise ${d.poise.toFixed(0)}/${RONIN.poise} · phase ${d.phase} · evades ${d.evades}${d.lostPlayer ? ' · LOST YOU (phased)' : ''}`,
     `squad teleport lock: ${holder === null ? 'free' : holder === ronin.id ? 'RONIN' : `phantom ${holder}`}`,
     `player ${player.motor.mode} hp ${player.hp()}${slowMo ? ' · SLOW × 0.2' : ''}`,
   ];
