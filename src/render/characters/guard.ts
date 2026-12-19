@@ -107,6 +107,7 @@ export class Guard {
   private flight?: Footwork;
   private flightT = 0;
   broken = 0;
+  private rage = 0;
   private heading = 0;
   private pursuit = 0;
   private rushFoot = 0;
@@ -166,7 +167,8 @@ export class Guard {
     // A cast can start straight from the two-handed salute. Keep both
     // wrists attached as the sword vanishes and as it returns on landing.
     const fire = v.anim === 'levitate' && v.telegraph === 'fire';
-    if (entering && ((fire && this.valid) || (v.anim === 'recover' && this.prior === 'levitate'))) {
+    const landing = (v.anim === 'recover' || v.anim === 'fall') && (this.prior === 'levitate' || this.prior === 'cast');
+    if (entering && ((fire && this.valid) || landing)) {
       this.fireEntry = fire;
       this.fireTime = 0;
       this.fireRight.copy(this.lastWrist);
@@ -256,6 +258,10 @@ export class Guard {
       // support rather than standing the master up into Hit_Knockback.
       const recoil = v.anim === 'stagger' ? 1 - smoothstep(0.71, 1, v.animProgress) : 0;
       this.broken = damp(this.broken, recoil, 12, dt);
+      // Lean over the fixed guard, not the strike. Never steer the hands,
+      // feet or a combat tell with the rage timer.
+      const fierce = master && v.height > 2 && (v.enragedT ?? 0) > 0 && guarding && !move && !recoil;
+      this.rage = fierce ? damp(this.rage, 1, 14, dt) : 0;
       this.dip = damp(this.dip, move === 'dashTell' ? 1 : 0, 14, dt);
       this.intent = damp(this.intent, v.feint ? 1 : 0, 20, dt);
       this.gaze = damp(this.gaze, clamp(angleDiff(v.yaw, v.lookYaw ?? v.yaw), -0.9, 0.9), 25, dt);
@@ -696,7 +702,9 @@ export class Guard {
     // Incline slightly over the lower pommel without lowering his pelvis.
     const bow = this.agile ? (this.salute * (scale - 0.975)) / 3 : 0;
     const pitch =
-      ready * (0.137 + 0.17 * this.reach + 0.113 * this.intent + 0.22 * this.dip + 0.32 * this.launch) + bow;
+      ready *
+        (0.137 + 0.17 * this.reach + 0.113 * this.intent + 0.22 * this.dip + 0.32 * this.launch + 0.19 * this.rage) +
+      bow;
     nodes.spine_01.rotateX(
       0.05 * this.forward + this.lean + (this.agile ? 0.033 : 0.019) * this.breath + pitch + 0.52 * this.broken,
     );

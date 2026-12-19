@@ -328,6 +328,7 @@ export class Disciplines {
     const king = v.boss === 'banditKing',
       empress = v.boss === 'dragonEmpress';
     const preparing = a === 'windup' && v.telegraph === 'rush';
+    if (a === 'fall' || a === 'stagger') this.fireRecovery = this.descending = false;
     // Lost blade span in IK units: lower the planted grip by this amount.
     const size = masterScale(v);
     const shorter = masterBlade * (1 - 1 / size);
@@ -490,18 +491,32 @@ export class Disciplines {
         this.hold(handR, sword, 0.645 + 0.075 * take, -0.717, -0.418 * take, 0.74 - 0.1 * take, 0.56 * take, grip);
       }
     } else if (a === 'levitate' || a === 'cast') {
-      // Master height is animated by mechanics, not motor velocity (vy
-      // stays zero). Only the rising levitate carries the fire tell.
+      // New casts publish a phase clock, independent of velocity, bolt
+      // count and even whether a slow display saw the start of the move.
+      const phase = v.boss === 'shogun' ? v.castPhase : undefined;
+      const t = v.castT ?? 0;
       if (rig.guard) {
-        this.descending = a === 'cast' || (a === 'levitate' && this.descending && v.telegraph !== 'fire');
+        this.descending = phase ? phase === 'land' : a === 'cast' || (this.descending && v.telegraph !== 'fire');
         this.fireRecovery = this.descending;
       }
-      const lowering = this.descending && a === 'levitate';
-      const lift = lowering ? 1 - smoothstep(0, 1, p) : a === 'levitate' ? smoothstep(0, 0.68, p) : 1;
-      // The master's progress counts bolts (thirds), not elapsed time.
-      const cast = rig.guard ? v.animTime / 0.39 : p;
-      const release = lowering ? lift : a === 'cast' ? smoothstep(0, 0.41, cast) : 0;
-      const recoil = lowering ? lift : a === 'cast' ? smoothstep(0.52, 1, cast) : 0;
+      const lowering = phase ? phase === 'land' : this.descending && a === 'levitate';
+      let lift = 1;
+      if (lowering) lift -= smoothstep(0, 1, phase ? t : p);
+      else if (phase === 'rise') lift = smoothstep(0, 1, t);
+      else if (!phase && a === 'levitate') lift = smoothstep(0, 0.68, p);
+      const cast = phase ? t : rig.guard ? v.animTime / 0.39 : p;
+      const releasing = phase ? phase === 'release' : a === 'cast';
+      const release = lowering ? lift : releasing ? smoothstep(0, 0.41, cast) : 0;
+      const recoil = lowering ? lift : releasing ? smoothstep(0.52, 1, cast) : 0;
+      // Gather open palms for bolts. For a line, draw the blade down
+      // the centre plane and hold it there through the floor warning.
+      // For the fan, cross centre on the very first release tick.
+      const fan = v.castPattern === 'fan';
+      const armed = phase && (fan || v.castPattern === 'line');
+      const draw = !armed || phase === 'rise' ? 0 : phase === 'charge' ? smoothstep(0, 0.58, t) : lowering ? lift : 1;
+      const sweep =
+        phase === 'charge' ? 0.5 * smoothstep(0.82, 1, t) : releasing ? 0.5 + 0.5 * smoothstep(0, 0.77, t) : 1;
+      const cut = phase === 'charge' ? smoothstep(0.83, 1, t) : 1;
       const flare = lowering ? 0 : Math.sin(Math.PI * lift);
       // The back leg falls away from the leading knee. Sleeves describe a
       // wide circle, gather at eye level, then strike through the centre.
@@ -514,6 +529,16 @@ export class Disciplines {
             0.23 + 0.223 * lift + 0.401 * release - (rig.guard ? 0.121 : 0.193) * recoil,
           )
           .multiplyScalar(k);
+        if (draw) {
+          if (fan) {
+            if (s < 0) this.dir.set(-0.7 + 1.02 * sweep, 1.25, 0.39 + 0.31 * Math.sin(Math.PI * sweep));
+            else this.dir.set(0.57, 1.17 + 0.31 * sweep, 0.41 - 0.69 * sweep);
+          } else {
+            this.dir.set(s * 0.065, 1.87 - 0.94 * cut, 0.41 + 0.22 * cut);
+            if (s > 0) this.dir.y -= 0.094;
+          }
+          this.point.lerp(this.dir.multiplyScalar(k), draw);
+        }
         contacts.solve(hand, this.point, false, this.pole.set(s, -1, -0.43));
         const ankle = (s < 0 ? footR : footL).parent!;
         this.point
@@ -527,7 +552,19 @@ export class Disciplines {
           this.rotation.setFromAxisAngle(this.dir.set(1, 0, 0), 2.04 + 0.76 * lift),
         );
       }
-      sword.matrixWorld.makeScale(0, 0, 0);
+      if (draw) {
+        const angle = fan ? (sweep - 0.5) * 2.61 : 1.27 - 2.12 * cut;
+        const side = Math.sin(angle);
+        this.hold(
+          handR,
+          sword,
+          k * masterGripScale * draw,
+          fan ? side : 0,
+          fan ? 0.006 : side,
+          Math.cos(angle),
+          fan ? 1.57 : 0,
+        );
+      } else sword.matrixWorld.makeScale(0, 0, 0);
     } else if (v.boss === 'hollowRonin' && a !== 'dead' && a !== 'stagger') {
       // Portal *tell* (not vanish) winds the blade towards the target.
       // The swipe fires on attack tick zero, already in recovery time.

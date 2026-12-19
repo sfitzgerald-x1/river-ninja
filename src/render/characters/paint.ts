@@ -65,6 +65,7 @@ export function washes(map: T.Texture) {
     tension: { value: 0 },
     fury: { value: 0 },
     phantom: { value: 0 },
+    echo: { value: 0 },
     spectral: { value: 0 },
     updraft: { value: new T.Vector2() },
     presence: { value: 1 },
@@ -111,7 +112,7 @@ export const peel = `
 export const common = `
   #include <fog_pars_fragment>
   uniform sampler2D brush;
-  uniform float impact,fade,charge,presence,phantom,spectral,ghost;
+  uniform float impact,fade,charge,presence,phantom,spectral,ghost,echo;
   #ifndef SILK
     varying float grazing;
   #endif
@@ -431,9 +432,12 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
             col=mix(carbon,col,.28+.63*bloom);
             col+=vec3(.084,.082,.079)*bloom*(.24+.76*v)*(1.-pool);
           }
-          if(k==1.) col*=mix(vec3(1.),vec3(.55,.32,.6),phantom);
+          if(k==1.) {
+            col*=mix(vec3(1.),vec3(.55,.32,.6),phantom);
+            if(echo>0.) col=mix(vec3(.09,.072,.076),vec3(.79,.68,.45),v*.8+.18*fibre)*(1.-.71*pool);
+          }
           if(k==3.) col=vec3(.024,.017,.024)+grain*.014;
-          if(k==4.) col=paper;
+          if(k==4.) col=mix(paper,vec3(1.,.83,.44),echo);
           if(k==9.) col=mix(carbon,vec3(.98,.68,.23)+.09*grain,tension*(1.-smoothstep(.21,.46,rest.z)));
           if(k==5. || k==6.) col=mix(col,vec3(1.,.94,.61),charge);
           if(k==7.) col=vec3(.13,.0,.0)+vec3(.64,.034,.015)*exp(-abs(st.y-.48)*10.);

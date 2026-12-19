@@ -22,6 +22,8 @@ import { EventBus } from '../../core/events';
 import { rightFromYaw } from '../../core/math';
 import { InkCharacterRenderer } from './index';
 import { Rig } from './pose';
+import { masterBlade } from './disciplines';
+import { masterPointZ } from './dimensions';
 import { model, joints, shellInk, shellGold, type Joint } from './model';
 import { Scarf } from './scarf';
 import { Pelt } from './pelt';
@@ -552,6 +554,76 @@ describe('3D character renderer', () => {
     base.dispose();
     regalia.dispose();
   });
+  it('drives line and fan gestures from castT even on a first-frame release, without extending the katana', () => {
+    const v: CharacterView = {
+      ...hero(),
+      kind: 'shogun',
+      boss: 'shogun',
+      height: 2.5,
+      anim: 'levitate',
+      grounded: false,
+    };
+    const sample = (
+      castPattern: CharacterView['castPattern'],
+      castPhase: CharacterView['castPhase'],
+      castT: number,
+    ) => {
+      const rig = new Rig(library, 'shogun', 'shogun');
+      rig.pose({ ...v, castPattern, castPhase, castT }, FIXED_DT);
+      const steel = new T.Vector3().setFromMatrixColumn(rig.parts.sword.matrixWorld, 2).multiplyScalar(masterPointZ);
+      expect(steel.length()).toBeCloseTo(castPattern === 'bolts' ? 0 : 0.975 * masterBlade, 5);
+      rig.dispose();
+      return steel;
+    };
+    expect(sample('line', 'charge', 0.75).y).toBeGreaterThan(0.9);
+    const down = sample('line', 'release', 0);
+    expect(down.y).toBeLessThan(-0.7);
+    expect(down.x).toBeCloseTo(0);
+    expect(sample('line', 'release', 0.99).distanceTo(down)).toBeLessThan(0.001);
+    expect(sample('fan', 'charge', 0.75).x).toBeLessThan(-0.9);
+    expect(sample('fan', 'release', 0).z).toBeGreaterThan(1);
+    expect(sample('fan', 'release', 0.85).x).toBeGreaterThan(0.9);
+    sample('bolts', 'release', 0.5);
+  });
+  it('distinguishes the two summoned echoes and clears a cut tell on the first vanish frame', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const v: CharacterView = {
+      ...hero(),
+      kind: 'ninja',
+      ninjaClass: 'phantom',
+      anim: 'windup',
+      telegraph: 'slash',
+      summonedBy: 0,
+    };
+    const sync = () => renderer.sync([v, { ...v, id: 2 }, { ...v, id: 3, summonedBy: undefined }], FIXED_DT, 0);
+    sync();
+    const roots = scene.children.filter((o) => o.name === 'ninja');
+    const coat = (i: number) => (roots[i].children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms;
+    expect(roots.map((_, i) => coat(i).echo.value)).toEqual([1, 1, 0]);
+    for (let i = 0; i < 30; i++) {
+      v.animProgress = i / 30;
+      sync();
+      expect(coat(0).charge.value).toBeGreaterThan(0.5);
+      expect(coat(2).charge.value).toBe(0);
+    }
+    v.anim = 'portal';
+    v.telegraph = undefined;
+    for (let i = 0; i <= 21; i++) {
+      v.presence = 1 - i / 21;
+      sync();
+      expect(coat(0).charge.value).toBe(0);
+      expect(coat(0).presence.value).toBe(v.presence);
+      expect(roots[0].visible).toBe(i !== 21);
+    }
+    v.summonedBy = undefined;
+    v.presence = 1;
+    sync();
+    expect(coat(0).echo.value).toBe(0);
+    renderer.dispose();
+  });
   it('isolates the temple mask, aura and cloth from the valley boss through vanish and actor reuse', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();
@@ -568,6 +640,20 @@ describe('3D character renderer', () => {
     expect(legacy.geometry).not.toBe(temple.geometry);
     const { omen, charge, presence } = temple.material.uniforms;
     expect(omen.value.y).toBeGreaterThan(0);
+    renderer.sync([{ ...master, anim: 'rush' }, valley], FIXED_DT, 0.1);
+    expect(omen.value.z).toBe(0);
+    renderer.sync([{ ...master, enragedT: 8 }, valley], FIXED_DT, 0.2);
+    expect(omen.value.z).toBe(1);
+    renderer.sync([{ ...master, anim: 'stagger', exposed: true }, valley], FIXED_DT, 0.3);
+    expect(omen.value.z).toBe(0);
+    renderer.sync(
+      [{ ...master, anim: 'levitate', castPattern: 'fan', castPhase: 'release', castT: 0 }, valley],
+      FIXED_DT,
+      0.4,
+    );
+    expect(charge.value).toBe(1);
+    renderer.sync([{ ...master, anim: 'fall', grounded: false }, valley], FIXED_DT, 0.5);
+    expect(charge.value).toBe(0);
     master.anim = 'levitate';
     master.telegraph = 'fire';
     master.charge = 1;

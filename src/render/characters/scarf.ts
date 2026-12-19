@@ -151,6 +151,12 @@ export class Scarf {
           float pool=smoothstep(.29,.78,1.-wet+.22*v+.11*sin(st.x*21.));
           vermilion=mix(vermilion,vec3(.238,.012,.026),pool*.82);
           vec3 silk=mix(ink,vermilion,red);
+          if(echo>0.) {
+            // A broken line of old gold feathers out along a black trail.
+            float drift=smoothstep(.18,.95,st.x);
+            if(grain+.58*wet<drift*(.39+.26*abs(st.y))) discard;
+            silk+=vec3(.64,.53,.31)*smoothstep(.39,.81,edge)*smoothstep(.13,.49,wet);
+          }
           silk=mix(silk,vec3(.17,.36,.51)+vec3(.54,.71,.82)*fold,spectral);
           finishInk(silk+.082*step(.87,st.y)+.088*(tooth-.5));
           #endif
