@@ -145,10 +145,12 @@ const nearestOn = (a: [number, number, number], b: [number, number, number], x: 
 };
 
 // ------------------------------------------------------------------------------------------------ sites
-let sitesMemo: Site[] | null = null;
+// (memoised PER LAYOUT: a journey built after today's level in the same process must not reuse today's keep-outs —
+// World Art's find: six extra 'slot-wall' rocks)
+let sitesMemo: { ly: AscentLayout; sites: Site[] } | null = null;
 /** Keep-out shapes for the landform hook: every flat, every path corridor, the crossings, the vine foot. */
 export function ascentSites(): Site[] {
-  if (sitesMemo) return sitesMemo;
+  if (sitesMemo && sitesMemo.ly === LY) return sitesMemo.sites;
   const out: Site[] = [];
   for (const s of LY.stops) for (const r of [...(s.pad ? [s.pad] : []), ...(s.annex ?? [])]) out.push({ kind: 'pad', name: s.id, rect: rectXZ(r.x0, r.z0, r.x1, r.z1), margin: 2 });
   for (const p of LY.paths) out.push({ kind: 'route', name: p.id, line: p.points.map(([x, , z]) => [x, z]), margin: p.width / 2 + 3 });
@@ -156,7 +158,8 @@ export function ascentSites(): Site[] {
   const P = LY.pond;
   out.push({ kind: 'crossing', name: 'mirror pond', rect: rectXZ(P.centre[0] - P.rx, P.centre[1] - P.rz, P.centre[0] + P.rx, P.centre[1] + P.rz), margin: 2 });
   out.push({ kind: 'vine', name: 'temple cliff vine', rect: rectXZ(30, 216, 38, 226), margin: 2 });
-  return (sitesMemo = out);
+  sitesMemo = { ly: LY, sites: out };
+  return out;
 }
 
 // ------------------------------------------------------------------------------------------------ pieces
@@ -646,12 +649,12 @@ function ROAD_AT(s: number, off = 0): { x: number; z: number; yaw: number } {
 }
 
 /** Distance (m, x/z) from the grove road's centre line (the spawn → reveal road and the toll road). */
-let ROAD_GRID: { cells: Map<number, number[]>; segs: [number, number, number, number][] } | null = null;
+let ROAD_GRID: { ly: AscentLayout; cells: Map<number, number[]>; segs: [number, number, number, number][] } | null = null;
 /** (exact within ROAD_GRID_M; farther: some value ≥ it — every caller tests well inside: the verge's 2.4 m, the
  *  canes' height cap's 12 m) */
 const ROAD_GRID_M = 16;
 function roadDistXZ(x: number, z: number): number {
-  if (!ROAD_GRID) {
+  if (!ROAD_GRID || ROAD_GRID.ly !== LY) {
     const cells = new Map<number, number[]>();
     const segs: [number, number, number, number][] = [];
     for (const id of ['grove', 'toll-road']) {
@@ -669,7 +672,7 @@ function roadDistXZ(x: number, z: number): number {
           }
       }
     }
-    ROAD_GRID = { cells, segs };
+    ROAD_GRID = { ly: LY, cells, segs };
   }
   const l = ROAD_GRID.cells.get(Math.floor(x / 4) * 100003 + Math.floor(z / 4));
   if (!l) return ROAD_GRID_M;
