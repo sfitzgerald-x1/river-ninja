@@ -35,8 +35,8 @@ import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, BANDIT_KING, COMBAT, MOVE, REWARD } from '../shared/tuning';
-import { BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
-import { GroundPlanner } from './groundPath';
+import { BANDIT_AI, BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
+import { GroundPlanner, PENDING } from './groundPath';
 import { addActor, searchSpot, admitId, clearContact, duplicateFound, eligibleOwner, GONE_BOX, KING_OF_SQUAD, purgeClaims, purgeEchoesOf, purgeStale, releaseId, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
 
 const K = BANDIT_KING;
@@ -59,6 +59,10 @@ export const KING_AI = {
   heightRulesWithin: 12, // m: OPEN CAMP — beyond this (horizontal) a target outside his courtyard is walked to whatever its height
   chargeReachExtra: 4, // m: OPEN CAMP — he charges a target at most charge.maxDistance + this away
   throwRangeMax: 30, // m: OPEN CAMP — the cleaver at a target at most this far (it flies 40 m)
+  reachQueryWithin: 40, // m: OPEN CAMP ruling 4 — the reach check's route query is only made this close (beyond: keep closing)
+  unreachableAfter: 1.0, // s of failed reach checks before he counts the player unreachable (hysteresis)
+  warmRadius: 80, // m round his post the ground planner's grids are sampled while he waits (no hitch at his first chase)
+  warmBudget: 60, // cells a step (≈ 1.4 ms at the measured 23 µs a cell on the real ascent)
   waterStop: 0.15, // m: OPEN CAMP — water at least this deep ahead ends a charge / a step-in (no stun: his recovery)
   wadeFrom: 0.2, // m: OPEN CAMP — he walks at pursuit.wadeMul in water at least this deep (deeper than wadeDepth: refused)
   // perception
@@ -273,6 +277,13 @@ export class BanditKing implements BossActor {
   /** The search round the last known position (a lost player): the current spot and when to pick another. */
   private searchGoal: Vec3 | null = null;
   private searchUntil = -Infinity;
+  /** OPEN CAMP ruling 4: no walkable route reaches the player and he is beyond the leap (after a second of failed
+   *  checks; a success clears it at once). */
+  private unreachable = false;
+  private unreachableSince: number | null = null;
+  private reachCheckAt = -Infinity;
+  private holdSpot: Vec3 | null = null;
+  private holdSpotUntil = -Infinity;
   private targetId: number | null = null;
 
   // the attack in progress
@@ -507,6 +518,15 @@ export class BanditKing implements BossActor {
     // CHIP FROM COVER (K8a.4): once armed — and while a chip-timeout reset is latched (K8a.5) — thrown projectiles are cut
     // out of the air (shared delivery emits `deflect`)
     if (fromPlayer && isThrownHit(hit) && ((this.engaged && this.deflectArmed) || this.resetLatched)) return { applied: false, damage: 0, killed: false };
+    // OPEN CAMP ruling 4: from where he cannot go, the player's thrown weapons and Fire (shuriken, bolt, burst, burn) do
+    // nothing to him — from the first hit (shared delivery shows the `deflect`)
+    if (fromPlayer && this.unreachable && K.unreachable.rangedImmune && (isThrownHit(hit) || isBurnTick(hit) || hit.kind === 'fire')) return { applied: false, damage: 0, killed: false };
+    // OPEN CAMP — CUT WHILE PURSUING (the lead's ruling: a kiter who opens a gap and throws must not chip the first boss
+    // to death without ever fighting him): while he pursues — the player outside his camp target and beyond
+    // pursuit.runBeyond — a thrown weapon from his FRONT half (a shuriken, the Fire bolt's direct hit) is cut (`deflect`);
+    // never in his openings, never from behind, never inside runBeyond or in his camp. A Fire burst's splash still lands
+    // at his guarded multiplier (its burst is at his feet, not in his hands)
+    if (fromPlayer && p && this.cutsWhilePursuing(p, hit)) return { applied: false, damage: 0, killed: false };
     // anything else that reaches him (a blade: the player came to him) ends the latch: the fight starts
     // (K8b.3: a REAL melee blow — not a thrown hit, not a burn tick of the player's fire, whose damage still applies)
     if (fromPlayer && this.resetLatched && !isThrownHit(hit) && !isBurnTick(hit)) this.resetLatched = false;
@@ -531,7 +551,10 @@ export class BanditKing implements BossActor {
     const raw = asFinisher ? COMBAT.swipes[2].damage : hit.damage;
     // GUARDED: outside his openings (recoveries, the wall stun, a stagger, a throw's release) a blow only half lands —
     // reading his tells and punishing the openings is the fast way; mashing into him is the slow one
-    const big = poiseOf(hit) >= K.armourBreakPoise || hit.kind === 'drop';
+    // (a Fire burst's SPLASH while he pursues beyond runBeyond lands at the guarded multiplier: its poise would make it
+    // a guard-breaking blow, and a level-3 burst at his feet — 36 — would out-chip the volley the cut refuses him)
+    const pursuedSplash = fromPlayer && !!p && (hit as MechanicsHitInfo).splash === true && this.pursuingBeyond(p);
+    const big = (poiseOf(hit) >= K.armourBreakPoise || hit.kind === 'drop') && !pursuedSplash;
     const openMul = this.state === 'stun' ? this.stunMul : this.isOpen() || big || dmgMul > 1 ? 1 : armourMul(hit, K.guardedTakenMul);
     const r = this.health.damage(raw * armourMul(hit, K.damageTakenMul) * openMul * dmgMul);
     this.syncBeads();
@@ -641,6 +664,8 @@ export class BanditKing implements BossActor {
     this.lastKnown = null;
     this.lostAt = null;
     this.searchGoal = null;
+    this.clearReach();
+    this.holdSpot = null;
     this.clearChip();
     this.seekUntil = -Infinity;
     this.targetId = null;
@@ -748,7 +773,7 @@ export class BanditKing implements BossActor {
         this.disengage(ctx);
       } else if (KING_TEST.legacyCamp && !this.isPhased(p) && !boxContains(this.courtyard, p.pos) && distXZ(p.pos, this.post) > K.leash) {
         this.disengage(ctx);
-      } else if (this.deflectArmed) {
+      } else if (KING_TEST.legacyCamp && this.deflectArmed) {
         // the chip rule: a perceived, reachable player ends it; unreachableReset of it → he resets the encounter
         if (this.perceived && this.reachable(p.pos)) this.clearChip();
         else if (this.pressureSince !== null && ctx.time - this.pressureSince >= KING_AI.unreachableReset) {
@@ -759,6 +784,8 @@ export class BanditKing implements BossActor {
       }
     }
     if (this.resetLatched) this.updateLatch(ctx);
+    if (this.engaged && !KING_TEST.legacyCamp && p && p.alive()) this.updateReach(ctx, p);
+    else this.clearReach();
     for (const ph of this.phaseEvents) ctx.events.emit('bossPhase', { enemyId: this.id, fortId: this.fortId, phase: ph, boss: this.boss });
     this.phaseEvents = [];
     if (this.engaged && this.waveQueue.length > 0 && ctx.time >= this.nextWaveAt) this.spawnWave(ctx);
@@ -768,6 +795,9 @@ export class BanditKing implements BossActor {
       this.poiseIdle += dt;
       if (this.poiseIdle >= KING_AI.poiseRegenDelay) this.poise = Math.min(K.poise, this.poise + KING_AI.poiseRegen * dt);
     }
+    // OPEN CAMP: while he waits at his post the ground planner's grids (his body's and his henchmen's) round his camp are
+    // sampled a little each step, so his first chase never pays for them in one frame
+    if (this.state === 'dormant' && !KING_TEST.legacyCamp) this.warmGrids(ctx);
     let kinematic = false;
     switch (this.state) {
       case 'dormant':
@@ -838,6 +868,7 @@ export class BanditKing implements BossActor {
     this.lostFlurryDone = false;
     this.seekUntil = ctx.time + KING_AI.hitSeek;
     if (this.state === 'hold') this.setState('approach', 0);
+    if (!KING_TEST.legacyCamp) return; // the open camp: no chip rule (ruling 4 replaces it)
     if (this.perceived && this.reachable(p.pos)) return;
     this.chipTimes = this.chipTimes.filter((t) => ctx.time - t <= KING_AI.chipWindow);
     this.chipTimes.push(ctx.time);
@@ -954,7 +985,9 @@ export class BanditKing implements BossActor {
       // a far goal: by the ground planner's route (round the river, a ridge, his camp's wall); near, or no route in the
       // budget: the straight line (his camp's wall rounded by its open entrances)
       const wp = distXZ(this.pos, goal) > 6 ? this.planWaypoint(ctx, goal) : null;
-      return wp ? this.walkOpen(ctx, wp, 0.5, speed) : this.walkOpen(ctx, this.campWaypoint(ctx, this.pos, goal), arrive, speed);
+      if (wp) return this.walkOpen(ctx, wp, 0.5, speed);
+      const cw = this.campWaypoint(ctx, this.pos, goal);
+      return this.walkOpen(ctx, cw, cw === goal ? arrive : 0.5, speed); // a waypoint is walked to, not stopped short of
     }
     const g = this.clampInside(goal);
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, g, speed, arrive, ctx.dt);
@@ -1012,6 +1045,11 @@ export class BanditKing implements BossActor {
     // the height rules (a perched target, one down a bank) read the target's height against his own floor — in the camp,
     // or near him; a target far off on rising or falling ground (the open camp's pursuit) is simply walked to
     const dy = this.campTarget || d <= KING_AI.heightRulesWithin ? at.y - this.pos.y : 0;
+    if (this.unreachable) {
+      this.holdAndThrow(ctx, at, d);
+      return;
+    }
+    this.holdSpot = null;
     if (this.chainCharge && this.decideIn <= 0) {
       // enraged: the second charge of the pair, after its short pause (S3)
       this.chainCharge = false;
@@ -1146,6 +1184,16 @@ export class BanditKing implements BossActor {
   }
   private edge: { goal: Vec3; side: 1 | -1; stuck: number; flips: number } | null = null;
   private planner: GroundPlanner | null = null;
+  private henchPlanner: GroundPlanner | null = null;
+  private warmed = false;
+  private warmGrids(ctx: SimContext): void {
+    if (this.warmed) return;
+    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
+    if (!this.henchPlanner) this.henchPlanner = new GroundPlanner(ctx.physics, BANDIT_R, BANDIT_H, BANDIT_AI.maxDrop);
+    const a = this.planner.warm(this.post, KING_AI.warmRadius, KING_AI.warmBudget);
+    const b = a && this.henchPlanner.warm(this.post, KING_AI.warmRadius, KING_AI.warmBudget);
+    this.warmed = a && b;
+  }
   private plan: { goal: Vec3; path: Vec3[] | null; at: number } | null = null;
   /** The ground planner's next waypoint toward `goal` (replanned every second, or when the goal moved 3 m; a query with
    *  no route waits 2 s), about 4 m ahead along the route; null without a route. */
@@ -1153,8 +1201,14 @@ export class BanditKing implements BossActor {
     if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
     const p0 = this.plan;
     const wait = p0 && !p0.path ? 2 : 1;
-    if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) this.plan = { goal: { ...goal }, path: this.planner.path(this.pos, goal), at: ctx.time };
-    const path = this.plan!.path;
+    if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) {
+      const r = this.planner.path(this.pos, goal, Infinity, ctx.time);
+      // PENDING (the step's sampling budget ran out): keep the old route, ask again next step
+      if (r === PENDING) {
+        if (!p0) this.plan = { goal: { ...goal }, path: null, at: -Infinity };
+      } else this.plan = { goal: { ...goal }, path: r, at: ctx.time };
+    }
+    const path = this.plan?.path;
     if (!path || !path.length) return null;
     while (path.length > 1 && distXZ(this.pos, path[0]) < 1.2) path.shift();
     // the farthest route point within ~5 m that his body reaches in a STRAIGHT line (never a cut corner through a post)
@@ -1183,9 +1237,84 @@ export class BanditKing implements BossActor {
     return true;
   }
 
+  /**
+   * OPEN CAMP ruling 4 — can he get at the player? Every pursuit.reachCheckEvery s: a player within the leap (a landing
+   * on his floor or next to him), or a walking route (the ground planner, his body) to a floor within perchDy of the
+   * player's feet next to him, is reachable; the query is SHORT — beyond reachQueryWithin he simply keeps closing
+   * (never "unreachable" on a long search). Unreachable after a second of failed checks, reachable at once on a success.
+   */
+  private updateReach(ctx: SimContext, p: Actor): void {
+    if (ctx.time < this.reachCheckAt) return;
+    this.reachCheckAt = ctx.time + K.pursuit.reachCheckEvery;
+    const ok = this.isPhased(p) || this.canReach(ctx, p.pos);
+    if (ok === null) {
+      this.reachCheckAt = ctx.time; // the route query ran out of this step's budget: ask again next step
+      return;
+    }
+    if (ok) {
+      this.clearReach();
+      return;
+    }
+    if (this.unreachableSince === null) this.unreachableSince = ctx.time;
+    if (ctx.time - this.unreachableSince >= KING_AI.unreachableAfter - 1e-9) this.unreachable = true;
+  }
+  private clearReach(): void {
+    this.unreachable = false;
+    this.unreachableSince = null;
+  }
+  /** Can he get at `at`? null = not known yet (the route query ran out of this step's sampling budget). */
+  private canReach(ctx: SimContext, at: Vec3): boolean | null {
+    const d = distXZ(this.pos, at);
+    if (d > KING_AI.reachQueryWithin) return true;
+    const dy = at.y - this.pos.y;
+    if (Math.abs(dy) <= KING_AI.perchDy && d <= KING_AI.flurryStart) return true;
+    // a leap that actually brings his ring onto the player (a landing within chop.radius of him, in leaping range)
+    const land = d <= KING_AI.leapRangeMax + 1.2 ? this.leapLanding(ctx, at, Math.abs(dy) > KING_AI.perchDy) : null;
+    if (land && distXZ(land, at) <= K.chop.radius) return true;
+    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
+    const r = this.planner.path(this.pos, at, KING_AI.perchDy, ctx.time);
+    return r === PENDING ? null : !!r;
+  }
+  /** Ruling 4 (b): he holds the nearest walkable ground within unreachable.holdRange of the player with a cleaver lane
+   *  and throws on his normal cadence. */
+  private holdAndThrow(ctx: SimContext, at: Vec3, d: number): void {
+    this.wantYaw = yawToward(this.pos, at);
+    const chest = this.targetChest(ctx, at);
+    const lane = (q: Vec3) => ctx.physics.lineOfSight(this.releaseOrigin(q, at), chest);
+    const range = K.unreachable.holdRange;
+    if (d <= range + 1e-6 && lane(this.pos)) {
+      this.holdSpot = null;
+      if (this.decideIn <= 0 && this.grounded && ctx.time >= this.throwReadyAt) this.startAttack(ctx, 'throw', at);
+      return;
+    }
+    if (!this.holdSpot || ctx.time >= this.holdSpotUntil) {
+      this.holdSpot = this.findSpot(ctx, at, [range - 0.5, range - 2.5, 5, 3.5], (q) => distXZ(q, at) <= range && lane(q));
+      this.holdSpotUntil = ctx.time + 1;
+    }
+    if (this.holdSpot) this.walkTo(ctx, this.holdSpot, 0.5, this.pursuitSpeed(distXZ(this.pos, this.holdSpot)));
+    else if (d > range) this.walkTo(ctx, at, range, this.pursuitSpeed(d));
+    // a cleaver lane from where he stands at a target a little beyond the range: throw anyway (the cadence holds)
+    if (d <= KING_AI.throwRangeMax && lane(this.pos) && this.decideIn <= 0 && this.grounded && ctx.time >= this.throwReadyAt) this.startAttack(ctx, 'throw', at);
+  }
+  /** OPEN CAMP ruling 4: no walkable route reaches the player (his henchmen hold their ground too). */
+  cannotReach(): boolean {
+    return this.unreachable;
+  }
+
   /** His walking speed toward a target `d` m away: beyond pursuit.runBeyond (open camp) he RUNS. */
   private pursuitSpeed(d: number): number {
     return !KING_TEST.legacyCamp && d > K.pursuit.runBeyond ? K.pursuit.runSpeed : K.walkSpeed;
+  }
+  /** CUT WHILE PURSUING: a thrown hit (not a burst's splash) from his front half while he pursues beyond runBeyond. */
+  private cutsWhilePursuing(p: Actor, hit: HitInfo): boolean {
+    if (!this.pursuingBeyond(p)) return false;
+    if (!isThrownHit(hit) || (hit as MechanicsHitInfo).splash === true) return false;
+    const f = forwardFromYaw(this.yaw);
+    return (p.pos.x - this.pos.x) * f.x + (p.pos.z - this.pos.z) * f.z > 0;
+  }
+  /** Pursuing beyond runBeyond, outside his openings, the player outside his camp target (the cut's zone). */
+  private pursuingBeyond(p: Actor): boolean {
+    return !KING_TEST.legacyCamp && this.engaged && !this.campTarget && !this.isOpen() && distXZ(this.pos, p.pos) > K.pursuit.runBeyond;
   }
   /** Engaged and pursuing (the open camp): his henchmen track the player with him (bandit.ts reads it). */
   pursuing(): boolean {
@@ -2075,7 +2204,8 @@ export class BanditKing implements BossActor {
   private releaseCleaver(ctx: SimContext, at: Vec3 | null): void {
     // out of his reach above (a perch) or below (down a bank): the faster cleaver cadence
     const perched = !!at && (Math.abs(at.y - this.pos.y) > KING_AI.perchDy || (this.campTarget && this.outsideBy(at) > KING_AI.outOfReach));
-    this.throwReadyAt = ctx.time + (perched ? KING_AI.perchThrowCooldown : K.cleaverThrow.cooldown);
+    // (OPEN CAMP ruling 4: at a player he cannot reach, his NORMAL cadence)
+    this.throwReadyAt = ctx.time + (perched && !this.unreachable ? KING_AI.perchThrowCooldown : K.cleaverThrow.cooldown);
     if (perched) {
       this.perchThrows++;
       this.perchLeapOwed = true;

@@ -135,4 +135,19 @@ describe('ARENA 1 (open camp) step 1: pursuit, no reset, tracking', () => {
     expect(w.events('bossDisengaged').length).toBe(1);
     expect(k.hp()).toBe(k.maxHp());
   });
+
+  it('beyond the WEST palisade (no opening on that side): every henchman finds its way out of the camp (the opening, then round the wall) and is on him within 25 s — none stops short of a waypoint by its hold distance', () => {
+    const w = camp();
+    w.run(1, undefined, () => immortal(w));
+    runTo(w, at(-8, 0, 13), 12.5, 2); // out through the north opening…
+    runTo(w, at(-30, 0, 13), 12.5, 2);
+    runTo(w, at(-30, 0, 0), 12.5, 1.5); // …round to the west side, behind the palisade
+    runTo(w, at(-30, 0, 0), 0, 25);
+    const k = w.king();
+    const far = henchmen(w).map((h) => distXZ(h.pos, w.player.pos));
+    console.log(`[open camp] west of the palisade: King ${distXZ(k.pos, w.player.pos).toFixed(1)} m, henchmen ${far.map((d) => d.toFixed(1)).join(', ')} m`);
+    expect(far.length).toBeGreaterThan(0);
+    for (const d of far) expect(d).toBeLessThanOrEqual(6);
+    expect(distXZ(k.pos, w.player.pos)).toBeLessThanOrEqual(6);
+  });
 });
