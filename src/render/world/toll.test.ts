@@ -1,14 +1,16 @@
 import * as T from 'three';
 import { expect, it, vi } from 'vitest';
+import { BODY_SIZE } from '../../core/contract';
 import { Heightfield } from '../../core/terrain';
 import { riverSample } from '../../core/physics';
 import { buildAscent } from '../../world';
 import { jointConflicts } from '../../poc/world-art/surfaceJoints';
-import { Forms } from './forms';
+import { Forms, rockJoints } from './forms';
 import { SwingGate } from './gate';
 import { InkWorldRenderer } from './index';
 import { WalkingPaths } from './paths';
 import { riverGeometry } from './river';
+import { villageSolid } from './village';
 import { tollBanks, tollCrossing } from './toll';
 
 vi.mock('./contact',()=>({contact:()=>({})}));
@@ -17,14 +19,15 @@ vi.mock('./pigment',async original=>({
 }));
 const level=buildAscent(1),site=tollCrossing(level)!;
 const deck=site.bridge.box, walls=level.solids.filter(s=>s.group===101 && s.tag==='palisade');
-const gates=level.forts.find(f=>f.id===1)!.entrances;
+const fort=level.forts.find(f=>f.id===1)!,gates=fort.entrances;
+const ruins=level.solids.filter(s=>s.group===101 && s.material==='stone');
 
 it('has no competing coplanar pigment on A1 decks and representative world joints (seed 1)',()=>{
   expect(jointConflicts(level).slice(0,5)).toEqual([]);
 });
 
-it('keeps one plank surface ahead of its dark backing on all four sides of the kick decks and low crates',()=>{
-  const crates=level.solids.filter(s=>s.group===101&&s.tag==='crate');
+it('keeps one plank surface on all four sides of the stockade barricades or legacy crates',()=>{
+  const crates=level.solids.filter(s=>s.group===101&&s.tag===(fort.gate?'crate':'barricade'));
   expect(crates).toHaveLength(4);
   const material=new T.MeshBasicMaterial(),ray=new T.Raycaster();
   for(const s of crates) {
@@ -44,6 +47,56 @@ it('keeps one plank surface ahead of its dark backing on all four sides of the k
     }
     mesh.geometry.dispose();
   }
+  material.dispose();
+});
+
+it.runIf(!fort.gate)('keeps a supporting tread across the whole ruined fort, including both rubble slopes',()=>{
+  const before=JSON.stringify(ruins);
+  const fit=rockJoints(ruins),material=new T.MeshBasicMaterial();
+  const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
+  for(const s of ruins) {
+    const stone=fit.get(s)??s;
+    const {min,max}=stone.box,f=new Forms();f.solid(stone);
+    const mesh=f.mesh(material);
+    if(s.tag==='merlons') {
+      // World supplies one collision cap per run, including embrasures.
+      // Every player footprint must still have at least one tooth under it.
+      const along=max.x-min.x>max.z-min.z?'x':'z';
+      let gap=0,teeth=0,air=false;
+      const radius=BODY_SIZE.player.radius;
+      for(let k=min[along];k<=max[along];k+=.025) {
+        ray.ray.origin.set((min.x+max.x)/2,max.y+1,(min.z+max.z)/2)[along]=k;
+        const top=ray.intersectObject(mesh)[0]?.point.y;
+        if(Math.abs(top-max.y)<.001) {
+          if(air) teeth++;
+          gap=0;air=false;
+        } else {
+          gap+=.025;air=true;
+          expect(gap).toBeLessThan(teeth?radius*2:radius);
+        }
+      }
+      expect(gap).toBeLessThan(radius);
+      expect(teeth).toBeGreaterThan(1);
+      mesh.geometry.dispose();continue;
+    }
+    let miss=0;
+    for(const u of [.01,.18,.5,.79,.99]) for(const v of [.01,.33,.67,.99]) {
+      ray.ray.origin.set(min.x+u*(max.x-min.x),max.y+1,min.z+v*(max.z-min.z));
+      const hits=ray.intersectObject(mesh);
+      // Loose fragments can stand proud. The actual tread must still be
+      // there all the way across, within four centimetres of the collider.
+      miss=Math.max(miss,Math.min(...hits.map(hit=>Math.abs(hit.distance-1))));
+    }
+    expect(miss,`${s.tag}#${s.id}`).toBeLessThan(.04);
+    mesh.geometry.dispose();
+  }
+  const well=ruins.filter(s=>s.tag==='well');
+  expect(well).toHaveLength(4);
+  expect(well.some(villageSolid)).toBe(false);
+  expect(ruins.filter(s=>s.tag==='arch-springer')).toHaveLength(2);
+  expect(ruins.filter(s=>s.tag==='fallen-section')).toHaveLength(3);
+  expect(ruins.filter(s=>s.tag==='rubble'&&s.box.max.x-s.box.min.x>=8)).toHaveLength(9);
+  expect(JSON.stringify(ruins)).toBe(before);
   material.dispose();
 });
 
@@ -111,7 +164,7 @@ it('fills every authored entrance when closed, including taller containment door
   material.dispose();
 });
 
-it('keeps the deck continuous across joints, and both flags and bindings outside the crossing lane',()=>{
+it('keeps the deck continuous across joints and its flags and bindings outside the crossing lane',()=>{
   const f=new Forms(),material=new T.MeshBasicMaterial();
   f.solid(site.bridge);const mesh=f.mesh(material);
   const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
@@ -123,12 +176,34 @@ it('keeps the deck continuous across joints, and both flags and bindings outside
   expect(error).toBeLessThan(.01);
   mesh.geometry.dispose();material.dispose();
   const flags=level.decor.filter(d=>d.kind==='banner' && site.camp(d));
-  expect(flags).toHaveLength(2);
+  expect(flags).toHaveLength(fort.gate?2:1);
   for(const d of flags) {
     f.decor(d,undefined,[],true); const g=f.geometry();g.computeBoundingBox();
     const b=g.boundingBox!;
-    expect(b.max.x).toBeLessThan(gates[0].min.x);
-    expect(b.min.z>deck.max.z || b.max.z<deck.min.z).toBe(true);
+    if(fort.gate) {
+      expect(b.max.x).toBeLessThan(fort.gate.min.x);
+      expect(b.min.z>deck.max.z || b.max.z<deck.min.z).toBe(true);
+    } else {
+      const pier=ruins.find(s=>s.tag==='gatehouse'&&s.box.max.z<site.z)!;
+      expect(b.min.y).toBeCloseTo(pier.box.max.y,3);
+      expect(b.max.x).toBeLessThan(pier.box.max.x);
+      expect(b.max.z).toBeLessThan(site.z);
+    }
+    g.dispose();
+  }
+});
+
+it.runIf(!fort.gate)('keeps the tent, fly and hearth off the walking paths',()=>{
+  const paths=new WalkingPaths(level.paths),f=new Forms();
+  const camp=level.decor.filter(d=>site.camp(d)&&(d.kind==='campfire'||d.tag==='bandit-tent'));
+  expect(camp).toHaveLength(2);
+  for(const d of camp) {
+    f.decor(d,undefined,[],true);
+    const g=f.geometry(),p=g.attributes.position;
+    expect(p.count).toBeGreaterThan(0);
+    let hits=0;
+    for(let i=0;i<p.count;i++) if(paths.overlaps(p.getX(i),p.getZ(i),0)) hits++;
+    expect(hits,d.tag??d.kind).toBe(0);
     g.dispose();
   }
 });
@@ -174,7 +249,7 @@ it('keeps swim geometry unchanged and reuses one mist, smoke, light and wake bat
       camera.position.set(deck.max.x+6-i*.55,deck.max.y+3,site.z);
       world.update(camera,i/60,1/60);
     }
-    expect(smoke.count).toBe(2);
+    expect(smoke.count).toBe(fort.gate?2:1);
     expect(buffer[5]).toBeCloseTo(14.5);
     expect(smoke.instanceMatrix.array).toBe(buffer);
     expect(scene.getObjectsByProperty('name','hearth-light')).toHaveLength(1);
