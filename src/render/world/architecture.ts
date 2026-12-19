@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { Decor, Solid } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { roofStrips, RoofTemplate } from './roofCover';
+import { castleStone, palaceEaves, palacePanel } from './palace';
 
 const ink='#23232b', gold='#e29f42', cinnabar='#c43522', slate='#414e5e';
 const lamp='#ffac52', screen='#dfc9aa', stone='#80888c', lacquer='#562625';
@@ -364,7 +365,9 @@ export abstract class Architecture {
    * full-height cheeks up to the containment line, including the shorter
    * closed court. No ornament below the tie beam spills into the swing. */
   private entrance(s:Solid,w:number,h:number,d:number,r:Rng) {
-    const beam='#2e3746',pine='#495766',silver='#a1bbcb',plaster='#cad3cf',bronze='#557778';
+    const imperial=this.palaceCourt && s.group===102;
+    const beam=imperial?'#a42a23':'#2e3746',pine=imperial?'#682024':'#495766';
+    const silver=imperial?gold:'#a1bbcb',plaster=imperial?'#f4eadd':'#cad3cf',bronze=imperial?gold:'#557778';
     const z=d/2;
     if(s.tag==='gatehouse') {
       const base=h*.24;
@@ -413,7 +416,7 @@ export abstract class Architecture {
         const x=i*width*.12;
         this.box(ink,x,eave*.62,f+face*.114,width*.2,eave*.39,.072);
         for(let k=-3;k<=3;k++) this.box(pine,x+k*.207,eave*.62,f+face*.162,.067,eave*.4,.081);
-        this.pendant(i*(w/2+.83),.82,face*(z+.82),1.12,'#93cbed');
+        this.pendant(i*(w/2+.83),.82,face*(z+.82),1.12,imperial?lamp:'#93cbed');
         for(const a of [1.82,3.55]) {
           this.box(beam,i*a,eave-.32,face*(z+.54),.33,.27,1.43);
           this.box(pine,i*a,eave+.18,face*(z+1.01),.215,.79,.24);
@@ -431,6 +434,85 @@ export abstract class Architecture {
     this.tiledHip(eave,width+5.77,d+4.54,h-eave+.99,silver);
   }
 
+  // The ascent has the same four kick plinths, but no palace additions.
+  palaceCourt=false;
+
+  protected panel(g:T.BufferGeometry,y=0,finish=ink) {
+    this.add(g,finish,0,y,0,1,1,1); g.dispose();
+  }
+
+  private palace(s:Solid,w:number,h:number,d:number,r:Rng) {
+    const tower=s.tag==='palace-tower', foot=tower?h-8.4:0;
+    if(tower) {
+      this.panel(castleStone(w,foot,d,r));
+      // A dark string course and a pale bevel below the timber sill.
+      this.box(ink,0,foot-.61,0,w+.19,.23,d+.19);
+      this.box('#a49c89',0,foot-.49,0,w+.174,.074,d+.174);
+    }
+    const rise=tower?1.37:1.76, eave=h-rise, yaw=this.yaw;
+    // The player has a 35 cm half-width. Keep every drip edge and all the
+    // brackets under it inside that support margin, including the hip corners.
+    const lip=.27;
+    const base=tower?foot+3.82:foot;
+    // Keep the entire extent opaque, including the top corners behind the hips.
+    this.box('#f4eadd',0,(foot+eave)/2,0,w,eave-foot,d);
+    const coping=tower ? .11 : 0;
+    this.box(slate,0,eave+(rise-coping)/2,0,w,rise-coping,d);
+    if(tower) {
+      const roofStart=this.indices.length;
+      this.panel(palaceEaves(w,d,1.1,.19),base-1.04);
+      this.recordRoof(roofStart);
+    }
+    const start=this.indices.length;
+    this.panel(palaceEaves(w,d,rise-coping,lip),eave);
+    // A body centred over a tile can still catch the box top. Carry the flat
+    // coping past the entire hip and lanterns, not just to the wall line.
+    if(tower) this.box(slate,0,h-coping/2,0,w+.56,coping,d+.56);
+    this.recordRoof(start);
+    for(let f=0;f<4;f++) {
+      this.yaw=yaw+Math.PI/2*f;
+      const span=f%2?d:w, z=(f%2?w:d)/2;
+      for(const [floor,ceiling] of tower?[[foot,base-1.04],[base,eave]]:[[base,eave]]) {
+        const mid=(floor+ceiling)/2,height=ceiling-floor;
+        for(const y of [floor+.164,ceiling-.18]) {
+          this.box(lacquer,0,y,z,span-.012,.29,.112);
+          this.box(cinnabar,0,y+.032,z+.06,span-.041,.151,.056);
+        }
+        const bays=Math.max(1,Math.round(span/3.35)),pitch=span/bays;
+        for(let i=0;i<=bays;i++) {
+          const x=(i/bays-.5)*(span-.23);
+          this.box(ink,x,mid,z+.011,.227,height-.013,.148);
+          this.box(cinnabar,x,mid,z+.087,.142,height-.016,.038);
+          this.box(gold,x,ceiling-.31,z+.103,.161,.075,.022);
+          const arm=ceiling===eave ? .23 : .17;
+          this.box(lacquer,x,ceiling-.32,z+.077,.22,.224,.128);
+          this.box(cinnabar,x,ceiling-.119,z+arm/2,.33,.183,arm);
+          this.box(gold,x,ceiling-.317,z+.149,.145,.116,.019);
+        }
+        if(pitch<1.4) continue;
+        for(let i=0;i<bays;i++) {
+          const x=(i+.5-bays*.5)*pitch,win=pitch*.55;
+          this.box(ink,x,mid,z+.012,win,height*.48,.058);
+          this.box('#986039',x,mid,z+.039,win*.91,height*.4,.026);
+          for(let k=-3;k<=3;k++) this.box(ink,x+k*win*.126,mid,z+.056,.086,height*.43,.051);
+          for(const side of [-1,1]) this.box('#45242a',x,mid+side*height*.232,z+.07,win+.14,.123,.087);
+        }
+      }
+      if(f%2===0) for(const side of [-1,1]) {
+        const x=side*(span*.5-.41);
+        this.pendant(x,eave-.12,z+.075,.66);
+      }
+    }
+    this.yaw=yaw;
+    // Onigawara sit against the ends of the ridge, not on top of the cap.
+    for(const side of [-1,1]) {
+      const x=side*w/2;
+      this.add(bead,ink,x,h-.48,0,.4,.94,1.22);
+      this.add(bead,gold,x+side*.156,h-.44,0,.24,.47,.62);
+      for(const v of [-1,1]) this.add(point,slate,x+side*.108,h-.37,v*.39,.245,.64,.37,-side*.33);
+    }
+  }
+
   protected landmark(s:Solid,w:number,h:number,d:number) {
     const r=new Rng(s.id);
     // Shared arena entrances are two stone jambs and a lintel, not the
@@ -440,7 +522,19 @@ export abstract class Architecture {
       this.entrance(s,Math.max(w,d),h,Math.min(w,d),r);
       return true;
     }
+    if(this.palaceCourt && s.group===102 && s.tag==='plinth') {
+      this.panel(palacePanel(w,h,d,'lantern'),0,'#4e3832');
+      return true;
+    }
     switch(s.tag) {
+      case 'palace-tower': case 'palace-crown': this.palace(s,w,h,d,r); break;
+      case 'palace-wall': this.panel(palacePanel(w,h,d,'palace'),0,'#4e3832'); break;
+      case 'palace-terrace': {
+        const lip=Math.min(h*.4,.165);
+        this.box('#64606a',0,(h-lip)/2,0,w,h-lip,d);
+        for(let i=0;i<4;i++) this.box(i%2?'#c0b6a3':'#b6ad9f',(i-1.5)*w/4,h-lip/2,0,w/4,lip,d);
+        break;
+      }
       case 'seal-post': this.sealPost(w,h,d); break;
       case 'seal-lintel': this.sealRoof(w,h,d); break;
       case 'grate': {
