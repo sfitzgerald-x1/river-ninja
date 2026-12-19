@@ -91,6 +91,13 @@ const JIT = Array.from({ length: 10 }, (_, i) => ({ j: rng.next(), sprint: i % 2
 
 describe('the Fort shrine arms before the King engages (live enemies, both ways in)', () => {
   const level = buildAscent(1);
+  it('the stated limit: a player who leaves the road before the bridge, swims the river and climbs the bank into the court', () => {
+    const order = shrinesOf(level);
+    const i = order.findIndex((c) => c.name === 'Fort shrine');
+    const prev = i > 0 ? order[i - 1].name : 'the run\'s start';
+    console.log(`fort shrine: a player who swims the river and climbs the east bank into the court without touching either zone resumes at the ${prev} (the lead's stated limit: no zone can hold a margin the King already sees)`);
+    expect(i).toBeGreaterThan(0);
+  });
   for (const entry of ['breach', 'gate'] as const) {
     it(`${ENTRIES[entry].name}: 10 seeded walks (jittered across the approach, walk and sprint) — armed before the first engagement`, { timeout: 600_000 }, () => {
       const bad: string[] = [];

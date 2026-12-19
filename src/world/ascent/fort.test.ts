@@ -68,9 +68,9 @@ describe("the King's ruined fort", () => {
     sp.spawns.enemies[0].pos = { x: (z1.min.x + z1.max.x) / 2, y: z1.min.y + 1, z: (z1.min.z + z1.max.z) / 2 };
     expect(shr(sp)).toMatch(/activation zone 1 holds enemy \d+'s spawn/);
     const off = structuredClone(base);
-    const z2 = off.checkpoints.find((c) => c.name === 'Fort shrine')!.activateZones![0];
-    for (const v of [z2.min, z2.max]) v.z -= 30;
-    expect(shr(off)).toMatch(/activation zone 0 holds no point of the main line/);
+    // (every zone off the road: at least one must hold the main line)
+    for (const z2 of off.checkpoints.find((c) => c.name === 'Fort shrine')!.activateZones!) for (const v of [z2.min, z2.max]) v.x -= 200;
+    expect(shr(off)).toMatch(/activation zone 0, 1 holds no point of the main line \(at least one must\)/);
     // 9dbd90d's breach zone (its mouth only, x −6 … 2, z −123.2 … −114.8): the King sees a walker before he reaches it
     const old = structuredClone(base);
     const z3 = old.checkpoints.find((c) => c.name === 'Fort shrine')!.activateZones![1];

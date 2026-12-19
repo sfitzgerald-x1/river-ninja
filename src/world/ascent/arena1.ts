@@ -54,7 +54,9 @@ export const FORT_SHRINE_ACTIVATION: readonly { name: string; x0: number; z0: nu
   // by the gate, and by SIGHT — his dormant 22 m cone through the breach — at z −112.4 … −113.6 coming in by the breach;
   // each zone's far edge is ≥ 4 m beyond its engage line: the bridge x 18.5 … 22.5; the breach's approach, both
   // causeway sides, out to z −108)
-  { name: 'the toll bridge before the gatehouse (4.5 m outside the court)', x0: 18.5, z0: -147.5, x1: 22.5, z1: -142.5 },
+  // (and on over the whole deck to the road past its east abutment — the lead: almost everyone who ends up on the river
+  // margin left the road at the bridge)
+  { name: 'the toll bridge before the gatehouse, the whole deck (4.5 m outside the court)', x0: 18.5, z0: -147.5, x1: 31, z1: -142.5 },
   { name: "the north breach's approach, both causeway sides (4.4 m beyond his sight line)", x0: -11, z0: -123.2, x1: 6.5, z1: -108 },
 ];
 /** The court's sight rule (the lead's): of the court's 1 m grid at chest height, ≤ 10 % seen by all three posts, ≤ 15 %
