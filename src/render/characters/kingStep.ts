@@ -40,11 +40,28 @@ export class KingStep {
   private running = false;
   private beat = 0;
   private turn = 0;
+  private heading = 0;
+  private pivot = 0;
+  private support = new T.Vector3();
   private weight = 0;
   private entry = 0;
   swing = 0;
   drive = 0;
   private clock = 0;
+
+  // Store the hip centre in offset. Both stance and swing use the same
+  // reach, but the former preserves horizontal contact, the latter lift.
+  private legReach(ankle: T.Object3D) {
+    const shin = ankle.parent!;
+    this.offset.setFromMatrixPosition(shin.parent!.matrixWorld);
+    this.pole.setFromMatrixPosition(shin.matrixWorld);
+    return (
+      this.pole.distanceTo(this.offset) +
+      this.pole.distanceTo(this.target.setFromMatrixPosition(ankle.matrixWorld)) -
+      0.002
+    );
+  }
+
   update(v: CharacterView, r: Rig, contacts: Contacts, dt: number) {
     const { anim: a, animProgress: p, pos } = v;
     this.clock += dt;
@@ -54,18 +71,22 @@ export class KingStep {
     const hack = a === 'attack' ? Math.sin(p * Math.PI) * (v.comboIndex === 1 ? 1 : -1) : 0;
     const travel = Math.hypot(pos.x - this.origin.x, pos.z - this.origin.z);
     const reset = !this.ready || travel > 1.5;
-    // The motor publishes 'walk' even at full pursuit. Do not mistake
-    // scripted flurry steps, knockback or a teleport for a running stride.
+    // Both the original walk-only pursuit and the faster run publish
+    // ground velocity. A flurry step or pivot creep isn't a running stride.
     const rush = a === 'rush';
     const speed = Math.hypot(v.vel.x, v.vel.z);
-    const moving = v.grounded && (a === 'walk' || a === 'run' || a === 'sprint') && speed > 0.25;
+    const turning = !reset && v.grounded && a === 'idle' && speed < 0.5 && dt > 0;
+    const pivot = turning ? clamp(angleDiff(this.heading, v.yaw) / (dt * 12), -1, 1) : 0;
+    this.heading = v.yaw;
+    this.pivot = turning ? this.pivot + clamp(pivot - this.pivot, -dt * 18, dt * 18) : 0;
+    const moving = v.grounded && (a === 'walk' || a === 'run' || a === 'sprint') && speed >= 0.5;
     const stride = moving || rush;
     const run = rush ? 1 : smoothstep(1.35, 3.15, speed);
     const bearing = moving ? Math.atan2(v.vel.x, v.vel.z) : v.yaw;
     const target = angleDiff(v.yaw, bearing);
     // Turn the hips into travel; keep the chest and eyes tracking the
     // opponent on a crossing step. Give aim back before a strike locks.
-    if (reset || (!moving && a !== 'idle' && a !== 'windup')) this.turn = target;
+    if (reset || (!moving && (a !== 'idle' || pivot !== 0))) this.turn = target;
     else this.turn += clamp(angleDiff(this.turn, target), -dt * 13, dt * 13);
     const yaw = (r.yaw = v.yaw + this.turn);
     // Fade out tracking directly behind him; crossing ±π must not whip
@@ -96,11 +117,11 @@ export class KingStep {
     this.swing = Math.cos(wave - 0.38) * this.drive;
     const spine = r.parts.chest.parent!;
     const lean = 0.27 * this.drive * (1 - charge);
-    const torque = 0.31 * this.swing + 0.43 * twist;
+    const torque = 0.31 * this.swing + 0.43 * twist + 0.21 * this.pivot;
     spine.rotateX(0.061 + 0.35 * charge + 0.18 * load + lean);
     spine.rotateY(0.46 * hack + 0.24 * stagger + torque);
     spine.rotateZ(-0.065 * this.swing);
-    r.parts.hood.parent!.rotateY(1.1 * stagger + 0.77 * twist - torque);
+    r.parts.hood.parent!.rotateY(1.1 * stagger + 0.77 * twist + 0.36 * this.pivot - torque);
     r.parts.hood.parent!.rotateX(-0.54 * lean);
     const hips = r.parts.hips.matrixWorld.elements;
     if (v.grounded) {
@@ -135,7 +156,7 @@ export class KingStep {
     for (let i = 0; i < 2; i++) {
       const b = this.boots[i],
         s = i ? -1 : 1;
-      const width = 0.68 - 0.373 * charge;
+      const width = 0.68 - 0.373 * charge - 0.17 * Math.abs(this.pivot);
       b.goal
         .set(s * width, 0, 0.125 - 0.078 * s + 0.35 * charge * (i ? -1 : 1))
         .applyAxisAngle(up, yaw)
@@ -208,7 +229,7 @@ export class KingStep {
         }
         b.phase = 1;
       } else if (b.phase < 1) {
-        b.phase = Math.min(1, b.phase + dt / 0.138);
+        b.phase = Math.min(1, b.phase + dt / (0.138 - 0.053 * Math.abs(this.pivot)));
         b.world.lerpVectors(b.from, b.goal, smoothstep(0, 1, b.phase));
         lift = b.release * (1 - b.phase) + 0.129 * Math.sin(Math.PI * b.phase);
         b.angle += angleDiff(b.angle, yaw) * b.phase;
@@ -230,13 +251,18 @@ export class KingStep {
     this.normal.addVectors(this.boots[0].normal, this.boots[1].normal).normalize().applyAxisAngle(up, -yaw);
     // On a step-in the motor advances 70 cm before the back foot can
     // release. Carry the pelvis over the two boots, not the motor centre.
-    if (!stride) {
-      this.target.lerpVectors(this.boots[0].world, this.boots[1].world, 0.5).sub(pos).applyAxisAngle(up, -yaw);
-      // Ease into the wide guard as the last travelling step lands.
-      const settle = 0.86 * (1 - this.weight) ** 2;
-      r.scene.position.x += this.target.x * settle + this.normal.x * 0.31;
-      r.scene.position.z += (this.target.z - 0.125) * settle + this.normal.z * 0.31;
-    }
+    // Carry the correction in world axes across changes in heading and
+    // support. A single walking tick must not erase it, then restore it.
+    const settle = 0.86 * (1 - this.weight) ** 2;
+    this.target.lerpVectors(this.boots[0].world, this.boots[1].world, 0.5).sub(pos).applyAxisAngle(up, -yaw);
+    this.target.set(this.target.x * settle, 0, (this.target.z - 0.125) * settle);
+    this.target
+      .addScaledVector(this.normal, 0.31 * (1 - this.weight))
+      .setY(0)
+      .applyAxisAngle(up, yaw);
+    if (reset) this.support.copy(this.target);
+    else this.support.add(this.target.sub(this.support).clampLength(0, dt * 3.8));
+    r.scene.position.add(this.support.applyAxisAngle(up, -yaw));
     if (downhill < 0) r.scene.position.y += Math.max(-0.21, 0.51 * downhill);
     r.scene.updateMatrixWorld(true);
     for (let i = 0; i < 2; i++) {
@@ -263,24 +289,32 @@ export class KingStep {
     if (!stride || this.boots[this.index].lift === 0) {
       const support = this.boots[this.index].lift > 0 ? 1 - this.index : this.index;
       const ankle = (support ? r.parts.footR : r.parts.footL).parent!;
-      const shin = ankle.parent!,
-        hip = shin.parent!;
-      this.offset.setFromMatrixPosition(hip.matrixWorld);
-      this.pole.setFromMatrixPosition(shin.matrixWorld);
-      const reach =
-        this.pole.distanceTo(this.offset) +
-        this.pole.distanceTo(this.target.setFromMatrixPosition(ankle.matrixWorld)) -
-        0.002;
+      const reach = this.legReach(ankle);
       this.target.subVectors(this.boots[support].ankle, this.offset);
       const length = this.target.length();
       if (length > reach) {
-        r.scene.position.addScaledVector(this.target, 1 - reach / length);
+        this.target.multiplyScalar(1 - reach / length);
+        this.support.add(this.target);
+        r.scene.position.add(this.target);
         r.scene.updateMatrixWorld(true);
       }
     }
+    this.support.applyAxisAngle(up, yaw);
     for (let i = 0; i < 2; i++) {
       const b = this.boots[i],
         foot = (i ? r.parts.footR : r.parts.footL).parent!;
+      // During flight shorten the horizontal arc at the requested height.
+      // The planted-foot solver otherwise preserves XZ by lifting a trailing
+      // ankle all the way up to the hip when a fast charge outruns it.
+      // Keep the last seven millimetres in the planted solver: those
+      // samples still share the same ground contact at high refresh rates.
+      if (b.lift > 0.007) {
+        const reach = this.legReach(foot);
+        const radius = Math.sqrt(Math.max(0, reach * reach - (b.ankle.y - this.offset.y) ** 2));
+        this.target.subVectors(b.ankle, this.offset).setY(0).clampLength(0, radius);
+        b.ankle.x = this.offset.x + this.target.x;
+        b.ankle.z = this.offset.z + this.target.z;
+      }
       const spread = 3.1 - 2.84 * Math.max(charge, this.weight);
       contacts.solve(foot, b.ankle, true, this.pole.set((i ? -1 : 1) * spread, 0.27, 1), b.rotation);
     }

@@ -4281,8 +4281,9 @@ describe('3D character renderer', () => {
     const up = new T.Vector3(0, 1, 0);
     for (const [anim, speed, expected] of [
       ['walk', 1.2, 1.58],
-      ['walk', 3.4, 2.71], // the live motor still publishes walk at full approach
+      ['walk', 3.4, 2.71], // last steps into striking range
       ['run', 6, 3.26],
+      ['run', 9, 3.58], // beyond the camp pursuit threshold
       ['sprint', 9, 3.58],
       ['rush', 17, 5],
     ] as const) {
@@ -4317,6 +4318,12 @@ describe('3D character renderer', () => {
         if (i < hz) continue;
         for (const [j, toe] of [footL, footR].entries()) {
           const p = new T.Vector3().setFromMatrixPosition(toe.matrixWorld).applyAxisAngle(up, r.yaw).add(v.pos);
+          if (anim === 'rush' && i > hz) {
+            // Bounding the *requested* arc doesn't catch an unreachable
+            // ankle being hoisted to hip height by planted-foot IK.
+            expect(p.y).toBeLessThan(0.44);
+            expect(Math.abs(p.y - prior[j].y) * hz).toBeLessThan(4.6);
+          }
           if (p.y > 0.25) inside = Math.min(inside, (j ? -1 : 1) * toe.matrixWorld.elements[12]);
           if (i > hz && p.y < 0.03) {
             if (prior[j].y < 0.03) {
@@ -4356,6 +4363,61 @@ describe('3D character renderer', () => {
       }
       r.dispose();
     }
+  });
+  it('aims the King and raises the correct cleaver on the first flurry warning after crossing', () => {
+    const r = new Rig(library, 'shogun', 'banditKing');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6 };
+    for (const comboIndex of [0, 1, 2]) {
+      const speed = comboIndex === 1 ? -3.4 : 3.4;
+      for (let i = 0; i < 30; i++) {
+        v.pos.x += speed * FIXED_DT;
+        r.pose({ ...v, anim: 'walk', vel: { x: speed, y: 0, z: 0 } }, FIXED_DT);
+      }
+      expect(Math.abs(r.yaw)).toBeGreaterThan(1.4);
+      const { sword, offhand } = r.parts;
+      const active = comboIndex === 1 ? offhand : sword;
+      expect(active.matrixWorld.elements[9]).toBeLessThan(0);
+      r.pose(
+        { ...v, anim: 'windup', telegraph: 'slash', telegraphCommitted: true, attackPhase: 'startup', comboIndex },
+        FIXED_DT,
+      );
+      expect(r.yaw).toBeCloseTo(v.yaw);
+      expect(active.matrixWorld.elements[9]).toBeGreaterThan(0.3);
+      expect((active === sword ? offhand : sword).matrixWorld.elements[9]).toBeLessThan(0);
+    }
+    r.dispose();
+  });
+  it('pivots the King over a support foot at creep speed and carries the hips through a single walking tick', () => {
+    const r = new Rig(library, 'shogun', 'banditKing');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'banditKing', height: 2.6 };
+    const { hips, footL, footR, sword, offhand } = r.parts;
+    const up = new T.Vector3(0, 1, 0);
+    const world = (node: T.Object3D) =>
+      new T.Vector3().setFromMatrixPosition(node.matrixWorld).applyAxisAngle(up, r.yaw).add(v.pos);
+    let raised = 0;
+    r.pose(v, FIXED_DT);
+    for (let i = 0; i < 8; i++) {
+      const l = world(footL),
+        right = world(footR);
+      v.pos.x += 0.45 * FIXED_DT;
+      v.yaw += 12 * FIXED_DT;
+      r.pose({ ...v, vel: { x: 0.45, y: 0, z: 0 } }, FIXED_DT);
+      expect(r.yaw).toBeCloseTo(v.yaw);
+      expect(Math.min(l.distanceTo(world(footL)), right.distanceTo(world(footR)))).toBeLessThan(0.003);
+      raised = Math.max(raised, world(footL).y, world(footR).y);
+      expect(Math.max(sword.matrixWorld.elements[9], offhand.matrixWorld.elements[9])).toBeLessThan(0);
+    }
+    expect(raised).toBeGreaterThan(0.1);
+    // An interrupted close: the guard is still replanting when the motor
+    // briefly publishes walk, then commits to a slash on the next frame.
+    const before = world(hips);
+    v.pos.x += 0.009;
+    r.pose({ ...v, anim: 'walk', vel: { x: 0.54, y: 0, z: 0 } }, FIXED_DT);
+    const walk = world(hips);
+    r.pose({ ...v, anim: 'windup', telegraph: 'slash' }, FIXED_DT);
+    expect(before.distanceTo(walk)).toBeLessThan(0.1);
+    expect(walk.distanceTo(world(hips))).toBeLessThan(0.1);
+    r.dispose();
   });
   it('holds the Bandit King’s moving contacts around a curved 17 m/s charge', () => {
     const r = new Rig(library, 'shogun', 'banditKing');
