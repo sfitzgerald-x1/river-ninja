@@ -360,6 +360,7 @@ it('drives the three chain planes through contact at peak angular speed', () => 
 
 function checkRelease(rig: Rig) {
   const hands = [rig.parts.handR, rig.parts.handL];
+  const elbows = hands.map((h) => new Vector3().setFromMatrixPosition(h.parent!.matrixWorld));
   const rotations = hands.map((h) => {
     const q = new Quaternion();
     h.matrixWorld.decompose(new Vector3(), q, new Vector3());
@@ -372,7 +373,10 @@ function checkRelease(rig: Rig) {
         pos = new Vector3();
       hand.matrixWorld.decompose(pos, q, new Vector3());
       expect(pos.distanceTo(hand.position.clone().applyMatrix4(hand.parent!.matrixWorld))).toBeLessThan(0.0001);
-      if (first) expect(q.normalize().angleTo(rotations[i])).toBeLessThan(0.01);
+      if (first) {
+        expect(q.normalize().angleTo(rotations[i])).toBeLessThan(0.01);
+        expect(elbows[i].distanceTo(pos.setFromMatrixPosition(hand.parent!.matrixWorld))).toBeLessThan(0.04);
+      }
     });
   };
 }
