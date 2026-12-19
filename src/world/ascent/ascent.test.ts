@@ -4,7 +4,7 @@ import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { BENCH } from '../bench';
 import { checkRoute } from '../route';
-import { ARENAS, arenasOf, bossOf, BOSS_IDS, classOfSpawn, OPEN_FORTS } from './arenas';
+import { ARENAS, arenasOf, bossOf, BOSS_IDS, classOfSpawn, OPEN_FORTS, FORT_POST_ARCHERS } from './arenas';
 import { ASCENT_CHECKPOINTS, ascentSites, buildAscent, GREAT_TREES, RELIEF_OF } from './build';
 import { ascentOf } from './memo';
 import { ASCENT, legAt, PATH_BASE, pathLength, SNOW, stop } from './layout';
@@ -49,10 +49,10 @@ describe('the ascent (buildAscent)', () => {
     expect(bosses.map((e) => bossOf(e))).toEqual(['banditKing', 'dragonEmpress', 'hollowRonin', 'shogun']);
     expect(bosses.map((e) => e.id)).toEqual(Object.values(BOSS_IDS));
     const n = level.spawns.enemies.filter((e) => e.kind === 'ninja');
-    expect(n.length).toBe(45);
+    expect(n.length).toBe(FORT_POST_ARCHERS ? 44 : 41);
     const by = Object.fromEntries(['bandit', 'blade', 'archer', 'phantom', 'heavy'].map((c) => [c, ofClass(level, c).length]));
     console.log(`enemies by class: ${JSON.stringify(by)}; solids ${level.solids.length}, decor ${level.decor.length}, zones ${level.zones.length}`);
-    expect(by).toEqual({ bandit: 21, blade: 8, archer: 7, phantom: 4, heavy: 5 });
+    expect(by).toEqual({ bandit: 20, blade: 8, archer: FORT_POST_ARCHERS ? 7 : 4, phantom: 4, heavy: 5 }); // (three bandits at the King's fire; the fort's post archers per FORT_POST_ARCHERS)
     // never more than two heavies in one fight: per group, and no two heavy groups within 40 m
     for (const g of new Set(n.map((e) => e.groupId))) expect(n.filter((e) => e.groupId === g && classOfSpawn(e) === 'heavy').length).toBeLessThanOrEqual(2);
     expect(level.checkpoints.filter((c) => !c.shrine).length).toBe(ASCENT_CHECKPOINTS.length); // (+ the resume shrines: src/poc/world/shrines.test.ts)

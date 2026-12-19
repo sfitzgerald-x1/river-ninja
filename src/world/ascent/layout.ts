@@ -484,7 +484,7 @@ export const ASCENT: AscentLayout = {
     // (KEEPER_YARD_RECT), 51 m of road before the camp's gate — the bridge and the fort over his shoulder
     { id: 18, stop: 'A1', name: 'the toll-road keeper', at: [45.1, -173.7], members: ['heavy'] },
     { id: 2, stop: 'A1', name: 'the fort archers', at: [0, -140], members: ['archer', 'archer', 'archer'], fort: 1 },
-    { id: 10, stop: 'A1', name: "the Bandit King's henchmen", at: [0, -140], members: ['bandit', 'bandit', 'bandit', 'bandit'], arena: true },
+    { id: 10, stop: 'A1', name: "the Bandit King's henchmen", at: [0, -140], members: ['bandit', 'bandit', 'bandit'], arena: true },
     { id: 13, stop: 'stairs', name: 'the stair-foot watch', at: [-22, -110], members: ['bandit', 'bandit'] },
     { id: 3, stop: 'stairs', name: 'the shrine alley', at: [-38, -85], members: ['bandit', 'bandit', 'bandit'] },
     { id: 4, stop: 'stairs', name: 'the terrace archers', at: [-28, -100], members: ['archer', 'archer'] },
