@@ -43,6 +43,12 @@ export const PHANTOM_AI = {
   tryGap: 0.4, // s between appear-point searches (PHANTOM.maxTries of them)
   fallbackRetry: 1.0, // s between searches once the tries ran out (fighting from the ring meanwhile)
   alertFlourish: 0.4,
+  // EnemySpawn.ambush (contract; the blades' semantics, a phantoms-only group): hidden and passive until its group springs
+  ambushTell: 0.6, // s: the 'ambush' event's tell; a sprung phantom's first vanish waits at least this long
+  ambushNoStrike: 0.8, // s after the spring before any strike may START (its vanish + 0.5 s portal tell make it later still)
+  ambushFound: 2, // m (XZ; within ambushDy vertically): a player this close to a still-hidden ambusher has FOUND it
+  ambushKeep: 3, // m: a found ambusher stays passive while the player remains this close
+  ambushDy: 3, // m: the vertical window of the road trigger and of discovery
   patrolPause: 1.5,
   suspiciousPause: 0.6,
   lookSweep: 1.1,
@@ -292,6 +298,13 @@ export class PhantomActor implements EnemyActor {
   private prevPlayerPos: Vec3 | null = null;
   private respawned = false;
   private unlisten: (() => void) | null = null;
+  /** EnemySpawn.ambush: lies in wait (contract). Null = an ordinary phantom (no change). */
+  readonly ambush: { at: Vec3; radius: number } | null;
+  /** (ambush) the player FOUND it while hidden (within ambushFound; kept within ambushKeep): passive and assassinable */
+  private found = false;
+  /** (ambush) the player hit something else after finding it: it joins the sprung ambush */
+  private hitOther = false;
+  private unlistenAmbush: (() => void) | null = null;
   private playerId: number | null = null;
   private role: PhantomRole = 'guard';
 
@@ -355,6 +368,7 @@ export class PhantomActor implements EnemyActor {
     this.fort = level ? fortOf(level, spawn) : null;
     this.id = spawn.id;
     this.groupId = spawn.groupId;
+    this.ambush = spawn.ambush ? { at: { ...spawn.ambush.at }, radius: spawn.ambush.radius } : null;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
@@ -485,6 +499,53 @@ export class PhantomActor implements EnemyActor {
     this.setAwareness(ctx, 'unaware', this.alertReason);
   }
 
+  // ---------------------------------------------------------------- ambush (EnemySpawn.ambush)
+  /** True while it lies in wait (passive). The group's latch is its squad's `ambushAt` (a phantoms-only group). */
+  private ambushTick(ctx: SimContext): boolean {
+    if (this.aware !== 'unaware' || !this.ambush) return false;
+    const sq = this.squad!;
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    if (!this.unlistenAmbush)
+      this.unlistenAmbush = ctx.events.on('hit', (e) => {
+        if (this.found && ctx.player && e.attackerId === ctx.player.id && e.targetId !== this.id) this.hitOther = true;
+      });
+    if (!p) return sq.ambushAt === null;
+    const near = (q: Vec3, r: number) => distXZ(p.pos, q) <= r && Math.abs(p.pos.y - q.y) <= PHANTOM_AI.ambushDy;
+    if (near(this.pos, PHANTOM_AI.ambushFound)) this.found = true;
+    else if (this.found && !near(this.pos, PHANTOM_AI.ambushKeep)) this.found = false;
+    if (sq.ambushAt === null && !this.found && near(this.ambush.at, this.ambush.radius)) this.springGroup(ctx);
+    if (sq.ambushAt === null) {
+      this.hitOther = false;
+      return true; // lying in wait
+    }
+    // sprung: a FOUND one stays passive while the player stays close — unless he has hit something else
+    if (this.found && !this.hitOther) return true;
+    this.springNow(ctx);
+    return false;
+  }
+  /** The group springs (once): ONE 'ambush' event for the cover patch; every hidden member not FOUND rises. */
+  private springGroup(ctx: SimContext): void {
+    const sq = this.squad!;
+    if (sq.ambushAt !== null) return;
+    sq.ambushAt = ctx.time;
+    const group = ctx.actors.filter((a): a is PhantomActor => a instanceof PhantomActor && a.groupId === this.groupId && !!a.ambush && a.alive() && !a.retired);
+    const c = { x: 0, y: 0, z: 0 };
+    for (const a of group) {
+      c.x += a.pos.x / group.length;
+      c.y += a.pos.y / group.length;
+      c.z += a.pos.z / group.length;
+    }
+    if (group.length) ctx.events.emit('ambush', { groupId: this.groupId, pos: c, duration: PHANTOM_AI.ambushTell });
+    for (const a of group) if (!a.found) a.springNow(ctx);
+  }
+  /** Rise: alert at the player, its first vanish no sooner than the ambush tell (no strike before ambushNoStrike). */
+  private springNow(ctx: SimContext): void {
+    if (this.aware === 'alert') return;
+    const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+    this.becomeAlert(ctx, 'group', p ? { ...p.pos } : this.ambush ? { ...this.ambush.at } : null);
+    this.untilVanish = Math.max(this.untilVanish, PHANTOM_AI.ambushTell);
+  }
+
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
     if (!this.claimId(ctx)) return;
     if (this.dead) return;
@@ -535,6 +596,7 @@ export class PhantomActor implements EnemyActor {
     if (!this.claimId(ctx)) return NO_HIT;
     if (this.dead || !this.bodyPresent()) return NO_HIT;
     const silent = hit.kind === 'assassination';
+    if (this.ambush && !silent && this.squad && this.squad.ambushAt === null && ctx.player && hit.attackerId === ctx.player.id) this.springGroup(ctx);
     const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage);
     // a hit cancels a teleport in progress (vanish / tell; the leap only for a heavy hit): the body is back, fully present,
     // where it safely can be
@@ -638,6 +700,8 @@ export class PhantomActor implements EnemyActor {
     this.unlisten = null;
     this.unlistenGate?.();
     this.unlistenGate = null;
+    this.unlistenAmbush?.();
+    this.unlistenAmbush = null;
   }
 
   /**
@@ -696,6 +760,8 @@ export class PhantomActor implements EnemyActor {
     this.unlisten = null;
     this.unlistenGate?.();
     this.unlistenGate = null;
+    this.unlistenAmbush?.();
+    this.unlistenAmbush = null;
   }
 
   // ---------------------------------------------------------------- update
@@ -734,6 +800,12 @@ export class PhantomActor implements EnemyActor {
 
     if (this.dead) {
       this.deadTime += dt;
+      this.integrate(ctx);
+      this.updateAnim(dt);
+      return;
+    }
+    // EnemySpawn.ambush: hidden and passive until its group springs (no perception, no behaviour)
+    if (this.ambush && this.ambushTick(ctx)) {
       this.integrate(ctx);
       this.updateAnim(dt);
       return;
