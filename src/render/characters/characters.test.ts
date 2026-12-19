@@ -22,7 +22,10 @@ import { EventBus } from '../../core/events';
 import { rightFromYaw } from '../../core/math';
 import { InkCharacterRenderer } from './index';
 import { Rig } from './pose';
+import { masterBlade } from './disciplines';
 import { model, joints, shellInk, shellGold, type Joint } from './model';
+import { masterPointZ } from './dimensions';
+import { steel, stroke, iron, laced } from './shogun';
 import { Scarf } from './scarf';
 import { Pelt } from './pelt';
 import { Traces } from './traces';
@@ -487,6 +490,35 @@ describe('3D character renderer', () => {
       renderer.dispose();
     }
   });
+  it.each(['shogun', 'banditKing', 'heavy'] as const)('holds %s footwork and guard on a paused redraw', (variant) => {
+    const v: CharacterView = {
+      ...hero(),
+      ...(variant === 'heavy'
+        ? { kind: 'ninja' as const, ninjaClass: variant, height: 2.05, guard: 'heavy' as const }
+        : { kind: 'shogun' as const, boss: variant, height: 2.5, stance: 'guard' as const }),
+      awareness: 'alert',
+      lookYaw: 1.5,
+    };
+    const rig = new Rig(library, v.kind, variant);
+    for (let i = 0; i < 30; i++) {
+      v.yaw += 0.04;
+      v.animTime += FIXED_DT;
+      rig.pose(v, FIXED_DT);
+    }
+    const held = rig.matrices.map((m) => m.clone());
+    for (let i = 0; i < 3; i++) {
+      rig.pose({ ...v }, 0);
+      expect(rig.matrices.every((m, j) => m.equals(held[j]))).toBe(true);
+    }
+    // A changed view still needs posing. The heavy turns at a capped
+    // rate even on a new heading, so give him a frame to turn.
+    const before = rig.yaw;
+    v.yaw += 0.3;
+    rig.pose(v, variant === 'heavy' ? FIXED_DT : 0);
+    expect(rig.yaw).not.toBe(before);
+    rig.dispose();
+  });
+
   it.each(['banditKing', 'dragonEmpress', 'hollowRonin'] as const)(
     'keeps %s LOD integration bounded across distance bands',
     async (boss) => {
@@ -532,6 +564,342 @@ describe('3D character renderer', () => {
       }
     },
   );
+  it('tapers a single katana into a matching ink ring and leaves space for knees and elbows', () => {
+    const g = model('shogun', 'shogun', true);
+    const { position: p, swatch: s, uv } = g.attributes;
+    const end = [],
+      start = [];
+    let shoulder = 0,
+      skirt = 0,
+      width = 0,
+      bow = 0;
+    for (let i = 0; i < p.count; i++) {
+      const joint = joints[s.getX(i)],
+        dye = s.getY(i),
+        t = uv.getY(i);
+      if (dye === steel) {
+        if (t === 0) width = Math.max(width, Math.abs(p.getY(i)));
+        if (t === 0.5 && (uv.getX(i) === 0 || uv.getX(i) === 0.5)) bow += 0.5 * p.getY(i);
+        if (t === 1) {
+          expect(p.getZ(i)).toBeCloseTo(masterPointZ, 6);
+          end.push([uv.getX(i), p.getX(i), p.getY(i)]);
+        }
+      } else if (dye === stroke && t === 0) {
+        expect(p.getZ(i)).toBe(0);
+        start.push([uv.getX(i), p.getX(i), p.getY(i)]);
+      } else if (dye === iron || dye === laced) {
+        if (joint === 'chest') shoulder = Math.max(shoulder, Math.abs(p.getX(i)));
+        if (joint === 'hips' && Math.abs(p.getX(i)) > 1) skirt = Math.max(skirt, -p.getY(i));
+      }
+    }
+    expect(end.length).toBeGreaterThan(4);
+    expect(end).toEqual(start);
+    expect(width).toBeLessThan(0.07);
+    expect(bow).toBeGreaterThan(0.035);
+    expect(bow).toBeLessThan(0.05);
+    expect(shoulder).toBeLessThan(1.8);
+    expect(skirt).toBeLessThan(0.82);
+    g.dispose();
+  });
+  it('batches the temple regalia without moving the hilt, blade endpoints or boots', () => {
+    const base = model('shogun', 'shogun'),
+      regalia = model('shogun', 'shogun', true);
+    const samples = (g: T.BufferGeometry) => {
+      const { position: p, swatch: s } = g.attributes;
+      const points: number[] = [];
+      let tip = 0,
+        extension = 0;
+      for (let i = 0; i < p.count; i++) {
+        const joint = joints[s.getX(i)];
+        if (joint === 'sword') tip = Math.max(tip, p.getZ(i));
+        if (joint === 'offhand') extension = Math.max(extension, p.getZ(i));
+        if ((joint === 'sword' && p.getZ(i) < 0.27) || joint === 'bootR' || joint === 'bootL')
+          points.push(s.getX(i), p.getX(i), p.getY(i), p.getZ(i));
+      }
+      return { points, tip, extension };
+    };
+    const temple = samples(regalia);
+    expect(temple.points).toEqual(samples(base).points);
+    // The old bevels overhung both sockets by a few microns. Test the
+    // actual contract points, not the maxima of that roughened surface.
+    expect(temple.tip).toBe(Math.fround(masterPointZ));
+    expect(temple.extension).toBe(1);
+    expect(regalia.index!.count / 3).toBeLessThan(18500);
+    expect(regalia.groups).toHaveLength(0);
+    expect(base.attributes.shard).toBeUndefined();
+    const { shard } = regalia.attributes;
+    const pieces = new Set<number>();
+    const idx = regalia.index!;
+    for (let i = 0; i < idx.count; i += 3) {
+      const piece = shard.getX(idx.getX(i));
+      // No triangle may span two moving shards, even at a shared seam.
+      if (piece !== shard.getX(idx.getX(i + 1)) || piece !== shard.getX(idx.getX(i + 2)))
+        throw Error(`split triangle ${i / 3}`);
+      pieces.add(piece);
+    }
+    expect(pieces).toEqual(new Set([0, 1, 2, 3, 4, 5, 6, 7]));
+    expect(regalia.attributes.normal.array.every(Number.isFinite)).toBe(true);
+    base.dispose();
+    regalia.dispose();
+  });
+  it('keeps both palms on one tsuka through three different cuts and a braced rush', () => {
+    const rig = new Rig(library, 'shogun', 'shogun');
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'shogun', height: 2.5, grounded: true };
+    const { handR, handL, sword } = rig.parts;
+    function sample(anim: CharacterView['anim'], comboIndex: number, animProgress: number, slash = true) {
+      const animTime = anim === 'windup' ? animProgress * 0.5 : 0;
+      rig.pose({ ...v, anim, comboIndex, animTime, animProgress, telegraph: slash ? 'slash' : undefined }, FIXED_DT);
+      const axis = new T.Vector3().setFromMatrixColumn(sword.matrixWorld, 2).normalize();
+      for (const hand of [handR, handL]) {
+        const socket = hand.position.clone().applyMatrix4(hand.parent!.matrixWorld);
+        const wrist = new T.Vector3().setFromMatrixPosition(hand.matrixWorld);
+        expect(wrist.distanceTo(socket)).toBeLessThan(0.001);
+        const palm = new T.Vector3().setFromMatrixColumn(hand.matrixWorld, 1).setLength(0.09);
+        palm.add(wrist);
+        const grip = new T.Vector3().setFromMatrixPosition(sword.matrixWorld);
+        grip.addScaledVector(axis, hand === handR ? 0.05 : -0.104);
+        expect(palm.distanceTo(grip)).toBeLessThan(0.001);
+      }
+      return new T.Vector3(0, 0, masterPointZ).applyMatrix4(sword.matrixWorld);
+    }
+    // Let the guard close and the lead shoulder advance over the real tell.
+    for (let i = 0; i < 60; i++) rig.pose({ ...v, animTime: i / 60 }, FIXED_DT);
+    for (let i = 0; i < 16; i++)
+      rig.pose({ ...v, anim: 'windup', telegraph: 'slash', animProgress: i / 30, animTime: i / 60 }, FIXED_DT);
+    const high = sample('windup', 0, 0.55);
+    expect(high.y).toBeGreaterThan(2.6);
+    expect(high.x).toBeLessThan(-0.7);
+    for (let i = 17; i < 30; i++) sample('windup', 0, i / 30);
+    // The diagonal engages off centre. The unadvanced stance must still
+    // carry the full-length steel out in front without stretching a wrist.
+    expect(sample('attack', 0, 0).z).toBeGreaterThan(1.9);
+    expect(sample('attack', 0, 0.5).y).toBeLessThan(0.8);
+    expect(sample('attack', 1, 0.32).y).toBeGreaterThan(2.25);
+    const start = sample('attack', 1, 0.65);
+    const end = sample('attack', 2, 1, false);
+    expect(end.x - start.x).toBeGreaterThan(2.5);
+    expect(Math.abs(end.y - start.y)).toBeLessThan(0.25);
+    const rush = sample('rush', 0, 0.5, false);
+    expect(rush.z).toBeCloseTo(1.7, 4);
+    expect(rush.y).toBeCloseTo(1.24, 4);
+    rig.dispose();
+  });
+  it('shatters once per life, including late joins and two actors sharing one wardrobe', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const v: CharacterView = { ...hero(), kind: 'shogun', boss: 'shogun', height: 2.5, stance: 'guard' };
+    const late = { ...v, id: 2, armourCracked: true };
+    let frame = 0;
+    const sample = (anim: CharacterView['anim'], animProgress: number, armourCracked = true) => {
+      renderer.sync([{ ...v, anim, animProgress, armourCracked }, late], FIXED_DT, frame++ * FIXED_DT);
+    };
+    sample('stagger', 0.7, false);
+    const [a, b] = scene.children.filter((o) => o.name === 'shogun');
+    const coat = (o: T.Object3D, i = 0) => o.children[i] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+    const time = coat(a).material.uniforms.fractureTime;
+    expect(time.value).toBe(-1);
+    expect(coat(a, 1).material.uniforms.fractureTime).toBe(time);
+    expect(coat(a).geometry).toBe(coat(b).geometry);
+    expect(coat(b).material.uniforms.fractureTime.value).toBe(2.5);
+    sample('stagger', 0);
+    expect(time.value).toBe(0);
+    // Keep a deliberately different clip length: the VFX clock starts on
+    // the flag edge, not at an inferred fraction of a generic poise break.
+    for (let i = 1; i <= 12; i++) {
+      sample('stagger', (i * FIXED_DT) / 1.8);
+      expect(time.value).toBeCloseTo(i * FIXED_DT, 6);
+    }
+    expect(time.value).toBeCloseTo(0.2);
+    sample('alerted', 0);
+    sample('stagger', 0.04);
+    expect(time.value).toBe(2.5);
+    sample('idle', 0, false);
+    expect(time.value).toBe(-1);
+    sample('stagger', 0.02);
+    expect(time.value).toBe(0);
+    for (let i = 0; i < 3; i++) sample('stagger', 0.04);
+    expect(time.value).toBeCloseTo(0.05);
+    renderer.dispose();
+  });
+  it.each(['idle', 'attack', 'rush'] as const)(
+    'carries the hilt from %s through the break, roar and cracked guard',
+    (entry) => {
+      const rig = new Rig(library, 'shogun', 'shogun');
+      const v: CharacterView = {
+        ...hero(),
+        kind: 'shogun',
+        boss: 'shogun',
+        height: 2.5,
+        stance: 'guard',
+        awareness: 'alert',
+      };
+      const { handL, handR, sword, bootL } = rig.parts;
+      const position = (o: T.Object3D) => new T.Vector3().setFromMatrixPosition(o.matrixWorld);
+      const pose = (anim: CharacterView['anim'], frames: number, armourCracked = false) => {
+        for (let i = 0; i < frames; i++) {
+          const tracked = [handL, handR, handL.parent!, handR.parent!, sword];
+          const before = tracked.map(position);
+          rig.pose(
+            {
+              ...v,
+              anim,
+              animProgress: i / frames,
+              animTime: i / 60,
+              armourCracked,
+              telegraph: anim === 'windup' || anim === 'attack' ? (entry === 'rush' ? 'rush' : 'slash') : undefined,
+            },
+            FIXED_DT,
+          );
+          if (!armourCracked) continue;
+          if (i === 0)
+            for (const [j, o] of tracked.entries()) expect(position(o).distanceTo(before[j])).toBeLessThan(0.012);
+          if (anim === 'stagger' && i === 65) expect(position(bootL.parent!.parent!).y).toBeLessThan(0.11);
+          const axis = new T.Vector3().setFromMatrixColumn(sword.matrixWorld, 2).normalize();
+          for (const hand of [handL, handR]) {
+            const wrist = position(hand);
+            expect(wrist.distanceTo(hand.position.clone().applyMatrix4(hand.parent!.matrixWorld))).toBeLessThan(0.001);
+            // A free hand needs time to close; a cut already holds the hilt.
+            if (entry === 'idle' && anim === 'stagger' && i < 12) continue;
+            const palm = wrist.add(new T.Vector3().setFromMatrixColumn(hand.matrixWorld, 1).setLength(0.09));
+            expect(palm.distanceTo(position(sword).addScaledVector(axis, hand === handR ? 0.05 : -0.104))).toBeLessThan(
+              0.001,
+            );
+          }
+        }
+      };
+      pose('idle', 60);
+      if (entry !== 'idle') {
+        pose('windup', 30);
+        pose(entry, 6);
+      }
+      pose('stagger', 150, true);
+      pose('alerted', 72, true);
+      pose('idle', 60, true);
+      rig.dispose();
+    },
+  );
+  it('drives line and fan gestures from castT even on a first-frame release, without extending the katana', () => {
+    const v: CharacterView = {
+      ...hero(),
+      kind: 'shogun',
+      boss: 'shogun',
+      height: 2.5,
+      anim: 'levitate',
+      grounded: false,
+    };
+    const sample = (
+      castPattern: CharacterView['castPattern'],
+      castPhase: CharacterView['castPhase'],
+      castT: number,
+    ) => {
+      const rig = new Rig(library, 'shogun', 'shogun');
+      rig.pose({ ...v, castPattern, castPhase, castT }, FIXED_DT);
+      const steel = new T.Vector3().setFromMatrixColumn(rig.parts.sword.matrixWorld, 2).multiplyScalar(masterPointZ);
+      expect(steel.length()).toBeCloseTo(castPattern === 'bolts' ? 0 : 0.975 * masterBlade, 5);
+      rig.dispose();
+      return steel;
+    };
+    expect(sample('line', 'charge', 0.75).y).toBeGreaterThan(0.9);
+    const down = sample('line', 'release', 0);
+    expect(down.y).toBeLessThan(-0.7);
+    expect(down.x).toBeCloseTo(0);
+    expect(sample('line', 'release', 0.99).distanceTo(down)).toBeLessThan(0.001);
+    expect(sample('fan', 'charge', 0.75).x).toBeLessThan(-0.9);
+    expect(sample('fan', 'release', 0).z).toBeGreaterThan(1);
+    expect(sample('fan', 'release', 0.85).x).toBeGreaterThan(0.9);
+    sample('bolts', 'release', 0.5);
+  });
+  it('distinguishes the two summoned echoes and clears a cut tell on the first vanish frame', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const v: CharacterView = {
+      ...hero(),
+      kind: 'ninja',
+      ninjaClass: 'phantom',
+      anim: 'windup',
+      telegraph: 'slash',
+      summonedBy: 0,
+    };
+    const sync = () => renderer.sync([v, { ...v, id: 2 }, { ...v, id: 3, summonedBy: undefined }], FIXED_DT, 0);
+    sync();
+    const roots = scene.children.filter((o) => o.name === 'ninja');
+    const coat = (i: number) => (roots[i].children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material.uniforms;
+    expect(roots.map((_, i) => coat(i).echo.value)).toEqual([1, 1, 0]);
+    for (let i = 0; i < 30; i++) {
+      v.animProgress = i / 30;
+      sync();
+      expect(coat(0).charge.value).toBeGreaterThan(0.5);
+      expect(coat(2).charge.value).toBe(0);
+    }
+    v.anim = 'portal';
+    v.telegraph = undefined;
+    for (let i = 0; i <= 21; i++) {
+      v.presence = 1 - i / 21;
+      sync();
+      expect(coat(0).charge.value).toBe(0);
+      expect(coat(0).presence.value).toBe(v.presence);
+      expect(roots[0].visible).toBe(i !== 21);
+    }
+    v.summonedBy = undefined;
+    v.presence = 1;
+    sync();
+    expect(coat(0).echo.value).toBe(0);
+    renderer.dispose();
+  });
+  it('isolates the temple mask, aura and cloth from the valley boss through vanish and actor reuse', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const valley: CharacterView = { ...hero(), kind: 'shogun', height: BODY_SIZE.shogun.height };
+    const master: CharacterView = { ...valley, id: 2, boss: 'shogun', height: 2.5, stance: 'guard' };
+    const coat = (i: number) =>
+      scene.children.filter((o) => o.name === 'shogun')[i].children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+    renderer.sync([valley, master], FIXED_DT, 0);
+    const legacy = coat(0),
+      temple = coat(1);
+    expect(legacy.material.defines.TEMPLE).toBeUndefined();
+    expect(legacy.geometry).not.toBe(temple.geometry);
+    const { omen, charge, presence } = temple.material.uniforms;
+    expect(omen.value.y).toBeGreaterThan(0);
+    renderer.sync([{ ...master, anim: 'rush' }, valley], FIXED_DT, 0.1);
+    expect(omen.value.z).toBe(0);
+    renderer.sync([{ ...master, enragedT: 8 }, valley], FIXED_DT, 0.2);
+    expect(omen.value.z).toBe(1);
+    renderer.sync([{ ...master, anim: 'stagger', exposed: true }, valley], FIXED_DT, 0.3);
+    expect(omen.value.z).toBe(0);
+    renderer.sync(
+      [{ ...master, anim: 'levitate', castPattern: 'fan', castPhase: 'release', castT: 0 }, valley],
+      FIXED_DT,
+      0.4,
+    );
+    expect(charge.value).toBe(1);
+    renderer.sync([{ ...master, anim: 'fall', grounded: false }, valley], FIXED_DT, 0.5);
+    expect(charge.value).toBe(0);
+    master.anim = 'levitate';
+    master.telegraph = 'fire';
+    master.charge = 1;
+    renderer.sync([valley, master], FIXED_DT, 1);
+    expect(charge.value).toBe(1);
+    master.anim = 'shadowStep';
+    master.telegraph = undefined;
+    master.presence = 0.4;
+    renderer.sync([valley, master], FIXED_DT, 2);
+    expect(presence.value).toBe(0.4);
+    expect(charge.value).toBe(0);
+    expect(legacy.material.uniforms.presence.value).toBe(1);
+    master.presence = 0;
+    renderer.sync([valley, master], FIXED_DT, 3);
+    expect(temple.parent!.visible).toBe(false);
+    renderer.sync([valley, { ...valley, id: master.id }], FIXED_DT, 4);
+    expect(coat(1).geometry).toBe(legacy.geometry);
+    expect(coat(1).material.uniforms.omen).toBeUndefined();
+    renderer.dispose();
+  });
   it.each(['player', 'blade', 'archer', 'phantom', 'heavy', 'shogun'] as const)(
     'keeps one level, tapered eye cut on the head of the %s',
     (role) => {
@@ -1217,6 +1585,30 @@ describe('3D character renderer', () => {
       }
       r.dispose();
     }
+  });
+  it.each([30, 60, 144])('keeps the trailing arms taut through the stride at %i Hz', (hz) => {
+    const rig = new Rig(library, 'player');
+    const v = hero();
+    const dt = 1 / hz;
+    for (const anim of ['run', 'sprint', 'waterSkim'] as const) {
+      v.anim = anim;
+      v.vel.z = anim === 'run' ? 8.5 : 12.5;
+      let min = Infinity,
+        max = -Infinity;
+      for (let i = 0; i < hz * 2; i++) {
+        v.pos.z += dt * v.vel.z;
+        v.animTime = i * dt;
+        rig.pose(v, dt);
+        const hand = rig.parts.handR;
+        if (i < hz / 2) continue;
+        const y = hand.matrixWorld.elements[13] - hand.parent!.parent!.matrixWorld.elements[13];
+        min = Math.min(min, y);
+        max = Math.max(max, y);
+      }
+      expect(max - min).toBeLessThan(anim === 'run' ? 0.15 : 0.29);
+      expect(max - min).toBeGreaterThan(anim === 'run' ? 0.1 : 0.22);
+    }
+    rig.dispose();
   });
   it('drives the torso forward, sweeps back the arms and keeps the stance foot in place at full speed', () => {
     const v = hero(),
@@ -4489,6 +4881,26 @@ describe('3D character renderer', () => {
         .distanceTo(new T.Vector3().setFromMatrixPosition(sword.matrixWorld)),
     ).toBeLessThan(0.061);
     rig.dispose();
+  });
+  it('keeps the armoured Heavy and the temple scabbard separate when a spawn ID is reused', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const costume = (v: CharacterView) => {
+      renderer.sync([v], FIXED_DT, 0);
+      return (scene.getObjectByName(v.kind)!.children[0] as T.Mesh).geometry;
+    };
+    const heavy: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'heavy', height: 2.05, guard: 'heavy' };
+    const master: CharacterView = { ...hero(), kind: 'shogun', boss: 'shogun', height: 2.5 };
+    const iron = costume(heavy);
+    expect(costume({ ...heavy, guard: undefined })).not.toBe(iron);
+    const temple = costume(master);
+    expect(temple).not.toBe(iron);
+    expect(costume({ ...master, height: 2 })).not.toBe(temple);
+    expect(costume(master)).toBe(temple);
+    expect(costume(heavy)).toBe(iron);
+    renderer.dispose();
   });
   it('changes boss on recycled IDs, turns the exposed Ronin solid and restores the portal', async () => {
     const renderer = new InkCharacterRenderer(),

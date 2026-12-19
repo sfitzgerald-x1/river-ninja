@@ -117,3 +117,8 @@ export type World = ReturnType<typeof setup> | ReturnType<typeof setupReal>;
 export function engage(w: World): void {
   w.master.notice(w.ctx(), { ...w.player.pos }, 'boss');
 }
+/** Steps through his ENGAGE BEAT (MASTER_AI.engageBeat, from dormant: he only turns to face the player), for fixtures
+ *  that test what he does after it. */
+export function pastEngageBeat(w: World): void {
+  for (let i = 0; i < 200 && (w.master.view() as { footwork?: string }).footwork === 'engage'; i++) w.step();
+}

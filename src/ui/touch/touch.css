@@ -12,6 +12,28 @@
   color: var(--ink);
 }
 .rn-touch [hidden], .rn-touch[hidden] { display: none; }
+/* Below the clock, death count and streak. On short screens sit beside them, clear of throw hints. */
+.rn-touch-pause {
+  position: fixed;
+  z-index: 5;
+  top: clamp(90px, min(21vw, 15.5vh), 138px);
+  right: calc(9px + env(safe-area-inset-right, 0px));
+  width: 48px;
+  height: 48px;
+  background: none;
+  border: 0;
+  padding: 5px;
+  border-radius: 50%;
+  color: #161c24;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.rn-touch-pause svg { display: block; width: 100%; height: 100%; pointer-events: none; }
+.rn-touch-pause:not(.resume) .play, .rn-touch-pause.resume .bars { display: none; }
+.rn-touch-pause.resume { color: #922415; top: calc(6px + env(safe-area-inset-top, 0px)); }
+@media (max-height: 440px) and (min-width: 530px) {
+  .rn-touch-pause:not(.resume) { top: 4px; right: calc(166px + env(safe-area-inset-right, 0px)); }
+}
 .rn-touch .cluster {
   position: absolute;
   bottom: calc(env(safe-area-inset-bottom, 0px) + 4vmin);
@@ -65,7 +87,11 @@
   right: 0;
   bottom: 104%;
   pointer-events: none;
-  white-space: nowrap;
+  /* Within the cluster's own width (wrapping if it must), so it never runs over the power column to its left. */
+  width: max-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  text-align: right;
   color: #fff9e8;
   padding: 7px 13px;
   font: 14px/1.25 Georgia, serif;
@@ -108,13 +134,31 @@
   width: max(48px, .9 * var(--unit));
   height: max(48px, .9 * var(--unit));
 }
-.rn-touch [data-action="ability1"] { bottom: 0; }
-.rn-touch [data-action="ability2"] { bottom: 32%; }
-.rn-touch [data-action="ability3"] { bottom: 64%; }
+/* The column starts a button's height up, clear of the boss bar along the foot of the screen, whether or not
+   a power is won yet (so nothing moves when one unlocks). */
+.rn-touch [data-action="ability1"] { bottom: 34%; }
+.rn-touch [data-action="ability2"] { bottom: 66%; }
+.rn-touch [data-action="ability3"] { bottom: 98%; }
 .rn-touch .ability .mark { fill: #ffe2a0; }
 .rn-touch .ability .progress { stroke: #efc477; }
 .rn-touch .ability[aria-disabled="true"]:not(.active) .mark { opacity: .4; }
 .rn-touch .ability.active { color: var(--seal); }
+/* A power not won yet: greyed seal with a small ink padlock; a tap brushes in how to earn it. */
+.rn-touch .ability.locked svg { opacity: .35; filter: grayscale(1); }
+.rn-touch .ability.locked::before, .rn-touch .ability.locked::after { content: ''; position: absolute; left: 50%; pointer-events: none; }
+.rn-touch .ability.locked::before {
+  width: 9px; height: 8px; top: calc(50% - 11px); margin-left: -6.5px;
+  border: 2.5px solid #7d1410; border-bottom: none; border-radius: 6px 6px 0 0;
+}
+.rn-touch .ability.locked::after { width: 17px; height: 12px; top: calc(50% - 2px); margin-left: -8.5px; background: #7d1410; border-radius: 2px; }
+.rn-touch .ability .why {
+  position: absolute; right: calc(100% + 8px); top: 50%; transform: translate(6px, -50%);
+  width: max-content; max-width: var(--room, 240px); box-sizing: border-box; white-space: normal; text-align: right; line-height: 1.25;
+  pointer-events: none; opacity: 0; transition: opacity 160ms, transform 160ms;
+  font: italic bold 14px "Iowan Old Style", Georgia, serif; color: #7d1410;
+  background: rgb(246 240 226 / 92%); padding: 3px 9px; border-radius: 3px;
+}
+.rn-touch .ability.why-on .why { opacity: 1; transform: translate(0, -50%); }
 .rn-touch .ability.active .progress { stroke: #fff9e8; stroke-width: 6; }
 .rn-touch .ability .pip { fill: var(--ink); stroke: #efc477; stroke-width: 1.5; }
 .rn-touch .ability .pip.filled { fill: #ffe2a0; stroke: var(--ink); }
