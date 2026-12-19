@@ -3091,8 +3091,8 @@ describe('3D character renderer', () => {
     v.vel.x = 0;
     v.guard = 'heavy';
     v.telegraph = 'slash';
-    for (let i = 0; i < hz * 0.3; i++) {
-      const p = i / (hz * 0.3);
+    for (let i = 0; i < hz * 0.4; i++) {
+      const p = i / (hz * 0.4);
       const tip = pose('windup', p);
       if (p >= 0.52 && p < 0.7) expect(tip.y).toBeGreaterThan(2.25);
     }
@@ -3131,6 +3131,43 @@ describe('3D character renderer', () => {
     expect(rig.parts.hips.matrixWorld.elements[13]).toBeGreaterThan(buckleHips + 0.12);
     expect(new T.Vector3().setFromMatrixPosition(offhand.matrixWorld).distanceTo(point(-0.098))).toBeGreaterThan(0.9);
     rig.dispose();
+  });
+  it.each([30, 60, 144])('carries interrupted cleave and thrust into the next pose at %i Hz', (hz) => {
+    for (const sweep of [true, false]) {
+      const rig = new Rig(library, 'ninja', 'heavy');
+      const v: CharacterView = { ...hero(), kind: 'ninja', ninjaClass: 'heavy', height: 2.05, guard: 'heavy' };
+      const { sword, handL } = rig.parts;
+      const point = (z: number, y = 0) => new T.Vector3(0, y, z).applyMatrix4(sword.matrixWorld);
+      function frame(anim: CharacterView['anim'], progress: number) {
+        v.anim = anim;
+        v.animProgress = progress;
+        v.animTime += 1 / hz;
+        rig.pose(v, 1 / hz);
+        expect(new T.Vector3(0, 0.074, 0).applyMatrix4(handL.matrixWorld).distanceTo(point(-0.098))).toBeLessThan(
+          0.008,
+        );
+        return sweep ? point(1.059, 0.122) : point(-0.266);
+      }
+      let last = frame(sweep ? 'slam' : 'thrust', sweep ? 0.91 : 0.08);
+      if (sweep) {
+        v.guard = 'light';
+        last = frame('recover', 0.42);
+      }
+      v.guard = sweep ? 'open' : 'light';
+      const duration = sweep ? 0.6 : 1.1;
+      const start = last;
+      let max = 0;
+      for (let i = 0; i <= Math.ceil(hz * duration * 0.4); i++) {
+        const next = frame(sweep ? 'stagger' : 'recover', i / (hz * duration));
+        const distance = next.distanceTo(last);
+        if (i === 0) expect(distance).toBeLessThan(0.005);
+        max = Math.max(max, distance);
+        last = next;
+      }
+      expect(last.distanceTo(start)).toBeGreaterThan(sweep ? 0.45 : 0.18);
+      expect(max * hz).toBeLessThan(sweep ? 6 : 3);
+      rig.dispose();
+    }
   });
   it.each([30, 60, 144])('rebounds the player blade during the 250 ms recoil at %i Hz', (hz) => {
     const rig = new Rig(library, 'player');

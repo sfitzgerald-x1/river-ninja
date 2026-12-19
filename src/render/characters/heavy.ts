@@ -45,7 +45,7 @@ export class Heavy {
   private strike: Strike = 'slam';
   private frame: Key = [...guard];
   private interrupted: Key = [...closed];
-  private breaking = false;
+  private transition?: Key;
   private release = 0;
   private spineRest = new T.Quaternion();
   private headRest = new T.Quaternion();
@@ -72,7 +72,7 @@ export class Heavy {
   // key interpolation (the support hand and knees need the same clock).
   private hold(v: CharacterView, from: Key, to: Key) {
     const p = v.animProgress;
-    const enter = to === broken ? 0.14 : to === collapse ? 0.17 : 0.36;
+    const enter = to === broken ? (v.guard === undefined ? 0.14 : 0.31) : to === collapse ? 0.17 : 0.36;
     const leave = to === broken ? (v.anim === 'stagger' ? 0.43 : 0.73) : to === collapse ? 0.63 : 0.76;
     const u = p < enter ? Math.max(0, p / enter) : Math.min(1, Math.max(0, (p - leave) / (1 - leave)));
     const eased = u * u * (3 - 2 * u);
@@ -83,24 +83,29 @@ export class Heavy {
   }
   private sample(v: CharacterView) {
     const breaking = v.anim === 'stagger' && v.guardBroken === true && v.guard !== undefined;
-    if (breaking && !this.breaking) {
+    // A sweep can interrupt an opening, and a wall can cut a thrust short.
+    // Save the displayed key once, before sampling the new action. Both hands
+    // and the body follow that one key even if the first sim tick was skipped.
+    const next = breaking
+      ? collapse
+      : v.guard === 'light'
+        ? opening
+        : v.guard !== undefined && (v.anim === 'stagger' || v.anim === 'hurt')
+          ? broken
+          : undefined;
+    if (next && next !== this.transition) {
       for (let i = 0; i < this.frame.length; ++i) this.interrupted[i] = this.frame[i];
     }
-    this.breaking = breaking;
+    this.transition = next;
     this.release = 0;
     if (v.guard === 'deflect') {
       // Includes walking, circling and turning. Feet still use the live gait.
       for (let i = 0; i < closed.length; ++i) this.frame[i] = closed[i];
-    } else if (breaking || v.guard === 'light') {
-      // Open into the interruption, hold, then gather the hilt. The first
-      // half starts from the actual interrupted pose or attack follow-through.
-      const p = v.animProgress;
-      const finish = this.strike === 'slash' ? pommel : impact[this.strike];
-      const from = p >= 0.5 ? closed : breaking ? this.interrupted : finish;
-      this.hold(v, from, breaking ? collapse : opening);
+    } else if (next) {
+      // Switch the return target only while fully in the held middle pose.
+      this.hold(v, v.animProgress >= (next === broken ? 0.37 : 0.5) ? closed : this.interrupted, next);
     } else if (v.anim === 'stagger' || v.anim === 'hurt') {
-      // Absorb a sweep on bent knees without letting go of the hilt.
-      this.hold(v, v.guard !== undefined ? closed : guard, broken);
+      this.hold(v, guard, broken);
     } else this.attackPose(v);
   }
   private attackPose(v: CharacterView) {
