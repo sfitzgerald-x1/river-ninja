@@ -1,12 +1,13 @@
 // HEAVY-GUARD — the view surface (the first step-2 commit, so Characters and VFX can be booked): what his view publishes
 // for his front (`guard`: 'deflect' in neutral / 'heavy' in a wind-up or swing / 'light' in his recovery / 'open'
 // staggered or dead), the arc's half-angle (`guardArcDeg`), and a broken guard (`guardBroken`).
+import { distXZ } from '../../core/math';
 import { describe, expect, it } from 'vitest';
 import type { HitInfo, HitKind } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import { COMBAT, HEAVY } from '../shared/tuning';
 import { deliverHit, makeHit } from '../shared/damage';
-import { HEAVY_GUARD, type HeavyActor, type HeavyGuardLevel } from './heavy';
+import { HEAVY_GUARD, HEAVY_V2, type HeavyActor, type HeavyGuardLevel } from './heavy';
 import { at, flatLevel, setupReal, spawn } from './testkit';
 
 type GuardView = { guard?: HeavyGuardLevel; guardArcDeg?: number; guardBroken?: boolean };
@@ -169,16 +170,41 @@ describe('HEAVY-GUARD: his front is armour, his back is not', () => {
     expect(h.debug().action).toBe('none');
   });
 
-  it(`his neutral turn rate is ${HEAVY_GUARD.turnRate} rad/s`, () => {
+  it(`HEAVY v2: his neutral turn rate is ${HEAVY_V2.turnRate} rad/s (the pivot on cooldown)`, () => {
     const { w, h } = rig(at(0, 0, 4.5)); // behind him
-    (h as unknown as { cooldown: number }).cooldown = 99;
+    (h as unknown as { cooldown: number; pivotCd: number }).cooldown = 99;
+    (h as unknown as { pivotCd: number }).pivotCd = 99;
     h.notice(w.ctx(), { ...w.player.pos }, 'group');
+    (h as unknown as { pivotCd: number }).pivotCd = 99;
     const y0 = h.yaw;
     w.step();
     w.step();
     const turned = Math.abs(Math.atan2(Math.sin(h.yaw - y0), Math.cos(h.yaw - y0)));
-    expect(turned).toBeLessThanOrEqual(HEAVY_GUARD.turnRate * 2 * (1 / 60) + 1e-9);
-    expect(turned).toBeGreaterThan(0);
+    expect(turned).toBeLessThanOrEqual(HEAVY_V2.turnRate * 2 * (1 / 60) + 1e-9);
+    expect(turned).toBeGreaterThan(HEAVY_GUARD.turnRate * 2 * (1 / 60));
+  });
+  it(`HEAVY v2: a player behind him within ${HEAVY_V2.pivot.within} m → the PIVOT (footwork 'pivot', up to ${HEAVY_V2.pivot.turnRate} rad/s, ≤ ${HEAVY_V2.pivot.dist} m), then its ${HEAVY_V2.pivot.cooldown} s cooldown`, () => {
+    const { w, h } = rig(at(0, 0, 3.5)); // behind him
+    // he HEARS him (a running player): the pivot acts only on a perceived target
+    (w.player as unknown as { stealth(): unknown }).stealth = () => ({ sneaking: false, hidden: false, noiseRadius: 7 });
+    (h as unknown as { cooldown: number }).cooldown = 99;
+    h.notice(w.ctx(), { ...w.player.pos }, 'group');
+    (h as unknown as { flourish: number }).flourish = 0;
+    const p0 = { ...h.pos };
+    const y0 = h.yaw;
+    for (let i = 0; i < 5 && (h.view() as { footwork?: string }).footwork !== 'pivot'; i++) w.step();
+    expect((h.view() as { footwork?: string }).footwork).toBe('pivot');
+    let n = 0;
+    while ((h.view() as { footwork?: string }).footwork === 'pivot' && n < 60) {
+      w.step();
+      n++;
+    }
+    const turned = Math.abs(Math.atan2(Math.sin(h.yaw - y0), Math.cos(h.yaw - y0)));
+    expect(n / 60).toBeLessThanOrEqual(HEAVY_V2.pivot.time + 1 / 60 + 1e-9); // (whole ticks)
+    expect(distXZ(p0, h.pos)).toBeLessThanOrEqual(HEAVY_V2.pivot.dist + 0.05);
+    expect(turned).toBeLessThanOrEqual(HEAVY_V2.pivot.turnRate * (n + 2) * (1 / 60) + 1e-9); // (+ the tick before it started, at the neutral rate)
+    expect(turned).toBeGreaterThan(1.5);
+    expect((h as unknown as { pivotCd: number }).pivotCd).toBeGreaterThan(HEAVY_V2.pivot.cooldown - 0.6);
   });
 });
 

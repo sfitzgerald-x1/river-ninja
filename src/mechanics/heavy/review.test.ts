@@ -11,7 +11,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { passesThroughBodies } from '../shared/separation';
 import { HEAVY, MOVE } from '../shared/tuning';
 import { aimed } from './bots';
-import { HEAVY_AI, type HeavyActor, HEAVY_GUARD } from './heavy';
+import { HEAVY_AI, type HeavyActor, HEAVY_GUARD, HEAVY_V2 } from './heavy';
 import { alertOn, at, flatLevel, gateLevel, setup, setupReal, solid, spawn, type World } from './testkit';
 
 const DT = FIXED_DT;
@@ -33,7 +33,7 @@ function longestRun(ks: number[]): number {
 
 describe('B1 — no velocity survives the thrust', () => {
   for (const scale of [1, 0.5, 0.35]) {
-    it(`unobstructed whiff at dt × ${scale}: exactly ${HEAVY.thrust.lunge} m of travel, then still through the whole recovery`, () => {
+    it(`unobstructed whiff at dt × ${scale}: exactly ${HEAVY_V2.thrust.lunge} m of travel (HEAVY v2: was ${HEAVY.thrust.lunge}), then still through the whole recovery`, () => {
       const dt = DT * scale;
       const w = setupReal([spawn(301, at(0, 0, 5), Math.PI)], at(0, 0, 0), flatLevel(), 0);
       w.run(0.05);
@@ -48,7 +48,7 @@ describe('B1 — no velocity survives the thrust', () => {
       }
       expect(heavyHits(w, h)).toHaveLength(0);
       const atRecover = { ...h.pos };
-      expect(distXZ(from, atRecover)).toBeCloseTo(HEAVY.thrust.lunge, 2);
+      expect(distXZ(from, atRecover)).toBeCloseTo(HEAVY_V2.thrust.lunge, 2);
       while (h.debug().action === 'recover' && n < 4000) {
         w.step(emptyInput(), dt);
         n++;
@@ -322,7 +322,9 @@ describe('S7 — the drop-attack response (hand-emitted dropStart)', () => {
 
   it('H-S2: no thrust is announced up a rise it cannot mount (0.5 / 1.1 m); a step it can (0.3 m) is fine', () => {
     const go = (rise: number) => {
-      const w = setup([spawn(301, at(0, 0, 5), Math.PI)], at(0, rise + 0.02, 0), flatLevel([solid(box3(-4, 0, -4, 4, rise, 2))]), 0);
+      // HEAVY v2: the thrust's honest reach (2.65 m at full extension) can reach a player standing JUST up a low rise from its
+      // foot — he stands 1 m farther onto it here, beyond every reach a heavy stopped at its foot has
+      const w = setup([spawn(301, at(0, 0, 5), Math.PI)], at(0, rise + 0.02, -1), flatLevel([solid(box3(-4, 0, -4, 4, rise, 2))]), 0);
       w.run(0.05);
       alertOn(w, w.heavies[0] as never);
       w.run(2.5);
