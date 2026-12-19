@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { PhysicsWorld } from '../core/physics';
 import { buildAscentPreview } from './relief';
 import { ascent1ADraft } from './relief.draft';
-import { boundaryZoneProblems, validateWater, waterRunProblems, withFalls } from './water';
+import { boundaryZoneProblems, validateWater, waterEdgeProblems, waterRunProblems, withFalls } from './water';
 
 const SEEDS = [1, 2, 3, 7, 42];
 const count = (ps: string[], re: RegExp) => {
@@ -36,5 +36,9 @@ describe('water a runner meets', () => {
       for (const z of zs) console.log(`WATERZONE seed ${seed}: zone ${z.id} ${z.tag} top ${z.box.max.y.toFixed(2)}`);
       expect(zs.every((z) => z.tag === 'closed-gorge'), 'only the culvert behind the gate (beyond the playable edge)').toBe(true);
       expect(boundaryZoneProblems(p.level, (x, z) => W.waterAt(x, z))).toEqual([]);
+      // no water standing above its own bank; the edges deeper than 0.3 m reported
+      const edge = waterEdgeProblems(p.level, falls);
+      console.log(`WATEREDGE seed ${seed}: ${edge.walls.length} wall vertices, ${edge.deepEdges} edge vertices deeper than 0.3 m`);
+      expect(edge.walls.filter(Boolean)).toEqual([]);
     }, 600_000);
 });
