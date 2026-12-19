@@ -979,6 +979,34 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               float dust=cap*smoothstep(.27,.72,fine.g+.4*pool+.32*block);
               depth=mix(depth,snow*.89*dust,wall);
             }
+            #ifdef DRIFT_LEDGE
+              // The high shelf behind the temple is seen almost edge-on from
+              // the lake. Carry the cornice down its face in broken fans of
+              // snow, leaving dark flutes between them. Use the terrain's own
+              // grain and depth: no detached snow surface over the cliff.
+              float rise=p.y-islandY.x;
+              float across=abs(garden.x-12.);
+              if(winterCherry.z>0. && garden.y>80. && rise>12. && across<56.) {
+                float ridge=smoothstep(80.,83.,garden.y)*smoothstep(12.,19.,rise)
+                           *(1.-smoothstep(54.,56.,across));
+                float run=p.x+.48*garden.y;
+                float fold=run+.36*rise+1.6*sin(.34*run-.23*rise)+.74*fleck;
+                float spine=abs(fract(.053*fold)-.5);
+                float flake=abs(fract(.14*fold+.061*rise+.28*fine.g)-.5);
+                float gully=.61*sin(.22*run+.27*rise)+.35*sin(.32*fold)+.28*grain;
+                float edge=rise-36.+15.*(.29-spine)+5.*gully+2.*fleck;
+                float cornice=smoothstep(-.6,1.2,edge);
+                float shelf=smoothstep(.29,.52,flake+.16*fleck)*smoothstep(-13.,1.,edge);
+                float slate=.035+.23*spine+.16*flake+.049*gully;
+                paperInk=mix(paperInk,vec3(.75,.91,1.03)*slate,ridge*.78*slope);
+                // Lose both exposed shoulders in paper mist; the lit face
+                // recedes diagonally rather than ending in a square corner.
+                float shoulder=across+.81*rise+2.*gully+1.6*fleck;
+                float mist=.88*ridge*smoothstep(63.,83.,shoulder);
+                paperInk=mix(paperInk,vec3(.88,.86,.82),mist);
+                depth=max(depth,ridge*snow*max(.97*cornice,.83*shelf))*(1.-mist);
+              }
+            #endif
           #endif
           float sunlit=clamp(.84*level+.22*N.y+.36*fleck,0.,1.);
           vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);
