@@ -159,7 +159,8 @@ export const MASTER_AI = {
   // attack, bolt and patch of his ends; a kneel (`stagger`, exposed) of breakKneel s in which hits land on stage 2's pool,
   // capped at kneelCapFrac of it; then his roar (untouchable); his first attack ≥ firstAttack s after it. STAGE 2
   // (cracked): pools[1] HP, poise poise2, the Bandit King's RAGE as his baseline (`rage`).
-  stages: { pools: [340, 440] as readonly number[], fireAt: 0.6, breakKneel: 2.5, kneelCapFrac: 0.15, firstAttack: 1.0, poise2: 90 },
+  // (the user's ruling, 2026-12-19: four braziers in the hall, stage 1 kept hard, stage 2 "down by 20") pools 340 / 420
+  stages: { pools: [340, 420] as readonly number[], fireAt: 0.6, breakKneel: 2.5, kneelCapFrac: 0.15, firstAttack: 1.0, poise2: 90 },
   // STAGE 2, CRACKED (the bench's V14, the Mechanics Lead's pick): hits outside an OPENING (a recovery, a stagger / stun /
   // broken cast, an exposed window, the kneel) deal `outsideOpening` × (the armour is cracked, not gone); his tempo commits
   // the chain from as far as its first cut reaches (DASH_CHAIN_MAX) with a gap floor of `gapFloor` s after a recovery;
