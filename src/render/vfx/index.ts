@@ -48,6 +48,8 @@ function committed(a: CharacterView) {
   return a.telegraphCommitted ?? a.animProgress >= commitFrac;
 }
 
+/** A Shogun bolt's landing mark is recomputed when its heading turns past this (cos 3°) or its speed changes by 10 %. */
+const REAIM_COS = Math.cos(3 * Math.PI / 180);
 const tau = 2 * Math.PI;
 const unit = (x: number) => clamp(x, 0, 1);
 const up = new T.Vector3(0, 1, 0), right = new T.Vector3(1, 0, 0), front = new T.Vector3(0, 0, 1);
@@ -1947,7 +1949,7 @@ export class InkVfx implements VfxSystem {
   }
   /** The master's bolts in flight: where each one's straight path meets the floor or a solid (found once, at first
    *  sight; bodies ignored, like his cast reach), and how long it flies there. */
-  private boltMarks = Array.from({ length: 8 }, () => ({ id: -1, seen: false, flight: 0, p: new T.Vector3(), n: new T.Vector3() }));
+  private boltMarks = Array.from({ length: 8 }, () => ({ id: -1, seen: false, flight: 0, p: new T.Vector3(), n: new T.Vector3(), dir: new T.Vector3(), speed: 0 }));
   private boltFrom = new T.Vector3(); private boltU = new T.Vector3(); private boltW = new T.Vector3();
   /** His bolt's landing tell: a closing ink ring with a gold hairline on the surface it will strike, its ember heart
    *  swelling as the bolt arrives; gone when it lands. An aim point, not an area. */
@@ -1955,20 +1957,29 @@ export class InkVfx implements VfxSystem {
     const speed = Math.hypot(shot.vel.x, shot.vel.y, shot.vel.z);
     let slot: (typeof this.boltMarks)[number] | undefined;
     for (const b of this.boltMarks) if (b.id === shot.id) { slot = b; break; }
-    if (!slot) {
+    const heading = this.boltFrom.set(shot.vel.x, shot.vel.y, shot.vel.z).divideScalar(Math.max(speed, 1e-6));
+    // Re-aimed under the same id (a deflection, a redirect): its old mark is wrong; mark it again from here.
+    const turned = !!slot && (slot.dir.dot(heading) < REAIM_COS || Math.abs(speed - slot.speed) > 0.1 * slot.speed);
+    if (!slot || turned) {
       const physics = this.physics ?? this.levelPhysics();
-      if (!physics || speed < 1) return;
-      for (const b of this.boltMarks) if (b.id < 0) { slot = b; break; }
+      if (!physics) return;
+      if (!slot) { for (const b of this.boltMarks) if (b.id < 0) { slot = b; break; } }
       if (!slot) return;
-      slot.id = shot.id; slot.flight = 0;
-      const hit = physics.raycast(shot.pos, { x: shot.pos.x + shot.vel.x * 3, y: shot.pos.y + shot.vel.y * 3, z: shot.pos.z + shot.vel.z * 3 });
-      if (hit) { slot.p.set(hit.point.x, hit.point.y, hit.point.z); slot.n.set(hit.normal.x, hit.normal.y, hit.normal.z).normalize(); slot.flight = hit.t * 3; }
+      slot.id = shot.id; slot.flight = 0; slot.dir.copy(heading); slot.speed = speed;
+      // Only as far as it flies before it expires (`lifeLeft`); a bolt whose life isn't published, or that runs out
+      // first, marks nothing.
+      const left = shot.lifeLeft !== undefined && Number.isFinite(shot.lifeLeft) ? Math.min(3, shot.lifeLeft) : 0;
+      const hit = left > 0 && speed >= 1 ? physics.raycast(shot.pos, { x: shot.pos.x + shot.vel.x * left, y: shot.pos.y + shot.vel.y * left, z: shot.pos.z + shot.vel.z * left }) : null;
+      if (hit) { slot.p.set(hit.point.x, hit.point.y, hit.point.z); slot.n.set(hit.normal.x, hit.normal.y, hit.normal.z).normalize(); slot.flight = hit.t * left; }
     }
     slot.seen = true;
     if (!(slot.flight > 0) || speed < 1) return;
     // Past its mark (it went through, or was deflected): nothing left to warn of.
     if ((slot.p.x - shot.pos.x) * shot.vel.x + (slot.p.y - shot.pos.y) * shot.vel.y + (slot.p.z - shot.pos.z) * shot.vel.z <= 0) return;
     const eta = this.boltFrom.set(shot.pos.x, shot.pos.y, shot.pos.z).distanceTo(slot.p) / speed, k = unit(1 - eta / slot.flight);
+    // Every frame, not only when marked: a bolt that can no longer get there before it expires (slowed, or its life
+    // not published) shows no ring.
+    if (!(shot.lifeLeft !== undefined && Number.isFinite(shot.lifeLeft) && eta <= shot.lifeLeft)) return;
     const n = slot.n;
     this.boltU.set(n.y, -n.x, 0); if (this.boltU.lengthSq() < 0.01) this.boltU.set(0, n.z, -n.y);
     this.boltU.normalize(); this.boltW.crossVectors(n, this.boltU);
