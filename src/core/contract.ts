@@ -572,6 +572,7 @@ export type AnimState =
   | 'knockdown' // a light enemy swept off its feet (leg cut): on the ground, cannot act
   | 'getUp' // rising from a knockdown
   | 'berserk' // the player's Berserk activation flourish (the live state is CharacterView.berserk)
+  | 'recoil' // the player's sword swing bounced off a guard (every target of the swing met a guard): a short recovery, no combo advance
   // combat variety (user 2026-12-18): the heavy verb, its launcher, directional light strokes
   | 'heavyAttack' // right-click heavy stroke
   | 'launcher' // light-light-heavy: a rising stroke that throws a light enemy into the air
@@ -886,7 +887,9 @@ export interface GameEvents {
     /** The blow's direction, as in `hit`. */
     dir?: Vec3;
     /** True when it met a GUARD (a sword swing bounces), not i-frames or invulnerability. */
-    guard?: boolean };
+    guard?: boolean;
+    /** What was deflected: a sword kind bounces, a thrown kind ('shuriken', 'fire') ricochets. */
+    kind?: HitKind };
   dodge: { id: number; pos: Vec3; dir: Vec3; air: boolean };
   /** A dodge that avoided an attack inside its i-frames — VFX flourish + slow-mo hook. */
   perfectDodge: { id: number; pos: Vec3 };
