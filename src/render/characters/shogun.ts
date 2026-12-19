@@ -5,8 +5,8 @@ const { PI, cos, sin, abs } = Math;
 const sides = [-1, 1];
 const ink = 0,
   black = 3,
-  lacquer = 40,
   leaf = 41;
+export const lacquer = 40;
 // Additional swatches confined to the temple costume. The two sides of
 // the crescent, the mask and the cords all share the same ink batch.
 export const gilt = 45,
@@ -17,7 +17,9 @@ export const gilt = 45,
   crest = 50,
   breast = 51,
   steel = 52,
-  stroke = 53;
+  stroke = 53,
+  ember = 54,
+  rags = 55;
 
 function kabuto(b: Brush) {
   b.joint = 'hood';
@@ -324,9 +326,23 @@ export function templeArmour(b: Brush) {
 // hem on a plate and around the blade of the crest. Scratches are tied
 // to those coordinates, so they cannot crawl as the shoulders rotate.
 export const templeWash = `
+  float splitArmour=smoothstep(.01,.2,fractureTime);
+  if(k==${ember}. || k==${rags}.) {
+    vec4 fibre=texture2D(brush,st*vec2(.58,1.34),-.7);
+    float flare=1.-smoothstep(.22,.68,fractureTime);
+    float core=abs(cos(st.x*6.283));
+    vec3 coal=vec3(.046,.009,.023);
+    vec3 heat=vec3(1.19,.045,.009)+vec3(.21,.38,.064)*smoothstep(.72,.99,core+.24*fibre.r);
+    if(k==${rags}.) {
+      if(fibre.b+.26*fibre.a<.11+.52*st.y || fractureTime<.2)discard;
+      heat=mix(coal,vec3(.81,.033,.009),smoothstep(.58,1.1,core+.21*fibre.b));
+    }
+    finishInk(mix(coal,heat,splitArmour)*(.85+.19*sin(omen.x*7.+rest.y*8.)+.37*fibre.r+.62*flare));
+    return;
+  }
   if(k==${eye}.) {
     float core=smoothstep(.1,.34,st.y)*(1.-smoothstep(.72,1.,st.y));
-    finishInk(vec3(1.6,.19,.018)*omen.y+vec3(.32,1.06,.62)*core*omen.y+charge*vec3(.28,.28,.22));
+    finishInk(vec3(1.6,.19,.018)*omen.y+mix(vec3(.32,1.06,.62),vec3(.74,.60,.21),splitArmour)*core*omen.y+charge*vec3(.28,.28,.22));
     return;
   }
   if(k==${plume}.) {
@@ -403,6 +419,18 @@ export const templeWash = `
     // Red light between the plates; retain the dark knots and gilt rims.
     float seam=smoothstep(.61,.95,st.y)*(.7+.3*sin(omen.x*8.+rest.y*3.));
     pigment+=vec3(.86,.083,.009)*omen.z*(.39*(1.-grazing)+seam);
+    if(splitArmour>0.) {
+      float fissure=abs(rest.x+.24*rest.y+.12*sin(14.*rest.y)+.027*fibre);
+      if(k==${crest}.) {
+        float chip=abs(rest.x+.59+.34*rest.y+.153*abs(fract(rest.y*5.8)-.5)+.073*fibre);
+        float split=1.-smoothstep(.009,.024,chip);
+        pigment=mix(pigment,coal,splitArmour*(1.-smoothstep(.024,.049,chip)));
+        pigment=mix(pigment,vec3(1.25,.19,.011),splitArmour*split);
+      } else {
+        float crack=k==${breast}.?1.-smoothstep(.13,.46,fissure):k==${laced}. || k==${iron}.?seam*.66:0.;
+        pigment=mix(pigment,vec3(1.24,.107,.018),splitArmour*crack);
+      }
+    }
     pigment=mix(pigment,vec3(1.31,.263,.022)+.53*pigment,charge*heat*smoothstep(.05,.32,pigment.r));
     finishInk(pigment);
     return;

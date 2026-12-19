@@ -6,7 +6,7 @@ import { deliverHit, makeHit } from '../../mechanics/shared/damage';
 import { harness } from '../../mechanics/boss/testing';
 import { scriptedInput } from '../../core/input';
 import { angleDiff } from '../../core/math';
-import { at, engage, masterSpawn, setup, setupReal } from '../../mechanics/boss/master/testkit';
+import { at, engage, masterSpawn, pastEngageBeat, setup, setupReal } from '../../mechanics/boss/master/testkit';
 import { MASTER_AI, MH } from '../../mechanics/boss/master/master';
 import { Library } from '../../render/characters/library';
 import { Rig } from '../../render/characters/pose';
@@ -779,7 +779,12 @@ it.each(['chain', 'counter', 'step'] as const)('keeps the master sword on the sw
   r.dispose();
 });
 
-it.each([30, 60, 144])('keeps the 2.5 m master’s steel and ink inside the 2.6 m wedge at %i Hz', (hz) => {
+it.each([
+  [30, false],
+  [60, false],
+  [144, false],
+  [60, true],
+] as const)('2.5 m master: steel and ink stay in the 2.6 m wedge at %i Hz (cracked %s)', (hz, armourCracked) => {
   for (const kind of ['chain', 'counter', 'step'] as const) {
     // At 30 Hz cut two lands between renders. Sample near the end of
     // the following tick, after the advancing root has moved under it.
@@ -807,6 +812,7 @@ it.each([30, 60, 144])('keeps the 2.5 m master’s steel and ink inside the 2.6 
       const v = w.master.view();
       if (v.height === 2) v.height = 2.5; // simulate size only on the old producer
       v.pos = new Vector3().copy(previous.pos).lerp(v.pos, t - tick);
+      v.armourCracked = armourCracked;
       rig.pose(v, 1 / hz);
       const steel = rig.parts.sword.matrixWorld;
       const tip = new Vector3(0, 0, 1.059 * 1.85).applyMatrix4(steel);
@@ -1076,6 +1082,134 @@ it.each([1, 4])('meets the airborne swipe above the kabuto (every %i ticks)', (i
   expect(strikes).toBe(1);
   expect(recovered).toBe(true);
   rig.dispose();
+});
+
+it.each([30, 60, 144])('keeps the cracked guard hilt in reach on the first stationary tell at %i Hz', (hz) => {
+  for (const telegraph of ['slash', 'rush'] as const) {
+    const rig = new Rig(library, 'shogun', 'shogun');
+    const v: CharacterView = {
+      ...setup(at(0, 0, -20)).master.view(),
+      anim: 'idle',
+      grounded: true,
+      stance: 'guard',
+      armourCracked: true,
+      awareness: 'alert',
+    };
+    const { sword, handL, handR } = rig.parts;
+    for (let i = 0; i < hz; i++) rig.pose(v, 1 / hz);
+    const joints = [sword, handL, handR, handL.parent!, handR.parent!];
+    const last = joints.map((o) => new Vector3().setFromMatrixPosition(o.matrixWorld));
+    rig.pose({ ...v, anim: 'windup', telegraph, animTime: 0, animProgress: 0 }, 1 / hz);
+    joints.forEach((o, i) =>
+      expect(last[i].distanceTo(new Vector3().setFromMatrixPosition(o.matrixWorld))).toBeLessThan(0.005),
+    );
+    rig.dispose();
+  }
+});
+
+it.skipIf(!('stages' in MASTER_AI)).each([30, 60, 144])(
+  'times flying plates from the real stage flip and carries the hilt into the next rush at %i Hz',
+  (hz) => {
+    const w = setup(at(0, 0, -6));
+    const rig = new Rig(library, 'shogun', 'shogun');
+    w.run(0.05);
+    engage(w);
+    pastEngageBeat(w);
+    const dt = 1 / hz;
+    rig.pose(w.master.view(), dt, dt, 1 - dt);
+    w.master.debugSetPhase(w.ctx(), 3);
+    const hilt = () => new Vector3().setFromMatrixPosition(rig.parts.sword.matrixWorld);
+    let tick = 0,
+      rushed = false;
+    for (let frame = 0; frame < 5 * hz; frame++) {
+      while (tick < Math.floor((frame * 60) / hz)) {
+        if (tick === 240) {
+          w.player.pos.z = 0;
+          expect(w.master.debugStartAttack('rush', w.ctx())).toBe(true);
+        }
+        w.step();
+        tick++;
+      }
+      const v = w.master.view(),
+        t = frame / hz;
+      const previous = hilt();
+      rig.pose(v, dt, dt, 1 + t);
+      // On the flip tick the old animation can still be visible. VFX
+      // schedules its burst from that tick, not the following stagger.
+      expect(v.armourCracked).toBe(true);
+      expect(rig.guard!.fractureTime).toBeCloseTo(Math.min(t, 2.5), 6);
+      if (tick > 240 && v.anim === 'windup' && v.telegraph === 'rush') {
+        expect(hilt().distanceTo(previous)).toBeLessThan(0.02);
+        rushed = true;
+        break;
+      }
+    }
+    expect(rushed).toBe(true);
+    rig.dispose();
+  },
+);
+
+const landings = [30, 60, 144].flatMap((hz) => [false, true].map((paused) => ({ hz, paused })));
+it.each(landings)('lands both boots at $hz Hz (paused on entry: $paused)', ({ hz, paused }) => {
+  // Catch a short hit, full compression with a fast follow-up, and a long run-out.
+  for (const distance of [3, 6, 10]) {
+    const w = setupReal(at(0, 0, -20));
+    const rig = new Rig(library, 'shogun', 'shogun');
+    const { bootL, bootR, footL, footR } = rig.parts;
+    const boots = [bootL, bootR, footL, footR];
+    let tick = 0,
+      frames = 0,
+      planted = false;
+    for (let i = 0; i < 60; i++) w.step();
+    w.player.pos.z = 6 - distance;
+    if (distance === 6) w.master.debugSetPhase(w.ctx(), 3);
+    expect(w.master.debugStartAttack('rush', w.ctx())).toBe(true);
+    let rushed = false;
+    for (let frame = 1; frame <= hz * 2; frame++) {
+      while (tick < Math.floor((frame * 60) / hz)) {
+        w.step();
+        tick++;
+      }
+      const v = w.master.view();
+      if (rushed && v.anim !== 'rush' && v.anim !== 'recover') break;
+      const previous = boots.map((b) => b.matrixWorld.clone());
+      // A catch-up tick can end the rush before pause freezes the first recovery render.
+      const freeze = paused && rushed && v.anim === 'recover' && frames === 0;
+      rig.pose(v, freeze ? 0 : 1 / hz);
+      if (v.anim === 'rush') rushed = true;
+      if (!rushed || v.anim !== 'recover') continue;
+      boots.forEach((b, i) => {
+        // Compare fitted actor-space matrices without refreshing the skeleton.
+        const p = new Vector3(),
+          q = new Quaternion(),
+          scale = new Vector3();
+        const prior = new Vector3(),
+          rotation = new Quaternion();
+        previous[i].decompose(prior, rotation, scale);
+        b.matrixWorld.decompose(p, q, scale);
+        expect(p.distanceTo(prior)).toBeLessThan(frames ? (v.armourCracked ? 4.4 : 3.5) / hz : 0.005);
+        if (freeze && i >= 2) expect(p.distanceTo(prior)).toBeLessThan(1e-5);
+        if (!frames) expect(q.normalize().angleTo(rotation.normalize())).toBeLessThan(0.005);
+        expect(p.y).toBeGreaterThan(0.015);
+        if (i >= 2 && frames / hz >= (v.armourCracked ? 0.2 : 0.26)) {
+          expect(p.y).toBeLessThan(0.025);
+          planted = true;
+        }
+      });
+      if (!frames || frames === Math.round(hz * 0.1)) {
+        // Pausing on touchdown or in mid-gather must not release the
+        // landing. Resume on the original trajectory and test it above.
+        const held = boots.map((b) => b.matrixWorld.clone());
+        for (let i = 0; i < 2; i++) {
+          rig.pose(w.master.view(), 0);
+          boots.forEach((b, j) => expect(b.matrixWorld.elements).toEqual(held[j].elements));
+        }
+      }
+      frames++;
+    }
+    expect(planted).toBe(true);
+    rig.dispose();
+  }
 });
 
 it.each([6, 10])('presents the point before launch and through the enemyRush hit at %i m', (distance) => {
