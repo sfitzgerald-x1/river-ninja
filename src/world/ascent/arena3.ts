@@ -27,10 +27,11 @@ export function buildArena3(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   const line: ArenaInfo['perimeter'] = [];
   const decks: number[] = [];
   const w = (r: { x0: number; z0: number; x1: number; z1: number }, h = 3) => softWall(b, r, y, h, 'stone', 'temple-wall', g, line);
-  // broken walls: the entrance at pad x +9 … +13 (south, the shrine stairs' mouth); gaps where they have fallen; the north
-  // is open to the great stair
-  w(rectXZ(P.x0, P.z0, X(39), P.z0 + 0.6));
-  w(rectXZ(X(43), P.z0, X(54), P.z0 + 0.6));
+  // broken walls: the entrance at pad x +9 … +13 (south, the shrine stairs' mouth) in its GATEHOUSE (posts pad x +7 … +9
+  // and +13 … +15: the walls stop at the posts' outer faces); gaps where they have fallen; the north is open to the great
+  // stair — the WARD closes all of it while the Ronin fights (below)
+  w(rectXZ(P.x0, P.z0, X(39) - GATEHOUSE_POST, P.z0 + 0.6));
+  w(rectXZ(X(43) + GATEHOUSE_POST, P.z0, X(54), P.z0 + 0.6));
   w(rectXZ(X(56.5), P.z0, P.x1, P.z0 + 0.6), 2.2);
   w(rectXZ(P.x0, P.z0 + 0.6, P.x0 + 0.6, Z(128)));
   w(rectXZ(P.x0, Z(131), P.x0 + 0.6, Z(135)), 2.4);
@@ -68,8 +69,11 @@ export function buildArena3(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   ])
     b.decorAt('stoneLantern', X(lx), Z(lz), { tag: 'ronin' });
   // (the south torii on the approach: build.ts `arenaApproach`)
-  const gate = box3(X(39), y, P.z0, X(43), y + DOOR_H, P.z0 + 0.6);
   const court = rectXZ(P.x0 + 2, P.z0 + 2, P.x1 - 2, Z(148.4));
+  const gate = box3(X(39), y, P.z0, X(43), y + DOOR_H, P.z0 + 0.6);
+  // THE ENTRANCE GATEHOUSE (the user: you cannot leave a boss fight): posts and a lintel to the floor + 12 — the shut door
+  // has no top to stand on
+  entranceGatehouse(b, gate, y, y + A3_GATEHOUSE_TOP, g, box3(court.x0, y, court.z0, court.x1, y + 8, court.z1));
   const boss = bossSpawn(b, 'hollowRonin', 3, X(46), Z(138), Math.PI, y);
   const seal = frame.seal;
   registerArena({
@@ -87,11 +91,21 @@ export function buildArena3(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
     decks,
     roofed: false,
   });
-  return fortRecord(b, 3, "The Hollow Ronin's sunken shrine", court, y, [gate, box3(X(31), y, Z(148.4), X(61), y + 3, Z(149))], boss.id, gate, [box3(X(30), y - 1, Z(117), X(62), y + DECK_H + 1, Z(149))], seal ? [seal] : [], { x: X(46.5), z: Z(144.5) });
+  const fort: FortWithLeaves = fortRecord(b, 3, "The Hollow Ronin's sunken shrine", court, y, [gate, box3(X(31), y, Z(148.4), X(61), y + 3, Z(149))], boss.id, gate, [box3(X(30), y - 1, Z(117), X(62), y + DECK_H + 1, Z(149))], seal ? [seal] : [], { x: X(46.5), z: Z(144.5) });
+  // THE RONIN's WARD (his ink veil; `Fort.wards`): four slabs 0.4 m outside the fort's bounds, the floor − 3 to the floor
+  // + 14, butt-jointed, over every fallen gap and the open north exit; split round the gatehouse, which closes the door's
+  // span to the floor + 12. Its slabs reach under the lowest ground along them (`floorAt`).
+  const house = box3(X(39) - GATEHOUSE_POST, y - 1, P.z0 - 0.4, X(43) + GATEHOUSE_POST, y + A3_GATEHOUSE_TOP, P.z0 + 0.6);
+  fort.wards = wardsOf(fort.bounds, y, [house], (x, z) => b.th(x, z));
+  return fort;
 }
 
 /** Today's A3 pad corner (x0, z0): the design's origin — every arena 3 point is measured from it. */
 export const A3_PAD0 = { x: 30, z: 117 } as const;
+/** The gatehouse's top over the floor (the lip rule's height: nothing reaches it from the floor or the terrace). */
+export const A3_GATEHOUSE_TOP = 12;
+/** A gatehouse post's width either side of the door. */
+export const GATEHOUSE_POST = 2;
 
 // ---------------------------------------------------------------------------------------- THE WARD AND THE GATEHOUSE
 // (written for arena 3 to the world coder's signatures; it lifts them into arenaKit.ts for every boss arena)
@@ -146,14 +160,22 @@ export function wardsOf(bounds: Box3, floorY: number, openings: Box3[] = [], flo
 }
 
 /** THE ENTRANCE GATEHOUSE: a post either side of the gate (2 m wide) and a capped LINTEL over it from the door's top to
- *  `top` (the lip rule's height), the posts and lintel 1.4 m deep through the wall and the ward's plane — the shut door
- *  has no top to stand on, and the ward's split round the gate meets the posts. Returns the three solids. */
-export function entranceGatehouse(b: LevelBuilder, gate: Box3, floorY: number, top: number, group: number): Solid[] {
+ *  `top` (the lip rule's height), through the wall and 0.4 m beyond the door's outer face (the ward's plane) — the shut
+ *  door has no top to stand on, and the ward's split round the gate meets the posts. `court` (optional: the arena's
+ *  courtyard) names the inside: there the posts stop FLUSH with the door's inner face, where the gate's leaves hang and
+ *  swing in (`gateLeavesOf`); without it they also run 0.4 m beyond the inner face. Returns [post, post, lintel]. */
+export function entranceGatehouse(b: LevelBuilder, gate: Box3, floorY: number, top: number, group: number, court?: Box3): Solid[] {
   const thinX = gate.max.x - gate.min.x < gate.max.z - gate.min.z;
-  const POST = 2;
+  const POST = GATEHOUSE_POST;
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
-  // through the wall: from 0.4 m outside the gate's outer face (the ward's plane) to 0.4 m inside its inner face
-  const [d0, d1] = thinX ? [gate.min.x - 0.4, gate.max.x + 0.4] : [gate.min.z - 0.4, gate.max.z + 0.4];
+  // through the wall: 0.4 m beyond the door's outer face (the ward's plane); on the inside flush with its inner face when
+  // the court is known (the leaves' hinge line), else 0.4 m beyond it too
+  const lo = thinX ? gate.min.x : gate.min.z;
+  const hi = thinX ? gate.max.x : gate.max.z;
+  const mid = (lo + hi) / 2;
+  const inward = court ? Math.sign((thinX ? (court.min.x + court.max.x) / 2 : (court.min.z + court.max.z) / 2) - mid) || 1 : 0;
+  const d0 = inward < 0 ? lo : lo - 0.4;
+  const d1 = inward > 0 ? hi : hi + 0.4;
   const [a0, a1] = thinX ? [gate.min.z, gate.max.z] : [gate.min.x, gate.max.x];
   const rect = (s0: number, s1: number) => (thinX ? rectXZ(d0, s0, d1, s1) : rectXZ(s0, d0, s1, d1));
   const postA = b.grounded(rect(a0 - POST, a0), r3(top), 'stone', { tag: 'gatehouse', group });
