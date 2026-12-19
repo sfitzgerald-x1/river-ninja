@@ -4,9 +4,12 @@
 // kept while within 3 m). A phantom without the flag is unchanged.
 import { describe, expect, it } from 'vitest';
 import type { EnemySpawn } from '../../core/contract';
-import { makeHit } from '../shared/damage';
+import { scriptedInput } from '../../core/input';
+import { box3 } from '../../core/math';
+import { resumePlayer } from '../../game/resume';
+import { deliverHit, makeHit } from '../shared/damage';
 import { PHANTOM_AI } from './phantom';
-import { at, flatLevel, setup, spawn } from './testkit';
+import { at, flatLevel, setup, setupReal, spawn, zone } from './testkit';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type B = any;
@@ -74,5 +77,97 @@ describe('the phantom ambush (EnemySpawn.ambush)', () => {
     w.run(0.5);
     expect(w.events('ambush')).toHaveLength(1);
     for (const ph of w.phantoms) expect(ph.awareness()).not.toBe('unaware');
+  });
+
+  // ---- the boss reviewer's read of 5fbbbdb
+  const states = (w: { phantoms: { awareness(): string }[] }) => w.phantoms.map((ph) => ph.awareness());
+  const killAndResume = (w: ReturnType<typeof setupReal>) => {
+    deliverHit(w.ctx(), w.player, { ...makeHit(w.phantoms[0], w.player, { damage: 5, kind: 'hazard', knockback: 0 }), heavy: true });
+    expect(w.player.alive()).toBe(false);
+    w.run(1.0);
+    resumePlayer(w.player, at(0, 0, -16), w.ctx());
+  };
+
+  it('a SHRINE RESUME after the spring: back to hidden at their posts, the latch cleared — walking in springs it again with its tell', () => {
+    const w = setupReal(trio(), at(0, 0, -4.9), flatLevel());
+    w.run(0.9);
+    expect(w.events('ambush')).toHaveLength(1);
+    killAndResume(w);
+    w.run(0.95);
+    const s1 = states(w);
+    w.run(18);
+    const s2 = states(w);
+    expect(s1.every((x) => x === 'unaware')).toBe(true);
+    expect(s2.every((x) => x === 'unaware')).toBe(true);
+    for (const ph of w.phantoms) expect(Math.hypot(ph.pos.x - (ph as B).post.x, ph.pos.z - (ph as B).post.z)).toBeLessThan(0.05);
+    expect(w.events('ambush')).toHaveLength(1);
+    (w.player as B).pos.z = -2;
+    w.run(1.0);
+    console.log(`[ambush] resume: 0.95 s ${s1.join('/')}, 18.95 s ${s2.join('/')}; walking back in: ${w.events('ambush').length} ambush events, ${states(w).join('/')}`);
+    expect(w.events('ambush')).toHaveLength(2);
+    expect(states(w).every((x) => x !== 'unaware')).toBe(true);
+  });
+
+  it('a death BEFORE the spring leaves them hidden (one spring later); one dead member: the re-spring raises the other two', () => {
+    const w = setupReal(trio(), at(0, 0, -16), flatLevel());
+    w.run(0.9);
+    killAndResume(w);
+    w.run(1);
+    expect(w.events('ambush')).toHaveLength(0);
+    expect(states(w).every((x) => x === 'unaware')).toBe(true);
+    // one member dies after a spring, then a resume: two rise on the re-spring
+    const v = setupReal(trio(), at(0, 0, -4.9), flatLevel());
+    v.run(0.9);
+    const dead = v.phantoms[0];
+    deliverHit(v.ctx(), dead, makeHit(v.player, dead, { kind: 'swipe', damage: 99, knockback: 0 }));
+    expect(dead.alive()).toBe(false);
+    killAndResume(v);
+    v.run(1);
+    (v.player as B).pos.z = -2;
+    v.run(1);
+    const alive = v.phantoms.filter((ph) => ph.alive());
+    expect(v.events('ambush')).toHaveLength(2);
+    expect(alive).toHaveLength(2);
+    expect(alive.every((ph) => ph.awareness() !== 'unaware')).toBe(true);
+  });
+
+  it('a NON-lethal hazard return does not reset a sprung ambush', () => {
+    const lv = flatLevel([], [zone('killVolume', box3(-2, -1, -1, 2, 3, 2))]);
+    const h = setupReal(trio(), at(0, 0, -10), lv);
+    for (let i = 0; i < 120 && !(h.player as B).hazardReturns; i++) h.step(scriptedInput(['forward', 'sprint']));
+    expect((h.player as B).hazardReturns).toBe(1);
+    expect(h.player.alive()).toBe(true);
+    h.run(0.5);
+    expect(h.events('ambush')).toHaveLength(1);
+    expect(states(h).some((x) => x !== 'unaware')).toBe(true);
+  });
+
+  it('discovery on the spring tick does not depend on the actors\' update order', () => {
+    const s = trio().map((sp, i) => (i === 2 ? { ...sp, pos: at(0, 0, 1.5), yaw: 0 } : sp));
+    const rows: string[] = [];
+    for (const order of [s, [s[2], s[0], s[1]]]) {
+      const w = setupReal(order, at(0, 0, 0), flatLevel());
+      w.step(scriptedInput(['sneak']));
+      const f = w.phantoms.find((ph) => ph.id === 503)!;
+      rows.push(`[${order.map((e) => e.id).join(',')}] ambush ${w.events('ambush').length}, #503 ${f.awareness()} assassinable ${f.canBeAssassinatedBy(w.player)}`);
+      expect(w.events('ambush')).toHaveLength(1);
+      expect(f.awareness()).toBe('unaware');
+      expect(f.canBeAssassinatedBy(w.player)).toBe(true);
+    }
+    console.log(`[ambush] update order: ${rows.join(' · ')}`);
+  });
+
+  it('a MIXED group: an ordinary blade\'s shout springs the flagged phantoms THROUGH the spring (with its cue), never around it', () => {
+    const p = (id: number, x: number, z: number) => spawn(id, at(x, 0, z), Math.PI, 'phantom', { groupId: 5, ambush: { at: ROAD, radius: 5 } });
+    const w = setupReal([p(501, 6, 1), p(502, -6, 1), spawn(503, at(0, 0, -3), Math.PI, 'blade', { groupId: 5 })], at(0, 0, -10), flatLevel());
+    w.run(6);
+    const amb = w.events('ambush');
+    const ports = w.events('teleport', (e) => e.actorId === 501 || e.actorId === 502);
+    console.log(`[ambush] mixed group: ${amb.length} ambush event(s) at ${amb.map((e) => e.time.toFixed(2)).join(',')}; phantom portals from ${ports.length ? ports[0].time.toFixed(2) : '-'}; ${w.phantoms.map((ph) => ph.awareness()).join('/')}`);
+    // every flagged phantom that woke did so through ONE spring with its cue, before any portal of theirs
+    if (w.phantoms.some((ph) => ph.awareness() !== 'unaware')) {
+      expect(amb).toHaveLength(1);
+      if (ports.length) expect(ports[0].time).toBeGreaterThanOrEqual(amb[0].time);
+    }
   });
 });
