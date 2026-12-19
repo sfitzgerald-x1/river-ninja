@@ -320,6 +320,17 @@ export abstract class Architecture {
 
   protected landmark(s:Solid,w:number,h:number,d:number) {
     const r=new Rng(s.id);
+    // Shared arena entrances are two stone jambs and a lintel, not the
+    // timber gallery below. No knocker or eave may enter a leaf's sweep.
+    if(s.material==='stone' && (s.tag==='gatehouse'||s.tag==='gatehouse-lintel')) {
+      const rows=Math.max(1,Math.round(h/.72)),rise=h/rows;
+      this.box(ink,0,h/2,0,w-.036,h-.04,d-.036);
+      for(let i=0;i<rows;i++) {
+        const bottom=i*rise+(i===0?0:.01),top=(i+1)*rise-(i===rows-1?0:.01);
+        this.box(i===rows-1?slate:r.pick([stone,'#747879','#737876']),0,(bottom+top)/2,0,w,top-bottom,d);
+      }
+      return true;
+    }
     switch(s.tag) {
       case 'seal-post': this.sealPost(w,h,d); break;
       case 'seal-lintel': this.sealRoof(w,h,d); break;

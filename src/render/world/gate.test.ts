@@ -93,14 +93,28 @@ it('keeps the actual rendered volumes inside disjoint half-spans, including ever
       }
       expect(left).toBeCloseTo(min.z,4);expect(right).toBeCloseTo(max.z,4);
     } else {
-      const jambs=level.solids.filter(({box,tag})=>tag==='temple-wall'&&box.min.z<max.z&&box.max.z>min.z&&
-        (box.max.x===min.x||box.min.x===max.x));
-      expect(jambs).toHaveLength(2);
+      // The shared entrance uses stone posts; older courts cut the opening
+      // into a plaster wall. Require a real rendered cheek on each side.
+      const normal=span==='x'?'z':'x';
+      const jambs=level.solids.filter(({box,tag})=>(tag==='temple-wall'||tag==='gatehouse')&&
+        box.min[normal]<max[normal]&&box.max[normal]>min[normal]&&box.min.y<max.y&&box.max.y>min.y&&
+        (box.max[span]===min[span]||box.min[span]===max[span]));
+      expect(jambs,`A${fort.id}`).toHaveLength(2);
+      expect(jambs.filter(s=>s.box.max[span]===min[span])).toHaveLength(1);
+      if(jambs.some(s=>s.tag==='gatehouse')) {
+        const lintel=level.solids.find(s=>s.group===jambs[0].group&&s.tag==='gatehouse-lintel');
+        expect(lintel).toBeDefined();
+        forms.solid(lintel!);
+        const arch=forms.geometry();arch.computeBoundingBox();
+        expect(arch.boundingBox!.min.y).toBeCloseTo(max.y,5);
+        expect(arch.boundingBox!.min[span]).toBeCloseTo(min[span],5);
+        expect(arch.boundingBox!.max[span]).toBeCloseTo(max[span],5);
+      }
       for(const wall of jambs) {
         forms.solid(wall);
         const g=forms.geometry();g.computeBoundingBox();
-        if(wall.box.max.x===min.x) expect(g.boundingBox!.max.x).toBeCloseTo(min.x,5);
-        else expect(g.boundingBox!.min.x).toBeCloseTo(max.x,5);
+        if(wall.box.max[span]===min[span]) expect(g.boundingBox!.max[span]).toBeCloseTo(min[span],5);
+        else expect(g.boundingBox!.min[span]).toBeCloseTo(max[span],5);
       }
     }
     door.closing(.9);
