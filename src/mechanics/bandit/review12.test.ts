@@ -7,7 +7,7 @@ import { FIXED_DT } from '../../core/contract';
 import { distXZ } from '../../core/math';
 import { kingSpawn } from './arena';
 import { ascentCampLevel } from './ascent';
-import { KING_AI } from './king';
+import { KING_AI, KING_TEST } from './king';
 import { at, flatLevel, setup } from './kingkit';
 
 // CI timing (shared, loaded runners): every test in this file gets an explicit 30 s budget — ≥ 6 × the slowest local wall
@@ -51,7 +51,9 @@ describe('K8b: the flurry at blade reach, with footwork', () => {
       Object.assign(w.player.pos, at(14.8, 0, 1.8));
     });
     const hits = w.events('hit', (e) => e.attackerId === k.id && e.targetId === w.player.id).length;
-    expect(k.pos.x).toBeLessThanOrEqual(14.4 - 0.8 + 0.01); // never over his courtyard's line
+    // (the open camp: a target outside his courtyard is closed on directly — he may step past its line; the camp before
+    // the ruling kept him inside it: KING_TEST.legacyCamp)
+    if (KING_TEST.legacyCamp) expect(k.pos.x).toBeLessThanOrEqual(14.4 - 0.8 + 0.01); // never over his courtyard's line
     expect(hits).toBeGreaterThanOrEqual(1);
   });
 });

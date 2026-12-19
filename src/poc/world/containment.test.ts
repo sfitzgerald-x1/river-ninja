@@ -14,6 +14,7 @@ import { TRICKS, tallestSingleWall } from '../../mechanics/player/kickkit';
 import { inp } from '../../mechanics/player/testkit';
 import { arenasOf, buildAscent } from '../../world/ascent';
 import { beyondSeal } from '../../world/ascent/closure';
+import { OPEN_FORTS } from '../../world/ascent/arenas';
 
 const level = buildAscent(1);
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
@@ -29,7 +30,7 @@ const motor = (() => {
 function closed(fortId: number): Level {
   const f = level.forts.find((ff) => ff.id === fortId)!;
   const lv = structuredClone(level);
-  lv.solids.push(...[f.gate!, ...(f.seal ?? [])].map((box, i) => ({ id: 98000 + fortId * 10 + i, box, material: 'wood' as const, tag: 'gate' })));
+  lv.solids.push(...[...(f.gate ? [f.gate] : []), ...(f.seal ?? [])].map((box, i) => ({ id: 98000 + fortId * 10 + i, box, material: 'wood' as const, tag: 'gate' })));
   return lv;
 }
 
@@ -161,6 +162,14 @@ describe(`the hard line with the real player motor (${motor.budgeted ? 'budgeted
         starts.push({ pos: { x, y: d.box.max.y + 0.02, z }, yaw: toward({ x, z }, sc), what: `deck ${id}` });
         starts.push({ pos: { x, y: d.box.max.y + 0.02, z }, yaw: toward({ x, z }, sc) + Math.PI / 2, what: `deck ${id} (across)` });
       }
+      // the OPEN fort (A1, the King's ruined fort): every raised fort top too — wall-walks, towers, the gatehouse's stubs,
+      // the stairs, the fallen section, the merlon caps — aimed at the seal (its perches are ruled; the HARD line is not)
+      if (A.open)
+        for (const d of lv.solids.filter((s) => s.group === 101 && s.box.max.y > A.floorY + 1.5 && s.box.max.x - s.box.min.x >= 0.6 && s.box.max.z - s.box.min.z >= 0.6)) {
+          const x = (d.box.min.x + d.box.max.x) / 2;
+          const z = (d.box.min.z + d.box.max.z) / 2;
+          starts.push({ pos: { x, y: d.box.max.y + 0.02, z }, yaw: toward({ x, z }, sc), what: `fort top ${d.id} (${d.tag})` });
+        }
       // the ground in front of the seal (the lower side), 3–9 m out, aimed at it and along it
       for (const back of [3, 6, 9]) {
         const L = Math.hypot(mid.x - sc.x, mid.z - sc.z);
@@ -240,7 +249,8 @@ describe(`the hard line with the real player motor (${motor.budgeted ? 'budgeted
       const floor = arenasOf(level).find((a) => a.fortId === f.id)!.floorY;
       console.log(`regression ${r.name}: ends at (${out.end.x.toFixed(1)}, ${out.end.y.toFixed(1)}, ${out.end.z.toFixed(1)}), highest stand ${(out.stood - floor).toFixed(2)} m over the floor, past the seal: ${out.crossed}`);
       expect(out.crossed, `${r.name}: past the seal`).toBe(false);
-      expect(out.stood - floor, `${r.name}: stood above 4.5 m`).toBeLessThanOrEqual(4.5 + 0.05);
+      // (the OPEN fort's wall-walks and towers are ruled perches: there only the hard line counts)
+      if (!OPEN_FORTS.includes(f.id)) expect(out.stood - floor, `${r.name}: stood above 4.5 m`).toBeLessThanOrEqual(4.5 + 0.05);
     }
   });
 });

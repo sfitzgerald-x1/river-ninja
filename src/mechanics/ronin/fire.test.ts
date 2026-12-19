@@ -4,11 +4,9 @@
 // an unreachable perch's Fire is cut like a shuriken.
 import { describe, expect, it } from 'vitest';
 import type { HitInfo } from '../../core/contract';
-import { FIXED_DT } from '../../core/contract';
 import { box3, distXZ } from '../../core/math';
 import { deliverHit, makeHit, type MechanicsHitInfo } from '../shared/damage';
-import { RONIN } from '../shared/tuning';
-import { at, engage, graveyard, roninSpawns, setup, solid } from './testkit';
+import { at, engage, exposeByStrike, graveyard, roninSpawns, setup, solid } from './testkit';
 
 type R = { pos: { x: number; y: number; z: number }; poise: number; hp(): number; debug(): { exposedT: number; unreachable: boolean }; view(): { anim: string } };
 const fire = (w: ReturnType<typeof setup>, r: unknown, extra: Partial<MechanicsHitInfo> = {}) =>
@@ -19,11 +17,8 @@ function engaged() {
   engage(w);
   return { w, r: w.ronin as unknown as R };
 }
-function exposed(w: ReturnType<typeof setup>, r: R) {
-  const first = deliverHit(w.ctx(), r as never, makeHit(w.player as never, r as never, { kind: 'swipe', damage: 10, poiseDamage: 8, heavy: false, knockback: 0 })) as { evaded?: boolean };
-  expect(first.evaded).toBe(true);
-  for (let i = 0; i < 120 && !(r.debug().exposedT > 0 && r.view().anim !== 'portal'); i++) w.step();
-  expect(r.debug().exposedT).toBeGreaterThan(0);
+function exposed(w: ReturnType<typeof setup>, _r: R) {
+  exposeByStrike(w); // (the rework: an evade opens nothing) his own step-strike's recovery is the window
 }
 
 describe('job 3.5: the Ronin and the player Fire', () => {
@@ -47,7 +42,7 @@ describe('job 3.5: the Ronin and the player Fire', () => {
   });
   const splashAt = (w: ReturnType<typeof setup>, r: R) => fire(w, r, { splash: true, pos: { x: r.pos.x + 2, y: 0, z: r.pos.z } } as never);
   const st = (r: R) => (r as unknown as { debug(): { state: string } }).debug().state;
-  it('job 3.5b: a burst SPLASH while POISED is evaded (no damage): he teleports, and is exposed for 0.9 s after arriving', () => {
+  it('job 3.5b: a burst SPLASH while POISED is evaded (no damage): he teleports, and is POISED on arrival (the rework: an evade opens nothing)', () => {
     const { r, w } = engaged();
     const hp = r.hp();
     const p0 = { ...r.pos };
@@ -56,12 +51,7 @@ describe('job 3.5: the Ronin and the player Fire', () => {
     expect(st(r)).toBe('evade');
     for (let i = 0; i < 120 && st(r) === 'evade'; i++) w.step();
     expect(distXZ(r.pos, p0)).toBeGreaterThan(4); // a real teleport (4.5–8 m)
-    let frames = 0;
-    while (r.debug().exposedT > 0 && frames < 200) {
-      w.step();
-      frames++;
-    }
-    expect(Math.abs(frames - Math.round(RONIN.exposed / FIXED_DT))).toBeLessThanOrEqual(1);
+    expect(r.debug().exposedT).toBe(0);
     expect(r.hp()).toBe(hp);
   });
   it('job 3.5b: inside his EXPOSED window a splash lands (damage and poise) and never moves him', () => {

@@ -38,8 +38,14 @@ export const VALLEY_RIVER: P3[] = [
   // THE BANDIT KING'S WADING REACH (cut 1, stage 1A): along the camp's east side the river runs 2.6 m under the camp's
   // floor (surface 3.4), 0.4 m deep, against the pad's edge (x ≈ 16.5) — a riffle from (19, 6, −105) down to it
   // (≤ 9°: no fall, no face) — and the valley's river below runs ≈ 1 m lower than before as far as z −275
-  [21.5, 3.4, -122], [21.5, 3.4, -140], [19, 3.4, -152], [20, 3.39, -158],
-  [32, 3.35, -166], [37, 3.3, -180], [45, 3.25, -193], [54, 3.2, -203],
+  // (the gatehouse's footings, z −152 … −147.5 and −142.5 … −138: the course straight along x 21.5, 6.4 m wide beside
+  // the two gate towers (8 m at the passage between them), its west edge at x 18.3, clear
+  // of the gate towers' faces at x 18, its east edge where it was (the toll bridge's bearing dry); the teeter
+  // stretches keep the water at the bank's foot)
+  [21.5, 3.4, -122], [21.5, 3.4, -137.2], [21.5, 3.4, -138.2], [21.5, 3.4, -142.7], [21.5, 3.4, -143.2], [21.5, 3.4, -146.8],
+  [21.5, 3.4, -147.3], [21.5, 3.4, -152], [20, 3.4, -155], [20, 3.39, -158],
+  // (the toll-road keeper's clearing at (45.1, −173.7): the course 3–5.5 m west of where it ran, its edge ≈ 11.5 m off)
+  [29, 3.35, -166], [31.5, 3.3, -180], [45, 3.25, -193], [54, 3.2, -203],
   [62.4, 3.15, -210.0], // (iii) the ford
   [70, 3.1, -216], [73, 3.05, -228], [72, 3.0, -242], [70, 2.97, -256], [70, 2.94, -266], [69, 2.9, -275], [62, 2.8, -282],
   [53.35, 2.7, -277.8], // (ii) the stepping stones
@@ -116,6 +122,13 @@ export const A1_CASCADE_FOOT: P3 = [19.22, 3.4, -106.48];
 export function ascent1ADraft(): AscentLayout {
   const L: AscentLayout = structuredClone(ASCENT);
   L.bounds = { ...L.bounds, z0: -460 };
+  // THE FORT (FORT_BLUFF, a proposal to the structures coder): the gate stairs leave the court by the north breach
+  // (x −12 … −4), follow the north ditch's outer side and come round outside the west ditch onto the stair axis — the
+  // old line ran along the north wall and through the NW tower and both ditches' corner
+  const gs = L.paths.find((p) => p.id === 'gate-stairs');
+  // (out by the breach (x −6 … 2), along the strip between the north ditch's rim (z −112) and A1's cut wall (z −108),
+  // round outside the west ditch onto the stair axis: the path's shoulder never over the ditch)
+  if (gs) gs.points = [[0, 6, -124], [-2, 6, -124], [-2, 6, -110], [-33, 6, -110], [-38, 6, -119.5], [-38, 6, -114], [-38, 14, -92]];
   const spawn = L.stops.find((s) => s.kind === 'spawn')!;
   spawn.centre = [62, -425];
   spawn.y = 10;
@@ -181,10 +194,13 @@ export function ascent1ADraft(): AscentLayout {
 // north to z +215…+245 at y 30; legs 3–4 move by { dz: +215, dy: +6 } (`shiftLegs`). DRAFT: the structures coder
 // starts its pilot from these points. Frame as everywhere: −X is EAST.
 
-/** Legs 3–4's origin shift for the journey (agreed with the lead and the structures coder). */
+/** Legs 3–4's origin shift for the journey (agreed with the lead and the structures coder); A3 and leg 4's (4) dz 156,
+ *  not the approved 155, for the same grid reason as 216. */
 // (dz 216, not the agreed 215: a whole number of 2 m grid cells, so legs 3–4 keep their vertex alignment — an odd shift
 // moved the falls' lips between vertex rows and changed what the 2 m grid makes of them)
-export const JOURNEY_ORIGINS = { 3: { dz: 216, dy: 6 } } as const;
+export const JOURNEY_ORIGINS = { 3: { dz: 216, dy: 6 }, 4: { dz: 156, dy: 0 } } as const;
+/** Leg 3's cut (journey z, before its shift): A3 and everything north of it move by JOURNEY_ORIGINS[4]. */
+export const LEG3_CUT_Z = 330;
 
 /** Leg 2's road, south → north (after the pond crossing). Widths: 3.6 m road, stairs as flagged. */
 export const LEG2_ROAD: { id: string; name: string; width: number; stairs?: boolean; points: P3[] }[] = [
@@ -196,11 +212,11 @@ export const LEG2_ROAD: { id: string; name: string; width: number; stairs?: bool
   { id: 'forest-flight-2', name: 'the second flight', width: 3.6, stairs: true, points: [[10, 22, 72], [13, 23.5, 78]] },
   { id: 'village-road', name: 'the hamlet lane', width: 3.6, points: [[13, 23.5, 78], [18, 23.5, 86], [24, 23.5, 96], [30, 23.5, 106], [35, 23.5, 116], [36, 23.5, 124]] },
   { id: 'north-road', name: 'the road north', width: 3.6, points: [[36, 23.5, 124], [30, 23.6, 132], [18, 23.8, 138], [4, 24, 142], [-10, 24.2, 145], [-20, 24.4, 148.5], [-27.5, 24.4, 152.5]] },
-  { id: 'cliff-road', name: 'the washed-out cliff road', width: 3.6, points: [[-27.5, 24.4, 152.5], [-31, 24.4, 159.5], [-33, 24.4, 166], [-33, 24.4, 172.5], [-32, 24.4, 175]] },
-  { id: 'spur', name: 'the spur', width: 3.6, stairs: true, points: [[-32, 24.4, 175], [-29, 29.5, 184]] },
-  { id: 'spur-top', name: 'the spur top', width: 3.6, points: [[-29, 29.5, 184], [-24, 29.5, 192], [-21, 29.5, 199]] },
-  { id: 'court-approach', name: "the Empress's approach", width: 3.6, points: [[-21, 29.5, 199], [-21, 29.7, 205], [-20, 30, 215]] },
-  { id: 'A2-floor', name: 'the lantern court', width: 3, points: [[-20, 30, 215], [-18, 30, 225], [-15, 30, 235], [-11, 30, 245]] },
+  { id: 'cliff-road', name: 'the washed-out cliff road', width: 3.6, points: [[-27.5, 24.4, 152.5], [-31, 24.4, 159.5], [-33, 24.4, 166], [-33, 24.4, 172.5], [-30.5, 24.4, 175]] },
+  { id: 'spur', name: 'the spur', width: 3.6, stairs: true, points: [[-30.5, 24.4, 175], [-30.5, 29.5, 184]] },
+  { id: 'spur-top', name: 'the spur top', width: 3.6, points: [[-30.5, 29.5, 184], [-24, 29.5, 192], [-21, 29.5, 199]] },
+  { id: 'court-approach', name: "the Empress's approach", width: 3.6, points: [[-21, 29.5, 199], [-25, 29.7, 207], [-30, 30, 215]] },
+  { id: 'A2-floor', name: 'the lantern court', width: 3, points: [[-30, 30, 215], [-18, 30, 225], [-15, 30, 235], [-11, 30, 245]] },
 ];
 
 /** Leg 2's river, downstream (north → south): from legs 3's shifted water at (46, 29, 261) to the pond. */
@@ -246,7 +262,7 @@ export const LEG2_FEATURES = {
     { rect: { x0: -24, z0: 90, x1: -16, z1: 116 }, surfaceY: 21.2 },
   ],
   /** The washed-out cliff road: the gap along the road (from → to), the slab's side (−x), the sprint lane before it. */
-  gap: { from: [-32, 160] as [number, number], to: [-33, 172] as [number, number], road: 24.4, lane: [[-27.5, 152.5], [-31, 159.5]] as [number, number][] },
+  gap: { from: [-32, 160] as [number, number], to: [-33, 172] as [number, number], road: 24.4, lane: [[-27.5, 152.5], [-31, 159.5]] as [number, number][], way: [[-38, 151.5], [-29.5, 152.5]] as [number, number][] },
   /** Deeper water: the gap's pool (≥ 1.4 m). */
   depths: [{ x: -33, z: 165, depth: 1.8 }, { x: -38, z: 170, depth: 1.6 }, { x: -37, z: 160, depth: 1.6 }],
   /** Wider water at the pool (so a miss anywhere along the gap lands in it). */
@@ -255,8 +271,63 @@ export const LEG2_FEATURES = {
   ford: { x: -14, z: 42, halfLen: 6, depth: 0.25 },
 } as const;
 
+/**
+ * LEG 3 (the lead's approved plan, 71105714): the Empress's exit to the Hollow Ronin's sunken shrine — the thousand gates
+ * at grade through maple forest (a 14 m clearing), a side stream's plank crossing, the waystation's shelf, three
+ * switchback stretches 3 m apart (bands between), the ravine (a kick-run opener, the 2.6 m slot, its ledge at 54.5), the
+ * bowl walk to the terrace (the resume shrine) and A3. Journey coordinates (A3 already moved by JOURNEY_ORIGINS[4]).
+ */
+export const LEG3_ROAD: { id: string; name: string; width: number; stairs?: boolean; points: P3[] }[] = [
+  { id: 'thousand-gates', name: 'the thousand gates', width: 2.6, points: [[-11, 30, 246], [-6, 32, 261], [5, 35, 274], [22, 38, 286], [26, 40, 297], [27, 41.5, 304], [27, 41.5, 318], [28, 41.7, 328]] },
+  { id: 'stream-bridge', name: 'the plank bridge', width: 3, points: [[28, 41.7, 328], [31, 42, 336], [35, 42, 344], [40, 42.4, 352]] },
+  { id: 'waystation-road', name: 'the waystation', width: 3.6, points: [[40, 42.4, 352], [46, 43.5, 364], [49, 43.5, 372], [54, 43.5, 382], [58, 43.5, 392]] },
+  { id: 'switchback-1', name: 'the first switchback', width: 3.6, points: [[58, 43.5, 392], [60, 44, 400], [36, 44.2, 401], [14, 44.4, 402]] },
+  { id: 'hairpin-1', name: 'the west hairpin', width: 3.6, points: [[14, 44.4, 402], [7, 45.2, 404.5], [5, 46, 408], [8, 46.8, 411.5], [14, 47.6, 413]] },
+  { id: 'switchback-2', name: 'the second switchback', width: 3.6, points: [[14, 47.6, 413], [36, 47.8, 414], [60, 48, 415]] },
+  { id: 'hairpin-2', name: 'the east hairpin', width: 3.6, points: [[60, 48, 415], [67, 48.8, 417.5], [69, 49.6, 421], [66, 50.4, 424.5], [60, 51, 426]] },
+  { id: 'switchback-3', name: 'the third switchback', width: 3.6, points: [[60, 51, 426], [36, 51, 427], [18, 51, 428]] },
+  { id: 'ravine', name: 'the ravine', width: 2.6, points: [[18, 51, 428], [14, 51, 431], [14, 51, 446]] },
+  { id: 'bowl-walk', name: 'the bowl walk', width: 3, points: [[14, 54.5, 450], [18, 54.5, 460], [28, 54.5, 470], [36, 54.5, 476]] },
+  { id: 'shrine-stairs', name: 'the shrine stairs', width: 3, stairs: true, points: [[41, 54.5, 484], [41, 52, 489]] },
+];
+
+/** Leg 3's stops (levels and pads): the clearing, the crossing, the waystation, the switchback landing, the ravine's
+ *  floor and ledge, the terrace. */
+export const LEG3_STOPS = [
+  { id: 'gates-clearing', name: 'the gate clearing', kind: 'path', centre: [27, 311] as [number, number], y: 41.5, pad: { x0: 20, z0: 304, x1: 34, z1: 318 } },
+  { id: 'crossing', name: 'the stream crossing', kind: 'path', centre: [35, 344] as [number, number], y: 42 },
+  { id: 'waystation', name: 'the waystation', kind: 'path', centre: [48, 379] as [number, number], y: 43.5, pad: { x0: 34, z0: 366, x1: 62, z1: 392 } },
+  { id: 'switchback-landing', name: 'the switchback landing', kind: 'path', centre: [36, 414] as [number, number], y: 47.8, pad: { x0: 32, z0: 410, x1: 40, z1: 418 } },
+  { id: 'ravine-floor', name: 'the ravine floor', kind: 'path', centre: [14, 438] as [number, number], y: 51, pad: { x0: 12, z0: 430, x1: 16, z1: 446 } },
+  { id: 'ravine-ledge', name: 'the ravine ledge', kind: 'path', centre: [14.5, 449.5] as [number, number], y: 54.5, pad: { x0: 12, z0: 447, x1: 17, z1: 452 }, noLevel: true },
+  { id: 'terrace', name: 'the shrine terrace', kind: 'path', centre: [46, 478] as [number, number], y: 54.5, pad: { x0: 30, z0: 472, x1: 62, z1: 484 }, noLevel: true },
+] as const;
+
+/** Leg 3's river, downstream (north → south): from A3's moved water at (84, 50, 503) to A2's fall lip (52, 40, 274),
+ *  exclusive at both ends; the switchbacks' fall (5 m) and the waystation's fall (4 m). */
+export const LEG3_RIVER: P3[] = [
+  [86, 50, 470],
+  [86, 50, 445],
+  [84, 50, 425],
+  [81, 50, 410],
+  [80, 50, 402], // the switchbacks' fall: lip (9 m, in view of the waystation and the switchbacks)
+  [80.4, 41, 400.5], // foot
+  [79.5, 41, 396],
+  [79, 41, 384],
+  [72, 40.9, 368],
+  [68, 40.7, 354],
+  [70, 40.5, 338],
+  [72, 40.4, 322],
+  [70, 40.25, 308],
+  [64, 40.1, 294],
+  [56, 40, 282],
+];
+
+/** Leg 3's side stream (a spring at the foot of the west side, under the plank bridge to the river; no fall: fallAt −1). */
+export const LEG3_STREAM = { width: 3.5, points: [[6, 41.6, 342.5], [18, 41.3, 341], [33, 41.0, 340], [46, 40.75, 342], [57, 40.72, 350.5], [68.44, 40.7, 350.5]] as P3[], fallAt: -1 };
+
 /** The JOURNEY layout (leg 2's pilot): the 1A draft, leg 2 rebuilt, legs 3–4 moved north and up. */
-export function ascentJourneyDraft(): AscentLayout & { journey: typeof LEG2_FEATURES } {
+export function ascentJourneyDraft(): AscentLayout & { journey: typeof LEG2_FEATURES & { brooks: (typeof LEG3_STREAM)[] } } {
   const base = ascent1ADraft();
   // legs 3–4 first (classified on the original layout), then leg 2's own content replaced
   const L = shiftLegsLocal(base, JOURNEY_ORIGINS[3].dz, JOURNEY_ORIGINS[3].dy);
@@ -265,13 +336,15 @@ export function ascentJourneyDraft(): AscentLayout & { journey: typeof LEG2_FEAT
   a2.centre = [a2.centre[0], a2.centre[1] + D.dz];
   a2.y += D.dy;
   a2.pad = { ...a2.pad!, z0: a2.pad!.z0 + D.dz, z1: a2.pad!.z1 + D.dz };
-  a2.annex = (a2.annex ?? []).map((r) => ({ ...r, z0: r.z0 + D.dz, z1: r.z1 + D.dz }));
+  // (the annex stops 6 m short of the thousand gates' cut: the cut's west wall comes down to it as hillside in two
+  // benches — at x1 −15 the wall stood one vertex thick between the cut and the annex, the slab in the lead's a2 frame)
+  a2.annex = (a2.annex ?? []).map((r) => ({ ...r, z0: r.z0 + D.dz, z1: r.z1 + D.dz, x1: Math.min(r.x1, -21) }));
   for (const g of L.groups) if (g.stop === 'A2') g.at = [g.at[0], g.at[1] + D.dz];
   for (const b of L.bells) if (b.stop === 'A2') b.at = [b.at[0], b.at[1] + D.dz];
   for (const c of L.closeQuarters) if (c.stop === 'A2') c.lane = { ...c.lane, z0: c.lane.z0 + D.dz, z1: c.lane.z1 + D.dz };
   // the new stops: the pond camp, the hamlet's yard, the cliff road, the spur's top stand
   L.stops.push(
-    { id: 'pond-camp', name: 'the camp by the falls', kind: 'path', centre: [-66, -52], y: 21.5, pad: { x0: -71, z0: -56, x1: -61, z1: -48 } },
+    { id: 'pond-camp', name: 'the camp by the falls', kind: 'path', centre: [-68, -53], y: 21.5, pad: { x0: -76, z0: -60, x1: -60, z1: -46 } },
     { id: 'village', name: 'the hamlet', kind: 'path', centre: [28, 102], y: 23.5, pad: { x0: 8, z0: 88, x1: 48, z1: 116 } },
     { id: 'cliff-road', name: 'the cliff road', kind: 'path', centre: [-28, 153.5], y: 24.4, pad: { x0: -30, z0: 151, x1: -26, z1: 156 } },
     { id: 'spur-top', name: 'the spur top', kind: 'path', centre: [-24, 190.5], y: 29.5, pad: { x0: -32, z0: 184, x1: -16, z1: 197 } },
@@ -298,7 +371,53 @@ export function ascentJourneyDraft(): AscentLayout & { journey: typeof LEG2_FEAT
   const shiftIdx = (i: number) => (i <= top ? i : i - spill + top + 1 + LEG2_RIVER.length);
   const lipIdx = top + 1 + LEG2_RIVER.findIndex((v) => v[0] === -44 && v[2] === 182);
   L.river = { ...L.river, points: newPts, falls: [...L.river.falls.filter((f) => f.at <= top || f.at >= spill).map((f) => ({ ...f, at: shiftIdx(f.at) })), { at: lipIdx, drop: 6.65 }].sort((p, q) => p.at - q.at) };
-  return Object.assign(L, { journey: LEG2_FEATURES });
+  // LEG 3: A3 and leg 4 north by JOURNEY_ORIGINS[4]; leg 3's old content (the gates' avenue past the clearing, the old
+  // ravine, the shrine stairs, its river and fall) replaced by the approved plan's
+  const D4 = JOURNEY_ORIGINS[4];
+  const cut3 = LEG3_CUT_Z;
+  const north3 = (z: number) => z > cut3;
+  L.paths = L.paths.filter((p) => !['thousand-gates', 'ravine', 'shrine-stairs'].includes(p.id));
+  L.closeQuarters = L.closeQuarters.filter((c) => c.stop !== 'gates');
+  L.bounds = { ...L.bounds, z1: L.bounds.z1 + D4.dz };
+  for (const s of L.stops) {
+    const z = s.pad ? (s.pad.z0 + s.pad.z1) / 2 : s.centre[1];
+    if (!north3(z)) continue;
+    s.centre = [s.centre[0], s.centre[1] + D4.dz];
+    s.y += D4.dy;
+    if (s.pad) s.pad = { ...s.pad, z0: s.pad.z0 + D4.dz, z1: s.pad.z1 + D4.dz };
+    if (s.annex) s.annex = s.annex.map((r) => ({ ...r, z0: r.z0 + D4.dz, z1: r.z1 + D4.dz }));
+  }
+  for (const p of L.paths) if (p.points.some((q) => north3(q[2]))) p.points = p.points.map(([x, y, z]) => (north3(z) ? [x, y + D4.dy, z + D4.dz] : [x, y, z]) as P3);
+  L.closeQuarters = L.closeQuarters.map((c) => (north3((c.lane.z0 + c.lane.z1) / 2) ? { ...c, lane: { ...c.lane, z0: c.lane.z0 + D4.dz, z1: c.lane.z1 + D4.dz } } : c));
+  L.groups = L.groups.map((g) => (north3(g.at[1]) ? { ...g, at: [g.at[0], g.at[1] + D4.dz] } : g));
+  L.bells = L.bells.map((b) => (north3(b.at[1]) ? { ...b, at: [b.at[0], b.at[1] + D4.dz] } : b));
+  {
+    const rp3 = L.river.points;
+    const a3 = rp3.findIndex((q) => Math.abs(q[0] - 84) < 0.01 && Math.abs(q[2] - 348) < 0.01);
+    const a2l = rp3.findIndex((q) => Math.abs(q[0] - 52) < 0.01 && Math.abs(q[2] - 274) < 0.01);
+    if (a3 < 0 || a2l < 0) throw new Error('journey draft: leg 3 river anchors not found');
+    const up = rp3.slice(0, a3 + 1).map(([x, y, z]) => [x, y + D4.dy, z + D4.dz] as P3);
+    const pts3 = [...up, ...LEG3_RIVER.map((v) => [...v] as P3), ...rp3.slice(a2l)];
+    const removed = a2l - a3 - 1;
+    const idx3 = (i: number) => (i <= a3 ? i : i - removed + LEG3_RIVER.length);
+    const lip9 = a3 + 1 + LEG3_RIVER.findIndex((v) => v[0] === 80 && v[2] === 402);
+    const keep = L.river.falls.filter((f) => f.at <= a3 || f.at >= a2l).map((f) => ({ ...f, at: idx3(f.at) }));
+    L.river = { ...L.river, points: pts3, falls: [...keep, { at: lip9, drop: 9 }].sort((p, q) => p.at - q.at) };
+  }
+  for (const st of LEG3_STOPS) L.stops.push({ ...st, centre: [...st.centre] as [number, number], pad: 'pad' in st ? { ...st.pad } : undefined } as (typeof L.stops)[number]);
+  L.stops.sort((p, q) => (p.pad ? (p.pad.z0 + p.pad.z1) / 2 : p.centre[1]) - (q.pad ? (q.pad.z0 + q.pad.z1) / 2 : q.centre[1]));
+  {
+    const ai = L.paths.findIndex((p) => p.id === 'A3-floor');
+    L.paths.splice(ai < 0 ? L.paths.length : ai, 0, ...LEG3_ROAD.map((p) => ({ ...p, points: p.points.map((v) => [...v] as P3) })));
+  }
+  // the ravine's lanes: the kick-run opener (3 m) and the slot (2.6 m), walls to the floor + 9 (the line's 8.2 over it)
+  L.closeQuarters.push(
+    { name: 'the ravine kick run', stop: 'ravine-floor', lane: { x0: 12.5, z0: 431, x1: 15.5, z1: 437 }, axis: 'z', wallHeight: 9 },
+    { name: 'the slot', stop: 'ravine-floor', lane: { x0: 12.7, z0: 437, x1: 15.3, z1: 447 }, axis: 'z', wallHeight: 9 },
+  );
+  // the squads by the old ravine move to the waystation (the enemy plan comes later, with the structures coder)
+  L.groups = L.groups.map((g) => (g.stop === 'gates' && g.at[1] > 300 ? { ...g, stop: 'waystation', at: [52, 380] as [number, number] } : g));
+  return Object.assign(L, { journey: { ...LEG2_FEATURES, brooks: [LEG3_STREAM] } });
 }
 
 /** `shiftLegs` for legs 3–4 by (dz, dy): everything north of A2's pad's north edge (the original leg cut). */
