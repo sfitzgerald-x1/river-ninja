@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { PostProcessor } from '../../core/contract';
 import { paperGrain } from './brush';
+import { nibTargets } from './nib';
 import { GHOST_LAYER, sceneSight } from './sight';
 
 const FRONT_LAYER=28;
@@ -135,6 +136,7 @@ export class InkPost implements PostProcessor {
   }));
 
   constructor() {
+    nibTargets.add(this.target);
     this.paper.wrapS = this.paper.wrapT = T.RepeatWrapping;
     this.screen.add(this.quad);
   }
@@ -220,6 +222,7 @@ export class InkPost implements PostProcessor {
   }
 
   dispose() {
+    nibTargets.delete(this.target);
     this.resolved?.dispose(); this.blit.material.dispose();
     this.foreground.dispose();this.mask.material.dispose();
     this.ghost.dispose(); this.target.dispose(); this.paper.dispose(); this.quad.geometry.dispose(); this.quad.material.dispose();

@@ -1,0 +1,93 @@
+// Abilities v2 and the kill rewards, for captures: pages/vfx.html?rewards=<mode>&after=<seconds>
+//  HUD: streak (tier 2, just after a tier-up, a ×1.5 kill) · heal (a finisher's pip brushed in) · spill (the dials ticked)
+//       · charge (Fire held at level 2) · finish (the Finish prompt) · end (the victory screen with the best streak)
+//  World: burst1 / burst3 (a plain and a level-3 Fire burst in the open) · wall (level 3 with a wall 2 m east)
+//         · siphon (a kill's ink drawn into the player)
+// Sets <body data-done> once the frame `after` seconds past the events is on screen.
+import * as T from 'three';
+import type { AbilityView, CharacterView, GameEvents, HudView } from '../../core/contract';
+import { EventBus } from '../../core/events';
+import { createStage } from '../../core/three';
+import { v3 } from '../../core/math';
+import { InkCharacterRenderer } from '../../render/characters';
+import { InkVfx } from '../../render/vfx';
+import { InkHud } from '../../ui';
+
+const q = new URLSearchParams(location.search);
+const mode = q.get('rewards') ?? 'streak', after = Number(q.get('after') ?? 0.15);
+const stage = createStage();
+const { scene, camera, renderer } = stage;
+scene.background = new T.Color('#efe9dc');
+scene.add(new T.HemisphereLight('#ffffff', '#b9b0a0', 2.2));
+const ground = new T.Mesh(new T.PlaneGeometry(80, 80), new T.MeshLambertMaterial({ color: '#d9d1c1' }));
+ground.rotation.x = -Math.PI / 2; scene.add(ground);
+const wall = new T.Mesh(new T.BoxGeometry(0.4, 2.4, 6), new T.MeshLambertMaterial({ color: '#7d6f62' }));
+wall.position.set(2.2, 1.2, -10); wall.visible = mode === 'wall'; scene.add(wall);
+
+const bus = new EventBus<GameEvents>(), vfx = new InkVfx(), hud = new InkHud('rewards.fixture'), chars = new InkCharacterRenderer();
+vfx.attach(bus); vfx.init(scene, camera); hud.attach(bus); chars.init(scene);
+const view = (id: number, kind: CharacterView['kind'], x: number, z: number, yaw: number): CharacterView => ({
+  id, kind, pos: v3(x, 0, z), vel: v3(0, 0, 0), yaw, anim: 'idle', animTime: 0, animProgress: 0, comboIndex: 0, charge: 0,
+  grounded: true, wallNormal: null, climbDir: null, height: 1.7, hp: 5, maxHp: 5, invulnerable: false, hitFlash: 0,
+  awareness: 'alert', hidden: false, aim: null, targetId: null,
+} as CharacterView);
+const player = view(1, 'player', 0, -6, Math.PI);
+const views = [player];
+const world = mode.startsWith('burst') || mode === 'wall' || mode === 'siphon';
+if (world) { camera.position.set(0, 7.5, -1); camera.lookAt(0, 0, -10); }
+else { camera.position.set(0, 2.5, 2); camera.lookAt(0, 1, -6); }
+camera.updateMatrixWorld();
+
+const abilities: AbilityView[] = [
+  { id: 'berserk', unlocked: true, cooldown: 14, cooldownMax: 30 },
+  { id: 'fire', unlocked: true, cooldown: 2.4, cooldownMax: 6, charges: 2, chargesMax: 3 },
+  { id: 'phase', unlocked: true, cooldown: 1.5, cooldownMax: 4, charges: 0.5, chargesMax: 1 },
+];
+const hv: HudView = { hp: 4, maxHp: 5, shuriken: 4, shurikenMax: 5, charge: 0, boss: null, hidden: false, prompt: null,
+  paused: false, dead: false, lockOn: null, abilities, mouseLocked: true,
+  run: { state: 'running', time: 128, kills: 14, bosses: 1 }, streak: { count: 0, tier: 0, best: 0 } };
+
+let time = 0;
+const step = (dt: number) => {
+  time += dt; chars.sync(views, dt, time); vfx.update(dt, views, time); hud.update(dt, hv);
+};
+
+(async () => {
+  await chars.ready;
+  for (let i = 0; i < 20; i++) step(1 / 60);
+  const at = v3(0, 0.3, -10);
+  if (mode === 'streak') {
+    bus.emit('streak', { count: 5, tier: 1 }); hv.streak = { count: 5, tier: 1, best: 5 }; step(1);
+    bus.emit('playerKill', { targetId: 9, weight: 1.5, tier: 2, streak: 6, how: 'hit' });
+    bus.emit('streak', { count: 6, tier: 2 }); hv.streak = { count: 6, tier: 2, best: 6 };
+  } else if (mode === 'heal') {
+    hv.hp = 3; step(0.2); bus.emit('heal', { amount: 1, source: 'finisher' }); hv.hp = 4;
+  } else if (mode === 'spill') {
+    bus.emit('inkSpill', { pos: at, tier: 2, fire: 1.5, phase: 0.5, berserk: 3 });
+  } else if (mode === 'charge') {
+    hv.fireCharge = { level: 2, progress: 0.55, holding: true }; abilities[1].charges = 3; abilities[1].cooldown = 0;
+    hv.affordances = ['fireCharge'];
+  } else if (mode === 'finish') {
+    hv.affordances = ['attack', 'finish'];
+  } else if (mode === 'end') {
+    hv.run = { state: 'won', time: 1385.42, kills: 61, bosses: 4, rank: null, deaths: 0,
+      result: { time: 1385.42, kills: 61, bosses: 4, completed: true, at: 0, deaths: 0 } };
+    hv.streak = { count: 0, tier: 0, best: 14 };
+  } else if (mode === 'siphon') {
+    views.push(view(5, 'ninja', 3.5, -11, 0));
+    bus.emit('inkSpill', { pos: v3(3.5, 0, -11), tier: 2, fire: 1.5, phase: 0.5, berserk: 3 });
+  } else {
+    const level = mode === 'burst1' ? 1 : 3, radius = level === 3 ? 5 : 3.5;
+    const reach = Array.from({ length: 96 }, (_, i) => { const a = i * 3.75; return mode === 'wall' && (a <= 32 || a >= 328) ? 1.9 : radius; });
+    bus.emit('throw', { ownerId: 1, projectileId: 77, pos: v3(0, 1, -6.5), vel: v3(0, 0, -20), kind: 'fireBolt' });
+    bus.emit('projectileImpact', { projectileId: 77, pos: at, normal: v3(0, 1, 0), onEntity: false,
+      ...(mode === 'burst1' ? {} : { level, radius, reach }) });
+  }
+  const frames = Math.max(1, Math.round(after * 60));
+  for (let i = 0; i < frames; i++) step(1 / 60);
+  renderer.render(scene, camera);
+  const c = stage.beginOverlay();
+  vfx.drawScreen(c, stage.width, stage.height, time, stage.project);
+  hud.draw(c, stage.width, stage.height, time, stage.project);
+  document.body.dataset.done = '1';
+})();

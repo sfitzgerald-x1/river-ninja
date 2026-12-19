@@ -32,6 +32,7 @@ class ActorInk {
   private toes?: ToeInk;
   private pelt?: Pelt;
   hearth?: T.Vector4;
+  private omen?: T.Vector3;
   private wash;
   hitAt = -Infinity;
   private ribbons?: ReturnType<typeof unravel>;
@@ -75,6 +76,7 @@ class ActorInk {
       !v.attackPhase &&
       !v.feint &&
       !v.charge &&
+      !v.enragedT &&
       !v.phased;
     // A held pose can translate, but a turn needs the live neck socket
     // and scarf history. Even straight movement can drag planted feet.
@@ -85,6 +87,7 @@ class ActorInk {
       offBeat &&
       quiet &&
       this.lastAnim === v.anim &&
+      (!this.omen || !!v.armourCracked === this.rig.guard!.cracked) &&
       straight &&
       (!planted || this.root.position.equals(v.pos)) &&
       this.pending + this.clothDebt + dt <= 0.067 &&
@@ -166,6 +169,15 @@ class ActorInk {
       kind === 'shogun',
       !!this.rig.guard,
     );
+    if (variant === 'shogun' && armoured) {
+      const omen = { value: (this.omen = new T.Vector3()) };
+      const fractureTime = { value: -1 };
+      this.coats[0].uniforms.fractureTime = this.coats[1].uniforms.fractureTime = fractureTime;
+      for (const m of [this.coats[0], this.coats[1], this.scarf.mesh.material]) {
+        m.defines.TEMPLE = 1;
+        m.uniforms.omen = omen;
+      }
+    }
     this.traces = new Traces(brush, red);
     this.root.add(this.traces.mesh);
     if (kind !== 'shogun') {
@@ -241,6 +253,10 @@ class ActorInk {
       this.phasePass(this.ghost > 0);
     }
     this.wash.phantom.value = this.variant === 'phantom' ? 1 : 0;
+    // Keep the ordinary phantom's clip and sockets. The dye changes in
+    // place, including on a recycled ninja ID and throughout both ramps.
+    const echo = this.variant === 'phantom' && v.summonedBy !== undefined;
+    this.wash.echo.value = echo ? 1 : 0;
     this.wash.spectral.value = this.variant === 'hollowRonin' && !v.exposed ? 1 : 0;
     const floating = this.variant === 'dragonEmpress';
     this.wash.updraft.value.set(0, time);
@@ -262,7 +278,8 @@ class ActorInk {
     this.pelt?.update(this.rig, v, dt, time, clothDt);
     this.root.position.copy(origin);
     this.root.rotation.y = this.rig.yaw;
-    const solid = fallen ? 1 : v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
+    // Finisher protection covers the entire cut, not a dodge or a hit flash.
+    const solid = fallen || v.anim === 'finisher' ? 1 : v.hidden ? 0.48 : v.invulnerable && !v.berserk ? 0.66 : 1;
     this.wash.fade.value = solid + (1 - solid) * this.wash.ghost.value;
     this.wash.charge.value =
       v.anim === 'chargeWindup'
@@ -272,6 +289,28 @@ class ActorInk {
             ? 1 - smoothstep(0.54, 1, v.animProgress)
             : smoothstep(0.08, 0.83, Math.max(v.charge, v.animProgress))
           : 0;
+    if (this.omen) {
+      // A rush is not rage. Drain neither timer here: a break clears the
+      // effects on its first frame, including from mid-flight or mid-cut.
+      const alive = v.anim !== 'dead';
+      const rage = alive && (v.enragedT ?? 0) > 0;
+      this.coats[0].uniforms.fractureTime.value = this.rig.guard!.fractureTime;
+      this.omen.set(time, alive ? 0.8 + 0.2 * this.rig.guard!.breath : 0, rage ? 1 : 0);
+      if (v.castPhase) {
+        const t = v.castT ?? 0;
+        this.wash.charge.value =
+          v.castPhase === 'rise'
+            ? 0.4 * t
+            : v.castPhase === 'charge'
+              ? 0.4 + 0.6 * t
+              : v.castPhase === 'land'
+                ? 1 - t
+                : 1;
+      }
+    }
+    // Pick out the raised edge for the entire tell. A cancelled echo
+    // loses its signal before the last brushstrokes have dissolved.
+    if (echo && v.anim === 'windup' && presence === 1) this.wash.charge.value = 0.55 + 0.45 * v.animProgress;
     this.wash.tension.value = this.variant === 'archer' && drawingBow(v) ? smoothstep(0.65, 0.83, v.animProgress) : 0;
     this.neck
       .set(0, 0, this.kind === 'shogun' && (!this.variant || this.variant === 'shogun') ? -0.52 : -0.24)
@@ -476,6 +515,17 @@ export class InkCharacterRenderer implements CharacterRenderer {
       }
       actor.seen = this.stamp;
       if (actor.hearth) this.light(actor.hearth, v);
+      // Aim at the displayed opener, not the standing height restored on
+      // the kill tick. The receiver remembers it regardless of sync order.
+      if (v.anim === 'finisher') {
+        actor.rig.lowCut = false;
+        for (let j = 0; j < views.length; j++) {
+          const target = views[j];
+          if (target.anim !== 'finished') continue;
+          actor.rig.lowCut = this.actors.get(target.id)?.rig.downed ?? false;
+          break;
+        }
+      }
       actor.rig.groundSampler = this.sample;
       const every = actor.cadence(v, player);
       actor.sync(v, dt, time, (this.lodFrame + v.id) % every !== 0);

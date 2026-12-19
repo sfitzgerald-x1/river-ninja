@@ -82,13 +82,14 @@ describe('v4.1: the PHASE step (phaseStep)', () => {
       expect(r.p.hud().hp).toBe(hp);
       if (o.result === 'applied') expect(o.to.z).toBeLessThan(3);
     });
-  it('a 5 m drop beyond a deck edge (safeDrop 4): shortened to the last point with ground within 4 m', () => {
+  it('a 5 m drop beyond a deck edge (v5.1: safeDrop gone): the full step, out over the drop at the deck height — then he falls', () => {
     const c = seam();
     const r = rig({ x: 0, y: 5, z: 0 }, { yaw: 0, combat: c, level: flatLevel([P(9503, -5, -1, -5, 5, 5, 3)]) });
     const o = phase(r, c);
     expect(o.result).toBe('applied');
-    expect(o.to.z).toBeLessThanOrEqual(3.35);
+    expect(o.to.z).toBeGreaterThan(ABILITY.phase.distance - 0.2);
     expect(o.to.y).toBeGreaterThan(4.9);
+    expect(r.p.body.grounded).toBe(false);
   });
   it('a wall 1 m ahead: shortened below minDistance → blocked, nothing moves', () => {
     const c = seam();
