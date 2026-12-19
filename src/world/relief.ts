@@ -11,6 +11,7 @@
 import type { LegId, Level, River, Solid, TerrainData } from '../core/contract';
 import { MAX_WALK_SLOPE_DEG } from '../core/contract';
 import { box3, clamp, Rng, smoothstep, type Box3 } from '../core/math';
+import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
 import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
 import { LevelBuilder } from './builder';
@@ -1566,6 +1567,7 @@ export function ascentRelief(tc: TerrainComposer, layout: AscentLayout, rng: Rng
   slotGorge(tc, info);
   templeHill(tc, info);
   templeGorge(tc, info);
+  gorgeRidge(tc, info);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('relief-pre-rims', tc);
   containmentRims(tc, info);
   return info;
@@ -7202,6 +7204,7 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
     const J = LEG4_JOURNEY;
     const G = J.gorge;
     list.push({ kind: 'gorge', name: 'the temple gorge (its stair, decks, pit, bay and ramp)', rect: { x0: G.faces.west.x0 - 3, z0: G.stair.z0 - 2, x1: G.bay.x1 + 3, z1: G.far.z1 + 2 } });
+    for (const r of gorgeRidgeRects()) list.push({ kind: 'cliff', name: `the gorge's ${r.side} ridge (sheer flanks)`, rect: { x0: r.x0 - 2, z0: r.z0 - 2, x1: r.x1 + 2, z1: r.z1 + 2 } });
     list.push({ kind: 'cliff', name: 'the temple hill (the court over the garden and the hilltop lip)', rect: { x0: J.a4.pad.x0 - 8, z0: J.a4.pad.z0 - 3, x1: J.a4.pad.x1 + 4, z1: J.a4.pad.z1 + 8 } });
     list.push({ kind: 'cliff', name: "the temple hill (the annex's and the far deck's edges)", rect: { x0: J.a4.pad.x1 - 2, z0: J.a4.pad.z0 - 3, x1: G.far.x1 + 3, z1: G.far.z1 + 3 } });
     list.push({ kind: 'cliff', name: "the temple hill (the far deck's walk)", rect: { x0: G.farExt.x0 - 3, z0: G.farExt.z0 - 3, x1: G.farExt.x1 + 3, z1: G.farExt.z1 + 4 } });
@@ -8093,7 +8096,7 @@ export const LEG4_JOURNEY = {
     /** the before-gorge ground beside the gorge and the court (garden, the east strip) — 10 m under Y */
     low: 68,
   },
-  garden: { x0: -22, z0: 744, x1: 49, z1: 804, y: 68, east: { x0: 30, z0: 806, x1: 51.8, z1: 816 } },
+  garden: { x0: -22, z0: 744, x1: 38, z1: 804, y: 68, east: { x0: 30, z0: 806, x1: 38, z1: 816 } },
   clearing: { x0: -2, z0: 594, x1: 10, z1: 606, y: 67 },
   village: {
     west: { x0: -10, z0: 640, x1: 11, z1: 678, y: 64 },
@@ -8142,6 +8145,15 @@ export function templeHill(tc: TerrainComposer, info: ReliefInfo): number {
       return;
     }
     if (gorge.some((g) => inR(g, x, z, 0.5))) return;
+    // (the garden's old strip beside the gorge stair, west of it below the ridge — the garden's ground as before the
+    // ridge took its east part: else the base shelf's 78 stands there, a box within a grab of the ridge's crest)
+    if (x >= J.garden.x1 - 0.5 && x < G.stair.x0 && z >= G.stair.z0 - 0.5 && z < G.faces.west.z0) {
+      if (H[i] > J.garden.y + 1e-6) {
+        H[i] = J.garden.y;
+        n++;
+      }
+      return;
+    }
     const onPad = pads.some((p) => inR(p, x, z, 0.5));
     const d = Math.min(...tops.map((t) => dist(t, x, z)));
     const cap = onPad ? H[i] : d <= HILL_LOW_R ? HILL_LOW : HILL_LOW + (d - HILL_LOW_R) * slope;
@@ -8151,6 +8163,126 @@ export function templeHill(tc: TerrainComposer, info: ReliefInfo): number {
     }
   });
   return n;
+}
+
+/**
+ * LEG 4's GORGE AS A CLEFT THROUGH A RIDGE (the lead 5099ba4c, part B (4)): outside each face the ground rises to the
+ * faces' top and above — a crest 87.0 … 90.5 (raise only: containment can only improve), 6 … 12 m wide with an irregular
+ * outer edge, sheer flanks — so the slot is a crack through a ridge that joins the temple hill at the far deck (z 816).
+ * The bay and the ramp untouched (the east ridge starts north of the bay's edge row). Court-side ground nobody reaches:
+ * `courtSideReach` judges it. Journey only.
+ */
+// (the crest from 87.0, not the faces' 86.5: the journey coder's entry-stub posts (top 79.15) stand 7.35 m under 86.5 —
+// inside Phase's grab at ≤ 10 m (6.70 + 0.8); at 87.0 the crest clears them by 0.35)
+export const GORGE_RIDGE = { crest: 87.0, crestRise: 3.5, wMin: 6, wMax: 12 } as const;
+/** The ridge's vertices stand at least this far OUTSIDE each face's outer side — one 2 m grid cell, so no interpolated
+ * slope between a ridge vertex and a slot vertex reaches a face's run side (the journey coder's blocker on f5a464a1:
+ * crest vertices at x 52 and 58 sloped the entry deck to 83.2 and the pit to 79–80 at the run lines). */
+const RIDGE_OFF = 1.5;
+const ridgeW = (z: number, side: number) => {
+  const R = GORGE_RIDGE;
+  return R.wMin + (R.wMax - R.wMin) * (valueNoise(z / 13, side * 1.7, 9301) * 0.5 + 0.5) * 0.85 + 0.9 * (valueNoise(z / 4.5, side * 2.3, 9307) * 0.5 + 0.5);
+};
+/** The ridges' extents (their widest), for the features and the pins. */
+export function gorgeRidgeRects(): { side: 'west' | 'east'; x0: number; x1: number; z0: number; z1: number }[] {
+  const G = LEG4_JOURNEY.gorge;
+  const W = GORGE_RIDGE.wMax + 1;
+  return [
+    { side: 'west', x0: G.faces.west.x0 - W, x1: G.faces.west.x0 - RIDGE_OFF, z0: G.faces.west.z0, z1: G.far.z0 - 0.01 },
+    { side: 'east', x0: G.faces.east.x1 + RIDGE_OFF, x1: G.faces.east.x1 + W, z0: G.faces.east.z0 + 2, z1: G.far.z0 - 0.01 },
+  ];
+}
+/** Is (x, z) ridge ground? */
+export function inGorgeRidge(x: number, z: number): boolean {
+  const G = LEG4_JOURNEY.gorge;
+  const [w, e] = gorgeRidgeRects();
+  if (z >= w.z0 && z <= w.z1 && x <= w.x1 && x >= G.faces.west.x0 - ridgeW(z, 1)) return true;
+  if (z >= e.z0 && z <= e.z1 && x >= e.x0 && x <= G.faces.east.x1 + ridgeW(z, 2)) return true;
+  return false;
+}
+export function gorgeRidge(tc: TerrainComposer, info: ReliefInfo): number {
+  if (!info.layout.paths.some((p) => p.id === 'gorge-far')) return 0;
+  const R = GORGE_RIDGE;
+  const H = tc.heights;
+  let n = 0;
+  for (const r of gorgeRidgeRects())
+    tc.forEachIn(rectXZ(r.x0, r.z0, r.x1, r.z1), (i, x, z) => {
+      if (!inGorgeRidge(x, z)) return;
+      const c = R.crest + R.crestRise * (valueNoise(x / 9, z / 11, 9311) * 0.5 + 0.5);
+      if (H[i] < c) {
+        H[i] = c;
+        n++;
+      }
+    });
+  return n;
+}
+/**
+ * COURT-SIDE GROUND NOBODY REACHES (the lead 5099ba4c, (b) and plan item 13): on the built level, every court-side vertex
+ * (the gorge's ridges, the court, its annex, the far deck and its walk) stands ≥ Phase's lip(d) + 0.8 m over every
+ * standing place before the gorge within 38.7 m — walkable ground, a water surface, EVERY solid top (`standableTop`;
+ * not a ridge's own solids at its crest, not a trunk) — and, where it stands lower, beyond Phase's air reach. Leg 4's
+ * kit. Returns the worst problems (slack < 0), at most 12.
+ */
+export function courtSideReach(level: Level, layout: AscentLayout, opts: { extraCourt?: (x: number, z: number) => boolean } = {}): { court: [number, number, number]; from: string; d: number; slack: number }[] {
+  if (!layout.paths.some((p) => p.id === 'gorge-far')) return [];
+  const J = LEG4_JOURNEY;
+  const G = J.gorge;
+  const K = kitForLeg(4);
+  const t = level.terrain;
+  const cs = t.cellSize;
+  const hf = new Heightfield(t);
+  const W = new PhysicsWorld(level);
+  const tops = [J.a4.pad, ...J.a4.annex, G.far, G.farExt, { x0: J.a4.pad.x1, x1: G.farExt.x1, z0: G.far.z0, z1: G.farExt.z1 }];
+  const gz = [G.stair, G.entry, G.pit, G.bay, { x0: G.ramp.x0, x1: G.ramp.x1, z0: G.ramp.zFoot, z1: G.ramp.zTop }];
+  const inR = (r: { x0: number; x1: number; z0: number; z1: number }, x: number, z: number) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
+  const court = (x: number, z: number) => tops.some((r) => inR(r, x, z)) || inGorgeRidge(x, z) || !!opts.extraCourt?.(x, z);
+  const C: [number, number, number][] = [];
+  const S: { x: number; z: number; y: number; what: string }[] = [];
+  const x0 = -90;
+  const x1 = 130;
+  const z0 = G.stair.z0 - 45;
+  const z1 = J.boundsZ1;
+  for (let z = Math.ceil((z0 - t.originZ) / cs) * cs + t.originZ; z <= z1; z += cs)
+    for (let x = Math.ceil((x0 - t.originX) / cs) * cs + t.originX; x <= x1; x += cs) {
+      const h = t.heights[Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs)];
+      if (court(x, z)) C.push([x, h, z]);
+      else {
+        const w = W.waterAt(x, z);
+        if (w && w.surfaceY > h) S.push({ x, z, y: w.surfaceY, what: 'water' });
+        else if (hf.slopeDeg(x, z) <= MAX_WALK_SLOPE_DEG || gz.some((g) => inR(g, x, z))) S.push({ x, z, y: h, what: 'ground' });
+      }
+    }
+  for (const so of level.solids) {
+    const B = so.box;
+    if (!standableTop(B) || /^(trunk|tree)/.test(so.tag ?? '')) continue;
+    const cx = (B.min.x + B.max.x) / 2;
+    const cz = (B.min.z + B.max.z) / 2;
+    if (court(cx, cz)) continue;
+    // (the gorge's own faces: their tops are out of every reach — 8.5 m over the entry deck, the ridge's crest beyond
+    // them; their being so is the faces' own assert and slot4's flood — not a standing place before the gorge)
+    {
+      const GF = LEG4_JOURNEY.gorge.faces;
+      if ([GF.west, GF.east].some((f) => B.min.x >= f.x0 - 0.3 && B.max.x <= f.x1 + 0.3 && B.min.z >= f.z0 - 0.3 && B.max.z <= f.z1 + 0.3)) continue;
+    }
+    // (a ridge's own solid: a face topped at the crest, touching it)
+    if (B.max.y >= GORGE_RIDGE.crest - 0.5 && C.some(([x, y, z]) => y >= GORGE_RIDGE.crest - 0.5 && Math.hypot(Math.max(B.min.x - x, 0, x - B.max.x), Math.max(B.min.z - z, 0, z - B.max.z)) <= 1.5)) continue;
+    if (cx < x0 || cx > x1 || cz < z0 || cz > z1) continue;
+    S.push({ x: cx, z: cz, y: B.max.y, what: `${so.tag ?? so.material} #${so.id}` });
+  }
+  const out: { court: [number, number, number]; from: string; d: number; slack: number }[] = [];
+  for (const [cx, cy, cz] of C)
+    for (const s of S) {
+      const d = Math.hypot(cx - s.x, cz - s.z);
+      if (d > 38.7) continue;
+      let slack: number;
+      if (cy >= s.y) {
+        const lp = K.lip(d);
+        if (lp === -Infinity) continue;
+        slack = cy - s.y - (lp + LINE_TOP_MARGIN_MIRROR);
+      } else slack = d - K.airAny(cy - s.y, 'terrain') * AIR_SAFETY;
+      if (slack < 0) out.push({ court: [cx, +cy.toFixed(2), cz], from: `${s.what} (${s.x.toFixed(1)}, ${s.y.toFixed(2)}, ${s.z.toFixed(1)})`, d: +d.toFixed(1), slack: +slack.toFixed(2) });
+    }
+  return out.sort((a, b) => a.slack - b.slack).slice(0, 12);
 }
 
 /**
@@ -8686,6 +8818,11 @@ export function clearFallCone(b: LevelBuilder, layout: AscentLayout): number {
  * lifted its north-east edge vertex to the escarpment's 42). Lower only. Returns the vertices lowered.
  */
 export function flatAnnexes(tc: TerrainComposer, info: ReliefInfo): number {
+  // (THE JOURNEY ONLY — the structures coder's cell-by-cell check: on today's layout this pulled her annex's north-east
+  // edge vertex (−16, 42), which the rims lift to the escarpment's 36, down to 24: a 2 m notch 12 m deep beside seal 2.
+  // Today's layout keeps main's ground; on the journey her pavilion needs the annex flat to its corners — the corner there
+  // is court-side floor under the escarpment, 7.4 m west of seal 2's post, and lowers no line)
+  if (!journeyOf(info.layout)) return 0;
   const H = tc.heights;
   let n = 0;
   for (const st of info.layout.stops) {

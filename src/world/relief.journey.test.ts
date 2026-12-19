@@ -21,6 +21,8 @@ import {
   reliefFeatures,
   sealBoxes,
   sealGaps,
+  inGorgeRidge,
+  courtSideReach,
   sheetHidden,
   A3_GATE,
   sheerFaces,
@@ -215,10 +217,13 @@ describe('the journey: leg 2', () => {
             }
             expect(G.far.y - G.pit.y).toBeGreaterThan(6.69 + 0.8);
             expect(hf.height(G.x, G.far.z0 + 1), 'the far deck').toBeCloseTo(G.far.y, 1);
-            // nothing standable beside the faces' tops: all ground within 14 m of them 7.5 m or more under the tops
+            // nothing standable beside the faces' tops: all ground within 14 m of them 7.5 m or more under the tops —
+            // except the ridges (the lead 5099ba4c: court-side ground at and over the tops, judged by `courtSideReach`)
+            // and the grid cells their sheer flanks share with the ground beside them
             let hi = -Infinity;
+            const nearRidge = (x: number, z: number) => [-2, 0, 2].some((dx) => [-2, 0, 2].some((dz) => inGorgeRidge(x + dx, z + dz)));
             for (let x = G.faces.west.x0 - 14; x <= G.faces.east.x1 + 14; x += 1)
-              for (let z = G.faces.west.z0 - 14; z <= G.far.z0; z += 1) hi = Math.max(hi, hf.height(x, z));
+              for (let z = G.faces.west.z0 - 14; z <= G.far.z0; z += 1) if (!nearRidge(x, z) && !(x > G.faces.west.x0 && x < G.faces.east.x1)) hi = Math.max(hi, hf.height(x, z));
             expect(G.top - hi, 'ground beside the gorge faces').toBeGreaterThan(7.49);
           }
           const tops = [J.a4.pad, ...J.a4.annex, G.far, G.farExt];
@@ -230,11 +235,43 @@ describe('the journey: leg 2', () => {
           let worst = -Infinity;
           for (let x = -64; x <= 100; x += 2)
             for (let z = G.stair.z0 - 40; z <= J.boundsZ1 - 2; z += 2) {
-              if ([...tops, joined].some((t) => inR(t, x, z, 2.1)) || gz.some((g) => inR(g, x, z, 2.1))) continue;
+              if ([...tops, joined].some((t) => inR(t, x, z, 2.1)) || gz.some((g) => inR(g, x, z, 2.1)) || [0, 2.1, -2.1].some((dx) => [0, 2.1, -2.1].some((dz) => inGorgeRidge(x + dx, z + dz)))) continue;
               if (Math.min(...tops.map((t) => dist(t, x, z))) > 38.7) continue;
               worst = Math.max(worst, hf.height(x, z));
             }
           expect(worst, 'the ground round the temple hill').toBeLessThan(70.5);
+          // the gorge's ridges and the hill's tops are court-side ground nobody reaches (the lead 5099ba4c): ≥ Phase's
+          // lip(d) + 0.8 over every standing place before the gorge within 38.7 m, every solid top counted
+          // THE GORGE's PLAY SPACE UNTOUCHED BY THE RIDGE (the lead, after the journey coder's blocker on f5a464a1): every
+          // vertex in the slot (face to face), on the decks, in the pit, the bay and the ramp is d56e786d's, to the
+          // millimetre — 237 cells, FNV-1a 0x2756c361 on every seed; and across both run lines, finely sampled, the
+          // entry deck stands at its 78 and the pit at its 70
+          {
+            const t = lv.terrain;
+            const rects = [{ x0: G.faces.west.x0, x1: G.faces.east.x1, z0: G.entry.z0, z1: G.pit.z1 }, G.entry, G.pit, G.bay, { x0: G.ramp.x0, x1: G.ramp.x1, z0: G.ramp.zFoot, z1: G.ramp.zTop }, G.far];
+            let h = 0x811c9dc5 >>> 0;
+            let n = 0;
+            for (let j = 0; j < t.rows; j++)
+              for (let i = 0; i < t.cols; i++) {
+                const x = t.originX + i * t.cellSize;
+                const z = t.originZ + j * t.cellSize;
+                if (!rects.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1)) continue;
+                const v = Math.round(t.heights[j * t.cols + i] * 1000);
+                for (let b = 0; b < 4; b++) {
+                  h ^= (v >>> (8 * b)) & 0xff;
+                  h = Math.imul(h, 0x01000193) >>> 0;
+                }
+                n++;
+              }
+            expect(`${n} 0x${h.toString(16)}`, "the gorge's play space against d56e786d").toBe('237 0x2756c361');
+            for (let x = G.faces.west.x1 + 0.05; x <= G.faces.east.x0 - 0.05; x += 0.1) {
+              for (let z = G.entry.z0 + 0.25; z <= G.entry.z1 - 1; z += 0.5) expect(hf.height(x, z), `the entry deck at (${x.toFixed(2)}, ${z})`).toBeLessThanOrEqual(G.entry.y + 0.05);
+              for (let z = G.pit.z0 + 2; z <= G.pit.z1 - 2; z += 0.5) expect(hf.height(x, z), `the pit at (${x.toFixed(2)}, ${z})`).toBeLessThanOrEqual(G.pit.y + 0.3);
+            }
+          }
+          const csr = courtSideReach(lv, L);
+          console.log(`JOURNEY seed ${seed} court-side reach: ${csr.length ? csr.slice(0, 3).map((q) => `(${q.court}) ← ${q.from} ${q.d} m slack ${q.slack}`).join(' ; ') : 'clean'}`);
+          expect(csr, 'court-side ground within reach').toEqual([]);
         }
         // THE GORGES' PLAY SPACE BARE (both legs): no decor and no landform rock on the decks, in the pits, bays, on the
         // ramps or within 1.5 m of a face — a faller and a wall-runner see bare stone and floor (a faller stalled on one)
