@@ -8,7 +8,7 @@ import { MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { box3, boxContainsXZ, boxesOverlap, type Box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { validateLevel, type ValidateOptions } from '../validate';
-import { arenasOf, classOfSpawn, OPEN_FORTS, type ArenaInfo, type FortWithLeaves } from './arenas';
+import { arenasOf, classOfSpawn, FORT_BENCH, FORT_COVER, FORT_OPENINGS, FORT_ROUTES, OPEN_FORTS, type ArenaInfo, type FortWithLeaves } from './arenas';
 import { ascentShrineApproaches, GROVES, RELIEF_OF, wetRock } from './build';
 import { ASCENT, legAt, LEGS, PATH_BASE, PATH_FIXED, SPAWN_GATE, stop } from './layout';
 import { inCorridor } from './relief';
@@ -33,6 +33,93 @@ const arenas = (level: Level): ArenaInfo[] => arenasOf(level);
 
 /** Solids standing on the floor between `lo` and `hi` above it, under an x/z rect. */
 const solidsIn = (phys: PhysicsWorld, x0: number, z0: number, x1: number, z1: number, y0: number, y1: number): Solid[] => phys.querySolids(box3(x0, y0, z0, x1, y1, z1));
+
+/**
+ * THE KING'S RUINED FORT (the open fort; the lead's fort brief, item g): (1) every bench fixture of his fight stands at
+ * its footprint and height (± 2 cm); (2) each way in — the gatehouse's passage, the north breach — is ≥ 4 m wide where a
+ * walking body passes (rubble steps ≤ 0.45 m walk; a body 1.9 m tall); (3) each archer post's own way up steps by ≤ 2.1 m
+ * per jump-up (≤ 0.45 per walk), a climb leg has a climbable face, and it ends standing on the post; (4) of the court's
+ * 1 m grid at chest height, ≤ 10 % is seen by all three posts and ≤ 15 % by none.
+ */
+export function fortProblems(level: Level, phys: PhysicsWorld): string[] {
+  const out: string[] = [];
+  // every archer inside a fort's box that is not in its boss's group carries that fort's id (it obeys the boss's hold)
+  for (const f of level.forts) {
+    const boss = level.spawns.enemies.find((e) => e.id === f.bossSpawnId);
+    for (const e of level.spawns.enemies)
+      if (classOfSpawn(e) === 'archer' && e.groupId !== boss?.groupId && e.pos.x >= f.bounds.min.x && e.pos.x <= f.bounds.max.x && e.pos.z >= f.bounds.min.z && e.pos.z <= f.bounds.max.z && e.fortId !== f.id)
+        out.push(`archer ${e.id} inside fort ${f.id}'s box: fortId ${e.fortId ?? 'unset'} (${f.id}: its boss's hold)`);
+  }
+  for (const A of arenas(level).filter((a) => a.open)) {
+    const f = level.forts.find((q) => q.id === A.fortId);
+    if (!f) continue;
+    const y = A.floorY;
+    const at = `fort ${f.id} (${f.name})`;
+    // (1) the bench fixtures
+    for (const b of FORT_BENCH) {
+      const hit = level.solids.some((s) => Math.abs(s.box.min.x - b.x0) < 0.02 && Math.abs(s.box.max.x - b.x1) < 0.02 && Math.abs(s.box.min.z - b.z0) < 0.02 && Math.abs(s.box.max.z - b.z1) < 0.02 && Math.abs(s.box.max.y - (y + b.h)) < 0.02);
+      if (!hit) out.push(`${at}: the bench's ${b.what} (x ${b.x0}…${b.x1}, z ${b.z0}…${b.z1}, ${b.h} m) is not where his fight was tuned`);
+    }
+    // (2) the ways in: the widest run of lanes a body walks through
+    for (const o of FORT_OPENINGS) {
+      const across = o.axis === 'x' ? [o.z0, o.z1] : [o.x0, o.x1];
+      const along = o.axis === 'x' ? [o.x0 - 1, o.x1 + 1] : [o.z0 - 1, o.z1 + 1];
+      let run = 0;
+      let best = 0;
+      for (let c = across[0] + 0.125; c < across[1]; c += 0.25) {
+        let walk = true;
+        let prev = NaN;
+        for (let t = along[0]; t <= along[1] + 1e-9 && walk; t += 0.5) {
+          const [x, z] = o.axis === 'x' ? [t, c] : [c, t];
+          const g = phys.groundHeight(x, z, y + 3).y;
+          if (!Number.isNaN(prev) && Math.abs(g - prev) > 0.45 + 1e-6) walk = false;
+          if (!phys.isFree(box3(x - 0.05, g + 0.46, z - 0.05, x + 0.05, g + 1.9, z + 0.05))) walk = false;
+          prev = g;
+        }
+        run = walk ? run + 0.25 : 0;
+        best = Math.max(best, run);
+      }
+      if (best < 4 - 1e-6) out.push(`${at}: ${o.name} is ${best.toFixed(2)} m wide where a body walks through (≥ 4)`);
+    }
+    // (3) the posts' ways up
+    for (const R of FORT_ROUTES) {
+      let prev = phys.groundHeight(R.legs[0][0], R.legs[0][1], y + 1).y;
+      for (const [k, [x, z, move]] of R.legs.entries()) {
+        if (k === 0) continue;
+        const g = phys.groundHeight(x, z, y + R.post.top + 2).y;
+        const rise = g - prev;
+        if (move === 'walk' && rise > 0.45 + 1e-6) out.push(`${at}: ${R.name}, leg ${k} rises ${rise.toFixed(2)} m on foot (≤ 0.45)`);
+        if (move === 'jumpUp' && rise > 2.1 + 1e-6) out.push(`${at}: ${R.name}, leg ${k} rises ${rise.toFixed(2)} m in one jump (≤ 2.1)`);
+        if (move === 'climb') {
+          const [px, pz] = R.legs[k - 1];
+          const near = level.solids.some((s) => s.climbable && Math.max(s.box.min.x - Math.max(x, px), Math.min(x, px) - s.box.max.x, s.box.min.z - Math.max(z, pz), Math.min(z, pz) - s.box.max.z) < 1 && s.box.max.y >= g - 0.5);
+          if (!near) out.push(`${at}: ${R.name}, leg ${k} climbs with no climbable face to its top`);
+        }
+        prev = g;
+      }
+      const end = R.legs[R.legs.length - 1];
+      if (Math.hypot(end[0] - R.post.x, end[1] - R.post.z) > 0.5 || Math.abs(phys.groundHeight(end[0], end[1], y + R.post.top + 2).y - (y + R.post.top)) > 0.1) out.push(`${at}: ${R.name} does not end standing on its post`);
+    }
+    // (4) the court's sight lines from the posts (the archers standing on them)
+    const posts = level.spawns.enemies.filter((e) => classOfSpawn(e) === 'archer' && e.pos.x >= f.bounds.min.x && e.pos.x <= f.bounds.max.x && e.pos.z >= f.bounds.min.z && e.pos.z <= f.bounds.max.z);
+    if (posts.length !== 3) out.push(`${at}: ${posts.length} archer posts (3)`);
+    else {
+      const c = f.courtyard;
+      const n = [0, 0, 0, 0];
+      let total = 0;
+      for (let x = c.min.x + 0.5; x <= c.max.x - 0.5; x += 1)
+        for (let z = c.min.z + 0.5; z <= c.max.z - 0.5; z += 1) {
+          if (!phys.isFree(box3(x - 0.05, y + 0.3, z - 0.05, x + 0.05, y + 1.3, z + 0.05))) continue;
+          total++;
+          n[posts.filter((e) => phys.lineOfSight({ x: e.pos.x, y: e.pos.y + 1.55, z: e.pos.z }, { x, y: y + 1.2, z })).length]++;
+        }
+      const pct = (k: number) => (100 * k) / Math.max(1, total);
+      if (pct(n[3]) > FORT_COVER.allMax + 1e-9) out.push(`${at}: ${pct(n[3]).toFixed(1)} % of the court is seen by all three posts (≤ ${FORT_COVER.allMax})`);
+      if (pct(n[0]) > FORT_COVER.noneMax + 1e-9) out.push(`${at}: ${pct(n[0]).toFixed(1)} % of the court is seen by no post (≤ ${FORT_COVER.noneMax})`);
+    }
+  }
+  return out;
+}
 
 function arenaProblems(level: Level, phys: PhysicsWorld): string[] {
   const out: string[] = [];
@@ -1327,7 +1414,7 @@ export function validateAscent(level: Level, options: ValidateOptions & { order?
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain()), ascentShrineApproaches(level), SHRINE_PENDING_FORTS, OPEN_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level), ...sectionQuietProblems(level, phys), ...coplanarProblems(level), ...teachingHeavyProblems(level, phys), ...wetRockProblems(level, phys), ...curtainThrough(level, phys));
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain()), ascentShrineApproaches(level), SHRINE_PENDING_FORTS, OPEN_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level), ...sectionQuietProblems(level, phys), ...coplanarProblems(level), ...teachingHeavyProblems(level, phys), ...wetRockProblems(level, phys), ...curtainThrough(level, phys), ...fortProblems(level, phys));
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;

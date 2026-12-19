@@ -55,6 +55,9 @@ export interface AscentGroup {
   sit?: boolean;
   /** The arena's boss guard / henchmen (fight alongside the boss). */
   arena?: boolean;
+  /** A group of its own posted inside a fort (the King's fort archers): `EnemySpawn.fortId` — they obey that fort's
+   *  boss's hold (`bossHoldsAlliesAt`) without joining his squad. */
+  fort?: number;
 }
 
 /** A close-quarters space: two facing plain walls 2.5–4 m apart, a high line above (wall kicks → drop-in). */
@@ -480,7 +483,7 @@ export const ASCENT: AscentLayout = {
     // player"; the lead's ruling iv): one blue heavy ALONE on the reveal's bank clearing, the terrain coder's levelled yard
     // (KEEPER_YARD_RECT), 51 m of road before the camp's gate — the bridge and the fort over his shoulder
     { id: 18, stop: 'A1', name: 'the toll-road keeper', at: [45.1, -173.7], members: ['heavy'] },
-    { id: 2, stop: 'A1', name: 'the fort archers', at: [0, -140], members: ['archer', 'archer', 'archer'] },
+    { id: 2, stop: 'A1', name: 'the fort archers', at: [0, -140], members: ['archer', 'archer', 'archer'], fort: 1 },
     { id: 10, stop: 'A1', name: "the Bandit King's henchmen", at: [0, -140], members: ['bandit', 'bandit', 'bandit', 'bandit'], arena: true },
     { id: 13, stop: 'stairs', name: 'the stair-foot watch', at: [-22, -110], members: ['bandit', 'bandit'] },
     { id: 3, stop: 'stairs', name: 'the shrine alley', at: [-38, -85], members: ['bandit', 'bandit', 'bandit'] },

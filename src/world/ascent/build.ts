@@ -694,7 +694,7 @@ const POSTS: Record<number, Post[]> = {
   // the fort's three archer posts (the user: "more archer positions … because that adds more challenge"): the NE tower's
   // top (+10), the west wall-walk (+6), the gatehouse's south stub (+7.5) — each looks into the court from its own side
   2: [
-    { x: 12.5, z: -121.2, yaw: yawTo(-12.5, -18.8), onTop: true, watch: [[-11, -128, 1.2], [-12, -133, 1.2], [-13, -124.5, 1.2]] }, // 2.5 m in from the tower top's west edge (its own edge hides the near court): the court's far side and the breach's west
+    { x: 13.5, z: -120.5, yaw: yawTo(-13.5, -19.5), onTop: true, watch: [[-4, -119.3, 1.2], [-12, -119.3, 1.2], [-16, -119.3, 1.2]] }, // 3.5 m in from the tower top's edges (its own edge hides the near court): the north wall-walk, the way to the west walk
     { x: -22, z: -134, yaw: yawTo(22, -6), onTop: true, watch: [[-4, -134, 1.2], [-5, -128, 1.2], [-3, -138, 1.2]] }, // on the wall-walk's landing: the court's west half
     { x: 15, z: -148.4, yaw: yawTo(-15, 8.4), onTop: true, watch: [[8, -141, 1.2], [5, -137, 1.2], [10, -135, 1.2]] }, // the court's east half inside the gate
   ],
@@ -781,6 +781,7 @@ function placeEnemies(b: LevelBuilder): void {
       if (p.watch) e.watch = p.watch.map(([wx, wz, h]) => ({ x: wx, y: r3(b.groundAt(wx, wz) + h), z: wz }));
       // an arena's squad is the boss's own group (the bosses' escort logic keys on it): group 90 + the arena's fort id
       if (g.arena) e.groupId = 90 + Number(g.stop.slice(1));
+      if (g.fort) e.fortId = g.fort;
     });
   }
 }

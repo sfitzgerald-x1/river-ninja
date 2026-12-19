@@ -35,6 +35,48 @@ export interface ChargeLane {
 export const OPEN_FORTS: readonly number[] = [1];
 export const OPEN_FORT_SHRINE_SPOTS: Record<number, readonly { x: number; z: number }[]> = { 1: [{ x: -10.4, z: -158.9 }, { x: -10.9, z: -159.2 }, { x: -10, z: -158.6 }] };
 
+/** THE KING'S BENCH FIXTURES (src/mechanics/bandit/ascent.ts, local + (0, 6, −140); the bandit coder's table): rect and
+ *  top over the floor. The fort keeps each exactly (the stockade, the hall's deck and pier, the barricades). */
+export const FORT_BENCH: readonly { what: string; x0: number; z0: number; x1: number; z1: number; h: number }[] = [
+  { what: 'west palisade (south)', x0: -15, z0: -155, x1: -14.4, z1: -144, h: 3.5 },
+  { what: 'west vault stretch', x0: -15, z0: -144, x1: -14.4, z1: -136, h: 3.2 },
+  { what: 'west palisade (north)', x0: -15, z0: -136, x1: -14.4, z1: -125, h: 3.5 },
+  { what: 'south palisade (west of the gap)', x0: -14.4, z0: -155, x1: -2.5, z1: -154.4, h: 3.5 },
+  { what: 'south palisade (east of the gap)', x0: 2.5, z0: -155, x1: 6, z1: -154.4, h: 3.5 },
+  { what: 'south vault stretch', x0: 6, z0: -155, x1: 10, z1: -154.4, h: 3.2 },
+  { what: 'south palisade (east)', x0: 10, z0: -155, x1: 14.4, z1: -154.4, h: 3.5 },
+  { what: 'the watch deck (the well-house base)', x0: 0, z0: -142.4, x1: 2.4, z1: -140, h: 3.5 },
+  { what: 'the kick block (the hall pier)', x0: 5.4, z0: -142.4, x1: 6.6, z1: -140, h: 3.5 },
+  { what: 'crate (−12, −151)', x0: -12, z0: -151, x1: -10, z1: -149, h: 2.2 },
+  { what: 'crate (6, −149)', x0: 6, z0: -149, x1: 8.5, z1: -147, h: 1.6 },
+  { what: 'crate (2, −131)', x0: 2, z0: -131, x1: 3.6, z1: -129.4, h: 1.2 },
+  { what: 'crate (−14.4, −134)', x0: -14.4, z0: -134, x1: -12, z1: -132, h: 2 },
+];
+/** The fort's ways in and out for a walking body (the King's chase): the collapsed gatehouse's passage, the north breach. */
+export const FORT_OPENINGS: readonly { name: string; x0: number; z0: number; x1: number; z1: number; axis: 'x' | 'z' }[] = [
+  // (the passage's outer half drops to the river at the teeter bank: past x 16 the way on is the toll bridge, 3.2 m)
+  { name: "the gatehouse's passage", x0: 13, z0: -147.5, x1: 15, z1: -142.5, axis: 'x' },
+  { name: 'the north breach', x0: -6, z0: -123.2, x1: 2, z1: -114.8, axis: 'z' },
+];
+/** Each archer post's own way up from the court floor (driven with the real player: src/poc/world/fortRoutes.test.ts):
+ *  [x, z, move] legs; the post (x, z, top over the floor). */
+export type FortLeg = [number, number, 'walk' | 'jumpUp' | 'climb'];
+export const FORT_ROUTES: readonly { name: string; post: { x: number; z: number; top: number }; legs: readonly FortLeg[] }[] = [
+  { name: "the NE tower's broken stair", post: { x: 13.5, z: -120.5, top: 10 }, legs: [[5.5, -131.5, 'walk'], [9.1, -130.6, 'walk'], [9.1, -127.6, 'jumpUp'], [9.1, -124.8, 'jumpUp'], [9.1, -121.6, 'jumpUp'], [5.5, -119.3, 'jumpUp'], [8.4, -119.3, 'jumpUp'], [11.2, -119.6, 'jumpUp'], [13.5, -120.5, 'walk']] },
+  { name: "the north breach's broken stair to the west walk", post: { x: -22, z: -134, top: 6 }, legs: [[-4, -129, 'walk'], [-6.7, -127, 'walk'], [-6.7, -124.7, 'jumpUp'], [-6.7, -122.9, 'jumpUp'], [-6.7, -121.1, 'jumpUp'], [-7.6, -119.3, 'jumpUp'], [-17, -119.3, 'walk'], [-20.5, -121.5, 'walk'], [-22.7, -126.5, 'walk'], [-22.7, -131, 'walk'], [-22, -134, 'walk']] },
+  { name: "the vine on the gatehouse's south stub", post: { x: 15, z: -148.4, top: 7.5 }, legs: [[10, -149, 'walk'], [12.9, -150, 'walk'], [14.9, -150, 'climb'], [15, -148.4, 'walk']] },
+  { name: 'the fallen SW tower section to the west walk', post: { x: -22, z: -134, top: 6 }, legs: [[-10, -127, 'walk'], [-16.6, -124.6, 'walk'], [-17.6, -132, 'walk'], [-17.6, -142.5, 'walk'], [-20, -144.6, 'walk'], [-20, -147.2, 'jumpUp'], [-20, -150.7, 'jumpUp'], [-20, -154.2, 'jumpUp'], [-20, -157.5, 'jumpUp'], [-22.7, -155, 'jumpUp'], [-22.7, -138, 'walk'], [-22, -134, 'walk']] },
+];
+/** PREPARED, NOT WIRED (the lead, pending the captain's answer on a shrine's activation zone): walking in through
+ *  either box would arm the Fort shrine — the gatehouse's passage and the north breach's mouth. */
+export const FORT_SHRINE_ACTIVATION: readonly { name: string; x0: number; z0: number; x1: number; z1: number }[] = [
+  { name: "the gatehouse's passage", x0: 14, z0: -147.5, x1: 18, z1: -142.5 },
+  { name: "the north breach's mouth", x0: -6, z0: -123.2, x1: 2, z1: -114.8 },
+];
+/** The court's sight rule (the lead's): of the court's 1 m grid at chest height, ≤ 10 % seen by all three posts, ≤ 15 %
+ *  by none. */
+export const FORT_COVER = { allMax: 10, noneMax: 15 } as const;
+
 /** What each arena declares for its validator (ascent/validate.ts). */
 export interface ArenaInfo {
   stop: string;
@@ -256,7 +298,7 @@ export function tollCamp(b: LevelBuilder): Fort {
   st(14.6, -147.5, 16, -146.5, 0.4, 'rubble');
   st(14.6, -143.5, 16, -142.5, 0.35, 'rubble');
   // the vine on the south stub's inner face: the gatehouse post's own way up (a climbable strip, greybox)
-  b.solid(box3(13.7, y, -150.6, 14, y + 7.5, -149.4), 'wood', { tag: 'vine', group: g, climbable: true });
+  b.solid(box3(13.8, y, -150.6, 14, y + 7.5, -149.4), 'vine', { tag: 'vine', group: g, climbable: true });
   // (d) THE EAST BANK: a low jagged stretch on the lip, undermined (stepped +3.5 / +2.5, +2); open to the teeter elsewhere
   st(15, -138, 16.2, -136, 3.5, 'fort-wall');
   st(15, -136, 16.2, -134, 2.5, 'fort-wall');
@@ -271,15 +313,15 @@ export function tollCamp(b: LevelBuilder): Fort {
   // the breach's west lip: its lower flight is gone; the upper landing (+2.5) climbs by +1.2 steps to the wall-walk
   st(-18, -121, -17.4, -120, 6, 'buttress');
   st(-8, -121, -7.4, -120, 6, 'buttress');
-  st(-7.4, -122.5, -6, -121.4, 2.5, 'stair');
-  st(-7.4, -121.4, -6, -120.6, 3.7, 'stair');
-  st(-7.4, -120.6, -6, -120, 4.9, 'stair');
+  st(-7.4, -125.4, -6, -123.6, 1.5, 'stair'); // (1.5 m rises on ≈ 1.8 m treads: a body jumps up each with a run-up)
+  st(-7.4, -123.6, -6, -121.8, 3, 'stair');
+  st(-7.4, -121.8, -6, -120, 4.5, 'stair');
   // the NE tower's broken stair (the tower post's way up): steps against its west face (+1.2, +2.4, +3.6) onto the
   // north wall-walk (+6), then a landing on the walk (+8) and the tower's top (+10)
-  st(8.6, -124, 10, -122.8, 1.2, 'stair');
-  st(8.6, -122.8, 10, -121.6, 2.4, 'stair');
-  st(8.6, -121.6, 10, -120, 3.6, 'stair');
-  b.solid(box3(8.8, y + WALK, -119.6, 10, y + 8, -118.6), 'stone', { tag: 'stair', group: g }); // the landing on the wall-walk
+  st(8.2, -128.4, 10, -125.6, 1.5, 'stair'); // (1.5 m rises on 2.8 m treads, 1.8 m wide: a body jumps up each)
+  st(8.2, -125.6, 10, -122.8, 3, 'stair');
+  st(8.2, -122.8, 10, -120, 4.5, 'stair');
+  b.solid(box3(7.6, y + WALK, -120, 10, y + 8, -118.6), 'stone', { tag: 'stair', group: g }); // the landing on the wall-walk (2.4 m long)
   // --- the bandits' timber stockade: the bench fixture's palisade lines (+3.5) with its two vault stretches (+3.2)
   const pal = (x0: number, z0: number, x1: number, z1: number, h = 3.5) => { st(x0, z0, x1, z1, h, 'palisade', 'wood'); line.push({ x0, z0, x1, z1 }); };
   pal(-15, -155, -14.4, -144); pal(-15, -144, -14.4, -136, 3.2); pal(-15, -136, -14.4, -125); // west
@@ -311,7 +353,8 @@ export function tollCamp(b: LevelBuilder): Fort {
   st(-14.4, -134, -12, -132, 2, 'barricade', 'wood');
   b.decorAt('campfire', -2, -146, { scale: 1 });
   b.decorAt('house', -6.5, -128.5, { yaw: 0.2, scale: 0.8, tag: 'bandit-tent' });
-  b.decorAt('banner', 14, -148.5, { yaw: -Math.PI / 2 });
+  b.decorAt('banner', 14.4, -147.9, { yaw: -Math.PI / 2 });
+  { const bn = b.decor[b.decor.length - 1]; bn.pos.y = y + 7.5; } // (on the south stub's top, at its inner north-west corner)
   // the toll bridge (unchanged)
   // (the river beside the gatehouse: water x 18.3 … ≈ 26 under it; the far bank level with the deck from x 28)
   bridge(b, { axis: 'x', from: P.x1, to: 29, at: -145, width: 3.2, deckY: y + 0.02, group: 2001, pillarEvery: 4.3 });

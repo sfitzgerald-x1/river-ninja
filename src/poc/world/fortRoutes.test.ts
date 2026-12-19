@@ -9,39 +9,16 @@ import { Rng } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { createPlayer } from '../../mechanics/player';
 import { buildAscent } from '../../world/ascent';
+import { FORT_ROUTES } from '../../world/ascent/arenas';
 import type { RoutePoint } from '../../world';
 import { driveRoute } from './routeDriver';
 
 const level = buildAscent(1);
 const FLOOR = 6;
-const P = (x: number, z: number, move: RoutePoint['move'] = 'walk'): RoutePoint => ({ x, z, move });
-
-/** The posts' ways up: [start on the court floor, …legs], the post (x, z, top over the floor). */
-export const FORT_ROUTES: { name: string; post: { x: number; z: number; top: number }; route: RoutePoint[] }[] = [
-  {
-    name: "the NE tower's broken stair",
-    post: { x: 12.5, z: -121.2, top: 10 },
-    route: [P(6, -127), P(9.3, -125.6), P(9.3, -123.4, 'jumpUp'), P(9.3, -122.2, 'jumpUp'), P(9.3, -120.8, 'jumpUp'), P(8.2, -119.3, 'jumpUp'), P(9.4, -119.1, 'jumpUp'), P(10.9, -120.4, 'jumpUp'), P(12.5, -121.2)],
-  },
-  {
-    name: "the north breach's broken stair to the west walk",
-    post: { x: -22, z: -134, top: 6 },
-    route: [P(-4, -128), P(-6.7, -124.2), P(-6.7, -122, 'jumpUp'), P(-6.7, -121, 'jumpUp'), P(-6.7, -120.3, 'jumpUp'), P(-7.6, -119.3, 'jumpUp'), P(-17, -119.3), P(-20.5, -121.5), P(-22.7, -126.5), P(-22.7, -131), P(-22, -134)],
-  },
-  {
-    name: "the vine on the gatehouse's south stub",
-    post: { x: 15, z: -148.4, top: 7.5 },
-    route: [P(10, -149), P(12.9, -150), P(14.9, -150, 'climb'), P(15, -148.4)],
-  },
-  {
-    name: 'the fallen SW tower section to the west walk',
-    post: { x: -22, z: -134, top: 6 },
-    route: [P(-10, -127), P(-16.6, -124.6), P(-17.6, -132), P(-17.6, -142.5), P(-20, -144.6), P(-20, -147.2, 'jumpUp'), P(-20, -150.7, 'jumpUp'), P(-20, -154.2, 'jumpUp'), P(-20, -157.5, 'jumpUp'), P(-22.7, -155, 'jumpUp'), P(-22.7, -138), P(-22, -134)],
-  },
-];
+const ROUTES = FORT_ROUTES.map((R) => ({ name: R.name, post: R.post, route: R.legs.map(([x, z, move]): RoutePoint => ({ x, z, move })) }));
 
 describe("the King's fort: every archer post's way up, with the real player", () => {
-  for (const R of FORT_ROUTES)
+  for (const R of ROUTES)
     it(`${R.name}: 30 jittered tries, all on the post`, { timeout: 900_000 }, () => {
       const rng = new Rng(4100 + R.name.length);
       const fails: string[] = [];
