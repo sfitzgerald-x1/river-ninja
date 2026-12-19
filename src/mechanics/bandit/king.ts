@@ -1304,6 +1304,12 @@ export class BanditKing implements BossActor {
       this.reachCheckAt = ctx.time; // the route query ran out of this step's budget: ask again next step
       return;
     }
+    if (this.geomStale) {
+      // the first COMPLETED check on the new geometry: dead spots proven on the old one go (the one he stands on now
+      // is re-proven below if it is still out of reach)
+      this.geomStale = false;
+      this.deadSpots = ok ? [] : this.deadSpots.filter((q) => this.nearSpot(q, p.pos));
+    }
     if (ok && phased) return; // the last verdict stands
     if (ok) {
       this.clearReach();
@@ -1316,17 +1322,19 @@ export class BanditKing implements BossActor {
     if (this.unreachableSince === null) this.unreachableSince = ctx.time;
     if (ctx.time - this.unreachableSince >= KING_AI.unreachableAfter - 1e-9) this.unreachable = true;
   }
-  /** A gate or seal opened or closed (the planner's generation moved): every route and reach verdict he holds was made
-   *  against the old geometry — drop them all and check reach again this step. */
+  /** A gate or seal opened or closed (the planner's generation moved): NAVIGATION made against the old geometry is
+   *  dropped at once (routes, the pursuit's progress), and reach is checked again this step — but the last PROVEN
+   *  ranged protection (out of reach, its dead spots) stays in force until that re-check completes, and "reachable"
+   *  stays until a completed search proves no route (a gate anywhere on the map must not open a window on a perch). */
   private planGen = -1;
+  private geomStale = false;
   private syncGeometry(ctx: SimContext): void {
     if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
     const g = this.planner.sync();
     if (this.planGen === -1) this.planGen = g;
     if (g === this.planGen) return;
     this.planGen = g;
-    this.deadSpots = [];
-    this.clearReach();
+    this.geomStale = true;
     this.reachCheckAt = ctx.time;
     this.plan = null;
     this.planFull = false;
