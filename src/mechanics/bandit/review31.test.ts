@@ -41,35 +41,76 @@ const long = (solids: Level['solids'] = []): Level => ({ ...flatLevel(solids), b
 const small = { ...ascentFort(), gate: undefined, courtyard: box3(-4, -2, -5, 4, 12, 4) };
 
 describe('ARENA 1 chase review: the blockers', () => {
-  it('B1 he chases BACK INTO his own court: out round the closed gate, then the player returns inside — he is in fight range within 12 s', () => {
+  // B1 RESTATED FOR THE OPEN FORT (the user's ruling: arena 1 has no gate; `arenas.ts` lists it among the open forts):
+  // the exits come from the level's own data — the fort's floor-level ENTRANCE (the north breach) and the toll BRIDGE
+  // that meets the court's east edge through the gatehouse passage — never fixed coordinates. The player leaves by
+  // each, the King and his three henchmen follow out by a real route, the player returns to the court, and he is back
+  // in fight range with ≤ 12 s of route time. (Round a CLOSED gate is pinned on synthetic gates in review32 / review34:
+  // the dogleg that opens and closes across his route.)
+  const arena1 = () => {
     const lv = buildAscent(1);
     const fort = lv.forts.find((f) => f.bossSpawnId === 900)!;
-    const ksp = lv.spawns.enemies.find((e) => e.id === 900)!;
-    const w = setupReal(lv.spawns.enemies.filter((a) => a.groupId === ksp.groupId && (a.id === ksp.id || a.class === 'bandit')), at(ksp.pos.x + 3, ksp.pos.y, ksp.pos.z), lv, 0, { autoRespawn: false, check: false });
-    const k = w.king();
-    run(w, 120);
-    expect(w.events('gate', (e) => e.closed === true)).toHaveLength(1);
-    const ext = at(34, w.sim.physics.groundHeight(34, -145, fort.gate!.max.y).y + 0.01, -145);
-    w.player.respawn(ext, w.ctx());
-    run(w, 1200); // all pursuers out round the closed gate
-    expect(distXZ(k.pos, w.player.pos)).toBeLessThan(12);
-    const home = at(ksp.pos.x + 7, ksp.pos.y + 0.02, ksp.pos.z + 3);
-    w.player.respawn(home, w.ctx());
-    let t = -1;
-    let moving = 0; // route time: the ticks he spends walking / running (not in a tell, an attack or its recovery)
-    for (let i = 0; i < 30 * 60; i++) {
-      keep(w);
-      w.step();
-      if (k.currentState() === 'approach') moving++;
-      if (distXZ(k.pos, w.player.pos) <= KING_AI.flurryStart + 0.5) {
-        t = (i + 1) * FIXED_DT;
-        break;
+    expect(fort.gate, 'arena 1 is an OPEN fort: a gate there would need this test restated').toBeUndefined();
+    const c = fort.courtyard;
+    const mid = at((c.min.x + c.max.x) / 2, c.min.y, (c.min.z + c.max.z) / 2);
+    const out = (x: number, z: number, d: number) => {
+      const l = Math.hypot(x - mid.x, z - mid.z) || 1;
+      return { x: x + ((x - mid.x) / l) * d, z: z + ((z - mid.z) / l) * d };
+    };
+    const ground = (x: number, z: number, near: number) => at(x, new PhysicsWorld(lv).groundHeight(x, z, near + 1.5).y + 0.01, z);
+    // the north breach: the entrance at floor level (a run-in point; the others are vault points high on the walls)
+    const breach = fort.entrances.find((e) => e.min.y <= c.min.y + 0.6)!;
+    const b = out((breach.min.x + breach.max.x) / 2, (breach.min.z + breach.max.z) / 2, 15);
+    // the gate passage: the bridge whose deck meets the court's east edge (the toll bridge over the river)
+    const bridge = lv.solids.find((s) => s.tag === 'bridge' && Math.abs(s.box.min.x - c.max.x) < 2.5 && s.box.min.z < c.max.z && s.box.max.z > c.min.z)!;
+    expect(breach, 'the north breach (a floor-level entrance)').toBeDefined();
+    expect(bridge, 'the toll bridge at the gate passage').toBeDefined();
+    const exits = {
+      'the north breach': ground(b.x, b.z, c.min.y),
+      'the gate passage onto the toll bridge': ground(bridge.box.max.x + 6, (bridge.box.min.z + bridge.box.max.z) / 2, bridge.box.max.y),
+    };
+    return { lv, fort, exits };
+  };
+  for (const exit of ['the north breach', 'the gate passage onto the toll bridge'] as const)
+    it(`B1 (the open fort) out by ${exit} and back: he and his three henchmen follow out by a real route; back in the court he is in fight range with ≤ 12 s of route time`, () => {
+      const { lv, exits } = arena1();
+      const ksp = lv.spawns.enemies.find((e) => e.id === 900)!;
+      const w = setupReal(lv.spawns.enemies.filter((a) => a.groupId === ksp.groupId && (a.id === ksp.id || a.class === 'bandit')), at(ksp.pos.x + 3, ksp.pos.y, ksp.pos.z), lv, 0, { autoRespawn: false, check: false });
+      const k = w.king();
+      run(w, 120);
+      expect(k.bossInfo().engaged).toBe(true);
+      const ext = exits[exit];
+      w.player.respawn(ext, w.ctx());
+      let kingOut = -1;
+      for (let i = 0; i < 1200; i++) {
+        keep(w);
+        w.step();
+        if (kingOut < 0 && distXZ(k.pos, w.player.pos) < 12) kingOut = (i + 1) * FIXED_DT;
       }
-    }
-    console.log(`[review31] back into his court: in fight range after ${t.toFixed(2)} s, ${(moving * FIXED_DT).toFixed(2)} s of it on his route (the rest his attacks on the way)`);
-    expect(t).toBeGreaterThan(0);
-    expect(moving * FIXED_DT).toBeLessThanOrEqual(12);
-  });
+      const hench = w.bandits().filter((b) => b.alive());
+      const hd = hench.map((b) => distXZ(b.pos, w.player.pos));
+      console.log(`[review31] B1 out by ${exit} (${ext.x.toFixed(1)}, ${ext.y.toFixed(1)}, ${ext.z.toFixed(1)}): the King within 12 m after ${kingOut.toFixed(2)} s, at ${distXZ(k.pos, w.player.pos).toFixed(1)} m after 20 s; henchmen at ${hd.map((d) => d.toFixed(1)).join(' / ')} m`);
+      expect(kingOut).toBeGreaterThan(0);
+      expect(distXZ(k.pos, w.player.pos)).toBeLessThan(12);
+      expect(hench.length).toBe(3);
+      for (const d of hd) expect(d).toBeLessThan(12);
+      const home = at(ksp.pos.x + 7, ksp.pos.y + 0.02, ksp.pos.z + 3);
+      w.player.respawn(home, w.ctx());
+      let t = -1;
+      let moving = 0; // route time: the ticks he spends walking / running (not in a tell, an attack or its recovery)
+      for (let i = 0; i < 30 * 60; i++) {
+        keep(w);
+        w.step();
+        if (k.currentState() === 'approach') moving++;
+        if (distXZ(k.pos, w.player.pos) <= KING_AI.flurryStart + 0.5) {
+          t = (i + 1) * FIXED_DT;
+          break;
+        }
+      }
+      console.log(`[review31] B1 back into his court from ${exit}: in fight range after ${t.toFixed(2)} s, ${(moving * FIXED_DT).toFixed(2)} s of it on his route`);
+      expect(t).toBeGreaterThan(0);
+      expect(moving * FIXED_DT).toBeLessThanOrEqual(12);
+    });
 
   it('B2 a free Phase step on a narrow roof never clears the perch immunity: 0 damage in 18 s of throws', () => {
     const roof = solid(box3(-0.57, 0, 20, 0.57, 5, 42), 'stone');

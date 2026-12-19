@@ -254,6 +254,19 @@ export class GroundPlanner {
         const wet = w ? Math.max(0, w.surfaceY - y) : 0;
         const ok = this.phys.isFree(box) && !hazardFor(this.phys, { x, y, z }, r, this.height) && wet <= this.maxWade;
         if (!c) c = { x, z, y, ok };
+        if (ok && !high && wet > 0) {
+          // a wadeable river bed with a DECK over it (a bridge): the deck is the floor — the bed under a bridge is not
+          // where a route crossing the river runs (it would see the deck's ends as 3 m drops and never cross it)
+          const d = this.phys.groundHeight(x, z, t + GRID.deckAbove);
+          if (d.solid && Number.isFinite(d.y) && d.y > y + MOVE.stepHeight + 0.05) {
+            const top = bodyBox({ pos: { x, y: d.y + MOVE.stepHeight + 0.02, z }, radius: r, height: this.height - MOVE.stepHeight - 0.05 });
+            if (this.phys.isFree(top) && !hazardFor(this.phys, { x, y: d.y, z }, r, this.height)) {
+              c = { x, z, y: d.y, ok: true };
+              off = o;
+              break pass;
+            }
+          }
+        }
         if (ok) {
           c = { x, z, y, ok };
           off = o;
