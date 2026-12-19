@@ -154,7 +154,7 @@ export class Rig {
   private bow?: Bow;
   private seat?: CampSeat;
   ambushRise = false;
-  private heavy?: Heavy;
+  readonly heavy?: Heavy;
   readonly king?: KingStep;
   private contacts = new Contacts();
   groundSampler?: GroundSampler;
@@ -386,8 +386,7 @@ export class Rig {
       return 'Idle_Loop';
     if (strafing(v)) return 'Sword_Idle';
     if (this.silks && a !== 'dead') return 'Idle_Loop';
-    if (this.heavy && a !== 'dead' && a !== 'assassinated')
-      return a === 'walk' || a === 'run' ? 'Walk_Loop' : 'Idle_Loop';
+    if (this.heavy && a !== 'dead' && a !== 'assassinated') return 'Idle_Loop';
     // The travelling clips turn through the victim and bury the kasa.
     // Keep the shoulders facing the target for the hand-led iai instead.
     if (
@@ -515,7 +514,7 @@ export class Rig {
     if (this.fall?.active) seconds = this.fall.seconds;
     else if (this.guard?.active) seconds = 0;
     else if (stroke(a)) seconds = 0.15;
-    else if (this.heavy && name === 'Idle_Loop') seconds = a === 'idle' ? v.animTime * 0.45 : 0;
+    else if (this.heavy && name === 'Idle_Loop') seconds = 0; // Heavy owns the stride and breath across actions.
     // The silks supply the breathing motion. Stay on the held shoulder
     // frame across charge resets so the VFX palm does not drift with IK.
     else if (this.silks && name === 'Idle_Loop' && !v.grounded) seconds = 1.35 * 0.77;
@@ -593,7 +592,7 @@ export class Rig {
     }
     const rate = gait[name];
     if (rate) {
-      const pace = speed > 0.02 ? clamp(speed / (rate * this.scale * (this.heavy ? 1.26 : 1)), 0.18, 2.65) : 1;
+      const pace = speed > 0.02 ? clamp(speed / (rate * this.scale), 0.18, 2.65) : 1;
       this.clock = changed ? (this.castBase ? this.baseTime : v.animTime) * pace : this.clock + dt * pace;
       seconds = this.clock;
     }
@@ -1071,8 +1070,7 @@ export class Rig {
     this.parts.sash.rotation.x = a === 'swim' ? -1.52 : -0.26;
     this.scene.updateMatrixWorld(true);
     if (this.heavy && this.drawn) {
-      // The same mixer crossfade drives both his weight and his foot roll.
-      this.heavy.pose(v, this, this.contacts, a === 'walk' || a === 'run' ? this.fade : retain);
+      this.heavy.pose(v, this, this.contacts, dt);
       return;
     }
     if (this.boss && this.drawn && !this.restoreTorso) this.brace(v.grounded && !this.king);
