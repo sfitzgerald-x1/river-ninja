@@ -346,8 +346,9 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   for (const q of P.out.solids) P.clear(q.box.min.x - 2, q.box.min.z - 2, q.box.max.x + 2, q.box.max.z + 2, { trees: true, undergrowth: false, zones: false });
   for (const [x, z, name] of [[5, 590, 'the clearing'], [0.5, 633, 'the brook'], [26, 684, 'the climb'], [50, 742, 'the gorge stair']] as [number, number, string][]) P.out.checkpoints.push({ pos: feet(th, x, z), name });
   for (const [id, name, x, z, yaw] of [
-    ['leg4-snow-road', 'Leg 4: the snow road', 18, 568, -0.56],
+    ['leg4-forest', 'Leg 4: the assassin forest', 18, 568, -0.56],
     ['leg4-village', 'Leg 4: the village', 0, 636, 0],
+    ['leg4-climb', 'Leg 4: the climb', 26, 677, -0.14],
     ['leg4-forecourt', 'Leg 4: the forecourt', 29, 721, 0.67],
     ['leg4-gorge', 'Leg 4: the gorge stair', 50, 742, 0],
   ] as [string, string, number, number, number][])
