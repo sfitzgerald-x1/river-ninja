@@ -53,8 +53,13 @@ export function confluence(pond:River,rivers:readonly River[],terrain:Heightfiel
   const dir=new T.Vector2().subVectors(a[k],a[k-1]).normalize().multiplyScalar(Math.sign(streams[0].flow));
   const spill=falls.find(f=>Math.abs(f.lip.y-y)<.5 && streams.some(r=>feeds(r,f)));
   const outlet=spill ? new T.Vector4(spill.lip.x,spill.lip.z,spill.dir.x,spill.dir.z) : new T.Vector4(0,0,0,0);
+  // The ends of the round cap sit a full radius upstream of the centre
+  // jet. Cover the complete turn, not a disc around just the central lip.
+  const approach=spill && streams.find(r=>feeds(r,spill));
+  const end=approach?.points.at(-1);
+  const roll=spill && end ? new T.Vector2(Math.hypot(end.x-spill.lip.x,end.y-spill.lip.z)+.3,spill.halfWidth+.3) : new T.Vector2();
   const wetUV=new T.Vector4(bounds.min.x,bounds.min.y,1/(dx*n),1/(dz*n));
-  return {streams,y,uniforms:{outlet:{value:outlet},wetMap:{value:map},wetUV:{value:wetUV},drift:{value:dir}}};
+  return {streams,y,uniforms:{outlet:{value:outlet},roll:{value:roll},wetMap:{value:map},wetUV:{value:wetUV},drift:{value:dir}}};
 }
 
 /** Broken sprays on the actual waterline. Reject dry shelves, deep water,
@@ -88,8 +93,8 @@ export const mouthWash=`
   #ifdef MOUTH
     uniform sampler2D wetMap;
     uniform vec4 wetUV,outlet;
-    uniform vec2 drift;
-    vec3 confluence(vec3 color,vec2 pos,bool still){
+    uniform vec2 drift,roll;
+    vec3 confluence(vec3 color,vec2 pos,bool still,inout float nib){
       vec2 uv=(pos-wetUV.xy)*wetUV.zw;
       if(any(lessThan(uv,vec2(0.)))||any(greaterThan(uv,vec2(1.)))) return color;
       vec3 wet=(texture2D(wetMap,uv).rgb*255.-128.)/16.;
@@ -113,8 +118,14 @@ export const mouthWash=`
       color+=vec3(.55,.61,.56)*(1.-smoothstep(.015,.13,abs(bank-.37)))*smoothstep(.2,.68,tip.g);
       color=mix(original,color,smoothstep(-7.5,-4.,wet.r));
       vec2 d=pos-outlet.xy;
-      float head=smoothstep(-5.,-.16,dot(d,outlet.zw)+.73*comb)*(1.-smoothstep(5.,9.,length(d)));
-      return mix(color,crestWash(pos,outlet,time,field),head*dot(outlet.zw,outlet.zw));
+      float across=abs(dot(d,vec2(-outlet.w,outlet.z)));
+      float border=min(dot(d,outlet.zw)+roll.x,roll.y-across);
+      float head=smoothstep(-3.7,0.,border+min(border,0.)*.86*comb);
+      head*=dot(outlet.zw,outlet.zw);
+      // Coplanar triangles have slightly different depth precision. A nib
+      // on that junction draws a dotted line across open water at a graze.
+      nib=1.-.96*max(head,smoothstep(-1.6,-.24,min(wet.r,wet.g)));
+      return mix(color,crestWash(pos,outlet,time,field),head);
     }
   #endif
 `;

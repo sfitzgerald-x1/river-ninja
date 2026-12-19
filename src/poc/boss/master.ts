@@ -62,13 +62,16 @@ let freezeArmed = !!FREEZE;
  *  input) to t and freezes it under a fixed high camera — 12 headless shots 0.5 s apart make the motion strip. */
 const MOTION = params.get('motion') === '1';
 const MOTION_T = Number(params.get('t') ?? '0');
+/** SHOGUN-PRESENCE frames: ?frame=3 / ?frame=8 (the player 3 / 8 m in front of him) or ?frame=door (him standing in the
+ *  hall's doorway, the player 8 m outside): a static scene under a camera at the PLAYER's eye height, looking at him. */
+const FRAME = params.get('frame');
 
 let level: Level;
 let sim: Sim;
 let gates: GateController;
 let player: Player;
 let master: ShogunMaster;
-let debug = !MOTION;
+let debug = !MOTION && !FRAME;
 let greybox = false;
 const prevPos = new Map<number, Vec3>();
 const log: { text: string; t: number }[] = [];
@@ -105,11 +108,11 @@ function reset(): void {
   level = templeHall();
   // the motion strip shows the motion: no ceiling slab or beams between the camera and the fight
   if (MOTION) level.solids = level.solids.filter((sd) => sd.tag !== 'ceiling' && sd.tag !== 'beam');
-  level.spawns.enemies = [masterSpawn()];
+  level.spawns.enemies = [FRAME === 'door' ? masterSpawn({ x: 0, y: 0, z: -12.4 }, Math.PI) : masterSpawn()];
   sim = new Sim(level);
   gates = new GateController(sim);
   const kit = createCombatKit();
-  const start = MOTION ? { x: 0, y: 0.02, z: -2 } : FREEZE ? (FREEZE === 'rush' ? { x: 0, y: 0.02, z: -1 } : { x: 0, y: 0.02, z: 3.4 }) : { x: 0, y: 0.02, z: -17 };
+  const start = FRAME ? (FRAME === 'door' ? { x: 0, y: 0.02, z: -20.4 } : { x: 0, y: 0.02, z: 6 - Number(FRAME) }) : MOTION ? { x: 0, y: 0.02, z: -2 } : FREEZE ? (FREEZE === 'rush' ? { x: 0, y: 0.02, z: -1 } : { x: 0, y: 0.02, z: 3.4 }) : { x: 0, y: 0.02, z: -17 };
   player = createPlayer({ spawn: start, yaw: 0, combat: kit.combat });
   sim.add(player);
   spawnEnemies(level, { shogun: createShogunMaster }, { shuriken: kit.shuriken }, (a) => sim.add(a));
@@ -124,7 +127,7 @@ function reset(): void {
   hud.attach(sim.events);
   prevPos.clear();
   log.length = 0;
-  frozen = false;
+  frozen = !!FRAME; // (frames: the static scene as spawned)
   freezeArmed = !!FREEZE;
   gateMesh.visible = false;
   cam.snap(player.pos, 0);
@@ -236,7 +239,7 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-pocOverlay('The Shogun — the final boss', [
+if (!FRAME) pocOverlay('The Shogun — the final boss', [
   'Real player + combat kit, ink characters / VFX / HUD in the temple hall. Walk in through the door (it closes behind you). Click the view to capture the mouse; Esc releases it.',
   `A master, not a brute: ${M.hp} HP, poise ${M.poise}. PHASE 1 — the CHAIN (three cuts; the THIRD comes LATE: do not panic-roll), the COUNTER (two light hits on him within ${M.counter.within} s → he sidesteps and cuts back: hit him once, or in his recovery), the RUSH from ≥ ${M.rush.minRange} m (roll sideways).`,
   `PHASE 2 (${Math.round(M.phases[0] * 100)} %) adds FIRE: he levitates and casts three bolts that burn the ground — break the cast with ${M.fire.breakShurikens} thrown hits (a shuriken counts 1, your Fire ${ABILITY.fire.castBreakWeight}; its splash none) or a drop attack from a beam. PHASE 3 (${Math.round(M.phases[1] * 100)} %) adds the SHADOW STEP: a portal behind you, then he is EXPOSED for ${M.step.exposed} s.`,
@@ -371,6 +374,12 @@ const loop = new Loop({
       cam.target = { x: mid.x, y: 1.0, z: mid.z };
       // inside the hall (no wall between the camera and the pair), looking steeply down
       cam.position = { x: Math.max(-16, Math.min(16, mid.x)), y: 12.5, z: Math.max(-11, mid.z - 5.5) };
+    } else if (FRAME && pv) {
+      // the PLAYER's eyes (1.6 m), just in front of his face (his head behind the lens), looking toward the Shogun
+      const mv = views.find((v) => v.id === master.id);
+      cam.position = { x: pv.pos.x, y: pv.pos.y + 1.6, z: pv.pos.z + 0.3 };
+      // a LEVEL gaze (the same in every frame and at either size): what the player sees standing there
+      cam.target = mv ? { x: mv.pos.x, y: pv.pos.y + 1.6, z: mv.pos.z } : { x: 0, y: 1.6, z: 6 };
     } else if (pv) cam.follow(pv.pos, frameDt, sim.physics);
     stage.applyCamera(cam);
     const projectiles = sim.projectiles.map((p) => p.view());
@@ -389,11 +398,11 @@ const loop = new Loop({
     fx.visible = debug;
     if (debug) drawFx();
     world.update();
-    if (!MOTION) hud.update(frameDt, buildHudView(sim.actors, player, false));
+    if (!MOTION && !FRAME) hud.update(frameDt, buildHudView(sim.actors, player, false));
     stage.renderer.render(stage.scene, stage.camera);
     const ctx = stage.beginOverlay();
     vfx.drawScreen(ctx, stage.width, stage.height, t, stage.project);
-    if (!MOTION) hud.draw(ctx, stage.width, stage.height, t, stage.project);
+    if (!MOTION && !FRAME) hud.draw(ctx, stage.width, stage.height, t, stage.project);
     if (debug) drawDebugText(ctx);
   },
 });

@@ -289,15 +289,21 @@ export class Motion {
       const p = v.animProgress;
       const sweep = a === 'throw' || a === 'cast' ? 1 - smoothstep(0, 0.16, p) + smoothstep(0.73, 1, p) : 1;
       if (!sweep) return;
-      this.weight = air ? airborne * 0.78 : fast * 0.98 * sweep;
-      const swing = Math.sin(cycle);
+      // At run speed most of the pump comes from the clip; at sprint
+      // speed it's the procedural sweep. Quiet both without changing the
+      // underlying stride, lean, throw or airborne counterbalance.
+      const tense = !red && (a === 'run' || a === 'sprint' || a === 'waterSkim');
+      const trail = tense ? fast + 0.15 * (1 - fast) * smoothstep(0, 0.08, fast) : fast;
+      this.weight = air ? airborne * 0.78 : trail * 0.98 * sweep;
+      const swing = Math.sin(cycle) * (tense ? 0.75 * fast : 1);
+      const low = 1.35 * (1 - fast);
       for (let side = 0; side < 2; side++) {
         const arm = this.limbs[side];
         const sign = side === 0 ? 1 : -1;
         const pump = swing * sign;
-        this.dir.set(sign * (air ? 0.86 : 0.42), -0.14 + 0.45 * pump, -1);
+        this.dir.set(sign * (air ? 0.86 : tense ? 0.37 : 0.42), (tense ? -0.2 - low : -0.14) + 0.45 * pump, -1);
         this.aim(arm.upper, arm.lower.bone);
-        this.dir.set(sign * 0.32, -0.09 + 0.37 * pump, -1);
+        this.dir.set(sign * (tense ? 0.27 : 0.32), (tense ? -0.16 - low : -0.09) + 0.37 * pump, -1);
         this.aim(arm.lower, arm.hand);
       }
     }
