@@ -1164,6 +1164,7 @@ export class Rig {
       this.scene.position.y = Math.min(0, foot + 0.065);
       this.scene.updateMatrixWorld(true);
     }
+    if (v.kind === 'player') this.motion?.leaveWall(a, dt, this.contacts);
     if (a === 'throw' && v.aim) this.groundedAim(v);
     if (v.height < 1.35 || swept || a === 'slideAttack') this.parts.sash.matrixWorld.makeScale(0, 0, 0);
     if (seated) this.seated(v);

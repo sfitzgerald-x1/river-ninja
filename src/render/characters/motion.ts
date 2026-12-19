@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
 import { clamp, damp, smoothstep } from '../../core/math';
 import { align } from './align';
+import type { Contacts } from './contacts';
 
 const xAxis = new T.Vector3(1, 0, 0);
 const zAxis = new T.Vector3(0, 0, 1);
@@ -215,6 +216,23 @@ export class Motion {
       }
     }
   }
+  // Wall contact is applied after the mixer. Carry the displayed wrists,
+  // not the uncorrected clip, into the first free strides off the wall.
+  private release = 1;
+  private readonly palms = [new T.Vector3(), new T.Vector3()];
+  leaveWall(a: CharacterView['anim'], dt: number, ik: Contacts) {
+    if (a === 'wallRun') {
+      this.release = 0;
+      for (let i = 0; i < 2; i++) this.palms[i].setFromMatrixPosition(this.limbs[i].hand.matrixWorld);
+    } else if (this.release < 1 && (a === 'run' || a === 'sprint' || a === 'waterSkim')) {
+      for (let i = 0; i < 2; i++) {
+        const hand = this.limbs[i].hand;
+        this.dir.setFromMatrixPosition(hand.matrixWorld).lerp(this.palms[i], 1 - smoothstep(0, 1, this.release));
+        ik.solve(hand, this.dir);
+      }
+      this.release = Math.min(1, this.release + dt / 0.115);
+    } else this.release = 1;
+  }
   private style(v: CharacterView, phase: number, right: boolean, fade: number) {
     const a = this.lastState,
       speed = this.speed;
@@ -289,15 +307,21 @@ export class Motion {
       const p = v.animProgress;
       const sweep = a === 'throw' || a === 'cast' ? 1 - smoothstep(0, 0.16, p) + smoothstep(0.73, 1, p) : 1;
       if (!sweep) return;
-      this.weight = air ? airborne * 0.78 : fast * 0.98 * sweep;
-      const swing = Math.sin(cycle);
+      // At run speed most of the pump comes from the clip; at sprint
+      // speed it's the procedural sweep. Quiet both without changing the
+      // underlying stride, lean, throw or airborne counterbalance.
+      const tense = !red && (a === 'run' || a === 'sprint' || a === 'waterSkim');
+      const trail = tense ? fast + 0.15 * (1 - fast) * smoothstep(0, 0.08, fast) : fast;
+      this.weight = air ? airborne * 0.78 : trail * 0.98 * sweep;
+      const swing = Math.sin(cycle) * (tense ? 0.75 * fast : 1);
+      const low = 1.35 * (1 - fast);
       for (let side = 0; side < 2; side++) {
         const arm = this.limbs[side];
         const sign = side === 0 ? 1 : -1;
         const pump = swing * sign;
-        this.dir.set(sign * (air ? 0.86 : 0.42), -0.14 + 0.45 * pump, -1);
+        this.dir.set(sign * (air ? 0.86 : tense ? 0.37 : 0.42), (tense ? -0.2 - low : -0.14) + 0.45 * pump, -1);
         this.aim(arm.upper, arm.lower.bone);
-        this.dir.set(sign * 0.32, -0.09 + 0.37 * pump, -1);
+        this.dir.set(sign * (tense ? 0.27 : 0.32), (tense ? -0.16 - low : -0.09) + 0.37 * pump, -1);
         this.aim(arm.lower, arm.hand);
       }
     }
