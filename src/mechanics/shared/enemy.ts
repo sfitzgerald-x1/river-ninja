@@ -39,8 +39,10 @@ export const hasCorpse = (a: Actor): a is CorpseActor =>
 
 /** Implemented by the shogun. */
 export interface BossActor extends EnemyActor {
-  /** `boss`: which of the run's bosses (HudView.boss.id, bossEngaged.boss); absent on the legacy shogun. */
-  bossInfo(): { name: string; fortId: number; engaged: boolean; phase: 1 | 2 | 3; boss?: BossId };
+  /** `boss`: which of the run's bosses (HudView.boss.id, bossEngaged.boss); absent on the legacy shogun.
+   *  `stage`: a two-stage boss's current stage (the Shogun master: 1 armoured, 2 cracked); `hp()` / `maxHp()` are then
+   *  that stage's pool. `buildHudView` passes it on as `HudView.boss.stage`. Absent = a single-stage boss. */
+  bossInfo(): { name: string; fortId: number; engaged: boolean; phase: 1 | 2 | 3; boss?: BossId; stage?: 1 | 2 };
   /**
    * Optional: true while this boss's allies must not START an attack — its punish window is the player's duel (the
    * Bandit King's hold rule). Allies outside its own squad (archers on a fort's posts) ask through
@@ -162,7 +164,7 @@ export function buildHudView(actors: readonly Actor[], player: Actor | null, pau
     if (!isBossActor(a) || !a.alive()) continue;
     const info = a.bossInfo();
     if (info.engaged) {
-      boss = { name: info.name, hp: a.hp(), maxHp: a.maxHp(), ...(info.boss ? { id: info.boss } : {}) };
+      boss = { name: info.name, hp: a.hp(), maxHp: a.maxHp(), ...(info.boss ? { id: info.boss } : {}), ...(info.stage ? { stage: info.stage } : {}) };
       break;
     }
   }
