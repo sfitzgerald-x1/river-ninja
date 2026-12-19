@@ -21,12 +21,15 @@ import { loadLibrary, type Library } from './library';
 import { Scarf } from './scarf';
 import { Traces } from './traces';
 import { ToeInk } from './toes';
+import { WeaponTip } from './weaponTip';
 
 type WarmVariant = { name: string; apply(): void; restore(): void };
 
 class ActorInk {
   root = new T.Group();
   rig: Rig;
+  readonly weapon?: WeaponTip;
+  empressCut?: number;
   scarf: Scarf;
   private traces: Traces;
   private toes?: ToeInk;
@@ -127,6 +130,7 @@ class ActorInk {
     this.wash = washes(brush);
     this.coats = [false, true].map((hull) => paint(this.wash, this.rig.matrices, hull));
     this.root.name = kind;
+    if (kind !== 'player') this.weapon = new WeaponTip();
     this.costumeLine = new T.Mesh(g, this.coats[1]);
     this.root.add(new T.Mesh(g, this.coats[0]), this.costumeLine);
     if (variant === 'banditKing') {
@@ -367,6 +371,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   }
   private brush = brushTexture();
   private actors = new Map<number, ActorInk>();
+  private readonly weaponTips = new Map<number, WeaponTip>();
   private shapes = new Map<string, T.BufferGeometry>();
   private stars = new Map<number, T.Group>();
   // Avoid rebuilding a Set (and destructuring a Map entry per enemy)
@@ -376,6 +381,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     if (actor.seen === this.stamp) return;
     actor.dispose();
     this.actors.delete(id);
+    this.weaponTips.delete(id);
   };
   private projectileIDs = new Set<number>();
   private star = throwingStar();
@@ -444,6 +450,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   }
   init(scene: T.Scene) {
     this.scene = scene;
+    scene.userData.weaponTips = this.weaponTips;
     this.hearths.length = this.lamps.length = 0;
     scene.traverse((o) => {
       if (o instanceof T.PointLight) (o.name === 'hearth-light' ? this.hearths : this.lamps).push(o);
@@ -470,7 +477,11 @@ export class InkCharacterRenderer implements CharacterRenderer {
       const actor = this.actors.get(e.targetId);
       if (actor) actor.hitAt = eventTime?.() ?? this.lastSync + FIXED_DT;
     });
-    this.offSwipe = events.on('swipe', (e) => this.actors.get(e.ownerId)?.rig.swipe(e));
+    this.offSwipe = events.on('swipe', (e) => {
+      const actor = this.actors.get(e.ownerId);
+      if (actor?.variant === 'dragonEmpress') actor.empressCut = e.comboIndex;
+      actor?.rig.swipe(e);
+    });
     this.offFire = events.on('abilityUsed', (e) =>
       this.actors.get(e.ownerId)?.rig.abilities?.use(e, eventTime?.() ?? this.lastSync + FIXED_DT),
     );
@@ -540,6 +551,13 @@ export class InkCharacterRenderer implements CharacterRenderer {
           .setFromRotationMatrix(this.releaseBasis.extractRotation(actor.rig.parts.sword.matrixWorld))
           .premultiply(actor.root.quaternion);
       }
+      // The first swipe can still be labelled windup for one tick when the
+      // fixed clock falls just short of 0.5 s. Only reset on a fresh tell.
+      if (v.anim !== 'attack' && v.anim !== 'recover' && !(v.anim === 'windup' && v.comboIndex === 1))
+        actor.empressCut = undefined;
+      if (actor.weapon?.sample(v, actor.rig, actor.root, time, actor.empressCut))
+        this.weaponTips.set(v.id, actor.weapon);
+      else this.weaponTips.delete(v.id);
     }
     if (this.actors.size > views.length) this.actors.forEach(this.retire);
   }
@@ -606,6 +624,8 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.offStep?.();
     this.offHit?.();
     this.offSwipe?.();
+    this.weaponTips.clear();
+    if (this.scene?.userData.weaponTips === this.weaponTips) delete this.scene.userData.weaponTips;
     this.actors.forEach((a) => a.dispose());
     this.actors.clear();
     this.hearths.length = this.lamps.length = 0;
