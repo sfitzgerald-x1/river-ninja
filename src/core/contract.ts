@@ -655,9 +655,10 @@ export interface CharacterView {
    *  fired along, as it would be if released now (it tracks the target through the charge, fixed at release).
    *  Absent = renderers use `yaw`. */
   castAim?: number;
-  /** With castPattern 'fan': horizontal metres from his position to where each bolt meets the floor (or its range if it
-   *  never does). Absent = renderers draw a short direction tell only. */
-  castReach?: number;
+  /** Horizontal metres from his position to where the cast stops, clipped to the first solid (so a pillar that blocks a
+   *  bolt shows as cover). 'fan': one entry per bolt, left to right (to its floor contact, or its range); 'line': one
+   *  entry, the line's length to the first wall. Absent = renderers draw a short direction tell only. */
+  castReach?: number[];
   /** An actor another one summoned (the Shogun master's phantom echoes, the Hollow Ronin's power): the summoner's id.
    *  Renderers draw the echo look. Never fodder: never a kill, never counted by streaks, spill or finishers. */
   summonedBy?: number;
