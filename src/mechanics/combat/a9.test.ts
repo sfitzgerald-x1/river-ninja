@@ -1,6 +1,6 @@
 // A9 — THE USER'S ABILITY CHANGES (17:08 / 17:09 / 17:29): Fire held to charge (levels 1–3, charges spent on release),
 // Berserk doubles the rate of every attack (melee, throws and Fire), Phase's step is free (the invisibility is the
-// only charge: 15 s, refilled 10 s after it ends). Real Player and kit.
+// only charge: ABILITY.phase.invisible — 10 s since the user's 17:08 ruling — refilled 10 s after it ends). Real Player and kit.
 import { describe, expect, it } from 'vitest';
 import type { Action, HitInfo, InputState } from '../../core/contract';
 import { castBreakOf } from '../shared/damage';
@@ -178,7 +178,7 @@ describe('A9 BERSERK: ×2 attack rate (melee, throws, Fire)', () => {
   });
 });
 
-describe('A9 PHASE: the invisibility is the only charge (15 s; refilled 10 s after it ends)', () => {
+describe(`A9 PHASE: the invisibility is the only charge (${ABILITY.phase.invisible} s; refilled ${ABILITY.phase.recharge} s after it ends)`, () => {
   useDepth(ALL_ON);
   it(`still Phase lasts ${ABILITY.phase.invisible} s; an attack ends it early and the refill runs from then`, () => {
     const w = arena([dummy(50, AT(-20, 1.6), ALERT)]);
