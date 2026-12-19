@@ -20,7 +20,7 @@ const labels: Record<ControlCue, Label> = {
   assassinate: ['Left click', 'Assassinate'], plunge: ['Left click', 'Plunge attack'], dropAttack: ['Left click', 'Dive strike'],
   cutArrow: ['Left click', 'Cut the arrow'], shrine: ['Click', 'Strike the bell'],
   sprintAttack: ['Shift + Left click', 'Rush slash'], slideAttack: ['C + Left click', 'Leg sweep'],
-  finish: ['Left click', 'Finish'], fireCharge: ['Hold R', 'Charge Fire'],
+  finish: ['Left click', 'Finish'], fireCharge: ['Hold R', 'Charge Dragon’s Breath'],
   ...powers,
 };
 function lesson(id: ControlCue, v: HudView): Label {
@@ -102,8 +102,8 @@ const movement: Label[] = [
   ['Shift', 'Hold beside a wall to wall-run'], ['Space', 'Jump diagonally at a wall in a sprint'],
   ['Space', 'Kick off · repeat on the facing wall'], ['S + Space', 'Jump away from climb or ledge'],
   ['W / Space', 'Pull up from a ledge'],
-  [powers.berserk[0], 'Berserk · invincible for 5 s'], [powers.fire[0], 'Fire · blast foes back · 3 charges'],
-  [powers.phase[0], 'Phase · move to hop (½) · still to hide (1)'],
+  [powers.berserk[0], 'Berserk · invincible for 5 s'], [powers.fire[0], 'Dragon’s Breath · blast foes back'],
+  [powers.phase[0], 'Phase · move: phase jump · still: vanish'],
 ];
 /** The last rows of `movement` are the powers, in ABILITY_ORDER; a power not yet won shows how to earn it. */
 const powerRows = movement.length - ABILITY_ORDER.length;
@@ -145,7 +145,7 @@ function column(c: Ctx, title: string, rows: Label[], x: number, y: number, abil
     c.save(); if (shut) c.globalAlpha *= 0.38;
     c.save(); c.scale(Math.min(0.83, 121 / keyWidth(key)), 0.83); keycap(c, key); c.restore();
     c.restore();
-    c.font = shut ? `italic 18px ${serif}` : `18px ${serif}`; c.fillStyle = shut ? P.washDeep : P.ink;
+    c.font = shut ? `italic 16px ${serif}` : `18px ${serif}`; c.fillStyle = shut ? P.washDeep : P.ink;
     if (shut) { c.save(); c.translate(146, 0); lock(c); c.restore(); }
     c.fillText(verb, shut ? 160 : 137, 6, shut ? 270 : 293); c.translate(0, spacing);
   }

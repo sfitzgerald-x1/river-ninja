@@ -28,14 +28,14 @@ const CARD_GRACE = 0.35;
 export function cardLines(id: AbilityId, view?: AbilityView, touch = false): [string, string] {
   if (id === 'berserk') {
     const cd = Math.round(view?.cooldownMax || 30);
-    return ['5 s invincible, attacks at double speed.', `${cd} s cooldown · open it in a crowd.`];
+    return ['5 s invincible, attacks at double speed.', `${cd} s cooldown.`];
   }
   if (id === 'fire') {
     const n = Math.round(view?.chargesMax || 3);
-    return ['Blast foes back; hold to charge it bigger.', `${n} charges, slow refill.`];
+    return ['Blast foes back; hold for charge attack.', `${n} charges, slow refill.`];
   }
   const key = touch ? 'tap' : 'F';
-  return [`Move + ${key} to hop (half a charge).`, `Stand still + ${key}: vanish until you strike (full charge).`];
+  return [`Move + ${key}: phase jump.`, `Stand still + ${key}: vanish until you strike (uses the charge).`];
 }
 
 export class PowerCard {
@@ -161,8 +161,9 @@ export class PowerCard {
     c.save(); c.translate(214, 46); seal(c, i, 0, 0, 1.05, 1, true); c.restore();
     c.textAlign = 'left'; c.fillStyle = P.enemyRedDark; c.font = `italic bold 14px ${serif}`;
     c.fillText('Power claimed', 244, 30);
-    c.fillStyle = P.ink; c.font = `italic bold 36px ${serif}`;
-    c.fillText(powers[id][1], 242, 64, 200);
+    const name = powers[id][1];
+    c.fillStyle = P.ink; c.font = `italic bold ${name.length > 10 ? 31 : 36}px ${serif}`;
+    c.fillText(name, 242, 64, W - 104 - 252);
     // Its key (or, on touch, its button).
     c.save(); c.translate(W - 104, 52);
     if (this.touch) {

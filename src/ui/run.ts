@@ -9,7 +9,7 @@ const type = '"Iowan Old Style", Georgia, serif';
 const script = '"Kaiti SC", "Baskerville", Georgia, serif';
 const roman = ['I', 'II', 'III', 'IV'];
 export const powers = {
-  berserk: ['X', 'Berserk'], fire: ['R', 'Fire'], phase: ['F', 'Phase'],
+  berserk: ['X', 'Berserk'], fire: ['R', 'Dragon’s Breath'], phase: ['F', 'Phase'],
 } as const satisfies Record<AbilityId, readonly [string, string]>;
 /** How each power is won (the bell after its boss). */
 export const earnedFrom = {
@@ -18,7 +18,7 @@ export const earnedFrom = {
 const lockedCue = ABILITY_ORDER.map(id => `Locked · ${earnedFrom[id]}`);
 /** Seconds the locked cue shows, and the least gap between two for the same power. */
 export const LOCKED_CUE = 1.5, LOCKED_GAP = 1.2;
-const instructions = ['Invincible for 5 seconds · 30 s cooldown', 'Blast foes back · 3 charges', 'Move to teleport (½) · Stand still to vanish for 5 s (full)'];
+const instructions = ['Invincible for 5 seconds · 30 s cooldown', 'Blast foes back · hold for charge attack', 'Move: phase jump · Stand still: vanish (uses the charge)'];
 const pad = (v: number) => String(v).padStart(2, '0');
 export function clock(seconds: number, precise = false) {
   const ticks = Math.round(seconds * 1000);

@@ -59,8 +59,8 @@ it('the review flag shows a card at once and keeps it until the player acts', ()
 it('reads the live numbers for its lines, and paints the name and key', () => {
   expect(cardLines('fire', skills(true, true, true)[1])[1]).toBe('4 charges, slow refill.');
   expect(cardLines('berserk', { id: 'berserk', unlocked: true, cooldown: 0, cooldownMax: 25 })[1]).toContain('25 s cooldown');
-  expect(cardLines('phase')[0]).toBe('Move + F to hop (half a charge).');
-  expect(cardLines('phase', undefined, true)[1]).toBe('Stand still + tap: vanish until you strike (full charge).');
+  expect(cardLines('phase')[0]).toBe('Move + F: phase jump.');
+  expect(cardLines('phase', undefined, true)[1]).toBe('Stand still + tap: vanish until you strike (uses the charge).');
   const text: string[] = [];
   const c = new Proxy({ globalAlpha: 1, fillText: (s: string) => text.push(s), measureText: () => ({ width: 40 }) }, {
     get(target, key) { return Reflect.get(target, key) ?? (() => {}); },

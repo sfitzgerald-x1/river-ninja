@@ -15,8 +15,8 @@ export interface TouchControls {
 }
 
 const labels: Record<Button, string> = {
-  ability1: 'Berserk — invincible for 5 seconds', ability2: 'Fire — tap for a blast',
-  ability3: 'Phase — move to teleport, stand still to turn invisible',
+  ability1: 'Berserk — invincible for 5 seconds', ability2: 'Dragon’s Breath — tap for a blast',
+  ability3: 'Phase — move to phase jump, stand still to vanish',
   jump: 'Jump', dodge: 'Dodge', throw: 'Throw shuriken', sneak: 'Sneak', lock: 'Lock on', heavy: 'Heavy strike',
 };
 
