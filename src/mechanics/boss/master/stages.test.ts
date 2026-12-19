@@ -123,6 +123,7 @@ describe('the two-stage Shogun', () => {
     breakWith(w, 1, 10);
     until(w, () => priv(w).state === 'idle', 6);
     expect(priv(w).poise).toBe(S.poise2);
+    w.run(S.firstAttack + 0.05); // (the post-roar second: nothing of his starts in it, his counter included — finalfix.test)
     priv(w).cooldown = 5;
     hit(w, { damage: 1 });
     w.step();

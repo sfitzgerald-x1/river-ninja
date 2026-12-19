@@ -52,6 +52,7 @@ function cracked(d = 4, opts: { invulnerable?: boolean; level?: ReturnType<typeo
   pastEngageBeat(w);
   priv(w).debugSetPhase(w.ctx(), 3);
   until(w, () => priv(w).state === 'idle' && !priv(w).breaking, 6);
+  w.run(MASTER_AI.stages.firstAttack + 0.05); // (the post-roar second: nothing of his starts in it — finalfix.test)
   return w;
 }
 const lightHit = (w: World, damage = 10) => deliverHit(w.ctx(), w.master, makeHit(w.player, w.master, { kind: 'swipe' as HitInfo['kind'], damage, poiseDamage: 0, heavy: false, knockback: 0 }));
@@ -222,7 +223,8 @@ describe('P3: the vanish with phantom echoes', () => {
 
   it('no echoes while his fire is out, nor at a Berserk player (a plain step then); a reset removes them at once', () => {
     const w = cracked(4);
-    priv(w).firePatches = [1];
+    (w.master as unknown as { ignite(c: unknown, p: unknown, r: number): void }).ignite(w.ctx(), at(6, 0, -6), 1); // (a LIVE patch, away from his line)
+    expect(priv(w).firePatches.length).toBe(1);
     priv(w).cooldown = 0;
     expect(priv(w).debugStartAttack('step', w.ctx())).toBe(true);
     w.run(1);
@@ -238,21 +240,24 @@ describe('P3: the vanish with phantom echoes', () => {
     expect(echoes(w).length).toBe(0);
   });
 
-  it('echo spots keep ≥ 1 m from a boss ward', () => {
+  it('echo spots keep ≥ 1 m from a boss ward — on a vanish that DOES spawn them (a ward wall on one side refuses its spots; the others are taken)', () => {
     const lvl = templeHall();
     const fort = lvl.forts[0] as Fort;
-    // a ward wall right beside the player: the ±120° spots on that side are refused, others taken
-    const wards = [box3(1.2, 0, -10, 1.6, 14, 10)];
+    const wards = [box3(-2.0, 0, -10, -1.6, 14, 10)]; // (a ward wall 1.6 m to the player's −x side)
     lvl.forts[0] = { ...fort, wards };
     const w = cracked(4, { level: lvl });
+    w.run(MASTER_AI.stages.firstAttack + 0.1);
     priv(w).cooldown = 0;
     expect(priv(w).debugStartAttack('step', w.ctx())).toBe(true);
     let minD = Infinity;
+    let most = 0;
     for (let i = 0; i < steps(1); i++) {
       w.step();
+      most = Math.max(most, echoes(w).length);
       for (const e of echoes(w)) for (const b of wards) minD = Math.min(minD, Math.hypot(Math.max(b.min.x - e.pos.x, 0, e.pos.x - b.max.x), Math.max(b.min.z - e.pos.z, 0, e.pos.z - b.max.z)));
     }
-    console.log(`[shogun2] echoes nearest a ward: ${minD.toFixed(2)} m`);
+    console.log(`[shogun2] echoes spawned ${most}; nearest a ward: ${minD.toFixed(2)} m`);
+    expect(most).toBe(2);
     expect(minD).toBeGreaterThanOrEqual(1 - 1e-6);
   });
 });

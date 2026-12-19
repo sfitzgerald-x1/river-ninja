@@ -30,7 +30,7 @@
 import { claimLiveId } from '../shared/liveIds';
 import { BODY_SIZE } from '../../../core/contract';
 import type { Actor, AnimState, CharacterView, EnemySpawn, Fort, GameEvents, HitInfo, Level, ProjectileLike, SimContext, Solid } from '../../../core/contract';
-import { BOSS_NAMES } from '../../../core/contract';
+import { BOSS_NAMES, FIXED_DT } from '../../../core/contract';
 import type { Box3, Vec3 } from '../../../core/math';
 import { angleDiff, clamp, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../../core/math';
 import { bodyBox, type Body } from '../../../core/physics';
@@ -481,6 +481,7 @@ export class ShogunMaster implements BossActor {
   private casts = 0;
   /** P2: the line being drawn (its floor tell) — lit when the release ends */
   private castLine: { a: Vec3; b: Vec3 } | null = null;
+  private lineTellAt = 0;
   /** P2: the fan's / line's aim (yaw) and reach (m) as the release will use them — tracked through the charge, fixed at
    *  the release (the view's castAim / castReach) */
   private castAimYaw: number | null = null;
@@ -491,6 +492,10 @@ export class ShogunMaster implements BossActor {
   private echoes: MasterEcho[] = [];
   private vanishHold = 0;
   private echoSeq = 0;
+  /** (review of bc60809) nothing of his STARTS before this time — set to the roar's end + MASTER_AI.stages.firstAttack */
+  private noStartUntil = -Infinity;
+  /** a vanish's echoes still wait on his own strike (any other way out of the step removes them) */
+  private echoesPending = false;
   /** (test hook) false: his stage-2 shadow step is a plain step (no echoes) — the tests that measure the step itself */
   echoesOn = true;
   /** what his last delivery to the player did, and when (stage 2's earned window reads it) */
@@ -640,6 +645,9 @@ export class ShogunMaster implements BossActor {
         this.attackKind = s;
       }
     }
+    // (review of bc60809) a vanish left any way but his own strike (limbo at a blocked portal, a cancel, a stagger, death,
+    // a reset, the break): its echoes go at once
+    if (this.echoesPending && s !== 'stepVanish' && s !== 'stepTell') this.clearEchoes();
     if (s !== 'foot') this.foot = null;
     if (s !== 'idle') {
       // a real action (a counter, a chain, a stagger…) ENDS a feint: no frame shows feint and a real tell together
@@ -823,6 +831,7 @@ export class ShogunMaster implements BossActor {
     this.rushChains = false;
     this.breaking = false; // (the stages) a reset fight is a fresh fight: stage 1, his armour whole
     this.casts = 0; // (P2) and his cast cycle starts again at his bolts
+    this.noStartUntil = -Infinity;
     this.castLine = null;
     this.kneelDealt = 0;
     this.staggerFor = M.staggerTime;
@@ -859,8 +868,13 @@ export class ShogunMaster implements BossActor {
     // no body, no hit: from the first fade frame of the step (and in limbo) until the validated hand-off
     return this.state === 'roar' || this.state === 'counterStep' || this.state === 'dodge' || this.bodyless() || this.presence < 0.5;
   }
+  /** (review of bc60809) the post-roar lockout: for MASTER_AI.stages.firstAttack s after the armour break's roar nothing of
+   *  his starts — an attack, his counter, a step, a cast, a dash, a reactive sidestep — whatever would trigger it */
+  private startsLocked(): boolean {
+    return this.clock < this.noStartUntil - 1e-9;
+  }
   private counterAllowed(): boolean {
-    if (!this.engaged || this.phaseLocked()) return false;
+    if (!this.engaged || this.phaseLocked() || this.startsLocked()) return false;
     return this.state === 'idle' || this.state === 'chainWindup' || this.state === 'rushWindup' || this.state === 'antiAirWindup';
   }
   /** States in which nothing reacts (stagger / stun / roar / recovery / exposed). */
@@ -1337,6 +1351,7 @@ export class ShogunMaster implements BossActor {
         if (t >= MASTER_AI.roarTime - 1e-9) {
           // (the stages) after the armour break's roar his first attack waits at least `firstAttack`; its tell is full
           const gap = this.breaking ? Math.max(this.nextGap(false), MASTER_AI.stages.firstAttack) : this.nextGap(false);
+          if (this.breaking) this.noStartUntil = this.clock + MASTER_AI.stages.firstAttack; // (review) NOTHING starts before it
           this.breaking = false;
           this.endAction(gap);
         }
@@ -1559,7 +1574,8 @@ export class ShogunMaster implements BossActor {
         if (this.castPattern === 'line') {
           // P2 her LINE: drawn on the floor for EMPRESS.line.telegraph s (the groundTell), then it lights
           if (!this.castLine) this.startLine(ctx);
-          if (t >= MASTER_AI.cast.lineRelease - 1e-9) {
+          // (review of bc60809) it lights EXACTLY EMPRESS.line.telegraph s after its tell — timed from the tell's own tick
+          if (ctx.time - this.lineTellAt >= EMPRESS.line.telegraph - 1e-9) {
             if (this.castLine) this.lightLine(ctx, this.castLine);
             this.castLine = null;
             this.setState('descend');
@@ -1630,6 +1646,8 @@ export class ShogunMaster implements BossActor {
           this.presence = 1;
           const top = Math.max(this.pos.y + BLADE_H, this.stepTargetY + 1.2);
           for (const e of this.echoes) e.dissolve(ctx); // (P3) his own strike goes active: the echoes dissolve
+          this.echoes = [];
+          this.echoesPending = false;
           this.vanishHold = 0;
           this.strikeWedge(ctx, this.yaw, CHAIN_RANGE, 120, 2, 0, top);
           // (the Lead's rule B) the window opens on a DELIBERATE DODGE through his cut or on a MISS (it reached nobody);
@@ -1688,6 +1706,11 @@ export class ShogunMaster implements BossActor {
    *  a kneel (`stagger`, exposed) of breakKneel s — hits capped at kneelCapFrac of the new pool — then his roar. */
   private armourBreak(ctx: SimContext): void {
     this.cancelAttack(ctx);
+    // (review of bc60809) he kneels WHERE HE STOOD: an unfinished cut-step, his wish and his velocity end on this tick
+    this.stepping = 0;
+    this.wish = { x: 0, z: 0 };
+    this.vel.x = 0;
+    this.vel.z = 0;
     this.cancelBolts();
     this.quenchFire(ctx);
     this.stage = 2;
@@ -1759,7 +1782,7 @@ export class ShogunMaster implements BossActor {
     if (e.riposte || e.air || e.style !== undefined || e.kind !== undefined) return;
     this.swingsSinceStep++;
     const R = MASTER_AI.foot.react;
-    if (ShogunMaster.reactOff || this.state !== 'idle' || !this.grounded || this.reactCd > 0 || this.swingsSinceStep < R.perSwings || this.lost) return;
+    if (ShogunMaster.reactOff || this.state !== 'idle' || !this.grounded || this.reactCd > 0 || this.swingsSinceStep < R.perSwings || this.lost || this.startsLocked()) return;
     const d = distXZ(this.pos, p.pos);
     if (d > e.radius + MR + this.swingLunge(e) + R.near) return; // (thrown near him)
     if (this.swingCouldHit(p, e)) return; // NEVER evades a hit that would have landed
@@ -2032,6 +2055,12 @@ export class ShogunMaster implements BossActor {
     const p = this.seenPlayer(ctx);
     if (!this.engaged) {
       this.setState('waiting');
+      return;
+    }
+    if (this.startsLocked()) {
+      // (review of bc60809) the post-roar second: he stands and faces the player; nothing starts
+      this.wish = { x: 0, z: 0 };
+      if (p) this.wantYaw = yawToward(this.pos, p.pos);
       return;
     }
     if (!p || !p.alive()) return; // (the reset ran before dispatch)
@@ -3006,6 +3035,7 @@ export class ShogunMaster implements BossActor {
     this.castAimYaw = this.yaw; // (castAim / castReach) the line runs along his facing, to the first wall — fixed now
     this.castReachM = [distXZ(a, b)];
     this.castAimFixed = true;
+    this.lineTellAt = ctx.time;
     ctx.events.emit('groundTell', { ownerId: this.id, kind: 'fireLine', a: { ...a }, b: { ...b }, halfWidth: L.halfWidth, duration: L.telegraph, startTime: ctx.time });
   }
   /** The line LIGHTS: EMPRESS.line.damage to the player within its half-width on the ground (a jump of FIRE.height
@@ -3017,11 +3047,15 @@ export class ShogunMaster implements BossActor {
     const abz = ln.b.z - ln.a.z;
     const len2 = abx * abx + abz * abz || 1;
     if (p && p.alive()) {
-      const u = clamp(((p.pos.x - ln.a.x) * abx + (p.pos.z - ln.a.z) * abz) / len2, 0, 1);
+      // (review of bc60809) the SAME clipped segment the tell published — no end cap past it — and a clear line from the
+      // segment to the body
+      const u = ((p.pos.x - ln.a.x) * abx + (p.pos.z - ln.a.z) * abz) / len2;
       const q = { x: ln.a.x + abx * u, z: ln.a.z + abz * u };
       const g = ctx.physics.groundHeight(p.pos.x, p.pos.z, p.pos.y + 0.5);
       const onGround = !Number.isFinite(g.y) || p.pos.y - g.y <= FIRE.height;
-      if (Math.hypot(p.pos.x - q.x, p.pos.z - q.z) <= L.halfWidth && onGround) this.deal(ctx, p, L.damage, 'enemyFire', 0);
+      const inside = u >= 0 && u <= 1 && Math.hypot(p.pos.x - q.x, p.pos.z - q.z) <= L.halfWidth;
+      const clear = inside && ctx.physics.lineOfSight({ x: q.x, y: ln.a.y + 0.5, z: q.z }, { x: p.pos.x, y: p.pos.y + 0.5, z: p.pos.z });
+      if (inside && clear && onGround) this.deal(ctx, p, L.damage, 'enemyFire', 0);
     }
     const len = Math.sqrt(len2);
     const n = Math.max(1, Math.ceil(len / (L.halfWidth * 1.8)));
@@ -3106,15 +3140,25 @@ export class ShogunMaster implements BossActor {
     // Berserk player (his own answer to the rage wins), never without two valid spots (then a plain step)
     if (this.stage === 2 && !this.lost && this.echoesOn) {
       const pl = this.seenPlayer(ctx);
-      if (!this.firePatches.length && !this.bolts.length && pl && !berserkLive(pl)) this.spawnEchoes(ctx, target, portal, pl);
+      if (!this.liveFire(ctx) && !this.bolts.length && pl && !berserkLive(pl)) this.spawnEchoes(ctx, target, portal, pl);
     }
     this.setState('stepVanish');
     ctx.events.emit('teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to: { ...portal }, duration: MASTER_AI.stepVanish + this.vanishHold });
     return true;
   }
-  /** P3: two echoes at two spots round the player (±120°, else ±90° / ±150°, from his portal), each a valid phantom
-   *  spot (support, clearance, no hazard or fire, his arena, his side of a closed gate, ≥ 1 m from a boss ward); the
-   *  second rises 0.3 s after the first; he holds his vanish so his own cut lands ≥ 0.25 s after theirs, last. */
+  /** (review of bc60809) his burning patches still alight (an expired patch's id no longer counts) */
+  private liveFire(ctx: SimContext): number {
+    if (!this.firePatches.length) return 0;
+    const live = new Set(fireField(ctx.physics).views().map((v) => (v as { id: number }).id));
+    this.firePatches = this.firePatches.filter((x) => live.has(x));
+    return this.firePatches.length;
+  }
+  /** P3: two echoes at two valid phantom spots round the player (support, clearance, no hazard or fire, his arena, his
+   *  side of a closed gate, ≥ 1 m from a boss ward — the phantoms' own `wardClearOf` rule), ≥ 45° apart and ≥ 0.9 m from
+   *  his portal. (Review of bc60809) IN FRONT OF THE CAMERA first: spots within ±100° of the camera's forward as seen
+   *  from the player (ctx.input.cameraYaw), so the echoes' tells start on screen; only if two are not found there, the
+   *  old spots round his portal (±120°, ±90°, ±150°). The second rises ECHO.stagger s after the first; he holds his
+   *  vanish so the three cuts are ≥ ECHO.stagger apart, his last. */
   private spawnEchoes(ctx: SimContext, target: Vec3, portal: Vec3, pl: Actor): void {
     const th0 = Math.atan2(portal.x - target.x, portal.z - target.z);
     const r = Math.min(distXZ(portal, target), ECHO.reach - 0.2);
@@ -3123,26 +3167,35 @@ export class ShogunMaster implements BossActor {
       const g = ctx.physics.groundHeight(q.x, q.z, target.y + 1.5);
       if (!Number.isFinite(g.y) || Math.abs(g.y - target.y) > 1.2) return null;
       const at = { x: q.x, y: g.y, z: q.z };
+      if (distXZ(at, portal) < 0.9) return null;
       if (!blinkSpotOk(ctx, b, at, pl)) return null;
       const wards = this.fort?.wards ?? [];
       if (wards.some((w) => Math.hypot(Math.max(w.min.x - at.x, 0, at.x - w.max.x), Math.max(w.min.z - at.z, 0, at.z - w.max.z)) < 1)) return null;
       return at;
     };
-    for (const deg of [120, 90, 150]) {
-      const spots = [deg, -deg].map((d) => {
-        const th = th0 + (d * Math.PI) / 180;
-        return ok({ x: target.x + Math.sin(th) * r, y: target.y, z: target.z + Math.cos(th) * r });
-      });
-      if (!spots[0] || !spots[1]) continue;
-      spots.forEach((at, k) => {
-        const e = new MasterEcho(9_000_000 + this.id * 1000 + (this.echoSeq++ % 1000), this, at!, target, k * 0.3, pl.id);
-        this.echoes.push(e);
-        ctx.spawnActor(e);
-      });
-      // his own cut: ≥ 0.25 s after the second echo's (0.3 + appear + tell), after his full vanish and his full tell
-      this.vanishHold = Math.max(0, 0.3 + ECHO.appear + ECHO.tell + 0.3 - MASTER_AI.stepVanish - M.step.tell); // (+ a tick's margin: a spawned echo joins on the next step)
-      return;
-    }
+    const pick = (centre: number, degs: readonly number[]): Vec3[] | null => {
+      const got: { at: Vec3; th: number }[] = [];
+      for (const d of degs) {
+        const th = centre + (d * Math.PI) / 180;
+        if (got.some((g) => Math.abs(wrapAngle(g.th - th)) < (45 * Math.PI) / 180)) continue;
+        const at = ok({ x: target.x + Math.sin(th) * r, y: target.y, z: target.z + Math.cos(th) * r });
+        if (at) got.push({ at, th });
+        if (got.length === 2) return got.map((g) => g.at);
+      }
+      return null;
+    };
+    const cam = ctx.input.cameraYaw;
+    const spots = pick(cam, ECHO.frontDegs) ?? pick(th0, ECHO.fallbackDegs);
+    if (!spots) return;
+    spots.forEach((at, k) => {
+      const e = new MasterEcho(9_000_000 + this.id * 1000 + (this.echoSeq++ % 1000), this, at, target, k * ECHO.stagger, pl.id);
+      this.echoes.push(e);
+      ctx.spawnActor(e);
+    });
+    this.echoesPending = true;
+    // his own cut: ECHO.stagger after the second echo's (stagger + appear + tell), after his full vanish and full tell
+    // (+ a tick: a spawned echo joins on the next step)
+    this.vanishHold = Math.max(0, 2 * ECHO.stagger + ECHO.appear + ECHO.tell + FIXED_DT - MASTER_AI.stepVanish - M.step.tell);
   }
   /** P3: an echo's cut lands — HIS damage gate (the squad spacing), half his cut, the echo the attacker. */
   echoCut(ctx: SimContext, e: MasterEcho): void {
@@ -3161,6 +3214,7 @@ export class ShogunMaster implements BossActor {
   private clearEchoes(): void {
     for (const e of this.echoes) e.remove();
     this.echoes = [];
+    this.echoesPending = false;
   }
   private openPortal(ctx: SimContext): void {
     const portal = this.portal!;
