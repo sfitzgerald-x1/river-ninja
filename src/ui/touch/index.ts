@@ -25,6 +25,18 @@ const labels: Record<Button, string> = {
 const offsets = Array.from({ length: 101 }, (_, i) => String(i));
 
 /** Attach to the full-screen game canvas, leaving menus, mouse and keyboard alone. */
+/** The live layer's ability buttons (for flashDenied); none while no touch layer exists. */
+let deniedKeys: HTMLButtonElement[] | null = null;
+/** A refused ability press (`abilityDenied`): a short "no" on that power's button (a shake, its ink washed grey, a red
+ *  strike), 0.3 s. A repeat restarts it; a hidden or locked button never shows it (the padlock says why). */
+export function flashDenied(index: number) {
+  const key = deniedKeys?.[index];
+  if (!key || key.hidden || key.classList.contains('locked')) return;
+  key.classList.remove('denied');
+  void key.offsetWidth; // restart the animation, not stack it
+  key.classList.add('denied');
+}
+
 export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opts: { sensitivity?: number } = {}): TouchControls {
   const events = new AbortController();
   const { signal } = events;
@@ -41,6 +53,8 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   const keys = {} as Record<Button, HTMLButtonElement>;
   for (const b of buttons) keys[b] = layer.querySelector(`[data-action="${b}"]`)!;
   const hints = new CombatHints(keys.throw);
+  const myKeys = abilityButtons.map((b) => keys[b]);
+  deniedKeys = myKeys;
   const whyTimers = new Map<HTMLElement, number>();
   const tellLocked = (button: HTMLElement) => {
     // The note sits to the button's left: its whole panel (padding included) wraps within the room there, keeping a
@@ -248,6 +262,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
       }
     },
     dispose() {
+      if (deniedKeys === myKeys) deniedKeys = null;
       events.abort();
       gestures.reset();
       layer.remove(); pause.remove();
