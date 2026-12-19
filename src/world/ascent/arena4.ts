@@ -15,7 +15,7 @@ import type { LevelBuilder } from '../builder';
 import { rectXZ } from '../terrain';
 import { wall } from './kit';
 
-import { bossSpawn, fortRecord, registerArena, type ArenaFrame, type FortWithLeaves } from './arenaKit';
+import { bossSpawn, fortRecord, LATE_SOLIDS, registerArena, type ArenaFrame, type FortWithLeaves } from './arenaKit';
 
 /** The hall: outer walls 1 m, 8.6 m tall (to the ceiling slab's underside). */
 export const A4_HALL_H = 8.6;
@@ -73,7 +73,9 @@ export function buildArena4(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
     [7, 50],
     [37, 50],
   ]) {
-    b.grounded(R(fx - 0.4, fz - 0.4, fx + 0.4, fz + 0.4), y + 1.0, 'stone', { tag: 'brazier', group: g });
+    // (appended AFTER every other solid of the level, so no existing solid's id moves: `LATE_SOLIDS`; the box as `grounded`)
+    const rc = R(fx - 0.4, fz - 0.4, fx + 0.4, fz + 0.4);
+    LATE_SOLIDS.push({ box: box3(rc.x0, Math.min(b.terrainRange(rc).min, y + 1.0) - 0.6, rc.z0, rc.x1, y + 1.0, rc.z1), material: 'stone', tag: 'brazier', group: g });
     b.decorAt('campfire', ox + fx, oz + fz, { scale: 1, tag: 'brazier', y: y + 0.885 });
   }
   const door = B(17, y, hall.z0, 27, y + 6, hall.z0 + 1);

@@ -18,6 +18,7 @@ import { loneTallRocks, roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
 import { vinedBlock } from '../structures';
 import { arenaFrames, ARENAS, BOSS_IDS, buildArenas, closedCourt, FORT_POST_ARCHERS, TEMPLE_CLIFF_GROUP, type ArenaFrame, FORT_SHRINE_ACTIVATION, keepArenas, OPEN_FORT_SHRINE_SPOTS, OPEN_FORTS, setClass } from './arenas';
+import { LATE_SOLIDS } from './arenaKit';
 import { platform, stairs, templeGate, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentLayout, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
@@ -1551,6 +1552,7 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   mark('reliefSolids');
   // --- the path: stairs, torii, the alley, the ravine, the pond crossing
   TORII_PLACED.length = 0;
+  LATE_SOLIDS.length = 0;
   for (const p of OWN.paths) stairs(b, p, 1100);
   shrineAlley(b, info);
   pondCrossing(b);
@@ -1814,6 +1816,11 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   ascentShrines(level);
   keepArenas(level, ARENAS.map((a) => ({ ...a })));
   if (hook) HOOK_SOLIDS.set(level, hookSolids);
+  // the arenas' LATE solids last, ids past every other (no existing solid renumbered: the renderer seeds meshes from ids)
+  {
+    let id = Math.max(0, ...level.solids.map((q) => q.id)) + 1;
+    for (const q of LATE_SOLIDS) level.solids.push({ id: id++, box: box3(r3(q.box.min.x), r3(q.box.min.y), r3(q.box.min.z), r3(q.box.max.x), r3(q.box.max.y), r3(q.box.max.z)), material: q.material, tag: q.tag, group: q.group });
+  }
   mark('finish');
   void forts;
   void BOSS_IDS;
