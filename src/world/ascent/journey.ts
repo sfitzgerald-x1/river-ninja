@@ -10,9 +10,10 @@ import { box3 } from '../../core/math';
 import { applyLeg, idsAbove } from '../journey/apply';
 import { journeyLeg2 } from '../journey/leg2';
 import { journeyLeg3 } from '../journey/leg3';
+import { journeyLeg4 } from '../journey/leg4';
 import type { JourneyCtx, LegStructures } from '../journey/types';
 import { journeyOf, sealBoxes } from '../relief';
-import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD } from '../relief.draft';
+import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD, LEG4_ROAD } from '../relief.draft';
 import { ascentMainLine, buildAscent } from './build';
 import { chainArc } from '../shrines';
 import { ASCENT } from './layout';
@@ -47,9 +48,9 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
     cut: JOURNEY_CUT,
     arenas,
     // (the first arena not built stands closed: its entrance gate on TODAY's layout, moved by its frame)
-    // (the FIRST arena not built live stands as a SEAL-ONLY FORT — its own walls and hall in its frame, entrance and exit
-    // sealed, nothing spawned: the captain's chapter end keys on it; nothing beyond it is reached)
-    sealed: ['A2', 'A3', 'A4'].filter((id) => !arenas.includes(id)).slice(0, 1),
+    // (EVERY arena not built live stands as a SEAL-ONLY FORT — its own walls and hall in its frame, door, exit and ward ring
+    // sealed, nothing of it spawned: the first is the captain's chapter end; the skeleton's whole mountain stands to look at)
+    sealed: ['A2', 'A3', 'A4'].filter((id) => !arenas.includes(id)),
     extend: (lv, { info }) => {
       // THE PADDIES (as the terrain coder's preview lays them: the hamlet's stealth way in): rice rows as 'grass' zones
       // tagged 'paddy', one 'reeds' decor tagged 'paddy' on each terrace's water
@@ -73,10 +74,15 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
       applyLeg(lv, leg2, idsAbove(lv));
       const leg3 = journeyLeg3({ ...ctx, ground: { ...ctx.ground, solids: lv.solids, decor: lv.decor, zones: lv.zones } });
       applyLeg(lv, leg3, idsAbove(lv, 230, 2100));
+      // LEG 4 (the journey coder's `journeyLeg4`: the snow road and the assassin forest, the village, the climb, the
+      // forecourt and sanmon, the garden's frozen lake and pagoda, the temple gorge, the far deck and the Temple walk shrine)
+      const leg4 = journeyLeg4({ ...ctx, ground: { ...ctx.ground, solids: lv.solids, decor: lv.decor, zones: lv.zones } });
+      applyLeg(lv, leg4, idsAbove(lv, 260, 2200));
       lv.paths = [
         ...(lv.paths ?? []),
         ...LEG2_ROAD.filter((p) => !p.stairs || p.id !== 'spur').map((p) => ({ id: p.id, leg: 2 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) })),
         ...LEG3_ROAD.filter((p) => !p.stairs).map((p) => ({ id: p.id, leg: 3 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) })),
+        ...LEG4_ROAD.filter((p) => !p.stairs).map((p) => ({ id: p.id, leg: 4 as const, width: p.width, surface: 'earth' as const, main: true, points: p.points.map(([x, y, z]) => ({ x, y, z })) })),
       ];
       // NOTHING SPAWNS BEYOND the closed court (the lead's condition ii): leg 3's squads wait for the Empress's arena
       const firstOff = ['A2', 'A3', 'A4'].find((id) => !arenas.includes(id));
@@ -84,7 +90,7 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
       // (a BUILT arena's own fight — its boss, guards and posts inside its fort's box — always spawns)
       const inBuilt = (e: { pos: { x: number; z: number } }) => lv.forts.some((f) => arenas.includes(`A${f.id}`) && e.pos.x >= f.bounds.min.x - 1 && e.pos.x <= f.bounds.max.x + 1 && e.pos.z >= f.bounds.min.z - 1 && e.pos.z <= f.bounds.max.z + 1);
       lv.spawns.enemies = lv.spawns.enemies.filter((e) => e.pos.z < beyond || inBuilt(e));
-      parts = { ctx, legs: [leg2, leg3] };
+      parts = { ctx, legs: [leg2, leg3, leg4] };
     },
   });
   // THE CHECKPOINTS IN ROUTE ORDER (ids 1 … n): mine (south of the cut) by their arc along my main line, then the
