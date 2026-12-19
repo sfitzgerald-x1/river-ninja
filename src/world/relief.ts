@@ -3155,6 +3155,8 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   deblade(tc, info, reliefFeatures(info).ribExempt, [river]);
   lastFaceFill(tc, info, reliefFeatures(info).inFeature);
   fillPits(tc, [river]);
+  // the Ronin's entrance gate swings clear of the ground (the journey only; the structures coder's 7fd5883)
+  gateSweepFlat(tc, layout);
   // (the journey's leg 2: every fall's plunge reach starts clear of the sheet — the base layout's falls keep the pools
   // the real-motor falls test proved)
   const jBand = journeyBand(layout);
@@ -5160,6 +5162,166 @@ function sealAt(layout: AscentLayout, info: ReliefInfo, xs: StepCrossing[], id: 
     const box = box3(Math.min(...pts.map((q) => q[0])), c.y, Math.min(...pts.map((q) => q[1])), Math.max(...pts.map((q) => q[0])), top, Math.max(...pts.map((q) => q[1])));
     return { arena: id, at: c, box };
   }
+}
+
+/**
+ * A SEAL'S ENDS MEET ITS CHEEKS (the structures coder's journey validation, 7fd5883): a fine local walk round each shut
+ * seal (`sealBoxes`) — 0.25 m cells in a window 4 m round it, free where the terrain is walkable and the body (radius
+ * 0.35, the contract's) clears every solid standing ≥ 0.5 m over the ground there and the shut seal itself; a step up
+ * ≤ 0.6 m, down any. A walk from the seal's near side (beyond 1 m before its near face, along the path) to its far side
+ * (1 m past its far face) is a GAP: the shut seal is walked round. Returns the gaps (empty = every seal closes its cut).
+ * (My 2 m flood counts any cell a solid touches as blocked — this is the sub-cell check it cannot make.)
+ */
+export function sealGaps(level: Level, layout: AscentLayout, info: ReliefInfo): { arena: string; from: [number, number]; to: [number, number] }[] {
+  const hf = new Heightfield(level.terrain);
+  const out: { arena: string; from: [number, number]; to: [number, number] }[] = [];
+  const R = 0.35;
+  const st = 0.25;
+  for (const sb of sealBoxes(layout, info)) {
+    const B = sb.box;
+    const dx = sb.at.dx;
+    const dz = sb.at.dz;
+    const wx0 = B.min.x - 4;
+    const wz0 = B.min.z - 4;
+    const nx = Math.ceil((B.max.x + 4 - wx0) / st) + 1;
+    const nz = Math.ceil((B.max.z + 4 - wz0) / st) + 1;
+    const corners = [B.min.x, B.max.x].flatMap((x) => [B.min.z, B.max.z].map((z) => x * dx + z * dz));
+    const pNear = Math.min(...corners);
+    const pFar = Math.max(...corners);
+    const blocks = [B, ...level.solids.filter((so) => so.box.max.x > wx0 - 1 && so.box.min.x < wx0 + nx * st + 1 && so.box.max.z > wz0 - 1 && so.box.min.z < wz0 + nz * st + 1).map((so) => so.box)];
+    const h = new Float64Array(nx * nz);
+    const free = new Uint8Array(nx * nz);
+    for (let r = 0; r < nz; r++)
+      for (let c = 0; c < nx; c++) {
+        const x = wx0 + c * st;
+        const z = wz0 + r * st;
+        const k = r * nx + c;
+        h[k] = hf.height(x, z);
+        if (hf.slopeDeg(x, z) > MAX_WALK_SLOPE_DEG) continue;
+        const hit = blocks.some((b) => b.max.y > h[k] + 0.5 && b.min.y < h[k] + 1.7 && x > b.min.x - R && x < b.max.x + R && z > b.min.z - R && z < b.max.z + R);
+        if (!hit) free[k] = 1;
+      }
+    const seen = new Int32Array(nx * nz).fill(-1);
+    const q: number[] = [];
+    for (let k = 0; k < nx * nz; k++) {
+      const x = wx0 + (k % nx) * st;
+      const z = wz0 + Math.floor(k / nx) * st;
+      if (free[k] && x * dx + z * dz < pNear - 1 && h[k] <= B.min.y + 1.5) {
+        seen[k] = k;
+        q.push(k);
+      }
+    }
+    let gap: { from: [number, number]; to: [number, number] } | null = null;
+    for (let qi = 0; qi < q.length && !gap; qi++) {
+      const k = q[qi];
+      const c = k % nx;
+      const r = (k - c) / nx;
+      for (const [ddc, ddr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const cc = c + ddc;
+        const rr = r + ddr;
+        if (cc < 0 || cc >= nx || rr < 0 || rr >= nz) continue;
+        const j = rr * nx + cc;
+        if (seen[j] >= 0 || !free[j] || h[j] - h[k] > 0.6) continue;
+        seen[j] = k;
+        const x = wx0 + cc * st;
+        const z = wz0 + rr * st;
+        if (x * dx + z * dz > pFar + 1) {
+          let o = j;
+          while (seen[o] !== o) o = seen[o];
+          gap = { from: [+(wx0 + (o % nx) * st).toFixed(2), +(wz0 + Math.floor(o / nx) * st).toFixed(2)], to: [+x.toFixed(2), +z.toFixed(2)] };
+          break;
+        }
+        q.push(j);
+      }
+    }
+    if (gap) out.push({ arena: sb.arena, ...gap });
+  }
+  return out;
+}
+
+/**
+ * MY RIMS ARE NO ONE'S GROUND (the lead's ruling on A3's entrance, the structures coder's chain on 7fd5883: approach
+ * posts (59.8) → the rim block (63) → the gatehouse top (64) → the river wall (65.5) → past seal 3). Leg 3's slot-gorge
+ * rims — the block, the river wall, the west rim (`LEG3_SLOT.rim`, their tops) — stand out of every standable solid
+ * top's reach within 38 m on the BUILT level: a top under a rim vertex at distance d by ≥ lip(d) + 0.8 m (no grab), a
+ * top over it beyond the air reach (no drop onto it). Standable: both sides ≥ 0.6 m, not a trunk, not standing on the
+ * rim itself. Leg 3's kit. Returns the worst problem per (rim, solid), slack < 0 (empty = the rims hold).
+ */
+export function rimReachProblems(level: Level, layout: AscentLayout, opts: { /** the structures coder's closure: only tops it reaches count (default: every standable top) */ reachable?: (solidId: number) => boolean } = {}): { rim: string; solid: string; top: number; at: [number, number]; rimY: number; d: number; slack: number }[] {
+  if (!layout.paths.some((p) => p.id === 'far-deck')) return [];
+  const S = LEG3_SLOT;
+  const K = kitForLeg(3);
+  const t = level.terrain;
+  const cs = t.cellSize;
+  const rims: { name: string; x0: number; x1: number; z0: number; z1: number; y: number }[] = [
+    { name: 'the rim block', ...S.rim.block, y: S.rim.y },
+    { name: 'the river wall', ...S.rim.river, y: S.rim.riverY },
+    { name: 'the west rim', x0: S.rim.west.x0, x1: S.rim.west.x1, z0: S.rim.block.z0, z1: S.rim.block.z1, y: S.rim.y },
+  ];
+  const verts: { rim: string; x: number; z: number; h: number; ry: number }[] = [];
+  for (const rm of rims)
+    for (let z = Math.ceil((rm.z0 - t.originZ) / cs) * cs + t.originZ; z <= rm.z1; z += cs)
+      for (let x = Math.ceil((rm.x0 - t.originX) / cs) * cs + t.originX; x <= rm.x1; x += cs) {
+        const h = t.heights[Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs)];
+        if (h >= rm.y - 0.5) verts.push({ rim: rm.name, x, z, h, ry: rm.y });
+      }
+  const onRim = (b: Box3) => rims.some((rm) => b.min.x >= rm.x0 - 0.5 && b.max.x <= rm.x1 + 0.5 && b.min.z >= rm.z0 - 0.5 && b.max.z <= rm.z1 + 0.5 && b.min.y >= rm.y - 1.5);
+  const worst = new Map<string, { rim: string; solid: string; top: number; at: [number, number]; rimY: number; d: number; slack: number }>();
+  for (const so of level.solids) {
+    const B = so.box;
+    if (Math.min(B.max.x - B.min.x, B.max.z - B.min.z) < 0.599 || /^(trunk|tree)/.test(so.tag ?? '') || onRim(B)) continue;
+    if (opts.reachable && !opts.reachable(so.id)) continue;
+    // (a solid at a rim's height that touches it — the slot's faces, topped at the rim — is part of the rim)
+    if (verts.some((v) => B.max.y >= v.ry - 0.5 && B.max.y <= v.h + 0.5 && Math.hypot(Math.max(B.min.x - v.x, 0, v.x - B.max.x), Math.max(B.min.z - v.z, 0, v.z - B.max.z)) <= 1.5)) continue;
+    for (const v of verts) {
+      const d = Math.hypot(Math.max(B.min.x - v.x, 0, v.x - B.max.x), Math.max(B.min.z - v.z, 0, v.z - B.max.z));
+      if (d > 38) continue;
+      let slack: number;
+      if (v.h >= B.max.y) {
+        const lp = K.lip(d);
+        if (lp === -Infinity) continue;
+        slack = v.h - B.max.y - (lp + LINE_TOP_MARGIN_MIRROR);
+      } else {
+        const reach = K.airAny(v.h - B.max.y, 'terrain') * AIR_SAFETY;
+        slack = d - reach;
+      }
+      if (slack >= 0) continue;
+      const key = `${v.rim}|${so.id}`;
+      const w = worst.get(key);
+      if (!w || slack < w.slack) worst.set(key, { rim: v.rim, solid: `${so.tag ?? so.material} #${so.id}`, top: +B.max.y.toFixed(2), at: [v.x, v.z], rimY: +v.h.toFixed(2), d: +d.toFixed(1), slack: +slack.toFixed(2) });
+    }
+  }
+  return [...worst.values()].sort((a, b) => a.slack - b.slack);
+}
+
+/**
+ * A3's ENTRANCE GATE ON THE JOURNEY (mirrors the structures coder's arena-3 fort record: two 2 m leaves hinged at
+ * x 39 and 43 on the pad's south edge + 0.6, swinging 90° into the court). The terrace's stairs ended on a ramp that
+ * still stood 0.25 m over the hinges at z 489 … 489.6 — the leaves swept through it (7fd5883, the lead acb175da).
+ */
+export const A3_GATE = { x0: 39, x1: 43, leaf: 2, hingeDz: 0.6 } as const;
+/** Ground ≤ A3's floor under both leaves' sweep (+ 0.4 m and every vertex of a cell it touches), the step above eased
+ *  to the floor + 1.25 (≤ 32° both sides). Journey only (`far-deck`); lower only. Returns the vertices lowered. */
+export function gateSweepFlat(tc: TerrainComposer, layout: AscentLayout): number {
+  if (!layout.paths.some((p) => p.id === 'far-deck')) return 0;
+  const a3 = layout.stops.find((q) => q.id === 'A3');
+  if (!a3?.pad) return 0;
+  const G = A3_GATE;
+  const zH = a3.pad.z0 + G.hingeDz;
+  const cs = tc.cellSize;
+  const x0 = Math.floor((G.x0 - G.leaf - 0.4 - tc.originX) / cs) * cs + tc.originX;
+  const x1 = Math.ceil((G.x1 + G.leaf + 0.4 - tc.originX) / cs) * cs + tc.originX;
+  const zA = Math.floor((a3.pad.z0 - tc.originZ) / cs) * cs + tc.originZ; // the row at or south of the shut leaves
+  const zB = Math.ceil((zH + G.leaf + 0.4 - tc.originZ) / cs) * cs + tc.originZ;
+  let n = 0;
+  tc.forEachIn(rectXZ(x0, zA - cs, x1, zB), (i, x, z) => {
+    const cap = z >= zA - 1e-6 ? a3.y : a3.y + 1.25;
+    if (tc.heights[i] > cap) {
+      tc.heights[i] = cap;
+      n++;
+    }
+  });
+  return n;
 }
 
 /** The reference levels' stops used for the bypass test (arenas in order). */

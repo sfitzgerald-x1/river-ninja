@@ -20,6 +20,8 @@ import {
   pathGrades,
   reliefFeatures,
   sealBoxes,
+  sealGaps,
+  A3_GATE,
   sheerFaces,
   shelfEscapes,
   sightClearance,
@@ -81,6 +83,23 @@ describe('the journey: leg 2', () => {
       const seals = sealBoxes(L, p.info);
       expect(seals.map((q) => q.arena)).toEqual(['A1', 'A2', 'A3']);
       for (const b of bypassAnalysis(lv, L, p.info, { seals: seals.map((q) => q.box) })) expect(b.bypass, `sealed ${b.from} → ${b.to}: ${b.trail}`).toBe(false);
+      // every shut seal closes its cut: no walk round its ends at body scale (the 2 m flood cannot see a sub-cell gap)
+      expect(sealGaps(lv, L, p.info), 'a walk round a shut seal').toEqual([]);
+      // A3's entrance gate swings clear: the ground under both leaves' 90° sweep (+ 0.2 m) stands at or under the floor
+      {
+        const a3 = L.stops.find((q) => q.id === 'A3')!;
+        const hfG = new Heightfield(lv.terrain);
+        const zH = a3.pad!.z0 + A3_GATE.hingeDz;
+        let worst = -Infinity;
+        for (const hx of [A3_GATE.x0, A3_GATE.x1])
+          for (let r = 0; r <= A3_GATE.leaf + 0.2; r += 0.25)
+            for (let a = 0; a <= Math.PI / 2 + 1e-9; a += Math.PI / 24) {
+              const x = hx + (hx === A3_GATE.x0 ? 1 : -1) * r * Math.cos(a);
+              const z = zH + r * Math.sin(a);
+              worst = Math.max(worst, hfG.height(x, z) - a3.y);
+            }
+        expect(worst, 'the ground over A3\'s floor under its gate leaves').toBeLessThanOrEqual(0.005);
+      }
       for (const c of containmentReport(lv, L, p.info)) {
         console.log(`JOURNEY seed ${seed} ${c.arena}: margin ${c.margin.toFixed(2)} · air ${c.air ? c.air.hSlack : '—'} · lip ${c.lip ? c.lip.slack : '—'}`);
         expect(c.crossed, `${c.arena} crossed: ${c.trail}`).toBe(false);

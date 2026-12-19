@@ -2,7 +2,7 @@
 // leg's kit, and the ward check — "nothing leaves with gate + wards solid" — with a mutation (a missing ward slab).
 import { describe, expect, it } from 'vitest';
 import { box3 } from '../core/math';
-import { buildAscentPreview, containmentReport, lineReport, lineReportText } from './relief';
+import { buildAscentPreview, containmentReport, lineReport, lineReportText, rimReachProblems } from './relief';
 import { ascent1ADraft, ascentJourneyDraft } from './relief.draft';
 
 describe('the per-leg containment report', () => {
@@ -98,5 +98,20 @@ describe('the per-leg containment report', () => {
     expect(isPair(on), `with the flight test: ${JSON.stringify(on.lip)}`).toBe(false);
     const off = containmentReport(q.level, LA, q.info, { noFlightTest: true }).find((c) => c.arena === 'A1')!;
     expect(isPair(off), `without it: ${JSON.stringify(off.lip)}`).toBe(true);
+  }, 600_000);
+  // MY RIMS ARE NO ONE'S GROUND (the lead's ruling on A3's entrance): on the journey preview (no arena solids) the
+  // rims hold; a standable 1 m-deep top at the structures coder's gatehouse (64 = A3's floor + 12, 18.6 m off the rim
+  // block) is caught — as on its built level, 7fd5883
+  it("the rims: nothing standable within grab or drop reach of leg 3's rim block, river wall and west rim", () => {
+    const LJ = ascentJourneyDraft();
+    const q = buildAscentPreview(LJ, 1);
+    // (one known pair, reported to the lead as its own item: seal 3's top over the stair is within air reach of the river
+    // wall's north end — a way BACK from leg 4's side only; from the stair's near side the seal stands ≥ 8.2 m up)
+    const own = rimReachProblems(q.level, LJ).filter((p) => !(p.rim === 'the river wall' && /^seal/.test(p.solid)));
+    expect(own, JSON.stringify(own.slice(0, 4))).toEqual([]);
+    q.level.solids.push({ id: 3e6, box: box3(39, 56, 488.6, 43, 64, 489.6), material: 'wood', tag: 'gatehouse-lintel' } as (typeof q.level.solids)[number]);
+    const pr = rimReachProblems(q.level, LJ);
+    expect(pr.some((p) => p.rim === 'the rim block' && p.solid.startsWith('gatehouse-lintel')), JSON.stringify(pr.slice(0, 3))).toBe(true);
+    expect(pr.some((p) => p.rim === 'the river wall'), JSON.stringify(pr.slice(0, 3))).toBe(true);
   }, 600_000);
 });
