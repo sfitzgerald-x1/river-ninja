@@ -291,7 +291,7 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
       if (wetN) out.push(`squad ${sq.key}: water on its fight ground (${wetN} m²)`);
       // (at body height: a solid standing from the ground into the 2.2 m over it — eaves overhead do not block a fight)
       // (a rail ≤ 0.3 m thick standing on the square's edge is part of the design: it keeps a knockback on the ground)
-      const onEdge = (b: Box3) => Math.min(b.max.x - b.min.x, b.max.z - b.min.z) <= 0.3 && (b.min.x >= sq12.max.x - 0.3 || b.max.x <= sq12.min.x + 0.3 || b.min.z >= sq12.max.z - 0.3 || b.max.z <= sq12.min.z + 0.3);
+      const onEdge = (b: Box3) => Math.min(b.max.x - b.min.x, b.max.z - b.min.z) <= 0.3 + 1e-6 && (b.min.x >= sq12.max.x - 0.3 || b.max.x <= sq12.min.x + 0.3 || b.min.z >= sq12.max.z - 0.3 || b.max.z <= sq12.min.z + 0.3);
       // (measured against the square's own ground at the solid's nearest point inside it: a band's rock flush with it is
       // ground, not a blocker)
       const gIn = (b: Box3) => hf.height(Math.max(sq12.min.x + 1, Math.min(sq12.max.x - 1, cx(b))), Math.max(sq12.min.z + 1, Math.min(sq12.max.z - 1, cz(b))));

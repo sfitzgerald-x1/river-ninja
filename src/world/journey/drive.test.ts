@@ -8,7 +8,7 @@ import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { Sim } from '../../core/sim';
 import { createPlayer, type Player } from '../../mechanics/player';
-import { longJump } from '../../mechanics/player/jumpkit';
+import { longJump, wallRun } from '../../mechanics/player/jumpkit';
 import { driveRoute } from '../../poc/world/routeDriver';
 import type { RoutePoint } from '../riverValley';
 import { composeLeg2 } from './compose';
@@ -81,6 +81,20 @@ describe('the journey, leg 2: the real player', () => {
       jumpGap(sim, p, seed);
       if (onFarDeck(p)) ok++;
       console.log(`JOURNEY gap try ${seed}: (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(2)}, ${p.pos.z.toFixed(1)})`);
+    }
+    expect(ok).toBe(5);
+  });
+
+  it('the gap ALONG THE FACE: a sprint entry runs it and jumps off onto the far deck, no double jump or dash — 5 of 5 jittered', T, () => {
+    const F = G.face!;
+    const runX = F.max.x; // the face's road side
+    let ok = 0;
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const { sim, p } = rig({ x: runX + 3.5, z: G.south.max.z - 6 }, 0);
+      const r = wallRun(sim, p, { wall: { from: { x: runX, z: F.min.z }, to: { x: runX, z: F.max.z } }, entry: 'sprint', exit: 'jumpOff', target: { x: (G.north.min.x + G.north.max.x) / 2, z: G.north.min.z + 2 }, double: false, dash: false, aimAlong: 1.5, jitter: { ticks: 3, yaw: 0.1, seed } });
+      const landed = r.firstGround && r.firstGround.z >= G.north.min.z - 0.1 && r.firstGround.y > G.road - 0.3;
+      if (r.ran && landed) ok++;
+      console.log(`JOURNEY the gap along the face, try ${seed}: ran ${r.ran} ${r.ranAlong.toFixed(1)} m, first ground ${r.firstGround ? `(${r.firstGround.x.toFixed(1)}, ${r.firstGround.y.toFixed(2)}, ${r.firstGround.z.toFixed(1)})` : 'none'}`);
     }
     expect(ok).toBe(5);
   });

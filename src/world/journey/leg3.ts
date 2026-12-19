@@ -57,8 +57,9 @@ export const LEG3 = {
   K1: [27, 311] as XZ,
   K2: [50, 386] as XZ,
   K3: { ground: [36, 414.1] as XZ, at: [36, 414] as XZ, radius: 3, hides: [[40, 430.5], [48, 430.5]] as XZ[], bait: [48, 424.6] as XZ, phantom: [44, 417] as XZ },
-  /** the landing's downhill rail (the band's top edge, where the lower slab does not carry the shortcut) */
-  rail: { x0: 30, x1: 40, z: 408.05, h: 1.0 },
+  /** the landing's downhill STONE KERB (the lead: 0.6 m, above the step height, so a knockback stops; the full length of the
+   *  fight ground's downhill edge; World Art: stone 'kerb' — masonry joints, a 7 cm coping) */
+  kerb: { x0: 30, x1: 42, z: 408.05, thick: 0.3, h: 0.6 },
   slabs: [
     { name: 'the lower slab', x0: 24, x1: 44, z: 406.3, from: 'switchback-1', to: 'switchback-2' },
     { name: 'the upper slab', x0: 26, x1: 46, z: 420.3, from: 'switchback-2', to: 'switchback-3' },
@@ -96,7 +97,10 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
   // per post); none in the clearing; none where a post top would be a standable surface within 30 m of a line whose top
   // is < 8.2 m over it (a post top counts as standable); lanterns on the verges every 8 m
   {
-    const G = pts('thousand-gates');
+    // the gates' path and, past the clearing, on along the road to the stream crossing and beyond it to the waystation
+    // (the lead: more than the first 22 — as many as the budgets take; no gate within 3.5 m of the water or on the deck)
+    const G = [...pts('thousand-gates'), ...pts('stream-bridge').slice(1)];
+    const nearWater = (x: number, z: number) => [[0, 0], [3.5, 0], [-3.5, 0], [0, 3.5], [0, -3.5], [2.5, 2.5], [-2.5, 2.5], [2.5, -2.5], [-2.5, -2.5]].some(([dx, dz]) => !!phys.waterAt(x + dx, z + dz));
     const C = LEG3.clearing;
     let s = 0;
     let gates = 0;
@@ -110,6 +114,7 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
         const x = a.x + ((b.x - a.x) * s) / L;
         const z = a.z + ((b.z - a.z) * s) / L;
         if (x > C.x0 - 1 && x < C.x1 + 1 && z > C.z0 - 1 && z < C.z1 + 1) continue;
+        if (nearWater(x, z)) continue;
         const sc = LEG3.gate.scale;
         const postTop = th(x, z) + TORII.postH * sc;
         const farOk = (P.out.checks.farSide ?? []).some((f) => !(x > f.pad.x0 - 2 - 2.5 && x < f.pad.x1 + 2 + 2.5 && z > f.pad.z0 - 2 - 2.5 && z < f.pad.z1 + 2 + 2.5) && postTop - 0.2 >= f.floor + f.above);
@@ -208,7 +213,11 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
     const toY = th(sl.x1 - 1, sl.z + 4);
     P.out.routes.push({ kind: 'shortcut', start: { x: sl.x0 - 1, y: fromY, z: sl.z - 1.5 }, end: { x: sl.x1 - 1, y: toY, z: sl.z + 4 }, moves: [{ move: 'wallRun', at: { x: sl.x1 - 1, y: toY, z: sl.z + 4 } }], par: 3 });
   }
-  fence(P, LEG3.rail.x0, LEG3.rail.z, LEG3.rail.x1, LEG3.rail.z + 0.17, LEG3.rail.h);
+  {
+    const K = LEG3.kerb;
+    const g = P.range(K.x0, K.z, K.x1, K.z + K.thick);
+    P.solid(box3(K.x0, g.min - 0.13, K.z, K.x1, g.max + K.h, K.z + K.thick), 'stone', { tag: 'kerb', key: 'landing-kerb' });
+  }
   {
     const K = LEG3.K3;
     fightGround(P, 'K3', K.ground, true);

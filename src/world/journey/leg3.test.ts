@@ -31,7 +31,7 @@ describe('the journey, leg 3: journeyProblems', () => {
       const all = journeyProblems(C.level, C.structures, C.ctx);
       const p = all.filter((q) => !PENDING.test(q));
       console.log(`JOURNEY leg 3 seed ${seed}: ${p.length} problems${p.length ? '\n  ' + p.join('\n  ') : ''}${all.some((q) => PENDING.test(q)) ? '\n  PENDING: ' + all.filter((q) => PENDING.test(q)).join('; ') : ''}`);
-      if (seed === 1) console.log(`JOURNEY leg 3: solids ${C.counts.before.solids} → ${C.counts.after.solids} (+${C.structures.solids.length} − ${C.applied.removed.trunks} trunks), zones ${C.counts.before.zones} → ${C.counts.after.zones}, decor ${C.counts.before.decor} → ${C.counts.after.decor}`);
+      if (seed === 1) console.log(`JOURNEY leg 3: ${C.structures.decor.filter((d) => d.tag === 'tunnel').length} gates in the tunnel; solids ${C.counts.before.solids} → ${C.counts.after.solids} (+${C.structures.solids.length} − ${C.applied.removed.trunks} trunks), zones ${C.counts.before.zones} → ${C.counts.after.zones}, decor ${C.counts.before.decor} → ${C.counts.after.decor}`);
       expect(p).toEqual([]);
     });
 
