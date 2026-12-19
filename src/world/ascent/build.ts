@@ -18,7 +18,7 @@ import { loneTallRocks, roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
 import { vinedBlock } from '../structures';
 import { arenaFrames, ARENAS, BOSS_IDS, buildArenas, closedCourt, FORT_POST_ARCHERS, TEMPLE_CLIFF_GROUP, type ArenaFrame, FORT_SHRINE_ACTIVATION, keepArenas, OPEN_FORT_SHRINE_SPOTS, OPEN_FORTS, setClass } from './arenas';
-import { platform, stairs, templeGate, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
+import { platform, RONIN_COLUMNS, stairs, templeGate, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentLayout, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
 import { curtainFrame, trimAtLips, withFalls } from '../water';
@@ -1521,7 +1521,9 @@ function sealOnly(level: Level, sealed: readonly string[]): void {
     const bossId = f.bossSpawnId;
     const B = f.bounds;
     level.spawns.enemies = level.spawns.enemies.filter((e) => e.id !== bossId && e.fortId !== f.id && e.groupId !== 90 + f.id && !(e.pos.x >= B.min.x && e.pos.x <= B.max.x && e.pos.z >= B.min.z && e.pos.z <= B.max.z));
-    f.seal = [...(entry ? [entry] : []), ...(f.seal ?? [])];
+    // (then its own WARD RING, the lead's ruling: an arena whose sides only its wards close — the Ronin's slot, 13–14 m side
+    // gaps, walls a player mantles — stays closed all round from the level's start; seal[0] stays the door)
+    f.seal = [...(entry ? [entry] : []), ...(f.seal ?? []), ...((f as { wards?: Box3[] }).wards ?? [])];
     delete f.gate;
     delete f.gateLeaves;
     delete f.gateCloseTime;
@@ -1602,6 +1604,7 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   mark('reliefSolids');
   // --- the path: stairs, torii, the alley, the ravine, the pond crossing
   TORII_PLACED.length = 0;
+  RONIN_COLUMNS.on = LY !== ASCENT; // (the sunken stair's torii as base columns: on the journey only)
   for (const p of OWN.paths) stairs(b, p, 1100);
   shrineAlley(b, info);
   pondCrossing(b);
