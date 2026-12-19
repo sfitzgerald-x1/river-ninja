@@ -3161,6 +3161,7 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   fillPits(tc, [river]);
   // the Ronin's entrance gate swings clear of the ground (the journey only; the structures coder's 7fd5883)
   gateSweepFlat(tc, layout);
+  roninExitRim(tc, layout);
   // (the journey's leg 2: every fall's plunge reach starts clear of the sheet — the base layout's falls keep the pools
   // the real-motor falls test proved)
   const jBand = journeyBand(layout);
@@ -5377,6 +5378,32 @@ export function gateSweepFlat(tc: TerrainComposer, layout: AscentLayout): number
   return n;
 }
 
+/**
+ * THE RONIN's EXIT RIM ON THE JOURNEY (the movement coder's real-motor proof at seal 3, HEAD 1 b8e3a27: 0 of 60 per seed
+ * got past, but the cheek beside the seal's west post — about (33, 540.5) — stood only 7 m over the pocket in front of
+ * the seal (53), against the kit's 6.5 m: 0.5 m of slack; the lead: at least 1.5 m). Mirrors the structures coder's
+ * seal 3 (posts x 33.7 … 41.5, z 538 … 544, the great stair's foot; `rimExit` asserts it against `sealBoxes`): the
+ * vertices west of the seal's west post within its depth come UP to A3's floor + 15 (67), so the cheek beside the post
+ * stands ≥ 61 at 0.7 m from it — the pocket (53) + 8.0. Journey only (`far-deck`); raise only; nothing under the seal,
+ * in the fort's bounds or the gate's forecourt moves. Returns the vertices raised.
+ */
+export const A3_EXIT_SEAL = { x0: 33.7, x1: 41.5, z0: 538, z1: 544, pocketY: 53 } as const;
+export function roninExitRim(tc: TerrainComposer, layout: AscentLayout): number {
+  if (!layout.paths.some((p) => p.id === 'far-deck')) return 0;
+  const a3 = layout.stops.find((q) => q.id === 'A3');
+  if (!a3?.pad) return 0;
+  const S = A3_EXIT_SEAL;
+  const T = a3.y + 15;
+  let n = 0;
+  tc.forEachIn(rectXZ(S.x0 - 3.7, S.z0, S.x0 - 0.5, S.z1), (i) => {
+    if (tc.heights[i] < T) {
+      tc.heights[i] = T;
+      n++;
+    }
+  });
+  return n;
+}
+
 /** How much of a fall's sheet a viewer sees (terrain only): rays from `eye` to a 5 × 5 grid on the sheet (lip → foot,
  *  across 0.9 of its width), blocked where the ground stands over the ray before the last 1.5 m. */
 export function sheetHidden(level: Level, eye: [number, number, number], fall: { lip: { x: number; y: number; z: number }; foot: { x: number; y: number; z: number }; dir: { x: number; z: number }; halfWidth: number }): { hidden: number; total: number } {
@@ -7268,7 +7295,9 @@ export function reliefFeatures(info: ReliefInfo): { list: ReliefFeature[]; inFea
   // (and the rock BEHIND the spawn's closed gate and the level's edge: beyond the playable edge, out of every view)
   const inFall = (x: number, z: number) => list.some((f) => f.name.startsWith('fall at') || f.name.startsWith("the pond's waterfall") || f.name.startsWith('the rock behind the spawn gate') || f.name === 'the level edge' ? x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1 : false);
   // (the slot gorge's rim corners stand over two low sides at once — the bench and the pit — as a line's corners do)
-  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)/.test(f.name));
+  // (the Ronin's exit rim on the journey: the cheek west of seal 3's west post, raised to A3's floor + 15 — `roninExitRim`)
+  if (info.layout.paths.some((p) => p.id === 'far-deck')) list.push({ kind: 'cliff', name: "the Ronin's exit rim (the cheek west of seal 3)", rect: { x0: A3_EXIT_SEAL.x0 - 4.7, z0: A3_EXIT_SEAL.z0 - 1, x1: A3_EXIT_SEAL.x0, z1: A3_EXIT_SEAL.z1 + 1 } });
+  const slotG = list.filter((f) => /^the slot|^the bowl's river wall|^the temple (gorge|hill)|^the Ronin's exit rim/.test(f.name));
   const inSlotG = (x: number, z: number) => slotG.some((f) => x >= f.rect.x0 && x <= f.rect.x1 && z >= f.rect.z0 && z <= f.rect.z1);
   return { list, inFeature: (x, z) => inRect(x, z) || onLine(x, z) || inStair(x, z), ribExempt: (x, z) => inFall(x, z) || onLine(x, z) || inSlotG(x, z) };
 }
