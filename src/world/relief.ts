@@ -3058,9 +3058,11 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
       // (≥ 12 m), from 2 m above the lip to just past the foot, the ground stands at the lip's height + 0.5 within 4 m of
       // the sheet's edges, falling away outside at 70°
       // (the cheek's top rolls ± 0.8 m and its width 2–4.5 m along the face: broken rock, not a slab)
-      if (f.halfWidth >= 6 && a > -2 && a < L + 1.5 && lat > f.halfWidth + 0.4) {
+      // (6 m upstream along the upper water's banks, and the top never under the lip + 0.1: a cheek rolled under the
+      // water's surface bared the upper water's side — the "pale flag" at the sheet's top right)
+      if (f.halfWidth >= 6 && a > -6 && a < L + 1.5 && lat > f.halfWidth + 0.4) {
         const wv = 2 + 2.5 * (valueNoise(a / 3, lat / 3, 8803) * 0.5 + 0.5);
-        const top = f.lip.y + 0.5 + 0.8 * valueNoise(a / 2.5, lat / 2.5, 8807) - Math.max(0, lat - (f.halfWidth + wv)) * Math.tan((70 * Math.PI) / 180);
+        const top = f.lip.y + 0.7 + 0.6 * valueNoise(a / 2.5, lat / 2.5, 8807) - Math.max(0, lat - (f.halfWidth + wv)) * Math.tan((70 * Math.PI) / 180);
         if (top > H[i]) H[i] = top;
       }
     });
@@ -4168,14 +4170,18 @@ export function buildAscentPreview(
       const L = Math.hypot(fv.foot.x - fv.lip.x, fv.foot.z - fv.lip.z) || 1;
       const ux = (fv.foot.x - fv.lip.x) / L;
       const uz = (fv.foot.z - fv.lip.z) / L;
-      for (const [w, s0, h] of [[-0.62, 1.6, 0.45], [0.08, 1.2, 0.3], [0.7, 1.9, 0.6]] as const) {
+      // (≈ 1 m over the water and 2–2.6 m across: at the first sight's 45 m they break the top line visibly)
+      for (const [w, s0, h] of [[-0.62, 2.2, 0.85], [0.1, 2.0, 0.7], [0.72, 2.6, 1.05]] as const) {
         // (ON the crest, upstream of the lip — never in the curtain's footprint: rocks that break a fall's line sit on
         // its lip or at its sides, never standing through the sheet)
-        const back = s0 / 2 + 0.2;
+        // (centred on the crest: the front edge 0.8 m past the lip line — the curtain's footprint starts 0.9 m past it;
+        // 1.2–1.5 m upstream they hid behind the sheet's crest from every low camera)
+        const back = s0 / 2 - 0.8;
         const cx = fv.lip.x + fv.across.x * fv.hw * w - ux * back;
         const cz = fv.lip.z + fv.across.z * fv.hw * w - uz * back;
         const r = b.terrainRange(rectXZ(cx - s0 / 2, cz - s0 / 2, cx + s0 / 2, cz + s0 / 2));
-        b.solid(box3(cx - s0 / 2, r.min - 0.6, cz - s0 / 2, cx + s0 / 2, fv.lip.y + h, cz + s0 / 2), 'rock', { tag: 'fall-rim', shape: 'cylinder' });
+        // (tagged 'outcrop': World Art draws a round rock as natural rock only for 'rock' / 'outcrop' — 'fall-rim' was not drawn)
+        b.solid(box3(cx - s0 / 2, r.min - 0.6, cz - s0 / 2, cx + s0 / 2, fv.lip.y + h, cz + s0 / 2), 'rock', { tag: 'outcrop', shape: 'cylinder' });
       }
     }
   }
