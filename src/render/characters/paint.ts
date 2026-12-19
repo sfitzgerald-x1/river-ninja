@@ -2,6 +2,7 @@ import * as T from 'three';
 import { smoothstep } from '../../core/math';
 import { inkUniforms, inkWash } from '../ink';
 import { joints as sockets } from './model';
+import { templeWash, plume } from './shogun';
 
 // A seeded dry brush: broken parallel bristles over a mottled wash. Generated once for
 // the entire cast, including the scarves. Coordinates follow each piece's sweep.
@@ -185,6 +186,9 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       uniform mat4 sockets[${joints.length}];
       varying vec3 rest;
       uniform float charge, tension, fury, lineWeight;
+      #ifdef TEMPLE
+        uniform vec3 omen;
+      #endif
       #ifdef HEARTH
         uniform vec4 hearth;
         varying float warmth;
@@ -211,6 +215,14 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           // A fine stroke is swallowed by the compositor's edge pass. Widen
           // just the serving near the nock at full tension, not the limb tips.
           vec3 point=position;
+          #ifdef TEMPLE
+            if(swatch.y==${plume}.) {
+              float t=uv.y, beat=omen.x*(3.2+omen.z*2.)-t*7.+position.y*9.;
+              point.x+=t*(.136*sin(beat)+sign(position.x)*omen.z*.5);
+              point.y+=t*(.2*cos(beat)+.41*omen.z);
+              point.z-=t*omen.z*.52;
+            }
+          #endif
           if(swatch.y==25. || swatch.y==37. || swatch.y==38.) {
             float loose=smoothstep(.29,1.,uv.y);
             point.z+=loose*.049*sin(7.*position.x+2.7*updraft.y+position.z*5.);
@@ -293,6 +305,9 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       inkWash +
       `
       uniform float tension, fury;
+      #ifdef TEMPLE
+        uniform vec3 omen;
+      #endif
       varying vec3 rest;
       varying vec3 dye,n;
       #ifdef PELT
@@ -331,6 +346,9 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
         #else
           float k=floor(dye.y+.5);
           vec3 N=normalize(n);
+          #ifdef TEMPLE
+            ${templeWash}
+          #endif
           // Bronze gets a broad dark reflection band with a small copper
           // glint, not the linework used for woven fabrics.
           if(k==11. || k==24.) {

@@ -108,7 +108,7 @@ export const titles = [
   'Bandit',
   'River Ninja',
 ];
-export const studyHeight = [2.6, 1.8, 1.85, 2, 1.75, 1.7];
+export const studyHeight = [2.6, 1.8, 1.85, 2.5, 1.75, 1.7];
 export function ascent(v: CharacterView, n: number, t: number, turn: boolean, flip: number) {
   const role = roles[n];
   if (role === 'bandit') v.ninjaClass = role;

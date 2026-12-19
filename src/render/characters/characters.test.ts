@@ -532,6 +532,62 @@ describe('3D character renderer', () => {
       }
     },
   );
+  it('batches the temple regalia without changing the steel, swipe or boot vertices', () => {
+    const base = model('shogun', 'shogun'),
+      regalia = model('shogun', 'shogun', true);
+    const samples = (g: T.BufferGeometry) => {
+      const { position: p, swatch: s } = g.attributes;
+      const points: number[] = [];
+      for (let i = 0; i < p.count; i++) {
+        const joint = joints[s.getX(i)];
+        if (joint === 'sword' || joint === 'offhand' || joint === 'bootR' || joint === 'bootL')
+          points.push(s.getX(i), p.getX(i), p.getY(i), p.getZ(i));
+      }
+      return points;
+    };
+    expect(samples(regalia)).toEqual(samples(base));
+    expect(regalia.index!.count / 3).toBeLessThan(20000);
+    expect(regalia.groups).toHaveLength(0);
+    expect(regalia.attributes.normal.array.every(Number.isFinite)).toBe(true);
+    base.dispose();
+    regalia.dispose();
+  });
+  it('isolates the temple mask, aura and cloth from the valley boss through vanish and actor reuse', async () => {
+    const renderer = new InkCharacterRenderer(),
+      scene = new T.Scene();
+    renderer.init(scene);
+    await renderer.ready;
+    const valley: CharacterView = { ...hero(), kind: 'shogun', height: BODY_SIZE.shogun.height };
+    const master: CharacterView = { ...valley, id: 2, boss: 'shogun', height: 2.5, stance: 'guard' };
+    const coat = (i: number) =>
+      scene.children.filter((o) => o.name === 'shogun')[i].children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+    renderer.sync([valley, master], FIXED_DT, 0);
+    const legacy = coat(0),
+      temple = coat(1);
+    expect(legacy.material.defines.TEMPLE).toBeUndefined();
+    expect(legacy.geometry).not.toBe(temple.geometry);
+    const { omen, charge, presence } = temple.material.uniforms;
+    expect(omen.value.y).toBeGreaterThan(0);
+    master.anim = 'levitate';
+    master.telegraph = 'fire';
+    master.charge = 1;
+    renderer.sync([valley, master], FIXED_DT, 1);
+    expect(charge.value).toBe(1);
+    master.anim = 'shadowStep';
+    master.telegraph = undefined;
+    master.presence = 0.4;
+    renderer.sync([valley, master], FIXED_DT, 2);
+    expect(presence.value).toBe(0.4);
+    expect(charge.value).toBe(0);
+    expect(legacy.material.uniforms.presence.value).toBe(1);
+    master.presence = 0;
+    renderer.sync([valley, master], FIXED_DT, 3);
+    expect(temple.parent!.visible).toBe(false);
+    renderer.sync([valley, { ...valley, id: master.id }], FIXED_DT, 4);
+    expect(coat(1).geometry).toBe(legacy.geometry);
+    expect(coat(1).material.uniforms.omen).toBeUndefined();
+    renderer.dispose();
+  });
   it.each(['player', 'blade', 'archer', 'phantom', 'heavy', 'shogun'] as const)(
     'keeps one level, tapered eye cut on the head of the %s',
     (role) => {
