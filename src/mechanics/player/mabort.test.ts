@@ -162,3 +162,21 @@ describe('M-ABORT: the landing taken mid-mantle (as on main)', () => {
     expect(after).toBeLessThanOrEqual(start!.y + 0.05);
   });
 });
+
+describe('v5.3: M-ABORT with the Phase step (the reviewer\u2019s two counterexamples)', () => {
+  it('the swinging shutter, F + Space on the first free-air tick: back to the hang, no 8.2 m top (was 8.227 m)', () => {
+    const a = play({ shutter: true, phase: true });
+    expect(a.top).toBe(false);
+    expect(Math.max(...a.trace.filter((q) => q[0] > 121).map((q) => q[3]))).toBeLessThan(8.2 - 1.2);
+  });
+  it('the slash at t 127 / 50°, F + Space on the first free-air tick: no 7.5 m top (was 7.637 m)', () => {
+    const a = play({ h: 7.5, hit: 127, yaw: (50 * Math.PI) / 180, phase: true });
+    expect(a.top).toBe(false);
+    expect(a.peak).toBeLessThan(7.5 - 0.5);
+  });
+  it('the hit sweep with the step: 0 of 171 top 7.5 m (v5.2: 93, 36 of them with an applied step)', { timeout: 300_000 }, () => {
+    let tops = 0;
+    for (let t = 119; t <= 127; t++) for (let deg = 0; deg <= 90; deg += 5) if (play({ h: 7.5, hit: t, yaw: (deg * Math.PI) / 180, phase: true }).top) tops++;
+    expect(tops).toBe(0);
+  });
+});

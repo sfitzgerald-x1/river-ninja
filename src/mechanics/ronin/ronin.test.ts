@@ -14,7 +14,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { AMBUSH, MOVE, RONIN } from '../shared/tuning';
 import { aimedAt } from './bots';
-import { H, R, RONIN_AI, type HollowRonin } from './ronin';
+import { H, R, RONIN_AI, RONIN_HP, type HollowRonin } from './ronin';
 import { at, engage, graveyard, GROUP, RONIN_ID, roninSpawns, setup, setupReal, solid, type World } from './testkit';
 
 const MEASURE = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.MEASURE === '1';
@@ -51,7 +51,7 @@ describe('POISED: any hit that would land → an evade (EVADED), to a valid poin
     const res = hitRonin(w, r, { damage: 10 });
     expect(res.applied).toBe(false);
     expect((res as { evaded?: boolean }).evaded).toBe(true);
-    expect(r.hp()).toBe(RONIN.hp);
+    expect(r.hp()).toBe(RONIN_HP);
     const tp = () => w.events('teleport', (p) => p.actorId === RONIN_ID);
     expect(tp().map((e) => e.p.phase)).toEqual(['vanish']);
     let n = 0;
@@ -258,7 +258,7 @@ describe('STEP-STRIKE / IAI DASH / FEINT: tells, standing-hit controls, the real
         return emptyInput();
       });
       const landed = w.events('hit', (p) => p.attackerId === w.player.id && p.targetId === RONIN_ID).length > 0;
-      if (landed && r.hp() < RONIN.hp) okDelays.push(delay);
+      if (landed && r.hp() < RONIN_HP) okDelays.push(delay);
     }
     console.log(`[ronin] swipe after dodging the step-strike lands when started ${okDelays.join(', ')} frames after the cut`);
     expect(okDelays.filter((d) => d <= 30).length).toBeGreaterThanOrEqual(3);

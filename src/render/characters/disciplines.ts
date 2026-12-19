@@ -210,7 +210,12 @@ export class Disciplines {
     roll = 0,
     weight = 1,
   ) {
-    const direction = this.dir.set(x, y, z).normalize();
+    this.dir.set(x, y, z);
+    this.holdDirection(hand, prop, scale, roll, weight);
+  }
+
+  private holdDirection(hand: T.Object3D, prop: T.Object3D, scale: number, roll: number, weight: number) {
+    const direction = this.dir.normalize();
     this.point.setFromMatrixPosition(hand.matrixWorld).addScaledVector(direction, gripOffset * scale);
     this.rotation.setFromUnitVectors(axis, direction).multiply(this.twist.setFromAxisAngle(axis, roll));
     if (weight < 1) {
@@ -320,6 +325,24 @@ export class Disciplines {
   private released = false;
   private landed = false;
   private previousTime = 0;
+  finishCut(v: CharacterView, rig: Rig, contacts: Contacts) {
+    // Low draw, one long rising brushstroke, then a short held return.
+    // The centre crossing at 234 ms is after even the longest 120 ms lunge.
+    const p = v.animProgress;
+    const s = smoothstep(0.2, 0.58, p);
+    const relax = smoothstep(0.62, 1, p);
+    const theta = (s - 0.5) * 3.72 - relax * 0.69;
+    const x = Math.sin(theta),
+      z = Math.cos(theta);
+    const { handR, handL, sword } = rig.parts;
+    const low = rig.lowCut ? Math.sin(Math.PI * s) : 0;
+    this.point.set(-0.04 + 0.5 * x, 0.71 + 0.75 * s - relax * 0.61 - low * 0.49, 0.29 + 0.72 * z);
+    contacts.solve(handR, this.point, false, this.pole.set(-1, -0.42, -0.5));
+    this.dir.set(x, 0.81 * s - 0.38 - 0.72 * relax - low * 0.61, z);
+    this.holdDirection(handR, sword, 1, -1.35, 1);
+    this.point.set(0.25 + 0.46 * Math.sin(Math.PI * s), 1.18 - 0.34 * s, 0.28 - 0.59 * s + relax * 0.54);
+    contacts.solve(handL, this.point, false, this.pole.set(1, -0.45, -0.4));
+  }
   pose(v: CharacterView, rig: Rig, contacts: Contacts, k: number, twoHanded = false) {
     if (stroke(v.anim)) return this.technique(v, rig, contacts);
     const { handR, handL, sword, offhand, footL, footR } = rig.parts;

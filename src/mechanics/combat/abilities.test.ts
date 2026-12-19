@@ -140,13 +140,15 @@ describe('V3 FIRE (R)', () => {
   it(`${ABILITY.fire.charges} charges, ${ABILITY.fire.cooldown} s between casts, one back every ${ABILITY.fire.recharge} s`, () => {
     const w = arena();
     const casts = () => ev(w, 'throw').length;
+    // (A9: a tap's charge is spent at its release — `startup` after the press — and the cooldown runs from there)
+    const gap = stepAt(ABILITY.fire.startup + ABILITY.fire.cooldown);
     press(w, R);
-    press(w, R); // within the cooldown: refused
-    w.step(emptyInput(), stepAt(ABILITY.fire.cooldown));
+    press(w, R); // within the cast and its cooldown: refused
+    w.step(emptyInput(), gap);
     press(w, R);
-    w.step(emptyInput(), stepAt(ABILITY.fire.cooldown));
+    w.step(emptyInput(), gap);
     press(w, R);
-    w.step(emptyInput(), stepAt(ABILITY.fire.cooldown));
+    w.step(emptyInput(), gap);
     press(w, R); // out of charges
     w.step(emptyInput(), 20);
     expect(casts()).toBe(3);
@@ -183,7 +185,7 @@ describe('V3 PHASE (F)', () => {
     expect(views(w)[2].charges).toBe(1);
     expect(ev(w, 'abilityUsed')).toHaveLength(0);
   });
-  it("(Player hook + motor v4.x) 'applied': the half charge, the teleport vanish / appear with `to` = where the body is, in the SAME step; two steps, then a refusal; full again after the recharge", () => {
+  it("(Player hook + motor v4.x) 'applied': the step is FREE (A9) — the teleport vanish / appear with `to` = where the body is, in the SAME step; the charge untouched; a press inside the stepLockout sends nothing; the next one after it steps again", () => {
     if (!hooked()) return;
     const w = arena();
     press(w, F, ['forward']);
@@ -191,12 +193,12 @@ describe('V3 PHASE (F)', () => {
     expect(tp.map((e) => e.phase)).toEqual(['vanish', 'appear']);
     const to = tp[1].to as Vec3;
     expect(Math.hypot(to.x - w.p.pos.x, to.y - w.p.pos.y, to.z - w.p.pos.z)).toBeLessThan(1e-6);
-    expect(views(w)[2].charges).toBeCloseTo(0.5, 6);
-    w.step(emptyInput(), 20);
+    expect(views(w)[2].charges).toBe(1);
+    press(w, F, ['forward']); // inside the lockout: nothing sent
+    expect(w.directives.at(-1)!.phaseStep).toBeUndefined();
+    w.step(emptyInput(), stepAt(ABILITY.phase.stepLockout));
     press(w, F, ['forward']);
-    press(w, F, ['forward']); // nothing left
     expect(ev(w, 'abilityUsed').filter((e) => e.id === 'phase')).toHaveLength(2);
-    w.step(emptyInput(), stepAt(ABILITY.phase.recharge) + 2);
     expect(views(w)[2].charges).toBe(1);
   });
   it("(Player hook + motor v4.x) a wall 1 m ahead: 'blocked' — nothing is spent or published", () => {

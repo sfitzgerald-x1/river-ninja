@@ -85,10 +85,15 @@ export function drawCues(c: Ctx, w: number, h: number, q: CueQueue, v: HudView) 
   const narrowBoss = v.boss && w / scale < 1040;
   const y = h - lift * scale - (narrowBoss ? 46 : 0);
   // The opportunity stays actionable even after the matching lesson retires.
-  if (v.prompt) {
-    const verb = v.prompt.replace(/^\[?(?:(?:Left\s+)?Click|E|F(?:\s*\/\s*Click)?)\b\]?\s*[—:\-]?\s*/i, '');
+  // Finish is combat's own cue alone: a prompt string that says Finish, or an enemy's finishable flag, never shows it.
+  const finish = !!v.affordances?.includes('finish');
+  const verb = v.prompt?.replace(/^\[?(?:(?:Left\s+)?Click|E|F(?:\s*\/\s*Click)?)\b\]?\s*[—:\-]?\s*/i, '');
+  if (v.prompt && verb !== undefined && !/^finish\b/i.test(verb)) {
     const action: Label = /shrine|bell/i.test(verb) ? labels.shrine : [labels.assassinate[0], verb];
     caption(c, action, w / 2, y, scale * 0.91, 1);
+  } else if (finish) {
+    // Combat's own prompt (its 'finish' cue, never the enemy's view flag): shown every time, like Assassinate.
+    caption(c, labels.finish, w / 2, y, scale * 0.91, 1);
   } else if (q.current) caption(c, lesson(q.current, v), w / 2, y, scale, q.alpha);
   mouseHint(c, w, narrowBoss ? h - 89 : h, scale, q);
 }
@@ -111,8 +116,8 @@ const touchMovement: Label[] = [
   ['Jump', 'Tap again in the air to double jump'], ['Jump', 'Leap at a wall or tree to climb'],
   ['Stick', 'Climb or swim · jump to leap away'], ['Jump', 'Kick off a wall or pull up from a ledge'],
   ['Dodge', 'Roll or dash'], ['Sneak', 'Toggle sneak · slide while running'],
-  ['Tap seal', 'Berserk · invincible for 5 s'], ['Tap seal', 'Fire · blast foes back · 3 charges'],
-  ['Tap seal', 'Phase · move to hop (½) · still to hide (1)'],
+  ['Tap seal', 'Berserk · invincible for 5 s'], ['Tap seal', 'Dragon’s Breath · blast foes back'],
+  ['Tap seal', 'Phase · move: phase jump · still: vanish'],
 ];
 const touchCombat: Label[] = [
   ['Drag right side', 'Look around and aim'], ['Tap right side', 'Strike · time it to cut an arrow'],

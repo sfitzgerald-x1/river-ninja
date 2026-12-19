@@ -2,7 +2,7 @@
 // timed window with half the push (DEPTH.sprintChain / sprintKnockback); a slide cut that connects links the same way
 // (DEPTH.slideChain); the first sword hit on a knocked-down enemy deals × DEPTH.downedBonus, once per knockdown.
 // On the real player + motor against REAL blades (main's enemies: knockdown + push receivers).
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Action, EnemySpawn } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -13,7 +13,16 @@ import { createPlayer } from '../player';
 import type { PlayerOptions } from '../shared/player';
 import { COMBAT, KNOCKDOWN } from '../shared/tuning';
 import { DEPTH } from './depth';
-import { SLIDE_HIT, SPRINT_HIT } from './playerCombat';
+import { FINISHER, SLIDE_HIT, SPRINT_HIT } from './playerCombat';
+
+// (A10: with the finisher ON, the button on a blade the slide cut knocked down — within reach — EXECUTES it out of the
+// cut's recovery (REWARD.finisher.cancelsRecovery) instead of linking light two; these tests pin the opener link itself)
+beforeAll(() => {
+  FINISHER.on = false;
+});
+afterAll(() => {
+  FINISHER.on = true;
+});
 import { makeArena, stepAt, useDepth } from './testing';
 
 const real = (o: PlayerOptions) => createPlayer(o);
