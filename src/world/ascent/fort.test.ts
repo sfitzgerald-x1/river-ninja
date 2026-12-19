@@ -71,5 +71,11 @@ describe("the King's ruined fort", () => {
     const z2 = off.checkpoints.find((c) => c.name === 'Fort shrine')!.activateZones![0];
     for (const v of [z2.min, z2.max]) v.z -= 30;
     expect(shr(off)).toMatch(/activation zone 0 holds no point of the main line/);
+    // 9dbd90d's breach zone (its mouth only, x −6 … 2, z −123.2 … −114.8): the King sees a walker before he reaches it
+    const old = structuredClone(base);
+    const z3 = old.checkpoints.find((c) => c.name === 'Fort shrine')!.activateZones![1];
+    Object.assign(z3.min, { x: -6, z: -123.2 });
+    Object.assign(z3.max, { x: 2, z: -114.8 });
+    expect(shr(old)).toMatch(/activation zone 1: \d+ walkable cells within 4 m of the ground the dormant boss sees lie outside it/);
   });
 });
