@@ -196,3 +196,86 @@ describe('the stall fallback: live fire and the retry loop (the reviewer of 0566
     expect(immune).toBe(0);
   });
 });
+
+// The re-read of 24c5b122: (1) a rise onto a SOLID's top uses his body's own step-up limit (the motor's MOVE.stepHeight,
+// as he passes it to moveAndCollide) plus only a numerical tolerance — the planner accepts exactly the risers his body
+// climbs, checked by walking him at each; (2) an excluded leg is refused on every edge, the start's first move included.
+describe('the planner and his feet agree (the re-read of 24c5b122)', () => {
+  it('a ladder of risers 0.38 … 0.60 m: the planner accepts exactly those his body climbs, walked', async () => {
+    const { GroundPlanner: GP } = await import('./groundPath');
+    const { PhysicsWorld } = await import('../../core/physics');
+    const { KING_H, KING_R } = await import('./king');
+    const { MOVE } = await import('../shared/tuning');
+    const rows: string[] = [];
+    for (const h of [0.38, 0.4, 0.41, 0.43, 0.45, 0.6]) {
+      const lv = flatLevel([solid(box3(-39, 0, 6.7, 39, h, 18.5), 'wood')]);
+      const phys = new PhysicsWorld(lv);
+      const p = new GP(phys, KING_R, KING_H, BANDIT_KING.walkMaxDrop, BANDIT_KING.pursuit.wadeDepth);
+      const route = p.path(at(0, 0.001, 0), at(0, h + 0.001, 14), 0.12);
+      const planned = Array.isArray(route);
+      // his body walked straight at it, as he moves: moveAndCollide with his radius, height and the motor's step
+      const body = { pos: at(0, 0.001, 0), vel: at(0, 0, 0), radius: KING_R, height: KING_H };
+      let grounded = true;
+      let top = body.pos.y;
+      for (let i = 0; i < 180; i++) {
+        body.vel.x = 0;
+        body.vel.z = 9;
+        body.vel.y = grounded ? -0.4 : body.vel.y - 30 / 60;
+        const c = phys.moveAndCollide(body, 1 / 60, { wasGrounded: grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
+        grounded = c.grounded;
+        top = Math.max(top, body.pos.y);
+      }
+      const climbed = top > h - 0.05;
+      rows.push(`${h.toFixed(2)} m: planner ${planned ? 'route' : 'no route'}, body ${climbed ? 'climbs' : 'stopped'}`);
+      expect(planned, `${h} m`).toBe(climbed);
+    }
+    console.log(`[review37] risers: ${rows.join('; ')}`);
+  });
+
+  it("the reviewer's deck lowered to 0.45 m (beside the bench court's north exit, the real planner): no retry loop — he reaches fight range", () => {
+    const w = setupReal([{ ...kingSpawn(), pos: at(0, 0, 1), yaw: 0 }], at(0, 0, 57), ascentCampLevel({ extraSolids: [{ ...solid(box3(-28, 0, 20.8, 14, 0.45, 28), 'wood'), id: 42998 }] }), 0, opts);
+    const k = w.king();
+    w.step();
+    k.notice(w.ctx(), w.player.pos, 'hit');
+    const turns: number[] = [];
+    let was = false;
+    let reach = -1;
+    for (let i = 0; i < 30 * 60 && reach < 0; i++) {
+      w.player.health.hp = w.player.health.max;
+      w.step();
+      const s = !!(k as unknown as { stallTurn?: boolean }).stallTurn;
+      if (s && !was) turns.push((i + 1) * FIXED_DT);
+      was = s;
+      if (Math.hypot(k.pos.x - w.player.pos.x, k.pos.z - w.player.pos.z) <= KING_AI.flurryStart + 0.5) reach = (i + 1) * FIXED_DT;
+    }
+    console.log(`[review37] the 0.45 m deck: stall turns at ${turns.map((t) => t.toFixed(2)).join(', ') || 'none'}; in fight range after ${reach.toFixed(2)} s`);
+    expect(reach).toBeGreaterThan(0);
+  });
+
+  it("an excluded leg is refused as the search's FIRST move (the reviewer's corridor, started on the excluded edge's near cell)", async () => {
+    const { GroundPlanner: GP, PENDING } = await import('./groundPath');
+    const { PhysicsWorld } = await import('../../core/physics');
+    const { KING_H, KING_R } = await import('./king');
+    const u = flatLevel([solid(box3(-65, 0, -65, -1.02, 6, 65), 'stone'), solid(box3(1.02, 0, -65, 65, 6, 65), 'stone')]);
+    const p = new GP(new PhysicsWorld(u), KING_R, KING_H, BANDIT_KING.walkMaxDrop, BANDIT_KING.pursuit.wadeDepth);
+    const a = at(0, 0, -3);
+    const b = at(0, 0, -1.5);
+    const g = at(0, 0, 9);
+    expect(Array.isArray(p.path(a, g, 0.25))).toBe(true);
+    expect(p.excludeLeg(a, b, 10)).toBe(true);
+    const solve = (from: typeof a, t: number, avoid: boolean) => {
+      let r = p.path(from, g, 0.25, t, avoid);
+      for (let n = 1; r === PENDING && n < 330; n++) r = p.path(from, g, 0.25, t + n * 0.001, avoid);
+      return r;
+    };
+    const inner = solve(at(0, 0, -6), 1, true);
+    const first = solve(a, 2, true);
+    const reach = solve(at(0, 0, -6), 3, false);
+    const expired = solve(at(0, 0, -6), 10.01, true);
+    console.log(`[review37] first-leg exclusion: from farther back ${Array.isArray(inner) ? 'route' : 'none'}; from the near cell ${Array.isArray(first) ? `route (first move ${JSON.stringify(first[0])})` : 'none'}; a reach check ${Array.isArray(reach) ? 'route' : 'none'}; expired ${Array.isArray(expired) ? 'route' : 'none'}`);
+    expect(Array.isArray(inner)).toBe(false);
+    expect(Array.isArray(first)).toBe(false);
+    expect(Array.isArray(reach)).toBe(true);
+    expect(Array.isArray(expired)).toBe(true);
+  });
+});

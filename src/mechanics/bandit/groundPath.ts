@@ -119,6 +119,8 @@ const stores = new WeakMap<PhysicsWorld, Map<string, Store>>();
 /** The shared per-step sampling budget of a PhysicsWorld: [time of the step, units spent]. */
 const budgets = new WeakMap<PhysicsWorld, { t: number; spent: number }>();
 const key = (i: number, j: number) => i * 1_000_003 + j;
+/** m: the numerical tolerance on his step-up limit (MOVE.stepHeight) when the planner judges a riser onto a solid. */
+const STEP_TOL = 0.005;
 /** Neighbour directions (di, dj) and the opposite of each. */
 const DIRS: [number, number][] = [
   [1, 0],
@@ -364,7 +366,7 @@ export class GroundPlanner {
     // a rise onto a SOLID's top is climbed step by step as his feet do it (each riser no taller than his step: a stair or
     // a rubble ramp climbs, a 0.75 m deck's edge is a wall to him — the reviewer's retry loop); a terrain slope rises up
     // to maxRise over a cell
-    if (dy > MOVE.stepHeight + 0.05 && (a.top || b.top) && !this.climbs(a, b)) return false;
+    if (dy > MOVE.stepHeight + STEP_TOL && (a.top || b.top) && !this.climbs(a, b)) return false;
     return dy <= GRID.maxRise && -dy <= this.maxDrop;
   }
   /** His feet climb from `a`'s floor to `b`'s along the straight line between them: every 0.25 m the floor within a
@@ -375,7 +377,9 @@ export class GroundPlanner {
     for (let s = 1; s <= n; s++) {
       const x = a.x + ((b.x - a.x) * s) / n;
       const z = a.z + ((b.z - a.z) * s) / n;
-      const g = this.phys.groundHeight(x, z, y + MOVE.stepHeight + 0.05);
+      // (his body's own step-up limit — the motor's MOVE.stepHeight, as he passes it to moveAndCollide — plus only a
+      // numerical tolerance)
+      const g = this.phys.groundHeight(x, z, y + MOVE.stepHeight + STEP_TOL);
       if (!Number.isFinite(g.y)) return false;
       y = Math.max(g.y, this.phys.terrainHeight(x, z));
     }
@@ -394,7 +398,6 @@ export class GroundPlanner {
     return n < 0 || (this.store.eKnown[n] & (1 << d)) !== 0;
   }
   private passable(a: Cell, b: Cell, ai: number | null, aj: number, d: number): boolean {
-    if (ai !== null && this.isExcluded(ai, aj, d)) return false;
     const S = this.store;
     const na = ai === null ? -1 : S.index(ai, aj);
     if (na >= 0 && S.eKnown[na] & (1 << d)) return (S.eOk[na] & (1 << d)) !== 0;
@@ -584,6 +587,8 @@ export class GroundPlanner {
           if (!nc) return suspend(k, f);
           if (!this.step(here, nc)) continue;
           const d = dirOf(di, dj);
+          // an excluded leg is refused on EVERY edge, the start's first move included (apart from the geometry cache)
+          if (this.isExcluded(i, j, d)) continue;
           if (!this.edgeKnown(k === start ? null : i, j, d) && !this.spend(GRID.edgeWork)) return suspend(k, f);
           if (!this.passable(here, nc, k === start ? null : i, j, d)) continue;
           // a diagonal needs both orthogonal neighbours (no corner cutting past a post)
