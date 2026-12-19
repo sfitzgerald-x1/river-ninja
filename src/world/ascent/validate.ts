@@ -10,7 +10,10 @@ import { PhysicsWorld } from '../../core/physics';
 import { validateLevel, type ValidateOptions } from '../validate';
 import { arenasOf, classOfSpawn, FORT_BENCH, FORT_COVER, FORT_OPENINGS, FORT_ROUTES, KING_REACH, OPEN_FORTS, type ArenaInfo, type FortWithLeaves } from './arenas';
 import { ascentShrineApproaches, GROVES, RELIEF_OF, wetRock } from './build';
-import { ASCENT, legAt, LEGS, PATH_BASE, PATH_FIXED, SPAWN_GATE, stop } from './layout';
+import { ASCENT, legAt, LEGS, PATH_BASE, PATH_FIXED, SPAWN_GATE, stop, type AscentLayout } from './layout';
+
+/** THE LAYOUT BEING VALIDATED (step S): set by `validateAscent` for one call (synchronous, never nested). */
+let VL: AscentLayout = ASCENT;
 import { inCorridor } from './relief';
 import { legBudgetProblems, reliefFeatures, sheerFaces } from '../relief';
 import { LINE_TOP_MARGIN, lipReach } from '../airReach';
@@ -633,7 +636,7 @@ export function waterZoneProblems(level: Level, phys: PhysicsWorld): string[] {
   for (const p of level.paths ?? []) for (const q of p.points) pts.push({ x: q.x, z: q.z, what: `path '${p.id}'` });
   for (const s of level.solids) if (s.tag === 'bridge' || s.tag === 'stepping-stone' || s.tag === 'ford-paving') pts.push({ x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2, what: `crossing ${s.tag} ${s.id}` });
   for (const c of level.checkpoints) pts.push({ x: c.pos.x, z: c.pos.z, what: `checkpoint ${c.id}` });
-  const P = ASCENT.pond;
+  const P = VL.pond;
   for (const r of level.rivers) {
     // a river's mouth: its end point nearest the pond's shore, when it lies within 2 m of the shore
     for (const e of [r.points[0], r.points[r.points.length - 1]]) {
@@ -642,7 +645,7 @@ export function waterZoneProblems(level: Level, phys: PhysicsWorld): string[] {
     }
   }
   const falls = withFalls(level).falls ?? [];
-  const S = ASCENT.stops.find((st) => st.kind === 'spawn');
+  const S = VL.stops.find((st) => st.kind === 'spawn');
   for (const z of deep) {
     const at = `deepWater zone ${z.id} '${z.tag ?? ''}'`;
     // (a)
@@ -757,7 +760,7 @@ export function boundaryZoneProblems(level: Level, phys: PhysicsWorld): string[]
 /** A river reaches the pond AT its shore: no point of any other water record lies inside the pond's outline by more than
  *  0.5 m (the user's seam: the last reach drawn as a sheet across the pond). */
 export function pondMouthProblems(level: Level): string[] {
-  const P = ASCENT.pond;
+  const P = VL.pond;
   const inside = (x: number, z: number) => (1 - Math.hypot((x - P.centre[0]) / P.rx, (z - P.centre[1]) / P.rz)) * Math.min(P.rx, P.rz);
   const out: string[] = [];
   level.rivers.forEach((r, i) => {
@@ -938,7 +941,7 @@ export function legProblems(level: Level): { problems: string[]; table: Record<s
   let bad = 0;
   // (the slope forest is planted by the terrain coder's leg rule — the legs end at each boss arena's north edge — so it
   // is checked by that rule)
-  const legEnds = ASCENT.stops.filter((q) => q.boss && q.pad).map((q) => q.pad!.z1).sort((p, q) => p - q);
+  const legEnds = VL.stops.filter((q) => q.boss && q.pad).map((q) => q.pad!.z1).sort((p, q) => p - q);
   const legByZ = (z: number) => LEGS[Math.min(LEGS.length - 1, legEnds.filter((e) => z > e).length)];
   for (const d of level.decor) {
     if (!TREES.has(d.kind)) continue;
@@ -1029,7 +1032,7 @@ function spawnProblems(level: Level, phys: PhysicsWorld): string[] {
   for (const d of level.decor) if (d.kind === 'campfire' && d.tag !== 'brazier' && phys.waterAt(d.pos.x, d.pos.z)) out.push(`decor ${d.id} (campfire) at (${d.pos.x.toFixed(1)}, ${d.pos.z.toFixed(1)}): a fire on water`);
   // no hazard zone on or within 3 m of the main path
   const hz = level.zones.filter((z) => z.kind === 'deepWater' || z.kind === 'killVolume');
-  for (const path of ASCENT.paths)
+  for (const path of VL.paths)
     for (let k = 1; k < path.points.length; k++) {
       const [ax, ay, az] = path.points[k - 1];
       const [bx, by, bz] = path.points[k];
@@ -1069,7 +1072,7 @@ export function ascentClosure(level: Level): { problems: string[]; table: { aren
     if (!f || A.roofed || !f.seal?.length) continue;
     const seal = f.seal[f.seal.length - 1];
     const at = `arena ${A.stop}`;
-    const pad = stop(A.stop).pad!;
+    const pad = stop(A.stop, VL).pad!;
     const probes = beyondSeal(seal);
     const xs = [pad.x0, pad.x1, seal.min.x, seal.max.x, ...probes.map((p) => p.x)];
     const zs = [pad.z0, pad.z1, seal.min.z, seal.max.z, ...probes.map((p) => p.z)];
@@ -1199,7 +1202,7 @@ export function ascentOrder(level: Level): { problems: string[]; stages: OrderSt
   if (hit) return hit;
   const sealed = level.forts.filter((f) => f.seal?.length);
   const seals = sealed.flatMap((f) => f.seal!);
-  const B = ASCENT.bounds;
+  const B = VL.bounds;
   const dom = { x0: B.x0, z0: B.z0, x1: B.x1, z1: B.z1 };
   const problems: string[] = [];
   const stages: OrderStage[] = [];
@@ -1468,14 +1471,24 @@ export function roofProblems(level: Level): string[] {
 
 /** `order: false` skips the whole-map order check (seconds per level: the mutation tests of other rules skip it; its own
  *  always-on test and the clean-validation test run it). */
-export function validateAscent(level: Level, options: ValidateOptions & { order?: boolean } = {}): string[] {
-  const { order = true, ...opts } = options;
+export function validateAscent(level: Level, options: ValidateOptions & { order?: boolean; layout?: AscentLayout } = {}): string[] {
+  const prev = VL;
+  VL = options.layout ?? ASCENT;
+  try {
+    return validateOn(level, options);
+  } finally {
+    VL = prev;
+  }
+}
+function validateOn(level: Level, options: ValidateOptions & { order?: boolean; layout?: AscentLayout }): string[] {
+  const { order = true, layout: _layout, ...opts } = options;
+  void _layout;
   // (squadMin 1: a lone scout is his own encounter — one group per encounter, so alerting him wakes no ambush)
   const out = validateLevel(level, { squadMin: 1, minCourtyard: 24, enclosure: false, gateRules: false, trunks: 'plain', ...opts });
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain()), ascentShrineApproaches(level), SHRINE_PENDING_FORTS, OPEN_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level), ...sectionQuietProblems(level, phys), ...coplanarProblems(level), ...teachingHeavyProblems(level, phys), ...wetRockProblems(level, phys), ...curtainThrough(level, phys), ...fortProblems(level, phys), ...legBudgetProblems(level));
+  out.push(...lineProblems(level, phys, VL), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain(VL)), ascentShrineApproaches(level), SHRINE_PENDING_FORTS, OPEN_FORTS), ...gateLeafProblems(level, phys), ...roofProblems(level), ...sectionQuietProblems(level, phys), ...coplanarProblems(level), ...teachingHeavyProblems(level, phys), ...wetRockProblems(level, phys), ...curtainThrough(level, phys), ...fortProblems(level, phys), ...legBudgetProblems(level));
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;
@@ -1527,7 +1540,7 @@ export function grovePathProblems(level: Level): string[] {
 export function floodWalk(level: Level, extra: Box3[], start: { x: number; z: number }): (x: number, z: number) => boolean {
   const phys = new PhysicsWorld({ ...level, solids: [...level.solids, ...extra.map((b, i) => ({ id: 90000 + i, box: b, material: 'wood' as const }))] });
   const hazards = level.zones.filter((z) => z.kind === 'deepWater' || z.kind === 'killVolume');
-  const B = ASCENT.bounds;
+  const B = VL.bounds;
   const W = B.x1 - B.x0 + 1;
   const key = (x: number, z: number) => (z - B.z0) * W + (x - B.x0);
   const seen = new Map<number, number>(); // key → support y
@@ -1571,7 +1584,7 @@ export function ascentSealProblems(level: Level): string[] {
   const out: string[] = [];
   const next: Record<number, string> = { 1: 'stairs', 2: 'gates', 3: 'gate' };
   const nextAt = (id: string): { x: number; z: number } => {
-    const s = stop(id);
+    const s = stop(id, VL);
     return { x: s.centre[0], z: s.centre[1] };
   };
   for (const f of level.forts) {

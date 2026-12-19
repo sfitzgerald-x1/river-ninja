@@ -14,7 +14,8 @@ import type { JourneyCtx, LegStructures } from '../journey/types';
 import { journeyOf, sealBoxes } from '../relief';
 import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD } from '../relief.draft';
 import { DOOR_H } from './arenaKit';
-import { buildAscent } from './build';
+import { ascentMainLine, buildAscent } from './build';
+import { chainArc } from '../shrines';
 import { ASCENT } from './layout';
 
 export const JOURNEY_NAME = 'The Journey (preview)';
@@ -70,6 +71,32 @@ export function buildJourney(seed = 1): Level {
       parts = { ctx, legs: [leg2, leg3] };
     },
   });
+  // THE CHECKPOINTS IN ROUTE ORDER (ids 1 … n): mine (south of the cut) by their arc along my main line, then the
+  // journey's in the order its legs added them (the Sakura and Fort shrines are placed last by the finished-level pass)
+  const main = ascentMainLine(ASCENT);
+  // (the journey's by their arc along its legs' walked lines, leg 2's then leg 3's)
+  const P = parts as { ctx: JourneyCtx; legs: LegStructures[] } | null;
+  const jroad = (P?.legs ?? []).flatMap((s) => s.checks.road);
+  const jarc = (x: number, z: number) => {
+    let best = Infinity;
+    let at = 0;
+    let s = 0;
+    for (let i = 1; i < jroad.length; i++) {
+      const a = jroad[i - 1];
+      const b = jroad[i];
+      const L = Math.hypot(b.x - a.x, b.z - a.z);
+      const t = L > 1e-9 ? Math.max(0, Math.min(1, ((x - a.x) * (b.x - a.x) + (z - a.z) * (b.z - a.z)) / (L * L))) : 0;
+      const d = Math.hypot(a.x + (b.x - a.x) * t - x, a.z + (b.z - a.z) * t - z);
+      if (d < best) (best = d), (at = s + L * t);
+      s += L;
+    }
+    return at;
+  };
+  const key = (c: Level['checkpoints'][number], i: number) => (c.pos.z < JOURNEY_CUT ? chainArc(main, c.pos.x, c.pos.z).s : 1e6 + (jroad.length > 1 ? jarc(c.pos.x, c.pos.z) : i));
+  level.checkpoints = level.checkpoints
+    .map((c, i) => ({ c, k: key(c, i) }))
+    .sort((a, b) => a.k - b.k)
+    .map(({ c }, i) => ({ ...c, id: i + 1 }));
   (level as Level & { preview?: boolean }).preview = true;
   if (parts) JOURNEY_PARTS.set(level, parts);
   return level;

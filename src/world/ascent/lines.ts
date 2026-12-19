@@ -14,7 +14,7 @@ import type { PhysicsWorld } from '../../core/physics';
 import type { LevelBuilder } from '../builder';
 import { vinedBlock } from '../structures';
 import { rectXZ, type RectXZ } from '../terrain';
-import { ASCENT, type AscentPath } from './layout';
+import { ASCENT, type AscentLayout, type AscentPath } from './layout';
 
 /** The motor's measured limits (m, on the flat at sprint unless noted) — see src/poc/world/reach.ts. */
 export const LINE_REACH = {
@@ -231,9 +231,9 @@ const segDist = (ax: number, az: number, bx: number, bz: number, px: number, pz:
 const boxXZDist = (bx: Box3, x: number, z: number) => Math.hypot(Math.max(bx.min.x - x, 0, x - bx.max.x), Math.max(bx.min.z - z, 0, z - bx.max.z));
 
 /** The walked-path distance (m) along the layout's paths between the path points nearest to a and b. */
-export function walkedDistance(a: { x: number; z: number }, bpt: { x: number; z: number }): number {
+export function walkedDistance(a: { x: number; z: number }, bpt: { x: number; z: number }, layout: AscentLayout = ASCENT): number {
   const chain: [number, number][] = [];
-  for (const p of ASCENT.paths as AscentPath[]) for (const q of p.points) if (!chain.length || chain[chain.length - 1][0] !== q[0] || chain[chain.length - 1][1] !== q[2]) chain.push([q[0], q[2]]);
+  for (const p of layout.paths as AscentPath[]) for (const q of p.points) if (!chain.length || chain[chain.length - 1][0] !== q[0] || chain[chain.length - 1][1] !== q[2]) chain.push([q[0], q[2]]);
   const along: number[] = [0];
   for (let i = 1; i < chain.length; i++) along.push(along[i - 1] + Math.hypot(chain[i][0] - chain[i - 1][0], chain[i][1] - chain[i - 1][1]));
   const proj = (p: { x: number; z: number }) => {
@@ -260,7 +260,7 @@ export function walkedDistance(a: { x: number; z: number }, bpt: { x: number; z:
  * entries one-way (they end inside their arena, everything before outside, with a ≥ 8 m drop), no line crosses a seal,
  * shortcuts beat the walk they skip, caches end at a pickup, every path squad has an opener or a flank.
  */
-export function lineProblems(level: Level, phys: PhysicsWorld): string[] {
+export function lineProblems(level: Level, phys: PhysicsWorld, layout: AscentLayout = ASCENT): string[] {
   const out: string[] = [];
   const routes = level.routes ?? [];
   const info = linesOf(level);
@@ -269,7 +269,7 @@ export function lineProblems(level: Level, phys: PhysicsWorld): string[] {
   const hazards = level.zones.filter((z) => z.kind === 'deepWater' || z.kind === 'killVolume');
   const markers = level.decor.filter((d) => (d.kind as string) === 'routeMarker');
   const pathPts: Vec3[] = [];
-  for (const p of ASCENT.paths)
+  for (const p of layout.paths)
     for (let k = 1; k < p.points.length; k++) {
       const [ax, ay, az] = p.points[k - 1];
       const [bx, by, bz] = p.points[k];
