@@ -1,7 +1,8 @@
 // Resume points (Checkpoint.shrine) and the resume pose. Owned by the captain. Pure (physics in, poses out).
 // Rules (Mechanics Lead):
-//   - REACHED: a living, grounded player within SHRINE_RADIUS m (horizontal) of a `shrine: true` checkpoint, outside any
-//     boss fight. Each shrine is reached once; the most recent one is the resume point.
+//   - REACHED: a living, grounded player within SHRINE_RADIUS m (horizontal) of a `shrine: true` checkpoint, or with his
+//     feet inside one of its `activateZones`, outside any boss fight. Each shrine is reached once; the most recent one
+//     is the resume point.
 //   - A death (after the death beat) or a page reload resumes at the last shrine reached — its pos, facing its `yaw` or
 //     toward the next main-path point — or at the run's spawn when none was reached.
 //   - The pose is validated like a hazard return (shared RETURN_POSE); a failed stored pose falls back to the shrine's own
@@ -145,6 +146,15 @@ export interface ReachProbe {
   grounded: boolean;
 }
 
+/** The feet inside any of the boxes (inclusive). */
+function inAnyZone(p: Vec3, zones: readonly Box3[] | undefined): boolean {
+  if (!zones) return false;
+  for (const b of zones) {
+    if (p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y && p.z >= b.min.z && p.z <= b.max.z) return true;
+  }
+  return false;
+}
+
 /** Tracks the shrines reached; `step` returns a shrine the moment it is first reached. */
 export class ShrineTracker {
   private readonly seen = new Set<number>();
@@ -169,7 +179,7 @@ export class ShrineTracker {
       if (this.seen.has(s.id)) continue;
       const dx = s.pos.x - p.pos.x;
       const dz = s.pos.z - p.pos.z;
-      if (dx * dx + dz * dz > SHRINE_RADIUS * SHRINE_RADIUS) continue;
+      if (dx * dx + dz * dz > SHRINE_RADIUS * SHRINE_RADIUS && !inAnyZone(p.pos, s.activateZones)) continue;
       this.seen.add(s.id);
       this.last = s.id;
       return s;
