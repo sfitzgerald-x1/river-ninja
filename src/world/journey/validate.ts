@@ -1,0 +1,492 @@
+// THE JOURNEY's rules for a leg's structures (`journeyProblems`), the lead's approved list (PLAN-leg2.md + rulings of
+// 2026-12-19): budgets; complete buildings; clear of the road and the water; bridges and stones; containment (roof ridges
+// are launch points); shrines (quiet, by the road, A2's against the Empress); enemies (classes, spacing, fight grounds,
+// sight lines, the fair ambush, the archer reachable by the roof line, no spawn on a trunk); faces; no perch over an
+// archer post or a boss court. Each rule returns readable lines; an empty list is a clean leg.
+import type { Level, Solid } from '../../core/contract';
+import { boxesOverlap, type Box3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { Heightfield } from '../../core/terrain';
+import { legBudgetProblems, LEG_BUDGET } from '../relief';
+import { chainArc, chainAt, chainOf, shrineSpotProblem, type ChainPt } from '../shrines';
+import { HOUSE } from './kit';
+import type { JourneyCtx, LegStructures } from './types';
+
+/** The journey's numbers (the lead's and the terrain coder's rules). */
+export const JOURNEY_RULES = {
+  /** what a leg's structures may add (the leg's relief already spends the rest of LEG_BUDGET) */
+  add: { solids: 377, zones: 120, decor: 1000 },
+  /** a building's ground: spread under its body (m) */
+  footSpread: 0.6,
+  /** eaves' corners over the ground (World Art) */
+  eaveClear: 2.2,
+  /** clear of the road's edge (m) and of water (m) */
+  roadClear: 1,
+  waterClear: 1,
+  /** containment (the terrain coder): > 30 m from a line, or the line's top ≥ 8.2 m over the standable top */
+  lineFar: 30,
+  lineDrop: 8.2,
+  /** bridges: dry bearing + clear at each end, the bank a step from the deck */
+  bearing: 0.75,
+  bearingClear: 0.5,
+  bankStep: 0.4,
+  /** stepping stones: edge to edge, the end stones to dry ground */
+  stoneGap: 1.2,
+  stoneDry: 1.5,
+  /** shrines: from the road's edge (the lead's 2.5 m); A2's ≥ 25 m from the court's entrance */
+  shrineRoad: 2.5,
+  courtShrine: 25,
+  /** enemies */
+  groupGap: 25,
+  fightHalf: 6,
+  fightSlope: 10,
+  spawnSlope: 30,
+  sightMin: 20,
+  sightMax: 40,
+  ambushClear: 6,
+  ambushWater: 6,
+  /** a roof line: the first eave from the ground (MOTOR_REACH.jump.ledgeGrab.jump 4.35), eave to eave, rise */
+  roofGrab: 4.35,
+  roofLeap: 4,
+  roofRise: 1,
+  /** no perch of ours (standable, > ground + 0.6) within this of a court's box, nor higher than an archer's feet − 1 m
+   *  within this of an archer post (bar the roof line that leads to it) */
+  courtPerch: 30,
+  archerPerch: 15,
+  /** WALL_RUN_DESIGN.face (src/mechanics/shared/wallReach.ts on rn/mechanics-lead b26a8f9; inlined until it is on main) */
+  face: { minWidth: 1.2, minTopAboveApproach: 3.7, leadIn: 2, runOut: 2 },
+  /** the classes a leg may field (heavy only where the leg says) */
+  classes: ['blade', 'archer', 'heavy'],
+} as const;
+
+const R = JOURNEY_RULES;
+const cx = (b: Box3) => (b.min.x + b.max.x) / 2;
+const cz = (b: Box3) => (b.min.z + b.max.z) / 2;
+const f1 = (v: number) => v.toFixed(1);
+const f2 = (v: number) => v.toFixed(2);
+/** XZ distance from a point to a box's footprint (0 inside). */
+const boxD = (b: Box3, x: number, z: number) => Math.hypot(Math.max(0, b.min.x - x, x - b.max.x), Math.max(0, b.min.z - z, z - b.max.z));
+const boxBoxD = (a: Box3, b: Box3) => Math.hypot(Math.max(0, a.min.x - b.max.x, b.min.x - a.max.x), Math.max(0, a.min.z - b.max.z, b.min.z - a.max.z));
+
+export interface JourneyOptions {
+  /** squads allowed to field a heavy (default: leg 2's J3; none on leg 3) */
+  heavies?: string[];
+  /** the classes the leg may field (default: leg 2 blade / archer / heavy; leg 3 blade / archer / phantom) */
+  classes?: string[];
+}
+
+/** WALL_RUN_DESIGN.required.slotGorge (src/mechanics/shared/wallReach.ts on rn/mechanics-lead c423adb; inlined until main). */
+export const SLOT_GORGE = { width: { min: 2.6, max: 4.0 }, pit: { min: 32, max: 43 }, farDeckRise: { min: 0, max: 1 }, deckDepth: 4, topAbove: 8, leadIn: 2, besideClear: 4, pitDepth: 4, terraceY: 54.5, liftCap: 6.65 } as const;
+
+/** Every rule on the composed level `level` (relief + the leg's structures applied by `applyLeg`). */
+export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx, opts: JourneyOptions = {}): string[] {
+  const out: string[] = [];
+  const hf = new Heightfield(level.terrain);
+  const phys = new PhysicsWorld(level);
+  const C = s.checks;
+  const ch = chainOf(C.road);
+  if (!s.applied) return ['the leg was not applied (applyLeg) to this level'];
+  const [from, to] = s.applied.solids;
+  const ours = level.solids.filter((q) => q.id >= from && q.id < to);
+  const wet = (x: number, z: number) => !!phys.waterAt(x, z);
+  /** distance (m) to the nearest water within `r` (Infinity beyond), on a 0.5 m ring lattice */
+  const waterWithin = (x: number, z: number, r: number) => {
+    if (wet(x, z)) return 0;
+    for (let d = 0.5; d <= r + 1e-9; d += 0.5) for (let a = 0; a < 16; a++) if (wet(x + Math.cos((a * Math.PI) / 8) * d, z + Math.sin((a * Math.PI) / 8) * d)) return d;
+    return Infinity;
+  };
+  const rangeUnder = (b: Box3) => {
+    let min = Infinity;
+    let max = -Infinity;
+    for (let i = 0; i <= 4; i++)
+      for (let j = 0; j <= 4; j++) {
+        const h = hf.height(b.min.x + ((b.max.x - b.min.x) * i) / 4, b.min.z + ((b.max.z - b.min.z) * j) / 4);
+        min = Math.min(min, h);
+        max = Math.max(max, h);
+      }
+    return { min, max };
+  };
+
+  // 1. BUDGETS
+  for (const p of legBudgetProblems(level)) out.push(`budget: ${p}`);
+  if (s.solids.length > R.add.solids) out.push(`budget: the leg's structures add ${s.solids.length} solids (≤ ${R.add.solids})`);
+  if (s.zones.length > R.add.zones) out.push(`budget: ${s.zones.length} zones added (≤ ${R.add.zones})`);
+  if (s.decor.length > R.add.decor) out.push(`budget: ${s.decor.length} decor added (≤ ${R.add.decor})`);
+  void LEG_BUDGET;
+
+  // 2. COMPLETE BUILDINGS (World Art's recipe)
+  for (const b of C.buildings) {
+    const parts = ours.filter((q) => q.group === b.group);
+    const body = parts.find((q) => q.tag !== 'village-roof' && q.tag !== 'porch' && q.tag !== 'waterwheel');
+    if (!body) {
+      out.push(`building ${b.name}: its body is missing`);
+      continue;
+    }
+    const courses = parts.filter((q) => q.tag === 'village-roof').sort((p, q) => p.box.min.y - q.box.min.y);
+    if (courses.length !== HOUSE.courses) out.push(`building ${b.name}: ${courses.length} roof courses (${HOUSE.courses})`);
+    const marker = level.decor.some((d) => d.tag === 'village-front' && Math.abs(d.pos.x - cx(body.box)) < 0.05 && Math.abs(d.pos.z - cz(body.box)) < 0.05);
+    if (!parts.some((q) => q.tag === 'porch') && !marker) out.push(`building ${b.name}: no porch and no front marker`);
+    const g = rangeUnder(body.box);
+    if (body.box.min.y > g.min - 0.1) out.push(`building ${b.name}: not buried (base ${f2(body.box.min.y)} over the lowest ground ${f2(g.min)} − 0.1)`);
+    if (g.max - g.min > R.footSpread) out.push(`building ${b.name}: its ground spreads ${f2(g.max - g.min)} m (≤ ${R.footSpread})`);
+    if (courses[0]) {
+      const e = courses[0].box;
+      for (const [x, z] of [[e.min.x, e.min.z], [e.max.x, e.min.z], [e.min.x, e.max.z], [e.max.x, e.max.z]]) {
+        const clear = e.min.y - hf.height(x, z);
+        if (clear < R.eaveClear) out.push(`building ${b.name}: an eave corner ${f2(clear)} m over the ground (≥ ${R.eaveClear})`);
+      }
+    }
+  }
+
+  // 3. CLEAR OF THE ROAD, THE WATER AND THE TREES
+  const half = C.roadWidth / 2;
+  for (const b of C.buildings) {
+    const parts = ours.filter((q) => q.group === b.group && q.tag !== 'village-roof' && q.tag !== 'porch');
+    for (const q of parts) {
+      if (q.tag === 'waterwheel') continue;
+      for (let i = 1; i < ch.length; i++) {
+        const d = segBoxD(ch[i - 1], ch[i], q.box);
+        if (d < half + R.roadClear) {
+          out.push(`building ${b.name}: ${f2(d)} m from the road's centre line (≥ ${half + R.roadClear})`);
+          break;
+        }
+      }
+      const corners = [[q.box.min.x, q.box.min.z], [q.box.max.x, q.box.min.z], [q.box.min.x, q.box.max.z], [q.box.max.x, q.box.max.z], [cx(q.box), q.box.min.z], [cx(q.box), q.box.max.z], [q.box.min.x, cz(q.box)], [q.box.max.x, cz(q.box)]];
+      const wd = Math.min(...corners.map(([x, z]) => waterWithin(x, z, R.waterClear)));
+      if (wd < R.waterClear) out.push(`building ${b.name}: ${f2(wd)} m from water (≥ ${R.waterClear})`);
+    }
+  }
+  const trunks = level.solids.filter((q) => q.tag === 'trunk');
+  for (const q of ours) {
+    if (q.tag === 'torii-post') continue;
+    for (const t of trunks) if (boxBoxD(q.box, t.box) < 1 && q.box.max.y > t.box.min.y) {
+      out.push(`${q.tag ?? q.material} ${q.id}: ${f2(boxBoxD(q.box, t.box))} m from a tree trunk (≥ 1: nothing is built on or against a tree)`);
+      break;
+    }
+  }
+
+  // 4. BRIDGES AND STONES
+  for (const br of C.bridges) {
+    const b = br.box;
+    const top = b.max.y;
+    const along = br.axis === 'z' ? ([b.min.z, b.max.z] as const) : ([b.min.x, b.max.x] as const);
+    const at = (u: number, v: number) => (br.axis === 'z' ? [v, u] : [u, v]) as [number, number];
+    const across = br.axis === 'z' ? [b.min.x + 0.2, cx(b), b.max.x - 0.2] : [b.min.z + 0.2, cz(b), b.max.z - 0.2];
+    let anyWet = false;
+    for (let u = along[0]; u <= along[1] + 1e-9; u += 0.25) for (const v of across) if (wet(...at(u, v))) anyWet = true;
+    if (!anyWet) out.push(`bridge ${br.name}: no water under it`);
+    for (const [end, dir] of [[along[0], 1], [along[1], -1]] as const) {
+      for (let k = 0; k * 0.25 <= R.bearing + R.bearingClear + 1e-9; k++) {
+        const u = end + dir * k * 0.25;
+        for (const v of across) if (wet(...at(u, v))) {
+          out.push(`bridge ${br.name}: water ${f2(k * 0.25)} m in from its ${dir > 0 ? 'near' : 'far'} end (≥ ${R.bearing + R.bearingClear} of dry bearing)`);
+          break;
+        }
+      }
+      const g = hf.height(...at(end + dir * 0.1, br.axis === 'z' ? cx(b) : cz(b)));
+      if (Math.abs(top - g) > R.bankStep) out.push(`bridge ${br.name}: its ${dir > 0 ? 'near' : 'far'} end ${f2(top - g)} m over the bank (a step ≤ ${R.bankStep})`);
+    }
+  }
+  for (const line of C.stones) {
+    const b = line.boxes;
+    for (let i = 1; i < b.length; i++) {
+      const gap = Math.hypot(cx(b[i]) - cx(b[i - 1]), cz(b[i]) - cz(b[i - 1])) - (b[i].max.x - b[i].min.x) / 2 - (b[i - 1].max.x - b[i - 1].min.x) / 2;
+      if (gap > R.stoneGap) out.push(`${line.name}: ${f2(gap)} m between stones ${i - 1} and ${i} (≤ ${R.stoneGap})`);
+    }
+    for (const e of [b[0], b[b.length - 1]]) {
+      if (!e) continue;
+      let dry = Infinity;
+      for (let d = 0; d <= R.stoneDry + 1e-9 && dry === Infinity; d += 0.25) for (let a = 0; a < 16; a++) if (!wet(cx(e) + Math.cos((a * Math.PI) / 8) * d, cz(e) + Math.sin((a * Math.PI) / 8) * d)) dry = d;
+      if (dry > R.stoneDry) out.push(`${line.name}: an end stone ${dry === Infinity ? '> ' + R.stoneDry : f2(dry)} m from dry ground (≤ ${R.stoneDry})`);
+    }
+    if (!b.length) out.push(`${line.name}: no stones`);
+  }
+
+  // 5. CONTAINMENT: every standable top of ours > 30 m from a line, or the nearest seal's top ≥ 8.2 m over it
+  const gi = ctx.info.grid;
+  const containAt = (x: number, z: number) => {
+    const c = Math.max(0, Math.min(gi.cols - 1, Math.round((x - gi.originX) / gi.cellSize)));
+    const r = Math.max(0, Math.min(gi.rows - 1, Math.round((z - gi.originZ) / gi.cellSize)));
+    return ctx.info.containD[r * gi.cols + c];
+  };
+  for (const q of ours) {
+    const d = Math.min(...[[q.box.min.x, q.box.min.z], [q.box.max.x, q.box.min.z], [q.box.min.x, q.box.max.z], [q.box.max.x, q.box.max.z], [cx(q.box), cz(q.box)]].map(([x, z]) => containAt(x, z)));
+    if (d > R.lineFar) continue;
+    // (the far-side allowance, pending: a torii post outside the arena's pad + 2 m, its top ≥ the floor + 7.45)
+    if (q.tag === 'torii-post' && (C.farSide ?? []).some((f) => boxBoxD(q.box, { min: { x: f.pad.x0, y: 0, z: f.pad.z0 }, max: { x: f.pad.x1, y: 0, z: f.pad.z1 } }) >= 2 && q.box.max.y >= f.floor + f.above)) continue;
+    const seal = ctx.seals.reduce<Box3 | null>((m, b) => (!m || boxD(b, cx(q.box), cz(q.box)) < boxD(m, cx(q.box), cz(q.box)) ? b : m), null);
+    const lineTop = seal ? seal.max.y : -Infinity;
+    if (lineTop - q.box.max.y < R.lineDrop) out.push(`containment: ${q.tag ?? q.material} ${q.id} (top ${f2(q.box.max.y)}) ${f1(d)} m from a line whose top is ${f2(lineTop)} (≥ ${R.lineDrop} under it, or > ${R.lineFar} m away)`);
+  }
+
+  // 6. SHRINES
+  const shrines = level.checkpoints.filter((c) => c.shrine && c.leg === s.leg);
+  for (const sh of C.shrines) {
+    const cp = shrines.find((c) => c.name === sh.name);
+    if (!cp) {
+      out.push(`shrine ${sh.name}: no checkpoint`);
+      continue;
+    }
+    const p = shrineSpotProblem(level, phys, ch, cp.pos.x, cp.pos.y, cp.pos.z);
+    if (p) out.push(`shrine ${sh.name}: ${p}`);
+    const d = chainArc(ch, cp.pos.x, cp.pos.z).d - half;
+    if (d > R.shrineRoad) out.push(`shrine ${sh.name}: ${f2(d)} m from the road's edge (≤ ${R.shrineRoad})`);
+  }
+  if (C.court) {
+    const last = C.shrines[C.shrines.length - 1];
+    if (last) {
+      const dg = Math.hypot(last.x - C.court.gate.x, last.z - C.court.gate.z);
+      if (dg < R.courtShrine) out.push(`shrine ${last.name}: ${f1(dg)} m from the court's entrance (≥ ${R.courtShrine})`);
+      for (const pst of C.court.posts) {
+        const d = Math.hypot(pst.x - last.x, pst.z - last.z);
+        if (d < pst.reach) out.push(`shrine ${last.name}: the court's post at (${f1(pst.x)}, ${f1(pst.z)}) ${f1(d)} m away (its reach ${pst.reach})`);
+        else if (d < 30 && phys.lineOfSight({ x: pst.x, y: pst.y + 1.55, z: pst.z }, { x: last.x, y: hf.height(last.x, last.z) + 1.2, z: last.z })) out.push(`shrine ${last.name}: the court's post at (${f1(pst.x)}, ${f1(pst.z)}) sees it from ${f1(d)} m`);
+      }
+    }
+  }
+
+  // 7. ENEMIES
+  const legEnemies = level.spawns.enemies.filter((e) => e.leg === s.leg);
+  const heavies = new Set(opts.heavies ?? (s.leg === 2 ? ['J3'] : []));
+  const classes: readonly string[] = opts.classes ?? (s.leg === 3 ? ['blade', 'archer', 'phantom'] : R.classes);
+  const groupOf = (key: string) => legEnemies.filter((e) => e.groupId === s.applied!.groups[key]);
+  const spans: { key: string; s0: number; s1: number; off: number }[] = [];
+  for (const sq of s.squads) {
+    const es = groupOf(sq.key);
+    if (es.length !== sq.members.length) out.push(`squad ${sq.key}: ${es.length} of its ${sq.members.length} members on the level`);
+    if (new Set(es.map((e) => e.groupId)).size > 1) out.push(`squad ${sq.key}: split over groups`);
+    for (const e of es) {
+      const c = e.class ?? 'blade';
+      if (!classes.includes(c)) out.push(`squad ${sq.key}: a ${c} (the leg fields ${classes.join(' / ')})`);
+      if (c === 'heavy' && !heavies.has(sq.key)) out.push(`squad ${sq.key}: a heavy (only ${[...heavies].join(', ')} may field one)`);
+      // the ground under the spawn: terrain or a solid's top within 0.3 m, never a trunk's top; no water; no steep ground
+      const under = level.solids.filter((q) => e.pos.x > q.box.min.x - 0.3 && e.pos.x < q.box.max.x + 0.3 && e.pos.z > q.box.min.z - 0.3 && e.pos.z < q.box.max.z + 0.3 && Math.abs(q.box.max.y - e.pos.y) < 0.3);
+      if (under.some((q) => q.tag === 'trunk' || (q.shape === 'cylinder' && q.tag !== 'stepping-stone'))) out.push(`squad ${sq.key}: enemy ${e.id} stands on a trunk's top`);
+      const onTerrain = Math.abs(hf.height(e.pos.x, e.pos.z) - e.pos.y) < 0.3;
+      if (!onTerrain && !under.length) out.push(`squad ${sq.key}: enemy ${e.id} floats (feet ${f2(e.pos.y)}, ground ${f2(hf.height(e.pos.x, e.pos.z))})`);
+      if (onTerrain && !under.length && hf.slopeDeg(e.pos.x, e.pos.z) > R.spawnSlope) out.push(`squad ${sq.key}: enemy ${e.id} on a ${f1(hf.slopeDeg(e.pos.x, e.pos.z))}° slope (≤ ${R.spawnSlope})`);
+      if (phys.waterAt(e.pos.x, e.pos.z) && onTerrain) out.push(`squad ${sq.key}: enemy ${e.id} stands in water`);
+    }
+    const arcs = es.map((e) => chainArc(ch, e.pos.x, e.pos.z));
+    if (arcs.length) spans.push({ key: sq.key, s0: Math.min(...arcs.map((a) => a.s)), s1: Math.max(...arcs.map((a) => a.s)), off: Math.min(...arcs.map((a) => a.d)) });
+    // the fight ground: 12 × 12 m, ≤ 10°, no solid (ours or the ground's) but stones / the archer's house, no water
+    const fg = C.fights.find((f) => f.key === sq.key);
+    if (!fg) out.push(`squad ${sq.key}: no fight ground`);
+    else {
+      const sq12: Box3 = { min: { x: fg.x - R.fightHalf, y: -1e4, z: fg.z - R.fightHalf }, max: { x: fg.x + R.fightHalf, y: 1e4, z: fg.z + R.fightHalf } };
+      let steep = 0;
+      let steepAt = '';
+      let wetN = 0;
+      // (sampled 1 m inside its edges — half a 2 m terrain cell: a square whose edge meets a band's lip or a wall is fine,
+      // the edge is a side)
+      for (let x = sq12.min.x + 1; x <= sq12.max.x - 1 + 1e-9; x += 0.5)
+        for (let z = sq12.min.z + 1; z <= sq12.max.z - 1 + 1e-9; z += 0.5) {
+          if (hf.slopeDeg(x, z) > R.fightSlope && hf.slopeDeg(x, z) > steep) {
+            steep = hf.slopeDeg(x, z);
+            steepAt = ` at (${f1(x)}, ${f1(z)})`;
+          }
+          if (wet(x, z)) wetN++;
+        }
+      if (steep) out.push(`squad ${sq.key}: its fight ground has a ${f1(steep)}° slope${steepAt} (≤ ${R.fightSlope})`);
+      if (wetN) out.push(`squad ${sq.key}: water on its fight ground (${wetN} m²)`);
+      // (at body height: a solid standing from the ground into the 2.2 m over it — eaves overhead do not block a fight)
+      // (a rail ≤ 0.3 m thick standing on the square's edge is part of the design: it keeps a knockback on the ground)
+      const onEdge = (b: Box3) => Math.min(b.max.x - b.min.x, b.max.z - b.min.z) <= 0.3 + 1e-6 && (b.min.x >= sq12.max.x - 0.3 || b.max.x <= sq12.min.x + 0.3 || b.min.z >= sq12.max.z - 0.3 || b.max.z <= sq12.min.z + 0.3);
+      // (measured against the square's own ground at the solid's nearest point inside it: a band's rock flush with it is
+      // ground, not a blocker)
+      const gIn = (b: Box3) => hf.height(Math.max(sq12.min.x + 1, Math.min(sq12.max.x - 1, cx(b))), Math.max(sq12.min.z + 1, Math.min(sq12.max.z - 1, cz(b))));
+      const blockers = level.solids.filter((q) => !onEdge(q.box) && boxesOverlap(q.box, sq12) && q.box.max.y > gIn(q.box) + 0.5 && q.box.min.y < gIn(q.box) + 2.2 && q.tag !== 'stepping-stone');
+      if (blockers.length) out.push(`squad ${sq.key}: its fight ground holds ${blockers.length} solid(s) (${[...new Set(blockers.map((q) => q.tag ?? q.material))].join(', ')})`);
+      // seen before it is met: from the road 20–40 m away (before it), a member's chest in sight — not an ambush's hides
+      if (!fg.stealth && (!fg.ambush || es.some((e) => !e.ambush))) {
+        const seen = es.filter((e) => !e.ambush);
+        const sMin = Math.min(...seen.map((e) => chainArc(ch, e.pos.x, e.pos.z).s));
+        let ok = false;
+        for (let a = Math.max(0, sMin - R.sightMax - 10); a < sMin && !ok; a += 1) {
+          const p = chainAt(ch, a);
+          const y = hf.height(p.x, p.z) + 1.6;
+          for (const e of seen) {
+            const d = Math.hypot(e.pos.x - p.x, e.pos.z - p.z);
+            if (d >= R.sightMin && d <= R.sightMax && phys.lineOfSight({ x: p.x, y, z: p.z }, { x: e.pos.x, y: e.pos.y + 1.2, z: e.pos.z })) {
+              ok = true;
+              break;
+            }
+          }
+        }
+        if (!ok && seen.length) out.push(`squad ${sq.key}: no member seen from the road ${R.sightMin}–${R.sightMax} m before it`);
+      }
+    }
+    // the fair ambush: the hides AHEAD of the trigger, ≥ 6 m from every point of it, the trigger ≥ 6 m from water
+    for (const e of es.filter((q) => q.ambush)) {
+      const at = e.ambush!.at;
+      const d = Math.hypot(e.pos.x - at.x, e.pos.z - at.z) - e.ambush!.radius;
+      if (d < R.ambushClear) out.push(`squad ${sq.key}: ambusher ${e.id} ${f2(d)} m from its trigger's edge (≥ ${R.ambushClear})`);
+      if (chainArc(ch, e.pos.x, e.pos.z).s <= chainArc(ch, at.x, at.z).s) out.push(`squad ${sq.key}: ambusher ${e.id} is not ahead of its trigger on the road`);
+      const w = waterWithin(at.x, at.z, e.ambush!.radius + R.ambushWater);
+      if (w < e.ambush!.radius + R.ambushWater) out.push(`squad ${sq.key}: its trigger's edge ${f2(w - e.ambush!.radius)} m from water (≥ ${R.ambushWater}: nobody fights in the ford)`);
+    }
+  }
+  spans.sort((a, b) => a.s0 - b.s0);
+  // THE PHANTOM's INTRODUCTION (the lead): the first squad on the road with a phantom is that phantom alone
+  const withPhantom = spans.map((sp) => ({ sp, es: groupOf(sp.key) })).filter((q) => q.es.some((e) => e.class === 'phantom'));
+  if (withPhantom.length && !(withPhantom[0].es.length === 1)) out.push(`squad ${withPhantom[0].sp.key}: the first phantom is met in a group of ${withPhantom[0].es.length} (it is met alone first)`);
+  // EVERY ARCHER IS REACHABLE: on a declared roof line, or a declared route ends within 15 m of him at his level
+  for (const e of legEnemies.filter((q) => q.class === 'archer')) {
+    const onLine = C.roofLines.some((rl) => rl.archerOn && C.buildings.some((b) => b.name === rl.archerOn && e.pos.x >= b.body.min.x - 1 && e.pos.x <= b.body.max.x + 1 && e.pos.z >= b.body.min.z - 1 && e.pos.z <= b.body.max.z + 1));
+    const byRoute = s.routes.some((r) => Math.hypot(r.end.x - e.pos.x, r.end.z - e.pos.z) <= 15 && Math.abs(r.end.y - e.pos.y) <= 0.8);
+    const onGround = Math.abs(hf.height(e.pos.x, e.pos.z) - e.pos.y) < 0.3;
+    if (!onLine && !byRoute && !onGround) out.push(`archer ${e.id}: on a perch no roof line or route of ours reaches`);
+    if (onGround && !onLine && !byRoute && s.leg === 3 && C.fights.find((f) => f.key === [...Object.entries(s.applied!.groups)].find(([, g]) => g === e.groupId)?.[0])?.ambush) out.push(`archer ${e.id}: the ambush's bait is reached by no route of ours (the slab's shortcut)`);
+  }
+  for (let i = 1; i < spans.length; i++) {
+    const g = spans[i].s0 - spans[i - 1].s1;
+    if (g < R.groupGap && spans[i].off < 30 && spans[i - 1].off < 30) out.push(`squads ${spans[i - 1].key} → ${spans[i].key}: ${f1(g)} m of road apart (≥ ${R.groupGap})`);
+  }
+
+  // 8. THE ROOF LINE TO THE ARCHER: the first eave a jump-grab from the ground, eave to eave ≤ 4 m, ≤ 1 m up; the archer
+  //    stands on the last house's top course
+  for (const rl of C.roofLines) {
+    const tops = rl.houses.map((n) => {
+      const b = C.buildings.find((q) => q.name === n);
+      const roofs = b ? ours.filter((q) => q.group === b.group && q.tag === 'village-roof').sort((p, q) => p.box.min.y - q.box.min.y) : [];
+      return { n, eave: roofs[0], ridge: roofs[roofs.length - 1] };
+    });
+    if (tops.some((t) => !t.eave)) {
+      out.push(`${rl.name}: a house without a roof`);
+      continue;
+    }
+    const e0 = tops[0].eave!.box;
+    // (from the best side: the highest ground under the eave's edge, where a player stands to jump)
+    const grab = e0.max.y - Math.max(...[[e0.min.x, e0.min.z], [e0.max.x, e0.max.z], [e0.min.x, e0.max.z], [e0.max.x, e0.min.z], [cx(e0), e0.min.z], [cx(e0), e0.max.z], [e0.min.x, cz(e0)], [e0.max.x, cz(e0)]].map(([x, z]) => hf.height(x, z)));
+    if (grab > R.roofGrab) out.push(`${rl.name}: ${rl.houses[0]}'s eave ${f2(grab)} m over the ground (a jump-grab ≤ ${R.roofGrab})`);
+    for (let i = 1; i < tops.length; i++) {
+      const a = tops[i - 1].eave!.box;
+      const b = tops[i].eave!.box;
+      const g = boxBoxD(a, b);
+      if (g > R.roofLeap) out.push(`${rl.name}: ${f2(g)} m from ${tops[i - 1].n}'s eave to ${tops[i].n}'s (≤ ${R.roofLeap})`);
+      if (b.max.y - a.max.y > R.roofRise) out.push(`${rl.name}: ${tops[i].n}'s eave ${f2(b.max.y - a.max.y)} m above ${tops[i - 1].n}'s (≤ ${R.roofRise})`);
+      if (boxesOverlap(a, b)) out.push(`${rl.name}: ${tops[i - 1].n}'s and ${tops[i].n}'s eaves overlap`);
+    }
+    if (rl.archerOn) {
+      const ridge = tops.find((t) => t.n === rl.archerOn)?.ridge?.box;
+      const archer = legEnemies.find((e) => e.class === 'archer' && ridge && e.pos.x >= ridge.min.x && e.pos.x <= ridge.max.x && e.pos.z >= ridge.min.z && e.pos.z <= ridge.max.z && Math.abs(e.pos.y - ridge.max.y) < 0.05);
+      if (!archer) out.push(`${rl.name}: no archer on ${rl.archerOn}'s ridge`);
+    }
+  }
+
+  // 9. THE FACE (WALL_RUN_DESIGN.face)
+  const gap = C.gap;
+  if (gap?.face) {
+    const F = gap.face;
+    const W = R.face;
+    if (F.max.x - F.min.x < W.minWidth) out.push(`the gap's face: ${f2(F.max.x - F.min.x)} m thick (≥ ${W.minWidth})`);
+    if (F.max.y - gap.road < W.minTopAboveApproach) out.push(`the gap's face: top ${f2(F.max.y - gap.road)} m over the road (≥ ${W.minTopAboveApproach})`);
+    if (F.min.z > gap.south.max.z - W.leadIn) out.push(`the gap's face: starts ${f2(gap.south.max.z - F.min.z)} m before the near deck's end (≥ ${W.leadIn})`);
+    if (F.max.z < gap.north.min.z + W.runOut) out.push(`the gap's face: ends ${f2(F.max.z - gap.north.min.z)} m past the far deck's start (≥ ${W.runOut})`);
+    // nothing on the run line: no solid within 0.5 m of its road side above the road − 0.5 along its length
+    const side: Box3 = { min: { x: F.max.x, y: gap.road - 0.5, z: F.min.z }, max: { x: F.max.x + 0.5, y: F.max.y, z: F.max.z } };
+    const on = level.solids.filter((q) => !(q.box.min.x === F.min.x && q.box.max.x === F.max.x && q.box.min.z === F.min.z) && boxesOverlap(q.box, side) && q.box.max.y > gap.road + 0.5);
+    if (on.length) out.push(`the gap's face: ${on.length} solid(s) on its run line (a pilaster or a return: ${on.map((q) => q.tag ?? q.material).join(', ')})`);
+    if (gap.length < 13 || gap.length > 14) out.push(`the gap: ${f2(gap.length)} m deck to deck (the natural line 13–14 m)`);
+  }
+
+  // 9b. THE SLOT GORGE (WALL_RUN_DESIGN.required.slotGorge): two straight parallel runnable faces 2.6–4.0 m apart, the pit
+  //     32–43 m, decks ≥ 4 m deep and level (far 0–1 m higher), tops ≥ entry + 8, a 2 m lead-in before the lip on the
+  //     entry face, both ending at the far deck, nothing on either run line, nothing standable beside, the pit dry and a pit
+  const Gz = C.gorge;
+  if (Gz) {
+    const SG = SLOT_GORGE;
+    // the runnable sides face each other: the lower-x face runs on its max x, the higher-x face on its min x
+    const lo = Gz.east.max.x <= Gz.west.min.x ? Gz.east : Gz.west;
+    const hi = lo === Gz.east ? Gz.west : Gz.east;
+    const eastX = lo.max.x;
+    const westX = hi.min.x;
+    const w = westX - eastX;
+    if (w < SG.width.min || w > SG.width.max) out.push(`the gorge: faces ${f2(w)} m apart (${SG.width.min}–${SG.width.max})`);
+    const pit = Gz.far.z0 - Gz.entry.z1;
+    if (pit < SG.pit.min || pit > SG.pit.max) out.push(`the gorge: a ${f1(pit)} m pit (${SG.pit.min}–${SG.pit.max})`);
+    const rise = Gz.far.y - Gz.entry.y;
+    if (rise < SG.farDeckRise.min || rise > SG.farDeckRise.max) out.push(`the gorge: the far deck ${f2(rise)} m above the entry (${SG.farDeckRise.min}–${SG.farDeckRise.max})`);
+    if (Gz.entry.z1 - Gz.entry.z0 < SG.deckDepth || Gz.far.z1 - Gz.far.z0 < SG.deckDepth) out.push(`the gorge: a deck shallower than ${SG.deckDepth} m`);
+    for (const [n, F] of [['east', Gz.east], ['west', Gz.west]] as const) {
+      if (F.max.y - Gz.entry.y < SG.topAbove) out.push(`the gorge: the ${n} face's top ${f2(F.max.y - Gz.entry.y)} m over the entry deck (≥ ${SG.topAbove})`);
+      if (Math.abs(F.max.z - Gz.far.z0) > 1.5) out.push(`the gorge: the ${n} face ends at z ${f1(F.max.z)}, not at the far deck (${Gz.far.z0})`);
+      if (F.max.x - F.min.x < R.face.minWidth) out.push(`the gorge: the ${n} face ${f2(F.max.x - F.min.x)} m thick (≥ ${R.face.minWidth})`);
+      const isLo = F === lo;
+      const runX = isLo ? F.max.x : F.min.x;
+      const line: Box3 = { min: { x: isLo ? runX : runX - 0.5, y: Gz.entry.y - 1, z: F.min.z }, max: { x: isLo ? runX + 0.5 : runX, y: F.max.y, z: F.max.z } };
+      const on = level.solids.filter((q) => !(q.box.min.x === F.min.x && q.box.max.x === F.max.x && q.box.min.z === F.min.z) && boxesOverlap(q.box, line) && q.box.max.y > Gz.entry.y - 1 && !(q.box.min.z >= Gz.far.z0 - 0.01 || q.box.max.z <= Gz.entry.z1 + 0.01));
+      if (on.length) out.push(`the gorge: ${on.length} solid(s) on the ${n} face's run line (${on.map((q) => q.tag ?? q.material).join(', ')})`);
+      const outer: Box3 = isLo ? { min: { x: F.min.x - SG.besideClear, y: Gz.entry.y - 1, z: F.min.z }, max: { x: F.min.x, y: 1e4, z: F.max.z } } : { min: { x: F.max.x, y: Gz.entry.y - 1, z: F.min.z }, max: { x: F.max.x + SG.besideClear, y: 1e4, z: F.max.z } };
+      const beside = ours.filter((q) => boxesOverlap(q.box, outer) && q.box.max.y > Gz.entry.y - 1 && !(q.box.min.x === F.min.x && q.box.max.x === F.max.x));
+      if (beside.length) out.push(`the gorge: ${beside.length} standable solid(s) of ours beside the ${n} face (${beside.map((q) => q.tag ?? q.material).join(', ')})`);
+    }
+    const EF = Gz.entryFace === 'east' ? Gz.east : Gz.west;
+    if (EF.min.z > Gz.entry.z1 - SG.leadIn) out.push(`the gorge: the entry face starts ${f2(Gz.entry.z1 - EF.min.z)} m before the lip (≥ ${SG.leadIn})`);
+    // the far deck is not mantled from the pit: the floor before its face ≥ 7 m under it
+    const pitEnd = Math.max(...[eastX + 0.4, (eastX + westX) / 2, westX - 0.4].map((x) => hf.height(x, Gz.far.z0 - 0.6)));
+    if (Gz.far.y - pitEnd < 7) out.push(`the gorge: the far deck ${f2(Gz.far.y - pitEnd)} m over the pit's floor at its face (≥ 7: no mantle from the pit)`);
+    let wetN = 0;
+    let deepest = -Infinity;
+    // (one terrain cell in from each lip: the heightfield's 2 m cells interpolate the lip's drop)
+    for (let z = Gz.pit.z0 + 2; z < Gz.pit.z1 - 1; z += 1)
+      for (let x = eastX + 0.4; x < westX; x += 0.8) {
+        if (wet(x, z)) wetN++;
+        deepest = Math.max(deepest, hf.height(x, z));
+      }
+    if (wetN) out.push(`the gorge: water in its pit (${wetN} samples): the pit is dry (a sprint runs on water)`);
+    // no mantle onto a face's top from the ground beside it (the top ≥ the ground within 4 m outside + 7)
+    for (const [n, F] of [['east', Gz.east], ['west', Gz.west]] as const) {
+      let hi = -Infinity;
+      // only ground a player can stand on AND reach counts: no steeper than 40°, and no higher than the highest deck round
+      // the gorge + the lift cap + 0.8 (the rim block is neither — "no one's ground" by the terrain's own rule)
+      const reachTop = Math.max(Gz.entry.y, Gz.far.y, SG.terraceY) + SG.liftCap + 0.8;
+      for (let z = F.min.z; z <= F.max.z; z += 1)
+        for (let d = 0.5; d <= SG.besideClear; d += 0.5) {
+          const x = F === lo ? F.min.x - d : F.max.x + d;
+          const h = hf.height(x, z);
+          const gx = (hf.height(x + 0.5, z) - hf.height(x - 0.5, z)) / 1;
+          const gz = (hf.height(x, z + 0.5) - hf.height(x, z - 0.5)) / 1;
+          if (Math.hypot(gx, gz) > Math.tan((40 * Math.PI) / 180) || h > reachTop) continue;
+          hi = Math.max(hi, h);
+        }
+      if (F.max.y - hi < 7) out.push(`the gorge: the ${n} face's top ${f2(F.max.y - hi)} m over the ground beside it (≥ 7: no mantle onto it)${deepest > Gz.entry.y - SG.pitDepth ? ' — PENDING the terrain\'s cut' : ''}`);
+    }
+    if (deepest > Gz.entry.y - SG.pitDepth) out.push(`the gorge: no pit yet — its floor reaches ${f2(deepest)} (≤ the entry deck − ${SG.pitDepth} = ${f2(Gz.entry.y - SG.pitDepth)}): PENDING the terrain's cut`);
+  }
+
+  // 10. NO PERCH OVER A COURT OR AN ARCHER POST
+  // (a perch: a top over the ground beside it, not a walking surface — decks, stubs, stones and stair treads are the road)
+  const WALKS = new Set(['bridge', 'broken-bridge', 'stepping-stone', 'temple-step', 'porch']);
+  const standable = ours.filter((q) => !WALKS.has(q.tag ?? '') && q.shape !== 'cylinder' && q.box.max.y > Math.min(...[[q.box.min.x, q.box.min.z], [q.box.max.x, q.box.max.z], [q.box.min.x, q.box.max.z], [q.box.max.x, q.box.min.z]].map(([x, z]) => hf.height(x, z))) + 0.6);
+  if (C.court) {
+    const wardLine: Box3 = { min: { x: C.court.box.min.x - 0.4, y: -1e4, z: C.court.box.min.z - 0.4 }, max: { x: C.court.box.max.x + 0.4, y: 1e4, z: C.court.box.max.z + 0.4 } };
+    // (the stair's last treads may cross the keep-out within the gate's x: the way in — the world coder)
+    const inGate = (b: Box3) => b.min.x >= C.court!.gate.x - 2 - 1e-6 && b.max.x <= C.court!.gate.x + 2 + 1e-6;
+    for (const q of ours) if (!(q.tag === 'temple-step' && inGate(q.box)) && boxBoxD(q.box, wardLine) < 1.5) out.push(`${q.tag ?? q.material} ${q.id}: ${f2(boxBoxD(q.box, wardLine))} m from the court's ward line (≥ 1.5)`);
+    const gorgeFace = (q: Solid) => !!C.gorge && (q.box.max.x === C.gorge.east.max.x || q.box.min.x === C.gorge.west.min.x) && q.tag === 'run-rock';
+    for (const q of standable) if (!gorgeFace(q) && boxBoxD(q.box, C.court.box) < R.courtPerch) out.push(`${q.tag ?? q.material} ${q.id}: a perch ${f1(boxBoxD(q.box, C.court.box))} m from the court (≥ ${R.courtPerch})`);
+  }
+  const lineGroups = new Set(C.roofLines.flatMap((rl) => rl.houses.map((n) => C.buildings.find((b) => b.name === n)?.group)));
+  for (const e of legEnemies.filter((q) => q.class === 'archer'))
+    for (const q of standable) {
+      if (q.group !== undefined && lineGroups.has(q.group)) continue;
+      const d = boxD(q.box, e.pos.x, e.pos.z);
+      if (d < R.archerPerch && q.box.max.y > e.pos.y - 1) out.push(`${q.tag ?? q.material} ${q.id}: a perch ${f1(d)} m from archer ${e.id}, ${f2(q.box.max.y - e.pos.y)} m relative to its feet (none within ${R.archerPerch} m higher than its feet − 1)`);
+    }
+  return out;
+}
+
+function segBoxD(a: ChainPt, b: ChainPt, box: Box3): number {
+  // distance from segment a–b to the box's footprint (sampled at 0.5 m)
+  const L = Math.hypot(b.x - a.x, b.z - a.z);
+  let best = Infinity;
+  for (let t = 0; t <= L + 1e-9; t += 0.5) {
+    const x = a.x + ((b.x - a.x) * t) / (L || 1);
+    const z = a.z + ((b.z - a.z) * t) / (L || 1);
+    best = Math.min(best, boxD(box, x, z));
+  }
+  return best;
+}
+
+export type { Solid };
