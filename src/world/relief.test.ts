@@ -8,7 +8,7 @@ import { ascent1ADraft } from './relief.draft';
 const ASCENT = ascent1ADraft();
 import { BENCH } from './bench';
 import { escapeAnalysis, LANDFORM_INFO, SLOPE_BANDS, terrainMetrics } from './landforms';
-import { GATE_STAIRS_YARD, KEEPER_YARD, wedgeCells } from './relief';
+import { FORT_BLUFF, KEEPER_YARD, wedgeCells } from './relief';
 import { buildAscentPreview, bypassAnalysis, CONTAIN, containmentReport, corridorWidths, designatedOpen, foliageCoverage, OPEN_REASONS, viewAxis, VIEW_LANE, layoutRiver, padErrors, pathGrades, sealBoxes, shelfEscapes, sightClearance, sightTargets, stepCrossings, reliefFeatures,
   sheerFaces,
   terrainRibs, AIR_MARGIN, ascentBiome, plantUndergrowth, templeEdge, GRADE, GRADE_WALKS } from './relief';
@@ -53,9 +53,9 @@ describe('the ascent relief', () => {
           expect(d, `the camp's east bank at z ${z}`).toBeGreaterThanOrEqual(2.5);
           expect(d, `the camp's east bank at z ${z}`).toBeLessThanOrEqual(3.05);
         }
-        // THE LEVEL YARDS (the gate stairs' open ground; the toll-road keeper's clearing): 8 m round each post flat (≤ 6° on
-        // the interpolated ground), dry, no thicket or tall-grass zone, no planting, no solid
-        for (const [name, Y] of [['gate-stairs yard', GATE_STAIRS_YARD], ["toll-road keeper's yard", KEEPER_YARD]] as const) {
+        // THE LEVEL YARD (the toll-road keeper's clearing): 8 m round the post flat (≤ 6° on the interpolated ground), dry,
+        // no thicket or tall-grass zone, no planting, no solid
+        for (const [name, Y] of [["toll-road keeper's yard", KEEPER_YARD]] as const) {
           let worst = 0;
           for (let a = 0; a < 360; a += 10)
             for (let r = 0; r <= Y.r; r += 0.5) {
@@ -70,6 +70,42 @@ describe('the ascent relief', () => {
           expect(lv.zones.filter((zn) => (zn.kind === 'thicket' || zn.kind === 'grass') && near(zn.box)).length, `no thicket / tall grass in the ${name}`).toBe(0);
           expect(lv.decor.filter((d) => Math.hypot(d.pos.x - Y.x, d.pos.z - Y.z) < Y.r).length, `no planting in the ${name}`).toBe(0);
           expect(lv.solids.filter((so) => near(so.box)).map((so) => `${so.id} ${so.tag}`), `no solid in the ${name}`).toEqual([]);
+        }
+        // THE BANDIT KING'S FORT (FORT_BLUFF): the terrace flat within 10 cm under every wall; each ditch 2–3 m deep and
+        // dry; each crossing a walkable grade (≤ 24°) across its ditch; no wedge within 150 m of the court
+        {
+          const F = FORT_BLUFF;
+          let tdev = 0;
+          for (let z = F.terrace.z0; z <= F.terrace.z1; z += 1) for (let x = F.terrace.x0; x <= F.terrace.x1; x += 1) tdev = Math.max(tdev, Math.abs(hf.height(x, z) - F.y));
+          expect(tdev, 'the fort terrace is flat').toBeLessThan(0.1);
+          for (const d of F.ditches) {
+            let lo = Infinity;
+            const mid = (d.from + d.to) / 2;
+            for (let along = mid - 6; along <= mid + 6; along += 1)
+              for (let off = 0; off <= 8; off += 0.5) {
+                const x = d.axis === 'x' ? d.at + d.out * off : along;
+                const z = d.axis === 'x' ? along : d.at + d.out * off;
+                if (F.crossings.some((c) => c.ditch === d.id && Math.abs(along - c.at) < c.half + 8)) continue;
+                lo = Math.min(lo, hf.height(x, z));
+                expect(lv.rivers.some((rv) => { const k = new RiverIndex(rv).sample(x, z); return !!k && k.dist <= k.halfWidth; }), `the ${d.id} ditch is dry at (${x}, ${z})`).toBe(false);
+              }
+            if (lo < Infinity) expect(Math.abs(F.y - lo - d.depth), `the ${d.id} ditch's depth`).toBeLessThan(0.4);
+          }
+          for (const c of F.crossings) {
+            const d = F.ditches.find((q) => q.id === c.ditch)!;
+            let worst = 0;
+            const span = Math.min(d.maxOff, d.depth / Math.tan((F.innerDeg * Math.PI) / 180) + d.floor + d.depth / Math.tan((F.outerDeg * Math.PI) / 180));
+            for (let off = -2; off <= span; off += 0.5) {
+              const x = d.axis === 'x' ? d.at + d.out * off : c.at;
+              const z = d.axis === 'x' ? c.at : d.at + d.out * off;
+              const x2 = d.axis === 'x' ? x + d.out * 0.5 : x;
+              const z2 = d.axis === 'x' ? z : z + d.out * 0.5;
+              worst = Math.max(worst, (Math.atan(Math.abs(hf.height(x2, z2) - hf.height(x, z)) / 0.5) * 180) / Math.PI);
+            }
+            expect(worst, `the ${c.ditch} crossing at ${c.at} is walkable`).toBeLessThanOrEqual(24.5);
+          }
+          const nearCourt = wedgeCells(lv).filter((q) => Math.hypot(q.x - 0, q.z + 140) < 150);
+          expect(nearCourt.map((q) => `(${q.x}, ${q.z})`), 'no wedge within 150 m of the court').toEqual([]);
         }
         // the wedge report (a body that slid there can neither slide on nor walk away; the real motor judges each)
         const w = wedgeCells(lv);

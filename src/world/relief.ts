@@ -15,7 +15,7 @@ import { Heightfield } from '../core/terrain';
 import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
 import { LevelBuilder } from './builder';
 import { type TreeKind } from './forest';
-import { buriedShare, createLandforms, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, roundRocks, siteField, type LandformOptions } from './landforms';
+import { buriedShare, createLandforms, escapeAnalysis, LANDFORM_INFO, ROCK_FACE_BURIED, loneTallRocks, roundRocks, siteField, type LandformOptions } from './landforms';
 import { fbm, valueNoise } from './noise';
 import type { LandformCtx, LandformHook, Site } from './sites';
 import { siteTouching } from './sites';
@@ -2833,8 +2833,10 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   // (and the rims once more: the posts' hillside raised ground on the arenas' side, under the lines' margins)
   containmentRims(tc, info);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('posts', tc);
-  // THE LEVEL YARDS (leg 1: the gate stairs' open ground; the toll-road keeper's clearing)
+  // THE LEVEL YARDS (leg 1: the toll-road keeper's clearing)
   legOneYards(tc, layout);
+  // THE BANDIT KING'S FORT (a user ruling: a real fort plan, ruined in places): its terrace, ditches and crossings
+  fortBluff(tc, layout, info);
   // THE TEMPLE GROUND (last: the open stair's retaining terraces, the court's soft edges and the hilltop's lip)
   templeGround(tc, info);
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('temple', tc);
@@ -3704,7 +3706,7 @@ export function ascentReliefSolids(b: LevelBuilder, info: ReliefInfo, water: Asc
   info.fallWork = fallWork;
   info.keepOut.push(...keep);
   // (the level yards: no forest, no undergrowth, no thicket, no rock)
-  if (info.layout.stops.some((st) => st.boss === 'banditKing')) info.keepOut.push(GATE_STAIRS_YARD_RECT, KEEPER_YARD_RECT);
+  if (info.layout.stops.some((st) => st.boss === 'banditKing')) info.keepOut.push(KEEPER_YARD_RECT, FORT_FOOTPRINT);
   // (no wedge gap between two cuts' wall pieces where their lanes meet: a gap < 0.8 m is closed — the one piece reaches
   // to the other)
   {
@@ -4093,6 +4095,7 @@ export function buildAscentPreview(
   // natural rock is not a box (the captain's rule): every rock box but the parkour faces becomes round
   const rounded = roundRocks(b);
   dropWetRocks(b, [...water.reaches, water.pond], water.falls);
+
   dropLipRocks(b, info);
   const biome = ascentBiome(b.terrain, info);
   let slopeForest: Record<string, number> = {};
@@ -4181,9 +4184,15 @@ export function buildAscentPreview(
         const cz = fv.lip.z + fv.across.z * fv.hw * w - uz * back;
         const r = b.terrainRange(rectXZ(cx - s0 / 2, cz - s0 / 2, cx + s0 / 2, cz + s0 / 2));
         // (tagged 'outcrop': World Art draws a round rock as natural rock only for 'rock' / 'outcrop' — 'fall-rim' was not drawn)
-        b.solid(box3(cx - s0 / 2, r.min - 0.6, cz - s0 / 2, cx + s0 / 2, fv.lip.y + h, cz + s0 / 2), 'rock', { tag: 'outcrop', shape: 'cylinder' });
+        // (≤ 1.15 m over the ground at its centre: a lone round rock over 1.2 m stands in a cluster — the rock rule)
+        b.solid(box3(cx - s0 / 2, r.min - 0.6, cz - s0 / 2, cx + s0 / 2, Math.min(fv.lip.y + h, b.th(cx, cz) + 1.15), cz + s0 / 2), 'rock', { tag: 'outcrop', shape: 'cylinder' });
       }
     }
+  }
+  // (the last word on lone rocks — a cluster whose companion stood in the water was dropped, a rim rock on a low crest: lowered to 1.15 m over its ground)
+  for (const s of loneTallRocks(b.solids, (x, z) => b.th(x, z))) {
+    const c = { x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z + s.box.max.z) / 2 };
+    s.box.max.y = Math.max(s.box.min.y + 0.2, b.th(c.x, c.z) + 1.15);
   }
   b.zone('killVolume', box3(B.x0 - 30, -90, B.z0 - 30, B.x1 + 30, -30, B.z1 + 30), 'below-world');
   const level = b.build(bounds, { paper: '#f2eee4', ink: '#151515', wash: '#5d7b9b', accent: '#f08a4b', sunDir: { x: 0.12, y: 0.34, z: 0.93 }, fog: 0.004, seed, ...(snow ? { snow } : {}) });
@@ -5572,7 +5581,7 @@ export function designatedOpen(info: ReliefInfo, river: River): (x: number, z: n
   }
   for (const grp of L.groups) if (!grp.arena) circles.push([grp.at[0], grp.at[1], 6]); // the squads' standing ground
   // the level yards (leg 1: the gate stairs' open ground, the toll-road keeper's clearing)
-  if (L.stops.some((q) => q.boss === 'banditKing')) clearings.push(GATE_STAIRS_YARD_RECT, KEEPER_YARD_RECT);
+  if (L.stops.some((q) => q.boss === 'banditKing')) clearings.push(KEEPER_YARD_RECT, FORT_FOOTPRINT);
   // the reveal: the open riverside clearing between the bamboo's end and the first fort (from the river to the east)
   if (info.tight) {
     const a1 = L.stops.find((q) => q.boss && q.pad)?.pad;
@@ -7619,5 +7628,96 @@ export function levelYard(tc: TerrainComposer, Y: LevelYard, y: number): number 
 export function legOneYards(tc: TerrainComposer, layout: AscentLayout): number {
   const a1 = layout.stops.find((st) => st.boss === 'banditKing' && st.pad);
   if (!a1) return 0;
-  return levelYard(tc, GATE_STAIRS_YARD, a1.y) + levelYard(tc, KEEPER_YARD, 4.7);
+  // (the gate stairs' yard is gone: the fort's NW tower and north wall stand on it — `fortBluff`)
+  return levelYard(tc, KEEPER_YARD, 4.7);
 }
+
+/**
+ * THE BANDIT KING'S FORT (the user: "a more fort style layout but with walls that have crumbled in certain regions … you
+ * can regenerate the landscape in the first region"; the lead's d9032fc2; the world coder's first cut): the ground a
+ * ruined fort stands on — the numbers the world coder's plan uses, in one place so they cannot drift.
+ * - the TERRACE (x −24 … 16, z −162 … −118) level at the King's pad height: every wall line, tower and the court on it
+ *   (flat within 10 cm under each wall). The King's pad (x −16 … 16, z −156 … −124) and his east bank (x 16 → 18, a
+ *   2.5–3.05 m drop along z −156 … −126) are unchanged.
+ * - DRY DITCHES under the west, north and south walls: the inner slope under the wall 40°, a floor, the outer slope 28°
+ *   (walkable) up to the ground — only ever lowering; the north one keeps 6 m off A1's cut wall (its rim by z −112), the
+ *   south one climbs into the valley side's toe.
+ * - CROSSINGS: the north BREACH (x −12 … −4) and the west postern (z −140) and the south crossing (x 0): causeways at
+ *   the terrace's height, ramps ≤ 24° down into the ditch's floor either side (the chasers cross there).
+ * - (the east gatehouse's footings over the teeter bank: pending the lead's ruling — the bank is not touched here.)
+ */
+export const FORT_BLUFF = {
+  y: 6.0,
+  terrace: { x0: -24, z0: -162, x1: 16, z1: -118 },
+  innerDeg: 40,
+  outerDeg: 28,
+  rampDeg: 24,
+  ditches: [
+    // inner edge (the wall's outer face) as a line, the outward direction, its extent along the line, depth, floor width
+    { id: 'west', axis: 'x' as const, at: -24, out: -1, from: -168, to: -112, depth: 2.5, floor: 1.5, maxOff: 99 },
+    { id: 'north', axis: 'z' as const, at: -118, out: 1, from: -32, to: 6, depth: 2.0, floor: 0, maxOff: 99 },
+    // (the south one stops short of the valley side's toe — its outer side IS the toe, untouched beyond 3.5 m: cutting
+    // into the toe's 68° foot left a cliff the face fill raised back)
+    { id: 'south', axis: 'z' as const, at: -162, out: -1, from: -32, to: 10, depth: 2.0, floor: 0, maxOff: 3.5 },
+  ],
+  crossings: [
+    { ditch: 'north', at: -8, half: 4 }, // the breach, x −12 … −4
+    { ditch: 'west', at: -140, half: 2 }, // the outer ward's postern
+    { ditch: 'south', at: 0, half: 2 },
+  ],
+} as const;
+
+/** The fort's footprint — its terrace and ditches: no forest, no undergrowth, no thicket (a designated clearing). */
+export const FORT_FOOTPRINT: Rect = { x0: -34, z0: -168, x1: 16, z1: -112 };
+
+/** Shapes the fort's ground (only where the A1 camp is). Returns the vertices changed. */
+export function fortBluff(tc: TerrainComposer, layout: AscentLayout, info?: ReliefInfo): number {
+  const a1 = layout.stops.find((st) => st.boss === 'banditKing' && st.pad);
+  if (!a1) return 0;
+  const F = FORT_BLUFF;
+  const y = a1.y;
+  const H = tc.heights;
+  let n = 0;
+  const set = (i: number, v: number) => {
+    if (Math.abs(H[i] - v) > 1e-6) {
+      H[i] = v;
+      n++;
+    }
+  };
+  // the terrace
+  tc.forEachIn(rectXZ(F.terrace.x0, F.terrace.z0, F.terrace.x1, F.terrace.z1), (i) => set(i, y));
+  // the ditches (lower only), then the crossings (raise back to a causeway, ramps ≤ 24° into the floor)
+  const tI = Math.tan((F.innerDeg * Math.PI) / 180);
+  const tO = Math.tan((F.outerDeg * Math.PI) / 180);
+  const tR = Math.tan((F.rampDeg * Math.PI) / 180);
+  for (const d of F.ditches) {
+    const a = d.depth / tI;
+    const reach = a + d.floor + d.depth / tO + 2;
+    const r = d.axis === 'x' ? rectXZ(Math.min(d.at, d.at + d.out * reach), d.from, Math.max(d.at, d.at + d.out * reach), d.to) : rectXZ(d.from, Math.min(d.at, d.at + d.out * reach), d.to, Math.max(d.at, d.at + d.out * reach));
+    tc.forEachIn(r, (i, x, z) => {
+      const off = ((d.axis === 'x' ? x : z) - d.at) * d.out; // outward from the wall's face
+      if (off <= 0 || off > d.maxOff) return;
+      // (never under a path: the gate stairs run on the north ditch's outer side — a berm at the terrace's height)
+      if (info && info.pathD[i] <= PATH_SHOULDER + 0.6) return;
+      const dep = off < a ? off * tI : off < a + d.floor ? d.depth : Math.max(0, d.depth - (off - a - d.floor) * tO);
+      // (the extent's ends ease out over 3 m: no square end)
+      const along = d.axis === 'x' ? z : x;
+      const endFade = Math.min(1, Math.max(0, Math.min(along - d.from, d.to - along) / 3));
+      const tgt = y - dep * endFade;
+      if (tgt < H[i]) set(i, tgt);
+    });
+  }
+  for (const c of F.crossings) {
+    const d = F.ditches.find((q) => q.id === c.ditch)!;
+    const reach = d.depth / tI + d.floor + d.depth / tO + 2;
+    const r = d.axis === 'x' ? rectXZ(Math.min(d.at, d.at + d.out * reach), c.at - c.half - 8, Math.max(d.at, d.at + d.out * reach), c.at + c.half + 8) : rectXZ(c.at - c.half - 8, Math.min(d.at, d.at + d.out * reach), c.at + c.half + 8, Math.max(d.at, d.at + d.out * reach));
+    tc.forEachIn(r, (i, x, z) => {
+      const along = d.axis === 'x' ? z : x;
+      const off = Math.max(0, Math.abs(along - c.at) - c.half);
+      const tgt = y - off * tR;
+      if (tgt > H[i]) set(i, Math.min(y, tgt));
+    });
+  }
+  return n;
+}
+

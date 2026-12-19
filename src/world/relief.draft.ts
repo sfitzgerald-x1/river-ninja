@@ -117,6 +117,11 @@ export const A1_CASCADE_FOOT: P3 = [19.22, 3.4, -106.48];
 export function ascent1ADraft(): AscentLayout {
   const L: AscentLayout = structuredClone(ASCENT);
   L.bounds = { ...L.bounds, z0: -460 };
+  // THE FORT (FORT_BLUFF, a proposal to the structures coder): the gate stairs leave the court by the north breach
+  // (x −12 … −4), follow the north ditch's outer side and come round outside the west ditch onto the stair axis — the
+  // old line ran along the north wall and through the NW tower and both ditches' corner
+  const gs = L.paths.find((p) => p.id === 'gate-stairs');
+  if (gs) gs.points = [[0, 6, -124], [-8, 6, -124], [-8, 6, -113], [-33, 6, -113], [-38, 6, -119.5], [-38, 6, -114], [-38, 14, -92]];
   const spawn = L.stops.find((s) => s.kind === 'spawn')!;
   spawn.centre = [62, -425];
   spawn.y = 10;

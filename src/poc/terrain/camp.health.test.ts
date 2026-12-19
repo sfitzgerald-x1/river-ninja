@@ -39,10 +39,12 @@ describe("the Bandit King's camp: no stick on the toe, a way back up from the ri
     });
   for (const seed of [1, 2])
     it(`seed ${seed}: from the river margin under the east bank, back up onto the pad (≤ 20 m to a ramp)`, () => {
+      // (the fort, FORT_BLUFF: back in by the north breach (x −12 … −4) across its causeway, or by the south ditch's
+      // crossing at x 0 — its wall opening is the structures coder's)
       const outs: [[number, number], [number, number][]][] = [
-        [[17.6, -123], [[17, -119], [8, -116], [0, -130]]],
-        [[19, -140], [[19, -121], [16, -119], [8, -116], [0, -130]]],
-        [[19, -155], [[18, -163], [6, -163], [0, -150]]],
+        [[17.6, -123], [[18.5, -116], [12, -113], [-8, -114], [-8, -130]]],
+        [[19, -140], [[19, -121], [18.5, -116], [12, -113], [-8, -114], [-8, -130]]],
+        [[19, -155], [[18, -163], [6, -164], [0, -165], [0, -150]]],
       ];
       for (const [from, line] of outs) {
         const { r, at } = run(seed, from, line);
