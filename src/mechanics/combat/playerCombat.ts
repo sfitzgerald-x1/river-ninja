@@ -41,6 +41,8 @@ export const SLIDE_ANIM: AnimState = 'slideAttack';
 export const SPRINT_HIT: HitKind = 'sprintSlash';
 export const SLIDE_HIT: HitKind = 'legSweep';
 export const CUE_SPRINT = 'sprintAttack' as ControlCue;
+/** DENIED PRESSES (GameEvents.abilityDenied): why an UNLOCKED power's press was refused. */
+type DenyReason = 'geometry' | 'state' | 'cooldown';
 /** LOCKED POWERS: the press fields of X / R / F and the power each one belongs to (GameEvents.abilityLocked). */
 const LOCKED_KEYS: ReadonlyArray<readonly [string, AbilityId]> = [
   ['ability1', 'berserk'],
@@ -563,6 +565,9 @@ export class PlayerCombat implements PlayerCombatModule {
   private fireBuf = 0;
   private phaseBuf = 0;
   private phaseBufMove = { x: 0, y: 0 };
+  /** DENIED PRESSES: why a buffered press could not act yet (emitted as abilityDenied if its buffer runs out unused). */
+  private fireBufWhy: DenyReason | null = null;
+  private phaseBufWhy: DenyReason | null = null;
   /** This step's real (un-hit-stopped) length. */
   private realDtNow = 0;
   // ---- A10 the fodder-kill reward
@@ -2792,18 +2797,37 @@ export class PlayerCombat implements PlayerCombatModule {
     const input = ctx.input;
     const pr = input.pressed as Record<string, boolean>;
     const dead = motor.mode === 'dead';
-    if (dead) return;
+    if (dead) {
+      this.deniedWhileDown(ctx); // (a press while dead: refused for its state)
+      return;
+    }
     // BERSERK (X): any time — it changes how hits land, not what the body does
     if (pr.ability1 && this.ab.berserkReady()) {
       this.ab.startBerserk();
       ctx.events.emit('abilityUsed', { ownerId: self.id, id: 'berserk', pos: { ...motor.pos }, dir: forwardFromYaw(motor.yaw) });
-    }
+    } else if (pr.ability1 && this.ab.unlocked('berserk')) this.deny(ctx, 'berserk', this.ab.berserkLeft > 0 ? 'state' : 'cooldown');
     const idle = this.action === null && !this.casting;
-    // A9 BUFFERS (real time): a press older than COMBAT.attackBuffer is dropped
+    // A9 BUFFERS (real time): a press older than COMBAT.attackBuffer is dropped — DENIED then, with the last reason it
+    // could not act (abilityDenied: one event per press; a buffered press that acts in time emits nothing)
     this.fireBuf = Math.max(0, this.fireBuf - this.realDtNow);
     this.phaseBuf = Math.max(0, this.phaseBuf - this.realDtNow);
+    if (this.fireBuf <= 0 && this.fireBufWhy) {
+      this.deny(ctx, 'fire', this.fireBufWhy);
+      this.fireBufWhy = null;
+    }
+    if (this.phaseBuf <= 0 && this.phaseBufWhy) {
+      this.deny(ctx, 'phase', this.phaseBufWhy);
+      this.phaseBufWhy = null;
+    }
     const fireLegal = idle && this.ab.fireReady() && canThrowIn(motor.mode);
+    // a NEW press while an earlier one still waits in the buffer: the earlier press is denied now (one event per press)
+    if (pr.ability2 && this.fireBufWhy && !fireLegal) {
+      this.deny(ctx, 'fire', this.fireBufWhy);
+      this.fireBufWhy = null;
+    }
     if (pr.ability2 && !fireLegal && !this.casting && this.ab.unlocked('fire')) this.fireBuf = COMBAT.attackBuffer;
+    if (pr.ability2 && !fireLegal && this.ab.unlocked('fire') && this.casting) this.deny(ctx, 'fire', 'state'); // (a cast already under way)
+    if (this.fireBuf > 0 && !fireLegal) this.fireBufWhy = !this.ab.fireReady() ? 'cooldown' : 'state';
     // FIRE (R): a cast, upper body only (it never slows a run); the bolt leaves the hand at ABILITY.fire.startup.
     // A2: its target is picked AT THE PRESS with the throw's eligibility rules — the live lock in sight, else a fresh
     // auto pick (never the shuriken's cached one, whatever the shuriken ammo) — and led at the BOLT's speed
@@ -2813,6 +2837,7 @@ export class PlayerCombat implements PlayerCombatModule {
       // released already, it is a tap
       const buffered = !pr.ability2;
       this.fireBuf = 0;
+      this.fireBufWhy = null;
       const origin = motor.center();
       const target = this.fireTargetAt(ctx, self, origin, input);
       this.pressPredicted.fire = this.wAim.fire.mark;
@@ -2823,18 +2848,23 @@ export class PlayerCombat implements PlayerCombatModule {
     // PHASE (F): with the stick → the 6 m step (free); standing still → invisibility (the whole charge). Pressed while
     // busy, it is buffered with the stick it was pressed with
     if (pr.ability3 && !idle && this.ab.unlocked('phase')) {
+      if (this.phaseBufWhy) this.deny(ctx, 'phase', this.phaseBufWhy); // (the earlier buffered press: denied now)
       this.phaseBuf = COMBAT.attackBuffer;
       this.phaseBufMove = { x: input.move.x, y: input.move.y };
+      this.phaseBufWhy = 'state'; // (busy: denied if the buffer runs out before it can act)
     }
+    // (the still Phase running: a press does nothing — denied for its state)
+    if (pr.ability3 && idle && this.ab.unlocked('phase') && this.ab.stillLeft > 0) this.deny(ctx, 'phase', 'state');
     if ((pr.ability3 || this.phaseBuf > 0) && idle && this.ab.unlocked('phase') && this.ab.stillLeft <= 0) {
       const mv = pr.ability3 ? input.move : this.phaseBufMove;
       this.phaseBuf = 0;
+      this.phaseBufWhy = null;
       if (Math.hypot(mv.x, mv.y) > ABILITY.phase.stickDeadzone) {
         // A9: the step is FREE; the motor enforces stepLockout (mirrored here so a press inside it sends nothing)
-        if (!this.ab.stepReady() || !this.stepLockoutOver()) return;
+        if (!this.ab.stepReady() || !this.stepLockoutOver()) return this.deny(ctx, 'phase', 'cooldown');
         // in the air only while the motor reports air steps left (ABILITY.phase.airSteps per airborne period; absent = unknown)
         const airLeft = (motor as { airPhaseLeft?: number }).airPhaseLeft;
-        if (!motor.grounded && airLeft !== undefined && airLeft <= 0) return;
+        if (!motor.grounded && airLeft !== undefined && airLeft <= 0) return this.deny(ctx, 'phase', 'cooldown');
         const w = moveDirWorld(mv === input.move ? input : { ...input, move: mv });
         const l = Math.hypot(w.x, w.z) || 1;
         const dir = { x: w.x / l, y: 0, z: w.z / l };
@@ -2852,9 +2882,37 @@ export class PlayerCombat implements PlayerCombatModule {
       } else if (this.ab.stillReady()) {
         this.ab.startStill();
         ctx.events.emit('abilityUsed', { ownerId: self.id, id: 'phase', pos: { ...motor.pos }, dir: forwardFromYaw(motor.yaw) });
-      }
+      } else this.deny(ctx, 'phase', 'cooldown'); // (the vanish's charge spent)
     }
   }
+
+  /**
+   * DENIED PRESSES (GameEvents.abilityDenied, the captain's contract): an UNLOCKED power's press that is refused emits
+   * one `abilityDenied { ability, reason }` — nothing is spent and nothing else changes (the HUD flicks the icon). A
+   * locked power's press emits `abilityLocked` instead (lockedPresses); a press that acts emits nothing.
+   * THE MAPPING: Berserk — running already 'state', its cooldown 'cooldown', pressed while hurt / staggered / dead
+   * 'state'. Fire — no charge or the gap between casts 'cooldown', a cast under way 'state', busy (a swing, a throw, a
+   * dodge, a landing, a mode that cannot cast) until its 0.15 s buffer ran out 'state' (or 'cooldown' if it was the
+   * charge it waited for), hurt / dead 'state'. Phase — the step's 0.5 s lockout, no step charge, no air step left
+   * 'cooldown'; the vanish's charge spent 'cooldown'; the still Phase running 'state'; busy until its buffer ran out
+   * 'state'; the MOTOR's refusal (`phaseBlock`): 'geometry' (or a step shortened under minDistance) 'geometry', 'state'
+   * 'state', 'lockout' / 'airSteps' 'cooldown'; hurt / dead 'state'.
+   */
+  private deny(ctx: SimContext, ability: AbilityId, reason: DenyReason): void {
+    ctx.events.emit('abilityDenied' as never, { ability, reason } as never);
+  }
+  /** Presses on a step where the body cannot act (hurt, staggered, dead): every UNLOCKED power pressed is denied 'state';
+   *  a press buffered from before is dropped silently (it was denied or will be, once). */
+  private deniedWhileDown(ctx: SimContext): void {
+    if (this.deniedDownTime === ctx.time) return;
+    this.deniedDownTime = ctx.time;
+    const pr = ctx.input.pressed as Record<string, boolean>;
+    for (let i = 0; i < LOCKED_KEYS.length; i++) {
+      const [key, id] = LOCKED_KEYS[i];
+      if (pr[key] && this.ab.unlocked(id)) this.deny(ctx, id, 'state');
+    }
+  }
+  private deniedDownTime = NaN;
 
   /**
    * A3 — the shared afterMotor hook: the Player calls it in the SAME step, right after the motor consumed this step's
@@ -2871,6 +2929,10 @@ export class PlayerCombat implements PlayerCombatModule {
     const moved = Math.hypot(motor.pos.x - p.from.x, motor.pos.z - p.from.z);
     if (motor.snapResult !== 'applied' || moved < ABILITY.phase.minDistance - 1e-6) {
       this.ab.refuseStep();
+      // the MOTOR's reason (its public `phaseBlock`): geometry / state as such, its lockout or air steps as 'cooldown'
+      const why = (motor as unknown as { phaseBlock?: string }).phaseBlock;
+      // (no answer at all: the Player discarded the step — a hit inside its update — so the body's state refused it)
+      this.deny(ctx, 'phase', why === 'geometry' || (motor.snapResult === 'applied') ? 'geometry' : why === 'lockout' || why === 'airSteps' ? 'cooldown' : 'state');
       return;
     }
     this.ab.spendStep();
@@ -2903,6 +2965,7 @@ export class PlayerCombat implements PlayerCombatModule {
     this.advanceClocks(ctx);
     if (ctx.player && isPlayerActor(ctx.player)) this.rewards(ctx, ctx.player);
     this.lockedPresses(ctx);
+    this.deniedWhileDown(ctx);
     this.cues = [];
     this.throwTargetNow = null;
   }
