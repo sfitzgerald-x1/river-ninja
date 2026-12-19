@@ -70,10 +70,11 @@ class FakeBoss {
 
 /** Each post watches the court (as the world's posts do: watch points at 1.2 m over the ground). */
 const WATCH = [at(0, 1.2, 0), at(-5, 1.2, -4), at(5, 1.2, 4)];
-const fort = (posts: Post[], playerAt: Vec3, o: { fortId?: boolean } = {}) => {
+const fort = (posts: Post[], playerAt: Vec3, o: { fortId?: boolean; engaged?: boolean } = {}) => {
   const spawns = posts.map((p, i) => archerSpawn(110 + i, { ...p.pos }, yawTo(p.pos, at(0, 0, 0)), { groupId: GROUP, watch: WATCH.map((v) => ({ ...v })), ...(o.fortId === false ? {} : { fortId: FORT }) }));
   const w = arena(spawns, playerAt, { level: level(), player: 'stub' });
   const boss = new FakeBoss();
+  if (o.engaged === false) boss.engaged = false;
   w.sim.add(boss as unknown as Actor);
   w.step();
   return { w, boss };
@@ -177,8 +178,8 @@ describe("THE FORT'S POST ARCHERS", () => {
     console.log(`[fort] player on the wall-walk 1.4 m away: ticks off the post ${off}, jab telegraphs ${jabs}, role ${(a as unknown as { role: string }).role}`);
     expect(off).toBe(0);
   });
-  it('(4) an unaware post archer can be assassinated from behind on its own top', () => {
-    const { w } = fort([WALK], at(70, 0, -70));
+  it('(4) an unaware post archer can be assassinated from behind on its own top (BEFORE the boss engages: once he does, his whole fort is alert)', () => {
+    const { w } = fort([WALK], at(70, 0, -70), { engaged: false });
     const a = w.archers[0];
     w.run(0.5);
     // behind it (it faces the court, +x): on the wall-walk 0.9 m to its west
