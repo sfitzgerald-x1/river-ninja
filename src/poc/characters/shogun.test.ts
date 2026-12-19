@@ -99,7 +99,7 @@ it('scales the master from the published body and shifts his weight without movi
 });
 
 it('distinguishes the master from the valley boss and prefers an explicit radius', () => {
-  const v = setup(at(0, 0, 0)).master.view();
+  const v = { ...setup(at(0, 0, 0)).master.view(), radius: undefined };
   expect(bodyRadius({ ...v, height: 2 })).toBe(0.45);
   expect(bodyRadius({ ...v, height: 2.5 })).toBe(0.5625);
   expect(bodyRadius({ ...v, height: 2.5, radius: 0.58 })).toBe(0.58);
