@@ -35,6 +35,12 @@ export interface FireSpec {
    * is delivered the owner hears it through the normal hit path.
    */
   admit?: (ctx: SimContext, victim: Actor) => boolean;
+  /**
+   * Optional (default off): the patch never burns THROUGH A WALL — it reaches a body only with a clear line of sight
+   * from its centre (floor + 0.5 m) to the body's feet + 0.5 m; `burns()` answers the same. A boss whose fire must not
+   * hurt beyond the wall that clips its tell sets it.
+   */
+  wallBlocks?: boolean;
 }
 
 interface Patch extends FireSpec {
@@ -81,6 +87,9 @@ function createFireField(): FireField {
 
   const covers = (p: Patch, pos: Vec3): boolean =>
     pos.y >= p.pos.y - FIRE.below && pos.y <= p.pos.y + FIRE.height && Math.hypot(pos.x - p.pos.x, pos.z - p.pos.z) <= p.radius;
+  /** `covers`, and for a `wallBlocks` patch a clear line from its centre to the point (both + 0.5 m) */
+  const reaches = (ctx: SimContext, p: Patch, pos: Vec3): boolean =>
+    covers(p, pos) && (!p.wallBlocks || ctx.physics.lineOfSight({ x: p.pos.x, y: p.pos.y + 0.5, z: p.pos.z }, { x: pos.x, y: pos.y + 0.5, z: pos.z }));
   const feetOf = (b: Box3): Vec3 => ({ x: (b.min.x + b.max.x) / 2, y: b.min.y, z: (b.min.z + b.max.z) / 2 });
   const end = (ctx: SimContext, i: number): void => {
     const [p] = patches.splice(i, 1);
@@ -106,7 +115,7 @@ function createFireField(): FireField {
       for (const a of ctx.actors) {
         if (!a.alive()) continue;
         const feet = feetOf(a.bounds());
-        const patch = patches.find((p) => p.faction !== a.faction && covers(p, feet));
+        const patch = patches.find((p) => p.faction !== a.faction && reaches(ctx, p, feet));
         if (!patch || inWater(ctx, feet.x, feet.z)) continue;
         seen.add(a.id);
         const tick = patch.tick ?? (patch.faction === 'player' ? FIRE.playerTick : FIRE.enemyTick);
@@ -120,7 +129,7 @@ function createFireField(): FireField {
       for (const id of [...burning.keys()]) if (!seen.has(id)) burning.delete(id);
     },
     views: () => patches.map((p) => ({ id: p.id, pos: p.pos, radius: p.radius, age: p.age, duration: p.duration, faction: p.faction })),
-    burns: (ctx, pos, faction) => !inWater(ctx, pos.x, pos.z) && patches.some((p) => p.faction !== faction && covers(p, pos)),
+    burns: (ctx, pos, faction) => !inWater(ctx, pos.x, pos.z) && patches.some((p) => p.faction !== faction && reaches(ctx, p, pos)),
     coverage(rect, faction) {
       let n = 0;
       let hit = 0;

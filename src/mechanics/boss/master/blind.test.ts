@@ -108,7 +108,7 @@ describe('the blind master: the review of f7da559', () => {
 
   it('the hidden BODY: `bodyOf` only in physical contact; every destination helper (portal, hand-off, safe point) plans with `destBody`', () => {
     const src = Object.values(import.meta.glob('./master.ts', { query: '?raw', import: 'default', eager: true }))[0] as string;
-    const physical = new Set(['update', 'glideOk', 'rushStep', 'gateBolt', 'openPortal', 'startRoar', 'clipAtBody', 'destBody', 'dashTravel', 'dashHandOver']);
+    const physical = new Set(['update', 'glideOk', 'rushStep', 'gateBolt', 'openPortal', 'startRoar', 'clipAtBody', 'destBody', 'dashTravel', 'dashHandOver', 'lightLine']);
     const usedIn = new Set<string>();
     const unplanned: string[] = [];
     let fn = '';

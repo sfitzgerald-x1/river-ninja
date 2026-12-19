@@ -21,13 +21,14 @@ describe("the King's ruined fort", () => {
       expect(check(buildAscent(seed))).toBe('');
     });
 
-  it('with the post archers ON (FORT_POST_ARCHERS off for now): three archers, one on each post, each with the fort\'s id, and the sight rules as built', { timeout: 300_000 }, () => {
-    const on = buildAscent(1, { postArchers: true });
+  it('the post archers ON (the default since #316): three archers, one on each post, each with the fort\'s id, and the sight rules as built; OFF builds none', { timeout: 300_000 }, () => {
+    const on = buildAscent(1);
     expect(check(on)).toBe('');
     const ar = on.spawns.enemies.filter((e) => e.groupId === 2);
     expect(ar).toHaveLength(3);
     expect(ar.every((e) => e.fortId === 1)).toBe(true);
-    expect(buildAscent(1).spawns.enemies.filter((e) => e.groupId === 2)).toHaveLength(FORT_POST_ARCHERS ? 3 : 0);
+    expect(FORT_POST_ARCHERS).toBe(true);
+    expect(buildAscent(1, { postArchers: false }).spawns.enemies.filter((e) => e.groupId === 2)).toHaveLength(0);
   });
   it('the rules bite: the kick block moved, the north breach narrowed, a stair step gone, the vine bare, an archer without its fortId, the court short of the stockade, a fourth henchman', { timeout: 300_000 }, () => {
     const base = buildAscent(1, { postArchers: true });

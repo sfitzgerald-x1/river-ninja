@@ -64,7 +64,7 @@ export const FORT_SHRINE_ACTIVATION: readonly { name: string; x0: number; z0: nu
 /** THE THREE POST ARCHERS — OFF for now (the captain's decision: the fort lands without them while the combat coder's
  *  throttle is benched; they return with one line). The posts and their climbs are built either way;
  *  `buildAscent(seed, { postArchers: true })` builds them on (fort.test keeps them checked). */
-export const FORT_POST_ARCHERS = false;
+export const FORT_POST_ARCHERS = true;
 /** The King's starting henchmen (MIRRORED from the bandit module's `henchmen.start`: his fight is tuned on three). */
 export const KING_HENCHMEN_START = 3;
 export const FORT_COVER = { allMax: 10, noneMax: 15, hideMax: 10 } as const;
