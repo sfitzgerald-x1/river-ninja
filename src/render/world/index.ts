@@ -255,7 +255,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
     // The instanced village bypasses Forms. Its roof courses already reach
     // over the porches; include the tile lip but not the exposed deck.
-    for (const s of walls) if (s.tag==='village-roof' || s.tag==='well') {
+    for (const s of walls) if (s.tag==='village-roof' || (s.tag==='well' && villageSolid(s))) {
       const {min,max}=s.box;
       const roof=new T.Box3(new T.Vector3().copy(min),new T.Vector3().copy(max));
       if (s.tag==='well') roof.min.y=max.y-(max.y-min.y)*.1/2.5;

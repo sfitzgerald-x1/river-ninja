@@ -4,6 +4,8 @@ import { box3, boxesOverlap } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { Forms, naturalRock, rockJoints } from '../../render/world/forms';
 import { SwingGate } from '../../render/world/gate';
+import { tollCrossing } from '../../render/world/toll';
+import { vines } from '../../render/world/vines';
 import { Village } from '../../render/world/village';
 import { journeyStudy } from './journey';
 import { inspect, type Surface } from './planes.mjs';
@@ -25,14 +27,23 @@ export function jointConflicts(level:Level) {
   const ground=new Heightfield(level.terrain),forms=new Forms(!!level.backdrop.snow);
   const material=new T.ShaderMaterial();
   const fort=level.forts.find(f=>f.id===1)!;
-  for(const f of level.forts) if(f.gate) forms.gateOpenings.push(f.gate);
-  forms.tollJambs(fort.gate!);
-  add('jambs',forms.geometry());
-  const gate=new SwingGate(fort.gate!,fort,material);
-  gate.closed=true;
-  for(const [i,leaf] of gate.leaves.entries()) {
-    leaf.updateMatrix();
-    add(`gate#${i}`,leaf.geometry.applyMatrix4(leaf.matrix));
+  for(const f of level.forts) if(f.gate) {
+    forms.gateOpenings.push(f.gate);
+    if(f===fort) {
+      forms.tollJambs(f.gate);
+      add('jambs',forms.geometry());
+    }
+    const gate=new SwingGate(f.gate,f,material);
+    gate.closed=true;
+    for(const [i,leaf] of gate.leaves.entries()) {
+      leaf.updateMatrix();
+      add(`gate#${f.id}.${i}`,leaf.geometry.applyMatrix4(leaf.matrix));
+    }
+  }
+  const site=tollCrossing(level);
+  for(const d of level.decor) if(site?.camp(d) && (d.kind==='banner'||d.tag==='bandit-tent'||d.kind==='campfire')) {
+    forms.decor(d,ground,[],true);
+    add(`${d.tag??d.kind}#${d.id}`,forms.geometry());
   }
 
   const caps=new Forms(),seated=rockJoints(cliffPair);
@@ -57,6 +68,10 @@ export function jointConflicts(level:Level) {
     if(!naturalRock(s)&&s.tag!=='cliff'&&s.tag!=='bridge'&&s.group!==101&&s.group!==2001&&
       s.tag!=='gatehouse-roof'&&s.tag!=='gatehouse'&&s.tag!=='wall-post'&&
       s.tag!=='shrine-wall'&&s.tag!=='temple-wall') continue;
+    if(s.material==='vine') {
+      add(`vine#${s.id}`,vines([s],level.solids.filter(w=>w.material!=='vine')));
+      continue;
+    }
     forms.solid(fitted.get(s)??s,ground);
     add(`${s.tag}#${s.id}`,forms.geometry());
   }
@@ -77,7 +92,11 @@ export function jointConflicts(level:Level) {
   for(const prefix of ['cliff#','gate#','bridge#','beam#','palisade#','wall-post#','gatehouse-roof#','village-facades-','village-tiles#']) {
     if(!pieces.some(p=>p.name.startsWith(prefix))) throw Error(`Missing joint fixture: ${prefix}`);
   }
-  if(pieces.filter(p=>p.name.startsWith('crate#')&&p.box.max.y-p.box.min.y>3).length<2)
+  if(!fort.gate) for(const tag of ['arch-springer','fallen-section','rubble','fort-parapet','merlons','hall-pier',
+    'hall-wall','well','vine','barricade','bandit-tent','campfire','banner']) {
+    if(!pieces.some(p=>p.name.startsWith(`${tag}#`))) throw Error(`Missing A1 ruin: ${tag}`);
+  }
+  if(pieces.filter(p=>/^(crate|hall-pier|hall-wall)#/.test(p.name)&&p.box.max.y-p.box.min.y>3).length<2)
     throw Error('Missing A1 kick decks');
   return inspect(pieces);
 }
