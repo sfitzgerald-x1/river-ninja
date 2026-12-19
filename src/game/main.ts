@@ -560,6 +560,16 @@ const loop = new Loop({
     if (runEnded) endClock.tick(frameDt);
     const showNewRun = paused && store.active && !runEnded;
     if (newRunBtn.hidden === showNewRun) newRunBtn.hidden = !showNewRun;
+    if (showNewRun) {
+      // Touch: keep the button on one line (left:50% would halve its shrink-to-fit width) and between the pause sheet's
+      // two lists on tall layouts (matching its stacked threshold), so it covers no instruction. Desktop unchanged.
+      if (touch.active && !newRunBtn.style.width) {
+        newRunBtn.style.width = 'max-content';
+        newRunBtn.style.maxWidth = '95vw';
+      }
+      const bottom = !touch.active ? '14%' : stage.width < 0.97 * stage.height ? 'calc(50% - 16px)' : '10%';
+      if (newRunBtn.style.bottom !== bottom) newRunBtn.style.bottom = bottom;
+    }
     if (hv.run.shareUrl && !PRACTICE) { // a practice start (any ?at= / ?skip=) is not a real run: no share link
       if (shareLink.href !== hv.run.shareUrl) shareLink.href = hv.run.shareUrl;
       if (endClock.shareVisible) shareLink.hidden = false;

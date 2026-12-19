@@ -129,6 +129,43 @@ it('masks only the feinting target until one exit remains, even when locks chang
   bus.emit('runStart', { at: 0 }); bus.emit('lockOn', { targetId: 2 }); expect(visible()).toBe(true);
 });
 
+it.each(['dead', 'won'] as const)('switches desktop hints to touch even on a hybrid and retains tap on %s results', state => {
+  const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
+  const view: HudView & { touchControls?: boolean } = {
+    hp: 4, maxHp: 5, shuriken: 4, shurikenMax: 5, charge: 0, boss: null, hidden: false, lockOn: null,
+    prompt: 'Click — Assassinate', paused: false, dead: false, mouseLocked: undefined, affordances: [],
+    abilities: [ { id: 'fire', unlocked: true, cooldown: 0, cooldownMax: 15 },
+      { id: 'phase', unlocked: false, cooldown: 0, cooldownMax: 30 } ],
+  };
+  const text: string[] = [], record = (s: string) => text.push(s);
+  const c = new Proxy({ globalAlpha: 1, fillText: record, strokeText: record, createLinearGradient: () => ({ addColorStop() {} }) }, {
+    get: (t, k) => Reflect.get(t, k) ?? (() => {}),
+  }) as unknown as CanvasRenderingContext2D;
+  const draw = (v: HudView, dt = 0.35) => {
+    text.length = 0; hud.update(dt, v); hud.draw(c, 390, 844, 0, vi.fn()); return text.join('|');
+  };
+  bus.emit('abilityLocked', { id: 'phase' });
+  expect(draw(view)).toContain('Left click|Assassinate');
+  expect(text).toContain('R'); expect(text).toContain('Locked · defeat the Hollow Ronin');
+  view.touchControls = true;
+  expect(draw(view)).not.toMatch(/click|assassinate|locked|\bR\b/i);
+  view.prompt = null; view.affordances = ['attack', 'charge', 'throw', 'fire'];
+  bus.emit('abilityUnlocked', { id: 'fire', pos: v3() });
+  expect(draw(view)).toContain('Fire    ·    Tap');
+  expect(draw(view)).not.toMatch(/click|hold to charge|\b[ER]\b/i);
+  view.paused = true;
+  expect(draw(view)).toContain('Phase · defeat the Hollow Ronin');
+  expect(text).toContain('Drag right side');
+  expect(text).toContain('Walk to the bell');
+  expect(text).toContain('Tap the play button at top right to resume');
+  expect(text.join('|')).not.toMatch(/click|mouse|space|shift|tab|\b[XRFEQZ]\b/i);
+  // Results receive a fresh view without the now-disposed touch controls.
+  delete view.touchControls;
+  expect(draw({ ...view, paused: false, run: { state, kills: 8, bosses: 2, time: 47 } }, 2)).toContain('Tap for a new run');
+  expect(text.join('|')).not.toMatch(/click|space/i);
+  hud.dispose();
+});
+
 it('projects a visible target only and adds the assassination binding once', () => {
   const hud = new InkHud();
   const view: HudView = { hp: 4, maxHp: 5, shuriken: 4, shurikenMax: 5, charge: 0, boss: null,
