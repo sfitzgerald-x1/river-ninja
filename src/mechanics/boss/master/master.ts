@@ -364,7 +364,6 @@ function berserkLive(p: Actor): boolean {
 const STAND_ON_POINT = 0.15;
 /** (review of c1a24fa) the tell re-check: the shown point's support within this of the shown elevation (m) */
 const TELL_SUPPORT_TOL = 0.05;
-const NO_FIRE_PHYSICS = new WeakMap<SimContext['physics'], SimContext['physics']>();
 export const LOCKED_STARTS: ReadonlySet<string> = new Set(['chainWindup', 'rushWindup', 'antiAirWindup', 'levitate', 'stepVanish', 'counterStep', 'counterWindup', 'dodge', 'foot']);
 export class ShogunMaster implements BossActor {
   readonly id: number;
@@ -776,10 +775,8 @@ export class ShogunMaster implements BossActor {
   /** (review of e6daea2) his shown point is still a valid spot: the portal filter on geometry alone (no bodies) */
   private tellPointValid(ctx: SimContext, p: Vec3): boolean {
     // (review of c1a24fa) fire is judged when the point is CHOSEN; once shown, fire of either side neither cancels nor
-    // moves him (he burns in the player's): the re-check runs on a proxy of the physics, which has no fire registry
-    let ph = NO_FIRE_PHYSICS.get(ctx.physics);
-    if (!ph) NO_FIRE_PHYSICS.set(ctx.physics, (ph = new Proxy(ctx.physics, {})));
-    if (!blinkSpotOk({ ...ctx, physics: ph, actors: [] } as SimContext, this.blinker(this.vanishFrom ?? this.pos), p)) return false;
+    // moves him (he burns in the player's): the shared spot check with `ignoreFire`
+    if (!blinkSpotOk({ ...ctx, actors: [] } as SimContext, this.blinker(this.vanishFrom ?? this.pos), p, undefined, { ignoreFire: true })) return false;
     // the support under the shown point still at the shown elevation (± TELL_SUPPORT_TOL; blink's 0.15 m is the Ronin's)
     const g = ctx.physics.groundHeight(p.x, p.z, p.y + 0.2).y;
     return Number.isFinite(g) && Math.abs(g - p.y) <= TELL_SUPPORT_TOL;

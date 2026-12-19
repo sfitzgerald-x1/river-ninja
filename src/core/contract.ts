@@ -666,6 +666,10 @@ export interface CharacterView {
    *  plays more fast and aggressive", and "give him an updated model when the armor break happens"): true from the
    *  armour-break beat on (stage 2). Renderers draw the cracked-armour model and the shatter. Absent = intact. */
   armourCracked?: boolean;
+  /** The Shogun master's heavy finisher: true during the tell of the cut that ends a vanish string in which at least one
+   *  echo actually swung, the one cut that costs 3 pips. It is final from the tell's first tick. Renderers draw a distinct
+   *  held tell (e.g. a blade glint) so the extra damage reads before it lands. Absent = an ordinary cut. */
+  heavyCut?: boolean;
   /** When `anim` is an upper-body override over locomotion (e.g. the player's Fire `cast`), the motor's own animation
    *  underneath it, its clock and its progress, so the renderer can keep the legs on the real locomotion (a double jump
    *  or a landing during the cast) instead of latching the state it saw before the override. Absent = no override. */
