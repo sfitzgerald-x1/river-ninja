@@ -1,4 +1,5 @@
 import type { Brush, Ring } from './model';
+import { masterPointZ, masterSwordScale } from './dimensions';
 
 const { PI, cos, sin, abs } = Math;
 const sides = [-1, 1];
@@ -14,7 +15,9 @@ export const gilt = 45,
   eye = 48,
   plume = 49,
   crest = 50,
-  breast = 51;
+  breast = 51,
+  steel = 52,
+  stroke = 53;
 
 function kabuto(b: Brush) {
   b.joint = 'hood';
@@ -172,20 +175,21 @@ function kabuto(b: Brush) {
 
 function skirt(b: Brush) {
   b.joint = 'hips';
-  b.plate(black, 0, -1.157, 0, 1.246, 1.244, 0.886, 0.59);
+  b.plate(black, 0, -0.72, 0, 1.111, 0.807, 0.807, 0.72);
   // Eight independent fans of sliding lames. Shorten the two side
   // panels to expose the knee as it passes the supporting leg.
   for (let j = 0; j < 8; j++) {
     const a = (j * PI) / 4;
-    for (let i = 0; i < 4; i++)
-      b.lame(i === 3 || i === 0 ? laced : iron, 8, (u, v, lip) => {
-        const f = (i + 1 - 1.19 * v) / 4,
+    const count = j % 4 === 0 ? 4 : 3;
+    for (let i = 0; i < count; i++)
+      b.lame(i === count - 1 ? laced : iron, 8, (u, v, lip) => {
+        const f = (i + 1 - 1.19 * v) / count,
           t = a + (u - 0.5) * 0.756,
           r = 1 + 0.057 * (1 - v) - lip;
         return [
-          sin(t) * (0.952 + 0.77 * f) * r,
-          0.04 - f * (1.327 - 0.22 * abs(sin(a))) + 0.068 * (2 * u - 1) ** 2,
-          cos(t) * (0.762 + 0.49 * f) * r,
+          sin(t) * (0.952 + 0.442 * f) * r,
+          0.04 - f * (1.096 - 0.365 * abs(sin(a))) + 0.068 * (2 * u - 1) ** 2,
+          cos(t) * (0.762 + 0.343 * f) * r,
         ];
       });
   }
@@ -207,15 +211,15 @@ function cuirass(b: Brush) {
     });
   for (const s of sides) {
     // Shoulder guards: swept, overlapping scales on a black under-cap.
-    b.oval(lacquer, s * 1.009, 0.583, 0, 0.582, 0.407, 0.525, 0.009, 12);
+    b.oval(lacquer, s * 0.96, 0.674, 0, 0.487, 0.333, 0.464, 0.009, 12);
     for (let i = 0; i < 4; i++)
       b.lame(i === 0 || i === 3 ? laced : iron, 20, (u, v, lip) => {
         const a = (s * PI) / 2 + (u - 0.5) * 4.77,
           f = (i + 1 - 1.26 * v) / 4,
-          r = 0.485 + 0.249 * f + 0.113 * (1 - v) - lip;
+          r = 0.451 + 0.153 * f + 0.089 * (1 - v) - lip;
         return [
-          s * (0.928 + 0.327 * f) + r * sin(a),
-          0.988 - 0.633 * f - 0.176 * (s * sin(a)) + 0.082 * cos(2 * a),
+          s * (0.893 + 0.181 * f) + r * sin(a),
+          0.999 - 0.491 * f - 0.159 * (s * sin(a)) + 0.082 * cos(2 * a),
           r * cos(a),
         ];
       });
@@ -265,8 +269,8 @@ function cuirass(b: Brush) {
         const t = k / 9,
           w = 0.112 * (1 - t * t) * (i % 2 ? 0.43 : 1) + 0.002;
         path.push([
-          s * (1.243 + 0.068 * i + t * (0.554 + 0.31 * sin(2 * i)) + 0.14 * sin(t * 6)),
-          0.632 - 0.09 * i + t * (0.403 + 0.224 * sin(4 * i)) + 0.08 * sin(t * 8 + i),
+          s * (1.073 + 0.056 * i + t * (0.464 + 0.28 * sin(2 * i)) + 0.14 * sin(t * 6)),
+          0.691 - 0.052 * i + t * (0.403 + 0.224 * sin(4 * i)) + 0.08 * sin(t * 8 + i),
           -0.32 - t * (0.84 + 0.317 * i),
           w,
           w * 0.63,
@@ -275,6 +279,39 @@ function cuirass(b: Brush) {
       b.loft(plume, path, 5, 0, [1, 0, 0]);
     }
   }
+}
+
+// Both sockets use the same bevel and the same UVs around the section.
+// At rest the steel closes to a point. During a swipe its terminal ring
+// shares the ink socket's transverse axes (paint.ts), so a shrinking
+// stroke cannot leave a second tip, a collar or a gap in the edge.
+const joinWidth = 0.016;
+const joinDepth = 0.006;
+export function templeBlade(b: Brush) {
+  const blade: Ring[] = [];
+  const start = 0.154 * masterSwordScale;
+  for (let i = 0; i < 16; i++) {
+    const t = i / 16;
+    const bow = 0.045 * sin(PI * Math.min(t / 0.93, 1)) ** 2;
+    blade.push([0, bow, start + t * (masterPointZ - start), 0.065 - 0.031 * t, 0.022 - 0.009 * t]);
+  }
+  blade.push([0, 0, masterPointZ, joinWidth, joinDepth]);
+  b.loft(steel, blade, 10, 0, [0, 1, 0]);
+}
+
+export function templeStroke(b: Brush) {
+  b.loft(
+    stroke,
+    [
+      [0, 0, 0, joinWidth, joinDepth],
+      [0, 0, 0.42, 0.012, 0.004],
+      [0, 0, 0.86, 0.008, 0.003],
+      [0, 0, 1, 0],
+    ],
+    10,
+    0,
+    [0, 1, 0],
+  );
 }
 
 export function templeArmour(b: Brush) {
@@ -299,6 +336,21 @@ export const templeWash = `
     finishInk(vec3(.038,.023,.036)+.093*split.r+red*vec3(.7+.23*split.b,.014,.006));
     return;
   }
+  if(k==${steel}. || k==${stroke}.) {
+    // One continuous, bone-white cutting edge. The cooler flat darkens
+    // into sumi along the same stroke; no second outline at the joint.
+    float run=k==${steel}.?st.y:1.+.53*st.y;
+    float bevel=cos(6.283*st.x);
+    float tooth=texture2D(brush,vec2(st.x,run*.59),-1.).r-.43;
+    float ha=smoothstep(.59,.76,bevel+.094*tooth);
+    float tip=smoothstep(.82,1.54,run);
+    vec3 steel=mix(vec3(.121,.136,.163),vec3(.434,.483,.52),smoothstep(-.54,.41,bevel));
+    steel+=vec3(.161,.152,.108)*smoothstep(.52,.84,-bevel);
+    steel=mix(steel,vec3(.053,.044,.057),tip);
+    vec3 edge=mix(vec3(1.,.954,.811),vec3(.99,.615,.181),tip);
+    finishInk(mix(steel,edge,ha)+.084*tooth);
+    return;
+  }
   if(k>=${gilt}. || k==${leaf}. || k==${lacquer}.) {
     vec2 uv=st+vec2(.019*sin(4.*st.y+st.x*9.),.023*st.x);
     vec4 dry=texture2D(brush,uv*vec2(1.3,.37),-1.25);
@@ -315,10 +367,14 @@ export const templeWash = `
     vec3 pigment=k==${lacquer}.?enamel:gold;
     if(k==${breast}.) {
       float h=st.y+.057*fibre;
-      pigment=mix(gold,vec3(1.08,.764,.235)+.28*fibre,.34+.31*smoothstep(.19,.52,h));
-      pigment*=1.-.48*smoothstep(.61,.95,h);
-      pigment=mix(pigment,coal,1.-smoothstep(.064,.107,h));
-      pigment+=vec3(.21,.185,.094)*(1.-smoothstep(0.,.044,abs(h-.145)));
+      // Keep the central field dark behind both hands. Thin metal catches
+      // the light down the breastbone, not in stripes across the chest.
+      float ridge=abs(sin(6.283*st.x));
+      float gleam=smoothstep(.49,.95,light)*.073;
+      pigment=enamel+gleam*(1.-smoothstep(.24,.62,h));
+      pigment*=1.-.68*smoothstep(.53,.95,h);
+      pigment=mix(pigment,gold,.75*(1.-smoothstep(.021,.061,ridge+.02*fibre)));
+      if(h<.071) pigment=coal;
     }
     if(k==${crest}.) {
       float bevel=abs(cos(6.283*st.x));
@@ -334,12 +390,13 @@ export const templeWash = `
       float aa=min(.31,.5*fwidth(st.x*count));
       float knot=(1.-smoothstep(.132-aa,.172+aa,gap))*(1.-smoothstep(.18,.27,abs(h-.574)));
       float cord=1.-smoothstep(.036,.082,abs(h-.56));
-      vec3 plate=k==${iron}.?enamel:gold;
-      plate=mix(plate,gold,max(hem,1.-smoothstep(.013,.029,rim)));
+      float bound=k==${laced}.?1.:0.;
+      vec3 plate=enamel+.041*light;
+      plate=mix(plate,gold,bound*max(hem,1.-smoothstep(.013,.029,rim)));
       plate*=1.-.63*smoothstep(.63,.99,h);
-      plate+=vec3(.29,.24,.19)*(1.-smoothstep(.018,.061,abs(h-.114)));
+      plate+=vec3(.21,.18,.14)*(1.-smoothstep(.018,.061,abs(h-.114)));
       pigment=mix(plate,coal,max(knot,cord));
-      pigment+=vec3(.18,.132,.095)*knot*smoothstep(.36,.6,dry.b);
+      pigment+=gold*(.19+.38*bound)*knot*smoothstep(.31,.54,dry.b);
       if(h<.05) pigment=coal;
     }
     float heat=clamp(.18+.53*(1.-grazing)+.29*drag.b+.19*sin(omen.x*9.+rest.y*9.),0.,.88);
@@ -352,11 +409,18 @@ export const templeWash = `
 
 export function templeGreaves(b: Brush, side: 'L' | 'R') {
   b.joint = `shin${side}`;
-  for (let i = 0; i < 3; i++) {
-    const w = 0.126 - 0.012 * i;
-    b.plate(i === 1 ? lacquer : gilt, 0, 0.082 + 0.091 * i, -0.012, w, 0.079, w * 1.066, 0.907, 0.005);
-  }
+  // One long flute on a dark shin rather than bands around the calf.
+  b.loft(
+    leaf,
+    [
+      [0, 0.074, -0.111, 0.002],
+      [0, 0.153, -0.118, 0.015],
+      [0, 0.346, -0.095, 0.002],
+    ],
+    6,
+    0,
+  );
   b.joint = `arm${side}`;
-  b.plate(gilt, 0, 0.091, 0, 0.119, 0.103, 0.111, 0.8, 0.004);
-  b.plate(leaf, 0, 0.284, 0, 0.091, 0.038, 0.089, 0.95, 0);
+  // Black at the elbow, then one bright reverse-tapered wrist cuff.
+  b.plate(gilt, 0, 0.157, 0, 0.102, 0.077, 0.097, 0.9, 0.004);
 }
