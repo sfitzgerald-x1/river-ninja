@@ -2888,7 +2888,7 @@ describe('the two-stage Shogun’s tells', () => {
     expect(positions(stamps).filter(near).length).toBe(0);
     for (let i = 1; i <= 27; i++) { // the 0.45 s tell
       blade.time = i / 60;
-      vfx.update(1 / 60, [master({ anim: 'windup', heavyCut: true } as Partial<CharacterView>)], i / 60);
+      vfx.update(1 / 60, [master({ anim: 'windup', heavyCut: true })], i / 60);
       expect(positions(stamps).filter(near).length).toBe(2); // gold under paper, every frame of the tell
     }
     blade.time = 0.5; vfx.update(1 / 60, [master({ anim: 'attack' })], 0.5);

@@ -2109,7 +2109,7 @@ export class InkVfx implements VfxSystem {
       if (!raging && this.masterRaging) this.rageBurst(a); // rage spent: the stagger burst
       this.masterRaging = raging;
       if (a.castPattern === 'fan' && a.castPhase === 'charge') this.fanTell(a);
-      if ((a as CharacterView & { heavyCut?: boolean }).heavyCut && a.hp > 0 && !a.hidden && a.presence !== 0) this.heavyGlint(a, time);
+      if (a.heavyCut && a.hp > 0 && !a.hidden && a.presence !== 0) this.heavyGlint(a, time);
     }
     if (a.exposed) {
       const opening = this.exposedAt === undefined;
