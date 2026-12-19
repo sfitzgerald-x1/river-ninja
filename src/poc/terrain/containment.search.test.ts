@@ -13,12 +13,14 @@ import { box3, Rng, yawOf, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { longJump } from '../../mechanics/player/jumpkit';
-import { ascent1ADraft } from '../../world/relief.draft';
+import { ascent1ADraft, ascentJourneyDraft } from '../../world/relief.draft';
 // DRAFT: the structures coder's cut-1A points until layout v0.7 lands (then back to `ASCENT`)
-const ASCENT = ascent1ADraft();
+// (RN_JOURNEY=1: the journey's draft — leg 2's pilot, legs 3–4 moved north)
+const ASCENT = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.RN_JOURNEY === '1' ? ascentJourneyDraft() : ascent1ADraft();
 import { LevelBuilder } from '../../world/builder';
 import { buildAscentPreview, containmentReport, sealBoxes } from '../../world/relief';
 import { TerrainComposer } from '../../world/terrain';
+import { RiverIndex } from '../../world/water';
 
 vi.setConfig({ testTimeout: 600_000 });
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
@@ -28,6 +30,7 @@ const RUNS = MEASURE ? 300 : 40;
 const preview = buildAscentPreview(ASCENT, 1);
 const level = preview.level;
 const info = preview.info;
+const waterIx = level.rivers.map((rv) => new RiverIndex(rv));
 const T = level.terrain;
 const vIdx = (x: number, z: number) => Math.round((z - T.originZ) / T.cellSize) * T.cols + Math.round((x - T.originX) / T.cellSize);
 const report = containmentReport(level, ASCENT, info).filter((r) => r.arena !== 'valley');
@@ -117,6 +120,26 @@ const arenas: Arena[] = report.map((r) => {
     return bestL;
   };
   const marginLine = { x: r.lineAt[0], y: 0, z: r.lineAt[1] };
+  // SWIM STARTS (water never hurts — swimming is a way to travel): the water the arena's flood reaches on the low side,
+  // nearest a line cell within 30 m
+  let swim: { line: Vec3; low: Vec3 } | null = null;
+  {
+    let bd = Infinity;
+    for (let i = 0; i < r.mask.length; i++) {
+      if (!r.mask[i]) continue;
+      const c = i % T.cols;
+      const x = T.originX + c * T.cellSize;
+      const z = T.originZ + ((i - c) / T.cols) * T.cellSize;
+      if (info.shelfIndex(x, z) > ga || !waterIx.some((wi) => wi.surfaceAt(x, z) !== null)) continue;
+      for (const lc of lineCells) {
+        const d = Math.hypot(lc.x - x, lc.z - z);
+        if (d <= 30 && d < bd) {
+          bd = d;
+          swim = { line: lc, low: { x, y: 0, z } };
+        }
+      }
+    }
+  }
   return {
     id: r.arena,
     ga,
@@ -126,6 +149,7 @@ const arenas: Arena[] = report.map((r) => {
       { name: 'least margin', line: marginLine, low: { x: r.lowAt[0], y: 0, z: r.lowAt[1] } },
       { name: 'inside corner', line: corner, low: lowOf(corner) },
       { name: 'seal', line: { x: sb.at.x + sb.at.dx * 3, y: 0, z: sb.at.z + sb.at.dz * 3 }, low: { x: sb.at.x - sb.at.dx * 6, y: 0, z: sb.at.z - sb.at.dz * 6 } },
+      ...(swim ? [{ name: 'swim', line: swim.line, low: swim.low }] : []),
     ],
   };
 });
@@ -155,7 +179,7 @@ function randomRun(a: Arena, spot: Arena['spots'][number], rng: Rng): { crossed:
   let start = snap(spot.low.x, spot.low.z);
   for (let k = 0; k < 12; k++) {
     const c = snap(spot.low.x + rng.range(-4, 4), spot.low.z + rng.range(-4, 4));
-    if (a.mask[vIdx(c.x, c.z)] && info.shelfIndex(c.x, c.z) <= a.ga && walkable(c)) {
+    if (a.mask[vIdx(c.x, c.z)] && info.shelfIndex(c.x, c.z) <= a.ga && (spot.name === 'swim' ? waterIx.some((wi) => wi.surfaceAt(c.x, c.z) !== null) : walkable(c))) {
       start = c;
       break;
     }

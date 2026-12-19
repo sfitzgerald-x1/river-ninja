@@ -2,6 +2,7 @@ import * as T from 'three';
 import { expect, it } from 'vitest';
 import type { Fall, River } from '../../core/contract';
 import { riverSample } from '../../core/physics';
+import { nibTargets } from '../ink/nib';
 import { feeds, receives, waterfall } from './falls';
 import { buildRiverValley } from '../../world';
 import { buildAscent } from '../../world/ascent/build';
@@ -148,17 +149,64 @@ it('shares one wash at the pond mouth and lands every ascent ribbon inside both 
     expect(m.material.uniforms.wetMap.value).toBe(ponds.find(p=>p.mouth)!.mesh.material.uniforms.wetMap.value);
     m.geometry.dispose();m.material.dispose();
   }
+  const {outlet:{value:lip},roll:{value:extent}}=mouth.uniforms;
+  expect(extent.x).toBeGreaterThan(0);
   expect(falls?.length).toBeGreaterThan(0);
   for(const f of falls!) {
     const [head]=riverMeshes(rivers.find(r=>feeds(r,f))!,ink,backdrop,falls);
     const [pool]=riverMeshes(rivers.find(r=>receives(r,f))!,ink,backdrop,falls);
     const [sheet,mist]=waterfall(f,ink,rivers);
     wet(sheet,head,pool);
+    // The receiver's mask must follow the actual, often off-axis foot.
+    const {pool:{value:center},contact:{value:arc}}=pool.material.uniforms;
+    const row=sheet.geometry.attributes.position,stride=row.count/45;
+    for(let k=stride-1;k<row.count;k+=stride) {
+      const x=row.getX(k)-center.x,z=row.getZ(k)-center.y;
+      const u=(z*arc.x-x*arc.y)/arc.z;
+      const sag=arc.w*(1-Math.sqrt(Math.max(0,1-u*u)));
+      expect(Math.abs(x*arc.x+z*arc.y+sag)).toBeLessThan(.01);
+      expect(row.getY(k)+.34).toBeCloseTo(sheet.material.uniforms.poolY.value,4);
+    }
+    if(f.lip.x===lip.x && f.lip.z===lip.y) {
+      // Both rows of the curved crest, including the upstream ends,
+      // must be in the full-strength region of the common wash.
+      const p=sheet.geometry.attributes.position;
+      for(let i=0;i<p.count;i+=p.count/45) for(const j of [i,i+1]) {
+        const x=p.getX(j)-lip.x, z=p.getZ(j)-lip.y;
+        expect(x*lip.z+z*lip.w).toBeGreaterThan(-extent.x);
+        expect(Math.abs(z*lip.z-x*lip.w)).toBeLessThan(extent.y);
+      }
+      expect(p.getY(1)-p.getY(0)).toBeLessThan(.003);
+    }
     for(const m of [head,pool,sheet,mist]) {m.geometry.dispose();m.material.dispose();}
   }
   for(const pond of ponds) {pond.mesh.geometry.dispose();pond.mesh.material.dispose();pond.dispose();}
   mouth.uniforms.wetMap.value.dispose();ink.dispose();
 },30000);
+
+it('keeps the uninked water opaque and spray from refilling the ink mask',()=>{
+  const field=new T.Texture(),target=new T.WebGLRenderTarget(),scene=new T.Scene(),eye=new T.Camera();
+  const lower=course([[-11.4,8,-57.4],[-11.4,8,-68]]);
+  const [pool]=riverMeshes(lower,field,makeTestLevel().backdrop,[fall]);
+  const [sheet,spray]=waterfall(fall,field,[lower]);
+  const pond=new Pond(course([[0,8,0],[0,8,10]],0),field);
+  nibTargets.add(target);
+  for(const t of [null,target,null]) {
+    const renderer={getRenderTarget:()=>t} as T.WebGLRenderer;
+    for(const m of [sheet,pool,pond.mesh]) {
+      m.material.onBeforeRender(renderer,scene,eye,m.geometry,m,null!);
+      expect(m.material.uniforms.inkPass.value).toBe(t===target);
+    }
+    spray.onBeforeRender(renderer,scene,eye,spray.geometry,spray.material,null!);
+    expect(spray.material.blending).toBe(t?T.CustomBlending:T.NormalBlending);
+    expect(spray.material.blendSrcAlpha).toBe(T.ZeroFactor);
+    expect(spray.material.blendDstAlpha).toBe(T.OneFactor);
+    spray.onAfterRender(renderer,scene,eye,spray.geometry,spray.material,null!);
+    expect(spray.material.blending).toBe(T.NormalBlending);
+  }
+  for(const m of [pool,sheet,spray,pond.mesh]) {m.geometry.dispose();m.material.dispose();}
+  pond.dispose();field.dispose();target.dispose();
+});
 
 it('draws only explicit curtains, plumb below the lip, with spray at the authored foot',()=>{
   const field=new T.Texture();
