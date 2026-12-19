@@ -17,7 +17,7 @@ import { segRectDist, type LandformCtx, type LandformHook, type Site } from '../
 import { loneTallRocks, roundRocks } from '../landforms';
 import { rectXZ } from '../terrain';
 import { vinedBlock } from '../structures';
-import { arenaFrames, ARENAS, BOSS_IDS, buildArenas, closedCourt, TEMPLE_CLIFF_GROUP, type ArenaFrame, FORT_SHRINE_ACTIVATION, keepArenas, OPEN_FORT_SHRINE_SPOTS, OPEN_FORTS, setClass } from './arenas';
+import { arenaFrames, ARENAS, BOSS_IDS, buildArenas, closedCourt, FORT_POST_ARCHERS, TEMPLE_CLIFF_GROUP, type ArenaFrame, FORT_SHRINE_ACTIVATION, keepArenas, OPEN_FORT_SHRINE_SPOTS, OPEN_FORTS, setClass } from './arenas';
 import { platform, stairs, templeGate, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentLayout, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
@@ -68,7 +68,10 @@ export interface AscentOptions {
   /** The landform hook (rocks, terrain character) run on the terrain coder's relief; default the terrain coder's
    *  `ascentLandforms(info)`; null: none (the bare relief). */
   landforms?: LandformHook | null;
+  /** The fort's three post archers (default `FORT_POST_ARCHERS`). */
+  postArchers?: boolean;
 }
+let POST_ARCHERS = FORT_POST_ARCHERS;
 
 /** The great trees: the sakura at the camp and the great tree on the pond's island (decor tag 'great-tree'). */
 export const GREAT_TREES = {
@@ -736,10 +739,10 @@ const POSTS: Record<number, Post[]> = {
     { x: 15, z: -148.4, yaw: yawTo(-15, 8.4), onTop: true, watch: [[8, -141, 1.2], [5, -137, 1.2], [10, -135, 1.2]] }, // the court's east half inside the gate
   ],
   // the King's henchmen: three SITTING round the cook fire at the bench fixture's seats (src/mechanics/bandit/ascent.ts:
-  // 1.9 m out, at k·120° + 0.5 rad), the fourth standing watch over the gatehouse road
+  // 1.9 m out, at k·120° + 0.5 rad) — his tuned starting three (the bench: a fourth standing by the gate cost the average
+  // player 3–4 wins of 40)
   10: [
     ...[0, 1, 2].map((k) => { const a = (k / 3) * Math.PI * 2 + 0.5; return { x: r3(-2 + Math.sin(a) * 1.9), z: r3(-146 + Math.cos(a) * 1.9), yaw: a + Math.PI, sit: true }; }),
-    { x: 12, z: -131, yaw: yawTo(4, -14) },
   ],
   // the stair-foot watch, on the north ditch's berm by the gate-stairs path (the fort's north curtain stands where it was)
   13: [
@@ -804,6 +807,7 @@ function groundSpots(): [number, number][] {
 
 function placeEnemies(b: LevelBuilder): void {
   for (const g of OWN.groups) {
+    if (g.fort !== undefined && !POST_ARCHERS) continue; // (the fort's post archers, switched off)
     const posts = POSTS[g.id];
     if (!posts || posts.length !== g.members.length) throw new Error(`ascent group ${g.id}: ${posts?.length ?? 0} posts for ${g.members.length} members`);
     const spawns = b.squad(
@@ -1474,6 +1478,7 @@ function arenaApproach(b: LevelBuilder, f: ArenaFrame, when: 'before' | 'after')
 
 export const BUILD_PROFILE: Record<string, number> = {};
 export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
+  POST_ARCHERS = opts.postArchers ?? FORT_POST_ARCHERS;
   const prev = [LY, OWN, CUT, ARENAS_ON] as const;
   LY = opts.layout ?? ASCENT;
   CUT = opts.cut ?? Infinity;

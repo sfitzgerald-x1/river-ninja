@@ -61,6 +61,12 @@ export const FORT_SHRINE_ACTIVATION: readonly { name: string; x0: number; z0: nu
 ];
 /** The court's sight rule (the lead's): of the court's 1 m grid at chest height, ≤ 10 % seen by all three posts, ≤ 15 %
  *  by none. */
+/** THE THREE POST ARCHERS — OFF for now (the captain's decision: the fort lands without them while the combat coder's
+ *  throttle is benched; they return with one line). The posts and their climbs are built either way;
+ *  `buildAscent(seed, { postArchers: true })` builds them on (fort.test keeps them checked). */
+export const FORT_POST_ARCHERS = false;
+/** The King's starting henchmen (MIRRORED from the bandit module's `henchmen.start`: his fight is tuned on three). */
+export const KING_HENCHMEN_START = 3;
 export const FORT_COVER = { allMax: 10, noneMax: 15, hideMax: 10 } as const;
 /** The Bandit King's reach (the bandit coder's rules): his chop-leap lands on a flat top his 1.6 m footprint fits, at most
  *  3.5 m above his feet (`KING_AI.leapMaxRise`), within about 12 m; he walks only ≤ 0.4 m steps. */
@@ -199,7 +205,9 @@ export function buildArena1(b: LevelBuilder, frame: ArenaFrame): FortWithLeaves 
   // the toll bridge (unchanged)
   // (the river beside the gatehouse: water x 18.3 … ≈ 26 under it; the far bank level with the deck from x 28)
   bridge(b, { axis: 'x', from: P.x1, to: 29, at: -145, width: 3.2, deckY: y + 0.02, group: 2001, pillarEvery: 4.3 });
-  const court = rectXZ(-14, -154, 14, -126);
+  // (the bench court's: ±14.4 about (0, −140) — the box reaches the stockade's inner faces, so his charge ends IN the wall:
+  // the stun, his main punish window; at ±14 it stopped 1.2 m short in a plain recovery — the bandit coder's bench)
+  const court = rectXZ(-14.4, -154.4, 14.4, -125.6);
   const boss = bossSpawn(b, 'banditKing', 1, 4, -134, 0, y);
   const seal = frame.seal;
   registerArena({
