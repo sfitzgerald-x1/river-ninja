@@ -10,7 +10,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { TORII, toriiScale } from '../ascent/kit';
 import { LEG3_SLOT, slotFaces } from '../relief';
 import { SHRINE, VISION } from '../shrines';
-import { Parts } from './kit';
+import { Parts, fallenSpan } from './kit';
 import { crossingDeck, feet, fightGround, fence, shrine, torii } from './leg2';
 import type { JourneyCtx, LegStructures } from './types';
 
@@ -162,8 +162,11 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
   // ----------------------------------------------------------------------------------------- the waystation
   P.house('tea house', 'teahouse', 38, 377, 12, 8, 3.7, '+x');
   P.house('storehouse', 'storehouse', 38, 390.5, 7, 6, 4.2, '+x');
-  P.house('cottage A', 'farm-thatch', 56, 369.5, 7, 6, 3.65, '-x');
-  P.house('cottage B', 'farm-tile', 59.8, 378, 6, 6, 3.65, '-x');
+  // (the cottages keep the river fall's two sight corridors clear — the lead's ruling af554602, the terrain coder's views:
+  // from the road's eye (52, 368) the wedge to the sheet crosses the shelf's south-east (z ≈ 368 + 0.99…1.44 (x − 52)); from
+  // (62, 386) it leaves the shelf at once: cottage A in the corner below the first wedge, cottage B the shelf's south-west)
+  P.house('cottage A', 'farm-thatch', 59, 368.7, 6, 5, 3.65, '-x');
+  P.house('cottage B', 'farm-tile', 32.6, 369.3, 5, 6, 3.65, '+x');
   P.out.checks.roofLines.push({ name: "the tea house's roof line", houses: ['tea house', 'storehouse'], archerOn: 'storehouse' });
   P.solid(box3(43.15, LEG3.waystation.y - 0.3, 371.15, 44.85, LEG3.waystation.y + 2.55, 372.85), 'stone', { tag: 'well', key: 'well' });
   torii(P, 46.5, 366, yawOf({ x: 3, y: 0, z: 8 }), toriiScale(3.6));
@@ -175,7 +178,7 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
     for (let x = r.x0 + 0.7; x < r.x1; x += 1.4) for (let z = r.z0 + 0.7; z < r.z1; z += 1.4) P.decor('grass', x, z, { scale: 1.4, tag: 'tall' });
     fence(P, 35, 365.6, 41, 365.77, 0.9);
   }
-  for (const [x, z] of [[42.9, 373.5], [42.9, 380.5], [52.4, 368]] as XZ[]) P.decor('lantern', x, z, { y: th(x, z) + 2.68, scale: 1.1, tag: 'village-lamp' });
+  for (const [x, z] of [[42.9, 373.5], [42.9, 380.5], [51.4, 367.2]] as XZ[]) P.decor('lantern', x, z, { y: th(x, z) + 2.68, scale: 1.1, tag: 'village-lamp' });
   P.decor('campfire', 42.8, 395.2, { scale: 0.9 });
   shrine(P, th, LEG3.shrines.village);
   // K2: the archer on the storehouse ridge (the roof line's payoff), a patrol at the shelf's north end, one resting by a
@@ -284,11 +287,23 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
         const top = b.y + 0.03;
         // (the far deck's ground levels 2 m past its lip — the 2 m grid's vertex at the lip is the pit's: the far stub lies
         // back over that slope onto the level deck, its posts on the deck)
+        // (the stub: the bridge's broken end, 1.2 m over each lip; the far one lies back onto the level deck as before)
         const [z0, z1] = b.dir > 0 ? [b.lip, b.lip + 1.2] : [b.lip - 1.2, b.lip + 2.4];
         P.solid(box3(b.x0, top - 0.47, z0, b.x1, top, z1), 'wood', { tag: 'broken-bridge', key: `gorge-stub-${b.key}` });
         const zp = b.dir > 0 ? b.lip - 0.55 : b.lip + 2.4;
         for (const x of [b.x0, b.x1 - 0.3]) P.solid(box3(x, b.y - 0.4, zp, x + 0.3, b.y + b.post, zp + 0.3), 'wood', { tag: 'broken-bridge-post', key: `gorge-post-${b.key}` });
       }
+    }
+    // THE FIRST SPAN (the lead's ruling: the entry deck flat to its lip; the far lip has a stub, so the same): the entry
+    // deck's last 2 m and the far deck's first 2.4 m (to the snapped posts), between the slot's runnable sides
+    {
+      const lo = Math.min(run('east').x, run('west').x);
+      const hi = Math.max(run('east').x, run('west').x);
+      P.out.checks.spans = [
+        fallenSpan(P, { x0: lo, x1: hi, z0: Gz.entryDeck.z0, z1: Gz.entryDeck.z1, y: Gz.entryDeck.y, floor: SLOT.pit.y, key: 'entry', lift: 0.01, abut: { z0: Gz.entryDeck.z1 - 2, z1: Gz.entryDeck.z1 } }),
+        // (NO FAR SPAN — the lead's ruling from the movement coder's trace: at the LANDING lip a box face standing at the lip
+        // caught arrivals a few cm low in a wall slide and threw them back into the pit; the terrain lip and the stub only)
+      ];
     }
     const e = run('east');
     const w = run('west');
