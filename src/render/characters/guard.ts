@@ -154,7 +154,11 @@ export class Guard {
   private flight?: Footwork;
   private flightT = 0;
   broken = 0;
+  private fractureAt = 0;
   fractureTime = -1;
+  get kneelProgress() {
+    return this.fractureTime / 2.5;
+  }
   get cracked() {
     return this.fractureTime >= 0;
   }
@@ -186,13 +190,19 @@ export class Guard {
   forward = 0;
   cloth = 0;
 
-  update(v: CharacterView, dt: number, scale: number) {
+  update(v: CharacterView, dt: number, scale: number, time?: number) {
     const master = v.boss === 'shogun';
-    // The initial stagger drives the shatter, not every subsequent poise
-    // break. Fast-forward an actor seen after the kneel; false rearms it.
+    // VFX counts from the displayed flag flip, not from the ordinary
+    // stagger clip. The hit tick can still carry the outgoing animation
+    // while the new exposed window is already live.
     if (!master || !v.armourCracked) this.fractureTime = -1;
-    else if (v.anim !== 'stagger') this.fractureTime = 2.5;
-    else this.fractureTime = Math.max(this.fractureTime, 2.5 * v.animProgress);
+    else if (v.anim !== 'stagger' && !(v.exposed && this.fractureTime < FIXED_DT)) this.fractureTime = 2.5;
+    else if (!this.cracked) {
+      this.fractureAt = time ?? 0;
+      this.fractureTime = 0;
+    } else if (this.kneelProgress < 1) {
+      this.fractureTime = Math.min(2.5, time === undefined ? this.fractureTime + dt : time - this.fractureAt);
+    }
     this.kneel = smoothstep(0.16, 0.74, this.fractureTime) * (1 - smoothstep(1.83, 2.48, this.fractureTime));
     // Footwork is only published during a move. Remember the producer
     // across its landing, the subsequent tell and the return to guard.
@@ -356,8 +366,9 @@ export class Guard {
       this.ready = reset && !this.recorded ? 1 - this.salute : damp(this.ready, active ? 1 - this.salute : 0, 14, dt);
       // Poise breaks interrupt a world-space plant. Fold over that same
       // support rather than standing the master up into Hit_Knockback.
-      let recoil = v.anim === 'stagger' ? 1 - smoothstep(0.71, 1, v.animProgress) : 0;
-      if (this.fractureTime >= 0 && this.fractureTime < 2.5) recoil *= smoothstep(0, 0.11, this.fractureTime);
+      const breaking = this.cracked && this.kneelProgress < 1;
+      let recoil = v.anim === 'stagger' ? 1 - smoothstep(0.71, 1, breaking ? this.kneelProgress : v.animProgress) : 0;
+      if (breaking) recoil *= smoothstep(0, 0.11, this.fractureTime);
       this.broken = damp(this.broken, recoil, 12, dt);
       // Lean over the fixed guard, not the strike. Never steer the hands,
       // feet or a combat tell with the rage timer.
@@ -1059,15 +1070,16 @@ export class Guard {
     scene.scale.setScalar(scale);
     scene.updateMatrixWorld(true);
     let lower = 0;
-    // The lead boot catches his weight first; finish gathering the rear
-    // foot before even the short (0.30 s) chained recovery can end.
+    // Leave room for a missed tick at 30 Hz: the cracked master's
+    // accelerated chained recovery can be over in just 0.25 seconds.
     const landing = this.rushLanding >= 0;
+    const gatherBy = v.armourCracked ? 0.2 : 0.26;
     for (let i = 0; i < 2; i++) {
       const b = this.boots[i],
         foot = i ? nodes.foot_r : nodes.foot_l,
         ball = i ? nodes.ball_r : nodes.ball_l;
       const target = b.target;
-      const hold = landing ? 1 - smoothstep(0, i ? 0.15 : 0.26, this.rushLanding) : 0;
+      const hold = landing ? 1 - smoothstep(0, i ? 0.15 : gatherBy, this.rushLanding) : 0;
       if (this.braced) {
         // Gather in the reverse order. Use the same final stance as a
         // recovery sampled without its preceding telegraph.
@@ -1152,7 +1164,7 @@ export class Guard {
       this.pole.set((i ? -0.34 : 0.34) + 0.5 * bend, i ? 0 : -0.9 * this.kneel, 1);
       const foot = i ? nodes.foot_r : nodes.foot_l;
       if (landing) {
-        this.pole.lerp(this.temp.set(i ? -0.2 : 0.2, 0, 1), 1 - smoothstep(0, 0.26, this.rushLanding));
+        this.pole.lerp(this.temp.set(i ? -0.2 : 0.2, 0, 1), 1 - smoothstep(0, gatherBy, this.rushLanding));
       } else if (!this.braced && (this.exiting || this.recovery)) {
         const calf = foot.parent!;
         const authored = this.temp

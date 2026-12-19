@@ -51,6 +51,7 @@ export class TempleCuts {
   private dashing = false;
   private landing = false;
   private clasping = false;
+  private breaking = false;
   private heldGrip = false;
   private caught?: {
     root: T.Vector3;
@@ -65,7 +66,10 @@ export class TempleCuts {
 
   // Sample the compressing torso and both bend planes before the old cut
   // is restored. A wrist alone cannot reconstruct the outgoing elbow.
-  catchBreak(rig: Rig, spine: T.Object3D, head: T.Object3D) {
+  catchTransfer(v: CharacterView, rig: Rig, spine: T.Object3D, head: T.Object3D) {
+    const kneel = v.anim === 'stagger' && !this.breaking && rig.guard!.kneelProgress < 1;
+    const drawing = this.clasping && (v.anim === 'windup' || v.footwork === 'dashTell' || v.anim === 'shadowStep');
+    if (!kneel && !drawing) return;
     this.inverse.copy(rig.scene.matrixWorld).invert();
     this.caught = {
       wristL: new T.Quaternion()
@@ -153,12 +157,13 @@ export class TempleCuts {
     // the usual intervening slash tell. Preserve its last airborne sample.
     if (v.anim !== 'attack' || contact) this.landing = false;
     else if (this.dashing) this.landing = true;
-    const kneel = v.anim === 'stagger' && rig.guard!.fractureTime >= 0 && rig.guard!.fractureTime < 2.5;
+    const progress = rig.guard!.kneelProgress;
+    const kneel = v.anim === 'stagger' && progress >= 0 && progress < 1;
+    this.breaking = kneel;
     const roaring = v.anim === 'alerted' && !!v.armourCracked;
     const clasping = kneel || roaring || (!!v.armourCracked && rig.guard!.guarding && !v.footwork);
     const was = this.active && clasping === this.clasping && !(this.dashing && (v.anim === 'windup' || this.landing));
     this.clasping = clasping;
-    if (!kneel) this.caught = undefined;
     if (!was) {
       // Already in a two-handed cut? Rotate its rigid grip with the hilt;
       // interpolating wrist offsets separately would slip off the handle.
@@ -172,8 +177,7 @@ export class TempleCuts {
       return;
     }
     this.active = clasping || this.sample(v, rising);
-    if (kneel)
-      this.mix(clasp, kneeling, smoothstep(0.018, 0.28, v.animProgress) * (1 - smoothstep(0.72, 1, v.animProgress)));
+    if (kneel) this.mix(clasp, kneeling, smoothstep(0.018, 0.28, progress) * (1 - smoothstep(0.72, 1, progress)));
     else if (roaring) {
       const lift = smoothstep(0.09, 0.47, v.animProgress) * (1 - smoothstep(0.64, 1, v.animProgress));
       this.mix(clasp, roar, lift);
@@ -182,6 +186,7 @@ export class TempleCuts {
       rig.scene.updateMatrixWorld(true);
     } else if (clasping) this.mix(clasp, kneeling, rig.guard!.broken);
     if (!this.active) {
+      this.caught = undefined;
       if (v.anim !== 'recover') this.key[5] = this.key[6] = 0;
       else this.turn(rig, spine, head, this.key[5], this.key[6], 1 - smoothstep(0, 0.22, v.animTime));
       return;
@@ -203,6 +208,7 @@ export class TempleCuts {
                 travel(t / (this.dashing || this.portal ? 0.89 : rising || v.telegraph === 'rush' ? 0.43 : 0.51)),
               );
     }
+    if (this.blend === 1) this.caught = undefined;
     const turn = this.key[5] * this.blend + this.fromTurn * (1 - this.blend),
       lean = this.key[6] * this.blend + this.fromLean * (1 - this.blend);
     this.turn(rig, spine, head, turn, lean, 1);

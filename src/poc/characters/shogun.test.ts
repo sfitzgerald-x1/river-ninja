@@ -6,7 +6,7 @@ import { deliverHit, makeHit } from '../../mechanics/shared/damage';
 import { harness } from '../../mechanics/boss/testing';
 import { scriptedInput } from '../../core/input';
 import { angleDiff } from '../../core/math';
-import { at, engage, masterSpawn, setup, setupReal } from '../../mechanics/boss/master/testkit';
+import { at, engage, masterSpawn, pastEngageBeat, setup, setupReal } from '../../mechanics/boss/master/testkit';
 import { MASTER_AI, MH } from '../../mechanics/boss/master/master';
 import { Library } from '../../render/characters/library';
 import { Rig } from '../../render/characters/pose';
@@ -1084,6 +1084,71 @@ it.each([1, 4])('meets the airborne swipe above the kabuto (every %i ticks)', (i
   rig.dispose();
 });
 
+it.each([30, 60, 144])('keeps the cracked guard hilt in reach on the first stationary tell at %i Hz', (hz) => {
+  for (const telegraph of ['slash', 'rush'] as const) {
+    const rig = new Rig(library, 'shogun', 'shogun');
+    const v: CharacterView = {
+      ...setup(at(0, 0, -20)).master.view(),
+      anim: 'idle',
+      grounded: true,
+      stance: 'guard',
+      armourCracked: true,
+      awareness: 'alert',
+    };
+    const { sword, handL, handR } = rig.parts;
+    for (let i = 0; i < hz; i++) rig.pose(v, 1 / hz);
+    const joints = [sword, handL, handR, handL.parent!, handR.parent!];
+    const last = joints.map((o) => new Vector3().setFromMatrixPosition(o.matrixWorld));
+    rig.pose({ ...v, anim: 'windup', telegraph, animTime: 0, animProgress: 0 }, 1 / hz);
+    joints.forEach((o, i) =>
+      expect(last[i].distanceTo(new Vector3().setFromMatrixPosition(o.matrixWorld))).toBeLessThan(0.005),
+    );
+    rig.dispose();
+  }
+});
+
+it.skipIf(!('stages' in MASTER_AI)).each([30, 60, 144])(
+  'times flying plates from the real stage flip and carries the hilt into the next rush at %i Hz',
+  (hz) => {
+    const w = setup(at(0, 0, -6));
+    const rig = new Rig(library, 'shogun', 'shogun');
+    w.run(0.05);
+    engage(w);
+    pastEngageBeat(w);
+    const dt = 1 / hz;
+    rig.pose(w.master.view(), dt, dt, 1 - dt);
+    w.master.debugSetPhase(w.ctx(), 3);
+    const hilt = () => new Vector3().setFromMatrixPosition(rig.parts.sword.matrixWorld);
+    let tick = 0,
+      rushed = false;
+    for (let frame = 0; frame < 5 * hz; frame++) {
+      while (tick < Math.floor((frame * 60) / hz)) {
+        if (tick === 240) {
+          w.player.pos.z = 0;
+          expect(w.master.debugStartAttack('rush', w.ctx())).toBe(true);
+        }
+        w.step();
+        tick++;
+      }
+      const v = w.master.view(),
+        t = frame / hz;
+      const previous = hilt();
+      rig.pose(v, dt, dt, 1 + t);
+      // On the flip tick the old animation can still be visible. VFX
+      // schedules its burst from that tick, not the following stagger.
+      expect(v.armourCracked).toBe(true);
+      expect(rig.guard!.fractureTime).toBeCloseTo(Math.min(t, 2.5), 6);
+      if (tick > 240 && v.anim === 'windup' && v.telegraph === 'rush') {
+        expect(hilt().distanceTo(previous)).toBeLessThan(0.02);
+        rushed = true;
+        break;
+      }
+    }
+    expect(rushed).toBe(true);
+    rig.dispose();
+  },
+);
+
 it.each([30, 60, 144])('lands both boots from the last displayed rush stride at %i Hz', (hz) => {
   // Catch a short hit, full compression with a fast follow-up, and a long run-out.
   for (const distance of [3, 6, 10]) {
@@ -1092,7 +1157,8 @@ it.each([30, 60, 144])('lands both boots from the last displayed rush stride at 
     const { bootL, bootR, footL, footR } = rig.parts;
     const boots = [bootL, bootR, footL, footR];
     let tick = 0,
-      frames = 0;
+      frames = 0,
+      planted = false;
     for (let i = 0; i < 60; i++) w.step();
     w.player.pos.z = 6 - distance;
     if (distance === 6) w.master.debugSetPhase(w.ctx(), 3);
@@ -1118,14 +1184,17 @@ it.each([30, 60, 144])('lands both boots from the last displayed rush stride at 
           rotation = new Quaternion();
         previous[i].decompose(prior, rotation, scale);
         b.matrixWorld.decompose(p, q, scale);
-        expect(p.distanceTo(prior)).toBeLessThan(frames ? 3.5 / hz : 0.005);
+        expect(p.distanceTo(prior)).toBeLessThan(frames ? (v.armourCracked ? 4.4 : 3.5) / hz : 0.005);
         if (!frames) expect(q.normalize().angleTo(rotation.normalize())).toBeLessThan(0.005);
         expect(p.y).toBeGreaterThan(0.015);
-        if (i >= 2 && frames / hz >= 0.26) expect(p.y).toBeLessThan(0.025);
+        if (i >= 2 && frames / hz >= (v.armourCracked ? 0.2 : 0.26)) {
+          expect(p.y).toBeLessThan(0.025);
+          planted = true;
+        }
       });
       frames++;
     }
-    expect(frames).toBeGreaterThan(0.26 * hz);
+    expect(planted).toBe(true);
     rig.dispose();
   }
 });

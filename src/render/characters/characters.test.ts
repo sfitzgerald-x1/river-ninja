@@ -676,7 +676,12 @@ describe('3D character renderer', () => {
     expect(coat(b).material.uniforms.fractureTime.value).toBe(2.5);
     sample('stagger', 0);
     expect(time.value).toBe(0);
-    sample('stagger', 0.08);
+    // Keep a deliberately different clip length: the VFX clock starts on
+    // the flag edge, not at an inferred fraction of a generic poise break.
+    for (let i = 1; i <= 12; i++) {
+      sample('stagger', (i * FIXED_DT) / 1.8);
+      expect(time.value).toBeCloseTo(i * FIXED_DT, 6);
+    }
     expect(time.value).toBeCloseTo(0.2);
     sample('alerted', 0);
     sample('stagger', 0.04);
@@ -684,6 +689,8 @@ describe('3D character renderer', () => {
     sample('idle', 0, false);
     expect(time.value).toBe(-1);
     sample('stagger', 0.02);
+    expect(time.value).toBe(0);
+    for (let i = 0; i < 3; i++) sample('stagger', 0.04);
     expect(time.value).toBeCloseTo(0.05);
     renderer.dispose();
   });

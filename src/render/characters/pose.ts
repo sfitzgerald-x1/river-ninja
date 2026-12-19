@@ -944,8 +944,7 @@ export class Rig {
     if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
     // Snapshot *before* undoing the previous frame's IK, parkour bank,
     // weapon overlay and contact offsets. Reuse the mixer's fade buffers.
-    if (v.armourCracked && v.anim === 'stagger' && !this.guard?.cracked)
-      this.templeCuts?.catchBreak(this, this.nodes.spine_01, this.nodes.Head);
+    if (v.armourCracked) this.templeCuts?.catchTransfer(v, this, this.nodes.spine_01, this.nodes.Head);
     if (this.fall && v.anim === 'dead' && !this.fall.active && this.active) {
       this.fall.capture(this, v.animTime);
       for (const { bone, from, pos } of this.blend) {
@@ -1009,7 +1008,7 @@ export class Rig {
     if (this.ground || this.guard) this.scene.quaternion.identity();
     // Scale armour, IK and hurt envelope, not the length of the sword.
     if (this.variant === 'shogun') this.scale = 0.975 * masterScale(v);
-    this.guard?.update(v, dt, this.scale);
+    this.guard?.update(v, dt, this.scale, time);
     this.scene.scale.setScalar(this.scale);
     this.animate(v, dt, right);
     const swept = a === 'knockdown' || a === 'getUp' || a === 'launched';
