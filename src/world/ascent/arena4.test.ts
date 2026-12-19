@@ -71,7 +71,7 @@ describe('arena 4: the pin (his fight, relative to his pad)', () => {
     expect(pillars.sort()).toEqual([11.5, 32.5].flatMap((x) => [34, 39, 44, 49].map((z) => [x, z, A4_HALL_H])).sort());
     const slab = r.solids.find((s) => s.tag === 'temple-hall')!;
     expect(slab.box).toEqual([3, A4_HALL_H, 29, 41, A4_HALL_H + 0.6, 55]);
-    expect(r.solids.filter((s) => s.tag === 'temple-beam').map((s) => s.box[1])).toEqual([4.5, 4.5, 4.5]);
+    expect(r.solids.filter((s) => s.tag === 'temple-beam').map((s) => s.box[1])).toEqual([8.15, 8.15, 8.15]); // (set into the ceiling slab: the perch ruling)
     // the four SOLID braziers (the user's ruling, 2026-12-19): 0.8 × 0.8 m, 1.0 m above the floor, the decor on top
     expect(r.decor.filter((d) => d.tag === 'brazier').map((d) => [d.x, d.z]).sort()).toEqual([[37, 32], [37, 50], [7, 32], [7, 50]].sort());
     expect(r.arena.kickPairs).toEqual([{ axis: 'x', lane: [10.9, 34.6, 12.1, 38.4] }]);
@@ -256,7 +256,7 @@ describe('nothing on main is renumbered', () => {
   };
   const LATE = new Set(['brazier', 'gatehouse', 'gatehouse-lintel']);
   const late = (q: Solid) => LATE.has(q.tag ?? '') && (q.tag === 'brazier' || q.group === 102);
-  const PIN: Record<number, string> = { 1: '6598ededf1517cf8:964', 2: '536cf8d8ec40b487:962', 3: '6e17bc023d4c0891:961' };
+  const PIN: Record<number, string> = { 1: 'c55098c2653c7507:964', 2: '0575e361374f0522:962', 3: 'f1c40bd528b9850a:961' };
   for (const seed of [1, 2, 3])
     it(`seed ${seed}: main's solids with their ids, then the four braziers, then her gatehouse`, () => {
       const l = buildAscent(seed);
