@@ -39,6 +39,12 @@ export const SLIDE_ANIM: AnimState = 'slideAttack';
 export const SPRINT_HIT: HitKind = 'sprintSlash';
 export const SLIDE_HIT: HitKind = 'legSweep';
 export const CUE_SPRINT = 'sprintAttack' as ControlCue;
+/** LOCKED POWERS: the press fields of X / R / F and the power each one belongs to (GameEvents.abilityLocked). */
+const LOCKED_KEYS: ReadonlyArray<readonly [string, AbilityId]> = [
+  ['ability1', 'berserk'],
+  ['ability2', 'fire'],
+  ['ability3', 'phase'],
+];
 /** THE SWING BOUNCE: the recoil's length (s; ×2 faster under the abilities' Berserk once its attack rate lands). */
 export const SWING_RECOIL = 0.25;
 export const CUE_SLIDE = 'slideAttack' as ControlCue;
@@ -698,6 +704,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // V3 abilities: clocks — in SIM time since their last tick (the Player skips combat.update while hurt: no clock
     // pauses in hitstun)
     this.advanceClocks(ctx);
+    this.lockedPresses(ctx);
     this.motorNow = motor;
     this.phasePending = null; // (an unanswered step — no afterMotor call — never commits)
     if (motor.dodgeInvulnerable || this.clock < this.stepIframesUntil - EPS) this.lastProtectedAt = this.clock;
@@ -2762,9 +2769,26 @@ export class PlayerCombat implements PlayerCombatModule {
    */
   tickClocks(ctx: SimContext): void {
     this.advanceClocks(ctx);
+    this.lockedPresses(ctx);
     this.cues = [];
     this.throwTargetNow = null;
   }
+  /**
+   * LOCKED POWERS (user: show powers not yet obtained "so someone doesnt try them and get confused"): a press of a power
+   * the player has NOT unlocked emits `abilityLocked { id }` — once per press EDGE, in any state (also while dead,
+   * swimming, hurt, mid-swing: this runs from `update` and from `tickClocks`, at most once per step). A refusal of an
+   * UNLOCKED power (cooldown, charges, the gap between casts, its state) emits nothing.
+   */
+  private lockedPresses(ctx: SimContext): void {
+    if (this.lockedTime === ctx.time) return;
+    this.lockedTime = ctx.time;
+    const pr = ctx.input.pressed as Record<string, boolean>;
+    for (let i = 0; i < LOCKED_KEYS.length; i++) {
+      const [key, id] = LOCKED_KEYS[i];
+      if (pr[key] && !this.ab.unlocked(id)) ctx.events.emit('abilityLocked', { id });
+    }
+  }
+  private lockedTime = NaN;
   /** Advance the ability clocks to the sim time of `ctx` (at most once per step). */
   private advanceClocks(ctx: SimContext): void {
     const dt = Number.isNaN(this.abilityTime) ? ctx.dt : Math.max(0, ctx.time - this.abilityTime);
