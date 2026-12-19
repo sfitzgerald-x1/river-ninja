@@ -795,11 +795,31 @@ const POSTS: Record<number, Post[]> = {
   ],
 };
 
+/** A group's posts in the BUILT layout's frame: an arena's own group (its guards, its fort's post archers) moves with its
+ *  arena's frame (today's layout: unchanged). */
+function postsOf(g: { id: number; stop: string; arena?: boolean; fort?: number }): Post[] | undefined {
+  const posts = POSTS[g.id];
+  const id = g.arena ? g.stop : g.fort !== undefined ? `A${g.fort}` : null;
+  if (!posts || !id || LY === ASCENT) return posts;
+  const f = arenaFrames(LY).find((q) => q.stop.id === id);
+  if (!f || (f.dx === 0 && f.dz === 0)) return posts;
+  const m = ([x, z]: [number, number]): [number, number] => [r3(x + f.dx), r3(z + f.dz)];
+  return posts.map((p) => ({
+    ...p,
+    x: r3(p.x + f.dx),
+    z: r3(p.z + f.dz),
+    patrol: p.patrol?.map(m),
+    watch: p.watch?.map(([x, z, h]) => [r3(x + f.dx), r3(z + f.dz), h] as [number, number, number]),
+    ambush: p.ambush && { ...p.ambush, x: r3(p.ambush.x + f.dx), z: r3(p.ambush.z + f.dz) },
+  }));
+}
+
 /** Where bodies stand on the terrain (posts on the ground, patrol ends, checkpoints): flattened in the relief. */
 function groundSpots(): [number, number][] {
   const out: [number, number][] = ASCENT_CHECKPOINTS.filter(([, z]) => own(z));
-  for (const [gid, posts] of Object.entries(POSTS)) {
-    if (!OWN.groups.some((g) => g.id === Number(gid))) continue;
+  for (const g of OWN.groups) {
+    const posts = postsOf(g);
+    if (!posts) continue;
     for (const p of posts) {
       if (p.onTop) continue;
       out.push([p.x, p.z]);
@@ -812,7 +832,7 @@ function groundSpots(): [number, number][] {
 function placeEnemies(b: LevelBuilder): void {
   for (const g of OWN.groups) {
     if (g.fort !== undefined && !POST_ARCHERS) continue; // (the fort's post archers, switched off)
-    const posts = POSTS[g.id];
+    const posts = postsOf(g);
     if (!posts || posts.length !== g.members.length) throw new Error(`ascent group ${g.id}: ${posts?.length ?? 0} posts for ${g.members.length} members`);
     const spawns = b.squad(
       g.id,
