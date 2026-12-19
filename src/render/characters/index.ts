@@ -18,7 +18,7 @@ import { unravel } from './unravel';
 import { brushTexture, paint, washes } from './paint';
 import { Rig } from './pose';
 import { masterPointZ } from './dimensions';
-import { loadLibrary, type Library } from './library';
+import { acquireLibrary, releaseLibrary, type Library } from './library';
 import { Scarf } from './scarf';
 import { Traces } from './traces';
 import { ToeInk } from './toes';
@@ -122,6 +122,7 @@ class ActorInk {
     readonly kind: CharacterKind,
     readonly variant: Costume | undefined,
     lib: Library,
+    bindMesh: T.BufferGeometry,
     g: T.BufferGeometry,
     brush: T.Texture,
     scene: T.Scene,
@@ -144,6 +145,7 @@ class ActorInk {
       this.root.add(new T.Mesh(this.pelt.geometry, fur));
     }
     const skin = this.rig.body;
+    skin.geometry = bindMesh;
     // A hull shared with the rigid costume flips Three's skinning program
     // key on every draw. Keep the uniforms shared but the materials separate.
     const outline = paint(this.wash, this.rig.matrices, true);
@@ -424,6 +426,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private axis = new T.Vector3(0, 0, 1);
   private dir = new T.Vector3();
   private library?: Library;
+  private bindMesh = new T.BufferGeometry();
   private generation = 0;
   ready?: Promise<void>;
   // World lamps are attached before character init. Keep references, not a
@@ -457,9 +460,15 @@ export class InkCharacterRenderer implements CharacterRenderer {
       if (o instanceof T.PointLight) (o.name === 'hearth-light' ? this.hearths : this.lamps).push(o);
     });
     const generation = ++this.generation;
-    this.ready = loadLibrary().then((lib) => {
-      if (this.generation === generation) this.library = lib;
-      else lib.dispose();
+    this.ready = acquireLibrary().then((lib) => {
+      if (this.generation !== generation) return releaseLibrary(lib);
+      if (this.library) releaseLibrary(this.library);
+      this.library = lib;
+      // Share the immutable CPU attributes, not Three's geometry disposal
+      // listeners. Closing a portrait must release its own GL buffers now,
+      // even if the gameplay renderer remains alive for the whole session.
+      this.bindMesh.setIndex(lib.skin.index);
+      for (const key in lib.skin.attributes) this.bindMesh.setAttribute(key, lib.skin.attributes[key]);
     });
   }
   private lastSync = 0;
@@ -527,7 +536,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
         const key = temple ? 'templeMaster' : armoured ? 'armouredHeavy' : (variant ?? v.kind);
         const shape = this.shapes.get(key) ?? model(v.kind, variant, armoured);
         this.shapes.set(key, shape);
-        actor = new ActorInk(v.kind, variant, this.library, shape, this.brush, this.scene, armoured);
+        actor = new ActorInk(v.kind, variant, this.library, this.bindMesh, shape, this.brush, this.scene, armoured);
         if (v.kind === 'player') {
           // The load-time exposure pass draws hidden children. Use the real
           // cleaver geometry and iron program, never a projectile-pool entry.
@@ -657,9 +666,10 @@ export class InkCharacterRenderer implements CharacterRenderer {
     if (this.scene?.userData.weaponTips === this.weaponTips) delete this.scene.userData.weaponTips;
     this.actors.forEach((a) => a.dispose());
     this.actors.clear();
+    this.bindMesh.dispose();
     this.hearths.length = this.lamps.length = 0;
     this.generation++;
-    this.library?.dispose();
+    if (this.library) releaseLibrary(this.library);
     this.library = undefined;
     this.stars.forEach((g) => g.removeFromParent());
     this.stars.clear();

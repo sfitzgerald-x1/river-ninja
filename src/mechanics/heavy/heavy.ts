@@ -26,7 +26,7 @@ import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResu
 import { classVariance, isBossActor, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { applyGravity, placeOnGround } from '../shared/kinematics';
+import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { canHear, canSee, detectionRate, isUnawareForAssassination, type Sighting } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
@@ -2085,6 +2085,8 @@ export class HeavyActor implements EnemyActor {
   }
 
   // ---------------------------------------------------------------- body
+  /** NOTREE: sliding off an un-standable (trunk / ward) top since offTrunkTop last acted; cleared on real ground. */
+  private topExit = false;
   private integrate(ctx: SimContext): void {
     const dt = ctx.dt;
     const thrusting = !this.dead && this.action === 'active' && this.attack?.id === 'thrust';
@@ -2097,7 +2099,9 @@ export class HeavyActor implements EnemyActor {
     const rooted = this.dead || this.flourish > 0 || this.action !== 'none';
     const wx = rooted ? 0 : this.wish.x;
     const wz = rooted ? 0 : this.wish.z;
-    if (!thrusting) {
+    // NOTREE: sliding off a trunk / ward top (offTrunkTop set the exit's velocity): its own will, friction and edge
+    // guards wait until it has real ground under it again
+    if (!thrusting && !this.topExit) {
       const rate = (this.grounded ? NINJA.accel : NINJA.accel * 0.5) * (this.dead ? 0.35 : 1) * dt;
       const dx = wx - this.vel.x;
       const dz = wz - this.vel.z;
@@ -2121,7 +2125,7 @@ export class HeavyActor implements EnemyActor {
     }
     // never a voluntary step into a hazard / off a drop (the same centre-support rule as the lunge)
     this.fireBlocked = false;
-    if (!this.dead && (this.vel.x !== 0 || this.vel.z !== 0)) {
+    if (!this.dead && !this.topExit && (this.vel.x !== 0 || this.vel.z !== 0)) {
       const nx = this.pos.x + this.vel.x * dt;
       const nz = this.pos.z + this.vel.z * dt;
       if (!this.supported(ctx, this.pos, nx, nz) && this.supported(ctx, this.pos, this.pos.x, this.pos.z)) {
@@ -2148,7 +2152,14 @@ export class HeavyActor implements EnemyActor {
     const body: Body = { pos: this.pos, vel: this.vel, radius: R, height: H };
     const c = ctx.physics.moveAndCollide(body, dt, { wasGrounded: this.grounded, stepHeight: MOVE.stepHeight, snapDown: MOVE.snapDown });
     this.grounded = c.grounded;
-    if (!this.dead && this.groupBossId !== null && (this.pos.x !== beforeMove.x || this.pos.z !== beforeMove.z) && this.newlyUnsafe(ctx, beforeMove, this.pos)) {
+    // NOTREE: a tree trunk's (or a ward's) TOP is not support for any body (the shared rule; the blade and the player
+    // have it): a heavy that comes to rest on one — a knock, a launch, a fall — is not grounded there and slides off by a
+    // clear exit with safe footing (no wall, hazard or deep drop). (Options built only on such a top.)
+    if (c.grounded && isUnstandableTop(c.groundSolid) && offTrunkTop(c, body, ctx, { yaw: this.yaw })) {
+      this.grounded = false;
+      this.topExit = true;
+    } else if (this.grounded) this.topExit = false; // (on real ground: its own guards apply again)
+    if (!this.dead && !this.topExit && this.groupBossId !== null && (this.pos.x !== beforeMove.x || this.pos.z !== beforeMove.z) && this.newlyUnsafe(ctx, beforeMove, this.pos)) {
       // (job 3.8) ordinary movement too: a resolved pose newly in fire / outside its court / unsupported is put back
       if (snap.grounded) this.grounded = restoreStep(this.pos, this.vel, snap);
       else {
