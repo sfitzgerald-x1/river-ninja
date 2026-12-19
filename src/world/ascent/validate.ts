@@ -17,7 +17,7 @@ import { LINE_TOP_MARGIN, lipReach } from '../airReach';
 import { AIR_REACH_MAX, beyondSeal, edgeSlack, pathChain, reachClosure, type Closure, type CNode } from './closure';
 import { chainOf, shrineProblems } from '../shrines';
 import { lineProblems } from './lines';
-import { validateWater, waterRunProblems, withFalls } from '../water';
+import { curtainProblems, validateWater, waterRunProblems, withFalls } from '../water';
 import { validateRocks } from '../landforms';
 
 /** Archer lookouts (src/mechanics/shared/tuning.ts ARCHER.maxRange; ≤ 8 points by ruling); chest = 0.6 × body height. */
@@ -616,6 +616,14 @@ export function pondMouthProblems(level: Level): string[] {
   return out;
 }
 
+/** NOTHING THROUGH A FALL'S CURTAIN (World Art's frame of the pond's out-fall: two cones through the sheet's foot): no
+ *  terrain vertex or solid stands > 0.1 m over the plunge pool inside any fall's curtain footprint (the terrain coder's
+ *  `curtainProblems`, the pond included in `level.rivers`), and every curtain lands in water at its foot. */
+export function curtainThrough(level: Level, phys: PhysicsWorld): string[] {
+  const c = curtainProblems(level, withFalls(level).falls ?? [], (x, z) => phys.waterAt(x, z));
+  return [...c.through, ...c.hanging];
+}
+
 export function ascentWaterRunProblems(level: Level, phys: PhysicsWorld): string[] {
   const bridgeGroups = new Set(level.solids.filter((s) => s.tag === 'bridge' && s.group !== undefined).map((s) => s.group));
   // DESIGNED pieces at the water, exempt like the stepping stones: every bridge's pieces; the spawn gate's water arch
@@ -1130,7 +1138,7 @@ export function validateAscent(level: Level, options: ValidateOptions & { order?
   const phys = new PhysicsWorld({ ...level, solids: level.solids.slice() });
   // a level with forts but no arena info would silently skip every arena and closure rule
   if ((level.forts ?? []).length && !arenasOf(level).length) out.push(`level '${level.name}': ${level.forts!.length} forts but no arena info (build it with buildAscent, or keepArenas) — the arena and hard-line rules cannot run`);
-  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain()), ascentShrineApproaches(level), SHRINE_PENDING_FORTS), ...gateLeafProblems(level, phys));
+  out.push(...lineProblems(level, phys), ...arenaProblems(level, phys), ...ascentClosure(level).problems, ...(order ? ascentOrder(level).problems : []), ...heavyProblems(level, phys), ...watchProblems(level, phys), ...spawnProblems(level, phys), ...grovePathProblems(level), ...campfireProblems(level, phys), ...restingProblems(level, phys), ...validateWater(level, withFalls(level).falls ?? []), ...validateRocks(level), ...reliefShapeProblems(level), ...legProblems(level).problems, ...pathShapeProblems(), ...sectionProblems(level), ...pathWaterProblems(level, phys), ...bridgeProblems(level, phys), ...crossingProblems(level, phys), ...waterZoneProblems(level, phys), ...pathCoverProblems(level), ...structureProblems(level, phys).problems, ...boundaryZoneProblems(level, phys), ...ascentWaterRunProblems(level, phys), ...pondMouthProblems(level), ...shrineProblems(level, phys, chainOf(pathChain()), ascentShrineApproaches(level), SHRINE_PENDING_FORTS), ...gateLeafProblems(level, phys), ...curtainThrough(level, phys));
   if (level.solids.length > ASCENT_BUDGET.solids) out.push(`budget: ${level.solids.length} solids (≤ ${ASCENT_BUDGET.solids})`);
   if (level.decor.length < ASCENT_BUDGET.decorMin) out.push(`budget: ${level.decor.length} decor (≥ ${ASCENT_BUDGET.decorMin})`);
   return out;

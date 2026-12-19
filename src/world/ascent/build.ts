@@ -19,6 +19,7 @@ import { ARENAS, BOSS_IDS, buildArenas, keepArenas, setClass } from './arenas';
 import { platform, stairs, torii, TORII, TORII_PLACED, toriiScale, wall } from './kit';
 import { ASCENT, CROSSINGS, legAt, LEGS, SNOW, SPAWN_AXIS, SPAWN_GATE, stop as stopOf, type AscentPath, type PlannedClass } from './layout';
 import { mergedDeepWater } from './hazards';
+import { curtainFrame, withFalls } from '../water';
 import { ascentRivers, CHANNEL, inCorridor, newComposer } from './relief';
 import { attachLines, buildLines, lineKeepOut } from './lines';
 import { ascentBiome, ascentLandforms, ascentRelief, ascentReliefSolids, ascentWater, ascentWaterHazards, designatedOpen, FOLIAGE_REACH, layoutRiver, plantSlopeForest, plantUndergrowth, RELIEF, sealBoxes, templeEdge, type Biome, type ReliefInfo } from '../relief';
@@ -985,6 +986,26 @@ function fitStonesToBanks(level: Level, group: number): void {
   const drop = new Set<Level['solids'][number]>();
   while (row.length > 2 && buried(row[row.length - 1])) drop.add(row.pop()!);
   while (row.length > 2 && buried(row[0])) drop.add(row.shift()!);
+  // the row reaches DRY ground at both ends on the finished relief (a later water-edge pass may move the line): while the
+  // ground just past an end stone is still wet, another stone in line (r 0.55, 5 cm overlap, level with its neighbour)
+  const water = new PhysicsWorld({ ...level, solids: [] });
+  let nextId = Math.max(...level.solids.map((s) => s.id)) + 1;
+  for (const dir of [1, -1] as const)
+    for (let k = 0; k < 3; k++) {
+      const e = dir > 0 ? row[row.length - 1] : row[0];
+      const n = dir > 0 ? row[row.length - 2] : row[1];
+      const ce = c(e), cn = c(n);
+      const w = water.waterAt(ce.x + (ce.x - cn.x) / Math.max(1e-6, Math.abs(ce.z - cn.z)) * (ce.r + 0.45), ce.z + dir * (ce.r + 0.45));
+      if (!w || w.depth < 0.05) break;
+      const r = 0.55;
+      const nz = ce.z + dir * (ce.r + r - 0.05);
+      const nx = ce.x + ((ce.x - cn.x) / Math.max(1e-6, Math.abs(ce.z - cn.z))) * (ce.r + r - 0.05);
+      const t = hf.height(nx, nz);
+      const add: Level['solids'][number] = { id: nextId++, box: box3(Math.round((nx - r) * 1000) / 1000, Math.round((t - 0.5) * 1000) / 1000, Math.round((nz - r) * 1000) / 1000, Math.round((nx + r) * 1000) / 1000, e.box.max.y, Math.round((nz + r) * 1000) / 1000), material: e.material, tag: 'stepping-stone', shape: e.shape, group };
+      level.solids.push(add);
+      if (dir > 0) row.push(add);
+      else row.unshift(add);
+    }
   for (const [e, n, dir] of [[row[row.length - 1], row[row.length - 2], 1], [row[0], row[1], -1]] as const) {
     const ce = c(e);
     const bank = hf.height(ce.x, ce.z + dir * (ce.r + 0.3));
@@ -1001,6 +1022,22 @@ function fitStonesToBanks(level: Level, group: number): void {
 /** NO LOOSE ROCK IN RUNNABLE WATER (the water-run rule: a run ends on it): every rock solid — not a stepping stone, a
  *  seal, a parkour face, nor a fall's own rock work within 14 m of its foot — whose footprint, or the metre round it,
  *  meets water it stands up out of is dropped from the finished level. */
+/** NOTHING THROUGH A CURTAIN (the captain's blocker): a loose rock — a landform outcrop or boulder, not a stepping stone,
+ *  seal or parkour face — standing > 0.1 m over a plunge pool inside a fall's drawn curtain footprint is dropped. */
+function dropCurtainRocks(level: Level): number {
+  const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
+  const frames = (withFalls(level).falls ?? []).map((f) => ({ f, c: curtainFrame(f, level.rivers) }));
+  const n0 = level.solids.length;
+  level.solids = level.solids.filter((s) => {
+    if (s.material !== 'rock' || keep.has(s.tag ?? '')) return true;
+    const B = s.box;
+    const pts: [number, number][] = [];
+    for (const u of [0, 0.5, 1]) for (const v of [0, 0.5, 1]) pts.push([B.min.x + (B.max.x - B.min.x) * u, B.min.z + (B.max.z - B.min.z) * v]);
+    return !frames.some(({ f, c }) => B.max.y > f.foot.y + 0.1 && pts.some(([x, z]) => c.inFoot(x, z)));
+  });
+  return n0 - level.solids.length;
+}
+
 function dropWetRocks(level: Level): number {
   const phys = new PhysicsWorld(level);
   const keep = new Set(['stepping-stone', 'seal', 'runnable', 'grab']);
@@ -1594,6 +1631,7 @@ export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   // until it is on main)
   level.falls = water.falls;
   dropWetRocks(level);
+  dropCurtainRocks(level);
   fitStonesToBanks(level, 1320);
   GROVES.set(level, [grove]);
   RELIEF_OF.set(level, info);
