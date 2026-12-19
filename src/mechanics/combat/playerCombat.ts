@@ -79,6 +79,8 @@ export const CUE_FINISH = 'finish' as ControlCue;
 export const TIER3_PERK = { on: false };
 /** A10: the finisher itself (tests of what a plain swing does to a downed / launched enemy switch it off). */
 export const FINISHER = { on: true };
+/** THE SWING BOUNCE: the recoil's length in attack-clock seconds (0.125 s of real time under Berserk's ×2). */
+export const SWING_RECOIL = 0.25;
 /**
  * A10 THE OPENERS (lead's ruling): a finisher — its prompt and cue — is available only on a target whose CURRENT
  * finishable state one of the player's deliberate OPENERS opened: hit kind → its window in ticks (shared
@@ -150,6 +152,8 @@ type SwipeSpec = {
 
 interface SwipeAction {
   kind: 'swipe';
+  /** BOUNCE: at least one target of this swing DEFLECTED it (HitResultEx.deflected). */
+  deflected?: boolean;
   spec: SwipeSpec;
   index: number;
   air: boolean;
@@ -313,7 +317,15 @@ interface DropAction {
   /** Combat clock at the impact. */
   impactAt: number;
 }
-type CombatAction = (SwipeAction | WindupAction | SpinAction | PlungeAction | AssassinAction | DropAction) & { inRoll?: boolean };
+/** THE SWING BOUNCE (the heavy samurai's guard): a short RECOIL recovery after a swing every target of which deflected. */
+interface RecoilAction {
+  kind: 'recoil';
+  t: number;
+  first: boolean;
+  /** s of attack-clock time (× the attack rate: 0.125 s under Berserk). */
+  dur: number;
+}
+type CombatAction = (SwipeAction | WindupAction | SpinAction | PlungeAction | AssassinAction | DropAction | RecoilAction) & { inRoll?: boolean };
 
 export interface PlayerCombatDeps {
   shuriken: ShurikenFactory;
@@ -906,7 +918,7 @@ export class PlayerCombat implements PlayerCombatModule {
     } else this.lockUnseen = true;
     const a = this.action;
     if (a) {
-      a.t += dt * (a.kind === 'swipe' || a.kind === 'windup' || a.kind === 'spin' ? this.attackRate() : 1);
+      a.t += dt * (a.kind === 'swipe' || a.kind === 'windup' || a.kind === 'spin' || a.kind === 'recoil' ? this.attackRate() : 1);
       a.first = false;
     }
     // an action in progress dies when the motor leaves the modes that can attack (the real Player also interrupts)
@@ -1239,6 +1251,19 @@ export class PlayerCombat implements PlayerCombatModule {
       case 'swipe':
         if (!a.activeDone && a.t >= a.spec.startup + a.spec.active - EPS) {
           a.activeDone = true;
+          // THE SWING BOUNCE: decided when the active frames end — some target deflected the swing and NONE was hit (a
+          // cleave through the heavy's guard into another enemy continues): a RECOIL recovery replaces the swing's own
+          // (no combo advance — the string restarts —, the attack buffers cleared, a dodge allowed from its first tick,
+          // neither a finisher opening nor a recovery to cancel)
+          if (a.deflected && !a.hitEnemy) {
+            this.action = { kind: 'recoil', t: 0, first: true, dur: SWING_RECOIL };
+            this.lastIndex = null;
+            this.buffer = 0;
+            this.heavyBuffer = 0;
+            this.pressSnap = null;
+            this.heavySnap = null;
+            return false;
+          }
           const over = a.t - (a.spec.startup + a.spec.active); // sim seconds past the end of the active frames
           if (!a.connected && DEPTH.whiffCost) {
             // A. it hit nothing: a longer recovery, and no dodge / jump for whiffDodgeLock — an ABSOLUTE lock on combat,
@@ -1313,6 +1338,9 @@ export class PlayerCombat implements PlayerCombatModule {
       }
       case 'assassinate':
         if (a.t >= (a.dur ?? (a.finisher ? REWARD.finisher.duration : COMBAT.assassinTime)) - EPS) this.action = null;
+        return false;
+      case 'recoil':
+        if (a.t >= a.dur - EPS) this.action = null;
         return false;
       case 'drop':
         this.advanceDrop(ctx, self, motor, a);
@@ -2589,6 +2617,7 @@ export class PlayerCombat implements PlayerCombatModule {
           a.connected = true;
           a.hitEnemy = true;
         }
+        if ((res as { deflected?: boolean }).deflected) a.deflected = true;
         if (t === a.target) a.struck = true;
       }
       if (this.cutShurikens(ctx, self, w.center, (p, r) => boxInWedge({ min: addScaled3(p, { x: 1, y: 1, z: 1 }, -r), max: addScaled3(p, { x: 1, y: 1, z: 1 }, r) }, w))) a.connected = true;
@@ -3452,6 +3481,18 @@ export class PlayerCombat implements PlayerCombatModule {
       }
       case 'drop':
         return this.dropDirective(motor, a, lock);
+      case 'recoil':
+        // the bounce: planted, a dodge out of it from its first tick (a recovery, not a stun)
+        return {
+          ...FREE,
+          targetId: lock.targetId,
+          moveScale: 0,
+          allowTurn: false,
+          allowJump: false,
+          allowDodge: true,
+          allowParkour: false,
+          anim: { anim: 'recoil' as AnimState, time: a.t, progress: clamp(a.t / a.dur, 0, 1) },
+        };
       case 'assassinate': {
         const d: MotorDirective = {
           ...ROOTED,
