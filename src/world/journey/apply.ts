@@ -13,15 +13,16 @@ const inXZ = (b: Box3, x: number, z: number) => x >= b.min.x && x <= b.max.x && 
 export interface Applied {
   solidIds: Map<string, number>;
   groupIds: Map<string, number>;
-  removed: { trunks: number; decor: number; zones: number };
+  removed: { trunks: number; decor: number; zones: number; replaced?: number; rocks?: number };
 }
 
 export function applyLeg(level: Level, s: LegStructures, ids: LegIds): Applied {
-  const removed = { trunks: 0, decor: 0, zones: 0 };
+  const removed: Applied['removed'] = { trunks: 0, decor: 0, zones: 0, replaced: 0, rocks: 0 };
   if (s.clear.length) {
     const trees = s.clear.filter((c) => c.trees);
     const under = s.clear.filter((c) => c.undergrowth);
     const zones = s.clear.filter((c) => c.zones);
+    const rocks = s.clear.filter((c) => c.rocks);
     const n0 = level.solids.length;
     level.solids = level.solids.filter((q) => {
       if (q.tag !== 'trunk') return true;
@@ -30,6 +31,16 @@ export function applyLeg(level: Level, s: LegStructures, ids: LegIds): Applied {
       return !trees.some((c) => inXZ(c.box, x, z));
     });
     removed.trunks = n0 - level.solids.length;
+    // the terrain's round scenery boulders (tag 'rock', a cylinder) — never its rock work (slabs, steps, runnable faces)
+    const r0 = level.solids.length;
+    if (rocks.length)
+      level.solids = level.solids.filter((q) => {
+        if (!(q.tag === 'rock' && q.shape === 'cylinder')) return true;
+        const x = (q.box.min.x + q.box.max.x) / 2;
+        const z = (q.box.min.z + q.box.max.z) / 2;
+        return !rocks.some((c) => inXZ(c.box, x, z));
+      });
+    removed.rocks = r0 - level.solids.length;
     const d0 = level.decor.length;
     level.decor = level.decor.filter((d) => {
       if (d.tag && KEEP_TAGS.has(d.tag)) return true;
@@ -44,12 +55,24 @@ export function applyLeg(level: Level, s: LegStructures, ids: LegIds): Applied {
   }
   const solidIds = new Map<string, number>();
   let sid = ids.solid;
+  // A structure solid with the SAME box as a ground solid REPLACES it (the terrain's preview stands in for structures —
+  // e.g. leg 3's slot faces): the stand-in goes, and every route move that named it names the structure's solid instead.
+  const same = (a: Box3, b: Box3) => Math.max(Math.abs(a.min.x - b.min.x), Math.abs(a.min.y - b.min.y), Math.abs(a.min.z - b.min.z), Math.abs(a.max.x - b.max.x), Math.abs(a.max.y - b.max.y), Math.abs(a.max.z - b.max.z)) < 1e-6;
+  const remap = new Map<number, number>();
   for (const sp of s.solids) {
     const { key, ...rest } = sp;
     const id = sid++;
+    const k = level.solids.findIndex((q) => q.id < ids.solid && same(q.box, sp.box));
+    if (k >= 0) {
+      remap.set(level.solids[k].id, id);
+      level.solids.splice(k, 1);
+    }
     level.solids.push({ ...rest, id, leg: s.leg });
     if (key) solidIds.set(key, id);
   }
+  removed.replaced = remap.size;
+  if (remap.size)
+    for (const r of level.routes ?? []) for (const m of r.moves as { solidId?: number }[]) if (m.solidId !== undefined && remap.has(m.solidId)) m.solidId = remap.get(m.solidId);
   let zid = ids.zone;
   for (const z of s.zones) level.zones.push({ ...z, id: zid++, leg: s.leg });
   let did = ids.decor;

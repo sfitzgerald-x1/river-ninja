@@ -44,9 +44,10 @@ const VIEWS: Record<string, { name: string; from: [number, number, number]; at: 
   'waystation-road': { name: 'leg 3: the waystation from the road (the shrine, the torii)', from: [43.2, 44.8, 356.5], at: [50, 45, 380] },
   'waystation-above': { name: 'leg 3: the waystation from above', from: [48, 76, 343], at: [48, 43.5, 380] },
   switchbacks: { name: 'leg 3: the switchbacks from below, the lower slab and the landing', from: [33, 45.9, 399.5], at: [35, 48.6, 412] },
-  gorge: { name: 'leg 3: the slot gorge from the entry deck, down the slot (the pit below)', from: [14, 52.9, 429.2], at: [14, 47.5, 462] },
-  'gorge-above': { name: 'leg 3: the slot gorge from above', from: [2, 92, 420], at: [14, 46, 455] },
-  'far-deck': { name: 'leg 3: the far deck and the Gorge shrine, the bowl beyond', from: [13.6, 54.6, 467.5], at: [30, 52.5, 495] },
+  // (the game's chase camera: 6.5 m behind the player's head (feet + 1.4), pitched −0.35 to look down the slot)
+  gorge: { name: 'leg 3: the slot gorge from the entry deck at chase-camera height, the pit below', from: [14, 54.6, 425.9], at: [14, 42.1, 460.2] },
+  'gorge-above': { name: "leg 3: the slot gorge from above, in by the bay's open side (the pit's depth)", from: [0, 70, 436], at: [14.5, 45, 447] },
+  'far-deck': { name: 'leg 3: the far deck and the Gorge shrine, the bowl beyond', from: [14, 55, 466], at: [28, 52.5, 494] },
 };
 const viewKeys = Object.keys(VIEWS);
 let view = params.get('view') && VIEWS[params.get('view')!] ? params.get('view')! : leg === 3 ? 'gates' : 'hamlet-eye';

@@ -27,7 +27,7 @@ export const LEG2 = {
   spur: { x: -30.5, z0: 175, z1: 184, y0: 24.4, y1: 29.5, width: 3.6 },
   ford: { from: [-18, 31] as XZ, to: [-10, 50] as XZ, upstream: 3 },
   /** J1: the bait on the road past the ford, the trigger on the far bank's fight ground, the two hides ahead of it. */
-  J1: { ground: [1, 63] as XZ, bait: [-5.5, 55.5] as XZ, at: [-1.5, 57] as XZ, radius: 3.5, hides: [[6.5, 64], [-5, 66.5]] as XZ[] },
+  J1: { ground: [2, 62.4] as XZ, bait: [-5.5, 55.5] as XZ, at: [-1.5, 57] as XZ, radius: 3.5, hides: [[6.5, 64], [-5, 66.5]] as XZ[] },
   fights: { J2: [29.4, 103.4], J3: [-8, 145], F0: [-66.6, -53.5] } as Record<string, XZ>,
   /** The court's entrance gate and keep-out (the world coder, A2 in pad terms: gate x +5…+9 on the south edge; wards
    *  0.4 m outside the fort box; ≥ 1.5 m outside the ward line). */
@@ -353,10 +353,12 @@ export function shrine(P: Parts, th: (x: number, z: number) => number, s: { name
   P.clear(s.x - 3, s.z - 3, s.x + 3, s.z + 3, { trees: true, undergrowth: true, zones: true });
 }
 
-/** A fight ground: 12 × 12 m cleared of trunks and recorded for the validator. */
+/** A fight ground: 12 × 12 m cleared of trunks and scenery boulders, and recorded for the validator. */
 export function fightGround(P: Parts, key: string, [x, z]: XZ, ambush = false, stealth = false): void {
-  // (1 m beyond the square: a trunk centred just outside it still stood into it)
+  // (1 m beyond the square: a trunk centred just outside it still stood into it; the terrain's scenery boulders — seeded,
+  // they move with the seed — go from the square too, a boulder centred within 2 m outside it)
   P.clear(x - 7, z - 7, x + 7, z + 7, { trees: true, undergrowth: false, zones: false });
+  P.clear(x - 8, z - 8, x + 8, z + 8, { trees: false, undergrowth: false, zones: false, rocks: true });
   P.out.checks.fights.push({ key, x, z, ...(ambush ? { ambush } : {}), ...(stealth ? { stealth } : {}) });
 }
 

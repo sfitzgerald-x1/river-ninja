@@ -30,9 +30,13 @@ export const LEG3_GORGE = {
   /** the kick points' cues (the kit kicks 0.95 s into each run; alternating, the first run on the ENTRY face) */
   cues: [{ face: 'east', z: 433 }, { face: 'east', z: 444 }, { face: 'west', z: 456 }, { face: 'east', z: 467 }] as { face: 'east' | 'west'; z: number }[],
 } as const;
-/** THE LESSON (optional, before the gorge): one kick across a 7 m dip 2 m deep beside switchback 3 — built only once the
- *  terrain coder's dip exists (asked: x 23…30, z 430.7…433.9, floor 49, the rim's cliff back to z 436.6 at x 21…31). */
-export const LEG3_LESSON = { x0: 21, x1: 32, south: 430.7, north: 433.9, thick: 1.2, topAbove: 3.9, deck: 51, kickX: 26.5, dip: { x0: 23, x1: 30, z0: 430.7, z1: 433.9, floor: 49 } } as const;
+/** THE LESSON (optional, before the gorge; the terrain's `LEG3_SLOT.lesson`, rn/terrain 47bfc0e): a dry dip 2 m deep on
+ *  the top switchback's north side, two faces 3.2 m apart over it (south box z 430.5…431.7, north box 434.9…436.1, x 21…32,
+ *  tops 54.9). Run WEST (the road's own direction): in from the east bench, along the north face over the dip, ONE kick
+ *  across to the south face, off its west end onto the bench beside the road into the gorge's entry deck. The faces stop
+ *  at x 21: further west they would stand beside the gorge's entry face. A miss drops 2 m and walks out by the ramp east. */
+const LS = LEG3_SLOT.lesson;
+export const LEG3_LESSON = { x0: 21, x1: 32, south: LS.z0 - 0.3, north: LS.z1 - 1.1, thick: 1.2, top: LS.bench.y + 3.9, deck: LS.bench.y, kickX: 26.5, landX: 19.8, dip: { x0: LS.x0, x1: LS.x1, z0: LS.z0, z1: LS.z1, floor: LS.floor } } as const;
 
 export const LEG3 = {
   groupBase: 230,
@@ -65,9 +69,7 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
   const pts = (id: string): Vec3[] => (path(id)?.points ?? []).map(([x, y, z]) => ({ x, y, z }));
   // the walked line: the layout's road (the entry deck, across the slot to the far deck, the terrace stairs, the shrine stairs)
   const road: Vec3[] = [];
-  // (the layout's 'ravine' line crosses the entry face's south end at z 428.2: the walk passes south of it, at z 427.2)
-  const AROUND: Record<string, Vec3[]> = { ravine: [{ x: 18, y: 51, z: 427.2 }, { x: 14, y: 51, z: 427.2 }, { x: 14, y: 51, z: 434 }] };
-  for (const id of LEG3_ROAD_IDS) for (const v of AROUND[id] ?? pts(id)) if (!road.length || Math.hypot(road[road.length - 1].x - v.x, road[road.length - 1].z - v.z) > 0.05) road.push(v);
+  for (const id of LEG3_ROAD_IDS) for (const v of pts(id)) if (!road.length || Math.hypot(road[road.length - 1].x - v.x, road[road.length - 1].z - v.z) > 0.05) road.push(v);
   P.out.checks.road = road;
   P.out.checks.roadWidth = 3.6;
   const gi = ctx.info.grid;
@@ -231,12 +233,23 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
     if (dipCut) {
       for (const [name, z0, z1] of [['lesson-south', Ls.south - Ls.thick, Ls.south], ['lesson-north', Ls.north, Ls.north + Ls.thick]] as [string, number, number][]) {
         const g = P.range(Ls.x0, z0, Ls.x1, z1);
-        P.solid(box3(Ls.x0, g.min - 0.6, z0, Ls.x1, Ls.deck + Ls.topAbove, z1), 'rock', { tag: 'run-rock', key: name });
+        P.solid(box3(Ls.x0, g.min - 0.6, z0, Ls.x1, Ls.top, z1), 'rock', { tag: 'run-rock', key: name });
       }
-      P.decor('routeMarker', Ls.kickX, Ls.south + 0.05, { y: Ls.deck + 0.6, yaw: 0, tag: 'banner' });
-      P.decor('routeMarker', Ls.kickX + 2.5, Ls.north - 0.05, { y: Ls.deck + 0.6, yaw: Math.PI, tag: 'banner' });
-      P.decor('routeMarker', (Ls.dip.x0 + Ls.dip.x1) / 2, (Ls.south + Ls.north) / 2, { y: Ls.deck + 2.4, yaw: Math.PI / 2, tag: 'flags' });
-      P.out.routes.push({ kind: 'lesson', start: { x: Ls.x0 - 2, y: Ls.deck, z: (Ls.south + Ls.north) / 2 }, end: { x: Ls.x1 + 1, y: Ls.deck, z: (Ls.south + Ls.north) / 2 }, moves: [{ move: 'wallRun', at: { x: Ls.kickX, y: Ls.deck, z: Ls.south + 0.4 }, solidKey: 'lesson-south' }, { move: 'wallKick', at: { x: Ls.x1 + 1, y: Ls.deck, z: (Ls.south + Ls.north) / 2 }, solidKey: 'lesson-north' }], par: 2 });
+      const mid = (Ls.south + Ls.north) / 2;
+      // the kick's banners: on the north face where the run kicks, on the south face where it lands; flags over the dip
+      P.decor('routeMarker', Ls.kickX, Ls.north - 0.05, { y: Ls.deck + 0.6, yaw: Math.PI, tag: 'banner' });
+      P.decor('routeMarker', Ls.x0 + 2, Ls.south + 0.05, { y: Ls.deck + 0.6, yaw: 0, tag: 'banner' });
+      P.decor('routeMarker', (Ls.dip.x0 + Ls.dip.x1) / 2, mid, { y: Ls.deck + 2.4, yaw: Math.PI / 2, tag: 'flags' });
+      P.out.routes.push({
+        kind: 'lesson',
+        start: { x: Ls.x1 + 5, y: Ls.deck, z: Ls.south - 1.2 },
+        end: { x: Ls.landX, y: Ls.deck, z: Ls.south + 0.5 },
+        moves: [
+          { move: 'wallRun', at: { x: Ls.kickX, y: Ls.deck + 0.8, z: Ls.north - 0.4 }, solidKey: 'lesson-north' },
+          { move: 'wallKick', at: { x: Ls.x0 + 1, y: Ls.deck + 0.8, z: Ls.south + 0.4 }, solidKey: 'lesson-south' },
+        ],
+        par: 2,
+      });
     }
   }
   {
@@ -254,6 +267,29 @@ export function journeyLeg3(ctx: JourneyCtx): LegStructures {
       P.decor('routeMarker', r.x + r.out * 0.05, c.z, { y: Gz.entryDeck.y + 0.6, yaw: r.out > 0 ? Math.PI / 2 : -Math.PI / 2, tag: 'banner' });
     }
     P.out.checks.gorge = { east: boxes.east!, west: boxes.west!, entryFace: Gz.entryFace, entry: { ...Gz.entryDeck }, far: { ...Gz.farDeck }, pit: { ...Gz.pit } };
+    // THE FALLEN BRIDGE (the lead: "the way across is gone, run the walls", read from the entry deck): a broken plank
+    // deck stub over each lip and its two posts — kept off both run lines (≥ 0.5 m from each runnable side plus a body's
+    // width from the entry face's): on the entry side toward the open west (the second face starts at z 442), on the far
+    // side between the two lines.
+    {
+      const eRun = run(Gz.entryFace).x;
+      const lo = Math.min(run('east').x, run('west').x);
+      const hi = Math.max(run('east').x, run('west').x);
+      const sides: { x0: number; x1: number; lip: number; y: number; dir: 1 | -1; key: string; post: number }[] = [
+        { x0: lo + 0.1, x1: eRun - 1.4, lip: Gz.entryDeck.z1, y: Gz.entryDeck.y, dir: 1, key: 'entry', post: 1.15 },
+        // (the far deck is within 30 m of the Ronin's court: its posts are snapped stumps ≤ 0.6 m — no perch)
+        { x0: lo + 0.6, x1: hi - 1.3, lip: Gz.farDeck.z0, y: Gz.farDeck.y, dir: -1, key: 'far', post: 0.55 },
+      ];
+      for (const b of sides) {
+        const top = b.y + 0.03;
+        // (the far deck's ground levels 2 m past its lip — the 2 m grid's vertex at the lip is the pit's: the far stub lies
+        // back over that slope onto the level deck, its posts on the deck)
+        const [z0, z1] = b.dir > 0 ? [b.lip, b.lip + 1.2] : [b.lip - 1.2, b.lip + 2.4];
+        P.solid(box3(b.x0, top - 0.47, z0, b.x1, top, z1), 'wood', { tag: 'broken-bridge', key: `gorge-stub-${b.key}` });
+        const zp = b.dir > 0 ? b.lip - 0.55 : b.lip + 2.4;
+        for (const x of [b.x0, b.x1 - 0.3]) P.solid(box3(x, b.y - 0.4, zp, x + 0.3, b.y + b.post, zp + 0.3), 'wood', { tag: 'broken-bridge-post', key: `gorge-post-${b.key}` });
+      }
+    }
     const e = run('east');
     const w = run('west');
     P.out.routes.push({

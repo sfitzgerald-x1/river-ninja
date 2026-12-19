@@ -13,7 +13,7 @@ import { longJump, slotChain, wallRun } from '../../mechanics/player/jumpkit';
 import { driveRoute } from '../../poc/world/routeDriver';
 import type { RoutePoint } from '../riverValley';
 import { composeLeg3 } from './compose';
-import { LEG3_GORGE } from './leg3';
+import { LEG3_GORGE, LEG3_LESSON } from './leg3';
 import { LEG3_SLOT } from '../relief';
 const SLOT_X = LEG3_SLOT.x;
 import type { LegStructures } from './types';
@@ -112,6 +112,39 @@ describe('the journey, leg 3: the real player', () => {
     expect(chain).toBe(5);
     expect(jumps).toBe(0);
     expect(oneWall).toBe(0);
+  });
+
+  it('THE LESSON: one kick across the dip, 5 / 5 (in from the east bench, along the north face, onto the bench by the road)', T, () => {
+    const Ls = LEG3_LESSON;
+    expect(base.structures.solids.filter((q) => q.key === 'lesson-north' || q.key === 'lesson-south')).toHaveLength(2);
+    const start = { x: Ls.x1 + 5, z: Ls.south - 1.2 };
+    const aim = { x: Ls.x1 - 0.5, z: Ls.north - 0.5 };
+    const yaw = Math.atan2(aim.x - start.x, aim.z - start.z);
+    let ok = 0;
+    for (let seed = 1; seed <= 5; seed++) {
+      const { sim, p } = rig(base.level, start, yaw);
+      const res = slotChain(sim, p, { wall: { from: { x: Ls.x1, z: Ls.north }, to: { x: Ls.x0, z: Ls.north } }, exchanges: 1, entry: 'sprint', jitter: { ticks: 3, yaw: 0.1, seed } });
+      const g = res.firstGround;
+      // across: down west of the dip's floor and above it (its west rim slopes from the bench to the floor on the 2 m grid)
+      const across = !!g && g.x <= Ls.dip.x0 && g.y >= Ls.dip.floor + 0.8;
+      console.log(`JOURNEY lesson ${seed}: ${res.runs.length} runs (${res.runs.map((r) => r.length.toFixed(1)).join(' / ')} m), first ground ${g ? `(${g.x.toFixed(1)}, ${g.y.toFixed(2)}, ${g.z.toFixed(1)})` : 'none'} ${across ? 'ACROSS' : 'in the dip'}`);
+      if (across) ok++;
+    }
+    expect(ok).toBe(5);
+  });
+
+  it('the gorge faces are ONE pair of solids (the structures replace the terrain\'s stand-ins; no duplicate boxes)', () => {
+    const key = (b: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }) => [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].map((v) => v.toFixed(3)).join(',');
+    const seen = new Map<string, number>();
+    for (const q of base.level.solids) seen.set(key(q.box), (seen.get(key(q.box)) ?? 0) + 1);
+    const dup = [...seen].filter(([, n]) => n > 1);
+    expect(dup.map(([k, n]) => `${k} ×${n}: ${base.level.solids.filter((q) => key(q.box) === k).map((q) => `${q.id} ${q.material}/${q.tag}`).join(' | ')}`), 'duplicate solid boxes').toEqual([]);
+    for (const f of G.faces) {
+      const hits = base.level.solids.filter((q) => key(q.box) === key(f.box));
+      expect(hits).toHaveLength(1);
+      expect(hits[0].material).toBe('rock');
+      expect(hits[0].tag).toBe('run-rock');
+    }
   });
 
   it("the pit: a faller walks back by the bay and the ramp to the entry deck; from the pit's 46 floor and its deep end no jump reaches the far deck (30 tries each)", T, () => {
