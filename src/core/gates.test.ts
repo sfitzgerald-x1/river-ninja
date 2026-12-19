@@ -225,9 +225,13 @@ describe('GateController', () => {
     sim.time += GATE_SWING_S;
     gates.step();
     expect(sim.physics.isFree(probe)).toBe(false);
+    const v = sim.physics.dynamicVersion();
+    expect(sim.physics.dynamicSolids().filter((d) => d.tag === 'ward')).toHaveLength(1);
     sim.events.emit('bossDefeated', { enemyId: 950, fortId });
     expect(gates.isWarded(fortId)).toBe(false);
     expect(sim.physics.isFree(probe)).toBe(true);
+    expect(sim.physics.dynamicVersion()).toBeGreaterThan(v); // route planners see the change
+    expect(sim.physics.dynamicSolids()).toHaveLength(0);
   });
 
   it('wards come up in the legacy close too, and a fort without wards reports none', () => {
