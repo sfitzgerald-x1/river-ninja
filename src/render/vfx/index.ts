@@ -326,7 +326,7 @@ export class InkVfx implements VfxSystem {
     this.launched.clear();
     for (const warning of this.warnings) warning.remaining = 0;
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
-    this.cracked = false; this.roarAt = this.shatterAt = undefined;
+    this.cracked = this.roarPending = false; this.shatterAt = undefined;
     this.leaps.clear(); this.scuff = 0; this.rage = 0;
     this.fireBolts.clear(); this.resetCast(); this.portals.clear(); this.rushing = this.feintOpen = false;
     this.views = []; this.previousTime = this.projectiles = undefined;
@@ -1850,7 +1850,8 @@ export class InkVfx implements VfxSystem {
     if (id !== this.bossActor) return;
     this.cancel('rush', id); this.cancel('appear', id); this.cancel('vanish', id); this.cancel('tell', id);
     this.boss = undefined; this.bossActor = -1; this.exposedAt = undefined;
-    this.cracked = false; this.roarAt = this.shatterAt = undefined; this.cancel('roar', id);
+    this.cracked = this.roarPending = false; this.shatterAt = undefined;
+    this.cancel('shatter', id); this.cancel('roar', id);
     if (this.enraged === id) this.enraged = -1;
     // The fight's own marks go with it: his slam, charge scuffs, wall flash and tagged debris.
     this.cancel('slam', id); this.cancel('skid', id); this.cancel('flash', id); this.cancel('flourish', id); this.leaps.delete(id);
@@ -1860,7 +1861,7 @@ export class InkVfx implements VfxSystem {
   /** The Shogun's armour break (`armourCracked` flips true): lacquer and gold plate shards and an ink burst off him,
    *  a heavy flash and a ground shockwave; then, as he rises from the 2.5 s kneel, his roar. Nothing of his can land
    *  in that kneel, so none of it is a tell: it is all on him or along the floor, and gone in under a second. */
-  private shatter(a: CharacterView, time: number) {
+  private shatter(a: CharacterView) {
     const cy = Math.cos(a.yaw), sy = Math.sin(a.yaw);
     const local = (x: number, y: number, z: number, out: T.Vector3) => out.set(x * cy + z * sy, y, -x * sy + z * cy);
     const chest = local(MASK[0], MASK[1], MASK[2], this.w).add(a.pos);
@@ -1877,30 +1878,32 @@ export class InkVfx implements VfxSystem {
     }
     this.tagOwner = -1;
     this.shake(0.75);
-    this.roarAt = time + 2.15 - SHATTER_DELAY; this.roarBy = a.id;
   }
   private cracked = false;
   private shatterAt?: number;
-  private roarAt?: number;
-  private roarBy = -1;
-  private bossPaint(time: number, simDt: number) {
+  private roarPending = false;
+  private armourBreak(a: CharacterView, time: number) {
+    if (!a.armourCracked || a.hp <= 0) {
+      this.cracked = this.roarPending = false; this.shatterAt = undefined;
+      return;
+    }
+    if (!this.cracked) {
+      this.cracked = this.roarPending = true;
+      this.clearWarnings(a.id); this.cancel('tell', a.id);
+      this.shatterAt = time + SHATTER_DELAY;
+    }
+    // His first 'alerted' after the break is the roar and push. A paused or extended kneel never cues it early.
+    if (this.roarPending && a.anim === 'alerted') {
+      this.roarPending = false; this.shatterAt = undefined;
+      const head = this.w.set(a.pos.x, a.pos.y + a.height * 0.86, a.pos.z);
+      this.stroke('roar', head, 0.9, a.id); this.shake(0.4);
+    } else if (this.shatterAt !== undefined && time >= this.shatterAt) {
+      this.shatterAt = undefined; this.shatter(a);
+    }
+  }
+  private bossPaint(time: number, simDt: number, a: CharacterView | undefined) {
     const fx = this.encounters!;
     if (this.bossActor < 0) return;
-    const a = this.actor(this.bossActor);
-    if (a && !!a.armourCracked !== this.cracked) {
-      this.cracked = !!a.armourCracked;
-      // The plates come off 0.2 s into his kneel (the cracked-regalia detach frame): the burst lands with them.
-      this.shatterAt = this.cracked && a.hp > 0 ? time + SHATTER_DELAY : undefined;
-    }
-    if (this.shatterAt !== undefined && time >= this.shatterAt && a) { this.shatterAt = undefined; if (a.armourCracked && a.hp > 0) this.shatter(a, time); }
-    if (this.roarAt !== undefined && time >= this.roarAt) {
-      const r = this.actor(this.roarBy);
-      if (r && r.hp > 0) {
-        const head = this.w.set(r.pos.x, r.pos.y + r.height * 0.86, r.pos.z);
-        this.stroke('roar', head, 0.9, r.id); this.shake(0.4);
-      }
-      this.roarAt = undefined;
-    }
     this.feintOpen = this.portals.multiple(this.bossActor);
     if (this.feintOpen || !a || a.hp <= 0 || !a.exposed) this.exposedAt = undefined;
     if (this.feintOpen) return;
@@ -1985,6 +1988,9 @@ export class InkVfx implements VfxSystem {
     const simDt = Math.max(0, this.previousTime === undefined ? Math.min(dt, time) : time - this.previousTime);
     this.previousTime = time;
     this.trauma = unit(this.trauma - dt * 2.63);
+    // Handle the break before submitting any warning stamps or sampling this frame's camera kick.
+    const boss = this.bossActor >= 0 ? this.actor(this.bossActor) : undefined;
+    if (boss && (boss.armourCracked || this.cracked)) this.armourBreak(boss, time);
     this.offset.set(Math.sin(time * 105), Math.cos(time * 76) * 0.78, Math.sin(time * 61) * 0.45).multiplyScalar(0.23 * this.trauma ** 2);
     this.perfect = unit(this.perfect - dt * 2.6); this.damage = unit(this.damage - dt * 3.5); this.finish = unit(this.finish - dt * 2.58);
     this.rage = 0; this.rageKick = 0; // set again by a live activation stroke, on its own sim-time age
@@ -2032,7 +2038,7 @@ export class InkVfx implements VfxSystem {
       this.stroke('stepIn', player.pos, 0.27, player.id).dir.setScalar(0);
     }
     this.veiled = player?.phased ? player.id : -1;
-    this.bossPaint(time, simDt);
+    this.bossPaint(time, simDt, boss);
     this.encounters!.hazards(simDt, fireZones, this.sample);
     if (projectiles) for (const shot of projectiles) {
       if (shot.stuck) continue;

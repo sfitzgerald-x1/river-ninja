@@ -99,9 +99,15 @@ function stealth(c: Ctx) {
   c.font = smallFace; c.textAlign = 'left'; c.fillText('Hidden', 20, 5); c.restore();
 }
 
-function bossBar(c: Ctx, width: number, height: number, boss: NonNullable<HudView['boss']>, phase: number, remaining: number, crack = Infinity) {
-  const span = Math.min(560, width * 0.65);
-  c.save(); c.translate(width / 2, height - 39);
+function bossBar(c: Ctx, width: number, height: number, boss: NonNullable<HudView['boss']>, phase: number, remaining: number, crack: number, touch: boolean) {
+  // On touch, fit both stages and their brush tails to the left of the lock/sneak cluster (touch.css).
+  const vmin = Math.min(width, height);
+  const right = touch && boss.stage ? width - 0.035 * vmin - 2.4 * clamp(0.135 * vmin, 48, 62) : width;
+  const span = Math.min(560, width * 0.65, right / 1.3);
+  const center = Math.min(width / 2, right - 0.65 * span);
+  // Fight phases can advance independently. Only the bar change announces the break.
+  if (boss.stage) remaining = boss.stage === 2 ? Math.max(0, 1.4 - crack) : 0;
+  c.save(); c.translate(center, height - 39);
   c.textAlign = 'center'; c.font = bossFace;
   c.strokeStyle = P.paper; c.lineWidth = 4; c.lineJoin = 'round';
   const pulse = Math.min(1, remaining * 4);
@@ -128,11 +134,11 @@ function bossBar(c: Ctx, width: number, height: number, boss: NonNullable<HudVie
     const size = Math.min(1, span / 226); c.scale(size, size);
     c.save(); c.translate(-124, 1); streak(c, 235, 25, P.ink, 23); c.restore();
     c.fillStyle = pigment; c.strokeStyle = P.ink; c.lineWidth = 3;
-    const label = phase === 2 ? 'Phase II' : 'Phase III';
+    const label = boss.stage ? 'Armour Broken' : phase === 2 ? 'Phase II' : 'Phase III';
     c.strokeText(label, 0, 6); c.fillText(label, 0, 6); c.restore();
   }
   for (let i = 0; i <= 2; i++) {
-    c.save(); c.translate(boss.stage && i === 1 ? span / 2 : span * i / 2, 0); c.rotate(Math.PI / 4);
+    c.save(); c.translate(span * i / 2, 0); c.rotate(Math.PI / 4);
     c.fillStyle = P.ink; c.fillRect(-7, -7, 14, 14);
     c.fillStyle = pigment; c.fillRect(-4, -4, 8, 8); c.restore();
   }
@@ -369,7 +375,7 @@ export class InkHud implements Hud {
         fireMark(c, p.x, p.y, clamp((time - this.fireSince) / 0.18, 0, 1), height);
       }
     } else this.fireSince = -1;
-    if (v.boss) bossBar(c, width, height, v.boss, this.phase, this.phaseTime, this.crack);
+    if (v.boss) bossBar(c, width, height, v.boss, this.phase, this.phaseTime, this.crack, v.mouseLocked === undefined);
     drawCues(c, width, height, this.cues, v);
     c.restore();
   }
