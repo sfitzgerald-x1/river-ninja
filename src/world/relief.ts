@@ -3135,6 +3135,8 @@ export function ascentWater(tc: TerrainComposer, layout: AscentLayout, info: Rel
   if ((globalThis as any).__TRACE) (globalThis as any).__TRACE('spill', tc);
   // a cut wall's skyline wanders and rolls (raise only, above every reach)
   cutWallRoll(tc, info);
+  // an arena's annex flat at its floor, edges included (the Empress's annex, pad-relative everywhere)
+  flatAnnexes(tc, info);
   // no knife on a cut wall's top (the gate posts' rims, the stair cuts): its outer side fills to 57°
   deblade(tc, info, reliefFeatures(info).ribExempt, [river]);
   lastFaceFill(tc, info, reliefFeatures(info).inFeature);
@@ -7931,6 +7933,27 @@ export function clearFallCone(b: LevelBuilder, layout: AscentLayout): number {
  * becomes a shoulder falling away into the hillside. The cut's own side (the path, a pad, water) is never touched.
  * Iterates outward (≤ 40 rounds). Returns the vertices raised.
  */
+/**
+ * AN ARENA'S ANNEX FLAT AT ITS FLOOR, edges included, like its pad (the combat coder's pad-relative Empress court, a
+ * ruling: her annex is x −37…−15 by her pad on every layout and her pavilion stands on it to its corners — a later rim
+ * lifted its north-east edge vertex to the escarpment's 42). Lower only. Returns the vertices lowered.
+ */
+export function flatAnnexes(tc: TerrainComposer, info: ReliefInfo): number {
+  const H = tc.heights;
+  let n = 0;
+  for (const st of info.layout.stops) {
+    if (!st.boss || !st.annex?.length) continue;
+    for (const R of st.annex)
+      tc.forEachIn(rectXZ(R.x0, R.z0, R.x1, R.z1), (i) => {
+        if (H[i] > st.y + 0.05) {
+          H[i] = st.y;
+          n++;
+        }
+      });
+  }
+  return n;
+}
+
 export function deblade(tc: TerrainComposer, info: ReliefInfo, exempt: (x: number, z: number) => boolean, rivers: readonly River[] = []): number {
   const H = tc.heights;
   // (the benches never walk into a river's bed or its bank: a bench raised a bank's foot into a lip the water rules read

@@ -278,7 +278,7 @@ export const LEG2_FEATURES = {
  * bowl walk to the terrace (the resume shrine) and A3. Journey coordinates (A3 already moved by JOURNEY_ORIGINS[4]).
  */
 export const LEG3_ROAD: { id: string; name: string; width: number; stairs?: boolean; points: P3[] }[] = [
-  { id: 'thousand-gates', name: 'the thousand gates', width: 2.6, points: [[-11, 30, 246], [-6, 32, 261], [5, 35, 274], [22, 38, 286], [26, 40, 297], [27, 41.5, 304], [27, 41.5, 318], [28, 41.7, 328]] },
+  { id: 'thousand-gates', name: 'the thousand gates', width: 2.6, points: [[-11, 30, 246], [-5, 30.6, 252], [-2, 32, 261], [5, 35, 274], [22, 38, 286], [26, 40, 297], [27, 41.5, 304], [27, 41.5, 318], [28, 41.7, 328]] },
   { id: 'stream-bridge', name: 'the plank bridge', width: 3, points: [[28, 41.7, 328], [31, 42, 336], [35, 42, 344], [40, 42.4, 352]] },
   { id: 'waystation-road', name: 'the waystation', width: 3.6, points: [[40, 42.4, 352], [46, 43.5, 364], [49, 43.5, 372], [54, 43.5, 382], [58, 43.5, 392]] },
   { id: 'switchback-1', name: 'the first switchback', width: 3.6, points: [[58, 43.5, 392], [60, 44, 400], [36, 44.2, 401], [14, 44.4, 402]] },
@@ -340,7 +340,7 @@ export function ascentJourneyDraft(): AscentLayout & { journey: typeof LEG2_FEAT
   a2.pad = { ...a2.pad!, z0: a2.pad!.z0 + D.dz, z1: a2.pad!.z1 + D.dz };
   // (the annex stops 6 m short of the thousand gates' cut: the cut's west wall comes down to it as hillside in two
   // benches — at x1 −15 the wall stood one vertex thick between the cut and the annex, the slab in the lead's a2 frame)
-  a2.annex = (a2.annex ?? []).map((r) => ({ ...r, z0: r.z0 + D.dz, z1: r.z1 + D.dz, x1: Math.min(r.x1, -21) }));
+  a2.annex = (a2.annex ?? []).map((r) => ({ ...r, z0: r.z0 + D.dz, z1: r.z1 + D.dz }));
   for (const g of L.groups) if (g.stop === 'A2') g.at = [g.at[0], g.at[1] + D.dz];
   for (const b of L.bells) if (b.stop === 'A2') b.at = [b.at[0], b.at[1] + D.dz];
   for (const c of L.closeQuarters) if (c.stop === 'A2') c.lane = { ...c.lane, z0: c.lane.z0 + D.dz, z1: c.lane.z1 + D.dz };
