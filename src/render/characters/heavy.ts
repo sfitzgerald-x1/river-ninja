@@ -1,52 +1,65 @@
 import * as T from 'three';
-import type { CharacterView } from '../../core/contract';
-import { clamp, smoothstep } from '../../core/math';
+import { FIXED_DT, type CharacterView } from '../../core/contract';
+import { angleDiff, clamp, smoothstep } from '../../core/math';
 import type { Rig } from './pose';
 import type { Contacts } from './contacts';
+import { HeavyStep } from './heavyStep';
 
 // Actor space, +Z forward. Author the sword as a single rigid object, then
 // bring both wrists to it. The two grip marks are also used by the mesh.
 export const gripR = 0.045,
   gripL = -0.098;
 export const nodachi = new T.Vector3(1.03, 1.26, 1.65);
-const up = new T.Vector3(0, 1, 0),
-  right = new T.Vector3(1, 0, 0);
+const up = new T.Vector3(0, 1, 0), right = new T.Vector3(1, 0, 0);
+// The curved point is above the hilt axis. Rotate about the line from
+// grip to point so the bevel can turn without changing the contact arc.
+const rollAxis = new T.Vector3(0, 0.122, 1.059).multiply(nodachi).normalize();
 type Strike = 'slam' | 'sweep' | 'thrust' | 'slash';
+const activeSeconds = { slam: 0.12, sweep: 0.14, thrust: 0.2, shove: 0.1 };
 // Hilt from shoulder midpoint, blade heading and elevation, torso turn,
 // forward lean, weight transfer (forward and down). Radians and metres.
 type Key = [number, number, number, number, number, number, number, number, number];
-const guard: Key = [-0.034, -0.336, 0.483, 0.31, 0.455, 0.16, 0.04, 0, 0];
-const ready: Key = [-0.15, -0.17, 0.45, -0.34, 0.96, -0.26, 0.103, -0.046, 0.061];
+const carry: Key = [-0.285, -0.27, 0.36, -2.51, 0.78, -0.25, 0.075, 0, 0.023];
+const closed: Key = [-0.22, -0.218, 0.465, 1.267, 0.735, -0.117, 0.12, 0, 0.055];
 const broken: Key = [-0.234, -0.384, 0.45, -0.69, -0.375, -0.42, 0.42, -0.092, 0.157];
-// Guard-capable sentries close the centre line. For the riposte the blade
-// passes outside his right shoulder: the *butt*, not the edge, comes first.
-const closed: Key = [-0.106, -0.115, 0.493, 0.45, 0.275, 0.084, 0.107, 0, 0.036];
 const opening: Key = [-0.249, -0.424, 0.395, -1.101, -0.45, -0.26, 0.3, 0.02, 0.107];
+const trailing: Key = [0.295, -0.405, 0.31, 2.22, -0.5, 1.13, 0.395, 0.094, 0.159];
 const collapse: Key = [-0.68, -0.215, -0.11, -1.04, -1.13, -0.43, -0.87, -0.255, 0.182];
-const chamber: Key = [-0.3, 0.097, 0.34, -2.28, 0.53, -0.53, -0.049, -0.096, 0.071];
-const pommel: Key = [-0.137, -0.021, 0.476, -2.68, -0.226, 0.35, 0.465, 0.405, 0.01];
+const highSweep: Key = [-0.46, 0.117, 0.195, -2.22, 0.435, -1.37, 0.143, -0.15, 0.067];
 const loaded: Record<Strike, Key> = {
-  slam: [0, 0.491, 0.39, 0, 2.12, 0.12, -0.19, -0.066, 0.01],
-  sweep: [-0.238, -0.29, 0.411, -1.97, -0.115, -0.84, 0.19, -0.082, 0.112],
-  thrust: [-0.33, -0.132, 0.45, 0.08, -0.048, -0.49, 0.025, -0.119, 0.105],
-  slash: [0, -0.131, 0.35, -1.24, 0.66, 0.27, 0.02, -0.045, 0.055],
+  slam: [0, 0.49, 0.38, 0, 2.16, 0.06, -0.24, -0.088, 0.01],
+  sweep: [-0.345, -0.31, 0.33, -2.27, -0.06, -1.01, 0.21, -0.095, 0.139],
+  thrust: [-0.408, -0.087, 0.205, 0.13, -0.038, -0.86, 0.235, -0.302, 0.293],
+  slash: [-0.3, 0.097, 0.34, -2.28, 0.53, -0.53, -0.049, -0.096, 0.071],
 };
-const impact: Record<Strike, Key> = {
-  slam: [0, -0.401, 0.448, 0, -0.63, -0.12, 0.535, 0.171, 0.172],
-  sweep: [0.215, -0.346, 0.385, 1.79, 0.03, 0.86, 0.26, 0.111, 0.123],
-  thrust: [0, -0.153, 0.543, 0, -0.045, 0.23, 0.38, 0.125, 0.106],
-  slash: [0.102, -0.152, 0.511, -1.5, 0.77, 0.74, 0.323, 0.158, 0.086],
+const finish: Record<Strike, Key> = {
+  slam: [0, -0.414, 0.448, 0, -0.68, 0.025, 0.61, 0.187, 0.194],
+  sweep: [0.34, -0.32, 0.36, 1.89, -0.15, 1.05, 0.28, 0.104, 0.135],
+  thrust: [-0.018, -0.126, 0.572, 0.005, -0.049, 0.25, 0.51, 0.197, 0.117],
+  // The tsuka comes first. Steel passes outside the right shoulder.
+  slash: [-0.137, -0.021, 0.476, -2.68, -0.226, 0.35, 0.465, 0.379, 0.01],
 };
 
-/** The idle/walk performance supplies foot roll and breathing. During a tell
- * both feet brace; the mass shift and blade arc follow mechanics progress,
- * not the mixer clock. This also keeps the apex still during hit stop. */
 export class Heavy {
   private strike: Strike = 'slam';
-  private frame: Key = [...guard];
-  private interrupted: Key = [...closed];
-  private transition?: Key;
+  private frame: Key = [...carry];
+  private source: Key = [...carry];
+  private prior?: CharacterView['anim'];
+  private roll = 0;
+  private priorRoll = 0;
+  private rawTime = 0;
+  private rawProgress = 0;
+  private tickProgress = 0;
+  private tickSeconds = FIXED_DT;
+  private fraction = 0;
+  private near = false;
+  private raised = 0;
+  private yaw?: number;
+  private breath = 0;
   private release = 0;
+  private launch = 0;
+  private steps = new HeavyStep();
+  private hipRest = new T.Quaternion();
   private spineRest = new T.Quaternion();
   private headRest = new T.Quaternion();
   private braced = false;
@@ -58,9 +71,22 @@ export class Heavy {
   private direction = new T.Vector3();
   private q = new T.Quaternion();
   private rotation = new T.Euler();
+  private blade = new T.Quaternion();
+  private palm = new T.Quaternion();
+  private axis = new T.Vector3();
   constructor(private bones: Record<string, T.Object3D>) {}
+
+  watch(v: CharacterView, player?: CharacterView) {
+    this.near = false;
+    if (!player || player.hp <= 0 || v.guard !== 'deflect') return;
+    const x = player.pos.x - v.pos.x, z = player.pos.z - v.pos.z;
+    const distance = Math.hypot(x, z);
+    this.near = distance > 0 && distance <= 3.5 &&
+      x * Math.sin(v.yaw) + z * Math.cos(v.yaw) >= distance * Math.cos((v.guardArcDeg ?? 55) * Math.PI / 180);
+  }
   restore() {
     if (!this.braced) return;
+    this.bones.pelvis.quaternion.copy(this.hipRest);
     this.bones.spine_01.quaternion.copy(this.spineRest);
     this.bones.Head.quaternion.copy(this.headRest);
     this.braced = false;
@@ -68,149 +94,150 @@ export class Heavy {
   private mix(from: Key, to: Key, t: number) {
     for (let i = 0; i < this.frame.length; i++) this.frame[i] = from[i] + (to[i] - from[i]) * t;
   }
-  // Ease in and out around a still middle. Keep the weight local to the
-  // key interpolation (the support hand and knees need the same clock).
-  private hold(v: CharacterView, from: Key, to: Key) {
-    const p = v.animProgress;
-    const enter = to === broken ? (v.guard === undefined ? 0.14 : 0.31) : to === collapse ? 0.17 : 0.36;
-    const leave = to === broken ? (v.anim === 'stagger' ? 0.43 : 0.73) : to === collapse ? 0.63 : 0.76;
-    const u = p < enter ? Math.max(0, p / enter) : Math.min(1, Math.max(0, (p - leave) / (1 - leave)));
-    const eased = u * u * (3 - 2 * u);
-    const t = p < enter ? eased : 1 - eased;
-    this.mix(from, to, t);
-    if (to === collapse) this.release = t;
-    if (to === broken && v.anim === 'stagger') this.frame[8] += 0.19 * t;
-  }
-  private sample(v: CharacterView) {
-    const breaking = v.anim === 'stagger' && v.guardBroken === true && v.guard !== undefined;
-    // A sweep can interrupt an opening, and a wall can cut a thrust short.
-    // Save the displayed key once, before sampling the new action. Both hands
-    // and the body follow that one key even if the first sim tick was skipped.
-    const next = breaking
-      ? collapse
-      : v.guard === 'light'
-        ? opening
-        : v.guard !== undefined && (v.anim === 'stagger' || v.anim === 'hurt')
-          ? broken
-          : undefined;
-    if (next && next !== this.transition) {
-      for (let i = 0; i < this.frame.length; ++i) this.interrupted[i] = this.frame[i];
+  // The game interpolates positions but publishes action clocks at 60 Hz.
+  // Spend the fractional tick once, including across tell → active. Never
+  // predict past the next tick or advance a paused pose.
+  private progress(v: CharacterView, dt: number) {
+    const { anim, animTime, animProgress } = v;
+    const entering = anim !== this.prior;
+    const elapsed = animTime - this.rawTime;
+    const newTick = entering || elapsed > 0 || animProgress !== this.rawProgress;
+    if (entering) {
+      this.tickProgress = anim === 'sweep' || anim === 'slam' || anim === 'thrust' || anim === 'shove'
+        ? this.tickSeconds / activeSeconds[anim] : 0;
+    } else if (newTick) {
+      // Slow motion scales the simulation step, not the display cadence.
+      if (elapsed > 0) this.tickSeconds = Math.min(FIXED_DT, elapsed);
+      this.tickProgress = Math.max(0, animProgress - this.rawProgress);
     }
-    this.transition = next;
-    this.release = 0;
-    if (v.guard === 'deflect') {
-      // Includes walking, circling and turning. Feet still use the live gait.
-      for (let i = 0; i < closed.length; ++i) this.frame[i] = closed[i];
-    } else if (next) {
-      // Switch the return target only while fully in the held middle pose.
-      this.hold(v, v.animProgress >= (next === broken ? 0.37 : 0.5) ? closed : this.interrupted, next);
-    } else if (v.anim === 'stagger' || v.anim === 'hurt') {
-      this.hold(v, guard, broken);
-    } else this.attackPose(v);
+    if (dt >= FIXED_DT || this.prior === undefined || (!entering && elapsed < 0)) this.fraction = 0;
+    else if (dt > 0) {
+      this.fraction = clamp(this.fraction + dt / FIXED_DT - (newTick ? 1 : 0), 0, 1);
+    }
+    this.rawTime = animTime;
+    this.rawProgress = animProgress;
+    return clamp(animProgress + this.fraction * this.tickProgress, 0, 1);
   }
-  private attackPose(v: CharacterView) {
-    const a = v.anim,
-      p = clamp(v.animProgress, 0, 1);
+  private sample(v: CharacterView, dt: number) {
+    const a = v.anim, p = this.progress(v, dt);
+    const entering = this.prior !== a;
+    if (entering) {
+      // Capture once, including interrupted lunges and guard breaks. The same
+      // key drives both elbow poles, both palm axes and the shoulder frame.
+      this.priorRoll = this.roll;
+      for (let i = 0; i < this.frame.length; i++) this.source[i] = this.frame[i];
+    }
+    this.launch = this.release = 0;
+    const neutral = a === 'idle' || a === 'walk' || a === 'run';
+    const raise = neutral && this.near && v.guard === 'deflect' ? 1 : 0;
+    const previous = this.prior;
+    this.prior = a;
+    if (a === 'recover' || a === 'stagger' || a === 'hurt') {
+      this.raised = 0;
+      const recoil = a !== 'recover';
+      this.roll = this.priorRoll * (1 - smoothstep(0, recoil ? 0.35 : 0.55, p));
+      const pose = recoil ? (v.guardBroken ? collapse : broken) : opening;
+      const enter = pose === collapse ? 0.17 : pose === broken ? 0.31 : 0.36;
+      const leave = pose === collapse ? 0.63 : pose === broken ? 0.43 : 0.65;
+      const t = smoothstep(0, enter, p) * (1 - smoothstep(leave, 1, p));
+      if (!recoil && this.strike === 'sweep' && p < 0.55) {
+        // Let the shoulders finish past the far hip, then lower the
+        // point before gathering it back. No second chest-high swipe.
+        this.mix(this.source, trailing, smoothstep(0, 0.16, p));
+        this.mix(this.frame, opening, smoothstep(0.16, 0.55, p));
+        this.frame[4] -= 0.28 * Math.sin(Math.PI * smoothstep(0.16, 0.55, p));
+      } else this.mix(p < leave ? this.source : carry, pose, t);
+      if (pose === collapse) this.release = t;
+      if (pose === broken && a === 'stagger') this.frame[8] += 0.19 * t;
+      return;
+    }
     if (a === 'windup') {
       const k = v.telegraph;
       this.strike = k === 'sweep' || k === 'thrust' || k === 'slash' ? k : 'slam';
     } else if (a === 'shove' || a === 'attack') this.strike = 'slash';
     else if (a === 'slam' || a === 'sweep' || a === 'thrust') this.strike = a;
-    const k = this.strike;
-    const active = a === 'shove' || a === 'attack' || a === 'slam' || a === 'sweep' || a === 'thrust';
-    const armoured = v.guard !== undefined;
-    const stance = armoured ? closed : guard;
-    const riposte = armoured && k === 'slash';
-    const start = riposte ? chamber : loaded[k];
-    const finish = riposte ? pommel : impact[k];
-    let from = stance,
-      to = stance,
-      t = 0;
-    // The short riposte needs more of its tell to drive the hilt forward;
-    // all four weapons arrive on the first damaging tick.
-    const launch = riposte ? 0.7 : 0.87;
-    const cutting = active || (a === 'windup' && p > launch);
-    if (cutting) {
-      from = start;
-      to = finish;
-      const contact = riposte ? 1 : k === 'slam' ? 0.72 : k === 'thrust' ? 0.61 : 0.5;
-      const u = active
-        ? contact + (1 - contact) * Math.min(1, p / 0.8)
-        : (contact * (p - launch)) / (riposte ? 0.3 : 0.13);
-      t = smoothstep(0, 1, u);
-    } else if (a === 'windup') {
-      to = start;
-      t = smoothstep(0.015, 0.52, p);
-    } else if (a === 'recover') {
-      from = finish;
-      t = smoothstep(k === 'slam' ? 0.39 : 0.19, 0.97, p);
-    } else if (v.guard === 'open') {
-      from = to = opening;
-    } else if (a === 'alerted' && !armoured) {
-      to = ready;
-      t = smoothstep(0, 0.4, p) * (1 - smoothstep(0.54, 1, p));
+    else {
+      this.roll = 0;
+      this.raised = previous === undefined ? raise : clamp(this.raised + (raise ? 1 : -1) * dt / 0.24, 0, 1);
+      const t = smoothstep(0, 1, this.raised);
+      this.mix(carry, closed, t);
+      // Roll up through vertical instead of swinging the point through
+      // the player's lane as he closes the guard across his chest.
+      this.frame[4] += 0.66 * Math.sin(Math.PI * t);
+      this.breath += dt * 2.65;
+      this.frame[1] += 0.009 * Math.sin(this.breath);
+      this.frame[6] += 0.014 * Math.sin(this.breath);
+      return;
     }
-    this.mix(from, to, t);
-    // Carry the hands forward past the brow, not through the face.
-    if (k === 'slam' && (active || a === 'windup')) this.frame[2] += 0.204 * Math.sin(t * Math.PI);
-    if (k === 'sweep' && cutting) this.frame[2] += 0.148 * Math.sin(t * Math.PI);
+    this.raised = 0;
+    const k = this.strike;
+    const tell = a === 'windup';
+    // The ivory cutting edge is local +Y. Turn it right for the sweep
+    // and down for the cleave, setting the edge during the load.
+    const edge = k === 'sweep' ? -Math.PI / 2 : k === 'slam' ? -Math.PI : 0;
+    this.roll = tell ? this.priorRoll + (edge - this.priorRoll) * smoothstep(0, 0.52, p) : edge;
+    const start = k === 'sweep' ? 0.92 : k === 'slash' ? 0.7 : k === 'thrust' ? 0.762 : 0.815;
+    if (tell && p <= start) {
+      // Hoist clear of the helmet when drawing back from closed guard.
+      // Level out before the sweep so that only its horizontal arc hits.
+      const t = smoothstep(0, 0.52, p);
+      this.mix(this.source, k === 'sweep' ? highSweep : loaded[k], t);
+      if (this.source[3] > 0 && (k === 'slash' || k === 'sweep'))
+        this.frame[4] += 0.94 * Math.sin(Math.PI * t);
+      if (k === 'sweep') this.mix(this.frame, loaded[k], smoothstep(0.73, start, p));
+      return;
+    }
+    // One continuous stroke across the damaging boundary. On a sweep
+    // the middle of the *active* phase owns the centre line. A cleave
+    // has already accelerated past the brow when damage switches on.
+    const contact = k === 'slam' ? 0.64 : k === 'sweep' ? 0.245 : k === 'slash' ? 0.76 : 0.57;
+    const u = tell ? contact * (p - start) / (1 - start)
+      : contact + (1 - contact) * p / (k === 'sweep' ? 1.23 : k === 'thrust' ? 0.6 : 0.84);
+    const t = smoothstep(0, 1, !tell && k === 'sweep' ? u - 0.02 * Math.sin(Math.PI * p) : u);
+    this.mix(loaded[k], finish[k], t);
+    const extend = Math.sin(t * Math.PI);
+    if (k === 'slam') {
+      this.frame[2] += 0.235 * extend;
+      this.frame[7] += 0.12 * extend;
+    }
+    if (k === 'sweep') {
+      this.frame[2] += 0.235 * extend;
+      this.frame[7] += 0.246 * extend;
+    }
+    if (k === 'thrust') this.launch = tell ? smoothstep(0.83, 1, p) : 1;
   }
-  private plant(rig: Rig, march: number) {
-    const n = this.bones,
-      scene = rig.scene,
-      key = this.frame;
-    const turn = key[5],
-      lean = key[6],
-      advance = key[7],
-      sink = key[8];
+  private plant(rig: Rig) {
+    const n = this.bones, scene = rig.scene, key = this.frame;
+    const { weight, drive, turn } = this.steps;
+    const twist = key[5] + 0.11 * weight + turn;
+    const lean = key[6] + drive * 0.095;
+    this.hipRest.copy(n.pelvis.quaternion);
     this.spineRest.copy(n.spine_01.quaternion);
     this.headRest.copy(n.Head.quaternion);
     this.braced = true;
-    // Compose in the same local order as the legacy rig, reusing the
-    // rotation scratch rather than calling through each bone's axis helpers.
-    n.spine_01.quaternion.multiply(this.q.setFromAxisAngle(up, turn)).multiply(this.q.setFromAxisAngle(right, lean));
-    n.Head.quaternion
-      .multiply(this.q.setFromAxisAngle(right, -lean * 0.58))
-      .multiply(this.q.setFromAxisAngle(up, -turn * 0.73));
-    scene.position.set(0, -0.067 - sink + march * (0.013 + sink), advance * (1 - march));
+    // Drive through the hips before solving the ankles. Large rotations
+    // such as the high sweep load should not all come from the lumbar spine.
+    const hips = 0.42 * twist * smoothstep(0.32, 1.05, Math.abs(twist));
+    n.pelvis.quaternion.multiply(this.q.setFromAxisAngle(up, hips));
+    n.spine_01.quaternion.multiply(this.q.setFromAxisAngle(up, twist - hips))
+      .multiply(this.q.setFromAxisAngle(right, lean));
+    n.Head.quaternion.multiply(this.q.setFromAxisAngle(right, -lean * 0.58))
+      .multiply(this.q.setFromAxisAngle(up, -twist * 0.73 + turn));
+    scene.position.set(0.063 * weight, -0.067 - key[8] + 0.044 * Math.abs(weight), key[7]);
     scene.updateMatrixWorld(true);
   }
-  private feet(ik: Contacts, march: number) {
-    const n = this.bones;
-    for (let side = -1; side <= 1; side += 2) {
-      const foot = side < 0 ? n.foot_r : n.foot_l;
-      // Lengthen and widen the step rather than racing the walk cycle.
-      const step = this.point.setFromMatrixPosition(foot.matrixWorld);
-      step.x += side * 0.045;
-      step.y += 0.054 * march;
-      step.z += 0.26 * (step.z + 0.12);
-      if (march !== 1) step.lerp(this.wrist.set(side * 0.235, 0.111, side * 0.161 - 0.071), 1 - march);
-      if (side < 0 && this.release) {
-        // Catch the fall on the rear foot. The lead foot stays planted while
-        // the heel lifts, lands behind him and holds through the opening.
-        step.z -= 0.38 * this.release;
-        step.x -= 0.12 * this.release;
-        step.y += 0.15 * Math.sin(Math.PI * this.release);
-      }
-      ik.solve(foot, step, false, this.pole.set(0.56 * side, 0, 1));
-    }
-  }
   private alignHilt(rig: Rig) {
-    const n = this.bones,
-      key = this.frame,
-      heading = key[3],
-      elevation = key[4];
-    const center = this.center
-      .setFromMatrixPosition(n.upperarm_l.matrixWorld)
+    const n = this.bones, key = this.frame;
+    const center = this.center.setFromMatrixPosition(n.upperarm_l.matrixWorld)
       .lerp(this.point.setFromMatrixPosition(n.upperarm_r.matrixWorld), 0.5);
     const grip = this.grip.set(key[0], key[1], key[2]).add(center);
-    // Keep the cutting edge just above the ground at the bottom of a cleave.
-    const pitch = Math.max(elevation, Math.asin(clamp((0.057 - grip.y) / 1.76, -1, 1)) - 0.082);
-    this.q.setFromEuler(this.rotation.set(-pitch, heading, 0, 'YXZ'));
-    this.direction.set(0, 0, nodachi.z).applyQuaternion(this.q);
-    // Project the *shared* hilt into both reach spheres. Independent wrist
+    const pitch = Math.max(key[4], Math.asin(clamp((0.057 - grip.y) / 1.76, -1, 1)) - 0.082);
+    this.blade.setFromEuler(this.rotation.set(-pitch, key[3], 0, 'YXZ'));
+    if (this.roll) this.blade.multiply(this.q.setFromAxisAngle(rollAxis, this.roll));
+    this.direction.set(0, 0, nodachi.z).applyQuaternion(this.blade);
+    // Project the shared hilt into both reach spheres. Independent wrist
     // clamping would visibly let the trailing fist go during a wide cut.
-    const reach = 0.544 * rig.scene.scale.x * n.upperarm_r.scale.x;
+    const reach = 0.54 * rig.scene.scale.x * n.upperarm_r.scale.x;
     for (let pass = 0; pass < 3; pass++)
       for (let side = -1; side <= 1; side += 2) {
         const shoulder = side < 0 ? n.upperarm_r : n.upperarm_l;
@@ -218,39 +245,37 @@ export class Heavy {
         const d = delta.length();
         if (d > reach) grip.addScaledVector(delta, (1 - reach / d) * (side > 0 ? 1 - this.release : 1));
       }
-    this.blade.copy(this.q);
   }
-  pose(v: CharacterView, rig: Rig, ik: Contacts, march: number) {
-    this.sample(v);
-    this.plant(rig, march);
-    this.feet(ik, march);
+  private target(side: number) {
+    const p = this.wrist.copy(this.grip).addScaledVector(this.direction, side < 0 ? gripR : gripL);
+    const lift = this.frame[1], twist = this.frame[5];
+    const axis = this.axis.set(-side, 0.34 * lift, 0.38 + side * 0.2 * twist).normalize();
+    this.palm.setFromUnitVectors(up, axis);
+    return p.addScaledVector(axis, -0.074 * 1.099 * 1.1);
+  }
+  pose(v: CharacterView, rig: Rig, ik: Contacts, dt: number) {
+    // A target switch can change facing faster than either boot can
+    // turn. Pay down that difference during approach, before commitment.
+    if (this.yaw !== undefined && (v.anim === 'idle' || v.anim === 'walk' || v.anim === 'run' || v.anim === 'windup'))
+      rig.yaw = this.yaw + clamp(angleDiff(this.yaw, v.yaw), -8 * dt, 8 * dt);
+    this.yaw = rig.yaw;
+    this.sample(v, dt);
+    this.steps.update(v, dt, rig.yaw, this.launch);
+    this.plant(rig);
+    this.steps.plant(v, rig.scene, this.bones, ik, this.release, rig.groundSampler);
     this.alignHilt(rig);
     const { sword, handL, handR } = rig.parts;
     for (let side = -1; side <= 1; side += 2) {
       const hand = side < 0 ? handR : handL;
       const target = this.target(side);
       if (side > 0 && this.release) target.lerp(this.point.set(0.84, 1.94, -0.73), this.release);
-      ik.solve(hand, target, false, this.pole.set(side, -0.74, -0.36));
-      hand.quaternion.copy(hand.parent!.getWorldQuaternion(this.q).invert()).multiply(this.qHand(side));
-      hand.updateMatrixWorld(true);
+      const pole = this.pole.set(side, -0.74 + 0.5 * this.frame[1], -0.36 - side * 0.25 * this.frame[5]);
+      ik.solve(hand, target, false, pole, this.palm);
     }
-    // The sword socket is a child of hand_r. Write the shared frame last.
     sword.matrixWorld.compose(this.grip, this.blade, nodachi);
     if (v.guard !== undefined) {
-      // The left gauntlet rides its own socket, including during release.
       const palm = this.point.set(0, 0.074, 0).applyMatrix4(handL.matrixWorld);
       rig.parts.offhand.matrixWorld.compose(palm, this.blade, nodachi);
     }
-  }
-  private blade = new T.Quaternion();
-  private target(side: number) {
-    const p = this.wrist.copy(this.grip).addScaledVector(this.direction, side < 0 ? gripR : gripL);
-    p.x += side * 0.086;
-    p.z -= 0.026;
-    return p;
-  }
-  private palm = new T.Quaternion();
-  private qHand(side: number) {
-    return this.palm.setFromUnitVectors(up, this.point.set(-side, 0, 0.3).normalize());
   }
 }
