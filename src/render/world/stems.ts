@@ -19,6 +19,7 @@ export class Stem {
   bark = 0; // pine, maple, cherry, cedar; one instanced wash for all four
 
   get batch() { return this.bamboo ? (this.legacyBox ? 2 : 1) : this.forked ? 3 : 0; }
+  frost=false;
   forked=false;
   profile=0; // 0: original sleeve; 1: upright, 2: S-curve, 3: old
   soil=0;    // height of the ground in normalized instance space
@@ -198,10 +199,11 @@ export class StemBatches {
       const capacity=stems.filter(s => s.batch===slot).length;
       if (!capacity) continue;
       const geometry = bamboo ? caneTemplate(slot===2) : bole(slot===3);
+      const frosted = bamboo && stems.some(s => s.batch === slot && s.frost);
       for (const near of [true, false]) {
         const mesh = new T.InstancedMesh(geometry, material, capacity);
         mesh.name = `${bamboo ? 'canes' : slot===3 ? 'hardwood' : 'bark'}-${near ? 'near' : 'far'}`;
-        if(!bamboo) mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(T.DynamicDrawUsage);
+        if(!bamboo || frosted) mesh.instanceColor=new T.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(T.DynamicDrawUsage);
         if(near&&bamboo) sight?.instances(mesh,stems.filter(s=>s.batch===slot&&!s.collidable).map(s=>s.transform));
         mesh.castShadow = false;
         mesh.receiveShadow = true;
@@ -249,7 +251,7 @@ export class StemBatches {
         const near = dx*dx + dy*dy + dz*dz <= 28*28;
         const target = this.bark[slot * 2 + (near ? 0 : 1)];
         // Reuse the bark wash's instance attribute (species, pose, soil).
-        target.instanceColor?.setXYZ(target.count,stem.bark,stem.profile,stem.soil);
+        target.instanceColor?.setXYZ(target.count,stem.bark,stem.profile,stem.frost ? 1 : stem.soil);
         pack(target,stem.transform);
       }
       // Enclose the 68 m sun square, including texel snapping, in a cylinder.

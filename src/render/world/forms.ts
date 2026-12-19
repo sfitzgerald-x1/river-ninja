@@ -39,10 +39,10 @@ const paper = '#dfc9aa', wood = '#83604a', lamp = '#ffac52', tileLight = '#51627
 // Fourth colour byte selects a wash in pigment.ts; still one draw per cell.
 const shale = '#718390', moss = '#7b8b46', strata = '#6c7f8b', basalt = '#596474', scarp = '#74776e';
 // World's CUT_WALL_GROUP: the slot and free cuts, not built run walls.
-const cut = '#978977', bankStone='#c5cbd0', weatheredBank='#c3c8c8', forestBank='#c2c8c9';
+const cut = '#978977', bankStone='#c5cbd0', weatheredBank='#c3c8c8', forestBank='#c2c8c9', winterBank='#c6cad4';
 const cutWall = (s:Solid) => s.group===9101 && s.tag==='runnable' && s.material==='rock';
 const planking = ['#c1bbad', '#a69e97', '#d4d0c7'];
-const finishes = new Map([[forestBank, 34], [weatheredBank, 33], [bankStone, 32], [cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
+const finishes = new Map([[winterBank, 35], [forestBank, 34], [weatheredBank, 33], [bankStone, 32], [cut, 14], [scarp, 13], [basalt, 12], [strata, 11], [moss, 10], [shale, 9], [ivory, 1], [paper, 2], [timber, 3], [wood, 3], [cedar, 3], [tile, 4], [tileLight, 4], [lamp, 5], ['#e29f42', 5], ['#90cafa',5], ['#93cbed',5]]);
 for (const color of [...planking,...boards]) finishes.set(color, 8);
 
 /** Weld face-local vertices once; the shader uses geometric face normals rather than
@@ -289,53 +289,74 @@ export class Forms extends TollKit {
     }
   }
 
-  // The garden pagoda is a single axis-aligned blocker. Tile its four
-  // faces with flush screens, rather than wrapping a second rotated house
-  // around it. Even the posts and door leaves end on the collision plane.
-  private gardenPagoda(w: number, h: number, d: number) {
-    const pitch = h / 5;
+  // The garden's five dwellings and their walkable eaves each have their
+  // own solid. Paint the original bays, split curtains and tiles flush:
+  // both the wall-kick surface and every outer roof corner are playable.
+  private gardenPagoda(w: number, h: number, d: number, roof: boolean) {
+    if (roof) {
+      const start = this.indices.length;
+      // A tiled lid and dark soffit. Keep the turned profile in the fascia,
+      // not in the height of the ledge. The final ridge has a taller block.
+      const count = Math.ceil(w / .56), pitch = w / count;
+      for (let i = 0; i < count; i++) {
+        this.capBox(i % 2 ? tile : tileLight, (i + .5) * pitch - w / 2, h - .065, 0, pitch, .13, d);
+      }
+      // Exposed rafters in the shadow of the roof. Their underside is the
+      // head-bump plane too, so the tile tips must not hang below it.
+      for (let i = 0; i < count; i++) {
+        const left = i * pitch - w / 2;
+        this.box(ink, left + .38 * pitch, .045, 0, .76 * pitch, .09, d);
+        this.box(timber, left + .88 * pitch, .045, 0, .24 * pitch, .09, d);
+      }
+      this.recordRoof(start);
+    }
     for (let face = 0; face < 4; face++) {
       this.yaw = face * Math.PI / 2;
       const span = face % 2 ? d : w, z = (face % 2 ? w : d) / 2;
       const paint = (color: string, left: number, right: number, low: number, high: number) =>
         this.add(panel, color, (left + right) / 2, (low + high) / 2, z, right - left, high - low, 1);
-      const bay = span / 4;
-      for (let floor = 0; floor < 5; floor++) {
-        const y = floor * pitch, top = y + pitch;
-        const sill = y + .39 * pitch, lintel = y + .74 * pitch;
-        paint(timber, -span / 2, span / 2, y, y + .18);
-        paint(ink, -span / 2, span / 2, top - .28, floor === 4 ? h - .12 : top);
-        // Only the swept fascia is exposed. Avoid five complete hip meshes
-        // hidden inside the tower and keep each lip within a player's radius.
-        const roof = this.indices.length, flare = .24 - floor * .02;
-        this.sweep(ink, top - .48, z + flare / 2 - .01, span + 2 * flare, .24, flare + .08, .35);
-        this.recordRoof(roof);
-        for (let i = -2; i < 2; i++) {
-          const a = bay * i, b = a + bay, left = a + .09, right = b - .09;
-          const central = i === -1 || i === 0;
-          const door = floor === 0 && central;
-          paint(timber, a, left, y + .18, top - .28);
-          paint(timber, right, b, y + .18, top - .28);
-          paint(door ? wood : floor ? '#59403a' : ivory, left, right, y + .18, sill);
-          paint(cedar, left, right, sill, sill + .1);
-          const cell = (right - left) / 5;
-          for (let j = 0; j < 5; j++) {
-            const x = left + cell * j;
-            paint(central ? paper : '#958578', x, x + cell - .035, sill + .1, lintel);
-            paint(ink, x + cell - .035, x + cell, sill + .1, lintel);
-          }
-          paint(timber, left, right, lintel, lintel + .11);
-          paint(door ? '#263442' : timber, left, right, lintel + .11, top - .28);
+      if (roof && h > 1) {
+        // The upper ridge has a narrow dark core and gold finial bands.
+        for (let i = 0; i < 6; i++) {
+          const rise = (h - .22) / 6, y = .09 + i * rise;
+          paint(ink, -span / 2, span / 2, y, y + .8 * rise);
+          paint('#bb8345', -span / 2, span / 2, y + .8 * rise, y + rise);
         }
+        continue;
+      }
+      if (roof) {
+        const n = Math.ceil(span / .46), cell = span / n;
+        for (let i = 0; i < n; i++) {
+          const x = i * cell - span / 2;
+          const turn = Math.pow(Math.abs(2 * (i + .5) / n - 1), 5);
+          const line = .09 + (h - .22) * (.26 + .51 * turn);
+          paint(ink, x, x + cell, .09, line);
+          paint(i % 2 ? '#566170' : tile, x, x + cell, line, h - .13);
+        }
+        continue;
+      }
+      const bays = span < 11.2 ? 4 : 6, bay = span / bays;
+      const sill = h - 2.73, lintel = h - 1.08;
+      paint(timber, -span / 2, span / 2, 0, .18);
+      paint(ink, -span / 2, span / 2, h - .28, h);
+      for (let i = 0; i < bays; i++) {
+        const a = bay * i - span / 2, b = a + bay, left = a + .11, right = b - .11;
+        const door = face % 2 && Math.abs(i + .5 - bays / 2) < 1;
+        paint(timber, a, left, .18, h - .28);
+        paint(timber, right, b, .18, h - .28);
+        paint(door ? wood : ivory, left, right, .18, sill);
+        paint(timber, left, right, sill, sill + .16);
+        const cell = (right - left) / 4;
+        for (let j = 0; j < 4; j++) {
+          const x = left + cell * j;
+          paint(door && j < 3 ? '#263442' : i % 3 ? paper : ivory, x, x + cell - .042, sill + .16, lintel);
+          paint(ink, x + cell - .042, x + cell, sill + .16, lintel);
+        }
+        paint(timber, left, right, lintel, lintel + .16);
+        paint(ivory, left, right, lintel + .16, h - .28);
       }
     }
     this.yaw = 0;
-    this.capBox(tile, 0, h - .06, 0, w, .12, d);
-    this.box(ink, 0, h + 1.28, 0, .13, 2.56, .13);
-    for (let i = 0; i < 6; i++) {
-      const r = .62 - i * .075;
-      this.add(stone, '#bb8345', 0, h + .26 + .29 * i, 0, r, .18, r);
-    }
   }
 
   private dwelling(y: number, w: number, h: number, d: number, railDepth=.18) {
@@ -438,7 +459,7 @@ export class Forms extends TollKit {
     const foot=s.material==='stone' ? 0 : lift; // stone foot fitted in rockJoints
     const w=b.x-a.x+2*reveal, d=b.z-a.z+2*reveal, h=b.y-a.y+lift+foot;
     this.origin.set((a.x+b.x)/2,a.y-foot,(a.z+b.z)/2); this.scale = 1; this.yaw = 0;
-    if (s.tag === 'pagoda') return this.gardenPagoda(w, h, d);
+    if (s.tag === 'pagoda') return this.gardenPagoda(w, h, d, s.material === 'roof');
     // Draw the complete lantern from the shaft. The rim and cap only
     // supply the two landing heights of the same carved stone.
     if((s.tag==='toro-eave'||s.tag==='toro-cap') && s.shape==='cylinder') return;
@@ -567,11 +588,12 @@ export class Forms extends TollKit {
       if(naturalRock(s)) {
         const radius=Math.min(w,d)*.5;
         this.origin.y=this.footing(radius,a.y,ground);
-        const forest=this.forestBanks.has(s.id),height=b.y-this.origin.y;
+        const snowy=this.winter && s.leg===4 && s.climbable;
+        const forest=this.forestBanks.has(s.id) || snowy,height=b.y-this.origin.y;
         const g=forest?forestRock(radius,height,s.id):
           fracturedRock(radius,height,s.id,Math.max(Math.abs(this.origin.x),Math.abs(this.origin.z))+radius,s.leg===2);
-        this.add(g,forest?forestBank:s.leg===2?weatheredBank:bankStone,0,0,0,1,1,1);g.dispose();
-        if(forest && radius>1.3 && b.y-a.y>2.4) this.forestShoulder(s,radius);
+        this.add(g,snowy?winterBank:forest?forestBank:s.leg===2?weatheredBank:bankStone,0,0,0,1,1,1);g.dispose();
+        if(forest && !snowy && radius>1.3 && b.y-a.y>2.4) this.forestShoulder(s,radius);
         return;
       }
       // Stepping stones and parkour landings retain their full contact plane.
@@ -678,6 +700,7 @@ export class Forms extends TollKit {
   moss(s: Solid, field?: Heightfield) {
     const { min, max } = s.box, w=max.x-min.x, d=max.z-min.z;
     if(cutWall(s) || s.group===2003 || s.tag==='stepping-stone' || Math.min(w,d)<.84 || max.y-min.y<.7) return;
+    if(this.winter && s.leg===4 && s.climbable && naturalRock(s)) return;
     if(s.shape==='cylinder') return this.roundMoss(s);
     const bank=s.tag==='outcrop'||s.tag==='rock';
     if(bank && field) this.bank(s,field);
@@ -1300,7 +1323,7 @@ export class Forms extends TollKit {
           for(let i=0;i<17;i++) this.add(stone,'#e29f42',.48+.22*Math.sin(.48*i),3.21-i*.096,0,.22-.008*i,.24,.083);
         } else this.add(stone, ivory, .48, 2.62, 0, .38, .38, .07); break;
       case 'house': case 'pagoda': {
-        // Only the Journey landmark has a solid that owns the whole tower.
+        // Only Journey's garden landmark is drawn by the storey solids.
         if (d.kind === 'pagoda' && d.tag === 'landmark' && d.leg === 4) return;
         const count = d.kind === 'house' ? 1 : 5;
         for (let i = 0; i < count; i++) {

@@ -176,6 +176,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           finish=color.a*255.;
           #ifdef USE_INSTANCING_COLOR
             if(abs(finish-15.)<.5 && instanceColor.b>0. && color.b>.25) finish=15.25;
+            #ifdef DRIFT_LEDGE
+              if(abs(finish-7.)<.5 && instanceColor.b>.5) finish=7.25;
+            #endif
           #endif
           if(finish>31.5) finish=31.-floor(finish+.5); // bank stone: mineral wash, dry nib, no roof rim
         #elif defined(WALKING_PATHS)
@@ -758,6 +761,14 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               float lip=1.-smoothstep(.01,.041+aa,abs(line-.058));
               vec3 jade=mix(vec3(.053,.091,.085),vec3(.17,.21,.088),tint.b);
               paperInk=jade*(.71+.59*scar.g+.32*streak)*(1.-.79*band+.76*lip);
+              #if defined(FROST) && defined(DRIFT_LEDGE)
+                if(finish>7.125) {
+                  // Rime catches the raised knuckles and streaks down one side.
+                  float wind=smoothstep(.19,.87,dot(radial.xz,vec2(.58,-.81))+.46*(scar.g-.5));
+                  float rime=lip*(.34+.48*wind)+.61*wind*smoothstep(.32,.77,scar.r+.22*grain);
+                  paperInk=mix(paperInk,vec3(.66,.78,.87),snowAt(p.y)*min(.86,rime));
+                }
+              #endif
             } else {
               float split=dot(radial.xz,vec2(.61,.79))+.09*sin(p.y*1.5+phase+.45*scar.r);
               vec4 hair=texture2D(inkMap,vec2(p.y*.169+phase,split*.42+phase+.05*streak));
@@ -963,6 +974,19 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           float sunlit=clamp(.84*level+.22*N.y+.36*fleck,0.,1.);
           vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);
           paperInk=mix(paperInk,powder,depth);
+          #if defined(DRIFT_LEDGE) && !defined(TERRAIN)
+            if (finish < -3.5) {
+              // Split the white crest too, or a flat disc reads as masonry
+              // from the road below. Blue is height within the outcrop.
+              float fault=.19*(p.x-p.z)-.39*tint.b+.25*abs(tint.b-.66)+.054*pool+.034*grain;
+              float cleft=abs(fract(fault)-.5);
+              float crack=1.-smoothstep(.012,.032+min(.025,fwidth(fault)),cleft);
+              float crest=tint.b+.09*grain+.10*pool+.13*(tint.g-.35)-.22*cleft;
+              float cap=snow*smoothstep(.706,.781,crest);
+              vec3 slate=vec3(.78,.93,1.07)*dot(paperInk,vec3(.3,.6,.1));
+              paperInk=mix(slate,vec3(.89,.96,1.03),cap)*(1.-.97*crack);
+            }
+          #endif
         #endif
         #ifdef GORGE
           // Grazing depth jumps in the plunge gorge draw two long, rigid

@@ -105,6 +105,10 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
       #ifdef INK_GROVE
         attribute float fanWash;
       #endif
+      #ifdef INK_CANE_DRIFT
+        attribute vec3 loadedTip;
+        attribute vec3 loadedWash;
+      #endif
       #ifdef INK_CROWN_END
         attribute vec3 crownTarget;
       #endif
@@ -115,6 +119,12 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
       #endif
       ${spray?'vSpray=sprayLight;':''}
       #include <begin_vertex>
+      #ifdef INK_CANE_DRIFT
+        // Blue selects a second pose of the same leaf mesh, not a tint.
+        bool laden=instanceColor.b>.5;
+        transformed=laden ? loadedTip : position;
+        vColor.rgb=laden ? loadedWash : color.rgb;
+      #endif
       #if defined(INK_CROWN_END) && defined(USE_INSTANCING)
         // Continuous, camera-relative detail reduction, not alpha dithering.
         // Keep the original rest-space wash and full-sized landmark trees.
@@ -189,6 +199,10 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
           // A dilute, distant stroke rather than a solid fringe over the ridge.
           float haze=smoothstep(12.,76.,length(vViewPosition));
           outgoingLight=mix(mix(outgoingLight,diffuseColor.rgb,.58),vec3(.66,.68,.63),.59*haze);
+          #ifdef INK_CANE_DRIFT
+            // Leave a stripe of paper along each clump even from below.
+            outgoingLight=mix(outgoingLight,vec3(.81,.9,1.),.86*smoothstep(.4,.78,vColor.b));
+          #endif
         #else
         if(vMapUv.x > .15) {
           // Opposing faces share one wet bloom, not a faceted normal response.
