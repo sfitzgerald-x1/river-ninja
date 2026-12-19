@@ -119,6 +119,7 @@ class ActorInk {
     g: T.BufferGeometry,
     brush: T.Texture,
     scene: T.Scene,
+    readonly armoured = false,
   ) {
     this.rig = new Rig(lib, kind, variant, g);
     this.wash = washes(brush);
@@ -456,12 +457,13 @@ export class InkCharacterRenderer implements CharacterRenderer {
       const v = views[i];
       let actor = this.actors.get(v.id);
       const variant = v.kind === 'shogun' ? v.boss : v.kind === 'ninja' ? (v.ninjaClass ?? 'blade') : undefined;
-      if (!actor || actor.kind !== v.kind || actor.variant !== variant) {
+      const armoured = variant === 'shogun' && v.height > 2;
+      if (!actor || actor.kind !== v.kind || actor.variant !== variant || actor.armoured !== armoured) {
         actor?.dispose();
-        const key = variant ?? v.kind;
-        const shape = this.shapes.get(key) ?? model(v.kind, variant);
+        const key = armoured ? 'templeMaster' : (variant ?? v.kind);
+        const shape = this.shapes.get(key) ?? model(v.kind, variant, armoured);
         this.shapes.set(key, shape);
-        actor = new ActorInk(v.kind, variant, this.library, shape, this.brush, this.scene);
+        actor = new ActorInk(v.kind, variant, this.library, shape, this.brush, this.scene, armoured);
         if (v.kind === 'player') {
           // The load-time exposure pass draws hidden children. Use the real
           // cleaver geometry and iron program, never a projectile-pool entry.

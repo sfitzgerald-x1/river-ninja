@@ -591,7 +591,7 @@ function sentry(b: Brush) {
   }
 }
 
-export function model(kind: CharacterKind, variant: Costume = 'blade') {
+export function model(kind: CharacterKind, variant: Costume = 'blade', armoured = false) {
   const b = new Brush(),
     boss = kind === 'shogun',
     c = kind === 'ninja' ? red : ink,
@@ -784,6 +784,34 @@ export function model(kind: CharacterKind, variant: Costume = 'blade') {
   if (variant === 'archer') archer(b);
   else sword(b, boss);
   if (variant === 'shogun') {
+    if (armoured) {
+      // Lacquered saya. The existing sash socket is unused by the master;
+      // keep the throat at the origin so the sheath can slide along the steel.
+      b.joint = 'sash';
+      b.loft(
+        black,
+        [
+          [0, 0, 0, 0.068],
+          [0, 0, 0.16, 0.065],
+          [0, 0, 0.82, 0.045],
+          [0, 0, 0.91, 0.037],
+        ],
+        12,
+        0.005,
+      );
+      for (const z of [0, 0.08, 0.865]) {
+        const r = z > 0.5 ? 0.046 : 0.073;
+        b.loft(
+          41,
+          [
+            [0, 0, z, r],
+            [0, 0, z + 0.028, r],
+          ],
+          12,
+          0.002,
+        );
+      }
+    }
     b.joint = 'offhand';
     const axis: Point = [0, 1, 0];
     b.loft(
