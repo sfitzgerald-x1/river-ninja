@@ -7,6 +7,8 @@ import { trunkBaseRadius, trunkVariantIndex, TRUNK_COLUMN_HEIGHT } from '../../w
 import { makeTestLevel } from '../../core/testLevel';
 import { box3 } from '../../core/math';
 import { Grove } from './grove';
+import { stemSurface } from '../../poc/world-art/stemSurface';
+import { scaffoldHeight } from './trees';
 import { bole, SHADOW_LAYER, Stem, StemBatches } from './stems';
 
 const tree = (x: number, z: number, bamboo = false) => ({
@@ -66,7 +68,7 @@ async function valleyKit() {
 }
 
 it.each([true,false])('keeps all three seeded silhouettes inside short columns through head height (forked: %s)',forked=>{
-  const g=bole(forked), {position,straight,forks}=g.attributes;
+  const g=bole(forked), {position,straight}=g.attributes;
   const stems:Stem[]=[], seen=new Set<number>();
   const point=new T.Vector3(),ray=new T.Raycaster(), inward=new T.Vector3();
   const mat=new T.MeshBasicMaterial({side:T.DoubleSide});
@@ -81,17 +83,24 @@ it.each([true,false])('keeps all three seeded silhouettes inside short columns t
     expect(point.set(0,1,0).applyMatrix4(stem.silhouette).setY(0).distanceTo(stem.elbow)).toBeLessThan(.0001);
     // Reconstruct the instance attributes used by the bark vertex shader.
     // Use the largest collider so the sagitta error is also bounded for saplings.
-    const painted=g.clone(), p=painted.attributes.position;
+    const painted=stemSurface(g,stem), p=painted.attributes.position;
     for(let i=0;i<position.count;i++) {
-      const h=straight.getZ(i),y=position.getY(i);
-      const lift=y===0 || y>1 ? y*stem.transform.elements[5]-.63 : h>=0 ? h : 1.8-h*(stem.top-1.8);
-      const x=stem.profile===1 ? straight.getX(i) : stem.profile===2 ? forks.getX(i) : forks.getZ(i);
-      const z=stem.profile===1 ? straight.getY(i) : stem.profile===2 ? forks.getY(i) : forks.getW(i);
-      point.set(x,0,z).applyMatrix4(stem.transform);
-      p.setXYZ(i,point.x,lift,point.z);
-      if(lift<=1.8) overhang=Math.max(overhang,Math.hypot(point.x,point.z)-.69);
-      if(h===-1 && y===1) expect(Math.hypot(point.x-stem.elbow.x,point.z-stem.elbow.z)).toBeLessThan(forked ? .38 : .44);
+      point.fromBufferAttribute(p,i);
+      if(point.y<=TRUNK_COLUMN_HEIGHT) overhang=Math.max(overhang,Math.hypot(point.x,point.z)-.69);
+      if(straight.getZ(i)===-1 && position.getY(i)===1) expect(Math.hypot(point.x-stem.elbow.x,point.z-stem.elbow.z)).toBeLessThan(forked ? .38 : .44);
     }
+    // A fan across a concave rim can fold over itself. Even a very small
+    // backwards wedge (below the sweep's area threshold) is a regression.
+    const index=painted.index!;
+    let caps=0;
+    for(let i=0;i<index.count;i+=3) {
+      const a=index.getX(i), b=index.getX(i+1), c=index.getX(i+2);
+      if(p.getY(a)!==p.getY(b) || p.getY(a)!==p.getY(c)) continue;
+      const normal=(p.getZ(b)-p.getZ(a))*(p.getX(c)-p.getX(a))-(p.getX(b)-p.getX(a))*(p.getZ(c)-p.getZ(a));
+      expect(normal*Math.sign(p.getY(a))).toBeGreaterThan(0);
+      caps++;
+    }
+    expect(caps).toBe(48);
     const mesh=new T.Mesh(painted,mat);
     for(const height of [.5,1.5]) for(let k=0;k<96;k++) {
       const angle=k*Math.PI/48;
@@ -113,6 +122,42 @@ it.each([true,false])('keeps all three seeded silhouettes inside short columns t
   expect(far.count).toBe(3);expect(far.geometry).toBe(near.geometry);
   expect(far.instanceColor!.array).toEqual(poses);
   release(batches.meshes);g.dispose();
+});
+
+it('seats near and far fallback branches on the visible fork without shifting the stream anchor',()=>{
+  const level=makeTestLevel(), seen=new Set<number>();
+  level.zones=[];level.solids=[];level.decor=[];
+  for(let seed=0;seed<30 && seen.size<3;seed++) {
+    const variant=trunkVariantIndex(seed);
+    if(seen.has(variant)) continue;
+    seen.add(variant);
+    for(const [j,scale] of [.76,1.32,2].entries()) {
+      const id=level.decor.length, x=variant*4, z=4*j, tag=j===2?'great-tree':undefined;
+      const r=trunkBaseRadius('blossom',scale,seed,tag)!;
+      level.decor.push({id,kind:'blossom',pos:{x,y:0,z},yaw:.57,scale,seed,tag});
+      level.solids.push({...tree(x,z),id,shape:'cylinder',box:box3(x-r,-.61,z-r,x+r,TRUNK_COLUMN_HEIGHT,z+r)});
+    }
+  }
+  const grove=new Grove(level), joint=new T.Vector3(), pose=new T.Matrix4();
+  expect(grove.trees).toHaveLength(9);
+  for(const [lod,distance] of [['near',10],['far',70]] as const) {
+    grove.update(new T.Vector3(0,0,-distance));
+    const found=new Set<Stem>();
+    for(const mesh of grove.meshes) if(mesh.name===`blossom-3-${lod}`) {
+      for(let i=0;i<mesh.count;i++) {
+        mesh.getMatrixAt(i,pose);
+        joint.set(0,scaffoldHeight,0).applyMatrix4(pose);
+        const owner=grove.trees.find(({stem})=>stem.box.distanceToPoint(joint.clone().setY(0).sub(stem.elbow))<.001)!;
+        const {stem,matrix}=owner;
+        const center=stem.box.getCenter(new T.Vector3()).setY(0);
+        expect(new T.Vector3().setFromMatrixPosition(matrix).distanceTo(center)).toBeLessThan(.00001);
+        expect(joint.distanceTo(center.add(stem.elbow).setY(stem.top-.08))).toBeLessThan(.00001);
+        found.add(stem);
+      }
+    }
+    expect(found.size).toBe(9);
+  }
+  release(grove.meshes);
 });
 
 it('joins all hardwood and pine cultivars to a short-column tree without bare branches below 2 m', async()=>{
@@ -188,7 +233,8 @@ it.each(['authored','short'])('fits valley hardwoods to %s columns and keeps str
       top=Math.max(top,v.y);
       const r=Math.hypot(v.x-cx,v.z-cz);
       overhang=Math.max(overhang,r-radius);
-      gap=Math.max(gap,radius-r);
+      // The two new cap centres are on the axis, not part of the sleeve.
+      if(r>1e-6) gap=Math.max(gap,radius-r);
     }
     expect(top).toBeCloseTo(max.y,4);
   }

@@ -12,7 +12,7 @@ import { Forest, type Sapling, type readForest } from './nature';
 import { Rng, type Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
-import { horizonCrown, plantGeometry, type Plant } from './trees';
+import { horizonCrown, plantGeometry, scaffoldHeight, type Plant } from './trees';
 import { GroundCover } from './groundCover';
 import { fanBrush } from './foliage';
 import { screenPlant } from './thicket';
@@ -325,7 +325,15 @@ export class Grove {
             this.crowns.add({kind,stem,matrix},p.x,p.z);
           }
         }
-        this.trees.push({ kind, seed, stem, matrix, scenery: !rigid, glade: p===gladeTree });
+        // Stand and the horizon fans share the fallback matrix. Seat their
+        // lowest joint inside the bent tip. Forest applies the same elbow to
+        // a ground anchor itself; don't translate the streamed graft twice.
+        let anchor=matrix;
+        if (rigid && stem.profile && (stem.forked || kind==='blossom')) {
+          anchor=matrix.clone();
+          matrix.setPosition(p.x+stem.elbow.x,stem.top-.08-scaffoldHeight*scale,p.z+stem.elbow.z);
+        }
+        this.trees.push({ kind, seed, stem, matrix:anchor, scenery: !rigid, glade: p===gladeTree });
       }
     };
     const coverZones = level.zones.filter(z => z.kind === 'grass');
