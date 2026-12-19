@@ -86,6 +86,7 @@ export class GateController {
       if (!this.opts.swing) {
         // legacy close: solid the moment the doorway is empty
         if (this.bodyIn(f.gate, 0) || this.wardOccupied(f)) continue;
+        if (f.wards?.length && !this.playerInside(f)) continue; // never ward a player out (preview pages included)
         this.makeSolid(f, f.gate);
         continue;
       }

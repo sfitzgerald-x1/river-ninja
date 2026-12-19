@@ -268,6 +268,23 @@ describe('GateController', () => {
     expect(gates.isWarded(fortId)).toBe(true);
   });
 
+  it('legacy close never raises wards with the player outside the courtyard', () => {
+    const base = levelWithGate();
+    const ward = box3(-10, 4, 169.5, 10, 20, 170.5);
+    const level: Level = { ...base, forts: [{ ...base.forts[0], wards: [ward] }, ...base.forts.slice(1)] };
+    const sim = new Sim(level);
+    const gates = new GateController(sim);
+    const fortId = level.forts[0].id;
+    const p = playerAt(171.5); // just past the far wall, outside the courtyard
+    sim.add(p);
+    sim.events.emit('bossEngaged', { enemyId: 950, fortId, name: 'Empress' });
+    gates.step();
+    expect(gates.isWarded(fortId)).toBe(false);
+    p.box = box3(-0.3, 0, 160, 0.3, 1.8, 160.6); // back inside
+    gates.step();
+    expect(gates.isWarded(fortId)).toBe(true);
+  });
+
   it('wards come up in the legacy close too, and a fort without wards reports none', () => {
     const base = levelWithGate();
     const ward = box3(-10, 4, 169.5, 10, 20, 170.5);
