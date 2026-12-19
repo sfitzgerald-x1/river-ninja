@@ -24,8 +24,9 @@ export const JOURNEY_CUT = -15;
 /** The journey's structures of the last build, per leg (for the journey validators). */
 export const JOURNEY_PARTS = new WeakMap<Level, { ctx: JourneyCtx; legs: LegStructures[] }>();
 
-/** The arenas the thin journey builds (A1 only, for the preview); the others are closed or not reached. */
-export const JOURNEY_ARENAS: readonly string[] = ['A1'];
+/** The arenas the journey builds by default (HEAD 1: the Bandit King and the Empress live); the first arena not built
+ *  stands CLOSED (walled, its gate shut), and nothing spawns beyond it. */
+export const JOURNEY_ARENAS: readonly string[] = ['A1', 'A2'];
 
 /**
  * THE JOURNEY: `arenas` lists the arenas built in their journey frames besides A1 (default none: the thin preview). An
@@ -33,18 +34,30 @@ export const JOURNEY_ARENAS: readonly string[] = ['A1'];
  * the first arena not built.
  */
 export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): Level {
-  const arenas = [...new Set(['A1', ...(o.arenas ?? [])])];
+  const arenas = [...new Set(['A1', ...(o.arenas ?? JOURNEY_ARENAS)])];
   const layout = ascentJourneyDraft();
   const a2 = ASCENT.stops.find((s) => s.id === 'A2')!;
   // (the Empress's entrance gate on today's layout, as her module places it: x −32 … −28 on the pad's south edge)
   const gate2 = box3(-32, a2.y, a2.pad!.z0, -28, a2.y + DOOR_H, a2.pad!.z0 + 0.5);
+  // (the entrance gates on today's layout, as the arena modules place them: A2's above; the Ronin's and the Shogun's)
+  const a3 = ASCENT.stops.find((s) => s.id === 'A3')!;
+  const a4 = ASCENT.stops.find((s) => s.id === 'A4')!;
+  const CLOSED_GATES: Record<string, ReturnType<typeof box3>> = {
+    A2: gate2,
+    A3: box3(39, a3.y, a3.pad!.z0, 43, a3.y + DOOR_H, a3.pad!.z0 + 0.6),
+    A4: box3(-5, a4.y, a4.pad!.z0 + 29, 5, a4.y + 6, a4.pad!.z0 + 30),
+  };
   let parts: { ctx: JourneyCtx; legs: LegStructures[] } | null = null;
   const level = buildAscent(seed, {
     layout,
     name: JOURNEY_NAME,
     cut: JOURNEY_CUT,
     arenas,
-    closed: arenas.includes('A2') ? {} : { A2: gate2 },
+    // (the first arena not built stands closed: its entrance gate on TODAY's layout, moved by its frame)
+    closed: (() => {
+      const first = ['A2', 'A3', 'A4'].find((id) => !arenas.includes(id));
+      return first ? { [first]: CLOSED_GATES[first] } : {};
+    })(),
     extend: (lv, { info }) => {
       // THE PADDIES (as the terrain coder's preview lays them: the hamlet's stealth way in): rice rows as 'grass' zones
       // tagged 'paddy', one 'reeds' decor tagged 'paddy' on each terrace's water

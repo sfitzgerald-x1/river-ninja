@@ -1833,7 +1833,8 @@ function buildOn(seed: number, opts: AscentOptions): Level {
   GROVES.set(level, [grove]);
   RELIEF_OF.set(level, info);
   attachLines(level);
-  const mineSections = ascentSections(level).filter((q) => own(q.pos.z));
+  // (mine south of the cut, and every BUILT arena's own entry start in its frame — `A2-entry` on the journey)
+  const mineSections = ascentSections(level).filter((q) => own(q.pos.z) || (LY !== ASCENT && /^A\d-entry$/.test(q.id) && ARENAS_ON.includes(q.id.slice(0, 2))));
   level.sections = [...mineSections, ...extSections.filter((q) => !mineSections.some((m) => m.id === q.id))];
   ascentShrines(level);
   keepArenas(level, ARENAS.map((a) => ({ ...a })));

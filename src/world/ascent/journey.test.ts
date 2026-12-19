@@ -29,29 +29,29 @@ describe('the thin journey (preview)', () => {
       expect(declared.filter((id) => !have.has(id))).toEqual([]);
     });
   for (const seed of [1, 2, 3])
-    it(`seed ${seed}: leg 1 valid, leg 2 clean, leg 3 quiet past the closed court, a preview`, T, () => {
+    it(`seed ${seed}: leg 1 valid, leg 2 clean, the Empress live, leg 3 quiet past the Ronin's closed court, a preview`, T, () => {
       const l = buildJourney(seed);
       const phys = new PhysicsWorld(l);
       expect(l.name).toBe(JOURNEY_NAME);
       expect((l as Level & { preview?: boolean }).preview).toBe(true);
-      expect(l.forts.map((f) => f.id)).toEqual([1]);
+      expect(l.forts.map((f) => f.id)).toEqual([1, 2]);
       expect(fortProblems(l, phys)).toEqual([]);
       expect(teachingHeavyProblems(l, phys)).toEqual([]);
-      // the order check, leg 1 only (the only seal built: the fort's): nothing past it without passing it
+      // the order check (seals 1 and 2: the King's fort's and the Empress's back gate): nothing past one without passing it
       const o = ascentOrder(l);
       expect(o.problems).toEqual([]);
-      expect(o.stages.map((q) => q.reached)).toEqual([null]);
+      expect(o.stages.map((q) => q.reached)).toEqual([null, null]);
       const P = JOURNEY_PARTS.get(l)!;
       expect(journeyProblems(l, P.legs[0], P.ctx)).toEqual([]);
       // leg 3 stands built, its squads held back past the closed court (by design): only those findings
       const leg3 = journeyProblems(l, P.legs[1], P.ctx).filter((p) => !/^squad \w+: 0 of its \d+ members on the level$/.test(p) && !/no archer on/.test(p));
       expect(leg3).toEqual([]);
-      // the closed court: its gate shut under a gatehouse, nothing alive beyond it, no boss anywhere but the King
+      // the Ronin's closed court: its gate shut under a gatehouse, nothing alive beyond it; the King and the Empress the only bosses
       const gate = l.solids.find((s) => s.tag === 'gate-shut')!;
       expect(gate).toBeTruthy();
       expect(l.solids.some((s) => s.tag === 'gatehouse-lintel' && s.box.min.z <= gate.box.max.z && s.box.max.z >= gate.box.min.z)).toBe(true);
       expect(l.spawns.enemies.filter((e) => e.pos.z > gate.box.min.z)).toEqual([]);
-      expect(l.spawns.enemies.filter((e) => e.boss).map((e) => e.boss)).toEqual(['banditKing']);
+      expect(l.spawns.enemies.filter((e) => e.boss).map((e) => e.boss)).toEqual(['banditKing', 'dragonEmpress']);
       // the checkpoints in route order: ids 1 … n, mine first (south of the cut)
       expect(l.checkpoints.map((c) => c.id)).toEqual(l.checkpoints.map((_, i) => i + 1));
       const k = l.checkpoints.findIndex((c) => c.pos.z >= JOURNEY_CUT);
@@ -60,7 +60,7 @@ describe('the thin journey (preview)', () => {
       console.log(`journey seed ${seed}: ${l.solids.length} solids, ${l.decor.length} decor, ${l.spawns.enemies.length} enemies; checkpoints ${l.checkpoints.map((c) => `${c.id}${c.shrine ? `:${c.name}` : ''}`).join(' ')}`);
     });
 
-  it('the REAL player from the start to the Empress\'s shut gate (seed 1): the fort, the pond, the forest, the gap, the spur', T, () => {
+  it('the REAL player from the start to the Empress\'s front gate (seed 1): the fort, the pond, the forest, the gap, the spur', T, () => {
     const l = buildJourney(1);
     const P = JOURNEY_PARTS.get(l)!;
     const G = P.legs[0].checks.gap!;
@@ -85,7 +85,7 @@ describe('the thin journey (preview)', () => {
     console.log(`journey drive, the gap: landed (${player.pos.x.toFixed(1)}, ${player.pos.y.toFixed(2)}, ${player.pos.z.toFixed(1)}) standing ${j.standing}`);
     expect(player.pos.z).toBeGreaterThan(G.north.min.z - 0.1);
     // on to the court: the spur, the court approach, the bridge — to 1.5 m before the shut gate
-    const gate = l.solids.find((s) => s.tag === 'gate-shut')!;
+    const gate = { box: l.forts.find((f) => f.id === 2)!.gate! };
     const gx = (gate.box.min.x + gate.box.max.x) / 2;
     const after = [{ x: player.pos.x, z: player.pos.z }, ...road.filter((p) => p.z > G.north.max.z && p.z < gate.box.min.z - 2).map((p) => ({ x: p.x, z: p.z })), { x: gx, z: gate.box.min.z - 1.5 }];
     const r2 = driveRoute(sim, player, after, { legTimeout: 30 });
