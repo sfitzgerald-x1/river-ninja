@@ -199,6 +199,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   return {
     get active() { return active; },
     update(hud, views) {
+      hud.touchControls = active;
       const finished = !!hud.run && hud.run.state !== 'running';
       const hide = hud.paused || hud.dead || finished;
       if (disabled !== hide || ended !== finished) {

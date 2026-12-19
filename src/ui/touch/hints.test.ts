@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { encounter } from './hints';
+import { encounter, tapPrompt } from './hints';
+
+it('replaces desktop bindings with a single actionable touch prompt', () => {
+  expect(tapPrompt({ prompt: '[F / Click] Strike the bell' })).toBe('Tap — Strike the bell');
+  expect(tapPrompt({ prompt: 'Left click — Assassinate' })).toBe('Tap — Assassinate');
+  expect(tapPrompt({ prompt: 'Assassinate', affordances: ['plunge'] })).toBe('Tap — Plunge');
+  expect(tapPrompt({ prompt: 'Click — Finish' })).toBeNull();
+  expect(tapPrompt({ prompt: null, affordances: ['finish'] })).toBe('Tap — Finish');
+  expect(tapPrompt({ prompt: null, affordances: ['attack', 'charge', 'fire'] })).toBeNull();
+});
 
 const player = { kind: 'player', hp: 4, pos: { x: 0, y: 1, z: 10 } } as const;
 const enemy = { kind: 'ninja', hp: 2, pos: { x: 0, y: 1, z: 24 } } as const;
