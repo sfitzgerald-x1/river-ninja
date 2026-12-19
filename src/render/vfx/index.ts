@@ -48,6 +48,8 @@ function committed(a: CharacterView) {
   return a.telegraphCommitted ?? a.animProgress >= commitFrac;
 }
 
+/** Seconds trimmed from a Shogun bolt's estimated life when limiting its landing tell (his aim's lead and spread). */
+const LIFE_MARGIN = 0.08;
 const tau = 2 * Math.PI;
 const unit = (x: number) => clamp(x, 0, 1);
 const up = new T.Vector3(0, 1, 0), right = new T.Vector3(1, 0, 0), front = new T.Vector3(0, 0, 1);
@@ -294,6 +296,7 @@ export class InkVfx implements VfxSystem {
   private frameDt = 0;
   private clear() {
     for (const b of this.boltMarks) b.id = -1;
+    this.boltLaunch.clear();
     this.offscreen.clear();
     this.encounters?.clear();
     this.wards?.clear(); this.masterSwipe?.clear();
@@ -1102,6 +1105,7 @@ export class InkVfx implements VfxSystem {
             empressPalm(thrower.pos, thrower.yaw ?? 0, s.from);
           }
           if (player) this.scatter(e.pos, this.v.copy(e.vel).normalize(), 15, 2.3, 0.09, ember, Stamp.Brush, true);
+          else if (this.master(e.ownerId)) this.boltLife(e);
           return;
         }
         this.fireBolts.delete(e.projectileId);
@@ -1951,6 +1955,17 @@ export class InkVfx implements VfxSystem {
   private boltFrom = new T.Vector3(); private boltU = new T.Vector3(); private boltW = new T.Vector3();
   /** His bolt's landing tell: a closing ink ring with a gold hairline on the surface it will strike, its ember heart
    *  swelling as the bolt arrives; gone when it lands. An aim point, not an area. */
+  /** His bolt's life, when the view doesn't publish it (`lifeLeft`): his own rule (master.ts launchBolt: the distance to
+   *  where he aimed ÷ its speed + 0.6 s), taking the player's chest at the throw as the aim (his lead and the third
+   *  bolt's spread move it by a metre or so: the reach is trimmed by LIFE_MARGIN to stay on the honest side). */
+  private boltLaunch = new Map<number, { x: number; y: number; z: number; life: number }>();
+  private boltLife(e: GameEvents['throw']) {
+    const target = this.player, speed = Math.hypot(e.vel.x, e.vel.y, e.vel.z);
+    if (!target || speed < 1) return;
+    if (this.boltLaunch.size >= 16) this.boltLaunch.delete(this.boltLaunch.keys().next().value!);
+    const aim = Math.hypot(target.pos.x - e.pos.x, target.pos.y + 0.4 - e.pos.y, target.pos.z - e.pos.z);
+    this.boltLaunch.set(e.projectileId, { x: e.pos.x, y: e.pos.y, z: e.pos.z, life: aim / speed + 0.6 - LIFE_MARGIN });
+  }
   private boltLanding(shot: ProjectileView) {
     const speed = Math.hypot(shot.vel.x, shot.vel.y, shot.vel.z);
     let slot: (typeof this.boltMarks)[number] | undefined;
@@ -1961,8 +1976,12 @@ export class InkVfx implements VfxSystem {
       for (const b of this.boltMarks) if (b.id < 0) { slot = b; break; }
       if (!slot) return;
       slot.id = shot.id; slot.flight = 0;
-      const hit = physics.raycast(shot.pos, { x: shot.pos.x + shot.vel.x * 3, y: shot.pos.y + shot.vel.y * 3, z: shot.pos.z + shot.vel.z * 3 });
-      if (hit) { slot.p.set(hit.point.x, hit.point.y, hit.point.z); slot.n.set(hit.normal.x, hit.normal.y, hit.normal.z).normalize(); slot.flight = hit.t * 3; }
+      // Only as far as it flies before it expires: a bolt that runs out first marks nothing.
+      const launch = this.boltLaunch.get(shot.id), published = (shot as ProjectileView & { lifeLeft?: number }).lifeLeft;
+      const left = Math.min(3, published ?? (launch ? launch.life - Math.hypot(shot.pos.x - launch.x, shot.pos.y - launch.y, shot.pos.z - launch.z) / speed : 3));
+      this.boltLaunch.delete(shot.id);
+      const hit = left > 0 ? physics.raycast(shot.pos, { x: shot.pos.x + shot.vel.x * left, y: shot.pos.y + shot.vel.y * left, z: shot.pos.z + shot.vel.z * left }) : null;
+      if (hit) { slot.p.set(hit.point.x, hit.point.y, hit.point.z); slot.n.set(hit.normal.x, hit.normal.y, hit.normal.z).normalize(); slot.flight = hit.t * left; }
     }
     slot.seen = true;
     if (!(slot.flight > 0) || speed < 1) return;

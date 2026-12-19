@@ -2837,19 +2837,38 @@ describe('the two-stage Shogun’s tells', () => {
     for (let i = 0; i < mesh.count; i++) { mesh.getMatrixAt(i, m); out.push(new T.Vector3().setFromMatrixPosition(m)); }
     return out;
   };
-  it('ends his clipped fire line flat at its clipped end; the Empress keeps her rounded caps', () => {
+  it('ends his clipped fire line at its two end planes: no painted pixel of any stamp lies past either end; the Empress keeps her caps', () => {
     const line = { kind: 'fireLine', a: v3(0, 0, -6), b: v3(8, 0, -6), halfWidth: 1.1, duration: 1 } as const;
     const his = harness(); engage(his.bus);
-    his.bus.emit('groundTell', { ...line, ownerId: 2 }); his.vfx.update(0.5, [master()], 0.5);
-    const xs = positions(his.stamps).map(p => p.x);
-    expect(xs.length).toBeGreaterThan(10);
-    expect(Math.max(...xs)).toBeLessThanOrEqual(8 + 0.05); // nothing past the clipped point (was 9.1)
-    expect(Math.min(...xs)).toBeGreaterThanOrEqual(-0.05);
+    his.bus.emit('groundTell', { ...line, ownerId: 2 });
+    const clip = his.stamps.geometry.getAttribute('clip') as T.InstancedBufferAttribute;
+    const m = new T.Matrix4(), c = new T.Vector3(), xa = new T.Vector3(), ya = new T.Vector3();
+    let past = 0;
+    for (const [dt, time] of [[0.2, 0.2], [0.4, 0.6], [0.3, 0.9]]) {
+      his.vfx.update(dt, [master()], time);
+      expect(his.stamps.count).toBeGreaterThan(10);
+      for (let i = 0; i < his.stamps.count; i++) {
+        his.stamps.getMatrixAt(i, m); c.setFromMatrixPosition(m); xa.setFromMatrixColumn(m, 0); ya.setFromMatrixColumn(m, 1);
+        const [cx, cz, start, span] = [clip.getX(i), clip.getY(i), clip.getZ(i), clip.getW(i)];
+        for (const [sx, sy] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) {
+          const x = c.x + xa.x * sx + ya.x * sy, z = c.z + xa.z * sx + ya.z * sy;
+          if (x <= 8 + 1e-6 && x >= -1e-6) continue; // between the end planes (the line runs along +X from x = 0 to 8)
+          past++;
+          // A painted corner past an end: its stamp must be clipped so that corner is discarded (the shader's test).
+          expect(span).toBeGreaterThan(0);
+          const rx = x - cx, rz = z - cz;
+          const fromStart = Math.cos(start) * rz - Math.sin(start) * rx, toEnd = Math.cos(start + span) * rz - Math.sin(start + span) * rx;
+          expect(fromStart >= 0 && toEnd <= 0).toBe(false);
+        }
+      }
+    }
+    expect(past).toBeGreaterThan(0); // the stamps' quads do reach past the ends: the clip is what stops the paint
     const hers = harness();
     hers.bus.emit('bossEngaged', { enemyId: 3, boss: 'dragonEmpress', name: 'The Dragon Empress', fortId: 2 });
     hers.bus.emit('groundTell', { ...line, ownerId: 3 }); hers.vfx.update(0.5, [], 0.5);
     expect(Math.max(...positions(hers.stamps).map(p => p.x))).toBeCloseTo(9.1, 1); // her lane burns its caps too
   });
+
   it('marks where each of his bolts will strike while it flies, closing as it arrives, and clears when it is gone', () => {
     const { bus, vfx, scene } = harness();
     const terrain = terrainFromFn(-20, -30, 0.5, 81, 81, () => 0);
@@ -2879,6 +2898,25 @@ describe('the two-stage Shogun’s tells', () => {
     expect(positions(decals).filter(p => Math.abs(p.y) < 0.2 && p.distanceTo(mark) < 1.3).length).toBe(0);
     vfx.update(1 / 60, [him], 3 / 60, []); // both landed
     expect(positions(decals).filter(p => p.distanceTo(mark) < 1.3 || Math.abs(p.z - 4) < 0.2).length).toBe(0);
+  });
+  it('marks nothing for a bolt that expires before it reaches anything (Sol: a miss marked a wall 0.92 s away; it expired at 0.61 s)', () => {
+    for (const wallAt of [15.6, 8]) { // 0.92 s away at 17 m/s; then 0.47 s away, well within its life
+      const { bus, vfx, scene } = harness();
+      const terrain = terrainFromFn(-20, -30, 0.5, 81, 81, () => 0);
+      const wall = { id: 1, box: { min: { x: -3, y: 0, z: -5 + wallAt }, max: { x: 3, y: 5, z: -4 + wallAt } }, material: 'stone' } as Solid;
+      const level = { backdrop: {}, terrain, solids: [wall], zones: [], rivers: [], decor: [], forts: [], spawns: { enemies: [] } } as unknown as Level;
+      vfx.setLevel(level); vfx.setPhysics(new PhysicsWorld(level));
+      engage(bus);
+      const him = master({ pos: v3(0, 0, -5) }), you = { ...runner('idle', 0), pos: v3(0.6, 0, -2) };
+      vfx.update(0, [him, you], 0);
+      // He fires at you 3 m away (his life rule: 3.2 m / 17 + 0.6 s ≈ 0.79 s); you sidestep and it flies on, level.
+      const miss = { id: 61, kind: 'fireBolt', owner: 'enemy', pos: v3(0, 1.6, -5), vel: v3(0, 0, 17), spin: 0, stuck: false } as const;
+      bus.emit('throw', { ownerId: 2, projectileId: 61, pos: miss.pos, vel: miss.vel, kind: 'fireBolt' });
+      vfx.update(1 / 60, [him, you], 1 / 60, [miss]);
+      const decals = scene.getObjectByName('Ink decals') as T.InstancedMesh;
+      const onWall = positions(decals).filter(p => Math.abs(p.z - (-5 + wallAt)) < 0.2 && Math.hypot(p.x, p.y - 1.6) < 1.3);
+      if (wallAt > 13) expect(onWall.length).toBe(0); else expect(onWall.length).toBeGreaterThan(10);
+    }
   });
   it('holds a glint along his katana through the heavy cut’s tell, and none without it', () => {
     const { bus, vfx, scene, stamps } = harness(); engage(bus);
