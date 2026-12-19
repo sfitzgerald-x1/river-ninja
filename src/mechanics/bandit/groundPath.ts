@@ -42,11 +42,14 @@ const OFFSETS: [number, number][] = (() => {
 })();
 
 const caches = new WeakMap<PhysicsWorld, Map<string, Map<number, Cell>>>();
+const edgeCaches = new WeakMap<PhysicsWorld, Map<string, Map<string, boolean>>>();
 const key = (i: number, j: number) => i * 1_000_003 + j;
 
 /** A walking body's ground planner (one per body shape; the cell cache is shared by every planner of that shape). */
 export class GroundPlanner {
   private readonly cells: Map<number, Cell>;
+  /** Passage between two neighbouring cells' points (keyed by both cells; shared like the cells). */
+  private readonly edges: Map<string, boolean>;
   /** Cells sampled by the last query, expansions it made (bench / tests). */
   lastExpanded = 0;
 
@@ -64,6 +67,11 @@ export class GroundPlanner {
     let c = byShape.get(k);
     if (!c) byShape.set(k, (c = new Map()));
     this.cells = c;
+    let byShapeE = edgeCaches.get(phys);
+    if (!byShapeE) edgeCaches.set(phys, (byShapeE = new Map()));
+    let e = byShapeE.get(k);
+    if (!e) byShapeE.set(k, (e = new Map()));
+    this.edges = e;
   }
 
   /** The cell at grid (i, j): its floor height and whether the body stands there. */
@@ -130,6 +138,33 @@ export class GroundPlanner {
     if (!b.ok) return false;
     const dy = b.y - a.y;
     return dy <= GRID.maxRise && -dy <= this.maxDrop;
+  }
+  /**
+   * Nothing solid stands on the straight line between two cells' points (a cell's point may sit anywhere inside it, so a
+   * wall thinner than a cell can stand between two cells that both hold the body): a thin box sampled every 0.3 m along it,
+   * its floor at the higher end (a lower end's step is the step rule's). Cached per cell pair; `ak` null = an uncached
+   * start point.
+   */
+  private passable(a: Cell, b: Cell, ak: number | null, bk: number): boolean {
+    const ek = ak === null ? null : ak < bk ? `${ak}|${bk}` : `${bk}|${ak}`;
+    if (ek) {
+      const hit = this.edges.get(ek);
+      if (hit !== undefined) return hit;
+    }
+    // a thin probe (half the body's radius): it catches a wall between the two points — a palisade thinner than a cell —
+    // without re-judging the squeeze itself, which each cell's own body test already did
+    const r = this.radius * 0.5;
+    const y = Math.max(a.y, b.y);
+    const d = Math.hypot(b.x - a.x, b.z - a.z);
+    const n = Math.max(1, Math.ceil(d / 0.3));
+    let ok = true;
+    for (let s = 1; s < n && ok; s++) {
+      const x = a.x + ((b.x - a.x) * s) / n;
+      const z = a.z + ((b.z - a.z) * s) / n;
+      ok = this.phys.isFree(bodyBox({ pos: { x, y: y + MOVE.stepHeight + 0.02, z }, radius: r, height: this.height - MOVE.stepHeight - 0.05 }));
+    }
+    if (ek) this.edges.set(ek, ok);
+    return ok;
   }
 
   /**
@@ -205,6 +240,7 @@ export class GroundPlanner {
           if (closed.has(nk)) continue;
           const nc = this.cell(ni, nj);
           if (!this.step(here, nc)) continue;
+          if (!this.passable(here, nc, k === start ? null : k, nk)) continue;
           // a diagonal needs both orthogonal neighbours (no corner cutting past a post)
           if (di && dj && (!this.cell(i + di, j).ok || !this.cell(i, j + dj).ok)) continue;
           const g = gScore.get(k)! + (di && dj ? Math.SQRT2 : 1) + Math.abs(nc.y - here.y) * 0.5;

@@ -24,6 +24,24 @@ describe('groundPath: the King-sized ground planner', () => {
       expect(throughGap(king(gapLevel(1.5, off)).path({ x: off, y: 0, z: -10 }, { x: off, y: 0, z: 10 })), `1.5 m at ${off}`).toBe(false);
     }
   });
+  it("a wall THINNER than a cell (a 0.3 m palisade) is never walked through: the route goes round its end, at every offset", () => {
+    for (const off of [0, 0.4, 0.75, 1.1]) {
+      const lv = flatLevel([{ id: 1, box: box3(-12, 0, off - 0.15, 12, 3, off + 0.15), material: 'wood' }]);
+      for (const p of [king(lv), new GroundPlanner(new PhysicsWorld(lv), 0.35, 1.8, 2)]) {
+        const path = p.path({ x: 0, y: 0, z: -6 }, { x: 0, y: 0, z: 6 });
+        expect(path, `offset ${off}`).not.toBeNull();
+        const pts = [{ x: 0, y: 0, z: -6 }, ...path!];
+        for (let i = 1; i < pts.length; i++) {
+          const a = pts[i - 1];
+          const b = pts[i];
+          if ((a.z - off) * (b.z - off) < 0) {
+            const x = a.x + ((b.x - a.x) * (off - a.z)) / (b.z - a.z);
+            expect(Math.abs(x), `offset ${off}: crosses the wall line at x ${x.toFixed(2)}`).toBeGreaterThan(12);
+          }
+        }
+      }
+    }
+  });
   it('deep water and a tall rise are no way; shallow water and a gentle slope are', () => {
     const river = (surface: number) => ({ ...flatLevel(), rivers: [{ points: [{ x: -60, y: 0 }, { x: 60, y: 0 }], widths: [6, 6], surfaceY: [surface, surface], flow: 0 }] });
     expect(king(river(0.6)).path({ x: 0, y: 0, z: -10 }, { x: 0, y: 0, z: 10 })).not.toBeNull();
