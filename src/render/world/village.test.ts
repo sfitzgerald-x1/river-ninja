@@ -3,6 +3,7 @@ import * as T from 'three';
 import { box3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { journeyStudy } from '../../poc/world-art/journey';
+import { inspect } from '../../poc/world-art/planes.mjs';
 import { campfires } from './campfire';
 import { homes } from './hamlet';
 import { Forms } from './forms';
@@ -97,6 +98,54 @@ it.each([3,4] as const)('turns both snapped rope ends into the gap on leg %i wit
   }
   for(const mesh of village.meshes) { mesh.geometry.dispose();mesh.dispose(); }
   material.dispose();
+});
+
+it.each([3,4] as const)('tiles the entry span and leaves both far shoulders empty on leg %i',leg=>{
+  const snow=leg===4,level=journeyStudy(snow),width=snow?3.9:3.1;
+  const far=snow?46:36,top=snow?.03:.53,lo=snow?1.35:.55,hi=lo+(snow?2:1.3);
+  level.decor=[];
+  level.solids=[
+    {id:1,leg,material:'wood',tag:'bridge-span',box:box3(0,-.46,-6,width,.01,0)},
+    {id:2,leg,material:'stone',tag:'bridge-abutment',box:box3(.05,snow?-8.5:-5.5,-1.95,width-.05,-.42,-.05)},
+    {id:5,leg,material:'wood',tag:'broken-bridge',box:box3(lo,top-.47,far-1.2,hi,top,far+2.4)}];
+  const mat=new T.ShaderMaterial({defines:snow?{FROST:1}:{}}),kit=new Village(level,mat,[]);
+  const eye=new T.PerspectiveCamera(100,1,.01,250),matrix=new T.Matrix4();
+  eye.position.set(1,40,far/2);eye.lookAt(1,0,far/2);kit.update(eye,0);
+  const meshes=kit.meshes.filter(m=>m.name!=='village-shadow');
+  const pieces=meshes.map(m=>{
+    expect(m.count).toBe(1);
+    m.getMatrixAt(0,matrix);
+    const geo=m.geometry.clone().applyMatrix4(matrix);
+    geo.computeBoundingBox();
+    return {name:m.name,geo,box:geo.boundingBox!};
+  });
+  expect(inspect(pieces)).toEqual([]);
+  const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
+  for(const z of [-5.99,-2.4,-.001,far+.03,far+1.99]) for(let i=0;i<=32;i++) {
+    ray.ray.origin.set(.002+(width-.004)*i/32,1,z);
+    const hit=ray.intersectObjects(meshes,false)[0];
+    if(z>0 && (ray.ray.origin.x<lo || ray.ray.origin.x>hi)) expect(hit).toBeUndefined();
+    else expect(hit.point.y).toBeCloseTo(z<0?.01:top,4);
+  }
+  const pier=pieces.find(p=>p.name===`village-facades-${leg}`)!.geo;
+  const {color,position}=pier.attributes;
+  let frosted=false;
+  const boards=new Set<number>();
+  for(let i=0;i<color.count;i++) {
+    const finish=Math.round(color.getW(i)*255);
+    if(finish&16) frosted=true;
+    if(finish!==34) continue;
+    // Tread-local coordinates survive the per-leg weld. Snow thins at the lip.
+    const z=position.getZ(i);
+    expect(color.getY(i)).toBeCloseTo(-z/6,2);
+    boards.add(color.getZ(i));
+  }
+  expect(boards.has(0)).toBe(true); // pitch seams, not a plank seed
+  expect(boards.size).toBeGreaterThan(8);
+  expect(frosted).toBe(snow);
+  for(const p of pieces) p.geo.dispose();
+  for(const mesh of kit.meshes) { mesh.geometry.dispose();mesh.dispose(); }
+  mat.dispose();
 });
 
 function study(snow=false) {

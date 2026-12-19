@@ -76,10 +76,10 @@ const cast = `
   // toward the light and above the cap, without moving the visible geometry.
   #ifdef WELDED
     if (abs(finish-8.)<.5) {
-      // Contact under the bridge rail needs a different depth offset from
-      // vertical masonry. Keep the deck's ordinary, unglazed wash.
+      // All decks share the rail shadow bias. Only the gorge boards
+      // carry local grain coordinates; restore ordinary timber elsewhere.
       worldPosition.xyz+=vec3(0.,.047,0.)-sun*.073;
-      finish=0.;
+      finish=finish>8.125 ? 8. : 0.;
     } else worldPosition.xyz+=sun*.024+vec3(0.,.014,0.);
   #endif
   vec3 transformedNormal = normalMatrix*normal;
@@ -177,7 +177,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           #ifdef USE_INSTANCING_COLOR
             if(abs(finish-15.)<.5 && instanceColor.b>0. && color.b>.25) finish=15.25;
           #endif
-          if(finish>31.5) finish=finish>32.5?-2.:-1.; // bank stone: mineral wash, dry nib, no roof rim
+          if(abs(finish-34.)<.5) finish=8.25; // first span: shadow bias of a deck, no roof rim
+          else if(finish>31.5) finish=finish>32.5?-2.:-1.; // bank stone: mineral wash, dry nib, no roof rim
         #elif defined(WALKING_PATHS)
           finish=damp;
         #else
@@ -299,7 +300,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         float facing=abs(dot(N,normalize(cameraPosition-p)));
         vec3 col=tint;
         #ifdef FROST
-          float powderShelf=0.;
+          float powderShelf=0.,spanSnow=0.;
         #endif
         #ifdef TERRAIN
           // Authored paths replace the old guessed track through each torii.
@@ -748,6 +749,24 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             vec3 pad=mix(vec3(.051,.083,.033),vec3(.26,.33,.096),clamp(.41*N.y+.86*fault.g+.68*grain,.0,1.));
             paperInk=mix(paperInk,pad*(.46+.7*fracture),ochre*.9);
             paperInk+=vec3(.25,.23,.128)*smoothstep(.46,.82,strata.b)*shelf;
+          } else if(finish>7.5) {
+            // Dry hairs skip along the grain; wet ink settles at the cut.
+            float edge=min(tint.r,1.-tint.r);
+            float cut=smoothstep(.017,.12,edge+.034*grain);
+            float bend=.023*sin(3.1*p.z+7.*tint.b)+.052*pool;
+            vec2 fibre=texture2D(inkMap,vec2(.082*p.z+tint.b,.27*(tint.r+bend)+tint.b)).rg;
+            float drag=smoothstep(.35,.68,fibre.g+.19*grain+.22*(fibre.r-.5));
+            float body=.69+.35*drag+.06*(tint.b-.5)+.17*pool;
+            paperInk=vec3(.121,.102,.084)*body*(.5+.5*cut)*(.73+.27*level);
+            if(tint.b<.05) paperInk=vec3(.016,.014,.015);
+            #ifdef FROST
+              // Wind piles snow uphill of the snapped plank. Melt-darkened
+              // shoulders frame the narrow ridges still sitting in the seams.
+              float wind=tint.g+.73*grain+.52*pool+.22*(fibre.r-.5)+.17*(f.g-.5);
+              float cover=smoothstep(.31,.72,wind);
+              spanSnow=tint.b<.05 ? .06+.76*smoothstep(.09,.6,wind) : cut*(.02+.9*cover);
+              paperInk*=.63+.37*cover;
+            #endif
           } else if(finish>5.5) {
             // RG encodes the continuous radial normal, B a per-stem seed.
             vec3 radial=normalize(vec3(tint.r*2.-1.,N.y,tint.g*2.-1.));
@@ -909,7 +928,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             depth=max(depth,.97*snow*lip*step(0.,N.y));
             if(finish< -1.5) depth*=.13+.87*powderShelf;
             if(finish>8.5) depth*=.78+.16*drift;
-            depth*=1.-.46*plank; // foot-worn planks
+            depth*=abs(finish-8.)<.5 ? spanSnow : 1.-.46*plank; // foot-worn planks
           #endif
           float sunlit=clamp(.84*level+.22*N.y+.36*fleck,0.,1.);
           vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);

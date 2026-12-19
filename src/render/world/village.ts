@@ -10,7 +10,7 @@ import { SHADOW_LAYER } from './stems';
 import { plantRice } from './paddies';
 
 const pieces=new Set([...homes,'porch','village-roof','well','waterwheel','village-fence',
-  'run-plaster','run-rock','broken-bridge','broken-bridge-post','broken-stair']);
+  'run-plaster','run-rock','broken-bridge','broken-bridge-post','bridge-span','bridge-abutment','broken-stair']);
 // Both passes can have a terrain slab and a signed route at the same plane.
 // Keep the grouped practice cuts and built fort walls in their own batches.
 const passRock=(s:Solid)=>(s.leg===3||s.leg===4) && (s.tag==='run-rock'||
@@ -129,11 +129,18 @@ export class Village {
       const key=s.tag==='village-roof'?(home?.straw?'straw':'tiles'):s.tag==='farm-tile'?'farm-thatch':s.tag!;
       let yaw=(home&&(homes.includes(s.tag!)||s.tag==='village-roof'||s.tag==='porch'))?home.yaw:
         (horizontal(s)!==(s.tag==='broken-bridge')?0:Math.PI/2);
+      if(key==='bridge-span'||key==='bridge-abutment') {
+        const size=new T.Vector3().subVectors(b,a);
+        const piece=key==='bridge-span'?kit.firstSpan(size):kit.gorgePier(size,s.leg===4);
+        facade(piece,new T.Matrix4().makeScale(size.x,size.y,size.z).setPosition(center(s)),s.leg,true);
+        continue;
+      }
       // These short stumps extend along Z, regardless of whether the
       // remaining planks are longer or shorter than the gap is wide.
       if(key==='broken-bridge'&&(s.leg===3||s.leg===4)) {
         yaw=0;
-        if(s.leg===4 && b.z-a.z<b.x-a.x) {
+        if(s.leg===4 && b.z-a.z<b.x-a.x && !solids.some(p=>p.tag==='bridge-span' && p.leg===s.leg &&
+          Math.abs(p.box.max.z-a.z)<.001 && p.box.min.x<=a.x && p.box.max.x>=b.x)) {
           facade(kit.bridgeSill(b.x-a.x),new T.Matrix4().makeTranslation((a.x+b.x)/2,b.y,a.z),s.leg);
         }
       }

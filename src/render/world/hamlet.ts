@@ -291,6 +291,66 @@ export class Hamlet extends Forms {
     return this.geometry();
   }
 
+  /** Intact planks point along Z. Tile the entry deck with wood and flush pitch:
+   * neither the seams nor the staggered splice ends make holes or steps. */
+  firstSpan({x:w,y:h,z:d}:T.Vector3) {
+    const n=Math.max(1,Math.round(w/.28)),pitch=w/n;
+    const top=h-.07,base=h-.14;
+    this.box(beam,0,(base+.05)/2,0,w-.016,base-.05,d-.06);
+    for(const z of [-1,1]) this.box(wood,0,(base-.015)/2,z*(d/2-.117),w-.034,base-.015,.216);
+    for(let i=0;i<n;i++) {
+      const x=(i+.5)*pitch-w/2;
+      const joint=Math.sin(2.43*i)*d*.23;
+      const board=(lo:number,hi:number,tint:string)=>{
+        this.box(tint,x,top,(lo+hi)/2,pitch-.014,.14,hi-lo);
+      };
+      board(-d/2,joint,wood);
+      board(joint,joint+.014,ink);
+      board(joint+.014,d/2,wood);
+      if(i) this.box(ink,x-pitch/2,h-.05,0,.014,.1,d);
+    }
+    for(const sign of [-1,1]) {
+      this.box(ink,sign*(w/2-.0035),h-.05,0,.007,.1,d);
+    }
+    const g=this.geometry(),{color:c,position:p}=g.attributes,index=g.index!;
+    // Only encode the upward tread. Each box has separate face vertices.
+    // R: across one board. G: distance from the broken lip.
+    // B: board seed, zero for pitch. No extra UV stream.
+    const pitchRed=Math.round(new T.Color(ink).r*255)/255;
+    for(let i=0;i<index.count;i+=3) {
+      const tri=[index.getX(i),index.getX(i+1),index.getX(i+2)];
+      if(tri.some(v=>p.getY(v)<h-.001)) continue;
+      for(const v of tri) {
+        if(c.getW(v)===34/255) continue;
+        const u=(p.getX(v)+w/2)/pitch,along=p.getZ(v)/d+.5;
+        const seed=c.getX(v)===pitchRed?0:.55+.43*Math.sin(4.91*Math.floor(u)+.74);
+        c.setXYZW(v,u-Math.floor(u),1-along,seed,34/255);
+      }
+    }
+    return g.scale(1/w,1/h,1/d);
+  }
+
+  /** Interrupted bond over a recessed mortar core. The coping carries the
+   * joists; keep the wet stones and their snow rims inside the pit face. */
+  gorgePier({x:w,y:h,z:d}:T.Vector3,snow:boolean) {
+    const rows=Math.max(2,Math.round(h/.57)),cols=Math.max(2,Math.round(w/.87));
+    const rise=h/rows,pitch=w/cols;
+    this.box('#393d41',0,h/2,0,w-.026,h-.06,d-.024);
+    for(let j=0;j<rows;j++) {
+      const offset=j%2*.5;
+      for(let i=0;i<cols+offset;i++) {
+        const x0=Math.max(0,i-offset)*pitch,x1=Math.min(cols,i+1-offset)*pitch;
+        const wear=Math.sin(5.31*i+2.72*j);
+        const color=j<2?'#414947':wear<-.35?'#656c66':wear>.4?'#939285':'#7c8078';
+        const y0=j*rise+(j?.015:0),y1=(j+1)*rise-(j===rows-1?0:.012);
+        const x=(x0+x1-w)/2,y=(y0+y1)/2,width=x1-x0-.016,depth=d-.008*(1+wear);
+        if(snow) this.capBox(color,x,y,0,width,y1-y0,depth);
+        else this.box(color,x,y,0,width,y1-y0,depth);
+      }
+    }
+    return this.geometry().scale(1/w,1/h,1/d);
+  }
+
   private brokenSpan() {
     for(const x of [-.39,0,.39]) this.box(beam,x,.27,0,.13,.54,1);
     // Planks and pitch seams tile one contact plane. The joists splinter
