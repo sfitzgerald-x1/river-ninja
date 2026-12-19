@@ -56,18 +56,20 @@ export function hazardAt(phys: PhysicsWorld, feet: Vec3, margin = 0): boolean {
 const FOOT: readonly number[] = [0, 0, -R, -R, R, -R, -R, R, R, R];
 
 /** Highest surface under a ninja footprint centred at x/z (centre + 4 corners) at or below `fromY`, and whether a solid made it. */
-export function groundTop(phys: PhysicsWorld, x: number, z: number, fromY: number): { y: number; solid: boolean } {
+export function groundTop(phys: PhysicsWorld, x: number, z: number, fromY: number): { y: number; solid: boolean; trunk: boolean } {
   let y = -Infinity;
   let solid = false;
+  let trunk = false;
   // indexed over a module constant: no per-call tuple arrays, no array-destructuring iterators (a hot allocator)
   for (let i = 0; i < FOOT.length; i += 2) {
     const g = phys.groundHeight(x + FOOT[i], z + FOOT[i + 1], fromY);
     if (g.y > y + 1e-6) {
       y = g.y;
       solid = g.solid !== null;
+      trunk = g.solid !== null && g.solid.tag === 'trunk';
     }
   }
-  return { y, solid };
+  return { y, solid, trunk };
 }
 
 /**
@@ -176,6 +178,9 @@ export class Steering {
       const x = pos.x + dir.x * d;
       const z = pos.z + dir.z * d;
       const g = groundTop(phys, x, z, pos.y + JUMP_CLEARANCE);
+      // a tree TRUNK is scenery: never jumped, never stood on — always walked around, whatever its height (the probe
+      // looks up to JUMP_CLEARANCE ≈ 1.82 m, and a 1.8 m trunk column would otherwise be jumped onto)
+      if (g.trunk) return { ok: false, jump };
       const rise = g.y - pos.y;
       if (rise < -STEER.maxDrop) return { ok: false, jump };
       // a steep downhill terrain slope: measure the WHOLE drop from where the body stands (S16)
