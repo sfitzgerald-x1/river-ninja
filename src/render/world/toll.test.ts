@@ -58,6 +58,13 @@ it.runIf(!fort.gate)('keeps a supporting tread across the whole ruined fort, inc
     const stone=fit.get(s)??s;
     const {min,max}=stone.box,f=new Forms();f.solid(stone);
     const mesh=f.mesh(material);
+    if(s.tag==='gatehouse' && max.x-min.x<.5) {
+      // The vine cheeks carry masonry relief, not extra projecting
+      // standards or arrow slits that would crowd the climb.
+      const b=new T.Box3().setFromObject(mesh);
+      expect(b.min.x).toBeGreaterThan(min.x-.1);
+      expect(b.max.x).toBeLessThan(max.x+.1);
+    }
     if(s.tag==='merlons') {
       // World supplies one collision cap per run, including embrasures.
       // Every player footprint must still have at least one tooth under it.
@@ -222,17 +229,21 @@ it.runIf(!fort.gate)('keeps the tent, fly and hearth off the walking paths',()=>
 
 it('keeps the reed clusters at the waterline, off the road and out of the gate',()=>{
   const terrain=new Heightfield(level.terrain),paths=new WalkingPaths(level.paths);
-  const grass=tollBanks(site,terrain,paths),p=grass.attributes.position;
-  expect(p.count).toBeGreaterThan(500);
-  let onRoad=0,fromBank=0;
-  for(let i=0;i<p.count;i++) {
-    const x=p.getX(i),z=p.getZ(i),sample=riverSample(site.river,x,z)!;
-    if(paths.overlaps(x,z,0)) onRoad++;
-    fromBank=Math.max(fromBank,Math.abs(sample.dist-sample.halfWidth));
+  // Upstream solid counts change the reed seed. Exercise the passage
+  // and two layouts with tips at the sharp change in river width.
+  for(const id of new Set([site.bridge.id,483,462,495])) {
+    const grass=tollBanks({...site,bridge:{...site.bridge,id}},terrain,paths),p=grass.attributes.position;
+    expect(p.count).toBeGreaterThan(500);
+    let onRoad=0,fromBank=0;
+    for(let i=0;i<p.count;i++) {
+      const x=p.getX(i),z=p.getZ(i),sample=riverSample(site.river,x,z)!;
+      if(paths.overlaps(x,z,0)) onRoad++;
+      fromBank=Math.max(fromBank,Math.abs(sample.dist-sample.halfWidth));
+    }
+    expect(onRoad).toBe(0);
+    expect(fromBank,`bridge ${id}`).toBeLessThan(1.6);
+    grass.dispose();
   }
-  expect(onRoad).toBe(0);
-  expect(fromBank).toBeLessThan(1.6);
-  grass.dispose();
 });
 
 it('keeps swim geometry unchanged and reuses one mist, smoke, light and wake batch as the camera advances',()=>{

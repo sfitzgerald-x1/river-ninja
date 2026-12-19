@@ -97,7 +97,10 @@ export function ruinStone(s:Solid,w:number,h:number,d:number,tooth=0) {
   // of the fallen tower. Use a common profile through the corners. The
   // walk and the broken stair landings still reach the full footprint.
   const lip=breachEnd(s,w,d), spring=s.tag==='arch-springer';
-  if(lip||coarse||spring||hall||s.tag==='gatehouse') {
+  // The south pier's west face is partitioned around an inlaid vine.
+  // Keep all three stones flush at their shared edges; independently
+  // tapering each piece would open daylight beside the climbing line.
+  if(lip||coarse||spring||hall||(s.tag==='gatehouse'&&max.z>-145)) {
     for(let i=0;i<xyz.length;i+=3) {
       const x=xyz[i],y=xyz[i+1],z=xyz[i+2];
       const weight=Math.min(1,Math.max(0,(crest-y)*2.9));

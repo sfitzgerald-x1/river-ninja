@@ -32,11 +32,19 @@ export function tollBanks(site:Crossing,field:Heightfield,paths:WalkingPaths) {
   const grass=new Strokes(false,r);
   function clump(x:number,z:number,scale:number) {
     if(paths.overlaps(x,z,.83) || field.normal(x,z).y<.78) return;
+    // A jittered root can land around a bend on the adjacent segment.
+    // Check the actual shoreline, leaving room for the leaning blades.
+    const bank=riverSample(river,x,z);
+    if(!bank || Math.abs(bank.dist-bank.halfWidth)>.8) return;
     const y=field.height(x,z),base=new T.Vector3(x,y-.036,z);
     for(let j=0;j<13;j++) {
       const a=r.range(0,6.28),reach=r.range(.19,.64)*scale;
       const p=new T.Vector3(x+reach*Math.sin(a),y+scale*r.range(.15,.78),z+reach*Math.cos(a));
-      grass.blade(base,p,a,r.range(.029,.064),r.pick(['#354632','#6a6937','#5c5336','#939147']));
+      // The crossing narrows sharply; even a good root can point over
+      // dry ground. Omit that blade without reshuffling later clumps.
+      const width=r.range(.029,.064),color=r.pick(['#354632','#6a6937','#5c5336','#939147']);
+      const tip=riverSample(river,p.x,p.z);
+      if(tip && Math.abs(tip.dist-tip.halfWidth)<1.5) grass.blade(base,p,a,width,color);
     }
     if(r.chance(.54)) {
       const seed=new T.Vector3(x-.2*scale,y+.95*scale,z+.14*scale);
@@ -320,6 +328,9 @@ export abstract class TollKit extends Architecture {
   }
 
   private ruinDetails(s:Solid,w:number,h:number,d:number) {
+    // The thin stone cheeks of the inlaid vine belong to the same pier.
+    // Only its core carries arrow slits and the captured standard.
+    if(s.tag==='gatehouse' && w<.5) return;
     const {min,max}=s.box;
     const r=new Rng(Math.round(min.x*173+min.z*57+max.y*73));
     this.fractures(s,w,h,d,r);
