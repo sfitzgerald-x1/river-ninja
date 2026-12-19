@@ -14,16 +14,20 @@
 //   Every strike is admitted by the squad's slash spacing (with his henchmen: never two landings within 0.25 s), every
 //   wind-up is COMMITTED (light hits never interrupt him); only a poise break staggers him (BANDIT_KING.staggerTime).
 //   HP 66 % / 33 % → two more henchmen vault in at the arena edge (never more than 4 alive); below 33 % he ENRAGES.
-//   Player dead, or alive outside the arena beyond his leash → bossDisengaged + full reset (HP, poise, henchmen back to
-//   3, walks home). A PHASED player is lost, not gone: he stays engaged, finishes his strike, flurries the last known
-//   position once, then holds the arena centre until he perceives him again.
+//   THE OPEN CAMP (user ruling, arena 1): "the camp stays open, but if you leave, the King and his henchmen chase you
+//   (no reset); you can't shake the fight". Once engaged he stays engaged until he is DEFEATED or the PLAYER DIES (then
+//   bossDisengaged + full reset: HP, poise, henchmen back to 3, he walks home). While engaged he and his henchmen always
+//   know where a detectable player is; a target inside his courtyard gets the camp fight exactly as tuned, a target
+//   outside it is PURSUED on foot (through a ground-level opening of his camp's wall, running beyond pursuit.runBeyond).
+//   A PHASED / invisible player is lost, not gone: he stays engaged, finishes his strike, flurries the last known
+//   position once, then searches round it until he perceives him again.
 //   He is MAJOR: never assassinated; an unaware King takes the shared AMBUSH on the first hit from behind / above.
 import type { Actor, AnimState, Awareness, BossId, CharacterView, EnemySpawn, Fort, HitInfo, Level, ProjectileLike, SimContext } from '../../core/contract';
 import { BOSS_NAMES } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, clamp, distXZ, forwardFromYaw, rightFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
-import { squadFor, Steering, type Squad } from '../enemies';
+import { squadFor, Steering, type Squad, type SteerResult } from '../enemies';
 import { armourMul, deliverHit, Health, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo, isThrownHit } from '../shared/damage';
 import { fortOf, throwShuriken, type AlertReason, type BossActor, type EnemyDeps, type EnemyFactory, type ShurikenFactory } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -31,8 +35,9 @@ import { applyGravity, placeOnGround } from '../shared/kinematics';
 import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, BANDIT_KING, COMBAT, MOVE, REWARD } from '../shared/tuning';
-import { BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
-import { addActor, admitId, clearContact, duplicateFound, eligibleOwner, GONE_BOX, KING_OF_SQUAD, purgeClaims, purgeEchoesOf, purgeStale, releaseId, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear } from './common';
+import { BANDIT_AI, BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
+import { GroundPlanner, isPartial, PENDING } from './groundPath';
+import { addActor, searchSpot, admitId, clearContact, duplicateFound, eligibleOwner, GONE_BOX, KING_OF_SQUAD, purgeClaims, purgeEchoesOf, purgeStale, releaseId, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear, waterAtNear } from './common';
 
 const K = BANDIT_KING;
 export const KING_R = K.radius;
@@ -51,6 +56,20 @@ export const KING_AI = {
   belowThrowMin: 1.2, // m: at a target below his floor (down the bank) he throws from as close as this (over the lip)
   perchBand: [5, 14] as readonly number[], // m (horizontal) he throws from at a perched target; he repositions into it
   leapDownMin: 1.5, // m: from above (on a perch himself) he leaps down at a target this close or further
+  heightRulesWithin: 12, // m: OPEN CAMP — beyond this (horizontal) a target outside his courtyard is walked to whatever its height
+  chargeReachExtra: 4, // m: OPEN CAMP — he charges a target at most charge.maxDistance + this away
+  throwRangeMax: 30, // m: OPEN CAMP — the cleaver at a target at most this far (it flies 40 m)
+  reachQueryWithin: 40, // m: OPEN CAMP ruling 4 — the reach check's route query is only made this close (beyond: keep closing)
+  unreachableAfter: 1.0, // s of failed reach checks before he counts the player unreachable (hysteresis)
+  stallGain: 2, // m he must gain on the player over stallTime s of pursuit, or he stands and throws a while
+  stallTime: 4, // s
+  deadSpotMemory: 10, // s a spot PROVEN out of his reach is remembered: thrown weapons from it are cut at once
+  deadSpotRadius: 1.5, // m (horizontal) round a remembered spot; within perchDy of its height
+  deadSpotsMax: 64, // a bound 10 s of movement cannot reach (a check completes at most every reachCheckEvery: ≤ 20 in deadSpotMemory)
+  warmRadius: 80, // m round his post the ground planner's grids are sampled while he waits (no hitch at his first chase)
+  warmBudget: 60, // cells a step (≈ 1.4 ms at the measured 23 µs a cell on the real ascent)
+  waterStop: 0.15, // m: OPEN CAMP — water at least this deep ahead ends a charge / a step-in (no stun: his recovery)
+  wadeFrom: 0.2, // m: OPEN CAMP — he walks at pursuit.wadeMul in water at least this deep (deeper than wadeDepth: refused)
   // perception
   dormantRange: 22, // m he notices a player he can see while dormant
   dormantHalfAngleDeg: 70,
@@ -62,6 +81,37 @@ export const KING_AI = {
   eyeHeight: 2.4,
   // movement
   stopDistance: 2.3, // m (centre to centre) he walks in to
+  // A BIG MAN CHASING YOU (user, from play): beyond runFrom he closes at his RUN (BANDIT_KING.pursuit.runSpeed, the
+  // pursuit's speed reused), inside it he walks the last steps in; while he MOVES outside his tells and openings his
+  // body turns onto his travel at moveTurnRate (a 90° change of direction in ≈ 0.13 s: no sideways slide), standing he
+  // turns onto the player at BANDIT_KING.turnRate as before; the view says 'run' above runAnimAbove. Tell, retell and
+  // opening turn rates are untouched. KING_TEST.legacyCamp keeps the old walk (the regression's 28 / 40).
+  runFrom: 7.5, // m to the target (nominal; with hysteresis: he breaks into his run beyond runAbove, drops to his walk
+  // inside walkBelow, and keeps a gait at least gaitMin s — a player hovering at the threshold makes no flicker).
+  // 8 / 7 m (the lead's ruling 743d3900, bench decent 40): a run from 4.5 m reached the player before he chose his
+  // charge (charges 7.9 → 3.5 a fight, wall stuns 4.8 → 2.4: decent 26 → 18 of 40); from 8 m he keeps his charge range
+  // and his wall stuns (28 of 40). The charge-priority + longer-run-in-tell variants missed (22 and 16 of 40).
+  runAbove: 8,
+  walkBelow: 7,
+  gaitMin: 0.3, // s
+  moveTurnRate: 12, // rad/s
+  runAnimAbove: 5, // m/s
+  pivotDeg: 45, // ° — from standing, a way off his facing by more than this: he turns first (moveTurnRate), then goes
+  // HE DOES NOT OPEN A TELL OFF TARGET (the lead, from the render review: a flurry tell opened 122° away): an attack he
+  // decides on while his facing is more than tellAimDeg off his target waits — he stands and PIVOTS onto it at
+  // moveTurnRate (neutral: no tell), and the tell opens, at its full length, once he faces within tellAimDeg; after
+  // tellAimWait s of pivoting he re-decides (never opening a tell off target). Turn rates DURING tells are unchanged.
+  tellAimDeg: 30,
+  // A PERCH LEAP RISES AT MOST leapMaxRise m above his feet (the lead's ruling: a big man does not jump a 9 m cliff; a
+  // player on the fort's 6 m wall-walk or a tower top has earned being out of his reach unless a walkable route goes
+  // up). Read by the leap-landing check, so by the reach check too. Decks and perches up to it stay leapable.
+  leapMaxRise: 3.5, // m
+  tellAimWait: 0.3, // s
+  // a flurry FOLLOW-UP may take longer to align (the review of cb588548: against a 2 m sprint circle every follow-up
+  // expired inside 0.3 s — the player ends a swing ~160° behind him; at moveTurnRate against a 12.5 m/s orbit he gains
+  // ≈ 5.5° a tick): up to followUpAimWait, the re-tell at its full length once aligned
+  followUpAimWait: 0.6, // s
+  chainPendingMax: 1.0, // s an enraged second charge stays pending while he pivots onto its target (then dropped)
   insetMargin: 0.1, // m his footprint keeps inside the courtyard
   outOfReach: 2.0, // m: a target this far outside his courtyard (an open side) is out of his reach — the cleaver, not the edge
   decideMin: 0.35, // s between the end of a recovery and his next choice (rash: short)
@@ -121,8 +171,17 @@ export const KING_AI = {
   returnCap: 25, // s walking home before he is simply placed there
 } as const;
 
+/**
+ * TEST ONLY — the camp before the open-arena ruling (the leash and its reset, every move bound to the courtyard, sight-
+ * limited tracking, the centre hold): the "old" side of the bench's same-run old / new comparison. Not a tunable; the
+ * game never sets it.
+ */
+export const KING_TEST = { legacyCamp: false };
+/** m round the last known position he and his henchmen search while the player is lost (Phased / invisible). */
+const SEARCH_RADIUS = 6;
+
 export type KingAttack = 'charge' | 'flurry' | 'chop' | 'throw';
-export type KingState = 'dormant' | 'approach' | 'tell' | 'charge' | 'swing' | 'retell' | 'leap' | 'release' | 'recover' | 'stun' | 'stagger' | 'hold' | 'return' | 'dead';
+export type KingState = 'dormant' | 'approach' | 'tell' | 'charge' | 'swing' | 'retell' | 'pivot' | 'leap' | 'release' | 'recover' | 'stun' | 'stagger' | 'hold' | 'return' | 'dead';
 
 export interface KingDebug {
   state: KingState;
@@ -153,6 +212,27 @@ export interface KingOptions {
 }
 
 const deg = (d: number) => (d * Math.PI) / 180;
+/** Does the segment a → b (XZ) pass through box `c` (XZ)? (slab test) */
+function segmentCrossesXZ(a: Vec3, b: Vec3, c: Box3): boolean {
+  let t0 = 0;
+  let t1 = 1;
+  for (const [p, d, lo, hi] of [
+    [a.x, b.x - a.x, c.min.x, c.max.x],
+    [a.z, b.z - a.z, c.min.z, c.max.z],
+  ] as const) {
+    if (Math.abs(d) < 1e-9) {
+      if (p < lo || p > hi) return false;
+      continue;
+    }
+    let u0 = (lo - p) / d;
+    let u1 = (hi - p) / d;
+    if (u0 > u1) [u0, u1] = [u1, u0];
+    t0 = Math.max(t0, u0);
+    t1 = Math.min(t1, u1);
+    if (t0 > t1) return false;
+  }
+  return true;
+}
 /** The physics' ground skin: a grounded body's feet rest this far above its support (core physics EPS). */
 const GROUND_SKIN = 0.001;
 
@@ -228,6 +308,18 @@ export class BanditKing implements BossActor {
   private lastKnownTime = -Infinity;
   private lostAt: number | null = null;
   private lostFlurryDone = false;
+  /** The current target stands inside his courtyard (or the legacy camp): every move is bound to it as tuned. */
+  private campTarget = true;
+  /** The search round the last known position (a lost player): the current spot and when to pick another. */
+  private searchGoal: Vec3 | null = null;
+  private searchUntil = -Infinity;
+  /** OPEN CAMP ruling 4: no walkable route reaches the player and he is beyond the leap (after a second of failed
+   *  checks; a success clears it at once). */
+  private unreachable = false;
+  private unreachableSince: number | null = null;
+  private reachCheckAt = -Infinity;
+  private holdSpot: Vec3 | null = null;
+  private holdSpotUntil = -Infinity;
   private targetId: number | null = null;
 
   // the attack in progress
@@ -240,6 +332,7 @@ export class BanditKing implements BossActor {
   private chargeTo: Vec3 | null = null;
   private chargeSecond = false;
   private chainCharge = false;
+  private chainSince: number | null = null;
   private leapFrom: Vec3 | null = null;
   private leapTo: Vec3 | null = null;
   private stepLeft = 0;
@@ -479,6 +572,15 @@ export class BanditKing implements BossActor {
     // CHIP FROM COVER (K8a.4): once armed — and while a chip-timeout reset is latched (K8a.5) — thrown projectiles are cut
     // out of the air (shared delivery emits `deflect`)
     if (fromPlayer && isThrownHit(hit) && ((this.engaged && this.deflectArmed) || this.resetLatched)) return { applied: false, damage: 0, killed: false };
+    // OPEN CAMP ruling 4: from where he cannot go, the player's thrown weapons and Fire (shuriken, bolt, burst, burn) do
+    // nothing to him — from the first hit (shared delivery shows the `deflect`)
+    if (fromPlayer && (this.unreachable || this.fromDeadSpot(ctx, p!.pos)) && K.unreachable.rangedImmune && (isThrownHit(hit) || isBurnTick(hit) || hit.kind === 'fire')) return { applied: false, damage: 0, killed: false };
+    // OPEN CAMP — CUT WHILE PURSUING (the lead's ruling: a kiter who opens a gap and throws must not chip the first boss
+    // to death without ever fighting him): while he pursues — the player outside his camp target and beyond
+    // pursuit.runBeyond — a thrown weapon from his FRONT half (a shuriken, the Fire bolt's direct hit) is cut (`deflect`);
+    // never in his openings, never from behind, never inside runBeyond or in his camp. A Fire burst's splash still lands
+    // at his guarded multiplier (its burst is at his feet, not in his hands)
+    if (fromPlayer && p && this.cutsWhilePursuing(p, hit)) return { applied: false, damage: 0, killed: false };
     // anything else that reaches him (a blade: the player came to him) ends the latch: the fight starts
     // (K8b.3: a REAL melee blow — not a thrown hit, not a burn tick of the player's fire, whose damage still applies)
     if (fromPlayer && this.resetLatched && !isThrownHit(hit) && !isBurnTick(hit)) this.resetLatched = false;
@@ -503,7 +605,10 @@ export class BanditKing implements BossActor {
     const raw = asFinisher ? COMBAT.swipes[2].damage : hit.damage;
     // GUARDED: outside his openings (recoveries, the wall stun, a stagger, a throw's release) a blow only half lands —
     // reading his tells and punishing the openings is the fast way; mashing into him is the slow one
-    const big = poiseOf(hit) >= K.armourBreakPoise || hit.kind === 'drop';
+    // (a Fire burst's SPLASH while he pursues beyond runBeyond lands at the guarded multiplier: its poise would make it
+    // a guard-breaking blow, and a level-3 burst at his feet — 36 — would out-chip the volley the cut refuses him)
+    const pursuedSplash = fromPlayer && !!p && (hit as MechanicsHitInfo).splash === true && this.pursuingBeyond(p);
+    const big = (poiseOf(hit) >= K.armourBreakPoise || hit.kind === 'drop') && !pursuedSplash;
     const openMul = this.state === 'stun' ? this.stunMul : this.isOpen() || big || dmgMul > 1 ? 1 : armourMul(hit, K.guardedTakenMul);
     const r = this.health.damage(raw * armourMul(hit, K.damageTakenMul) * openMul * dmgMul);
     this.syncBeads();
@@ -597,6 +702,7 @@ export class BanditKing implements BossActor {
     ctx.events.emit('bossDisengaged', { enemyId: this.id, fortId: this.fortId });
     this.abortAttack();
     this.health.reset();
+    this.deadSpots = [];
     this.beadsEarned = 0; // a reset fight bleeds afresh
     this.beadsTaken = 0;
     this.poise = K.poise;
@@ -612,6 +718,9 @@ export class BanditKing implements BossActor {
     this.perchLeapOwed = false;
     this.lastKnown = null;
     this.lostAt = null;
+    this.searchGoal = null;
+    this.clearReach();
+    this.holdSpot = null;
     this.clearChip();
     this.seekUntil = -Infinity;
     this.targetId = null;
@@ -696,6 +805,9 @@ export class BanditKing implements BossActor {
     this.wish = { x: 0, z: 0 };
     this.steer.clearOutputs();
     this.steer.tick(dt);
+    this.gaitT += dt;
+    this.aimPivotYaw = null; // set again by startAttack while he pivots onto an attack's target
+    this.creepPivot = false;
     if (this.state === 'dead') {
       this.deadTime += dt;
       this.pruneGone(ctx);
@@ -708,15 +820,20 @@ export class BanditKing implements BossActor {
     this.cleavers = this.cleavers.filter((c) => c.alive());
     this.perceive(ctx);
     const p = ctx.player;
+    // the camp fight as tuned while BOTH he and his target are inside his courtyard; otherwise the moves are unbound
+    // (pursuit) — also back INTO the court after a player who returned there while he is still outside (his route in
+    // through an opening, never the camp steering pressing at the wall from outside)
+    const aimNow = this.aimPoint(ctx) ?? (p ? p.pos : null);
+    this.campTarget = KING_TEST.legacyCamp || !aimNow || (this.outsideBy(aimNow) <= 0 && (!this.engaged || this.outsideBy(this.pos) <= 0));
     // leash / death first: nothing of an abandoned fight acts this step
     // a dead player ends a latched chip reset too (the resume starts a normal encounter)
     if (this.resetLatched && (!p || !p.alive())) this.resetLatched = false;
     if (this.engaged) {
       if (!p || !p.alive()) {
         this.disengage(ctx);
-      } else if (!this.isPhased(p) && !boxContains(this.courtyard, p.pos) && distXZ(p.pos, this.post) > K.leash) {
+      } else if (KING_TEST.legacyCamp && !this.isPhased(p) && !boxContains(this.courtyard, p.pos) && distXZ(p.pos, this.post) > K.leash) {
         this.disengage(ctx);
-      } else if (this.deflectArmed) {
+      } else if (KING_TEST.legacyCamp && this.deflectArmed) {
         // the chip rule: a perceived, reachable player ends it; unreachableReset of it → he resets the encounter
         if (this.perceived && this.reachable(p.pos)) this.clearChip();
         else if (this.pressureSince !== null && ctx.time - this.pressureSince >= KING_AI.unreachableReset) {
@@ -727,6 +844,11 @@ export class BanditKing implements BossActor {
       }
     }
     if (this.resetLatched) this.updateLatch(ctx);
+    if (this.engaged && !KING_TEST.legacyCamp && p && p.alive()) {
+      this.syncGeometry(ctx);
+      this.updateReach(ctx, p);
+    }
+    else this.clearReach();
     for (const ph of this.phaseEvents) ctx.events.emit('bossPhase', { enemyId: this.id, fortId: this.fortId, phase: ph, boss: this.boss });
     this.phaseEvents = [];
     if (this.engaged && this.waveQueue.length > 0 && ctx.time >= this.nextWaveAt) this.spawnWave(ctx);
@@ -736,6 +858,9 @@ export class BanditKing implements BossActor {
       this.poiseIdle += dt;
       if (this.poiseIdle >= KING_AI.poiseRegenDelay) this.poise = Math.min(K.poise, this.poise + KING_AI.poiseRegen * dt);
     }
+    // OPEN CAMP: while he waits at his post the ground planner's grids (his body's and his henchmen's) round his camp are
+    // sampled a little each step, so his first chase never pays for them in one frame
+    if (this.state === 'dormant' && !KING_TEST.legacyCamp) this.warmGrids(ctx);
     let kinematic = false;
     switch (this.state) {
       case 'dormant':
@@ -754,6 +879,9 @@ export class BanditKing implements BossActor {
       case 'retell':
         this.runRetell(ctx);
         kinematic = this.stepLeft > 0;
+        break;
+      case 'pivot':
+        this.runPivot(ctx);
         break;
       case 'swing':
         this.runSwing(ctx);
@@ -806,6 +934,7 @@ export class BanditKing implements BossActor {
     this.lostFlurryDone = false;
     this.seekUntil = ctx.time + KING_AI.hitSeek;
     if (this.state === 'hold') this.setState('approach', 0);
+    if (!KING_TEST.legacyCamp) return; // the open camp: no chip rule (ruling 4 replaces it)
     if (this.perceived && this.reachable(p.pos)) return;
     this.chipTimes = this.chipTimes.filter((t) => ctx.time - t <= KING_AI.chipWindow);
     this.chipTimes.push(ctx.time);
@@ -849,7 +978,8 @@ export class BanditKing implements BossActor {
         downDeg: 60,
         eyeHeight: KING_AI.eyeHeight,
       });
-      sees = s.seen || canHear(this.pos, p) || (engaged && distXZ(p.pos, this.pos) <= KING_AI.feel && Math.abs(p.pos.y - this.pos.y) < 3);
+      // OPEN CAMP: engaged, he always knows where a detectable player is (sight lost never ends or blunts the fight)
+      sees = s.seen || canHear(this.pos, p) || (engaged && distXZ(p.pos, this.pos) <= KING_AI.feel && Math.abs(p.pos.y - this.pos.y) < 3) || (engaged && !KING_TEST.legacyCamp);
     }
     if (sees) {
       this.perceived = true;
@@ -917,6 +1047,14 @@ export class BanditKing implements BossActor {
   }
 
   private walkTo(ctx: SimContext, goal: Vec3, arrive: number, speed: number = K.walkSpeed): boolean {
+    if (!this.campTarget) {
+      // a far goal: by the ground planner's route (round the river, a ridge, his camp's wall); near, or no route in the
+      // budget: the straight line (his camp's wall rounded by its open entrances)
+      const wp = distXZ(this.pos, goal) > 6 ? this.planWaypoint(ctx, goal) : null;
+      if (wp) return this.walkOpen(ctx, wp, 0.5, speed);
+      const cw = this.campWaypoint(ctx, this.pos, goal);
+      return this.walkOpen(ctx, cw, cw === goal ? arrive : 0.5, speed); // a waypoint is walked to, not stopped short of
+    }
     const g = this.clampInside(goal);
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, g, speed, arrive, ctx.dt);
     this.wish = { x: this.steer.wish.x, z: this.steer.wish.z };
@@ -955,6 +1093,10 @@ export class BanditKing implements BossActor {
       }
       this.lostFlurryDone = true;
       if (this.state !== 'hold') this.setState('hold', 0);
+      if (!KING_TEST.legacyCamp) {
+        this.searchAround(ctx, lk);
+        return;
+      }
       const c = this.centre();
       if (distXZ(this.pos, c) > 0.8) this.walkTo(ctx, c, 0.6);
       else this.yaw = wrapAngle(this.yaw + KING_AI.lostTurnRate * ctx.dt);
@@ -966,22 +1108,47 @@ export class BanditKing implements BossActor {
     this.wantYaw = yawToward(this.pos, at);
     this.decideIn -= ctx.dt;
     this.idleT += ctx.dt;
-    const dy = at.y - this.pos.y;
+    // the height rules (a perched target, one down a bank) read the target's height against his own floor — in the camp,
+    // or near him; a target far off on rising or falling ground (the open camp's pursuit) is simply walked to
+    const dy = this.campTarget || d <= KING_AI.heightRulesWithin ? at.y - this.pos.y : 0;
+    if (this.unreachable) {
+      this.holdAndThrow(ctx, at, d);
+      return;
+    }
+    // a pursuit that has stopped gaining (a partial route's end, a body in the way): not reachable FOR NOW — he stands
+    // and throws on his cadence while the search goes on (no ranged immunity: that stays tied to a PROVEN none)
+    if (this.pursuitStalled(ctx, d) && this.throwFromHere(ctx, at, d)) return;
+    this.holdSpot = null;
     if (this.chainCharge && this.decideIn <= 0) {
-      // enraged: the second charge of the pair, after its short pause (S3)
+      // enraged: the second charge of the pair, after its short pause (S3) — PENDING through a pivot onto its target
+      // (the facing gate), dropped by the rules that dropped it before or after chainPendingMax s
+      this.chainSince ??= ctx.time;
+      const ok = dy <= KING_AI.perchDy && d >= 3.5 && this.chargeLaneOk(ctx, at) && ctx.time - this.chainSince <= KING_AI.chainPendingMax + 1e-9;
+      if (ok && this.startAttack(ctx, 'charge', at, true)) {
+        this.chainCharge = false;
+        this.chainSince = null;
+        return;
+      }
+      if (ok && this.aimPivotYaw !== null) return; // pivoting onto it: nothing else this step
       this.chainCharge = false;
-      if (dy <= KING_AI.perchDy && d >= 3.5 && this.chargeLaneOk(ctx, at) && this.startAttack(ctx, 'charge', at, true)) return;
+      this.chainSince = null;
     }
     // PERCHED target (B1): the height rule bars GROUND attacks only — he throws from a clear lane, and every second
     // throw leaps onto the perch when he can land there
     if (dy > KING_AI.perchDy) {
       if (this.decideIn <= 0 && this.grounded && this.perchAttack(ctx, at, d)) return;
+      // OPEN CAMP: a perch a walkable route goes up to (he is not out of reach) — he comes up it on foot (the planner's
+      // route; a stalled pursuit stands and throws as everywhere); in his camp the throw rules stay as built
+      if (!this.campTarget && !KING_TEST.legacyCamp) {
+        this.walkTo(ctx, at, KING_AI.stopDistance, this.pursuitSpeed(d));
+        return;
+      }
       this.repositionForThrow(ctx, at, d);
       return;
     }
     // a target that stepped out through an OPEN side (beyond the courtyard by outOfReach, still inside his leash): out
     // of his reach like a perch — the cleaver at the perch cadence, never a standoff at the line (K8)
-    if (this.outsideBy(at) > KING_AI.outOfReach) {
+    if (this.campTarget && this.outsideBy(at) > KING_AI.outOfReach) {
       if (this.decideIn <= 0 && this.grounded && this.perchAttack(ctx, at, d)) return;
       this.repositionForThrow(ctx, at, d);
       return;
@@ -1008,11 +1175,429 @@ export class BanditKing implements BossActor {
       }
       if (this.flankGoal) {
         this.walkTo(ctx, this.flankGoal, 0.3);
-        this.wantYaw = yawToward(this.pos, at);
+        if (KING_TEST.legacyCamp) this.wantYaw = yawToward(this.pos, at); // (today's King faced the target sliding round)
         return;
       }
     } else this.flurryBlocked = false;
-    if (d > KING_AI.stopDistance) this.walkTo(ctx, at, KING_AI.stopDistance);
+    if (d > KING_AI.stopDistance) this.walkTo(ctx, at, KING_AI.stopDistance, this.pursuitSpeed(d));
+  }
+
+  /**
+   * OPEN CAMP walking (a goal outside his courtyard): the steerer, and where its way — or the straight line — runs off a
+   * drop he will not walk down (K.walkMaxDrop) or into a solid, he FOLLOWS THE EDGE: the first direction by angle from
+   * the goal on a committed side that his footing accepts; stuck edgeFlipAfter s on one side → the other side once, then
+   * a fresh steering episode.
+   */
+  private walkOpen(ctx: SimContext, g: Vec3, arrive: number, speed: number): boolean {
+    const dx = g.x - this.pos.x;
+    const dz = g.z - this.pos.z;
+    const gd = Math.hypot(dx, dz);
+    const seek = (): SteerResult => {
+      const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, g, speed, arrive, ctx.dt);
+      this.wish = { x: this.steer.wish.x, z: this.steer.wish.z };
+      if (this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
+      return r;
+    };
+    if (gd <= arrive || !this.grounded) {
+      this.edge = null;
+      return seek() === 'moving';
+    }
+    const gdir = { x: dx / gd, y: 0, z: dz / gd };
+    if (this.openPathOk(ctx, gdir)) {
+      const r = seek();
+      const l = Math.hypot(this.wish.x, this.wish.z);
+      if (r === 'moving' && l > 1e-6 && this.openPathOk(ctx, { x: this.wish.x / l, y: 0, z: this.wish.z / l })) {
+        if (this.edge) this.steer.resetEpisode();
+        this.edge = null;
+        return true;
+      }
+    }
+    const base = Math.atan2(gdir.x, gdir.z);
+    if (!this.edge || distXZ(this.edge.goal, g) > 2) {
+      // the side whose first acceptable direction lies nearer the goal's
+      let side: 1 | -1 = 1;
+      pick: for (let a = 10; a <= 170; a += 10)
+        for (const sd of [1, -1] as const)
+          if (this.openPathOk(ctx, { x: Math.sin(base + sd * deg(a)), y: 0, z: Math.cos(base + sd * deg(a)) })) {
+            side = sd;
+            break pick;
+          }
+      this.edge = { goal: { ...g }, side, stuck: 0, flips: 0 };
+    }
+    const e = this.edge;
+    let dir: Vec3 | null = null;
+    for (let a = 10; a <= 170 && !dir; a += 10) {
+      for (const side of [e.side, -e.side as 1 | -1]) {
+        if (e.flips === 0 && side !== e.side && a < 170) continue; // committed to one side until it flips
+        const y = base + side * deg(a);
+        const d = { x: Math.sin(y), y: 0, z: Math.cos(y) };
+        if (this.openPathOk(ctx, d)) {
+          dir = d;
+          break;
+        }
+      }
+    }
+    if (!dir || Math.hypot(this.vel.x, this.vel.z) < 0.3) e.stuck += ctx.dt;
+    else e.stuck = 0;
+    if (e.stuck >= 1.0) {
+      e.stuck = 0;
+      e.side = -e.side as 1 | -1;
+      if (e.flips++ >= 1) {
+        this.edge = null;
+        this.steer.resetEpisode();
+      }
+    }
+    if (!dir) {
+      this.wish = { x: 0, z: 0 };
+      return false;
+    }
+    this.wish = { x: dir.x * speed, z: dir.z * speed };
+    this.wantYaw = Math.atan2(dir.x, dir.z);
+    return true;
+  }
+  /** His footing along `d` over the next 1.2 m (no drop deeper than walkMaxDrop, no hazard) and room for his body. */
+  private openPathOk(ctx: SimContext, d: Vec3): boolean {
+    for (const s of [0.1, 0.4, 0.8, 1.2]) {
+      const x = this.pos.x + d.x * s;
+      const z = this.pos.z + d.z * s;
+      if (!supportedAt(ctx.physics, this.pos, x, z, KING_R, KING_H, K.walkMaxDrop) || this.waterDepth(ctx, x, z, this.pos.y) > K.pursuit.wadeDepth) return false;
+    }
+    const x = this.pos.x + d.x * 0.6;
+    const z = this.pos.z + d.z * 0.6;
+    return ctx.physics.isFree(bodyBox({ pos: { x, y: this.pos.y + MOVE.stepHeight + 0.02, z }, radius: KING_R * 0.9, height: KING_H - MOVE.stepHeight - 0.05 }));
+  }
+  private edge: { goal: Vec3; side: 1 | -1; stuck: number; flips: number } | null = null;
+  private planner: GroundPlanner | null = null;
+  private henchPlanner: GroundPlanner | null = null;
+  private warmed = false;
+  private warmGrids(ctx: SimContext): void {
+    if (this.warmed) return;
+    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
+    if (!this.henchPlanner) this.henchPlanner = new GroundPlanner(ctx.physics, BANDIT_R, BANDIT_H, BANDIT_AI.maxDrop);
+    const a = this.planner.warm(this.post, KING_AI.warmRadius, KING_AI.warmBudget);
+    const b = a && this.henchPlanner.warm(this.post, KING_AI.warmRadius, KING_AI.warmBudget);
+    this.warmed = a && b;
+  }
+  private plan: { goal: Vec3; path: Vec3[] | null; at: number } | null = null;
+  /** His current route reaches the player (not a partial one, not none): a detour may lead away from him a while. */
+  private planFull = false;
+  /** The ground planner's next waypoint toward `goal` (replanned every second, or when the goal moved 3 m; a query with
+   *  no route waits 2 s), about 4 m ahead along the route; null without a route. */
+  private planWaypoint(ctx: SimContext, goal: Vec3): Vec3 | null {
+    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
+    const p0 = this.plan;
+    const wait = p0 && !p0.path ? 2 : 1;
+    if (!p0 || ctx.time - p0.at >= wait || (p0.path && distXZ(p0.goal, goal) > 3)) {
+      const r = this.planner.path(this.pos, goal, Infinity, ctx.time);
+      // PENDING (the step's sampling budget ran out): keep the old route, ask again next step
+      if (r === PENDING) {
+        if (!p0) this.plan = { goal: { ...goal }, path: null, at: -Infinity };
+      } else {
+        this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time };
+        this.planFull = Array.isArray(r);
+      }
+    }
+    const path = this.plan?.path;
+    if (!path || !path.length) return null;
+    while (path.length > 1 && distXZ(this.pos, path[0]) < 1.2) path.shift();
+    // the farthest route point within ~5 m that his body reaches in a STRAIGHT line (never a cut corner through a post)
+    let k = 0;
+    let acc = distXZ(this.pos, path[0]);
+    while (k < path.length - 1 && acc + distXZ(path[k], path[k + 1]) <= 5) {
+      acc += distXZ(path[k], path[k + 1]);
+      k++;
+    }
+    for (; k > 0; k--) if (this.straightClear(ctx, path[k])) break;
+    return path[k];
+  }
+  /** His body walks straight from here to `q`: room for it every 0.5 m and footing all the way. */
+  private straightClear(ctx: SimContext, q: Vec3): boolean {
+    const d = distXZ(this.pos, q);
+    const n = Math.max(1, Math.ceil(d / 0.5));
+    let from = this.pos;
+    for (let i = 1; i <= n; i++) {
+      const x = this.pos.x + ((q.x - this.pos.x) * i) / n;
+      const z = this.pos.z + ((q.z - this.pos.z) * i) / n;
+      if (!supportedAt(ctx.physics, from, x, z, KING_R, KING_H, K.walkMaxDrop) || this.waterDepth(ctx, x, z, from.y) > K.pursuit.wadeDepth) return false;
+      const y = ctx.physics.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05).y;
+      if (!ctx.physics.isFree(bodyBox({ pos: { x, y: y + MOVE.stepHeight + 0.02, z }, radius: KING_R * 0.95, height: KING_H - MOVE.stepHeight - 0.05 }))) return false;
+      from = { x, y, z };
+    }
+    return true;
+  }
+
+  /**
+   * OPEN CAMP ruling 4 — can he get at the player? Every pursuit.reachCheckEvery s: a player within the leap (a landing
+   * on his floor or next to him), or a walking route (the ground planner, his body) to a floor within perchDy of the
+   * player's feet next to him, is reachable; the query is SHORT — beyond reachQueryWithin he simply keeps closing
+   * (never "unreachable" on a long search). Unreachable after a second of failed checks, reachable at once on a success.
+   */
+  private updateReach(ctx: SimContext, p: Actor): void {
+    if (ctx.time < this.reachCheckAt) return;
+    this.reachCheckAt = ctx.time + K.pursuit.reachCheckEvery;
+    // while the player is untargetable (a Phase step, the stationary invisibility) "reachable" is never restored: a blink
+    // is no evidence of a way to him — the checks still run, and a PROVEN failure still counts (a player who turns
+    // invisible on a perch the moment he reaches it does not keep the verdict he climbed it with)
+    const phased = this.isPhased(p);
+    const ok = this.canReach(ctx, p.pos);
+    if (ok === null) {
+      this.reachCheckAt = ctx.time; // the route query ran out of this step's budget: ask again next step
+      return;
+    }
+    // protection is remembered PER SPOT: a completed check says something only about where the player stands NOW — a
+    // dead spot elsewhere goes only when a search proves THAT spot reachable, or it expires (the review of cb588548: a
+    // ground check after a gate change had erased a still-unreachable roof's protection)
+    if (ok && phased) return; // the last verdict stands
+    if (ok) {
+      this.clearReach();
+      this.deadSpots = this.deadSpots.filter((q) => !this.nearSpot(q, p.pos));
+      return;
+    }
+    // a spot PROVEN out of his reach stays so for KING_AI.deadSpotMemory s: thrown weapons from it are cut at once (a
+    // player stepping on and off it faster than the 1 s hysteresis gains nothing)
+    // an UNEXPIRED proof is never evicted by count: entries leave by their expiry (pruned first) or by a completed search
+    // proving that spot reachable; should the bound ever fill with unexpired entries, the nearest two MERGE (the newer
+    // time) rather than one being dropped
+    const spots = [...this.deadSpots.filter((q) => ctx.time - q.at < KING_AI.deadSpotMemory && !this.nearSpot(q, p.pos)), { ...p.pos, at: ctx.time }];
+    while (spots.length > KING_AI.deadSpotsMax) {
+      let bi = 0;
+      let bj = 1;
+      let bd = Infinity;
+      for (let i = 0; i < spots.length; i++)
+        for (let j = i + 1; j < spots.length; j++) {
+          const d = Math.hypot(spots[i].x - spots[j].x, spots[i].y - spots[j].y, spots[i].z - spots[j].z);
+          if (d < bd) [bd, bi, bj] = [d, i, j];
+        }
+      const a = spots[bi];
+      const b = spots[bj];
+      spots[bi] = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2, at: Math.max(a.at, b.at) };
+      spots.splice(bj, 1);
+    }
+    this.deadSpots = spots;
+    if (this.unreachableSince === null) this.unreachableSince = ctx.time;
+    if (ctx.time - this.unreachableSince >= KING_AI.unreachableAfter - 1e-9) this.unreachable = true;
+  }
+  /** A gate or seal opened or closed (the planner's generation moved): NAVIGATION made against the old geometry is
+   *  dropped at once (routes, the pursuit's progress), and reach is checked again this step — but the last PROVEN
+   *  ranged protection (out of reach, its dead spots) stays in force until that re-check completes, and "reachable"
+   *  stays until a completed search proves no route (a gate anywhere on the map must not open a window on a perch). */
+  private planGen = -1;
+  private syncGeometry(ctx: SimContext): void {
+    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
+    const g = this.planner.sync();
+    if (this.planGen === -1) this.planGen = g;
+    if (g === this.planGen) return;
+    this.planGen = g;
+    this.reachCheckAt = ctx.time;
+    this.plan = null;
+    this.planFull = false;
+    this.pursuitProg = null;
+  }
+  private deadSpots: (Vec3 & { at: number })[] = [];
+  private nearSpot(q: Vec3, p: Vec3): boolean {
+    return distXZ(q, p) <= KING_AI.deadSpotRadius && Math.abs(q.y - p.y) <= KING_AI.perchDy;
+  }
+  /** The player throws from a spot proven out of his reach within the last deadSpotMemory s. */
+  private fromDeadSpot(ctx: SimContext, p: Vec3): boolean {
+    return this.deadSpots.some((q) => ctx.time - q.at < KING_AI.deadSpotMemory && this.nearSpot(q, p));
+  }
+  private clearReach(): void {
+    this.unreachable = false;
+    this.unreachableSince = null;
+  }
+  /** Can he get at `at`? null = not known yet (the route query ran out of this step's sampling budget). */
+  private canReach(ctx: SimContext, at: Vec3): boolean | null {
+    const d = distXZ(this.pos, at);
+    if (d > KING_AI.reachQueryWithin) return true;
+    const dy = at.y - this.pos.y;
+    if (Math.abs(dy) <= KING_AI.perchDy && d <= KING_AI.flurryStart) return true;
+    // a leap that actually brings his ring onto the player (a landing within chop.radius of him, in leaping range)
+    const land = d <= KING_AI.leapRangeMax + 1.2 ? this.leapLanding(ctx, at, Math.abs(dy) > KING_AI.perchDy) : null;
+    if (land && distXZ(land, at) <= K.chop.radius) return true;
+    if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
+    const r = this.planner.path(this.pos, at, KING_AI.perchDy, ctx.time);
+    // only a PROVEN none is a failure: a limit (the cap, a clipped window) keeps him pursuing
+    return r === PENDING ? null : r !== null;
+  }
+  /** The pursuit's progress: his best distance to the player and when he last gained KING_AI.stallGain on it. */
+  private pursuitProg: { d: number; t: number } | null = null;
+  /** Open camp: no KING_AI.stallGain m gained over KING_AI.stallTime s of pursuit — stalled for the next stallTime s
+   *  (then he pursues again: a route the search found in the meantime is taken). */
+  private pursuitStalled(ctx: SimContext, d: number): boolean {
+    // (a full route is progress whatever the straight distance does: a detour first leads away from the player)
+    if (this.campTarget || KING_TEST.legacyCamp || (this.planFull && this.plan?.path)) {
+      this.pursuitProg = null;
+      return false;
+    }
+    if (!this.pursuitProg || d < this.pursuitProg.d - KING_AI.stallGain) {
+      this.pursuitProg = { d, t: ctx.time };
+      return false;
+    }
+    const since = ctx.time - this.pursuitProg.t;
+    if (since >= 2 * KING_AI.stallTime) {
+      this.pursuitProg = { d, t: ctx.time }; // a stall's turn is over: pursue again
+      return false;
+    }
+    return since >= KING_AI.stallTime;
+  }
+  /** A cleaver lane from where he stands at a target within throwing range: face it and throw on his cadence. */
+  private throwFromHere(ctx: SimContext, at: Vec3, d: number): boolean {
+    if (d > KING_AI.throwRangeMax || d < K.cleaverThrow.minRange) return false;
+    if (!ctx.physics.lineOfSight(this.releaseOrigin(this.pos, at), this.targetChest(ctx, at))) return false;
+    this.wantYaw = yawToward(this.pos, at);
+    if (this.state !== 'approach') this.setState('approach', 0);
+    if (this.decideIn <= 0 && this.grounded && ctx.time >= this.throwReadyAt) this.startAttack(ctx, 'throw', at);
+    return true;
+  }
+  /** Ruling 4 (b): he holds the nearest walkable ground within unreachable.holdRange of the player with a cleaver lane
+   *  and throws on his normal cadence. */
+  private holdAndThrow(ctx: SimContext, at: Vec3, d: number): void {
+    this.wantYaw = yawToward(this.pos, at);
+    const chest = this.targetChest(ctx, at);
+    const lane = (q: Vec3) => ctx.physics.lineOfSight(this.releaseOrigin(q, at), chest);
+    const range = K.unreachable.holdRange;
+    if (d <= range + 1e-6 && lane(this.pos)) {
+      this.holdSpot = null;
+      if (this.decideIn <= 0 && this.grounded && ctx.time >= this.throwReadyAt) this.startAttack(ctx, 'throw', at);
+      return;
+    }
+    if (!this.holdSpot || ctx.time >= this.holdSpotUntil) {
+      // a spot whose cleaver lane holds 0.3 m either way along his line to the player (where he comes to stand is never
+      // exactly the spot tested: a grazing lane left him standing laneless, for good)
+      const robust = (q: Vec3) => {
+        const dq = distXZ(q, at) || 1;
+        const ux = (at.x - q.x) / dq;
+        const uz = (at.z - q.z) / dq;
+        return lane(q) && lane({ x: q.x + ux * 0.3, y: q.y, z: q.z + uz * 0.3 }) && lane({ x: q.x - ux * 0.3, y: q.y, z: q.z - uz * 0.3 });
+      };
+      this.holdSpot = this.findSpot(ctx, at, [range - 0.5, range - 2.5, 5, 3.5], (q) => distXZ(q, at) <= range && robust(q));
+      this.holdSpotUntil = ctx.time + 1;
+    }
+    // (walked onto exactly: a spot's lane was tested at the spot — stopping 0.5 m short of it left him laneless, for good)
+    if (this.holdSpot) this.walkTo(ctx, this.holdSpot, 0.12, this.pursuitSpeed(distXZ(this.pos, this.holdSpot)));
+    else if (d > range) this.walkTo(ctx, at, range, this.pursuitSpeed(d));
+    // a cleaver lane from where he stands at a target a little beyond the range: throw anyway (the cadence holds)
+    if (d <= KING_AI.throwRangeMax && lane(this.pos) && this.decideIn <= 0 && this.grounded && ctx.time >= this.throwReadyAt) this.startAttack(ctx, 'throw', at);
+  }
+  /** OPEN CAMP ruling 4: no walkable route reaches the player (his henchmen hold their ground too). */
+  cannotReach(): boolean {
+    return this.unreachable;
+  }
+
+  /** His walking speed toward a target `d` m away: beyond pursuit.runBeyond (open camp) he RUNS. */
+  private pursuitSpeed(d: number): number {
+    if (KING_TEST.legacyCamp) return K.walkSpeed;
+    if (this.gaitT >= KING_AI.gaitMin) {
+      const want = this.gaitRun ? d >= KING_AI.walkBelow : d > KING_AI.runAbove;
+      if (want !== this.gaitRun) {
+        this.gaitRun = want;
+        this.gaitT = 0;
+      }
+    }
+    return this.gaitRun ? K.pursuit.runSpeed : K.walkSpeed;
+  }
+  /** His gait (run / walk, with hysteresis) and how long he has kept it. */
+  /** The yaw he pivots onto before an attack's tell (this step), else null; how long he has pivoted for it. */
+  private aimPivotYaw: number | null = null;
+  private aimPivotT = 0;
+  /** He pivots from standing before he goes (this step). */
+  private creepPivot = false;
+  private gaitRun = false;
+  private gaitT = Infinity; // (the first choice is free; the dwell applies after a change)
+  /** CUT WHILE PURSUING: a thrown hit (not a burst's splash) from his front half while he pursues beyond runBeyond. */
+  private cutsWhilePursuing(p: Actor, hit: HitInfo): boolean {
+    if (!this.pursuingBeyond(p)) return false;
+    if (!isThrownHit(hit) || (hit as MechanicsHitInfo).splash === true) return false;
+    const f = forwardFromYaw(this.yaw);
+    return (p.pos.x - this.pos.x) * f.x + (p.pos.z - this.pos.z) * f.z > 0;
+  }
+  /** Pursuing beyond runBeyond, outside his openings, the player outside his camp target (the cut's zone). */
+  private pursuingBeyond(p: Actor): boolean {
+    return !KING_TEST.legacyCamp && this.engaged && !this.campTarget && !this.isOpen() && distXZ(this.pos, p.pos) > K.pursuit.runBeyond;
+  }
+  /** Engaged and pursuing (the open camp): his henchmen track the player with him (bandit.ts reads it). */
+  pursuing(): boolean {
+    return this.engaged && !KING_TEST.legacyCamp;
+  }
+  /** Lost player: a slow spread round the last known position (re-picked on arrival or after a few seconds). */
+  private searchAround(ctx: SimContext, lk: Vec3): void {
+    if (!this.searchGoal || ctx.time >= this.searchUntil || distXZ(this.pos, this.searchGoal) <= 0.8 || distXZ(this.searchGoal, lk) > SEARCH_RADIUS + 0.5) {
+      this.searchGoal = searchSpot(ctx, this.rng, lk, this.pos.y, KING_R, KING_H) ?? { ...lk };
+      this.searchUntil = ctx.time + 4;
+    }
+    this.walkTo(ctx, this.searchGoal, 0.6);
+  }
+  /**
+   * OPEN CAMP routing through his camp's wall: between a body inside the courtyard and a goal outside it (or the other
+   * way round) with the wall between them, the nearest OPEN ground-level entrance — its inside point, then its outside
+   * point; else the goal itself. His henchmen ask it too.
+   */
+  campWaypoint(ctx: SimContext, from: Vec3, to: Vec3): Vec3 {
+    const fi = this.outsideBy(from) <= 0;
+    if (!fi && this.outsideBy(to) > 0) return this.roundCamp(ctx, from, to);
+    if (fi === this.outsideBy(to) <= 0) return to;
+    if (ctx.physics.lineOfSight({ x: from.x, y: from.y + 1, z: from.z }, { x: to.x, y: to.y + 1, z: to.z })) return to;
+    let best: { inn: Vec3; out: Vec3 } | null = null;
+    let bd = Infinity;
+    for (const g of this.gateways(ctx)) {
+      const d = fi ? distXZ(from, g.inn) + distXZ(g.out, to) : distXZ(from, g.out) + distXZ(g.inn, to);
+      if (d < bd) {
+        bd = d;
+        best = g;
+      }
+    }
+    if (!best) return to;
+    const near = fi ? best.inn : best.out;
+    return distXZ(from, near) > 1.0 ? near : fi ? best.out : best.inn;
+  }
+  /**
+   * Both outside his camp with its walls between (the straight line crosses the courtyard and is blocked): round it, by
+   * the corner of the courtyard (3 m out) that makes the shorter way and is itself in a straight line from here.
+   */
+  private roundCamp(ctx: SimContext, from: Vec3, to: Vec3): Vec3 {
+    const c = this.courtyard;
+    if (!segmentCrossesXZ(from, to, c) || ctx.physics.lineOfSight({ x: from.x, y: from.y + 1, z: from.z }, { x: to.x, y: to.y + 1, z: to.z })) return to;
+    const m = 3;
+    let best: Vec3 | null = null;
+    let bd = Infinity;
+    for (const x of [c.min.x - m, c.max.x + m])
+      for (const z of [c.min.z - m, c.max.z + m]) {
+        const q = { x, y: from.y, z };
+        if (distXZ(from, q) < 1.5 || segmentCrossesXZ(from, q, c)) continue;
+        const d = distXZ(from, q) + distXZ(q, to);
+        if (d < bd) {
+          bd = d;
+          best = q;
+        }
+      }
+    return best ?? to;
+  }
+  /** His camp's open ground-level entrances (a closed gate is none): a point inside the courtyard and one outside. */
+  private gateways(ctx: SimContext): { inn: Vec3; out: Vec3 }[] {
+    const c = this.courtyard;
+    const fort = this.level.forts.find((f) => f.id === this.fortId);
+    const floor = this.post.y;
+    const out: { inn: Vec3; out: Vec3 }[] = [];
+    for (const e of fort?.entrances ?? []) {
+      if (e.min.y > floor + KING_AI.runInFloorBand) continue; // a wall top: a vault, not a way he walks
+      const shrink = { min: { x: e.min.x + 0.05, y: e.min.y + 0.05, z: e.min.z + 0.05 }, max: { x: e.max.x - 0.05, y: e.max.y - 0.05, z: e.max.z - 0.05 } };
+      if (!ctx.physics.isFree(shrink)) continue;
+      const cx = (e.min.x + e.max.x) / 2;
+      const cz = (e.min.z + e.max.z) / 2;
+      const sides = [
+        { d: Math.abs(cx - c.min.x), nx: -1, nz: 0 },
+        { d: Math.abs(c.max.x - cx), nx: 1, nz: 0 },
+        { d: Math.abs(cz - c.min.z), nx: 0, nz: -1 },
+        { d: Math.abs(c.max.z - cz), nx: 0, nz: 1 },
+      ].sort((a, b) => a.d - b.d)[0];
+      const ix = clamp(cx, c.min.x + 1, c.max.x - 1);
+      const iz = clamp(cz, c.min.z + 1, c.max.z - 1);
+      const inn = { x: sides.nx ? (sides.nx < 0 ? c.min.x + 1 : c.max.x - 1) : ix, y: floor, z: sides.nz ? (sides.nz < 0 ? c.min.z + 1 : c.max.z - 1) : iz };
+      const o = { x: sides.nx ? (sides.nx < 0 ? e.min.x - 1.5 : e.max.x + 1.5) : cx, y: floor, z: sides.nz ? (sides.nz < 0 ? e.min.z - 1.5 : e.max.z + 1.5) : cz };
+      o.y = ctx.physics.groundHeight(o.x, o.z, floor + 2).y;
+      out.push({ inn, out: o });
+    }
+    return out;
   }
 
   /** The cleaver's release point from feet `p` facing `toward`. */
@@ -1080,7 +1665,8 @@ export class BanditKing implements BossActor {
     for (const r of radii)
       for (let k = 0; k < 16; k++) {
         const a = (k / 16) * Math.PI * 2;
-        const c = this.clampInside({ x: at.x + Math.sin(a) * r, y: this.pos.y, z: at.z + Math.cos(a) * r });
+        const q = { x: at.x + Math.sin(a) * r, y: this.pos.y, z: at.z + Math.cos(a) * r };
+        const c = this.campTarget ? this.clampInside(q) : q;
         const spot = standable(ctx.physics, c.x, c.z, this.pos.y, KING_R, KING_H);
         if (spot && Math.abs(spot.y - this.pos.y) <= MOVE.stepHeight) cands.push(spot);
       }
@@ -1116,12 +1702,15 @@ export class BanditKing implements BossActor {
       this.flurryBlocked = true;
     }
     const losChest = ctx.player ? ctx.physics.lineOfSight(this.chest(), chestOf(ctx.player)) : false;
-    if (d >= K.charge.minRange && ok('charge') && this.chargeLaneOk(ctx, at)) opts.push(['charge', 0.5]);
+    // OPEN CAMP: the charge closes a gap it can cover (never a 14 m dash at a player 200 m down the road), the cleaver
+    // flies at a player within its range
+    const far = !this.campTarget && d > K.charge.maxDistance + KING_AI.chargeReachExtra;
+    if (d >= K.charge.minRange && !far && ok('charge') && this.chargeLaneOk(ctx, at)) opts.push(['charge', 0.5]);
     // the leap only at a player he PERCEIVES now (never at a stale last-known spot: its ring could not reach him)
     if (this.perceived && d >= K.chop.minRange && d <= K.chop.maxRange && ok('chop') && this.leapLanding(ctx, at)) opts.push(['chop', 0.35]);
     // the throw from cleaverThrow.minRange — or from closer when he has been unable to get at the player for a while
     const throwFrom = this.idleT >= K.unreachableThrow.after ? K.unreachableThrow.minRange : K.cleaverThrow.minRange;
-    if (d >= throwFrom && ctx.time >= this.throwReadyAt && losChest && ok('throw')) opts.push(['throw', 0.35]);
+    if (d >= throwFrom && (this.campTarget || d <= KING_AI.throwRangeMax) && ctx.time >= this.throwReadyAt && losChest && ok('throw')) opts.push(['throw', 0.35]);
     if (!opts.length) return null;
     let sum = 0;
     for (const [, w] of opts) sum += w;
@@ -1132,6 +1721,20 @@ export class BanditKing implements BossActor {
 
   /** Squad admission (all of the attack's landing times clear of every squad-mate's), then the tell. */
   private startAttack(ctx: SimContext, a: KingAttack, at: Vec3, second = false): boolean {
+    if (!this.tellAligned(at)) {
+      {
+        // off target: pivot onto it first (this step: no tell, no steps); re-decide after tellAimWait (a pending second
+        // charge does not re-decide: it waits up to chainPendingMax, fight())
+        this.aimPivotYaw = yawToward(this.pos, at);
+        this.aimPivotT += ctx.dt;
+        if (this.aimPivotT >= KING_AI.tellAimWait && !second) {
+          this.aimPivotT = 0;
+          this.decideIn = KING_AI.decideMin;
+        }
+        return false;
+      }
+    }
+    this.aimPivotT = 0;
     const sq = this.squad!;
     const tell = this.tellFor(a, second);
     // the landing instants as his state machine will actually reach them: each state lasts whole frames (it ends on
@@ -1173,11 +1776,31 @@ export class BanditKing implements BossActor {
     this.vel.x = 0;
     this.vel.z = 0;
     this.wish = { x: 0, z: 0 };
-    this.setState('tell', tell);
     const kind = a === 'charge' ? 'rush' : a === 'flurry' ? 'slash' : a === 'chop' ? 'slam' : 'throw';
-    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind, duration: tell });
+    this.openTell(ctx, 'tell', kind, tell);
     if (a === 'charge') this.planLane(ctx);
     return true;
+  }
+  /**
+   * THE ONE GATE FOR EVERY TELL HE EMITS (first tells, the flurry's follow-ups, the second charge, the chop, the throw):
+   * is his facing within KING_AI.tellAimDeg of the target? (The legacy camp: always.) Every tell starts in openTell, and
+   * openTell refuses — throws in tests — a tell the gate has not passed (review33 checks the source has no other).
+   */
+  private tellAligned(at: Vec3): boolean {
+    this.gateErrDeg = (Math.abs(angleDiff(this.yaw, yawToward(this.pos, at))) * 180) / Math.PI;
+    if (KING_TEST.legacyCamp) return true;
+    return this.gateErrDeg <= KING_AI.tellAimDeg + 1e-7;
+  }
+  /** (Bench / tests) his facing error to the target the gate checked, at the last tell he opened (degrees). */
+  tellAimErrDeg(): number {
+    return this.openedErrDeg;
+  }
+  private gateErrDeg = 0;
+  private openedErrDeg = 0;
+  private openTell(ctx: SimContext, state: 'tell' | 'retell', kind: 'rush' | 'slash' | 'slam' | 'throw', len: number): void {
+    this.openedErrDeg = this.gateErrDeg;
+    this.setState(state, len);
+    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind, duration: len });
   }
 
   private tellFor(a: KingAttack, second = false): number {
@@ -1320,14 +1943,23 @@ export class BanditKing implements BossActor {
       }
     this.wallPoint = best ?? { x: lead.x, y: Math.max(riseY, at.y + 0.2), z: lead.z };
   }
-  private travelLimit(ctx: SimContext, from: Vec3, f: Vec3, len: number, maxDrop: number): { dist: number; why: 'free' | 'wall' | 'edge' | 'line'; y: number } {
+  private travelLimit(ctx: SimContext, from: Vec3, f: Vec3, len: number, maxDrop: number): { dist: number; why: 'free' | 'wall' | 'edge' | 'line' | 'stop'; y: number } {
     this.wallPoint = null;
     let at = { ...from };
     let dist = 0;
+    const open = !this.campTarget;
     while (dist < len - 1e-9) {
       const s = Math.min(KING_AI.chargeSubstep, len - dist);
       const nx = at.x + f.x * s;
       const nz = at.z + f.z * s;
+      // OPEN CAMP (ruling 3): water ahead ends the move — a charge meeting water ends in its ordinary recovery
+      if (open && this.waterDepth(ctx, nx, nz, at.y) > KING_AI.waterStop) return { dist, why: 'stop', y: at.y };
+      // OPEN CAMP (ruling 3): a STEEP terrain face (≥ 45° just ahead of his leading edge) at least pursuit.wallFace tall is
+      // a wall — he never runs up it
+      if (open && this.steepAhead(ctx, at, f) && this.terrainFace(ctx, at, f) >= K.pursuit.wallFace) {
+        this.noteWallPoint(ctx, at, f, null, at.y + K.pursuit.wallFace);
+        return { dist, why: 'wall', y: at.y };
+      }
       // support over his FULL FOOTPRINT (K8b.4): the terrain where the physics' clearance test samples it and any solid
       // top under his body — never the centre's lower floor while the footprint stands on a kerb or an upslope
       const g = { y: this.footSupport(ctx, nx, nz, at.y + MOVE.stepHeight + 0.05) };
@@ -1335,20 +1967,28 @@ export class BanditKing implements BossActor {
       // a rise taller than a step is a wall; else the FULL-HEIGHT body must fit at the RESOLVED feet height (K8b.6:
       // never a shortened box — a kerb that lifts him under a beam stops him at the last clear pose)
       if (g.y - at.y > MOVE.stepHeight + 1e-3) {
+        // OPEN CAMP: a riser is a wall only as a face at least pursuit.wallFace tall — a SOLID (a crate, a low wall) by
+        // its top over his feet, the TERRAIN by its face — a lower one (a kerb, a bank's slope, a hummock) just ends the
+        // run (his ordinary recovery)
+        if (open && (this.solidRise(ctx, nx, nz, at.y) ? g.y - at.y : this.terrainFace(ctx, at, f)) < K.pursuit.wallFace) return { dist, why: 'stop', y: at.y };
         this.noteWallPoint(ctx, at, f, null, g.y);
         return { dist, why: 'wall', y: at.y };
       }
       const ny = g.y >= at.y - maxDrop ? g.y : gy;
       const box = this.clearanceBox(nx, Math.max(ny, g.y), nz);
       if (!ctx.physics.isFree(box)) {
+        // OPEN CAMP: an obstacle he would clear standing pursuit.wallFace higher (a crate, a low wall: shorter than the
+        // face a wall stun needs) just ends the run — his ordinary recovery
+        // (the raised box's floor sits 1 mm under the face height: a face of exactly wallFace still stuns)
+        if (open && ctx.physics.isFree(this.clearanceBox(nx, at.y + K.pursuit.wallFace - 0.021 - GROUND_SKIN, nz))) return { dist, why: 'stop', y: at.y };
         this.noteWallPoint(ctx, at, f, box, g.y);
         return { dist, why: 'wall', y: at.y };
       }
-      if (!supportedAt(ctx.physics, at, nx, nz, KING_R, KING_H, maxDrop)) return { dist, why: 'edge', y: at.y };
+      if (!supportedAt(ctx.physics, at, nx, nz, KING_R, KING_H, maxDrop)) return { dist, why: open ? this.dropKind(ctx, at, f) : 'edge', y: at.y };
       // and half his footprint ahead (a bank's lip: never his centre onto its slope)
       const ah = ctx.physics.groundHeight(nx + f.x * KING_R * 0.6, nz + f.z * KING_R * 0.6, at.y + MOVE.stepHeight + 0.05);
-      if (!Number.isFinite(ah.y) || at.y - ah.y > maxDrop + 0.02) return { dist, why: 'edge', y: at.y };
-      if (!this.footprintInside(nx, nz)) {
+      if (!Number.isFinite(ah.y) || at.y - ah.y > maxDrop + 0.02) return { dist, why: open ? this.dropKind(ctx, at, f) : 'edge', y: at.y };
+      if (this.campTarget && !this.footprintInside(nx, nz)) {
         // the courtyard's edge: where it is a bank / ledge (the ground just past the CROSSED face drops away) it is an
         // EDGE (he teeters at the lip), else a plain line on open ground. Probed outward across each face his footprint
         // crosses — never along an oblique heading, which can sample the floor still inside (K8a.2 S1)
@@ -1368,6 +2008,58 @@ export class BanditKing implements BossActor {
       dist += s;
     }
     return { dist, why: 'free', y: at.y };
+  }
+
+  /** OPEN CAMP: the edge ahead of `at` along `f` — a drop at least pursuit.teeterDrop deep is his teeter ('edge'); a
+   *  shallower one, water or a hazard just ends the run ('stop'). */
+  private dropKind(ctx: SimContext, at: Vec3, f: Vec3): 'edge' | 'stop' {
+    let low = at.y;
+    for (const d of [0.6, 1.0, 1.5, 2.0]) {
+      const x = at.x + f.x * (KING_R + d);
+      const z = at.z + f.z * (KING_R + d);
+      if (this.waterDepth(ctx, x, z, at.y) > KING_AI.waterStop && at.y - (this.waterSurface(ctx, x, z) ?? at.y) < K.pursuit.teeterDrop) return 'stop';
+      const g = ctx.physics.groundHeight(x, z, at.y + MOVE.stepHeight + 0.05).y;
+      low = Math.min(low, Number.isFinite(g) ? g : -Infinity);
+    }
+    return at.y - low >= K.pursuit.teeterDrop - 1e-6 ? 'edge' : 'stop';
+  }
+  /** Does the terrain just ahead of his leading edge rise at 45° or more (0.5 m in 0.5 m, within 1.5 m)? */
+  private steepAhead(ctx: SimContext, at: Vec3, f: Vec3): boolean {
+    const t = ctx.physics;
+    let prev = t.terrainHeight(at.x + f.x * KING_R, at.z + f.z * KING_R);
+    for (const d of [0.5, 1.0, 1.5]) {
+      const h = t.terrainHeight(at.x + f.x * (KING_R + d), at.z + f.z * (KING_R + d));
+      if (h - prev >= 0.5 - 1e-6) return true;
+      prev = h;
+    }
+    return false;
+  }
+  /** Is the rise at x / z a solid's top (a riser of a static solid, not the terrain)? */
+  private solidRise(ctx: SimContext, x: number, z: number, y: number): boolean {
+    const r = KING_R * 0.9;
+    const t = ctx.physics;
+    const ter = Math.max(t.terrainHeight(x, z), t.terrainHeight(x - r, z - r), t.terrainHeight(x + r, z - r), t.terrainHeight(x - r, z + r), t.terrainHeight(x + r, z + r));
+    return ter - y <= MOVE.stepHeight + 1e-3;
+  }
+  /** How tall the terrain face ahead of `at` along `f` stands (its top within 1.5 m of his leading edge, over its foot:
+   *  the lowest ground under or just behind him — a face he has begun to climb still counts whole). */
+  private terrainFace(ctx: SimContext, at: Vec3, f: Vec3): number {
+    const t = ctx.physics;
+    let top = -Infinity;
+    for (const d of [0.2, 0.6, 1.0, 1.5]) top = Math.max(top, t.terrainHeight(at.x + f.x * (KING_R + d), at.z + f.z * (KING_R + d)));
+    let foot = at.y;
+    for (const d of [0, 0.5, 1.0, 1.5]) foot = Math.min(foot, t.terrainHeight(at.x - f.x * d, at.z - f.z * d));
+    return top - foot;
+  }
+  /** Water depth over feet at `feetY` at x / z (0: none — a bridge deck above the water is dry). */
+  private waterDepth(ctx: SimContext, x: number, z: number, feetY: number): number {
+    const w = waterAtNear(ctx.physics, x, z);
+    if (!w) return 0;
+    const floor = Math.max(ctx.physics.groundHeight(x, z, feetY + MOVE.stepHeight + 0.05).y, w.surfaceY - w.depth);
+    return Math.max(0, w.surfaceY - floor);
+  }
+  private waterSurface(ctx: SimContext, x: number, z: number): number | null {
+    return waterAtNear(ctx.physics, x, z)?.surfaceY ?? null;
   }
 
   private footprintInside(x: number, z: number): boolean {
@@ -1431,7 +2123,7 @@ export class BanditKing implements BossActor {
       this.teeterCount++;
       return;
     }
-    if (this.chargeLeft <= 1e-6 || lim.why === 'line' || lim.why === 'edge') {
+    if (this.chargeLeft <= 1e-6 || lim.why === 'line' || lim.why === 'edge' || lim.why === 'stop') {
       this.vel = { x: 0, y: 0, z: 0 };
       if (this.enraged && !this.chargeSecond && this.lostAt === null) {
         // enraged: a second charge right away (it re-admits through the squad)
@@ -1439,6 +2131,7 @@ export class BanditKing implements BossActor {
         this.attack = null;
         this.echoes.release(this.squad);
         this.chainCharge = true;
+        this.chainSince = null;
         this.setState('approach', 0);
         this.decideIn = KING_AI.chargeChainPause;
         return;
@@ -1480,11 +2173,42 @@ export class BanditKing implements BossActor {
       this.setState('recover', K.flurry.recover);
       return;
     }
-    // the short re-tell before the next swing (the swing lands flurry.gap after the previous one began)
+    // the short re-tell before the next swing (the swing lands flurry.gap after the previous one began) — through the
+    // facing gate: off target, he PIVOTS first (a neutral beat at moveTurnRate, no warning) and the re-tell opens, its
+    // length unchanged, once he faces within tellAimDeg
+    const at = this.aimPoint(ctx);
+    // his wanted facing is the CURRENT target's before either transition (this step's turn runs after it: a stale one
+    // turned the re-tell's first frame off target, and a pivot's first step the wrong way)
+    if (at) this.wantYaw = yawToward(this.pos, at);
+    if (!at || this.tellAligned(at)) {
+      this.openRetell(ctx);
+      return;
+    }
+    this.echoes.release(this.squad);
+    this.setState('pivot', KING_AI.followUpAimWait);
+  }
+  private openRetell(ctx: SimContext): void {
     const len = K.flurry.gap - KING_AI.flurryActive;
-    this.setState('retell', len);
     this.stepInLeft = KING_AI.flurryStepIn;
-    ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, kind: 'slash', duration: len });
+    this.openTell(ctx, 'retell', 'slash', len);
+  }
+  /** A pivot between flurry swings: onto the target, then the re-tell (its landings re-admitted through the squad);
+   *  not aligned within tellAimWait → he re-decides: the flurry ends into its recovery. */
+  private runPivot(ctx: SimContext): void {
+    const at = this.aimPoint(ctx);
+    if (at) this.wantYaw = yawToward(this.pos, at);
+    if (at && this.tellAligned(at)) {
+      const q = (len: number) => Math.ceil((len - 1e-9) / ctx.dt) * ctx.dt;
+      const per = q(KING_AI.flurryActive) + q(K.flurry.gap - KING_AI.flurryActive);
+      const t0 = ctx.time + q(K.flurry.gap - KING_AI.flurryActive);
+      const times = Array.from({ length: K.flurry.swings - this.swingIdx }, (_, i) => t0 + i * per);
+      if (this.squad && this.echoes.canAll(this.squad, times)) {
+        this.echoes.reserve(this.squad, times);
+        this.openRetell(ctx);
+        return;
+      }
+    }
+    if (this.stateTime >= this.stateLen - 1e-9) this.setState('recover', K.flurry.recover);
   }
   private runRetell(ctx: SimContext): void {
     const at = this.aimPoint(ctx);
@@ -1519,7 +2243,7 @@ export class BanditKing implements BossActor {
     const d = distXZ(from, at);
     const stand = Math.max(KING_AI.flurryContact, K.flurry.range - KING_AI.flurryStandInset);
     if (d <= stand + 1e-6) return null;
-    const goal = this.clampInside(at);
+    const goal = this.campTarget ? this.clampInside(at) : at;
     const dg = distXZ(from, goal);
     if (dg <= 0.05) return null;
     const want = Math.min(budget, d - stand, dg);
@@ -1633,13 +2357,16 @@ export class BanditKing implements BossActor {
     if (targetLevel) {
       // onto the target's own surface (a perch, or down from one): a validated footprint at most 1.2 m from it — never
       // a landing the courtyard clamp pulled away from him (a target outside his arena: no ring that cannot reach)
-      if (d > KING_AI.leapRangeMax + 1.2 || this.outsideBy(at) > KING_R + 1.2) return null;
+      if (d > KING_AI.leapRangeMax + 1.2 || (this.campTarget && this.outsideBy(at) > KING_R + 1.2)) return null;
       for (const r of [0, 0.6, 1.2])
         for (let k = 0; k < (r === 0 ? 1 : 8); k++) {
           const a = (k / 8) * Math.PI * 2;
-          const c = this.clampInside({ x: at.x + Math.sin(a) * r, y: at.y, z: at.z + Math.cos(a) * r });
+          const q = { x: at.x + Math.sin(a) * r, y: at.y, z: at.z + Math.cos(a) * r };
+          const c = this.campTarget ? this.clampInside(q) : q;
           const spot = standable(ctx.physics, c.x, c.z, at.y, KING_R, KING_H);
-          if (!spot || !this.footprintInside(spot.x, spot.z) || Math.abs(spot.y - at.y) > MOVE.stepHeight) continue;
+          if (!spot || (this.campTarget && !this.footprintInside(spot.x, spot.z)) || Math.abs(spot.y - at.y) > MOVE.stepHeight) continue;
+          if (spot.y - from.y > KING_AI.leapMaxRise) continue;
+          if (this.tooDeep(ctx, spot)) continue;
           if (distXZ(spot, at) > 1.25 || distXZ(from, spot) > KING_AI.leapRangeMax) continue;
           if (this.arcClear(ctx, from, spot)) return spot;
         }
@@ -1650,13 +2377,19 @@ export class BanditKing implements BossActor {
     for (const frac of [1, 0.85, 0.7, 0.55]) {
       const s = dd * frac;
       if (s < 2) break;
-      const c = this.clampInside({ x: this.pos.x + dir.x * s, y: at.y, z: this.pos.z + dir.z * s });
+      const q = { x: this.pos.x + dir.x * s, y: at.y, z: this.pos.z + dir.z * s };
+      const c = this.campTarget ? this.clampInside(q) : q;
       // he lands on his own floor (never on a crate stack or the platform: he could not leap at a perched player)
       const spot = standable(ctx.physics, c.x, c.z, this.pos.y, KING_R, KING_H);
-      if (!spot || !this.footprintInside(spot.x, spot.z) || Math.abs(spot.y - this.pos.y) > MOVE.stepHeight) continue;
+      if (!spot || (this.campTarget && !this.footprintInside(spot.x, spot.z)) || Math.abs(spot.y - this.pos.y) > MOVE.stepHeight) continue;
+      if (this.tooDeep(ctx, spot)) continue;
       if (this.arcClear(ctx, this.pos, spot)) return spot;
     }
     return null;
+  }
+  /** A landing in water deeper than he wades (open camp): no leap lands there — none is chosen when no other exists. */
+  private tooDeep(ctx: SimContext, spot: Vec3): boolean {
+    return !KING_TEST.legacyCamp && this.waterDepth(ctx, spot.x, spot.z, spot.y) > K.pursuit.wadeDepth;
   }
   private arcPoint(a: Vec3, b: Vec3, f: number): Vec3 {
     const top = Math.max(a.y, b.y) + KING_AI.leapApex;
@@ -1747,8 +2480,9 @@ export class BanditKing implements BossActor {
   // ---------------------------------------------------------------- CLEAVER THROW
   private releaseCleaver(ctx: SimContext, at: Vec3 | null): void {
     // out of his reach above (a perch) or below (down a bank): the faster cleaver cadence
-    const perched = !!at && (Math.abs(at.y - this.pos.y) > KING_AI.perchDy || this.outsideBy(at) > KING_AI.outOfReach);
-    this.throwReadyAt = ctx.time + (perched ? KING_AI.perchThrowCooldown : K.cleaverThrow.cooldown);
+    const perched = !!at && (Math.abs(at.y - this.pos.y) > KING_AI.perchDy || (this.campTarget && this.outsideBy(at) > KING_AI.outOfReach));
+    // (OPEN CAMP ruling 4: at a player he cannot reach, his NORMAL cadence)
+    this.throwReadyAt = ctx.time + (perched && !this.unreachable ? KING_AI.perchThrowCooldown : K.cleaverThrow.cooldown);
     if (perched) {
       this.perchThrows++;
       this.perchLeapOwed = true;
@@ -2005,8 +2739,21 @@ export class BanditKing implements BossActor {
       return;
     }
     const rooted = this.state !== 'approach' && this.state !== 'hold' && this.state !== 'dormant' && this.state !== 'return';
-    const wx = rooted ? 0 : this.wish.x;
-    const wz = rooted ? 0 : this.wish.z;
+    // OPEN CAMP: wading (water at least wadeFrom deep under his feet) he walks at pursuit.wadeMul
+    const wade = !this.campTarget && this.waterDepth(ctx, this.pos.x, this.pos.z, this.pos.y) >= KING_AI.wadeFrom ? K.pursuit.wadeMul : 1;
+    // he PIVOTS before he goes: from (near) standing, his wish more than pivotDeg off his facing → he turns first
+    // (moveTurnRate) and only creeps until he faces within it — no sideways start
+    let pv = this.aimPivotYaw !== null && this.locomotion() ? 0 : 1; // pivoting onto an attack's target: he stands
+    const wl = Math.hypot(this.wish.x, this.wish.z);
+    if (pv > 0 && !rooted && this.locomotion() && wl > 1e-6 && Math.hypot(this.vel.x, this.vel.z) <= 0.5) {
+      const off = Math.abs(angleDiff(this.yaw, Math.atan2(this.wish.x, this.wish.z)));
+      if (off > (KING_AI.pivotDeg * Math.PI) / 180) {
+        pv = Math.min(1, 0.45 / wl);
+        this.creepPivot = true;
+      }
+    }
+    const wx = rooted ? 0 : this.wish.x * wade * pv;
+    const wz = rooted ? 0 : this.wish.z * wade * pv;
     const rate = 30 * dt;
     const dx = wx - this.vel.x;
     const dz = wz - this.vel.z;
@@ -2022,8 +2769,10 @@ export class BanditKing implements BossActor {
     if (this.alive() && (this.vel.x !== 0 || this.vel.z !== 0)) {
       const nx = this.pos.x + this.vel.x * dt;
       const nz = this.pos.z + this.vel.z * dt;
-      const inside = this.footprintInside(nx, nz) || !this.footprintInside(this.pos.x, this.pos.z);
-      if (!inside || !supportedAt(ctx.physics, this.pos, nx, nz, KING_R, KING_H, K.walkMaxDrop)) {
+      const inside = !this.campTarget || this.footprintInside(nx, nz) || !this.footprintInside(this.pos.x, this.pos.z);
+      // OPEN CAMP: never into water deeper than pursuit.wadeDepth; in shallower water he wades (pursuit.wadeMul)
+      const deep = !this.campTarget && this.waterDepth(ctx, nx, nz, this.pos.y) > K.pursuit.wadeDepth;
+      if (!inside || deep || !supportedAt(ctx.physics, this.pos, nx, nz, KING_R, KING_H, K.walkMaxDrop)) {
         this.vel.x = 0;
         this.vel.z = 0;
       }
@@ -2036,11 +2785,29 @@ export class BanditKing implements BossActor {
     this.steer.observeWalls(c.walls);
   }
 
+  /** The yaw he is pivoting onto this step (an attack's target, or his way from standing), else null. */
+  private pivotLook(): number | null {
+    if (this.state === 'pivot') return this.wantYaw;
+    if (!this.locomotion()) return null;
+    if (this.aimPivotYaw !== null) return this.aimPivotYaw;
+    return this.creepPivot ? Math.atan2(this.wish.x, this.wish.z) : null;
+  }
+  /** Walking or running between attacks (not the legacy camp): the states whose turning and pivot follow his travel. */
+  private locomotion(): boolean {
+    return !KING_TEST.legacyCamp && (this.state === 'approach' || this.state === 'hold' || this.state === 'return');
+  }
   private turn(dt: number): void {
     if (this.state === 'stun' || this.state === 'stagger' || this.state === 'swing' || this.state === 'leap' || this.state === 'charge' || this.state === 'dead') return;
+    const loco = this.locomotion();
+    const moving = loco && Math.hypot(this.vel.x, this.vel.z) > 0.5;
+    const aim = loco && this.aimPivotYaw !== null;
+    const pivot = aim || (loco && !moving && Math.hypot(this.wish.x, this.wish.z) > 0.5);
     const rate =
-      this.state === 'tell' ? (this.attack === 'charge' ? K.charge.turnRate : this.attack === 'flurry' ? KING_AI.flurryTurn : K.turnRate) : this.state === 'retell' ? KING_AI.flurryTurn : this.state === 'hold' ? 0 : K.turnRate;
-    const d = angleDiff(this.yaw, this.wantYaw);
+      this.state === 'tell' ? (this.attack === 'charge' ? K.charge.turnRate : this.attack === 'flurry' ? KING_AI.flurryTurn : K.turnRate) : this.state === 'retell' ? KING_AI.flurryTurn : moving || pivot || this.state === 'pivot' ? KING_AI.moveTurnRate : this.state === 'hold' ? (KING_TEST.legacyCamp ? 0 : K.turnRate) : K.turnRate;
+    // moving: his body follows his VELOCITY (a big man running at you faces where he goes; the turn onto the player
+    // comes when he stops or his tell starts)
+    const want = aim ? this.aimPivotYaw! : moving ? Math.atan2(this.vel.x, this.vel.z) : pivot ? Math.atan2(this.wish.x, this.wish.z) : this.wantYaw;
+    const d = angleDiff(this.yaw, want);
     this.yaw = wrapAngle(this.yaw + clamp(d, -rate * dt, rate * dt));
   }
 
@@ -2080,6 +2847,7 @@ export class BanditKing implements BossActor {
     }
     if (!this.grounded) return 'fall';
     const sp = Math.hypot(this.vel.x, this.vel.z);
+    if (sp > KING_AI.runAnimAbove && !KING_TEST.legacyCamp) return 'run';
     if (sp > 0.3) return 'walk';
     return 'idle';
   }
@@ -2134,6 +2902,9 @@ export class BanditKing implements BossActor {
       aim: null,
       targetId: this.engaged ? this.targetId : null,
       ...(tell && kind ? { telegraph: kind, telegraphCommitted: true } : {}),
+      // PIVOT (turn in place: onto an attack's target before its tell, or onto his way before he goes): the turn's
+      // direction and where his head and shoulders already look
+      ...(this.pivotLook() !== null ? { turnDir: angleDiff(this.yaw, this.pivotLook()!) >= 0 ? (-1 as const) : (1 as const) /* yaw grows to his left (rightFromYaw) */, lookYaw: this.pivotLook()! } : {}),
       ...(phase ? { attackPhase: phase } : {}),
     };
   }
