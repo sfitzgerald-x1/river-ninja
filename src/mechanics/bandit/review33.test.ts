@@ -11,7 +11,7 @@ import { ascentCampLevel } from './ascent';
 import { fight } from './bots';
 import { bossHoldsSquad } from './common';
 import { isKing, KING_AI, KING_TEST, type BanditKing, type KingAttack } from './king';
-import { at, setup } from './kingkit';
+import { at, flatLevel, setup } from './kingkit';
 
 vi.setConfig({ testTimeout: 120_000 });
 afterEach(() => void (KING_TEST.legacyCamp = false));
@@ -203,6 +203,7 @@ describe('the King closes like a big man chasing you', () => {
   it('no tell opens off target: at every tell\'s first tick he faces the player within tellAimDeg (decent fights, seeds 1–3); the pivot before it is published (turnDir / lookYaw)', () => {
     let worst = 0;
     let tells = 0;
+    let retells = 0;
     let pivotTicks = 0;
     let pivotPublished = 0;
     for (const seed of [1, 2, 3]) {
@@ -219,21 +220,19 @@ describe('the King closes like a big man chasing you', () => {
             pivotTicks++;
             if (v.turnDir === 1 || v.turnDir === -1) pivotPublished++;
           }
-          if (st === 'tell' && last !== 'tell') {
+          if ((st === 'tell' || st === 'retell') && last !== st) {
             tells++;
-            const want = Math.atan2(w.player.pos.x - k.pos.x, w.player.pos.z - k.pos.z);
-            let e = Math.abs(want - k.yaw) % (2 * Math.PI);
-            if (e > Math.PI) e = 2 * Math.PI - e;
-            worst = Math.max(worst, (e * 180) / Math.PI);
+            if (st === 'retell') retells++;
+            worst = Math.max(worst, k.tellAimErrDeg());
           }
           last = st;
         },
       });
     }
-    console.log(`[review33] tells opened: ${tells}, worst facing error at a tell's first tick ${worst.toFixed(1)}°; pivot ticks ${pivotTicks} (${pivotPublished} with turnDir)`);
+    console.log(`[review33] tells opened: ${tells} (${retells} flurry follow-ups), worst facing error to the gate's target at a tell's first tick ${worst.toFixed(1)}°; pivot ticks ${pivotTicks} (${pivotPublished} with turnDir)`);
     expect(tells).toBeGreaterThan(20);
-    // (the player may move a step between his decision and the tick read here: a few degrees of slack)
-    expect(worst).toBeLessThanOrEqual(KING_AI.tellAimDeg + 6);
+    expect(retells).toBeGreaterThan(5);
+    expect(worst).toBeLessThanOrEqual(KING_AI.tellAimDeg + 1e-6);
     expect(pivotPublished).toBe(pivotTicks);
   });
 
@@ -257,6 +256,60 @@ describe('the King closes like a big man chasing you', () => {
     console.log(`[review33] holdsAllies: ${held} of ${ticks} ticks held, ${differ} differing from bossHoldsSquad`);
     expect(held).toBeGreaterThan(60);
     expect(differ).toBe(0);
+  });
+
+  it('ONE GATE: in king.ts no tell state starts and no enemyTelegraph is emitted anywhere but openTell', async () => {
+    const fs = (await import('node:' + 'fs/promises')) as { readFile(p: URL, e: string): Promise<string> };
+    const src = await fs.readFile(new URL('./king.ts', import.meta.url), 'utf8');
+    const body = (name: string) => {
+      const i = src.indexOf(`  private ${name}(`);
+      const j = src.indexOf('\n  }\n', i);
+      return [i, j];
+    };
+    const [a, b] = body('openTell');
+    expect(a).toBeGreaterThan(0);
+    const outside = (re: RegExp) => [...src.matchAll(re)].filter((m) => m.index! < a || m.index! > b).length;
+    expect(outside(/emit\('enemyTelegraph'/g)).toBe(0);
+    expect(outside(/setState\('(tell|retell)'/g)).toBe(0);
+    expect(outside(/setState\(state, len\)/g)).toBe(0);
+  });
+
+  it('a DEFERRED second charge stays pending: enraged, the player crossing at 12 m/s as the first charge ends — the second charge opens aligned, with its full tell', () => {
+    const w = setup([{ id: 900, kind: 'shogun', boss: 'banditKing', pos: at(0, 0, 10), yaw: Math.PI, groupId: 9 }], at(0, 0, 0), flatLevel(), 0, { henchmen: false });
+    const k = w.king();
+    w.run(0.1);
+    k.notice(w.ctx(), w.player.pos, 'hit');
+    // enraged (below BANDIT_KING.enrageBelow of his health: set directly, as the hit that would take him there does)
+    (k as unknown as { health: { hp: number } }).health.hp = BANDIT_KING.hp * BANDIT_KING.enrageBelow - 5;
+    (k as unknown as { enraged: boolean }).enraged = true;
+    w.run(0.05);
+    expect(k.debugStartAttack('charge', w.ctx())).toBe(true);
+    const tells: { ticks: number; err: number }[] = [];
+    let cur: { ticks: number; err: number } | null = null;
+    let charges = 0;
+    let pivotTicks = 0;
+    let last = '';
+    w.run(5, undefined, () => {
+      w.player.health.hp = w.player.health.max;
+      const st = k.currentState();
+      // once his first charge is under way the player sprints across his line at 12 m/s
+      if (charges >= 1) w.player.pos.x += 12 * FIXED_DT;
+      if (st === 'charge' && last !== 'charge') charges++;
+      if (charges === 1 && st === 'approach' && k.view().lookYaw !== undefined) pivotTicks++;
+      if (st === 'tell' && last !== 'tell' && charges >= 1) {
+        cur = { ticks: 0, err: k.tellAimErrDeg() };
+        tells.push(cur);
+      }
+      if (st === 'tell' && cur) cur.ticks++;
+      last = st;
+    });
+    console.log(`[review33] enraged pair with the player crossing at 12 m/s: ${charges} charges, ${pivotTicks} ticks pivoting onto him before the second; tells ${tells.map((t) => `${t.ticks} ticks at ${t.err.toFixed(1)}°`).join(', ')}`);
+    expect(charges).toBeGreaterThanOrEqual(2);
+    expect(pivotTicks).toBeGreaterThan(0); // the gate deferred it: he pivoted, and it stayed pending
+    expect(tells.length).toBeGreaterThanOrEqual(1);
+    const second = tells[0];
+    expect(second.err).toBeLessThanOrEqual(KING_AI.tellAimDeg + 1e-6);
+    expect(second.ticks).toBe(Math.ceil(BANDIT_KING.charge.telegraph * BANDIT_KING.enrageTellMul / FIXED_DT - 1e-9));
   });
 
   it('in a seeded decent fight no sideways stretch (velocity > 60° off his facing) lasts more than 1 s outside his attacks', () => {
