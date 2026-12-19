@@ -32,6 +32,7 @@ class ActorInk {
   private toes?: ToeInk;
   private pelt?: Pelt;
   hearth?: T.Vector4;
+  private omen?: T.Vector3;
   private wash;
   hitAt = -Infinity;
   private ribbons?: ReturnType<typeof unravel>;
@@ -166,6 +167,13 @@ class ActorInk {
       kind === 'shogun',
       !!this.rig.guard,
     );
+    if (variant === 'shogun' && armoured) {
+      const omen = { value: (this.omen = new T.Vector3()) };
+      for (const m of [this.coats[0], this.coats[1], this.scarf.mesh.material]) {
+        m.defines.TEMPLE = 1;
+        m.uniforms.omen = omen;
+      }
+    }
     this.traces = new Traces(brush, red);
     this.root.add(this.traces.mesh);
     if (kind !== 'shogun') {
@@ -272,6 +280,13 @@ class ActorInk {
             ? 1 - smoothstep(0.54, 1, v.animProgress)
             : smoothstep(0.08, 0.83, Math.max(v.charge, v.animProgress))
           : 0;
+    // Actor-local clock, mask heat and streaming red ink. Rush is the
+    // existing King tell; no inferred HP threshold or new gameplay state.
+    if (this.omen) {
+      const alive = v.anim !== 'dead';
+      const rage = v.telegraph === 'rush' || v.anim === 'rush';
+      this.omen.set(time, alive ? 0.8 + 0.2 * this.rig.guard!.breath : 0, alive && rage ? 1 : 0);
+    }
     this.wash.tension.value = this.variant === 'archer' && drawingBow(v) ? smoothstep(0.65, 0.83, v.animProgress) : 0;
     this.neck
       .set(0, 0, this.kind === 'shogun' && (!this.variant || this.variant === 'shogun') ? -0.52 : -0.24)
@@ -456,10 +471,11 @@ export class InkCharacterRenderer implements CharacterRenderer {
       const v = views[i];
       let actor = this.actors.get(v.id);
       const variant = v.kind === 'shogun' ? v.boss : v.kind === 'ninja' ? (v.ninjaClass ?? 'blade') : undefined;
-      const armoured = variant === 'heavy' && v.guard !== undefined;
+      const temple = variant === 'shogun' && v.height > 2;
+      const armoured = temple || (variant === 'heavy' && v.guard !== undefined);
       if (!actor || actor.kind !== v.kind || actor.variant !== variant || actor.armoured !== armoured) {
         actor?.dispose();
-        const key = armoured ? 'armouredHeavy' : (variant ?? v.kind);
+        const key = temple ? 'templeMaster' : armoured ? 'armouredHeavy' : (variant ?? v.kind);
         const shape = this.shapes.get(key) ?? model(v.kind, variant, armoured);
         this.shapes.set(key, shape);
         actor = new ActorInk(v.kind, variant, this.library, shape, this.brush, this.scene, armoured);
