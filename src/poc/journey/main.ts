@@ -24,6 +24,7 @@ import { InkCharacterRenderer } from '../../render/characters';
 import { InkPost } from '../../render/ink';
 import { InkWorldRenderer } from '../../render/world';
 import { composeLeg2, composeLeg3, composeLeg4 } from '../../world/journey';
+import { chainArc, chainAt, chainOf } from '../../world/shrines';
 
 const params = new URLSearchParams(location.search);
 const seed = Number(params.get('seed') ?? 1) || 1;
@@ -70,6 +71,19 @@ const VIEWS: Record<string, { name: string; from: [number, number, number]; at: 
   'far-deck': { name: 'leg 3: the far deck, its shrine and the slot\'s exit, from the terrace', from: [30, 57.5, 487], at: [14, 51.5, 473] },
 };
 const viewKeys = Object.keys(VIEWS);
+// each forest ambush seen from the player's height on the road 7 m before its trigger, looking at its hides
+// (`view=ambush-F1` …; with `&spring=F1` the same frame as it springs)
+{
+  const ch = chainOf(C.structures.checks.road);
+  for (const q of C.structures.squads.filter((m) => m.members[0]?.ambush)) {
+    const at = q.members[0].ambush!.at;
+    const back = chainAt(ch, Math.max(0, chainArc(ch, at.x, at.z).s - 7));
+    const hx = q.members.reduce((a, m) => a + m.pos.x, 0) / q.members.length;
+    const hz = q.members.reduce((a, m) => a + m.pos.z, 0) / q.members.length;
+    const gy = new Sim(level).physics.groundHeight(back.x, back.z).y;
+    VIEWS[`ambush-${q.key}`] = { name: `leg 4: the assassin forest — ambush ${q.key} (from the road, player height)`, from: [back.x, gy + 1.8, back.z], at: [(at.x + hx) / 2, gy + 1.2, (at.z + hz) / 2] };
+  }
+}
 let view = params.get('view') && VIEWS[params.get('view')!] ? params.get('view')! : leg === 4 ? 'snow-road' : leg === 3 ? 'gates' : 'hamlet-eye';
 
 const sim = new Sim(level);

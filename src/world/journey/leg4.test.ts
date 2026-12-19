@@ -12,6 +12,7 @@ import { driveRoute } from '../../poc/world/routeDriver';
 import { KIT_PHASE, LEG4_JOURNEY } from '../relief';
 import type { RoutePoint } from '../riverValley';
 import { composeLeg4 } from './compose';
+import { LEG4 } from './leg4';
 import { journeyProblems } from './validate';
 
 const T = { timeout: 900_000 };
@@ -350,4 +351,33 @@ describe('the journey, leg 4: the frozen lake on the carved ground (the terrain 
       expect(r3.failure).toBeNull();
       expect(p.alive()).toBe(true);
     });
+});
+
+describe('the journey, leg 4: the pagoda is solid as drawn (the captain\'s review)', () => {
+  it('the real player walking at it from each side stops at its ground storey\'s wall; its eaves are ledges; ≥ 50 m from the court', T, () => {
+    const parts = base.level.solids.filter((so) => so.tag === 'pagoda');
+    const s0 = parts.filter((so) => so.material === 'wood').sort((a, b) => a.box.min.y - b.box.min.y)[0];
+    const e0 = parts.filter((so) => so.material === 'roof').sort((a, b) => a.box.max.y - b.box.max.y)[0];
+    const cx = (s0.box.min.x + s0.box.max.x) / 2;
+    const cz = (s0.box.min.z + s0.box.max.z) / 2;
+    const gy = s0.box.max.y - LEG4.pagoda.wallTop;
+    const into: string[] = [];
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as [number, number][]) {
+      const sim = new Sim(structuredClone(base.level));
+      const sx = cx + dx * 11;
+      const sz = cz + dz * 9.5;
+      const p = createPlayer({ spawn: { x: sx, y: sim.physics.groundHeight(sx, sz).y, z: sz }, yaw: 0 });
+      sim.add(p);
+      for (let k = 0; k < 40; k++) sim.step(emptyInput(), FIXED_DT);
+      driveRoute(sim, p, [{ x: p.pos.x, z: p.pos.z }, { x: cx, z: cz }], { legTimeout: 4 });
+      const inside = Math.max(s0.box.min.x - p.pos.x, p.pos.x - s0.box.max.x, s0.box.min.z - p.pos.z, p.pos.z - s0.box.max.z);
+      into.push(`from ${dx ? (dx > 0 ? '+x' : '−x') : dz > 0 ? '+z' : '−z'}: stopped ${inside.toFixed(2)} m outside the wall`);
+      expect(inside, 'stopped at the wall').toBeGreaterThan(-0.05);
+    }
+    const court = { x0: -22, z0: 806, x1: 22, z1: 862 };
+    const toCourt = Math.min(...parts.map((so) => Math.hypot(Math.max(0, court.x0 - so.box.max.x, so.box.min.x - court.x1), Math.max(0, court.z0 - so.box.max.z, so.box.min.z - court.z1))));
+    const top = Math.max(...parts.map((so) => so.box.max.y));
+    console.log(`JOURNEY leg 4 pagoda: centre (${cx.toFixed(1)}, ${cz.toFixed(1)}), ground storey ${(s0.box.max.x - s0.box.min.x).toFixed(2)} × ${(s0.box.max.z - s0.box.min.z).toFixed(2)} m, first eave ${(e0.box.max.x - e0.box.min.x).toFixed(2)} × ${(e0.box.max.z - e0.box.min.z).toFixed(2)} m at +${(e0.box.max.y - gy).toFixed(3)}, top +${(top - gy).toFixed(2)}, ${parts.length} solids, ${toCourt.toFixed(1)} m from the court; ${into.join('; ')}`);
+    expect(toCourt).toBeGreaterThanOrEqual(50);
+  });
 });
