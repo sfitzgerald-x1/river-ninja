@@ -8,7 +8,7 @@
 //  4. echo spots where the player looks: within ±100° of the line from the player to his reappear point (the Lead's R4;
 //     the camera yaw only breaks ties), and the three cuts are ≥ 18 ticks apart.
 import { describe, expect, it } from 'vitest';
-import type { InputState, Solid } from '../../../core/contract';
+import type { InputState } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
 import { emptyInput } from '../../../core/input';
 import { box3, distXZ } from '../../../core/math';
@@ -140,24 +140,22 @@ describe('the review of the echoes', () => {
     return w;
   }
 
-  it('3a. a vanish cancelled at a blocked portal removes BOTH echoes at once: no echo swipe after the cancel', () => {
+  it('3a. a vanish cancelled to limbo (the blocked-portal path) removes BOTH echoes at once: no echo swipe after the cancel', () => {
+    // (his reappear point is now chosen late — a solid at the point he vanished toward no longer cancels; the cancel
+    // path itself is limbo, entered here directly: string.test pins the same with three echoes)
     const w = cracked();
     priv(w).cooldown = 0;
     expect(priv(w).debugStartAttack('step', w.ctx())).toBe(true);
-    w.step();
-    const P = priv(w).portal!;
-    expect(echoes(w).length + 0).toBeGreaterThanOrEqual(0);
     until(w, () => echoes(w).length === 2, 1);
     expect(echoes(w).length).toBe(2);
-    const block: Solid = solid(box3(P.x - 0.6, P.y, P.z - 0.6, P.x + 0.6, P.y + 3, P.z + 0.6), 'stone', 'block');
-    w.sim.physics.setDynamicSolids([block]);
+    const two = echoes(w);
+    (w.master as unknown as { enterLimbo(c: unknown): void }).enterLimbo(w.ctx());
     const t0 = w.sim.time;
+    const alive = two.filter((e) => e.alive()).length;
     w.run(2);
-    const cancel = w.events('teleportCancelled').find((e) => e.time >= t0);
-    const tCancel = cancel ? cancel.time : Infinity;
-    const after = w.events('swipe').filter((e) => e.time > tCancel + 1e-9 && e.p.ownerId !== MASTER_ID);
-    console.log(`[finalfix] blocked portal: cancelled ${cancel ? (tCancel - t0).toFixed(2) + ' s' : 'no'} (state ${priv(w).state}); echo swipes after it ${after.length}`);
-    expect(cancel ?? w.master.debug().state === 'limbo').toBeTruthy();
+    const after = w.events('swipe').filter((e) => e.time > t0 - 1e-9 && e.p.ownerId !== MASTER_ID);
+    console.log(`[finalfix] cancelled to limbo: echoes alive on that tick ${alive}; echo swipes after it ${after.length}`);
+    expect(alive).toBe(0);
     expect(after.length).toBe(0);
   });
 

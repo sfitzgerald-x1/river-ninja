@@ -162,8 +162,21 @@ export const MASTER_AI = {
   // STAGE 2, CRACKED (the bench's V14, the Mechanics Lead's pick): hits outside an OPENING (a recovery, a stagger / stun /
   // broken cast, an exposed window, the kneel) deal `outsideOpening` × (the armour is cracked, not gone); his tempo commits
   // the chain from as far as its first cut reaches (DASH_CHAIN_MAX) with a gap floor of `gapFloor` s after a recovery;
-  // his shadow step every `stepEveryNth` combos, every one a vanish with two phantom echoes (echo.ts).
-  stage2: { outsideOpening: 0.5, gapFloor: 0.1, stepEveryNth: 2 },
+  // his shadow step every `stepEveryNth` combos — every `stepEveryNthLow` once his stage-2 pool is at or below `lowBelow`
+  // of its max — every one a vanish with `echoes` phantom echoes (`echoesLow` below `lowBelow`; echo.ts). His reappear
+  // point is chosen LATE (when his portal opens) and his own cut goes active `hisCutAfter` s after the last echo's: the
+  // motor's roll-to-roll interval + 0.1 s, so a player who rolled the last echo can roll his cut too (the Lead's rule:
+  // a string is a read only if every cut in it can be answered by a player who answered the one before).
+  stage2: {
+    outsideOpening: 0.5,
+    gapFloor: 0.1,
+    stepEveryNth: 2,
+    stepEveryNthLow: 1,
+    lowBelow: 0.5,
+    echoes: 2,
+    echoesLow: 3,
+    hisCutAfter: MOVE.dodgeCooldown + 0.1,
+  },
   // STAGE 2's RAGE (the Bandit King's, P1): every tell keeps its full length; the commit tempo shortens (tempoMax, his
   // gap to its floor); light hits build no counter; a rush is followed by a second (its own full tell) after
   // `secondRushPause`; a poise break staggers him `breakStagger` s, then the rage goes on.
@@ -501,6 +514,8 @@ export class ShogunMaster implements BossActor {
   refusedStarts = 0;
   /** a vanish's echoes still wait on his own strike (any other way out of the step removes them) */
   private echoesPending = false;
+  /** (the string) his reappear point is chosen when his portal opens — after the echoes' cuts — not when he vanishes */
+  private lateAim = false;
   /** (test hook) false: his stage-2 shadow step is a plain step (no echoes) — the tests that measure the step itself */
   echoesOn = true;
   /** what his last delivery to the player did, and when (stage 2's earned window reads it) */
@@ -881,6 +896,15 @@ export class ShogunMaster implements BossActor {
   }
   /** (review of bc60809) the post-roar lockout: for MASTER_AI.stages.firstAttack s after the armour break's roar nothing of
    *  his starts — an attack, his counter, a step, a cast, a dash, a reactive sidestep — whatever would trigger it */
+  /** (the string) his stage-2 pool at or below MASTER_AI.stage2.lowBelow of its max: more echoes, a step every combo */
+  private stage2Low(): boolean {
+    return this.stage === 2 && this.health.hp <= MASTER_AI.stage2.lowBelow * this.health.max + 1e-9;
+  }
+  /** His shadow step comes after every Nth combo: stage 1 M.step.everyNthCombo; stage 2 stepEveryNth, stepEveryNthLow below half */
+  private stepEveryNow(): number {
+    if (this.stage !== 2) return M.step.everyNthCombo;
+    return this.stage2Low() ? MASTER_AI.stage2.stepEveryNthLow : MASTER_AI.stage2.stepEveryNth;
+  }
   private startsLocked(): boolean {
     return this.clock < this.noStartUntil - 1e-9;
   }
@@ -1508,7 +1532,7 @@ export class ShogunMaster implements BossActor {
           }
         } else if (t >= this.cutAt + 0.12) {
           this.combos++;
-          if (this.phase === 3 && this.combos % (this.stage === 2 ? MASTER_AI.stage2.stepEveryNth : M.step.everyNthCombo) === 0) this.stepDue = true;
+          if (this.phase === 3 && this.combos % this.stepEveryNow() === 0) this.stepDue = true;
           this.hopDue = !this.bladeLanded; // (B) a WHIFFED chain: a reposition hop after its full recover
           this.startRecover(M.chain.recover);
         }
@@ -3161,6 +3185,7 @@ export class ShogunMaster implements BossActor {
     this.stepTargetY = target.y;
     this.vanishFrom = { ...this.pos };
     this.vanishHold = 0;
+    this.lateAim = false; // (a plain step keeps the point it vanished toward; only a string re-chooses it)
     // P3 (stage 2) every shadow step is the Ronin's VANISH WITH PHANTOMS — never while his fire is out, never at a
     // Berserk player (his own answer to the rage wins), never without two valid spots (then a plain step)
     if (this.stage === 2 && !this.lost && this.echoesOn) {
@@ -3210,16 +3235,21 @@ export class ShogunMaster implements BossActor {
       if (at) valid.push({ d, at, k });
     });
     const offCam = (d: number) => Math.abs(wrapAngle(th0 + (d * Math.PI) / 180 - cam));
-    let best: { a: (typeof valid)[number]; b: (typeof valid)[number]; line: number; cam: number; idx: number } | null = null;
-    for (let x = 0; x < valid.length; x++)
-      for (let y = x + 1; y < valid.length; y++) {
-        const a = valid[x];
-        const b = valid[y];
-        if (Math.abs(a.d - b.d) < 45) continue;
-        const c = { a, b, line: Math.abs(a.d) + Math.abs(b.d), cam: offCam(a.d) + offCam(b.d), idx: a.k * 100 + b.k };
+    // (the string) `echoes` of them — `echoesLow` once his stage-2 pool is low — every pair ≥ 45° apart; all such sets
+    // ranked as one: the sum of their angles off the line, then off the camera, then the candidate order
+    const n = this.stage2Low() ? MASTER_AI.stage2.echoesLow : MASTER_AI.stage2.echoes;
+    type Spot = (typeof valid)[number];
+    let best: { set: Spot[]; line: number; cam: number; idx: number } | null = null;
+    const choose = (from: number, set: Spot[]): void => {
+      if (set.length === n) {
+        const c = { set, line: set.reduce((a, v) => a + Math.abs(v.d), 0), cam: set.reduce((a, v) => a + offCam(v.d), 0), idx: set.reduce((a, v) => a * 100 + v.k, 0) };
         if (!best || c.line < best.line - 1e-9 || (Math.abs(c.line - best.line) <= 1e-9 && (c.cam < best.cam - 1e-9 || (Math.abs(c.cam - best.cam) <= 1e-9 && c.idx < best.idx)))) best = c;
+        return;
       }
-    const spots = best ? [best.a.at, best.b.at] : null;
+      for (let x = from; x < valid.length; x++) if (set.every((v) => Math.abs(v.d - valid[x].d) >= 45)) choose(x + 1, [...set, valid[x]]);
+    };
+    choose(0, []);
+    const spots = best ? (best as { set: Spot[] }).set.map((v) => v.at) : null;
     if (!spots) return;
     spots.forEach((at, k) => {
       const e = new MasterEcho(9_000_000 + this.id * 1000 + (this.echoSeq++ % 1000), this, at, target, k * ECHO.stagger, pl.id);
@@ -3227,9 +3257,12 @@ export class ShogunMaster implements BossActor {
       ctx.spawnActor(e);
     });
     this.echoesPending = true;
-    // his own cut: ECHO.stagger after the second echo's (stagger + appear + tell), after his full vanish and full tell
-    // (+ a tick: a spawned echo joins on the next step)
-    this.vanishHold = Math.max(0, 2 * ECHO.stagger + ECHO.appear + ECHO.tell + FIXED_DT - MASTER_AI.stepVanish - M.step.tell);
+    // the last echo's cut goes active (k − 1) staggers + appear + tell after the vanish starts (+ a tick: a spawned echo
+    // joins on the next step); his portal opens — and his reappear point is chosen — so that his own cut, after his full
+    // M.step.tell, goes active `hisCutAfter` s after it
+    const lastEcho = (spots.length - 1) * ECHO.stagger + ECHO.appear + ECHO.tell + FIXED_DT;
+    this.vanishHold = Math.max(0, lastEcho + Math.max(0, MASTER_AI.stage2.hisCutAfter - M.step.tell) - MASTER_AI.stepVanish);
+    this.lateAim = true;
   }
   /** P3: an echo's cut lands — HIS damage gate (the squad spacing), half his cut, the echo the attacker. */
   echoCut(ctx: SimContext, e: MasterEcho): void {
@@ -3251,6 +3284,18 @@ export class ShogunMaster implements BossActor {
     this.echoesPending = false;
   }
   private openPortal(ctx: SimContext): void {
+    if (this.lateAim) {
+      // (the string) his reappear point is chosen NOW, against where the player is after the echoes' cuts
+      this.lateAim = false;
+      const pl = this.seenPlayer(ctx);
+      if (pl) {
+        const np = findPortal(ctx, this.blinker(), pl.pos, true, { radii: MASTER_AI.stepRadii, bands: MASTER_AI.stepBands }, this.stepRejects, this.destBody(ctx));
+        if (np) {
+          this.portal = np;
+          this.stepTargetY = pl.pos.y;
+        }
+      }
+    }
     const portal = this.portal!;
     if (!blinkSpotOk(ctx, this.blinker(this.vanishFrom ?? this.pos), portal, this.bodyOf(ctx) ?? undefined)) {
       this.enterLimbo(ctx);
@@ -3777,6 +3822,7 @@ export class ShogunMaster implements BossActor {
   debugStartAttack(kind: MasterAttack, ctx: SimContext): boolean {
     const p = this.seenPlayer(ctx);
     if (!p || !this.alive()) return false;
+    if (this.startsLocked()) return false; // (review of 3b76db4) refused in the post-roar second: never a false 'started'
     this.lastKnown = { ...p.pos };
     this.engage(ctx);
     this.cancelAttack(ctx);

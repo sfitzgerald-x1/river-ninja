@@ -434,6 +434,7 @@ describe('the shared blink rules (inherited from the Ronin): no body while stepp
     m.debugSetPhase(w.ctx(), 3);
     until(w, () => m.debug().state === 'idle', 4);
     pastPostRoar(w);
+    (m as unknown as { echoesOn: boolean }).echoesOn = false; // (his PLAIN step's blink rules; a string re-chooses its point late: string.test)
     const from = { ...m.pos };
     expect(m.debugStartAttack('step', w.ctx())).toBe(true);
     const portal = m.debug().portal!;

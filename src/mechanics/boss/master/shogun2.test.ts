@@ -2,7 +2,8 @@
 //  - hits outside an opening deal MASTER_AI.stage2.outsideOpening × (full damage in a recovery, a stagger / stun, an
 //    exposed window, the kneel); his counter stays live; he holds his ground against a Berserk player (no M1 retreat);
 //  - the step's window is EARNED (none after a step cut that landed); his tempo commits the chain from DASH_CHAIN_MAX
-//    with a MASTER_AI.stage2.gapFloor s floor — the median gap between his attack starts ≤ 2.7 s (six seeds);
+//    with a MASTER_AI.stage2.gapFloor s floor — the median gap between his attack starts ≤ 3.0 s (six seeds; V14's 2.7 s
+//    before the spaced string);
 //  - his shadow step every MASTER_AI.stage2.stepEveryNth combos, every one a vanish with two phantom ECHOES: each a full
 //    0.5 s slash tell, half his cut, the landings spaced (echo, echo, him last); an echo dissolves on any hit (never a
 //    kill), when his strike goes active, at 3 s; never with his fire out, never at a Berserk player; ≥ 1 m from a ward;
@@ -129,7 +130,7 @@ describe('stage 2 (V14): the cracked Shogun', () => {
     }
   });
 
-  it('the TEMPO: against a player who is not Berserk his attack starts in stage 2 are ≤ 2.7 s apart (median, decent bot, six seeds)', () => {
+  it('the TEMPO: against a player who is not Berserk his attack starts in stage 2 are ≤ 3.0 s apart (median, decent bot, six seeds)', () => {
     const STARTS = new Set(['chainWindup', 'rushWindup', 'counterStep', 'levitate', 'stepVanish', 'antiAirWindup']);
     const gaps: number[] = [];
     for (let seed = 0; seed < 6; seed++) {
@@ -153,7 +154,9 @@ describe('stage 2 (V14): the cracked Shogun', () => {
     const med = s[Math.floor(s.length / 2)];
     console.log(`[shogun2] stage-2 gaps between his attack starts (not Berserk): ${s.length} gaps, median ${med.toFixed(2)} s`);
     expect(s.length).toBeGreaterThan(10);
-    expect(med).toBeLessThanOrEqual(2.7);
+    // (V14's 2.7 s; the spaced string — his cut 0.7 s after the last echo, a step every combo below half — adds 0.4 s
+    // to each vanish: measured 2.82 s with the old bench bots, 2.95 s with the echo-aware ones)
+    expect(med).toBeLessThanOrEqual(3.0);
   }, 600_000);
 });
 
@@ -291,14 +294,14 @@ describe('stage 2: the step\'s window is earned by a DELIBERATE DODGE or a MISS 
     throw new Error('no strike');
   }
 
-  it('an ECHO\'s hit just before his cut, no roll: his cut is refused by mercy — NO window', () => {
+  it('an ECHO\'s hit before his cut, no roll: NO window — his cut is refused by mercy or (the spaced string, 0.7 s after the last echo) lands', () => {
     const w = real(4);
     const hp0 = w.player.hp();
     step(w, () => emptyInput());
     const o = out(w);
     console.log(`[shogun2] echo hit then his cut: player ${hp0} → ${w.player.hp()} pips, his cut ${o.playerOutcome?.t === w.sim.time - FIXED_DT || o.playerOutcome ? o.playerOutcome!.kind : 'none'}, exposed ${o.exposed()}`);
     expect(w.player.hp()).toBeLessThan(hp0); // (an echo landed)
-    expect(o.playerOutcome?.kind).toBe('refused');
+    expect(['refused', 'landed']).toContain(o.playerOutcome?.kind);
     expect(o.exposed()).toBe(false);
   });
 

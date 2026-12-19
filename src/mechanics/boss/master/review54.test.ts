@@ -77,7 +77,7 @@ describe("the review of 54ddfd62", () => {
             b.swingsSinceStep = 99;
             b.onPlayerSwing(w.ctx(), w.player, { comboIndex: 0, air: false });
           } else if (path === 'bolt') b.onPlayerBolt(w.ctx(), at(0, 1, 1), { x: 0, y: 0, z: 20 });
-          else if (path !== 'idle') b.debugStartAttack(path, w.ctx());
+          else if (path !== 'idle') expect(b.debugStartAttack(path, w.ctx()), path).toBe(false); // (refused: it reports so)
         }
         w.step(emptyInput());
         if (LOCKED_STARTS.has(b.state)) entered.add(b.state);
