@@ -289,3 +289,18 @@ describe("the journey, leg 4: nothing of ours under a face's top within the Phas
     for (const q of near) expect(faceTop - q.box.max.y, `${q.tag} #${q.id}`).toBeGreaterThanOrEqual(7.5);
   });
 });
+
+describe('the journey, leg 4: held spawns (the skeleton head: nothing spawned beyond the closed court)', () => {
+  it('with every leg-4 enemy held back, journeyProblems(…, { held: true }) passes; a leg with SOME enemies but no tower archer still fails', T, () => {
+    const lv = structuredClone(base.level);
+    const all4 = lv.spawns.enemies.filter((e) => e.leg === 4);
+    lv.spawns.enemies = lv.spawns.enemies.filter((e) => e.leg !== 4);
+    const held = journeyProblems(lv, base.structures, base.ctx, { held: true }).filter((q) => !PENDING.test(q) && !LAKE_PENDING.test(q));
+    console.log(`JOURNEY leg 4 held: ${all4.length} enemies held back, ${held.length} problems${held.length ? '\n  ' + held.join('\n  ') : ''}`);
+    expect(held).toEqual([]);
+    const lv2 = structuredClone(base.level);
+    const tower = base.structures.checks.roofLines.find((r) => r.archerOn)!;
+    lv2.spawns.enemies = lv2.spawns.enemies.filter((e) => !(e.leg === 4 && e.class === 'archer' && e.pos.y > 70));
+    expect(journeyProblems(lv2, base.structures, base.ctx, { held: true }).some((q) => q.includes(`no archer on ${tower.archerOn}`))).toBe(true);
+  });
+});
