@@ -1537,6 +1537,8 @@ function sealOnly(level: Level, sealed: readonly string[]): void {
 
 /** The journey's ground cover beyond 6 m of a path, as a share of today's density (the map's decor budget). */
 export const JOURNEY_COVER_KEEP = 0.75;
+/** Leg 4's snow grass (`sasa`) on the journey: this share of what the cover thinning keeps. */
+export const JOURNEY_SASA_KEEP = 0.5;
 export const BUILD_PROFILE: Record<string, number> = {};
 export function buildAscent(seed = 1, opts: AscentOptions = {}): Level {
   POST_ARCHERS = opts.postArchers ?? FORT_POST_ARCHERS;
@@ -1832,7 +1834,10 @@ function buildOn(seed: number, opts: AscentOptions): Level {
         const p0 = dist <= 12 ? 1 : Math.max(0.25, 1 - (0.75 * (dist - 12)) / 28);
         // (on any layout but today's — the journey's legs are far longer: the map's decor budget — ground cover beyond 6 m of a
         // path keeps JOURNEY_COVER_KEEP of its density; the road itself still reads full)
-        const p = LY !== ASCENT && dist > 6 ? p0 * JOURNEY_COVER_KEEP : p0;
+        const p1 = LY !== ASCENT && dist > 6 ? p0 * JOURNEY_COVER_KEEP : p0;
+        // (leg 4's snow grass, `sasa`, at half its share on the journey: the lead's ruling, leg 4 makes its own room for
+        // the assassin forest under the map's 22,000 — the least visible kind under snow; the canes stay)
+        const p = LY !== ASCENT && d.tag === 'sasa' ? p1 * JOURNEY_SASA_KEEP : p1;
         if (p < 1 && hash(d.pos.x, d.pos.z) >= p) keep = false;
         if (keep && d.kind !== 'rock' && d.kind !== 'bamboo' && thick.some((z) => d.pos.x > z.box.min.x + 4 && d.pos.x < z.box.max.x - 4 && d.pos.z > z.box.min.z + 4 && d.pos.z < z.box.max.z - 4)) keep = false;
       }

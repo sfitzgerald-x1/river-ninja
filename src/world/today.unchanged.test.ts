@@ -2,6 +2,9 @@
 // level as the assembly builds it — every terrain height, every solid's id, material, tag and box, every river record —
 // hashed per seed and pinned to this branch's base build (421b3f2d's terrain + World Art's 77b7fa63), where the same
 // level matched main d013047a cell for cell and id for id on seeds 1, 2, 3, 7, 42 (0 of 59,058 cells, 0 solids changed).
+// SOLIDS re-pinned on the skeleton head (the terrain coder's word): there today's solids carry the ruled rock drops
+// (their ids unused) and HEAD 1's arena-2 gatehouse — arena4.test's id pin checks those against main id by id; seed 42's
+// TERRAIN re-pinned for the lead's two ruled A3 line cells, (46444) 54.00 → 54.20 and (47061) 45.75 → 45.95.
 import { describe, expect, it } from 'vitest';
 import { buildAscent } from './ascent/build';
 
@@ -11,11 +14,11 @@ const fnv = (s: string) => {
   return h.toString(16);
 };
 const PIN: Record<number, { terrain: string; solids: string; rivers: string }> = {
-  1: { terrain: 'a689485c', solids: 'a3a46e30', rivers: 'd4376313' },
-  2: { terrain: 'e1d7d5', solids: '973dcc40', rivers: 'd4376313' },
-  3: { terrain: '144dc4df', solids: '9b9613a5', rivers: 'd4376313' },
-  7: { terrain: 'df35f31d', solids: '329aee8e', rivers: 'd4376313' },
-  42: { terrain: '19931e18', solids: 'd9afe10c', rivers: 'd4376313' },
+  1: { terrain: 'a689485c', solids: '7b243392', rivers: 'd4376313' },
+  2: { terrain: 'e1d7d5', solids: '94eedae', rivers: 'd4376313' },
+  3: { terrain: '144dc4df', solids: '615ca463', rivers: 'd4376313' },
+  7: { terrain: 'df35f31d', solids: 'ce889de9', rivers: 'd4376313' },
+  42: { terrain: '4f4954cc', solids: 'da248fff', rivers: 'd4376313' },
 };
 
 describe("today's layout, as on main", () => {
