@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
+import type { BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, HitKind, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, forwardFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
@@ -51,6 +51,8 @@ const ink = new T.Color('#0d0e12'), red = new T.Color(P.enemyRed), gold = new T.
 const paper = new T.Color('#fff9e3'), blue = new T.Color(P.washDeep), mist = new T.Color(P.washLight);
 const pink = new T.Color('#ff3926'), spectral = new T.Color('#69dafa'), ember = new T.Color('#ff8121');
 const indigo = new T.Color('#102d68'), cobalt = new T.Color('#2d85dc');
+/** Bare armour: the dull grey of a blow that lands through plate. */
+const steel = new T.Color('#8a96a3');
 /** Spirit ink: the Hollow Ronin's cold blue-grey cuts and his phantoms' blinks. */
 const frost = new T.Color('#b8e6f2'), coldInk = new T.Color('#2b3a50');
 /** Marks a Hollow Ronin portal stroke (slate spirit ink), as `spectral` marks the Shogun's. */
@@ -64,7 +66,7 @@ const rageEps = 1e-6;
 /** Body checks per frame for all Ink Fire burst masks together: 10 radial steps of a 96-sector mask, shared
  * round-robin (three bursts at once each keep up with their expanding fronts within ~100 ms). */
 const burstChecksPerFrame = 10 * 2 * 96;
-type Type = 'cutHit' | 'inkHit' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+type Type = 'cutHit' | 'inkHit' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 class Stroke {
   type: Type = 'wave';
   portalId = 0;
@@ -367,6 +369,7 @@ export class InkVfx implements VfxSystem {
       }
     }
     const color = actor?.kind === 'shogun' ? gold : actor?.kind === 'player' || e.targetId === 1 ? ink : red;
+    if (e.armoured) { this.armoured(e, color); return; }
     const power = e.killed ? 1.65 : e.heavy ? 1.3 : 1;
     this.v.copy(e.dir).normalize();
     const juggle = this.launched.has(e.targetId) || (e.kind !== 'launcher' && actor?.anim === 'launched');
@@ -415,6 +418,64 @@ export class InkVfx implements VfxSystem {
       s.color = color; s.radius = 1.42 * power; s.arc = this.rand.next() * tau;
     }
     this.shake(0.4 * power);
+  }
+  /**
+   * A blow stopped by a guard (the heavy's front armour): an unmistakable clang. A big ink burst at the contact with a
+   * steel glint, sparks and shards flung back along the recoil, and a short metallic streak thrown back toward the
+   * attacker. A thrown weapon (its trail just ended) visibly ricochets off: a spinning blade glancing away.
+   */
+  private guard(e: GameEvents['deflect'], thrown?: 'shuriken' | 'fire') {
+    const back = this.v;
+    if (e.dir) back.set(-e.dir.x, -e.dir.y, -e.dir.z); else back.set(0, 0, 0);
+    if (back.lengthSq() < 1e-6) back.copy(up); else back.normalize();
+    const s = this.stroke('guard', e.pos, 0.3, e.targetId);
+    s.dir.copy(back); s.power = thrown ? 1 : 0; s.arc = this.rand.next() * tau;
+    this.scatter(e.pos, back, 30, 6.6, 0.07, paper, Stamp.Spark);
+    this.scatter(e.pos, back, 18, 5.4, 0.06, cobalt, Stamp.Spark);
+    this.scatter(e.pos, back, 12, 3.6, 0.1, ink, Stamp.Shard);
+    if (thrown === 'shuriken') {
+      // The blade glances off: up and away from the plate, tumbling.
+      const blade = this.particle(e.pos, Stamp.Shard, ink, 0.16, 0.62);
+      blade.vel.copy(back).multiplyScalar(4.2); blade.vel.y += 4.5; blade.vel.x += this.rand.range(-1.5, 1.5);
+      blade.gravity = 14; blade.stretch = 2.6;
+      this.scatter(e.pos, back, 10, 7.5, 0.05, paper, Stamp.Spark);
+    } else if (thrown === 'fire') {
+      // The bolt splashes off the plate: its flame thrown back and up in a short fan.
+      this.v.copy(back); this.v.y += 0.6;
+      this.scatter(e.pos, this.v, 20, 5.5, 0.13, ember, Stamp.Brush, true);
+      this.scatter(e.pos, this.v, 12, 4.2, 0.1, red, Stamp.Brush, true);
+    }
+    this.shake(0.34);
+  }
+  /**
+   * A blow that lands through armour (`hit.armoured`): a small, dull spark, steel grey not the target's pigment, no
+   * brush mark and no spill, so a front hit on plate reads at once against a clean flank or back hit's full burst.
+   * 'heavy' (× 0.25, his wind-up and swing) is smaller and duller still than 'light' (× 0.6, his recovery).
+   */
+  private armoured(e: GameEvents['hit'], color: T.Color) {
+    const heavy = e.armoured === 'heavy', back = this.v.set(-e.dir.x, -e.dir.y, -e.dir.z);
+    if (back.lengthSq() < 1e-6) back.copy(up); else back.normalize();
+    const flash = this.stroke('flash', e.pos, heavy ? 0.13 : 0.17);
+    flash.color = steel; flash.radius = heavy ? 0.5 : 0.8;
+    this.scatter(e.pos, back, heavy ? 9 : 16, heavy ? 3.4 : 4.3, 0.045, steel, Stamp.Spark);
+    if (!heavy) this.scatter(e.pos, back, 6, 4, 0.04, paper, Stamp.Spark);
+    // A little of the body's ink still gets through.
+    this.scatter(e.pos, this.v.copy(e.dir).normalize(), heavy ? 5 : 12, heavy ? 1.8 : 2.6, heavy ? 0.05 : 0.07, color);
+    this.shake(heavy ? 0.1 : 0.18);
+  }
+  /** A thrown weapon whose tip is at `pos` now (within 1.5 m): its trail ends there. For a guard deflect, which names
+   *  the guard, not the shuriken. */
+  private endTrailNear(pos: Vec3) {
+    for (const s of this.strokes) {
+      if (!s.life || s.type !== 'trail') continue;
+      let x = s.pos.x + s.dir.x * s.age, y = s.pos.y + s.dir.y * s.age, z = s.pos.z + s.dir.z * s.age;
+      if (this.projectiles) for (let i = 0; i < this.projectiles.length; i++) {
+        const shot = this.projectiles[i];
+        if (shot.id === s.id) { x = shot.pos.x; y = shot.pos.y; z = shot.pos.z; break; }
+      }
+      if ((x - pos.x) ** 2 + (y - pos.y) ** 2 + (z - pos.z) ** 2 < 2.25) { s.life = 0; return true; }
+    }
+    return false;
   }
   private endTrail(id: number) {
     for (const s of this.strokes) {
@@ -894,6 +955,14 @@ export class InkVfx implements VfxSystem {
       bus.on('hit', e => this.hit(e)),
       bus.on('deflect', e => {
         const arrow = this.endTrail(e.targetId);
+        if (e.guard) {
+          // What met the guard (#246's `kind`, read optionally until the contract has it): a thrown shuriken or Fire
+          // ricochets; a sword only clangs. Without a kind, a thrown weapon is found by where its tip is.
+          const kind = (e as { kind?: HitKind }).kind;
+          const near = this.endTrailNear(e.pos);
+          this.guard(e, kind === 'shuriken' || kind === 'fire' ? kind : kind ? undefined : arrow || near ? 'shuriken' : undefined);
+          return;
+        }
         const flash = this.sparks(e.pos, up);
         if (arrow) flash.power = 1;
       }),
@@ -1594,6 +1663,19 @@ export class InkVfx implements VfxSystem {
         const cap = kind === 'phantom' ? Math.max(0, 0.37 * this.depth(s.pos) / this.portalZoom) : Infinity;
         this.glint(s.pos, Math.min(cap, size * (0.59 + t * t + Math.sin(15 * t) * 0.08)), s.color);
         if (draw) this.billboard(s.pos, Stamp.Brush, size * (0.5 + t), 0.054, -0.19, paper, 0.92);
+        break;
+      }
+      case 'guard': {
+        // The clang: an ink burst at the contact, a steel glint, and a metallic streak thrown back to the attacker.
+        const burst = 0.55 + 0.75 * t;
+        this.billboard(s.pos, Stamp.Spill, 1.25 * burst, 1.1 * burst, s.arc, ink, 0.92 * fade);
+        this.glint(s.pos, 2.3 * fade, cobalt);
+        this.tangent.set(0, 1, 0).applyQuaternion(this.camera!.quaternion);
+        const angle = Math.atan2(s.dir.dot(this.tangent), s.dir.dot(this.horizontal));
+        this.p.copy(s.pos).addScaledVector(s.dir, 0.3 + 0.7 * t);
+        this.billboard(this.p, Stamp.Brush, 1.3 * (1 - 0.35 * t), 0.13 * fade, angle, ink, fade);
+        this.billboard(this.p, Stamp.Brush, 1.15 * (1 - 0.35 * t), 0.06 * fade, angle, cobalt, fade);
+        this.billboard(this.p, Stamp.Brush, 0.9 * (1 - 0.35 * t), 0.022 * fade, angle, paper, fade);
         break;
       }
       case 'flash':
